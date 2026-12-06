@@ -1,0 +1,100 @@
+/* The site kit in Docusaurus. static/kit/bb.css has the header and the
+   kit tokens. This file sets the colors of this site (the color tokens of
+   the kit, light and dark), points Infima at the tokens, and places the
+   menu button and the mobile sidebar of Docusaurus. Docusaurus always sets
+   data-theme, so the two rules below are enough. html:root wins over the
+   :root rules of bb.css in any load order. */
+
+/* The colors of the marine sites: deep-water blue on a cool ground. */
+html:root {
+  --accent: #0b6ea8;
+  --accent-strong: #074d75;
+  --accent-soft: #dcebf5;
+  --accent-ink: #ffffff;
+  --sib: #5a6776;
+  --bg: #f7f9fb;
+  --bg-soft: #edf1f5;
+  --bg-deep: #e1e7ee;
+  --surface: #ffffff;
+  --code-bg: #edf1f5;
+  --text: #1c2733;
+  --text-2: #3a4756;
+  --text-3: #5a6776;
+  --line: #dde3ea;
+  --line-strong: #c3ccd6;
+}
+html:root[data-theme='dark'] {
+  --accent: #4fb3e6;
+  --accent-strong: #81caee;
+  --accent-soft: #16324a;
+  --accent-ink: #0b1520;
+  --sib: #8f9baa;
+  --bg: #10161d;
+  --bg-soft: #18212b;
+  --bg-deep: #212c38;
+  --surface: #141b23;
+  --code-bg: #18212b;
+  --text: #e3e9ef;
+  --text-2: #c0cad4;
+  --text-3: #8f9baa;
+  --line: #253140;
+  --line-strong: #3a4858;
+}
+
+/* Infima takes its colors from the tokens. */
+html:root,
+html:root[data-theme='dark'] {
+  --ifm-color-primary: var(--accent);
+  --ifm-color-primary-dark: var(--accent-strong);
+  --ifm-color-primary-darker: var(--accent-strong);
+  --ifm-color-primary-darkest: var(--accent-strong);
+  --ifm-color-primary-light: color-mix(in srgb, var(--accent) 80%, var(--bg));
+  --ifm-color-primary-lighter: color-mix(in srgb, var(--accent) 60%, var(--bg));
+  --ifm-color-primary-lightest: var(--accent-soft);
+  --ifm-font-family-base: var(--sans);
+  --ifm-font-family-monospace: var(--mono);
+  --ifm-heading-font-family: var(--head);
+  --ifm-font-color-base: var(--text);
+  --ifm-heading-color: var(--text);
+  --ifm-link-color: var(--accent);
+  --ifm-link-hover-color: var(--accent-strong);
+  --ifm-background-color: var(--bg);
+  --ifm-background-surface-color: var(--surface);
+  --ifm-hr-border-color: var(--line);
+  --ifm-toc-border-color: var(--line);
+  --ifm-table-border-color: var(--line);
+  --ifm-table-stripe-background: var(--bg-soft);
+  --ifm-code-background: var(--code-bg);
+  --ifm-menu-color: var(--text-2);
+  --ifm-menu-color-active: var(--accent);
+  --ifm-menu-color-background-active: var(--bg-soft);
+  --ifm-menu-color-background-hover: var(--bg-soft);
+  --ifm-footer-background-color: var(--bg-soft);
+  --ifm-footer-color: var(--text);
+  --ifm-footer-link-color: var(--text-2);
+  --ifm-footer-title-color: var(--text);
+  --ifm-navbar-background-color: var(--surface);
+  /* The kit header: 60px and a 1px rule. The docs sidebar and the anchors
+     keep clear of it. */
+  --ifm-navbar-height: 61px;
+}
+
+/* The menu button opens the mobile sidebar. It shows where Docusaurus
+   hides the docs sidebar. */
+.bb-links .bb-sidebar-toggle {
+  display: none;
+  align-items: center;
+  padding: 6px;
+  border: 0;
+  background: none;
+  color: var(--text-2);
+  cursor: pointer;
+}
+.bb-links .bb-sidebar-toggle:hover { color: var(--text); background: var(--bg-soft); }
+.bb-links .bb-sidebar-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+@media (max-width: 996px) {
+  .bb-links .bb-sidebar-toggle { display: inline-flex; }
+}
+/* The box around the header and the mobile sidebar has the class navbar
+   for Docusaurus, and none of the look of the Infima navbar. */
+.navbar.bb-navbar { display: block; height: auto; padding: 0; background: none; box-shadow: none; }
