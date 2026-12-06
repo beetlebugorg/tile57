@@ -29,6 +29,7 @@ const config = {
     [
       './kit/plugin.js',
       {
+        menu: {url: 'https://beetlebug.org/tile57/', glyph: '57', name: 'tile57', note: 'Chart engine in Zig'},
         glyph: '57',
         name: 'tile57',
         links: [
