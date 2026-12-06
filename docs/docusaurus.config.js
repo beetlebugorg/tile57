@@ -25,6 +25,26 @@ const config = {
     locales: ['en'],
   },
 
+  plugins: [
+    [
+      './kit/plugin.js',
+      {
+        glyph: '57',
+        name: 'tile57',
+        links: [
+          {href: '/', label: 'Docs', keep: true},
+          {href: '/demo', label: 'Live demo'},
+          {href: '/contributing', label: 'Contributing'},
+          {href: 'https://github.com/beetlebugorg/tile57', label: 'GitHub'},
+        ],
+        sibs: [
+          {href: 'https://beetlebug.org/lookout-marine/', label: 'lookout marine'},
+          {href: 'https://beetlebug.org/chartplotter/', label: 'chartplotter'},
+        ],
+      },
+    ],
+  ],
+
   presets: [
     [
       'classic',
