@@ -7,6 +7,7 @@ on:
     # redeploy it too — the demo always runs the current engine.
     paths:
       - "docs/**"
+      - "site.fm"
       - "bindings/js/**"
       - "src/**"
       - "build.zig"
@@ -33,17 +34,14 @@ jobs:
         with:
           submodules: recursive
 
-      - uses: actions/setup-node@v7
-        with:
-          node-version: "20"
-
       - name: Install Zig
         uses: mlugg/setup-zig@v2
         with:
           version: 0.16.0
 
       # The live demo: the full engine as wasm plus the demo page, staged
-      # under static/demo-app/ and embedded by src/pages/demo.jsx at /demo.
+      # under static/demo-app/ and framed by the page demo/ of the plugin
+      # docs/fm/tile57.tcl.
       # GitHub Pages is https, so WebGPU is available to it. ReleaseSmall:
       # one third the download, and this workload runs just as fast.
       - name: Build wasm engine
@@ -77,20 +75,25 @@ jobs:
           (cd "$tmp/enc" && zip -qr "$tmp/sample.zip" .)
           cp "$tmp/sample.zip" docs/static/demo-app/sample.zip
 
-      # No committed lockfile, so `npm install` (not `npm ci`).
-      - name: Install
-        working-directory: docs
-        run: npm install
+      # The model of the search by meaning: the build reuses the last one
+      # when the text changes little.
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: .fm-cache
+          key: fm-cache-${{ github.run_id }}
+          restore-keys: fm-cache-
 
-      - name: Build
-        working-directory: docs
-        run: npm run build
+      # The site of site.fm, built by Flight Manual into _site/.
+      - uses: beetlebugorg/flight-manual@521dedf354aa6a7d41977e7c3745f638d44a30d4 # v1.0.0-alpha.2
+        with:
+          args: -strict
+          check: true
 
       - name: Add the 404 page of the lamplighter
-        run: cp "$GITHUB_WORKSPACE/.github/pages-404.html" "$GITHUB_WORKSPACE/docs/build/404.html"
+        run: cp "$GITHUB_WORKSPACE/.github/pages-404.html" "$GITHUB_WORKSPACE/_site/404.html"
       - uses: actions/upload-pages-artifact@v5
         with:
-          path: docs/build
+          path: _site
 
   deploy:
     needs: build
