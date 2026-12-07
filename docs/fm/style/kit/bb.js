@@ -1,19 +1,20 @@
 // SPDX-License-Identifier: BSD-2-Clause
-// The color theme of the site: Auto, Light, or Dark.
+// The beetlebug site kit script. It has two jobs.
 //
-// A short script in the head of each page (tools/build-docs.py) reads the
-// choice from localStorage and sets data-theme on <html> before the first
-// paint. Auto removes the attribute, so the media query of the system
-// scheme applies. This script adds the button in the header that cycles
-// the three values and saves the choice. The ztcl and ztk sites use the
-// same key, so one choice applies to both.
+// 1. The color theme: Auto, Light, or Dark. A short script in the head of
+//    each page (bb-head.html) reads the choice from localStorage and sets
+//    data-theme on <html> before the first paint. Auto removes the
+//    attribute, so the media query of the system scheme applies. This
+//    script fills the .bb-theme button, cycles the three values, and saves
+//    the choice. All beetlebug sites use the same key.
+// 2. The project switcher: it closes an open details.bb-switch on a click
+//    outside it and on Escape.
 //
 // A <picture> chooses its dark source with a media query on the system
 // scheme. With a forced theme, this script sets the media of each such
 // source to "all" or "not all", and puts the first value back for Auto.
-// It also does this for each source that a script adds later. Other
-// scripts (the live examples, the shell) listen for the event
-// "themechange" on document.
+// The script sends the event "themechange" on document when the theme
+// changes. The event bubbles to window.
 const KEY = "beetlebug-theme";
 const root = document.documentElement;
 const NEXT = { auto: "light", light: "dark", dark: "auto" };
@@ -53,7 +54,7 @@ function set(theme) {
   } catch { /* no storage: the choice applies to this page only */ }
   allSources();
   label();
-  document.dispatchEvent(new CustomEvent("themechange", { detail: theme }));
+  document.dispatchEvent(new CustomEvent("themechange", { detail: theme, bubbles: true }));
 }
 
 function start() {
@@ -65,27 +66,22 @@ function start() {
       else sources(n.querySelectorAll(selector));
     }
   }).observe(document.body, { childList: true, subtree: true });
-  const bar = document.querySelector("header.top .wrap");
-  if (!bar) return;
-  button = document.createElement("button");
-  button.type = "button";
-  button.className = "theme-toggle";
+  button = document.querySelector(".bb-theme");
+  if (!button) return;
   button.addEventListener("click", () => set(NEXT[current()]));
-  bar.appendChild(button);
   label();
 }
 
 if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start, { once: true });
 else start();
 
-// The project switcher in the header closes on an outside click and on Escape.
-const openMenu = () => document.querySelector("details.bb-switch[open]");
+const menu = () => document.querySelector("details.bb-switch[open]");
 document.addEventListener("click", (e) => {
-  const d = openMenu();
+  const d = menu();
   if (d && !d.contains(e.target)) d.removeAttribute("open");
 });
 document.addEventListener("keydown", (e) => {
-  const d = openMenu();
+  const d = menu();
   if (e.key !== "Escape" || !d) return;
   d.removeAttribute("open");
   d.querySelector("summary").focus();

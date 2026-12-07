@@ -20,9 +20,6 @@
 .prose .alert.important, .prose .alert.caution { border-left-color: var(--warn); background: var(--warn-soft); }
 .prose .alert-title { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 /* The search box of the slot {{search}} in the header. */
-.top form.search { margin-left: auto; }
-.top form.search input { font: 14px/1.2 var(--sans); padding: 6px 10px; border: 1px solid var(--line-strong); border-radius: 0; background: var(--bg); color: var(--text); width: 14em; max-width: 40vw; }
-.top form.search input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 
 /* The image of the key logo in the header: the slot {{logo}}. */
