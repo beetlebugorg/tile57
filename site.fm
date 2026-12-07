@@ -1,0 +1,57 @@
+# The docs site of tile57, built by Flight Manual:
+#
+#   flight-manual build -strict _site
+#
+# The page paths keep the URLs of the old Docusaurus site. The plugin
+# docs/fm/docusaurus.tcl reads the forms of Docusaurus in the pages (the front
+# matter and the admonitions), and docs/fm/tile57.tcl adds the page of the
+# live demo. The docs workflow builds the demo app into docs/static/demo-app/.
+format  1
+title   tile57
+url     https://beetlebug.org/tile57/
+description {tile57 is a high-performance, low-memory S-57 to MVT and S-52 style engine in Zig.}
+repo    https://github.com/beetlebugorg/tile57
+style   docs/fm/style
+panel   1
+plugins {docs/fm/docusaurus.tcl docs/fm/tile57.tcl}
+allow   file
+image   social-preview.png
+icons   {docs/fm/favicon.svg}
+assets {
+    docs/docs/img                    img
+    docs/docs/img/social-preview.png ""
+    docs/static/kit                  kit
+    docs/static/demo-app             demo-app
+}
+pages {
+    docs/docs/intro.md               ""                     Introduction
+    docs/docs/installation.md        installation/          Installation
+    docs/docs/getting-started.md     getting-started/       "Getting started"
+    docs/docs/cli.md                 cli/                   "The CLI"
+    group {Zig API}
+    docs/docs/zig-api.md             zig-api/               "Zig API"
+    docs/docs/zig/errors-lifecycle.md zig-api/errors-lifecycle/ "Errors and lifecycle"
+    docs/docs/zig/bake.md            zig-api/bake/          Bake
+    docs/docs/zig/render.md          zig-api/render/        Render
+    docs/docs/zig/compose.md         zig-api/compose/       Compose
+    docs/docs/zig/assets.md          zig-api/assets/        "Portrayal assets"
+    docs/docs/zig/style.md           zig-api/style/         "MapLibre style"
+    docs/docs/zig/low-level.md       zig-api/low-level/     "Low-level modules"
+    group {C API}
+    docs/docs/c-api.md               c-api/                 "C API"
+    docs/docs/api/errors-lifecycle.md c-api/errors-lifecycle/ "Errors and lifecycle"
+    docs/docs/api/bake.md            c-api/bake/            Bake
+    docs/docs/api/render.md          c-api/render/          Render
+    docs/docs/api/compose.md         c-api/compose/         Compose
+    docs/docs/api/assets.md          c-api/assets/          "Portrayal assets"
+    docs/docs/api/style.md           c-api/style/           "MapLibre style"
+    group More
+    docs/docs/architecture.md        architecture/          Architecture
+    docs/docs/rendering.md           rendering/             Rendering
+    docs/docs/gpu-rendering.md       gpu-rendering/         "GPU rendering"
+    docs/docs/tile-schema.md         tile-schema/           "Tile schema"
+    docs/docs/raster-charts.md       raster-charts/         "Raster charts"
+    docs/docs/wasm.md                wasm/                  WebAssembly
+    docs/docs/limitations.md         limitations/           "Known limitations"
+    docs/docs/contributing.md        contributing/          Contributing
+}

@@ -55,3 +55,7 @@ scratchpad/
 
 # The full-engine wasm in the JS package is a build artifact (npm run build)
 bindings/js/tile57-engine.wasm
+
+# Flight Manual: the cache of the model of the search by meaning.
+.fm-cache/
+_site/

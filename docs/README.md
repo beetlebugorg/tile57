@@ -1,24 +1,19 @@
 # tile57 documentation
 
-This is the source for the tile57 documentation site. It is built
-with [Docusaurus](https://docusaurus.io/).
-
-## Develop
-
-Install dependencies and start a local server with live reload:
-
-```sh
-npm install
-npm start
-```
+This folder is the source of the tile57 documentation site. [Flight Manual](https://beetlebug.org/flight-manual/) builds it from `site.fm` at the top of the repository.
 
 ## Build
 
-Generate the static site into `build/`:
+Build the site into `_site/` from the top of the repository:
 
 ```sh
-npm run build
-npm run serve   # preview the production build
+flight-manual build -strict _site
 ```
 
-The content pages live under `docs/`; the sidebar order is in `sidebars.js`.
+Serve `_site/` with a local web server to try the search. `flight-manual serve` builds the site in memory, serves it, and builds it again after each change.
+
+The pages are in `docs/`. The order of the menu is in `site.fm`. The plugins of the site are in `fm/`: `fm/docusaurus.tcl` reads the front matter and the admonitions of the pages, and `fm/tile57.tcl` adds the page of the live demo.
+
+## The live demo
+
+The docs workflow builds the engine as wasm and puts the demo app in `static/demo-app/`, with the sample charts. To try the demo on a local build, run the step "Stage demo" of `.github/workflows/docs.yml` first.
