@@ -13,7 +13,9 @@ description {tile57 is a high-performance, low-memory S-57 to MVT and S-52 style
 repo    https://github.com/beetlebugorg/tile57
 style   docs/fm/style
 panel   1
-plugins {docs/fm/docusaurus.tcl docs/fm/tile57.tcl}
+plugins {docs/fm/docusaurus.tcl docs/fm/tile57.tcl docs/fm/reference.tcl}
+search  1
+reference {docs/reference reference}
 allow   file
 image   social-preview.png
 icons   {docs/fm/favicon.svg}

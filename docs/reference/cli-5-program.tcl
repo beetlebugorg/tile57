@@ -1,0 +1,84 @@
+# The commands of the tile57 program about the program itself, and the
+# diagnostics of the development of the engine. A diagnostic can change
+# with no notice. docs/reference/README.md gives the format.
+
+command {tile57 version} {
+    group cli:Program
+    synopsis {tile57 version}
+    summary {Prints the version of the program.}
+    description {`tile57 --version` is the same command.}
+    example {tile57 version} {
+        tile57
+    }
+    see {tile57_version}
+}
+
+command {tile57 help} {
+    group cli:Program
+    synopsis {tile57 help}
+    summary {Prints the usage of the program.}
+    description {
+        The program prints the usage for `help`, for no command, and for an unknown command. The usage of each other command is in its entry of this reference. A command with missing or wrong arguments prints its own usage line.
+    }
+    example {tile57 help} {
+        usage:
+        tile57 bake
+    }
+}
+
+command {tile57 zoomsizes} {
+    group cli:Diagnostics
+    synopsis {tile57 zoomsizes ARCHIVE}
+    summary {Prints the count of tiles and the compressed bytes of each zoom of a PMTiles archive.}
+    description {A diagnostic of the development of the engine. It can change with no notice.}
+    error {tile57 zoomsizes} {usage: tile57 zoomsizes}
+}
+
+command {tile57 audit-holes} {
+    group cli:Diagnostics
+    synopsis {tile57 audit-holes ARCHIVE}
+    summary {Counts the empty tiles of an archive that have a tile with content one zoom below.}
+    description {A diagnostic of the development of the engine. Such a tile is a hole in the fill of the lower zooms. The correct count is zero. It can change with no notice.}
+    example {tile57 audit-holes out/US5MD1MC/US5MD1MC.pmtiles} {
+        TOTAL holes: 0
+    }
+    error {tile57 audit-holes} {usage: tile57 audit-holes}
+}
+
+command {tile57 audit-pairs} {
+    group cli:Diagnostics
+    synopsis {tile57 audit-pairs ARCHIVE}
+    summary {Counts the pairs of the same point symbol from two charts that can show at the same time.}
+    description {A diagnostic of the development of the engine. It reads the layer `point_symbols_scamin` of an older schema. The correct count is zero. It can change with no notice.}
+    error {tile57 audit-pairs} {usage: tile57 audit-pairs}
+}
+
+command {tile57 partdbg-png} {
+    group cli:Diagnostics
+    synopsis {tile57 partdbg-png ARCHIVE Z X Y FILE}
+    summary {Renders one tile of a debug archive of the partition (`tile57_bake_partition_debug`) to a PNG.}
+    description {A diagnostic of the development of the engine. The command fills each feature of the layer `partition` with its `color` property, with the nonzero rule. It can change with no notice.}
+    error {tile57 partdbg-png} {usage: tile57 partdbg-png}
+    see {tile57_bake_partition_debug}
+}
+
+command {tile57 gpudbg} {
+    group cli:Diagnostics
+    synopsis {tile57 gpudbg DIR LON LAT ZOOM}
+    summary {Builds the GPU scene of a view of a baked library, and prints the counts of its vertices, indices, quads, and ranges.}
+    description {A diagnostic of the development of the engine. It can change with no notice.}
+    example {tile57 gpudbg out -76.48 38.974 15} {
+        gpu view -76.48,38.974 z15:
+        ranges
+    }
+    error {tile57 gpudbg} {error: gpudbg <archive-dir> <lon> <lat> <zoom>}
+    see {tile57_compose_gpu_scene}
+}
+
+command {tile57 fcattrs} {
+    group cli:Diagnostics
+    synopsis {tile57 fcattrs FEATURECATALOGUE.xml}
+    summary {Writes the Zig source of the S-101 attribute tables (`src/s57/catalog_s101.zig`) from the XML of the S-101 Feature Catalogue.}
+    description {A tool of the development of the engine. It writes to standard output. It can change with no notice.}
+    error {tile57 fcattrs} {usage: tile57 fcattrs}
+}

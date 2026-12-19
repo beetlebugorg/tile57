@@ -1,0 +1,50 @@
+# The C API: the functions of the library (include/tile57.h, section 7).
+
+command tile57_free {
+    group c:Util
+    synopsis {void tile57_free(void *ptr);}
+    summary {Releases a buffer that the engine gives: a tile, a style JSON, an array of SCAMIN values, colour tables, and each other byte output.}
+    description {
+        Each buffer has its length before its first byte, so the pointer is enough. The call accepts NULL. Do not use it for a `tile57_assets` struct (use `tile57_assets_free`) or for a GPU scene (use `tile57_gpu_scene_free`).
+    }
+    see {tile57_assets_free tile57_gpu_scene_free}
+}
+
+command tile57_warmup {
+    group c:Util
+    synopsis {void tile57_warmup(void);}
+    summary {Fills the global read-only tables of the process on the calling thread.}
+    description {
+        The tables are the S-100 feature catalogue and the table of complex line styles. Call this function one time on the main thread before you open or bake charts from worker threads. Then the bake and the render on many threads have no race. More calls have no effect. The first call writes the commit of the engine to stderr.
+    }
+    see {tile57_bake_charts}
+}
+
+command tile57_trim_caches {
+    group c:Util
+    synopsis {void tile57_trim_caches(void);}
+    summary {Releases the caches of the engine that it can make again, such as the pool of GPU geometry of each tile.}
+    description {
+        Call it when the operating system warns that memory is low. Call it only when no scene build runs.
+    }
+    see {tile57_chart_close}
+}
+
+command tile57_abi_gpu_layout {
+    group c:Util
+    synopsis {uint32_t tile57_abi_gpu_layout(void);}
+    summary {Gives the sizes of the GPU structs of the library, to compare with the sizes that the host compiles.}
+    description {
+        The value is `sizeof(tile57_gpu_vertex) | sizeof(tile57_gpu_quad) << 8 | sizeof(tile57_gpu_range) << 16 | sizeof(tile57_gpu_uniforms) << 24`. Compare it at start. A header that does not match the library gives bad pictures and no error.
+    }
+    returns {The packed sizes.}
+    code c {
+        uint32_t want = (uint32_t)sizeof(tile57_gpu_vertex)
+                      | (uint32_t)sizeof(tile57_gpu_quad) << 8
+                      | (uint32_t)sizeof(tile57_gpu_range) << 16
+                      | (uint32_t)sizeof(tile57_gpu_uniforms) << 24;
+        if (tile57_abi_gpu_layout() != want)
+            fprintf(stderr, "tile57.h does not match the library\n");
+    }
+    see {tile57_chart_gpu_scene}
+}
