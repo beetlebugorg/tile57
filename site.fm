@@ -2,10 +2,11 @@
 #
 #   flight-manual build -strict _site
 #
-# The page paths keep the URLs of the old Docusaurus site. The plugin
-# docs/fm/docusaurus.tcl reads the forms of Docusaurus in the pages (the front
-# matter and the admonitions), and docs/fm/tile57.tcl adds the page of the
-# live demo. The docs workflow builds the demo app into docs/static/demo-app/.
+# The page paths keep the URLs of the old site. The plugin docs/fm/tile57.tcl
+# adds the page of the live demo and keeps the old anchors of the headings.
+# The plugin docs/fm/reference.tcl makes the pages of the reference from
+# docs/reference/*.tcl. The docs workflow builds the demo app into
+# docs/static/demo-app/.
 format  1
 title   tile57
 url     https://beetlebug.org/tile57/
@@ -13,7 +14,7 @@ description {tile57 is a high-performance, low-memory S-57 to MVT and S-52 style
 repo    https://github.com/beetlebugorg/tile57
 style   docs/fm/style
 panel   1
-plugins {docs/fm/docusaurus.tcl docs/fm/tile57.tcl docs/fm/reference.tcl}
+plugins {docs/fm/tile57.tcl docs/fm/reference.tcl}
 search  1
 reference {docs/reference reference}
 allow   file

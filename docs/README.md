@@ -1,19 +1,52 @@
-# tile57 documentation
+# The docs of tile57
 
-This folder is the source of the tile57 documentation site. [Flight Manual](https://beetlebug.org/flight-manual/) builds it from `site.fm` at the top of the repository.
+This folder is the source of the docs site of tile57. [Flight Manual](https://beetlebug.org/flight-manual/) builds the site from `site.fm` at the top of the repository.
 
-## Build
+## The folders
 
-Build the site into `_site/` from the top of the repository:
+| Folder | Description |
+|---|---|
+| `docs/` | The pages of the site. `site.fm` gives the order of the menu, the path, and the label of each page. |
+| `reference/` | The reference: one entry for each command of the `tile57` program and each function of the C API. [reference/README.md](reference/README.md) gives the format. |
+| `fm/` | The style and the plugins of the site. `fm/tile57.tcl` adds the page of the live demo and keeps the old anchors of the headings. `fm/reference.tcl` makes the pages of the reference. |
+| `static/` | The files that the site copies with no change. |
+| `dev/` | Notes for the maintainers. The site does not publish them. |
+
+## Build the site
+
+Run these commands from the top of the repository:
 
 ```sh
+mkdir -p docs/static/demo-app
+flight-manual check
 flight-manual build -strict _site
 ```
 
-Serve `_site/` with a local web server to try the search. `flight-manual serve` builds the site in memory, serves it, and builds it again after each change.
+The first command makes the folder of the live demo, which `site.fm` needs. `flight-manual serve` builds the site in memory, serves it, and builds it again after each change.
 
-The pages are in `docs/`. The order of the menu is in `site.fm`. The plugins of the site are in `fm/`: `fm/docusaurus.tcl` reads the front matter and the admonitions of the pages, and `fm/tile57.tcl` adds the page of the live demo.
+## Check the reference
+
+Build the program, then run the check with the [ztcl](https://beetlebug.org/ztcl/) program:
+
+```sh
+zig build
+ztcl --allow file,channels,exec --tclsh tools/ref-coverage.tcl -run zig-out/bin/tile57
+```
+
+The check fails when a command or a C function has no entry, or when an example of a command entry fails.
 
 ## The live demo
 
-The docs workflow builds the engine as wasm and puts the demo app in `static/demo-app/`, with the sample charts. To try the demo on a local build, run the step "Stage demo" of `.github/workflows/docs.yml` first.
+The docs workflow builds the engine as wasm, and copies the demo app and the sample charts to `static/demo-app/`. To use the demo on a local build, run the step "Stage demo" of `.github/workflows/docs.yml` first.
+
+## Write a page
+
+Follow these rules on each page:
+
+- Write short sentences, with one idea in each. Use the active voice and the present tense.
+- Give instructions as commands. Use a list for steps and for sets.
+- Write placeholders in capitals: FILE, DIR, LON. Write an optional part as `?-o FILE?`.
+- Use a `sh` block for commands, and a `console` block for commands with their output.
+- Use the alerts `> [!NOTE]` and `> [!WARNING]` for notes.
+- Link a page with its Markdown file, such as `[Installation](installation.md)`. Link a reference page with its full URL, such as `https://beetlebug.org/tile57/reference/tile57-bake/`.
+- Check each fact against the code. Run each command on the sample chart `bindings/go/testdata/US5MD1MC.000`.

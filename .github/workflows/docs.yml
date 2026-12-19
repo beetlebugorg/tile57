@@ -84,7 +84,7 @@ jobs:
           restore-keys: fm-cache-
 
       # The site of site.fm, built by Flight Manual into _site/.
-      - uses: beetlebugorg/flight-manual@ad1afcb17e2c883a9e2aac30bee02f3bed186823 # v1.0.0-alpha.3
+      - uses: beetlebugorg/flight-manual@v1.0.0-alpha.10
         with:
           args: -strict
           check: true

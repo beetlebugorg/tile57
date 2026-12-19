@@ -1,6 +1,7 @@
-# The plugin of the tile57 docs site for Flight Manual (site.fm). The hook
-# pages adds the page demo/: the wasm chartplotter of demo-app/ in a
-# frame. The docs workflow builds the engine as wasm and puts the app in
+# The plugin of the tile57 docs site for Flight Manual (site.fm).
+#
+# The hook pages adds the page demo/: the wasm chartplotter of demo-app/ in
+# a frame. The docs workflow builds the engine as wasm and puts the app in
 # docs/static/demo-app/. Same origin, so drag and drop, the worker, and
 # WebGPU work inside the frame, and allowfullscreen lets its full screen
 # button work.
@@ -13,4 +14,27 @@ proc pages {list} {
     lappend list [dict create src "" page demo/ group "" label "Live demo" menu 0 body $body \
         description "A chartplotter running in your browser: tile57 compiled to WebAssembly bakes S-57 charts and renders S-52 views, with no server."]
     return $list
+}
+
+# The old site made the anchor of a heading with the rule of GitHub: each
+# space is a "-", so "Metadata + extraction" is metadata--extraction. Flight
+# Manual joins the two "-" (metadata-extraction). The hook html puts an
+# empty element with the anchor of the rule of GitHub before each heading
+# whose anchors differ, so that the old links keep their place.
+
+proc html {page body} {
+    set out ""
+    set at 0
+    while {[regexp -start $at -indices {<h[1-6] id="([^"]*?)"[^>]*?>(.*?)(?:<a class="anchor"|</h[1-6]>)} $body all id text]} {
+        set new [string range $body {*}$id]
+        set t [regsub -all {<[^>]*>} [string range $body {*}$text] ""]
+        set t [string map {&amp; & &lt; < &gt; > &quot; \" &#39; '} $t]
+        set gh [string map {" " -} [regsub -all {[^[:alnum:] _-]} [string tolower [string trim $t]] ""]]
+        append out [string range $body $at [expr {[lindex $all 0] - 1}]]
+        if {$gh ne "" && $gh ne $new} { append out "<span id=\"$gh\"></span>" }
+        append out [string range $body {*}$all]
+        set at [expr {[lindex $all 1] + 1}]
+    }
+    append out [string range $body $at end]
+    return $out
 }
