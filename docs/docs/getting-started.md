@@ -1,161 +1,151 @@
----
-id: getting-started
-title: Getting Started
-sidebar_position: 3
----
+# Getting started
 
-# Getting Started
+This page bakes a chart with the `tile57` program. Then it gets a composed tile from the CLI, from C, and from Zig. Do the steps of [Installation](installation.md) first.
 
-This guide bakes a chart with the `tile57` CLI, then serves a composed tile and
-uses the engine from Zig and C. It assumes you have finished
-[Installation](./installation.md) (Zig 0.16, submodules, `zig build`).
+The examples use the sample chart of the repository, `bindings/go/testdata/US5MD1MC.000`: the harbor of Annapolis at 1:12,000, from NOAA. Copy it to an empty folder, and run the commands in that folder. A native S-101 chart or an S-57 chart works the same way: the engine finds the format from the file.
 
-## 1. Bake a chart with the CLI
+## 1. Bake a chart
 
-The `tile57` binary is the offline tool. It bakes ENC charts to PMTiles and emits
-the portrayal assets a renderer needs. Every `CELL.000` below can be a native S-101
-chart or an S-57 cell — the format is detected from the file, so the same commands
-work on either:
+Bake the chart to the folder `out`:
 
-```sh
-zig build                          # builds zig-out/bin/tile57
-T=zig-out/bin/tile57
-
-# Bake a single chart OR a whole ENC_ROOT to the live-composite structure:
-# per-chart tiles/<STEM>.pmtiles (native band scale, M_COVR embedded) + partition.tpart
-$T bake CELL.000 -o out/
-$T bake /path/to/ENC_ROOT -o out/
-
-# Serve one composed tile on demand from that structure (the runtime compositor)
-$T compose-tile out/tiles 15 9371 12534 --load-partition out/partition.tpart -o tile.mlt
-
-# The portrayal assets a renderer needs (from the embedded catalogue — no path needed)
-$T assets     -o assets/   # colortables + linestyles + sprite + patterns
-$T sprite-mln -o assets/   # the MapLibre sprite sheet
-# (pass a /path/to/PortrayalCatalog to use an on-disk catalogue instead)
-
-# Render a finished chart — no browser or GPU needed
-$T png CELL.000 --view -76.48,38.974,15 --size 1600x1200 -o chart.png
-$T pdf CELL.000 --view -76.48,38.974,15 --size 1600x1200 -o chart.pdf
-
-# Inspect / summarise
-$T inspect out/tiles/US5MD1MC.pmtiles  # zoom range + tile counts for one chart
-$T cell    CELL.000                    # summarise an S-57 chart
-$T s101    CELL.000                    # inspect a native S-101 dataset
-$T version
+```console
+$ tile57 bake US5MD1MC.000 -o out
+...
+live structure -> out/
+  1 per-chart directory(s) + partition.tpart (serve z 0..16)
 ```
 
-Run `tile57 help` for usage, or see [**The CLI**](./cli.md) for the full
-command reference.
+The bake writes one archive for each chart, and the ownership partition:
 
-:::info Tiles are MLT by default
-Bakes encode [MapLibre Tiles](https://github.com/maplibre/maplibre-tile-spec)
-(MLT) by default; rendering them needs **MapLibre GL JS ≥ 5.12** (which decodes
-MLT natively — the generated styles carry the source `encoding` hint). The
-engine can also encode Mapbox Vector Tiles for consumers without an MLT decoder.
-:::
-
-The chart also renders in your terminal, as a Unicode grid with
-ANSI colour, with `--tui` for an interactive pan/zoom loop (`--kitty` paints
-real S-52 pixels inline on kitty-graphics terminals like Ghostty or Kitty):
-
-```sh
-$T ascii CELL.000 --view -76.48,38.974,13 --ansi --tui
-```
-
-`tile57 bake` writes a **live-composite structure** — per-chart tiles plus an
-ownership partition — that a runtime compositor serves tiles from on demand:
-
-```
+```text
 out/
-  tiles/US5MD1MC.pmtiles    one PMTiles per chart, baked at its compilation scale
-  tiles/US4MD81M.pmtiles       (M_COVR coverage embedded in each archive's metadata)
-  partition.tpart           the ownership partition: which chart renders which ground
+  US5MD1MC/US5MD1MC.pmtiles        the archive of the chart, at its compilation scale
+  US5MD1MC/US5MD1MC.pmtiles.sha    the hash of the archive
+  partition.tpart                  the ownership partition: the chart of each part of the ground
 ```
 
-There is no merged archive: any `(z, x, y)` tile is composed from the overlapping
-charts on demand, so a re-bake of one chart doesn't rewrite the whole
-ENC_ROOT. The
-portrayal assets travel separately (`tile57 assets` / `style`); the tiles carry
-S-52 colour **tokens**, never RGB, so one set of tiles renders in any palette.
+The metadata of each archive has the M_COVR coverage of its chart. There is no merged archive: the compositor makes each `(z, x, y)` tile from the charts that overlap, on demand. A new bake of one chart does not write the full ENC_ROOT again. To bake a full ENC_ROOT, give its folder in place of the chart.
 
-## 2. Serve a tile from C
+## 2. Use the CLI
 
-The engine sits behind a thin C ABI ([`include/tile57.h`](../../include/tile57.h)).
-Open a compositor over the bake output and serve tiles by `(z, x, y)`:
+Get one composed tile:
+
+```console
+$ tile57 compose-tile out 14 4711 6263 -o tile.mlt
+...
+served z14/4711/6263: 101882 bytes (raw MLT, owned=true) in 7.404 ms
+```
+
+Write the portrayal assets and a MapLibre style. The commands use the catalogue in the program:
+
+```sh
+tile57 assets -o assets          # color tables, line styles, sprite, patterns
+tile57 sprite-mln -o assets      # the MapLibre sprite sheet
+tile57 style --scheme day -o style.json
+```
+
+Render the chart, with no browser and no GPU:
+
+```sh
+tile57 png US5MD1MC.000 --view -76.48,38.974,15 --size 1600x1200 -o chart.png
+tile57 pdf US5MD1MC.000 --view -76.48,38.974,15 --size 1600x1200 -o chart.pdf
+tile57 png out --view -76.48,38.974,15 --size 1600x1200 -o library.png
+```
+
+The last command renders the composed view of all archives in `out`.
+
+Inspect the chart and the archive:
+
+```sh
+tile57 cells US5MD1MC.000                    # name, scale, edition, bounds
+tile57 cell US5MD1MC.000                     # a summary of an S-57 chart
+tile57 inspect out/US5MD1MC/US5MD1MC.pmtiles # zoom range and tile counts
+tile57 version
+```
+
+Show the chart in the terminal. `--tui` opens a view that you can pan and zoom with the keys:
+
+```sh
+tile57 ascii out/US5MD1MC/US5MD1MC.pmtiles --view -76.48,38.974,14 --ansi --tui
+```
+
+[The CLI](cli.md) lists the commands, and the [reference](https://beetlebug.org/tile57/reference/) gives each option.
+
+> [!NOTE]
+> A bake encodes [MapLibre Tiles](https://github.com/maplibre/maplibre-tile-spec) (MLT) by default. MapLibre GL JS 5.12 and later decodes MLT. The generated styles set the option `encoding` of the source. The engine can also encode Mapbox Vector Tiles for a client with no MLT decoder.
+
+The tiles have S-52 color tokens, not RGB values. The portrayal assets resolve the tokens, so one set of tiles renders in each palette.
+
+## 3. Get a tile from C
+
+The C API is in [`include/tile57.h`](https://github.com/beetlebugorg/tile57/blob/main/include/tile57.h). Link the program with `libtile57.a`. This program opens the output folder of the bake as a compositor, and gets one tile:
 
 ```c
+#include <stdio.h>
 #include "tile57.h"
 
-/* Open each baked archive as a chart, then a compositor over the charts. */
-tile57_chart *chart = NULL;
-tile57_error err;
-if (tile57_chart_open("out/tiles/US5MD1MC.pmtiles", &chart, &err) != TILE57_OK) {
-    fprintf(stderr, "%s\n", err.message);
+int main(void) {
+    tile57_error err;
+    tile57_compose *c = NULL;
+    if (tile57_compose_tree("out", &c, NULL, &err) != TILE57_OK) {
+        fprintf(stderr, "%s\n", err.message);
+        return 1;
+    }
+    uint8_t *tile = NULL;
+    size_t len = 0;
+    bool owned = false;
+    if (tile57_compose_tile(c, 14, 4711, 6263, &tile, &len, &owned, &err) != TILE57_OK) {
+        fprintf(stderr, "%s\n", err.message);
+    } else if (tile != NULL) {
+        printf("%zu bytes of MLT\n", len);
+        tile57_free(tile);
+    } else if (owned) {
+        printf("a chart owns this ground, and has no data here\n");
+    } else {
+        printf("no chart owns this ground\n");
+    }
+    tile57_compose_close(c);
+    return 0;
 }
-tile57_compose *src = NULL;
-tile57_compose_open(&chart, 1, "out/partition.tpart", &src, &err);
-
-uint8_t *tile; size_t n; bool owned;
-if (tile57_compose_tile(src, z, x, y, &tile, &n, &owned, &err) == TILE57_OK) {
-    if (tile)       { /* … serve the decompressed MLT tile … */ tile57_free(tile); }
-    else if (owned) { /* owned but empty — a chart's bake is still in flight */ }
-    else            { /* not owned — open ocean; cache as blank */ }
-}
-tile57_compose_close(src);   /* the compositor borrows its charts… */
-tile57_chart_close(chart);         /* …so close them after it */
 ```
 
-Link against `libtile57.a`. The `partition.tpart` sidecar (NULL to skip) lets the
-compositor load the ownership partition instead of rebuilding it. The chart and
-the compositor offer the same outputs — `tile57_chart_png(chart, …)` renders one chart
-alone; `tile57_compose_png(src, …)` renders the composed set; `tile57_chart_tile`
-hands back one chart's stored tiles verbatim for anyone writing their own
-compositor. Raw S-57 reading (chart inventory, feature extraction) is
-handle-free via `tile57_enc_*`. See the [C API](./c-api.md).
+`tile57_compose_tree` opens each archive below the folder, and the compositor owns them. To open the charts one at a time, use `tile57_chart_open` on each archive and `tile57_compose_open` on the charts. That compositor borrows the charts, so close it before the charts.
 
-## 3. Use the engine from Zig
+The chart and the compositor give the same outputs. `tile57_chart_png` renders one chart alone, and `tile57_compose_png` renders the composed set. `tile57_chart_tile` gives the stored tiles of one chart with no change, for a host that has its own compositor. The functions `tile57_enc_*` read raw S-57 data with no handle: the list of charts, and the features. [C API](c-api.md) gives the full API.
 
-Add tile57 as a dependency and `@import("tile57")`:
+## 4. Get a tile from Zig
+
+Add tile57 as a dependency ([Installation](installation.md#use-the-zig-package)), and import the module `tile57`:
 
 ```zig
 const std = @import("std");
 const tile57 = @import("tile57");
 
-// tile57 needs an allocator and a std.Io. Any allocator works; the C ABI uses
-// std.heap.c_allocator.
-const gpa = std.heap.c_allocator;
-var threaded: std.Io.Threaded = .init(gpa, .{});
-defer threaded.deinit();
-const io = threaded.io();
+pub fn main() !void {
+    // tile57 needs an allocator and a std.Io. The C ABI uses std.heap.c_allocator.
+    const gpa = std.heap.c_allocator;
+    var threaded: std.Io.Threaded = .init(gpa, .{});
+    defer threaded.deinit();
+    const io = threaded.io();
 
-// Open one baked archive as a chart (mmap'd): metadata, pick, view renders.
-var chart = try tile57.Chart.openPmtilesPath(io, "out/tiles/US5MD1MC.pmtiles");
-defer chart.deinit();
-const bbox = chart.bounds();   // geographic extent [w, s, e, n], or null
+    // A compositor over the archives, and one composed tile.
+    const paths = [_][]const u8{"out/US5MD1MC/US5MD1MC.pmtiles"};
+    var src = (try tile57.compose.ComposeSource.openFiles(io, gpa, &paths, "out/partition.tpart")).?;
+    defer src.deinit();
+    const result = try src.tile(gpa, 14, 4711, 6263);
+    _ = result;
 
-// Or compose the whole bake output and take any output from it.
-const paths = [_][]const u8{"out/tiles/US5MD1MC.pmtiles"};
-var src = (try tile57.compose.ComposeSource.openFiles(io, gpa, &paths, "out/partition.tpart")).?;
-defer src.deinit();
-const result = try src.tile(gpa, 15, 9371, 12534);          // one composed tile
-
-var settings = tile57.render.resolve.Settings{};            // S-52 display defaults
-const png = try tile57.compose.renderView(src, -76.48, 38.974, 13.5,
-    1600, 1200, .day, &settings, .png, null);               // one composed view
+    // One composed view as a PNG, with the S-52 display defaults.
+    var settings = tile57.render.resolve.Settings{};
+    const png = try tile57.compose.renderView(src, -76.48, 38.974, 13.5, 1600, 1200, .day, &settings, .png, null);
+    defer tile57.freeBytes(png);
+}
 ```
 
-Baking (`tile57.bake.tree`), raw S-57 reading (`Chart.openPath` +
-`chartsJson`/`featuresJson`), and the style builders are all in the same
-package. See the [Zig API](./zig-api.md).
+`ComposeSource.openFiles` maps each archive into memory. The same package has the bake (`tile57.bake`), the raw S-57 readers (`Chart.openPath`, then `chartsJson` and `featuresJson`), and the style builders. [Zig API](zig-api.md) gives the full API.
 
-## ENC_ROOT and updates
+## An ENC_ROOT and its updates
 
-Open an ENC_ROOT (many charts, each with its sequential `.001`, `.002` … updates)
-with `Chart.openPath` (Zig) or scan it with `tile57_enc_charts` (C) — a single
-call that walks a whole on-disk catalogue, applying each chart's updates. Baking
-(`tile57 bake` / `tile57_bake_tree`) turns it into the per-chart archives the
-compositor serves.
+An ENC_ROOT is a folder of many charts. Each chart can have sequential updates: `.001`, `.002`, and after. `Chart.openPath` (Zig) and `tile57_enc_charts` (C) read a full ENC_ROOT in one call, and apply the updates of each chart. `tile57 bake` and `tile57_bake_tree` turn it into the archives that the compositor reads.
 
-See the [**Architecture**](./architecture.md) page for how the engine fits
-together.
+[Architecture](architecture.md) explains the parts of the engine.

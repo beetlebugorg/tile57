@@ -1,108 +1,80 @@
----
-id: intro
-title: Introduction
-slug: /
-sidebar_position: 1
----
-
 # tile57
 
-:::warning Not for navigation
+> [!WARNING]
+> tile57 is not a certified or tested navigation product. Do not use it to navigate. [Known limitations](limitations.md) lists the gaps.
 
-This is not a certified or tested navigation product. **Do not rely on it for
-real-world navigation.** See [Known limitations](./limitations.md).
+tile57 is a nautical chart engine. It reads electronic navigational charts (ENCs) in two formats of the IHO:
 
-:::
+- S-101, the format of the S-100 family. Hydrographic offices start to publish charts in this format.
+- S-57, the older format. NOAA and other offices publish thousands of S-57 charts. The S-57 standard calls one chart at one compilation scale a *cell*.
 
-**tile57** is a nautical chart engine. It reads both native IHO **S-101** ENC
-charts — the S-100-based successor format hydrographic offices are beginning to
-publish — and legacy IHO **S-57** ENC cells (each cell is one electronic
-navigational chart, compiled for one scale; NOAA and others publish thousands).
-The format is detected from the chart file: a native S-101 dataset feeds the
-portrayal model directly, while an S-57 chart is first converted to the S-101
-data model — a best-effort step, since S-57 has no perfect S-101 translation
-(see [Known limitations](./limitations.md)). Either way, tile57 runs the
-official IHO **S-101 Portrayal Catalogue** in embedded Lua to decide how each
-feature is drawn, producing **S-101 symbology** (the successor to S-52).
+tile57 finds the format of a chart from its file. A native S-101 chart goes straight to the portrayal. An S-57 chart goes through a conversion to the S-101 data model first. This conversion is best effort, because S-57 has no exact S-101 equivalent ([Known limitations](limitations.md)). Then tile57 runs the S-101 Portrayal Catalogue of the IHO in embedded Lua. The catalogue decides how to draw each feature, with the S-101 symbology. S-101 symbology replaces S-52.
 
-The primary output is **vector tiles**, fetched by `(z, x, y)`:
-[MapLibre Tiles](https://github.com/maplibre/maplibre-tile-spec) (MLT, the
-default) or Mapbox Vector Tiles (MVT). Alongside the tiles, tile57 emits the
-matching **MapLibre GL style** and the portrayal **assets** it references —
-colour tables, line styles, and the sprite and area-fill pattern atlases — so
-a renderer such as [MapLibre](https://github.com/maplibre/maplibre-native)
-draws a complete chart from tile57's output alone.
+## The outputs
 
-tile57 also contains a [native S-52 rendering engine](./rendering.md): the same
-scene that becomes tiles can be drawn straight to **PNG**, deterministic vector
-**PDF**, or a **terminal** (Unicode grid / kitty graphics), with the mariner's
-display settings evaluated live — no browser or GPU involved.
+The main output is vector tiles, which a client gets by `(z, x, y)`:
 
-The whole engine is one **Zig** library behind a **C ABI**, with **Go**
-bindings in the repo; it compiles natively (Linux, macOS, Windows) or to
-**WASM**.
+- [MapLibre Tiles](https://github.com/maplibre/maplibre-tile-spec) (MLT), the default.
+- Mapbox Vector Tiles (MVT).
+
+tile57 also writes the MapLibre GL style of the tiles, and the portrayal assets of the style: the color tables, the line styles, the sprite atlas, and the atlas of the area fills. A renderer such as [MapLibre](https://github.com/maplibre/maplibre-native) draws a full chart from these files alone.
+
+The [native renderer](rendering.md) draws the same scene to other outputs, with no browser and no GPU:
+
+- PNG images.
+- Vector PDF pages. The same input gives the same bytes.
+- A terminal, as a grid of Unicode characters or as kitty graphics.
+
+The renderer applies the display settings of the mariner at the time of the render.
+
+The engine is one Zig library with a C ABI. The repository also has Go bindings. The library builds for Linux, macOS, and Windows, and for WebAssembly.
 
 ## The pipeline
 
-```
+```text
 S-57 ENC cell (.000)
    │  ISO 8211 decode                    src/iso8211/
    ▼
-S-57 feature + geometry model            src/s57/
-   │  adapt S-57 → S-101 features        src/s101/ (adapter)
+S-57 feature and geometry model          src/s57/
+   │  S-57 to S-101 conversion           src/s101/ (adapter)
    ▼
 S-101 feature records
-   │  S-101 portrayal (embedded Lua)     src/portray/ + rules
+   │  S-101 portrayal (embedded Lua)     src/portray/ and the rules
    ▼
-portrayal instruction stream             src/s101/ (instructions)
-   │  scene generation                   src/scene/  (project + clip + draw calls)
+portrayal instructions                   src/s101/ (instructions)
+   │  scene generation                   src/scene/ (project, clip, draw calls)
    ▼
-render Surface ──► MVT / MLT tiles + PMTiles (src/tiles/)  +  MapLibre style.json + assets
-             └───► PNG raster / vector PDF / terminal text (src/render/)
+render Surface ──► MVT or MLT tiles, PMTiles (src/tiles/), MapLibre style.json, assets
+             └───► PNG, vector PDF, terminal text (src/render/)
 ```
 
-This is the flow for one chart. The organizing principle is **bake, then
-compose**: each source chart bakes once to its own PMTiles archive, and every
-output — a served tile, a PNG, a query — is produced from baked archives, with
-overlapping charts stitched into one on demand by the
-[runtime compositor](./architecture.md).
+This is the flow of one S-57 chart. A native S-101 chart starts at the S-101 feature records. [Architecture](architecture.md) shows both paths.
+
+The rule of the engine is "bake, then compose". Each source chart bakes one time to its own PMTiles archive. Each output comes from the baked archives: a tile, a PNG, or a query. The [runtime compositor](architecture.md) joins the charts that overlap into one chart when a client asks for a tile.
 
 ## The memory model
 
-The engine holds only its working set:
+The engine holds only the data of the current work:
 
-- **Lazy, per-chart reads.** A multi-chart ENC_ROOT is indexed cheaply (band
-  + bbox); a **streaming** open reads a chart's bytes only when a metadata or
-  feature query needs them (and frees them on eviction), so a host holds only
-  the working set — not the whole catalogue.
-- **Per-chart bakes, composed on demand.** Each chart bakes to its own
-  PMTiles at its compilation scale, so a bake holds one chart at a time; the
-  runtime compositor mmaps the archives and stitches the charts by `(z, x, y)`
-  on demand through an ownership partition, so serving never loads the chart
-  set either.
-- **Pure-Zig core.** The foundational format/encode modules (`iso8211`, `s57`,
-  `s101`, `tiles`, `render`, `scene`, `style`) have no libc; only the Lua
-  portrayal (`portray`) and the sprite rasterizer (`sprite`) pull in C.
+- An ENC_ROOT with many charts gets a small index: the band and the bounding box of each chart. A streaming open reads the bytes of a chart only when a query of metadata or features needs them. It frees the bytes when the chart leaves the cache.
+- Each chart bakes to its own PMTiles archive at its compilation scale. A bake holds one chart at a time.
+- The compositor maps the archives into memory and joins the charts for each `(z, x, y)` through an ownership partition. A server does not load the full set of charts.
+- The format and encoder modules (`iso8211`, `s57`, `s101`, `tiles`, `render`, `scene`, `style`) use no libc. Only the Lua portrayal (`portray`) and the sprite rasterizer (`sprite`) use C.
 
 ## Portrayal
 
-tile57 runs the official IHO **S-101 Portrayal Catalogue** — the real Lua rule
-files — in embedded Lua 5.4. The tiles carry S-52 colour **tokens** (never RGB),
-and the generated `colortables.json` resolves those tokens to Day / Dusk / Night
-hex, so a renderer can switch palette without regenerating tiles.
+tile57 runs the Lua rule files of the IHO S-101 Portrayal Catalogue in embedded Lua 5.4. The tiles have color tokens of S-52, not RGB values. The file `colortables.json` gives the Day, Dusk, and Night value of each token. A renderer changes the palette with no new tiles.
 
-## Where to go next
+## The next pages
 
-- [**Installation**](./installation.md) — Zig 0.16, submodules, `zig build`.
-- [**Getting Started**](./getting-started.md) — bake charts and fetch a tile
-  from Zig or C.
-- [**The CLI**](./cli.md) — `tile57` bake / render / inspect commands.
-- [**Zig API**](./zig-api.md) — the `@import("tile57")` surface.
-- [**C API**](./c-api.md) — the `tile57_*` C ABI (`include/tile57.h`).
-- [**Architecture**](./architecture.md) — the pipeline and the Zig packages.
-- [**Tile Schema**](./tile-schema.md) — the vector-tile layer contract.
-- [**Rendering Engine**](./rendering.md) — the native S-52 pixel path: PNG/PDF
-  renders, the Surface/Canvas architecture, and how to extend it.
-- [**GPU Rendering**](./gpu-rendering.md) — draw-ready buffers, the uniform block,
-  the shaders and the batcher: what a 60 fps chartplotter host actually needs.
-- [**Known Limitations**](./limitations.md) — what does not render yet.
+- [Installation](installation.md): install the program, or build it from source.
+- [Getting started](getting-started.md): bake a chart, and get a tile from the CLI, C, and Zig.
+- [The CLI](cli.md): the commands of the `tile57` program.
+- [Zig API](zig-api.md): the module `tile57`.
+- [C API](c-api.md): the functions `tile57_*` of `include/tile57.h`.
+- [Reference](https://beetlebug.org/tile57/reference/): one entry for each command and each C function.
+- [Architecture](architecture.md): the pipeline and the Zig modules.
+- [Tile schema](tile-schema.md): the layers and the fields of the tiles.
+- [Rendering](rendering.md): the native renderer for PNG and PDF.
+- [GPU rendering](gpu-rendering.md): the buffers, the uniform block, the shaders, and the batcher of a GPU host.
+- [Known limitations](limitations.md): the parts that do not render yet.

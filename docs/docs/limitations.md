@@ -1,146 +1,55 @@
----
-id: limitations
-title: Known Limitations
-sidebar_position: 9
----
+# Known limitations
 
-# Known Limitations
+> [!WARNING]
+> tile57 is not a navigation product. Do not use it to navigate. NOAA ENC charts are U.S. public domain and are not for navigation. This renderer adds its own gaps.
 
-tile57 runs the official IHO S-101 Portrayal Catalogue, and on the
-test charts (`US4MD81M.000`, `US5MD1MC.000` + updates) **every feature portrays
-with zero rule errors** — depth areas and contours, soundings, coastline and land,
-buoys and beacons, lights (including sector legs and arcs), dangers
-(obstructions / wrecks / rocks), data-quality zones, restricted/anchorage areas,
-and text labels.
+tile57 runs the S-101 Portrayal Catalogue of the IHO. On the test charts (`US4MD81M.000`, and `US5MD1MC.000` with its updates), each feature portrays with no rule error. This includes depth areas and contours, soundings, coastline and land, buoys and beacons, lights with sector legs and arcs, dangers (obstructions, wrecks, and rocks), data quality zones, restricted areas, anchorage areas, and text labels.
 
-But "no rule errors" is not the same as "pixel-perfect S-52" — **do not use it for
-navigation**. This page is an honest list of what is still incomplete, taken from
-the engine code.
-
-:::warning Not for navigation
-See the warning on the [introduction](./intro.md). NOAA ENC charts are U.S. public
-domain and not for navigation; this renderer adds its own gaps on top.
-:::
+A run with no rule error is not a full S-52 display. This page lists the parts that are not complete. The list comes from the code of the engine.
 
 ## Native S-101 charts
 
-A native S-101 (S-100 Part 10a) chart is read directly into the S-101 portrayal
-model with no conversion — the format is auto-detected from the file, so `png`,
-`bake`, and the C API accept a native S-101 `.000` transparently, and its
-sequential `.001…` update files are applied (record-level insert / delete /
-modify by identity). On the SHOM France test datasets and the S-164 update
-conformance set every feature portrays (no errors), including complex attributes
-such as light sectors and buoy topmarks. The cursor-pick report serves each
-feature's S-101 class and full attribute tree (nested complex attributes
-included), with text preserved as UTF-8. One area is not yet wired for native
-S-101:
+tile57 reads a native S-101 chart (S-100 Part 10a) into the S-101 portrayal model with no conversion. The engine finds the format from the file, so `png`, `bake`, and the C API read a native S-101 `.000` file. The engine applies the sequential update files (`.001` and after): it inserts, deletes, and modifies records by their identity.
 
-- **Feature-to-feature associations.** `FASC`/`INAS` records are parsed but the
-  StructureEquipment relationship (e.g. a light *supportedBy* its beacon) is not
-  yet resolved for the query report's related-feature grouping. It carries no
-  portrayal weight for the test charts, so rendering is unaffected.
+On the SHOM test datasets of France and on the S-164 conformance set of updates, each feature portrays with no error. This includes complex attributes, such as light sectors and buoy topmarks. The pick report gives the S-101 class of each feature and its full attribute tree, with the nested complex attributes. Text stays UTF-8.
 
-## S-57 → S-101 conversion
+One part of native S-101 is not complete:
 
-An S-57 chart's portrayal rules are S-101, so an S-57 chart passes through an
-S-57 → S-101 adapter (`src/s101/adapter.zig`) before the rules run (a native
-S-101 chart skips this — it is already in the S-101 model). S-57 has no perfect
-S-101 translation; the adapter follows the IHO S-65 conversion guidance, and the
-result is **best effort**:
+- **Associations between features.** The reader parses the `FASC` and `INAS` records. The query report does not resolve the StructureEquipment relation (for example, a light that its beacon supports), so it does not group related features. The test charts have no portrayal that uses this relation.
 
-- **Missing S-101 content stays missing.** S-101 attributes and features with
-  no S-57 source are never invented; rules that test them take their fallback
-  branch.
-- **A national name has no language.** S-57 stores one `NOBJNM` per feature and
-  records only the lexical level of the text (part 3 clause 2.4), which is a
-  character repertoire rather than a language. The adapter converts it to a
-  second `featureName` tagged ISO 639-2 `und`, undetermined, so the
-  mariner's language setting reaches it whatever code they ask for. S-101 permits several `featureName` entries with distinct
-  languages. An S-57 source yields at most one.
-- **Unconvertible objects fall back or drop.** An S-57 object class with no
-  S-101 equivalent portrays as the S-52 question mark (QUESMRK1) — or, where
-  the S-65 guidance says the object is simply not carried into S-101 (e.g. an
-  area-geometry recommended track), it is dropped.
+## The conversion from S-57 to S-101
 
-## Portrayal gaps
+The portrayal rules are S-101 rules. An S-57 chart goes through a converter (`src/s101/adapter.zig`) before the rules run. A native S-101 chart does not. S-57 has no exact S-101 equivalent. The converter follows the conversion guidance of IHO S-65, and its result is best effort:
 
-- **Ignored portrayal-instruction keys.** The instruction translator
-  (`src/s101/instructions.zig`) lowers the drawing vocabulary the catalogue
-  actually leans on (point/line/text instructions, colour fills, area-fill and
-  viewing-group references, `AugmentedRay` / `ArcByRadius` / `AugmentedPoint`
-  construction — that is how light-sector legs and arcs render). A few keys are
-  skipped: `AugmentedPath` (its path-grouping semantics — the grouped figures
-  stroke individually instead), `AlertReference` (non-visual ECDIS alert
-  metadata), `DisplayPlane`, `Hover`, `LinePlacement`, `TextVerticalOffset`,
-  and the rare standalone `ScaleMinimum` / `ScaleMaximum` / `Dash` forms.
-- **Full-length sector lines are not baked.** Sector legs render at their fixed
-  S-52 display length; the mariner's *full-length sector line* variant (legs
-  drawn to the light's nominal range) is not emitted, so the
-  `show_full_sector_lines` setting currently has nothing to act on.
-- **Sector figures can stop at a tile boundary beyond the owning chart.** The
-  compositor keeps a light's sector legs and arcs WHOLE across ownership
-  boundaries (they are fixed-size decorations anchored at the light, exempt
-  from face clipping). The remaining gap: a figure reaching into a tile where the owning
-  chart holds no ground at all is absent there — the compositor never consults
-  that chart for the tile — so a figure within roughly one tile of the chart's
-  owned ground can cut at that tile's edge (directional ground-length legs can
-  reach further).
-- **Single-primitive rules vs. non-conformant geometry.** Some S-101 rules
-  handle only one primitive (e.g. RecommendedTrack is Curve-only); a chart that
-  encodes the feature with another primitive (an area-encoded recommended
-  track) errors in the rule and the feature is suppressed.
-- **Low-accuracy sounding ring via spatial QUAPOS.** SNDFRM04's low-accuracy
-  ring triggers on the direct quality attributes (QUASOU/STATUS); the rule's
-  fallback to the *spatial* quality-of-position (QUAPOS on the geometry) is not
-  wired, so a sounding whose only low-accuracy signal is spatial QUAPOS misses
-  its ring. (Approximate-position **line** dashing from spatial QUAPOS *is*
-  applied.)
-- **M_NSYS direction-of-buoyage arrow.** The IALA-A/IALA-B system boundary
-  (MARSYS51 / NAVARE51 linestyles) is drawn; the ORIENT-driven DIRBOY01/A1/B1
-  arrow (CentreOnArea) is not yet ported.
+- **S-101 content with no S-57 source stays absent.** The converter adds no S-101 attribute or feature that S-57 does not have. A rule that tests such an attribute takes its fallback branch.
+- **A national name has no language.** S-57 stores one `NOBJNM` for each feature. It records only the lexical level of the text (S-57 Part 3, clause 2.4), which is a set of characters and not a language. The converter writes it as a second `featureName` with the ISO 639-2 code `und` (undetermined). The language setting of the mariner then gets this name for any code. S-101 permits several `featureName` entries in different languages. An S-57 source gives at most one.
+- **An object with no S-101 class falls back or goes out.** An S-57 object class with no S-101 equivalent portrays as the S-52 question mark (`QUESMRK1`). When the S-65 guidance says that S-101 does not keep the object, the converter drops it. An example is a recommended track with area geometry.
 
-## Display / style gaps
+## Gaps of the portrayal
 
-- **The embedded font covers Latin, Greek and Cyrillic.** A label in another
-  script draws with the bundled Noto Sans, which has no glyphs for it, and comes
-  out as boxes. Point `TILE57_FONT_FALLBACK` at a TrueType file or collection
-  holding the script, and the pixel outputs draw each codepoint the bundled face
-  lacks from that one. The PDF and vector outputs embed a single face per label,
-  so a label mixing scripts still draws its fallback glyphs from the bundled
-  face there. A host that supplies its own face through the surface callbacks is
-  unaffected.
-- **Overscale hatch occlusion is tile-path only.** The S-52 §10.1.10 overscale
-  indication (`OVERSC01`, see [architecture](./architecture.md)) is gated
-  correctly everywhere, but only the generated MapLibre style sandwiches the
-  hatch under finer at-scale fills. The PNG/PDF/ASCII surfaces draw in S-52
-  priority order without that sandwich, so where a finer chart overlaps a
-  coarser one the hatch can show through fills that should occlude it.
-- **SCAMIN gating snaps to integer zooms outside bucket mode.** With a SCAMIN
-  manifest, the style builds per-value layers with exact fractional native
-  minzooms. The no-manifest zoom-filter fallback and the filter-gate mode
-  still honour each feature's value, but MapLibre re-evaluates filters at
-  integer zoom steps, so features appear/disappear on whole-zoom boundaries
-  rather than at their precise 1:N display scale.
+- **Some keys of the portrayal instructions have no effect.** The translator of the instructions (`src/s101/instructions.zig`) reads the keys that the catalogue uses: point, line, and text instructions, color fills, area fills, viewing groups, and the constructions `AugmentedRay`, `ArcByRadius`, and `AugmentedPoint`. The light sector legs and arcs use these constructions. The translator skips these keys:
+  - `AugmentedPath`: the figures of a group draw one by one, not as one path.
+  - `AlertReference`: alert metadata of an ECDIS, with no visual effect.
+  - `DisplayPlane`, `Hover`, `LinePlacement`, and `TextVerticalOffset`.
+  - The standalone forms of `ScaleMinimum`, `ScaleMaximum`, and `Dash`.
+- **The bake has no full-length sector lines.** Sector legs draw at their fixed S-52 display length. The engine does not write the variant of the mariner that draws each leg to the nominal range of the light. The setting `show_full_sector_lines` has no data to act on.
+- **A sector figure can stop at the edge of a tile outside its chart.** The compositor keeps the sector legs and arcs of a light whole across the borders of ownership. They are decorations of fixed size at the light, and the face clip does not cut them. In a tile where the chart of the light owns no ground, the compositor does not read that chart. A figure near the edge of the ground of its chart (about one tile) can stop at the edge of that tile. A leg with a length on the ground can reach further.
+- **Some rules accept only one primitive.** An S-101 rule can handle one primitive only. For example, the rule of RecommendedTrack accepts a curve only. A chart that encodes such a feature with another primitive, such as an area, causes an error in the rule, and the feature does not draw.
+- **The ring of a low-accuracy sounding ignores the spatial QUAPOS.** The rule SNDFRM04 draws the ring from the quality attributes of the sounding (QUASOU and STATUS). The engine does not read the quality of position of the geometry (QUAPOS) for this ring. A sounding that has only the spatial QUAPOS gets no ring. The dash of a line with an approximate position uses the spatial QUAPOS.
+- **No arrow for the direction of buoyage of M_NSYS.** The engine draws the border between the IALA-A and IALA-B systems (the line styles MARSYS51 and NAVARE51). It does not draw the arrow of DIRBOY01, DIRBOYA1, or DIRBOYB1 from ORIENT (CentreOnArea).
 
-The `tile57` CLI baker runs the same full S-101 portrayal as the live chart
-path, so a baked archive matches live generation. The native PNG/PDF renderer
-has its own short list of deliberate gaps — see
-[Rendering Engine](./rendering.md#whats-deliberately-not-here-yet).
+## Gaps of the display and the style
 
-## ENC_ROOT loading
+- **The embedded font has Latin, Greek, and Cyrillic.** A label in another script draws with the bundled Noto Sans, which has no glyphs for it, so the label shows boxes. Set `TILE57_FONT_FALLBACK` to the path of a TrueType file or collection that has the script. The pixel outputs then draw each codepoint that the bundled face does not have from the fallback face. The PDF and vector outputs embed one face for each label, so a label with two scripts still draws the fallback glyphs from the bundled face. A host that gives its own face through the surface callbacks does not have this gap.
+- **The overscale hatch is under finer fills only in the tile style.** The engine applies the S-52 overscale indication (`OVERSC01`, clause 10.1.10) correctly on all outputs ([Architecture](architecture.md)). Only the generated MapLibre style puts the hatch under the finer fills at scale. The PNG, PDF, and ASCII outputs draw in S-52 priority order with no such layer order. Where a finer chart overlaps a coarser chart, the hatch can show through fills that hide it in the style.
+- **SCAMIN gates go to whole zooms outside bucket mode.** With a SCAMIN manifest, the style makes one layer for each value, with the exact fractional zoom. The zoom filter with no manifest and the filter gate mode also use the value of each feature. MapLibre evaluates filters at whole zoom steps, so a feature shows or hides at a whole zoom, not at its exact 1:N scale.
 
-Opening an ENC_ROOT (`Chart.openPath` / `openChartsStreaming`) builds a cheap
-spatial index (band + bbox per chart) and reads a chart's bytes only when a
-metadata or feature query needs them — the catalogue opens in seconds and
-memory stays bounded. It serves metadata and extraction only: tiles and views
-always come from a bake (bake each chart once, then compose on demand).
-Caveats:
+The bake of the `tile57` program runs the same S-101 portrayal as the live chart path, so a baked archive matches the live output. The native PNG and PDF renderer has its own list of gaps: see [Rendering](rendering.md#gaps).
 
-- **Baking is the import step.** The whole NOAA catalogue is a multi-minute
-  one-time bake (`tile57 bake` / `tile57_bake_tree`); a region is far quicker,
-  and re-runs are incremental — only charts whose source changed re-bake.
-- **Index-scan cost.** Opening the whole catalogue as a streaming chart pays a
-  one-time index scan (a few seconds, parsing every chart header).
-- **Low zoom is style-gated.** The generated style's vector-source `minzoom` is
-  the bake's tile floor (default 8), and MapLibre never requests tiles below a
-  source's minzoom — nothing draws below it regardless of the data.
+## The open of an ENC_ROOT
+
+The open of an ENC_ROOT (`Chart.openPath` or `openChartsStreaming`) makes a small spatial index: the band and the bounding box of each chart. It reads the bytes of a chart only when a query of metadata or features needs them. The open takes seconds, and the memory stays within a bound. This open gives metadata and features only. Tiles and views come from a bake: bake each chart one time, then compose.
+
+- **The bake is the import step.** A bake of the full NOAA catalogue takes minutes, one time (`tile57 bake` or `tile57_bake_tree`). A bake of a region takes less time. A second run is incremental: only the charts with a changed source bake again.
+- **The scan of the index takes time.** A streaming open of the full catalogue reads the header of each chart one time. This takes a few seconds.
+- **The style sets the lowest zoom.** The `minzoom` of the vector source of the generated style is the lowest zoom of the bake (default 8). MapLibre asks for no tile below the `minzoom` of a source, so nothing draws below it.

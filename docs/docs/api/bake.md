@@ -1,88 +1,86 @@
----
-title: Bake
-slug: /c-api/bake
----
+# Bake: ENC charts to archives
 
-# Bake: ENC charts → per-chart archives
+The bake is the import step. Each chart bakes to its own PMTiles archive at its compilation scale. The metadata of the archive has the M_COVR coverage, the compilation scale, and the name of the chart. A [compositor](compose.md) then opens the archives and serves each tile (Z, X, Y) on demand.
 
-Tile production is a two-step composite model. First bake each chart to its
-own PMTiles at its compilation scale; the archive embeds the chart's M_COVR
-coverage, compilation scale, and identity in its metadata. Then open a
-**compositor** over the archives and serve any `(z, x, y)` tile on demand —
-the compositor stitches the overlapping charts through an ownership partition,
-handling cross-band zoom (see [Compose](./compose.md)).
+## Bake charts
 
 ```c
-/* Bake ONE chart (+ its .001.. updates, read from disk) to PMTiles bytes over its
- * native band zoom range. Returned in *out/*out_len (free with tile57_free);
- * NULL/0 when the chart produced no tiles. */
 tile57_status tile57_bake_chart_bytes(const char *path, uint8_t **out, size_t *out_len,
-                                     tile57_error *err);
+                                      tile57_error *err);
 
-/* Bake `n` charts IN PARALLEL across up to `workers` threads (a MEMORY bound —
- * pass a small count). out_bytes[i]/out_lens[i] receive chart i's archive or
- * NULL/0; *out_baked (NULL to ignore) counts the charts that produced bytes. */
 tile57_status tile57_bake_charts(const char *const *paths, size_t n, uint32_t workers,
-                                uint8_t **out_bytes, size_t *out_lens,
-                                size_t *out_baked, tile57_error *err);
+                                 uint8_t **out_bytes, size_t *out_lens,
+                                 size_t *out_baked, tile57_error *err);
 
-/* Walk in_dir for *.000 charts and bake each IN PARALLEL to the SAME relative
- * path under out_dir with a .pmtiles extension (+ an <out>.sha sidecar).
- * INCREMENTAL: a chart whose archive is already at least as new as its whole
- * input (.000 + update chain) is skipped, so a re-run over an unchanged tree
- * bakes nothing — *out_baked counts THIS run, and 0 over a warm cache is
- * success. progress (or NULL) fires per chart, possibly from worker threads;
- * returning false CANCELS the bake (at chart granularity — the charts in flight
- * finish). A cancelled bake is TILE57_OK with *out_baked = what it completed. */
 typedef bool (*tile57_bake_progress)(void *ctx, uint32_t done, uint32_t total);
 tile57_status tile57_bake_tree(const char *in_dir, const char *out_dir, uint32_t workers,
                                tile57_bake_progress progress, void *progress_ctx,
                                uint32_t *out_baked, tile57_error *err);
+```
 
-/* Read a PMTiles archive's metadata JSON blob (decompressed); NULL/0 when the
- * archive carries none. A per-chart bake embeds the chart's coverage + cscl +
- * date/name under a "coverage" key. */
+- [`tile57_bake_chart_bytes`](https://beetlebug.org/tile57/reference/tile57_bake_chart_bytes/) bakes one `.000` file and its update files to the bytes of an archive. It gives NULL and 0 when the chart gives no tiles.
+- [`tile57_bake_charts`](https://beetlebug.org/tile57/reference/tile57_bake_charts/) bakes N charts to N archives in memory, on WORKERS threads.
+- [`tile57_bake_tree`](https://beetlebug.org/tile57/reference/tile57_bake_tree/) bakes each `*.000` file below IN_DIR to the same relative path below OUT_DIR, with the extension `.pmtiles` and a file `.sha` beside it. It skips a chart whose archive is as new as the chart and its updates. A second run over a tree with no change bakes nothing and gives `TILE57_OK`.
+
+WORKERS limits the memory. Each thread holds the whole working set of one chart, so give a small count.
+
+The progress callback runs after each chart, from the worker threads. It must be thread-safe. It gives false to stop the bake: the charts in progress finish, and no new chart starts. A stopped bake gives `TILE57_OK`, and `*out_baked` counts the charts that it finished.
+
+## Bake a list or a zip file
+
+```c
+typedef void (*tile57_bake_label)(void *ctx, uint32_t index);
+
+tile57_status tile57_bake_files(const char *const *in_paths, const char *const *out_paths,
+                                size_t n, uint32_t workers,
+                                tile57_bake_progress progress, tile57_bake_label label,
+                                void *progress_ctx, uint32_t *out_baked, tile57_error *err);
+```
+
+- [`tile57_bake_files`](https://beetlebug.org/tile57/reference/tile57_bake_files/) bakes `in_paths[i]` to `out_paths[i]`. You choose the list and its order. The label callback names each finished chart by its index. The call does not skip a chart that has an archive.
+- [`tile57_bake_rasters`](https://beetlebug.org/tile57/reference/tile57_bake_rasters/) bakes BSB/KAP sheets with the same rules. It skips a sheet that it cannot bake. Refer to [Raster charts](../raster-charts.md).
+- [`tile57_zip_list`](https://beetlebug.org/tile57/reference/tile57_zip_list/) lists the entries of a zip file as JSON.
+- [`tile57_bake_zip`](https://beetlebug.org/tile57/reference/tile57_bake_zip/) bakes each chart of a zip file, as `tile57_bake_tree` does for a folder.
+- [`tile57_bake_zip_charts`](https://beetlebug.org/tile57/reference/tile57_bake_zip_charts/) and [`tile57_bake_zip_rasters`](https://beetlebug.org/tile57/reference/tile57_bake_zip_rasters/) bake named entries of a zip file to the paths that you give.
+- [`tile57_zip_extract`](https://beetlebug.org/tile57/reference/tile57_zip_extract/) inflates named entries to files, for a file that the engine reads only by its path.
+
+The zip calls inflate each chart when its turn comes. They write no copy of the source to the disk.
+
+## The archive
+
+```c
 tile57_status tile57_pmtiles_metadata(const uint8_t *pmtiles, size_t len,
                                       uint8_t **out, size_t *out_len,
                                       tile57_error *err);
 ```
 
-Every baked feature carries the pick-report properties `class` (object-class
-acronym), `cell` (source chart stem), and `s57` (the full S-57 attribute set as a
-JSON object) — what [`tile57_chart_query`](./render.md#query-the-features-under-a-point-object-query--pick)
-and a host inspector read back.
+[`tile57_pmtiles_metadata`](https://beetlebug.org/tile57/reference/tile57_pmtiles_metadata/) gives the metadata JSON of an archive. The bake puts the coverage, the compilation scale, the date, and the name of the chart in the key `coverage`.
 
-The `tile57 bake <cell.000 | ENC_ROOT> -o out/` CLI produces this structure
-directly: `out/tiles/<STEM>.pmtiles` per chart plus `out/partition.tpart`.
+Each baked feature has the properties of the pick report: `class` (the object class acronym), `cell` (the name of the source chart), and `s57` (the S-57 attributes as a JSON object). [`tile57_chart_query`](render.md#query-the-features-under-a-point) reads them.
 
-## Read raw S-57 source data
+The CLI command `tile57 bake SOURCE -o DIR` writes the same structure: `DIR/STEM/STEM.pmtiles` for each chart, and `DIR/partition.tpart`.
 
-The bake section also reads the source data directly — no handle, no bake — for
-a host's import UI:
+## Read raw S-57 data
+
+These calls read the source data with no handle and no bake, for the import screen of a host:
 
 ```c
-/* Per-chart metadata of the S-57 data at `path` (one .000, updates applied, or a
- * whole ENC_ROOT) as a JSON array: [{"name","scale","edition","update",
- * "issueDate","agency","bbox"}, ...] — a host's chart-database scan. */
 tile57_status tile57_enc_charts(const char *path, uint8_t **out, size_t *out_len,
-                               tile57_error *err);
-
-/* Features for comma-separated object-class acronyms (e.g. "DEPARE,DRGARE") as
- * a GeoJSON FeatureCollection: lon/lat geometry, properties = {"class", plus the
- * full S-57 acronym->value attribute map}. NULL/0 when nothing matched. */
+                                tile57_error *err);
 tile57_status tile57_enc_features(const char *path, const char *classes,
                                   uint8_t **out, size_t *out_len, tile57_error *err);
-
-/* The same over in-memory base .000 bytes (from a zip member, say). */
 tile57_status tile57_enc_features_bytes(const uint8_t *base, size_t len,
                                         const char *classes,
                                         uint8_t **out, size_t *out_len, tile57_error *err);
-
-/* Decode a CATALOG.031 exchange-set catalogue into a JSON array of its CATD
- * entries — file path, longName (chart title), impl (BIN/ASC/TXT), bbox. */
 tile57_status tile57_enc_catalog(const uint8_t *catalog_031, size_t len,
                                  uint8_t **out, size_t *out_len, tile57_error *err);
+tile57_status tile57_inventory_open(const char *path, tile57_inventory **out,
+                                    tile57_error *err);
 ```
 
-The CLI mirrors these as `tile57 cells`, `tile57 features`, and
-`tile57 catalog`.
+- [`tile57_enc_charts`](https://beetlebug.org/tile57/reference/tile57_enc_charts/) gives the metadata of each chart of a `.000` file or of an ENC_ROOT, as a JSON array.
+- [`tile57_enc_features`](https://beetlebug.org/tile57/reference/tile57_enc_features/) gives the features of some object classes, such as `DEPARE,DRGARE`, as GeoJSON. `tile57_enc_features_bytes` reads the bytes of a `.000` file.
+- [`tile57_enc_catalog`](https://beetlebug.org/tile57/reference/tile57_enc_catalog/) decodes a `CATALOG.031` file into a JSON array of its CATD entries.
+- [`tile57_inventory_open`](https://beetlebug.org/tile57/reference/tile57_inventory_open/) lists the files below a path that look like charts, with the kind, the standard, and the metadata of each.
+
+The CLI has the same readers: `tile57 cells`, `tile57 features`, and `tile57 catalog`.

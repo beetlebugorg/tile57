@@ -1,205 +1,127 @@
----
-id: architecture
-title: Architecture
-sidebar_position: 7
----
-
 # Architecture
 
-This page explains how tile57 turns an ENC chart — a *cell*, in the spec's
-vocabulary — into vector tiles, how the codebase is layered, and the memory
-design that keeps it small.
+This page explains how tile57 turns an ENC chart into vector tiles. It also gives the layers of the code and the design of the memory. The S-57 standard calls one chart at one compilation scale a *cell*.
 
 ## The pipeline
 
-A chart flows through these stages, all inside the engine. Both source formats
-converge on the same S-101 feature + attribute records — a native S-101 dataset
-produces them directly; an S-57 chart is adapted into them:
+A chart goes through these stages in the engine. The two source formats give the same S-101 feature and attribute records. A native S-101 dataset gives them directly. The engine converts an S-57 chart into them.
 
-```
+```text
 S-101 ENC (.000)          S-57 ENC cell (.000)
    │ decode 8211             │ decode 8211            src/iso8211/  (iso8211)
    ▼                         ▼
-S-100 spatial + feature   S-57 feature + geometry     src/s57/      (s57)
-   records                   model
-   │ assemble to the         │ adapt S-57 → S-101      src/s101/ native.zig
-   │ S-101 model             │ features                          / adapter.zig
+S-100 spatial and         S-57 feature and            src/s57/      (s57)
+feature records           geometry model
+   │ assemble the            │ convert S-57 to         src/s101/ native.zig
+   │ S-101 model             │ S-101 features                    / adapter.zig
    └───────────┬─────────────┘
                ▼
-S-101 feature + attribute records
-   │  apply S-101 portrayal           src/portray/ + embedded Lua 5.4
-   ▼                            (vendor/S-101_Portrayal-Catalogue)
-portrayal instruction stream
-   │  parse the instruction stream    src/s101/ instructions.zig
+S-101 feature and attribute records
+   │  apply the S-101 portrayal       src/portray/ and embedded Lua 5.4
+   ▼                                  (vendor/S-101_Portrayal-Catalogue)
+portrayal instructions
+   │  parse the instructions          src/s101/ instructions.zig
    ▼
-scene generation                      src/scene/  (project + clip + draw calls)
+scene generation                      src/scene/ (project, clip, draw calls)
    ▼
 render Surface                        src/render/surface.zig
-   ├─► tile surfaces:  MVT / MLT encode + PMTiles    src/tiles/
-   │        + MapLibre style.json + portrayal assets src/style/, src/sprite/
-   └─► pixel surfaces: PNG raster · vector PDF · terminal text (src/render/)
+   ├─► tile surfaces:  MVT or MLT encode, PMTiles      src/tiles/
+   │        MapLibre style.json, portrayal assets      src/style/, src/sprite/
+   └─► pixel surfaces: PNG, vector PDF, terminal text  (src/render/)
 ```
 
-1. **Decode (ISO 8211).** Both S-101 and S-57 charts use the ISO 8211 binary
-   container format; the decoder reads its raw records and fields. The chart
-   format is detected from the file's own record schema.
-2. **Build the S-101 model.** A native S-101 dataset (S-100 Part 10a) is read
-   straight into S-101 feature + attribute records — its own in-band code tables
-   already carry the S-101 class and attribute names, and its complex attributes
-   are explicit, so no conversion is needed. An S-57 chart instead builds the
-   S-57 feature + geometry model (depth areas, buoys, coastlines, …) and adapts
-   it into the same S-101 records. Geometry (assembled from the vector topology)
-   and attributes become a queryable in-memory model either way.
-3. **Apply S-101 portrayal.** The official IHO S-101 Portrayal Catalogue — the
-   real Lua rule files — runs in embedded Lua 5.4 and decides how to draw each
-   feature: symbol, colour, line style, conditional symbology. Zig implements the
-   `Host*` query callbacks the rules call back into (plus a small C shim, since
-   Lua's macros are easiest from C).
-4. **Adapt the instructions.** The portrayal output is turned into simple drawing
-   primitives: filled polygons, stroked lines, symbols, patterns, soundings, text.
-5. **Generate the scene.** Each primitive is projected to web-mercator tile
-   coordinates, clipped (extent 4096, buffer 64), and emitted as *draw calls* on a
-   **Surface** — the backend contract described below.
+1. **Decode ISO 8211.** S-101 and S-57 charts use the binary container format ISO/IEC 8211. The decoder reads its records and fields. The engine finds the format of the chart from the record schema of the file.
+2. **Build the S-101 model.** The engine reads a native S-101 dataset (S-100 Part 10a) straight into S-101 feature and attribute records. The code tables of the dataset have the S-101 names of the classes and the attributes, and its complex attributes are explicit, so it needs no conversion. For an S-57 chart, the engine builds the S-57 feature and geometry model (depth areas, buoys, coastlines, and the other classes), and converts it to the same S-101 records. In both cases, the geometry (from the vector topology) and the attributes go into a model in memory that the engine can query.
+3. **Apply the S-101 portrayal.** The Lua rule files of the IHO S-101 Portrayal Catalogue run in embedded Lua 5.4. They select the symbol, the color, the line style, and the conditional symbology of each feature. Zig gives the `Host*` callbacks that the rules call. A small C shim gives the macros of Lua.
+4. **Convert the instructions.** The engine turns the portrayal output into simple primitives: filled polygons, stroked lines, symbols, patterns, soundings, and text.
+5. **Make the scene.** The engine projects each primitive to Web Mercator tile coordinates, and clips it (extent 4096, buffer 64). Then it sends each primitive as a draw call to a Surface.
 
-### The Surface contract
+### The Surface
 
-Every output format implements one vtable — `Surface`
-(`src/render/surface.zig`). The engine emits *semantic* draw calls (S-52 colour
-tokens, symbol names, raw depths, per-feature display metadata); what happens
-next depends on the listening backend: the **tile surface** serializes the
-semantics into MVT/MLT tiles for a client renderer, the **pixel surface**
-resolves them (tokens → RGB, symbol names → vector outlines) and paints PNG
-raster or deterministic vector PDF, and the **ASCII surface** lowers them to a
-Unicode terminal grid (with optional ANSI colour, or real pixels inline via the
-kitty graphics protocol). One engine, pluggable outputs — see
-[Rendering Engine](./rendering.md).
+Each output format implements one interface: `Surface` (`src/render/surface.zig`). The engine sends draw calls with meaning: S-52 color tokens, symbol names, raw depths, and the display metadata of each feature. The surface that gets the calls decides the output:
 
-### Tile formats: MLT by default, MVT optional
+- The tile surface writes the calls into MVT or MLT tiles for a client renderer.
+- The pixel surface resolves the calls (tokens to RGB, symbol names to vector outlines), and paints a PNG or a vector PDF. The PDF is the same for the same input.
+- The ASCII surface writes the calls to a grid of Unicode characters for a terminal. It can add ANSI colors, or send pixels through the graphics protocol of kitty.
 
-Bakes encode **MLT** ([MapLibre Tile](https://github.com/maplibre/maplibre-tile-spec))
-by default; MapLibre GL JS ≥ 5.12 decodes it natively via the vector source
-`encoding` option, and the generated styles carry that hint. The engine can also
-encode Mapbox Vector Tiles for consumers without an MLT decoder.
-`tile57_info.tile_type` reports which encoding a chart's tiles use, so a
-host hints its renderer correctly.
+[Rendering](rendering.md) gives the details.
 
-### Band handoff (coverage-clipped ownership)
+### Tile formats
 
-Overlapping charts of different compilation scales are resolved per tile to
-the best band. Rather than *carry* a coarser chart's features down into a finer
-band's tiles (the old `smax`-tagged carry-down), the compositor clips each
-chart to the **ownership partition**: at every tile the finer chart's M_COVR
-coverage wins the ground it holds, and a coarser chart renders only where no
-finer chart covers it.
-Band boundaries hand off without holes or double-draws, and there is no
-per-feature handoff tag for the style to gate.
+A bake encodes MLT ([MapLibre Tile](https://github.com/maplibre/maplibre-tile-spec)) by default. MapLibre GL JS 5.12 and later decodes MLT with the option `encoding` of the vector source, and the generated styles set that option. The engine can also encode Mapbox Vector Tiles for a client with no MLT decoder. `tile57_info.tile_type` gives the encoding of the tiles of a chart, so that a host can set the option of its renderer.
+
+### The handoff between bands
+
+Charts of different compilation scales can overlap. For each tile, the compositor uses the best band. It clips each chart to the ownership partition. In each tile, the M_COVR coverage of the finer chart owns its ground, and a coarser chart draws only where no finer chart has coverage. The bands meet with no holes and no double draws, and the style needs no handoff field on the features.
 
 ### Overscale indication (`oscl`)
 
-Per S-52 §10.1.10, every contributing chart's coverage polygon is baked as an
-`OVERSC01` vertical-line hatch tagged `oscl` = the chart's compilation-scale
-denominator. The hatch shows only while the display is *finer* than `1:oscl`,
-and the style sandwiches it between the overscaled and at-scale fill passes so
-finer opaque data occludes a coarser chart's hatch. The `show_overscale`
-mariner toggle (default on) drives its visibility.
+S-52 clause 10.1.10 defines the overscale indication. The bake writes the coverage polygon of each chart as an `OVERSC01` hatch of vertical lines, with the field `oscl` set to the denominator of the compilation scale of the chart. The hatch shows only when the display is finer than 1:`oscl`. The style puts it between the fills of the overscaled charts and the fills at scale, so that the opaque data of a finer chart hides the hatch of a coarser chart. The mariner setting `show_overscale` (default on) shows or hides it.
 
 ## The Zig modules
 
-The stages are separate Zig modules (see `build.zig`), most of them pure (no
-libc/Lua) and target-agnostic:
+Each stage is a Zig module of `build.zig`. Most modules use no libc and build for each target.
 
-| Module | Role |
+| Module | Description |
 |--------|------|
-| `iso8211` | the ISO/IEC 8211 container reader (the bottom layer; std-only) |
-| `s57` | the S-57 chart parser + geometry model (reads 8211 records through `iso8211`) |
-| `s101` | the S-101 catalogue, the native S-101 dataset reader, the S-57 → S-101 adapter, and the portrayal instruction stream |
-| `portray` | the embedded-Lua S-101 runner (links libc) |
-| `tiles` | MVT + MLT encoders, gzip, the PMTiles container, web-mercator tile math |
-| `render` | the Surface contract, the resolver (colours, display gates), and the pixel machinery (Canvas, PNG, PDF, ASCII) |
-| `scene` | S-57 → tile-surface scene generation + the banded ENC_ROOT baker (`bake_enc.zig`) |
-| `style` | the S-101 color tables and line styles, the MapLibre style.json layer set, and the S-52 `mariner` settings model (`mariner.zig`) |
-| `sprite` | the S-101 sprite + area-fill pattern atlases from the catalogue Symbols/AreaFills (SVG raster; links libc) |
+| `iso8211` | The reader of the ISO/IEC 8211 container. It is the bottom layer, and uses only the standard library. |
+| `s57` | The S-57 chart parser and the geometry model. It reads the records through `iso8211`. |
+| `s101` | The S-101 catalogue, the reader of native S-101 datasets, the converter from S-57 to S-101, and the portrayal instructions. |
+| `portray` | The S-101 runner in embedded Lua. It links libc. |
+| `tiles` | The MVT and MLT encoders, gzip, the PMTiles container, and the tile math of Web Mercator. |
+| `render` | The Surface, the resolver (colors and display gates), and the pixel code: Canvas, PNG, PDF, and ASCII. |
+| `geometry` | Integer geometry for the composition: the ownership of each tile. |
+| `coverage` | The coverage of each chart in the metadata of its PMTiles archive: M_COVR, the compilation scale, and the identity. |
+| `compose` | The runtime compositor: any `(z, x, y)` tile from the baked archives and the ownership partition. |
+| `scene` | The scene generation and the banded baker (`bake_enc.zig`). |
+| `style` | The S-101 color tables and line styles, the layers of the MapLibre `style.json`, and the model of the S-52 mariner settings (`mariner.zig`). |
+| `sprite` | The S-101 sprite atlas and the atlas of area fill patterns, from the symbols and area fills of the catalogue. It rasterizes SVG, and links libc. |
+| `raster` | Raster charts: the MBTiles reader (vendored SQLite) and the BSB/KAP decoder. It links libc. |
+| `zipsrc` | The reader of charts in a `.zip` file, one entry at a time. |
+| `auxfiles` | The text and picture files that a feature names (TXTDSC, NTXTDS, PICREP). |
+| `errors` | The errors of the engine. The C ABI maps each error to a `tile57_status`. |
+| `engine` | The pure modules in one import. It is the root of the tests. |
+| `tile57` | The public API (`src/tile57.zig`). |
 
-The `style` and `sprite` modules generate the S-101/S-52 portrayal assets — color
-tables, line styles, sprites, and patterns — from the S-101 Portrayal Catalogue.
-They read the catalogue bytes as input rather than importing `s101`, so they stay
-independent modules a caller can grab on their own.
-| `engine` | the pure packages re-exported as one import (the test root) |
-| `tile57` | the curated public surface (`src/tile57.zig`) |
+The `style` and `sprite` modules make the portrayal assets from the S-101 Portrayal Catalogue: color tables, line styles, sprites, and patterns. They read the bytes of the catalogue as input and do not import `s101`. A caller can use each of them alone.
 
-`portray` and `sprite` are the only modules that link libc, and neither is
-imported by the pure test build. The C ABI (`src/capi.zig`) is a thin shim over
-the same Zig API as the `tile57` module.
+`portray`, `sprite`, and `raster` are the modules that link libc. The pure test build does not import them. The C ABI (`src/capi.zig`) is a thin layer over the same Zig API as the module `tile57`.
 
-## The layering: chart / compose / style
+## The layers of the API
 
-The public surface composes the packages into high-level entry points:
+The public API joins the modules into these entry points:
 
-- **`Chart`** — ONE open chart, no composition. Open a baked **PMTiles** archive
-  (`openPmtilesPath`, mmap'd; `openBytes`) or a live chart (`openBytes` on `.000`
-  bytes), then take its outputs: view renders (`renderView` — PNG, PDF, or a
-  callback canvas; `renderSurfaceView` — world-space GPU callbacks), the cursor
-  pick (`queryPoint`), the metadata getters, and — for an archive — its stored
-  tiles verbatim through `pmtilesReader()`. In the C ABI: `tile57_chart_tile` /
-  `tile57_chart_png` / `tile57_chart_pdf` / `tile57_chart_canvas` / `tile57_chart_surface` /
-  `tile57_chart_query`. A streaming ENC_ROOT open (`openPath` / `openCharts` /
-  `openChartsStreaming`) is the metadata + extraction view of raw source data
-  (the C `tile57_enc_*` readers); it serves no tiles or renders.
-- **Tile production** — bake each chart to its own PMTiles at its compilation scale
-  (`tile57_bake_chart_bytes`, which runs the banded bake engine `scene/bake_enc.zig`
-  on a single chart), then a runtime **compositor** stitches the overlapping charts
-  through an ownership partition and offers the SAME outputs as a chart, composed:
-  `tile57_compose_tile` for any `(z, x, y)` on demand, `tile57_compose_png` /
-  `_pdf` / `_canvas` / `_surface` / `_query` for composed views and the composed
-  pick. Baking is strictly per-chart: one chart, one archive.
-- **`style.build`** (`style/maplibre.zig`) + **`style`** / **`sprite`** —
-  generate the MapLibre style and the portrayal assets it references
-  (`tile57_style_build` / `tile57_bake_assets` in the C ABI).
+- **`Chart`**: one open chart, with no composition. Open a baked PMTiles archive with `openPmtilesPath` (mapped into memory) or `openBytes`. Then get its outputs:
+  - views: `renderView` (PNG, PDF, or a callback canvas) and `renderSurfaceView` (GPU callbacks in world space),
+  - the pick: `queryPoint`,
+  - the metadata getters,
+  - for an archive, its stored tiles through `pmtilesReader()`.
 
-## The memory design
+  In the C ABI, these are `tile57_chart_tile`, `tile57_chart_png`, `tile57_chart_pdf`, `tile57_chart_canvas`, `tile57_chart_surface`, and `tile57_chart_query`. A streaming open of an ENC_ROOT (`openPath`, `openCharts`, `openChartsStreaming`) gives the metadata and the features of the raw source data, as the C readers `tile57_enc_*` do. It gives no tiles and no renders.
+- **Tiles**: bake each chart to its own PMTiles archive at its compilation scale (`tile57_bake_chart_bytes` runs the banded baker `scene/bake_enc.zig` on one chart). Then a runtime compositor joins the overlapping charts through an ownership partition. It gives the same outputs as a chart, composed: `tile57_compose_tile` for any `(z, x, y)`, and `tile57_compose_png`, `_pdf`, `_canvas`, `_surface`, and `_query` for views and the pick. A bake is always one chart to one archive.
+- **The style and the assets**: `style.build` (`style/maplibre.zig`), `style`, and `sprite`. They make the MapLibre style and its portrayal assets (`tile57_style_build` and `tile57_bake_assets` in the C ABI).
 
-tile57 is built to hold only its working set:
+## The design of the memory
 
-- **Lazy per-chart reads.** An ENC_ROOT is opened by scanning each chart's
-  header for a cheap spatial index (band + bbox). A chart's bytes are read and
-  parsed
-  only when a metadata or feature query needs them, then released under an LRU
-  bound.
-- **Ownership, not overlays.** Overlapping charts of different compilation
-  scales are resolved by the precomputed ownership partition — each tile's
-  ground belongs to exactly one chart per band, so composing never loads every
-  overlapping chart.
-- **Streaming open.** `openChartsStreaming` (and its on-disk driver `openPath`,
-  which backs the C `tile57_enc_*` readers) take per-chart metadata (bbox +
-  scale) plus a reader; a chart's bytes are read only on demand and freed on
-  eviction. A
-  host then holds only the working set's bytes, not the whole catalogue — the
-  right choice for a large ENC_ROOT.
-- **Per-chart bakes.** Each chart bakes independently at its own compilation
-  scale, so a bake holds a single chart's parsed data at a time — memory
-  doesn't grow with the size of the catalogue.
-- **Tile cache.** Generated/decoded tiles are memoized per chart (keyed
-  `z<<48 | x<<24 | y`) and released with the chart, so a long-running host bounds
-  memory by closing charts it no longer renders.
+tile57 holds only the data of the current work:
 
-## The live-composite bake
+- **Each chart is read when needed.** The open of an ENC_ROOT reads the header of each chart into a small spatial index (the band and the bounding box). The engine reads and parses the bytes of a chart only when a query of metadata or features needs them. An LRU bound frees them.
+- **Ownership, not layers.** The ownership partition resolves the charts of different compilation scales that overlap. In each band, one chart owns each part of the ground of a tile, so the composition does not load each chart that overlaps.
+- **A streaming open.** `openChartsStreaming` and its driver for files, `openPath`, take the metadata of each chart (bounding box and scale) and a reader. The C readers `tile57_enc_*` use `openPath`. The engine reads the bytes of a chart only on demand, and frees them when the chart leaves the cache. A host holds only the bytes of the current work. Use this open for a large ENC_ROOT.
+- **One bake for each chart.** Each chart bakes alone at its own compilation scale. A bake holds the parsed data of one chart at a time, so the memory does not grow with the size of the catalogue.
+- **A tile cache.** The engine keeps the tiles that it makes or decodes in a cache of each chart, with the key `z<<48 | x<<24 | y`. The cache goes with the chart. A host that runs for a long time closes the charts that it no longer renders.
 
-One `bake` command (`tile57 bake <cell.000 | ENC_ROOT | chart.KAP | BSB_ROOT> -o out/`) writes the
-live-composite structure — per-chart tiles plus the ownership partition a runtime
-compositor serves them from:
+## The bake
 
-```
+The command `tile57 bake SOURCE -o DIR` writes the structure that the compositor reads: one archive for each chart, and the ownership partition.
+
+```text
 out/
-  tiles/US5MD1MC.pmtiles    one PMTiles per chart, baked at its compilation scale
-  tiles/US4MD81M.pmtiles       (M_COVR coverage embedded in each archive's metadata)
-  partition.tpart           the ownership partition: which chart renders which ground
+  US5MD1MC/US5MD1MC.pmtiles       one archive for each chart, at its compilation scale
+  US5MD1MC/US5MD1MC.pmtiles.sha   the hash of the archive
+  partition.tpart                 the ownership partition: the chart of each part of the ground
 ```
 
-There is no merged archive: any `(z, x, y)` tile is composed from the overlapping
-charts on demand (`tile57_compose_tile`), so re-baking one chart doesn't
-rewrite the whole ENC_ROOT. The portrayal assets are generated separately (`tile57 assets` /
-`style`); the tiles carry S-52 colour **tokens**, never RGB, and both halves come
-from the *same* S-101 catalogue, so they cannot drift. The tile-schema vocabulary
-(`tile57/2`) is the contract a renderer checks.
+There is no merged archive. The compositor makes any `(z, x, y)` tile from the overlapping charts on demand (`tile57_compose_tile`). A new bake of one chart does not write the full ENC_ROOT again. The portrayal assets come from separate commands (`tile57 assets`, `tile57 style`). The tiles have S-52 color tokens, not RGB. The tiles and the assets come from the same S-101 catalogue, so they match. A renderer checks the version of the schema (`tile57/2`).
 
-See the [**Tile Schema**](./tile-schema.md) for the vector-tile layer contract.
+[Tile schema](tile-schema.md) gives the layers and the fields of the tiles.

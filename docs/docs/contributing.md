@@ -1,111 +1,63 @@
----
-id: contributing
-title: Contributing
-slug: /contributing
-sidebar_position: 11
----
-
 # Contributing
 
-tile57 is an **AI-first project**: it is built with AI assistance, and the most
-valuable contribution is usually a clear description of what you want — a
-requirement or a prototype — rather than finished code. That is not a barrier to
-entry; it is the fastest path from an idea to a working feature here.
+tile57 is built with AI assistance. The most useful contribution is a clear requirement or a prototype of what you want. A patch is welcome too.
 
-## AI-First Development
+A chart engine needs the correct reading of the specs: IHO S-101, S-57, the S-101 Portrayal Catalogue, and the S-52 display. A precise requirement names the rule, the object class, and the expected look of the chart. A screenshot of a wrong portrayal, a small ENC cell that shows a bug, or a sketch of an API gives the intent fast. A person reviews each change for correctness and safety. Each change keeps the rule that the engine is [not for navigation](limitations.md).
 
-This project is built with AI assistance. We encourage contributors to use AI tools
-for development and to contribute by providing clear requirements and/or a prototype
-of what they'd like rather than code.
+## Report a bug
 
-Why this works well for a chart engine:
+Open a [GitHub issue](https://github.com/beetlebugorg/tile57/issues). Give these facts:
 
-- **The spec is the hard part, not the typing.** tile57 implements IHO S-101 / S-57
-  decoding, the S-101 Portrayal Catalogue, and S-52 display. Most of the effort is
-  interpreting the spec correctly — and a precise requirement (which rule, which
-  object class, what the chart should look like) is exactly what turns into a correct
-  implementation.
-- **A prototype communicates faster than prose.** A screenshot of the wrong
-  portrayal, a small ENC cell that reproduces a bug, or a rough sketch of the API you
-  wish existed tells us more than a paragraph.
-- **Humans review everything.** AI-assisted changes are reviewed for correctness and
-  safety before they land — and this being a chart engine, **[not for
-  navigation](./limitations.md)** is a standing constraint on every change.
+- **The expected result.** If you can, name the S-52 or S-101 rule, or attach a reference image of the correct portrayal.
+- **The actual result.** Attach a screenshot, the PNG, PDF, or ASCII output, or the console output.
+- **The steps.** Give the smallest ENC cell, or the name of a public NOAA or IHO cell, and the exact command or call. For example: `tile57 png CELL.000 --view LON,LAT,ZOOM --size WxH -o out.png`.
+- **The environment.** Give the OS, the Zig version, native or WebAssembly, and the tile57 version (`tile57 version` or `tile57_version()`).
 
-## Ways to contribute
+## Ask for a feature
 
-### 1. Report an issue
+A new feature starts best as a requirement or a prototype. Describe the result. A good request has these parts:
 
-Open a [GitHub issue](https://github.com/beetlebugorg/tile57/issues). A good bug
-report includes:
+- **The problem.** What you want to do, and why the engine cannot do it.
+- **The behavior.** The output or the API that you expect: a target image, the tiles or the PNG, or a function signature.
+- **The spec.** The sections of S-101, S-52, or S-57, or the object classes. If you do not know them, the maintainers find them.
+- **Examples.** The input (a cell and a view) and the expected output, with the edge cases.
+- **The test.** How to see that it works: a rule that portrays with no error, a render that matches a reference, or a cell that decodes.
 
-- **What you expected** — ideally with the relevant S-52 / S-101 rule or a reference
-  image of the correct portrayal.
-- **What happened instead** — a screenshot, the PNG/PDF/ASCII output, or the console
-  output.
-- **How to reproduce** — the smallest ENC cell (or a public NOAA/IHO cell name) and
-  the exact command or call: e.g. `tile57 png <cell> --view <lon,lat,z> --size WxH`.
-- **Environment** — OS, Zig version, native vs. WASM, and the tile57 version
-  (`tile57_version()` / `tile57 --version`).
+A prototype can be a script, a style that you changed by hand, a mock of the API, or an image with marks on the faults.
 
-### 2. Request a feature (the preferred path)
+## Send code
 
-The most useful contribution is a **clear requirement or a prototype** of what you'd
-like. This is how new features are best started here — describe the outcome and let
-the implementation follow. A strong request covers:
+A pull request is welcome:
 
-- **Problem & context** — what you're trying to do and why the engine can't do it yet.
-- **Proposed behaviour** — what the output or API should be. Concrete beats abstract:
-  a target image, the exact tiles/PNG you'd expect, or the function signature you want.
-- **Spec references** — the S-101/S-52/S-57 sections or object classes involved, if
-  you know them (we'll find them if you don't).
-- **Examples** — input (a cell, a view) → expected output, including edge cases.
-- **Done when** — how we'll both know it works: a rule that portrays without error, a
-  reference render that matches, a cell that now decodes.
+1. Keep the change small, and give its intent. Link the issue or the requirement.
+2. Build and test it: `zig build` and `zig build test` ([Installation](installation.md)).
+3. Expect a review for correctness and safety.
 
-A rough prototype counts as a requirement: a script, a hand-edited style, a mock of
-the API, or an image marked up with what's wrong — anything that pins down the intent.
+When a change adds or renames a command of the `tile57` program or a function of the C API, add or change its entry in `docs/reference/`. The check `tools/ref-coverage.tcl` fails when a command or a function has no entry ([docs/reference/README.md](https://github.com/beetlebugorg/tile57/blob/main/docs/reference/README.md)).
 
-### 3. Contribute code
+## Make a release
 
-Direct pull requests are welcome. Please:
+The version is in three files. It must be the same in each file and in the tag. The release build checks the three files, and stops when they differ:
 
-- Keep the change focused and describe the intent (link the issue/requirement it
-  addresses).
-- Build and test locally — `zig build && zig build test` (see
-  [Installation](./installation.md)).
-- Expect review for correctness and safety, the same as AI-assisted changes.
+- `build.zig.zon`: `.version`
+- `src/tile57.zig`: `pub const version`
+- `tools/common.zig`: `pub const VERSION`
 
-## Cutting a release
-
-The version lives in three files and has to agree with the tag — the release
-build checks all three and stops if they diverge:
-
-- `build.zig.zon` — `.version`
-- `src/tile57.zig` — `pub const version`
-- `tools/common.zig` — `pub const VERSION`
-
-Bump them, commit, then tag and push:
+Change the three files and commit. Then tag and push:
 
 ```sh
-git tag v0.4.0 && git push origin v0.4.0
+git tag v0.4.0
+git push origin v0.4.0
 ```
 
-`.github/workflows/release.yml` builds macOS, Linux and Windows on x86-64 and
-arm64, attaches the archives, the `.deb`s and `SHA256SUMS` to a GitHub release,
-and updates the Homebrew tap. A tag with a suffix — `v0.4.0-rc1` — publishes as
-a prerelease and leaves the tap alone; use one to exercise the matrix before the
-real tag. `scripts/package-release.sh <version> <target>` produces the same
-archive locally after a `zig build`.
+The workflow `.github/workflows/release.yml` builds for macOS, Linux, and Windows, on x86-64 and arm64. It attaches the archives, the `.deb` files, and `SHA256SUMS` to a GitHub release, and updates the Homebrew tap. A tag with a suffix, such as `v0.4.0-rc1`, makes a prerelease and does not change the tap. Use such a tag to test the build matrix before the real tag. `scripts/package-release.sh VERSION TARGET` makes the same archive on your machine after `zig build`.
 
-The tap lives in [beetlebugorg/homebrew-tap](https://github.com/beetlebugorg/homebrew-tap)
-and its formula is generated, not hand-edited; the release workflow needs a
-`HOMEBREW_TAP_TOKEN` secret with write access to it.
+The tap is [beetlebugorg/homebrew-tap](https://github.com/beetlebugorg/homebrew-tap). The release workflow writes its formula. The workflow needs the secret `HOMEBREW_TAP_TOKEN` with write access to the tap.
 
 ## The process
 
-1. **Open** an issue or a requirement/prototype.
-2. **Discuss** — we refine the requirement together on the issue.
-3. **Implement** — often AI-assisted, always human-reviewed.
-4. **Verify** — tests, and where portrayal is involved, a reference render.
-5. **Document** — the relevant page under [Docs](./intro.md) is updated with the change.
+1. Open an issue, a requirement, or a prototype.
+2. Make the requirement precise with the maintainers on the issue.
+3. Write the change. AI can write it, and a person reviews it.
+4. Test the change. For a change of the portrayal, compare a render with a reference.
+5. Update the page of the docs for the change.

@@ -1,50 +1,26 @@
----
-id: c-api
-title: C API
-sidebar_position: 6
----
-
 # C API
 
-`libtile57.a` exposes the whole engine behind a thin C ABI —
-[`include/tile57.h`](../../include/tile57.h), prefix `tile57_`. It is a shim over
-the [Zig API](./zig-api.md); the two stay in lock-step.
+The library `libtile57.a` has the whole engine behind a C ABI: the header [`include/tile57.h`](https://github.com/beetlebugorg/tile57/blob/main/include/tile57.h), with the prefix `tile57_`. The C API is a layer over the [Zig API](zig-api.md), and the two have the same shape.
 
-The pipeline is three stages, and the header (and these pages) are organised the
-same way:
+The engine works in two steps: bake, then compose (or bake, then render). Each source chart bakes one time to its own archive. Each output comes from the baked archives. The header and these pages follow the same order:
 
-- **[Bake](./api/bake.md)** — ENC source data in, per-chart PMTiles out. Each chart
-  bakes to its own archive at its own compilation scale, with its M_COVR coverage +
-  scale embedded in the archive metadata. The bake page also carries the raw-source
-  readers (chart inventory, feature extraction, exchange-set catalogue).
-- **[Render](./api/render.md)** — a **`tile57`** chart handle opens ONE baked archive
-  and answers for it with NO composition: metadata (info / SCAMIN / coverage), its
-  stored tiles verbatim (`tile57_chart_tile` — the primitive for writing your own
-  compositor), the S-52 cursor pick, and the render surfaces (PNG / PDF, host vector
-  callbacks, the draw-ready GPU scene, canvas, cross-view labels).
-- **[Compose](./api/compose.md)** — a **`tile57_compose`** handle stitches MANY open
-  charts through the ownership partition and offers the SAME output set, composed:
-  `tile57_compose_tile` (what a live tile server hands its HTTP layer — the bytes are
-  MapLibre Tiles), `_png`, `_pdf`, `_canvas`, `_surface`, `_query`.
+- [Bake](api/bake.md): ENC source data in, one PMTiles archive for each chart out. Each archive has the M_COVR coverage and the compilation scale of its chart in its metadata. The page also has the readers of raw source data: the list of charts, the extraction of features, and the catalogue of an exchange set.
+- [Render](api/render.md): a `tile57_chart` handle opens one baked archive, with no composition. It gives the metadata, its stored tiles (`tile57_chart_tile`), the S-52 cursor pick, and the render surfaces: PNG, PDF, callbacks, GPU buffers, and labels.
+- [Compose](api/compose.md): a `tile57_compose` handle joins many open charts through the ownership partition. It gives the same outputs as a chart: `tile57_compose_tile`, `_png`, `_pdf`, `_canvas`, `_surface`, and `_query`.
 
-Everything is **bake, then compose** (or bake, then render): source charts
-bake once to per-chart archives; every output is produced from baked archives.
+Two more parts complete the API. The [MapLibre style](api/style.md) turns the S-52 display settings of the mariner into a style JSON. The [portrayal assets](api/assets.md) are the colour tables and the atlases of sprites, patterns, and glyphs that the style uses.
 
-Style + portrayal-asset generation rounds out the surface: the mariner's S-52
-display options become a concrete [MapLibre style](./api/style.md) JSON plus the
-[colortables and sprite / pattern / glyph atlases](./api/assets.md) it references.
+The rules of [errors and lifecycle](api/errors-lifecycle.md) apply to each call on each page: the status and the error struct, the lifetime and the threads of a handle, `tile57_warmup`, and `tile57_free`.
 
-The [errors & lifecycle](./api/errors-lifecycle.md) conventions — the status/error
-protocol, handle lifetime + threading, `tile57_warmup`, and `tile57_free` — apply to
-every call on every page below.
+The [reference](https://beetlebug.org/tile57/reference/) has one entry for each function of the header.
 
 ## Sections
 
-| Page | What it covers |
-|------|----------------|
-| [Errors & lifecycle](./api/errors-lifecycle.md) | `tile57_status` / `tile57_error`, handle lifetime + threading, `tile57_warmup`, `tile57_free`, diagnostics, versioning |
-| [Bake](./api/bake.md) | charts → per-chart PMTiles archives; the raw S-57 source readers |
-| [Render](./api/render.md) | the `tile57_chart` handle, the cursor pick, and every render surface (PNG / PDF, host vector callbacks, draw-ready GPU scene, canvas, cross-view labels) |
-| [Compose](./api/compose.md) | the `tile57_compose` handle — many charts stitched into one composed output set |
-| [Portrayal assets](./api/assets.md) | colour tables, line styles, sprite + pattern + SDF-glyph atlases |
-| [MapLibre style](./api/style.md) | the `tile57_mariner` options → a concrete style JSON, plus flicker-free style diffs |
+| Page | Description |
+|---|---|
+| [Errors and lifecycle](api/errors-lifecycle.md) | `tile57_status` and `tile57_error`, the lifetime and the threads of a handle, `tile57_warmup`, `tile57_free`, the diagnostics, and the versions. |
+| [Bake](api/bake.md) | Charts to archives, and the readers of raw S-57 data. |
+| [Render](api/render.md) | The `tile57_chart` handle, the cursor pick, and each render surface. |
+| [Compose](api/compose.md) | The `tile57_compose` handle: many charts in, one set of outputs. |
+| [Portrayal assets](api/assets.md) | The colour tables, the line styles, and the atlases of sprites, patterns, and SDF glyphs. |
+| [MapLibre style](api/style.md) | The `tile57_mariner` settings to a style JSON, and the changes between two styles. |

@@ -1,62 +1,41 @@
-# GPU Rendering
+# GPU rendering
 
-[Rendering Engine](./rendering.md) describes how tile57 draws a finished
-chart on the CPU. This page is the other path: handing a GPU everything it needs
-to draw an S-52 chart at 60 fps, and nothing it doesn't.
+[Rendering](rendering.md) explains how tile57 draws a finished chart on the CPU. This page gives the other path: a GPU host that draws an S-52 chart at 60 frames per second. The engine gives the host the data that it needs, and no more.
 
-## The one-paragraph version
+## Summary
 
-The engine portrays a whole view into **draw-ready buffers** — geometry already
-triangulated, already in S-52 paint order, already split into ranges that each
-draw with one pipeline — and also owns the **shaders** that read those buffers,
-the **uniform block** they read alongside, and the **batcher** that turns ranges
-into draw calls. A host uploads the buffers once, then each frame fills in a
-uniform from its camera, asks for the batch, and issues the draws. It owns no
-tessellator, no copy of the S-52 ordering rules, and no shader of its own.
+The engine portrays a full view into buffers that are ready to draw. The geometry is triangulated and in S-52 paint order. The buffers have ranges, and one pipeline draws each range. The engine also has these parts:
 
-## What the engine owns, and why
+- The shaders that read the buffers.
+- The uniform block that the shaders read with the buffers.
+- The batcher, which turns the ranges into draw calls.
 
-A GPU host must batch by pipeline, and batching destroys the order the engine
-emitted in. Rebuilding that order correctly means owning a tessellator and a
-copy of the paint rules — a second scene, drifting from the real one. So the
-engine took that over, and then kept taking over each piece that turned out to
-be the same on every backend:
+A host uploads the buffers one time. For each frame, it fills a uniform block from its camera, asks for the batch, and sends the draws. The host has no tessellator, no copy of the S-52 order rules, and no shader of its own.
 
-| Piece | Where | Why it is not the host's |
+## The parts of the engine
+
+A GPU host must group its draws by pipeline, and a group changes the order of the calls. To make the order correct again, a host needs a tessellator and a copy of the paint rules: a second scene that can differ from the real one. For this reason, the engine has these parts:
+
+| Part | Location | Reason |
 |---|---|---|
-| Vertex, quad, range buffers | `render/gpu.zig`, `tile57_gpu_scene` | Tessellation and paint order are S-52 |
-| The uniform block | `render/gpu.zig`, `tile57_gpu_uniforms` | It is the other half of the vertex contract |
-| The shaders | [`shaders/`](https://github.com/beetlebugorg/tile57/tree/main/shaders) | They read the layouts above |
-| Range → draw call | `render/batch.zig`, `tile57_gpu_batch` | It is a reading of `kind`/`prim`/`atlas`/`pattern` |
+| The buffers of vertices, quads, and ranges | `render/gpu.zig`, `tile57_gpu_scene` | Tessellation and paint order are S-52 rules. |
+| The uniform block | `render/gpu.zig`, `tile57_gpu_uniforms` | It is the other half of the vertex contract. |
+| The shaders | [`shaders/`](https://github.com/beetlebugorg/tile57/tree/main/shaders) | They read the layouts above. |
+| The draw call of a range | `render/batch.zig`, `tile57_gpu_batch` | It reads `kind`, `prim`, `atlas`, and `pattern` of the range. |
 
-What stays with the host is what the engine genuinely cannot know: its device,
-its pipeline objects, its textures, its command encoder, its swapchain — and
-the per-frame *values* in the uniform block, which come from a camera the engine
-never sees.
+The host keeps the parts that the engine cannot know: its device, its pipeline objects, its textures, its command encoder, and its swapchain. It also keeps the values of the uniform block for each frame, because they come from a camera that the engine does not see.
 
-That division is not theoretical. Every row above except the first started life
-in a host, written three times for three backends, and each one had already
-drifted by the time it moved: two backends documented the uniform's `color` as
-an SDF halo colour and the third as a flat fill colour (the shaders only ever
-read it as the halo); one backend never merged draws at all, issuing one per
-range where the others issued one per run.
+## The parts
 
-## The pieces
+### 1. The buffers
 
-### 1. Draw-ready buffers
+`tile57_chart_gpu_scene` (or `tile57_compose_gpu_scene` for a full library) portrays a view into one scene. [GPU scenes](api/render.md#draw-ready-gpu-scenes-batched-buffers) gives each field of the structs.
 
-`tile57_chart_gpu_scene` (or `tile57_compose_gpu_scene` for a whole library)
-portrays a view into one scene. The structs are documented field by field in
-[Draw-ready GPU scenes](./api/render.md#draw-ready-gpu-scenes-batched-buffers).
-
-The whole view builds into **one** scene, which is what lets labels declutter
-across it — a name cannot collide with itself over a tile seam.
+The full view builds into one scene. For this reason, the labels can declutter across the view: a name cannot collide with itself over the edge of a tile.
 
 ### 2. The uniform block
 
-`tile57_gpu_uniforms` is 128 bytes, and its layout is not the host's to choose:
-the shaders below read exactly this, and a host that lays it out differently
-gets silently wrong shading rather than an error.
+`tile57_gpu_uniforms` has 128 bytes. The host cannot change its layout: the shaders read this layout. A host with another layout gets wrong shading and no error.
 
 ```c
 typedef struct {
@@ -73,49 +52,33 @@ typedef struct {
 } tile57_gpu_uniforms;
 ```
 
-The engine never fills this in — every field is per-frame host state. Three of
-them vary *per draw* rather than per frame, and the batcher tells you what to
-put there: `cat_mask` (soundings), `color` (label halos) and `cell_px`
-(patterns). Everything else you set once per frame from your camera.
+The engine fills no field of this struct. Each field is a value of the host for a frame. Three fields change for each draw, and the batcher gives their values: `cat_mask` (soundings), `color` (label halos), and `cell_px` (patterns). Set the other fields one time for each frame, from the camera.
 
-Two fields are worth understanding rather than copying:
-
-- **`px_to_clip` and `size_scale`** drive the second, screen-space channel of
-  every vertex (`ox`/`oy`). Geometry rides the chart; that channel holds a
-  symbol at a constant on-screen size while its anchor moves — which is why a
-  zoom needs no re-tessellation.
-- **`current_scale` and `cat_mask`** are the visibility gates, tested in the
-  vertex shader against each vertex's `scamin` and `disp_cat`. Baking them into
-  a scene would force a rebuild on every zoom or category toggle.
+- `px_to_clip` and `size_scale` drive the second channel of each vertex (`ox` and `oy`), in screen space. The geometry moves with the chart. This channel keeps a symbol at a constant size on the screen while its anchor moves. For this reason, a zoom needs no new tessellation.
+- `current_scale` and `cat_mask` are the visibility gates. The vertex shader tests them against the `scamin` and the `disp_cat` of each vertex. A scene with these values in it needs a new build for each zoom and for each change of a category.
 
 ### 3. The shaders
 
-[`shaders/`](https://github.com/beetlebugorg/tile57/tree/main/shaders) carries
-the reference programs in two languages: `lookout.metal` for Metal (compiled at
-runtime from source) and `vk/*.vert` / `vk/*.frag` with pre-compiled `vk/*.spv`
-for Vulkan and SDL_GPU. One `.spv` set serves both Vulkan-flavoured backends —
-the raw-Vulkan pipeline layout mirrors SDL_GPU's set numbering (vertex UBO set
-1, fragment sampler set 2, fragment UBO set 3).
+[`shaders/`](https://github.com/beetlebugorg/tile57/tree/main/shaders) has the reference programs:
+
+- `lookout.metal` for Metal, compiled at run time from the source.
+- `vk/*.vert` and `vk/*.frag` in GLSL, with the compiled `vk/*.spv` for Vulkan and SDL_GPU. The Vulkan pipeline layout uses the set numbers of SDL_GPU (vertex UBO set 1, fragment sampler set 2, fragment UBO set 3), so one `.spv` set serves both backends.
+- `lookout.hlsl` for HLSL.
 
 There are four pipelines:
 
-| Pipeline | Draws | Colour from |
+| Pipeline | Draws | Color |
 |---|---|---|
-| chart | flat-colour triangles | per vertex |
-| pattern | area fills tiled from a cell texture | per vertex, modulated by the cell |
-| sprite | symbol quads | the sprite atlas |
-| SDF | label glyphs, with halo tiers | per vertex, haloed with the uniform's `color` |
+| chart | Triangles of flat color. | From each vertex. |
+| pattern | Area fills from the cell texture of a pattern. | From each vertex, with the cell. |
+| sprite | Symbol quads. | From the sprite atlas. |
+| SDF | Label glyphs, with the halo tiers. | From each vertex, with a halo of the `color` of the uniform block. |
 
-A Zig consumer gets them from the package with `dep.path("shaders/...")`; any
-other build can read them out of the source tree. They are reference
-implementations — a host with its own shading language ports them, and the
-layouts above are the contract it must honour.
+A Zig program gets the shaders from the package with `dep.path("shaders/...")`. Another build reads them from the source tree. They are reference programs. A host with another shading language ports them, and keeps the layouts above.
 
 ### 4. The batcher
 
-Ranges arrive in paint order, but a host still has to decide, per range, which
-pipeline draws it, which atlas it samples, what the uniform should say, and
-whether it folds into the previous draw. `tile57_gpu_batch` is that decision:
+The ranges come in paint order. For each range, a host must still select the pipeline, the atlas, and the values of the uniform block, and decide whether the range joins the draw before it. `tile57_gpu_batch` makes these decisions:
 
 ```c
 size_t tile57_gpu_batch(const tile57_gpu_range *ranges, size_t range_count,
@@ -123,9 +86,7 @@ size_t tile57_gpu_batch(const tile57_gpu_range *ranges, size_t range_count,
                         tile57_gpu_draw *out, size_t out_cap);
 ```
 
-It takes only the ranges — no vertex, quad or pattern buffer — so a host that
-keeps just its uploaded ranges need not hold a whole scene alive to ask. It
-allocates nothing and touches no GPU.
+It takes only the ranges, and no buffer of vertices, quads, or patterns. A host that keeps only its uploaded ranges does not need to keep a full scene. The batcher allocates no memory and uses no GPU.
 
 ```c
 typedef struct {
@@ -148,51 +109,46 @@ typedef struct {
 } tile57_gpu_draw;
 ```
 
-Sizing `out`: `range_count` is always safe, since draws only ever merge, never
-split. A return greater than `out_cap` means the buffer was too small and
-**nothing** should be drawn from it — a truncated batch is missing chart,
-silently. Pass `out = NULL` to ask for the count alone.
+The size of `out`: `range_count` is always sufficient, because the batcher joins draws and never splits them. A result larger than `out_cap` means that the buffer is too small. In that case, draw nothing from the buffer: a cut batch has no error and is missing parts of the chart. Give `out = NULL` to get the count only.
 
-`atlas_have` is how the engine knows what you managed to upload. A missing bold
-or italic glyph tier falls back to the regular glyph atlas; a missing regular
-atlas or sprite sheet drops those ranges, because there is nothing to sample.
+`atlas_have` tells the engine which atlases the host uploaded. A missing bold or italic glyph tier falls back to the regular glyph atlas. With no regular atlas or no sprite sheet, the batcher drops the ranges that need it, because there is nothing to sample.
 
-## Drawing a frame
+## Draw a frame
 
 ```c
-/* Once, at startup: bake the atlases at your display density and upload them.
- * Pass the SAME pixel_ratio to tile57_bake_sprite_mln and to the scene call,
- * or the sprite UVs will not index your texture. */
+/* One time, at the start: bake the atlases at the density of the display, and
+ * upload them. Give the SAME pixel_ratio to tile57_bake_sprite_mln and to the
+ * scene call. With another value, the sprite UVs do not match the texture. */
 
-/* Once per rebuild (a pan or zoom out of the built area): */
+/* For each new scene (a pan or a zoom out of the built area): */
 tile57_gpu_scene scene;
 tile57_chart_gpu_scene(chart, lon, lat, zoom, w, h, &mariner, density, &scene, &err);
 upload(scene.vertices, scene.indices, scene.quads);   /* your buffers */
-keep_a_copy(scene.ranges, scene.range_count);         /* the batcher needs these */
-tile57_gpu_scene_free(&scene);                        /* pointers are borrowed */
+keep_a_copy(scene.ranges, scene.range_count);         /* the batcher needs them */
+tile57_gpu_scene_free(&scene);
 
-/* Every frame: */
+/* For each frame: */
 tile57_gpu_uniforms u = {0};
 fill_from_camera(&u);                                  /* mvp, px_to_clip, gates */
 
 tile57_gpu_batch_opts opts = {
-    .text_on = mariner.show_text, .sound_on = mariner.show_soundings,
+    .text_on = mariner.text_names || mariner.text_other, .sound_on = mariner.soundings != 0,
     .exclude_opaque_tris = false, .atlas_have = my_atlas_bits,
     .halo = { bg.r, bg.g, bg.b, 1 },
 };
 size_t n = tile57_gpu_batch(ranges, range_count, &opts, draws, draw_cap);
-if (n > draw_cap) return;                              /* never draw a truncated batch */
+if (n > draw_cap) return;                              /* do not draw a cut batch */
 
 for (size_t i = 0; i < n; i++) {
     tile57_gpu_draw d = draws[i];
     tile57_gpu_uniforms du = u;
     du.cat_mask |= d.cat_mask_or;
-    if (d.pipeline == TILE57_GPU_PIPE_SDF) du.color = d.color;
+    if (d.pipeline == TILE57_GPU_PIPE_SDF) memcpy(du.color, d.color, sizeof du.color);
     if (d.pipeline == TILE57_GPU_PIPE_PATTERN) {
-        /* Your texture, so its size is yours to convert. A pattern whose cell
-         * never rasterized draws nothing — the flat fill under it already did. */
+        /* The texture is yours, so convert its size. A pattern with no cell
+         * draws nothing: the flat fill below it drew already. */
         if (!have_cell(d.pattern)) continue;
-        du.cell_px = cell_period_px(d.pattern);
+        set_cell_px(&du, d.pattern);
     }
     bind(pipeline_for(d.pipeline), texture_for(d.atlas));
     push_uniform(&du);
@@ -200,45 +156,16 @@ for (size_t i = 0; i < n; i++) {
 }
 ```
 
-That loop *is* the host obligation. Note what is absent from it: no sorting, no
-tessellation, no decision about what a range means.
+The host must do this loop. The loop has no sort, no tessellation, and no decision about the meaning of a range. The functions `upload`, `keep_a_copy`, `fill_from_camera`, `have_cell`, `set_cell_px`, `bind`, `pipeline_for`, `texture_for`, `push_uniform`, and `draw` are the functions of the host.
 
-## Things worth knowing
+## Rules of the GPU path
 
-**Paint order is the range order.** Ranges arrive sorted by `paint_key`; draw
-them in sequence and the chart is correct. The batcher only ever merges
-*contiguous* ranges that share a draw spec, so merged primitives rasterize in
-the order they would have anyway — and a dropped range breaks contiguity, which
-is what stops a merge from drawing through a gated-off hole.
+- **The paint order is the order of the ranges.** The ranges come sorted by `paint_key`. Draw them in sequence, and the chart is correct. The batcher joins only ranges that are next to each other and have the same draw values. The joined primitives rasterize in their original order. A dropped range breaks the sequence, so a join cannot draw through a hole that a gate made.
+- **The opaque prepass is optional.** A host can first draw the ranges with bit 0 of `flags` (OPAQUE) from front to back, with depth writes. Then the stacked S-52 fills shade about one time for each pixel, not one time for each layer. The `depth` of each vertex gives this order. The correct result depends on the depth, not on the draw order. The pass is an early-Z optimization, not a portrayal rule. If you run it, set `exclude_opaque_tris` to keep those ranges out of the main batch.
+- **The phase of a pattern is fixed to the world.** `anchor_px` is the framebuffer position of the phase origin of the scene, a fixed point of the world between two scenes. A fill does not move under a pan. Scale `cell_px` with the zoom, so that the pattern follows the geometry that the MVP scales.
+- **The host applies the rotation.** The scene call has no rotation parameter. The geometry stays north-up in world space, and the host applies the rotation of the view with `rot_sin` and `rot_cos`. A course-up view that turns all the time needs no new scene. The flag `map_align` of each vertex marks the symbols that turn with the chart.
+- **Check the ABI at the start.** `tile57_abi_gpu_layout()` gives the sizes of the structs of the vertex, the quad, the range, and the uniform block in one value. Compare it with the `sizeof` values of your build when the program starts. A header of another version of the library gives a bad picture and no error: the vertex stream is out of line, or the shader reads past the end of the uniform block. The check turns this into a clear stop.
 
-**The opaque prepass is optional.** Ranges with `flags` bit 0 (OPAQUE) may be
-drawn front-to-back with depth writes first, so stacked S-52 fills cost about
-one shade per pixel instead of one per layer; the per-vertex `depth` encodes
-that order. Correctness rests on that depth, not on draw order — the pass is an
-early-Z optimization, not a portrayal rule. Set `exclude_opaque_tris` to keep
-those ranges out of the main batch if you run it.
+## An example host
 
-**The pattern phase is world-anchored.** `anchor_px` is the framebuffer position
-of the scene's phase origin, a world-fixed point between rebuilds, so a fill
-does not swim under a pan. Scale `cell_px` with the zoom so the tiling tracks
-the geometry the MVP is scaling.
-
-**Rotation is yours.** There is deliberately no rotation parameter on the scene
-call: geometry stays north-up in world space and the host applies the view
-rotation via `rot_sin`/`rot_cos`, so a continuously-turning course-up view never
-rebuilds. The per-vertex `map_align` flag marks the symbols that must turn with
-the chart.
-
-**Check the ABI at startup.** `tile57_abi_gpu_layout()` packs the sizes of the
-vertex, quad, range and uniform structs. Compare it against your compiled
-`sizeof`s when you open — a header compiled against a different library renders
-garbage (a sheared vertex stream, a uniform block read past its end) rather than
-failing, and this turns that into a loud refusal.
-
-## A worked implementation
-
-[lookout-core](https://github.com/beetlebugorg/lookout-core) is a full host
-against this contract, with three backends over one seam: Metal (Apple),
-raw Vulkan (Android) and SDL_GPU (Windows/Linux). Each is roughly 700–1,300
-lines, almost all of it device and window management — the chart-specific part
-is the loop above.
+[lookout-core](https://github.com/beetlebugorg/lookout-core) is a full host of this contract, with three backends: Metal (Apple), Vulkan (Android), and SDL_GPU (Windows and Linux). Each backend has about 700 to 1,300 lines. Most of the lines manage the device and the window. The part for the chart is the loop above.

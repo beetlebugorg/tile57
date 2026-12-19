@@ -1,21 +1,10 @@
----
-title: Errors & lifecycle
-slug: /zig-api/errors-lifecycle
----
+# Errors and lifecycle
 
-# Errors & lifecycle
-
-The cross-cutting conventions the other Zig API pages rely on: how calls report
-failure, how long a handle lives and on which thread, warming the process-global
-registries, freeing returned bytes, and the package version.
+This page gives the rules that the other pages of the Zig API use: how a call reports a failure, how long a handle lives, which thread can call it, and how to free bytes.
 
 ## Errors
 
-The Zig surface uses ordinary Zig **error unions** — a fallible call returns `!T`
-and you `try` it (or `catch` to handle). There are no status codes; the C ABI's
-`tile57_status` / `tile57_error` are a shim the [C API](../c-api.md) layers on top
-of these errors. "Nothing produced" is not an error: a call that finds nothing
-returns an empty/`null` value, not a failure.
+The Zig API uses error unions. A call that can fail gives `!T`. Use `try`, or `catch` to handle the error. The Zig API has no status codes: the `tile57_status` and the `tile57_error` of the [C API](../c-api.md) map these errors. A call that finds nothing does not fail. It gives an empty value or `null`.
 
 ```zig
 var chart = tile57.Chart.openPmtilesPath(io, "US5MD1MC.pmtiles") catch |err| {
@@ -25,30 +14,26 @@ var chart = tile57.Chart.openPmtilesPath(io, "US5MD1MC.pmtiles") catch |err| {
 defer chart.deinit();
 ```
 
-## Lifetime + threading
+## Lifetime and threading
 
-No handle is internally synchronized — use one thread per handle. Each must also
-outlive every borrower still holding it: the compositor borrows its charts (their
-mmap'd readers + decoded coverage), so it must be `deinit`'d before the charts, and
-a path-opened chart mmaps its file, so the file must stay in place while the chart
-is open. A `Chart` is released with `chart.deinit()`; a `ComposeSource` with
-`src.deinit()`.
+> [!WARNING]
+> A handle has no lock. Do not call one handle from two threads at the same time.
 
-## Warmup + freeing bytes
+- A handle must stay open while another handle borrows it. The compositor borrows its charts: their mapped readers and their decoded coverage. Call `deinit` on the compositor before the charts.
+- A chart that you open from a path maps its file. The file must stay in place while the chart is open.
+- Release a `Chart` with `chart.deinit()`, and a `ComposeSource` with `src.deinit()`.
+
+## Warmup and free
 
 ```zig
-// Populate the process-global read-only registries (feature catalogue +
-// complex-linestyle table) on the calling thread. Call ONCE on your main thread
-// before opening or baking charts from worker threads, so concurrent
-// bake/render is race-free. Idempotent.
 tile57.warmup();
-
-// Free ANY byte buffer the engine returned (tiles, style JSON, PNG bytes, …).
 tile57.freeBytes(bytes);
 ```
 
+`tile57.warmup` fills the global read-only tables of the process: the feature catalogue and the table of complex line styles. Call it one time on the main thread before you open or bake charts from worker threads. More calls have no effect.
+
+`tile57.freeBytes` releases a buffer that the engine gives, such as a tile, a style JSON, or PNG bytes.
+
 ## Version
 
-`tile57.version` is the package version string (`"0.3.0"`), matching
-`build.zig.zon` and the C ABI's `tile57_version()`. The package requires Zig 0.16.
-Pre-1.0: no external consumers yet, so the API is not frozen.
+`tile57.version` is the version of the package. It is the same as the version of `build.zig.zon` and of `tile57_version()`. The version is below 1.0, and the API can change.

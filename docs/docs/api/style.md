@@ -1,97 +1,86 @@
----
-title: MapLibre style
-slug: /c-api/style
----
+# MapLibre style
 
-# Build a MapLibre style
+[`tile57_style_build`](https://beetlebug.org/tile57/reference/tile57_style_build/) makes a MapLibre style JSON from three inputs: a style template, the S-52 display settings of the mariner, and the S-52 colour tables. The library has a template and colour tables, so a host needs no file on the disk. The same `tile57_mariner` struct sets the [render surfaces](render.md#render-surfaces).
 
-`tile57_style_build` turns a MapLibre style template + the mariner's S-52 display
-options + the S-52 colortables into a concrete style JSON, client-side. The
-template + colortables come from the built-in `tile57_style_template` /
-`tile57_colortables_default` (or the generated [assets](./assets.md)); the host fills
-`tile57_mariner` from its UI. The same `tile57_mariner` struct configures the
-[render surfaces](./render.md#render-surfaces).
+## The mariner settings
 
 ```c
 typedef enum { TILE57_SCHEME_DAY=0, TILE57_SCHEME_DUSK=1, TILE57_SCHEME_NIGHT=2 } tile57_scheme;
 typedef enum { TILE57_DEPTH_METERS=0, TILE57_DEPTH_FEET=1 } tile57_depth_unit;
 typedef enum { TILE57_BOUNDARY_SYMBOLIZED=0, TILE57_BOUNDARY_PLAIN=1 } tile57_boundary_style;
 
-typedef struct tile57_mariner {
-    tile57_scheme scheme;
-    double shallow_contour, safety_contour, deep_contour, safety_depth;
-    bool four_shade_water;
-    tile57_depth_unit depth_unit;
-    bool display_base, display_standard, display_other;
-    bool data_quality, show_inform_callouts, show_meta_bounds, show_isolated_dangers_shallow;
-    tile57_boundary_style boundary_style;
-    bool simplified_points, show_full_sector_lines;
-    bool text_names, show_light_descriptions, text_other;
-    bool date_dependent, highlight_date_dependent;
-    char date_view[9];              /* "YYYYMMDD" or "" (empty -> today) */
-    bool ignore_scamin;             /* debug: drop SCAMIN scale-gating (not S-52) */
-    double size_scale;              /* physical-scale multiplier; 1.0 = catalogue sizes */
-    const int32_t *viewing_groups_off;  /* S-52 §14.5 deny-list of `vg` ids turned off */
-    uint32_t viewing_groups_off_len;
-    bool scamin_filter_gate;        /* gate SCAMIN with a live filter, not bucket layers */
-    bool show_overscale;            /* S-52 §10.1.10 overscale indication: the
-                                     * AP(OVERSC01) hatch over regions displayed finer
-                                     * than their compilation scale. Defaults true. */
-    double text_size_scale;         /* extra size multiplier for TEXT labels, on top of
-                                     * size_scale (the engine scales glyph + collision box
-                                     * together). 1.0 = none; 0 reads as 1.0. */
-    double sounding_size_scale;     /* extra size multiplier for SOUNDINGS, on top of
-                                     * size_scale (scales each digit + spacing together).
-                                     * 1.0 = none; 0 reads as 1.0. */
-    uint8_t soundings;              /* spot soundings, independent of the display
-                                     * category. 0 = follow the category, 1 = always
-                                     * show, 2 = always hide. S-52 files SOUNDG under
-                                     * OTHER, so 0 means a host enables the whole OTHER
-                                     * category to get soundings, and takes the seabed
-                                     * and the cables with it. */
-    double device_scale;            /* device px per reference px — the HiDPI density the
-                                     * SURFACE paths are drawn at (2.0 on a Retina backing
-                                     * store). Describes the DISPLAY where size_scale
-                                     * describes the mariner; the two multiply. Sizes text
-                                     * and symbols AND their collision boxes in the units
-                                     * the host actually draws in. The pixel outputs ignore
-                                     * it (that density is already in the requested
-                                     * width/height). 1.0 = a 1x framebuffer; 0 reads as
-                                     * 1.0. */
-    bool chart_over_image;          /* CHART OVER PICTURE: a raster chart is drawn
-                                     * beneath this one, so the DEPARE / DRGARE / UNSARE
-                                     * / LNDARE fills and the no-data background drop
-                                     * out and the picture shows through. Contours,
-                                     * symbols, lights, soundings, text and boundaries
-                                     * already drawn as lines or patterns stay. Engages
-                                     * the S-52 §10.3.4.2 DisplayPlane precedence, which
-                                     * the clause conditions on an image beneath the
-                                     * chart; radar_overlay satisfies the same gate. */
-    char preferred_language[4];     /* the mariner's label language, an ISO 639-2 code
-                                     * such as "zho", or "" for the portrayed name. A code
-                                     * the chart states draws that language's name; any
-                                     * other code still draws an S-57 national name
-                                     * (NOBJNM), which records no language. The bake
-                                     * stores each language beside the portrayed name, so
-                                     * this switches without a re-bake. */
-} tile57_mariner;
+void tile57_mariner_defaults(tile57_mariner *m);
+```
 
-void tile57_mariner_defaults(tile57_mariner *m);   /* canonical defaults, date_view = "" */
+Start from [`tile57_mariner_defaults`](https://beetlebug.org/tile57/reference/tile57_mariner_defaults/), then set the fields that your user interface controls. The fields are in `include/tile57.h`:
 
-/* enabled_bands: NULL = show all; else only features whose band rank is in the
- * array. scamin: the distinct SCAMIN denominators present in the source (e.g.
- * from tile57_chart_scamin) — when non-NULL the `_scamin` layers split into per-value
- * native-minzoom buckets; scamin_lat is the representative latitude. */
+| Field | Description |
+|---|---|
+| `scheme` | The colour scheme: day, dusk, or night. |
+| `shallow_contour`, `safety_contour`, `deep_contour`, `safety_depth` | The contours and the safety depth, in meters. |
+| `four_shade_water` | Four shades of water in place of two. |
+| `depth_unit` | Meters or feet for soundings and contour labels. |
+| `display_base`, `display_standard`, `display_other` | The S-52 display categories. |
+| `data_quality`, `show_inform_callouts`, `show_meta_bounds`, `show_isolated_dangers_shallow` | More layers of S-52 information. |
+| `boundary_style`, `simplified_points` | Plain or symbolized boundaries, and simplified or paper-chart point symbols. |
+| `show_full_sector_lines` | Sector legs to the nominal range of the light. |
+| `text_names`, `show_light_descriptions`, `text_other` | The text groups. |
+| `date_dependent`, `highlight_date_dependent`, `date_view` | The date filter. `date_view` is `YYYYMMDD`, or `""` for today. |
+| `ignore_scamin`, `scamin_filter_gate` | Debug switches of the SCAMIN gate. They are not S-52 settings. |
+| `size_scale`, `text_size_scale`, `sounding_size_scale` | Size factors. 0 in the last two means 1.0. |
+| `viewing_groups_off`, `viewing_groups_off_len` | The viewing groups that the mariner turned off (S-52 section 14.5). |
+| `show_overscale` | The overscale hatch (S-52 section 10.1.10). |
+| `soundings` | 0 follows the display category, 1 always shows soundings, and 2 always hides them. |
+| `device_scale` | The device pixels for each reference pixel of the surface outputs. 0 means 1.0. |
+| `chart_over_image` | Removes the opaque fills, so a raster chart below shows. Refer to [Raster charts](../raster-charts.md). |
+| `preferred_language` | An ISO 639-2 code for the labels, or `""` for the portrayed name. |
+
+## Build a style
+
+```c
+tile57_status tile57_colortables_default(uint8_t **out, size_t *out_len,
+                                         tile57_error *err);
+
+tile57_status tile57_style_template(tile57_scheme scheme, const char *source_tiles,
+                                    const char *sprite, const char *glyphs,
+                                    uint32_t minzoom, uint32_t maxzoom,
+                                    uint8_t tile_encoding,
+                                    uint8_t **out, size_t *out_len, tile57_error *err);
+
 tile57_status tile57_style_build(const char *template_json, size_t template_len,
                                  const tile57_mariner *m,
                                  const char *colortables_json, size_t colortables_len,
                                  const int32_t *enabled_bands, size_t enabled_band_count,
                                  const int32_t *scamin, size_t scamin_count, double scamin_lat,
                                  uint8_t **out, size_t *out_len, tile57_error *err);
+```
 
-/* Minimal MapLibre style-mutation ops to turn the style for `old_m` into the style
- * for `new_m` (same inputs as tile57_style_build) — for flicker-free mariner
- * toggles. Writes a JSON op array to *out/*out_len (free with tile57_free). */
+1. [`tile57_colortables_default`](https://beetlebug.org/tile57/reference/tile57_colortables_default/) gives `colortables.json`: each S-52 colour token with its hex colour for day, dusk, and night.
+2. [`tile57_style_template`](https://beetlebug.org/tile57/reference/tile57_style_template/) gives the base template: the layers, the chart source, and the URLs of the sprite and the glyphs. Give the real `minzoom` of the archive, and `tile57_info.tile_type` as TILE_ENCODING. For MLT tiles the source gets `"encoding":"mlt"`, which MapLibre GL JS 5.12 and later decodes.
+3. [`tile57_style_build`](https://beetlebug.org/tile57/reference/tile57_style_build/) applies the mariner settings. ENABLED_BANDS NULL shows all bands. SCAMIN is the list of distinct SCAMIN values of the source, from `tile57_chart_scamin`. With the list, the style has one layer for each value with a fractional `minzoom`, at the latitude SCAMIN_LAT.
+
+Free each buffer with `tile57_free`.
+
+```c
+uint8_t *ct = NULL, *tpl = NULL, *style = NULL;
+size_t ctn = 0, tn = 0, sn = 0;
+tile57_mariner m;
+tile57_mariner_defaults(&m);
+
+tile57_colortables_default(&ct, &ctn, NULL);
+tile57_style_template(TILE57_SCHEME_DAY, "http://localhost:8080/{z}/{x}/{y}",
+                      NULL, NULL, 0, 0, TILE57_TILE_TYPE_MLT, &tpl, &tn, NULL);
+tile57_style_build((const char *)tpl, tn, &m, (const char *)ct, ctn,
+                   NULL, 0, NULL, 0, 0.0, &style, &sn, NULL);
+
+tile57_free(style);
+tile57_free(tpl);
+tile57_free(ct);
+```
+
+## Change a setting with no flicker
+
+```c
 tile57_status tile57_style_diff(const char *template_json, size_t template_len,
                                 const tile57_mariner *old_m, const tile57_mariner *new_m,
                                 const char *colortables_json, size_t colortables_len,
@@ -100,26 +89,4 @@ tile57_status tile57_style_diff(const char *template_json, size_t template_len,
                                 uint8_t **out, size_t *out_len, tile57_error *err);
 ```
 
-The S-52 colortables and base style template are baked into the library, so a host
-can build a complete style with no on-disk catalogue or template file (free each
-buffer with `tile57_free`):
-
-```c
-/* colortables.json (S-52 token -> hex per day/dusk/night) from the baked profile. */
-tile57_status tile57_colortables_default(uint8_t **out, size_t *out_len,
-                                         tile57_error *err);
-
-/* Base MapLibre style template (layers + chart source + sprite/glyph URLs). scheme
- * selects the palette; source_tiles is the {z}/{x}/{y} URL (NULL -> a default
- * pmtiles:// source); sprite/glyphs are base URLs (NULL omits those layers);
- * minzoom is the chart source's tile floor, emitted verbatim (pass the archive's
- * real minzoom); maxzoom 0 -> engine default. tile_encoding is the source's tile
- * type (from tile57_info.tile_type): TILE57_TILE_TYPE_MLT emits "encoding":"mlt"
- * on the source so maplibre-gl >= 5.12 decodes MLT natively; 0 / MVT emits
- * nothing. */
-tile57_status tile57_style_template(tile57_scheme scheme, const char *source_tiles,
-                                    const char *sprite, const char *glyphs,
-                                    uint32_t minzoom, uint32_t maxzoom,
-                                    uint8_t tile_encoding,
-                                    uint8_t **out, size_t *out_len, tile57_error *err);
-```
+[`tile57_style_diff`](https://beetlebug.org/tile57/reference/tile57_style_diff/) gives the smallest list of changes from the style of OLD_M to the style of NEW_M, as a JSON array of `setFilter`, `setPaintProperty`, and `setLayoutProperty` operations. Apply each operation to the map in place. The overlays and the sources stay. A result of `[{"op":"rebuild"}]` means that the two styles have different layers: call `setStyle` with a new style.

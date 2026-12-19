@@ -1,212 +1,70 @@
----
-id: cli
-title: The CLI
-sidebar_position: 4
----
-
 # The CLI
 
-`tile57` (built to `zig-out/bin/tile57` by `zig build`) is the offline
-command-line tool over the engine: it bakes charts, serves and inspects tiles,
-renders finished views, and emits the portrayal assets. The S-101 Portrayal
-Catalogue — rules and assets — is embedded in the binary, so no command needs
-an on-disk catalogue; `--rules <dir>` (portrayal) or a positional catalogue
-path (the asset commands) overrides the embedded copy.
+The `tile57` program is the command line tool of the engine. `zig build` writes it to `zig-out/bin/tile57`. The program bakes charts, makes composed tiles, renders views, inspects charts and tiles, and writes the portrayal assets.
 
-Usage lines keep S-57's own word for a chart: a *cell*. `<cell.000>` is one
-chart's base file (its sequential `.001`, `.002` … updates are discovered
-automatically); `ENC_ROOT` is a whole catalogue directory.
+The S-101 Portrayal Catalogue is in the program, with its rules and its assets. No command needs a catalogue on disk. To use another catalogue, give `--rules DIR` to a command that portrays, or a CATALOG argument to an asset command.
 
-## Bake and serve
+The usage lines use the word of S-57 for one chart: a *cell*. A chart file is the base file `.000` of a chart. The program finds its sequential updates (`.001`, `.002`, and after) in the same folder. An ENC_ROOT is a folder of charts.
 
-### `bake`
+The [reference](https://beetlebug.org/tile57/reference/) has an entry for each command, with each option and examples that a check runs.
 
-```
-tile57 bake <cell.000 | ENC_ROOT | chart.KAP | BSB_ROOT> -o <out-dir> [--rules DIR] [-j N]
-```
+## Bake and compose
 
-Produces the **live-composite structure** every other output is served from:
-each chart bakes at its native band scale to its own
-`<out>/tiles/<STEM>.pmtiles` (M_COVR coverage embedded in the archive
-metadata), and the ownership partition is written to `<out>/partition.tpart`.
-There is no merged archive — a runtime compositor serves any tile on demand —
-and re-runs are incremental: an archive already newer than its whole input
-(`.000` + update chain) is skipped.
+| Command | Description |
+|---|---|
+| `tile57 bake SOURCE -o DIR` | Bakes each chart of SOURCE to `DIR/STEM/STEM.pmtiles`, and writes the ownership partition `DIR/partition.tpart`. SOURCE is a chart, an ENC_ROOT, a `.zip` file, a BSB/KAP sheet, or a folder of sheets. |
+| `tile57 compose-tile DIR Z X Y -o FILE` | Makes one composed MLT tile from the output folder of a bake. |
 
-A `.KAP` sheet or a `BSB_ROOT` of them bakes the same structure with PNG tiles,
-warped to web mercator through the sheet's own control points and clipped to its
-`PLY` border. Each archive carries the sheet's coverage, compilation scale and
-edition date, so a folder of RNCs quilts the way a folder of cells does — see
-[Raster charts](raster-charts). One bake writes one kind of library: a directory
-holding both `.000` cells and `.KAP` sheets is refused.
-
-`-j`/`--workers` sets the bake thread count (default `min(cores/2, 8)`). Each
-worker holds a whole cell's parse + portray + raster working set, so this is a
-memory bound rather than a core count.
-
-The ownership partition (`partition.tpart`) is written alongside the archives and
-is an internal detail — it is discovered, reused, and regenerated automatically
-whenever a compositor opens the structure. Nothing consumes it by hand.
-
-### `compose-tile`
-
-```
-tile57 compose-tile <tiles-dir> <z> <x> <y> [--load-partition FILE] [-o out] [--bench N]
-```
-
-Serves ONE composed tile on demand from a live-composite structure — the
-runtime compositor as a command. `--load-partition` reuses the baked
-`partition.tpart` instead of rebuilding the partition; `--bench N` times an
-N×N block of tiles around `(x, y)`.
+A second bake is incremental: the program skips an archive that is newer than its full input. The `-j N` option sets the count of bake threads. Each thread holds the data of one chart, so set N from the memory of the host. A BSB/KAP sheet bakes to the same structure with PNG tiles ([Raster charts](raster-charts.md)).
 
 ## Render
 
-### `png` / `pdf`
+| Command | Description |
+|---|---|
+| `tile57 png SOURCE Z X Y -o FILE` | Renders one tile to a PNG image. |
+| `tile57 png SOURCE --view LON,LAT,ZOOM --size WxH -o FILE` | Renders a view: any center, a fractional zoom, any size. |
+| `tile57 pdf SOURCE --view LON,LAT,ZOOM --size WxH -o FILE` | Renders a view to a vector PDF page with text objects. |
+| `tile57 ascii SOURCE --view LON,LAT,ZOOM` | Renders a view in the terminal as Unicode characters. `--ansi` adds colors, `--tui` adds pan and zoom, and `--kitty` draws pixels with the graphics protocol of kitty. |
 
-```
-tile57 png|pdf <cell.000 | bundle.pmtiles> <z> <x> <y> -o <out> [--size N]
-tile57 png|pdf <cell.000 | bundle.pmtiles> --view <lon,lat,zoom> --size WxH -o <out>
-tile57 png|pdf <baked-library-dir> --view <lon,lat,zoom> --size WxH -o <out>
-```
-
-Render one tile, or a view (any centre, fractional zoom, any pixel size),
-through the [native S-52 pixel path](./rendering.md): PNG raster or
-deterministic vector PDF with real text objects. An S-57 chart renders with
-the S-101 rules evaluated live; a baked `.pmtiles` bundle renders by tile
-replay. A directory holding baked archives renders the COMPOSITE — the
-compositor opens every `*.pmtiles` under it and the view is quilted across all
-of them, the same picture a client sees. `--palette day|dusk|night` picks the
-colour scheme, `--dq` overlays data quality, `--scale F` multiplies physical
-symbol size, and the mariner settings flags (`--safety`, `--feet`,
-`--no-names`, …) are shown in
-[Rendering Engine](./rendering.md#from-the-command-line).
-
-### `ascii`
-
-```
-tile57 ascii <cell.000 | bundle.pmtiles> --view <lon,lat,zoom> [--size COLSxROWS] [--ansi] [--tui] [--kitty]
-```
-
-The chart in your terminal as a Unicode grid (default size: the terminal).
-`--ansi` adds xterm-256 colour, `--tui` opens an interactive pan/zoom loop,
-and `--kitty` paints real S-52 pixels inline on kitty-graphics terminals
-(Ghostty, Kitty).
+SOURCE is a chart (`.000`), a baked archive (`.pmtiles`), or the output folder of a bake. For a folder, the program renders the composed view of all archives in it. The options of the mariner settings are in the entry of [`tile57 png`](https://beetlebug.org/tile57/reference/tile57-png/): `--palette`, `--safety`, `--safety-depth`, `--shallow`, `--deep`, `--feet`, `--language`, `--no-names`, `--plain`, `--simplified`, `--dq`, `--scale`, `--over-image`, and others.
 
 ## Portrayal assets and style
 
-Each of these takes an optional positional catalogue directory; without one it
-uses the catalogue embedded in the binary.
+These commands take an optional CATALOG argument: the folder of an S-101 Portrayal Catalogue. With no CATALOG, they use the catalogue in the program.
 
-### `assets`
-
-```
-tile57 assets [portrayal-catalog-dir] -o <out-dir>
-```
-
-Emits every portrayal asset a renderer needs: `colortables.json` (S-52 token →
-Day/Dusk/Night hex), `linestyles.json`, the sprite atlas (`sprite.json` +
-`sprite.png`), and the area-fill pattern atlas (`patterns.json` +
-`patterns.png`).
-
-### `style`
-
-```
-tile57 style [portrayal-catalog-dir] --scheme day|dusk|night -o <out.json>
-```
-
-Emits one concrete MapLibre `style.json`, with colours resolved from the
-catalogue (or `--colortables FILE`). `--source-tiles` / `--pmtiles-url` pick
-the tile source, `--sprite` / `--glyphs` enable the symbol and text layers,
-and `--minzoom` / `--maxzoom` bound the source.
-
-### `sprite` / `pattern` / `sprite-mln`
-
-```
-tile57 sprite|pattern|sprite-mln [portrayal-catalog-dir] -o <out-dir>
-```
-
-The focused atlas emitters: `sprite` writes the S-101 symbol atlas, `pattern`
-the area-fill pattern atlas, and `sprite-mln` the MapLibre sprite sheet (every
-symbol packed into one PNG, each atlas cell centered on its symbol's pivot,
-plus the JSON index).
+| Command | Description |
+|---|---|
+| `tile57 assets ?CATALOG? -o DIR` | Writes `colortables.json`, `linestyles.json`, the sprite atlas, and the pattern atlas. |
+| `tile57 style ?CATALOG? -o FILE` | Writes one MapLibre `style.json`. `--scheme` sets the colors, `--sprite` adds the symbol layers, and `--glyphs` adds the text layers. |
+| `tile57 sprite ?CATALOG? -o DIR` | Writes the symbol atlas: `sprite.json` and `sprite.png`. |
+| `tile57 pattern ?CATALOG? -o DIR` | Writes the atlas of the area fill patterns: `patterns.json` and `patterns.png`. |
+| `tile57 sprite-mln ?CATALOG? -o DIR` | Writes the MapLibre sprite sheet, at 1x and 2x. |
+| `tile57 emit-glyphs -o DIR` | Writes the MapLibre glyph PBF files of the embedded fonts. |
 
 ## Inspect
 
-### `explore`
+| Command | Description |
+|---|---|
+| `tile57 explore CHART` | Prints the S-57 attributes, the S-101 portrayal instructions, and the draw calls of each feature. `--class`, `--object`, and `--view` select the features. `--json` prints JSON, and `--tui` opens an explorer. |
+| `tile57 cells SOURCE` | Prints the metadata of each chart as JSON: name, scale, edition, update, issue date, agency, and bounding box. |
+| `tile57 cell CHART` | Prints a summary of one S-57 chart. |
+| `tile57 features SOURCE ACR,...` | Prints the features of the named classes as GeoJSON. |
+| `tile57 catalog CATALOG.031` | Prints the entries of the catalogue file of an exchange set. |
+| `tile57 s101 CHART` | Inspects a native S-101 chart, and runs the portrayal rules on it. |
+| `tile57 inspect ARCHIVE ?Z X Y?` | Prints the zoom range and the tile counts of an archive, or the layers of one tile. |
+| `tile57 tiledump TILE` | Prints the layers and the property counts of one raw MLT or MVT tile. |
+| `tile57 objlcount CHART OBJL ?PRIM?` | Counts the features of one S-57 class code in a chart. |
+| `tile57 raster info CHART` | Prints what a raster chart declares, beside what its file name says. |
 
-```
-tile57 explore <cell.000 | ENC_ROOT --view LON,LAT,ZOOM> [--class ACR[,ACR..]] [--object FOID|RCID|INDEX]
-```
+The commands `cells`, `features`, and `catalog` give the same data as the C functions `tile57_enc_charts`, `tile57_enc_features`, and `tile57_enc_catalog`.
 
-The portrayal microscope: dumps, per feature, the raw S-57 (class +
-attributes), the S-101 portrayal instruction stream (raw and parsed), and the
-resolved Surface draw calls. Takes a single chart, or an ENC_ROOT with
-`--view LON,LAT,ZOOM` (or a `…/#v=LON,LAT,ZOOM` share URL) to pull just the
-charts under that viewport. `--zoom N` picks the resolving tile, `--json`
-emits machine-readable output, `--no-resolve` skips the draw-call pass, and
-`--tui` opens a two-pane explorer (`--kitty` adds inline render thumbnails
-and a live chart map that frames the selection).
+## The program
 
-### `cells` / `cell` / `features` / `catalog`
+| Command | Description |
+|---|---|
+| `tile57 version` | Prints the version. |
+| `tile57 help` | Prints the usage. |
 
-```
-tile57 cells    <cell.000 | ENC_ROOT>
-tile57 cell     <file.000>
-tile57 features <cell.000 | ENC_ROOT> <ACR[,ACR...]>
-tile57 catalog  <CATALOG.031>
-```
+The commands `zoomsizes`, `audit-holes`, `audit-pairs`, `partdbg-png`, `gpudbg`, and `fcattrs` are diagnostics of the development of the engine. They can change with no notice. The reference lists them.
 
-The raw S-57 readers (the CLI face of the `tile57_enc_*` C calls). `cells`
-prints per-chart metadata for a chart or a whole catalogue — name, scale,
-edition, update, issue date, agency, bbox. `cell` summarises one chart.
-`features` extracts the named object classes (e.g. `DEPARE,DRGARE`) as a
-GeoJSON FeatureCollection. `catalog` decodes an exchange-set catalogue into
-its entries (file, title, bbox).
-
-### `s101`
-
-```
-tile57 s101 <file.000> [--features N]
-```
-
-Inspects a native S-101 (S-100 Part 10a) chart: confirms detection, prints the
-coordinate factors and record counts, the in-band code-table sizes, a
-feature-class histogram, and the assembled geometry summary. It then runs the
-portrayal rules and reports how many features drew, were empty, or errored. Use
-`--features N` to also dump the first N features with their attributes. Charts
-are auto-detected everywhere — `png`, `bake`, and the C API read a native S-101
-`.000` transparently — so this command is for inspection, not a separate load path.
-
-### `inspect` / `tiledump`
-
-```
-tile57 inspect  <file.pmtiles> [z x y]
-tile57 tiledump <tile.mlt | tile.mvt> [--prop KEY] [--geom CLASS [--coords]] [--verts]
-```
-
-`inspect` summarises a baked archive — zoom range and tile counts — and, given
-`z x y`, one stored tile (`-o` dumps its raw decompressed bytes). `tiledump`
-decodes one raw tile and summarises it: per-layer feature counts by geometry
-type plus value histograms of the portrayal properties (`class`,
-`symbol_name`, `ls`); `--prop KEY` adds a histogram of any other property
-(`cell`, `scamin`, `band`). `--geom CLASS` switches to per-feature geometry
-detail for one class (`--coords` lists the coordinates) — for hunting
-degenerate geometry. `--verts` gives the density attribution: features, parts
-and VERTICES per (layer, class), sorted by vertex count, plus how many polygon
-rings fall under one display pixel squared — where a heavy tile's cost lives.
-
-### `objlcount`
-
-```
-tile57 objlcount <file.000> <objl> [prim]
-```
-
-Counts features of one S-57 object-class code (optionally one geometric
-primitive) — a corpus-scan helper for finding charts that exercise a class.
-
-## `version` / `help`
-
-`tile57 version` prints the engine version; `tile57 help` prints the usage
-summary. A few extra subcommands (`partdbg-png`, `zoomsizes`, `audit-holes`,
-`audit-pairs`) are engine-development diagnostics and may change without
-notice.
+A command with missing or wrong arguments prints an error and its usage. In this version, the exit code is 0 in that case.

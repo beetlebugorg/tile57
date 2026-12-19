@@ -1,161 +1,124 @@
----
-id: tile-schema
-title: Tile Schema
-sidebar_position: 8
----
+# Tile schema
 
-# Tile Schema
+The vector tiles of tile57 have a fixed set of layers and fields. The generated MapLibre style uses this schema, so the names are a contract. To rename a layer or a field, change the style generator (`src/style/maplibre.zig`) to match, and increase the version of the schema.
 
-tile57's vector tiles use a fixed set of layers and fields. The generated
-MapLibre style depends on this schema, so the names are a contract. Do not
-rename a layer or a field without updating the style generator
-(`src/style/maplibre.zig`) to match **and bumping the schema version**.
+The version of the schema is `tile57/2`. The tiles and the portrayal assets come from the same S-101 catalogue, and both have this `schema_version`. A renderer can refuse a schema that it does not read. A change of a layer name or a field key increases the version.
 
-This vocabulary is versioned as **`tile57/2`**. The tiles and the portrayal
-assets are generated from the same S-101 catalogue and stamped with that
-`schema_version`, so a renderer can refuse a schema it doesn't speak. Any change
-to a layer name or field key bumps it.
+Each tile has an extent of 4096 and a buffer of 64.
 
-Every tile uses an extent of **4096** and a buffer of **64**.
+> [!NOTE]
+> A tile has the same schema when it comes from a baked PMTiles archive and when the engine makes it live from a raw S-57 chart. The live path (`src/scene/`) writes the layers `areas`, `area_patterns`, `lines`, `point_symbols`, `soundings`, and `text`. A feature with SCAMIN (attribute 133) keeps it in the field `scamin`. Each feature has a `display_priority` for the S-52 order of fills. A DEPCNT line has `valdco`, the value of the contour, for the labels at the center of the line. This includes the drying line at 0 m. The same schema encodes as MLT or as MVT ([Architecture](architecture.md)).
 
-:::note Live path coverage
-Whether the tiles come from a pre-baked PMTiles archive or are generated live from
-a raw S-57 chart, the schema is the same. The live path (`src/scene/`)
-emits `areas`, `area_patterns`, `lines`, `point_symbols`, `soundings`, and
-`text`. Features carrying SCAMIN (attr 133) keep it as the per-feature `scamin`
-property, and every feature has a `display_priority` for S-52 fill ordering. DEPCNT lines
-carry `valdco` (the contour value, including the 0 m drying line) for line-centre
-labels. The same schema is encoded as MLT or MVT (see
-[architecture](./architecture.md)).
-:::
+## A color is a name
 
-## Color is always a name
-
-Fields like `color_token` and `halo_color_token` hold S-101 color **names**, not
-RGB values. The style resolves them against `colortables.json` to get the right
-Day, Dusk, or Night color — which is how a renderer switches palette without
-regenerating tiles.
+The fields `color_token` and `halo_color_token` have S-101 color names, not RGB values. The style finds each name in `colortables.json` and gets the Day, Dusk, or Night color. A renderer changes the palette with no new tiles.
 
 ## Zoom levels and navigational bands
 
-A nautical chart is not one map at one scale. NOAA compiles each chart (an ENC *cell*) for a
-**navigational purpose** — from a wide overview to a close-in berthing plan — and
-the right chart to show depends on how far you are zoomed in. Each chart carries a
-compilation scale (`CSCL`, a `1:N` denominator) that maps to a band, and each band
-covers the Web-Mercator zoom range that matches its scale:
+A nautical chart has no single scale. NOAA compiles each chart for a navigational purpose, from a wide overview to a berthing plan. The correct chart for a display depends on the zoom. Each chart has a compilation scale (`CSCL`, the denominator N of 1:N). The scale gives the band of the chart, and each band covers the Web Mercator zooms that match its scale:
 
-| Band | Zoom range |
+| Band | Zooms |
 | --- | --- |
-| Overview | 5 – 8 |
-| General | 8 – 10 |
-| Coastal | 10 – 12 |
-| Approach | 12 – 14 |
-| Harbor | 14 – 16 |
-| Berthing | 16 – 18 |
+| Overview | 5 to 8 |
+| General | 8 to 10 |
+| Coastal | 10 to 12 |
+| Approach | 12 to 14 |
+| Harbor | 14 to 16 |
+| Berthing | 16 to 18 |
 
-Vector tiles scale crisply, so a renderer **overzooms** the top level rather than
-baking more. Within a band, a feature may carry an S-52 **SCAMIN** (the scale
-below which it should disappear) as the per-feature `scamin` property; the style
-hides the feature once the display is coarser than `1:scamin`, so minor features
-drop out at their own thresholds and the chart never clutters. (Earlier schema
-versions split these into separate `*_scamin` layers; `tile57/2` folds them back
-into the base layers, gated by the per-feature property.)
+A vector tile scales with no loss, so a renderer overzooms the top level. The bake makes no deeper levels. In a band, a feature can have an S-52 SCAMIN: the scale below which it does not show. The field `scamin` has this value. The style hides the feature when the display is coarser than 1:`scamin`. Small features hide at their own scale, and the chart stays clear.
 
-A chart also bakes the zooms *below* its band, so a region covered only by
-harbour charts still has something to draw at overview zoom. Those fill-down
-tiles are generalized to what the display resolves rather than what the source
-holds: the per-tile simplification runs at one display pixel instead of a half,
-and a polygon ring enclosing less than two display pixels squared is dropped
-outright — at that size it is a triangle pair nobody can see, and a coastline
-compiled for 1:20,000 carries thousands of them into a 1:35,000,000 tile.
-Zooms inside a chart's own band are untouched, at full source resolution.
+A chart also bakes the zooms below its band. A region that only harbor charts cover then has data at the zooms of the overview. The bake simplifies these lower tiles to the resolution of the display, not of the source:
+
+- The simplification of each tile uses one display pixel, not half a pixel.
+- The bake drops each polygon ring with an area of less than two display pixels squared. A coastline that is compiled for 1:20,000 has thousands of such rings in a tile at 1:35,000,000.
+
+The zooms in the band of a chart keep the full resolution of the source.
+
+## The fields of all layers
+
+Each feature has these fields, in each layer. The style and the pick report read them.
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `class` | string | The acronym of the S-57 object class. |
+| `cell` | string | The stem of the source chart. |
+| `s57` | string | The full S-57 attribute set of the feature, as a JSON object, for the pick report. |
+| `display_priority` | int | The S-52 draw priority: the order of fills and strokes. |
+| `cat` | int | The display category: base, standard, or other. |
+| `band` | int | The rank of the navigational band. |
+| `scamin` | int | The SCAMIN denominator N of 1:N. Only a feature with a SCAMIN has it. |
+
+The engine writes the gate fields `bnd`, `pts`, `plane`, `vg`, and the `date_*` keys only on the features that use them. The fields of each layer follow.
 
 ## The six layers
-
-Every feature also carries shared metadata the style and the pick report read,
-regardless of layer:
-
-| Field | Type | Meaning |
-| --- | --- | --- |
-| `class` | string | S-57 object-class acronym. |
-| `cell` | string | Source chart stem. |
-| `s57` | string | The feature's full S-57 attribute set as a JSON object (the pick report). |
-| `display_priority` | int | S-52 draw priority (fill/stroke ordering). |
-| `cat` | int | Display category (base / standard / other gating). |
-| `band` | int | Navigational band rank. |
-| `scamin` | int | SCAMIN `1:N` denominator — present only on features that carry one. |
-
-`bnd`, `pts`, `plane`, `vg`, and the `date_*` keys are additional gating
-properties emitted only when relevant. The layer-specific fields follow.
 
 ### areas
 
 Filled polygons, such as depth areas and land.
 
-| Field | Type | Meaning |
+| Field | Type | Description |
 | --- | --- | --- |
-| `color_token` | string | Fill color name. |
-| `drval1`, `drval2` | number | Depth-range min/max for depth areas (DEPARE/DRGARE). |
-| `oscl` | int | Overscale denominator, present when the chart shows finer than its compilation scale. |
+| `color_token` | string | The name of the fill color. |
+| `drval1`, `drval2` | number | The minimum and the maximum depth of a depth area (DEPARE, DRGARE). |
+| `oscl` | int | The overscale denominator. It is present when the chart can show finer than its compilation scale. |
 
 ### area_patterns
 
-Polygons filled with a repeating pattern instead of a flat color.
+Polygons with a repeated pattern in place of a flat color.
 
-| Field | Type | Meaning |
+| Field | Type | Description |
 | --- | --- | --- |
-| `pattern_name` | string | Name of the fill pattern. |
-| `oscl` | int | Overscale denominator, as above. |
+| `pattern_name` | string | The name of the fill pattern. |
+| `oscl` | int | The overscale denominator, as in `areas`. |
 
 ### lines
 
-Stroked lines, such as depth contours and coastline. Symbolized/complex line runs
-and sector-light legs fold in here too.
+Stroked lines, such as depth contours and the coastline. This layer also has the runs of symbolized lines and the legs of sector lights.
 
-| Field | Type | Meaning |
+| Field | Type | Description |
 | --- | --- | --- |
-| `color_token` | string | Stroke color name. |
-| `width_px` | number | Stroke width in pixels. |
-| `dash` | string | Dash pattern (empty = solid). |
-| `valdco` | number | Contour value for DEPCNT lines (including the 0 m drying line), for line-centre labels. |
-| `ls_style` | string | Complex line-style name (symbolized lines). |
-| `ls_arc0` | number | Sector-arc start bearing (sector-light legs). |
+| `color_token` | string | The name of the stroke color. |
+| `width_px` | number | The width of the stroke in pixels. |
+| `dash` | string | The dash pattern. Empty is a solid line. |
+| `valdco` | number | The value of a DEPCNT contour, with the drying line at 0 m, for the labels at the center of the line. |
+| `ls_style` | string | The name of the complex line style of a symbolized line. |
+| `ls_arc0` | number | The start bearing of the arc of a sector light leg. |
 
 ### point_symbols
 
-Single symbols placed at a point, such as buoys and beacons.
+One symbol at a point, such as a buoy or a beacon.
 
-| Field | Type | Meaning |
+| Field | Type | Description |
 | --- | --- | --- |
-| `symbol_name` | string | Name of the symbol. |
-| `rotation_deg` | number | Rotation in degrees. |
-| `rot_north` | int | `1` = hold the symbol north-up (line-placed and point symbols). |
-| `scale` | number | Scale factor. |
-| `danger_depth`, `sym_deep` | number, string | Isolated-danger depth + the deep-water symbol variant (the DANGER01/DANGER02 swap). |
+| `symbol_name` | string | The name of the symbol. |
+| `rotation_deg` | number | The rotation in degrees. |
+| `rot_north` | int | `1` keeps the symbol north-up, for line-placed and point symbols. |
+| `scale` | number | The scale factor. |
+| `danger_depth`, `sym_deep` | number, string | The depth of an isolated danger, and the symbol for deep water. The style uses them to select DANGER01 or DANGER02. |
 
 ### soundings
 
-Depth soundings, drawn as digit glyph strings (SNDFRM digit composition).
+Depth soundings, as strings of digit glyphs (the digits of SNDFRM).
 
-| Field | Type | Meaning |
+| Field | Type | Description |
 | --- | --- | --- |
-| `sym_s`, `sym_g` | string | Bold + faint digit glyph strings, in metres. |
+| `sym_s`, `sym_g` | string | The bold and the faint digit glyph strings, in meters. |
 | `sym_s_ft`, `sym_g_ft` | string | The same glyph strings, in feet. |
-| `depth` | number | Sounding depth in metres. |
+| `depth` | number | The depth of the sounding in meters. |
 
 ### text
 
-Text labels (the name typically derives from `OBJNAM` via the `featureName`
-attribute; a feature named in other languages also gets a `text_<lang>` for each).
+Text labels. The name usually comes from `OBJNAM` through the attribute `featureName`. A feature with names in more languages also gets a field `text_LANG` for each language.
 
-| Field | Type | Meaning |
+| Field | Type | Description |
 | --- | --- | --- |
-| `text` | string | The label text. |
-| `text_<lang>` | string | The same label in one of the languages the chart states, keyed by ISO 639-2 code, one property per language. An S-57 national name (`NOBJNM`) is keyed `text_und`, because S-57 records no language for it. A client selects with the mariner's language without a re-bake. |
-| `font_size_px` | number | Font size in pixels. |
-| `color_token` | string | Text color name. |
-| `halo_color_token` | string | Halo color name (`""` = no halo). |
-| `halo_width` | number | Halo width in pixels (`0` = none). |
-| `halign`, `valign` | string | Horizontal and vertical alignment. |
-| `loff` | string | Pixel offset `"ux,uy"` from the anchor, present only when nonzero. |
-| `tgrp` | int | S-52 text viewing group. |
+| `text` | string | The text of the label. |
+| `text_LANG` | string | The same label in one language of the chart, with the ISO 639-2 code as LANG. An S-57 national name (`NOBJNM`) has the key `text_und`, because S-57 records no language for it. A client selects the field from the language of the mariner, with no new bake. |
+| `font_size_px` | number | The font size in pixels. |
+| `color_token` | string | The name of the text color. |
+| `halo_color_token` | string | The name of the halo color. Empty is no halo. |
+| `halo_width` | number | The width of the halo in pixels. `0` is no halo. |
+| `halign`, `valign` | string | The horizontal and the vertical alignment. |
+| `loff` | string | The offset `"ux,uy"` from the anchor in pixels. It is present only when it is not zero. |
+| `tgrp` | int | The S-52 text viewing group. |

@@ -1,128 +1,70 @@
----
-id: wasm
-title: WebAssembly
-sidebar_position: 10
----
-
 # WebAssembly
 
-Try it first: the [live demo](/demo) is the browser demo below, embedded in
-these docs. Drop a NOAA ENC zip on it and the page bakes and renders the
-charts itself.
+The [live demo](https://beetlebug.org/tile57/demo/) is the browser demo of this page. Drop a NOAA ENC zip file on it: the page bakes and renders the charts.
 
-The full engine compiles to one wasm module:
+The full engine builds to one wasm module:
 
 ```sh
 zig build wasm-engine
-# -> zig-out/bin/tile57-engine.wasm
 ```
 
-The module carries the complete [C API](c-api.md) — bake, chart, compose,
-style, raster — plus the embedded Lua portrayal engine, the S-101 catalogue,
-and the label fonts. A JS host can bake charts and serve tiles fully
-client-side: a chartplotter with no server.
+The build writes `zig-out/bin/tile57-engine.wasm`. The module has the full [C API](c-api.md): bake, chart, compose, style, and raster. It also has the embedded Lua portrayal engine, the S-101 catalogue, and the label fonts. A JavaScript host can bake charts and get tiles in the client, with no server.
 
 ## The host contract
 
-- **Target**: `wasm32-wasi`. The module imports only `wasi_snapshot_preview1`
-  functions. In node, the built-in `node:wasi` host provides them. In a
-  browser, `bindings/js/wasi-shim.mjs` provides them: a dependency-free shim
-  with an in-memory file tree for the source cells.
-- **Reactor model**: the module has no `_start`. Call the exported
-  `_initialize` once after instantiation, then call the `tile57_*` exports.
-- **Exception handling**: Lua and libtess2 keep their setjmp/longjmp error
-  paths through the wasm exception-handling instructions. The engine that runs
-  the module must implement the exception-handling proposal. All current
-  browsers and node do.
-- **Input buffers**: two wasm-only exports move bytes across the boundary.
-  `tile57_wasm_alloc(len)` returns an offset in linear memory; the host writes
-  input bytes there and passes the offset to a `tile57_*` call.
-  `tile57_wasm_free(ptr)` releases it. Engine *outputs* still go through
-  `tile57_free`, like every other host.
+- **Target.** The target is `wasm32-wasi`. The module imports only functions of `wasi_snapshot_preview1`. In Node.js, the module `node:wasi` gives them. In a browser, `bindings/js/wasi-shim.mjs` gives them: a shim with no dependencies and a file tree in memory for the source charts.
+- **Reactor model.** The module has no `_start`. Call the export `_initialize` one time after the instantiation, then call the exports `tile57_*`.
+- **Exception handling.** Lua and libtess2 keep their error paths of `setjmp` and `longjmp` through the exception handling instructions of wasm. The engine that runs the module must implement the proposal for exception handling. The current browsers and Node.js do.
+- **Input buffers.** Two exports of the wasm build move bytes into the module. `tile57_wasm_alloc(len)` gives an offset in linear memory. The host writes the input bytes there, and gives the offset to a call `tile57_*`. `tile57_wasm_free(ptr)` frees it. The outputs of the engine use `tile57_free`, as on other hosts.
 
 ## Differences from a native host
 
-- The engine is single-threaded. Calls that accept a `workers` count run
-  serial.
-- Open-by-path copies the file into linear memory. There is no mmap, so a
-  browser host with large chart libraries opens archives with
-  `tile57_chart_open_bytes` and keeps residency under its own control.
-- SQLite (raster charts) is built single-thread (`SQLITE_THREADSAFE=0`).
+- The engine has one thread. A call with a `workers` count runs in series.
+- An open by path copies the file into linear memory, because wasm has no mmap. A browser host with a large chart library opens the archives with `tile57_chart_open_bytes`, and controls the memory itself.
+- SQLite (raster charts) builds for one thread (`SQLITE_THREADSAFE=0`).
 
-## The JS package
+## The JavaScript package
 
-`bindings/js` is the JavaScript face of the engine: an npm-style package
-named `tile57` whose main export is the full engine. `tile57.mjs` wraps the
-exports one-to-one (linear-memory allocation, C strings, out-parameters, the
-`tile57_error` decode); `createEngine` in `index.mjs` stands one up in a
-browser or node; the worker, bake-pool, GPU-renderer, and chart-library
-modules are the pieces the demo composes. The style-only engine ships as the
-`tile57/style` subpath.
+`bindings/js` is the JavaScript package of the engine, with the name `tile57`. Its main export is the full engine:
+
+- `tile57.mjs` wraps each export of the module: the allocation in linear memory, the C strings, the output parameters, and the decode of `tile57_error`.
+- `createEngine` in `index.mjs` starts an engine in a browser or in Node.js.
+- The modules of the worker, the bake pool, the GPU renderer, and the chart library are the parts of the demo.
+- The subpath `tile57/style` has the engine of the style only.
 
 ## Smoke test
 
-`bindings/js/engine-smoke.mjs` drives the real pipeline under node's WASI
-host — bake S-57 cells, open the archives from bytes, compose them, fetch a
-vector tile, render a PNG view:
+`bindings/js/engine-smoke.mjs` runs the real pipeline under the WASI host of Node.js. It bakes S-57 charts, opens the archives from bytes, composes them, gets a vector tile, and renders a PNG view:
 
 ```sh
 zig build wasm-engine
-node bindings/js/engine-smoke.mjs <ENC_ROOT> \
-    US5BDRAB/US5BDRAB.000 US5BDRBB/US5BDRBB.000 --png out.png
+node bindings/js/engine-smoke.mjs ENC_ROOT US5BDRAB/US5BDRAB.000 US5BDRBB/US5BDRBB.000 --png out.png
 ```
 
 ## WebGPU
 
-`bindings/js/gpu-renderer.mjs` renders the engine's draw-ready GPU scenes
-(`tile57_*_gpu_scene`) with WebGPU. Its WGSL is a port of the reference
-shaders in `shaders/` over the same vertex, quad, and uniform layouts; hold
-every change against them. The engine batches the ranges
-(`tile57_gpu_batch`), the renderer uploads the buffers once per scene, and a
-pan or zoom redraws from uniforms alone — the view stays live between scene
-rebuilds.
+`bindings/js/gpu-renderer.mjs` renders the GPU scenes of the engine (`tile57_*_gpu_scene`) with WebGPU. Its WGSL is a port of the reference shaders in `shaders/`, with the same layouts of vertices, quads, and uniforms. Keep the two the same. The engine groups the ranges (`tile57_gpu_batch`), and the renderer uploads the buffers one time for each scene. A pan or a zoom draws again from the uniforms alone, so the view stays live between two builds of the scene.
 
-## Browser demo
+## The browser demo
 
-`bindings/js/demo.html` is a complete in-page chartplotter, embedded in
-these docs as the [live demo](/demo) (the docs workflow builds the engine
-and stages the app; `src/pages/demo.jsx` frames it). Drop S-57 charts on it —
-`.000` cells with their update files, or an exchange-set `.zip` straight
-from [NOAA's ENC downloads](https://charts.noaa.gov/ENCs/ENCs.shtml). The
-charts never leave the page: baking and rendering happen in the browser.
+`bindings/js/demo.html` is a full chartplotter in one page. The docs show it as the live demo: the docs workflow builds the engine and copies the app, and the plugin `docs/fm/tile57.tcl` puts it in a frame. Drop S-57 charts on it: `.000` files with their update files, or a `.zip` of an exchange set from the [ENC downloads of NOAA](https://charts.noaa.gov/ENCs/ENCs.shtml). The charts stay in the page. The bake and the render run in the browser.
 
-Drag to pan (a fast release flicks), wheel to zoom, double-click to zoom
-in; Shift-drag or a two-finger twist rotates the view and the compass
-control resets north-up; arrow keys pan and `+`/`-` zoom. Scenes build
-larger than the viewport (`?margin=K`), so a pan, zoom, or turn shows chart
-from the standing scene while a sharper one streams in. It renders with
-WebGPU where the browser has it, and falls back to PNG views (`?png=1`
-forces the fallback; the HUD names the reason when the fallback engages).
-WebGPU needs a secure context — `https://`, or `localhost` for a local
-server.
+| Action | Control |
+|---|---|
+| Pan | Drag. A fast release continues the motion. |
+| Zoom | The mouse wheel, `+` and `-`, or a double click to zoom in. |
+| Rotate | Shift and drag, or turn two fingers. The compass sets north up again. |
+| Pan with keys | The arrow keys. |
 
-The demo runs the engine in a Web Worker (`engine-worker.mjs`): a bake holds
-the CPU for seconds, and off the main thread the map and the loader stay
-live. The page drives one engine call per RPC message — a dropped zip is
-listed, then extracted and baked cell by cell, so the loader shows real
-per-cell progress.
+The demo builds scenes larger than the viewport (`?margin=K`). A pan, a zoom, or a turn shows chart from the current scene while a sharper scene loads. The demo renders with WebGPU where the browser has it, and uses PNG views where it does not. `?png=1` forces the PNG views, and the HUD gives the reason for the change. WebGPU needs a secure context: `https://`, or `localhost` for a local server.
 
-Batches bake in parallel: one wasm instance is single-threaded, so the page
-spins up a small pool of extra engine workers (`bake-pool.mjs`, sized from
-the machine's cores; `?workers=N` overrides) and fans the cells across them.
-The primary engine worker keeps the charts, the compositor, and rendering;
-pool slots only turn cell bytes into archive bytes, and close when the batch
-ends.
+The demo runs the engine in a Web Worker (`engine-worker.mjs`). A bake uses the CPU for seconds, and the worker keeps the map and the loader live. The page sends one call of the engine in each RPC message. It lists a dropped zip file, then extracts and bakes the charts one at a time, so the loader shows the progress of each chart.
 
-Baked archives persist: each cell lands in the browser's origin-private file
-system as it finishes (`chart-library.mjs`, with a metadata sidecar), so a
-page load catalogs the library instead of re-baking, and the 🗑 control
-clears it. The engine keeps only the charts the current view needs resident:
-each rebuild picks the charts whose bounds intersect the view at a suitable
-compilation scale, opens them from the library, composes that subset, and
-evicts least-recently-used charts beyond a small cap — a whole district on
-disk stays a handful of charts in memory.
+A batch bakes in parallel. One wasm instance has one thread, so the page starts a small pool of more engine workers (`bake-pool.mjs`). The size of the pool comes from the cores of the machine, and `?workers=N` sets it. The main engine worker keeps the charts, the compositor, and the render. A worker of the pool only turns the bytes of a chart into the bytes of an archive, and closes at the end of the batch.
 
-Serve a directory that holds the page, the `.mjs` modules, and the engine:
+The baked archives stay in the browser. Each chart goes into the origin private file system when its bake ends (`chart-library.mjs`, with a file of metadata). A new load of the page lists the library and does not bake again. The trash control clears the library. The engine keeps in memory only the charts of the current view. Each new scene selects the charts whose bounds touch the view at a correct compilation scale, opens them from the library, and composes them. The engine closes the charts that it used least recently when their count is more than a small limit (`?open=N`, default 64).
+
+To serve the demo from a build, put the page, the `.mjs` modules, and the engine in one folder:
 
 ```sh
 zig build wasm-engine
@@ -130,15 +72,10 @@ mkdir demo && cd demo
 ln -s ../bindings/js/{demo.html,demo,tile57.mjs,wasi-shim.mjs,gpu-renderer.mjs,engine-worker.mjs,worker-rpc.mjs,bake-pool.mjs,chart-library.mjs} .
 ln -s ../zig-out/bin/tile57-engine.wasm .
 python3 -m http.server 8080
-# open http://localhost:8080/demo.html and drop charts on it
 ```
 
-`?cells=US5BDRAB/US5BDRAB.000` preloads cells from an `enc/` tree beside the
-page.
+Then open `http://localhost:8080/demo.html`, and drop charts on it.
 
-## The style-only module
+## The style module
 
-`zig build wasm` still builds the separate, much smaller style engine
-(`style-engine.wasm`): only `tile57_style_build` for turning S-52 mariner
-settings into a MapLibre style.json, with no WASI dependency. A front-end that
-renders baked tiles itself needs only that module.
+`zig build wasm` builds a separate style engine that is much smaller (`style-engine.wasm`). It has only `tile57_style_build`, which turns the S-52 mariner settings into a MapLibre `style.json`, and no WASI dependency. A web client that renders baked tiles itself needs only this module.
