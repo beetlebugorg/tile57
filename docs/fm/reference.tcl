@@ -52,7 +52,23 @@ proc dedent {text} {
     join [lmap l $lines { string range $l $min end }] \n
 }
 
-proc md {text} { ztcl::markdown html [dedent $text] -ids 0 }
+# The alerts of GitHub, as the build of Flight Manual gives them
+# (fm::build::alerts): a quote that starts with [!NOTE] or [!WARNING]
+# gets the class "alert KIND" and a title.
+proc alerts {body} {
+    set out ""
+    while {[regexp -indices {<blockquote>\n<p>\[!(NOTE|WARNING)\](?:\n|(</p>\n))} $body all kind only]} {
+        lassign $all s e
+        set k [string range $body {*}$kind]
+        append out [string range $body 0 [expr {$s - 1}]]
+        append out "<blockquote class=\"alert [string tolower $k]\">\n<p class=\"alert-title\">[string totitle $k]</p>\n"
+        if {[lindex $only 0] < 0} { append out <p> }
+        set body [string range $body [expr {$e + 1}] end]
+    }
+    return $out$body
+}
+
+proc md {text} { alerts [ztcl::markdown html [dedent $text] -ids 0] }
 
 # The text of the summary of BODY, or of a key of BODY.
 proc field {body key} {

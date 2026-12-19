@@ -4,7 +4,7 @@ This page bakes a chart with the `tile57` program. Then it gets a composed tile 
 
 The examples use the sample chart of the repository, `bindings/go/testdata/US5MD1MC.000`: the harbor of Annapolis at 1:12,000, from NOAA. Copy it to an empty folder, and run the commands in that folder. A native S-101 chart or an S-57 chart works the same way: the engine finds the format from the file.
 
-## 1. Bake a chart
+## Bake a chart
 
 Bake the chart to the folder `out`:
 
@@ -26,7 +26,7 @@ out/
 
 The metadata of each archive has the M_COVR coverage of its chart. There is no merged archive: the compositor makes each `(z, x, y)` tile from the charts that overlap, on demand. A new bake of one chart does not write the full ENC_ROOT again. To bake a full ENC_ROOT, give its folder in place of the chart.
 
-## 2. Use the CLI
+## Use the CLI
 
 Get one composed tile:
 
@@ -76,7 +76,7 @@ tile57 ascii out/US5MD1MC/US5MD1MC.pmtiles --view -76.48,38.974,14 --ansi --tui
 
 The tiles have S-52 color tokens, not RGB values. The portrayal assets resolve the tokens, so one set of tiles renders in each palette.
 
-## 3. Get a tile from C
+## Get a tile from C
 
 The C API is in [`include/tile57.h`](https://github.com/beetlebugorg/tile57/blob/main/include/tile57.h). Link the program with `libtile57.a`. This program opens the output folder of the bake as a compositor, and gets one tile:
 
@@ -113,7 +113,7 @@ int main(void) {
 
 The chart and the compositor give the same outputs. `tile57_chart_png` renders one chart alone, and `tile57_compose_png` renders the composed set. `tile57_chart_tile` gives the stored tiles of one chart with no change, for a host that has its own compositor. The functions `tile57_enc_*` read raw S-57 data with no handle: the list of charts, and the features. [C API](c-api.md) gives the full API.
 
-## 4. Get a tile from Zig
+## Get a tile from Zig
 
 Add tile57 as a dependency ([Installation](installation.md#use-the-zig-package)), and import the module `tile57`:
 

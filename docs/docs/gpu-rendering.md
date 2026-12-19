@@ -27,13 +27,13 @@ The host keeps the parts that the engine cannot know: its device, its pipeline o
 
 ## The parts
 
-### 1. The buffers
+### The buffers
 
 `tile57_chart_gpu_scene` (or `tile57_compose_gpu_scene` for a full library) portrays a view into one scene. [GPU scenes](api/render.md#draw-ready-gpu-scenes-batched-buffers) gives each field of the structs.
 
 The full view builds into one scene. For this reason, the labels can declutter across the view: a name cannot collide with itself over the edge of a tile.
 
-### 2. The uniform block
+### The uniform block
 
 `tile57_gpu_uniforms` has 128 bytes. The host cannot change its layout: the shaders read this layout. A host with another layout gets wrong shading and no error.
 
@@ -57,7 +57,7 @@ The engine fills no field of this struct. Each field is a value of the host for 
 - `px_to_clip` and `size_scale` drive the second channel of each vertex (`ox` and `oy`), in screen space. The geometry moves with the chart. This channel keeps a symbol at a constant size on the screen while its anchor moves. For this reason, a zoom needs no new tessellation.
 - `current_scale` and `cat_mask` are the visibility gates. The vertex shader tests them against the `scamin` and the `disp_cat` of each vertex. A scene with these values in it needs a new build for each zoom and for each change of a category.
 
-### 3. The shaders
+### The shaders
 
 [`shaders/`](https://github.com/beetlebugorg/tile57/tree/main/shaders) has the reference programs:
 
@@ -76,7 +76,7 @@ There are four pipelines:
 
 A Zig program gets the shaders from the package with `dep.path("shaders/...")`. Another build reads them from the source tree. They are reference programs. A host with another shading language ports them, and keeps the layouts above.
 
-### 4. The batcher
+### The batcher
 
 The ranges come in paint order. For each range, a host must still select the pipeline, the atlas, and the values of the uniform block, and decide whether the range joins the draw before it. `tile57_gpu_batch` makes these decisions:
 
