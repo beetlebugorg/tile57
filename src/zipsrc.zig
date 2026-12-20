@@ -36,7 +36,26 @@ pub const Error = error{
     EntryTooLarge,
     /// The entry's bytes do not match the CRC32 the archive holds for it.
     ChecksumMismatch,
+    /// The central directory does not fit in the file, or holds more records
+    /// than its size allows.
+    BadCentralDirectory,
+    /// An entry's local header disagrees with its central record: the name,
+    /// the compression method, the CRC32, or a size.
+    HeaderMismatch,
+    /// Two entries claim the same bytes of the file, or an entry's data runs
+    /// into the central directory.
+    OverlappingEntries,
+    /// Two entries have the same name. A reader could take either one, so the
+    /// archive is refused, not read by a first-wins or last-wins rule.
+    DuplicateName,
+    /// The entries expand to more than `max_total_bytes` together.
+    ArchiveTooLarge,
 };
+
+/// The most bytes all the entries of one archive may expand to together. The
+/// largest chart archive known (NOAA's All_ENCs.zip) expands to 2 GiB, and a
+/// raster archive holds a few .mbtiles of up to some GiB each.
+pub const max_total_bytes: u64 = 64 << 30;
 
 pub const Entry = struct {
     /// The name as stored, e.g. "ENC_ROOT/US5MD12M/US5MD12M.000". Arena-owned.
@@ -44,6 +63,9 @@ pub const Entry = struct {
     uncompressed_size: u64,
     compressed_size: u64,
     raw: zip.Iterator.Entry,
+    /// Where the entry's compressed bytes start: past its local header, whose
+    /// name and extra fields may be sized differently from the central record.
+    data_offset: u64,
 };
 
 /// True when an archive entry name is usable as a relative path under a
@@ -53,11 +75,12 @@ pub const Entry = struct {
 /// `chart.bakeZip` builds one. Rejecting the name here gives every consumer
 /// the same guarantee.
 ///
-/// Rejects absolute names, Windows drive letters, and any `..` component.
-/// Both separators count, because some producers store backslashes and
-/// `s57.decodeCATD` folds them.
+/// Rejects absolute names, Windows drive letters, any `..` component, and
+/// names with NUL or other control characters. Both separators count, because
+/// some producers store backslashes and `s57.decodeCATD` folds them.
 pub fn isSafeEntryName(name: []const u8) bool {
     if (name.len == 0) return false;
+    for (name) |c| if (c < 0x20 or c == 0x7f) return false;
     if (name[0] == '/' or name[0] == '\\') return false;
     if (name.len >= 2 and name[1] == ':') return false; // "C:..."
     var it = std.mem.splitAny(u8, name, "/\\");
@@ -88,6 +111,11 @@ pub const Archive = struct {
     /// `isSafeEntryName`. Encrypted and multi-disk archives are rejected here,
     /// by `zip.Iterator`, rather than at the first read.
     pub fn open(gpa: Allocator, io: std.Io, path: []const u8) !Archive {
+        return openLimit(gpa, io, path, max_total_bytes);
+    }
+
+    /// `open` with a caller-chosen total budget, for the tests.
+    fn openLimit(gpa: Allocator, io: std.Io, path: []const u8, budget: u64) !Archive {
         var arena = std.heap.ArenaAllocator.init(gpa);
         errdefer arena.deinit();
         const a = arena.allocator();
@@ -97,10 +125,23 @@ pub const Archive = struct {
         var rbuf: [64 * 1024]u8 = undefined;
         var fr = f.reader(io, &rbuf);
 
+        // zip.Iterator finds the end record only where its comment length
+        // reaches the end of the file exactly, so the comment length is
+        // checked there.
         var it = try zip.Iterator.init(&fr);
+        const file_size = try fr.getSize();
+        const cd_end = std.math.add(u64, it.cd_zip_offset, it.cd_size) catch return Error.BadCentralDirectory;
+        if (cd_end > file_size) return Error.BadCentralDirectory;
+        if (it.cd_record_count > it.cd_size / @sizeOf(zip.CentralDirectoryFileHeader)) return Error.BadCentralDirectory;
+
         var entries: std.ArrayList(Entry) = .empty;
         errdefer entries.deinit(gpa);
         try entries.ensureTotalCapacity(gpa, @intCast(@min(it.cd_record_count, 1 << 20)));
+        // The byte range [local header, end of data) of every entry kept, for
+        // the overlap check after the walk.
+        var spans: std.ArrayList([2]u64) = .empty;
+        defer spans.deinit(gpa);
+        var total: u64 = 0;
 
         var name_buf: [4096]u8 = undefined;
         var rejected: usize = 0;
@@ -117,12 +158,31 @@ pub const Archive = struct {
                 rejected += 1;
                 continue;
             }
+            const data_offset = try checkLocal(e, name, &fr);
+            const data_end = std.math.add(u64, data_offset, e.compressed_size) catch return Error.OverlappingEntries;
+            if (data_end > it.cd_zip_offset) return Error.OverlappingEntries;
+            try spans.append(gpa, .{ e.file_offset, data_end });
+            total = std.math.add(u64, total, e.uncompressed_size) catch return Error.ArchiveTooLarge;
+            if (total > budget) return Error.ArchiveTooLarge;
             try entries.append(gpa, .{
                 .name = try a.dupe(u8, name),
                 .uncompressed_size = e.uncompressed_size,
                 .compressed_size = e.compressed_size,
                 .raw = e,
+                .data_offset = data_offset,
             });
+        }
+
+        // No two entries may share bytes. A zip that points two names at one
+        // body, or one body into another, expands far past its own size.
+        std.mem.sort([2]u64, spans.items, {}, struct {
+            fn lt(_: void, x: [2]u64, y: [2]u64) bool {
+                return x[0] < y[0];
+            }
+        }.lt);
+        var k: usize = 1;
+        while (k < spans.items.len) : (k += 1) {
+            if (spans.items[k][0] < spans.items[k - 1][1]) return Error.OverlappingEntries;
         }
 
         const owned = try entries.toOwnedSlice(gpa);
@@ -130,7 +190,11 @@ pub const Archive = struct {
         var by_name: std.StringHashMapUnmanaged(usize) = .empty;
         errdefer by_name.deinit(gpa);
         try by_name.ensureTotalCapacity(gpa, @intCast(owned.len));
-        for (owned, 0..) |e, i| by_name.putAssumeCapacity(e.name, i);
+        for (owned, 0..) |e, i| {
+            const slot = by_name.getOrPutAssumeCapacity(e.name);
+            if (slot.found_existing) return Error.DuplicateName;
+            slot.value_ptr.* = i;
+        }
 
         // Group by directory in one pass, into the arena, so `siblingsOf` is a
         // lookup rather than a scan.
@@ -206,14 +270,28 @@ pub const Archive = struct {
     /// large it is — the one way a 4 GiB .mbtiles lands on disk without a
     /// second copy of it existing anywhere. `out_path` is the CALLER's name
     /// for the file, never the archive's, so a hostile entry name cannot
-    /// choose where this writes.
-    pub fn extractTo(self: *const Archive, io: std.Io, i: usize, out_path: []const u8) !void {
+    /// choose where this writes. `max` bounds the size the entry may claim.
+    /// The CRC32 is checked while the bytes stream; on a mismatch or any other
+    /// failure the partial file is deleted.
+    pub fn extractTo(self: *const Archive, io: std.Io, i: usize, out_path: []const u8, max: u64) !void {
+        const e = self.entries[i];
+        if (e.uncompressed_size > max) return Error.EntryTooLarge;
         const out = try std.Io.Dir.cwd().createFile(io, out_path, .{ .truncate = true });
-        defer out.close(io);
+        var ok = false;
+        defer {
+            out.close(io);
+            if (!ok) std.Io.Dir.cwd().deleteFile(io, out_path) catch {};
+        }
         var wbuf: [256 * 1024]u8 = undefined;
         var fw = out.writer(io, &wbuf);
-        try self.streamEntry(io, i, &fw.interface);
+        var hbuf: [64 * 1024]u8 = undefined;
+        var hw: std.Io.Writer.Hashed(std.hash.Crc32) = .initHasher(&fw.interface, std.hash.Crc32.init(), &hbuf);
+        try self.streamEntry(io, i, &hw.writer);
+        try hw.writer.flush();
         try fw.interface.flush();
+        const want = e.raw.crc32;
+        if (want != 0 and hw.hasher.final() != want) return Error.ChecksumMismatch;
+        ok = true;
     }
 
     /// The numbered update files belonging to the `.000` cell at `i`, ascending:
@@ -267,14 +345,34 @@ pub const Archive = struct {
         return buf.toOwnedSliceSentinel(gpa, 0);
     }
 
-    /// Where entry `i`'s compressed bytes start: past its LOCAL header, whose
-    /// name and extra fields may be sized differently from the central
-    /// directory's copy.
-    fn dataOffset(e: zip.Iterator.Entry, fr: *std.Io.File.Reader) !u64 {
-        try fr.seekTo(e.file_offset);
-        const lh = try fr.interface.takeStruct(zip.LocalFileHeader, .little);
+    /// Check the LOCAL header of an entry against its central record, and
+    /// return where the compressed bytes start. The local name and extra
+    /// fields may be sized differently from the central copy, so the offset
+    /// comes from the local header. With a data descriptor (flag bit 3) the
+    /// local CRC32 and sizes may be zero; a zip64 local size is 0xFFFFFFFF.
+    fn checkLocal(e: zip.Iterator.Entry, name: []const u8, fr: *std.Io.File.Reader) !u64 {
+        fr.seekTo(e.file_offset) catch return Error.BadLocalHeader;
+        const lh = fr.interface.takeStruct(zip.LocalFileHeader, .little) catch return Error.BadLocalHeader;
         if (!std.mem.eql(u8, &lh.signature, &zip.local_file_header_sig)) return Error.BadLocalHeader;
-        return e.file_offset + @sizeOf(zip.LocalFileHeader) + lh.filename_len + lh.extra_len;
+        if (lh.compression_method != e.compression_method) return Error.HeaderMismatch;
+        if (lh.filename_len != name.len) return Error.HeaderMismatch;
+        var lname_buf: [4096]u8 = undefined;
+        const lname = lname_buf[0..lh.filename_len];
+        fr.interface.readSliceAll(lname) catch return Error.BadLocalHeader;
+        if (!std.mem.eql(u8, lname, name)) return Error.HeaderMismatch;
+        const descriptor = (@as(u16, @bitCast(lh.flags)) & 0x0008) != 0;
+        const fits = struct {
+            fn f(local: u32, central: u64, zero_ok: bool) bool {
+                if (local == std.math.maxInt(u32)) return true;
+                if (zero_ok and local == 0) return true;
+                return local == central;
+            }
+        }.f;
+        if (!fits(lh.crc32, e.crc32, descriptor)) return Error.HeaderMismatch;
+        if (!fits(lh.compressed_size, e.compressed_size, descriptor)) return Error.HeaderMismatch;
+        if (!fits(lh.uncompressed_size, e.uncompressed_size, descriptor)) return Error.HeaderMismatch;
+        const head: u64 = @sizeOf(zip.LocalFileHeader) + @as(u64, lh.filename_len) + lh.extra_len;
+        return std.math.add(u64, e.file_offset, head) catch Error.BadLocalHeader;
     }
 
     /// Inflate one entry into `w`. Bounded: a 32 KiB window and the read
@@ -285,7 +383,7 @@ pub const Archive = struct {
         defer f.close(io);
         var rbuf: [64 * 1024]u8 = undefined;
         var fr = f.reader(io, &rbuf);
-        try fr.seekTo(try dataOffset(e, &fr));
+        try fr.seekTo(self.entries[i].data_offset);
         switch (e.compression_method) {
             .store => try fr.interface.streamExact64(w, e.uncompressed_size),
             .deflate => {
@@ -334,8 +432,15 @@ const TestFile = struct { name: []const u8, data: []const u8, deflate: bool };
 /// Write a minimal but valid zip: local header + data per file, then the
 /// central directory, then the end record.
 fn writeTestZip(gpa: Allocator, io: std.Io, path: []const u8, files: []const TestFile) !void {
+    const bytes = try buildTestZip(gpa, files);
+    defer gpa.free(bytes);
+    try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = path, .data = bytes });
+}
+
+/// The bytes of a minimal valid zip. Caller frees.
+fn buildTestZip(gpa: Allocator, files: []const TestFile) ![]u8 {
     var out: std.ArrayList(u8) = .empty;
-    defer out.deinit(gpa);
+    errdefer out.deinit(gpa);
 
     var offsets = try gpa.alloc(u32, files.len);
     defer gpa.free(offsets);
@@ -416,8 +521,7 @@ fn writeTestZip(gpa: Allocator, io: std.Io, path: []const u8, files: []const Tes
         .comment_len = 0,
     };
     try out.appendSlice(gpa, std.mem.asBytes(&end));
-
-    try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = path, .data = out.items });
+    return out.toOwnedSlice(gpa);
 }
 
 /// tmpDir lives under the build root's .zig-cache; the reader takes paths
@@ -580,7 +684,7 @@ test "extractTo writes the entry under the caller's name" {
     // The archive's own name is ignored: the destination is ours.
     const out = try std.fs.path.join(gpa, &.{ dir, "safe.mbtiles" });
     defer gpa.free(out);
-    try arc.extractTo(io, 0, out);
+    try arc.extractTo(io, 0, out, 1 << 20);
 
     const got = try std.Io.Dir.cwd().readFileAlloc(io, out, gpa, .unlimited);
     defer gpa.free(got);
@@ -704,5 +808,298 @@ fn repeat(comptime s: []const u8, comptime n: usize) *const [s.len * n]u8 {
         for (0..n) |i| @memcpy(buf[i * s.len ..][0..s.len], s);
         const out = buf;
         return &out;
+    }
+}
+
+// Offsets into the test zips. A local header is 30 bytes, a central record
+// 46, and the end record 22.
+const lh_method = 8;
+const lh_csize = 18;
+const lh_name = 30;
+const end_count_disk = 8;
+const end_count_total = 10;
+const end_cd_size = 12;
+const end_cd_offset = 16;
+const cd_local_offset = 42;
+
+/// A test fixture: a temp directory and a zip path inside it.
+const Fixture = struct {
+    tmp: std.testing.TmpDir,
+    dir: []u8,
+    zpath: []u8,
+
+    fn init(gpa: Allocator) !Fixture {
+        var tmp = std.testing.tmpDir(.{});
+        errdefer tmp.cleanup();
+        const dir = try tmpPath(gpa, &tmp);
+        errdefer gpa.free(dir);
+        return .{ .tmp = tmp, .dir = dir, .zpath = try std.fs.path.join(gpa, &.{ dir, "t.zip" }) };
+    }
+    fn deinit(self: *Fixture, gpa: Allocator) void {
+        gpa.free(self.zpath);
+        gpa.free(self.dir);
+        self.tmp.cleanup();
+    }
+    fn write(self: *Fixture, io: std.Io, bytes: []const u8) !void {
+        try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = self.zpath, .data = bytes });
+    }
+    /// Open the zip and return the error, or close it again and return OK.
+    fn openErr(self: *Fixture, gpa: Allocator, io: std.Io) !void {
+        var arc = try Archive.open(gpa, io, self.zpath);
+        arc.deinit();
+    }
+};
+
+fn putU16(b: []u8, at: usize, v: u16) void {
+    std.mem.writeInt(u16, b[at..][0..2], v, .little);
+}
+fn putU32(b: []u8, at: usize, v: u32) void {
+    std.mem.writeInt(u32, b[at..][0..4], v, .little);
+}
+
+const two_files = [_]TestFile{
+    .{ .name = "ENC_ROOT/A/A.000", .data = "stored cell bytes", .deflate = false },
+    .{ .name = "ENC_ROOT/B/B.000", .data = "deflated cell bytes deflated cell bytes", .deflate = true },
+};
+
+test "a local header that disagrees with its central record is refused" {
+    const gpa = testing.allocator;
+    const io = testIo();
+    var fx = try Fixture.init(gpa);
+    defer fx.deinit(gpa);
+    const good = try buildTestZip(gpa, &two_files);
+    defer gpa.free(good);
+
+    // Good control.
+    try fx.write(io, good);
+    try fx.openErr(gpa, io);
+
+    const bad = try gpa.dupe(u8, good);
+    defer gpa.free(bad);
+    // The name.
+    bad[lh_name] = 'X';
+    try fx.write(io, bad);
+    try testing.expectError(Error.HeaderMismatch, fx.openErr(gpa, io));
+    // The compression method.
+    @memcpy(bad, good);
+    putU16(bad, lh_method, 8);
+    try fx.write(io, bad);
+    try testing.expectError(Error.HeaderMismatch, fx.openErr(gpa, io));
+    // A size.
+    @memcpy(bad, good);
+    putU32(bad, lh_csize, 3);
+    try fx.write(io, bad);
+    try testing.expectError(Error.HeaderMismatch, fx.openErr(gpa, io));
+}
+
+test "a central directory that does not fit the file is refused" {
+    const gpa = testing.allocator;
+    const io = testIo();
+    var fx = try Fixture.init(gpa);
+    defer fx.deinit(gpa);
+    const good = try buildTestZip(gpa, &two_files);
+    defer gpa.free(good);
+    const end = good.len - @sizeOf(zip.EndRecord);
+
+    const bad = try gpa.dupe(u8, good);
+    defer gpa.free(bad);
+    // A size past the end of the file.
+    putU32(bad, end + end_cd_size, 0x7fff_0000);
+    try fx.write(io, bad);
+    try testing.expectError(Error.BadCentralDirectory, fx.openErr(gpa, io));
+    // More records than the size can hold.
+    @memcpy(bad, good);
+    putU16(bad, end + end_count_disk, 60000);
+    putU16(bad, end + end_count_total, 60000);
+    try fx.write(io, bad);
+    try testing.expectError(Error.BadCentralDirectory, fx.openErr(gpa, io));
+    // An offset past the end of the file.
+    @memcpy(bad, good);
+    putU32(bad, end + end_cd_offset, @intCast(good.len));
+    try fx.write(io, bad);
+    try testing.expectError(Error.BadCentralDirectory, fx.openErr(gpa, io));
+}
+
+test "two entries that share bytes are refused" {
+    const gpa = testing.allocator;
+    const io = testIo();
+    var fx = try Fixture.init(gpa);
+    defer fx.deinit(gpa);
+
+    // B's whole local record, stored as the body of A. Then B's central
+    // record points into A, so the headers agree and only the spans overlap.
+    const b_file = TestFile{ .name = "B.000", .data = "inner bytes", .deflate = false };
+    const b_only = try buildTestZip(gpa, &.{b_file});
+    defer gpa.free(b_only);
+    const b_local = b_only[0 .. lh_name + b_file.name.len + b_file.data.len];
+    const files = [_]TestFile{ .{ .name = "A.000", .data = b_local, .deflate = false }, b_file };
+    const good = try buildTestZip(gpa, &files);
+    defer gpa.free(good);
+
+    // Good control: as built, the entries are apart.
+    try fx.write(io, good);
+    try fx.openErr(gpa, io);
+
+    const bad = try gpa.dupe(u8, good);
+    defer gpa.free(bad);
+    const end = good.len - @sizeOf(zip.EndRecord);
+    const cd_start = std.mem.readInt(u32, good[end + end_cd_offset ..][0..4], .little);
+    const b_central = cd_start + @sizeOf(zip.CentralDirectoryFileHeader) + "A.000".len;
+    putU32(bad, b_central + cd_local_offset, lh_name + "A.000".len);
+    try fx.write(io, bad);
+    try testing.expectError(Error.OverlappingEntries, fx.openErr(gpa, io));
+}
+
+test "two entries with one name are refused" {
+    const gpa = testing.allocator;
+    const io = testIo();
+    var fx = try Fixture.init(gpa);
+    defer fx.deinit(gpa);
+    const dup = try buildTestZip(gpa, &.{
+        .{ .name = "A.000", .data = "one", .deflate = false },
+        .{ .name = "A.000", .data = "two", .deflate = false },
+    });
+    defer gpa.free(dup);
+    try fx.write(io, dup);
+    try testing.expectError(Error.DuplicateName, fx.openErr(gpa, io));
+    // Good control: names that differ only in a later byte.
+    const ok = try buildTestZip(gpa, &.{
+        .{ .name = "A.000", .data = "one", .deflate = false },
+        .{ .name = "A.001", .data = "two", .deflate = false },
+    });
+    defer gpa.free(ok);
+    try fx.write(io, ok);
+    try fx.openErr(gpa, io);
+}
+
+test "a name with NUL or a control character is left out" {
+    try testing.expect(!isSafeEntryName("ENC_ROOT/A\x00B.000"));
+    try testing.expect(!isSafeEntryName("ENC_ROOT/A\nB.000"));
+    try testing.expect(!isSafeEntryName("ENC_ROOT/A\x1bB.000"));
+    try testing.expect(!isSafeEntryName("ENC_ROOT/A\x7fB.000"));
+    try testing.expect(isSafeEntryName("ENC_ROOT/A B.000"));
+
+    const gpa = testing.allocator;
+    const io = testIo();
+    var fx = try Fixture.init(gpa);
+    defer fx.deinit(gpa);
+    try writeTestZip(gpa, io, fx.zpath, &.{
+        .{ .name = "ENC_ROOT/A/A.000", .data = "good", .deflate = false },
+        .{ .name = "ENC_ROOT/A/A\x00.000", .data = "bad", .deflate = false },
+    });
+    var arc = try Archive.open(gpa, io, fx.zpath);
+    defer arc.deinit();
+    try testing.expectEqual(@as(usize, 1), arc.entries.len);
+    try testing.expectEqual(@as(usize, 1), arc.rejected);
+}
+
+test "an archive that expands past the budget is refused" {
+    const gpa = testing.allocator;
+    const io = testIo();
+    var fx = try Fixture.init(gpa);
+    defer fx.deinit(gpa);
+    try writeTestZip(gpa, io, fx.zpath, &two_files);
+    const total = two_files[0].data.len + two_files[1].data.len;
+    try testing.expectError(Error.ArchiveTooLarge, Archive.openLimit(gpa, io, fx.zpath, total - 1));
+    // Good control: a budget of exactly the total opens.
+    var arc = try Archive.openLimit(gpa, io, fx.zpath, total);
+    arc.deinit();
+}
+
+test "the archive comment must reach the end of the file" {
+    const gpa = testing.allocator;
+    const io = testIo();
+    var fx = try Fixture.init(gpa);
+    defer fx.deinit(gpa);
+    const base = try buildTestZip(gpa, &two_files);
+    defer gpa.free(base);
+    const comment = "exchange set";
+    const z = try std.mem.concat(gpa, u8, &.{ base, comment });
+    defer gpa.free(z);
+    const end = base.len - @sizeOf(zip.EndRecord);
+
+    // Good control: the length matches the comment.
+    putU16(z, end + 20, comment.len);
+    try fx.write(io, z);
+    try fx.openErr(gpa, io);
+    // A length that runs past the end of the file.
+    putU16(z, end + 20, comment.len + 5);
+    try fx.write(io, z);
+    try testing.expectError(error.ZipNoEndRecord, fx.openErr(gpa, io));
+}
+
+test "extractTo checks the CRC32 and the size cap" {
+    const gpa = testing.allocator;
+    const io = testIo();
+    var fx = try Fixture.init(gpa);
+    defer fx.deinit(gpa);
+    const body = comptime repeat("raster tile bytes ", 40);
+    const good = try buildTestZip(gpa, &.{.{ .name = "r/USA.mbtiles", .data = body, .deflate = false }});
+    defer gpa.free(good);
+    const out = try std.fs.path.join(gpa, &.{ fx.dir, "out.mbtiles" });
+    defer gpa.free(out);
+
+    // Good control.
+    try fx.write(io, good);
+    {
+        var arc = try Archive.open(gpa, io, fx.zpath);
+        defer arc.deinit();
+        try arc.extractTo(io, 0, out, 1 << 20);
+        try testing.expectError(Error.EntryTooLarge, arc.extractTo(io, 0, out, body.len - 1));
+    }
+
+    // One flipped byte in the stored body.
+    const bad = try gpa.dupe(u8, good);
+    defer gpa.free(bad);
+    bad[lh_name + "r/USA.mbtiles".len + 3] ^= 0x20;
+    try fx.write(io, bad);
+    var arc = try Archive.open(gpa, io, fx.zpath);
+    defer arc.deinit();
+    try testing.expectError(Error.ChecksumMismatch, arc.extractTo(io, 0, out, 1 << 20));
+    // The partial file is gone.
+    try testing.expectError(error.FileNotFound, std.Io.Dir.cwd().access(io, out, .{}));
+}
+
+/// Open `bytes` as a zip and read every entry. Any error is fine; a crash or
+/// a leak is not.
+fn openAndReadAll(gpa: Allocator, io: std.Io, fx: *Fixture, bytes: []const u8) !void {
+    try fx.write(io, bytes);
+    var arc = Archive.open(gpa, io, fx.zpath) catch return;
+    defer arc.deinit();
+    for (0..arc.entries.len) |i| {
+        const got = arc.readAlloc(gpa, io, i, 1 << 20) catch continue;
+        gpa.free(got);
+    }
+}
+
+test "a truncated or corrupted zip fails without a crash" {
+    const gpa = testing.allocator;
+    const io = testIo();
+    var fx = try Fixture.init(gpa);
+    defer fx.deinit(gpa);
+    const good = try buildTestZip(gpa, &two_files);
+    defer gpa.free(good);
+
+    // Good control: both entries read back.
+    try fx.write(io, good);
+    {
+        var arc = try Archive.open(gpa, io, fx.zpath);
+        defer arc.deinit();
+        try testing.expectEqual(@as(usize, 2), arc.entries.len);
+        const b = try arc.readAlloc(gpa, io, 1, 1 << 20);
+        defer gpa.free(b);
+        try testing.expectEqualStrings(two_files[1].data, b);
+    }
+
+    for (0..good.len) |n| try openAndReadAll(gpa, io, &fx, good[0..n]);
+
+    var prng = std.Random.DefaultPrng.init(0x5EED);
+    const rnd = prng.random();
+    const buf = try gpa.alloc(u8, good.len);
+    defer gpa.free(buf);
+    for (0..500) |_| {
+        @memcpy(buf, good);
+        for (0..1 + rnd.uintLessThan(usize, 4)) |_| buf[rnd.uintLessThan(usize, buf.len)] = rnd.int(u8);
+        try openAndReadAll(gpa, io, &fx, buf);
     }
 }

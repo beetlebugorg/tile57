@@ -112,6 +112,20 @@ fn statusOf(e: anyerror) Status {
         error.MissingField,
         error.TooManyAttributes,
         error.AttrTooDeep,
+        // A malformed or hostile zip archive.
+        error.BadLocalHeader,
+        error.ChecksumMismatch,
+        error.BadCentralDirectory,
+        error.HeaderMismatch,
+        error.OverlappingEntries,
+        error.DuplicateName,
+        error.ArchiveTooLarge,
+        error.EntryTooLarge,
+        error.ZipNoEndRecord,
+        error.ZipCdOversized,
+        error.ZipCdUndersized,
+        error.ZipBadCdOffset,
+        error.ZipTruncated,
         => .parse,
         error.NotFound, error.IoFailed => .io,
         error.FileNotFound, error.AccessDenied, error.NotDir, error.IsDir, error.OpenFailed => .io,
@@ -694,7 +708,7 @@ export fn tile57_zip_extract(
     for (0..n) |i| {
         const name = std.mem.span(ns[i]);
         const idx = arc.find(name) orelse continue;
-        arc.extractTo(io, idx, std.mem.span(outs[i])) catch continue;
+        arc.extractTo(io, idx, std.mem.span(outs[i]), zipsrc.max_total_bytes) catch continue;
         done += 1;
         if (progress) |cb| {
             if (!cb(progress_ctx, @intCast(i + 1), @intCast(n))) break;

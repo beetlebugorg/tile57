@@ -44,6 +44,16 @@ pub fn describe(e: anyerror) []const u8 {
         error.AttrTooDeep => "complex attributes nest too deep",
         error.TileGen => "tile generation failed",
         error.InvalidView => "lon, lat and zoom must be finite, |lon| at most 36000, and width/height 1..16384",
+        // Zip archive failures.
+        error.BadLocalHeader => "zip entry has no valid local header",
+        error.ChecksumMismatch => "zip entry fails its CRC32 check",
+        error.BadCentralDirectory => "zip central directory does not fit the file",
+        error.HeaderMismatch => "zip local header disagrees with the central directory",
+        error.OverlappingEntries => "zip entries share bytes",
+        error.DuplicateName => "zip holds two entries with one name",
+        error.ArchiveTooLarge => "zip expands past the size limit",
+        error.EntryTooLarge => "zip entry is larger than the limit",
+        error.ZipNoEndRecord => "not a zip archive",
         else => @errorName(e),
     };
 }
