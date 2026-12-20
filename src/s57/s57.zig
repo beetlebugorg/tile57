@@ -67,8 +67,12 @@ pub const Sounding = struct {
         return .{ .lon_e7 = degToE7(lon_deg), .lat_e7 = degToE7(lat_deg), .depth = depth };
     }
 };
-/// Degrees → ×1e7 integer, clamped to i32 (defends against corrupt out-of-range coords).
+/// Degrees → ×1e7 integer, clamped to i32 (defends against corrupt out-of-range
+/// coords). NaN gives 0, so it never reaches the cast.
 pub inline fn degToE7(deg: f64) i32 {
+    // The NaN test reads the bits, so no float mode can fold it away.
+    const bits: u64 = @bitCast(deg);
+    if (bits & 0x7ff0_0000_0000_0000 == 0x7ff0_0000_0000_0000 and bits & 0x000f_ffff_ffff_ffff != 0) return 0;
     const v = @round(deg * E7);
     if (v >= 2147483647.0) return 2147483647;
     if (v <= -2147483648.0) return -2147483648;
@@ -605,9 +609,16 @@ pub const Feature = struct {
 
     pub fn attrFloat(self: Feature, code: u16) ?f64 {
         const v = self.attr(code) orelse return null;
-        return std.fmt.parseFloat(f64, std.mem.trim(u8, v, FLOAT_WS)) catch null;
+        return finite(std.fmt.parseFloat(f64, std.mem.trim(u8, v, FLOAT_WS)) catch null);
     }
 };
+
+/// A NaN or an infinity in an attribute or a catalog field is not a value:
+/// it reads as absent.
+fn finite(v: ?f64) ?f64 {
+    const x = v orelse return null;
+    return if (std.math.isFinite(x)) x else null;
+}
 
 pub const Cell = struct {
     params: DatasetParams,
@@ -1722,7 +1733,7 @@ const FLOAT_WS = " \t\n\x0b\x0c\r";
 fn parseFloatOpt(s_in: []const u8) ?f64 {
     const s = std.mem.trim(u8, s_in, FLOAT_WS);
     if (s.len == 0) return null;
-    return std.fmt.parseFloat(f64, s) catch null;
+    return finite(std.fmt.parseFloat(f64, s) catch null);
 }
 
 // Decode one CATD field (S-57 App. B.1). ASCII, unit-terminator (0x1f) delimited:
@@ -1739,6 +1750,8 @@ fn safeCatalogPath(name: []const u8) bool {
     if (name.len == 0) return false;
     if (name[0] == '/') return false;
     if (name.len >= 2 and name[1] == ':') return false; // "C:..."
+    // NUL and the other control characters name no file of an exchange set.
+    for (name) |c| if (c < 0x20 or c == 0x7f) return false;
     var it = std.mem.splitScalar(u8, name, '/');
     while (it.next()) |seg| if (std.mem.eql(u8, seg, "..")) return false;
     return true;
@@ -2208,9 +2221,11 @@ pub fn parseCellWithUpdates(gpa: Allocator, base_bytes: []const u8, updates: []c
                 // the allocation, and correctness never depends on them.
                 if (rec.field("DSSI")) |ds| {
                     if (ds.len >= 35) {
-                        const cap = base_bytes.len / 24;
-                        nfeat_hint = @min(@as(usize, u32le(ds, 3)) + u32le(ds, 7) + u32le(ds, 11) + u32le(ds, 15), cap);
-                        nvec_hint = @min(@as(usize, u32le(ds, 19)) + u32le(ds, 23) + u32le(ds, 27) + u32le(ds, 31), cap);
+                        // The sums are u64, so four u32 counts cannot overflow
+                        // on a 32-bit target before the clamp.
+                        const cap: u64 = base_bytes.len / 24;
+                        nfeat_hint = @intCast(@min(@as(u64, u32le(ds, 3)) + u32le(ds, 7) + u32le(ds, 11) + u32le(ds, 15), cap));
+                        nvec_hint = @intCast(@min(@as(u64, u32le(ds, 19)) + u32le(ds, 23) + u32le(ds, 27) + u32le(ds, 31), cap));
                     }
                 }
                 break;
@@ -2453,6 +2468,150 @@ test "parseFFPT decodes LNAM + RIND + COMT feature-to-feature pointers" {
     try std.testing.expectEqual(foidKey(&[_]u8{ 7, 0, 9, 0, 0, 0, 0, 0 }), refs[1].lnam);
     try std.testing.expectEqual(@as(u8, 1), refs[1].rind);
     try std.testing.expectEqualStrings("", refs[1].comt);
+}
+
+test "degToE7 gives 0 for NaN and clamps infinity and huge values" {
+    try std.testing.expectEqual(@as(i32, 0), degToE7(std.math.nan(f64)));
+    try std.testing.expectEqual(@as(i32, std.math.maxInt(i32)), degToE7(std.math.inf(f64)));
+    try std.testing.expectEqual(@as(i32, std.math.minInt(i32)), degToE7(-std.math.inf(f64)));
+    try std.testing.expectEqual(@as(i32, std.math.maxInt(i32)), degToE7(1e300));
+    try std.testing.expectEqual(@as(i32, 389_784_000), degToE7(38.9784));
+}
+
+test "COMF 0 reads as the default, and a huge COMF gives finite coordinates" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var dspm: [24]u8 = @splat(0);
+    dspm[0] = 20;
+    try std.testing.expectEqual(@as(i64, 10_000_000), parseDSPM(&dspm).comf);
+    try std.testing.expectEqual(@as(i64, 10), parseDSPM(&dspm).somf);
+    std.mem.writeInt(u32, dspm[16..20], 0xFFFF_FFFF, .little);
+    try std.testing.expectEqual(@as(i64, 0xFFFF_FFFF), parseDSPM(&dspm).comf);
+
+    var sg: [8]u8 = undefined;
+    std.mem.writeInt(i32, sg[0..4], std.math.maxInt(i32), .little);
+    std.mem.writeInt(i32, sg[4..8], std.math.minInt(i32), .little);
+    for ([_]f64{ 0xFFFF_FFFF, 1, E7 }) |comf| {
+        const pts = try parseSG2D(a, &sg, comf);
+        try std.testing.expect(std.math.isFinite(pts[0].lon()) and std.math.isFinite(pts[0].lat()));
+    }
+    // COMF 1 makes 2^31 degrees: the coordinate clamps instead of overflowing.
+    const big = try parseSG2D(a, &sg, 1);
+    try std.testing.expectEqual(@as(i32, std.math.maxInt(i32)), big[0].lat_e7);
+    const sounds = try parseSG3D(a, &(sg ++ sg[0..4].*), 1, 0xFFFF_FFFF);
+    try std.testing.expect(std.math.isFinite(sounds[0].depth));
+}
+
+test "a NaN or an infinite attribute reads as absent" {
+    const attrs = [_]Attr{ .{ .code = 1, .value = "nan" }, .{ .code = 2, .value = "-inf" }, .{ .code = 3, .value = " 3.5 " } };
+    const f = Feature{ .rcnm = 100, .rcid = 1, .prim = 1, .objl = 1, .attrs = &attrs };
+    try std.testing.expectEqual(@as(?f64, null), f.attrFloat(1));
+    try std.testing.expectEqual(@as(?f64, null), f.attrFloat(2));
+    try std.testing.expectEqual(@as(?f64, 3.5), f.attrFloat(3));
+    try std.testing.expectEqual(@as(?f64, null), parseFloatOpt("NaN"));
+    try std.testing.expectEqual(@as(?f64, 2.0), parseFloatOpt("2"));
+}
+
+test "a catalog path with a NUL or a control character is refused" {
+    try std.testing.expect(!safeCatalogPath("US5MD1MB\x00.000"));
+    try std.testing.expect(!safeCatalogPath("ENC_ROOT/US5\nMD.000"));
+    try std.testing.expect(!safeCatalogPath("a/\x7f"));
+    try std.testing.expect(safeCatalogPath("US5MD1MB/US5MD1MB.000"));
+}
+
+test "update controls with out-of-range indices and counts change nothing past the list" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const base = [_]VPtr{ .{ .rcid = 1, .topi = 1 }, .{ .rcid = 2, .topi = 2 } };
+    const upd = [_]VPtr{.{ .rcid = 9, .topi = 2 }};
+    // Modify and delete past the end, with the largest index and count.
+    for ([_][5]u8{ .{ 3, 0xff, 0xff, 0xff, 0xff }, .{ 2, 0xff, 0xff, 0xff, 0xff }, .{ 7, 1, 0, 1, 0 } }) |ctrl| {
+        const out = try applyControl(a, VPtr, &base, &upd, &ctrl);
+        try std.testing.expectEqualSlices(VPtr, &base, out);
+    }
+    // An insert past the end appends only what the update has.
+    const ins = try applyControl(a, VPtr, &base, &upd, &[_]u8{ 1, 0xff, 0xff, 0xff, 0xff });
+    try std.testing.expectEqual(@as(usize, 3), ins.len);
+    try std.testing.expectEqual(@as(u32, 9), ins[2].rcid);
+    // A delete of a count past the end stops at the end.
+    const del = try applyControl(a, VPtr, &base, &upd, &[_]u8{ 2, 2, 0, 0xff, 0xff });
+    try std.testing.expectEqual(@as(usize, 1), del.len);
+}
+
+/// A small valid cell: DSID with DSSI counts, DSPM, one isolated node, and one
+/// point feature on it with one attribute. Test inputs only.
+fn testCell(a: Allocator, dssi_count: u32) ![]u8 {
+    var out = std.ArrayList(u8).empty;
+    errdefer out.deinit(a);
+    var dsid: [8]u8 = @splat(0);
+    dsid[0] = 10;
+    var dssi: [35]u8 = @splat(0);
+    var k: usize = 3;
+    while (k + 4 <= 35) : (k += 4) std.mem.writeInt(u32, dssi[k..][0..4], dssi_count, .little);
+    var dspm: [24]u8 = @splat(0);
+    dspm[0] = 20;
+    std.mem.writeInt(u32, dspm[8..12], 12_000, .little);
+    std.mem.writeInt(u32, dspm[16..20], 10_000_000, .little);
+    std.mem.writeInt(u32, dspm[20..24], 10, .little);
+    const vrid = [_]u8{ RCNM_VI, 5, 0, 0, 0, 1, 0, 1 };
+    var sg2d: [8]u8 = undefined;
+    std.mem.writeInt(i32, sg2d[0..4], 389_784_000, .little);
+    std.mem.writeInt(i32, sg2d[4..8], -764_820_000, .little);
+    const frid = [_]u8{ 100, 7, 0, 0, 0, 1, 2, 75, 0, 1, 0, 1 };
+    const foid = [_]u8{ 1, 0, 7, 0, 0, 0, 1, 0 };
+    const fspt = [_]u8{ RCNM_VI, 5, 0, 0, 0, 255, 255, 255 };
+    const attf = [_]u8{ 133, 0 } ++ "12.5".* ++ [_]u8{iso.UT};
+    try iso.writeRecord(a, &out, 'L', &.{.{ .tag = "0000", .data = "0000;&   " }});
+    try iso.writeRecord(a, &out, 'D', &.{ .{ .tag = "DSID", .data = &dsid }, .{ .tag = "DSSI", .data = &dssi } });
+    try iso.writeRecord(a, &out, 'D', &.{.{ .tag = "DSPM", .data = &dspm }});
+    try iso.writeRecord(a, &out, 'D', &.{ .{ .tag = "VRID", .data = &vrid }, .{ .tag = "SG2D", .data = &sg2d } });
+    try iso.writeRecord(a, &out, 'D', &.{ .{ .tag = "FRID", .data = &frid }, .{ .tag = "FOID", .data = &foid }, .{ .tag = "FSPT", .data = &fspt }, .{ .tag = "ATTF", .data = &attf } });
+    return out.toOwnedSlice(a);
+}
+
+test "the small test cell parses, also with DSSI counts at their maximum" {
+    const gpa = std.testing.allocator;
+    for ([_]u32{ 1, 0xFFFF_FFFF }) |n| {
+        const bytes = try testCell(gpa, n);
+        defer gpa.free(bytes);
+        var cell = try parseCell(gpa, bytes);
+        defer cell.deinit();
+        try std.testing.expectEqual(@as(usize, 1), cell.features.len);
+        try std.testing.expectEqual(@as(i32, 12_000), cell.params.cscl);
+    }
+}
+
+test "parseCell fails cleanly on each truncation and on random byte changes" {
+    const gpa = std.testing.allocator;
+    const good = try testCell(gpa, 1);
+    defer gpa.free(good);
+    for (0..good.len) |n| {
+        if (parseCell(gpa, good[0..n])) |c| {
+            var cc = c;
+            cc.deinit();
+        } else |_| {}
+    }
+    var prng = std.Random.DefaultPrng.init(0x5570_0607);
+    const r = prng.random();
+    const buf = try gpa.alloc(u8, good.len);
+    defer gpa.free(buf);
+    for (0..3000) |_| {
+        @memcpy(buf, good);
+        const k = r.intRangeAtMost(usize, 1, 4);
+        for (0..k) |_| buf[r.uintLessThan(usize, buf.len)] = r.int(u8);
+        const n = r.uintAtMost(usize, buf.len);
+        // The same bytes as a base and as an update of the good cell.
+        if (parseCell(gpa, buf[0..n])) |c| {
+            var cc = c;
+            cc.deinit();
+        } else |_| {}
+        if (parseCellWithUpdates(gpa, good, &.{buf[0..n]})) |c| {
+            var cc = c;
+            cc.deinit();
+        } else |_| {}
+    }
 }
 
 test "VRPC partial VRPT modify preserves the unmodified endpoint" {
