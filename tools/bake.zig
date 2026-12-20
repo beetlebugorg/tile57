@@ -277,7 +277,7 @@ pub fn run(io: std.Io, a: std.mem.Allocator, args: []const [:0]const u8) !void {
             chart.bakeZipChartsToFiles(io, arc, cell_paths.items, out_paths.items, rules_dir, n_workers, null, &prog, onCell, want_aux)
         else
             chart.bakeChartsToFiles(io, cell_paths.items, out_paths.items, rules_dir, n_workers, null, &prog, onCell, want_aux);
-        if (baked == 0) return usageErr("no cells baked (no .000 with M_COVR found)");
+        if (baked == 0) nothingBaked("no cells baked (no .000 with M_COVR found)");
 
         // bakeChartsToFiles reports a count, not which ones — a cell with no M_COVR
         // coverage writes nothing and is not composable, so keep only the archives
@@ -287,7 +287,7 @@ pub fn run(io: std.Io, a: std.mem.Allocator, args: []const [:0]const u8) !void {
             fh.close(io);
             archive_paths.append(a, op) catch {};
         }
-        if (archive_paths.items.len == 0) return usageErr("no cells baked (no .000 with M_COVR found)");
+        if (archive_paths.items.len == 0) nothingBaked("no cells baked (no .000 with M_COVR found)");
     }
 
     // Sort the archive paths so the ownership tie-break (which falls back to input order for
@@ -406,7 +406,7 @@ fn bakeSheets(io: std.Io, a: std.mem.Allocator, sheets: []const []const u8, out_
     for (ctx.out) |o| {
         if (o) |arc_path| archive_paths.append(a, arc_path) catch {};
     }
-    if (archive_paths.items.len == 0) return usageErr("no sheet baked");
+    if (archive_paths.items.len == 0) nothingBaked("no sheet baked");
 
     // The partition, over the archives as a HOST sees them: opened as raster
     // charts and composed through tile57_compose_rasters' own path, so the
@@ -447,6 +447,13 @@ fn bakeSheets(io: std.Io, a: std.mem.Allocator, sheets: []const []const u8, out_
         "live structure -> {s}/\n  {d} raster chart(s) + partition.tpart (serve z {d}..{d})\n",
         .{ out_dir, src.readers.len, src.minz, src.loop_max },
     );
+}
+
+/// A bake that produced no chart is a failure: one line to stderr, then exit 1,
+/// so a script sees it.
+fn nothingBaked(msg: []const u8) noreturn {
+    std.debug.print("error: {s}\n", .{msg});
+    std.process.exit(1);
 }
 
 /// A hard ceiling on sheet-bake threads; the CLI normally passes far fewer.

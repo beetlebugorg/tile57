@@ -68,3 +68,5 @@ The commands `cells`, `features`, and `catalog` give the same data as the C func
 The commands `zoomsizes`, `audit-holes`, `audit-pairs`, `partdbg-png`, `gpudbg`, and `fcattrs` are diagnostics of the development of the engine. They can change with no notice. The reference lists them.
 
 A command with missing or wrong arguments prints an error and its usage. In this version, the exit code is 0 in that case.
+
+A `bake` that produces no chart prints one error line and exits 1.
