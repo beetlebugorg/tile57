@@ -1,3 +1,5 @@
+Read [AGENTS.md](AGENTS.md) first: the work model, the commands, and the rules of commits and lands.
+
 # tile57 — engine conventions
 
 ## The API style
