@@ -80,7 +80,7 @@ func main() {
 }
 ```
 
-The compositor is not safe for calls from more than one thread at a time ([Errors and lifecycle](../api/errors-lifecycle.md)). The Go binding serializes the calls of one compositor. For more throughput, open one compositor for each worker.
+The compositor is not safe for calls from more than one thread at a time ([Use the C API](../c-api.md#lifetime-and-threading)). The Go binding serializes the calls of one compositor. For more throughput, open one compositor for each worker.
 
 A tile is raw MLT, with no compression. Add gzip in the HTTP layer if your clients accept it. A tile with no data gives the status 204.
 

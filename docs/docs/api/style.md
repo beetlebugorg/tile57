@@ -1,4 +1,4 @@
-# MapLibre style
+# Build a MapLibre style
 
 [`tile57_style_build`](https://beetlebug.org/tile57/reference/tile57_style_build/) makes a MapLibre style JSON from three inputs: a style template, the S-52 display settings of the mariner, and the S-52 colour tables. The library has a template and colour tables, so a host needs no file on the disk. The same `tile57_mariner` struct sets the [render surfaces](render.md#render-surfaces).
 

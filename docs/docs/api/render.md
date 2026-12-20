@@ -1,88 +1,6 @@
-# Render: the chart handle
+# Render surfaces
 
-A `tile57_chart` is one baked PMTiles archive, open for its metadata and its outputs. It does no composition: the [compositor](compose.md) gives the same outputs for many charts. Open a chart from a path, which maps the file, or from bytes, which the call copies. With a path, a whole chart library can be open and use little memory.
-
-## Open a chart
-
-```c
-typedef struct tile57_chart tile57_chart;
-
-tile57_status tile57_chart_open(const char *path, tile57_chart **out, tile57_error *err);
-tile57_status tile57_chart_open_bytes(const uint8_t *pmtiles, size_t len,
-                                      tile57_chart **out, tile57_error *err);
-void tile57_chart_close(tile57_chart *chart);
-```
-
-[`tile57_chart_open`](https://beetlebug.org/tile57/reference/tile57_chart_open/) maps the file at PATH. The file must stay in place while the chart is open. [`tile57_chart_open_bytes`](https://beetlebug.org/tile57/reference/tile57_chart_open_bytes/) copies the bytes, such as the output of `tile57_bake_chart_bytes`. [`tile57_chart_close`](https://beetlebug.org/tile57/reference/tile57_chart_close/) releases the chart and its cached tiles. Close each compositor of the chart first.
-
-## The metadata
-
-```c
-typedef enum {
-    TILE57_TILE_TYPE_MVT = 1, /* Mapbox Vector Tile */
-    TILE57_TILE_TYPE_MLT = 2, /* MapLibre Tile (the bake default) */
-} tile57_tile_type;
-
-typedef struct {
-    uint8_t  min_zoom, max_zoom;
-    uint32_t bands;                      /* bitmask of navigational bands present */
-    bool     has_bounds; double west, south, east, north;
-    bool     has_anchor; double anchor_lat, anchor_lon, anchor_zoom;
-    uint8_t  tile_type;                  /* tile57_tile_type */
-    int32_t  native_scale;
-    bool     is_raster;                  /* tiles are images, not vector tiles */
-    uint32_t skipped_cells;
-} tile57_info;
-
-void tile57_chart_get_info(tile57_chart *chart, tile57_info *out);
-tile57_status tile57_chart_scamin(tile57_chart *chart, int32_t **out, size_t *out_len,
-                                  tile57_error *err);
-tile57_status tile57_chart_languages(tile57_chart *chart, const char *const **out,
-                                     size_t *out_len, tile57_error *err);
-
-typedef struct {
-    void *ctx;
-    void (*ring)(void *ctx, const double *lonlat, size_t npts);
-} tile57_coverage_cb;
-tile57_status tile57_chart_coverage(tile57_chart *chart, const tile57_coverage_cb *cb,
-                                    tile57_error *err);
-
-tile57_status tile57_chart_tile(tile57_chart *chart, uint8_t z, uint32_t x, uint32_t y,
-                                uint8_t **out, size_t *out_len, tile57_error *err);
-```
-
-- [`tile57_chart_get_info`](https://beetlebug.org/tile57/reference/tile57_chart_get_info/) gives the zoom range, the bands, the bounds, a start view, the tile encoding, and the compilation scale. When `is_raster` is set, the tiles are pictures, and a vector compositor must skip the archive.
-- [`tile57_chart_scamin`](https://beetlebug.org/tile57/reference/tile57_chart_scamin/) gives the distinct SCAMIN denominators of the chart, for `tile57_style_build`. Free the array with `tile57_free`.
-- [`tile57_chart_languages`](https://beetlebug.org/tile57/reference/tile57_chart_languages/) gives the label languages of the chart other than English, as ISO 639-2 codes. A compositor borrows its charts, so a host that shows a quilt joins the sets of its charts.
-- [`tile57_chart_coverage`](https://beetlebug.org/tile57/reference/tile57_chart_coverage/) gives the M_COVR coverage polygons through a callback.
-- [`tile57_chart_tile`](https://beetlebug.org/tile57/reference/tile57_chart_tile/) gives the stored tile at (Z, X, Y), decompressed, with no composition. Use it to write your own compositor.
-
-## Query the features under a point
-
-The S-52 cursor pick gives the features at a point. Give the longitude, the latitude, and the zoom of the view. tile57 replays the tile at that zoom and calls you for each feature at the point: an area that holds the point, a line near the point, or a symbol whose mark covers the point. The pick follows the drawn mark of a buoy or a beacon, which stands above its charted position. Each call gets the S-57 object class acronym, the attributes as JSON, and the name of the source chart.
-
-The zoom of the view decides two things:
-
-- The query gives only the features that show at that zoom. It applies the SCAMIN gate of the renderer.
-- The tolerance is a distance on the screen. A buoy is as easy to pick at a small zoom as at a large zoom.
-
-```c
-typedef struct {
-    void *ctx;
-    void (*feature)(void *ctx, const char *cls, size_t cls_len,
-                    const char *s57, size_t s57_len,
-                    const char *chart, size_t chart_len);
-} tile57_query_cb;
-
-tile57_status tile57_chart_query(tile57_chart *chart, double lon, double lat, double zoom,
-                                 const tile57_query_cb *cb, tile57_error *err);
-tile57_status tile57_s57_report(const char *cls, size_t cls_len,
-                                const char *cell, size_t cell_len,
-                                const char *attrs, size_t attrs_len,
-                                uint8_t **out, size_t *out_len, tile57_error *err);
-```
-
-The pointers of a callback are valid only during the call. The attribute JSON comes from the property `s57` of the baked tiles. [`tile57_s57_report`](https://beetlebug.org/tile57/reference/tile57_s57_report/) makes a pick report from the class, the cell, and the attributes: a title, the rows decoded through the S-57 and S-101 catalogues, and the notes.
+The engine draws one view in several forms: a PNG or a PDF, a stream of draw calls, or GPU buffers. This page gives the rules of each form, in C. The [API reference](https://beetlebug.org/tile57/reference/c-render/) has each function in Zig and in C, and the same rules apply to the Zig forms.
 
 ## Render surfaces
 
@@ -192,7 +110,7 @@ tile57_status tile57_chart_surface(tile57_chart *chart, double lon, double lat, 
 
 The callbacks `draw_sprite`, `draw_pattern`, and `draw_text_str` are optional:
 
-- Set `draw_sprite` and `draw_pattern` when the sprite atlas of [`tile57_bake_sprite_mln`](assets.md) is loaded. tile57 then gives point symbols, soundings, and area patterns by name, and you draw them as quads of the atlas. With NULL, the same features come as vector outlines through `draw_symbol` and as a flat tint.
+- Set `draw_sprite` and `draw_pattern` when the sprite atlas of [`tile57_bake_sprite_mln`](https://beetlebug.org/tile57/reference/tile57_bake_sprite_mln/) is loaded. tile57 then gives point symbols, soundings, and area patterns by name, and you draw them as quads of the atlas. With NULL, the same features come as vector outlines through `draw_symbol` and as a flat tint.
 - Set `draw_text_str` to get each label as a UTF-8 string for an SDF glyph atlas. `face` is 0 for regular, 1 for bold, and 2 for italic. With NULL, the text comes as glyph outlines through `draw_text`.
 
 tile57 declutters the text before it makes the calls. Symbols and soundings always draw, as S-52 states. The values of depth contours follow their contours.

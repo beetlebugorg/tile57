@@ -44,32 +44,19 @@ pages {
     group Guides
     docs/docs/guides/web-map.md      guides/web-map/        "Serve tiles to a web map"
     docs/docs/guides/render-images.md guides/render-images/ "Render PNG and PDF"
+    docs/docs/zig-api.md             zig-api/               "Use the Zig API"
+    docs/docs/c-api.md               c-api/                 "Use the C API"
     docs/docs/guides/c-program.md    guides/c-program/      "Use the C API in a C program"
     docs/docs/guides/bindings.md     guides/bindings/       "Use the bindings"
     docs/docs/guides/enc-root.md     guides/enc-root/       "Bake an ENC_ROOT"
     docs/docs/guides/embed.md        guides/embed/          "Embed tile57 in an app"
     docs/docs/rendering.md           rendering/             "Draw with your own renderer"
     docs/docs/gpu-rendering.md       gpu-rendering/         "GPU rendering"
+    docs/docs/api/render.md          c-api/render/          "Render surfaces"
+    docs/docs/api/style.md           c-api/style/           "Build a MapLibre style"
     docs/docs/raster-charts.md       raster-charts/         "Raster charts"
     docs/docs/wasm.md                wasm/                  WebAssembly
     docs/docs/guides/troubleshoot.md guides/troubleshoot/   Troubleshoot
-    group {Zig API}
-    docs/docs/zig-api.md             zig-api/               "Zig API"
-    docs/docs/zig/errors-lifecycle.md zig-api/errors-lifecycle/ "Errors and lifecycle"
-    docs/docs/zig/bake.md            zig-api/bake/          Bake
-    docs/docs/zig/render.md          zig-api/render/        Render
-    docs/docs/zig/compose.md         zig-api/compose/       Compose
-    docs/docs/zig/assets.md          zig-api/assets/        "Portrayal assets"
-    docs/docs/zig/style.md           zig-api/style/         "MapLibre style"
-    docs/docs/zig/low-level.md       zig-api/low-level/     "Low-level modules"
-    group {C API}
-    docs/docs/c-api.md               c-api/                 "C API"
-    docs/docs/api/errors-lifecycle.md c-api/errors-lifecycle/ "Errors and lifecycle"
-    docs/docs/api/bake.md            c-api/bake/            Bake
-    docs/docs/api/render.md          c-api/render/          Render
-    docs/docs/api/compose.md         c-api/compose/         Compose
-    docs/docs/api/assets.md          c-api/assets/          "Portrayal assets"
-    docs/docs/api/style.md           c-api/style/           "MapLibre style"
     group More
     docs/docs/glossary.md            glossary/              Glossary
     docs/docs/faq.md                 faq/                   FAQ

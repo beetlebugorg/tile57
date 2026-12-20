@@ -110,7 +110,7 @@ tile57_free(pdf);
 tile57_chart_close(c);
 ```
 
-This renders one chart with no composition. For a view of a full chart library, make the same call on the compositor: `tile57_compose_png` or `tile57_compose_pdf`. The compositor composes each tile of the view through the ownership partition first ([Compose](api/compose.md)).
+This renders one chart with no composition. For a view of a full chart library, make the same call on the compositor: `tile57_compose_png` or `tile57_compose_pdf`. The compositor composes each tile of the view through the ownership partition first ([The bake and the compositor](concepts/bake.md)).
 
 `m.size_scale` sets the physical size: with the correct value, 1 S-52 millimeter is 1 millimeter on the display. The renderer evaluates each field of `tile57_mariner` at the time of the render: categories, text groups, contours, and units.
 
@@ -118,7 +118,7 @@ This renders one chart with no composition. For a view of a full chart library, 
 
 ### From Zig
 
-Both interfaces are in the Zig API. Make a `PixelSurface`, and drive it with `scene.generateTile` or `scene.generateView`, or replay a decoded tile with `scene.replayTile`. The entry points of `Chart` are `renderView` (PNG, PDF, or canvas), `renderSurfaceView`, and `renderGpuScene` ([Zig API: Render](zig/render.md#render-surfaces)).
+Both interfaces are in the Zig API. Make a `PixelSurface`, and drive it with `scene.generateTile` or `scene.generateView`, or replay a decoded tile with `scene.replayTile`. The entry points of `Chart` are `renderView` (PNG, PDF, or canvas), `renderSurfaceView`, and `renderGpuScene` ([Render surfaces](api/render.md#render-surfaces)).
 
 ## Extensions
 

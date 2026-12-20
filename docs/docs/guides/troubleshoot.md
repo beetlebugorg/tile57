@@ -64,7 +64,7 @@ The other lines, such as `bake profile:` and `compose: partition`, give progress
 
 ## C status codes
 
-Each function of the C API gives a `tile57_status`, and puts a message in `tile57_error.message` ([Errors and lifecycle](../api/errors-lifecycle.md)):
+Each function of the C API gives a `tile57_status`, and puts a message in `tile57_error.message` ([Errors and lifecycle](../c-api.md#errors)):
 
 | Status | Cause |
 |---|---|

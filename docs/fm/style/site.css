@@ -670,6 +670,20 @@ table.spec { border-collapse: collapse; width: 100%; }
 .stage .st-steps li, .stage .st-code, .stage .st-part, .stage .st-mark, .stage .st-mark span { border-radius: 0; }
 .tabs > label { font-family: var(--head); font-size: 15px; text-transform: uppercase; letter-spacing: .05em; }
 
+/* The tab groups of the reference (docs/fm/reference.tcl): the rules of
+   the tab groups of the style beetlebug of Flight Manual. The labels are
+   the first row, and the panel of the checked input is the second row. */
+.tabs { display: flex; flex-wrap: wrap; gap: 0 4px; margin: 16px 0; }
+.tabs > input { position: absolute; opacity: 0; pointer-events: none; }
+.tabs > label { order: 1; cursor: pointer; padding: 7px 14px; color: var(--text-3); border-bottom: 2px solid transparent; margin-bottom: -1px; }
+.tabs > label:hover { color: var(--text); }
+.tabs > input:checked + label { color: var(--accent); border-bottom-color: var(--accent); }
+.tabs > input:focus-visible + label { box-shadow: 0 0 0 3px var(--accent-soft); }
+.tabs > .tab { order: 2; display: none; width: 100%; min-width: 0; border-top: 1px solid var(--line); padding-top: 4px; }
+.tabs > input:checked + label + .tab { display: block; }
+.tabs.ref-langs { margin: 8px 0 16px; }
+.ref-none { color: var(--text-3); }
+
 .foot { font: 13px/1.5 var(--mono); border-top: 1px solid var(--text); }
 
 @media (max-width: 1100px) {

@@ -127,8 +127,7 @@ proc entry {name body} {
             see { set see [lindex $c 1] }
         }
     }
-    set h "<h1 id=\"top\"><code>[esc $name]</code></h1>\n"
-    append h [md [field $body summary]]
+    set h ""
     append h "<h2 id=\"synopsis\">Synopsis</h2>\n"
     append h [block [expr {$cli ? "sh" : "c"}] [join $syn \n]]
     if {$desc ne ""} { append h "<h2 id=\"description\">Description</h2>\n$desc" }
@@ -138,6 +137,16 @@ proc entry {name body} {
     if {[llength $stats]} { append h "<h2 id=\"errors\">Errors</h2>\n" [table {Status Description} $stats] }
     if {[llength $errs]} { append h "<h2 id=\"errors\">Errors</h2>\n" [table {Command Message} $errs] }
     if {$exs ne ""} { append h "<h2 id=\"examples\">Examples</h2>\n$exs" }
+    set top "<h1 id=\"top\"><code>[esc $name]</code></h1>\n[md [field $body summary]]"
+    # An entry of the C API shows its Zig form and its C form in two tabs
+    # of the tab group of Flight Manual. The tab Zig comes first and is
+    # open. The ids of the headings of the tab Zig start with "zig-".
+    if {!$cli} {
+        set zig [lindex [lsearch -inline -index 0 [commands $body] zig] 1]
+        set id "lang-[slug $name]"
+        set h "<div class=\"tabs ref-langs\"><input type=\"radio\" name=\"$id\" id=\"$id-zig\" data-tab=\"Zig\" checked><label for=\"$id-zig\">Zig</label><div class=\"tab\">[zigForm $zig]</div><input type=\"radio\" name=\"$id\" id=\"$id-c\" data-tab=\"C\"><label for=\"$id-c\">C</label><div class=\"tab\">$h</div></div>\n"
+    }
+    set h $top$h
     if {[llength $see]} {
         append h "<h2 id=\"see-also\">See also</h2>\n<p>"
         append h [join [lmap s $see { string cat "<a href=\"../[slug $s]/\"><code>" [esc $s] "</code></a>" }] ", "]
@@ -146,9 +155,61 @@ proc entry {name body} {
     return $h
 }
 
+# The HTML of the Zig form of an entry of the C API: the body of its key
+# zig. A body with the key none has no Zig function: its text says why.
+proc zigForm {body} {
+    set none [field $body none]
+    if {$body eq "" || $none ne ""} {
+        if {$none eq ""} { set none "This function has no Zig form." }
+        return "<p class=\"ref-none\"><strong>No Zig form.</strong></p>\n[md $none]"
+    }
+    set syn {}
+    set errs {}
+    set h ""
+    foreach c [commands $body] {
+        switch -- [lindex $c 0] {
+            synopsis { lappend syn [dedent [lindex $c 1]] }
+            errors {
+                set set [lindex $c 2]
+                if {$set eq "anyerror"} {
+                    set txt "<code>anyerror</code>"
+                } elseif {[llength $set]} {
+                    set txt [join [lmap e $set { string cat "<code>error." [esc $e] "</code>" }] ", "]
+                } else {
+                    set txt "none"
+                }
+                lappend errs [list "<code>[esc [lindex $c 1]]</code>" $txt]
+            }
+        }
+    }
+    append h "<h2 id=\"zig-synopsis\">Synopsis</h2>\n" [block zig [join $syn \n\n]]
+    set d [field $body description]
+    if {$d ne ""} { append h "<h2 id=\"zig-description\">Description</h2>\n" [md $d] }
+    if {[llength $errs]} {
+        append h "<h2 id=\"zig-errors\">Errors</h2>\n"
+        append h [md {The error set of each function, as the compiler infers it from the code. A function with no error union has none. `anyerror` is an open set: the function can give any error.}]
+        append h [table {Function {Error set}} $errs]
+    }
+    set ex [field $body code]
+    if {$ex ne ""} {
+        append h "<h2 id=\"zig-example\">Example</h2>\n"
+        append h [md {The example uses `gpa`, a `std.mem.Allocator`, and `io`, a `std.Io` ([Use the Zig API](../../zig-api/)).}]
+        append h [block zig $ex]
+    }
+    return $h
+}
+
+# The Zig name of an entry of the C API, or "" when it has none: the first
+# word of the first key function of its key zig.
+proc zigName {body} {
+    set zig [lindex [lsearch -inline -index 0 [commands $body] zig] 1]
+    set f [lindex [field $zig function] 0]
+    return [string map {tile57. ""} $f]
+}
+
 # The rail group of a kind of entry.
 proc railGroup {kind} {
-    return [expr {$kind eq "cli" ? "CLI reference" : "C reference"}]
+    return [expr {$kind eq "cli" ? "CLI reference" : "API reference"}]
 }
 
 proc pages {list} {
@@ -161,7 +222,7 @@ proc pages {list} {
             lassign $c - name body
             set group [field $body group]
             if {![dict exists $groups $group]} { lappend order $group }
-            dict lappend groups $group [list $name [field $body summary]]
+            dict lappend groups $group [list $name [field $body summary] [zigName $body]]
             set page reference/[slug $name]/
             set syn [string trim [regsub -all {\s+} [field $body synopsis] " "]]
             lappend list [dict create src "" page $page group [railGroup [lindex [split $group :] 0]] label $name \
@@ -180,26 +241,38 @@ proc pages {list} {
             lassign [split $g :] k title
             if {$k ne $kind} { continue }
             set rows {}
+            set zrows {}
             foreach e [dict get $groups $g] {
-                lassign $e name sum
+                lassign $e name sum zname
                 lappend rows [list "<a href=\"../[slug $name]/\"><code>[esc $name]</code></a>" [md $sum]]
+                set zl [expr {$zname eq "" ? "<span class=\"ref-none\">No Zig form</span>" : "<a href=\"../[slug $name]/\"><code>[esc $zname]</code></a>"}]
+                lappend zrows [list $zl [md $sum]]
             }
             set head [list [expr {$kind eq "cli" ? "Command" : "Function"}] Description]
             set sh "<h1 id=\"[slug $g]\">[esc $title]</h1>\n"
-            append sh "<p>[expr {$kind eq "cli" ? "The commands of the <code>tile57</code> program" : "The functions of the C API"}] for [esc [string tolower $title]].</p>\n"
-            append sh [table $head $rows]
+            if {$kind eq "cli"} {
+                append sh "<p>The commands of the <code>tile57</code> program for [esc [string tolower $title]].</p>\n"
+                append sh [table $head $rows]
+            } else {
+                # The tab Zig lists the Zig form of each entry, and the tab C
+                # the C function. Both link to the same page of the entry.
+                append sh "<p>The functions of the API for [esc [string tolower $title]], in Zig and in C.</p>\n"
+                set id "lang-[string tolower [slug $g]]"
+                append sh "<div class=\"tabs ref-langs\"><input type=\"radio\" name=\"$id\" id=\"$id-zig\" data-tab=\"Zig\" checked><label for=\"$id-zig\">Zig</label><div class=\"tab\">[table $head $zrows]</div>"
+                append sh "<input type=\"radio\" name=\"$id\" id=\"$id-c\" data-tab=\"C\"><label for=\"$id-c\">C</label><div class=\"tab\">[table $head $rows]</div></div>\n"
+            }
             lappend secs [dict create src "" page reference/[string tolower [slug $g]]/ group [railGroup $kind] label $title \
-                title "$title ([expr {$kind eq "cli" ? "CLI" : "C API"}])" body $sh \
-                description "[expr {$kind eq "cli" ? "The tile57 commands" : "The C functions"}] for [string tolower $title]."]
-            append h "<h2 id=\"[slug $g]\"><a href=\"[string tolower [slug $g]]/\">[esc $title]</a> ([expr {$kind eq "cli" ? "CLI" : "C API"}])</h2>\n"
+                title "$title ([expr {$kind eq "cli" ? "CLI" : "API"}])" body $sh \
+                description "[expr {$kind eq "cli" ? "The tile57 commands" : "The Zig and C functions"}] for [string tolower $title]."]
+            append h "<h2 id=\"[slug $g]\"><a href=\"[string tolower [slug $g]]/\">[esc $title]</a> ([expr {$kind eq "cli" ? "CLI" : "API"}])</h2>\n"
             append h [table $head [lmap r $rows { lreplace $r 0 0 [string map {{href="../} {href="}} [lindex $r 0]] }]]
         }
     }
     set idx [dict create src "" page reference/ group "CLI reference" label "All entries" body $h \
         description "The commands of the tile57 program and the functions of the C API."]
     # The reference goes after the guides: before the first page of the
-    # group Zig API, else at the end of the menu.
-    set at [lsearch -exact [lmap p $list { dict get $p group }] "Zig API"]
+    # group More, else at the end of the menu.
+    set at [lsearch -exact [lmap p $list { dict get $p group }] More]
     set add [linsert $secs 0 $idx]
     if {$at < 0} { lappend list {*}$add } else { set list [linsert $list $at {*}$add] }
     return $list
