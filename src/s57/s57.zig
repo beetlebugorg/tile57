@@ -14,6 +14,8 @@ const Allocator = std.mem.Allocator;
 /// that want the raw records. It is its own module (`@import("iso8211")`), so a
 /// caller can depend on the 8211 layer without pulling in S-57 semantics.
 pub const iso8211 = @import("iso8211");
+/// Size and depth limits for JSON from outside the library.
+pub const jsonlimit = @import("jsonlimit");
 /// The attribute catalogues as data, and the pick-report decode over
 /// them. Every shell reads the same decode.
 pub const catalog = @import("catalog.zig");

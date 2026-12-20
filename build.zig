@@ -410,9 +410,17 @@ pub fn build(b: *std.Build) void {
     const iso8211_mod = b.addModule("iso8211", .{
         .root_source_file = b.path("src/iso8211/iso8211.zig"),
     });
+    // Size and depth limits for JSON from outside the library: a pure
+    // std-only leaf. s57 re-exports it for the modules built over s57.
+    const jsonlimit_mod = b.addModule("jsonlimit", .{
+        .root_source_file = b.path("src/jsonlimit.zig"),
+    });
     const s57_mod = b.addModule("s57", .{
         .root_source_file = b.path("src/s57/s57.zig"),
-        .imports = &.{.{ .name = "iso8211", .module = iso8211_mod }},
+        .imports = &.{
+            .{ .name = "iso8211", .module = iso8211_mod },
+            .{ .name = "jsonlimit", .module = jsonlimit_mod },
+        },
     });
     const s101_mod = b.addModule("s101", .{
         .root_source_file = b.path("src/s101/s101.zig"),
@@ -527,6 +535,7 @@ pub fn build(b: *std.Build) void {
     // resolver's settings model. Pure + target-agnostic.
     const style_mod = b.addModule("style", .{
         .root_source_file = b.path("src/style/style.zig"),
+        .imports = &.{.{ .name = "jsonlimit", .module = jsonlimit_mod }},
     });
     // The render module's settings-model edge (declared above style_mod).
     render_mod.addImport("style", style_mod);
@@ -573,7 +582,10 @@ pub fn build(b: *std.Build) void {
     // separately-compiled chart module, so they must be modules: a relative
     // import from each would put one file in two modules.
     const zipsrc_mod = b.addModule("zipsrc", .{ .root_source_file = b.path("src/zipsrc.zig") });
-    const auxfiles_mod = b.addModule("auxfiles", .{ .root_source_file = b.path("src/auxfiles.zig") });
+    const auxfiles_mod = b.addModule("auxfiles", .{
+        .root_source_file = b.path("src/auxfiles.zig"),
+        .imports = &.{.{ .name = "jsonlimit", .module = jsonlimit_mod }},
+    });
 
     const pure_pkgs = [_]std.Build.Module.Import{
         .{ .name = "zipsrc", .module = zipsrc_mod },
@@ -1059,6 +1071,7 @@ pub fn build(b: *std.Build) void {
     // that links libc implicitly and fails to compile for one that does not.
     const s57_test = addPkgTest(b, test_step, "src/s57/s57.zig", target, optimize, &.{
         .{ .name = "iso8211", .module = iso8211_mod },
+        .{ .name = "jsonlimit", .module = jsonlimit_mod },
     });
     s57_test.link_libc = true;
     const s101_test = addPkgTest(b, test_step, "src/s101/s101.zig", target, optimize, &.{
@@ -1087,7 +1100,10 @@ pub fn build(b: *std.Build) void {
         .{ .name = "style", .module = style_mod },
         .{ .name = "geometry", .module = geometry_mod },
     });
-    _ = addPkgTest(b, test_step, "src/style/style.zig", target, optimize, &.{});
+    _ = addPkgTest(b, test_step, "src/style/style.zig", target, optimize, &.{
+        .{ .name = "jsonlimit", .module = jsonlimit_mod },
+    });
+    _ = addPkgTest(b, test_step, "src/jsonlimit.zig", target, optimize, &.{});
     _ = addPkgTest(b, test_step, "src/errors.zig", target, optimize, &.{});
     // Charts read straight out of a .zip, and the aux files that travel with
     // them: pure over std, so each tests alone.
@@ -1111,7 +1127,9 @@ pub fn build(b: *std.Build) void {
         .{ .name = "compose", .module = compose_mod },
         .{ .name = "raster", .module = raster_mod },
     }).link_libc = true;
-    _ = addPkgTest(b, test_step, "src/auxfiles.zig", target, optimize, &.{});
+    _ = addPkgTest(b, test_step, "src/auxfiles.zig", target, optimize, &.{
+        .{ .name = "jsonlimit", .module = jsonlimit_mod },
+    });
     // Geometry core for the cross-band composition. No longer std-only: plane.zig
     // reads its partition tuning/stats valves via std.c.getenv, so the test binary
     // needs libc for the same reason compose's does, below.
