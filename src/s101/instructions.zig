@@ -263,7 +263,8 @@ pub fn parse(a: Allocator, stream: []const u8) !Portrayal {
             // LineInstructionUnsuppressed (UpdateInformation chart-revision overlay,
             // CHRVID02/CHRVDEL2) emits the same stroke as LineInstruction — the
             // "Unsuppressed" suffix is a PresLib suppression flag, not a different draw.
-            // Go Reduce folds both into one case (instructions.go:301); was dropped here.
+            // Go Reduce folds both into one case (instructions.go:301), and so does
+            // this one branch.
             if (cur_aug) |kind| {
                 // A figure (sector leg/arc) is current: this strokes THAT screen-space
                 // geometry with the current LineStyle, not the feature's own geometry.
@@ -379,7 +380,7 @@ pub fn parse(a: Allocator, stream: []const u8) !Portrayal {
             // baker's cat selection, s101build.go:400). arg0 is the banded draw VG for a
             // non-text section; a text section puts its text group in arg0 (rank -1) so
             // text never controls cat/vg — the banded text draw VG (arg1) is the separate
-            // tgrp axis. Replaces the old first-wins vg (controlling-VG model).
+            // tgrp axis. The first draw's vg never wins by its position alone.
             const rank = categoryRank(vg0);
             if (rank >= 0 and (cat < 0 or rank < cat)) {
                 cat = rank;

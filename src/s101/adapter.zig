@@ -2160,7 +2160,7 @@ test "Gap D: M_SREL adapts to QualityOfSurvey with surveyDateRange (render-neutr
     try std.testing.expectEqualStrings("1", root.simpleValue("surveyType").?);
     const sdr = root.resolve("surveyDateRange:1").?;
     try std.testing.expectEqualStrings("19950601", sdr.simpleValue("dateEnd").?);
-    // SUREND no longer forwards as a flat dateEnd.
+    // SUREND goes only into surveyDateRange, never to a flat dateEnd.
     try std.testing.expectEqual(@as(?[]const u8, null), root.simpleValue("dateEnd"));
 }
 
