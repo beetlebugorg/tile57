@@ -1554,15 +1554,21 @@ const CComposeMeta = extern struct {
     north: f64,
 };
 
+/// The largest partition sidecar that open reads: the same cap as the parser.
+const MAX_SIDECAR_BYTES: u64 = 256 * 1024 * 1024;
+
 /// Read a partition sidecar file into a fresh gpa-owned buffer (or error). Used only during open.
 fn readSidecar(io: std.Io, path: []const u8) ![]u8 {
     var f = try std.Io.Dir.cwd().openFile(io, path, .{});
     defer f.close(io);
     const st = try f.stat(io);
+    // A sidecar over the cap is refused before the allocation.
+    if (st.size > MAX_SIDECAR_BYTES) return error.FileTooBig;
     const n: usize = @intCast(st.size);
     const buf = try gpa.alloc(u8, n);
     errdefer gpa.free(buf);
-    _ = try f.readPositionalAll(io, buf, 0);
+    // A short read (the file changed after the stat) gives no sidecar.
+    if (try f.readPositionalAll(io, buf, 0) != n) return error.Truncated;
     return buf;
 }
 

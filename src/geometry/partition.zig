@@ -209,8 +209,24 @@ pub const LoadError = error{
     BadMagic,
     UnsupportedVersion, // v3 and earlier: no per-face digests; rebuild fresh
     Truncated,
+    /// A count over the caps below.
+    TooLarge,
     OutOfMemory,
 };
+
+/// The largest sidecar that a reader loads, in bytes.
+pub const MAX_SIDECAR_BYTES: usize = 256 * 1024 * 1024;
+/// The most cell ids and band maps that a sidecar can hold.
+const MAX_IDS: u32 = 1 << 20;
+const MAX_MAPS: u32 = 256;
+/// The fewest bytes that one entry of each kind takes in a sidecar. A count is
+/// checked against the bytes that are left before the reader allocates for it.
+const ID_MIN = 2 + 2 + 8;
+const MAP_MIN = 1 + 4 + 4;
+const FACE_MIN = 4 + 8 + 4;
+const EMPTY_MIN = 4 + 8;
+const RING_MIN = 4;
+const PT_SIZE = 8 + 8;
 
 /// The identity a face reference survives cell-set changes through. Borrowed;
 /// the compositor's shims own the strings.
@@ -330,15 +346,23 @@ pub fn serialize(gpa: std.mem.Allocator, part: *const Partition, ids: []const Ce
 const Cursor = struct {
     bytes: []const u8,
     pos: usize = 0,
+    fn left(self: Cursor) usize {
+        return self.bytes.len - self.pos;
+    }
+    /// Fails unless `count` entries of at least `size` bytes each fit in the
+    /// bytes that are left. The product is u64, so it cannot overflow.
+    fn fits(self: Cursor, count: u32, size: usize) !void {
+        if (@as(u64, count) * size > self.left()) return error.Truncated;
+    }
     fn getInt(self: *Cursor, comptime T: type) !T {
         const n = @sizeOf(T);
-        if (self.pos + n > self.bytes.len) return error.Truncated;
+        if (n > self.left()) return error.Truncated;
         const v = std.mem.readInt(T, self.bytes[self.pos..][0..n], .little);
         self.pos += n;
         return v;
     }
     fn getBytes(self: *Cursor, n: usize) ![]const u8 {
-        if (self.pos + n > self.bytes.len) return error.Truncated;
+        if (n > self.left()) return error.Truncated;
         defer self.pos += n;
         return self.bytes[self.pos..][0..n];
     }
@@ -356,11 +380,14 @@ fn fillAdoptPool(
     digests: []const u64,
     pool: *std.AutoHashMap(plane.AdoptCtx.PoolKey, plane.Poly),
 ) LoadError!void {
+    if (bytes.len > MAX_SIDECAR_BYTES) return error.TooLarge;
     if (bytes.len < MAGIC.len or !std.mem.eql(u8, bytes[0..MAGIC.len], &MAGIC)) return error.BadMagic;
     var cur = Cursor{ .bytes = bytes, .pos = MAGIC.len };
     if (try cur.getInt(u32) != FORMAT_VERSION) return error.UnsupportedVersion;
     const n_ids = try cur.getInt(u32);
     const n_maps = try cur.getInt(u32);
+    if (n_ids > MAX_IDS or n_maps > MAX_MAPS) return error.TooLarge;
+    try cur.fits(n_ids, ID_MIN);
 
     // (name ++ 0 ++ date) → current indices; digest picks among duplicates.
     var by_key = std.StringHashMap(std.ArrayList(u32)).init(pa);
@@ -385,18 +412,22 @@ fn fillAdoptPool(
         };
     }
 
+    try cur.fits(n_maps, MAP_MIN);
     for (0..n_maps) |_| {
         _ = try cur.getInt(u8); // tier — adoption is digest-keyed, tier-agnostic
         const n_faces = try cur.getInt(u32);
         const n_empty = try cur.getInt(u32);
+        if (@as(u64, n_faces) * FACE_MIN + @as(u64, n_empty) * EMPTY_MIN > cur.left()) return error.Truncated;
         for (0..n_faces) |_| {
             const id_ref = try cur.getInt(u32);
             if (id_ref >= n_ids) return error.Truncated;
             const fdig = try cur.getInt(u64);
             const n_rings = try cur.getInt(u32);
+            try cur.fits(n_rings, RING_MIN);
             const rings = try pa.alloc([]const plane.Pt, n_rings);
             for (rings) |*ring| {
                 const n_pts = try cur.getInt(u32);
+                try cur.fits(n_pts, PT_SIZE);
                 const pts = try pa.alloc(plane.Pt, n_pts);
                 for (pts) |*p| p.* = .{ .x = try cur.getInt(i64), .y = try cur.getInt(i64) };
                 ring.* = pts;
@@ -643,6 +674,87 @@ test "v4 sidecar: a changed cell recomputes only its neighborhood; corrupt blobs
     defer testing.allocator.free(old);
     std.mem.writeInt(u32, old[4..8], 3, .little);
     try testing.expectError(error.UnsupportedVersion, buildIncremental(testing.allocator, &cells, &ids, old));
+}
+
+/// A sidecar of one cell ("A", "1") with one box, for the tests of the reader.
+/// The header is 16 bytes and the id 14, so the one band map starts at 30:
+/// tier @30, n_faces @31, n_empty @35, then the first face: id_ref @39,
+/// digest @43, n_rings @51, and n_pts of its first ring @55.
+fn testSidecar(gpa: std.mem.Allocator, a: std.mem.Allocator) ![]u8 {
+    const cells = [_]plane.Cell{.{ .cscl = 20_000, .band_floor = 13, .order = 0, .cov1 = &.{try boxPoly(a, 0, 0, 10, 10)} }};
+    var part = try build(gpa, &cells);
+    defer part.deinit();
+    return serialize(gpa, &part, &.{.{ .name = "A", .date = "1" }});
+}
+
+fn readTestSidecar(a: std.mem.Allocator, bytes: []const u8) LoadError!usize {
+    var pool = std.AutoHashMap(plane.AdoptCtx.PoolKey, plane.Poly).init(a);
+    const ids = [_]CellId{.{ .name = "A", .date = "1" }};
+    const digests = [_]u64{std.mem.readInt(u64, bytes[22..30], .little)};
+    try fillAdoptPool(a, bytes, &ids, &digests, &pool);
+    return pool.count();
+}
+
+test "sidecar reader: counts, offsets, and sizes are checked before allocation" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const good = try testSidecar(testing.allocator, a);
+    defer testing.allocator.free(good);
+    try testing.expectEqual(@as(usize, 30), 16 + 2 + 1 + 2 + 1 + 8);
+    try testing.expect(try readTestSidecar(a, good) > 0); // the good control
+
+    const bad = try a.dupe(u8, good);
+    const Case = struct { at: usize, v: u32, want: LoadError };
+    for ([_]Case{
+        .{ .at = 8, .v = 0xffff_ffff, .want = error.TooLarge }, // n_ids
+        .{ .at = 8, .v = 1000, .want = error.Truncated }, // n_ids past the bytes
+        .{ .at = 12, .v = 0xffff_ffff, .want = error.TooLarge }, // n_maps
+        .{ .at = 12, .v = 200, .want = error.Truncated },
+        .{ .at = 31, .v = 0xffff_ffff, .want = error.Truncated }, // n_faces
+        .{ .at = 35, .v = 0xffff_ffff, .want = error.Truncated }, // n_empty
+        .{ .at = 39, .v = 7, .want = error.Truncated }, // id_ref out of range
+        .{ .at = 51, .v = 0xffff_ffff, .want = error.Truncated }, // n_rings
+        .{ .at = 55, .v = 0xffff_ffff, .want = error.Truncated }, // n_pts
+    }) |c| {
+        @memcpy(bad, good);
+        std.mem.writeInt(u32, bad[c.at..][0..4], c.v, .little);
+        try testing.expectError(c.want, readTestSidecar(a, bad));
+    }
+    // A name length past the end of the bytes.
+    @memcpy(bad, good);
+    std.mem.writeInt(u16, bad[16..18], 0xffff, .little);
+    try testing.expectError(error.Truncated, readTestSidecar(a, bad));
+
+    // A sidecar over the size cap is refused before any count is read. The
+    // pages past the header are never touched, so the test maps no memory.
+    const big = try std.heap.page_allocator.alloc(u8, MAX_SIDECAR_BYTES + 1);
+    defer std.heap.page_allocator.free(big);
+    @memcpy(big[0..good.len], good);
+    try testing.expectError(error.TooLarge, readTestSidecar(a, big));
+}
+
+test "sidecar reader: each truncation and random byte changes fail cleanly" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const good = try testSidecar(testing.allocator, arena.allocator());
+    defer testing.allocator.free(good);
+    for (30..good.len) |n| {
+        _ = arena.reset(.retain_capacity);
+        _ = readTestSidecar(arena.allocator(), good[0..n]) catch {};
+    }
+    var prng = std.Random.DefaultPrng.init(0x51de_0607);
+    const r = prng.random();
+    const buf = try testing.allocator.alloc(u8, good.len);
+    defer testing.allocator.free(buf);
+    for (0..4000) |_| {
+        _ = arena.reset(.retain_capacity);
+        @memcpy(buf, good);
+        const k = r.intRangeAtMost(usize, 1, 4);
+        for (0..k) |_| buf[r.uintLessThan(usize, buf.len)] = r.int(u8);
+        const n = r.intRangeAtMost(usize, 30, buf.len);
+        _ = readTestSidecar(arena.allocator(), buf[0..n]) catch {};
+    }
 }
 
 test "fuzz: incremental build over a mutated set == fresh build, byte for byte" {
