@@ -37,6 +37,13 @@ jobs:
       # The full-engine wasm reactor (docs.yml ships it as the live demo).
       - name: Build wasm engine
         run: zig build wasm-engine
+      # The Go bindings link the zig-out/lib/libtile57.a of the build above.
+      - name: Install Go
+        uses: actions/setup-go@v6
+        with:
+          go-version-file: bindings/go/go.mod
+      - name: Go tests
+        run: cd bindings/go && go test ./...
 
   cross-compile:
     runs-on: ubuntu-latest
