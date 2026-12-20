@@ -14,40 +14,6 @@ pub fn run(io: std.Io, a: std.mem.Allocator, args: []const [:0]const u8) !void {
     const data = try std.Io.Dir.cwd().readFileAlloc(io, args[2], a, .unlimited);
     var r = try engine.pmtiles.Reader.init(a, data);
     defer r.deinit();
-    // Recover (z,x,y) from a hilbert tile id (inverse of pmtiles.zxyToTileId).
-    const idToZxy = struct {
-        fn f(tid_in: u64) struct { z: u8, x: u32, y: u32 } {
-            var acc: u64 = 0;
-            var z: u6 = 0;
-            while (z < 32) : (z += 1) {
-                const n = @as(u64, 1) << (2 * z);
-                if (tid_in < acc + n) break;
-                acc += n;
-            }
-            var t = tid_in - acc;
-            const side: u64 = @as(u64, 1) << z;
-            var x: u64 = 0;
-            var y: u64 = 0;
-            var s: u64 = 1;
-            while (s < side) : (s *= 2) {
-                const rx: u64 = 1 & (t / 2);
-                const ry: u64 = 1 & (t ^ rx);
-                if (ry == 0) {
-                    if (rx == 1) {
-                        x = s -% 1 -% x;
-                        y = s -% 1 -% y;
-                    }
-                    const tmp = x;
-                    x = y;
-                    y = tmp;
-                }
-                x += s * rx;
-                y += s * ry;
-                t /= 4;
-            }
-            return .{ .z = z, .x = @intCast(x), .y = @intCast(y) };
-        }
-    }.f;
     // Collect every present (z,x,y) key.
     var present = std.AutoHashMap(u64, void).init(a);
     const key = struct {
@@ -56,24 +22,28 @@ pub fn run(io: std.Io, a: std.mem.Allocator, args: []const [:0]const u8) !void {
         }
     }.f;
     const Walk = struct {
-        fn f(rd: *engine.pmtiles.Reader, a2: std.mem.Allocator, dir: []const engine.pmtiles.Entry, out: *std.AutoHashMap(u64, void), idfn: anytype, keyfn: anytype) !void {
+        fn f(rd: *engine.pmtiles.Reader, a2: std.mem.Allocator, dir: []const engine.pmtiles.Entry, out: *std.AutoHashMap(u64, void), keyfn: anytype) !void {
             for (dir) |e| {
                 if (e.run_length == 0) {
+                    if (e.offset > rd.header.leaf_dir_length or e.length > rd.header.leaf_dir_length - e.offset) return error.BadDirectory;
                     const raw0 = rd.bytes[@intCast(rd.header.leaf_dir_offset + e.offset)..][0..e.length];
                     const raw = if (rd.header.internal_compression == .gzip) try engine.gzip.decompress(a2, raw0, engine.gzip.max_directory) else raw0;
                     const leaf = try engine.pmtiles.deserializeDir(a2, raw);
-                    try f(rd, a2, leaf, out, idfn, keyfn);
+                    try f(rd, a2, leaf, out, keyfn);
                     continue;
                 }
                 var k: u64 = 0;
                 while (k < e.run_length) : (k += 1) {
-                    const zxy = idfn(e.tile_id + k);
+                    const zxy = engine.pmtiles.tileIdToZxy(e.tile_id + k) orelse return error.BadDirectory;
                     try out.put(keyfn(zxy.z, zxy.x, zxy.y), {});
                 }
             }
         }
     };
-    try Walk.f(&r, a, r.root, &present, idToZxy, key);
+    // The root directory decodes on the first tile probe; before it, r.root
+    // is empty and the walk finds no tiles.
+    _ = try r.getCompressed(0, 0, 0);
+    try Walk.f(&r, a, r.root, &present, key);
     // For each present tile, test its parent; a distinct absent parent with a
     // present child is one hole. Bucketed by the PARENT zoom.
     var holes = std.AutoHashMap(u64, void).init(a);
