@@ -131,8 +131,8 @@ pub const RasterChart = struct {
                 // own title as "description".
                 if (std.json.parseFromSlice(MetaNames, gpa, j, .{ .ignore_unknown_fields = true })) |p| {
                     defer p.deinit();
-                    arc.name = a.dupeZ(u8, p.value.name) catch "";
-                    arc.description = a.dupeZ(u8, p.value.description) catch "";
+                    arc.name = a.dupeSentinel(u8, p.value.name, 0) catch "";
+                    arc.description = a.dupeSentinel(u8, p.value.description, 0) catch "";
                 } else |_| {}
             }
         }

@@ -34,7 +34,7 @@ pub const Layer = enum(u8) {
 pub const PRIO_MAX: u32 = 30;
 
 /// One past the largest `key`. A host sizes a bucket array with it.
-pub const KEY_MAX: u32 = 4 * (PRIO_MAX + 1) * @typeInfo(Layer).@"enum".fields.len;
+pub const KEY_MAX: u32 = 4 * (PRIO_MAX + 1) * @typeInfo(Layer).@"enum".field_names.len;
 
 /// Fold one draw call's ordering into a single comparable integer.
 ///
@@ -60,7 +60,7 @@ pub fn key(layer: Layer, display_priority: i64, display_plane: i64, radar: bool)
     const is_text: u32 = if (layer == .text) 1 else 0;
     const plane: u32 = if (radar and display_plane != 0) 1 else 0;
     const prio: u32 = @intCast(std.math.clamp(display_priority, 0, @as(i64, PRIO_MAX)));
-    const classes: u32 = @typeInfo(Layer).@"enum".fields.len;
+    const classes: u32 = @typeInfo(Layer).@"enum".field_names.len;
     return ((is_text * 2 + plane) * (PRIO_MAX + 1) + prio) * classes + @backingInt(layer);
 }
 

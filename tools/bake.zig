@@ -418,7 +418,7 @@ fn bakeSheets(io: std.Io, a: std.mem.Allocator, sheets: []const []const u8, out_
         gpa.destroy(rc);
     };
     for (archive_paths.items) |p| {
-        const pz = a.dupeZ(u8, p) catch continue;
+        const pz = a.dupeSentinel(u8, p, 0) catch continue;
         const opened = raster.RasterChart.open(io, gpa, pz, null) catch |e| {
             std.debug.print("warning: {s} not reopened ({s})\n", .{ p, @errorName(e) });
             continue;

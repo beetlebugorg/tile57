@@ -175,7 +175,7 @@ pub const Cache = struct {
 pub fn epochOf(palette: resolve.PaletteId, m: *const resolve.Settings) u64 {
     var h = std.hash.Wyhash.init(0);
     hashValue(&h, palette);
-    inline for (std.meta.fields(resolve.Settings)) |f| hashValue(&h, @field(m, f.name));
+    inline for (@typeInfo(resolve.Settings).@"struct".field_names) |name| hashValue(&h, @field(m, name));
     return h.final();
 }
 
@@ -261,29 +261,29 @@ test "epochOf covers EVERY settings field — a new one cannot be forgotten" {
     // silently going unhashed.
     const base = resolve.Settings{};
     const h0 = epochOf(.day, &base);
-    inline for (std.meta.fields(resolve.Settings)) |f| {
+    inline for (@typeInfo(resolve.Settings).@"struct".field_names, @typeInfo(resolve.Settings).@"struct".field_types) |fname, ftype| {
         var m = base;
-        switch (@typeInfo(f.type)) {
-            .bool => @field(m, f.name) = !@field(base, f.name),
-            .float => @field(m, f.name) = @field(base, f.name) + 7.25,
-            .int => @field(m, f.name) = @field(base, f.name) +% 1,
+        switch (@typeInfo(ftype)) {
+            .bool => @field(m, fname) = !@field(base, fname),
+            .float => @field(m, fname) = @field(base, fname) + 7.25,
+            .int => @field(m, fname) = @field(base, fname) +% 1,
             // Every enum setting here has at least two members; take the one the
             // default is not.
-            .@"enum" => |e| @field(m, f.name) = if (@backingInt(@field(base, f.name)) == e.fields[0].value)
-                @fromBackingInt(@intCast(e.fields[1].value))
+            .@"enum" => |e| @field(m, fname) = if (@backingInt(@field(base, fname)) == e.field_values[0])
+                @fromBackingInt(@intCast(e.field_values[1]))
             else
-                @fromBackingInt(@intCast(e.fields[0].value)),
+                @fromBackingInt(@intCast(e.field_values[0])),
             // An optional setting defaults to null, so any value differs.
             .optional => |o| switch (@typeInfo(o.child)) {
-                .bool => @field(m, f.name) = !(@field(base, f.name) orelse false), // show_soundings
-                .pointer => @field(m, f.name) = comptime blk: { // viewing_groups_off
+                .bool => @field(m, fname) = !(@field(base, fname) orelse false), // show_soundings
+                .pointer => @field(m, fname) = comptime blk: { // viewing_groups_off
                     break :blk &[_]std.meta.Elem(o.child){1};
                 },
-                else => @compileError("label cache test: unhandled optional setting " ++ f.name),
+                else => @compileError("label cache test: unhandled optional setting " ++ fname),
             },
             // []const u8 (date_view).
-            .pointer => @field(m, f.name) = "perturbed",
-            else => @compileError("label cache test: unhandled setting type " ++ @typeName(f.type)),
+            .pointer => @field(m, fname) = "perturbed",
+            else => @compileError("label cache test: unhandled setting type " ++ @typeName(ftype)),
         }
         try t.expect(h0 != epochOf(.day, &m));
     }

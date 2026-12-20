@@ -607,7 +607,7 @@ fn writeRasterPartition(out_list: []const []const u8, ok: []const bool) void {
     var dir: []const u8 = "";
     for (out_list, ok) |path, good| {
         if (!good) continue;
-        const pz = gpa.dupeZ(u8, path) catch continue;
+        const pz = gpa.dupeSentinel(u8, path, 0) catch continue;
         defer gpa.free(pz);
         const opened = raster.RasterChart.open(io, gpa, pz, null) catch continue;
         const rc = gpa.create(raster.RasterChart) catch continue;

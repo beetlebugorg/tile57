@@ -310,11 +310,11 @@ fn readMeta(db: *Db, a: Allocator) Error!Meta {
         const val = std.mem.span(val_z);
 
         if (eqIgnoreCase(key, "name")) {
-            m.name = try a.dupeZ(u8, val);
+            m.name = try a.dupeSentinel(u8, val, 0);
         } else if (eqIgnoreCase(key, "description")) {
-            m.description = try a.dupeZ(u8, val);
+            m.description = try a.dupeSentinel(u8, val, 0);
         } else if (eqIgnoreCase(key, "attribution")) {
-            m.attribution = try a.dupeZ(u8, val);
+            m.attribution = try a.dupeSentinel(u8, val, 0);
         } else if (eqIgnoreCase(key, "format")) {
             m.encoding = encodingOf(val);
         } else if (eqIgnoreCase(key, "scheme")) {

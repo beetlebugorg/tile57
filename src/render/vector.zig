@@ -497,7 +497,7 @@ pub const VectorSurface = struct {
     fn cur_feature(self: *const VectorSurface) CFeature {
         // cur.class is a Zig slice; it is NUL-terminated in the meta (acronyms are
         // static strings), but guard by duping a sentinel-terminated copy.
-        const cls = self.a.dupeZ(u8, self.cur.class) catch @as([:0]u8, @constCast(""));
+        const cls = self.a.dupeSentinel(u8, self.cur.class, 0) catch @as([:0]u8, @constCast(""));
         return .{
             .cls = cls.ptr,
             .scamin = self.cur.scamin orelse 0,
@@ -953,7 +953,7 @@ pub const VectorSurface = struct {
         return .{
             // cur.class is a slice into the decoded tile, which a cache eviction
             // can free out from under a memoized candidate — dupe it.
-            .cls = a.dupeZ(u8, self.cur.class) catch @as([:0]u8, @constCast("")),
+            .cls = a.dupeSentinel(u8, self.cur.class, 0) catch @as([:0]u8, @constCast("")),
             .scamin = self.cur.scamin orelse 0,
             .display_priority = @intCast(self.cur.display_priority),
             // Standard is the default for an unbanded feature (see cur_feature).

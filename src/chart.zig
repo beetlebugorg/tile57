@@ -1776,7 +1776,7 @@ const GEOM_CACHE_MAX_BYTES: usize = 160 << 20;
 /// padding is undefined) — so hash field by field, slices by content.
 fn settingsHash(s: *const render.resolve.Settings) u64 {
     var h = std.hash.Wyhash.init(0);
-    inline for (@typeInfo(render.resolve.Settings).@"struct".fields) |f| hashVal(&h, @field(s.*, f.name));
+    inline for (@typeInfo(render.resolve.Settings).@"struct".field_names) |name| hashVal(&h, @field(s.*, name));
     return h.final();
 }
 fn hashVal(h: *std.hash.Wyhash, v: anytype) void {
@@ -4675,7 +4675,7 @@ fn datasetNumber(basename: []const u8) ?u16 {
 }
 
 fn dupeZ(a: std.mem.Allocator, s: []const u8) [:0]const u8 {
-    return a.dupeZ(u8, s) catch "";
+    return a.dupeSentinel(u8, s, 0) catch "";
 }
 
 /// Read one shortlisted file and say what it is.
@@ -4712,7 +4712,7 @@ fn inventoryRow(a: std.mem.Allocator, io: std.Io, path: []const u8, basename: []
         return row;
     }
 
-    const zpath = a.dupeZ(u8, path) catch {
+    const zpath = a.dupeSentinel(u8, path, 0) catch {
         row.reason = dupeZ(a, "out of memory");
         return row;
     };
