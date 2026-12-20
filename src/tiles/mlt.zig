@@ -605,33 +605,50 @@ test "encode line + polygon round-trips (verified via reference decoder)" {
 // the substrate for bundle-sourced rendering. Only this encoder's subset is
 // understood; foreign MLT tiles are out of scope.
 
+/// Reads untrusted MLT bytes. Each read checks the buffer bounds and returns
+/// error.BadTile on bad input.
 const DecReader = struct {
     buf: []const u8,
     pos: usize = 0,
 
-    fn varint(r: *DecReader) u64 {
-        var shift: u6 = 0;
-        var v: u64 = 0;
-        while (r.pos < r.buf.len) {
-            const b = r.buf[r.pos];
-            r.pos += 1;
-            v |= @as(u64, b & 0x7F) << shift;
-            if (b & 0x80 == 0) break;
-            shift += 7;
-        }
-        return v;
+    fn left(r: *const DecReader) usize {
+        return r.buf.len - r.pos;
     }
-    fn byte(r: *DecReader) u8 {
+
+    /// A base-128 varint of at most 10 bytes. The 10th byte holds bit 63
+    /// only, so a value above 1 there is an overflow.
+    fn varint(r: *DecReader) DecodeError!u64 {
+        var v: u64 = 0;
+        var n: u32 = 0;
+        while (n < 10) : (n += 1) {
+            const b = try r.byte();
+            if (n == 9 and b > 1) return error.BadTile;
+            v |= @as(u64, b & 0x7F) << @intCast(n * 7);
+            if (b & 0x80 == 0) return v;
+        }
+        return error.BadTile;
+    }
+    /// A varint that is a count or a length: it must fit in usize.
+    fn size(r: *DecReader) DecodeError!usize {
+        return std.math.cast(usize, try r.varint()) orelse error.BadTile;
+    }
+    fn byte(r: *DecReader) DecodeError!u8 {
+        if (r.pos >= r.buf.len) return error.BadTile;
         const b = r.buf[r.pos];
         r.pos += 1;
         return b;
     }
-    fn bytes(r: *DecReader, n: usize) []const u8 {
-        const s = r.buf[r.pos .. r.pos + n];
+    fn bytes(r: *DecReader, n: usize) DecodeError![]const u8 {
+        if (n > r.left()) return error.BadTile;
+        const s = r.buf[r.pos..][0..n];
         r.pos += n;
         return s;
     }
 };
+
+/// The error of a tile that does not follow the MLT subset of this encoder.
+pub const DecodeError = error{BadTile};
+const Error = DecodeError || std.mem.Allocator.Error;
 
 fn unzigzag32(v: u64) i32 {
     const u: u32 = @truncate(v);
@@ -640,71 +657,118 @@ fn unzigzag32(v: u64) i32 {
 
 // num_values / byte_length count and address in-memory data, so they are usize
 // (u32 on 32-bit targets); the wire varints are range-checked into them here.
-const StreamMeta = struct { phys: u8, sub: u8, num_values: usize, byte_length: usize };
+// `data` is the stream body: byte_length bytes, bounds-checked against the
+// block. The decoder reads each stream from its body only.
+const Stream = struct { phys: u8, sub: u8, num_values: usize, data: DecReader };
 
-fn readStreamMeta(r: *DecReader) StreamMeta {
-    const b0 = r.byte();
-    _ = r.byte(); // llt/plt byte — the subset's streams are self-describing by (phys, sub)
-    const nv = r.varint();
-    const bl = r.varint();
-    return .{ .phys = b0 >> 4, .sub = b0 & 0x0F, .num_values = @intCast(nv), .byte_length = @intCast(bl) };
+/// Reads a stream header and its body. A stream of varints has at least one
+/// byte per value, so `min_bytes_per_value` (0 for no check) bounds
+/// num_values by the body length before any allocation.
+fn readStream(r: *DecReader, min_bytes_per_value: usize) DecodeError!Stream {
+    const b0 = try r.byte();
+    _ = try r.byte(); // llt/plt byte — the subset's streams are self-describing by (phys, sub)
+    const nv = try r.size();
+    const bl = try r.size();
+    const body = try r.bytes(bl);
+    if (min_bytes_per_value > 0 and nv > body.len / min_bytes_per_value) return error.BadTile;
+    return .{ .phys = b0 >> 4, .sub = b0 & 0x0F, .num_values = nv, .data = .{ .buf = body } };
+}
+
+/// Reads a stream of `num_values` varints, each a count that fits in usize.
+fn readSizes(a: std.mem.Allocator, r: *DecReader) Error![]usize {
+    var m = try readStream(r, 1);
+    const out = try a.alloc(usize, m.num_values);
+    for (out) |*v| v.* = try m.data.size();
+    return out;
 }
 
 // ORC byte-RLE (as writePresentStream emits, plus repeat runs for safety):
 // header h >= 128 -> literal run of 256-h bytes; h < 128 -> h+3 repeats of the
-// next byte. Unpacks LSB-first presence bits.
-fn readPresent(a: std.mem.Allocator, r: *DecReader, meta: StreamMeta) ![]bool {
-    const out = try a.alloc(bool, meta.num_values);
-    const end = r.pos + meta.byte_length;
+// next byte. Unpacks LSB-first presence bits. The stream must hold exactly
+// one bit per feature: `nfeat` values, and enough bytes for all of them.
+fn readPresent(a: std.mem.Allocator, r: *DecReader, nfeat: usize) Error![]bool {
+    var m = try readStream(r, 0);
+    if (m.num_values != nfeat) return error.BadTile;
+    const out = try a.alloc(bool, nfeat);
     var bit: usize = 0;
-    while (r.pos < end and bit < out.len) {
-        const h = r.byte();
-        if (h >= 128) {
-            const n = @as(usize, 256) - h;
-            for (0..n) |_| {
-                const b = r.byte();
-                var i: u4 = 0;
-                while (i < 8 and bit < out.len) : (i += 1) {
-                    out[bit] = (b >> @intCast(i)) & 1 != 0;
-                    bit += 1;
-                }
-            }
-        } else {
-            const n = @as(usize, h) + 3;
-            const b = r.byte();
-            for (0..n) |_| {
-                var i: u4 = 0;
-                while (i < 8 and bit < out.len) : (i += 1) {
-                    out[bit] = (b >> @intCast(i)) & 1 != 0;
-                    bit += 1;
-                }
+    const d = &m.data;
+    while (bit < out.len) {
+        const h = try d.byte();
+        const lit = h >= 128;
+        const n: usize = if (lit) @as(usize, 256) - h else @as(usize, h) + 3;
+        const rep: u8 = if (lit) 0 else try d.byte();
+        for (0..n) |_| {
+            const b = if (lit) try d.byte() else rep;
+            var i: u4 = 0;
+            while (i < 8 and bit < out.len) : (i += 1) {
+                out[bit] = (b >> @intCast(i)) & 1 != 0;
+                bit += 1;
             }
         }
     }
-    r.pos = end;
     return out;
+}
+
+/// The index of the next feature that has a value, from `fi` on.
+fn nextFeature(present: ?[]const bool, fi: usize, nfeat: usize) DecodeError!usize {
+    var i = fi;
+    if (present) |p| {
+        while (i < p.len and !p[i]) i += 1;
+    }
+    if (i >= nfeat) return error.BadTile;
+    return i;
+}
+
+/// `n` points from the vertex buffer at `vi.*`, checked before allocation.
+fn takePoints(a: std.mem.Allocator, verts: []const i32, vi: *usize, n: usize) Error![]mvt.Point {
+    if (n > (verts.len - vi.*) / 2) return error.BadTile;
+    const pts = try a.alloc(mvt.Point, n);
+    for (pts) |*p| {
+        p.* = .{ .x = verts[vi.*], .y = verts[vi.* + 1] };
+        vi.* += 2;
+    }
+    return pts;
+}
+
+/// The next value of a length stream at `i.*`, checked.
+fn take(list: []const usize, i: *usize) DecodeError!usize {
+    if (i.* >= list.len) return error.BadTile;
+    const v = list[i.*];
+    i.* += 1;
+    return v;
+}
+
+/// The next `n` values of a length stream, as a count to allocate: `n` must
+/// not exceed the values that remain.
+fn takeCount(list: []const usize, i: usize, n: usize) DecodeError!usize {
+    if (n > list.len - @min(i, list.len)) return error.BadTile;
+    return n;
 }
 
 const DecCol = struct { kind: PropKind, nullable: bool, key: []const u8 };
 
 /// Decode MLT bytes (this encoder's subset) into the mvt.DecodedLayer model.
-/// All returned memory is allocated from `a`.
-pub fn decode(a: std.mem.Allocator, data: []const u8) ![]mvt.DecodedLayer {
+/// All returned memory is allocated from `a`. The input is untrusted: a
+/// malformed tile gives error.BadTile.
+pub fn decode(a: std.mem.Allocator, data: []const u8) Error![]mvt.DecodedLayer {
     var layers = std.ArrayList(mvt.DecodedLayer).empty;
     var top = DecReader{ .buf = data };
     while (top.pos < data.len) {
-        const block_len: usize = @intCast(top.varint());
-        const block = top.bytes(block_len);
+        const block_len = try top.size();
+        if (block_len == 0) return error.BadTile;
+        const block = try top.bytes(block_len);
         var r = DecReader{ .buf = block };
-        if (r.varint() != 1) return error.BadTile; // tag
+        if (try r.varint() != 1) return error.BadTile; // tag
 
-        const name = try a.dupe(u8, r.bytes(@intCast(r.varint())));
-        const extent: u32 = @intCast(r.varint());
-        const ncols: usize = @intCast(r.varint());
-        if (ncols == 0 or r.byte() != TYPECODE_GEOMETRY) return error.BadTile;
+        const name = try a.dupe(u8, try r.bytes(try r.size()));
+        const extent = std.math.cast(u32, try r.varint()) orelse return error.BadTile;
+        const ncols = try r.size();
+        if (ncols == 0 or try r.byte() != TYPECODE_GEOMETRY) return error.BadTile;
+        // Each column takes at least two bytes.
+        if (ncols - 1 > r.left() / 2) return error.BadTile;
         var cols = std.ArrayList(DecCol).empty;
         for (1..ncols) |_| {
-            const tc = r.byte();
+            const tc = try r.byte();
             if (tc < 10) return error.BadTile;
             const ord: u8 = (tc - 10) / 2;
             const kind: PropKind = switch (ord) {
@@ -715,45 +779,45 @@ pub fn decode(a: std.mem.Allocator, data: []const u8) ![]mvt.DecodedLayer {
                 ST_FLOAT => .float,
                 else => return error.BadTile,
             };
-            const key = try a.dupe(u8, r.bytes(@intCast(r.varint())));
+            const key = try a.dupe(u8, try r.bytes(try r.size()));
             try cols.append(a, .{ .kind = kind, .nullable = (tc - 10) % 2 == 1, .key = key });
         }
 
         // ---- geometry column ----------------------------------------------
-        const n_gstreams: usize = @intCast(r.varint());
+        const n_gstreams = try r.size();
+        if (n_gstreams == 0) return error.BadTile;
         var gtypes: []u32 = &.{};
         var geoms: []usize = &.{};
         var parts_lens: []usize = &.{};
         var rings_lens: []usize = &.{};
         var verts: []i32 = &.{};
         for (0..n_gstreams) |si| {
-            const m = readStreamMeta(&r);
-            const end = r.pos + m.byte_length;
+            var m = try readStream(&r, 1);
             if (si == 0) { // GeometryType
                 gtypes = try a.alloc(u32, m.num_values);
-                for (gtypes) |*g| g.* = @intCast(r.varint());
-            } else if (m.phys == PHYS_LENGTH and m.sub == LEN_GEOMETRIES) {
-                geoms = try a.alloc(usize, m.num_values);
-                for (geoms) |*v| v.* = @intCast(r.varint());
-            } else if (m.phys == PHYS_LENGTH and m.sub == LEN_PARTS) {
-                parts_lens = try a.alloc(usize, m.num_values);
-                for (parts_lens) |*v| v.* = @intCast(r.varint());
-            } else if (m.phys == PHYS_LENGTH and m.sub == LEN_RINGS) {
-                rings_lens = try a.alloc(usize, m.num_values);
-                for (rings_lens) |*v| v.* = @intCast(r.varint());
+                for (gtypes) |*g| g.* = std.math.cast(u32, try m.data.varint()) orelse return error.BadTile;
+            } else if (m.phys == PHYS_LENGTH and (m.sub == LEN_GEOMETRIES or m.sub == LEN_PARTS or m.sub == LEN_RINGS)) {
+                const list = try a.alloc(usize, m.num_values);
+                for (list) |*v| v.* = try m.data.size();
+                switch (m.sub) {
+                    LEN_GEOMETRIES => geoms = list,
+                    LEN_PARTS => parts_lens = list,
+                    else => rings_lens = list,
+                }
             } else { // VertexBuffer (componentwise delta + zigzag)
                 verts = try a.alloc(i32, m.num_values);
                 var px: i32 = 0;
                 var py: i32 = 0;
                 var k: usize = 0;
-                while (k + 1 < m.num_values + 1 and k < m.num_values) : (k += 2) {
-                    px +%= unzigzag32(r.varint());
-                    py +%= unzigzag32(r.varint());
+                while (k < m.num_values) : (k += 2) {
+                    px +%= unzigzag32(try m.data.varint());
                     verts[k] = px;
-                    if (k + 1 < m.num_values) verts[k + 1] = py;
+                    if (k + 1 < m.num_values) {
+                        py +%= unzigzag32(try m.data.varint());
+                        verts[k + 1] = py;
+                    }
                 }
             }
-            r.pos = end;
         }
 
         // ---- rebuild features ----------------------------------------------
@@ -765,53 +829,21 @@ pub fn decode(a: std.mem.Allocator, data: []const u8) ![]mvt.DecodedLayer {
         for (gtypes, 0..) |g, fi| {
             switch (g) {
                 G_POINT, G_MULTIPOINT => {
-                    const n: usize = if (g == G_POINT) 1 else blk: {
-                        const v = geoms[gi];
-                        gi += 1;
-                        break :blk v;
-                    };
+                    const n: usize = if (g == G_POINT) 1 else try take(geoms, &gi);
                     const parts = try a.alloc([]mvt.Point, 1);
-                    const pts = try a.alloc(mvt.Point, n);
-                    for (pts) |*p| {
-                        p.* = .{ .x = verts[vi], .y = verts[vi + 1] };
-                        vi += 2;
-                    }
-                    parts[0] = pts;
+                    parts[0] = try takePoints(a, verts, &vi, n);
                     feats[fi] = .{ .geom_type = .point, .parts = parts, .properties = &.{} };
                 },
                 G_MULTILINESTRING, G_LINESTRING => {
-                    const nlines: usize = if (g == G_MULTILINESTRING) blk: {
-                        const v = geoms[gi];
-                        gi += 1;
-                        break :blk v;
-                    } else 1;
-                    const parts = try a.alloc([]mvt.Point, nlines);
-                    for (parts) |*part| {
-                        const len = parts_lens[pi];
-                        pi += 1;
-                        const pts = try a.alloc(mvt.Point, len);
-                        for (pts) |*p| {
-                            p.* = .{ .x = verts[vi], .y = verts[vi + 1] };
-                            vi += 2;
-                        }
-                        part.* = pts;
-                    }
+                    const nlines: usize = if (g == G_MULTILINESTRING) try take(geoms, &gi) else 1;
+                    const parts = try a.alloc([]mvt.Point, try takeCount(parts_lens, pi, nlines));
+                    for (parts) |*part| part.* = try takePoints(a, verts, &vi, try take(parts_lens, &pi));
                     feats[fi] = .{ .geom_type = .linestring, .parts = parts, .properties = &.{} };
                 },
                 G_POLYGON => {
-                    const nrings = parts_lens[pi];
-                    pi += 1;
-                    const parts = try a.alloc([]mvt.Point, nrings);
-                    for (parts) |*ring| {
-                        const len = rings_lens[ri];
-                        ri += 1;
-                        const pts = try a.alloc(mvt.Point, len);
-                        for (pts) |*p| {
-                            p.* = .{ .x = verts[vi], .y = verts[vi + 1] };
-                            vi += 2;
-                        }
-                        ring.* = pts;
-                    }
+                    const nrings = try take(parts_lens, &pi);
+                    const parts = try a.alloc([]mvt.Point, try takeCount(rings_lens, ri, nrings));
+                    for (parts) |*ring| ring.* = try takePoints(a, verts, &vi, try take(rings_lens, &ri));
                     feats[fi] = .{ .geom_type = .polygon, .parts = parts, .properties = &.{} };
                 },
                 else => return error.BadTile,
@@ -825,55 +857,56 @@ pub fn decode(a: std.mem.Allocator, data: []const u8) ![]mvt.DecodedLayer {
         for (cols.items) |col| {
             var present: ?[]bool = null;
             if (col.kind == .string) {
-                var nstreams = r.varint();
+                var nstreams = try r.varint();
                 if (col.nullable) {
-                    const m = readStreamMeta(&r);
-                    present = try readPresent(a, &r, m);
+                    present = try readPresent(a, &r, feats.len);
+                    if (nstreams == 0) return error.BadTile;
                     nstreams -= 1;
                 }
                 if (nstreams == 3) { // dictionary
-                    const lm = readStreamMeta(&r);
-                    const dlens = try a.alloc(usize, lm.num_values);
-                    for (dlens) |*v| v.* = @intCast(r.varint());
-                    const dm = readStreamMeta(&r);
-                    _ = dm;
+                    const dlens = try readSizes(a, &r);
+                    var dm = try readStream(&r, 0);
                     const dict = try a.alloc([]const u8, dlens.len);
-                    for (dlens, 0..) |dl, i| dict[i] = try a.dupe(u8, r.bytes(dl));
-                    const om = readStreamMeta(&r);
+                    for (dlens, 0..) |dl, i| dict[i] = try a.dupe(u8, try dm.data.bytes(dl));
+                    var om = try readStream(&r, 1);
+                    if (om.num_values > feats.len) return error.BadTile;
                     var fi: usize = 0;
                     for (0..om.num_values) |_| {
-                        const ix: usize = @intCast(r.varint());
-                        while (present != null and !present.?[fi]) fi += 1;
+                        const ix = try om.data.size();
+                        if (ix >= dict.len) return error.BadTile;
+                        fi = try nextFeature(present, fi, feats.len);
                         try propbuf[fi].append(a, .{ .key = col.key, .value = .{ .string = dict[ix] } });
                         fi += 1;
                     }
-                } else { // plain: lengths + data
-                    const lm = readStreamMeta(&r);
-                    const lens = try a.alloc(usize, lm.num_values);
-                    for (lens) |*v| v.* = @intCast(r.varint());
-                    _ = readStreamMeta(&r);
+                } else if (nstreams == 2) { // plain: lengths + data
+                    const lens = try readSizes(a, &r);
+                    if (lens.len > feats.len) return error.BadTile;
+                    var dm = try readStream(&r, 0);
                     var fi: usize = 0;
                     for (lens) |sl| {
-                        const s = try a.dupe(u8, r.bytes(sl));
-                        while (present != null and !present.?[fi]) fi += 1;
+                        const s = try a.dupe(u8, try dm.data.bytes(sl));
+                        fi = try nextFeature(present, fi, feats.len);
                         try propbuf[fi].append(a, .{ .key = col.key, .value = .{ .string = s } });
                         fi += 1;
                     }
-                }
+                } else return error.BadTile;
             } else {
-                if (col.nullable) {
-                    const m = readStreamMeta(&r);
-                    present = try readPresent(a, &r, m);
-                }
-                const m = readStreamMeta(&r);
+                if (col.nullable) present = try readPresent(a, &r, feats.len);
+                const width: usize = switch (col.kind) {
+                    .double => 8,
+                    .float => 4,
+                    else => 1,
+                };
+                var m = try readStream(&r, width);
+                if (m.num_values > feats.len) return error.BadTile;
                 var fi: usize = 0;
                 for (0..m.num_values) |_| {
-                    while (present != null and !present.?[fi]) fi += 1;
+                    fi = try nextFeature(present, fi, feats.len);
                     const v: mvt.Value = switch (col.kind) {
-                        .int32 => .{ .int = unzigzag32(r.varint()) },
-                        .uint32 => .{ .uint = @intCast(r.varint()) },
-                        .double => .{ .double = @bitCast(std.mem.readInt(u64, r.bytes(8)[0..8], .little)) },
-                        .float => .{ .float = @bitCast(std.mem.readInt(u32, r.bytes(4)[0..4], .little)) },
+                        .int32 => .{ .int = unzigzag32(try m.data.varint()) },
+                        .uint32 => .{ .uint = std.math.cast(u32, try m.data.varint()) orelse return error.BadTile },
+                        .double => .{ .double = @bitCast(std.mem.readInt(u64, (try m.data.bytes(8))[0..8], .little)) },
+                        .float => .{ .float = @bitCast(std.mem.readInt(u32, (try m.data.bytes(4))[0..4], .little)) },
                         .string => unreachable,
                     };
                     try propbuf[fi].append(a, .{ .key = col.key, .value = v });
@@ -962,4 +995,231 @@ test "decode round-trips the encoder's model (geometry + props, dict + plain + n
     try std.testing.expectEqualStrings("BOYLAT13", find(p.properties, "symbol_name").?.string);
     try std.testing.expect(find(poly.properties, "symbol_name") == null); // nullable: absent stays absent
     try std.testing.expect(find(line.properties, "drval1") == null);
+}
+
+/// A one-layer tile from raw parts: the layer header with `ncols` columns,
+/// then `rest` (column types, then the streams). Test inputs only.
+fn rawTile(a: std.mem.Allocator, ncols: u8, rest: []const u8) ![]u8 {
+    var block = std.ArrayList(u8).empty;
+    try block.appendSlice(a, &.{ 1, 1, 'l', 0x80, 0x20, ncols, TYPECODE_GEOMETRY });
+    try block.appendSlice(a, rest);
+    var out = std.ArrayList(u8).empty;
+    try out.append(a, @intCast(block.items.len));
+    try out.appendSlice(a, block.items);
+    return out.items;
+}
+
+/// The geometry streams of one point at (1, 1): types [G_POINT] and two
+/// vertex values.
+const one_point = [_]u8{
+    2, // two geometry streams
+    PHYS_DATA << 4,
+    0,
+    1,
+    1,
+    G_POINT,
+    (PHYS_DATA << 4) | DICT_VERTEX,
+    0,
+    2,
+    2,
+    2,
+    2,
+};
+
+fn expectBadMlt(bytes: []const u8) !void {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    try std.testing.expectError(error.BadTile, decode(arena.allocator(), bytes));
+}
+
+test "decode rejects a zero-length block and a truncated block" {
+    try expectBadMlt(&.{0});
+    try expectBadMlt(&.{ 5, 1, 1 });
+    try expectBadMlt(&.{0x80});
+}
+
+test "decode rejects a stream count larger than its bytes" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // A types stream that claims 2^40 values in one byte.
+    try expectBadMlt(try rawTile(a, 1, &.{ 1, PHYS_DATA << 4, 0, 0x80, 0x80, 0x80, 0x80, 0x80, 0x20, 1, G_POINT }));
+    // A stream length past the end of the block.
+    try expectBadMlt(try rawTile(a, 1, &.{ 1, PHYS_DATA << 4, 0, 1, 9, G_POINT }));
+    // The good tile decodes.
+    const good = try decode(a, try rawTile(a, 1, &one_point));
+    try std.testing.expectEqual(@as(i32, 1), good[0].features[0].parts[0][0].x);
+}
+
+test "decode rejects a truncated stream" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // The vertex stream holds 2 values in 1 byte.
+    try expectBadMlt(try rawTile(a, 1, &.{
+        2,
+        PHYS_DATA << 4,
+        0,
+        1,
+        1,
+        G_POINT,
+        (PHYS_DATA << 4) | DICT_VERTEX,
+        0,
+        2,
+        1,
+        2,
+    }));
+}
+
+test "decode rejects a cursor overrun in the geometry" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // A point with no vertices.
+    try expectBadMlt(try rawTile(a, 1, &.{ 1, PHYS_DATA << 4, 0, 1, 1, G_POINT }));
+    // A multipoint with no GEOMETRIES stream.
+    try expectBadMlt(try rawTile(a, 1, &.{
+        2,
+        PHYS_DATA << 4,
+        0,
+        1,
+        1,
+        G_MULTIPOINT,
+        (PHYS_DATA << 4) | DICT_VERTEX,
+        0,
+        2,
+        2,
+        2,
+        2,
+    }));
+    // A multipoint of 100 points with one vertex pair.
+    try expectBadMlt(try rawTile(a, 1, &.{
+        3,
+        PHYS_DATA << 4,
+        0,
+        1,
+        1,
+        G_MULTIPOINT,
+        (PHYS_LENGTH << 4) | LEN_GEOMETRIES,
+        0,
+        1,
+        1,
+        100,
+        (PHYS_DATA << 4) | DICT_VERTEX,
+        0,
+        2,
+        2,
+        2,
+        2,
+    }));
+}
+
+test "decode rejects a dictionary index out of range" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const col = [_]u8{ 10 + ST_STRING * 2, 1, 'k' };
+    const streams = [_]u8{
+        3,
+        (PHYS_LENGTH << 4) | LEN_DICTIONARY,
+        0,
+        1,
+        1,
+        1,
+        (PHYS_DATA << 4) | DICT_SINGLE,
+        0,
+        1,
+        1,
+        'x',
+        (PHYS_OFFSET << 4), 0, 1, 1, 5, // index 5 of a dictionary of 1
+    };
+    try expectBadMlt(try rawTile(a, 2, &(col ++ one_point ++ streams)));
+    // Index 0 is good.
+    var good = streams;
+    good[good.len - 1] = 0;
+    const dec = try decode(a, try rawTile(a, 2, &(col ++ one_point ++ good)));
+    try std.testing.expectEqualStrings("x", dec[0].features[0].properties[0].value.string);
+}
+
+test "decode rejects a present bitmap that does not match the features" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const col = [_]u8{ 10 + ST_INT32 * 2 + 1, 1, 'k' };
+    // A present stream of 2 bits for 1 feature.
+    try expectBadMlt(try rawTile(a, 2, &(col ++ one_point ++ [_]u8{
+        PHYS_PRESENT << 4, 0, 2, 2, 0xFF, 0x01,
+        PHYS_DATA << 4,    0, 1, 1, 2,
+    })));
+    // A present stream with no bytes.
+    try expectBadMlt(try rawTile(a, 2, &(col ++ one_point ++ [_]u8{
+        PHYS_PRESENT << 4, 0, 1, 0,
+        PHYS_DATA << 4,    0, 1, 1,
+        2,
+    })));
+    // A feature with no value, and one value in the data stream.
+    try expectBadMlt(try rawTile(a, 2, &(col ++ one_point ++ [_]u8{
+        PHYS_PRESENT << 4, 0, 1, 2, 0xFF, 0x00,
+        PHYS_DATA << 4,    0, 1, 1, 2,
+    })));
+    // The good bitmap.
+    const dec = try decode(a, try rawTile(a, 2, &(col ++ one_point ++ [_]u8{
+        PHYS_PRESENT << 4, 0, 1, 2, 0xFF, 0x01,
+        PHYS_DATA << 4,    0, 1, 1, 2,
+    })));
+    try std.testing.expectEqual(@as(i64, 1), dec[0].features[0].properties[0].value.int);
+}
+
+test "decode survives truncated and changed copies of a good tile" {
+    const gpa = std.testing.allocator;
+    var arena = std.heap.ArenaAllocator.init(gpa);
+    defer arena.deinit();
+
+    const ring = [_]mvt.Point{ .{ .x = 0, .y = 0 }, .{ .x = 100, .y = 0 }, .{ .x = 100, .y = 80 }, .{ .x = 0, .y = 0 } };
+    const poly_parts = [_][]const mvt.Point{&ring};
+    const l1 = [_]mvt.Point{ .{ .x = -5, .y = 3 }, .{ .x = 50, .y = 60 } };
+    const line_parts = [_][]const mvt.Point{ &l1, &l1 };
+    const pt = [_]mvt.Point{.{ .x = 42, .y = 17 }};
+    const pt_parts = [_][]const mvt.Point{&pt};
+    const feats = [_]mvt.Feature{
+        .{ .geom_type = .polygon, .parts = &poly_parts, .properties = &.{
+            .{ .key = "c", .value = .{ .string = "DEPMS" } },
+            .{ .key = "f", .value = .{ .float = 5.5 } },
+        } },
+        .{ .geom_type = .linestring, .parts = &line_parts, .properties = &.{
+            .{ .key = "c", .value = .{ .string = "CHBLK" } },
+            .{ .key = "d", .value = .{ .double = 1.5 } },
+        } },
+        .{ .geom_type = .point, .parts = &pt_parts, .properties = &.{
+            .{ .key = "c", .value = .{ .string = "DEPMS" } },
+            .{ .key = "n", .value = .{ .string = "BOYLAT13" } },
+            .{ .key = "i", .value = .{ .int = -9 } },
+        } },
+    };
+    const layers = [_]mvt.Layer{.{ .name = "t", .extent = 4096, .features = &feats }};
+    const bytes = try encode(arena.allocator(), .{ .layers = &layers });
+
+    var work = std.heap.ArenaAllocator.init(gpa);
+    defer work.deinit();
+    _ = try decode(work.allocator(), bytes);
+    // Every prefix: a good decode or BadTile, and no panic.
+    for (0..bytes.len) |n| {
+        _ = work.reset(.retain_capacity);
+        _ = decode(work.allocator(), bytes[0..n]) catch |e| try std.testing.expectEqual(error.BadTile, e);
+    }
+    // Random changes to random bytes.
+    const copy = try arena.allocator().dupe(u8, bytes);
+    var prng = std.Random.DefaultPrng.init(0x5EED);
+    const rnd = prng.random();
+    for (0..3000) |_| {
+        @memcpy(copy, bytes);
+        for (0..1 + rnd.uintLessThan(usize, 4)) |_| copy[rnd.uintLessThan(usize, copy.len)] = rnd.int(u8);
+        _ = work.reset(.retain_capacity);
+        _ = decode(work.allocator(), copy) catch |e| switch (e) {
+            error.BadTile => {},
+            // A changed length can ask for a large allocation that the data
+            // bounds; the testing allocator has no limit, so this is not hit.
+            error.OutOfMemory => return e,
+        };
+    }
 }
