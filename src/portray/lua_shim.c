@@ -357,6 +357,72 @@ static void install_embedded_searcher(lua_State *L) {
     lua_pop(L, 2); /* searchers, package */
 }
 
+/* ---- the rules directory on package.path --------------------------------
+ * The directory goes into package.path as DATA: a Lua string pushed through
+ * the C API and joined by lua_concat. It never becomes Lua source, so a quote,
+ * a "]]", a newline, or ".." in the path cannot change what runs. The path
+ * must not hold a NUL (C callers would see a shorter path), a ';' (the
+ * package.path separator), or a '?' (the module-name slot). Such a path is
+ * rejected, not changed. */
+static int set_rules_path_k(lua_State *L) {
+    /* stack: dir */
+    lua_getglobal(L, "package");
+    luaL_checktype(L, -1, LUA_TTABLE);
+    lua_pushvalue(L, 1);
+    lua_pushliteral(L, "/?.lua;");
+    lua_getfield(L, -3, "path");
+    luaL_checktype(L, -1, LUA_TSTRING);
+    lua_concat(L, 3);
+    lua_setfield(L, -2, "path");
+    return 0;
+}
+
+static int set_rules_path(lua_State *L, const char *dir, size_t len) {
+    if (len == 0 || memchr(dir, 0, len) || memchr(dir, ';', len) || memchr(dir, '?', len))
+        return -2; /* the caller reports it */
+    lua_pushcfunction(L, set_rules_path_k);
+    lua_pushlstring(L, dir, len);
+    if (lua_pcall(L, 1, 0, 0) != LUA_OK) {
+        fprintf(stderr, "[s101] package.path: %s\n", lua_tostring(L, -1));
+        lua_pop(L, 1);
+        return -1;
+    }
+    return 0;
+}
+
+static int set_rules_path_report(lua_State *L, const char *dir, size_t len) {
+    int rc = set_rules_path(L, dir, len);
+    if (rc == -2) fprintf(stderr, "[s101] package.path: the rules path holds a NUL, ';', or '?'\n");
+    return rc;
+}
+
+/* Test hook: set the rules path on a fresh state, then check that package.path
+ * starts with "<dir>/?.lua;" byte for byte and that no Lua ran (the global
+ * T57_HIT stays nil). Returns -1 when the path is rejected, 0 when the check
+ * passes, and 1 when it fails. */
+int tg_rules_path_probe(const char *dir, size_t len) {
+    lua_State *L = luaL_newstate();
+    if (!L) return 1;
+    luaL_openlibs(L);
+    if (set_rules_path(L, dir, len) != 0) {
+        lua_close(L);
+        return -1;
+    }
+    int rc = 1;
+    lua_getglobal(L, "T57_HIT");
+    int hit = !lua_isnil(L, -1);
+    lua_pop(L, 1);
+    lua_getglobal(L, "package");
+    lua_getfield(L, -1, "path");
+    size_t plen = 0;
+    const char *path = lua_tolstring(L, -1, &plen);
+    if (!hit && path && plen >= len + 7 && memcmp(path, dir, len) == 0 &&
+        memcmp(path + len, "/?.lua;", 7) == 0)
+        rc = 0;
+    lua_close(L);
+    return rc;
+}
+
 /* Prove the framework EXECUTES in embedded Lua 5.4: with stub Host callbacks and
  * an empty feature set, initialize the portrayal context and report the
  * FeaturePortrayalItems count (0). Returns 0 on success, negative on error. */
@@ -365,11 +431,8 @@ int tile57_diag_run_framework(const char *dir) {
     if (!L) return -100;
     luaL_openlibs(L);
     install_embedded_searcher(L); /* embedded rules fall back when `dir` has none */
-    char buf[8192];
-    snprintf(buf, sizeof buf, "package.path = '%s/?.lua;' .. package.path", dir);
     int rc = 0;
-    if (luaL_dostring(L, buf) != LUA_OK) {
-        fprintf(stderr, "[s101] package.path: %s\n", lua_tostring(L, -1));
+    if (set_rules_path_report(L, dir, strlen(dir)) != 0) {
         rc = -1;
     } else {
         register_host_stubs(L);
@@ -518,10 +581,7 @@ int tile57_diag_portray_demo(const char *dir) {
     if (!L) return -100;
     luaL_openlibs(L);
     install_embedded_searcher(L); /* embedded rules fall back when `dir` has none */
-    char buf[8192];
-    snprintf(buf, sizeof buf, "package.path = '%s/?.lua;' .. package.path", dir);
-    if (luaL_dostring(L, buf) != LUA_OK) {
-        fprintf(stderr, "[s101] package.path: %s\n", lua_tostring(L, -1));
+    if (set_rules_path_report(L, dir, strlen(dir)) != 0) {
         lua_close(L);
         return -1;
     }
@@ -974,11 +1034,6 @@ static const char *tg_reset_chunk =
     "require 'Default'; require 'main'\n";
 
 int tg_portray_run(const char *dir, size_t dir_len, const tg_portray_ctx *ctx) {
-    char dbuf[4096];
-    if (dir_len >= sizeof dbuf) return -1;
-    memcpy(dbuf, dir, dir_len);
-    dbuf[dir_len] = 0;
-
     lua_State *L = luaL_newstate();
     if (!L) return -100;
     luaL_openlibs(L);
@@ -986,14 +1041,9 @@ int tg_portray_run(const char *dir, size_t dir_len, const tg_portray_ctx *ctx) {
      * dir (dir_len > 0) is added to package.path so it takes precedence; with no
      * dir, the rules load straight from the binary — no on-disk catalogue. */
     install_embedded_searcher(L);
-    if (dir_len > 0) {
-        char buf[8192];
-        snprintf(buf, sizeof buf, "package.path = '%s/?.lua;' .. package.path", dbuf);
-        if (luaL_dostring(L, buf) != LUA_OK) {
-            fprintf(stderr, "[s101] package.path: %s\n", lua_tostring(L, -1));
-            lua_close(L);
-            return -1;
-        }
+    if (dir_len > 0 && set_rules_path_report(L, dir, dir_len) != 0) {
+        lua_close(L);
+        return -1;
     }
 
     lua_register(L, "HostGetFeatureTypeCodes", lp_feature_codes);
@@ -1153,11 +1203,8 @@ int tile57_diag_check_rules(const char *dir) {
     if (!L) return -100;
     luaL_openlibs(L);
     install_embedded_searcher(L); /* embedded rules fall back when `dir` has none */
-    char buf[8192];
-    snprintf(buf, sizeof buf, "package.path = '%s/?.lua;' .. package.path", dir);
     int rc = 0;
-    if (luaL_dostring(L, buf) != LUA_OK) {
-        fprintf(stderr, "[s101] package.path: %s\n", lua_tostring(L, -1));
+    if (set_rules_path_report(L, dir, strlen(dir)) != 0) {
         rc = -1;
     } else if (luaL_dostring(L,
                    "require 'S100Scripting'; require 'PortrayalModel'; "

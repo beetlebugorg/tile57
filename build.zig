@@ -1241,6 +1241,11 @@ pub fn build(b: *std.Build) void {
         .{ .name = "portray", .module = portray_mod },
         .{ .name = "s57", .module = s57_mod },
     });
+    // The Lua boundary: the rules path as data and the bridge accessor checks.
+    _ = addPkgTest(b, test_step, "src/portray/portray_bridge_test.zig", target, optimize, &.{
+        .{ .name = "portray", .module = portray_mod },
+        .{ .name = "s57", .module = s57_mod },
+    });
     // Golden-image test for the pixel path (Gate 2): real Lua rules -> engine ->
     // PixelSurface -> PNG, sha-asserted. libc for the same reason as above.
     const pixel_golden = addPkgTest(b, test_step, "src/render/pixel_golden_test.zig", target, optimize, &.{
