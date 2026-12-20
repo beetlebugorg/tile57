@@ -31,9 +31,13 @@
 #    run the checks of each area, in the order of the table checks. fmt
 #    and repo run always. Each check runs under systemd-run with a
 #    memory cap of 6 GB and no swap, when systemd-run is on the PATH.
-# 4. Fetch main again. When main moved during the checks, go back to
+# 4. A check that fails runs on main too, at the same commit. When each
+#    failed check fails on main too, the land goes on, and the output and
+#    the comment name those checks. GITDIR/tile57-land/main-SHA.tsv keeps
+#    the states of main, so a check runs at most once for each commit.
+# 5. Fetch main again. When main moved during the checks, go back to
 #    step 2 (at most -tries times). Then push to main with a fast-forward.
-# 5. For each issue that a commit names ("Closes #N", "Fixes #N",
+# 6. For each issue that a commit names ("Closes #N", "Fixes #N",
 #    "Resolves #N", "Refs #N", "Part of #N"), comment "Landed in SHA"
 #    with the checks and their times. "Closes #N" closes the issue.
 #    Delete the branch land/NAME.
@@ -297,6 +301,42 @@ proc land::runChecks {wt names logs} {
     return $out
 }
 
+# The states of the checks `names` on main at the commit `base`, as a
+# dict: name -> ok, fail, or skip. The file main-BASE.tsv of `dir` keeps
+# the states, so each check runs at most once for each commit of main.
+proc land::onMain {dir base names} {
+    set f [file join $dir main-$base.tsv]
+    foreach old [glob -nocomplain -directory $dir main-*.tsv] {
+        if {$old ne $f} {file delete $old}
+    }
+    set known [dict create]
+    if {[file exists $f]} {
+        set ch [open $f]
+        foreach line [split [read $ch] \n] {if {[llength $line] == 2} {dict set known {*}$line}}
+        close $ch
+    }
+    set todo [lmap n $names {if {[dict exists $known $n]} continue; set n}]
+    if {[llength $todo]} {
+        # The go check links the library that the test check builds.
+        set run $todo
+        if {"go" in $run && "test" ni $run} {set run [linsert $run 0 test]}
+        set wt [file join [workRoot] tile57-land-main]
+        if {[file exists $wt]} {catch {git worktree remove --force $wt}; file delete -force $wt}
+        git worktree prune
+        git worktree add -q --detach $wt $base
+        exec -ignorestderr git -C $wt submodule update -q --init --recursive
+        puts "land: run [join $todo {, }] on main [string range $base 0 9]"
+        foreach r [runChecks $wt $run [file join $dir logs-main]] {
+            lassign $r n state
+            if {$n ni $todo} continue
+            dict set known $n $state
+            set ch [open $f a]; puts $ch [list $n $state]; close $ch
+        }
+        catch {git worktree remove --force $wt}
+    }
+    dict filter $known key {*}$names
+}
+
 proc land::table {rows} {
     set t "| Check | State | Time |\n|---|---|---|\n"
     foreach r $rows {
@@ -360,6 +400,7 @@ proc land::one {ref o} {
     set short [string range $commit 0 9]
     set start [clock seconds]
     set rows {}
+    set onMain {}
     set result moved
     for {set try 1} {$try <= $tries} {incr try} {
         if {[catch {prepare $wt $item} base opts]} {
@@ -372,7 +413,14 @@ proc land::one {ref o} {
         set names [plan $files $all]
         puts "land: $ref ($short) on main [string range $base 0 9], run $try: [join $names {, }]"
         set rows [runChecks $wt $names $logs]
-        if {[llength [lsearch -all -index 1 $rows fail]]} {set result failed; break}
+        set onMain {}
+        set failed [lmap r $rows {if {[lindex $r 1] ne "fail"} continue; lindex $r 0}]
+        if {[llength $failed]} {
+            set m [onMain $dir $base $failed]
+            set onMain [lmap n $failed {if {[dict exists $m $n] && [dict get $m $n] eq "fail"} {set n} else continue}]
+            if {[llength $onMain] < [llength $failed]} {set result failed; break}
+            puts "land: [join $onMain {, }] fails on main too: go on"
+        }
         if {$dry} {set result dry; break}
         git fetch -q origin +refs/heads/main:refs/remotes/origin/main
         if {[git rev-parse origin/main] ne $base} {
@@ -391,17 +439,22 @@ proc land::one {ref o} {
     set nums [issues [git merge-base $commit [git rev-parse origin/main]] $commit]
     switch $result {
         landed {
-            set text "Landed in [string range $sha 0 9] ([expr {$secs / 60}] min).\n\n[table $rows]"
+            set text "Landed in [string range $sha 0 9] ([expr {$secs / 60}] min)."
+            if {[llength $onMain]} {append text " [join $onMain {, }] fails on main too."}
+            append text "\n\n[table $rows]"
             tell $dir $nums $text 1
             if {[dict get $item branch] ne ""} {
                 catch {git push -q --force-with-lease=refs/heads/[dict get $item branch]:$commit origin --delete [dict get $item branch]}
             }
             puts "land: $ref landed in [string range $sha 0 9]"
         }
-        dry {puts "land: $ref ($short) passed (-dry: no push, no comment)"}
+        dry {
+            set also [expr {[llength $onMain] ? " ([join $onMain {, }] fails on main too)" : ""}]
+            puts "land: $ref ($short) passed$also (-dry: no push, no comment)"
+        }
         default {
             if {$result eq "failed"} {
-                set bad [lmap r $rows {if {[lindex $r 1] ne "fail"} continue; lindex $r 0}]
+                set bad [lmap r $rows {if {[lindex $r 1] ne "fail" || [lindex $r 0] in $onMain} continue; lindex $r 0}]
                 set why "the checks failed ([join $bad {, }]; logs: $logs)"
             } elseif {$result eq "moved"} {
                 set why "main moved in each of $tries runs"
