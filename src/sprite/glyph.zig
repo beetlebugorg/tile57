@@ -197,3 +197,14 @@ test "glyph atlas: SDF cells + metrics for ASCII" {
     defer a.free(png);
     try std.testing.expect(png.len > 8 and png[0] == 0x89 and png[1] == 'P' and png[2] == 'N');
 }
+
+/// True when `font` passes the bounds checks of fontcheck.zig, so that
+/// stb_truetype reads only inside it. Call it on any font from outside the
+/// library before `build` or `present`.
+pub fn fontLooksValid(font: []const u8) bool {
+    return @import("fontcheck.zig").looksValid(font);
+}
+
+test {
+    _ = @import("fontcheck.zig");
+}
