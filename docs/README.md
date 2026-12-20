@@ -18,6 +18,7 @@ Run these commands from the top of the repository:
 
 ```sh
 mkdir -p docs/static/demo-app
+scripts/docs-check.sh
 zig build
 scripts/docs-images.sh
 flight-manual check
@@ -56,5 +57,6 @@ Follow these rules on each page:
 - Write placeholders in capitals: FILE, DIR, LON. Write an optional part as `?-o FILE?`.
 - Use a `sh` block for commands, and a `console` block for commands with their output.
 - Use the alerts `> [!NOTE]` and `> [!WARNING]` for notes.
+- Write no number in a heading, such as `## 1. Bake`: the site numbers the headings. `scripts/docs-check.sh` fails on such a heading, and the docs workflow runs it.
 - Link a page with its Markdown file, such as `[Installation](installation.md)`. Link a reference page with its full URL, such as `https://beetlebug.org/tile57/reference/tile57-bake/`.
 - Check each fact against the code. Run each command on the sample chart `bindings/go/testdata/US5MD1MC.000`.
