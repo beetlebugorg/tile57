@@ -4,7 +4,7 @@ This guide serves the composed tiles of a baked library over HTTP, with a MapLib
 
 The [live demo](https://beetlebug.org/tile57/demo/) uses another way: the full engine runs in the browser as WebAssembly, and draws with WebGPU ([WebAssembly](../wasm.md)).
 
-## 1. Bake the charts
+## Bake the charts
 
 ```sh
 tile57 bake ENC_ROOT -o out
@@ -12,7 +12,7 @@ tile57 bake ENC_ROOT -o out
 
 For a test, use the sample chart: `tile57 bake US5MD1MC.000 -o out`.
 
-## 2. Write the style and its assets
+## Write the style and its assets
 
 Make a folder `web` for the files that the server sends with no change:
 
@@ -29,7 +29,7 @@ tile57 style --scheme day \
 
 The style has a vector source `chart` with the tile URL, the zooms 9 to 16 (`--minzoom` and `--maxzoom` change them), and 179 layers. The sprite adds the symbol and pattern layers, and the glyphs add the text layers.
 
-## 3. Write the tile server
+## Write the tile server
 
 `main.go`:
 
@@ -84,7 +84,7 @@ The compositor is not safe for calls from more than one thread at a time ([Error
 
 A tile is raw MLT, with no compression. Add gzip in the HTTP layer if your clients accept it. A tile with no data gives the status 204.
 
-## 4. Run the server and check it
+## Run the server and check it
 
 ```sh
 go mod init example.com/chartserver
@@ -102,7 +102,7 @@ $ curl -s -o /dev/null -w "%{http_code}\n" localhost:8080/tiles/14/0/0
 204
 ```
 
-## 5. Show the map
+## Show the map
 
 `web/index.html`:
 

@@ -2,7 +2,7 @@
 
 This guide puts tile57 in an application, such as a chartplotter on a phone or a desktop. It lists the decisions and the calls in the order that an app makes them. The calls are those of the C API. The Go and JavaScript bindings have the same calls ([Use the bindings](bindings.md)).
 
-## 1. Choose how to draw
+## Choose how to draw
 
 The engine gives the chart in four forms. Choose one for the app:
 
@@ -13,13 +13,13 @@ The engine gives the chart in four forms. Choose one for the app:
 | A stream of draw calls | `tile57_compose_canvas`, `tile57_compose_surface` | The app has its own 2D canvas ([Rendering](../rendering.md)). |
 | A picture | `tile57_compose_png`, `tile57_compose_pdf` | The app shows or prints a fixed view. |
 
-## 2. Start the engine
+## Start the engine
 
 Call `tile57_warmup` one time, on the main thread, before a bake or an open on another thread. It fills the read-only tables of the portrayal catalogue. After it, threads can bake and render at the same time.
 
 Check the version and the GPU layout of the library against the header of the build of your app: `tile57_version`, and `tile57_abi_gpu_layout` if the app uses the GPU scenes.
 
-## 3. Bake the charts of the user
+## Bake the charts of the user
 
 Keep the source charts and the baked archives in folders of the app. When the user adds charts, or a download of an update completes, bake them on a worker thread:
 
@@ -33,7 +33,7 @@ tile57_status s = tile57_bake_tree(enc_dir, chart_dir, 2, on_progress, ui_ctx, &
 - The callback `on_progress` runs on the worker threads. It can stop the bake: return false. Use it to show progress, and to stop the bake when the app goes to the background.
 - `tile57_bake_zip` bakes a `.zip` download with no extraction.
 
-## 4. Open the library
+## Open the library
 
 ```c
 tile57_compose *c = NULL;
@@ -46,7 +46,7 @@ if (tile57_compose_tree(chart_dir, &c, &charts, &err) != TILE57_OK) { /* show er
 - `tile57_compose_get_meta` gives the zoom range and the bounds of the library. Use the bounds for the first view.
 - After a new bake, open a new compositor, change to it, and close the old one.
 
-## 5. Draw and move
+## Draw and move
 
 For each frame or each tile, call the function of the form of step 1. Use these calls to control the camera:
 
@@ -54,7 +54,7 @@ For each frame or each tile, call the function of the form of step 1. Use these 
 - `tile57_mariner` holds the display settings of the user ([Portrayal and display settings](../concepts/portrayal.md)). Keep one for the app, and change its fields when the user changes a setting.
 - `tile57_mariner_image_dim` gives the dim factor for a satellite or raster image below the chart in the current palette.
 
-## 6. Show the features under a tap
+## Show the features under a tap
 
 `tile57_compose_query` gives each feature at a point: its S-57 class, its attributes as JSON, and the name of its chart. A symbol counts when its drawn mark covers the point.
 
@@ -80,14 +80,14 @@ BOYLAT in US5MD1MC: {"BOYSHP":"2","CATLAM":"1","COLOUR":"4","OBJNAM":"Lake Oglet
 
 `tile57_s57_report` turns one result into the rows of a pick report, with the names of the attributes and their values in words.
 
-## 7. Handle memory and threads
+## Handle memory and threads
 
 - Do not call one handle from two threads at the same time. Two handles are independent. While a compositor serves, do not call the charts that it borrows from another thread.
 - Free each buffer that the engine gives with `tile57_free`.
 - When the OS sends a memory warning, call `tile57_trim_caches` with no scene build in progress.
 - Close the compositor before the charts that it borrows (`tile57_compose_open`). A compositor of `tile57_compose_tree` owns its charts.
 
-## 8. Ship the app
+## Ship the app
 
 - The library has the S-101 Portrayal Catalogue of the IHO in it. The catalogue has the copyright of the IHO. Put the notices of `THIRD_PARTY_LICENSES.md` in the app.
 - tile57 is not a certified ECDIS. Tell the user that the app is not for navigation.

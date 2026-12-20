@@ -13,7 +13,7 @@ Each binding has the same model as the C API: bake, open, compose, render, and p
 
 The Go binding calls the C API through cgo. It has no dependency outside the standard library of Go.
 
-### 1. Build the library
+### Build the library
 
 The package links `zig-out/lib/libtile57.a` of the checkout, so build it first. In a checkout of tile57:
 
@@ -22,7 +22,7 @@ git submodule update --init --recursive
 zig build
 ```
 
-### 2. Make a module
+### Make a module
 
 The package has no release tag. Point a `replace` line at the checkout:
 
@@ -35,7 +35,7 @@ mkdir -p enc/US5MD1MC
 cp /path/to/tile57/bindings/go/testdata/US5MD1MC.000 enc/US5MD1MC/
 ```
 
-### 3. Write the program
+### Write the program
 
 `main.go`:
 
@@ -88,7 +88,7 @@ func main() {
 }
 ```
 
-### 4. Run it
+### Run it
 
 ```console
 $ go run . 2>/dev/null
@@ -118,7 +118,7 @@ A `*ComposeSource` has a lock, so many goroutines can call it. The calls of one 
 
 The JavaScript binding runs the full engine as WebAssembly, with a WASI host in JavaScript and a file tree in memory. The same module runs in a browser and in Node.js. The [live demo](https://beetlebug.org/tile57/demo/) uses it.
 
-### 1. Build the engine
+### Build the engine
 
 ```sh
 zig build wasm-engine -Doptimize=ReleaseSmall
@@ -126,7 +126,7 @@ zig build wasm-engine -Doptimize=ReleaseSmall
 
 The build writes `zig-out/bin/tile57-engine.wasm`.
 
-### 2. Write the program
+### Write the program
 
 `bake.mjs`, for Node.js:
 
@@ -159,7 +159,7 @@ for (const f of engine.pick({ chart, lon: -76.4725278, lat: 38.9471111, zoom: 16
 engine.chartClose(chart);
 ```
 
-### 3. Run it
+### Run it
 
 ```console
 $ cp /path/to/tile57/zig-out/bin/tile57-engine.wasm .

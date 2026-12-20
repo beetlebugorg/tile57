@@ -2,7 +2,7 @@
 
 This guide builds a C program from the start. The program bakes an ENC_ROOT, opens the result as one compositor, gets one tile, and renders one view to a PNG. The [C API](../c-api.md) page gives the rules of the API, and the [reference](https://beetlebug.org/tile57/reference/) gives each function.
 
-## 1. Build the library
+## Build the library
 
 You need Zig 0.16.0 and a C compiler. In a checkout of tile57, with its submodules:
 
@@ -18,7 +18,7 @@ The build writes these files:
 | `zig-out/lib/libtile57.a` | The static library. It has the engine, the portrayal catalogue, Lua, and the fonts. |
 | `include/tile57.h` | The header of the C API. |
 
-## 2. Get a chart
+## Get a chart
 
 Make an ENC_ROOT with the sample chart of the repository:
 
@@ -27,7 +27,7 @@ mkdir -p enc/US5MD1MC
 cp bindings/go/testdata/US5MD1MC.000 enc/US5MD1MC/
 ```
 
-## 3. Write the program
+## Write the program
 
 `chart.c`:
 
@@ -106,7 +106,7 @@ The program follows the rules of the API:
 - Each byte buffer that a function gives belongs to the caller. Free it with `tile57_free`.
 - Close each handle that an open gives (`tile57_compose_close`).
 
-## 4. Compile and link
+## Compile and link
 
 ```sh
 cc -std=c11 -Wall -I include chart.c zig-out/lib/libtile57.a -lm -lpthread -o chart
@@ -114,7 +114,7 @@ cc -std=c11 -Wall -I include chart.c zig-out/lib/libtile57.a -lm -lpthread -o ch
 
 `zig cc` also works, with the same arguments.
 
-## 5. Run the program
+## Run the program
 
 ```console
 $ ./chart enc baked 2>/dev/null

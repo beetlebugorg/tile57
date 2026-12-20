@@ -2,7 +2,7 @@
 
 This guide makes a picture of an area of a chart: a PNG for the screen, and a vector PDF for print. It uses the CLI first, then the C API.
 
-## 1. Bake the charts
+## Bake the charts
 
 A render reads a chart (`.000`), an archive (`.pmtiles`), or a folder of archives. A render of an archive is faster and uses less memory than a render of the chart ([Memory and speed](../concepts/performance.md)), so bake first:
 
@@ -10,7 +10,7 @@ A render reads a chart (`.000`), an archive (`.pmtiles`), or a folder of archive
 tile57 bake US5MD1MC.000 -o out
 ```
 
-## 2. Find the area
+## Find the area
 
 A view has a center (longitude, latitude), a zoom, and a size in pixels. To get the bounds and the scale of a chart:
 
@@ -19,7 +19,7 @@ $ tile57 cells US5MD1MC.000
 [{"name":"US5MD1MC","scale":12000,...,"bbox":[-76.5,38.925,-76.425,39]}]
 ```
 
-## 3. Render a PNG
+## Render a PNG
 
 ```console
 $ tile57 png out --view -76.48,38.974,15 --size 800x600 -o day.png
@@ -41,7 +41,7 @@ To render one tile of 512 pixels, give Z X Y in place of `--view`:
 tile57 png US5MD1MC.000 14 4711 6263 --size 512 -o tile.png
 ```
 
-## 4. Render a PDF
+## Render a PDF
 
 ```console
 $ tile57 pdf out --view -76.48,38.974,15 --size 800x600 -o annapolis.pdf
@@ -52,7 +52,7 @@ The PDF is vector: the lines, the areas, and the symbols are paths, and the text
 
 The output of this step on the sample chart: [annapolis.pdf](../img/gen/annapolis.pdf).
 
-## 5. Render from C
+## Render from C
 
 `tile57_compose_png` and `tile57_compose_pdf` take the same view arguments and a `tile57_mariner`:
 

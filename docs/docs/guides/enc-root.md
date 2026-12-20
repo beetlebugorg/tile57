@@ -2,7 +2,7 @@
 
 This guide bakes a full set of charts, then brings one chart up to date when its producer publishes an update. The examples use eight NOAA charts of the area of Annapolis.
 
-## 1. Get the charts
+## Get the charts
 
 NOAA publishes each chart as a `.zip` file of an ENC_ROOT. Download the charts and unzip them into one folder:
 
@@ -18,7 +18,7 @@ The result is `enc/ENC_ROOT/` with a folder for each chart. A folder has the bas
 > [!NOTE]
 > Each `.zip` file has its own `CATALOG.031`. The unzip of the next file replaces it, so the folder has the catalogue of the last chart only. `tile57 bake` finds the charts by a walk of the folder, so the bake is correct. `tile57 cells` and `tile57_enc_charts` use the list of the catalogue when it is present, and see only the charts that it lists. Delete `CATALOG.031` from a merged folder.
 
-## 2. Bake the ENC_ROOT
+## Bake the ENC_ROOT
 
 ```console
 $ tile57 bake enc/ENC_ROOT -o out
@@ -33,7 +33,7 @@ The bake applies the updates of each chart in order. It writes one folder for ea
 
 Set the count of bake threads with `-j N`. Each thread holds the data of one chart, so the memory of the host sets the limit. The default is half the count of CPUs, at most 8. [Memory and speed](../concepts/performance.md) gives the time and the memory of this bake.
 
-## 3. Check the result
+## Check the result
 
 ```console
 $ tile57 cells enc/ENC_ROOT/US5MD1MC/US5MD1MC.000
@@ -44,7 +44,7 @@ opened 8 cell(s), partition built, in 11.7 ms (serve z 0..16)
 served z12/1177/1565: 30677 bytes (raw MLT, owned=true) in 10.930 ms
 ```
 
-## 4. Update one chart
+## Update one chart
 
 When NOAA publishes an update, the `.zip` file of the chart has the new update files, or a new edition with a new `.000`.
 
