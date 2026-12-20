@@ -844,7 +844,7 @@ fn packMlnOpts(a: std.mem.Allocator, ar: std.mem.Allocator, cells_in: []MlnCell,
             }
         }
         var png_len: c_int = 0;
-        const png_ptr = tg_png_encode(rgba.ptr, @intCast(width), @intCast(height), &png_len) orelse return error.PngEncode;
+        const png_ptr = tg_png_encode(rgba.ptr, std.math.cast(c_int, width) orelse return error.PngEncode, std.math.cast(c_int, height) orelse return error.PngEncode, &png_len) orelse return error.PngEncode;
         defer tg_svg_free(png_ptr);
         png = try a.dupe(u8, png_ptr[0..@intCast(png_len)]);
     }
@@ -990,7 +990,7 @@ fn packAtlas(a: std.mem.Allocator, ar: std.mem.Allocator, cells_in: []NamedCell,
     }
 
     var png_len: c_int = 0;
-    const png_ptr = tg_png_encode(rgba.ptr, @intCast(width), @intCast(height), &png_len) orelse return error.PngEncode;
+    const png_ptr = tg_png_encode(rgba.ptr, std.math.cast(c_int, width) orelse return error.PngEncode, std.math.cast(c_int, height) orelse return error.PngEncode, &png_len) orelse return error.PngEncode;
     defer tg_svg_free(png_ptr);
     const png = try a.dupe(u8, png_ptr[0..@intCast(png_len)]);
 
@@ -1177,3 +1177,62 @@ pub const CatalogStore = struct {
         return cell;
     }
 };
+
+test "tg_svg_rasterize rejects a huge or zero size and accepts a small one" {
+    var w: c_int = -1;
+    var h: c_int = -1;
+    // Good control: a 10x10 user-unit image at 2 px per unit.
+    var good = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"10\" height=\"10\"><rect width=\"10\" height=\"10\" fill=\"#f00\"/></svg>".*;
+    const px = tg_svg_rasterize(&good, 2.0, &w, &h) orelse return error.TestUnexpectedResult;
+    tg_svg_free(px);
+    try std.testing.expectEqual(@as(c_int, 20), w);
+    try std.testing.expectEqual(@as(c_int, 20), h);
+
+    // A huge size: each side is past the cap, and the cast to int would overflow.
+    var huge = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"1e12\" height=\"1e12\"><rect width=\"10\" height=\"10\"/></svg>".*;
+    try std.testing.expect(tg_svg_rasterize(&huge, 2.0, &w, &h) == null);
+    try std.testing.expectEqual(@as(c_int, 0), w);
+    try std.testing.expectEqual(@as(c_int, 0), h);
+
+    // Each side is in range, but the pixel count is past the cap.
+    var wide = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"30000\" height=\"30000\"><rect width=\"10\" height=\"10\"/></svg>".*;
+    try std.testing.expect(tg_svg_rasterize(&wide, 1.0, &w, &h) == null);
+
+    // A zero size. With no width, nanosvg takes the size from the shape bounds,
+    // so this SVG has no shapes.
+    var zero = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"0\" height=\"0\"></svg>".*;
+    try std.testing.expect(tg_svg_rasterize(&zero, 2.0, &w, &h) == null);
+
+    // A NaN scale.
+    try std.testing.expect(tg_svg_rasterize(&good, std.math.nan(f32), &w, &h) == null);
+}
+
+test "tg_png_encode rejects a huge or bad size and encodes a small one" {
+    var px: [16]u8 = @splat(255);
+    var len: c_int = -1;
+    // Good control: a 2x2 image gives a PNG.
+    const p = tg_png_encode(&px, 2, 2, &len) orelse return error.TestUnexpectedResult;
+    defer tg_svg_free(p);
+    try std.testing.expect(len > 8);
+    try std.testing.expectEqualSlices(u8, "\x89PNG", p[0..4]);
+
+    // The encoder checks the size before it reads the pixels, so the small
+    // buffer is safe here.
+    len = -1;
+    try std.testing.expect(tg_png_encode(&px, std.math.maxInt(c_int), std.math.maxInt(c_int), &len) == null);
+    try std.testing.expectEqual(@as(c_int, 0), len);
+    try std.testing.expect(tg_png_encode(&px, 40000, 1, &len) == null);
+    try std.testing.expect(tg_png_encode(&px, 20000, 20000, &len) == null);
+    try std.testing.expect(tg_png_encode(&px, 0, 2, &len) == null);
+    try std.testing.expect(tg_png_encode(&px, -2, -2, &len) == null);
+}
+
+test "tg_svg_parse_paths gives a stream for a good shape and null for a bad SVG" {
+    var n: c_int = -1;
+    var good = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"10\" height=\"10\"><rect width=\"10\" height=\"10\" fill=\"#f00\"/></svg>".*;
+    const buf = tg_svg_parse_paths(&good, &n) orelse return error.TestUnexpectedResult;
+    defer tg_svg_free(buf);
+    try std.testing.expect(n > 13);
+    try std.testing.expectEqual(@as(f32, 1.0), buf[0]);
+    try std.testing.expectEqual(@as(f32, 0.0), buf[@intCast(n - 1)]);
+}

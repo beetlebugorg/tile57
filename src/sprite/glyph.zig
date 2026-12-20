@@ -53,7 +53,7 @@ pub const Atlas = struct {
     /// shared C encoder.
     pub fn encodePng(self: *const Atlas, a: Allocator) !?[]u8 {
         var len: c_int = 0;
-        const p = tg_png_encode(self.rgba.ptr, @intCast(self.width), @intCast(self.height), &len) orelse return null;
+        const p = tg_png_encode(self.rgba.ptr, std.math.cast(c_int, self.width) orelse return null, std.math.cast(c_int, self.height) orelse return null, &len) orelse return null;
         defer tg_svg_free(p);
         return try a.dupe(u8, p[0..@intCast(len)]);
     }

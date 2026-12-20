@@ -7,7 +7,9 @@
 // domain). They need libc (malloc/memcpy/math/sscanf) — the same requirement
 // Lua already imposes on the bake tool, so no new dependency class.
 
+#include <limits.h>
 #include <math.h>
+#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -60,6 +62,29 @@ int tg_glyph_present(const unsigned char *font, int font_len, int cp) {
     return stbtt_FindGlyphIndex(&f, cp) != 0;
 }
 
+// The largest width or height, in px, of an image that the rasterizer or the
+// PNG encoder accepts, and the largest pixel count (w*h) of one image.
+#define TG_MAX_DIM 32768
+#define TG_MAX_PIXELS ((size_t)1 << 27)
+
+// Set *bytes to w*h*4 for an RGBA8 image. Returns 0 if w or h is out of
+// range or if the product is too large.
+static int tg_image_bytes(int w, int h, size_t *bytes) {
+    *bytes = 0;
+    if (w < 1 || h < 1 || w > TG_MAX_DIM || h > TG_MAX_DIM) return 0;
+    size_t px = (size_t)w * (size_t)h;
+    if (px > TG_MAX_PIXELS || px > SIZE_MAX / 4) return 0;
+    *bytes = px * 4;
+    return 1;
+}
+
+// Add v to *n. Returns 0, and keeps *n, on overflow.
+static int tg_add(size_t *n, size_t v) {
+    if (v > SIZE_MAX - *n) return 0;
+    *n += v;
+    return 1;
+}
+
 // Rasterize a flattened SVG (viewBox normalized to "0 0 W H") at `scale` device
 // px per user unit. Forces even-odd winding on every shape — the S-101 danger
 // glyphs are compound paths whose inner subpath is a hole, and nonzero winding
@@ -68,15 +93,27 @@ int tg_glyph_present(const unsigned char *font, int font_len, int cp) {
 // straight-alpha RGBA8 (w*h*4) and sets *out_w/*out_h; NULL on error. Free with
 // tg_svg_free.
 unsigned char *tg_svg_rasterize(char *svg, float scale, int *out_w, int *out_h) {
+    *out_w = 0;
+    *out_h = 0;
     NSVGimage *img = nsvgParse(svg, "px", 96.0f);
     if (!img) return NULL;
     for (NSVGshape *s = img->shapes; s; s = s->next) s->fillRule = NSVG_FILLRULE_EVENODD;
-    int w = (int)ceilf(img->width * scale);
-    int h = (int)ceilf(img->height * scale);
-    if (w < 1 || h < 1) { nsvgDelete(img); return NULL; }
-    unsigned char *dst = (unsigned char *)calloc((size_t)w * (size_t)h * 4u, 1);
+    /* Check the size as a float before the cast: a cast of an out-of-range
+     * float to int is undefined. The negated compares also reject NaN. */
+    float fw = ceilf(img->width * scale);
+    float fh = ceilf(img->height * scale);
+    if (!(fw >= 1.0f && fw <= (float)TG_MAX_DIM) || !(fh >= 1.0f && fh <= (float)TG_MAX_DIM)) {
+        nsvgDelete(img);
+        return NULL;
+    }
+    int w = (int)fw;
+    int h = (int)fh;
+    size_t bytes;
+    if (!tg_image_bytes(w, h, &bytes)) { nsvgDelete(img); return NULL; }
+    unsigned char *dst = (unsigned char *)calloc(bytes, 1);
     if (!dst) { nsvgDelete(img); return NULL; }
     NSVGrasterizer *r = nsvgCreateRasterizer();
+    if (!r) { free(dst); nsvgDelete(img); return NULL; }
     nsvgRasterize(r, img, 0.0f, 0.0f, scale, dst, w, h, w * 4);
     nsvgDeleteRasterizer(r);
     nsvgDelete(img);
@@ -85,29 +122,42 @@ unsigned char *tg_svg_rasterize(char *svg, float scale, int *out_w, int *out_h) 
     return dst;
 }
 
-struct png_buf { unsigned char *data; int len; int cap; };
+struct png_buf { unsigned char *data; size_t len; size_t cap; int failed; };
 
+/* stb calls this callback and has no way to learn of a failure. On a failure
+ * the callback keeps the old buffer, sets `failed`, and ignores later data.
+ * tg_png_encode then frees the buffer and returns NULL. */
 static void png_cb(void *ctx, void *data, int size) {
     struct png_buf *b = (struct png_buf *)ctx;
-    if (b->len + size > b->cap) {
-        int nc = b->cap * 2;
-        if (nc < b->len + size) nc = b->len + size;
-        b->data = (unsigned char *)realloc(b->data, (size_t)nc);
+    if (b->failed) return;
+    if (size < 0) { b->failed = 1; return; }
+    size_t n = (size_t)size;
+    if (n > SIZE_MAX - b->len) { b->failed = 1; return; }
+    size_t need = b->len + n;
+    if (need > b->cap) {
+        size_t nc = b->cap <= SIZE_MAX / 2 ? b->cap * 2 : SIZE_MAX;
+        if (nc < need) nc = need;
+        unsigned char *p = (unsigned char *)realloc(b->data, nc);
+        if (!p) { b->failed = 1; return; }
+        b->data = p;
         b->cap = nc;
     }
-    memcpy(b->data + b->len, data, (size_t)size);
-    b->len += size;
+    if (n) memcpy(b->data + b->len, data, n);
+    b->len = need;
 }
 
 // Encode straight-alpha RGBA8 (w*h*4) as a PNG. Returns malloc'd bytes and sets
 // *out_len; NULL on error. Free with tg_svg_free.
 unsigned char *tg_png_encode(const unsigned char *rgba, int w, int h, int *out_len) {
-    struct png_buf b = {NULL, 0, 0};
-    if (!stbi_write_png_to_func(png_cb, &b, w, h, 4, rgba, w * 4)) {
+    *out_len = 0;
+    size_t bytes;
+    if (!rgba || !tg_image_bytes(w, h, &bytes)) return NULL;
+    struct png_buf b = {NULL, 0, 0, 0};
+    if (!stbi_write_png_to_func(png_cb, &b, w, h, 4, rgba, w * 4) || b.failed || b.len > INT_MAX) {
         free(b.data);
         return NULL;
     }
-    *out_len = b.len;
+    *out_len = (int)b.len;
     return b.data;
 }
 
@@ -133,12 +183,20 @@ float *tg_svg_parse_paths(char *svg, int *out_n) {
 
     /* size pass: 12 floats per shape header (marker, fill flag + rgba,
      * stroke flag + rgba + width), 3 + npts*2 per path */
+    *out_n = 0;
     size_t n = 1; /* end marker */
     for (NSVGshape *s = img->shapes; s; s = s->next) {
         if (!(s->flags & NSVG_FLAGS_VISIBLE)) continue;
-        n += 12;
-        for (NSVGpath *p = s->paths; p; p = p->next) n += 3 + (size_t)p->npts * 2;
+        if (!tg_add(&n, 12)) { nsvgDelete(img); return NULL; }
+        for (NSVGpath *p = s->paths; p; p = p->next) {
+            if (p->npts < 0 || (size_t)p->npts > (SIZE_MAX - 3) / 2 || !tg_add(&n, 3 + (size_t)p->npts * 2)) {
+                nsvgDelete(img);
+                return NULL;
+            }
+        }
     }
+    /* The count goes back as an int, and the byte size must fit size_t. */
+    if (n > (size_t)INT_MAX || n > SIZE_MAX / sizeof(float)) { nsvgDelete(img); return NULL; }
     float *buf = (float *)malloc(n * sizeof(float));
     if (!buf) { nsvgDelete(img); return NULL; }
 
