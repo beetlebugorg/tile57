@@ -381,8 +381,28 @@ fn primitiveName(prim: u8) []const u8 {
 /// equals its position) becomes a nested complex `ChildEntry`, otherwise a simple
 /// `NameVal` leaf. Repeated simple values under the same name are comma-joined, so
 /// the portrayal host splits them exactly as it does S-57 list attributes.
+///
+/// Each attribute names one parent, so the walk from the root reaches each
+/// attribute at most one time, and a parent cycle is never reached from the
+/// root. `depth` bounds the recursion: a chain deeper than max_attr_depth
+/// gives error.AttrTooDeep. dataset.parseAttrs caps the attribute count, so a
+/// position always fits in u16.
 fn buildNode(a: Allocator, ds: dataset.Dataset, attrs: []const dataset.Attr, parent_pos: u16) !CNode {
-    var simple = std.ArrayList(NameVal).empty;
+    if (attrs.len > dataset.max_attrs) return error.TooManyAttributes;
+    return buildNodeAt(a, ds, attrs, parent_pos, 0);
+}
+
+/// The deepest nesting of complex attributes. Real S-101 data nests a few
+/// levels.
+pub const max_attr_depth = 32;
+
+/// A simple attribute under construction: its name and the comma-joined
+/// values, in one buffer that grows.
+const SimpleBuf = struct { name: []const u8, value: std.ArrayList(u8) };
+
+fn buildNodeAt(a: Allocator, ds: dataset.Dataset, attrs: []const dataset.Attr, parent_pos: u16, depth: usize) !CNode {
+    if (depth > max_attr_depth) return error.AttrTooDeep;
+    var simple = std.ArrayList(SimpleBuf).empty;
     // Parallel insertion-ordered lists: a complex-attribute NAME and its instances.
     // A feature has only a handful of distinct complex children, so a linear scan
     // to group instances by name is cheaper than a map.
@@ -391,10 +411,10 @@ fn buildNode(a: Allocator, ds: dataset.Dataset, attrs: []const dataset.Attr, par
 
     for (attrs, 0..) |at, i| {
         if (at.paix != parent_pos) continue;
-        const pos: u16 = @intCast(i + 1);
+        const pos = std.math.cast(u16, i + 1) orelse return error.TooManyAttributes;
         const name = ds.attrName(at) orelse continue;
         if (isParent(attrs, pos)) {
-            const node = try buildNode(a, ds, attrs, pos);
+            const node = try buildNodeAt(a, ds, attrs, pos, depth + 1);
             var slot: ?usize = null;
             for (child_names.items, 0..) |nm, k| if (std.mem.eql(u8, nm, name)) {
                 slot = k;
@@ -418,7 +438,9 @@ fn buildNode(a: Allocator, ds: dataset.Dataset, attrs: []const dataset.Attr, par
     for (child_names.items, child_lists.items, 0..) |nm, list, k| {
         children[k] = .{ .code = try a.dupe(u8, nm), .nodes = list.items };
     }
-    return .{ .simple = simple.items, .children = children };
+    const simple_out = try a.alloc(NameVal, simple.items.len);
+    for (simple.items, simple_out) |sb, *nv| nv.* = .{ .name = sb.name, .value = sb.value.items };
+    return .{ .simple = simple_out, .children = children };
 }
 
 /// True when some ATTR record names `pos` as its parent (so `pos` is a complex
@@ -429,12 +451,17 @@ fn isParent(attrs: []const dataset.Attr, pos: u16) bool {
 }
 
 /// Add a simple value under `name`, comma-joining a repeated name into a list.
-fn appendSimple(a: Allocator, simple: *std.ArrayList(NameVal), name: []const u8, v: []const u8) !void {
-    for (simple.items) |*nv| if (std.mem.eql(u8, nv.name, name)) {
-        nv.value = try std.fmt.allocPrint(a, "{s},{s}", .{ nv.value, v });
+/// The values of one name grow in one buffer, so a name that repeats costs
+/// linear time and memory.
+fn appendSimple(a: Allocator, simple: *std.ArrayList(SimpleBuf), name: []const u8, v: []const u8) !void {
+    for (simple.items) |*sb| if (std.mem.eql(u8, sb.name, name)) {
+        try sb.value.append(a, ',');
+        try sb.value.appendSlice(a, v);
         return;
     };
-    try simple.append(a, .{ .name = try a.dupe(u8, name), .value = try a.dupe(u8, v) });
+    var value = std.ArrayList(u8).empty;
+    try value.appendSlice(a, v);
+    try simple.append(a, .{ .name = try a.dupe(u8, name), .value = value });
 }
 
 // -------------------------------------------------------------------------
@@ -466,4 +493,111 @@ test "buildNode reconstructs the complex-attribute tree from PAIX links" {
     const c = root.resolve("container:1").?;
     try std.testing.expectEqualStrings("1", c.simpleValue("childA").?);
     try std.testing.expectEqualStrings("2", c.simpleValue("childB").?);
+}
+
+/// A dataset whose attribute code `n` is named "a<n>", for codes 1..8.
+fn testDataset(ar: Allocator) !dataset.Dataset {
+    var ds: dataset.Dataset = .{ .arena = undefined };
+    const names = [_][]const u8{ "a1", "a2", "a3", "a4", "a5", "a6", "a7", "a8" };
+    for (names, 1..) |nm, code| try ds.attr_codes.by_code.put(ar, @intCast(code), nm);
+    return ds;
+}
+
+test "buildNode skips parent cycles and self-parents that the root cannot reach" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    const ds = try testDataset(ar);
+    // pos1 -> pos2 -> pos1 is a cycle, pos3 is its own parent, pos4 is a root
+    // leaf (the control).
+    const attrs = [_]dataset.Attr{
+        .{ .natc = 1, .atix = 1, .paix = 2, .atin = 1, .val = "x" },
+        .{ .natc = 2, .atix = 1, .paix = 1, .atin = 1, .val = "y" },
+        .{ .natc = 3, .atix = 1, .paix = 3, .atin = 1, .val = "z" },
+        .{ .natc = 4, .atix = 1, .paix = 0, .atin = 1, .val = "ok" },
+    };
+    const root = try buildNode(ar, ds, &attrs, 0);
+    try std.testing.expectEqualStrings("ok", root.simpleValue("a4").?);
+    try std.testing.expectEqual(@as(usize, 1), root.simple.len);
+    try std.testing.expectEqual(@as(usize, 0), root.children.len);
+}
+
+test "buildNode stops a chain deeper than max_attr_depth" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    const ds = try testDataset(ar);
+    // A chain: position k + 1 is the child of position k.
+    const n = max_attr_depth + 3;
+    var attrs: [n]dataset.Attr = undefined;
+    for (&attrs, 0..) |*at, k| at.* = .{ .natc = 1, .atix = 1, .paix = @intCast(k), .atin = 1, .val = "v" };
+    try std.testing.expectError(error.AttrTooDeep, buildNode(ar, ds, &attrs, 0));
+    // A chain at the limit is good.
+    const at_limit = attrs[0 .. max_attr_depth + 1];
+    const root = try buildNode(ar, ds, at_limit, 0);
+    try std.testing.expectEqual(@as(usize, 1), root.childCount("a1"));
+}
+
+test "repeated simple values join in one buffer" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    const ds = try testDataset(ar);
+    var attrs: [1000]dataset.Attr = undefined;
+    for (&attrs) |*at| at.* = .{ .natc = 1, .atix = 1, .paix = 0, .atin = 1, .val = "7" };
+    const root = try buildNode(ar, ds, &attrs, 0);
+    const v = root.simpleValue("a1").?;
+    try std.testing.expectEqual(@as(usize, 1999), v.len);
+    try std.testing.expectEqualStrings("7,7", v[0..3]);
+}
+
+test "parseAttrs and buildNode survive truncated and changed ATTR fields" {
+    const gpa = std.testing.allocator;
+    var arena = std.heap.ArenaAllocator.init(gpa);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    const ds = try testDataset(ar);
+    // A small valid tree: two root leaves, a container with two children,
+    // and a nested container.
+    const recs = [_]struct { u16, u16, []const u8 }{
+        .{ 1, 0, "5" }, .{ 2, 0, "" },  .{ 3, 2, "1" }, .{ 4, 2, "2" },
+        .{ 5, 2, "" },  .{ 6, 5, "x" }, .{ 7, 0, "y" },
+    };
+    var good = std.ArrayList(u8).empty;
+    for (recs) |r| {
+        var b: [7]u8 = undefined;
+        std.mem.writeInt(u16, b[0..2], r[0], .little);
+        std.mem.writeInt(u16, b[2..4], 1, .little);
+        std.mem.writeInt(u16, b[4..6], r[1], .little);
+        b[6] = 1;
+        try good.appendSlice(ar, &b);
+        try good.appendSlice(ar, r[2]);
+        try good.append(ar, 0x1f);
+    }
+    var work = std.heap.ArenaAllocator.init(gpa);
+    defer work.deinit();
+    const run = struct {
+        fn f(w: Allocator, d: dataset.Dataset, bytes: []const u8) void {
+            const attrs = dataset.parseAttrsForTest(w, bytes, d.attr_codes) catch return;
+            _ = buildNode(w, d, attrs, 0) catch {};
+        }
+    }.f;
+    {
+        const attrs = try dataset.parseAttrsForTest(work.allocator(), good.items, ds.attr_codes);
+        const root = try buildNode(work.allocator(), ds, attrs, 0);
+        try std.testing.expectEqualStrings("x", root.resolve("a2:1;a5:1").?.simpleValue("a6").?);
+    }
+    for (0..good.items.len) |n| {
+        _ = work.reset(.retain_capacity);
+        run(work.allocator(), ds, good.items[0..n]);
+    }
+    const copy = try ar.dupe(u8, good.items);
+    var prng = std.Random.DefaultPrng.init(0x5EED);
+    const rnd = prng.random();
+    for (0..5000) |_| {
+        @memcpy(copy, good.items);
+        for (0..1 + rnd.uintLessThan(usize, 4)) |_| copy[rnd.uintLessThan(usize, copy.len)] = rnd.int(u8);
+        _ = work.reset(.retain_capacity);
+        run(work.allocator(), ds, copy);
+    }
 }

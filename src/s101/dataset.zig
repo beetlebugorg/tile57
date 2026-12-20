@@ -108,6 +108,11 @@ pub const CodeTable = struct {
 /// the feature/information root. `atix` is the sibling-instance index. Complex
 /// (container) attributes carry an empty `val` and are referenced as a `paix` by
 /// their sub-attributes; simple attributes carry a value.
+/// The most ATTR records of one feature or information record. Real data has
+/// tens; the cap also keeps each 1-based position inside u16 and bounds the
+/// quadratic tree walk.
+pub const max_attrs = 4096;
+
 pub const Attr = struct {
     name: []const u8 = "", // resolved S-101 attribute name (from THIS file's ATCS)
     natc: u16, // numeric attribute code (per the source file's table)
@@ -508,7 +513,7 @@ fn decodeInto(a: Allocator, m: *Merge, bytes: []const u8, t: Tables) !void {
     while (it.next()) |rec| {
         const lead = rec.firstTag() orelse continue;
         if (std.mem.eql(u8, lead, "PRID")) {
-            const p = rec.field("PRID").?;
+            const p = rec.field("PRID") orelse return error.MissingField;
             const rcid = u32le(p, 1);
             if (u8at(p, 7) == 2) {
                 m.points.remove(rcid);
@@ -522,7 +527,7 @@ fn decodeInto(a: Allocator, m: *Merge, bytes: []const u8, t: Tables) !void {
                 });
             }
         } else if (std.mem.eql(u8, lead, "MRID")) {
-            const md = rec.field("MRID").?;
+            const md = rec.field("MRID") orelse return error.MissingField;
             const rcid = u32le(md, 1);
             if (u8at(md, 7) == 2) {
                 m.multis.remove(rcid);
@@ -531,16 +536,16 @@ fn decodeInto(a: Allocator, m: *Merge, bytes: []const u8, t: Tables) !void {
                 try m.multis.upsert(a, rcid, .{ .rcid = rcid, .soundings = snds, .ruin = u8at(md, 7), .version = u16le(md, 5) });
             }
         } else if (std.mem.eql(u8, lead, "CRID")) {
-            const c = rec.field("CRID").?;
+            const c = rec.field("CRID") orelse return error.MissingField;
             if (u8at(c, 7) == 2) m.curves.remove(u32le(c, 1)) else try m.curves.upsert(a, u32le(c, 1), try parseCurve(a, rec, t.params));
         } else if (std.mem.eql(u8, lead, "CCID")) {
-            const c = rec.field("CCID").?;
+            const c = rec.field("CCID") orelse return error.MissingField;
             if (u8at(c, 7) == 2) m.composites.remove(u32le(c, 1)) else try m.composites.upsert(a, u32le(c, 1), try parseComposite(a, rec));
         } else if (std.mem.eql(u8, lead, "SRID")) {
-            const s = rec.field("SRID").?;
+            const s = rec.field("SRID") orelse return error.MissingField;
             if (u8at(s, 7) == 2) m.surfaces.remove(u32le(s, 1)) else try m.surfaces.upsert(a, u32le(s, 1), try parseSurface(a, rec));
         } else if (std.mem.eql(u8, lead, "FRID")) {
-            const f = rec.field("FRID").?;
+            const f = rec.field("FRID") orelse return error.MissingField;
             const rcid = u32le(f, 1);
             if (u8at(f, 9) == 2) {
                 m.features.remove(rcid);
@@ -555,7 +560,7 @@ fn decodeInto(a: Allocator, m: *Merge, bytes: []const u8, t: Tables) !void {
                 try m.features.upsert(a, rcid, decoded);
             }
         } else if (std.mem.eql(u8, lead, "IRID")) {
-            const ir = rec.field("IRID").?;
+            const ir = rec.field("IRID") orelse return error.MissingField;
             const rcid = u32le(ir, 1);
             if (u8at(ir, 9) == 2) {
                 m.infos.remove(rcid);
@@ -685,10 +690,18 @@ fn parseCodeTable(a: Allocator, data: []const u8) !CodeTable {
 /// ATTR field: repeating `(3b12,b11,A)` = NATC,ATIX,PAIX (u16), ATIN (u8), then a
 /// UT-terminated ASCII value. Preserves order (PAIX references the 1-based position).
 /// Resolves each NATC to its S-101 name via `ac` and dupes name + value into `a`.
+/// parseAttrs, for the tests of the attribute tree in native.zig.
+pub fn parseAttrsForTest(a: Allocator, data: []const u8, ac: CodeTable) ![]const Attr {
+    if (!@import("builtin").is_test) @compileError("test only");
+    return parseAttrs(a, data, ac);
+}
+
+/// More than max_attrs records give error.TooManyAttributes.
 fn parseAttrs(a: Allocator, data: []const u8, ac: CodeTable) ![]const Attr {
     var out = std.ArrayList(Attr).empty;
     var i: usize = 0;
     while (i + 7 <= data.len) {
+        if (out.items.len == max_attrs) return error.TooManyAttributes;
         const natc = u16le(data, i);
         const atix = u16le(data, i + 2);
         const paix = u16le(data, i + 4);
@@ -727,7 +740,7 @@ fn parseSoundings(a: Allocator, data: []const u8, params: Params) ![]const s57.S
 }
 
 fn parseCurve(a: Allocator, rec: iso.RecordView, params: Params) !CurveRec {
-    const c = rec.field("CRID").?;
+    const c = rec.field("CRID") orelse return error.MissingField;
     var cr: CurveRec = .{ .rcid = u32le(c, 1) };
     // PTAS: repeating `(b11,b14,b11)` = RRNM,RRID,TOPI. TOPI 1=begin node, 2=end.
     if (rec.field("PTAS")) |p| {
@@ -758,7 +771,7 @@ fn parseCurve(a: Allocator, rec: iso.RecordView, params: Params) !CurveRec {
 }
 
 fn parseComposite(a: Allocator, rec: iso.RecordView) !CompositeRec {
-    const c = rec.field("CCID").?;
+    const c = rec.field("CCID") orelse return error.MissingField;
     var members = std.ArrayList(CompositeMember).empty;
     // CUCO: repeating `(b11,b14,b11)` = RRNM(curve),RRID,ORNT.
     if (rec.field("CUCO")) |u| {
@@ -771,7 +784,7 @@ fn parseComposite(a: Allocator, rec: iso.RecordView) !CompositeRec {
 }
 
 fn parseSurface(a: Allocator, rec: iso.RecordView) !SurfaceRec {
-    const s = rec.field("SRID").?;
+    const s = rec.field("SRID") orelse return error.MissingField;
     var rings = std.ArrayList(RingRef).empty;
     // RIAS: repeating `(b11,b14,3b11)` = RRNM,RRID,ORNT,USAG,RAUI.
     if (rec.field("RIAS")) |r| {
@@ -789,7 +802,7 @@ fn parseSurface(a: Allocator, rec: iso.RecordView) !SurfaceRec {
 }
 
 fn parseFeature(a: Allocator, rec: iso.RecordView, t: Tables) !FeatureRec {
-    const f = rec.field("FRID").?;
+    const f = rec.field("FRID") orelse return error.MissingField;
     const nftc = u16le(f, 5);
     var fr: FeatureRec = .{
         .rcid = u32le(f, 1),
@@ -993,4 +1006,57 @@ test "an edition gives its number and the updates it already includes" {
     try std.testing.expect(!looksNumeric("20050908EN"));
     try std.testing.expect(!looksNumeric(""));
     try std.testing.expect(!looksNumeric("EN"));
+}
+
+test "a record without its identity field gives MissingField" {
+    const a = std.testing.allocator;
+    var arena = std.heap.ArenaAllocator.init(a);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    var buf = std.ArrayList(u8).empty;
+    defer buf.deinit(a);
+    try iso.writeRecord(a, &buf, 'L', &.{.{ .tag = "0000", .data = "0000;&   " }});
+    try iso.writeRecord(a, &buf, 'D', &.{.{ .tag = "PTAS", .data = &.{ 110, 1, 0, 0, 0, 1 } }});
+    var it = iso.iterate(buf.items);
+    _ = it.next();
+    const rec = it.next().?;
+    try std.testing.expectError(error.MissingField, parseCurve(ar, rec, .{}));
+    try std.testing.expectError(error.MissingField, parseComposite(ar, rec));
+    try std.testing.expectError(error.MissingField, parseSurface(ar, rec));
+    try std.testing.expectError(error.MissingField, parseFeature(ar, rec, .{}));
+
+    // The control: a CRID record parses.
+    var good = std.ArrayList(u8).empty;
+    defer good.deinit(a);
+    try iso.writeRecord(a, &good, 'L', &.{.{ .tag = "0000", .data = "0000;&   " }});
+    try iso.writeRecord(a, &good, 'D', &.{.{ .tag = "CRID", .data = &.{ 120, 7, 0, 0, 0, 1, 0, 1 } }});
+    var git = iso.iterate(good.items);
+    _ = git.next();
+    const cr = try parseCurve(ar, git.next().?, .{});
+    try std.testing.expectEqual(@as(u32, 7), cr.rcid);
+}
+
+/// One ATTR record: NATC, ATIX, PAIX, ATIN, then the value and UT.
+fn attrBytes(buf: *std.ArrayList(u8), a: Allocator, natc: u16, paix: u16, val: []const u8) !void {
+    var b: [7]u8 = undefined;
+    std.mem.writeInt(u16, b[0..2], natc, .little);
+    std.mem.writeInt(u16, b[2..4], 1, .little);
+    std.mem.writeInt(u16, b[4..6], paix, .little);
+    b[6] = 1;
+    try buf.appendSlice(a, &b);
+    try buf.appendSlice(a, val);
+    try buf.append(a, UT);
+}
+
+test "parseAttrs caps the attribute count" {
+    const a = std.testing.allocator;
+    var arena = std.heap.ArenaAllocator.init(a);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    var buf = std.ArrayList(u8).empty;
+    for (0..max_attrs) |_| try attrBytes(&buf, ar, 1, 0, "v");
+    const ok = try parseAttrs(ar, buf.items, .{});
+    try std.testing.expectEqual(@as(usize, max_attrs), ok.len);
+    try attrBytes(&buf, ar, 1, 0, "v");
+    try std.testing.expectError(error.TooManyAttributes, parseAttrs(ar, buf.items, .{}));
 }
