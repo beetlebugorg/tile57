@@ -881,3 +881,12 @@ a.path:hover .path-link { text-decoration: underline; }
 /* The name of a function or a command in the first column of a table
    of the reference stays on one line. */
 td:first-child > a > code { white-space: nowrap; }
+/* The menu of the code language (code_languages of site.fm), from the
+   style beetlebug of Flight Manual. */
+.fm-code-lang { flex: none; display: inline-flex; align-items: center; gap: 6px; margin: 0 4px; color: var(--text-2); font: 600 13px/1 var(--head); white-space: nowrap; cursor: pointer; }
+.fm-code-lang-icon { flex: none; }
+.fm-code-lang select { box-sizing: border-box; height: 32px; padding: 5px 24px 5px 8px; border: 1px solid var(--line-strong); border-radius: 0; background: var(--surface) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%23888' stroke-width='1.5'/%3E%3C/svg%3E") no-repeat right 8px center; color: var(--text); font: 600 13px/1.2 var(--head); appearance: none; cursor: pointer; }
+.fm-code-lang select:hover { background-color: var(--bg-soft); }
+.fm-code-lang select:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.fm-code-lang-mark { font-size: 12px; font-weight: 600; padding: 0 6px; border: 1px solid var(--line); color: var(--text-2); }
+@media (max-width: 720px) { .fm-code-lang-name { display: none; } }

@@ -144,6 +144,12 @@ proc entry {name body} {
     if {!$cli} {
         set zig [lindex [lsearch -inline -index 0 [commands $body] zig] 1]
         set id "lang-[slug $name]"
+        # The title shows the name of the code language of the reader
+        # (code_languages of site.fm): the Zig name, or the C name.
+        set zn [zigName $body]
+        if {$zn ne ""} {
+            set top "<h1 id=\"top\" data-code-lang=\"zig\"><code>[esc $zn]</code></h1>\n<h1 id=\"top-c\" data-code-lang=\"c\"><code>[esc $name]</code></h1>\n[md [field $body summary]]"
+        }
         set h "<div class=\"tabs ref-langs\"><input type=\"radio\" name=\"$id\" id=\"$id-zig\" data-tab=\"Zig\" checked><label for=\"$id-zig\">Zig</label><div class=\"tab\">[zigForm $zig]</div><input type=\"radio\" name=\"$id\" id=\"$id-c\" data-tab=\"C\"><label for=\"$id-c\">C</label><div class=\"tab\">$h</div></div>\n"
     }
     set h $top$h
@@ -187,7 +193,7 @@ proc zigForm {body} {
     if {$d ne ""} { append h "<h2 id=\"zig-description\">Description</h2>\n" [md $d] }
     if {[llength $errs]} {
         append h "<h2 id=\"zig-errors\">Errors</h2>\n"
-        append h [md {The error set of each function, as the compiler infers it from the code. A function with no error union has none. `anyerror` is an open set: the function can give any error.}]
+        append h [md {The error set of each function, as the compiler infers it from the code. A function with no error union has none. The renderers share the error set of the drawing surfaces (`render.surface.Error`), so a set can name an error that one call does not reach, such as `UseBuildInstead` of the GPU surface.}]
         append h [table {Function {Error set}} $errs]
     }
     set ex [field $body code]

@@ -171,7 +171,7 @@ command tile57_compose_png {
     see {tile57_chart_png tile57_compose_pdf}
     zig {
         function {tile57.compose.renderView}
-        errors tile57.compose.renderView {anyerror}
+        errors tile57.compose.renderView {NoSpaceLeft NoTessellator OutOfMemory TessellationFailed TileGen UseBuildInstead WriteFailed}
         synopsis {pub fn compose.renderView(src: *ComposeSource, lon: f64, lat: f64, zoom: f64, w: u32, h: u32, palette: render.resolve.PaletteId, settings: *const render.resolve.Settings, output: render.pixel.Output, cb_table: ?*const render.cb_canvas.CCanvas) ![]u8}
         description {`renderView` with the output `.png` gives the bytes of a PNG of the composed view. Free the bytes with `tile57.freeBytes`.}
         code {
@@ -198,7 +198,7 @@ command tile57_compose_pdf {
     see {tile57_chart_pdf tile57_compose_png}
     zig {
         function {tile57.compose.renderView}
-        errors tile57.compose.renderView {anyerror}
+        errors tile57.compose.renderView {NoSpaceLeft NoTessellator OutOfMemory TessellationFailed TileGen UseBuildInstead WriteFailed}
         synopsis {pub fn compose.renderView(src: *ComposeSource, lon: f64, lat: f64, zoom: f64, w: u32, h: u32, palette: render.resolve.PaletteId, settings: *const render.resolve.Settings, output: render.pixel.Output, cb_table: ?*const render.cb_canvas.CCanvas) ![]u8}
         description {`renderView` with the output `.pdf` gives the bytes of a vector PDF page of the composed view. Free the bytes with `tile57.freeBytes`.}
         code {
@@ -223,7 +223,7 @@ command tile57_compose_canvas {
     see {tile57_chart_canvas}
     zig {
         function {tile57.compose.renderView}
-        errors tile57.compose.renderView {anyerror}
+        errors tile57.compose.renderView {NoSpaceLeft NoTessellator OutOfMemory TessellationFailed TileGen UseBuildInstead WriteFailed}
         synopsis {pub fn compose.renderView(src: *ComposeSource, lon: f64, lat: f64, zoom: f64, w: u32, h: u32, palette: render.resolve.PaletteId, settings: *const render.resolve.Settings, output: render.pixel.Output, cb_table: ?*const render.cb_canvas.CCanvas) ![]u8}
         description {`renderView` with the output `.callback` draws the composed view through the callbacks of CB_TABLE.}
         code {
@@ -248,7 +248,7 @@ command tile57_compose_surface {
     see {tile57_chart_surface tile57_compose_gpu_scene}
     zig {
         function {tile57.compose.renderSurfaceView}
-        errors tile57.compose.renderSurfaceView {anyerror}
+        errors tile57.compose.renderSurfaceView {NoSpaceLeft NoTessellator OutOfMemory TessellationFailed UseBuildInstead WriteFailed}
         synopsis {pub fn compose.renderSurfaceView(src: *ComposeSource, lon: f64, lat: f64, zoom: f64, rotation_rad: f64, w: u32, h: u32, palette: render.resolve.PaletteId, settings: *const render.resolve.Settings, cb: *const render.vector.CSurface) !void}
         description {The composed form of `Chart.renderSurfaceView`.}
         code {
@@ -297,7 +297,7 @@ command tile57_compose_labels {
     see {tile57_chart_labels}
     zig {
         function {tile57.compose.renderLabels}
-        errors tile57.compose.renderLabels {anyerror}
+        errors tile57.compose.renderLabels {NoSpaceLeft NoTessellator OutOfMemory TessellationFailed UseBuildInstead WriteFailed}
         synopsis {pub fn compose.renderLabels(src: *ComposeSource, lon: f64, lat: f64, zoom: f64, rotation_rad: f64, w: u32, h: u32, palette: render.resolve.PaletteId, settings: *const render.resolve.Settings, cb: *const render.vector.CSurface) !void}
         description {The composed form of `Chart.renderSurfaceLabels`.}
         code {
@@ -321,7 +321,7 @@ command tile57_compose_query {
     see {tile57_chart_query tile57_s57_report}
     zig {
         function {tile57.compose.queryPoint}
-        errors tile57.compose.queryPoint {anyerror}
+        errors tile57.compose.queryPoint {NoSpaceLeft NoTessellator OutOfMemory TessellationFailed UseBuildInstead WriteFailed}
         synopsis {pub fn compose.queryPoint(src: *ComposeSource, lon: f64, lat: f64, zoom: f64, cb: *const render.query.QueryCb) !void}
         description {The composed form of `Chart.queryPoint`: the pick across the borders of the charts.}
         code {

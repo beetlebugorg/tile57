@@ -17,6 +17,7 @@ style   docs/fm/style
 panel   1
 plugins {docs/fm/tile57.tcl docs/fm/reference.tcl}
 search  1
+code_languages {zig Zig c C}
 reference {docs/reference reference}
 allow   file
 image   social-preview.png
