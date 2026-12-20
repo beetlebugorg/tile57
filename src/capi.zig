@@ -91,45 +91,14 @@ const OK: c_int = @backingInt(Status.ok);
 // Map an engine error (errors.Error) to a tile57_status. std IO errors that can
 // surface directly from file ops map to .io; anything unrecognised is .internal.
 fn statusOf(e: anyerror) Status {
-    return switch (e) {
-        error.OutOfMemory => .nomem,
-        error.Unsupported => .unsupported,
-        error.InvalidView => .badarg,
-        error.RenderFailed, error.TileGen => .render,
-        error.InvalidCell, error.InvalidArchive, error.InvalidPartition => .parse,
-        // Specific S-57 / ISO 8211 parse failures, propagated so the message
-        // carries the exact reason (e.g. "BadLeader", "UnknownRUIN").
-        error.ShortLeader,
-        error.BadLeader,
-        error.BadAsciiInt,
-        error.BadAsciiDigit,
-        error.MissingFieldTerminator,
-        error.FieldOutOfBounds,
-        error.ModifyMissingSpatial,
-        error.ModifyMissingFeature,
-        error.UnknownRUIN,
-        error.BadFeatureRecord,
-        error.MissingField,
-        error.TooManyAttributes,
-        error.AttrTooDeep,
-        // A malformed or hostile zip archive.
-        error.BadLocalHeader,
-        error.ChecksumMismatch,
-        error.BadCentralDirectory,
-        error.HeaderMismatch,
-        error.OverlappingEntries,
-        error.DuplicateName,
-        error.ArchiveTooLarge,
-        error.EntryTooLarge,
-        error.ZipNoEndRecord,
-        error.ZipCdOversized,
-        error.ZipCdUndersized,
-        error.ZipBadCdOffset,
-        error.ZipTruncated,
-        => .parse,
-        error.NotFound, error.IoFailed => .io,
-        error.FileNotFound, error.AccessDenied, error.NotDir, error.IsDir, error.OpenFailed => .io,
-        else => .internal,
+    return switch (errors.kindOf(e)) {
+        .badarg => .badarg,
+        .io => .io,
+        .parse => .parse,
+        .nomem => .nomem,
+        .unsupported => .unsupported,
+        .render => .render,
+        .internal => .internal,
     };
 }
 

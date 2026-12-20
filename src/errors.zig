@@ -1,7 +1,7 @@
 //! The engine's error taxonomy. Every engine entry point that can fail returns one of
 //! these; the C ABI maps each to a tile57_status (see capi.zig) and carries
-//! describe() as the per-call tile57_error.message. Keep this set, the C
-//! tile57_status enum, and capi's statusOf in sync.
+//! describe() as the per-call tile57_error.message. kindOf classifies each
+//! error; capi's statusOf maps each class to one tile57_status.
 
 pub const Error = error{
     NotFound, // a path or cell was not found
@@ -13,6 +13,85 @@ pub const Error = error{
     RenderFailed, // tile generation or rendering failed
     OutOfMemory, // an allocation failed
 };
+
+/// The class of an engine error. The C ABI maps each class to one
+/// tile57_status. Every parser error has an entry: a malformed input gives
+/// `parse`, and valid input in a form the engine does not read gives
+/// `unsupported`. An error with no entry gives `internal`.
+pub const Kind = enum { badarg, io, parse, nomem, unsupported, render, internal };
+
+pub fn kindOf(e: anyerror) Kind {
+    return switch (e) {
+        error.OutOfMemory => .nomem,
+        error.Unsupported => .unsupported,
+        error.InvalidView => .badarg,
+        error.RenderFailed, error.TileGen => .render,
+        error.InvalidCell, error.InvalidArchive, error.InvalidPartition => .parse,
+        // Specific S-57 / ISO 8211 parse failures, propagated so the message
+        // carries the exact reason (e.g. "BadLeader", "UnknownRUIN").
+        error.ShortLeader,
+        error.BadLeader,
+        error.BadAsciiInt,
+        error.BadAsciiDigit,
+        error.MissingFieldTerminator,
+        error.FieldOutOfBounds,
+        error.ModifyMissingSpatial,
+        error.ModifyMissingFeature,
+        error.UnknownRUIN,
+        error.BadFeatureRecord,
+        error.MissingField,
+        error.TooManyAttributes,
+        error.AttrTooDeep,
+        // A malformed or hostile zip archive.
+        error.BadLocalHeader,
+        error.ChecksumMismatch,
+        error.BadCentralDirectory,
+        error.HeaderMismatch,
+        error.OverlappingEntries,
+        error.DuplicateName,
+        error.ArchiveTooLarge,
+        error.EntryTooLarge,
+        error.ZipNoEndRecord,
+        error.ZipCdOversized,
+        error.ZipCdUndersized,
+        error.ZipBadCdOffset,
+        error.ZipTruncated,
+        error.EndOfStream,
+        // ISO 8211 structure.
+        error.BadRecordLength,
+        error.FormatTooDeep,
+        error.FormatTooLarge,
+        error.NotADDR,
+        // JSON over the size or depth limit.
+        error.JsonTooDeep,
+        error.JsonTooLarge,
+        // PMTiles archives, tiles, and gzip streams.
+        error.ShortHeader,
+        error.BadMagic,
+        error.BadHeader,
+        error.BadRange,
+        error.BadDirectory,
+        error.BadTile,
+        error.BadGzip,
+        error.StreamTooLong,
+        error.TooLarge,
+        // PNG, KAP raster, and partition data.
+        error.NotPng,
+        error.ImageTooLarge,
+        error.NotKap,
+        error.BadRaster,
+        error.Truncated,
+        => .parse,
+        error.UnsupportedCompression,
+        error.UnsupportedCompressionMethod,
+        error.UnsupportedVersion,
+        error.UnsupportedPng,
+        => .unsupported,
+        error.NotFound, error.IoFailed => .io,
+        error.FileNotFound, error.AccessDenied, error.NotDir, error.IsDir, error.OpenFailed => .io,
+        else => .internal,
+    };
+}
 
 /// A human-readable description of an engine error — the text a C caller reads
 /// from tile57_error.message. Accepts any error (falls back to the error name) so
@@ -54,14 +133,66 @@ pub fn describe(e: anyerror) []const u8 {
         error.ArchiveTooLarge => "zip expands past the size limit",
         error.EntryTooLarge => "zip entry is larger than the limit",
         error.ZipNoEndRecord => "not a zip archive",
+        error.ZipCdOversized, error.ZipCdUndersized, error.ZipBadCdOffset => "zip central directory is malformed",
+        error.ZipTruncated, error.EndOfStream => "zip data ends early",
+        // ISO 8211 structure.
+        error.BadRecordLength => "ISO 8211 record length is out of range",
+        error.FormatTooDeep => "ISO 8211 format controls nest too deep",
+        error.FormatTooLarge => "ISO 8211 format controls repeat too many times",
+        error.NotADDR => "ISO 8211 file does not start with its descriptive record",
+        // JSON input.
+        error.JsonTooDeep => "JSON nests too deep",
+        error.JsonTooLarge => "JSON is larger than the limit",
+        // PMTiles archives, tiles, and gzip streams.
+        error.ShortHeader => "PMTiles header is short",
+        error.BadMagic => "file does not have the expected magic bytes",
+        error.BadHeader => "header values are out of range",
+        error.BadRange => "a section runs past the end of the file",
+        error.BadDirectory => "malformed PMTiles directory",
+        error.BadTile => "malformed vector tile",
+        error.BadGzip => "malformed gzip stream",
+        error.StreamTooLong, error.TooLarge => "data is larger than the limit",
+        error.UnsupportedCompression, error.UnsupportedCompressionMethod => "unsupported compression",
+        error.UnsupportedVersion => "unsupported format version",
+        // PNG, KAP raster, and partition data.
+        error.NotPng => "malformed PNG image",
+        error.ImageTooLarge => "image size is zero or larger than the limit",
+        error.UnsupportedPng => "unsupported PNG pixel format",
+        error.NotKap => "not a BSB/KAP raster chart",
+        error.BadRaster => "malformed KAP raster data",
+        error.Truncated => "data ends early",
         else => @errorName(e),
     };
+}
+
+test "kindOf maps the parser errors to parse or unsupported" {
+    const std = @import("std");
+    const parse_errs = [_]anyerror{
+        error.BadLeader,      error.BadRecordLength, error.FormatTooDeep, error.NotADDR,
+        error.JsonTooDeep,    error.JsonTooLarge,    error.ShortHeader,   error.BadMagic,
+        error.BadHeader,      error.BadRange,        error.BadDirectory,  error.BadTile,
+        error.BadGzip,        error.StreamTooLong,   error.TooLarge,      error.NotPng,
+        error.ImageTooLarge,  error.NotKap,          error.BadRaster,     error.Truncated,
+        error.ZipNoEndRecord, error.EndOfStream,     error.InvalidCell,   error.InvalidArchive,
+    };
+    for (parse_errs) |e| try std.testing.expectEqual(Kind.parse, kindOf(e));
+    const unsup = [_]anyerror{ error.UnsupportedCompression, error.UnsupportedCompressionMethod, error.UnsupportedVersion, error.UnsupportedPng, error.Unsupported };
+    for (unsup) |e| try std.testing.expectEqual(Kind.unsupported, kindOf(e));
+    // Controls: the other classes keep their mapping, and an unknown error
+    // stays internal.
+    try std.testing.expectEqual(Kind.nomem, kindOf(error.OutOfMemory));
+    try std.testing.expectEqual(Kind.io, kindOf(error.NotFound));
+    try std.testing.expectEqual(Kind.badarg, kindOf(error.InvalidView));
+    try std.testing.expectEqual(Kind.internal, kindOf(error.SomethingElse));
 }
 
 test "describe covers the taxonomy" {
     const std = @import("std");
     try std.testing.expectEqualStrings("malformed S-57 cell", describe(error.InvalidCell));
     try std.testing.expectEqualStrings("I/O error", describe(error.IoFailed));
+    // Parser errors have their own text.
+    try std.testing.expectEqualStrings("malformed vector tile", describe(error.BadTile));
+    try std.testing.expectEqualStrings("JSON nests too deep", describe(error.JsonTooDeep));
     // unknown errors fall back to the name
     try std.testing.expectEqualStrings("SomethingElse", describe(error.SomethingElse));
 }
