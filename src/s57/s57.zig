@@ -16,6 +16,8 @@ const Allocator = std.mem.Allocator;
 pub const iso8211 = @import("iso8211");
 /// Size and depth limits for JSON from outside the library.
 pub const jsonlimit = @import("jsonlimit");
+/// Checked float and integer conversions for values from files.
+pub const numcast = @import("numcast");
 /// The attribute catalogues as data, and the pick-report decode over
 /// them. Every shell reads the same decode.
 pub const catalog = @import("catalog.zig");

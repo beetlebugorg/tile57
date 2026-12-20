@@ -15,6 +15,8 @@
 pub const mvt = @import("mvt.zig");
 pub const mlt = @import("mlt.zig");
 pub const gzip = @import("gzip.zig");
+/// Checked float and integer conversions for values from files.
+pub const numcast = @import("numcast");
 pub const pmtiles = @import("pmtiles.zig");
 pub const tile = @import("tile.zig");
 pub const band = @import("band.zig");

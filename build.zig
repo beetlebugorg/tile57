@@ -415,11 +415,17 @@ pub fn build(b: *std.Build) void {
     const jsonlimit_mod = b.addModule("jsonlimit", .{
         .root_source_file = b.path("src/jsonlimit.zig"),
     });
+    // Checked float and integer conversions for values from files: a pure
+    // std-only leaf. s57 and tiles re-export it for the modules above them.
+    const numcast_mod = b.addModule("numcast", .{
+        .root_source_file = b.path("src/numcast.zig"),
+    });
     const s57_mod = b.addModule("s57", .{
         .root_source_file = b.path("src/s57/s57.zig"),
         .imports = &.{
             .{ .name = "iso8211", .module = iso8211_mod },
             .{ .name = "jsonlimit", .module = jsonlimit_mod },
+            .{ .name = "numcast", .module = numcast_mod },
         },
     });
     const s101_mod = b.addModule("s101", .{
@@ -433,6 +439,7 @@ pub fn build(b: *std.Build) void {
     // (mirrors the Go oracle's internal/engine/{mvt,tile,pmtiles}).
     const tiles_mod = b.addModule("tiles", .{
         .root_source_file = b.path("src/tiles/tiles.zig"),
+        .imports = &.{.{ .name = "numcast", .module = numcast_mod }},
     });
 
     // Render engine (src/render/): the semantic Surface contract + noop
@@ -1072,6 +1079,7 @@ pub fn build(b: *std.Build) void {
     const s57_test = addPkgTest(b, test_step, "src/s57/s57.zig", target, optimize, &.{
         .{ .name = "iso8211", .module = iso8211_mod },
         .{ .name = "jsonlimit", .module = jsonlimit_mod },
+        .{ .name = "numcast", .module = numcast_mod },
     });
     s57_test.link_libc = true;
     const s101_test = addPkgTest(b, test_step, "src/s101/s101.zig", target, optimize, &.{
@@ -1079,7 +1087,10 @@ pub fn build(b: *std.Build) void {
     });
     addCatalogueJson(b, s101_test); // catalogue.zig @embedFile's the JSON
     // pmtiles.zig's reader lock drops to raw pthread on POSIX, so this needs libc too.
-    const tiles_test = addPkgTest(b, test_step, "src/tiles/tiles.zig", target, optimize, &.{});
+    const tiles_test = addPkgTest(b, test_step, "src/tiles/tiles.zig", target, optimize, &.{
+        .{ .name = "numcast", .module = numcast_mod },
+    });
+    _ = addPkgTest(b, test_step, "src/numcast.zig", target, optimize, &.{});
     tiles_test.link_libc = true;
     addMvtFixture(b, tiles_test); // pmtiles.zig's round-trip test embeds it
     // The raster charts link the vendored SQLite. Their real-file tests skip
