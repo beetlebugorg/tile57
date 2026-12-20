@@ -177,7 +177,8 @@ pub fn bakeBytes(gpa: Allocator, kap: []const u8, name: []const u8) Error!Baked 
     // whole footprint instead of one point of it: a nearest-neighbour warp that
     // drops half the source pixels turns a soundings field into noise.
     const r = 1.0 / (@as(f64, @floatFromInt(@as(u64, 1) << @intCast(c.zmax))) * @as(f64, @floatFromInt(TILE_PX)) * worldPerPixel(fit));
-    c.ss = @intCast(std.math.clamp(@as(i64, @intFromFloat(@ceil(r))), 1, 4));
+    // NaN, infinity, and a huge r go to the ends of the range before the cast.
+    c.ss = if (!(r > 1)) 1 else if (!(r < 4)) 4 else @intFromFloat(@ceil(r));
 
     var sw = pmtiles.StreamWriter.init(gpa);
     defer sw.deinit();
@@ -415,7 +416,8 @@ fn warpTile(c: *Ctx, z: u8, x: u32, y: u32) Error!?[]u8 {
                     const lon = lons[i * k + si];
                     const sx = c.ix[0] + c.ix[1] * lon + c.ix[2] * mer;
                     const sy = c.iy[0] + c.iy[1] * lon + c.iy[2] * mer;
-                    if (sx < 0 or sy < 0 or sx >= w or sy >= hgt) continue;
+                    // Written so that NaN fails too: it must not reach the cast.
+                    if (!(sx >= 0 and sy >= 0 and sx < w and sy < hgt)) continue;
                     if (clip == .straddle and !inBorder(c.border_px, sx, sy)) continue;
                     // Indexed straight rather than through `Chart.rgbAt`, which
                     // takes the chart BY VALUE: at a hundred million samples a
@@ -546,11 +548,13 @@ fn inBorder(poly: []const [2]f64, x: f64, y: f64) bool {
 /// partition wants anyway: it unwraps coverage rings itself, from normalised
 /// input, exactly as it does for an S-57 cell.
 fn lonE7(deg: f64) i32 {
+    if (!std.math.isFinite(deg)) return 0;
     const norm = deg - 360.0 * @round(deg / 360.0);
     return @intFromFloat(@round(std.math.clamp(norm, -180.0, 180.0) * 1e7));
 }
 
 fn latE7(deg: f64) i32 {
+    if (!std.math.isFinite(deg)) return 0;
     return @intFromFloat(@round(std.math.clamp(deg, -90.0, 90.0) * 1e7));
 }
 
@@ -676,6 +680,31 @@ fn synthKap(a: Allocator, dtm_lat_sec: f64, dtm_lon_sec: f64) ![]u8 {
 /// sheet's own fit, then the datum shift.
 fn wgsAt(h: bsb.Header, fit: bsb.Fit, px: f64, py: f64) [2]f64 {
     return .{ fit.lonAt(px, py) + h.dtm_lon / 3600.0, fit.latAt(px, py) + h.dtm_lat / 3600.0 };
+}
+
+test "lonE7 and latE7 give 0 for NaN and infinity" {
+    try testing.expectEqual(@as(i32, 0), lonE7(std.math.nan(f64)));
+    try testing.expectEqual(@as(i32, 0), lonE7(std.math.inf(f64)));
+    try testing.expectEqual(@as(i32, 0), latE7(-std.math.inf(f64)));
+    try testing.expectEqual(@as(i32, 900_000_000), latE7(1e300));
+}
+
+test "bakeBytes fails cleanly on random byte changes of a sheet" {
+    const a = testing.allocator;
+    var arena = std.heap.ArenaAllocator.init(a);
+    defer arena.deinit();
+    const kap = try synthKap(arena.allocator(), 0, 0);
+    const buf = try arena.allocator().alloc(u8, kap.len);
+    var prng = std.Random.DefaultPrng.init(0xbae_0607);
+    const r = prng.random();
+    for (0..40) |_| {
+        @memcpy(buf, kap);
+        const k = r.intRangeAtMost(usize, 1, 3);
+        // The changes go into the text header, where the numbers are.
+        const end = std.mem.indexOfScalar(u8, kap, 0x1a).?;
+        for (0..k) |_| buf[r.uintLessThan(usize, end)] = r.int(u8);
+        if (bakeBytes(a, buf, "FUZZ")) |b| a.free(b.bytes) else |_| {}
+    }
 }
 
 test "a baked sheet carries its neat line, scale and edition as chart coverage" {

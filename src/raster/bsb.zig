@@ -40,6 +40,13 @@ pub const Error = error{
 
 pub const Rgb = struct { r: u8, g: u8, b: u8 };
 
+/// The largest width or height of a raster that `decode` reads. The largest
+/// NOAA sheets are under 20,000 pixels on a side.
+pub const MAX_DIM: u32 = 65536;
+/// The largest count of pixels of one raster (one byte each). `decode` checks
+/// it before it allocates, so a small file cannot ask for a large buffer.
+pub const MAX_PIXELS: u64 = 1 << 30;
+
 /// A polynomial in two variables as BSB writes it: `WPX/order,c0,c1,...`. The
 /// term layout is the one the format fixes, not a general series.
 pub const Poly = struct {
@@ -364,6 +371,8 @@ pub fn parseHeader(a: Allocator, bytes: []const u8) Error!Header {
         } else if (std.mem.eql(u8, key, "RGB")) {
             var n = std.mem.splitScalar(u8, rest, ',');
             const idx = parseU32(n.next() orelse "") orelse continue;
+            // A pixel is one byte, so an index past 255 names no pixel.
+            if (idx > 255) continue;
             const r = parseU32(n.next() orelse "") orelse continue;
             const g = parseU32(n.next() orelse "") orelse continue;
             const b = parseU32(n.next() orelse "") orelse continue;
@@ -378,6 +387,7 @@ pub fn parseHeader(a: Allocator, bytes: []const u8) Error!Header {
             _ = n.next();
             const lat = parseF64(n.next() orelse "") orelse continue;
             const lon = parseF64(n.next() orelse "") orelse continue;
+            if (!validLatLon(lat, lon)) continue;
             try border.append(a, .{ lon, lat });
         } else if (std.mem.eql(u8, key, "REF")) {
             var n = std.mem.splitScalar(u8, rest, ',');
@@ -386,6 +396,8 @@ pub fn parseHeader(a: Allocator, bytes: []const u8) Error!Header {
             const y = parseF64(n.next() orelse "") orelse continue;
             const lat = parseF64(n.next() orelse "") orelse continue;
             const lon = parseF64(n.next() orelse "") orelse continue;
+            if (!validLatLon(lat, lon)) continue;
+            if (@abs(x) > MAX_DIM * 2 or @abs(y) > MAX_DIM * 2) continue;
             try refs.append(a, .{ .x = x, .y = y, .lat = lat, .lon = lon });
         } else if (std.mem.eql(u8, key, "WPX")) {
             h.wpx = parsePoly(rest);
@@ -398,7 +410,8 @@ pub fn parseHeader(a: Allocator, bytes: []const u8) Error!Header {
         }
     }
 
-    if (h.width == 0 or h.height == 0) return Error.BadHeader;
+    if (h.width == 0 or h.height == 0 or h.width > MAX_DIM or h.height > MAX_DIM) return Error.BadHeader;
+    if (@as(u64, h.width) * h.height > MAX_PIXELS) return Error.BadHeader;
 
     // Past the 0x1A: a 0x00, then one byte of bit depth. Trust that byte over
     // IFM — it is what the run-length data was actually written against.
@@ -444,16 +457,28 @@ fn fieldOf(rest: []const u8, name: []const u8) ?[]const u8 {
     return null;
 }
 
+/// A polynomial with a coefficient that is not a finite number, or that is
+/// larger than any real sheet uses, is dropped (n = 0): the sheet then falls
+/// back to its control points.
 fn parsePoly(rest: []const u8) Poly {
     var p: Poly = .{};
     var it = std.mem.splitScalar(u8, rest, ',');
     p.order = @intCast(@min(255, parseU32(it.next() orelse "") orelse 0));
     while (it.next()) |v| {
         if (p.n >= p.c.len) break;
-        p.c[p.n] = parseF64(v) orelse 0;
+        const t = std.mem.trim(u8, v, " \t\r");
+        const c = if (t.len == 0) 0 else parseF64(t) orelse return .{};
+        if (@abs(c) > 1e30) return .{};
+        p.c[p.n] = c;
         p.n += 1;
     }
     return p;
+}
+
+/// A latitude in [-90, 90] and a longitude in [-360, 360]. An antimeridian
+/// sheet can give longitudes past 180.
+fn validLatLon(lat: f64, lon: f64) bool {
+    return @abs(lat) <= 90 and @abs(lon) <= 360;
 }
 
 fn parseU32(s: []const u8) ?u32 {
@@ -465,7 +490,9 @@ fn parseU32(s: []const u8) ?u32 {
 fn parseF64(s: []const u8) ?f64 {
     const t = std.mem.trim(u8, s, " \t\r");
     if (t.len == 0) return null;
-    return std.fmt.parseFloat(f64, t) catch null;
+    const v = std.fmt.parseFloat(f64, t) catch return null;
+    // NaN and infinity are not values of a header.
+    return if (std.math.isFinite(v)) v else null;
 }
 
 // ---- raster ---------------------------------------------------------------
@@ -483,7 +510,7 @@ pub fn decode(gpa: Allocator, bytes: []const u8) Error!Chart {
 
     const h = try parseHeader(a, bytes);
     const w: usize = h.width;
-    const total = w * h.height;
+    const total = w * h.height; // parseHeader checked it against MAX_PIXELS
     const pixels = try a.alloc(u8, total);
     @memset(pixels, 0);
 
@@ -510,7 +537,9 @@ pub fn decode(gpa: Allocator, bytes: []const u8) Error!Chart {
             while ((c & 0x80) != 0 and ip < bytes.len) {
                 c = bytes[ip];
                 ip += 1;
-                count = (count << 7) + (c & 0x7F);
+                // A run never needs more than the row, so the count stops at
+                // the width: a long continuation chain cannot overflow it.
+                count = @min(count * 128 + (c & 0x7F), w);
             }
             count += 1;
             const n = @min(count, w - x);
@@ -575,6 +604,102 @@ test "a palette numbered from 0 is read at its own base" {
     try testing.expectEqual(@as(usize, 2), h1.palette.len);
     try testing.expectEqual(@as(u8, 10), h1.palette[0].r);
     try testing.expectEqual(@as(u8, 40), h1.palette[1].r);
+}
+
+/// A small valid KAP: 4 by 3 pixels at depth 1, one palette entry, two REF
+/// points and a border. Each row is its number, one run of 4 pixels of colour
+/// 1, and the 0 at its end. Test inputs only.
+pub const small_kap = "BSB/NA=T,RA=4,3\r\nRGB/1,10,20,30\r\n" ++
+    "REF/1,0,0,40.0,-70.0\r\nREF/2,4,3,39.0,-69.0\r\n" ++
+    "PLY/1,40.0,-70.0\r\nPLY/2,39.0,-70.0\r\nPLY/3,39.0,-69.0\r\n" ++
+    "PWX/1,-70.0,0.25,0\r\nPWY/1,40.0,0,-0.3333\r\n" ++
+    "\x1a\x00\x01" ++ "\x01\x43\x00" ++ "\x02\x43\x00" ++ "\x03\x43\x00";
+
+test "decode reads the small test sheet" {
+    var c = try decode(testing.allocator, small_kap);
+    defer c.deinit();
+    try testing.expectEqual(@as(u32, 4), c.header.width);
+    try testing.expectEqual(@as(usize, 12), c.pixels.len);
+    for (c.pixels) |px| try testing.expectEqual(@as(u8, 1), px);
+    try testing.expectEqual(@as(u8, 10), c.rgbAt(3, 2).r);
+    try testing.expectEqual(@as(usize, 2), c.header.refs.len);
+    try testing.expect(c.header.hasPolynomials());
+}
+
+test "a zero, huge, or overflowing raster size is refused before allocation" {
+    const sizes = [_][]const u8{ "0,5", "5,0", "65537,1", "65536,65536", "4294967295,4294967295", "99999999999,1" };
+    for (sizes) |ra| {
+        var buf: [128]u8 = undefined;
+        const kap = try std.fmt.bufPrint(&buf, "BSB/NA=T,RA={s}\r\n\x1a\x00\x01\x01\x43\x00", .{ra});
+        try testing.expectError(Error.BadHeader, decode(testing.allocator, kap));
+    }
+}
+
+test "a palette index past 255 is ignored" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const kap = "BSB/NA=T,RA=2,2\r\nRGB/1,10,20,30\r\nRGB/4000000000,1,2,3\r\nRGB/256,1,2,3\r\n\x1a\x00\x01";
+    const h = try parseHeader(arena.allocator(), kap);
+    try testing.expectEqual(@as(usize, 1), h.palette.len);
+}
+
+test "a long run-length continuation chain stops at the row" {
+    // Row 1 has one run whose count continues over 10,000 bytes.
+    var buf: std.ArrayList(u8) = .empty;
+    defer buf.deinit(testing.allocator);
+    try buf.appendSlice(testing.allocator, "BSB/NA=T,RA=4,2\r\nRGB/1,10,20,30\r\n\x1a\x00\x01\x01\xc3");
+    try buf.appendNTimes(testing.allocator, 0xff, 10_000);
+    try buf.appendSlice(testing.allocator, "\x7f\x00\x02\x43\x00");
+    var c = try decode(testing.allocator, buf.items);
+    defer c.deinit();
+    for (c.pixels[0..4]) |px| try testing.expectEqual(@as(u8, 1), px);
+}
+
+test "NaN, infinite, and out-of-range coordinates are dropped" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const kap = "BSB/NA=T,RA=4,3\r\nDTM/nan,inf\r\n" ++
+        "REF/1,0,0,nan,-70\r\nREF/2,0,0,40,inf\r\nREF/3,0,0,95,-70\r\nREF/4,1e300,0,40,-70\r\nREF/5,1,1,40,-70\r\n" ++
+        "PLY/1,-inf,-70\r\nPLY/2,40,400\r\nPLY/3,40,-70\r\n\x1a\x00\x01";
+    const h = try parseHeader(arena.allocator(), kap);
+    try testing.expectEqual(@as(usize, 1), h.refs.len);
+    try testing.expectEqual(@as(usize, 1), h.border.len);
+    try testing.expectEqual(@as(f64, 0), h.dtm_lat);
+    try testing.expectEqual(@as(f64, 0), h.dtm_lon);
+}
+
+test "a polynomial with a bad coefficient is dropped" {
+    for ([_][]const u8{ "1,nan,0.25,0", "1,-70,inf,0", "1,-70,1e300,0", "1,-70,abc,0" }) |bad| {
+        const p = parsePoly(bad);
+        try testing.expectEqual(@as(u8, 0), p.n);
+    }
+    // An empty coefficient is a zero, as BSB writers leave them.
+    try testing.expectEqual(@as(u8, 3), parsePoly("1,-70,,0").n);
+}
+
+test "decode fails cleanly on each truncation and on random byte changes" {
+    const a = testing.allocator;
+    for (0..small_kap.len) |n| {
+        if (decode(a, small_kap[0..n])) |c| {
+            var cc = c;
+            cc.deinit();
+        } else |_| {}
+    }
+    var prng = std.Random.DefaultPrng.init(0xb5b_0607);
+    const r = prng.random();
+    var buf: [small_kap.len]u8 = undefined;
+    for (0..4000) |_| {
+        @memcpy(&buf, small_kap);
+        const k = r.intRangeAtMost(usize, 1, 4);
+        for (0..k) |_| buf[r.uintLessThan(usize, buf.len)] = r.int(u8);
+        const n = r.uintAtMost(usize, buf.len);
+        if (decode(a, buf[0..n])) |c| {
+            var cc = c;
+            try testing.expectEqual(@as(usize, c.header.width) * c.header.height, c.pixels.len);
+            _ = cc.header.pixelToLonLat(1, 1);
+            cc.deinit();
+        } else |_| {}
+    }
 }
 
 test "polynomial parse and evaluate" {
