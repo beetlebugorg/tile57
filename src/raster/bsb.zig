@@ -615,8 +615,8 @@ test "decode a real NOAA RNC sheet" {
     // through harbour sheets, one skewed 31° (a Newport-to-Bermuda plotting
     // sheet) and one straddling the antimeridian. Latitude lands inside 0.005°
     // on every one, and longitude inside 0.005° on eight; the Aleutian sheet at
-    // 0.026° is the outlier and why is not yet understood
-    // (see specs/CONCERNS.md). The bounds catch a regression rather than bless
+    // 0.026° is the outlier, and its cause is not yet known.
+    // The bounds catch a regression rather than bless
     // that number.
     const fit = fitRefs(h, a) orelse return error.SkipZigTest;
     try testing.expect(fit.max_dlon < 0.03);
