@@ -775,7 +775,8 @@ test "a deeply nested format control is refused" {
     var arena = std.heap.ArenaAllocator.init(a);
     defer arena.deinit();
     try std.testing.expectError(error.FormatTooDeep, parseSubfields(arena.allocator(), fmt.items));
-    const bytes = try testFile(a, fmt.items);
+    // The test file has 3-digit field lengths, so its format has 100 levels.
+    const bytes = try testFile(a, fmt.items[10_000 - 100 .. 10_000 + 101]);
     defer a.free(bytes);
     try std.testing.expectError(error.FormatTooDeep, parse(a, bytes));
     // Two levels, as real DDRs have, still parse.
