@@ -19,6 +19,7 @@
 //! case-sensitive lookup misses on the wrong filesystem.
 
 const std = @import("std");
+const jsonlimit = @import("jsonlimit");
 
 pub const index_name = "index.json";
 
@@ -158,6 +159,12 @@ pub const Reader = struct {
 
         // `self` owns a copy of `dir` by now, so every return past this point
         // releases it. errdefer covers the error returns only.
+        // The read caps the size. A manifest nested too deep is as unusable
+        // as one that does not parse.
+        jsonlimit.check(bytes) catch {
+            self.deinit();
+            return null;
+        };
         const parsed = std.json.parseFromSlice(std.json.Value, alloc, bytes, .{}) catch {
             self.deinit();
             return null;
@@ -353,4 +360,84 @@ test "a manifest survives a name a Windows-built exchange set writes" {
     try std.testing.expectEqualStrings("caution", hit.bytes);
     const hit2 = (try r.get(io, "QUOTE\".TXT")).?;
     try std.testing.expectEqualStrings("quoted", hit2.bytes);
+}
+
+fn deepBody(alloc: std.mem.Allocator, n: usize) ![]u8 {
+    var out: std.ArrayList(u8) = .empty;
+    errdefer out.deinit(alloc);
+    try out.appendSlice(alloc, "{\"files\":");
+    for (0..n) |_| try out.appendSlice(alloc, "{\"a\":[");
+    for (0..n) |_| try out.appendSlice(alloc, "]}");
+    try out.append(alloc, '}');
+    return out.toOwnedSlice(alloc);
+}
+
+test "a manifest nested too deep or too large opens as no manifest" {
+    const a = std.testing.allocator;
+    const io = testIo();
+    // 10,000 levels of objects and arrays.
+    const deep = try deepBody(a, 10_000);
+    defer a.free(deep);
+    {
+        var tmp = std.testing.tmpDir(.{});
+        defer tmp.cleanup();
+        const got = try openWithIndex(a, io, &tmp, deep);
+        defer a.free(got.dir);
+        try std.testing.expect(got.reader == null);
+    }
+    // An input over the size cap.
+    const big = try a.alloc(u8, max_index_bytes + 1);
+    defer a.free(big);
+    @memset(big, ' ');
+    big[0] = '{';
+    big[big.len - 1] = '}';
+    {
+        var tmp = std.testing.tmpDir(.{});
+        defer tmp.cleanup();
+        const got = try openWithIndex(a, io, &tmp, big);
+        defer a.free(got.dir);
+        try std.testing.expect(got.reader == null);
+    }
+    // Good control: a shallow manifest with the same shape opens.
+    const shallow = try deepBody(a, 4);
+    defer a.free(shallow);
+    {
+        var tmp = std.testing.tmpDir(.{});
+        defer tmp.cleanup();
+        var got = try openWithIndex(a, io, &tmp, shallow);
+        defer a.free(got.dir);
+        try std.testing.expect(got.reader != null);
+        got.reader.?.deinit();
+    }
+}
+
+test "a truncated or corrupted manifest opens without a crash" {
+    const a = std.testing.allocator;
+    const io = testIo();
+    const good = "{\"files\":{\"A.TXT\":{\"stored\":\"A.TXT\",\"type\":\"text/plain\"}," ++
+        "\"B.TIF\":{\"stored\":\"B.TIF\",\"type\":\"image/tiff\"}}}";
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    {
+        // Good control: the whole manifest gives two entries.
+        var got = try openWithIndex(a, io, &tmp, good);
+        defer a.free(got.dir);
+        try std.testing.expectEqual(@as(usize, 2), got.reader.?.entries.count());
+        got.reader.?.deinit();
+    }
+    for (0..good.len) |n| {
+        var got = try openWithIndex(a, io, &tmp, good[0..n]);
+        defer a.free(got.dir);
+        if (got.reader) |*r| r.deinit();
+    }
+    var prng = std.Random.DefaultPrng.init(0x5EED);
+    const rnd = prng.random();
+    var buf: [good.len]u8 = undefined;
+    for (0..500) |_| {
+        @memcpy(&buf, good);
+        for (0..1 + rnd.uintLessThan(usize, 4)) |_| buf[rnd.uintLessThan(usize, buf.len)] = rnd.int(u8);
+        var got = try openWithIndex(a, io, &tmp, &buf);
+        defer a.free(got.dir);
+        if (got.reader) |*r| r.deinit();
+    }
 }

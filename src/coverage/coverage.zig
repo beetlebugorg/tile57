@@ -129,6 +129,9 @@ pub fn encodeJson(a: std.mem.Allocator, cov: ChartCoverage) ![]u8 {
 /// parser's whole intermediate DTO alive for the arena's lifetime, tens of MB
 /// across a full library open.
 pub fn decodeFromMetadata(a: std.mem.Allocator, scratch: std.mem.Allocator, metadata_json: []const u8) !?ChartCoverage {
+    // The metadata comes from the archive. Input too large or nested too deep
+    // reads as no coverage, the same as input that does not parse.
+    s57.jsonlimit.check(metadata_json) catch return null;
     var parsed = std.json.parseFromSlice(Envelope, scratch, metadata_json, .{ .ignore_unknown_fields = true }) catch return null;
     defer parsed.deinit(); // frees the DTO's own arena; the copies below live in `a`
     const dto = parsed.value.coverage orelse return null;
@@ -240,4 +243,19 @@ test "bboxOf spans all rings; empty coverage yields a zero bbox" {
     const cov1 = try a.dupe([]const []const s57.LonLat, &.{feat});
     try testing.expectEqual([4]i32{ -5, -3, 7, 9 }, bboxOf(cov1));
     try testing.expectEqual([4]i32{ 0, 0, 0, 0 }, bboxOf(&.{}));
+}
+
+test "metadata nested too deep decodes to null" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var meta: std.ArrayList(u8) = .empty;
+    defer meta.deinit(testing.allocator);
+    try meta.appendSlice(testing.allocator, "{\"x\":");
+    for (0..10_000) |_| try meta.append(testing.allocator, '[');
+    for (0..10_000) |_| try meta.append(testing.allocator, ']');
+    try meta.append(testing.allocator, '}');
+    try testing.expect((try decodeFromMetadata(a, testing.allocator, meta.items)) == null);
+    // Good control: the same key with a shallow value parses and has no coverage.
+    try testing.expect((try decodeFromMetadata(a, testing.allocator, "{\"x\":[[1]]}")) == null);
 }

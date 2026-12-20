@@ -26,6 +26,7 @@ const tiles = @import("tiles");
 const pmtiles = tiles.pmtiles;
 const filemap = tiles.filemap;
 const coverage = @import("coverage");
+const jsonlimit = @import("s57").jsonlimit;
 
 pub const Error = mbtiles.Error || error{
     /// The file opened but is not a raster chart in any format we read.
@@ -129,10 +130,14 @@ pub const RasterChart = struct {
                 // What the sheet calls itself, for a host that has to label it:
                 // the bake writes the chart identity as "name" and the sheet's
                 // own title as "description".
-                if (std.json.parseFromSlice(MetaNames, gpa, j, .{ .ignore_unknown_fields = true })) |p| {
-                    defer p.deinit();
-                    arc.name = a.dupeSentinel(u8, p.value.name, 0) catch "";
-                    arc.description = a.dupeSentinel(u8, p.value.description, 0) catch "";
+                // The metadata comes from the file. Input too large or nested
+                // too deep leaves the names empty, as a parse failure does.
+                if (jsonlimit.check(j)) |_| {
+                    if (std.json.parseFromSlice(MetaNames, gpa, j, .{ .ignore_unknown_fields = true })) |p| {
+                        defer p.deinit();
+                        arc.name = a.dupeSentinel(u8, p.value.name, 0) catch "";
+                        arc.description = a.dupeSentinel(u8, p.value.description, 0) catch "";
+                    } else |_| {}
                 } else |_| {}
             }
         }
