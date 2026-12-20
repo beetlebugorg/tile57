@@ -324,7 +324,7 @@ fn testPng(a: Allocator, w: u32, h: u32, raw: []const u8, deflate: bool) ![]u8 {
     std.mem.writeInt(u32, ihdr[4..8], h, .big);
     try writeChunk(a, &out, "IHDR", &ihdr);
     if (deflate) {
-        var zout = std.Io.Writer.Allocating.init(a);
+        var zout = try std.Io.Writer.Allocating.initCapacity(a, 64);
         defer zout.deinit();
         var work: [flate.max_window_len]u8 = undefined;
         var c = try flate.Compress.init(&zout.writer, &work, .zlib, flate.Compress.Options.default);
