@@ -1795,11 +1795,15 @@ fn decodeCATD(a: Allocator, raw_in: []const u8) ?CatalogEntry {
 pub fn parseCatalog(a: Allocator, bytes: []const u8) ?[]CatalogEntry {
     // Lazy: a catalogue has one CATD data record per cell -- read them straight
     // out of the bytes instead of building the whole file's field model. Only
-    // the kept entries' strings are allocated (in `a`), by decodeCATD.
+    // the kept entries' strings are allocated (in `a`), by decodeCATD. The
+    // strict walk rejects the same files as a full parse: bytes that are not
+    // ISO 8211, a first record that is not the DDR, or a malformed record.
     var out = std.ArrayList(CatalogEntry).empty;
-    var it = iso.iterate(bytes);
-    while (it.next()) |rec| {
-        if (rec.leader.leader_id != 'D') continue; // skip the DDR (schema) record
+    var it = iso.iterateStrict(bytes);
+    const ddr = (it.next() catch return null) orelse return null;
+    if (ddr.leader.leader_id != 'L') return null;
+    while (it.next() catch return null) |rec| {
+        if (rec.leader.leader_id != 'D') continue;
         const raw = rec.field("CATD") orelse continue;
         if (decodeCATD(a, raw)) |e| out.append(a, e) catch {};
     }
@@ -3332,4 +3336,11 @@ test "a UCS-2 field keeps its two-byte field terminator" {
     try std.testing.expectEqual(@as(usize, 1), attrs.len);
     try std.testing.expectEqual(@as(u16, 300), attrs[0].code);
     try std.testing.expectEqualStrings("\u{6A2A}\u{6C99}\u{951A}\u{5730}\u{897F}\u{533A}", attrs[0].value);
+}
+
+test "parseCatalog rejects bytes that are not a catalogue" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    try std.testing.expect(parseCatalog(arena.allocator(), "not a catalogue") == null);
+    try std.testing.expect(parseCatalog(arena.allocator(), "") == null);
 }
