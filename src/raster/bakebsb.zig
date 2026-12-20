@@ -197,7 +197,7 @@ pub fn bakeBytes(gpa: Allocator, kap: []const u8, name: []const u8) Error!Baked 
         .name = name,
         .date = date,
         .cscl = @intCast(@min(h.scale, @as(u32, std.math.maxInt(i32)))),
-        .band = @intFromEnum(band.bandOf(@intCast(@min(h.scale, @as(u32, std.math.maxInt(i32)))))),
+        .band = @backingInt(band.bandOf(@intCast(@min(h.scale, @as(u32, std.math.maxInt(i32)))))),
         .bbox = .{ lonE7(bbox[0]), latE7(bbox[1]), lonE7(bbox[2]), latE7(bbox[3]) },
         .cov1 = try covRings(a, border_ll),
     };

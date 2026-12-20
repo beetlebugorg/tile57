@@ -381,7 +381,7 @@ pub fn bakePartitionDebug(io: std.Io, gpa: std.mem.Allocator, root_path: []const
 
     if (band >= 0) {
         // One band's own map: build its tier once, emit across every zoom.
-        const bandv: engine.bake_enc.Band = @enumFromInt(@as(u8, @intCast(@min(band, @as(i8, 5)))));
+        const bandv: engine.bake_enc.Band = @fromBackingInt(@intCast(@as(u8, @intCast(@min(band, @as(i8, 5))))));
         const tier = engine.bake_enc.bandZooms(bandv).min;
         const faces = try geometry.plane.ownedAtTierIndexed(gpa, cells, tier);
         defer geometry.plane.freeOwned(gpa, faces);
@@ -488,7 +488,7 @@ fn emitFacesZoom(sw: *engine.pmtiles.StreamWriter, sa: std.mem.Allocator, faces:
         const props = try sa.dupe(mvt.Prop, &.{
             .{ .key = "cell", .value = .{ .string = lc.name } },
             .{ .key = "cscl", .value = .{ .int = lc.cscl } },
-            .{ .key = "band", .value = .{ .int = @intFromEnum(engine.bake_enc.bandOf(lc.cscl)) } },
+            .{ .key = "band", .value = .{ .int = @backingInt(engine.bake_enc.bandOf(lc.cscl)) } },
             .{ .key = "tier", .value = .{ .int = tier } },
             .{ .key = "oi", .value = .{ .int = @intCast(face.index) } },
             .{ .key = "color", .value = .{ .string = DEBUG_PALETTE[face.index % DEBUG_PALETTE.len] } },

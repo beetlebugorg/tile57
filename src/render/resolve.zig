@@ -51,7 +51,7 @@ pub const Colors = struct {
     /// token — the caller decides the fallback (the style uses magenta #ff00ff
     /// to make unmapped tokens visible; a pixel surface should do the same).
     pub fn get(self: *const Colors, palette: PaletteId, token: []const u8) ?Rgb {
-        return self.maps[@intFromEnum(palette)].get(token);
+        return self.maps[@backingInt(palette)].get(token);
     }
 };
 

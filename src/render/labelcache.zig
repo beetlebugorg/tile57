@@ -195,7 +195,7 @@ fn hashValue(h: *std.hash.Wyhash, v: anytype) void {
             h.update(std.mem.sliceAsBytes(v));
         },
         .@"enum" => {
-            const tag = @intFromEnum(v);
+            const tag = @backingInt(v);
             h.update(std.mem.asBytes(&tag));
         },
         .bool => h.update(&.{@intFromBool(v)}),
@@ -269,10 +269,10 @@ test "epochOf covers EVERY settings field — a new one cannot be forgotten" {
             .int => @field(m, f.name) = @field(base, f.name) +% 1,
             // Every enum setting here has at least two members; take the one the
             // default is not.
-            .@"enum" => |e| @field(m, f.name) = if (@intFromEnum(@field(base, f.name)) == e.fields[0].value)
-                @enumFromInt(e.fields[1].value)
+            .@"enum" => |e| @field(m, f.name) = if (@backingInt(@field(base, f.name)) == e.fields[0].value)
+                @fromBackingInt(@intCast(e.fields[1].value))
             else
-                @enumFromInt(e.fields[0].value),
+                @fromBackingInt(@intCast(e.fields[0].value)),
             // An optional setting defaults to null, so any value differs.
             .optional => |o| switch (@typeInfo(o.child)) {
                 .bool => @field(m, f.name) = !(@field(base, f.name) orelse false), // show_soundings

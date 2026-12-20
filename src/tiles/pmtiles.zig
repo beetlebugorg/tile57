@@ -69,9 +69,9 @@ pub const Header = struct {
             .num_tile_entries = rd.u64le(buf, 80),
             .num_tile_contents = rd.u64le(buf, 88),
             .clustered = buf[96],
-            .internal_compression = @enumFromInt(buf[97]),
-            .tile_compression = @enumFromInt(buf[98]),
-            .tile_type = @enumFromInt(buf[99]),
+            .internal_compression = @fromBackingInt(@intCast(buf[97])),
+            .tile_compression = @fromBackingInt(@intCast(buf[98])),
+            .tile_type = @fromBackingInt(@intCast(buf[99])),
             .min_zoom = buf[100],
             .max_zoom = buf[101],
             .min_lon_e7 = rd.i32le(buf, 102),
@@ -108,9 +108,9 @@ pub const Header = struct {
         wr.u64le(buf, 80, h.num_tile_entries);
         wr.u64le(buf, 88, h.num_tile_contents);
         buf[96] = h.clustered;
-        buf[97] = @intFromEnum(h.internal_compression);
-        buf[98] = @intFromEnum(h.tile_compression);
-        buf[99] = @intFromEnum(h.tile_type);
+        buf[97] = @backingInt(h.internal_compression);
+        buf[98] = @backingInt(h.tile_compression);
+        buf[99] = @backingInt(h.tile_type);
         buf[100] = h.min_zoom;
         buf[101] = h.max_zoom;
         wr.i32le(buf, 102, h.min_lon_e7);

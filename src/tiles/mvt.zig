@@ -244,7 +244,7 @@ pub fn encode(gpa: Allocator, tile: Tile) ![]u8 {
             }
             // type = 3
             try putTag(&fb, a, 3, 0);
-            try putVarint(&fb, a, @intFromEnum(f.geom_type));
+            try putVarint(&fb, a, @backingInt(f.geom_type));
             // geometry = 4 (packed)
             var gb = Buf.empty;
             try encodeGeometry(&gb, a, f.geom_type, f.parts);
@@ -416,7 +416,7 @@ fn decodeFeature(a: Allocator, data: []const u8, keys: [][]const u8, values: []V
                 const end = r.pos + @as(usize, @intCast(n));
                 while (r.pos < end) try tags.append(a, @intCast(r.varint()));
             },
-            3 => gt = @enumFromInt(r.varint()),
+            3 => gt = @fromBackingInt(@intCast(r.varint())),
             4 => {
                 const n = r.varint();
                 const end = r.pos + @as(usize, @intCast(n));

@@ -96,7 +96,7 @@ pub const Draw = extern struct {
 };
 
 fn atlasHas(have: u8, id: gpu.AtlasId) bool {
-    return have & (@as(u8, 1) << @as(u3, @intCast(@intFromEnum(id)))) != 0;
+    return have & (@as(u8, 1) << @as(u3, @intCast(@backingInt(id)))) != 0;
 }
 
 /// Resolve which atlas a quad range actually samples, honouring the host's
@@ -123,9 +123,9 @@ fn classify(r: gpu.Range, opts: Opts) ?Draw {
     var it = Draw{
         .first = r.first,
         .count = r.count,
-        .prim = @intFromEnum(r.prim),
-        .pipeline = @intFromEnum(Pipeline.chart),
-        .atlas = @intFromEnum(gpu.AtlasId.none),
+        .prim = @backingInt(r.prim),
+        .pipeline = @backingInt(Pipeline.chart),
+        .atlas = @backingInt(gpu.AtlasId.none),
         .pattern = gpu.NO_PATTERN,
         .cat_mask_or = if (r.kind == .sounding) @as(u32, 1) << 2 else 0,
         .color = .{ 0, 0, 0, 1 },
@@ -134,15 +134,15 @@ fn classify(r: gpu.Range, opts: Opts) ?Draw {
         .triangles => {
             if (opts.exclude_opaque_tris and (r.flags & 1) != 0 and r.pattern == gpu.NO_PATTERN) return null;
             if (r.pattern != gpu.NO_PATTERN) {
-                it.pipeline = @intFromEnum(Pipeline.pattern);
+                it.pipeline = @backingInt(Pipeline.pattern);
                 it.pattern = r.pattern;
             }
         },
         .quads => {
             const atlas = resolveAtlas(r.atlas, opts.atlas_have) orelse return null;
             const glyph = atlas != .sprite;
-            it.atlas = @intFromEnum(atlas);
-            it.pipeline = @intFromEnum(if (glyph) Pipeline.sdf else Pipeline.sprite);
+            it.atlas = @backingInt(atlas);
+            it.pipeline = @backingInt(if (glyph) Pipeline.sdf else Pipeline.sprite);
             if (glyph) it.color = opts.halo;
         },
     }
@@ -268,16 +268,16 @@ test "soundings force the OTHER category bit on, and only for their own draws" {
 }
 
 test "a missing bold tier falls back to the regular glyph atlas" {
-    const have: u8 = (1 << @intFromEnum(gpu.AtlasId.glyph)) | (1 << @intFromEnum(gpu.AtlasId.sprite));
+    const have: u8 = (1 << @backingInt(gpu.AtlasId.glyph)) | (1 << @backingInt(gpu.AtlasId.sprite));
     const ranges = [_]gpu.Range{quad(0, 6, .glyph_bold)};
     var out: [4]Draw = undefined;
     try testing.expectEqual(@as(usize, 1), batch(&ranges, .{ .atlas_have = have }, &out));
-    try testing.expectEqual(@intFromEnum(gpu.AtlasId.glyph), out[0].atlas);
-    try testing.expectEqual(@intFromEnum(Pipeline.sdf), out[0].pipeline);
+    try testing.expectEqual(@backingInt(gpu.AtlasId.glyph), out[0].atlas);
+    try testing.expectEqual(@backingInt(Pipeline.sdf), out[0].pipeline);
 }
 
 test "no glyph atlas at all drops the range rather than sampling nothing" {
-    const have: u8 = 1 << @intFromEnum(gpu.AtlasId.sprite);
+    const have: u8 = 1 << @backingInt(gpu.AtlasId.sprite);
     const ranges = [_]gpu.Range{quad(0, 6, .glyph)};
     var out: [4]Draw = undefined;
     try testing.expectEqual(@as(usize, 0), batch(&ranges, .{ .atlas_have = have }, &out));
@@ -297,7 +297,7 @@ test "a patterned fill takes the pattern pipeline and carries its cell index" {
     ranges[0].pattern = 3;
     var out: [4]Draw = undefined;
     try testing.expectEqual(@as(usize, 1), batch(&ranges, .{}, &out));
-    try testing.expectEqual(@intFromEnum(Pipeline.pattern), out[0].pipeline);
+    try testing.expectEqual(@backingInt(Pipeline.pattern), out[0].pipeline);
     try testing.expectEqual(@as(u32, 3), out[0].pattern);
 }
 

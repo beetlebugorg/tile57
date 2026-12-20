@@ -61,7 +61,7 @@ pub fn key(layer: Layer, display_priority: i64, display_plane: i64, radar: bool)
     const plane: u32 = if (radar and display_plane != 0) 1 else 0;
     const prio: u32 = @intCast(std.math.clamp(display_priority, 0, @as(i64, PRIO_MAX)));
     const classes: u32 = @typeInfo(Layer).@"enum".fields.len;
-    return ((is_text * 2 + plane) * (PRIO_MAX + 1) + prio) * classes + @intFromEnum(layer);
+    return ((is_text * 2 + plane) * (PRIO_MAX + 1) + prio) * classes + @backingInt(layer);
 }
 
 const testing = std.testing;

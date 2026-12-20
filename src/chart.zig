@@ -104,7 +104,7 @@ var shared_stores: [3]?*sprite.CatalogStore = .{ null, null, null };
 var shared_store_err: [3]?anyerror = .{ null, null, null };
 
 fn sharedStore(palette: render.resolve.PaletteId) !*sprite.CatalogStore {
-    const i: usize = @intFromEnum(palette);
+    const i: usize = @backingInt(palette);
     while (store_state[i].load(.acquire) != 2) {
         if (store_state[i].cmpxchgStrong(@as(u8, 0), @as(u8, 1), .acquire, .monotonic) == null) {
             if (viewSymbolStore(gpa, palette)) |st| {
@@ -1061,7 +1061,7 @@ pub fn bakeCellFiles(cf: *const CellFiles, cell_name: []const u8, rules_dir: ?[]
         var cell = loaded.cell;
         defer cell.deinit();
         cscl = cell.params.cscl;
-        const band: u8 = @intFromEnum(bake_enc.bandOf(cscl));
+        const band: u8 = @backingInt(bake_enc.bandOf(cscl));
         const cc = scene.coverage.fromCell(cov_arena.allocator(), &cell, stem, band);
         coverage_json = scene.coverage.encodeJson(cov_arena.allocator(), cc) catch null;
     }
@@ -1789,7 +1789,7 @@ fn hashVal(h: *std.hash.Wyhash, v: anytype) void {
             hashVal(h, vv);
         } else h.update(&[_]u8{0}),
         .pointer => |p| if (p.size == .slice) h.update(std.mem.sliceAsBytes(v)) else h.update(std.mem.asBytes(&v)),
-        .@"enum" => h.update(std.mem.asBytes(&@intFromEnum(v))),
+        .@"enum" => h.update(std.mem.asBytes(&@backingInt(v))),
         .bool => h.update(&[_]u8{@intFromBool(v)}),
         else => h.update(std.mem.asBytes(&v)), // ints, packed structs, int arrays
     }
@@ -2864,7 +2864,7 @@ pub const Chart = struct {
     /// The palette's symbol store, built once per handle per palette (the SVG
     /// catalogue parse dominated the old per-render setup).
     fn viewStoreFor(self: *Chart, palette: render.resolve.PaletteId) !*sprite.CatalogStore {
-        const idx: usize = @intFromEnum(palette);
+        const idx: usize = @backingInt(palette);
         if (self.view_stores[idx]) |st| return st;
         const va = try self.viewArena();
         const st = try viewSymbolStore(va, palette);
@@ -2992,7 +2992,7 @@ pub const Chart = struct {
         return switch (self.backend) {
             .cells => |ls| blk: {
                 var mask: u32 = 0;
-                for (ls.cells) |lc| mask |= @as(u32, 1) << @as(u5, @intCast(@intFromEnum(lc.band)));
+                for (ls.cells) |lc| mask |= @as(u32, 1) << @as(u5, @intCast(@backingInt(lc.band)));
                 break :blk mask;
             },
             else => 0,
@@ -4345,7 +4345,7 @@ pub fn bakeArchive(
         const band = bake_enc.bandOf(if (m) |mm| mm.cscl else 0);
         cbands[i] = band;
         cbboxes[i] = if (m) |mm| (mm.bounds orelse .{ 1e9, 1e9, -1e9, -1e9 }) else .{ 1e9, 1e9, -1e9, -1e9 };
-        band_idx[@intFromEnum(band)].append(gpa, i) catch return error.BakeFailed;
+        band_idx[@backingInt(band)].append(gpa, i) catch return error.BakeFailed;
     }
 
     catalogue.warmUp();
@@ -4379,7 +4379,7 @@ pub fn bakeArchive(
     // floor into the next-coarser pass (.defer_down, the band handoff).
     var coarsest_pop: ?bake_enc.Band = null;
     for (bake_enc.bands_fine_to_coarse) |band| {
-        if (band_idx[@intFromEnum(band)].items.len > 0) coarsest_pop = band;
+        if (band_idx[@backingInt(band)].items.len > 0) coarsest_pop = band;
     }
     // Band label (host §3): count the passes that actually bake — a band with no
     // cells still runs when the next-finer band deferred its floor tiles into it.
@@ -4387,7 +4387,7 @@ pub fn bakeArchive(
     {
         var carry_n: usize = 0;
         for (bake_enc.bands_fine_to_coarse) |band| {
-            const own_n = band_idx[@intFromEnum(band)].items.len;
+            const own_n = band_idx[@backingInt(band)].items.len;
             const floor: bake_enc.FloorMode = if (coarsest_pop == band) .extend_min else .defer_down;
             if (bake_enc.passHasWork(band, minzoom, maxzoom, own_n, carry_n, floor)) band_count += 1;
             carry_n = if (own_n > 0 and floor == .defer_down and bake_enc.floorDeferred(band, minzoom, maxzoom)) own_n else 0;
@@ -4418,7 +4418,7 @@ pub fn bakeArchive(
     var lr_union: ?[4]f64 = null;
     var lr_range_m: f64 = 0;
     for (bake_enc.bands_fine_to_coarse) |band| {
-        const idxs = band_idx[@intFromEnum(band)].items;
+        const idxs = band_idx[@backingInt(band)].items;
         const floor: bake_enc.FloorMode = if (coarsest_pop == band) .extend_min else .defer_down;
         // Whether this band's cells must outlive their own pass (floor deferred
         // into the next one). A no-work pass can still defer (fully-clamped range).
@@ -4532,7 +4532,7 @@ pub fn bakeArchive(
             var coarser = std.ArrayList(bake_enc.CoarserBox).empty;
             defer coarser.deinit(gpa);
             for (cbands, cbboxes) |cb, bx| {
-                if (@intFromEnum(cb) > @intFromEnum(band)) // strictly coarser
+                if (@backingInt(cb) > @backingInt(band)) // strictly coarser
                     coarser.append(gpa, .{ .bbox = bx, .max_z = bake_enc.bandZooms(cb).max }) catch {};
             }
             var fd = std.ArrayList(bake_enc.Backend).empty;
