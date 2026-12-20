@@ -19,6 +19,7 @@
 
 const std = @import("std");
 const s57 = @import("s57");
+const numcast = s57.numcast;
 const scene = @import("scene.zig");
 const pmtiles = @import("tiles").pmtiles;
 const tile = @import("tiles").tile;
@@ -364,7 +365,8 @@ pub fn collectScamins(a: std.mem.Allocator, cell: *const s57.Cell) ![]const u32 
     var vals = std.ArrayList(u32).empty;
     for (cell.features) |f| {
         const sc = scene.featureScamin(f) orelse continue;
-        const v: u32 = @intCast(sc);
+        // A SCAMIN past u32 comes from a malformed cell and is left out.
+        const v: u32 = numcast.intCast(u32, sc) orelse continue;
         // Features repeat the same handful of denominators; a linear dedup over the
         // small distinct set beats hashing per feature.
         if (std.mem.indexOfScalar(u32, vals.items, v) == null) try vals.append(a, v);
@@ -953,7 +955,9 @@ pub const Baker = struct {
                 if (holefill_z) continue;
                 const lb = sp.light_bbox orelse continue;
                 const reach = scene.lightReachTiles(sp.light_range_m, z, (lb[1] + lb[3]) * 0.5);
-                const m: u32 = @intFromFloat(@ceil(reach));
+                // Saturating: the range comes from a light's attributes, and
+                // the box below clamps to the tile grid.
+                const m: u32 = numcast.satInt(u32, @ceil(reach));
                 const max_idx: u32 = @intCast((@as(u64, 1) << @intCast(z)) - 1);
                 const lnw = lonLatToTile(lb[0], lb[3], z);
                 const lse = lonLatToTile(lb[2], lb[1], z);

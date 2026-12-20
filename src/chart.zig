@@ -4111,7 +4111,8 @@ fn appendCellGeoJson(a: std.mem.Allocator, out: *std.ArrayList(u8), cell: *s57.C
 
 // Collect a parsed cell's distinct SCAMIN denominators into `set`.
 fn collectScaminCell(cell: *const s57.Cell, set: *std.AutoHashMap(u32, void)) void {
-    for (cell.features) |f| if (scene.featureScamin(f)) |sc| if (sc > 0) set.put(@intCast(sc), {}) catch {};
+    // A SCAMIN past u32 comes from a malformed cell and is left out.
+    for (cell.features) |f| if (scene.featureScamin(f)) |sc| if (s57.numcast.intCast(u32, sc)) |v| set.put(v, {}) catch {};
     const cscl = cell.params.cscl;
     if (cscl > 0) {
         // The overscale (`oscl`) X2 gate denominator (cscl/OVERSCALE_FACTOR): the
@@ -4500,7 +4501,8 @@ pub fn bakeArchive(
         };
         for (backs.items) |be| {
             for (be.cell.features) |f| {
-                if (scene.featureScamin(f)) |sc| scamin_set.put(@intCast(sc), {}) catch {};
+                // A SCAMIN past u32 comes from a malformed cell and is left out.
+                if (scene.featureScamin(f)) |sc| if (s57.numcast.intCast(u32, sc)) |v| scamin_set.put(v, {}) catch {};
             }
             // The cell's overscale gate denominator joins the ladder: the client
             // needs a crossing at the exact emitted `oscl` value (spec §5), so

@@ -7,6 +7,7 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const mvt = @import("tiles").mvt;
+const numcast = @import("tiles").numcast;
 const tile = @import("tiles").tile;
 const rs = @import("render").surface;
 const linestyle = @import("linestyle.zig");
@@ -31,9 +32,10 @@ fn propInt(props: []const mvt.Prop, key: []const u8, default: i64) i64 {
     const v = propOf(props, key) orelse return default;
     return switch (v) {
         .int => |i| i,
-        .uint => |u| @intCast(u),
-        .double => |d| @intFromFloat(d),
-        .float => |f| @intFromFloat(f),
+        // Saturating, NaN gives 0: the properties come from the tile.
+        .uint => |u| numcast.satCast(i64, u),
+        .double => |d| numcast.satInt(i64, d),
+        .float => |f| numcast.satInt(i64, f),
         else => default,
     };
 }
@@ -41,8 +43,9 @@ fn propInt(props: []const mvt.Prop, key: []const u8, default: i64) i64 {
 fn propF64(props: []const mvt.Prop, key: []const u8) ?f64 {
     const v = propOf(props, key) orelse return null;
     return switch (v) {
-        .double => |d| d,
-        .float => |f| f,
+        // A NaN or infinite property reads as absent.
+        .double => |d| numcast.finite(d),
+        .float => |f| numcast.finite(f),
         .int => |i| @floatFromInt(i),
         .uint => |u| @floatFromInt(u),
         else => null,
@@ -219,8 +222,9 @@ pub fn replayTile(a: Allocator, surf: rs.Surface, layers: []const mvt.DecodedLay
                 if (loff.len > 0) {
                     var it = std.mem.splitScalar(u8, loff, ',');
                     const TEXT_BODY_MM = 3.51;
-                    ox = (std.fmt.parseFloat(f64, it.next() orelse "0") catch 0) * TEXT_BODY_MM;
-                    oy = (std.fmt.parseFloat(f64, it.next() orelse "0") catch 0) * TEXT_BODY_MM;
+                    // A NaN or infinite offset reads as no offset.
+                    ox = (numcast.finite(std.fmt.parseFloat(f64, it.next() orelse "0") catch 0) orelse 0) * TEXT_BODY_MM;
+                    oy = (numcast.finite(std.fmt.parseFloat(f64, it.next() orelse "0") catch 0) orelse 0) * TEXT_BODY_MM;
                 }
                 const ts = rs.TextStyle{
                     .color = propStr(f.properties, "color_token"),
@@ -253,5 +257,28 @@ pub fn replayTile(a: Allocator, surf: rs.Surface, layers: []const mvt.DecodedLay
                 try surf.drawText(text, &ts, f.parts[0][0]);
             }
         }
+    }
+}
+
+test "a NaN, infinite, or huge tile property does not reach an integer" {
+    const nan = std.math.nan(f64);
+    const inf = std.math.inf(f64);
+    const cases = [_]struct { v: mvt.Value, int: i64, num: ?f64 }{
+        .{ .v = .{ .double = nan }, .int = 0, .num = null },
+        .{ .v = .{ .double = inf }, .int = std.math.maxInt(i64), .num = null },
+        .{ .v = .{ .double = -inf }, .int = std.math.minInt(i64), .num = null },
+        .{ .v = .{ .double = 1e300 }, .int = std.math.maxInt(i64), .num = 1e300 },
+        .{ .v = .{ .float = std.math.nan(f32) }, .int = 0, .num = null },
+        .{ .v = .{ .uint = std.math.maxInt(u64) }, .int = std.math.maxInt(i64), .num = 18446744073709551615.0 },
+        .{ .v = .{ .int = std.math.maxInt(i64) }, .int = std.math.maxInt(i64), .num = 9223372036854775807.0 },
+        // Good controls.
+        .{ .v = .{ .double = -0.0 }, .int = 0, .num = -0.0 },
+        .{ .v = .{ .double = 12.7 }, .int = 12, .num = 12.7 },
+        .{ .v = .{ .uint = 5 }, .int = 5, .num = 5 },
+    };
+    for (cases) |c| {
+        const props = [_]mvt.Prop{.{ .key = "k", .value = c.v }};
+        try std.testing.expectEqual(c.int, propInt(&props, "k", -1));
+        try std.testing.expectEqual(c.num, propF64(&props, "k"));
     }
 }

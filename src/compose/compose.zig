@@ -188,7 +188,8 @@ fn buildMaxZoomIndex(a: std.mem.Allocator, cells: []const geometry.plane.Cell) !
 // (= 2^z), clamped to [0, scale-1].
 pub fn worldAxisToTile(w: f64, scale: f64) u32 {
     const f = @floor(w * scale);
-    if (f < 0) return 0;
+    // `!(f >= 0)` so that NaN also gives tile 0.
+    if (!(f >= 0)) return 0;
     return @intFromFloat(@min(f, scale - 1));
 }
 
@@ -742,6 +743,8 @@ pub const ComposeSource = struct {
     /// one, whether each owner's archive HAS the tile (normal and deep
     /// overscale), and what composeTile actually returns.
     pub fn explainPoint(self: *ComposeSource, gpa_: std.mem.Allocator, lon: f64, lat: f64, zoom: f64) void {
+        // The point comes from the caller. Out of range, there is no story.
+        if (!(lon >= -180 and lon <= 180 and lat >= -90 and lat <= 90 and std.math.isFinite(zoom))) return;
         const zc = std.math.clamp(zoom, 0, 22);
         const z: u8 = @intFromFloat(@round(zc));
         const w = @import("tiles").tile.lonLatToWorld(lon, lat);
@@ -1601,8 +1604,19 @@ test "maxZoomAt: indexed walk matches the exhaustive one" {
 fn propInt(props: []const mvt.Prop, key: []const u8) ?i64 {
     for (props) |p| if (std.mem.eql(u8, p.key, key)) return switch (p.value) {
         .int => |v| v,
-        .uint => |v| @intCast(v),
+        // A uint past i64 reads as absent: the properties come from the tile.
+        .uint => |v| @import("tiles").numcast.intCast(i64, v),
         else => null,
     };
     return null;
+}
+
+test "worldAxisToTile keeps NaN and infinity on the grid" {
+    try std.testing.expectEqual(@as(u32, 0), worldAxisToTile(std.math.nan(f64), 1024));
+    try std.testing.expectEqual(@as(u32, 0), worldAxisToTile(-std.math.inf(f64), 1024));
+    try std.testing.expectEqual(@as(u32, 1023), worldAxisToTile(std.math.inf(f64), 1024));
+    try std.testing.expectEqual(@as(u32, 1023), worldAxisToTile(1e300, 1024));
+    // Good controls.
+    try std.testing.expectEqual(@as(u32, 0), worldAxisToTile(-0.0, 1024));
+    try std.testing.expectEqual(@as(u32, 512), worldAxisToTile(0.5, 1024));
 }

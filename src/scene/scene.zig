@@ -13,6 +13,7 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const s57 = @import("s57");
+const numcast = s57.numcast;
 const tile = @import("tiles").tile;
 const mvt = @import("tiles").mvt;
 const mlt = @import("tiles").mlt;
@@ -900,7 +901,8 @@ fn propString(props: []const mvt.Prop, key: []const u8) ?[]const u8 {
 fn propInt(props: []const mvt.Prop, key: []const u8) ?i64 {
     return switch (propValue(props, key) orelse return null) {
         .int => |v| v,
-        .uint => |v| @intCast(v),
+        // A uint past i64 reads as absent.
+        .uint => |v| numcast.intCast(i64, v),
         else => null,
     };
 }
@@ -909,8 +911,9 @@ fn propNum(props: []const mvt.Prop, key: []const u8) ?f64 {
     return switch (propValue(props, key) orelse return null) {
         .int => |v| @floatFromInt(v),
         .uint => |v| @floatFromInt(v),
-        .float => |v| v,
-        .double => |v| v,
+        // A NaN or infinite property reads as absent.
+        .float => |v| numcast.finite(v),
+        .double => |v| numcast.finite(v),
         else => null,
     };
 }
@@ -962,14 +965,16 @@ fn augmentV3(a: Allocator, feats: []mvt.Feature, kind: AugmentKind, gate_lat: f6
                     try extra.append(a, .{ .key = "lt", .value = .{ .int = 1 } });
                 const danger = std.mem.eql(u8, class, "OBSTRN") or
                     std.mem.eql(u8, class, "WRECKS") or std.mem.eql(u8, class, "UWTROC");
-                const ep: i64 = if (danger) 19 else (propInt(f.properties, "display_plane") orelse 0) * 64 +
+                // Saturating: the properties come from the tile.
+                const ep: i64 = if (danger) 19 else (propInt(f.properties, "display_plane") orelse 0) *| 64 +|
                     (propInt(f.properties, "display_priority") orelse 0);
                 try extra.append(a, .{ .key = "ep", .value = .{ .int = ep } });
             },
             .line => {
                 const w = propNum(f.properties, "width_px") orelse 1;
-                const lsk: i64 = (propInt(f.properties, "display_priority") orelse 0) * 1000 -
-                    @as(i64, @intFromFloat(@round(w)));
+                // Saturating: the properties come from the tile.
+                const lsk: i64 = (propInt(f.properties, "display_priority") orelse 0) *| 1000 -|
+                    numcast.satInt(i64, @round(w));
                 try extra.append(a, .{ .key = "lsk", .value = .{ .int = lsk } });
             },
             .area, .text => {},
@@ -1242,7 +1247,8 @@ fn textStyleFor(t: instructions.Text, f: s57.Feature, fmeta: rs.FeatureMeta) rs.
         .italic => .italic,
     };
     const cat: ?i64 = if (render.labeltier.categoryCode(fmeta.class)) |cc|
-        (if (f.attrFloat(cc)) |x| @as(i64, @intFromFloat(x)) else null)
+        // A category out of i64 range reads as absent.
+        (if (f.attrFloat(cc)) |x| numcast.toInt(i64, x) else null)
     else
         null;
     if (render.labeltier.resolve(fmeta.class, fmeta.scamin, cat)) |tier| {
@@ -1309,8 +1315,9 @@ fn appendTextProps(a: Allocator, props: *std.ArrayList(mvt.Prop), text: []const 
     // right / +y down, which matches MapLibre's text-offset.
     {
         const TEXT_BODY_MM = 3.51;
-        const ux: i64 = @intFromFloat(@round(text_style.offset_x / TEXT_BODY_MM));
-        const uy: i64 = @intFromFloat(@round(text_style.offset_y / TEXT_BODY_MM));
+        // Saturating; NaN gives no offset.
+        const ux: i64 = numcast.satInt(i64, @round(text_style.offset_x / TEXT_BODY_MM));
+        const uy: i64 = numcast.satInt(i64, @round(text_style.offset_y / TEXT_BODY_MM));
         if (ux != 0 or uy != 0)
             try props.append(a, .{ .key = "loff", .value = .{ .string = try std.fmt.allocPrint(a, "{d},{d}", .{ ux, uy }) } });
     }
@@ -1831,7 +1838,9 @@ fn emitAugFigures(a: Allocator, figs: []const instructions.AugFigure, anchor: s5
             // (see RING_MIN_ZOOM) — it would balloon into overlapping circles at
             // overview. Partial sector arcs (|sweep| < 360) keep drawing.
             if (@abs(sweep) >= 360 and z < RING_MIN_ZOOM) continue;
-            const n: usize = @max(@as(usize, @intFromFloat(@ceil(@abs(sweep) / 3.0))), 8);
+            // A sweep past a full turn draws a full turn, so the point count
+            // stays at most 120. NaN gives the minimum of 8.
+            const n: usize = @max(numcast.satInt(usize, @ceil(@min(@abs(sweep), 360.0) / 3.0)), 8);
             var i: usize = 0;
             while (i <= n) : (i += 1) {
                 const brg = fig.start_deg + sweep * @as(f64, @floatFromInt(i)) / @as(f64, @floatFromInt(n));
@@ -3661,4 +3670,23 @@ test "ViewTiles.init is safe for any input" {
     const t = vt.next().?;
     try std.testing.expectEqual(@as(u32, 0), t.x);
     try std.testing.expect(vt.next() == null);
+}
+
+test "a NaN, infinite, or huge tile property reads as absent" {
+    const cases = [_]struct { v: mvt.Value, int: ?i64, num: ?f64 }{
+        .{ .v = .{ .double = std.math.nan(f64) }, .int = null, .num = null },
+        .{ .v = .{ .double = std.math.inf(f64) }, .int = null, .num = null },
+        .{ .v = .{ .float = -std.math.inf(f32) }, .int = null, .num = null },
+        .{ .v = .{ .uint = std.math.maxInt(u64) }, .int = null, .num = 18446744073709551615.0 },
+        // Good controls.
+        .{ .v = .{ .double = 1e300 }, .int = null, .num = 1e300 },
+        .{ .v = .{ .double = -0.0 }, .int = null, .num = -0.0 },
+        .{ .v = .{ .int = std.math.maxInt(i64) }, .int = std.math.maxInt(i64), .num = 9223372036854775807.0 },
+        .{ .v = .{ .uint = 7 }, .int = 7, .num = 7 },
+    };
+    for (cases) |c| {
+        const props = [_]mvt.Prop{.{ .key = "k", .value = c.v }};
+        try std.testing.expectEqual(c.int, propInt(&props, "k"));
+        try std.testing.expectEqual(c.num, propNum(&props, "k"));
+    }
 }

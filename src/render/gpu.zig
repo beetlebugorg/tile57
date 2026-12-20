@@ -34,6 +34,7 @@ const fontmod = @import("font.zig");
 const dc = @import("declutter.zig");
 const tband = @import("tiles").band;
 const tile = @import("tiles").tile;
+const numcast = @import("tiles").numcast;
 
 /// What a range draws — the host picks a pipeline from this, nothing more. It is
 /// NOT a paint-order key: ordering is `paint_key` and only `paint_key`. Shared
@@ -1695,7 +1696,8 @@ pub fn assembleLabels(arena: Allocator, scratch: Allocator, cands: []const Label
     for (cands, 0..) |c, i| {
         // SCAMIN at the view zoom — base category (0) is never hidden (S-52).
         if (!ignore_scamin and c.disp_cat != 0 and c.scamin > 0 and
-            !resolve.scaminVisible(@intFromFloat(c.scamin), view_zoom)) continue;
+            // Saturating: the SCAMIN comes from the tile.
+            !resolve.scaminVisible(numcast.satInt(i64, c.scamin), view_zoom)) continue;
         // A contour value whose visible piece is too short to carry a legible run
         // at this zoom drops before the pool ranks it (mirrors the vector path).
         if (c.gate_world_len > 0 and @as(f64, c.gate_world_len) * s < LEGIBLE_PX) continue;
