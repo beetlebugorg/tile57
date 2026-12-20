@@ -1827,6 +1827,14 @@ pub fn parseCatalog(a: Allocator, bytes: []const u8) ?[]CatalogEntry {
     return out.toOwnedSlice(a) catch null;
 }
 
+/// The update control field (SGCC, VRPC, FSPC, or FFPC) of an update record,
+/// or null when the record has none. A field shorter than its 5 bytes of
+/// instruction, index, and count is treated as absent.
+fn updateControl(field: ?[]const u8) ?[]const u8 {
+    const f = field orelse return null;
+    return if (f.len >= 5) f else null;
+}
+
 const vkey = struct {
     fn of(rcnm: u8, rcid: u32) u64 {
         return (@as(u64, rcnm) << 32) | rcid;
@@ -2000,12 +2008,11 @@ fn mergeFile(
                     // and the SG2D list otherwise (a coordinate DELETE ships SGCC with no
                     // SG2D/SG3D, so fall back to whichever existing list is populated). A
                     // bare SG2D/SG3D with no SGCC is a full replacement.
-                    const sgcc = flds.sgcc;
-                    if (sgcc != null and sgcc.?.len >= 5) {
+                    if (updateControl(flds.sgcc)) |sgcc| {
                         if (flds.sg3d != null or (flds.sg2d == null and ex.soundings.len > 0)) {
-                            ex.soundings = try applyControl(a, Sounding, ex.soundings, v.soundings, sgcc.?);
+                            ex.soundings = try applyControl(a, Sounding, ex.soundings, v.soundings, sgcc);
                         } else {
-                            ex.points = try applyControl(a, LonLat, ex.points, v.points, sgcc.?);
+                            ex.points = try applyControl(a, LonLat, ex.points, v.points, sgcc);
                         }
                     } else if (flds.sg2d != null) {
                         ex.points = v.points;
@@ -2016,9 +2023,8 @@ fn mergeFile(
                     // a single-endpoint modify ships VRPC{modify,idx,count=1} + ONE
                     // VRPT, so editing the list (not replacing it) preserves the other
                     // endpoint. A bare VRPT with no VRPC is a full replace.
-                    const vrpc = flds.vrpc;
-                    if (vrpc != null and vrpc.?.len >= 5) {
-                        ex.vptrs = try applyControl(a, VPtr, ex.vptrs, v.vptrs, vrpc.?);
+                    if (updateControl(flds.vrpc)) |vrpc| {
+                        ex.vptrs = try applyControl(a, VPtr, ex.vptrs, v.vptrs, vrpc);
                         deriveEndpoints(ex);
                     } else if (flds.vrpt != null) {
                         ex.vptrs = v.vptrs;
@@ -2082,18 +2088,16 @@ fn mergeFile(
                 // MODIFY of an absent feature errors (updates.go:202) -> cell dropped.
                 const i = fidx.get(key) orelse return error.ModifyMissingFeature;
                 if (feats.items[i]) |*ex| {
-                    const fspc = flds.fspc;
-                    if (fspc != null and fspc.?.len >= 5) {
-                        ex.refs = try applyControl(a, SpatialRef, ex.refs, f.refs, fspc.?);
+                    if (updateControl(flds.fspc)) |fspc| {
+                        ex.refs = try applyControl(a, SpatialRef, ex.refs, f.refs, fspc);
                     } else if (flds.fspt != null) {
                         ex.refs = f.refs;
                     }
                     // FFPC = indexed insert/delete/modify of the FFPT list (§8.4.2.2,
                     // identical structure to FSPC); a bare FFPT with no FFPC is a full
                     // replace of the feature-to-feature pointers.
-                    const ffpc = flds.ffpc;
-                    if (ffpc != null and ffpc.?.len >= 5) {
-                        ex.frefs = try applyControl(a, FeatureRef, ex.frefs, f.frefs, ffpc.?);
+                    if (updateControl(flds.ffpc)) |ffpc| {
+                        ex.frefs = try applyControl(a, FeatureRef, ex.frefs, f.frefs, ffpc);
                     } else if (flds.ffpt != null) {
                         ex.frefs = f.frefs;
                     }

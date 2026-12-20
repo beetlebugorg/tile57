@@ -489,15 +489,13 @@ fn markPhrase(a: std.mem.Allocator, cls: []const u8, rows: []const Row) ?[]const
     const shp = decodedOrNull(a, rows, "BOYSHP") orelse decodedOrNull(a, rows, "BCNSHP") orelse decodedOrNull(a, rows, "TOPSHP");
     const cat = decodedOrNull(a, rows, "CATLAM") orelse decodedOrNull(a, rows, "CATCAM");
     var lead: ?[]const u8 = null;
-    if (col != null and shp != null) {
-        lead = std.fmt.allocPrint(a, "{s} {s}", .{ lowered(a, col.?), shp.? }) catch null;
-    } else if (col) |c| {
-        lead = lowered(a, c);
+    if (col) |c| {
+        lead = if (shp) |sh| std.fmt.allocPrint(a, "{s} {s}", .{ lowered(a, c), sh }) catch null else lowered(a, c);
     } else if (shp) |sh| {
         lead = sh;
     }
-    if (lead != null and cat != null)
-        return std.fmt.allocPrint(a, "{s} — {s} · {s}", .{ name, lead.?, cat.? }) catch null;
+    if (lead) |l| if (cat) |c|
+        return std.fmt.allocPrint(a, "{s} — {s} · {s}", .{ name, l, c }) catch null;
     if (lead) |l| return std.fmt.allocPrint(a, "{s} — {s}", .{ name, l }) catch null;
     if (cat) |c| return std.fmt.allocPrint(a, "{s} — {s}", .{ name, c }) catch null;
     return null;

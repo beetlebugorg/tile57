@@ -146,7 +146,7 @@ pub fn renderMltTileSurface(bytes: []const u8, z: u8, x: u32, y: u32, palette: r
     try surf.beginScene(z);
     if (mlt.decode(a, bytes)) |layers| {
         vs.setTile(z, x, y);
-        scene.replayTile(a, surf, layers) catch {};
+        scene.replayTile(a, surf, layers) catch |err| reportTileLost(z, x, y, err);
     } else |_| {} // an undecodable tile paints nothing, not an error
     _ = try surf.endScene(a);
 }
@@ -782,6 +782,13 @@ pub fn openPmtilesPath(io: std.Io, path: []const u8) !*Chart {
     src.source_path = gpa.dupe(u8, path) catch null;
     attachEmbeddedCoverage(src);
     return src;
+}
+
+// A tile whose data the surface cannot replay renders without that tile's
+// features. The render goes on, and this line reports the lost tile, in the
+// form the composed path uses.
+fn reportTileLost(z: u8, x: u32, y: u32, err: anyerror) void {
+    std.debug.print("TILE LOST z{d}/{d}/{d}: replay FAILED ({s})\n", .{ z, x, y, @errorName(err) });
 }
 
 // Parse (+ apply updates) + portray one cell into a CellBackend. Reads the bytes
@@ -3221,10 +3228,18 @@ pub const Chart = struct {
 
         const pt: f32 = @floatCast(256.0 * std.math.pow(f64, 2.0, zoom - @round(zoom)));
         var vt = scene.ViewTiles.init(lon, lat, zoom, w, h, pt);
+        var failed: usize = 0;
+        var total: usize = 0;
+        var last_err: []const u8 = "";
         while (vt.next()) |t| {
+            total += 1;
             const key = GeomKey{ .handle = @intFromPtr(self), .z = t.z, .x = t.x, .y = t.y };
             if (geomGet(key) == null) {
-                const built = self.renderTileGpuScene(t.z, t.x, t.y, palette, settings, pixel_ratio) catch continue;
+                const built = self.renderTileGpuScene(t.z, t.x, t.y, palette, settings, pixel_ratio) catch |err| {
+                    failed += 1;
+                    last_err = @errorName(err);
+                    continue;
+                };
                 geomPut(key, built);
             }
             if (geomGet(key)) |g| {
@@ -3232,6 +3247,7 @@ pub const Chart = struct {
                 cands.appendSlice(sa, g.candidates) catch {};
             }
         }
+        if (failed > 0) std.debug.print("gpu scene z{d}: {d}/{d} tiles FAILED ({s}) — tile-shaped holes\n", .{ vt.z, failed, total, last_err });
 
         // Labels: box every candidate at the view zoom and declutter across the
         // WHOLE view at once, so a name never repeats across a seam. Cheap — no
@@ -3274,11 +3290,11 @@ pub const Chart = struct {
         try surf.beginScene(z);
         switch (self.backend) {
             .reader => |*rd| {
-                if (self.viewTileLayers(rd, z, x, y)) |layers| scene.replayTile(sa, surf, layers) catch {};
+                if (self.viewTileLayers(rd, z, x, y)) |layers| scene.replayTile(sa, surf, layers) catch |err| reportTileLost(z, x, y, err);
             },
             .cell => |*cb2| {
                 const one = [_]scene.CellRef{cellRef(cb2)};
-                scene.appendTile(surf, sa, &one, z, x, y, self.pick_attrs) catch {};
+                scene.appendTile(surf, sa, &one, z, x, y, self.pick_attrs) catch |err| reportTileLost(z, x, y, err);
             },
             .cells => return error.Unsupported,
         }
@@ -3386,7 +3402,7 @@ pub const Chart = struct {
             .reader => |*rd| {
                 if (self.viewTileLayers(rd, z, x, y)) |layers| {
                     vs.setTile(z, x, y);
-                    scene.replayTile(a, surf, layers) catch {};
+                    scene.replayTile(a, surf, layers) catch |err| reportTileLost(z, x, y, err);
                 }
             },
             .cell => |*cb2| {
@@ -3402,7 +3418,7 @@ pub const Chart = struct {
                     .feat_bbox = cb2.feat_bbox,
                 }};
                 vs.setTile(z, x, y);
-                scene.appendTile(surf, a, &one, z, x, y, self.pick_attrs) catch {};
+                scene.appendTile(surf, a, &one, z, x, y, self.pick_attrs) catch |err| reportTileLost(z, x, y, err);
             },
             .cells => return error.Unsupported,
         }
@@ -4506,7 +4522,11 @@ pub fn bakeArchive(
             defer all.deinit(gpa);
             all.appendSlice(gpa, backs.items) catch {};
             all.appendSlice(gpa, carry_backs.items) catch {};
-            baker.bakeBand(band, all.items, backs.items.len, floor, null, progress, user) catch {};
+            baker.bakeBand(band, all.items, backs.items.len, floor, null, progress, user) catch |err| {
+                // The bake keeps going, as it does for a lost chart. This line
+                // is the report: a band absent from the archive reads as empty.
+                std.debug.print("BAND LOST {s}: bake FAILED ({s})\n", .{ @tagName(band), @errorName(err) });
+            };
         }
         // Fill-down: this band fills its below-window zooms where it is the
         // coarsest band covering the ground (no strictly-coarser band's footprint
@@ -4525,7 +4545,9 @@ pub fn bakeArchive(
             for (backs.items) |be| {
                 if (!bake_enc.coveredByCoarser(be.bounds, coarser.items)) fd.append(gpa, be) catch {};
             }
-            if (fd.items.len > 0) baker.bakeFillDown(band, fd.items, coarser.items, progress, user) catch {};
+            if (fd.items.len > 0) baker.bakeFillDown(band, fd.items, coarser.items, progress, user) catch |err| {
+                std.debug.print("BAND LOST {s}: fill-down FAILED ({s})\n", .{ @tagName(band), @errorName(err) });
+            };
         }
         // The carry block's ride ends here; the own block becomes the NEXT pass's
         // carry (deferred) or is freed with it.
