@@ -6,7 +6,8 @@
 # adds the page of the live demo and keeps the old anchors of the headings.
 # The plugin docs/fm/reference.tcl makes the pages of the reference from
 # docs/reference/*.tcl. The docs workflow builds the demo app into
-# docs/static/demo-app/.
+# docs/static/demo-app/, and renders the pictures of docs/docs/img/gen/
+# with scripts/docs-images.sh.
 format  1
 title   tile57
 url     https://beetlebug.org/tile57/
@@ -27,10 +28,31 @@ assets {
     docs/static/demo-app             demo-app
 }
 pages {
+    group Start
     docs/docs/intro.md               ""                     Introduction
     docs/docs/installation.md        installation/          Installation
     docs/docs/getting-started.md     getting-started/       "Getting started"
     docs/docs/cli.md                 cli/                   "The CLI"
+    group Concepts
+    docs/docs/concepts/charts.md     concepts/charts/       "Charts and cells"
+    docs/docs/concepts/scales.md     concepts/scales/       "Scales and zoom levels"
+    docs/docs/concepts/bake.md       concepts/bake/         "The bake and the compositor"
+    docs/docs/concepts/portrayal.md  concepts/portrayal/    "Portrayal and display settings"
+    docs/docs/concepts/performance.md concepts/performance/ "Memory and speed"
+    docs/docs/architecture.md        architecture/          Architecture
+    docs/docs/tile-schema.md         tile-schema/           "Tile schema"
+    group Guides
+    docs/docs/guides/web-map.md      guides/web-map/        "Serve tiles to a web map"
+    docs/docs/guides/render-images.md guides/render-images/ "Render PNG and PDF"
+    docs/docs/guides/c-program.md    guides/c-program/      "Use the C API in a C program"
+    docs/docs/guides/bindings.md     guides/bindings/       "Use the bindings"
+    docs/docs/guides/enc-root.md     guides/enc-root/       "Bake an ENC_ROOT"
+    docs/docs/guides/embed.md        guides/embed/          "Embed tile57 in an app"
+    docs/docs/rendering.md           rendering/             "Draw with your own renderer"
+    docs/docs/gpu-rendering.md       gpu-rendering/         "GPU rendering"
+    docs/docs/raster-charts.md       raster-charts/         "Raster charts"
+    docs/docs/wasm.md                wasm/                  WebAssembly
+    docs/docs/guides/troubleshoot.md guides/troubleshoot/   Troubleshoot
     group {Zig API}
     docs/docs/zig-api.md             zig-api/               "Zig API"
     docs/docs/zig/errors-lifecycle.md zig-api/errors-lifecycle/ "Errors and lifecycle"
@@ -49,12 +71,8 @@ pages {
     docs/docs/api/assets.md          c-api/assets/          "Portrayal assets"
     docs/docs/api/style.md           c-api/style/           "MapLibre style"
     group More
-    docs/docs/architecture.md        architecture/          Architecture
-    docs/docs/rendering.md           rendering/             Rendering
-    docs/docs/gpu-rendering.md       gpu-rendering/         "GPU rendering"
-    docs/docs/tile-schema.md         tile-schema/           "Tile schema"
-    docs/docs/raster-charts.md       raster-charts/         "Raster charts"
-    docs/docs/wasm.md                wasm/                  WebAssembly
+    docs/docs/glossary.md            glossary/              Glossary
+    docs/docs/faq.md                 faq/                   FAQ
     docs/docs/limitations.md         limitations/           "Known limitations"
     docs/docs/contributing.md        contributing/          Contributing
 }

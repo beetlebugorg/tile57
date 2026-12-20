@@ -179,7 +179,9 @@ proc pages {list} {
     }
     set idx [dict create src "" page reference/ group Reference label Reference body $h \
         description "The commands of the tile57 program and the functions of the C API."]
-    # The index goes at the end of the menu.
-    lappend list $idx
+    # The index goes after the guides: before the first page of the group
+    # Zig API, else at the end of the menu.
+    set at [lsearch -exact [lmap p $list { dict get $p group }] "Zig API"]
+    if {$at < 0} { lappend list $idx } else { set list [linsert $list $at $idx] }
     return $list
 }
