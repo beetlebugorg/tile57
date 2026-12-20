@@ -281,26 +281,60 @@ pub const DecodedLayer = struct {
     features: []DecodedFeature,
 };
 
+/// The error of a tile that does not follow the MVT wire format.
+pub const DecodeError = error{BadTile};
+
+/// Reads protobuf fields from untrusted bytes. Each read checks the buffer
+/// bounds and returns error.BadTile on bad input.
 const Reader = struct {
     buf: []const u8,
     pos: usize = 0,
 
-    fn varint(r: *Reader) u64 {
+    fn more(r: *const Reader) bool {
+        return r.pos < r.buf.len;
+    }
+
+    /// A base-128 varint of at most 10 bytes. The 10th byte holds bit 63
+    /// only, so a value above 1 there is an overflow.
+    fn varint(r: *Reader) DecodeError!u64 {
         var result: u64 = 0;
-        var shift: u6 = 0;
-        while (true) {
+        var n: u32 = 0;
+        while (n < 10) : (n += 1) {
+            if (r.pos >= r.buf.len) return error.BadTile;
             const b = r.buf[r.pos];
             r.pos += 1;
-            result |= @as(u64, b & 0x7F) << shift;
-            if (b & 0x80 == 0) break;
-            shift += 7;
+            if (n == 9 and b > 1) return error.BadTile;
+            result |= @as(u64, b & 0x7F) << @intCast(n * 7);
+            if (b & 0x80 == 0) return result;
         }
-        return result;
+        return error.BadTile;
     }
-    fn bytes(r: *Reader, n: usize) []const u8 {
-        const s = r.buf[r.pos .. r.pos + n];
-        r.pos += n;
+
+    fn varint32(r: *Reader) DecodeError!u32 {
+        return std.math.cast(u32, try r.varint()) orelse error.BadTile;
+    }
+
+    fn bytes(r: *Reader, n: u64) DecodeError![]const u8 {
+        if (n > r.buf.len - r.pos) return error.BadTile;
+        const len: usize = @intCast(n);
+        const s = r.buf[r.pos..][0..len];
+        r.pos += len;
         return s;
+    }
+
+    /// The bytes of a length-delimited field.
+    fn lenDelim(r: *Reader) DecodeError![]const u8 {
+        return r.bytes(try r.varint());
+    }
+
+    fn skip(r: *Reader, wire: u64) DecodeError!void {
+        switch (wire) {
+            0 => _ = try r.varint(),
+            1 => _ = try r.bytes(8),
+            2 => _ = try r.lenDelim(),
+            5 => _ = try r.bytes(4),
+            else => return error.BadTile,
+        }
     }
 };
 
@@ -309,67 +343,48 @@ fn unzig(u: u64) i64 {
     return i ^ -@as(i64, @intCast(u & 1));
 }
 
-/// Decode for tests. Everything is allocated in `a` (use an arena).
-pub fn decode(a: Allocator, data: []const u8) ![]DecodedLayer {
+/// Decodes a tile. Everything is allocated in `a` (use an arena). The input
+/// is untrusted: a malformed tile gives error.BadTile.
+pub fn decode(a: Allocator, data: []const u8) (DecodeError || Allocator.Error)![]DecodedLayer {
     var layers = std.ArrayList(DecodedLayer).empty;
     var r = Reader{ .buf = data };
-    while (r.pos < data.len) {
-        const tag = r.varint();
+    while (r.more()) {
+        const tag = try r.varint();
         const field = tag >> 3;
         const wire = tag & 7;
         if (field == 3 and wire == 2) {
-            const len = r.varint();
-            const lay = try decodeLayer(a, r.bytes(@intCast(len)));
+            const lay = try decodeLayer(a, try r.lenDelim());
             try layers.append(a, lay);
-        } else skip(&r, wire);
+        } else try r.skip(wire);
     }
     return layers.items;
 }
 
-fn skip(r: *Reader, wire: u64) void {
-    switch (wire) {
-        0 => _ = r.varint(),
-        2 => {
-            const n = r.varint();
-            _ = r.bytes(@intCast(n));
-        },
-        5 => r.pos += 4,
-        1 => r.pos += 8,
-        else => {},
-    }
-}
-
-fn decodeLayer(a: Allocator, data: []const u8) !DecodedLayer {
+fn decodeLayer(a: Allocator, data: []const u8) (DecodeError || Allocator.Error)!DecodedLayer {
     var name: []const u8 = "";
     var extent: u32 = 4096;
     var keys = std.ArrayList([]const u8).empty;
     var values = std.ArrayList(Value).empty;
     var feat_bufs = std.ArrayList([]const u8).empty;
     var r = Reader{ .buf = data };
-    while (r.pos < data.len) {
-        const tag = r.varint();
+    while (r.more()) {
+        const tag = try r.varint();
         const field = tag >> 3;
         const wire = tag & 7;
+        const want: u64 = switch (field) {
+            15, 5 => 0,
+            1, 2, 3, 4 => 2,
+            else => wire,
+        };
+        if (wire != want) return error.BadTile;
         switch (field) {
-            15 => _ = r.varint(),
-            1 => {
-                const n = r.varint();
-                name = r.bytes(@intCast(n));
-            },
-            2 => {
-                const n = r.varint();
-                try feat_bufs.append(a, r.bytes(@intCast(n)));
-            },
-            3 => {
-                const n = r.varint();
-                try keys.append(a, r.bytes(@intCast(n)));
-            },
-            4 => {
-                const n = r.varint();
-                try values.append(a, try decodeValue(r.bytes(@intCast(n))));
-            },
-            5 => extent = @intCast(r.varint()),
-            else => skip(&r, wire),
+            15 => _ = try r.varint(),
+            1 => name = try r.lenDelim(),
+            2 => try feat_bufs.append(a, try r.lenDelim()),
+            3 => try keys.append(a, try r.lenDelim()),
+            4 => try values.append(a, try decodeValue(try r.lenDelim())),
+            5 => extent = try r.varint32(),
+            else => try r.skip(wire),
         }
     }
     var feats = std.ArrayList(DecodedFeature).empty;
@@ -379,64 +394,78 @@ fn decodeLayer(a: Allocator, data: []const u8) !DecodedLayer {
     return .{ .name = name, .extent = extent, .features = feats.items };
 }
 
-fn decodeValue(data: []const u8) !Value {
+fn decodeValue(data: []const u8) DecodeError!Value {
     var r = Reader{ .buf = data };
-    const tag = r.varint();
+    const tag = try r.varint();
     const field = tag >> 3;
+    const wire = tag & 7;
     return switch (field) {
-        1 => .{ .string = r.bytes(@intCast(r.varint())) },
-        2 => blk: {
-            const bits = std.mem.readInt(u32, data[r.pos..][0..4], .little);
-            break :blk .{ .float = @bitCast(bits) };
-        },
-        3 => blk: {
-            const bits = std.mem.readInt(u64, data[r.pos..][0..8], .little);
-            break :blk .{ .double = @bitCast(bits) };
-        },
-        4 => .{ .int = @bitCast(r.varint()) },
-        5 => .{ .uint = r.varint() },
-        7 => .{ .boolean = r.varint() != 0 },
+        1 => if (wire != 2) error.BadTile else .{ .string = try r.lenDelim() },
+        2 => if (wire != 5) error.BadTile else .{ .float = @bitCast(std.mem.readInt(u32, (try r.bytes(4))[0..4], .little)) },
+        3 => if (wire != 1) error.BadTile else .{ .double = @bitCast(std.mem.readInt(u64, (try r.bytes(8))[0..8], .little)) },
+        4 => if (wire != 0) error.BadTile else .{ .int = @bitCast(try r.varint()) },
+        5 => if (wire != 0) error.BadTile else .{ .uint = try r.varint() },
+        7 => if (wire != 0) error.BadTile else .{ .boolean = (try r.varint()) != 0 },
         else => .{ .int = 0 },
     };
 }
 
-fn decodeFeature(a: Allocator, data: []const u8, keys: [][]const u8, values: []Value) !DecodedFeature {
+/// The varints of a packed field, as u32.
+fn packed32(a: Allocator, list: *std.ArrayList(u32), data: []const u8) (DecodeError || Allocator.Error)!void {
+    var p = Reader{ .buf = data };
+    while (p.more()) try list.append(a, try p.varint32());
+}
+
+fn decodeFeature(a: Allocator, data: []const u8, keys: []const []const u8, values: []const Value) (DecodeError || Allocator.Error)!DecodedFeature {
     var gt: GeomType = .unknown;
     var tags = std.ArrayList(u32).empty;
     var geom = std.ArrayList(u32).empty;
     var r = Reader{ .buf = data };
-    while (r.pos < data.len) {
-        const tag = r.varint();
+    while (r.more()) {
+        const tag = try r.varint();
         const field = tag >> 3;
         const wire = tag & 7;
+        const want: u64 = switch (field) {
+            1, 3 => 0,
+            2, 4 => 2,
+            else => wire,
+        };
+        if (wire != want) return error.BadTile;
         switch (field) {
-            1 => _ = r.varint(),
-            2 => {
-                const n = r.varint();
-                const end = r.pos + @as(usize, @intCast(n));
-                while (r.pos < end) try tags.append(a, @intCast(r.varint()));
+            1 => _ = try r.varint(),
+            2 => try packed32(a, &tags, try r.lenDelim()),
+            3 => gt = switch (try r.varint()) {
+                0 => .unknown,
+                1 => .point,
+                2 => .linestring,
+                3 => .polygon,
+                else => return error.BadTile,
             },
-            3 => gt = @fromBackingInt(@intCast(r.varint())),
-            4 => {
-                const n = r.varint();
-                const end = r.pos + @as(usize, @intCast(n));
-                while (r.pos < end) try geom.append(a, @intCast(r.varint()));
-            },
-            else => skip(&r, wire),
+            4 => try packed32(a, &geom, try r.lenDelim()),
+            else => try r.skip(wire),
         }
     }
-    // properties
+    // Properties: key and value index pairs.
+    if (tags.items.len % 2 != 0) return error.BadTile;
     var props = std.ArrayList(Prop).empty;
     var i: usize = 0;
-    while (i + 1 < tags.items.len) : (i += 2) {
-        try props.append(a, .{ .key = keys[tags.items[i]], .value = values[tags.items[i + 1]] });
+    while (i < tags.items.len) : (i += 2) {
+        const ki = tags.items[i];
+        const vi = tags.items[i + 1];
+        if (ki >= keys.len or vi >= values.len) return error.BadTile;
+        try props.append(a, .{ .key = keys[ki], .value = values[vi] });
     }
-    // geometry
     const parts = try decodeGeometry(a, gt, geom.items);
     return .{ .geom_type = gt, .parts = parts, .properties = props.items };
 }
 
-fn decodeGeometry(a: Allocator, gt: GeomType, g: []const u32) ![][]Point {
+/// Adds a zigzag delta to a coordinate. A result outside i32 is a bad tile.
+fn step(c: i32, delta: u32) DecodeError!i32 {
+    const v = @as(i64, c) + unzig(delta);
+    return std.math.cast(i32, v) orelse error.BadTile;
+}
+
+fn decodeGeometry(a: Allocator, gt: GeomType, g: []const u32) (DecodeError || Allocator.Error)![][]Point {
     var parts = std.ArrayList([]Point).empty;
     var cur = std.ArrayList(Point).empty;
     var cx: i32 = 0;
@@ -447,30 +476,22 @@ fn decodeGeometry(a: Allocator, gt: GeomType, g: []const u32) ![][]Point {
         const count = g[i] >> 3;
         i += 1;
         switch (command) {
-            1 => { // MoveTo
+            1, 2 => { // MoveTo, LineTo
+                if (count > (g.len - i) / 2) return error.BadTile;
                 var k: u32 = 0;
                 while (k < count) : (k += 1) {
-                    if (gt != .point and cur.items.len > 0) {
+                    if (command == 1 and gt != .point and cur.items.len > 0) {
                         try parts.append(a, cur.items);
                         cur = std.ArrayList(Point).empty;
                     }
-                    cx += @intCast(unzig(g[i]));
-                    cy += @intCast(unzig(g[i + 1]));
-                    i += 2;
-                    try cur.append(a, .{ .x = cx, .y = cy });
-                }
-            },
-            2 => { // LineTo
-                var k: u32 = 0;
-                while (k < count) : (k += 1) {
-                    cx += @intCast(unzig(g[i]));
-                    cy += @intCast(unzig(g[i + 1]));
+                    cx = try step(cx, g[i]);
+                    cy = try step(cy, g[i + 1]);
                     i += 2;
                     try cur.append(a, .{ .x = cx, .y = cy });
                 }
             },
             7 => {}, // ClosePath: ring implicitly closed
-            else => {},
+            else => return error.BadTile,
         }
     }
     if (cur.items.len > 0) try parts.append(a, cur.items);
@@ -724,4 +745,127 @@ test "orientAreaRings keeps disjoint parts as separate exteriors (multipolygon)"
     try std.testing.expectEqual(@as(usize, 2), out.len);
     try std.testing.expect(ringSignedArea(out[0]) > 0);
     try std.testing.expect(ringSignedArea(out[1]) > 0);
+}
+
+fn expectBadTile(bytes: []const u8) !void {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    try std.testing.expectError(error.BadTile, decode(arena.allocator(), bytes));
+}
+
+/// A tile with one layer that holds `feat` as its only feature, plus one key
+/// and one value.
+fn oneFeatureTile(buf: []u8, feat: []const u8) []const u8 {
+    var layer: [256]u8 = undefined;
+    var n: usize = 0;
+    for ([_]u8{ 0x0A, 1, 'l', 0x1A, 1, 'k', 0x22, 2, 0x28, 1 }) |b| {
+        layer[n] = b;
+        n += 1;
+    }
+    layer[n] = 0x12;
+    layer[n + 1] = @intCast(feat.len);
+    n += 2;
+    @memcpy(layer[n..][0..feat.len], feat);
+    n += feat.len;
+    buf[0] = 0x1A;
+    buf[1] = @intCast(n);
+    @memcpy(buf[2..][0..n], layer[0..n]);
+    return buf[0 .. n + 2];
+}
+
+test "decode rejects a truncated varint" {
+    try expectBadTile(&.{0x80});
+    try expectBadTile(&.{ 0x1A, 0xFF });
+}
+
+test "decode rejects a varint of more than 64 bits" {
+    try expectBadTile(&.{ 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x02 });
+    try expectBadTile(&.{ 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x01 });
+}
+
+test "decode rejects a length past the end of the buffer" {
+    try expectBadTile(&.{ 0x1A, 0x05, 0x0A });
+    try expectBadTile(&.{ 0x1A, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x01 });
+    // A fixed64 and a fixed32 field with too few bytes.
+    try expectBadTile(&.{ 0x09, 1, 2, 3 });
+    try expectBadTile(&.{ 0x0D, 1, 2 });
+    // A float value with too few bytes.
+    try expectBadTile(&.{ 0x1A, 0x04, 0x22, 0x02, 0x15, 0x00 });
+}
+
+test "decode rejects a bad wire type" {
+    try expectBadTile(&.{0x1B}); // wire type 3
+    try expectBadTile(&.{ 0x1A, 0x02, 0x08, 0x01 }); // layer name as a varint
+}
+
+test "decode rejects a bad key or value index" {
+    var buf: [300]u8 = undefined;
+    // Feature tags [1, 0]: key index 1 with one key.
+    try expectBadTile(oneFeatureTile(&buf, &.{ 0x12, 2, 1, 0 }));
+    // Feature tags [0, 1]: value index 1 with one value.
+    try expectBadTile(oneFeatureTile(&buf, &.{ 0x12, 2, 0, 1 }));
+    // An odd count of tags.
+    try expectBadTile(oneFeatureTile(&buf, &.{ 0x12, 1, 0 }));
+    // A geometry type out of range.
+    try expectBadTile(oneFeatureTile(&buf, &.{ 0x18, 9 }));
+    // Tags [0, 0] are good.
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const dec = try decode(arena.allocator(), oneFeatureTile(&buf, &.{ 0x12, 2, 0, 0 }));
+    try std.testing.expectEqual(@as(usize, 1), dec[0].features[0].properties.len);
+}
+
+test "decode rejects bad geometry commands" {
+    var buf: [300]u8 = undefined;
+    // MoveTo with a count of 2 and one coordinate pair.
+    try expectBadTile(oneFeatureTile(&buf, &.{ 0x18, 1, 0x22, 3, 0x11, 2, 2 }));
+    // An unknown command id.
+    try expectBadTile(oneFeatureTile(&buf, &.{ 0x18, 1, 0x22, 1, 0x0B }));
+    // Deltas that go past the i32 range: MoveTo(+max), LineTo(+max).
+    try expectBadTile(oneFeatureTile(&buf, &.{
+        0x18, 2,    0x22, 14,
+        0x09, 0xFE, 0xFF, 0xFF,
+        0xFF, 0x0F, 0x00, 0x0A,
+        0xFE, 0xFF, 0xFF, 0xFF,
+        0x0F, 0x00,
+    }));
+}
+
+test "decode survives truncated and changed copies of a good tile" {
+    const a = std.testing.allocator;
+    const pt_parts = [_][]const Point{&.{.{ .x = 100, .y = 200 }}};
+    const line_parts = [_][]const Point{&.{ .{ .x = 0, .y = 0 }, .{ .x = 10, .y = 5 }, .{ .x = -3, .y = 7 } }};
+    const feats = [_]Feature{
+        .{ .geom_type = .point, .parts = &pt_parts, .properties = &.{
+            .{ .key = "class", .value = .{ .string = "BOYLAT" } },
+            .{ .key = "f", .value = .{ .float = 1.5 } },
+            .{ .key = "d", .value = .{ .double = 0.5 } },
+        } },
+        .{ .geom_type = .linestring, .parts = &line_parts, .properties = &.{
+            .{ .key = "u", .value = .{ .uint = 7 } },
+            .{ .key = "b", .value = .{ .boolean = true } },
+        } },
+    };
+    const layers = [_]Layer{.{ .name = "test", .features = &feats }};
+    const bytes = try encode(a, .{ .layers = &layers });
+    defer a.free(bytes);
+
+    var arena = std.heap.ArenaAllocator.init(a);
+    defer arena.deinit();
+    // Every prefix: a good decode or BadTile, and no panic.
+    for (0..bytes.len) |n| {
+        _ = arena.reset(.retain_capacity);
+        _ = decode(arena.allocator(), bytes[0..n]) catch |e| try std.testing.expectEqual(error.BadTile, e);
+    }
+    // Random changes to random bytes.
+    const copy = try a.dupe(u8, bytes);
+    defer a.free(copy);
+    var prng = std.Random.DefaultPrng.init(0x5EED);
+    const rnd = prng.random();
+    for (0..2000) |_| {
+        @memcpy(copy, bytes);
+        for (0..1 + rnd.uintLessThan(usize, 4)) |_| copy[rnd.uintLessThan(usize, copy.len)] = rnd.int(u8);
+        _ = arena.reset(.retain_capacity);
+        _ = decode(arena.allocator(), copy) catch |e| try std.testing.expectEqual(error.BadTile, e);
+    }
 }
