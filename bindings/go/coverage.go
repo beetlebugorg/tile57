@@ -18,14 +18,18 @@ static tile57_status t57CoverageGo(tile57_chart *chart, void *handle, tile57_err
 import "C"
 
 import (
+	"math"
 	"runtime/cgo"
 	"unsafe"
 )
 
 //export tile57GoCoverageRing
 func tile57GoCoverageRing(ctx unsafe.Pointer, lonlat *C.double, npts C.size_t) {
-	rings, ok := cgo.Handle(uintptr(ctx)).Value().(*[][][2]float64)
-	if !ok || npts == 0 {
+	if ctx == nil || lonlat == nil || npts == 0 || uint64(npts) > uint64(math.MaxInt/2) {
+		return
+	}
+	rings, ok := (*(*cgo.Handle)(ctx)).Value().(*[][][2]float64)
+	if !ok || rings == nil {
 		return
 	}
 	pts := unsafe.Slice(lonlat, int(npts)*2)
@@ -50,7 +54,7 @@ func (s *Source) Coverage() ([][][2]float64, error) {
 	h := cgo.NewHandle(&rings)
 	defer h.Delete()
 	var cerr C.tile57_error
-	if st := C.t57CoverageGo(s.ptr, unsafe.Pointer(h), &cerr); st != C.TILE57_OK { //nolint:govet // cgo.Handle as void* ctx
+	if st := C.t57CoverageGo(s.ptr, unsafe.Pointer(&h), &cerr); st != C.TILE57_OK {
 		return nil, statusError(st, &cerr)
 	}
 	return rings, nil

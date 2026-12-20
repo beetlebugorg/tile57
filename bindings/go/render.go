@@ -49,7 +49,7 @@ func (s *Source) PNG(lon, lat, zoom float64, width, height uint32, m Mariner) ([
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.ptr == nil {
-		return nil, fmt.Errorf("tile57: PNG on a closed Source")
+		return nil, fmt.Errorf("tile57: PNG on a closed Source: %w", ErrSourceClosed)
 	}
 	var ar cArena
 	defer ar.free()
@@ -70,7 +70,7 @@ func (s *Source) Query(lon, lat, zoom float64) ([]PickedFeature, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.ptr == nil {
-		return nil, fmt.Errorf("tile57: Query on a closed Source")
+		return nil, fmt.Errorf("tile57: Query on a closed Source: %w", ErrSourceClosed)
 	}
 	var feats []PickedFeature
 	h := cgo.NewHandle(&feats)
@@ -92,7 +92,7 @@ func (c *ComposeSource) PNG(lon, lat, zoom float64, width, height uint32, m Mari
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.ptr == nil {
-		return nil, fmt.Errorf("tile57: PNG on a closed ComposeSource")
+		return nil, fmt.Errorf("tile57: PNG on a closed ComposeSource: %w", ErrSourceClosed)
 	}
 	var ar cArena
 	defer ar.free()
@@ -118,12 +118,17 @@ type PickedFeature struct {
 //export tile57GoQueryFeature
 func tile57GoQueryFeature(ctx unsafe.Pointer, cls *C.char, clsLen C.size_t,
 	s57 *C.char, s57Len C.size_t, chart *C.char, chartLen C.size_t) {
-	h := *(*cgo.Handle)(ctx)
-	out := h.Value().(*[]PickedFeature)
+	if ctx == nil {
+		return
+	}
+	out, ok := (*(*cgo.Handle)(ctx)).Value().(*[]PickedFeature)
+	if !ok || out == nil {
+		return
+	}
 	*out = append(*out, PickedFeature{
-		Class: C.GoStringN(cls, C.int(clsLen)),
-		S57:   C.GoStringN(s57, C.int(s57Len)),
-		Chart: C.GoStringN(chart, C.int(chartLen)),
+		Class: goStringN(cls, clsLen),
+		S57:   goStringN(s57, s57Len),
+		Chart: goStringN(chart, chartLen),
 	})
 }
 
@@ -134,7 +139,7 @@ func (c *ComposeSource) Query(lon, lat, zoom float64) ([]PickedFeature, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.ptr == nil {
-		return nil, fmt.Errorf("tile57: Query on a closed ComposeSource")
+		return nil, fmt.Errorf("tile57: Query on a closed ComposeSource: %w", ErrSourceClosed)
 	}
 	var feats []PickedFeature
 	h := cgo.NewHandle(&feats)

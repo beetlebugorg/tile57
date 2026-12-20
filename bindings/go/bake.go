@@ -23,7 +23,10 @@ import (
 //
 //export tile57GoBakeProgress
 func tile57GoBakeProgress(ctx unsafe.Pointer, done, total C.uint32_t) C.bool {
-	if fn, ok := cgo.Handle(uintptr(ctx)).Value().(func(int, int)); ok && fn != nil {
+	if ctx == nil {
+		return C.bool(true)
+	}
+	if fn, ok := (*(*cgo.Handle)(ctx)).Value().(func(int, int)); ok && fn != nil {
 		fn(int(done), int(total))
 	}
 	return C.bool(true)
@@ -81,7 +84,10 @@ func BakeTree(inDir, outDir string, workers int, onProgress func(done, total int
 		h := cgo.NewHandle(onProgress)
 		defer h.Delete()
 		cb = C.tile57_bake_progress(C.tile57GoBakeProgress)
-		ctx = unsafe.Pointer(h) //nolint:govet // cgo.Handle passed as the void* ctx, retrieved verbatim
+		// The address of the handle, not the handle as a pointer: the
+		// runtime/cgo documentation gives this form for a void* context. The C
+		// call uses it only while it runs.
+		ctx = unsafe.Pointer(&h)
 	}
 	var baked C.uint32_t
 	var cerr C.tile57_error

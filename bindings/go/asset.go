@@ -58,8 +58,5 @@ func BakeAssets(catalogDir string) (Assets, error) {
 // WITHOUT freeing it (the whole tile57_assets is freed at once by
 // tile57_assets_free). (nil for an empty/NULL buffer.)
 func copyBytes(p *C.uint8_t, n C.size_t) []byte {
-	if p == nil || n == 0 {
-		return nil
-	}
-	return C.GoBytes(unsafe.Pointer(p), C.int(n))
+	return cCopy(unsafe.Pointer(p), n)
 }

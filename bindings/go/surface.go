@@ -127,9 +127,9 @@ type LocalPoint struct{ X, Y float32 }
 
 // SurfaceFeature tags the draw calls that belong to one S-57 feature.
 type SurfaceFeature struct {
-	Class   string  // object-class acronym ("" if none)
-	Scamin  int64   // SCAMIN 1:N denominator (<= 0 → always visible)
-	DisplayPriority int32   // S-52 draw priority (S-101 DrawingPriority, 0..30)
+	Class           string          // object-class acronym ("" if none)
+	Scamin          int64           // SCAMIN 1:N denominator (<= 0 → always visible)
+	DisplayPriority int32           // S-52 draw priority (S-101 DrawingPriority, 0..30)
 	DisplayPlane    DisplayPlane    // S-101 DisplayPlane; outranks DisplayPriority in paint order
 	DisplayCategory DisplayCategory // the display category the feature came in on
 }
@@ -178,7 +178,7 @@ func (c *ComposeSource) Surface(lon, lat, zoom float64, width, height uint32, m 
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.ptr == nil {
-		return fmt.Errorf("tile57: Surface on a closed ComposeSource")
+		return fmt.Errorf("tile57: Surface on a closed ComposeSource: %w", ErrSourceClosed)
 	}
 	var ar cArena
 	defer ar.free()
@@ -198,7 +198,7 @@ func (s *Source) Surface(lon, lat, zoom float64, width, height uint32, m Mariner
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.ptr == nil {
-		return fmt.Errorf("tile57: Surface on a closed Source")
+		return fmt.Errorf("tile57: Surface on a closed Source: %w", ErrSourceClosed)
 	}
 	var ar cArena
 	defer ar.free()
@@ -220,7 +220,7 @@ func (s *Source) TileSurface(z uint8, x, y uint32, m Mariner, cb *SurfaceFuncs) 
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.ptr == nil {
-		return fmt.Errorf("tile57: TileSurface on a closed Source")
+		return fmt.Errorf("tile57: TileSurface on a closed Source: %w", ErrSourceClosed)
 	}
 	var ar cArena
 	defer ar.free()
@@ -237,8 +237,15 @@ func (s *Source) TileSurface(z uint8, x, y uint32, m Mariner, cb *SurfaceFuncs) 
 
 // --- exported callback bridges ---------------------------------------------
 
+// surfCB gives the callbacks behind ctx. With no ctx, or a nil set, it gives
+// an empty set, so every callback is skipped rather than a nil dereference.
 func surfCB(ctx unsafe.Pointer) *SurfaceFuncs {
-	return (*(*cgo.Handle)(ctx)).Value().(*SurfaceFuncs)
+	if ctx != nil {
+		if f, ok := (*(*cgo.Handle)(ctx)).Value().(*SurfaceFuncs); ok && f != nil {
+			return f
+		}
+	}
+	return &SurfaceFuncs{}
 }
 
 func goFeature(f *C.tile57_feature) SurfaceFeature {

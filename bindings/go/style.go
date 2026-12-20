@@ -10,6 +10,7 @@ import "C"
 
 import (
 	"fmt"
+	"math"
 	"unsafe"
 )
 
@@ -254,7 +255,9 @@ func (m Mariner) toC(arena *cArena) C.tile57_mariner {
 	// Viewing-group deny-list: arena-owned C array so no Go pointer crosses into C.
 	vgOffPtr, vgOffN := arena.int32Array(m.ViewingGroupsOff)
 	c.viewing_groups_off = vgOffPtr
-	c.viewing_groups_off_len = C.uint32_t(vgOffN)
+	// A list past uint32 keeps the top value rather than wrapping to a small
+	// one, so the library refuses it with ErrBadArg.
+	c.viewing_groups_off_len = C.uint32_t(min(uint64(vgOffN), math.MaxUint32))
 	return c
 }
 

@@ -138,7 +138,7 @@ func (c *ComposeSource) Tile(z uint8, x, y uint32) (body []byte, owned bool, err
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.ptr == nil {
-		return nil, false, fmt.Errorf("tile57: Tile on a closed ComposeSource")
+		return nil, false, fmt.Errorf("tile57: Tile on a closed ComposeSource: %w", ErrSourceClosed)
 	}
 	var out *C.uint8_t
 	var outLen C.size_t
@@ -184,7 +184,6 @@ func (c *ComposeSource) Skipped() uint32 {
 	}
 	return uint32(C.tile57_compose_skipped(c.ptr))
 }
-
 
 // Close releases the compositor, then any charts [OpenCompose] opened for it.
 // Borrowed charts (from [OpenComposeCharts]) stay open. Idempotent.

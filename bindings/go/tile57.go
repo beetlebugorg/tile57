@@ -31,6 +31,7 @@ import "C"
 
 import (
 	"fmt"
+	"math"
 	"sync"
 	"unsafe"
 )
@@ -112,9 +113,9 @@ type Meta struct {
 // is safe for concurrent use: the underlying handle is not thread-safe, so calls
 // are serialized internally.
 type Source struct {
-	mu     sync.Mutex
-	ptr    *C.tile57_chart
-	scamin []uint32 // cached SCAMIN manifest (resolved once on first use)
+	mu         sync.Mutex
+	ptr        *C.tile57_chart
+	scamin     []uint32 // cached SCAMIN manifest (resolved once on first use)
 	scaminDone bool
 }
 
@@ -170,6 +171,9 @@ type ChartInfo struct {
 func (s *Source) Info() ChartInfo {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.ptr == nil {
+		return ChartInfo{}
+	}
 	var ci C.tile57_info
 	C.tile57_chart_get_info(s.ptr, &ci)
 	return ChartInfo{
@@ -255,12 +259,27 @@ func tileBytes(p *C.uint8_t, n C.size_t) []byte {
 	if p == nil {
 		return nil
 	}
-	var b []byte
-	if n > 0 {
-		b = C.GoBytes(unsafe.Pointer(p), C.int(n))
-	}
+	b := cCopy(unsafe.Pointer(p), n)
 	C.tile57_free(unsafe.Pointer(p))
 	return b
+}
+
+// cCopy copies n bytes at p into Go memory. C.GoBytes takes a C int, which
+// a size_t past MaxInt32 would wrap; this copies through a slice instead, so
+// any length an int holds works. A length past an int is a C-side error, and
+// gives nil.
+func cCopy(p unsafe.Pointer, n C.size_t) []byte {
+	if p == nil || n == 0 || uint64(n) > uint64(math.MaxInt) {
+		return nil
+	}
+	out := make([]byte, int(n))
+	copy(out, unsafe.Slice((*byte)(p), int(n)))
+	return out
+}
+
+// goStringN is C.GoStringN with a size_t length, by way of cCopy.
+func goStringN(p *C.char, n C.size_t) string {
+	return string(cCopy(unsafe.Pointer(p), n))
 }
 
 // cStringOrNil returns a C string (or NULL for "") and a free function.

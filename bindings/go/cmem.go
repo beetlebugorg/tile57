@@ -54,11 +54,15 @@ func (a *cArena) int32Array(v []int32) (*C.int32_t, C.size_t) {
 	if n == 0 {
 		return nil, 0
 	}
-	p := (*C.int32_t)(a.track(C.malloc(C.size_t(n) * C.size_t(unsafe.Sizeof(C.int32_t(0))))))
+	raw := C.malloc(C.size_t(n) * C.size_t(unsafe.Sizeof(C.int32_t(0))))
+	if raw == nil {
+		// The same outcome as C.CBytes and C.CString on a failed malloc.
+		panic("tile57: C malloc failed")
+	}
+	p := (*C.int32_t)(a.track(raw))
 	s := unsafe.Slice(p, n)
 	for i, x := range v {
 		s[i] = C.int32_t(x)
 	}
 	return p, C.size_t(n)
 }
-
