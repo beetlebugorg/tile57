@@ -1,0 +1,486 @@
+# The only way to main of tile57 (AGENTS.md, PROCESS.md). It checks a
+# branch on the newest main, and pushes it to main only when each check
+# passes. There are no pull requests. It runs in tclsh 8.6 or later.
+#
+#   tclsh tools/land.tcl fix-x           land a local branch or commit
+#   tclsh tools/land.tcl land/fix-x      land a pushed branch land/NAME
+#   tclsh tools/land.tcl -watch          land each pushed branch land/NAME
+#   tclsh tools/land.tcl fix-x -dry      check only: no push, no comment
+#   tclsh tools/land.tcl -dry            check the current branch
+#   tclsh tools/land.tcl -why FILE       the areas of a file, and the checks
+#
+# Options: -tries N is the most runs of the checks when main moves
+# (default 3). -keep keeps the worktree. -every S is the time between two
+# looks of -watch (default 60). -all runs each check.
+#
+# Environment: ZIG is the Zig program (default zig). DEV_WORKTREES is the
+# folder of the temp worktree (default /data/fx). TILE57_ZIG_CACHE is the
+# shared Zig cache (default ~/Projects/.cache/tile57-zig).
+#
+# The steps of one land:
+#
+# 1. Take the lock of the repo: the file GITDIR/tile57-land/lock, where
+#    GITDIR is the common git folder of each worktree. A second land on
+#    the same machine waits. A lock of a process that is gone is stale.
+# 2. Fetch main (and the branch land/NAME), and rebase the commits on
+#    origin/main in the temp worktree tile57-land. A conflict or a merge
+#    commit stops the land. The submodules of vendor/ come from the
+#    common git folder.
+# 3. Find the areas of the changed files (the table areas below), and
+#    run the checks of each area, in the order of the table checks. fmt
+#    and repo run always. Each check runs under systemd-run with a
+#    memory cap of 6 GB and no swap, when systemd-run is on the PATH.
+# 4. Fetch main again. When main moved during the checks, go back to
+#    step 2 (at most -tries times). Then push to main with a fast-forward.
+# 5. For each issue that a commit names ("Closes #N", "Fixes #N",
+#    "Resolves #N", "Refs #N", "Part of #N"), comment "Landed in SHA"
+#    with the checks and their times. "Closes #N" closes the issue.
+#    Delete the branch land/NAME.
+#
+# A failed land comments on each issue with the failed checks, keeps the
+# branch, and records the commit in GITDIR/tile57-land/failed, so -watch
+# does not land the same commit again.
+#
+# The rules of the areas, in this order:
+#
+# 1. A deep file selects each area: the build, the workflows, this tool.
+# 2. A quiet file selects no area: text for people and plans.
+# 3. A file in the globs of an area selects that area.
+# 4. A file in no glob selects each area, so a path that the table
+#    forgets makes more checks run, never fewer.
+
+namespace eval land {
+    variable quiet 0
+    variable bad 0
+    variable repo beetlebugorg/tile57
+    variable root [file dirname [file dirname [file normalize [info script]]]]
+    variable deep {build.zig build.zig.zon .github/workflows/** tools/land.tcl}
+    variable quietGlobs {
+        *.md docs/dev/** LICENSE .gitignore .github/ISSUE_TEMPLATE/**
+    }
+    # area -> {globs checks}
+    variable areas {
+        engine {
+            {src/** include/** shaders/** vendor/** tools/*.zig tools/*.json}
+            {test wasm go}
+        }
+        go {
+            {bindings/go/**}
+            {test go}
+        }
+        wasm {
+            {bindings/js/** bindings/shared/** bindings/parity/** bindings/scripts/**}
+            {wasm}
+        }
+        release {
+            {scripts/**}
+            {test}
+        }
+        docs {
+            {docs/** site.fm}
+            {}
+        }
+        tools {
+            {tools/*.tcl}
+            {}
+        }
+        cross {
+            {}
+            {cross}
+        }
+    }
+    # name -> {needs command}, in the order of a run. A command is a line
+    # of sh in the root of the worktree, with $ZIG set. A check whose
+    # needs are not on the PATH skips, and the comment names it.
+    variable checks {
+        fmt   {{} {"$ZIG" fmt --check src/ tools/ build.zig}}
+        repo  {{} {tclsh tools/check-repo.tcl}}
+        test  {{} {"$ZIG" build install test}}
+        wasm  {{} {"$ZIG" build wasm-engine}}
+        go    {{go} {cd bindings/go && go test ./...}}
+        cross {{} {for t in x86_64-linux-gnu aarch64-linux-gnu x86_64-windows-gnu aarch64-windows-gnu; do "$ZIG" build -Dtarget=$t -Doptimize=ReleaseFast --prefix .land-cross/$t || exit 1; done; rm -rf .land-cross}}
+    }
+    variable always {fmt repo}
+}
+
+# The regular expression of a glob: * and ? stay in one folder, ** goes
+# across folders, and **/ also matches no folder.
+proc land::globRe {g} {
+    set re ^
+    for {set i 0} {$i < [string length $g]} {incr i} {
+        set c [string index $g $i]
+        if {[string range $g $i $i+2] eq "**/"} {append re {(?:.*/)?}; incr i 2
+        } elseif {[string range $g $i $i+1] eq "**"} {append re {.*}; incr i
+        } elseif {$c eq "*"} {append re {[^/]*}
+        } elseif {$c eq "?"} {append re {[^/]}
+        } elseif {[string is alnum $c]} {append re $c
+        } else {append re \\$c}
+    }
+    return $re\$
+}
+
+proc land::matches {globs file} {
+    foreach g $globs {if {[regexp -- [globRe $g] $file]} {return 1}}
+    return 0
+}
+
+# The areas that one file selects, as a dict: area -> the reason.
+proc land::areasOf {file} {
+    variable deep
+    variable quietGlobs
+    variable areas
+    if {[matches $deep $file]} {return [dict map {a v} $areas {string cat "$file (deep)"}]}
+    if {[matches $quietGlobs $file]} {return {}}
+    set out [dict create]
+    dict for {a v} $areas {
+        if {[matches [lindex $v 0] $file]} {dict set out $a $file}
+    }
+    if {[dict size $out] == 0} {return [dict map {a v} $areas {string cat "$file (in no area)"}]}
+    return $out
+}
+
+# The checks of a list of changed files, in the order of the table.
+proc land::plan {files all} {
+    variable areas
+    variable checks
+    variable always
+    if {$all} {return [dict keys $checks]}
+    set want $always
+    foreach f $files {
+        dict for {a why} [areasOf $f] {lappend want {*}[lindex [dict get $areas $a] 1]}
+    }
+    lmap n [dict keys $checks] {if {$n ni $want} continue; set n}
+}
+
+# A word for sh, in single quotes.
+proc land::shq {word} {
+    return '[string map {' '\''} $word]'
+}
+
+proc land::git {args} {
+    variable root
+    exec git -C $root {*}$args
+}
+
+proc land::gitdir {} {
+    variable root
+    file normalize [file join $root [git rev-parse --git-common-dir]]
+}
+
+proc land::alive {pid} {
+    if {![string is integer -strict $pid]} {return 0}
+    # A zombie (state Z) is a process that ended.
+    if {![catch {open /proc/$pid/stat} ch]} {
+        set st [read $ch]; close $ch
+        if {[lindex [regexp -inline {\) (\S)} $st] 1] eq "Z"} {return 0}
+    }
+    expr {![catch {exec kill -0 $pid}]}
+}
+
+# Takes the lock of the repo, and waits while another land holds it.
+proc land::lock {dir what} {
+    file mkdir $dir
+    set lock [file join $dir lock]
+    set said 0
+    while {[catch {open $lock {WRONLY CREAT EXCL}} ch]} {
+        set who ""
+        catch {set f [open $lock]; set who [string trim [read $f]]; close $f}
+        lassign $who pid host
+        if {$host eq [info hostname] && ![alive $pid]} {
+            puts "land: the lock of process $pid is stale: take it"
+            file delete -force $lock
+            continue
+        }
+        if {!$said} {puts "land: wait for the land that holds the lock: $who"; set said 1}
+        after 15000
+    }
+    puts $ch "[pid] [info hostname] $what [clock format [clock seconds] -format %H:%M:%S]"
+    close $ch
+    return $lock
+}
+
+proc land::workRoot {} {
+    if {[info exists ::env(DEV_WORKTREES)] && $::env(DEV_WORKTREES) ne ""} {return $::env(DEV_WORKTREES)}
+    return /data/fx
+}
+
+proc land::cacheDir {} {
+    if {[info exists ::env(TILE57_ZIG_CACHE)] && $::env(TILE57_ZIG_CACHE) ne ""} {return $::env(TILE57_ZIG_CACHE)}
+    file join $::env(HOME) Projects .cache tile57-zig
+}
+
+proc land::zig {} {
+    if {[info exists ::env(ZIG)] && $::env(ZIG) ne ""} {return $::env(ZIG)}
+    return zig
+}
+
+# The wrapper of each check: a memory cap of 6 GB with no swap.
+proc land::wrap {} {
+    if {[auto_execok systemd-run] eq ""} {return ""}
+    return "systemd-run --user --scope -q -p MemoryMax=6G -p MemorySwapMax=0 --"
+}
+
+# Gives the item of a ref: a dict with the ref, the branch land/NAME (or
+# no branch), and the commit.
+proc land::resolve {ref} {
+    set branch ""
+    if {[string match land/* $ref]} {
+        set branch $ref
+        git fetch -q origin +refs/heads/$ref:refs/remotes/origin/$ref
+        set commit [git rev-parse refs/remotes/origin/$ref]
+    } elseif {[catch {git rev-parse --verify -q $ref^{commit}} commit]} {
+        error "no branch or commit $ref"
+    }
+    dict create ref $ref branch $branch commit $commit
+}
+
+# Makes the worktree at the commit of the item, rebased on origin/main.
+# Gives the commit of main. A failure gives an error with the code LAND.
+proc land::prepare {wt item} {
+    git fetch -q origin +refs/heads/main:refs/remotes/origin/main
+    set main [git rev-parse origin/main]
+    if {[file exists $wt]} {catch {git worktree remove --force $wt}; file delete -force $wt}
+    git worktree prune
+    git worktree add -q --detach $wt $main
+    set commit [dict get $item commit]
+    set base [git merge-base $commit $main]
+    if {[git rev-list --merges $base..$commit] ne ""} {
+        return -code error -errorcode LAND "the branch has a merge commit: rebase it"
+    }
+    if {[git rev-list $main..$commit] eq ""} {
+        return -code error -errorcode LAND "the branch has no commit that main does not have"
+    }
+    if {[catch {exec -ignorestderr git -C $wt -c rerere.enabled=false rebase -q --onto HEAD $base $commit}]} {
+        set left [exec git -C $wt diff --name-only --diff-filter=U]
+        catch {exec git -C $wt rebase --abort}
+        return -code error -errorcode LAND "the branch does not rebase on main: a conflict in [join [split $left \n] {, }]"
+    }
+    exec -ignorestderr git -C $wt submodule update -q --init --recursive
+    return $main
+}
+
+# Runs the checks in the worktree, one line for each. Gives a list of
+# {name state seconds note}.
+proc land::runChecks {wt names logs} {
+    variable checks
+    file mkdir $logs
+    set cache [cacheDir]
+    set env "ZIG=[shq [zig]] ZIG_LOCAL_CACHE_DIR=[shq $cache]"
+    set wrap [wrap]
+    set out {}
+    foreach n $names {
+        lassign [dict get $checks $n] needs command
+        set miss [lmap p $needs {if {[auto_execok $p] ne ""} continue; set p}]
+        if {[llength $miss]} {
+            lappend out [list $n skip 0 "no [join $miss {, }] on the PATH"]
+            puts [format "skip  %-6s no %s on the PATH" $n [join $miss {, }]]
+            continue
+        }
+        set log [file join $logs $n.log]
+        set t0 [clock seconds]
+        set code [catch {exec sh -c "cd [shq $wt] && env $env $wrap sh -c [shq $command] > [shq $log] 2>&1"}]
+        set secs [expr {[clock seconds] - $t0}]
+        set state [expr {$code ? "fail" : "ok"}]
+        set note ""
+        if {$code} {
+            # The last line of the log says why.
+            set f [open $log]
+            set lines [split [string trimright [read $f]] \n]
+            close $f
+            set note [string range [lindex $lines end] 0 119]
+        }
+        puts [format "%-5s %-6s %4d s  %s" $state $n $secs $note]
+        flush stdout
+        lappend out [list $n $state $secs $note]
+    }
+    return $out
+}
+
+proc land::table {rows} {
+    set t "| Check | State | Time |\n|---|---|---|\n"
+    foreach r $rows {
+        lassign $r n state secs note
+        append t "| $n | $state[expr {$note eq "" ? "" : ": $note"}] | $secs s |\n"
+    }
+    return $t
+}
+
+proc land::prune {cache limit} {
+    if {[catch {exec du -sm $cache/} du] || [lindex $du 0] <= $limit * 1024} return
+    set total [lindex $du 0]
+    puts "land: the Zig cache has $total MB: prune it"
+    set dirs [lsort -index 0 -integer [lmap d [glob -nocomplain -directory [file join $cache o] *] {
+        list [file mtime $d] $d
+    }]]
+    foreach entry $dirs {
+        if {$total <= $limit * 1024 * 2 / 3} break
+        set d [lindex $entry 1]
+        if {![catch {exec du -sm $d} m]} {incr total -[lindex $m 0]}
+        file delete -force $d
+    }
+}
+
+# The issues that the commits base..head name: number -> 1 when a commit
+# closes it, else 0.
+proc land::issues {base head} {
+    set out [dict create]
+    set text [git log --format=%B $base..$head]
+    foreach {- verb n} [regexp -all -inline -nocase {\m(close[sd]?|fix(?:e[sd])?|resolve[sd]?|refs?|part of)\s+#(\d+)\M} $text] {
+        set closes [regexp -nocase {^(close|fix|resolve)} $verb]
+        if {![dict exists $out $n] || $closes} {dict set out $n $closes}
+    }
+    return $out
+}
+
+# Posts `text` on each issue, and closes the issues that a commit closes
+# when `close` is 1. A dry run posts nothing.
+proc land::tell {dir issues text close} {
+    if {$::land::quiet || [dict size $issues] == 0} return
+    variable repo
+    set f [file join $dir comment.md]
+    set ch [open $f w]
+    puts -nonewline $ch $text
+    close $ch
+    dict for {n closes} $issues {
+        if {[catch {exec gh issue comment $n -R $repo --body-file $f} err]} {puts "land: no comment on #$n: $err"}
+        if {$close && $closes} {catch {exec gh issue close $n -R $repo}}
+    }
+    file delete $f
+}
+
+# Lands one ref with the options `o`.
+proc land::one {ref o} {
+    dict with o {}
+    set dir [file join [gitdir] tile57-land]
+    set wt [file join [workRoot] tile57-land]
+    set logs [file join $dir logs]
+    if {[catch {resolve $ref} item]} {puts "land: $ref: $item"; set ::land::bad 1; return}
+    set commit [dict get $item commit]
+    set short [string range $commit 0 9]
+    set start [clock seconds]
+    set rows {}
+    set result moved
+    for {set try 1} {$try <= $tries} {incr try} {
+        if {[catch {prepare $wt $item} base opts]} {
+            if {[dict get $opts -errorcode] ne "LAND"} {return -options $opts $base}
+            set result conflict
+            set why $base
+            break
+        }
+        set files [split [exec git -C $wt diff --name-only $base HEAD] \n]
+        set names [plan $files $all]
+        puts "land: $ref ($short) on main [string range $base 0 9], run $try: [join $names {, }]"
+        set rows [runChecks $wt $names $logs]
+        if {[llength [lsearch -all -index 1 $rows fail]]} {set result failed; break}
+        if {$dry} {set result dry; break}
+        git fetch -q origin +refs/heads/main:refs/remotes/origin/main
+        if {[git rev-parse origin/main] ne $base} {
+            puts "land: main moved during the checks: run again"
+            continue
+        }
+        set sha [exec git -C $wt rev-parse HEAD]
+        if {[catch {exec -ignorestderr git -C $wt push -q origin HEAD:refs/heads/main} err]} {
+            puts "land: the push failed: $err"
+            continue
+        }
+        set result landed
+        break
+    }
+    set secs [expr {[clock seconds] - $start}]
+    set nums [issues [git merge-base $commit [git rev-parse origin/main]] $commit]
+    switch $result {
+        landed {
+            set text "Landed in [string range $sha 0 9] ([expr {$secs / 60}] min).\n\n[table $rows]"
+            tell $dir $nums $text 1
+            if {[dict get $item branch] ne ""} {
+                catch {git push -q --force-with-lease=refs/heads/[dict get $item branch]:$commit origin --delete [dict get $item branch]}
+            }
+            puts "land: $ref landed in [string range $sha 0 9]"
+        }
+        dry {puts "land: $ref ($short) passed (-dry: no push, no comment)"}
+        default {
+            if {$result eq "failed"} {
+                set bad [lmap r $rows {if {[lindex $r 1] ne "fail"} continue; lindex $r 0}]
+                set why "the checks failed ([join $bad {, }]; logs: $logs)"
+            } elseif {$result eq "moved"} {
+                set why "main moved in each of $tries runs"
+            }
+            set text "The land of `$ref` ($short) failed: $why. The branch stays. Fix it and push it again."
+            if {[llength $rows]} {append text "\n\n[table $rows]"}
+            tell $dir $nums $text 0
+            if {!$::land::quiet} {
+                set ch [open [file join $dir failed] a]; puts $ch $commit; close $ch
+            }
+            puts "land: $ref failed: $why"
+            set ::land::bad 1
+        }
+    }
+    if {!$keep && [file exists $wt]} {catch {git worktree remove --force $wt}}
+}
+
+proc land::many {refs o} {
+    set dir [file join [gitdir] tile57-land]
+    set lock [lock $dir [join $refs]]
+    try {
+        set cache [cacheDir]
+        file mkdir $cache
+        prune $cache 30
+        foreach ref $refs {one $ref $o}
+    } finally {
+        file delete -force $lock
+    }
+}
+
+proc land::main {argv} {
+    if {[lindex $argv 0] eq "-why"} {
+        foreach file [lrange $argv 1 end] {
+            set why [areasOf $file]
+            if {[dict size $why] == 0} {puts "$file selects no area (quiet)"}
+            dict for {a r} $why {puts [format "%-8s %s" $a $r]}
+            puts "checks: [plan [list $file] 0]"
+        }
+        return
+    }
+    set o [dict create dry 0 keep 0 all 0 tries 3 watch 0 every 60]
+    set refs {}
+    for {set i 0} {$i < [llength $argv]} {incr i} {
+        set a [lindex $argv $i]
+        if {[string index $a 0] ne "-"} {lappend refs $a; continue}
+        set a [string range $a 1 end]
+        if {$a in {dry keep all watch}} {dict set o $a 1
+        } elseif {$a in {tries every}} {dict set o $a [lindex $argv [incr i]]
+        } else {puts stderr "land: no option -$a"; exit 2}
+    }
+    set ::land::quiet [dict get $o dry]
+    if {![dict get $o watch]} {
+        # -dry with no ref checks the current branch, as the lander would.
+        if {![llength $refs] && [dict get $o dry]} {set refs [list [git rev-parse HEAD]]}
+        if {![llength $refs]} {
+            puts stderr "use: tclsh tools/land.tcl REF... ?-dry? ?-all? ?-tries N? ?-keep? | -watch ?-every S? | -why FILE..."
+            exit 2
+        }
+        if {[catch {many $refs $o} err]} {puts stderr "land: $err"; exit 1}
+        if {$::land::bad} {exit 1}
+        return
+    }
+    set failedFile [file join [gitdir] tile57-land failed]
+    puts "land: watch origin for branches land/NAME, each [dict get $o every] s"
+    while 1 {
+        if {[catch {git fetch -q --prune origin +refs/heads/land/*:refs/remotes/origin/land/*} err]} {
+            puts "land: fetch failed: $err"
+        }
+        set failed {}
+        if {[file exists $failedFile]} {set ch [open $failedFile]; set failed [split [read $ch] \n]; close $ch}
+        set lines [git for-each-ref --sort=committerdate {--format=%(refname:lstrip=3) %(objectname)} refs/remotes/origin/land]
+        set todo {}
+        foreach {name sha} [split $lines " \n"] {
+            if {$name eq "" || $sha in $failed} continue
+            lappend todo $name
+        }
+        set ::land::bad 0
+        if {[llength $todo] && [catch {many $todo $o} err]} {puts "land: [join $todo {, }]: $err"}
+        after [expr {[dict get $o every] * 1000}]
+    }
+}
+
+land::main $argv
