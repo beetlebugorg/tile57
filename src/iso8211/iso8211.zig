@@ -63,8 +63,10 @@ pub const Field = struct {
 };
 
 pub const SubfieldDef = struct {
-    format_type: u8, // 'A','I','R','B',...
+    format_type: u8, // 'A','I','R','B','b',...
     width: usize, // 0 = variable
+    /// A signed binary subfield: `b2w`. An unsigned one is `b1w`.
+    signed: bool = false,
 };
 
 pub const FieldControl = struct {
@@ -310,7 +312,18 @@ fn parseFmtList(a: Allocator, list: *std.ArrayList(SubfieldDef), fmt: []const u8
             const ftype = fmt[i];
             i += 1;
             var width: usize = 0;
-            if (i < fmt.len and fmt[i] == '(') {
+            var signed = false;
+            if (ftype == 'b' and i + 1 < fmt.len and isDigit(fmt[i]) and isDigit(fmt[i + 1])) {
+                // Binary form: `b` then one digit for the kind (1 unsigned,
+                // 2 signed) and one digit for the width in bytes. "b14" is an
+                // unsigned 4-byte integer, not `b` with a repeat count of 14.
+                const kind = fmt[i];
+                const w = fmt[i + 1] - '0';
+                if ((kind != '1' and kind != '2') or (w != 1 and w != 2 and w != 4 and w != 8)) return error.BadBinaryFormat;
+                signed = kind == '2';
+                width = w;
+                i += 2;
+            } else if (i < fmt.len and fmt[i] == '(') {
                 i += 1;
                 const wstart = i;
                 while (i < fmt.len and fmt[i] != ')') i += 1;
@@ -323,11 +336,15 @@ fn parseFmtList(a: Allocator, list: *std.ArrayList(SubfieldDef), fmt: []const u8
             while (k < repeat) : (k += 1) {
                 try step(budget);
                 if (list.items.len >= MAX_SUBFIELDS) return error.FormatTooLarge;
-                try list.append(a, .{ .format_type = ftype, .width = width });
+                try list.append(a, .{ .format_type = ftype, .width = width, .signed = signed });
             }
         }
         if (i < fmt.len and fmt[i] == ',') i += 1;
     }
+}
+
+fn isDigit(c: u8) bool {
+    return c >= '0' and c <= '9';
 }
 
 fn step(budget: *usize) !void {
@@ -995,4 +1012,39 @@ test "strict iterate matches the eager parse's accept/reject behaviour" {
     // Padding-only / non-DDR-first input: validate mirrors parse's errors.
     try std.testing.expectError(error.EndOfRecords, validate("00000" ++ "     " ++ "00" ++ "00024" ++ "   " ++ "11 1"));
     try std.testing.expectError(error.NotADDR, validate(buf.items[ddr.base.len..])); // starts at a 'D' record
+}
+
+test "parseSubfields reads binary formats as a kind and a width" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // Formats from the DDR of a real ENC cell.
+    const s = try parseSubfields(a, "(A(2),b11,b12,b14)");
+    try std.testing.expectEqual(@as(usize, 4), s.len);
+    try std.testing.expectEqual(@as(u8, 'A'), s[0].format_type);
+    try std.testing.expectEqual(@as(usize, 2), s[0].width);
+    const widths = [_]usize{ 1, 2, 4 };
+    for (s[1..], widths) |d, w| {
+        try std.testing.expectEqual(@as(u8, 'b'), d.format_type);
+        try std.testing.expectEqual(w, d.width);
+        try std.testing.expect(!d.signed);
+    }
+    const sg = try parseSubfields(a, "(b21,b22,b24)");
+    try std.testing.expectEqual(@as(usize, 3), sg.len);
+    for (sg, widths) |d, w| {
+        try std.testing.expectEqual(w, d.width);
+        try std.testing.expect(d.signed);
+    }
+    // A leading repeat count still repeats: "2b24" is two signed 4-byte values.
+    const r = try parseSubfields(a, "(3b11,8b14)");
+    try std.testing.expectEqual(@as(usize, 11), r.len);
+    try std.testing.expectEqual(@as(usize, 1), r[2].width);
+    try std.testing.expectEqual(@as(usize, 4), r[3].width);
+    const r2 = try parseSubfields(a, "(B(40),2b24)");
+    try std.testing.expectEqual(@as(usize, 3), r2.len);
+    try std.testing.expectEqual(@as(usize, 40), r2[0].width);
+    try std.testing.expect(r2[2].signed);
+    // A binary kind or width outside the standard is an error.
+    try std.testing.expectError(error.BadBinaryFormat, parseSubfields(a, "(b31)"));
+    try std.testing.expectError(error.BadBinaryFormat, parseSubfields(a, "(b13)"));
 }

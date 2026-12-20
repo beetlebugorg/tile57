@@ -61,6 +61,7 @@ pub fn kindOf(e: anyerror) Kind {
         error.BadRecordLength,
         error.FormatTooDeep,
         error.FormatTooLarge,
+        error.BadBinaryFormat,
         error.NotADDR,
         // JSON over the size or depth limit.
         error.JsonTooDeep,
@@ -139,6 +140,7 @@ pub fn describe(e: anyerror) []const u8 {
         error.BadRecordLength => "ISO 8211 record length is out of range",
         error.FormatTooDeep => "ISO 8211 format controls nest too deep",
         error.FormatTooLarge => "ISO 8211 format controls repeat too many times",
+        error.BadBinaryFormat => "ISO 8211 binary format has a bad kind or width",
         error.NotADDR => "ISO 8211 file does not start with its descriptive record",
         // JSON input.
         error.JsonTooDeep => "JSON nests too deep",
@@ -168,12 +170,11 @@ pub fn describe(e: anyerror) []const u8 {
 test "kindOf maps the parser errors to parse or unsupported" {
     const std = @import("std");
     const parse_errs = [_]anyerror{
-        error.BadLeader,      error.BadRecordLength, error.FormatTooDeep, error.NotADDR,
-        error.JsonTooDeep,    error.JsonTooLarge,    error.ShortHeader,   error.BadMagic,
-        error.BadHeader,      error.BadRange,        error.BadDirectory,  error.BadTile,
-        error.BadGzip,        error.StreamTooLong,   error.TooLarge,      error.NotPng,
-        error.ImageTooLarge,  error.NotKap,          error.BadRaster,     error.Truncated,
-        error.ZipNoEndRecord, error.EndOfStream,     error.InvalidCell,   error.InvalidArchive,
+        error.BadLeader,   error.BadBinaryFormat, error.BadRecordLength, error.FormatTooDeep, error.NotADDR,
+        error.JsonTooDeep, error.JsonTooLarge,    error.ShortHeader,     error.BadMagic,      error.BadHeader,
+        error.BadRange,    error.BadDirectory,    error.BadTile,         error.BadGzip,       error.StreamTooLong,
+        error.TooLarge,    error.NotPng,          error.ImageTooLarge,   error.NotKap,        error.BadRaster,
+        error.Truncated,   error.ZipNoEndRecord,  error.EndOfStream,     error.InvalidCell,   error.InvalidArchive,
     };
     for (parse_errs) |e| try std.testing.expectEqual(Kind.parse, kindOf(e));
     const unsup = [_]anyerror{ error.UnsupportedCompression, error.UnsupportedCompressionMethod, error.UnsupportedVersion, error.UnsupportedPng, error.Unsupported };
