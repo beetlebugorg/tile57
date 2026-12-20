@@ -13,6 +13,7 @@
 
 const std = @import("std");
 const catalog = @import("catalog.zig");
+const jsonlimit = @import("jsonlimit");
 const catalog_s101 = @import("catalog_s101.zig");
 
 // ---- catalogue lookups ------------------------------------------------------
@@ -342,6 +343,9 @@ pub fn className(cls: []const u8) []const u8 {
 const Row = struct { name: []const u8, value: []const u8, depth: u8 };
 
 fn flatten(a: std.mem.Allocator, rows: *std.ArrayList(Row), v: std.json.Value, name: ?[]const u8, depth: u8) !void {
+    // The caller checks the nesting with jsonlimit before the parse. This
+    // bound keeps the recursion finite for a value that skipped that check.
+    if (depth >= jsonlimit.max_depth) return error.JsonTooDeep;
     switch (v) {
         .object => |obj| {
             if (name) |n| try rows.append(a, .{ .name = n, .value = "", .depth = depth });
@@ -567,9 +571,21 @@ pub fn report(alloc: std.mem.Allocator, cls: []const u8, cell: []const u8, s57_j
     // attributes, so a wreck whose bytes were corrupted showed the same report
     // as a land area that has none. The third `empty` value tells them apart.
     var unreadable = false;
+    // The attribute blob comes from the caller. A blob too large or nested
+    // too deep reads as unreadable, the same as one that does not parse.
     if (s57_json.len > 0) {
-        if (std.json.parseFromSlice(std.json.Value, a, s57_json, .{})) |parsed| {
-            try flatten(a, &rows, parsed.value, null, 0);
+        if (jsonlimit.check(s57_json)) |_| {
+            if (std.json.parseFromSlice(std.json.Value, a, s57_json, .{})) |parsed| {
+                flatten(a, &rows, parsed.value, null, 0) catch |e| switch (e) {
+                    error.JsonTooDeep => {
+                        rows.clearRetainingCapacity();
+                        unreadable = true;
+                    },
+                    else => |other| return other,
+                };
+            } else |_| {
+                unreadable = true;
+            }
         } else |_| {
             unreadable = true;
         }
@@ -733,4 +749,46 @@ test "a report says when the attributes did not read" {
     const bad = try report(a, "WRECKS", "US5MD1MC", "{\"VALSOU\":");
     defer a.free(bad);
     try std.testing.expect(std.mem.indexOf(u8, bad, "\"empty\":\"unreadable\"") != null);
+}
+
+test "a report on an attribute blob nested too deep says it did not read" {
+    const a = std.testing.allocator;
+    var blob: std.ArrayList(u8) = .empty;
+    defer blob.deinit(a);
+    for (0..10_000) |_| try blob.appendSlice(a, "{\"A\":[");
+    for (0..10_000) |_| try blob.appendSlice(a, "]}");
+    const bad = try report(a, "WRECKS", "US5MD1MC", blob.items);
+    defer a.free(bad);
+    try std.testing.expect(std.mem.indexOf(u8, bad, "\"empty\":\"unreadable\"") != null);
+
+    // Good control: a shallow complex attribute reads.
+    const ok = try report(a, "WRECKS", "US5MD1MC", "{\"VALSOU\":\"12\",\"X\":{\"A\":[\"1\"]}}");
+    defer a.free(ok);
+    try std.testing.expect(std.mem.indexOf(u8, ok, "unreadable") == null);
+}
+
+test "flatten stops on a value nested too deep" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // Build the value by hand, so the walk sees it without the byte check.
+    var v: std.json.Value = .{ .string = "x" };
+    for (0..10_000) |_| {
+        var arr = std.json.Array.init(a);
+        try arr.append(v);
+        v = .{ .array = arr };
+    }
+    var rows = std.ArrayList(Row).empty;
+    try std.testing.expectError(error.JsonTooDeep, flatten(a, &rows, v, null, 0));
+
+    // Good control: a shallow value flattens.
+    var shallow: std.json.Value = .{ .string = "x" };
+    for (0..8) |_| {
+        var arr = std.json.Array.init(a);
+        try arr.append(shallow);
+        shallow = .{ .array = arr };
+    }
+    rows.clearRetainingCapacity();
+    try flatten(a, &rows, shallow, null, 0);
+    try std.testing.expectEqual(@as(usize, 1), rows.items.len);
 }
