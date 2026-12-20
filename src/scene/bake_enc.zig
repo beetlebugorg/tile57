@@ -84,12 +84,11 @@ pub const REACH_FLAG: u32 = 1 << 31;
 /// else drops it (the tile then bakes byte-identically to the pre-hole-fill baker).
 pub const HOLEFILL_FLAG: u32 = 1 << 30;
 
-// The cross-band coverage oracle, ONCE. `finestCsclAt`/`coversAny` used to be
-// re-coded byte-for-byte on the live path (chart.zig `finestCsclAtLive`/
-// `coversAnyLive`) — the single largest bake-vs-live drift source. Both sides now
+// The cross-band coverage oracle, ONCE. A second copy on the live path is the
+// largest bake-vs-live drift source, so the bake and the live path both
 // call these generics with a small duck-typed accessor (`ctx`) that exposes the
 // only things that differed: `cscl(i) i32`, `coverage(i) []const []const []const
-// s57.LonLat`, `bounds(i) [4]f64`. Byte-identical to the old pair by construction.
+// s57.LonLat`, `bounds(i) [4]f64`.
 
 /// The finest (smallest 1:N) compilation scale among `idxs` whose coverage
 /// contains (lon,lat); `maxInt` when none — so `finestCsclAtCtx(...) < my_cscl`
@@ -396,7 +395,7 @@ pub const OVERSCALE_FACTOR = 2;
 /// (style clause `oscl > DENOM`; resolve.osclVisible `denom < oscl`).
 ///
 /// Baking the halved value (rather than the raw cscl quantized UP the SCAMIN
-/// ladder, the old behaviour) fixes the "fires early" defect: the zoom-derived
+/// ladder) keeps the gate from firing early: the zoom-derived
 /// clause `oscl > K/2^zoom` flips EXACTLY at 2x and never before 1x.
 /// Returns 0 when the compilation scale is unknown.
 pub fn overscaleGateDenom(cscl: i32) i64 {
@@ -988,8 +987,8 @@ pub const Baker = struct {
         }
         // Coarse riders (spans[rider_lo..]): join every ALREADY-mapped tile their
         // bbox overlaps as extra contributors. The composite clips them to the
-        // ground the finer coverage leaves (the finer-band bbox-edge tiles that
-        // used to lack the coarser neighbour's content), and a rider that wins a
+        // ground the finer coverage leaves (the finer-band bbox-edge tiles
+        // need the coarser neighbour's content), and a rider that wins a
         // hole beyond X2 hatches OVERSC01 like any overscale-displayed cell.
         if (rider_lo < spans.len) {
             var rit = tilemap.iterator();
@@ -1398,8 +1397,7 @@ test "composite floor tile: the finer cell owns the ground (no carried smax copy
             if (scamin == @max(260_000, effScaminFloor(200_000))) {
                 // The fine band's own point, its SCAMIN clamped to the coastal
                 // floor denominator (effScamin, spec §4): it shows the moment
-                // its tile exists, closing the band-floor blank window the
-                // deleted carry-down used to paper over. Never smax-tagged.
+                // its tile exists, with no band-floor blank window. Never smax-tagged.
                 try std.testing.expectEqual(@as(?i64, null), smax);
                 fine_pts += 1;
             } else if (scamin == 800_000) {
@@ -1641,8 +1639,8 @@ test "overscale: a coarse cell occluded everywhere by finer coverage emits NO ha
     // so the coarse 1:1.2M cell is the DISPLAYED data NOWHERE. Even though the
     // band-floor carry keeps a coarse copy alive at z9 (its SCAMIN-declutter fill),
     // S-52 §10.1.10.2 shows AP(OVERSC01) only on the smaller-scale ENC area that is
-    // actually displayed — so the coarse cell must emit NO hatch (the old carry
-    // heuristic bled one through every gap in the finer fills). The fine cell is
+    // actually displayed — so the coarse cell must emit NO hatch, not even
+    // through a gap in the finer fills. The fine cell is
     // the finest contributor, so it never hatches either.
     const scamin_attr = [_]s57.Attr{.{ .code = 133, .value = "260000" }};
     const coarse_attr = [_]s57.Attr{.{ .code = 133, .value = "800000" }};

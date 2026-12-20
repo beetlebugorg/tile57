@@ -1730,8 +1730,8 @@ pub fn catalogCrc(crcs: []const u8) ?u32 {
 /// ASCII whitespace set matching Go's strings.TrimSpace over byte data: space,
 /// tab, LF, VT, FF, CR. The oracle TrimSpace-es every attribute value before
 /// strconv.ParseFloat (pkg/s57 parseFloat + the portrayal/bake float parses), so
-/// the engine trims the same set wherever it parses a float from an S-57 string —
-/// previously it stripped only ' ', leaving tab/newline-padded numerics unparsed.
+/// the engine trims the same set wherever it parses a float from an S-57 string,
+/// so a tab- or newline-padded numeric parses.
 const FLOAT_WS = " \t\n\x0b\x0c\r";
 
 fn parseFloatOpt(s_in: []const u8) ?f64 {
@@ -2059,9 +2059,9 @@ fn mergeFile(
             // Merge key: (RCNM,RCID), exactly like vector records. S-57 §8.4.2
             // updates address feature RECORDS by RCID — NOAA feature DELETEs ship a
             // bare FRID with RUIN=2 and NO FOID (US4MA1GF.001 drops 4 BOYSPP +
-            // 4 LIGHTS that way), so the old FOID-first key silently missed the
-            // delete: the aid survived, and once the update's spatial half landed
-            // its FSPT dangled → a stale symbol at a corrupted position. FOID stays
+            // 4 LIGHTS that way). A FOID-first key misses such a delete: the aid
+            // survives, and once the update's spatial half lands its FSPT
+            // dangles → a stale symbol at a corrupted position. FOID stays
             // on the record as the OBJECT identity (LNAM/FFPT resolve post-flatten)
             // but never keys the update index.
             const key = vkey.of(f.rcnm, f.rcid);
@@ -2824,8 +2824,7 @@ test "parseATTF drops an S-57 DEL (0x7F) attribute-delete marker" {
 }
 
 test "attrFloat / parseFloatOpt trim full ASCII whitespace (oracle TrimSpace)" {
-    // Tab/newline-padded numerics now parse (the oracle TrimSpace-es before ParseFloat);
-    // previously only ' ' was stripped, so "\t12.5\n" failed to parse.
+    // Tab/newline-padded numerics parse (the oracle TrimSpace-es before ParseFloat).
     const attrs = [_]Attr{.{ .code = 87, .value = "\t 12.5 \n" }};
     const f = Feature{ .rcnm = 100, .rcid = 1, .prim = 1, .objl = 0, .attrs = &attrs };
     try std.testing.expectEqual(@as(?f64, 12.5), f.attrFloat(87));

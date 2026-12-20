@@ -1,11 +1,8 @@
 //! Paint order — the one definition of it.
 //!
-//! Every surface has to answer "what covers what", and each one used to answer
-//! it separately: pixel, ascii and vector each declared their own OpLayer and
-//! their own comparator, byte-identical and free to drift. They did drift, and
-//! a host that rebuilt the rule for itself drifted further — the same spec bug
-//! (applying OVERRADAR precedence with no radar overlay) had to be fixed in
-//! three places.
+//! Every surface has to answer "what covers what": pixel, ascii and vector.
+//! A separate OpLayer and comparator in each surface is free to drift, and a
+//! host that rebuilds the rule for itself drifts further.
 //!
 //! So the rule lives here, once, and everything else compares integers.
 

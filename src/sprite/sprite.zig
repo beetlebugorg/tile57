@@ -502,11 +502,10 @@ const MlnCell = struct { name: []const u8, w: u32, h: u32, ratio: f64, rgba: []c
 /// scene emits will not index the texture the host uploaded.
 /// Every MapLibre-drawn symbol renders at the engine SYMBOL_SCALE (0.0283…),
 /// measured across a full ENC library (134k features, 4.5k distinct names,
-/// not one above it). The sheet used to rasterize at the 0.08 catalogue scale
-/// — 8x the area anything ever drew at — and the oversize was both the
-/// resident-memory floor (the map clones every image per style) and the
-/// frame-time floor (its atlas churn ran renderUpdate at 60+ ms during a
-/// zoom). Baked at drawn scale, icon-size 1.0 samples the artwork 1:1.
+/// not one above it). A sheet at the 0.08 catalogue scale has 8x the area
+/// anything draws at, and that oversize sets both the resident-memory floor
+/// (the map clones every image per style) and the frame-time floor (its atlas
+/// churn runs renderUpdate at 60+ ms during a zoom). Baked at drawn scale, icon-size 1.0 samples the artwork 1:1.
 /// maplibre.zig's icon-size divisor must equal SYMBOL_SCALE for that to hold.
 pub const mln_drawn_scale: f64 = 0.02834627777338028 / 0.08;
 

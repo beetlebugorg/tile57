@@ -204,7 +204,7 @@ test "golden Part-9 stream: SWPARE routes to HighConfidenceDepthArea (renamed fr
 
     // IHO renamed the S-101 feature Swept Area -> High Confidence Depth Area and removed
     // SweptArea.lua; our older Feature Catalogue still names it "SweptArea" (a class with no
-    // rule), so SWPARE used to require() a missing module -> QUESMRK1. resolveClass now routes
+    // rule), so a direct lookup would require() a missing module -> QUESMRK1. resolveClass routes
     // SWPARE (objl 134) to HighConfidenceDepthArea, whose Surface branch draws SWPARE51 plus the
     // swept depth ("swept to N") from DRVAL1 -> depthRangeMinimumValue.
     const attrs = [_]s57.Attr{.{ .code = s57.ATTR_DRVAL1, .value = "12.3" }};

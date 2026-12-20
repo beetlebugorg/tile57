@@ -1080,9 +1080,8 @@ pub fn build(b: *std.Build) void {
 
     const test_step = b.step("test", "Run unit tests");
     test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = mod })).step);
-    // The CLI's own tests. They had never run: nothing but the executable
-    // referenced tools/*.zig, and an executable does not collect tests — so a
-    // test written beside the code it checks was silently dead.
+    // The CLI's own tests. Only the executable references tools/*.zig, and an
+    // executable does not collect tests, so this step runs them.
     test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = bake_mod })).step);
     // The sprite module (SDF glyph atlas lives here): needs the C glue
     // (stb_truetype/nanosvg) + libc + render.

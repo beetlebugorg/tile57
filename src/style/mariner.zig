@@ -500,9 +500,7 @@ pub fn isDataQuality(class: []const u8) bool {
 // Display category (S-52 §10.3.4) + M_QUAL data-quality overlay.
 //
 // Reads the tile57/3 precomputes: `display_category` (the always-present int
-// the bake emits — the old form read a `cat` property no tile ever carried,
-// so every feature coalesced to STANDARD and the base/other toggles gated
-// nothing), `iso` (1 on ISODGR01, replacing the symbol_name string compare)
+// the bake emits; no tile carries a `cat` property), `iso` (1 on ISODGR01, replacing the symbol_name string compare)
 // and `mq` (1 on M_QUAL, replacing the class string compare).
 pub fn categoryFilter(b: B, m: *const Settings) !Value {
     var en = Array.init(b.a);

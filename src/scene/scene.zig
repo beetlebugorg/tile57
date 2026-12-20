@@ -52,8 +52,8 @@ const adapter = @import("s101").adapter;
 
 // S-52 symbol scale the Go baker emits for every point symbol / sounding. The
 // style's icon-size = scale / ATLAS_PPU (0.08), so this renders symbols at
-// ~0.354 — matching the reference. The live path previously used 0.08 (icon
-// size 1.0), i.e. ~2.8x too large.
+// ~0.354 — matching the reference. A scale of 0.08 (icon size 1.0) draws
+// symbols ~2.8x too large.
 const SYMBOL_SCALE: f64 = @import("render").sndfrm.SYMBOL_SCALE;
 
 // Metres → feet. Soundings are stored + portrayed in metres (S-52/S-101 SNDFRM04 is
@@ -242,8 +242,8 @@ fn clipSimplifyPoly(a: Allocator, proj: []const mvt.Point, box: tile.Box, detail
 // Coverage-clipped best-available composite:
 // subtract the finer-scale coverage `clip` (already projected + box-clipped into this
 // tile's i32 space, a clean union) from a coarser cell's box-clipped area rings, so a
-// feature is emitted by exactly one cell — the finest whose M_COVR covers it. Replaces
-// the old point-sampled whole-tile suppress_fills: a fully-covered tile clips to
+// feature is emitted by exactly one cell — the finest whose M_COVR covers it. A
+// fully-covered tile clips to
 // nothing (= suppression), a partial seam tile keeps only the coarse remnant (no
 // double-draw), and an interior finer no-data hole keeps the coarse fill (no blank).
 // Exact integer geometry via the Martinez boolean; `orientAreaRings` re-derives winding.
@@ -1667,8 +1667,8 @@ fn labelPoint(a: Allocator, cell: s57.Cell, fi: usize, geo_parts: [][]s57.LonLat
 /// assembled line/area geometry. The line case indexes the concatenation of the
 /// parts: lineGeometryParts splits only at genuine discontinuities (where no node
 /// is shared), so the total vertex count and ordering match the oracle's single
-/// constructLineStringGeometry sequence — previously a line was polylabelled like
-/// an area, drifting its label/symbol off the line.
+/// constructLineStringGeometry sequence. A line is never polylabelled like an
+/// area: that drifts its label/symbol off the line.
 fn featureAnchor(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize, geo_parts: [][]s57.LonLat) ?s57.LonLat {
     if (f.prim == 2) return lineMidVertex(geo_parts);
     return labelPoint(a, cell, fi, geo_parts);
@@ -1808,7 +1808,7 @@ fn emitAugFigures(a: Allocator, figs: []const instructions.AugFigure, anchor: s5
     // One tile renders as 512 CSS px (the engine's physical-scale model — style
     // scaminGateK's M_PER_PX_Z0 is the 512-tile metres-per-CSS-px, and MapLibre
     // lays vector tiles out at 512 logical px), so a display-mm length converts
-    // to a tile fraction against a 512·2^z world. The old 256-unit MVT world drew
+    // to a tile fraction against a 512·2^z world. A 256-unit world draws
     // every figure at exactly 2x its catalogue size (20 mm sector arcs read
     // 40 mm on the map). Ground-metre legs are a world-fraction ratio either way.
     const world_px = 512.0 * @as(f64, @floatFromInt(@as(u64, 1) << @intCast(z)));
@@ -2998,7 +2998,7 @@ test "SNDFRM04 digit composition matches the Lua rule" {
     try std.testing.expectEqualStrings("SOUNDS13,SOUNDS02", try sndfrmSyms(a, "SOUNDS", 32.8, false, false, true));
     try std.testing.expectEqualStrings("SOUNDS13,SOUNDS02", try sndfrmSyms(a, "SOUNDS", 32.8, false, false, false));
 
-    // >= 1000 m (4-digit, codes 2,1,0,4) — previously dropped entirely.
+    // >= 1000 m (4-digit, codes 2,1,0,4).
     try std.testing.expectEqualStrings("SOUNDG21,SOUNDG12,SOUNDG03,SOUNDG44", try sndfrmSyms(a, "SOUNDG", 1234.0, false, false, false));
     try std.testing.expectEqualStrings("SOUNDG21,SOUNDG10,SOUNDG00,SOUNDG40", try sndfrmSyms(a, "SOUNDG", 1000.0, false, false, false));
     // >= 10000 m (5-digit, codes 3,2,1,0,4) — deepest oceans.

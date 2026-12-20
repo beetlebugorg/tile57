@@ -254,7 +254,7 @@ test "a symbol answers a pick on the mark it draws, above the anchor" {
     const Case = struct { dx: f64, dy: f64, rot: f64, store: bool, want: usize };
     for ([_]Case{
         // The mariner clicks the topmark, 200 units above the anchor. Without a
-        // store that is the old anchor-radius pick, and it misses.
+        // store the pick is an anchor radius, and it misses.
         .{ .dx = 0, .dy = -200, .rot = 0, .store = false, .want = 0 },
         .{ .dx = 0, .dy = -200, .rot = 0, .store = true, .want = 1 },
         .{ .dx = 0, .dy = -400, .rot = 0, .store = true, .want = 0 }, // past the mark

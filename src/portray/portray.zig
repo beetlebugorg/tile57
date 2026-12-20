@@ -103,8 +103,7 @@ fn emptyOut(out_len: *usize) [*]const u8 {
 /// by the framework attributePath `path` (the root when empty), on feature i. Null
 /// when the node or the sub-attribute is absent. The caller (lua_shim) splits S-57
 /// list values by the catalogue value type. Backs HostFeatureGetSimpleAttribute;
-/// resolves the FULL path through the tree (replaces the old single-level
-/// tgp_attr / tgp_complex_attr keyed only by the leading complex name).
+/// resolves the FULL path through the tree, not only the leading complex name.
 export fn tgp_simple(i: usize, path_ptr: [*]const u8, path_len: usize, code_ptr: [*]const u8, code_len: usize, out_len: *usize) callconv(.c) ?[*]const u8 {
     const c = g_ctx orelse return null;
     if (i >= c.adapted.len) return null;
@@ -117,8 +116,7 @@ export fn tgp_simple(i: usize, path_ptr: [*]const u8, path_len: usize, code_ptr:
 /// Number of instances of complex child `code` at the synthesized-tree node
 /// addressed by the framework attributePath `path` (the root when empty), on
 /// feature i. Backs HostFeatureGetComplexAttributeCount; resolves the full path
-/// through the tree (the old impl ignored the path and counted only root-level
-/// complexes by name).
+/// through the tree, not only the root-level complexes.
 export fn tgp_complex_count(i: usize, path_ptr: [*]const u8, path_len: usize, code_ptr: [*]const u8, code_len: usize) callconv(.c) usize {
     const c = g_ctx orelse return 0;
     if (i >= c.adapted.len) return 0;

@@ -1259,8 +1259,8 @@ test "VectorSurface: a sounding claims no space — a label on top of it survive
     vs.setTile(12, 0, 0);
     const surf = vs.asSurface();
 
-    // The sounding is drawn FIRST, exactly where the light description lands —
-    // the shape of the bug this pool exists to kill. A sounding is a symbol: it
+    // The sounding is drawn FIRST, exactly where the light description lands.
+    // A sounding is a symbol: it
     // claims nothing, so the label still wins its space. Toggling soundings can
     // therefore never cost a chart its labels.
     const meta = rs.FeatureMeta{ .class = "SOUNDG", .display_priority = 5 };
@@ -2099,7 +2099,7 @@ test "VectorSurface: the device scale decides how many labels fit" {
     // At 2x the engine sizes each glyph AND its collision box for the pixels the
     // host actually paints, so labels that cleared each other at 1x now collide
     // and lose. A host that draws at 2x while claiming 1x gets the 1x count and
-    // paints them overlapping, which is the bug this input exists to remove.
+    // paints them overlapping. This input keeps the two in step.
     const at1x = try survivingLabels(a, 1.0);
     const at2x = try survivingLabels(a, 2.0);
     try testing.expectEqual(@as(usize, 6), at1x); // all of them clear at 1x

@@ -283,14 +283,13 @@ pub const Surface = struct {
     /// available value >= the mariner's, else the mariner's own. Shared by every
     /// render surface.
     ///
-    /// The snap only ever goes DEEPER. Falling back to the deepest available rung
-    /// (the old behaviour) could only fire when EVERY rung is shallower than the
-    /// mariner asked for — if any were deeper, `next` would have matched it — so
-    /// it always snapped the split DOWN and shaded water as safer than requested.
-    /// The ladder is scanned per TILE, which made that misfire constantly: a tile
-    /// holding only a drval1=0 depth area (open sound, contours all in the
-    /// neighbouring tiles) snapped safety to 0 and painted every fill DEPMD, one
-    /// tile-shaped box of wrong shade against its neighbours.
+    /// The snap only ever goes DEEPER. A fallback to the deepest available rung
+    /// can only fire when EVERY rung is shallower than the mariner asked for —
+    /// if any were deeper, `next` would have matched it — so it would snap the
+    /// split DOWN and shade water as safer than requested. The ladder is
+    /// scanned per TILE: a tile holding only a drval1=0 depth area (open sound,
+    /// contours all in the neighbouring tiles) would snap safety to 0 and paint
+    /// every fill DEPMD, one tile-shaped box of wrong shade.
     pub fn effectiveSafety(safety: f64, ladder: []const f64) f64 {
         var next: ?f64 = null;
         for (ladder) |v| {

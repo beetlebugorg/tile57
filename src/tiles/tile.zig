@@ -474,7 +474,7 @@ test "roundI32 matches Go math.Round (ties away from zero, no v+0.5 FP edge)" {
     try t.expectEqual(@as(i32, 0), roundI32(0.0));
     try t.expectEqual(@as(i32, 7), roundI32(6.6));
     // The FP edge: the largest double below 0.5 must round to 0 (math.Round does), NOT
-    // to 1 as the old `v + 0.5` trick would (0.499…94 + 0.5 ties to 1.0 in double).
+    // to 1 as a `v + 0.5` trick would (0.499…94 + 0.5 ties to 1.0 in double).
     const just_below_half = std.math.nextAfter(f64, 0.5, 0.0);
     try t.expectEqual(@as(i32, 0), roundI32(just_below_half));
     try t.expectEqual(@as(i32, 0), roundI32(-just_below_half));

@@ -51,20 +51,19 @@ const OpKind = union(enum) {
 /// Paint class. This is a TAG, not a sort key — the ONE thing it still orders
 /// is text (see orderLt).
 ///
-/// It used to be the major sort key, class-major, mirroring the tile style's
-/// layer stack (areas -> patterns -> lines -> symbols -> soundings -> text).
-/// That was wrong. S-101 orders portrayal by DisplayPlane, then DrawingPriority,
+/// It is NOT the major sort key. A class-major order, as in the tile style's
+/// layer stack (areas -> patterns -> lines -> symbols -> soundings -> text),
+/// is wrong. S-101 orders portrayal by DisplayPlane, then DrawingPriority,
 /// then emission order; the portrayal catalogue encodes NO geometry-class axis
 /// at all, and the tile style's layer array exists to REALISE display_priority as the
 /// sole axis under MapLibre's constraint that a layer cannot interleave line and
 /// symbol geometry (see maplibre.zig SYMBOL_SORT: "display_priority is the SOLE axis
-/// ... not a class tier"). Sorting class-major inverted the catalogue wherever a
-/// line outranks a symbol — a LightSectored arc (DrawingPriority 24) sank under
-/// a Wreck symbol (12), so wrecks painted over light sectors.
+/// ... not a class tier"). Sorting class-major inverts the catalogue wherever a
+/// line outranks a symbol — a LightSectored arc (DrawingPriority 24) sinks under
+/// a Wreck symbol (12), so wrecks paint over light sectors.
 ///
-/// The real defect the class key was introduced for (332e5db) was narrower: a
-/// symbol's own fill/stroke ops leaked into the global sort and interleaved with
-/// area fills. A stable (prio, seq) sort already prevents that — every op a
+/// A symbol's own fill/stroke ops must not leak into the global sort and
+/// interleave with area fills. A stable (prio, seq) sort prevents that — every op a
 /// symbol pushes shares its parent feature's priority and takes consecutive seq,
 /// so the group stays contiguous on its own.
 const OpLayer = paint.Layer;
@@ -92,8 +91,8 @@ const OpLayer = paint.Layer;
 ///   3. geometry class   — tiebreak ONLY at equal priority (area < line < point)
 ///   4. emission order   — tiebreak at equal priority AND class
 ///
-/// OpLayer's relative order is already the spec's tiebreak order; the old bug was
-/// applying it at level 2 instead of level 3. Level 4 is load-bearing, not
+/// OpLayer's relative order is the spec's tiebreak order; it applies at level
+/// 3, never at level 2. Level 4 is load-bearing, not
 /// incidental: the catalogue emits fill-then-boundary (Gate.lua:127-129) and the
 /// light arc's casing-then-core (LightSectored.lua:141-143) at one priority and
 /// relies on the second landing on top.

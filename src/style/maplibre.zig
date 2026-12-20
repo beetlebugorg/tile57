@@ -38,11 +38,11 @@ const TEXT_FONT = .{
 // are mariner-dependent and now resolve through the mariner builders (one style
 // builder); only the mariner-INDEPENDENT layout exprs remain comptime tuples here.
 
-// The static (no-manifest) SCAMIN/oscl gate is now expressed as K / 2^zoom —
+// The static (no-manifest) SCAMIN/oscl gate is expressed as K / 2^zoom —
 // the SAME display-denominator form the bucket path uses (json computes
-// K = M_PER_PX_Z0·cos(scamin_lat)/(pitch/1000) once per archive). The old hardcoded
-// DENOM_Z0 (0.28 mm OGC pixel, equator) gated ~0.4 z late at mid-latitude and used
-// the uncalibrated CSS pixel; K is latitude-corrected and calibrated. See
+// K = M_PER_PX_Z0·cos(scamin_lat)/(pitch/1000) once per archive). K is
+// latitude-corrected and calibrated: an equator-only constant with the 0.28 mm
+// OGC pixel gates ~0.4 z late at mid-latitude. See
 // scaminGateK() / writeScaminClause's .zoom_gate branch.
 
 // Physical-scale constants from the web client (web/src/lib/util.mjs), so an engine
@@ -66,7 +66,7 @@ pub fn scaminDisplayZoom(scamin: f64, lat: f64) f64 {
 /// The per-archive display-denominator constant K such that the on-screen 1:N
 /// denominator at Web-Mercator `zoom` is K / 2^zoom (== displayDenom). Baked into the
 /// static SCAMIN/oscl gate at the archive-center latitude; the SAME constant the
-/// bucket path computes (json). Replaces the old equator-only OGC DENOM_Z0.
+/// bucket path computes (json).
 pub fn scaminGateK(lat: f64) f64 {
     return M_PER_PX_Z0 * @cos(lat * std.math.pi / 180.0) / (DEFAULT_PX_PITCH_MM / 1000.0);
 }
@@ -554,9 +554,9 @@ fn applyPointBucket(js: *Stringify, s: *const SCtx, bkt: Bucket, comptime rot_no
     else
         .{ "!=", .{ "get", "rot_north" }, 1 };
     // The baked `ep` (scene.augmentV3) already folds the danger deviation —
-    // an OBSTRN/WRECKS/UWTROC marker carries ep 19 — so the class-membership
-    // OR the partition used to need is gone; `lt` (1 on LIGHTS) replaces the
-    // class string compare.
+    // an OBSTRN/WRECKS/UWTROC marker carries ep 19 — so the partition needs no
+    // class-membership OR; `lt` (1 on LIGHTS) stands in for a class string
+    // compare.
     const not_light = .{ "!=", .{ "get", "lt" }, 1 };
     switch (mode) {
         // UNDER soundings: effective-prio < 18 (dangers carry 19), not a light.
@@ -968,7 +968,7 @@ pub fn json(alloc: std.mem.Allocator, opts: Options) ![]u8 {
     //   default       -> the static K/2^zoom zoom-gate (the "merged" mode): one
     //                    self-gating zoom expression, no client setFilter, no reload.
     // A non-SCAMIN feature coalesces past the gate (coalesce(scamin,1e12) >= D). The
-    // `opts.scamin` manifest no longer produces per-value layers — it only feeds the
+    // `opts.scamin` manifest produces no per-value layers — it only feeds the
     // TileJSON ladder (served separately) for the filter-gate client's crossings.
     var barena = std.heap.ArenaAllocator.init(alloc);
     defer barena.deinit();
@@ -1808,8 +1808,8 @@ test "buildFromTemplateScamin: a manifest no longer buckets — the merged zoom-
     defer a.free(plain);
     try std.testing.expect(std.mem.indexOf(u8, plain, "[\"<=\",[\"coalesce\",[\"get\",\"vz\"],0],[\"zoom\"]]") != null);
     try std.testing.expect(std.mem.indexOf(u8, plain, "#sm") == null);
-    // With a manifest -> STILL the merged zoom-gate (per-value buckets retired): the
-    // manifest no longer produces #sm layers, only the TileJSON ladder (served apart).
+    // With a manifest -> STILL the merged zoom-gate: the manifest produces no
+    // #sm layers, only the TileJSON ladder (served apart).
     const scamin = [_]u32{ 89999, 259999 };
     const bucketed = try buildFromTemplateScamin(a, cs_template, &m, cs_ct, null, 1700000000, &scamin, 38.0);
     defer a.free(bucketed);
@@ -1862,7 +1862,7 @@ test "json: no smax clause in any gating mode (band-handoff gate retired)" {
     const out_ign = try json(a, ign);
     defer a.free(out_ign);
     try std.testing.expect(std.mem.indexOf(u8, out_ign, "smax") == null);
-    // ignoreScamin no longer kills the overscale indication (spec §5).
+    // ignoreScamin keeps the overscale indication (S-52 §5).
     try std.testing.expect(std.mem.indexOf(u8, out_ign, "oscl") != null);
 }
 

@@ -9,9 +9,7 @@
 //! the engine emitted in, so it has to rebuild paint order itself. Handing it
 //! only the callback stream meant every host also grew: a tessellator, a vertex
 //! packer, a copy of the class taxonomy, and a copy of the S-52 ordering rule.
-//! That is a scene — a second one, drifting from this one. The same spec bug
-//! (applying OVERRADAR precedence with no radar overlay) had to be found and
-//! fixed twice because of it.
+//! That is a scene — a second one, drifting from this one.
 //!
 //! So the engine hands over geometry that is already triangulated, already in
 //! paint order, and already split into ranges a host can draw one pipeline at a
@@ -1845,7 +1843,7 @@ const FakeStore = struct {
 };
 
 test "gpu: geometry walked across tiles keeps each tile's world position" {
-    // The multi-tile collapse bug: a whole-view scene walks many tiles into one
+    // Multi-tile placement: a whole-view scene walks many tiles into one
     // surface via setTile, but geometry is buffered tile-local and converted in
     // build(). Using the SURFACE's current tile transform (the LAST tile) at
     // build time instead of each op's own lands every tile's fill on the last

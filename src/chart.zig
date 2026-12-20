@@ -1460,9 +1460,8 @@ pub fn bakeTree(io: std.Io, in_dir: []const u8, out_dir: []const u8, rules_dir: 
 /// Bake a whole exchange set STILL IN ITS ARCHIVE: find the cells, name every
 /// output, bake. The zip twin of `bakeTree`, and for the same reason — working
 /// out where each chart goes is this engine's job, not a thing every host
-/// reinvents. It had been reinvented three times before this existed (the CLI,
-/// the macOS shell, an Android path), and two of the three carried the
-/// archive's own wrapper directory into the output.
+/// reinvents. A host copy of this rule tends to carry the archive's own
+/// wrapper directory into the output.
 ///
 /// THE NAMING RULE. Mirror each entry's path BELOW the directory the archive
 /// wraps everything in. NOAA's All_ENCs.zip puts every cell under `ENC_ROOT/`;
@@ -1944,8 +1943,8 @@ fn sharedGpuAtlases(ratio: f64) SharedAtlases {
                 aa.deinit();
                 gpa.destroy(aa);
                 // A FAILED build must not latch: one transient OutOfMemory here
-                // used to null the atlases for the rest of the process — every
-                // symbol then TESSELLATES (the no-atlas fallback): black-blob
+                // must not null the atlases for the rest of the process — every
+                // symbol would then TESSELLATE (the no-atlas fallback): black-blob
                 // symbols, quads=0, and 5-10x the vertices, whose memory
                 // pressure feeds the very OOM that started it. Reset to 0 so
                 // the next scene retries; report every failure.
@@ -2861,7 +2860,7 @@ pub const Chart = struct {
     }
 
     /// The palette's symbol store, built once per handle per palette (the SVG
-    /// catalogue parse dominated the old per-render setup).
+    /// catalogue parse is too slow to repeat for each render).
     fn viewStoreFor(self: *Chart, palette: render.resolve.PaletteId) !*sprite.CatalogStore {
         const idx: usize = @backingInt(palette);
         if (self.view_stores[idx]) |st| return st;
@@ -3189,8 +3188,7 @@ pub const Chart = struct {
     /// A GPU host must batch by pipeline, which destroys the order the engine
     /// emitted in — so a callback host has to rebuild paint order, and to do that
     /// it grows a tessellator, a class taxonomy and a copy of the S-52 ordering
-    /// rule. That is a second scene, free to drift from this one, and it did: the
-    /// same OVERRADAR bug had to be fixed on both sides. This call exists so a
+    /// rule. That is a second scene, free to drift from this one. This call exists so a
     /// host owns no scene and knows no S-52.
     ///
     /// PORTRAY ONCE, TRANSLATE. Geometry is cached per tile (see the geometry

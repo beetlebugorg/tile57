@@ -452,8 +452,8 @@ pub fn compute(gpa: Allocator, subject: Polygon, clip: Polygon, op: Op) ![][]Pt 
     const arena = arena_state.allocator();
 
     // One scratch arena for the whole sweep: addOperand (x2) and connectEdges
-    // (x1-2) each used to map and unmap their own. Their scratch lifetimes do
-    // not overlap, so they share this one and reset it on entry.
+    // (x1-2). Their scratch lifetimes do not overlap, so they share this one
+    // and reset it on entry.
     var scratch_state = std.heap.ArenaAllocator.init(gpa);
     defer scratch_state.deinit();
 

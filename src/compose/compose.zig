@@ -220,9 +220,9 @@ fn faceTileBBox(fb: [4]f64, scale: f64) TileBBox {
     const w_tl = tile.lonLatToWorld(fb[0], fb[3]); // NW: min lon, max lat
     const w_br = tile.lonLatToWorld(fb[2], fb[1]); // SE: max lon, min lat
     // EXPANDED one tile each side: lonLatToWorld runs through the SYSTEM libm
-    // (@tan/@cos/@log), and macOS and iOS libm differ by ulps — one ulp at a
-    // face edge used to flip the @floor into tile indices and silently drop an
-    // entire ROW of tiles from a big face (whole-tile voids, one OS only).
+    // (@tan/@cos/@log), and macOS and iOS libm differ by ulps. One ulp at a
+    // face edge can flip the @floor into tile indices and drop an entire ROW
+    // of tiles from a big face.
     // This bbox is only a CULL — the integer classifier decides exactly — so
     // widening it removes the OS's math library from the outcome entirely.
     const max_t: u32 = @intFromFloat(scale - 1);
@@ -1114,11 +1114,9 @@ fn servesBetter(x: *const pmtiles.Reader, y: *const pmtiles.Reader) bool {
 
 /// Collapse SAME-(name, date) twin archives to ONE — the most capable. Two
 /// bakes of one cell edition carry the same DSID name+date (the date is the
-/// cell's, not the bake's), so the ownership tie-break cannot order them and
-/// used to fall through to input order: which twin won the ground depended on
-/// the host's directory enumeration, so the same library could render
-/// differently on two machines — with the stale twin's ground appearing only
-/// in the zoom window its older bake carried. Twins are adjacent after
+/// cell's, not the bake's), so the ownership tie-break cannot order them.
+/// Input order must not decide: it comes from the host's directory
+/// enumeration, and one library must render the same on every machine. Twins are adjacent after
 /// canonicalizeCellOrder; the arrays are compacted in place and the kept
 /// length returned. Distinct DATES are NOT collapsed: those are different
 /// editions, and the newer-date-first clip order already supersedes cleanly.
