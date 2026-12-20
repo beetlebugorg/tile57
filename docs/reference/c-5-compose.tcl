@@ -15,8 +15,11 @@ command tile57_compose_open {
     status TILE57_ERR_BADARG {An argument is NULL.}
     status TILE57_ERR_UNSUPPORTED {No chart has coverage, or a chart holds pictures. Open raster charts with `tile57_compose_rasters`.}
     code c {
+        tile57_error err;
+        tile57_chart *charts[1] = {NULL};
+        if (tile57_chart_open("out/US5MD1MC/US5MD1MC.pmtiles", &charts[0], &err) != TILE57_OK) return 1;
         tile57_compose *c = NULL;
-        if (tile57_compose_open(charts, n, &c, &err) == TILE57_OK) {
+        if (tile57_compose_open(charts, 1, &c, &err) == TILE57_OK) {
             uint8_t *tile = NULL;
             size_t len = 0;
             bool owned = false;
@@ -24,8 +27,24 @@ command tile57_compose_open {
                 tile57_free(tile);
             tile57_compose_close(c);
         }
+        tile57_chart_close(charts[0]);
     }
     see {tile57_compose_tree tile57_compose_rasters tile57_compose_tile tile57_compose_close}
+    zig {
+        function {tile57.compose.ComposeSource.open}
+        errors tile57.compose.ComposeSource.open {BadMagic MixedChartKinds OutOfMemory Truncated UnsupportedVersion}
+        synopsis {pub fn ComposeSource.open(gpa: std.mem.Allocator, archives: []const ChartArchive, load_partition: ?[]const u8) !?*ComposeSource}
+        description {The call composes charts that are open. Make each `tile57.compose.ChartArchive` from `pmtilesReader()` and `decodedCoverage()` of a chart. The compositor borrows the charts: call `deinit` on the compositor before the charts. It gives null when no chart has coverage.}
+        code {
+            fn composeOpen(chart: *tile57.Chart) !void {
+                const archives = [_]tile57.compose.ChartArchive{
+                    .{ .reader = chart.pmtilesReader().?, .cov = chart.decodedCoverage().? },
+                };
+                const src = (try tile57.compose.ComposeSource.open(gpa, &archives, null)) orelse return;
+                defer src.deinit();
+            }
+        }
+    }
 }
 
 command tile57_compose_rasters {
@@ -40,6 +59,18 @@ command tile57_compose_rasters {
     status TILE57_ERR_BADARG {An argument is NULL.}
     status TILE57_ERR_UNSUPPORTED {No chart has a scale and coverage.}
     see {tile57_raster_chart_open tile57_compose_open}
+    zig {
+        function {tile57.compose.ComposeSource.openRasters}
+        errors tile57.compose.ComposeSource.openRasters {BadMagic MixedChartKinds OutOfMemory Truncated UnsupportedVersion}
+        synopsis {pub fn ComposeSource.openRasters(gpa: std.mem.Allocator, archives: []const ChartArchive, load_partition: ?[]const u8) !?*ComposeSource}
+        description {The raster form of `ComposeSource.open`. The tiles of the compositor are pictures.}
+        code {
+            fn composeRasters(archives: []const tile57.compose.ChartArchive) !void {
+                const src = (try tile57.compose.ComposeSource.openRasters(gpa, archives, null)) orelse return;
+                defer src.deinit();
+            }
+        }
+    }
 }
 
 command tile57_compose_tree {
@@ -56,6 +87,19 @@ command tile57_compose_tree {
     status TILE57_ERR_IO {The call cannot read DIR.}
     status TILE57_ERR_UNSUPPORTED {DIR has no `*.pmtiles` archive with coverage. `*out` is NULL.}
     see {tile57_compose_open tile57_bake_tree}
+    zig {
+        function {tile57.compose.ComposeSource.openFiles}
+        errors tile57.compose.ComposeSource.openFiles {BadMagic OutOfMemory Truncated UnsupportedVersion}
+        synopsis {pub fn ComposeSource.openFiles(io: std.Io, gpa: std.mem.Allocator, paths: []const []const u8, load_partition: ?[]const u8) !?*ComposeSource}
+        description {The call opens the archives at PATHS with mmap, and owns them. LOAD_PARTITION names a `partition.tpart` file to load, or null. It gives null when no archive has coverage. The C function also finds the archives of a folder; in Zig, give the paths.}
+        code {
+            fn composeFiles() !void {
+                const paths = [_][]const u8{"out/US5MD1MC/US5MD1MC.pmtiles"};
+                const src = (try tile57.compose.ComposeSource.openFiles(io, gpa, &paths, "out/partition.tpart")) orelse return;
+                defer src.deinit();
+            }
+        }
+    }
 }
 
 command tile57_compose_tile {
@@ -75,6 +119,21 @@ command tile57_compose_tile {
     status TILE57_ERR_BADARG {An argument is NULL.}
     status TILE57_ERR_RENDER {The composition failed.}
     see {tile57_chart_tile tile57_compose_set_px_per_tile {tile57 compose-tile}}
+    zig {
+        function {tile57.compose.ComposeSource.tile}
+        errors tile57.compose.ComposeSource.tile {BadTile OutOfMemory ReadFailed StreamTooLong UnsupportedCompression WriteFailed}
+        synopsis {pub fn ComposeSource.tile(self: *ComposeSource, gpa: std.mem.Allocator, z: u8, tx: u32, ty: u32) !TileResult}
+        description {`TileResult` is `{ tile: ?[]u8, owned: bool }`. A null tile with `owned` false is ground that no chart owns. GPA gives the memory of the tile.}
+        code {
+            fn serve(src: *tile57.compose.ComposeSource) !void {
+                const r = try src.tile(gpa, 14, 4711, 6263);
+                if (r.tile) |bytes| {
+                    defer gpa.free(bytes);
+                    std.debug.print("{d} bytes, owned {}\n", .{ bytes.len, r.owned });
+                }
+            }
+        }
+    }
 }
 
 command tile57_compose_set_px_per_tile {
@@ -87,6 +146,15 @@ command tile57_compose_set_px_per_tile {
         0 has no effect. A raster compositor ignores the value.
     }
     see {tile57_compose_tile}
+    zig {
+        synopsis {draw_px_per_tile: u32 = 256, // a field of ComposeSource}
+        description {Set the field `draw_px_per_tile` of the compositor. The C function ignores 0.}
+        code {
+            fn retina(src: *tile57.compose.ComposeSource) void {
+                src.draw_px_per_tile = 512;
+            }
+        }
+    }
 }
 
 command tile57_compose_png {
@@ -101,6 +169,19 @@ command tile57_compose_png {
     status TILE57_ERR_UNSUPPORTED {The compositor holds raster charts.}
     status TILE57_ERR_RENDER {The render failed.}
     see {tile57_chart_png tile57_compose_pdf}
+    zig {
+        function {tile57.compose.renderView}
+        errors tile57.compose.renderView {anyerror}
+        synopsis {pub fn compose.renderView(src: *ComposeSource, lon: f64, lat: f64, zoom: f64, w: u32, h: u32, palette: render.resolve.PaletteId, settings: *const render.resolve.Settings, output: render.pixel.Output, cb_table: ?*const render.cb_canvas.CCanvas) ![]u8}
+        description {`renderView` with the output `.png` gives the bytes of a PNG of the composed view. Free the bytes with `tile57.freeBytes`.}
+        code {
+            fn composePNG(src: *tile57.compose.ComposeSource) !void {
+                const m: tile57.Mariner = .{};
+                const bytes = try tile57.compose.renderView(src, -76.48, 38.974, 15, 800, 600, .night, &m, .png, null);
+                defer tile57.freeBytes(bytes);
+            }
+        }
+    }
 }
 
 command tile57_compose_pdf {
@@ -115,6 +196,19 @@ command tile57_compose_pdf {
     status TILE57_ERR_UNSUPPORTED {The compositor holds raster charts.}
     status TILE57_ERR_RENDER {The render failed.}
     see {tile57_chart_pdf tile57_compose_png}
+    zig {
+        function {tile57.compose.renderView}
+        errors tile57.compose.renderView {anyerror}
+        synopsis {pub fn compose.renderView(src: *ComposeSource, lon: f64, lat: f64, zoom: f64, w: u32, h: u32, palette: render.resolve.PaletteId, settings: *const render.resolve.Settings, output: render.pixel.Output, cb_table: ?*const render.cb_canvas.CCanvas) ![]u8}
+        description {`renderView` with the output `.pdf` gives the bytes of a vector PDF page of the composed view. Free the bytes with `tile57.freeBytes`.}
+        code {
+            fn composePDF(src: *tile57.compose.ComposeSource) !void {
+                const m: tile57.Mariner = .{};
+                const bytes = try tile57.compose.renderView(src, -76.48, 38.974, 15, 800, 600, .night, &m, .pdf, null);
+                defer tile57.freeBytes(bytes);
+            }
+        }
+    }
 }
 
 command tile57_compose_canvas {
@@ -127,6 +221,19 @@ command tile57_compose_canvas {
     status TILE57_ERR_BADARG {An argument is NULL, or WIDTH or HEIGHT is 0 or more than 16,384.}
     status TILE57_ERR_UNSUPPORTED {The compositor holds raster charts.}
     see {tile57_chart_canvas}
+    zig {
+        function {tile57.compose.renderView}
+        errors tile57.compose.renderView {anyerror}
+        synopsis {pub fn compose.renderView(src: *ComposeSource, lon: f64, lat: f64, zoom: f64, w: u32, h: u32, palette: render.resolve.PaletteId, settings: *const render.resolve.Settings, output: render.pixel.Output, cb_table: ?*const render.cb_canvas.CCanvas) ![]u8}
+        description {`renderView` with the output `.callback` draws the composed view through the callbacks of CB_TABLE.}
+        code {
+            fn composeCanvas(src: *tile57.compose.ComposeSource, table: *const tile57.render.cb_canvas.CCanvas) !void {
+                const m: tile57.Mariner = .{};
+                const out = try tile57.compose.renderView(src, -76.48, 38.974, 15, 800, 600, .day, &m, .callback, table);
+                tile57.freeBytes(out);
+            }
+        }
+    }
 }
 
 command tile57_compose_surface {
@@ -139,6 +246,18 @@ command tile57_compose_surface {
     status TILE57_ERR_BADARG {An argument is NULL, or WIDTH or HEIGHT is 0 or more than 16,384.}
     status TILE57_ERR_UNSUPPORTED {The compositor holds raster charts.}
     see {tile57_chart_surface tile57_compose_gpu_scene}
+    zig {
+        function {tile57.compose.renderSurfaceView}
+        errors tile57.compose.renderSurfaceView {anyerror}
+        synopsis {pub fn compose.renderSurfaceView(src: *ComposeSource, lon: f64, lat: f64, zoom: f64, rotation_rad: f64, w: u32, h: u32, palette: render.resolve.PaletteId, settings: *const render.resolve.Settings, cb: *const render.vector.CSurface) !void}
+        description {The composed form of `Chart.renderSurfaceView`.}
+        code {
+            fn composeSurface(src: *tile57.compose.ComposeSource, cb: *const tile57.render.vector.CSurface) !void {
+                const m: tile57.Mariner = .{};
+                try tile57.compose.renderSurfaceView(src, -76.48, 38.974, 15, 0, 800, 600, .day, &m, cb);
+            }
+        }
+    }
 }
 
 command tile57_compose_gpu_scene {
@@ -151,6 +270,19 @@ command tile57_compose_gpu_scene {
     status TILE57_ERR_BADARG {An argument is NULL, or WIDTH or HEIGHT is 0 or more than 16,384.}
     status TILE57_ERR_UNSUPPORTED {The compositor holds raster charts.}
     see {tile57_chart_gpu_scene tile57_gpu_scene_free}
+    zig {
+        function {tile57.compose.renderGpuScene}
+        errors tile57.compose.renderGpuScene {OutOfMemory}
+        synopsis {pub fn compose.renderGpuScene(src: *ComposeSource, lon: f64, lat: f64, zoom: f64, w: u32, h: u32, palette: render.resolve.PaletteId, settings: *const render.resolve.Settings, pixel_ratio: f64) !*GpuScene}
+        description {The composed form of `Chart.renderGpuScene`. Call `deinit` on the scene after the upload.}
+        code {
+            fn composeScene(src: *tile57.compose.ComposeSource) !void {
+                const m: tile57.Mariner = .{};
+                var gs = try tile57.compose.renderGpuScene(src, -76.48, 38.974, 13.5, 1600, 1200, .day, &m, 2.0);
+                defer gs.deinit();
+            }
+        }
+    }
 }
 
 command tile57_compose_labels {
@@ -163,6 +295,18 @@ command tile57_compose_labels {
     status TILE57_ERR_BADARG {An argument is NULL, or WIDTH or HEIGHT is 0 or more than 16,384.}
     status TILE57_ERR_UNSUPPORTED {The compositor holds raster charts.}
     see {tile57_chart_labels}
+    zig {
+        function {tile57.compose.renderLabels}
+        errors tile57.compose.renderLabels {anyerror}
+        synopsis {pub fn compose.renderLabels(src: *ComposeSource, lon: f64, lat: f64, zoom: f64, rotation_rad: f64, w: u32, h: u32, palette: render.resolve.PaletteId, settings: *const render.resolve.Settings, cb: *const render.vector.CSurface) !void}
+        description {The composed form of `Chart.renderSurfaceLabels`.}
+        code {
+            fn composeLabels(src: *tile57.compose.ComposeSource, cb: *const tile57.render.vector.CSurface) !void {
+                const m: tile57.Mariner = .{};
+                try tile57.compose.renderLabels(src, -76.48, 38.974, 15, 0, 800, 600, .day, &m, cb);
+            }
+        }
+    }
 }
 
 command tile57_compose_query {
@@ -175,6 +319,23 @@ command tile57_compose_query {
     status TILE57_ERR_BADARG {An argument is NULL.}
     status TILE57_ERR_UNSUPPORTED {The compositor holds raster charts.}
     see {tile57_chart_query tile57_s57_report}
+    zig {
+        function {tile57.compose.queryPoint}
+        errors tile57.compose.queryPoint {anyerror}
+        synopsis {pub fn compose.queryPoint(src: *ComposeSource, lon: f64, lat: f64, zoom: f64, cb: *const render.query.QueryCb) !void}
+        description {The composed form of `Chart.queryPoint`: the pick across the borders of the charts.}
+        code {
+            fn onFeature(ctx: ?*anyopaque, cls: [*]const u8, cls_len: usize, s57: [*]const u8, s57_len: usize, cell: [*]const u8, cell_len: usize) callconv(.c) void {
+                _ = ctx;
+                std.debug.print("{s} in {s}: {s}\n", .{ cls[0..cls_len], cell[0..cell_len], s57[0..s57_len] });
+            }
+
+            fn composePick(src: *tile57.compose.ComposeSource) !void {
+                const cb: tile57.render.query.QueryCb = .{ .ctx = null, .feature = &onFeature };
+                try tile57.compose.queryPoint(src, -76.4725278, 38.9471111, 16, &cb);
+            }
+        }
+    }
 }
 
 command tile57_compose_get_meta {
@@ -185,6 +346,15 @@ command tile57_compose_get_meta {
         `max_zoom` is the deepest zoom that the compositor serves: the native zooms and one more zoom. `charts` is the count of charts with coverage. `west`, `south`, `east`, and `north` are in degrees.
     }
     see {tile57_compose_max_zoom_at tile57_compose_skipped}
+    zig {
+        synopsis {minz: u8, loop_max: u8, bounds: [4]f64, readers: []..., // fields of ComposeSource}
+        description {The values of `tile57_compose_meta` are fields of the compositor: `minz` (the first zoom), `loop_max` (the deepest zoom that it serves), `bounds` (`[west, south, east, north]`), and `readers` (one for each chart).}
+        code {
+            fn meta(src: *tile57.compose.ComposeSource) void {
+                std.debug.print("{d} chart(s), zoom {d} to {d}\n", .{ src.readers.len, src.minz, src.loop_max });
+            }
+        }
+    }
 }
 
 command tile57_compose_skipped {
@@ -196,6 +366,15 @@ command tile57_compose_skipped {
     }
     returns {The count, or 0 for a NULL handle.}
     see {tile57_compose_get_meta}
+    zig {
+        synopsis {skipped: u32 = 0, // a field of ComposeSource}
+        description {The field `skipped` is the count of charts with no coverage.}
+        code {
+            fn gaps(src: *tile57.compose.ComposeSource) u32 {
+                return src.skipped;
+            }
+        }
+    }
 }
 
 command tile57_compose_max_zoom_at {
@@ -207,6 +386,17 @@ command tile57_compose_max_zoom_at {
     }
     returns {The zoom, or the largest zoom of the set where no chart covers the point.}
     see {tile57_compose_get_meta}
+    zig {
+        function {tile57.compose.ComposeSource.maxZoomAt}
+        errors tile57.compose.ComposeSource.maxZoomAt {}
+        synopsis {pub fn ComposeSource.maxZoomAt(self: *const ComposeSource, lon: f64, lat: f64) u8}
+        description {The method gives the deepest zoom with data at a point.}
+        code {
+            fn cap(src: *tile57.compose.ComposeSource) u8 {
+                return src.maxZoomAt(-76.48, 38.974);
+            }
+        }
+    }
 }
 
 command tile57_compose_close {
@@ -217,6 +407,17 @@ command tile57_compose_close {
         The charts that the caller gave to `tile57_compose_open` stay open, and the caller closes them after this call. A compositor of `tile57_compose_tree` releases its own archives.
     }
     see {tile57_compose_open tile57_chart_close}
+    zig {
+        function {tile57.compose.ComposeSource.deinit}
+        errors tile57.compose.ComposeSource.deinit {}
+        synopsis {pub fn ComposeSource.deinit(self: *ComposeSource) void}
+        description {The method frees the compositor. A compositor of `open` borrows its charts: close them after it.}
+        code {
+            fn closeCompose(src: *tile57.compose.ComposeSource) void {
+                src.deinit();
+            }
+        }
+    }
 }
 
 command tile57_aux_open {
@@ -230,6 +431,9 @@ command tile57_aux_open {
     status TILE57_ERR_BADARG {An argument is NULL.}
     status TILE57_ERR_PARSE {The manifest has a bad form.}
     see {tile57_aux_get tile57_aux_close tile57_s57_report}
+    zig {
+        none {The public Zig module has no reader of the auxiliary files of an archive.}
+    }
 }
 
 command tile57_aux_get {
@@ -243,6 +447,9 @@ command tile57_aux_get {
     status TILE57_ERR_BADARG {An argument is NULL.}
     status TILE57_ERR_IO {The call cannot read the file.}
     see {tile57_aux_open}
+    zig {
+        none {The public Zig module has no reader of the auxiliary files of an archive.}
+    }
 }
 
 command tile57_aux_close {
@@ -250,4 +457,7 @@ command tile57_aux_close {
     synopsis {void tile57_aux_close(tile57_aux *a);}
     summary {Releases the handle and each file that it read.}
     see {tile57_aux_open}
+    zig {
+        none {The public Zig module has no reader of the auxiliary files of an archive.}
+    }
 }

@@ -13,6 +13,9 @@ command tile57_bake_assets {
     status TILE57_ERR_BADARG {OUT is NULL.}
     status TILE57_ERR_IO {The call cannot read CATALOG_DIR.}
     see {tile57_assets_free tile57_bake_sprite_mln tile57_style_build {tile57 assets}}
+    zig {
+        none {The public Zig module has no single call for all assets. Use `tile57.style.colorTablesJson`, `tile57.style.linestylesJson`, `tile57.sprite.spriteAtlas`, and `tile57.sprite.patternAtlas` with the files of the portrayal catalogue.}
+    }
 }
 
 command tile57_bake_sprite_mln {
@@ -32,6 +35,20 @@ command tile57_bake_sprite_mln {
     status TILE57_ERR_BADARG {OUT is NULL.}
     status TILE57_ERR_IO {The call cannot read CATALOG_DIR.}
     see {tile57_bake_assets tile57_chart_gpu_scene tile57_render_symbol_run {tile57 sprite-mln}}
+    zig {
+        function {tile57.sprite.spriteMln}
+        errors tile57.sprite.spriteMln {NoSpaceLeft OutOfMemory PngEncode}
+        synopsis {pub fn sprite.spriteMln(a: std.mem.Allocator, symbols: []const SvgSrc, fills: []const AreaFillSrc, css_data: []const u8, soundings: []const []const u8, ratio: f64) !Atlas}
+        description {The call makes the MapLibre sprite atlas from the SVG symbols, the area fills, and the CSS of the catalogue, at the display density RATIO. `Atlas` has the fields `png` and `json`. Use an arena for A.}
+        code {
+            fn sprite(symbols: []const tile57.sprite.SvgSrc, fills: []const tile57.sprite.AreaFillSrc, css: []const u8) !void {
+                var arena = std.heap.ArenaAllocator.init(gpa);
+                defer arena.deinit();
+                const atlas = try tile57.sprite.spriteMln(arena.allocator(), symbols, fills, css, &.{}, 2.0);
+                std.debug.print("{d}x{d}\n", .{ atlas.width, atlas.height });
+            }
+        }
+    }
 }
 
 command tile57_render_symbol_run {
@@ -46,6 +63,9 @@ command tile57_render_symbol_run {
     status TILE57_ERR_BADARG {An argument is NULL.}
     status TILE57_ERR_NOMEM {An allocation failed.}
     see {tile57_bake_sprite_mln}
+    zig {
+        none {The public Zig module has no form of this function.}
+    }
 }
 
 command tile57_bake_glyph_sdf {
@@ -58,6 +78,24 @@ command tile57_bake_glyph_sdf {
     returns {The atlas in `*out`. Free it with `tile57_assets_free`.}
     status TILE57_ERR_BADARG {OUT is NULL.}
     see {tile57_bake_glyph_sdf_face tile57_bake_glyph_sdf_codepoints {tile57 emit-glyphs}}
+    zig {
+        function {tile57.sprite.glyph.defaultCodepoints tile57.sprite.glyph.build}
+        errors tile57.sprite.glyph.defaultCodepoints {OutOfMemory}
+        errors tile57.sprite.glyph.build {OutOfMemory}
+        synopsis {pub fn sprite.glyph.defaultCodepoints(a: Allocator) ![]u21}
+        synopsis {pub fn sprite.glyph.build(a: Allocator, font: []const u8, cps: []const u21, em_px: f32, pad: u32) !Atlas}
+        description {The call makes the SDF atlas of the glyphs of the labels. `tile57.render.font.notosans` is the regular font of the labels. The C function uses an em of 32 pixels and a pad of 6.}
+        code {
+            fn glyphs() !void {
+                var arena = std.heap.ArenaAllocator.init(gpa);
+                defer arena.deinit();
+                const a = arena.allocator();
+                const cps = try tile57.sprite.glyph.defaultCodepoints(a);
+                const atlas = try tile57.sprite.glyph.build(a, tile57.render.font.notosans, cps, 32.0, 6);
+                std.debug.print("{d}x{d}\n", .{ atlas.width, atlas.height });
+            }
+        }
+    }
 }
 
 command tile57_bake_glyph_sdf_face {
@@ -71,6 +109,21 @@ command tile57_bake_glyph_sdf_face {
     returns {The atlas in `*out`. Free it with `tile57_assets_free`.}
     status TILE57_ERR_BADARG {OUT is NULL.}
     see {tile57_bake_glyph_sdf}
+    zig {
+        function {tile57.sprite.glyph.build}
+        errors tile57.sprite.glyph.build {OutOfMemory}
+        synopsis {pub fn sprite.glyph.build(a: Allocator, font: []const u8, cps: []const u21, em_px: f32, pad: u32) !Atlas}
+        description {Give the font of the face: `tile57.render.font.notosans`, `notosans_bold`, or `notosans_italic`.}
+        code {
+            fn boldGlyphs() !void {
+                var arena = std.heap.ArenaAllocator.init(gpa);
+                defer arena.deinit();
+                const a = arena.allocator();
+                const cps = try tile57.sprite.glyph.defaultCodepoints(a);
+                _ = try tile57.sprite.glyph.build(a, tile57.render.font.notosans_bold, cps, 32.0, 6);
+            }
+        }
+    }
 }
 
 command tile57_bake_glyph_sdf_codepoints {
@@ -86,6 +139,20 @@ command tile57_bake_glyph_sdf_codepoints {
     status TILE57_ERR_BADARG {An argument is NULL.}
     status TILE57_ERR_UNSUPPORTED {The call cannot read the font.}
     see {tile57_font_covers tile57_label_font_covers}
+    zig {
+        function {tile57.sprite.glyph.build}
+        errors tile57.sprite.glyph.build {OutOfMemory}
+        synopsis {pub fn sprite.glyph.build(a: Allocator, font: []const u8, cps: []const u21, em_px: f32, pad: u32) !Atlas}
+        description {Give the bytes of the font of the host and the list of code points.}
+        code {
+            fn hostGlyphs(font: []const u8) !void {
+                var arena = std.heap.ArenaAllocator.init(gpa);
+                defer arena.deinit();
+                const cps = [_]u21{ 'N', 'S', 0x4E2D };
+                _ = try tile57.sprite.glyph.build(arena.allocator(), font, &cps, 32.0, 6);
+            }
+        }
+    }
 }
 
 command tile57_font_covers {
@@ -98,6 +165,9 @@ command tile57_font_covers {
     returns {The answer in `*out`.}
     status TILE57_ERR_BADARG {An argument is NULL.}
     see {tile57_label_font_covers tile57_bake_glyph_sdf_codepoints}
+    zig {
+        none {The public Zig module has no form of this function. Build an atlas with `tile57.sprite.glyph.build`, and look up each code point in its field `glyphs`.}
+    }
 }
 
 command tile57_label_font_covers {
@@ -110,6 +180,9 @@ command tile57_label_font_covers {
     returns {The answer in `*out`.}
     status TILE57_ERR_BADARG {OUT is NULL.}
     see {tile57_font_covers tile57_chart_languages}
+    zig {
+        none {The public Zig module has no form of this function. Build an atlas of `tile57.render.font.notosans` with `tile57.sprite.glyph.build`, and look up each code point in its field `glyphs`.}
+    }
 }
 
 command tile57_assets_free {
@@ -117,6 +190,9 @@ command tile57_assets_free {
     synopsis {void tile57_assets_free(tile57_assets *out);}
     summary {Releases the buffers of a `tile57_assets` struct.}
     see {tile57_bake_assets}
+    zig {
+        none {In Zig, the allocator of the call owns each atlas. Free the arena that you give to the call.}
+    }
 }
 
 command tile57_style_build {
@@ -148,6 +224,19 @@ command tile57_style_build {
     status TILE57_ERR_BADARG {An argument is NULL.}
     status TILE57_ERR_PARSE {The template or the colour tables are not valid JSON.}
     see {tile57_style_template tile57_colortables_default tile57_style_diff {tile57 style}}
+    zig {
+        function {tile57.style.buildFromTemplateScamin}
+        errors tile57.style.buildFromTemplateScamin {OutOfMemory}
+        synopsis {pub fn style.buildFromTemplateScamin(alloc: std.mem.Allocator, template_json: []const u8, m: *const mariner.Settings, colortables_json: []const u8, enabled_bands: ?[]const i32, now_unix: i64, scamin: []const u32, scamin_lat: f64) ![]u8}
+        description {The call makes each layer of the style again from the template and the settings. With an empty SCAMIN list, it gives the result of `style.buildFromTemplate`.}
+        code {
+            fn restyle(template: []const u8, colortables: []const u8) !void {
+                const m: tile57.Mariner = .{ .scheme = .dusk };
+                const json = try tile57.style.buildFromTemplateScamin(gpa, template, &m, colortables, null, 0, &.{}, 0);
+                defer gpa.free(json);
+            }
+        }
+    }
 }
 
 command tile57_style_diff {
@@ -169,6 +258,18 @@ command tile57_style_diff {
     status TILE57_ERR_BADARG {An argument is NULL.}
     status TILE57_ERR_PARSE {The template or the colour tables are not valid JSON.}
     see {tile57_style_build}
+    zig {
+        function {tile57.style.diff}
+        errors tile57.style.diff {OutOfMemory WriteFailed}
+        synopsis {pub fn style.diff(alloc: std.mem.Allocator, old_json: []const u8, new_json: []const u8) ![]u8}
+        description {The call gives the smallest list of MapLibre changes from OLD_JSON to NEW_JSON. Make the two styles with `buildFromTemplateScamin`.}
+        code {
+            fn changes(old: []const u8, new: []const u8) !void {
+                const json = try tile57.style.diff(gpa, old, new);
+                defer gpa.free(json);
+            }
+        }
+    }
 }
 
 command tile57_colortables_default {
@@ -182,6 +283,18 @@ command tile57_colortables_default {
     status TILE57_ERR_BADARG {An argument is NULL.}
     status TILE57_ERR_INTERNAL {The call cannot read the profile in the library.}
     see {tile57_style_build tile57_bake_assets}
+    zig {
+        function {tile57.style.colorTablesJson}
+        errors tile57.style.colorTablesJson {OutOfMemory}
+        synopsis {pub fn style.colorTablesJson(alloc: std.mem.Allocator, xml: []const u8) ![]u8}
+        description {The call reads the bytes of `ColorProfiles/colorProfile.xml` of the catalogue, and gives `colortables.json`. The C function uses the profile in the library.}
+        code {
+            fn colortables(xml: []const u8) !void {
+                const json = try tile57.style.colorTablesJson(gpa, xml);
+                defer gpa.free(json);
+            }
+        }
+    }
 }
 
 command tile57_style_template {
@@ -202,4 +315,16 @@ command tile57_style_template {
     status TILE57_ERR_BADARG {An argument is NULL.}
     status TILE57_ERR_INTERNAL {The call cannot make the template.}
     see {tile57_style_build tile57_chart_get_info}
+    zig {
+        function {tile57.style.json}
+        errors tile57.style.json {BadColortables NoSpaceLeft OutOfMemory UnknownScheme WriteFailed}
+        synopsis {pub fn style.json(alloc: std.mem.Allocator, opts: Options) ![]u8}
+        description {The call makes a style from a full `tile57.style.Options`. The C function fills the options from its arguments and the catalogue in the library.}
+        code {
+            fn template(opts: tile57.style.Options) !void {
+                const json = try tile57.style.json(gpa, opts);
+                defer gpa.free(json);
+            }
+        }
+    }
 }

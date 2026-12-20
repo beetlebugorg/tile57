@@ -27,6 +27,22 @@ command tile57_chart_open {
         tile57_chart_close(chart);
     }
     see {tile57_chart_open_bytes tile57_chart_close tile57_compose_open}
+    zig {
+        function {tile57.Chart.openBytes}
+        errors tile57.Chart.openBytes {InvalidArchive InvalidCell OutOfMemory}
+        synopsis {pub fn Chart.openBytes(bytes: []const u8, fmt: Format, rules_dir: ?[]const u8) !*Chart}
+        description {The public Zig module has no open of an archive from a path with mmap. Read the file, and give its bytes to `Chart.openBytes` with the format `.pmtiles`. The call copies the bytes. To serve many archives from files with mmap, use `tile57.compose.ComposeSource.openFiles` ([`tile57_compose_tree`](../tile57_compose_tree/)).}
+        code {
+            fn openArchive() !void {
+                const bytes = try std.Io.Dir.cwd().readFileAlloc(io, "out/US5MD1MC/US5MD1MC.pmtiles", gpa, .unlimited);
+                defer gpa.free(bytes);
+                var chart = try tile57.Chart.openBytes(bytes, .pmtiles, null);
+                defer chart.deinit();
+                const zr = chart.zoomRange();
+                std.debug.print("zoom {d}..{d}\n", .{ zr.min, zr.max });
+            }
+        }
+    }
 }
 
 command tile57_chart_open_bytes {
@@ -39,6 +55,20 @@ command tile57_chart_open_bytes {
     status TILE57_ERR_BADARG {An argument is NULL.}
     status TILE57_ERR_PARSE {The bytes are not a valid archive.}
     see {tile57_chart_open tile57_bake_chart_bytes}
+    zig {
+        function {tile57.Chart.openBytes}
+        errors tile57.Chart.openBytes {InvalidArchive InvalidCell OutOfMemory}
+        synopsis {pub fn Chart.openBytes(bytes: []const u8, fmt: Format, rules_dir: ?[]const u8) !*Chart}
+        description {FMT is `.pmtiles` for an archive, `.s57` for one S-57 chart, or `.auto`. The call copies the bytes. A chart of `.s57` runs the portrayal at each render.}
+        code {
+            fn openFromBake() !void {
+                const archive = (try tile57.bake.chartBytes("US5MD1MC.000", null)) orelse return;
+                defer tile57.freeBytes(archive);
+                var chart = try tile57.Chart.openBytes(archive, .pmtiles, null);
+                defer chart.deinit();
+            }
+        }
+    }
 }
 
 command tile57_chart_get_info {
@@ -60,6 +90,27 @@ command tile57_chart_get_info {
         | `skipped_cells` | The count of cells that gave no chart. It is 0 for an archive. |
     }
     see {tile57_chart_scamin tile57_chart_coverage}
+    zig {
+        function {tile57.Chart.zoomRange tile57.Chart.bounds tile57.Chart.nativeScale tile57.Chart.tileType}
+        errors tile57.Chart.zoomRange {}
+        errors tile57.Chart.bounds {}
+        errors tile57.Chart.nativeScale {}
+        errors tile57.Chart.tileType {}
+        synopsis {pub fn Chart.zoomRange(self: *Chart) struct { min: u8, max: u8 }}
+        synopsis {pub fn Chart.bounds(self: *Chart) ?[4]f64}
+        synopsis {pub fn Chart.anchor(self: *Chart) ?struct { lat: f64, lon: f64, zoom: f64 }}
+        synopsis {pub fn Chart.bands(self: *Chart) u32}
+        synopsis {pub fn Chart.nativeScale(self: *const Chart) i32}
+        synopsis {pub fn Chart.tileType(self: *Chart) pmtiles.TileType}
+        description {The fields of `tile57_info` are methods of the chart in Zig. Each method gives a value with no error.}
+        code {
+            fn info(chart: *tile57.Chart) void {
+                const zr = chart.zoomRange();
+                std.debug.print("zoom {d}..{d}, 1:{d}, {s}\n", .{ zr.min, zr.max, chart.nativeScale(), @tagName(chart.tileType()) });
+                if (chart.bounds()) |b| std.debug.print("bounds {d} {d} {d} {d}\n", .{ b[0], b[1], b[2], b[3] });
+            }
+        }
+    }
 }
 
 command tile57_chart_scamin {
@@ -73,6 +124,19 @@ command tile57_chart_scamin {
     status TILE57_ERR_BADARG {An argument is NULL.}
     status TILE57_ERR_NOMEM {An allocation failed.}
     see {tile57_style_build}
+    zig {
+        function {tile57.Chart.scamin}
+        errors tile57.Chart.scamin {OutOfMemory}
+        synopsis {pub fn Chart.scamin(self: *Chart) ![]u32}
+        description {The call gives the distinct SCAMIN denominators of the chart. Free the slice with `tile57.freeBytes(std.mem.sliceAsBytes(values))`.}
+        code {
+            fn scamin(chart: *tile57.Chart) !void {
+                const values = try chart.scamin();
+                defer tile57.freeBytes(std.mem.sliceAsBytes(values));
+                std.debug.print("{d} SCAMIN value(s)\n", .{values.len});
+            }
+        }
+    }
 }
 
 command tile57_chart_languages {
@@ -88,6 +152,17 @@ command tile57_chart_languages {
     status TILE57_ERR_BADARG {An argument is NULL.}
     status TILE57_ERR_NOMEM {An allocation failed.}
     see {tile57_mariner_defaults}
+    zig {
+        function {tile57.Chart.languages}
+        errors tile57.Chart.languages {OutOfMemory}
+        synopsis {pub fn Chart.languages(self: *Chart) ![]const []const u8}
+        description {The call gives the label languages of the chart other than English, as ISO 639-2 codes. The chart owns the result.}
+        code {
+            fn languages(chart: *tile57.Chart) !void {
+                for (try chart.languages()) |code| std.debug.print("{s}\n", .{code});
+            }
+        }
+    }
 }
 
 command tile57_chart_coverage {
@@ -99,6 +174,18 @@ command tile57_chart_coverage {
     }
     status TILE57_ERR_BADARG {An argument is NULL.}
     see {tile57_chart_get_info}
+    zig {
+        function {tile57.Chart.coverage}
+        errors tile57.Chart.coverage {}
+        synopsis {pub fn Chart.coverage(self: *const Chart) ?[]const []const []const s57.LonLat}
+        description {The call gives the M_COVR coverage of the chart: polygons of rings of points. The chart owns the result.}
+        code {
+            fn rings(chart: *tile57.Chart) void {
+                const cov = chart.coverage() orelse return;
+                for (cov) |poly| for (poly) |ring| std.debug.print("ring of {d} points\n", .{ring.len});
+            }
+        }
+    }
 }
 
 command tile57_chart_tile {
@@ -112,6 +199,22 @@ command tile57_chart_tile {
     status TILE57_ERR_BADARG {An argument is NULL.}
     status TILE57_ERR_PARSE {The archive has a bad form.}
     see {tile57_compose_tile}
+    zig {
+        function {tile57.Chart.pmtilesReader tile57.pmtiles.Reader.getTile}
+        errors tile57.Chart.pmtilesReader {}
+        errors tile57.pmtiles.Reader.getTile {OutOfMemory ReadFailed StreamTooLong UnsupportedCompression}
+        synopsis {pub fn Chart.pmtilesReader(self: *Chart) ?*pmtiles.Reader}
+        synopsis {pub fn pmtiles.Reader.getTile(r: *Reader, gpa: Allocator, z: u8, x: u32, y: u32) !?[]u8}
+        description {The reader of a chart gives the stored tiles of its archive, decompressed, with no composition.}
+        code {
+            fn storedTile(chart: *tile57.Chart) !void {
+                const reader = chart.pmtilesReader() orelse return;
+                const tile = (try reader.getTile(gpa, 14, 4711, 6263)) orelse return;
+                defer gpa.free(tile);
+                std.debug.print("{d} bytes\n", .{tile.len});
+            }
+        }
+    }
 }
 
 command tile57_chart_query {
@@ -125,6 +228,23 @@ command tile57_chart_query {
     }
     status TILE57_ERR_BADARG {An argument is NULL.}
     see {tile57_s57_report tile57_compose_query}
+    zig {
+        function {tile57.Chart.queryPoint}
+        errors tile57.Chart.queryPoint {anyerror}
+        synopsis {pub fn Chart.queryPoint(self: *Chart, lon: f64, lat: f64, zoom: f64, cb: *const render.query.QueryCb) !void}
+        description {The S-52 cursor pick. `cb.feature` runs for each feature at the point, with the class, the S-57 attributes as JSON, and the name of the chart.}
+        code {
+            fn onFeature(ctx: ?*anyopaque, cls: [*]const u8, cls_len: usize, s57: [*]const u8, s57_len: usize, cell: [*]const u8, cell_len: usize) callconv(.c) void {
+                _ = ctx;
+                std.debug.print("{s} in {s}: {s}\n", .{ cls[0..cls_len], cell[0..cell_len], s57[0..s57_len] });
+            }
+
+            fn pick(chart: *tile57.Chart) !void {
+                const cb: tile57.render.query.QueryCb = .{ .ctx = null, .feature = &onFeature };
+                try chart.queryPoint(-76.4725278, 38.9471111, 16, &cb);
+            }
+        }
+    }
 }
 
 command tile57_s57_report {
@@ -146,6 +266,19 @@ command tile57_s57_report {
     status TILE57_ERR_BADARG {An argument is NULL.}
     status TILE57_ERR_PARSE {ATTRS is not valid JSON.}
     see {tile57_chart_query tile57_aux_get}
+    zig {
+        function {tile57.formats.s57.decode.report}
+        errors tile57.formats.s57.decode.report {OutOfMemory WriteFailed}
+        synopsis {pub fn formats.s57.decode.report(alloc: std.mem.Allocator, cls: []const u8, cell: []const u8, s57_json: []const u8) ![]u8}
+        description {The call turns one result of a pick into the JSON of a pick report, with the names of the attributes and their values in words. ALLOC gives the memory of the result.}
+        code {
+            fn buoyReport() !void {
+                const json = try tile57.formats.s57.decode.report(gpa, "BOYLAT", "US5MD1MC", "{\"COLOUR\":\"4\",\"OBJNAM\":\"Lake Ogleton Buoy 7\"}");
+                defer gpa.free(json);
+                std.debug.print("{s}\n", .{json});
+            }
+        }
+    }
 }
 
 command tile57_mariner_defaults {
@@ -165,6 +298,19 @@ command tile57_mariner_defaults {
         m.depth_unit = TILE57_DEPTH_FEET;
     }
     see {tile57_chart_png tile57_style_build tile57_mariner_image_dim}
+    zig {
+        synopsis {pub const Mariner = style.mariner.Settings}
+        description {`tile57.Mariner` is a struct with a default value for each field. `tile57.Mariner{}` has the defaults of `tile57_mariner_defaults`. The fields have the names of the fields of `tile57_mariner`, except `show_soundings`, a `?bool` for the C field `soundings`: null follows the category Other.}
+        code {
+            fn nightSettings() tile57.Mariner {
+                var m: tile57.Mariner = .{};
+                m.scheme = .night;
+                m.safety_contour = 5;
+                m.show_soundings = true;
+                return m;
+            }
+        }
+    }
 }
 
 command tile57_mariner_image_dim {
@@ -176,6 +322,16 @@ command tile57_mariner_image_dim {
     }
     returns {The dim factor.}
     see {tile57_raster_chart_tile tile57_mariner_defaults}
+    zig {
+        synopsis {pub fn Mariner.imageDim(self: Settings) f32}
+        description {The method gives the dim factor for a raster image below the chart in the scheme of the settings.}
+        code {
+            fn dim() f32 {
+                const m: tile57.Mariner = .{ .scheme = .dusk };
+                return m.imageDim();
+            }
+        }
+    }
 }
 
 command tile57_chart_png {
@@ -194,6 +350,8 @@ command tile57_chart_png {
     status TILE57_ERR_BADARG {An argument is NULL, or WIDTH or HEIGHT is 0 or more than 16,384.}
     status TILE57_ERR_RENDER {The render failed.}
     code c {
+        tile57_chart *chart = NULL;
+        if (tile57_chart_open("out/US5MD1MC/US5MD1MC.pmtiles", &chart, NULL) != TILE57_OK) return 1;
         tile57_mariner m;
         tile57_mariner_defaults(&m);
         uint8_t *png = NULL;
@@ -202,8 +360,23 @@ command tile57_chart_png {
             fwrite(png, 1, len, stdout);
             tile57_free(png);
         }
+        tile57_chart_close(chart);
     }
     see {tile57_chart_pdf tile57_compose_png {tile57 png}}
+    zig {
+        function {tile57.Chart.renderView}
+        errors tile57.Chart.renderView {anyerror}
+        synopsis {pub fn Chart.renderView(self: *Chart, lon: f64, lat: f64, zoom: f64, w: u32, h: u32, palette: render.resolve.PaletteId, settings: *const render.resolve.Settings, output: render.pixel.Output, cb_table: ?*const render.cb_canvas.CCanvas) ![]u8}
+        description {`renderView` with the output `.png` gives the bytes of a PNG. PALETTE is `.day`, `.dusk`, or `.night`. Free the bytes with `tile57.freeBytes`.}
+        code {
+            fn png(chart: *tile57.Chart) !void {
+                const m: tile57.Mariner = .{};
+                const bytes = try chart.renderView(-76.48, 38.974, 15, 800, 600, .day, &m, .png, null);
+                defer tile57.freeBytes(bytes);
+                try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = "view.png", .data = bytes });
+            }
+        }
+    }
 }
 
 command tile57_chart_pdf {
@@ -217,6 +390,19 @@ command tile57_chart_pdf {
     status TILE57_ERR_BADARG {An argument is NULL, or WIDTH or HEIGHT is 0 or more than 16,384.}
     status TILE57_ERR_RENDER {The render failed.}
     see {tile57_chart_png tile57_compose_pdf {tile57 pdf}}
+    zig {
+        function {tile57.Chart.renderView}
+        errors tile57.Chart.renderView {anyerror}
+        synopsis {pub fn Chart.renderView(self: *Chart, lon: f64, lat: f64, zoom: f64, w: u32, h: u32, palette: render.resolve.PaletteId, settings: *const render.resolve.Settings, output: render.pixel.Output, cb_table: ?*const render.cb_canvas.CCanvas) ![]u8}
+        description {`renderView` with the output `.pdf` gives the bytes of a vector PDF page, with one point for each pixel.}
+        code {
+            fn pdf(chart: *tile57.Chart) !void {
+                const m: tile57.Mariner = .{};
+                const bytes = try chart.renderView(-76.48, 38.974, 15, 792, 612, .dusk, &m, .pdf, null);
+                defer tile57.freeBytes(bytes);
+            }
+        }
+    }
 }
 
 command tile57_chart_canvas {
@@ -231,6 +417,19 @@ command tile57_chart_canvas {
     status TILE57_ERR_BADARG {An argument is NULL, or WIDTH or HEIGHT is 0 or more than 16,384.}
     status TILE57_ERR_RENDER {The render failed.}
     see {tile57_chart_surface tile57_compose_canvas}
+    zig {
+        function {tile57.Chart.renderView}
+        errors tile57.Chart.renderView {anyerror}
+        synopsis {pub fn Chart.renderView(self: *Chart, lon: f64, lat: f64, zoom: f64, w: u32, h: u32, palette: render.resolve.PaletteId, settings: *const render.resolve.Settings, output: render.pixel.Output, cb_table: ?*const render.cb_canvas.CCanvas) ![]u8}
+        description {`renderView` with the output `.callback` draws the view through the callbacks of CB_TABLE, a `tile57.render.cb_canvas.CCanvas`: the same table as `tile57_canvas_cb` of C. It gives an empty slice.}
+        code {
+            fn canvas(chart: *tile57.Chart, table: *const tile57.render.cb_canvas.CCanvas) !void {
+                const m: tile57.Mariner = .{};
+                const out = try chart.renderView(-76.48, 38.974, 15, 800, 600, .day, &m, .callback, table);
+                tile57.freeBytes(out);
+            }
+        }
+    }
 }
 
 command tile57_chart_surface {
@@ -248,6 +447,18 @@ command tile57_chart_surface {
     status TILE57_ERR_BADARG {An argument is NULL, or WIDTH or HEIGHT is 0 or more than 16,384.}
     status TILE57_ERR_RENDER {The render failed.}
     see {tile57_chart_gpu_scene tile57_chart_tile_surface tile57_chart_labels tile57_compose_surface}
+    zig {
+        function {tile57.Chart.renderSurfaceView}
+        errors tile57.Chart.renderSurfaceView {anyerror}
+        synopsis {pub fn Chart.renderSurfaceView(self: *Chart, lon: f64, lat: f64, zoom: f64, rotation_rad: f64, w: u32, h: u32, palette: render.resolve.PaletteId, settings: *const render.resolve.Settings, cb: *const render.vector.CSurface) !void}
+        description {The call portrays the view one time and calls the world-space callbacks of CB, a `tile57.render.vector.CSurface`: the same table as `tile57_surface_cb` of C.}
+        code {
+            fn surface(chart: *tile57.Chart, cb: *const tile57.render.vector.CSurface) !void {
+                const m: tile57.Mariner = .{};
+                try chart.renderSurfaceView(-76.48, 38.974, 15, 0, 800, 600, .day, &m, cb);
+            }
+        }
+    }
 }
 
 command tile57_chart_gpu_scene {
@@ -267,6 +478,21 @@ command tile57_chart_gpu_scene {
     status TILE57_ERR_BADARG {An argument is NULL, or WIDTH or HEIGHT is 0 or more than 16,384.}
     status TILE57_ERR_RENDER {The render failed.}
     see {tile57_gpu_scene_free tile57_gpu_batch tile57_abi_gpu_layout tile57_compose_gpu_scene}
+    zig {
+        function {tile57.Chart.renderGpuScene}
+        errors tile57.Chart.renderGpuScene {OutOfMemory}
+        synopsis {pub fn Chart.renderGpuScene(self: *Chart, lon: f64, lat: f64, zoom: f64, w: u32, h: u32, palette: render.resolve.PaletteId, settings: *const render.resolve.Settings, pixel_ratio: f64) !*GpuScene}
+        description {The call gives the geometry of the view, triangulated and in paint order, in `scene` of a `tile57.GpuScene`: vertices, indices, quads, and ranges. Draw the ranges in order, then call `deinit`.}
+        code {
+            fn gpuScene(chart: *tile57.Chart) !void {
+                const m: tile57.Mariner = .{};
+                var gs = try chart.renderGpuScene(-76.48, 38.974, 13.5, 1600, 1200, .day, &m, 2.0);
+                defer gs.deinit();
+                const s = gs.scene;
+                std.debug.print("{d} vertices, {d} ranges\n", .{ s.vertices.len, s.ranges.len });
+            }
+        }
+    }
 }
 
 command tile57_gpu_scene_free {
@@ -277,6 +503,17 @@ command tile57_gpu_scene_free {
         Each pointer of the scene is invalid after the call, so finish the upload first. The call accepts NULL and a scene that it already released.
     }
     see {tile57_chart_gpu_scene}
+    zig {
+        function {tile57.GpuScene.deinit}
+        errors tile57.GpuScene.deinit {}
+        synopsis {pub fn GpuScene.deinit(self: *GpuScene) void}
+        description {The method frees a scene of `renderGpuScene`.}
+        code {
+            fn freeScene(gs: *tile57.GpuScene) void {
+                gs.deinit();
+            }
+        }
+    }
 }
 
 command tile57_gpu_batch {
@@ -290,6 +527,17 @@ command tile57_gpu_batch {
     }
     returns {The count of draws in the batch. A count more than OUT_CAP means that OUT is too small: draw nothing from it.}
     see {tile57_chart_gpu_scene}
+    zig {
+        function {tile57.render.batch.batch}
+        errors tile57.render.batch.batch {}
+        synopsis {pub fn render.batch.batch(ranges: []const gpu.Range, opts: Opts, out: []Draw) usize}
+        description {The call joins the ranges of a scene into draws, and gives the count of draws that it writes to OUT.}
+        code {
+            fn draws(gs: *tile57.GpuScene, out: []tile57.render.batch.Draw) usize {
+                return tile57.render.batch.batch(gs.scene.ranges, .{}, out);
+            }
+        }
+    }
 }
 
 command tile57_chart_tile_surface {
@@ -304,6 +552,18 @@ command tile57_chart_tile_surface {
     status TILE57_ERR_BADARG {An argument is NULL.}
     status TILE57_ERR_RENDER {The render failed.}
     see {tile57_chart_surface tile57_chart_labels tile57_render_mlt_tile}
+    zig {
+        function {tile57.Chart.renderSurfaceTile}
+        errors tile57.Chart.renderSurfaceTile {anyerror}
+        synopsis {pub fn Chart.renderSurfaceTile(self: *Chart, z: u8, x: u32, y: u32, palette: render.resolve.PaletteId, settings: *const render.resolve.Settings, cb: *const render.vector.CSurface) !void}
+        description {The call drives the callbacks of CB for one tile of the chart, for a host that keeps the geometry of each tile in a cache.}
+        code {
+            fn tileSurface(chart: *tile57.Chart, cb: *const tile57.render.vector.CSurface) !void {
+                const m: tile57.Mariner = .{};
+                try chart.renderSurfaceTile(14, 4711, 6263, .day, &m, cb);
+            }
+        }
+    }
 }
 
 command tile57_render_mlt_tile {
@@ -315,6 +575,9 @@ command tile57_render_mlt_tile {
     }
     status TILE57_ERR_BADARG {An argument is NULL.}
     see {tile57_chart_tile_surface tile57_compose_tile}
+    zig {
+        none {The public Zig module has no form of this function. Open the archive as a `Chart`, and use `Chart.renderSurfaceTile`.}
+    }
 }
 
 command tile57_chart_labels {
@@ -330,6 +593,18 @@ command tile57_chart_labels {
     status TILE57_ERR_BADARG {An argument is NULL, or WIDTH or HEIGHT is 0 or more than 16,384.}
     status TILE57_ERR_UNSUPPORTED {The chart is a streaming ENC_ROOT. Bake it, then compose it.}
     see {tile57_chart_tile_surface tile57_compose_labels}
+    zig {
+        function {tile57.Chart.renderSurfaceLabels}
+        errors tile57.Chart.renderSurfaceLabels {anyerror}
+        synopsis {pub fn Chart.renderSurfaceLabels(self: *Chart, lon: f64, lat: f64, zoom: f64, rotation_rad: f64, w: u32, h: u32, palette: render.resolve.PaletteId, settings: *const render.resolve.Settings, cb: *const render.vector.CSurface) !void}
+        description {The call gives only the labels that stay after a declutter over the whole view, through the text callbacks of CB.}
+        code {
+            fn labels(chart: *tile57.Chart, cb: *const tile57.render.vector.CSurface) !void {
+                const m: tile57.Mariner = .{};
+                try chart.renderSurfaceLabels(-76.48, 38.974, 15, 0, 800, 600, .day, &m, cb);
+            }
+        }
+    }
 }
 
 command tile57_chart_close {
@@ -340,4 +615,15 @@ command tile57_chart_close {
         Do not call it while a compositor or another thread can read the chart. Close each compositor of the chart first.
     }
     see {tile57_chart_open tile57_compose_close}
+    zig {
+        function {tile57.Chart.deinit}
+        errors tile57.Chart.deinit {}
+        synopsis {pub fn Chart.deinit(self: *Chart) void}
+        description {The method frees the chart and its caches.}
+        code {
+            fn close(chart: *tile57.Chart) void {
+                chart.deinit();
+            }
+        }
+    }
 }

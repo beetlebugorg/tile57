@@ -23,6 +23,19 @@ command tile57_raster_chart_open {
         }
     }
     see {tile57_raster_chart_tile tile57_raster_chart_get_info tile57_compose_rasters {tile57 raster}}
+    zig {
+        function {tile57.RasterChart.open}
+        errors tile57.RasterChart.open {NoTiles NotADatabase NotMbtiles OpenFailed OutOfMemory QueryFailed UnknownFormat VectorTileset}
+        synopsis {pub fn RasterChart.open(io: std.Io, gpa: Allocator, path: [*:0]const u8, msg: ?*mbtiles.ErrMsg) Error!RasterChart}
+        description {The call opens an MBTiles file or a baked RNC archive. MSG, when it is not null, gets a message on a failure.}
+        code {
+            fn openRaster() !void {
+                var rc = try tile57.RasterChart.open(io, gpa, "imagery.mbtiles", null);
+                defer rc.close();
+                std.debug.print("{s}\n", .{rc.name()});
+            }
+        }
+    }
 }
 
 command tile57_raster_chart_close {
@@ -33,6 +46,17 @@ command tile57_raster_chart_close {
         Close each compositor of the chart first.
     }
     see {tile57_raster_chart_open}
+    zig {
+        function {tile57.RasterChart.close}
+        errors tile57.RasterChart.close {}
+        synopsis {pub fn RasterChart.close(rc: *RasterChart) void}
+        description {The method frees the raster chart.}
+        code {
+            fn closeRaster(rc: *tile57.RasterChart) void {
+                rc.close();
+            }
+        }
+    }
 }
 
 command tile57_raster_chart_get_info {
@@ -52,6 +76,18 @@ command tile57_raster_chart_get_info {
         The file name is never the source of a value.
     }
     see {tile57_raster_chart_open}
+    zig {
+        function {tile57.RasterChart.getInfo}
+        errors tile57.RasterChart.getInfo {}
+        synopsis {pub fn RasterChart.getInfo(rc: *const RasterChart) Info}
+        description {`tile57.RasterChartInfo` has the zoom range, the encoding, the tile size, the bounds, and the scale.}
+        code {
+            fn rasterInfo(rc: *tile57.RasterChart) void {
+                const i = rc.getInfo();
+                std.debug.print("zoom {d}..{d}, 1:{d}\n", .{ i.min_zoom, i.max_zoom, i.scale });
+            }
+        }
+    }
 }
 
 command tile57_raster_chart_tile {
@@ -64,6 +100,18 @@ command tile57_raster_chart_tile {
     returns {The picture in `*out` and `*out_len`. Free it with `tile57_free`. NULL and 0 when the chart has no tile there.}
     status TILE57_ERR_BADARG {An argument is NULL.}
     see {tile57_raster_chart_open tile57_mariner_image_dim}
+    zig {
+        function {tile57.RasterChart.tile}
+        errors tile57.RasterChart.tile {NoTiles NotADatabase NotMbtiles OpenFailed OutOfMemory QueryFailed UnknownFormat VectorTileset}
+        synopsis {pub fn RasterChart.tile(rc: *RasterChart, gpa: Allocator, z: u8, x: u32, y: u32) Error!?[]u8}
+        description {The call gives the bytes of one picture tile, or null. GPA gives the memory of the result.}
+        code {
+            fn rasterTile(rc: *tile57.RasterChart) !void {
+                const bytes = (try rc.tile(gpa, 12, 1177, 1565)) orelse return;
+                defer gpa.free(bytes);
+            }
+        }
+    }
 }
 
 command tile57_raster_chart_name {
@@ -76,6 +124,17 @@ command tile57_raster_chart_name {
     argument out_len { summary {Gets the length of the string. NULL to ignore.} }
     returns {The name. The handle owns it.}
     see {tile57_raster_chart_description tile57_raster_chart_attribution}
+    zig {
+        function {tile57.RasterChart.name}
+        errors tile57.RasterChart.name {}
+        synopsis {pub fn RasterChart.name(rc: *const RasterChart) [:0]const u8}
+        description {The method gives the text of the metadata of the file, or an empty text. The raster chart owns the text.}
+        code {
+            fn nameText(rc: *tile57.RasterChart) void {
+                std.debug.print("{s}\n", .{rc.name()});
+            }
+        }
+    }
 }
 
 command tile57_raster_chart_description {
@@ -88,6 +147,17 @@ command tile57_raster_chart_description {
     argument out_len { summary {Gets the length of the string. NULL to ignore.} }
     returns {The description. The handle owns it.}
     see {tile57_raster_chart_name}
+    zig {
+        function {tile57.RasterChart.description}
+        errors tile57.RasterChart.description {}
+        synopsis {pub fn RasterChart.description(rc: *const RasterChart) [:0]const u8}
+        description {The method gives the text of the metadata of the file, or an empty text. The raster chart owns the text.}
+        code {
+            fn descriptionText(rc: *tile57.RasterChart) void {
+                std.debug.print("{s}\n", .{rc.description()});
+            }
+        }
+    }
 }
 
 command tile57_raster_chart_attribution {
@@ -100,4 +170,15 @@ command tile57_raster_chart_attribution {
     argument out_len { summary {Gets the length of the string. NULL to ignore.} }
     returns {The attribution. The handle owns it.}
     see {tile57_raster_chart_name}
+    zig {
+        function {tile57.RasterChart.attribution}
+        errors tile57.RasterChart.attribution {}
+        synopsis {pub fn RasterChart.attribution(rc: *const RasterChart) [:0]const u8}
+        description {The method gives the text of the metadata of the file, or an empty text. The raster chart owns the text.}
+        code {
+            fn attributionText(rc: *tile57.RasterChart) void {
+                std.debug.print("{s}\n", .{rc.attribution()});
+            }
+        }
+    }
 }

@@ -35,7 +35,8 @@ command {tile57 cells} {
 | `status CODE TEXT` | any | A status of a function, and when the function gives it. |
 | `example COMMAND OUTPUT` | any | A command line and lines of its output. OUTPUT can be empty. |
 | `error COMMAND MESSAGE` | any | A command line that fails, and the text of its message. |
-| `code LANG TEXT` | any | Code that the check does not run, such as C. |
+| `code LANG TEXT` | any | Code. A C example (`code c`) is the body of `main`: the check `-cc` compiles and links it. |
+| `zig BODY` | one, in a C entry | The Zig form of the function: the tab Zig of the page. BODY has `none TEXT` when the public Zig module has no form, with the reason. Else BODY has `function LIST` (the Zig functions, such as `tile57.Chart.openBytes`), one `synopsis` for each signature, `description`, `errors FUNCTION SET` for each function of `function`, and `code TEXT`: Zig declarations, one or more functions, that can use `std`, `tile57`, `gpa` (an allocator), and `io` (a `std.Io`). |
 | `see LIST` | at most one | The names of other entries. |
 
 Write the text of an entry from the code, with the rules of the docs: short sentences, active voice, present tense, and placeholders in capitals.
@@ -47,7 +48,11 @@ ztcl --allow file,channels,exec --tclsh tools/ref-coverage.tcl
 ztcl --allow file,channels,exec --tclsh tools/ref-coverage.tcl -run zig-out/bin/tile57
 ```
 
-The first command fails when a command of `tools/main.zig`, an `export fn tile57_*` of `src/`, or a function of `include/tile57.h` or `include/tile57_diag.h` has no entry. It also fails when an entry has no command or function, and when an entry has no `group`, `synopsis`, or `summary`.
+```sh
+ztcl --allow file,channels,exec,env --tclsh tools/ref-coverage.tcl -zig zig -cc gcc
+```
+
+The first command fails when a command of `tools/main.zig`, an `export fn tile57_*` of `src/`, or a function of `include/tile57.h` or `include/tile57_diag.h` has no entry. It also fails when an entry has no command or function, when an entry has no `group`, `synopsis`, or `summary`, and when a C entry has no `zig`.
 
 With `-run`, the check also runs the `example` and `error` lines of each command entry with the given program:
 
@@ -55,3 +60,7 @@ With `-run`, the check also runs the `example` and `error` lines of each command
 - Before the first example, the check copies the sample chart `bindings/go/testdata/US5MD1MC.000` into the folder, and bakes it to `out/`.
 - An `example` passes when the command exits with 0 and each line of OUTPUT is in the output, in order. A line `...` matches any text.
 - An `error` passes when MESSAGE is in the output.
+
+With `-zig ZIG`, the check writes the Zig examples of the C entries to `zig-out/ref-zig/examples.zig`, and runs `ZIG build ref-zig`. The build compiles each example, and prints the error set of each function of the keys `function`. The check fails when an example does not compile, or when a set differs from the key `errors` of its entry. ZIG can be a command with arguments, such as a lock before the program.
+
+With `-cc CC`, the check compiles each C example as the body of `main` with `include/tile57.h`, and links it with `zig-out/lib/libtile57.a`. Build the library first.

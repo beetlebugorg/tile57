@@ -15,15 +15,30 @@
 #   docs/reference/*.tcl.
 #
 # It prints each command or function with no entry, and each entry with
-# no command or function. With -run PROGRAM, it also runs the examples and
-# the errors of the CLI entries with that program (docs/reference/README.md
-# gives the rules). It exits with 1 at the first kind of fault.
+# no command or function. Each entry of a C function has a Zig form (the
+# key zig). With -run PROGRAM, it also runs the examples and the errors of
+# the CLI entries with that program (docs/reference/README.md gives the
+# rules). With -zig ZIG, it compiles the Zig examples of the C entries in
+# one test (`zig build ref-zig`; ZIG can be a command with arguments, such
+# as a lock), and compares the error set of each Zig
+# function with the key errors of its entry. With -cc CC, it compiles and
+# links each C example against zig-out/lib/libtile57.a. It exits with 1
+# at the first kind of fault.
 #
-#   ztcl --allow file,channels,exec --tclsh tools/ref-coverage.tcl ?-run zig-out/bin/tile57?
+#   ztcl --allow file,channels,exec --tclsh tools/ref-coverage.tcl ?-run zig-out/bin/tile57? ?-zig zig? ?-cc gcc?
 
 set ROOT [file dirname [file dirname [file normalize [info script]]]]
 set PROG ""
-if {[lindex $argv 0] eq "-run"} { set PROG [file normalize [lindex $argv 1]] }
+set ZIG ""
+set CC ""
+foreach {opt val} $argv {
+    switch -- $opt {
+        -run { set PROG [file normalize $val] }
+        -zig { set ZIG $val }
+        -cc { set CC $val }
+        default { puts "usage: ref-coverage.tcl ?-run PROGRAM? ?-zig ZIG? ?-cc CC?"; exit 2 }
+    }
+}
 
 proc slurp {path} {
     set f [open $path r]
@@ -69,6 +84,14 @@ proc dedent {text} {
     }
     if {$min == 1000} { set min 0 }
     join [lmap l $lines { string range $l $min end }] \n
+}
+
+# The text of the key KEY of BODY, or "".
+proc field {body key} {
+    foreach c [commands $body] {
+        if {[lindex $c 0] eq $key} { return [lindex $c 1] }
+    }
+    return ""
 }
 
 # The commands of the program.
@@ -135,12 +158,144 @@ dict for {n body} $entries {
         }
     }
 }
+# Each entry of a C function has a Zig form: the key zig, with a key
+# none, or with a synopsis and an example.
+dict for {n body} $entries {
+    if {[string match {tile57 *} $n]} { continue }
+    set zig [lsearch -inline -index 0 [commands $body] zig]
+    if {$zig eq ""} {
+        puts "$n: no `zig`"
+        incr faults
+        continue
+    }
+    set keys [lmap c [commands [lindex $zig 1]] { lindex $c 0 }]
+    if {"none" ni $keys && ("synopsis" ni $keys || "code" ni $keys)} {
+        puts "$n: a `zig` with no `none`, and no `synopsis` or `code`"
+        incr faults
+    }
+}
 set total [expr {[llength $cli] + [llength $fns]}]
 if {$faults} {
     puts "$faults faults: see docs/reference/README.md"
     exit 1
 }
 puts "ok: $total entries: [llength $cli] commands and [llength $fns] functions"
+
+# The Zig form of an entry: the body of its key zig, or "".
+proc zigOf {body} {
+    lindex [lsearch -inline -index 0 [commands $body] zig] 1
+}
+
+# Runs CMD in the folder DIR. Gives the exit code and the output.
+proc runIn {dir args} {
+    set code [catch {exec {*}$args 2>@1} out opts]
+    return [list $code $out]
+}
+
+if {$ZIG ne ""} {
+    # One test file: a struct for the example of each entry, with each of
+    # its declarations analyzed, and a test that prints the error set of
+    # each Zig function of the key function, sorted.
+    set z "// Made by tools/ref-coverage.tcl from docs/reference/c-*.tcl.\n"
+    append z "const std = @import(\"std\");\nconst tile57 = @import(\"tile57\");\n"
+    append z "const gpa = std.heap.c_allocator;\nvar io: std.Io = undefined;\n\n"
+    append z {fn errs(comptime name: []const u8, comptime f: anytype) void {
+    const R = @typeInfo(@TypeOf(f)).@"fn".return_type.?;
+    var names: [64][]const u8 = undefined;
+    var n: usize = 0;
+    switch (@typeInfo(R)) {
+        .error_union => |eu| {
+            const set = @typeInfo(eu.error_set).error_set orelse {
+                std.debug.print("ERRSET {s}: anyerror\n", .{name});
+                return;
+            };
+            inline for (set) |e| {
+                names[n] = e.name;
+                n += 1;
+            }
+        },
+        else => {},
+    }
+    std.mem.sort([]const u8, names[0..n], {}, struct {
+        fn lt(_: void, a: []const u8, b: []const u8) bool {
+            return std.mem.order(u8, a, b) == .lt;
+        }
+    }.lt);
+    std.debug.print("ERRSET {s}:", .{name});
+    for (names[0..n]) |e| std.debug.print(" {s}", .{e});
+    std.debug.print("\n", .{});
+}
+}
+    set tests ""
+    set k 0
+    set want {}
+    dict for {n body} $entries {
+        set zig [zigOf $body]
+        if {$zig eq "" || [field $zig none] ne ""} { continue }
+        append z "\n// $n\nconst ex$k = struct {\n[dedent [field $zig code]]\n};\n"
+        append tests "    std.testing.refAllDecls(ex$k);\n"
+        foreach fn [field $zig function] { append tests "    errs(\"$fn\", $fn);\n" }
+        foreach c [commands $zig] {
+            if {[lindex $c 0] eq "errors"} { dict set want [lindex $c 1] [lsort [lindex $c 2]] }
+        }
+        incr k
+    }
+    append z "\ntest \"reference\" {\n$tests}\n"
+    file mkdir [file join $ROOT zig-out ref-zig]
+    set zf [file join $ROOT zig-out ref-zig examples.zig]
+    set f [open $zf w]; puts -nonewline $f $z; close $f
+    cd $ROOT
+    lassign [runIn $ROOT {*}$ZIG build ref-zig -Dref-zig=$zf --summary none] code out
+    if {$code} {
+        puts "the Zig examples do not compile:\n$out"
+        exit 1
+    }
+    set got {}
+    foreach line [split $out \n] {
+        if {[regexp {^ERRSET ([^:]+):(.*)$} $line -> fn set]} { dict set got $fn [lsort [string trim $set]] }
+    }
+    set zf 0
+    dict for {fn set} $got {
+        if {![dict exists $want $fn]} {
+            puts "no `errors $fn {$set}` in its entry"
+            incr zf
+        } elseif {[dict get $want $fn] ne $set} {
+            puts "$fn: the entry gives the errors {[dict get $want $fn]}, the code {$set}"
+            incr zf
+        }
+    }
+    if {$zf} { puts "$zf faults of the Zig forms"; exit 1 }
+    puts "ok: $k Zig examples compile, and [dict size $got] error sets agree"
+}
+
+if {$CC ne ""} {
+    # Each C example is the body of main(), with the headers of C that the
+    # examples use and include/tile57.h.
+    set dir [file join $ROOT zig-out ref-c]
+    file delete -force $dir
+    file mkdir $dir
+    set k 0
+    set cf 0
+    dict for {n body} $entries {
+        if {[string match {tile57 *} $n]} { continue }
+        foreach c [commands $body] {
+            if {[lindex $c 0] ne "code" || [lindex $c 1] ne "c"} { continue }
+            set src [file join $dir ex$k.c]
+            set f [open $src w]
+            puts $f "#include <stdbool.h>\n#include <stdint.h>\n#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\n#include \"tile57.h\"\n\nint main(void) {\n[join [lmap l [split [dedent [lindex $c 2]] \n] { string cat "    " $l }] \n]\n    return 0;\n}"
+            close $f
+            lassign [runIn $dir $CC -std=c11 -Wall -Werror -Wno-unused-variable -I [file join $ROOT include] $src [file join $ROOT zig-out lib libtile57.a] -lm -lpthread -o [file join $dir ex$k]] code out
+            if {$code} {
+                puts "$n: the C example does not compile:\n$out"
+                incr cf
+            }
+            incr k
+        }
+    }
+    if {$cf} { puts "$cf C examples fail"; exit 1 }
+    puts "ok: $k C examples compile and link"
+}
+
 if {$PROG eq ""} { exit 0 }
 
 # The examples. They run in zig-out/ref-examples/, with a copy of the

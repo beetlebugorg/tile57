@@ -8,6 +8,17 @@ command tile57_free {
         Each buffer has its length before its first byte, so the pointer is enough. The call accepts NULL. Do not use it for a `tile57_assets` struct (use `tile57_assets_free`) or for a GPU scene (use `tile57_gpu_scene_free`).
     }
     see {tile57_assets_free tile57_gpu_scene_free}
+    zig {
+        function {tile57.freeBytes}
+        errors tile57.freeBytes {}
+        synopsis {pub fn freeBytes(bytes: []u8) void}
+        description {The call frees a buffer that the engine gives, such as a tile, a style, or the bytes of a PNG.}
+        code {
+            fn freeIt(bytes: []u8) void {
+                tile57.freeBytes(bytes);
+            }
+        }
+    }
 }
 
 command tile57_warmup {
@@ -18,6 +29,17 @@ command tile57_warmup {
         The tables are the S-100 feature catalogue and the table of complex line styles. Call this function one time on the main thread before you open or bake charts from worker threads. Then the bake and the render on many threads have no race. More calls have no effect. The first call writes the commit of the engine to stderr.
     }
     see {tile57_bake_charts}
+    zig {
+        function {tile57.warmup}
+        errors tile57.warmup {}
+        synopsis {pub fn warmup() void}
+        description {Call it one time on the main thread before a bake or an open on another thread.}
+        code {
+            fn start() void {
+                tile57.warmup();
+            }
+        }
+    }
 }
 
 command tile57_trim_caches {
@@ -28,6 +50,9 @@ command tile57_trim_caches {
         Call it when the operating system warns that memory is low. Call it only when no scene build runs.
     }
     see {tile57_chart_close}
+    zig {
+        none {The public Zig module has no form of this function. Call `deinit` on a scene, a chart, or a compositor to free its memory.}
+    }
 }
 
 command tile57_abi_gpu_layout {
@@ -47,4 +72,7 @@ command tile57_abi_gpu_layout {
             fprintf(stderr, "tile57.h does not match the library\n");
     }
     see {tile57_chart_gpu_scene}
+    zig {
+        none {A Zig host uses the types of `tile57.render.gpu` directly, so it needs no check of the layout.}
+    }
 }

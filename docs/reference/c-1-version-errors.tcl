@@ -15,6 +15,15 @@ command tile57_version {
         printf("tile57 %s\n", tile57_version());
     }
     see {tile57_status_str}
+    zig {
+        synopsis {pub const version: [:0]const u8}
+        description {`tile57.version` is the version of the package, a constant. It is the same text as the result of `tile57_version`.}
+        code {
+            fn printVersion() void {
+                std.debug.print("tile57 {s}\n", .{tile57.version});
+            }
+        }
+    }
 }
 
 command tile57_status_str {
@@ -46,4 +55,7 @@ command tile57_status_str {
             fprintf(stderr, "%s: %s\n", tile57_status_str(s), err.message);
     }
     see {tile57_version tile57_free}
+    zig {
+        none {The Zig API has no status codes. A call gives an error union, and `@errorName` gives the name of an error.}
+    }
 }

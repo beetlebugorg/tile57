@@ -15,6 +15,9 @@ command tile57_inventory_open {
     status TILE57_ERR_BADARG {PATH or OUT is NULL.}
     status TILE57_ERR_IO {The call cannot read PATH.}
     see {tile57_inventory_rows tile57_inventory_close tile57_enc_charts}
+    zig {
+        none {The public Zig module has no inventory. Use `Chart.openPath` and `Chart.chartsJson` for the metadata of each chart of a folder ([`tile57_enc_charts`](../tile57_enc_charts/)).}
+    }
 }
 
 command tile57_inventory_rows {
@@ -29,6 +32,9 @@ command tile57_inventory_rows {
     argument out_n { summary {Gets the count of rows. The count is 0 when the path holds no chart file.} }
     returns {A pointer to the first row. The handle owns the rows.}
     see {tile57_inventory_open tile57_inventory_close}
+    zig {
+        none {The public Zig module has no inventory. Use `Chart.openPath` and `Chart.chartsJson` for the metadata of each chart of a folder ([`tile57_enc_charts`](../tile57_enc_charts/)).}
+    }
 }
 
 command tile57_inventory_close {
@@ -36,6 +42,9 @@ command tile57_inventory_close {
     synopsis {void tile57_inventory_close(tile57_inventory *inv);}
     summary {Releases an inventory and its rows.}
     see {tile57_inventory_open}
+    zig {
+        none {The public Zig module has no inventory. Use `Chart.openPath` and `Chart.chartsJson` for the metadata of each chart of a folder ([`tile57_enc_charts`](../tile57_enc_charts/)).}
+    }
 }
 
 command tile57_enc_charts {
@@ -57,6 +66,24 @@ command tile57_enc_charts {
     status TILE57_ERR_IO {The call cannot read PATH.}
     status TILE57_ERR_PARSE {A chart has a bad form.}
     see {tile57_enc_features tile57_inventory_open {tile57 cells}}
+    zig {
+        function {tile57.Chart.openPath tile57.Chart.chartsJson}
+        errors tile57.Chart.openPath {AccessDenied BadPathName Canceled FileNotFound NameTooLong NetworkNotFound NoDevice NotDir NotFound OpenFailed OutOfMemory PermissionDenied ProcessFdQuotaExceeded SymLinkLoop SystemFdQuotaExceeded SystemResources Unexpected}
+        errors tile57.Chart.chartsJson {OutOfMemory}
+        synopsis {pub fn Chart.openPath(path: []const u8, rules_dir: ?[]const u8, pick_attrs: bool) !*Chart}
+        synopsis {pub fn Chart.chartsJson(self: *Chart) !?[]u8}
+        description {`Chart.openPath` opens one chart or a whole ENC_ROOT as a stream: it reads the bounds and the scale of each chart, and reads the bytes of a chart only when a call needs them. `chartsJson` gives the metadata of each chart, as a JSON array. Free the bytes with `tile57.freeBytes`.}
+        code {
+            fn listCharts() !void {
+                var chart = try tile57.Chart.openPath("enc/ENC_ROOT", null, false);
+                defer chart.deinit();
+                if (try chart.chartsJson()) |json| {
+                    defer tile57.freeBytes(json);
+                    std.debug.print("{s}\n", .{json});
+                }
+            }
+        }
+    }
 }
 
 command tile57_enc_features {
@@ -74,6 +101,23 @@ command tile57_enc_features {
     status TILE57_ERR_IO {The call cannot read PATH.}
     status TILE57_ERR_PARSE {A chart has a bad form.}
     see {tile57_enc_features_bytes {tile57 features}}
+    zig {
+        function {tile57.Chart.openPath tile57.Chart.featuresJson}
+        errors tile57.Chart.openPath {AccessDenied BadPathName Canceled FileNotFound NameTooLong NetworkNotFound NoDevice NotDir NotFound OpenFailed OutOfMemory PermissionDenied ProcessFdQuotaExceeded SymLinkLoop SystemFdQuotaExceeded SystemResources Unexpected}
+        errors tile57.Chart.featuresJson {OutOfMemory}
+        synopsis {pub fn Chart.openPath(path: []const u8, rules_dir: ?[]const u8, pick_attrs: bool) !*Chart}
+        synopsis {pub fn Chart.featuresJson(self: *Chart, classes: []const u8) !?[]u8}
+        description {`featuresJson` gives the features of the object classes of CLASSES (acronyms with commas) as GeoJSON. Free the bytes with `tile57.freeBytes`.}
+        code {
+            fn buoys() !void {
+                var chart = try tile57.Chart.openPath("US5MD1MC.000", null, false);
+                defer chart.deinit();
+                const json = (try chart.featuresJson("BOYLAT,BOYCAR")) orelse return;
+                defer tile57.freeBytes(json);
+                std.debug.print("{d} bytes of GeoJSON\n", .{json.len});
+            }
+        }
+    }
 }
 
 command tile57_enc_features_bytes {
@@ -87,6 +131,23 @@ command tile57_enc_features_bytes {
     status TILE57_ERR_BADARG {An argument is NULL.}
     status TILE57_ERR_PARSE {The bytes are not a valid chart.}
     see {tile57_enc_features}
+    zig {
+        function {tile57.Chart.openCharts tile57.Chart.featuresJson}
+        errors tile57.Chart.openCharts {InvalidCell NotFound OutOfMemory}
+        errors tile57.Chart.featuresJson {OutOfMemory}
+        synopsis {pub fn Chart.openCharts(cells_in: []const ChartInput, rules_dir: ?[]const u8, pick_attrs: bool) !*Chart}
+        synopsis {pub fn Chart.featuresJson(self: *Chart, classes: []const u8) !?[]u8}
+        description {`Chart.openCharts` opens charts from bytes in memory. A `tile57.ChartInput` has the bytes of the base file, the bytes of each update, and the name of the chart.}
+        code {
+            fn featuresFromBytes(base: []const u8) !void {
+                const cells = [_]tile57.ChartInput{.{ .base = base, .name = "US5MD1MC" }};
+                var chart = try tile57.Chart.openCharts(&cells, null, false);
+                defer chart.deinit();
+                const json = (try chart.featuresJson("DEPARE")) orelse return;
+                defer tile57.freeBytes(json);
+            }
+        }
+    }
 }
 
 command tile57_enc_catalog {
@@ -108,6 +169,20 @@ command tile57_enc_catalog {
     status TILE57_ERR_BADARG {An argument is NULL.}
     status TILE57_ERR_PARSE {The bytes are not a valid catalogue.}
     see {{tile57 catalog}}
+    zig {
+        function {tile57.formats.s57.parseCatalog}
+        errors tile57.formats.s57.parseCatalog {}
+        synopsis {pub fn formats.s57.parseCatalog(a: Allocator, bytes: []const u8) ?[]CatalogEntry}
+        description {`parseCatalog` reads the bytes of a `CATALOG.031` file. It gives null when the bytes are not a catalogue. Each `CatalogEntry` has the fields `stem`, `path`, `long_name`, `impl`, `bbox`, and `is_cell`. Use an arena: the entries and their texts come from A.}
+        code {
+            fn catalogue(bytes: []const u8) void {
+                var arena = std.heap.ArenaAllocator.init(gpa);
+                defer arena.deinit();
+                const entries = tile57.formats.s57.parseCatalog(arena.allocator(), bytes) orelse return;
+                for (entries) |e| if (e.is_cell) std.debug.print("{s}\n", .{e.path});
+            }
+        }
+    }
 }
 
 command tile57_bake_chart_bytes {
@@ -123,6 +198,20 @@ command tile57_bake_chart_bytes {
     status TILE57_ERR_PARSE {The chart has a bad form.}
     status TILE57_ERR_RENDER {The generation of a tile failed.}
     see {tile57_bake_charts tile57_chart_open_bytes}
+    zig {
+        function {tile57.bake.chartBytes}
+        errors tile57.bake.chartBytes {AccessDenied AntivirusInterference BadPathName BakeFailed Canceled ConnectionResetByPeer DeviceBusy FileBusy FileLocksUnsupported FileNotFound FileTooBig InputOutput IsDir LockViolation NameTooLong NetworkNotFound NoDevice NoSpaceLeft NotDir NotOpenForReading OutOfMemory PathAlreadyExists PermissionDenied PipeBusy ProcessFdQuotaExceeded ReadOnlyFileSystem SocketUnconnected StreamTooLong SymLinkLoop SystemFdQuotaExceeded SystemResources Unexpected WouldBlock}
+        synopsis {pub fn bake.chartBytes(cell_path: []const u8, rules_dir: ?[]const u8) !?[]u8}
+        description {The call bakes one `.000` file and its updates to the bytes of an archive. It gives null when the chart gives no tiles. Free the bytes with `tile57.freeBytes`.}
+        code {
+            fn bakeOne() !void {
+                const archive = (try tile57.bake.chartBytes("US5MD1MC.000", null)) orelse return;
+                defer tile57.freeBytes(archive);
+                var chart = try tile57.Chart.openBytes(archive, .pmtiles, null);
+                defer chart.deinit();
+            }
+        }
+    }
 }
 
 command tile57_bake_charts {
@@ -139,6 +228,20 @@ command tile57_bake_charts {
     status TILE57_ERR_BADARG {An argument is NULL.}
     status TILE57_ERR_NOMEM {An allocation failed.}
     see {tile57_bake_chart_bytes tile57_bake_files}
+    zig {
+        function {tile57.bake.chartsParallel}
+        errors tile57.bake.chartsParallel {}
+        synopsis {pub fn bake.chartsParallel(paths: []const []const u8, rules_dir: ?[]const u8, workers: usize, out: []?[]u8) void}
+        description {The call bakes N charts on WORKERS threads. `out[i]` gets the archive of `paths[i]`, or null. The call gives no error: a chart that fails gives null. Free each archive with `tile57.freeBytes`.}
+        code {
+            fn bakeTwo() void {
+                const paths = [_][]const u8{ "A/A.000", "B/B.000" };
+                var out: [2]?[]u8 = .{ null, null };
+                tile57.bake.chartsParallel(&paths, null, 2, &out);
+                for (out) |o| if (o) |bytes| tile57.freeBytes(bytes);
+            }
+        }
+    }
 }
 
 command tile57_bake_tree {
@@ -159,6 +262,18 @@ command tile57_bake_tree {
     status TILE57_ERR_BADARG {An argument is NULL.}
     status TILE57_ERR_IO {The call cannot read IN_DIR.}
     see {tile57_bake_zip tile57_bake_files tile57_compose_tree {tile57 bake}}
+    zig {
+        function {tile57.bake.tree}
+        errors tile57.bake.tree {AccessDenied BadPathName Canceled FileNotFound NameTooLong NetworkNotFound NoDevice NotDir OutOfMemory PermissionDenied ProcessFdQuotaExceeded SymLinkLoop SystemFdQuotaExceeded SystemResources Unexpected}
+        synopsis {pub fn bake.tree(io: std.Io, in_dir: []const u8, out_dir: []const u8, rules_dir: ?[]const u8, workers: usize, progress: BakeProgress, progress_ctx: ?*anyopaque, label: BakeLabel) !usize}
+        description {The call bakes each `*.000` file below IN_DIR to the same relative path below OUT_DIR. It skips a chart whose archive is at least as new as the chart and its updates, and gives the count of charts that this run bakes. PROGRESS and LABEL can be null.}
+        code {
+            fn bakeRoot() !void {
+                const n = try tile57.bake.tree(io, "enc", "baked", null, 2, null, null, null);
+                std.debug.print("baked {d} chart(s)\n", .{n});
+            }
+        }
+    }
 }
 
 command tile57_bake_zip {
@@ -178,6 +293,9 @@ command tile57_bake_zip {
     status TILE57_ERR_IO {The call cannot read the archive or write the output.}
     status TILE57_ERR_PARSE {The archive has a bad form.}
     see {tile57_bake_tree tile57_bake_zip_charts tile57_zip_list}
+    zig {
+        none {The public Zig module has no bake of a `.zip` file. Extract the charts, then call `tile57.bake.tree` or `tile57.bake.chartsToFiles`.}
+    }
 }
 
 command tile57_bake_files {
@@ -199,6 +317,20 @@ command tile57_bake_files {
     status TILE57_ERR_IO {The call cannot write an output.}
     status TILE57_ERR_NOMEM {An allocation failed.}
     see {tile57_bake_tree tile57_bake_rasters tile57_bake_zip_charts}
+    zig {
+        function {tile57.bake.chartsToFiles}
+        errors tile57.bake.chartsToFiles {}
+        synopsis {pub fn bake.chartsToFiles(io: std.Io, in_paths: []const []const u8, out_paths: []const []const u8, rules_dir: ?[]const u8, workers: usize, progress: BakeProgress, progress_ctx: ?*anyopaque, label: BakeLabel, aux: bool) usize}
+        description {The call bakes `in_paths[i]` to the file `out_paths[i]`, and gives the count of files that it writes. With AUX true, it also writes the text and picture files of each chart.}
+        code {
+            fn bakeList() void {
+                const in_paths = [_][]const u8{"enc/US5MD1MC/US5MD1MC.000"};
+                const out_paths = [_][]const u8{"baked/US5MD1MC/US5MD1MC.pmtiles"};
+                const n = tile57.bake.chartsToFiles(io, &in_paths, &out_paths, null, 1, null, null, null, true);
+                std.debug.print("{d} file(s)\n", .{n});
+            }
+        }
+    }
 }
 
 command tile57_bake_rasters {
@@ -214,6 +346,19 @@ command tile57_bake_rasters {
     status TILE57_ERR_BADARG {An argument is NULL.}
     status TILE57_ERR_NOMEM {An allocation failed.}
     see {tile57_bake_files tile57_bake_zip_rasters tile57_compose_rasters}
+    zig {
+        function {tile57.bake.sheetBytes}
+        errors tile57.bake.sheetBytes {BadHeader BadRaster Empty FitResidual NoBorder NoGeoreference NotKap OutOfMemory}
+        synopsis {pub fn bake.sheetBytes(gpa: Allocator, kap: []const u8, name: []const u8) Error!Baked}
+        description {The call bakes the bytes of one BSB/KAP sheet to an archive of PNG tiles. `Baked` has the fields `bytes`, `scale`, `min_zoom`, and `max_zoom`. The C function bakes many sheets on threads; in Zig, call `sheetBytes` for each sheet.}
+        code {
+            fn bakeSheet(kap: []const u8) !void {
+                const baked = try tile57.bake.sheetBytes(gpa, kap, "12282_1");
+                defer gpa.free(baked.bytes);
+                std.debug.print("1:{d}, zoom {d} to {d}\n", .{ baked.scale, baked.min_zoom, baked.max_zoom });
+            }
+        }
+    }
 }
 
 command tile57_zip_list {
@@ -231,6 +376,9 @@ command tile57_zip_list {
     status TILE57_ERR_PARSE {The archive has a bad form.}
     status TILE57_ERR_NOMEM {An allocation failed.}
     see {tile57_bake_zip_charts tile57_zip_extract}
+    zig {
+        none {The public Zig module does not read `.zip` files. Extract the files with a library of your choice, then use the bake functions of `tile57.bake`.}
+    }
 }
 
 command tile57_bake_zip_charts {
@@ -250,6 +398,9 @@ command tile57_bake_zip_charts {
     status TILE57_ERR_IO {The call cannot read the archive or write an output.}
     status TILE57_ERR_NOMEM {An allocation failed.}
     see {tile57_zip_list tile57_bake_zip tile57_aux_open}
+    zig {
+        none {The public Zig module does not read `.zip` files. Extract the files with a library of your choice, then use the bake functions of `tile57.bake`.}
+    }
 }
 
 command tile57_bake_zip_rasters {
@@ -263,6 +414,9 @@ command tile57_bake_zip_rasters {
     status TILE57_ERR_IO {The call cannot read the archive or write an output.}
     status TILE57_ERR_NOMEM {An allocation failed.}
     see {tile57_bake_rasters tile57_zip_list}
+    zig {
+        none {The public Zig module does not read `.zip` files. Extract the files with a library of your choice, then use the bake functions of `tile57.bake`.}
+    }
 }
 
 command tile57_zip_extract {
@@ -278,6 +432,9 @@ command tile57_zip_extract {
     status TILE57_ERR_BADARG {An argument is NULL.}
     status TILE57_ERR_IO {The call cannot read the archive or write an output.}
     see {tile57_zip_list}
+    zig {
+        none {The public Zig module does not read `.zip` files. Extract the files with a library of your choice, then use the bake functions of `tile57.bake`.}
+    }
 }
 
 command tile57_pmtiles_metadata {
@@ -291,6 +448,19 @@ command tile57_pmtiles_metadata {
     status TILE57_ERR_BADARG {An argument is NULL.}
     status TILE57_ERR_PARSE {The bytes are not a valid archive.}
     see {tile57_chart_get_info {tile57 inspect}}
+    zig {
+        function {tile57.bake.pmtilesMetadata}
+        errors tile57.bake.pmtilesMetadata {BadMagic OutOfMemory ReadFailed ShortHeader StreamTooLong UnsupportedVersion}
+        synopsis {pub fn bake.pmtilesMetadata(a: std.mem.Allocator, archive: []const u8) !?[]u8}
+        description {The call gives the metadata JSON of the bytes of an archive, or null. A gives the memory of the result.}
+        code {
+            fn metadata(archive: []const u8) !void {
+                const json = (try tile57.bake.pmtilesMetadata(gpa, archive)) orelse return;
+                defer gpa.free(json);
+                std.debug.print("{s}\n", .{json});
+            }
+        }
+    }
 }
 
 command tile57_bake_partition_debug {
@@ -308,4 +478,7 @@ command tile57_bake_partition_debug {
     status TILE57_ERR_BADARG {An argument is NULL or out of range.}
     status TILE57_ERR_IO {The call cannot read ENC_ROOT or write OUT_PATH.}
     see {tile57_compose_open}
+    zig {
+        none {This is a function for the debugging of the partition. The public Zig module has no form of it.}
+    }
 }

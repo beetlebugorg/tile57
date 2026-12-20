@@ -732,6 +732,9 @@ pub fn build(b: *std.Build) void {
     };
     lib_mod.addImport("buildinfo", buildinfo_mod);
     tile57_mod.addImport("buildinfo", buildinfo_mod); // tile57.version
+    // chart.zig draws views with the embedded catalogue: without this
+    // import, a Zig consumer that calls Chart.renderView does not compile.
+    tile57_mod.addImport("catalog", catalog_embed);
     const lib = b.addLibrary(.{ .name = "tile57", .linkage = .static, .root_module = lib_mod });
     // Android cross-compile: point the C deps at the NDK sysroot (see -Dandroid-ndk).
     if (android_libc) |libc| lib.setLibCFile(libc);
@@ -1057,6 +1060,24 @@ pub fn build(b: *std.Build) void {
     // imported gzip/pmtiles/tile/scene/bake_enc + the MVT parity test. Each
     // standalone package is tested through its own root (addPkgTest), since a
     // module import does NOT pull another module's `test {}` blocks in.
+    // The Zig examples of the reference (docs/reference/c-*.tcl).
+    // tools/ref-coverage.tcl writes them as one test file, and runs
+    // `zig build ref-zig -Dref-zig=FILE`. The test compiles each example,
+    // and prints the error set of each Zig function of the entries.
+    if (b.option([]const u8, "ref-zig", "Zig file of the reference examples (tools/ref-coverage.tcl)")) |ref_zig| {
+        const ref_mod = b.createModule(.{
+            .root_source_file = .{ .cwd_relative = ref_zig },
+            .target = target,
+            .optimize = .Debug,
+            .link_libc = true,
+        });
+        ref_mod.addImport("tile57", tile57_mod);
+        // LLD: the linker of Zig does not take the .sframe of a host crt1.o.
+        const ref_test = b.addTest(.{ .root_module = ref_mod, .use_llvm = true, .use_lld = true });
+        b.step("ref-zig", "Compile the Zig examples of the reference, and print the error sets")
+            .dependOn(&b.addRunArtifact(ref_test).step);
+    }
+
     const test_step = b.step("test", "Run unit tests");
     test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = mod })).step);
     // The CLI's own tests. They had never run: nothing but the executable

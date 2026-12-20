@@ -10,6 +10,9 @@ command tile57_diag_lua_selftest {
     }
     returns {42 on success, and a negative value on an error.}
     see {tile57_diag_lua_version tile57_diag_check_rules}
+    zig {
+        none {This is a function of the diagnostics header. The public Zig module has no form of it.}
+    }
 }
 
 command tile57_diag_lua_version {
@@ -18,6 +21,9 @@ command tile57_diag_lua_version {
     summary {Gives the version of the embedded Lua, such as `Lua 5.4`.}
     returns {A static string.}
     see {tile57_diag_lua_selftest}
+    zig {
+        none {This is a function of the diagnostics header. The public Zig module has no form of it.}
+    }
 }
 
 command tile57_diag_check_rules {
@@ -30,6 +36,9 @@ command tile57_diag_check_rules {
     argument dir { summary {The Rules folder of an S-101 Portrayal Catalogue.} }
     returns {0 on success, and a negative value on an error.}
     see {tile57_diag_run_framework}
+    zig {
+        none {This is a function of the diagnostics header. The public Zig module has no form of it.}
+    }
 }
 
 command tile57_diag_run_framework {
@@ -39,6 +48,9 @@ command tile57_diag_run_framework {
     argument dir { summary {The Rules folder of an S-101 Portrayal Catalogue.} }
     returns {0 on success.}
     see {tile57_diag_check_rules tile57_diag_portray_demo}
+    zig {
+        none {This is a function of the diagnostics header. The public Zig module has no form of it.}
+    }
 }
 
 command tile57_diag_portray_demo {
@@ -48,6 +60,9 @@ command tile57_diag_portray_demo {
     argument dir { summary {The Rules folder of an S-101 Portrayal Catalogue.} }
     returns {0 on success.}
     see {tile57_diag_run_framework}
+    zig {
+        none {This is a function of the diagnostics header. The public Zig module has no form of it.}
+    }
 }
 
 command tile57_wasm_alloc {
@@ -59,6 +74,9 @@ command tile57_wasm_alloc {
     }
     returns {The offset of the buffer, or NULL (0) when the allocation fails.}
     see {tile57_wasm_free tile57_free}
+    zig {
+        none {This function is for a WebAssembly host only. The public Zig module has no form of it.}
+    }
 }
 
 command tile57_wasm_free {
@@ -69,6 +87,9 @@ command tile57_wasm_free {
         Only the WebAssembly module has this export. Use it only for the buffers of `tile57_wasm_alloc`.
     }
     see {tile57_wasm_alloc}
+    zig {
+        none {This function is for a WebAssembly host only. The public Zig module has no form of it.}
+    }
 }
 
 command tile57_wasm_query {
@@ -80,4 +101,7 @@ command tile57_wasm_query {
     }
     returns {A `tile57_status`, with the JSON in `*out` and `*out_len`. Release `*out` with `tile57_wasm_free`.}
     see {tile57_compose_query tile57_chart_query}
+    zig {
+        none {This function is for a WebAssembly host only. The public Zig module has no form of it.}
+    }
 }
