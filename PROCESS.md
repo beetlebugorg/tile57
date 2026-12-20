@@ -96,6 +96,6 @@ A release is a tag `vX.Y.Z` on `main`. The owner decides when a release comes ou
 1. The coordinator names a commit of `main` with a green CI run as the release candidate.
 2. The coordinator writes the notes of the release and sets the version.
 3. The owner approves the tag, and the coordinator pushes it.
-4. `.github/workflows/release.yml` builds each target with `zig build -Dtarget=TARGET -Doptimize=ReleaseFast -Dversion=VERSION`, and `scripts/package-release.sh` packs the archive and the `.deb` of each target into `dist/`. The workflow publishes the archives with `SHA256SUMS`, and updates the Homebrew tap.
+4. `.github/workflows/release.yml` builds each target with `zig build -Dtarget=TARGET -Doptimize=fast -Dversion=VERSION`, and `scripts/package-release.sh` packs the archive and the `.deb` of each target into `dist/`. The workflow publishes the archives with `SHA256SUMS`, and updates the Homebrew tap.
 5. The coordinator checks the packages of the release.
 6. The workers do not stop for a release.

@@ -24,7 +24,7 @@ systemd-run --user --scope -q -p MemoryMax=6G -p MemorySwapMax=0 -- COMMAND
 | `zig build install test` | Builds, and runs the unit tests. CI runs it. |
 | `zig fmt --check src/ tools/ build.zig` | Checks the format of the Zig code. CI runs it. |
 | `zig build lib` | Builds only `libtile57.a` for the target. |
-| `zig build -Dtarget=TARGET -Doptimize=ReleaseFast` | Builds the library and the program for one target. CI builds `x86_64-linux-gnu`, `aarch64-linux-gnu`, `x86_64-windows-gnu`, and `aarch64-windows-gnu`. |
+| `zig build -Dtarget=TARGET -Doptimize=fast` | Builds the library and the program for one target. CI builds `x86_64-linux-gnu`, `aarch64-linux-gnu`, `x86_64-windows-gnu`, and `aarch64-windows-gnu`. |
 | `zig build compose-test` | Runs the tests of the runtime compositor and of the clip core. |
 | `zig build bundle-test` | Runs the tests of the bundle and of the composite of each chart. |
 | `zig build s101-coverage` | Reads the S-101 portrayal rules and checks the attribute coverage of the adapter. |
