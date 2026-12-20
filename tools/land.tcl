@@ -17,6 +17,8 @@
 # folder of the temp worktree (default: the folder of the main checkout).
 # TILE57_ZIG_CACHE is the
 # shared Zig cache (default ~/Projects/.cache/tile57-zig).
+# TILE57_LAND_PRUNE_GB is the size of the cache that starts a prune
+# (default 30).
 #
 # The steps of one land:
 #
@@ -26,7 +28,10 @@
 #    takes the lock GITDIR/tile57-land/lock when it is free. A ticket or a
 #    lock of a process that is gone is stale, and it is removed.
 #    A dry run (-dry) takes no ticket and no lock of the lands, so it never
-#    makes a real land wait. It works in its own worktree tile57-dry-NAME,
+#    makes a real land wait.
+#    A real land prunes the shared Zig cache only when no other run (real
+#    or dry) is live, and the prune keeps each entry newer than the start
+#    of the land. A dry run waits while the lock prune.lock is held. It works in its own worktree tile57-dry-NAME,
 #    where NAME is the branch. A second dry run of the same branch waits
 #    for the lock GITDIR/tile57-land/dry-NAME.lock.
 # 2. Fetch main (and the branch land/NAME), and rebase the commits on
@@ -40,7 +45,13 @@
 # 4. A check that fails runs on main too, at the same commit. When each
 #    failed check fails on main too, the land goes on, and the output and
 #    the comment name those checks. GITDIR/tile57-land/main-SHA.tsv keeps
-#    the states of main, so a check runs at most once for each commit.
+#    the states of main, so a check runs at most once for each commit. A
+#    land writes the states of its checks to main-SHA.tsv of the commit it
+#    pushes, so a check that passed in the land of a main commit is ok
+#    there, and its failure on a branch fails the land.
+#    A failure whose log shows an infra fault (the cache, a spawn, memory)
+#    runs again one time. A second infra fault fails the land with the
+#    state infra, and infra never counts as "fails on main too".
 # 5. Fetch main again. When main moved during the checks, go back to
 #    step 2 (at most -tries times). Then push to main with a fast-forward.
 # 6. For each issue that a commit names ("Closes #N", "Fixes #N",
@@ -165,7 +176,7 @@ proc land::plan {files all} {
 
 # A word for sh, in single quotes.
 proc land::shq {word} {
-    return '[string map {' '\''} $word]'
+    return '[string map [list ' {'\''}] $word]'
 }
 
 proc land::git {args} {
@@ -262,8 +273,38 @@ proc land::pause {} {
 
 # TILE57_LAND_FAKE=SECONDS is for the tests of this tool: each check is a
 # sleep of SECONDS, and a land pushes nothing and comments on nothing.
+# TILE57_LAND_FAKE_FAIL is a list of NAME or NAME=infra: with
+# TILE57_LAND_FAKE, the check NAME fails, or fails with an infra fault.
 proc land::fake {} {
     if {[info exists ::env(TILE57_LAND_FAKE)]} {return $::env(TILE57_LAND_FAKE)}
+    return ""
+}
+
+proc land::fakeFail {name} {
+    if {[fake] eq "" || ![info exists ::env(TILE57_LAND_FAKE_FAIL)]} {return ""}
+    foreach w $::env(TILE57_LAND_FAKE_FAIL) {
+        lassign [split $w =] n kind
+        if {$n eq $name} {return [expr {$kind eq "infra" ? "infra" : "fail"}]}
+    }
+    return ""
+}
+
+# Gives the infra fault that the log `log` shows, or "". These faults
+# come from the host, not from the code: the cache went away, a process
+# could not start, or the memory cap killed the check.
+proc land::infraFault {log} {
+    if {[catch {open $log} ch]} {return ""}
+    set text [read $ch]
+    close $ch
+    foreach re {
+        {failed to spawn[^\n]*}
+        {FileNotFound[^\n]*\.cache[^\n]*}
+        {\mout of memory\M[^\n]*}
+        {\mKilled\M[^\n]*}
+        {oom-kill[^\n]*}
+    } {
+        if {[regexp -nocase -- $re $text m]} {return [string range $m 0 119]}
+    }
     return ""
 }
 
@@ -345,13 +386,26 @@ proc land::runChecks {wt names logs} {
             puts [format "skip  %-6s no %s on the PATH" $n [join $miss {, }]]
             continue
         }
+        switch [fakeFail $n] {
+            fail {set command "sleep [fake]; echo 'fake failure'; exit 1"}
+            infra {set command "sleep [fake]; echo 'error: failed to spawn configure script'; exit 1"}
+        }
         set log [file join $logs $n.log]
         set t0 [clock seconds]
         set code [catch {exec sh -c "cd [shq $wt] && env $env $wrap sh -c [shq $command] > [shq $log] 2>&1"}]
+        set infra [expr {$code ? [infraFault $log] : ""}]
+        if {$infra ne ""} {
+            puts [format "infra %-6s %s: run again" $n $infra]
+            flush stdout
+            set code [catch {exec sh -c "cd [shq $wt] && env $env $wrap sh -c [shq $command] > [shq $log] 2>&1"}]
+            set infra [expr {$code ? [infraFault $log] : ""}]
+        }
         set secs [expr {[clock seconds] - $t0}]
-        set state [expr {$code ? "fail" : "ok"}]
+        set state [expr {$code ? ($infra ne "" ? "infra" : "fail") : "ok"}]
         set note ""
-        if {$code} {
+        if {$infra ne ""} {
+            set note $infra
+        } elseif {$code} {
             # The last line of the log says why.
             set f [open $log]
             set lines [split [string trimright [read $f]] \n]
@@ -370,9 +424,9 @@ proc land::runChecks {wt names logs} {
 # the states, so each check runs at most once for each commit of main.
 proc land::onMain {dir base names tag} {
     set f [file join $dir main-$base.tsv]
-    foreach old [glob -nocomplain -directory $dir main-*.tsv] {
-        if {$old ne $f} {file delete $old}
-    }
+    # Keep the states of the 50 newest commits of main.
+    set old [lsort -index 0 -integer -decreasing [lmap g [glob -nocomplain -directory $dir main-*.tsv] {list [file mtime $g] $g}]]
+    foreach e [lrange $old 50 end] {file delete [lindex $e 1]}
     set known [dict create]
     if {[file exists $f]} {
         set ch [open $f]
@@ -392,7 +446,8 @@ proc land::onMain {dir base names tag} {
         puts "land: run [join $todo {, }] on main [string range $base 0 9]"
         foreach r [runChecks $wt $run [file join $dir logs-$tag-main]] {
             lassign $r n state
-            if {$n ni $todo} continue
+            # An infra fault says nothing about main: keep no state.
+            if {$n ni $todo || $state eq "infra"} continue
             dict set known $n $state
             set ch [open $f a]; puts $ch [list $n $state]; close $ch
         }
@@ -410,18 +465,71 @@ proc land::table {rows} {
     return $t
 }
 
-proc land::prune {cache limit} {
+# The size of the Zig cache that starts a prune, in GB.
+proc land::pruneLimit {} {
+    if {[info exists ::env(TILE57_LAND_PRUNE_GB)] && [string is integer -strict $::env(TILE57_LAND_PRUNE_GB)]} {
+        return $::env(TILE57_LAND_PRUNE_GB)
+    }
+    return 30
+}
+
+# The live runs other than this one: the tickets of the queue and the
+# locks of the dry runs whose process on this host is alive. Gives a
+# list of their entries.
+proc land::others {dir} {
+    set out {}
+    set files [concat [glob -nocomplain -directory [file join $dir queue] *] \
+        [glob -nocomplain -directory $dir dry-*.lock]]
+    foreach f $files {
+        lassign [readEntry $f] pid host
+        if {$pid eq [pid] && $host eq [info hostname]} continue
+        # A run on another host may be live; count it.
+        if {$host ne [info hostname] || [alive $pid]} {lappend out [readEntry $f]}
+    }
+    return $out
+}
+
+# Prunes the oldest entries of the cache when it is larger than `limit`
+# GB. It prunes only when no other run is live, under the lock
+# prune.lock, and it keeps each entry newer than `since` (the start of
+# this land).
+proc land::prune {dir cache limit since} {
     if {[catch {exec du -sm $cache/} du] || [lindex $du 0] <= $limit * 1024} return
     set total [lindex $du 0]
-    puts "land: the Zig cache has $total MB: prune it"
-    set dirs [lsort -index 0 -integer [lmap d [glob -nocomplain -directory [file join $cache o] *] {
-        list [file mtime $d] $d
-    }]]
-    foreach entry $dirs {
-        if {$total <= $limit * 1024 * 2 / 3} break
-        set d [lindex $entry 1]
-        if {![catch {exec du -sm $d} m]} {incr total -[lindex $m 0]}
-        file delete -force $d
+    set lock [file join $dir prune.lock]
+    if {![tryLock $lock prune]} {puts "land: another prune runs: no prune"; return}
+    try {
+        # A dry run that started before the lock is in the list now.
+        set live [others $dir]
+        if {[llength $live]} {
+            puts "land: the Zig cache has $total MB, but [llength $live] other runs are live: no prune"
+            return
+        }
+        puts "land: the Zig cache has $total MB: prune it"
+        set dirs [lsort -index 0 -integer [lmap d [glob -nocomplain -directory [file join $cache o] *] {
+            list [file mtime $d] $d
+        }]]
+        foreach entry $dirs {
+            if {$total <= $limit * 1024 * 2 / 3} break
+            lassign $entry mtime d
+            if {$mtime >= $since} break
+            if {![catch {exec du -sm $d} m]} {incr total -[lindex $m 0]}
+            file delete -force $d
+        }
+    } finally {
+        file delete -force $lock
+    }
+}
+
+# Waits while a prune of the cache runs.
+proc land::waitPrune {dir} {
+    set lock [file join $dir prune.lock]
+    set said 0
+    while {[file exists $lock]} {
+        lassign [readEntry $lock] pid host
+        if {$host eq [info hostname] && ![alive $pid]} {file delete -force $lock; break}
+        if {!$said} {puts "land: wait for the prune of the Zig cache"; set said 1}
+        after [pause]
     }
 }
 
@@ -480,10 +588,15 @@ proc land::one {ref o} {
         puts "land: $ref ($short) on main [string range $base 0 9], run $try: [join $names {, }]"
         set rows [runChecks $wt $names $logs]
         set onMain {}
+        set infra [lmap r $rows {if {[lindex $r 1] ne "infra"} continue; lindex $r 0}]
+        if {[llength $infra]} {set result infra; break}
         set failed [lmap r $rows {if {[lindex $r 1] ne "fail"} continue; lindex $r 0}]
         if {[llength $failed]} {
             set m [onMain $dir $base $failed $tag]
             set onMain [lmap n $failed {if {[dict exists $m $n] && [dict get $m $n] eq "fail"} {set n} else continue}]
+            foreach n $failed {
+                if {[dict exists $m $n] && [dict get $m $n] eq "ok"} {puts "land: $n is ok on main [string range $base 0 9]: the branch breaks it"}
+            }
             if {[llength $onMain] < [llength $failed]} {set result failed; break}
             puts "land: [join $onMain {, }] fails on main too: go on"
         }
@@ -501,6 +614,10 @@ proc land::one {ref o} {
             continue
         }
         set result landed
+        # The states of this land are the states of the new main.
+        set ch [open [file join $dir main-$sha.tsv] w]
+        foreach r $rows {if {[lindex $r 1] in {ok fail}} {puts $ch [list [lindex $r 0] [lindex $r 1]]}}
+        close $ch
         break
     }
     set secs [expr {[clock seconds] - $start}]
@@ -524,6 +641,9 @@ proc land::one {ref o} {
             if {$result eq "failed"} {
                 set bad [lmap r $rows {if {[lindex $r 1] ne "fail" || [lindex $r 0] in $onMain} continue; lindex $r 0}]
                 set why "the checks failed ([join $bad {, }]; logs: $logs)"
+            } elseif {$result eq "infra"} {
+                set bad [lmap r $rows {if {[lindex $r 1] ne "infra"} continue; lindex $r 0}]
+                set why "infra: [join $bad {, }] failed two times with a fault of the host, not of the code (logs: $logs)"
             } elseif {$result eq "moved"} {
                 set why "main moved in each of $tries runs"
             }
@@ -548,12 +668,14 @@ proc land::many {refs o} {
         # of the same branch share a worktree, so the second one waits.
         set lock [lock [file join $dir [dict get $o tag].lock] [join $refs]]
         set held [list $lock]
+        waitPrune $dir
     } else {
         dict set o tag land
+        set since [clock seconds]
         set held [queue $dir [join $refs]]
         set cache [cacheDir]
         file mkdir $cache
-        prune $cache 30
+        prune $dir $cache [pruneLimit] $since
     }
     try {
         foreach ref $refs {one $ref $o}
