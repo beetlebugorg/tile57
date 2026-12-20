@@ -1464,7 +1464,7 @@ fn statusOfRaster(e: anyerror) Status {
         error.OutOfMemory => .nomem,
         error.UnknownFormat, error.VectorTileset => .unsupported,
         error.OpenFailed => .io,
-        error.NotADatabase, error.NotMbtiles, error.NoTiles, error.QueryFailed => .parse,
+        error.NotADatabase, error.NotMbtiles, error.NoTiles, error.QueryFailed, error.TooLarge => .parse,
         else => statusOf(e),
     };
 }
@@ -1478,6 +1478,7 @@ fn rasterReason(e: anyerror) []const u8 {
         error.NoTiles => "the tileset holds no tiles",
         error.VectorTileset => "a vector tileset, not a raster chart",
         error.QueryFailed => "the tileset could not be read (truncated or corrupt?)",
+        error.TooLarge => "a tile of the tileset is too large",
         else => errors.describe(e),
     };
 }

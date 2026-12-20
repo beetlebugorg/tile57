@@ -85,8 +85,19 @@ pub const Error = error{
     VectorTileset,
     /// A query failed against a file that opened. Corrupt, or truncated mid-copy.
     QueryFailed,
+    /// A tile is larger than the reader accepts.
+    TooLarge,
     OutOfMemory,
 };
+
+/// The largest metadata key or value. A longer one is skipped as absent.
+pub const max_meta_text: usize = 64 << 10;
+/// The most rows of the metadata table that the reader reads.
+pub const max_meta_rows: usize = 4096;
+/// The largest tile blob.
+pub const max_tile_bytes: usize = 16 << 20;
+/// The largest tile width or height a picture header can state.
+pub const max_tile_px: u32 = 4096;
 
 pub const Encoding = enum(u8) {
     unknown = 0,
@@ -238,8 +249,10 @@ pub const Reader = struct {
                 const n = sqlite3_column_bytes(r.get, 0);
                 if (n <= 0) break :blk null;
                 const p = sqlite3_column_blob(r.get, 0) orelse break :blk null;
+                const len: usize = @intCast(n);
+                if (len > max_tile_bytes) return Error.TooLarge;
                 const src: [*]const u8 = @ptrCast(p);
-                break :blk try gpa.dupe(u8, src[0..@intCast(n)]);
+                break :blk try gpa.dupe(u8, src[0..len]);
             },
             SQLITE_DONE => null,
             else => Error.QueryFailed,
@@ -271,6 +284,7 @@ pub const Reader = struct {
         const p = sqlite3_column_blob(st, 0) orelse return null;
         const src: [*]const u8 = @ptrCast(p);
         const dims = pictureSize(src[0..@intCast(n)]) orelse return null;
+        if (dims.w == 0 or dims.w > max_tile_px or dims.h == 0 or dims.h > max_tile_px) return null;
         return dims.w;
     }
 
@@ -303,11 +317,15 @@ fn readMeta(db: *Db, a: Allocator) Error!Meta {
     }
     defer _ = sqlite3_finalize(st);
 
+    var rows: usize = 0;
     while (sqlite3_step(st) == SQLITE_ROW) {
+        rows += 1;
+        if (rows > max_meta_rows) break;
         const key_z = sqlite3_column_text(st, 0) orelse continue;
         const val_z = sqlite3_column_text(st, 1) orelse continue;
         const key = std.mem.span(key_z);
         const val = std.mem.span(val_z);
+        if (key.len > max_meta_text or val.len > max_meta_text) continue;
 
         if (eqIgnoreCase(key, "name")) {
             m.name = try a.dupeSentinel(u8, val, 0);
@@ -395,6 +413,9 @@ fn repairBounds(db: *Db, m: *Meta) void {
     const x1: i64 = sqlite3_column_int(st, 1);
     var r0: i64 = sqlite3_column_int(st, 2);
     var r1: i64 = sqlite3_column_int(st, 3);
+    // Coordinates outside the zoom's grid leave the world bounds.
+    for ([_]i64{ x0, x1, r0, r1 }) |v| if (v < 0 or v >= span) return;
+    if (x0 > x1 or r0 > r1) return;
     if (m.scheme == .tms) {
         // TMS counts up from the south; XYZ counts down from the north.
         const t0 = span - 1 - r1;
@@ -450,6 +471,12 @@ fn parseBounds(s: []const u8) ?struct { f64, f64, f64, f64 } {
         i += 1;
     }
     if (i != 4) return null;
+    for (out) |v| if (!std.math.isFinite(v)) return null;
+    // Finite values outside the world are clamped to it.
+    out[0] = std.math.clamp(out[0], -180, 180);
+    out[2] = std.math.clamp(out[2], -180, 180);
+    out[1] = std.math.clamp(out[1], -90, 90);
+    out[3] = std.math.clamp(out[3], -90, 90);
     if (out[0] > out[2] or out[1] > out[3]) return null;
     return .{ out[0], out[1], out[2], out[3] };
 }
@@ -601,4 +628,113 @@ test "open a real chart and read a tile" {
 
 fn span_u32(z: u8) u32 {
     return @as(u32, 1) << @intCast(z);
+}
+
+const SQLITE_OPEN_READWRITE: c_int = 0x00000002;
+const SQLITE_OPEN_CREATE: c_int = 0x00000004;
+
+/// A test database: the schema of a tileset, then `sql`. Returns the path,
+/// below the tmp dir of the test. Test inputs only.
+fn testDb(tmp: *const std.testing.TmpDir, buf: []u8, sql: [:0]const u8) ![:0]const u8 {
+    const path = try std.fmt.bufPrintSentinel(buf, ".zig-cache/tmp/{s}/t.mbtiles", .{tmp.sub_path}, 0);
+    var db: ?*Db = null;
+    if (sqlite3_open_v2(path, &db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, null) != SQLITE_OK) return error.TestDb;
+    defer _ = sqlite3_close_v2(db);
+    const schema =
+        "CREATE TABLE metadata (name text, value text);" ++
+        "CREATE TABLE tiles (zoom_level integer, tile_column integer, tile_row integer, tile_data blob);" ++
+        "INSERT INTO metadata VALUES ('format','png');";
+    if (sqlite3_exec(db, schema, null, null, null) != SQLITE_OK) return error.TestDb;
+    if (sqlite3_exec(db, sql, null, null, null) != SQLITE_OK) return error.TestDb;
+    return path;
+}
+
+/// A tiny PNG header of 256x256, as a SQL blob literal.
+const png256 = "X'89504E470D0A1A0A0000000D494844520000010000000100'";
+
+fn openTest(sql: [:0]const u8) Error!Reader {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var buf: [256]u8 = undefined;
+    const path = testDb(&tmp, &buf, sql) catch return Error.OpenFailed;
+    return Reader.open(testing.allocator, path, null);
+}
+
+test "a metadata value over the cap is skipped and rows past the cap are not read" {
+    const tile = "INSERT INTO tiles VALUES (0,0,0," ++ png256 ++ ");";
+    var good = try openTest(tile ++ "INSERT INTO metadata VALUES ('name', 'ok');" ++
+        "INSERT INTO metadata VALUES ('description', printf('%.*c', 65536, 'x'));");
+    try testing.expectEqualStrings("ok", good.meta.name);
+    try testing.expectEqual(max_meta_text, good.meta.description.len);
+    good.close();
+    // A value one byte over the cap is absent; the other keys still read.
+    var big = try openTest(tile ++ "INSERT INTO metadata VALUES ('name', 'ok');" ++
+        "INSERT INTO metadata VALUES ('description', printf('%.*c', 65537, 'x'));");
+    try testing.expectEqualStrings("ok", big.meta.name);
+    try testing.expectEqual(@as(usize, 0), big.meta.description.len);
+    big.close();
+    // A name in row 5001 is past the row cap.
+    var many = try openTest(tile ++
+        "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i < 5000) " ++
+        "INSERT INTO metadata SELECT 'k' || i, 'v' FROM n;" ++
+        "INSERT INTO metadata VALUES ('name', 'late');");
+    try testing.expectEqual(@as(usize, 0), many.meta.name.len);
+    many.close();
+}
+
+test "bounds that are not finite are ignored and the rest clamp to the world" {
+    try testing.expect(parseBounds("nan,0,1,1") == null);
+    try testing.expect(parseBounds("0,0,inf,1") == null);
+    try testing.expect(parseBounds("-inf,0,1,1") == null);
+    // Finite values outside the world clamp to it.
+    const c1 = parseBounds("0,0,1e300,1").?;
+    try testing.expectEqual(@as(f64, 180), c1[2]);
+    const c2 = parseBounds("0,-91,1,1").?;
+    try testing.expectEqual(@as(f64, -90), c2[1]);
+    const c3 = parseBounds("-180.0000001,-90,180,90").?;
+    try testing.expectEqual(@as(f64, -180), c3[0]);
+
+    const tile = "INSERT INTO tiles VALUES (1,1,1," ++ png256 ++ ");";
+    // Declared NaN bounds fall back to the bounds of the tile index.
+    var r = try openTest(tile ++ "INSERT INTO metadata VALUES ('bounds','nan,nan,nan,nan');");
+    defer r.close();
+    try testing.expect(!r.meta.bounds_declared);
+    try testing.expectApproxEqAbs(@as(f64, 0), r.meta.west, 1e-9);
+    try testing.expectApproxEqAbs(@as(f64, 180), r.meta.east, 1e-9);
+}
+
+test "a bad zoom is ignored and tile rows outside the grid leave the world bounds" {
+    // A declared zoom of 99 is ignored; the index gives 2.
+    var r = try openTest("INSERT INTO metadata VALUES ('maxzoom','99');" ++
+        "INSERT INTO tiles VALUES (2,0,0," ++ png256 ++ ");");
+    try testing.expectEqual(@as(u8, 2), r.meta.max_zoom);
+    r.close();
+    // A tile column of 7 at zoom 2 (span 4).
+    var w = try openTest("INSERT INTO tiles VALUES (2,7,0," ++ png256 ++ ");");
+    defer w.close();
+    try testing.expectEqual(@as(f64, -180), w.meta.west);
+    try testing.expectEqual(@as(f64, 180), w.meta.east);
+}
+
+test "tile x and y outside the grid answer null" {
+    var r = try openTest("INSERT INTO tiles VALUES (1,1,0," ++ png256 ++ ");");
+    defer r.close();
+    const a = testing.allocator;
+    const got = (try r.tile(a, 1, 1, 1)).?; // TMS row 0 = XYZ y 1
+    a.free(got);
+    try testing.expect((try r.tile(a, 1, 2, 1)) == null);
+    try testing.expect((try r.tile(a, 1, 1, 2)) == null);
+    try testing.expect((try r.tile(a, 1, std.math.maxInt(u32), 0)) == null);
+}
+
+test "a tile blob over the cap is rejected" {
+    var r = try openTest("INSERT INTO tiles VALUES (0,0,0," ++ png256 ++ ");" ++
+        "INSERT INTO tiles VALUES (1,0,0,zeroblob(16777217));" ++
+        "INSERT INTO tiles VALUES (1,1,0,zeroblob(16777216));");
+    defer r.close();
+    const a = testing.allocator;
+    try testing.expectError(Error.TooLarge, r.tile(a, 1, 0, 1));
+    const ok = (try r.tile(a, 1, 1, 1)).?;
+    defer a.free(ok);
+    try testing.expectEqual(max_tile_bytes, ok.len);
 }
