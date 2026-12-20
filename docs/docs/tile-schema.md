@@ -17,14 +17,16 @@ The fields `color_token` and `halo_color_token` have S-101 color names, not RGB 
 
 A nautical chart has no single scale. NOAA compiles each chart for a navigational purpose, from a wide overview to a berthing plan. The correct chart for a display depends on the zoom. Each chart has a compilation scale (`CSCL`, the denominator N of 1:N). The scale gives the band of the chart, and each band covers the Web Mercator zooms that match its scale:
 
-| Band | Zooms |
-| --- | --- |
-| Overview | 5 to 8 |
-| General | 8 to 10 |
-| Coastal | 10 to 12 |
-| Approach | 12 to 14 |
-| Harbor | 14 to 16 |
-| Berthing | 16 to 18 |
+| Band | Compilation scale (1:N) | Zooms |
+| --- | --- | --- |
+| Berthing | N ≤ 8,000 | 16 to 18 |
+| Harbor | 8,000 < N ≤ 32,000 | 13 to 16 |
+| Approach | 32,000 < N ≤ 130,000 | 11 to 13 |
+| Coastal | 130,000 < N ≤ 500,000 | 9 to 11 |
+| General | 500,000 < N ≤ 2,300,000 | 7 to 9 |
+| Overview | N > 2,300,000 | 0 to 7 |
+
+`src/tiles/band.zig` has this table. A chart with no scale goes in the band of 1:50,000. Two bands next to each other share one zoom, and the finer band owns it.
 
 A vector tile scales with no loss, so a renderer overzooms the top level. The bake makes no deeper levels. In a band, a feature can have an S-52 SCAMIN: the scale below which it does not show. The field `scamin` has this value. The style hides the feature when the display is coarser than 1:`scamin`. Small features hide at their own scale, and the chart stays clear.
 
