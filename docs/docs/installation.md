@@ -61,7 +61,7 @@ xattr -dr com.apple.quarantine tile57-$version-$target
 
 ## Build from source
 
-The build needs Zig 0.16.0 and no other tool: no CMake and no system libraries. Download Zig 0.16.0 from [ziglang.org/download](https://ziglang.org/download/), and put it in a folder of the `PATH`.
+The build needs Zig 0.17.1 and no other tool: no CMake and no system libraries. Download Zig 0.17.1 from [ziglang.org/download](https://ziglang.org/download/), and put it in a folder of the `PATH`.
 
 ```sh
 git clone https://github.com/beetlebugorg/tile57.git

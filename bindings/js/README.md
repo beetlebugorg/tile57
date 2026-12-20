@@ -46,7 +46,7 @@ contract and the full surface.
 The engine wasm is a build artifact, not committed:
 
 ```sh
-npm run build       # zig build wasm-engine + copy (needs Zig 0.16)
+npm run build       # zig build wasm-engine + copy (needs Zig 0.17)
 npm run smoke       # bake + compose + render under node's WASI host
 ```
 

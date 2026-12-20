@@ -4,7 +4,7 @@ This guide builds a C program from the start. The program bakes an ENC_ROOT, ope
 
 ## Build the library
 
-You need Zig 0.16.0 and a C compiler. In a checkout of tile57, with its submodules:
+You need Zig 0.17.1 and a C compiler. In a checkout of tile57, with its submodules:
 
 ```sh
 git submodule update --init --recursive

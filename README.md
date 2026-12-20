@@ -54,7 +54,7 @@ Each [release](https://github.com/beetlebugorg/tile57/releases) has programs for
 
 ## Build from source
 
-The build needs Zig 0.16.0.
+The build needs Zig 0.17.1.
 
 ```sh
 git submodule update --init --recursive

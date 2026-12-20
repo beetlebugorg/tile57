@@ -1,6 +1,6 @@
 # Zig API
 
-The engine is a Zig package with the name `tile57`. It needs Zig 0.16. Add it as a dependency, and `@import("tile57")` gives the public surface of `src/tile57.zig`. The [C API](c-api.md) is a layer over this API, and the two have the same shape: bake, then compose (or bake, then render). Each source chart bakes one time to its own archive, and each output comes from the baked archives. These pages have the groups of the C API.
+The engine is a Zig package with the name `tile57`. It needs Zig 0.17. Add it as a dependency, and `@import("tile57")` gives the public surface of `src/tile57.zig`. The [C API](c-api.md) is a layer over this API, and the two have the same shape: bake, then compose (or bake, then render). Each source chart bakes one time to its own archive, and each output comes from the baked archives. These pages have the groups of the C API.
 
 > [!NOTE]
 > `zig fetch --save "https://github.com/beetlebugorg/tile57/archive/refs/tags/vVERSION.tar.gz"` adds the package. A fetched package gets the S-101 catalogue as a lazy dependency, so it needs no submodules. Refer to [Installation](installation.md).
