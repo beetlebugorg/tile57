@@ -62,7 +62,7 @@ const gpa = std.heap.c_allocator;
 // Chart.viewColorsRef). Immutable after init — every chart shares these, so the
 // parse cannot be charged to a chart open. gpa is thread-safe and the tables live
 // for the process, so they are deliberately never freed.
-// One-shot: 0 = unparsed, 1 = a thread is parsing, 2 = ready. Zig 0.16 puts mutexes
+// One-shot: 0 = unparsed, 1 = a thread is parsing, 2 = ready. Zig puts mutexes
 // behind an Io (which the engine deliberately does not take), so the guard is a CAS
 // plus a spin — and it can only ever contend on the very first tile of the first
 // chart. After that this is one acquire load.
@@ -168,7 +168,7 @@ test "renderMltTileSurface: handle-less colour/store/surface setup; undecodable 
     try renderMltTileSurface(&[_]u8{ 0, 1, 2, 3 }, 14, 4680, 6260, .day, &settings, &cb);
 }
 
-// Env access lives in C (Zig 0.16 puts env behind Io); returns the S-101 rules
+// Env access lives in C (Zig puts env behind Io); returns the S-101 rules
 // dir from TILE57_S101_RULES or null. Provided by the portrayal C shim.
 extern fn tg_env_rules() callconv(.c) ?[*:0]const u8;
 

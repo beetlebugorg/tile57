@@ -278,7 +278,7 @@ pub fn deserializeDir(a: Allocator, buf: []const u8) ![]Entry {
 
 // ---- reader -------------------------------------------------------------
 
-/// A kernel-blocking lock, one implementation per platform family. Zig 0.16 moved
+/// A kernel-blocking lock, one implementation per platform family. Zig moved
 /// std.Thread.Mutex behind an Io this layer does not take, and on Darwin it spins
 /// anyway. Every variant is correct ZERO-INITIALIZED, so a Reader needs no init
 /// call and `= .{}` on the field is the whole setup:

@@ -61,7 +61,7 @@ fn sharedIo() std.Io {
     return io_inst.io();
 }
 
-// Wall-clock time for "today" date resolution in tile57_style_build. Zig 0.16
+// Wall-clock time for "today" date resolution in tile57_style_build. Zig
 // keeps the clock behind Io; the lib links libc, so call time(3) directly.
 // std.c.time_t where the target defines it — wasi's is 64-bit while wasm32's
 // c_long is 32-bit, and wasm-ld rejects the signature mismatch against libc.

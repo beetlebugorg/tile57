@@ -662,7 +662,7 @@ pub fn viewingDate(b: B, m: *const Settings, now_unix: i64) ![]const u8 {
         for (m.date_view) |c| digits = digits and (c >= '0' and c <= '9');
         if (digits) return m.date_view;
     }
-    // C++ uses localtime; Zig 0.16 keeps wall-clock behind Io and this module is
+    // C++ uses localtime; Zig keeps wall-clock behind Io and this module is
     // pure, so the host injects the epoch seconds and this renders them as UTC. A
     // date-boundary day off at worst, only when the mariner hasn't pinned a date.
     const secs: u64 = @intCast(@max(now_unix, 0));

@@ -461,7 +461,7 @@ const SheetCtx = struct {
     sheets: []const []const u8,
     out_dir: []const u8,
     out: []?[]const u8,
-    /// Serializes the progress lines. A spin is the right shape here — Zig 0.16
+    /// Serializes the progress lines. A spin is the right shape here — Zig
     /// moved std.Thread.Mutex behind an Io this tool does not take, and the
     /// contended region is one print per sheet against a bake measured in
     /// hundreds of milliseconds.

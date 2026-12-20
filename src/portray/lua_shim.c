@@ -76,7 +76,7 @@ long tile57_diag_lua_selftest(void) {
 const char *tile57_diag_lua_version(void) { return LUA_VERSION; }
 
 /* Value of the TILE57_S101_RULES env var (S-101 rules dir), or NULL. (Zig
- * 0.16's env access is behind Io; reading it here keeps the rules lookup simple.)
+ * env access is behind Io; reading it here keeps the rules lookup simple.)
  * Used only as a fallback when a caller's rules_dir argument is NULL. */
 const char *tg_env_rules(void) { return getenv("TILE57_S101_RULES"); }
 

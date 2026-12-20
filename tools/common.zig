@@ -16,7 +16,7 @@ test "the version banner comes from the build" {
     _ = try std.SemanticVersion.parse(built);
 }
 
-// Env access lives in the Lua C shim (Zig 0.16 gates env behind std.Io);
+// Env access lives in the Lua C shim (Zig gates env behind std.Io);
 // returns the S-101 rules dir from TILE57_S101_RULES or null. Mirrors capi.zig.
 extern fn tg_env_rules() callconv(.c) ?[*:0]const u8;
 
