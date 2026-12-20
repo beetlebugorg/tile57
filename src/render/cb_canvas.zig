@@ -87,14 +87,14 @@ pub const CbCanvas = struct {
         }, pts, starts };
     }
 
-    fn fillPath(ptr: *anyopaque, rings: []const []const cv.Point, col: cv.Color, rule: cv.FillRule) anyerror!void {
+    fn fillPath(ptr: *anyopaque, rings: []const []const cv.Point, col: cv.Color, rule: cv.FillRule) cv.Error!void {
         const self: *CbCanvas = @ptrCast(@alignCast(ptr));
         const built = try self.build(rings);
         var cr = built[0];
         self.c.fill_path(self.c.ctx, &cr, color(col), if (rule == .even_odd) 1 else 0);
     }
 
-    fn strokePath(ptr: *anyopaque, lines: []const []const cv.Point, width_px: f32, dash: ?[2]f32, col: cv.Color) anyerror!void {
+    fn strokePath(ptr: *anyopaque, lines: []const []const cv.Point, width_px: f32, dash: ?[2]f32, col: cv.Color) cv.Error!void {
         const self: *CbCanvas = @ptrCast(@alignCast(ptr));
         const built = try self.build(lines);
         var cr = built[0];
@@ -103,14 +103,14 @@ pub const CbCanvas = struct {
         self.c.stroke_path(self.c.ctx, &cr, width_px, on, off, color(col));
     }
 
-    fn fillPattern(ptr: *anyopaque, rings: []const []const cv.Point, pattern: *const cv.Pattern) anyerror!void {
+    fn fillPattern(ptr: *anyopaque, rings: []const []const cv.Point, pattern: *const cv.Pattern) cv.Error!void {
         const self: *CbCanvas = @ptrCast(@alignCast(ptr));
         const built = try self.build(rings);
         var cr = built[0];
         self.c.fill_pattern(self.c.ctx, &cr, pattern.w, pattern.h, pattern.rgba.ptr);
     }
 
-    fn drawGlyphRun(ptr: *anyopaque, run: *const cv.GlyphRun) anyerror!void {
+    fn drawGlyphRun(ptr: *anyopaque, run: *const cv.GlyphRun) cv.Error!void {
         const self: *CbCanvas = @ptrCast(@alignCast(ptr));
         const built = try self.build(run.rings);
         var cr = built[0];

@@ -79,14 +79,14 @@ pub const RasterCanvas = struct {
 
     // ---- Canvas impl --------------------------------------------------------
 
-    fn fillPathImpl(ctx: *anyopaque, rings: []const []const cv.Point, color: cv.Color, rule: cv.FillRule) anyerror!void {
+    fn fillPathImpl(ctx: *anyopaque, rings: []const []const cv.Point, color: cv.Color, rule: cv.FillRule) cv.Error!void {
         const self = sp(ctx);
         self.edges.clearRetainingCapacity();
         for (rings) |ring| try self.addRing(ring);
         try self.rasterize(.{ .solid = color }, rule);
     }
 
-    fn fillPatternImpl(ctx: *anyopaque, rings: []const []const cv.Point, pattern: *const cv.Pattern) anyerror!void {
+    fn fillPatternImpl(ctx: *anyopaque, rings: []const []const cv.Point, pattern: *const cv.Pattern) cv.Error!void {
         const self = sp(ctx);
         if (pattern.w == 0 or pattern.h == 0) return;
         self.edges.clearRetainingCapacity();
@@ -94,7 +94,7 @@ pub const RasterCanvas = struct {
         try self.rasterize(.{ .pattern = pattern }, .nonzero);
     }
 
-    fn strokePathImpl(ctx: *anyopaque, lines: []const []const cv.Point, width_px: f32, dash: ?[2]f32, color: cv.Color) anyerror!void {
+    fn strokePathImpl(ctx: *anyopaque, lines: []const []const cv.Point, width_px: f32, dash: ?[2]f32, color: cv.Color) cv.Error!void {
         const self = sp(ctx);
         if (!(width_px > 0)) return;
         self.edges.clearRetainingCapacity();
@@ -110,7 +110,7 @@ pub const RasterCanvas = struct {
 
     // A raster canvas paints the run's pre-flattened outlines: halo as an
     // under-stroke, glyph bodies as nonzero fills.
-    fn drawGlyphRunImpl(ctx: *anyopaque, run: *const cv.GlyphRun) anyerror!void {
+    fn drawGlyphRunImpl(ctx: *anyopaque, run: *const cv.GlyphRun) cv.Error!void {
         if (run.halo) |hc| try strokePathImpl(ctx, run.rings, run.halo_w * 2, null, hc);
         try fillPathImpl(ctx, run.rings, run.color, .nonzero);
     }

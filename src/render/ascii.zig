@@ -235,9 +235,9 @@ pub const AsciiSurface = struct {
 
     // ---- Surface impl ---------------------------------------------------------
 
-    fn beginScene(_: *anyopaque, _: u8) anyerror!void {}
+    fn beginScene(_: *anyopaque, _: u8) rs.Error!void {}
 
-    fn beginFeature(ctx: *anyopaque, meta: *const rs.FeatureMeta) anyerror!void {
+    fn beginFeature(ctx: *anyopaque, meta: *const rs.FeatureMeta) rs.Error!void {
         const self = sp(ctx);
         self.cur = meta.*;
         // Category / viewing-group / SCAMIN gates apply per feature, exactly
@@ -263,7 +263,7 @@ pub const AsciiSurface = struct {
         return false;
     }
 
-    fn fillArea(ctx: *anyopaque, token: rs.ColorToken, rings: []const []const rs.TilePoint, depth: ?rs.DepthRange) anyerror!void {
+    fn fillArea(ctx: *anyopaque, token: rs.ColorToken, rings: []const []const rs.TilePoint, depth: ?rs.DepthRange) rs.Error!void {
         const self = sp(ctx);
         if (!self.cur_visible) return;
         // A depth area re-shades LIVE against the mariner's contours (SEABED01) — the
@@ -280,14 +280,14 @@ pub const AsciiSurface = struct {
         try self.push(.area, .{ .fill = .{ .rings = try self.toGrid(rings), .ch = ch, .color = self.resolveColor(tok) } });
     }
 
-    fn fillPattern(ctx: *anyopaque, name: rs.SymbolName, rings: []const []const rs.TilePoint) anyerror!void {
+    fn fillPattern(ctx: *anyopaque, name: rs.SymbolName, rings: []const []const rs.TilePoint) rs.Error!void {
         _ = name; // every S-52 pattern lowers to the same sparse dot lattice
         const self = sp(ctx);
         if (!self.cur_visible) return;
         try self.push(.pattern, .{ .pattern = .{ .rings = try self.toGrid(rings) } });
     }
 
-    fn strokeLine(ctx: *anyopaque, token: rs.ColorToken, width_px: f64, dash: rs.Dash, lines: []const []const rs.TilePoint, valdco: ?f64) anyerror!void {
+    fn strokeLine(ctx: *anyopaque, token: rs.ColorToken, width_px: f64, dash: rs.Dash, lines: []const []const rs.TilePoint, valdco: ?f64) rs.Error!void {
         _ = width_px; // a text grid has exactly one line weight
         _ = valdco; // contour labels would fight the soundings for cells; the sounding digits already carry depths
         const self = sp(ctx);
@@ -295,7 +295,7 @@ pub const AsciiSurface = struct {
         try self.push(.line, .{ .stroke = .{ .lines = try self.toGrid(lines), .dash = dash, .color = self.resolveColor(token) } });
     }
 
-    fn drawSymbol(ctx: *anyopaque, name: rs.SymbolName, at: rs.TilePoint, rot_deg: f64, scale: f64, rot_north: bool, placement: rs.SymbolPlacement, danger_depth: ?f64) anyerror!void {
+    fn drawSymbol(ctx: *anyopaque, name: rs.SymbolName, at: rs.TilePoint, rot_deg: f64, scale: f64, rot_north: bool, placement: rs.SymbolPlacement, danger_depth: ?f64) rs.Error!void {
         _ = rot_deg; // a single character doesn't rotate
         _ = scale;
         _ = rot_north;
@@ -312,7 +312,7 @@ pub const AsciiSurface = struct {
         try self.push(.symbol, .{ .glyph = .{ .ch = ch, .col = cell.col, .row = cell.row, .color = self.resolveColor("CHBLK") } });
     }
 
-    fn drawSounding(ctx: *anyopaque, depth_m: f64, swept: bool, low_acc: bool, at: rs.TilePoint) anyerror!void {
+    fn drawSounding(ctx: *anyopaque, depth_m: f64, swept: bool, low_acc: bool, at: rs.TilePoint) rs.Error!void {
         _ = swept; // quality rings don't survive the trip to one character
         _ = low_acc;
         const self = sp(ctx);
@@ -338,7 +338,7 @@ pub const AsciiSurface = struct {
         });
     }
 
-    fn drawText(ctx: *anyopaque, text: []const u8, style: *const rs.TextStyle, at: rs.TilePoint) anyerror!void {
+    fn drawText(ctx: *anyopaque, text: []const u8, style: *const rs.TextStyle, at: rs.TilePoint) rs.Error!void {
         const self = sp(ctx);
         if (!self.cur_visible) return;
         if (!resolve.textGroupVisible(style.group, self.settings)) return;
@@ -364,7 +364,7 @@ pub const AsciiSurface = struct {
         } });
     }
 
-    fn endFeature(_: *anyopaque) anyerror!void {}
+    fn endFeature(_: *anyopaque) rs.Error!void {}
 
     // ---- painting ---------------------------------------------------------------
 
@@ -477,7 +477,7 @@ pub const AsciiSurface = struct {
         }
     }
 
-    fn endScene(ctx: *anyopaque, out: Allocator) anyerror![]u8 {
+    fn endScene(ctx: *anyopaque, out: Allocator) rs.Error![]u8 {
         const self = sp(ctx);
         // Label declutter, through the shared pool (render/declutter.zig owns the
         // policy — see there for why only text competes). Candidates go in by

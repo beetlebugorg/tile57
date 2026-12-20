@@ -603,15 +603,15 @@ pub const GpuSurface = struct {
 
     // ---- Surface impl -------------------------------------------------------
 
-    fn beginScene(_: *anyopaque, _: u8) anyerror!void {}
+    fn beginScene(_: *anyopaque, _: u8) rs.Error!void {}
 
-    fn beginFeature(ctx: *anyopaque, meta: *const rs.FeatureMeta) anyerror!void {
+    fn beginFeature(ctx: *anyopaque, meta: *const rs.FeatureMeta) rs.Error!void {
         sp(ctx).cur = meta.*;
     }
 
-    fn endFeature(_: *anyopaque) anyerror!void {}
+    fn endFeature(_: *anyopaque) rs.Error!void {}
 
-    fn fillArea(ctx: *anyopaque, token: rs.ColorToken, rings: []const []const rs.TilePoint, depth: ?rs.DepthRange) anyerror!void {
+    fn fillArea(ctx: *anyopaque, token: rs.ColorToken, rings: []const []const rs.TilePoint, depth: ?rs.DepthRange) rs.Error!void {
         const self = sp(ctx);
         if (!resolve.visible(&self.cur, "", self.zoom, self.settings)) return;
         // Chart over picture: the water and land fills are what hide the raster
@@ -638,7 +638,7 @@ pub const GpuSurface = struct {
     /// origin (not the screen), so the pattern stays fixed to the chart under a
     /// pan instead of swimming across it. Vertex `x,y` is all that is needed to
     /// derive that phase, so nothing extra rides the vertex.
-    fn fillPattern(ctx: *anyopaque, name: rs.SymbolName, rings: []const []const rs.TilePoint) anyerror!void {
+    fn fillPattern(ctx: *anyopaque, name: rs.SymbolName, rings: []const []const rs.TilePoint) rs.Error!void {
         const self = sp(ctx);
         const store = self.store orelse return;
         if (!resolve.visible(&self.cur, name, self.zoom, self.settings)) return;
@@ -667,7 +667,7 @@ pub const GpuSurface = struct {
         return gop.value_ptr.*;
     }
 
-    fn strokeLine(ctx: *anyopaque, token: rs.ColorToken, width_px: f64, dash: rs.Dash, lines: []const []const rs.TilePoint, valdco: ?f64) anyerror!void {
+    fn strokeLine(ctx: *anyopaque, token: rs.ColorToken, width_px: f64, dash: rs.Dash, lines: []const []const rs.TilePoint, valdco: ?f64) rs.Error!void {
         const self = sp(ctx);
         if (!resolve.visible(&self.cur, "", self.zoom, self.settings)) return;
         // THE safety contour (S-52 §10.5.5): the depth contour matching the
@@ -841,7 +841,7 @@ pub const GpuSurface = struct {
         });
     }
 
-    fn drawSymbol(ctx: *anyopaque, name: rs.SymbolName, at: rs.TilePoint, rot_deg: f64, scale: f64, rot_north: bool, _: rs.SymbolPlacement, danger_depth: ?f64) anyerror!void {
+    fn drawSymbol(ctx: *anyopaque, name: rs.SymbolName, at: rs.TilePoint, rot_deg: f64, scale: f64, rot_north: bool, _: rs.SymbolPlacement, danger_depth: ?f64) rs.Error!void {
         const self = sp(ctx);
         const store = self.store orelse return;
         if (!resolve.visible(&self.cur, name, self.zoom, self.settings)) return;
@@ -858,7 +858,7 @@ pub const GpuSurface = struct {
         try self.emitSprite(.symbol, eff, s, at, rot_deg, scale, self.refDev(), rot_north);
     }
 
-    fn drawSounding(ctx: *anyopaque, depth_m: f64, swept: bool, low_acc: bool, at: rs.TilePoint) anyerror!void {
+    fn drawSounding(ctx: *anyopaque, depth_m: f64, swept: bool, low_acc: bool, at: rs.TilePoint) rs.Error!void {
         const self = sp(ctx);
         const store = self.store orelse return;
         if (!resolve.visible(&self.cur, null, self.zoom, self.settings)) return;
@@ -895,7 +895,7 @@ pub const GpuSurface = struct {
     /// The size stays refDev. The sounding kind's extra multiplier is the
     /// mariner's sounding preference and rides on the `dev` argument, not on the
     /// kind, so a contour label does not take it.
-    fn drawContourLabel(ctx: *anyopaque, valdco_m: f64, at: rs.TilePoint) anyerror!void {
+    fn drawContourLabel(ctx: *anyopaque, valdco_m: f64, at: rs.TilePoint) rs.Error!void {
         const self = sp(ctx);
         const store = self.store orelse return;
         if (!resolve.visible(&self.cur, null, self.zoom, self.settings)) return;
@@ -1021,13 +1021,13 @@ pub const GpuSurface = struct {
     /// A dredged area's depth text in the mariner's unit. DredgedArea composes
     /// it in metres only, so the emitter passes the raw value and whatever
     /// followed it (see Surface.draw_depth_text).
-    fn drawDepthText(ctx: *anyopaque, value_m: f64, trailer: []const u8, style: *const rs.TextStyle, at: rs.TilePoint) anyerror!void {
+    fn drawDepthText(ctx: *anyopaque, value_m: f64, trailer: []const u8, style: *const rs.TextStyle, at: rs.TilePoint) rs.Error!void {
         const self = sp(ctx);
         const feet = self.settings.depth_unit == .feet;
         try drawText(ctx, try sndfrm.depthText(self.a, value_m, trailer, feet), style, at);
     }
 
-    fn drawText(ctx: *anyopaque, text: []const u8, style: *const rs.TextStyle, at: rs.TilePoint) anyerror!void {
+    fn drawText(ctx: *anyopaque, text: []const u8, style: *const rs.TextStyle, at: rs.TilePoint) rs.Error!void {
         const self = sp(ctx);
         if (!resolve.visible(&self.cur, null, self.zoom, self.settings)) return;
         if (!resolve.textGroupVisible(style.group, self.settings)) return;
@@ -1311,7 +1311,7 @@ pub const GpuSurface = struct {
 
     // ---- endScene: order, tessellate, pack ----------------------------------
 
-    fn endScene(ctx: *anyopaque, out: Allocator) anyerror![]u8 {
+    fn endScene(ctx: *anyopaque, out: Allocator) rs.Error![]u8 {
         _ = sp(ctx);
         _ = out;
         // The byte-stream endScene is for the tile/pixel surfaces. A GPU host

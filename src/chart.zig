@@ -68,7 +68,10 @@ const gpa = std.heap.c_allocator;
 // chart. After that this is one acquire load.
 var colors_state: std.atomic.Value(u8) = .init(0);
 var shared_colors: render.resolve.Colors = undefined;
-var shared_colors_err: ?anyerror = null;
+// The error set of the parse, not anyerror: a caller of sharedColors then
+// gets an exact inferred error set (the reference lists it).
+const ColorsError = @typeInfo(@typeInfo(@TypeOf(render.resolve.Colors.init)).@"fn".return_type.?).error_union.error_set;
+var shared_colors_err: ?ColorsError = null;
 
 fn sharedColors() !*render.resolve.Colors {
     while (colors_state.load(.acquire) != 2) {
@@ -101,7 +104,8 @@ fn sharedColors() !*render.resolve.Colors {
 // one-shot CAS+spin as sharedColors; contends only on the first tile per palette.
 var store_state: [3]std.atomic.Value(u8) = .{ .init(0), .init(0), .init(0) };
 var shared_stores: [3]?*sprite.CatalogStore = .{ null, null, null };
-var shared_store_err: [3]?anyerror = .{ null, null, null };
+const StoreError = @typeInfo(@typeInfo(@TypeOf(viewSymbolStore)).@"fn".return_type.?).error_union.error_set;
+var shared_store_err: [3]?StoreError = .{ null, null, null };
 
 fn sharedStore(palette: render.resolve.PaletteId) !*sprite.CatalogStore {
     const i: usize = @backingInt(palette);

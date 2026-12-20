@@ -70,8 +70,8 @@ pub const QuerySurface = struct {
         return @ptrCast(@alignCast(ctx));
     }
 
-    fn beginScene(_: *anyopaque, _: u8) anyerror!void {}
-    fn beginFeature(ctx: *anyopaque, meta: *const rs.FeatureMeta) anyerror!void {
+    fn beginScene(_: *anyopaque, _: u8) rs.Error!void {}
+    fn beginFeature(ctx: *anyopaque, meta: *const rs.FeatureMeta) rs.Error!void {
         const self = sp(ctx);
         self.cur = meta.*;
         self.hit = false;
@@ -79,13 +79,13 @@ pub const QuerySurface = struct {
         // renderer does, so a zoomed-out click doesn't return finer-scale features.
         self.visible = resolve.scaminVisible(meta.scamin, self.view_zoom);
     }
-    fn endFeature(ctx: *anyopaque) anyerror!void {
+    fn endFeature(ctx: *anyopaque) rs.Error!void {
         const self = sp(ctx);
         if (!self.hit or !self.visible) return;
         const m = self.cur;
         self.cb.feature(self.cb.ctx, m.class.ptr, m.class.len, m.s57_json.ptr, m.s57_json.len, m.cell_name.ptr, m.cell_name.len);
     }
-    fn endScene(_: *anyopaque, out: std.mem.Allocator) anyerror![]u8 {
+    fn endScene(_: *anyopaque, out: std.mem.Allocator) rs.Error![]u8 {
         return out.alloc(u8, 0);
     }
 
@@ -164,21 +164,21 @@ pub const QuerySurface = struct {
         return lx >= b[0] and lx <= b[2] and ly >= b[1] and ly <= b[3];
     }
 
-    fn fillArea(ctx: *anyopaque, _: rs.ColorToken, rings: []const []const rs.TilePoint, _: ?rs.DepthRange) anyerror!void {
+    fn fillArea(ctx: *anyopaque, _: rs.ColorToken, rings: []const []const rs.TilePoint, _: ?rs.DepthRange) rs.Error!void {
         const self = sp(ctx);
         if (self.pointInRings(rings)) self.hit = true;
     }
-    fn fillPattern(ctx: *anyopaque, _: rs.SymbolName, rings: []const []const rs.TilePoint) anyerror!void {
+    fn fillPattern(ctx: *anyopaque, _: rs.SymbolName, rings: []const []const rs.TilePoint) rs.Error!void {
         const self = sp(ctx);
         if (self.pointInRings(rings)) self.hit = true;
     }
     /// An area the chart does not fill: a note area answers a pick anywhere
     /// inside it, not only under its INFORM01 marker.
-    fn pickArea(ctx: *anyopaque, rings: []const []const rs.TilePoint) anyerror!void {
+    fn pickArea(ctx: *anyopaque, rings: []const []const rs.TilePoint) rs.Error!void {
         const self = sp(ctx);
         if (self.pointInRings(rings)) self.hit = true;
     }
-    fn strokeLine(ctx: *anyopaque, _: rs.ColorToken, _: f64, _: rs.Dash, lines: []const []const rs.TilePoint, _: ?f64) anyerror!void {
+    fn strokeLine(ctx: *anyopaque, _: rs.ColorToken, _: f64, _: rs.Dash, lines: []const []const rs.TilePoint, _: ?f64) rs.Error!void {
         const self = sp(ctx);
         if (self.nearLines(lines)) self.hit = true;
     }
@@ -186,7 +186,7 @@ pub const QuerySurface = struct {
     /// so a small symbol picks exactly as it did before and this test only adds
     /// hits. rot_north does not enter it, for the same reason it does not enter
     /// pushSymbol: the scene is north-up.
-    fn drawSymbol(ctx: *anyopaque, name: rs.SymbolName, at: rs.TilePoint, rot_deg: f64, scale: f64, _: bool, _: rs.SymbolPlacement, _: ?f64) anyerror!void {
+    fn drawSymbol(ctx: *anyopaque, name: rs.SymbolName, at: rs.TilePoint, rot_deg: f64, scale: f64, _: bool, _: rs.SymbolPlacement, _: ?f64) rs.Error!void {
         const self = sp(ctx);
         if (self.nearPoint(at) or self.inSymbolExtent(name, at, rot_deg, scale)) self.hit = true;
     }
@@ -195,11 +195,11 @@ pub const QuerySurface = struct {
     /// and reproducing either extent needs state the query path does not carry
     /// (an allocator and the mariner's depth unit for a sounding, the font face
     /// and shaping for a label).
-    fn drawSounding(ctx: *anyopaque, _: f64, _: bool, _: bool, at: rs.TilePoint) anyerror!void {
+    fn drawSounding(ctx: *anyopaque, _: f64, _: bool, _: bool, at: rs.TilePoint) rs.Error!void {
         const self = sp(ctx);
         if (self.nearPoint(at)) self.hit = true;
     }
-    fn drawText(ctx: *anyopaque, _: []const u8, _: *const rs.TextStyle, at: rs.TilePoint) anyerror!void {
+    fn drawText(ctx: *anyopaque, _: []const u8, _: *const rs.TextStyle, at: rs.TilePoint) rs.Error!void {
         const self = sp(ctx);
         if (self.nearPoint(at)) self.hit = true;
     }

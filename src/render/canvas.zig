@@ -14,6 +14,10 @@
 //! the vtable when their phases land.
 
 const std = @import("std");
+
+/// The errors of a canvas method. A named set in place of anyerror, so
+/// each render entry point has an exact error set.
+pub const Error = error{OutOfMemory};
 const Allocator = std.mem.Allocator;
 
 /// Resolved straight-alpha RGBA color.
@@ -69,29 +73,29 @@ pub const Canvas = struct {
 
     pub const VTable = struct {
         /// Fill closed rings with `color` under `rule` (see FillRule).
-        fillPath: *const fn (*anyopaque, rings: []const []const Point, color: Color, rule: FillRule) anyerror!void,
+        fillPath: *const fn (*anyopaque, rings: []const []const Point, color: Color, rule: FillRule) Error!void,
         /// Fill closed rings (nonzero) with a repeating pattern cell,
         /// canvas-anchored phase.
-        fillPattern: *const fn (*anyopaque, rings: []const []const Point, pattern: *const Pattern) anyerror!void,
+        fillPattern: *const fn (*anyopaque, rings: []const []const Point, pattern: *const Pattern) Error!void,
         /// Stroke polylines `width_px` wide with round joins and round caps.
         /// `dash` is an [on, off] pixel pattern anchored at each line's start
         /// (null = solid).
-        strokePath: *const fn (*anyopaque, lines: []const []const Point, width_px: f32, dash: ?[2]f32, color: Color) anyerror!void,
+        strokePath: *const fn (*anyopaque, lines: []const []const Point, width_px: f32, dash: ?[2]f32, color: Color) Error!void,
         /// Draw one shaped label (see GlyphRun): raster canvases paint the
         /// outline contours; vector canvases may emit real text objects.
-        drawGlyphRun: *const fn (*anyopaque, run: *const GlyphRun) anyerror!void,
+        drawGlyphRun: *const fn (*anyopaque, run: *const GlyphRun) Error!void,
     };
 
-    pub fn fillPath(self: Canvas, rings: []const []const Point, color: Color, rule: FillRule) anyerror!void {
+    pub fn fillPath(self: Canvas, rings: []const []const Point, color: Color, rule: FillRule) Error!void {
         return self.vtable.fillPath(self.ptr, rings, color, rule);
     }
-    pub fn fillPattern(self: Canvas, rings: []const []const Point, pattern: *const Pattern) anyerror!void {
+    pub fn fillPattern(self: Canvas, rings: []const []const Point, pattern: *const Pattern) Error!void {
         return self.vtable.fillPattern(self.ptr, rings, pattern);
     }
-    pub fn strokePath(self: Canvas, lines: []const []const Point, width_px: f32, dash: ?[2]f32, color: Color) anyerror!void {
+    pub fn strokePath(self: Canvas, lines: []const []const Point, width_px: f32, dash: ?[2]f32, color: Color) Error!void {
         return self.vtable.strokePath(self.ptr, lines, width_px, dash, color);
     }
-    pub fn drawGlyphRun(self: Canvas, run: *const GlyphRun) anyerror!void {
+    pub fn drawGlyphRun(self: Canvas, run: *const GlyphRun) Error!void {
         return self.vtable.drawGlyphRun(self.ptr, run);
     }
 };

@@ -30,16 +30,16 @@ pub const NoopSurface = struct {
         return .{ .ptr = self, .vtable = &vtable };
     }
 
-    fn beginScene(_: *anyopaque, _: u8) anyerror!void {}
-    fn beginFeature(_: *anyopaque, _: *const rs.FeatureMeta) anyerror!void {}
-    fn fillArea(_: *anyopaque, _: rs.ColorToken, _: []const []const rs.TilePoint, _: ?rs.DepthRange) anyerror!void {}
-    fn fillPattern(_: *anyopaque, _: rs.SymbolName, _: []const []const rs.TilePoint) anyerror!void {}
-    fn strokeLine(_: *anyopaque, _: rs.ColorToken, _: f64, _: rs.Dash, _: []const []const rs.TilePoint, _: ?f64) anyerror!void {}
-    fn drawSymbol(_: *anyopaque, _: rs.SymbolName, _: rs.TilePoint, _: f64, _: f64, _: bool, _: rs.SymbolPlacement, _: ?f64) anyerror!void {}
-    fn drawSounding(_: *anyopaque, _: f64, _: bool, _: bool, _: rs.TilePoint) anyerror!void {}
-    fn drawText(_: *anyopaque, _: []const u8, _: *const rs.TextStyle, _: rs.TilePoint) anyerror!void {}
-    fn endFeature(_: *anyopaque) anyerror!void {}
-    fn endScene(_: *anyopaque, out: Allocator) anyerror![]u8 {
+    fn beginScene(_: *anyopaque, _: u8) rs.Error!void {}
+    fn beginFeature(_: *anyopaque, _: *const rs.FeatureMeta) rs.Error!void {}
+    fn fillArea(_: *anyopaque, _: rs.ColorToken, _: []const []const rs.TilePoint, _: ?rs.DepthRange) rs.Error!void {}
+    fn fillPattern(_: *anyopaque, _: rs.SymbolName, _: []const []const rs.TilePoint) rs.Error!void {}
+    fn strokeLine(_: *anyopaque, _: rs.ColorToken, _: f64, _: rs.Dash, _: []const []const rs.TilePoint, _: ?f64) rs.Error!void {}
+    fn drawSymbol(_: *anyopaque, _: rs.SymbolName, _: rs.TilePoint, _: f64, _: f64, _: bool, _: rs.SymbolPlacement, _: ?f64) rs.Error!void {}
+    fn drawSounding(_: *anyopaque, _: f64, _: bool, _: bool, _: rs.TilePoint) rs.Error!void {}
+    fn drawText(_: *anyopaque, _: []const u8, _: *const rs.TextStyle, _: rs.TilePoint) rs.Error!void {}
+    fn endFeature(_: *anyopaque) rs.Error!void {}
+    fn endScene(_: *anyopaque, out: Allocator) rs.Error![]u8 {
         return out.alloc(u8, 0);
     }
 };

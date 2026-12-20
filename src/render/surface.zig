@@ -12,6 +12,10 @@
 //! Mirrors the original Go RenderSurface interface (internal/s52render).
 
 const std = @import("std");
+
+/// The errors of a surface method. A named set in place of anyerror, so
+/// each render entry point has an exact error set.
+pub const Error = error{ OutOfMemory, NoSpaceLeft, NoTessellator, TessellationFailed, UseBuildInstead, WriteFailed };
 const font = @import("font.zig");
 const Allocator = std.mem.Allocator;
 const mvt = @import("tiles").mvt;
@@ -164,28 +168,28 @@ pub const Surface = struct {
 
     pub const VTable = struct {
         /// Called once per scene before any feature calls.
-        beginScene: *const fn (*anyopaque, z: u8) anyerror!void,
+        beginScene: *const fn (*anyopaque, z: u8) Error!void,
         /// Begin one feature's draw calls. `meta` is valid only for the duration.
-        beginFeature: *const fn (*anyopaque, meta: *const FeatureMeta) anyerror!void,
+        beginFeature: *const fn (*anyopaque, meta: *const FeatureMeta) Error!void,
         /// Fill an area with a color token. `depth` is non-null for DEPARE/DRGARE.
-        fillArea: *const fn (*anyopaque, token: ColorToken, rings: []const []const TilePoint, depth: ?DepthRange) anyerror!void,
+        fillArea: *const fn (*anyopaque, token: ColorToken, rings: []const []const TilePoint, depth: ?DepthRange) Error!void,
         /// Tile a pattern fill over an area.
-        fillPattern: *const fn (*anyopaque, name: SymbolName, rings: []const []const TilePoint) anyerror!void,
+        fillPattern: *const fn (*anyopaque, name: SymbolName, rings: []const []const TilePoint) Error!void,
         /// Stroke a line. `valdco` carries the depth-contour value for DEPCNT labels.
-        strokeLine: *const fn (*anyopaque, token: ColorToken, width_px: f64, dash: Dash, lines: []const []const TilePoint, valdco: ?f64) anyerror!void,
+        strokeLine: *const fn (*anyopaque, token: ColorToken, width_px: f64, dash: Dash, lines: []const []const TilePoint, valdco: ?f64) Error!void,
         /// Draw a point symbol. `placement` distinguishes anchor-placed symbols
         /// from linestyle-tessellated ones (see SymbolPlacement). `danger_depth`
         /// is non-null for DANGER01/02 on wreck/obstruction/rock classes
         /// (live-mariner depth swap); point placement only.
-        drawSymbol: *const fn (*anyopaque, name: SymbolName, at: TilePoint, rot_deg: f64, scale: f64, rot_north: bool, placement: SymbolPlacement, danger_depth: ?f64) anyerror!void,
+        drawSymbol: *const fn (*anyopaque, name: SymbolName, at: TilePoint, rot_deg: f64, scale: f64, rot_north: bool, placement: SymbolPlacement, danger_depth: ?f64) Error!void,
         /// Draw a depth sounding (the engine has recognized it as a sounding glyph).
-        drawSounding: *const fn (*anyopaque, depth_m: f64, swept: bool, low_acc: bool, at: TilePoint) anyerror!void,
+        drawSounding: *const fn (*anyopaque, depth_m: f64, swept: bool, low_acc: bool, at: TilePoint) Error!void,
         /// Draw a text label.
-        drawText: *const fn (*anyopaque, text: []const u8, style: *const TextStyle, at: TilePoint) anyerror!void,
+        drawText: *const fn (*anyopaque, text: []const u8, style: *const TextStyle, at: TilePoint) Error!void,
         /// End the current feature's draw calls.
-        endFeature: *const fn (*anyopaque) anyerror!void,
+        endFeature: *const fn (*anyopaque) Error!void,
         /// Finalize the scene; returns encoded bytes owned by `out`.
-        endScene: *const fn (*anyopaque, out: Allocator) anyerror![]u8,
+        endScene: *const fn (*anyopaque, out: Allocator) Error![]u8,
 
         // ---- Optional (appended; default null so existing vtable literals compile) ----
 
@@ -198,7 +202,7 @@ pub const Surface = struct {
         /// replay can re-lookup its LsInfo and re-walk the period at render time.
         /// The baked tile stays display-independent (the disk cache survives a
         /// display change). Null on render surfaces (they walk, not store).
-        store_complex_run: ?*const fn (*anyopaque, style: []const u8, color: ColorToken, width_px: f64, arc0: f64, run: []const TilePoint) anyerror!void = null,
+        store_complex_run: ?*const fn (*anyopaque, style: []const u8, color: ColorToken, width_px: f64, arc0: f64, run: []const TilePoint) Error!void = null,
         /// Present on RENDER surfaces: the tile's available depth-contour
         /// ladder (distinct DEPCN valdco + DEPARE drval1 values, unsorted).
         /// The surface snaps the mariner's safety contour to the next DEEPER
@@ -214,7 +218,7 @@ pub const Surface = struct {
         /// under it instead. The bake encoder stores these rings on a
         /// query-only layer and the query surface tests them, so the area
         /// answers anywhere inside it. Null on render surfaces: nothing draws.
-        pick_area: ?*const fn (*anyopaque, rings: []const []const TilePoint) anyerror!void = null,
+        pick_area: ?*const fn (*anyopaque, rings: []const []const TilePoint) Error!void = null,
         /// Draw a depth contour's VALUE, in the surface's own depth unit.
         ///
         /// The catalogue composes that label itself — DEPCNT03 calls SAFCON01,
@@ -228,7 +232,7 @@ pub const Surface = struct {
         /// The contour twin of drawSounding, and optional for the same reason:
         /// null leaves the catalogue's metric glyphs in place, so a surface with
         /// no unit of its own (ascii, query, inspect) needs no change.
-        draw_contour_label: ?*const fn (*anyopaque, valdco_m: f64, at: TilePoint) anyerror!void = null,
+        draw_contour_label: ?*const fn (*anyopaque, valdco_m: f64, at: TilePoint) Error!void = null,
         /// Draw a dredged area's depth text, in the surface's own depth unit.
         ///
         /// DredgedArea composes that text as "%gm" — the value and a literal "m"
@@ -238,7 +242,7 @@ pub const Surface = struct {
         /// surface that formats the text itself declares this: the emitter
         /// passes the raw value and whatever followed the depth, and the surface
         /// writes the number, the unit and the trailer.
-        draw_depth_text: ?*const fn (*anyopaque, value_m: f64, trailer: []const u8, style: *const TextStyle, at: TilePoint) anyerror!void = null,
+        draw_depth_text: ?*const fn (*anyopaque, value_m: f64, trailer: []const u8, style: *const TextStyle, at: TilePoint) Error!void = null,
     };
 
     /// True when the surface formats depth text itself, so the emitter replaces
@@ -247,7 +251,7 @@ pub const Surface = struct {
         return self.vtable.draw_depth_text != null;
     }
 
-    pub fn drawDepthText(self: Surface, value_m: f64, trailer: []const u8, style: *const TextStyle, at: TilePoint) anyerror!void {
+    pub fn drawDepthText(self: Surface, value_m: f64, trailer: []const u8, style: *const TextStyle, at: TilePoint) Error!void {
         if (self.vtable.draw_depth_text) |f| try f(self.ptr, value_m, trailer, style, at);
     }
 
@@ -257,7 +261,7 @@ pub const Surface = struct {
         return self.vtable.draw_contour_label != null;
     }
 
-    pub fn drawContourLabel(self: Surface, valdco_m: f64, at: TilePoint) anyerror!void {
+    pub fn drawContourLabel(self: Surface, valdco_m: f64, at: TilePoint) Error!void {
         if (self.vtable.draw_contour_label) |f| try f(self.ptr, valdco_m, at);
     }
 
@@ -295,34 +299,34 @@ pub const Surface = struct {
         return next orelse safety;
     }
 
-    pub fn beginScene(self: Surface, z: u8) anyerror!void {
+    pub fn beginScene(self: Surface, z: u8) Error!void {
         return self.vtable.beginScene(self.ptr, z);
     }
-    pub fn beginFeature(self: Surface, meta: *const FeatureMeta) anyerror!void {
+    pub fn beginFeature(self: Surface, meta: *const FeatureMeta) Error!void {
         return self.vtable.beginFeature(self.ptr, meta);
     }
-    pub fn fillArea(self: Surface, token: ColorToken, rings: []const []const TilePoint, depth: ?DepthRange) anyerror!void {
+    pub fn fillArea(self: Surface, token: ColorToken, rings: []const []const TilePoint, depth: ?DepthRange) Error!void {
         return self.vtable.fillArea(self.ptr, token, rings, depth);
     }
-    pub fn fillPattern(self: Surface, name: SymbolName, rings: []const []const TilePoint) anyerror!void {
+    pub fn fillPattern(self: Surface, name: SymbolName, rings: []const []const TilePoint) Error!void {
         return self.vtable.fillPattern(self.ptr, name, rings);
     }
-    pub fn strokeLine(self: Surface, token: ColorToken, width_px: f64, dash: Dash, lines: []const []const TilePoint, valdco: ?f64) anyerror!void {
+    pub fn strokeLine(self: Surface, token: ColorToken, width_px: f64, dash: Dash, lines: []const []const TilePoint, valdco: ?f64) Error!void {
         return self.vtable.strokeLine(self.ptr, token, width_px, dash, lines, valdco);
     }
-    pub fn drawSymbol(self: Surface, name: SymbolName, at: TilePoint, rot_deg: f64, scale: f64, rot_north: bool, placement: SymbolPlacement, danger_depth: ?f64) anyerror!void {
+    pub fn drawSymbol(self: Surface, name: SymbolName, at: TilePoint, rot_deg: f64, scale: f64, rot_north: bool, placement: SymbolPlacement, danger_depth: ?f64) Error!void {
         return self.vtable.drawSymbol(self.ptr, name, at, rot_deg, scale, rot_north, placement, danger_depth);
     }
-    pub fn drawSounding(self: Surface, depth_m: f64, swept: bool, low_acc: bool, at: TilePoint) anyerror!void {
+    pub fn drawSounding(self: Surface, depth_m: f64, swept: bool, low_acc: bool, at: TilePoint) Error!void {
         return self.vtable.drawSounding(self.ptr, depth_m, swept, low_acc, at);
     }
-    pub fn drawText(self: Surface, text: []const u8, style: *const TextStyle, at: TilePoint) anyerror!void {
+    pub fn drawText(self: Surface, text: []const u8, style: *const TextStyle, at: TilePoint) Error!void {
         return self.vtable.drawText(self.ptr, text, style, at);
     }
-    pub fn endFeature(self: Surface) anyerror!void {
+    pub fn endFeature(self: Surface) Error!void {
         return self.vtable.endFeature(self.ptr);
     }
-    pub fn endScene(self: Surface, out: Allocator) anyerror![]u8 {
+    pub fn endScene(self: Surface, out: Allocator) Error![]u8 {
         return self.vtable.endScene(self.ptr, out);
     }
 
@@ -335,7 +339,7 @@ pub const Surface = struct {
         return self.vtable.store_complex_run != null;
     }
     /// Store one clipped, un-tessellated complex-linestyle run (bake path only).
-    pub fn storeComplexRun(self: Surface, style: []const u8, color: ColorToken, width_px: f64, arc0: f64, run: []const TilePoint) anyerror!void {
+    pub fn storeComplexRun(self: Surface, style: []const u8, color: ColorToken, width_px: f64, arc0: f64, run: []const TilePoint) Error!void {
         return self.vtable.store_complex_run.?(self.ptr, style, color, width_px, arc0, run);
     }
 };

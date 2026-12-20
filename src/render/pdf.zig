@@ -82,7 +82,7 @@ pub const PdfCanvas = struct {
 
     // ---- Canvas impl --------------------------------------------------------
 
-    fn fillPathImpl(ctx: *anyopaque, rings: []const []const cv.Point, color: cv.Color, rule: cv.FillRule) anyerror!void {
+    fn fillPathImpl(ctx: *anyopaque, rings: []const []const cv.Point, color: cv.Color, rule: cv.FillRule) cv.Error!void {
         const self = sp(ctx);
         if (color.a == 0) return;
         try self.setColor(color, false);
@@ -90,7 +90,7 @@ pub const PdfCanvas = struct {
         try self.content.appendSlice(self.a, if (rule == .even_odd) "f*\n" else "f\n");
     }
 
-    fn strokePathImpl(ctx: *anyopaque, lines: []const []const cv.Point, width_px: f32, dash: ?[2]f32, color: cv.Color) anyerror!void {
+    fn strokePathImpl(ctx: *anyopaque, lines: []const []const cv.Point, width_px: f32, dash: ?[2]f32, color: cv.Color) cv.Error!void {
         const self = sp(ctx);
         if (color.a == 0 or !(width_px > 0)) return;
         try self.setColor(color, true);
@@ -109,7 +109,7 @@ pub const PdfCanvas = struct {
         try self.content.appendSlice(self.a, "S\n");
     }
 
-    fn fillPatternImpl(ctx: *anyopaque, rings: []const []const cv.Point, pattern: *const cv.Pattern) anyerror!void {
+    fn fillPatternImpl(ctx: *anyopaque, rings: []const []const cv.Point, pattern: *const cv.Pattern) cv.Error!void {
         const self = sp(ctx);
         if (pattern.w == 0 or pattern.h == 0) return;
         // Register (dedupe) the cell image.
@@ -178,7 +178,7 @@ pub const PdfCanvas = struct {
         try self.content.appendSlice(self.a, "> Tj\nET\n");
     }
 
-    fn drawGlyphRunImpl(ctx: *anyopaque, run: *const cv.GlyphRun) anyerror!void {
+    fn drawGlyphRunImpl(ctx: *anyopaque, run: *const cv.GlyphRun) cv.Error!void {
         const self = sp(ctx);
         // No embeddable font, or a bold/italic run whose glyph ids belong to a face
         // this PDF does not embed: fill the (face-correct) outlines instead of

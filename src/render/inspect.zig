@@ -130,11 +130,11 @@ pub const InspectSurface = struct {
 
     // ---- Surface impl ---------------------------------------------------------
 
-    fn beginScene(ctx: *anyopaque, z: u8) anyerror!void {
+    fn beginScene(ctx: *anyopaque, z: u8) rs.Error!void {
         sp(ctx).scene_z = z;
     }
 
-    fn beginFeature(ctx: *anyopaque, meta: *const rs.FeatureMeta) anyerror!void {
+    fn beginFeature(ctx: *anyopaque, meta: *const rs.FeatureMeta) rs.Error!void {
         const self = sp(ctx);
         try self.features.append(self.a, .{ .meta = .{
             .display_priority = meta.display_priority,
@@ -153,22 +153,22 @@ pub const InspectSurface = struct {
         } });
     }
 
-    fn fillArea(ctx: *anyopaque, token: rs.ColorToken, rings: []const []const rs.TilePoint, depth: ?rs.DepthRange) anyerror!void {
+    fn fillArea(ctx: *anyopaque, token: rs.ColorToken, rings: []const []const rs.TilePoint, depth: ?rs.DepthRange) rs.Error!void {
         const self = sp(ctx);
         self.push(.{ .fill_area = .{ .token = self.dup(token), .rings = rings.len, .verts = vertsOf(rings), .depth = depth } });
     }
 
-    fn fillPattern(ctx: *anyopaque, name: rs.SymbolName, rings: []const []const rs.TilePoint) anyerror!void {
+    fn fillPattern(ctx: *anyopaque, name: rs.SymbolName, rings: []const []const rs.TilePoint) rs.Error!void {
         const self = sp(ctx);
         self.push(.{ .fill_pattern = .{ .name = self.dup(name), .rings = rings.len, .verts = vertsOf(rings) } });
     }
 
-    fn strokeLine(ctx: *anyopaque, token: rs.ColorToken, width_px: f64, dash: rs.Dash, lines: []const []const rs.TilePoint, valdco: ?f64) anyerror!void {
+    fn strokeLine(ctx: *anyopaque, token: rs.ColorToken, width_px: f64, dash: rs.Dash, lines: []const []const rs.TilePoint, valdco: ?f64) rs.Error!void {
         const self = sp(ctx);
         self.push(.{ .stroke_line = .{ .token = self.dup(token), .width_px = width_px, .dash = dash, .lines = lines.len, .verts = vertsOf(lines), .valdco = valdco } });
     }
 
-    fn drawSymbol(ctx: *anyopaque, name: rs.SymbolName, at: rs.TilePoint, rot_deg: f64, scale: f64, rot_north: bool, placement: rs.SymbolPlacement, danger_depth: ?f64) anyerror!void {
+    fn drawSymbol(ctx: *anyopaque, name: rs.SymbolName, at: rs.TilePoint, rot_deg: f64, scale: f64, rot_north: bool, placement: rs.SymbolPlacement, danger_depth: ?f64) rs.Error!void {
         const self = sp(ctx);
         self.push(.{ .draw_symbol = .{
             .name = self.dup(name),
@@ -181,11 +181,11 @@ pub const InspectSurface = struct {
         } });
     }
 
-    fn drawSounding(ctx: *anyopaque, depth_m: f64, swept: bool, low_acc: bool, at: rs.TilePoint) anyerror!void {
+    fn drawSounding(ctx: *anyopaque, depth_m: f64, swept: bool, low_acc: bool, at: rs.TilePoint) rs.Error!void {
         sp(ctx).push(.{ .draw_sounding = .{ .depth_m = depth_m, .swept = swept, .low_acc = low_acc, .at = at } });
     }
 
-    fn drawText(ctx: *anyopaque, text: []const u8, style: *const rs.TextStyle, at: rs.TilePoint) anyerror!void {
+    fn drawText(ctx: *anyopaque, text: []const u8, style: *const rs.TextStyle, at: rs.TilePoint) rs.Error!void {
         const self = sp(ctx);
         self.push(.{ .draw_text = .{
             .text = self.dup(text),
@@ -197,11 +197,11 @@ pub const InspectSurface = struct {
         } });
     }
 
-    fn endFeature(_: *anyopaque) anyerror!void {}
+    fn endFeature(_: *anyopaque) rs.Error!void {}
 
     /// The record lives in `self.features`; the encoded byte stream is empty
     /// (there is nothing to serialize — an inspector reads the struct directly).
-    fn endScene(_: *anyopaque, out: Allocator) anyerror![]u8 {
+    fn endScene(_: *anyopaque, out: Allocator) rs.Error![]u8 {
         return out.alloc(u8, 0);
     }
 };

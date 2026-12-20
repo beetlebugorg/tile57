@@ -286,9 +286,9 @@ pub const PixelSurface = struct {
 
     // ---- Surface impl ---------------------------------------------------------
 
-    fn beginScene(_: *anyopaque, _: u8) anyerror!void {}
+    fn beginScene(_: *anyopaque, _: u8) rs.Error!void {}
 
-    fn beginFeature(ctx: *anyopaque, meta: *const rs.FeatureMeta) anyerror!void {
+    fn beginFeature(ctx: *anyopaque, meta: *const rs.FeatureMeta) rs.Error!void {
         const self = sp(ctx);
         self.cur = meta.*;
         // Category / viewing-group / SCAMIN gates apply per feature; the
@@ -296,7 +296,7 @@ pub const PixelSurface = struct {
         self.cur_visible = resolve.visible(meta, null, self.zoom, self.settings);
     }
 
-    fn fillArea(ctx: *anyopaque, token: rs.ColorToken, rings: []const []const rs.TilePoint, depth: ?rs.DepthRange) anyerror!void {
+    fn fillArea(ctx: *anyopaque, token: rs.ColorToken, rings: []const []const rs.TilePoint, depth: ?rs.DepthRange) rs.Error!void {
         const self = sp(ctx);
         if (!self.cur_visible) return;
         // Chart over picture: see gpu.zig fillArea.
@@ -336,7 +336,7 @@ pub const PixelSurface = struct {
         return sp(ctx).settings.size_scale;
     }
 
-    fn fillPattern(ctx: *anyopaque, name: rs.SymbolName, rings: []const []const rs.TilePoint) anyerror!void {
+    fn fillPattern(ctx: *anyopaque, name: rs.SymbolName, rings: []const []const rs.TilePoint) rs.Error!void {
         const self = sp(ctx);
         const store = self.store orelse return;
         if (!self.cur_visible) return;
@@ -347,7 +347,7 @@ pub const PixelSurface = struct {
         try self.push(.pattern, .{ .pattern = .{ .rings = try self.toCanvas(rings), .cell = cell } });
     }
 
-    fn strokeLine(ctx: *anyopaque, token: rs.ColorToken, width_px: f64, dash: rs.Dash, lines: []const []const rs.TilePoint, valdco: ?f64) anyerror!void {
+    fn strokeLine(ctx: *anyopaque, token: rs.ColorToken, width_px: f64, dash: rs.Dash, lines: []const []const rs.TilePoint, valdco: ?f64) rs.Error!void {
         const self = sp(ctx);
         if (!self.cur_visible) return;
         const w: f32 = @floatCast(width_px * self.devScale());
@@ -392,7 +392,7 @@ pub const PixelSurface = struct {
         }
     }
 
-    fn drawSymbol(ctx: *anyopaque, name: rs.SymbolName, at: rs.TilePoint, rot_deg: f64, scale: f64, rot_north: bool, placement: rs.SymbolPlacement, danger_depth: ?f64) anyerror!void {
+    fn drawSymbol(ctx: *anyopaque, name: rs.SymbolName, at: rs.TilePoint, rot_deg: f64, scale: f64, rot_north: bool, placement: rs.SymbolPlacement, danger_depth: ?f64) rs.Error!void {
         _ = rot_north; // north-up scene: rotation is rot_deg either way
         _ = placement;
         const self = sp(ctx);
@@ -416,7 +416,7 @@ pub const PixelSurface = struct {
         try self.pushSymbol(.symbol, s, at, rot_deg, scale);
     }
 
-    fn drawSounding(ctx: *anyopaque, depth_m: f64, swept: bool, low_acc: bool, at: rs.TilePoint) anyerror!void {
+    fn drawSounding(ctx: *anyopaque, depth_m: f64, swept: bool, low_acc: bool, at: rs.TilePoint) rs.Error!void {
         const self = sp(ctx);
         const store = self.store orelse return;
         if (!resolve.visible(&self.cur, null, self.zoom, self.settings)) return;
@@ -444,7 +444,7 @@ pub const PixelSurface = struct {
     /// Drawn on the plain symbol layer, not the sounding one: the sounding
     /// layer carries the mariner's extra sounding multiplier, which a contour
     /// label does not take.
-    fn drawContourLabel(ctx: *anyopaque, valdco_m: f64, at: rs.TilePoint) anyerror!void {
+    fn drawContourLabel(ctx: *anyopaque, valdco_m: f64, at: rs.TilePoint) rs.Error!void {
         const self = sp(ctx);
         const store = self.store orelse return;
         if (!resolve.visible(&self.cur, null, self.zoom, self.settings)) return;
@@ -491,13 +491,13 @@ pub const PixelSurface = struct {
     /// A dredged area's depth text in the mariner's unit. DredgedArea composes
     /// it in metres only, so the emitter passes the raw value and whatever
     /// followed it (see Surface.draw_depth_text).
-    fn drawDepthText(ctx: *anyopaque, value_m: f64, trailer: []const u8, style: *const rs.TextStyle, at: rs.TilePoint) anyerror!void {
+    fn drawDepthText(ctx: *anyopaque, value_m: f64, trailer: []const u8, style: *const rs.TextStyle, at: rs.TilePoint) rs.Error!void {
         const self = sp(ctx);
         const feet = self.settings.depth_unit == .feet;
         try drawText(ctx, try sndfrm.depthText(self.a, value_m, trailer, feet), style, at);
     }
 
-    fn drawText(ctx: *anyopaque, text: []const u8, style: *const rs.TextStyle, at: rs.TilePoint) anyerror!void {
+    fn drawText(ctx: *anyopaque, text: []const u8, style: *const rs.TextStyle, at: rs.TilePoint) rs.Error!void {
         const self = sp(ctx);
         if (!self.cur_visible) return;
         if (!resolve.textGroupVisible(style.group, self.settings)) return;
@@ -631,7 +631,7 @@ pub const PixelSurface = struct {
         } });
     }
 
-    fn endFeature(_: *anyopaque) anyerror!void {}
+    fn endFeature(_: *anyopaque) rs.Error!void {}
 
     // Paint the sorted, decluttered op list onto any Canvas — the raster and
     // PDF outputs share this exactly (Gate 3's self-consistency by construction).
@@ -695,7 +695,7 @@ pub const PixelSurface = struct {
         try canvas.strokePath(&reticle, core_w, null, HL_CORE);
     }
 
-    fn endScene(ctx: *anyopaque, out: Allocator) anyerror![]u8 {
+    fn endScene(ctx: *anyopaque, out: Allocator) rs.Error![]u8 {
         const self = sp(ctx);
         // Label declutter, through the shared pool (render/declutter.zig owns the
         // whole policy). Only text competes: symbols and soundings all draw, and
@@ -1045,10 +1045,10 @@ test "drawHighlight: reticle straddles the anchor, bbox adds a dashed box, hi-vi
         recs: std.ArrayList(Rec),
         alloc: Allocator,
         const vt = cv.Canvas.VTable{ .fillPath = fillPath, .fillPattern = fillPattern, .strokePath = strokePath, .drawGlyphRun = drawGlyphRun };
-        fn fillPath(_: *anyopaque, _: []const []const cv.Point, _: cv.Color, _: cv.FillRule) anyerror!void {}
-        fn fillPattern(_: *anyopaque, _: []const []const cv.Point, _: *const cv.Pattern) anyerror!void {}
-        fn drawGlyphRun(_: *anyopaque, _: *const cv.GlyphRun) anyerror!void {}
-        fn strokePath(ctx: *anyopaque, lines: []const []const cv.Point, _: f32, dash: ?[2]f32, color: cv.Color) anyerror!void {
+        fn fillPath(_: *anyopaque, _: []const []const cv.Point, _: cv.Color, _: cv.FillRule) cv.Error!void {}
+        fn fillPattern(_: *anyopaque, _: []const []const cv.Point, _: *const cv.Pattern) cv.Error!void {}
+        fn drawGlyphRun(_: *anyopaque, _: *const cv.GlyphRun) cv.Error!void {}
+        fn strokePath(ctx: *anyopaque, lines: []const []const cv.Point, _: f32, dash: ?[2]f32, color: cv.Color) cv.Error!void {
             const self: *@This() = @ptrCast(@alignCast(ctx));
             var r = Rec{ .color = color, .dashed = dash != null, .minx = 1e9, .miny = 1e9, .maxx = -1e9, .maxy = -1e9 };
             for (lines) |ln| for (ln) |p| {

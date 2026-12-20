@@ -562,19 +562,19 @@ pub const VectorSurface = struct {
     }
 
     // ---- Surface impl ---------------------------------------------------------
-    fn beginScene(ctx: *anyopaque, _: u8) anyerror!void {
+    fn beginScene(ctx: *anyopaque, _: u8) rs.Error!void {
         const self = sp(ctx);
         self.pool.deinit(self.a);
         self.pool = .{};
         self.labels.clearRetainingCapacity();
         self.ops.clearRetainingCapacity();
     }
-    fn endFeature(_: *anyopaque) anyerror!void {}
+    fn endFeature(_: *anyopaque) rs.Error!void {}
 
     /// The scene is walked; now it can be PAINTED. Sort the buffered draw calls
     /// into S-52 paint order and emit them, then rank the labels and emit the
     /// survivors — text last, over the symbols and soundings below it.
-    fn endScene(ctx: *anyopaque, out: Allocator) anyerror![]u8 {
+    fn endScene(ctx: *anyopaque, out: Allocator) rs.Error![]u8 {
         const self = sp(ctx);
         try self.emitOps();
         // Boxes are screen px at the view zoom, so the pixel spacing applies as-is.
@@ -638,14 +638,14 @@ pub const VectorSurface = struct {
         }
     }
 
-    fn beginFeature(ctx: *anyopaque, meta: *const rs.FeatureMeta) anyerror!void {
+    fn beginFeature(ctx: *anyopaque, meta: *const rs.FeatureMeta) rs.Error!void {
         const self = sp(ctx);
         self.cur = meta.*;
         // Everything but SCAMIN: evaluate at GATE_ZOOM so SCAMIN always passes.
         self.cur_visible = resolve.visible(meta, null, GATE_ZOOM, self.settings);
     }
 
-    fn fillArea(ctx: *anyopaque, token: rs.ColorToken, rings: []const []const rs.TilePoint, depth: ?rs.DepthRange) anyerror!void {
+    fn fillArea(ctx: *anyopaque, token: rs.ColorToken, rings: []const []const rs.TilePoint, depth: ?rs.DepthRange) rs.Error!void {
         const self = sp(ctx);
         if (self.labels_only) return; // areas carry no label; skip the tessellation
         if (!self.cur_visible) return;
@@ -664,7 +664,7 @@ pub const VectorSurface = struct {
         try self.push(.area, .{ .fill = .{ .rings = wr, .color = ccolor(col), .even_odd = 0 } });
     }
 
-    fn fillPattern(ctx: *anyopaque, name: rs.SymbolName, rings: []const []const rs.TilePoint) anyerror!void {
+    fn fillPattern(ctx: *anyopaque, name: rs.SymbolName, rings: []const []const rs.TilePoint) rs.Error!void {
         const self = sp(ctx);
         if (self.labels_only) return; // no label; skip the pattern fill
         if (!self.cur_visible) return;
@@ -680,7 +680,7 @@ pub const VectorSurface = struct {
         }
     }
 
-    fn strokeLine(ctx: *anyopaque, token: rs.ColorToken, width_px: f64, dash: rs.Dash, lines: []const []const rs.TilePoint, valdco: ?f64) anyerror!void {
+    fn strokeLine(ctx: *anyopaque, token: rs.ColorToken, width_px: f64, dash: rs.Dash, lines: []const []const rs.TilePoint, valdco: ?f64) rs.Error!void {
         const self = sp(ctx);
         if (!self.cur_visible) return;
         // Labels-only: emit no stroke geometry, but a depth contour still carries a
@@ -747,7 +747,7 @@ pub const VectorSurface = struct {
         try self.holdLabel(label, 10, "center", "middle", 0, 0, color, tangent, .map, true, gate_world_len, 0, .regular, .upright, mid);
     }
 
-    fn drawSymbol(ctx: *anyopaque, name: rs.SymbolName, at: rs.TilePoint, rot_deg: f64, scale: f64, rot_north: bool, placement: rs.SymbolPlacement, danger_depth: ?f64) anyerror!void {
+    fn drawSymbol(ctx: *anyopaque, name: rs.SymbolName, at: rs.TilePoint, rot_deg: f64, scale: f64, rot_north: bool, placement: rs.SymbolPlacement, danger_depth: ?f64) rs.Error!void {
         _ = placement; // both .point and .line now draw at display size (refDev)
         const self = sp(ctx);
         if (self.labels_only) return; // a symbol is not text and never enters the pool
@@ -800,7 +800,7 @@ pub const VectorSurface = struct {
         } });
     }
 
-    fn drawSounding(ctx: *anyopaque, depth_m: f64, swept: bool, low_acc: bool, at: rs.TilePoint) anyerror!void {
+    fn drawSounding(ctx: *anyopaque, depth_m: f64, swept: bool, low_acc: bool, at: rs.TilePoint) rs.Error!void {
         const self = sp(ctx);
         if (self.labels_only) return; // a sounding is a symbol, not text — never in the pool
         const store = self.store orelse return;
@@ -830,7 +830,7 @@ pub const VectorSurface = struct {
     ///
     /// Drawn on the plain symbol layer at the plain device scale: the sounding
     /// layer's extra multiplier belongs to soundings, not to a contour label.
-    fn drawContourLabel(ctx: *anyopaque, valdco_m: f64, at: rs.TilePoint) anyerror!void {
+    fn drawContourLabel(ctx: *anyopaque, valdco_m: f64, at: rs.TilePoint) rs.Error!void {
         const self = sp(ctx);
         if (self.labels_only) return; // glyphs, not text — never in the pool
         const store = self.store orelse return;
@@ -877,13 +877,13 @@ pub const VectorSurface = struct {
     /// A dredged area's depth text in the mariner's unit. DredgedArea composes
     /// it in metres only, so the emitter passes the raw value and whatever
     /// followed it (see Surface.draw_depth_text).
-    fn drawDepthText(ctx: *anyopaque, value_m: f64, trailer: []const u8, style: *const rs.TextStyle, at: rs.TilePoint) anyerror!void {
+    fn drawDepthText(ctx: *anyopaque, value_m: f64, trailer: []const u8, style: *const rs.TextStyle, at: rs.TilePoint) rs.Error!void {
         const self = sp(ctx);
         const feet = self.settings.depth_unit == .feet;
         try drawText(ctx, try sndfrm.depthText(self.a, value_m, trailer, feet), style, at);
     }
 
-    fn drawText(ctx: *anyopaque, text: []const u8, style: *const rs.TextStyle, at: rs.TilePoint) anyerror!void {
+    fn drawText(ctx: *anyopaque, text: []const u8, style: *const rs.TextStyle, at: rs.TilePoint) rs.Error!void {
         const self = sp(ctx);
         if (!self.cur_visible) return;
         if (!resolve.textGroupVisible(style.group, self.settings)) return;

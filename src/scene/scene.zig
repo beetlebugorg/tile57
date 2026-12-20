@@ -614,9 +614,9 @@ pub const TileSurface = struct {
         return if (s.cur.scamin != null) &s.texts_scamin else &s.texts;
     }
 
-    fn beginScene(_: *anyopaque, _: u8) anyerror!void {}
+    fn beginScene(_: *anyopaque, _: u8) rs.Error!void {}
 
-    fn beginFeature(ctx: *anyopaque, meta: *const rs.FeatureMeta) anyerror!void {
+    fn beginFeature(ctx: *anyopaque, meta: *const rs.FeatureMeta) rs.Error!void {
         const s = sp(ctx);
         s.cur = .{
             .display_priority = meta.display_priority,
@@ -638,7 +638,7 @@ pub const TileSurface = struct {
         };
     }
 
-    fn fillArea(ctx: *anyopaque, token: rs.ColorToken, rings: []const []const rs.TilePoint, depth: ?rs.DepthRange) anyerror!void {
+    fn fillArea(ctx: *anyopaque, token: rs.ColorToken, rings: []const []const rs.TilePoint, depth: ?rs.DepthRange) rs.Error!void {
         const s = sp(ctx);
         var props = std.ArrayList(mvt.Prop).empty;
         try props.append(s.a, .{ .key = "color_token", .value = .{ .string = token } });
@@ -655,14 +655,14 @@ pub const TileSurface = struct {
         try s.areasL().append(s.a, .{ .geom_type = .polygon, .parts = rings, .properties = props.items });
     }
 
-    fn pickArea(ctx: *anyopaque, rings: []const []const rs.TilePoint) anyerror!void {
+    fn pickArea(ctx: *anyopaque, rings: []const []const rs.TilePoint) rs.Error!void {
         const s = sp(ctx);
         var props = std.ArrayList(mvt.Prop).empty;
         try appendMeta(s.a, &props, s.cur);
         try s.pick_areas.append(s.a, .{ .geom_type = .polygon, .parts = rings, .properties = props.items });
     }
 
-    fn fillPattern(ctx: *anyopaque, name: rs.SymbolName, rings: []const []const rs.TilePoint) anyerror!void {
+    fn fillPattern(ctx: *anyopaque, name: rs.SymbolName, rings: []const []const rs.TilePoint) rs.Error!void {
         const s = sp(ctx);
         var props = std.ArrayList(mvt.Prop).empty;
         try props.append(s.a, .{ .key = "pattern_name", .value = .{ .string = name } });
@@ -673,7 +673,7 @@ pub const TileSurface = struct {
         try s.apatL().append(s.a, .{ .geom_type = .polygon, .parts = rings, .properties = props.items });
     }
 
-    fn strokeLine(ctx: *anyopaque, token: rs.ColorToken, width_px: f64, dash: rs.Dash, lines: []const []const rs.TilePoint, valdco: ?f64) anyerror!void {
+    fn strokeLine(ctx: *anyopaque, token: rs.ColorToken, width_px: f64, dash: rs.Dash, lines: []const []const rs.TilePoint, valdco: ?f64) rs.Error!void {
         const s = sp(ctx);
         var props = std.ArrayList(mvt.Prop).empty;
         try props.append(s.a, .{ .key = "color_token", .value = .{ .string = token } });
@@ -688,7 +688,7 @@ pub const TileSurface = struct {
         try s.linesL().append(s.a, .{ .geom_type = .linestring, .parts = lines, .properties = props.items });
     }
 
-    fn drawSymbol(ctx: *anyopaque, name: rs.SymbolName, at: rs.TilePoint, rot_deg: f64, scale: f64, rot_north: bool, placement: rs.SymbolPlacement, danger_depth: ?f64) anyerror!void {
+    fn drawSymbol(ctx: *anyopaque, name: rs.SymbolName, at: rs.TilePoint, rot_deg: f64, scale: f64, rot_north: bool, placement: rs.SymbolPlacement, danger_depth: ?f64) rs.Error!void {
         const s = sp(ctx);
         var props = std.ArrayList(mvt.Prop).empty;
         if (danger_depth) |depth| {
@@ -730,7 +730,7 @@ pub const TileSurface = struct {
     /// run is that spacing and brick size scale TOGETHER, and the baked tile stays
     /// display-independent — replay.zig has always known how to read this; only the baker
     /// never wrote it.
-    fn storeComplexRun(ctx: *anyopaque, ls_id: []const u8, color: rs.ColorToken, width_px: f64, arc0: f64, run: []const rs.TilePoint) anyerror!void {
+    fn storeComplexRun(ctx: *anyopaque, ls_id: []const u8, color: rs.ColorToken, width_px: f64, arc0: f64, run: []const rs.TilePoint) rs.Error!void {
         const s = sp(ctx);
         var props = std.ArrayList(mvt.Prop).empty;
         try props.append(s.a, .{ .key = "ls_style", .value = .{ .string = ls_id } });
@@ -743,7 +743,7 @@ pub const TileSurface = struct {
         try s.linesL().append(s.a, .{ .geom_type = .linestring, .parts = parts, .properties = props.items });
     }
 
-    fn drawSounding(ctx: *anyopaque, depth_m: f64, swept: bool, low_acc: bool, at: rs.TilePoint) anyerror!void {
+    fn drawSounding(ctx: *anyopaque, depth_m: f64, swept: bool, low_acc: bool, at: rs.TilePoint) rs.Error!void {
         const s = sp(ctx);
         var props = std.ArrayList(mvt.Prop).empty;
         if (!try appendSoundingProps(s.a, &props, depth_m, swept, low_acc)) return;
@@ -761,7 +761,7 @@ pub const TileSurface = struct {
     /// safcon/safcon_ft are the composed glyph runs the generated STYLE swaps
     /// between, mirroring sym_s/sym_s_ft for soundings. The tile therefore stays
     /// unit-independent, as it must — it is baked once and read by every unit.
-    fn drawContourLabel(ctx: *anyopaque, valdco_m: f64, at: rs.TilePoint) anyerror!void {
+    fn drawContourLabel(ctx: *anyopaque, valdco_m: f64, at: rs.TilePoint) rs.Error!void {
         const s = sp(ctx);
         const safcon = try safconSyms(s.a, valdco_m, false);
         if (safcon.len == 0) return; // out of SAFCON01's range: nothing to draw
@@ -784,7 +784,7 @@ pub const TileSurface = struct {
         try s.pointsL().append(s.a, .{ .geom_type = .point, .parts = parts, .properties = props.items });
     }
 
-    fn drawText(ctx: *anyopaque, text: []const u8, text_style: *const rs.TextStyle, at: rs.TilePoint) anyerror!void {
+    fn drawText(ctx: *anyopaque, text: []const u8, text_style: *const rs.TextStyle, at: rs.TilePoint) rs.Error!void {
         const s = sp(ctx);
         var props = std.ArrayList(mvt.Prop).empty;
         try appendTextProps(s.a, &props, text, text_style); // text already shortened by engine
@@ -806,7 +806,7 @@ pub const TileSurface = struct {
     /// metric string stays the feature's `text`, so a consumer that knows
     /// nothing of depth units renders what it always did; `text_ft` carries the
     /// feet twin and `drval1` the raw metres a render surface formats from.
-    fn drawDepthText(ctx: *anyopaque, value_m: f64, trailer: []const u8, text_style: *const rs.TextStyle, at: rs.TilePoint) anyerror!void {
+    fn drawDepthText(ctx: *anyopaque, value_m: f64, trailer: []const u8, text_style: *const rs.TextStyle, at: rs.TilePoint) rs.Error!void {
         const s = sp(ctx);
         var props = std.ArrayList(mvt.Prop).empty;
         try appendTextProps(s.a, &props, try depthText(s.a, value_m, trailer, false), text_style);
@@ -822,9 +822,9 @@ pub const TileSurface = struct {
         try s.textsL().append(s.a, .{ .geom_type = .point, .parts = parts, .properties = props.items });
     }
 
-    fn endFeature(_: *anyopaque) anyerror!void {}
+    fn endFeature(_: *anyopaque) rs.Error!void {}
 
-    fn endScene(ctx: *anyopaque, out: Allocator) anyerror![]u8 {
+    fn endScene(ctx: *anyopaque, out: Allocator) rs.Error![]u8 {
         const s = sp(ctx);
         // v2 tile schema (tile57/2): fold each SCAMIN twin into its BASE source-layer,
         // so the archive carries 6 vector layers (areas, area_patterns, lines,
