@@ -258,12 +258,21 @@ func TestStyleDiff(t *testing.T) {
 		t.Fatalf("diff(default,default) = %s; want []", got)
 	}
 
-	// display_other re-gates only category filters -> setFilter ops, no paint/layout.
+	// display_other re-gates the category filters. Auto soundings follow
+	// display_other, so the flip also toggles the soundings visibility: a
+	// layout op, and no paint op.
 	other := base
 	other.DisplayOther = true
 	if got := diff(base, other); !strings.Contains(got, `"setFilter"`) ||
+		strings.Contains(got, `"setPaintProperty"`) || !strings.Contains(got, `"visibility"`) {
+		t.Fatalf("diff(default,display_other) should be setFilter + visibility; got %s", got)
+	}
+	// An explicit soundings switch pins them, and the flip is setFilter-only.
+	pinned, pinnedOther := base, other
+	pinned.Soundings, pinnedOther.Soundings = SoundingsShow, SoundingsShow
+	if got := diff(pinned, pinnedOther); !strings.Contains(got, `"setFilter"`) ||
 		strings.Contains(got, `"setPaintProperty"`) || strings.Contains(got, `"setLayoutProperty"`) {
-		t.Fatalf("diff(default,display_other) should be setFilter-only; got %s", got)
+		t.Fatalf("diff(pinned,pinned+display_other) should be setFilter-only; got %s", got)
 	}
 
 	// day -> night recolours -> setPaintProperty ops, no filter change.

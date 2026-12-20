@@ -48,8 +48,12 @@ func TestLinestyleLayersInTemplate(t *testing.T) {
 	if !strings.Contains(string(built), "lines-ls-") {
 		t.Fatal("BuildStyle dropped the linestyle layers")
 	}
-	// And lines-solid must exclude ls_style runs.
-	if !strings.Contains(string(built), "ls_style") {
-		t.Fatal("built style has no ls_style references at all")
+	// Each linestyle layer reads its own source-layer, so no layer filters
+	// on ls_style and lines-solid never sees the runs.
+	if !strings.Contains(string(built), `"source-layer":"lines-ls-`) {
+		t.Fatal("BuildStyle dropped the per-style source-layers")
+	}
+	if strings.Contains(string(built), `["get","ls_style"]`) {
+		t.Fatal("built style filters on ls_style")
 	}
 }
