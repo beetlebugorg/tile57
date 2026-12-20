@@ -32,6 +32,7 @@ systemd-run --user --scope -q -p MemoryMax=6G -p MemorySwapMax=0 -- COMMAND
 | `zig build wasm-engine` | Builds the full engine as a WebAssembly reactor, which the live demo uses. CI runs it. |
 | `zig build style-parity` | Builds the native oracle of the style parity. |
 | `zig build run -- ARGS` | Runs the `tile57` program. |
+| `zig build realcheck -- KIND PATH...` | Decodes real chart files and prints one line for each. KIND is `archives` (each tile entry of a `.pmtiles`), `kaps` (the raster of a `.kap`), or `mbtiles` (a tile sample). A folder is walked. The paths come only from the arguments. It exits 1 when a file fails. Run it with an old build and a new build, and compare the output. |
 | `cd bindings/go && go test ./...` | Runs the tests of the Go binding. It links `zig-out/lib/libtile57.a`, so run `zig build` first. |
 | `tile57 help` | Lists the commands of the program: `bake`, `compose-tile`, `png`, `pdf`, `ascii`, `style`, `assets`, `sprite`, `pattern`, `cells`, `cell`, `features`, `inspect`, `catalog`, `version`, and the debug commands. `docs/docs/cli.md` has the reference. |
 | `scripts/docs-images.sh` | Renders the pictures of the docs from the sample chart in `bindings/go/testdata/` into `docs/docs/img/gen/`. It needs `zig build`. |

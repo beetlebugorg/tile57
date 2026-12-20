@@ -848,6 +848,13 @@ pub fn build(b: *std.Build) void {
     run_bake.addPassthruArgs();
     b.step("run", "Run the bake CLI").dependOn(&run_bake.step);
 
+    // The real-data sweep driver: `zig build realcheck -- <kind> <path>...`.
+    // The data paths come only from these arguments.
+    const run_realcheck = b.addRunArtifact(bake);
+    run_realcheck.addArg("realcheck");
+    run_realcheck.addPassthruArgs();
+    b.step("realcheck", "Decode real archives, KAP sheets, or MBTiles files, one line each").dependOn(&run_realcheck.step);
+
     // S-57 -> S-101 portrayal attribute-coverage check (conformance recon; see
     // conformance-testability plan). Pure std, no engine imports — it just
     // reads vendor/s101/*.json + the vendored Lua rules from disk at run time.

@@ -192,6 +192,59 @@ pub fn zxyToTileId(z: u8, x_in: u32, y_in: u32) u64 {
     return acc + d;
 }
 
+/// The tile address of a tile id.
+pub const Zxy = struct { z: u8, x: u32, y: u32 };
+
+/// Hilbert tile id -> (z,x,y), the inverse of zxyToTileId. Null for an id
+/// above the last id of zoom MAX_ZOOM.
+pub fn tileIdToZxy(tid: u64) ?Zxy {
+    var acc: u64 = 0;
+    var z: u8 = 0;
+    while (true) : (z += 1) {
+        if (z > MAX_ZOOM) return null;
+        const n = @as(u64, 1) << @intCast(2 * @as(u32, z));
+        if (tid < acc + n) break;
+        acc += n;
+    }
+    var t = tid - acc;
+    const side: u64 = @as(u64, 1) << @intCast(z);
+    var x: u64 = 0;
+    var y: u64 = 0;
+    var s: u64 = 1;
+    while (s < side) : (s *= 2) {
+        const rx: u64 = 1 & (t / 2);
+        const ry: u64 = 1 & (t ^ rx);
+        if (ry == 0) {
+            if (rx == 1) {
+                x = s -% 1 -% x;
+                y = s -% 1 -% y;
+            }
+            const tmp = x;
+            x = y;
+            y = tmp;
+        }
+        x += s * rx;
+        y += s * ry;
+        t /= 4;
+    }
+    return .{ .z = z, .x = @intCast(x), .y = @intCast(y) };
+}
+
+test "tileIdToZxy inverts zxyToTileId" {
+    const cases = [_]Zxy{
+        .{ .z = 0, .x = 0, .y = 0 },
+        .{ .z = 1, .x = 1, .y = 0 },
+        .{ .z = 7, .x = 37, .y = 49 },
+        .{ .z = 14, .x = 4680, .y = 6260 },
+        .{ .z = 30, .x = (1 << 30) - 1, .y = 12345 },
+    };
+    for (cases) |c| {
+        const got = tileIdToZxy(zxyToTileId(c.z, c.x, c.y)).?;
+        try std.testing.expectEqual(c, got);
+    }
+    try std.testing.expectEqual(@as(?Zxy, null), tileIdToZxy(std.math.maxInt(u64)));
+}
+
 // ---- varint -------------------------------------------------------------
 
 fn writeVarint(list: *std.ArrayList(u8), a: Allocator, value: u64) !void {

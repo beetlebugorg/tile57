@@ -169,5 +169,10 @@ pub fn printUsage() void {
         \\      --no-aux            bake the charts alone, without the text and
         \\                          pictures they reference.
         \\
+        \\  tile57 realcheck <archives | kaps | mbtiles> <file | dir>... [--sample N]
+        \\      Decode real chart files and print one line for each: every tile entry
+        \\      of a .pmtiles, the raster of a .kap, or a tile sample of a .mbtiles.
+        \\      A folder is walked for files of the kind. Exits 1 when a file fails.
+        \\
     , .{VERSION});
 }
