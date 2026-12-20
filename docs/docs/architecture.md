@@ -48,7 +48,7 @@ Each output format implements one interface: `Surface` (`src/render/surface.zig`
 
 ### Tile formats
 
-A bake encodes MLT ([MapLibre Tile](https://github.com/maplibre/maplibre-tile-spec)) by default. MapLibre GL JS 5.12 and later decodes MLT with the option `encoding` of the vector source, and the generated styles set that option. The engine can also encode Mapbox Vector Tiles for a client with no MLT decoder. `tile57_info.tile_type` gives the encoding of the tiles of a chart, so that a host can set the option of its renderer.
+A bake encodes MLT ([MapLibre Tile](https://github.com/maplibre/maplibre-tile-spec)) by default. MapLibre GL JS 5.12 and later decodes MLT with the option `encoding` of the vector source. `tile57_style_template` sets that option from its `tile_encoding` argument. The engine can also encode Mapbox Vector Tiles for a client with no MLT decoder. `tile57_info.tile_type` gives the encoding of the tiles of a chart, so that a host can set the option of its renderer.
 
 ### The handoff between bands
 

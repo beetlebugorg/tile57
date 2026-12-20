@@ -15,7 +15,7 @@ The [reference](https://beetlebug.org/tile57/reference/) has an entry for each c
 | `tile57 bake SOURCE -o DIR` | Bakes each chart of SOURCE to `DIR/STEM/STEM.pmtiles`, and writes the ownership partition `DIR/partition.tpart`. SOURCE is a chart, an ENC_ROOT, a `.zip` file, a BSB/KAP sheet, or a folder of sheets. |
 | `tile57 compose-tile DIR Z X Y -o FILE` | Makes one composed MLT tile from the output folder of a bake. |
 
-A second bake is incremental: the program skips an archive that is newer than its full input. The `-j N` option sets the count of bake threads. Each thread holds the data of one chart, so set N from the memory of the host. A BSB/KAP sheet bakes to the same structure with PNG tiles ([Raster charts](raster-charts.md)).
+The command bakes each chart again on each run. `tile57_bake_tree` of the C API is incremental ([Bake an ENC_ROOT](guides/enc-root.md)). The `-j N` option sets the count of bake threads. Each thread holds the data of one chart, so set N from the memory of the host. A BSB/KAP sheet bakes to the same structure with PNG tiles ([Raster charts](raster-charts.md)).
 
 ## Render
 

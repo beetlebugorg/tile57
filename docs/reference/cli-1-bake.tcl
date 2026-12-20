@@ -16,7 +16,7 @@ command {tile57 bake} {
 
         The text and picture files that a chart names go in the folder of the chart, unless `--no-aux` is given. There is no merged archive. The compositor (`tile57 compose-tile` or `tile57_compose_tile`) makes each tile on demand.
 
-        A second run is incremental: the command skips an archive that is newer than its full input (the `.000` file and its updates).
+        The command bakes each chart again on each run. For an incremental bake, use `tile57_bake_tree`: it skips an archive that is at least as new as its full input (the `.000` file and its updates).
 
         A BSB/KAP sheet bakes to the same structure, with PNG tiles. One bake writes one kind of library: the command stops on a folder that has both `.000` charts and `.KAP` sheets.
     }

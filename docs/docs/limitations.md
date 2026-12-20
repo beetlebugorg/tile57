@@ -50,6 +50,6 @@ The bake of the `tile57` program runs the same S-101 portrayal as the live chart
 
 The open of an ENC_ROOT (`Chart.openPath` or `openChartsStreaming`) makes a small spatial index: the band and the bounding box of each chart. It reads the bytes of a chart only when a query of metadata or features needs them. The open takes seconds, and the memory stays within a bound. This open gives metadata and features only. Tiles and views come from a bake: bake each chart one time, then compose.
 
-- **The bake is the import step.** A bake of the full NOAA catalogue takes minutes, one time (`tile57 bake` or `tile57_bake_tree`). A bake of a region takes less time. A second run is incremental: only the charts with a changed source bake again.
+- **The bake is the import step.** A bake of the full NOAA catalogue takes minutes, one time (`tile57 bake` or `tile57_bake_tree`). A bake of a region takes less time. A second run of `tile57_bake_tree` is incremental: only the charts with a changed source bake again. A second run of `tile57 bake` bakes each chart again.
 - **The scan of the index takes time.** A streaming open of the full catalogue reads the header of each chart one time. This takes a few seconds.
 - **The style sets the lowest zoom.** The `minzoom` of the vector source of the generated style is the lowest zoom of the bake (default 8). MapLibre asks for no tile below the `minzoom` of a source, so nothing draws below it.

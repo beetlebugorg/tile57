@@ -1,0 +1,86 @@
+# Troubleshoot
+
+This page gives the error texts of the `tile57` program and of the library, with the cause and the fix of each. The CLI writes each error as `error: TEXT` on standard error, then the usage text.
+
+> [!NOTE]
+> In this version, the `tile57` program exits with the status 0 after a usage error. A script must look for the line `error:` on standard error, or for the output file. An unknown command prints the usage text with no `error:` line.
+
+## Arguments
+
+| Error text | Cause | Fix |
+|---|---|---|
+| `missing <cell.000 \| ENC_ROOT \| chart.KAP \| BSB_ROOT> input` | `tile57 bake` has no input. | Give a chart, a folder, or a `.zip` file. |
+| `missing -o/--output ...` | `tile57 bake` has no output folder. | Add `-o DIR`. |
+| `-o <out.png> is required` | `tile57 png` or `tile57 pdf` has no output file. | Add `-o FILE`. |
+| `--view lon,lat,zoom is required without z x y` | A render has no tile and no view. | Add `--view LON,LAT,ZOOM`, or give `Z X Y`. |
+| `--view needs lon,lat,zoom`, `bad --view lon`, `bad --view lat`, `bad --view zoom` | The value of `--view` is not three numbers with commas. | Write it as `-76.48,38.974,15`, with no spaces. |
+| `--view must be LON,LAT,ZOOM or a URL with #v=LON,LAT,ZOOM` | The value of `--view` of `tile57 explore` is not a view or a URL with a view. | Give three numbers, or a URL that ends in `#v=LON,LAT,ZOOM`. |
+| `missing z`, `missing x`, `missing y`, `bad z`, `bad x`, `bad y` | A tile address is incomplete or not a number. | Give three whole numbers: `14 4711 6263`. |
+| `palette must be day\|dusk\|night` | The value of `--palette` is not a palette. | Use `day`, `dusk`, or `night`. |
+| `bad --safety`, `--safety needs metres`, and the same for `--shallow`, `--deep`, `--safety-depth` | The option has no value, or the value is not a number. | Give a depth in meters: `--safety 5`. |
+| `-j/--workers expects a positive integer`, `-j/--workers must be >= 1` | The value of `-j` is not a whole number of 1 or more. | Give `-j 1` or more. |
+| `bad --size`, `--size needs a value`, `--size needs COLSxROWS` | The value of `--size` is not in the form of the command. | Use `WxH` for a view (`800x600`), `N` for a tile, and `COLSxROWS` for `tile57 ascii`. |
+| `--object must be an integer (FOID/RCID/index; 0x.. for hex FOID)` | The value of `--object` of `tile57 explore` is not a number. | Give the record id (`37`) or the FOID in hexadecimal (`0x22652189eee270f`). |
+| `unexpected argument (cell updates are auto-discovered next to the .000)` | `tile57 bake` got a second input, such as an update file. | Give the `.000` file only. The bake reads the updates of the same folder. |
+| `unknown flag` | The command has no such option. | Run the command with `--help`, or see the [reference](https://beetlebug.org/tile57/reference/). |
+| `--tui needs a terminal` | `tile57 ascii --tui` or `tile57 explore --tui` runs with its output in a pipe or a file. | Run it in a terminal. |
+
+## Inputs
+
+| Error text | Cause | Fix |
+|---|---|---|
+| `cannot open ENC_ROOT` | The input folder of the bake does not exist, or the program cannot read it. | Check the path and the permissions. |
+| `no .000 cells found` | The folder has no `.000` file. | Give the folder that has the charts. NOAA puts them in `ENC_ROOT/`. |
+| `this directory holds both .000 cells and .KAP sheets; bake them separately (a compositor holds one kind of chart)` | The folder has S-57 charts and BSB/KAP sheets. | Put the two kinds in two folders, and bake each to its own output folder. |
+| `no cells baked (no .000 with M_COVR found)` | No chart of the input gave an archive. The lines `CHART LOST` before it give the reason for each chart. | See [Library messages](#library-messages). |
+| `cannot read archive` | The `.zip` file is damaged, or it is not a `.zip` file. | Download the file again. |
+| `error: FileNotFound` | The input file of the command does not exist. | Check the path. |
+| `cannot open FILE` | `tile57 cells` cannot read the file or the folder. If a folder has a `CATALOG.031`, the command reads the charts that the catalogue lists. | Check the path. In a folder that you made from many `.zip` files, delete `CATALOG.031` ([Bake an ENC_ROOT](enc-root.md)). |
+
+## Baked archives
+
+| Error text | Cause | Fix |
+|---|---|---|
+| `No *.pmtiles under DIR — bake first:` | `tile57 png` or `tile57 pdf` got a folder of source charts, not a folder of archives. | Bake the folder first, and give the output folder. The message gives the two commands. |
+| `no *.cell.tmp / *.pmtiles archives found` | `tile57 compose-tile` got a folder with no archives. | Give the output folder of a bake. |
+| `no chart in the library carries coverage`, `no coverage-carrying archives (nothing to compose)` | The archives have no M_COVR coverage, so no chart owns ground. | Bake the charts again with this version of tile57. |
+| `cannot open the baked library` | The program cannot open the archives of the folder. | Bake again to a new folder. |
+| `render failed` (from `tile57 ascii`) | In this version, `tile57 ascii` does not render a `.000` file. | Bake the chart, and give the `.pmtiles` archive. |
+
+## Library messages
+
+The library writes these lines to standard error. A C host gets the same lines. They are not errors of the call: the call continues with the other charts.
+
+| Line | Cause | Fix |
+|---|---|---|
+| `CHART LOST NAME: cell did not read` | The program cannot read the file. | Check the file and its permissions. |
+| `CHART LOST NAME: catalogue CRC is X, file is Y` | The bytes of the file do not agree with the CRC of `CATALOG.031`. The file is damaged, or it is not the file of the catalogue. | Download the chart again. |
+| `CHART LOST NAME: cell did not parse`, `parse produced no cell` | The file is not a valid S-57 or S-101 file, or it is incomplete. | Download the chart again. |
+| `CHART LOST NAME: cell has no extent` | The chart has no coverage (M_COVR) and no geometry. | Check the source of the chart. |
+| `CHART LOST NAME: bake produced no archive` | The bake of the chart failed. A line before it gives the cause. | Fix the cause of the line before it. |
+| `compose: N twin archive(s) of already-present cell editions dropped` | The folder has two archives of the same chart and edition. The compositor uses one of them. | Delete the extra archive. |
+
+The other lines, such as `bake profile:` and `compose: partition`, give progress and timing. They do not show a fault.
+
+## C status codes
+
+Each function of the C API gives a `tile57_status`, and puts a message in `tile57_error.message` ([Errors and lifecycle](../api/errors-lifecycle.md)):
+
+| Status | Cause |
+|---|---|
+| `TILE57_ERR_BADARG` | A NULL or out-of-range argument. |
+| `TILE57_ERR_IO` | A file or a folder could not be opened, read, or written. |
+| `TILE57_ERR_PARSE` | Input that is not valid: an S-57 chart, a PMTiles archive, a partition, or JSON. |
+| `TILE57_ERR_NOMEM` | An allocation failed. |
+| `TILE57_ERR_UNSUPPORTED` | Valid input that the call cannot use, such as a folder with no chart with coverage, or a portrayal call on a raster compositor. |
+| `TILE57_ERR_RENDER` | The generation of a tile or a render failed. |
+| `TILE57_ERR_INTERNAL` | An unexpected failure of the engine. Open an issue with the input. |
+
+## The map is empty
+
+These faults give no error text:
+
+- **A MapLibre map shows no chart, and its `error` event gives `Unable to parse the tile ... Unimplemented type`.** The tiles are MLT, and the source of the style has no `encoding` option. Add `"encoding": "mlt"` to the source, and use MapLibre GL JS 5.12 or later ([Serve tiles to a web map](web-map.md)).
+- **A tile request gives no data.** No chart owns the ground of the tile. Compare the tile with the bounds of `tile57 cells`. The flag `owned` of `tile57_compose_tile` is false for such a tile.
+- **The view shows no soundings.** The soundings are in the display category Other. Turn on `display_other`, or set `soundings` to 1 ([Portrayal and display settings](../concepts/portrayal.md)).
+- **A feature shows only when you zoom in.** The feature has a SCAMIN value ([Scales and zoom levels](../concepts/scales.md#scamin)).

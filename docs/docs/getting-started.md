@@ -72,7 +72,7 @@ tile57 ascii out/US5MD1MC/US5MD1MC.pmtiles --view -76.48,38.974,14 --ansi --tui
 [The CLI](cli.md) lists the commands, and the [reference](https://beetlebug.org/tile57/reference/) gives each option.
 
 > [!NOTE]
-> A bake encodes [MapLibre Tiles](https://github.com/maplibre/maplibre-tile-spec) (MLT) by default. MapLibre GL JS 5.12 and later decodes MLT. The generated styles set the option `encoding` of the source. The engine can also encode Mapbox Vector Tiles for a client with no MLT decoder.
+> A bake encodes [MapLibre Tiles](https://github.com/maplibre/maplibre-tile-spec) (MLT) by default. MapLibre GL JS 5.12 and later decodes MLT. `tile57_style_template` sets the option `encoding` of the source from its `tile_encoding` argument. `tile57 style` does not set it: add `"encoding": "mlt"` to the source of its output ([Serve tiles to a web map](guides/web-map.md)). The engine can also encode Mapbox Vector Tiles for a client with no MLT decoder.
 
 The tiles have S-52 color tokens, not RGB values. The portrayal assets resolve the tokens, so one set of tiles renders in each palette.
 
