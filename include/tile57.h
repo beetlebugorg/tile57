@@ -59,6 +59,9 @@
  *   tile57_free(ptr) — buffers are length-prefixed at allocation, so the
  *   pointer is all it needs. All pointers are POD across the ABI.
  *
+ * Limits: a host array (charts, paths, names, SCAMIN values, codepoints) holds
+ *   at most 2^24 items; a larger count is TILE57_ERR_BADARG.
+ *
  * The S-101 portrayal self-test / bring-up entry points live in a separate
  * header, tile57_diag.h (developer tooling, not part of the embedding API).
  */
@@ -742,7 +745,11 @@ typedef struct tile57_mariner {
 } tile57_mariner;
 
 /* Fill *m with the canonical default mariner settings (so a host needn't
- * hardcode them). date_view is set to "" (today). */
+ * hardcode them). date_view is set to "" (today).
+ *
+ * A call that takes a mariner returns TILE57_ERR_BADARG when a contour or
+ * safety depth is not finite, when a size or device scale is not finite or is
+ * above 64, or when viewing_groups_off_len is above 65536. */
 void tile57_mariner_defaults(tile57_mariner *m);
 
 /* How far to dim a picture drawn beneath the chart, 0..1, for `m`'s colour
@@ -1712,8 +1719,9 @@ tile57_status tile57_bake_assets(const char *catalog_dir, tile57_assets *out,
  * atlas (pivot-centred cells + {name:{x,y,width,height,pixelRatio}} JSON); other
  * fields are NULL. Free with tile57_assets_free.
  *
- * pixel_ratio is the host's display density (1 standard, 2 Retina/HiDPI, ...):
- * symbol cells rasterize at that many device px per reference px, so the texture
+ * pixel_ratio is the host's display density (1 standard, 2 Retina/HiDPI, ...).
+ * 0, a negative value, or NaN reads as 1; a value above 16 is
+ * TILE57_ERR_BADARG, here and in tile57_render_symbol_run. Symbol cells rasterize at that many device px per reference px, so the texture
  * stays sharp when the display draws it enlarged. On-screen SIZE is unchanged
  * (a GPU-scene quad is sized from the symbol's reference-px half-extent, not the
  * texture). A GPU-scene host MUST pass the same pixel_ratio to the
@@ -1766,7 +1774,12 @@ tile57_status tile57_bake_glyph_sdf_face(tile57_assets *out, int32_t face, tile5
  * Same output as tile57_bake_glyph_sdf: only sprite_* filled, at the same em
  * size and spread, so the two sheets share one atlas. A codepoint the face has
  * no glyph for is left out rather than failing the bake. Free with
- * tile57_assets_free. */
+ * tile57_assets_free.
+ *
+ * The font is checked before the rasterizer reads it: every table, cmap
+ * subtable, loca entry, and glyph outline must lie inside font_len, and a
+ * composite glyph may nest at most 8 deep. A font that fails is
+ * TILE57_ERR_PARSE. font_len above 64 MiB is TILE57_ERR_BADARG. */
 tile57_status tile57_bake_glyph_sdf_codepoints(tile57_assets *out,
                                                const uint8_t *font_bytes, size_t font_len,
                                                const uint32_t *codepoints, size_t count,
@@ -1899,7 +1912,10 @@ void tile57_warmup(void);
 
 /* Free ANY buffer the engine returned (tiles, style JSON, the scamin array,
  * colortables, …). Buffers are length-prefixed at allocation, so the pointer is
- * all it needs — the universal free. */
+ * all it needs — the universal free. NULL does nothing. The header also holds a
+ * marker that the free checks and clears, so a pointer the engine did not hand
+ * out, or one freed already, is left alone in the common case. The check reads
+ * the 16 bytes before the pointer, so pass only pointers from this library. */
 void tile57_free(void *ptr);
 
 #ifdef __cplusplus

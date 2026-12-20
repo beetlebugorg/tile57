@@ -191,11 +191,30 @@ fn bytesOut(out: ?*?[*]u8, out_len: ?*usize) error{BadArg}!struct { *?[*]u8, *us
 // tile57_free needs only the pointer — the classic malloc shape — and the payload
 // stays 16-aligned.
 const EXPORT_HDR: usize = 16;
+// The second usize of the header holds this value while the buffer is live.
+// tile57_free checks it, and clears it before the free, so a pointer the ABI did
+// not hand out, or one freed already, is left alone rather than freed. The check
+// reads the 16 bytes before the pointer, so it cannot make a wild pointer safe;
+// it stops the common mistakes (a double free, a pointer from malloc) from
+// corrupting the heap.
+const EXPORT_MAGIC: usize = @truncate(0x7431_3537_4558_5054); // "t157EXPT"
+
+// The most items one call takes in a host array: charts, paths, names, SCAMIN
+// values, or codepoints. A count past it is a host error, not a large job.
+const MAX_ITEMS: usize = 1 << 24;
+const bad_count = "count is larger than the API accepts";
+// The largest pixel_ratio a sprite call takes, as the view renders do. A value
+// of 0 or below, or NaN, still means 1.
+const MAX_PIXEL_RATIO: f64 = 16;
+const bad_ratio = "pixel_ratio must be at most 16";
+// The largest font a host may pass. The C rasterizer takes the length as an int.
+const MAX_FONT_BYTES: usize = 64 << 20;
 
 fn exportAlloc(len: usize) ?[*]u8 {
-    const total = EXPORT_HDR + len;
+    const total = std.math.add(usize, EXPORT_HDR, len) catch return null;
     const raw = gpa.alignedAlloc(u8, .@"16", total) catch return null;
     std.mem.writeInt(usize, raw[0..@sizeOf(usize)], total, .little);
+    std.mem.writeInt(usize, raw[@sizeOf(usize)..][0..@sizeOf(usize)], EXPORT_MAGIC, .little);
     return raw.ptr + EXPORT_HDR;
 }
 
@@ -352,6 +371,7 @@ export fn tile57_bake_charts(
     const ob = out_bytes orelse return failWith(err, .badarg, "out_bytes must not be null");
     const ol = out_lens orelse return failWith(err, .badarg, "out_lens must not be null");
     if (n == 0) return OK;
+    if (n > MAX_ITEMS) return failWith(err, .badarg, bad_count);
     for (0..n) |i| {
         ob[i] = null;
         ol[i] = 0;
@@ -454,6 +474,7 @@ export fn tile57_bake_files(
 ) callconv(.c) c_int {
     if (out_baked) |p| p.* = 0;
     if (n == 0) return OK;
+    if (n > MAX_ITEMS) return failWith(err, .badarg, bad_count);
     const ins = in_paths orelse return failWith(err, .badarg, "in_paths must not be null");
     const outs = out_paths orelse return failWith(err, .badarg, "out_paths must not be null");
 
@@ -548,6 +569,7 @@ export fn tile57_bake_rasters(
 ) callconv(.c) c_int {
     if (out_baked) |p| p.* = 0;
     if (n == 0) return OK;
+    if (n > MAX_ITEMS) return failWith(err, .badarg, bad_count);
     const ins = in_paths orelse return failWith(err, .badarg, "in_paths must not be null");
     const outs = out_paths orelse return failWith(err, .badarg, "out_paths must not be null");
 
@@ -693,6 +715,7 @@ export fn tile57_zip_extract(
 ) callconv(.c) c_int {
     if (out_done) |p| p.* = 0;
     if (n == 0) return OK;
+    if (n > MAX_ITEMS) return failWith(err, .badarg, bad_count);
     const zp = spanOpt(zip_path) orelse return failWith(err, .badarg, "zip_path must not be null");
     const ns = names orelse return failWith(err, .badarg, "names must not be null");
     const outs = out_paths orelse return failWith(err, .badarg, "out_paths must not be null");
@@ -733,6 +756,7 @@ export fn tile57_bake_zip_charts(
 ) callconv(.c) c_int {
     if (out_baked) |p| p.* = 0;
     if (n == 0) return OK;
+    if (n > MAX_ITEMS) return failWith(err, .badarg, bad_count);
     const zp = spanOpt(zip_path) orelse return failWith(err, .badarg, "zip_path must not be null");
     const ns = names orelse return failWith(err, .badarg, "names must not be null");
     const outs = out_paths orelse return failWith(err, .badarg, "out_paths must not be null");
@@ -769,6 +793,7 @@ export fn tile57_bake_zip_rasters(
 ) callconv(.c) c_int {
     if (out_baked) |p| p.* = 0;
     if (n == 0) return OK;
+    if (n > MAX_ITEMS) return failWith(err, .badarg, bad_count);
     const zp = spanOpt(zip_path) orelse return failWith(err, .badarg, "zip_path must not be null");
     const ns = names orelse return failWith(err, .badarg, "names must not be null");
     const outs = out_paths orelse return failWith(err, .badarg, "out_paths must not be null");
@@ -1106,7 +1131,7 @@ export fn tile57_chart_png(
     const c = handle orelse return failWith(err, .badarg, "chart must not be null");
     if (width == 0 or height == 0 or width > MAX_RENDER_PX or height > MAX_RENDER_PX)
         return failWith(err, .badarg, bad_size);
-    const settings: mariner.Settings = if (m) |p| marinerFromC(p) else .{};
+    const settings: mariner.Settings = if (m) |p| (marinerChecked(p) orelse return failWith(err, .badarg, bad_mariner)) else .{};
     const bytes = c.renderView(lon, lat, zoom, width, height, paletteOf(&settings), &settings, .png, null) catch |e| return fail(err, e);
     return exportOut(err, o, n, bytes);
 }
@@ -1129,7 +1154,7 @@ export fn tile57_chart_pdf(
     const c = handle orelse return failWith(err, .badarg, "chart must not be null");
     if (width == 0 or height == 0 or width > MAX_RENDER_PX or height > MAX_RENDER_PX)
         return failWith(err, .badarg, bad_size);
-    const settings: mariner.Settings = if (m) |p| marinerFromC(p) else .{};
+    const settings: mariner.Settings = if (m) |p| (marinerChecked(p) orelse return failWith(err, .badarg, bad_mariner)) else .{};
     const bytes = c.renderView(lon, lat, zoom, width, height, paletteOf(&settings), &settings, .pdf, null) catch |e| return fail(err, e);
     return exportOut(err, o, n, bytes);
 }
@@ -1154,7 +1179,7 @@ export fn tile57_chart_canvas(
     const cb = canvas orelse return failWith(err, .badarg, "canvas must not be null");
     if (width == 0 or height == 0 or width > MAX_RENDER_PX or height > MAX_RENDER_PX)
         return failWith(err, .badarg, bad_size);
-    const settings: mariner.Settings = if (m) |p| marinerFromC(p) else .{};
+    const settings: mariner.Settings = if (m) |p| (marinerChecked(p) orelse return failWith(err, .badarg, bad_mariner)) else .{};
     const bytes = c.renderView(lon, lat, zoom, width, height, paletteOf(&settings), &settings, .callback, cb) catch |e| return fail(err, e);
     chart.freeBytes(bytes); // the callback path returns an empty buffer
     return OK;
@@ -1193,7 +1218,7 @@ export fn tile57_chart_surface(
     const sfc = surface orelse return failWith(err, .badarg, "surface must not be null");
     if (width == 0 or height == 0 or width > MAX_RENDER_PX or height > MAX_RENDER_PX)
         return failWith(err, .badarg, bad_size);
-    const settings: mariner.Settings = if (m) |p| marinerFromC(p) else .{};
+    const settings: mariner.Settings = if (m) |p| (marinerChecked(p) orelse return failWith(err, .badarg, bad_mariner)) else .{};
     c.renderSurfaceView(lon, lat, zoom, rotation_rad, width, height, paletteOf(&settings), &settings, sfc) catch |e| return fail(err, e);
     return OK;
 }
@@ -1220,7 +1245,7 @@ export fn tile57_chart_labels(
     const sfc = surface orelse return failWith(err, .badarg, "surface must not be null");
     if (width == 0 or height == 0 or width > MAX_RENDER_PX or height > MAX_RENDER_PX)
         return failWith(err, .badarg, bad_size);
-    const settings: mariner.Settings = if (m) |p| marinerFromC(p) else .{};
+    const settings: mariner.Settings = if (m) |p| (marinerChecked(p) orelse return failWith(err, .badarg, bad_mariner)) else .{};
     c.renderSurfaceLabels(lon, lat, zoom, rotation_rad, width, height, paletteOf(&settings), &settings, sfc) catch |e| return fail(err, e);
     return OK;
 }
@@ -1258,7 +1283,7 @@ export fn tile57_chart_gpu_scene(
     const c = handle orelse return failWith(err, .badarg, "chart must not be null");
     if (width == 0 or height == 0 or width > MAX_RENDER_PX or height > MAX_RENDER_PX)
         return failWith(err, .badarg, bad_size);
-    const settings: mariner.Settings = if (m) |p| marinerFromC(p) else .{};
+    const settings: mariner.Settings = if (m) |p| (marinerChecked(p) orelse return failWith(err, .badarg, bad_mariner)) else .{};
     const built = c.renderGpuScene(lon, lat, zoom, width, height, paletteOf(&settings), &settings, pixel_ratio) catch |e| return fail(err, e);
     return fillGpuScene(o, built, err);
 }
@@ -1314,7 +1339,7 @@ export fn tile57_compose_gpu_scene(
     if (src.kind == .raster) return failWith(err, .unsupported, raster_tiles_only);
     if (width == 0 or height == 0 or width > MAX_RENDER_PX or height > MAX_RENDER_PX)
         return failWith(err, .badarg, bad_size);
-    const settings: mariner.Settings = if (m) |p| marinerFromC(p) else .{};
+    const settings: mariner.Settings = if (m) |p| (marinerChecked(p) orelse return failWith(err, .badarg, bad_mariner)) else .{};
     const built = chart.renderComposeGpuScene(src, lon, lat, zoom, width, height, paletteOf(&settings), &settings, pixel_ratio) catch |e| return fail(err, e);
     return fillGpuScene(o, built, err);
 }
@@ -1343,7 +1368,7 @@ export fn tile57_chart_tile_surface(
 ) callconv(.c) c_int {
     const c = handle orelse return failWith(err, .badarg, "chart must not be null");
     const sfc = surface orelse return failWith(err, .badarg, "surface must not be null");
-    const settings: mariner.Settings = if (m) |p| marinerFromC(p) else .{};
+    const settings: mariner.Settings = if (m) |p| (marinerChecked(p) orelse return failWith(err, .badarg, bad_mariner)) else .{};
     c.renderSurfaceTile(z, x, y, paletteOf(&settings), &settings, sfc) catch |e| return fail(err, e);
     return OK;
 }
@@ -1366,7 +1391,7 @@ export fn tile57_render_mlt_tile(
 ) callconv(.c) c_int {
     const b = mlt orelse return failWith(err, .badarg, "mlt bytes must not be null");
     const sfc = surface orelse return failWith(err, .badarg, "surface must not be null");
-    const settings: mariner.Settings = if (m) |p| marinerFromC(p) else .{};
+    const settings: mariner.Settings = if (m) |p| (marinerChecked(p) orelse return failWith(err, .badarg, bad_mariner)) else .{};
     chart.renderMltTileSurface(b[0..mlt_len], z, x, y, paletteOf(&settings), &settings, sfc) catch |e| return fail(err, e);
     return OK;
 }
@@ -1663,6 +1688,7 @@ export fn tile57_compose_open(
     o.* = null;
     const cs = charts orelse return failWith(err, .badarg, "charts must not be null");
     if (n == 0) return failWith(err, .badarg, "n must not be zero");
+    if (n > MAX_ITEMS) return failWith(err, .badarg, bad_count);
 
     const archives = gpa.alloc(compose.ChartArchive, n) catch |e| return fail(err, e);
     defer gpa.free(archives);
@@ -1773,6 +1799,7 @@ export fn tile57_compose_rasters(
     o.* = null;
     const cs = charts orelse return failWith(err, .badarg, "charts must not be null");
     if (n == 0) return failWith(err, .badarg, "n must not be zero");
+    if (n > MAX_ITEMS) return failWith(err, .badarg, bad_count);
 
     const archives = gpa.alloc(compose.ChartArchive, n) catch |e| return fail(err, e);
     defer gpa.free(archives);
@@ -1890,7 +1917,7 @@ export fn tile57_compose_png(
     if (src.kind == .raster) return failWith(err, .unsupported, raster_tiles_only);
     if (width == 0 or height == 0 or width > MAX_RENDER_PX or height > MAX_RENDER_PX)
         return failWith(err, .badarg, bad_size);
-    const settings: mariner.Settings = if (m) |p| marinerFromC(p) else .{};
+    const settings: mariner.Settings = if (m) |p| (marinerChecked(p) orelse return failWith(err, .badarg, bad_mariner)) else .{};
     const bytes = chart.renderComposeView(src, lon, lat, zoom, width, height, paletteOf(&settings), &settings, .png, null) catch |e| return fail(err, e);
     return exportOut(err, o, n, bytes);
 }
@@ -1914,7 +1941,7 @@ export fn tile57_compose_pdf(
     if (src.kind == .raster) return failWith(err, .unsupported, raster_tiles_only);
     if (width == 0 or height == 0 or width > MAX_RENDER_PX or height > MAX_RENDER_PX)
         return failWith(err, .badarg, bad_size);
-    const settings: mariner.Settings = if (m) |p| marinerFromC(p) else .{};
+    const settings: mariner.Settings = if (m) |p| (marinerChecked(p) orelse return failWith(err, .badarg, bad_mariner)) else .{};
     const bytes = chart.renderComposeView(src, lon, lat, zoom, width, height, paletteOf(&settings), &settings, .pdf, null) catch |e| return fail(err, e);
     return exportOut(err, o, n, bytes);
 }
@@ -1937,7 +1964,7 @@ export fn tile57_compose_canvas(
     const cb = canvas orelse return failWith(err, .badarg, "canvas must not be null");
     if (width == 0 or height == 0 or width > MAX_RENDER_PX or height > MAX_RENDER_PX)
         return failWith(err, .badarg, bad_size);
-    const settings: mariner.Settings = if (m) |p| marinerFromC(p) else .{};
+    const settings: mariner.Settings = if (m) |p| (marinerChecked(p) orelse return failWith(err, .badarg, bad_mariner)) else .{};
     const bytes = chart.renderComposeView(src, lon, lat, zoom, width, height, paletteOf(&settings), &settings, .callback, cb) catch |e| return fail(err, e);
     chart.freeBytes(bytes); // the callback path returns an empty buffer
     return OK;
@@ -1964,7 +1991,7 @@ export fn tile57_compose_surface(
     const sfc = surface orelse return failWith(err, .badarg, "surface must not be null");
     if (width == 0 or height == 0 or width > MAX_RENDER_PX or height > MAX_RENDER_PX)
         return failWith(err, .badarg, bad_size);
-    const settings: mariner.Settings = if (m) |p| marinerFromC(p) else .{};
+    const settings: mariner.Settings = if (m) |p| (marinerChecked(p) orelse return failWith(err, .badarg, bad_mariner)) else .{};
     chart.renderComposeSurfaceView(src, lon, lat, zoom, rotation_rad, width, height, paletteOf(&settings), &settings, sfc) catch |e| return fail(err, e);
     return OK;
 }
@@ -1993,7 +2020,7 @@ export fn tile57_compose_labels(
     const sfc = surface orelse return failWith(err, .badarg, "surface must not be null");
     if (width == 0 or height == 0 or width > MAX_RENDER_PX or height > MAX_RENDER_PX)
         return failWith(err, .badarg, bad_size);
-    const settings: mariner.Settings = if (m) |p| marinerFromC(p) else .{};
+    const settings: mariner.Settings = if (m) |p| (marinerChecked(p) orelse return failWith(err, .badarg, bad_mariner)) else .{};
     chart.renderComposeLabels(src, lon, lat, zoom, rotation_rad, width, height, paletteOf(&settings), &settings, sfc) catch |e| return fail(err, e);
     return OK;
 }
@@ -2153,6 +2180,7 @@ export fn tile57_bake_sprite_mln(catalog_dir: ?[*:0]const u8, pixel_ratio: f64, 
     defer arena.deinit();
     const a = arena.allocator();
     const cd = spanOpt(catalog_dir) orelse "";
+    if (pixel_ratio > MAX_PIXEL_RATIO) return failWith(err, .badarg, bad_ratio);
     const ratio = if (pixel_ratio > 0) pixel_ratio else 1;
     const spr = bundle.spriteMlnBytes(io, a, cd, svgCssFor(scheme), &[_][]const u8{}, ratio) catch |e| return fail(err, e);
     fillAssets(o, "", "", spr.json, spr.png, "", "") catch |e| {
@@ -2187,6 +2215,7 @@ export fn tile57_render_symbol_run(
     oh.* = 0;
     const r = run orelse return failWith(err, .badarg, "run must not be null");
     const cd = spanOpt(catalog_dir) orelse "";
+    if (pixel_ratio > MAX_PIXEL_RATIO) return failWith(err, .badarg, bad_ratio);
     const ratio = if (pixel_ratio > 0) pixel_ratio else 1;
     const img = bundle.symbolRunImage(sharedIo(), gpa, cd, svgCssFor(scheme), std.mem.span(r), ratio) catch |e| return fail(err, e);
     if (img) |i| {
@@ -2250,6 +2279,9 @@ export fn tile57_bake_glyph_sdf_codepoints(
     if (font_len == 0) return failWith(err, .badarg, "font_len must not be zero");
     const cps_c = codepoints orelse return failWith(err, .badarg, "codepoints must not be null");
     if (count == 0) return failWith(err, .badarg, "count must not be zero");
+    if (count > MAX_ITEMS) return failWith(err, .badarg, bad_count);
+    if (font_len > MAX_FONT_BYTES) return failWith(err, .badarg, "font_len is larger than the API accepts");
+    if (!glyph_sdf.fontLooksValid(fb[0..font_len])) return failWith(err, .parse, "font_bytes is not a font the rasterizer can read safely");
 
     var arena = std.heap.ArenaAllocator.init(gpa);
     defer arena.deinit();
@@ -2295,7 +2327,9 @@ export fn tile57_font_covers(
     o.* = false;
     const fb = font_bytes orelse return failWith(err, .badarg, "font_bytes must not be null");
     if (font_len == 0) return failWith(err, .badarg, "font_len must not be zero");
+    if (font_len > MAX_FONT_BYTES) return failWith(err, .badarg, "font_len is larger than the API accepts");
     if (codepoint > 0x10FFFF) return failWith(err, .badarg, "codepoint above the Unicode range");
+    if (!glyph_sdf.fontLooksValid(fb[0..font_len])) return failWith(err, .parse, "font_bytes is not a font the rasterizer can read safely");
     var arena = std.heap.ArenaAllocator.init(gpa);
     defer arena.deinit();
     const one = [_]u21{@intCast(codepoint)};
@@ -2450,6 +2484,23 @@ fn dateViewSlice(buf: *const [9]u8) []const u8 {
 // style builders take. The returned value borrows `cm`'s date_view and
 // viewing_groups_off storage, so `cm` (and its viewing_groups_off array) must
 // outlive every use of the result — true within a single ABI call.
+// The most viewing groups a mariner may turn off. S-52 numbers them below
+// 100000, and a real deny-list holds a few hundred.
+const MAX_VIEWING_GROUPS: u32 = 1 << 16;
+const bad_mariner = "mariner has a non-finite or out-of-range value, or too many viewing groups";
+
+// marinerFromC, after a check of the values that reach geometry and allocation:
+// every depth and scale finite, every scale at most 64, and the viewing-group
+// list within MAX_VIEWING_GROUPS. Null when one fails.
+fn marinerChecked(cm: *const CMariner) ?mariner.Settings {
+    if (cm.viewing_groups_off_len > MAX_VIEWING_GROUPS) return null;
+    const vals = [_]f64{ cm.shallow_contour, cm.safety_contour, cm.deep_contour, cm.safety_depth };
+    for (vals) |v| if (!std.math.isFinite(v)) return null;
+    const scales = [_]f64{ cm.size_scale, cm.text_size_scale, cm.sounding_size_scale, cm.device_scale };
+    for (scales) |v| if (!std.math.isFinite(v) or v > 64) return null;
+    return marinerFromC(cm);
+}
+
 fn marinerFromC(cm: *const CMariner) mariner.Settings {
     return .{
         .scheme = switch (cm.scheme) {
@@ -2533,7 +2584,8 @@ export fn tile57_style_build(
     const o, const n = bytesOut(out, out_len) catch return failWith(err, .badarg, bad_out);
     const tp = template_json orelse return failWith(err, .badarg, "template_json must not be null");
     const cmp = cm orelse return failWith(err, .badarg, "mariner must not be null");
-    const m = marinerFromC(cmp);
+    if (scamin_count > MAX_ITEMS or enabled_band_count > MAX_ITEMS) return failWith(err, .badarg, bad_count);
+    const m = marinerChecked(cmp) orelse return failWith(err, .badarg, bad_mariner);
     const tmpl = tp[0..template_len];
     const cts: []const u8 = if (colortables_json) |p| p[0..colortables_len] else "";
     const bands: ?[]const i32 = if (enabled_bands) |p| p[0..enabled_band_count] else null;
@@ -2571,8 +2623,9 @@ export fn tile57_style_diff(
     const tp = template_json orelse return failWith(err, .badarg, "template_json must not be null");
     const omp = old_m orelse return failWith(err, .badarg, "old_m must not be null");
     const nmp = new_m orelse return failWith(err, .badarg, "new_m must not be null");
-    const om = marinerFromC(omp);
-    const nm = marinerFromC(nmp);
+    if (scamin_count > MAX_ITEMS or enabled_band_count > MAX_ITEMS) return failWith(err, .badarg, bad_count);
+    const om = marinerChecked(omp) orelse return failWith(err, .badarg, bad_mariner);
+    const nm = marinerChecked(nmp) orelse return failWith(err, .badarg, bad_mariner);
     const tmpl = tp[0..template_len];
     const cts: []const u8 = if (colortables_json) |p| p[0..colortables_len] else "";
     const bands: ?[]const i32 = if (enabled_bands) |p| p[0..enabled_band_count] else null;
@@ -2754,6 +2807,9 @@ export fn tile57_warmup() callconv(.c) void {
 export fn tile57_free(ptr: ?*anyopaque) callconv(.c) void {
     const p = ptr orelse return;
     const base: [*]align(16) u8 = @alignCast(@as([*]u8, @ptrCast(p)) - EXPORT_HDR);
+    const magic = base[@sizeOf(usize)..][0..@sizeOf(usize)];
+    if (std.mem.readInt(usize, magic, .little) != EXPORT_MAGIC) return;
+    std.mem.writeInt(usize, magic, 0, .little);
     const total = std.mem.readInt(usize, base[0..@sizeOf(usize)], .little);
     gpa.free(base[0..total]);
 }
