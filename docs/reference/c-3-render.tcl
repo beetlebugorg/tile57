@@ -230,7 +230,7 @@ command tile57_chart_query {
     see {tile57_s57_report tile57_compose_query}
     zig {
         function {tile57.Chart.queryPoint}
-        errors tile57.Chart.queryPoint {NoSpaceLeft NoTessellator OutOfMemory TessellationFailed UseBuildInstead WriteFailed}
+        errors tile57.Chart.queryPoint {BadBufferSize ImageTooLarge NoSpaceLeft NoTessellator OutOfMemory TessellationFailed UseBuildInstead WriteFailed}
         synopsis {pub fn Chart.queryPoint(self: *Chart, lon: f64, lat: f64, zoom: f64, cb: *const render.query.QueryCb) !void}
         description {The S-52 cursor pick. `cb.feature` runs for each feature at the point, with the class, the S-57 attributes as JSON, and the name of the chart.}
         code {
@@ -365,7 +365,7 @@ command tile57_chart_png {
     see {tile57_chart_pdf tile57_compose_png {tile57 png}}
     zig {
         function {tile57.Chart.renderView}
-        errors tile57.Chart.renderView {NoSpaceLeft NoTessellator OutOfMemory TessellationFailed TileGen UseBuildInstead WriteFailed}
+        errors tile57.Chart.renderView {BadBufferSize ImageTooLarge NoSpaceLeft NoTessellator OutOfMemory TessellationFailed TileGen UseBuildInstead WriteFailed}
         synopsis {pub fn Chart.renderView(self: *Chart, lon: f64, lat: f64, zoom: f64, w: u32, h: u32, palette: render.resolve.PaletteId, settings: *const render.resolve.Settings, output: render.pixel.Output, cb_table: ?*const render.cb_canvas.CCanvas) ![]u8}
         description {`renderView` with the output `.png` gives the bytes of a PNG. PALETTE is `.day`, `.dusk`, or `.night`. Free the bytes with `tile57.freeBytes`.}
         code {
@@ -392,7 +392,7 @@ command tile57_chart_pdf {
     see {tile57_chart_png tile57_compose_pdf {tile57 pdf}}
     zig {
         function {tile57.Chart.renderView}
-        errors tile57.Chart.renderView {NoSpaceLeft NoTessellator OutOfMemory TessellationFailed TileGen UseBuildInstead WriteFailed}
+        errors tile57.Chart.renderView {BadBufferSize ImageTooLarge NoSpaceLeft NoTessellator OutOfMemory TessellationFailed TileGen UseBuildInstead WriteFailed}
         synopsis {pub fn Chart.renderView(self: *Chart, lon: f64, lat: f64, zoom: f64, w: u32, h: u32, palette: render.resolve.PaletteId, settings: *const render.resolve.Settings, output: render.pixel.Output, cb_table: ?*const render.cb_canvas.CCanvas) ![]u8}
         description {`renderView` with the output `.pdf` gives the bytes of a vector PDF page, with one point for each pixel.}
         code {
@@ -419,7 +419,7 @@ command tile57_chart_canvas {
     see {tile57_chart_surface tile57_compose_canvas}
     zig {
         function {tile57.Chart.renderView}
-        errors tile57.Chart.renderView {NoSpaceLeft NoTessellator OutOfMemory TessellationFailed TileGen UseBuildInstead WriteFailed}
+        errors tile57.Chart.renderView {BadBufferSize ImageTooLarge NoSpaceLeft NoTessellator OutOfMemory TessellationFailed TileGen UseBuildInstead WriteFailed}
         synopsis {pub fn Chart.renderView(self: *Chart, lon: f64, lat: f64, zoom: f64, w: u32, h: u32, palette: render.resolve.PaletteId, settings: *const render.resolve.Settings, output: render.pixel.Output, cb_table: ?*const render.cb_canvas.CCanvas) ![]u8}
         description {`renderView` with the output `.callback` draws the view through the callbacks of CB_TABLE, a `tile57.render.cb_canvas.CCanvas`: the same table as `tile57_canvas_cb` of C. It gives an empty slice.}
         code {
@@ -449,7 +449,7 @@ command tile57_chart_surface {
     see {tile57_chart_gpu_scene tile57_chart_tile_surface tile57_chart_labels tile57_compose_surface}
     zig {
         function {tile57.Chart.renderSurfaceView}
-        errors tile57.Chart.renderSurfaceView {NoSpaceLeft NoTessellator OutOfMemory TessellationFailed Unsupported UseBuildInstead WriteFailed}
+        errors tile57.Chart.renderSurfaceView {BadBufferSize ImageTooLarge NoSpaceLeft NoTessellator OutOfMemory TessellationFailed Unsupported UseBuildInstead WriteFailed}
         synopsis {pub fn Chart.renderSurfaceView(self: *Chart, lon: f64, lat: f64, zoom: f64, rotation_rad: f64, w: u32, h: u32, palette: render.resolve.PaletteId, settings: *const render.resolve.Settings, cb: *const render.vector.CSurface) !void}
         description {The call portrays the view one time and calls the world-space callbacks of CB, a `tile57.render.vector.CSurface`: the same table as `tile57_surface_cb` of C.}
         code {
@@ -554,7 +554,7 @@ command tile57_chart_tile_surface {
     see {tile57_chart_surface tile57_chart_labels tile57_render_mlt_tile}
     zig {
         function {tile57.Chart.renderSurfaceTile}
-        errors tile57.Chart.renderSurfaceTile {NoSpaceLeft NoTessellator OutOfMemory TessellationFailed Unsupported UseBuildInstead WriteFailed}
+        errors tile57.Chart.renderSurfaceTile {BadBufferSize ImageTooLarge NoSpaceLeft NoTessellator OutOfMemory TessellationFailed Unsupported UseBuildInstead WriteFailed}
         synopsis {pub fn Chart.renderSurfaceTile(self: *Chart, z: u8, x: u32, y: u32, palette: render.resolve.PaletteId, settings: *const render.resolve.Settings, cb: *const render.vector.CSurface) !void}
         description {The call drives the callbacks of CB for one tile of the chart, for a host that keeps the geometry of each tile in a cache.}
         code {
@@ -595,7 +595,7 @@ command tile57_chart_labels {
     see {tile57_chart_tile_surface tile57_compose_labels}
     zig {
         function {tile57.Chart.renderSurfaceLabels}
-        errors tile57.Chart.renderSurfaceLabels {NoSpaceLeft NoTessellator OutOfMemory TessellationFailed Unsupported UseBuildInstead WriteFailed}
+        errors tile57.Chart.renderSurfaceLabels {BadBufferSize ImageTooLarge NoSpaceLeft NoTessellator OutOfMemory TessellationFailed Unsupported UseBuildInstead WriteFailed}
         synopsis {pub fn Chart.renderSurfaceLabels(self: *Chart, lon: f64, lat: f64, zoom: f64, rotation_rad: f64, w: u32, h: u32, palette: render.resolve.PaletteId, settings: *const render.resolve.Settings, cb: *const render.vector.CSurface) !void}
         description {The call gives only the labels that stay after a declutter over the whole view, through the text callbacks of CB.}
         code {

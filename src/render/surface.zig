@@ -15,7 +15,7 @@ const std = @import("std");
 
 /// The errors of a surface method. A named set in place of anyerror, so
 /// each render entry point has an exact error set.
-pub const Error = error{ OutOfMemory, NoSpaceLeft, NoTessellator, TessellationFailed, UseBuildInstead, WriteFailed };
+pub const Error = error{ OutOfMemory, NoSpaceLeft, NoTessellator, TessellationFailed, UseBuildInstead, WriteFailed, ImageTooLarge, BadBufferSize };
 const font = @import("font.zig");
 const Allocator = std.mem.Allocator;
 const mvt = @import("tiles").mvt;
