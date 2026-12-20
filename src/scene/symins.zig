@@ -95,6 +95,14 @@ fn syminsSplitArgs(a: Allocator, params: []const u8) ![]const []const u8 {
 /// .precision; integer convs round; the '0' flag + width zero-pad). Mirrors Go
 /// formatSubstitute + appendConverted + zeroPad. Returns null when an attribute is
 /// missing (the whole label is then dropped, as in Go).
+/// The largest width and precision of a %-spec. A label is a few words, so a
+/// larger spec drops the label.
+const MAX_SPEC = 64;
+/// The longest label that a TE() format makes. A longer one is dropped.
+const MAX_LABEL = 1024;
+/// The widest LS() line, in pixels. A wider one is drawn at this width.
+const MAX_LINE_WIDTH = 32;
+
 fn syminsZeroPad(a: Allocator, out: *std.ArrayList(u8), s: []const u8, width: usize, flags: []const u8) !void {
     const has0 = std.mem.indexOfScalar(u8, flags, '0') != null;
     const has_minus = std.mem.indexOfScalar(u8, flags, '-') != null;
@@ -116,7 +124,8 @@ fn syminsAppendConverted(a: Allocator, out: *std.ArrayList(u8), val: []const u8,
     switch (conv) {
         'f', 'e', 'g' => {
             if (std.fmt.parseFloat(f64, std.mem.trim(u8, val, " \t"))) |x| {
-                s = std.fmt.float.render(&buf, x, .{
+                // NaN and infinity print as the value of the attribute.
+                if (std.math.isFinite(x)) s = std.fmt.float.render(&buf, x, .{
                     .mode = .decimal,
                     .precision = if (precision >= 0) @as(usize, @intCast(precision)) else null,
                 }) catch val;
@@ -124,8 +133,13 @@ fn syminsAppendConverted(a: Allocator, out: *std.ArrayList(u8), val: []const u8,
         },
         'd', 'i', 'u', 'x' => {
             if (std.fmt.parseFloat(f64, std.mem.trim(u8, val, " \t"))) |x| {
-                const r: i64 = @intFromFloat(@round(x));
-                s = std.fmt.bufPrint(&buf, "{d}", .{r}) catch val;
+                // Only a finite value inside the i64 range goes to the cast. The
+                // others print as the value of the attribute.
+                const xr = @round(x);
+                if (std.math.isFinite(xr) and @abs(xr) < 9.2e18) {
+                    const r: i64 = @intFromFloat(xr);
+                    s = std.fmt.bufPrint(&buf, "{d}", .{r}) catch val;
+                }
             } else |_| {}
         },
         else => {},
@@ -152,15 +166,18 @@ fn syminsFormatSubstitute(a: Allocator, f: s57.Feature, format: []const u8, name
         const flags_start = j;
         while (j < format.len and std.mem.indexOfScalar(u8, "-+ #0", format[j]) != null) j += 1;
         const flags = format[flags_start..j];
+        // A width or a precision over MAX_SPEC drops the label. The value stops
+        // growing at MAX_SPEC + 1, so a long run of digits cannot overflow it.
         var width: usize = 0;
-        while (j < format.len and format[j] >= '0' and format[j] <= '9') : (j += 1) width = width * 10 + (format[j] - '0');
+        while (j < format.len and format[j] >= '0' and format[j] <= '9') : (j += 1) width = @min(width * 10 + (format[j] - '0'), MAX_SPEC + 1);
         var precision: i32 = -1;
         if (j < format.len and format[j] == '.') {
             j += 1;
             var p: i32 = 0;
-            while (j < format.len and format[j] >= '0' and format[j] <= '9') : (j += 1) p = p * 10 + @as(i32, format[j] - '0');
+            while (j < format.len and format[j] >= '0' and format[j] <= '9') : (j += 1) p = @min(p * 10 + @as(i32, format[j] - '0'), MAX_SPEC + 1);
             precision = p;
         }
+        if (width > MAX_SPEC or precision > MAX_SPEC) return null;
         while (j < format.len and (format[j] == 'l' or format[j] == 'h' or format[j] == 'L')) j += 1;
         if (j >= format.len) {
             try out.appendSlice(a, format[i..]); // malformed trailing spec -> literal
@@ -174,11 +191,13 @@ fn syminsFormatSubstitute(a: Allocator, f: s57.Feature, format: []const u8, name
                 attr_idx += 1;
                 const val = syminsFeatAttr(f, acr) orelse return null;
                 try syminsAppendConverted(a, &out, val, conv, precision, width, flags);
+                if (out.items.len > MAX_LABEL) return null;
             },
             else => try out.appendSlice(a, format[i .. j + 1]), // unknown conversion -> literal
         }
         i = j + 1;
     }
+    if (out.items.len > MAX_LABEL) return null;
     return out.items;
 }
 
@@ -239,7 +258,8 @@ pub fn buildSyminsPortrayal(a: Allocator, f: s57.Feature) !?instructions.Portray
             const args = try syminsSplitArgs(a, opp.params);
             const name = std.mem.trim(u8, syminsArgAt(args, 0), " \t");
             if (name.len == 0) continue;
-            const rot: f64 = if (args.len > 1) (std.fmt.parseFloat(f64, std.mem.trim(u8, args[1], " \t")) catch 0) else 0;
+            var rot: f64 = if (args.len > 1) (std.fmt.parseFloat(f64, std.mem.trim(u8, args[1], " \t")) catch 0) else 0;
+            if (!std.math.isFinite(rot)) rot = 0;
             try points.append(a, .{ .symbol = name, .rotation = rot, .offset_x = 0, .offset_y = 0 });
         } else if (std.mem.eql(u8, opp.op, "TX") or std.mem.eql(u8, opp.op, "TE")) {
             if (try syminsText(a, f, opp.op, opp.params)) |t| try texts.append(a, t);
@@ -248,6 +268,7 @@ pub fn buildSyminsPortrayal(a: Allocator, f: s57.Feature) !?instructions.Portray
             if (args.len < 3) continue;
             var w = std.fmt.parseInt(i64, std.mem.trim(u8, args[1], " \t"), 10) catch 0;
             if (w <= 0) w = 1;
+            w = @min(w, MAX_LINE_WIDTH);
             const st = std.mem.trim(u8, args[0], " \t");
             const dashed = std.ascii.eqlIgnoreCase(st, "DASH") or std.ascii.eqlIgnoreCase(st, "DOTT");
             try lines.append(a, .{
@@ -276,6 +297,89 @@ pub fn buildSyminsPortrayal(a: Allocator, f: s57.Feature) !?instructions.Portray
         .points = points.items,
         .texts = texts.items,
     };
+}
+
+/// A feature with one SYMINS and one attribute VALSOU = `valsou`. Test inputs only.
+fn testFeature(symins: []const u8, valsou: []const u8) s57.Feature {
+    const S = struct {
+        var attrs: [2]s57.Attr = undefined;
+    };
+    S.attrs = .{ .{ .code = SYMINS_ATTR, .value = symins }, .{ .code = 179, .value = valsou } };
+    return .{ .rcnm = 100, .rcid = 1, .prim = 1, .objl = 163, .attrs = &S.attrs };
+}
+
+fn teText(a: Allocator, fmt: []const u8, valsou: []const u8) !?[]const u8 {
+    var buf: [2048]u8 = undefined;
+    const ins = try std.fmt.bufPrint(&buf, "TE('{s}','VALSOU',1,2,0,'15110',0,0,CHBLK,28)", .{fmt});
+    const p = (try buildSyminsPortrayal(a, testFeature(ins, valsou))) orelse return null;
+    return if (p.texts.len == 1) p.texts[0].text else null;
+}
+
+test "TE: huge widths and precisions drop the label; normal ones format" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    try std.testing.expectEqualStrings("VALSOU", catalogue.attrAcronym(179).?);
+    try std.testing.expectEqualStrings("0012", (try teText(a, "%04d", "12.4")).?);
+    try std.testing.expectEqualStrings("12.40", (try teText(a, "%.2f", "12.4")).?);
+    for ([_][]const u8{ "%999999999999999999999999d", "%065d", "%.99999999999999f", "%.65f", "%0100000000d" }) |fmt| {
+        try std.testing.expect((try teText(a, fmt, "12.4")) == null);
+    }
+}
+
+test "TE: NaN, infinite, and huge values print as the attribute" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    try std.testing.expectEqualStrings("nan", (try teText(a, "%d", "nan")).?);
+    try std.testing.expectEqualStrings("inf", (try teText(a, "%d", "inf")).?);
+    try std.testing.expectEqualStrings("1e300", (try teText(a, "%d", "1e300")).?);
+    try std.testing.expectEqualStrings("-inf", (try teText(a, "%.1f", "-inf")).?);
+    try std.testing.expectEqualStrings("-3", (try teText(a, "%d", "-3.2")).?);
+}
+
+test "TE: an overlong label is dropped" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const long: [1500]u8 = @splat('x');
+    try std.testing.expect((try teText(a, &long, "1")) == null);
+    try std.testing.expectEqualStrings("x", (try teText(a, long[0..1], "1")).?);
+}
+
+test "LS: a huge width clamps, and SY: a NaN rotation reads as 0" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const p = (try buildSyminsPortrayal(a, testFeature("LS(SOLD,9223372036854775807,CHBLK);LS(SOLD,2,CHBLK);SY(X,nan);SY(Y,inf);SY(Z,30)", "1"))).?;
+    try std.testing.expectEqual(@as(f64, MAX_LINE_WIDTH), p.lines[0].width);
+    try std.testing.expectEqual(@as(f64, 2), p.lines[1].width);
+    try std.testing.expectEqual(@as(f64, 0), p.points[0].rotation);
+    try std.testing.expectEqual(@as(f64, 0), p.points[1].rotation);
+    try std.testing.expectEqual(@as(f64, 30), p.points[2].rotation);
+}
+
+test "SYMINS fuzz: random byte changes of valid instructions fail cleanly" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const good = "SY(BOYSPP01,45);TE('%04.1lf m','VALSOU',1,2,0,'15110',0,0,CHRED,28);" ++
+        "TX(VALSOU,1,2,0,'15110',0,0,CHBLK,28);LS(DASH,3,CHGRD);LC(NAVARE51);AC(DEPVS);AP(DIAMOND1)";
+    var buf: [good.len]u8 = undefined;
+    const alphabet = "0123456789%.-+ #lfdxse(),;'";
+    var prng = std.Random.DefaultPrng.init(0x5e1_0607);
+    const r = prng.random();
+    for (0..4000) |_| {
+        _ = arena.reset(.retain_capacity);
+        @memcpy(&buf, good);
+        const k = r.intRangeAtMost(usize, 1, 6);
+        for (0..k) |_| {
+            const at = r.uintLessThan(usize, buf.len);
+            buf[at] = if (r.boolean()) alphabet[r.uintLessThan(usize, alphabet.len)] else r.int(u8);
+        }
+        const vals = [_][]const u8{ "12.5", "nan", "-inf", "1e308", "" };
+        const f = testFeature(buf[0..r.uintAtMost(usize, buf.len)], vals[r.uintLessThan(usize, vals.len)]);
+        _ = buildSyminsPortrayal(arena.allocator(), f) catch {};
+    }
 }
 
 test "buildSyminsPortrayal parses SY/TX/LS/LC/AC/AP" {
