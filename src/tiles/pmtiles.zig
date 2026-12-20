@@ -337,6 +337,18 @@ pub fn deserializeDir(a: Allocator, buf: []const u8) ![]Entry {
 ///   - Linux/Android: a zeroed pthread_mutex_t is PTHREAD_MUTEX_INITIALIZER.
 ///   - wasi/freestanding: a no-op. The wasm engine is single-threaded (no
 ///     wasi-threads), so the lazy directory state has exactly one reader.
+/// The metadata JSON of an archive. `text` borrows the archive bytes when
+/// the metadata is not compressed. Otherwise `owned` holds the decompressed
+/// copy, and `deinit` releases it.
+pub const MetadataJson = struct {
+    text: []const u8,
+    owned: ?[]u8 = null,
+
+    pub fn deinit(m: MetadataJson, a: Allocator) void {
+        if (m.owned) |o| a.free(o);
+    }
+};
+
 const Lock = switch (@import("builtin").os.tag) {
     .wasi, .freestanding => struct {
         fn lock(_: *@This()) void {}
@@ -417,6 +429,23 @@ pub const Reader = struct {
     pub fn metadata(r: *const Reader) []const u8 {
         const off: usize = @intCast(r.header.metadata_offset);
         return r.bytes[off..][0..@intCast(r.header.metadata_length)];
+    }
+
+    /// The metadata JSON, decompressed. Every reader of the metadata JSON
+    /// calls this function, so the range check of `init` and the gzip limit
+    /// apply in one place. Returns null for no metadata or for a compression
+    /// that this engine does not read.
+    pub fn metadataJson(r: *const Reader, a: Allocator) !?MetadataJson {
+        if (r.header.metadata_length == 0) return null;
+        const raw = r.metadata();
+        return switch (r.header.internal_compression) {
+            .none => .{ .text = raw },
+            .gzip => blk: {
+                const out = try gzip.decompress(a, raw, gzip.max_metadata);
+                break :blk .{ .text = out, .owned = out };
+            },
+            else => null,
+        };
     }
 
     // `off` and `len` are relative to the start of `section`, the root or
@@ -1082,4 +1111,28 @@ test "reader survives truncated and changed copies of a good archive" {
         for (0..1 + rnd.uintLessThan(usize, 4)) |_| copy[rnd.uintLessThan(usize, copy.len)] = rnd.int(u8);
         run(copy, &ids);
     }
+}
+
+test "metadataJson borrows plain metadata and checks the compression" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const root = try serializeDir(a, &.{.{ .tile_id = 0, .offset = 0, .length = 3, .run_length = 1 }});
+    const good = try rawArchive(a, root, "", "abc", .{ .max_zoom = 0 });
+    var r = try Reader.init(std.testing.allocator, good);
+    defer r.deinit();
+    // Good control: the plain metadata comes back as is, with no copy.
+    const m = (try r.metadataJson(std.testing.allocator)).?;
+    defer m.deinit(std.testing.allocator);
+    try std.testing.expectEqualStrings("{}", m.text);
+    try std.testing.expect(m.owned == null);
+    // Metadata that claims gzip but is not gzip gives an error.
+    r.header.internal_compression = .gzip;
+    if (r.metadataJson(std.testing.allocator)) |_| return error.TestUnexpectedResult else |_| {}
+    // A compression that the engine does not read gives null.
+    r.header.internal_compression = .brotli;
+    try std.testing.expect((try r.metadataJson(std.testing.allocator)) == null);
+    // No metadata gives null.
+    r.header.metadata_length = 0;
+    try std.testing.expect((try r.metadataJson(std.testing.allocator)) == null);
 }

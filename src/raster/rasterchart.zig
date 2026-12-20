@@ -114,18 +114,14 @@ pub const RasterChart = struct {
         // The chart's own coverage, scale and identity, exactly where the ENC
         // bake puts a cell's: the metadata JSON's "coverage" key. An archive
         // without it owns no ground and simply cannot quilt.
-        if (reader.header.metadata_length > 0) {
-            const raw = reader.metadata();
+        {
             const a = arc.arena.allocator();
             // The JSON text and the parser's scratch go through gpa and are gone
             // before the handle settles; only the decoded rings stay.
-            const json: ?[]const u8 = switch (reader.header.internal_compression) {
-                .none => raw,
-                .gzip => tiles.gzip.decompress(gpa, raw, tiles.gzip.max_metadata) catch null,
-                else => null,
-            };
-            if (json) |j| {
-                defer if (reader.header.internal_compression == .gzip) gpa.free(@constCast(j));
+            const meta: ?pmtiles.MetadataJson = reader.metadataJson(gpa) catch null;
+            if (meta) |m| {
+                defer m.deinit(gpa);
+                const j = m.text;
                 arc.cov = coverage.decodeFromMetadata(a, gpa, j) catch null;
                 // What the sheet calls itself, for a host that has to label it:
                 // the bake writes the chart identity as "name" and the sheet's

@@ -741,9 +741,11 @@ fn openPmtiles(copy: []u8) ?*Chart {
 // Best-effort: an archive without (or with unparseable) coverage attaches nothing.
 fn attachEmbeddedCoverage(src: *Chart) void {
     const rd = &src.backend.reader;
-    const h = rd.header;
-    if (h.metadata_length == 0) return;
-    const raw = rd.metadata();
+    // Gunzip with gpa and free after decode: the JSON TEXT (bigger than the
+    // decoded rings) must not sit in the retained coverage arena as garbage.
+    const meta = (rd.metadataJson(gpa) catch return) orelse return;
+    defer meta.deinit(gpa);
+    const json = meta.text;
     const cov_arena = gpa.create(std.heap.ArenaAllocator) catch return;
     cov_arena.* = std.heap.ArenaAllocator.init(gpa);
     const a = cov_arena.allocator();
@@ -753,14 +755,6 @@ fn attachEmbeddedCoverage(src: *Chart) void {
             gpa.destroy(ar);
         }
     }.f;
-    // Gunzip with gpa and free after decode: the JSON TEXT (bigger than the
-    // decoded rings) must not sit in the retained coverage arena as garbage.
-    const json: []const u8 = switch (h.internal_compression) {
-        .none => raw,
-        .gzip => gzip.decompress(gpa, raw, gzip.max_metadata) catch return drop(cov_arena),
-        else => return drop(cov_arena),
-    };
-    defer if (h.internal_compression == .gzip) gpa.free(json);
     const cov = (cell_coverage.decodeFromMetadata(a, gpa, json) catch null) orelse return drop(cov_arena);
     if (cov.cscl == 0 and cov.cov1.len == 0) return drop(cov_arena);
     src.cell_cov = cov;
@@ -2487,14 +2481,8 @@ pub fn composeQueryPoint(src: *compose_mod.ComposeSource, lon: f64, lat: f64, zo
 pub fn pmtilesMetadata(a: std.mem.Allocator, archive: []const u8) !?[]u8 {
     var r = try pmtiles.Reader.init(a, archive);
     defer r.deinit();
-    const h = r.header;
-    if (h.metadata_length == 0) return null;
-    const raw = r.metadata();
-    return switch (h.internal_compression) {
-        .none => try a.dupe(u8, raw),
-        .gzip => try gzip.decompress(a, raw, gzip.max_metadata),
-        else => null,
-    };
+    const meta = (try r.metadataJson(a)) orelse return null;
+    return meta.owned orelse try a.dupe(u8, meta.text);
 }
 
 /// Decode the per-cell coverage embedded in a baked per-cell archive's metadata, or
@@ -4170,20 +4158,9 @@ fn collectScaminCells(ls: *LazySource, set: *std.AutoHashMap(u32, void)) void {
 // "scamin":[…] array that bakeArchive / the bundle bake splice in). The metadata is
 // uncompressed in this engine's archives; gunzip it if some other writer compressed it.
 fn scaminFromMetadata(r: *pmtiles.Reader, set: *std.AutoHashMap(u32, void)) void {
-    const h = r.header;
-    if (h.metadata_length == 0) return;
-    const raw = r.metadata();
-    var owned: ?[]u8 = null;
-    defer if (owned) |o| gpa.free(o);
-    const json: []const u8 = switch (h.internal_compression) {
-        .none => raw,
-        .gzip => blk: {
-            owned = gzip.decompress(gpa, raw, gzip.max_metadata) catch return;
-            break :blk owned.?;
-        },
-        else => return,
-    };
-    scanScaminArray(json, set);
+    const meta = (r.metadataJson(gpa) catch return) orelse return;
+    defer meta.deinit(gpa);
+    scanScaminArray(meta.text, set);
 }
 
 // Minimal extractor for `"scamin":[<uint>,<uint>,…]` from a metadata JSON object;
@@ -4207,20 +4184,9 @@ fn scanScaminArray(json: []const u8, set: *std.AutoHashMap(u32, void)) void {
 // in. Read the same way scaminFromMetadata reads its ladder: the metadata is
 // uncompressed in this engine's archives, and a gzip writer is handled too.
 fn languagesFromMetadata(r: *pmtiles.Reader, out: *std.ArrayList([]const u8)) void {
-    const h = r.header;
-    if (h.metadata_length == 0) return;
-    const raw = r.metadata();
-    var owned: ?[]u8 = null;
-    defer if (owned) |o| gpa.free(o);
-    const json: []const u8 = switch (h.internal_compression) {
-        .none => raw,
-        .gzip => blk: {
-            owned = gzip.decompress(gpa, raw, gzip.max_metadata) catch return;
-            break :blk owned.?;
-        },
-        else => return,
-    };
-    scanLanguageArray(json, out);
+    const meta = (r.metadataJson(gpa) catch return) orelse return;
+    defer meta.deinit(gpa);
+    scanLanguageArray(meta.text, out);
 }
 
 // Minimal extractor for `"languages":["zho","und"]`, tolerant of whitespace.

@@ -1382,14 +1382,8 @@ fn orientPolys(a: std.mem.Allocator, feats: []const mvt.Feature) ![]const mvt.Fe
 // The metadata JSON of an archive (decompressed), borrowed from the reader (or `a` if gzipped),
 // or null if absent/unreadable.
 fn readMetaJson(a: std.mem.Allocator, r: *pmtiles.Reader) ?[]const u8 {
-    const h = r.header;
-    if (h.metadata_length == 0) return null;
-    const raw = r.metadata();
-    return switch (h.internal_compression) {
-        .none => raw,
-        .gzip => gzip.decompress(a, raw, gzip.max_metadata) catch return null,
-        else => null,
-    };
+    const meta = (r.metadataJson(a) catch return null) orelse return null;
+    return meta.text;
 }
 
 // A one-tile in-memory archive carrying `feats` in `point_symbols` at (z,tx,ty) —
