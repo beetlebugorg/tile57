@@ -757,7 +757,9 @@ float tile57_mariner_image_dim(const tile57_mariner *m);
  * All four render the SAME scene for a VIEW — centre (lon, lat) + fractional
  * zoom + pixel size — and differ only in what they emit. `m` NULL = canonical
  * defaults. width/height must be 1..16384; larger or zero is
- * TILE57_ERR_BADARG. */
+ * TILE57_ERR_BADARG. lon, lat and zoom must be finite and |lon| at most 36000
+ * (rotation and pixel ratio finite too); else TILE57_ERR_BADARG. The same
+ * rule holds for tile57_chart_query and tile57_compose_query. */
 
 /* The view as a PNG, in *out / *out_len (free with tile57_free). */
 tile57_status tile57_chart_png(tile57_chart *chart, double lon, double lat, double zoom,

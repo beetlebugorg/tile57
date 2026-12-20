@@ -94,6 +94,7 @@ fn statusOf(e: anyerror) Status {
     return switch (e) {
         error.OutOfMemory => .nomem,
         error.Unsupported => .unsupported,
+        error.InvalidView => .badarg,
         error.RenderFailed, error.TileGen => .render,
         error.InvalidCell, error.InvalidArchive, error.InvalidPartition => .parse,
         // Specific S-57 / ISO 8211 parse failures, propagated so the message

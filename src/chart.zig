@@ -1974,6 +1974,7 @@ fn sharedGpuAtlases(ratio: f64) SharedAtlases {
 /// (per `output`; bytes are gpa-owned, freeBytes — empty for the callback
 /// output). The mariner's live-swappable settings evaluate at render time.
 pub fn renderComposeView(src: *compose_mod.ComposeSource, lon: f64, lat: f64, zoom: f64, w: u32, h: u32, palette: render.resolve.PaletteId, settings: *const render.resolve.Settings, output: render.pixel.Output, cb_table: ?*const render.cb_canvas.CCanvas) ![]u8 {
+    try tile.checkView(lon, lat, zoom, w, h);
     var arena = std.heap.ArenaAllocator.init(gpa);
     defer arena.deinit();
     const a = arena.allocator();
@@ -2016,6 +2017,8 @@ pub fn renderComposeView(src: *compose_mod.ComposeSource, lon: f64, lat: f64, zo
 /// re-resolves the memoized candidates against the new view. Changing the palette
 /// or any mariner setting retires the memo.
 pub fn renderComposeLabels(src: *compose_mod.ComposeSource, lon: f64, lat: f64, zoom: f64, rotation_rad: f64, w: u32, h: u32, palette: render.resolve.PaletteId, settings: *const render.resolve.Settings, cb: *const render.vector.CSurface) !void {
+    try tile.checkView(lon, lat, zoom, w, h);
+    if (!std.math.isFinite(rotation_rad)) return error.InvalidView;
     var arena = std.heap.ArenaAllocator.init(gpa);
     defer arena.deinit();
     const a = arena.allocator();
@@ -2104,6 +2107,8 @@ fn tileCandidates(cache: *render.labelcache.Cache, vs: *render.vector.VectorSurf
 /// renderComposeView's GPU-vector twin: the SAME composed view emitted as a
 /// WORLD-SPACE tagged stream to the C surface callback (see render/vector.zig).
 pub fn renderComposeSurfaceView(src: *compose_mod.ComposeSource, lon: f64, lat: f64, zoom: f64, rotation_rad: f64, w: u32, h: u32, palette: render.resolve.PaletteId, settings: *const render.resolve.Settings, cb: *const render.vector.CSurface) !void {
+    try tile.checkView(lon, lat, zoom, w, h);
+    if (!std.math.isFinite(rotation_rad)) return error.InvalidView;
     var arena = std.heap.ArenaAllocator.init(gpa);
     defer arena.deinit();
     const a = arena.allocator();
@@ -2136,6 +2141,8 @@ pub fn renderComposeSurfaceView(src: *compose_mod.ComposeSource, lon: f64, lat: 
 /// tile source so a host draws a chart LIBRARY without owning a scene. Result
 /// owns its arena (GpuScene.deinit).
 pub fn renderComposeGpuScene(src: *compose_mod.ComposeSource, lon: f64, lat: f64, zoom: f64, w: u32, h: u32, palette: render.resolve.PaletteId, settings: *const render.resolve.Settings, pixel_ratio: f64) !*GpuScene {
+    try tile.checkView(lon, lat, zoom, w, h);
+    if (!std.math.isFinite(pixel_ratio) or pixel_ratio <= 0 or pixel_ratio > 16) return error.InvalidView;
     // A failure here (the error set is allocation) is almost always the
     // process squeezed by its own caches (a memory-limited device under
     // jetsam pressure): reclaim the biggest pool and retry ONCE. Without
@@ -2419,19 +2426,19 @@ pub const PICK_RADIUS_PX = 17.0;
 /// (lon,lat) at the view zoom through a QuerySurface and report each feature the
 /// point falls in via `cb`.
 pub fn composeQueryPoint(src: *compose_mod.ComposeSource, lon: f64, lat: f64, zoom: f64, cb: *const render.query.QueryCb) !void {
+    try tile.checkView(lon, lat, zoom, 1, 1);
     var arena = std.heap.ArenaAllocator.init(gpa);
     defer arena.deinit();
     const a = arena.allocator();
     // Query the tile at the VIEW zoom, clamped into the served range: its features
     // are already SCAMIN-bucketed to what's displayed and the pick radius (tile
     // units) maps to a constant on-screen distance.
-    const zc = std.math.clamp(@round(zoom), @as(f64, @floatFromInt(src.minz)), @as(f64, @floatFromInt(src.loop_max)));
+    const zc = std.math.clamp(@round(zoom), @as(f64, @floatFromInt(src.minz)), @as(f64, @floatFromInt(@min(src.loop_max, tile.MAX_ZOOM))));
     const z: u8 = @intFromFloat(zc);
-    const world = tile.lonLatToWorld(lon, lat);
-    const n = std.math.exp2(@as(f64, @floatFromInt(z)));
-    const tx: u32 = @intFromFloat(@floor(world[0] * n));
-    const ty: u32 = @intFromFloat(@floor(world[1] * n));
-    const local = tile.project(lon, lat, z, tx, ty, tile.EXTENT);
+    const at = tile.tileAt(lon, lat, z);
+    const tx = at.x;
+    const ty = at.y;
+    const local = tile.project(at.lon, lat, z, tx, ty, tile.EXTENT);
     // Symbol geometry, so the pick answers on the mark a symbol draws and not on
     // its anchor alone. The store is per-palette but the geometry is not — a
     // palette supplies only fill and stroke colours — so the day store serves
@@ -3091,6 +3098,7 @@ pub const Chart = struct {
     /// free with freeBytes). Cell-backed sources only; a baked PMTiles source
     /// has no portrayal to render from (bundle-sourced rendering is future work).
     pub fn renderView(self: *Chart, lon: f64, lat: f64, zoom: f64, w: u32, h: u32, palette: render.resolve.PaletteId, settings: *const render.resolve.Settings, output: render.pixel.Output, cb_table: ?*const render.cb_canvas.CCanvas) ![]u8 {
+        try tile.checkView(lon, lat, zoom, w, h);
         var arena = std.heap.ArenaAllocator.init(gpa);
         defer arena.deinit();
         const a = arena.allocator();
@@ -3144,6 +3152,8 @@ pub const Chart = struct {
     /// (see render/vector.zig). Live for both a baked bundle (.reader tile
     /// replay) and a live cell (.cell portrayal). No bytes are produced.
     pub fn renderSurfaceView(self: *Chart, lon: f64, lat: f64, zoom: f64, rotation_rad: f64, w: u32, h: u32, palette: render.resolve.PaletteId, settings: *const render.resolve.Settings, cb: *const render.vector.CSurface) !void {
+        try tile.checkView(lon, lat, zoom, w, h);
+        if (!std.math.isFinite(rotation_rad)) return error.InvalidView;
         var arena = std.heap.ArenaAllocator.init(gpa);
         defer arena.deinit();
         const a = arena.allocator();
@@ -3203,6 +3213,8 @@ pub const Chart = struct {
     /// world coordinates and the host applies the view rotation, so a course-up
     /// view that turns continuously never rebuilds.
     pub fn renderGpuScene(self: *Chart, lon: f64, lat: f64, zoom: f64, w: u32, h: u32, palette: render.resolve.PaletteId, settings: *const render.resolve.Settings, pixel_ratio: f64) !*GpuScene {
+        try tile.checkView(lon, lat, zoom, w, h);
+        if (!std.math.isFinite(pixel_ratio) or pixel_ratio <= 0 or pixel_ratio > 16) return error.InvalidView;
         geomInvalidate(settings);
         const out = try gpa.create(GpuScene);
         errdefer gpa.destroy(out);
@@ -3300,6 +3312,8 @@ pub const Chart = struct {
     /// bundle (.reader) and a live cell (.cell); .cells is unsupported (bake, then
     /// compose).
     pub fn renderSurfaceLabels(self: *Chart, lon: f64, lat: f64, zoom: f64, rotation_rad: f64, w: u32, h: u32, palette: render.resolve.PaletteId, settings: *const render.resolve.Settings, cb: *const render.vector.CSurface) !void {
+        try tile.checkView(lon, lat, zoom, w, h);
+        if (!std.math.isFinite(rotation_rad)) return error.InvalidView;
         var arena = std.heap.ArenaAllocator.init(gpa);
         defer arena.deinit();
         const a = arena.allocator();
@@ -3418,7 +3432,7 @@ pub const Chart = struct {
 
     fn pickQueryTiles(local_x: f64, local_y: f64, tx: u32, ty: u32, z: u8, reach: f64, out: *[4]QueryTile) []QueryTile {
         const ext: f64 = @floatFromInt(tile.EXTENT);
-        const n: u32 = @as(u32, 1) << @intCast(z);
+        const n: u32 = @as(u32, 1) << @intCast(@min(z, tile.MAX_ZOOM));
         var count: usize = 0;
         out[count] = .{ .tx = tx, .ty = ty, .qx = local_x, .qy = local_y };
         count += 1;
@@ -3498,6 +3512,7 @@ pub const Chart = struct {
     };
 
     pub fn queryPoint(self: *Chart, lon: f64, lat: f64, zoom: f64, cb: *const render.query.QueryCb) !void {
+        try tile.checkView(lon, lat, zoom, 1, 1);
         const t = @import("tiles").tile;
         var arena = std.heap.ArenaAllocator.init(gpa);
         defer arena.deinit();
@@ -3506,13 +3521,12 @@ pub const Chart = struct {
         // SCAMIN-bucketed to what's displayed, the tile exists (it's what's drawn),
         // and the pick radius (tile units) maps to a constant on-screen distance.
         const zr = self.zoomRange();
-        const zc = std.math.clamp(@round(zoom), @as(f64, @floatFromInt(zr.min)), @as(f64, @floatFromInt(zr.max)));
+        const zc = std.math.clamp(@round(zoom), @as(f64, @floatFromInt(@min(zr.min, t.MAX_ZOOM))), @as(f64, @floatFromInt(@min(zr.max, t.MAX_ZOOM))));
         const z: u8 = @intFromFloat(zc);
-        const world = t.lonLatToWorld(lon, lat);
-        const n = std.math.exp2(@as(f64, @floatFromInt(z)));
-        const tx: u32 = @intFromFloat(@floor(world[0] * n));
-        const ty: u32 = @intFromFloat(@floor(world[1] * n));
-        const local = t.project(lon, lat, z, tx, ty, t.EXTENT);
+        const at = t.tileAt(lon, lat, z);
+        const tx = at.x;
+        const ty = at.y;
+        const local = t.project(at.lon, lat, z, tx, ty, t.EXTENT);
         // Symbol geometry, so the pick answers on the mark a symbol draws and not
         // on its anchor alone. Symbol geometry is palette-independent — a palette
         // supplies only fill and stroke colours — so the day store serves every
@@ -3570,6 +3584,7 @@ pub const Chart = struct {
     /// ANSI-256 color. Returns UTF-8 bytes, one '\n'-terminated row per grid
     /// row (gpa-owned; free with freeBytes). Same backends as renderView.
     pub fn renderAscii(self: *Chart, lon: f64, lat: f64, zoom: f64, cols: u32, rows: u32, palette: render.resolve.PaletteId, settings: *const render.resolve.Settings, ansi: bool) ![]u8 {
+        try tile.checkView(lon, lat, zoom, cols, rows);
         var arena = std.heap.ArenaAllocator.init(gpa);
         defer arena.deinit();
         const a = arena.allocator();
@@ -4905,4 +4920,37 @@ test "scanLanguageArray reads the codes the bake spliced in" {
     try std.testing.expectEqual(@as(usize, 0), none.items.len);
     scanLanguageArray("{\"languages\":[]}", &none);
     try std.testing.expectEqual(@as(usize, 0), none.items.len);
+}
+
+test "a view or query with bad coordinates gives InvalidView" {
+    // A one-tile archive: an empty MVT layer at z0.
+    const layers = [_]tiles_mvt.Layer{.{ .name = "areas", .features = &.{} }};
+    const tile_bytes = try tiles_mvt.encode(gpa, .{ .layers = &layers });
+    defer gpa.free(tile_bytes);
+    var w = pmtiles.StreamWriter.init(gpa);
+    defer w.deinit();
+    try w.add(0, 0, 0, tile_bytes);
+    const archive = try w.finishBytes(.{});
+    defer gpa.free(archive);
+    const c = try Chart.openBytes(archive, .pmtiles, null);
+    defer c.deinit();
+
+    const Cb = struct {
+        fn feature(_: ?*anyopaque, _: [*]const u8, _: usize, _: [*]const u8, _: usize, _: [*]const u8, _: usize) callconv(.c) void {}
+    };
+    const cb = render.query.QueryCb{ .ctx = null, .feature = Cb.feature };
+    const nan = std.math.nan(f64);
+    const inf = std.math.inf(f64);
+    for ([_][3]f64{ .{ nan, 0, 0 }, .{ 0, nan, 0 }, .{ 0, 0, nan }, .{ inf, 0, 0 }, .{ 1e300, 0, 0 }, .{ 0, 0, -inf } }) |v| {
+        try std.testing.expectError(error.InvalidView, c.queryPoint(v[0], v[1], v[2], &cb));
+        try std.testing.expectError(error.InvalidView, c.renderView(v[0], v[1], v[2], 64, 64, .day, &.{}, .png, null));
+    }
+    try std.testing.expectError(error.InvalidView, c.renderView(0, 0, 0, 0, 64, .day, &.{}, .png, null));
+    try std.testing.expectError(error.InvalidView, c.renderView(0, 0, 0, 64, 1 << 20, .day, &.{}, .png, null));
+    // Edge coordinates are good: lon 180, the poles, and a huge zoom clamp.
+    try c.queryPoint(180, 0, 0, &cb);
+    try c.queryPoint(-180, 90, 99, &cb);
+    try c.queryPoint(540, -90, -5, &cb);
+    const png = try c.renderView(180, 85, 0, 64, 64, .day, &.{}, .png, null);
+    freeBytes(png);
 }

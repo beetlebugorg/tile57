@@ -2614,10 +2614,20 @@ pub const ViewTiles = struct {
 
     pub const Tile = struct { z: u8, x: u32, y: u32, origin_x: f32, origin_y: f32 };
 
-    pub fn init(center_lon: f64, center_lat: f64, zoom: f64, w_px: u32, h_px: u32, px_per_tile: f32) ViewTiles {
+    /// Inputs outside tile.checkView are made safe here too: a non-finite
+    /// value becomes 0 and lon clamps to ±tile.MAX_ABS_LON, so no float to int
+    /// conversion sees a value out of range. The entry points reject those
+    /// inputs before this.
+    pub fn init(center_lon_in: f64, center_lat_in: f64, zoom_in: f64, w_px_in: u32, h_px_in: u32, px_per_tile: f32) ViewTiles {
+        const center_lon = if (std.math.isFinite(center_lon_in)) std.math.clamp(center_lon_in, -tile.MAX_ABS_LON, tile.MAX_ABS_LON) else 0;
+        const center_lat = if (std.math.isFinite(center_lat_in)) center_lat_in else 0;
+        const zoom = if (std.math.isFinite(zoom_in)) zoom_in else 0;
+        const w_px = @min(w_px_in, tile.MAX_VIEW_PX);
+        const h_px = @min(h_px_in, tile.MAX_VIEW_PX);
         const zi: u8 = @intFromFloat(std.math.clamp(@round(zoom), 0, 22));
         const n_tiles: f64 = @floatFromInt(@as(u32, 1) << @intCast(zi));
-        const pt: f64 = @floatCast(px_per_tile);
+        const pt_in: f64 = @floatCast(px_per_tile);
+        const pt: f64 = if (std.math.isFinite(pt_in) and pt_in >= 1 and pt_in <= 1 << 16) pt_in else 256;
         const world = tile.lonLatToWorld(center_lon, center_lat); // [0,1] web-mercator
         const wf: f64 = @floatFromInt(w_px);
         const hf: f64 = @floatFromInt(h_px);
@@ -3632,4 +3642,23 @@ test "metadataJson states the chart's languages" {
     const without = try metadataJson(a, &.{}, &.{}, null, null);
     defer a.free(without);
     try std.testing.expect(std.mem.indexOf(u8, without, "languages") == null);
+}
+
+test "ViewTiles.init is safe for any input" {
+    const nan = std.math.nan(f64);
+    const inf = std.math.inf(f64);
+    for ([_][3]f64{ .{ nan, nan, nan }, .{ inf, -inf, inf }, .{ 1e300, 0, 1e300 }, .{ 0, 0, -1e300 } }) |v| {
+        var vt = ViewTiles.init(v[0], v[1], v[2], std.math.maxInt(u32), 0, std.math.nan(f32));
+        var n: usize = 0;
+        while (vt.next()) |t| : (n += 1) {
+            try std.testing.expect(t.x < @as(u64, 1) << @intCast(t.z));
+            try std.testing.expect(t.y < @as(u64, 1) << @intCast(t.z));
+            if (n > 1 << 16) return error.TooManyTiles;
+        }
+    }
+    // The control: a 256 px view at zoom 0 is the one world tile.
+    var vt = ViewTiles.init(0, 0, 0, 256, 256, 256);
+    const t = vt.next().?;
+    try std.testing.expectEqual(@as(u32, 0), t.x);
+    try std.testing.expect(vt.next() == null);
 }

@@ -13,6 +13,40 @@ const mvt = @import("mvt.zig");
 pub const EXTENT: i32 = 4096;
 pub const BUFFER: i32 = 64;
 
+/// The deepest zoom of the tile id scheme.
+pub const MAX_ZOOM: u8 = 30;
+/// The largest |lon| a view or query accepts, in degrees: many turns of a
+/// continuous pan, and far inside the exact range of f64 tile math.
+pub const MAX_ABS_LON = 36000.0;
+/// The largest width or height of a view, in px.
+pub const MAX_VIEW_PX: u32 = 16384;
+
+/// Checks the centre, zoom and size of a view or a query point. NaN or
+/// infinity in lon, lat or zoom, an |lon| above MAX_ABS_LON, or a size of 0 or
+/// above MAX_VIEW_PX gives error.InvalidView. Latitude beyond the mercator
+/// limit and zoom beyond the served range clamp later, so any finite value of
+/// them is good.
+pub fn checkView(lon: f64, lat: f64, zoom: f64, w: u32, h: u32) error{InvalidView}!void {
+    if (!std.math.isFinite(lon) or !std.math.isFinite(lat) or !std.math.isFinite(zoom)) return error.InvalidView;
+    if (@abs(lon) > MAX_ABS_LON) return error.InvalidView;
+    if (w == 0 or h == 0 or w > MAX_VIEW_PX or h > MAX_VIEW_PX) return error.InvalidView;
+}
+
+/// The tile of zoom `z` that holds (lon, lat), and the longitude wrapped into
+/// [-180, 180). x wraps modulo 2^z and y clamps to the grid, so the tile is
+/// always in range. `lon` and `lat` must be finite (see checkView).
+pub fn tileAt(lon: f64, lat: f64, z: u8) struct { x: u32, y: u32, lon: f64 } {
+    const zc = @min(z, MAX_ZOOM);
+    const n: u32 = @as(u32, 1) << @intCast(zc);
+    const nf: f64 = @floatFromInt(n);
+    const w = lonLatToWorld(lon, lat);
+    const fx = w[0] - @floor(w[0]); // [0, 1)
+    const fy = std.math.clamp(w[1], 0.0, 1.0);
+    const x: u32 = @min(@as(u32, @intFromFloat(@floor(fx * nf))), n - 1);
+    const y: u32 = @min(@as(u32, @intFromFloat(@floor(fy * nf))), n - 1);
+    return .{ .x = x, .y = y, .lon = fx * 360.0 - 180.0 };
+}
+
 /// Normalised web-mercator: lon/lat (deg) -> (x,y) in [0,1], y down.
 pub fn lonLatToWorld(lon: f64, lat: f64) [2]f64 {
     const wx = (lon + 180.0) / 360.0;
@@ -54,7 +88,14 @@ pub fn worldToTile(w: [2]f64, z: u8, tx: u32, ty: u32, extent: i32) mvt.Point {
 }
 
 // Round to nearest, ties away from zero == Go math.Round (Quantize, tile.go:116).
+// A value outside i32 saturates, and NaN gives 0. The range check is one
+// predictable branch: a projected coordinate is always in range.
 inline fn roundI32(v: f64) i32 {
+    if (!(v >= -2147483648.0 and v <= 2147483647.0)) {
+        if (v > 0) return std.math.maxInt(i32);
+        if (v < 0) return std.math.minInt(i32);
+        return 0;
+    }
     return switch (builtin.cpu.arch) {
         // FCVTAS *is* this function: convert-to-signed, round-to-nearest ties-away,
         // saturating. Baseline ARMv8, one instruction.
@@ -841,4 +882,43 @@ test "line clip exit-split: retrace out and back yields two runs (Go ClipLine pa
     for (parts) |part| for (part) |p| {
         try std.testing.expect(p.x >= b.min and p.x <= b.max);
     };
+}
+
+test "checkView rejects non-finite, huge and empty views" {
+    try checkView(10, 50, 12, 256, 256);
+    try checkView(-MAX_ABS_LON, -90, 0, 1, 1);
+    const nan = std.math.nan(f64);
+    const inf = std.math.inf(f64);
+    for ([_][3]f64{ .{ nan, 0, 1 }, .{ 0, nan, 1 }, .{ 0, 0, nan }, .{ inf, 0, 1 }, .{ 0, -inf, 1 }, .{ 0, 0, inf }, .{ 1e300, 0, 1 }, .{ MAX_ABS_LON + 1, 0, 1 } }) |v|
+        try std.testing.expectError(error.InvalidView, checkView(v[0], v[1], v[2], 1, 1));
+    try std.testing.expectError(error.InvalidView, checkView(0, 0, 1, 0, 1));
+    try std.testing.expectError(error.InvalidView, checkView(0, 0, 1, 1, MAX_VIEW_PX + 1));
+}
+
+test "tileAt wraps x, clamps y, and stays in the grid" {
+    // lon 180 is the west edge of tile 0, not tile n.
+    const e = tileAt(180, 0, 3);
+    try std.testing.expectEqual(@as(u32, 0), e.x);
+    try std.testing.expectApproxEqAbs(@as(f64, -180), e.lon, 1e-9);
+    // One turn east is the same tile.
+    try std.testing.expectEqual(tileAt(10, 20, 9).x, tileAt(370, 20, 9).x);
+    try std.testing.expectEqual(tileAt(10, 20, 9).x, tileAt(-350, 20, 9).x);
+    // The poles clamp into the grid.
+    try std.testing.expectEqual(@as(u32, 0), tileAt(0, 90, 4).y);
+    try std.testing.expectEqual(@as(u32, 15), tileAt(0, -90, 4).y);
+    // A zoom past MAX_ZOOM shifts no further.
+    try std.testing.expect(tileAt(179.9, 0, 255).x < @as(u32, 1) << MAX_ZOOM);
+    // The control.
+    const c = tileAt(0.1, 0.1, 1);
+    try std.testing.expectEqual(@as(u32, 1), c.x);
+    try std.testing.expectEqual(@as(u32, 0), c.y);
+}
+
+test "roundI32 saturates and maps NaN to 0" {
+    try std.testing.expectEqual(@as(i32, 3), roundI32(2.5));
+    try std.testing.expectEqual(@as(i32, -3), roundI32(-2.5));
+    try std.testing.expectEqual(std.math.maxInt(i32), roundI32(1e12));
+    try std.testing.expectEqual(std.math.minInt(i32), roundI32(-1e12));
+    try std.testing.expectEqual(std.math.maxInt(i32), roundI32(std.math.inf(f64)));
+    try std.testing.expectEqual(@as(i32, 0), roundI32(std.math.nan(f64)));
 }

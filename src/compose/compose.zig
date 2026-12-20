@@ -842,7 +842,10 @@ pub const ComposeSource = struct {
     /// cell, and a host calling this per frame measured 48% of render-thread CPU
     /// during a pinch on Android. Cells at reach 0 never win (a coarser cell's
     /// fill-up covers them), and descending order means the first is the last.
+    /// A point that is not finite, or outside lon ±180 / lat ±90, covers no
+    /// chart and gives loop_max.
     pub fn maxZoomAt(self: *const ComposeSource, lon: f64, lat: f64) u8 {
+        if (!(lon >= -180 and lon <= 180 and lat >= -90 and lat <= 90)) return self.loop_max;
         const px: i64 = @intFromFloat(lon * 1e7);
         const py: i64 = @intFromFloat(lat * 1e7);
         for (self.mz_order) |ci| {

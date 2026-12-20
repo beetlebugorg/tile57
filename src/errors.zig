@@ -43,6 +43,7 @@ pub fn describe(e: anyerror) []const u8 {
         error.TooManyAttributes => "feature has too many attribute records",
         error.AttrTooDeep => "complex attributes nest too deep",
         error.TileGen => "tile generation failed",
+        error.InvalidView => "lon, lat and zoom must be finite, |lon| at most 36000, and width/height 1..16384",
         else => @errorName(e),
     };
 }
