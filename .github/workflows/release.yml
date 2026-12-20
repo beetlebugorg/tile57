@@ -40,13 +40,13 @@ jobs:
       - name: Install Zig
         uses: mlugg/setup-zig@v2
         with:
-          version: 0.16.0
+          version: 0.17.1
 
       # -Dversion puts the tag into the library: tile57_version(), tile57.version
       # and the CLI banner all report it. The build refuses a tag that is not a
       # semantic version.
       - name: Build
-        run: zig build -Dtarget=${{ matrix.target }} -Doptimize=ReleaseFast -Dversion="${GITHUB_REF_NAME#v}"
+        run: zig build -Dtarget=${{ matrix.target }} -Doptimize=fast -Dversion="${GITHUB_REF_NAME#v}"
 
       - name: Package
         run: scripts/package-release.sh "${GITHUB_REF_NAME#v}" "${{ matrix.target }}" "${{ matrix.deb }}"

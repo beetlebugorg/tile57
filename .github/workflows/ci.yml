@@ -9,7 +9,7 @@ on:
   pull_request:
 
 # libtile57 (the static lib linked into chartplotter's CGO binary) and the tile57
-# CLI are built with Zig 0.16. The nested submodules carry the IHO S-101 catalogues
+# CLI are built with Zig 0.17. The nested submodules carry the IHO S-101 catalogues
 # that are embedded at build time, so checkout must be recursive.
 #
 # chartplotter cross-compiles its CGO binary against this engine with `zig cc` for
@@ -28,10 +28,10 @@ jobs:
       - name: Install Zig
         uses: mlugg/setup-zig@v2
         with:
-          version: 0.16.0
+          version: 0.17.1
       - name: Format check
         run: zig fmt --check src/ tools/ build.zig
-      # Debug keeps the tests' safety checks. The matrix below covers ReleaseFast.
+      # Debug keeps the tests' safety checks. The matrix below covers the fast mode.
       - name: Build and test
         run: zig build install test
       # The full-engine wasm reactor (docs.yml ships it as the live demo).
@@ -55,9 +55,9 @@ jobs:
       - name: Install Zig
         uses: mlugg/setup-zig@v2
         with:
-          version: 0.16.0
+          version: 0.17.1
       # Builds libtile57.a + the tile57 CLI exe for the target. This is exactly
       # what chartplotter's `xbuild` invokes per target before linking the Go
       # binary, so a green matrix means the downstream cross-build will link.
       - name: Cross-compile ${{ matrix.target }}
-        run: zig build -Dtarget=${{ matrix.target }} -Doptimize=ReleaseFast
+        run: zig build -Dtarget=${{ matrix.target }} -Doptimize=fast

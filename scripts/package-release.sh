@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Stage a built tree into the release archive for one target, and — when a
 # Debian architecture is given — the matching .deb. Run it after
-# `zig build -Dtarget=<target> -Doptimize=ReleaseFast`; everything lands in
+# `zig build -Dtarget=<target> -Doptimize=fast`; everything lands in
 # dist/. Invoked per target by .github/workflows/release.yml.
 #
 # Usage: package-release.sh <version> <target> [deb-arch]

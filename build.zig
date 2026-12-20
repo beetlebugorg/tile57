@@ -368,14 +368,13 @@ pub fn build(b: *std.Build) void {
     const catalog = resolveCatalog(b) orelse return;
 
     const target = b.standardTargetOptions(.{});
-    // Default to ReleaseFast: the tile57 CLI is a compute-heavy baking tool, and a
-    // Debug build bakes ~2.6x slower (no inlining/hoisting/vectorisation). A plain
-    // `zig build` (gen-style.sh, ad-hoc bakes) should produce a fast binary; pass
-    // `-Doptimize=Debug` (or ReleaseSafe) for development. (The C++ host's
-    // libtile57.a already builds ReleaseFast explicitly via CMake / zig-build-lib.sh,
-    // which pass -Doptimize and so still work.) NB: not standardOptimizeOption's
-    // preferred_optimize_mode — that keeps the no-flag default at Debug and drops
-    // the -Doptimize option entirely.
+    // Default to the fast mode: the tile57 CLI is a compute-heavy baking tool,
+    // and a debug build bakes ~2.6x slower (no inlining/hoisting/vectorisation).
+    // A plain `zig build` (gen-style.sh, ad-hoc bakes) gives a fast binary; pass
+    // `-Doptimize=debug` (or safe) for development. zig-build-lib.sh maps the
+    // CMake mode names (ReleaseFast, ...) to these names. NB: not
+    // standardOptimizeOption's preferred_optimize_mode — that keeps the no-flag
+    // default at debug and drops the -Doptimize option entirely.
     sysroot_opt = b.option([]const u8, "sysroot", "SDK root for the libc headers of a non-macOS Apple target");
     const optimize = b.option(std.builtin.Optimize, "optimize", "Prioritize performance, safety, or binary size") orelse .fast;
 

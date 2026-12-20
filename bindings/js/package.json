@@ -37,7 +37,7 @@
     "README.md"
   ],
   "scripts": {
-    "build": "cd ../.. && zig build wasm-engine -Doptimize=ReleaseSmall && cp zig-out/bin/tile57-engine.wasm bindings/js/ && bindings/scripts/build-wasm.sh",
+    "build": "cd ../.. && zig build wasm-engine -Doptimize=small && cp zig-out/bin/tile57-engine.wasm bindings/js/ && bindings/scripts/build-wasm.sh",
     "prepack": "npm run build",
     "smoke": "node engine-smoke.mjs",
     "example": "node examples/generate.mjs"

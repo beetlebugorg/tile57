@@ -39,15 +39,15 @@ jobs:
       - name: Install Zig
         uses: mlugg/setup-zig@v2
         with:
-          version: 0.16.0
+          version: 0.17.1
 
       # The live demo: the full engine as wasm plus the demo page, staged
       # under static/demo-app/ and framed by the page demo/ of the plugin
       # docs/fm/tile57.tcl.
-      # GitHub Pages is https, so WebGPU is available to it. ReleaseSmall:
+      # GitHub Pages is https, so WebGPU is available to it. The small mode:
       # one third the download, and this workload runs just as fast.
       - name: Build wasm engine
-        run: zig build wasm-engine -Doptimize=ReleaseSmall
+        run: zig build wasm-engine -Doptimize=small
 
       - name: Stage demo
         run: |

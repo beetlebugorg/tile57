@@ -121,7 +121,7 @@ The JavaScript binding runs the full engine as WebAssembly, with a WASI host in 
 ### Build the engine
 
 ```sh
-zig build wasm-engine -Doptimize=ReleaseSmall
+zig build wasm-engine -Doptimize=small
 ```
 
 The build writes `zig-out/bin/tile57-engine.wasm`.

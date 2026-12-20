@@ -7,7 +7,14 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 ZIG="${ZIG:-zig}"
-OPT="${1:-ReleaseFast}"
+OPT="${1:-fast}"
+# Map the mode names of CMake hosts to the names of `zig build`.
+case "$OPT" in
+  Debug) OPT=debug ;;
+  ReleaseSafe) OPT=safe ;;
+  ReleaseFast) OPT=fast ;;
+  ReleaseSmall) OPT=small ;;
+esac
 
 cd "$ROOT"
 zbuild_args=("-Doptimize=$OPT")
