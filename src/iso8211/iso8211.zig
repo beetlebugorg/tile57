@@ -122,10 +122,25 @@ fn asciiInt(buf: []const u8) !usize {
         if (c == 0) return error.BadAsciiInt;
         if (c == ' ') continue;
         if (c < '0' or c > '9') return error.BadAsciiInt;
-        v = v * 10 + (c - '0');
+        // A count in a format control can be any length, so the value is
+        // checked: a number that does not fit in usize is an error.
+        v = std.math.mul(usize, v, 10) catch return error.BadAsciiInt;
+        v = std.math.add(usize, v, c - '0') catch return error.BadAsciiInt;
         any = true;
     }
     return if (any) v else 0;
+}
+
+/// True when the field at `position` with `length` bytes is inside `limit`
+/// bytes. The test has no addition, so it cannot overflow.
+fn inside(position: usize, length: usize, limit: usize) bool {
+    return length <= limit and position <= limit - length;
+}
+
+/// The end of a field (`position + length`), saturated at the largest usize.
+/// A saturated end is larger than any record, so a check after it fails.
+fn endOf(position: usize, length: usize) usize {
+    return std.math.add(usize, position, length) catch std.math.maxInt(usize);
 }
 
 fn asciiDigit(c: u8) !u8 {
@@ -159,7 +174,7 @@ fn parseDirectory(a: Allocator, leader: Leader, rec: []const u8) ![]DirectoryEnt
 fn parseFields(a: Allocator, entries: []DirectoryEntry, field_area: []const u8) ![]Field {
     var list = std.ArrayList(Field).empty;
     for (entries) |e| {
-        if (e.position + e.length > field_area.len) return error.FieldOutOfBounds;
+        if (!inside(e.position, e.length, field_area.len)) return error.FieldOutOfBounds;
         var data = field_area[e.position .. e.position + e.length];
         if (data.len > 0 and data[data.len - 1] == FT) data = data[0 .. data.len - 1];
         try list.append(a, .{ .tag = e.tag, .data = data });
@@ -174,7 +189,7 @@ fn parseFields(a: Allocator, entries: []DirectoryEntry, field_area: []const u8) 
 fn fieldAreaSizeFromDirectory(entries: []const DirectoryEntry) usize {
     var max: usize = 0;
     for (entries) |e| {
-        const end = e.position + e.length;
+        const end = endOf(e.position, e.length);
         if (end > max) max = end;
     }
     return max;
@@ -190,13 +205,13 @@ fn parseRecord(a: Allocator, bytes: []const u8, offset: usize) !struct { rec: Re
     if (leader.leader_id != 'D' and leader.leader_id != 'L') return error.BadLeader;
     // The directory occupies [24, field_area_start) regardless of record_length, so
     // parse it first, then recover a "length not stored" (==0) record's true length.
-    if (leader.field_area_start < 24 or offset + leader.field_area_start > bytes.len) return error.BadRecordLength;
+    if (leader.field_area_start < 24 or leader.field_area_start > bytes.len - offset) return error.BadRecordLength;
     const entries = try parseDirectory(a, leader, bytes[offset .. offset + leader.field_area_start]);
-    if (leader.record_length == 0) leader.record_length = leader.field_area_start + fieldAreaSizeFromDirectory(entries);
+    if (leader.record_length == 0) leader.record_length = std.math.add(usize, leader.field_area_start, fieldAreaSizeFromDirectory(entries)) catch return error.BadRecordLength;
     // A stored length shorter than the directory makes the field-area slice
     // below start past the end of the record. `validateRecord` already rejects
     // this. field_area_start >= 24 is established above.
-    if (leader.record_length < leader.field_area_start or offset + leader.record_length > bytes.len) return error.BadRecordLength;
+    if (leader.record_length < leader.field_area_start or leader.record_length > bytes.len - offset) return error.BadRecordLength;
     const rec_bytes = bytes[offset .. offset + leader.record_length];
     const field_area = rec_bytes[leader.field_area_start..];
     const fields = try parseFields(a, entries, field_area);
@@ -246,33 +261,50 @@ pub fn parseSubfields(a: Allocator, fmt_in: []const u8) ![]SubfieldDef {
     if (fmt.len == 0) return list.items;
     if (fmt[0] == '(') fmt = fmt[1..];
     if (fmt.len > 0 and fmt[fmt.len - 1] == ')') fmt = fmt[0 .. fmt.len - 1];
-    try parseFmtList(a, &list, fmt);
+    var budget: usize = MAX_FMT_STEPS;
+    try parseFmtList(a, &list, fmt, 0, &budget);
     return list.items;
 }
 
+/// The deepest nesting of groups in a format control. Real DDRs nest one or
+/// two levels.
+const MAX_FMT_DEPTH = 8;
+/// The most subfield definitions that one format control expands to.
+const MAX_SUBFIELDS = 4096;
+/// The most steps (one per expanded group or subfield) of one expansion. It
+/// bounds the work of repeated empty groups, which add no subfield.
+const MAX_FMT_STEPS = 65536;
+
 /// Parse one comma-separated format list into `list`, recursing into parenthesized
-/// groups. Each recursion consumes a shorter (parens-stripped) slice, so it terminates.
-fn parseFmtList(a: Allocator, list: *std.ArrayList(SubfieldDef), fmt: []const u8) !void {
+/// groups. Each recursion consumes a shorter (parens-stripped) slice, so it
+/// terminates. `depth` is the nesting level, and `budget` counts the steps that
+/// are left; a format past either limit, or past MAX_SUBFIELDS, is an error.
+fn parseFmtList(a: Allocator, list: *std.ArrayList(SubfieldDef), fmt: []const u8, depth: usize, budget: *usize) !void {
+    if (depth > MAX_FMT_DEPTH) return error.FormatTooDeep;
     var i: usize = 0;
     while (i < fmt.len) {
         // optional leading repeat count, e.g. "2A(3)", "3I", "2(A,I)"
         var repeat: usize = 1;
         const rstart = i;
         while (i < fmt.len and fmt[i] >= '0' and fmt[i] <= '9') i += 1;
-        if (i > rstart) repeat = asciiInt(fmt[rstart..i]) catch 1;
+        if (i > rstart) repeat = asciiInt(fmt[rstart..i]) catch return error.FormatTooLarge;
+        if (repeat > MAX_SUBFIELDS) return error.FormatTooLarge;
         if (i >= fmt.len) break;
 
         if (fmt[i] == '(') {
             // A nested group: find its balanced ')' and expand its contents `repeat` times.
             const gstart = i + 1;
-            var depth: usize = 1;
+            var open: usize = 1;
             var j = gstart;
-            while (j < fmt.len and depth > 0) : (j += 1) {
-                if (fmt[j] == '(') depth += 1 else if (fmt[j] == ')') depth -= 1;
+            while (j < fmt.len and open > 0) : (j += 1) {
+                if (fmt[j] == '(') open += 1 else if (fmt[j] == ')') open -= 1;
             }
-            const inner = fmt[gstart .. j - @intFromBool(depth == 0)]; // drop the closing ')'
+            const inner = fmt[gstart .. j - @intFromBool(open == 0)]; // drop the closing ')'
             var k: usize = 0;
-            while (k < repeat) : (k += 1) try parseFmtList(a, list, inner);
+            while (k < repeat) : (k += 1) {
+                try step(budget);
+                try parseFmtList(a, list, inner, depth + 1, budget);
+            }
             i = j;
         } else {
             const ftype = fmt[i];
@@ -288,10 +320,19 @@ fn parseFmtList(a: Allocator, list: *std.ArrayList(SubfieldDef), fmt: []const u8
                 if (i < fmt.len) i += 1; // skip ')'
             }
             var k: usize = 0;
-            while (k < repeat) : (k += 1) try list.append(a, .{ .format_type = ftype, .width = width });
+            while (k < repeat) : (k += 1) {
+                try step(budget);
+                if (list.items.len >= MAX_SUBFIELDS) return error.FormatTooLarge;
+                try list.append(a, .{ .format_type = ftype, .width = width });
+            }
         }
         if (i < fmt.len and fmt[i] == ',') i += 1;
     }
+}
+
+fn step(budget: *usize) !void {
+    if (budget.* == 0) return error.FormatTooLarge;
+    budget.* -= 1;
 }
 
 // ---- allocation-free lazy reader ---------------------------------------
@@ -319,7 +360,7 @@ fn directoryExtent(rec: []const u8, leader: Leader) usize {
         const length = asciiInt(rec[o .. o + leader.size_of_field_length]) catch break;
         o += leader.size_of_field_length;
         const position = asciiInt(rec[o .. o + leader.size_of_field_position]) catch break;
-        if (position + length > extent) extent = position + length;
+        extent = @max(extent, endOf(position, length));
     }
     return extent;
 }
@@ -368,7 +409,7 @@ pub const RecordView = struct {
                 const length = asciiInt(base[o .. o + L.size_of_field_length]) catch return null;
                 o += L.size_of_field_length;
                 const position = asciiInt(base[o .. o + L.size_of_field_position]) catch return null;
-                if (position + length > field_area.len) continue;
+                if (!inside(position, length, field_area.len)) continue;
                 var data = field_area[position .. position + length];
                 if (data.len > 0 and data[data.len - 1] == FT) data = data[0 .. data.len - 1];
                 return .{ .tag = tag, .data = data };
@@ -397,7 +438,7 @@ pub const RecordView = struct {
             const length = asciiInt(self.base[o .. o + L.size_of_field_length]) catch return result;
             o += L.size_of_field_length;
             const position = asciiInt(self.base[o .. o + L.size_of_field_position]) catch return result;
-            if (std.mem.eql(u8, etag, tag) and position + length <= field_area.len) {
+            if (std.mem.eql(u8, etag, tag) and inside(position, length, field_area.len)) {
                 var data = field_area[position .. position + length];
                 if (data.len > 0 and data[data.len - 1] == FT) data = data[0 .. data.len - 1];
                 result = data; // last match wins
@@ -415,14 +456,14 @@ pub const RecordIterator = struct {
     off: usize = 0,
 
     pub fn next(self: *RecordIterator) ?RecordView {
-        if (self.off + 24 > self.bytes.len) return null;
+        if (self.bytes.len - self.off < 24) return null;
         const rest = self.bytes[self.off..];
         var leader = Leader.parse(rest) catch return null;
         if (leader.leader_id != 'D' and leader.leader_id != 'L') return null; // padding / malformed
-        if (leader.field_area_start < 24 or self.off + leader.field_area_start > self.bytes.len) return null;
+        if (leader.field_area_start < 24 or leader.field_area_start > rest.len) return null;
         if (leader.record_length == 0)
-            leader.record_length = leader.field_area_start + directoryExtent(rest, leader);
-        if (leader.record_length < 24 or self.off + leader.record_length > self.bytes.len) return null;
+            leader.record_length = std.math.add(usize, leader.field_area_start, directoryExtent(rest, leader)) catch return null;
+        if (leader.record_length < 24 or leader.record_length > rest.len) return null;
         const base = rest[0..leader.record_length];
         self.off += leader.record_length;
         return .{ .base = base, .leader = leader };
@@ -461,7 +502,7 @@ fn validateRecord(bytes: []const u8, offset: usize, fields_out: ?*FieldBuf) !str
     // record_length 0 on a non-'D'/'L' leader is trailing padding => end of records.
     if (leader.record_length == 0 and leader.leader_id != 'D' and leader.leader_id != 'L') return error.EndOfRecords;
     if (leader.leader_id != 'D' and leader.leader_id != 'L') return error.BadLeader;
-    if (leader.field_area_start < 24 or offset + leader.field_area_start > bytes.len) return error.BadRecordLength;
+    if (leader.field_area_start < 24 or leader.field_area_start > bytes.len - offset) return error.BadRecordLength;
     const dir = bytes[offset .. offset + leader.field_area_start];
     const entry_len = @as(usize, leader.size_of_field_tag) + leader.size_of_field_length + leader.size_of_field_position;
     const dir_end = leader.field_area_start;
@@ -478,7 +519,7 @@ fn validateRecord(bytes: []const u8, offset: usize, fields_out: ?*FieldBuf) !str
         const length = try asciiInt(dir[o .. o + leader.size_of_field_length]);
         o += leader.size_of_field_length;
         const position = try asciiInt(dir[o .. o + leader.size_of_field_position]);
-        if (position + length > extent) extent = position + length;
+        extent = @max(extent, endOf(position, length));
         if (fields_out != null) {
             if (nent < FieldBuf.cap) {
                 dirents[nent] = .{ .tag = tag, .length = length, .position = position };
@@ -486,8 +527,8 @@ fn validateRecord(bytes: []const u8, offset: usize, fields_out: ?*FieldBuf) !str
             } else truncated = true;
         }
     }
-    if (leader.record_length == 0) leader.record_length = leader.field_area_start + extent;
-    if (leader.record_length < leader.field_area_start or offset + leader.record_length > bytes.len) return error.BadRecordLength;
+    if (leader.record_length == 0) leader.record_length = std.math.add(usize, leader.field_area_start, extent) catch return error.BadRecordLength;
+    if (leader.record_length < leader.field_area_start or leader.record_length > bytes.len - offset) return error.BadRecordLength;
     if (extent > leader.record_length - leader.field_area_start) return error.FieldOutOfBounds;
     if (fields_out) |fb| {
         // Materialize the field slices now that the record length (and with it
@@ -700,6 +741,148 @@ test "parse a synthesized minimal ISO 8211 file" {
     try std.testing.expectEqualStrings("Test field", fc.name);
     try std.testing.expectEqual(@as(usize, 1), fc.subfields.len);
     try std.testing.expectEqual(@as(u8, 'A'), fc.subfields[0].format_type);
+}
+
+/// A small file: a DDR that gives field TEST the format control `fmt`, and
+/// one data record with TEST = "HELLO". Test inputs only.
+fn testFile(a: Allocator, fmt: []const u8) ![]u8 {
+    var buf = std.ArrayList(u8).empty;
+    errdefer buf.deinit(a);
+    var def = std.ArrayList(u8).empty;
+    defer def.deinit(a);
+    try def.appendSlice(a, "000000000Test field" ++ [_]u8{UT} ++ [_]u8{UT});
+    try def.appendSlice(a, fmt);
+    try writeRecord(a, &buf, 'L', &.{
+        .{ .tag = "0000", .data = "0000;&   " },
+        .{ .tag = "TEST", .data = def.items },
+    });
+    try writeRecord(a, &buf, 'D', &.{.{ .tag = "TEST", .data = "HELLO" }});
+    return buf.toOwnedSlice(a);
+}
+
+test "asciiInt refuses a number that does not fit in usize" {
+    try std.testing.expectError(error.BadAsciiInt, asciiInt("99999999999999999999999999"));
+    try std.testing.expectEqual(@as(usize, 123), try asciiInt(" 123"));
+}
+
+test "a deeply nested format control is refused" {
+    const a = std.testing.allocator;
+    var fmt = std.ArrayList(u8).empty;
+    defer fmt.deinit(a);
+    try fmt.appendNTimes(a, '(', 10_000);
+    try fmt.append(a, 'A');
+    try fmt.appendNTimes(a, ')', 10_000);
+    var arena = std.heap.ArenaAllocator.init(a);
+    defer arena.deinit();
+    try std.testing.expectError(error.FormatTooDeep, parseSubfields(arena.allocator(), fmt.items));
+    const bytes = try testFile(a, fmt.items);
+    defer a.free(bytes);
+    try std.testing.expectError(error.FormatTooDeep, parse(a, bytes));
+    // Two levels, as real DDRs have, still parse.
+    const ok = try parseSubfields(arena.allocator(), "(A,(2(A,I)))");
+    try std.testing.expectEqual(@as(usize, 5), ok.len);
+}
+
+test "a huge repeat count in a format control is refused" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    for ([_][]const u8{
+        "(999999999A)",
+        "(999999999(A))",
+        "(99999999999999999999999999A)",
+        "(4000(4000(A)))",
+        "(4000(4000(4000(4000()))))",
+    }) |fmt| {
+        try std.testing.expectError(error.FormatTooLarge, parseSubfields(a, fmt));
+    }
+    try std.testing.expectEqual(@as(usize, 4096), (try parseSubfields(a, "(4096A)")).len);
+}
+
+test "a directory entry past the end of the record is refused" {
+    const a = std.testing.allocator;
+    const good = try testFile(a, "(A)");
+    defer a.free(good);
+    const ddr_len = try asciiInt(good[0..5]);
+    const bad = try a.dupe(u8, good);
+    defer a.free(bad);
+    // The position of the one entry of the data record: past the field area.
+    @memcpy(bad[ddr_len + 24 + 4 + 3 ..][0..4], "9999");
+    try std.testing.expectError(error.FieldOutOfBounds, parse(a, bad));
+    try std.testing.expectError(error.FieldOutOfBounds, validate(bad));
+    var it = iterate(bad);
+    _ = it.next().?;
+    try std.testing.expect(it.next().?.field("TEST") == null);
+    // The same with a length that the leader says is not stored.
+    @memcpy(bad[ddr_len..][0..5], "00000");
+    try std.testing.expectError(error.BadRecordLength, parse(a, bad));
+}
+
+test "a leader with 9-digit directory fields cannot overflow the checks" {
+    var buf: [24 + 4 + 9 + 9 + 1 + 2]u8 = undefined;
+    @memset(&buf, ' ');
+    @memcpy(buf[0..5], "00000");
+    buf[5] = '3';
+    buf[6] = 'D';
+    buf[8] = '1';
+    @memcpy(buf[10..12], "09");
+    @memcpy(buf[12..17], "00047");
+    buf[20] = '9';
+    buf[21] = '9';
+    buf[22] = '0';
+    buf[23] = '4';
+    @memcpy(buf[24..28], "TEST");
+    @memcpy(buf[28..37], "999999999");
+    @memcpy(buf[37..46], "999999999");
+    buf[46] = FT;
+    buf[47] = 'x';
+    buf[48] = FT;
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    try std.testing.expectError(error.BadRecordLength, parseRecord(arena.allocator(), &buf, 0));
+    try std.testing.expectError(error.BadRecordLength, validate(&buf));
+    var it = iterate(&buf);
+    try std.testing.expect(it.next() == null);
+}
+
+test "parse and validate fail cleanly on each truncation and on random byte changes" {
+    const a = std.testing.allocator;
+    const good = try testFile(a, "(A,I(4),2(b11,A))");
+    defer a.free(good);
+    const check = struct {
+        fn run(gpa: Allocator, bytes: []const u8) void {
+            if (parse(gpa, bytes)) |f| {
+                var ff = f;
+                ff.deinit();
+            } else |_| {}
+            validate(bytes) catch {};
+            var it = iterate(bytes);
+            var n: usize = 0;
+            while (it.next()) |r| : (n += 1) {
+                _ = r.field("TEST");
+                var fi = r.fields();
+                while (fi.next()) |_| {}
+                if (n > 100) break;
+            }
+        }
+    }.run;
+    for (0..good.len) |n| check(a, good[0..n]);
+    var prng = std.Random.DefaultPrng.init(0x8211_0607);
+    const r = prng.random();
+    const buf = try a.alloc(u8, good.len);
+    defer a.free(buf);
+    const digits = "0123456789 ()A,";
+    for (0..4000) |_| {
+        @memcpy(buf, good);
+        const k = r.intRangeAtMost(usize, 1, 4);
+        for (0..k) |_| {
+            const at = r.uintLessThan(usize, buf.len);
+            // Half of the changes write a digit or a format byte, so that the
+            // numeric fields and the format control get values that parse.
+            buf[at] = if (r.boolean()) digits[r.uintLessThan(usize, digits.len)] else r.int(u8);
+        }
+        check(a, buf[0..r.uintAtMost(usize, buf.len)]);
+    }
 }
 
 // Test helper: write a record (leader+directory+field area) with tag size 4,
