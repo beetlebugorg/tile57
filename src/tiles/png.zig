@@ -23,7 +23,27 @@ const flate = std.compress.flate;
 
 const SIGNATURE = [_]u8{ 0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n' };
 
+/// The largest width or height that the decoder reads. A tile is 256
+/// or 512 pixels on a side, so this bound leaves a wide margin.
+pub const MAX_DIM: u32 = 16384;
+/// The largest count of pixels in one image (64 MiB of RGBA8). The decoder
+/// checks it before it allocates, so a small file cannot ask for a large buffer.
+pub const MAX_PIXELS: u64 = 16 * 1024 * 1024;
+/// The largest length of one chunk, from the PNG format.
+const MAX_CHUNK: usize = 0x7fff_ffff;
+
+/// The byte count of an RGBA8 image of `w` by `h`, or null when a side is zero
+/// or the image is larger than the limits above.
+fn imageBytes(w: u32, h: u32) ?usize {
+    if (w == 0 or h == 0 or w > MAX_DIM or h > MAX_DIM) return null;
+    const px = @as(u64, w) * h;
+    if (px > MAX_PIXELS) return null;
+    return std.math.cast(usize, px * 4);
+}
+
 fn writeChunk(a: Allocator, out: *std.ArrayList(u8), kind: *const [4]u8, data: []const u8) !void {
+    // A PNG chunk length is at most 2^31 - 1.
+    if (data.len > MAX_CHUNK) return error.ImageTooLarge;
     var be: [4]u8 = undefined;
     std.mem.writeInt(u32, &be, @intCast(data.len), .big);
     try out.appendSlice(a, &be);
@@ -52,7 +72,11 @@ pub fn encodeRgbaFast(a: Allocator, rgba: []const u8, w: u32, h: u32) ![]u8 {
 }
 
 fn encode(a: Allocator, rgba: []const u8, w: u32, h: u32, level: flate.Compress.Options) ![]u8 {
-    std.debug.assert(rgba.len == @as(usize, w) * h * 4);
+    // The encoder takes any size whose byte count fits in usize. The limits of
+    // the decoder apply only to untrusted input.
+    const px = std.math.mul(usize, w, h) catch return error.ImageTooLarge;
+    const size = std.math.mul(usize, px, 4) catch return error.ImageTooLarge;
+    if (w == 0 or h == 0 or rgba.len != size) return error.BadBufferSize;
 
     var out = std.ArrayList(u8).empty;
     errdefer out.deinit(a);
@@ -69,7 +93,7 @@ fn encode(a: Allocator, rgba: []const u8, w: u32, h: u32, level: flate.Compress.
     try writeChunk(a, &out, "IHDR", &ihdr);
 
     // Filter-0 scanlines: 0x00 + row bytes, zlib-compressed into one IDAT.
-    var raw = try std.ArrayList(u8).initCapacity(a, (@as(usize, w) * 4 + 1) * h);
+    var raw = try std.ArrayList(u8).initCapacity(a, size + h);
     defer raw.deinit(a);
     const stride = @as(usize, w) * 4;
     for (0..h) |y| {
@@ -91,8 +115,11 @@ fn encode(a: Allocator, rgba: []const u8, w: u32, h: u32, level: flate.Compress.
 // ---- decode ------------------------------------------------------------------
 
 pub const DecodeError = error{
-    /// Not a PNG at all, or truncated before the pixels.
+    /// Not a PNG at all, truncated, a bad chunk length or CRC, or pixel data
+    /// that does not inflate to the image.
     NotPng,
+    /// A zero side, a side over MAX_DIM, or more than MAX_PIXELS pixels.
+    ImageTooLarge,
     /// A PNG, but not 8-bit truecolor+alpha non-interlaced — the only shape the
     /// tile path produces (see the module comment).
     UnsupportedPng,
@@ -115,19 +142,31 @@ pub fn decodeRgba(a: Allocator, bytes: []const u8) DecodeError!Image {
     defer idat.deinit(a);
 
     var p: usize = SIGNATURE.len;
-    while (p + 8 <= bytes.len) {
+    var first = true;
+    while (bytes.len - p >= 8) {
         const len: usize = std.mem.readInt(u32, bytes[p..][0..4], .big);
+        if (len > MAX_CHUNK) return DecodeError.NotPng;
         const kind = bytes[p + 4 ..][0..4];
         const body_at = p + 8;
-        if (body_at + len + 4 > bytes.len) return DecodeError.NotPng; // truncated chunk (+CRC)
+        // The body and its 4-byte CRC must fit in the bytes that are left.
+        const left = bytes.len - body_at;
+        if (left < 4 or len > left - 4) return DecodeError.NotPng;
         const body = bytes[body_at..][0..len];
-        if (std.mem.eql(u8, kind, "IHDR")) {
-            if (len < 13) return DecodeError.NotPng;
+        var crc = std.hash.Crc32.init();
+        crc.update(kind);
+        crc.update(body);
+        if (crc.final() != std.mem.readInt(u32, bytes[body_at + len ..][0..4], .big)) return DecodeError.NotPng;
+        const is_ihdr = std.mem.eql(u8, kind, "IHDR");
+        // IHDR is the first chunk, and there is only one.
+        if (first != is_ihdr) return DecodeError.NotPng;
+        first = false;
+        if (is_ihdr) {
+            if (len != 13) return DecodeError.NotPng;
             w = std.mem.readInt(u32, body[0..4], .big);
             h = std.mem.readInt(u32, body[4..8], .big);
             // depth 8 / colour 6 / deflate / filter method 0 / no interlace.
             if (body[8] != 8 or body[9] != 6 or body[10] != 0 or body[11] != 0 or body[12] != 0) return DecodeError.UnsupportedPng;
-            if (w == 0 or h == 0) return DecodeError.NotPng;
+            if (imageBytes(w, h) == null) return DecodeError.ImageTooLarge;
             seen_ihdr = true;
         } else if (std.mem.eql(u8, kind, "IDAT")) {
             try idat.appendSlice(a, body);
@@ -137,11 +176,12 @@ pub fn decodeRgba(a: Allocator, bytes: []const u8) DecodeError!Image {
     if (!seen_ihdr or idat.items.len == 0) return DecodeError.NotPng;
 
     const stride = @as(usize, w) * 4;
-    const rgba = try a.alloc(u8, stride * h);
+    const rgba = try a.alloc(u8, imageBytes(w, h).?);
     errdefer a.free(rgba);
 
     // Inflate into the filtered scanlines (each is one filter byte + a row), then
-    // unfilter in place. Reading row by row keeps peak memory at one row of
+    // unfilter in place. The decoder reads exactly h rows of stride + 1 bytes,
+    // so the inflated output never exceeds the image. Reading row by row keeps peak memory at one row of
     // filtered bytes rather than a second full-image buffer.
     var reader = std.Io.Reader.fixed(idat.items);
     var work: [flate.max_window_len]u8 = undefined;
@@ -259,6 +299,7 @@ test "decodeRgba refuses what it cannot read" {
     const bad = try a.dupe(u8, bytes);
     defer a.free(bad);
     bad[25] = 0; // IHDR colour type: truecolor+alpha -> greyscale
+    std.mem.writeInt(u32, bad[29..33], std.hash.Crc32.hash(bad[12..29]), .big);
     try std.testing.expectError(DecodeError.UnsupportedPng, decodeRgba(a, bad));
 }
 
@@ -270,6 +311,132 @@ test "encodeRgba is deterministic" {
     const two = try encodeRgba(a, &rgba, 4, 4);
     defer a.free(two);
     try std.testing.expectEqualSlices(u8, one, two);
+}
+
+/// A PNG with the IHDR of `w` by `h` RGBA8 and one IDAT of `raw` (filtered
+/// scanlines), compressed when `deflate` is true. Test inputs only.
+fn testPng(a: Allocator, w: u32, h: u32, raw: []const u8, deflate: bool) ![]u8 {
+    var out = std.ArrayList(u8).empty;
+    errdefer out.deinit(a);
+    try out.appendSlice(a, &SIGNATURE);
+    var ihdr: [13]u8 = .{ 0, 0, 0, 0, 0, 0, 0, 0, 8, 6, 0, 0, 0 };
+    std.mem.writeInt(u32, ihdr[0..4], w, .big);
+    std.mem.writeInt(u32, ihdr[4..8], h, .big);
+    try writeChunk(a, &out, "IHDR", &ihdr);
+    if (deflate) {
+        var zout = std.Io.Writer.Allocating.init(a);
+        defer zout.deinit();
+        var work: [flate.max_window_len]u8 = undefined;
+        var c = try flate.Compress.init(&zout.writer, &work, .zlib, flate.Compress.Options.default);
+        try c.writer.writeAll(raw);
+        try c.finish();
+        try writeChunk(a, &out, "IDAT", zout.written());
+    } else try writeChunk(a, &out, "IDAT", raw);
+    try writeChunk(a, &out, "IEND", "");
+    return out.toOwnedSlice(a);
+}
+
+test "decodeRgba refuses a zero or a huge size before it allocates" {
+    const a = std.testing.allocator;
+    const raw = [_]u8{ 0, 1, 2, 3, 4 };
+    for ([_][2]u32{ .{ 0, 1 }, .{ 1, 0 }, .{ MAX_DIM + 1, 1 }, .{ 0xffff_ffff, 0xffff_ffff }, .{ MAX_DIM, MAX_DIM } }) |d| {
+        const bytes = try testPng(a, d[0], d[1], &raw, true);
+        defer a.free(bytes);
+        try std.testing.expectError(DecodeError.ImageTooLarge, decodeRgba(a, bytes));
+    }
+}
+
+test "decodeRgba refuses a truncated IDAT" {
+    const a = std.testing.allocator;
+    const raw: [(1 + 4 * 4) * 4]u8 = @splat(0);
+    const good = try testPng(a, 4, 4, &raw, true);
+    defer a.free(good);
+    // The zlib stream of the IDAT, cut in half, in a PNG with correct CRCs.
+    const idat_len = std.mem.readInt(u32, good[33..37], .big);
+    const cut = try testPng(a, 4, 4, good[41..][0 .. idat_len / 2], false);
+    defer a.free(cut);
+    try std.testing.expectError(DecodeError.NotPng, decodeRgba(a, cut));
+    // Pixel data that inflates to fewer rows than the image has.
+    const short = try testPng(a, 4, 8, &raw, true);
+    defer a.free(short);
+    try std.testing.expectError(DecodeError.NotPng, decodeRgba(a, short));
+}
+
+test "decodeRgba refuses a chunk length past the end, and a bad CRC" {
+    const a = std.testing.allocator;
+    const rgba = [_]u8{ 1, 2, 3, 4 };
+    const good = try encodeRgba(a, &rgba, 1, 1);
+    defer a.free(good);
+    const bad = try a.dupe(u8, good);
+    defer a.free(bad);
+    for ([_]u32{ 0xffff_ffff, 0x7fff_ffff, 0xffff_fff0, @intCast(good.len) }) |len| {
+        std.mem.writeInt(u32, bad[33..37], len, .big); // the IDAT length
+        try std.testing.expectError(DecodeError.NotPng, decodeRgba(a, bad));
+    }
+    @memcpy(bad, good);
+    bad[bad.len - 13] ^= 1; // the last byte of the IDAT body
+    try std.testing.expectError(DecodeError.NotPng, decodeRgba(a, bad));
+}
+
+test "decodeRgba refuses an IDAT before IHDR, and a second IHDR" {
+    const a = std.testing.allocator;
+    var out = std.ArrayList(u8).empty;
+    defer out.deinit(a);
+    try out.appendSlice(a, &SIGNATURE);
+    try writeChunk(a, &out, "IDAT", "x");
+    try writeChunk(a, &out, "IEND", "");
+    try std.testing.expectError(DecodeError.NotPng, decodeRgba(a, out.items));
+    const rgba = [_]u8{ 1, 2, 3, 4 };
+    const good = try encodeRgba(a, &rgba, 1, 1);
+    defer a.free(good);
+    out.clearRetainingCapacity();
+    try out.appendSlice(a, good[0 .. 8 + 25]);
+    try out.appendSlice(a, good[8..]); // IHDR again, then IDAT and IEND
+    try std.testing.expectError(DecodeError.NotPng, decodeRgba(a, out.items));
+}
+
+test "decodeRgba refuses a filter type over 4" {
+    const a = std.testing.allocator;
+    const raw = [_]u8{ 5, 1, 2, 3, 4 };
+    const bytes = try testPng(a, 1, 1, &raw, true);
+    defer a.free(bytes);
+    try std.testing.expectError(DecodeError.UnsupportedPng, decodeRgba(a, bytes));
+    const raw2 = [_]u8{ 0xff, 1, 2, 3, 4 };
+    const bytes2 = try testPng(a, 1, 1, &raw2, true);
+    defer a.free(bytes2);
+    try std.testing.expectError(DecodeError.UnsupportedPng, decodeRgba(a, bytes2));
+}
+
+test "decodeRgba fails cleanly on each truncation and on random byte changes" {
+    const a = std.testing.allocator;
+    var rgba: [6 * 3 * 4]u8 = undefined;
+    for (&rgba, 0..) |*b, i| b.* = @intCast(i * 37 % 256);
+    const good = try encodeRgba(a, &rgba, 6, 3);
+    defer a.free(good);
+    for (0..good.len) |n| {
+        if (decodeRgba(a, good[0..n])) |img| a.free(img.rgba) else |_| {}
+    }
+    var prng = std.Random.DefaultPrng.init(0x7113_57);
+    const r = prng.random();
+    const buf = try a.alloc(u8, good.len);
+    defer a.free(buf);
+    for (0..4000) |_| {
+        @memcpy(buf, good);
+        const k = r.intRangeAtMost(usize, 1, 4);
+        for (0..k) |_| buf[r.uintLessThan(usize, buf.len)] = r.int(u8);
+        const n = r.uintAtMost(usize, buf.len);
+        if (decodeRgba(a, buf[0..n])) |img| {
+            try std.testing.expect(img.rgba.len == @as(usize, img.w) * img.h * 4);
+            a.free(img.rgba);
+        } else |_| {}
+    }
+}
+
+test "encodeRgba refuses a buffer of the wrong size" {
+    const a = std.testing.allocator;
+    const rgba = [_]u8{ 1, 2, 3 };
+    try std.testing.expectError(error.BadBufferSize, encodeRgba(a, &rgba, 1, 1));
+    try std.testing.expectError(error.BadBufferSize, encodeRgba(a, &rgba, 0, 1));
 }
 
 /// The bytes of `s`, `n` times, at comptime. Test inputs only.
