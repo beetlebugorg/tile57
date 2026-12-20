@@ -264,10 +264,21 @@ test "decodeRgba refuses what it cannot read" {
 
 test "encodeRgba is deterministic" {
     const a = std.testing.allocator;
-    const rgba = [_]u8{ 1, 2, 3, 4 } ** 16;
+    const rgba = comptime repeat(&[_]u8{ 1, 2, 3, 4 }, 16).*;
     const one = try encodeRgba(a, &rgba, 4, 4);
     defer a.free(one);
     const two = try encodeRgba(a, &rgba, 4, 4);
     defer a.free(two);
     try std.testing.expectEqualSlices(u8, one, two);
+}
+
+/// The bytes of `s`, `n` times, at comptime. Test inputs only.
+fn repeat(comptime s: []const u8, comptime n: usize) *const [s.len * n]u8 {
+    comptime {
+        @setEvalBranchQuota(100_000);
+        var buf: [s.len * n]u8 = undefined;
+        for (0..n) |i| @memcpy(buf[i * s.len ..][0..s.len], s);
+        const out = buf;
+        return &out;
+    }
 }

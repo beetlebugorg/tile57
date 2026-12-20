@@ -13,8 +13,8 @@ pub fn run(io: std.Io, a: std.mem.Allocator, args: []const [:0]const u8) !void {
     const data = try std.Io.Dir.cwd().readFileAlloc(io, args[2], a, .unlimited);
     var r = try engine.pmtiles.Reader.init(a, data);
     defer r.deinit();
-    var counts = [_]usize{0} ** 25;
-    var sizes = [_]u64{0} ** 25;
+    var counts: [25]usize = @splat(0);
+    var sizes: [25]u64 = @splat(0);
     const zoomOf = struct {
         fn f(tid: u64) u8 {
             var acc: u64 = 0;

@@ -326,7 +326,7 @@ test "PdfCanvas: valid skeleton, paths + strokes + pattern, deterministic" {
     const a = arena.allocator();
 
     var docs: [2][]u8 = undefined;
-    const cell = [_]u8{ 255, 0, 0, 255 } ++ ([_]u8{ 0, 0, 0, 0 } ** 3);
+    const cell = [_]u8{ 255, 0, 0, 255 } ++ @as([12]u8, @splat(0));
     const pat = cv.Pattern{ .w = 2, .h = 2, .rgba = &cell };
     for (0..2) |i| {
         var pdf = PdfCanvas.init(a, 200, 100);

@@ -86,7 +86,7 @@ const Status = enum(c_int) { ok = 0, badarg, io, parse, nomem, unsupported, rend
 const ERROR_MSG_MAX = 256;
 const CError = extern struct { status: c_int, message: [ERROR_MSG_MAX]u8 };
 
-const OK: c_int = @intFromEnum(Status.ok);
+const OK: c_int = @backingInt(Status.ok);
 
 // Map an engine error (errors.Error) to a tile57_status. std IO errors that can
 // surface directly from file ops map to .io; anything unrecognised is .internal.
@@ -119,7 +119,7 @@ fn statusOf(e: anyerror) Status {
 // message; the message is copied, truncated to fit, and NUL-terminated.
 fn setError(err: ?*CError, status: Status, msg: []const u8) void {
     const dst = err orelse return;
-    dst.status = @intFromEnum(status);
+    dst.status = @backingInt(status);
     const n = @min(msg.len, ERROR_MSG_MAX - 1);
     @memcpy(dst.message[0..n], msg[0..n]);
     dst.message[n] = 0;
@@ -130,7 +130,7 @@ fn setError(err: ?*CError, status: Status, msg: []const u8) void {
 fn fail(err: ?*CError, e: anyerror) c_int {
     const s = statusOf(e);
     setError(err, s, errors.describe(e));
-    return @intFromEnum(s);
+    return @backingInt(s);
 }
 
 // Like fail, but prefix the message with a context string (e.g. the file path):
@@ -138,7 +138,7 @@ fn fail(err: ?*CError, e: anyerror) c_int {
 fn failCtx(err: ?*CError, e: anyerror, context: []const u8) c_int {
     const s = statusOf(e);
     if (err) |dst| {
-        dst.status = @intFromEnum(s);
+        dst.status = @backingInt(s);
         const msg = std.fmt.bufPrint(dst.message[0 .. ERROR_MSG_MAX - 1], "{s}: {s}", .{ context, errors.describe(e) }) catch blk: {
             // Context + reason overflowed the buffer; keep the reason alone.
             const r = errors.describe(e);
@@ -148,13 +148,13 @@ fn failCtx(err: ?*CError, e: anyerror, context: []const u8) c_int {
         };
         dst.message[msg.len] = 0;
     }
-    return @intFromEnum(s);
+    return @backingInt(s);
 }
 
 // Report a specific status with a literal message.
 fn failWith(err: ?*CError, status: Status, msg: []const u8) c_int {
     setError(err, status, msg);
-    return @intFromEnum(status);
+    return @backingInt(status);
 }
 
 // Validate + zero a (bytes, len) out-parameter pair. Every buffer-returning
@@ -198,14 +198,14 @@ const bad_out = "out/out_len must not be null";
 /// Return a static, human-readable string for a tile57_status.
 export fn tile57_status_str(status: c_int) callconv(.c) [*:0]const u8 {
     return switch (status) {
-        @intFromEnum(Status.ok) => "ok",
-        @intFromEnum(Status.badarg) => "invalid argument",
-        @intFromEnum(Status.io) => "I/O error",
-        @intFromEnum(Status.parse) => "malformed input",
-        @intFromEnum(Status.nomem) => "out of memory",
-        @intFromEnum(Status.unsupported) => "unsupported input",
-        @intFromEnum(Status.render) => "render failed",
-        @intFromEnum(Status.internal) => "internal error",
+        @backingInt(Status.ok) => "ok",
+        @backingInt(Status.badarg) => "invalid argument",
+        @backingInt(Status.io) => "I/O error",
+        @backingInt(Status.parse) => "malformed input",
+        @backingInt(Status.nomem) => "out of memory",
+        @backingInt(Status.unsupported) => "unsupported input",
+        @backingInt(Status.render) => "render failed",
+        @backingInt(Status.internal) => "internal error",
         else => "unknown error",
     };
 }
@@ -1414,7 +1414,7 @@ export fn tile57_raster_chart_get_info(handle: ?*RasterChart, out: ?*CRasterInfo
     o.* = .{
         .min_zoom = i.min_zoom,
         .max_zoom = i.max_zoom,
-        .encoding = @intFromEnum(i.encoding),
+        .encoding = @backingInt(i.encoding),
         .tile_size = i.tile_size,
         .west = i.west,
         .south = i.south,
@@ -2333,7 +2333,7 @@ export fn tile57_assets_free(out: ?*CAssets) callconv(.c) void {
 /// The mariner language as the ABI's fixed field. A code longer than the field
 /// holds is dropped, which reads as the portrayed name.
 fn langCode(s: []const u8) [4]u8 {
-    var out = [_]u8{0} ** 4;
+    var out: [4]u8 = @splat(0);
     if (s.len < out.len) @memcpy(out[0..s.len], s);
     return out;
 }
@@ -2617,13 +2617,13 @@ export fn tile57_mariner_defaults(cm: ?*CMariner) callconv(.c) void {
     const o = cm orelse return;
     const d = mariner.Settings{};
     o.* = .{
-        .scheme = @intCast(@intFromEnum(d.scheme)),
+        .scheme = @intCast(@backingInt(d.scheme)),
         .shallow_contour = d.shallow_contour,
         .safety_contour = d.safety_contour,
         .deep_contour = d.deep_contour,
         .safety_depth = d.safety_depth,
         .four_shade_water = d.four_shade_water,
-        .depth_unit = @intCast(@intFromEnum(d.depth_unit)),
+        .depth_unit = @intCast(@backingInt(d.depth_unit)),
         .display_base = d.display_base,
         .display_standard = d.display_standard,
         .display_other = d.display_other,
@@ -2632,7 +2632,7 @@ export fn tile57_mariner_defaults(cm: ?*CMariner) callconv(.c) void {
         .show_inform_callouts = d.show_inform_callouts,
         .show_meta_bounds = d.show_meta_bounds,
         .show_isolated_dangers_shallow = d.show_isolated_dangers_shallow,
-        .boundary_style = @intCast(@intFromEnum(d.boundary_style)),
+        .boundary_style = @intCast(@backingInt(d.boundary_style)),
         .simplified_points = d.simplified_points,
         .show_full_sector_lines = d.show_full_sector_lines,
         .text_names = d.text_names,
@@ -2640,7 +2640,7 @@ export fn tile57_mariner_defaults(cm: ?*CMariner) callconv(.c) void {
         .text_other = d.text_other,
         .date_dependent = d.date_dependent,
         .highlight_date_dependent = d.highlight_date_dependent,
-        .date_view = [_]u8{0} ** 9,
+        .date_view = @splat(0),
         .ignore_scamin = d.ignore_scamin,
         .size_scale = d.size_scale,
         .viewing_groups_off = null, // every viewing group shown
@@ -2774,8 +2774,8 @@ export fn tile57_inventory_open(path: ?[*:0]const u8, out: ?*?*Inventory, err: ?
         dst.* = .{
             .path = src.path.ptr,
             .bytes = src.bytes,
-            .kind = @intFromEnum(src.kind),
-            .standard = @intFromEnum(src.standard),
+            .kind = @backingInt(src.kind),
+            .standard = @backingInt(src.standard),
             .name = src.name.ptr,
             .edition = src.edition.ptr,
             .update = src.update.ptr,

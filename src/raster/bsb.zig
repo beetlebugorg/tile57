@@ -44,7 +44,7 @@ pub const Rgb = struct { r: u8, g: u8, b: u8 };
 /// term layout is the one the format fixes, not a general series.
 pub const Poly = struct {
     order: u8 = 0,
-    c: [12]f64 = [_]f64{0} ** 12,
+    c: [12]f64 = @splat(0),
     n: u8 = 0,
 
     /// BSB's evaluation: c0 + c1*x + c2*y + c3*x² + c4*x*y + c5*y² + c6*x³ +
@@ -235,7 +235,7 @@ pub fn invMercY(y: f64) f64 {
 /// unknowns and a symmetric 3x3 — Cramer's rule is exact enough and needs no
 /// pivoting machinery.
 fn solve3(xs: []const f64, ys: []const f64, vs: []const f64) ?[3]f64 {
-    var m: [3][3]f64 = .{.{ 0, 0, 0 }} ** 3;
+    var m: [3][3]f64 = @splat(@splat(0));
     var b: [3]f64 = .{ 0, 0, 0 };
     for (xs, ys, vs) |x, y, v| {
         const t = [3]f64{ 1, x, y };
@@ -638,7 +638,7 @@ test "decode a real NOAA RNC sheet" {
 
     // A decoded sheet must not be blank: a run-length bug shows up as a solid
     // field of one index long before it shows up as a wrong picture.
-    var seen = [_]bool{false} ** 256;
+    var seen: [256]bool = @splat(false);
     var distinct: usize = 0;
     for (chart.pixels) |p| {
         if (!seen[p]) {

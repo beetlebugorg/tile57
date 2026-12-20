@@ -84,7 +84,7 @@ const wasm_sjlj_flags = [_][]const u8{
 
 // `wasm`: sweep.c/tess.c bail out of the tessellation on OOM via
 // setjmp/longjmp, which wasm only has through the sjlj lowering above.
-fn addTess(b: *std.Build, mod: *std.Build.Module, wasm: bool) void {
+fn addTess(b: *std.Build, mod: *std.Build.Module, target: std.Build.ResolvedTarget, wasm: bool) void {
     mod.link_libc = true; // libtess2 uses assert.h/stdio.h/stdlib.h
     addSysrootIncludes(b, mod);
     mod.addIncludePath(b.path("vendor/libtess2/Include"));
@@ -97,6 +97,15 @@ fn addTess(b: *std.Build, mod: *std.Build.Module, wasm: bool) void {
         .files = &tess_sources,
         .flags = flags.items,
     });
+    // The Zig view of tesselator.h. The header includes no other header, so
+    // translate-c needs no libc and works for every target.
+    const tc = b.addTranslateC(.{
+        .root_source_file = b.path("vendor/libtess2/Include/tesselator.h"),
+        .target = target,
+        .optimize = .fast,
+        .link_libc = false,
+    });
+    mod.addImport("tess_c", tc.createModule());
 }
 
 // Lua 5.4 core sources (vendored from lua.org), minus the standalone mains.
@@ -439,7 +448,7 @@ pub fn build(b: *std.Build) void {
         }
     }.f;
     addFont(b, render_mod);
-    addTess(b, render_mod, false);
+    addTess(b, render_mod, target, false);
 
     // Integer computational geometry (src/geometry/): the Martinez polygon boolean +
     // the coverage-clipped best-available partition. Pure (std-only); the scene
@@ -923,7 +932,7 @@ pub fn build(b: *std.Build) void {
         },
     });
     addFont(b, render_wasm);
-    addTess(b, render_wasm, true);
+    addTess(b, render_wasm, wasm_target, true);
 
     const scene_wasm = b.createModule(.{
         .root_source_file = b.path("src/scene/scene.zig"),
@@ -1153,7 +1162,7 @@ pub fn build(b: *std.Build) void {
         .{ .name = "style", .module = style_mod },
     });
     addFont(b, render_test);
-    addTess(b, render_test, false);
+    addTess(b, render_test, target, false);
     // Golden portrayal-instruction test (assertion #5): drives the real embedded Lua
     // rules end-to-end. It rides its own artifact because `portray` links libc + Lua +
     // the rule registry (those settings + C sources propagate from portray_mod), unlike

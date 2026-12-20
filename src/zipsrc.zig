@@ -441,7 +441,7 @@ test "reads a stored and a deflated entry byte for byte" {
     defer gpa.free(zpath);
 
     // Long and repetitive, so deflate actually has something to do.
-    const big = "US5MD12M soundings " ** 400;
+    const big = comptime repeat("US5MD12M soundings ", 400);
     try writeTestZip(gpa, io, zpath, &.{
         .{ .name = "ENC_ROOT/", .data = "", .deflate = false },
         .{ .name = "ENC_ROOT/A/A.000", .data = "stored cell bytes", .deflate = false },
@@ -570,7 +570,7 @@ test "extractTo writes the entry under the caller's name" {
     const zpath = try std.fs.path.join(gpa, &.{ dir, "t.zip" });
     defer gpa.free(zpath);
 
-    const body = "tiles and more tiles " ** 500;
+    const body = comptime repeat("tiles and more tiles ", 500);
     try writeTestZip(gpa, io, zpath, &.{
         .{ .name = "rasters/USA.mbtiles", .data = body, .deflate = true },
     });
@@ -673,7 +673,7 @@ test "a corrupted entry body is refused" {
 
     // Stored, so a flipped byte in the file is a flipped byte in the entry.
     // Deflate has no checksum of its own, so the entry CRC32 covers it.
-    const body = "US5MD12M cell bytes " ** 40;
+    const body = comptime repeat("US5MD12M cell bytes ", 40);
     try writeTestZip(gpa, io, zpath, &.{.{ .name = "ENC_ROOT/US5MD12M/US5MD12M.000", .data = body, .deflate = false }});
 
     {
@@ -694,4 +694,15 @@ test "a corrupted entry body is refused" {
     var arc2 = try Archive.open(gpa, io, zpath);
     defer arc2.deinit();
     try testing.expectError(Error.ChecksumMismatch, arc2.readAlloc(gpa, io, 0, 1 << 20));
+}
+
+/// The bytes of `s`, `n` times, at comptime. Test inputs only.
+fn repeat(comptime s: []const u8, comptime n: usize) *const [s.len * n]u8 {
+    comptime {
+        @setEvalBranchQuota(100_000);
+        var buf: [s.len * n]u8 = undefined;
+        for (0..n) |i| @memcpy(buf[i * s.len ..][0..s.len], s);
+        const out = buf;
+        return &out;
+    }
 }

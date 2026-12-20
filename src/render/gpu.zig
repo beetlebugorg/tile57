@@ -1004,8 +1004,8 @@ pub const GpuSurface = struct {
     /// Whether zoom sits below `band`'s native window — the fill-down regime.
     /// A band value past .overview (a foreign producer) never pools.
     fn belowBandWindow(b: u8, zoom: f64) bool {
-        if (b > @intFromEnum(tband.Band.overview)) return false;
-        const floor: f64 = @floatFromInt(tband.bandZooms(@enumFromInt(b)).min);
+        if (b > @backingInt(tband.Band.overview)) return false;
+        const floor: f64 = @floatFromInt(tband.bandZooms(@fromBackingInt(@intCast(b))).min);
         return zoom < floor;
     }
 
@@ -1822,8 +1822,8 @@ const FakeStore = struct {
     square: sym.Symbol,
     const vt = sym.SymbolStore.VTable{ .get = get, .getPattern = getPattern };
     /// Two distinct 2x2 cells, so a test can tell dedup from collapse.
-    var cell_a = cv.Pattern{ .w = 2, .h = 2, .rgba = &([_]u8{0xAA} ** 16) };
-    var cell_b = cv.Pattern{ .w = 2, .h = 2, .rgba = &([_]u8{0xBB} ** 16) };
+    var cell_a = cv.Pattern{ .w = 2, .h = 2, .rgba = &@as([16]u8, @splat(0xAA)) };
+    var cell_b = cv.Pattern{ .w = 2, .h = 2, .rgba = &@as([16]u8, @splat(0xBB)) };
     fn getPattern(_: *anyopaque, name: []const u8, _: f32) ?*const cv.Pattern {
         if (std.mem.eql(u8, name, "NONE")) return null;
         return if (std.mem.eql(u8, name, "DIAMOND1")) &cell_b else &cell_a;
@@ -2342,10 +2342,10 @@ test "gpu: a pattern cell survives the store evicting its pixels" {
 
     // Evict: scribble over both the name and the cell's pixels.
     volatile_name = [_]u8{ 'X', 'X', 'X', 'X', 'X', 'X', 'X', 'X' };
-    FakeStore.cell_a.rgba = &([_]u8{0} ** 16);
+    FakeStore.cell_a.rgba = &@as([16]u8, @splat(0));
 
     const scene = try gs.build(a);
-    FakeStore.cell_a.rgba = &([_]u8{0xAA} ** 16); // restore for other tests
+    FakeStore.cell_a.rgba = &@as([16]u8, @splat(0xAA)); // restore for other tests
     try testing.expectEqual(@as(usize, 1), scene.patterns.len);
     try testing.expectEqual(@as(u8, 0xAA), scene.patterns[0].rgba[0]);
 }
@@ -2625,11 +2625,11 @@ test "gpu: the C scene structs match their tile57.h layout" {
     // The header's tile57_gpu_kind values ARE paint.Layer — the S-52 class
     // tiebreak order, with pattern between area and line so an area-fill pattern
     // paints over its fill and under its boundary.
-    try testing.expectEqual(@as(u8, 0), @intFromEnum(Kind.area));
-    try testing.expectEqual(@as(u8, 1), @intFromEnum(Kind.pattern));
-    try testing.expectEqual(@as(u8, 2), @intFromEnum(Kind.line));
-    try testing.expectEqual(@as(u8, 3), @intFromEnum(Kind.symbol));
-    try testing.expectEqual(@as(u8, 4), @intFromEnum(Kind.sounding));
-    try testing.expectEqual(@as(u8, 5), @intFromEnum(Kind.text));
+    try testing.expectEqual(@as(u8, 0), @backingInt(Kind.area));
+    try testing.expectEqual(@as(u8, 1), @backingInt(Kind.pattern));
+    try testing.expectEqual(@as(u8, 2), @backingInt(Kind.line));
+    try testing.expectEqual(@as(u8, 3), @backingInt(Kind.symbol));
+    try testing.expectEqual(@as(u8, 4), @backingInt(Kind.sounding));
+    try testing.expectEqual(@as(u8, 5), @backingInt(Kind.text));
     try testing.expectEqual(@as(u32, 0xFFFF_FFFF), NO_PATTERN);
 }

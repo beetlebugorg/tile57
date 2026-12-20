@@ -30,7 +30,7 @@ pub fn run(io: std.Io, a: std.mem.Allocator, args: []const [:0]const u8) !void {
     // classes ever occur as points — cross-reference against S-101 rules with no
     // Point branch to find latent "renders nothing" bugs (as for point DAMCON).
     if (want_objl == 0) {
-        var hist = [_]usize{0} ** 1024;
+        var hist: [1024]usize = @splat(0);
         for (cell.features) |f| if (f.prim == 1 and f.objl < 1024) {
             hist[f.objl] += 1;
         };
@@ -38,7 +38,7 @@ pub fn run(io: std.Io, a: std.mem.Allocator, args: []const [:0]const u8) !void {
             std.debug.print("objl={d} point={d}\n", .{ objl, cnt });
         return;
     }
-    var pc = [_]usize{0} ** 256;
+    var pc: [256]usize = @splat(0);
     for (cell.features) |f| if (f.objl == want_objl) {
         pc[f.prim] += 1;
     };

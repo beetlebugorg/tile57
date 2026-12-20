@@ -466,7 +466,7 @@ test "fillPattern: canvas-anchored repeat, clipped to the polygon" {
     defer rc.deinit();
     rc.clear(.{ .r = 0, .g = 0, .b = 0 });
     // 2x2 checker: (0,0) red opaque, others transparent.
-    const cell = [_]u8{ 255, 0, 0, 255 } ++ ([_]u8{ 0, 0, 0, 0 } ** 3);
+    const cell = [_]u8{ 255, 0, 0, 255 } ++ @as([12]u8, @splat(0));
     const pat = cv.Pattern{ .w = 2, .h = 2, .rgba = &cell };
     const ring = [_]cv.Point{ .{ .x = 4, .y = 4 }, .{ .x = 12, .y = 4 }, .{ .x = 12, .y = 12 }, .{ .x = 4, .y = 12 } };
     const rings = [_][]const cv.Point{&ring};

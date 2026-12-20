@@ -1035,7 +1035,7 @@ const EXC_BCYAN = "\x1b[1;36m"; // class acronym (group header + feature title)
 const EXC_H1 = "\x1b[1;33m"; // detail section "1. S-57 attributes"
 const EXC_H2 = "\x1b[1;35m"; // detail section "2. S-101 portrayal instructions"
 const EXC_H3 = "\x1b[1;32m"; // detail section "3. Resolved Surface calls"
-const EXC_SPACES = " " ** 80;
+const EXC_SPACES: [80]u8 = @splat(' ');
 
 // Per-primitive geometry glyph + colour for the class tree (point ● / line ─ /
 // area ▬). All are single display columns but multi-byte UTF-8 — see dispWidth.
@@ -1409,8 +1409,8 @@ fn exploreTui(io: std.Io, a: std.mem.Allocator, rows: []const ExIndexRow, cells:
     raw.lflag.ICANON = false;
     raw.lflag.ECHO = false;
     raw.lflag.ISIG = false; // ctrl-c arrives as 0x03 → clean quit through the defers
-    raw.cc[@intFromEnum(std.posix.V.MIN)] = 1;
-    raw.cc[@intFromEnum(std.posix.V.TIME)] = 0;
+    raw.cc[@backingInt(std.posix.V.MIN)] = 1;
+    raw.cc[@backingInt(std.posix.V.TIME)] = 0;
     std.posix.tcsetattr(stdin_fd, .NOW, raw) catch return usageErr("--tui needs a terminal");
     defer std.posix.tcsetattr(stdin_fd, .NOW, old) catch {};
     stdout.writeStreamingAll(io, "\x1b[?1049h\x1b[?25l") catch {}; // alt screen, hide cursor

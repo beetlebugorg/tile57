@@ -77,7 +77,7 @@ pub fn run(io: std.Io, a: std.mem.Allocator, args: []const [:0]const u8) !void {
     // For each present tile, test its parent; a distinct absent parent with a
     // present child is one hole. Bucketed by the PARENT zoom.
     var holes = std.AutoHashMap(u64, void).init(a);
-    var per_zoom = [_]usize{0} ** 25;
+    var per_zoom: [25]usize = @splat(0);
     var it = present.keyIterator();
     while (it.next()) |kp| {
         const z: u8 = @intCast(kp.* >> 48);

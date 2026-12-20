@@ -94,7 +94,7 @@ pub fn run(io: std.Io, a: std.mem.Allocator, args: []const [:0]const u8) !void {
 
     // prim histogram for DEPCNT(74) and SOUNDG(129).
     for ([_]u16{ 42, 30, 74, 129 }) |objl| {
-        var pc = [_]usize{0} ** 256;
+        var pc: [256]usize = @splat(0);
         for (cell.features) |f| if (f.objl == objl) {
             pc[f.prim] += 1;
         };

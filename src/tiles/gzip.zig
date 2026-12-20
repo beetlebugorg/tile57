@@ -1,4 +1,4 @@
-//! gzip compress/decompress over the Zig 0.16 streaming flate API.
+//! gzip compress/decompress over the Zig streaming flate API.
 //! Used for MVT tile payloads and PMTiles directories/metadata.
 
 const std = @import("std");
@@ -30,7 +30,7 @@ test "gzip round-trip" {
     const inputs = [_][]const u8{
         "",
         "hello",
-        "the quick brown fox " ** 50,
+        comptime repeat("the quick brown fox ", 50),
     };
     for (inputs) |src| {
         const z = try compress(a, src);
@@ -43,5 +43,16 @@ test "gzip round-trip" {
             try std.testing.expectEqual(@as(u8, 0x1f), z[0]);
             try std.testing.expectEqual(@as(u8, 0x8b), z[1]);
         }
+    }
+}
+
+/// The bytes of `s`, `n` times, at comptime. Test inputs only.
+fn repeat(comptime s: []const u8, comptime n: usize) *const [s.len * n]u8 {
+    comptime {
+        @setEvalBranchQuota(100_000);
+        var buf: [s.len * n]u8 = undefined;
+        for (0..n) |i| @memcpy(buf[i * s.len ..][0..s.len], s);
+        const out = buf;
+        return &out;
     }
 }

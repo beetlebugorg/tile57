@@ -1748,7 +1748,7 @@ fn decodeCATD(a: Allocator, raw_in: []const u8) ?CatalogEntry {
     var end = raw_in.len;
     while (end > 0 and raw_in[end - 1] == 0x1e) end -= 1; // drop trailing field terminator(s)
     const raw = raw_in[0..end];
-    var parts: [9][]const u8 = .{""} ** 9;
+    var parts: [9][]const u8 = @splat("");
     var np: usize = 0;
     var it = std.mem.splitScalar(u8, raw, 0x1f);
     while (it.next()) |p| : (np += 1) {

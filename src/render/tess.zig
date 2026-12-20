@@ -14,9 +14,7 @@
 //! a candidate to replace the hand-rolled sweep in src/geometry (boolean.zig).
 
 const std = @import("std");
-const c = @cImport({
-    @cInclude("tesselator.h");
-});
+const c = @import("tess_c");
 
 pub const Rule = enum {
     /// Area fills: a point is inside when the winding number is non-zero.

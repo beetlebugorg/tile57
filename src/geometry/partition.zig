@@ -637,7 +637,7 @@ test "v4 sidecar: a changed cell recomputes only its neighborhood; corrupt blobs
 
     // A truncated blob, a bad magic, and a pre-v4 version are caught, not UB.
     try testing.expectError(error.Truncated, buildIncremental(testing.allocator, &cells, &ids, bytes[0 .. bytes.len - 4]));
-    const bad = [_]u8{0} ** 8;
+    const bad: [8]u8 = @splat(0);
     try testing.expectError(error.BadMagic, buildIncremental(testing.allocator, &cells, &ids, &bad));
     const old = try testing.allocator.dupe(u8, bytes);
     defer testing.allocator.free(old);
