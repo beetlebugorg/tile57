@@ -13,6 +13,7 @@
 const std = @import("std");
 const Stringify = std.json.Stringify;
 const mariner = @import("mariner.zig");
+const jsonlimit = @import("jsonlimit");
 
 const FALLBACK = "#ff00ff";
 const FONT = .{"Noto Sans Regular"};
@@ -937,6 +938,10 @@ fn soundingsLayer(js: *Stringify, s: *const SCtx, bkt: Bucket, id: []const u8, f
 
 /// Emit a MapLibre style.json for `opts.scheme`. Returns allocator-owned bytes.
 pub fn json(alloc: std.mem.Allocator, opts: Options) ![]u8 {
+    // The colour tables can come from the caller. The style walks and
+    // re-serialises parsed values, so reject input too large or nested too
+    // deep before the parse.
+    jsonlimit.check(opts.colortables_json) catch return error.BadColortables;
     var parsed = std.json.parseFromSlice(std.json.Value, alloc, opts.colortables_json, .{}) catch
         return error.BadColortables;
     defer parsed.deinit();
@@ -972,6 +977,7 @@ pub fn json(alloc: std.mem.Allocator, opts: Options) ![]u8 {
     // the bucket arena; malformed input just drops the decoration — ls_style runs then
     // fall through to lines-solid as plain strokes rather than aborting the style).
     const ls_parsed: ?std.json.Value = if (opts.linestyles_json) |lsj| blk: {
+        jsonlimit.check(lsj) catch break :blk null;
         const pv = std.json.parseFromSliceLeaky(std.json.Value, ba, lsj, .{}) catch break :blk null;
         break :blk if (pv == .object) pv else null;
     } else null;
@@ -1218,6 +1224,9 @@ pub fn buildFromTemplateScamin(
     scamin: []const u32,
     scamin_lat: f64,
 ) ![]u8 {
+    // A template too large or nested too deep passes through unchanged, the
+    // same as one that does not parse.
+    jsonlimit.check(template_json) catch return alloc.dupe(u8, template_json);
     var parsed = std.json.parseFromSlice(std.json.Value, alloc, template_json, .{}) catch
         return alloc.dupe(u8, template_json);
     defer parsed.deinit();
@@ -1400,6 +1409,11 @@ fn diffSubObject(js: *Stringify, op: []const u8, id: []const u8, old_v: ?std.jso
 /// `filter` / `paint.*` / `layout.*` key; `[{"op":"rebuild"}]` when the two styles
 /// carry a different SET of layer ids (the host then falls back to a full setStyle).
 pub fn diff(alloc: std.mem.Allocator, old_json: []const u8, new_json: []const u8) ![]u8 {
+    // jsonEql recurses over the parsed values. The depth check bounds that
+    // recursion; input that fails it asks for a rebuild, as a parse failure
+    // does.
+    jsonlimit.check(old_json) catch return alloc.dupe(u8, rebuild_ops);
+    jsonlimit.check(new_json) catch return alloc.dupe(u8, rebuild_ops);
     var old_parsed = std.json.parseFromSlice(std.json.Value, alloc, old_json, .{}) catch
         return alloc.dupe(u8, rebuild_ops);
     defer old_parsed.deinit();
@@ -2194,4 +2208,36 @@ test "json: tile57/3 linestyle layers read per-style source-layers, constant ico
     try std.testing.expect(std.mem.indexOf(u8, out, "\"symbol-spacing\":64") != null);
     // The base line layers keep the plain `lines` source-layer.
     try std.testing.expect(std.mem.indexOf(u8, out, "\"id\":\"lines-solid\",\"type\":\"line\",\"source\":\"chart\",\"source-layer\":\"lines\"") != null);
+}
+
+test "diff: a style nested too deep -> rebuild" {
+    const a = std.testing.allocator;
+    var deep: std.ArrayList(u8) = .empty;
+    defer deep.deinit(a);
+    try deep.appendSlice(a, "{\"layers\":[{\"id\":\"x\",\"paint\":{\"p\":");
+    for (0..10_000) |_| try deep.append(a, '[');
+    for (0..10_000) |_| try deep.append(a, ']');
+    try deep.appendSlice(a, "}}]}");
+    const r = try diff(a, deep.items, deep.items);
+    defer a.free(r);
+    try std.testing.expectEqualStrings(rebuild_ops, r);
+    // Good control: the same shape, shallow, has no ops.
+    const s = "{\"layers\":[{\"id\":\"x\",\"paint\":{\"p\":[[1]]}}]}";
+    const ok = try diff(a, s, s);
+    defer a.free(ok);
+    try std.testing.expectEqualStrings("[]", ok);
+}
+
+test "json: colour tables nested too deep fail as bad colour tables" {
+    const a = std.testing.allocator;
+    var deep: std.ArrayList(u8) = .empty;
+    defer deep.deinit(a);
+    try deep.appendSlice(a, "{\"day\":{\"X\":");
+    for (0..10_000) |_| try deep.append(a, '[');
+    for (0..10_000) |_| try deep.append(a, ']');
+    try deep.appendSlice(a, "}}");
+    try std.testing.expectError(error.BadColortables, json(a, .{ .scheme = "day", .colortables_json = deep.items }));
+    // Good control: a shallow table set gets past the parse.
+    const ok = try json(a, .{ .scheme = "day", .colortables_json = "{\"day\":{\"DEPDW\":\"#93aebb\"}}" });
+    a.free(ok);
 }
