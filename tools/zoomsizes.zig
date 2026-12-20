@@ -33,7 +33,7 @@ pub fn run(io: std.Io, a: std.mem.Allocator, args: []const [:0]const u8) !void {
                 if (e.run_length == 0) {
                     const raw0 = rd.bytes[@intCast(rd.header.leaf_dir_offset + e.offset)..][0..e.length];
                     const raw = if (rd.header.internal_compression == .gzip)
-                        try engine.gzip.decompress(a2, raw0)
+                        try engine.gzip.decompress(a2, raw0, engine.gzip.max_directory)
                     else
                         raw0;
                     const leaf = try engine.pmtiles.deserializeDir(a2, raw);

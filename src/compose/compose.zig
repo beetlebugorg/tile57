@@ -1381,7 +1381,7 @@ fn readMetaJson(a: std.mem.Allocator, r: *pmtiles.Reader) ?[]const u8 {
     const raw = r.metadata();
     return switch (h.internal_compression) {
         .none => raw,
-        .gzip => gzip.decompress(a, raw) catch return null,
+        .gzip => gzip.decompress(a, raw, gzip.max_metadata) catch return null,
         else => null,
     };
 }

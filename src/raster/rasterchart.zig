@@ -120,7 +120,7 @@ pub const RasterChart = struct {
             // before the handle settles; only the decoded rings stay.
             const json: ?[]const u8 = switch (reader.header.internal_compression) {
                 .none => raw,
-                .gzip => tiles.gzip.decompress(gpa, raw) catch null,
+                .gzip => tiles.gzip.decompress(gpa, raw, tiles.gzip.max_metadata) catch null,
                 else => null,
             };
             if (json) |j| {

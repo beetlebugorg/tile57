@@ -446,7 +446,7 @@ pub const Reader = struct {
     fn maybeDecompress(a: Allocator, data: []const u8, comp: Compression) ![]const u8 {
         return switch (comp) {
             .none => data,
-            .gzip => try gzip.decompress(a, data),
+            .gzip => try gzip.decompress(a, data, gzip.max_directory),
             else => error.UnsupportedCompression,
         };
     }
@@ -490,7 +490,7 @@ pub const Reader = struct {
         const comp = (try r.getCompressed(z, x, y)) orelse return null;
         return switch (r.header.tile_compression) {
             .none => try gpa.dupe(u8, comp),
-            .gzip => try gzip.decompress(gpa, comp),
+            .gzip => try gzip.decompress(gpa, comp, gzip.max_tile),
             else => error.UnsupportedCompression,
         };
     }

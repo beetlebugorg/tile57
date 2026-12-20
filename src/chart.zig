@@ -753,7 +753,7 @@ fn attachEmbeddedCoverage(src: *Chart) void {
     // decoded rings) must not sit in the retained coverage arena as garbage.
     const json: []const u8 = switch (h.internal_compression) {
         .none => raw,
-        .gzip => gzip.decompress(gpa, raw) catch return drop(cov_arena),
+        .gzip => gzip.decompress(gpa, raw, gzip.max_metadata) catch return drop(cov_arena),
         else => return drop(cov_arena),
     };
     defer if (h.internal_compression == .gzip) gpa.free(json);
@@ -2481,7 +2481,7 @@ pub fn pmtilesMetadata(a: std.mem.Allocator, archive: []const u8) !?[]u8 {
     const raw = r.metadata();
     return switch (h.internal_compression) {
         .none => try a.dupe(u8, raw),
-        .gzip => try gzip.decompress(a, raw),
+        .gzip => try gzip.decompress(a, raw, gzip.max_metadata),
         else => null,
     };
 }
@@ -4158,7 +4158,7 @@ fn scaminFromMetadata(r: *pmtiles.Reader, set: *std.AutoHashMap(u32, void)) void
     const json: []const u8 = switch (h.internal_compression) {
         .none => raw,
         .gzip => blk: {
-            owned = gzip.decompress(gpa, raw) catch return;
+            owned = gzip.decompress(gpa, raw, gzip.max_metadata) catch return;
             break :blk owned.?;
         },
         else => return,
@@ -4195,7 +4195,7 @@ fn languagesFromMetadata(r: *pmtiles.Reader, out: *std.ArrayList([]const u8)) vo
     const json: []const u8 = switch (h.internal_compression) {
         .none => raw,
         .gzip => blk: {
-            owned = gzip.decompress(gpa, raw) catch return;
+            owned = gzip.decompress(gpa, raw, gzip.max_metadata) catch return;
             break :blk owned.?;
         },
         else => return,

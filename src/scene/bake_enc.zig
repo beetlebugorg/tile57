@@ -1380,7 +1380,7 @@ test "composite floor tile: the finer cell owns the ground (no carried smax copy
     try baker.bakeBand(.general, &both, 1, .extend_min, null, null, null);
     const t9 = lonLatToTile(0.35, 0.35, 9);
     const bytes = sink.tiles.get(tileKey(9, t9[0], t9[1])) orelse return error.TestUnexpectedResult;
-    const raw = try gzip.decompress(a, bytes);
+    const raw = try gzip.decompress(a, bytes, gzip.max_tile);
     const layers = try mvt.decode(a, raw);
     var fine_pts: usize = 0;
     var coarse_pts: usize = 0;
@@ -1463,7 +1463,7 @@ test "bake stamps the cell's own navigational band on every feature" {
 
         const t = lonLatToTile(0.35, 0.35, c.z);
         const bytes = sink.tiles.get(tileKey(c.z, t[0], t[1])) orelse return error.TestUnexpectedResult;
-        const raw = try gzip.decompress(a, bytes);
+        const raw = try gzip.decompress(a, bytes, gzip.max_tile);
         const layers = try mvt.decode(a, raw);
         var n: usize = 0;
         for (layers) |L| {
@@ -1740,7 +1740,7 @@ test "overscale: a coarse-only patch beside finer coverage hatches at the X2 gat
 
     const t9 = lonLatToTile(0.35, 0.35, 9);
     const bytes = sink.tiles.get(tileKey(9, t9[0], t9[1])) orelse return error.TestUnexpectedResult;
-    const raw = try gzip.decompress(a, bytes);
+    const raw = try gzip.decompress(a, bytes, gzip.max_tile);
     const layers = try mvt.decode(a, raw);
     var fine_hatch: usize = 0;
     var coarse_hatch: usize = 0;
@@ -1769,7 +1769,7 @@ test "overscale: a coarse-only patch beside finer coverage hatches at the X2 gat
 // Count AP(OVERSC01) hatch features in a baked tile (0 when the tile is absent).
 fn countOverscHatches(a: std.mem.Allocator, sink: *CollectSink, z: u8, x: u32, y: u32) !usize {
     const bytes = sink.tiles.get(tileKey(z, x, y)) orelse return 0;
-    const raw = try gzip.decompress(a, bytes);
+    const raw = try gzip.decompress(a, bytes, gzip.max_tile);
     const layers = try mvt.decode(a, raw);
     var n: usize = 0;
     for (layers) |L| {
@@ -1879,7 +1879,7 @@ test "ground-length directional leg bakes across every tile it crosses" {
     var dx: u32 = 0;
     while (dx <= 4) : (dx += 1) {
         const bytes = sink.tiles.get(tileKey(13, home[0] + dx, home[1])) orelse return error.TestUnexpectedResult;
-        const raw = try gzip.decompress(a, bytes);
+        const raw = try gzip.decompress(a, bytes, gzip.max_tile);
         const layers = try mvt.decode(a, raw);
         var legs: usize = 0;
         for (layers) |L| {
@@ -2013,7 +2013,7 @@ test "coarse rider fills a finer pass's tile beyond the fine coverage" {
     var coarse_pt: usize = 0;
     var it = sink.tiles.iterator();
     while (it.next()) |e| {
-        const raw = try gzip.decompress(a, e.value_ptr.*);
+        const raw = try gzip.decompress(a, e.value_ptr.*, gzip.max_tile);
         const layers = try mvt.decode(a, raw);
         for (layers) |L| {
             if (!std.mem.eql(u8, L.name, "point_symbols")) continue;
