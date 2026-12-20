@@ -12,7 +12,7 @@
 # prints the last 3 comments of the issue. When a branch park/N-* exists,
 # it makes the worktree from the newest one, rebased on origin/main.
 # Else it makes the worktree from origin/main (default folder: tile57-N in
-# $DEV_WORKTREES, else in /data/fx, else beside the main checkout). The .zig-cache of the worktree is a link to
+# $DEV_WORKTREES, else beside the main checkout). The .zig-cache of the worktree is a link to
 # the shared cache of the repo, ~/Projects/.cache/tile57-zig
 # ($TILE57_ZIG_CACHE), as in tools/land.tcl.
 
@@ -53,13 +53,10 @@ if {![llength $park] && ![llength $other]} {puts "  no branch names the issue"}
 set jq {"\(.title) (\(.state))\n" + ([.comments[-3:][] | "--- \(.author.login), \(.createdAt):\n\(.body)"] | join("\n"))}
 if {![catch {exec gh issue view $n -R beetlebugorg/tile57 --json title,state,comments --jq $jq} text]} {puts $text}
 
-# The worktree goes to $DEV_WORKTREES, else to /data/fx when the host has
-# it (a second disk), else beside the main checkout.
+# The worktree goes to $DEV_WORKTREES, else beside the main checkout.
 if {$dir eq ""} {
     if {[info exists env(DEV_WORKTREES)] && $env(DEV_WORKTREES) ne ""} {
         set dir [file join $env(DEV_WORKTREES) tile57-$n]
-    } elseif {[file isdirectory /data/fx]} {
-        set dir [file join /data/fx tile57-$n]
     } else {
         set dir [file join [file dirname [file dirname [file normalize [file join $root [git rev-parse --git-common-dir]]]]] tile57-$n]
     }

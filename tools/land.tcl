@@ -14,7 +14,8 @@
 # looks of -watch (default 60). -all runs each check.
 #
 # Environment: ZIG is the Zig program (default zig). DEV_WORKTREES is the
-# folder of the temp worktree (default /data/fx). TILE57_ZIG_CACHE is the
+# folder of the temp worktree (default: the folder of the main checkout).
+# TILE57_ZIG_CACHE is the
 # shared Zig cache (default ~/Projects/.cache/tile57-zig).
 #
 # The steps of one land:
@@ -201,7 +202,7 @@ proc land::lock {dir what} {
 
 proc land::workRoot {} {
     if {[info exists ::env(DEV_WORKTREES)] && $::env(DEV_WORKTREES) ne ""} {return $::env(DEV_WORKTREES)}
-    return /data/fx
+    file dirname [file dirname [gitdir]]
 }
 
 proc land::cacheDir {} {
