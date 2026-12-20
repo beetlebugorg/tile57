@@ -1195,6 +1195,27 @@ pub fn build(b: *std.Build) void {
             .{ .name = "catalog", .module = catalog_embed },
         },
     });
+    // The C ABI through the static library, as a C host calls it: the test
+    // links libtile57.a and takes its types from include/tile57.h.
+    {
+        const abi_c = b.addTranslateC(.{
+            .root_source_file = b.path("include/tile57.h"),
+            .target = target,
+            .optimize = optimize,
+        });
+        const abi_mod = b.createModule(.{
+            .root_source_file = b.path("src/capi_abi_test.zig"),
+            .target = target,
+            .optimize = optimize,
+            .link_libc = true,
+        });
+        abi_mod.addImport("c", abi_c.createModule());
+        abi_mod.addAnonymousImport("font_ttf", .{ .root_source_file = b.path("vendor/fonts/NotoSans-Regular.ttf") });
+        abi_mod.addAnonymousImport("template_json", .{ .root_source_file = b.path("bindings/js/assets/template.json") });
+        abi_mod.addAnonymousImport("colortables_json", .{ .root_source_file = b.path("bindings/js/assets/colortables.json") });
+        abi_mod.linkLibrary(lib);
+        test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = abi_mod })).step);
+    }
     const bundle_test_step = b.step("bundle-test", "Run the bundle / per-cell composite tests");
     bundle_test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = bundle_test_mod })).step);
     test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = bundle_test_mod })).step);

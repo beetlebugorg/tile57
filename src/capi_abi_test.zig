@@ -1,0 +1,148 @@
+//! Tests of libtile57 through its C ABI: the test links the static library and
+//! calls the exported functions as a C host does, with the types translated
+//! from include/tile57.h. Each case has a good control beside it.
+
+const std = @import("std");
+const c = @import("c");
+const testing = std.testing;
+
+const font = @embedFile("font_ttf");
+const template = @embedFile("template_json");
+const colortables = @embedFile("colortables_json");
+
+/// The status enum translates as c_uint and the constants as c_int, so both
+/// widen to i64 for the compare.
+fn eq(want: anytype, got: anytype) !void {
+    try testing.expectEqual(@as(i64, want), @as(i64, got));
+}
+
+fn noErr() c.tile57_error {
+    return std.mem.zeroes(c.tile57_error);
+}
+
+test "a NULL pointer gives BADARG and the outs stay defined" {
+    var e = noErr();
+    var chart: ?*c.tile57_chart = @ptrFromInt(0x10);
+    try eq(c.TILE57_ERR_BADARG, c.tile57_chart_open_bytes(null, 10, &chart, &e));
+    try testing.expect(chart == null);
+    try eq(c.TILE57_ERR_BADARG, c.tile57_chart_open_bytes("x", 1, null, &e));
+    // A wrong length: bytes that are not an archive.
+    try testing.expect(c.tile57_chart_open_bytes("not an archive", 14, &chart, &e) != c.TILE57_OK);
+    try testing.expect(chart == null);
+    // A NULL error pointer is allowed.
+    try eq(c.TILE57_ERR_BADARG, c.tile57_chart_open_bytes(null, 10, &chart, null));
+}
+
+test "close and free of NULL do nothing" {
+    c.tile57_chart_close(null);
+    c.tile57_compose_close(null);
+    c.tile57_free(null);
+    c.tile57_assets_free(null);
+}
+
+test "tile57_free leaves a pointer it did not hand out alone" {
+    // A buffer from malloc, as a host might pass by mistake. Its first bytes
+    // carry no export header, so the free does nothing.
+    const raw: [*]u8 = @ptrCast(std.c.malloc(64) orelse return error.OutOfMemory);
+    defer std.c.free(raw);
+    @memset(raw[0..64], 0xAB);
+    c.tile57_free(raw + 16);
+    try testing.expectEqual(@as(u8, 0xAB), raw[20]);
+
+    // Good control: a buffer the library handed out frees.
+    var out: [*c]u8 = null;
+    var n: usize = 0;
+    var e = noErr();
+    try eq(c.TILE57_OK, c.tile57_s57_report("LIGHTS", 6, "US5X", 4, "{}", 2, &out, &n, &e));
+    try testing.expect(out != null and n > 0);
+    c.tile57_free(out);
+}
+
+test "a count past the limit gives BADARG" {
+    var e = noErr();
+    const huge: usize = 1 << 40;
+    var baked: u32 = 7;
+    const paths = [_][*c]const u8{"a"};
+    try eq(c.TILE57_ERR_BADARG, c.tile57_bake_files(&paths, &paths, huge, 1, null, null, null, &baked, &e));
+    var comp: ?*c.tile57_compose = null;
+    const charts = [_]?*c.tile57_chart{null};
+    try eq(c.TILE57_ERR_BADARG, c.tile57_compose_open(&charts, huge, &comp, &e));
+    try testing.expect(comp == null);
+    var assets = std.mem.zeroes(c.tile57_assets);
+    const cps = [_]u32{'A'};
+    try eq(c.TILE57_ERR_BADARG, c.tile57_bake_glyph_sdf_codepoints(&assets, font.ptr, font.len, &cps, huge, &e));
+    try eq(c.TILE57_ERR_BADARG, c.tile57_bake_glyph_sdf_codepoints(&assets, font.ptr, huge, &cps, 1, &e));
+}
+
+test "font bytes that are not a safe font are refused" {
+    var e = noErr();
+    var assets = std.mem.zeroes(c.tile57_assets);
+    const cps = [_]u32{ 'A', 'b', '8' };
+    const junk = "this is not a font, it is text, and it is long enough to read a header from";
+    try eq(c.TILE57_ERR_PARSE, c.tile57_bake_glyph_sdf_codepoints(&assets, junk.ptr, junk.len, &cps, cps.len, &e));
+    var covers = true;
+    try eq(c.TILE57_ERR_PARSE, c.tile57_font_covers(junk.ptr, junk.len, 'A', &covers, &e));
+    try testing.expect(!covers);
+    // A table offset past the end of the file.
+    const bad = try testing.allocator.dupe(u8, font);
+    defer testing.allocator.free(bad);
+    std.mem.writeInt(u32, bad[12 + 8 ..][0..4], @intCast(bad.len), .big);
+    try eq(c.TILE57_ERR_PARSE, c.tile57_bake_glyph_sdf_codepoints(&assets, bad.ptr, bad.len, &cps, cps.len, &e));
+
+    // Good control: the bundled face bakes.
+    try eq(c.TILE57_OK, c.tile57_bake_glyph_sdf_codepoints(&assets, font.ptr, font.len, &cps, cps.len, &e));
+    c.tile57_assets_free(&assets);
+    try eq(c.TILE57_OK, c.tile57_font_covers(font.ptr, font.len, 'A', &covers, &e));
+    try testing.expect(covers);
+}
+
+fn styleBuild(m: *const c.tile57_mariner) c.tile57_status {
+    var out: [*c]u8 = null;
+    var n: usize = 0;
+    var e = noErr();
+    const st = c.tile57_style_build(template.ptr, template.len, m, colortables.ptr, colortables.len, null, 0, null, 0, 0, &out, &n, &e);
+    if (out != null) c.tile57_free(out);
+    return st;
+}
+
+test "a mariner with a non-finite value or a huge list gives BADARG" {
+    var m: c.tile57_mariner = undefined;
+    c.tile57_mariner_defaults(&m);
+    // Good control.
+    try eq(c.TILE57_OK, styleBuild(&m));
+
+    var bad = m;
+    bad.safety_contour = std.math.nan(f64);
+    try eq(c.TILE57_ERR_BADARG, styleBuild(&bad));
+    bad = m;
+    bad.size_scale = std.math.inf(f64);
+    try eq(c.TILE57_ERR_BADARG, styleBuild(&bad));
+    bad = m;
+    bad.text_size_scale = 1e300;
+    try eq(c.TILE57_ERR_BADARG, styleBuild(&bad));
+    bad = m;
+    const vgs = [_]i32{ 1, 2, 3 };
+    bad.viewing_groups_off = &vgs;
+    bad.viewing_groups_off_len = 70000;
+    try eq(c.TILE57_ERR_BADARG, styleBuild(&bad));
+    // Good control: a short list.
+    bad.viewing_groups_off_len = vgs.len;
+    try eq(c.TILE57_OK, styleBuild(&bad));
+}
+
+test "a sprite pixel_ratio past the limit gives BADARG" {
+    var e = noErr();
+    var assets = std.mem.zeroes(c.tile57_assets);
+    try eq(c.TILE57_ERR_BADARG, c.tile57_bake_sprite_mln(null, std.math.inf(f64), c.TILE57_SCHEME_DAY, &assets, &e));
+    try eq(c.TILE57_ERR_BADARG, c.tile57_bake_sprite_mln(null, 1e300, c.TILE57_SCHEME_DAY, &assets, &e));
+    var rgba: [*c]u8 = null;
+    var w: u32 = 0;
+    var h: u32 = 0;
+    try eq(c.TILE57_ERR_BADARG, c.tile57_render_symbol_run(null, "SOUNDG11", std.math.inf(f64), c.TILE57_SCHEME_DAY, &rgba, &w, &h, &e));
+    try testing.expect(rgba == null and w == 0 and h == 0);
+    // Good control: ratio 1, and NaN still reads as 1.
+    try eq(c.TILE57_OK, c.tile57_render_symbol_run(null, "SOUNDG11", 1, c.TILE57_SCHEME_DAY, &rgba, &w, &h, &e));
+    if (rgba != null) c.tile57_free(rgba);
+    try eq(c.TILE57_OK, c.tile57_render_symbol_run(null, "SOUNDG11", std.math.nan(f64), c.TILE57_SCHEME_DAY, &rgba, &w, &h, &e));
+    if (rgba != null) c.tile57_free(rgba);
+}
