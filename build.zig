@@ -19,12 +19,18 @@ const PORTRAYAL_CATALOG = "vendor/S-101_Portrayal-Catalogue/PortrayalCatalog";
 // fallback) — embedDir walks and @embedFile's through it. Null means the lazy
 // dependency fetch was just scheduled and build() must return so zig can re-run
 // it with the package on disk.
+// The path of a file or directory below the build root. The result is
+// absolute when the build root is absolute, and relative to the cwd otherwise.
+fn pathFromRoot(b: *std.Build, rel: []const u8) []const u8 {
+    return b.root.joinString(b.allocator, rel) catch @panic("OOM");
+}
+
 const Catalog = struct { b: *std.Build, root: []const u8 };
 fn resolveCatalog(b: *std.Build) ?Catalog {
     // Probe a directory only an *initialized* submodule has (a plain clone
     // leaves vendor/S-101_Portrayal-Catalogue as an empty directory).
-    const probe = b.pathFromRoot(PORTRAYAL_CATALOG ++ "/Rules");
-    if (std.Io.Dir.openDirAbsolute(b.graph.io, probe, .{})) |dir| {
+    const probe = pathFromRoot(b, PORTRAYAL_CATALOG ++ "/Rules");
+    if (std.Io.Dir.cwd().openDir(b.graph.io, probe, .{})) |dir| {
         var d = dir;
         d.close(b.graph.io);
         return .{ .b = b, .root = PORTRAYAL_CATALOG };
@@ -45,10 +51,13 @@ const tess_sources = [_][]const u8{
 
 // Cross-compiling to a non-macOS Apple target (`-Dtarget=aarch64-ios[-simulator]`)
 // needs that SDK's libc headers — Zig only bundles Apple headers for macOS. Pass
-// `--sysroot "$(xcrun --sdk iphoneos --show-sdk-path)"` and every C-compiling
-// module picks the headers up here (a no-op when no sysroot is given).
+// `-Dsysroot="$(xcrun --sdk iphoneos --show-sdk-path)"` and every C-compiling
+// module picks the headers up here (a no-op when no sysroot is given). The
+// configure phase cannot read the `--sysroot` flag of `zig build`, so the
+// path comes in as a build option.
+var sysroot_opt: ?[]const u8 = null;
 fn addSysrootIncludes(b: *std.Build, mod: *std.Build.Module) void {
-    const sysroot = b.sysroot orelse return;
+    const sysroot = sysroot_opt orelse return;
     mod.addSystemIncludePath(.{ .cwd_relative = b.pathJoin(&.{ sysroot, "usr/include" }) });
 }
 
@@ -233,8 +242,8 @@ fn addMvtFixture(b: *std.Build, mod: *std.Build.Module) void {
 // LineStyles, …) into the binary so tile57 needs no on-disk catalogue at runtime.
 fn embedDir(b: *std.Build, registry_name: []const u8, dir_rel: []const u8, ext: []const u8) *std.Build.Module {
     const io = b.graph.io;
-    const abs = b.pathFromRoot(dir_rel);
-    var dir = std.Io.Dir.openDirAbsolute(io, abs, .{ .iterate = true }) catch |e|
+    const abs = pathFromRoot(b, dir_rel);
+    var dir = std.Io.Dir.cwd().openDir(io, abs, .{ .iterate = true }) catch |e|
         std.debug.panic("embedDir: cannot open '{s}': {s} (run `git submodule update --init --recursive`?)", .{ abs, @errorName(e) });
     defer dir.close(io);
 
@@ -280,7 +289,7 @@ fn addPkgTest(
     step: *std.Build.Step,
     src: []const u8,
     target: std.Build.ResolvedTarget,
-    optimize: std.builtin.OptimizeMode,
+    optimize: std.builtin.Optimize,
     imports: []const std.Build.Module.Import,
 ) *std.Build.Module {
     const tm = b.createModule(.{
@@ -358,7 +367,8 @@ pub fn build(b: *std.Build) void {
     // which pass -Doptimize and so still work.) NB: not standardOptimizeOption's
     // preferred_optimize_mode — that keeps the no-flag default at Debug and drops
     // the -Doptimize option entirely.
-    const optimize = b.option(std.builtin.OptimizeMode, "optimize", "Prioritize performance, safety, or binary size") orelse .ReleaseFast;
+    sysroot_opt = b.option([]const u8, "sysroot", "SDK root for the libc headers of a non-macOS Apple target");
+    const optimize = b.option(std.builtin.Optimize, "optimize", "Prioritize performance, safety, or binary size") orelse .fast;
 
     // Cross-compiling to *-linux-android: Zig ships no bionic headers, so the C
     // deps (Lua, libtess2, nanosvg, stb) need the NDK sysroot. Pass the NDK root
@@ -690,7 +700,7 @@ pub fn build(b: *std.Build) void {
         const raw = b.runAllowFail(&.{ "git", "describe", "--always", "--dirty" }, &code, .ignore) catch "unknown";
         buildinfo.addOption([]const u8, "commit", std.mem.trim(u8, raw, " \n\r\t"));
         // NUL-terminated, so tile57_version() returns the pointer straight to C.
-        buildinfo.addOption([:0]const u8, "version", b.allocator.dupeZ(u8, version) catch @panic("OOM"));
+        buildinfo.addOption([:0]const u8, "version", b.allocator.dupeSentinel(u8, version, 0) catch @panic("OOM"));
         break :blk buildinfo.createModule();
     };
     lib_mod.addImport("buildinfo", buildinfo_mod);
@@ -727,7 +737,7 @@ pub fn build(b: *std.Build) void {
         // wrapper needed): scripts/macho-align.sh partial-links every member into
         // one relocatable object and re-wraps it with Apple's libtool. See the
         // script for why.
-        const repack = b.addSystemCommand(&.{b.pathFromRoot("scripts/macho-align.sh")});
+        const repack = b.addSystemCommand(&.{pathFromRoot(b, "scripts/macho-align.sh")});
         repack.setEnvironmentVariable("ZIG", b.graph.zig_exe); // `zig ar` need not be on PATH
         repack.addFileArg(lib.getEmittedBin());
         const aligned = repack.addOutputFileArg("libtile57.a");
@@ -805,7 +815,7 @@ pub fn build(b: *std.Build) void {
     b.installArtifact(bake);
 
     const run_bake = b.addRunArtifact(bake);
-    if (b.args) |args| run_bake.addArgs(args);
+    run_bake.addPassthruArgs();
     b.step("run", "Run the bake CLI").dependOn(&run_bake.step);
 
     // S-57 -> S-101 portrayal attribute-coverage check (conformance recon; see
@@ -821,7 +831,7 @@ pub fn build(b: *std.Build) void {
         }),
     });
     const run_cov = b.addRunArtifact(cov);
-    if (b.args) |args| run_cov.addArgs(args);
+    run_cov.addPassthruArgs();
     b.step("s101-coverage", "Scan S-101 portrayal rules and check adapter attribute coverage").dependOn(&run_cov.step);
 
     // ---- JS/wasm style engine (bindings/) -----------------------------------
@@ -850,7 +860,7 @@ pub fn build(b: *std.Build) void {
     const wasm_mod = b.createModule(.{
         .root_source_file = b.path("bindings/js/style_wasm.zig"),
         .target = wasm_target,
-        .optimize = .ReleaseSmall, // smallest wasm; this isn't a hot path
+        .optimize = .small, // smallest wasm; this isn't a hot path
         .imports = &.{
             .{ .name = "style", .module = style_mod },
             .{ .name = "settings", .module = style_settings_mod },
