@@ -1,0 +1,23 @@
+# The fields of a question of ISSUES.md. Say what you read first. Work
+# starts only with the approval of the owner.
+name: Question
+description: A question about the docs, the API reference, or an example.
+labels: [question, needs-triage]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Give one question. Search the issues first. The answer can become a change of the page that you read. The format is in [ISSUES.md](https://github.com/beetlebugorg/tile57/blob/main/ISSUES.md).
+  - type: textarea
+    id: read
+    attributes:
+      label: What you read first
+      description: The page of the docs, the API reference, or the example.
+    validations:
+      required: true
+  - type: textarea
+    id: question
+    attributes:
+      label: The question
+    validations:
+      required: true

@@ -1,0 +1,49 @@
+# The fields of an idea of ISSUES.md. The owner decides which ideas
+# the project accepts. Work starts only with the approval of the owner.
+name: Idea
+description: A change or a new feature, with the facts for the decision.
+labels: [idea, needs-triage]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Give one idea. Search the issues first. The owner decides which ideas the project accepts. The format is in [ISSUES.md](https://github.com/beetlebugorg/tile57/blob/main/ISSUES.md).
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem
+      description: Who needs it, and what they do today in its place. Start with the problem, then the solution.
+    validations:
+      required: true
+  - type: textarea
+    id: surface
+    attributes:
+      label: The API
+      description: The functions, the commands, or the options that you propose, in C, Zig, Go, or the CLI, with one example.
+    validations:
+      required: true
+  - type: textarea
+    id: rules
+    attributes:
+      label: What it must not break
+      description: The API style of CLAUDE.md - the pipeline (bake, then compose or render), the families of names, the same outputs on the chart and on the compositor, the status model, and the one rule of memory. Say how the idea keeps these rules.
+    validations:
+      required: true
+  - type: dropdown
+    id: size
+    attributes:
+      label: Size
+      description: Your guess.
+      options:
+        - A small change
+        - A new call
+        - A new module
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives
+      description: What you tried, and why it does not solve the problem.
+    validations:
+      required: true

@@ -1,0 +1,68 @@
+# The fields of a bug of ISSUES.md. The coordinator runs the command
+# and must see the fault. Work starts only with the approval of the owner.
+name: Bug
+description: A fault that a chart or an archive shows, with the facts to see it again.
+labels: [bug, needs-triage]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Give one bug. Search the issues first. Paste text as text. Leave out private data: names, user names, host names, home folder paths, tokens, and keys. Report a security problem in private ([SECURITY.md](https://github.com/beetlebugorg/tile57/blob/main/SECURITY.md)). The format is in [ISSUES.md](https://github.com/beetlebugorg/tile57/blob/main/ISSUES.md).
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: The line of `tile57 version`, or the commit of your build.
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: System
+      description: The OS, its version, and the CPU, such as `Ubuntu 24.04, x86_64` or `macOS 15, arm64`.
+    validations:
+      required: true
+  - type: input
+    id: install
+    attributes:
+      label: Install
+      description: A release download, Homebrew, a `.deb`, the Go module, the WebAssembly build, or a build of a commit (give the commit).
+    validations:
+      required: true
+  - type: textarea
+    id: chart
+    attributes:
+      label: Chart
+      description: The chart or archive that shows the fault, and where it came from, such as `US5MD1MB` from the NOAA ENC download of a date. Give a link to a public chart.
+    validations:
+      required: true
+  - type: textarea
+    id: command
+    attributes:
+      label: Command
+      description: The exact command line or API call, with its arguments, such as `tile57 png US5MD1MB.pmtiles 14 4686 6268 -o out.png`.
+      render: sh
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected
+      description: The result that you expect, as text.
+    validations:
+      required: true
+  - type: textarea
+    id: got
+    attributes:
+      label: Got
+      description: The result that you got, as text - the output, the status, and the error message.
+      render: text
+    validations:
+      required: true
+  - type: input
+    id: how-often
+    attributes:
+      label: How often
+      description: Each time, or how many runs of how many.
+    validations:
+      required: true

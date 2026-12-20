@@ -1,0 +1,8 @@
+# An issue follows the form of a bug, an idea, or a question (ISSUES.md). A
+# blank issue is for maintainers only. Work starts only with the approval
+# of the owner.
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security problem
+    url: https://github.com/beetlebugorg/tile57/security/advisories/new
+    about: Report a security problem in private.
