@@ -9,6 +9,8 @@
 const std = @import("std");
 const s57 = @import("s57");
 const adapter = @import("s101").adapter;
+/// One adapted feature, as the bridge accessors serve it to the rules.
+pub const Adapted = adapter.Adapted;
 const catalogue = @import("s101").catalogue; // S-57 OBJL -> acronym for the quesmrk diagnostic
 
 // The embedded S-101 rules accessor (tg_embedded_lua) — referenced so its C-ABI
@@ -74,16 +76,27 @@ export fn tgp_count() callconv(.c) usize {
     return if (g_ctx) |c| c.adapted.len else 0;
 }
 
+// The C shim checks each feature ID from Lua before the call. These checks
+// repeat that, so an unchecked caller gets an empty value, not a bad read.
 export fn tgp_code(i: usize, out_len: *usize) callconv(.c) [*]const u8 {
-    const s = g_ctx.?.adapted[i].code;
+    const c = g_ctx orelse return emptyOut(out_len);
+    if (i >= c.adapted.len) return emptyOut(out_len);
+    const s = c.adapted[i].code;
     out_len.* = s.len;
     return s.ptr;
 }
 
 export fn tgp_primitive(i: usize, out_len: *usize) callconv(.c) [*]const u8 {
-    const s = g_ctx.?.adapted[i].primitive;
+    const c = g_ctx orelse return emptyOut(out_len);
+    if (i >= c.adapted.len) return emptyOut(out_len);
+    const s = c.adapted[i].primitive;
     out_len.* = s.len;
     return s.ptr;
+}
+
+fn emptyOut(out_len: *usize) [*]const u8 {
+    out_len.* = 0;
+    return "".ptr;
 }
 
 /// Raw value of simple sub-attribute `code` at the synthesized-tree node addressed
@@ -122,10 +135,16 @@ export fn tgp_points_count(i: usize) callconv(.c) usize {
     return c.adapted[i].points.len;
 }
 
-/// Vertex j (lon, lat, z) of feature i's point geometry. Caller must ensure
-/// j < tgp_points_count(i).
+/// Vertex j (lon, lat, z) of feature i's point geometry. Gives (0, 0, 0) when
+/// i or j is out of range.
 export fn tgp_point(i: usize, j: usize, x: *f64, y: *f64, z: *f64) callconv(.c) void {
-    const p = g_ctx.?.adapted[i].points;
+    x.* = 0;
+    y.* = 0;
+    z.* = 0;
+    const c = g_ctx orelse return;
+    if (i >= c.adapted.len) return;
+    const p = c.adapted[i].points;
+    if (j >= p.len) return;
     x.* = p[j][0];
     y.* = p[j][1];
     z.* = p[j][2];
@@ -400,6 +419,22 @@ fn runAdapted(arena: std.mem.Allocator, cell: *const s57.Cell, adapted: []const 
 /// Portray a cell: returns an array indexed by cell.features index, each the
 /// feature's S-101 instruction stream (or null if the class is unmapped / it
 /// emitted nothing). Allocates into `arena` (must outlive tile generation).
+extern fn tg_bridge_probe(chunk: [*]const u8, len: usize) callconv(.c) c_int;
+
+/// Test hook: run one Lua chunk against the bridge accessors, with `adapted` as
+/// the features of the pass. Returns 0 when the chunk runs, 1 on a Lua error,
+/// and 2 when the chunk does not compile.
+pub fn probeBridge(arena: std.mem.Allocator, cell: *const s57.Cell, adapted: []adapter.Adapted, chunk: []const u8) !c_int {
+    const results = try arena.alloc([]const u8, adapted.len);
+    for (results) |*r| r.* = "";
+    const feat_to_adapted = try arena.alloc(?usize, cell.features.len);
+    for (feat_to_adapted) |*x| x.* = null;
+    var ctx = Ctx{ .adapted = adapted, .results = results, .arena = arena, .cell = cell, .feat_to_adapted = feat_to_adapted };
+    g_ctx = &ctx;
+    defer g_ctx = null;
+    return tg_bridge_probe(chunk.ptr, chunk.len);
+}
+
 pub fn portrayCell(arena: std.mem.Allocator, cell: *const s57.Cell, rules_dir: []const u8) ![]?[]const u8 {
     const adapted = try adapter.adaptCell(arena, cell);
     return runAdapted(arena, cell, adapted, rules_dir, .{});

@@ -9,6 +9,7 @@
 #include "lua.h"
 #include "lauxlib.h"
 #include "lualib.h"
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -837,6 +838,40 @@ static int lp_simple_info(lua_State *L) { /* HostGetSimpleAttributeTypeInfo(code
     lua_setfield(L, -2, "ValueType");
     return 1;
 }
+/* ---- feature IDs from Lua -------------------------------------------------
+ * The rules hand back the feature IDs that HostGetFeatureIDs gave them: decimal
+ * strings "0".."n-1". A rule, a custom rules folder, or a bad chart can hand
+ * back any value, so each ID is parsed strictly (digits only, no sign, no
+ * overflow) and checked against tgp_count() before it reaches a Zig slice. A
+ * bad ID raises a Lua error; it never becomes an index. */
+static size_t fid_parse(lua_State *L, const char *s, size_t len) {
+    size_t n = tgp_count();
+    size_t v = 0;
+    if (len == 0 || len > 20) luaL_error(L, "bad feature ID");
+    for (size_t k = 0; k < len; k++) {
+        if (s[k] < '0' || s[k] > '9') luaL_error(L, "bad feature ID");
+        size_t d = (size_t)(s[k] - '0');
+        if (v > (SIZE_MAX - d) / 10) luaL_error(L, "bad feature ID");
+        v = v * 10 + d;
+    }
+    if (v >= n) luaL_error(L, "feature ID out of range");
+    return v;
+}
+
+static size_t check_fid(lua_State *L, int arg) {
+    if (lua_type(L, arg) == LUA_TNUMBER) { /* an integer ID is also accepted */
+        int ok = 0;
+        lua_Integer k = lua_tointegerx(L, arg, &ok);
+        if (!ok || k < 0 || (lua_Unsigned)k >= (lua_Unsigned)tgp_count())
+            luaL_error(L, "feature ID out of range");
+        return (size_t)k;
+    }
+    luaL_checktype(L, arg, LUA_TSTRING);
+    size_t len = 0;
+    const char *s = lua_tolstring(L, arg, &len);
+    return fid_parse(L, s, len);
+}
+
 static int lp_feature_ids(lua_State *L) {
     lua_newtable(L);
     size_t n = tgp_count();
@@ -849,14 +884,14 @@ static int lp_feature_ids(lua_State *L) {
     return 1;
 }
 static int lp_feature_code(lua_State *L) {
-    size_t i = (size_t)atol(luaL_checkstring(L, 1));
+    size_t i = check_fid(L, 1);
     size_t len = 0;
     const char *s = tgp_code(i, &len);
     lua_pushlstring(L, s, len);
     return 1;
 }
 static int lp_feature_primitive(lua_State *L) {
-    size_t i = (size_t)atol(luaL_checkstring(L, 1));
+    size_t i = check_fid(L, 1);
     size_t len = 0;
     const char *s = tgp_primitive(i, &len);
     lua_pushlstring(L, s, len);
@@ -867,7 +902,7 @@ static int lp_feature_primitive(lua_State *L) {
  * Point/MultiPoint instead of nil (a nil Point makes the framework's GetSpatial
  * recurse forever -> "C stack overflow"). */
 static int lp_feature_points(lua_State *L) {
-    size_t i = (size_t)atol(luaL_checkstring(L, 1));
+    size_t i = check_fid(L, 1);
     size_t n = tgp_points_count(i);
     lua_newtable(L);
     for (size_t j = 0; j < n; j++) {
@@ -899,7 +934,7 @@ static int lp_spatial_assoc_features(lua_State *L) {
     const char *sid = luaL_checklstring(L, 1, &slen);
     lua_newtable(L);
     if (slen < 3 || sid[slen - 2] != '#' || sid[slen - 1] != 'P') return 1; /* points only */
-    size_t i = (size_t)atol(sid); /* the "<fid>" prefix */
+    size_t i = fid_parse(L, sid, slen - 2); /* the "<fid>" prefix */
     size_t buf[64];
     size_t n = tgp_colocated(i, buf, sizeof buf / sizeof buf[0]);
     for (size_t k = 0; k < n; k++) {
@@ -920,7 +955,7 @@ static int lp_spatial_assoc_features(lua_State *L) {
  * QUESMRK1.) roleCode (nil = any) selects the pointer direction. IDs are decimal adapted
  * indices. */
 static int lp_feature_assoc_features(lua_State *L) {
-    size_t i = (size_t)atol(luaL_checkstring(L, 1));
+    size_t i = check_fid(L, 1);
     size_t alen = 0, rlen = 0;
     const char *assoc = lua_isnoneornil(L, 2) ? "" : luaL_checklstring(L, 2, &alen);
     const char *role = lua_isnoneornil(L, 3) ? "" : luaL_checklstring(L, 3, &rlen);
@@ -936,7 +971,7 @@ static int lp_feature_assoc_features(lua_State *L) {
     return 1;
 }
 static int lp_feature_simple_attr(lua_State *L) { /* (id, path, code) -> {value(s)} */
-    size_t i = (size_t)atol(luaL_checkstring(L, 1));
+    size_t i = check_fid(L, 1);
     const char *path = lua_tostring(L, 2); /* the framework attributePath; "" = the feature root */
     const char *code = luaL_checkstring(L, 3);
     size_t len = 0;
@@ -983,7 +1018,7 @@ static int lp_feature_simple_attr(lua_State *L) { /* (id, path, code) -> {value(
     return 1;
 }
 static int lp_feature_complex_count(lua_State *L) { /* (id, path, code) -> count */
-    size_t i = (size_t)atol(luaL_checkstring(L, 1));
+    size_t i = check_fid(L, 1);
     const char *path = lua_tostring(L, 2); /* "" = the feature root */
     const char *code = luaL_checkstring(L, 3);
     size_t c = tgp_complex_count(i, path ? path : "", path ? strlen(path) : 0,
@@ -992,11 +1027,36 @@ static int lp_feature_complex_count(lua_State *L) { /* (id, path, code) -> count
     return 1;
 }
 static int lp_store(lua_State *L) { /* tg_store(index, instr) */
-    size_t i = (size_t)luaL_checkinteger(L, 1);
+    lua_Integer k = luaL_checkinteger(L, 1);
+    if (k < 0 || (lua_Unsigned)k >= (lua_Unsigned)tgp_count()) return luaL_error(L, "feature index out of range");
+    size_t i = (size_t)k;
     size_t len = 0;
     const char *s = lua_tolstring(L, 2, &len);
     tgp_emit(i, s ? s : "", len);
     return 0;
+}
+
+/* Test hook: run one Lua chunk against the bridge accessors over the features
+ * in the current portrayal context. Returns 0 when the chunk runs, 1 when it
+ * raises a Lua error, and 2 when it does not compile. */
+int tg_bridge_probe(const char *chunk, size_t len) {
+    lua_State *L = luaL_newstate();
+    if (!L) return 2;
+    luaL_openlibs(L);
+    lua_register(L, "HostGetFeatureIDs", lp_feature_ids);
+    lua_register(L, "HostFeatureGetCode", lp_feature_code);
+    lua_register(L, "_HostFeaturePrimitive", lp_feature_primitive);
+    lua_register(L, "_HostFeaturePoints", lp_feature_points);
+    lua_register(L, "HostFeatureGetSimpleAttribute", lp_feature_simple_attr);
+    lua_register(L, "HostFeatureGetComplexAttributeCount", lp_feature_complex_count);
+    lua_register(L, "HostFeatureGetAssociatedFeatureIDs", lp_feature_assoc_features);
+    lua_register(L, "HostSpatialGetAssociatedFeatureIDs", lp_spatial_assoc_features);
+    lua_register(L, "tg_store", lp_store);
+    int rc = 0;
+    if (luaL_loadbuffer(L, chunk, len, "=probe") != LUA_OK) rc = 2;
+    else if (lua_pcall(L, 0, 0, 0) != LUA_OK) rc = 1;
+    lua_close(L);
+    return rc;
 }
 
 /* Run the S-101 rules over the adapted cell features (tgp_*), storing each

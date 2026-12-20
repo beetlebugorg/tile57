@@ -60,3 +60,65 @@ test "a hostile rules path that does not exist falls back to the embedded rules"
     const s = streams[0] orelse return error.NoStream;
     try std.testing.expect(std.mem.indexOf(u8, s, "ColorFill:") != null);
 }
+
+fn runChunk(chunk: []const u8) !c_int {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const feats = [_]s57.Feature{.{ .rcnm = 100, .rcid = 1, .prim = 1, .objl = 75, .attrs = &.{} }};
+    var cell = depthCell(a, &feats);
+    defer cell.arena.deinit();
+    const pts = [_][3]f64{.{ -76.5, 38.9, 0 }};
+    var adapted = [_]portray.Adapted{.{ .feature_index = 0, .code = "LightAllAround", .primitive = "Point", .points = &pts }};
+    return portray.probeBridge(a, &cell, &adapted, chunk);
+}
+
+test "the bridge serves a good feature ID" {
+    try std.testing.expectEqual(@as(c_int, 0), try runChunk(
+        \\local ids = HostGetFeatureIDs()
+        \\assert(#ids == 1 and ids[1] == "0")
+        \\assert(HostFeatureGetCode("0") == "LightAllAround")
+        \\assert(HostFeatureGetCode(0) == "LightAllAround")
+        \\assert(_HostFeaturePrimitive("0") == "Point")
+        \\local p = _HostFeaturePoints("0")
+        \\assert(#p == 1 and tonumber(p[1][1]) == -76.5)
+        \\assert(#HostSpatialGetAssociatedFeatureIDs("0#P") == 0)
+        \\assert(HostFeatureGetComplexAttributeCount("0", "", "featureName") == 0)
+        \\assert(#HostFeatureGetSimpleAttribute("0", "", "colour") == 0)
+        \\assert(#HostFeatureGetAssociatedFeatureIDs("0", "StructureEquipment") == 0)
+        \\tg_store(0, "x")
+    ));
+}
+
+test "the bridge gives a Lua error for a bad feature ID" {
+    const bad = [_][]const u8{
+        "HostFeatureGetCode('1')", // one past the end
+        "HostFeatureGetCode('-1')",
+        "HostFeatureGetCode('18446744073709551615')",
+        "HostFeatureGetCode('99999999999999999999999')",
+        "HostFeatureGetCode('0x0')",
+        "HostFeatureGetCode(' 0')",
+        "HostFeatureGetCode('')",
+        "HostFeatureGetCode(-1)",
+        "HostFeatureGetCode(1)",
+        "HostFeatureGetCode(0.5)",
+        "HostFeatureGetCode({})",
+        "HostFeatureGetCode(nil)",
+        "_HostFeaturePrimitive('7')",
+        "_HostFeaturePoints('4294967296')",
+        "HostFeatureGetSimpleAttribute('2', '', 'colour')",
+        "HostFeatureGetComplexAttributeCount('-5', '', 'featureName')",
+        "HostFeatureGetAssociatedFeatureIDs('9', 'StructureEquipment')",
+        "HostSpatialGetAssociatedFeatureIDs('3#P')",
+        "HostSpatialGetAssociatedFeatureIDs('-1#P')",
+        "tg_store(1, 'x')",
+        "tg_store(-1, 'x')",
+        "tg_store(math.maxinteger, 'x')",
+    };
+    for (bad) |chunk| {
+        std.testing.expectEqual(@as(c_int, 1), try runChunk(chunk)) catch |e| {
+            std.debug.print("chunk did not fail: {s}\n", .{chunk});
+            return e;
+        };
+    }
+}
