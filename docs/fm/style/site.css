@@ -863,3 +863,7 @@ a.path:hover .path-link { text-decoration: underline; }
   --line-strong: #4b4c4e;
   --tok-kw: #4fb3e6;
 }
+
+/* The name of a function or a command in the first column of a table
+   of the reference stays on one line. */
+td:first-child > a > code { white-space: nowrap; }

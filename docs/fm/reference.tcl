@@ -146,6 +146,11 @@ proc entry {name body} {
     return $h
 }
 
+# The rail group of a kind of entry.
+proc railGroup {kind} {
+    return [expr {$kind eq "cli" ? "CLI reference" : "C reference"}]
+}
+
 proc pages {list} {
     set groups {}
     set order {}
@@ -159,29 +164,43 @@ proc pages {list} {
             dict lappend groups $group [list $name [field $body summary]]
             set page reference/[slug $name]/
             set syn [string trim [regsub -all {\s+} [field $body synopsis] " "]]
-            lappend list [dict create src "" page $page group Reference label $name \
+            lappend list [dict create src "" page $page group [railGroup [lindex [split $group :] 0]] label $name \
                 body [entry $name $body] title $name menu 0 open 1 \
                 description [string trim [regsub -all {\s+} [field $body summary] " "]] \
                 kind Reference usage $syn]
         }
     }
+    # One page for each section, in the rail: the CLI sections first, then
+    # the C sections. The index of all entries comes first.
     set h "<h1 id=\"reference\">Reference</h1>\n"
     append h "<p>This reference has one entry for each command of the <code>tile57</code> program and for each function of the C API (<code>include/tile57.h</code>). The format of an entry is in <a href=\"https://github.com/beetlebugorg/tile57/blob/main/docs/reference/README.md\">docs/reference/README.md</a>.</p>\n"
-    foreach g $order {
-        lassign [split $g :] kind title
-        append h "<h2 id=\"[slug $g]\">[esc $title]</h2>\n"
-        set rows {}
-        foreach e [dict get $groups $g] {
-            lassign $e name sum
-            lappend rows [list "<a href=\"[slug $name]/\"><code>[esc $name]</code></a>" [md $sum]]
+    set secs {}
+    foreach kind {cli c} {
+        foreach g $order {
+            lassign [split $g :] k title
+            if {$k ne $kind} { continue }
+            set rows {}
+            foreach e [dict get $groups $g] {
+                lassign $e name sum
+                lappend rows [list "<a href=\"../[slug $name]/\"><code>[esc $name]</code></a>" [md $sum]]
+            }
+            set head [list [expr {$kind eq "cli" ? "Command" : "Function"}] Description]
+            set sh "<h1 id=\"[slug $g]\">[esc $title]</h1>\n"
+            append sh "<p>[expr {$kind eq "cli" ? "The commands of the <code>tile57</code> program" : "The functions of the C API"}] for [esc [string tolower $title]].</p>\n"
+            append sh [table $head $rows]
+            lappend secs [dict create src "" page reference/[string tolower [slug $g]]/ group [railGroup $kind] label $title \
+                title "$title ([expr {$kind eq "cli" ? "CLI" : "C API"}])" body $sh \
+                description "[expr {$kind eq "cli" ? "The tile57 commands" : "The C functions"}] for [string tolower $title]."]
+            append h "<h2 id=\"[slug $g]\"><a href=\"[string tolower [slug $g]]/\">[esc $title]</a> ([expr {$kind eq "cli" ? "CLI" : "C API"}])</h2>\n"
+            append h [table $head [lmap r $rows { lreplace $r 0 0 [string map {{href="../} {href="}} [lindex $r 0]] }]]
         }
-        append h [table [list [expr {$kind eq "cli" ? "Command" : "Function"}] Description] $rows]
     }
-    set idx [dict create src "" page reference/ group Reference label Reference body $h \
+    set idx [dict create src "" page reference/ group "CLI reference" label "All entries" body $h \
         description "The commands of the tile57 program and the functions of the C API."]
-    # The index goes after the guides: before the first page of the group
-    # Zig API, else at the end of the menu.
+    # The reference goes after the guides: before the first page of the
+    # group Zig API, else at the end of the menu.
     set at [lsearch -exact [lmap p $list { dict get $p group }] "Zig API"]
-    if {$at < 0} { lappend list $idx } else { set list [linsert $list $at $idx] }
+    set add [linsert $secs 0 $idx]
+    if {$at < 0} { lappend list {*}$add } else { set list [linsert $list $at {*}$add] }
     return $list
 }
