@@ -1109,8 +1109,8 @@ pub fn json(alloc: std.mem.Allocator, opts: Options) ![]u8 {
     for (scamin_buckets) |bkt| try lineLayers(js, &s, "lines", bkt);
 
     // 4b. complex (symbolised) linestyles: the tiles carry each run UN-tessellated,
-    // tagged ls_style + color_token + width_px (scene.zig storeComplexRun), and
-    // lines-solid excludes ls_style so nothing double-draws. One dasharray line layer
+    // tagged ls_style + color_token + width_px (scene.zig storeComplexRun), in a
+    // source-layer of its own style, so lines-solid never sees them. One dasharray line layer
     // per analysed LineStyles id decorates the runs, plus a line-placed symbol layer
     // per embedded symbol when a sprite is wired — MapLibre walks them at render time
     // (the OpenCPN plugin re-walks the same runs natively via replay.zig).
