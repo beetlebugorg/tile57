@@ -58,7 +58,8 @@ The work is slow and steady.
 4. If a check fails, the coordinator finds the PR that causes the failure, removes it from the tree, and tells its worker.
 5. The coordinator checks that the head of each PR did not move during the test.
 6. Each change lands with `tclsh tools/land.tcl BRANCH`, or with a branch `land/NAME` for `tclsh tools/land.tcl -watch`. The lander rebases it on `main`, runs the checks, fetches `main` again, pushes it with a fast-forward, and comments on its issues.
-7. The workers continue to work during steps 2 to 6. A PR that arrives during a test goes into the next tree.
+7. Real lands wait in a queue and go to main in the order that they started. A dry run does not wait in the queue.
+8. The workers continue to work during steps 2 to 7. A PR that arrives during a test goes into the next tree.
 
 One test tree for several PRs is the key step. The checks run one time for the set, and they also test the PRs together.
 

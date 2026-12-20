@@ -20,9 +20,15 @@
 #
 # The steps of one land:
 #
-# 1. Take the lock of the repo: the file GITDIR/tile57-land/lock, where
-#    GITDIR is the common git folder of each worktree. A second land on
-#    the same machine waits. A lock of a process that is gone is stale.
+# 1. Wait in the queue of the lands. GITDIR is the common git folder of
+#    each worktree. A land puts a ticket in GITDIR/tile57-land/queue, and
+#    the lands go in the order of their tickets: the oldest live ticket
+#    takes the lock GITDIR/tile57-land/lock when it is free. A ticket or a
+#    lock of a process that is gone is stale, and it is removed.
+#    A dry run (-dry) takes no ticket and no lock of the lands, so it never
+#    makes a real land wait. It works in its own worktree tile57-dry-NAME,
+#    where NAME is the branch. A second dry run of the same branch waits
+#    for the lock GITDIR/tile57-land/dry-NAME.lock.
 # 2. Fetch main (and the branch land/NAME), and rebase the commits on
 #    origin/main in the temp worktree tile57-land. A conflict or a merge
 #    commit stops the land. The submodules of vendor/ come from the
@@ -182,26 +188,83 @@ proc land::alive {pid} {
     expr {![catch {exec kill -0 $pid}]}
 }
 
-# Takes the lock of the repo, and waits while another land holds it.
-proc land::lock {dir what} {
-    file mkdir $dir
-    set lock [file join $dir lock]
-    set said 0
+# Tries to take the lock file `lock` once. Gives 1 when it took it. A lock
+# of a process on this host that is gone is stale, and it is taken.
+proc land::tryLock {lock what} {
     while {[catch {open $lock {WRONLY CREAT EXCL}} ch]} {
-        set who ""
-        catch {set f [open $lock]; set who [string trim [read $f]]; close $f}
-        lassign $who pid host
+        lassign [readEntry $lock] pid host
         if {$host eq [info hostname] && ![alive $pid]} {
             puts "land: the lock of process $pid is stale: take it"
             file delete -force $lock
             continue
         }
-        if {!$said} {puts "land: wait for the land that holds the lock: $who"; set said 1}
-        after 15000
+        return 0
     }
     puts $ch "[pid] [info hostname] $what [clock format [clock seconds] -format %H:%M:%S]"
     close $ch
+    return 1
+}
+
+proc land::readEntry {path} {
+    set who ""
+    catch {set f [open $path]; set who [string trim [read $f]]; close $f}
+    return $who
+}
+
+# Waits for the lock file `lock`, and takes it.
+proc land::lock {lock what} {
+    set said 0
+    while {![tryLock $lock $what]} {
+        if {!$said} {puts "land: wait for the run that holds [file tail $lock]: [readEntry $lock]"; set said 1}
+        after [pause]
+    }
     return $lock
+}
+
+# Puts a ticket for a real land in the queue GITDIR/tile57-land/queue, and
+# waits until it is the oldest live ticket and the lock of the lands is
+# free. A ticket of a process on this host that is gone is stale, and it
+# is removed. Gives the ticket and the lock.
+proc land::queue {dir what} {
+    set qd [file join $dir queue]
+    file mkdir $qd
+    set ticket [file join $qd [format %020d-%d [clock microseconds] [pid]]]
+    set ch [open $ticket w]
+    puts $ch "[pid] [info hostname] $what [clock format [clock seconds] -format %H:%M:%S]"
+    close $ch
+    set lock [file join $dir lock]
+    set said ""
+    while 1 {
+        set head ""
+        set ahead 0
+        foreach t [lsort [glob -nocomplain -directory $qd *]] {
+            lassign [readEntry $t] pid host
+            if {$t ne $ticket && $host eq [info hostname] && ![alive $pid]} {
+                puts "land: the ticket of process $pid is stale: remove it"
+                file delete -force $t
+                continue
+            }
+            if {$head eq ""} {set head $t}
+            if {$t eq $ticket} break
+            incr ahead
+        }
+        if {$head eq $ticket && [tryLock $lock $what]} {return [list $ticket $lock]}
+        set state [expr {$ahead ? "$ahead lands before this one" : "the land that holds the lock: [readEntry $lock]"}]
+        if {$state ne $said} {puts "land: wait for $state"; set said $state}
+        after [pause]
+    }
+}
+
+# The time between two looks at the queue or a lock, in ms.
+proc land::pause {} {
+    expr {[fake] ne "" ? 300 : 5000}
+}
+
+# TILE57_LAND_FAKE=SECONDS is for the tests of this tool: each check is a
+# sleep of SECONDS, and a land pushes nothing and comments on nothing.
+proc land::fake {} {
+    if {[info exists ::env(TILE57_LAND_FAKE)]} {return $::env(TILE57_LAND_FAKE)}
+    return ""
 }
 
 proc land::workRoot {} {
@@ -260,7 +323,7 @@ proc land::prepare {wt item} {
         catch {exec git -C $wt rebase --abort}
         return -code error -errorcode LAND "the branch does not rebase on main: a conflict in [join [split $left \n] {, }]"
     }
-    exec -ignorestderr git -C $wt submodule update -q --init --recursive
+    if {[fake] eq ""} {exec -ignorestderr git -C $wt submodule update -q --init --recursive}
     return $main
 }
 
@@ -275,6 +338,7 @@ proc land::runChecks {wt names logs} {
     set out {}
     foreach n $names {
         lassign [dict get $checks $n] needs command
+        if {[fake] ne ""} {set needs {}; set command "sleep [fake]"}
         set miss [lmap p $needs {if {[auto_execok $p] ne ""} continue; set p}]
         if {[llength $miss]} {
             lappend out [list $n skip 0 "no [join $miss {, }] on the PATH"]
@@ -304,7 +368,7 @@ proc land::runChecks {wt names logs} {
 # The states of the checks `names` on main at the commit `base`, as a
 # dict: name -> ok, fail, or skip. The file main-BASE.tsv of `dir` keeps
 # the states, so each check runs at most once for each commit of main.
-proc land::onMain {dir base names} {
+proc land::onMain {dir base names tag} {
     set f [file join $dir main-$base.tsv]
     foreach old [glob -nocomplain -directory $dir main-*.tsv] {
         if {$old ne $f} {file delete $old}
@@ -320,13 +384,13 @@ proc land::onMain {dir base names} {
         # The go check links the library that the test check builds.
         set run $todo
         if {"go" in $run && "test" ni $run} {set run [linsert $run 0 test]}
-        set wt [file join [workRoot] tile57-land-main]
+        set wt [file join [workRoot] tile57-$tag-main]
         if {[file exists $wt]} {catch {git worktree remove --force $wt}; file delete -force $wt}
         git worktree prune
         git worktree add -q --detach $wt $base
         exec -ignorestderr git -C $wt submodule update -q --init --recursive
         puts "land: run [join $todo {, }] on main [string range $base 0 9]"
-        foreach r [runChecks $wt $run [file join $dir logs-main]] {
+        foreach r [runChecks $wt $run [file join $dir logs-$tag-main]] {
             lassign $r n state
             if {$n ni $todo} continue
             dict set known $n $state
@@ -376,7 +440,7 @@ proc land::issues {base head} {
 # Posts `text` on each issue, and closes the issues that a commit closes
 # when `close` is 1. A dry run posts nothing.
 proc land::tell {dir issues text close} {
-    if {$::land::quiet || [dict size $issues] == 0} return
+    if {$::land::quiet || [fake] ne "" || [dict size $issues] == 0} return
     variable repo
     set f [file join $dir comment.md]
     set ch [open $f w]
@@ -393,8 +457,10 @@ proc land::tell {dir issues text close} {
 proc land::one {ref o} {
     dict with o {}
     set dir [file join [gitdir] tile57-land]
-    set wt [file join [workRoot] tile57-land]
-    set logs [file join $dir logs]
+    # A real land works in tile57-land; a dry run in tile57-dry-NAME, so
+    # that dry runs of other branches and a real land run at the same time.
+    set wt [file join [workRoot] tile57-$tag]
+    set logs [file join $dir logs-$tag]
     if {[catch {resolve $ref} item]} {puts "land: $ref: $item"; set ::land::bad 1; return}
     set commit [dict get $item commit]
     set short [string range $commit 0 9]
@@ -416,7 +482,7 @@ proc land::one {ref o} {
         set onMain {}
         set failed [lmap r $rows {if {[lindex $r 1] ne "fail"} continue; lindex $r 0}]
         if {[llength $failed]} {
-            set m [onMain $dir $base $failed]
+            set m [onMain $dir $base $failed $tag]
             set onMain [lmap n $failed {if {[dict exists $m $n] && [dict get $m $n] eq "fail"} {set n} else continue}]
             if {[llength $onMain] < [llength $failed]} {set result failed; break}
             puts "land: [join $onMain {, }] fails on main too: go on"
@@ -428,7 +494,9 @@ proc land::one {ref o} {
             continue
         }
         set sha [exec git -C $wt rev-parse HEAD]
-        if {[catch {exec -ignorestderr git -C $wt push -q origin HEAD:refs/heads/main} err]} {
+        if {[fake] ne ""} {
+            puts "land: fake: no push"
+        } elseif {[catch {exec -ignorestderr git -C $wt push -q origin HEAD:refs/heads/main} err]} {
             puts "land: the push failed: $err"
             continue
         }
@@ -443,7 +511,7 @@ proc land::one {ref o} {
             if {[llength $onMain]} {append text " [join $onMain {, }] fails on main too."}
             append text "\n\n[table $rows]"
             tell $dir $nums $text 1
-            if {[dict get $item branch] ne ""} {
+            if {[dict get $item branch] ne "" && [fake] eq ""} {
                 catch {git push -q --force-with-lease=refs/heads/[dict get $item branch]:$commit origin --delete [dict get $item branch]}
             }
             puts "land: $ref landed in [string range $sha 0 9]"
@@ -462,7 +530,7 @@ proc land::one {ref o} {
             set text "The land of `$ref` ($short) failed: $why. The branch stays. Fix it and push it again."
             if {[llength $rows]} {append text "\n\n[table $rows]"}
             tell $dir $nums $text 0
-            if {!$::land::quiet} {
+            if {!$::land::quiet && [fake] eq ""} {
                 set ch [open [file join $dir failed] a]; puts $ch $commit; close $ch
             }
             puts "land: $ref failed: $why"
@@ -474,14 +542,23 @@ proc land::one {ref o} {
 
 proc land::many {refs o} {
     set dir [file join [gitdir] tile57-land]
-    set lock [lock $dir [join $refs]]
-    try {
+    file mkdir $dir
+    if {[dict get $o dry]} {
+        # A dry run takes no place in the queue of the lands. Two dry runs
+        # of the same branch share a worktree, so the second one waits.
+        set lock [lock [file join $dir [dict get $o tag].lock] [join $refs]]
+        set held [list $lock]
+    } else {
+        dict set o tag land
+        set held [queue $dir [join $refs]]
         set cache [cacheDir]
         file mkdir $cache
         prune $cache 30
+    }
+    try {
         foreach ref $refs {one $ref $o}
     } finally {
-        file delete -force $lock
+        foreach f [lreverse $held] {file delete -force $f}
     }
 }
 
@@ -495,7 +572,7 @@ proc land::main {argv} {
         }
         return
     }
-    set o [dict create dry 0 keep 0 all 0 tries 3 watch 0 every 60]
+    set o [dict create dry 0 keep 0 all 0 tries 3 watch 0 every 60 tag land]
     set refs {}
     for {set i 0} {$i < [llength $argv]} {incr i} {
         set a [lindex $argv $i]
@@ -508,7 +585,14 @@ proc land::main {argv} {
     set ::land::quiet [dict get $o dry]
     if {![dict get $o watch]} {
         # -dry with no ref checks the current branch, as the lander would.
-        if {![llength $refs] && [dict get $o dry]} {set refs [list [git rev-parse HEAD]]}
+        if {![llength $refs] && [dict get $o dry]} {
+            set refs [list [git rev-parse HEAD]]
+            set name [git rev-parse --abbrev-ref HEAD]
+            if {$name eq "HEAD"} {set name [string range [lindex $refs 0] 0 9]}
+        } else {
+            set name [join $refs -]
+        }
+        if {[dict get $o dry]} {dict set o tag dry-[regsub -all {[^A-Za-z0-9._-]} $name -]}
         if {![llength $refs]} {
             puts stderr "use: tclsh tools/land.tcl REF... ?-dry? ?-all? ?-tries N? ?-keep? | -watch ?-every S? | -why FILE..."
             exit 2
