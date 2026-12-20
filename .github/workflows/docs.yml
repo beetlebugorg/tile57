@@ -12,6 +12,8 @@ on:
       - "src/**"
       - "build.zig"
       - "build.zig.zon"
+      - "tools/**"
+      - "scripts/docs-images.sh"
       - ".github/workflows/docs.yml"
   workflow_dispatch:
 
@@ -74,6 +76,13 @@ jobs:
           done
           (cd "$tmp/enc" && zip -qr "$tmp/sample.zip" .)
           cp "$tmp/sample.zip" docs/static/demo-app/sample.zip
+
+      # The pictures of the concept and guide pages: renders of the sample
+      # chart by the tile57 program of this commit. They are not in git.
+      - name: Render the pictures of the docs
+        run: |
+          zig build
+          scripts/docs-images.sh
 
       # The model of the search by meaning: the build reuses the last one
       # when the text changes little.

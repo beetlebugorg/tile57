@@ -6,7 +6,7 @@ This folder is the source of the docs site of tile57. [Flight Manual](https://be
 
 | Folder | Description |
 |---|---|
-| `docs/` | The pages of the site. `site.fm` gives the order of the menu, the path, and the label of each page. |
+| `docs/` | The pages of the site. `site.fm` gives the order of the menu, the path, and the label of each page. The menu has the groups Start, Concepts, Guides, Reference, Zig API, C API, and More. |
 | `reference/` | The reference: one entry for each command of the `tile57` program and each function of the C API. [reference/README.md](reference/README.md) gives the format. |
 | `fm/` | The style and the plugins of the site. `fm/tile57.tcl` adds the page of the live demo and keeps the old anchors of the headings. `fm/reference.tcl` makes the pages of the reference. |
 | `static/` | The files that the site copies with no change. |
@@ -18,11 +18,13 @@ Run these commands from the top of the repository:
 
 ```sh
 mkdir -p docs/static/demo-app
+zig build
+scripts/docs-images.sh
 flight-manual check
 flight-manual build -strict _site
 ```
 
-The first command makes the folder of the live demo, which `site.fm` needs. `flight-manual serve` builds the site in memory, serves it, and builds it again after each change.
+The first command makes the folder of the live demo, which `site.fm` needs. The next two commands render the pictures of the pages ([The pictures](#the-pictures)). `flight-manual serve` builds the site in memory, serves it, and builds it again after each change.
 
 ## Check the reference
 
@@ -38,6 +40,12 @@ The check fails when a command or a C function has no entry, or when an example 
 ## The live demo
 
 The docs workflow builds the engine as wasm, and copies the demo app and the sample charts to `static/demo-app/`. To use the demo on a local build, run the step "Stage demo" of `.github/workflows/docs.yml` first.
+
+## The pictures
+
+`scripts/docs-images.sh` renders the sample chart with the `tile57` program of the build into `docs/docs/img/gen/`: the palettes day, dusk, and night, a PDF, and the views of the display settings. The docs workflow runs it before the build of the site. The folder `img/gen/` is not in git. The pictures in `img/` outside `gen/` are in git: they show the live demo and the raster charts, which the script cannot render.
+
+To add a picture, add a command to the script, and link the file as `img/gen/NAME.png` from the page.
 
 ## Write a page
 

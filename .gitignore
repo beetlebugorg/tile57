@@ -59,3 +59,4 @@ bindings/js/tile57-engine.wasm
 # Flight Manual: the cache of the model of the search by meaning.
 .fm-cache/
 _site/
+docs/docs/img/gen/
