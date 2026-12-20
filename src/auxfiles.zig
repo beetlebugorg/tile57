@@ -27,12 +27,36 @@ pub const index_name = "index.json";
 /// A TXTDSC note and a PICREP picture are small. The manifest lists one line
 /// per referenced file.
 const max_index_bytes: usize = 8 << 20;
-const max_file_bytes: usize = 64 << 20;
+pub const max_file_bytes: usize = 64 << 20;
+/// The deepest nesting of objects and arrays in a manifest. A real one nests 3.
+const max_index_depth = 16;
+/// The most entries a manifest gives, and the longest stored name.
+const max_entries = 65536;
+const max_name_len = 255;
 pub const version = 1;
+
+/// The last component of a name, split at '/' and at '\' on every host. A set
+/// built on Windows separates with backslashes, which basename on POSIX keeps.
+pub fn baseName(name: []const u8) []const u8 {
+    const at = std.mem.lastIndexOfAny(u8, name, "/\\") orelse return name;
+    return name[at + 1 ..];
+}
+
+/// True for a name that is one file in the chart directory on every platform:
+/// not empty, not "." or "..", no separator, no drive or stream colon, no NUL
+/// or other control character, and at most max_name_len bytes.
+pub fn safeName(name: []const u8) bool {
+    if (name.len == 0 or name.len > max_name_len) return false;
+    if (std.mem.eql(u8, name, ".") or std.mem.eql(u8, name, "..")) return false;
+    for (name) |c| {
+        if (c < 0x20 or c == 0x7f or c == '/' or c == '\\' or c == ':') return false;
+    }
+    return true;
+}
 
 /// The lookup key for a reference: the bare basename, upper-cased.
 pub fn key(alloc: std.mem.Allocator, name: []const u8) ![]u8 {
-    const base = std.fs.path.basename(name);
+    const base = baseName(name);
     const out = try alloc.alloc(u8, base.len);
     for (base, 0..) |c, i| out[i] = std.ascii.toUpper(c);
     return out;
@@ -114,9 +138,12 @@ pub fn writeDir(io: std.Io, alloc: std.mem.Allocator, dir: []const u8, files: []
 
     var written: usize = 0;
     for (files) |f| {
+        // The name comes from the exchange set. A name that is not one safe
+        // file name is skipped, as the bake skips any aux file it cannot use.
+        const stored = baseName(f.name);
+        if (!safeName(stored)) continue;
         const k = try key(alloc, f.name);
         defer alloc.free(k);
-        const stored = std.fs.path.basename(f.name);
         const path = try std.fs.path.join(alloc, &.{ dir, stored });
         defer alloc.free(path);
         try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = path, .data = f.bytes });
@@ -153,6 +180,8 @@ pub const Reader = struct {
         defer alloc.free(index_path);
         const bytes = std.Io.Dir.cwd().readFileAlloc(io, index_path, alloc, .limited(max_index_bytes)) catch return null;
         defer alloc.free(bytes);
+        // std.json recurses on nesting, so a deep manifest is refused first.
+        if (!shallowJson(bytes, max_index_depth)) return null;
 
         var self = Reader{ .alloc = alloc, .dir = try alloc.dupe(u8, dir) };
         errdefer self.deinit();
@@ -187,6 +216,8 @@ pub const Reader = struct {
             const stored = kv.value_ptr.object.get("stored") orelse continue;
             const typ = kv.value_ptr.object.get("type") orelse continue;
             if (stored != .string or typ != .string) continue;
+            if (!safeName(stored.string) or typ.string.len > max_name_len) continue;
+            if (self.entries.count() >= max_entries) break;
             try self.entries.put(alloc, try alloc.dupe(u8, kv.key_ptr.*), .{
                 .stored = try alloc.dupe(u8, stored.string),
                 .mime = try alloc.dupe(u8, typ.string),
@@ -203,10 +234,9 @@ pub const Reader = struct {
         const entry = self.entries.get(k) orelse return null;
         if (self.cache.get(k)) |bytes| return .{ .bytes = bytes, .mime = entry.mime };
 
-        // `stored` comes from the manifest. writeDir stores every file under
-        // its basename, so taking the basename here keeps the read inside the
-        // chart directory and still resolves what writeDir wrote.
-        const path = try std.fs.path.join(self.alloc, &.{ self.dir, std.fs.path.basename(entry.stored) });
+        // `stored` comes from the manifest, and open kept only safe names:
+        // one file in the chart directory, so the read stays inside it.
+        const path = try std.fs.path.join(self.alloc, &.{ self.dir, entry.stored });
         defer self.alloc.free(path);
         const bytes = std.Io.Dir.cwd().readFileAlloc(io, path, self.alloc, .limited(max_file_bytes)) catch return null;
         try self.cache.put(self.alloc, try self.alloc.dupe(u8, k), bytes);
@@ -230,6 +260,34 @@ pub const Reader = struct {
         self.alloc.free(self.dir);
     }
 };
+
+/// True when the nesting of objects and arrays in `bytes` stays at or under
+/// `limit`. Brackets inside strings do not count.
+fn shallowJson(bytes: []const u8, limit: usize) bool {
+    var depth: usize = 0;
+    var in_str = false;
+    var esc = false;
+    for (bytes) |c| {
+        if (in_str) {
+            if (esc) {
+                esc = false;
+            } else if (c == '\\') {
+                esc = true;
+            } else if (c == '"') in_str = false;
+            continue;
+        }
+        switch (c) {
+            '"' => in_str = true,
+            '{', '[' => {
+                depth += 1;
+                if (depth > limit) return false;
+            },
+            '}', ']' => depth -|= 1,
+            else => {},
+        }
+    }
+    return true;
+}
 
 test "key upper-cases the basename" {
     const a = std.testing.allocator;
@@ -326,14 +384,120 @@ test "a stored name cannot read outside the chart directory" {
     defer r.deinit();
     try std.testing.expect((try r.get(io, "A.TXT")) == null);
 
-    // The same manifest resolves a file that is actually in the directory.
+    // A traversing stored name is dropped even when a file of its basename is
+    // in the directory. A plain stored name resolves.
     const inside = try std.fs.path.join(a, &.{ chart_dir, "secret.txt" });
     defer a.free(inside);
     try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = inside, .data = "chart note" });
     var r2 = (try Reader.open(io, a, chart_dir)).?;
     defer r2.deinit();
-    const hit = (try r2.get(io, "A.TXT")).?;
+    try std.testing.expect((try r2.get(io, "A.TXT")) == null);
+    try std.Io.Dir.cwd().writeFile(io, .{
+        .sub_path = idx,
+        .data = "{\"files\":{\"A.TXT\":{\"stored\":\"secret.txt\",\"type\":\"text/plain\"}}}",
+    });
+    var r3 = (try Reader.open(io, a, chart_dir)).?;
+    defer r3.deinit();
+    const hit = (try r3.get(io, "A.TXT")).?;
     try std.testing.expectEqualStrings("chart note", hit.bytes);
+}
+
+test "stored names: absolute, drive, stream, NUL, and traversal are refused" {
+    for ([_][]const u8{ "", ".", "..", "../a.txt", "/etc/passwd", "a/b.txt", "C:a.txt", "C:\\a.txt", "a.txt:x", "a\x00.txt", "a\n.txt", "\\\\host\\a.txt" }) |n| {
+        try std.testing.expect(!safeName(n));
+    }
+    const long: [256]u8 = @splat('a');
+    try std.testing.expect(!safeName(&long));
+    try std.testing.expect(safeName(long[0..255]));
+    try std.testing.expect(safeName("US348MDE.TXT"));
+    try std.testing.expectEqualStrings("B.TXT", baseName("x\\y/B.TXT"));
+}
+
+test "writeDir skips a name that is not one safe file, and keeps the others" {
+    const a = std.testing.allocator;
+    const io = testIo();
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const chart_dir = try tmpPath(a, &tmp);
+    defer a.free(chart_dir);
+    const files = [_]File{
+        .{ .name = "..", .bytes = "x" },
+        .{ .name = "dir/", .bytes = "x" },
+        .{ .name = "C:x\x00.TXT", .bytes = "x" },
+        .{ .name = "GOOD.TXT", .bytes = "good" },
+    };
+    try std.testing.expectEqual(@as(usize, 1), try writeDir(io, a, chart_dir, &files));
+    var r = (try Reader.open(io, a, chart_dir)).?;
+    defer r.deinit();
+    try std.testing.expectEqualStrings("good", (try r.get(io, "GOOD.TXT")).?.bytes);
+}
+
+test "a deeply nested manifest is refused before the parse" {
+    const a = std.testing.allocator;
+    const io = testIo();
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var body = std.ArrayList(u8).empty;
+    defer body.deinit(a);
+    try body.appendNTimes(a, '[', 100_000);
+    try body.appendNTimes(a, ']', 100_000);
+    const got = try openWithIndex(a, io, &tmp, body.items);
+    defer a.free(got.dir);
+    try std.testing.expect(got.reader == null);
+    // Brackets inside a string do not count, and a normal manifest opens.
+    try std.testing.expect(shallowJson("{\"a\":\"[[[[[[[[[[[[[[[[[[[[\"}", 2));
+    try std.testing.expect(!shallowJson("[[[]]]", 2));
+}
+
+test "an oversized aux file is not read" {
+    const a = std.testing.allocator;
+    const io = testIo();
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const chart_dir = try tmpPath(a, &tmp);
+    defer a.free(chart_dir);
+    try std.testing.expectEqual(@as(usize, 2), try writeDir(io, a, chart_dir, &.{
+        .{ .name = "BIG.TXT", .bytes = "" },
+        .{ .name = "SMALL.TXT", .bytes = "note" },
+    }));
+    // A sparse file one byte over the cap: it takes no disk space.
+    const big = try std.fs.path.join(a, &.{ chart_dir, "BIG.TXT" });
+    defer a.free(big);
+    var f = try std.Io.Dir.cwd().openFile(io, big, .{ .mode = .read_write });
+    try f.setLength(io, max_file_bytes + 1);
+    f.close(io);
+    var r = (try Reader.open(io, a, chart_dir)).?;
+    defer r.deinit();
+    try std.testing.expect((try r.get(io, "BIG.TXT")) == null);
+    try std.testing.expectEqualStrings("note", (try r.get(io, "SMALL.TXT")).?.bytes);
+}
+
+test "manifest fuzz: random byte changes of a valid manifest open cleanly" {
+    const a = std.testing.allocator;
+    const io = testIo();
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const good = "{\n  \"version\": 1,\n  \"files\": {\n    \"A.TXT\": { \"stored\": \"A.TXT\", \"type\": \"text/plain\" },\n" ++
+        "    \"B.PNG\": { \"stored\": \"B.PNG\", \"type\": \"image/png\" }\n  }\n}\n";
+    var buf: [good.len]u8 = undefined;
+    var prng = std.Random.DefaultPrng.init(0xa0c_0607);
+    const r = prng.random();
+    const alphabet = "{}[]\",:./\\ ";
+    for (0..300) |_| {
+        @memcpy(&buf, good);
+        for (0..r.intRangeAtMost(usize, 1, 4)) |_| {
+            const at = r.uintLessThan(usize, buf.len);
+            buf[at] = if (r.boolean()) alphabet[r.uintLessThan(usize, alphabet.len)] else r.int(u8);
+        }
+        var got = try openWithIndex(a, io, &tmp, buf[0..r.uintAtMost(usize, buf.len)]);
+        defer a.free(got.dir);
+        if (got.reader) |*rd| {
+            defer rd.deinit();
+            var it = rd.entries.iterator();
+            while (it.next()) |kv| try std.testing.expect(safeName(kv.value_ptr.stored));
+            _ = try rd.get(io, "A.TXT");
+        }
+    }
 }
 
 test "a manifest survives a name a Windows-built exchange set writes" {

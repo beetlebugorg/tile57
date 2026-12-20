@@ -985,7 +985,7 @@ fn writeAuxFromZip(io: std.Io, arc: *const zipsrc.Archive, idx: usize, out_path:
     for (arc.siblingsOf(idx)) |si| {
         const name = arc.entries[si].name;
         if (!auxfiles.isContent(name)) continue;
-        const bytes = arc.readAlloc(a, io, si, MAX_CELL_BYTES) catch continue;
+        const bytes = arc.readAlloc(a, io, si, auxfiles.max_file_bytes) catch continue;
         files.append(a, .{ .owner = stem, .name = name, .bytes = bytes }) catch continue;
     }
     _ = auxfiles.writeDir(io, a, dst, files.items) catch {};
@@ -1011,7 +1011,7 @@ fn writeAuxFromDir(io: std.Io, cell_path: []const u8, out_path: []const u8) void
         // The iterator reuses its name buffer, so both the name and the bytes
         // must be copied before the next step.
         const name = a.dupe(u8, ent.name) catch continue;
-        const bytes = dir.readFileAlloc(io, name, a, .limited(MAX_CELL_BYTES)) catch continue;
+        const bytes = dir.readFileAlloc(io, name, a, .limited(auxfiles.max_file_bytes)) catch continue;
         files.append(a, .{ .owner = stem, .name = name, .bytes = bytes }) catch continue;
     }
     _ = auxfiles.writeDir(io, a, dst, files.items) catch {};
