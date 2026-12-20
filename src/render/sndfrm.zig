@@ -25,6 +25,9 @@ pub const SYMBOL_SCALE: f64 = 0.02834627777338028;
 /// attrs are absent) is not yet wired — soundings whose only low-accuracy signal is
 /// a poor spatial quality-of-position still miss the ring; the direct attrs match.
 pub fn syms(a: Allocator, prefix: []const u8, depth: f64, swept: bool, low_acc: bool, whole_feet: bool) ![]const u8 {
+    // A NaN, infinite, or huge depth draws no glyphs, never a wrong number.
+    // No real sounding is near 1e9 m.
+    if (!(@abs(depth) < 1e9)) return "";
     const d = @abs(depth);
     // TRUNCATE to tenths (round DOWN), matching SNDFRM04: the rule splits the depth's
     // decimal string and takes string.sub(fractional, 1, 1) — the FIRST fractional
@@ -120,7 +123,8 @@ pub fn syms(a: Allocator, prefix: []const u8, depth: f64, swept: bool, low_acc: 
 /// table below is the rule's, not a choice.
 pub fn safconSyms(a: Allocator, depth: f64, whole_feet: bool) ![]const u8 {
     // The rule's own guard: outside this range it draws nothing.
-    if (depth < 0 or depth > 99999) return "";
+    // `!(in range)` so that NaN also draws nothing.
+    if (!(depth >= 0 and depth <= 99999)) return "";
     const raw_tenths: i64 = @intFromFloat(@floor(depth * 10.0 + 1e-6));
     const tenths: i64 = if (whole_feet) @divTrunc(raw_tenths, 10) * 10 else raw_tenths;
     const idepth: i64 = @divTrunc(tenths, 10);
@@ -229,4 +233,18 @@ test "safconSyms composes a contour value in metres and in whole feet" {
 
     // Out of range draws nothing, as the rule does.
     try std.testing.expectEqualStrings("", try safconSyms(al, -1.0, false));
+}
+
+test "a NaN, infinite, or huge depth draws no glyphs" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    for ([_]f64{ std.math.nan(f64), std.math.inf(f64), -std.math.inf(f64), 1e300, -1e300, 9.3e18 }) |d| {
+        try std.testing.expectEqualStrings("", try syms(a, "SOUNDG", d, false, false, false));
+        try std.testing.expectEqualStrings("", try safconSyms(a, d, false));
+    }
+    // Good controls: -0.0 and a real depth draw.
+    try std.testing.expect((try syms(a, "SOUNDG", -0.0, false, false, false)).len > 0);
+    try std.testing.expect((try syms(a, "SOUNDG", 12.4, false, false, false)).len > 0);
+    try std.testing.expect((try safconSyms(a, 20, false)).len > 0);
 }

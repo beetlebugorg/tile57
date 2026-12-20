@@ -8,6 +8,7 @@
 //! Mirrors internal/engine/portrayal/s101emit.go (the instruction interpreter).
 
 const std = @import("std");
+const numcast = @import("s57").numcast;
 const Allocator = std.mem.Allocator;
 
 /// S-52 CHARS text weight/slant, mirrored (render/font.zig owns the face-picking
@@ -157,8 +158,9 @@ fn nthCsv(s: []const u8, n: usize) []const u8 {
     return "";
 }
 
+/// A NaN or infinite number reads as 0, the same as text that does not parse.
 fn toFloat(s: []const u8) f64 {
-    return std.fmt.parseFloat(f64, std.mem.trim(u8, s, " ")) catch 0;
+    return numcast.finite(std.fmt.parseFloat(f64, std.mem.trim(u8, s, " ")) catch 0) orelse 0;
 }
 
 /// Reverse the framework's EncodeDEFString escaping (`& ; : ,` -> `&a &s &c &m`),

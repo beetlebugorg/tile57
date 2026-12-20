@@ -5,6 +5,7 @@
 
 const std = @import("std");
 const s57 = @import("s57");
+const numcast = s57.numcast;
 
 // The reach bounds live in the tiles leaf (tiles.tile) so the runtime
 // compositor — a dependency leaf without the scene — applies the SAME ring
@@ -55,13 +56,15 @@ fn foldLightReach(r: *LightReach, cell: *const s57.Cell, f: s57.Feature, stream:
             // "AugmentedRay:<bearingCRS>,<bearing>,<lenCRS>,<len>" — a GeographicCRS
             // length is ground metres (the directional-light leg); else display mm.
             if (std.mem.eql(u8, instrCsv(val, 2), "GeographicCRS")) {
-                const len = std.fmt.parseFloat(f64, instrCsv(val, 3)) catch 0;
+                // A NaN or infinite length reads as 0.
+                const len = numcast.finite(std.fmt.parseFloat(f64, instrCsv(val, 3)) catch 0) orelse 0;
                 r.range_m = @max(r.range_m, len);
             }
         } else if (std.mem.eql(u8, key, "AugmentedPoint")) {
             // "AugmentedPoint:<CRS>,<lon>,<lat>" — an explicit figure anchor.
-            const lon = std.fmt.parseFloat(f64, instrCsv(val, 1)) catch continue;
-            const lat = std.fmt.parseFloat(f64, instrCsv(val, 2)) catch continue;
+            // A NaN or infinite anchor is skipped.
+            const lon = numcast.finite(std.fmt.parseFloat(f64, instrCsv(val, 1)) catch continue) orelse continue;
+            const lat = numcast.finite(std.fmt.parseFloat(f64, instrCsv(val, 2)) catch continue) orelse continue;
             b[0] = @min(b[0], lon);
             b[1] = @min(b[1], lat);
             b[2] = @max(b[2], lon);

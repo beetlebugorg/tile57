@@ -14,6 +14,7 @@
 const std = @import("std");
 const catalog = @import("catalog.zig");
 const jsonlimit = @import("jsonlimit");
+const numcast = @import("numcast");
 const catalog_s101 = @import("catalog_s101.zig");
 
 // ---- catalogue lookups ------------------------------------------------------
@@ -144,7 +145,8 @@ fn decodeEnumList(a: std.mem.Allocator, acronym: []const u8, raw: []const u8) ?[
 /// Append a unit to a plain number. A value that already contains text
 /// stays unchanged, so a formatted value does not get a second unit.
 fn withUnit(a: std.mem.Allocator, raw: []const u8, unit: []const u8) ?[]const u8 {
-    _ = std.fmt.parseFloat(f64, raw) catch return null;
+    // "nan" and "inf" parse, but are not numbers a chart can hold.
+    _ = numcast.finite(std.fmt.parseFloat(f64, raw) catch return null) orelse return null;
     return std.fmt.allocPrint(a, "{s} {s}", .{ raw, unit }) catch null;
 }
 
@@ -158,7 +160,7 @@ fn sequence(a: std.mem.Allocator, raw: []const u8) ?[]const u8 {
         const s = std.mem.trim(u8, part, " ");
         const dark = s.len >= 2 and s[0] == '(' and s[s.len - 1] == ')';
         const num_text = if (dark) s[1 .. s.len - 1] else s;
-        const n = std.fmt.parseFloat(f64, num_text) catch return null;
+        const n = numcast.finite(std.fmt.parseFloat(f64, num_text) catch return null) orelse return null;
         const printed = std.fmt.allocPrint(a, "{d}", .{n}) catch return null;
         (if (dark) &off else &on).append(a, printed) catch return null;
     }
@@ -264,7 +266,7 @@ pub fn lightSignature(a: std.mem.Allocator, attrs: *const std.json.ObjectMap) ?[
 
 fn appendNumUnit(a: std.mem.Allocator, out: *std.ArrayList(u8), attrs: *const std.json.ObjectMap, acronym: []const u8, unit: []const u8) void {
     const raw = strAttr(attrs, acronym) orelse return;
-    const n = std.fmt.parseFloat(f64, raw) catch return;
+    const n = numcast.finite(std.fmt.parseFloat(f64, raw) catch return) orelse return;
     const printed = std.fmt.allocPrint(a, " {d}{s}", .{ n, unit }) catch return;
     out.appendSlice(a, printed) catch {};
 }
@@ -540,7 +542,7 @@ fn lightSignatureRows(a: std.mem.Allocator, rows: []const Row) ?[]const u8 {
 
 fn appendNumUnitRows(a: std.mem.Allocator, out: *std.ArrayList(u8), rows: []const Row, name: []const u8, unit: []const u8) void {
     const raw = rowValue(rows, name) orelse return;
-    const n = std.fmt.parseFloat(f64, raw) catch return;
+    const n = numcast.finite(std.fmt.parseFloat(f64, raw) catch return) orelse return;
     const printed = std.fmt.allocPrint(a, " {d}{s}", .{ n, unit }) catch return;
     out.appendSlice(a, printed) catch {};
 }
@@ -791,4 +793,20 @@ test "flatten stops on a value nested too deep" {
     rows.clearRetainingCapacity();
     try flatten(a, &rows, shallow, null, 0);
     try std.testing.expectEqual(@as(usize, 1), rows.items.len);
+}
+
+test "a NaN or infinite attribute number prints no unit" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    try std.testing.expect(withUnit(a, "nan", "m") == null);
+    try std.testing.expect(withUnit(a, "inf", "m") == null);
+    try std.testing.expect(sequence(a, "nan+(1)") == null);
+    // Good controls.
+    try std.testing.expectEqualStrings("1e300 m", withUnit(a, "1e300", "m").?);
+    try std.testing.expectEqualStrings("-0.0 m", withUnit(a, "-0.0", "m").?);
+    // Through the report: an infinite VALNMR still gives a page.
+    const r = try report(std.testing.allocator, "LIGHTS", "US5MD1MC", "{\"VALNMR\":\"inf\",\"COLOUR\":\"1\"}");
+    defer std.testing.allocator.free(r);
+    try std.testing.expect(std.mem.indexOf(u8, r, "infM") == null);
 }

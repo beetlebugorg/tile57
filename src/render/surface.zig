@@ -15,6 +15,7 @@ const std = @import("std");
 const font = @import("font.zig");
 const Allocator = std.mem.Allocator;
 const mvt = @import("tiles").mvt;
+const numcast = @import("tiles").numcast;
 
 /// Tile-space integer point (coordinates in [0, extent]).
 /// Aliased from mvt.Point so engine geometry (built by tile helpers that
@@ -51,7 +52,8 @@ pub const DepthRange = struct { d1: f32, d2: f32 };
 /// have no comma, so they pass through unchanged).
 pub fn fillToken(token: ColorToken) struct { name: []const u8, alpha: u8 } {
     const comma = std.mem.indexOfScalar(u8, token, ',') orelse return .{ .name = token, .alpha = 255 };
-    const t = std.fmt.parseFloat(f64, std.mem.trim(u8, token[comma + 1 ..], " ")) catch 0;
+    // A NaN or infinite transparency reads as 0 (opaque).
+    const t = numcast.finite(std.fmt.parseFloat(f64, std.mem.trim(u8, token[comma + 1 ..], " ")) catch 0) orelse 0;
     const a: u8 = @intFromFloat(std.math.clamp((1.0 - t) * 255.0, 0.0, 255.0));
     return .{ .name = token[0..comma], .alpha = a };
 }
@@ -353,4 +355,13 @@ test "effectiveSafety: next-deeper snap, never shallower, empty ladder" {
     try t.expectEqual(@as(f64, 10), Surface.effectiveSafety(10, &.{0}));
     // no ladder -> the mariner's own value
     try t.expectEqual(@as(f64, 7), Surface.effectiveSafety(7, &.{}));
+}
+
+test "a NaN or infinite transparency reads as opaque" {
+    try std.testing.expectEqual(@as(u8, 255), fillToken("CHGRF,nan").alpha);
+    try std.testing.expectEqual(@as(u8, 255), fillToken("CHGRF,inf").alpha);
+    try std.testing.expectEqual(@as(u8, 255), fillToken("CHGRF,-1e300").alpha);
+    try std.testing.expectEqual(@as(u8, 0), fillToken("CHGRF,1e300").alpha);
+    // Good control.
+    try std.testing.expectEqual(@as(u8, 127), fillToken("CHGRF,0.5").alpha);
 }
