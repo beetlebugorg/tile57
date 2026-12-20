@@ -9,9 +9,8 @@
  *
  *     -mexception-handling -mllvm -wasm-enable-sjlj
  *
- * This file supplies those three helpers. It is compiled with the SAME flags
- * as the Lua objects (the sjlj pass also defines the __c_longjmp exception
- * tag the helpers throw with). It must be vendored: the copy inside Zig's
+ * This file supplies those three helpers and the __c_longjmp exception tag
+ * they throw with. It is compiled with the SAME flags as the Lua objects. It must be vendored: the copy inside Zig's
  * bundled wasi-libc only enters libc.a when the exception-handling feature is
  * enabled TARGET-wide, and that build crashes in zig 0.16 (zig compiles it
  * without the sjlj pass, which leaves the tag undefined-weak - rejected by
@@ -82,6 +81,15 @@ __wasm_setjmp_test(void *env, void *func_invocation_id)
         }
         return 0;
 }
+
+/*
+ * The exception tag of longjmp. The clang of Zig 0.17 only declares the tag
+ * in each object of the sjlj pass, so this file defines it. The tag carries
+ * one pointer, an i32 on wasm32.
+ */
+__asm__(".globl __c_longjmp\n"
+        ".tagtype __c_longjmp i32\n"
+        "__c_longjmp:\n");
 
 void
 __wasm_longjmp(void *env, int val)
