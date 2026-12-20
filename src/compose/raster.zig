@@ -319,7 +319,7 @@ test "a compositor refuses a chart of the other kind" {
 fn coverageOf(a: Allocator, scratch: Allocator, archive: []const u8) !?coverage.ChartCoverage {
     var rd = try pmtiles.Reader.init(scratch, archive);
     defer rd.deinit();
-    const meta = archive[@intCast(rd.header.metadata_offset)..][0..@intCast(rd.header.metadata_length)];
+    const meta = rd.metadata();
     return coverage.decodeFromMetadata(a, scratch, meta);
 }
 

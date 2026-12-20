@@ -114,7 +114,7 @@ pub const RasterChart = struct {
         // bake puts a cell's: the metadata JSON's "coverage" key. An archive
         // without it owns no ground and simply cannot quilt.
         if (reader.header.metadata_length > 0) {
-            const raw = map[@intCast(reader.header.metadata_offset)..][0..@intCast(reader.header.metadata_length)];
+            const raw = reader.metadata();
             const a = arc.arena.allocator();
             // The JSON text and the parser's scratch go through gpa and are gone
             // before the handle settles; only the decoded rings stay.

@@ -18,6 +18,25 @@ const MAGIC = "PMTiles";
 pub const Compression = enum(u8) { unknown = 0, none = 1, gzip = 2, brotli = 3, zstd = 4 };
 pub const TileType = enum(u8) { unknown = 0, mvt = 1, png = 2, jpeg = 3, webp = 4, avif = 5, mlt = 6 };
 
+/// The largest zoom level of the tile id scheme.
+pub const MAX_ZOOM = 30;
+
+/// The value of an enum byte, or error.BadHeader for a byte out of range.
+fn enumOf(comptime T: type, b: u8) !T {
+    inline for (@typeInfo(T).@"enum".field_values) |v| {
+        if (b == v) return @fromBackingInt(v);
+    }
+    return error.BadHeader;
+}
+
+/// The start of the range `off`..`off + len` as a usize, when the range lies
+/// inside `0..limit`. Otherwise error.BadRange.
+fn within(off: u64, len: u64, limit: u64) !usize {
+    const end = std.math.add(u64, off, len) catch return error.BadRange;
+    if (end > limit) return error.BadRange;
+    return std.math.cast(usize, off) orelse error.BadRange;
+}
+
 pub const Header = struct {
     root_dir_offset: u64 = 0,
     root_dir_length: u64 = 0,
@@ -44,6 +63,8 @@ pub const Header = struct {
     center_lon_e7: i32 = 0,
     center_lat_e7: i32 = 0,
 
+    /// Reads the header. An enum byte out of range, or a zoom range that is
+    /// not valid, gives error.BadHeader.
     pub fn parse(buf: []const u8) !Header {
         if (buf.len < HEADER_LEN) return error.ShortHeader;
         if (!std.mem.eql(u8, buf[0..7], MAGIC)) return error.BadMagic;
@@ -56,7 +77,7 @@ pub const Header = struct {
                 return std.mem.readInt(i32, b[o..][0..4], .little);
             }
         };
-        return .{
+        const h: Header = .{
             .root_dir_offset = rd.u64le(buf, 8),
             .root_dir_length = rd.u64le(buf, 16),
             .metadata_offset = rd.u64le(buf, 24),
@@ -69,9 +90,9 @@ pub const Header = struct {
             .num_tile_entries = rd.u64le(buf, 80),
             .num_tile_contents = rd.u64le(buf, 88),
             .clustered = buf[96],
-            .internal_compression = @fromBackingInt(@intCast(buf[97])),
-            .tile_compression = @fromBackingInt(@intCast(buf[98])),
-            .tile_type = @fromBackingInt(@intCast(buf[99])),
+            .internal_compression = try enumOf(Compression, buf[97]),
+            .tile_compression = try enumOf(Compression, buf[98]),
+            .tile_type = try enumOf(TileType, buf[99]),
             .min_zoom = buf[100],
             .max_zoom = buf[101],
             .min_lon_e7 = rd.i32le(buf, 102),
@@ -82,6 +103,20 @@ pub const Header = struct {
             .center_lon_e7 = rd.i32le(buf, 119),
             .center_lat_e7 = rd.i32le(buf, 123),
         };
+        if (h.max_zoom > MAX_ZOOM or h.min_zoom > h.max_zoom) return error.BadHeader;
+        return h;
+    }
+
+    /// Checks that each section of the header lies inside a file of
+    /// `file_len` bytes.
+    pub fn checkRanges(h: Header, file_len: usize) !void {
+        const pairs = [_][2]u64{
+            .{ h.root_dir_offset, h.root_dir_length },
+            .{ h.metadata_offset, h.metadata_length },
+            .{ h.leaf_dir_offset, h.leaf_dir_length },
+            .{ h.tile_data_offset, h.tile_data_length },
+        };
+        for (pairs) |p| _ = try within(p[0], p[1], file_len);
     }
 
     pub fn serialize(h: Header, buf: *[HEADER_LEN]u8) void {
@@ -125,7 +160,8 @@ pub const Header = struct {
 
 // ---- hilbert tile id ----------------------------------------------------
 
-/// (z,x,y) -> 64-bit hilbert tile id (PMTiles addressing).
+/// (z,x,y) -> 64-bit hilbert tile id (PMTiles addressing). `z` must be at
+/// most MAX_ZOOM; the reader checks it before the call.
 pub fn zxyToTileId(z: u8, x_in: u32, y_in: u32) u64 {
     var acc: u64 = 0;
     var t: u6 = 0;
@@ -167,17 +203,23 @@ fn writeVarint(list: *std.ArrayList(u8), a: Allocator, value: u64) !void {
 const VarReader = struct {
     buf: []const u8,
     pos: usize = 0,
-    fn read(r: *VarReader) u64 {
+    /// A varint of at most 10 bytes. A truncated or overlong varint gives
+    /// error.BadDirectory.
+    fn read(r: *VarReader) !u64 {
         var result: u64 = 0;
-        var shift: u6 = 0;
-        while (true) {
+        var n: u32 = 0;
+        while (n < 10) : (n += 1) {
+            if (r.pos >= r.buf.len) return error.BadDirectory;
             const b = r.buf[r.pos];
             r.pos += 1;
-            result |= @as(u64, b & 0x7F) << shift;
-            if (b & 0x80 == 0) break;
-            shift += 7;
+            if (n == 9 and b > 1) return error.BadDirectory;
+            result |= @as(u64, b & 0x7F) << @intCast(n * 7);
+            if (b & 0x80 == 0) return result;
         }
-        return result;
+        return error.BadDirectory;
+    }
+    fn read32(r: *VarReader) !u32 {
+        return std.math.cast(u32, try r.read()) orelse error.BadDirectory;
     }
 };
 
@@ -254,21 +296,27 @@ pub fn buildDirectories(a: Allocator, entries: []const Entry) !Directories {
     }
 }
 
+/// Reads a directory. Each entry takes at least 4 bytes, so the entry count
+/// is checked against the buffer before allocation. A malformed directory
+/// gives error.BadDirectory.
 pub fn deserializeDir(a: Allocator, buf: []const u8) ![]Entry {
     var r = VarReader{ .buf = buf };
-    const n: usize = @intCast(r.read());
-    const entries = try a.alloc(Entry, n);
+    const n64 = try r.read();
+    if (n64 > (buf.len - r.pos) / 4) return error.BadDirectory;
+    const entries = try a.alloc(Entry, @intCast(n64));
+    errdefer a.free(entries);
     var last: u64 = 0;
     for (entries) |*e| {
-        last += r.read();
+        last = std.math.add(u64, last, try r.read()) catch return error.BadDirectory;
         e.tile_id = last;
     }
-    for (entries) |*e| e.run_length = @intCast(r.read());
-    for (entries) |*e| e.length = @intCast(r.read());
+    for (entries) |*e| e.run_length = try r.read32();
+    for (entries) |*e| e.length = try r.read32();
     for (entries, 0..) |*e, i| {
-        const v = r.read();
-        if (v == 0 and i > 0) {
-            e.offset = entries[i - 1].offset + entries[i - 1].length;
+        const v = try r.read();
+        if (v == 0) {
+            if (i == 0) return error.BadDirectory;
+            e.offset = std.math.add(u64, entries[i - 1].offset, entries[i - 1].length) catch return error.BadDirectory;
         } else {
             e.offset = v - 1;
         }
@@ -354,25 +402,38 @@ pub const Reader = struct {
     /// the read-only mmap, and the tile's gunzip runs unlocked.
     dir_mu: Lock = .{},
 
+    /// Opens an archive. The header and each of its section ranges are
+    /// checked against the file size.
     pub fn init(gpa: Allocator, bytes: []const u8) !Reader {
         const header = try Header.parse(bytes);
+        try header.checkRanges(bytes.len);
         return .{ .bytes = bytes, .header = header, .arena = std.heap.ArenaAllocator.init(gpa) };
     }
 
     // Decompress with the arena's CHILD allocator and free after decode, so the
     // arena retains only the Entry slices — an arena'd gzip output would sit as
     // dead weight in every touched reader for the life of the process.
-    fn decodeDir(r: *Reader, off: usize, len: usize) ![]Entry {
+    /// The metadata section, as stored. Its range is checked in `init`.
+    pub fn metadata(r: *const Reader) []const u8 {
+        const off: usize = @intCast(r.header.metadata_offset);
+        return r.bytes[off..][0..@intCast(r.header.metadata_length)];
+    }
+
+    // `off` and `len` are relative to the start of `section`, the root or
+    // leaf directory section. The range is checked against the section.
+    fn decodeDir(r: *Reader, section_off: u64, section_len: u64, off: u64, len: u64) ![]Entry {
+        const start = try within(off, len, section_len);
+        const s0: usize = @intCast(section_off);
         const scratch = r.arena.child_allocator;
         const comp = r.header.internal_compression;
-        const raw = try maybeDecompress(scratch, r.bytes[off..][0..len], comp);
+        const raw = try maybeDecompress(scratch, r.bytes[s0 + start ..][0..@intCast(len)], comp);
         defer if (comp != .none) scratch.free(@constCast(raw));
         return deserializeDir(r.arena.allocator(), raw);
     }
 
     fn ensureRoot(r: *Reader) ![]Entry {
         if (!r.root_done) {
-            r.root = try r.decodeDir(@intCast(r.header.root_dir_offset), @intCast(r.header.root_dir_length));
+            r.root = try r.decodeDir(r.header.root_dir_offset, r.header.root_dir_length, 0, r.header.root_dir_length);
             r.root_done = true;
         }
         return r.root;
@@ -391,7 +452,10 @@ pub const Reader = struct {
     }
 
     /// Return the raw (still tile-compressed) bytes for a tile, or null if absent.
+    /// A zoom above MAX_ZOOM gives null. A directory or tile range outside
+    /// its section, or a leaf chain deeper than 4, gives an error.
     pub fn getCompressed(r: *Reader, z: u8, x: u32, y: u32) !?[]const u8 {
+        if (z > MAX_ZOOM) return null;
         const tid = zxyToTileId(z, x, y);
         r.dir_mu.lock();
         defer r.dir_mu.unlock();
@@ -406,18 +470,19 @@ pub const Reader = struct {
                 const gop = try r.leaves.getOrPut(a, e.offset);
                 if (!gop.found_existing) {
                     errdefer _ = r.leaves.remove(e.offset);
-                    gop.value_ptr.* = try r.decodeDir(@intCast(r.header.leaf_dir_offset + e.offset), e.length);
+                    gop.value_ptr.* = try r.decodeDir(r.header.leaf_dir_offset, r.header.leaf_dir_length, e.offset, e.length);
                 }
                 dir = gop.value_ptr.*;
                 continue;
             }
-            if (tid < e.tile_id + e.run_length) {
-                const start: usize = @intCast(r.header.tile_data_offset + e.offset);
-                return r.bytes[start .. start + e.length];
+            if (tid - e.tile_id < e.run_length) {
+                const start = try within(e.offset, e.length, r.header.tile_data_length);
+                const t0: usize = @intCast(r.header.tile_data_offset);
+                return r.bytes[t0 + start ..][0..e.length];
             }
             return null;
         }
-        return null;
+        return error.BadDirectory;
     }
 
     /// Return the decompressed tile bytes (gunzipped MVT). Caller owns it.
@@ -870,4 +935,151 @@ test "header serialize/parse round-trip" {
     try std.testing.expectEqual(h.num_addressed_tiles, back.num_addressed_tiles);
     try std.testing.expectEqual(h.max_zoom, back.max_zoom);
     try std.testing.expectEqual(Compression.gzip, back.tile_compression);
+}
+
+/// An archive of raw parts: header | root | metadata | leaves | tile data,
+/// with the header ranges set to match. Test inputs only.
+fn rawArchive(a: Allocator, root: []const u8, leaves: []const u8, data: []const u8, h_in: Header) ![]u8 {
+    var h = h_in;
+    h.internal_compression = .none;
+    h.tile_compression = .none;
+    h.root_dir_offset = HEADER_LEN;
+    h.root_dir_length = root.len;
+    h.metadata_offset = HEADER_LEN + root.len;
+    h.metadata_length = 2;
+    h.leaf_dir_offset = h.metadata_offset + 2;
+    h.leaf_dir_length = leaves.len;
+    h.tile_data_offset = h.leaf_dir_offset + leaves.len;
+    h.tile_data_length = data.len;
+    var out = std.ArrayList(u8).empty;
+    var hb: [HEADER_LEN]u8 = undefined;
+    h.serialize(&hb);
+    try out.appendSlice(a, &hb);
+    try out.appendSlice(a, root);
+    try out.appendSlice(a, "{}");
+    try out.appendSlice(a, leaves);
+    try out.appendSlice(a, data);
+    return out.items;
+}
+
+/// The tile bytes of (0,0,0) in `archive`, as a result or an error.
+fn probe(archive: []const u8) !?[]const u8 {
+    var r = try Reader.init(std.testing.allocator, archive);
+    defer r.deinit();
+    return r.getCompressed(0, 0, 0);
+}
+
+test "reader rejects a short file and bad header values" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const root = try serializeDir(a, &.{.{ .tile_id = 0, .offset = 0, .length = 3, .run_length = 1 }});
+    const good = try rawArchive(a, root, "", "abc", .{ .max_zoom = 0 });
+    try std.testing.expectEqualStrings("abc", (try probe(good)).?);
+    try std.testing.expectEqualStrings("{}", (try Reader.init(a, good)).metadata());
+
+    try std.testing.expectError(error.ShortHeader, probe(good[0..100]));
+    // Each enum byte out of range.
+    for ([_]usize{ 97, 98, 99 }) |at| {
+        const bad = try a.dupe(u8, good);
+        bad[at] = 200;
+        try std.testing.expectError(error.BadHeader, probe(bad));
+    }
+    // A zoom above MAX_ZOOM, and min_zoom above max_zoom.
+    try std.testing.expectError(error.BadHeader, probe(try rawArchive(a, root, "", "abc", .{ .max_zoom = 31 })));
+    try std.testing.expectError(error.BadHeader, probe(try rawArchive(a, root, "", "abc", .{ .min_zoom = 3, .max_zoom = 2 })));
+}
+
+test "reader rejects section ranges outside the file" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const root = try serializeDir(a, &.{.{ .tile_id = 0, .offset = 0, .length = 3, .run_length = 1 }});
+    const good = try rawArchive(a, root, "", "abc", .{});
+    // Root, metadata, leaf and tile data offsets: past the end, and an
+    // offset + length that wraps u64.
+    for ([_]usize{ 8, 24, 40, 56 }) |at| {
+        const bad = try a.dupe(u8, good);
+        std.mem.writeInt(u64, bad[at..][0..8], good.len + 1, .little);
+        try std.testing.expectError(error.BadRange, probe(bad));
+        std.mem.writeInt(u64, bad[at..][0..8], std.math.maxInt(u64), .little);
+        try std.testing.expectError(error.BadRange, probe(bad));
+    }
+}
+
+test "reader rejects directory entries outside their section" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // A tile past the end of the tile data.
+    const r1 = try serializeDir(a, &.{.{ .tile_id = 0, .offset = 1, .length = 3, .run_length = 1 }});
+    try std.testing.expectError(error.BadRange, probe(try rawArchive(a, r1, "", "abc", .{})));
+    // A leaf past the end of the leaf section.
+    const leaf = try serializeDir(a, &.{.{ .tile_id = 0, .offset = 0, .length = 3, .run_length = 1 }});
+    const r2 = try serializeDir(a, &.{.{ .tile_id = 0, .offset = 1, .length = @intCast(leaf.len), .run_length = 0 }});
+    try std.testing.expectError(error.BadRange, probe(try rawArchive(a, r2, leaf, "abc", .{})));
+    // The same leaf at offset 0 is good.
+    const r3 = try serializeDir(a, &.{.{ .tile_id = 0, .offset = 0, .length = @intCast(leaf.len), .run_length = 0 }});
+    try std.testing.expectEqualStrings("abc", (try probe(try rawArchive(a, r3, leaf, "abc", .{}))).?);
+}
+
+test "reader rejects a huge directory count and a bad varint" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    try std.testing.expectError(error.BadDirectory, deserializeDir(a, &.{ 0xFF, 0xFF, 0xFF, 0xFF, 0x0F, 0, 0, 0, 0 }));
+    try std.testing.expectError(error.BadDirectory, deserializeDir(a, &.{0x80}));
+    try std.testing.expectError(error.BadDirectory, deserializeDir(a, &.{ 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x02 }));
+    // A first entry with offset 0 (the "follows the previous" code).
+    try std.testing.expectError(error.BadDirectory, deserializeDir(a, &.{ 1, 0, 1, 1, 0 }));
+    // A run length above u32.
+    try std.testing.expectError(error.BadDirectory, deserializeDir(a, &.{ 1, 0, 0xFF, 0xFF, 0xFF, 0xFF, 0x1F, 1, 1 }));
+}
+
+test "reader stops a leaf cycle" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // The leaf points to itself.
+    var leaf = try serializeDir(a, &.{.{ .tile_id = 0, .offset = 0, .length = 0, .run_length = 0 }});
+    const len: u32 = @intCast(leaf.len);
+    leaf = try serializeDir(a, &.{.{ .tile_id = 0, .offset = 0, .length = len, .run_length = 0 }});
+    try std.testing.expectEqual(len, @as(u32, @intCast(leaf.len)));
+    const root = try serializeDir(a, &.{.{ .tile_id = 0, .offset = 0, .length = len, .run_length = 0 }});
+    try std.testing.expectError(error.BadDirectory, probe(try rawArchive(a, root, leaf, "abc", .{})));
+}
+
+test "reader survives truncated and changed copies of a good archive" {
+    const gpa = std.testing.allocator;
+    var arena = std.heap.ArenaAllocator.init(gpa);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const leaf = try serializeDir(a, &.{
+        .{ .tile_id = 0, .offset = 0, .length = 3, .run_length = 1 },
+        .{ .tile_id = 1, .offset = 3, .length = 2, .run_length = 2 },
+    });
+    const root = try serializeDir(a, &.{
+        .{ .tile_id = 0, .offset = 0, .length = @intCast(leaf.len), .run_length = 0 },
+        .{ .tile_id = 5, .offset = 0, .length = 1, .run_length = 1 },
+    });
+    const good = try rawArchive(a, root, leaf, "abcde", .{ .max_zoom = 1 });
+    const copy = try a.dupe(u8, good);
+
+    const ids = [_][3]u32{ .{ 0, 0, 0 }, .{ 1, 0, 0 }, .{ 1, 1, 0 }, .{ 1, 1, 1 }, .{ 1, 0, 1 } };
+    const run = struct {
+        fn f(bytes: []const u8, tiles: []const [3]u32) void {
+            var r = Reader.init(std.testing.allocator, bytes) catch return;
+            defer r.deinit();
+            for (tiles) |t| _ = r.getCompressed(@intCast(t[0]), t[1], t[2]) catch {};
+        }
+    }.f;
+    run(good, &ids);
+    for (0..good.len) |n| run(good[0..n], &ids);
+    var prng = std.Random.DefaultPrng.init(0x5EED);
+    const rnd = prng.random();
+    for (0..3000) |_| {
+        @memcpy(copy, good);
+        for (0..1 + rnd.uintLessThan(usize, 4)) |_| copy[rnd.uintLessThan(usize, copy.len)] = rnd.int(u8);
+        run(copy, &ids);
+    }
 }

@@ -685,7 +685,7 @@ test "a baked sheet carries its neat line, scale and edition as chart coverage" 
     const a = arena.allocator();
 
     const kap = try synthKap(a, 0, 0);
-    var baked = try bakeBytes(gpa, kap, "TEST01");
+    const baked = try bakeBytes(gpa, kap, "TEST01");
     defer gpa.free(baked.bytes);
 
     try testing.expectEqual(@as(u32, 50_000), baked.scale);
@@ -700,7 +700,7 @@ test "a baked sheet carries its neat line, scale and edition as chart coverage" 
     defer rd.deinit();
     try testing.expectEqual(pmtiles.TileType.png, rd.header.tile_type);
 
-    const meta = baked.bytes[@intCast(rd.header.metadata_offset)..][0..@intCast(rd.header.metadata_length)];
+    const meta = rd.metadata();
     const cov = (try coverage.decodeFromMetadata(a, gpa, meta)) orelse return error.NoCoverageEmbedded;
     try testing.expectEqualStrings("TEST01", cov.name);
     try testing.expectEqual(@as(i32, 50_000), cov.cscl);
@@ -739,7 +739,7 @@ test "the datum shift moves the sheet, in the direction the sheet declares" {
 fn covOf(a: Allocator, scratch: Allocator, archive: []const u8) !coverage.ChartCoverage {
     var rd = try pmtiles.Reader.init(scratch, archive);
     defer rd.deinit();
-    const meta = archive[@intCast(rd.header.metadata_offset)..][0..@intCast(rd.header.metadata_length)];
+    const meta = rd.metadata();
     return (try coverage.decodeFromMetadata(a, scratch, meta)) orelse error.NoCoverageEmbedded;
 }
 

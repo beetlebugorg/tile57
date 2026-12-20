@@ -739,7 +739,7 @@ fn attachEmbeddedCoverage(src: *Chart) void {
     const rd = &src.backend.reader;
     const h = rd.header;
     if (h.metadata_length == 0) return;
-    const raw = rd.bytes[@intCast(h.metadata_offset)..][0..@intCast(h.metadata_length)];
+    const raw = rd.metadata();
     const cov_arena = gpa.create(std.heap.ArenaAllocator) catch return;
     cov_arena.* = std.heap.ArenaAllocator.init(gpa);
     const a = cov_arena.allocator();
@@ -2478,7 +2478,7 @@ pub fn pmtilesMetadata(a: std.mem.Allocator, archive: []const u8) !?[]u8 {
     defer r.deinit();
     const h = r.header;
     if (h.metadata_length == 0) return null;
-    const raw = r.bytes[@intCast(h.metadata_offset)..][0..@intCast(h.metadata_length)];
+    const raw = r.metadata();
     return switch (h.internal_compression) {
         .none => try a.dupe(u8, raw),
         .gzip => try gzip.decompress(a, raw),
@@ -4152,7 +4152,7 @@ fn collectScaminCells(ls: *LazySource, set: *std.AutoHashMap(u32, void)) void {
 fn scaminFromMetadata(r: *pmtiles.Reader, set: *std.AutoHashMap(u32, void)) void {
     const h = r.header;
     if (h.metadata_length == 0) return;
-    const raw = r.bytes[@intCast(h.metadata_offset)..][0..@intCast(h.metadata_length)];
+    const raw = r.metadata();
     var owned: ?[]u8 = null;
     defer if (owned) |o| gpa.free(o);
     const json: []const u8 = switch (h.internal_compression) {
@@ -4189,7 +4189,7 @@ fn scanScaminArray(json: []const u8, set: *std.AutoHashMap(u32, void)) void {
 fn languagesFromMetadata(r: *pmtiles.Reader, out: *std.ArrayList([]const u8)) void {
     const h = r.header;
     if (h.metadata_length == 0) return;
-    const raw = r.bytes[@intCast(h.metadata_offset)..][0..@intCast(h.metadata_length)];
+    const raw = r.metadata();
     var owned: ?[]u8 = null;
     defer if (owned) |o| gpa.free(o);
     const json: []const u8 = switch (h.internal_compression) {

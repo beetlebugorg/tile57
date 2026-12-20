@@ -1378,7 +1378,7 @@ fn orientPolys(a: std.mem.Allocator, feats: []const mvt.Feature) ![]const mvt.Fe
 fn readMetaJson(a: std.mem.Allocator, r: *pmtiles.Reader) ?[]const u8 {
     const h = r.header;
     if (h.metadata_length == 0) return null;
-    const raw = r.bytes[@intCast(h.metadata_offset)..][0..@intCast(h.metadata_length)];
+    const raw = r.metadata();
     return switch (h.internal_compression) {
         .none => raw,
         .gzip => gzip.decompress(a, raw) catch return null,
