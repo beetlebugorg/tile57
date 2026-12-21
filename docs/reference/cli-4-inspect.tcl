@@ -91,6 +91,7 @@ command {tile57 features} {
     example {tile57 features US5MD1MC.000 BOYLAT} {
         "type":"FeatureCollection"
         "OBJNAM":"Lake Ogleton Buoy 7"
+        "LNAM":
     }
     error {tile57 features US5MD1MC.000} {usage: tile57 features}
     see {{tile57 explore} tile57_enc_features}

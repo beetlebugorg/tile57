@@ -1036,9 +1036,24 @@ fn writeAuxFromDir(io: std.Io, cell_path: []const u8, out_path: []const u8) void
 /// so the composite stitcher rebuilds the ownership partition from the baked archives
 /// without re-parsing the .000. Read it back with `decodedCoverageFromArchive`.
 pub fn bakeChartBytes(cell_path: []const u8, rules_dir: ?[]const u8) !?[]u8 {
+    return bakeChartBytesOpts(cell_path, rules_dir, .{});
+}
+
+/// The options of a bake to files.
+pub const BakeOptions = struct {
+    /// Write the text and pictures each chart references beside its archive.
+    aux: bool = true,
+    /// Write the S-57 feature-to-feature links into the tile properties:
+    /// `LNAM` (the feature's long name) and `LNAM_REFS` (the long names that
+    /// its FFPT pointers name, comma-joined), in the forms of GDAL's S-57
+    /// driver. Off by default, so the default tiles do not change.
+    feature_links: bool = false,
+};
+
+fn bakeChartBytesOpts(cell_path: []const u8, rules_dir: ?[]const u8, opts: BakeOptions) !?[]u8 {
     var cf = try readCellFiles(cell_path);
     defer cf.deinit();
-    return bakeCellFiles(&cf, cell_path, rules_dir);
+    return bakeCellFilesOpts(&cf, cell_path, rules_dir, opts);
 }
 
 /// `bakeChartBytes` for a cell ALREADY IN MEMORY. `cell_name` is the cell's
@@ -1047,6 +1062,10 @@ pub fn bakeChartBytes(cell_path: []const u8, rules_dir: ?[]const u8) !?[]u8 {
 /// disk, so this is the entry point for a cell inflated straight out of an
 /// archive.
 pub fn bakeCellFiles(cf: *const CellFiles, cell_name: []const u8, rules_dir: ?[]const u8) !?[]u8 {
+    return bakeCellFilesOpts(cf, cell_name, rules_dir, .{});
+}
+
+fn bakeCellFilesOpts(cf: *const CellFiles, cell_name: []const u8, rules_dir: ?[]const u8, opts: BakeOptions) !?[]u8 {
     // Populate the read-only portrayal globals (feature catalogue + complex-linestyle table)
     // before portraying: without them, complex lines fall back to plain geometry and their S-52
     // linestyle is dropped from the tile. Idempotent; in the parallel batch path bakeChartsParallel
@@ -1081,7 +1100,7 @@ pub fn bakeCellFiles(cf: *const CellFiles, cell_name: []const u8, rules_dir: ?[]
     // shows land and coast at z4. No overscale above the window.
     const zr = bake_enc.bandZooms(bake_enc.bandOf(cscl));
     const cell_in = [_]ChartInput{.{ .base = cf.base, .updates = cf.updates, .name = stem }};
-    return bakeArchive(&cell_in, resolveRulesDir(rules_dir), 0, zr.max, .mlt, true, null, null, coverage_json);
+    return bakeArchiveOpts(&cell_in, resolveRulesDir(rules_dir), 0, zr.max, .mlt, true, opts.feature_links, null, null, coverage_json);
 }
 
 // ---- parallel batch cell-bake -------------------------------------------------
@@ -1184,8 +1203,7 @@ const BakeFileCtx = struct {
     /// archive, where every entry is checked against its own CRC as it
     /// inflates. Read-only once the workers start.
     crcs: std.StringHashMapUnmanaged(u32) = .empty,
-    /// Write the text and pictures each cell references beside its archive.
-    aux: bool = true,
+    opts: BakeOptions = .{},
 };
 
 fn bakeOneToFile(ctx: *BakeFileCtx, i: usize) void {
@@ -1202,16 +1220,16 @@ fn bakeOneToFile(ctx: *BakeFileCtx, i: usize) void {
             zip_idx = idx;
             var cf = readCellFromZip(ctx.io, z, idx) catch return;
             defer cf.deinit();
-            break :blk (bakeCellFiles(&cf, ctx.in_paths[i], ctx.rules_dir) catch null) orelse return;
+            break :blk (bakeCellFilesOpts(&cf, ctx.in_paths[i], ctx.rules_dir, ctx.opts) catch null) orelse return;
         }
-        break :blk (bakeChartBytes(ctx.in_paths[i], ctx.rules_dir) catch null) orelse return;
+        break :blk (bakeChartBytesOpts(ctx.in_paths[i], ctx.rules_dir, ctx.opts) catch null) orelse return;
     };
     defer freeBytes(arc);
     std.Io.Dir.cwd().writeFile(ctx.io, .{ .sub_path = ctx.out_paths[i], .data = arc }) catch return;
     // The files this cell references, beside it — a pick report resolves
     // TXTDSC by name, so a chart without them answers "see US1EEZ3A.TXT" and
     // cannot show it.
-    if (ctx.aux) {
+    if (ctx.opts.aux) {
         if (zip_idx) |idx| {
             writeAuxFromZip(ctx.io, ctx.zip.?, idx, ctx.out_paths[i]);
         } else {
@@ -1262,10 +1280,11 @@ fn bakeFileWorker(ctx: *BakeFileCtx) void {
 /// fires beside it and names the chart that finished. Race-free (warms up first; each bake is
 /// independent). Returns the count written — fewer than in_paths.len when cancelled.
 ///
-/// `aux` writes the text and pictures each cell references beside its archive
-/// (see auxDirFor for when that is possible).
-pub fn bakeChartsToFiles(io: std.Io, in_paths: []const []const u8, out_paths: []const []const u8, rules_dir: ?[]const u8, workers: usize, progress: BakeProgress, progress_ctx: ?*anyopaque, label: BakeLabel, aux: bool) usize {
-    return bakeToFiles(io, null, in_paths, out_paths, rules_dir, workers, progress, progress_ctx, label, aux);
+/// `opts.aux` writes the text and pictures each cell references beside its
+/// archive (see auxDirFor for when that is possible). `opts.feature_links`
+/// writes the S-57 feature links into the tiles (see BakeOptions).
+pub fn bakeChartsToFiles(io: std.Io, in_paths: []const []const u8, out_paths: []const []const u8, rules_dir: ?[]const u8, workers: usize, progress: BakeProgress, progress_ctx: ?*anyopaque, label: BakeLabel, opts: BakeOptions) usize {
+    return bakeToFiles(io, null, in_paths, out_paths, rules_dir, workers, progress, progress_ctx, label, opts);
 }
 
 /// `bakeChartsToFiles` reading every cell STRAIGHT OUT of `arc`: `names` are
@@ -1276,11 +1295,11 @@ pub fn bakeChartsToFiles(io: std.Io, in_paths: []const []const u8, out_paths: []
 ///
 /// A name the archive does not hold is skipped, like a cell that fails to
 /// bake: *out_baked counts what was written.
-pub fn bakeZipChartsToFiles(io: std.Io, arc: *const zipsrc.Archive, names: []const []const u8, out_paths: []const []const u8, rules_dir: ?[]const u8, workers: usize, progress: BakeProgress, progress_ctx: ?*anyopaque, label: BakeLabel, aux: bool) usize {
-    return bakeToFiles(io, arc, names, out_paths, rules_dir, workers, progress, progress_ctx, label, aux);
+pub fn bakeZipChartsToFiles(io: std.Io, arc: *const zipsrc.Archive, names: []const []const u8, out_paths: []const []const u8, rules_dir: ?[]const u8, workers: usize, progress: BakeProgress, progress_ctx: ?*anyopaque, label: BakeLabel, opts: BakeOptions) usize {
+    return bakeToFiles(io, arc, names, out_paths, rules_dir, workers, progress, progress_ctx, label, opts);
 }
 
-fn bakeToFiles(io: std.Io, zip: ?*const zipsrc.Archive, in_paths: []const []const u8, out_paths: []const []const u8, rules_dir: ?[]const u8, workers: usize, progress: BakeProgress, progress_ctx: ?*anyopaque, label: BakeLabel, aux: bool) usize {
+fn bakeToFiles(io: std.Io, zip: ?*const zipsrc.Archive, in_paths: []const []const u8, out_paths: []const []const u8, rules_dir: ?[]const u8, workers: usize, progress: BakeProgress, progress_ctx: ?*anyopaque, label: BakeLabel, opts: BakeOptions) usize {
     std.debug.assert(out_paths.len == in_paths.len);
     if (in_paths.len == 0) return 0;
     warmup();
@@ -1294,7 +1313,7 @@ fn bakeToFiles(io: std.Io, zip: ?*const zipsrc.Archive, in_paths: []const []cons
     // catalogue lookup is for the on-disk bake only.
     var crcs = if (zip == null) catalogCrcsFor(io, in_paths) else std.StringHashMapUnmanaged(u32).empty;
     defer freeCrcMap(&crcs);
-    var ctx = BakeFileCtx{ .next = std.atomic.Value(usize).init(0), .in_paths = in_paths, .out_paths = out_paths, .rules_dir = rules_dir, .zip = zip, .io = io, .ok = ok, .ms = cell_ms, .progress = progress, .progress_ctx = progress_ctx, .label = label, .done = std.atomic.Value(u32).init(0), .cancel = std.atomic.Value(bool).init(false), .aux = aux, .crcs = crcs };
+    var ctx = BakeFileCtx{ .next = std.atomic.Value(usize).init(0), .in_paths = in_paths, .out_paths = out_paths, .rules_dir = rules_dir, .zip = zip, .io = io, .ok = ok, .ms = cell_ms, .progress = progress, .progress_ctx = progress_ctx, .label = label, .done = std.atomic.Value(u32).init(0), .cancel = std.atomic.Value(bool).init(false), .opts = opts, .crcs = crcs };
     var n = @min(@max(workers, 1), in_paths.len);
     if (n > MAX_BAKE_WORKERS) n = MAX_BAKE_WORKERS;
     // The comptime lhs prunes the spawn branch on a single-threaded build (wasm).
@@ -1465,7 +1484,7 @@ pub fn bakeTree(io: std.Io, in_dir: []const u8, out_dir: []const u8, rules_dir: 
         out_paths.append(a, out_path) catch continue;
     }
     if (in_paths.items.len == 0) return 0;
-    return bakeChartsToFiles(io, in_paths.items, out_paths.items, rules_dir, workers, progress, progress_ctx, label, true);
+    return bakeChartsToFiles(io, in_paths.items, out_paths.items, rules_dir, workers, progress, progress_ctx, label, .{});
 }
 
 /// Bake a whole exchange set STILL IN ITS ARCHIVE: find the cells, name every
@@ -1553,7 +1572,7 @@ pub fn bakeZip(io: std.Io, zip_path: []const u8, out_dir: []const u8, rules_dir:
         if (!p(progress_ctx, 0, @intCast(kept.items.len))) return 0;
     }
 
-    return bakeZipChartsToFiles(io, &arc, kept.items, out_paths.items, rules_dir, workers, progress, progress_ctx, label, true);
+    return bakeZipChartsToFiles(io, &arc, kept.items, out_paths.items, rules_dir, workers, progress, progress_ctx, label, .{});
 }
 
 /// Zip entry names always use '/', whatever the platform, so these split on
@@ -3734,7 +3753,9 @@ pub const Chart = struct {
     /// The chart's features for the given comma-separated object-class
     /// acronyms, as a GeoJSON FeatureCollection:
     /// geometry in lon/lat, properties = {"class": …, plus the feature's full
-    /// S-57 acronym→value attribute map}. Parsed without portrayal. Polygon
+    /// S-57 acronym→value attribute map, plus the feature links in GDAL's
+    /// names: LNAM, LNAM_REFS, FFPT_RIND}. A feature with no geometry (a
+    /// collection) has a null geometry. Parsed without portrayal. Polygon
     /// rings are emitted largest-first (exterior heuristic). Returns null when
     /// nothing matched. gpa-owned; free with freeBytes.
     pub fn featuresJson(self: *Chart, classes: []const u8) !?[]u8 {
@@ -4021,7 +4042,14 @@ fn appendJsonStr(a: std.mem.Allocator, out: *std.ArrayList(u8), s: []const u8) !
 // water-mask consumers). Properties: class + the full S-57 attribute map.
 fn appendCellGeoJson(a: std.mem.Allocator, out: *std.ArrayList(u8), cell: *s57.Cell, want: []const []const u8, n: *usize) !void {
     for (cell.features, 0..) |f, fi| {
-        const acr = catalogue.acronymByObjl(f.objl) orelse continue;
+        // The collection classes are not in the portrayal catalogue, which
+        // has no use for them. Name them here, so a caller can read the links.
+        const acr = catalogue.acronymByObjl(f.objl) orelse switch (f.objl) {
+            400 => "C_AGGR",
+            401 => "C_ASSO",
+            402 => "C_STAC",
+            else => continue,
+        };
         var hit = false;
         for (want) |w| {
             if (std.mem.eql(u8, w, acr)) {
@@ -4032,7 +4060,11 @@ fn appendCellGeoJson(a: std.mem.Allocator, out: *std.ArrayList(u8), cell: *s57.C
         if (!hit) continue;
 
         var geom = std.ArrayList(u8).empty;
-        if (f.prim == 1) {
+        if (f.prim == 255) {
+            // A feature with no geometry (a collection: C_AGGR, C_ASSO) has a
+            // null geometry, as in GDAL's output. Its links are its content.
+            try geom.appendSlice(a, "null");
+        } else if (f.prim == 1) {
             if (f.objl == 129) {
                 const snds = cell.soundingsFor(a, f) catch continue;
                 if (snds.len == 0) continue;
@@ -4115,8 +4147,51 @@ fn appendCellGeoJson(a: std.mem.Allocator, out: *std.ArrayList(u8), cell: *s57.C
             try out.append(a, ',');
             try out.appendSlice(a, attrs[1 .. attrs.len - 1]);
         }
+        try appendFeatureLinks(a, out, f);
         try out.appendSlice(a, "}}");
     }
+}
+
+// The S-57 feature-to-feature links of `f`, in the names and forms of GDAL's
+// S-57 driver (GeoJSON output): "LNAM", the feature's own long name;
+// "LNAM_REFS", the long names that its FFPT pointers name, in record order;
+// "FFPT_RIND", the matching relationship indicators (1 master, 2 slave,
+// 3 peer). No FOID gives no LNAM, and no FFPT gives neither list. No S-57
+// attribute has one of these acronyms.
+fn appendFeatureLinks(a: std.mem.Allocator, out: *std.ArrayList(u8), f: s57.Feature) !void {
+    if (f.foid != 0) try out.print(a, ",\"LNAM\":\"{s}\"", .{&s57.lnamHex(f.foid)});
+    if (f.frefs.len == 0) return;
+    try out.appendSlice(a, ",\"LNAM_REFS\":[");
+    for (f.frefs, 0..) |r, i| {
+        if (i > 0) try out.append(a, ',');
+        try out.print(a, "\"{s}\"", .{&s57.lnamHex(r.lnam)});
+    }
+    try out.appendSlice(a, "],\"FFPT_RIND\":[");
+    for (f.frefs, 0..) |r, i| {
+        if (i > 0) try out.append(a, ',');
+        try out.print(a, "{d}", .{r.rind});
+    }
+    try out.append(a, ']');
+}
+
+test "appendFeatureLinks: a buoy with a link, and a feature with none" {
+    const a = std.testing.allocator;
+    var out = std.ArrayList(u8).empty;
+    defer out.deinit(a);
+    const k = struct {
+        fn key(fidn: u64) u64 {
+            return (@as(u64, 0x0226) << 48) | (fidn << 16) | 1;
+        }
+    }.key;
+    const refs = [_]s57.FeatureRef{ .{ .lnam = k(0x26400), .rind = 2 }, .{ .lnam = k(0x26401), .rind = 3 } };
+    const buoy = s57.Feature{ .rcnm = 100, .rcid = 1, .prim = 1, .objl = 17, .foid = k(0x263FF), .frefs = &refs };
+    try appendFeatureLinks(a, &out, buoy);
+    try std.testing.expectEqualStrings(",\"LNAM\":\"0226000263FF0001\",\"LNAM_REFS\":[\"0226000264000001\",\"0226000264010001\"],\"FFPT_RIND\":[2,3]", out.items);
+    out.clearRetainingCapacity();
+    // The control: a light with no FFPT has its LNAM and no link keys.
+    const light = s57.Feature{ .rcnm = 100, .rcid = 2, .prim = 1, .objl = 75, .foid = k(0x26400) };
+    try appendFeatureLinks(a, &out, light);
+    try std.testing.expectEqualStrings(",\"LNAM\":\"0226000264000001\"", out.items);
 }
 
 // Collect a parsed cell's distinct SCAMIN denominators into `set`.
@@ -4327,6 +4402,22 @@ pub fn bakeArchive(
     pick_attrs: bool,
     progress: Progress,
     user: ?*anyopaque,
+    coverage_json: ?[]const u8,
+) !?[]u8 {
+    return bakeArchiveOpts(cells_in, rules_dir, minzoom, maxzoom, fmt, pick_attrs, false, progress, user, coverage_json);
+}
+
+// bakeArchive with the feature links (BakeOptions.feature_links).
+fn bakeArchiveOpts(
+    cells_in: []const ChartInput,
+    rules_dir: ?[]const u8,
+    minzoom: u8,
+    maxzoom: u8,
+    fmt: scene.TileFormat,
+    pick_attrs: bool,
+    feature_links: bool,
+    progress: Progress,
+    user: ?*anyopaque,
     // A single-cell composite bake passes that cell's coverage object (from
     // `scene.coverage.encodeJson`) to embed in the archive metadata; multi-cell
     // bakes pass null (no single coverage to carry).
@@ -4361,6 +4452,7 @@ pub fn bakeArchive(
     var baker = bake_enc.Baker.init(gpa, minzoom, maxzoom, .{ .ctx = &sw, .func = streamSink });
     baker.format = fmt;
     baker.pick_attrs = pick_attrs;
+    baker.feature_links = feature_links;
     defer baker.deinit();
 
     // Distinct SCAMIN denominators across all cells -> published in the archive

@@ -499,6 +499,21 @@ pub const FeatureRef = struct {
     comt: []const u8 = "", // FFPT COMT free-text comment
 };
 
+/// A long name (LNAM = AGEN+FIDN+FIDS, in the foidKey packing) as GDAL's
+/// S-57 driver writes it: 16 upper-case hex digits, AGEN(4) FIDN(8) FIDS(4).
+pub fn lnamHex(key: u64) [16]u8 {
+    var buf: [16]u8 = undefined;
+    _ = std.fmt.bufPrint(&buf, "{X:0>4}{X:0>8}{X:0>4}", .{ key >> 48, (key >> 16) & 0xffff_ffff, key & 0xffff }) catch unreachable;
+    return buf;
+}
+
+test "lnamHex matches the GDAL form" {
+    // AGEN 550 (0x0226), FIDN 0x000263DC, FIDS 1, as US5MD1MC carries them.
+    const key = (@as(u64, 0x0226) << 48) | (@as(u64, 0x000263DC) << 16) | 1;
+    try std.testing.expectEqualStrings("0226000263DC0001", &lnamHex(key));
+    try std.testing.expectEqualStrings("0000000000000000", &lnamHex(0));
+}
+
 /// One VRPT pointer. The full list is retained so a VRPC-controlled partial modify
 /// (.001+ update) is an indexed insert/delete/modify, not a wholesale replace.
 pub const VPtr = struct { rcid: u32, topi: u8 }; // TOPI 1=begin, 2=end, 3=left, 4=right

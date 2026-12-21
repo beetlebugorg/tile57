@@ -457,7 +457,7 @@ export fn tile57_bake_files(
         in_list[i] = std.mem.span(ins[i]);
         out_list[i] = std.mem.span(outs[i]);
     }
-    const baked = chart.bakeChartsToFiles(sharedIo(), in_list, out_list, null, workers, progress, progress_ctx, label, true);
+    const baked = chart.bakeChartsToFiles(sharedIo(), in_list, out_list, null, workers, progress, progress_ctx, label, .{});
     if (out_baked) |p| p.* = @intCast(baked);
     return OK;
 }
@@ -583,7 +583,7 @@ export fn tile57_bake_zip_charts(
     const io = sharedIo();
     var arc = api.zip.Archive.open(gpa, io, zp) catch |e| return failCtx(err, e, zp);
     defer arc.deinit();
-    const baked = api.bake.zipCharts(io, &arc, in_list, out_list, null, workers, progress, progress_ctx, label, true);
+    const baked = api.bake.zipCharts(io, &arc, in_list, out_list, null, workers, progress, progress_ctx, label, .{});
     if (out_baked) |p| p.* = @intCast(baked);
     return OK;
 }

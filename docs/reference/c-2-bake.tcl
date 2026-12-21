@@ -121,6 +121,8 @@ command tile57_enc_features {
     description {
         PATH is one chart or an ENC_ROOT. CLASSES is a list of object class acronyms with commas, such as `DEPARE,DRGARE`. The geometry is in longitude and latitude: a Polygon has its largest ring first, a sounding is a MultiPoint with the depths, and a LineString or a Point is as the chart encodes it. The properties are `class` and each S-57 attribute of the feature (acronym to value).
 
+        The properties also hold the feature links, in the names of the GDAL S-57 driver. `LNAM` is the long name of the feature: AGEN, FIDN and FIDS as 16 upper-case hex digits. `LNAM_REFS` is the list of the long names that the FFPT fields of the feature point to, in record order. `FFPT_RIND` is the list of the relationship indicators of these pointers: 1 is master, 2 is slave, and 3 is peer. A feature with no FFPT field has no `LNAM_REFS` and no `FFPT_RIND`. A feature with no geometry, such as `C_AGGR`, has a null geometry.
+
         The call parses the charts and runs no portrayal. With an ENC_ROOT, the call reads each chart.
     }
     argument classes { summary {The object class acronyms, with commas.} }

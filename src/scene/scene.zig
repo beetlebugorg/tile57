@@ -450,6 +450,9 @@ pub const CellOpts = struct {
     /// pick report in the local-first deployment); a lean bake can turn it off via the
     /// C ABI to drop the bulky `s57` payload. See encodeS57Attrs.
     pick_attrs: bool = true,
+    /// Write the feature's LNAM and LNAM_REFS (GDAL's names) as tile properties.
+    /// Off by default; see CellRef.feature_links.
+    feature_links: bool = false,
     /// Max ground-distance sector-leg length (metres) among this cell's lights
     /// (LightReach.range_m) — widens the LIGHTS feature-cull margin to the honest
     /// per-zoom reach (lightReachTiles) so a directional light's full-nominal-range
@@ -628,6 +631,8 @@ pub const TileSurface = struct {
             .class = meta.class,
             .s57 = meta.s57_json,
             .cell = meta.cell_name,
+            .lnam = meta.lnam,
+            .lnam_refs = meta.lnam_refs,
             .band = meta.band,
             .masked = meta.masked,
             .date_start = meta.date_start,
@@ -1159,6 +1164,10 @@ const Meta = struct {
     // Source ENC cell name (the pick report's "source cell" badge). "" = omitted
     // (unknown cell name, or pick attributes disabled). From s57.Cell.name.
     cell: []const u8 = "",
+    // The S-57 feature-to-feature links (CellOpts.feature_links): the LNAM and
+    // the comma-joined LNAM_REFS. "" = omitted.
+    lnam: []const u8 = "",
+    lnam_refs: []const u8 = "",
     band: u8 = 0, // NOAA band rank (0 finest … 5 coarsest)
     masked: bool = false, // S-52 §8.6.2 suppressed boundary piece (meta-bounds view only)
     date_start: []const u8 = "",
@@ -1419,6 +1428,8 @@ fn appendMeta(a: Allocator, props: *std.ArrayList(mvt.Prop), m: Meta) !void {
     if (m.class.len > 0) try props.append(a, .{ .key = "class", .value = .{ .string = m.class } });
     if (m.s57.len > 0) try props.append(a, .{ .key = "s57", .value = .{ .string = m.s57 } });
     if (m.cell.len > 0) try props.append(a, .{ .key = "cell", .value = .{ .string = m.cell } });
+    if (m.lnam.len > 0) try props.append(a, .{ .key = "LNAM", .value = .{ .string = m.lnam } });
+    if (m.lnam_refs.len > 0) try props.append(a, .{ .key = "LNAM_REFS", .value = .{ .string = m.lnam_refs } });
     if (m.scamin) |sc| try props.append(a, .{ .key = "scamin", .value = .{ .int = sc } });
     // bnd/pts are emitted only for the style-variant passes (0/1); the common case
     // (2) is left off so the client coalesces to 2 (always shown) — keeping every
@@ -1905,6 +1916,25 @@ fn pickJson(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize, pick: bool)
     return encodeS57Attrs(a, f) catch "";
 }
 
+// The feature's LNAM for the tile properties (GDAL's form), when the bake
+// asks for the feature links. "" = omitted.
+fn lnamProp(a: Allocator, f: s57.Feature, on: bool) []const u8 {
+    if (!on or f.foid == 0) return "";
+    return a.dupe(u8, &s57.lnamHex(f.foid)) catch "";
+}
+
+// The LNAMs that the feature's FFPT pointers name, comma-joined in record
+// order (a tile property holds no list). "" = no link, or links off.
+fn lnamRefsProp(a: Allocator, f: s57.Feature, on: bool) []const u8 {
+    if (!on or f.frefs.len == 0) return "";
+    const out = a.alloc(u8, f.frefs.len * 17 - 1) catch return "";
+    for (f.frefs, 0..) |r, i| {
+        @memcpy(out[i * 17 ..][0..16], &s57.lnamHex(r.lnam));
+        if (i + 1 < f.frefs.len) out[i * 17 + 16] = ',';
+    }
+    return out;
+}
+
 fn processFeatureParsed(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize, geo: ?GeoParts, geo_world: ?GeoWorld, p: instructions.Portrayal, nat_texts: []const ParsedLang, bnd: i64, pts: i64, sect: i64, z: u8, x: u32, y: u32, tb: [4]f64, box: tile.Box, opts: CellOpts, surf: rs.Surface) !void {
     const scamin = effScamin(f, opts);
     const cell_name = if (opts.pick_attrs) cell.name else "";
@@ -1917,6 +1947,8 @@ fn processFeatureParsed(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize,
         .oscl = opts.oscl,
         .class = pickClass(cell, f, fi),
         .s57_json = pickJson(a, cell, f, fi, opts.pick_attrs),
+        .lnam = lnamProp(a, f, opts.feature_links),
+        .lnam_refs = lnamRefsProp(a, f, opts.feature_links),
         .cell_name = cell_name,
         .band = opts.band,
         .date_start = p.date_start,
@@ -2185,6 +2217,8 @@ fn emitSweptAreaFallback(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize
         .scamin = effScamin(f, opts),
         .class = pickClass(cell, f, fi),
         .s57_json = pickJson(a, cell, f, fi, opts.pick_attrs),
+        .lnam = lnamProp(a, f, opts.feature_links),
+        .lnam_refs = lnamRefsProp(a, f, opts.feature_links),
         .cell_name = if (opts.pick_attrs) cell.name else "",
         .band = opts.band,
     };
@@ -2248,6 +2282,8 @@ fn emitNavSystemFallback(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize
         .scamin = effScamin(f, opts),
         .class = pickClass(cell, f, fi),
         .s57_json = pickJson(a, cell, f, fi, opts.pick_attrs),
+        .lnam = lnamProp(a, f, opts.feature_links),
+        .lnam_refs = lnamRefsProp(a, f, opts.feature_links),
         .cell_name = if (opts.pick_attrs) cell.name else "",
         .band = opts.band,
     };
@@ -2341,6 +2377,8 @@ fn emitDashedBoundary(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize, g
         .scamin = effScamin(f, opts),
         .class = pickClass(cell, f, fi),
         .s57_json = pickJson(a, cell, f, fi, opts.pick_attrs),
+        .lnam = lnamProp(a, f, opts.feature_links),
+        .lnam_refs = lnamRefsProp(a, f, opts.feature_links),
         .cell_name = if (opts.pick_attrs) cell.name else "",
         .band = opts.band,
     };
@@ -2424,6 +2462,9 @@ pub const LangStreams = struct {
 
 pub const CellRef = struct {
     cell: *s57.Cell,
+    /// Write the S-57 feature-to-feature links (LNAM, LNAM_REFS) into the
+    /// feature properties. Off by default: the default tiles do not change.
+    feature_links: bool = false,
     portrayal: ?[]const ?[]const u8 = null,
     portrayal_plain: ?[]const ?[]const u8 = null,
     portrayal_simplified: ?[]const ?[]const u8 = null,
@@ -2509,6 +2550,7 @@ pub fn encodeTile(scratch: Allocator, out: Allocator, cells: []const CellRef, z:
             .eff_scamin_floor = cr.eff_scamin_floor,
             .sounding_scamin = if (cr.sounding_scamin != 0) cr.sounding_scamin else soundingScamin(cr.cell.params.cscl),
             .pick_attrs = pick_attrs,
+            .feature_links = cr.feature_links,
             .light_range_m = cr.light_range_m,
             .only_fi = cr.only_fi,
         };
@@ -2570,6 +2612,7 @@ pub fn appendTile(surf: rs.Surface, scratch: Allocator, cells: []const CellRef, 
             .eff_scamin_floor = cr.eff_scamin_floor,
             .sounding_scamin = if (cr.sounding_scamin != 0) cr.sounding_scamin else soundingScamin(cr.cell.params.cscl),
             .pick_attrs = pick_attrs,
+            .feature_links = cr.feature_links,
             .light_range_m = cr.light_range_m,
             .only_fi = cr.only_fi,
         };
@@ -2706,6 +2749,8 @@ fn emitCentredSymbol(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize, ge
         .scamin = effScamin(f, opts),
         .class = pickClass(cell, f, fi),
         .s57_json = pickJson(a, cell, f, fi, opts.pick_attrs),
+        .lnam = lnamProp(a, f, opts.feature_links),
+        .lnam_refs = lnamRefsProp(a, f, opts.feature_links),
         .cell_name = if (opts.pick_attrs) cell.name else "",
         .band = opts.band,
     };
@@ -2737,6 +2782,8 @@ fn emitPickArea(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize, geo: ?G
         .scamin = effScamin(f, opts),
         .class = pickClass(cell, f, fi),
         .s57_json = pickJson(a, cell, f, fi, opts.pick_attrs),
+        .lnam = lnamProp(a, f, opts.feature_links),
+        .lnam_refs = lnamRefsProp(a, f, opts.feature_links),
         .cell_name = if (opts.pick_attrs) cell.name else "",
         .band = opts.band,
     };
@@ -2880,6 +2927,8 @@ fn appendCellFeatures(
                 .display_category = 2,
                 .class = if (cell.native) pickClass(cell.*, f, fi) else "SOUNDG",
                 .s57_json = pickJson(a, cell.*, f, fi, fopts.pick_attrs),
+                .lnam = lnamProp(a, f, fopts.feature_links),
+                .lnam_refs = lnamRefsProp(a, f, fopts.feature_links),
                 .cell_name = if (fopts.pick_attrs) cell.name else "",
                 .scamin = effScamin(f, opts),
                 .band = fopts.band,

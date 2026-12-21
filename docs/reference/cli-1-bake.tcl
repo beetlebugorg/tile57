@@ -3,7 +3,7 @@
 
 command {tile57 bake} {
     group cli:Bake and compose
-    synopsis {tile57 bake SOURCE -o DIR ?--rules DIR? ?-j N? ?--no-aux?}
+    synopsis {tile57 bake SOURCE -o DIR ?--rules DIR? ?-j N? ?--no-aux? ?--feature-links?}
     summary {Bakes each chart of SOURCE to its own PMTiles archive, and writes the ownership partition.}
     description {
         SOURCE is one S-57 or S-101 chart (`.000`), an ENC_ROOT folder, a `.zip` file of charts, one BSB/KAP sheet (`.KAP`), or a folder of sheets. The command finds the update files of a chart (`.001` and after) next to its `.000` file.
@@ -14,7 +14,7 @@ command {tile57 bake} {
         - `DIR/STEM/STEM.pmtiles.sha`: the hash of the content of the archive.
         - `DIR/partition.tpart`: the ownership partition.
 
-        The text and picture files that a chart names go in the folder of the chart, unless `--no-aux` is given. There is no merged archive. The compositor (`tile57 compose-tile` or `tile57_compose_tile`) makes each tile on demand.
+        The text and picture files that a chart names go in the folder of the chart, unless `--no-aux` is given. With `--feature-links`, each feature in the tiles has the property `LNAM` (its long name) and, when it has FFPT links, the property `LNAM_REFS`: the long names it points to, with commas. The tiles hold no feature links by default. There is no merged archive. The compositor (`tile57 compose-tile` or `tile57_compose_tile`) makes each tile on demand.
 
         The command bakes each chart again on each run. For an incremental bake, use `tile57_bake_tree`: it skips an archive that is at least as new as its full input (the `.000` file and its updates).
 
@@ -36,6 +36,9 @@ command {tile57 bake} {
     }
     option --no-aux {
         summary {Bakes the charts with no text and picture files.}
+    }
+    option --feature-links {
+        summary {Writes `LNAM` and `LNAM_REFS` (the S-57 feature links) into the tiles.}
     }
     example {tile57 bake US5MD1MC.000 -o baked} {
         live structure -> baked/
