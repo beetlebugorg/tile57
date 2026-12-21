@@ -12,6 +12,11 @@ const adapter = @import("s101").adapter;
 /// One adapted feature, as the bridge accessors serve it to the rules.
 pub const Adapted = adapter.Adapted;
 const catalogue = @import("s101").catalogue; // S-57 OBJL -> acronym for the quesmrk diagnostic
+const trace = @import("trace.zig");
+/// One event of a rule trace (see `traced`).
+pub const TraceEvent = trace.TraceEvent;
+/// The trace of one feature (see `traced`).
+pub const FeatureTrace = trace.FeatureTrace;
 
 const items_mod = @import("items.zig");
 /// One thing that an instruction stream draws (see items.zig).
@@ -41,6 +46,7 @@ const Ctx = struct {
     arena: std.mem.Allocator,
     cell: *const s57.Cell, // for FFPT feature-to-feature association resolution
     feat_to_adapted: []const ?usize, // cell.features index -> this pass's adapted index
+    trace: ?*trace.Sink = null, // the rule trace of a traced pass; null otherwise
 };
 
 // One in-flight portrayal per thread. The tgp_* accessors below run on the same
@@ -122,10 +128,13 @@ fn emptyOut(out_len: *usize) [*]const u8 {
 export fn tgp_simple(i: usize, path_ptr: [*]const u8, path_len: usize, code_ptr: [*]const u8, code_len: usize, out_len: *usize) callconv(.c) ?[*]const u8 {
     const c = g_ctx orelse return null;
     if (i >= c.adapted.len) return null;
-    const node = c.adapted[i].root.resolve(path_ptr[0..path_len]) orelse return null;
-    const v = node.simpleValue(code_ptr[0..code_len]) orelse return null;
-    out_len.* = v.len;
-    return v.ptr;
+    const path = path_ptr[0..path_len];
+    const code = code_ptr[0..code_len];
+    const v = if (c.adapted[i].root.resolve(path)) |node| node.simpleValue(code) else null;
+    if (c.trace) |t| t.attr(i, path, code, v);
+    const s = v orelse return null;
+    out_len.* = s.len;
+    return s.ptr;
 }
 
 /// Number of instances of complex child `code` at the synthesized-tree node
@@ -135,8 +144,11 @@ export fn tgp_simple(i: usize, path_ptr: [*]const u8, path_len: usize, code_ptr:
 export fn tgp_complex_count(i: usize, path_ptr: [*]const u8, path_len: usize, code_ptr: [*]const u8, code_len: usize) callconv(.c) usize {
     const c = g_ctx orelse return 0;
     if (i >= c.adapted.len) return 0;
-    const node = c.adapted[i].root.resolve(path_ptr[0..path_len]) orelse return 0;
-    return node.childCount(code_ptr[0..code_len]);
+    const path = path_ptr[0..path_len];
+    const code = code_ptr[0..code_len];
+    const n = if (c.adapted[i].root.resolve(path)) |node| node.childCount(code) else 0;
+    if (c.trace) |t| t.complexCount(i, path, code, n);
+    return n;
 }
 
 /// Number of point-geometry vertices for feature i (1 for a point feature, 0
@@ -174,6 +186,12 @@ export fn tgp_point(i: usize, j: usize, x: *f64, y: *f64, z: *f64) callconv(.c) 
 export fn tgp_colocated(i: usize, out: [*]usize, max: usize) callconv(.c) usize {
     const c = g_ctx orelse return 0;
     if (i >= c.adapted.len) return 0;
+    const n = colocated(c, i, out, max);
+    if (c.trace) |t| t.spatial(i, "colocated", n);
+    return n;
+}
+
+fn colocated(c: *const Ctx, i: usize, out: [*]usize, max: usize) usize {
     const pi = c.adapted[i].points;
     if (pi.len == 0) return 0;
     const lon = pi[0][0];
@@ -230,13 +248,18 @@ fn roleMatchesRind(role: []const u8, rind: u8) bool {
 /// other than StructureEquipment returns empty. O(frefs), non-empty only for FFPT-bearers.
 export fn tgp_assoc_features(i: usize, assoc_ptr: [*]const u8, assoc_len: usize, role_ptr: [*]const u8, role_len: usize, out: [*]usize, max: usize) callconv(.c) usize {
     const c = g_ctx orelse return 0;
-    if (!std.mem.eql(u8, assoc_ptr[0..assoc_len], "StructureEquipment")) return 0;
     if (i >= c.adapted.len) return 0;
+    const n = assocFeatures(c, i, assoc_ptr[0..assoc_len], role_ptr[0..role_len], out, max);
+    if (c.trace) |t| t.spatial(i, "assoc", n);
+    return n;
+}
+
+fn assocFeatures(c: *const Ctx, i: usize, assoc: []const u8, role: []const u8, out: [*]usize, max: usize) usize {
+    if (!std.mem.eql(u8, assoc, "StructureEquipment")) return 0;
     const fi = c.adapted[i].feature_index;
     if (fi >= c.cell.features.len) return 0;
     const frefs = c.cell.features[fi].frefs;
     if (frefs.len == 0) return 0;
-    const role = role_ptr[0..role_len];
     var n: usize = 0;
     for (frefs) |fr| {
         if (!roleMatchesRind(role, fr.rind)) continue;
@@ -257,6 +280,7 @@ export fn tgp_emit(i: usize, instr_ptr: [*]const u8, instr_len: usize) callconv(
     if (i >= c.results.len) return;
     const instr = instr_ptr[0..instr_len];
     c.results[i] = c.arena.dupe(u8, instr) catch "";
+    if (c.trace) |t| t.emit(i, c.results[i]);
     // Diagnostic (TILE57_DEBUG): a feature that couldn't be portrayed carries Default()'s
     // QUESMRK1 "?". Name the exact offender — cell, S-101 class, primitive, S-57 rcid,
     // position — so a "?" on the chart traces to one feature, not an anonymous rule error.
@@ -271,6 +295,36 @@ export fn tgp_emit(i: usize, instr_ptr: [*]const u8, instr_len: usize) callconv(
             std.debug.print("[s101:quesmrk] cell={s} class={s} s57={s} prim={s} rcid={d} lonlat={d:.6},{d:.6}\n", .{ cell_name, ad.code, s57acr, ad.primitive, rcid, ad.points[0][0], ad.points[0][1] })
         else
             std.debug.print("[s101:quesmrk] cell={s} class={s} s57={s} prim={s} rcid={d}\n", .{ cell_name, ad.code, s57acr, ad.primitive, rcid });
+    }
+}
+
+// ---- the rule trace ------------------------------------------------------
+
+/// For the driver of lua_shim.c: -1 when the pass has no trace, else 1 when
+/// pass index `i` is traced and 0 when it is not.
+export fn tgp_traced(i: usize) callconv(.c) c_int {
+    const c = g_ctx orelse return -1;
+    const t = c.trace orelse return -1;
+    return @intFromBool(t.tracesPass(i));
+}
+
+/// The kinds of `tgp_trace` (keep in sync with TG_TRACE_* in lua_shim.c).
+const TraceKind = enum(c_int) { begin = 0, end = 1, call = 2, err = 3 };
+
+/// The one entry from lua_shim.c into the trace. `begin` (pass index `i`) and
+/// `end` mark the dispatch window of a traced feature; `call` gives a rule
+/// function (`a` the name, `b` the chunk source, `line`); `err` gives a rule
+/// error message in `a`.
+export fn tgp_trace(kind: c_int, i: usize, a_ptr: ?[*]const u8, a_len: usize, b_ptr: ?[*]const u8, b_len: usize, line: c_int) callconv(.c) void {
+    const c = g_ctx orelse return;
+    const t = c.trace orelse return;
+    const a: []const u8 = if (a_ptr) |p| p[0..a_len] else "";
+    const b: []const u8 = if (b_ptr) |p| p[0..b_len] else "";
+    switch (std.enums.fromInt(TraceKind, kind) orelse return) {
+        .begin => t.begin(i),
+        .end => t.end(),
+        .call => t.call(a, b, @intCast(@max(line, 0))),
+        .err => t.err(a),
     }
 }
 
@@ -369,6 +423,10 @@ fn dedupKey(arena: std.mem.Allocator, ad: adapter.Adapted, f: s57.Feature, refer
 }
 
 fn runAdapted(arena: std.mem.Allocator, cell: *const s57.Cell, adapted: []const adapter.Adapted, rules_dir: []const u8, pctx: Context) ![]?[]const u8 {
+    return runPass(arena, cell, adapted, rules_dir, pctx, null);
+}
+
+fn runPass(arena: std.mem.Allocator, cell: *const s57.Cell, adapted: []const adapter.Adapted, rules_dir: []const u8, pctx: Context, sink: ?*trace.Sink) ![]?[]const u8 {
     // Portrayal dedup: a Curve/Surface feature with no FFPT relationship portrays as a
     // pure function of (class, primitive, attributes) — see dedupKey. Run the S-101
     // rules ONCE per distinct key and fan the instruction stream out to the rest, so a
@@ -388,6 +446,12 @@ fn runAdapted(arena: std.mem.Allocator, cell: *const s57.Cell, adapted: []const 
         if (key.len > 0) {
             if (groups.get(key)) |ri| {
                 src[i] = ri; // a later duplicate reuses the representative's result
+                // A traced feature runs its own rule, so its trace holds its own
+                // events: it replaces an untraced representative. The
+                // place (the Lua feature ID) stays, so no instruction text changes.
+                if (sink) |t| if (t.tracesFeature(ad.feature_index) and !t.tracesFeature(reduced.items[ri].feature_index)) {
+                    reduced.items[ri] = ad;
+                };
                 continue;
             }
             try groups.put(key, reduced.items.len);
@@ -411,7 +475,22 @@ fn runAdapted(arena: std.mem.Allocator, cell: *const s57.Cell, adapted: []const 
         if (ad.feature_index < feat_to_adapted.len) feat_to_adapted[ad.feature_index] = i;
     }
 
-    var ctx = Ctx{ .adapted = reduced.items, .results = results, .arena = arena, .cell = cell, .feat_to_adapted = feat_to_adapted };
+    if (sink) |t| {
+        // A traced duplicate of a traced representative shares its events.
+        for (adapted, 0..) |ad, i| {
+            const rep = reduced.items[src[i]].feature_index;
+            if (rep != ad.feature_index) t.share(ad.feature_index, rep);
+        }
+        const fis = try arena.alloc(usize, reduced.items.len);
+        const codes = try arena.alloc([]const u8, reduced.items.len);
+        for (reduced.items, 0..) |ad, i| {
+            fis[i] = ad.feature_index;
+            codes[i] = ad.code;
+        }
+        try t.bind(fis, codes);
+    }
+
+    var ctx = Ctx{ .adapted = reduced.items, .results = results, .arena = arena, .cell = cell, .feat_to_adapted = feat_to_adapted, .trace = sink };
     g_ctx = &ctx;
     defer g_ctx = null;
 
