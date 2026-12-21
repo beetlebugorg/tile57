@@ -372,6 +372,52 @@ command tile57_bake_files {
     }
 }
 
+command tile57_bake_options_defaults {
+    group c:Bake
+    synopsis {tile57_status tile57_bake_options_defaults(tile57_bake_options *out, tile57_error *err);}
+    summary {Fills a `tile57_bake_options` with the default options.}
+    description {
+        `tile57_bake_options` is a POD struct that the caller owns. It has two fields:
+
+        - `aux`: write the text and picture files of each chart beside its archive. The default is true.
+        - `feature_links`: write the S-57 feature links into the tile properties. `LNAM` is the long name of the feature. `LNAM_REFS` is the long names that its FFPT fields point to, with commas. The default is false.
+
+        Fill the struct with this call, then change the fields you need.
+    }
+    status TILE57_ERR_BADARG {OUT is NULL.}
+    see {tile57_bake_files_with tile57_bake_zip_charts_with}
+}
+
+command tile57_bake_files_with {
+    group c:Bake
+    synopsis {tile57_status tile57_bake_files_with(const char *const *in_paths, const char *const *out_paths, size_t n, uint32_t workers, const tile57_bake_options *opts, tile57_bake_progress progress, tile57_bake_label label, void *progress_ctx, uint32_t *out_baked, tile57_error *err);}
+    summary {Is `tile57_bake_files` with the bake options.}
+    description {
+        OPTS is NULL for the default options. The other arguments are as for `tile57_bake_files`.
+    }
+    argument opts { summary {The bake options, or NULL.} }
+    argument out_baked { summary {Gets the count of charts that the call writes. NULL to ignore.} }
+    status TILE57_ERR_BADARG {An argument is NULL.}
+    status TILE57_ERR_IO {The call cannot write an output.}
+    status TILE57_ERR_NOMEM {An allocation failed.}
+    see {tile57_bake_files tile57_bake_options_defaults}
+}
+
+command tile57_bake_zip_charts_with {
+    group c:Bake
+    synopsis {tile57_status tile57_bake_zip_charts_with(const char *zip_path, const char *const *names, const char *const *out_paths, size_t n, uint32_t workers, const tile57_bake_options *opts, tile57_bake_progress progress, tile57_bake_label label, void *progress_ctx, uint32_t *out_baked, tile57_error *err);}
+    summary {Is `tile57_bake_zip_charts` with the bake options.}
+    description {
+        OPTS is NULL for the default options. The other arguments are as for `tile57_bake_zip_charts`.
+    }
+    argument opts { summary {The bake options, or NULL.} }
+    argument out_baked { summary {Gets the count of charts that the call writes. NULL to ignore.} }
+    status TILE57_ERR_BADARG {An argument is NULL.}
+    status TILE57_ERR_IO {The call cannot read the .zip file or write an output.}
+    status TILE57_ERR_NOMEM {An allocation failed.}
+    see {tile57_bake_zip_charts tile57_bake_options_defaults}
+}
+
 command tile57_bake_rasters {
     group c:Bake
     synopsis {tile57_status tile57_bake_rasters(const char *const *in_paths, const char *const *out_paths, size_t n, uint32_t workers, tile57_bake_progress progress, tile57_bake_label label, void *progress_ctx, uint32_t *out_baked, tile57_error *err);}

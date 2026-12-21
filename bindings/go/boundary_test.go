@@ -144,3 +144,28 @@ func TestBakeTreeProgress(t *testing.T) {
 		t.Fatalf("BakeTree with nil progress: n=%d err=%v", n, err)
 	}
 }
+
+func TestBakeFilesFeatureLinks(t *testing.T) {
+	if _, err := os.Stat(testCell); err != nil {
+		t.Skipf("no test cell: %v", err)
+	}
+	d := DefaultBakeOptions()
+	if !d.Aux || d.FeatureLinks {
+		t.Fatalf("DefaultBakeOptions = %+v, want Aux on and FeatureLinks off", d)
+	}
+	dir := t.TempDir()
+	plain := filepath.Join(dir, "plain.pmtiles")
+	links := filepath.Join(dir, "links.pmtiles")
+	if n, err := BakeFiles([]string{testCell}, []string{plain}, 1, d, nil); err != nil || n != 1 {
+		t.Fatalf("BakeFiles default: n=%d err=%v", n, err)
+	}
+	d.FeatureLinks = true
+	if n, err := BakeFiles([]string{testCell}, []string{links}, 1, d, nil); err != nil || n != 1 {
+		t.Fatalf("BakeFiles feature links: n=%d err=%v", n, err)
+	}
+	a, _ := os.Stat(plain)
+	b, _ := os.Stat(links)
+	if b.Size() <= a.Size() {
+		t.Fatalf("the feature links add no bytes: %d <= %d", b.Size(), a.Size())
+	}
+}

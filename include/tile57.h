@@ -341,6 +341,21 @@ tile57_status tile57_bake_zip(const char *zip_path, const char *out_dir, uint32_
  * NULL to skip. */
 typedef void (*tile57_bake_label)(void *ctx, uint32_t index);
 
+/* The options of a bake to files. Fill it with tile57_bake_options_defaults,
+ * then change the fields you need. POD; the caller owns it.
+ *   aux            write the text and pictures each chart references beside
+ *                  its archive (default true).
+ *   feature_links  write the S-57 feature links into the tile properties:
+ *                  LNAM (the long name of the feature) and LNAM_REFS (the long
+ *                  names its FFPT pointers name, with commas). Default false. */
+typedef struct tile57_bake_options {
+    bool aux;
+    bool feature_links;
+} tile57_bake_options;
+
+/* Fill *out with the default bake options. */
+tile57_status tile57_bake_options_defaults(tile57_bake_options *out, tile57_error *err);
+
 /* Bake in_paths[i] to out_paths[i], in parallel, freeing each archive right
  * after its write (peak memory is the worker count, not n). Both arrays are
  * caller-allocated and length `n`; parent directories of the outputs must
@@ -361,6 +376,13 @@ tile57_status tile57_bake_files(const char *const *in_paths, const char *const *
                                 size_t n, uint32_t workers,
                                 tile57_bake_progress progress, tile57_bake_label label,
                                 void *progress_ctx, uint32_t *out_baked, tile57_error *err);
+
+/* tile57_bake_files with the bake options `opts` (NULL means the defaults).
+ * Same contract as tile57_bake_files. */
+tile57_status tile57_bake_files_with(const char *const *in_paths, const char *const *out_paths,
+                                     size_t n, uint32_t workers, const tile57_bake_options *opts,
+                                     tile57_bake_progress progress, tile57_bake_label label,
+                                     void *progress_ctx, uint32_t *out_baked, tile57_error *err);
 
 /* tile57_bake_files for RASTER charts: BSB/KAP in, one PMTiles archive of PNG
  * tiles out per chart. Same contract — caller-owned lists, `label` names a
@@ -427,6 +449,14 @@ tile57_status tile57_bake_zip_charts(const char *zip_path, const char *const *na
                                      const char *const *out_paths, size_t n, uint32_t workers,
                                      tile57_bake_progress progress, tile57_bake_label label,
                                      void *progress_ctx, uint32_t *out_baked, tile57_error *err);
+
+/* tile57_bake_zip_charts with the bake options `opts` (NULL means the
+ * defaults). Same contract as tile57_bake_zip_charts. */
+tile57_status tile57_bake_zip_charts_with(const char *zip_path, const char *const *names,
+                                          const char *const *out_paths, size_t n, uint32_t workers,
+                                          const tile57_bake_options *opts,
+                                          tile57_bake_progress progress, tile57_bake_label label,
+                                          void *progress_ctx, uint32_t *out_baked, tile57_error *err);
 
 /* tile57_bake_rasters, reading each BSB/KAP sheet straight out of `zip_path`.
  * Same contract as tile57_bake_rasters, including that `workers` is a memory

@@ -97,6 +97,67 @@ func BakeTree(inDir, outDir string, workers int, onProgress func(done, total int
 	return int(baked), nil
 }
 
+// BakeOptions are the options of [BakeFiles]. The zero value is NOT the
+// default: use [DefaultBakeOptions], then change the fields you need.
+type BakeOptions struct {
+	// Aux writes the text and pictures each chart references beside its archive.
+	Aux bool
+	// FeatureLinks writes the S-57 feature links into the tile properties:
+	// LNAM and LNAM_REFS (the FFPT long names, with commas).
+	FeatureLinks bool
+}
+
+// DefaultBakeOptions gives the default bake options: Aux on, FeatureLinks off.
+func DefaultBakeOptions() BakeOptions {
+	var c C.tile57_bake_options
+	C.tile57_bake_options_defaults(&c, nil)
+	return BakeOptions{Aux: bool(c.aux), FeatureLinks: bool(c.feature_links)}
+}
+
+// BakeFiles bakes inPaths[i] (a .000 path) to the archive outPaths[i], in
+// parallel, with the options opts. The parent folder of each output must
+// exist. This mirrors tile57_bake_files_with. onProgress(done, total) fires per
+// chart and must be safe for concurrent use. It returns the count written.
+func BakeFiles(inPaths, outPaths []string, workers int, opts BakeOptions, onProgress func(done, total int)) (int, error) {
+	if len(inPaths) != len(outPaths) {
+		return 0, fmt.Errorf("tile57: BakeFiles needs one output per input: %w", ErrEmptyInput)
+	}
+	if len(inPaths) == 0 {
+		return 0, nil
+	}
+	if workers < 1 {
+		workers = 1
+	}
+	n := len(inPaths)
+	ptrSize := unsafe.Sizeof(uintptr(0))
+	cIns := (*[1 << 28]*C.char)(C.malloc(C.size_t(uintptr(n) * ptrSize)))[:n:n]
+	defer C.free(unsafe.Pointer(&cIns[0]))
+	cOuts := (*[1 << 28]*C.char)(C.malloc(C.size_t(uintptr(n) * ptrSize)))[:n:n]
+	defer C.free(unsafe.Pointer(&cOuts[0]))
+	for i := range inPaths {
+		cIns[i] = C.CString(inPaths[i])
+		defer C.free(unsafe.Pointer(cIns[i]))
+		cOuts[i] = C.CString(outPaths[i])
+		defer C.free(unsafe.Pointer(cOuts[i]))
+	}
+	cOpts := C.tile57_bake_options{aux: C.bool(opts.Aux), feature_links: C.bool(opts.FeatureLinks)}
+
+	var cb C.tile57_bake_progress
+	var ctx unsafe.Pointer
+	if onProgress != nil {
+		h := cgo.NewHandle(onProgress)
+		defer h.Delete()
+		cb = C.tile57_bake_progress(C.tile57GoBakeProgress)
+		ctx = unsafe.Pointer(&h)
+	}
+	var baked C.uint32_t
+	var cerr C.tile57_error
+	if st := C.tile57_bake_files_with(&cIns[0], &cOuts[0], C.size_t(n), C.uint32_t(workers), &cOpts, cb, nil, ctx, &baked, &cerr); st != C.TILE57_OK {
+		return 0, statusError(st, &cerr)
+	}
+	return int(baked), nil
+}
+
 // PMTilesMetadata returns a PMTiles archive's metadata JSON blob (decompressed), or
 // nil if the archive carries none. A [BakeChart] archive embeds the chart's coverage
 // under a "coverage" key. The pmtiles bytes are read but not retained.
