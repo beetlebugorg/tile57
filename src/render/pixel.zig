@@ -699,6 +699,13 @@ pub const PixelSurface = struct {
     /// a document (the catalogue sheet) places each label in its own space,
     /// so the declutter pass has nothing to settle. The scene is not finished:
     /// the caller calls pc.newPage and pc.finish.
+    /// Fill `rings` with a pattern cell that the caller supplies, at the
+    /// priority of the current feature. The cell keeps its own phase (ox, oy).
+    pub fn fillPatternCell(self: *PixelSurface, rings: []const []const rs.TilePoint, cell: *const cv.Pattern) !void {
+        if (!self.cur_visible) return;
+        try self.push(.pattern, .{ .pattern = .{ .rings = try self.toCanvas(rings), .cell = cell } });
+    }
+
     pub fn paintPdfPage(self: *PixelSurface, pc: *pdf.PdfCanvas) !void {
         var kept = dc.Kept{};
         defer kept.deinit(self.a);

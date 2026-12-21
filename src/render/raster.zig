@@ -337,7 +337,9 @@ pub const RasterCanvas = struct {
             switch (paint) {
                 .solid => |color| src = .{ color.r, color.g, color.b, color.a },
                 .pattern => |pat| {
-                    const pxi = ((@as(usize, y) % pat.h) * pat.w + (i % pat.w)) * 4;
+                    const py: usize = @intCast(@mod(@as(i64, y) - pat.oy, @as(i64, pat.h)));
+                    const px: usize = @intCast(@mod(@as(i64, @intCast(i)) - pat.ox, @as(i64, pat.w)));
+                    const pxi = (py * pat.w + px) * 4;
                     src = pat.rgba[pxi..][0..4].*;
                 },
             }
@@ -477,4 +479,19 @@ test "fillPattern: canvas-anchored repeat, clipped to the polygon" {
     try std.testing.expectEqual([4]u8{ 0, 0, 0, 255 }, pxAt(&rc, 6, 7));
     // Outside the polygon: untouched even at even/even coords.
     try std.testing.expectEqual([4]u8{ 0, 0, 0, 255 }, pxAt(&rc, 2, 2));
+}
+
+test "fillPattern: the phase (ox, oy) moves the repeat" {
+    const a = std.testing.allocator;
+    var rc = try RasterCanvas.init(a, 16, 16);
+    defer rc.deinit();
+    rc.clear(.{ .r = 0, .g = 0, .b = 0 });
+    const cell = [_]u8{ 255, 0, 0, 255 } ++ @as([12]u8, @splat(0));
+    const pat = cv.Pattern{ .w = 2, .h = 2, .rgba = &cell, .ox = 1, .oy = 1 };
+    const ring = [_]cv.Point{ .{ .x = 4, .y = 4 }, .{ .x = 12, .y = 4 }, .{ .x = 12, .y = 12 }, .{ .x = 4, .y = 12 } };
+    const rings = [_][]const cv.Point{&ring};
+    try rc.asCanvas().fillPattern(&rings, &pat);
+    // Odd/odd canvas coords are now red, even/even are background.
+    try std.testing.expectEqual([4]u8{ 255, 0, 0, 255 }, pxAt(&rc, 7, 7));
+    try std.testing.expectEqual([4]u8{ 0, 0, 0, 255 }, pxAt(&rc, 6, 6));
 }

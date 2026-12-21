@@ -125,7 +125,8 @@ pub const PdfCanvas = struct {
         // Register (dedupe) the cell image.
         var idx: ?usize = null;
         for (self.images.items, 0..) |img, i| {
-            if (img == pattern) idx = i;
+            // One image for each cell: copies with another phase share it.
+            if (img.rgba.ptr == pattern.rgba.ptr and img.w == pattern.w and img.h == pattern.h) idx = i;
         }
         if (idx == null) {
             idx = self.images.items.len;
@@ -146,8 +147,10 @@ pub const PdfCanvas = struct {
         try self.content.appendSlice(self.a, "W n\n");
         const pw: f32 = @floatFromInt(pattern.w);
         const ph: f32 = @floatFromInt(pattern.h);
-        const x0 = @floor(bb[0] / pw) * pw;
-        const y0 = @floor(bb[1] / ph) * ph;
+        const fx: f32 = @floatFromInt(pattern.ox);
+        const fy: f32 = @floatFromInt(pattern.oy);
+        const x0 = fx + @floor((bb[0] - fx) / pw) * pw;
+        const y0 = fy + @floor((bb[1] - fy) / ph) * ph;
         var y = y0;
         while (y < bb[3]) : (y += ph) {
             var x = x0;
@@ -400,4 +403,21 @@ test "PdfCanvas: newPage gives one page object per page, deterministic" {
     try std.testing.expect(std.mem.indexOf(u8, doc, "8 0 obj\n<< /Length") != null);
     try std.testing.expect(std.mem.endsWith(u8, doc, "%%EOF\n"));
     try std.testing.expectEqualSlices(u8, docs[0], docs[1]);
+}
+
+test "PdfCanvas: the pattern phase moves the first tile, and copies share one image" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const cell = [_]u8{ 255, 0, 0, 255 } ++ @as([12]u8, @splat(0));
+    const pat = cv.Pattern{ .w = 2, .h = 2, .rgba = &cell, .ox = 1, .oy = 1 };
+    const plain = cv.Pattern{ .w = 2, .h = 2, .rgba = &cell };
+    var pdf = PdfCanvas.init(a, 100, 100);
+    const ring = [_]cv.Point{ .{ .x = 10, .y = 10 }, .{ .x = 90, .y = 10 }, .{ .x = 90, .y = 60 }, .{ .x = 10, .y = 60 } };
+    const rings = [_][]const cv.Point{&ring};
+    try pdf.asCanvas().fillPattern(&rings, &pat);
+    try pdf.asCanvas().fillPattern(&rings, &plain);
+    const doc = try pdf.finish(a);
+    try std.testing.expect(std.mem.indexOf(u8, doc, "2.00 0 0 2.00 9.00 9.00 cm\n") != null);
+    try std.testing.expect(std.mem.indexOf(u8, doc, "/P1 Do") == null);
 }
