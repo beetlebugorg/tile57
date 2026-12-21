@@ -544,8 +544,11 @@ fn runFile(st: *State, prelude: []const []const u8, path: []const u8, json: bool
     try it.register("spec::_emit", cmdEmit);
     try it.register("spec::_data", cmdData);
     try it.register("spec::_cell", cmdCell);
-    // The tile57:: package reads only below the cell folders and the data root.
-    try binding.register(&it, .{ .io = st.io, .gpa = st.heap, .read = readOk, .read_ctx = st });
+    // The tile57:: package is only in a run of the tile57 adapter: an
+    // exec or maplibre run tests another system, and has no tile57::. It
+    // reads only below the cell folders and the data root.
+    if (st.ex == null and st.ml == null)
+        try binding.register(&it, .{ .io = st.io, .gpa = st.heap, .read = readOk, .read_ctx = st });
     defer binding.unregister(&it);
     try it.register("adapter::_exec", cmdExec);
     try it.register("adapter::_ml", cmdMl);

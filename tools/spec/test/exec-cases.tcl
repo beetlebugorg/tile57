@@ -4,7 +4,7 @@
 #   zig build spec -- --adapter "exec:tclsh tools/spec/test/fake-adapter.tcl" \
 #       --build tools/spec/test/fake-build.sh tools/spec/test/exec-cases.tcl
 #
-# The first three cases pass. The last case needs the question ids, which
+# The first three cases and the case "no tile57" pass. The last case needs the question ids, which
 # the fake adapter does not answer, so it is n/a.
 
 spec TEST display "The display items come back from the adapter program" \
@@ -33,4 +33,8 @@ spec TEST data "The data of a feature comes back as dicts" \
 spec TEST ids "A case that needs the features by ID" \
     -requires ids -setup { cell US5MD1MC.000 } {
     assert {[llength [features -class BOYLAT]] > 0}
+}
+
+spec TEST notile57 "A run of another adapter has no tile57:: commands" {
+    assert {[info commands ::tile57::*] eq ""} "commands: [info commands ::tile57::*]"
 }
