@@ -30,6 +30,11 @@ proc adapter::levels {} {
     return {data portrayal ids}
 }
 
+# fields: the fields of a display item that this adapter fills: all.
+proc adapter::fields {} {
+    return {kind id color viewingGroup priority plane class order}
+}
+
 # reset: forget the cell of the last case.
 proc adapter::reset {} {
     variable chart
@@ -94,7 +99,14 @@ proc adapter::display {lon lat scale} {
         lappend out {*}[Items [$c portray -feature $i] $class]
     }
     # lsort is stable: the items of one priority keep their order.
-    lsort -integer -index 9 $out
+    set sorted {}
+    set n 0
+    foreach item [lsort -integer -index 9 $out] {
+        dict set item order $n
+        lappend sorted $item
+        incr n
+    }
+    return $sorted
 }
 
 # Items INSTRUCTIONS CLASS: the display items of one instruction stream. An

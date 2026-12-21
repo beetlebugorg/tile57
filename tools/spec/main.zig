@@ -20,11 +20,15 @@
 //! (spec/ADAPTER.md): tools/spec/adapter/exec.tcl sends each verb to it as
 //! one JSON line. With --build CMD, each build runs `CMD CELL OUTDIR` first.
 //!
-//! Usage: spec [--json] [--adapter tile57|exec:CMD] [--build CMD] [--data DIR] [FILE|DIR]...
+//! Usage: spec [--json] [--adapter tile57|maplibre|exec:CMD] [--build CMD] [--data DIR] [FILE|DIR]...
 
 const std = @import("std");
 const ztcl = @import("ztcl");
 const tile57 = @import("tile57");
+const spec_options = @import("spec_options");
+/// The MapLibre adapter needs charttable, a lazy dependency: without
+/// -Dmaplibre the runner has a stub in its place.
+const maplibre = if (spec_options.maplibre) @import("maplibre.zig") else @import("maplibre_none.zig");
 
 const Interp = ztcl.interp.Interp;
 const Value = ztcl.value.Value;
@@ -81,6 +85,10 @@ const State = struct {
     charts: std.ArrayList(?*ChartH) = .empty,
     /// The adapter in another process, with --adapter exec:CMD.
     ex: ?*Exec = null,
+    /// The MapLibre adapter, with --adapter maplibre.
+    ml: ?*ML = null,
+    /// The build of the system under test, for exec and maplibre.
+    builds: ?Builds = null,
 
     fn of(it: *Interp) *State {
         return @ptrCast(@alignCast(it.user.?));
@@ -463,6 +471,74 @@ fn cmdChart(it: *Interp, argv: []const Value, _: ?*Cmd) Error!Value {
     return it.fail("bad op \"{s}\": must be open, close, info, features, feature, settings, portray, query, or at", .{op});
 }
 
+// ---- the build of an external system ---------------------------------------------
+
+/// The build of the system under test, for the adapters that read an output
+/// (exec and maplibre). `build` only names the cell: the build runs at the
+/// first question after it, with the mariner settings in force, and its
+/// OUTDIR is kept for the run, by cell and settings.
+const Builds = struct {
+    /// The separate build program of --build, run as `CMD CELL OUTDIR`.
+    cmd: ?[]const u8,
+    /// The folder of the build outputs, one subfolder for each build.
+    out_root: []const u8,
+    count: u32 = 0,
+    env: *std.process.Environ.Map,
+    /// OUTDIR by "CELL\x00SETTINGS".
+    done: std.StringHashMapUnmanaged([]const u8) = .empty,
+    /// The cell of the case, and the mariner settings as a JSON object.
+    cell: ?[]const u8 = null,
+    mariner: []const u8 = "{}",
+};
+
+/// Runs the build program for the cell and the settings of the case, once
+/// for the run. Gives OUTDIR, or null without a build program.
+fn ensureBuilt(it: *Interp, st: *State, b: *Builds) Error!?[]const u8 {
+    const cell = b.cell orelse return it.fail("no cell: use \"cell NAME\" first", .{});
+    const cmd = b.cmd orelse return null;
+    const key = std.fmt.allocPrint(st.gpa, "{s}\x00{s}", .{ cell, b.mariner }) catch return error.OutOfMemory;
+    if (b.done.get(key)) |out| return out;
+    b.count += 1;
+    const out = std.fmt.allocPrint(st.gpa, "{s}/{d}", .{ b.out_root, b.count }) catch return error.OutOfMemory;
+    std.Io.Dir.cwd().createDirPath(st.io, out) catch |e| return it.fail("cannot make \"{s}\": {s}", .{ out, @errorName(e) });
+    const line = std.fmt.allocPrint(it.alloc(), "{s} \"$@\"", .{cmd}) catch return error.OutOfMemory;
+    b.env.put("SPEC_MARINER", b.mariner) catch return error.OutOfMemory;
+    const res = std.process.run(it.alloc(), st.io, .{
+        .argv = &.{ "/bin/sh", "-c", line, "build", cell, out },
+        .environ_map = b.env,
+    }) catch |e| return it.fail("the build program did not run: {s}", .{@errorName(e)});
+    if (!res.term.success()) {
+        const msg = std.mem.trim(u8, res.stderr, " \n");
+        return it.failCode("SPEC BUILD", "the build program failed on {s}: {s}", .{ cell, msg });
+    }
+    b.done.put(st.gpa, key, out) catch return error.OutOfMemory;
+    return out;
+}
+
+/// A Tcl dict of mariner settings as a JSON object: true and false as
+/// booleans, a number as a number, any other value as a string.
+fn marinerJson(it: *Interp, v: Value) Error![]const u8 {
+    const kv = try it.list(v);
+    if (kv.len % 2 != 0) return it.fail("mariner settings need key value pairs", .{});
+    var buf: std.Io.Writer.Allocating = .init(it.alloc());
+    var w: std.json.Stringify = .{ .writer = &buf.writer };
+    (struct {
+        fn run(i: *Interp, j: *std.json.Stringify, items: []const Value) !void {
+            try j.beginObject();
+            var k: usize = 0;
+            while (k < items.len) : (k += 2) {
+                try j.objectField(try i.str(items[k]));
+                try writeSetting(j, try i.str(items[k + 1]));
+            }
+            try j.endObject();
+        }
+    }).run(it, &w, kv) catch |e| switch (e) {
+        error.OutOfMemory => return error.OutOfMemory,
+        else => return it.fail("bad mariner settings", .{}),
+    };
+    return buf.written();
+}
+
 // ---- the adapter in another process ---------------------------------------------
 
 /// The line limit of one JSON response.
@@ -475,16 +551,18 @@ const Exec = struct {
     child: std.process.Child,
     w: std.Io.File.Writer,
     r: std.Io.File.Reader,
-    /// The separate build program of --build, run as `CMD CELL OUTDIR`.
-    build_cmd: ?[]const u8,
-    /// The folder of the build outputs, one subfolder for each build.
-    out_root: []const u8,
-    builds: u32 = 0,
-    /// The answer of the handshake.
+    /// The answer of the handshake: the levels, and the item fields that
+    /// the program fills (all fields when it names none).
     levels: []const []const u8 = &.{},
+    fields: []const []const u8 = &all_fields,
+    /// The build that the program has, by "CELL\x00SETTINGS".
+    sent: []const u8 = "",
 };
 
-fn startExec(st: *State, cmd: []const u8, build_cmd: ?[]const u8, tmp: []const u8) !*Exec {
+/// The fields of a display item.
+const all_fields = [_][]const u8{ "kind", "id", "color", "viewingGroup", "priority", "plane", "class", "order" };
+
+fn startExec(st: *State, cmd: []const u8) !*Exec {
     const ex = try st.gpa.create(Exec);
     // The command is a shell command line, so that it can carry arguments.
     const child = try std.process.spawn(st.io, .{
@@ -492,31 +570,31 @@ fn startExec(st: *State, cmd: []const u8, build_cmd: ?[]const u8, tmp: []const u
         .stdin = .pipe,
         .stdout = .pipe,
     });
-    const out_root = try std.fmt.allocPrint(st.gpa, "{s}/tile57-spec-{d}", .{ tmp, std.c.getpid() });
     ex.* = .{
         .child = child,
         .w = child.stdin.?.writerStreaming(st.io, try st.gpa.alloc(u8, 64 << 10)),
         .r = child.stdout.?.readerStreaming(st.io, try st.gpa.alloc(u8, LINE_MAX)),
-        .build_cmd = build_cmd,
-        .out_root = out_root,
     };
     const resp = try exchange(st, ex, "{\"verb\":\"levels\"}");
     defer st.heap.free(resp);
     const parsed = try std.json.parseFromSliceLeaky(std.json.Value, st.gpa, resp, .{});
     if (parsed != .object) return error.BadHandshake;
-    const lv = parsed.object.get("levels") orelse return error.BadHandshake;
-    if (lv != .array) return error.BadHandshake;
-    var levels = std.ArrayList([]const u8).empty;
-    for (lv.array.items) |v| if (v == .string) try levels.append(st.gpa, try st.dupe(v.string));
-    ex.levels = levels.items;
+    ex.levels = try strings(st, parsed.object.get("levels") orelse return error.BadHandshake);
+    if (parsed.object.get("fields")) |f| ex.fields = try strings(st, f);
     return ex;
+}
+
+fn strings(st: *State, v: std.json.Value) ![]const []const u8 {
+    if (v != .array) return error.BadHandshake;
+    var out = std.ArrayList([]const u8).empty;
+    for (v.array.items) |x| if (x == .string) try out.append(st.gpa, try st.dupe(x.string));
+    return out.items;
 }
 
 fn stopExec(st: *State, ex: *Exec) void {
     if (ex.child.stdin) |f| f.close(st.io);
     ex.child.stdin = null;
     _ = ex.child.wait(st.io) catch {};
-    std.Io.Dir.cwd().deleteTree(st.io, ex.out_root) catch {};
 }
 
 /// Sends one request line, and gives the response line.
@@ -567,85 +645,10 @@ fn writeSetting(w: *std.json.Stringify, text: []const u8) !void {
     return w.write(text);
 }
 
-/// Runs the build program: `CMD CELL OUTDIR`. Gives OUTDIR.
-fn runBuild(it: *Interp, st: *State, ex: *Exec, cmd: []const u8, cell: []const u8) Error![]const u8 {
-    ex.builds += 1;
-    const out = std.fmt.allocPrint(st.gpa, "{s}/{d}", .{ ex.out_root, ex.builds }) catch return error.OutOfMemory;
-    std.Io.Dir.cwd().createDirPath(st.io, out) catch |e| return it.fail("cannot make \"{s}\": {s}", .{ out, @errorName(e) });
-    const line = std.fmt.allocPrint(it.alloc(), "{s} \"$@\"", .{cmd}) catch return error.OutOfMemory;
-    const res = std.process.run(it.alloc(), st.io, .{ .argv = &.{ "/bin/sh", "-c", line, "build", cell, out } }) catch |e|
-        return it.fail("the build program did not run: {s}", .{@errorName(e)});
-    if (!res.term.success()) {
-        const msg = std.mem.trim(u8, res.stderr, " \n");
-        return it.failCode("SPEC BUILD", "the build program failed on {s}: {s}", .{ cell, msg });
-    }
-    return out;
-}
-
-/// `adapter::_exec VERB ?ARG ...?`: one verb of spec/ADAPTER.md, sent to
-/// the adapter program. It gives the answer as Tcl data: the levels, the
-/// items, or nothing.
-fn cmdExec(it: *Interp, argv: []const Value, _: ?*Cmd) Error!Value {
-    if (argv.len < 2) return it.wrongArgs("adapter::_exec verb ?arg ...?");
-    const st = State.of(it);
-    const ex = st.ex orelse return it.fail("no adapter program", .{});
-    const verb = try it.str(argv[1]);
-    if (std.mem.eql(u8, verb, "levels")) {
-        var items = std.ArrayList(Value).empty;
-        for (ex.levels) |l| try items.append(it.alloc(), try strVal(it, l));
-        return listVal(it, items.items);
-    }
-    var buf: std.Io.Writer.Allocating = .init(it.alloc());
-    var w: std.json.Stringify = .{ .writer = &buf.writer };
-    const jw = &w;
-    (struct {
-        fn req(i: *Interp, s: *State, e: *Exec, j: *std.json.Stringify, v: []const u8, args: []const Value) !void {
-            try j.beginObject();
-            try j.objectField("verb");
-            try j.write(v);
-            if (std.mem.eql(u8, v, "build")) {
-                if (args.len != 1) return error.WrongArgs;
-                const cell = try i.str(args[0]);
-                try j.objectField("path");
-                try j.write(cell);
-                if (e.build_cmd) |cmd| {
-                    try j.objectField("out");
-                    try j.write(try runBuild(i, s, e, cmd, cell));
-                }
-            } else if (std.mem.eql(u8, v, "mariner")) {
-                if (args.len != 1) return error.WrongArgs;
-                const kv = try i.list(args[0]);
-                if (kv.len % 2 != 0) return error.WrongArgs;
-                try j.objectField("settings");
-                try j.beginObject();
-                var k: usize = 0;
-                while (k < kv.len) : (k += 2) {
-                    try j.objectField(try i.str(kv[k]));
-                    try writeSetting(j, try i.str(kv[k + 1]));
-                }
-                try j.endObject();
-            } else if (std.mem.eql(u8, v, "display") or std.mem.eql(u8, v, "data")) {
-                if (args.len != 3) return error.WrongArgs;
-                try j.objectField("lon");
-                try j.write(try i.real(args[0]));
-                try j.objectField("lat");
-                try j.write(try i.real(args[1]));
-                try j.objectField("scale");
-                try j.write(try i.real(args[2]));
-            } else if (std.mem.eql(u8, v, "portray")) {
-                if (args.len != 1) return error.WrongArgs;
-                try j.objectField("id");
-                try j.write(try i.str(args[0]));
-            } else if (args.len != 0) return error.WrongArgs;
-            try j.endObject();
-        }
-    }).req(it, st, ex, jw, verb, argv[2..]) catch |e| switch (e) {
-        error.WrongArgs => return it.fail("wrong arguments for the verb \"{s}\"", .{verb}),
-        error.OutOfMemory => return error.OutOfMemory,
-        error.TclError => return error.TclError,
-        else => return it.fail("cannot make the request: {s}", .{@errorName(e)}),
-    };
-    const resp = exchange(st, ex, buf.written()) catch |e|
+/// Sends one request, and gives the answer as Tcl data: the items, or
+/// nothing.
+fn execRequest(it: *Interp, st: *State, ex: *Exec, req: []const u8) Error!Value {
+    const resp = exchange(st, ex, req) catch |e|
         return it.failCode("SPEC ADAPTER", "the adapter program did not answer: {s}", .{@errorName(e)});
     defer st.heap.free(resp);
     const parsed = std.json.parseFromSliceLeaky(std.json.Value, it.alloc(), resp, .{}) catch
@@ -657,6 +660,147 @@ fn cmdExec(it: *Interp, argv: []const Value, _: ?*Cmd) Error!Value {
     }
     if (parsed.object.get("items")) |items| return jsonToTcl(it, items);
     return Value.empty;
+}
+
+/// Sends the build of the case to the program when it does not have it:
+/// `{"verb":"build","path":CELL,"out":OUTDIR,"mariner":{...}}`.
+fn execEnsureBuilt(it: *Interp, st: *State, ex: *Exec) Error!void {
+    const b = &st.builds.?;
+    const out = try ensureBuilt(it, st, b);
+    const key = std.fmt.allocPrint(it.alloc(), "{s}\x00{s}", .{ b.cell.?, b.mariner }) catch return error.OutOfMemory;
+    if (std.mem.eql(u8, key, ex.sent)) return;
+    var buf: std.Io.Writer.Allocating = .init(it.alloc());
+    buf.writer.print("{{\"verb\":\"build\",\"path\":{f}", .{std.json.fmt(b.cell.?, .{})}) catch return error.OutOfMemory;
+    if (out) |o| buf.writer.print(",\"out\":{f}", .{std.json.fmt(o, .{})}) catch return error.OutOfMemory;
+    buf.writer.print(",\"mariner\":{s}}}", .{b.mariner}) catch return error.OutOfMemory;
+    _ = try execRequest(it, st, ex, buf.written());
+    ex.sent = st.dupe(key) catch return error.OutOfMemory;
+}
+
+/// `adapter::_exec VERB ?ARG ...?`: one verb of spec/ADAPTER.md, sent to
+/// the adapter program. `levels` and `fields` come from the handshake.
+/// `build` names the cell, and `mariner` sets the settings: the build
+/// request goes out at the next question.
+fn cmdExec(it: *Interp, argv: []const Value, _: ?*Cmd) Error!Value {
+    if (argv.len < 2) return it.wrongArgs("adapter::_exec verb ?arg ...?");
+    const st = State.of(it);
+    const ex = st.ex orelse return it.fail("no adapter program", .{});
+    const b = &st.builds.?;
+    const verb = try it.str(argv[1]);
+    const args = argv[2..];
+    const eql = std.mem.eql;
+    if (eql(u8, verb, "levels") or eql(u8, verb, "fields")) {
+        var items = std.ArrayList(Value).empty;
+        for (if (verb[0] == 'l') ex.levels else ex.fields) |l| try items.append(it.alloc(), try strVal(it, l));
+        return listVal(it, items.items);
+    }
+    if (eql(u8, verb, "reset")) {
+        b.cell = null;
+        b.mariner = "{}";
+        ex.sent = "";
+        return execRequest(it, st, ex, "{\"verb\":\"reset\"}");
+    }
+    if (eql(u8, verb, "build")) {
+        if (args.len != 1) return it.wrongArgs("adapter::_exec build path");
+        b.cell = st.dupe(try it.str(args[0])) catch return error.OutOfMemory;
+        return Value.empty;
+    }
+    if (eql(u8, verb, "mariner")) {
+        if (args.len != 1) return it.wrongArgs("adapter::_exec mariner dict");
+        b.mariner = st.dupe(try marinerJson(it, args[0])) catch return error.OutOfMemory;
+        return Value.empty;
+    }
+    try execEnsureBuilt(it, st, ex);
+    var buf: std.Io.Writer.Allocating = .init(it.alloc());
+    const w = &buf.writer;
+    if (eql(u8, verb, "display") or eql(u8, verb, "data")) {
+        if (args.len != 3) return it.wrongArgs("adapter::_exec display|data lon lat scale");
+        w.print("{{\"verb\":\"{s}\",\"lon\":{d},\"lat\":{d},\"scale\":{d}}}", .{ verb, try it.real(args[0]), try it.real(args[1]), try it.real(args[2]) }) catch return error.OutOfMemory;
+    } else if (eql(u8, verb, "portray")) {
+        if (args.len != 1) return it.wrongArgs("adapter::_exec portray id");
+        w.print("{{\"verb\":\"portray\",\"id\":{f}}}", .{std.json.fmt(try it.str(args[0]), .{})}) catch return error.OutOfMemory;
+    } else if (eql(u8, verb, "features")) {
+        w.writeAll("{\"verb\":\"features\"}") catch return error.OutOfMemory;
+    } else return it.fail("bad verb \"{s}\"", .{verb});
+    return execRequest(it, st, ex, buf.written());
+}
+
+// ---- the MapLibre adapter ---------------------------------------------------------
+
+const ML = struct {
+    /// The colour tokens of the day palette.
+    tokens: maplibre.Tokens,
+    /// The loaded outputs, by OUTDIR.
+    outputs: std.StringHashMapUnmanaged(*maplibre.Output) = .empty,
+};
+
+const ml_fields = [_][]const u8{ "kind", "id", "color", "order" };
+
+/// `adapter::_ml VERB ?ARG ...?`: the verbs of the MapLibre adapter.
+fn cmdMl(it: *Interp, argv: []const Value, _: ?*Cmd) Error!Value {
+    if (argv.len < 2) return it.wrongArgs("adapter::_ml verb ?arg ...?");
+    const st = State.of(it);
+    const ml = st.ml orelse return it.fail("no maplibre adapter", .{});
+    const b = &st.builds.?;
+    const verb = try it.str(argv[1]);
+    const args = argv[2..];
+    const eql = std.mem.eql;
+    if (eql(u8, verb, "levels")) return listVal(it, &.{try strVal(it, "portrayal")});
+    if (eql(u8, verb, "fields")) {
+        var items = std.ArrayList(Value).empty;
+        for (ml_fields) |l| try items.append(it.alloc(), try strVal(it, l));
+        return listVal(it, items.items);
+    }
+    if (eql(u8, verb, "reset")) {
+        b.cell = null;
+        b.mariner = "{}";
+        return Value.empty;
+    }
+    if (eql(u8, verb, "build")) {
+        if (args.len != 1) return it.wrongArgs("adapter::_ml build path");
+        b.cell = st.dupe(try it.str(args[0])) catch return error.OutOfMemory;
+        return Value.empty;
+    }
+    if (eql(u8, verb, "mariner")) {
+        if (args.len != 1) return it.wrongArgs("adapter::_ml mariner dict");
+        b.mariner = st.dupe(try marinerJson(it, args[0])) catch return error.OutOfMemory;
+        return Value.empty;
+    }
+    if (!eql(u8, verb, "display")) return it.fail("the maplibre adapter does not answer \"{s}\"", .{verb});
+    if (args.len != 3) return it.wrongArgs("adapter::_ml display lon lat scale");
+    const lon = try it.real(args[0]);
+    const lat = try it.real(args[1]);
+    const scale = try it.real(args[2]);
+    const out = (try ensureBuilt(it, st, b)) orelse return it.fail("the maplibre adapter needs a build program", .{});
+    const o = ml.outputs.get(out) orelse blk: {
+        var msg: []const u8 = "";
+        const loaded = maplibre.load(st.gpa, st.io, out, &msg) catch |e|
+            return it.failCode("SPEC BUILD", "{s} ({s})", .{ if (msg.len > 0) msg else "cannot load the build output", @errorName(e) });
+        ml.outputs.put(st.gpa, out, loaded) catch return error.OutOfMemory;
+        break :blk loaded;
+    };
+    var arena = std.heap.ArenaAllocator.init(st.heap);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const hs = maplibre.hits(a, st.io, o, lon, lat, maplibre.scaleZoom(scale)) catch |e|
+        return it.fail("the query failed: {s}", .{@errorName(e)});
+    var items = std.ArrayList(Value).empty;
+    var order: i64 = 0;
+    for (hs) |h| {
+        const its = maplibre.items(a, &ml.tokens, h) catch return error.OutOfMemory;
+        for (its) |x| {
+            var colors = std.ArrayList(Value).empty;
+            for (x.color) |c| try colors.append(it.alloc(), try strVal(it, c));
+            try items.append(it.alloc(), try listVal(it, &.{
+                try strVal(it, "kind"),  try strVal(it, x.kind),
+                try strVal(it, "id"),    try strVal(it, x.id),
+                try strVal(it, "color"), try listVal(it, colors.items),
+                try strVal(it, "order"), .{ .int = order },
+            }));
+            order += 1;
+        }
+    }
+    return listVal(it, items.items);
 }
 
 // ---- the runner -----------------------------------------------------------------
@@ -717,6 +861,7 @@ fn runFile(st: *State, prelude: []const []const u8, path: []const u8, json: bool
     try it.register("spec::_cell", cmdCell);
     try it.register("tile57::_chart", cmdChart);
     try it.register("adapter::_exec", cmdExec);
+    try it.register("adapter::_ml", cmdMl);
     const before = st.outcomes.items.len;
     for (prelude) |p| evalFile(&it, st, p) catch return;
     evalFile(&it, st, path) catch {
@@ -781,24 +926,47 @@ pub fn main(init: std.process.Init) !void {
             i += 1;
             data = args[i];
         } else if (std.mem.startsWith(u8, a, "-")) {
-            std.debug.print("usage: spec [--json] [--adapter tile57|exec:CMD] [--build CMD] [--data DIR] [FILE|DIR]...\n", .{});
+            std.debug.print("usage: spec [--json] [--adapter tile57|maplibre|exec:CMD] [--build CMD] [--data DIR] [FILE|DIR]...\n", .{});
             std.process.exit(2);
         } else try paths.append(gpa, a);
     }
     const exec_cmd: ?[]const u8 = if (std.mem.startsWith(u8, adapter, "exec:")) adapter[5..] else null;
-    if (exec_cmd == null and !std.mem.eql(u8, adapter, "tile57")) {
-        std.debug.print("error: bad adapter \"{s}\": must be tile57 or exec:CMD\n", .{adapter});
+    const is_ml = std.mem.eql(u8, adapter, "maplibre");
+    if (exec_cmd == null and !is_ml and !std.mem.eql(u8, adapter, "tile57")) {
+        std.debug.print("error: bad adapter \"{s}\": must be tile57, maplibre, or exec:CMD\n", .{adapter});
         std.process.exit(2);
     }
-    if (build_cmd != null and exec_cmd == null) {
+    if (build_cmd != null and exec_cmd == null and !is_ml) {
         std.debug.print("error: --build is for an external adapter; the tile57 adapter builds in the same process\n", .{});
         std.process.exit(2);
     }
+    if (exec_cmd != null or is_ml) {
+        const tmp = init.environ_map.get("TMPDIR") orelse "/tmp";
+        st.builds = .{
+            // The MapLibre adapter builds with tile57 when no build program is given.
+            .cmd = build_cmd orelse if (is_ml) "tclsh tools/spec/build/tile57-maplibre.tcl" else null,
+            .out_root = try std.fmt.allocPrint(gpa, "{s}/tile57-spec-{d}", .{ tmp, std.c.getpid() }),
+            .env = init.environ_map,
+        };
+    }
+    defer if (st.builds) |b| std.Io.Dir.cwd().deleteTree(io, b.out_root) catch {};
     if (exec_cmd) |cmd| {
-        st.ex = startExec(&st, cmd, build_cmd, init.environ_map.get("TMPDIR") orelse "/tmp") catch |e| {
+        st.ex = startExec(&st, cmd) catch |e| {
             std.debug.print("error: the adapter program \"{s}\" did not start: {s}\n", .{ cmd, @errorName(e) });
             std.process.exit(2);
         };
+    }
+    if (is_ml) {
+        if (!spec_options.maplibre) {
+            std.debug.print("error: the runner has no maplibre adapter: build it with zig build spec -Dspec-maplibre\n", .{});
+            std.process.exit(2);
+        }
+        const assets = try tile57.bake.assets(io, init.gpa, "");
+        const ml = try gpa.create(ML);
+        ml.* = .{ .tokens = try maplibre.tokens(gpa, try gpa.dupe(u8, assets.colortables), "day") };
+        var as = assets;
+        as.deinit(init.gpa);
+        st.ml = ml;
     }
     defer if (st.ex) |ex| stopExec(&st, ex);
     if (paths.items.len == 0) try paths.append(gpa, "spec");
@@ -821,7 +989,8 @@ pub fn main(init: std.process.Init) !void {
     tile57.portray.setQuiet(true);
     const prelude_tile57 = [_][]const u8{ "spec/lib/spec.tcl", "tools/spec/tile57.tcl", "tools/spec/adapter/tile57.tcl" };
     const prelude_exec = [_][]const u8{ "spec/lib/spec.tcl", "tools/spec/adapter/exec.tcl" };
-    const prelude: []const []const u8 = if (st.ex != null) &prelude_exec else &prelude_tile57;
+    const prelude_ml = [_][]const u8{ "spec/lib/spec.tcl", "tools/spec/adapter/maplibre.tcl" };
+    const prelude: []const []const u8 = if (st.ex != null) &prelude_exec else if (st.ml != null) &prelude_ml else &prelude_tile57;
     var files = std.ArrayList([]const u8).empty;
     for (paths.items) |p| try collect(&st, p, &files);
     for (files.items) |f| try runFile(&st, prelude, f, json);

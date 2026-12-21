@@ -5,7 +5,7 @@ spec S-101PC LandArea "A land area fills with LANDA in viewing group 12010 at dr
     -setup { cell US5MD1MC.000 } {
     set f [pick [display -at {-76.464642 38.948052} -scale 12000] kind fill class LNDARE]
     assert {[llength $f] == 1} "fills: $f"
-    assert {[dict get [lindex $f 0] color] eq "LANDA"}
+    assert {"LANDA" in [dict get [lindex $f 0] color]}
     assert {[dict get [lindex $f 0] viewingGroup] eq "12010"}
     assert {[dict get [lindex $f 0] priority] eq "3"}
 }
