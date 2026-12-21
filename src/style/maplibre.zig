@@ -256,6 +256,7 @@ pub const Options = struct {
 // settings in a template, opts.mariner == null).
 const SCtx = struct {
     fill_color: std.json.Value, // areas fill (SEABED01 depth shading)
+    shallow: std.json.Value, // the SEABED01 shallow-water filter (DIAMOND1)
     line_color: std.json.Value,
     text_color: std.json.Value,
     halo: std.json.Value,
@@ -716,6 +717,24 @@ fn patternLayer(js: *Stringify, s: *const SCtx, sl: []const u8, bkt: Bucket) !vo
     try js.endObject();
 }
 
+// The SEABED01 shallow-water pattern (S-52 10.5.7) over the depth areas of
+// `areas`. The bake leaves DIAMOND1 out of the tiles, because it follows the
+// safety contour of the mariner: this layer evaluates the rule from drval1
+// and drval2, as the depth colours do. The filter is
+// mariner.seabedShallowFilter, the twin of resolve.seabedShallow.
+fn shallowPatternLayer(js: *Stringify, s: *const SCtx, bkt: Bucket) !void {
+    var buf: [96]u8 = undefined;
+    try js.beginObject();
+    try layerHead(js, try std.fmt.bufPrint(&buf, "depth-shallow-pattern{s}", .{bkt.suffix}), "fill", "areas");
+    try js.objectField("paint");
+    try js.beginObject();
+    try js.objectField("fill-pattern");
+    try js.write("pat:DIAMOND1");
+    try js.endObject();
+    try applyBucket(js, s.shallow, true, bkt, s, null);
+    try js.endObject();
+}
+
 // The AP(OVERSC01) overscale-indication layer (S-52 §10.1.10):
 // every contributing cell's M_COVR coverage polygon (baked into `area_patterns`
 // as pattern OVERSC01, tagged `oscl`), shown only while the display is FINER than
@@ -1008,6 +1027,7 @@ pub fn json(alloc: std.mem.Allocator, opts: Options) ![]u8 {
     const b = mariner.B{ .a = ba };
     const s = SCtx{
         .fill_color = try mariner.areasFillColor(b, &palette, &m),
+        .shallow = try mariner.seabedShallowFilter(b, &m),
         .line_color = try mariner.lineColor(b, &palette),
         .text_color = try mariner.textColor(b, m.scheme, &palette),
         .halo = mariner.textHaloColor(b, m.scheme),
@@ -1108,8 +1128,10 @@ pub fn json(alloc: std.mem.Allocator, opts: Options) ![]u8 {
         for (scamin_buckets) |bkt| try fillLayer(js, &s, "areas", bkt);
     }
 
-    // 3. area fill patterns over the merged `area_patterns` layer (sprite required).
+    // 3. the shallow-water pattern of the depth areas, then the area fill
+    // patterns over the merged `area_patterns` layer (sprite required).
     if (sprite_on) {
+        for (scamin_buckets) |bkt| try shallowPatternLayer(js, &s, bkt);
         for (scamin_buckets) |bkt| try patternLayer(js, &s, "area_patterns", bkt);
     }
 

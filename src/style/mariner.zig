@@ -372,6 +372,25 @@ pub fn seabedTokenExpr(b: B, m: *const Settings) !Value {
     });
 }
 
+// SEABED01 shallow water (S-52 10.5.7): a depth area that is not deeper than
+// the safety contour gets the DIAMOND1 pattern. The test is the safety band
+// of seabedTokenExpr, negated: `drval1 >= safety && drval2 > safety` is safe
+// water. The engine twin is resolve.seabedShallow; keep the two in step.
+pub fn seabedShallowFilter(b: B, m: *const Settings) !Value {
+    const d1 = try b.coalesce(try b.get("drval1"), b.int(-1));
+    const d2 = try b.coalesce(try b.get("drval2"), b.int(0));
+    const safe = try b.arr(&.{
+        b.s("all"),
+        try b.arr(&.{ b.s(">="), d1, try b.flt(m.safety_contour) }),
+        try b.arr(&.{ b.s(">"), d2, try b.flt(m.safety_contour) }),
+    });
+    return b.arr(&.{
+        b.s("all"),
+        try b.arr(&.{ b.s("has"), b.s("drval1") }),
+        try b.arr(&.{ b.s("!"), safe }),
+    });
+}
+
 // Fill colour for the `areas` layer: depth areas (carry drval1) shade live via
 // SEABED01; everything else uses its baked colour token.
 pub fn areasFillColor(b: B, palette: *const ObjectMap, m: *const Settings) !Value {

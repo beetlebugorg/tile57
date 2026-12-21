@@ -249,9 +249,10 @@ pub fn parse(a: Allocator, stream: []const u8) !Portrayal {
         if (std.mem.eql(u8, key, "ColorFill")) {
             fill_token = val;
         } else if (std.mem.eql(u8, key, "AreaFillReference")) {
-            // DIAMOND1 (SEABED01 shallow-water pattern) is owned by the client's
-            // toggle-aware, live-safety-contour layer; baking it would double the
-            // shading and ignore the toggle (mirrors Go s101build.go:371).
+            // DIAMOND1 (SEABED01 shallow-water pattern) follows the safety
+            // contour of the mariner, so the style draws it from drval1 and
+            // drval2 (the depth-shallow-pattern layer). Baking it would fix
+            // it to the safety contour of the bake.
             if (!std.mem.eql(u8, val, "DIAMOND1")) try patterns.append(a, val);
         } else if (std.mem.eql(u8, key, "LineStyle")) {
             // _simple_,<dashLength>,<width>,<color>
