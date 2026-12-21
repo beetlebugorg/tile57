@@ -17,6 +17,7 @@
 //! internally over cores.
 
 const std = @import("std");
+const builtin = @import("builtin");
 const pmtiles = @import("tiles").pmtiles;
 const filemap = @import("tiles").filemap;
 const mlt = @import("tiles").mlt;
@@ -422,7 +423,7 @@ fn cdup(bytes: []const u8) ?[*]u8 {
 // lists), keeping meta[i] and paths[i] aligned with the streaming cell index.
 fn addPathCell(io: std.Io, dir: std.Io.Dir, relpath: []const u8, metas: *std.ArrayList(ChartMeta), paths: *std.ArrayList([]u8), want_crc: ?u32) !bool {
     const bytes = dir.readFileAlloc(io, relpath, gpa, .limited(MAX_CELL_BYTES)) catch {
-        std.debug.print("CHART LOST {s}: cell did not read\n", .{relpath});
+        note("CHART LOST {s}: cell did not read\n", .{relpath});
         return false;
     };
     defer gpa.free(bytes);
@@ -431,16 +432,16 @@ fn addPathCell(io: std.Io, dir: std.Io.Dir, relpath: []const u8, metas: *std.Arr
     if (want_crc) |want| {
         const got = std.hash.Crc32.hash(bytes);
         if (got != want) {
-            std.debug.print("CHART LOST {s}: catalogue CRC is {x:0>8}, file is {x:0>8}\n", .{ relpath, want, got });
+            note("CHART LOST {s}: catalogue CRC is {x:0>8}, file is {x:0>8}\n", .{ relpath, want, got });
             return false;
         }
     }
     const m = peekAnyMeta(bytes) orelse {
-        std.debug.print("CHART LOST {s}: cell did not parse\n", .{relpath});
+        note("CHART LOST {s}: cell did not parse\n", .{relpath});
         return false;
     };
     const bb = m.bounds orelse {
-        std.debug.print("CHART LOST {s}: cell has no extent\n", .{relpath});
+        note("CHART LOST {s}: cell has no extent\n", .{relpath});
         return false;
     };
     try metas.append(gpa, .{ .west = bb[0], .south = bb[1], .east = bb[2], .north = bb[3], .cscl = m.cscl });
@@ -478,7 +479,7 @@ fn pathRead(user: ?*anyopaque, index: usize, out: *ChartBytes) callconv(.c) bool
         if (ctx.crcs.get(upn)) |want| {
             const got = std.hash.Crc32.hash(ub);
             if (got != want) {
-                std.debug.print("UPDATE LOST {s}: catalogue CRC is {x:0>8}, file is {x:0>8}\n", .{ upn, want, got });
+                note("UPDATE LOST {s}: catalogue CRC is {x:0>8}, file is {x:0>8}\n", .{ upn, want, got });
                 break;
             }
         }
@@ -791,7 +792,7 @@ pub fn openPmtilesPath(io: std.Io, path: []const u8) !*Chart {
 // features. The render goes on, and this line reports the lost tile, in the
 // form the composed path uses.
 fn reportTileLost(z: u8, x: u32, y: u32, err: anyerror) void {
-    std.debug.print("TILE LOST z{d}/{d}/{d}: replay FAILED ({s})\n", .{ z, x, y, @errorName(err) });
+    note("TILE LOST z{d}/{d}/{d}: replay FAILED ({s})\n", .{ z, x, y, @errorName(err) });
 }
 
 // Parse (+ apply updates) + portray one cell into a CellBackend. Reads the bytes
@@ -1241,7 +1242,7 @@ fn bakeFileWorker(ctx: *BakeFileCtx) void {
         if (ctx.ok[i]) {
             if (ctx.label) |lb| lb(ctx.progress_ctx, @intCast(i));
         } else if (verified) {
-            std.debug.print("CHART LOST {s}: bake produced no archive\n", .{ctx.in_paths[i]});
+            note("CHART LOST {s}: bake produced no archive\n", .{ctx.in_paths[i]});
         }
         const d = ctx.done.fetchAdd(1, .monotonic) + 1; // attempted count (smooth progress)
         if (ctx.progress) |cb| {
@@ -1316,7 +1317,7 @@ fn bakeToFiles(io: std.Io, zip: ?*const zipsrc.Archive, in_paths: []const []cons
     {
         var total: i64 = 0;
         for (cell_ms) |m| total += m;
-        std.debug.print("bake profile: {d} cells, {d} ms cell-work total\n", .{ in_paths.len, total });
+        note("bake profile: {d} cells, {d} ms cell-work total\n", .{ in_paths.len, total });
         var shown: usize = 0;
         while (shown < 10) : (shown += 1) {
             var best: usize = 0;
@@ -1328,7 +1329,7 @@ fn bakeToFiles(io: std.Io, zip: ?*const zipsrc.Archive, in_paths: []const []cons
                 }
             }
             if (best_ms <= 0) break;
-            std.debug.print("  slow cell: {d} ms  {s}\n", .{ best_ms, in_paths[best] });
+            note("  slow cell: {d} ms  {s}\n", .{ best_ms, in_paths[best] });
             cell_ms[best] = -1;
         }
     }
@@ -1402,13 +1403,13 @@ fn catalogVerified(io: std.Io, path: []const u8, crcs: *const std.StringHashMapU
         fn one(io_: std.Io, p: []const u8, m: *const std.StringHashMapUnmanaged(u32)) bool {
             const want = m.get(p) orelse return true;
             const bytes = std.Io.Dir.cwd().readFileAlloc(io_, p, gpa, .limited(MAX_CELL_BYTES)) catch {
-                std.debug.print("CHART LOST {s}: did not read\n", .{p});
+                note("CHART LOST {s}: did not read\n", .{p});
                 return false;
             };
             defer gpa.free(bytes);
             const got = std.hash.Crc32.hash(bytes);
             if (got != want) {
-                std.debug.print("CHART LOST {s}: catalogue CRC is {x:0>8}, file is {x:0>8}\n", .{ p, want, got });
+                note("CHART LOST {s}: catalogue CRC is {x:0>8}, file is {x:0>8}\n", .{ p, want, got });
                 return false;
             }
             return true;
@@ -1942,7 +1943,7 @@ fn sharedGpuAtlases(ratio: f64) SharedAtlases {
             const bt0 = std.Io.Clock.awake.now(std.Io.Threaded.global_single_threaded.io());
             if (buildGpuAtlases(aa.allocator(), g_atlas_ratio)) |built| {
                 const bt1 = std.Io.Clock.awake.now(std.Io.Threaded.global_single_threaded.io());
-                std.debug.print("gpu atlases built @ {d:.2}x in {d} ms\n", .{ g_atlas_ratio, @divTrunc(bt1.nanoseconds - bt0.nanoseconds, 1_000_000) });
+                note("gpu atlases built @ {d:.2}x in {d} ms\n", .{ g_atlas_ratio, @divTrunc(bt1.nanoseconds - bt0.nanoseconds, 1_000_000) });
                 g_atlas_sprites = built.sprites;
                 g_atlas_glyphs = built.glyphs;
                 g_atlas_glyphs_bold = built.glyphs_bold;
@@ -1958,7 +1959,7 @@ fn sharedGpuAtlases(ratio: f64) SharedAtlases {
                 // symbols, quads=0, and 5-10x the vertices, whose memory
                 // pressure feeds the very OOM that started it. Reset to 0 so
                 // the next scene retries; report every failure.
-                std.debug.print("gpu atlases: build FAILED ({s}) — will retry next scene; symbols tessellate until then\n", .{@errorName(err)});
+                note("gpu atlases: build FAILED ({s}) — will retry next scene; symbols tessellate until then\n", .{@errorName(err)});
                 geomDropCold(); // reclaim (walk-safe: never the in-flight walk's tiles)
                 g_atlas_state.store(0, .release);
             }
@@ -2156,7 +2157,7 @@ pub fn renderComposeGpuScene(src: *compose_mod.ComposeSource, lon: f64, lat: f64
     // this the host retries the identical failing build every frame,
     // forever, displaying a stale band's scene — "cells at the wrong zooms".
     return renderComposeGpuSceneInner(src, lon, lat, zoom, w, h, palette, settings, pixel_ratio) catch |err| {
-        std.debug.print("gpu scene: build failed ({s}) — dropping tile geometry cache and retrying\n", .{@errorName(err)});
+        note("gpu scene: build failed ({s}) — dropping tile geometry cache and retrying\n", .{@errorName(err)});
         geomDropAll();
         return renderComposeGpuSceneInner(src, lon, lat, zoom, w, h, palette, settings, pixel_ratio);
     };
@@ -2341,10 +2342,10 @@ fn renderComposeGpuSceneInner(src: *compose_mod.ComposeSource, lon: f64, lat: f6
             last_err = "CachePutFailed";
         }
     }
-    if (failed > 0) std.debug.print("gpu scene z{d}: {d}/{d} tiles FAILED ({s}) — tile-shaped holes\n", .{ vt.z, failed, total, last_err });
+    if (failed > 0) note("gpu scene z{d}: {d}/{d} tiles FAILED ({s}) — tile-shaped holes\n", .{ vt.z, failed, total, last_err });
     // Not necessarily wrong (open ocean beyond coverage IS empty), but the
     // first thing to read when tile-shaped holes appear over charted ground.
-    if (empty > 0) std.debug.print("gpu scene z{d}: {d}/{d} tiles empty ({d} fresh)\n", .{ vt.z, empty, total, fresh });
+    if (empty > 0) note("gpu scene z{d}: {d}/{d} tiles empty ({d} fresh)\n", .{ vt.z, empty, total, fresh });
 
     parts.append(sa, try render.gpu.assembleLabels(sa, sa, cands.items, zoom, settings.ignore_scamin)) catch {};
 
@@ -2398,23 +2399,23 @@ fn composeTileGpuScene(src: *compose_mod.ComposeSource, z: u8, x: u32, y: u32, p
     if (tile_res) |res| switch (res.content) {
         // Seam-composed: the features come back decoded — portray them as-is.
         .layers => |layers| scene.replayTile(sa, surf, layers) catch |err| {
-            std.debug.print("TILE LOST z{d}/{d}/{d}: replay FAILED ({s}) on composed layers\n", .{ z, x, y, @errorName(err) });
+            note("TILE LOST z{d}/{d}/{d}: replay FAILED ({s}) on composed layers\n", .{ z, x, y, @errorName(err) });
         },
         // Verbatim single-owner blob: decode the stored MLT, then portray.
         .bytes => |bytes| {
             if (mlt.decode(sa, bytes)) |layers| {
                 scene.replayTile(sa, surf, layers) catch |err| {
-                    std.debug.print("TILE LOST z{d}/{d}/{d}: replay FAILED ({s}) after {d} served bytes\n", .{ z, x, y, @errorName(err), bytes.len });
+                    note("TILE LOST z{d}/{d}/{d}: replay FAILED ({s}) after {d} served bytes\n", .{ z, x, y, @errorName(err), bytes.len });
                 };
             } else |err| {
-                std.debug.print("TILE LOST z{d}/{d}/{d}: decode FAILED ({s}) on {d} served bytes\n", .{ z, x, y, @errorName(err), bytes.len });
+                note("TILE LOST z{d}/{d}/{d}: decode FAILED ({s}) on {d} served bytes\n", .{ z, x, y, @errorName(err), bytes.len });
             }
         },
         // Nothing served: say why — the owner with no tile, or charted
         // ground the tier map gave to nobody. (True ocean stays silent.)
         .none => src.explainEmpty(z, x, y),
     } else |err| {
-        std.debug.print("TILE LOST z{d}/{d}/{d}: compose FAILED ({s})\n", .{ z, x, y, @errorName(err) });
+        note("TILE LOST z{d}/{d}/{d}: compose FAILED ({s})\n", .{ z, x, y, @errorName(err) });
     }
     out.scene = try gs.build(out.arena.allocator());
     out.candidates = try gs.takeCandidates(out.arena.allocator());
@@ -2645,7 +2646,7 @@ pub const Chart = struct {
             if (k) {
                 valid += 1;
             } else {
-                std.debug.print("CHART LOST {s}: cell did not parse\n", .{in.name});
+                note("CHART LOST {s}: cell did not parse\n", .{in.name});
             }
         }
         if (valid == 0) return error.InvalidCell; // cells provided, but none parsed
@@ -3250,7 +3251,7 @@ pub const Chart = struct {
                 cands.appendSlice(sa, g.candidates) catch {};
             }
         }
-        if (failed > 0) std.debug.print("gpu scene z{d}: {d}/{d} tiles FAILED ({s}) — tile-shaped holes\n", .{ vt.z, failed, total, last_err });
+        if (failed > 0) note("gpu scene z{d}: {d}/{d} tiles FAILED ({s}) — tile-shaped holes\n", .{ vt.z, failed, total, last_err });
 
         // Labels: box every candidate at the view zoom and declutter across the
         // WHOLE view at once, so a name never repeats across a seam. Cheap — no
@@ -4473,7 +4474,7 @@ pub fn bakeArchive(
             } else {
                 // The bake keeps going. This line is the report: a cell absent
                 // from the archive with no word for it reads as empty ocean.
-                std.debug.print("CHART LOST {s}: parse produced no cell\n", .{cells_in[ci].name});
+                note("CHART LOST {s}: parse produced no cell\n", .{cells_in[ci].name});
             }
         }
         if (progress) |cb| if (has_work) cb(user, 0, loaded, cells_in.len, band_ord - 1, band_count, @tagName(band).ptr);
@@ -4528,7 +4529,7 @@ pub fn bakeArchive(
             baker.bakeBand(band, all.items, backs.items.len, floor, null, progress, user) catch |err| {
                 // The bake keeps going, as it does for a lost chart. This line
                 // is the report: a band absent from the archive reads as empty.
-                std.debug.print("BAND LOST {s}: bake FAILED ({s})\n", .{ @tagName(band), @errorName(err) });
+                note("BAND LOST {s}: bake FAILED ({s})\n", .{ @tagName(band), @errorName(err) });
             };
         }
         // Fill-down: this band fills its below-window zooms where it is the
@@ -4549,7 +4550,7 @@ pub fn bakeArchive(
                 if (!bake_enc.coveredByCoarser(be.bounds, coarser.items)) fd.append(gpa, be) catch {};
             }
             if (fd.items.len > 0) baker.bakeFillDown(band, fd.items, coarser.items, progress, user) catch |err| {
-                std.debug.print("BAND LOST {s}: fill-down FAILED ({s})\n", .{ @tagName(band), @errorName(err) });
+                note("BAND LOST {s}: fill-down FAILED ({s})\n", .{ @tagName(band), @errorName(err) });
             };
         }
         // The carry block's ride ends here; the own block becomes the NEXT pass's
@@ -4948,4 +4949,11 @@ test "a view or query with bad coordinates gives InvalidView" {
     try c.queryPoint(540, -90, -5, &cb);
     const png = try c.renderView(180, 85, 0, 64, 64, .day, &.{}, .png, null);
     freeBytes(png);
+}
+
+/// Prints a progress or diagnostic line to stderr. A test binary prints
+/// nothing, so a test run that passes has no stderr output.
+fn note(comptime fmt: []const u8, args: anytype) void {
+    if (builtin.is_test) return;
+    std.debug.print(fmt, args);
 }

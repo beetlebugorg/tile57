@@ -13,6 +13,7 @@
 //! write them to a path. I/O is via the caller-supplied `std.Io` (no global state).
 
 const std = @import("std");
+const builtin = @import("builtin");
 const engine = @import("engine");
 const style = @import("style");
 const sprite = @import("sprite");
@@ -379,7 +380,7 @@ pub fn bakePartitionDebug(io: std.Io, gpa: std.mem.Allocator, root_path: []const
         ubox[2] = @max(ubox[2], deg7(c.bounds[2]));
         ubox[3] = @max(ubox[3], deg7(c.bounds[3]));
     }
-    std.debug.print("partition-debug: {d} cells from {s}, z{d}-{d}, band {d}\n", .{ loaded.len, root_path, minzoom, maxzoom, band });
+    note("partition-debug: {d} cells from {s}, z{d}-{d}, band {d}\n", .{ loaded.len, root_path, minzoom, maxzoom, band });
 
     // Stream tiles (gzipped + deduped) so the whole archive never lives uncompressed.
     var sw = engine.pmtiles.StreamWriter.init(gpa);
@@ -554,4 +555,11 @@ test {
     // module but analyses only what its tests reach. Referencing engine scans
     // bake_root.zig, whose comptime block emits the shim's C-ABI accessors.
     _ = engine;
+}
+
+/// Prints a progress or diagnostic line to stderr. A test binary prints
+/// nothing, so a test run that passes has no stderr output.
+fn note(comptime fmt: []const u8, args: anytype) void {
+    if (builtin.is_test) return;
+    std.debug.print(fmt, args);
 }
