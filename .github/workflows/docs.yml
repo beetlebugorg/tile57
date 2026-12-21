@@ -78,6 +78,11 @@ jobs:
              docs/static/catalogue-app/
           cp -r bindings/js/catalogue docs/static/catalogue-app/catalogue
           cp zig-out/bin/tile57-engine.wasm docs/static/catalogue-app/
+          # The ground of each item for the context view, from
+          # `tile57 cases ground`. Without it the view uses deep water.
+          if [ -f docs/catalogue/ground.json ]; then
+            cp docs/catalogue/ground.json docs/static/catalogue-app/
+          fi
 
       # A first visit with no charts offers a sample: Annapolis (public
       # domain NOAA cells) - the harbor at 1:12,000, the Severn and bay

@@ -20,6 +20,7 @@ const state = {
   tab: "symbols",
   palette: "day",
   query: "",
+  ground: "default",
   selected: { symbols: null, linestyles: null, patterns: null, colors: null },
   params: {
     symbols: { scale: 4, rotation: 0, pixelRatio: DPR, pivot: true, bbox: false },
@@ -29,6 +30,40 @@ const state = {
 };
 const KIND = { symbols: "symbol", linestyles: "linestyle", patterns: "pattern" };
 let cat = null;
+
+// ---- the ground --------------------------------------------------------------
+
+// The context view draws an item over the area colour of the place where it
+// is used. ground.json maps an item ID to one of the tokens below, with the
+// source of the choice: "cases" (the area under a real chart case) or
+// "rules" (the object classes that use the item in the S-101 rules).
+const GROUND_TOKENS = {
+  LANDA: "land", DEPIT: "intertidal", DEPVS: "very shallow water", DEPMS: "medium shallow water",
+  DEPMD: "medium deep water", DEPDW: "deep water",
+};
+const GROUND_PICKS = [["land", "LANDA"], ["intertidal", "DEPIT"], ["shallow", "DEPMS"], ["deep", "DEPDW"]];
+// With no entry for an item, the view shows it over deep water.
+const GROUND_FALLBACK = "DEPDW";
+let grounds = {};
+
+async function loadGrounds() {
+  try {
+    const r = await fetch(new URL("../ground.json", import.meta.url));
+    if (!r.ok) return;
+    const j = await r.json();
+    const items = j.items ?? j;
+    for (const [id, v] of Object.entries(items)) {
+      const token = typeof v === "string" ? v : v?.ground;
+      if (token in GROUND_TOKENS) grounds[id] = { token, source: v?.source ?? "" };
+    }
+  } catch { /* no table: every item uses the fallback */ }
+}
+
+// The ground of the context view: the picker, or the default of the item.
+function groundFor(id) {
+  if (state.ground !== "default") return { token: state.ground, source: "picked" };
+  return grounds[id] ?? { token: GROUND_FALLBACK, source: "" };
+}
 
 // ---- the engine queue ------------------------------------------------------
 
@@ -202,8 +237,19 @@ function renderDetail() {
   }
   const extra = tab === "symbols"
     ? `<p class="desc">Extent about the pivot: ${item.bounds.map((v) => v.toFixed(2)).join(", ")} mm</p>` : "";
+  const g = grounds[item.id];
+  const defLabel = g
+    ? `Default: ${GROUND_TOKENS[g.token]} (${g.source === "cases" ? "from a real chart" : "from the rules"})`
+    : `Default: ${GROUND_TOKENS[GROUND_FALLBACK]} (no entry)`;
+  const opts = [["default", defLabel], ...GROUND_PICKS.map(([label, token]) => [token, `${label[0].toUpperCase()}${label.slice(1)} (${token})`])]
+    .map(([v, l]) => `<option value="${v}" ${state.ground === v ? "selected" : ""}>${escapeHtml(l)}</option>`).join("");
   detailEl.innerHTML = `<h2>${escapeHtml(item.id)}</h2><p class="desc">${escapeHtml(item.desc)}</p>${extra}
-    <img class="view" alt="${escapeHtml(item.id)}"><form></form>`;
+    <img class="view" alt="${escapeHtml(item.id)}"><form></form>
+    <h3>On its ground</h3>
+    <label class="ground">Ground <select>${opts}</select></label>
+    <img class="context" alt="${escapeHtml(item.id)} on its ground">
+    <p class="desc ground-note"></p>`;
+  detailEl.querySelector("label.ground select").addEventListener("change", (e) => { state.ground = e.target.value; drawView(); });
   const form = detailEl.querySelector("form");
   const p = state.params[tab];
   for (const [key, label, min, max, step, unit] of CONTROLS[tab]) {
@@ -242,10 +288,28 @@ function drawView() {
       if (seq !== viewSeq) return;
       img.src = url || "";
       img.style.maxWidth = `${params.width}px`;
+      await drawContext(tab, id, params, seq);
     } catch (e) {
       statusEl.textContent = e.message;
     }
   }, 60);
+}
+
+// The item at the settings of the main view, in a small box over its ground.
+async function drawContext(tab, id, params, seq) {
+  const img = detailEl.querySelector("img.context");
+  const note = detailEl.querySelector(".ground-note");
+  if (!img) return;
+  const g = groundFor(id);
+  const side = 220;
+  const cp = { ...params, ground: g.token };
+  if (tab === "linestyles") Object.assign(cp, { width: side + 120, height: side * 0.6 });
+  else Object.assign(cp, { width: side, height: side * (tab === "patterns" ? 1 : 0.8) });
+  const url = await png(KIND[tab], id, cp, { urgent: true });
+  if (seq !== viewSeq) return;
+  img.src = url || "";
+  img.style.maxWidth = `${cp.width}px`;
+  note.textContent = `${g.token}: ${GROUND_TOKENS[g.token]}, in the ${state.palette} palette.`;
 }
 
 function select(id) {
@@ -288,7 +352,7 @@ async function main() {
   readHash();
   $("palette").value = state.palette;
   document.body.className = state.palette;
-  const { version } = await rpc("init", { wasmUrl });
+  const [{ version }] = await Promise.all([rpc("init", { wasmUrl }), loadGrounds()]);
   cat = await rpc("symbologyList");
   statusEl.textContent = `tile57 ${version}: ${cat.symbols.length} symbols, ${cat.linestyles.length} line styles, ${cat.patterns.length} patterns, ${cat.colors.day.length} colours`;
   for (const b of document.querySelectorAll("#tabs button")) b.addEventListener("click", () => setTab(b.dataset.tab));
