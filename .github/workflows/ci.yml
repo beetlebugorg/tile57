@@ -45,6 +45,21 @@ jobs:
       - name: Go tests
         run: cd bindings/go && go test ./...
 
+  # The safe mode keeps the safety checks with optimization on, so the parser
+  # fuzz loops in the tests run with bounds and overflow checks at speed.
+  test-safe:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+      - name: Install Zig
+        uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.1
+      - name: Test in the safe mode
+        run: zig build test -Doptimize=safe
+
   cross-compile:
     runs-on: ubuntu-latest
     strategy:
