@@ -117,6 +117,7 @@ pub const CheckError = error{
     BadAttributeValue,
     BadText,
     CoordinateRange,
+    DanglingRelation,
 };
 
 /// The national attributes (S-57 Appendix A): their values go in NATF.
@@ -155,8 +156,13 @@ pub fn check(gpa: Allocator, codes: *const Codes, cell: Cell, detail: ?*Detail) 
         for ([_]u32{ v.begin_node, v.end_node }) |n| if (!vecs.contains(vkey(s57.RCNM_VC, n)))
             return fail(detail, "edge {d}: connected node {d} is missing", .{ v.rcid, n }, error.MissingVector);
     };
+    // The FOID that `writeCell` writes for each feature: an FFPT points at one.
+    var foids = std.AutoHashMapUnmanaged(u64, void){};
+    for (cell.features) |f| try foids.put(a, if (f.foid != 0) f.foid else defaultFoid(cell.dataset.agen, f.rcid), {});
     var fids = std.AutoHashMapUnmanaged(u32, void){};
     for (cell.features) |f| {
+        for (f.frefs) |fr| if (!foids.contains(fr.lnam))
+            return fail(detail, "feature {d}: pointer to LNAM {x:0>16}, no feature of the cell", .{ f.rcid, fr.lnam }, error.DanglingRelation);
         if ((try fids.getOrPut(a, f.rcid)).found_existing) return fail(detail, "feature {d}: two records", .{f.rcid}, error.DuplicateRecord);
         if (!codes.objects.contains(f.objl)) return fail(detail, "feature {d}: unknown object class {d}", .{ f.rcid, f.objl }, error.UnknownObjectClass);
         for (f.attrs) |at| {
@@ -468,6 +474,10 @@ pub const Point = struct { lon: f64, lat: f64 };
 /// UTF-8 text, as in an S-57 ATVL: a list is comma-separated.
 pub const Attr = s57.Attr;
 
+/// The relationship indicator (RIND) of a feature pointer: the role of the
+/// feature that the pointer points at.
+pub const Rind = enum(u8) { master = 1, slave = 2, peer = 3 };
+
 /// Builder makes the vector and feature records of a cell from points,
 /// lines, and areas. Each feature gets its own nodes and edges.
 pub const Builder = struct {
@@ -597,6 +607,20 @@ pub const Builder = struct {
             refs[i] = .{ .name = .{ .rcnm = s57.RCNM_VE, .rcid = e }, .ornt = 1, .usag = if (i == 0) 1 else 2, .mask = 255 };
         }
         return self.feature(objl, 3, refs, attrs);
+    }
+
+    /// Add a pointer (FFPT) from feature `from` to feature `to`, both by
+    /// RCID. `rind` is the role of `to`. An aid to navigation is the master:
+    /// its FFPT points at each of its slaves (a light, a topmark) with RIND
+    /// slave, and the slaves have no pointer back. NOAA cells use this form.
+    pub fn relate(self: *Builder, from: u32, to: u32, rind: Rind) !void {
+        if (from == 0 or from > self.features.items.len or to == 0 or to > self.features.items.len) return error.UnknownFeature;
+        const a = self.arena.allocator();
+        const f = &self.features.items[from - 1];
+        const refs = try a.alloc(s57.FeatureRef, f.frefs.len + 1);
+        @memcpy(refs[0..f.frefs.len], f.frefs);
+        refs[f.frefs.len] = .{ .lnam = self.features.items[to - 1].foid, .rind = @backingInt(rind) };
+        f.frefs = refs;
     }
 
     /// A feature with no geometry, for example a collection.
@@ -747,6 +771,44 @@ test "bad input gives a clear error" {
     // The control: the line as it is writes.
     const ok = try b.write(a, null);
     a.free(ok);
+}
+
+test "a buoy points at its topmark and its light, as in NOAA cells" {
+    const a = std.testing.allocator;
+    var b = try Builder.init(a, .{ .dsnm = "TS5BUOY1.000", .params = .{ .cscl = 12000 } });
+    defer b.deinit();
+    const at: Point = .{ .lon = -76.49, .lat = 38.905 };
+    const colour = try b.attributeCode("COLOUR");
+    const buoy = try b.point(try b.objectCode("BOYLAT"), at, &.{ .{ .code = try b.attributeCode("BOYSHP"), .value = "2" }, .{ .code = colour, .value = "4" } });
+    const topmark = try b.point(try b.objectCode("TOPMAR"), at, &.{.{ .code = try b.attributeCode("TOPSHP"), .value = "2" }});
+    const light = try b.point(try b.objectCode("LIGHTS"), at, &.{.{ .code = colour, .value = "4" }});
+    try b.relate(buoy, topmark, .slave);
+    try b.relate(buoy, light, .slave);
+    try std.testing.expectError(error.UnknownFeature, b.relate(buoy, 99, .slave));
+    const bytes = try b.write(a, null);
+    defer a.free(bytes);
+
+    var c = try s57.parseCell(a, bytes);
+    defer c.deinit();
+    const got = c.features[buoy - 1].frefs;
+    try std.testing.expectEqual(@as(usize, 2), got.len);
+    for (got, [_]u32{ topmark, light }) |fr, to| {
+        try std.testing.expectEqual(c.features[to - 1].foid, fr.lnam);
+        try std.testing.expectEqual(@as(u8, 2), fr.rind);
+        try std.testing.expectEqual(@as(usize, to - 1), c.featureIndexByFoid(fr.lnam).?);
+    }
+    try std.testing.expectEqual(@as(usize, 0), c.features[topmark - 1].frefs.len);
+    try std.testing.expectEqual(@as(usize, 0), c.features[light - 1].frefs.len);
+
+    // A pointer to no feature of the cell.
+    var cell = b.cell();
+    var feats = try a.dupe(Feature, cell.features);
+    defer a.free(feats);
+    feats[light - 1].frefs = &.{.{ .lnam = 0x0226_0000_7777_0001, .rind = 1 }};
+    cell.features = feats;
+    var d: Detail = .{};
+    try std.testing.expectError(error.DanglingRelation, writeCell(a, cell, &d));
+    try std.testing.expect(std.mem.startsWith(u8, d.text, "feature 3: pointer to LNAM"));
 }
 
 /// The first difference between two cells of the reader, or null.
