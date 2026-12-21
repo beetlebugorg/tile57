@@ -12,11 +12,16 @@
 # patterns are also accepted). Each parameter has the keys name, label,
 # unit, min, max, step, and default. A flag has the range 0 to 1, step 1.
 #
-# The picture of a line style or a pattern grows with the scale. Its side
-# in device px is the box side (the line length plus a margin of 24 px, or
-# the pattern box) times the scale times the pixel ratio. The engine has a
-# cap of 4096 px on that side, so "fit" lowers the scale to the largest
-# step that keeps the picture under the cap, and gives a note.
+# The host draws a line style or a pattern on a canvas of px_w x px_h CSS
+# px, and the PNG is px_w x pixel_ratio device px on each side. The side
+# px_w is the pattern box, or the line length plus a margin of 24 px. The
+# scale sets only the size of the drawing in the canvas: it never grows
+# the canvas. So "need" is the side times the pixel ratio, with no scale.
+# The engine has a cap of 4096 device px on a side. With the ranges below
+# the largest need is 624 x 4 = 2496 px, so "fit" keeps every value on the
+# range. For a smaller cap, "fit" lowers the pixel ratio to the largest
+# step that keeps the side at the cap or under, and gives a note. It never
+# changes the scale.
 #
 # This file is pure Tcl 8.6, with no Tk and no file I/O.
 
@@ -129,16 +134,17 @@ proc symbology::params::clamp {kind d} {
     return $out
 }
 
-# The side of the picture in device px, with the parameters on the range.
-# A symbol picture has a fixed size, so its need is 0.
+# The side of the canvas in device px, with the parameters on the range:
+# the value that the host gives as px_w x pixel_ratio. A symbol picture
+# has a fixed size, so its need is 0.
 proc symbology::params::need {kind d} {
     variable margin
     set kind [Kind $kind]
     set d [clamp $kind $d]
-    set s [expr {[dict get $d scale] * [dict get $d ratio]}]
+    set r [dict get $d ratio]
     switch -- $kind {
-        linestyle {return [expr {int(ceil(([dict get $d length] + $margin) * $s))}]}
-        pattern {return [expr {int(ceil([dict get $d box] * $s))}]}
+        linestyle {return [expr {int(ceil(([dict get $d length] + $margin) * $r))}]}
+        pattern {return [expr {int(ceil([dict get $d box] * $r))}]}
     }
     return 0
 }
@@ -150,18 +156,19 @@ proc symbology::params::fit {kind d cap} {
     if {$need <= $cap} {
         return [dict create params $d clamped 0 note {}]
     }
-    set want [dict get $d scale]
+    set want [dict get $d ratio]
     foreach row [table $kind] {
-        if {[dict get $row name] eq "scale"} {set p $row}
+        if {[dict get $row name] eq "ratio"} {set p $row}
     }
     set min [dict get $p min]
     set step [dict get $p step]
-    # The largest scale on the step that keeps the side at the cap or under.
-    set per [expr {double($need) / $want}]
-    set k [expr {floor(($cap / $per - $min) / $step + 1e-9)}]
-    set scale [Num [expr {max($min, $min + $k * $step)}]]
-    dict set d scale $scale
-    set note "Drawn at $cap px, the largest size. Scale [Num $want] needs $need px."
+    # The largest pixel ratio on the step that keeps the side at the cap
+    # or under. The side at ratio 1 is at most 624 px.
+    set side [expr {double($need) / $want}]
+    set k [expr {floor(($cap / $side - $min) / $step + 1e-9)}]
+    set ratio [Num [expr {max($min, $min + $k * $step)}]]
+    dict set d ratio $ratio
+    set note "Drawn at pixel ratio $ratio, the largest that fits $cap px. Pixel ratio [Num $want] needs $need px."
     return [dict create params $d clamped 1 note $note]
 }
 
