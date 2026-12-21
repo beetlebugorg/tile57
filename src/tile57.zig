@@ -329,6 +329,22 @@ pub const band = @import("tiles").band; // compilation-scale -> zoom-range mappi
 pub const scene = @import("scene"); // S-57 + portrayal -> tile surface
 pub const bake_enc = @import("scene").bake_enc; // the banded chart baker
 
+// ---- Portrayal ----------------------------------------------------------------
+/// The S-101 portrayal of one parsed chart: the drawing instructions of each
+/// feature, as the catalogue rules give them, for one set of mariner
+/// settings. The test runner of the specifications reads them.
+pub const portray = struct {
+    const mod = @import("portray");
+    /// The mariner settings that the rules read (the context parameters).
+    pub const Context = mod.Context;
+    /// The instruction text of each feature of a parsed chart, by feature
+    /// index (null: no rule, or no output). `rules_dir` "" is the embedded
+    /// catalogue. All memory comes from `arena`.
+    pub const cell = mod.portrayCellWith;
+    /// Turn the warnings of the rules on stderr off (true) or on.
+    pub const setQuiet = mod.setQuiet;
+};
+
 // ---- Render surfaces -------------------------------------------------------
 /// The Surface/Canvas rendering path: PNG raster, vector PDF, ASCII, and the
 /// callback surfaces a GPU host drives.
