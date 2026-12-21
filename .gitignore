@@ -60,3 +60,6 @@ bindings/js/tile57-engine.wasm
 .fm-cache/
 _site/
 docs/docs/img/gen/
+
+# The local IHO test data of the spec tests (docs/docs/guides/spec-tests.md)
+/spec-data/
