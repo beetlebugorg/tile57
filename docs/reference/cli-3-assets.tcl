@@ -157,3 +157,36 @@ command {tile57 emit-glyphs} {
     error {tile57 emit-glyphs} {error: missing -o/--output <out-dir>}
     see {{tile57 style} tile57_bake_glyph_sdf}
 }
+
+command {tile57 sheet} {
+    group cli:Assets and style
+    synopsis {tile57 sheet -o FILE ?--palette day|dusk|night? ?--rules DIR?}
+    summary {Writes a PDF of the portrayal catalogue: the symbols, the area fill patterns, the line styles, and the colors.}
+    description {
+        The PDF has a title page with the catalogue version and the palette, then four sections:
+
+        - Symbols: each symbol at its true size in millimeters, with a cross at the pivot point, a box at the extent of the drawing, the symbol ID, and the description. A symbol too large for its cell is drawn smaller, and the cell shows the scale.
+        - Area fill patterns: each pattern in a square of a few repeats, with its ID.
+        - Line styles: each line style along a line of 60 mm, with its ID.
+        - Colors: each color token of the palette, with its sRGB value.
+
+        Each section is sorted by ID, and each page has a number. The same catalogue and palette give the same bytes. With no `--rules`, the command uses the catalogue in the program.
+    }
+    option -o {
+        synopsis {-o FILE}
+        summary {The output PDF file. It is necessary. `--output FILE` is the same.}
+    }
+    option --palette {
+        synopsis {--palette day|dusk|night}
+        summary {The palette of the colors. The default is `day`.}
+    }
+    option --rules {
+        synopsis {--rules DIR}
+        summary {The folder of an S-101 Portrayal Catalogue, with the folders Symbols, AreaFills, LineStyles, and ColorProfiles. A folder that the command cannot read gives an error and exit status 1.}
+    }
+    example {tile57 sheet -o catalogue.pdf} {
+        catalogue.pdf: 38 pages, 725 symbols, 25 area fills, 65 line styles, 67 colors
+    }
+    error {tile57 sheet} {error: missing -o/--output <file.pdf>}
+    see {{tile57 assets} {tile57 pdf}}
+}

@@ -40,6 +40,7 @@ These commands take an optional CATALOG argument: the folder of an S-101 Portray
 | `tile57 pattern ?CATALOG? -o DIR` | Writes the atlas of the area fill patterns: `patterns.json` and `patterns.png`. |
 | `tile57 sprite-mln ?CATALOG? -o DIR` | Writes the MapLibre sprite sheet, at 1x and 2x. |
 | `tile57 emit-glyphs -o DIR` | Writes the MapLibre glyph PBF files of the embedded fonts. |
+| `tile57 sheet -o FILE` | Writes a PDF of the catalogue: each symbol at its true size, each area fill pattern, each line style, and each color of the palette. `--palette` sets the palette, and `--rules DIR` sets the catalogue folder. |
 
 ## Inspect
 
