@@ -17,8 +17,8 @@
 # folder of the temp worktree (default: the folder of the main checkout).
 # TILE57_ZIG_CACHE is the
 # shared Zig cache (default ~/Projects/.cache/tile57-zig).
-# TILE57_LAND_PRUNE_GB is the size of the cache that starts a prune
-# (default 30).
+# TILE57_LAND_PRUNE_GB is the size of the cache that makes a land delete
+# it (default 30).
 #
 # The steps of one land:
 #
@@ -29,9 +29,8 @@
 #    lock of a process that is gone is stale, and it is removed.
 #    A dry run (-dry) takes no ticket and no lock of the lands, so it never
 #    makes a real land wait.
-#    A real land prunes the shared Zig cache only when no other run (real
-#    or dry) is live, and the prune keeps each entry newer than the start
-#    of the land. A dry run waits while the lock prune.lock is held. It works in its own worktree tile57-dry-NAME,
+#    A real land deletes the whole shared Zig cache when it is larger
+#    than the limit, and only when no other run (real or dry) is live. A dry run waits while the lock prune.lock is held. It works in its own worktree tile57-dry-NAME,
 #    where NAME is the branch. A second dry run of the same branch waits
 #    for the lock GITDIR/tile57-land/dry-NAME.lock.
 # 2. Fetch main (and the branch land/NAME), and rebase the commits on
@@ -489,11 +488,13 @@ proc land::others {dir} {
     return $out
 }
 
-# Prunes the oldest entries of the cache when it is larger than `limit`
-# GB. It prunes only when no other run is live, under the lock
-# prune.lock, and it keeps each entry newer than `since` (the start of
-# this land).
-proc land::prune {dir cache limit since} {
+# Deletes the whole Zig cache when it is larger than `limit` GB. The
+# cache of Zig cannot be pruned in part: a manifest in h/ points to its
+# folders in o/, and a build that finds the manifest but not the folder
+# fails. The mtime of an o/ folder also gives the time it was made, not
+# the time of its last use. So the prune deletes all of the cache, only
+# when no other run is live, under the lock prune.lock.
+proc land::prune {dir cache limit} {
     if {[catch {exec du -sm $cache/} du] || [lindex $du 0] <= $limit * 1024} return
     set total [lindex $du 0]
     set lock [file join $dir prune.lock]
@@ -505,17 +506,9 @@ proc land::prune {dir cache limit since} {
             puts "land: the Zig cache has $total MB, but [llength $live] other runs are live: no prune"
             return
         }
-        puts "land: the Zig cache has $total MB: prune it"
-        set dirs [lsort -index 0 -integer [lmap d [glob -nocomplain -directory [file join $cache o] *] {
-            list [file mtime $d] $d
-        }]]
-        foreach entry $dirs {
-            if {$total <= $limit * 1024 * 2 / 3} break
-            lassign $entry mtime d
-            if {$mtime >= $since} break
-            if {![catch {exec du -sm $d} m]} {incr total -[lindex $m 0]}
-            file delete -force $d
-        }
+        file delete -force $cache
+        file mkdir $cache
+        puts "land: deleted the Zig cache $cache ($total MB, limit $limit GB)"
     } finally {
         file delete -force $lock
     }
@@ -671,11 +664,10 @@ proc land::many {refs o} {
         waitPrune $dir
     } else {
         dict set o tag land
-        set since [clock seconds]
         set held [queue $dir [join $refs]]
         set cache [cacheDir]
         file mkdir $cache
-        prune $dir $cache [pruneLimit] $since
+        prune $dir $cache [pruneLimit]
     }
     try {
         foreach ref $refs {one $ref $o}
