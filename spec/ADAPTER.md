@@ -62,7 +62,7 @@ The mariner settings use the names of the context parameters of the S-101 Portra
 An adapter fills only the fields that its output shows, and `fields` names them. The rules for a case:
 
 - A case that reads a field that the adapter does not fill (`dict get ITEM FIELD`) is `n/a`, not a failure.
-- In `pick` and `shows`, a key that the adapter does not fill selects nothing out. The case notes the key as not checked.
+- In `pick` and `shows`, a key that the adapter does not fill does not filter. The case notes "not checked: KEY". The summary of each suite counts these passes (`not fully checked`, and `unchecked` in JSON), so that a weak pass is visible.
 - A `color` key matches when its token is one of the tokens of the item.
 
 ### The mariner settings
