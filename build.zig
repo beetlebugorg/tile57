@@ -1094,10 +1094,13 @@ pub fn build(b: *std.Build) void {
             .dependOn(&b.addRunArtifact(ref_test).step);
     }
 
-    // The spec cases (spec/) on tile57, in the ztcl interpreter. The runner
-    // is a package of its own (tools/spec/), so that only this step fetches
-    // and builds ztcl: this build never names the dependency. The child build
-    // shares the cache of this build.
+    // The spec cases on tile57, in the ztcl interpreter. The cases are in the
+    // spec suite, a repository of its own: the runner finds it with --suite
+    // DIR, TILE57_SPEC_SUITE, or ./spec-suite, and with none it prints one
+    // line and exits with 0. The runner is a package of its own
+    // (tools/spec/), so that only this step fetches and builds ztcl: this
+    // build never names the dependency. The child build shares the cache of
+    // this build.
     {
         const spec = b.addSystemCommand(&.{ b.graph.zig_exe, "build", "run", "--release=safe" });
         spec.setCwd(b.path("tools/spec"));
@@ -1114,7 +1117,7 @@ pub fn build(b: *std.Build) void {
         spec.addArg("--");
         spec.addPassthruArgs();
         spec.has_side_effects = true;
-        b.step("spec", "Run the spec cases: zig build spec -- [FILE|DIR]... [--json]").dependOn(&spec.step);
+        b.step("spec", "Run the spec cases of a spec suite: zig build spec -- [--suite DIR] [--cells DIR]... [FILE|DIR]... [--json]").dependOn(&spec.step);
     }
 
     // The tests of the Tcl binding (bindings/tcl/), a package of its own for
