@@ -9,6 +9,8 @@
 #    specs folder is not in git, so a comment describes the design.
 # 3. No tracked file under charts/, test/, or specs/. These folders hold
 #    large local data and private notes.
+# 4. The reference covers each command and each C function, and each
+#    function of include/tile57.h has a Zig form (tools/ref-coverage.tcl).
 
 set root [file dirname [file dirname [file normalize [info script]]]]
 proc git {args} {exec git -C $::root {*}$args}
@@ -49,6 +51,10 @@ foreach f $code {
 
 foreach f $files {
     if {[regexp {^(charts|test|specs)/} $f]} {fail "$f: a tracked file in a folder of local data"}
+}
+
+if {[catch {exec [info nameofexecutable] [file join $root tools ref-coverage.tcl]} out]} {
+    fail "the reference: $out"
 }
 
 puts "check-repo: [llength $code] files of code, $bad faults"

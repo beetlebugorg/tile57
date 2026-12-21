@@ -7,6 +7,9 @@ Read [AGENTS.md](AGENTS.md) first: the work model, the commands, and the rules o
 The public surface (include/tile57.h, src/tile57.zig, bindings/go) follows one
 style. Hold every new or renamed symbol against it.
 
+**The Zig API is the primary API.** Each C function wraps a public Zig function
+of the root src/tile57.zig; capi.zig holds only argument checks and conversion.
+
 **The pipeline is the organizing principle.** Everything is bake, then compose
 (or bake, then render): source charts bake once to per-chart archives; every
 output is produced from baked archives. Sections, in order: Version, Errors,

@@ -108,8 +108,12 @@ set fns {}
 foreach f [rglob [file join $ROOT src] *.zig] {
     foreach {- n} [regexp -all -inline {export fn (tile57_[a-z0-9_]+)} [slurp $f]] { dict set fns $n 1 }
 }
+set public {}
 foreach h {tile57.h tile57_diag.h} {
-    foreach {- n} [regexp -all -inline {\m(tile57_[a-z0-9_]+)\(} [slurp [file join $ROOT include $h]]] { dict set fns $n 1 }
+    foreach {- n} [regexp -all -inline {\m(tile57_[a-z0-9_]+)\(} [slurp [file join $ROOT include $h]]] {
+        dict set fns $n 1
+        if {$h eq "tile57.h"} { dict set public $n 1 }
+    }
 }
 set fns [lsort [dict keys $fns]]
 
@@ -134,6 +138,11 @@ foreach f [lsort [glob -directory [file join $ROOT docs reference] *.tcl]] {
         dict set entries $name [lindex $c 2]
     }
 }
+
+# The functions of tile57.h that have no Zig form, by design: a Zig call
+# gives an error union in place of a status, and a Zig host uses the GPU
+# types directly, so it needs no check of their layout.
+set noZig {tile57_status_str tile57_abi_gpu_layout}
 
 set faults 0
 foreach n [concat $cli $fns] {
@@ -172,6 +181,18 @@ dict for {n body} $entries {
     if {"none" ni $keys && ("synopsis" ni $keys || "code" ni $keys)} {
         puts "$n: a `zig` with no `none`, and no `synopsis` or `code`"
         incr faults
+    }
+    # The Zig API is the primary API: each function of tile57.h wraps a
+    # public Zig function. Only the functions in $noZig have no Zig form.
+    if {"none" in $keys} {
+        if {[string trim [field [lindex $zig 1] none]] eq ""} {
+            puts "$n: a `none` with no reason"
+            incr faults
+        }
+        if {[dict exists $public $n] && $n ni $noZig} {
+            puts "$n: a function of tile57.h with no Zig form"
+            incr faults
+        }
     }
 }
 set total [expr {[llength $cli] + [llength $fns]}]
