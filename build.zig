@@ -1132,6 +1132,28 @@ pub fn build(b: *std.Build) void {
         b.step("test-tcl", "Run the tests of the Tcl binding (bindings/tcl)").dependOn(&tcl.step);
     }
 
+    // The symbology view (tools/symbology/), a ztk app. It is a package of
+    // its own, so that only this step fetches and builds ztk: this build
+    // never names the dependency. The child build shares the cache of this
+    // build.
+    {
+        const sym = b.addSystemCommand(&.{ b.graph.zig_exe, "build", "run", "--release=safe" });
+        sym.setCwd(b.path("tools/symbology"));
+        // The packages of the child go to zig-pkg/ at the repo root, as for
+        // the spec runner.
+        sym.setEnvironmentVariable("ZIG_LOCAL_PKG_DIR", "../../zig-pkg");
+        sym.addArg("--cache-dir");
+        sym.addDirectoryArg(std.Build.LazyPath.cache_root);
+        // -Dsymbology-headless builds ztk with the headless backend only,
+        // for a machine with no GUI library.
+        if (b.option(bool, "symbology-headless", "Build the symbology view with the headless backend of ztk only") orelse false)
+            sym.addArg("-Dheadless=true");
+        sym.addArg("--");
+        sym.addPassthruArgs();
+        sym.has_side_effects = true;
+        b.step("symbology", "Run the symbology view: zig build symbology -- [--headless] [ARGS]").dependOn(&sym.step);
+    }
+
     const test_step = b.step("test", "Run unit tests");
     test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = mod })).step);
     // The CLI's own tests. Only the executable references tools/*.zig, and an
