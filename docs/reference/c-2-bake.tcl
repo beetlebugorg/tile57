@@ -359,13 +359,13 @@ command tile57_bake_files {
     zig {
         function {tile57.bake.chartsToFiles}
         errors tile57.bake.chartsToFiles {}
-        synopsis {pub fn bake.chartsToFiles(io: std.Io, in_paths: []const []const u8, out_paths: []const []const u8, rules_dir: ?[]const u8, workers: usize, progress: BakeProgress, progress_ctx: ?*anyopaque, label: BakeLabel, aux: bool) usize}
-        description {The call bakes `in_paths[i]` to the file `out_paths[i]`, and gives the count of files that it writes. With AUX true, it also writes the text and picture files of each chart.}
+        synopsis {pub fn bake.chartsToFiles(io: std.Io, in_paths: []const []const u8, out_paths: []const []const u8, rules_dir: ?[]const u8, workers: usize, progress: BakeProgress, progress_ctx: ?*anyopaque, label: BakeLabel, opts: BakeOptions) usize}
+        description {The call bakes `in_paths[i]` to the file `out_paths[i]`, and gives the count of files that it writes. With `opts.aux` true (the default), it also writes the text and picture files of each chart. With `opts.feature_links` true, the tiles hold the `LNAM` and `LNAM_REFS` properties of each feature.}
         code {
             fn bakeList() void {
                 const in_paths = [_][]const u8{"enc/US5MD1MC/US5MD1MC.000"};
                 const out_paths = [_][]const u8{"baked/US5MD1MC/US5MD1MC.pmtiles"};
-                const n = tile57.bake.chartsToFiles(io, &in_paths, &out_paths, null, 1, null, null, null, true);
+                const n = tile57.bake.chartsToFiles(io, &in_paths, &out_paths, null, 1, null, null, null, .{});
                 std.debug.print("{d} file(s)\n", .{n});
             }
         }
@@ -449,13 +449,13 @@ command tile57_bake_zip_charts {
     zig {
         function {tile57.bake.zipCharts}
         errors tile57.bake.zipCharts {}
-        synopsis {pub fn bake.zipCharts(io: std.Io, arc: *const zip.Archive, names: []const []const u8, out_paths: []const []const u8, rules_dir: ?[]const u8, workers: usize, progress: BakeProgress, progress_ctx: ?*anyopaque, label: BakeLabel, aux: bool) usize}
+        synopsis {pub fn bake.zipCharts(io: std.Io, arc: *const zip.Archive, names: []const []const u8, out_paths: []const []const u8, rules_dir: ?[]const u8, workers: usize, progress: BakeProgress, progress_ctx: ?*anyopaque, label: BakeLabel, opts: BakeOptions) usize}
         description {The call is `bake.chartsToFiles` with the charts read out of ARC. NAMES are entry names in the .zip. The call gives the count of charts that it bakes.}
         code {
             fn bakeFromZip() !void {
                 var arc = try tile57.zip.Archive.open(gpa, io, "ENC.zip");
                 defer arc.deinit();
-                const n = tile57.bake.zipCharts(io, &arc, &.{"ENC_ROOT/US5MD1MC/US5MD1MC.000"}, &.{"US5MD1MC.pmtiles"}, null, 1, null, null, null, true);
+                const n = tile57.bake.zipCharts(io, &arc, &.{"ENC_ROOT/US5MD1MC/US5MD1MC.000"}, &.{"US5MD1MC.pmtiles"}, null, 1, null, null, null, .{});
                 std.debug.print("baked {d}\n", .{n});
             }
         }
