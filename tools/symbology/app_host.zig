@@ -21,6 +21,10 @@
 //! The read roots are the folders of --cases, --ground, and --enc. REL is
 //! relative. `app::read` tries each root in that order. The real path of
 //! the file, with each link resolved, must be below the root.
+//!
+//! With --test, `app::test::run FILE` runs the host again in a new process
+//! with the same read roots and `--test FILE`, and gives the exit code and
+//! the output. A test uses it to check what a second process sees.
 
 const std = @import("std");
 const ztcl = @import("ztcl");
@@ -58,6 +62,9 @@ pub const Host = struct {
     opened: []const u8 = "",
     /// The text of a file of app/, or null.
     app_file: *const fn (name: []const u8) ?[]const u8,
+    /// For `app::test::run`: the program and the flags of the read roots.
+    self_exe: ?[]const u8 = null,
+    child_args: []const []const u8 = &.{},
 
     /// Frees the preferences, the route, and the last URL.
     pub fn deinit(h: *Host) void {
@@ -91,6 +98,11 @@ pub fn register(it: *Interp, h: *Host) !void {
     try it.register("app::open", cmdOpen);
     try it.register("app::source", cmdSource);
     try it.register("app::config", cmdConfig);
+}
+
+/// Adds `app::test::run`, for --test only.
+pub fn registerTest(it: *Interp) !void {
+    try it.register("app::test::run", cmdTestRun);
 }
 
 /// The preference file of an environment, or null.
@@ -352,4 +364,27 @@ fn cmdConfig(it: *Interp, argv: []const Value, _: ?*Cmd) Error!Value {
         .{ .str = "enc" },      .{ .int = @intFromBool(enc) },
         .{ .str = "headless" }, .{ .int = @intFromBool(h.headless) },
     });
+}
+
+// ---- test ---------------------------------------------------------------------
+
+fn cmdTestRun(it: *Interp, argv: []const Value, _: ?*Cmd) Error!Value {
+    if (argv.len != 2) return it.wrongArgs("app::test::run file");
+    const h = of();
+    const exe = h.self_exe orelse return it.fail("app::test::run needs --test", .{});
+    const a = it.alloc();
+    var args: std.ArrayList([]const u8) = .empty;
+    try args.append(a, exe);
+    try args.appendSlice(a, h.child_args);
+    try args.appendSlice(a, &.{ "--test", try it.str(argv[1]) });
+    const r = std.process.run(h.gpa, h.io, .{ .argv = args.items }) catch |e|
+        return it.fail("cannot run the host: {s}", .{@errorName(e)});
+    defer h.gpa.free(r.stdout);
+    defer h.gpa.free(r.stderr);
+    const code: i64 = switch (r.term) {
+        .exited => |c| c,
+        else => -1,
+    };
+    const text = try std.mem.concat(a, u8, &.{ r.stdout, r.stderr });
+    return ztcl.value.newList(a, &.{ .{ .int = code }, .{ .str = text } });
 }

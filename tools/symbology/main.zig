@@ -19,8 +19,13 @@
 //!     --dark              the dark scheme
 //!     --clock virtual|real  with --headless: the clock of the timers
 //!     --screenshot FILE   with --headless: write the window as a PNG, then exit
+//!     --test PATH         run a test file, or each *.test.tcl of a folder, then exit
 //!     --dev               read app/ from the disk (tools/symbology/app below the
 //!                         current folder) in place of the copy in the program
+//!
+//! With --test, the host loads the app, then runs each test file in the
+//! same interpreter with the commands of tcltest. It prints "N pass, M
+//! fail" and exits with 0 when no test failed, else 1.
 
 const std = @import("std");
 const builtin = @import("builtin");
@@ -63,13 +68,14 @@ const Flags = struct {
     dark: bool = false,
     clock: ?bool = null,
     screenshot: ?[]const u8 = null,
+    test_path: ?[]const u8 = null,
     dev: bool = false,
 };
 
 const usage =
     \\usage: tile57-symbology [--cases DIR] [--ground FILE] [--enc DIR] [--route TEXT]
     \\         [--headless] [--size WxH] [--scale N] [--dark] [--clock virtual|real]
-    \\         [--screenshot FILE] [--dev]
+    \\         [--screenshot FILE] [--test PATH] [--dev]
     \\
 ;
 
@@ -91,7 +97,7 @@ fn parseFlags(args: []const []const u8) Flags {
     var i: usize = 1;
     while (i < args.len) : (i += 1) {
         const a = args[i];
-        const takes_value = for ([_][]const u8{ "--cases", "--ground", "--enc", "--route", "--size", "--scale", "--clock", "--screenshot" }) |n| {
+        const takes_value = for ([_][]const u8{ "--cases", "--ground", "--enc", "--route", "--size", "--scale", "--clock", "--screenshot", "--test" }) |n| {
             if (std.mem.eql(u8, a, n)) break true;
         } else false;
         if (takes_value) {
@@ -103,6 +109,7 @@ fn parseFlags(args: []const []const u8) Flags {
             if (std.mem.eql(u8, a, "--enc")) f.enc = v;
             if (std.mem.eql(u8, a, "--route")) f.route = v;
             if (std.mem.eql(u8, a, "--screenshot")) f.screenshot = v;
+            if (std.mem.eql(u8, a, "--test")) f.test_path = v;
             if (std.mem.eql(u8, a, "--size")) f.size = parseSize(v) orelse die("bad size \"{s}\": must be WIDTHxHEIGHT", .{v});
             if (std.mem.eql(u8, a, "--scale")) {
                 f.scale = std.fmt.parseFloat(f32, v) catch die("bad scale \"{s}\"", .{v});
@@ -199,19 +206,25 @@ pub fn main(init: std.process.Init) !void {
     // The read roots: the folders of the flags. A default path that is not
     // there gives no root. A path of a flag that is not there is an error.
     var roots: std.ArrayList(app_host.Root) = .empty;
+    var child_args: std.ArrayList([]const u8) = .empty;
+    try child_args.append(arena, "--headless");
+    if (flags.dev) try child_args.append(arena, "--dev");
     const cases_path = flags.cases orelse "zig-out/catalogue";
     if (realPath(io, arena, cases_path)) |r| {
         try roots.append(arena, .{ .name = "cases", .real = r });
+        try child_args.appendSlice(arena, &.{ "--cases", r });
     } else if (flags.cases != null) die("no folder \"{s}\" for --cases", .{cases_path});
     var ground_name: []const u8 = "";
     const ground_path = flags.ground orelse "docs/catalogue/ground.json";
     if (realPath(io, arena, ground_path)) |r| {
         try roots.append(arena, .{ .name = "ground", .real = std.fs.path.dirname(r) orelse "/" });
         ground_name = std.fs.path.basename(r);
+        try child_args.appendSlice(arena, &.{ "--ground", r });
     } else if (flags.ground != null) die("no file \"{s}\" for --ground", .{ground_path});
     if (flags.enc) |p| {
         const r = realPath(io, arena, p) orelse die("no folder \"{s}\" for --enc", .{p});
         try roots.append(arena, .{ .name = "enc", .real = r });
+        try child_args.appendSlice(arena, &.{ "--enc", r });
     }
 
     // --dev: the app files from the disk.
@@ -245,9 +258,10 @@ pub fn main(init: std.process.Init) !void {
     var platform: ztk.platform.Platform = undefined;
     if (flags.headless) {
         head = try ztk.headless.Headless.init(gpa);
-        // A capture uses the virtual clock: each timer is due at once.
-        // --clock gives the clock by name.
-        head.?.real_clock = flags.clock orelse (flags.screenshot == null);
+        // A capture and a test run use the virtual clock: each timer is
+        // due at once. --clock gives the clock by name.
+        const capture = flags.screenshot != null or flags.test_path != null;
+        head.?.real_clock = flags.clock orelse !capture;
         if (flags.size) |s| head.?.screen = .{ .w = s.w, .h = s.h };
         platform = head.?.platform();
     } else if (comptime ztk.wayland_enabled) {
@@ -280,7 +294,7 @@ pub fn main(init: std.process.Init) !void {
         .io = io,
         .on_exit = exitNow,
         .err_output = .{ .write = writeErr },
-        .animations = flags.screenshot == null,
+        .animations = flags.test_path == null and flags.screenshot == null,
     });
     defer app.deinit();
     if (head != null) {
@@ -339,6 +353,13 @@ pub fn main(init: std.process.Init) !void {
         _ = try it.eval(try it.str(cmd));
     }
 
+    if (flags.test_path) |path| {
+        h.self_exe = try std.process.executablePathAlloc(io, arena);
+        h.child_args = child_args.items;
+        try app_host.registerTest(&it);
+        std.process.exit(runTests(io, arena, &it, app, path));
+    }
+
     const main_tcl = appFile("main.tcl") orelse die("no app/main.tcl", .{});
     it.script_name = "app/main.tcl";
     app.runScript(main_tcl) catch |e| {
@@ -368,3 +389,93 @@ fn scriptError(it: *ztcl.Interp, e: anyerror) void {
         std.debug.print("tile57-symbology: {s}\n", .{it.str(info) catch "error"});
     } else std.debug.print("tile57-symbology: {s}\n", .{@errorName(e)});
 }
+
+// ---- --test -----------------------------------------------------------------------
+
+/// The test files of PATH: the file, or each *.test.tcl of the folder, sorted.
+fn testFiles(io: Io, a: std.mem.Allocator, path: []const u8) ![]const []const u8 {
+    var dir = Io.Dir.cwd().openDir(io, path, .{ .iterate = true }) catch |e| switch (e) {
+        error.NotDir => return a.dupe([]const u8, &.{path}),
+        else => return e,
+    };
+    defer dir.close(io);
+    var out: std.ArrayList([]const u8) = .empty;
+    var iter = dir.iterate();
+    while (try iter.next(io)) |e| {
+        if (e.kind != .file or !std.mem.endsWith(u8, e.name, ".test.tcl")) continue;
+        try out.append(a, try std.fs.path.join(a, &.{ path, e.name }));
+    }
+    std.mem.sort([]const u8, out.items, {}, struct {
+        fn lt(_: void, x: []const u8, y: []const u8) bool {
+            return std.mem.lessThan(u8, x, y);
+        }
+    }.lt);
+    return out.items;
+}
+
+/// Evaluates the text of a file of the disk, with `info script` set.
+fn evalFile(io: Io, a: std.mem.Allocator, it: *ztcl.Interp, path: []const u8) !void {
+    const text = try Io.Dir.cwd().readFileAlloc(io, path, a, .limited(16 << 20));
+    const saved = it.script_name;
+    it.script_name = path;
+    defer it.script_name = saved;
+    _ = try it.eval(text);
+}
+
+/// Loads the app, then runs the test files. Gives the exit code.
+fn runTests(io: Io, a: std.mem.Allocator, it: *ztcl.Interp, app: *ztk.App, path: []const u8) u8 {
+    const files = testFiles(io, a, path) catch |e| {
+        std.debug.print("tile57-symbology: --test {s}: {s}\n", .{ path, @errorName(e) });
+        return 1;
+    };
+    // The tcltest of ztcl, loaded directly: `package require` needs the
+    // capability package, and the app has none. The script ends with
+    // `package provide`, so the host runs the text before that line.
+    const tcltest = ztcl.testcmd.tcltest;
+    const end = std.mem.lastIndexOf(u8, tcltest, "\npackage provide") orelse tcltest.len;
+    _ = it.eval(tcltest[0..end]) catch |e| {
+        scriptError(it, e);
+        return 1;
+    };
+    _ = it.eval("namespace import ::tcltest::*") catch |e| {
+        scriptError(it, e);
+        return 1;
+    };
+    const main_tcl = appFile("main.tcl") orelse {
+        std.debug.print("tile57-symbology: no app/main.tcl\n", .{});
+        return 1;
+    };
+    it.script_name = "app/main.tcl";
+    app.runScript(main_tcl) catch |e| {
+        scriptError(it, e);
+        return 1;
+    };
+    app.flush() catch {};
+    // A harness.tcl next to the tests runs first.
+    const base = if (files.len == 1 and !std.mem.endsWith(u8, path, "/") and std.mem.eql(u8, files[0], path)) std.fs.path.dirname(path) orelse "." else path;
+    const harness = std.fs.path.join(a, &.{ base, "harness.tcl" }) catch return 1;
+    if (Io.Dir.cwd().access(io, harness, .{})) |_| {
+        evalFile(io, a, it, harness) catch |e| {
+            scriptError(it, e);
+            return 1;
+        };
+    } else |_| {}
+    var file_errors: u32 = 0;
+    for (files) |f| {
+        evalFile(io, a, it, f) catch |e| {
+            file_errors += 1;
+            std.debug.print("{s}: the file did not run to its end:\n", .{f});
+            scriptError(it, e);
+        };
+    }
+    const counts = it.eval("dict values $::tcltest::numTests") catch Value0;
+    var c: [4]u32 = .{ 0, 0, 0, 0 };
+    var words = std.mem.tokenizeScalar(u8, it.str(counts) catch "", ' ');
+    for (&c) |*slot| slot.* = std.fmt.parseInt(u32, words.next() orelse "0", 10) catch 0;
+    const pass = c[1];
+    const fail = c[3] + file_errors;
+    if (c[2] > 0) printOut("{d} pass, {d} fail, {d} skip\n", .{ pass, fail, c[2] }) else printOut("{d} pass, {d} fail\n", .{ pass, fail });
+    return if (fail == 0 and c[0] > 0) 0 else 1;
+}
+
+const Value0: ztcl.Value = .{ .str = "" };
