@@ -512,6 +512,36 @@ pub fn probeBridge(arena: std.mem.Allocator, cell: *const s57.Cell, adapted: []a
     return tg_bridge_probe(chunk.ptr, chunk.len);
 }
 
+/// Portray a parsed chart and trace the features `indexes` (chart feature
+/// indexes). Gives one entry for each index, in the order of `indexes`. The
+/// pass portrays the WHOLE chart, so the co-located and associated features of
+/// a traced feature stay as they are. The instruction text of every feature is
+/// the same as `portrayCellWith` gives. `rules_dir` "" is the embedded
+/// catalogue. All memory comes from `arena`.
+pub fn traced(arena: std.mem.Allocator, cell: *const s57.Cell, rules_dir: []const u8, ctx: Context, indexes: []const u32) ![]FeatureTrace {
+    const adapted = try adapter.adaptCell(arena, cell);
+    var sink = try trace.Sink.init(arena, cell.features.len, indexes);
+    const by_feature = try runPass(arena, cell, adapted, rules_dir, ctx, &sink);
+    if (sink.failed) return error.OutOfMemory;
+    const out = try arena.alloc(FeatureTrace, indexes.len);
+    for (indexes, out) |fi, *o| {
+        o.* = .{ .feature = fi, .instructions = null, .events = &.{} };
+        if (fi >= cell.features.len) continue;
+        o.instructions = by_feature[fi];
+        o.events = sink.eventsOf(fi);
+    }
+    return out;
+}
+
+/// Test hook: the instruction text of every feature of a pass that traces
+/// `indexes`, by feature index, the same as `portrayCellWith` gives.
+pub fn tracedStreams(arena: std.mem.Allocator, cell: *const s57.Cell, rules_dir: []const u8, ctx: Context, indexes: []const u32) ![]?[]const u8 {
+    var sink = try trace.Sink.init(arena, cell.features.len, indexes);
+    const by_feature = try runPass(arena, cell, try adapter.adaptCell(arena, cell), rules_dir, ctx, &sink);
+    if (sink.failed) return error.OutOfMemory;
+    return by_feature;
+}
+
 pub fn portrayCell(arena: std.mem.Allocator, cell: *const s57.Cell, rules_dir: []const u8) ![]?[]const u8 {
     const adapted = try adapter.adaptCell(arena, cell);
     return runAdapted(arena, cell, adapted, rules_dir, .{});
