@@ -27,7 +27,11 @@
 //! it as one JSON line. With --build CMD, each build runs `CMD CELL OUTDIR`
 //! first.
 //!
-//! Usage: tile57-spec [--json] [--suite DIR] [--cells DIR]... [--adapter tile57|maplibre|exec:CMD] [--build CMD] [--data DIR] [FILE|DIR]...
+//! `spec::_write JSON` writes the base cell of a cell description to the
+//! temp folder of the run (tools/spec/cellwrite.zig).
+//!
+//! Usage: spec [--json] [--adapter tile57|maplibre|exec:CMD] [--build CMD] [--data DIR] [FILE|DIR]...
+//!        spec write DESC.json OUT.000
 
 const std = @import("std");
 const ztcl = @import("ztcl");
@@ -37,6 +41,7 @@ const spec_options = @import("spec_options");
 /// -Dmaplibre the runner has a stub in its place.
 const maplibre = if (spec_options.maplibre) @import("maplibre.zig") else @import("maplibre_none.zig");
 const binding = @import("tile57_tcl");
+const cellwrite = @import("cellwrite.zig");
 
 const Interp = ztcl.interp.Interp;
 const Value = ztcl.value.Value;
@@ -83,6 +88,9 @@ const State = struct {
     ml: ?*ML = null,
     /// The build of the system under test, for exec and maplibre.
     builds: ?Builds = null,
+    /// The temp folder of the run, $TMPDIR/tile57-spec-PID. The runner
+    /// deletes it at exit.
+    tmp: []const u8 = "",
 
     fn of(it: *Interp) *State {
         return @ptrCast(@alignCast(it.user.?));
@@ -563,6 +571,7 @@ fn runFile(st: *State, prelude: []const []const u8, path: []const u8, json: bool
     try it.register("spec::_emit", cmdEmit);
     try it.register("spec::_data", cmdData);
     try it.register("spec::_cell", cmdCell);
+    try it.register("spec::_write", cellwrite.Hook(State).cmdWrite);
     // The tile57:: package is only in a run of the tile57 adapter: an
     // exec or maplibre run tests another system, and has no tile57::. It
     // reads only below the cell folders and the data root.
@@ -616,6 +625,7 @@ pub fn main(init: std.process.Init) !void {
     const gpa = init.arena.allocator();
     const io = init.io;
     const args = try init.minimal.args.toSlice(init.arena.allocator());
+    if (args.len > 1 and std.mem.eql(u8, args[1], "write")) cellwrite.cli(gpa, io, args[2..]);
 
     // The state lives for the whole run: its memory comes from the arena of
     // the process.
@@ -662,26 +672,16 @@ pub fn main(init: std.process.Init) !void {
         std.debug.print("error: --build is for an external adapter; the tile57 adapter builds in the same process\n", .{});
         std.process.exit(2);
     }
-    // The suite: --suite DIR, else TILE57_SPEC_SUITE, else ./spec-suite.
-    const env_suite = init.environ_map.get("TILE57_SPEC_SUITE");
-    const suite: []const u8 = suite_arg orelse if (env_suite != null and env_suite.?.len > 0) env_suite.? else if (isDir(&st, "spec-suite")) "spec-suite" else {
-        std.debug.print("tile57-spec: no spec suite. Give --suite DIR, set TILE57_SPEC_SUITE, or clone the suite to ./spec-suite.\n", .{});
-        std.process.exit(0);
-    };
-    if (!isDir(&st, suite)) {
-        std.debug.print("error: no spec suite folder \"{s}\"\n", .{suite});
-        std.process.exit(2);
-    }
+    st.tmp = try std.fmt.allocPrint(gpa, "{s}/tile57-spec-{d}", .{ init.environ_map.get("TMPDIR") orelse "/tmp", std.c.getpid() });
+    defer std.Io.Dir.cwd().deleteTree(io, st.tmp) catch {};
     if (exec_cmd != null or is_ml) {
-        const tmp = init.environ_map.get("TMPDIR") orelse "/tmp";
         st.builds = .{
             // The MapLibre adapter builds with tile57 when no build program is given.
             .cmd = build_cmd orelse if (is_ml) "tclsh tools/spec/build/tile57-maplibre.tcl" else null,
-            .out_root = try std.fmt.allocPrint(gpa, "{s}/tile57-spec-{d}", .{ tmp, std.c.getpid() }),
+            .out_root = st.tmp,
             .env = init.environ_map,
         };
     }
-    defer if (st.builds) |b| std.Io.Dir.cwd().deleteTree(io, b.out_root) catch {};
     if (exec_cmd) |cmd| {
         st.ex = startExec(&st, cmd) catch |e| {
             std.debug.print("error: the adapter program \"{s}\" did not start: {s}\n", .{ cmd, @errorName(e) });
@@ -765,5 +765,9 @@ pub fn main(init: std.process.Init) !void {
     } else {
         for (sums) |s| std.debug.print("suite {s}: {d} pass ({d} not fully checked), {d} fail, {d} skip, {d} n/a\n", .{ s.suite, s.pass, s.unchecked, s.fail, s.skip, s.na });
     }
-    if (failed) std.process.exit(1);
+    if (failed) {
+        // exit skips the deferred calls.
+        std.Io.Dir.cwd().deleteTree(io, st.tmp) catch {};
+        std.process.exit(1);
+    }
 }
