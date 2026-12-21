@@ -92,9 +92,12 @@ test params-clamp-keeps-other-keys {
 }
 
 test params-need {
-    equal [symbology::params need pattern {box 600 scale 6 ratio 1}] 3600
-    equal [symbology::params need pattern {box 600 scale 6 ratio 2}] 7200
-    equal [symbology::params need linestyle {length 600 scale 6 ratio 1}] 3744
+    # The need is the side times the pixel ratio. The scale has no effect.
+    equal [symbology::params need pattern {box 600 scale 6 ratio 1}] 600
+    equal [symbology::params need pattern {box 600 scale 0.25 ratio 1}] 600
+    equal [symbology::params need pattern {box 600 scale 6 ratio 2}] 1200
+    equal [symbology::params need linestyle {length 600 scale 6 ratio 1}] 624
+    equal [symbology::params need linestyle {length 600 scale 6 ratio 4}] 2496
     equal [symbology::params need symbol {scale 8}] 0
 }
 
@@ -106,19 +109,45 @@ test params-fit-under-cap {
 }
 
 test params-fit-pattern-scale-6-box-600 {
-    set r [symbology::params fit pattern {box 600 scale 6 ratio 2} 4096]
-    equal [dict get $r clamped] 1
-    equal [dict get $r params scale] 3.25
-    check {[symbology::params need pattern [dict get $r params]] <= 4096}
-    equal [dict get $r note] {Drawn at 4096 px, the largest size. Scale 6 needs 7200 px.}
+    # The engine draws this request at scale 6: the canvas is 2400 px.
+    set r [symbology::params fit pattern {box 600 scale 6 ratio 4} 4096]
+    equal [symbology::params need pattern {box 600 scale 6 ratio 4}] 2400
+    equal [dict get $r clamped] 0
+    equal [dict get $r note] {}
+    equal [dict get $r params scale] 6
+    equal [dict get $r params ratio] 4
 }
 
-test params-fit-line {
-    set r [symbology::params fit linestyle {length 600 scale 6 ratio 4} 4096]
+test params-fit-all-in-range {
+    # Each value on the range fits the engine cap of 4096 px.
+    foreach kind {pattern linestyle} side {box length} {
+        set top [dict get [unit::param $kind $side] max]
+        foreach scale {0.25 1.5 6} {
+            foreach ratio {1 2 3 4} {
+                set r [symbology::params fit $kind [dict create $side $top scale $scale ratio $ratio] 4096]
+                equal [dict get $r clamped] 0 "$kind $scale $ratio"
+                equal [dict get $r params scale] $scale
+            }
+        }
+    }
+}
+
+test params-fit-over-cap-pattern {
+    set r [symbology::params fit pattern {box 600 scale 6 ratio 4} 2000]
     equal [dict get $r clamped] 1
-    check {[symbology::params need linestyle [dict get $r params]] <= 4096}
-    set s [dict get $r params scale]
-    check {[symbology::params need linestyle [dict replace [dict get $r params] scale [expr {$s + 0.25}]]] > 4096} "the largest step"
+    equal [dict get $r params ratio] 3
+    equal [dict get $r params scale] 6 "the scale stays"
+    check {[symbology::params need pattern [dict get $r params]] <= 2000}
+    equal [dict get $r note] {Drawn at pixel ratio 3, the largest that fits 2000 px. Pixel ratio 4 needs 2400 px.}
+}
+
+test params-fit-over-cap-line {
+    set r [symbology::params fit linestyle {length 600 scale 6 ratio 4} 1300]
+    equal [dict get $r clamped] 1
+    equal [dict get $r params ratio] 2
+    equal [dict get $r params scale] 6
+    check {[symbology::params need linestyle [dict get $r params]] <= 1300}
+    check {[symbology::params need linestyle [dict replace [dict get $r params] ratio 3]] > 1300} "the largest step"
 }
 
 test params-fit-symbol {
