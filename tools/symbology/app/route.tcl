@@ -8,6 +8,7 @@
 #   #symbols/BOYCAN11?palette=night&ground=DEPIT&page=charts&case=2
 #   #lab/LIGHTS?preset=NAME
 #   #inspector/US5NY1CM@-73.98,40.70,15
+#   #inspector/@-73.98,40.70,15          ;# a place with no chart
 #
 # The heads are symbols, lines, patterns, colours, lab, and inspector.
 # The route dict has the keys tab item palette ground page case preset lon
@@ -271,13 +272,15 @@ proc symbology::route::of {d} {
     set text "#$tab"
     set item {}
     if {[dict exists $d item]} {set item [dict get $d item]}
-    if {$item ne ""} {
+    set place [expr {$tab eq "inspector" && [dict exists $d lon] && [dict get $d lon] ne ""}]
+    if {$item ne "" || $place} {
         append text / [Encode $item]
-        if {$tab eq "inspector" && [dict exists $d lon] && [dict get $d lon] ne ""} {
-            append text @ [dict get $d lon] , [dict get $d lat]
-            if {[dict exists $d zoom] && [dict get $d zoom] ne ""} {
-                append text , [dict get $d zoom]
-            }
+    }
+    # An inspector place with no chart item is "#inspector/@lon,lat".
+    if {$place} {
+        append text @ [dict get $d lon] , [dict get $d lat]
+        if {[dict exists $d zoom] && [dict get $d zoom] ne ""} {
+            append text , [dict get $d zoom]
         }
     }
     set pairs {}
