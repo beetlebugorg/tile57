@@ -1314,6 +1314,11 @@ pub fn build(b: *std.Build) void {
     _ = addPkgTest(b, test_step, "src/portray/portray_items_test.zig", target, optimize, &.{
         .{ .name = "portray", .module = portray_mod },
     });
+    // The portrayal of a described chart: writer, reader, adapter, and rules.
+    _ = addPkgTest(b, test_step, "src/portray/portray_feature_test.zig", target, optimize, &.{
+        .{ .name = "portray", .module = portray_mod },
+        .{ .name = "s57", .module = s57_mod },
+    });
     // The Lua boundary: the rules path as data and the bridge accessor checks.
     _ = addPkgTest(b, test_step, "src/portray/portray_bridge_test.zig", target, optimize, &.{
         .{ .name = "portray", .module = portray_mod },

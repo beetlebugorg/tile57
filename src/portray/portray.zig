@@ -19,6 +19,15 @@ pub const Item = items_mod.Item;
 /// The display items of one instruction stream, in instruction order.
 pub const items = items_mod.items;
 
+const feature_mod = @import("feature.zig");
+/// The options, the result, and the timings of `feature` (see feature.zig).
+pub const Options = feature_mod.Options;
+pub const FeatureResult = feature_mod.FeatureResult;
+pub const Timings = feature_mod.Timings;
+pub const Result = feature_mod.Result;
+/// Portray the features of a chart that the caller describes.
+pub const feature = feature_mod.feature;
+
 // The embedded S-101 rules accessor (tg_embedded_lua) — referenced so its C-ABI
 // exports land in the compiled module; the Lua `require` searcher in lua_shim.c
 // calls them to load rule modules from memory.
