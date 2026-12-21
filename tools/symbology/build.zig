@@ -12,14 +12,16 @@ pub fn build(b: *std.Build) void {
     const headless = b.option(bool, "headless", "Build ztk with the headless backend only and no Vulkan") orelse false;
     const run_step = b.step("run", "Run the symbology view");
 
-    const tile57_dep = b.dependency("tile57", .{ .target = target, .optimize = optimize });
     const ztk_dep = (if (headless)
         b.lazyDependency("ztk", .{ .target = target, .optimize = optimize, .backends = @as([]const u8, "headless"), .vulkan = false })
     else
         b.lazyDependency("ztk", .{ .target = target, .optimize = optimize })) orelse return;
     // The ztcl of ztk, with the options that ztk gives it, so that the
     // host and ztk share one ztcl module.
-    const ztcl_dep = ztk_dep.builder.dependency("ztcl", .{ .target = target, .optimize = optimize, .drop = @as([]const u8, "") });
+    const ztcl_mod = ztk_dep.builder.dependency("ztcl", .{ .target = target, .optimize = optimize, .drop = @as([]const u8, "") }).module("ztcl");
+    // The tile57:: commands, on the same ztcl.
+    const tcl_mod = b.dependency("tile57_tcl", .{ .target = target, .optimize = optimize }).module("tile57_tcl");
+    tcl_mod.addImport("ztcl", ztcl_mod);
 
     // The files of app/ go into the program with @embedFile. The list of
     // names comes from the folder at build time.
@@ -34,9 +36,9 @@ pub fn build(b: *std.Build) void {
             .optimize = optimize,
             .link_libc = true,
             .imports = &.{
-                .{ .name = "tile57", .module = tile57_dep.module("tile57") },
+                .{ .name = "tile57_tcl", .module = tcl_mod },
                 .{ .name = "ztk", .module = ztk_dep.module("ztk") },
-                .{ .name = "ztcl", .module = ztcl_dep.module("ztcl") },
+                .{ .name = "ztcl", .module = ztcl_mod },
                 .{ .name = "symbology_options", .module = opts.createModule() },
             },
         }),

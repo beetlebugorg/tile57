@@ -1,6 +1,7 @@
 //! The desktop host of the symbology view: a ztcl interpreter, a ztk
-//! backend and app, the `tile57::` commands of the engine, and the `app::`
-//! commands of the host (app_host.zig). Then it runs app/main.tcl.
+//! backend and app, the `tile57::` commands of the engine (bindings/tcl),
+//! and the `app::` commands of the host (app_host.zig). Then it runs
+//! app/main.tcl.
 //!
 //! The app is Tcl only. The interpreter has no file, channel, exec, or
 //! socket capability. The app reads files only through `app::read`, below
@@ -32,7 +33,7 @@ const builtin = @import("builtin");
 const ztcl = @import("ztcl");
 const ztk = @import("ztk");
 const options = @import("symbology_options");
-const engine = @import("engine_stub.zig");
+const engine = @import("tile57_tcl");
 const app_host = @import("app_host.zig");
 
 const Io = std.Io;

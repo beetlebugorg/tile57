@@ -68,12 +68,21 @@ test host-5.4 {app::open refuses a URL that is not http or https} -body {
 } -returnCodes error -match glob -result {bad URL*}
 
 test host-6.1 {the engine gives the PNG bytes of a symbol} -body {
-    string range [engine::png symbol BOYCAN11 {px_w 32 px_h 32}] 0 3
+    string range [engine::png symbol BOYCAN11 -size {32 32}] 0 3
 } -result "\x89PNG"
 
-test host-6.2 {the engine gives an error for an unknown symbol} -body {
+test host-6.2 {the engine gives no bytes for an unknown symbol} -body {
     engine::png symbol NOSUCH99
-} -returnCodes error -result {unknown symbol "NOSUCH99"}
+} -result {}
+
+test host-6.3 {the engine lists each kind with an id and a description} -body {
+    set out {}
+    foreach kind {symbol linestyle pattern color} {
+        set first [lindex [engine::list $kind] 0]
+        lappend out [expr {[dict exists $first id] && [dict exists $first description]}]
+    }
+    lappend out [dict exists [lindex [engine::list color] 0] night]
+} -result {1 1 1 1 1}
 
 # The `load` of ztk loads only its own package Tk, so it is not in the list.
 test host-7.1 {the app has no file, channel, exec, or socket command} -body {

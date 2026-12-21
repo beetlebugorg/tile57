@@ -33,7 +33,7 @@ set n 0
 foreach item [engine::list symbol] {
     if {$n == 16} break
     set id [dict get $item id]
-    image create photo sym_$id -data [engine::png symbol $id {px_w 64 px_h 64}]
+    image create photo sym_$id -data [engine::png symbol $id -size {64 64}]
     ttk::label .row.t_$id -image sym_$id -text $id -compound top -padding 4
     flex .row.t_$id
     incr n
