@@ -4653,7 +4653,7 @@ pub const Inventory = struct {
     arena: std.heap.ArenaAllocator,
     rows: []InventoryRow,
 
-    pub fn close(self: *Inventory) void {
+    pub fn deinit(self: *Inventory) void {
         self.arena.deinit();
         gpa.destroy(self);
     }
@@ -4844,7 +4844,7 @@ test "a folder holding no chart file inventories to no rows" {
     defer std.testing.allocator.free(root);
 
     const inv = try inventoryOpen(io, root);
-    defer inv.close();
+    defer inv.deinit();
     try std.testing.expectEqual(@as(usize, 0), inv.rows.len);
 }
 
@@ -4859,7 +4859,7 @@ test "a shortlisted file that is not a chart says so" {
     defer std.testing.allocator.free(root);
 
     const inv = try inventoryOpen(io, root);
-    defer inv.close();
+    defer inv.deinit();
     try std.testing.expectEqual(@as(usize, 1), inv.rows.len);
     try std.testing.expectEqual(FileKind.other, inv.rows[0].kind);
     try std.testing.expectEqual(Standard.none, inv.rows[0].standard);
@@ -4873,7 +4873,7 @@ test "a real folder inventories to the charts in it" {
     const dirz = std.c.getenv("T57_INV_DIR") orelse return error.SkipZigTest;
     const io = std.Io.Threaded.global_single_threaded.io();
     const inv = try inventoryOpen(io, std.mem.span(dirz));
-    defer inv.close();
+    defer inv.deinit();
     try std.testing.expect(inv.rows.len > 0);
     for (inv.rows) |r| {
         try std.testing.expect(r.path.len > 0);

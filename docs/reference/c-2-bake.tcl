@@ -16,7 +16,17 @@ command tile57_inventory_open {
     status TILE57_ERR_IO {The call cannot read PATH.}
     see {tile57_inventory_rows tile57_inventory_close tile57_enc_charts}
     zig {
-        none {The public Zig module has no inventory. Use `Chart.openPath` and `Chart.chartsJson` for the metadata of each chart of a folder ([`tile57_enc_charts`](../tile57_enc_charts/)).}
+        function {tile57.inventory.open}
+        errors tile57.inventory.open {NotFound OutOfMemory}
+        synopsis {pub fn inventory.open(io: std.Io, path: []const u8) !*Inventory}
+        description {The call gives a handle with the field `rows`, one `inventory.Row` for each file. Release it with `Inventory.deinit`.}
+        code {
+            fn listFiles() !void {
+                const inv = try tile57.inventory.open(io, "charts");
+                defer inv.deinit();
+                for (inv.rows) |row| std.debug.print("{s} {s}\n", .{ row.path, @tagName(row.kind) });
+            }
+        }
     }
 }
 
@@ -33,7 +43,17 @@ command tile57_inventory_rows {
     returns {A pointer to the first row. The handle owns the rows.}
     see {tile57_inventory_open tile57_inventory_close}
     zig {
-        none {The public Zig module has no inventory. Use `Chart.openPath` and `Chart.chartsJson` for the metadata of each chart of a folder ([`tile57_enc_charts`](../tile57_enc_charts/)).}
+        function {tile57.inventory.open}
+        errors tile57.inventory.open {NotFound OutOfMemory}
+        synopsis {pub fn inventory.open(io: std.Io, path: []const u8) !*Inventory}
+        description {In Zig, the rows are the field `rows` of the handle: a slice of `inventory.Row`. A row has `bounds: ?[4]f64` in place of `has_bounds` and the four fields.}
+        code {
+            fn countRows() !usize {
+                const inv = try tile57.inventory.open(io, "charts");
+                defer inv.deinit();
+                return inv.rows.len;
+            }
+        }
     }
 }
 
@@ -43,7 +63,15 @@ command tile57_inventory_close {
     summary {Releases an inventory and its rows.}
     see {tile57_inventory_open}
     zig {
-        none {The public Zig module has no inventory. Use `Chart.openPath` and `Chart.chartsJson` for the metadata of each chart of a folder ([`tile57_enc_charts`](../tile57_enc_charts/)).}
+        function {tile57.Inventory.deinit}
+        errors tile57.Inventory.deinit {}
+        synopsis {pub fn Inventory.deinit(self: *Inventory) void}
+        description {The method frees the inventory and its rows.}
+        code {
+            fn closeInventory(inv: *tile57.Inventory) void {
+                inv.deinit();
+            }
+        }
     }
 }
 

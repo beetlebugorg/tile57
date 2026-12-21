@@ -160,3 +160,26 @@ test "bake.assets gives every asset, and a missing catalogue fails" {
     } else |_| {}
 }
 
+test "inventory.open lists a chart, and a missing path fails" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const io = testIo();
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const dir = try tmpPath(a, &tmp);
+    const cell = try std.Io.Dir.cwd().readFileAlloc(io, sample, a, .unlimited);
+    try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = try std.fs.path.join(a, &.{ dir, "US5MD1MC.000" }), .data = cell });
+    const inv = try tile57.inventory.open(io, dir);
+    defer inv.deinit();
+    try testing.expectEqual(@as(usize, 1), inv.rows.len);
+    try testing.expectEqual(tile57.inventory.FileKind.source, inv.rows[0].kind);
+    try testing.expectEqualStrings("US5MD1MC", inv.rows[0].name);
+
+    // A path that does not exist holds no chart.
+    if (tile57.inventory.open(io, "/nonexistent/tile57/path")) |none| {
+        defer none.deinit();
+        try testing.expectEqual(@as(usize, 0), none.rows.len);
+    } else |_| {}
+}
+

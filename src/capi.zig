@@ -2621,8 +2621,8 @@ export fn tile57_inventory_open(path: ?[*:0]const u8, out: ?*?*Inventory, err: ?
     const o = out orelse return failWith(err, .badarg, "out must not be null");
     o.* = null;
     const p = spanOpt(path) orelse return failWith(err, .badarg, "path must not be null");
-    const inv = chart.inventoryOpen(sharedIo(), p) catch |e| return failCtx(err, e, p);
-    errdefer inv.close();
+    const inv = api.inventory.open(sharedIo(), p) catch |e| return failCtx(err, e, p);
+    errdefer inv.deinit();
     const rows = gpa.alloc(CInventoryRow, inv.rows.len) catch |e| return fail(err, e);
     errdefer gpa.free(rows);
     for (inv.rows, rows) |src, *dst| {
@@ -2654,7 +2654,7 @@ export fn tile57_inventory_open(path: ?[*:0]const u8, out: ?*?*Inventory, err: ?
 export fn tile57_inventory_close(handle: ?*Inventory) callconv(.c) void {
     const h = handle orelse return;
     gpa.free(h.rows);
-    h.inv.close();
+    h.inv.deinit();
     gpa.destroy(h);
 }
 

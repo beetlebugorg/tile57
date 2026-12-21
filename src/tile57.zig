@@ -153,6 +153,17 @@ fn bakeAssets(io: std.Io, gpa: std.mem.Allocator, catalog_dir: []const u8) !Bake
     return out;
 }
 
+// ---- Inventory: what a folder holds ----------------------------------------
+/// What the files below a path hold: `inventory.open`, then `Inventory.rows`,
+/// then `Inventory.deinit`.
+pub const Inventory = chart.Inventory;
+pub const inventory = struct {
+    pub const open = chart.inventoryOpen;
+    pub const Row = chart.InventoryRow;
+    pub const FileKind = chart.FileKind;
+    pub const Standard = chart.Standard;
+};
+
 // ---- Compose: per-chart archives + a partition -> any output on demand -----
 /// The runtime compositor: a `ComposeSource` (open with `ComposeSource.open` /
 /// `ComposeSource.openFiles`) over per-chart archives + a partition offers the
