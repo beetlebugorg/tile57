@@ -17,6 +17,7 @@
 //! wants anyway: two layers, not one blended chart.
 
 const std = @import("std");
+const builtin = @import("builtin");
 const pmtiles = @import("tiles").pmtiles;
 const mvt = @import("tiles").mvt;
 const mlt = @import("tiles").mlt;
@@ -437,7 +438,7 @@ fn composeTileContent(a: std.mem.Allocator, part: *const geometry.partition.Part
         // never by the face (whole-cell faces at coarse tiers OOM'd a
         // memory-limited device tile by tile).
         const clipped = geometry.plane.rectClipRings(ta, face.owned, cb0) catch continue;
-        if (dbg) std.debug.print("cmp z{d}/{d}/{d} tier{d} ci{d} cscl{d} clippedRings={d} hasTile={}\n", .{ z, tx, ty, map.tier, ci, cscl, clipped.len, ownerHasTile(readers[ci], cscl, z, tx, ty) catch false });
+        if (dbg) note("cmp z{d}/{d}/{d} tier{d} ci{d} cscl{d} clippedRings={d} hasTile={}\n", .{ z, tx, ty, map.tier, ci, cscl, clipped.len, ownerHasTile(readers[ci], cscl, z, tx, ty) catch false });
         if (clipped.len == 0) continue; // owns none of this tile
         owned = true;
         if (!(try ownerHasTile(readers[ci], cscl, z, tx, ty))) continue;
@@ -751,7 +752,7 @@ pub const ComposeSource = struct {
         const scale: f64 = @floatFromInt(@as(u64, 1) << @intCast(z));
         const tx = worldAxisToTile(w[0], scale);
         const ty = worldAxisToTile(w[1], scale);
-        std.debug.print("tap ({d:.5},{d:.5}) z{d:.2} -> tile {d}/{d}/{d}\n", .{ lon, lat, zoom, z, tx, ty });
+        note("tap ({d:.5},{d:.5}) z{d:.2} -> tile {d}/{d}/{d}\n", .{ lon, lat, zoom, z, tx, ty });
         const px: i64 = @intFromFloat(@round(lon * 1e7));
         const py: i64 = @intFromFloat(@round(lat * 1e7));
         var gov = true;
@@ -769,20 +770,20 @@ pub const ComposeSource = struct {
                 const has = ownerHasTileDeep(self.readers[ci], self.part.cells[ci].cscl, z, tx, ty, false) catch false;
                 const deep = ownerHasTileDeep(self.readers[ci], self.part.cells[ci].cscl, z, tx, ty, true) catch false;
                 const name = if (ci < self.names.len) self.names[ci] else "?";
-                std.debug.print("  tier{d}{s}: owner {s} (1:{d}) hasTile={} deepOverscale={}\n", .{ m.tier, if (gov) " (governing)" else "", name, self.part.cells[ci].cscl, has, deep });
+                note("  tier{d}{s}: owner {s} (1:{d}) hasTile={} deepOverscale={}\n", .{ m.tier, if (gov) " (governing)" else "", name, self.part.cells[ci].cscl, has, deep });
             } else {
-                std.debug.print("  tier{d}{s}: owner NOBODY\n", .{ m.tier, if (gov) " (governing)" else "" });
+                note("  tier{d}{s}: owner NOBODY\n", .{ m.tier, if (gov) " (governing)" else "" });
             }
             gov = false;
         }
         const res = self.tile(gpa_, z, tx, ty) catch {
-            std.debug.print("  composeTile: ERROR\n", .{});
+            note("  composeTile: ERROR\n", .{});
             return;
         };
         if (res.tile) |b| {
-            std.debug.print("  composeTile: {d} bytes (owned={})\n", .{ b.len, res.owned });
+            note("  composeTile: {d} bytes (owned={})\n", .{ b.len, res.owned });
             gpa_.free(b);
-        } else std.debug.print("  composeTile: NOTHING (owned={})\n", .{res.owned});
+        } else note("  composeTile: NOTHING (owned={})\n", .{res.owned});
     }
 
     /// Name, for the log, every cell whose owned face covers tile (z,tx,ty) —
@@ -807,7 +808,7 @@ pub const ComposeSource = struct {
             spoke = true;
             const has = ownerHasTile(self.readers[ci], self.part.cells[ci].cscl, z, tx, ty) catch false;
             const name = if (ci < self.names.len) self.names[ci] else "?";
-            std.debug.print("empty-owned z{d}/{d}/{d}: {s} (1:{d}, tier{d}) hasTile={}\n", .{ z, tx, ty, name, self.part.cells[ci].cscl, map.tier, has });
+            note("empty-owned z{d}/{d}/{d}: {s} (1:{d}, tier{d}) hasTile={}\n", .{ z, tx, ty, name, self.part.cells[ci].cscl, map.tier, has });
         }
         if (spoke) return;
         // NO face owns this tile at this tier — yet some cell's COVERAGE
@@ -820,7 +821,7 @@ pub const ComposeSource = struct {
             if (!pointInCoverage(cx, cy, c.cov1)) continue;
             g_explain_count += 1;
             const name = if (ci < self.names.len) self.names[ci] else "?";
-            std.debug.print("UNOWNED-GAP z{d}/{d}/{d} (tier{d}): covered by {s} (1:{d}) but owned by NOBODY\n", .{ z, tx, ty, map.tier, name, c.cscl });
+            note("UNOWNED-GAP z{d}/{d}/{d} (tier{d}): covered by {s} (1:{d}) but owned by NOBODY\n", .{ z, tx, ty, map.tier, name, c.cscl });
             return; // one witness cell is enough
         }
     }
@@ -981,7 +982,7 @@ fn openSourceFiles(io: std.Io, gpa: std.mem.Allocator, paths: []const []const u8
         gpa.destroy(src);
         return null;
     }
-    if (wrong_kind > 0) std.debug.print("compose: {d} archive(s) of the other chart kind skipped (a compositor holds one kind)\n", .{wrong_kind});
+    if (wrong_kind > 0) note("compose: {d} archive(s) of the other chart kind skipped (a compositor holds one kind)\n", .{wrong_kind});
     src.kind = kind orelse .vector;
     return try finishOpen(gpa, src, readers.items, maps.items, shims.items, load_partition, true);
 }
@@ -1154,7 +1155,7 @@ fn dedupTwinArchives(
         w += 1;
         i = j;
     }
-    if (dropped > 0) std.debug.print("compose: {d} twin archive(s) of already-present cell editions dropped (kept the widest-serving)\n", .{dropped});
+    if (dropped > 0) note("compose: {d} twin archive(s) of already-present cell editions dropped (kept the widest-serving)\n", .{dropped});
     return w;
 }
 
@@ -1207,15 +1208,15 @@ fn finishOpen(
             if (j - i > 1) {
                 multi += 1;
                 if (multi <= 12) {
-                    std.debug.print("compose:   editions of {s}:", .{shims[i].name});
-                    for (i..j) |k| std.debug.print(" {s}(z{d}..{d})", .{ shims[k].date, readers[k].header.min_zoom, readers[k].header.max_zoom });
-                    std.debug.print("\n", .{});
+                    note("compose:   editions of {s}:", .{shims[i].name});
+                    for (i..j) |k| note(" {s}(z{d}..{d})", .{ shims[k].date, readers[k].header.min_zoom, readers[k].header.max_zoom });
+                    note("\n", .{});
                 }
             }
             i = j;
         }
         for (readers) |rp| floored += @intFromBool(rp.header.min_zoom > 0);
-        std.debug.print("compose: {d} archives, {d} distinct cells, {d} with multiple editions, {d} archives starting above z0\n", .{ shims.len, distinct, multi, floored });
+        note("compose: {d} archives, {d} distinct cells, {d} with multiple editions, {d} archives starting above z0\n", .{ shims.len, distinct, multi, floored });
     }
 
     const cells = try toPlaneCells(a, shims);
@@ -1234,7 +1235,7 @@ fn finishOpen(
             if (geometry.partition.buildIncremental(gpa, cells, ids, bytes)) |r|
                 break :blk r
             else |err|
-                std.debug.print("  partition sidecar unusable ({s}); building fresh\n", .{@errorName(err)});
+                note("  partition sidecar unusable ({s}); building fresh\n", .{@errorName(err)});
         }
         break :blk try geometry.partition.buildIncremental(gpa, cells, ids, null);
     };
@@ -1246,10 +1247,10 @@ fn finishOpen(
     // Nothing swept ⇒ the sidecar already IS this partition; anything swept ⇒
     // the C layer refreshes the file so the next open adopts everything.
     src.part_loaded = res.swept == 0;
-    std.debug.print("compose: partition {d} face slots adopted, {d} swept\n", .{ res.adopted, res.swept });
+    note("compose: partition {d} face slots adopted, {d} swept\n", .{ res.adopted, res.swept });
     // Decoder ring for the stats harness's cell[<index>] lines.
     if (std.c.getenv("TILE57_PARTITION_STATS") != null) {
-        for (shims, 0..) |sh, i| std.debug.print("cell[{d}] {s} {s} cscl={d} floor={d} reach={d}\n", .{
+        for (shims, 0..) |sh, i| note("cell[{d}] {s} {s} cscl={d} floor={d} reach={d}\n", .{
             i, sh.name, sh.date, cells[i].cscl, cells[i].band_floor, cells[i].reach,
         });
     }
@@ -1611,4 +1612,11 @@ test "worldAxisToTile keeps NaN and infinity on the grid" {
     // Good controls.
     try std.testing.expectEqual(@as(u32, 0), worldAxisToTile(-0.0, 1024));
     try std.testing.expectEqual(@as(u32, 512), worldAxisToTile(0.5, 1024));
+}
+
+/// Prints a progress or diagnostic line to stderr. A test binary prints
+/// nothing, so a test run that passes has no stderr output.
+fn note(comptime fmt: []const u8, args: anytype) void {
+    if (builtin.is_test) return;
+    std.debug.print(fmt, args);
 }

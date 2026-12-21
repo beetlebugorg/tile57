@@ -390,6 +390,55 @@ export class Tile57 {
     return new TextDecoder().decode(this.takeOut());
   }
 
+  // ---- symbology (tile57_symbology_params, 80 B on wasm32) ---------------
+
+  static SYMBOLOGY_KINDS = ["symbol", "linestyle", "pattern"];
+
+  /** Every item of the portrayal catalogue: {symbols, linestyles,
+   * patterns, colors}. See tile57_symbology_list. */
+  symbologyList() {
+    this.check("symbology_list", this.e.tile57_symbology_list(this.outPtr, this.outLen, this.errPtr));
+    return JSON.parse(new TextDecoder().decode(this.takeOut()));
+  }
+
+  /** The PNG of one catalogue item, or null when the catalogue has no such
+   * item. `kind` is "symbol", "linestyle", or "pattern". `p` holds any of:
+   * scheme ("day" | "dusk" | "night"), width, height, pixelRatio, scale,
+   * rotation, pivot, bbox, curve, angle, phaseX, phaseY, ground (a colour
+   * token). The rest keep the engine defaults. */
+  symbologyPng(kind, id, p = {}) {
+    const k = Tile57.SYMBOLOGY_KINDS.indexOf(kind);
+    if (k < 0) throw new Error(`symbologyPng: unknown kind ${kind}`);
+    const pp = this.walloc(80);
+    const idp = this.allocCString(id);
+    const gp = p.ground ? this.allocCString(p.ground) : 0;
+    try {
+      this.bytes().fill(0, pp, pp + 80);
+      this.e.tile57_symbology_params_defaults(pp);
+      const d = this.view(), m = this.bytes();
+      const has = (key) => p[key] !== undefined && p[key] !== null;
+      if (has("scheme")) d.setUint32(pp, Math.max(0, Tile57.SCHEMES.indexOf(p.scheme)), true);
+      if (has("width")) d.setUint32(pp + 4, p.width, true);
+      if (has("height")) d.setUint32(pp + 8, p.height, true);
+      if (has("pivot")) m[pp + 12] = p.pivot ? 1 : 0;
+      if (has("bbox")) m[pp + 13] = p.bbox ? 1 : 0;
+      if (has("pixelRatio")) d.setFloat64(pp + 16, p.pixelRatio, true);
+      if (has("scale")) d.setFloat64(pp + 24, p.scale, true);
+      if (has("rotation")) d.setFloat64(pp + 32, p.rotation, true);
+      if (has("curve")) d.setFloat64(pp + 40, p.curve, true);
+      if (has("angle")) d.setFloat64(pp + 48, p.angle, true);
+      if (has("phaseX")) d.setFloat64(pp + 56, p.phaseX, true);
+      if (has("phaseY")) d.setFloat64(pp + 64, p.phaseY, true);
+      d.setUint32(pp + 72, gp, true);
+      this.check("symbology_png", this.e.tile57_symbology_png(k, idp, pp, this.outPtr, this.outLen, this.errPtr));
+      return this.takeOut();
+    } finally {
+      this.wasmFree(pp);
+      this.wasmFree(idp);
+      if (gp) this.wasmFree(gp);
+    }
+  }
+
   /** The cursor pick at (lon, lat): the features under the point, as
    * [{cls, s57, chart}] - s57 is the attribute object. Pass a compose handle
    * OR a chart handle (compose wins when both). `zoom` is the view's zoom, so

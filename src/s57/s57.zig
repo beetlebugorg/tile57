@@ -1654,9 +1654,11 @@ fn parseDSID(a: Allocator, data: []const u8) ?Dsid {
 }
 
 /// A cell's identity + coverage, cheaply peeked (no topology): DSID after the
-/// update chain (each update's non-empty EDTN/UPDN/ISDT wins, matching how an
-/// applied update revises the dataset identification), DSPM scale, and the
-/// geometry bounding box. Strings are allocator-owned. Null if unparseable.
+/// update chain, DSPM scale, and the geometry bounding box. The edition comes
+/// from the base. The update number and the issue date come from the last
+/// update that gives them. An update does not change the edition: NOAA
+/// writes EDTN 0 in each update. Strings are allocator-owned. Null if
+/// unparseable.
 pub const CellInfo = struct {
     name: []const u8 = "", // DSNM stem (extension trimmed)
     edition: []const u8 = "",
@@ -1695,7 +1697,6 @@ pub fn peekCellInfo(a: Allocator, base: []const u8, updates: []const []const u8)
             if (rec.leader.leader_id != 'D') continue;
             if (rec.field("DSID")) |raw| {
                 if (parseDSID(a, raw)) |d| {
-                    if (d.edtn.len > 0) info.edition = d.edtn;
                     if (d.updn.len > 0) info.update = d.updn;
                     if (d.isdt.len > 0) info.issue_date = d.isdt;
                 }
@@ -2324,7 +2325,9 @@ pub fn parseCellWithUpdates(gpa: Allocator, base_bytes: []const u8, updates: []c
         }
         applied += 1;
 
-        // Merge the update's DSID: non-empty identity fields revise the base.
+        // Merge the update's DSID: a non-empty UPDN or ISDT revises the base.
+        // The edition stays the base's: an update with EDTN 0 names no
+        // edition, and edtnDiffers stopped any update of another edition.
         // The update just strict-parsed cleanly in mergeFile, so the tolerant
         // walk here sees the same records.
         var uit = iso.iterate(u);
@@ -2332,7 +2335,6 @@ pub fn parseCellWithUpdates(gpa: Allocator, base_bytes: []const u8, updates: []c
         while (uit.next()) |rec| {
             if (rec.field("DSID")) |d| {
                 if (parseDSID(a, d)) |pd| {
-                    if (pd.edtn.len > 0) dsid.edtn = pd.edtn;
                     if (pd.updn.len > 0) dsid.updn = pd.updn;
                     if (pd.isdt.len > 0) dsid.isdt = pd.isdt;
                 }
@@ -3348,6 +3350,16 @@ test "an update out of sequence or against another edition stops the chain" {
     var unstated = try parseCellWithUpdates(gpa, base.items, &.{edtn_zero.items});
     defer unstated.deinit();
     try std.testing.expectEqual(@as(usize, 1), unstated.updates_applied);
+    // The edition stays the base's, and the update number is the update's.
+    try std.testing.expectEqualStrings("2", unstated.dsid.edtn);
+    try std.testing.expectEqualStrings("1", unstated.dsid.updn);
+    {
+        var arena = std.heap.ArenaAllocator.init(gpa);
+        defer arena.deinit();
+        const info = peekCellInfo(arena.allocator(), base.items, &.{edtn_zero.items}) orelse return error.TestUnexpectedResult;
+        try std.testing.expectEqualStrings("2", info.edition);
+        try std.testing.expectEqualStrings("1", info.update);
+    }
 
     // A padded edition is the same edition.
     try std.testing.expect(!edtnDiffers("2", " 2 "));

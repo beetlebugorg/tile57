@@ -50,6 +50,7 @@ const audit_pairs = @import("audit_pairs.zig");
 const objlcount = @import("objlcount.zig");
 const cell = @import("cell.zig");
 const s101dump = @import("s101dump.zig");
+const cases = @import("cases.zig");
 const glyphs = @import("glyphs.zig");
 const gpudbg = @import("gpudbg.zig");
 const partdbg_png = @import("partdbg_png.zig");
@@ -167,6 +168,9 @@ pub fn main(init: std.process.Init) !void {
         return cell.run(io, arena, args);
     }
 
+    if (std.mem.eql(u8, sub, "cases")) {
+        return cases.run(io, arena, args);
+    }
     if (std.mem.eql(u8, sub, "s101")) {
         return s101dump.run(io, arena, args);
     }

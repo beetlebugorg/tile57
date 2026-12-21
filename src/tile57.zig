@@ -266,6 +266,21 @@ pub const style = struct {
         return sprite.glyph.covers(gpa, render.font.notosans, codepoint);
     }
 };
+/// The symbology of the portrayal catalogue, one item at a time: the
+/// symbols, line styles, area fill patterns, and colour tokens.
+/// `symbology.list` gives every item as JSON, and `symbology.png` draws one
+/// item with the pixel path of the engine.
+pub const symbology = struct {
+    const mod = chart.symbology;
+    pub const Kind = mod.Kind;
+    pub const Item = mod.Item;
+    pub const Params = mod.Params;
+    pub const MAX_PX = mod.MAX_PX;
+    pub const MAX_PIXEL_RATIO = mod.MAX_PIXEL_RATIO;
+    pub const check = mod.check;
+    pub const list = mod.list;
+    pub const png = mod.png;
+};
 /// The S-52 mariner display settings model (`style.mariner.Settings`).
 pub const Mariner = style.mariner.Settings;
 /// S-101 sprite + area-fill pattern atlases (SVG raster).

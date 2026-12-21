@@ -66,6 +66,26 @@ jobs:
           cp -r bindings/js/demo docs/static/demo-app/demo
           cp zig-out/bin/tile57-engine.wasm docs/static/demo-app/
 
+      # The symbol catalogue: the same wasm engine draws each item of the
+      # portrayal catalogue. The page catalogue/ of docs/fm/tile57.tcl
+      # frames it.
+      - name: Stage catalogue
+        run: |
+          mkdir -p docs/static/catalogue-app
+          cp bindings/js/catalogue.html docs/static/catalogue-app/index.html
+          cp bindings/js/wasi-shim.mjs bindings/js/tile57.mjs \
+             bindings/js/engine-worker.mjs bindings/js/worker-rpc.mjs \
+             docs/static/catalogue-app/
+          cp -r bindings/js/catalogue docs/static/catalogue-app/catalogue
+          cp zig-out/bin/tile57-engine.wasm docs/static/catalogue-app/
+          # The ground of each item for the context view, from
+          # `tile57 cases ground`. Without it the view uses deep water.
+          if [ -f docs/catalogue/ground.json ]; then
+            cp docs/catalogue/ground.json docs/static/catalogue-app/
+          fi
+          # The reason of each item with no real chart case.
+          cp docs/catalogue/cases-manifest.json docs/static/catalogue-app/
+
       # A first visit with no charts offers a sample: Annapolis (public
       # domain NOAA cells) - the harbor at 1:12,000, the Severn and bay
       # approaches at 1:40,000, and the band-3/4 context so zooming out
@@ -88,6 +108,23 @@ jobs:
         run: |
           zig build
           scripts/docs-images.sh
+
+      # The real chart cases of the symbol catalogue: the charts of
+      # docs/catalogue/cases-manifest.json from the NOAA ENC site, baked by
+      # the tile57 program of this commit. Only the zips (52 MB) go in the
+      # cache: the bakes depend on the program. The zips stay until
+      # the manifest changes. A failed download leaves the cases out, and
+      # the page then says that the build has no case.
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.cache/tile57-catalogue/zips
+          key: catalogue-cases-${{ hashFiles('docs/catalogue/cases-manifest.json') }}
+          restore-keys: catalogue-cases-
+      - name: Make the catalogue cases
+        continue-on-error: true
+        run: |
+          command -v tclsh >/dev/null || { sudo apt-get update -q && sudo apt-get install -yq tcl; }
+          scripts/catalogue-cases.sh build -o docs/static/catalogue-app/cases -cache ~/.cache/tile57-catalogue
 
       # The model of the search by meaning: the build reuses the last one
       # when the text changes little.

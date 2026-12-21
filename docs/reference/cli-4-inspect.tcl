@@ -196,6 +196,47 @@ command {tile57 objlcount} {
     see {{tile57 features}}
 }
 
+command {tile57 cases} {
+    group cli:Inspect
+    synopsis {tile57 cases index CHART... ?--instances? ?--max N? ?--rules DIR?}
+    synopsis {tile57 cases ground --index FILE ?--manifest FILE? ?-o FILE? CHART...}
+    summary {Prints where each item of the portrayal catalogue draws in each chart, and the typical ground of each item.}
+    description {
+        The command portrays each chart in four passes: the base pass, plain boundaries, simplified symbols, and the full sectors of the lights. It records each symbol of a point instruction, each line style of a line instruction, and each area pattern. The output is tab-separated text. A line `C` gives a chart: its name, edition, update, compilation scale, and bounding box. A line `I` gives an item of a chart and its count: the kind (`s` symbol, `l` line style, `p` pattern) and the ID. With `--instances`, a line `X` gives one place of an item: the longitude, the latitude, the SCAMIN, the primitive, and the pass. A chart that does not parse gives a line `F` with the error, and the run continues.
+
+        The subcommand `ground` reads the case index (`index.json` of `scripts/catalogue-cases.sh build`) and writes JSON: the typical ground of each item, LANDA or one of the depth bands DEPIT, DEPVS, DEPMS, DEPMD, and DEPDW. For each case, it finds the land area or the depth area under the place on the given charts. The depth band uses the shallowest depth of the area and the contours 2 m, 10 m, and 30 m. The most common ground wins. An item with no case, from the list `uncovered` of the manifest, gets the ground of the S-101 rules that name it: land for a class on land, DEPVS for a class at the shore, DEPDW for a class of the open sea, and DEPMD for any other class. Each entry gives its source: `cases` or `rules`. An item with neither has no entry.
+    }
+    argument CHART { summary {An S-57 chart (`.000`). The updates beside it are applied.} }
+    option --instances { summary {Also print the places of each item.} }
+    option --index {
+        synopsis {--index FILE}
+        summary {With `ground`: the case index. It is necessary.}
+    }
+    option --manifest {
+        synopsis {--manifest FILE}
+        summary {With `ground`: the manifest, for the items with no case.}
+    }
+    option -o {
+        synopsis {-o FILE}
+        summary {With `ground`: the output file. The default is stdout.}
+    }
+    option --max {
+        synopsis {--max N}
+        summary {The most places of one item in one chart (default 50), spread over its places.}
+    }
+    option --rules {
+        synopsis {--rules DIR}
+        summary {A folder of S-101 portrayal rules in place of the rules that are in the program.}
+    }
+    example {tile57 cases index US5MD1MC.000} {
+        US5MD1MC
+        ACHARE51
+    }
+    error {tile57 cases} {needs the subcommand index or ground}
+    error {tile57 cases ground US5MD1MC.000} {needs --index FILE}
+    see {{tile57 objlcount} {tile57 sheet}}
+}
+
 command {tile57 raster} {
     group cli:Inspect
     synopsis {tile57 raster info CHART}

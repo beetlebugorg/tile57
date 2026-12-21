@@ -1,0 +1,629 @@
+#!/bin/sh
+# The real cases of the catalogue page: places on NOAA charts that show
+# each symbol, line style, and area pattern. The file is a Tcl script that
+# starts as a shell script. It needs tclsh 8.6, curl, and unzip. \
+exec tclsh "$0" "$@"
+#
+#   scripts/catalogue-cases.sh select -catalog DIR ENC_DIR... [-o FILE]
+#   scripts/catalogue-cases.sh build [-o OUT] [-cache DIR] [-j N]
+#
+# select runs rarely, on a machine with a large set of charts. It runs
+# `tile57 cases index` on each `.000` under the ENC_DIRs, and picks a small
+# set of charts that gives each item up to 5 cases. The pick is a greedy
+# weighted set cover: each item needs min(5, its places in all the
+# charts), a chart on the US East Coast costs 1 and any other chart costs
+# 3, and the chart with the most new places for its cost goes in first
+# (ties by name). A chart that adds nothing at the end comes out again.
+# DIR is the PortrayalCatalog folder (Symbols, LineStyles, AreaFills): it
+# gives the list of the items and the symbols inside each line style and
+# pattern. The manifest (default docs/catalogue/cases-manifest.json) lists
+# the charts with their edition, update, and zip size, the coverage of
+# each item, and each item with no case, with the reason.
+#
+# build downloads the charts of the manifest from the NOAA ENC site, one
+# zip for each chart, into the cache (default $CATALOGUE_CACHE, else
+# ~/.cache/tile57-catalogue). A zip that NOAA did not change is not
+# downloaded again. It bakes the charts, finds the places of each item,
+# and picks 5 cases for each item: on different charts first, with the
+# fewest other items near the place. A case is a view of 512 x 384 px at
+# the largest zoom of the chart's band, centered on the place. The output
+# folder (default zig-out/catalogue) gets one archive for each chart with
+# the tiles of its cases, and index.json. A newer NOAA edition is used,
+# and the log names each change of edition and of coverage. A change does
+# not fail the build.
+#
+# A symbol that is drawn only inside a line style or a pattern gets the
+# cases of that line style or pattern, marked "in": the ID of the
+# container.
+#
+# Environment: TILE57 is the tile57 program (default zig-out/bin/tile57).
+
+set root [file dirname [file dirname [file normalize [info script]]]]
+set tile57 [expr {[info exists env(TILE57)] && $env(TILE57) ne "" ? $env(TILE57) : [file join $root zig-out bin tile57]}]
+set noaa https://charts.noaa.gov/ENCs
+set need 5
+# The view of one case, in px.
+set viewW 512
+set viewH 384
+
+proc die {msg} {puts stderr "catalogue-cases: $msg"; exit 1}
+proc log {msg} {puts "catalogue-cases: $msg"; flush stdout}
+
+# ---- the index ------------------------------------------------------------
+
+# Runs `tile57 cases index` on the charts, 40 at a time, and gives the
+# lines of its output.
+proc runIndex {paths args} {
+    global tile57
+    set out {}
+    for {set i 0} {$i < [llength $paths]} {incr i 40} {
+        set chunk [lrange $paths $i [expr {$i + 39}]]
+        append out [exec -ignorestderr $tile57 cases index {*}$args {*}$chunk] \n
+    }
+    split $out \n
+}
+
+proc findCells {dirs} {
+    set out {}
+    foreach d $dirs {
+        foreach f [split [exec find -L $d -name *.000] \n] {if {$f ne ""} {lappend out $f}}
+    }
+    lsort $out
+}
+
+# A chart is on the East Coast when the center of its box is in
+# 82 W..66 W and 24 N..45.5 N.
+proc east {box} {
+    lassign $box w s e n
+    set lon [expr {($w + $e) / 2.0}]
+    set lat [expr {($s + $n) / 2.0}]
+    expr {$lon >= -82 && $lon <= -66 && $lat >= 24 && $lat <= 45.5}
+}
+
+# ---- the catalogue --------------------------------------------------------
+
+# Gives a dict: items -> list of "kind:ID", refs -> "s:SYM" -> containers.
+proc readCatalogue {dir} {
+    set items {}
+    foreach f [lsort [glob -nocomplain -directory [file join $dir Symbols] *.svg]] {
+        lappend items s:[file rootname [file tail $f]]
+    }
+    set refs [dict create]
+    foreach {sub kind} {LineStyles l AreaFills p} {
+        foreach f [lsort [glob -nocomplain -directory [file join $dir $sub] *.xml]] {
+            set id [file rootname [file tail $f]]
+            lappend items $kind:$id
+            set ch [open $f]; set x [read $ch]; close $ch
+            foreach {- sym} [regexp -all -inline {<symbol reference="([^"]+)"} $x] {
+                if {[dict exists $refs s:$sym] && "$kind:$id" in [dict get $refs s:$sym]} continue
+                dict lappend refs s:$sym $kind:$id
+            }
+        }
+    }
+    if {![llength $items]} {die "no catalogue in $dir: give the PortrayalCatalog folder"}
+    dict create items $items refs $refs
+}
+
+# The reason of an item with no case. A display item is drawn by the
+# chart display, not by a feature. A variant has a sibling with a case:
+# the same letters with other digits. Any other item is absent from the
+# NOAA charts.
+proc reason {key covered} {
+    set id [string range $key 2 end]
+    if {[regexp {^(SCALEB|NORTHAR|OVERSC|CHCR|CHRV|EMCHCR|EMCHRV|CURSR|EBLVRM|ERBL|BLKADJ|DNGHIL|QUESMRK|EMQUESM|CHKSYM|NONHODAT|EMNOHO|INDHLT|ARCSLN|EMARCSL|SCLBDY)} $id]} {
+        return display-drawn
+    }
+    regexp {^([A-Z]+)} $id -> stem
+    if {[string length $stem] >= 4} {
+        set kind [string index $key 0]
+        foreach k $covered {
+            if {[string index $k 0] eq $kind && [regexp "^.:${stem}\[0-9\]" $k]} {return variant}
+        }
+    }
+    return absent
+}
+
+# ---- select ---------------------------------------------------------------
+
+proc select {argv} {
+    global need root
+    set out [file join $root docs catalogue cases-manifest.json]
+    set catalog ""
+    set dirs {}
+    for {set i 0} {$i < [llength $argv]} {incr i} {
+        set a [lindex $argv $i]
+        switch -- $a {
+            -o {set out [lindex $argv [incr i]]}
+            -catalog {set catalog [lindex $argv [incr i]]}
+            default {lappend dirs $a}
+        }
+    }
+    if {$catalog eq "" || ![llength $dirs]} {die "use: select -catalog DIR ENC_DIR... ?-o FILE?"}
+    set cat [readCatalogue $catalog]
+    set U [dict get $cat items]
+    set paths [findCells $dirs]
+    log "index [llength $paths] charts"
+    set meta [dict create]
+    set cnt [dict create]
+    set total [dict create]
+    foreach k $U {dict set total $k 0}
+    set skip 0
+    foreach line [runIndex $paths] {
+        set f [split $line \t]
+        switch -- [lindex $f 0] {
+            C {
+                lassign $f - name ed up scale w s e n
+                # A chart in two folders counts one time.
+                set skip [dict exists $meta $name]
+                if {$skip} continue
+                dict set meta $name [list $ed $up $scale [list $w $s $e $n]]
+                dict set cnt $name {}
+            }
+            I {
+                if {$skip} continue
+                lassign $f - name kind id n
+                set k $kind:$id
+                if {![dict exists $total $k]} continue
+                dict set cnt $name $k $n
+                dict incr total $k $n
+            }
+        }
+    }
+    set want [dict create]
+    foreach k $U {dict set want $k [expr {min($need, [dict get $total $k])}]}
+    set have [dict create]
+    foreach k $U {dict set have $k 0}
+    set chosen {}
+    set cells [lsort [dict keys $cnt]]
+    while 1 {
+        set best ""; set bestScore 0
+        foreach c $cells {
+            if {[dict exists $have chosen:$c]} continue
+            set g 0
+            dict for {k n} [dict get $cnt $c] {
+                set left [expr {[dict get $want $k] - [dict get $have $k]}]
+                if {$left > 0} {incr g [expr {min($n, $left)}]}
+            }
+            if {$g == 0} continue
+            set cost [expr {[east [lindex [dict get $meta $c] 3]] ? 1.0 : 3.0}]
+            set sc [expr {$g / $cost}]
+            if {$sc > $bestScore} {set best $c; set bestScore $sc}
+        }
+        if {$best eq ""} break
+        lappend chosen $best
+        dict set have chosen:$best 1
+        dict for {k n} [dict get $cnt $best] {
+            dict set have $k [expr {min([dict get $want $k], [dict get $have $k] + $n)}]
+        }
+    }
+    # Take out each chart that adds nothing, the last one first.
+    foreach c [lreverse $chosen] {
+        set h [dict create]
+        foreach d $chosen {
+            if {$d eq $c} continue
+            dict for {k n} [dict get $cnt $d] {dict incr h $k $n}
+        }
+        set ok 1
+        foreach k $U {
+            set got [expr {[dict exists $h $k] ? min($need, [dict get $h $k]) : 0}]
+            if {$got < [dict get $want $k]} {set ok 0; break}
+        }
+        if {$ok} {set chosen [lsearch -all -inline -not -exact $chosen $c]}
+    }
+    set chosen [lsort $chosen]
+    # The coverage of the chosen charts.
+    set h [dict create]
+    foreach k $U {dict set h $k 0}
+    foreach c $chosen {dict for {k n} [dict get $cnt $c] {dict incr h $k $n}}
+    set covered [lmap k $U {if {[dict get $h $k] == 0} continue; set k}]
+    log "measure the zips of [llength $chosen] charts"
+    set rows {}
+    set bytes 0
+    foreach c $chosen {
+        lassign [dict get $meta $c] ed up scale box
+        set z [zipSize $c]
+        incr bytes $z
+        lappend rows [format {    {"name": "%s", "edition": "%s", "update": "%s", "scale": %d, "east": %s, "zip_bytes": %d}} \
+            $c $ed $up $scale [expr {[east $box] ? "true" : "false"}] $z]
+    }
+    set items {}
+    set tally [dict create five 0 some 0 contained 0 none 0]
+    set none {}
+    set refs [dict get $cat refs]
+    foreach k $U {
+        set n [expr {min($need, [dict get $h $k])}]
+        lassign [split $k :] kind id
+        if {$n > 0} {
+            dict incr tally [expr {$n == $need ? "five" : "some"}]
+            lappend items [format {    {"kind": "%s", "id": "%s", "cases": %d}} $kind $id $n]
+            continue
+        }
+        set in ""
+        if {[dict exists $refs $k]} {
+            foreach c [dict get $refs $k] {
+                if {[dict get $h $c] > 0} {set in $c; break}
+            }
+        }
+        if {$in ne ""} {
+            dict incr tally contained
+            lappend items [format {    {"kind": "%s", "id": "%s", "cases": %d, "in": "%s"}} $kind $id [expr {min($need, [dict get $h $in])}] $in]
+            continue
+        }
+        dict incr tally none
+        lappend none [format {    {"kind": "%s", "id": "%s", "reason": "%s"}} $kind $id [reason $k $covered]]
+    }
+    file mkdir [file dirname $out]
+    set ch [open $out w]
+    puts $ch "\{"
+    puts $ch {  "note": "Written by scripts/catalogue-cases.sh select. The charts come from the NOAA ENC site. Kinds: s symbol, l line style, p pattern.",}
+    puts $ch [format {  "need": %d,} $need]
+    puts $ch [format {  "items": %d,} [llength $U]]
+    puts $ch [format {  "coverage": {"five": %d, "some": %d, "contained": %d, "none": %d},} \
+        [dict get $tally five] [dict get $tally some] [dict get $tally contained] [dict get $tally none]]
+    puts $ch [format {  "download_bytes": %d,} $bytes]
+    puts $ch "  \"charts\": \["
+    puts $ch [join $rows ",\n"]
+    puts $ch "  \],"
+    puts $ch "  \"covered\": \["
+    puts $ch [join $items ",\n"]
+    puts $ch "  \],"
+    puts $ch "  \"uncovered\": \["
+    puts $ch [join $none ",\n"]
+    puts $ch "  \]"
+    puts $ch "\}"
+    close $ch
+    log "[llength $chosen] charts, [format %.1f [expr {$bytes / 1e6}]] MB of zips; items: [dict get $tally five] with $need cases, [dict get $tally some] with fewer, [dict get $tally contained] inside a line style or pattern, [dict get $tally none] with none"
+    log "wrote $out"
+}
+
+proc zipSize {cell} {
+    global noaa
+    set h [exec curl -sIL $noaa/$cell.zip]
+    set n 0
+    foreach {- v} [regexp -all -inline -nocase {content-length:\s*(\d+)} $h] {set n $v}
+    return $n
+}
+
+# ---- the manifest ---------------------------------------------------------
+
+# Reads the lines of the manifest that select writes: one object for each
+# line.
+proc readManifest {path} {
+    set ch [open $path]; set text [read $ch]; close $ch
+    set charts {}; set items {}
+    foreach line [split $text \n] {
+        if {[regexp {"name": "([^"]+)", "edition": "([^"]*)", "update": "([^"]*)", "scale": (\d+)} $line -> n e u s]} {
+            lappend charts [list $n $e $u $s]
+        } elseif {[regexp {"kind": "(.)", "id": "([^"]+)", "cases": (\d+)(?:, "in": "([^"]+)")?} $line -> k id c in]} {
+            lappend items [list $k:$id $c $in]
+        }
+    }
+    list $charts $items
+}
+
+# ---- pmtiles --------------------------------------------------------------
+
+proc uvarints {bytes} {
+    set out {}
+    set v 0; set s 0
+    binary scan $bytes cu* bs
+    foreach b $bs {
+        set v [expr {$v | (($b & 0x7f) << $s)}]
+        incr s 7
+        if {$b < 0x80} {lappend out $v; set v 0; set s 0}
+    }
+    return $out
+}
+
+proc varint {v} {
+    set out ""
+    while {$v >= 0x80} {
+        append out [binary format c [expr {($v & 0x7f) | 0x80}]]
+        set v [expr {$v >> 7}]
+    }
+    append out [binary format c $v]
+}
+
+proc unpack {bytes comp} {
+    switch -- $comp {
+        1 {return $bytes}
+        2 {return [zlib gunzip $bytes]}
+        default {die "an archive directory with compression $comp"}
+    }
+}
+
+proc pack {bytes comp} {
+    expr {$comp == 2 ? [zlib gzip $bytes] : $bytes}
+}
+
+# Reads an archive. Gives a dict: ch (the channel), head (the 127 bytes),
+# comp, meta (the raw metadata), and tiles (tile id -> {offset length}).
+proc pmOpen {path} {
+    set ch [open $path rb]
+    set head [read $ch 127]
+    if {[string range $head 0 6] ne "PMTiles"} {die "$path is not a PMTiles archive"}
+    binary scan $head x8wu8 v
+    lassign $v rdo rdl mo ml lo ll dato datl
+    binary scan $head x97cu comp
+    seek $ch $mo; set meta [read $ch $ml]
+    set tiles [dict create]
+    set stack [list [list $rdo $rdl]]
+    while {[llength $stack]} {
+        lassign [lindex $stack end] off len
+        set stack [lrange $stack 0 end-1]
+        seek $ch $off
+        set vs [uvarints [unpack [read $ch $len] $comp]]
+        set n [lindex $vs 0]
+        set ids [lrange $vs 1 $n]
+        set runs [lrange $vs [expr {$n + 1}] [expr {2 * $n}]]
+        set lens [lrange $vs [expr {2 * $n + 1}] [expr {3 * $n}]]
+        set offs [lrange $vs [expr {3 * $n + 1}] [expr {4 * $n}]]
+        set id 0; set prev 0
+        for {set i 0} {$i < $n} {incr i} {
+            incr id [lindex $ids $i]
+            set l [lindex $lens $i]
+            set o [lindex $offs $i]
+            set o [expr {$o == 0 && $i > 0 ? $prev + [lindex $lens [expr {$i - 1}]] : $o - 1}]
+            set prev $o
+            set r [lindex $runs $i]
+            if {$r == 0} {
+                lappend stack [list [expr {$lo + $o}] $l]
+            } else {
+                for {set j 0} {$j < $r} {incr j} {dict set tiles [expr {$id + $j}] [list [expr {$dato + $o}] $l]}
+            }
+        }
+    }
+    dict create ch $ch head $head comp $comp meta $meta tiles $tiles
+}
+
+# Writes an archive with the tiles `ids` of the open archive `src`. Gives
+# the count of the tiles.
+proc pmWrite {src ids path} {
+    set ch [dict get $src ch]
+    set comp [dict get $src comp]
+    set data ""
+    set dir {}
+    foreach id [lsort -integer -unique $ids] {
+        if {![dict exists $src tiles $id]} continue
+        lassign [dict get $src tiles $id] off len
+        seek $ch $off
+        lappend dir [list $id [string length $data] $len]
+        append data [read $ch $len]
+    }
+    set n [llength $dir]
+    set raw [varint $n]
+    set last 0
+    foreach e $dir {append raw [varint [expr {[lindex $e 0] - $last}]]; set last [lindex $e 0]}
+    foreach e $dir {append raw [varint 1]}
+    foreach e $dir {append raw [varint [lindex $e 2]]}
+    set i 0
+    foreach e $dir {
+        append raw [varint [expr {$i == 0 ? [lindex $e 1] + 1 : 0}]]
+        incr i
+    }
+    set rootDir [pack $raw $comp]
+    set meta [dict get $src meta]
+    set rdo 127
+    set mo [expr {$rdo + [string length $rootDir]}]
+    set dato [expr {$mo + [string length $meta]}]
+    set head [dict get $src head]
+    set fields [binary format wu11 [list $rdo [string length $rootDir] $mo [string length $meta] \
+        $dato 0 $dato [string length $data] $n $n $n]]
+    set head "[string range $head 0 7]$fields[string range $head 96 end]"
+    set out [open $path wb]
+    puts -nonewline $out $head$rootDir$meta$data
+    close $out
+    return $n
+}
+
+# The PMTiles id of tile z/x/y: the tiles of the zooms before z, then the
+# Hilbert index.
+proc tileId {z x y} {
+    set acc 0
+    for {set i 0} {$i < $z} {incr i} {incr acc [expr {1 << (2 * $i)}]}
+    set n [expr {1 << $z}]
+    set d 0
+    for {set s [expr {$n >> 1}]} {$s > 0} {set s [expr {$s >> 1}]} {
+        set rx [expr {($x & $s) > 0}]
+        set ry [expr {($y & $s) > 0}]
+        incr d [expr {$s * $s * ((3 * $rx) ^ $ry)}]
+        if {!$ry} {
+            if {$rx} {set x [expr {$n - 1 - $x}]; set y [expr {$n - 1 - $y}]}
+            lassign [list $y $x] x y
+        }
+    }
+    expr {$acc + $d}
+}
+
+# The world px of lon/lat at zoom z, with 512 px tiles.
+proc worldPx {lon lat z} {
+    set size [expr {512.0 * (1 << $z)}]
+    set x [expr {($lon + 180.0) / 360.0 * $size}]
+    set r [expr {$lat * acos(-1) / 180.0}]
+    set y [expr {(1.0 - log(tan($r) + 1.0 / cos($r)) / acos(-1)) / 2.0 * $size}]
+    list $x $y
+}
+
+# The largest zoom of the band of a compilation scale, as the bake uses
+# it, at most 16.
+proc bandMax {scale} {
+    foreach {lim z} {22000 16 90000 13 350000 11 1500000 9} {
+        if {$scale > 0 && $scale <= $lim} {return $z}
+    }
+    if {$scale == 0} {return 13}
+    return 7
+}
+
+# ---- build ----------------------------------------------------------------
+
+proc build {argv} {
+    global root env noaa tile57 need viewW viewH
+    set out [file join $root zig-out catalogue]
+    set cache [expr {[info exists env(CATALOGUE_CACHE)] && $env(CATALOGUE_CACHE) ne "" ? $env(CATALOGUE_CACHE) : [file join $env(HOME) .cache tile57-catalogue]}]
+    set manifest [file join $root docs catalogue cases-manifest.json]
+    set jobs 4
+    for {set i 0} {$i < [llength $argv]} {incr i} {
+        set a [lindex $argv $i]
+        switch -- $a {
+            -o {set out [lindex $argv [incr i]]}
+            -cache {set cache [lindex $argv [incr i]]}
+            -j {set jobs [lindex $argv [incr i]]}
+            -manifest {set manifest [lindex $argv [incr i]]}
+            default {die "use: build ?-o OUT? ?-cache DIR? ?-j N? ?-manifest FILE?"}
+        }
+    }
+    if {![file executable $tile57]} {die "no program $tile57: run zig build, or set TILE57"}
+    lassign [readManifest $manifest] charts items
+    set zips [file join $cache zips]
+    set enc [file join $cache enc]
+    file mkdir $zips $enc
+    # 1. Download each zip that NOAA changed, and unpack it.
+    set got 0
+    foreach c $charts {
+        set name [lindex $c 0]
+        set zip [file join $zips $name.zip]
+        set args [list -sfL -o $zip.part]
+        if {[file exists $zip]} {lappend args -z $zip}
+        if {[catch {exec curl {*}$args $noaa/$name.zip} err]} {
+            log "download of $name failed: $err"
+        } elseif {[file exists $zip.part] && [file size $zip.part] > 0} {
+            file rename -force $zip.part $zip
+            file delete -force [file join $enc ENC_ROOT $name]
+            incr got
+        }
+        file delete -force $zip.part
+        if {![file exists [file join $enc ENC_ROOT $name]] && [file exists $zip]} {
+            exec unzip -qo $zip -d $enc
+        }
+    }
+    log "[llength $charts] charts, $got downloaded"
+    # 2. Bake them.
+    set bake [file join $cache bake]
+    exec -ignorestderr $tile57 bake [file join $enc ENC_ROOT] -o $bake -j $jobs >@ stdout
+    # 3. Index the places, and compare each edition with the manifest.
+    set paths [findCells [list [file join $enc ENC_ROOT]]]
+    set scale [dict create]
+    set places [dict create]
+    set byCell [dict create]
+    set inManifest [dict create]
+    foreach c $charts {dict set inManifest [lindex $c 0] [lrange $c 1 2]}
+    foreach line [runIndex $paths --instances --max 200] {
+        set f [split $line \t]
+        switch -- [lindex $f 0] {
+            C {
+                lassign $f - name ed up sc
+                dict set scale $name $sc
+                if {[dict exists $inManifest $name] && [dict get $inManifest $name] ne [list $ed $up]} {
+                    lassign [dict get $inManifest $name] e u
+                    log "$name: edition $e update $u in the manifest, edition $ed update $up from NOAA"
+                }
+            }
+            X {
+                lassign $f - name kind id lon lat scamin prim variant
+                dict lappend places $kind:$id [list $name $lon $lat $variant]
+                dict lappend byCell $name [list $lon $lat]
+            }
+            F {log "a chart did not index: [join [lrange $f 1 end] { }]"}
+        }
+    }
+    # The clutter of a place: the places of all items in its cell of a
+    # grid of 256 px, and in the 8 cells around it.
+    set grid [dict create]
+    dict for {name pts} $byCell {
+        set z [bandMax [dict get $scale $name]]
+        foreach p $pts {
+            lassign [worldPx {*}$p $z] x y
+            dict incr grid "$name [expr {int($x / 256)}] [expr {int($y / 256)}]"
+        }
+    }
+    # 4. Pick the cases.
+    set cases [dict create]
+    foreach it $items {
+        lassign $it key wantN in
+        if {$in ne ""} continue
+        set cand {}
+        foreach p [expr {[dict exists $places $key] ? [dict get $places $key] : {}}] {
+            lassign $p name lon lat variant
+            set z [bandMax [dict get $scale $name]]
+            lassign [worldPx $lon $lat $z] x y
+            set gx [expr {int($x / 256)}]; set gy [expr {int($y / 256)}]
+            set clutter 0
+            foreach dx {-1 0 1} {
+                foreach dy {-1 0 1} {
+                    set g "$name [expr {$gx + $dx}] [expr {$gy + $dy}]"
+                    if {[dict exists $grid $g]} {incr clutter [dict get $grid $g]}
+                }
+            }
+            lappend cand [list $clutter $name $lon $lat $variant $z]
+        }
+        set cand [lsort -index 0 -integer [lsort -index 2 -real [lsort -index 1 $cand]]]
+        # Different charts first.
+        set pick {}
+        set used {}
+        foreach pass {0 1} {
+            foreach c $cand {
+                if {[llength $pick] >= $need} break
+                if {$c in $pick} continue
+                if {$pass == 0 && [lindex $c 1] in $used} continue
+                lappend pick $c
+                lappend used [lindex $c 1]
+            }
+        }
+        if {[llength $pick] != $wantN} {log "coverage: $key has [llength $pick] cases, the manifest has $wantN"}
+        dict set cases $key $pick
+    }
+    # 5. The archives: the tiles of the views of each chart.
+    file mkdir $out
+    set tiles [dict create]
+    dict for {key pick} $cases {
+        foreach c $pick {
+            lassign $c - name lon lat variant z
+            lassign [worldPx $lon $lat $z] x y
+            set x0 [expr {int(floor(($x - $viewW / 2.0) / 512))}]
+            set x1 [expr {int(floor(($x + $viewW / 2.0) / 512))}]
+            set y0 [expr {int(floor(($y - $viewH / 2.0) / 512))}]
+            set y1 [expr {int(floor(($y + $viewH / 2.0) / 512))}]
+            for {set tx $x0} {$tx <= $x1} {incr tx} {
+                for {set ty $y0} {$ty <= $y1} {incr ty} {dict lappend tiles $name [tileId $z $tx $ty]}
+            }
+        }
+    }
+    set bytes 0
+    set ntiles 0
+    foreach f [glob -nocomplain -directory $out *.pmtiles] {file delete $f}
+    dict for {name ids} $tiles {
+        set path [file join $bake $name $name.pmtiles]
+        if {![file exists $path]} {log "no archive for $name"; continue}
+        set src [pmOpen $path]
+        incr ntiles [pmWrite $src $ids [file join $out $name.pmtiles]]
+        close [dict get $src ch]
+        incr bytes [file size [file join $out $name.pmtiles]]
+    }
+    # 6. The index.
+    set rows {}
+    foreach it $items {
+        lassign $it key wantN in
+        set src [expr {$in eq "" ? $key : $in}]
+        set pick [expr {[dict exists $cases $src] ? [dict get $cases $src] : {}}]
+        lassign [split $key :] kind id
+        set cs {}
+        foreach c $pick {
+            lassign $c - name lon lat variant z
+            lappend cs [format {{"chart": "%s", "archive": "%s.pmtiles", "lon": %.6f, "lat": %.6f, "zoom": %d, "variant": "%s", "source": "Source: NOAA ENC %s"}} \
+                $name $name $lon $lat $z $variant $name]
+        }
+        set inField [expr {$in eq "" ? "" : [format {, "in": "%s"} [string range $in 2 end]]}]
+        set kindName [dict get {s symbol l linestyle p pattern} $kind]
+        lappend rows [format {  {"kind": "%s", "id": "%s"%s, "cases": [%s]}} $kindName $id $inField [join $cs ", "]]
+    }
+    set ch [open [file join $out index.json] w]
+    puts $ch "\[\n[join $rows ",\n"]\n\]"
+    close $ch
+    log "[dict size $tiles] archives, $ntiles tiles, [format %.1f [expr {$bytes / 1e6}]] MB in $out"
+}
+
+switch -- [lindex $argv 0] {
+    select {select [lrange $argv 1 end]}
+    build {build [lrange $argv 1 end]}
+    default {die "use: catalogue-cases.sh select|build ..."}
+}

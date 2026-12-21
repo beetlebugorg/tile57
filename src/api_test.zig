@@ -332,3 +332,39 @@ test "enc.Builder writes a cell that bakes, and the archive holds its features" 
     try chart.queryPoint(-70.0, 30.0, 15, &cb);
     try testing.expect(!QueryClasses.has("LIGHTS"));
 }
+
+test "symbology.list gives every kind of item" {
+    const gpa = std.testing.allocator;
+    const json = try tile57.symbology.list(gpa);
+    defer gpa.free(json);
+    const parsed = try std.json.parseFromSlice(std.json.Value, gpa, json, .{});
+    defer parsed.deinit();
+    const o = parsed.value.object;
+    try std.testing.expect(o.get("symbols").?.array.items.len > 700);
+    try std.testing.expect(o.get("linestyles").?.array.items.len > 50);
+    try std.testing.expect(o.get("patterns").?.array.items.len > 20);
+    try std.testing.expect(o.get("colors").?.object.get("night").?.array.items.len > 60);
+    try std.testing.expect(o.get("px_per_mm").?.float > 0);
+    const rgb = o.get("colors").?.object.get("day").?.array.items[0].object.get("rgb").?;
+    try std.testing.expectEqual(@as(usize, 3), rgb.array.items.len);
+}
+
+test "symbology.png draws each kind, and gives null for an unknown ID" {
+    const gpa = std.testing.allocator;
+    const sig = "\x89PNG\r\n\x1a\n";
+    const items = [_]tile57.symbology.Item{
+        .{ .kind = .symbol, .id = "BOYCAN11" },
+        .{ .kind = .linestyle, .id = "ACHARE51" },
+        .{ .kind = .pattern, .id = "DIAMOND1" },
+    };
+    for (items) |it| {
+        const png = (try tile57.symbology.png(gpa, it, .{ .palette = .night, .px_w = 120, .px_h = 80, .pixel_ratio = 2, .rotation_deg = 30, .curve = 0.3, .pivot = true, .bbox = true, .ground = "DEPDW" })).?;
+        defer gpa.free(png);
+        try std.testing.expect(std.mem.startsWith(u8, png, sig));
+        // The width and the height of the IHDR: the box times the ratio.
+        try std.testing.expectEqual(@as(u32, 240), std.mem.readInt(u32, png[16..20], .big));
+        try std.testing.expectEqual(@as(u32, 160), std.mem.readInt(u32, png[20..24], .big));
+    }
+    try std.testing.expect((try tile57.symbology.png(gpa, .{ .kind = .symbol, .id = "NOSUCH99" }, .{})) == null);
+    try std.testing.expectError(error.InvalidParams, tile57.symbology.png(gpa, .{ .kind = .pattern, .id = "DIAMOND1" }, .{ .scale = std.math.inf(f64) }));
+}

@@ -146,3 +146,42 @@ test "a sprite pixel_ratio past the limit gives BADARG" {
     try eq(c.TILE57_OK, c.tile57_render_symbol_run(null, "SOUNDG11", std.math.nan(f64), c.TILE57_SCHEME_DAY, &rgba, &w, &h, &e));
     if (rgba != null) c.tile57_free(rgba);
 }
+
+test "tile57_symbology_png checks its parameters" {
+    var e = noErr();
+    var out: [*c]u8 = @ptrFromInt(0x10);
+    var n: usize = 7;
+    var p: c.tile57_symbology_params = undefined;
+    c.tile57_symbology_params_defaults(&p);
+    // The good control: a symbol on the defaults.
+    try eq(c.TILE57_OK, c.tile57_symbology_png(c.TILE57_SYMBOLOGY_SYMBOL, "BOYCAN11", &p, &out, &n, &e));
+    try testing.expect(out != null and n > 8);
+    c.tile57_free(out);
+    // An unknown ID is OK with no bytes.
+    try eq(c.TILE57_OK, c.tile57_symbology_png(c.TILE57_SYMBOLOGY_SYMBOL, "NOSUCH99", &p, &out, &n, &e));
+    try testing.expect(out == null and n == 0);
+    // Each bad value gives BADARG, and the outs stay defined.
+    var bad = p;
+    bad.scale = std.math.nan(f64);
+    try eq(c.TILE57_ERR_BADARG, c.tile57_symbology_png(c.TILE57_SYMBOLOGY_SYMBOL, "BOYCAN11", &bad, &out, &n, &e));
+    try testing.expect(out == null and n == 0);
+    bad = p;
+    bad.px_w = 5000;
+    try eq(c.TILE57_ERR_BADARG, c.tile57_symbology_png(c.TILE57_SYMBOLOGY_PATTERN, "DIAMOND1", &bad, &out, &n, &e));
+    bad = p;
+    bad.pixel_ratio = 17;
+    try eq(c.TILE57_ERR_BADARG, c.tile57_symbology_png(c.TILE57_SYMBOLOGY_LINESTYLE, "ACHARE51", &bad, &out, &n, &e));
+    bad = p;
+    bad.palette = 7;
+    try eq(c.TILE57_ERR_BADARG, c.tile57_symbology_png(c.TILE57_SYMBOLOGY_SYMBOL, "BOYCAN11", &bad, &out, &n, &e));
+    bad = p;
+    bad.ground = "";
+    try eq(c.TILE57_ERR_BADARG, c.tile57_symbology_png(c.TILE57_SYMBOLOGY_SYMBOL, "BOYCAN11", &bad, &out, &n, &e));
+    try eq(c.TILE57_ERR_BADARG, c.tile57_symbology_png(9, "BOYCAN11", &p, &out, &n, &e));
+    try eq(c.TILE57_ERR_BADARG, c.tile57_symbology_png(c.TILE57_SYMBOLOGY_SYMBOL, null, &p, &out, &n, &e));
+    try eq(c.TILE57_ERR_BADARG, c.tile57_symbology_png(c.TILE57_SYMBOLOGY_SYMBOL, "BOYCAN11", &p, null, &n, &e));
+    // The list.
+    try eq(c.TILE57_OK, c.tile57_symbology_list(&out, &n, &e));
+    try testing.expect(out != null and n > 1000);
+    c.tile57_free(out);
+}

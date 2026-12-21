@@ -178,6 +178,18 @@ pub fn printUsage() void {
         \\                          AreaFills, LineStyles, and ColorProfiles
         \\                          (default: embedded)
         \\
+        \\  tile57 cases index <cell.000>... [--instances] [--max N] [--rules DIR]
+        \\      Portray each chart and print, tab-separated, where each catalogue
+        \\      item draws: the symbols, the line styles, and the area patterns,
+        \\      with a count for each chart. --instances adds the positions, at
+        \\      most N for each item of a chart (default 50).
+        \\
+        \\  tile57 cases ground --index FILE [--manifest FILE] [-o FILE] <cell.000>...
+        \\      Give each catalogue item its typical ground as JSON: LANDA, or a
+        \\      depth band (DEPIT, DEPVS, DEPMS, DEPMD, DEPDW). The ground under
+        \\      the cases of the index comes first. An item of the manifest with
+        \\      no case gets the ground of the S-101 rules that draw it.
+        \\
         \\  tile57 realcheck <archives | kaps | mbtiles> <file | dir>... [--sample N]
         \\      Decode real chart files and print one line for each: every tile entry
         \\      of a .pmtiles, the raster of a .kap, or a tile sample of a .mbtiles.
