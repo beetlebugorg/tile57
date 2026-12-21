@@ -205,6 +205,19 @@ pub fn fontLooksValid(font: []const u8) bool {
     return @import("fontcheck.zig").looksValid(font);
 }
 
+/// True when `font` can draw `codepoint`. A font that fails `fontLooksValid`
+/// gives error.InvalidFont, and a code point above the Unicode range gives
+/// error.InvalidCodepoint.
+pub fn covers(gpa: Allocator, font: []const u8, codepoint: u32) !bool {
+    if (codepoint > 0x10FFFF) return error.InvalidCodepoint;
+    if (!fontLooksValid(font)) return error.InvalidFont;
+    var arena = std.heap.ArenaAllocator.init(gpa);
+    defer arena.deinit();
+    const one = [_]u21{@intCast(codepoint)};
+    var atlas = try build(arena.allocator(), font, &one, 32.0, 6);
+    return atlas.glyphs.count() > 0;
+}
+
 test {
     _ = @import("fontcheck.zig");
 }

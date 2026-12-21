@@ -213,11 +213,66 @@ pub const geometry = @import("geometry");
 /// MapLibre style generation: `style.json` builds a style.json, `style.Options`
 /// its inputs, `style.mariner` the S-52 display settings, `style.diff` the minimal
 /// mutation to retint/refilter, plus the color tables and line styles.
-pub const style = @import("style");
+pub const style = struct {
+    const mod = @import("style");
+    pub const SCHEMA_VERSION = mod.SCHEMA_VERSION;
+    pub const Options = mod.Options;
+    pub const json = mod.json;
+    pub const displayDenom = mod.displayDenom;
+    pub const displayDenomZ = mod.displayDenomZ;
+    pub const scaminDisplayZoom = mod.scaminDisplayZoom;
+    pub const scaminGateK = mod.scaminGateK;
+    pub const buildFromTemplate = mod.buildFromTemplate;
+    pub const buildFromTemplateScamin = mod.buildFromTemplateScamin;
+    pub const diff = mod.diff;
+    pub const mariner = mod.mariner;
+    pub const colorTablesJson = mod.colorTablesJson;
+    pub const LineStyleSrc = mod.LineStyleSrc;
+    pub const Dash = mod.Dash;
+    pub const PlacedSym = mod.PlacedSym;
+    pub const ParsedLine = mod.ParsedLine;
+    pub const parseLineStyle = mod.parseLineStyle;
+    pub const linestylesJson = mod.linestylesJson;
+    /// True when `font` can draw `codepoint`.
+    pub const fontCovers = sprite.glyph.covers;
+    /// True when the label face of the library can draw `codepoint`.
+    pub fn labelFontCovers(gpa: std.mem.Allocator, codepoint: u32) !bool {
+        return sprite.glyph.covers(gpa, render.font.notosans, codepoint);
+    }
+};
 /// The S-52 mariner display settings model (`style.mariner.Settings`).
 pub const Mariner = style.mariner.Settings;
 /// S-101 sprite + area-fill pattern atlases (SVG raster).
-pub const sprite = @import("sprite");
+pub const sprite = struct {
+    const mod = @import("sprite");
+    pub const glyph = mod.glyph;
+    pub const glyphpbf = mod.glyphpbf;
+    pub const px_per_unit = mod.px_per_unit;
+    pub const sprite_atlas_width = mod.sprite_atlas_width;
+    pub const SvgSrc = mod.SvgSrc;
+    pub const CellRect = mod.CellRect;
+    pub const Atlas = mod.Atlas;
+    pub const spriteAtlas = mod.spriteAtlas;
+    pub const AreaFillSrc = mod.AreaFillSrc;
+    pub const patternAtlas = mod.patternAtlas;
+    pub const mln_drawn_scale = mod.mln_drawn_scale;
+    pub const mlnPpm = mod.mlnPpm;
+    pub const spriteMln = mod.spriteMln;
+    pub const spriteMlnOpts = mod.spriteMlnOpts;
+    pub const RunImage = mod.RunImage;
+    pub const renderSymbolRun = mod.renderSymbolRun;
+    pub const parseSymbol = mod.parseSymbol;
+    pub const CatalogStore = mod.CatalogStore;
+    /// Render one comma-joined symbol run (such as "SOUNDG11,SOUNDG53") to a
+    /// pivot-centred RGBA image, from the embedded catalogue (`catalog_dir`
+    /// empty) or an on-disk one. `css_name` selects the palette stylesheet.
+    /// Null when the run names no known symbol.
+    pub const symbolRun = bundle.symbolRunImage;
+    /// The palette stylesheets for `symbolRun`.
+    pub const day_css = bundle.DEFAULT_CSS;
+    pub const dusk_css = bundle.DUSK_CSS;
+    pub const night_css = bundle.NIGHT_CSS;
+};
 
 // ---- Tiling / encoding -----------------------------------------------------
 pub const mvt = @import("tiles").mvt; // Mapbox Vector Tile encode/decode
@@ -271,10 +326,12 @@ fn expectAllDecls(comptime Mod: type, comptime Curated: type) void {
     }
 }
 
-// Checked at each compile of the root: the curated render
-// struct holds every member of its module.
+// Checked at each compile of the root: the curated render, style, and sprite
+// structs hold every member of their module.
 comptime {
     expectAllDecls(@import("render"), render);
+    expectAllDecls(@import("style"), style);
+    expectAllDecls(@import("sprite"), sprite);
 }
 
 // ---- Raw formats (advanced) ------------------------------------------------

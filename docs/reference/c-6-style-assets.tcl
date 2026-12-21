@@ -74,7 +74,17 @@ command tile57_render_symbol_run {
     status TILE57_ERR_NOMEM {An allocation failed.}
     see {tile57_bake_sprite_mln}
     zig {
-        none {The public Zig module has no form of this function.}
+        function {tile57.sprite.symbolRun}
+        errors tile57.sprite.symbolRun {AccessDenied AntivirusInterference BadPathName Canceled ConnectionResetByPeer DeviceBusy FileBusy FileLocksUnsupported FileNotFound FileTooBig InputOutput IsDir LockViolation MissingCss NameTooLong NetworkNotFound NoDevice NoSpaceLeft NotDir NotOpenForReading OutOfMemory PathAlreadyExists PermissionDenied PipeBusy ProcessFdQuotaExceeded ReadOnlyFileSystem SocketUnconnected StreamTooLong SymLinkLoop SystemFdQuotaExceeded SystemResources Unexpected WouldBlock}
+        synopsis {pub fn sprite.symbolRun(io: std.Io, a: Allocator, catalog_dir: []const u8, css_name: []const u8, run: []const u8, ratio: f64) !?RunImage}
+        description {The call draws one comma-joined run of symbols to a pivot-centred RGBA image. CSS_NAME selects the palette: `sprite.day_css`, `sprite.dusk_css`, or `sprite.night_css`. Null means that the run names no known symbol. Free `rgba` with the allocator of the call.}
+        code {
+            fn drawRun() !void {
+                const img = (try tile57.sprite.symbolRun(io, gpa, "", tile57.sprite.day_css, "SOUNDG11,SOUNDG53", 2)) orelse return;
+                defer gpa.free(img.rgba);
+                std.debug.print("{d}x{d}\n", .{ img.w, img.h });
+            }
+        }
     }
 }
 
@@ -176,7 +186,15 @@ command tile57_font_covers {
     status TILE57_ERR_BADARG {An argument is NULL.}
     see {tile57_label_font_covers tile57_bake_glyph_sdf_codepoints}
     zig {
-        none {The public Zig module has no form of this function. Build an atlas with `tile57.sprite.glyph.build`, and look up each code point in its field `glyphs`.}
+        function {tile57.style.fontCovers}
+        errors tile57.style.fontCovers {InvalidCodepoint InvalidFont OutOfMemory}
+        synopsis {pub fn style.fontCovers(gpa: Allocator, font: []const u8, codepoint: u32) !bool}
+        description {The call is true when FONT can draw CODEPOINT. A font that fails the checks of the rasterizer gives `InvalidFont`, and a code point above U+10FFFF gives `InvalidCodepoint`.}
+        code {
+            fn covers(font: []const u8) !bool {
+                return tile57.style.fontCovers(gpa, font, 0x00E9);
+            }
+        }
     }
 }
 
@@ -191,7 +209,15 @@ command tile57_label_font_covers {
     status TILE57_ERR_BADARG {OUT is NULL.}
     see {tile57_font_covers tile57_chart_languages}
     zig {
-        none {The public Zig module has no form of this function. Build an atlas of `tile57.render.font.notosans` with `tile57.sprite.glyph.build`, and look up each code point in its field `glyphs`.}
+        function {tile57.style.labelFontCovers}
+        errors tile57.style.labelFontCovers {InvalidCodepoint InvalidFont OutOfMemory}
+        synopsis {pub fn style.labelFontCovers(gpa: Allocator, codepoint: u32) !bool}
+        description {The call is true when the label face of the library can draw CODEPOINT.}
+        code {
+            fn labelCovers() !bool {
+                return tile57.style.labelFontCovers(gpa, 0x00E9);
+            }
+        }
     }
 }
 

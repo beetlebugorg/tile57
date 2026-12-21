@@ -1991,7 +1991,7 @@ export fn tile57_render_symbol_run(
     const cd = spanOpt(catalog_dir) orelse "";
     if (pixel_ratio > MAX_PIXEL_RATIO) return failWith(err, .badarg, bad_ratio);
     const ratio = if (pixel_ratio > 0) pixel_ratio else 1;
-    const img = bundle.symbolRunImage(sharedIo(), gpa, cd, svgCssFor(scheme), std.mem.span(r), ratio) catch |e| return fail(err, e);
+    const img = api.sprite.symbolRun(sharedIo(), gpa, cd, svgCssFor(scheme), std.mem.span(r), ratio) catch |e| return fail(err, e);
     if (img) |i| {
         // Through the export-header convention (exportAlloc/tile57_free) like
         // every other buffer this ABI hands out; the engine copy is freed here.
@@ -2080,12 +2080,7 @@ export fn tile57_label_font_covers(codepoint: u32, out: ?*bool, err: ?*CError) c
     const o = out orelse return failWith(err, .badarg, "out must not be null");
     o.* = false;
     if (codepoint > 0x10FFFF) return failWith(err, .badarg, "codepoint above the Unicode range");
-    var arena = std.heap.ArenaAllocator.init(gpa);
-    defer arena.deinit();
-    const one = [_]u21{@intCast(codepoint)};
-    const ft = @import("render").font;
-    var atlas = glyph_sdf.build(arena.allocator(), ft.notosans, &one, 32.0, 6) catch |e| return fail(err, e);
-    o.* = atlas.glyphs.count() > 0;
+    o.* = api.style.labelFontCovers(gpa, codepoint) catch |e| return fail(err, e);
     return OK;
 }
 
@@ -2104,11 +2099,7 @@ export fn tile57_font_covers(
     if (font_len > MAX_FONT_BYTES) return failWith(err, .badarg, "font_len is larger than the API accepts");
     if (codepoint > 0x10FFFF) return failWith(err, .badarg, "codepoint above the Unicode range");
     if (!glyph_sdf.fontLooksValid(fb[0..font_len])) return failWith(err, .parse, "font_bytes is not a font the rasterizer can read safely");
-    var arena = std.heap.ArenaAllocator.init(gpa);
-    defer arena.deinit();
-    const one = [_]u21{@intCast(codepoint)};
-    var atlas = glyph_sdf.build(arena.allocator(), fb[0..font_len], &one, 32.0, 6) catch |e| return fail(err, e);
-    o.* = atlas.glyphs.count() > 0;
+    o.* = api.style.fontCovers(gpa, fb[0..font_len], codepoint) catch |e| return fail(err, e);
     return OK;
 }
 

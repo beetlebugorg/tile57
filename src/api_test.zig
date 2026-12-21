@@ -251,3 +251,22 @@ test "render.mltTile draws a baked tile, and paints nothing for bytes that do no
     try testing.expectEqual(@as(usize, 0), Count.calls);
 }
 
+test "style.fontCovers and style.labelFontCovers" {
+    const font = tile57.render.font.notosans;
+    try testing.expect(try tile57.style.fontCovers(testing.allocator, font, 'A'));
+    try testing.expect(!try tile57.style.fontCovers(testing.allocator, font, 0xE000));
+    try testing.expectError(error.InvalidCodepoint, tile57.style.fontCovers(testing.allocator, font, 0x110000));
+    try testing.expectError(error.InvalidFont, tile57.style.fontCovers(testing.allocator, "not a font", 'A'));
+    try testing.expect(try tile57.style.labelFontCovers(testing.allocator, 'A'));
+    try testing.expectError(error.InvalidCodepoint, tile57.style.labelFontCovers(testing.allocator, 0x110000));
+}
+
+test "sprite.symbolRun draws a known run, and gives null for an unknown one" {
+    const io = testIo();
+    const img = (try tile57.sprite.symbolRun(io, testing.allocator, "", tile57.sprite.day_css, "SOUNDG11", 1)).?;
+    defer testing.allocator.free(img.rgba);
+    try testing.expect(img.w > 0 and img.h > 0);
+    try testing.expectEqual(@as(usize, img.w) * img.h * 4, img.rgba.len);
+    try testing.expect((try tile57.sprite.symbolRun(io, testing.allocator, "", tile57.sprite.day_css, "NOSUCHSYMBOL", 1)) == null);
+}
+
