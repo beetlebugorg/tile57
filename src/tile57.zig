@@ -339,6 +339,13 @@ pub const portray = struct {
     pub const cell = mod.portrayCellWith;
     /// Turn the warnings of the rules on stderr off (true) or on.
     pub const setQuiet = mod.setQuiet;
+    /// One thing that an instruction stream draws: a fill, a pattern, a
+    /// symbol, a line, or a text, with its viewing group, drawing priority,
+    /// display plane, and the index of its instruction.
+    pub const Item = mod.Item;
+    /// The display items of one instruction stream, in instruction order.
+    /// All memory comes from `arena`. The call has no shared state.
+    pub const items = mod.items;
 };
 
 // ---- Render surfaces -------------------------------------------------------

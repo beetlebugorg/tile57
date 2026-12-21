@@ -13,6 +13,12 @@ const adapter = @import("s101").adapter;
 pub const Adapted = adapter.Adapted;
 const catalogue = @import("s101").catalogue; // S-57 OBJL -> acronym for the quesmrk diagnostic
 
+const items_mod = @import("items.zig");
+/// One thing that an instruction stream draws (see items.zig).
+pub const Item = items_mod.Item;
+/// The display items of one instruction stream, in instruction order.
+pub const items = items_mod.items;
+
 // The embedded S-101 rules accessor (tg_embedded_lua) — referenced so its C-ABI
 // exports land in the compiled module; the Lua `require` searcher in lua_shim.c
 // calls them to load rule modules from memory.
