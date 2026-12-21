@@ -694,6 +694,21 @@ pub const PixelSurface = struct {
         try canvas.strokePath(&reticle, core_w, null, HL_CORE);
     }
 
+    /// Paint the buffered ops onto the current page of `pc`, in paint order,
+    /// with every label kept and no page background. A caller that lays out
+    /// a document (the catalogue sheet) places each label in its own space,
+    /// so the declutter pass has nothing to settle. The scene is not finished:
+    /// the caller calls pc.newPage and pc.finish.
+    pub fn paintPdfPage(self: *PixelSurface, pc: *pdf.PdfCanvas) !void {
+        var kept = dc.Kept{};
+        defer kept.deinit(self.a);
+        for (self.ops.items) |op| {
+            if (op.kind == .text) try kept.ids.put(self.a, op.seq, {});
+        }
+        std.mem.sort(Op, self.ops.items, self.settings.imageBeneath(), orderLt);
+        try self.paintOps(pc.asCanvas(), &kept);
+    }
+
     fn endScene(ctx: *anyopaque, out: Allocator) rs.Error![]u8 {
         const self = sp(ctx);
         // Label declutter, through the shared pool (render/declutter.zig owns the
@@ -1090,4 +1105,37 @@ test "drawHighlight: reticle straddles the anchor, bbox adds a dashed box, hi-vi
         if (r.dashed and std.meta.eql(r.color, HL_CORE)) dashed_box = true;
     }
     try std.testing.expect(dashed_box);
+}
+
+test "paintPdfPage: paints in priority order onto pages of one document" {
+    const gpa = std.testing.allocator;
+    var arena = std.heap.ArenaAllocator.init(gpa);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var colors = try resolve.Colors.init(a, test_profile);
+    const settings = resolve.Settings{};
+    const sq = [_]rs.TilePoint{ .{ .x = 0, .y = 0 }, .{ .x = 32, .y = 0 }, .{ .x = 32, .y = 32 }, .{ .x = 0, .y = 32 } };
+    const rings = [_][]const rs.TilePoint{&sq};
+    var pc = pdf.PdfCanvas.init(a, 64, 64);
+    for ([_][]const u8{ "DEPVS", "CHBLK" }, 0..) |tok, i| {
+        var ps = PixelSurface.init(a, &colors, .day, &settings, 14.0, 64, 64);
+        const surf = ps.asSurface();
+        try surf.beginScene(14);
+        const hi = rs.FeatureMeta{ .display_priority = 8 };
+        try surf.beginFeature(&hi);
+        try surf.fillArea(tok, &rings, null);
+        try surf.endFeature();
+        const lo = rs.FeatureMeta{ .display_priority = 2 };
+        try surf.beginFeature(&lo);
+        try surf.fillArea("NODTA", &rings, null);
+        try surf.endFeature();
+        try ps.paintPdfPage(&pc);
+        // The sort put the low priority fill first.
+        try std.testing.expectEqual(@as(i64, 2), ps.ops.items[0].prio);
+        if (i == 0) try pc.newPage();
+    }
+    const doc = try pc.finish(a);
+    try std.testing.expect(std.mem.indexOf(u8, doc, "/Count 2") != null);
+    // No page background: each page holds its two fills only.
+    try std.testing.expectEqual(@as(usize, 4), std.mem.count(u8, doc, "h\nf\n"));
 }
