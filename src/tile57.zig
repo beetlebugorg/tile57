@@ -346,6 +346,25 @@ pub const portray = struct {
     /// The display items of one instruction stream, in instruction order.
     /// All memory comes from `arena`. The call has no shared state.
     pub const items = mod.items;
+    /// The options of `feature`: the folder of the rule files ("" is the
+    /// embedded catalogue).
+    pub const Options = mod.Options;
+    /// The portrayal of one described feature: its S-101 class, its
+    /// instruction stream, and its display items.
+    pub const FeatureResult = mod.FeatureResult;
+    /// The time of each step of `feature` in nanoseconds: write, parse,
+    /// adapt, rules, and the total.
+    pub const Timings = mod.Timings;
+    /// The result of `feature`: one `FeatureResult` for each input feature,
+    /// and the timings.
+    pub const Result = mod.Result;
+    /// Portray the features of a chart that the caller describes with
+    /// `enc.Builder`. The features go the path of a real chart: the writer,
+    /// the reader, the S-101 adapter, and the rules. `features[i]` of the
+    /// result belongs to feature i of the input. A chart that does not pass
+    /// the checks of the writer gives `enc.CheckError`. All memory comes from
+    /// `arena`. The call is not synchronized: one call at a time on a thread.
+    pub const feature = mod.feature;
 };
 
 // ---- Render surfaces -------------------------------------------------------

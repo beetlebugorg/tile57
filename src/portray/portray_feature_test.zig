@@ -1,0 +1,152 @@
+//! The portrayal of a described chart. The expected values come from the
+//! rule files of the embedded catalogue: LateralBuoy.lua (viewing group
+//! 27010, drawing priority 24, BOYCAN11 for a green can buoy, BOYLAT23 with
+//! simplified symbols) and DepthArea.lua with SEABED01.lua (viewing group
+//! 13030, drawing priority 3, the four-shade colours).
+
+const std = @import("std");
+const s57 = @import("s57");
+const portray = @import("portray");
+
+const write = s57.write;
+
+/// A depth area DRVAL1 3, DRVAL2 5 and a green can buoy (BOYSHP 2, COLOUR
+/// 4, CATLAM 2) inside it.
+fn buoyChart(gpa: std.mem.Allocator) !write.Builder {
+    var b = try write.Builder.init(gpa, .{ .dsnm = "TEST01.000", .isdt = "20261221", .params = .{ .cscl = 12000 } });
+    errdefer b.deinit();
+    _ = try b.area(try b.objectCode("DEPARE"), &.{&.{
+        .{ .lon = -76.48, .lat = 38.94 },
+        .{ .lon = -76.46, .lat = 38.94 },
+        .{ .lon = -76.46, .lat = 38.96 },
+        .{ .lon = -76.48, .lat = 38.96 },
+        .{ .lon = -76.48, .lat = 38.94 },
+    }}, &.{
+        .{ .code = try b.attributeCode("DRVAL1"), .value = "3" },
+        .{ .code = try b.attributeCode("DRVAL2"), .value = "5" },
+    });
+    _ = try b.point(try b.objectCode("BOYLAT"), .{ .lon = -76.47, .lat = 38.95 }, &.{
+        .{ .code = try b.attributeCode("BOYSHP"), .value = "2" },
+        .{ .code = try b.attributeCode("COLOUR"), .value = "4" },
+        .{ .code = try b.attributeCode("CATLAM"), .value = "2" },
+    });
+    return b;
+}
+
+fn only(items: []const portray.Item, kind: portray.Item.Kind) !portray.Item {
+    var found: ?portray.Item = null;
+    for (items) |it| if (it.kind == kind) {
+        if (found != null) return error.MoreThanOne;
+        found = it;
+    };
+    return found orelse error.NoItem;
+}
+
+test "a lateral buoy shows the can buoy symbol of the rule file" {
+    portray.setQuiet(true);
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var b = try buoyChart(std.testing.allocator);
+    defer b.deinit();
+
+    const paper = try portray.feature(a, b.cell(), .{}, .{});
+    try std.testing.expectEqual(@as(usize, 2), paper.features.len);
+    try std.testing.expectEqualStrings("DepthArea", paper.features[0].s101_class);
+    try std.testing.expectEqualStrings("LateralBuoy", paper.features[1].s101_class);
+    const sym = try only(paper.features[1].items, .symbol);
+    try std.testing.expectEqualStrings("BOYCAN11", sym.id);
+    try std.testing.expectEqualStrings("27010", sym.viewing_group);
+    try std.testing.expectEqual(@as(i32, 24), sym.priority);
+    try std.testing.expectEqualStrings("UnderRadar", sym.plane);
+
+    const simple = try portray.feature(a, b.cell(), .{ .simplified_symbols = true }, .{});
+    const ssym = try only(simple.features[1].items, .symbol);
+    try std.testing.expectEqualStrings("BOYLAT23", ssym.id);
+    try std.testing.expectEqualStrings("27010", ssym.viewing_group);
+    try std.testing.expectEqual(@as(i32, 24), ssym.priority);
+}
+
+test "the fill of a depth area follows the safety contour" {
+    portray.setQuiet(true);
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var b = try buoyChart(std.testing.allocator);
+    defer b.deinit();
+
+    // Four shades, ShallowContour 2. A safety contour above DRVAL2 makes the
+    // area shallow: DEPMS, and the pattern DIAMOND1 in viewing group 90000.
+    const above = try portray.feature(a, b.cell(), .{ .safety_contour = 10, .shallow_contour = 2, .deep_contour = 30 }, .{});
+    const f1 = try only(above.features[0].items, .fill);
+    try std.testing.expectEqualStrings("DEPMS", f1.color);
+    try std.testing.expectEqualStrings("13030", f1.viewing_group);
+    try std.testing.expectEqual(@as(i32, 3), f1.priority);
+    const pat = try only(above.features[0].items, .pattern);
+    try std.testing.expectEqualStrings("DIAMOND1", pat.id);
+    try std.testing.expectEqualStrings("90000", pat.viewing_group);
+    try std.testing.expectEqual(@as(i32, 9), pat.priority);
+
+    // A safety contour below DRVAL1 makes the area safe: DEPMD, no pattern.
+    const below = try portray.feature(a, b.cell(), .{ .safety_contour = 2.5, .shallow_contour = 2, .deep_contour = 30 }, .{});
+    const f2 = try only(below.features[0].items, .fill);
+    try std.testing.expectEqualStrings("DEPMD", f2.color);
+    try std.testing.expectError(error.NoItem, only(below.features[0].items, .pattern));
+}
+
+test "portray.feature gives the instructions of portray.cell over the written chart" {
+    portray.setQuiet(true);
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var b = try buoyChart(std.testing.allocator);
+    defer b.deinit();
+
+    for ([_]portray.Context{ .{}, .{ .safety_contour = 10, .shallow_contour = 2 }, .{ .simplified_symbols = true } }) |ctx| {
+        const r = try portray.feature(a, b.cell(), ctx, .{});
+        const parsed = try s57.parseCell(a, try write.writeCell(a, b.cell(), null));
+        const streams = try portray.portrayCellWith(a, &parsed, "", ctx);
+        try std.testing.expectEqual(b.cell().features.len, parsed.features.len);
+        for (b.cell().features, parsed.features, 0..) |want, got, i| {
+            try std.testing.expectEqual(want.rcid, got.rcid);
+            const s = streams[i] orelse return error.NoStream;
+            const fi = r.features[i].instructions orelse return error.NoStream;
+            try std.testing.expectEqualStrings(s, fi);
+        }
+    }
+}
+
+test "the timings of portray.feature" {
+    portray.setQuiet(true);
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    var b = try buoyChart(std.testing.allocator);
+    defer b.deinit();
+
+    // The first call loads the rules. The second call is the cost of an edit.
+    _ = try portray.feature(arena.allocator(), b.cell(), .{}, .{});
+    const t = (try portray.feature(arena.allocator(), b.cell(), .{}, .{})).timings;
+    try std.testing.expect(t.write_ns > 0);
+    try std.testing.expect(t.parse_ns > 0);
+    try std.testing.expect(t.adapt_ns > 0);
+    try std.testing.expect(t.rules_ns > 0);
+    try std.testing.expect(t.total_ns > 0);
+    try std.testing.expect(t.total_ns >= t.write_ns + t.parse_ns + t.adapt_ns + t.rules_ns);
+    // A passing test binary has no stderr output. Set TILE57_TIMINGS to print the cost.
+    if (std.c.getenv("TILE57_TIMINGS") != null)
+        std.debug.print("portray.feature, 2 features: write {d} ns, parse {d} ns, adapt {d} ns, rules {d} ns, total {d} ns\n", .{ t.write_ns, t.parse_ns, t.adapt_ns, t.rules_ns, t.total_ns });
+}
+
+test "an unknown object class gives the error of the writer" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var b = try buoyChart(std.testing.allocator);
+    defer b.deinit();
+
+    const feats = try a.dupe(s57.Feature, b.cell().features);
+    feats[1].objl = 9999;
+    var cell = b.cell();
+    cell.features = feats;
+    try std.testing.expectError(error.UnknownObjectClass, portray.feature(a, cell, .{}, .{}));
+}
