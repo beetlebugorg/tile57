@@ -386,6 +386,15 @@ command tile57_bake_options_defaults {
     }
     status TILE57_ERR_BADARG {OUT is NULL.}
     see {tile57_bake_files_with tile57_bake_zip_charts_with}
+    zig {
+        synopsis {pub const bake.Options = struct { aux: bool = true, feature_links: bool = false }}
+        description {`tile57.bake.Options` has the same fields, with the same defaults. `.{}` gives the defaults.}
+        code {
+            fn links() tile57.bake.Options {
+                return .{ .feature_links = true };
+            }
+        }
+    }
 }
 
 command tile57_bake_files_with {
@@ -401,6 +410,19 @@ command tile57_bake_files_with {
     status TILE57_ERR_IO {The call cannot write an output.}
     status TILE57_ERR_NOMEM {An allocation failed.}
     see {tile57_bake_files tile57_bake_options_defaults}
+    zig {
+        function {tile57.bake.chartsToFiles}
+        errors tile57.bake.chartsToFiles {}
+        synopsis {pub fn bake.chartsToFiles(io: std.Io, in_paths: []const []const u8, out_paths: []const []const u8, rules_dir: ?[]const u8, workers: usize, progress: BakeProgress, progress_ctx: ?*anyopaque, label: BakeLabel, opts: BakeOptions) usize}
+        description {The last argument is the bake options.}
+        code {
+            fn bakeLinks() void {
+                const in_paths = [_][]const u8{"enc/US5MD1MC/US5MD1MC.000"};
+                const out_paths = [_][]const u8{"baked/US5MD1MC/US5MD1MC.pmtiles"};
+                _ = tile57.bake.chartsToFiles(io, &in_paths, &out_paths, null, 1, null, null, null, .{ .feature_links = true });
+            }
+        }
+    }
 }
 
 command tile57_bake_zip_charts_with {
@@ -416,6 +438,17 @@ command tile57_bake_zip_charts_with {
     status TILE57_ERR_IO {The call cannot read the .zip file or write an output.}
     status TILE57_ERR_NOMEM {An allocation failed.}
     see {tile57_bake_zip_charts tile57_bake_options_defaults}
+    zig {
+        function {tile57.bake.zipCharts}
+        errors tile57.bake.zipCharts {}
+        synopsis {pub fn bake.zipCharts(io: std.Io, arc: *const zip.Archive, names: []const []const u8, out_paths: []const []const u8, rules_dir: ?[]const u8, workers: usize, progress: BakeProgress, progress_ctx: ?*anyopaque, label: BakeLabel, opts: BakeOptions) usize}
+        description {The last argument is the bake options.}
+        code {
+            fn bakeZipLinks(arc: *const tile57.zip.Archive) void {
+                _ = tile57.bake.zipCharts(io, arc, &.{"ENC_ROOT/US5MD1MC/US5MD1MC.000"}, &.{"US5MD1MC.pmtiles"}, null, 1, null, null, null, .{ .feature_links = true });
+            }
+        }
+    }
 }
 
 command tile57_bake_rasters {
