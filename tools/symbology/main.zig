@@ -3,8 +3,8 @@
 //! commands of the host (app_host.zig). Then it runs app/main.tcl.
 //!
 //! The app is Tcl only. The interpreter has no file, channel, exec, or
-//! socket capability. The engine reads files only below the folders of
-//! the flags.
+//! socket capability. The app reads files only through `app::read`, below
+//! the folders of the flags.
 //!
 //! Usage: tile57-symbology [FLAGS]
 //!
@@ -12,6 +12,7 @@
 //!                         default zig-out/catalogue when it is there)
 //!     --ground FILE       the ground table (default docs/catalogue/ground.json)
 //!     --enc DIR           the source charts (env ENC_ROOT)
+//!     --route TEXT        the route at the start, such as "#symbols/BOYCAN11"
 //!     --headless          the headless backend and the CPU renderer
 //!     --size WxH          with --headless: the size of the window
 //!     --scale N           with --headless: the scale of the window
@@ -55,6 +56,7 @@ const Flags = struct {
     cases: ?[]const u8 = null,
     ground: ?[]const u8 = null,
     enc: ?[]const u8 = null,
+    route: []const u8 = "",
     headless: bool = false,
     size: ?ztk.geom.Size = null,
     scale: f32 = 1,
@@ -65,7 +67,7 @@ const Flags = struct {
 };
 
 const usage =
-    \\usage: tile57-symbology [--cases DIR] [--ground FILE] [--enc DIR]
+    \\usage: tile57-symbology [--cases DIR] [--ground FILE] [--enc DIR] [--route TEXT]
     \\         [--headless] [--size WxH] [--scale N] [--dark] [--clock virtual|real]
     \\         [--screenshot FILE] [--dev]
     \\
@@ -89,7 +91,7 @@ fn parseFlags(args: []const []const u8) Flags {
     var i: usize = 1;
     while (i < args.len) : (i += 1) {
         const a = args[i];
-        const takes_value = for ([_][]const u8{ "--cases", "--ground", "--enc", "--size", "--scale", "--clock", "--screenshot" }) |n| {
+        const takes_value = for ([_][]const u8{ "--cases", "--ground", "--enc", "--route", "--size", "--scale", "--clock", "--screenshot" }) |n| {
             if (std.mem.eql(u8, a, n)) break true;
         } else false;
         if (takes_value) {
@@ -99,6 +101,7 @@ fn parseFlags(args: []const []const u8) Flags {
             if (std.mem.eql(u8, a, "--cases")) f.cases = v;
             if (std.mem.eql(u8, a, "--ground")) f.ground = v;
             if (std.mem.eql(u8, a, "--enc")) f.enc = v;
+            if (std.mem.eql(u8, a, "--route")) f.route = v;
             if (std.mem.eql(u8, a, "--screenshot")) f.screenshot = v;
             if (std.mem.eql(u8, a, "--size")) f.size = parseSize(v) orelse die("bad size \"{s}\": must be WIDTHxHEIGHT", .{v});
             if (std.mem.eql(u8, a, "--scale")) {
@@ -313,6 +316,7 @@ pub fn main(init: std.process.Init) !void {
         .gpa = gpa,
         .io = io,
         .headless = head != null,
+        .prefs_path = try app_host.prefsPath(arena, env),
         .roots = roots.items,
         .ground_name = ground_name,
         .app_file = appFile,
@@ -329,6 +333,11 @@ pub fn main(init: std.process.Init) !void {
         \\}
     );
     it.bg_handler = "::symbology::bgerror";
+    _ = try it.eval("app::route {}");
+    if (flags.route.len > 0) {
+        const cmd = try ztcl.value.newList(it.alloc(), &.{ .{ .str = "app::route" }, .{ .str = flags.route } });
+        _ = try it.eval(try it.str(cmd));
+    }
 
     const main_tcl = appFile("main.tcl") orelse die("no app/main.tcl", .{});
     it.script_name = "app/main.tcl";

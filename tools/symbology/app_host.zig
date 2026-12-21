@@ -3,18 +3,38 @@
 //! host only through these commands, and the engine only through
 //! `tile57::` (app/engine.tcl).
 //!
+//!     app::prefs get KEY ?DEFAULT?    a stored preference
+//!     app::prefs set KEY VALUE        stores it in the preference file
+//!     app::route ?NEW?                the route text; the window title follows it
+//!     app::theme                      light or dark
+//!     app::theme set light|dark       sets the scheme (the test hook)
+//!     app::read REL                   the bytes of a file below a read root
+//!     app::json decode TEXT           objects to dicts, arrays to lists
+//!     app::open URL                   opens an http or https URL in the browser
 //!     app::source NAME                runs the file NAME of app/
 //!     app::config                     a dict: ground cases enc headless
+//!
+//! The preference file is $XDG_CONFIG_HOME/tile57/symbology.json, else
+//! $HOME/.config/tile57/symbology.json: one JSON object of strings. A
+//! write goes to a temporary file first, then a rename replaces the file.
+//!
+//! The read roots are the folders of --cases, --ground, and --enc. REL is
+//! relative. `app::read` tries each root in that order. The real path of
+//! the file, with each link resolved, must be below the root.
 
 const std = @import("std");
 const ztcl = @import("ztcl");
+const ztk = @import("ztk");
 
 const Interp = ztcl.interp.Interp;
 const Value = ztcl.value.Value;
 const Error = ztcl.interp.Error;
 const Cmd = ztcl.interp.Cmd;
 
-/// A folder of a flag: --cases, --ground, or --enc.
+/// The title of the main window.
+pub const title = "tile57 symbology";
+
+/// A folder that `app::read` reads below.
 pub const Root = struct {
     /// cases, ground, or enc.
     name: []const u8,
@@ -27,13 +47,28 @@ pub const Host = struct {
     gpa: std.mem.Allocator,
     io: std.Io,
     headless: bool,
+    /// The preference file, or null when no folder is known.
+    prefs_path: ?[]const u8 = null,
+    prefs: std.StringArrayHashMapUnmanaged([]const u8) = .empty,
+    route: []const u8 = "",
     roots: []const Root = &.{},
     /// The name of the ground file below its root, or "".
     ground_name: []const u8 = "",
+    /// The last URL of `app::open`.
+    opened: []const u8 = "",
     /// The text of a file of app/, or null.
     app_file: *const fn (name: []const u8) ?[]const u8,
 
+    /// Frees the preferences, the route, and the last URL.
     pub fn deinit(h: *Host) void {
+        var it = h.prefs.iterator();
+        while (it.next()) |kv| {
+            h.gpa.free(kv.key_ptr.*);
+            h.gpa.free(kv.value_ptr.*);
+        }
+        h.prefs.deinit(h.gpa);
+        if (h.route.len > 0) h.gpa.free(h.route);
+        if (h.opened.len > 0) h.gpa.free(h.opened);
         h.* = undefined;
     }
 };
@@ -47,12 +82,247 @@ fn of() *Host {
 /// Adds the `app::` commands to `it`. `h` lives as long as `it`.
 pub fn register(it: *Interp, h: *Host) !void {
     host = h;
+    loadPrefs(h);
+    try it.register("app::prefs", cmdPrefs);
+    try it.register("app::route", cmdRoute);
+    try it.register("app::theme", cmdTheme);
+    try it.register("app::read", cmdRead);
+    try it.register("app::json", cmdJson);
+    try it.register("app::open", cmdOpen);
     try it.register("app::source", cmdSource);
     try it.register("app::config", cmdConfig);
 }
 
+/// The preference file of an environment, or null.
+pub fn prefsPath(a: std.mem.Allocator, env: *const std.process.Environ.Map) !?[]const u8 {
+    if (env.get("XDG_CONFIG_HOME")) |x| if (x.len > 0) return try std.fs.path.join(a, &.{ x, "tile57", "symbology.json" });
+    if (env.get("HOME")) |home| if (home.len > 0) return try std.fs.path.join(a, &.{ home, ".config", "tile57", "symbology.json" });
+    return null;
+}
+
+fn dupe(s: []const u8) Error![]const u8 {
+    return of().gpa.dupe(u8, s) catch error.OutOfMemory;
+}
+
 fn strVal(it: *Interp, s: []const u8) Error!Value {
     return .{ .str = try it.alloc().dupe(u8, s) };
+}
+
+// ---- prefs --------------------------------------------------------------------
+
+fn loadPrefs(h: *Host) void {
+    const path = h.prefs_path orelse return;
+    const text = std.Io.Dir.cwd().readFileAlloc(h.io, path, h.gpa, .limited(4 << 20)) catch return;
+    defer h.gpa.free(text);
+    const parsed = std.json.parseFromSlice(std.json.Value, h.gpa, text, .{}) catch return;
+    defer parsed.deinit();
+    if (parsed.value != .object) return;
+    var it = parsed.value.object.iterator();
+    while (it.next()) |kv| {
+        const v: []const u8 = switch (kv.value_ptr.*) {
+            .string => |s| s,
+            .number_string => |s| s,
+            else => continue,
+        };
+        const k = h.gpa.dupe(u8, kv.key_ptr.*) catch return;
+        h.prefs.put(h.gpa, k, h.gpa.dupe(u8, v) catch return) catch return;
+    }
+}
+
+fn savePrefs(it: *Interp, h: *Host) Error!void {
+    const path = h.prefs_path orelse return;
+    var out: std.Io.Writer.Allocating = .init(h.gpa);
+    defer out.deinit();
+    var js: std.json.Stringify = .{ .writer = &out.writer, .options = .{ .whitespace = .indent_2 } };
+    const keys = h.prefs.keys();
+    const sorted = try h.gpa.dupe([]const u8, keys);
+    defer h.gpa.free(sorted);
+    std.mem.sort([]const u8, sorted, {}, lessStr);
+    js.beginObject() catch return error.OutOfMemory;
+    for (sorted) |k| {
+        js.objectField(k) catch return error.OutOfMemory;
+        js.write(h.prefs.get(k).?) catch return error.OutOfMemory;
+    }
+    js.endObject() catch return error.OutOfMemory;
+    out.writer.writeByte('\n') catch return error.OutOfMemory;
+    const dir = std.Io.Dir.cwd();
+    if (std.fs.path.dirname(path)) |d| dir.createDirPath(h.io, d) catch |e|
+        return it.fail("cannot make the folder of the preferences: {s}", .{@errorName(e)});
+    const tmp = std.fmt.allocPrint(it.alloc(), "{s}.tmp-{d}", .{ path, std.c.getpid() }) catch return error.OutOfMemory;
+    dir.writeFile(h.io, .{ .sub_path = tmp, .data = out.written() }) catch |e|
+        return it.fail("cannot write the preferences: {s}", .{@errorName(e)});
+    std.Io.Dir.rename(dir, tmp, dir, path, h.io) catch |e| {
+        dir.deleteFile(h.io, tmp) catch {};
+        return it.fail("cannot write the preferences: {s}", .{@errorName(e)});
+    };
+}
+
+fn lessStr(_: void, x: []const u8, y: []const u8) bool {
+    return std.mem.lessThan(u8, x, y);
+}
+
+fn cmdPrefs(it: *Interp, argv: []const Value, _: ?*Cmd) Error!Value {
+    const usage = "app::prefs get key ?default? | app::prefs set key value";
+    if (argv.len < 3) return it.wrongArgs(usage);
+    const h = of();
+    const sub = try it.str(argv[1]);
+    const key = try it.str(argv[2]);
+    if (std.mem.eql(u8, sub, "get")) {
+        if (argv.len > 4) return it.wrongArgs("app::prefs get key ?default?");
+        if (h.prefs.get(key)) |v| return strVal(it, v);
+        if (argv.len == 4) return argv[3];
+        return it.fail("no preference \"{s}\"", .{key});
+    }
+    if (std.mem.eql(u8, sub, "set")) {
+        if (argv.len != 4) return it.wrongArgs("app::prefs set key value");
+        const value = try it.str(argv[3]);
+        const gop = h.prefs.getOrPut(h.gpa, key) catch return error.OutOfMemory;
+        if (gop.found_existing) {
+            if (std.mem.eql(u8, gop.value_ptr.*, value)) return argv[3];
+            h.gpa.free(gop.value_ptr.*);
+        } else gop.key_ptr.* = try dupe(key);
+        gop.value_ptr.* = try dupe(value);
+        try savePrefs(it, h);
+        return argv[3];
+    }
+    return it.fail("bad subcommand \"{s}\": must be get or set", .{sub});
+}
+
+// ---- route and theme ----------------------------------------------------------
+
+/// Sets the title of the main window from the route.
+pub fn setTitle(it: *Interp, route: []const u8) Error!void {
+    const a = it.alloc();
+    const text = if (route.len == 0) title else try std.fmt.allocPrint(a, "{s}: {s}", .{ title, route });
+    const cmd = try ztcl.value.newList(a, &.{ .{ .str = "wm" }, .{ .str = "title" }, .{ .str = "." }, .{ .str = text } });
+    _ = try it.eval(try it.str(cmd));
+}
+
+fn cmdRoute(it: *Interp, argv: []const Value, _: ?*Cmd) Error!Value {
+    if (argv.len > 2) return it.wrongArgs("app::route ?new?");
+    const h = of();
+    if (argv.len == 2) {
+        const new = try it.str(argv[1]);
+        if (!std.mem.eql(u8, new, h.route)) {
+            const old = h.route;
+            h.route = try dupe(new);
+            if (old.len > 0) h.gpa.free(old);
+        }
+        try setTitle(it, h.route);
+    }
+    return strVal(it, h.route);
+}
+
+fn cmdTheme(it: *Interp, argv: []const Value, _: ?*Cmd) Error!Value {
+    const app = ztk.App.of(it);
+    if (argv.len == 3 and std.mem.eql(u8, try it.str(argv[1]), "set")) {
+        const name = try it.str(argv[2]);
+        const dark = if (std.mem.eql(u8, name, "dark")) true else if (std.mem.eql(u8, name, "light")) false else return it.fail("bad scheme \"{s}\": must be light or dark", .{name});
+        // The system no longer changes the scheme after a set.
+        app.scheme_set = true;
+        app.setScheme(dark);
+    } else if (argv.len != 1) return it.wrongArgs("app::theme ?set light|dark?");
+    return .{ .str = if (app.env.dark) "dark" else "light" };
+}
+
+// ---- read ---------------------------------------------------------------------
+
+fn inside(real: []const u8, root: []const u8) bool {
+    if (!std.mem.startsWith(u8, real, root)) return false;
+    if (real.len == root.len) return false;
+    return root[root.len - 1] == '/' or real[root.len] == '/';
+}
+
+fn cmdRead(it: *Interp, argv: []const Value, _: ?*Cmd) Error!Value {
+    if (argv.len != 2) return it.wrongArgs("app::read rel");
+    const h = of();
+    const rel = try it.str(argv[1]);
+    if (rel.len == 0 or std.fs.path.isAbsolute(rel)) return it.fail("bad path \"{s}\": must be relative to a read root", .{rel});
+    const a = it.alloc();
+    var outside = false;
+    for (h.roots) |r| {
+        const joined = try std.fs.path.join(a, &.{ r.real, rel });
+        const real = std.Io.Dir.cwd().realPathFileAlloc(h.io, joined, h.gpa) catch continue;
+        defer h.gpa.free(real);
+        if (!inside(real, r.real)) {
+            outside = true;
+            continue;
+        }
+        const bytes = std.Io.Dir.cwd().readFileAlloc(h.io, real, h.gpa, .limited(512 << 20)) catch |e|
+            return it.fail("cannot read \"{s}\": {s}", .{ rel, @errorName(e) });
+        defer h.gpa.free(bytes);
+        return ztcl.value.newBytes(a, try a.dupe(u8, bytes));
+    }
+    if (outside) return it.fail("path \"{s}\" is outside the read roots", .{rel});
+    return it.fail("no file \"{s}\" below the read roots", .{rel});
+}
+
+// ---- json ---------------------------------------------------------------------
+
+/// The Tcl value of a JSON value: an object is a dict, an array is a list,
+/// true and false are 1 and 0, and null is the empty string.
+fn fromJson(it: *Interp, v: std.json.Value) Error!Value {
+    const a = it.alloc();
+    return switch (v) {
+        .null => Value.empty,
+        .bool => |b| .{ .int = @intFromBool(b) },
+        .integer => |n| .{ .int = n },
+        .float => |f| .{ .double = f },
+        .number_string, .string => |s| strVal(it, s),
+        .array => |arr| blk: {
+            const out = try a.alloc(Value, arr.items.len);
+            for (arr.items, out) |x, *slot| slot.* = try fromJson(it, x);
+            break :blk ztcl.value.newList(a, out);
+        },
+        .object => |o| blk: {
+            const out = try a.alloc(Value, o.count() * 2);
+            var i: usize = 0;
+            var iter = o.iterator();
+            while (iter.next()) |kv| : (i += 2) {
+                out[i] = try strVal(it, kv.key_ptr.*);
+                out[i + 1] = try fromJson(it, kv.value_ptr.*);
+            }
+            break :blk ztcl.value.newList(a, out);
+        },
+    };
+}
+
+fn cmdJson(it: *Interp, argv: []const Value, _: ?*Cmd) Error!Value {
+    if (argv.len != 3 or !std.mem.eql(u8, try it.str(argv[1]), "decode")) return it.wrongArgs("app::json decode text");
+    // A byte array, such as the result of app::read, is UTF-8 text.
+    const text = if (argv[2] == .bytes) argv[2].bytes.data else try it.str(argv[2]);
+    const gpa = of().gpa;
+    const parsed = std.json.parseFromSlice(std.json.Value, gpa, text, .{}) catch |e|
+        return it.fail("bad JSON: {s}", .{@errorName(e)});
+    defer parsed.deinit();
+    return fromJson(it, parsed.value);
+}
+
+// ---- open ---------------------------------------------------------------------
+
+fn cmdOpen(it: *Interp, argv: []const Value, _: ?*Cmd) Error!Value {
+    if (argv.len != 2) return it.wrongArgs("app::open url");
+    const h = of();
+    const url = try it.str(argv[1]);
+    if (!std.mem.startsWith(u8, url, "https://") and !std.mem.startsWith(u8, url, "http://"))
+        return it.fail("bad URL \"{s}\": must start with http:// or https://", .{url});
+    const old = h.opened;
+    h.opened = try dupe(url);
+    if (old.len > 0) h.gpa.free(old);
+    // A headless run opens no browser: a test reads the URL from the result.
+    if (h.headless) return strVal(it, url);
+    const opener = switch (@import("builtin").os.tag) {
+        .macos => "open",
+        .windows => return it.fail("app::open is not on this system", .{}),
+        else => "xdg-open",
+    };
+    _ = std.process.spawn(h.io, .{
+        .argv = &.{ opener, url },
+        .stdin = .ignore,
+        .stdout = .ignore,
+        .stderr = .ignore,
+    }) catch |e| return it.fail("cannot open \"{s}\": {s}", .{ url, @errorName(e) });
+    return strVal(it, url);
 }
 
 // ---- source and config --------------------------------------------------------
