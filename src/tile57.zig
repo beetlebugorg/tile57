@@ -92,6 +92,8 @@ pub const enc = struct {
     pub const fromReader = w.fromReader;
     /// The role of a feature pointer (RIND), for `Builder.relate`.
     pub const Rind = w.Rind;
+    /// A small chart in JSON (`Description.parse`), written as a base cell.
+    pub const Description = @import("s57").describe.Description;
 };
 
 // ---- Bake: charts -> per-chart PMTiles archives ----------------------------
