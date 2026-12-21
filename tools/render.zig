@@ -89,7 +89,7 @@ pub fn run(io: std.Io, a: std.mem.Allocator, args: []const [:0]const u8, output:
     var out_path: ?[]const u8 = null;
     var size_w: u32 = 256;
     var size_h: u32 = 256;
-    var palette: render.resolve.PaletteId = .day;
+    var palette_name: ?[]const u8 = null;
     var rules: ?[]const u8 = null;
     var dq = false;
     var size_scale: f64 = 1.0; // physical-size multiplier (S-52 mm -> true mm)
@@ -116,9 +116,6 @@ pub fn run(io: std.Io, a: std.mem.Allocator, args: []const [:0]const u8, output:
             const lat = std.fmt.parseFloat(f64, it.next() orelse "") catch return usageErr("bad --view lat");
             const zm = std.fmt.parseFloat(f64, it.next() orelse "") catch return usageErr("bad --view zoom");
             view = .{ .lon = lon, .lat = lat, .zoom = zm };
-        } else if (std.mem.eql(u8, arg, "--palette")) {
-            const v = f.next() orelse return usageErr("--palette needs a value");
-            palette = std.meta.stringToEnum(render.resolve.PaletteId, v) orelse return usageErr("palette must be day|dusk|night");
         } else if (std.mem.eql(u8, arg, "--rules")) {
             rules = f.next() orelse return usageErr("--rules needs a dir");
         } else if (std.mem.eql(u8, arg, "--dq")) {
@@ -128,47 +125,19 @@ pub fn run(io: std.Io, a: std.mem.Allocator, args: []const [:0]const u8, output:
         } else if (std.mem.eql(u8, arg, "--scale")) {
             const v = f.next() orelse return usageErr("--scale needs a value");
             size_scale = std.fmt.parseFloat(f64, v) catch return usageErr("bad --scale");
-        } else if (std.mem.eql(u8, arg, "--safety")) {
-            const v = f.next() orelse return usageErr("--safety needs metres");
-            m.safety_contour = std.fmt.parseFloat(f64, v) catch return usageErr("bad --safety");
-        } else if (std.mem.eql(u8, arg, "--safety-depth")) {
-            const v = f.next() orelse return usageErr("--safety-depth needs metres");
-            m.safety_depth = std.fmt.parseFloat(f64, v) catch return usageErr("bad --safety-depth");
-        } else if (std.mem.eql(u8, arg, "--shallow")) {
-            const v = f.next() orelse return usageErr("--shallow needs metres");
-            m.shallow_contour = std.fmt.parseFloat(f64, v) catch return usageErr("bad --shallow");
-        } else if (std.mem.eql(u8, arg, "--deep")) {
-            const v = f.next() orelse return usageErr("--deep needs metres");
-            m.deep_contour = std.fmt.parseFloat(f64, v) catch return usageErr("bad --deep");
-        } else if (std.mem.eql(u8, arg, "--feet")) {
-            m.depth_unit = .feet;
-        } else if (std.mem.eql(u8, arg, "--language")) {
-            m.preferred_language = f.next() orelse return usageErr("--language needs an ISO 639-2 code");
-        } else if (std.mem.eql(u8, arg, "--no-names")) {
-            m.text_names = false;
-        } else if (std.mem.eql(u8, arg, "--no-light-text")) {
-            m.show_light_descriptions = false;
-        } else if (std.mem.eql(u8, arg, "--no-other-text")) {
-            m.text_other = false;
-        } else if (std.mem.eql(u8, arg, "--no-other")) {
-            m.display_other = false;
         } else if (std.mem.eql(u8, arg, "--over-image")) {
             // Chart over picture: drop the opaque water/land fills so a raster
             // chart beneath shows through. Renders on a transparent background
             // here, which is how you see what actually survives.
             m.chart_over_image = true;
-        } else if (std.mem.eql(u8, arg, "--soundings")) {
-            m.show_soundings = true; // the everyday setting: STANDARD, soundings on
-        } else if (std.mem.eql(u8, arg, "--no-soundings")) {
-            m.show_soundings = false;
-        } else if (std.mem.eql(u8, arg, "--plain")) {
-            m.boundary_style = .plain;
-        } else if (std.mem.eql(u8, arg, "--simplified")) {
-            m.simplified_points = true;
-        } else if (std.mem.eql(u8, arg, "--full-sectors")) {
-            m.show_full_sector_lines = true;
-        } else return usageErr("unknown flag");
+        } else if (common.marinerFlag(&f, arg, &m, &palette_name)) |hit| {
+            if (!hit) return usageErr("unknown flag");
+        } else return;
     }
+    const palette: render.resolve.PaletteId = if (palette_name) |pn|
+        std.meta.stringToEnum(render.resolve.PaletteId, pn) orelse return usageErr("palette must be day|dusk|night")
+    else
+        .day;
     const out = out_path orelse return usageErr("-o <out.png> is required");
     if (!tile_mode and view == null) return usageErr("--view lon,lat,zoom is required without z x y");
 

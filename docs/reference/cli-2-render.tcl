@@ -59,6 +59,7 @@ command {tile57 png} {
         synopsis {--deep METERS}
         summary {The deep contour.}
     }
+    option --two-shades { summary {Fills the water with two shades in place of four.} }
     option --feet { summary {Shows depths in feet.} }
     option --language {
         synopsis {--language CODE}
