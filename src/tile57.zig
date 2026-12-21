@@ -345,6 +345,19 @@ pub const portray = struct {
     /// index (null: no rule, or no output). `rules_dir` "" is the embedded
     /// catalogue. All memory comes from `arena`.
     pub const cell = mod.portrayCellWith;
+    /// One event of a rule trace: the entry `rule`, a `call` of a rule
+    /// function, an `attr` read, a `spatial` query, the `emit` of the
+    /// instruction text, or a rule `err`.
+    pub const TraceEvent = mod.TraceEvent;
+    /// The trace of one feature: its index, its instruction text, and its
+    /// events in order (the `rule` event first).
+    pub const FeatureTrace = mod.FeatureTrace;
+    /// Portray a parsed chart and trace the features `indexes`: one entry for
+    /// each index, in the order of `indexes`. The pass portrays the whole
+    /// chart, so the instruction text of each feature is the same as `cell`
+    /// gives. `rules_dir` "" is the embedded catalogue. All memory comes from
+    /// `arena`. Not thread-safe across one chart; each thread may run its own.
+    pub const traced = mod.traced;
     /// Turn the warnings of the rules on stderr off (true) or on.
     pub const setQuiet = mod.setQuiet;
     /// One thing that an instruction stream draws: a fill, a pattern, a

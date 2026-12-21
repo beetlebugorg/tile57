@@ -1324,8 +1324,14 @@ pub fn build(b: *std.Build) void {
         .{ .name = "portray", .module = portray_mod },
         .{ .name = "s57", .module = s57_mod },
     });
-    // The rule trace: the record types alone.
+    // The rule trace: the record types alone, then the trace of real rules
+    // over the sample chart (read from the build root).
     _ = addPkgTest(b, test_step, "src/portray/trace.zig", target, optimize, &.{});
+    _ = addPkgTest(b, test_step, "src/portray/trace_test.zig", target, optimize, &.{
+        .{ .name = "portray", .module = portray_mod },
+        .{ .name = "s57", .module = s57_mod },
+        .{ .name = "s101", .module = s101_mod },
+    });
     // Golden-image test for the pixel path (Gate 2): real Lua rules -> engine ->
     // PixelSurface -> PNG, sha-asserted. libc for the same reason as above.
     const pixel_golden = addPkgTest(b, test_step, "src/render/pixel_golden_test.zig", target, optimize, &.{
