@@ -97,14 +97,11 @@ fn indexChart(io: std.Io, a: std.mem.Allocator, path: []const u8, rules: []const
     const base = try std.Io.Dir.cwd().readFileAlloc(io, path, a, .unlimited);
     const updates = try readUpdates(io, a, path);
     const info = s57.peekCellInfo(a, base, updates) orelse return error.BadCell;
-    // An update file gives its own edition as 0: the edition comes from
-    // the base.
-    const edition = if (s57.peekCellInfo(a, base, &.{})) |b0| b0.edition else info.edition;
     var cell = try s57.parseCellWithUpdates(a, base, updates);
     defer cell.deinit();
     const b = info.bounds orelse [4]f64{ 0, 0, 0, 0 };
     const name = if (info.name.len > 0) info.name else std.fs.path.stem(path);
-    try w.print("C\t{s}\t{s}\t{s}\t{d}\t{d:.5}\t{d:.5}\t{d:.5}\t{d:.5}\n", .{ name, edition, info.update, info.scale, b[0], b[1], b[2], b[3] });
+    try w.print("C\t{s}\t{s}\t{s}\t{d}\t{d:.5}\t{d:.5}\t{d:.5}\t{d:.5}\n", .{ name, info.edition, info.update, info.scale, b[0], b[1], b[2], b[3] });
 
     const cp = try engine.portray.portrayCellVariants(a, &cell, rules);
     var items: std.StringArrayHashMapUnmanaged(Item) = .empty;
