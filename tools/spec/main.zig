@@ -16,6 +16,10 @@
 //! native commands read only the cells below the cell folders and the spec
 //! data root.
 //!
+//! With --adapter exec:CMD, the adapter is a program in another process
+//! (spec/ADAPTER.md): tools/spec/adapter/exec.tcl sends each verb to it as
+//! one JSON line. With --build CMD, each build runs `CMD CELL OUTDIR` first.
+//!
 //! Usage: spec [--json] [--adapter tile57|exec:CMD] [--build CMD] [--data DIR] [FILE|DIR]...
 
 const std = @import("std");
@@ -75,6 +79,8 @@ const State = struct {
     file: []const u8 = "",
     outcomes: std.ArrayList(Outcome) = .empty,
     charts: std.ArrayList(?*ChartH) = .empty,
+    /// The adapter in another process, with --adapter exec:CMD.
+    ex: ?*Exec = null,
 
     fn of(it: *Interp) *State {
         return @ptrCast(@alignCast(it.user.?));
@@ -457,6 +463,202 @@ fn cmdChart(it: *Interp, argv: []const Value, _: ?*Cmd) Error!Value {
     return it.fail("bad op \"{s}\": must be open, close, info, features, feature, settings, portray, query, or at", .{op});
 }
 
+// ---- the adapter in another process ---------------------------------------------
+
+/// The line limit of one JSON response.
+const LINE_MAX: usize = 16 << 20;
+
+/// An adapter program (spec/ADAPTER.md, "An adapter in another process"). It
+/// runs for the whole run: one JSON request goes to its stdin for each line,
+/// and one JSON response comes back on its stdout.
+const Exec = struct {
+    child: std.process.Child,
+    w: std.Io.File.Writer,
+    r: std.Io.File.Reader,
+    /// The separate build program of --build, run as `CMD CELL OUTDIR`.
+    build_cmd: ?[]const u8,
+    /// The folder of the build outputs, one subfolder for each build.
+    out_root: []const u8,
+    builds: u32 = 0,
+    /// The answer of the handshake.
+    levels: []const []const u8 = &.{},
+};
+
+fn startExec(st: *State, cmd: []const u8, build_cmd: ?[]const u8, tmp: []const u8) !*Exec {
+    const ex = try st.gpa.create(Exec);
+    // The command is a shell command line, so that it can carry arguments.
+    const child = try std.process.spawn(st.io, .{
+        .argv = &.{ "/bin/sh", "-c", cmd },
+        .stdin = .pipe,
+        .stdout = .pipe,
+    });
+    const out_root = try std.fmt.allocPrint(st.gpa, "{s}/tile57-spec-{d}", .{ tmp, std.c.getpid() });
+    ex.* = .{
+        .child = child,
+        .w = child.stdin.?.writerStreaming(st.io, try st.gpa.alloc(u8, 64 << 10)),
+        .r = child.stdout.?.readerStreaming(st.io, try st.gpa.alloc(u8, LINE_MAX)),
+        .build_cmd = build_cmd,
+        .out_root = out_root,
+    };
+    const resp = try exchange(st, ex, "{\"verb\":\"levels\"}");
+    defer st.heap.free(resp);
+    const parsed = try std.json.parseFromSliceLeaky(std.json.Value, st.gpa, resp, .{});
+    if (parsed != .object) return error.BadHandshake;
+    const lv = parsed.object.get("levels") orelse return error.BadHandshake;
+    if (lv != .array) return error.BadHandshake;
+    var levels = std.ArrayList([]const u8).empty;
+    for (lv.array.items) |v| if (v == .string) try levels.append(st.gpa, try st.dupe(v.string));
+    ex.levels = levels.items;
+    return ex;
+}
+
+fn stopExec(st: *State, ex: *Exec) void {
+    if (ex.child.stdin) |f| f.close(st.io);
+    ex.child.stdin = null;
+    _ = ex.child.wait(st.io) catch {};
+    std.Io.Dir.cwd().deleteTree(st.io, ex.out_root) catch {};
+}
+
+/// Sends one request line, and gives the response line.
+fn exchange(st: *State, ex: *Exec, req: []const u8) ![]const u8 {
+    try ex.w.interface.writeAll(req);
+    try ex.w.interface.writeByte('\n');
+    try ex.w.interface.flush();
+    const line = (try ex.r.interface.takeDelimiter('\n')) orelse return error.AdapterClosed;
+    return st.heap.dupe(u8, line) catch error.OutOfMemory;
+}
+
+/// A JSON value as a Tcl value: an object becomes a flat list of keys and
+/// values, an array a list, and a scalar its text.
+fn jsonToTcl(it: *Interp, v: std.json.Value) Error!Value {
+    switch (v) {
+        .object => |o| {
+            var items = std.ArrayList(Value).empty;
+            var e = o.iterator();
+            while (e.next()) |kv| {
+                try items.append(it.alloc(), try strVal(it, kv.key_ptr.*));
+                try items.append(it.alloc(), try jsonToTcl(it, kv.value_ptr.*));
+            }
+            return listVal(it, items.items);
+        },
+        .array => |arr| {
+            var items = std.ArrayList(Value).empty;
+            for (arr.items) |x| try items.append(it.alloc(), try jsonToTcl(it, x));
+            return listVal(it, items.items);
+        },
+        .string => |t| return strVal(it, t),
+        .null => return Value.empty,
+        .bool => |b| return strVal(it, if (b) "true" else "false"),
+        .integer => |n| return .{ .int = n },
+        .float => |f| return .{ .double = f },
+        .number_string => |t| return strVal(it, t),
+    }
+}
+
+/// A Tcl setting value as JSON: true and false as booleans, a number as a
+/// number, any other value as a string.
+fn writeSetting(w: *std.json.Stringify, text: []const u8) !void {
+    if (std.mem.eql(u8, text, "true")) return w.write(true);
+    if (std.mem.eql(u8, text, "false")) return w.write(false);
+    if (std.fmt.parseFloat(f64, text)) |f| {
+        if (std.fmt.parseInt(i64, text, 10)) |n| return w.write(n) else |_| {}
+        return w.write(f);
+    } else |_| {}
+    return w.write(text);
+}
+
+/// Runs the build program: `CMD CELL OUTDIR`. Gives OUTDIR.
+fn runBuild(it: *Interp, st: *State, ex: *Exec, cmd: []const u8, cell: []const u8) Error![]const u8 {
+    ex.builds += 1;
+    const out = std.fmt.allocPrint(st.gpa, "{s}/{d}", .{ ex.out_root, ex.builds }) catch return error.OutOfMemory;
+    std.Io.Dir.cwd().createDirPath(st.io, out) catch |e| return it.fail("cannot make \"{s}\": {s}", .{ out, @errorName(e) });
+    const line = std.fmt.allocPrint(it.alloc(), "{s} \"$@\"", .{cmd}) catch return error.OutOfMemory;
+    const res = std.process.run(it.alloc(), st.io, .{ .argv = &.{ "/bin/sh", "-c", line, "build", cell, out } }) catch |e|
+        return it.fail("the build program did not run: {s}", .{@errorName(e)});
+    if (!res.term.success()) {
+        const msg = std.mem.trim(u8, res.stderr, " \n");
+        return it.failCode("SPEC BUILD", "the build program failed on {s}: {s}", .{ cell, msg });
+    }
+    return out;
+}
+
+/// `adapter::_exec VERB ?ARG ...?`: one verb of spec/ADAPTER.md, sent to
+/// the adapter program. It gives the answer as Tcl data: the levels, the
+/// items, or nothing.
+fn cmdExec(it: *Interp, argv: []const Value, _: ?*Cmd) Error!Value {
+    if (argv.len < 2) return it.wrongArgs("adapter::_exec verb ?arg ...?");
+    const st = State.of(it);
+    const ex = st.ex orelse return it.fail("no adapter program", .{});
+    const verb = try it.str(argv[1]);
+    if (std.mem.eql(u8, verb, "levels")) {
+        var items = std.ArrayList(Value).empty;
+        for (ex.levels) |l| try items.append(it.alloc(), try strVal(it, l));
+        return listVal(it, items.items);
+    }
+    var buf: std.Io.Writer.Allocating = .init(it.alloc());
+    var w: std.json.Stringify = .{ .writer = &buf.writer };
+    const jw = &w;
+    (struct {
+        fn req(i: *Interp, s: *State, e: *Exec, j: *std.json.Stringify, v: []const u8, args: []const Value) !void {
+            try j.beginObject();
+            try j.objectField("verb");
+            try j.write(v);
+            if (std.mem.eql(u8, v, "build")) {
+                if (args.len != 1) return error.WrongArgs;
+                const cell = try i.str(args[0]);
+                try j.objectField("path");
+                try j.write(cell);
+                if (e.build_cmd) |cmd| {
+                    try j.objectField("out");
+                    try j.write(try runBuild(i, s, e, cmd, cell));
+                }
+            } else if (std.mem.eql(u8, v, "mariner")) {
+                if (args.len != 1) return error.WrongArgs;
+                const kv = try i.list(args[0]);
+                if (kv.len % 2 != 0) return error.WrongArgs;
+                try j.objectField("settings");
+                try j.beginObject();
+                var k: usize = 0;
+                while (k < kv.len) : (k += 2) {
+                    try j.objectField(try i.str(kv[k]));
+                    try writeSetting(j, try i.str(kv[k + 1]));
+                }
+                try j.endObject();
+            } else if (std.mem.eql(u8, v, "display") or std.mem.eql(u8, v, "data")) {
+                if (args.len != 3) return error.WrongArgs;
+                try j.objectField("lon");
+                try j.write(try i.real(args[0]));
+                try j.objectField("lat");
+                try j.write(try i.real(args[1]));
+                try j.objectField("scale");
+                try j.write(try i.real(args[2]));
+            } else if (std.mem.eql(u8, v, "portray")) {
+                if (args.len != 1) return error.WrongArgs;
+                try j.objectField("id");
+                try j.write(try i.str(args[0]));
+            } else if (args.len != 0) return error.WrongArgs;
+            try j.endObject();
+        }
+    }).req(it, st, ex, jw, verb, argv[2..]) catch |e| switch (e) {
+        error.WrongArgs => return it.fail("wrong arguments for the verb \"{s}\"", .{verb}),
+        error.OutOfMemory => return error.OutOfMemory,
+        error.TclError => return error.TclError,
+        else => return it.fail("cannot make the request: {s}", .{@errorName(e)}),
+    };
+    const resp = exchange(st, ex, buf.written()) catch |e|
+        return it.failCode("SPEC ADAPTER", "the adapter program did not answer: {s}", .{@errorName(e)});
+    defer st.heap.free(resp);
+    const parsed = std.json.parseFromSliceLeaky(std.json.Value, it.alloc(), resp, .{}) catch
+        return it.failCode("SPEC ADAPTER", "the adapter program gave no JSON: {s}", .{resp});
+    if (parsed != .object) return it.failCode("SPEC ADAPTER", "the adapter program gave no JSON object: {s}", .{resp});
+    if (parsed.object.get("error")) |m| {
+        const text = if (m == .string) m.string else "error";
+        return it.failCode("SPEC ADAPTER", "{s}", .{text});
+    }
+    if (parsed.object.get("items")) |items| return jsonToTcl(it, items);
+    return Value.empty;
+}
+
 // ---- the runner -----------------------------------------------------------------
 
 fn readText(st: *State, path: []const u8) ![]u8 {
@@ -514,6 +716,7 @@ fn runFile(st: *State, prelude: []const []const u8, path: []const u8, json: bool
     try it.register("spec::_data", cmdData);
     try it.register("spec::_cell", cmdCell);
     try it.register("tile57::_chart", cmdChart);
+    try it.register("adapter::_exec", cmdExec);
     const before = st.outcomes.items.len;
     for (prelude) |p| evalFile(&it, st, p) catch return;
     evalFile(&it, st, path) catch {
@@ -582,14 +785,22 @@ pub fn main(init: std.process.Init) !void {
             std.process.exit(2);
         } else try paths.append(gpa, a);
     }
-    if (build_cmd != null) {
+    const exec_cmd: ?[]const u8 = if (std.mem.startsWith(u8, adapter, "exec:")) adapter[5..] else null;
+    if (exec_cmd == null and !std.mem.eql(u8, adapter, "tile57")) {
+        std.debug.print("error: bad adapter \"{s}\": must be tile57 or exec:CMD\n", .{adapter});
+        std.process.exit(2);
+    }
+    if (build_cmd != null and exec_cmd == null) {
         std.debug.print("error: --build is for an external adapter; the tile57 adapter builds in the same process\n", .{});
         std.process.exit(2);
     }
-    if (!std.mem.eql(u8, adapter, "tile57")) {
-        std.debug.print("error: the adapter \"{s}\" is not built yet: only tile57 is\n", .{adapter});
-        std.process.exit(2);
+    if (exec_cmd) |cmd| {
+        st.ex = startExec(&st, cmd, build_cmd, init.environ_map.get("TMPDIR") orelse "/tmp") catch |e| {
+            std.debug.print("error: the adapter program \"{s}\" did not start: {s}\n", .{ cmd, @errorName(e) });
+            std.process.exit(2);
+        };
     }
+    defer if (st.ex) |ex| stopExec(&st, ex);
     if (paths.items.len == 0) try paths.append(gpa, "spec");
     // The default data root is spec-data/ at the repo root, when it is there.
     if (data == null) {
@@ -608,10 +819,12 @@ pub fn main(init: std.process.Init) !void {
     };
 
     tile57.portray.setQuiet(true);
-    const prelude = [_][]const u8{ "spec/lib/spec.tcl", "tools/spec/tile57.tcl", "tools/spec/adapter/tile57.tcl" };
+    const prelude_tile57 = [_][]const u8{ "spec/lib/spec.tcl", "tools/spec/tile57.tcl", "tools/spec/adapter/tile57.tcl" };
+    const prelude_exec = [_][]const u8{ "spec/lib/spec.tcl", "tools/spec/adapter/exec.tcl" };
+    const prelude: []const []const u8 = if (st.ex != null) &prelude_exec else &prelude_tile57;
     var files = std.ArrayList([]const u8).empty;
     for (paths.items) |p| try collect(&st, p, &files);
-    for (files.items) |f| try runFile(&st, &prelude, f, json);
+    for (files.items) |f| try runFile(&st, prelude, f, json);
 
     const sums = try summarize(&st);
     var failed = false;
