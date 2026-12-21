@@ -270,3 +270,7 @@ test "sprite.symbolRun draws a known run, and gives null for an unknown one" {
     try testing.expect((try tile57.sprite.symbolRun(io, testing.allocator, "", tile57.sprite.day_css, "NOSUCHSYMBOL", 1)) == null);
 }
 
+test "trimCaches runs with no scene built" {
+    tile57.trimCaches();
+    tile57.trimCaches();
+}

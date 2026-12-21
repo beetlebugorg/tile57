@@ -51,7 +51,15 @@ command tile57_trim_caches {
     }
     see {tile57_chart_close}
     zig {
-        none {The public Zig module has no form of this function. Call `deinit` on a scene, a chart, or a compositor to free its memory.}
+        function {tile57.trimCaches}
+        errors tile57.trimCaches {}
+        synopsis {pub fn trimCaches() void}
+        description {The call drops the GPU geometry that the engine keeps for each tile. Call it with no scene build running.}
+        code {
+            fn onMemoryWarning() void {
+                tile57.trimCaches();
+            }
+        }
     }
 }
 

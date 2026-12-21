@@ -51,6 +51,9 @@ pub const ChartReadFn = chart.ChartReadFn;
 pub const freeBytes = chart.freeBytes;
 /// Warm the embedded S-101 catalogue + Lua rules once, before serving.
 pub const warmup = chart.warmup;
+/// Drop the reclaimable caches of the engine (the GPU geometry of each tile),
+/// for a host that gets a memory warning. Call it with no scene build running.
+pub const trimCaches = chart.geomDropAll;
 
 // ---- RasterChart: a chart made of pictures ---------------------------------
 /// A georeferenced pyramid of picture tiles — satellite imagery a mariner

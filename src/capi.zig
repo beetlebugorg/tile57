@@ -2516,7 +2516,7 @@ var g_warmup_logged = false;
 /// the largest). For a host answering an OS memory warning. MUST be called
 /// with no scene build in flight (the caches feed the build in progress).
 export fn tile57_trim_caches() callconv(.c) void {
-    chart.geomDropAll();
+    api.trimCaches();
 }
 
 /// GPU-scene ABI self-description: sizeof(vertex) | sizeof(quad)<<8 |
