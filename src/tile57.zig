@@ -232,7 +232,50 @@ pub const bake_enc = @import("scene").bake_enc; // the banded chart baker
 // ---- Render surfaces -------------------------------------------------------
 /// The Surface/Canvas rendering path: PNG raster, vector PDF, ASCII, and the
 /// callback surfaces a GPU host drives.
-pub const render = @import("render");
+pub const render = struct {
+    const mod = @import("render");
+    pub const surface = mod.surface;
+    pub const noop = mod.noop;
+    pub const inspect = mod.inspect;
+    pub const query = mod.query;
+    pub const resolve = mod.resolve;
+    pub const canvas = mod.canvas;
+    pub const raster = mod.raster;
+    pub const png = mod.png;
+    pub const pixel = mod.pixel;
+    pub const ascii = mod.ascii;
+    pub const tess = mod.tess;
+    pub const paint = mod.paint;
+    pub const gpu = mod.gpu;
+    pub const batch = mod.batch;
+    pub const kitty = mod.kitty;
+    pub const symbols = mod.symbols;
+    pub const sndfrm = mod.sndfrm;
+    pub const font = mod.font;
+    pub const labeltier = mod.labeltier;
+    pub const pdf = mod.pdf;
+    pub const cb_canvas = mod.cb_canvas;
+    pub const vector = mod.vector;
+    pub const declutter = mod.declutter;
+    pub const labelcache = mod.labelcache;
+    /// Portray one MLT tile from bytes to a world-space callback surface, with
+    /// no chart open. The colour profile and the symbols are the embedded ones.
+    pub const mltTile = chart.renderMltTileSurface;
+};
+
+/// Each pub decl of `Mod` is also a decl of `Curated`, so a new module member
+/// cannot go missing from the curated struct.
+fn expectAllDecls(comptime Mod: type, comptime Curated: type) void {
+    inline for (comptime std.meta.declarations(Mod)) |name| {
+        if (!@hasDecl(Curated, name)) @compileError("tile57." ++ @typeName(Curated) ++ " misses " ++ name);
+    }
+}
+
+// Checked at each compile of the root: the curated render
+// struct holds every member of its module.
+comptime {
+    expectAllDecls(@import("render"), render);
+}
 
 // ---- Raw formats (advanced) ------------------------------------------------
 pub const formats = struct {

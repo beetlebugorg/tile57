@@ -1170,7 +1170,7 @@ export fn tile57_render_mlt_tile(
     const b = mlt orelse return failWith(err, .badarg, "mlt bytes must not be null");
     const sfc = surface orelse return failWith(err, .badarg, "surface must not be null");
     const settings: mariner.Settings = if (m) |p| (marinerChecked(p) orelse return failWith(err, .badarg, bad_mariner)) else .{};
-    chart.renderMltTileSurface(b[0..mlt_len], z, x, y, paletteOf(&settings), &settings, sfc) catch |e| return fail(err, e);
+    api.render.mltTile(b[0..mlt_len], z, x, y, paletteOf(&settings), &settings, sfc) catch |e| return fail(err, e);
     return OK;
 }
 

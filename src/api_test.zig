@@ -224,3 +224,30 @@ const Count = struct {
     }
 };
 
+test "render.mltTile draws a baked tile, and paints nothing for bytes that do not decode" {
+    const pm = (try tile57.bake.chartBytes(sample, null)) orelse return error.NoArchive;
+    defer tile57.freeBytes(pm);
+    var r = try tile57.pmtiles.Reader.init(testing.allocator, pm);
+    defer r.deinit();
+
+    const cb = V.CSurface{ .ctx = null, .fill_area = Count.fill, .stroke_line = Count.stroke, .draw_symbol = Count.symbol, .draw_text = Count.text };
+    const settings = tile57.render.resolve.Settings{};
+    // The biggest tile of the root directory: it has content to draw.
+    _ = try r.getCompressed(0, 0, 0);
+    var best: ?tile57.pmtiles.Entry = null;
+    for (r.root) |e| {
+        if (e.run_length == 0) continue;
+        if (best == null or e.length > best.?.length) best = e;
+    }
+    const at = tile57.pmtiles.tileIdToZxy(best.?.tile_id).?;
+    const tile = (try r.getTile(testing.allocator, at.z, at.x, at.y)) orelse return error.NoTile;
+    defer testing.allocator.free(tile);
+    Count.calls = 0;
+    try tile57.render.mltTile(tile, at.z, at.x, at.y, .day, &settings, &cb);
+    try testing.expect(Count.calls > 0);
+
+    Count.calls = 0;
+    try tile57.render.mltTile(&[_]u8{ 0, 1, 2, 3 }, 14, 4680, 6260, .day, &settings, &cb);
+    try testing.expectEqual(@as(usize, 0), Count.calls);
+}
+

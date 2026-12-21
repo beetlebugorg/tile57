@@ -576,7 +576,16 @@ command tile57_render_mlt_tile {
     status TILE57_ERR_BADARG {An argument is NULL.}
     see {tile57_chart_tile_surface tile57_compose_tile}
     zig {
-        none {The public Zig module has no form of this function. Open the archive as a `Chart`, and use `Chart.renderSurfaceTile`.}
+        function {tile57.render.mltTile}
+        errors tile57.render.mltTile {BadBufferSize ImageTooLarge NoSpaceLeft NoTessellator OutOfMemory TessellationFailed UseBuildInstead WriteFailed}
+        synopsis {pub fn render.mltTile(bytes: []const u8, z: u8, x: u32, y: u32, palette: render.resolve.PaletteId, settings: *const render.resolve.Settings, cb: *const render.vector.CSurface) !void}
+        description {The call portrays one MLT tile from its bytes to a world-space callback surface, with no chart open. Bytes that do not decode paint nothing.}
+        code {
+            fn drawTile(bytes: []const u8, cb: *const tile57.render.vector.CSurface) !void {
+                const settings = tile57.render.resolve.Settings{};
+                try tile57.render.mltTile(bytes, 14, 4680, 6260, .day, &settings, cb);
+            }
+        }
     }
 }
 
