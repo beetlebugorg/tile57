@@ -199,6 +199,11 @@ pub const compose = struct {
     /// The composed cursor pick (S-52 §10.8, across chart boundaries).
     pub const queryPoint = chart.composeQueryPoint;
 };
+/// The auxiliary files of a chart directory: the text and pictures that
+/// features name. `aux.Reader.open`, then `get`, then `deinit`.
+pub const aux = struct {
+    pub const Reader = @import("auxfiles").Reader;
+};
 /// The ownership partition and its `.tpart` sidecar (serialize / deserialize).
 pub const partition = @import("geometry").partition;
 /// The integer computational geometry the compositor and baker share.

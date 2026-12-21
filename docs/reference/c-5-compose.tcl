@@ -432,7 +432,16 @@ command tile57_aux_open {
     status TILE57_ERR_PARSE {The manifest has a bad form.}
     see {tile57_aux_get tile57_aux_close tile57_s57_report}
     zig {
-        none {The public Zig module has no reader of the auxiliary files of an archive.}
+        function {tile57.aux.Reader.open}
+        errors tile57.aux.Reader.open {OutOfMemory}
+        synopsis {pub fn aux.Reader.open(io: std.Io, alloc: Allocator, dir: []const u8) !?Reader}
+        description {The call reads the manifest of a chart folder. Null means that the folder has no manifest: the chart references no file. Release the reader with `deinit`.}
+        code {
+            fn openAux() !void {
+                var r = (try tile57.aux.Reader.open(io, gpa, "baked/US5MD1MC")) orelse return;
+                defer r.deinit();
+            }
+        }
     }
 }
 
@@ -448,7 +457,15 @@ command tile57_aux_get {
     status TILE57_ERR_IO {The call cannot read the file.}
     see {tile57_aux_open}
     zig {
-        none {The public Zig module has no reader of the auxiliary files of an archive.}
+        function {tile57.aux.Reader.get}
+        errors tile57.aux.Reader.get {OutOfMemory}
+        synopsis {pub fn aux.Reader.get(self: *Reader, io: std.Io, name: []const u8) !?struct { bytes: []const u8, mime: []const u8 }}
+        description {The method gives the bytes and the MIME type of a referenced file, or null when the chart has no such file. The bytes stay valid until `deinit`.}
+        code {
+            fn readNote(r: *tile57.aux.Reader) !void {
+                if (try r.get(io, "US5MD1MC.TXT")) |f| std.debug.print("{s}: {d} bytes\n", .{ f.mime, f.bytes.len });
+            }
+        }
     }
 }
 
@@ -458,6 +475,14 @@ command tile57_aux_close {
     summary {Releases the handle and each file that it read.}
     see {tile57_aux_open}
     zig {
-        none {The public Zig module has no reader of the auxiliary files of an archive.}
+        function {tile57.aux.Reader.deinit}
+        errors tile57.aux.Reader.deinit {}
+        synopsis {pub fn aux.Reader.deinit(self: *Reader) void}
+        description {The method frees the reader and each file that it read.}
+        code {
+            fn closeAux(r: *tile57.aux.Reader) void {
+                r.deinit();
+            }
+        }
     }
 }

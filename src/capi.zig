@@ -1308,13 +1308,13 @@ fn rasterReason(e: anyerror) []const u8 {
 
 /// Open the auxiliary files of a chart directory. The handle owns the manifest
 /// and every file it has read. See tile57.h.
-export fn tile57_aux_open(dir: ?[*:0]const u8, out: ?*?*auxfiles.Reader, err: ?*CError) callconv(.c) c_int {
+export fn tile57_aux_open(dir: ?[*:0]const u8, out: ?*?*api.aux.Reader, err: ?*CError) callconv(.c) c_int {
     const o = out orelse return failWith(err, .badarg, "out must not be null");
     o.* = null;
     const d = spanOpt(dir) orelse return failWith(err, .badarg, "dir must not be null");
-    const opened = auxfiles.Reader.open(sharedIo(), gpa, d) catch |e| return failCtx(err, e, d);
+    const opened = api.aux.Reader.open(sharedIo(), gpa, d) catch |e| return failCtx(err, e, d);
     const r = opened orelse return OK; // no manifest: the chart references nothing
-    const handle = gpa.create(auxfiles.Reader) catch return failWith(err, .nomem, "out of memory");
+    const handle = gpa.create(api.aux.Reader) catch return failWith(err, .nomem, "out of memory");
     handle.* = r;
     o.* = handle;
     return OK;
@@ -1323,7 +1323,7 @@ export fn tile57_aux_open(dir: ?[*:0]const u8, out: ?*?*auxfiles.Reader, err: ?*
 /// The bytes and the MIME type for a referenced file, by the name the feature
 /// carries (TXTDSC, PICREP, or an S-101 fileReference). The bytes stay valid
 /// until tile57_aux_close. NULL/0 when the chart has no such file. See tile57.h.
-export fn tile57_aux_get(handle: ?*auxfiles.Reader, name: ?[*:0]const u8, bytes: ?*?[*]const u8, len: ?*usize, mime: ?*?[*:0]const u8, err: ?*CError) callconv(.c) c_int {
+export fn tile57_aux_get(handle: ?*api.aux.Reader, name: ?[*:0]const u8, bytes: ?*?[*]const u8, len: ?*usize, mime: ?*?[*:0]const u8, err: ?*CError) callconv(.c) c_int {
     const h = handle orelse return failWith(err, .badarg, "aux must not be null");
     const b = bytes orelse return failWith(err, .badarg, "bytes must not be null");
     const n = len orelse return failWith(err, .badarg, "len must not be null");
@@ -1349,7 +1349,7 @@ fn mimeZ(m: []const u8) [*:0]const u8 {
 }
 
 /// Release the auxiliary files of a chart, and every file read through it.
-export fn tile57_aux_close(handle: ?*auxfiles.Reader) callconv(.c) void {
+export fn tile57_aux_close(handle: ?*api.aux.Reader) callconv(.c) void {
     if (handle) |h| {
         h.deinit();
         gpa.destroy(h);

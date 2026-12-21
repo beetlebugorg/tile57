@@ -183,3 +183,44 @@ test "inventory.open lists a chart, and a missing path fails" {
     } else |_| {}
 }
 
+test "aux.Reader gives a referenced file, and null for a name it does not hold" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const io = testIo();
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const dir = try tmpPath(a, &tmp);
+    const auxfiles = @import("auxfiles");
+    _ = try auxfiles.writeDir(io, a, dir, &.{.{ .name = "US5MD1MC.TXT", .bytes = "a caution note" }});
+    var r = (try tile57.aux.Reader.open(io, testing.allocator, dir)).?;
+    defer r.deinit();
+    const got = (try r.get(io, "US5MD1MC.TXT")).?;
+    try testing.expectEqualStrings("a caution note", got.bytes);
+    try testing.expectEqualStrings("text/plain", got.mime);
+    try testing.expect((try r.get(io, "NOPE.TXT")) == null);
+
+    // A folder with no manifest references nothing.
+    const bare = try std.fs.path.join(a, &.{ dir, "bare" });
+    try std.Io.Dir.cwd().createDirPath(io, bare);
+    try testing.expect((try tile57.aux.Reader.open(io, testing.allocator, bare)) == null);
+}
+
+const V = tile57.render.vector;
+
+const Count = struct {
+    var calls: usize = 0;
+    fn fill(_: ?*anyopaque, _: *const V.CFeature, _: *const V.CWorldRings, _: V.CColor, _: c_int) callconv(.c) void {
+        calls += 1;
+    }
+    fn stroke(_: ?*anyopaque, _: *const V.CFeature, _: *const V.CWorldRings, _: f32, _: f32, _: f32, _: V.CColor) callconv(.c) void {
+        calls += 1;
+    }
+    fn symbol(_: ?*anyopaque, _: *const V.CFeature, _: V.CWorldPt, _: *const V.CLocalRings, _: V.CColor, _: c_int, _: f32, _: V.CRotAlign) callconv(.c) void {
+        calls += 1;
+    }
+    fn text(_: ?*anyopaque, _: *const V.CFeature, _: V.CWorldPt, _: *const V.CLocalRings, _: V.CColor, _: V.CColor, _: f32, _: V.CRotAlign, _: i32) callconv(.c) void {
+        calls += 1;
+    }
+};
+
