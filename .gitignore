@@ -63,3 +63,6 @@ docs/docs/img/gen/
 
 # The local IHO test data of the spec tests (docs/docs/guides/spec-tests.md)
 /spec-data/
+
+# The spec suite, a repository of its own (docs/docs/guides/spec-tests.md)
+/spec-suite

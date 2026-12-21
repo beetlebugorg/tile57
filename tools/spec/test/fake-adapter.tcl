@@ -1,5 +1,6 @@
 # A fake adapter program for the test of the exec adapter. It answers the
-# verbs of spec/ADAPTER.md from fixed data, one JSON line for each request.
+# verbs of the contract (ADAPTER.md of the suite) from fixed data, one JSON
+# line for each request.
 # It answers the levels data and portrayal, and not the question ids.
 #
 #   tclsh tools/spec/test/fake-adapter.tcl
