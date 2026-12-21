@@ -1094,6 +1094,25 @@ pub fn build(b: *std.Build) void {
             .dependOn(&b.addRunArtifact(ref_test).step);
     }
 
+    // The spec cases (spec/) on tile57, in the ztcl interpreter. The runner
+    // is a package of its own (tools/spec/), so that only this step fetches
+    // and builds ztcl: this build never names the dependency. The child build
+    // shares the cache of this build.
+    {
+        const spec = b.addSystemCommand(&.{ b.graph.zig_exe, "build", "run", "--release=safe" });
+        spec.setCwd(b.path("tools/spec"));
+        // The packages of the child go to zig-pkg/ at the repo root, beside
+        // the packages of this build, and outside tools/ (zig fmt --check).
+        // The path is relative: the package fetch takes no absolute one.
+        spec.setEnvironmentVariable("ZIG_LOCAL_PKG_DIR", "../../zig-pkg");
+        spec.addArg("--cache-dir");
+        spec.addDirectoryArg(std.Build.LazyPath.cache_root);
+        spec.addArg("--");
+        spec.addPassthruArgs();
+        spec.has_side_effects = true;
+        b.step("spec", "Run the spec cases: zig build spec -- [FILE|DIR]... [--json]").dependOn(&spec.step);
+    }
+
     const test_step = b.step("test", "Run unit tests");
     test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = mod })).step);
     // The CLI's own tests. Only the executable references tools/*.zig, and an
