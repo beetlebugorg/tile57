@@ -10,6 +10,8 @@
 const std = @import("std");
 const builtin = @import("builtin");
 const chart = @import("chart.zig");
+/// The public Zig API. Each C function here wraps a function of it.
+const api = @import("tile57.zig");
 const auxfiles = @import("engine").auxfiles; // via the named module: engine owns the file
 const scene = @import("engine").scene; // tile surface + the complex-linestyle walk
 const mlt_dec = @import("tiles").mlt; // decoding a verbatim composed tile
@@ -657,10 +659,7 @@ const MAX_RASTER_BYTES: u64 = 512 << 20;
 export fn tile57_zip_list(zip_path: ?[*:0]const u8, out: ?*?[*]u8, out_len: ?*usize, err: ?*CError) callconv(.c) c_int {
     const o, const n = bytesOut(out, out_len) catch return failWith(err, .badarg, bad_out);
     const zp = spanOpt(zip_path) orelse return failWith(err, .badarg, "zip_path must not be null");
-    const io = sharedIo();
-    var arc = zipsrc.Archive.open(gpa, io, zp) catch |e| return failCtx(err, e, zp);
-    defer arc.deinit();
-    const json = arc.toJson(gpa) catch return failWith(err, .nomem, "out of memory");
+    const json = api.zip.list(gpa, sharedIo(), zp) catch |e| return failCtx(err, e, zp);
     defer gpa.free(json);
     // Copied with its terminator: the payload is length-delimited by *out_len
     // AND readable as a C string, so a host can take either.
@@ -689,23 +688,19 @@ export fn tile57_zip_extract(
     const ns = names orelse return failWith(err, .badarg, "names must not be null");
     const outs = out_paths orelse return failWith(err, .badarg, "out_paths must not be null");
 
-    const io = sharedIo();
-    var arc = zipsrc.Archive.open(gpa, io, zp) catch |e| return failCtx(err, e, zp);
-    defer arc.deinit();
-
-    // Serial on purpose: this is one file stream to disk per entry, and the
-    // entries that come this way are the big ones (a 4 GiB .mbtiles), where
-    // the disk is the limit and parallel writers only fight over it.
-    var done: u32 = 0;
+    const name_list = gpa.alloc([]const u8, n) catch return failWith(err, .nomem, "out of memory");
+    defer gpa.free(name_list);
+    const out_list = gpa.alloc([]const u8, n) catch return failWith(err, .nomem, "out of memory");
+    defer gpa.free(out_list);
     for (0..n) |i| {
-        const name = std.mem.span(ns[i]);
-        const idx = arc.find(name) orelse continue;
-        arc.extractTo(io, idx, std.mem.span(outs[i]), zipsrc.max_total_bytes) catch continue;
-        done += 1;
-        if (progress) |cb| {
-            if (!cb(progress_ctx, @intCast(i + 1), @intCast(n))) break;
-        }
+        name_list[i] = std.mem.span(ns[i]);
+        out_list[i] = std.mem.span(outs[i]);
     }
+
+    const io = sharedIo();
+    var arc = api.zip.Archive.open(gpa, io, zp) catch |e| return failCtx(err, e, zp);
+    defer arc.deinit();
+    const done = api.zip.extract(io, &arc, name_list, out_list, progress, progress_ctx);
     if (out_done) |p| p.* = done;
     return OK;
 }

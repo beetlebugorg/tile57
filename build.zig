@@ -680,6 +680,7 @@ pub fn build(b: *std.Build) void {
     tile57_mod.addImport("compose", compose_mod); // the runtime compositor
     tile57_mod.addImport("errors", errors_mod); // the error taxonomy
     tile57_mod.addImport("raster", raster_mod); // raster charts (MBTiles today)
+    tile57_mod.addImport("bundle", bundle_mod); // bake.assets, bake.partitionDebug, sprite.symbolRun
 
     // Static library (libtile57.a): C ABI + embedded Lua. Its own root so
     // the C sources / libc only land in the archive (linked by the C++ host),

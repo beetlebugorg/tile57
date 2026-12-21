@@ -377,7 +377,17 @@ command tile57_zip_list {
     status TILE57_ERR_NOMEM {An allocation failed.}
     see {tile57_bake_zip_charts tile57_zip_extract}
     zig {
-        none {The public Zig module does not read `.zip` files. Extract the files with a library of your choice, then use the bake functions of `tile57.bake`.}
+        function {tile57.zip.list}
+        errors tile57.zip.list {AccessDenied AntivirusInterference ArchiveTooLarge BadCentralDirectory BadLocalHeader BadPathName Canceled ChecksumMismatch ConnectionResetByPeer DeviceBusy DuplicateName EndOfStream EntryTooLarge FileBusy FileLocksUnsupported FileNotFound FileTooBig HeaderMismatch InputOutput IsDir LockViolation NameTooLong NetworkNotFound NoDevice NoSpaceLeft NotDir NotOpenForReading OutOfMemory OverlappingEntries PathAlreadyExists PermissionDenied PipeBusy ProcessFdQuotaExceeded ReadFailed ReadOnlyFileSystem SocketUnconnected Streaming SymLinkLoop SystemFdQuotaExceeded SystemResources Unexpected Unseekable UnsupportedCompressionMethod WouldBlock Zip64CentralDirectoryOffsetMismatch Zip64CentralDirectorySizeMismatch Zip64RecordCountTotalMismatch ZipBadCd64Size ZipBadCdOffset ZipBadEndRecord64Sig ZipBadExtraFieldSize ZipBadLocatorSig ZipCdOversized ZipCdUndersized ZipDiskRecordCountTooLarge ZipEncryptionUnsupported ZipEndRecord64SizeTooSmall ZipEndRecord64UnhandledExtraData ZipInvalid ZipMultiDiskUnsupported ZipNoEndRecord ZipTruncated ZipUnsupportedVersion ZipUnsupportedZip64DiskCount}
+        synopsis {pub fn zip.list(gpa: Allocator, io: std.Io, path: []const u8) ![:0]u8}
+        description {The call opens the .zip, gives each entry as JSON, and closes the .zip. The caller owns the bytes. For more than one call on one .zip, open a `tile57.zip.Archive` and call `toJson`.}
+        code {
+            fn listZip() !void {
+                const json = try tile57.zip.list(gpa, io, "ENC.zip");
+                defer gpa.free(json);
+                std.debug.print("{s}\n", .{json});
+            }
+        }
     }
 }
 
@@ -433,7 +443,18 @@ command tile57_zip_extract {
     status TILE57_ERR_IO {The call cannot read the archive or write an output.}
     see {tile57_zip_list}
     zig {
-        none {The public Zig module does not read `.zip` files. Extract the files with a library of your choice, then use the bake functions of `tile57.bake`.}
+        function {tile57.zip.extract}
+        errors tile57.zip.extract {}
+        synopsis {pub fn zip.extract(io: std.Io, arc: *const Archive, names: []const []const u8, out_paths: []const []const u8, progress: Progress, progress_ctx: ?*anyopaque) u32}
+        description {The call writes the entry `names[i]` of ARC to `out_paths[i]`, one entry after the other, and gives the count of entries that it writes. A name that the .zip does not hold, or an entry that fails its checks, is left out. Open ARC with `tile57.zip.Archive.open`.}
+        code {
+            fn extractOne() !void {
+                var arc = try tile57.zip.Archive.open(gpa, io, "ENC.zip");
+                defer arc.deinit();
+                const n = tile57.zip.extract(io, &arc, &.{"ENC_ROOT/US5MD1MC/US5MD1MC.000"}, &.{"US5MD1MC.000"}, null, null);
+                std.debug.print("{d} written\n", .{n});
+            }
+        }
     }
 }
 

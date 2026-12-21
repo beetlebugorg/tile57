@@ -79,6 +79,23 @@ pub const bake = struct {
     pub const Progress = chart.BakeProgress;
 };
 
+// ---- Zip: charts inside a .zip ---------------------------------------------
+/// A .zip of charts: list its entries, extract some, or bake from it with
+/// `bake.zip`, `bake.zipCharts`, and `bake.zipSheets`.
+pub const zip = struct {
+    const mod = @import("zipsrc");
+    /// An open .zip: `Archive.open`, then `find` / `readAlloc` / `extractTo`,
+    /// then `deinit`.
+    pub const Archive = mod.Archive;
+    /// Every entry of a .zip as JSON.
+    pub const list = mod.list;
+    /// Inflate entries to paths the caller names.
+    pub const extract = mod.extract;
+    pub const Progress = mod.Progress;
+    /// The cap on the bytes of one archive.
+    pub const max_total_bytes = mod.max_total_bytes;
+};
+
 // ---- Compose: per-chart archives + a partition -> any output on demand -----
 /// The runtime compositor: a `ComposeSource` (open with `ComposeSource.open` /
 /// `ComposeSource.openFiles`) over per-chart archives + a partition offers the

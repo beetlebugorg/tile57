@@ -427,11 +427,13 @@ fn appendJsonString(gpa: Allocator, buf: *std.ArrayList(u8), s: []const u8) !voi
 
 const testing = std.testing;
 
-const TestFile = struct { name: []const u8, data: []const u8, deflate: bool };
+/// One entry of a test archive.
+pub const TestFile = struct { name: []const u8, data: []const u8, deflate: bool };
 
 /// Write a minimal but valid zip: local header + data per file, then the
 /// central directory, then the end record.
-fn writeTestZip(gpa: Allocator, io: std.Io, path: []const u8, files: []const TestFile) !void {
+/// Write a small .zip for a test. The tests of the public API use it too.
+pub fn writeTestZip(gpa: Allocator, io: std.Io, path: []const u8, files: []const TestFile) !void {
     const bytes = try buildTestZip(gpa, files);
     defer gpa.free(bytes);
     try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = path, .data = bytes });
@@ -522,6 +524,39 @@ fn buildTestZip(gpa: Allocator, files: []const TestFile) ![]u8 {
     };
     try out.appendSlice(gpa, std.mem.asBytes(&end));
     return out.toOwnedSlice(gpa);
+}
+
+/// A progress callback: (ctx, done, total). Return false to stop.
+pub const Progress = ?*const fn (?*anyopaque, u32, u32) callconv(.c) bool;
+
+/// Every entry of the .zip at `path` as JSON (see `Archive.toJson`). The
+/// caller owns the bytes.
+pub fn list(gpa: Allocator, io: std.Io, path: []const u8) ![:0]u8 {
+    var arc = try Archive.open(gpa, io, path);
+    defer arc.deinit();
+    return arc.toJson(gpa);
+}
+
+/// Inflate the entries `names[i]` of `arc` to the paths `out_paths[i]`, one
+/// after the other, each up to `max_total_bytes`. A name that is not in the
+/// archive, or an entry that fails its checks, is left out. `progress` gets
+/// (ctx, i + 1, n) after each extracted entry, and can stop the run. Returns
+/// the count of entries written.
+pub fn extract(io: std.Io, arc: *const Archive, names: []const []const u8, out_paths: []const []const u8, progress: Progress, progress_ctx: ?*anyopaque) u32 {
+    const n = @min(names.len, out_paths.len);
+    // Serial on purpose: one file stream to disk per entry. The entries that
+    // come this way are the big ones (a 4 GiB .mbtiles), where the disk is
+    // the limit and parallel writers only fight over it.
+    var done: u32 = 0;
+    for (0..n) |i| {
+        const idx = arc.find(names[i]) orelse continue;
+        arc.extractTo(io, idx, out_paths[i], max_total_bytes) catch continue;
+        done += 1;
+        if (progress) |cb| {
+            if (!cb(progress_ctx, @intCast(i + 1), @intCast(n))) break;
+        }
+    }
+    return done;
 }
 
 /// tmpDir lives under the build root's .zig-cache; the reader takes paths
