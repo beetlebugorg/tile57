@@ -83,4 +83,9 @@ A response with an `error` key is an error of the case:
 
 When the system needs a separate build program, the runner gets it with `--build CMD`. The runner runs `CMD CELL OUTDIR` for each `build`, and gives `OUTDIR` to the adapter in the `out` key.
 
-The runner of tile57 has only the adapter in its own process (`--adapter tile57`). The adapter in another process (`--adapter exec:CMD`) is part of the contract, and the runner does not have it yet.
+The runner of tile57 has both kinds. `--adapter tile57` is the adapter in its own process. `--adapter exec:CMD` starts CMD with the shell, makes the handshake, and sends each verb to it. The runner answers `levels` from the handshake. The test of this adapter is in `tools/spec/test/`: a fake adapter program that answers from fixed data, a fake build program, and the cases. Run it with:
+
+```sh
+zig build spec -- --adapter "exec:tclsh tools/spec/test/fake-adapter.tcl" \
+    --build tools/spec/test/fake-build.sh tools/spec/test/exec-cases.tcl
+```
