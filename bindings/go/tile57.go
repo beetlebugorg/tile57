@@ -6,7 +6,8 @@
 // imports it and works in Go only, never touching cgo, the header, or the Zig build.
 //
 // Requirements: CGO (CGO_ENABLED=1) and the static library. Build it once from the
-// repo root with `zig build`, producing zig-out/lib/libtile57.a — the cgo directives
+// repo root with `zig build`, producing zig-out/lib/libtile57.a (tile57.lib on
+// Windows) — the cgo directives
 // below link it by a path relative to this package, so an importing module needs a
 // `replace` pointing at a local checkout (see this package's README).
 //
@@ -23,7 +24,8 @@ package tile57
 
 /*
 #cgo CFLAGS: -I${SRCDIR}/../../include
-#cgo LDFLAGS: ${SRCDIR}/../../zig-out/lib/libtile57.a -lm -lpthread
+#cgo !windows LDFLAGS: ${SRCDIR}/../../zig-out/lib/libtile57.a -lm -lpthread
+#cgo windows LDFLAGS: -L${SRCDIR}/../../zig-out/lib -ltile57 -lm -lpthread
 #include <stdlib.h>
 #include "tile57.h"
 */
