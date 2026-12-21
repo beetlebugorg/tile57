@@ -6,14 +6,8 @@
     .fingerprint = 0x92ff4e90f0652f1a,
     .minimum_zig_version = "0.17.0",
     .dependencies = .{
-        // tile57 itself: the Zig API of src/tile57.zig.
-        .tile57 = .{ .path = "../.." },
-        // The Tcl interpreter in Zig, pinned to one commit.
-        .ztcl = .{
-            .url = "git+https://github.com/beetlebugorg/ztcl#cd031063d29d9fa3f509e1b4700e597c4e99bbff",
-            .hash = "ztcl-1.0.0-beta.26-WhPN_hKdegHXln4X3h6YoL_ao4EJ-g6vydm3JXNjsRAY",
-            .lazy = true,
-        },
+        // The tile57:: package, with tile57 and the pinned ztcl.
+        .tile57_tcl = .{ .path = "../../bindings/tcl" },
         // The MapLibre renderer in Zig, for the MapLibre adapter only
         // (-Dmaplibre). Pinned to one commit.
         .charttable = .{
@@ -22,5 +16,5 @@
             .lazy = true,
         },
     },
-    .paths = .{ "build.zig", "build.zig.zon", "main.zig", "maplibre.zig", "maplibre_none.zig", "tile57.tcl", "adapter", "build", "test" },
+    .paths = .{ "build.zig", "build.zig.zon", "main.zig", "maplibre.zig", "maplibre_none.zig", "adapter", "build", "test" },
 }

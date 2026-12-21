@@ -1117,6 +1117,18 @@ pub fn build(b: *std.Build) void {
         b.step("spec", "Run the spec cases: zig build spec -- [FILE|DIR]... [--json]").dependOn(&spec.step);
     }
 
+    // The tests of the Tcl binding (bindings/tcl/), a package of its own for
+    // the same reason as the spec runner.
+    {
+        const tcl = b.addSystemCommand(&.{ b.graph.zig_exe, "build", "test", "--release=safe" });
+        tcl.setCwd(b.path("bindings/tcl"));
+        tcl.setEnvironmentVariable("ZIG_LOCAL_PKG_DIR", "../../zig-pkg");
+        tcl.addArg("--cache-dir");
+        tcl.addDirectoryArg(std.Build.LazyPath.cache_root);
+        tcl.has_side_effects = true;
+        b.step("test-tcl", "Run the tests of the Tcl binding (bindings/tcl)").dependOn(&tcl.step);
+    }
+
     const test_step = b.step("test", "Run unit tests");
     test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = mod })).step);
     // The CLI's own tests. Only the executable references tools/*.zig, and an

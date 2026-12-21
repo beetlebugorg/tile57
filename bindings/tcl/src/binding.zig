@@ -1,0 +1,648 @@
+//! The `tile57::` commands of the ztcl interpreter, on the Zig API of
+//! tile57 (src/tile57.zig).
+//!
+//! A program calls `register` once for each interpreter, and `unregister`
+//! before it frees the interpreter. The Tcl part (tile57.tcl, embedded)
+//! gives the commands that a script uses:
+//!
+//!   tile57::version
+//!   tile57::chart open PATH          ;# a handle command
+//!   tile57::chart open -bytes BYTES  ;# the same, from bytes in memory
+//!   tile57::mariner defaults         ;# dict of the mariner settings
+//!   tile57::bake chart PATH          ;# the archive bytes of one chart
+//!
+//! The handle command of a chart has these methods:
+//!
+//!   $c info                          ;# dict: path, kind, features
+//!   $c png -at {LON LAT} -zoom Z -size {W H} ?-mariner DICT?
+//!   $c query -at {LON LAT} ?-zoom Z? ;# pick records: {class C attrs DICT}
+//!   $c close
+//!
+//! A chart from an S-57 cell also has the methods of its features:
+//!
+//!   $c features ?CLASS?              ;# feature indexes
+//!   $c feature INDEX                 ;# dict: class, prim, attrs
+//!   $c settings ?DICT?               ;# the portrayal context
+//!   $c portray -feature INDEX        ;# drawing instructions: {KEY VALUE} pairs
+//!   $c at LON LAT ZOOM               ;# indexes of the features at a point
+//!
+//! Bytes cross as byte arrays of ztcl: a PNG goes straight into
+//! `image create photo -data`. A call that fails gives a Tcl error with
+//! the error code {TILE57 KIND}, where KIND is OPEN, PARSE, DENIED,
+//! BADARG, SETTING, or RENDER. A call that has nothing to give (an empty
+//! portrayal) gives an empty result, not an error.
+//!
+//! Lifetime and threads: the charts belong to the interpreter, and
+//! `unregister` closes each chart that is still open. The binding is not
+//! synchronized: use an interpreter and its charts from one thread.
+
+const std = @import("std");
+const ztcl = @import("ztcl");
+const tile57 = @import("tile57");
+
+const Interp = ztcl.interp.Interp;
+const Value = ztcl.value.Value;
+const Error = ztcl.interp.Error;
+const Cmd = ztcl.interp.Cmd;
+const s57 = tile57.formats.s57;
+const catalogue = tile57.formats.s101.catalogue;
+const Mariner = tile57.Mariner;
+
+/// The Tcl part of the package.
+pub const script = @embedFile("tile57.tcl");
+
+/// What a program allows. A path that `read` refuses gives the error
+/// {TILE57 DENIED}. With no `read`, each path is allowed.
+pub const Options = struct {
+    io: std.Io,
+    /// The memory of the charts.
+    gpa: std.mem.Allocator,
+    read: ?*const fn (ctx: ?*anyopaque, real_path: []const u8) bool = null,
+    read_ctx: ?*anyopaque = null,
+    /// The largest file or byte array that a chart opens.
+    max_bytes: usize = 512 << 20,
+};
+
+/// The largest side of a picture, in pixels.
+pub const MAX_PX: u32 = 8192;
+
+/// One open chart.
+const ChartH = struct {
+    path: []const u8,
+    arena: std.heap.ArenaAllocator,
+    bytes: []const u8 = "",
+    /// The parsed cell, for a chart from an S-57 cell.
+    cell: ?s57.Cell = null,
+    ctx: tile57.portray.Context = .{},
+    /// The portrayal for `ctx`, by feature index. Null after a change of ctx.
+    portrayal: ?[]const ?[]const u8 = null,
+    /// The chart for `png` and `query`. A cell opens it at the first use.
+    chart: ?*tile57.Chart = null,
+
+    fn close(h: *ChartH) void {
+        if (h.chart) |c| c.deinit();
+        h.arena.deinit();
+    }
+};
+
+const Binding = struct {
+    opts: Options,
+    charts: std.ArrayList(?*ChartH) = .empty,
+
+    fn closeAll(b: *Binding) void {
+        for (b.charts.items) |*slot| if (slot.*) |h| {
+            h.close();
+            b.opts.gpa.destroy(h);
+            slot.* = null;
+        };
+        b.charts.deinit(b.opts.gpa);
+    }
+};
+
+/// The binding of each interpreter. A native command of ztcl has no data of
+/// its own, and `it.user` belongs to the program (ztk keeps its app there).
+var bindings: std.AutoHashMapUnmanaged(*Interp, *Binding) = .empty;
+var bindings_gpa: ?std.mem.Allocator = null;
+
+fn of(it: *Interp) *Binding {
+    return bindings.get(it).?;
+}
+
+/// Adds the `tile57::` commands to `it`, and runs the Tcl part.
+pub fn register(it: *Interp, opts: Options) !void {
+    const gpa = bindings_gpa orelse blk: {
+        bindings_gpa = std.heap.page_allocator;
+        break :blk std.heap.page_allocator;
+    };
+    const b = try opts.gpa.create(Binding);
+    errdefer opts.gpa.destroy(b);
+    b.* = .{ .opts = opts };
+    try bindings.put(gpa, it, b);
+    errdefer _ = bindings.remove(it);
+    try it.register("tile57::_chart", cmdChart);
+    try it.register("tile57::_version", cmdVersion);
+    try it.register("tile57::_mariner", cmdMariner);
+    try it.register("tile57::_bake", cmdBake);
+    _ = try it.eval(script);
+}
+
+/// Closes the charts of `it` and forgets it. Call it before `it.deinit`.
+pub fn unregister(it: *Interp) void {
+    const kv = bindings.fetchRemove(it) orelse return;
+    const b = kv.value;
+    b.closeAll();
+    b.opts.gpa.destroy(b);
+}
+
+// ---- values ---------------------------------------------------------------------
+
+fn strVal(it: *Interp, s: []const u8) Error!Value {
+    return .{ .str = try it.alloc().dupe(u8, s) };
+}
+
+fn listVal(it: *Interp, items: []const Value) Error!Value {
+    return ztcl.value.newList(it.alloc(), items);
+}
+
+/// A byte array with a copy of `b`: the value keeps its slice, and the
+/// caller frees `b`.
+fn bytesVal(it: *Interp, b: []const u8) Error!Value {
+    if (b.len == 0) return Value.empty;
+    return ztcl.value.newBytes(it.alloc(), try it.alloc().dupe(u8, b));
+}
+
+/// The bytes of a byte array, or of a string with one byte for each
+/// character below 256.
+fn bytesArg(it: *Interp, v: Value) Error![]const u8 {
+    if (v == .bytes) return v.bytes.data;
+    const s = try it.str(v);
+    var out = std.ArrayList(u8).empty;
+    var view = std.unicode.Utf8View.init(s) catch return it.failCode("TILE57 BADARG", "the bytes are not a byte array", .{});
+    var cps = view.iterator();
+    while (cps.nextCodepoint()) |c| {
+        if (c > 0xff) return it.failCode("TILE57 BADARG", "the bytes have a character above U+00FF", .{});
+        try out.append(it.alloc(), @intCast(c));
+    }
+    return out.items;
+}
+
+// ---- tile57::_version, _mariner, _bake ----------------------------------------------
+
+/// `tile57::_version`
+fn cmdVersion(it: *Interp, argv: []const Value, _: ?*Cmd) Error!Value {
+    if (argv.len != 1) return it.wrongArgs("tile57::version");
+    return strVal(it, tile57.version);
+}
+
+/// The value of a field of a settings struct, or null for a field that has
+/// no Tcl form.
+fn fieldVal(it: *Interp, comptime T: type, v: T) Error!?Value {
+    return switch (@typeInfo(T)) {
+        .bool => .{ .int = @intFromBool(v) },
+        .float => .{ .double = v },
+        .int => .{ .int = @intCast(v) },
+        .@"enum" => try strVal(it, @tagName(v)),
+        .optional => |o| if (v) |x| try fieldVal(it, o.child, x) else try strVal(it, "auto"),
+        else => null,
+    };
+}
+
+fn setField(it: *Interp, comptime T: type, dst: *T, key: []const u8, v: Value) Error!void {
+    switch (@typeInfo(T)) {
+        .bool => dst.* = (try it.int(v)) != 0,
+        .float => dst.* = @floatCast(try it.real(v)),
+        .int => dst.* = std.math.cast(T, try it.int(v)) orelse return it.failCode("TILE57 SETTING", "setting \"{s}\" is out of range", .{key}),
+        .@"enum" => {
+            const s = try it.str(v);
+            dst.* = std.meta.stringToEnum(T, s) orelse return it.failCode("TILE57 SETTING", "bad value \"{s}\" for the setting \"{s}\"", .{ s, key });
+        },
+        .optional => |o| {
+            const s = try it.str(v);
+            if (std.mem.eql(u8, s, "auto")) {
+                dst.* = null;
+            } else {
+                var x: o.child = undefined;
+                try setField(it, o.child, &x, key, v);
+                dst.* = x;
+            }
+        },
+        else => return it.failCode("TILE57 SETTING", "setting \"{s}\" cannot be set", .{key}),
+    }
+}
+
+/// Sets the fields of `dict` on `s`.
+fn applyDict(it: *Interp, comptime S: type, s: *S, dict: Value) Error!void {
+    const kv = try it.list(dict);
+    if (kv.len % 2 != 0) return it.failCode("TILE57 SETTING", "settings need key value pairs", .{});
+    var i: usize = 0;
+    outer: while (i < kv.len) : (i += 2) {
+        const key = try it.str(kv[i]);
+        const info = @typeInfo(S).@"struct";
+        inline for (info.field_names, info.field_types) |name, T| {
+            if (std.mem.eql(u8, name, key)) {
+                try setField(it, T, &@field(s, name), key, kv[i + 1]);
+                continue :outer;
+            }
+        }
+        return it.failCode("TILE57 SETTING", "unknown setting \"{s}\"", .{key});
+    }
+}
+
+fn dictOf(it: *Interp, comptime S: type, s: S) Error!Value {
+    var items = std.ArrayList(Value).empty;
+    const info = @typeInfo(S).@"struct";
+    inline for (info.field_names, info.field_types) |name, T| {
+        if (try fieldVal(it, T, @field(s, name))) |v| {
+            try items.append(it.alloc(), try strVal(it, name));
+            try items.append(it.alloc(), v);
+        }
+    }
+    return listVal(it, items.items);
+}
+
+/// `tile57::_mariner defaults`
+fn cmdMariner(it: *Interp, argv: []const Value, _: ?*Cmd) Error!Value {
+    if (argv.len != 2 or !std.mem.eql(u8, try it.str(argv[1]), "defaults")) return it.wrongArgs("tile57::mariner defaults");
+    return dictOf(it, Mariner, .{});
+}
+
+/// The real path of `path`, when the program allows a read of it.
+fn readablePath(it: *Interp, b: *Binding, path: []const u8) Error![]const u8 {
+    const real = std.Io.Dir.cwd().realPathFileAlloc(b.opts.io, path, it.alloc()) catch
+        return it.failCode("TILE57 OPEN", "cannot open \"{s}\"", .{path});
+    if (b.opts.read) |ok| if (!ok(b.opts.read_ctx, real)) return it.failCode("TILE57 DENIED", "the program does not allow a read of \"{s}\"", .{path});
+    return real;
+}
+
+/// `tile57::_bake chart PATH`: the archive bytes of the chart PATH and its
+/// updates.
+fn cmdBake(it: *Interp, argv: []const Value, _: ?*Cmd) Error!Value {
+    if (argv.len != 3 or !std.mem.eql(u8, try it.str(argv[1]), "chart")) return it.wrongArgs("tile57::bake chart path");
+    const real = try readablePath(it, of(it), try it.str(argv[2]));
+    const out = tile57.bake.chartBytes(real, null) catch |e|
+        return it.failCode("TILE57 PARSE", "cannot bake \"{s}\": {s}", .{ real, @errorName(e) });
+    const bytes = out orelse return Value.empty;
+    defer tile57.freeBytes(bytes);
+    return bytesVal(it, bytes);
+}
+
+// ---- tile57::_chart ---------------------------------------------------------------
+
+fn chartArg(it: *Interp, v: Value) Error!*ChartH {
+    const b = of(it);
+    const id = try it.int(v);
+    if (id < 0 or id >= b.charts.items.len) return it.failCode("TILE57 BADARG", "no chart {d}", .{id});
+    return b.charts.items[@intCast(id)] orelse it.failCode("TILE57 BADARG", "no chart {d}", .{id});
+}
+
+fn cellOf(it: *Interp, h: *ChartH) Error!*s57.Cell {
+    if (h.cell) |*c| return c;
+    return it.failCode("TILE57 BADARG", "\"{s}\" is a baked archive: it has no features", .{h.path});
+}
+
+fn featureArg(it: *Interp, cell: *s57.Cell, v: Value) Error!usize {
+    const i = try it.int(v);
+    if (i < 0 or i >= cell.features.len) return it.failCode("TILE57 BADARG", "no feature {d}", .{i});
+    return @intCast(i);
+}
+
+fn primName(p: u8) []const u8 {
+    return switch (p) {
+        1 => "point",
+        2 => "line",
+        3 => "area",
+        else => "none",
+    };
+}
+
+fn className(it: *Interp, f: s57.Feature) Error![]const u8 {
+    if (catalogue.acronymByObjl(f.objl)) |c| return c;
+    return std.fmt.allocPrint(it.alloc(), "?{d}", .{f.objl});
+}
+
+/// The attributes of a feature as a flat list ACRONYM VALUE ...
+fn attrList(it: *Interp, f: s57.Feature) Error!Value {
+    var items = std.ArrayList(Value).empty;
+    for (f.attrs) |at| {
+        const acr = catalogue.attrAcronym(at.code) orelse continue;
+        const v = std.mem.trim(u8, at.value, " \t\r\n");
+        if (v.len == 0) continue;
+        try items.append(it.alloc(), try strVal(it, acr));
+        try items.append(it.alloc(), try strVal(it, v));
+    }
+    return listVal(it, items.items);
+}
+
+fn portrayal(it: *Interp, h: *ChartH, cell: *s57.Cell) Error![]const ?[]const u8 {
+    if (h.portrayal) |p| return p;
+    const p = tile57.portray.cell(h.arena.allocator(), cell, "", h.ctx) catch |e|
+        return it.failCode("TILE57 RENDER", "the portrayal failed: {s}", .{@errorName(e)});
+    h.portrayal = p;
+    return p;
+}
+
+/// The instruction text as a list of {KEY VALUE} pairs, in order. A bare
+/// KEY (as `AlertReference`) has the value "".
+fn instructionList(it: *Interp, raw: []const u8) Error!Value {
+    var items = std.ArrayList(Value).empty;
+    var parts = std.mem.splitScalar(u8, raw, ';');
+    while (parts.next()) |part| {
+        if (part.len == 0) continue;
+        const colon = std.mem.indexOfScalar(u8, part, ':');
+        const k = if (colon) |c| part[0..c] else part;
+        const v = if (colon) |c| part[c + 1 ..] else "";
+        try items.append(it.alloc(), try listVal(it, &.{ try strVal(it, k), try strVal(it, v) }));
+    }
+    return listVal(it, items.items);
+}
+
+/// The raw hits of a query: class and attribute text of each.
+const HitAcc = struct {
+    a: std.mem.Allocator,
+    hits: std.ArrayList([2][]const u8) = .empty,
+    failed: bool = false,
+
+    fn feature(ctx: ?*anyopaque, cls: [*]const u8, cls_len: usize, attrs: [*]const u8, attrs_len: usize, _: [*]const u8, _: usize) callconv(.c) void {
+        const self: *HitAcc = @ptrCast(@alignCast(ctx.?));
+        const c = self.a.dupe(u8, cls[0..cls_len]) catch return self.fail();
+        const t = self.a.dupe(u8, attrs[0..attrs_len]) catch return self.fail();
+        self.hits.append(self.a, .{ c, t }) catch return self.fail();
+    }
+
+    fn fail(self: *HitAcc) void {
+        self.failed = true;
+    }
+};
+
+const QueryAcc = struct {
+    it: *Interp,
+    items: std.ArrayList(Value) = .empty,
+    failed: bool = false,
+
+    fn feature(ctx: ?*anyopaque, cls: [*]const u8, cls_len: usize, attrs: [*]const u8, attrs_len: usize, _: [*]const u8, _: usize) callconv(.c) void {
+        const self: *QueryAcc = @ptrCast(@alignCast(ctx.?));
+        self.add(cls[0..cls_len], attrs[0..attrs_len]) catch {
+            self.failed = true;
+        };
+    }
+
+    fn add(self: *QueryAcc, cls: []const u8, attrs_json: []const u8) !void {
+        const it = self.it;
+        var flat = std.ArrayList(Value).empty;
+        if (attrs_json.len > 0) {
+            const parsed = try std.json.parseFromSliceLeaky(std.json.Value, it.alloc(), attrs_json, .{});
+            if (parsed == .object) {
+                var keys = std.ArrayList([]const u8).empty;
+                var ki = parsed.object.iterator();
+                while (ki.next()) |e| try keys.append(it.alloc(), e.key_ptr.*);
+                std.mem.sort([]const u8, keys.items, {}, struct {
+                    fn lt(_: void, x: []const u8, y: []const u8) bool {
+                        return std.mem.lessThan(u8, x, y);
+                    }
+                }.lt);
+                for (keys.items) |k| {
+                    const v = parsed.object.get(k).?;
+                    const text = switch (v) {
+                        .string => |s| s,
+                        else => try std.json.Stringify.valueAlloc(it.alloc(), v, .{}),
+                    };
+                    try flat.append(it.alloc(), try strVal(it, k));
+                    try flat.append(it.alloc(), try strVal(it, text));
+                }
+            }
+        }
+        const rec = try listVal(it, &.{
+            try strVal(it, "class"), try strVal(it, cls),
+            try strVal(it, "attrs"), try listVal(it, flat.items),
+        });
+        try self.items.append(it.alloc(), rec);
+    }
+};
+
+/// The chart of `h` for a picture or a query.
+fn renderChart(it: *Interp, h: *ChartH) Error!*tile57.Chart {
+    if (h.chart) |c| return c;
+    h.chart = tile57.Chart.openBytes(h.bytes, .auto, null) catch |e|
+        return it.failCode("TILE57 OPEN", "cannot open \"{s}\": {s}", .{ h.path, @errorName(e) });
+    return h.chart.?;
+}
+
+fn isPmtiles(bytes: []const u8) bool {
+    return std.mem.startsWith(u8, bytes, "PMTiles");
+}
+
+/// Opens a chart from `bytes`, which `h.arena` owns.
+fn openChart(it: *Interp, b: *Binding, h: *ChartH) Error!Value {
+    if (isPmtiles(h.bytes)) {
+        h.chart = tile57.Chart.openBytes(h.bytes, .pmtiles, null) catch |e| {
+            h.close();
+            b.opts.gpa.destroy(h);
+            return it.failCode("TILE57 PARSE", "cannot open the archive \"{s}\": {s}", .{ h.path, @errorName(e) });
+        };
+    } else {
+        h.cell = s57.parseCell(h.arena.allocator(), h.bytes) catch |e| {
+            h.close();
+            b.opts.gpa.destroy(h);
+            return it.failCode("TILE57 PARSE", "cannot parse \"{s}\": {s}", .{ h.path, @errorName(e) });
+        };
+    }
+    b.charts.append(b.opts.gpa, h) catch return error.OutOfMemory;
+    return .{ .int = @intCast(b.charts.items.len - 1) };
+}
+
+/// `tile57::_chart OP ...`: the native part of `tile57::chart`.
+fn cmdChart(it: *Interp, argv: []const Value, _: ?*Cmd) Error!Value {
+    if (argv.len < 3) return it.wrongArgs("tile57::_chart op arg ?arg ...?");
+    const b = of(it);
+    const op = try it.str(argv[1]);
+
+    if (std.mem.eql(u8, op, "open")) {
+        const path = try it.str(argv[2]);
+        const real = try readablePath(it, b, path);
+        const h = b.opts.gpa.create(ChartH) catch return error.OutOfMemory;
+        h.* = .{ .path = real, .arena = .init(b.opts.gpa) };
+        const a = h.arena.allocator();
+        h.path = a.dupe(u8, real) catch return error.OutOfMemory;
+        h.bytes = std.Io.Dir.cwd().readFileAlloc(b.opts.io, real, a, .limited(b.opts.max_bytes)) catch |e| {
+            h.close();
+            b.opts.gpa.destroy(h);
+            return it.failCode("TILE57 OPEN", "cannot read \"{s}\": {s}", .{ path, @errorName(e) });
+        };
+        return openChart(it, b, h);
+    }
+    if (std.mem.eql(u8, op, "openbytes")) {
+        const data = try bytesArg(it, argv[2]);
+        if (data.len > b.opts.max_bytes) return it.failCode("TILE57 BADARG", "the bytes are larger than {d}", .{b.opts.max_bytes});
+        const h = b.opts.gpa.create(ChartH) catch return error.OutOfMemory;
+        h.* = .{ .path = "(bytes)", .arena = .init(b.opts.gpa) };
+        h.bytes = h.arena.allocator().dupe(u8, data) catch return error.OutOfMemory;
+        return openChart(it, b, h);
+    }
+
+    const h = try chartArg(it, argv[2]);
+    if (std.mem.eql(u8, op, "close")) {
+        h.close();
+        b.opts.gpa.destroy(h);
+        b.charts.items[@intCast(try it.int(argv[2]))] = null;
+        return Value.empty;
+    }
+    if (std.mem.eql(u8, op, "info")) {
+        const n: i64 = if (h.cell) |c| @intCast(c.features.len) else 0;
+        return listVal(it, &.{
+            try strVal(it, "path"),     try strVal(it, h.path),
+            try strVal(it, "kind"),     try strVal(it, if (h.cell != null) "cell" else "archive"),
+            try strVal(it, "features"), .{ .int = n },
+        });
+    }
+    if (std.mem.eql(u8, op, "png")) {
+        // png ID LON LAT ZOOM W H ?MARINER?
+        if (argv.len != 8 and argv.len != 9) return it.wrongArgs("tile57::_chart png id lon lat zoom w h ?mariner?");
+        const lon = try it.real(argv[3]);
+        const lat = try it.real(argv[4]);
+        const zoom = try it.real(argv[5]);
+        const w = try it.int(argv[6]);
+        const hh = try it.int(argv[7]);
+        if (w < 1 or hh < 1 or w > MAX_PX or hh > MAX_PX) return it.failCode("TILE57 BADARG", "the size must be 1 to {d} px on each side", .{MAX_PX});
+        var settings: Mariner = .{};
+        if (argv.len == 9) try applyDict(it, Mariner, &settings, argv[8]);
+        const c = try renderChart(it, h);
+        const palette: tile57.render.resolve.PaletteId = switch (settings.scheme) {
+            .day => .day,
+            .dusk => .dusk,
+            .night => .night,
+        };
+        const png = c.renderView(lon, lat, zoom, @intCast(w), @intCast(hh), palette, &settings, .png, null) catch |e|
+            return it.failCode("TILE57 RENDER", "the picture failed: {s}", .{@errorName(e)});
+        defer tile57.freeBytes(png);
+        return bytesVal(it, png);
+    }
+    if (std.mem.eql(u8, op, "query")) {
+        if (argv.len != 6) return it.wrongArgs("tile57::_chart query id lon lat zoom");
+        const lon = try it.real(argv[3]);
+        const lat = try it.real(argv[4]);
+        const zoom = try it.real(argv[5]);
+        const c = try renderChart(it, h);
+        var acc = QueryAcc{ .it = it };
+        const cb = tile57.render.query.QueryCb{ .ctx = &acc, .feature = QueryAcc.feature };
+        c.queryPoint(lon, lat, zoom, &cb) catch |e| return it.failCode("TILE57 RENDER", "the query failed: {s}", .{@errorName(e)});
+        if (acc.failed) return error.OutOfMemory;
+        return listVal(it, acc.items.items);
+    }
+
+    // The methods of the features of a cell.
+    const cell = try cellOf(it, h);
+    if (std.mem.eql(u8, op, "features")) {
+        // features ID ?CLASS?
+        const want: ?[]const u8 = if (argv.len > 3) try it.str(argv[3]) else null;
+        var items = std.ArrayList(Value).empty;
+        for (cell.features, 0..) |f, i| {
+            if (want) |w| if (!std.mem.eql(u8, catalogue.acronymByObjl(f.objl) orelse "", w)) continue;
+            try items.append(it.alloc(), .{ .int = @intCast(i) });
+        }
+        return listVal(it, items.items);
+    }
+    if (std.mem.eql(u8, op, "feature")) {
+        if (argv.len != 4) return it.wrongArgs("tile57::_chart feature id index");
+        const f = cell.features[try featureArg(it, cell, argv[3])];
+        return listVal(it, &.{
+            try strVal(it, "class"), try strVal(it, try className(it, f)),
+            try strVal(it, "prim"),  try strVal(it, primName(f.prim)),
+            try strVal(it, "attrs"), try attrList(it, f),
+        });
+    }
+    if (std.mem.eql(u8, op, "settings")) {
+        // settings ID ?DICT?: set the fields of DICT, and give all fields.
+        if (argv.len > 3) {
+            var ctx = h.ctx;
+            try applyDict(it, tile57.portray.Context, &ctx, argv[3]);
+            h.ctx = ctx;
+            h.portrayal = null;
+        }
+        return dictOf(it, tile57.portray.Context, h.ctx);
+    }
+    if (std.mem.eql(u8, op, "portray")) {
+        if (argv.len != 4) return it.wrongArgs("tile57::_chart portray id index");
+        const fi = try featureArg(it, cell, argv[3]);
+        const p = try portrayal(it, h, cell);
+        const raw = (if (fi < p.len) p[fi] else null) orelse return Value.empty;
+        return instructionList(it, raw);
+    }
+    if (std.mem.eql(u8, op, "at")) {
+        // at ID LON LAT ZOOM: the indexes of the features that the display
+        // shows at the position. The query of the rendered chart gives the
+        // class and the attributes of each; this matches them to the
+        // features of the parsed cell.
+        if (argv.len != 6) return it.wrongArgs("tile57::_chart at id lon lat zoom");
+        const lon = try it.real(argv[3]);
+        const lat = try it.real(argv[4]);
+        const zoom = try it.real(argv[5]);
+        const c = try renderChart(it, h);
+        var acc = HitAcc{ .a = it.alloc() };
+        const cb = tile57.render.query.QueryCb{ .ctx = &acc, .feature = HitAcc.feature };
+        c.queryPoint(lon, lat, zoom, &cb) catch |e| return it.failCode("TILE57 RENDER", "the query failed: {s}", .{@errorName(e)});
+        if (acc.failed) return error.OutOfMemory;
+        // A hit has no feature index. Features with the same class and the
+        // same attributes have the same portrayal, so the first feature
+        // that matches stands for the hit.
+        const encs = try it.alloc().alloc(?[]const u8, cell.features.len);
+        @memset(encs, null);
+        var items = std.ArrayList(Value).empty;
+        for (acc.hits.items) |hit| {
+            for (cell.features, 0..) |f, fi| {
+                const cls = catalogue.acronymByObjl(f.objl) orelse continue;
+                if (!std.mem.eql(u8, hit[0], cls)) continue;
+                if (encs[fi] == null) encs[fi] = tile57.scene.encodeS57Attrs(it.alloc(), f) catch return error.OutOfMemory;
+                if (std.mem.eql(u8, hit[1], encs[fi].?)) {
+                    try items.append(it.alloc(), .{ .int = @intCast(fi) });
+                    break;
+                }
+            }
+        }
+        return listVal(it, items.items);
+    }
+    return it.failCode("TILE57 BADARG", "bad op \"{s}\": must be open, openbytes, close, info, png, query, features, feature, settings, portray, or at", .{op});
+}
+
+// ---- tests ------------------------------------------------------------------------
+
+const SAMPLE = "bindings/go/testdata/US5MD1MC.000";
+
+fn evalOk(it: *Interp, text: []const u8) ![]const u8 {
+    const v = it.eval(text) catch |e| {
+        std.debug.print("error: {s}\n", .{it.str(it.result) catch "?"});
+        return e;
+    };
+    return it.str(v);
+}
+
+test "a cell: info, features, a feature, and its portrayal" {
+    var it: Interp = undefined;
+    try it.init(std.testing.allocator);
+    defer it.deinit();
+    try register(&it, .{ .io = std.testing.io, .gpa = std.testing.allocator });
+    defer unregister(&it);
+    _ = try evalOk(&it, "set c [tile57::chart open " ++ SAMPLE ++ "]");
+    try std.testing.expectEqualStrings("cell", try evalOk(&it, "dict get [$c info] kind"));
+    const n = try std.fmt.parseInt(usize, try evalOk(&it, "llength [$c features]"), 10);
+    try std.testing.expect(n > 0);
+    try std.testing.expect((try evalOk(&it, "dict get [$c feature 0] class")).len > 0);
+    _ = try evalOk(&it, "$c portray -feature 0");
+    _ = try evalOk(&it, "$c close");
+}
+
+test "a picture is PNG bytes" {
+    var it: Interp = undefined;
+    try it.init(std.testing.allocator);
+    defer it.deinit();
+    try register(&it, .{ .io = std.testing.io, .gpa = std.testing.allocator });
+    defer unregister(&it);
+    _ = try evalOk(&it, "set c [tile57::chart open " ++ SAMPLE ++ "]");
+    _ = try evalOk(&it, "set p [$c png -at {-76.48 38.98} -zoom 13 -size {64 48} -mariner {scheme night}]");
+    try std.testing.expectEqualStrings("89504e47", try evalOk(&it, "binary encode hex [string range $p 0 3]"));
+}
+
+test "errors carry the code TILE57" {
+    var it: Interp = undefined;
+    try it.init(std.testing.allocator);
+    defer it.deinit();
+    try register(&it, .{ .io = std.testing.io, .gpa = std.testing.allocator });
+    defer unregister(&it);
+    try std.testing.expectEqualStrings("TILE57 OPEN", try evalOk(&it, "catch {tile57::chart open no/such/file} - o; dict get $o -errorcode"));
+    _ = try evalOk(&it, "set c [tile57::chart open " ++ SAMPLE ++ "]");
+    try std.testing.expectEqualStrings("TILE57 SETTING", try evalOk(&it, "catch {$c png -at {0 0} -zoom 3 -size {8 8} -mariner {nope 1}} - o; dict get $o -errorcode"));
+    try std.testing.expectEqualStrings("day", try evalOk(&it, "dict get [tile57::mariner defaults] scheme"));
+}
+
+test "a policy refuses a read" {
+    var it: Interp = undefined;
+    try it.init(std.testing.allocator);
+    defer it.deinit();
+    const no = struct {
+        fn f(_: ?*anyopaque, _: []const u8) bool {
+            return false;
+        }
+    }.f;
+    try register(&it, .{ .io = std.testing.io, .gpa = std.testing.allocator, .read = no });
+    defer unregister(&it);
+    try std.testing.expectEqualStrings("TILE57 DENIED", try evalOk(&it, "catch {tile57::chart open " ++ SAMPLE ++ "} - o; dict get $o -errorcode"));
+}

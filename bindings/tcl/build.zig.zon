@@ -1,0 +1,20 @@
+.{
+    // The Tcl binding is a package of its own, so that only a program that
+    // uses it fetches and builds ztcl. The build of tile57 never reads this
+    // file.
+    .name = .tile57_tcl,
+    .version = "0.0.0-dev",
+    .fingerprint = 0x3fd6943a88ea031f,
+    .minimum_zig_version = "0.17.0",
+    .dependencies = .{
+        // tile57 itself: the Zig API of src/tile57.zig.
+        .tile57 = .{ .path = "../.." },
+        // The Tcl interpreter in Zig, pinned to one commit.
+        .ztcl = .{
+            .url = "git+https://github.com/beetlebugorg/ztcl#cd031063d29d9fa3f509e1b4700e597c4e99bbff",
+            .hash = "ztcl-1.0.0-beta.26-WhPN_hKdegHXln4X3h6YoL_ao4EJ-g6vydm3JXNjsRAY",
+            .lazy = true,
+        },
+    },
+    .paths = .{ "build.zig", "build.zig.zon", "src" },
+}

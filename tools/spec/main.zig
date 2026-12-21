@@ -3,8 +3,8 @@
 //!
 //! The layers, from the bottom:
 //!
-//! 1. The `tile57::` package: native commands that call the Zig API of
-//!    tile57 (src/tile57.zig), with a small Tcl part (tools/spec/tile57.tcl).
+//! 1. The `tile57::` package of bindings/tcl: native commands that call the
+//!    Zig API of tile57 (src/tile57.zig), with a small Tcl part.
 //! 2. The adapter (tools/spec/adapter/tile57.tcl): it maps the verbs of the
 //!    adapter contract (spec/ADAPTER.md) to `tile57::`, and gives the results
 //!    in the terms of the specifications.
@@ -29,13 +29,12 @@ const spec_options = @import("spec_options");
 /// The MapLibre adapter needs charttable, a lazy dependency: without
 /// -Dmaplibre the runner has a stub in its place.
 const maplibre = if (spec_options.maplibre) @import("maplibre.zig") else @import("maplibre_none.zig");
+const binding = @import("tile57_tcl");
 
 const Interp = ztcl.interp.Interp;
 const Value = ztcl.value.Value;
 const Error = ztcl.interp.Error;
 const Cmd = ztcl.interp.Cmd;
-const s57 = tile57.formats.s57;
-const catalogue = tile57.formats.s101.catalogue;
 
 /// The compute units of one spec file.
 const COMPUTE_LIMIT: u64 = 2_000_000_000;
@@ -57,19 +56,6 @@ const Outcome = struct {
     message: []const u8,
 };
 
-/// One open chart of the `tile57::` package.
-const ChartH = struct {
-    path: []const u8,
-    arena: std.heap.ArenaAllocator,
-    cell: s57.Cell,
-    bytes: []const u8 = "",
-    ctx: tile57.portray.Context = .{},
-    /// The portrayal for `ctx`, by feature index. Null after a change of ctx.
-    portrayal: ?[]const ?[]const u8 = null,
-    /// The rendered chart for `query`, made at the first query.
-    chart: ?*tile57.Chart = null,
-};
-
 const State = struct {
     /// Memory for the whole run (an arena).
     gpa: std.mem.Allocator,
@@ -82,7 +68,6 @@ const State = struct {
     data_root: ?[]const u8 = null,
     file: []const u8 = "",
     outcomes: std.ArrayList(Outcome) = .empty,
-    charts: std.ArrayList(?*ChartH) = .empty,
     /// The adapter in another process, with --adapter exec:CMD.
     ex: ?*Exec = null,
     /// The MapLibre adapter, with --adapter maplibre.
@@ -105,20 +90,12 @@ const State = struct {
         }
         return false;
     }
-
-    fn closeAll(st: *State) void {
-        for (st.charts.items) |*slot| if (slot.*) |h| {
-            closeChart(h);
-            st.heap.destroy(h);
-            slot.* = null;
-        };
-        st.charts.clearRetainingCapacity();
-    }
 };
 
-fn closeChart(h: *ChartH) void {
-    if (h.chart) |c| c.deinit();
-    h.arena.deinit();
+/// The read policy of the tile57:: package: the read roots only.
+fn readOk(ctx: ?*anyopaque, real: []const u8) bool {
+    const st: *State = @ptrCast(@alignCast(ctx.?));
+    return st.readable(real);
 }
 
 fn realPath(st: *State, path: []const u8) ?[]const u8 {
@@ -178,297 +155,6 @@ fn cmdCell(it: *Interp, argv: []const Value, _: ?*Cmd) Error!Value {
         return .{ .str = p };
     }
     return it.failCode("SPEC CELL", "no cell \"{s}\" in the cell folders", .{name});
-}
-
-// ---- tile57:: -------------------------------------------------------------------
-
-fn chartArg(it: *Interp, v: Value) Error!*ChartH {
-    const st = State.of(it);
-    const id = try it.int(v);
-    if (id < 0 or id >= st.charts.items.len) return it.fail("no chart {d}", .{id});
-    return st.charts.items[@intCast(id)] orelse it.fail("no chart {d}", .{id});
-}
-
-fn featureArg(it: *Interp, h: *ChartH, v: Value) Error!usize {
-    const i = try it.int(v);
-    if (i < 0 or i >= h.cell.features.len) return it.fail("no feature {d}", .{i});
-    return @intCast(i);
-}
-
-fn primName(p: u8) []const u8 {
-    return switch (p) {
-        1 => "point",
-        2 => "line",
-        3 => "area",
-        else => "none",
-    };
-}
-
-fn className(it: *Interp, f: s57.Feature) Error![]const u8 {
-    if (catalogue.acronymByObjl(f.objl)) |c| return c;
-    return std.fmt.allocPrint(it.alloc(), "?{d}", .{f.objl});
-}
-
-/// The attributes of a feature as a flat list ACRONYM VALUE ...
-fn attrList(it: *Interp, f: s57.Feature) Error!Value {
-    var items = std.ArrayList(Value).empty;
-    for (f.attrs) |at| {
-        const acr = catalogue.attrAcronym(at.code) orelse continue;
-        const v = std.mem.trim(u8, at.value, " \t\r\n");
-        if (v.len == 0) continue;
-        try items.append(it.alloc(), try strVal(it, acr));
-        try items.append(it.alloc(), try strVal(it, v));
-    }
-    return listVal(it, items.items);
-}
-
-fn portrayal(it: *Interp, h: *ChartH) Error![]const ?[]const u8 {
-    if (h.portrayal) |p| return p;
-    const p = tile57.portray.cell(h.arena.allocator(), &h.cell, "", h.ctx) catch |e|
-        return it.fail("portrayal failed: {s}", .{@errorName(e)});
-    h.portrayal = p;
-    return p;
-}
-
-/// The instruction text as a list of {KEY VALUE} pairs, in order. A bare
-/// KEY (as `AlertReference`) has the value "".
-fn instructionList(it: *Interp, raw: []const u8) Error!Value {
-    var items = std.ArrayList(Value).empty;
-    var parts = std.mem.splitScalar(u8, raw, ';');
-    while (parts.next()) |part| {
-        if (part.len == 0) continue;
-        const colon = std.mem.indexOfScalar(u8, part, ':');
-        const k = if (colon) |c| part[0..c] else part;
-        const v = if (colon) |c| part[c + 1 ..] else "";
-        try items.append(it.alloc(), try listVal(it, &.{ try strVal(it, k), try strVal(it, v) }));
-    }
-    return listVal(it, items.items);
-}
-
-/// The raw hits of a query: class and attribute text of each.
-const HitAcc = struct {
-    a: std.mem.Allocator,
-    hits: std.ArrayList([2][]const u8) = .empty,
-    failed: bool = false,
-
-    fn feature(ctx: ?*anyopaque, cls: [*]const u8, cls_len: usize, attrs: [*]const u8, attrs_len: usize, _: [*]const u8, _: usize) callconv(.c) void {
-        const self: *HitAcc = @ptrCast(@alignCast(ctx.?));
-        const c = self.a.dupe(u8, cls[0..cls_len]) catch return self.fail();
-        const t = self.a.dupe(u8, attrs[0..attrs_len]) catch return self.fail();
-        self.hits.append(self.a, .{ c, t }) catch return self.fail();
-    }
-
-    fn fail(self: *HitAcc) void {
-        self.failed = true;
-    }
-};
-
-const QueryAcc = struct {
-    it: *Interp,
-    items: std.ArrayList(Value) = .empty,
-    failed: bool = false,
-
-    fn feature(ctx: ?*anyopaque, cls: [*]const u8, cls_len: usize, attrs: [*]const u8, attrs_len: usize, _: [*]const u8, _: usize) callconv(.c) void {
-        const self: *QueryAcc = @ptrCast(@alignCast(ctx.?));
-        self.add(cls[0..cls_len], attrs[0..attrs_len]) catch {
-            self.failed = true;
-        };
-    }
-
-    fn add(self: *QueryAcc, cls: []const u8, attrs_json: []const u8) !void {
-        const it = self.it;
-        var flat = std.ArrayList(Value).empty;
-        if (attrs_json.len > 0) {
-            const parsed = try std.json.parseFromSliceLeaky(std.json.Value, it.alloc(), attrs_json, .{});
-            if (parsed == .object) {
-                var keys = std.ArrayList([]const u8).empty;
-                var ki = parsed.object.iterator();
-                while (ki.next()) |e| try keys.append(it.alloc(), e.key_ptr.*);
-                std.mem.sort([]const u8, keys.items, {}, struct {
-                    fn lt(_: void, x: []const u8, y: []const u8) bool {
-                        return std.mem.lessThan(u8, x, y);
-                    }
-                }.lt);
-                for (keys.items) |k| {
-                    const v = parsed.object.get(k).?;
-                    const text = switch (v) {
-                        .string => |s| s,
-                        else => try std.json.Stringify.valueAlloc(it.alloc(), v, .{}),
-                    };
-                    try flat.append(it.alloc(), try strVal(it, k));
-                    try flat.append(it.alloc(), try strVal(it, text));
-                }
-            }
-        }
-        const rec = try listVal(it, &.{
-            try strVal(it, "class"), try strVal(it, cls),
-            try strVal(it, "attrs"), try listVal(it, flat.items),
-        });
-        try self.items.append(it.alloc(), rec);
-    }
-};
-
-fn setCtxField(it: *Interp, ctx: *tile57.portray.Context, key: []const u8, v: Value) Error!void {
-    const info = @typeInfo(tile57.portray.Context).@"struct";
-    inline for (info.field_names, info.field_types) |name, T| {
-        if (std.mem.eql(u8, name, key)) {
-            switch (T) {
-                bool => @field(ctx, name) = (try it.int(v)) != 0,
-                f64 => @field(ctx, name) = try it.real(v),
-                else => return it.fail("setting \"{s}\" cannot be set", .{key}),
-            }
-            return;
-        }
-    }
-    return it.failCode("TILE57 SETTING", "unknown setting \"{s}\"", .{key});
-}
-
-/// `tile57::_chart OP ...`: the native part of `tile57::chart`.
-fn cmdChart(it: *Interp, argv: []const Value, _: ?*Cmd) Error!Value {
-    if (argv.len < 3) return it.wrongArgs("tile57::_chart op arg ?arg ...?");
-    const st = State.of(it);
-    const op = try it.str(argv[1]);
-
-    if (std.mem.eql(u8, op, "open")) {
-        const path = try it.str(argv[2]);
-        const real = realPath(st, path) orelse return it.failCode("TILE57 OPEN", "cannot open \"{s}\"", .{path});
-        if (!st.readable(real)) return it.failCode("TILE57 DENIED", "\"{s}\" is outside the cell folders and the spec data root", .{path});
-        const h = st.heap.create(ChartH) catch return error.OutOfMemory;
-        h.* = .{ .path = real, .arena = .init(st.heap), .cell = undefined };
-        const a = h.arena.allocator();
-        const bytes = std.Io.Dir.cwd().readFileAlloc(st.io, real, a, .limited(512 << 20)) catch |e| {
-            h.arena.deinit();
-            st.heap.destroy(h);
-            return it.failCode("TILE57 OPEN", "cannot read \"{s}\": {s}", .{ path, @errorName(e) });
-        };
-        h.bytes = bytes;
-        h.cell = s57.parseCell(a, bytes) catch |e| {
-            h.arena.deinit();
-            st.heap.destroy(h);
-            return it.failCode("TILE57 PARSE", "cannot parse \"{s}\": {s}", .{ path, @errorName(e) });
-        };
-        st.charts.append(st.gpa, h) catch return error.OutOfMemory;
-        return .{ .int = @intCast(st.charts.items.len - 1) };
-    }
-
-    const h = try chartArg(it, argv[2]);
-    if (std.mem.eql(u8, op, "close")) {
-        closeChart(h);
-        st.heap.destroy(h);
-        st.charts.items[@intCast(try it.int(argv[2]))] = null;
-        return Value.empty;
-    }
-    if (std.mem.eql(u8, op, "info")) {
-        return listVal(it, &.{
-            try strVal(it, "path"),     try strVal(it, h.path),
-            try strVal(it, "features"), .{ .int = @intCast(h.cell.features.len) },
-        });
-    }
-    if (std.mem.eql(u8, op, "features")) {
-        // features ID ?CLASS?
-        const want: ?[]const u8 = if (argv.len > 3) try it.str(argv[3]) else null;
-        var items = std.ArrayList(Value).empty;
-        for (h.cell.features, 0..) |f, i| {
-            if (want) |w| if (!std.mem.eql(u8, catalogue.acronymByObjl(f.objl) orelse "", w)) continue;
-            try items.append(it.alloc(), .{ .int = @intCast(i) });
-        }
-        return listVal(it, items.items);
-    }
-    if (std.mem.eql(u8, op, "feature")) {
-        if (argv.len != 4) return it.wrongArgs("tile57::_chart feature id index");
-        const f = h.cell.features[try featureArg(it, h, argv[3])];
-        return listVal(it, &.{
-            try strVal(it, "class"), try strVal(it, try className(it, f)),
-            try strVal(it, "prim"),  try strVal(it, primName(f.prim)),
-            try strVal(it, "attrs"), try attrList(it, f),
-        });
-    }
-    if (std.mem.eql(u8, op, "settings")) {
-        // settings ID ?DICT?: set the fields of DICT, and give all fields.
-        if (argv.len > 3) {
-            const kv = try it.list(argv[3]);
-            if (kv.len % 2 != 0) return it.fail("settings need key value pairs", .{});
-            var ctx = h.ctx;
-            var i: usize = 0;
-            while (i < kv.len) : (i += 2) try setCtxField(it, &ctx, try it.str(kv[i]), kv[i + 1]);
-            h.ctx = ctx;
-            h.portrayal = null;
-        }
-        var items = std.ArrayList(Value).empty;
-        const info = @typeInfo(tile57.portray.Context).@"struct";
-        inline for (info.field_names, info.field_types) |name, T| {
-            const v = @field(h.ctx, name);
-            const val: ?Value = switch (T) {
-                bool => .{ .int = @intFromBool(v) },
-                f64 => .{ .double = v },
-                else => null,
-            };
-            if (val) |x| {
-                try items.append(it.alloc(), try strVal(it, name));
-                try items.append(it.alloc(), x);
-            }
-        }
-        return listVal(it, items.items);
-    }
-    if (std.mem.eql(u8, op, "portray")) {
-        if (argv.len != 4) return it.wrongArgs("tile57::_chart portray id index");
-        const fi = try featureArg(it, h, argv[3]);
-        const p = try portrayal(it, h);
-        const raw = (if (fi < p.len) p[fi] else null) orelse return Value.empty;
-        return instructionList(it, raw);
-    }
-    if (std.mem.eql(u8, op, "query")) {
-        if (argv.len != 6) return it.wrongArgs("tile57::_chart query id lon lat zoom");
-        const lon = try it.real(argv[3]);
-        const lat = try it.real(argv[4]);
-        const zoom = try it.real(argv[5]);
-        if (h.chart == null) {
-            h.chart = tile57.Chart.openBytes(h.bytes, .s57, null) catch |e|
-                return it.failCode("TILE57 OPEN", "cannot open \"{s}\" for query: {s}", .{ h.path, @errorName(e) });
-        }
-        var acc = QueryAcc{ .it = it };
-        const cb = tile57.render.query.QueryCb{ .ctx = &acc, .feature = QueryAcc.feature };
-        h.chart.?.queryPoint(lon, lat, zoom, &cb) catch |e| return it.fail("query failed: {s}", .{@errorName(e)});
-        if (acc.failed) return error.OutOfMemory;
-        return listVal(it, acc.items.items);
-    }
-    if (std.mem.eql(u8, op, "at")) {
-        // at ID LON LAT ZOOM: the indexes of the features that the display
-        // shows at the position. The query of the rendered chart gives the
-        // class and the attributes of each; this matches them to the
-        // features of the parsed cell.
-        if (argv.len != 6) return it.wrongArgs("tile57::_chart at id lon lat zoom");
-        const lon = try it.real(argv[3]);
-        const lat = try it.real(argv[4]);
-        const zoom = try it.real(argv[5]);
-        if (h.chart == null) {
-            h.chart = tile57.Chart.openBytes(h.bytes, .s57, null) catch |e|
-                return it.failCode("TILE57 OPEN", "cannot open \"{s}\" for query: {s}", .{ h.path, @errorName(e) });
-        }
-        var acc = HitAcc{ .a = it.alloc() };
-        const cb = tile57.render.query.QueryCb{ .ctx = &acc, .feature = HitAcc.feature };
-        h.chart.?.queryPoint(lon, lat, zoom, &cb) catch |e| return it.fail("query failed: {s}", .{@errorName(e)});
-        if (acc.failed) return error.OutOfMemory;
-        // A hit has no feature index. Features with the same class and the
-        // same attributes have the same portrayal, so the first feature
-        // that matches stands for the hit.
-        const encs = try it.alloc().alloc(?[]const u8, h.cell.features.len);
-        @memset(encs, null);
-        var items = std.ArrayList(Value).empty;
-        for (acc.hits.items) |hit| {
-            for (h.cell.features, 0..) |f, fi| {
-                const cls = catalogue.acronymByObjl(f.objl) orelse continue;
-                if (!std.mem.eql(u8, hit[0], cls)) continue;
-                if (encs[fi] == null) encs[fi] = tile57.scene.encodeS57Attrs(it.alloc(), f) catch return error.OutOfMemory;
-                if (std.mem.eql(u8, hit[1], encs[fi].?)) {
-                    try items.append(it.alloc(), .{ .int = @intCast(fi) });
-                    break;
-                }
-            }
-        }
-        return listVal(it, items.items);
-    }
-    return it.fail("bad op \"{s}\": must be open, close, info, features, feature, settings, portray, query, or at", .{op});
 }
 
 // ---- the build of an external system ---------------------------------------------
@@ -855,11 +541,12 @@ fn runFile(st: *State, prelude: []const []const u8, path: []const u8, json: bool
     it.mem_limit = MEM_LIMIT;
     it.user = st;
     st.file = try st.dupe(path);
-    defer st.closeAll();
     try it.register("spec::_emit", cmdEmit);
     try it.register("spec::_data", cmdData);
     try it.register("spec::_cell", cmdCell);
-    try it.register("tile57::_chart", cmdChart);
+    // The tile57:: package reads only below the cell folders and the data root.
+    try binding.register(&it, .{ .io = st.io, .gpa = st.heap, .read = readOk, .read_ctx = st });
+    defer binding.unregister(&it);
     try it.register("adapter::_exec", cmdExec);
     try it.register("adapter::_ml", cmdMl);
     const before = st.outcomes.items.len;
@@ -992,7 +679,7 @@ pub fn main(init: std.process.Init) !void {
     };
 
     tile57.portray.setQuiet(true);
-    const prelude_tile57 = [_][]const u8{ "spec/lib/spec.tcl", "tools/spec/tile57.tcl", "tools/spec/adapter/tile57.tcl" };
+    const prelude_tile57 = [_][]const u8{ "spec/lib/spec.tcl", "tools/spec/adapter/tile57.tcl" };
     const prelude_exec = [_][]const u8{ "spec/lib/spec.tcl", "tools/spec/adapter/exec.tcl" };
     const prelude_ml = [_][]const u8{ "spec/lib/spec.tcl", "tools/spec/adapter/maplibre.tcl" };
     const prelude: []const []const u8 = if (st.ex != null) &prelude_exec else if (st.ml != null) &prelude_ml else &prelude_tile57;
