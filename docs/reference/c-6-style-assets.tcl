@@ -14,7 +14,17 @@ command tile57_bake_assets {
     status TILE57_ERR_IO {The call cannot read CATALOG_DIR.}
     see {tile57_assets_free tile57_bake_sprite_mln tile57_style_build {tile57 assets}}
     zig {
-        none {The public Zig module has no single call for all assets. Use `tile57.style.colorTablesJson`, `tile57.style.linestylesJson`, `tile57.sprite.spriteAtlas`, and `tile57.sprite.patternAtlas` with the files of the portrayal catalogue.}
+        function {tile57.bake.assets}
+        errors tile57.bake.assets {AccessDenied AntivirusInterference BadPathName Canceled ConnectionResetByPeer DeviceBusy FileBusy FileLocksUnsupported FileNotFound FileTooBig InputOutput IsDir LockViolation MissingColorProfile MissingCss NameTooLong NetworkNotFound NoDevice NoSpaceLeft NotDir NotOpenForReading OutOfMemory PathAlreadyExists PermissionDenied PipeBusy PngEncode ProcessFdQuotaExceeded ReadOnlyFileSystem SocketUnconnected StreamTooLong SymLinkLoop SystemFdQuotaExceeded SystemResources Unexpected WouldBlock}
+        synopsis {pub fn bake.assets(io: std.Io, gpa: Allocator, catalog_dir: []const u8) !Assets}
+        description {The call generates the color tables, the line styles, and the sprite and pattern atlases, from the embedded catalogue (an empty CATALOG_DIR) or from a catalogue on disk. Free the result with `Assets.deinit` and the same allocator.}
+        code {
+            fn assets() !void {
+                var a = try tile57.bake.assets(io, gpa, "");
+                defer a.deinit(gpa);
+                std.debug.print("sprite: {d} bytes\n", .{a.sprite_png.len});
+            }
+        }
     }
 }
 
@@ -191,7 +201,15 @@ command tile57_assets_free {
     summary {Releases the buffers of a `tile57_assets` struct.}
     see {tile57_bake_assets}
     zig {
-        none {In Zig, the allocator of the call owns each atlas. Free the arena that you give to the call.}
+        function {tile57.BakeAssets.deinit}
+        errors tile57.BakeAssets.deinit {}
+        synopsis {pub fn BakeAssets.deinit(self: *BakeAssets, gpa: Allocator) void}
+        description {The method frees each buffer of the assets. `bake.Assets` is the same type.}
+        code {
+            fn freeAssets(a: *tile57.bake.Assets) void {
+                a.deinit(gpa);
+            }
+        }
     }
 }
 

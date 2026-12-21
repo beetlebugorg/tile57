@@ -1223,6 +1223,20 @@ pub fn build(b: *std.Build) void {
         abi_mod.linkLibrary(lib);
         test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = abi_mod })).step);
     }
+    // The public Zig API as a Zig host calls it (src/api_test.zig).
+    {
+        const api_mod = b.createModule(.{
+            .root_source_file = b.path("src/api_test.zig"),
+            .target = target,
+            .optimize = optimize,
+            .link_libc = true,
+        });
+        api_mod.addImport("tile57", tile57_mod);
+        api_mod.addImport("zipsrc", zipsrc_mod);
+        api_mod.addImport("auxfiles", auxfiles_mod);
+        // LLD: the linker of Zig does not take the .sframe of a host crt1.o.
+        test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = api_mod, .use_llvm = true, .use_lld = true })).step);
+    }
     const bundle_test_step = b.step("bundle-test", "Run the bundle / per-cell composite tests");
     bundle_test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = bundle_test_mod })).step);
     test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = bundle_test_mod })).step);

@@ -76,7 +76,15 @@ pub const bake = struct {
     pub const chartsToFiles = chart.bakeChartsToFiles; // N charts -> files under a dir
     pub const tree = chart.bakeTree; // walk an ENC_ROOT, bake each chart to a mirrored path
     pub const pmtilesMetadata = chart.pmtilesMetadata; // read an archive's TileJSON metadata
+    pub const zip = chart.bakeZip; // a whole exchange set out of its .zip -> archives under a dir
+    pub const zipCharts = chart.bakeZipChartsToFiles; // `chartsToFiles` with the charts read out of a .zip
+    pub const sheetsToFiles = sheets.sheetsToFiles; // N BSB/KAP sheets -> files, plus the partition
+    pub const zipSheets = sheets.zipSheets; // `sheetsToFiles` with the sheets read out of a .zip
+    pub const partitionDebug = bundle.bakePartitionDebug; // the ownership-partition debug tiles of an ENC_ROOT
+    pub const assets = bakeAssets; // all portrayal assets in memory
+    pub const Assets = BakeAssets;
     pub const Progress = chart.BakeProgress;
+    pub const Label = chart.BakeLabel;
 };
 
 // ---- Zip: charts inside a .zip ---------------------------------------------
@@ -95,6 +103,55 @@ pub const zip = struct {
     /// The cap on the bytes of one archive.
     pub const max_total_bytes = mod.max_total_bytes;
 };
+
+const sheets = @import("sheets.zig");
+const bundle = @import("bundle");
+
+/// All portrayal assets in memory: the files the offline bake writes to disk.
+pub const BakeAssets = struct {
+    colortables: []u8,
+    linestyles: []u8,
+    sprite_json: []u8,
+    sprite_png: []u8,
+    pattern_json: []u8,
+    pattern_png: []u8,
+
+    pub fn deinit(self: *BakeAssets, gpa: std.mem.Allocator) void {
+        gpa.free(self.colortables);
+        gpa.free(self.linestyles);
+        gpa.free(self.sprite_json);
+        gpa.free(self.sprite_png);
+        gpa.free(self.pattern_json);
+        gpa.free(self.pattern_png);
+        self.* = undefined;
+    }
+};
+
+/// Generate all portrayal assets from the embedded catalogue (`catalog_dir`
+/// empty) or from an on-disk one. The caller owns the result: free it with
+/// `deinit` and the same allocator.
+fn bakeAssets(io: std.Io, gpa: std.mem.Allocator, catalog_dir: []const u8) !BakeAssets {
+    var arena = std.heap.ArenaAllocator.init(gpa);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const ct = try bundle.colorTablesBytes(io, a, catalog_dir);
+    const ls = try bundle.linestylesBytes(io, a, catalog_dir);
+    const spr = try bundle.spriteAtlasBytes(io, a, catalog_dir, bundle.DEFAULT_CSS);
+    const pat = try bundle.patternAtlasBytes(io, a, catalog_dir, bundle.DEFAULT_CSS);
+    var out: BakeAssets = undefined;
+    out.colortables = try gpa.dupe(u8, ct);
+    errdefer gpa.free(out.colortables);
+    out.linestyles = try gpa.dupe(u8, ls);
+    errdefer gpa.free(out.linestyles);
+    out.sprite_json = try gpa.dupe(u8, spr.json);
+    errdefer gpa.free(out.sprite_json);
+    out.sprite_png = try gpa.dupe(u8, spr.png);
+    errdefer gpa.free(out.sprite_png);
+    out.pattern_json = try gpa.dupe(u8, pat.json);
+    errdefer gpa.free(out.pattern_json);
+    out.pattern_png = try gpa.dupe(u8, pat.png);
+    return out;
+}
 
 // ---- Compose: per-chart archives + a partition -> any output on demand -----
 /// The runtime compositor: a `ComposeSource` (open with `ComposeSource.open` /

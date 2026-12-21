@@ -638,7 +638,7 @@ const testing = std.testing;
 /// The quadrants are the point: NW and SE red, NE and SW blue. A warp that
 /// mirrored either axis, or transposed them, lands the wrong colour in the tile —
 /// which a single-colour sheet could never show.
-fn synthKap(a: Allocator, dtm_lat_sec: f64, dtm_lon_sec: f64) ![]u8 {
+pub fn synthKap(a: Allocator, dtm_lat_sec: f64, dtm_lon_sec: f64) ![]u8 {
     var b = std.ArrayList(u8).empty;
     const head = try std.fmt.allocPrint(a,
         \\BSB/NA=TEST SHEET,NU=1,RA=64,64,DU=254

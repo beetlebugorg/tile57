@@ -22,3 +22,141 @@ fn exists(io: std.Io, path: []const u8) bool {
     return true;
 }
 
+test "zip.list gives every entry, and a file that is not a zip fails" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const io = testIo();
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const dir = try tmpPath(a, &tmp);
+    const zp = try std.fs.path.join(a, &.{ dir, "t.zip" });
+    try zipsrc.writeTestZip(a, io, zp, &.{
+        .{ .name = "ENC_ROOT/A.TXT", .data = "note", .deflate = false },
+        .{ .name = "ENC_ROOT/B.TXT", .data = "other note other note other note other note other note other note other note", .deflate = true },
+    });
+    const json = try tile57.zip.list(testing.allocator, io, zp);
+    defer testing.allocator.free(json);
+    try testing.expect(std.mem.indexOf(u8, json, "\"ENC_ROOT/A.TXT\"") != null);
+    try testing.expect(std.mem.indexOf(u8, json, "\"ENC_ROOT/B.TXT\"") != null);
+
+    const bad = try std.fs.path.join(a, &.{ dir, "not.zip" });
+    try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = bad, .data = "not a zip file at all" });
+    try testing.expectError(error.ZipNoEndRecord, tile57.zip.list(testing.allocator, io, bad));
+}
+
+test "zip.extract writes the named entries and leaves out a missing name" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const io = testIo();
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const dir = try tmpPath(a, &tmp);
+    const zp = try std.fs.path.join(a, &.{ dir, "t.zip" });
+    try zipsrc.writeTestZip(a, io, zp, &.{.{ .name = "x/one.bin", .data = "one", .deflate = false }});
+    var arc = try tile57.zip.Archive.open(a, io, zp);
+    defer arc.deinit();
+    const out1 = try std.fs.path.join(a, &.{ dir, "one.out" });
+    const out2 = try std.fs.path.join(a, &.{ dir, "two.out" });
+    const done = tile57.zip.extract(io, &arc, &.{ "x/one.bin", "x/missing.bin" }, &.{ out1, out2 }, null, null);
+    try testing.expectEqual(@as(u32, 1), done);
+    const got = try std.Io.Dir.cwd().readFileAlloc(io, out1, a, .unlimited);
+    try testing.expectEqualStrings("one", got);
+    try testing.expect(!exists(io, out2));
+}
+
+test "bake.zip and bake.zipCharts bake a chart out of a zip" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const io = testIo();
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const dir = try tmpPath(a, &tmp);
+    const cell = try std.Io.Dir.cwd().readFileAlloc(io, sample, a, .unlimited);
+    const zp = try std.fs.path.join(a, &.{ dir, "set.zip" });
+    try zipsrc.writeTestZip(a, io, zp, &.{.{ .name = "ENC_ROOT/US5MD1MC/US5MD1MC.000", .data = cell, .deflate = true }});
+
+    const out_dir = try std.fs.path.join(a, &.{ dir, "out" });
+    try testing.expectEqual(@as(usize, 1), try tile57.bake.zip(io, zp, out_dir, null, 1, null, null, null));
+
+    var arc = try tile57.zip.Archive.open(a, io, zp);
+    defer arc.deinit();
+    const one = try std.fs.path.join(a, &.{ dir, "one.pmtiles" });
+    const none = try std.fs.path.join(a, &.{ dir, "none.pmtiles" });
+    const baked = tile57.bake.zipCharts(io, &arc, &.{ "ENC_ROOT/US5MD1MC/US5MD1MC.000", "ENC_ROOT/NOPE.000" }, &.{ one, none }, null, 1, null, null, null, false);
+    try testing.expectEqual(@as(usize, 1), baked);
+    try testing.expect(exists(io, one));
+}
+
+test "bake.sheetsToFiles and bake.zipSheets bake a sheet and leave out a bad one" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const io = testIo();
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const dir = try tmpPath(a, &tmp);
+    const kap = try tile57.raster.bakebsb.synthKap(a, 0, 0);
+    const kp = try std.fs.path.join(a, &.{ dir, "S.KAP" });
+    try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = kp, .data = kap });
+    const bad = try std.fs.path.join(a, &.{ dir, "BAD.KAP" });
+    try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = bad, .data = "BSB/NA=X\r\n" });
+
+    // One folder for each archive, so the partition goes in `lib`.
+    const lib = try std.fs.path.join(a, &.{ dir, "lib" });
+    const o1 = try std.fs.path.join(a, &.{ lib, "S", "S.pmtiles" });
+    const o2 = try std.fs.path.join(a, &.{ lib, "BAD", "BAD.pmtiles" });
+    try std.Io.Dir.cwd().createDirPath(io, std.fs.path.dirname(o1).?);
+    try std.Io.Dir.cwd().createDirPath(io, std.fs.path.dirname(o2).?);
+    try testing.expectEqual(@as(usize, 1), tile57.bake.sheetsToFiles(io, &.{ kp, bad }, &.{ o1, o2 }, 2, null, null, null));
+    try testing.expect(exists(io, o1));
+    try testing.expect(!exists(io, o2));
+    try testing.expect(exists(io, try std.fs.path.join(a, &.{ lib, "partition.tpart" })));
+
+    const zp = try std.fs.path.join(a, &.{ dir, "kaps.zip" });
+    try zipsrc.writeTestZip(a, io, zp, &.{.{ .name = "BSB_ROOT/S.KAP", .data = kap, .deflate = true }});
+    var arc = try tile57.zip.Archive.open(a, io, zp);
+    defer arc.deinit();
+    const z1 = try std.fs.path.join(a, &.{ dir, "zlib", "S", "S.pmtiles" });
+    try std.Io.Dir.cwd().createDirPath(io, std.fs.path.dirname(z1).?);
+    try testing.expectEqual(@as(usize, 1), tile57.bake.zipSheets(io, &arc, &.{ "BSB_ROOT/S.KAP", "BSB_ROOT/NOPE.KAP" }, &.{ z1, o2 }, 1, null, null, null));
+    try testing.expect(exists(io, z1));
+}
+
+test "bake.partitionDebug covers a chart, and an empty folder has no geometry" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const io = testIo();
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const dir = try tmpPath(a, &tmp);
+    const root = try std.fs.path.join(a, &.{ dir, "ENC_ROOT" });
+    try std.Io.Dir.cwd().createDirPath(io, root);
+    const cell = try std.Io.Dir.cwd().readFileAlloc(io, sample, a, .unlimited);
+    try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = try std.fs.path.join(a, &.{ root, "US5MD1MC.000" }), .data = cell });
+    const out = try std.fs.path.join(a, &.{ dir, "debug.pmtiles" });
+    try testing.expect(try tile57.bake.partitionDebug(io, std.heap.c_allocator, root, out, 0, 12, -1) >= 1);
+    try testing.expect(exists(io, out));
+
+    const empty = try std.fs.path.join(a, &.{ dir, "EMPTY" });
+    try std.Io.Dir.cwd().createDirPath(io, empty);
+    try testing.expectError(error.NoGeometry, tile57.bake.partitionDebug(io, std.heap.c_allocator, empty, out, 0, 12, -1));
+}
+
+test "bake.assets gives every asset, and a missing catalogue fails" {
+    const io = testIo();
+    var as = try tile57.bake.assets(io, testing.allocator, "");
+    defer as.deinit(testing.allocator);
+    try testing.expect(as.colortables.len > 0 and as.linestyles.len > 0);
+    try testing.expect(as.sprite_json.len > 0 and as.sprite_png.len > 0);
+    try testing.expect(as.pattern_json.len > 0 and as.pattern_png.len > 0);
+    if (tile57.bake.assets(io, testing.allocator, "/nonexistent/tile57/catalogue")) |got| {
+        var g = got;
+        g.deinit(testing.allocator);
+        return error.TestUnexpectedResult;
+    } else |_| {}
+}
+

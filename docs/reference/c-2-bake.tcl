@@ -294,7 +294,16 @@ command tile57_bake_zip {
     status TILE57_ERR_PARSE {The archive has a bad form.}
     see {tile57_bake_tree tile57_bake_zip_charts tile57_zip_list}
     zig {
-        none {The public Zig module has no bake of a `.zip` file. Extract the charts, then call `tile57.bake.tree` or `tile57.bake.chartsToFiles`.}
+        function {tile57.bake.zip}
+        errors tile57.bake.zip {AccessDenied AntivirusInterference ArchiveTooLarge BadCentralDirectory BadLocalHeader BadPathName Canceled ChecksumMismatch ConnectionResetByPeer DeviceBusy DuplicateName EndOfStream EntryTooLarge FileBusy FileLocksUnsupported FileNotFound FileTooBig HeaderMismatch InputOutput IsDir LockViolation NameTooLong NetworkNotFound NoDevice NoSpaceLeft NotDir NotOpenForReading OutOfMemory OverlappingEntries PathAlreadyExists PermissionDenied PipeBusy ProcessFdQuotaExceeded ReadFailed ReadOnlyFileSystem SocketUnconnected Streaming SymLinkLoop SystemFdQuotaExceeded SystemResources Unexpected Unseekable UnsupportedCompressionMethod WouldBlock Zip64CentralDirectoryOffsetMismatch Zip64CentralDirectorySizeMismatch Zip64RecordCountTotalMismatch ZipBadCd64Size ZipBadCdOffset ZipBadEndRecord64Sig ZipBadExtraFieldSize ZipBadLocatorSig ZipCdOversized ZipCdUndersized ZipDiskRecordCountTooLarge ZipEncryptionUnsupported ZipEndRecord64SizeTooSmall ZipEndRecord64UnhandledExtraData ZipInvalid ZipMultiDiskUnsupported ZipNoEndRecord ZipTruncated ZipUnsupportedVersion ZipUnsupportedZip64DiskCount}
+        synopsis {pub fn bake.zip(io: std.Io, zip_path: []const u8, out_dir: []const u8, rules_dir: ?[]const u8, workers: usize, progress: BakeProgress, progress_ctx: ?*anyopaque, label: BakeLabel) !usize}
+        description {The call bakes each chart of the exchange set in the .zip to an archive below OUT_DIR, and gives the count of charts that it bakes. PROGRESS and LABEL can be null.}
+        code {
+            fn bakeSet() !void {
+                const n = try tile57.bake.zip(io, "ENC.zip", "baked", null, 2, null, null, null);
+                std.debug.print("baked {d} chart(s)\n", .{n});
+            }
+        }
     }
 }
 
@@ -347,15 +356,14 @@ command tile57_bake_rasters {
     status TILE57_ERR_NOMEM {An allocation failed.}
     see {tile57_bake_files tile57_bake_zip_rasters tile57_compose_rasters}
     zig {
-        function {tile57.bake.sheetBytes}
-        errors tile57.bake.sheetBytes {BadHeader BadRaster Empty FitResidual NoBorder NoGeoreference NotKap OutOfMemory}
-        synopsis {pub fn bake.sheetBytes(gpa: Allocator, kap: []const u8, name: []const u8) Error!Baked}
-        description {The call bakes the bytes of one BSB/KAP sheet to an archive of PNG tiles. `Baked` has the fields `bytes`, `scale`, `min_zoom`, and `max_zoom`. The C function bakes many sheets on threads; in Zig, call `sheetBytes` for each sheet.}
+        function {tile57.bake.sheetsToFiles}
+        errors tile57.bake.sheetsToFiles {}
+        synopsis {pub fn bake.sheetsToFiles(io: std.Io, in_paths: []const []const u8, out_paths: []const []const u8, workers: usize, progress: BakeProgress, progress_ctx: ?*anyopaque, label: BakeLabel) usize}
+        description {The call bakes the sheet `in_paths[i]` to the archive `out_paths[i]` on up to 8 threads, and gives the count of sheets that it bakes. A sheet that does not bake is left out. When one sheet bakes, the call writes the ownership partition `partition.tpart` in the folder above the folder of the first archive. For the bytes of one sheet, call `bake.sheetBytes`.}
         code {
-            fn bakeSheet(kap: []const u8) !void {
-                const baked = try tile57.bake.sheetBytes(gpa, kap, "12282_1");
-                defer gpa.free(baked.bytes);
-                std.debug.print("1:{d}, zoom {d} to {d}\n", .{ baked.scale, baked.min_zoom, baked.max_zoom });
+            fn bakeSheets() !void {
+                const n = tile57.bake.sheetsToFiles(io, &.{"12282_1.KAP"}, &.{"lib/12282_1/12282_1.pmtiles"}, 2, null, null, null);
+                std.debug.print("baked {d}\n", .{n});
             }
         }
     }
@@ -409,7 +417,18 @@ command tile57_bake_zip_charts {
     status TILE57_ERR_NOMEM {An allocation failed.}
     see {tile57_zip_list tile57_bake_zip tile57_aux_open}
     zig {
-        none {The public Zig module does not read `.zip` files. Extract the files with a library of your choice, then use the bake functions of `tile57.bake`.}
+        function {tile57.bake.zipCharts}
+        errors tile57.bake.zipCharts {}
+        synopsis {pub fn bake.zipCharts(io: std.Io, arc: *const zip.Archive, names: []const []const u8, out_paths: []const []const u8, rules_dir: ?[]const u8, workers: usize, progress: BakeProgress, progress_ctx: ?*anyopaque, label: BakeLabel, aux: bool) usize}
+        description {The call is `bake.chartsToFiles` with the charts read out of ARC. NAMES are entry names in the .zip. The call gives the count of charts that it bakes.}
+        code {
+            fn bakeFromZip() !void {
+                var arc = try tile57.zip.Archive.open(gpa, io, "ENC.zip");
+                defer arc.deinit();
+                const n = tile57.bake.zipCharts(io, &arc, &.{"ENC_ROOT/US5MD1MC/US5MD1MC.000"}, &.{"US5MD1MC.pmtiles"}, null, 1, null, null, null, true);
+                std.debug.print("baked {d}\n", .{n});
+            }
+        }
     }
 }
 
@@ -425,7 +444,18 @@ command tile57_bake_zip_rasters {
     status TILE57_ERR_NOMEM {An allocation failed.}
     see {tile57_bake_rasters tile57_zip_list}
     zig {
-        none {The public Zig module does not read `.zip` files. Extract the files with a library of your choice, then use the bake functions of `tile57.bake`.}
+        function {tile57.bake.zipSheets}
+        errors tile57.bake.zipSheets {}
+        synopsis {pub fn bake.zipSheets(io: std.Io, arc: *const zip.Archive, names: []const []const u8, out_paths: []const []const u8, workers: usize, progress: BakeProgress, progress_ctx: ?*anyopaque, label: BakeLabel) usize}
+        description {The call is `bake.sheetsToFiles` with the sheets read out of ARC. NAMES are entry names in the .zip.}
+        code {
+            fn bakeSheetsFromZip() !void {
+                var arc = try tile57.zip.Archive.open(gpa, io, "RNC.zip");
+                defer arc.deinit();
+                const n = tile57.bake.zipSheets(io, &arc, &.{"BSB_ROOT/12282/12282_1.KAP"}, &.{"lib/12282_1/12282_1.pmtiles"}, 2, null, null, null);
+                std.debug.print("baked {d}\n", .{n});
+            }
+        }
     }
 }
 
@@ -500,6 +530,15 @@ command tile57_bake_partition_debug {
     status TILE57_ERR_IO {The call cannot read ENC_ROOT or write OUT_PATH.}
     see {tile57_compose_open}
     zig {
-        none {This is a function for the debugging of the partition. The public Zig module has no form of it.}
+        function {tile57.bake.partitionDebug}
+        errors tile57.bake.partitionDebug {AccessDenied AntivirusInterference BadPathName BrokenPipe Canceled DeviceBusy DiskQuota FileBusy FileLocksUnsupported FileNotFound FileTooBig InputOutput IsDir LockViolation NameTooLong NetworkNotFound NoDevice NoGeometry NoSpaceLeft NotDir NotOpenForWriting OutOfMemory PathAlreadyExists PermissionDenied PipeBusy ProcessFdQuotaExceeded ReadOnlyFileSystem SymLinkLoop SystemFdQuotaExceeded SystemResources Unexpected WouldBlock WriteFailed}
+        synopsis {pub fn bake.partitionDebug(io: std.Io, gpa: Allocator, root_path: []const u8, out_path: []const u8, minzoom: u8, maxzoom: u8, band: i8) !usize}
+        description {The call writes the ownership faces of the charts of an ENC_ROOT to one archive, and gives the count of charts. The error `NoGeometry` means that no chart covers ground: the C function gives `TILE57_OK` with a count of 0 then.}
+        code {
+            fn debugTiles() !void {
+                const n = try tile57.bake.partitionDebug(io, gpa, "ENC_ROOT", "debug.pmtiles", 0, 12, -1);
+                std.debug.print("{d} chart(s)\n", .{n});
+            }
+        }
     }
 }

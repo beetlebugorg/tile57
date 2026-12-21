@@ -424,7 +424,7 @@ export fn tile57_bake_zip(
     // ABI reports progress as a count, and naming a chart would put a string
     // across the seam. A caller that wants names owns the list and calls
     // tile57_bake_zip_charts instead.
-    const baked = chart.bakeZip(sharedIo(), zp, out_d, null, workers, progress, progress_ctx, null) catch |e| return failCtx(err, e, zp);
+    const baked = api.bake.zip(sharedIo(), zp, out_d, null, workers, progress, progress_ctx, null) catch |e| return failCtx(err, e, zp);
     if (out_baked) |p| p.* = @intCast(baked);
     return OK;
 }
@@ -462,69 +462,6 @@ export fn tile57_bake_files(
     return OK;
 }
 
-/// One raster bake in flight, shared by its workers.
-const RasterJob = struct {
-    next: std.atomic.Value(usize) = std.atomic.Value(usize).init(0),
-    done: std.atomic.Value(u32) = std.atomic.Value(u32).init(0),
-    cancel: std.atomic.Value(bool) = std.atomic.Value(bool).init(false),
-    /// Sheet paths, or — when `zip` is set — names of entries inside it.
-    in: []const []const u8,
-    out: []const []const u8,
-    ok: []bool,
-    /// The archive the sheets are read out of, or null to read from disk.
-    zip: ?*const zipsrc.Archive = null,
-    progress: chart.BakeProgress,
-    label: chart.BakeLabel,
-    ctx: ?*anyopaque,
-};
-
-/// One raster chart: read, warp, write. It decodes whole (an ocean sheet is
-/// about 180 Mpx) plus the pyramid it warps into, so this takes libc's
-/// allocator and frees everything before the next one starts.
-fn bakeOneRaster(io: std.Io, job: *RasterJob, i: usize) void {
-    const a = std.heap.c_allocator;
-    const stem = std.fs.path.stem(std.fs.path.basename(job.in[i]));
-    // From the archive or from disk — the warp below cannot tell which.
-    const kap = blk: {
-        if (job.zip) |z| {
-            const idx = z.find(job.in[i]) orelse return;
-            break :blk z.readAlloc(a, io, idx, MAX_RASTER_BYTES) catch return;
-        }
-        break :blk std.Io.Dir.cwd().readFileAlloc(io, job.in[i], a, .unlimited) catch return;
-    };
-    defer a.free(kap);
-    const baked = raster.bakebsb.bakeBytes(a, kap, stem) catch return;
-    defer a.free(baked.bytes);
-    std.Io.Dir.cwd().writeFile(io, .{ .sub_path = job.out[i], .data = baked.bytes }) catch return;
-    job.ok[i] = true;
-}
-
-fn rasterWorker(job: *RasterJob) void {
-    const a = std.heap.c_allocator;
-    // Its own std.Io: a worker must not share the caller's.
-    const threaded = a.create(std.Io.Threaded) catch return;
-    threaded.* = .init(a, .{});
-    defer {
-        threaded.deinit();
-        a.destroy(threaded);
-    }
-    const io = threaded.io();
-    while (true) {
-        if (job.cancel.load(.monotonic)) return; // a peer's progress callback said stop
-        const i = job.next.fetchAdd(1, .monotonic);
-        if (i >= job.in.len) return;
-        bakeOneRaster(io, job, i);
-        if (job.label) |lb| lb(job.ctx, @intCast(i));
-        const d = job.done.fetchAdd(1, .monotonic) + 1;
-        if (job.progress) |cb| {
-            if (!cb(job.ctx, d, @intCast(job.in.len))) {
-                job.cancel.store(true, .monotonic);
-                return;
-            }
-        }
-    }
-}
-
 /// Bake the BSB/KAP charts at `in_paths` to the archives at `out_paths`. This
 /// is tile57_bake_files for raster charts. See tile57.h.
 export fn tile57_bake_rasters(
@@ -548,100 +485,13 @@ export fn tile57_bake_rasters(
     defer gpa.free(in_list);
     const out_list = gpa.alloc([]const u8, n) catch return failWith(err, .nomem, "out of memory");
     defer gpa.free(out_list);
-    const ok = gpa.alloc(bool, n) catch return failWith(err, .nomem, "out of memory");
-    defer gpa.free(ok);
-    @memset(ok, false);
     for (0..n) |i| {
         in_list[i] = std.mem.span(ins[i]);
         out_list[i] = std.mem.span(outs[i]);
     }
-
-    var job = RasterJob{
-        .in = in_list,
-        .out = out_list,
-        .ok = ok,
-        .progress = progress,
-        .label = label,
-        .ctx = progress_ctx,
-    };
-    // A worker holds one whole chart, so `workers` is a MEMORY bound here, as
-    // it is for cells.
-    //
-    // EVERY worker is a thread of ours, and the calling thread only waits.
-    // Warping a sheet needs a deep stack: an ocean sheet decodes to about 180
-    // megapixels. The cell bake can borrow the caller's thread safely, but a
-    // host that calls this from a pool thread with a small stack (libdispatch
-    // gives 512 KB) crashes inside the warp. Asking for the stack here is the
-    // only way to know it is there.
-    const stack = 16 * 1024 * 1024;
-    var threads: [8]std.Thread = undefined;
-    var spawned: usize = 0;
-    // Single-threaded build (wasm): spawn is a compile error, so the fan-out
-    // is comptime-gated and the caller's thread does all the work below.
-    if (!builtin.single_threaded) {
-        const want = @min(@max(workers, 1), @min(threads.len, n));
-        while (spawned < want) : (spawned += 1) {
-            threads[spawned] = std.Thread.spawn(.{ .stack_size = stack }, rasterWorker, .{&job}) catch break;
-        }
-    }
-    if (spawned == 0) rasterWorker(&job); // nothing would run otherwise
-    for (threads[0..spawned]) |t| t.join();
-
-    var baked: u32 = 0;
-    for (ok) |o| {
-        if (o) baked += 1;
-    }
-    if (out_baked) |p| p.* = baked;
-
-    // The ownership partition, beside the archives, as the ENC bake writes one.
-    // Without it every open rebuilds the quilt in memory, and a host with a
-    // thousand sheets pays for that on the boat instead of here, once.
-    if (baked > 0) writeRasterPartition(out_list, ok);
+    const baked = api.bake.sheetsToFiles(sharedIo(), in_list, out_list, workers, progress, progress_ctx, label);
+    if (out_baked) |p| p.* = @intCast(baked);
     return OK;
-}
-
-/// Build the quilt over the archives just written and leave it beside them.
-/// Best effort: a library with no partition still draws, only slower.
-fn writeRasterPartition(out_list: []const []const u8, ok: []const bool) void {
-    const io = sharedIo();
-    var charts = std.ArrayList(*raster.RasterChart).empty;
-    defer {
-        for (charts.items) |rc| {
-            rc.close();
-            gpa.destroy(rc);
-        }
-        charts.deinit(gpa);
-    }
-    var archives = std.ArrayList(compose.ChartArchive).empty;
-    defer archives.deinit(gpa);
-
-    var dir: []const u8 = "";
-    for (out_list, ok) |path, good| {
-        if (!good) continue;
-        const pz = gpa.dupeSentinel(u8, path, 0) catch continue;
-        defer gpa.free(pz);
-        const opened = raster.RasterChart.open(io, gpa, pz, null) catch continue;
-        const rc = gpa.create(raster.RasterChart) catch continue;
-        rc.* = opened;
-        charts.append(gpa, rc) catch continue;
-        // One directory per chart, so the library is the directory above.
-        if (dir.len == 0) {
-            const own = std.fs.path.dirname(path) orelse continue;
-            dir = std.fs.path.dirname(own) orelse own;
-        }
-        const rd = rc.pmtilesReader() orelse continue;
-        const cov = rc.decodedCoverage() orelse continue;
-        archives.append(gpa, .{ .reader = rd, .cov = cov }) catch continue;
-    }
-    if (archives.items.len == 0 or dir.len == 0) return;
-
-    const src = (compose.ComposeSource.openRasters(gpa, archives.items, null) catch return) orelse return;
-    defer src.deinit();
-    const bytes = src.serializePartition(gpa) catch return;
-    defer gpa.free(bytes);
-    const path = std.fs.path.join(gpa, &.{ dir, "partition.tpart" }) catch return;
-    defer gpa.free(path);
-    std.Io.Dir.cwd().writeFile(io, .{ .sub_path = path, .data = bytes }) catch {};
 }
 
 // ---- charts inside a .zip ----------------------------------------------------
@@ -649,10 +499,6 @@ fn writeRasterPartition(out_list: []const []const u8, ok: []const bool) void {
 // 27,680-entry central directory costs about 8 ms, so the alternative — an open
 // handle the host must hold, close, and keep off other threads — buys nothing
 // and can be got wrong.
-
-/// The largest a single raster sheet may claim to expand to. A KAP runs to tens
-/// of megabytes; the cap is here so a bad header fails instead of allocating.
-const MAX_RASTER_BYTES: u64 = 512 << 20;
 
 /// List what a .zip holds: [{"name":..,"size":..,"packed":..}, ..] into
 /// *out / *out_len (free with tile57_free). See tile57.h.
@@ -735,9 +581,9 @@ export fn tile57_bake_zip_charts(
     }
 
     const io = sharedIo();
-    var arc = zipsrc.Archive.open(gpa, io, zp) catch |e| return failCtx(err, e, zp);
+    var arc = api.zip.Archive.open(gpa, io, zp) catch |e| return failCtx(err, e, zp);
     defer arc.deinit();
-    const baked = chart.bakeZipChartsToFiles(io, &arc, in_list, out_list, null, workers, progress, progress_ctx, label, true);
+    const baked = api.bake.zipCharts(io, &arc, in_list, out_list, null, workers, progress, progress_ctx, label, true);
     if (out_baked) |p| p.* = @intCast(baked);
     return OK;
 }
@@ -766,48 +612,16 @@ export fn tile57_bake_zip_rasters(
     defer gpa.free(in_list);
     const out_list = gpa.alloc([]const u8, n) catch return failWith(err, .nomem, "out of memory");
     defer gpa.free(out_list);
-    const ok = gpa.alloc(bool, n) catch return failWith(err, .nomem, "out of memory");
-    defer gpa.free(ok);
-    @memset(ok, false);
     for (0..n) |i| {
         in_list[i] = std.mem.span(ns[i]);
         out_list[i] = std.mem.span(outs[i]);
     }
 
     const io = sharedIo();
-    var arc = zipsrc.Archive.open(gpa, io, zp) catch |e| return failCtx(err, e, zp);
+    var arc = api.zip.Archive.open(gpa, io, zp) catch |e| return failCtx(err, e, zp);
     defer arc.deinit();
-
-    var job = RasterJob{
-        .in = in_list,
-        .out = out_list,
-        .ok = ok,
-        .zip = &arc,
-        .progress = progress,
-        .label = label,
-        .ctx = progress_ctx,
-    };
-    // Same deep stacks as tile57_bake_rasters: the warp is the same work,
-    // only the bytes arrive from the archive instead of a file.
-    const stack = 16 * 1024 * 1024;
-    var threads: [8]std.Thread = undefined;
-    var spawned: usize = 0;
-    // Same comptime gate as tile57_bake_rasters: serial on a single-threaded build.
-    if (!builtin.single_threaded) {
-        const want = @min(@max(workers, 1), @min(threads.len, n));
-        while (spawned < want) : (spawned += 1) {
-            threads[spawned] = std.Thread.spawn(.{ .stack_size = stack }, rasterWorker, .{&job}) catch break;
-        }
-    }
-    if (spawned == 0) rasterWorker(&job);
-    for (threads[0..spawned]) |t| t.join();
-
-    var baked: u32 = 0;
-    for (ok) |o| {
-        if (o) baked += 1;
-    }
-    if (out_baked) |p| p.* = baked;
-    if (baked > 0) writeRasterPartition(out_list, ok);
+    const baked = api.bake.zipSheets(io, &arc, in_list, out_list, workers, progress, progress_ctx, label);
+    if (out_baked) |p| p.* = @intCast(baked);
     return OK;
 }
 
@@ -842,7 +656,7 @@ export fn tile57_bake_partition_debug(
     // The debug bake does filesystem I/O (read ENC_ROOT, write the pmtiles); the lib
     // has no std.process.Init, so stand up a threaded std.Io for the call. It streams
     // internally (StreamWriter over gpa), so pass the real gpa, not a scratch arena.
-    const nc = bundle.bakePartitionDebug(sharedIo(), gpa, root, outp, minzoom, maxzoom, band) catch |e| {
+    const nc = api.bake.partitionDebug(sharedIo(), gpa, root, outp, minzoom, maxzoom, band) catch |e| {
         if (e == error.NoGeometry) return OK; // nothing covered: count stays 0
         return failCtx(err, e, root);
     };
@@ -2109,12 +1923,8 @@ export fn tile57_bake_assets(catalog_dir: ?[*:0]const u8, out: ?*CAssets, err: ?
     const a = arena.allocator();
     const cd = spanOpt(catalog_dir) orelse "";
 
-    const ct = bundle.colorTablesBytes(io, a, cd) catch |e| return fail(err, e);
-    const ls = bundle.linestylesBytes(io, a, cd) catch |e| return fail(err, e);
-    const spr = bundle.spriteAtlasBytes(io, a, cd, bundle.DEFAULT_CSS) catch |e| return fail(err, e);
-    const pat = bundle.patternAtlasBytes(io, a, cd, bundle.DEFAULT_CSS) catch |e| return fail(err, e);
-
-    fillAssets(o, ct, ls, spr.json, spr.png, pat.json, pat.png) catch |e| {
+    const as = api.bake.assets(io, a, cd) catch |e| return fail(err, e);
+    fillAssets(o, as.colortables, as.linestyles, as.sprite_json, as.sprite_png, as.pattern_json, as.pattern_png) catch |e| {
         tile57_assets_free(o);
         return fail(err, e);
     };
