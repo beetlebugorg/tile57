@@ -159,9 +159,11 @@ pub const PdfCanvas = struct {
                 try self.content.appendSlice(self.a, " 0 0 ");
                 try self.num(ph);
                 try self.content.appendSlice(self.a, " ");
+                // The inner flip maps the unit square onto itself, so the
+                // outer matrix puts the image at (x, y) with no offset.
                 try self.num(x);
                 try self.content.appendSlice(self.a, " ");
-                try self.num(y + ph);
+                try self.num(y);
                 try self.content.appendSlice(self.a, " cm\n1 0 0 -1 0 1 cm\n");
                 try self.content.print(self.a, "/P{d} Do\nQ\n", .{idx.?});
             }
@@ -368,6 +370,9 @@ test "PdfCanvas: valid skeleton, paths + strokes + pattern, deterministic" {
     try std.testing.expect(std.mem.indexOf(u8, doc, "f\n") != null); // fill
     try std.testing.expect(std.mem.indexOf(u8, doc, "[4.00 3.00] 0 d") != null); // dash
     try std.testing.expect(std.mem.indexOf(u8, doc, "/P0 Do") != null); // pattern tile
+    // The first tile covers the cell at the top left of the bbox (10,10),
+    // not the cell one row below it.
+    try std.testing.expect(std.mem.indexOf(u8, doc, "2.00 0 0 2.00 10.00 10.00 cm\n1 0 0 -1 0 1 cm\n/P0 Do") != null);
     try std.testing.expect(std.mem.indexOf(u8, doc, "%%EOF\n") != null);
     // Gate 6: two runs byte-identical.
     try std.testing.expectEqualSlices(u8, docs[0], docs[1]);
