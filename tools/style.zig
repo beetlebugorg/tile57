@@ -8,14 +8,20 @@ const colorTablesBytes = common.colorTablesBytes;
 
 /// `style <portrayal-catalog-dir> --scheme S -o <out.json> [--colortables FILE]
 ///  [--source-tiles T] [--sprite BASE] [--glyphs TMPL] [--pmtiles-url URL]
-///  [--minzoom N] [--maxzoom N]` — emit one MapLibre style.json (colours from an
-/// explicit colortables.json or computed from the catalogue).
+///  [--minzoom N] [--maxzoom N] [mariner flags]` — emit one MapLibre style.json
+/// (colours from an explicit colortables.json or computed from the
+/// catalogue). The mariner flags are the flags of `render`. With none, the
+/// style is the template.
 pub fn run(io: std.Io, a: std.mem.Allocator, args: []const [:0]const u8) !void {
     var catalog: ?[]const u8 = null;
     var colortables: ?[]const u8 = null;
     var out: ?[]const u8 = null;
     var scheme: []const u8 = "day";
     var opts = style.Options{ .scheme = "day", .colortables_json = "" };
+    // The mariner display flags. With none, the style is the template.
+    var m: @typeInfo(@TypeOf(opts.mariner)).optional.child = .{};
+    var mariner_set = false;
+    var palette: ?[]const u8 = null;
     var f = Flags{ .args = args };
     while (f.next()) |arg| {
         if (std.mem.eql(u8, arg, "-o") or std.mem.eql(u8, arg, "--output")) {
@@ -36,14 +42,24 @@ pub fn run(io: std.Io, a: std.mem.Allocator, args: []const [:0]const u8) !void {
             opts.minzoom = f.int(u32, arg) orelse return;
         } else if (std.mem.eql(u8, arg, "--maxzoom")) {
             opts.maxzoom = f.int(u32, arg) orelse return;
-        } else if (std.mem.startsWith(u8, arg, "-")) {
-            return usageErr("unknown flag");
-        } else if (catalog == null) {
-            catalog = arg;
+        } else if (common.marinerFlag(&f, arg, &m, &palette)) |hit| {
+            if (hit) {
+                if (!std.mem.eql(u8, arg, "--palette")) mariner_set = true;
+                continue;
+            }
+            if (std.mem.startsWith(u8, arg, "-")) return usageErr("unknown flag");
+            if (catalog == null) catalog = arg;
+        } else {
+            return;
         }
     }
     const out_path = out orelse return usageErr("missing -o/--output <out.json>");
+    if (palette) |p| scheme = p;
     opts.scheme = scheme;
+    if (mariner_set) {
+        m.scheme = std.meta.stringToEnum(@TypeOf(m.scheme), scheme) orelse return usageErr("palette must be day|dusk|night");
+        opts.mariner = m;
+    }
     // Colours come from an explicit --colortables JSON, else are computed from
     // the catalogue's colorProfile.xml (identical output).
     opts.colortables_json = if (colortables) |ctf|

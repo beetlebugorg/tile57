@@ -61,6 +61,61 @@ pub const Flags = struct {
     }
 };
 
+// ---- mariner flags ------------------------------------------------------
+
+/// The mariner display flags that `render` and `style` share. Gives true when
+/// `arg` is one of them and sets it on `m` (a mariner Settings), false when
+/// `arg` is not one of them, and null after a usage error. `--palette` sets
+/// `palette`.
+pub fn marinerFlag(f: *Flags, arg: []const u8, m: anytype, palette: *?[]const u8) ?bool {
+    const eql = std.mem.eql;
+    if (eql(u8, arg, "--palette")) {
+        palette.* = f.val(arg) orelse return null;
+    } else if (eql(u8, arg, "--safety")) {
+        m.safety_contour = metres(f, arg) orelse return null;
+    } else if (eql(u8, arg, "--safety-depth")) {
+        m.safety_depth = metres(f, arg) orelse return null;
+    } else if (eql(u8, arg, "--shallow")) {
+        m.shallow_contour = metres(f, arg) orelse return null;
+    } else if (eql(u8, arg, "--deep")) {
+        m.deep_contour = metres(f, arg) orelse return null;
+    } else if (eql(u8, arg, "--two-shades")) {
+        m.four_shade_water = false;
+    } else if (eql(u8, arg, "--feet")) {
+        m.depth_unit = .feet;
+    } else if (eql(u8, arg, "--language")) {
+        m.preferred_language = f.val(arg) orelse return null;
+    } else if (eql(u8, arg, "--no-names")) {
+        m.text_names = false;
+    } else if (eql(u8, arg, "--no-light-text")) {
+        m.show_light_descriptions = false;
+    } else if (eql(u8, arg, "--no-other-text")) {
+        m.text_other = false;
+    } else if (eql(u8, arg, "--no-other")) {
+        m.display_other = false;
+    } else if (eql(u8, arg, "--soundings")) {
+        m.show_soundings = true;
+    } else if (eql(u8, arg, "--no-soundings")) {
+        m.show_soundings = false;
+    } else if (eql(u8, arg, "--plain")) {
+        m.boundary_style = .plain;
+    } else if (eql(u8, arg, "--simplified")) {
+        m.simplified_points = true;
+    } else if (eql(u8, arg, "--full-sectors")) {
+        m.show_full_sector_lines = true;
+    } else return false;
+    return true;
+}
+
+fn metres(f: *Flags, flag: []const u8) ?f64 {
+    const v = f.val(flag) orelse return null;
+    return std.fmt.parseFloat(f64, v) catch {
+        std.debug.print("error: {s} needs metres\n\n", .{flag});
+        printUsage();
+        return null;
+    };
+}
+
 // ---- assets / bundle ----------------------------------------------------
 
 // Resolve the PortrayalCatalog directory: explicit arg, else "" — which tells the
@@ -168,6 +223,14 @@ pub fn printUsage() void {
         \\                          bound: each worker holds a whole cell's working set.
         \\      --no-aux            bake the charts alone, without the text and
         \\                          pictures they reference.
+        \\
+        \\  tile57 style [CATALOG] -o <style.json> [--scheme S] [--sprite URL] [--glyphs URL] [mariner flags]
+        \\      Write one MapLibre style.json for the tiles of a bake. The mariner
+        \\      flags are those of render: --palette, --safety M, --safety-depth M,
+        \\      --shallow M, --deep M, --two-shades, --feet, --language CODE,
+        \\      --no-names, --no-light-text, --no-other-text, --no-other,
+        \\      --soundings, --no-soundings, --plain, --simplified, --full-sectors.
+        \\      With none, the style is the template.
         \\
         \\  tile57 sheet -o <file.pdf> [--palette day|dusk|night] [--catalog DIR]
         \\      Write a PDF of the portrayal catalogue: every symbol at its true

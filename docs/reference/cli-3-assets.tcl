@@ -29,12 +29,14 @@ command {tile57 assets} {
 
 command {tile57 style} {
     group cli:Assets and style
-    synopsis {tile57 style ?CATALOG? -o FILE ?--scheme day|dusk|night? ?--colortables FILE? ?--source-tiles URL? ?--pmtiles-url URL? ?--sprite URL? ?--glyphs URL? ?--minzoom N? ?--maxzoom N?}
+    synopsis {tile57 style ?CATALOG? -o FILE ?--scheme day|dusk|night? ?--colortables FILE? ?--source-tiles URL? ?--pmtiles-url URL? ?--sprite URL? ?--glyphs URL? ?--minzoom N? ?--maxzoom N? ?MARINER FLAGS?}
     summary {Writes one MapLibre `style.json` for the tiles of a bake.}
     description {
         The colors come from the catalogue, or from `--colortables`. The line styles come from the catalogue. With no CATALOG, the command uses the catalogue in the program.
 
         The style has the symbol and pattern layers only with `--sprite`, and the text layers only with `--glyphs`.
+
+        The mariner flags are the flags of `tile57 render`: `--palette`, `--safety`, `--safety-depth`, `--shallow`, `--deep`, `--two-shades`, `--feet`, `--language`, `--no-names`, `--no-light-text`, `--no-other-text`, `--no-other`, `--soundings`, `--no-soundings`, `--plain`, `--simplified`, and `--full-sectors`. With one or more of them, the style shows the display of those settings, and the other settings take their defaults. With none, the style is the template, and a client sets the display. `--palette` is the same as `--scheme`.
     }
     argument CATALOG { summary {A folder of an S-101 Portrayal Catalogue.} }
     option -o {
@@ -73,8 +75,46 @@ command {tile57 style} {
         synopsis {--maxzoom N}
         summary {The maximum zoom of the source. The default is 16.}
     }
+    option --palette {
+        synopsis {--palette day|dusk|night}
+        summary {The color scheme, as `--scheme`.}
+    }
+    option --safety {
+        synopsis {--safety METERS}
+        summary {The safety contour.}
+    }
+    option --safety-depth {
+        synopsis {--safety-depth METERS}
+        summary {The safety depth.}
+    }
+    option --shallow {
+        synopsis {--shallow METERS}
+        summary {The shallow contour.}
+    }
+    option --deep {
+        synopsis {--deep METERS}
+        summary {The deep contour.}
+    }
+    option --two-shades { summary {Fills the water with two shades in place of four.} }
+    option --feet { summary {Shows depths in feet.} }
+    option --language {
+        synopsis {--language CODE}
+        summary {The preferred language of names, as an ISO 639-2 code.}
+    }
+    option --no-names { summary {Hides the names.} }
+    option --no-light-text { summary {Hides the descriptions of lights.} }
+    option --no-other-text { summary {Hides the other text.} }
+    option --no-other { summary {Hides the display category Other.} }
+    option --soundings { summary {Shows the soundings.} }
+    option --no-soundings { summary {Hides the soundings.} }
+    option --plain { summary {Draws plain boundaries in place of symbolized boundaries.} }
+    option --simplified { summary {Draws simplified point symbols in place of paper chart symbols.} }
+    option --full-sectors { summary {Asks for light sector lines at full length.} }
     example {tile57 style --scheme night -o style.json} {
         wrote style.json (night,
+    }
+    example {tile57 style -o shades.json --safety 5 --two-shades --plain} {
+        wrote shades.json (day,
     }
     error {tile57 style} {error: missing -o/--output <out.json>}
     see {{tile57 assets} tile57_style_build tile57_style_template}
