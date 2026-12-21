@@ -10,6 +10,12 @@ pub fn build(b: *std.Build) void {
 
     const tile57_dep = b.dependency("tile57", .{ .target = target, .optimize = optimize });
     const ztcl_dep = b.lazyDependency("ztcl", .{ .target = target, .optimize = optimize }) orelse return;
+    // The MapLibre adapter reads the output with charttable (its style,
+    // source, and query modules: no map and no GPU). Only -Dmaplibre
+    // fetches it.
+    const with_ml = b.option(bool, "maplibre", "Build the MapLibre adapter (fetches charttable)") orelse false;
+    const opts = b.addOptions();
+    opts.addOption(bool, "maplibre", with_ml);
 
     const exe = b.addExecutable(.{
         .name = "tile57-spec",
@@ -21,9 +27,37 @@ pub fn build(b: *std.Build) void {
             .imports = &.{
                 .{ .name = "tile57", .module = tile57_dep.module("tile57") },
                 .{ .name = "ztcl", .module = ztcl_dep.module("ztcl") },
+                .{ .name = "spec_options", .module = opts.createModule() },
             },
         }),
     });
+    if (with_ml) {
+        const ct_dep = b.lazyDependency("charttable", .{ .target = target, .optimize = optimize }) orelse return;
+        // A root of our own over the sources of charttable, for its pure
+        // modules: query, style, coord, mvt, mlt, pmtiles, and value. The
+        // root of charttable exports its C API, which needs the GPU build
+        // options; this root never names the map or the GPU backends, so
+        // nothing links a GPU library.
+        const wf = b.addWriteFiles();
+        _ = wf.addCopyDirectory(ct_dep.path("src"), "src", .{});
+        const root = wf.add("src/spec_root.zig",
+            \\pub const query = @import("query.zig");
+            \\pub const style = @import("style/style.zig");
+            \\pub const value = @import("style/value.zig");
+            \\pub const coord = @import("source/coord.zig");
+            \\pub const mvt = @import("source/mvt.zig");
+            \\pub const mlt = @import("source/mlt.zig");
+            \\pub const pmtiles = @import("source/pmtiles.zig");
+            \\
+        );
+        const ct = b.createModule(.{
+            .root_source_file = root,
+            .target = target,
+            .optimize = optimize,
+            .link_libc = true,
+        });
+        exe.root_module.addImport("charttable", ct);
+    }
     b.installArtifact(exe);
     const run = b.addRunArtifact(exe);
     // The cases, the cell folders, and the DSL are below the repo root.

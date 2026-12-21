@@ -19,7 +19,10 @@
 # mariner settings. BODY holds the checks. Both run in the namespace ::case,
 # which has the verbs below.
 
-namespace eval spec {}
+namespace eval spec {
+    # The item fields that a case selected on and the adapter does not fill.
+    variable unchecked {}
+}
 namespace eval case {}
 
 proc spec {suite clause title args} {
@@ -48,6 +51,7 @@ proc spec {suite clause title args} {
     adapter::reset
     set status pass
     set msg ""
+    set ::spec::unchecked {}
     set code [catch {
         namespace eval ::case $setup
         namespace eval ::case $body
@@ -56,10 +60,16 @@ proc spec {suite clause title args} {
         set ec [dict get $opt -errorcode]
         if {[lindex $ec 0] eq "SPEC" && [lindex $ec 1] eq "SKIP"} {
             set status skip
+        } elseif {[regexp {key "([^"]+)" not known in dictionary} $res -> key] && $key ni [adapter::fields]} {
+            # The case asserts on an item field that the adapter does not fill.
+            set status na
+            set res "the adapter does not fill the field $key"
         } else {
             set status fail
         }
         set msg $res
+    } elseif {[llength $::spec::unchecked]} {
+        set msg "not checked: [join [lsort -unique $::spec::unchecked] {, }]"
     }
     adapter::reset
     spec::_emit $suite $clause $title $source $status $msg
@@ -127,13 +137,26 @@ proc case::data {args} {
     adapter::data {*}[Pos {*}$args]
 }
 
-# pick ITEMS ?KEY VALUE ...?: the items with each KEY equal to VALUE.
+# pick ITEMS ?KEY VALUE ...?: the items with each KEY equal to VALUE. The
+# color of an item is a list of colour tokens (the tokens that share its
+# RGB), and it matches when VALUE is one of them. A KEY that the adapter
+# does not fill (adapter::fields) selects nothing out: the case notes it as
+# not checked.
 proc case::pick {items args} {
+    set fields [adapter::fields]
+    set keys {}
+    foreach {k v} $args {
+        if {$k in $fields} { lappend keys $k $v } else { lappend ::spec::unchecked $k }
+    }
     set out {}
     foreach item $items {
         set ok 1
-        foreach {k v} $args {
-            if {![dict exists $item $k] || [dict get $item $k] ne $v} { set ok 0; break }
+        foreach {k v} $keys {
+            if {![dict exists $item $k]} { set ok 0; break }
+            set have [dict get $item $k]
+            if {$k eq "color"} {
+                if {$v ni $have} { set ok 0; break }
+            } elseif {$have ne $v} { set ok 0; break }
         }
         if {$ok} { lappend out $item }
     }

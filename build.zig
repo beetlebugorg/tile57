@@ -1107,6 +1107,10 @@ pub fn build(b: *std.Build) void {
         spec.setEnvironmentVariable("ZIG_LOCAL_PKG_DIR", "../../zig-pkg");
         spec.addArg("--cache-dir");
         spec.addDirectoryArg(std.Build.LazyPath.cache_root);
+        // -Dspec-maplibre builds the MapLibre adapter of the runner. Only
+        // then does the child build fetch charttable.
+        if (b.option(bool, "spec-maplibre", "Build the MapLibre adapter of the spec runner (fetches charttable)") orelse false)
+            spec.addArg("-Dmaplibre=true");
         spec.addArg("--");
         spec.addPassthruArgs();
         spec.has_side_effects = true;

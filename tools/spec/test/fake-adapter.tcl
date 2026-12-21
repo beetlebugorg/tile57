@@ -20,12 +20,9 @@ while {[gets stdin line] >= 0} {
             if {![regexp {"out":"([^"]+)"} $line -> out] || ![file exists [file join $out built.txt]]} {
                 puts {{"error": "no build output"}}
             } else {
+                set mariner [expr {[string match {*"SimplifiedSymbols":true*} $line] ? "simplified" : "paper"}]
                 puts {{}}
             }
-        }
-        mariner {
-            set mariner [expr {[string match {*"SimplifiedSymbols":true*} $line] ? "simplified" : "paper"}]
-            puts {{}}
         }
         display {
             if {$out eq ""} { puts {{"error": "no cell"}}; continue }

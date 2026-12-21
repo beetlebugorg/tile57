@@ -1,11 +1,14 @@
 # The adapter in another process: each verb of spec/ADAPTER.md goes to the
 # adapter program as one JSON line, through the native command
-# adapter::_exec of the runner. The runner made the handshake (`levels`) at
-# the start, and runs the build program of --build before each build.
+# adapter::_exec of the runner. The runner made the handshake (`levels`, and
+# `fields`) at the start. `build` and `mariner` only record the case: the
+# runner runs the build program of --build, and sends the build request,
+# at the first question after them.
 
 namespace eval adapter {}
 
 proc adapter::levels {} { adapter::_exec levels }
+proc adapter::fields {} { adapter::_exec fields }
 proc adapter::reset {} { adapter::_exec reset }
 proc adapter::build {path} { adapter::_exec build $path }
 proc adapter::mariner {settings} { adapter::_exec mariner $settings }

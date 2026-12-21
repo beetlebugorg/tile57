@@ -14,6 +14,13 @@
             .hash = "ztcl-1.0.0-beta.26-WhPN_hKdegHXln4X3h6YoL_ao4EJ-g6vydm3JXNjsRAY",
             .lazy = true,
         },
+        // The MapLibre renderer in Zig, for the MapLibre adapter only
+        // (-Dmaplibre). Pinned to one commit.
+        .charttable = .{
+            .url = "git+https://github.com/beetlebugorg/charttable#743e8839003bf32ad2fd2b38701e602bcd38a526",
+            .hash = "charttable-0.0.0-dev-3P4mHvovGwC0cJdrYRmcVKvHvgRPI9UeVfgUiNiVTszn",
+            .lazy = true,
+        },
     },
-    .paths = .{ "build.zig", "build.zig.zon", "main.zig", "tile57.tcl", "adapter" },
+    .paths = .{ "build.zig", "build.zig.zon", "main.zig", "maplibre.zig", "maplibre_none.zig", "tile57.tcl", "adapter", "build", "test" },
 }
