@@ -1,5 +1,5 @@
-# The tile57 adapter: the contract of spec/ADAPTER.md over the tile57::
-# package, in the same process. The build step opens the cell (tile57 also
+# The tile57 adapter: the contract (ADAPTER.md of the suite) over the
+# tile57:: package, in the same process. The build step opens the cell (tile57 also
 # renders it for the position questions). The answers are in the terms of
 # the specifications: the S-101 drawing instructions become display items.
 

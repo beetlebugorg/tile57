@@ -1,5 +1,5 @@
-//! The MapLibre adapter: it answers the portrayal questions of spec/ADAPTER.md
-//! from MapLibre output alone, the way a MapLibre client draws it. The output
+//! The MapLibre adapter: it answers the portrayal questions of the contract
+//! (ADAPTER.md of the suite) from MapLibre output alone, the way a MapLibre client draws it. The output
 //! comes from any pipeline: the build program writes `style.json` and the tile
 //! sources that the style names into OUTDIR. The adapter evaluates the style
 //! at a position with the query of charttable (style, source, and query
