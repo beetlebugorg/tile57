@@ -72,13 +72,13 @@ pub fn setQuiet(quiet: bool) void {
 
 // ---- accessors the C Host* callbacks read --------------------------------
 
-export fn tgp_count() callconv(.c) usize {
+fn tgp_count() callconv(.c) usize {
     return if (g_ctx) |c| c.adapted.len else 0;
 }
 
 // The C shim checks each feature ID from Lua before the call. These checks
 // repeat that, so an unchecked caller gets an empty value, not a bad read.
-export fn tgp_code(i: usize, out_len: *usize) callconv(.c) [*]const u8 {
+fn tgp_code(i: usize, out_len: *usize) callconv(.c) [*]const u8 {
     const c = g_ctx orelse return emptyOut(out_len);
     if (i >= c.adapted.len) return emptyOut(out_len);
     const s = c.adapted[i].code;
@@ -86,7 +86,7 @@ export fn tgp_code(i: usize, out_len: *usize) callconv(.c) [*]const u8 {
     return s.ptr;
 }
 
-export fn tgp_primitive(i: usize, out_len: *usize) callconv(.c) [*]const u8 {
+fn tgp_primitive(i: usize, out_len: *usize) callconv(.c) [*]const u8 {
     const c = g_ctx orelse return emptyOut(out_len);
     if (i >= c.adapted.len) return emptyOut(out_len);
     const s = c.adapted[i].primitive;
@@ -104,7 +104,7 @@ fn emptyOut(out_len: *usize) [*]const u8 {
 /// when the node or the sub-attribute is absent. The caller (lua_shim) splits S-57
 /// list values by the catalogue value type. Backs HostFeatureGetSimpleAttribute;
 /// resolves the FULL path through the tree, not only the leading complex name.
-export fn tgp_simple(i: usize, path_ptr: [*]const u8, path_len: usize, code_ptr: [*]const u8, code_len: usize, out_len: *usize) callconv(.c) ?[*]const u8 {
+fn tgp_simple(i: usize, path_ptr: [*]const u8, path_len: usize, code_ptr: [*]const u8, code_len: usize, out_len: *usize) callconv(.c) ?[*]const u8 {
     const c = g_ctx orelse return null;
     if (i >= c.adapted.len) return null;
     const node = c.adapted[i].root.resolve(path_ptr[0..path_len]) orelse return null;
@@ -117,7 +117,7 @@ export fn tgp_simple(i: usize, path_ptr: [*]const u8, path_len: usize, code_ptr:
 /// addressed by the framework attributePath `path` (the root when empty), on
 /// feature i. Backs HostFeatureGetComplexAttributeCount; resolves the full path
 /// through the tree, not only the root-level complexes.
-export fn tgp_complex_count(i: usize, path_ptr: [*]const u8, path_len: usize, code_ptr: [*]const u8, code_len: usize) callconv(.c) usize {
+fn tgp_complex_count(i: usize, path_ptr: [*]const u8, path_len: usize, code_ptr: [*]const u8, code_len: usize) callconv(.c) usize {
     const c = g_ctx orelse return 0;
     if (i >= c.adapted.len) return 0;
     const node = c.adapted[i].root.resolve(path_ptr[0..path_len]) orelse return 0;
@@ -127,7 +127,7 @@ export fn tgp_complex_count(i: usize, path_ptr: [*]const u8, path_len: usize, co
 /// Number of point-geometry vertices for feature i (1 for a point feature, 0
 /// otherwise). Backs `_HostFeaturePoints` so HostGetSpatial can build a real
 /// Point/MultiPoint for `#P`/`#M` spatials.
-export fn tgp_points_count(i: usize) callconv(.c) usize {
+fn tgp_points_count(i: usize) callconv(.c) usize {
     const c = g_ctx orelse return 0;
     if (i >= c.adapted.len) return 0;
     return c.adapted[i].points.len;
@@ -135,7 +135,7 @@ export fn tgp_points_count(i: usize) callconv(.c) usize {
 
 /// Vertex j (lon, lat, z) of feature i's point geometry. Gives (0, 0, 0) when
 /// i or j is out of range.
-export fn tgp_point(i: usize, j: usize, x: *f64, y: *f64, z: *f64) callconv(.c) void {
+fn tgp_point(i: usize, j: usize, x: *f64, y: *f64, z: *f64) callconv(.c) void {
     x.* = 0;
     y.* = 0;
     z.* = 0;
@@ -156,7 +156,7 @@ export fn tgp_point(i: usize, j: usize, x: *f64, y: *f64, z: *f64) callconv(.c) 
 /// per call, invoked only for the few white/yellow/orange all-round lights whose rule
 /// reads AssociatedFeatures. NOAA co-located aids share the exact S-57 node, so a
 /// tight position epsilon reconstructs the S-101 shared-spatial association.
-export fn tgp_colocated(i: usize, out: [*]usize, max: usize) callconv(.c) usize {
+fn tgp_colocated(i: usize, out: [*]usize, max: usize) callconv(.c) usize {
     const c = g_ctx orelse return 0;
     if (i >= c.adapted.len) return 0;
     const pi = c.adapted[i].points;
@@ -213,7 +213,7 @@ fn roleMatchesRind(role: []const u8, rind: u8) bool {
 /// TextPlacement-only attribute `.textType` on a beacon ("Invalid attribute code textType")
 /// -> the rule errored -> Default() painted QUESMRK1 on every FFPT-bearing aid. So any code
 /// other than StructureEquipment returns empty. O(frefs), non-empty only for FFPT-bearers.
-export fn tgp_assoc_features(i: usize, assoc_ptr: [*]const u8, assoc_len: usize, role_ptr: [*]const u8, role_len: usize, out: [*]usize, max: usize) callconv(.c) usize {
+fn tgp_assoc_features(i: usize, assoc_ptr: [*]const u8, assoc_len: usize, role_ptr: [*]const u8, role_len: usize, out: [*]usize, max: usize) callconv(.c) usize {
     const c = g_ctx orelse return 0;
     if (!std.mem.eql(u8, assoc_ptr[0..assoc_len], "StructureEquipment")) return 0;
     if (i >= c.adapted.len) return 0;
@@ -237,7 +237,7 @@ export fn tgp_assoc_features(i: usize, assoc_ptr: [*]const u8, assoc_len: usize,
 }
 
 /// C calls this with each feature's joined instruction stream.
-export fn tgp_emit(i: usize, instr_ptr: [*]const u8, instr_len: usize) callconv(.c) void {
+fn tgp_emit(i: usize, instr_ptr: [*]const u8, instr_len: usize) callconv(.c) void {
     const c = g_ctx orelse return;
     if (i >= c.results.len) return;
     const instr = instr_ptr[0..instr_len];
@@ -257,6 +257,24 @@ export fn tgp_emit(i: usize, instr_ptr: [*]const u8, instr_len: usize) callconv(
         else
             std.debug.print("[s101:quesmrk] cell={s} class={s} s57={s} prim={s} rcid={d}\n", .{ cell_name, ad.code, s57acr, ad.primitive, rcid });
     }
+}
+
+// lua_shim.c links these by name. The hidden visibility keeps them out of
+// the exports of a shared library, so it exports only the C API.
+comptime {
+    const accessors = .{
+        .{ "tgp_count", &tgp_count },
+        .{ "tgp_code", &tgp_code },
+        .{ "tgp_primitive", &tgp_primitive },
+        .{ "tgp_simple", &tgp_simple },
+        .{ "tgp_complex_count", &tgp_complex_count },
+        .{ "tgp_points_count", &tgp_points_count },
+        .{ "tgp_point", &tgp_point },
+        .{ "tgp_colocated", &tgp_colocated },
+        .{ "tgp_assoc_features", &tgp_assoc_features },
+        .{ "tgp_emit", &tgp_emit },
+    };
+    for (accessors) |f| @export(f[1], .{ .name = f[0], .visibility = .hidden });
 }
 
 // ---- entry point ---------------------------------------------------------

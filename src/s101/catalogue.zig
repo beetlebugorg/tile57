@@ -327,72 +327,72 @@ pub fn hasFeature(code: []const u8) bool {
 
 // ---- C-ABI accessors (for lua_shim.c) ------------------------------------
 
-export fn tgc_loaded() callconv(.c) bool {
+fn tgc_loaded() callconv(.c) bool {
     ensureLoaded();
     return g_cat != null;
 }
 
-export fn tgc_feature_count() callconv(.c) usize {
+fn tgc_feature_count() callconv(.c) usize {
     ensureLoaded();
     return if (g_cat) |c| c.feature_codes.len else 0;
 }
-export fn tgc_feature_code(i: usize, out_len: *usize) callconv(.c) [*]const u8 {
+fn tgc_feature_code(i: usize, out_len: *usize) callconv(.c) [*]const u8 {
     const s = g_cat.?.feature_codes[i];
     out_len.* = s.len;
     return s.ptr;
 }
-export fn tgc_simple_count() callconv(.c) usize {
+fn tgc_simple_count() callconv(.c) usize {
     ensureLoaded();
     return if (g_cat) |c| c.simple_codes.len else 0;
 }
-export fn tgc_simple_code(i: usize, out_len: *usize) callconv(.c) [*]const u8 {
+fn tgc_simple_code(i: usize, out_len: *usize) callconv(.c) [*]const u8 {
     const s = g_cat.?.simple_codes[i];
     out_len.* = s.len;
     return s.ptr;
 }
-export fn tgc_complex_count() callconv(.c) usize {
+fn tgc_complex_count() callconv(.c) usize {
     ensureLoaded();
     return if (g_cat) |c| c.complex_codes.len else 0;
 }
-export fn tgc_complex_code(i: usize, out_len: *usize) callconv(.c) [*]const u8 {
+fn tgc_complex_code(i: usize, out_len: *usize) callconv(.c) [*]const u8 {
     const s = g_cat.?.complex_codes[i];
     out_len.* = s.len;
     return s.ptr;
 }
 
-export fn tgc_info_count() callconv(.c) usize {
+fn tgc_info_count() callconv(.c) usize {
     ensureLoaded();
     return if (g_cat) |c| c.info_codes.len else 0;
 }
-export fn tgc_info_code(i: usize, out_len: *usize) callconv(.c) [*]const u8 {
+fn tgc_info_code(i: usize, out_len: *usize) callconv(.c) [*]const u8 {
     const s = g_cat.?.info_codes[i];
     out_len.* = s.len;
     return s.ptr;
 }
 
-export fn tgc_role_count() callconv(.c) usize {
+fn tgc_role_count() callconv(.c) usize {
     ensureLoaded();
     return if (g_cat) |c| c.role_codes.len else 0;
 }
-export fn tgc_role_code(i: usize, out_len: *usize) callconv(.c) [*]const u8 {
+fn tgc_role_code(i: usize, out_len: *usize) callconv(.c) [*]const u8 {
     const s = g_cat.?.role_codes[i];
     out_len.* = s.len;
     return s.ptr;
 }
-export fn tgc_feature_assoc_count() callconv(.c) usize {
+fn tgc_feature_assoc_count() callconv(.c) usize {
     ensureLoaded();
     return if (g_cat) |c| c.feature_assoc_codes.len else 0;
 }
-export fn tgc_feature_assoc_code(i: usize, out_len: *usize) callconv(.c) [*]const u8 {
+fn tgc_feature_assoc_code(i: usize, out_len: *usize) callconv(.c) [*]const u8 {
     const s = g_cat.?.feature_assoc_codes[i];
     out_len.* = s.len;
     return s.ptr;
 }
-export fn tgc_info_assoc_count() callconv(.c) usize {
+fn tgc_info_assoc_count() callconv(.c) usize {
     ensureLoaded();
     return if (g_cat) |c| c.info_assoc_codes.len else 0;
 }
-export fn tgc_info_assoc_code(i: usize, out_len: *usize) callconv(.c) [*]const u8 {
+fn tgc_info_assoc_code(i: usize, out_len: *usize) callconv(.c) [*]const u8 {
     const s = g_cat.?.info_assoc_codes[i];
     out_len.* = s.len;
     return s.ptr;
@@ -402,22 +402,22 @@ fn bindingsOf(map: *std.StringHashMap([]Binding), code: []const u8) []Binding {
     return map.get(code) orelse &.{};
 }
 
-export fn tgc_info_binding_count(code_ptr: [*]const u8, code_len: usize) callconv(.c) usize {
+fn tgc_info_binding_count(code_ptr: [*]const u8, code_len: usize) callconv(.c) usize {
     const c = &(g_cat orelse return 0);
     return bindingsOf(&c.info_bindings, code_ptr[0..code_len]).len;
 }
 
-export fn tgc_feature_binding_count(code_ptr: [*]const u8, code_len: usize) callconv(.c) usize {
+fn tgc_feature_binding_count(code_ptr: [*]const u8, code_len: usize) callconv(.c) usize {
     const c = &(g_cat orelse return 0);
     return bindingsOf(&c.feature_bindings, code_ptr[0..code_len]).len;
 }
-export fn tgc_complex_binding_count(code_ptr: [*]const u8, code_len: usize) callconv(.c) usize {
+fn tgc_complex_binding_count(code_ptr: [*]const u8, code_len: usize) callconv(.c) usize {
     const c = &(g_cat orelse return 0);
     return bindingsOf(&c.complex_bindings, code_ptr[0..code_len]).len;
 }
 
 /// Fill ref/lower/upper for binding j of `code`. kind 0=feature, 1=complex, 2=information type.
-export fn tgc_binding(kind: u8, code_ptr: [*]const u8, code_len: usize, j: usize, ref_out: *[*]const u8, ref_len: *usize, lower: *i32, upper_out: *i32) callconv(.c) void {
+fn tgc_binding(kind: u8, code_ptr: [*]const u8, code_len: usize, j: usize, ref_out: *[*]const u8, ref_len: *usize, lower: *i32, upper_out: *i32) callconv(.c) void {
     const c = &(g_cat orelse return);
     const code = code_ptr[0..code_len];
     const b = switch (kind) {
@@ -432,7 +432,7 @@ export fn tgc_binding(kind: u8, code_ptr: [*]const u8, code_len: usize, j: usize
     upper_out.* = b[j].upper;
 }
 
-export fn tgc_simple_valuetype(code_ptr: [*]const u8, code_len: usize, out_len: *usize) callconv(.c) [*]const u8 {
+fn tgc_simple_valuetype(code_ptr: [*]const u8, code_len: usize, out_len: *usize) callconv(.c) [*]const u8 {
     const c = &(g_cat orelse {
         out_len.* = 4;
         return "text";
@@ -440,6 +440,34 @@ export fn tgc_simple_valuetype(code_ptr: [*]const u8, code_len: usize, out_len: 
     const vt = c.simple_valuetype.get(code_ptr[0..code_len]) orelse "text";
     out_len.* = vt.len;
     return vt.ptr;
+}
+
+// lua_shim.c links these by name. The hidden visibility keeps them out of
+// the exports of a shared library, so it exports only the C API.
+comptime {
+    const accessors = .{
+        .{ "tgc_loaded", &tgc_loaded },
+        .{ "tgc_feature_count", &tgc_feature_count },
+        .{ "tgc_feature_code", &tgc_feature_code },
+        .{ "tgc_simple_count", &tgc_simple_count },
+        .{ "tgc_simple_code", &tgc_simple_code },
+        .{ "tgc_complex_count", &tgc_complex_count },
+        .{ "tgc_complex_code", &tgc_complex_code },
+        .{ "tgc_info_count", &tgc_info_count },
+        .{ "tgc_info_code", &tgc_info_code },
+        .{ "tgc_role_count", &tgc_role_count },
+        .{ "tgc_role_code", &tgc_role_code },
+        .{ "tgc_feature_assoc_count", &tgc_feature_assoc_count },
+        .{ "tgc_feature_assoc_code", &tgc_feature_assoc_code },
+        .{ "tgc_info_assoc_count", &tgc_info_assoc_count },
+        .{ "tgc_info_assoc_code", &tgc_info_assoc_code },
+        .{ "tgc_info_binding_count", &tgc_info_binding_count },
+        .{ "tgc_feature_binding_count", &tgc_feature_binding_count },
+        .{ "tgc_complex_binding_count", &tgc_complex_binding_count },
+        .{ "tgc_binding", &tgc_binding },
+        .{ "tgc_simple_valuetype", &tgc_simple_valuetype },
+    };
+    for (accessors) |f| @export(f[1], .{ .name = f[0], .visibility = .hidden });
 }
 
 test "catalogue loads + resolves aliases + bindings" {
