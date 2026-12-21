@@ -6,7 +6,8 @@
 # adds the page of the live demo and keeps the old anchors of the headings.
 # The plugin docs/fm/reference.tcl makes the pages of the reference from
 # docs/reference/*.tcl. The docs workflow builds the demo app into
-# docs/static/demo-app/, and renders the pictures of docs/docs/img/gen/
+# docs/static/demo-app/ and the symbol catalogue into
+# docs/static/catalogue-app/, and renders the pictures of docs/docs/img/gen/
 # with scripts/docs-images.sh.
 format  1
 title   tile57
@@ -27,6 +28,7 @@ assets {
     docs/docs/img/social-preview.png ""
     docs/static/kit                  kit
     docs/static/demo-app             demo-app
+    docs/static/catalogue-app        catalogue-app
 }
 pages {
     group Start

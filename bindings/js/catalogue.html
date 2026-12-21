@@ -1,0 +1,45 @@
+<!doctype html>
+<!--
+  The symbol catalogue of tile57. The engine, compiled to WebAssembly, draws
+  each symbol, line style, and area fill pattern of the S-101 portrayal
+  catalogue in this page, through the same code as `tile57 sheet`. There is
+  no server.
+
+  This file is only the shell. The app is ./catalogue/app.mjs. The engine
+  modules it uses sit in this folder (tile57.mjs, engine-worker.mjs, ...).
+
+  Optional query parameter: ?wasm=URL  the engine module URL
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="The symbols, line styles, area fill patterns, and colours of the S-101 portrayal catalogue, drawn live by tile57 in WebAssembly.">
+<title>tile57 symbol catalogue</title>
+<link rel="stylesheet" href="./catalogue/style.css">
+</head>
+<body>
+<header>
+  <nav id="tabs" role="tablist">
+    <button role="tab" data-tab="symbols" aria-selected="true">Symbols</button>
+    <button role="tab" data-tab="linestyles">Line styles</button>
+    <button role="tab" data-tab="patterns">Patterns</button>
+    <button role="tab" data-tab="colors">Colours</button>
+  </nav>
+  <input id="search" type="search" placeholder="Search by ID or description" aria-label="Search">
+  <label>Palette
+    <select id="palette">
+      <option value="day">Day</option>
+      <option value="dusk">Dusk</option>
+      <option value="night">Night</option>
+    </select>
+  </label>
+  <span id="status">Loading the engine…</span>
+</header>
+<main>
+  <section id="list" aria-label="Items"></section>
+  <aside id="detail" aria-label="The chosen item"></aside>
+</main>
+<script type="module" src="./catalogue/app.mjs"></script>
+</body>
+</html>

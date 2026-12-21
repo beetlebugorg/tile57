@@ -4,7 +4,8 @@
 # a frame. The docs workflow builds the engine as wasm and puts the app in
 # docs/static/demo-app/. Same origin, so drag and drop, the worker, and
 # WebGPU work inside the frame, and allowfullscreen lets its full screen
-# button work.
+# button work. The hook also adds the page catalogue/: the symbol catalogue
+# of docs/static/catalogue-app/, on the same wasm engine.
 
 proc pages {list} {
     set body {<h1>Live demo</h1>
@@ -13,6 +14,12 @@ proc pages {list} {
 }
     lappend list [dict create src "" page demo/ group "" label "Live demo" menu 0 body $body \
         description "A chartplotter running in your browser: tile57 compiled to WebAssembly bakes S-57 charts and renders S-52 views, with no server."]
+    set body {<h1>Symbol catalogue</h1>
+<p>Every symbol, line style, area fill pattern, and colour of the S-101 portrayal catalogue. tile57, compiled to WebAssembly, draws each item in your browser with the code of the chart views. Open it <a href="../catalogue-app/">in its own tab</a>.</p>
+<iframe src="../catalogue-app/" title="tile57 symbol catalogue" style="display:block;width:100%;height:calc(100vh - 140px);min-height:480px;border:1px solid var(--line)"></iframe>
+}
+    lappend list [dict create src "" page catalogue/ group "" label "Symbol catalogue" menu 0 body $body \
+        description "The symbols, line styles, area fill patterns, and colours of the S-101 portrayal catalogue, drawn live by tile57 in WebAssembly."]
     return $list
 }
 

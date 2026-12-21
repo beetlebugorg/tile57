@@ -66,6 +66,19 @@ jobs:
           cp -r bindings/js/demo docs/static/demo-app/demo
           cp zig-out/bin/tile57-engine.wasm docs/static/demo-app/
 
+      # The symbol catalogue: the same wasm engine draws each item of the
+      # portrayal catalogue. The page catalogue/ of docs/fm/tile57.tcl
+      # frames it.
+      - name: Stage catalogue
+        run: |
+          mkdir -p docs/static/catalogue-app
+          cp bindings/js/catalogue.html docs/static/catalogue-app/index.html
+          cp bindings/js/wasi-shim.mjs bindings/js/tile57.mjs \
+             bindings/js/engine-worker.mjs bindings/js/worker-rpc.mjs \
+             docs/static/catalogue-app/
+          cp -r bindings/js/catalogue docs/static/catalogue-app/catalogue
+          cp zig-out/bin/tile57-engine.wasm docs/static/catalogue-app/
+
       # A first visit with no charts offers a sample: Annapolis (public
       # domain NOAA cells) - the harbor at 1:12,000, the Severn and bay
       # approaches at 1:40,000, and the band-3/4 context so zooming out
