@@ -450,7 +450,7 @@ command tile57_pmtiles_metadata {
     see {tile57_chart_get_info {tile57 inspect}}
     zig {
         function {tile57.bake.pmtilesMetadata}
-        errors tile57.bake.pmtilesMetadata {BadMagic OutOfMemory ReadFailed ShortHeader StreamTooLong UnsupportedVersion}
+        errors tile57.bake.pmtilesMetadata {BadGzip BadHeader BadMagic BadRange OutOfMemory ShortHeader TooLarge UnsupportedVersion}
         synopsis {pub fn bake.pmtilesMetadata(a: std.mem.Allocator, archive: []const u8) !?[]u8}
         description {The call gives the metadata JSON of the bytes of an archive, or null. A gives the memory of the result.}
         code {

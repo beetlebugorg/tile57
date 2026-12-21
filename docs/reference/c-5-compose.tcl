@@ -32,7 +32,7 @@ command tile57_compose_open {
     see {tile57_compose_tree tile57_compose_rasters tile57_compose_tile tile57_compose_close}
     zig {
         function {tile57.compose.ComposeSource.open}
-        errors tile57.compose.ComposeSource.open {BadMagic MixedChartKinds OutOfMemory Truncated UnsupportedVersion}
+        errors tile57.compose.ComposeSource.open {BadMagic MixedChartKinds OutOfMemory TooLarge Truncated UnsupportedVersion}
         synopsis {pub fn ComposeSource.open(gpa: std.mem.Allocator, archives: []const ChartArchive, load_partition: ?[]const u8) !?*ComposeSource}
         description {The call composes charts that are open. Make each `tile57.compose.ChartArchive` from `pmtilesReader()` and `decodedCoverage()` of a chart. The compositor borrows the charts: call `deinit` on the compositor before the charts. It gives null when no chart has coverage.}
         code {
@@ -61,7 +61,7 @@ command tile57_compose_rasters {
     see {tile57_raster_chart_open tile57_compose_open}
     zig {
         function {tile57.compose.ComposeSource.openRasters}
-        errors tile57.compose.ComposeSource.openRasters {BadMagic MixedChartKinds OutOfMemory Truncated UnsupportedVersion}
+        errors tile57.compose.ComposeSource.openRasters {BadMagic MixedChartKinds OutOfMemory TooLarge Truncated UnsupportedVersion}
         synopsis {pub fn ComposeSource.openRasters(gpa: std.mem.Allocator, archives: []const ChartArchive, load_partition: ?[]const u8) !?*ComposeSource}
         description {The raster form of `ComposeSource.open`. The tiles of the compositor are pictures.}
         code {
@@ -89,7 +89,7 @@ command tile57_compose_tree {
     see {tile57_compose_open tile57_bake_tree}
     zig {
         function {tile57.compose.ComposeSource.openFiles}
-        errors tile57.compose.ComposeSource.openFiles {BadMagic OutOfMemory Truncated UnsupportedVersion}
+        errors tile57.compose.ComposeSource.openFiles {BadMagic OutOfMemory TooLarge Truncated UnsupportedVersion}
         synopsis {pub fn ComposeSource.openFiles(io: std.Io, gpa: std.mem.Allocator, paths: []const []const u8, load_partition: ?[]const u8) !?*ComposeSource}
         description {The call opens the archives at PATHS with mmap, and owns them. LOAD_PARTITION names a `partition.tpart` file to load, or null. It gives null when no archive has coverage. The C function also finds the archives of a folder; in Zig, give the paths.}
         code {
@@ -121,7 +121,7 @@ command tile57_compose_tile {
     see {tile57_chart_tile tile57_compose_set_px_per_tile {tile57 compose-tile}}
     zig {
         function {tile57.compose.ComposeSource.tile}
-        errors tile57.compose.ComposeSource.tile {BadTile OutOfMemory ReadFailed StreamTooLong UnsupportedCompression WriteFailed}
+        errors tile57.compose.ComposeSource.tile {BadBufferSize BadDirectory BadGzip BadRange BadTile ImageTooLarge OutOfMemory TooLarge UnsupportedCompression WriteFailed}
         synopsis {pub fn ComposeSource.tile(self: *ComposeSource, gpa: std.mem.Allocator, z: u8, tx: u32, ty: u32) !TileResult}
         description {`TileResult` is `{ tile: ?[]u8, owned: bool }`. A null tile with `owned` false is ground that no chart owns. GPA gives the memory of the tile.}
         code {
@@ -171,7 +171,7 @@ command tile57_compose_png {
     see {tile57_chart_png tile57_compose_pdf}
     zig {
         function {tile57.compose.renderView}
-        errors tile57.compose.renderView {BadBufferSize ImageTooLarge NoSpaceLeft NoTessellator OutOfMemory TessellationFailed TileGen UseBuildInstead WriteFailed}
+        errors tile57.compose.renderView {BadBufferSize ImageTooLarge InvalidView NoSpaceLeft NoTessellator OutOfMemory TessellationFailed TileGen UseBuildInstead WriteFailed}
         synopsis {pub fn compose.renderView(src: *ComposeSource, lon: f64, lat: f64, zoom: f64, w: u32, h: u32, palette: render.resolve.PaletteId, settings: *const render.resolve.Settings, output: render.pixel.Output, cb_table: ?*const render.cb_canvas.CCanvas) ![]u8}
         description {`renderView` with the output `.png` gives the bytes of a PNG of the composed view. Free the bytes with `tile57.freeBytes`.}
         code {
@@ -198,7 +198,7 @@ command tile57_compose_pdf {
     see {tile57_chart_pdf tile57_compose_png}
     zig {
         function {tile57.compose.renderView}
-        errors tile57.compose.renderView {BadBufferSize ImageTooLarge NoSpaceLeft NoTessellator OutOfMemory TessellationFailed TileGen UseBuildInstead WriteFailed}
+        errors tile57.compose.renderView {BadBufferSize ImageTooLarge InvalidView NoSpaceLeft NoTessellator OutOfMemory TessellationFailed TileGen UseBuildInstead WriteFailed}
         synopsis {pub fn compose.renderView(src: *ComposeSource, lon: f64, lat: f64, zoom: f64, w: u32, h: u32, palette: render.resolve.PaletteId, settings: *const render.resolve.Settings, output: render.pixel.Output, cb_table: ?*const render.cb_canvas.CCanvas) ![]u8}
         description {`renderView` with the output `.pdf` gives the bytes of a vector PDF page of the composed view. Free the bytes with `tile57.freeBytes`.}
         code {
@@ -223,7 +223,7 @@ command tile57_compose_canvas {
     see {tile57_chart_canvas}
     zig {
         function {tile57.compose.renderView}
-        errors tile57.compose.renderView {BadBufferSize ImageTooLarge NoSpaceLeft NoTessellator OutOfMemory TessellationFailed TileGen UseBuildInstead WriteFailed}
+        errors tile57.compose.renderView {BadBufferSize ImageTooLarge InvalidView NoSpaceLeft NoTessellator OutOfMemory TessellationFailed TileGen UseBuildInstead WriteFailed}
         synopsis {pub fn compose.renderView(src: *ComposeSource, lon: f64, lat: f64, zoom: f64, w: u32, h: u32, palette: render.resolve.PaletteId, settings: *const render.resolve.Settings, output: render.pixel.Output, cb_table: ?*const render.cb_canvas.CCanvas) ![]u8}
         description {`renderView` with the output `.callback` draws the composed view through the callbacks of CB_TABLE.}
         code {
@@ -248,7 +248,7 @@ command tile57_compose_surface {
     see {tile57_chart_surface tile57_compose_gpu_scene}
     zig {
         function {tile57.compose.renderSurfaceView}
-        errors tile57.compose.renderSurfaceView {BadBufferSize ImageTooLarge NoSpaceLeft NoTessellator OutOfMemory TessellationFailed UseBuildInstead WriteFailed}
+        errors tile57.compose.renderSurfaceView {BadBufferSize ImageTooLarge InvalidView NoSpaceLeft NoTessellator OutOfMemory TessellationFailed UseBuildInstead WriteFailed}
         synopsis {pub fn compose.renderSurfaceView(src: *ComposeSource, lon: f64, lat: f64, zoom: f64, rotation_rad: f64, w: u32, h: u32, palette: render.resolve.PaletteId, settings: *const render.resolve.Settings, cb: *const render.vector.CSurface) !void}
         description {The composed form of `Chart.renderSurfaceView`.}
         code {
@@ -272,7 +272,7 @@ command tile57_compose_gpu_scene {
     see {tile57_chart_gpu_scene tile57_gpu_scene_free}
     zig {
         function {tile57.compose.renderGpuScene}
-        errors tile57.compose.renderGpuScene {OutOfMemory}
+        errors tile57.compose.renderGpuScene {InvalidView OutOfMemory}
         synopsis {pub fn compose.renderGpuScene(src: *ComposeSource, lon: f64, lat: f64, zoom: f64, w: u32, h: u32, palette: render.resolve.PaletteId, settings: *const render.resolve.Settings, pixel_ratio: f64) !*GpuScene}
         description {The composed form of `Chart.renderGpuScene`. Call `deinit` on the scene after the upload.}
         code {
@@ -297,7 +297,7 @@ command tile57_compose_labels {
     see {tile57_chart_labels}
     zig {
         function {tile57.compose.renderLabels}
-        errors tile57.compose.renderLabels {BadBufferSize ImageTooLarge NoSpaceLeft NoTessellator OutOfMemory TessellationFailed UseBuildInstead WriteFailed}
+        errors tile57.compose.renderLabels {BadBufferSize ImageTooLarge InvalidView NoSpaceLeft NoTessellator OutOfMemory TessellationFailed UseBuildInstead WriteFailed}
         synopsis {pub fn compose.renderLabels(src: *ComposeSource, lon: f64, lat: f64, zoom: f64, rotation_rad: f64, w: u32, h: u32, palette: render.resolve.PaletteId, settings: *const render.resolve.Settings, cb: *const render.vector.CSurface) !void}
         description {The composed form of `Chart.renderSurfaceLabels`.}
         code {
@@ -321,7 +321,7 @@ command tile57_compose_query {
     see {tile57_chart_query tile57_s57_report}
     zig {
         function {tile57.compose.queryPoint}
-        errors tile57.compose.queryPoint {BadBufferSize ImageTooLarge NoSpaceLeft NoTessellator OutOfMemory TessellationFailed UseBuildInstead WriteFailed}
+        errors tile57.compose.queryPoint {BadBufferSize ImageTooLarge InvalidView NoSpaceLeft NoTessellator OutOfMemory TessellationFailed UseBuildInstead WriteFailed}
         synopsis {pub fn compose.queryPoint(src: *ComposeSource, lon: f64, lat: f64, zoom: f64, cb: *const render.query.QueryCb) !void}
         description {The composed form of `Chart.queryPoint`: the pick across the borders of the charts.}
         code {

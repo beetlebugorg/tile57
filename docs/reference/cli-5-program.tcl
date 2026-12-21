@@ -45,6 +45,24 @@ command {tile57 audit-holes} {
     error {tile57 audit-holes} {usage: tile57 audit-holes}
 }
 
+command {tile57 realcheck} {
+    group cli:Diagnostics
+    synopsis {tile57 realcheck archives PATH...}
+    synopsis {tile57 realcheck kaps PATH...}
+    synopsis {tile57 realcheck mbtiles PATH... ?--sample N?}
+    summary {Decodes real chart files, and prints one line for each file.}
+    description {
+        A check of the readers on real data. Run it with two builds over the same files, and compare the output. A PATH is a file, or a folder that the command walks for files of the kind. The command exits 1 when a file fails.
+
+        - `archives`: decodes one tile for each directory entry of a `.pmtiles`. The line is `OK TILES PATH` or `FAIL ERROR PATH`.
+        - `kaps`: decodes the raster of a `.kap`. The line is `OK WxH HASH PATH`.
+        - `mbtiles`: prints the metadata of a `.mbtiles`, then reads N tiles (2000 by default) at fixed places in its bounds.
+    }
+    argument PATH { summary {A file, or a folder of files of the kind.} }
+    option --sample { synopsis {--sample N} summary {The count of tiles that `mbtiles` reads from each file.} }
+    error {tile57 realcheck} {error: realcheck needs a kind}
+}
+
 command {tile57 audit-pairs} {
     group cli:Diagnostics
     synopsis {tile57 audit-pairs ARCHIVE}

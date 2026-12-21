@@ -205,12 +205,12 @@ if {$ZIG ne ""} {
     var n: usize = 0;
     switch (@typeInfo(R)) {
         .error_union => |eu| {
-            const set = @typeInfo(eu.error_set).error_set orelse {
+            const set = @typeInfo(eu.error_set).error_set.error_names orelse {
                 std.debug.print("ERRSET {s}: anyerror\n", .{name});
                 return;
             };
             inline for (set) |e| {
-                names[n] = e.name;
+                names[n] = e;
                 n += 1;
             }
         },

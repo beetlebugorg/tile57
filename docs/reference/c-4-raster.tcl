@@ -25,7 +25,7 @@ command tile57_raster_chart_open {
     see {tile57_raster_chart_tile tile57_raster_chart_get_info tile57_compose_rasters {tile57 raster}}
     zig {
         function {tile57.RasterChart.open}
-        errors tile57.RasterChart.open {NoTiles NotADatabase NotMbtiles OpenFailed OutOfMemory QueryFailed UnknownFormat VectorTileset}
+        errors tile57.RasterChart.open {NoTiles NotADatabase NotMbtiles OpenFailed OutOfMemory QueryFailed TooLarge UnknownFormat VectorTileset}
         synopsis {pub fn RasterChart.open(io: std.Io, gpa: Allocator, path: [*:0]const u8, msg: ?*mbtiles.ErrMsg) Error!RasterChart}
         description {The call opens an MBTiles file or a baked RNC archive. MSG, when it is not null, gets a message on a failure.}
         code {
@@ -102,7 +102,7 @@ command tile57_raster_chart_tile {
     see {tile57_raster_chart_open tile57_mariner_image_dim}
     zig {
         function {tile57.RasterChart.tile}
-        errors tile57.RasterChart.tile {NoTiles NotADatabase NotMbtiles OpenFailed OutOfMemory QueryFailed UnknownFormat VectorTileset}
+        errors tile57.RasterChart.tile {NoTiles NotADatabase NotMbtiles OpenFailed OutOfMemory QueryFailed TooLarge UnknownFormat VectorTileset}
         synopsis {pub fn RasterChart.tile(rc: *RasterChart, gpa: Allocator, z: u8, x: u32, y: u32) Error!?[]u8}
         description {The call gives the bytes of one picture tile, or null. GPA gives the memory of the result.}
         code {
