@@ -57,12 +57,54 @@ extern const char *tgc_simple_valuetype(const char *code, size_t code_len, size_
  * from memory with no on-disk catalogue. */
 extern const char *tg_embedded_lua(const char *name, size_t nlen, size_t *out_len);
 
+/* Open the libraries the portrayal rules use, and no others. The rules need
+ * base, table, string, math, utf8, and package (for `require`). The io, os,
+ * debug, and coroutine libraries stay closed, so a rule cannot touch files,
+ * run programs, or inspect the VM. From what is open, the calls that load code
+ * from outside the rules search path go away:
+ *  - base: dofile, loadfile, and load;
+ *  - package: loadlib, cpath, and the C searchers. The preload and Lua-file
+ *    searchers stay; install_embedded_searcher appends the embedded one.
+ * The engine compiles chunks through the C API (luaL_loadbuffer), not `load`. */
+static void tg_open_libs(lua_State *L) {
+    static const luaL_Reg libs[] = {
+        {LUA_GNAME, luaopen_base},
+        {LUA_LOADLIBNAME, luaopen_package},
+        {LUA_TABLIBNAME, luaopen_table},
+        {LUA_STRLIBNAME, luaopen_string},
+        {LUA_MATHLIBNAME, luaopen_math},
+        {LUA_UTF8LIBNAME, luaopen_utf8},
+        {NULL, NULL},
+    };
+    for (const luaL_Reg *lib = libs; lib->func; lib++) {
+        luaL_requiref(L, lib->name, lib->func, 1);
+        lua_pop(L, 1);
+    }
+    static const char *const base_drop[] = {"dofile", "loadfile", "load", NULL};
+    for (const char *const *k = base_drop; *k; k++) {
+        lua_pushnil(L);
+        lua_setglobal(L, *k);
+    }
+    lua_getglobal(L, LUA_LOADLIBNAME);
+    lua_pushnil(L);
+    lua_setfield(L, -2, "loadlib");
+    lua_pushnil(L);
+    lua_setfield(L, -2, "cpath");
+    /* Lua 5.4 searchers: 1 preload, 2 Lua file, 3 C library, 4 C root. */
+    lua_getfield(L, -1, "searchers");
+    lua_pushnil(L);
+    lua_rawseti(L, -2, 4);
+    lua_pushnil(L);
+    lua_rawseti(L, -2, 3);
+    lua_pop(L, 2); /* searchers, package */
+}
+
 /* Run a trivial Lua chunk and return its integer result, or a negative error.
  * Used to verify the embedded interpreter end to end. */
 long tile57_diag_lua_selftest(void) {
     lua_State *L = luaL_newstate();
     if (!L) return -1;
-    luaL_openlibs(L);
+    tg_open_libs(L);
     long result = -2;
     if (luaL_dostring(L, "return 6 * 7") == LUA_OK) {
         if (lua_isinteger(L, -1)) {
@@ -346,7 +388,7 @@ static int embedded_lua_searcher(lua_State *L) {
 
 /* Append embedded_lua_searcher to package.searchers (after the default
  * filesystem searchers, so an on-disk rules dir takes precedence). Call once per
- * state, after luaL_openlibs (which creates the package library). */
+ * state, after tg_open_libs (which creates the package library). */
 static void install_embedded_searcher(lua_State *L) {
     lua_getglobal(L, "package");
     if (!lua_istable(L, -1)) { lua_pop(L, 1); return; }
@@ -404,7 +446,7 @@ static int set_rules_path_report(lua_State *L, const char *dir, size_t len) {
 int tg_rules_path_probe(const char *dir, size_t len) {
     lua_State *L = luaL_newstate();
     if (!L) return 1;
-    luaL_openlibs(L);
+    tg_open_libs(L);
     if (set_rules_path(L, dir, len) != 0) {
         lua_close(L);
         return -1;
@@ -430,7 +472,7 @@ int tg_rules_path_probe(const char *dir, size_t len) {
 int tile57_diag_run_framework(const char *dir) {
     lua_State *L = luaL_newstate();
     if (!L) return -100;
-    luaL_openlibs(L);
+    tg_open_libs(L);
     install_embedded_searcher(L); /* embedded rules fall back when `dir` has none */
     int rc = 0;
     if (set_rules_path_report(L, dir, strlen(dir)) != 0) {
@@ -580,7 +622,7 @@ static int l_empty_string(lua_State *L) {
 int tile57_diag_portray_demo(const char *dir) {
     lua_State *L = luaL_newstate();
     if (!L) return -100;
-    luaL_openlibs(L);
+    tg_open_libs(L);
     install_embedded_searcher(L); /* embedded rules fall back when `dir` has none */
     if (set_rules_path_report(L, dir, strlen(dir)) != 0) {
         lua_close(L);
@@ -1042,7 +1084,7 @@ static int lp_store(lua_State *L) { /* tg_store(index, instr) */
 int tg_bridge_probe(const char *chunk, size_t len) {
     lua_State *L = luaL_newstate();
     if (!L) return 2;
-    luaL_openlibs(L);
+    tg_open_libs(L);
     lua_register(L, "HostGetFeatureIDs", lp_feature_ids);
     lua_register(L, "HostFeatureGetCode", lp_feature_code);
     lua_register(L, "_HostFeaturePrimitive", lp_feature_primitive);
@@ -1096,7 +1138,7 @@ static const char *tg_reset_chunk =
 int tg_portray_run(const char *dir, size_t dir_len, const tg_portray_ctx *ctx) {
     lua_State *L = luaL_newstate();
     if (!L) return -100;
-    luaL_openlibs(L);
+    tg_open_libs(L);
     /* Embedded rules are always available (searcher fallback). An explicit rules
      * dir (dir_len > 0) is added to package.path so it takes precedence; with no
      * dir, the rules load straight from the binary — no on-disk catalogue. */
@@ -1261,7 +1303,7 @@ int tg_portray_run(const char *dir, size_t dir_len, const tg_portray_ctx *ctx) {
 int tile57_diag_check_rules(const char *dir) {
     lua_State *L = luaL_newstate();
     if (!L) return -100;
-    luaL_openlibs(L);
+    tg_open_libs(L);
     install_embedded_searcher(L); /* embedded rules fall back when `dir` has none */
     int rc = 0;
     if (set_rules_path_report(L, dir, strlen(dir)) != 0) {

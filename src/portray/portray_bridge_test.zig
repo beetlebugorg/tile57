@@ -122,3 +122,85 @@ test "the bridge gives a Lua error for a bad feature ID" {
         };
     }
 }
+
+extern fn tg_embedded_lua(name_ptr: [*]const u8, name_len: usize, out_len: *usize) callconv(.c) ?[*]const u8;
+
+/// Portray one DepthArea with the rules dir `dir`. Returns the stream, or null
+/// when the portrayal fails or gives no stream.
+fn portrayDepthArea(a: std.mem.Allocator, dir: []const u8) ?[]const u8 {
+    const attrs = [_]s57.Attr{
+        .{ .code = s57.ATTR_DRVAL1, .value = "5" },
+        .{ .code = s57.ATTR_DRVAL2, .value = "10" },
+    };
+    const feats = [_]s57.Feature{.{ .rcnm = 100, .rcid = 1, .prim = 3, .objl = 42, .attrs = &attrs }};
+    var cell = depthCell(a, &feats);
+    defer cell.arena.deinit();
+    portray.setQuiet(true);
+    const streams = portray.portrayCell(a, &cell, dir) catch return null;
+    if (streams.len != 1) return null;
+    return streams[0];
+}
+
+/// Write `prefix` then the embedded DepthArea rule as DepthArea.lua in a new
+/// temporary rules dir, and portray one DepthArea with it.
+fn portrayWithRule(a: std.mem.Allocator, prefix: []const u8, marker: *bool) !?[]const u8 {
+    var len: usize = 0;
+    const src = tg_embedded_lua("DepthArea", "DepthArea".len, &len) orelse return error.NoEmbeddedRule;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const dir = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    const rule = try std.mem.concat(a, u8, &.{ prefix, "\n", src[0..len] });
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "DepthArea.lua", .data = rule });
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "payload.lua", .data = "T57_PAYLOAD = true" });
+    const out = portrayDepthArea(a, dir);
+    marker.* = if (tmp.dir.access(std.testing.io, "MARK", .{})) |_| true else |_| false;
+    return out;
+}
+
+fn hasFill(s: ?[]const u8) bool {
+    const v = s orelse return false;
+    return std.mem.indexOf(u8, v, "ColorFill:") != null;
+}
+
+test "the rules portray a DepthArea from the embedded rules and from a rules dir" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // The embedded rules, with no rules dir.
+    try std.testing.expect(hasFill(portrayDepthArea(a, "")));
+    // A rules dir that holds a copy of the vendored DepthArea rule.
+    var mark = false;
+    try std.testing.expect(hasFill(try portrayWithRule(a, "-- copy", &mark)));
+    try std.testing.expect(!mark);
+}
+
+test "a rule that reaches for io, os, debug, or code loading runs nothing" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const hostile = [_][]const u8{
+        "io.open(MARK_PATH, 'w'):close()",
+        "os.execute('touch ' .. MARK_PATH)",
+        "local x = require 'io'; x.open(MARK_PATH, 'w'):close()",
+        "package.loadlib('libc.so.6', 'system')",
+        "dofile(RULES .. '/payload.lua')",
+        "loadfile(RULES .. '/payload.lua')()",
+        "load('T57_PAYLOAD = true')()",
+        "assert(debug.getinfo(1))",
+    };
+    for (hostile) |h| {
+        // The rule finds its own dir in package.path, where the marker goes.
+        const prefix = try std.fmt.allocPrint(a,
+            \\local RULES = package.path:match('^([^;]*)/%?%.lua;')
+            \\local MARK_PATH = RULES .. '/MARK'
+            \\{s}
+        , .{h});
+        var mark = false;
+        const out = try portrayWithRule(a, prefix, &mark);
+        if (hasFill(out)) {
+            std.debug.print("hostile rule ran: {s}\n", .{h});
+            return error.TestUnexpectedResult;
+        }
+        try std.testing.expect(!mark);
+    }
+}

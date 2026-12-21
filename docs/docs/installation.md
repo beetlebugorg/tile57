@@ -104,6 +104,6 @@ The fetcher of Zig does not get git submodules. The package gets the portrayal c
 | `TILE57_S101_RULES` | A folder of S-101 portrayal rules for raw S-57 charts. The rules are in the program, so set this variable only to use another catalogue. It applies when a caller gives `NULL` (C) or `null` (Zig) for the rules folder. |
 | `TILE57_FONT_FALLBACK` | A TrueType file or collection for the scripts that the embedded font does not have. `tile57 png`, `tile57 pdf`, and `tile57 ascii` read it ([Known limitations](limitations.md)). |
 
-On the command line, `--rules DIR` sets the rules folder of one command, and a CATALOG argument sets the catalogue of the asset commands. An explicit path has priority over the embedded catalogue.
+On the command line, `--rules DIR` sets the rules folder of one command, and a CATALOG argument sets the catalogue of the asset commands. An explicit path has priority over the embedded catalogue. The rules run without the io, os, and debug libraries of Lua.
 
 Next: [Getting started](getting-started.md) bakes a chart and gets a tile.
