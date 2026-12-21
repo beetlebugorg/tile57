@@ -22,5 +22,5 @@
             .lazy = true,
         },
     },
-    .paths = .{ "build.zig", "build.zig.zon", "main.zig", "maplibre.zig", "maplibre_none.zig", "adapter", "build", "test" },
+    .paths = .{ "build.zig", "build.zig.zon", "main.zig", "cellwrite.zig", "maplibre.zig", "maplibre_none.zig", "adapter", "build", "test" },
 }
