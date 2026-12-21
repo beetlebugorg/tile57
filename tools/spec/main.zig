@@ -877,7 +877,9 @@ fn printLine(o: Outcome) void {
     std.debug.print("\n", .{});
 }
 
-const Summary = struct { suite: []const u8, pass: usize = 0, fail: usize = 0, skip: usize = 0, na: usize = 0 };
+/// The counts of one suite. `unchecked` counts the passes with a key that
+/// the adapter does not fill (the note "not checked: KEY"): weak passes.
+const Summary = struct { suite: []const u8, pass: usize = 0, fail: usize = 0, skip: usize = 0, na: usize = 0, unchecked: usize = 0 };
 
 fn summarize(st: *State) ![]Summary {
     var out = std.ArrayList(Summary).empty;
@@ -889,7 +891,10 @@ fn summarize(st: *State) ![]Summary {
             break :blk &out.items[out.items.len - 1];
         };
         switch (o.status) {
-            .pass => s.pass += 1,
+            .pass => {
+                s.pass += 1;
+                if (std.mem.startsWith(u8, o.message, "not checked: ")) s.unchecked += 1;
+            },
             .fail => s.fail += 1,
             .skip => s.skip += 1,
             .na => s.na += 1,
@@ -1006,7 +1011,7 @@ pub fn main(init: std.process.Init) !void {
         var out = std.Io.File.stdout().writer(io, &.{});
         try out.interface.writeAll(buf.written());
     } else {
-        for (sums) |s| std.debug.print("suite {s}: {d} pass, {d} fail, {d} skip, {d} n/a\n", .{ s.suite, s.pass, s.fail, s.skip, s.na });
+        for (sums) |s| std.debug.print("suite {s}: {d} pass ({d} not fully checked), {d} fail, {d} skip, {d} n/a\n", .{ s.suite, s.pass, s.unchecked, s.fail, s.skip, s.na });
     }
     if (failed) std.process.exit(1);
 }
