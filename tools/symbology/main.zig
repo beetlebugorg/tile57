@@ -1,0 +1,361 @@
+//! The desktop host of the symbology view: a ztcl interpreter, a ztk
+//! backend and app, the `tile57::` commands of the engine, and the `app::`
+//! commands of the host (app_host.zig). Then it runs app/main.tcl.
+//!
+//! The app is Tcl only. The interpreter has no file, channel, exec, or
+//! socket capability. The engine reads files only below the folders of
+//! the flags.
+//!
+//! Usage: tile57-symbology [FLAGS]
+//!
+//!     --cases DIR         the case archives and index.json (env TILE57_SYMBOLOGY_CASES,
+//!                         default zig-out/catalogue when it is there)
+//!     --ground FILE       the ground table (default docs/catalogue/ground.json)
+//!     --enc DIR           the source charts (env ENC_ROOT)
+//!     --headless          the headless backend and the CPU renderer
+//!     --size WxH          with --headless: the size of the window
+//!     --scale N           with --headless: the scale of the window
+//!     --dark              the dark scheme
+//!     --clock virtual|real  with --headless: the clock of the timers
+//!     --screenshot FILE   with --headless: write the window as a PNG, then exit
+//!     --dev               read app/ from the disk (tools/symbology/app below the
+//!                         current folder) in place of the copy in the program
+
+const std = @import("std");
+const builtin = @import("builtin");
+const ztcl = @import("ztcl");
+const ztk = @import("ztk");
+const options = @import("symbology_options");
+const engine = @import("engine_stub.zig");
+const app_host = @import("app_host.zig");
+
+const Io = std.Io;
+
+/// The folder of the app files for --dev, below the current folder.
+const dev_dir = "tools/symbology/app";
+
+/// The files of app/, in the program.
+const embedded = blk: {
+    var list: [options.app_files.len]struct { []const u8, []const u8 } = undefined;
+    for (options.app_files, 0..) |name, i| list[i] = .{ name, @embedFile("app/" ++ name) };
+    break :blk list;
+};
+
+/// The files of app/ that --dev read from the disk.
+var dev_files: ?std.StringHashMapUnmanaged([]const u8) = null;
+
+fn appFile(name: []const u8) ?[]const u8 {
+    if (std.mem.indexOfScalar(u8, name, '/') != null or std.mem.indexOf(u8, name, "..") != null) return null;
+    if (dev_files) |m| return m.get(name);
+    for (embedded) |e| if (std.mem.eql(u8, e[0], name)) return e[1];
+    return null;
+}
+
+const Flags = struct {
+    cases: ?[]const u8 = null,
+    ground: ?[]const u8 = null,
+    enc: ?[]const u8 = null,
+    headless: bool = false,
+    size: ?ztk.geom.Size = null,
+    scale: f32 = 1,
+    dark: bool = false,
+    clock: ?bool = null,
+    screenshot: ?[]const u8 = null,
+    dev: bool = false,
+};
+
+const usage =
+    \\usage: tile57-symbology [--cases DIR] [--ground FILE] [--enc DIR]
+    \\         [--headless] [--size WxH] [--scale N] [--dark] [--clock virtual|real]
+    \\         [--screenshot FILE] [--dev]
+    \\
+;
+
+fn die(comptime fmt: []const u8, args: anytype) noreturn {
+    std.debug.print("tile57-symbology: " ++ fmt ++ "\n", args);
+    std.process.exit(2);
+}
+
+fn parseSize(text: []const u8) ?ztk.geom.Size {
+    const x = std.mem.indexOfScalar(u8, text, 'x') orelse return null;
+    const w = std.fmt.parseInt(i32, text[0..x], 10) catch return null;
+    const h = std.fmt.parseInt(i32, text[x + 1 ..], 10) catch return null;
+    if (w < 1 or h < 1 or w > 16384 or h > 16384) return null;
+    return .{ .w = w, .h = h };
+}
+
+fn parseFlags(args: []const []const u8) Flags {
+    var f: Flags = .{};
+    var i: usize = 1;
+    while (i < args.len) : (i += 1) {
+        const a = args[i];
+        const takes_value = for ([_][]const u8{ "--cases", "--ground", "--enc", "--size", "--scale", "--clock", "--screenshot" }) |n| {
+            if (std.mem.eql(u8, a, n)) break true;
+        } else false;
+        if (takes_value) {
+            if (i + 1 >= args.len) die("{s} needs a value", .{a});
+            i += 1;
+            const v = args[i];
+            if (std.mem.eql(u8, a, "--cases")) f.cases = v;
+            if (std.mem.eql(u8, a, "--ground")) f.ground = v;
+            if (std.mem.eql(u8, a, "--enc")) f.enc = v;
+            if (std.mem.eql(u8, a, "--screenshot")) f.screenshot = v;
+            if (std.mem.eql(u8, a, "--size")) f.size = parseSize(v) orelse die("bad size \"{s}\": must be WIDTHxHEIGHT", .{v});
+            if (std.mem.eql(u8, a, "--scale")) {
+                f.scale = std.fmt.parseFloat(f32, v) catch die("bad scale \"{s}\"", .{v});
+                if (!(f.scale >= 0.25 and f.scale <= 8)) die("bad scale \"{s}\": must be from 0.25 to 8", .{v});
+            }
+            if (std.mem.eql(u8, a, "--clock")) {
+                if (std.mem.eql(u8, v, "real")) f.clock = true else if (std.mem.eql(u8, v, "virtual")) f.clock = false else die("bad clock \"{s}\": must be virtual or real", .{v});
+            }
+        } else if (std.mem.eql(u8, a, "--headless")) {
+            f.headless = true;
+        } else if (std.mem.eql(u8, a, "--dark")) {
+            f.dark = true;
+        } else if (std.mem.eql(u8, a, "--dev")) {
+            f.dev = true;
+        } else if (std.mem.eql(u8, a, "-h") or std.mem.eql(u8, a, "--help")) {
+            std.debug.print("{s}", .{usage});
+            std.process.exit(0);
+        } else {
+            std.debug.print("tile57-symbology: unknown flag \"{s}\"\n{s}", .{ a, usage });
+            std.process.exit(2);
+        }
+    }
+    return f;
+}
+
+// ---- output -----------------------------------------------------------------------
+
+var out_io: Io = undefined;
+
+fn writeOut(_: ?*anyopaque, bytes: []const u8) void {
+    Io.File.stdout().writeStreamingAll(out_io, bytes) catch {};
+}
+
+fn writeErr(_: ?*anyopaque, bytes: []const u8) void {
+    Io.File.stderr().writeStreamingAll(out_io, bytes) catch {};
+}
+
+fn printOut(comptime fmt: []const u8, args: anytype) void {
+    var buf: [512]u8 = undefined;
+    writeOut(null, std.fmt.bufPrint(&buf, fmt, args) catch return);
+}
+
+// ---- screenshot -------------------------------------------------------------------
+
+/// The state of --screenshot, for `exit` of the app and the end of main.
+var shot: ?struct { file: []const u8, app: *ztk.App, head: *ztk.headless.Headless, gpa: std.mem.Allocator } = null;
+var shot_done = false;
+
+fn writeShot() void {
+    if (shot_done) return;
+    shot_done = true;
+    const s = shot orelse return;
+    s.app.flushRender();
+    s.app.stopRenders();
+    const win = s.app.window orelse return;
+    const img = (s.head.composite(s.gpa, win) catch |e| return shotError(e)) orelse return shotError(error.NoImage);
+    defer s.gpa.free(img.pixels);
+    const bytes = ztk.png.encode(s.gpa, img) catch |e| return shotError(e);
+    defer s.gpa.free(bytes);
+    Io.Dir.cwd().writeFile(out_io, .{ .sub_path = s.file, .data = bytes }) catch |e| return shotError(e);
+}
+
+fn shotError(e: anyerror) void {
+    std.debug.print("tile57-symbology: --screenshot: {s}\n", .{@errorName(e)});
+}
+
+/// `exit` of the app: the screenshot first, as at the end of main.
+fn exitNow(code: u8) noreturn {
+    writeShot();
+    std.process.exit(code);
+}
+
+// ---- read roots -------------------------------------------------------------------
+
+/// The real path of `path`, or null when it is not there.
+fn realPath(io: Io, a: std.mem.Allocator, path: []const u8) ?[]const u8 {
+    return Io.Dir.cwd().realPathFileAlloc(io, path, a) catch null;
+}
+
+pub fn main(init: std.process.Init) !void {
+    const gpa = init.gpa;
+    const arena = init.arena.allocator();
+    const io = init.io;
+    out_io = io;
+    const env = init.environ_map;
+    const args = try init.minimal.args.toSlice(arena);
+    var flags = parseFlags(args);
+    if (flags.cases == null) flags.cases = env.get("TILE57_SYMBOLOGY_CASES");
+    if (flags.enc == null) flags.enc = env.get("ENC_ROOT");
+    if (std.mem.eql(u8, env.get("ZTK_HEADLESS") orelse "", "1")) flags.headless = true;
+    if (!ztk.wayland_enabled and !ztk.appkit_enabled) flags.headless = true;
+    if (flags.screenshot != null and !flags.headless) die("--screenshot needs --headless", .{});
+
+    // The read roots: the folders of the flags. A default path that is not
+    // there gives no root. A path of a flag that is not there is an error.
+    var roots: std.ArrayList(app_host.Root) = .empty;
+    const cases_path = flags.cases orelse "zig-out/catalogue";
+    if (realPath(io, arena, cases_path)) |r| {
+        try roots.append(arena, .{ .name = "cases", .real = r });
+    } else if (flags.cases != null) die("no folder \"{s}\" for --cases", .{cases_path});
+    var ground_name: []const u8 = "";
+    const ground_path = flags.ground orelse "docs/catalogue/ground.json";
+    if (realPath(io, arena, ground_path)) |r| {
+        try roots.append(arena, .{ .name = "ground", .real = std.fs.path.dirname(r) orelse "/" });
+        ground_name = std.fs.path.basename(r);
+    } else if (flags.ground != null) die("no file \"{s}\" for --ground", .{ground_path});
+    if (flags.enc) |p| {
+        const r = realPath(io, arena, p) orelse die("no folder \"{s}\" for --enc", .{p});
+        try roots.append(arena, .{ .name = "enc", .real = r });
+    }
+
+    // --dev: the app files from the disk.
+    if (flags.dev) {
+        var m: std.StringHashMapUnmanaged([]const u8) = .empty;
+        var dir = Io.Dir.cwd().openDir(io, dev_dir, .{ .iterate = true }) catch die("--dev: no folder {s} below the current folder", .{dev_dir});
+        defer dir.close(io);
+        var iter = dir.iterate();
+        while (try iter.next(io)) |e| {
+            if (e.kind != .file) continue;
+            const text = try dir.readFileAlloc(io, e.name, arena, .limited(16 << 20));
+            try m.put(arena, try arena.dupe(u8, e.name), text);
+        }
+        dev_files = m;
+    }
+
+    var it: ztcl.Interp = undefined;
+    try it.init(gpa);
+    defer it.deinit();
+    it.output = .{ .write = writeOut, .err = writeErr };
+
+    // The backend.
+    var head: ?*ztk.headless.Headless = null;
+    defer if (head) |h| h.deinit();
+    var wl: if (ztk.wayland_enabled) ?*ztk.wayland.Wayland else void = if (ztk.wayland_enabled) null else {};
+    var xc: if (ztk.wayland_enabled) ?*ztk.x11.X11 else void = if (ztk.wayland_enabled) null else {};
+    defer if (ztk.wayland_enabled) {
+        if (wl) |w| w.deinit();
+        if (xc) |x| x.deinit();
+    };
+    var platform: ztk.platform.Platform = undefined;
+    if (flags.headless) {
+        head = try ztk.headless.Headless.init(gpa);
+        // A capture uses the virtual clock: each timer is due at once.
+        // --clock gives the clock by name.
+        head.?.real_clock = flags.clock orelse (flags.screenshot == null);
+        if (flags.size) |s| head.?.screen = .{ .w = s.w, .h = s.h };
+        platform = head.?.platform();
+    } else if (comptime ztk.wayland_enabled) {
+        if (env.get("WAYLAND_DISPLAY") == null and env.get("DISPLAY") != null) {
+            var auth_buf: [4096]u8 = undefined;
+            const authority = env.get("XAUTHORITY") orelse if (env.get("HOME")) |h| std.fmt.bufPrint(&auth_buf, "{s}/.Xauthority", .{h}) catch null else null;
+            xc = ztk.x11.X11.init(gpa, .{
+                .display = env.get("DISPLAY").?,
+                .authority = authority,
+                .app_id = "tile57-symbology",
+                .home = env.get("HOME"),
+            }) catch |e| die("cannot use the X display: {s}", .{@errorName(e)});
+            platform = xc.?.platform();
+        } else {
+            if (env.get("WAYLAND_DISPLAY") == null) die("no Wayland or X display: use --headless", .{});
+            wl = ztk.wayland.Wayland.init(gpa, .{
+                .runtime_dir = env.get("XDG_RUNTIME_DIR"),
+                .display = env.get("WAYLAND_DISPLAY"),
+            }) catch |e| die("cannot use the Wayland display: {s}", .{@errorName(e)});
+            platform = wl.?.platform();
+        }
+    } else die("this build has only the headless backend: use --headless", .{});
+
+    const app = try ztk.App.init(gpa, &it, .{
+        .platform = platform,
+        .dark = flags.dark,
+        .style_root = "//zipfs:/app",
+        .app_name = "tile57-symbology",
+        .root_class = "Tile57Symbology",
+        .io = io,
+        .on_exit = exitNow,
+        .err_output = .{ .write = writeErr },
+        .animations = flags.screenshot == null,
+    });
+    defer app.deinit();
+    if (head != null) {
+        if (app.window) |win| win.scale = flags.scale;
+        if (flags.size) |s| {
+            app.screen_size = s;
+            var buf: [64]u8 = undefined;
+            _ = try it.eval(try std.fmt.bufPrint(&buf, "wm geometry . {d}x{d}", .{ s.w, s.h }));
+        }
+    }
+    if (flags.screenshot) |file| {
+        shot = .{ .file = file, .app = app, .head = head.?, .gpa = gpa };
+        app.before_exit = writeShot;
+    }
+
+    // The app files as a mount of ztcl at //zipfs:/app, for
+    // `ztk::style load` and `font load`. The mount gives the script no
+    // command: the app has no file capability.
+    {
+        var entries: std.ArrayList(ztcl.zipwrite.Entry) = .empty;
+        if (dev_files) |m| {
+            var mi = m.iterator();
+            while (mi.next()) |kv| try entries.append(arena, .{ .name = kv.key_ptr.*, .data = kv.value_ptr.* });
+        } else for (embedded) |e| try entries.append(arena, .{ .name = e[0], .data = e[1] });
+        const zip = try ztcl.zipwrite.write(arena, entries.items, false);
+        try ztcl.vfs.mountBytes(&it, "app", "", zip);
+    }
+
+    // The engine and the host.
+    try engine.register(&it, .{ .io = io, .gpa = gpa, .read = readable, .read_ctx = @ptrCast(&roots) });
+    defer engine.unregister(&it);
+    var h: app_host.Host = .{
+        .gpa = gpa,
+        .io = io,
+        .headless = head != null,
+        .roots = roots.items,
+        .ground_name = ground_name,
+        .app_file = appFile,
+    };
+    defer h.deinit();
+    try app_host.register(&it, &h);
+    // A background error goes to symbology::errors and to stderr.
+    _ = try it.eval(
+        \\namespace eval ::symbology { variable errors {} }
+        \\proc ::symbology::bgerror {msg opts} {
+        \\    lappend ::symbology::errors $msg
+        \\    set info [expr {[dict exists $opts -errorinfo] ? [dict get $opts -errorinfo] : $msg}]
+        \\    puts stderr "background error: $info"
+        \\}
+    );
+    it.bg_handler = "::symbology::bgerror";
+
+    const main_tcl = appFile("main.tcl") orelse die("no app/main.tcl", .{});
+    it.script_name = "app/main.tcl";
+    app.runScript(main_tcl) catch |e| {
+        scriptError(&it, e);
+        std.process.exit(1);
+    };
+    if (shot != null) app.startCapture();
+    app.run() catch |e| {
+        scriptError(&it, e);
+        std.process.exit(1);
+    };
+    writeShot();
+}
+
+/// The read policy of the engine: a real path below a read root.
+fn readable(ctx: ?*anyopaque, real: []const u8) bool {
+    const roots: *std.ArrayList(app_host.Root) = @ptrCast(@alignCast(ctx.?));
+    for (roots.items) |r| {
+        if (std.mem.startsWith(u8, real, r.real) and real.len > r.real.len and real[r.real.len] == '/') return true;
+    }
+    return false;
+}
+
+fn scriptError(it: *ztcl.Interp, e: anyerror) void {
+    if (e == error.TclError) {
+        const info = it.getVarPlain("::errorInfo") catch it.result;
+        std.debug.print("tile57-symbology: {s}\n", .{it.str(info) catch "error"});
+    } else std.debug.print("tile57-symbology: {s}\n", .{@errorName(e)});
+}
