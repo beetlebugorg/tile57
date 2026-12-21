@@ -33,9 +33,11 @@ const PT_PER_MM: f64 = SYMBOL_SCALE * 100.0;
 
 const SYM_COLS = 4;
 const SYM_ROWS = 6;
-const PAT_COLS = 4;
-const PAT_ROWS = 5;
-const PAT_MM: f64 = 36;
+/// The largest side of a pattern box, in points, when the cell allows two
+/// or more repeats.
+const PAT_BOX: f64 = 150;
+/// The most repeats of a pattern cell along each side of its box.
+const PAT_REPEATS: f64 = 3;
 const LINE_MM: f64 = 60;
 const LINE_ROW: f64 = 26;
 const COLOR_ROW: f64 = 16;
@@ -48,6 +50,8 @@ pub const Stats = struct {
     /// gets a cell with its ID.
     symbols_blank: usize = 0,
     patterns: usize = 0,
+    /// Patterns the surface cannot draw. Each still gets a cell with its ID.
+    patterns_blank: usize = 0,
     linestyles: usize = 0,
     colors: usize = 0,
     pages: usize = 0,
@@ -268,27 +272,64 @@ fn drawSymbols(s: *Sheet, srcs: []const sprite.SvgSrc, stats: *Stats) !void {
 }
 
 fn drawPatterns(s: *Sheet, fills: []const sprite.AreaFillSrc, stats: *Stats) !void {
-    const cell_w = (@as(f64, PAGE_W) - 2 * MARGIN) / PAT_COLS;
     const top = MARGIN + 30;
-    const cell_h = (@as(f64, PAGE_H) - top - MARGIN) / PAT_ROWS;
-    const side = @min(PAT_MM * PT_PER_MM, cell_w - 16);
-    for (fills, 0..) |f, i| {
-        const slot = i % (PAT_COLS * PAT_ROWS);
-        if (slot == 0) try s.newPage("2  Area fill patterns");
-        const cx = MARGIN + @as(f64, @floatFromInt(slot % PAT_COLS)) * cell_w;
-        const cy = top + @as(f64, @floatFromInt(slot / PAT_COLS)) * cell_h;
-        const x = cx + (cell_w - side) / 2;
-        const y = cy + 6;
-        const ring = [_]rs.TilePoint{ Sheet.pt(x, y), Sheet.pt(x + side, y), Sheet.pt(x + side, y + side), Sheet.pt(x, y + side), Sheet.pt(x, y) };
+    const right = @as(f64, PAGE_W) - MARGIN;
+    const bottom = @as(f64, PAGE_H) - MARGIN;
+    const label_h = 22;
+    // A flow layout: boxes left to right, then the next row.
+    var cur_x: f64 = MARGIN;
+    var cur_y: f64 = top;
+    var row_h: f64 = 0;
+    try s.newPage("2  Area fill patterns");
+    for (fills) |f| {
+        stats.patterns += 1;
+        // The surface rasterizes the repeat cell at PT_PER_MM, the same
+        // density as its fillPattern call.
+        const cell = s.store.getPattern(f.id, @floatCast(PT_PER_MM));
+        const pw: f64 = if (cell) |c| @floatFromInt(@max(c.w, 1)) else 60;
+        const ph: f64 = if (cell) |c| @floatFromInt(@max(c.h, 1)) else 60;
+        const nx = std.math.clamp(@floor(PAT_BOX / pw), 1, PAT_REPEATS);
+        const ny = std.math.clamp(@floor(PAT_BOX / ph), 1, PAT_REPEATS);
+        const w = nx * pw;
+        const h = ny * ph;
+        // The canvas tiles a pattern from the page origin. Put the box on
+        // the lattice of its cell, so that the box shows whole repeats.
+        var x = @ceil(cur_x / pw) * pw;
+        if (x + w > right and cur_x > MARGIN) {
+            cur_x = MARGIN;
+            cur_y += row_h;
+            row_h = 0;
+            x = @ceil(cur_x / pw) * pw;
+        }
+        var y = @ceil(cur_y / ph) * ph;
+        if (y + h + label_h > bottom) {
+            try s.newPage("2  Area fill patterns");
+            cur_x = MARGIN;
+            cur_y = top;
+            row_h = 0;
+            x = @ceil(cur_x / pw) * pw;
+            y = @ceil(cur_y / ph) * ph;
+        }
+        const label_w = @max(w, 110);
+        cur_x = x + label_w + 18;
+        row_h = @max(row_h, y + h + label_h + 10 - cur_y);
+        if (cell == null) {
+            try s.text(f.id, x, y, 8, .bold, "left", "top", "CHBLK");
+            try s.text("(cannot draw)", x, y + 12, 7, .regular, "left", "top", "CHGRD");
+            stats.patterns_blank += 1;
+            continue;
+        }
+        const ring = [_]rs.TilePoint{ Sheet.pt(x, y), Sheet.pt(x + w, y), Sheet.pt(x + w, y + h), Sheet.pt(x, y + h), Sheet.pt(x, y) };
         const rings = [_][]const rs.TilePoint{&ring};
         const sf = s.surf();
         const m = Sheet.meta;
         try sf.beginFeature(&m);
         try sf.fillPattern(f.id, &rings);
         try sf.endFeature();
-        try s.rect(x, y, side, side, null, "CHGRD", 1);
-        try s.text(f.id, cx + cell_w / 2, y + side + 6, 8, .bold, "center", "top", "CHBLK");
-        stats.patterns += 1;
+        try s.rect(x, y, w, h, null, "CHGRD", 1);
+        try s.text(f.id, x, y + h + 4, 8, .bold, "left", "top", "CHBLK");
+        const reps = try std.fmt.allocPrint(s.a, "{d} x {d} repeats", .{ nx, ny });
+        try s.text(reps, x, y + h + 14, 6, .regular, "left", "top", "CHBLK");
     }
 }
 
@@ -476,6 +517,7 @@ pub fn run(io: std.Io, a: std.mem.Allocator, args: []const [:0]const u8) !void {
     const st = res.stats;
     std.debug.print("{s}: {d} pages, {d} symbols, {d} area fills, {d} line styles, {d} colors\n", .{ out_path, st.pages, st.symbols + st.symbols_blank, st.patterns, st.linestyles, st.colors });
     if (st.symbols_blank > 0) std.debug.print("  {d} symbols could not be drawn; their cells show the ID only\n", .{st.symbols_blank});
+    if (st.patterns_blank > 0) std.debug.print("  {d} patterns could not be drawn; their cells show the ID only\n", .{st.patterns_blank});
 }
 
 fn fail(comptime fmt: []const u8, args: anytype) noreturn {
@@ -494,6 +536,7 @@ test "the sheet holds every item of the embedded catalogue" {
     try std.testing.expectEqual(want.symbols, st.symbols + st.symbols_blank);
     try std.testing.expectEqual(@as(usize, 0), st.symbols_blank);
     try std.testing.expectEqual(want.patterns, st.patterns);
+    try std.testing.expectEqual(@as(usize, 0), st.patterns_blank);
     try std.testing.expectEqual(want.linestyles, st.linestyles);
     try std.testing.expectEqual(want.colors, st.colors);
     try std.testing.expect(want.symbols > 0 and want.patterns > 0 and want.linestyles > 0 and want.colors > 0);

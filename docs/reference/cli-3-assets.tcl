@@ -166,7 +166,7 @@ command {tile57 sheet} {
         The PDF has a title page with the catalogue version and the palette, then four sections:
 
         - Symbols: each symbol at its true size in millimeters, with a cross at the pivot point, a box at the extent of the drawing, the symbol ID, and the description. A symbol too large for its cell is drawn smaller, and the cell shows the scale.
-        - Area fill patterns: each pattern in a square of a few repeats, with its ID.
+        - Area fill patterns: each pattern in a box of whole repeats, up to three along each side, with its ID.
         - Line styles: each line style along a line of 60 mm, with its ID.
         - Colors: each color token of the palette, with its sRGB value.
 
@@ -185,7 +185,7 @@ command {tile57 sheet} {
         summary {The folder of an S-101 Portrayal Catalogue, with the folders Symbols, AreaFills, LineStyles, and ColorProfiles. A folder that the command cannot read gives an error and exit status 1.}
     }
     example {tile57 sheet -o catalogue.pdf} {
-        catalogue.pdf: 38 pages, 725 symbols, 25 area fills, 65 line styles, 67 colors
+        catalogue.pdf: 40 pages, 725 symbols, 25 area fills, 65 line styles, 67 colors
     }
     error {tile57 sheet} {error: missing -o/--output <file.pdf>}
     see {{tile57 assets} {tile57 pdf}}
