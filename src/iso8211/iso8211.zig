@@ -9,6 +9,13 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 
+/// The writer: DDR and DR records from field definitions and values.
+pub const writer = @import("writer.zig");
+
+test {
+    _ = writer;
+}
+
 pub const FT: u8 = 0x1e; // field terminator
 pub const UT: u8 = 0x1f; // unit terminator
 
