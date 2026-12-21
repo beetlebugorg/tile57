@@ -15,7 +15,7 @@ The Go binding calls the C API through cgo. It has no dependency outside the sta
 
 ### Build the library
 
-The package links `zig-out/lib/libtile57.a` of the checkout, so build it first. In a checkout of tile57:
+The package links `zig-out/lib/libtile57.a` of the checkout (`tile57.lib` on Windows), so build it first. In a checkout of tile57:
 
 ```sh
 git submodule update --init --recursive

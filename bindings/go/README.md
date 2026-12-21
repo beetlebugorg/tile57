@@ -12,10 +12,10 @@ Zig build.
 - The static library built once from the repo root:
 
   ```sh
-  zig build            # produces zig-out/lib/libtile57.a
+  zig build            # produces zig-out/lib/libtile57.a (tile57.lib on Windows)
   ```
 
-  The cgo directives in `tile57.go` link `../../zig-out/lib/libtile57.a` and include
+  The cgo directives in `tile57.go` link the library and include
   `../../include` relative to this package, so the library must exist before you
   `go build`/`go test` here.
 
