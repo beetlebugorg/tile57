@@ -738,7 +738,8 @@ pub fn build(b: *std.Build) void {
     // chart.zig draws views with the embedded catalogue: without this
     // import, a Zig consumer that calls Chart.renderView does not compile.
     tile57_mod.addImport("catalog", catalog_embed);
-    const lib = b.addLibrary(.{ .name = "tile57", .linkage = .static, .root_module = lib_mod });
+    const shared_lib = b.option(bool, "shared", "Build libtile57 as a shared library (default: static archive)") orelse false;
+    const lib = b.addLibrary(.{ .name = "tile57", .linkage = if (shared_lib) .dynamic else .static, .root_module = lib_mod });
     // Android cross-compile: point the C deps at the NDK sysroot (see -Dandroid-ndk).
     if (android_libc) |libc| lib.setLibCFile(libc);
     // The archive for zig-package consumers (lookout-core links it into its own
@@ -761,7 +762,7 @@ pub fn build(b: *std.Build) void {
     // tablet (arm-linux-gnueabihf / aarch64-linux-gnu) — uses this step to get
     // just the archive without the CLI.
     const lib_only_step = b.step("lib", "Build only libtile57.a for the target");
-    if (target.result.os.tag == .macos) {
+    if (target.result.os.tag == .macos and !shared_lib) {
         // Apple's ld64 rejects 64-bit mach-o archive members whose offsets aren't
         // 8-byte aligned, and Zig's archiver doesn't align them — so the raw
         // `zig build` archive fails to link into the CGO host ("... not 8-byte
