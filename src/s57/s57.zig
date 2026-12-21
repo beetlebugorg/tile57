@@ -23,6 +23,8 @@ pub const numcast = @import("numcast");
 pub const catalog = @import("catalog.zig");
 pub const catalog_s101 = @import("catalog_s101.zig");
 pub const decode = @import("decode.zig");
+/// The writer of base cells: the inverse of `parseCell`.
+pub const write = @import("write.zig");
 const iso = iso8211;
 
 // Geographic coordinate stored in S-57's native integer ×1e7 units (lon ±1.8e9,
@@ -3112,6 +3114,7 @@ test "pointInRings: inside, outside, and inside a hole" {
 test {
     _ = iso8211;
     _ = decode;
+    _ = write;
 }
 
 test "a catalogue entry naming a file outside the exchange set is dropped" {

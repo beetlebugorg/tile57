@@ -428,6 +428,9 @@ pub fn build(b: *std.Build) void {
             .{ .name = "numcast", .module = numcast_mod },
         },
     });
+    // The writer of s57 checks object class and attribute codes against the
+    // code table of the catalogue.
+    s57_mod.addAnonymousImport("s57codes_json", .{ .root_source_file = b.path("vendor/s101/s57codes.json") });
     const s101_mod = b.addModule("s101", .{
         .root_source_file = b.path("src/s101/s101.zig"),
         .imports = &.{.{ .name = "s57", .module = s57_mod }},
@@ -1112,6 +1115,7 @@ pub fn build(b: *std.Build) void {
         .{ .name = "numcast", .module = numcast_mod },
     });
     s57_test.link_libc = true;
+    s57_test.addAnonymousImport("s57codes_json", .{ .root_source_file = b.path("vendor/s101/s57codes.json") });
     const s101_test = addPkgTest(b, test_step, "src/s101/s101.zig", target, optimize, &.{
         .{ .name = "s57", .module = s57_mod },
     });
