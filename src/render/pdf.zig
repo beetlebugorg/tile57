@@ -1,5 +1,6 @@
 //! PdfCanvas: the vector-print Canvas — the same primitive seam RasterCanvas
-//! implements, emitted as a deterministic single-page PDF 1.4. Fills become
+//! implements, emitted as a deterministic PDF 1.4 of one page or more
+//! (newPage starts the next page). Fills become
 //! PDF paths (nonzero `f` / even-odd `f*`), strokes native PDF strokes
 //! (round caps/joins, dash arrays), text arrives from the PixelSurface as
 //! glyph-outline fills (vector text, no font embedding), and pattern fills
@@ -20,6 +21,9 @@ pub const PdfCanvas = struct {
     w: u32,
     h: u32,
     content: std.ArrayList(u8) = .empty,
+    /// The content streams of the finished pages, in page order. The current
+    /// page is `content`.
+    done_pages: std.ArrayList([]const u8) = .empty,
     /// Pattern cells used by fillPattern, deduped by pointer; each becomes an
     /// RGB image XObject (+ gray SMask) named /P0, /P1, …
     images: std.ArrayList(*const cv.Pattern) = .empty,
@@ -42,6 +46,12 @@ pub const PdfCanvas = struct {
 
     pub fn asCanvas(self: *PdfCanvas) cv.Canvas {
         return .{ .ptr = self, .vtable = &vtable };
+    }
+
+    /// Finish the current page and start an empty one of the same size.
+    /// Pattern images and the font are shared by all pages.
+    pub fn newPage(self: *PdfCanvas) !void {
+        try self.done_pages.append(self.a, try self.content.toOwnedSlice(self.a));
     }
 
     fn sp(ctx: *anyopaque) *PdfCanvas {
@@ -205,10 +215,11 @@ pub const PdfCanvas = struct {
 
     // ---- document assembly ----------------------------------------------------
 
-    /// Assemble the single-page PDF. Caller owns the returned bytes.
+    /// Assemble the PDF. Caller owns the returned bytes.
     ///
-    /// Object numbering: 1 Catalog, 2 Pages, 3 Page, 4 Contents, then per
-    /// pattern i {5+2i image, 6+2i SMask}, then (when any text was drawn and a
+    /// Object numbering: 1 Catalog, 2 Pages, then per page k {3+2k Page,
+    /// 4+2k Contents}, then per pattern i {B+2i image, B+1+2i SMask} with
+    /// B = 3+2*pages, then (when any text was drawn and a
     /// font was provided) F = Type0 font, F+1 CIDFontType2, F+2 FontDescriptor,
     /// F+3 FontFile2 (the raw TTF), F+4 ToUnicode CMap.
     pub fn finish(self: *PdfCanvas, out: Allocator) ![]u8 {
@@ -219,9 +230,16 @@ pub const PdfCanvas = struct {
 
         try doc.appendSlice(out, "%PDF-1.4\n");
 
+        var pages = std.ArrayList([]const u8).empty;
+        defer pages.deinit(self.a);
+        try pages.appendSlice(self.a, self.done_pages.items);
+        try pages.append(self.a, self.content.items);
+        const n_pages = pages.items.len;
+        const img0: usize = 3 + 2 * n_pages;
+
         const n_imgs = self.images.items.len;
         const has_font = self.font_data != null and self.used_glyphs.count() > 0;
-        const font_obj: usize = 5 + 2 * n_imgs;
+        const font_obj: usize = img0 + 2 * n_imgs;
 
         // Used glyphs sorted by gid: deterministic /W + ToUnicode.
         var gids = std.ArrayList(u16).empty;
@@ -235,31 +253,35 @@ pub const PdfCanvas = struct {
         try doc.appendSlice(out, "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n");
         // 2: Pages
         try offsets.append(self.a, doc.items.len);
-        try doc.appendSlice(out, "2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n");
-        // 3: Page
-        try offsets.append(self.a, doc.items.len);
-        try doc.print(out, "3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {d} {d}] /Contents 4 0 R /Resources << /XObject <<", .{ self.w, self.h });
-        for (0..n_imgs) |i| try doc.print(out, " /P{d} {d} 0 R", .{ i, 5 + 2 * i });
-        try doc.appendSlice(out, " >>");
-        if (has_font) try doc.print(out, " /Font << /F1 {d} 0 R >>", .{font_obj});
-        try doc.appendSlice(out, " >> >>\nendobj\n");
-        // 4: Contents — the global y-flip, then the recorded ops.
-        try offsets.append(self.a, doc.items.len);
+        try doc.appendSlice(out, "2 0 obj\n<< /Type /Pages /Kids [");
+        for (0..n_pages) |k| try doc.print(out, "{s}{d} 0 R", .{ if (k == 0) "" else " ", 3 + 2 * k });
+        try doc.print(out, "] /Count {d} >>\nendobj\n", .{n_pages});
         var flip_buf: [64]u8 = undefined;
         const flip = try std.fmt.bufPrint(&flip_buf, "1 0 0 -1 0 {d} cm\n", .{self.h});
-        try doc.print(out, "4 0 obj\n<< /Length {d} >>\nstream\n", .{flip.len + self.content.items.len});
-        try doc.appendSlice(out, flip);
-        try doc.appendSlice(out, self.content.items);
-        try doc.appendSlice(out, "endstream\nendobj\n");
+        for (pages.items, 0..) |page, k| {
+            // 3+2k: Page
+            try offsets.append(self.a, doc.items.len);
+            try doc.print(out, "{d} 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {d} {d}] /Contents {d} 0 R /Resources << /XObject <<", .{ 3 + 2 * k, self.w, self.h, 4 + 2 * k });
+            for (0..n_imgs) |i| try doc.print(out, " /P{d} {d} 0 R", .{ i, img0 + 2 * i });
+            try doc.appendSlice(out, " >>");
+            if (has_font) try doc.print(out, " /Font << /F1 {d} 0 R >>", .{font_obj});
+            try doc.appendSlice(out, " >> >>\nendobj\n");
+            // 4+2k: Contents — the global y-flip, then the recorded ops.
+            try offsets.append(self.a, doc.items.len);
+            try doc.print(out, "{d} 0 obj\n<< /Length {d} >>\nstream\n", .{ 4 + 2 * k, flip.len + page.len });
+            try doc.appendSlice(out, flip);
+            try doc.appendSlice(out, page);
+            try doc.appendSlice(out, "endstream\nendobj\n");
+        }
         // Pattern cell images: raw RGB + gray SMask (straight alpha).
         for (self.images.items, 0..) |img, i| {
             const n = @as(usize, img.w) * img.h;
             try offsets.append(self.a, doc.items.len);
-            try doc.print(out, "{d} 0 obj\n<< /Type /XObject /Subtype /Image /Width {d} /Height {d} /ColorSpace /DeviceRGB /BitsPerComponent 8 /SMask {d} 0 R /Length {d} >>\nstream\n", .{ 5 + 2 * i, img.w, img.h, 6 + 2 * i, n * 3 });
+            try doc.print(out, "{d} 0 obj\n<< /Type /XObject /Subtype /Image /Width {d} /Height {d} /ColorSpace /DeviceRGB /BitsPerComponent 8 /SMask {d} 0 R /Length {d} >>\nstream\n", .{ img0 + 2 * i, img.w, img.h, img0 + 1 + 2 * i, n * 3 });
             for (0..n) |p| try doc.appendSlice(out, img.rgba[p * 4 ..][0..3]);
             try doc.appendSlice(out, "\nendstream\nendobj\n");
             try offsets.append(self.a, doc.items.len);
-            try doc.print(out, "{d} 0 obj\n<< /Type /XObject /Subtype /Image /Width {d} /Height {d} /ColorSpace /DeviceGray /BitsPerComponent 8 /Length {d} >>\nstream\n", .{ 6 + 2 * i, img.w, img.h, n });
+            try doc.print(out, "{d} 0 obj\n<< /Type /XObject /Subtype /Image /Width {d} /Height {d} /ColorSpace /DeviceGray /BitsPerComponent 8 /Length {d} >>\nstream\n", .{ img0 + 1 + 2 * i, img.w, img.h, n });
             for (0..n) |p| try doc.append(out, img.rgba[p * 4 + 3]);
             try doc.appendSlice(out, "\nendstream\nendobj\n");
         }
@@ -348,5 +370,29 @@ test "PdfCanvas: valid skeleton, paths + strokes + pattern, deterministic" {
     try std.testing.expect(std.mem.indexOf(u8, doc, "/P0 Do") != null); // pattern tile
     try std.testing.expect(std.mem.indexOf(u8, doc, "%%EOF\n") != null);
     // Gate 6: two runs byte-identical.
+    try std.testing.expectEqualSlices(u8, docs[0], docs[1]);
+}
+
+test "PdfCanvas: newPage gives one page object per page, deterministic" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var docs: [2][]u8 = undefined;
+    for (0..2) |i| {
+        var pdf = PdfCanvas.init(a, 100, 100);
+        const canvas = pdf.asCanvas();
+        const ring = [_]cv.Point{ .{ .x = 10, .y = 10 }, .{ .x = 90, .y = 10 }, .{ .x = 90, .y = 60 } };
+        const rings = [_][]const cv.Point{&ring};
+        try canvas.fillPath(&rings, .{ .r = 1, .g = 2, .b = 3 }, .nonzero);
+        try pdf.newPage();
+        try canvas.fillPath(&rings, .{ .r = 4, .g = 5, .b = 6 }, .nonzero);
+        try pdf.newPage();
+        docs[i] = try pdf.finish(a); // the third page is empty
+    }
+    const doc = docs[0];
+    try std.testing.expect(std.mem.indexOf(u8, doc, "/Kids [3 0 R 5 0 R 7 0 R] /Count 3") != null);
+    try std.testing.expect(std.mem.indexOf(u8, doc, "7 0 obj\n<< /Type /Page") != null);
+    try std.testing.expect(std.mem.indexOf(u8, doc, "8 0 obj\n<< /Length") != null);
+    try std.testing.expect(std.mem.endsWith(u8, doc, "%%EOF\n"));
     try std.testing.expectEqualSlices(u8, docs[0], docs[1]);
 }
