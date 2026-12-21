@@ -6,8 +6,14 @@
     .fingerprint = 0x92ff4e90f0652f1a,
     .minimum_zig_version = "0.17.0",
     .dependencies = .{
-        // The tile57:: package, with tile57 and the pinned ztcl.
+        // The tile57:: package, with tile57.
         .tile57_tcl = .{ .path = "../../bindings/tcl" },
+        // The Tcl interpreter in Zig: the pin of ztk, so that the runner
+        // and the ztk app build the binding with the same ztcl.
+        .ztcl = .{
+            .url = "git+https://github.com/beetlebugorg/ztcl#6ae8ecebc32f8a18d6f7d874bf50d163ff612e7a",
+            .hash = "ztcl-1.0.0-beta.26-WhPN_niSegEZtzH7mO07rWd4fbQrDHh54OQzjHdiKqRz",
+        },
         // The MapLibre renderer in Zig, for the MapLibre adapter only
         // (-Dmaplibre). Pinned to one commit.
         .charttable = .{
