@@ -36,6 +36,8 @@ systemd-run --user --scope -q -p MemoryMax=6G -p MemorySwapMax=0 -- COMMAND
 | `cd bindings/go && go test ./...` | Runs the tests of the Go binding. It links `zig-out/lib/libtile57.a`, so run `zig build` first. |
 | `tile57 help` | Lists the commands of the program: `bake`, `compose-tile`, `png`, `pdf`, `ascii`, `style`, `assets`, `sprite`, `pattern`, `cells`, `cell`, `features`, `inspect`, `catalog`, `version`, and the debug commands. `docs/docs/cli.md` has the reference. |
 | `scripts/docs-images.sh` | Renders the pictures of the docs from the sample chart in `bindings/go/testdata/` into `docs/docs/img/gen/`. It needs `zig build`. |
+| `scripts/catalogue-cases.sh select -catalog DIR ENC_DIR...` | Indexes the charts with `tile57 cases index` and writes `docs/catalogue/cases-manifest.json`: the smallest set of NOAA charts that gives each catalogue item up to 5 real cases, East Coast charts first. Run it rarely, on a machine with many charts. |
+| `scripts/catalogue-cases.sh build [-o OUT]` | Downloads the charts of the manifest from NOAA into `$CATALOGUE_CACHE` (default `~/.cache/tile57-catalogue`), bakes them, picks 5 cases for each item, and writes small archives and `index.json` to OUT (default `zig-out/catalogue`). |
 | `scripts/bench-bake.sh [CHART \| ENC_ROOT] [RUNS]` | Times the bake of one chart with `perf stat`, the best of N runs. |
 | `scripts/package-release.sh VERSION TARGET [DEB_ARCH]` | Packs a release build of one target into `dist/`. The release workflow runs it. |
 | `tclsh tools/check-repo.tcl` | Checks the repository: no path of one machine in the code, no reference to `specs/` in a comment, and no tracked file in `charts/`, `test/`, or `specs/`. |
