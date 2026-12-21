@@ -29,6 +29,13 @@ extern size_t tgp_colocated(size_t i, size_t *out, size_t max);
 extern size_t tgp_assoc_features(size_t i, const char *assoc, size_t assoc_len,
                                  const char *role, size_t role_len,
                                  size_t *out, size_t max);
+/* The rule trace (portray.zig). tgp_traced(i): -1 when the pass has no trace,
+ * else 1 when feature i is traced and 0 when it is not. tgp_trace: the one
+ * entry into the trace record, with a TG_TRACE_* kind. */
+extern int tgp_traced(size_t i);
+extern void tgp_trace(int kind, size_t i, const char *a, size_t a_len,
+                      const char *b, size_t b_len, int line);
+enum { TG_TRACE_BEGIN = 0, TG_TRACE_END = 1, TG_TRACE_CALL = 2, TG_TRACE_ERR = 3 };
 
 /* Catalogue accessors implemented in Zig (catalogue.zig). */
 extern size_t tgc_feature_count(void);
@@ -238,7 +245,22 @@ static int l_noop(lua_State *L) {
  * "Invalid primitive type ..." lines are one such standard rule guard. Diagnose a "?" with:
  *   TILE57_DEBUG=1 tile57 bake <cell.000> -o /tmp/x 2>&1 | grep '\[s101:'
  * Performance ('*_performance') and 'break' entries are always ignored. */
+/* True while a traced feature is in dispatch (tg_trace_begin .. tg_trace_end). */
+static _Thread_local int tg_trace_active = 0;
+
 static int l_debug_entry(lua_State *L) {
+    /* A rule error of a traced feature goes to the trace: the first-chance
+     * error, and the fallback note that main.lua gives for every error the
+     * rule pcall catches ("Error: ...  Default symbology ..."). */
+    if (tg_trace_active) {
+        const char *k = lua_tostring(L, 1);
+        size_t mlen = 0;
+        const char *msg = lua_tolstring(L, 2, &mlen);
+        if (k && msg &&
+            (strcmp(k, "first_chance_error") == 0 ||
+             (strcmp(k, "trace") == 0 && strncmp(msg, "Error: ", 7) == 0)))
+            tgp_trace(TG_TRACE_ERR, 0, msg, mlen, NULL, 0, 0);
+    }
     if (!tg_debug_enabled()) return 0;
     const char *kind = lua_tostring(L, 1);
     if (!kind) return 0;
@@ -1078,6 +1100,70 @@ static int lp_store(lua_State *L) { /* tg_store(index, instr) */
     return 0;
 }
 
+/* ---- the rule trace ----------------------------------------------------------
+ * A Lua call hook, set only while a traced feature is in dispatch. It reports
+ * each Lua function of a rule chunk that runs: the chunk source ("@Name.lua"
+ * from the embedded searcher, "@DIR/Name.lua" from a rules folder) and the
+ * line of its definition. The framework chunks, the C functions, the chunk
+ * bodies that `require` runs, and the driver strings are not reported. The
+ * hook uses the C debug API; the rules still have no `debug` library. */
+static int tg_framework_chunk(const char *base) {
+    static const char *const fw[] = {"S100Scripting.lua", "PortrayalModel.lua",
+                                     "PortrayalAPI.lua", "main.lua", NULL};
+    for (const char *const *f = fw; *f; f++)
+        if (strcmp(base, *f) == 0) return 1;
+    return 0;
+}
+
+static void tg_trace_hook(lua_State *L, lua_Debug *ar) {
+    if (!lua_getinfo(L, "nS", ar)) return;
+    if (ar->what == NULL || strcmp(ar->what, "Lua") != 0) return;
+    const char *src = ar->source;
+    if (src == NULL || src[0] != '@') return;
+    src++;
+    const char *base = src;
+    for (const char *p = src; *p; p++)
+        if (*p == '/' || *p == '\\') base = p + 1;
+    if (tg_framework_chunk(base)) return;
+    const char *name = ar->name ? ar->name : "";
+    tgp_trace(TG_TRACE_CALL, 0, name, strlen(name), src, strlen(src),
+              ar->linedefined > 0 ? ar->linedefined : 0);
+}
+
+/* tg_trace_ids() -> a set {id = true} of the traced feature IDs, or nil when
+ * the pass has no trace. */
+static int lp_trace_ids(lua_State *L) {
+    size_t n = tgp_count();
+    if (tgp_traced(0) < 0) {
+        lua_pushnil(L);
+        return 1;
+    }
+    lua_newtable(L);
+    for (size_t i = 0; i < n; i++) {
+        if (tgp_traced(i) != 1) continue;
+        char id[24];
+        snprintf(id, sizeof id, "%zu", i);
+        lua_pushboolean(L, 1);
+        lua_setfield(L, -2, id);
+    }
+    return 1;
+}
+/* tg_trace_begin(id): open the dispatch window of a traced feature and set
+ * the call hook. tg_trace_end(): clear the hook and close the window. */
+static int lp_trace_begin(lua_State *L) {
+    size_t i = check_fid(L, 1);
+    tgp_trace(TG_TRACE_BEGIN, i, NULL, 0, NULL, 0, 0);
+    tg_trace_active = 1;
+    lua_sethook(L, tg_trace_hook, LUA_MASKCALL, 0);
+    return 0;
+}
+static int lp_trace_end(lua_State *L) {
+    lua_sethook(L, NULL, 0, 0);
+    tg_trace_active = 0;
+    tgp_trace(TG_TRACE_END, 0, NULL, 0, NULL, 0, 0);
+    return 0;
+}
+
 /* Test hook: run one Lua chunk against the bridge accessors over the features
  * in the current portrayal context. Returns 0 when the chunk runs, 1 when it
  * raises a Lua error, and 2 when it does not compile. */
@@ -1161,6 +1247,9 @@ int tg_portray_run(const char *dir, size_t dir_len, const tg_portray_ctx *ctx) {
     lua_register(L, "HostPortrayalEmit", l_true);
     lua_register(L, "HostDebuggerEntry", l_debug_entry);
     lua_register(L, "tg_store", lp_store);
+    lua_register(L, "tg_trace_ids", lp_trace_ids);
+    lua_register(L, "tg_trace_begin", lp_trace_begin);
+    lua_register(L, "tg_trace_end", lp_trace_end);
     lua_register(L, "HostGetComplexAttributeTypeCodes", lp_complex_codes);
     lua_register(L, "HostGetComplexAttributeTypeInfo", lp_complex_info);
     /* information types (SpatialQuality etc., served from the catalogue); the
@@ -1280,7 +1369,22 @@ int tg_portray_run(const char *dir, size_t dir_len, const tg_portray_ctx *ctx) {
         "function HostPortrayalEmit(ref, instr, observed)\n"
         "  tg_store(tonumber(ref), instr or '')\n"
         "  return true\nend\n"
-        "PortrayalMain()\n";
+        /* A traced pass runs the same features in the same order, through
+         * PortrayalMain(featureIDs): each traced feature alone, inside its trace
+         * window, and the runs of untraced features between them. */
+        "local tids = tg_trace_ids()\n"
+        "if tids then\n"
+        "  local run = {}\n"
+        "  for _, id in ipairs(HostGetFeatureIDs()) do\n"
+        "    if tids[id] then\n"
+        "      if #run > 0 then PortrayalMain(run); run = {} end\n"
+        "      tg_trace_begin(id); PortrayalMain({id}); tg_trace_end()\n"
+        "    else run[#run + 1] = id end\n"
+        "  end\n"
+        "  if #run > 0 then PortrayalMain(run) end\n"
+        "else\n"
+        "  PortrayalMain()\n"
+        "end\n";
     lua_pushboolean(L, g_portray_quiet);
     lua_setglobal(L, "QUIET");
     /* The pass's S-101 context parameters, read by the driver's cp() lines.
@@ -1291,6 +1395,7 @@ int tg_portray_run(const char *dir, size_t dir_len, const tg_portray_ctx *ctx) {
         fprintf(stderr, "[s101] dispatch: %s\n", lua_tostring(L, -1));
         rc = -4;
     }
+    tg_trace_active = 0; /* a dispatch error can leave the window open */
     lua_close(L);
     return rc;
 }
