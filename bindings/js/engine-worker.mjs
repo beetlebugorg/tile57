@@ -64,6 +64,14 @@ const ops = {
   // its own chrome from them, so the UI colours are the spec's, not ours.
   palette() { return JSON.parse(t.colortablesDefault()); },
 
+  // The symbology of the portrayal catalogue: the list of every item, and
+  // one item as a PNG (transferred). Null when the catalogue has no such item.
+  symbologyList() { return t.symbologyList(); },
+  symbologyPng({ kind, id, params }) {
+    const png = t.symbologyPng(kind, id, params);
+    return png ? [png, [png.buffer]] : null;
+  },
+
   addFile({ path, bytes }) { fsys.add(path, bytes); },
 
   // Drop a file or subtree from the tree - a zip or a cell's extracted files
