@@ -31,13 +31,26 @@ const UNITS: f64 = @as(f64, @floatFromInt(tile.EXTENT)) / 256.0;
 /// Points per millimetre at the S-52 screen pitch.
 const PT_PER_MM: f64 = SYMBOL_SCALE * 100.0;
 
+/// The page colours do not change with the palette: the sheet is white
+/// paper, like the pages of the specifications. These names are added to
+/// each palette of the sheet's own colour table, after the count of tokens.
+const WHITE = "sheet-white";
+const BLACK = "sheet-black";
+const GREY = "sheet-grey";
+const RED = "sheet-red";
+const PAGE_COLORS = [_]struct { []const u8, render.resolve.Rgb }{
+    .{ WHITE, .{ .r = 255, .g = 255, .b = 255 } },
+    .{ BLACK, .{ .r = 0, .g = 0, .b = 0 } },
+    .{ GREY, .{ .r = 150, .g = 150, .b = 150 } },
+    .{ RED, .{ .r = 230, .g = 0, .b = 0 } },
+};
+
 const SYM_COLS = 4;
 const SYM_ROWS = 6;
-/// The largest side of a pattern box, in points, when the cell allows two
-/// or more repeats.
-const PAT_BOX: f64 = 150;
-/// The most repeats of a pattern cell along each side of its box.
-const PAT_REPEATS: f64 = 3;
+const PAT_COLS = 4;
+const PAT_ROWS = 7;
+/// The fewest repeats of a pattern cell along each side of its box.
+const PAT_MIN_REPEATS: f64 = 2;
 const LINE_MM: f64 = 60;
 const LINE_ROW: f64 = 26;
 const COLOR_ROW: f64 = 16;
@@ -135,15 +148,14 @@ const Sheet = struct {
         s.page_no += 1;
         const sf = s.surf();
         try sf.beginScene(14);
-        // The page ground: the UI background of the palette, so the sheet reads in each palette.
-        try s.rect(0, 0, PAGE_W, PAGE_H, "UIBCK", null, -1);
+        try s.rect(0, 0, PAGE_W, PAGE_H, WHITE, null, -1);
         if (heading.len > 0) {
-            try s.text(heading, MARGIN, MARGIN, 14, .bold, "left", "top", "CHBLK");
-            try s.hline(MARGIN, MARGIN + 20, @as(f64, PAGE_W) - MARGIN, 0.5, "CHGRD");
+            try s.text(heading, MARGIN, MARGIN, 14, .bold, "left", "top", BLACK);
+            try s.hline(MARGIN, MARGIN + 20, @as(f64, PAGE_W) - MARGIN, 0.5, GREY);
         }
         var buf: [32]u8 = undefined;
         const num = try std.fmt.bufPrint(&buf, "{d}", .{s.page_no});
-        try s.text(num, @as(f64, PAGE_W) / 2, @as(f64, PAGE_H) - MARGIN / 2, 8, .regular, "center", "middle", "CHBLK");
+        try s.text(num, @as(f64, PAGE_W) / 2, @as(f64, PAGE_H) - MARGIN / 2, 8, .regular, "center", "middle", BLACK);
     }
 
     fn flush(s: *Sheet) !void {
@@ -228,27 +240,30 @@ fn drawSymbols(s: *Sheet, srcs: []const sprite.SvgSrc, stats: *Stats) !void {
         if (slot == 0) try s.newPage("1  Symbols");
         const cx = MARGIN + @as(f64, @floatFromInt(slot % SYM_COLS)) * cell_w;
         const cy = top + @as(f64, @floatFromInt(slot / SYM_COLS)) * cell_h;
-        try s.text(src.id, cx + 4, cy + area_h + 4, 8, .bold, "left", "top", "CHBLK");
+        try s.text(src.id, cx + 4, cy + area_h + 4, 8, .bold, "left", "top", BLACK);
         const desc = tagText(src.svg, "desc") orelse "";
         for (try wrap(s.a, desc, 34, 2), 0..) |line, k| {
-            try s.text(line, cx + 4, cy + area_h + 15 + 8 * @as(f64, @floatFromInt(k)), 6, .regular, "left", "top", "CHBLK");
+            try s.text(line, cx + 4, cy + area_h + 15 + 8 * @as(f64, @floatFromInt(k)), 6, .regular, "left", "top", BLACK);
         }
         const sym = s.store.get(src.id) orelse {
-            try s.text("(cannot draw)", cx + cell_w / 2, cy + area_h / 2, 7, .regular, "center", "middle", "CHGRD");
+            try s.text("(cannot draw)", cx + cell_w / 2, cy + area_h / 2, 7, .regular, "center", "middle", GREY);
             stats.symbols_blank += 1;
             continue;
         };
         stats.symbols += 1;
-        // The extent about the pivot, in mm; then the scale that fits the area.
+        // The extent of the drawing about the pivot, in mm. Some pivots lie
+        // outside the drawing (AIRARE02P: 18 mm below and right of it), so
+        // the cell fits the union of the drawing and the pivot.
         const b = render.symbols.bounds(sym, 1.0) orelse [4]f64{ -1, -1, 1, 1 };
-        const w_pt = (b[2] - b[0]) * PT_PER_MM;
-        const h_pt = (b[3] - b[1]) * PT_PER_MM;
-        const fit = @min(1.0, @min((cell_w - 12) / @max(w_pt, 1e-3), (area_h - 8) / @max(h_pt, 1e-3)));
+        const u = [4]f64{ @min(b[0], 0), @min(b[1], 0), @max(b[2], 0), @max(b[3], 0) };
+        const w_pt = (u[2] - u[0]) * PT_PER_MM;
+        const h_pt = (u[3] - u[1]) * PT_PER_MM;
+        const fit = @min(1.0, @min((cell_w - 16) / @max(w_pt, 1e-3), (area_h - 12) / @max(h_pt, 1e-3)));
         const k = PT_PER_MM * fit;
-        // Place the pivot so the box sits in the middle of the area.
-        const px = cx + cell_w / 2 - (b[0] + b[2]) / 2 * k;
-        const py = cy + area_h / 2 - (b[1] + b[3]) / 2 * k;
-        try s.rect(px + b[0] * k, py + b[1] * k, (b[2] - b[0]) * k, (b[3] - b[1]) * k, null, "CHGRD", 0);
+        // Place the pivot so that the union sits in the middle of the area.
+        const px = cx + cell_w / 2 - (u[0] + u[2]) / 2 * k;
+        const py = cy + area_h / 2 - (u[1] + u[3]) / 2 * k;
+        try s.rect(px + b[0] * k, py + b[1] * k, (b[2] - b[0]) * k, (b[3] - b[1]) * k, null, GREY, 0);
         const sf = s.surf();
         const m = Sheet.meta;
         try sf.beginFeature(&m);
@@ -261,75 +276,58 @@ fn drawSymbols(s: *Sheet, srcs: []const sprite.SvgSrc, stats: *Stats) !void {
         const lines = [_][]const rs.TilePoint{ &h, &v };
         const top_meta = rs.FeatureMeta{ .display_category = 0, .display_priority = 99 };
         try sf.beginFeature(&top_meta);
-        try sf.strokeLine("CHRED", 0.4, .solid, &lines, null);
+        try sf.strokeLine(RED, 0.5, .solid, &lines, null);
         try sf.endFeature();
         if (fit < 1.0) {
             var buf: [32]u8 = undefined;
             const note = try std.fmt.bufPrint(&buf, "shown at {d}%", .{@round(fit * 100)});
-            try s.text(try s.a.dupe(u8, note), cx + cell_w - 4, cy + area_h + 4, 6, .regular, "right", "top", "CHGRD");
+            try s.text(try s.a.dupe(u8, note), cx + cell_w - 4, cy + area_h + 4, 6, .regular, "right", "top", GREY);
         }
     }
 }
 
 fn drawPatterns(s: *Sheet, fills: []const sprite.AreaFillSrc, stats: *Stats) !void {
+    const cell_w = (@as(f64, PAGE_W) - 2 * MARGIN) / PAT_COLS;
     const top = MARGIN + 30;
-    const right = @as(f64, PAGE_W) - MARGIN;
-    const bottom = @as(f64, PAGE_H) - MARGIN;
-    const label_h = 22;
-    // A flow layout: boxes left to right, then the next row.
-    var cur_x: f64 = MARGIN;
-    var cur_y: f64 = top;
-    var row_h: f64 = 0;
-    try s.newPage("2  Area fill patterns");
-    for (fills) |f| {
+    const cell_h = (@as(f64, PAGE_H) - top - MARGIN) / PAT_ROWS;
+    const side = @floor(@min(cell_w - 16, cell_h - 30));
+    for (fills, 0..) |f, i| {
+        const slot = i % (PAT_COLS * PAT_ROWS);
+        if (slot == 0) try s.newPage("2  Area fill patterns");
+        const cx = MARGIN + @as(f64, @floatFromInt(slot % PAT_COLS)) * cell_w;
+        const cy = top + @as(f64, @floatFromInt(slot / PAT_COLS)) * cell_h;
+        // Whole points, so the phase of the cell is the box corner exactly.
+        const x = @round(cx + (cell_w - side) / 2);
+        const y = @round(cy + 4);
         stats.patterns += 1;
-        // The surface rasterizes the repeat cell at PT_PER_MM, the same
-        // density as its fillPattern call.
-        const cell = s.store.getPattern(f.id, @floatCast(PT_PER_MM));
-        const pw: f64 = if (cell) |c| @floatFromInt(@max(c.w, 1)) else 60;
-        const ph: f64 = if (cell) |c| @floatFromInt(@max(c.h, 1)) else 60;
-        const nx = std.math.clamp(@floor(PAT_BOX / pw), 1, PAT_REPEATS);
-        const ny = std.math.clamp(@floor(PAT_BOX / ph), 1, PAT_REPEATS);
-        const w = nx * pw;
-        const h = ny * ph;
-        // The canvas tiles a pattern from the page origin. Put the box on
-        // the lattice of its cell, so that the box shows whole repeats.
-        var x = @ceil(cur_x / pw) * pw;
-        if (x + w > right and cur_x > MARGIN) {
-            cur_x = MARGIN;
-            cur_y += row_h;
-            row_h = 0;
-            x = @ceil(cur_x / pw) * pw;
-        }
-        var y = @ceil(cur_y / ph) * ph;
-        if (y + h + label_h > bottom) {
-            try s.newPage("2  Area fill patterns");
-            cur_x = MARGIN;
-            cur_y = top;
-            row_h = 0;
-            x = @ceil(cur_x / pw) * pw;
-            y = @ceil(cur_y / ph) * ph;
-        }
-        const label_w = @max(w, 110);
-        cur_x = x + label_w + 18;
-        row_h = @max(row_h, y + h + label_h + 10 - cur_y);
-        if (cell == null) {
-            try s.text(f.id, x, y, 8, .bold, "left", "top", "CHBLK");
-            try s.text("(cannot draw)", x, y + 12, 7, .regular, "left", "top", "CHGRD");
+        try s.text(f.id, x, y + side + 4, 8, .bold, "left", "top", BLACK);
+        // The repeat cell at true size. A cell too large for 2 x 2 repeats
+        // in the box is drawn again at a smaller density.
+        const full = s.store.getPattern(f.id, @floatCast(PT_PER_MM)) orelse {
+            try s.text("(cannot draw)", x + side / 2, y + side / 2, 7, .regular, "center", "middle", GREY);
             stats.patterns_blank += 1;
             continue;
-        }
-        const ring = [_]rs.TilePoint{ Sheet.pt(x, y), Sheet.pt(x + w, y), Sheet.pt(x + w, y + h), Sheet.pt(x, y + h), Sheet.pt(x, y) };
+        };
+        const big: f64 = @floatFromInt(@max(@max(full.w, full.h), 1));
+        const fit = @min(1.0, side / (PAT_MIN_REPEATS * big));
+        const cell = if (fit < 1.0) s.store.getPattern(f.id, @floatCast(PT_PER_MM * fit)) orelse full else full;
+        // A copy with its phase at the box corner: each box starts on its
+        // own lattice. The copy shares the pixels of the cell.
+        const phased = try s.a.create(render.canvas.Pattern);
+        phased.* = cell.*;
+        phased.ox = @intFromFloat(x);
+        phased.oy = @intFromFloat(y);
+        const ring = [_]rs.TilePoint{ Sheet.pt(x, y), Sheet.pt(x + side, y), Sheet.pt(x + side, y + side), Sheet.pt(x, y + side), Sheet.pt(x, y) };
         const rings = [_][]const rs.TilePoint{&ring};
-        const sf = s.surf();
         const m = Sheet.meta;
-        try sf.beginFeature(&m);
-        try sf.fillPattern(f.id, &rings);
-        try sf.endFeature();
-        try s.rect(x, y, w, h, null, "CHGRD", 1);
-        try s.text(f.id, x, y + h + 4, 8, .bold, "left", "top", "CHBLK");
-        const reps = try std.fmt.allocPrint(s.a, "{d} x {d} repeats", .{ nx, ny });
-        try s.text(reps, x, y + h + 14, 6, .regular, "left", "top", "CHBLK");
+        try s.surf().beginFeature(&m);
+        try s.ps.?.fillPatternCell(&rings, phased);
+        try s.surf().endFeature();
+        try s.rect(x, y, side, side, null, GREY, 1);
+        if (fit < 1.0) {
+            const note = try std.fmt.allocPrint(s.a, "shown at {d}%", .{@round(fit * 100)});
+            try s.text(note, x, y + side + 14, 6, .regular, "left", "top", GREY);
+        }
     }
 }
 
@@ -342,7 +340,7 @@ fn drawLinestyles(s: *Sheet, srcs: []const style.LineStyleSrc, stats: *Stats) !v
         const slot = i % per_page;
         if (slot == 0) try s.newPage("3  Line styles");
         const y = top + @as(f64, @floatFromInt(slot)) * LINE_ROW + LINE_ROW / 2;
-        try s.text(src.id, MARGIN, y, 8, .bold, "left", "middle", "CHBLK");
+        try s.text(src.id, MARGIN, y, 8, .bold, "left", "middle", BLACK);
         stats.linestyles += 1;
         const ps = s.ps.?;
         if (linestyle.lookup(src.id)) |info| {
@@ -359,7 +357,7 @@ fn drawLinestyles(s: *Sheet, srcs: []const style.LineStyleSrc, stats: *Stats) !v
         } else {
             // A style with no repeat interval: one stroke with its pen.
             const parsed = style.parseLineStyle(s.a, src.xml) catch style.ParsedLine{};
-            const pen = if (parsed.pen_color.len > 0) parsed.pen_color else "CHBLK";
+            const pen = if (parsed.pen_color.len > 0) parsed.pen_color else BLACK;
             const w = @max(parsed.pen_width * PT_PER_MM, 0.9);
             const line = [_]rs.TilePoint{ Sheet.pt(x0, y), Sheet.pt(x0 + len, y) };
             try s.stroke(&line, w, pen);
@@ -371,7 +369,10 @@ fn drawColors(s: *Sheet, stats: *Stats) !void {
     const map = &s.colors.maps[@backingInt(s.palette)];
     var names = std.ArrayList([]const u8).empty;
     var it = map.keyIterator();
-    while (it.next()) |k| try names.append(s.a, k.*);
+    while (it.next()) |k| {
+        if (std.mem.startsWith(u8, k.*, "sheet-")) continue; // the page colours
+        try names.append(s.a, k.*);
+    }
     std.mem.sort([]const u8, names.items, {}, lessStr);
     const top = MARGIN + 34;
     const rows: usize = @intFromFloat(@floor((@as(f64, PAGE_H) - top - MARGIN) / COLOR_ROW));
@@ -382,10 +383,10 @@ fn drawColors(s: *Sheet, stats: *Stats) !void {
         // Column-major: read down a column, then the next.
         const x = MARGIN + @as(f64, @floatFromInt(slot / rows)) * col_w;
         const y = top + @as(f64, @floatFromInt(slot % rows)) * COLOR_ROW;
-        try s.rect(x, y + 2, 24, COLOR_ROW - 4, name, "CHGRD", 0);
+        try s.rect(x, y + 2, 24, COLOR_ROW - 4, name, BLACK, 0);
         const c = map.get(name).?;
         const label = try std.fmt.allocPrint(s.a, "{s}  #{x:0>2}{x:0>2}{x:0>2}  ({d}, {d}, {d})", .{ name, c.r, c.g, c.b, c.r, c.g, c.b });
-        try s.text(label, x + 30, y + COLOR_ROW / 2, 7, .regular, "left", "middle", "CHBLK");
+        try s.text(label, x + 30, y + COLOR_ROW / 2, 7, .regular, "left", "middle", BLACK);
         stats.colors += 1;
     }
 }
@@ -435,6 +436,8 @@ pub fn counts(io: std.Io, a: std.mem.Allocator, catalog_dir: []const u8, palette
 pub fn build(io: std.Io, a: std.mem.Allocator, catalog_dir: []const u8, palette: Palette) !Result {
     const src = try readSources(io, a, catalog_dir, palette);
     var colors = try render.resolve.Colors.init(a, src.profile);
+    const n_colors = colors.maps[@backingInt(palette)].count();
+    for (&colors.maps) |*m| for (PAGE_COLORS) |pc| try m.put(a, pc[0], pc[1]);
     const store = try sprite.CatalogStore.init(a, src.symbols, src.fills, src.css);
     defer store.deinit();
     // The complex line styles: the table is process-wide and set once.
@@ -458,8 +461,8 @@ pub fn build(io: std.Io, a: std.mem.Allocator, catalog_dir: []const u8, palette:
 
     // The title page.
     try s.newPage("");
-    try s.text("S-101 Portrayal Catalogue", MARGIN, 200, 24, .bold, "left", "top", "CHBLK");
-    try s.text("Symbols, area fills, line styles, and colors", MARGIN, 236, 12, .regular, "left", "top", "CHBLK");
+    try s.text("S-101 Portrayal Catalogue", MARGIN, 200, 24, .bold, "left", "top", BLACK);
+    try s.text("Symbols, area fills, line styles, and colors", MARGIN, 236, 12, .regular, "left", "top", BLACK);
     const facts = [_][2][]const u8{
         .{ "Catalogue version", src.version },
         .{ "Palette", @tagName(palette) },
@@ -467,17 +470,17 @@ pub fn build(io: std.Io, a: std.mem.Allocator, catalog_dir: []const u8, palette:
         .{ "Symbols", try std.fmt.allocPrint(a, "{d}", .{src.symbols.len}) },
         .{ "Area fills", try std.fmt.allocPrint(a, "{d}", .{src.fills.len}) },
         .{ "Line styles", try std.fmt.allocPrint(a, "{d}", .{src.lines.len}) },
-        .{ "Colors", try std.fmt.allocPrint(a, "{d}", .{colors.maps[@backingInt(palette)].count()}) },
+        .{ "Colors", try std.fmt.allocPrint(a, "{d}", .{n_colors}) },
         .{ "Made by", common.VERSION },
     };
     for (facts, 0..) |f, i| {
         const y = 290 + 16 * @as(f64, @floatFromInt(i));
-        try s.text(f[0], MARGIN, y, 9, .bold, "left", "top", "CHBLK");
-        try s.text(f[1], MARGIN + 130, y, 9, .regular, "left", "top", "CHBLK");
+        try s.text(f[0], MARGIN, y, 9, .bold, "left", "top", BLACK);
+        try s.text(f[1], MARGIN + 130, y, 9, .regular, "left", "top", BLACK);
     }
-    try s.text("Each symbol is drawn at its true size in millimetres when the page prints at 100%.", MARGIN, 440, 8, .regular, "left", "top", "CHBLK");
-    try s.text("A symbol too large for its cell is drawn smaller; its cell shows the scale.", MARGIN, 452, 8, .regular, "left", "top", "CHBLK");
-    try s.text("The red cross marks the pivot point. The grey box is the extent of the drawing.", MARGIN, 464, 8, .regular, "left", "top", "CHBLK");
+    try s.text("Each symbol is drawn at its true size in millimetres when the page prints at 100%.", MARGIN, 440, 8, .regular, "left", "top", BLACK);
+    try s.text("A symbol too large for its cell is drawn smaller; its cell shows the scale.", MARGIN, 452, 8, .regular, "left", "top", BLACK);
+    try s.text("The red cross marks the pivot point. The grey box is the extent of the drawing.", MARGIN, 464, 8, .regular, "left", "top", BLACK);
 
     try drawSymbols(&s, src.symbols, &stats);
     try drawPatterns(&s, src.fills, &stats);
@@ -487,7 +490,7 @@ pub fn build(io: std.Io, a: std.mem.Allocator, catalog_dir: []const u8, palette:
     return .{ .pdf = try s.finish(a), .stats = stats };
 }
 
-/// `sheet -o FILE.pdf [--palette day|dusk|night] [--rules DIR]`
+/// `sheet -o FILE.pdf [--palette day|dusk|night] [--catalog DIR]`
 pub fn run(io: std.Io, a: std.mem.Allocator, args: []const [:0]const u8) !void {
     var out: ?[]const u8 = null;
     var catalog: ?[]const u8 = null;
@@ -496,7 +499,7 @@ pub fn run(io: std.Io, a: std.mem.Allocator, args: []const [:0]const u8) !void {
     while (f.next()) |arg| {
         if (std.mem.eql(u8, arg, "-o") or std.mem.eql(u8, arg, "--output")) {
             out = f.val(arg) orelse return;
-        } else if (std.mem.eql(u8, arg, "--rules")) {
+        } else if (std.mem.eql(u8, arg, "--catalog")) {
             catalog = f.val(arg) orelse return;
         } else if (std.mem.eql(u8, arg, "--palette")) {
             const v = f.val(arg) orelse return;

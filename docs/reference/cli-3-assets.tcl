@@ -160,17 +160,17 @@ command {tile57 emit-glyphs} {
 
 command {tile57 sheet} {
     group cli:Assets and style
-    synopsis {tile57 sheet -o FILE ?--palette day|dusk|night? ?--rules DIR?}
+    synopsis {tile57 sheet -o FILE ?--palette day|dusk|night? ?--catalog DIR?}
     summary {Writes a PDF of the portrayal catalogue: the symbols, the area fill patterns, the line styles, and the colors.}
     description {
         The PDF has a title page with the catalogue version and the palette, then four sections:
 
-        - Symbols: each symbol at its true size in millimeters, with a cross at the pivot point, a box at the extent of the drawing, the symbol ID, and the description. A symbol too large for its cell is drawn smaller, and the cell shows the scale.
-        - Area fill patterns: each pattern in a box of whole repeats, up to three along each side, with its ID.
+        - Symbols: each symbol at its true size in millimeters, with a cross at the pivot point, a box at the extent of the drawing, the symbol ID, and the description. The cell holds the drawing and the pivot. A symbol too large for its cell is drawn smaller, and the cell shows the scale.
+        - Area fill patterns: each pattern in a square box that starts on its own repeat, with its ID. The box shows at least 2 x 2 repeats. A pattern too large for that is drawn smaller, and the box shows the scale.
         - Line styles: each line style along a line of 60 mm, with its ID.
         - Colors: each color token of the palette, with its sRGB value.
 
-        Each section is sorted by ID, and each page has a number. The same catalogue and palette give the same bytes. With no `--rules`, the command uses the catalogue in the program.
+        The pages are white for each palette. Each color swatch has a black border. Each section is sorted by ID, and each page has a number. The same catalogue and palette give the same bytes. With no `--catalog`, the command uses the catalogue in the program.
     }
     option -o {
         synopsis {-o FILE}
@@ -180,12 +180,12 @@ command {tile57 sheet} {
         synopsis {--palette day|dusk|night}
         summary {The palette of the colors. The default is `day`.}
     }
-    option --rules {
-        synopsis {--rules DIR}
+    option --catalog {
+        synopsis {--catalog DIR}
         summary {The folder of an S-101 Portrayal Catalogue, with the folders Symbols, AreaFills, LineStyles, and ColorProfiles. A folder that the command cannot read gives an error and exit status 1.}
     }
     example {tile57 sheet -o catalogue.pdf} {
-        catalogue.pdf: 40 pages, 725 symbols, 25 area fills, 65 line styles, 67 colors
+        catalogue.pdf: 37 pages, 725 symbols, 25 area fills, 65 line styles, 67 colors
     }
     error {tile57 sheet} {error: missing -o/--output <file.pdf>}
     see {{tile57 assets} {tile57 pdf}}
