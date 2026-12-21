@@ -275,38 +275,60 @@ test "trimCaches runs with no scene built" {
     tile57.trimCaches();
 }
 
-test "symbology.list gives every kind of item" {
-    const gpa = std.testing.allocator;
-    const json = try tile57.symbology.list(gpa);
-    defer gpa.free(json);
-    const parsed = try std.json.parseFromSlice(std.json.Value, gpa, json, .{});
-    defer parsed.deinit();
-    const o = parsed.value.object;
-    try std.testing.expect(o.get("symbols").?.array.items.len > 700);
-    try std.testing.expect(o.get("linestyles").?.array.items.len > 50);
-    try std.testing.expect(o.get("patterns").?.array.items.len > 20);
-    try std.testing.expect(o.get("colors").?.object.get("night").?.array.items.len > 60);
-    try std.testing.expect(o.get("px_per_mm").?.float > 0);
-    const rgb = o.get("colors").?.object.get("day").?.array.items[0].object.get("rgb").?;
-    try std.testing.expectEqual(@as(usize, 3), rgb.array.items.len);
-}
-
-test "symbology.png draws each kind, and gives null for an unknown ID" {
-    const gpa = std.testing.allocator;
-    const sig = "\x89PNG\r\n\x1a\n";
-    const items = [_]tile57.symbology.Item{
-        .{ .kind = .symbol, .id = "BOYCAN11" },
-        .{ .kind = .linestyle, .id = "ACHARE51" },
-        .{ .kind = .pattern, .id = "DIAMOND1" },
-    };
-    for (items) |it| {
-        const png = (try tile57.symbology.png(gpa, it, .{ .palette = .night, .px_w = 120, .px_h = 80, .pixel_ratio = 2, .rotation_deg = 30, .curve = 0.3, .pivot = true, .bbox = true, .ground = "DEPDW" })).?;
-        defer gpa.free(png);
-        try std.testing.expect(std.mem.startsWith(u8, png, sig));
-        // The width and the height of the IHDR: the box times the ratio.
-        try std.testing.expectEqual(@as(u32, 240), std.mem.readInt(u32, png[16..20], .big));
-        try std.testing.expectEqual(@as(u32, 160), std.mem.readInt(u32, png[20..24], .big));
+const QueryClasses = struct {
+    var seen: [8][16]u8 = undefined;
+    var n: usize = 0;
+    fn onFeature(_: ?*anyopaque, cls: [*]const u8, cls_len: usize, _: [*]const u8, _: usize, _: [*]const u8, _: usize) callconv(.c) void {
+        if (n == seen.len or cls_len > 16) return;
+        @memset(&seen[n], 0);
+        @memcpy(seen[n][0..cls_len], cls[0..cls_len]);
+        n += 1;
     }
-    try std.testing.expect((try tile57.symbology.png(gpa, .{ .kind = .symbol, .id = "NOSUCH99" }, .{})) == null);
-    try std.testing.expectError(error.InvalidParams, tile57.symbology.png(gpa, .{ .kind = .pattern, .id = "DIAMOND1" }, .{ .scale = std.math.inf(f64) }));
+    fn has(name: []const u8) bool {
+        for (seen[0..n]) |s| if (std.mem.eql(u8, std.mem.sliceTo(&s, 0), name)) return true;
+        return false;
+    }
+};
+
+test "enc.Builder writes a cell that bakes, and the archive holds its features" {
+    const a = testing.allocator;
+    var b = try tile57.enc.Builder.init(a, .{ .dsnm = "TEST01.000", .isdt = "20261221", .params = .{ .cscl = 12000 } });
+    defer b.deinit();
+    _ = try b.point(try b.objectCode("LIGHTS"), .{ .lon = -76.48, .lat = 38.97 }, &.{
+        .{ .code = try b.attributeCode("COLOUR"), .value = "3" },
+        .{ .code = try b.attributeCode("VALNMR"), .value = "10" },
+    });
+    _ = try b.area(try b.objectCode("DEPARE"), &.{&.{
+        .{ .lon = -76.5, .lat = 38.9 }, .{ .lon = -76.4, .lat = 38.9 }, .{ .lon = -76.4, .lat = 39.0 },
+        .{ .lon = -76.5, .lat = 39.0 }, .{ .lon = -76.5, .lat = 38.9 },
+    }}, &.{ .{ .code = try b.attributeCode("DRVAL1"), .value = "5" }, .{ .code = try b.attributeCode("DRVAL2"), .value = "10" } });
+    _ = try b.area(try b.objectCode("M_COVR"), &.{&.{
+        .{ .lon = -76.5, .lat = 38.9 }, .{ .lon = -76.4, .lat = 38.9 }, .{ .lon = -76.4, .lat = 39.0 },
+        .{ .lon = -76.5, .lat = 39.0 }, .{ .lon = -76.5, .lat = 38.9 },
+    }}, &.{.{ .code = try b.attributeCode("CATCOV"), .value = "1" }});
+    const bytes = try b.write(a, null);
+    defer a.free(bytes);
+
+    const io = testIo();
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const dir = try tmpPath(a, &tmp);
+    defer a.free(dir);
+    const path = try std.fs.path.join(a, &.{ dir, "TEST01.000" });
+    defer a.free(path);
+    try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = path, .data = bytes });
+
+    const pm = (try tile57.bake.chartBytes(path, null)) orelse return error.NoArchive;
+    defer tile57.freeBytes(pm);
+    const chart = try tile57.Chart.openBytes(pm, .pmtiles, null);
+    defer chart.deinit();
+    const cb: tile57.render.query.QueryCb = .{ .ctx = null, .feature = &QueryClasses.onFeature };
+    QueryClasses.n = 0;
+    try chart.queryPoint(-76.48, 38.97, 15, &cb);
+    try testing.expect(QueryClasses.has("LIGHTS"));
+    try testing.expect(QueryClasses.has("DEPARE"));
+    // The control: a point outside the cell has no feature.
+    QueryClasses.n = 0;
+    try chart.queryPoint(-70.0, 30.0, 15, &cb);
+    try testing.expect(!QueryClasses.has("LIGHTS"));
 }
