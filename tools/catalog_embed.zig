@@ -13,3 +13,4 @@ pub const css = @import("css_registry").entries; // Symbols/*.css  (daySvgStyle,
 pub const linestyles = @import("linestyles_registry").entries; // LineStyles/*.xml
 pub const areafills = @import("areafills_registry").entries; // AreaFills/*.xml
 pub const colorprofile = @import("colorprofile_registry").entries; // ColorProfiles/*.xml (one)
+pub const catalogue_xml = @embedFile("portrayal_catalogue_xml"); // portrayal_catalogue.xml

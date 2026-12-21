@@ -103,7 +103,7 @@ pub fn embeddedColorProfile() ?[]const u8 {
 
 // Read the palette CSS: from the embedded catalogue (catalog_dir == "") or from
 // <catalog_dir>/Symbols/<css_name> on disk.
-fn readCss(io: std.Io, a: std.mem.Allocator, catalog_dir: []const u8, css_name: []const u8) ![]const u8 {
+pub fn readCss(io: std.Io, a: std.mem.Allocator, catalog_dir: []const u8, css_name: []const u8) ![]const u8 {
     if (catalog_dir.len == 0) return embeddedCss(css_name) orelse error.MissingCss;
     const css_path = try std.fs.path.join(a, &.{ catalog_dir, SYMBOLS_REL, css_name });
     return std.Io.Dir.cwd().readFileAlloc(io, css_path, a, .unlimited);
@@ -112,13 +112,7 @@ fn readCss(io: std.Io, a: std.mem.Allocator, catalog_dir: []const u8, css_name: 
 // Emit colortables.json from a catalog dir. Returns the bytes (arena owned) so an
 // orchestrator can reuse them without re-reading. Shared by the assets + bundle paths.
 pub fn colorTablesBytes(io: std.Io, a: std.mem.Allocator, catalog_dir: []const u8) ![]u8 {
-    const xml = if (catalog_dir.len == 0)
-        (embeddedColorProfile() orelse return error.MissingColorProfile)
-    else blk: {
-        const xml_path = try std.fs.path.join(a, &.{ catalog_dir, COLOR_PROFILE_REL });
-        break :blk try std.Io.Dir.cwd().readFileAlloc(io, xml_path, a, .unlimited);
-    };
-    return style.colorTablesJson(a, xml);
+    return style.colorTablesJson(a, try readColorProfile(io, a, catalog_dir));
 }
 
 pub fn emitColorTables(io: std.Io, a: std.mem.Allocator, catalog_dir: []const u8, out_path: []const u8) ![]u8 {
@@ -131,7 +125,13 @@ pub fn emitColorTables(io: std.Io, a: std.mem.Allocator, catalog_dir: []const u8
 // patterns + placed symbols). Returns the bytes (arena owned). Shared by the
 // assets + bundle paths. Mirrors the Go oracle's EmitS101 linestyles step.
 pub fn linestylesBytes(io: std.Io, a: std.mem.Allocator, catalog_dir: []const u8) ![]u8 {
-    if (catalog_dir.len == 0) return style.linestylesJson(a, try embeddedLinestyles(a));
+    return style.linestylesJson(a, try readLinestyles(io, a, catalog_dir));
+}
+
+// Read every LineStyles/*.xml under catalog_dir, or the embedded line styles
+// when catalog_dir is "".
+pub fn readLinestyles(io: std.Io, a: std.mem.Allocator, catalog_dir: []const u8) ![]style.LineStyleSrc {
+    if (catalog_dir.len == 0) return embeddedLinestyles(a);
     const ls_dir_path = try std.fs.path.join(a, &.{ catalog_dir, LINESTYLES_REL });
     var dir = try std.Io.Dir.cwd().openDir(io, ls_dir_path, .{ .iterate = true });
     defer dir.close(io);
@@ -147,7 +147,15 @@ pub fn linestylesBytes(io: std.Io, a: std.mem.Allocator, catalog_dir: []const u8
         const id = std.fs.path.stem(std.fs.path.basename(path));
         try srcs.append(a, .{ .id = id, .xml = xml });
     }
-    return style.linestylesJson(a, srcs.items);
+    return srcs.items;
+}
+
+// The colour profile XML: from <catalog_dir>/ColorProfiles, or the embedded one
+// when catalog_dir is "".
+pub fn readColorProfile(io: std.Io, a: std.mem.Allocator, catalog_dir: []const u8) ![]const u8 {
+    if (catalog_dir.len == 0) return embeddedColorProfile() orelse error.MissingColorProfile;
+    const xml_path = try std.fs.path.join(a, &.{ catalog_dir, COLOR_PROFILE_REL });
+    return std.Io.Dir.cwd().readFileAlloc(io, xml_path, a, .unlimited);
 }
 
 pub fn emitLinestyles(io: std.Io, a: std.mem.Allocator, catalog_dir: []const u8, out_path: []const u8) ![]u8 {
@@ -172,7 +180,7 @@ pub fn emitSprites(io: std.Io, a: std.mem.Allocator, catalog_dir: []const u8, cs
 }
 
 // Read every Symbols/*.svg into a list (shared by the sprite + pattern atlases).
-fn readSymbols(io: std.Io, a: std.mem.Allocator, catalog_dir: []const u8) ![]sprite.SvgSrc {
+pub fn readSymbols(io: std.Io, a: std.mem.Allocator, catalog_dir: []const u8) ![]sprite.SvgSrc {
     if (catalog_dir.len == 0) return embeddedSymbols(a);
     const sym_dir_path = try std.fs.path.join(a, &.{ catalog_dir, SYMBOLS_REL });
     var dir = try std.Io.Dir.cwd().openDir(io, sym_dir_path, .{ .iterate = true });
@@ -207,7 +215,7 @@ pub fn emitPatterns(io: std.Io, a: std.mem.Allocator, catalog_dir: []const u8, c
 }
 
 // Read every AreaFills/*.xml under catalog_dir (shared by pattern + sprite-mln).
-fn readFills(io: std.Io, a: std.mem.Allocator, catalog_dir: []const u8) ![]sprite.AreaFillSrc {
+pub fn readFills(io: std.Io, a: std.mem.Allocator, catalog_dir: []const u8) ![]sprite.AreaFillSrc {
     if (catalog_dir.len == 0) return embeddedFills(a);
     const af_dir_path = try std.fs.path.join(a, &.{ catalog_dir, AREAFILLS_REL });
     var dir = try std.Io.Dir.cwd().openDir(io, af_dir_path, .{ .iterate = true });

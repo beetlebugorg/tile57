@@ -635,6 +635,8 @@ pub fn build(b: *std.Build) void {
     catalog_embed.addImport("linestyles_registry", embedDir(catalog.b, "linestyles_registry", catalog.b.pathJoin(&.{ catalog.root, "LineStyles" }), ".xml"));
     catalog_embed.addImport("areafills_registry", embedDir(catalog.b, "areafills_registry", catalog.b.pathJoin(&.{ catalog.root, "AreaFills" }), ".xml"));
     catalog_embed.addImport("colorprofile_registry", colorprofile_registry);
+    // The catalogue index: its version and its list of symbols (the sheet command).
+    catalog_embed.addAnonymousImport("portrayal_catalogue_xml", .{ .root_source_file = catalog.b.path(catalog.b.pathJoin(&.{ catalog.root, "portrayal_catalogue.xml" })) });
 
     // The chart-bundle module: S-101 portrayal asset emission + the per-cell composite
     // (ownership partition + on-demand compositor). Target-agnostic + libc (the sprite
