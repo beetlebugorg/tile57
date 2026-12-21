@@ -48,6 +48,11 @@ main { flex: 1; display: flex; min-height: 0; }
 #detail form .check { grid-column: 1 / -1; }
 #detail h3 { margin: 18px 0 6px; font-size: 15px; }
 #detail label.ground { display: block; color: var(--muted); margin-bottom: 8px; }
+#detail .case-view { display: block; width: 100%; height: auto; border: 1px solid var(--line); border-radius: 4px; background: var(--bg); }
+#detail .case-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 6px; font-size: 13px; }
+#detail .case-bar button { font: inherit; padding: 2px 10px; border: 1px solid var(--line); border-radius: 4px; background: var(--panel); color: var(--fg); cursor: pointer; }
+#detail .case-bar button:disabled { opacity: 0.4; cursor: default; }
+#detail .case-bar .src { color: var(--muted); }
 #detail .context { display: block; width: 100%; height: auto; border: 1px solid var(--line); border-radius: 4px; }
 table.colors { border-collapse: collapse; width: 100%; }
 table.colors th, table.colors td { text-align: left; padding: 4px 8px; border-bottom: 1px solid var(--line); }

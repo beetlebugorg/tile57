@@ -59,6 +59,123 @@ async function loadGrounds() {
   } catch { /* no table: every item uses the fallback */ }
 }
 
+// ---- the real chart cases --------------------------------------------------
+
+// cases/index.json lists up to 5 places on real NOAA charts for each item,
+// each with a small archive that holds the tiles of the view. The docs
+// build makes it with scripts/catalogue-cases.sh. cases-manifest.json gives
+// the reason of each item with no case.
+const VARIANT_MARINER = {
+  base: {},
+  plain: { boundaryStyle: "plain" },
+  simplified: { simplifiedPoints: true },
+  lights: { showFullSectorLines: true },
+};
+const REASONS = {
+  variant: "No chart of the set draws this item. A sibling item with the same name and other digits has a case: this item is a variant of it for another setting or attribute.",
+  absent: "No NOAA chart of the set has a feature that draws this item.",
+  "display-drawn": "The chart display draws this item itself (for example a scale bar, a cursor, or an update mark), not a feature of a chart.",
+};
+const KIND_LETTER = { symbol: "s", linestyle: "l", pattern: "p" };
+let cases = null; // "symbol:ID" -> {in, cases}
+let uncovered = {}; // "symbol:ID" -> reason
+const caseIndex = {}; // "symbol:ID" -> the shown case
+
+async function loadCases() {
+  try {
+    const r = await fetch(new URL("../cases/index.json", import.meta.url));
+    if (r.ok) {
+      cases = {};
+      for (const it of await r.json()) cases[`${it.kind}:${it.id}`] = it;
+    }
+  } catch { cases = null; }
+  try {
+    const r = await fetch(new URL("../cases-manifest.json", import.meta.url));
+    if (r.ok) {
+      const letters = { s: "symbol", l: "linestyle", p: "pattern" };
+      for (const u of (await r.json()).uncovered ?? []) uncovered[`${letters[u.kind]}:${u.id}`] = u.reason;
+    }
+  } catch { /* no reasons */ }
+}
+
+// The open archives of the cases, by file name. A few stay open.
+const archives = new Map();
+async function archiveHandle(name) {
+  if (archives.has(name)) {
+    const h = archives.get(name);
+    archives.delete(name);
+    archives.set(name, h);
+    return h;
+  }
+  const p = (async () => {
+    const r = await fetch(new URL(`../cases/${name}`, import.meta.url));
+    if (!r.ok) throw new Error(`${name}: ${r.status}`);
+    const bytes = new Uint8Array(await r.arrayBuffer());
+    return (await rpc("openChartBytes", { bytes }, [bytes.buffer])).handle;
+  })();
+  archives.set(name, p);
+  p.catch(() => archives.delete(name));
+  while (archives.size > 6) {
+    const [old, hp] = archives.entries().next().value;
+    archives.delete(old);
+    hp.then((handle) => rpc("closeChart", { handle }), () => {});
+  }
+  return p;
+}
+
+const caseCache = new Map();
+function casePng(c, palette) {
+  const key = JSON.stringify([c.archive, c.lon, c.lat, c.zoom, c.variant, palette]);
+  if (caseCache.has(key)) return caseCache.get(key);
+  const p = (async () => {
+    const chart = await archiveHandle(c.archive);
+    const mariner = { scheme: palette, ...(VARIANT_MARINER[c.variant] ?? {}) };
+    const bytes = await rpc("png", { chart, lon: c.lon, lat: c.lat, zoom: c.zoom, w: 512, h: 384, mariner });
+    return URL.createObjectURL(new Blob([bytes], { type: "image/png" }));
+  })();
+  caseCache.set(key, p);
+  p.catch(() => caseCache.delete(key));
+  return p;
+}
+
+function renderCase(tab, id) {
+  const box = detailEl.querySelector(".case");
+  if (!box) return;
+  const key = `${KIND[tab]}:${id}`;
+  if (cases === null) {
+    box.innerHTML = `<p class="desc">No real chart case in this build.</p>`;
+    return;
+  }
+  const entry = cases[key];
+  if (!entry || !entry.cases?.length) {
+    const reason = REASONS[uncovered[key]] ?? "No chart of the set draws this item.";
+    box.innerHTML = `<p class="desc">${escapeHtml(reason)}</p>`;
+    return;
+  }
+  const n = entry.cases.length;
+  const i = Math.min(caseIndex[key] ?? 0, n - 1);
+  const c = entry.cases[i];
+  const inside = entry.in ? `<p class="desc">Shown inside ${escapeHtml(entry.in)}.</p>` : "";
+  box.innerHTML = `${inside}
+    <img class="case-view" alt="${escapeHtml(id)} on ${escapeHtml(c.chart)}" width="512" height="384">
+    <div class="case-bar">
+      <button type="button" data-step="-1" ${n < 2 ? "disabled" : ""} aria-label="Previous case">‹</button>
+      <span>${i + 1} of ${n}</span>
+      <button type="button" data-step="1" ${n < 2 ? "disabled" : ""} aria-label="Next case">›</button>
+      <span class="src">${escapeHtml(c.source)}${c.variant !== "base" ? ` (${escapeHtml(c.variant)})` : ""}</span>
+    </div>`;
+  for (const b of box.querySelectorAll("button[data-step]")) {
+    b.addEventListener("click", () => { caseIndex[key] = (i + Number(b.dataset.step) + n) % n; renderCase(tab, id); });
+  }
+  const img = box.querySelector("img");
+  const palette = state.palette;
+  casePng(c, palette).then((url) => {
+    if (img.isConnected && state.palette === palette) img.src = url;
+  }, (e) => {
+    if (img.isConnected) box.insertAdjacentHTML("beforeend", `<p class="desc">The case did not load: ${escapeHtml(e.message)}</p>`);
+  });
+}
+
 // The ground of the context view: the picker, or the default of the item.
 function groundFor(id) {
   if (state.ground !== "default") return { token: state.ground, source: "picked" };
@@ -248,7 +365,10 @@ function renderDetail() {
     <h3>On its ground</h3>
     <label class="ground">Ground <select>${opts}</select></label>
     <img class="context" alt="${escapeHtml(item.id)} on its ground">
-    <p class="desc ground-note"></p>`;
+    <p class="desc ground-note"></p>
+    <h3>On a real chart</h3>
+    <div class="case"></div>`;
+  renderCase(tab, item.id);
   detailEl.querySelector("label.ground select").addEventListener("change", (e) => { state.ground = e.target.value; drawView(); });
   const form = detailEl.querySelector("form");
   const p = state.params[tab];
@@ -352,7 +472,7 @@ async function main() {
   readHash();
   $("palette").value = state.palette;
   document.body.className = state.palette;
-  const [{ version }] = await Promise.all([rpc("init", { wasmUrl }), loadGrounds()]);
+  const [{ version }] = await Promise.all([rpc("init", { wasmUrl }), loadGrounds(), loadCases()]);
   cat = await rpc("symbologyList");
   statusEl.textContent = `tile57 ${version}: ${cat.symbols.length} symbols, ${cat.linestyles.length} line styles, ${cat.patterns.length} patterns, ${cat.colors.day.length} colours`;
   for (const b of document.querySelectorAll("#tabs button")) b.addEventListener("click", () => setTab(b.dataset.tab));
