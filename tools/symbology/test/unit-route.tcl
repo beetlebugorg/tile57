@@ -45,6 +45,17 @@ test route-inspector-bad-place {
     check {[string match "The link has a bad place: *" [dict get $d note]]}
 }
 
+test route-inspector-place-no-chart {
+    set d [symbology::route parse {#inspector/@-73,40,15}]
+    equal [dict get $d item] {}
+    equal [dict get $d lon] -73
+    equal [dict get $d lat] 40
+    equal [dict get $d zoom] 15
+    equal [symbology::route of $d] {#inspector/@-73,40,15}
+    equal [symbology::route of {tab inspector lon -73 lat 40}] {#inspector/@-73,40}
+    equal [symbology::route of {tab symbols item X lon -73 lat 40}] {#symbols/X}
+}
+
 test route-empty {
     set d [symbology::route parse {}]
     equal [dict get $d tab] symbols
@@ -181,6 +192,8 @@ test route-round-trips {
         #inspector/US5NY1CM@-73.98,40.70,15
         #inspector/US5NY1CM@-73.98,40.70
         #inspector/US5NY1CM@-73.98,40.70,15.5?palette=night
+        #inspector/@-73,40,15
+        #inspector/@-73,40?palette=night
         {#symbols/A%20B}
         #symbols/X?case=12
         #symbols/%E0%A4%A
