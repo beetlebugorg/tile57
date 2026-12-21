@@ -7,8 +7,9 @@
     .fingerprint = 0x5c80b55d54d703ea,
     .minimum_zig_version = "0.17.0",
     .dependencies = .{
-        // tile57 itself: the Zig API of src/tile57.zig.
-        .tile57 = .{ .path = "../.." },
+        // The tile57:: commands of ztcl (bindings/tcl). The module takes the
+        // ztcl of the host, and it has the tile57 module of the repo.
+        .tile57_tcl = .{ .path = "../../bindings/tcl" },
         // Tk in Zig, pinned to one commit. The host takes ztcl from ztk,
         // so the package has one ztcl.
         .ztk = .{
@@ -17,5 +18,5 @@
             .lazy = true,
         },
     },
-    .paths = .{ "build.zig", "build.zig.zon", "main.zig", "app_host.zig", "engine_stub.zig", "app", "test" },
+    .paths = .{ "build.zig", "build.zig.zon", "main.zig", "app_host.zig", "app", "test" },
 }
