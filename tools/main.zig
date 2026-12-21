@@ -31,6 +31,7 @@ const compose_tile = @import("compose_tile.zig");
 const assets = @import("assets.zig");
 const sprite = @import("sprite.zig");
 const pattern = @import("pattern.zig");
+const sheet = @import("sheet.zig");
 const sprite_mln = @import("sprite_mln.zig");
 const style = @import("style.zig");
 const tiledump = @import("tiledump.zig");
@@ -86,6 +87,10 @@ pub fn main(init: std.process.Init) !void {
 
     if (std.mem.eql(u8, sub, "pattern")) {
         return pattern.run(io, arena, args);
+    }
+
+    if (std.mem.eql(u8, sub, "sheet")) {
+        return sheet.run(io, arena, args);
     }
 
     if (std.mem.eql(u8, sub, "sprite-mln")) {
@@ -189,4 +194,5 @@ test {
 // the files with tests here.
 test {
     _ = common;
+    _ = sheet;
 }

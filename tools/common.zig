@@ -169,6 +169,15 @@ pub fn printUsage() void {
         \\      --no-aux            bake the charts alone, without the text and
         \\                          pictures they reference.
         \\
+        \\  tile57 sheet -o <file.pdf> [--palette day|dusk|night] [--rules DIR]
+        \\      Write a PDF of the portrayal catalogue: every symbol at its true
+        \\      size with its pivot and extent, every area fill pattern, every line
+        \\      style, and the colours of the palette, each section sorted by ID.
+        \\      --palette NAME      day (default), dusk, or night
+        \\      --rules DIR         the catalogue folder that holds Symbols,
+        \\                          AreaFills, LineStyles, and ColorProfiles
+        \\                          (default: embedded)
+        \\
         \\  tile57 realcheck <archives | kaps | mbtiles> <file | dir>... [--sample N]
         \\      Decode real chart files and print one line for each: every tile entry
         \\      of a .pmtiles, the raster of a .kap, or a tile sample of a .mbtiles.
