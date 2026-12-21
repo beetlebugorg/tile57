@@ -196,6 +196,31 @@ command {tile57 objlcount} {
     see {{tile57 features}}
 }
 
+command {tile57 cases} {
+    group cli:Inspect
+    synopsis {tile57 cases index CHART... ?--instances? ?--max N? ?--rules DIR?}
+    summary {Prints where each item of the portrayal catalogue draws in each chart.}
+    description {
+        The command portrays each chart in four passes: the base pass, plain boundaries, simplified symbols, and the full sectors of the lights. It records each symbol of a point instruction, each line style of a line instruction, and each area pattern. The output is tab-separated text. A line `C` gives a chart: its name, edition, update, compilation scale, and bounding box. A line `I` gives an item of a chart and its count: the kind (`s` symbol, `l` line style, `p` pattern) and the ID. With `--instances`, a line `X` gives one place of an item: the longitude, the latitude, the SCAMIN, the primitive, and the pass. A chart that does not parse gives a line `F` with the error, and the run continues.
+    }
+    argument CHART { summary {An S-57 chart (`.000`). The updates beside it are applied.} }
+    option --instances { summary {Also print the places of each item.} }
+    option --max {
+        synopsis {--max N}
+        summary {The most places of one item in one chart (default 50), spread over its places.}
+    }
+    option --rules {
+        synopsis {--rules DIR}
+        summary {A folder of S-101 portrayal rules in place of the rules that are in the program.}
+    }
+    example {tile57 cases index US5MD1MC.000} {
+        US5MD1MC
+        ACHARE51
+    }
+    error {tile57 cases} {needs the subcommand index}
+    see {{tile57 objlcount} {tile57 sheet}}
+}
+
 command {tile57 raster} {
     group cli:Inspect
     synopsis {tile57 raster info CHART}

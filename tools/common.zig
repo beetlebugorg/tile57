@@ -178,6 +178,12 @@ pub fn printUsage() void {
         \\                          AreaFills, LineStyles, and ColorProfiles
         \\                          (default: embedded)
         \\
+        \\  tile57 cases index <cell.000>... [--instances] [--max N] [--rules DIR]
+        \\      Portray each chart and print, tab-separated, where each catalogue
+        \\      item draws: the symbols, the line styles, and the area patterns,
+        \\      with a count for each chart. --instances adds the positions, at
+        \\      most N for each item of a chart (default 50).
+        \\
         \\  tile57 realcheck <archives | kaps | mbtiles> <file | dir>... [--sample N]
         \\      Decode real chart files and print one line for each: every tile entry
         \\      of a .pmtiles, the raster of a .kap, or a tile sample of a .mbtiles.
