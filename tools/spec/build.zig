@@ -8,10 +8,12 @@ pub fn build(b: *std.Build) void {
     const optimize = b.standardOptimizeOption(.{ .preferred_optimize_mode = .ReleaseSafe });
     const run_step = b.step("run", "Run the spec cases");
 
-    // tile57 and ztcl come from the binding, so that each type is the same
-    // in the binding and in the runner.
+    // tile57 comes from the binding, and the binding takes the ztcl of the
+    // runner, so that each type is the same in the binding and the runner.
     const tcl_dep = b.dependency("tile57_tcl", .{ .target = target, .optimize = optimize });
-    const tcl_mod = tcl_dep.builder.modules.get("tile57_tcl") orelse return;
+    const tcl_mod = tcl_dep.module("tile57_tcl");
+    const ztcl_mod = b.dependency("ztcl", .{ .target = target, .optimize = optimize }).module("ztcl");
+    tcl_mod.addImport("ztcl", ztcl_mod);
     // The MapLibre adapter reads the output with charttable (its style,
     // source, and query modules: no map and no GPU). Only -Dmaplibre
     // fetches it.
@@ -28,7 +30,7 @@ pub fn build(b: *std.Build) void {
             .link_libc = true,
             .imports = &.{
                 .{ .name = "tile57", .module = tcl_dep.module("tile57") },
-                .{ .name = "ztcl", .module = tcl_dep.module("ztcl") },
+                .{ .name = "ztcl", .module = ztcl_mod },
                 .{ .name = "tile57_tcl", .module = tcl_mod },
                 .{ .name = "spec_options", .module = opts.createModule() },
             },

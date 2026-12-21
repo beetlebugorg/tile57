@@ -9,10 +9,11 @@
     .dependencies = .{
         // tile57 itself: the Zig API of src/tile57.zig.
         .tile57 = .{ .path = "../.." },
-        // The Tcl interpreter in Zig, pinned to one commit.
+        // The Tcl interpreter in Zig, for the tests of the binding only: a
+        // program gives its own ztcl. The pin is the pin of ztk.
         .ztcl = .{
-            .url = "git+https://github.com/beetlebugorg/ztcl#cd031063d29d9fa3f509e1b4700e597c4e99bbff",
-            .hash = "ztcl-1.0.0-beta.26-WhPN_hKdegHXln4X3h6YoL_ao4EJ-g6vydm3JXNjsRAY",
+            .url = "git+https://github.com/beetlebugorg/ztcl#6ae8ecebc32f8a18d6f7d874bf50d163ff612e7a",
+            .hash = "ztcl-1.0.0-beta.26-WhPN_niSegEZtzH7mO07rWd4fbQrDHh54OQzjHdiKqRz",
             .lazy = true,
         },
     },
