@@ -997,7 +997,8 @@ fn writeAuxFromZip(io: std.Io, arc: *const zipsrc.Archive, idx: usize, out_path:
         const bytes = arc.readAlloc(a, io, si, auxfiles.max_file_bytes) catch continue;
         files.append(a, .{ .owner = stem, .name = name, .bytes = bytes }) catch continue;
     }
-    _ = auxfiles.writeDir(io, a, dst, files.items) catch {};
+    _ = auxfiles.writeDir(io, a, dst, files.items) catch |err|
+        std.debug.print("AUX LOST {s}: write FAILED ({s})\n", .{ dst, @errorName(err) });
 }
 
 /// The same, for a cell read from a directory: its referenced files are the
@@ -1023,7 +1024,8 @@ fn writeAuxFromDir(io: std.Io, cell_path: []const u8, out_path: []const u8) void
         const bytes = dir.readFileAlloc(io, name, a, .limited(auxfiles.max_file_bytes)) catch continue;
         files.append(a, .{ .owner = stem, .name = name, .bytes = bytes }) catch continue;
     }
-    _ = auxfiles.writeDir(io, a, dst, files.items) catch {};
+    _ = auxfiles.writeDir(io, a, dst, files.items) catch |err|
+        std.debug.print("AUX LOST {s}: write FAILED ({s})\n", .{ dst, @errorName(err) });
 }
 
 /// Bake a SINGLE .000 cell (+ updates) to a PMTiles archive over its NATIVE band's

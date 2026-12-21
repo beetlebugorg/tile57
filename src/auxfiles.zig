@@ -43,13 +43,15 @@ pub fn baseName(name: []const u8) []const u8 {
 }
 
 /// True for a name that is one file in the chart directory on every platform:
-/// not empty, not "." or "..", no separator, no drive or stream colon, no NUL
-/// or other control character, and at most max_name_len bytes.
+/// not empty, not "." or "..", no separator, no drive or stream colon, no
+/// character of `"*?<>|` (Windows has no file name with one), no NUL or other
+/// control character, and at most max_name_len bytes.
 pub fn safeName(name: []const u8) bool {
     if (name.len == 0 or name.len > max_name_len) return false;
     if (std.mem.eql(u8, name, ".") or std.mem.eql(u8, name, "..")) return false;
     for (name) |c| {
-        if (c < 0x20 or c == 0x7f or c == '/' or c == '\\' or c == ':') return false;
+        if (c < 0x20 or c == 0x7f) return false;
+        if (std.mem.indexOfScalar(u8, "/\\:\"*?<>|", c) != null) return false;
     }
     return true;
 }
@@ -403,7 +405,7 @@ test "a stored name cannot read outside the chart directory" {
 }
 
 test "stored names: absolute, drive, stream, NUL, and traversal are refused" {
-    for ([_][]const u8{ "", ".", "..", "../a.txt", "/etc/passwd", "a/b.txt", "C:a.txt", "C:\\a.txt", "a.txt:x", "a\x00.txt", "a\n.txt", "\\\\host\\a.txt" }) |n| {
+    for ([_][]const u8{ "", ".", "..", "../a.txt", "/etc/passwd", "a/b.txt", "C:a.txt", "C:\\a.txt", "a.txt:x", "a\x00.txt", "a\n.txt", "\\\\host\\a.txt", "a\".txt", "a*.txt", "a?.txt", "a<.txt", "a>.txt", "a|.txt" }) |n| {
         try std.testing.expect(!safeName(n));
     }
     const long: [256]u8 = @splat('a');
@@ -508,22 +510,25 @@ test "a manifest survives a name a Windows-built exchange set writes" {
     const chart_dir = try tmpPath(a, &tmp);
     defer a.free(chart_dir);
 
-    // A set built on Windows separates with backslashes, and basename splits on
-    // '/' only, so the whole string is the stored name. Written raw it read
-    // back as the escape \U and the parse failed, taking every caution note
-    // for the chart with it.
+    // A set built on Windows separates with backslashes, and baseName splits
+    // there on every host. Windows has no file name with a `"` or a `*`:
+    // writeDir skips those two files, and the manifest has the one after them.
     const files = [_]File{
         .{ .name = "US5MD12M\\US348MDE.TXT", .bytes = "caution" },
         .{ .name = "quote\".TXT", .bytes = "quoted" },
+        .{ .name = "star*.TXT", .bytes = "star" },
+        .{ .name = "US5MD12M\\US349MDE.TXT", .bytes = "last" },
     };
     try std.testing.expectEqual(@as(usize, 2), try writeDir(io, a, chart_dir, &files));
 
     var r = (try Reader.open(io, a, chart_dir)).?;
     defer r.deinit();
+    try std.testing.expectEqual(@as(usize, 2), r.entries.count());
     const hit = (try r.get(io, "US5MD12M\\US348MDE.TXT")).?;
     try std.testing.expectEqualStrings("caution", hit.bytes);
-    const hit2 = (try r.get(io, "QUOTE\".TXT")).?;
-    try std.testing.expectEqualStrings("quoted", hit2.bytes);
+    const last = (try r.get(io, "US349MDE.TXT")).?;
+    try std.testing.expectEqualStrings("last", last.bytes);
+    try std.testing.expect((try r.get(io, "QUOTE\".TXT")) == null);
 }
 
 fn deepBody(alloc: std.mem.Allocator, n: usize) ![]u8 {
