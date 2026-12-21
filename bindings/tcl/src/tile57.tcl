@@ -15,7 +15,22 @@
 #   $c settings ?DICT?                ;# a cell: the portrayal context
 #   $c portray -feature INDEX         ;# a cell: {KEY VALUE} pairs
 #   $c at LON LAT ZOOM                ;# a cell: the features at a point
-#   $c close
+#   $c id                             ;# the number of the chart
+#   $c close                          ;# an error while a compositor holds it
+#
+#   tile57::symbology list            ;# each item: a list of dicts
+#   tile57::symbology png KIND ID ?-option value ...?
+#       -palette day|dusk|night -size {W H} -ratio R -scale S
+#       -rotation DEG -pivot 0|1 -bbox 0|1 -curve C -angle DEG
+#       -phase {X Y} -ground TOKEN
+#   tile57::enc charts PATH           ;# the charts of a cell or a folder
+#   tile57::enc features PATH CLASSES ;# GeoJSON as a dict
+#   tile57::enc features -bytes BYTES CLASSES
+#   set m [tile57::compose open ?-partition BYTES? CHART ...]
+#   $m meta                           ;# dict: minzoom maxzoom charts bounds
+#   $m png -at {LON LAT} -zoom Z -size {W H} ?-mariner DICT?
+#   $m query -at {LON LAT} ?-zoom Z?
+#   $m close
 
 namespace eval tile57 {
     variable seq 0
@@ -76,19 +91,8 @@ proc tile57::chart {op args} {
                 tile57::_chart close ID
                 rename CMD {}
             }
-            png {
-                set o [tile57::Options "CMD png" {-at -zoom -size -mariner} $args]
-                foreach k {-at -zoom -size} {
-                    if {![dict exists $o $k]} { error "png needs $k" }
-                }
-                set at [dict get $o -at]
-                set size [dict get $o -size]
-                if {[llength $at] != 2} { error "png needs -at {lon lat}" }
-                if {[llength $size] != 2} { error "png needs -size {width height}" }
-                set call [list tile57::_chart png ID {*}$at [dict get $o -zoom] {*}$size]
-                if {[dict exists $o -mariner]} { lappend call [dict get $o -mariner] }
-                {*}$call
-            }
+            id { return ID }
+            png { tile57::View _chart ID "CMD" $args }
             portray {
                 if {[llength $args] != 2 || [lindex $args 0] ne "-feature"} {
                     error "wrong # args: should be \"CMD portray -feature id\""
@@ -105,6 +109,123 @@ proc tile57::chart {op args} {
                 tile57::_chart query ID {*}[dict get $o -at] $zoom
             }
             default { tile57::_chart $op ID {*}$args }
+        }
+    }]
+    return $cmd
+}
+
+# The png of a chart or a compositor: `native` is _chart or _compose.
+proc tile57::View {native id cmd list} {
+    set o [tile57::Options "$cmd png" {-at -zoom -size -mariner} $list]
+    foreach k {-at -zoom -size} {
+        if {![dict exists $o $k]} { error "png needs $k" }
+    }
+    set at [dict get $o -at]
+    set size [dict get $o -size]
+    if {[llength $at] != 2} { error "png needs -at {lon lat}" }
+    if {[llength $size] != 2} { error "png needs -size {width height}" }
+    set call [list tile57::$native png $id {*}$at [dict get $o -zoom] {*}$size]
+    if {[dict exists $o -mariner]} { lappend call [dict get $o -mariner] }
+    {*}$call
+}
+
+proc tile57::symbology {op args} {
+    switch -- $op {
+        list {
+            if {[llength $args] != 0} { error "wrong # args: should be \"tile57::symbology list\"" }
+            tile57::_symbology list
+        }
+        png {
+            if {[llength $args] < 2} {
+                error "wrong # args: should be \"tile57::symbology png kind id ?-option value ...?\""
+            }
+            lassign $args kind id
+            set o [tile57::Options "tile57::symbology png" \
+                {-palette -size -ratio -scale -rotation -pivot -bbox -curve -angle -phase -ground} \
+                [lrange $args 2 end]]
+            set p {}
+            dict for {k v} $o {
+                switch -- $k {
+                    -size {
+                        if {[llength $v] != 2} { error "-size needs {width height}" }
+                        dict set p px_w [lindex $v 0]
+                        dict set p px_h [lindex $v 1]
+                    }
+                    -phase {
+                        if {[llength $v] != 2} { error "-phase needs {x y}" }
+                        dict set p phase_x [lindex $v 0]
+                        dict set p phase_y [lindex $v 1]
+                    }
+                    -ratio { dict set p pixel_ratio $v }
+                    -rotation { dict set p rotation_deg $v }
+                    -angle { dict set p angle_deg $v }
+                    default { dict set p [string range $k 1 end] $v }
+                }
+            }
+            tile57::_symbology png $kind $id $p
+        }
+        default { error "bad op \"$op\": must be list or png" }
+    }
+}
+
+proc tile57::enc {op args} {
+    switch -- $op {
+        charts {
+            if {[llength $args] != 1} { error "wrong # args: should be \"tile57::enc charts path\"" }
+            tile57::_enc charts [lindex $args 0]
+        }
+        features {
+            switch -- [llength $args] {
+                2 { tile57::_enc features {*}$args }
+                3 {
+                    if {[lindex $args 0] ne "-bytes"} {
+                        error "wrong # args: should be \"tile57::enc features ?-bytes? path|bytes classes\""
+                    }
+                    tile57::_enc featuresbytes {*}[lrange $args 1 end]
+                }
+                default { error "wrong # args: should be \"tile57::enc features ?-bytes? path|bytes classes\"" }
+            }
+        }
+        default { error "bad op \"$op\": must be charts or features" }
+    }
+}
+
+proc tile57::compose {op args} {
+    variable seq
+    if {$op ne "open"} { error "bad op \"$op\": must be open" }
+    set call [list tile57::_compose open]
+    set part {}
+    if {[lindex $args 0] eq "-partition"} {
+        set part [lindex $args 1]
+        set args [lrange $args 2 end]
+    }
+    if {[llength $args] == 0} {
+        error "wrong # args: should be \"tile57::compose open ?-partition bytes? chart ?chart ...?\""
+    }
+    set ids {}
+    foreach c $args { lappend ids [$c id] }
+    lappend call $ids
+    if {$part ne ""} { lappend call $part }
+    set id [{*}$call]
+    set cmd ::tile57::compose[incr seq]
+    proc $cmd {op args} [string map [list ID $id CMD $cmd] {
+        switch -- $op {
+            close {
+                tile57::_compose close ID
+                rename CMD {}
+            }
+            meta { tile57::_compose meta ID }
+            png { tile57::View _compose ID "CMD" $args }
+            query {
+                set o [tile57::Options "CMD query" {-at -zoom} $args]
+                set zoom 14
+                if {[dict exists $o -zoom]} { set zoom [dict get $o -zoom] }
+                if {![dict exists $o -at] || [llength [dict get $o -at]] != 2} {
+                    error "query needs -at {lon lat}"
+                }
+                tile57::_compose query ID {*}[dict get $o -at] $zoom
+            }
+            default { error "bad op \"$op\": must be close, meta, png, or query" }
         }
     }]
     return $cmd

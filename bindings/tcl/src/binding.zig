@@ -26,6 +26,17 @@
 //!   $c portray -feature INDEX        ;# drawing instructions: {KEY VALUE} pairs
 //!   $c at LON LAT ZOOM               ;# indexes of the features at a point
 //!
+//! The catalogue, the raw source data, and the compositor:
+//!
+//!   tile57::symbology list           ;# each item of the catalogue
+//!   tile57::symbology png KIND ID ?-option value ...?
+//!   tile57::enc charts PATH          ;# the charts of a cell or a folder
+//!   tile57::enc features ?-bytes? PATH|BYTES CLASSES ;# GeoJSON as a dict
+//!   tile57::compose open ?-partition BYTES? CHART ... ;# a handle command
+//!
+//! A compositor borrows its charts: close it before its charts. Its
+//! handle has the methods meta, png, query, and close.
+//!
 //! Bytes cross as byte arrays of ztcl: a PNG goes straight into
 //! `image create photo -data`. A call that fails gives a Tcl error with
 //! the error code {TILE57 KIND}, where KIND is OPEN, PARSE, DENIED,
@@ -78,6 +89,8 @@ const ChartH = struct {
     portrayal: ?[]const ?[]const u8 = null,
     /// The chart for `png` and `query`. A cell opens it at the first use.
     chart: ?*tile57.Chart = null,
+    /// The open compositors that hold this chart.
+    borrows: u32 = 0,
 
     fn close(h: *ChartH) void {
         if (h.chart) |c| c.deinit();
@@ -88,8 +101,14 @@ const ChartH = struct {
 const Binding = struct {
     opts: Options,
     charts: std.ArrayList(?*ChartH) = .empty,
+    composers: std.ArrayList(?*ComposeH) = .empty,
 
     fn closeAll(b: *Binding) void {
+        for (b.composers.items) |*slot| if (slot.*) |h| {
+            closeCompose(b, h);
+            slot.* = null;
+        };
+        b.composers.deinit(b.opts.gpa);
         for (b.charts.items) |*slot| if (slot.*) |h| {
             h.close();
             b.opts.gpa.destroy(h);
@@ -123,6 +142,9 @@ pub fn register(it: *Interp, opts: Options) !void {
     try it.register("tile57::_version", cmdVersion);
     try it.register("tile57::_mariner", cmdMariner);
     try it.register("tile57::_bake", cmdBake);
+    try it.register("tile57::_symbology", cmdSymbology);
+    try it.register("tile57::_enc", cmdEnc);
+    try it.register("tile57::_compose", cmdCompose);
     _ = try it.eval(script);
 }
 
@@ -461,6 +483,7 @@ fn cmdChart(it: *Interp, argv: []const Value, _: ?*Cmd) Error!Value {
 
     const h = try chartArg(it, argv[2]);
     if (std.mem.eql(u8, op, "close")) {
+        if (h.borrows > 0) return it.failCode("TILE57 BADARG", "a compositor holds the chart: close the compositor first", .{});
         h.close();
         b.opts.gpa.destroy(h);
         b.charts.items[@intCast(try it.int(argv[2]))] = null;
@@ -645,4 +668,293 @@ test "a policy refuses a read" {
     try register(&it, .{ .io = std.testing.io, .gpa = std.testing.allocator, .read = no });
     defer unregister(&it);
     try std.testing.expectEqualStrings("TILE57 DENIED", try evalOk(&it, "catch {tile57::chart open " ++ SAMPLE ++ "} - o; dict get $o -errorcode"));
+}
+
+// ---- JSON -----------------------------------------------------------------------
+
+/// A JSON value as a Tcl value: an object gives a dict, an array a list,
+/// and a scalar its text. null gives an empty string.
+fn jsonVal(it: *Interp, v: std.json.Value) Error!Value {
+    switch (v) {
+        .null => return Value.empty,
+        .bool => |x| return .{ .int = @intFromBool(x) },
+        .integer => |x| return .{ .int = x },
+        .float => |x| return .{ .double = x },
+        .number_string, .string => |s| return strVal(it, s),
+        .array => |arr| {
+            const items = try it.alloc().alloc(Value, arr.items.len);
+            for (arr.items, items) |x, *o| o.* = try jsonVal(it, x);
+            return listVal(it, items);
+        },
+        .object => |obj| {
+            var items = std.ArrayList(Value).empty;
+            var iter = obj.iterator();
+            while (iter.next()) |e| {
+                try items.append(it.alloc(), try strVal(it, e.key_ptr.*));
+                try items.append(it.alloc(), try jsonVal(it, e.value_ptr.*));
+            }
+            return listVal(it, items.items);
+        },
+    }
+}
+
+/// The JSON text `text` as a Tcl value (jsonVal).
+fn jsonText(it: *Interp, text: []const u8) Error!Value {
+    var arena = std.heap.ArenaAllocator.init(it.alloc());
+    defer arena.deinit();
+    const v = std.json.parseFromSliceLeaky(std.json.Value, arena.allocator(), text, .{}) catch
+        return it.failCode("TILE57 PARSE", "the engine gave JSON that does not parse", .{});
+    return jsonVal(it, v);
+}
+
+// ---- tile57::_symbology -----------------------------------------------------------
+
+const symbology = tile57.symbology;
+
+/// `tile57::_symbology list`: each item of the catalogue.
+/// `tile57::_symbology png KIND ID ?PARAMS?`: one item as PNG bytes.
+/// PARAMS is a dict with the field names of `symbology.Params`.
+fn cmdSymbology(it: *Interp, argv: []const Value, _: ?*Cmd) Error!Value {
+    if (argv.len < 2) return it.wrongArgs("tile57::_symbology op ?arg ...?");
+    const op = try it.str(argv[1]);
+    const gpa = of(it).opts.gpa;
+    if (std.mem.eql(u8, op, "list")) {
+        if (argv.len != 2) return it.wrongArgs("tile57::_symbology list");
+        const text = try symbology.list(gpa);
+        defer gpa.free(text);
+        return jsonText(it, text);
+    }
+    if (std.mem.eql(u8, op, "png")) {
+        if (argv.len != 4 and argv.len != 5) return it.wrongArgs("tile57::_symbology png kind id ?params?");
+        const ks = try it.str(argv[2]);
+        const kind = std.meta.stringToEnum(symbology.Kind, ks) orelse
+            return it.failCode("TILE57 BADARG", "bad kind \"{s}\": must be symbol, linestyle, or pattern", .{ks});
+        var p: symbology.Params = .{};
+        if (argv.len == 5) try applyParams(it, &p, argv[4]);
+        const png = symbology.png(gpa, .{ .kind = kind, .id = try it.str(argv[3]) }, p) catch |e| switch (e) {
+            error.InvalidParams => return it.failCode("TILE57 BADARG", "a parameter is out of range", .{}),
+            error.OutOfMemory => return error.OutOfMemory,
+            else => return it.failCode("TILE57 RENDER", "the picture failed: {s}", .{@errorName(e)}),
+        } orelse return Value.empty;
+        defer gpa.free(png);
+        return bytesVal(it, png);
+    }
+    return it.failCode("TILE57 BADARG", "bad op \"{s}\": must be list or png", .{op});
+}
+
+/// The fields of `dict` on `p`. `ground` is a colour token, or "" for none.
+fn applyParams(it: *Interp, p: *symbology.Params, dict: Value) Error!void {
+    const kv = try it.list(dict);
+    if (kv.len % 2 != 0) return it.failCode("TILE57 SETTING", "parameters need key value pairs", .{});
+    var rest = std.ArrayList(Value).empty;
+    var i: usize = 0;
+    while (i < kv.len) : (i += 2) {
+        if (std.mem.eql(u8, try it.str(kv[i]), "ground")) {
+            const g = try it.str(kv[i + 1]);
+            p.ground = if (g.len == 0) null else try it.alloc().dupe(u8, g);
+        } else {
+            try rest.appendSlice(it.alloc(), kv[i .. i + 2]);
+        }
+    }
+    const Plain = struct {
+        palette: tile57.render.resolve.PaletteId,
+        px_w: u32,
+        px_h: u32,
+        pixel_ratio: f64,
+        scale: f64,
+        rotation_deg: f64,
+        pivot: bool,
+        bbox: bool,
+        curve: f64,
+        angle_deg: f64,
+        phase_x: f64,
+        phase_y: f64,
+    };
+    var q: Plain = undefined;
+    inline for (@typeInfo(Plain).@"struct".field_names) |name| @field(q, name) = @field(p, name);
+    try applyDict(it, Plain, &q, try listVal(it, rest.items));
+    inline for (@typeInfo(Plain).@"struct".field_names) |name| @field(p, name) = @field(q, name);
+}
+
+// ---- tile57::_enc ---------------------------------------------------------------
+
+/// `tile57::_enc charts PATH`: the charts of a cell or a folder.
+/// `tile57::_enc features PATH CLASSES`: the features of the classes
+/// (comma-separated acronyms) as a GeoJSON FeatureCollection dict.
+/// `tile57::_enc featuresbytes BYTES CLASSES`: the same, from the bytes
+/// of one cell.
+fn cmdEnc(it: *Interp, argv: []const Value, _: ?*Cmd) Error!Value {
+    if (argv.len < 3) return it.wrongArgs("tile57::_enc op arg ?arg ...?");
+    const op = try it.str(argv[1]);
+    const b = of(it);
+    const is_charts = std.mem.eql(u8, op, "charts");
+    const is_features = std.mem.eql(u8, op, "features");
+    const is_bytes = std.mem.eql(u8, op, "featuresbytes");
+    if (!is_charts and !is_features and !is_bytes)
+        return it.failCode("TILE57 BADARG", "bad op \"{s}\": must be charts, features, or featuresbytes", .{op});
+    if (argv.len != (if (is_charts) @as(usize, 3) else 4)) return it.wrongArgs("tile57::_enc op path|bytes ?classes?");
+    const c = if (is_bytes) blk: {
+        const bytes = try bytesArg(it, argv[2]);
+        if (bytes.len == 0) return it.failCode("TILE57 BADARG", "the bytes are empty", .{});
+        const in = [_]tile57.ChartInput{.{ .base = bytes }};
+        break :blk tile57.Chart.openCharts(&in, null, false) catch |e|
+            return it.failCode("TILE57 PARSE", "cannot parse the bytes: {s}", .{@errorName(e)});
+    } else blk: {
+        const real = try readablePath(it, b, try it.str(argv[2]));
+        break :blk tile57.Chart.openPath(real, null, false) catch |e|
+            return it.failCode("TILE57 OPEN", "cannot open \"{s}\": {s}", .{ real, @errorName(e) });
+    };
+    defer c.deinit();
+    const text = (if (is_charts) c.chartsJson() else c.featuresJson(try it.str(argv[3]))) catch |e|
+        return it.failCode("TILE57 PARSE", "the read failed: {s}", .{@errorName(e)});
+    const t = text orelse return Value.empty;
+    defer tile57.freeBytes(t);
+    return jsonText(it, t);
+}
+
+// ---- tile57::_compose -----------------------------------------------------------
+
+/// One open compositor. It borrows its charts: each chart keeps a count of
+/// the compositors that hold it, and a chart with a count above 0 does
+/// not close.
+const ComposeH = struct {
+    src: *tile57.compose.ComposeSource,
+    members: []*ChartH,
+    partition: []const u8,
+};
+
+fn composeArg(it: *Interp, v: Value) Error!*ComposeH {
+    const b = of(it);
+    const id = try it.int(v);
+    if (id < 0 or id >= b.composers.items.len) return it.failCode("TILE57 BADARG", "no compositor {d}", .{id});
+    return b.composers.items[@intCast(id)] orelse it.failCode("TILE57 BADARG", "no compositor {d}", .{id});
+}
+
+fn closeCompose(b: *Binding, h: *ComposeH) void {
+    h.src.deinit();
+    for (h.members) |m| m.borrows -= 1;
+    b.opts.gpa.free(h.members);
+    b.opts.gpa.free(h.partition);
+    b.opts.gpa.destroy(h);
+}
+
+/// `tile57::_compose open CHARTIDS ?PARTITION-BYTES?`, and
+/// `tile57::_compose OP ID ...` for meta, png, query, and close.
+fn cmdCompose(it: *Interp, argv: []const Value, _: ?*Cmd) Error!Value {
+    if (argv.len < 3) return it.wrongArgs("tile57::_compose op arg ?arg ...?");
+    const b = of(it);
+    const gpa = b.opts.gpa;
+    const op = try it.str(argv[1]);
+    if (std.mem.eql(u8, op, "open")) {
+        if (argv.len != 3 and argv.len != 4) return it.wrongArgs("tile57::_compose open chartids ?partition?");
+        const ids = try it.list(argv[2]);
+        if (ids.len == 0) return it.failCode("TILE57 BADARG", "a compositor needs a chart", .{});
+        const members = try gpa.alloc(*ChartH, ids.len);
+        var keep_members = false;
+        defer if (!keep_members) gpa.free(members);
+        const archives = try gpa.alloc(tile57.compose.ChartArchive, ids.len);
+        defer gpa.free(archives);
+        var na: usize = 0;
+        for (ids, members) |v, *m| {
+            m.* = try chartArg(it, v);
+            const c = try renderChart(it, m.*);
+            const rd = c.pmtilesReader() orelse return it.failCode("TILE57 BADARG", "\"{s}\" is not a baked archive", .{m.*.path});
+            const cov = c.decodedCoverage() orelse continue;
+            archives[na] = .{ .reader = rd, .cov = cov };
+            na += 1;
+        }
+        const part: []const u8 = if (argv.len == 4) try gpa.dupe(u8, try bytesArg(it, argv[3])) else try gpa.dupe(u8, "");
+        var keep_part = false;
+        defer if (!keep_part) gpa.free(part);
+        const src = (tile57.compose.ComposeSource.open(gpa, archives[0..na], if (part.len > 0) part else null) catch |e|
+            return it.failCode("TILE57 OPEN", "the compositor did not open: {s}", .{@errorName(e)})) orelse
+            return it.failCode("TILE57 OPEN", "no chart has a coverage", .{});
+        const h = try gpa.create(ComposeH);
+        h.* = .{ .src = src, .members = members, .partition = part };
+        keep_members = true;
+        keep_part = true;
+        for (members) |m| m.borrows += 1;
+        try b.composers.append(gpa, h);
+        return .{ .int = @intCast(b.composers.items.len - 1) };
+    }
+    const h = try composeArg(it, argv[2]);
+    if (std.mem.eql(u8, op, "close")) {
+        closeCompose(b, h);
+        b.composers.items[@intCast(try it.int(argv[2]))] = null;
+        return Value.empty;
+    }
+    if (std.mem.eql(u8, op, "meta")) {
+        const s = h.src;
+        return listVal(it, &.{
+            try strVal(it, "minzoom"), .{ .int = s.minz },
+            try strVal(it, "maxzoom"), .{ .int = s.loop_max },
+            try strVal(it, "charts"),  .{ .int = @intCast(s.readers.len) },
+            try strVal(it, "bounds"),  try listVal(it, &.{ .{ .double = s.bounds[0] }, .{ .double = s.bounds[1] }, .{ .double = s.bounds[2] }, .{ .double = s.bounds[3] } }),
+        });
+    }
+    if (std.mem.eql(u8, op, "png")) {
+        if (argv.len != 8 and argv.len != 9) return it.wrongArgs("tile57::_compose png id lon lat zoom w h ?mariner?");
+        const w = try it.int(argv[6]);
+        const hh = try it.int(argv[7]);
+        if (w < 1 or hh < 1 or w > MAX_PX or hh > MAX_PX) return it.failCode("TILE57 BADARG", "the size must be 1 to {d} px on each side", .{MAX_PX});
+        var settings: Mariner = .{};
+        if (argv.len == 9) try applyDict(it, Mariner, &settings, argv[8]);
+        const palette: tile57.render.resolve.PaletteId = switch (settings.scheme) {
+            .day => .day,
+            .dusk => .dusk,
+            .night => .night,
+        };
+        const png = tile57.compose.renderView(h.src, try it.real(argv[3]), try it.real(argv[4]), try it.real(argv[5]), @intCast(w), @intCast(hh), palette, &settings, .png, null) catch |e|
+            return it.failCode("TILE57 RENDER", "the picture failed: {s}", .{@errorName(e)});
+        defer tile57.freeBytes(png);
+        return bytesVal(it, png);
+    }
+    if (std.mem.eql(u8, op, "query")) {
+        if (argv.len != 6) return it.wrongArgs("tile57::_compose query id lon lat zoom");
+        var acc = QueryAcc{ .it = it };
+        const cb = tile57.render.query.QueryCb{ .ctx = &acc, .feature = QueryAcc.feature };
+        tile57.compose.queryPoint(h.src, try it.real(argv[3]), try it.real(argv[4]), try it.real(argv[5]), &cb) catch |e|
+            return it.failCode("TILE57 RENDER", "the query failed: {s}", .{@errorName(e)});
+        if (acc.failed) return error.OutOfMemory;
+        return listVal(it, acc.items.items);
+    }
+    return it.failCode("TILE57 BADARG", "bad op \"{s}\": must be open, close, meta, png, or query", .{op});
+}
+
+test "symbology: the list and a picture of one item" {
+    var it: Interp = undefined;
+    try it.init(std.testing.allocator);
+    defer it.deinit();
+    try register(&it, .{ .io = std.testing.io, .gpa = std.testing.allocator });
+    defer unregister(&it);
+    const n = try std.fmt.parseInt(usize, try evalOk(&it, "llength [tile57::symbology list]"), 10);
+    try std.testing.expect(n > 0);
+    _ = try evalOk(&it, "set p [tile57::symbology png symbol BOYCAN01 -palette night -size {48 32} -pivot 1]");
+    try std.testing.expectEqualStrings("89504e47", try evalOk(&it, "binary encode hex [string range $p 0 3]"));
+    try std.testing.expectEqualStrings("TILE57 BADARG", try evalOk(&it, "catch {tile57::symbology png symbol BOYCAN01 -scale 0} - o; dict get $o -errorcode"));
+}
+
+test "enc: the features of a class as GeoJSON" {
+    var it: Interp = undefined;
+    try it.init(std.testing.allocator);
+    defer it.deinit();
+    try register(&it, .{ .io = std.testing.io, .gpa = std.testing.allocator });
+    defer unregister(&it);
+    try std.testing.expectEqualStrings("FeatureCollection", try evalOk(&it, "dict get [tile57::enc features " ++ SAMPLE ++ " DEPARE] type"));
+    _ = try evalOk(&it, "tile57::enc charts " ++ SAMPLE);
+}
+
+test "compose: a compositor over one baked chart" {
+    var it: Interp = undefined;
+    try it.init(std.testing.allocator);
+    defer it.deinit();
+    try register(&it, .{ .io = std.testing.io, .gpa = std.testing.allocator });
+    defer unregister(&it);
+    _ = try evalOk(&it, "set c [tile57::chart open -bytes [tile57::bake chart " ++ SAMPLE ++ "]]");
+    _ = try evalOk(&it, "set m [tile57::compose open $c]");
+    try std.testing.expectEqualStrings("1", try evalOk(&it, "dict get [$m meta] charts"));
+    _ = try evalOk(&it, "set p [$m png -at {-76.48 38.98} -zoom 13 -size {64 48}]");
+    try std.testing.expectEqualStrings("89504e47", try evalOk(&it, "binary encode hex [string range $p 0 3]"));
+    try std.testing.expectEqualStrings("TILE57 BADARG", try evalOk(&it, "catch {$c close} - o; dict get $o -errorcode"));
+    _ = try evalOk(&it, "$m close; $c close");
 }
