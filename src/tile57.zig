@@ -69,6 +69,29 @@ pub const RasterEncoding = raster.Encoding;
 /// The raster-chart readers (`raster.mbtiles`, `raster.bakebsb`) and their error set.
 pub const raster = @import("raster");
 
+// ---- ENC: the raw S-57 source ----------------------------------------------
+/// The writer of ENC base cells (.000). `enc.Builder` makes the records of
+/// points, lines, and areas, and `enc.writeCell` writes the records as ISO
+/// 8211. A written cell reads back with `formats.s57.parseCell` and bakes
+/// like any other chart.
+pub const enc = struct {
+    const w = @import("s57").write;
+    pub const Builder = w.Builder;
+    pub const Dataset = w.Dataset;
+    pub const Cell = w.Cell;
+    pub const Point = w.Point;
+    pub const Attr = w.Attr;
+    pub const Codes = w.Codes;
+    pub const Detail = w.Detail;
+    pub const CheckError = w.CheckError;
+    /// Write a cell. The caller owns the bytes.
+    pub const writeCell = w.writeCell;
+    /// Check the records of a cell, as `writeCell` does before it writes.
+    pub const check = w.check;
+    /// The cell of the reader as the input of `writeCell`.
+    pub const fromReader = w.fromReader;
+};
+
 // ---- Bake: charts -> per-chart PMTiles archives ----------------------------
 /// Bake each chart to its own PMTiles at its compilation scale — the input the
 /// compositor serves from. Strictly one chart, one archive.

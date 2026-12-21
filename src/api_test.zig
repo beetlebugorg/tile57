@@ -274,3 +274,61 @@ test "trimCaches runs with no scene built" {
     tile57.trimCaches();
     tile57.trimCaches();
 }
+
+const QueryClasses = struct {
+    var seen: [8][16]u8 = undefined;
+    var n: usize = 0;
+    fn onFeature(_: ?*anyopaque, cls: [*]const u8, cls_len: usize, _: [*]const u8, _: usize, _: [*]const u8, _: usize) callconv(.c) void {
+        if (n == seen.len or cls_len > 16) return;
+        @memset(&seen[n], 0);
+        @memcpy(seen[n][0..cls_len], cls[0..cls_len]);
+        n += 1;
+    }
+    fn has(name: []const u8) bool {
+        for (seen[0..n]) |s| if (std.mem.eql(u8, std.mem.sliceTo(&s, 0), name)) return true;
+        return false;
+    }
+};
+
+test "enc.Builder writes a cell that bakes, and the archive holds its features" {
+    const a = testing.allocator;
+    var b = try tile57.enc.Builder.init(a, .{ .dsnm = "TEST01.000", .isdt = "20261221", .params = .{ .cscl = 12000 } });
+    defer b.deinit();
+    _ = try b.point(try b.objectCode("LIGHTS"), .{ .lon = -76.48, .lat = 38.97 }, &.{
+        .{ .code = try b.attributeCode("COLOUR"), .value = "3" },
+        .{ .code = try b.attributeCode("VALNMR"), .value = "10" },
+    });
+    _ = try b.area(try b.objectCode("DEPARE"), &.{&.{
+        .{ .lon = -76.5, .lat = 38.9 }, .{ .lon = -76.4, .lat = 38.9 }, .{ .lon = -76.4, .lat = 39.0 },
+        .{ .lon = -76.5, .lat = 39.0 }, .{ .lon = -76.5, .lat = 38.9 },
+    }}, &.{ .{ .code = try b.attributeCode("DRVAL1"), .value = "5" }, .{ .code = try b.attributeCode("DRVAL2"), .value = "10" } });
+    _ = try b.area(try b.objectCode("M_COVR"), &.{&.{
+        .{ .lon = -76.5, .lat = 38.9 }, .{ .lon = -76.4, .lat = 38.9 }, .{ .lon = -76.4, .lat = 39.0 },
+        .{ .lon = -76.5, .lat = 39.0 }, .{ .lon = -76.5, .lat = 38.9 },
+    }}, &.{.{ .code = try b.attributeCode("CATCOV"), .value = "1" }});
+    const bytes = try b.write(a, null);
+    defer a.free(bytes);
+
+    const io = testIo();
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const dir = try tmpPath(a, &tmp);
+    defer a.free(dir);
+    const path = try std.fs.path.join(a, &.{ dir, "TEST01.000" });
+    defer a.free(path);
+    try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = path, .data = bytes });
+
+    const pm = (try tile57.bake.chartBytes(path, null)) orelse return error.NoArchive;
+    defer tile57.freeBytes(pm);
+    const chart = try tile57.Chart.openBytes(pm, .pmtiles, null);
+    defer chart.deinit();
+    const cb: tile57.render.query.QueryCb = .{ .ctx = null, .feature = &QueryClasses.onFeature };
+    QueryClasses.n = 0;
+    try chart.queryPoint(-76.48, 38.97, 15, &cb);
+    try testing.expect(QueryClasses.has("LIGHTS"));
+    try testing.expect(QueryClasses.has("DEPARE"));
+    // The control: a point outside the cell has no feature.
+    QueryClasses.n = 0;
+    try chart.queryPoint(-70.0, 30.0, 15, &cb);
+    try testing.expect(!QueryClasses.has("LIGHTS"));
+}
