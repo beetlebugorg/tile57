@@ -1084,7 +1084,8 @@ pub fn build(b: *std.Build) void {
         });
         ref_mod.addImport("tile57", tile57_mod);
         // LLD: the linker of Zig does not take the .sframe of a host crt1.o.
-        const ref_test = b.addTest(.{ .root_module = ref_mod, .use_llvm = true, .use_lld = true });
+        // LLD cannot link Mach-O, so macOS keeps the default linker.
+        const ref_test = b.addTest(.{ .root_module = ref_mod, .use_llvm = true, .use_lld = if (target.result.os.tag == .macos) null else true });
         b.step("ref-zig", "Compile the Zig examples of the reference, and print the error sets")
             .dependOn(&b.addRunArtifact(ref_test).step);
     }
@@ -1238,7 +1239,8 @@ pub fn build(b: *std.Build) void {
         api_mod.addImport("zipsrc", zipsrc_mod);
         api_mod.addImport("auxfiles", auxfiles_mod);
         // LLD: the linker of Zig does not take the .sframe of a host crt1.o.
-        test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = api_mod, .use_llvm = true, .use_lld = true })).step);
+        // LLD cannot link Mach-O, so macOS keeps the default linker.
+        test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = api_mod, .use_llvm = true, .use_lld = if (target.result.os.tag == .macos) null else true })).step);
     }
     const bundle_test_step = b.step("bundle-test", "Run the bundle / per-cell composite tests");
     bundle_test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = bundle_test_mod })).step);
