@@ -143,8 +143,8 @@ pub const CSurface = extern struct {
     /// the atlas cell as a quad of that half-size, centred on the anchor). Null =>
     /// symbols tessellate via draw_symbol instead.
     draw_sprite: ?*const fn (?*anyopaque, *const CFeature, [*]const u8, usize, CWorldPt, f32, CRotAlign, f32, f32) callconv(.c) void = null,
-    /// Area fill pattern: pattern name (ptr,len) to look up in the atlas ("pat:"
-    /// prefix) + the fill rings (world). Tile the pattern cell across the polygon
+    /// Area fill pattern: pattern name (ptr,len) to look up in the pattern sheet
+    /// (tile57_bake_sprite_patterns, bare S-101 IDs) + the fill rings (world). Tile the pattern cell across the polygon
     /// at a constant screen size. Null => patterns fall back to a flat tint.
     draw_pattern: ?*const fn (?*anyopaque, *const CFeature, [*]const u8, usize, *const CWorldRings) callconv(.c) void = null,
     /// Text label as a STRING for the host's SDF glyph atlas: world anchor + the

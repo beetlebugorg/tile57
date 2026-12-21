@@ -54,6 +54,43 @@ func BakeAssets(catalogDir string) (Assets, error) {
 	}, nil
 }
 
+// BakeSpriteMln makes the MapLibre sprite: one atlas of the S-101 symbols,
+// each cell centred on its pivot and named by its bare ID, rasterized at
+// pixelRatio in the palette of scheme. Only SpriteJSON and SpritePNG are set.
+func BakeSpriteMln(catalogDir string, pixelRatio float64, scheme Scheme) (Assets, error) {
+	cdir, free := cStringOrNil(catalogDir)
+	defer free()
+	var ca C.tile57_assets
+	var cerr C.tile57_error
+	if st := C.tile57_bake_sprite_mln(cdir, C.double(pixelRatio), C.tile57_scheme(scheme), &ca, &cerr); st != C.TILE57_OK {
+		return Assets{}, statusError(st, &cerr)
+	}
+	defer C.tile57_assets_free(&ca)
+	return Assets{
+		SpriteJSON: copyBytes(ca.sprite_json, ca.sprite_json_len),
+		SpritePNG:  copyBytes(ca.sprite_png, ca.sprite_png_len),
+	}, nil
+}
+
+// BakeSpritePatterns makes the pattern sheet of the MapLibre sprite: one
+// seamless tile for each S-101 area fill, named by its bare ID. A style names
+// it as the sheet "pat" of its sprite array. Only PatternJSON and PatternPNG
+// are set.
+func BakeSpritePatterns(catalogDir string, pixelRatio float64, scheme Scheme) (Assets, error) {
+	cdir, free := cStringOrNil(catalogDir)
+	defer free()
+	var ca C.tile57_assets
+	var cerr C.tile57_error
+	if st := C.tile57_bake_sprite_patterns(cdir, C.double(pixelRatio), C.tile57_scheme(scheme), &ca, &cerr); st != C.TILE57_OK {
+		return Assets{}, statusError(st, &cerr)
+	}
+	defer C.tile57_assets_free(&ca)
+	return Assets{
+		PatternJSON: copyBytes(ca.pattern_json, ca.pattern_json_len),
+		PatternPNG:  copyBytes(ca.pattern_png, ca.pattern_png_len),
+	}, nil
+}
+
 // copyBytes copies a libtile57-owned (uint8_t*, size_t) buffer into Go memory
 // WITHOUT freeing it (the whole tile57_assets is freed at once by
 // tile57_assets_free). (nil for an empty/NULL buffer.)

@@ -372,6 +372,18 @@ export class Tile57 {
     return out;
   }
 
+  /** The pattern sheet of the MapLibre sprite {json, png} for a scheme: the
+   * area fills by bare S-101 ID, for the sheet "pat" of the style's sprite
+   * array. */
+  bakeSpritePatterns(pixelRatio, scheme = 0) {
+    const ap = this.walloc(48);
+    this.check("bake_sprite_patterns", this.e.tile57_bake_sprite_patterns(0, pixelRatio, scheme, ap, this.errPtr));
+    const out = { json: this.assetField(ap, 32), png: this.assetField(ap, 40) };
+    this.e.tile57_assets_free(ap);
+    this.wasmFree(ap);
+    return out;
+  }
+
   /** The SDF label-glyph atlas {json, png} for a face: 0 regular, 1 bold,
    * 2 italic. The png is the RGBA signed-distance field the SDF pipeline
    * samples. */

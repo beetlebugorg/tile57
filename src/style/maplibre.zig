@@ -262,7 +262,7 @@ const SCtx = struct {
     halo: std.json.Value,
     contour_color: std.json.Value,
     sound_img: std.json.Value, // soundings icon-image (SNDFRM04 safety split)
-    point_img: std.json.Value, // point icon-image (OBSTRN/WRECKS danger swap + ctr:)
+    point_img: std.json.Value, // point icon-image (OBSTRN/WRECKS danger swap)
     contour_field: std.json.Value, // DEPCNT label text-field (SAFCON01 unit)
     text_field: std.json.Value, // label text-field (dredged depth unit)
     common: []const std.json.Value, // filters AND-ed onto every chart layer
@@ -1198,8 +1198,15 @@ pub fn json(alloc: std.mem.Allocator, opts: Options) ![]u8 {
         try js.write(g);
     }
     if (opts.sprite) |sp| {
+        // Two sheets: the symbols (the default sheet, bare S-101 IDs) and the
+        // area fill patterns (the sheet "pat", at SPRITE-pat). MapLibre names
+        // an image of the sheet "pat" as "pat:ID", so a pattern and a symbol
+        // with the same S-101 ID do not collide.
         try js.objectField("sprite");
-        try js.write(sp);
+        try js.beginArray();
+        try js.write(.{ .id = "default", .url = sp });
+        try js.write(.{ .id = "pat", .url = try std.fmt.allocPrint(ba, "{s}-pat", .{sp}) });
+        try js.endArray();
     }
     // Carry the analysed linestyles in the style itself, so a mariner rebuild from this
     // style-as-template (buildFromTemplateScamin) re-emits the ls_style decoration layers.
@@ -1278,9 +1285,18 @@ pub fn buildFromTemplateScamin(
     };
     if (parsed.value == .object) {
         const root = parsed.value.object;
-        if (root.get("sprite")) |v| {
-            if (v == .string) opts.sprite = v.string;
-        }
+        if (root.get("sprite")) |v| switch (v) {
+            .string => |u| opts.sprite = u,
+            // The array form: the default sheet is the base (the pattern sheet
+            // is the base + "-pat").
+            .array => |arr| for (arr.items) |e| {
+                if (e != .object) continue;
+                const id = e.object.get("id") orelse continue;
+                const url = e.object.get("url") orelse continue;
+                if (id == .string and url == .string and std.mem.eql(u8, id.string, "default")) opts.sprite = url.string;
+            },
+            else => {},
+        };
         if (root.get("glyphs")) |v| {
             if (v == .string) opts.glyphs = v.string;
         }

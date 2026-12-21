@@ -42,7 +42,8 @@ tiles live. So `app.js` repoints three things at what's served here:
 
 - `style.sources.chart` → the baked `pmtiles://…/chart-mlt/tiles/chart.pmtiles`
   (plus `encoding: "mlt"`; for the MVT bake it's `chart/tiles/chart.pmtiles`, no encoding)
-- `style.sprite` → the baked `chart-mlt/assets/sprite-mln`
+- `style.sprite` → the two sheets of the baked `chart-mlt/assets/sprite-mln`: the
+  symbols (`sprite-mln`) and the area fill patterns, the sheet `pat` (`sprite-mln-pat`)
 - `style.glyphs` → a public `Noto Sans Regular` glyph server (the font the style uses)
 
 ## Notes

@@ -83,7 +83,8 @@ async function main() {
     // The source lives in the template; repoint it at our PMTiles. encoding:"mlt"
     // tells MapLibre (>=5.12) to decode MapLibre Tile vector data instead of MVT.
     style.sources.chart = { type: 'vector', url: PMTILES, ...(encoding ? { encoding } : {}) };
-    style.sprite = SPRITE;
+    // Two sheets: the symbols, and the area fill patterns as the sheet "pat".
+    style.sprite = [{ id: 'default', url: SPRITE }, { id: 'pat', url: SPRITE + '-pat' }];
     style.glyphs = GLYPHS;
     return style;
   };

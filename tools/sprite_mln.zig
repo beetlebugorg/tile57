@@ -9,7 +9,8 @@ const emitSpriteMln = common.emitSpriteMln;
 
 /// `sprite-mln <portrayal-catalog-dir> -o <out-dir> [--css daySvgStyle.css]` —
 /// emit the MapLibre-ready sprite (sprite-mln.{json,png} + @2x): pivot-centred
-/// symbols, ctr: bbox-centred variants, and pat: area-fill patterns.
+/// symbols, and its pattern sheet (sprite-mln-pat.{json,png} + @2x): the
+/// area-fill patterns. Both sheets name each image by its bare S-101 ID.
 pub fn run(io: std.Io, a: std.mem.Allocator, args: []const [:0]const u8) !void {
     var catalog: ?[]const u8 = null;
     var out: ?[]const u8 = null;

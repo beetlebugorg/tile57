@@ -33,7 +33,7 @@ command tile57_bake_sprite_mln {
     synopsis {tile57_status tile57_bake_sprite_mln(const char *catalog_dir, double pixel_ratio, tile57_scheme scheme, tile57_assets *out, tile57_error *err);}
     summary {Makes the MapLibre sprite atlas: one PNG of all symbols, each cell centered on the pivot of its symbol, and its JSON index.}
     description {
-        Only `sprite_json` and `sprite_png` are set. The JSON is `{name:{x,y,width,height,pixelRatio}}`.
+        Only `sprite_json` and `sprite_png` are set. The JSON is `{name:{x,y,width,height,pixelRatio}}`. Each name is the bare S-101 ID of the symbol. The area fill patterns are a separate sheet: see `tile57_bake_sprite_patterns`.
 
         PIXEL_RATIO is the density of the display (1, or 2 for HiDPI). The cells have that many device pixels for each reference pixel. The size on the screen does not change. A host of the GPU scene must give the same value to `tile57_chart_gpu_scene`. 0 means 1.
 
@@ -48,13 +48,46 @@ command tile57_bake_sprite_mln {
     zig {
         function {tile57.sprite.spriteMln}
         errors tile57.sprite.spriteMln {NoSpaceLeft OutOfMemory PngEncode}
-        synopsis {pub fn sprite.spriteMln(a: std.mem.Allocator, symbols: []const SvgSrc, fills: []const AreaFillSrc, css_data: []const u8, soundings: []const []const u8, ratio: f64) !Atlas}
-        description {The call makes the MapLibre sprite atlas from the SVG symbols, the area fills, and the CSS of the catalogue, at the display density RATIO. `Atlas` has the fields `png` and `json`. Use an arena for A.}
+        synopsis {pub fn sprite.spriteMln(a: std.mem.Allocator, symbols: []const SvgSrc, css_data: []const u8, soundings: []const []const u8, ratio: f64) !Atlas}
+        description {The call makes the MapLibre sprite atlas from the SVG symbols and the CSS of the catalogue, at the display density RATIO. `Atlas` has the fields `png` and `json`. Use an arena for A.}
         code {
-            fn sprite(symbols: []const tile57.sprite.SvgSrc, fills: []const tile57.sprite.AreaFillSrc, css: []const u8) !void {
+            fn sprite(symbols: []const tile57.sprite.SvgSrc, css: []const u8) !void {
                 var arena = std.heap.ArenaAllocator.init(gpa);
                 defer arena.deinit();
-                const atlas = try tile57.sprite.spriteMln(arena.allocator(), symbols, fills, css, &.{}, 2.0);
+                const atlas = try tile57.sprite.spriteMln(arena.allocator(), symbols, css, &.{}, 2.0);
+                std.debug.print("{d}x{d}\n", .{ atlas.width, atlas.height });
+            }
+        }
+    }
+}
+
+command tile57_bake_sprite_patterns {
+    group {c:Style and assets}
+    synopsis {tile57_status tile57_bake_sprite_patterns(const char *catalog_dir, double pixel_ratio, tile57_scheme scheme, tile57_assets *out, tile57_error *err);}
+    summary {Makes the pattern sheet of the MapLibre sprite: one PNG of all area fill patterns, each cell a seamless tile, and its JSON index.}
+    description {
+        Only `pattern_json` and `pattern_png` are set. The JSON is `{name:{x,y,width,height,pixelRatio}}`. Each name is the bare S-101 ID of the area fill.
+
+        A style from `tile57_style_build` names this sheet as the sheet `pat` of its sprite array, so a fill pattern `pat:DIAMOND1` is the image `DIAMOND1` of this sheet. An area fill and a symbol can have the same ID: the two sheets keep them apart.
+
+        The tiles have one density on every display, so a pattern repeats at the same period. PIXEL_RATIO sets the width of the atlas only. SCHEME selects the palette of the artwork.
+    }
+    argument pixel_ratio { summary {The density of the display. 0 means 1.} }
+    argument scheme { summary {The palette of the artwork: day, dusk, or night.} }
+    returns {The atlas in `*out`. Free it with `tile57_assets_free`.}
+    status TILE57_ERR_BADARG {OUT is NULL.}
+    status TILE57_ERR_IO {The call cannot read CATALOG_DIR.}
+    see {tile57_bake_sprite_mln {tile57 sprite-mln}}
+    zig {
+        function {tile57.sprite.spritePatterns}
+        errors tile57.sprite.spritePatterns {NoSpaceLeft OutOfMemory PngEncode}
+        synopsis {pub fn sprite.spritePatterns(a: std.mem.Allocator, symbols: []const SvgSrc, fills: []const AreaFillSrc, css_data: []const u8, ratio: f64) !Atlas}
+        description {The call makes the pattern sheet from the SVG symbols, the area fills, and the CSS of the catalogue. `Atlas` has the fields `png` and `json`. Use an arena for A.}
+        code {
+            fn patterns(symbols: []const tile57.sprite.SvgSrc, fills: []const tile57.sprite.AreaFillSrc, css: []const u8) !void {
+                var arena = std.heap.ArenaAllocator.init(gpa);
+                defer arena.deinit();
+                const atlas = try tile57.sprite.spritePatterns(arena.allocator(), symbols, fills, css, 1.0);
                 std.debug.print("{d}x{d}\n", .{ atlas.width, atlas.height });
             }
         }

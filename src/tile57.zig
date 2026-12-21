@@ -280,6 +280,7 @@ pub const sprite = struct {
     pub const mlnPpm = mod.mlnPpm;
     pub const spriteMln = mod.spriteMln;
     pub const spriteMlnOpts = mod.spriteMlnOpts;
+    pub const spritePatterns = mod.spritePatterns;
     pub const RunImage = mod.RunImage;
     pub const renderSymbolRun = mod.renderSymbolRun;
     pub const parseSymbol = mod.parseSymbol;

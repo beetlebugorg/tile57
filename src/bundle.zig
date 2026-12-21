@@ -238,9 +238,17 @@ pub fn readFills(io: std.Io, a: std.mem.Allocator, catalog_dir: []const u8) ![]s
 // AreaFills + palette CSS. Mirrors the old scripts/build_sprite.py, in Zig.
 pub fn spriteMlnBytes(io: std.Io, a: std.mem.Allocator, catalog_dir: []const u8, css_name: []const u8, soundings: []const []const u8, ratio: f64) !sprite.Atlas {
     const symbols = try readSymbols(io, a, catalog_dir);
+    const css = try readCss(io, a, catalog_dir, css_name);
+    return sprite.spriteMln(a, symbols, css, soundings, ratio);
+}
+
+// Build the pattern sheet of the MapLibre sprite (sprite-pat): the area fills,
+// named by bare ID, for the sheet "pat" of the style's sprite array.
+pub fn spritePatternsBytes(io: std.Io, a: std.mem.Allocator, catalog_dir: []const u8, css_name: []const u8, ratio: f64) !sprite.Atlas {
+    const symbols = try readSymbols(io, a, catalog_dir);
     const fills = try readFills(io, a, catalog_dir);
     const css = try readCss(io, a, catalog_dir, css_name);
-    return sprite.spriteMln(a, symbols, fills, css, soundings, ratio);
+    return sprite.spritePatterns(a, symbols, fills, css, ratio);
 }
 
 /// Render one comma-joined symbol run (sounding digit stack) to a
@@ -256,18 +264,26 @@ pub fn symbolRunImage(io: std.Io, a: std.mem.Allocator, catalog_dir: []const u8,
     return sprite.renderSymbolRun(a, symbols, css, run, ratio);
 }
 
-// Emit sprite-mln.{json,png} + identical @2x copies (MapLibre requests @2x on
+// Emit sprite-mln.{json,png} and its pattern sheet sprite-mln-pat.{json,png},
+// each + identical @2x copies (MapLibre requests @2x on
 // HiDPI; a missing @2x sheet fails the whole sprite load).
 pub fn emitSpriteMln(io: std.Io, a: std.mem.Allocator, catalog_dir: []const u8, css_name: []const u8, out_dir: []const u8, base: []const u8, soundings: []const []const u8) !sprite.Atlas {
     // The MapLibre style pipeline bakes the base (1x) sheet; @2x is a separate
     // (currently identical) copy the loader requires.
+    // The pattern sheet goes beside it as BASE-pat: the style names it so
+    // (maplibre.zig, the sheet "pat" of the sprite array).
     const atlas = try spriteMlnBytes(io, a, catalog_dir, css_name, soundings, 1.0);
-    for ([_][]const u8{ "", "@2x" }) |suffix| {
-        const jn = try std.fmt.allocPrint(a, "{s}{s}.json", .{ base, suffix });
-        const pn = try std.fmt.allocPrint(a, "{s}{s}.png", .{ base, suffix });
-        try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = try std.fs.path.join(a, &.{ out_dir, jn }), .data = atlas.json });
-        try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = try std.fs.path.join(a, &.{ out_dir, pn }), .data = atlas.png });
-    }
+    const pat = try spritePatternsBytes(io, a, catalog_dir, css_name, 1.0);
+    const sheets = [_]struct { base: []const u8, atlas: sprite.Atlas }{
+        .{ .base = base, .atlas = atlas },
+        .{ .base = try std.fmt.allocPrint(a, "{s}-pat", .{base}), .atlas = pat },
+    };
+    for (sheets) |sh| for ([_][]const u8{ "", "@2x" }) |suffix| {
+        const jn = try std.fmt.allocPrint(a, "{s}{s}.json", .{ sh.base, suffix });
+        const pn = try std.fmt.allocPrint(a, "{s}{s}.png", .{ sh.base, suffix });
+        try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = try std.fs.path.join(a, &.{ out_dir, jn }), .data = sh.atlas.json });
+        try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = try std.fs.path.join(a, &.{ out_dir, pn }), .data = sh.atlas.png });
+    };
     return atlas;
 }
 

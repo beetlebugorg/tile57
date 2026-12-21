@@ -1738,6 +1738,16 @@ tile57_status tile57_bake_assets(const char *catalog_dir, tile57_assets *out,
 tile57_status tile57_bake_sprite_mln(const char *catalog_dir, double pixel_ratio,
                                      tile57_scheme scheme,
                                      tile57_assets *out, tile57_error *err);
+/* The pattern sheet of the MapLibre sprite: one seamless tile for each S-101
+ * area fill, named by its bare ID, in pattern_json / pattern_png (only those
+ * two fields are set). A style names it as the sheet "pat" of its sprite
+ * array, so a fill-pattern of "pat:DIAMOND1" is the image DIAMOND1 here. The
+ * tiles have a fixed density, so a pattern repeats at the same period on each
+ * display; pixel_ratio scales the atlas width only. Same arguments as
+ * tile57_bake_sprite_mln. Free with tile57_assets_free. */
+tile57_status tile57_bake_sprite_patterns(const char *catalog_dir, double pixel_ratio,
+                                          tile57_scheme scheme,
+                                          tile57_assets *out, tile57_error *err);
 /* Render ONE comma-joined symbol run (a sounding digit stack such as
  * "SOUNDG11,SOUNDG53") to a pivot-centred RGBA image at pixel_ratio, coloured
  * for `scheme`. The runtime path behind a map client's missing-image event: a

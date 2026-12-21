@@ -1741,8 +1741,6 @@ fn buildGpuAtlases(a: std.mem.Allocator, ratio: f64) !struct { sprites: render.g
     }
     const sym_srcs = try a.alloc(sprite.SvgSrc, embedded_assets.symbols.len);
     for (embedded_assets.symbols, 0..) |e, i| sym_srcs[i] = .{ .id = e.name, .svg = e.bytes };
-    const fill_srcs = try a.alloc(sprite.AreaFillSrc, embedded_assets.areafills.len);
-    for (embedded_assets.areafills, 0..) |e, i| fill_srcs[i] = .{ .id = e.name, .xml = e.bytes };
 
     // sprite atlas: reuse the same builder tile57_bake_sprite_mln does at the
     // SAME display ratio, so the cell rects are byte-for-byte the layout the
@@ -1753,7 +1751,7 @@ fn buildGpuAtlases(a: std.mem.Allocator, ratio: f64) !struct { sprites: render.g
     // The ppm must be the one the cells were rasterized at: render/gpu.zig
     // sizes a sprite quad as cell px x scale/ppm, so a mismatch draws every
     // symbol, sounding and linestyle brick at the ratio between the two.
-    var atlas = try sprite.spriteMlnOpts(a, sym_srcs, fill_srcs, css_data, &[_][]const u8{}, ratio, false);
+    var atlas = try sprite.spriteMlnOpts(a, sym_srcs, css_data, &[_][]const u8{}, ratio, false);
     var sprites = render.gpu.SpriteAtlas{ .width = atlas.width, .height = atlas.height, .ppm = @floatCast(sprite.mlnPpm(ratio)) };
     var cit = atlas.cells.iterator();
     while (cit.next()) |e| {

@@ -2047,6 +2047,28 @@ export fn tile57_bake_sprite_mln(catalog_dir: ?[*:0]const u8, pixel_ratio: f64, 
     return OK;
 }
 
+/// The pattern sheet of the MapLibre sprite: one seamless tile for each area
+/// fill, named by its bare S-101 ID, in the pattern_* fields. A style names it
+/// as the sheet "pat" of its sprite array. Same shape as tile57_bake_sprite_mln.
+/// Free with tile57_assets_free. See tile57.h.
+export fn tile57_bake_sprite_patterns(catalog_dir: ?[*:0]const u8, pixel_ratio: f64, scheme: c_int, out: ?*CAssets, err: ?*CError) callconv(.c) c_int {
+    const o = out orelse return failWith(err, .badarg, "out must not be null");
+    o.* = .{};
+    const io = sharedIo();
+    var arena = std.heap.ArenaAllocator.init(gpa);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const cd = spanOpt(catalog_dir) orelse "";
+    if (pixel_ratio > MAX_PIXEL_RATIO) return failWith(err, .badarg, bad_ratio);
+    const ratio = if (pixel_ratio > 0) pixel_ratio else 1;
+    const pat = bundle.spritePatternsBytes(io, a, cd, svgCssFor(scheme), ratio) catch |e| return fail(err, e);
+    fillAssets(o, "", "", "", "", pat.json, pat.png) catch |e| {
+        tile57_assets_free(o);
+        return fail(err, e);
+    };
+    return OK;
+}
+
 /// Render one comma-joined symbol run (a sounding digit stack like
 /// "SOUNDG11,SOUNDG53") to a pivot-centred RGBA image at `pixel_ratio`, in
 /// the palette of `scheme`. The runtime path behind MapLibre's missing-image
