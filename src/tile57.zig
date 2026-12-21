@@ -90,6 +90,8 @@ pub const enc = struct {
     pub const check = w.check;
     /// The cell of the reader as the input of `writeCell`.
     pub const fromReader = w.fromReader;
+    /// The role of a feature pointer (RIND), for `Builder.relate`.
+    pub const Rind = w.Rind;
 };
 
 // ---- Bake: charts -> per-chart PMTiles archives ----------------------------
