@@ -38,6 +38,9 @@ const compose_mod = @import("compose"); // the runtime compositor (compose-backe
 const zipsrc = @import("zipsrc"); // charts read straight out of a .zip
 const auxfiles = @import("auxfiles"); // the text and pictures a cell points at
 const raster_pkg = @import("raster"); // picture charts, for the inventory probe
+/// The symbology of the catalogue, one item at a time (the sheet and the
+/// symbology PNGs).
+pub const symbology = @import("render/symbology.zig");
 
 // lua_shim.c is compiled into every binary that links the portray module, and
 // it references 30 symbols exported from portray.zig, s101/catalogue.zig and
@@ -73,7 +76,7 @@ var shared_colors: render.resolve.Colors = undefined;
 const ColorsError = @typeInfo(@typeInfo(@TypeOf(render.resolve.Colors.init)).@"fn".return_type.?).error_union.error_set;
 var shared_colors_err: ?ColorsError = null;
 
-fn sharedColors() !*render.resolve.Colors {
+pub fn sharedColors() !*render.resolve.Colors {
     while (colors_state.load(.acquire) != 2) {
         if (colors_state.cmpxchgStrong(@as(u8, 0), @as(u8, 1), .acquire, .monotonic) == null) {
             // TILE57_COLORPROFILE (via the C shim) overrides the embedded profile —
@@ -107,7 +110,7 @@ var shared_stores: [3]?*sprite.CatalogStore = .{ null, null, null };
 const StoreError = @typeInfo(@typeInfo(@TypeOf(viewSymbolStore)).@"fn".return_type.?).error_union.error_set;
 var shared_store_err: [3]?StoreError = .{ null, null, null };
 
-fn sharedStore(palette: render.resolve.PaletteId) !*sprite.CatalogStore {
+pub fn sharedStore(palette: render.resolve.PaletteId) !*sprite.CatalogStore {
     const i: usize = @backingInt(palette);
     while (store_state[i].load(.acquire) != 2) {
         if (store_state[i].cmpxchgStrong(@as(u8, 0), @as(u8, 1), .acquire, .monotonic) == null) {

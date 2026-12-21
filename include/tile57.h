@@ -1887,6 +1887,61 @@ tile57_status tile57_style_template(tile57_scheme scheme, const char *source_til
                                     uint8_t tile_encoding,
                                     uint8_t **out, size_t *out_len, tile57_error *err);
 
+/* ---- The symbology of the portrayal catalogue ----------------------------
+ *
+ * The items of the portrayal catalogue in the library, one at a time: the
+ * symbols, the line styles, the area fill patterns, and the colour tokens.
+ * tile57_symbology_list gives every item as JSON. tile57_symbology_png draws
+ * one item with the pixel path of the engine, the path of the chart views.
+ * The calls keep no state, and any thread can make them. */
+
+typedef enum {
+    TILE57_SYMBOLOGY_SYMBOL = 0,
+    TILE57_SYMBOLOGY_LINESTYLE = 1,
+    TILE57_SYMBOLOGY_PATTERN = 2
+} tile57_symbology_kind;
+
+/* How tile57_symbology_png draws one item. Start from
+ * tile57_symbology_params_defaults: the item at its true size on a 256 x 256
+ * box, in the day palette, on NODTA. */
+typedef struct tile57_symbology_params {
+    tile57_scheme palette;   /* the palette: day, dusk, or night */
+    uint32_t px_w, px_h;     /* the box, in CSS px: 1 to 4096 */
+    bool pivot;              /* symbol: draw the pivot as a red cross */
+    bool bbox;               /* symbol: draw the extent of the drawing */
+    double pixel_ratio;      /* device px in one CSS px: above 0, at most 16 */
+    double scale;            /* the size relative to the true size: above 0, at most 64 */
+    double rotation_deg;     /* symbol: clockwise rotation about the pivot */
+    double curve;            /* line style: the arc height over the chord, -1 to 1 */
+    double angle_deg;        /* line style: the direction, clockwise from east */
+    double phase_x, phase_y; /* pattern: the lattice origin, in CSS px */
+    const char *ground;      /* a colour token for the ground, or NULL for NODTA */
+} tile57_symbology_params;
+
+/* Fill `p` with the defaults. NULL does nothing. */
+void tile57_symbology_params_defaults(tile57_symbology_params *p);
+
+/* Every item of the catalogue as JSON, sorted by ID:
+ *   {"px_per_mm":N, "symbols":[{"id","desc","bounds":[x0,y0,x1,y1]}],
+ *    "linestyles":[{"id","desc"}], "patterns":[{"id","desc"}],
+ *    "colors":{"day":[{"token","desc","hex","rgb":[r,g,b]}],"dusk":[...],"night":[...]}}
+ * px_per_mm is the CSS px in one mm of an item at scale 1. `bounds` is the
+ * extent of the drawing of a symbol about its pivot, in mm.
+ * Free *out with tile57_free. */
+tile57_status tile57_symbology_list(uint8_t **out, size_t *out_len, tile57_error *err);
+
+/* The PNG of one item. The PNG is px_w * pixel_ratio by px_h * pixel_ratio
+ * device px. A symbol has its pivot so that the drawing and the pivot sit in
+ * the middle. A line style goes through the middle of the box. A pattern
+ * fills the box. NULL `p` gives the defaults. An ID that the catalogue does
+ * not have gives TILE57_OK with *out NULL. TILE57_ERR_BADARG: an argument is
+ * NULL, `kind` or `palette` is not a value of its enum, a number is not
+ * finite or is out of its range, or `ground` is empty or longer than 16
+ * bytes. TILE57_ERR_RENDER: the drawing fails. Free *out with tile57_free. */
+tile57_status tile57_symbology_png(tile57_symbology_kind kind, const char *id,
+                                   const tile57_symbology_params *p,
+                                   uint8_t **out, size_t *out_len, tile57_error *err);
+
 /* ======================================================================== *
  * 7. Util
  * ======================================================================== */

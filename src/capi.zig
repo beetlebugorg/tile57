@@ -1873,6 +1873,89 @@ export fn tile57_colortables_default(out: ?*?[*]u8, out_len: ?*usize, err: ?*CEr
     return exportOut(err, o, n, json);
 }
 
+// ---- symbology ---------------------------------------------------------------
+
+// Mirrors tile57_symbology_params in tile57.h.
+const CSymbologyParams = extern struct {
+    palette: u32,
+    px_w: u32,
+    px_h: u32,
+    pivot: bool,
+    bbox: bool,
+    pixel_ratio: f64,
+    scale: f64,
+    rotation_deg: f64,
+    curve: f64,
+    angle_deg: f64,
+    phase_x: f64,
+    phase_y: f64,
+    ground: ?[*:0]const u8,
+};
+
+const MAX_GROUND_LEN = 16;
+
+export fn tile57_symbology_params_defaults(cp: ?*CSymbologyParams) callconv(.c) void {
+    const o = cp orelse return;
+    const d = chart.symbology.Params{};
+    o.* = .{
+        .palette = @backingInt(d.palette),
+        .px_w = d.px_w,
+        .px_h = d.px_h,
+        .pivot = d.pivot,
+        .bbox = d.bbox,
+        .pixel_ratio = d.pixel_ratio,
+        .scale = d.scale,
+        .rotation_deg = d.rotation_deg,
+        .curve = d.curve,
+        .angle_deg = d.angle_deg,
+        .phase_x = d.phase_x,
+        .phase_y = d.phase_y,
+        .ground = null,
+    };
+}
+
+export fn tile57_symbology_list(out: ?*?[*]u8, out_len: ?*usize, err: ?*CError) callconv(.c) c_int {
+    const o, const n = bytesOut(out, out_len) catch return failWith(err, .badarg, bad_out);
+    const json = chart.symbology.list(gpa) catch |e| return fail(err, e);
+    return exportOut(err, o, n, json);
+}
+
+export fn tile57_symbology_png(
+    kind: u32,
+    id: ?[*:0]const u8,
+    cp: ?*const CSymbologyParams,
+    out: ?*?[*]u8,
+    out_len: ?*usize,
+    err: ?*CError,
+) callconv(.c) c_int {
+    const o, const n = bytesOut(out, out_len) catch return failWith(err, .badarg, bad_out);
+    const k = std.enums.fromInt(chart.symbology.Kind, kind) orelse return failWith(err, .badarg, "kind is not a tile57_symbology_kind");
+    const idp = id orelse return failWith(err, .badarg, "id must not be null");
+    var p = chart.symbology.Params{};
+    if (cp) |c| {
+        p.palette = std.enums.fromInt(chart.symbology.Palette, c.palette) orelse return failWith(err, .badarg, "palette is not a tile57_scheme");
+        p.px_w = c.px_w;
+        p.px_h = c.px_h;
+        p.pivot = c.pivot;
+        p.bbox = c.bbox;
+        p.pixel_ratio = c.pixel_ratio;
+        p.scale = c.scale;
+        p.rotation_deg = c.rotation_deg;
+        p.curve = c.curve;
+        p.angle_deg = c.angle_deg;
+        p.phase_x = c.phase_x;
+        p.phase_y = c.phase_y;
+        if (c.ground) |g| {
+            const len = std.mem.indexOfSentinel(u8, 0, g);
+            if (len == 0 or len > MAX_GROUND_LEN) return failWith(err, .badarg, "ground is not a colour token");
+            p.ground = g[0..len];
+        }
+    }
+    chart.symbology.check(p) catch return failWith(err, .badarg, "a symbology parameter is out of range");
+    const bytes = (chart.symbology.png(gpa, .{ .kind = k, .id = std.mem.span(idp) }, p) catch |e| return fail(err, e)) orelse return OK;
+    return exportOut(err, o, n, bytes);
+}
+
 // All portrayal assets in memory. Mirrors tile57_assets in tile57.h; each non-null
 // field is a gpa-owned buffer freed by tile57_assets_free (via chart.freeBytes).
 const CAssets = extern struct {

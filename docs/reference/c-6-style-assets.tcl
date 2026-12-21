@@ -372,3 +372,113 @@ command tile57_style_template {
         }
     }
 }
+
+command tile57_symbology_params_defaults {
+    group {c:Style and assets}
+    synopsis {void tile57_symbology_params_defaults(tile57_symbology_params *p);}
+    summary {Fills a `tile57_symbology_params` with the defaults: one item at its true size on a 256 x 256 box, in the day palette, on NODTA.}
+    description {
+        The struct tells `tile57_symbology_png` how to draw one item of the catalogue. Start from the defaults and change the fields that your user interface sets. NULL does nothing.
+    }
+    code c {
+        tile57_symbology_params p;
+        tile57_symbology_params_defaults(&p);
+        p.palette = TILE57_SCHEME_NIGHT;
+        p.pixel_ratio = 2.0;
+        p.ground = "DEPDW";
+    }
+    see {tile57_symbology_png}
+    zig {
+        synopsis {pub const symbology.Params = struct { palette, px_w, px_h, pixel_ratio, scale, rotation_deg, pivot, bbox, curve, angle_deg, phase_x, phase_y, ground }}
+        description {`tile57.symbology.Params{}` has the defaults of `tile57_symbology_params_defaults`. The fields have the names of the fields of `tile57_symbology_params`. `ground` is a `?[]const u8`.}
+        code {
+            fn nightParams() tile57.symbology.Params {
+                return .{ .palette = .night, .pixel_ratio = 2, .ground = "DEPDW" };
+            }
+        }
+    }
+}
+
+command tile57_symbology_list {
+    group {c:Style and assets}
+    synopsis {tile57_status tile57_symbology_list(uint8_t **out, size_t *out_len, tile57_error *err);}
+    summary {Gives every symbol, line style, area fill pattern, and colour token of the catalogue in the library, as JSON.}
+    description {
+        The items are sorted by ID. Each symbol, line style, and pattern has its ID and its description. Each symbol also has the extent of its drawing about its pivot, in mm. Each colour token has its description, its hex value, and its RGB value in each palette:
+
+        ```json
+        {"px_per_mm": 2.83,
+         "symbols": [{"id": "BOYCAN11", "desc": "can buoy green", "bounds": [-3.04, -3.51, 3.44, 0.75]}],
+         "linestyles": [{"id": "ACHARE51", "desc": "boundary of an anchorage area"}],
+         "patterns": [{"id": "DIAMOND1", "desc": "area of depth less than the safety contour"}],
+         "colors": {"day": [{"token": "CHBLK", "desc": "Chart black", "hex": "#000000", "rgb": [0, 0, 0]}],
+                    "dusk": [], "night": []}}
+        ```
+
+        `px_per_mm` is the number of px in one mm of an item at scale 1.
+    }
+    code c {
+        uint8_t *json = NULL;
+        size_t n = 0;
+        if (tile57_symbology_list(&json, &n, NULL) == TILE57_OK) tile57_free(json);
+    }
+    returns {The JSON in `*out` and `*out_len`. Free it with `tile57_free`.}
+    status TILE57_ERR_BADARG {An argument is NULL.}
+    see {tile57_symbology_png tile57_colortables_default {tile57 sheet}}
+    zig {
+        function {tile57.symbology.list}
+        errors tile57.symbology.list {OutOfMemory}
+        synopsis {pub fn symbology.list(alloc: std.mem.Allocator) ![]u8}
+        description {The call gives the JSON of the C function.}
+        code {
+            fn items() !void {
+                const json = try tile57.symbology.list(gpa);
+                defer gpa.free(json);
+            }
+        }
+    }
+}
+
+command tile57_symbology_png {
+    group {c:Style and assets}
+    synopsis {tile57_status tile57_symbology_png(tile57_symbology_kind kind, const char *id, const tile57_symbology_params *p, uint8_t **out, size_t *out_len, tile57_error *err);}
+    summary {Draws one symbol, line style, or area fill pattern of the catalogue in the library as a PNG.}
+    description {
+        The call draws the item with the pixel path of the chart views, the same code as `tile57 sheet`. The PNG is `px_w * pixel_ratio` by `px_h * pixel_ratio` px. The box has the colour of the token `ground`, or NODTA.
+
+        - A symbol has its pivot so that the drawing and the pivot sit in the middle of the box. `rotation_deg` turns it about the pivot. `pivot` and `bbox` draw the pivot and the extent of the drawing.
+        - A line style goes through the middle of the box, in the direction `angle_deg`, to 12 px from the edge. `curve` bends it into an arc.
+        - A pattern fills the box. Its lattice starts at `phase_x`, `phase_y`.
+
+        `scale` sets the size relative to the true size. An ID that the catalogue does not have gives `TILE57_OK` with `*out` NULL.
+    }
+    argument kind { summary {`TILE57_SYMBOLOGY_SYMBOL`, `TILE57_SYMBOLOGY_LINESTYLE`, or `TILE57_SYMBOLOGY_PATTERN`.} }
+    argument id { summary {The ID of the item, for example `BOYCAN11`.} }
+    argument p { summary {The parameters, or NULL for the defaults of `tile57_symbology_params_defaults`.} }
+    code c {
+        tile57_symbology_params p;
+        tile57_symbology_params_defaults(&p);
+        p.scale = 2.0;
+        p.pivot = true;
+        uint8_t *png = NULL;
+        size_t n = 0;
+        if (tile57_symbology_png(TILE57_SYMBOLOGY_SYMBOL, "BOYCAN11", &p, &png, &n, NULL) == TILE57_OK && png)
+            tile57_free(png);
+    }
+    returns {The PNG in `*out` and `*out_len`, or NULL and 0 for an unknown ID. Free it with `tile57_free`.}
+    status TILE57_ERR_BADARG {An argument is NULL; `kind` or `palette` is not a value of its enum; a number is not finite; `px_w` or `px_h` times `pixel_ratio` is not 1 to 4096; `pixel_ratio` is not above 0 and at most 16; `scale` is not above 0 and at most 64; `curve` is not -1 to 1; or `ground` is empty or longer than 16 bytes.}
+    status TILE57_ERR_RENDER {The drawing fails.}
+    see {tile57_symbology_params_defaults tile57_symbology_list {tile57 sheet}}
+    zig {
+        function {tile57.symbology.png}
+        errors tile57.symbology.png {InvalidParams OutOfMemory RenderFailed}
+        synopsis {pub fn symbology.png(alloc: std.mem.Allocator, item: Item, p: Params) !?[]u8}
+        description {The call gives the PNG of the C function, or null for an unknown ID. `tile57.symbology.check` checks the parameters with the rules of the C function.}
+        code {
+            fn buoy() !void {
+                const png = try tile57.symbology.png(gpa, .{ .kind = .symbol, .id = "BOYCAN11" }, .{ .scale = 2, .pivot = true }) orelse return;
+                defer gpa.free(png);
+            }
+        }
+    }
+}

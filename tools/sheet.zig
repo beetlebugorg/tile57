@@ -16,9 +16,9 @@ const bundle = @import("bundle");
 const style = @import("style");
 const catalog_embed = @import("catalog");
 const common = @import("common.zig");
+const symbology = @import("chart").symbology;
 
 const rs = render.surface;
-const linestyle = engine.scene.linestyle;
 const tile = engine.tile;
 const SYMBOL_SCALE = render.sndfrm.SYMBOL_SCALE;
 
@@ -251,33 +251,20 @@ fn drawSymbols(s: *Sheet, srcs: []const sprite.SvgSrc, stats: *Stats) !void {
             continue;
         };
         stats.symbols += 1;
-        // The extent of the drawing about the pivot, in mm. Some pivots lie
-        // outside the drawing (AIRARE02P: 18 mm below and right of it), so
-        // the cell fits the union of the drawing and the pivot.
-        const b = render.symbols.bounds(sym, 1.0) orelse [4]f64{ -1, -1, 1, 1 };
-        const u = [4]f64{ @min(b[0], 0), @min(b[1], 0), @max(b[2], 0), @max(b[3], 0) };
-        const w_pt = (u[2] - u[0]) * PT_PER_MM;
-        const h_pt = (u[3] - u[1]) * PT_PER_MM;
-        const fit = @min(1.0, @min((cell_w - 16) / @max(w_pt, 1e-3), (area_h - 12) / @max(h_pt, 1e-3)));
-        const k = PT_PER_MM * fit;
-        // Place the pivot so that the union sits in the middle of the area.
-        const px = cx + cell_w / 2 - (u[0] + u[2]) / 2 * k;
-        const py = cy + area_h / 2 - (u[1] + u[3]) / 2 * k;
-        try s.rect(px + b[0] * k, py + b[1] * k, (b[2] - b[0]) * k, (b[3] - b[1]) * k, null, GREY, 0);
+        // The pivot goes so that the drawing and the pivot sit in the middle
+        // of the area.
+        const f = symbology.fitSymbol(sym, cx + cell_w / 2, cy + area_h / 2, cell_w - 16, area_h - 12, PT_PER_MM);
+        const b = f.b;
+        const k = f.k;
+        const fit = f.fit;
+        try s.rect(f.px + b[0] * k, f.py + b[1] * k, (b[2] - b[0]) * k, (b[3] - b[1]) * k, null, GREY, 0);
         const sf = s.surf();
         const m = Sheet.meta;
         try sf.beginFeature(&m);
-        try sf.drawSymbol(src.id, Sheet.pt(px, py), 0, SYMBOL_SCALE * fit, false, .point, null);
+        try sf.drawSymbol(src.id, Sheet.pt(f.px, f.py), 0, SYMBOL_SCALE * fit, false, .point, null);
         try sf.endFeature();
         // The pivot: a small red cross, drawn over the symbol.
-        const arm = 3.0;
-        const h = [_]rs.TilePoint{ Sheet.pt(px - arm, py), Sheet.pt(px + arm, py) };
-        const v = [_]rs.TilePoint{ Sheet.pt(px, py - arm), Sheet.pt(px, py + arm) };
-        const lines = [_][]const rs.TilePoint{ &h, &v };
-        const top_meta = rs.FeatureMeta{ .display_category = 0, .display_priority = 99 };
-        try sf.beginFeature(&top_meta);
-        try sf.strokeLine(RED, 0.5, .solid, &lines, null);
-        try sf.endFeature();
+        try symbology.drawPivot(sf, UNITS, f.px, f.py, 3.0, 0.5, RED);
         if (fit < 1.0) {
             var buf: [32]u8 = undefined;
             const note = try std.fmt.bufPrint(&buf, "shown at {d}%", .{@round(fit * 100)});
@@ -302,27 +289,13 @@ fn drawPatterns(s: *Sheet, fills: []const sprite.AreaFillSrc, stats: *Stats) !vo
         stats.patterns += 1;
         try s.text(f.id, x, y + side + 4, 8, .bold, "left", "top", BLACK);
         // The repeat cell at true size. A cell too large for 2 x 2 repeats
-        // in the box is drawn again at a smaller density.
-        const full = s.store.getPattern(f.id, @floatCast(PT_PER_MM)) orelse {
+        // in the box is drawn again at a smaller density. Each box starts on
+        // its own lattice, at the box corner.
+        const fit = try symbology.drawPatternBox(s.a, s.ps.?, s.store, f.id, UNITS, x, y, side, side, PT_PER_MM, PAT_MIN_REPEATS, x, y) orelse {
             try s.text("(cannot draw)", x + side / 2, y + side / 2, 7, .regular, "center", "middle", GREY);
             stats.patterns_blank += 1;
             continue;
         };
-        const big: f64 = @floatFromInt(@max(@max(full.w, full.h), 1));
-        const fit = @min(1.0, side / (PAT_MIN_REPEATS * big));
-        const cell = if (fit < 1.0) s.store.getPattern(f.id, @floatCast(PT_PER_MM * fit)) orelse full else full;
-        // A copy with its phase at the box corner: each box starts on its
-        // own lattice. The copy shares the pixels of the cell.
-        const phased = try s.a.create(render.canvas.Pattern);
-        phased.* = cell.*;
-        phased.ox = @intFromFloat(x);
-        phased.oy = @intFromFloat(y);
-        const ring = [_]rs.TilePoint{ Sheet.pt(x, y), Sheet.pt(x + side, y), Sheet.pt(x + side, y + side), Sheet.pt(x, y + side), Sheet.pt(x, y) };
-        const rings = [_][]const rs.TilePoint{&ring};
-        const m = Sheet.meta;
-        try s.surf().beginFeature(&m);
-        try s.ps.?.fillPatternCell(&rings, phased);
-        try s.surf().endFeature();
         try s.rect(x, y, side, side, null, GREY, 1);
         if (fit < 1.0) {
             const note = try std.fmt.allocPrint(s.a, "shown at {d}%", .{@round(fit * 100)});
@@ -342,26 +315,8 @@ fn drawLinestyles(s: *Sheet, srcs: []const style.LineStyleSrc, stats: *Stats) !v
         const y = top + @as(f64, @floatFromInt(slot)) * LINE_ROW + LINE_ROW / 2;
         try s.text(src.id, MARGIN, y, 8, .bold, "left", "middle", BLACK);
         stats.linestyles += 1;
-        const ps = s.ps.?;
-        if (linestyle.lookup(src.id)) |info| {
-            // The walk keeps an embedded symbol only inside one tile, so the
-            // sample is drawn in local units from an origin at its start.
-            ps.origin = .{ .x = @floatCast(x0), .y = @floatCast(y) };
-            defer ps.origin = .{ .x = 0, .y = 0 };
-            const sample = [_]tile.FPoint{ .{ .x = 0, .y = 0 }, .{ .x = len * UNITS, .y = 0 } };
-            const sf = s.surf();
-            const m = Sheet.meta;
-            try sf.beginFeature(&m);
-            try linestyle.drawComplexRun(s.a, &sample, 0, info, info.color_token, 1.0, true, sf);
-            try sf.endFeature();
-        } else {
-            // A style with no repeat interval: one stroke with its pen.
-            const parsed = style.parseLineStyle(s.a, src.xml) catch style.ParsedLine{};
-            const pen = if (parsed.pen_color.len > 0) parsed.pen_color else BLACK;
-            const w = @max(parsed.pen_width * PT_PER_MM, 0.9);
-            const line = [_]rs.TilePoint{ Sheet.pt(x0, y), Sheet.pt(x0 + len, y) };
-            try s.stroke(&line, w, pen);
-        }
+        const line = [_][2]f64{ .{ x0, y }, .{ x0 + len, y } };
+        try symbology.drawLinestyle(s.a, s.ps.?, UNITS, src.id, src.xml, &line, 1.0, PT_PER_MM, BLACK);
     }
 }
 
