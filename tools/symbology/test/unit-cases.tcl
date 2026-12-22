@@ -130,10 +130,10 @@ test cases-view-limit {
     # The picture has 3 px in place of 4, so the page enlarges it.
     set d [symbology::cases view 900 600 2 1 3]
     equal [list [dict get $d size] [dict get $d pixels] [dict get $d density]] {{900 600} {676 450} 1}
-    # The engine enlarges the symbols by 2^(levels - round(levels)).
+    # The symbols grow with the picture, between two whole zooms too.
     set l [dict get $d levels]
     cases-fixture::near [expr {pow(2, $l - 1)}] 3
-    cases-fixture::near [expr {[dict get $d scale] * pow(2, $l - round($l))}] 3
+    cases-fixture::near [dict get $d scale] 3
     # Below the limit, the picture is the full one.
     equal [dict get [symbology::cases view 900 600 1 1 3] pixels] {900 600}
 }
