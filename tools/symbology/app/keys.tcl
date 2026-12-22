@@ -3,6 +3,8 @@
 #
 #   symbology::keys::create            ;# the shell calls it once
 #   symbology::keys::region NAME       ;# the focus goes to a region; 0 when it hides
+#   symbology::keys::land              ;# the focus goes to the list, or to the
+#                                       # detail when the list hides
 #   symbology::keys::escape            ;# one level back
 #   symbology::keys::onescape CMD      ;# CMD runs first at Escape; 1 ends the key
 #   symbology::keys::group NAME ROWS   ;# a group of the help: {KEYS LABEL} rows
@@ -168,6 +170,14 @@ proc symbology::keys::Region {dir} {
     }
 }
 
+# The focus after an action that opens an item or closes a message: the
+# list, else the detail, else the header. A wide detail stays wide.
+proc symbology::keys::land {} {
+    foreach name {browse detail header} {
+        if {[region $name]} return
+    }
+}
+
 # A focus widget that hides gives the focus to its region, else to the
 # list, else to the header.
 proc symbology::keys::settle {} {
@@ -175,9 +185,7 @@ proc symbology::keys::settle {} {
     if {$f eq "" || $f eq "." || ![winfo exists $f] || [winfo viewable $f]} return
     set r [Of $f]
     if {$r eq "drawer"} {set r detail}
-    foreach name [list $r browse detail header] {
-        if {$name ne "" && [region $name]} return
-    }
+    if {$r eq "" || ![region $r]} land
 }
 
 # ---- Escape ---------------------------------------------------------------------
@@ -262,7 +270,7 @@ proc symbology::keys::Shut {w {return 1}} {
         focus -force $back($w)
     } else {
         focus -force .
-        region browse
+        land
     }
 }
 
@@ -420,5 +428,5 @@ proc symbology::keys::Go {} {
     focus -force .
     symbology::history::open $route
     update idletasks
-    region browse
+    land
 }

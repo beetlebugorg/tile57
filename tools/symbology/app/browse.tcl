@@ -5,7 +5,8 @@
 #   symbology::browse::widget TAB     ;# the list widget of a tab, or ""
 #   symbology::browse::ids            ;# kind -> the IDs, for symbology::route parse
 #   symbology::browse::item TAB ID    ;# the dict of one item, or ""
-#   symbology::browse::focus          ;# the focus goes to the selected item
+#   symbology::browse::focus          ;# the focus goes to the selected item;
+#                                      # a wide detail ends first
 #   symbology::browse::copy TEXT WHAT ;# puts TEXT on the clipboard, and says so
 #
 # The symbols and the patterns are grids, the line styles are rows
@@ -20,7 +21,8 @@
 # The best match is the first item. A line over the list has the count, and
 # a button for each other tab with a match. With no match, the detail shows
 # "No item matches". The selected item stays in the state, and it comes back
-# at the end of the search.
+# at the end of the search. A wide detail hides the list and the line of the
+# counts, so the first text of a search ends the wide detail.
 
 namespace eval symbology::browse {
     # Tab -> the kind of engine::list, the widget, the namespace of its
@@ -148,7 +150,16 @@ proc symbology::browse::CopyLink {} {
 proc symbology::browse::focus {} {
     set tab [symbology::state::get tab]
     if {[widget $tab] eq ""} {return 0}
+    Uncover
     return [Run $tab focus]
+}
+
+# The end of the wide detail, which hides the list. The layout runs now: a
+# hidden list has no size, so it cannot scroll to an item.
+proc symbology::browse::Uncover {} {
+    if {![symbology::splitter::wide .body.split]} return
+    symbology::shell::Wide
+    update idletasks
 }
 
 # ---- the state ----------------------------------------------------------------
@@ -249,6 +260,7 @@ proc symbology::browse::Search {} {
     variable query
     set tab [symbology::state::get tab]
     if {[widget $tab] eq ""} return
+    if {[string trim $query] ne ""} Uncover
     Filter
     Show
     if {[string trim $query] ne ""} {
@@ -367,7 +379,8 @@ proc symbology::browse::First {} {
     variable query
     set tab [symbology::state::get tab]
     if {[widget $tab] eq ""} return
-    Filter
+    # The key can come before the timer of the search.
+    Search
     if {[string trim $query] ne ""} {
         set id [lindex [dict get $found $tab] 0]
         if {$id eq ""} return
