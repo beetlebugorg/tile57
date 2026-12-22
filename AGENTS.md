@@ -91,7 +91,7 @@ Work:
 ## Commits and lands
 
 - Follow the commit rules in WRITING.md.
-- Add no attribution lines, co-author lines, or session links.
+- End each commit message with the line `Agent: NAME`, the name of the agent that made the change. End each issue, pull request, and comment of an agent with `— NAME`. Never name an AI model or its maker, and add no co-author lines and no session links. The author of a commit is the owner.
 - Stage explicit paths. Never use `git add -A`: `vendor/` has submodules, and `charts/` and `test/` hold large local data.
 - Do not push, add a remote, or make a tag, unless the user asks. A branch `land/NAME` and the lander are the exceptions: they are the way to main.
 - Start each issue with `tclsh tools/start.tcl N`. Continue parked work, never redo it. Park unfinished work as `park/N-NAME` with a note on the issue.
