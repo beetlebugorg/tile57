@@ -28,8 +28,9 @@
 //!
 //! The catalogue, the raw source data, and the compositor:
 //!
-//!   tile57::symbology list           ;# each item of the catalogue
+//!   tile57::symbology list           ;# each item; a pattern has its cell in mm
 //!   tile57::symbology png KIND ID ?-option value ...?
+//!                                    ;# BADARG over a limit or the pattern cap
 //!   tile57::enc charts PATH          ;# the charts of a cell or a folder
 //!   tile57::enc features ?-bytes? PATH|BYTES CLASSES ;# GeoJSON as a dict
 //!   tile57::compose open ?-partition BYTES? CHART ... ;# a handle command
@@ -731,8 +732,13 @@ fn cmdSymbology(it: *Interp, argv: []const Value, _: ?*Cmd) Error!Value {
             return it.failCode("TILE57 BADARG", "bad kind \"{s}\": must be symbol, linestyle, or pattern", .{ks});
         var p: symbology.Params = .{};
         if (argv.len == 5) try applyParams(it, &p, argv[4]);
-        const png = symbology.png(gpa, .{ .kind = kind, .id = try it.str(argv[3]) }, p) catch |e| switch (e) {
-            error.InvalidParams => return it.failCode("TILE57 BADARG", "a parameter is out of range", .{}),
+        const item = symbology.Item{ .kind = kind, .id = try it.str(argv[3]) };
+        const png = symbology.png(gpa, item, p) catch |e| switch (e) {
+            // The field and its limit, or the pattern, its cell, and the cap.
+            error.InvalidParams, error.PatternTooLarge => {
+                var buf: [256]u8 = undefined;
+                return it.failCode("TILE57 BADARG", "{s}", .{symbology.fault(&buf, item, p) orelse @errorName(e)});
+            },
             error.OutOfMemory => return error.OutOfMemory,
             else => return it.failCode("TILE57 RENDER", "the picture failed: {s}", .{@errorName(e)}),
         } orelse return Value.empty;
@@ -932,6 +938,33 @@ test "symbology: the list and a picture of one item" {
     _ = try evalOk(&it, "set p [tile57::symbology png symbol BOYCAN01 -palette night -size {48 32} -pivot 1]");
     try std.testing.expectEqualStrings("89504e47", try evalOk(&it, "binary encode hex [string range $p 0 3]"));
     try std.testing.expectEqualStrings("TILE57 BADARG", try evalOk(&it, "catch {tile57::symbology png symbol BOYCAN01 -scale 0} - o; dict get $o -errorcode"));
+}
+
+test "symbology: a pattern cell over the cap and a size over the limit are named errors" {
+    var it: Interp = undefined;
+    try it.init(std.testing.allocator);
+    defer it.deinit();
+    try register(&it, .{ .io = std.testing.io, .gpa = std.testing.allocator });
+    defer unregister(&it);
+    const cases = [_][3][]const u8{
+        .{ "pattern DIAMOND1 -scale 6 -size {296 296} -ratio 1", "TILE57 BADARG", "the cell of pattern DIAMOND1 is 383 x 734 px; the cap is 640 px" },
+        .{ "pattern DIAMOND1 -size {4097 10}", "TILE57 BADARG", "the width px_w is 4097 px; it must be 1 to 4096 px" },
+        .{ "symbol BOYCAN11 -size {2048 2048} -ratio 4", "TILE57 BADARG", "px_w * pixel_ratio is 8192 px; it must be 1 to 4096 px" },
+    };
+    for (cases) |cs| {
+        var buf: [256]u8 = undefined;
+        const cmd = try std.fmt.bufPrint(&buf, "list [catch {{tile57::symbology png {s}}} m o] [dict get $o -errorcode] $m", .{cs[0]});
+        const want = try std.fmt.allocPrint(std.testing.allocator, "1 {{{s}}} {{{s}}}", .{ cs[1], cs[2] });
+        defer std.testing.allocator.free(want);
+        try std.testing.expectEqualStrings(want, try evalOk(&it, cmd));
+    }
+    // The control: one scale step below, the pattern draws.
+    try std.testing.expectEqualStrings("89504e47", try evalOk(&it, "binary encode hex [string range [tile57::symbology png pattern DIAMOND1 -scale 5 -size {296 296}] 0 3]"));
+    // An unknown ID gives no bytes.
+    try std.testing.expectEqualStrings("0", try evalOk(&it, "string length [tile57::symbology png pattern NOSUCH99]"));
+    // The list gives the cell of each of the 25 patterns, in mm.
+    try std.testing.expectEqualStrings("25", try evalOk(&it, "set n 0; foreach e [dict get [tile57::symbology list] patterns] { if {[llength [dict get $e cell]] == 2} { incr n } }; set n"));
+    try std.testing.expectEqualStrings("22.5 43.13", try evalOk(&it, "set c {}; foreach e [dict get [tile57::symbology list] patterns] { if {[dict get $e id] eq {DIAMOND1}} { set c [dict get $e cell] } }; set c"));
 }
 
 test "enc: the features of a class as GeoJSON" {

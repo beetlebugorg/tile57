@@ -2034,8 +2034,16 @@ export fn tile57_symbology_png(
             p.ground = g[0..len];
         }
     }
-    chart.symbology.check(p) catch return failWith(err, .badarg, "a symbology parameter is out of range");
-    const bytes = (chart.symbology.png(gpa, .{ .kind = k, .id = std.mem.span(idp) }, p) catch |e| return fail(err, e)) orelse return OK;
+    const item = chart.symbology.Item{ .kind = k, .id = std.mem.span(idp) };
+    const bytes = (chart.symbology.png(gpa, item, p) catch |e| switch (e) {
+        // The text names the field and its limit, or the pattern, its cell
+        // in px, and the cap.
+        error.InvalidParams, error.PatternTooLarge => {
+            var buf: [ERROR_MSG_MAX]u8 = undefined;
+            return failWith(err, .badarg, chart.symbology.fault(&buf, item, p) orelse errors.describe(e));
+        },
+        else => return fail(err, e),
+    }) orelse return OK;
     return exportOut(err, o, n, bytes);
 }
 
