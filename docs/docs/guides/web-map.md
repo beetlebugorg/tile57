@@ -29,7 +29,7 @@ tile57 style --scheme day \
 
 `tile57 sprite-mln` writes two sheets: the symbols (`sprite-mln`) and the area fill patterns (`sprite-mln-pat`). The style names both in its sprite array.
 
-The style has a vector source `chart` with the tile URL, the zooms 9 to 16 (`--minzoom` and `--maxzoom` change them), and 179 layers. The sprite adds the symbol and pattern layers, and the glyphs add the text layers.
+The style has a vector source `chart` with the tile URL, the zooms 9 to 16 (`--minzoom` and `--maxzoom` change them). The sprite adds the symbol and pattern layers, and the glyphs add the text layers.
 
 The first layer, `background`, fills the map with the gray for no data (the color token `NODTA`). You see it where no chart gives a depth or land. The background is opaque. To show another source where no chart is, such as satellite pictures, add its layer directly above `background`. The area fills of the chart cover it.
 

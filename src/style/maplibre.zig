@@ -956,6 +956,14 @@ fn soundingsLayer(js: *Stringify, s: *const SCtx, bkt: Bucket, id: []const u8, f
     try js.endObject();
 }
 
+/// The color for no data when the color table has no usable NODTA: the value of
+/// the S-101 color profile for the scheme, so a night display stays dark.
+fn noDataFallback(scheme: []const u8) []const u8 {
+    if (std.mem.eql(u8, scheme, "night")) return "#171e21";
+    if (std.mem.eql(u8, scheme, "dusk")) return "#404d53";
+    return "#93aebb";
+}
+
 /// Emit a MapLibre style.json for `opts.scheme`. Returns allocator-owned bytes.
 pub fn json(alloc: std.mem.Allocator, opts: Options) ![]u8 {
     // The colour tables can come from the caller. The style walks and
@@ -981,7 +989,7 @@ pub fn json(alloc: std.mem.Allocator, opts: Options) ![]u8 {
     // The ground under the chart is NODTA, as in the pixel outputs. A map shows
     // it where no depth area and no land area is. A depth color there reads as
     // a depth that no chart gives.
-    const no_data = if (palette.get("NODTA")) |v| v.string else "#93aebb";
+    const no_data = mariner.token(&palette, "NODTA", noDataFallback(opts.scheme));
 
     // The SINGLE band-independent SCAMIN gate that rides every merged source-layer (one
     // per render family). Exactly one mode, no per-value bucket layers:
@@ -1578,6 +1586,26 @@ test "json: ground with no depth area has the no-data color of each palette" {
     try std.testing.expect(std.mem.indexOf(u8, ops,
         \\{"op":"setPaintProperty","layer":"background","property":"background-color","value":"#060606"}
     ) != null);
+}
+
+test "json: a color table with no usable NODTA gets the no-data color of the scheme" {
+    const a = std.testing.allocator;
+    const tables = [_][]const u8{
+        \\{"day":{},"dusk":{},"night":{}}
+        ,
+        \\{"day":{"NODTA":5},"dusk":{"NODTA":5},"night":{"NODTA":5}}
+        ,
+    };
+    const cases = [_]struct { []const u8, []const u8 }{
+        .{ "day", "#93aebb" },
+        .{ "dusk", "#404d53" },
+        .{ "night", "#171e21" },
+    };
+    for (tables) |ct| for (cases) |case| {
+        const out = try json(a, .{ .scheme = case[0], .colortables_json = ct });
+        defer a.free(out);
+        try expectBackground(out, case[1]);
+    };
 }
 
 test "json: ignore_scamin drops SCAMIN gating (no buckets, no zoom-gate)" {
