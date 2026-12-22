@@ -56,9 +56,9 @@ proc engine::list {kind} {
 
 # The PNG bytes of one item, or "" for an unknown ID. The options are
 # those of tile57::symbology png: -palette -size -ratio -scale -rotation
-# -pivot -bbox -curve -angle -phase -ground. A value over its limit, or a
-# pattern cell over 640 px (cell x px_per_mm x scale x ratio), gives the
-# error code TILE57 BADARG with a message that names the limit.
+# -pivot -bbox -curve -angle -length -phase -ground. A value over its
+# limit, or a pattern cell over 640 px (cell x px_per_mm x scale x ratio),
+# gives the error code TILE57 BADARG with a message that names the limit.
 proc engine::png {kind id args} {
     return [tile57::symbology png $kind $id {*}$args]
 }
@@ -101,4 +101,27 @@ proc engine::chartpng {chart at zoom size settings} {
 # The features at a place: a list of dicts with class and attrs.
 proc engine::chartquery {chart at zoom} {
     return [$chart query -at $at -zoom $zoom]
+}
+
+# ---- The Drawing and Grounds pages (drawing.tcl, groundpage.tcl) ------------
+
+# One item of a kind: its dict of engine::list with the key px_per_mm (the
+# CSS px in one mm at scale 1), or "" for an unknown ID.
+proc engine::item {kind id} {
+    variable index
+    if {![info exists index($kind)]} {
+        set index($kind) {}
+        foreach item [list $kind] {dict set index($kind) [dict get $item id] $item}
+    }
+    if {![dict exists $index($kind) $id]} {return {}}
+    return [dict create {*}[dict get $index($kind) $id] \
+        px_per_mm [dict get [Catalogue] px_per_mm]]
+}
+
+# The hex value (#rrggbb) of a colour token in a palette, or "" for an
+# unknown token.
+proc engine::hex {token palette} {
+    set item [item color $token]
+    if {![dict exists $item $palette]} {return {}}
+    return [dict get $item $palette]
 }

@@ -1,32 +1,44 @@
 # The drawing parameters of the symbology app.
 #
-#   symbology::params table KIND           ;# the parameters: a list of dicts
-#   symbology::params defaults KIND        ;# name -> default, a dict
-#   symbology::params clamp KIND DICT      ;# DICT on the range and the step
-#   symbology::params need KIND DICT       ;# the side of the picture, in device px
-#   symbology::params fit KIND DICT CAP    ;# {params P clamped 0|1 note N}
+#   symbology::params table KIND            ;# the parameters: a list of dicts
+#   symbology::params defaults KIND         ;# name -> default, a dict
+#   symbology::params clamp KIND DICT       ;# DICT on the range and the step
+#   symbology::params size KIND DICT ?ITEM? ;# {W H}: the picture, in CSS px
+#   symbology::params need KIND DICT ?ITEM? ;# the larger side, in device px
+#   symbology::params fit KIND DICT ?ITEM? ?CAP? ?CELLCAP?
+#                                           ;# {params P size {W H} clamped 0|1 note N grown G}
+#   symbology::params extent DICT ITEM      ;# {X0 Y0 X1 Y1}: a symbol in its picture
 #   symbology::thumb scale W_MM H_MM PX_PER_MM BOX
 #   symbology::thumb badge SCALE
 #
 # KIND is symbol, linestyle, or pattern (the tab names symbols, lines, and
 # patterns are also accepted). Each parameter has the keys name, label,
 # unit, min, max, step, and default. A flag has the range 0 to 1, step 1.
+# ITEM is the dict of engine::item: the bounds of a symbol about its pivot
+# or the cell of a pattern, in mm, and px_per_mm. Without ITEM, the size of
+# the drawing has no effect.
 #
-# The host draws a line style or a pattern on a canvas of px_w x px_h CSS
-# px, and the PNG is px_w x pixel_ratio device px on each side. The side
-# px_w is the pattern box, or the line length plus a margin of 24 px. The
-# scale sets only the size of the drawing in the canvas: it never grows
-# the canvas. So "need" is the side times the pixel ratio, with no scale.
-# The engine has a cap of 4096 device px on a side. With the ranges below
-# the largest need is 624 x 4 = 2496 px, so "fit" keeps every value on the
-# range. For a smaller cap, "fit" lowers the pixel ratio to the largest
-# step that keeps the side at the cap or under, and gives a note. It never
-# changes the scale.
+# The engine draws an item on a canvas of W x H CSS px, and the PNG has W x
+# ratio by H x ratio device px. The size of the canvas:
+#
+#   symbol      the box, or more when the drawing and its pivot need more at
+#               this scale and rotation. The drawing is never cut.
+#   linestyle   the extent of the line at its length, angle, and curvature,
+#               plus the margin of the engine (12 px on each side) and the
+#               room of the symbols on the line (20 px for a scale of 1).
+#   pattern     the box.
+#
+# The engine has a cap of 4096 device px on a side of the PNG, and a cap of
+# 640 device px on a side of the cell of a pattern. Above a cap, "fit"
+# lowers the pixel ratio first, because the size on the screen stays the
+# same. A pattern cell over its cap at ratio 1 also lowers the scale. The
+# note names the value that is drawn, and what the value of the user needs.
+# "grown" is the text for a symbol picture that is larger than the box.
 #
 # This file is pure Tcl 8.6, with no Tk and no file I/O.
 
 namespace eval symbology::params {
-    namespace export table defaults clamp need fit
+    namespace export table defaults clamp size need fit extent
     namespace ensemble create
 
     # name label unit min max step default
@@ -34,6 +46,7 @@ namespace eval symbology::params {
         symbol {
             {scale Scale x 0.25 8 0.25 4}
             {rotation Rotation deg 0 359 1 0}
+            {box {Box size} px 64 1024 8 296}
             {ratio {Pixel ratio} x 1 4 1 1}
             {pivot {Show the pivot point} {} 0 1 1 1}
             {extent {Show the extent of the drawing} {} 0 1 1 0}
@@ -57,8 +70,14 @@ namespace eval symbology::params {
         symbols symbol lines linestyle line linestyle linestyles linestyle
         patterns pattern
     }
-    # The margin around a line, in px.
+    # The parameters that wrap: 360 degrees is 0.
+    variable angles {rotation angle}
+    # The margin of the engine around a line, on both sides together, in px.
     variable margin 24
+    # The room of the symbols of a line style on each side of the line, in px
+    # at scale 1. The largest one (RCRDEF11, a text at the end of the line)
+    # needs 18.2 px more than the margin.
+    variable room 20
 }
 
 namespace eval symbology::thumb {
@@ -115,6 +134,11 @@ proc symbology::params::Snap {p v} {
             || $v != $v || abs($v) == Inf} {
         return [dict get $p default]
     }
+    variable angles
+    if {[dict get $p name] in $angles} {
+        set v [expr {round($v / $step) * $step}]
+        set v [expr {$v - floor($v / 360.0) * 360}]
+    }
     set v [expr {$min + round(($v - $min) / $step) * $step}]
     if {$v < $min} {set v $min}
     if {$v > $max} {set v [expr {$min + floor(($max - $min) / $step + 1e-9) * $step}]}
@@ -134,42 +158,145 @@ proc symbology::params::clamp {kind d} {
     return $out
 }
 
-# The side of the canvas in device px, with the parameters on the range:
-# the value that the host gives as px_w x pixel_ratio. A symbol picture
-# has a fixed size, so its need is 0.
-proc symbology::params::need {kind d} {
-    variable margin
-    set kind [Kind $kind]
-    set d [clamp $kind $d]
-    set r [dict get $d ratio]
-    switch -- $kind {
-        linestyle {return [expr {int(ceil(([dict get $d length] + $margin) * $r))}]}
-        pattern {return [expr {int(ceil([dict get $d box] * $r))}]}
+# The extent of a symbol in its picture, in CSS px from the middle of the
+# picture: {X0 Y0 X1 Y1}. The engine puts the middle of the union of the
+# drawing and the pivot in the middle of the canvas, then turns the drawing
+# about the pivot. With PIVOT 1, the extent has the pivot in it.
+proc symbology::params::extent {d item {pivot 0}} {
+    if {![dict exists $item bounds] || [llength [dict get $item bounds]] != 4} {
+        return {0 0 0 0}
     }
-    return 0
+    set d [clamp symbol $d]
+    lassign [dict get $item bounds] x0 y0 x1 y1
+    set k [expr {[dict get $item px_per_mm] * [dict get $d scale]}]
+    set px [expr {-(min($x0, 0) + max($x1, 0)) / 2.0 * $k}]
+    set py [expr {-(min($y0, 0) + max($y1, 0)) / 2.0 * $k}]
+    set rad [expr {[dict get $d rotation] * acos(-1) / 180}]
+    set c [expr {cos($rad)}]
+    set s [expr {sin($rad)}]
+    set xs {}
+    set ys {}
+    if {$pivot} {
+        lappend xs $px
+        lappend ys $py
+    }
+    foreach {x y} [list $x0 $y0 $x1 $y0 $x1 $y1 $x0 $y1] {
+        lappend xs [expr {$px + ($x * $c - $y * $s) * $k}]
+        lappend ys [expr {$py + ($x * $s + $y * $c) * $k}]
+    }
+    return [list [tcl::mathfunc::min {*}$xs] [tcl::mathfunc::min {*}$ys] \
+        [tcl::mathfunc::max {*}$xs] [tcl::mathfunc::max {*}$ys]]
 }
 
-proc symbology::params::fit {kind d cap} {
+# The width and the height of a line with its angle and curvature. The arc
+# is a parabola, and its height is the curvature times the length.
+proc symbology::params::LineExtent {d} {
+    set len [dict get $d length]
+    set rad [expr {[dict get $d angle] * acos(-1) / 180}]
+    set ux [expr {cos($rad)}]
+    set uy [expr {sin($rad)}]
+    set sag [expr {[dict get $d curve] * $len}]
+    set xs {}
+    set ys {}
+    for {set i 0} {$i <= 96} {incr i} {
+        set t [expr {$i / 48.0 - 1}]
+        set along [expr {$t * $len / 2.0}]
+        set off [expr {$sag * (1 - $t * $t)}]
+        lappend xs [expr {$along * $ux + $off * $uy}]
+        lappend ys [expr {$along * $uy - $off * $ux}]
+    }
+    return [list [expr {[tcl::mathfunc::max {*}$xs] - [tcl::mathfunc::min {*}$xs]}] \
+        [expr {[tcl::mathfunc::max {*}$ys] - [tcl::mathfunc::min {*}$ys]}]]
+}
+
+# The size of the picture in CSS px, {W H}, with the parameters on the
+# range.
+proc symbology::params::size {kind d {item {}}} {
+    variable margin
+    variable room
     set kind [Kind $kind]
     set d [clamp $kind $d]
-    set need [need $kind $d]
-    if {$need <= $cap} {
-        return [dict create params $d clamped 0 note {}]
+    switch -- $kind {
+        symbol {
+            set box [dict get $d box]
+            lassign [extent $d $item 1] x0 y0 x1 y1
+            # The pen goes past the bounds, and the pivot cross has 4 px.
+            set pad [expr {4 + 2 * [dict get $d scale]}]
+            set w [expr {2 * (max(-$x0, $x1) + $pad)}]
+            set h [expr {2 * (max(-$y0, $y1) + $pad)}]
+            return [list [expr {int(ceil(max($box, $w)))}] [expr {int(ceil(max($box, $h)))}]]
+        }
+        linestyle {
+            lassign [LineExtent $d] w h
+            set pad [expr {$margin + 2 * $room * [dict get $d scale]}]
+            # The tolerance keeps the noise of cos and sin out of the ceil.
+            return [list [expr {int(ceil($w + $pad - 1e-6))}] [expr {int(ceil($h + $pad - 1e-6))}]]
+        }
+        pattern {
+            return [list [dict get $d box] [dict get $d box]]
+        }
     }
-    set want [dict get $d ratio]
+}
+
+# The larger side of the picture in device px, with the parameters on the
+# range.
+proc symbology::params::need {kind d {item {}}} {
+    set d [clamp $kind $d]
+    return [expr {int(ceil([tcl::mathfunc::max {*}[size $kind $d $item]] * [dict get $d ratio]))}]
+}
+
+# The largest value of one parameter on its step, at most V.
+proc symbology::params::Below {kind name v} {
     foreach row [table $kind] {
-        if {[dict get $row name] eq "ratio"} {set p $row}
+        if {[dict get $row name] ne $name} continue
+        set min [dict get $row min]
+        set step [dict get $row step]
+        set k [expr {floor(($v - $min) / double($step) + 1e-9)}]
+        return [Num [expr {max($min, $min + $k * $step)}]]
     }
-    set min [dict get $p min]
-    set step [dict get $p step]
-    # The largest pixel ratio on the step that keeps the side at the cap
-    # or under. The side at ratio 1 is at most 624 px.
-    set side [expr {double($need) / $want}]
-    set k [expr {floor(($cap / $side - $min) / $step + 1e-9)}]
-    set ratio [Num [expr {max($min, $min + $k * $step)}]]
-    dict set d ratio $ratio
-    set note "Drawn at pixel ratio $ratio, the largest that fits $cap px. Pixel ratio [Num $want] needs $need px."
-    return [dict create params $d clamped 1 note $note]
+}
+
+proc symbology::params::fit {kind d {item {}} {cap 4096} {cellcap 640}} {
+    set kind [Kind $kind]
+    set d [clamp $kind $d]
+    set notes {}
+    set want [dict get $d ratio]
+    set scale [dict get $d scale]
+
+    # The cell of a pattern, in CSS px at the scale of the user.
+    if {$kind eq "pattern" && [dict exists $item cell]} {
+        set k [expr {[dict get $item px_per_mm] * $scale}]
+        lassign [dict get $item cell] cw ch
+        set cw [expr {$cw * $k}]
+        set ch [expr {$ch * $k}]
+        set big [expr {max($cw, $ch)}]
+        if {$big > $cellcap} {
+            set low [Below $kind scale [expr {$scale * $cellcap / $big}]]
+            lappend notes "Drawn at scale $low, the largest for this pattern. Scale $scale needs a cell of [expr {round($cw)}] x [expr {round($ch)}] px, and the limit is $cellcap px."
+            dict set d scale $low
+            set big [expr {$big * $low / $scale}]
+        }
+        if {$big * $want > $cellcap} {
+            set low [Below $kind ratio [expr {$cellcap / $big}]]
+            lappend notes "Drawn at pixel ratio $low, the largest for this pattern at scale [dict get $d scale]. Pixel ratio $want needs a cell of [expr {round($big * $want)}] px, and the limit is $cellcap px."
+            dict set d ratio $low
+        }
+    }
+
+    set size [size $kind $d $item]
+    set side [tcl::mathfunc::max {*}$size]
+    set ratio [dict get $d ratio]
+    if {$side * $ratio > $cap} {
+        set low [Below $kind ratio [expr {double($cap) / $side}]]
+        lappend notes "Drawn at pixel ratio $low, the largest that fits $cap px. Pixel ratio $ratio needs [expr {int(ceil($side * $ratio))}] px."
+        dict set d ratio $low
+    }
+    set clamped [expr {[llength $notes] > 0}]
+    set grown {}
+    if {$kind eq "symbol" && $side > [dict get $d box]} {
+        set grown "The drawing needs [lindex $size 0] x [lindex $size 1] px at this scale, so the picture is larger than the box of [dict get $d box] px."
+    }
+    return [dict create params $d size $size clamped $clamped note [join $notes " "] grown $grown]
 }
 
 # The scale that fits the larger side of a drawing to 60 px of a 72 px box

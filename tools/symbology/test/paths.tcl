@@ -56,3 +56,21 @@ proc paths::palette {name} {
 proc paths::page {name} {
     return $paths::pages.$name
 }
+
+# The Drawing and Grounds pages.
+namespace eval paths {
+    variable drawing .body.detail.pages.drawing.view
+    variable drawingwell .body.detail.pages.drawing.view.main.well.c
+    variable drawingnote .body.detail.pages.drawing.view.main.note
+    variable drawingfacts .body.detail.pages.drawing.view.main.facts
+    variable controls .body.detail.pages.drawing.view.controls
+    variable grounds .body.detail.pages.grounds.view
+    variable groundwell .body.detail.pages.grounds.view.main.well.c
+    variable groundusual .body.detail.pages.grounds.view.usual
+    variable groundtiles .body.detail.pages.grounds.view.tiles
+}
+
+# A control of the Drawing page: PART is slide, box, or flag.
+proc paths::control {name part} {
+    return $paths::controls.$name.$part
+}

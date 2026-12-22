@@ -10,7 +10,7 @@ proc unit::param {kind name} {
 test params-names {
     set n {}
     foreach p [symbology::params table symbol] {lappend n [dict get $p name]}
-    equal $n {scale rotation ratio pivot extent}
+    equal $n {scale rotation box ratio pivot extent}
     set n {}
     foreach p [symbology::params table linestyle] {lappend n [dict get $p name]}
     equal $n {length angle curve scale ratio}
@@ -57,9 +57,9 @@ test params-kind-aliases {
 }
 
 test params-clamp-range {
-    set d [symbology::params clamp symbol {scale 20 rotation -5 ratio 9}]
+    set d [symbology::params clamp symbol {scale 20 box 9999 ratio 9}]
     equal [dict get $d scale] 8
-    equal [dict get $d rotation] 0
+    equal [dict get $d box] 1024
     equal [dict get $d ratio] 4
     set d [symbology::params clamp pattern {box 10000 scale 0}]
     equal [dict get $d box] 600
@@ -91,67 +91,139 @@ test params-clamp-keeps-other-keys {
     equal [dict get [symbology::params clamp symbol {palette night}] palette] night
 }
 
-test params-need {
-    # The need is the side times the pixel ratio. The scale has no effect.
-    equal [symbology::params need pattern {box 600 scale 6 ratio 1}] 600
-    equal [symbology::params need pattern {box 600 scale 0.25 ratio 1}] 600
+test params-clamp-angle-wraps {
+    foreach {in out} {720 0 360 0 -5 355 -90 270 361 1 359.6 0 45 45} {
+        equal [dict get [symbology::params clamp symbol [list rotation $in]] rotation] $out "rotation $in"
+        equal [dict get [symbology::params clamp linestyle [list angle $in]] angle] $out "angle $in"
+    }
+}
+
+# The items of the tests: the form of engine::item.
+namespace eval unit {
+    variable buoy {id BUOY bounds {-3 -4 3 1} px_per_mm 2.834627777338028}
+    # A drawing far from its pivot, as a topmark.
+    variable far {id FAR bounds {-18 -20 -10 -12} px_per_mm 2.834627777338028}
+    # The cell of DIAMOND1.
+    variable diamond {id DIAMOND1 cell {22.5 43.13} px_per_mm 2.834627777338028}
+}
+
+test params-size-pattern {
+    # The box. The scale has no effect on the picture.
+    equal [symbology::params size pattern {box 600 scale 6}] {600 600}
+    equal [symbology::params size pattern {box 600 scale 0.25} $::unit::diamond] {600 600}
     equal [symbology::params need pattern {box 600 scale 6 ratio 2}] 1200
-    equal [symbology::params need linestyle {length 600 scale 6 ratio 1}] 624
-    equal [symbology::params need linestyle {length 600 scale 6 ratio 4}] 2496
-    equal [symbology::params need symbol {scale 8}] 0
+}
+
+test params-size-line-angle {
+    # The room at scale 1 is 20 px on each side, and the engine margin is 24.
+    equal [symbology::params size linestyle {length 300 angle 0 scale 1}] {364 64}
+    equal [symbology::params size linestyle {length 300 angle 90 scale 1}] {64 364}
+    equal [symbology::params size linestyle {length 300 angle 180 scale 1}] {364 64}
+    # 300 x cos 45 = 212.1, plus 64.
+    equal [symbology::params size linestyle {length 300 angle 45 scale 1}] {277 277}
+    # 300 x cos 30 = 259.8, 300 x sin 30 = 150.
+    equal [symbology::params size linestyle {length 300 angle 30 scale 1}] {324 214}
+    equal [symbology::params size linestyle {length 600 angle 0 scale 6}] {864 264}
+}
+
+test params-size-line-curve {
+    # The height of the arc is the curvature times the length.
+    equal [symbology::params size linestyle {length 300 curve 0.5 scale 1}] {364 214}
+    equal [symbology::params size linestyle {length 300 curve -0.5 scale 1}] {364 214}
+    equal [symbology::params size linestyle {length 300 curve 0.5 angle 90 scale 1}] {214 364}
+}
+
+test params-size-symbol {
+    # Without the item, the box. A small drawing keeps the box.
+    equal [symbology::params size symbol {box 296 scale 8}] {296 296}
+    equal [symbology::params size symbol {box 296 scale 1} $::unit::buoy] {296 296}
+    # The drawing has 6 x 5 mm. Its middle is the middle of the picture, so
+    # the picture is 6 x 8 x 2.8346 + 2 x 20 px wide.
+    equal [symbology::params size symbol {box 64 scale 8} $::unit::buoy] {177 154}
+}
+
+test params-extent-rotation {
+    # The pivot stays at its place, and the drawing turns about it.
+    set px [expr {(18 + 0) / 2.0 * 2.834627777338028}]
+    set py [expr {(20 + 0) / 2.0 * 2.834627777338028}]
+    lassign [symbology::params extent {scale 1 rotation 0} $::unit::far] x0 y0 x1 y1
+    equal [format %.2f $x1] [format %.2f [expr {$px - 10 * 2.834627777338028}]]
+    equal [format %.2f $y0] [format %.2f [expr {$py - 20 * 2.834627777338028}]]
+    # 180 degrees: the drawing goes to the other side of the pivot.
+    lassign [symbology::params extent {scale 1 rotation 180} $::unit::far] x0 y0 x1 y1
+    equal [format %.2f $x0] [format %.2f [expr {$px + 10 * 2.834627777338028}]]
+    # The picture has room for it.
+    set w [lindex [symbology::params size symbol {box 64 scale 1 rotation 180} $::unit::far] 0]
+    check {$w / 2.0 >= $x1} "$w / 2 >= $x1"
 }
 
 test params-fit-under-cap {
-    set r [symbology::params fit pattern {box 296 scale 1.5} 4096]
+    set r [symbology::params fit pattern {box 296 scale 1.5} $::unit::diamond]
     equal [dict get $r clamped] 0
     equal [dict get $r note] {}
     equal [dict get $r params scale] 1.5
+    equal [dict get $r size] {296 296}
 }
 
-test params-fit-pattern-scale-6-box-600 {
-    # The engine draws this request at scale 6: the canvas is 2400 px.
-    set r [symbology::params fit pattern {box 600 scale 6 ratio 4} 4096]
-    equal [symbology::params need pattern {box 600 scale 6 ratio 4}] 2400
-    equal [dict get $r clamped] 0
-    equal [dict get $r note] {}
-    equal [dict get $r params scale] 6
-    equal [dict get $r params ratio] 4
+test params-fit-pattern-scale {
+    # 43.13 mm at scale 6 is 734 px. Scale 5 is 611 px.
+    set r [symbology::params fit pattern {box 296 scale 6} $::unit::diamond]
+    equal [dict get $r clamped] 1
+    equal [dict get $r params scale] 5
+    equal [dict get $r params ratio] 1
+    equal [dict get $r note] {Drawn at scale 5, the largest for this pattern. Scale 6 needs a cell of 383 x 734 px, and the limit is 640 px.}
 }
 
-test params-fit-all-in-range {
-    # Each value on the range fits the engine cap of 4096 px.
-    foreach kind {pattern linestyle} side {box length} {
-        set top [dict get [unit::param $kind $side] max]
-        foreach scale {0.25 1.5 6} {
+test params-fit-pattern-ratio {
+    # 43.13 mm at scale 2 is 245 px: ratio 2 fits, and ratio 3 does not.
+    set r [symbology::params fit pattern {box 296 scale 2 ratio 4} $::unit::diamond]
+    equal [dict get $r params scale] 2 "the scale stays"
+    equal [dict get $r params ratio] 2
+    equal [dict get $r note] {Drawn at pixel ratio 2, the largest for this pattern at scale 2. Pixel ratio 4 needs a cell of 978 px, and the limit is 640 px.}
+}
+
+test params-fit-pattern-each {
+    # The cell is at the limit or below it for each value on the range, and
+    # each lower value has a note.
+    foreach item [list $::unit::diamond {id A cell {38.24 76.08} px_per_mm 2.834627777338028}] {
+        for {set scale 0.25} {$scale <= 6} {set scale [expr {$scale + 0.25}]} {
             foreach ratio {1 2 3 4} {
-                set r [symbology::params fit $kind [dict create $side $top scale $scale ratio $ratio] 4096]
-                equal [dict get $r clamped] 0 "$kind $scale $ratio"
-                equal [dict get $r params scale] $scale
+                set r [symbology::params fit pattern [dict create scale $scale ratio $ratio] $item]
+                set p [dict get $r params]
+                set px [expr {[lindex [dict get $item cell] 1] * 2.834627777338028 * [dict get $p scale] * [dict get $p ratio]}]
+                check {$px <= 640} "$scale $ratio $px"
+                set same [expr {[dict get $p scale] == $scale && [dict get $p ratio] == $ratio}]
+                equal [expr {[dict get $r note] eq ""}] $same "note at $scale $ratio"
             }
         }
     }
 }
 
-test params-fit-over-cap-pattern {
-    set r [symbology::params fit pattern {box 600 scale 6 ratio 4} 2000]
-    equal [dict get $r clamped] 1
-    equal [dict get $r params ratio] 3
-    equal [dict get $r params scale] 6 "the scale stays"
-    check {[symbology::params need pattern [dict get $r params]] <= 2000}
-    equal [dict get $r note] {Drawn at pixel ratio 3, the largest that fits 2000 px. Pixel ratio 4 needs 2400 px.}
-}
-
-test params-fit-over-cap-line {
-    set r [symbology::params fit linestyle {length 600 scale 6 ratio 4} 1300]
+test params-fit-over-cap {
+    set r [symbology::params fit linestyle {length 600 scale 6 ratio 4} {} 1800]
     equal [dict get $r clamped] 1
     equal [dict get $r params ratio] 2
     equal [dict get $r params scale] 6
-    check {[symbology::params need linestyle [dict get $r params]] <= 1300}
-    check {[symbology::params need linestyle [dict replace [dict get $r params] ratio 3]] > 1300} "the largest step"
+    check {[symbology::params need linestyle [dict get $r params]] <= 1800}
+    check {[symbology::params need linestyle [dict replace [dict get $r params] ratio 3]] > 1800} "the largest step"
+    equal [dict get $r note] {Drawn at pixel ratio 2, the largest that fits 1800 px. Pixel ratio 4 needs 3456 px.}
 }
 
-test params-fit-symbol {
-    equal [dict get [symbology::params fit symbol {scale 8 ratio 4} 4096] clamped] 0
+test params-fit-line-in-range {
+    foreach angle {0 30 45 90} {
+        foreach scale {0.25 6} {
+            set r [symbology::params fit linestyle [dict create length 600 angle $angle scale $scale ratio 4 curve 1]]
+            equal [dict get $r clamped] 0 "$angle $scale"
+        }
+    }
+}
+
+test params-fit-symbol-grown {
+    set r [symbology::params fit symbol {box 64 scale 8} $::unit::buoy]
+    equal [dict get $r clamped] 0
+    equal [dict get $r note] {}
+    equal [dict get $r grown] {The drawing needs 177 x 154 px at this scale, so the picture is larger than the box of 64 px.}
+    equal [dict get [symbology::params fit symbol {box 296 scale 1} $::unit::buoy] grown] {}
 }
 
 test thumb-scale-small {

@@ -6,7 +6,8 @@
 # through the app:: commands.
 
 foreach file {state.tcl route.tcl theme.tcl search.tcl grounds.tcl params.tcl text.tcl
-        cases.tcl engine.tcl splitter.tcl shell.tcl casepage.tcl} {
+        cases.tcl engine.tcl splitter.tcl shell.tcl casepage.tcl
+        picture.tcl drawing.tcl groundpage.tcl} {
     app::source $file
 }
 unset file
@@ -15,3 +16,8 @@ symbology::shell::create
 
 # The Real charts page of the detail.
 symbology::casepage::mount .body.detail.pages.charts
+
+# The Drawing and Grounds pages of the detail.
+symbology::picture::Start
+symbology::drawing::mount .body.detail.pages.drawing
+symbology::groundpage::mount .body.detail.pages.grounds

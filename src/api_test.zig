@@ -456,6 +456,25 @@ test "symbology.png draws each kind, and gives null for an unknown ID" {
     try std.testing.expectError(error.InvalidParams, tile57.symbology.png(gpa, .{ .kind = .pattern, .id = "DIAMOND1" }, .{ .scale = std.math.inf(f64) }));
 }
 
+test "symbology.png draws a line style at its length, whatever the box" {
+    const gpa = std.testing.allocator;
+    const line = tile57.symbology.Item{ .kind = .linestyle, .id = "ACHARE51" };
+    // The box less its margin of 12 px on each side is 300 px wide.
+    const chord = (try tile57.symbology.png(gpa, line, .{ .px_w = 324, .px_h = 100 })).?;
+    defer gpa.free(chord);
+    const length = (try tile57.symbology.png(gpa, line, .{ .px_w = 324, .px_h = 100, .length_px = 300 })).?;
+    defer gpa.free(length);
+    try std.testing.expectEqualSlices(u8, chord, length);
+    // A shorter line in the same box is another picture.
+    const short = (try tile57.symbology.png(gpa, line, .{ .px_w = 324, .px_h = 100, .length_px = 200 })).?;
+    defer gpa.free(short);
+    try std.testing.expect(!std.mem.eql(u8, chord, short));
+    // A line longer than the box is drawn at the size of the box.
+    const long = (try tile57.symbology.png(gpa, line, .{ .px_w = 324, .px_h = 100, .length_px = 900 })).?;
+    defer gpa.free(long);
+    try std.testing.expectEqualSlices(u8, chord, long);
+}
+
 test "symbology.png tells an unknown pattern from a pattern cell over the cap" {
     const gpa = std.testing.allocator;
     const sym = tile57.symbology;

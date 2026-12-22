@@ -1,0 +1,95 @@
+/* The Drawing and Grounds pages of the detail. The colour variables come
+   from theme.tcl. The S-52 colours are only in the pictures. */
+
+Frame.dpage {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  overflow-y: auto;
+  background-color: var(--surface);
+}
+Frame.dpage Frame { background-color: var(--surface); }
+Frame.dpage > Frame.none { flex: 1 1 0px; }
+
+Frame.dpage > Frame.dmain {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex: 1 1 240px;
+  min-height: 200px;
+  min-width: 0px;
+}
+/* The frame of the well has a contrast of 3:1 or more to the page in light
+   and dark, so a night picture has an edge. */
+Frame.dmain > Frame.well {
+  flex: 1 1 160px;
+  min-height: 120px;
+  border: 1px solid var(--muted);
+}
+Canvas.well:focus { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
+
+Frame.dpage Checkbutton { background-color: transparent; }
+
+TLabel.facts { color: var(--muted); font-size: 12px; white-space: normal; flex-shrink: 0; }
+TLabel.caution {
+  color: var(--warn);
+  background-color: var(--warn-soft);
+  font-size: 13px;
+  padding: 4px 8px;
+  border-radius: 4px;
+  white-space: normal;
+  flex-shrink: 0;
+}
+
+/* The controls: two columns below the well, or one column on its right. */
+Frame.dpage > Frame.controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-content: flex-start;
+  align-items: center;
+  gap: 4px 20px;
+  flex-shrink: 0;
+}
+Frame.controls > Frame.param { flex: 1 1 300px; min-width: 0px; }
+TLabel.unit { color: var(--muted); font-size: 12px; }
+
+Frame.dpage.wide { flex-direction: row; gap: 16px; }
+Frame.dpage > Frame.dmain.wide { flex: 1 1 0px; }
+Frame.dpage > Frame.controls.wide { flex: 0 0 320px; width: 320px; align-self: flex-start; }
+
+/* The tiles of the grounds. */
+Frame.dpage > Frame.tiles { display: flex; flex-wrap: wrap; gap: 6px; flex-shrink: 0; }
+Radiobutton.segmented.ground {
+  font-size: 12px;
+  padding: 4px;
+  color: var(--fg);
+  background-color: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+Radiobutton.segmented.usual {
+  flex-shrink: 0;
+  align-self: flex-start;
+  padding: 4px 12px;
+  color: var(--fg);
+  background-color: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+/* The usual ground of the item, when another ground is the choice. */
+Radiobutton.segmented.ground.isusual { border-color: var(--muted); }
+Radiobutton.segmented.ground:hover, Radiobutton.segmented.usual:hover { background-color: var(--bg); }
+Radiobutton.segmented.ground:checked, Radiobutton.segmented.usual:checked {
+  color: var(--fg);
+  background-color: var(--accent-soft);
+  border-color: var(--accent);
+}
+
+/* A part that does not show now. */
+Frame.dpage .gone, Frame.dpage > Frame.gone { display: none; }
+
+@media (prefers-contrast: more) {
+  TLabel.facts, TLabel.unit { color: var(--fg); }
+  Frame.dmain > Frame.well { border: 2px solid var(--fg); }
+}

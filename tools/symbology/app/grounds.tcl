@@ -73,7 +73,7 @@ proc symbology::ground::default {kind id table} {
         return [dict create token $t source $s text $text]
     }
     return [dict create token DEPDW source none \
-        text "Usual: deep water (no table entry)"]
+        text "Usual: deep water (no data)"]
 }
 
 proc symbology::ground::next {token {step 1}} {
