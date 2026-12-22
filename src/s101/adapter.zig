@@ -366,9 +366,13 @@ fn resolveLightClass(f: s57.Feature) []const u8 {
 //     DepthNoBottomFound; SOUNDG is emitted as a multipoint upstream of this adapter,
 //     so here — Wreck/Obstruction/UnderwaterAwashRock — the attribute simply drops.)
 //
+//   CONRAD: radarConspicuous is a boolean. 1 (radar conspicuous) and 3 (radar
+//     conspicuous, has a radar reflector) are true, and 2 is false (DCEG 2.4.10).
+//
 // TECSOU is an S-57 list, so map element-wise and rejoin; an all-dropped list (or a
 // single dropped value) yields "" and the caller omits the attribute.
 fn s65RemapValue(a: std.mem.Allocator, code: u16, v: []const u8) ![]const u8 {
+    if (code == s57.ATTR_CONRAD) return if (hasListVal(v, 1) or hasListVal(v, 3)) "true" else if (hasListVal(v, 2)) "false" else "";
     if (code != s57.ATTR_TECSOU and code != s57.ATTR_QUASOU) return v;
     var out = std.ArrayList(u8).empty;
     var it = std.mem.splitScalar(u8, v, ',');

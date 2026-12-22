@@ -419,3 +419,15 @@ test "the safe clearance of an overhead cable is its text, before the fixed clea
     const fixed = try streamOf(a, "CBLOHD", .line, &.{.{ "VERCLR", "45" }});
     try std.testing.expect(has(fixed, "TextInstruction:clr 45.0"));
 }
+
+test "a feature with a radar reflector is radar conspicuous" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    for ([_][]const u8{ "1", "2", "3" }, [_]bool{ true, false, true }) |conrad, want| {
+        const coast = try streamOf(a, "COALNE", .line, &.{.{ "CONRAD", conrad }});
+        try std.testing.expectEqual(want, has(coast, "LineStyle:_simple_,,0.96,CHMGF"));
+        const cable = try streamOf(a, "CBLOHD", .line, &.{.{ "CONRAD", conrad }});
+        try std.testing.expectEqual(want, has(cable, "PointInstruction:RACNSP01"));
+    }
+}
