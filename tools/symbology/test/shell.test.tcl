@@ -167,15 +167,15 @@ test shell-2.6 {the debug drawer is closed in a catalogue tab, and F8 opens it} 
     lappend out [winfo ismapped $paths::drawer]
 } -result {0 1 0}
 
-test shell-2.7 {the Lab shows its own line in place of the pages, with the drawer open} -body {
+test shell-2.7 {the Lab shows the feature editor in place of the pages, with the drawer closed} -body {
     symbology::shell::tab lab
     update
-    list [winfo ismapped $paths::pages] [winfo ismapped $paths::detailnote] \
+    list [winfo ismapped $paths::pages] [winfo ismapped $paths::lab] \
         [winfo ismapped $paths::drawer]
 } -cleanup {
     symbology::shell::tab symbols
     update
-} -result {0 1 1}
+} -result {0 1 0}
 
 test shell-2.8 {backslash gives the detail the body, and Escape gives the list back} -body {
     set out {}
@@ -399,7 +399,7 @@ test shell-5.2 {each tab gives its route head and its line in the browse pane} -
     foreach tab $symbology::route::heads {
         symbology::shell::tab $tab
         update
-        lappend out [app::route] [expr {[$paths::browsenote cget -text] ne ""}]
+        lappend out [lindex [split [app::route] /] 0] [expr {[$paths::browsenote cget -text] ne ""}]
     }
     set out
 } -cleanup {
