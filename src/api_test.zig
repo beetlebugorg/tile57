@@ -368,3 +368,83 @@ test "symbology.png draws each kind, and gives null for an unknown ID" {
     try std.testing.expect((try tile57.symbology.png(gpa, .{ .kind = .symbol, .id = "NOSUCH99" }, .{})) == null);
     try std.testing.expectError(error.InvalidParams, tile57.symbology.png(gpa, .{ .kind = .pattern, .id = "DIAMOND1" }, .{ .scale = std.math.inf(f64) }));
 }
+
+test "symbology.png tells an unknown pattern from a pattern cell over the cap" {
+    const gpa = std.testing.allocator;
+    const sym = tile57.symbology;
+    try std.testing.expect((try sym.png(gpa, .{ .kind = .pattern, .id = "NOSUCH99" }, .{})) == null);
+    const cases = [_]struct { id: []const u8, scale: f64, cell: [2]u32 }{
+        .{ .id = "DIAMOND1", .scale = 6, .cell = .{ 383, 734 } },
+        .{ .id = "AIRARE02", .scale = 3, .cell = .{ 325, 646 } },
+    };
+    for (cases) |cs| {
+        const item = sym.Item{ .kind = .pattern, .id = cs.id };
+        const p = sym.Params{ .px_w = 296, .px_h = 296, .scale = cs.scale };
+        try std.testing.expectError(error.PatternTooLarge, sym.png(gpa, item, p));
+        try std.testing.expectEqual(cs.cell, sym.patternCellPx(cs.id, p).?);
+        var buf: [256]u8 = undefined;
+        const text = sym.fault(&buf, item, p).?;
+        try std.testing.expect(std.mem.indexOf(u8, text, cs.id) != null);
+        try std.testing.expect(std.mem.indexOf(u8, text, "640 px") != null);
+        // The control: one scale step below, the pattern draws.
+        const ok = (try sym.png(gpa, item, .{ .px_w = 296, .px_h = 296, .scale = cs.scale - 1 })).?;
+        gpa.free(ok);
+        try std.testing.expect(sym.fault(&buf, item, .{ .scale = cs.scale - 1 }) == null);
+    }
+    // The fault of a parameter names the field and its limit.
+    var buf: [256]u8 = undefined;
+    const box = sym.Item{ .kind = .symbol, .id = "BOYCAN11" };
+    try std.testing.expectEqualStrings("the width px_w is 4097 px; it must be 1 to 4096 px", sym.fault(&buf, box, .{ .px_w = 4097, .px_h = 10 }).?);
+    try std.testing.expectEqualStrings("px_w * pixel_ratio is 8192 px; it must be 1 to 4096 px", sym.fault(&buf, box, .{ .px_w = 2048, .px_h = 2048, .pixel_ratio = 4 }).?);
+    try std.testing.expect(sym.fault(&buf, box, .{}) == null);
+}
+
+test "symbology.png of each pattern gives a picture or PatternTooLarge, as the list predicts" {
+    const gpa = std.testing.allocator;
+    const sym = tile57.symbology;
+    const json = try sym.list(gpa);
+    defer gpa.free(json);
+    const parsed = try std.json.parseFromSlice(std.json.Value, gpa, json, .{});
+    defer parsed.deinit();
+    const px_per_mm = parsed.value.object.get("px_per_mm").?.float;
+    const patterns = parsed.value.object.get("patterns").?.array.items;
+    try std.testing.expectEqual(@as(usize, 25), patterns.len);
+    var too_large: usize = 0;
+    for (patterns) |e| {
+        const id = e.object.get("id").?.string;
+        const cell = e.object.get("cell").?.array.items;
+        const big = @max(cell[0].float, cell[1].float);
+        try std.testing.expect(big > 0);
+        for ([_]f64{ 1, 2, 4 }) |ratio| {
+            var first_fail: ?f64 = null;
+            for (1..7) |si| {
+                const scale: f64 = @floatFromInt(si);
+                // A small box: the box has no effect on the cell.
+                const p = sym.Params{ .px_w = 24, .px_h = 24, .pixel_ratio = ratio, .scale = scale };
+                const c = sym.patternCellPx(id, p).?;
+                const over = @max(c[0], c[1]) > sym.MAX_PATTERN_CELL_PX;
+                if (sym.png(gpa, .{ .kind = .pattern, .id = id }, p)) |got| {
+                    const bytes = got.?;
+                    defer gpa.free(bytes);
+                    try std.testing.expect(!over);
+                    try std.testing.expect(std.mem.startsWith(u8, bytes, "\x89PNG"));
+                } else |err| {
+                    try std.testing.expectEqual(error.PatternTooLarge, err);
+                    try std.testing.expect(over);
+                    too_large += 1;
+                    if (first_fail == null) first_fail = scale;
+                }
+            }
+            // The list predicts the first scale that fails at ratio 1.
+            if (ratio == 1) {
+                var predicted: ?f64 = null;
+                for (1..7) |si| {
+                    const scale: f64 = @floatFromInt(si);
+                    if (predicted == null and @round(big * px_per_mm * scale) > @as(f64, @floatFromInt(sym.MAX_PATTERN_CELL_PX))) predicted = scale;
+                }
+                try std.testing.expectEqual(predicted, first_fail);
+            }
+        }
+    }
+    try std.testing.expect(too_large > 0);
+}

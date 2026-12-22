@@ -26,6 +26,11 @@ pub const PX_PER_MM: f64 = SYMBOL_SCALE * 100.0;
 pub const MAX_PX: u32 = 4096;
 /// The largest pixel ratio.
 pub const MAX_PIXEL_RATIO: f64 = 16;
+/// The largest side of a pattern cell, in device px. The symbol store of the
+/// engine draws no larger cell. Above it, `png` gives PatternTooLarge. The
+/// sweep test of the patterns in api_test.zig keeps this number and the cap
+/// of the store equal.
+pub const MAX_PATTERN_CELL_PX: u32 = 640;
 
 pub const Palette = render.resolve.PaletteId;
 
@@ -69,17 +74,32 @@ pub const ParamsError = error{InvalidParams};
 
 /// Check `p`: each number is finite, the box is 1 to MAX_PX on each side,
 /// the pixel ratio is above 0 and at most MAX_PIXEL_RATIO, the scale is above
-/// 0 and at most 64, and the curve is from -1 to 1.
+/// 0 and at most 64, and the curve is from -1 to 1. `fault` gives the reason.
 pub fn check(p: Params) ParamsError!void {
+    var buf: [160]u8 = undefined;
+    if (paramsFault(&buf, p) != null) return error.InvalidParams;
+}
+
+/// The reason that `p` fails `check`, with the field and its limit, in
+/// `buf`. Null when `p` passes.
+fn paramsFault(buf: []u8, p: Params) ?[]const u8 {
+    const names = [_][]const u8{ "pixel_ratio", "scale", "rotation_deg", "curve", "angle_deg", "phase_x", "phase_y" };
     const nums = [_]f64{ p.pixel_ratio, p.scale, p.rotation_deg, p.curve, p.angle_deg, p.phase_x, p.phase_y };
-    for (nums) |v| if (!std.math.isFinite(v)) return error.InvalidParams;
-    if (p.px_w == 0 or p.px_h == 0 or p.px_w > MAX_PX or p.px_h > MAX_PX) return error.InvalidParams;
-    if (!(p.pixel_ratio > 0) or p.pixel_ratio > MAX_PIXEL_RATIO) return error.InvalidParams;
-    if (!(p.scale > 0) or p.scale > 64) return error.InvalidParams;
-    if (p.curve < -1 or p.curve > 1) return error.InvalidParams;
+    for (names, nums) |n, v| if (!std.math.isFinite(v)) return say(buf, "{s} is not a finite number", .{n});
+    if (p.px_w == 0 or p.px_w > MAX_PX) return say(buf, "the width px_w is {d} px; it must be 1 to {d} px", .{ p.px_w, MAX_PX });
+    if (p.px_h == 0 or p.px_h > MAX_PX) return say(buf, "the height px_h is {d} px; it must be 1 to {d} px", .{ p.px_h, MAX_PX });
+    if (!(p.pixel_ratio > 0) or p.pixel_ratio > MAX_PIXEL_RATIO) return say(buf, "pixel_ratio is {d}; it must be above 0 and at most {d}", .{ p.pixel_ratio, MAX_PIXEL_RATIO });
+    if (!(p.scale > 0) or p.scale > 64) return say(buf, "scale is {d}; it must be above 0 and at most 64", .{p.scale});
+    if (p.curve < -1 or p.curve > 1) return say(buf, "curve is {d}; it must be from -1 to 1", .{p.curve});
     const w = @as(f64, @floatFromInt(p.px_w)) * p.pixel_ratio;
     const h = @as(f64, @floatFromInt(p.px_h)) * p.pixel_ratio;
-    if (w > MAX_PX or h > MAX_PX or w < 1 or h < 1) return error.InvalidParams;
+    if (w > MAX_PX or w < 1) return say(buf, "px_w * pixel_ratio is {d} px; it must be 1 to {d} px", .{ w, MAX_PX });
+    if (h > MAX_PX or h < 1) return say(buf, "px_h * pixel_ratio is {d} px; it must be 1 to {d} px", .{ h, MAX_PX });
+    return null;
+}
+
+fn say(buf: []u8, comptime fmt: []const u8, args: anytype) []const u8 {
+    return std.fmt.bufPrint(buf, fmt, args) catch "a parameter is out of range";
 }
 
 // ---- The shared drawing ----------------------------------------------------
@@ -203,18 +223,63 @@ fn findEmbedded(entries: anytype, id: []const u8) ?[]const u8 {
     return null;
 }
 
-pub const PngError = error{ InvalidParams, OutOfMemory, RenderFailed };
+pub const PngError = error{ InvalidParams, OutOfMemory, PatternTooLarge, RenderFailed };
 
 /// The PNG of one catalogue item, drawn by the pixel path of the engine.
 /// Gives null when the catalogue has no item with that kind and ID. The PNG
-/// is owned by `alloc`. RenderFailed: the catalogue or the colour profile in
-/// the library does not load, or the drawing fails.
+/// is owned by `alloc`. PatternTooLarge: the cell of the pattern at the
+/// scale and pixel ratio of `p` is over MAX_PATTERN_CELL_PX on a side.
+/// RenderFailed: the catalogue or the colour profile in the library does not
+/// load, or the drawing fails. `fault` gives the text of each limit.
 pub fn png(alloc: std.mem.Allocator, item: Item, p: Params) PngError!?[]u8 {
     try check(p);
     return drawPng(alloc, item, p) catch |e| switch (e) {
         error.OutOfMemory => error.OutOfMemory,
+        error.PatternTooLarge => error.PatternTooLarge,
         else => error.RenderFailed,
     };
+}
+
+/// The reason that `png` gives InvalidParams or PatternTooLarge, in `buf`:
+/// the field and its limit, or the pattern, its cell in device px, and the
+/// cap. Null when neither applies.
+pub fn fault(buf: []u8, item: Item, p: Params) ?[]const u8 {
+    if (paramsFault(buf, p)) |text| return text;
+    if (item.kind != .pattern) return null;
+    const c = patternCellPx(item.id, p) orelse return null;
+    if (@max(c[0], c[1]) <= MAX_PATTERN_CELL_PX) return null;
+    return say(buf, "the cell of pattern {s} is {d} x {d} px; the cap is {d} px", .{ item.id, c[0], c[1], MAX_PATTERN_CELL_PX });
+}
+
+/// The lattice of an area fill: v1.x, v2.x, and v2.y, in mm.
+fn lattice(xml: []const u8) [3]f64 {
+    const v1 = tagText(xml, "v1") orelse "";
+    const v2 = tagText(xml, "v2") orelse "";
+    var out: [3]f64 = undefined;
+    for ([_]?[]const u8{ tagText(v1, "x"), tagText(v2, "x"), tagText(v2, "y") }, 0..) |t, i|
+        out[i] = std.fmt.parseFloat(f64, t orelse "0") catch 0;
+    return out;
+}
+
+/// The cell of the area fill pattern `id`, in mm: the width and the height.
+/// A staggered lattice repeats after two rows, so its cell is two rows high.
+/// Null when the catalogue has no such pattern.
+pub fn patternCell(id: []const u8) ?[2]f64 {
+    const l = lattice(findEmbedded(embedded.areafills, id) orelse return null);
+    const rows: f64 = if (@abs(l[1]) > 1e-6) 2 else 1;
+    return .{ l[0], l[2] * rows };
+}
+
+/// The cell of the pattern `id` in device px at the scale and pixel ratio of
+/// `p`, rounded as the symbol store rounds it. Null when the catalogue has no
+/// such pattern. `p` must pass `check`.
+pub fn patternCellPx(id: []const u8, p: Params) ?[2]u32 {
+    const l = lattice(findEmbedded(embedded.areafills, id) orelse return null);
+    const ppm: f64 = @as(f32, @floatCast(PX_PER_MM * p.scale * p.pixel_ratio));
+    const rows: u32 = if (@abs(l[1]) > 1e-6) 2 else 1;
+    const w: u32 = @intFromFloat(@max(@round(l[0] * ppm), 0));
+    const row: u32 = @intFromFloat(@max(@round(l[2] * ppm), 0));
+    return .{ w, row * rows };
 }
 
 fn drawPng(alloc: std.mem.Allocator, item: Item, p: Params) !?[]u8 {
@@ -279,7 +344,10 @@ fn drawPng(alloc: std.mem.Allocator, item: Item, p: Params) !?[]u8 {
         .pattern => {
             if (findEmbedded(embedded.areafills, item.id) == null) return null;
             const fit = try drawPatternBox(a, &ps, store, item.id, upp, 0, 0, wf, hf, PX_PER_MM * dev, 0, p.phase_x * r, p.phase_y * r);
-            if (fit == null) return null;
+            if (fit == null) {
+                const c = patternCellPx(item.id, p).?;
+                return if (@max(c[0], c[1]) > MAX_PATTERN_CELL_PX) error.PatternTooLarge else error.RenderFailed;
+            }
         },
         .linestyle => {
             const xml = findEmbedded(embedded.linestyles, item.id) orelse return null;
@@ -363,11 +431,14 @@ fn lessName(_: void, x: []const u8, y: []const u8) bool {
 ///     {"px_per_mm":N,
 ///      "symbols":[{"id","desc","bounds":[x0,y0,x1,y1]}],
 ///      "linestyles":[{"id","desc"}],
-///      "patterns":[{"id","desc"}],
+///      "patterns":[{"id","desc","cell":[w,h]}],
 ///      "colors":{"day":[{"token","desc","hex","rgb":[r,g,b]}],"dusk":[…],"night":[…]}}
 ///
 /// `px_per_mm` is the number of CSS px in one mm of an item at scale 1.
 /// `bounds` is the extent of the drawing of a symbol about its pivot, in mm.
+/// `cell` is the lattice cell of a pattern, in mm (`patternCell`). The cell
+/// in device px is cell * px_per_mm * scale * pixel ratio; above
+/// MAX_PATTERN_CELL_PX on a side, `png` gives PatternTooLarge.
 /// The JSON is owned by `alloc`.
 pub fn list(alloc: std.mem.Allocator) error{OutOfMemory}![]u8 {
     return buildList(alloc) catch |e| switch (e) {
@@ -415,6 +486,11 @@ fn buildList(alloc: std.mem.Allocator) ![]u8 {
             try js.write(e.name);
             try js.objectField("desc");
             try js.write(exposition(e.bytes));
+            if (comptime std.mem.eql(u8, kv[0], "patterns")) {
+                const c = patternCell(e.name).?;
+                try js.objectField("cell");
+                try js.write([2]f64{ @round(c[0] * 1e4) / 1e4, @round(c[1] * 1e4) / 1e4 });
+            }
             try js.endObject();
         }
         try js.endArray();

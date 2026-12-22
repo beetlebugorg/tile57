@@ -284,9 +284,14 @@ pub const symbology = struct {
     pub const Params = mod.Params;
     pub const MAX_PX = mod.MAX_PX;
     pub const MAX_PIXEL_RATIO = mod.MAX_PIXEL_RATIO;
+    pub const MAX_PATTERN_CELL_PX = mod.MAX_PATTERN_CELL_PX;
+    pub const PngError = mod.PngError;
     pub const check = mod.check;
     pub const list = mod.list;
     pub const png = mod.png;
+    pub const fault = mod.fault;
+    pub const patternCell = mod.patternCell;
+    pub const patternCellPx = mod.patternCellPx;
 };
 /// The S-52 mariner display settings model (`style.mariner.Settings`).
 pub const Mariner = style.mariner.Settings;
