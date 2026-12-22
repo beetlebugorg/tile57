@@ -70,6 +70,7 @@ fn metaFromProps(props: []const mvt.Prop) rs.FeatureMeta {
         .display_plane = propInt(props, "display_plane", 0),
         .display_category = propInt(props, "display_category", 1),
         .vg = propInt(props, "vg", 0),
+        .vg2 = propInt(props, "vg2", 0),
         .scamin = if (propOf(props, "scamin")) |_| propInt(props, "scamin", 0) else null,
         .class = propStr(props, "class"),
         .s57_json = propStr(props, "s57"), // cursor-pick attribute blob (baked)

@@ -219,6 +219,10 @@ pub const FeatureMeta = struct {
     display_plane: i64 = 0,
     display_category: i64 = 1, // 0 base, 1 standard, 2 other
     vg: i64 = 0, // raw viewing group (0 = none)
+    /// The second viewing group of a symbol, such as the topmarks (27050), the
+    /// marks of accuracy (90011), and the marks of dates (90022). 0 = none. The
+    /// symbol shows only when both groups are on.
+    vg2: i64 = 0,
     /// The depth range of a data-quality zone. Null for each other feature and
     /// for a zone with no range.
     zone: ?ZoneRange = null,

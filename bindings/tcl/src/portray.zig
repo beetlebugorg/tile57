@@ -46,13 +46,14 @@ pub fn resultVal(it: *Interp, heads: []const Head, r: tile57.portray.Result) Err
 fn featureVal(it: *Interp, h: Head, f: tile57.portray.FeatureResult) Error!Value {
     const items = try it.alloc().alloc(Value, f.items.len);
     for (f.items, items) |x, *o| o.* = try listVal(it, &.{
-        try strVal(it, "kind"),          try strVal(it, @tagName(x.kind)),
-        try strVal(it, "id"),            try strVal(it, x.id),
-        try strVal(it, "color"),         try strVal(it, x.color),
-        try strVal(it, "viewing_group"), try strVal(it, x.viewing_group),
-        try strVal(it, "priority"),      .{ .int = x.priority },
-        try strVal(it, "plane"),         try strVal(it, x.plane),
-        try strVal(it, "instruction"),   .{ .int = x.instruction },
+        try strVal(it, "kind"),           try strVal(it, @tagName(x.kind)),
+        try strVal(it, "id"),             try strVal(it, x.id),
+        try strVal(it, "color"),          try strVal(it, x.color),
+        try strVal(it, "viewing_group"),  try strVal(it, x.viewing_group),
+        try strVal(it, "viewing_groups"), try strVal(it, x.viewing_groups),
+        try strVal(it, "priority"),       .{ .int = x.priority },
+        try strVal(it, "plane"),          try strVal(it, x.plane),
+        try strVal(it, "instruction"),    .{ .int = x.instruction },
     });
     const events = try it.alloc().alloc(Value, f.trace.len);
     for (f.trace, events) |e, *o| o.* = try eventVal(it, e);
