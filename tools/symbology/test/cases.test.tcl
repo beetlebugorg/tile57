@@ -492,6 +492,9 @@ test cases-9.1 {each item with a case draws its first case} -constraints cases -
     set n 0
     casetest::show symbols BOYCAN11
     foreach e [dict values $symbology::cases::items] {
+        # The build drops a view that does not show its item, so an item
+        # can have no case.
+        if {![llength [dict get $e cases]]} continue
         set tab [dict get {symbol symbols linestyle lines pattern patterns} [dict get $e kind]]
         set d [casetest::show $tab [dict get $e id]]
         incr n
