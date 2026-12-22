@@ -397,6 +397,13 @@ pub const portray = struct {
     /// checks of the writer gives `enc.CheckError`. All memory comes from
     /// `arena`. The call is not synchronized: one call at a time on a thread.
     pub const feature = mod.feature;
+    /// Portray some features of a parsed chart: `features[i]` of the result
+    /// belongs to the feature `indexes[i]`. The result type and the options
+    /// are those of `feature`. The pass portrays the whole chart, so the
+    /// instructions are the same as `cell` gives. An index outside the chart
+    /// gives error.NoFeature. All memory comes from `arena`. The call is not
+    /// synchronized: one call at a time on a thread.
+    pub const cellFeatures = mod.cellFeatures;
 };
 
 // ---- Render surfaces -------------------------------------------------------
