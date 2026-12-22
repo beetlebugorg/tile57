@@ -13,6 +13,7 @@
 //!     app::json decode TEXT           objects to dicts, arrays to lists
 //!     app::open URL                   opens an http or https URL in the browser
 //!     app::source NAME                runs the file NAME of app/
+//!     app::text NAME                  the text of the file NAME of app/
 //!     app::config                     a dict: ground cases enc headless dark
 //!
 //! The preference file is $XDG_CONFIG_HOME/tile57/symbology.json, else
@@ -24,6 +25,10 @@
 //! relative. `app::read` tries each root in that order. The real path of
 //! the file, with each link resolved, must be below the root.
 //!
+//! In a browser (web.zig), `Host.page` gives the calls of the page: the
+//! page keeps the preferences and the route, opens a URL, and gives the
+//! files of `app::read`.
+//!
 //! With --test, `app::test::run FILE ?FLAG ...?` runs the host again in a
 //! new process with the same read roots, the same preference folder, the
 //! flags (such as --dark or --route TEXT), and `--test FILE`.
@@ -31,13 +36,16 @@
 //! second process sees.
 
 const std = @import("std");
+const builtin = @import("builtin");
 const ztcl = @import("ztcl");
-const ztk = @import("ztk");
 
 const Interp = ztcl.interp.Interp;
 const Value = ztcl.value.Value;
 const Error = ztcl.interp.Error;
 const Cmd = ztcl.interp.Cmd;
+
+/// A browser has no process and no file system.
+const on_web = builtin.cpu.arch.isWasm();
 
 /// The title of the main window.
 pub const title = "tile57 symbology";
@@ -48,6 +56,15 @@ pub const Root = struct {
     name: []const u8,
     /// The real path of the folder.
     real: []const u8,
+};
+
+/// The calls of the web build into the page.
+pub const Page = struct {
+    /// Gives the page the message `op` with a text: `prefs` (the JSON of
+    /// the preferences), `route`, or `open` (a URL).
+    send: *const fn (op: []const u8, text: []const u8) void,
+    /// The bytes of the file `rel`, which live as long as the page.
+    read: *const fn (it: *Interp, rel: []const u8) Error![]const u8,
 };
 
 pub const Host = struct {
@@ -71,6 +88,8 @@ pub const Host = struct {
     /// For `app::test::run`: the program and the flags of the read roots.
     self_exe: ?[]const u8 = null,
     child_args: []const []const u8 = &.{},
+    /// The page of the web build, else null.
+    page: ?Page = null,
 
     /// Frees the preferences, the route, and the last URL.
     pub fn deinit(h: *Host) void {
@@ -103,6 +122,7 @@ pub fn register(it: *Interp, h: *Host) !void {
     try it.register("app::json", cmdJson);
     try it.register("app::open", cmdOpen);
     try it.register("app::source", cmdSource);
+    try it.register("app::text", cmdText);
     try it.register("app::config", cmdConfig);
 }
 
@@ -132,6 +152,11 @@ fn loadPrefs(h: *Host) void {
     const path = h.prefs_path orelse return;
     const text = std.Io.Dir.cwd().readFileAlloc(h.io, path, h.gpa, .limited(4 << 20)) catch return;
     defer h.gpa.free(text);
+    parsePrefs(h, text);
+}
+
+/// Adds the preferences of a JSON object. Another text adds none.
+pub fn parsePrefs(h: *Host, text: []const u8) void {
     const parsed = std.json.parseFromSlice(std.json.Value, h.gpa, text, .{}) catch return;
     defer parsed.deinit();
     if (parsed.value != .object) return;
@@ -142,13 +167,14 @@ fn loadPrefs(h: *Host) void {
             .number_string => |s| s,
             else => continue,
         };
-        const k = h.gpa.dupe(u8, kv.key_ptr.*) catch return;
-        h.prefs.put(h.gpa, k, h.gpa.dupe(u8, v) catch return) catch return;
+        const gop = h.prefs.getOrPut(h.gpa, kv.key_ptr.*) catch return;
+        if (gop.found_existing) h.gpa.free(gop.value_ptr.*) else gop.key_ptr.* = h.gpa.dupe(u8, kv.key_ptr.*) catch return;
+        gop.value_ptr.* = h.gpa.dupe(u8, v) catch return;
     }
 }
 
 fn savePrefs(it: *Interp, h: *Host) Error!void {
-    const path = h.prefs_path orelse return;
+    if (h.page == null and h.prefs_path == null) return;
     var out: std.Io.Writer.Allocating = .init(h.gpa);
     defer out.deinit();
     var js: std.json.Stringify = .{ .writer = &out.writer, .options = .{ .whitespace = .indent_2 } };
@@ -163,6 +189,9 @@ fn savePrefs(it: *Interp, h: *Host) Error!void {
     }
     js.endObject() catch return error.OutOfMemory;
     out.writer.writeByte('\n') catch return error.OutOfMemory;
+    if (h.page) |p| return p.send("prefs", out.written());
+    if (comptime on_web) return;
+    const path = h.prefs_path orelse return;
     const dir = std.Io.Dir.cwd();
     if (std.fs.path.dirname(path)) |d| dir.createDirPath(h.io, d) catch |e|
         return it.fail("cannot make the folder of the preferences: {s}", .{@errorName(e)});
@@ -208,6 +237,20 @@ fn cmdPrefs(it: *Interp, argv: []const Value, _: ?*Cmd) Error!Value {
 
 // ---- route and theme ----------------------------------------------------------
 
+/// The handler of a background error: the message goes to
+/// symbology::errors, and the stack to stderr.
+pub fn bgErrors(it: *Interp) !void {
+    _ = try it.eval(
+        \\namespace eval ::symbology { variable errors {} }
+        \\proc ::symbology::bgerror {msg opts} {
+        \\    lappend ::symbology::errors $msg
+        \\    set info [expr {[dict exists $opts -errorinfo] ? [dict get $opts -errorinfo] : $msg}]
+        \\    puts stderr "background error: $info"
+        \\}
+    );
+    it.bg_handler = "::symbology::bgerror";
+}
+
 /// Sets the title of the main window from the route.
 pub fn setTitle(it: *Interp, route: []const u8) Error!void {
     const a = it.alloc();
@@ -225,27 +268,25 @@ fn cmdRoute(it: *Interp, argv: []const Value, _: ?*Cmd) Error!Value {
             const old = h.route;
             h.route = try dupe(new);
             if (old.len > 0) h.gpa.free(old);
+            if (h.page) |p| p.send("route", h.route);
         }
         try setTitle(it, h.route);
     }
     return strVal(it, h.route);
 }
 
+/// `ztk::style scheme` has the same scheme: a set to light or dark holds,
+/// and `system` follows the system again.
 fn cmdTheme(it: *Interp, argv: []const Value, _: ?*Cmd) Error!Value {
-    const app = ztk.App.of(it);
     if (argv.len == 3 and std.mem.eql(u8, try it.str(argv[1]), "set")) {
         const name = try it.str(argv[2]);
-        if (std.mem.eql(u8, name, "system")) {
-            app.scheme_set = false;
-            app.followSystem();
-            return .{ .str = if (app.env.dark) "dark" else "light" };
-        }
-        const dark = if (std.mem.eql(u8, name, "dark")) true else if (std.mem.eql(u8, name, "light")) false else return it.fail("bad scheme \"{s}\": must be light, dark, or system", .{name});
-        // The system no longer changes the scheme after a set.
-        app.scheme_set = true;
-        app.setScheme(dark);
+        for ([_][]const u8{ "light", "dark", "system" }) |known| {
+            if (std.mem.eql(u8, name, known)) break;
+        } else return it.fail("bad scheme \"{s}\": must be light, dark, or system", .{name});
+        const cmd = try ztcl.value.newList(it.alloc(), &.{ .{ .str = "ztk::style" }, .{ .str = "scheme" }, .{ .str = name } });
+        _ = try it.eval(try it.str(cmd));
     } else if (argv.len != 1) return it.wrongArgs("app::theme ?set light|dark|system?");
-    return .{ .str = if (app.env.dark) "dark" else "light" };
+    return it.eval("ztk::style scheme");
 }
 
 // ---- read ---------------------------------------------------------------------
@@ -263,6 +304,7 @@ fn cmdRead(it: *Interp, argv: []const Value, _: ?*Cmd) Error!Value {
     const rel = try it.str(argv[1]);
     if (rel.len == 0 or std.fs.path.isAbsolute(rel)) return it.fail("bad path \"{s}\": must be relative to a read root", .{rel});
     const a = it.alloc();
+    if (h.page) |p| return ztcl.value.newBytes(a, try a.dupe(u8, try p.read(it, rel)));
     var outside = false;
     for (h.roots) |r| {
         const joined = try std.fs.path.join(a, &.{ r.real, rel });
@@ -333,9 +375,14 @@ fn cmdOpen(it: *Interp, argv: []const Value, _: ?*Cmd) Error!Value {
     const old = h.opened;
     h.opened = try dupe(url);
     if (old.len > 0) h.gpa.free(old);
+    if (h.page) |p| {
+        p.send("open", url);
+        return strVal(it, url);
+    }
     // A headless run opens no browser: a test reads the URL from the result.
     if (h.headless) return strVal(it, url);
-    const opener = switch (@import("builtin").os.tag) {
+    if (comptime on_web) return it.fail("app::open is not on this system", .{});
+    const opener = switch (builtin.os.tag) {
         .macos => "open",
         .windows => return it.fail("app::open is not on this system", .{}),
         else => "xdg-open",
@@ -369,6 +416,14 @@ fn cmdSource(it: *Interp, argv: []const Value, _: ?*Cmd) Error!Value {
     return it.eval(text);
 }
 
+/// The file as text, for `ztk::style add`: `ztk::style load` reads no file
+/// of app/ in a browser.
+fn cmdText(it: *Interp, argv: []const Value, _: ?*Cmd) Error!Value {
+    if (argv.len != 2) return it.wrongArgs("app::text name");
+    const name = try it.str(argv[1]);
+    return strVal(it, of().app_file(name) orelse return it.fail("no file \"{s}\" in app/", .{name}));
+}
+
 fn cmdConfig(it: *Interp, argv: []const Value, _: ?*Cmd) Error!Value {
     if (argv.len != 1) return it.wrongArgs("app::config");
     const h = of();
@@ -391,6 +446,7 @@ fn cmdConfig(it: *Interp, argv: []const Value, _: ?*Cmd) Error!Value {
 
 fn cmdTestRun(it: *Interp, argv: []const Value, _: ?*Cmd) Error!Value {
     if (argv.len < 2) return it.wrongArgs("app::test::run file ?flag ...?");
+    if (comptime on_web) return it.fail("app::test::run needs --test", .{});
     const h = of();
     const exe = h.self_exe orelse return it.fail("app::test::run needs --test", .{});
     const a = it.alloc();
