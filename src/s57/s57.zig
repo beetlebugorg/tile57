@@ -1315,37 +1315,45 @@ fn parseAttrsKeepDel(a: Allocator, data: []const u8) ![]Attr {
 /// True when an ATTF/NATF field holds two bytes per character.
 ///
 /// S-57 clause 2.4 puts general text at lexical level 0, 1 or 2, and level 2 is
-/// UCS-2. At that level the unit terminator is the two-byte code unit 0x001F,
-/// so `1F 00` separates the values. A single-byte split resyncs one byte early
-/// on such a field and reads every ATTL after the first from the wrong offset.
+/// UCS-2. At that level the unit terminator is the code unit 0x001F, stored as
+/// the bytes `1F 00`, and it starts at an even distance from the start of the
+/// value. One byte 1F is half of a letter: U+011F, U+4E1F, U+1F00.
 ///
 /// DSSI states the level in NALL. A producer writing UCS-2 while leaving NALL
 /// at 0 has been reported, so the encoding comes from the field's own shape:
-/// every terminator followed by a NUL, and an even number of bytes between
-/// terminators. A single-byte field matches only if every one of its attribute
-/// codes is a multiple of 256 and every value has even length.
+/// each value ends at a two-byte terminator, and the last one ends the field.
+/// No byte is left after the last one. A single-byte field has no NUL in its
+/// text, and its last byte is a terminator, so it does not have this shape:
+/// the bytes `1F 00` are in it only as the attribute code 31.
 fn isDoubleByteField(data: []const u8) bool {
-    if (data.len < 4) return false;
     var off: usize = 0;
     var values: usize = 0;
-    var saw_nul = false;
-    while (off + 2 <= data.len) {
-        // At this level the field terminator is 1E 00, and the ISO 8211 layer
-        // strips a single-byte FT only, so the two bytes are still here.
-        if (data[off] == iso.FT) break;
+    while (off < data.len) {
+        if (isUcs2FieldEnd(data, off)) break;
+        if (off + 2 > data.len) return false;
         off += 2; // ATTL
-        const end = std.mem.indexOfScalarPos(u8, data, off, iso.UT) orelse return false;
-        if ((end - off) % 2 != 0) return false;
+        const end = ucs2ValueEnd(data, off) orelse return false;
         values += 1;
-        if (end + 1 >= data.len) break; // the field ends at this terminator
-        if (data[end + 1] != 0x00) return false;
-        saw_nul = true;
         off = end + 2;
     }
-    // A single-byte field whose one value happens to have even length ends at
-    // its terminator with no NUL after it, so at least one terminator has to
-    // carry the second byte.
-    return values > 0 and saw_nul;
+    return values > 0;
+}
+
+/// The offset of the two-byte unit terminator that ends the UCS-2 value at
+/// `start`, or null when the value has none.
+fn ucs2ValueEnd(data: []const u8, start: usize) ?usize {
+    var i = start;
+    while (i + 2 <= data.len) : (i += 2) {
+        if (data[i] == iso.UT and data[i + 1] == 0x00) return i;
+    }
+    return null;
+}
+
+/// True at the two-byte field terminator `1E 00`. The ISO 8211 layer strips a
+/// single-byte terminator only, so these bytes are still in the field. They
+/// are the last bytes of it: anywhere else they are the attribute code 30.
+fn isUcs2FieldEnd(data: []const u8, off: usize) bool {
+    return off + 2 == data.len and data[off] == iso.FT and data[off + 1] == 0x00;
 }
 
 /// UCS-2 (lexical level 2) attribute text as UTF-8. An unpaired surrogate or an
@@ -1383,10 +1391,10 @@ fn parseAttrs(a: Allocator, data: []const u8, keep_del: bool) ![]Attr {
     if (isDoubleByteField(data)) {
         var off2: usize = 0;
         while (off2 + 2 <= data.len) {
-            if (data[off2] == iso.FT) break; // the field's own 1E 00
+            if (isUcs2FieldEnd(data, off2)) break;
             const code = u16le(data, off2);
             off2 += 2;
-            const end = std.mem.indexOfScalarPos(u8, data, off2, iso.UT) orelse data.len;
+            const end = ucs2ValueEnd(data, off2) orelse break;
             const val = data[off2..end];
             if (val.len > 0 and (keep_del or !isDelMarker(val)))
                 try list.append(a, .{ .code = code, .value = try ucs2ToUtf8(a, val) });
@@ -3563,6 +3571,14 @@ test "a single-byte attribute field is left alone" {
     try std.testing.expectEqual(@as(usize, 2), ta.len);
     try std.testing.expectEqualStrings("Bay", ta[0].value);
     try std.testing.expectEqualStrings("3", ta[1].value);
+
+    // The attribute code 31 has the bytes of a two-byte terminator. Here it
+    // has no value, after a value of odd length.
+    const hulk = [_]u8{ 75, 0, '3', iso.UT, 31, 0, iso.UT };
+    try std.testing.expect(!isDoubleByteField(&hulk));
+    const ha = try parseATTF(a, &hulk);
+    try std.testing.expectEqual(@as(usize, 1), ha.len);
+    try std.testing.expectEqualStrings("3", ha[0].value);
 }
 
 test "a UCS-2 field keeps its two-byte field terminator" {
@@ -3578,6 +3594,34 @@ test "a UCS-2 field keeps its two-byte field terminator" {
     try std.testing.expectEqual(@as(usize, 1), attrs.len);
     try std.testing.expectEqual(@as(u16, 300), attrs[0].code);
     try std.testing.expectEqualStrings("\u{6A2A}\u{6C99}\u{951A}\u{5730}\u{897F}\u{533A}", attrs[0].value);
+}
+
+test "a UCS-2 letter with the byte of a terminator does not end its value" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+
+    // The letters hold the byte 1F or 1E in the low half (U+011F, U+4E1F,
+    // U+041E) or in the high half (U+1F00, U+1E00), next to a 00 in the last.
+    const names = [_][]const u8{ "Bo\u{11F}az", "\u{4E1F}\u{5931}", "\u{41E} \u{41E}", "\u{1F00}", "\u{1E00}\u{1F00}a" };
+    for (names) |name| {
+        var field = std.ArrayList(u8).empty;
+        for ([_]u16{ ATTR_NOBJNM, 300 }) |code| {
+            try field.appendSlice(a, &.{ @truncate(code), @truncate(code >> 8) });
+            var it = (try std.unicode.Utf8View.init(name)).iterator();
+            while (it.nextCodepoint()) |cp| try field.appendSlice(a, &.{ @truncate(cp), @truncate(cp >> 8) });
+            try field.appendSlice(a, &.{ iso.UT, 0 });
+        }
+        for (0..2) |k| { // with no field terminator, then with one
+            if (k == 1) try field.appendSlice(a, &.{ iso.FT, 0 });
+            const attrs = try parseATTF(a, field.items);
+            try std.testing.expectEqual(@as(usize, 2), attrs.len);
+            for (attrs, [_]u16{ ATTR_NOBJNM, 300 }) |at, code| {
+                try std.testing.expectEqual(code, at.code);
+                try std.testing.expectEqualStrings(name, at.value);
+            }
+        }
+    }
 }
 
 test "parseCatalog rejects bytes that are not a catalogue" {
