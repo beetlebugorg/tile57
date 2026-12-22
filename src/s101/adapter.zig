@@ -276,6 +276,16 @@ fn isTopmarkParent(objl: u16) bool {
         std.mem.eql(u8, acr, "LITFLT");
 }
 
+/// True when the TOPMAR feature `topmark` is the topmark of `f`: the two are at
+/// one position, and the class of `f` has a topmark. The display draws it with
+/// `f`, so no drawing names the TOPMAR feature itself.
+pub fn isTopmarkOf(cell: *const s57.Cell, topmark: s57.Feature, f: s57.Feature) bool {
+    if (topmark.objl != s57.OBJL_TOPMAR or f.prim != 1 or !isTopmarkParent(f.objl)) return false;
+    const x = cell.pointGeometry(topmark) orelse return false;
+    const y = cell.pointGeometry(f) orelse return false;
+    return x.lon_e7 == y.lon_e7 and x.lat_e7 == y.lat_e7;
+}
+
 fn isDangerCode(code: []const u8) bool {
     return std.mem.eql(u8, code, "Obstruction") or
         std.mem.eql(u8, code, "Wreck") or
