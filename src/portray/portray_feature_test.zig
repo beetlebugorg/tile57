@@ -454,3 +454,28 @@ test "an offshore production area has the symbol of what it produces" {
         try std.testing.expect(!has(land, "CTYARE51"));
     }
 }
+
+test "the bake keeps a data-quality zone of each depth range" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // The safety contour of the bake is 30 m, and the zone ends at 10 m.
+    const attrs = [_]s57.Attr{ .{ .code = s57.ATTR_CATZOC, .value = "2" }, .{ .code = s57.ATTR_DRVAL1, .value = "0" }, .{ .code = s57.ATTR_DRVAL2, .value = "10" } };
+    const feats = [_]s57.Feature{.{ .rcnm = 100, .rcid = 1, .prim = 3, .objl = 308, .attrs = &attrs }};
+    var cell = s57.Cell{
+        .params = .{},
+        .vectors = &.{},
+        .features = &feats,
+        .nodes = std.AutoHashMap(u64, s57.LonLat).init(a),
+        .edges = std.AutoHashMap(u32, usize).init(a),
+        .sounding_vecs = std.AutoHashMap(u64, usize).init(a),
+        .arena = std.heap.ArenaAllocator.init(std.testing.allocator),
+    };
+    defer cell.arena.deinit();
+    portray.setQuiet(true);
+    const baked = try portray.portrayCellVariants(a, &cell, "");
+    try std.testing.expect(has(baked.base[0], "AreaFillReference:DQUALA21"));
+    // A view has the settings of the mariner, so its rule keeps the range.
+    try std.testing.expect(!has((try portray.portrayCell(a, &cell, ""))[0], "DQUALA21"));
+    try std.testing.expect(has((try portray.portrayCellWith(a, &cell, "", .{ .safety_contour = 10 }))[0], "DQUALA21"));
+}

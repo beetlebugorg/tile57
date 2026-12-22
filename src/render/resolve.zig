@@ -258,6 +258,7 @@ pub fn visible(meta: *const rs.FeatureMeta, symbol_name: ?[]const u8, zoom: f64,
     if (!categoryVisible(liveCategory(meta, m), meta.class, m)) return false;
     if (!viewingGroupVisible(meta.vg, m.viewing_groups_off)) return false;
     if (meta.safety) |e| if (!e.shows(m.safety_contour)) return false;
+    if (meta.zone) |r| if (!r.shows(m.safety_contour)) return false;
     if (!m.ignore_scamin and !scaminVisible(meta.scamin, zoom)) return false;
     // The AP(OVERSC01) overscale hatch (S-52 §10.1.10): the mariner toggle, plus
     // the oscl scale gate. Hidden under ignore_scamin (the debug toggle drops all
@@ -603,6 +604,38 @@ test "the filters of the dangers give the results of Danger" {
         try std.testing.expect((try evalFilter(marks, &other)).bool);
         try std.testing.expect(!(try evalFilter(must, &other)).bool);
     };
+}
+
+test "zoneFilter gives the result of ZoneRange.shows for each safety contour" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const Zone = struct { lo: ?f64, hi: ?f64 };
+    const zones = [_]Zone{ .{ .lo = 0, .hi = 10 }, .{ .lo = 10.1, .hi = 50 }, .{ .lo = null, .hi = 5 }, .{ .lo = 20, .hi = null } };
+    const contours = [_]f64{ 0, 5, 10, 10.04, 10.1, 30, 50, 60 };
+    const want = [zones.len][contours.len]bool{
+        .{ true, true, true, false, false, false, false, false },
+        .{ false, false, false, true, true, true, true, false },
+        .{ true, true, false, false, false, false, false, false },
+        .{ false, false, false, false, false, true, true, true },
+    };
+    for (contours, 0..) |c, ci| {
+        const m = Settings{ .data_quality = true, .safety_contour = c };
+        const filter = try mariner.zoneFilter(.{ .a = a }, &m);
+        for (zones, want) |z, row| {
+            var props: std.json.ObjectMap = .empty;
+            if (z.lo) |v| try props.put(a, "zone_lo", .{ .float = v });
+            if (z.hi) |v| try props.put(a, "zone_hi", .{ .float = v });
+            try std.testing.expectEqual(row[ci], (try evalFilter(filter, &props)).bool);
+            const inf = std.math.inf(f64);
+            const meta = rs.FeatureMeta{ .class = "M_QUAL", .display_category = 2, .zone = .{ .lo = z.lo orelse -inf, .hi = z.hi orelse inf } };
+            try std.testing.expectEqual(row[ci], visible(&meta, null, 15, &m));
+        }
+        // A feature with no range always passes.
+        const none: std.json.ObjectMap = .empty;
+        try std.testing.expect((try evalFilter(filter, &none)).bool);
+        try std.testing.expect(visible(&.{ .class = "M_QUAL", .display_category = 2 }, null, 15, &m));
+    }
 }
 
 test "scaminVisible mirrors the style SCAMIN_GATE" {

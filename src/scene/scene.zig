@@ -636,6 +636,7 @@ pub const TileSurface = struct {
             .display_plane = meta.display_plane,
             .display_category = meta.display_category,
             .vg = meta.vg,
+            .zone = meta.zone,
             .scamin = meta.scamin,
             .oscl = meta.oscl,
             .class = meta.class,
@@ -1202,6 +1203,7 @@ const Meta = struct {
     sect: i64 = 2,
     safety: ?rs.SafetyEdge = null, // the range of a safety contour line
     danger: ?rs.Danger = null, // the result of the danger rules that the marks belong to
+    zone: ?rs.ZoneRange = null, // the depth range of a data-quality zone
 };
 
 /// Append the shared metadata tags: S-52 draw priority + display category + band
@@ -1454,6 +1456,11 @@ fn appendMeta(a: Allocator, props: *std.ArrayList(mvt.Prop), m: Meta) !void {
             if (d.deep) |deep| try props.append(a, .{ .key = "danger_deep", .value = .{ .int = @intFromBool(deep) } });
         }
     };
+    // A side with no limit has no property.
+    if (m.zone) |r| {
+        if (std.math.isFinite(r.lo)) try props.append(a, .{ .key = "zone_lo", .value = .{ .double = r.lo } });
+        if (std.math.isFinite(r.hi)) try props.append(a, .{ .key = "zone_hi", .value = .{ .double = r.hi } });
+    }
     try props.append(a, .{ .key = "band", .value = .{ .int = m.band } });
     if (m.class.len > 0) try props.append(a, .{ .key = "class", .value = .{ .string = m.class } });
     if (m.s57.len > 0) try props.append(a, .{ .key = "s57", .value = .{ .string = m.s57 } });
@@ -2047,6 +2054,16 @@ fn lnamRefsProp(a: Allocator, f: s57.Feature, on: bool) []const u8 {
     return out;
 }
 
+/// The depth range of a data-quality zone (M_QUAL), or null for each other
+/// feature and for a zone with no range.
+fn zoneRange(class: []const u8, f: s57.Feature) ?rs.ZoneRange {
+    if (!style.mariner.isDataQuality(class)) return null;
+    const lo = f.attrFloat(s57.ATTR_DRVAL1);
+    const hi = f.attrFloat(s57.ATTR_DRVAL2);
+    if (lo == null and hi == null) return null;
+    return .{ .lo = lo orelse -std.math.inf(f64), .hi = hi orelse std.math.inf(f64) };
+}
+
 fn processFeatureParsed(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize, geo: ?GeoParts, geo_world: ?GeoWorld, p: instructions.Portrayal, nat_texts: []const ParsedLang, bnd: i64, pts: i64, sect: i64, z: u8, x: u32, y: u32, tb: [4]f64, box: tile.Box, opts: CellOpts, surf: rs.Surface) !void {
     const danger = opts.danger orelse dangerMeta(f, fi, opts);
     const unknown = if (danger) |d| d.kind == .unknown else false;
@@ -2058,6 +2075,7 @@ fn processFeatureParsed(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize,
         .display_plane = p.plane,
         .display_category = p.cat,
         .vg = p.vg,
+        .zone = zoneRange(pickClass(cell, f, fi), f),
         .scamin = scamin,
         .oscl = opts.oscl,
         .class = pickClass(cell, f, fi),
@@ -3528,6 +3546,21 @@ test "processFeatureInstr tags pts 0/1 when a point's simplified symbol differs"
     try std.testing.expectEqualStrings("BOYLAT11", findProp(ms.points.items[1].properties, "symbol_name").?.string);
     // Boundary axis untouched on a point: no `bnd` tag.
     try std.testing.expectEqual(@as(?mvt.Value, null), findProp(ms.points.items[0].properties, "bnd"));
+}
+
+test "a data-quality zone has its depth range in the tile" {
+    const quality = s57.Feature{ .rcnm = 100, .rcid = 1, .prim = 3, .objl = 308, .attrs = &.{.{ .code = s57.ATTR_DRVAL2, .value = "10" }} };
+    const r = zoneRange("M_QUAL", quality).?;
+    try std.testing.expect(r.lo == -std.math.inf(f64) and r.hi == 10);
+    try std.testing.expect(zoneRange("DEPARE", quality) == null);
+    try std.testing.expect(zoneRange("M_QUAL", .{ .rcnm = 100, .rcid = 1, .prim = 3, .objl = 308 }) == null);
+
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    var props = std.ArrayList(mvt.Prop).empty;
+    try appendMeta(arena.allocator(), &props, .{ .display_priority = 12, .zone = r });
+    try std.testing.expectEqual(@as(f64, 10), findProp(props.items, "zone_hi").?.double);
+    try std.testing.expectEqual(@as(?mvt.Value, null), findProp(props.items, "zone_lo"));
 }
 
 test "a line on some edges of a feature is on those edges alone" {

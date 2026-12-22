@@ -75,6 +75,8 @@ A tile of a version before `tile57/4` has no field `danger`. Its dangers are tho
 
 The fields of each layer follow.
 
+A zone of bathymetric data quality (`M_QUAL`) with a depth range also has `zone_lo` and `zone_hi`, the `DRVAL1` and the `DRVAL2` of the zone in meters. A renderer must draw the zone only when the safety contour of the mariner, rounded up to 0.1 m, is from `zone_lo` to `zone_hi`. A side with no limit has no field.
+
 ## The layers
 
 ### areas
