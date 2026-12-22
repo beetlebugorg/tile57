@@ -375,3 +375,47 @@ test "cellFeatures gives the features of a parsed chart, in the order of the ind
     }
     try std.testing.expectError(error.NoFeature, portray.cellFeatures(a, &parsed, &.{3}, ctx, .{}));
 }
+
+fn has(stream: ?[]const u8, needle: []const u8) bool {
+    return std.mem.indexOf(u8, stream orelse return false, needle) != null;
+}
+
+/// The stream of one feature of class `obj` with `attrs`, a line or an area.
+fn streamOf(arena: std.mem.Allocator, obj: []const u8, prim: enum { line, area }, attrs: []const [2][]const u8) ![]const u8 {
+    const gpa = std.testing.allocator;
+    var b = try write.Builder.init(gpa, .{ .dsnm = "TEST02.000", .params = .{ .cscl = 12000 } });
+    defer b.deinit();
+    var list = std.ArrayList(s57.Attr).empty;
+    for (attrs) |at| try list.append(arena, .{ .code = try b.attributeCode(at[0]), .value = at[1] });
+    const ring = [_]write.Point{
+        .{ .lon = -76.48, .lat = 38.94 }, .{ .lon = -76.46, .lat = 38.94 },
+        .{ .lon = -76.46, .lat = 38.96 }, .{ .lon = -76.48, .lat = 38.94 },
+    };
+    const code = try b.objectCode(obj);
+    _ = switch (prim) {
+        .line => try b.line(code, ring[0..3], list.items),
+        .area => try b.area(code, &.{&ring}, list.items),
+    };
+    const bytes = try b.write(gpa, null);
+    defer gpa.free(bytes);
+    var cell = try s57.parseCell(gpa, bytes);
+    defer cell.deinit();
+    portray.setQuiet(true);
+    const streams = try portray.portrayCell(arena, &cell, "");
+    return arena.dupe(u8, streams[0] orelse return error.NoStream);
+}
+
+test "the safe clearance of an overhead cable is its text, before the fixed clearance" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const safe = try streamOf(a, "CBLOHD", .line, &.{ .{ "CATCBL", "3" }, .{ "VERCSA", "38.5" } });
+    try std.testing.expect(has(safe, "LineInstruction:CBLOHD01"));
+    try std.testing.expect(has(safe, "TextInstruction:sf clr 38.5"));
+    const both = try streamOf(a, "CBLOHD", .line, &.{ .{ "VERCLR", "45" }, .{ "VERCSA", "38.5" } });
+    try std.testing.expect(has(both, "TextInstruction:sf clr 38.5"));
+    try std.testing.expect(!has(both, "clr 45"));
+    // Control: the fixed clearance alone.
+    const fixed = try streamOf(a, "CBLOHD", .line, &.{.{ "VERCLR", "45" }});
+    try std.testing.expect(has(fixed, "TextInstruction:clr 45.0"));
+}
