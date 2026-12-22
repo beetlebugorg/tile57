@@ -84,7 +84,7 @@ Filled polygons, such as depth areas and land.
 | Field | Type | Description |
 | --- | --- | --- |
 | `color_token` | string | The name of the fill color. |
-| `drval1`, `drval2` | number | The minimum and the maximum depth of a depth area (DEPARE, DRGARE) in meters, as 32-bit floats. A renderer rounds a contour of the mariner to a 32-bit float before it compares the two. |
+| `drval1`, `drval2` | number | The minimum and the maximum depth of a depth area (DEPARE, DRGARE) in meters, as 32-bit floats. When the chart gives no minimum, `drval1` is -1. A DEPARE with no depth at all has neither. When the chart gives no maximum, as for a dredged area, `drval2` is `drval1` + 0.01. A renderer rounds a contour of the mariner to a 32-bit float before it compares the two. |
 | `oscl` | int | The overscale denominator. It is present when the chart can show finer than its compilation scale. |
 
 ### area_patterns

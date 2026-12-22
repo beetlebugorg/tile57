@@ -1973,16 +1973,32 @@ fn emitAugFigures(a: Allocator, figs: []const instructions.AugFigure, anchor: s5
     }
 }
 
+/// What depthVals adds to DRVAL1 for an area with no DRVAL2, in metres.
+const NO_DRVAL2_STEP = 0.01;
+/// The DRVAL1 of depthVals for an area with no DRVAL1, in metres.
+const NO_DRVAL1 = -1;
+
 /// DEPARE (42) / DRGARE (46) depth-area DRVAL1/DRVAL2 (metres), as f32 to match the
-/// Go baker's `depthVals` + `mvt.FloatVal`. DRVAL2 falls back to DRVAL1 when absent;
-/// a non-depth area or a missing DRVAL1 -> null (the props are omitted). The style's
+/// Go baker's `depthVals` + `mvt.FloatVal`. An area with no DRVAL1 gets -1, and an
+/// area with no DRVAL2 gets DRVAL1 + 0.01, as S-52 DEPARE03 gives them: for SEABED01
+/// the water is safe when DRVAL1 is the safety contour or deeper and DRVAL2 is
+/// deeper than it, and the S-101 rule skips the second test for an area with
+/// no maximum. A dredged area has no DRVAL2. An area with no DRVAL1 is shallow
+/// water for each contour, with the shallow pattern.
+/// A non-depth area -> null (the props are omitted), and a DEPARE with no depth
+/// at all too: the rules do not run SEABED01 on it, and it keeps the color of
+/// an area with no survey. The style's
 /// `areasFillColor` keys on `drval1` to run SEABED01 shading (incl. the DEPDW/white
 /// deep-water shade) + the safety-contour line + shallow pattern LIVE against the
 /// mariner's contours, so depth areas must carry their range.
 fn depthVals(f: s57.Feature) ?[2]f32 {
     if (f.objl != 42 and f.objl != 46) return null;
-    const d1 = f.attrFloat(s57.ATTR_DRVAL1) orelse return null;
-    const d2 = f.attrFloat(s57.ATTR_DRVAL2) orelse d1;
+    const max = f.attrFloat(s57.ATTR_DRVAL2);
+    const d1 = f.attrFloat(s57.ATTR_DRVAL1) orelse blk: {
+        if (f.objl == 42 and max == null) return null;
+        break :blk NO_DRVAL1;
+    };
+    const d2 = max orelse d1 + NO_DRVAL2_STEP;
     return .{ @floatCast(d1), @floatCast(d2) };
 }
 
