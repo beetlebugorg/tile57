@@ -332,8 +332,7 @@ test cases-5.5 {at 4 times, the picture has each pattern, and it fills the well}
     symbology::casepage::zoom 2
     update
     set d [lindex $casetest::calls end]
-    set z [dict get $d zoom]
-    set drawn [expr {[dict get $d settings size_scale] * pow(2, $z - round($z))}]
+    set drawn [dict get $d settings size_scale]
     set w [image width [$paths::casewell itemcget picture -image]]
     list [expr {$drawn <= [symbology::casepage::Limit] + 1e-6}] [expr {$w >= [winfo width $paths::casewell]}]
 } -cleanup {
