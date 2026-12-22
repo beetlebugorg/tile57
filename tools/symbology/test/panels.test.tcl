@@ -437,6 +437,37 @@ test dbg-5.2 {the log has the errors of the app and a portrayal that fails} -bod
     dbgtest::end
 } -result {1 1 1 2}
 
+test dbg-5.3 {the calls that the Mariner panel makes for itself are not in the timings} -body {
+    dbgtest::start d1
+    engine::dbgStats 1
+    tile57::portray png -spec $dbgtest::chart
+    dbg::page mariner
+    dbgtest::effects
+    $dbgtest::F.mariner.tree selection set safety_contour
+    update
+    for {set i 0} {$i < 6} {incr i} {
+        dbg::Nudge 1
+        dbgtest::effects
+    }
+    set counts {}
+    foreach c [engine::dbgStats] {dict incr counts [dict get $c cmd]}
+    dbg::page timings
+    update
+    set t [dbgtest::tree timings]
+    # One portrayal for each setting step.
+    list $counts [$t item {g portray png} -text] [llength [$t children {g portray feature}]] \
+        [llength [engine::dbgStats 1]] [llength [engine::dbgStats]]
+} -cleanup dbgtest::end -result {{{portray png} 1 {portray feature} 6} {portray png, 1 call} 6 7 0}
+
+test dbg-5.4 {a quiet command gives its result or its error, and the list keeps 200 calls} -body {
+    engine::dbgStats 1
+    for {set i 0} {$i < 150} {incr i} {engine::version}
+    set out [list [expr {[engine::dbgQuiet engine::version] eq [engine::version]}]]
+    lappend out [catch {engine::dbgQuiet engine::dbgPortray nope {} 0}] [llength [engine::dbgStats]]
+    for {set i 0} {$i < 100} {incr i} {engine::version}
+    lappend out [llength [engine::dbgStats]]
+} -cleanup {engine::dbgStats 1} -result {1 1 151 200}
+
 # ---- the drawer ------------------------------------------------------------------------------
 
 test dbg-6.1 {each mode tab keeps its own portrayal} -body {
