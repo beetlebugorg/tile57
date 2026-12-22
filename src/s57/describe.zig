@@ -25,7 +25,8 @@
 //! 5. Coordinates are degrees, WGS 84.
 //! 6. A relation puts a feature pointer (FFPT) on the master that points
 //!    at the slave, with RIND slave. NOAA cells link an aid to navigation to
-//!    its light and its topmark in this form.
+//!    its light and its topmark in this form. A feature cannot be its own
+//!    slave.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -52,6 +53,7 @@ pub const ParseError = error{
     UnknownPrimitive,
     BadGeometry,
     UnknownRelationId,
+    SelfRelation,
 };
 
 pub const Prim = enum { point, line, area, soundings, none };
@@ -154,6 +156,8 @@ pub const Description = struct {
                 };
                 for ([_][]const u8{ r.master, r.slave }) |id| if (!ids.contains(id))
                     return fail(detail, "relation {d}: no feature \"{s}\"", .{ n, id }, error.UnknownRelationId);
+                if (std.mem.eql(u8, r.master, r.slave))
+                    return fail(detail, "relation {d}: a feature cannot be its own slave", .{n}, error.SelfRelation);
                 try relations.append(arena, r);
             }
         }
@@ -206,7 +210,10 @@ pub const Description = struct {
         for (self.relations, 1..) |r, n| {
             const from = rcids.get(r.master) orelse return fail(detail, "relation {d}: no feature \"{s}\"", .{ n, r.master }, error.UnknownRelationId);
             const to = rcids.get(r.slave) orelse return fail(detail, "relation {d}: no feature \"{s}\"", .{ n, r.slave }, error.UnknownRelationId);
-            try b.relate(from, to, .slave);
+            b.relate(from, to, .slave) catch |e| return switch (e) {
+                error.SelfRelation => fail(detail, "relation {d}: a feature cannot be its own slave", .{n}, e),
+                else => e,
+            };
         }
         return b;
     }
@@ -394,6 +401,10 @@ test "each bad description gives its own error" {
         \\{"description":1,"name":"TS5BUOY1","scale":12000,"features":[
         \\{"id":"b7","class":"BOYLAT","prim":"point","geometry":[[-76.49,38.905]],"attrs":{}}],"relations":[{"master":"b7","slave":"t7"}]}
     , "relation 1: no feature \"t7\"");
+    try expectBad(error.SelfRelation,
+        \\{"description":1,"name":"TS5BUOY1","scale":12000,"features":[
+        \\{"id":"b7","class":"BOYLAT","prim":"point","geometry":[[-76.49,38.905]],"attrs":{}}],"relations":[{"master":"b7","slave":"b7"}]}
+    , "relation 1: a feature cannot be its own slave");
     try expectBad(error.UnknownDescriptionVersion,
         \\{"description":2,"name":"TS5BUOY1","scale":12000,"features":[],"relations":[]}
     , "description: unknown version, the writer reads version 1");
@@ -410,4 +421,20 @@ test "each bad description gives its own error" {
         \\{"id":"c1","class":"DEPCNT","prim":"line","geometry":[[-76.49,38.905]],"attrs":{}}],"relations":[]}
     , "feature c1: bad geometry for the primitive line");
     try expectBad(error.BadDescription, "{\"description\":1,", "description: not JSON (UnexpectedEndOfInput)");
+}
+
+test "a description that is not parsed also refuses a feature as its own slave" {
+    const a = std.testing.allocator;
+    const d: Description = .{
+        .name = "TS5BUOY1",
+        .scale = 12000,
+        .features = &.{
+            .{ .id = "b7", .class = "BOYLAT", .geometry = .{ .point = .{ .lon = -76.49, .lat = 38.905 } }, .attrs = &.{} },
+            .{ .id = "l7", .class = "LIGHTS", .geometry = .{ .point = .{ .lon = -76.49, .lat = 38.905 } }, .attrs = &.{} },
+        },
+        .relations = &.{ .{ .master = "b7", .slave = "l7" }, .{ .master = "l7", .slave = "l7" } },
+    };
+    var detail: Detail = .{};
+    try std.testing.expectError(error.SelfRelation, d.write(a, &detail));
+    try std.testing.expectEqualStrings("relation 2: a feature cannot be its own slave", detail.text);
 }
