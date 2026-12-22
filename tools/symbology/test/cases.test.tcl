@@ -315,12 +315,15 @@ test cases-5.6 {a large page starts at 2 times} -body {
     casetest::show lines ACHARE51
     set out [casetest::case zoom]
     symbology::splitter::wide .body.split 1
+    set max [wm maxsize .]
+    wm maxsize . 2000 2000
     wm geometry . 1280x1100
     update
     lappend out [casetest::case zoom]
 } -cleanup {
     symbology::splitter::wide .body.split 0
     wm geometry . 1280x800
+    wm maxsize . {*}$max
     update
 } -result {0 1}
 
