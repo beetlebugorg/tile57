@@ -357,14 +357,16 @@ fn drawPng(alloc: std.mem.Allocator, item: Item, p: Params) !?[]u8 {
         },
         .linestyle => {
             const xml = findEmbedded(embedded.linestyles, item.id) orelse return null;
-            // The line spans the box less a margin, through its middle.
-            const margin = 12 * r;
+            // The line spans the box less a margin, through its middle. A small
+            // box has a smaller margin, so the line keeps a length above zero.
+            const mx = @min(12 * r, wf / 4);
+            const my = @min(12 * r, hf / 4);
             const ang = p.angle_deg * std.math.pi / 180.0;
             // The longest chord at this angle that stays inside the box.
             const ax = @abs(@cos(ang));
             const ay = @abs(@sin(ang));
-            const hx = if (ax > 1e-9) (wf / 2 - margin) / ax else std.math.inf(f64);
-            const hy = if (ay > 1e-9) (hf / 2 - margin) / ay else std.math.inf(f64);
+            const hx = if (ax > 1e-9) (wf / 2 - mx) / ax else std.math.inf(f64);
+            const hy = if (ay > 1e-9) (hf / 2 - my) / ay else std.math.inf(f64);
             const half_len = @max(if (p.length_px > 0) p.length_px * r / 2 else @min(hx, hy), 1);
             const n = 96;
             var pts: [n + 1][2]f64 = undefined;
@@ -387,8 +389,8 @@ fn drawPng(alloc: std.mem.Allocator, item: Item, p: Params) !?[]u8 {
                 }
             }
             // A bent line can leave the box: shrink it to fit, and centre it.
-            const fx = (wf - 2 * margin) / @max(hi[0] - lo[0], 1e-9);
-            const fy = (hf - 2 * margin) / @max(hi[1] - lo[1], 1e-9);
+            const fx = (wf - 2 * mx) / @max(hi[0] - lo[0], 1e-9);
+            const fy = (hf - 2 * my) / @max(hi[1] - lo[1], 1e-9);
             const k = @min(1.0, @min(fx, fy));
             for (&pts) |*q| {
                 q[0] = wf / 2 + (q[0] - (lo[0] + hi[0]) / 2) * k;

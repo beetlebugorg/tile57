@@ -475,6 +475,21 @@ test "symbology.png draws a line style at its length, whatever the box" {
     try std.testing.expectEqualSlices(u8, chord, long);
 }
 
+test "symbology.png draws each line style in a box smaller than its margins" {
+    const gpa = std.testing.allocator;
+    const json = try tile57.symbology.list(gpa);
+    defer gpa.free(json);
+    const parsed = try std.json.parseFromSlice(std.json.Value, gpa, json, .{});
+    defer parsed.deinit();
+    for (parsed.value.object.get("linestyles").?.array.items) |line| {
+        const item = tile57.symbology.Item{ .kind = .linestyle, .id = line.object.get("id").?.string };
+        for ([_][2]u32{ .{ 28, 18 }, .{ 2, 2 }, .{ 240, 8 }, .{ 8, 240 } }) |box| {
+            const png = (try tile57.symbology.png(gpa, item, .{ .px_w = box[0], .px_h = box[1] })).?;
+            gpa.free(png);
+        }
+    }
+}
+
 test "symbology.png tells an unknown pattern from a pattern cell over the cap" {
     const gpa = std.testing.allocator;
     const sym = tile57.symbology;
