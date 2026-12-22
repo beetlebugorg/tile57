@@ -2726,13 +2726,21 @@ pub const ViewTiles = struct {
     /// value becomes 0 and lon clamps to ±tile.MAX_ABS_LON, so no float to int
     /// conversion sees a value out of range. The entry points reject those
     /// inputs before this.
-    pub fn init(center_lon_in: f64, center_lat_in: f64, zoom_in: f64, w_px_in: u32, h_px_in: u32, px_per_tile: f32) ViewTiles {
+    pub fn init(center_lon: f64, center_lat: f64, zoom_in: f64, w_px: u32, h_px: u32, px_per_tile: f32) ViewTiles {
+        const zoom = if (std.math.isFinite(zoom_in)) zoom_in else 0;
+        const z: u8 = @intFromFloat(std.math.clamp(@round(zoom), 0, 22));
+        return initAt(center_lon, center_lat, z, w_px, h_px, px_per_tile);
+    }
+
+    /// The tiles of level `z` covering a view that draws a tile
+    /// `px_per_tile` px wide. A view past the deepest zoom of an archive uses
+    /// its deepest level with wider tiles.
+    pub fn initAt(center_lon_in: f64, center_lat_in: f64, z: u8, w_px_in: u32, h_px_in: u32, px_per_tile: f32) ViewTiles {
         const center_lon = if (std.math.isFinite(center_lon_in)) std.math.clamp(center_lon_in, -tile.MAX_ABS_LON, tile.MAX_ABS_LON) else 0;
         const center_lat = if (std.math.isFinite(center_lat_in)) center_lat_in else 0;
-        const zoom = if (std.math.isFinite(zoom_in)) zoom_in else 0;
         const w_px = @min(w_px_in, tile.MAX_VIEW_PX);
         const h_px = @min(h_px_in, tile.MAX_VIEW_PX);
-        const zi: u8 = @intFromFloat(std.math.clamp(@round(zoom), 0, 22));
+        const zi: u8 = @min(z, 22);
         const n_tiles: f64 = @floatFromInt(@as(u32, 1) << @intCast(zi));
         const pt_in: f64 = @floatCast(px_per_tile);
         const pt: f64 = if (std.math.isFinite(pt_in) and pt_in >= 1 and pt_in <= 1 << 16) pt_in else 256;

@@ -163,6 +163,9 @@ pub const PixelSurface = struct {
     h_px: u32,
     px_per_tile: f32,
     scale: f32,
+    /// How many times wider than px_per_tile the view draws each tile
+    /// (setStretch).
+    stretch: f32 = 1,
     origin: cv.Point = .{ .x = 0, .y = 0 },
     /// Catalogue symbol geometry (null = symbols/soundings are skipped —
     /// fills/lines-only render). Wired from the sprite module's nanosvg-backed
@@ -248,6 +251,14 @@ pub const PixelSurface = struct {
         };
     }
 
+    /// Draws each tile `factor` times wider than px_per_tile, for a view past
+    /// the deepest zoom of an archive. The geometry grows. The symbols, the
+    /// lines, the patterns, and the text keep their size.
+    pub fn setStretch(self: *PixelSurface, factor: f32) void {
+        self.scale *= factor / self.stretch;
+        self.stretch = factor;
+    }
+
     /// Position the NEXT tile's geometry: its top-left corner in canvas px.
     pub fn setOrigin(self: *PixelSurface, x: f32, y: f32) void {
         self.origin = .{ .x = x, .y = y };
@@ -331,8 +342,10 @@ pub const PixelSurface = struct {
     /// complex-linestyle periods (scene.walkComplexRun), so --scale widens the
     /// spacing AND enlarges the bricks together (matching drawSymbol's devScale).
     /// NOT devScale: the period is in tile-coord and gets px_per_tile separately.
+    /// In a stretched tile a period of the same size has fewer tile units.
     fn sizeScale(ctx: *anyopaque) f64 {
-        return sp(ctx).settings.size_scale;
+        const self = sp(ctx);
+        return self.settings.size_scale / self.stretch;
     }
 
     fn fillPattern(ctx: *anyopaque, name: rs.SymbolName, rings: []const []const rs.TilePoint) rs.Error!void {

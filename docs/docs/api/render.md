@@ -8,6 +8,8 @@ Each render surface draws the same portrayal of the same view. A view is a cente
 
 The mariner settings that can change at run time apply at each call: the colour scheme, the swaps of the safety contour for dangers and soundings, the display categories, SCAMIN, the text groups, and the size scale. The bake fixed the other parts of the portrayal.
 
+`tile57_chart_png`, `tile57_chart_pdf`, and `tile57_chart_canvas` draw an archive past its deepest zoom from its deepest tiles, up to 7 levels. The geometry grows. The symbols, the lines, and the text keep their size, and `size_scale` makes them larger.
+
 WIDTH and HEIGHT are 1 to 16,384. An M of NULL gives the defaults of [`tile57_mariner_defaults`](https://beetlebug.org/tile57/reference/tile57_mariner_defaults/). The [style](style.md) uses the same `tile57_mariner` struct.
 
 ### Finished view (PNG / PDF), one chart

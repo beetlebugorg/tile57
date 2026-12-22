@@ -80,3 +80,25 @@ proc engine::attributes {class} {
 proc engine::attribute {acronym} {
     return [tile57::enc attribute $acronym]
 }
+
+# ---- The Real charts page (casepage.tcl) -------------------------------------
+
+# Opens an archive from its bytes. It gives the handle of the chart.
+proc engine::chartopen {bytes} {
+    return [tile57::chart open -bytes $bytes]
+}
+
+proc engine::chartclose {chart} {
+    $chart close
+}
+
+# The PNG bytes of a view: AT is {LON LAT}, SIZE is {W H} in px, and
+# SETTINGS is a dict of mariner settings.
+proc engine::chartpng {chart at zoom size settings} {
+    return [$chart png -at $at -zoom $zoom -size $size -mariner $settings]
+}
+
+# The features at a place: a list of dicts with class and attrs.
+proc engine::chartquery {chart at zoom} {
+    return [$chart query -at $at -zoom $zoom]
+}
