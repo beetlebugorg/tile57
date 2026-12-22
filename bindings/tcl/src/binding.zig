@@ -40,10 +40,11 @@
 //!   tile57::compose open ?-partition BYTES? CHART ... ;# a handle command
 //!
 //! The portrayal of features that the script describes (portray.zig has the
-//! form of the result):
+//! form of the result), and the times of the last calls (stats.zig):
 //!
 //!   tile57::portray feature -spec JSON ?-mariner DICT? ?-trace 0|1?
 //!   tile57::portray png -spec JSON ?-size {W H}? ?-zoom Z? ?-ground TOKEN? ...
+//!   tile57::stats ?-reset?           ;# the last 200 calls: {cmd C ms MS bytes N ok 0|1}
 //!
 //! A compositor borrows its charts: close it before its charts. Its
 //! handle has the methods meta, png, query, and close.
@@ -62,6 +63,7 @@ const std = @import("std");
 const ztcl = @import("ztcl");
 const tile57 = @import("tile57");
 const portray = @import("portray.zig");
+const stats = @import("stats.zig");
 
 const Interp = ztcl.interp.Interp;
 const Value = ztcl.value.Value;
@@ -117,6 +119,7 @@ pub const Binding = struct {
     opts: Options,
     charts: std.ArrayList(?*ChartH) = .empty,
     composers: std.ArrayList(?*ComposeH) = .empty,
+    stats: stats.Ring = .{},
 
     fn closeAll(b: *Binding) void {
         for (b.composers.items) |*slot| if (slot.*) |h| {
@@ -153,14 +156,15 @@ pub fn register(it: *Interp, opts: Options) !void {
     b.* = .{ .opts = opts };
     try bindings.put(gpa, it, b);
     errdefer _ = bindings.remove(it);
-    try it.register("tile57::_chart", cmdChart);
-    try it.register("tile57::_version", cmdVersion);
-    try it.register("tile57::_mariner", cmdMariner);
-    try it.register("tile57::_bake", cmdBake);
-    try it.register("tile57::_symbology", cmdSymbology);
-    try it.register("tile57::_enc", cmdEnc);
-    try it.register("tile57::_compose", cmdCompose);
-    try it.register("tile57::_portray", portray.cmdPortray);
+    try it.register("tile57::_chart", stats.timed("chart", cmdChart));
+    try it.register("tile57::_version", stats.timed("version", cmdVersion));
+    try it.register("tile57::_mariner", stats.timed("mariner", cmdMariner));
+    try it.register("tile57::_bake", stats.timed("bake", cmdBake));
+    try it.register("tile57::_symbology", stats.timed("symbology", cmdSymbology));
+    try it.register("tile57::_enc", stats.timed("enc", cmdEnc));
+    try it.register("tile57::_compose", stats.timed("compose", cmdCompose));
+    try it.register("tile57::_portray", stats.timed("portray", portray.cmdPortray));
+    try it.register("tile57::_stats", stats.cmdStats);
     _ = try it.eval(script);
 }
 

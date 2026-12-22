@@ -1,4 +1,4 @@
-//! The tests of `tile57::portray` and `$c portray INDEX`.
+//! The tests of `tile57::portray`, `$c portray INDEX`, and `tile57::stats`.
 //! Each changed input has a control: the same input gives the same result.
 
 const std = @import("std");
@@ -173,4 +173,19 @@ test "a chart portrays one of its features, as the dict and as the pairs" {
     try expect(&it, "{TILE57 BADARG} {no feature 999999}", "code $c portray 999999");
     try expect(&it, "TILE57 BADARG", "set a [tile57::chart open -bytes [tile57::bake chart " ++ SAMPLE ++ "]]; lindex [code $a portray 0] 0");
     _ = try evalOk(&it, "$a close; $c close");
+}
+
+test "stats: the last calls with the time and the size" {
+    var it: Interp = undefined;
+    try start(&it);
+    defer stop(&it);
+    try expect(&it, "0", "tile57::stats -reset; llength [tile57::stats]");
+    _ = try evalOk(&it, "tile57::version; set p [tile57::portray png -spec $red]; catch {tile57::portray png -spec {}}; tile57::portray feature -spec $red");
+    try expect(&it, "version {portray png} {portray png} {portray feature}", "set s [tile57::stats]; lmap c $s { dict get $c cmd }");
+    try expect(&it, "1 1 0 1", "lmap c $s { dict get $c ok }");
+    try expect(&it, "1", "expr {[dict get [lindex $s 1] bytes] == [string length $p] && [dict get [lindex $s 3] bytes] == 0}");
+    try expect(&it, "1", "expr {[dict get [lindex $s 1] ms] > 0}");
+    // The ring keeps the last 200 calls.
+    try expect(&it, "200 {mariner defaults} version", "tile57::mariner defaults; tile57::mariner defaults; for {set i 0} {$i < 199} {incr i} { tile57::version }; set s [tile57::stats -reset]; list [llength $s] [dict get [lindex $s 0] cmd] [dict get [lindex $s end] cmd]");
+    try expect(&it, "0", "llength [tile57::stats]");
 }
