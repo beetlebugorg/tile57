@@ -725,3 +725,25 @@ test "WEDKLP with CATWED 3 is sea grass" {
         .{ "WEDKLP", 1, "CATWED=1", "WeedKelp", "WEDKLP03" },
     });
 }
+
+test "a blue and yellow striped warning buoy marks a new wreck" {
+    try expectClasses(&.{
+        .{ "BOYSPP", 1, "BOYSHP=4 CATSPM=27 COLOUR=5,6 COLPAT=2", "EmergencyWreckMarkingBuoy", "BOYPIL60" },
+        .{ "BOYSPP", 1, "BOYSHP=5 CATSPM=27 COLOUR=5,6 COLPAT=2", "EmergencyWreckMarkingBuoy", "BOYSPR60" },
+        .{ "BOYSPP", 1, "BOYSHP=1 CATSPM=27 COLOUR=5,6 COLPAT=2", "EmergencyWreckMarkingBuoy", "BOYGEN03" },
+    });
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    for ([_][]const u8{
+        "BOYSHP=4 CATSPM=27 COLOUR=5,6 COLPAT=1", // bands
+        "BOYSHP=4 CATSPM=27 COLOUR=5,6,5 COLPAT=2",
+        "BOYSHP=4 CATSPM=27 COLOUR=6 COLPAT=2",
+        "BOYSHP=4 CATSPM=27 COLOUR=6,5 COLPAT=2",
+        "BOYSHP=4 CATSPM=1 COLOUR=5,6 COLPAT=2",
+        "BOYSHP=7 CATSPM=27 COLOUR=5,6 COLPAT=2", // a super-buoy
+        "CATSPM=27 COLOUR=5,6 COLPAT=2",
+    }) |attrs| {
+        const got = try shownOf(arena.allocator(), "BOYSPP", 1, attrs, .{});
+        try std.testing.expectEqualStrings("SpecialPurposeGeneralBuoy", got.class);
+    }
+}
