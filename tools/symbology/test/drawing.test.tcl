@@ -534,13 +534,85 @@ test draw-6.2 {with no item, each page shows the line of the shell} -body {
     set out
 } -cleanup drawtest::reset -result {1 1 0 1 1 0}
 
+# The controls, and the parts of their rows, that go past an edge of the
+# view. "gone" is a part that does not show.
+proc drawtest::past {} {
+    set view $paths::drawing
+    set left [winfo rootx $view]
+    set right [expr {$left + [winfo width $view]}]
+    set out {}
+    set all [list $paths::controls]
+    foreach row [winfo children $paths::controls] {
+        lappend all {*}[winfo children $row]
+    }
+    foreach w $all {
+        set x [winfo rootx $w]
+        if {![winfo ismapped $w]} {
+            lappend out [list gone $w]
+        } elseif {$x < $left || $x + [winfo width $w] > $right} {
+            lappend out [list $w $x [expr {$x + [winfo width $w]}] $left $right]
+        }
+    }
+    return $out
+}
+
+# The page opens in the pane first, so its texts have one long line there.
+# The capped pattern has a long note also.
+test draw-6.3 {in a wide detail, each control and each number box is in the view} -body {
+    set out {}
+    foreach width {1280 1100} {
+        wm geometry . ${width}x800
+        foreach {tab id kind changes} {
+            symbols BOYCAN11 symbol {}
+            lines ACHARE51 linestyle {}
+            patterns DIAMOND1 pattern {}
+            patterns DIAMOND1 pattern {scale 6 ratio 4}
+        } {
+            drawtest::item $tab $id
+            foreach {name v} $changes {symbology::drawing::set $kind $name $v}
+            drawtest::settle
+            symbology::shell::Wide
+            drawtest::settle
+            set right [expr {[winfo rootx $paths::controls] >= [winfo rootx $paths::drawingwell]
+                + [winfo width $paths::drawingwell]}]
+            set boxes [llength [lsearch -all [lmap row [winfo children $paths::controls] {
+                winfo exists $row.box}] 1]]
+            set past [drawtest::past]
+            if {!$right || $boxes == 0 || $past ne ""} {
+                lappend out [list $width $id $changes right $right boxes $boxes past $past]
+            }
+            symbology::shell::Wide
+            drawtest::settle
+        }
+        symbology::drawing::reset pattern
+    }
+    set out
+} -cleanup drawtest::reset -result {}
+
+test draw-6.4 {in a wide detail of a low window, the page scrolls and cuts no text} -body {
+    wm geometry . 1100x480
+    drawtest::item patterns DIAMOND1
+    symbology::drawing::set pattern scale 6
+    symbology::drawing::set pattern ratio 4
+    symbology::shell::Wide
+    drawtest::settle
+    set main $paths::drawing.main
+    set bottom [expr {[winfo rooty $main] + [winfo height $main]}]
+    list [winfo ismapped $paths::drawingnote] \
+        [expr {[winfo rooty $paths::drawingfacts] + [winfo height $paths::drawingfacts] <= $bottom}]
+} -cleanup {
+    symbology::shell::Wide
+    drawtest::reset
+} -result {1 1}
+
 test draw-7.1 {no background error} -body {
     update
     set symbology::errors
 } -result {}
 
 # No selected item, as at the start, for the next test file.
-unset -nocomplain bad count d fill hints id img item kind out seen text want
+unset -nocomplain bad bottom boxes changes count d fill hints id img item kind main name out \
+    past right seen tab text v want width
 foreach tab {lines patterns symbols} {
     symbology::shell::tab $tab
     symbology::state::set item {}
