@@ -134,6 +134,17 @@ test dbg-hidden-soundings-and-meta-objects {
     equal [unit::column [dbg::model rows $f {display_other 1}] hidden] {{Hidden: the limits of meta objects are off.}}
 }
 
+test dbg-a-feature-with-no-rule-says-why {
+    set f [unit::feature SOUNDG {} {} {} {}]
+    equal [dbg::model direct $f] 1
+    equal [dbg::model norule $f] \
+        "tile57 draws the soundings directly, with no rule, so there is no instruction and no trace."
+    dict set f class TOPMAR
+    equal [dbg::model direct $f] 0
+    equal [dbg::model norule $f] "The S-101 adapter gives no class for TOPMAR, so no rule runs for it."
+    equal [dbg::model norule $unit::deep] {}
+}
+
 test dbg-steps {
     set steps [dbg::model steps $unit::shallow]
     equal [lrange [unit::column $steps kind] 0 7] {rule attr call attr call spatial attr emit}
