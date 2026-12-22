@@ -12,3 +12,8 @@ foreach file {state.tcl route.tcl theme.tcl search.tcl grounds.tcl params.tcl te
 unset file
 
 symbology::shell::create
+
+# The debug panels go into the drawer of the detail pane.
+app::source dbgmodel.tcl
+app::source dbg.tcl
+dbg::mount .body.detail.drawer

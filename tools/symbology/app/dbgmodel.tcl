@@ -34,10 +34,9 @@
 # instruction, or err), text, value, source, n (the number of an
 # instruction, else ""), found (0 for a read with no value), count (the
 # reads in a row that are the same), and leaf (the code of a simple
-# attribute that a step reads, else ""). The parent
-# of a step is the call or the rule that comes before it. The trace does not
-# record the end of a call, so a step below a call can belong to the rule
-# that called it.
+# attribute that a step reads, else ""). The steps of a rule are in the
+# order of the trace, below the rule. The trace does not record the end of a
+# call, so a read has no link to one call.
 #
 # This file is pure Tcl 8.6, with no Tk and no file I/O.
 
@@ -201,9 +200,9 @@ proc dbg::model::Notes {kind id value state} {
         set a [split $args ,]
         if {$what eq "ArcByRadius"} {
             lappend out [format "radius %s mm, from %s° over %s°" [lindex $a 2] \
-                [Num [lindex $a 3]] [Num [lindex $a 4]]]
+                [Bearing [lindex $a 3]] [Num [lindex $a 4]]]
         } else {
-            lappend out [format "bearing %s°, %s %s" [Num [lindex $a 1]] [Num [lindex $a 3]] \
+            lappend out [format "bearing %s°, %s %s" [Bearing [lindex $a 1]] [Num [lindex $a 3]] \
                 [expr {[lindex $a 2] eq "GeographicCRS" ? "m on the ground" : "mm"}]]
         }
     }
@@ -232,6 +231,12 @@ proc dbg::model::Zero {v} {
 proc dbg::model::Num {v} {
     if {![string is double -strict $v]} {return $v}
     return [regsub {\.?0+$} [format %.2f $v] {}]
+}
+
+# An angle from 0 to 360: a rule can give 420 for 60.
+proc dbg::model::Bearing {v} {
+    if {![string is double -strict $v]} {return $v}
+    return [Num [expr {$v - 360 * floor($v / 360.0)}]]
 }
 
 # The category that shows first of the rows: the engine shows a feature when
@@ -301,29 +306,27 @@ proc dbg::model::steps {feature} {
     set instructions [dict get $feature instructions]
     set steps {}
     set top {}
-    set parent {}
     set next 0
     set k 0
     foreach e [dict get $feature trace] {
         set kind [dict get $e event]
-        set step [dict create id s$k parent $parent kind $kind text {} value {} source {} n {} found 1 count 1 leaf {}]
+        set step [dict create id s$k parent $top kind $kind text {} value {} source {} n {} found 1 count 1 leaf {}]
         switch -- $kind {
             rule {
-                dict set step parent {}
                 dict set step text [dict get $e name]
                 dict set step source [dict get $e source]
                 set top s$k
-                set parent $top
             }
             call {
-                dict set step parent $top
                 set name [dict get $e name]
                 dict set step text [expr {$name eq "?" ? "a function with no name" : "$name"}]
                 dict set step source "[dict get $e source]:[dict get $e line]"
-                set parent s$k
             }
             attr {
-                dict set step text [Path [dict get $e path] [dict get $e code]]
+                # The attribute first, then the complex attributes around it.
+                dict set step text [dict get $e code]
+                set around [Path [dict get $e path]]
+                if {$around ne ""} {dict append step text " in $around"}
                 dict set step value [dict get $e value]
                 dict set step found [dict get $e found]
                 # The leaf of a complex attribute is "": its value is a count.
@@ -350,7 +353,6 @@ proc dbg::model::steps {feature} {
                 dict set step value [dict get $e count]
             }
             emit {
-                dict set step parent $top
                 set parts [lsearch -all -inline -not -exact [split [dict get $e text] ";"] {}]
                 dict set step text "Emits [llength $parts] instruction[expr {[llength $parts] == 1 ? {} : {s}}]"
                 lappend steps $step
@@ -367,10 +369,7 @@ proc dbg::model::steps {feature} {
                 incr k
                 continue
             }
-            err {
-                dict set step parent $top
-                dict set step text [dict get $e message]
-            }
+            err {dict set step text [dict get $e message]}
             default continue
         }
         lappend steps $step
@@ -390,54 +389,37 @@ proc dbg::model::Joined {pair} {
     return "$key:$value"
 }
 
-# The path of an attribute, such as "topmark 1 > colour". The rules write
-# "topmark:1".
-proc dbg::model::Path {path code} {
-    set out {}
-    foreach part [split $path ";"] {
-        if {$part ne ""} {lappend out [string map {: " "} $part]}
-    }
-    lappend out $code
-    return [join $out " > "]
+# A path such as "topmark 1". The rules write "topmark:1".
+proc dbg::model::Path {path} {
+    return [join [lmap part [split $path ";"] {string map {: " "} $part}] " > "]
 }
 
 # The answer to "which rule drew this": a dict with rule (the name), source,
-# exact (1 when the trace has the call that emitted instruction N, 0 when the
-# rules emitted all instructions at their end), calls (the names of the other
-# rules before it), and reads (a dict of the simple attributes with a value
-# that the rules read before it: CODE -> the list of the values).
+# calls (the names of the other rules and functions that ran before
+# instruction N came out), and reads (a dict of the simple attributes with a
+# value that they read before it: CODE -> the list of the values). An empty
+# dict means that the feature has no trace.
 proc dbg::model::explain {feature steps n} {
     set rule {}
     set calls {}
     set reads {}
-    set last {}
-    set emits 0
-    set done 0
     foreach s $steps {
         switch -- [dict get $s kind] {
             rule {set rule $s}
-            call {
-                if {!$done} {
-                    set last $s
-                    if {[dict get $s text] ni $calls} {lappend calls [dict get $s text]}
-                }
-            }
+            call {if {[dict get $s text] ni $calls} {lappend calls [dict get $s text]}}
             attr {
                 set code [dict get $s leaf]
-                if {$done || $code eq "" || ![dict get $s found]} continue
+                if {$code eq "" || ![dict get $s found]} continue
                 if {![dict exists $reads $code] || [dict get $s value] ni [dict get $reads $code]} {
                     dict lappend reads $code [dict get $s value]
                 }
             }
-            emit {incr emits}
-            instruction {if {[dict get $s n] eq $n} {set done 1}}
+            instruction {if {[dict get $s n] eq $n} break}
         }
     }
     if {$rule eq ""} {return {}}
-    set exact [expr {$emits > 1 || ![llength $calls]}]
-    if {$emits > 1 && $last ne ""} {set rule $last}
     return [dict create rule [dict get $rule text] source [dict get $rule source] \
-        exact $exact calls $calls reads $reads]
+        calls $calls reads $reads]
 }
 
 # ---- the changes -------------------------------------------------------------------

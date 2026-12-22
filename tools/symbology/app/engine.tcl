@@ -62,3 +62,29 @@ proc engine::list {kind} {
 proc engine::png {kind id args} {
     return [tile57::symbology png $kind $id {*}$args]
 }
+
+# ---- the debug panels (dbg.tcl) ----------------------------------------------
+
+# The result dict of the features of a cell description (JSON): features
+# and timings. MARINER is a dict of settings, and TRACE 1 adds the rule
+# trace of each feature.
+proc engine::dbgPortray {spec mariner trace} {
+    return [tile57::portray feature -spec $spec -mariner $mariner -trace $trace]
+}
+
+# The last calls of the engine, the oldest first: dicts with the keys cmd,
+# ms, bytes, and ok. RESET 1 empties the list after that.
+proc engine::dbgStats {{reset 0}} {
+    if {$reset} {return [tile57::stats -reset]}
+    return [tile57::stats]
+}
+
+# The default of each mariner setting, a dict.
+proc engine::dbgMariner {} {
+    return [tile57::mariner defaults]
+}
+
+# The px in one mm of an item at scale 1.
+proc engine::dbgPxPerMm {} {
+    return [dict get [Catalogue] px_per_mm]
+}
