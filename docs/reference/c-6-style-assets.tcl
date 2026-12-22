@@ -440,7 +440,7 @@ command tile57_symbology_list {
         The items are sorted by ID. Each symbol, line style, and pattern has its ID and its description. Each symbol also has the extent of its drawing about its pivot, in mm. Each colour token has its description, its hex value, and its RGB value in each palette:
 
         ```json
-        {"px_per_mm": 2.83,
+        {"px_per_mm": 3.78,
          "symbols": [{"id": "BOYCAN11", "desc": "can buoy green", "bounds": [-3.04, -3.51, 3.44, 0.75]}],
          "linestyles": [{"id": "ACHARE51", "desc": "boundary of an anchorage area"}],
          "patterns": [{"id": "DIAMOND1", "desc": "area of depth less than the safety contour", "cell": [22.5, 43.13]}],
@@ -448,7 +448,7 @@ command tile57_symbology_list {
                     "dusk": [], "night": []}}
         ```
 
-        `px_per_mm` is the number of px in one mm of an item at scale 1. `cell` is the lattice cell of a pattern, in mm: the width and the height. A staggered lattice repeats after two rows, so its cell is two rows high. The cell in device px is `cell * px_per_mm * scale * pixel_ratio`. A pattern cell has a cap of 640 px on a side, so this size gives the largest scale of a pattern before a call to `tile57_symbology_png`.
+        `px_per_mm` is the number of px in one mm of an item at scale 1. `cell` is the lattice cell of a pattern, in mm: the width and the height. A staggered lattice repeats after two rows, so its cell is two rows high. The cell in device px is `cell * px_per_mm * scale * pixel_ratio`. A pattern cell has a cap of 854 px on a side, so this size gives the largest scale of a pattern before a call to `tile57_symbology_png`.
     }
     code c {
         uint8_t *json = NULL;
@@ -499,14 +499,14 @@ command tile57_symbology_png {
             tile57_free(png);
     }
     returns {The PNG in `*out` and `*out_len`, or NULL and 0 for an unknown ID. Free it with `tile57_free`.}
-    status TILE57_ERR_BADARG {An argument is NULL; `kind` or `palette` is not a value of its enum; a number is not finite; `px_w` or `px_h` times `pixel_ratio` is not 1 to 4096; `pixel_ratio` is not above 0 and at most 16; `scale` is not above 0 and at most 64; `curve` is not -1 to 1; `ground` is empty or longer than 16 bytes; or the cell of a pattern is over 640 device px on a side at this scale and pixel ratio. The message of `err` names the field and its limit, or the pattern, its cell in px, and the cap, for example `the cell of pattern DIAMOND1 is 383 x 734 px; the cap is 640 px`.}
+    status TILE57_ERR_BADARG {An argument is NULL; `kind` or `palette` is not a value of its enum; a number is not finite; `px_w` or `px_h` times `pixel_ratio` is not 1 to 4096; `pixel_ratio` is not above 0 and at most 16; `scale` is not above 0 and at most 64; `curve` is not -1 to 1; `ground` is empty or longer than 16 bytes; or the cell of a pattern is over 854 device px on a side at this scale and pixel ratio. The message of `err` names the field and its limit, or the pattern, its cell in px, and the cap, for example `the cell of pattern DIAMOND1 is 510 x 978 px; the cap is 854 px`.}
     status TILE57_ERR_RENDER {The drawing fails.}
     see {tile57_symbology_params_defaults tile57_symbology_list {tile57 sheet}}
     zig {
         function {tile57.symbology.png}
         errors tile57.symbology.png {InvalidParams OutOfMemory PatternTooLarge RenderFailed}
         synopsis {pub fn symbology.png(alloc: std.mem.Allocator, item: Item, p: Params) !?[]u8}
-        description {The call gives the PNG of the C function, or null for an unknown ID. `tile57.symbology.check` checks the parameters with the rules of the C function. `PatternTooLarge`: the cell of the pattern is over `tile57.symbology.MAX_PATTERN_CELL_PX` (640) px on a side at this scale and pixel ratio. `tile57.symbology.fault(buf, item, p)` gives the text of `InvalidParams` and `PatternTooLarge`: the field and its limit, or the pattern, its cell in px, and the cap. `tile57.symbology.patternCell(id)` gives the cell in mm, and `patternCellPx(id, p)` gives it in device px.}
+        description {The call gives the PNG of the C function, or null for an unknown ID. `tile57.symbology.check` checks the parameters with the rules of the C function. `PatternTooLarge`: the cell of the pattern is over `tile57.symbology.MAX_PATTERN_CELL_PX` (854) px on a side at this scale and pixel ratio. `tile57.symbology.fault(buf, item, p)` gives the text of `InvalidParams` and `PatternTooLarge`: the field and its limit, or the pattern, its cell in px, and the cap. `tile57.symbology.patternCell(id)` gives the cell in mm, and `patternCellPx(id, p)` gives it in device px.}
         code {
             fn buoy() !void {
                 const png = try tile57.symbology.png(gpa, .{ .kind = .symbol, .id = "BOYCAN11" }, .{ .scale = 2, .pivot = true }) orelse return;

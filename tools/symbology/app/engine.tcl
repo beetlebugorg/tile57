@@ -57,7 +57,7 @@ proc engine::list {kind} {
 # The PNG bytes of one item, or "" for an unknown ID. The options are
 # those of tile57::symbology png: -palette -size -ratio -scale -rotation
 # -pivot -bbox -curve -angle -length -phase -ground. A value over its
-# limit, or a pattern cell over 640 px (cell x px_per_mm x scale x ratio),
+# limit, or a pattern cell over 854 px (cell x px_per_mm x scale x ratio),
 # gives the error code TILE57 BADARG with a message that names the limit.
 proc engine::png {kind id args} {
     return [tile57::symbology png $kind $id {*}$args]

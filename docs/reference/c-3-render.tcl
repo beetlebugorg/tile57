@@ -384,7 +384,7 @@ command tile57_chart_pdf {
     synopsis {tile57_status tile57_chart_pdf(tile57_chart *chart, double lon, double lat, double zoom, uint32_t width, uint32_t height, const tile57_mariner *m, uint8_t **out, size_t *out_len, tile57_error *err);}
     summary {Renders a view of one chart as a vector PDF of one page.}
     description {
-        One pixel is one point (72 dpi). The PDF has vector fills, strokes, and text as glyph outlines. The same input gives the same bytes. The arguments are those of `tile57_chart_png`.
+        One pixel is one point (72 dpi). The engine sizes a symbol for a pixel of 1/96 inch, so a page printed at 75% has the symbols at their true size. The PDF has vector fills, strokes, and text as glyph outlines. The same input gives the same bytes. The arguments are those of `tile57_chart_png`.
     }
     returns {The PDF in `*out` and `*out_len`. Free it with `tile57_free`.}
     status TILE57_ERR_BADARG {An argument is NULL, or WIDTH or HEIGHT is 0 or more than 16,384.}

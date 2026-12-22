@@ -288,7 +288,7 @@ test draw-2.3 {a pattern over the cap shows its note below the well} -body {
     drawtest::settle
     lappend out [winfo ismapped $paths::drawingnote] [$paths::drawingnote cget -text] \
         [dict get [symbology::drawing::shown] ok] [[paths::control scale box] get]
-} -cleanup drawtest::reset -result {0 1 {Drawn at scale 5, the largest for this pattern. Scale 6 needs a cell of 383 x 734 px, and the limit is 640 px.} 1 6}
+} -cleanup drawtest::reset -result {0 1 {Drawn at scale 5, the largest for this pattern. Scale 6 needs a cell of 510 x 978 px, and the limit is 854 px.} 1 6}
 
 test draw-2.4 {the picture of a symbol is never cut} -body {
     set bad {}

@@ -184,7 +184,7 @@ test "tile57_symbology_png checks its parameters" {
     bad.scale = 6;
     try eq(c.TILE57_ERR_BADARG, c.tile57_symbology_png(c.TILE57_SYMBOLOGY_PATTERN, "DIAMOND1", &bad, &out, &n, &e));
     try testing.expect(out == null and n == 0);
-    try testing.expectEqualStrings("the cell of pattern DIAMOND1 is 383 x 734 px; the cap is 640 px", std.mem.sliceTo(&e.message, 0));
+    try testing.expectEqualStrings("the cell of pattern DIAMOND1 is 510 x 978 px; the cap is 854 px", std.mem.sliceTo(&e.message, 0));
     bad.scale = 5;
     try eq(c.TILE57_OK, c.tile57_symbology_png(c.TILE57_SYMBOLOGY_PATTERN, "DIAMOND1", &bad, &out, &n, &e));
     try testing.expect(out != null and n > 8);

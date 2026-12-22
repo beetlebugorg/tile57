@@ -13,11 +13,12 @@ pub const M_TO_FT: f64 = 3.280839895;
 /// instructions.PX_PER_MM, so that the widths and the lengths of a line agree.
 pub const PX_PER_MM: f64 = @as(f64, @as(f32, 0.01 / 0.26458)) * 100.0;
 
-/// The S-52 symbol scale every point symbol / sounding is drawn at: screen px
-/// per 0.01 mm symbol unit (2.8346 px/mm = the classic 72 dpi mm). The tile
-/// path emits it as the `scale` prop (icon-size = scale / atlas ppu); the
-/// pixel path multiplies symbol-mm geometry by 100x this.
-pub const SYMBOL_SCALE: f64 = 0.02834627777338028;
+/// The scale every point symbol / sounding is drawn at: reference px per 0.01 mm
+/// symbol unit. It is the scale of the lines too, so a symbol of 5 mm and a line
+/// of 5 mm have the same length. The tile path emits it as the `scale` prop
+/// (icon-size = scale / atlas ppu); the pixel path multiplies symbol-mm geometry
+/// by 100x this.
+pub const SYMBOL_SCALE: f64 = PX_PER_MM / 100.0;
 
 /// Port of SNDFRM04's sounding glyph composition: build the comma-joined glyph-name
 /// string for a depth and prefix ("SOUNDS" bold/shallow or "SOUNDG" faint/deep).
