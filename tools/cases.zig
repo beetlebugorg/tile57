@@ -175,33 +175,57 @@ fn note(
     if (!gop.found_existing) gop.value_ptr.* = .{};
     gop.value_ptr.count += 1;
     if (!with_insts) return;
-    const pos = position(a, cell, f) orelse return;
+    const pos = position(a, cell, f, kind) orelse return;
     try gop.value_ptr.insts.append(a, .{ .lon = pos[0], .lat = pos[1], .scamin = f.attr(SCAMIN) orelse "", .prim = f.prim, .variant = variant });
 }
 
-/// A point on the feature: the node of a point, the middle vertex of a line,
-/// and the bounding-box center of an area.
-fn position(a: std.mem.Allocator, cell: *s57.Cell, f: s57.Feature) ?[2]f64 {
+/// A point on the drawing of the feature: the node of a point, the middle of
+/// the longest segment of a line, and a point inside an area. A line style of
+/// an area draws on its edge, so `kind` l gives a point on the edge, and only
+/// on a part of the edge that the chart draws.
+fn position(a: std.mem.Allocator, cell: *s57.Cell, f: s57.Feature, kind: Kind) ?[2]f64 {
     if (f.prim == 1) {
         const p = cell.pointGeometry(f) orelse return null;
         return .{ p.lon(), p.lat() };
     }
-    const parts = cell.geometryParts(a, f) catch return null;
-    if (parts.len == 0) return null;
-    if (f.prim == 2) {
-        const part = parts[parts.len / 2];
-        if (part.len == 0) return null;
-        const p = part[part.len / 2];
-        return .{ p.lon(), p.lat() };
+    if (f.prim == 2 or kind == .l) {
+        const masked = f.prim == 3 and cell.needsDrawableBoundary(f);
+        const parts = (if (masked) cell.drawableLineParts(a, f) else cell.geometryParts(a, f)) catch return null;
+        return longestMiddle(parts);
     }
-    var lo = [2]f64{ 1e9, 1e9 };
-    var hi = [2]f64{ -1e9, -1e9 };
-    for (parts) |part| for (part) |p| {
-        lo = .{ @min(lo[0], p.lon()), @min(lo[1], p.lat()) };
-        hi = .{ @max(hi[0], p.lon()), @max(hi[1], p.lat()) };
-    };
-    if (lo[0] > hi[0]) return null;
-    return .{ (lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2 };
+    const parts = cell.geometryParts(a, f) catch return null;
+    const p = s57.areaRepresentativePoint(a, parts) orelse return null;
+    return .{ p.lon(), p.lat() };
+}
+
+/// The middle of the longest segment of the parts, away from their corners.
+fn longestMiddle(parts: []const []s57.LonLat) ?[2]f64 {
+    var longest: f64 = -1;
+    var at: ?[2]f64 = null;
+    for (parts) |part| {
+        if (part.len < 2) continue;
+        for (part[0 .. part.len - 1], part[1..]) |p, q| {
+            const dx = (q.lon() - p.lon()) * @cos(p.lat() * std.math.pi / 180.0);
+            const len = std.math.hypot(dx, q.lat() - p.lat());
+            if (len <= longest) continue;
+            longest = len;
+            at = .{ (p.lon() + q.lon()) / 2, (p.lat() + q.lat()) / 2 };
+        }
+    }
+    return at;
+}
+
+test "the place of a line is the middle of its longest segment" {
+    const ll = struct {
+        fn at(lon: f64, lat: f64) s57.LonLat {
+            return .{ .lon_e7 = @intFromFloat(lon * 1e7), .lat_e7 = @intFromFloat(lat * 1e7) };
+        }
+    }.at;
+    var part = [_]s57.LonLat{ ll(0, 0), ll(1, 0), ll(1, 4), ll(0, 4) };
+    const p = longestMiddle(&.{&part}).?;
+    try std.testing.expectApproxEqAbs(@as(f64, 1), p[0], 1e-6);
+    try std.testing.expectApproxEqAbs(@as(f64, 2), p[1], 1e-6);
+    try std.testing.expect(longestMiddle(&.{}) == null);
 }
 
 // ---- ground ----------------------------------------------------------------
