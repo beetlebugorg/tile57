@@ -118,6 +118,7 @@ pub const CheckError = error{
     BadText,
     CoordinateRange,
     DanglingRelation,
+    SelfRelation,
 };
 
 /// The national attributes (S-57 Appendix A): their values go in NATF.
@@ -161,8 +162,13 @@ pub fn check(gpa: Allocator, codes: *const Codes, cell: Cell, detail: ?*Detail) 
     for (cell.features) |f| try foids.put(a, if (f.foid != 0) f.foid else defaultFoid(cell.dataset.agen, f.rcid), {});
     var fids = std.AutoHashMapUnmanaged(u32, void){};
     for (cell.features) |f| {
-        for (f.frefs) |fr| if (!foids.contains(fr.lnam))
-            return fail(detail, "feature {d}: pointer to LNAM {x:0>16}, no feature of the cell", .{ f.rcid, fr.lnam }, error.DanglingRelation);
+        const own = if (f.foid != 0) f.foid else defaultFoid(cell.dataset.agen, f.rcid);
+        for (f.frefs) |fr| {
+            if (!foids.contains(fr.lnam))
+                return fail(detail, "feature {d}: pointer to LNAM {x:0>16}, no feature of the cell", .{ f.rcid, fr.lnam }, error.DanglingRelation);
+            if (fr.lnam == own)
+                return fail(detail, "feature {d}: a feature cannot be its own slave", .{f.rcid}, error.SelfRelation);
+        }
         if ((try fids.getOrPut(a, f.rcid)).found_existing) return fail(detail, "feature {d}: two records", .{f.rcid}, error.DuplicateRecord);
         if (!codes.objects.contains(f.objl)) return fail(detail, "feature {d}: unknown object class {d}", .{ f.rcid, f.objl }, error.UnknownObjectClass);
         for (f.attrs) |at| {
@@ -613,8 +619,10 @@ pub const Builder = struct {
     /// RCID. `rind` is the role of `to`. An aid to navigation is the master:
     /// its FFPT points at each of its slaves (a light, a topmark) with RIND
     /// slave, and the slaves have no pointer back. NOAA cells use this form.
+    /// A feature cannot point at itself (`SelfRelation`).
     pub fn relate(self: *Builder, from: u32, to: u32, rind: Rind) !void {
         if (from == 0 or from > self.features.items.len or to == 0 or to > self.features.items.len) return error.UnknownFeature;
+        if (from == to) return error.SelfRelation;
         const a = self.arena.allocator();
         const f = &self.features.items[from - 1];
         const refs = try a.alloc(s57.FeatureRef, f.frefs.len + 1);
@@ -809,6 +817,32 @@ test "a buoy points at its topmark and its light, as in NOAA cells" {
     var d: Detail = .{};
     try std.testing.expectError(error.DanglingRelation, writeCell(a, cell, &d));
     try std.testing.expect(std.mem.startsWith(u8, d.text, "feature 3: pointer to LNAM"));
+}
+
+test "a feature cannot be its own slave" {
+    const a = std.testing.allocator;
+    var b = try Builder.init(a, .{ .dsnm = "TS5BUOY1.000", .params = .{ .cscl = 12000 } });
+    defer b.deinit();
+    const at: Point = .{ .lon = -76.49, .lat = 38.905 };
+    const buoy = try b.point(try b.objectCode("BOYLAT"), at, &.{.{ .code = try b.attributeCode("BOYSHP"), .value = "2" }});
+    const light = try b.point(try b.objectCode("LIGHTS"), at, &.{});
+    try std.testing.expectError(error.SelfRelation, b.relate(buoy, buoy, .slave));
+    try std.testing.expectEqual(@as(usize, 0), b.features.items[buoy - 1].frefs.len);
+
+    // A pointer that the builder does not make: the check refuses it.
+    var cell = b.cell();
+    var feats = try a.dupe(Feature, cell.features);
+    defer a.free(feats);
+    feats[light - 1].frefs = &.{.{ .lnam = feats[light - 1].foid, .rind = 2 }};
+    cell.features = feats;
+    var d: Detail = .{};
+    try std.testing.expectError(error.SelfRelation, writeCell(a, cell, &d));
+    try std.testing.expectEqualStrings("feature 2: a feature cannot be its own slave", d.text);
+
+    // The control: a pointer to the other feature passes.
+    try b.relate(buoy, light, .slave);
+    const ok = try b.write(a, null);
+    a.free(ok);
 }
 
 /// The first difference between two cells of the reader, or null.
