@@ -1023,8 +1023,9 @@ pub const GpuSurface = struct {
         try drawText(ctx, try sndfrm.depthText(self.a, value_m, trailer, feet), style, at);
     }
 
-    fn drawText(ctx: *anyopaque, text: []const u8, style: *const rs.TextStyle, at: rs.TilePoint) rs.Error!void {
+    fn drawText(ctx: *anyopaque, readable: []const u8, style: *const rs.TextStyle, at: rs.TilePoint) rs.Error!void {
         const self = sp(ctx);
+        const text = rs.labelText(readable, style, "", self.settings.official_text);
         if (!resolve.visible(&self.cur, null, self.zoom, self.settings)) return;
         if (!resolve.textGroupVisible(style.group, self.settings)) return;
         if (self.fnt == null) return;

@@ -82,6 +82,7 @@ pub fn parse(a: std.mem.Allocator, json: []const u8) Settings {
     m.text_names = getBool(o, "text_names", m.text_names);
     m.show_light_descriptions = getBool(o, "show_light_descriptions", m.show_light_descriptions);
     m.text_other = getBool(o, "text_other", m.text_other);
+    m.official_text = getBool(o, "official_text", m.official_text);
 
     m.date_dependent = getBool(o, "date_dependent", m.date_dependent);
     m.highlight_date_dependent = getBool(o, "highlight_date_dependent", m.highlight_date_dependent);

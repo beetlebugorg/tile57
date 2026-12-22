@@ -15,7 +15,8 @@ lassign $argv cell out
 if {$cell eq "" || $out eq ""} { puts stderr "use: tile57-maplibre.tcl CELL OUTDIR"; exit 2 }
 set tile57 [expr {[info exists env(TILE57)] && $env(TILE57) ne "" ? $env(TILE57) : "zig-out/bin/tile57"}]
 
-set flags {}
+# The cases read the text of the S-101 rules, as in adapter/tile57.tcl.
+set flags --official-text
 set mariner [expr {[info exists env(SPEC_MARINER)] ? $env(SPEC_MARINER) : ""}]
 foreach {- k v} [regexp -all -inline {"(\w+)"\s*:\s*("[^"]*"|[^,\}\s]+)} $mariner] {
     set v [string trim $v {"}]

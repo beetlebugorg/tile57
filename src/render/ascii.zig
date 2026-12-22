@@ -345,7 +345,7 @@ pub const AsciiSurface = struct {
         // The label in the mariner's language. The scene fills style.national
         // and replay reads it back from the tile, so both paths arrive here
         // the same way.
-        const shown = rs.nationalFor(style.national, self.settings.preferred_language) orelse text;
+        const shown = rs.labelText(text, style, self.settings.preferred_language, self.settings.official_text);
         // First word only: a text grid earns its keep with placement, not prose.
         const word = shown[0 .. std.mem.indexOfScalar(u8, shown, ' ') orelse shown.len];
         if (word.len == 0) return;

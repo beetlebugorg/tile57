@@ -21,6 +21,7 @@ In each output, ground with no depth area has the color for no data (`NODTA`). I
 ## Where tile57 differs from the rules on purpose
 
 - **A danger over water of unknown depth keeps the isolated danger symbol.** Water of unknown depth is an unsurveyed area (`UNSARE`), or a depth area with no shoal depth (`DEPARE` with no `DRVAL1`). S-52 PresLib 13.2.19 and S-101 DCEG 30.4 count it as unsafe water. The danger then has only its own symbol, outside the category Base. tile57 counts the depth as not known, and the danger is an isolated danger (`ISODGR01`) in the category Base for each safety contour that is not shoaler than the danger. The reason: a known danger must not leave the standard display.
+- **The labels are readable by default.** The S-101 rules put `by` or `bn` before the name of a buoy or a beacon, and write the seabed as an abbreviation (`S`). tile57 shows the name alone and the seabed in words (`sand`). The setting `official_text` (`--official-text`) shows the text of the rules.
 
 ## The scope of this page
 

@@ -19,8 +19,10 @@
 #   $c at LON LAT ZOOM ?MAP?          ;# a cell: the features at a point. MAP
 #                                     ;# is 1 for the zoom of a map with the
 #                                     ;# generated style (tiles of 512 px)
-#   $c display LON LAT ZOOM ?MAP?     ;# a cell: what they draw, in drawing
-#                                     ;# order: dicts of kind, id, color,
+#   $c display LON LAT ZOOM ?MAP? ?OFFICIAL?
+#                                     ;# a cell: what they draw, in drawing
+#                                     ;# order. OFFICIAL is the setting
+#                                     ;# official_text of the mariner: dicts of kind, id, color,
 #                                     ;# viewing_group, priority, plane, class,
 #                                     ;# feature
 #   $c id                             ;# the number of the chart

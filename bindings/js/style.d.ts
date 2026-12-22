@@ -53,6 +53,8 @@ export interface MarinerSettings {
   show_light_descriptions: boolean;
   /** Show other text groups. */
   text_other: boolean;
+  /** Labels in the form of the S-101 rules ("by Six", "S") in place of "Six" and "sand". */
+  official_text: boolean;
   /** Apply date-dependent display (S-52 §10.4.1.1). */
   date_dependent: boolean;
   /** Highlight (CHDATD01) date-dependent features. */

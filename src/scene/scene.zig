@@ -830,7 +830,11 @@ pub const TileSurface = struct {
         for (text_style.national) |alt| {
             const key = try std.fmt.allocPrint(s.a, "text_{s}", .{alt.lang});
             try props.append(s.a, .{ .key = key, .value = .{ .string = alt.text } });
+            if (alt.official.len == 0) continue;
+            const rule = try std.fmt.allocPrint(s.a, "text_official_{s}", .{alt.lang});
+            try props.append(s.a, .{ .key = rule, .value = .{ .string = alt.official } });
         }
+        if (text_style.official.len > 0) try props.append(s.a, .{ .key = "text_official", .value = .{ .string = text_style.official } });
         try appendMeta(s.a, &props, s.cur);
         const parts = try s.a.alloc([]const mvt.Point, 1);
         const single = try s.a.alloc(mvt.Point, 1);
@@ -1326,9 +1330,15 @@ fn stripNameTag(text: []const u8) []const u8 {
 }
 
 /// The text that a label shows, from the decoded text of its instruction and
-/// the class of its feature.
+/// the class of its feature. The setting `official_text` of the mariner shows the
+/// text of the instruction in its place (rs.labelText).
 pub fn labelText(a: Allocator, class: []const u8, text: []const u8) ![]const u8 {
     return expandSeabedText(a, class, stripNameTag(text));
+}
+
+/// TextStyle.official for the label `label` of the instruction text `rule`.
+fn officialText(label: []const u8, rule: []const u8) []const u8 {
+    return if (std.mem.eql(u8, label, rule)) "" else rule;
 }
 
 /// Build the TextStyle for one parsed label, applying the label-tier resolver
@@ -1382,7 +1392,8 @@ fn nationalTexts(a: Allocator, class: []const u8, passes: []const ParsedLang, ti
         if (ti >= p.texts.len) continue;
         const nt = p.texts[ti].text;
         if (std.mem.eql(u8, nt, base_text)) continue;
-        try out.append(a, .{ .lang = p.lang, .text = try expandSeabedText(a, class, stripNameTag(nt)) });
+        const label = try labelText(a, class, nt);
+        try out.append(a, .{ .lang = p.lang, .text = label, .official = officialText(label, nt) });
     }
     return out.items;
 }
@@ -2238,6 +2249,7 @@ fn processFeatureParsed(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize,
             for (p.texts, 0..) |t, ti| {
                 var ts = textStyleFor(t, f, fmeta);
                 const label = try labelText(a, fmeta.class, t.text);
+                ts.official = officialText(label, t.text);
                 ts.national = try nationalTexts(a, fmeta.class, nat_texts, ti, t.text);
                 try surf.beginFeature(&painted(fmeta, t.paint));
                 try surf.drawText(label, &ts, pt);
@@ -2380,6 +2392,7 @@ fn processFeatureParsed(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize,
                 for (p.texts, 0..) |t, ti| {
                     var ts = textStyleFor(t, f, fmeta);
                     const body = try labelText(a, fmeta.class, t.text);
+                    ts.official = officialText(body, t.text);
                     ts.national = try nationalTexts(a, fmeta.class, nat_texts, ti, t.text);
                     try surf.beginFeature(&painted(fmeta, t.paint));
                     if (dredgedDepth(f, surf, body)) |d| {
@@ -4133,6 +4146,35 @@ test "augmentV3: vz/ep/lt/mq/lsk precomputes" {
     } }};
     try augmentV3(a, &other, .area, 0);
     try std.testing.expectEqual(@as(?mvt.Value, null), findP(other[0].properties, "mq"));
+}
+
+test "a tile has the readable text of a label, and the text of the rule when it differs" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var cell = s57.Cell{ .params = .{}, .vectors = &.{}, .features = &.{}, .nodes = .init(a), .edges = .init(a), .sounding_vecs = .init(a), .arena = std.heap.ArenaAllocator.init(a) };
+    try cell.nodes.put((@as(u64, s57.RCNM_VI) << 32) | 1, s57.LonLat.init(0, 0));
+    const tb = [4]f64{ -1, -1, 1, 1 };
+    const box = tile.Box.default(tile.EXTENT, tile.BUFFER);
+    const national = [_]LangStream{.{ .lang = "und", .stream = "TextInstruction:by Sechs" }};
+    const cases = [_]struct { objl: u16, rule: []const u8, text: []const u8, official: ?[]const u8 }{
+        .{ .objl = 17, .rule = "by Six", .text = "Six", .official = "by Six" }, // BOYLAT
+        .{ .objl = 121, .rule = "S M", .text = "sand mud", .official = "S M" }, // SBDARE
+        .{ .objl = 75, .rule = "F W 5M", .text = "F W 5M", .official = null }, // LIGHTS
+    };
+    for (cases) |c| {
+        errdefer std.debug.print("{s}\n", .{c.rule});
+        var ms = TileSurface.init(a, .mvt);
+        const f = s57.Feature{ .rcnm = 0, .rcid = 1, .prim = 1, .objl = c.objl, .refs = &.{.{ .name = .{ .rcnm = s57.RCNM_VI, .rcid = 1 }, .ornt = 255 }} };
+        const stream = try std.fmt.allocPrint(a, "TextInstruction:{s}", .{c.rule});
+        try processFeatureInstr(a, cell, f, 0, null, null, stream, null, null, null, &national, 0, 0, 0, tb, box, .{}, ms.asSurface());
+        const props = ms.texts.items[0].properties;
+        try std.testing.expectEqualStrings(c.text, findProp(props, "text").?.string);
+        const official = findProp(props, "text_official");
+        if (c.official) |want| try std.testing.expectEqualStrings(want, official.?.string) else try std.testing.expectEqual(null, official);
+        try std.testing.expectEqualStrings("Sechs", findProp(props, "text_und").?.string);
+        try std.testing.expectEqualStrings("by Sechs", findProp(props, "text_official_und").?.string);
+    }
 }
 
 test "nationalTexts reports the languages whose pass changed the label" {

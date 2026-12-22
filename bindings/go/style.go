@@ -64,6 +64,7 @@ type Mariner struct {
 	BoundaryStyle                                           BoundaryStyle
 	SimplifiedPoints, ShowFullSectorLines                   bool
 	TextNames, ShowLightDescriptions, TextOther             bool
+	OfficialText                                            bool // labels in the form of the S-101 rules ("by Six", "S"), not "Six" and "sand"
 	DateDependent, HighlightDateDependent                   bool
 	DateView                                                string  // "YYYYMMDD", "today", or "" (no viewing date)
 	IgnoreScamin                                            bool    // ?ignoreScamin: drop SCAMIN gating, show all in-band
@@ -239,6 +240,7 @@ func (m Mariner) toC(arena *cArena) C.tile57_mariner {
 	c.text_names = C.bool(m.TextNames)
 	c.show_light_descriptions = C.bool(m.ShowLightDescriptions)
 	c.text_other = C.bool(m.TextOther)
+	c.official_text = C.bool(m.OfficialText)
 	c.date_dependent = C.bool(m.DateDependent)
 	c.highlight_date_dependent = C.bool(m.HighlightDateDependent)
 	for i := 0; i < len(m.DateView) && i < 8; i++ {
@@ -284,6 +286,7 @@ func marinerFromC(c *C.tile57_mariner) Mariner {
 		TextNames:                  bool(c.text_names),
 		ShowLightDescriptions:      bool(c.show_light_descriptions),
 		TextOther:                  bool(c.text_other),
+		OfficialText:               bool(c.official_text),
 		DateDependent:              bool(c.date_dependent),
 		HighlightDateDependent:     bool(c.highlight_date_dependent),
 		IgnoreScamin:               bool(c.ignore_scamin),

@@ -778,6 +778,13 @@ typedef struct tile57_mariner {
                          * the portrayed name, so this switches without a
                          * re-bake. Appended for ABI-append-safety; a zeroed
                          * struct keeps the portrayed name. */
+    bool official_text; /* Labels in the form of the S-101 rules: "by" and "bn"
+                         * before the name of a buoy and a beacon, and the seabed
+                         * as an abbreviation ("S"). Off, the default, shows the
+                         * name alone and the seabed in words ("sand"). The bake
+                         * stores the two forms, so this switches without a
+                         * re-bake. Appended for ABI-append-safety; a zeroed
+                         * struct is off. */
 } tile57_mariner;
 
 /* Fill *m with the canonical default mariner settings (so a host needn't

@@ -513,7 +513,7 @@ pub const PixelSurface = struct {
         // The label in the mariner's language. The scene fills style.national
         // and replay reads it back from the tile, so both paths arrive here
         // the same way.
-        const shown = rs.nationalFor(style.national, self.settings.preferred_language) orelse text;
+        const shown = rs.labelText(text, style, self.settings.preferred_language, self.settings.official_text);
         const font_px: f32 = @floatCast(if (style.font_size > 0) style.font_size else 12);
         // LocalOffset is millimetres, converted inside pushText at the S-52
         // screen pitch (2.835 px/mm x device scale) — NOT via em units of the

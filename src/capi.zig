@@ -2424,6 +2424,9 @@ const CMariner = extern struct {
     // this switches without a re-bake. Appended for ABI-append-safety; a zeroed
     // struct keeps the portrayed name.
     preferred_language: [4]u8,
+    // Labels in the form of the S-101 rules. Appended for ABI-append-safety; a
+    // zeroed struct keeps the readable labels.
+    official_text: bool,
 };
 
 /// The tri-state `soundings` field as the engine's optional bool.
@@ -2504,6 +2507,7 @@ fn marinerFromC(cm: *const CMariner) mariner.Settings {
         .device_scale = if (cm.device_scale > 0) cm.device_scale else 1.0,
         .chart_over_image = cm.chart_over_image,
         .preferred_language = std.mem.sliceTo(&cm.preferred_language, 0),
+        .official_text = cm.official_text,
         .viewing_groups_off = if (cm.viewing_groups_off != null and cm.viewing_groups_off_len > 0)
             cm.viewing_groups_off[0..cm.viewing_groups_off_len]
         else
@@ -2691,6 +2695,7 @@ export fn tile57_mariner_defaults(cm: ?*CMariner) callconv(.c) void {
         .device_scale = d.device_scale,
         .chart_over_image = d.chart_over_image,
         .preferred_language = langCode(d.preferred_language),
+        .official_text = d.official_text,
     };
 }
 

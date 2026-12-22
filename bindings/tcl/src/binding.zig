@@ -637,9 +637,11 @@ fn cmdChart(it: *Interp, argv: []const Value, _: ?*Cmd) Error!Value {
         // time. The topmark of a buoy or a beacon comes after it: the display
         // draws the two as one.
         // display ID LON LAT ZOOM: what they draw (display.zig).
-        // MAP is 1 for the zoom of a map with the generated style.
-        if (argv.len != 6 and argv.len != 7) return it.wrongArgs("tile57::_chart at|display id lon lat zoom ?map?");
-        const map = argv.len == 7 and try it.real(argv[6]) != 0;
+        // MAP is 1 for the zoom of a map with the generated style. OFFICIAL is
+        // the setting official_text of the mariner, for display alone.
+        if (argv.len < 6 or argv.len > 8) return it.wrongArgs("tile57::_chart at|display id lon lat zoom ?map? ?official?");
+        const map = argv.len > 6 and try it.real(argv[6]) != 0;
+        const official = argv.len > 7 and try it.real(argv[7]) != 0;
         const lon = try it.real(argv[3]);
         const lat = try it.real(argv[4]);
         const zoom = try it.real(argv[5]);
@@ -651,7 +653,7 @@ fn cmdChart(it: *Interp, argv: []const Value, _: ?*Cmd) Error!Value {
             .view = .{ .streams = streams, .safety_contour = h.ctx.safety_contour },
         }) catch |e|
             return it.failCode("TILE57 RENDER", "the query failed: {s}", .{@errorName(e)});
-        if (op[0] == 'd') return display.items(it, cell, streams, hits, h.ctx);
+        if (op[0] == 'd') return display.items(it, cell, streams, hits, h.ctx, official);
         var items = std.ArrayList(Value).empty;
         for (hits) |hit| {
             const fi = hit.feature orelse continue;
