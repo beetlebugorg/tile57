@@ -471,6 +471,60 @@ test lab-6.3 {the ground changes the depth area below, and the picture} -body {
     lappend out [symbology::labmodel::token] [expr {[labtest::picture] eq $p}]
 } -result {30 1 LNDARE DEPMS 1}
 
+# A pick in the control of the ground: 0 is the usual ground.
+proc labtest::ground {index} {
+    $paths::labground current $index
+    event generate $paths::labground <<ComboboxSelected>>
+    settle
+}
+
+test lab-6.8 {a pick of the same ground puts back the depths of an edit, as one undo step} -body {
+    labtest::open light-sectors
+    set out {}
+    # The usual ground, and then the band DEPMD, that a person set.
+    foreach index {0 5} {
+        labtest::ground $index
+        set usual [symbology::labmodel::value below DRVAL1]
+        set name [$paths::labground get]
+        symbology::lab::Select below
+        labtest::type DRVAL1 7
+        labtest::settle
+        lappend out [$paths::labground get]
+        labtest::ground $index
+        lappend out [expr {[labtest::value DRVAL1] eq $usual}] \
+            [expr {[[paths::labinput DRVAL1] get] eq $usual}] [expr {[$paths::labground get] eq $name}]
+        # Undo gives the edited depth back, and the next one the ground.
+        symbology::lab::Undo undo
+        labtest::settle
+        lappend out [labtest::value DRVAL1] [$paths::labground get]
+        symbology::lab::Undo redo
+        labtest::settle
+        lappend out [expr {[labtest::value DRVAL1] eq $usual}]
+        # A pick with no edit writes the usual text of the control.
+        labtest::ground $index
+        lappend out [expr {[$paths::labground get] eq $name}]
+    }
+    set out
+} -result {{Other depths} 1 1 1 7 {Other depths} 1 1 {Other depths} 1 1 1 7 {Other depths} 1 1}
+
+test lab-6.9 {undo of a pick of another ground keeps the edited depths of before} -body {
+    symbology::state::set ground usual
+    labtest::open light-sectors
+    symbology::lab::Select below
+    labtest::type DRVAL1 7
+    labtest::settle
+    labtest::ground 6
+    set out [list [labtest::value DRVAL1]]
+    symbology::lab::Undo undo
+    labtest::settle
+    lappend out [labtest::value DRVAL1] [symbology::state::get ground] [symbology::labmodel::can redo]
+    symbology::lab::Undo redo
+    labtest::settle
+    lappend out [labtest::value DRVAL1] [symbology::state::get ground]
+    symbology::state::set ground usual
+    set out
+} -result {30 7 usual 1 30 DEPDW}
+
 test lab-6.4 {an area can become a point where the class permits it} -body {
     labtest::open obstruction-foul
     set before [labtest::instructions]

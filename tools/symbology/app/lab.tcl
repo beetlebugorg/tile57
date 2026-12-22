@@ -745,23 +745,31 @@ proc symbology::lab::GeometryPicked {} {
     }
 }
 
+# A pick of a ground puts back its depths, also when it is the ground of
+# before and an edit changed the depths.
 proc symbology::lab::GroundPicked {} {
     variable D
     set i [$D.bar.ground current]
     if {$i < 0} return
     set token [expr {$i == 0 ? "usual" : [dict get [lindex [symbology::ground list] $i-1] token]}]
-    if {$token eq [symbology::state::get ground]} {
-        GroundChanged ground $token
-    } else {
-        symbology::state::set ground $token
-    }
+    symbology::state::set ground $token
+    SetGround $token
 }
 
+# The state has another ground. Undo also sets the state, after the model
+# has the ground: the edited depths of that model stay.
 proc symbology::lab::GroundChanged {key token} {
-    if {![symbology::labmodel::ready]} return
+    if {![symbology::labmodel::ready] || $token eq [symbology::labmodel::get ground]} return
+    SetGround $token
+}
+
+proc symbology::lab::SetGround {token} {
     if {[symbology::labmodel::ground $token]} {
         Refresh [expr {[symbology::labmodel::get sel] eq "below"}]
         Later
+    } else {
+        # The control shows the name of the pick: write its usual text.
+        Buttons
     }
 }
 
