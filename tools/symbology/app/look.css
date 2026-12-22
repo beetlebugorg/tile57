@@ -1,0 +1,47 @@
+/* The look of the lists and the tabs, the same on each system. ztk puts a
+   sheet of the platform over its modern theme. On macOS that sheet gives a
+   sidebar a see-through material, which also makes the title bar
+   see-through, and it draws the tabs in a centred strip. The app has its
+   own colours, so it keeps the shapes of the modern theme. */
+TNotebook { padding: 8px 12px 12px; }
+TNotebook::tabs {
+  justify-content: flex-start;
+  margin-bottom: 0px;
+  padding: 0px 8px;
+  background-color: transparent;
+  border-radius: 0px;
+}
+TNotebook::client {
+  background-color: var(--field-bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 12px;
+}
+TNotebook::tab, TNotebook::tab-selected, TNotebook::tab-hover, TNotebook::tab-disabled {
+  color: var(--muted);
+  background-color: transparent;
+  border: 0px solid transparent;
+  margin: 0px;
+  padding: 6px 12px;
+}
+TNotebook::tab-selected, TNotebook::tab-hover { color: var(--fg); }
+TNotebook::indicator { background-color: var(--accent); border-radius: 1px; }
+
+Treeview {
+  background-color: var(--field-bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 2px;
+}
+Treeview::selection, Treeview:focus::selection {
+  color: var(--accent-fg);
+  background-color: var(--accent);
+  border-radius: 4px;
+}
+Treeview.sidebar {
+  backdrop: none;
+  background-color: var(--bg);
+  border-width: 0px;
+  padding: 6px;
+}
+Treeview.sidebar::selection { border-radius: 6px; }

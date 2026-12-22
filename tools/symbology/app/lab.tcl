@@ -118,12 +118,15 @@ proc symbology::lab::create {} {
         }
     }
     bind LabInput <Control-Delete> {symbology::lab::ClearFocus %W; break}
-    bind LabInput <Key-Return> {symbology::lab::Now}
+    bind LabInput <Key-Return> {set symbology::lab::jump {}; symbology::lab::Now}
     # A row out of the view is not mapped, and Tab does not go to a widget
     # that is not mapped. So the form has its own order.
     bind LabInput <Key-Tab> {if {[symbology::lab::Tab %W 1]} break}
     bind LabInput <Shift-Key-Tab> {if {[symbology::lab::Tab %W -1]} break}
     bind LabInput <FocusOut> {symbology::lab::Leave}
+    # A list field takes no text. A key goes to the first value that starts
+    # with the typed code or name.
+    bind LabInput <Key> {if {[symbology::lab::Jump %W %A %s]} break}
     # The wheel scrolls the form. It does not change the value of an input
     # under the pointer.
     bind LabInput <MouseWheel> {symbology::lab::Wheel %D; break}
@@ -889,14 +892,15 @@ proc symbology::lab::Row {class a} {
     dict for {c name} $values {lappend items "$c $name"}
     switch -- $type {
         enum {
-            ttk::combobox $w.in.v -values $items -width 12 -placeholder "not set" \
+            # Only a value of the list: a typed text has no meaning here.
+            ttk::combobox $w.in.v -values $items -width 12 -placeholder "not set" -state readonly \
                 -textvariable symbology::lab::V($a)
         }
         list {
             frame $w.in.chips -borderwidth 0
             ztk::class $w.in.chips add chips
             ztk::accessible $w.in.chips -name "$a, [dict get $info name]" -role list
-            ttk::combobox $w.in.v -values $items -width 12 -placeholder "not set: add a value"
+            ttk::combobox $w.in.v -values $items -width 12 -placeholder "not set: add a value" -state readonly
             bind $w.in.v <<ComboboxSelected>> [list symbology::lab::ChipAdd $a]
             bind $w.in.v <Key-Return> "[list symbology::lab::ChipAdd $a]; break"
         }
@@ -946,6 +950,29 @@ proc symbology::lab::Help {info} {
 }
 
 # The text of an input for a value: the code and its name.
+# A typed character in a list field: 1 when the field used it. The
+# characters of one second are one text, up to Enter.
+set symbology::lab::jump {}
+proc symbology::lab::Jump {w char state} {
+    variable jump
+    if {[winfo class $w] ne "TCombobox" || ($state & 12) || [string length $char] != 1
+            || ![string is print $char]} {return 0}
+    set now [clock milliseconds]
+    if {[lindex $jump 0] ne $w || $now - [lindex $jump 1] > 1000} {
+        set jump [list $w $now ""]
+    }
+    set text [string tolower [lindex $jump 2]$char]
+    set jump [list $w $now $text]
+    foreach v [$w cget -values] {
+        set v [string tolower $v]
+        if {[string first $text $v] == 0 || [string first $text [regsub {^\S+ } $v {}]] == 0} {
+            $w current [lsearch -exact [string tolower [$w cget -values]] $v]
+            break
+        }
+    }
+    return 1
+}
+
 proc symbology::lab::Text {info value} {
     if {[dict get $info type] eq "enum" && [dict exists $info values $value]} {
         return "$value [dict get $info values $value]"
@@ -1209,6 +1236,7 @@ proc symbology::lab::ChipSet {a codes go} {
 }
 
 proc symbology::lab::ChipAdd {a} {
+    variable jump {}
     variable inputs
     set w [dict get $inputs $a]
     set info [Info [dict get [symbology::labmodel::feature [symbology::labmodel::get sel]] class] $a]

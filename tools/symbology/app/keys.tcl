@@ -83,6 +83,9 @@ proc symbology::keys::create {} {
 [bind TCombobox <Key-Escape>]"
     bind all <Key-Escape> {+symbology::keys::FieldEscape %W}
     bind all <FocusIn> {+symbology::keys::Remember %W}
+    # A value of a list is no text to edit, so it shows no text selection.
+    bind TCombobox <<ComboboxSelected>> {+after idle {catch {%W selection clear}}}
+    bind TCombobox <FocusIn> {+after idle {catch {%W selection clear}}}
 
     menu .menubar.go -tearoff 0
     .menubar insert end cascade -label Go -menu .menubar.go -underline 0
