@@ -9,6 +9,7 @@ const std = @import("std");
 const rs = @import("surface.zig");
 const resolve = @import("resolve.zig");
 const sym = @import("symbols.zig");
+const EXTENT = @import("tiles").tile.EXTENT;
 
 /// C callback: one call per feature the query point falls in. Pointers are valid
 /// only for the duration of the call.
@@ -21,7 +22,42 @@ pub const QueryCb = extern struct {
 /// with the full meta of the feature. The texts are valid only for the call.
 pub const HitCb = struct {
     ctx: *anyopaque,
-    feature: *const fn (*anyopaque, *const rs.FeatureMeta) void,
+    feature: *const fn (*anyopaque, *const rs.FeatureMeta, Parts) void,
+    /// One call per sounding of a visible feature, before its `feature` call.
+    sounding: ?*const fn (*anyopaque, *const rs.FeatureMeta, Sounding) void = null,
+};
+
+/// What a feature has at the query point, apart from the hit itself.
+pub const Parts = struct {
+    /// The point is inside an area of the feature.
+    inside: bool = false,
+    /// The edge of an area of the feature.
+    edge: bool = false,
+    /// A line that the view draws, with the symbols of a complex line style.
+    line: bool = false,
+    /// The line of the safety contour of `QuerySurface.safety_contour`.
+    safety: bool = false,
+
+    /// True at an edge where the view leaves the line of the area out, such
+    /// as the coastline or the limit of the chart.
+    pub fn bareEdge(p: Parts) bool {
+        return p.edge and !p.line;
+    }
+
+    pub fn with(p: Parts, q: Parts) Parts {
+        return .{ .inside = p.inside or q.inside, .edge = p.edge or q.edge, .line = p.line or q.line, .safety = p.safety or q.safety };
+    }
+};
+
+/// One sounding that a feature draws.
+pub const Sounding = struct {
+    /// The depth in metres.
+    depth_m: f64,
+    /// The swept depth and low accuracy marks of the sounding.
+    swept: bool,
+    low_acc: bool,
+    /// The query point is on this sounding.
+    hit: bool,
 };
 
 /// Tile units per reference pixel for a tile of level `tile_z` shown at
@@ -42,6 +78,15 @@ pub const QuerySurface = struct {
     qy: f64,
     radius: f64, // near-hit radius for line/point features (tile units)
     view_zoom: f64, // the view zoom, for the SCAMIN visibility cull
+    /// Report a feature at each scale, as the mariner setting of a view.
+    ignore_scamin: bool = false,
+    /// The scale 1:N of the display, for a view that hides a feature by the
+    /// scale at its latitude. Null: the gate of the zoom, `resolve.scaminVisible`.
+    denom: ?f64 = null,
+    /// The safety contour in metres, for the answer for one view: its lines
+    /// count, and a line that the view does not draw counts as an edge. Null
+    /// is the pick, where the depth area answers for its lines.
+    safety_contour: ?f64 = null,
     cb: ?*const QueryCb = null,
     /// The callback that also gets the identity of the feature.
     hits: ?HitCb = null,
@@ -56,6 +101,7 @@ pub const QuerySurface = struct {
     units_per_px: f64 = 16.0,
     cur: rs.FeatureMeta = .{},
     hit: bool = false,
+    parts: Parts = .{},
     visible: bool = false, // current feature passes SCAMIN at view_zoom
 
     const vtable = rs.Surface.VTable{
@@ -70,6 +116,7 @@ pub const QuerySurface = struct {
         .endFeature = endFeature,
         .endScene = endScene,
         .pick_area = pickArea,
+        .store_complex_run = complexRun,
     };
 
     pub fn asSurface(self: *QuerySurface) rs.Surface {
@@ -84,15 +131,23 @@ pub const QuerySurface = struct {
         const self = sp(ctx);
         self.cur = meta.*;
         self.hit = false;
+        self.parts = .{};
         // Only report what the view actually shows: apply the same SCAMIN cull the
         // renderer does, so a zoomed-out click doesn't return finer-scale features.
-        self.visible = resolve.scaminVisible(meta.scamin, self.view_zoom);
+        self.visible = (self.ignore_scamin or self.scaminShows(meta.scamin)) and
+            !(meta.masked and self.safety_contour != null);
+    }
+    fn scaminShows(self: *const QuerySurface, scamin: ?i64) bool {
+        const d = self.denom orelse return resolve.scaminVisible(scamin, self.view_zoom);
+        const s = scamin orelse return true;
+        // The margin is for the round trip of a scale through its zoom.
+        return s <= 0 or d <= @as(f64, @floatFromInt(s)) * (1.0 + 1e-9);
     }
     fn endFeature(ctx: *anyopaque) rs.Error!void {
         const self = sp(ctx);
         if (!self.hit or !self.visible) return;
         const m = self.cur;
-        if (self.hits) |h| h.feature(h.ctx, &self.cur);
+        if (self.hits) |h| h.feature(h.ctx, &self.cur, self.parts);
         if (self.cb) |cb| cb.feature(cb.ctx, m.class.ptr, m.class.len, m.s57_json.ptr, m.s57_json.len, m.cell_name.ptr, m.cell_name.len);
     }
     fn endScene(_: *anyopaque, out: std.mem.Allocator) rs.Error![]u8 {
@@ -121,6 +176,22 @@ pub const QuerySurface = struct {
             }
         }
         return inside;
+    }
+    fn testRings(self: *QuerySurface, rings: []const []const rs.TilePoint) void {
+        if (self.pointInRings(rings)) {
+            self.hit = true;
+            self.parts.inside = true;
+        }
+        if (self.safety_contour == null) return; // only an answer for one view uses the edge
+        for (rings) |ring| for (ring, 0..) |p, i| {
+            const q = ring[(i + 1) % ring.len];
+            if (clipEdge(p.x, q.x) or clipEdge(p.y, q.y)) continue;
+            if (self.distSeg(p, q) <= self.radius) self.parts.edge = true;
+        };
+    }
+    /// True for a segment that the clip of a tile makes in the border around it.
+    fn clipEdge(p: anytype, q: @TypeOf(p)) bool {
+        return p == q and (p < 0 or p > EXTENT);
     }
     fn distSeg(self: *QuerySurface, a: rs.TilePoint, b: rs.TilePoint) f64 {
         const ax: f64 = @floatFromInt(a.x);
@@ -176,41 +247,63 @@ pub const QuerySurface = struct {
 
     fn fillArea(ctx: *anyopaque, _: rs.ColorToken, rings: []const []const rs.TilePoint, _: ?rs.DepthRange) rs.Error!void {
         const self = sp(ctx);
-        if (self.pointInRings(rings)) self.hit = true;
+        self.testRings(rings);
     }
     fn fillPattern(ctx: *anyopaque, _: rs.SymbolName, rings: []const []const rs.TilePoint) rs.Error!void {
         const self = sp(ctx);
-        if (self.pointInRings(rings)) self.hit = true;
+        self.testRings(rings);
     }
     /// An area the chart does not fill: a note area answers a pick anywhere
     /// inside it, not only under its INFORM01 marker.
     fn pickArea(ctx: *anyopaque, rings: []const []const rs.TilePoint) rs.Error!void {
         const self = sp(ctx);
-        if (self.pointInRings(rings)) self.hit = true;
+        self.testRings(rings);
     }
     fn strokeLine(ctx: *anyopaque, _: rs.ColorToken, _: f64, _: rs.Dash, lines: []const []const rs.TilePoint, _: ?f64) rs.Error!void {
         const self = sp(ctx);
         // The depth area answers for its safety contour lines, which hold every
         // edge and not only those that the view shows.
-        if (self.cur.safety != null) return;
-        if (self.nearLines(lines)) self.hit = true;
+        if (self.cur.safety) |e| {
+            const value = self.safety_contour orelse return;
+            if (!e.shows(value) or !self.nearLines(lines)) return;
+            self.hit = true;
+            self.parts.safety = true;
+            return;
+        }
+        if (!self.nearLines(lines)) return;
+        self.hit = true;
+        self.parts.line = true;
+    }
+    /// A complex line answers along its whole length, and not only on its dashes.
+    fn complexRun(ctx: *anyopaque, _: []const u8, _: rs.ColorToken, _: f64, _: f64, run: []const rs.TilePoint) rs.Error!void {
+        const self = sp(ctx);
+        if (!self.nearLines(&.{run})) return;
+        self.hit = true;
+        self.parts.line = true;
     }
     /// The drawn box UNIONED with the anchor radius: the radius stays a floor,
     /// so a small symbol picks exactly as it did before and this test only adds
     /// hits. rot_north does not enter it, for the same reason it does not enter
     /// pushSymbol: the scene is north-up.
-    fn drawSymbol(ctx: *anyopaque, name: rs.SymbolName, at: rs.TilePoint, rot_deg: f64, scale: f64, _: bool, _: rs.SymbolPlacement, _: ?f64) rs.Error!void {
+    fn drawSymbol(ctx: *anyopaque, name: rs.SymbolName, at: rs.TilePoint, rot_deg: f64, scale: f64, _: bool, placement: rs.SymbolPlacement, _: ?f64) rs.Error!void {
         const self = sp(ctx);
-        if (self.nearPoint(at) or self.inSymbolExtent(name, at, rot_deg, scale)) self.hit = true;
+        if (!self.nearPoint(at) and !self.inSymbolExtent(name, at, rot_deg, scale)) return;
+        self.hit = true;
+        if (placement == .line) self.parts.line = true;
     }
     /// A sounding and a label keep the anchor test. A sounding's digits are laid
     /// out AROUND the anchor by their baked pivots and stay inside the radius,
     /// and reproducing either extent needs state the query path does not carry
     /// (an allocator and the mariner's depth unit for a sounding, the font face
     /// and shaping for a label).
-    fn drawSounding(ctx: *anyopaque, _: f64, _: bool, _: bool, at: rs.TilePoint) rs.Error!void {
+    fn drawSounding(ctx: *anyopaque, depth_m: f64, swept: bool, low_acc: bool, at: rs.TilePoint) rs.Error!void {
         const self = sp(ctx);
-        if (self.nearPoint(at)) self.hit = true;
+        const near = self.nearPoint(at);
+        if (near) self.hit = true;
+        if (!self.visible) return;
+        const hits = self.hits orelse return;
+        const f = hits.sounding orelse return;
+        f(hits.ctx, &self.cur, .{ .depth_m = depth_m, .swept = swept, .low_acc = low_acc, .hit = near });
     }
     fn drawText(ctx: *anyopaque, _: []const u8, _: *const rs.TextStyle, at: rs.TilePoint) rs.Error!void {
         const self = sp(ctx);
@@ -319,5 +412,89 @@ test "a note area answers a pick inside it, and only inside it" {
         try surf.pickArea(&rings);
         try surf.endFeature();
         try std.testing.expectEqual(want, Seen.n);
+    }
+}
+
+test "a hit has the lines at the point, for the safety contour and the scale of the view" {
+    const Got = struct {
+        var parts: ?Parts = null;
+        fn feature(_: *anyopaque, _: *const rs.FeatureMeta, p: Parts) void {
+            parts = p;
+        }
+    };
+    const near = [_]rs.TilePoint{ .{ .x = 0, .y = 100 }, .{ .x = 1000, .y = 100 } };
+    const far = [_]rs.TilePoint{ .{ .x = 0, .y = 900 }, .{ .x = 1000, .y = 900 } };
+    const Case = struct { meta: rs.FeatureMeta = .{}, line: []const rs.TilePoint = &near, want: ?Parts };
+    var ctx: u8 = 0;
+    for ([_]Case{
+        .{ .want = .{ .line = true } },
+        .{ .line = &far, .want = null },
+        // The view does not draw the limit of the cell.
+        .{ .meta = .{ .masked = true }, .want = null },
+        // Only the safety contour of the settings is a line of the view.
+        .{ .meta = .{ .safety = .{ .lo = 5, .hi = 10 } }, .want = .{ .safety = true } },
+        .{ .meta = .{ .safety = .{ .lo = 10, .hi = 20 } }, .want = null },
+        // The scale of the view is 1:50,000.
+        .{ .meta = .{ .scamin = 50000 }, .want = .{ .line = true } },
+        .{ .meta = .{ .scamin = 49999 }, .want = null },
+    }) |c| {
+        Got.parts = null;
+        var qs = QuerySurface{
+            .qx = 500,
+            .qy = 110,
+            .radius = 96,
+            .view_zoom = 0,
+            .denom = 50000,
+            .safety_contour = 10,
+            .hits = .{ .ctx = &ctx, .feature = Got.feature },
+        };
+        const surf = qs.asSurface();
+        try surf.beginFeature(&c.meta);
+        try surf.strokeLine("CHBLK", 1, .solid, &.{c.line}, null);
+        try surf.endFeature();
+        try std.testing.expectEqual(c.want, Got.parts);
+    }
+}
+
+test "an area hit tells an edge with no line" {
+    const Got = struct {
+        var parts: Parts = .{};
+        fn feature(_: *anyopaque, _: *const rs.FeatureMeta, p: Parts) void {
+            parts = parts.with(p);
+        }
+    };
+    const ring = [_]rs.TilePoint{
+        .{ .x = 100, .y = 100 }, .{ .x = 900, .y = 100 },
+        .{ .x = 900, .y = 900 }, .{ .x = 100, .y = 900 },
+        .{ .x = 100, .y = 100 },
+    };
+    const Case = struct { qx: f64, qy: f64, edge: bool, line: bool, bare: bool };
+    // The area draws its line on the top edge only.
+    for ([_]Case{
+        .{ .qx = 500, .qy = 110, .edge = true, .line = true, .bare = false },
+        .{ .qx = 500, .qy = 890, .edge = true, .line = false, .bare = true },
+        .{ .qx = 500, .qy = 500, .edge = false, .line = false, .bare = false },
+    }) |c| {
+        Got.parts = .{};
+        var ctx: u8 = 0;
+        var qs = QuerySurface{
+            .qx = c.qx,
+            .qy = c.qy,
+            .radius = 50,
+            .view_zoom = 0,
+            .safety_contour = 10,
+            .hits = .{ .ctx = &ctx, .feature = Got.feature },
+        };
+        const surf = qs.asSurface();
+        try surf.beginFeature(&.{});
+        try surf.fillArea("DEPVS", &.{&ring}, null);
+        try surf.endFeature();
+        try surf.beginFeature(&.{});
+        try surf.strokeLine("CHBLK", 1, .solid, &.{ring[0..2]}, null);
+        try surf.endFeature();
+        try std.testing.expect(Got.parts.inside);
+        try std.testing.expectEqual(c.edge, Got.parts.edge);
+        try std.testing.expectEqual(c.line, Got.parts.line);
+        try std.testing.expectEqual(c.bare, Got.parts.bareEdge());
     }
 }
