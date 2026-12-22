@@ -135,19 +135,18 @@ test dbg-hidden-soundings-and-meta-objects {
 }
 
 # ISODGR01 has the category of its viewing group, as each other symbol: Base in
-# safe water (14010), and Standard in unsafe water (24020).
+# safe water (14010), and Standard in unsafe water (24020). The switch of the
+# dangers in unsafe water shows the second with the Standard display off too.
 test dbg-hidden-isolated-danger {
     set hidden [list {f mariner} {unit::column [dbg::model rows $f $mariner] hidden} ::]
-    foreach {vg category mariner} {
-        14010 Base {display_base 0}
-        24020 Standard {display_standard 0}
-    } {
+    set base "Hidden: the Base display is off."
+    set standard "Hidden: the Standard display is off."
+    foreach {vg shallow off want} [list \
+        14010 0 display_base [list $base]  14010 1 display_base [list $base] \
+        14010 0 display_standard {{}}      14010 1 display_standard {{}} \
+        24020 0 display_standard [list $standard]  24020 1 display_standard {{}}] {
         set f [unit::feature OBSTRN Obstruction "ViewingGroup:$vg;PointInstruction:ISODGR01" {{symbol ISODGR01 {} 1}} {}]
-        foreach shallow {0 1} {
-            equal [apply $hidden $f [dict merge [dict create show_isolated_dangers_shallow $shallow] $mariner]] \
-                [list "Hidden: the $category display is off."]
-            equal [apply $hidden $f [dict create show_isolated_dangers_shallow $shallow]] {{}}
-        }
+        equal [apply $hidden $f [dict create show_isolated_dangers_shallow $shallow $off 0]] $want
     }
 }
 

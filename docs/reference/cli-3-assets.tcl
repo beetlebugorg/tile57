@@ -111,7 +111,7 @@ command {tile57 style} {
     option --no-soundings { summary {Hides the soundings.} }
     option --plain { summary {Draws plain boundaries in place of symbolized boundaries.} }
     option --simplified { summary {Draws simplified point symbols in place of paper chart symbols.} }
-    option --shallow-dangers { summary {Shows the isolated dangers in unsafe water, in the Standard display.} }
+    option --shallow-dangers { summary {Shows the isolated dangers in unsafe water.} }
     option --full-sectors { summary {Asks for light sector lines at full length.} }
     example {tile57 style --scheme night -o style.json} {
         wrote style.json (night,

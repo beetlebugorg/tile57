@@ -21,7 +21,7 @@ Start from [`tile57_mariner_defaults`](https://beetlebug.org/tile57/reference/ti
 | `four_shade_water` | Four shades of water in place of two. |
 | `depth_unit` | Meters or feet for soundings and contour labels. |
 | `display_base`, `display_standard`, `display_other` | The S-52 display categories. |
-| `data_quality`, `show_inform_callouts`, `show_meta_bounds`, `show_isolated_dangers_shallow` | More layers of S-52 information. The last field shows the isolated dangers in unsafe water, in the category Standard. |
+| `data_quality`, `show_inform_callouts`, `show_meta_bounds`, `show_isolated_dangers_shallow` | More layers of S-52 information. The last field shows the isolated dangers in unsafe water, with the category Standard on or off. |
 | `boundary_style`, `simplified_points` | Plain or symbolized boundaries, and simplified or paper-chart point symbols. |
 | `show_full_sector_lines` | Sector legs to the nominal range of the light. |
 | `text_names`, `show_light_descriptions`, `text_other` | The text groups. |

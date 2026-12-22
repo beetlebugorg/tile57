@@ -217,13 +217,25 @@ pub fn textGroupVisible(group: i64, m: *const Settings) bool {
     return m.text_other;
 }
 
+/// The display category of a feature for the settings. The dangers in unsafe
+/// water have a switch of their own, so they show with the Standard display
+/// off too. Mirrors mariner.shallowDangers.
+fn liveCategory(meta: *const rs.FeatureMeta, m: *const Settings) i64 {
+    if (m.show_isolated_dangers_shallow and !m.display_standard) {
+        for (mariner.VG_SHALLOW_DANGERS) |vg| if (meta.vg == vg) return 0;
+    }
+    return meta.display_category;
+}
+
 /// `meta` as the settings show it. A danger with no data for the safety contour
 /// takes the gates of an isolated danger in safe water (UDWHAZ05): Display Base,
-/// viewing group 14010, and no SCAMIN. Each other feature stays as it is. A
+/// viewing group 14010, and no SCAMIN. A danger in unsafe water has the category
+/// of its switch (liveCategory). Each other feature stays as it is. A
 /// surface keeps this meta, because a host tests the category and the SCAMIN
 /// again.
 pub fn liveMeta(meta: *const rs.FeatureMeta, m: *const Settings) rs.FeatureMeta {
     var out = meta.*;
+    out.display_category = liveCategory(meta, m);
     if (meta.danger) |d| if (d.mustShow(m.safety_contour)) {
         out.danger = .{ .kind = .fixed };
         out.display_category = 0;
@@ -241,7 +253,7 @@ pub fn visible(meta: *const rs.FeatureMeta, symbol_name: ?[]const u8, zoom: f64,
         if (!d.shows(m.safety_contour, m.safety_depth, m.show_isolated_dangers_shallow)) return false;
         if (d.mustShow(m.safety_contour)) return visible(&liveMeta(meta, m), symbol_name, zoom, m);
     }
-    if (!categoryVisible(meta.display_category, meta.class, m)) return false;
+    if (!categoryVisible(liveCategory(meta, m), meta.class, m)) return false;
     if (!viewingGroupVisible(meta.vg, m.viewing_groups_off)) return false;
     if (meta.safety) |e| if (!e.shows(m.safety_contour)) return false;
     if (!m.ignore_scamin and !scaminVisible(meta.scamin, zoom)) return false;
@@ -510,6 +522,24 @@ test "categoryFilter gives the result of categoryVisible for each soundings swit
                 if (switch_value) |on| try std.testing.expectEqual(on, style_shows);
             }
         };
+    };
+}
+
+test "the switch of the dangers in unsafe water shows them in the Base display" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    for ([_]bool{ false, true }) |standard| for ([_]bool{ false, true }) |on| for ([_]i64{ 24020, 24050, 24010 }) |vg| {
+        const m = Settings{ .display_standard = standard, .show_isolated_dangers_shallow = on };
+        const meta = rs.FeatureMeta{ .class = "OBSTRN", .display_category = 1, .vg = vg };
+        const want = standard or (on and vg != 24010);
+        try std.testing.expectEqual(want, visible(&meta, null, 15, &m));
+        try std.testing.expectEqual(want, categoryVisible(liveMeta(&meta, &m).display_category, meta.class, &m));
+        var props: std.json.ObjectMap = .empty;
+        try props.put(a, "vg", .{ .integer = vg });
+        try props.put(a, "display_category", .{ .integer = 1 });
+        const filter = (try mariner.commonChartFilters(a, &m, null, 0))[0];
+        try std.testing.expectEqual(want, (try evalFilter(filter, &props)).bool);
     };
 }
 

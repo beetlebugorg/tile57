@@ -77,7 +77,7 @@ command {tile57 png} {
     option --no-soundings { summary {Hides the soundings.} }
     option --plain { summary {Draws plain boundaries in place of symbolized boundaries.} }
     option --simplified { summary {Draws simplified point symbols in place of paper chart symbols.} }
-    option --shallow-dangers { summary {Shows the isolated dangers in unsafe water, in the Standard display.} }
+    option --shallow-dangers { summary {Shows the isolated dangers in unsafe water.} }
     option --full-sectors { summary {Asks for light sector lines at full length.} }
     example {tile57 png US5MD1MC.000 14 4711 6263 -o tile.png --size 512} {
         wrote tile.png: tile 14/4711/6263, 512x512px

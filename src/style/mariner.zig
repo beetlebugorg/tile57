@@ -411,6 +411,18 @@ pub fn safetyEdgeFilter(b: B, m: *const Settings) !Value {
 /// The viewing group of an isolated danger in safe water (S-101 UDWHAZ05).
 pub const VG_ISOLATED_DANGER: i32 = 14010;
 
+/// The viewing groups of the dangers in unsafe water (S-101 UDWHAZ05).
+pub const VG_SHALLOW_DANGERS = [_]i32{ 24020, 24050 };
+
+// The dangers in unsafe water. They have a switch of their own, so they show with
+// the Standard display off too. The engine twin is liveCategory in
+// render/resolve.zig.
+fn shallowDangers(b: B) !Value {
+    var groups = Array.init(b.a);
+    for (VG_SHALLOW_DANGERS) |vg| try groups.append(b.int(vg));
+    return b.arr(&.{ b.s("in"), try b.coalesce(try b.get("vg"), b.int(0)), try b.arr(&.{ b.s("literal"), .{ .array = groups } }) });
+}
+
 // The marks of a danger show only for the settings of their result: `danger` is
 // 1 for a danger below the safety contour or in unsafe water, 2 for one in safe
 // water, and 3 for one in unsafe water when the mariner shows these. The marks
@@ -778,9 +790,12 @@ pub fn commonChartFilters(a: std.mem.Allocator, m: *const Settings, enabled_band
     const b = B{ .a = a };
     var clauses = Array.init(a);
     const category = try categoryFilter(b, m);
-    // With each category on there is nothing for the second test to add.
-    const all = m.display_standard and m.display_other;
-    try clauses.append(if (m.display_base and !all) try b.arr(&.{ b.s("any"), category, try dangerMustShow(b, m) }) else category);
+    // With each category on there is nothing for the other tests to add.
+    var shown = Array.init(a);
+    try shown.appendSlice(&.{ b.s("any"), category });
+    if (m.display_base and !(m.display_standard and m.display_other)) try shown.append(try dangerMustShow(b, m));
+    if (m.display_base and !m.display_standard and m.show_isolated_dangers_shallow) try shown.append(try shallowDangers(b));
+    try clauses.append(if (shown.items.len > 2) .{ .array = shown } else category);
     try clauses.append(try dangerFilter(b, m));
     if (enabled_bands) |eb| try clauses.append(try bandFilter(b, eb));
     try clauses.append(try boundaryFilter(b, m));

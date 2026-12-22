@@ -279,6 +279,9 @@ proc dbg::model::Hidden {feature row least mariner} {
         set own [expr {$class eq "SOUNDG" ? [Get $mariner show_soundings auto] : "auto"}]
         if {$own ne "auto"} {
             if {!$own} {return "Hidden: the soundings are off."}
+        } elseif {$least eq "Standard" && [Get $mariner show_isolated_dangers_shallow 0]
+                && [lindex [split [dict get $row vg] ,] 0] in {24020 24050}} {
+            # The switch of the dangers in unsafe water shows them.
         } elseif {![Get $mariner $key [expr {$least ne "Other"}]]} {
             return "Hidden: the $least display is off."
         }
