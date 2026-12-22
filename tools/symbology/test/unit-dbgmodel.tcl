@@ -53,7 +53,7 @@ set unit::deep [unit::feature DEPARE DepthArea \
 
 # One sector of a light, from LightSectored.lua.
 set unit::sector [unit::feature LIGHTS LightSectored \
-    "ViewingGroup:27070;DrawingPriority:24;DisplayPlane:UnderRadar;Hover:true;AugmentedRay:GeographicCRS,300.0,LocalCRS,25.0;Dash:0,3.6;LineStyle:_simple_,5.4,0.32,CHBLK;LineInstruction:_simple_;ArcByRadius:0,0,20,300.0,120.0;LineStyle:_simple_,,0.64,LITRD;LineInstruction:_simple_;ClearGeometry;LocalOffset:7.02,3.51;FontColor:CHBLK;ViewingGroup:23,27070;TextInstruction:Fl(2)R 6s&c&m&a" \
+    "ViewingGroup:27070;DrawingPriority:24;DisplayPlane:UnderRadar;Hover:true;AugmentedRay:GeographicCRS,420.0,LocalCRS,25.0;Dash:0,3.6;LineStyle:_simple_,5.4,0.32,CHBLK;LineInstruction:_simple_;ArcByRadius:0,0,20,300.0,120.0;LineStyle:_simple_,,0.64,LITRD;LineInstruction:_simple_;ClearGeometry;LocalOffset:7.02,3.51;FontColor:CHBLK;ViewingGroup:23,27070;TextInstruction:Fl(2)R 6s&c&m&a" \
     {{line simple CHBLK 7} {line simple LITRD 10} {text {Fl(2)R 6s&c&m&a} CHBLK 15}} {
         {event rule name LightSectored source LightSectored.lua}
         {event attr path {} code sectorCharacteristics found 1 value 1}
@@ -90,7 +90,7 @@ test dbg-each-instruction-has-one-place {
 test dbg-rows-of-a-sector {
     set rows [dbg::model rows $unit::sector]
     equal [unit::column $rows label] {{Sector leg} {Sector arc} Text}
-    equal [lindex [unit::column $rows notes] 0] {{dashed, 0.32 mm} {bearing 300°, 25 mm}}
+    equal [lindex [unit::column $rows notes] 0] {{dashed, 0.32 mm} {bearing 60°, 25 mm}}
     equal [lindex [unit::column $rows notes] 1] {{solid, 0.64 mm} {radius 20 mm, from 300° over 120°}}
     equal [lindex [unit::column $rows notes] 2] {{offset 7.02, 3.51 mm}}
     equal [lindex [unit::column $rows vg] 2] "23, 27070"
@@ -140,11 +140,12 @@ test dbg-steps {
     # The second read of the same value is a count, and has no step.
     equal [lrange [unit::column $steps count] 0 7] {1 1 1 2 1 1 1 1}
     equal [lrange [unit::column $steps source] 0 4] {DepthArea.lua {} DEPARE03.lua:13 {} SEABED01.lua:6}
-    # A read is below the call before it, and a call is below the rule.
+    # Each step is below the rule. The instructions are below their emit.
     set id [unit::column $steps id]
-    equal [lindex $id 0] [dict get [lindex $steps 2] parent]
-    equal [lindex $id 2] [dict get [lindex $steps 3] parent]
-    equal [lindex $id 0] [dict get [lindex $steps 4] parent]
+    set parent [unit::column $steps parent]
+    equal [lindex $parent 0] {}
+    equal [lsort -unique [lrange $parent 1 7]] [lindex $id 0]
+    equal [lsort -unique [lrange $parent 8 end]] [lindex $id 7]
     equal [llength [lsort -unique $id]] [llength $steps]
 }
 
@@ -181,10 +182,13 @@ test dbg-steps-with-an-emit-for-each-call {
     }
     set steps [dbg::model steps $f]
     set e [dbg::model explain $f $steps 4]
-    equal [dict get $e rule] SEABED01
-    equal [dict get $e exact] 1
+    equal [dict get $e rule] DepthArea
+    equal [dict get $e calls] SEABED01
     equal [dict get $e reads] {depthRangeMinimumValue 5}
-    equal [dict get [dbg::model explain $f $steps 1] rule] DepthArea
+    # The first instructions come out before the call and the read.
+    set e [dbg::model explain $f $steps 1]
+    equal [dict get $e calls] {}
+    equal [dict get $e reads] {}
 }
 
 test dbg-an-unknown-event-has-no-step {
@@ -196,7 +200,7 @@ test dbg-an-unknown-event-has-no-step {
 test dbg-a-complex-read-shows-its-count {
     set steps [dbg::model steps $unit::sector]
     equal [dict get [lindex $steps 1] value] "1 instance"
-    equal [dict get [lindex $steps 2] text] "sectorCharacteristics 1 > lightSector 1 > colour"
+    equal [dict get [lindex $steps 2] text] "colour in sectorCharacteristics 1 > lightSector 1"
     equal [dict get [dbg::model explain $unit::sector $steps 8] reads] {colour 3}
 }
 
@@ -206,8 +210,6 @@ test dbg-explain {
     equal [dict get $e source] DepthArea.lua
     equal [dict get $e calls] {DEPARE03 SEABED01}
     equal [dict get $e reads] {depthRangeMinimumValue 5 depthRangeMaximumValue 10}
-    # One emit event at the end cannot give the call of one instruction.
-    equal [dict get $e exact] 0
     set none $unit::deep
     dict set none trace {}
     equal [dbg::model explain $none [dbg::model steps $none] 1] {}

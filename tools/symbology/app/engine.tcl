@@ -63,37 +63,28 @@ proc engine::png {kind id args} {
     return [tile57::symbology png $kind $id {*}$args]
 }
 
-# ---- The feature form of the Lab page -----------------------------------------
+# ---- the debug panels (dbg.tcl) ----------------------------------------------
 
-# The attributes of an S-57 class: a dict with class, name, s101, and
-# attributes. An empty s101 means that the source has no entry for the
-# class. An attribute is a dict with acronym, name, type (enum, list,
-# integer, float, string, or unknown), unit, values (CODE NAME ...), source
-# (catalogue, adapter, dropped, or none), and s101. An unknown class gives
-# the error code TILE57 UNKNOWN_CLASS.
-proc engine::attributes {class} {
-    return [tile57::enc attributes $class]
+# The result dict of the features of a cell description (JSON): features
+# and timings. MARINER is a dict of settings, and TRACE 1 adds the rule
+# trace of each feature.
+proc engine::dbgPortray {spec mariner trace} {
+    return [tile57::portray feature -spec $spec -mariner $mariner -trace $trace]
 }
 
-# One S-57 attribute, for a row that a person adds by hand. An unknown
-# acronym gives the error code TILE57 UNKNOWN_ATTRIBUTE.
-proc engine::attribute {acronym} {
-    return [tile57::enc attribute $acronym]
+# The last calls of the engine, the oldest first: dicts with the keys cmd,
+# ms, bytes, and ok. RESET 1 empties the list after that.
+proc engine::dbgStats {{reset 0}} {
+    if {$reset} {return [tile57::stats -reset]}
+    return [tile57::stats]
 }
 
-# ---- The live result of the Lab page (lab.tcl) ---------------------------------
-
-# The features of a cell description (JSON) after the rules: a dict with
-# features and timings. Each feature is a dict with id, class, s101,
-# instructions, items, and trace. MARINER is a dict of the settings that are
-# not at their default.
-proc engine::labPortray {spec mariner} {
-    return [tile57::portray feature -spec $spec -mariner $mariner -trace 1]
+# The default of each mariner setting, a dict.
+proc engine::dbgMariner {} {
+    return [tile57::mariner defaults]
 }
 
-# The PNG bytes of the features of a cell description. The options are those
-# of tile57::portray png: -size -zoom -palette -ratio -ground -at -draw
-# -mariner.
-proc engine::labPng {spec args} {
-    return [tile57::portray png -spec $spec {*}$args]
+# The px in one mm of an item at scale 1.
+proc engine::dbgPxPerMm {} {
+    return [dict get [Catalogue] px_per_mm]
 }
