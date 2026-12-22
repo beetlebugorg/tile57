@@ -100,6 +100,7 @@ const topmark = "topmark";
 /// The attributes that the adapter reads by their S-57 code. The catalogue
 /// has no alias for them.
 const adapted = [_]struct { class: []const u8, acronym: []const u8, path: []const u8 }{
+    .{ .class = "GATCON", .acronym = "VERCLR", .path = "verticalClearanceOpen.verticalClearanceValue" },
     .{ .class = "CTRPNT", .acronym = "CATCTR", .path = "categoryOfLandmark" },
     .{ .class = "MORFAC", .acronym = "CATMOR", .path = "categoryOfDolphin" },
     .{ .class = "M_QUAL", .acronym = "POSACC", .path = "zoneOfConfidence.horizontalPositionUncertainty.uncertaintyFixed" },

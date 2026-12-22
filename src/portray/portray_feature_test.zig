@@ -839,3 +839,13 @@ test "a bridge shows its clearances, its name, and one symbol when it opens" {
     // A point bridge has no span.
     try std.testing.expectEqualStrings("Landmark", (try shownOf(a, "BRIDGE", 1, "VERCLR=26", .{})).class);
 }
+
+test "a gate shows the height and the width of its open passage" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    for ([_]u8{ 1, 2, 3 }) |prim| {
+        const got = try shownOf(arena.allocator(), "GATCON", prim, "CATGAT=2 VERCLR=21.5 HORCLR=24", .{});
+        try std.testing.expectEqualStrings("Gate", got.class);
+        try std.testing.expectEqualStrings("V.clr op 21.5|H.clr op 24.0", got.texts);
+    }
+}
