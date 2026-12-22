@@ -535,3 +535,86 @@ test "symbology.png of each pattern gives a picture or PatternTooLarge, as the l
     }
     try std.testing.expect(too_large > 0);
 }
+
+/// A light over a depth area, with the colour and the sector limits given.
+fn lightChart(a: std.mem.Allocator, colour: []const u8, sectr1: []const u8, sectr2: []const u8) !tile57.enc.Builder {
+    const json = try std.fmt.allocPrint(a,
+        \\{{"description":1,"name":"TS5LIGHT","scale":12000,"features":[
+        \\{{"id":"d1","class":"DEPARE","prim":"area","geometry":[[[-76.6,38.8],[-76.4,38.8],[-76.4,39.0],[-76.6,39.0],[-76.6,38.8]]],"attrs":{{"DRVAL1":"3","DRVAL2":"5"}}}},
+        \\{{"id":"l1","class":"LIGHTS","prim":"point","geometry":[[-76.49,38.905]],"attrs":{{"COLOUR":"{s}","LITCHR":"2","SIGPER":"4","SECTR1":"{s}","SECTR2":"{s}","VALNMR":"9"}}}}]}}
+    , .{ colour, sectr1, sectr2 });
+    return (try tile57.enc.Description.parse(a, json, null)).builder(testing.allocator, null);
+}
+
+test "portray.png draws a light, and a changed colour or sector changes the picture" {
+    tile57.portray.setQuiet(true);
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const p: tile57.portray.PngParams = .{ .px_w = 200, .px_h = 160, .pixel_ratio = 2, .ground = "DEPMS", .draw = &.{1} };
+    const cases = [_][3][]const u8{ .{ "3", "45", "135" }, .{ "4", "45", "135" }, .{ "3", "90", "270" } };
+    var pics: [cases.len][]const u8 = undefined;
+    for (cases, &pics) |c, *pic| {
+        var b = try lightChart(a, c[0], c[1], c[2]);
+        defer b.deinit();
+        pic.* = try tile57.portray.png(a, b.cell(), p);
+        try testing.expectEqualStrings("\x89PNG", pic.*[0..4]);
+        // The IHDR has the size in device px.
+        try testing.expectEqual(@as(u32, 400), std.mem.readInt(u32, pic.*[16..20], .big));
+        try testing.expectEqual(@as(u32, 320), std.mem.readInt(u32, pic.*[20..24], .big));
+    }
+    try testing.expect(!std.mem.eql(u8, pics[0], pics[1]));
+    try testing.expect(!std.mem.eql(u8, pics[0], pics[2]));
+
+    // The controls: the same input gives the same bytes, and the picture
+    // with no light differs.
+    var b = try lightChart(a, "3", "45", "135");
+    defer b.deinit();
+    try testing.expectEqualSlices(u8, pics[0], try tile57.portray.png(a, b.cell(), p));
+    var none = p;
+    none.draw = &.{};
+    none.at = .{ -76.49, 38.905 };
+    const ground = try tile57.portray.png(a, b.cell(), none);
+    try testing.expect(!std.mem.eql(u8, pics[0], ground));
+    // The light draws below the zoom range of its chart too.
+    var far = p;
+    far.zoom = 5;
+    none.zoom = 5;
+    try testing.expect(!std.mem.eql(u8, try tile57.portray.png(a, b.cell(), far), try tile57.portray.png(a, b.cell(), none)));
+}
+
+test "portray.png names the field of a bad parameter" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var b = try lightChart(a, "3", "45", "135");
+    defer b.deinit();
+    const Case = struct { p: tile57.portray.PngParams, text: []const u8 };
+    for ([_]Case{
+        .{ .p = .{ .ground = "NOPE" }, .text = "ground: unknown colour token \"NOPE\"" },
+        .{ .p = .{ .px_w = 0 }, .text = "px_w * pixel_ratio is 0 px; it must be 1 to 4096 px" },
+        .{ .p = .{ .pixel_ratio = 5 }, .text = "pixel_ratio is 5; it must be above 0 and at most 4" },
+        .{ .p = .{ .zoom = 23 }, .text = "zoom is 23; it must be from 0 to 22" },
+        .{ .p = .{ .at = .{ 181, 0 } }, .text = "at: the longitude 181 is outside -180 to 180" },
+        .{ .p = .{ .draw = &.{2} }, .text = "draw: no feature 2; the chart has 2" },
+    }) |c| {
+        var buf: [160]u8 = undefined;
+        try testing.expectEqualStrings(c.text, tile57.portray.pngFault(&buf, c.p, 2).?);
+        try testing.expectError(error.InvalidParams, tile57.portray.png(a, b.cell(), c.p));
+    }
+    var buf: [160]u8 = undefined;
+    try testing.expect(tile57.portray.pngFault(&buf, .{ .ground = "DEPMS" }, 2) == null);
+}
+
+test "portray.marinerContext gives the settings of the mariner to the rules" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const d = try tile57.portray.marinerContext(arena.allocator(), .{});
+    try testing.expectEqual(@as(f64, 10), d.safety_contour);
+    try testing.expect(!d.simplified_symbols and !d.plain_boundaries and d.four_shades);
+    try testing.expectEqualStrings("eng", d.preferred_language);
+    const c = try tile57.portray.marinerContext(arena.allocator(), .{ .safety_contour = 5, .simplified_points = true, .boundary_style = .plain, .four_shade_water = false, .show_full_sector_lines = true, .preferred_language = "fra" });
+    try testing.expectEqual(@as(f64, 5), c.safety_contour);
+    try testing.expect(c.simplified_symbols and c.plain_boundaries and !c.four_shades and c.full_light_lines);
+    try testing.expectEqualStrings("fra", c.preferred_language);
+}
