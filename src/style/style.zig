@@ -158,7 +158,8 @@ pub fn colorTablesJson(alloc: std.mem.Allocator, xml: []const u8) ![]u8 {
 // converts mm dimensions to screen px (×100: 1 mm = 100 symbol units). The f32→f64
 // promotion must match Go's `float64(DefaultPxPerSymbolUnit)` to stay byte-exact.
 const default_px_per_symbol_unit: f32 = 0.01 / 0.26458;
-const linestyle_px_per_mm: f64 = @as(f64, default_px_per_symbol_unit) * 100.0;
+/// CSS px in one mm: the scale of the lines and of the symbols.
+pub const linestyle_px_per_mm: f64 = @as(f64, default_px_per_symbol_unit) * 100.0;
 
 /// One raw LineStyles/*.xml input: `id` is the file stem, `xml` the file bytes.
 pub const LineStyleSrc = struct { id: []const u8, xml: []const u8 };

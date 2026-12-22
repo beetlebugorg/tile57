@@ -706,11 +706,7 @@ pub const TileSurface = struct {
         var props = std.ArrayList(mvt.Prop).empty;
         try props.append(s.a, .{ .key = "color_token", .value = .{ .string = token } });
         try props.append(s.a, .{ .key = "width_px", .value = .{ .double = width_px } });
-        const dash_str: []const u8 = switch (dash) {
-            .solid => "solid",
-            .dashed => "dashed",
-        };
-        try props.append(s.a, .{ .key = "dash", .value = .{ .string = dash_str } });
+        try props.append(s.a, .{ .key = "dash", .value = .{ .string = @tagName(dash) } });
         if (valdco) |v| try props.append(s.a, .{ .key = "valdco", .value = .{ .double = v } });
         if (s.cur.safety) |e| {
             // A land side has no depth, so its line has no safety_lo.
@@ -2420,11 +2416,8 @@ fn processFeatureParsed(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize,
                 continue;
             }
         }
-        const dash_str: []const u8 = if (std.mem.eql(u8, ln.style, "solid"))
-            (if (force_dash) "dashed" else "solid")
-        else
-            "dashed";
-        const dash: rs.Dash = if (std.mem.eql(u8, dash_str, "solid")) .solid else .dashed;
+        var dash = rs.Dash.named(ln.style);
+        if (dash == .solid and force_dash) dash = .dashed;
         try linestyle.drawPlainLine(a, stroke_proj, ln.color, ln.width, dash, box, opts.detail, &lmeta, valdco, surf);
     };
     // Once for the feature: the edges are the same in the two boundary passes.

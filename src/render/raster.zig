@@ -102,7 +102,7 @@ pub const RasterCanvas = struct {
             if (dash) |d| {
                 try self.strokeDashed(line, width_px, d);
             } else {
-                try self.strokeRun(line, width_px);
+                try self.strokeRun(line, width_px, .round);
             }
         }
         try self.rasterize(.{ .solid = color }, .nonzero);
@@ -141,7 +141,7 @@ pub const RasterCanvas = struct {
     // One solid run: a quad per segment + a disc per vertex (round joins/caps).
     // Both are emitted CLOCKWISE (negative shoelace, y down) so overlapping
     // pieces reinforce under nonzero winding instead of cancelling.
-    fn strokeRun(self: *RasterCanvas, line: []const cv.Point, width_px: f32) !void {
+    fn strokeRun(self: *RasterCanvas, line: []const cv.Point, width_px: f32, cap: enum { round, butt }) !void {
         if (line.len == 0) return;
         const r = width_px / 2;
         var any = false;
@@ -163,7 +163,10 @@ pub const RasterCanvas = struct {
             try self.addEdge(.{ .x = p.x - nx, .y = p.y - ny }, .{ .x = p.x + nx, .y = p.y + ny });
         }
         if (!any) return;
-        for (line) |v| try self.addDisc(v, r);
+        // A mark of a dashed line ends at its length: a round cap would add the
+        // width of the line to it.
+        const discs = if (cap == .round) line else line[1 .. line.len - 1];
+        for (discs) |v| try self.addDisc(v, r);
     }
 
     // Clockwise (y-down) disc approximation; segment count scales with radius
@@ -184,7 +187,7 @@ pub const RasterCanvas = struct {
     fn strokeDashed(self: *RasterCanvas, line: []const cv.Point, width_px: f32, dash: [2]f32) !void {
         const on = dash[0];
         const off = dash[1];
-        if (!(on > 0) or !(off > 0)) return self.strokeRun(line, width_px);
+        if (!(on > 0) or !(off > 0)) return self.strokeRun(line, width_px, .round);
         var run = std.ArrayList(cv.Point).empty;
         defer run.deinit(self.a);
         var drawing = true;
@@ -199,7 +202,7 @@ pub const RasterCanvas = struct {
                 const m = cv.Point{ .x = p.x + (q.x - p.x) * t, .y = p.y + (q.y - p.y) * t };
                 if (drawing) {
                     try run.append(self.a, m);
-                    try self.strokeRun(run.items, width_px);
+                    try self.strokeRun(run.items, width_px, .butt);
                     run.clearRetainingCapacity();
                 } else {
                     try run.append(self.a, m);
@@ -213,7 +216,7 @@ pub const RasterCanvas = struct {
             remain -= seg;
             if (drawing) try run.append(self.a, q);
         }
-        if (drawing and run.items.len >= 2) try self.strokeRun(run.items, width_px);
+        if (drawing and run.items.len >= 2) try self.strokeRun(run.items, width_px, .butt);
     }
 
     // ---- scanline rasterization ----------------------------------------------
@@ -435,13 +438,11 @@ test "stroke: dash [4,3] alternates on/off along the run" {
     const line = [_]cv.Point{ .{ .x = 2, .y = 4 }, .{ .x = 38, .y = 4 } };
     const lines = [_][]const cv.Point{&line};
     try rc.asCanvas().strokePath(&lines, 2, .{ 4, 3 }, .{ .r = 255, .g = 255, .b = 255 });
-    // on-run [2,6): x=3 painted. The round caps (radius w/2 = 1) eat 1px into
-    // each 3px gap, so only the gap's middle pixel is clear: [6,9) -> x=7,
-    // [13,16) -> x=14. x=10 sits inside the next on-run [9,13).
-    try std.testing.expect(pxAt(&rc, 3, 4)[0] == 255);
-    try std.testing.expect(pxAt(&rc, 7, 4)[0] < 30);
-    try std.testing.expect(pxAt(&rc, 10, 4)[0] == 255);
-    try std.testing.expect(pxAt(&rc, 14, 4)[0] < 30);
+    // The marks are [2,6) and [9,13), with no cap in the gap between them.
+    for (2..13) |x| {
+        const mark = x < 6 or x >= 9;
+        try std.testing.expectEqual(@as(u8, if (mark) 255 else 0), pxAt(&rc, @intCast(x), 4)[0]);
+    }
 }
 
 test "determinism: identical scene twice -> identical buffers" {

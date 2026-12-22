@@ -105,7 +105,7 @@ pub const PdfCanvas = struct {
         if (color.a == 0 or !(width_px > 0)) return;
         try self.setColor(color, true);
         try self.num(width_px);
-        try self.content.appendSlice(self.a, " w\n1 J\n1 j\n"); // round cap + join
+        try self.content.appendSlice(self.a, if (dash == null) " w\n1 J\n1 j\n" else " w\n0 J\n1 j\n"); // round join, and no cap on a mark of a dashed line
         if (dash) |d| {
             try self.content.appendSlice(self.a, "[");
             try self.num(d[0]);

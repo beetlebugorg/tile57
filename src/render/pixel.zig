@@ -33,11 +33,6 @@ const cb_canvas = @import("cb_canvas.zig");
 /// visible, never silent.
 const FALLBACK = cv.Color{ .r = 255, .g = 0, .b = 255 };
 
-/// The MapLibre style's dashed pattern (line-dasharray [4,3], in line-width
-/// units) — mirrored so the two paths dash alike.
-const DASH_ON = 4.0;
-const DASH_OFF = 3.0;
-
 const OpKind = union(enum) {
     fill: struct { rings: []const []const cv.Point, color: cv.Color, rule: cv.FillRule = .nonzero },
     pattern: struct { rings: []const []const cv.Point, cell: *const cv.Pattern },
@@ -363,10 +358,8 @@ pub const PixelSurface = struct {
         const self = sp(ctx);
         if (!self.cur_visible) return;
         const w: f32 = @floatCast(width_px * self.devScale());
-        const d: ?[2]f32 = switch (dash) {
-            .solid => null,
-            .dashed => .{ DASH_ON * w, DASH_OFF * w },
-        };
+        const mm = sndfrm.PX_PER_MM * self.devScale();
+        const d: ?[2]f32 = if (dash.pattern()) |p| .{ @floatCast(p[0] * mm), @floatCast(p[1] * mm) } else null;
         const canvas_lines = try self.toCanvas(lines);
         try self.push(.line, .{ .stroke = .{ .lines = canvas_lines, .width = w, .dash = d, .color = self.resolveColor(token) } });
         // Depth-contour label: the value in the mariner's unit, placed at the
@@ -914,7 +907,7 @@ test "PixelSurface: resolves tokens, gates SCAMIN, sorts by display_priority" {
     try std.testing.expectEqual(@as(i64, 8), ps.ops.items[1].prio);
 }
 
-test "PixelSurface: unknown token falls back magenta, dashed maps to [4w,3w]" {
+test "PixelSurface: unknown token falls back magenta, the dashes keep their length for each pen" {
     const gpa = std.testing.allocator;
     var arena = std.heap.ArenaAllocator.init(gpa);
     defer arena.deinit();
@@ -935,9 +928,18 @@ test "PixelSurface: unknown token falls back magenta, dashed maps to [4w,3w]" {
     const op = ps.ops.items[0].kind.stroke;
     try std.testing.expectEqual(FALLBACK, op.color);
     // Stroke width scales with the device scale (64px canvas = 0.25x the 256
-    // baseline): 2 CSS px -> 0.5 device px; dash [4w, 3w] follows.
+    // baseline): 2 CSS px -> 0.5 device px.
     try std.testing.expectEqual(@as(f32, 0.5), op.width);
-    try std.testing.expectEqual([2]f32{ 2, 1.5 }, op.dash.?);
+    // A dash is 3.6 mm of 5.4 mm, and a dot 0.6 mm of 1.8 mm, at 96 px per inch.
+    for ([_]f64{ 1, 4 }) |pen| {
+        for ([_]rs.Dash{ .dashed, .dotted, .solid }, [_]?[2]f32{ .{ 3.6, 1.8 }, .{ 0.6, 1.2 }, null }) |dash, want| {
+            try surf.strokeLine("CHBLK", pen, dash, &lines, null);
+            const got = ps.ops.items[ps.ops.items.len - 1].kind.stroke.dash;
+            if (want) |mm| {
+                for (mm, got.?) |m, px| try std.testing.expectApproxEqAbs(m / 25.4 * 96 / 4, px, 1e-3);
+            } else try std.testing.expect(got == null);
+        }
+    }
     // 4096-extent geometry landed in 64px space.
     try std.testing.expectEqual(@as(f32, 32), op.lines[0][1].y);
     try std.testing.expectEqual(@as(f32, 64), op.lines[0][1].x);

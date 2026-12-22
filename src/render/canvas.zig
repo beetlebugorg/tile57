@@ -81,6 +81,7 @@ pub const Canvas = struct {
         /// canvas-anchored phase.
         fillPattern: *const fn (*anyopaque, rings: []const []const Point, pattern: *const Pattern) Error!void,
         /// Stroke polylines `width_px` wide with round joins and round caps.
+        /// The marks of a dashed line have no caps, so they keep their length.
         /// `dash` is an [on, off] pixel pattern anchored at each line's start
         /// (null = solid).
         strokePath: *const fn (*anyopaque, lines: []const []const Point, width_px: f32, dash: ?[2]f32, color: Color) Error!void,
