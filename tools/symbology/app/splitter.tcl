@@ -23,6 +23,8 @@
 #   -name TEXT      the name of the separator for a screen reader
 #   -label TEXT     the after pane in the description, such as "the detail"
 #   -command CMD    runs as CMD RATIO after a change by the user
+#   -apply CMD      runs as CMD PX in place of the flex basis, for a
+#                   container that is not a flex container
 #
 # The splitter sets the flex basis of the after pane. The pane before it
 # fills the rest of the space, so it needs "flex: 1 1 0" in its style.
@@ -44,11 +46,11 @@ proc symbology::splitter::create {path args} {
     variable data
     set d [dict create container {} before {} after {} orient horizontal \
         min-before 0 min-after 0 ratio 0.5 default 0.5 step 0.05 \
-        name "Resize the panes" label "the second pane" command {} grab {}]
+        name "Resize the panes" label "the second pane" command {} apply {} grab {}]
     foreach {opt v} $args {
         set k [string range $opt 1 end]
         if {![dict exists $d $k] || $k in {grab wide}} {
-            error "bad option \"$opt\": must be -container, -before, -after, -orient, -min-before, -min-after, -ratio, -default, -step, -name, -label, or -command"
+            error "bad option \"$opt\": must be -container, -before, -after, -orient, -min-before, -min-after, -ratio, -default, -step, -name, -label, -command, or -apply"
         }
         dict set d $k $v
     }
@@ -174,7 +176,11 @@ proc symbology::splitter::Layout {path} {
     lassign [Sizes $path] size bar
     if {$size <= 1} return
     set px [expr {round([shown $path] * $size)}]
-    flex [dict get $d after] -basis $px -grow 0 -shrink 0
+    if {[dict get $d apply] ne ""} {
+        uplevel #0 [linsert [dict get $d apply] end $px]
+    } else {
+        flex [dict get $d after] -basis $px -grow 0 -shrink 0
+    }
     Describe $path
 }
 
