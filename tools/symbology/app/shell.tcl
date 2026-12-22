@@ -528,6 +528,7 @@ proc symbology::shell::ShowDrawer {} {
 
 # Escape, when no field uses the key: the wide detail ends.
 proc symbology::shell::Back {} {
+    if {[symbology::lab::Escape]} return
     if {[symbology::splitter::wide .body.split]} {Wide}
 }
 
