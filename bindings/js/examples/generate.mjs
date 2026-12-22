@@ -37,7 +37,7 @@ console.log('tile57-style-engine smoke test\n');
 
 // 1. Defaults (day, meters).
 const day = check('defaults (day/meters)', {}, (s) => {
-  assert.equal(layer(s, 'background').paint['background-color'], '#c9edff', 'day water DEPDW');
+  assert.equal(layer(s, 'background').paint['background-color'], '#93aebb', 'day no data NODTA');
   // contour labels in whole metres (no feet conversion factor present)
   const styleStr = JSON.stringify(s);
   assert.ok(!styleStr.includes('3.280839895'), 'meters: no feet factor');
@@ -49,7 +49,7 @@ const night = check('night + feet', { scheme: 'night', depth_unit: 'feet' }, (s)
   assert.ok(styleStr.includes('#aab7bf'), 'night neutral text ink present');
   assert.ok(styleStr.includes('rgba(0,0,0,0.85)'), 'night dark halo present');
   assert.ok(styleStr.includes('3.280839895'), 'feet: M->ft factor present');
-  // night water background differs from day
+  // night no-data background differs from day
   assert.notEqual(
     layer(s, 'background').paint['background-color'],
     layer(day, 'background').paint['background-color'],
