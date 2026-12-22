@@ -174,6 +174,42 @@ pub fn safconSyms(a: Allocator, depth: f64, whole_feet: bool) ![]const u8 {
     return std.mem.join(a, ",", toks.items);
 }
 
+/// The value of a depth contour as text on the line, in `buf`: the digits that
+/// safconSyms gives as glyphs. Metres have a tenth below 31 m, and feet are whole.
+/// Each is cut and not rounded, so the text is never deeper than the contour: a
+/// 3.5 m contour reads "3.5". Null for a value that is no depth.
+pub fn contourText(buf: []u8, valdco_m: f64, feet: bool) ?[]const u8 {
+    if (!(@abs(valdco_m) <= 99999)) return null;
+    const v = if (feet)
+        @floor(valdco_m * M_TO_FT + 1e-6)
+    else if (valdco_m < 31)
+        @floor(valdco_m * 10.0 + 1e-6) / 10.0
+    else
+        @floor(valdco_m + 1e-6);
+    // Adding 0 makes a negative zero positive.
+    return std.fmt.bufPrint(buf, "{d}", .{v + 0.0}) catch null;
+}
+
+test "contourText is never deeper than the contour" {
+    var buf: [24]u8 = undefined;
+    const Case = struct { m: f64, metres: []const u8, feet: []const u8 };
+    for ([_]Case{
+        .{ .m = 3.5, .metres = "3.5", .feet = "11" },
+        .{ .m = 5.4, .metres = "5.4", .feet = "17" },
+        .{ .m = 9.96, .metres = "9.9", .feet = "32" },
+        .{ .m = 0, .metres = "0", .feet = "0" },
+        .{ .m = 10, .metres = "10", .feet = "32" },
+        .{ .m = 36.9, .metres = "36", .feet = "121" },
+        .{ .m = 200, .metres = "200", .feet = "656" },
+        // A drying contour is above the datum, and a cut goes up.
+        .{ .m = -1.25, .metres = "-1.3", .feet = "-5" },
+    }) |c| {
+        try std.testing.expectEqualStrings(c.metres, contourText(&buf, c.m, false).?);
+        try std.testing.expectEqualStrings(c.feet, contourText(&buf, c.m, true).?);
+    }
+    try std.testing.expect(contourText(&buf, std.math.nan(f64), false) == null);
+}
+
 /// The part of a dredged area's label that follows the depth, or null when the
 /// text does not open with one. DredgedArea composes the depth as "%gm" and may
 /// append " (date)" after it. The depth is re-formatted per unit by depthText;

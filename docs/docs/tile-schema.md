@@ -104,7 +104,7 @@ Stroked lines, such as depth contours and the coastline. This layer also has the
 | --- | --- | --- |
 | `color_token` | string | The name of the stroke color. |
 | `width_px` | number | The width of the stroke in pixels. |
-| `dash` | string | The dash pattern. Empty is a solid line. |
+| `dash` | string | The dash pattern: `solid`, `dashed` (3.6 mm of each 5.4 mm), `dotted` (0.6 mm of each 1.8 mm), or `long_dashed` (6 mm of each 8 mm). The lengths are the same for each line width. |
 | `valdco` | number | The value of a DEPCNT contour, with the drying line at 0 m, for the labels at the center of the line. |
 | `ls_style` | string | The name of the complex line style of a symbolized line. |
 | `ls_arc0` | number | The start bearing of the arc of a sector light leg. |
@@ -136,7 +136,7 @@ One symbol at a point, such as a buoy or a beacon.
 | `symbol_name` | string | The name of the symbol. |
 | `rotation_deg` | number | The rotation in degrees. |
 | `rot_north` | int | `1` keeps the symbol north-up, for line-placed and point symbols. |
-| `scale` | number | The scale factor. |
+| `scale` | number | The scale of the symbol: CSS pixels for each 0.01 mm of the catalogue drawing, 0.0378. |
 | `danger_depth`, `sym_deep` | number, string | The sounding of a danger, and the symbol for a sounding below the safety depth. The style uses them to select DANGER01 or DANGER02. |
 
 ### soundings

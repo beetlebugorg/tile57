@@ -1871,6 +1871,16 @@ test "buildFromTemplate: night scheme -> neutral ink + dark halo" {
     try std.testing.expect(std.mem.indexOf(u8, out, "rgba(0,0,0,0.85)") != null);
 }
 
+test "buildFromTemplate: a contour label in metres is cut, not rounded" {
+    const a = std.testing.allocator;
+    const m = mariner.Settings{};
+    const out = try buildFromTemplate(a, cs_template, &m, cs_ct, null, 1700000000);
+    defer a.free(out);
+    try std.testing.expect(std.mem.indexOf(u8, out, "[\"round\",[\"get\",\"valdco\"]]") == null);
+    try std.testing.expect(std.mem.indexOf(u8, out, "[\"floor\",[\"get\",\"valdco\"]]") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out, "[\"*\",[\"get\",\"valdco\"],10]") != null);
+}
+
 test "buildFromTemplate: feet depth unit -> contour label uses M_TO_FT" {
     const a = std.testing.allocator;
     const m = mariner.Settings{ .depth_unit = .feet };

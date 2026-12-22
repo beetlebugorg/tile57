@@ -63,7 +63,7 @@ const SYMBOL_SCALE: f64 = @import("render").sndfrm.SYMBOL_SCALE;
 // a recreational-chartplotter convenience, not ECDIS behaviour. The feet value runs
 // through the same SNDFRM04 glyph composition as metres, so it keeps one decimal place
 // for shallow soundings (the depth-contour feet label, mariner.contourLabelField,
-// rounds to whole feet — contour valdco values are whole metres).
+// is cut to whole feet).
 const M_TO_FT: f64 = @import("render").sndfrm.M_TO_FT;
 
 // S-57 attribute code for SCAMIN (the minimum display scale 1:N, S-57 Appendix A

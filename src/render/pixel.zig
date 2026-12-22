@@ -371,8 +371,7 @@ pub const PixelSurface = struct {
         try self.push(.line, .{ .stroke = .{ .lines = canvas_lines, .width = w, .dash = d, .color = self.resolveColor(token) } });
         // Depth-contour label: the value in the mariner's unit, placed at the
         // midpoint of the longest segment (v1 horizontal placement; collision
-        // culls the rest). Value formatting mirrors mariner.contourLabelField:
-        // metres round, feet floor-to-tenth (a depth errs SHALLOW).
+        // culls the rest). Value formatting mirrors mariner.contourLabelField.
         if (valdco) |v| {
             var longest: f32 = 0;
             var mid = cv.Point{ .x = 0, .y = 0 };
@@ -389,10 +388,7 @@ pub const PixelSurface = struct {
             }
             if (longest < 100) return; // too short to label at this zoom
             var buf: [24]u8 = undefined;
-            const label = if (self.settings.depth_unit == .feet)
-                std.fmt.bufPrint(&buf, "{d}", .{@floor(v * sndfrm.M_TO_FT)}) catch return
-            else
-                std.fmt.bufPrint(&buf, "{d}", .{@round(v)}) catch return;
+            const label = sndfrm.contourText(&buf, v, self.settings.depth_unit == .feet) orelse return;
             // CHGRD by day, bright neutral at dusk/night (contourLabelColor).
             const color = switch (self.palette) {
                 .day => self.resolveColor("CHGRD"),

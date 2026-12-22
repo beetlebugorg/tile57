@@ -548,8 +548,9 @@ pub fn pointSymbolImage(b: B, m: *const Settings) !Value {
     });
 }
 
-// SAFCON01: the depth-contour value label. Metres are whole (valdco is whole metres);
-// feet is a CONVERSION shown as WHOLE feet, TRUNCATED down (floor(x)) — never rounded
+// SAFCON01: the depth-contour value label, as render.sndfrm.contourText writes it.
+// Metres have a tenth below 31 m, cut and not rounded: a 3.5 m contour reads "3.5".
+// Feet is a CONVERSION shown as WHOLE feet, TRUNCATED down (floor(x)) — never rounded
 // up. A 2 m contour reads "6" ft (6.56 truncated), not "6.5" or "7": a depth always
 // errs shallow (toward the surface), the safe direction, matching SNDFRM04's whole-feet
 // truncation.
@@ -557,7 +558,13 @@ pub fn contourLabelField(b: B, m: *const Settings) !Value {
     const v = if (m.depth_unit == .feet)
         try b.arr(&.{ b.s("floor"), try b.arr(&.{ b.s("*"), try b.get("valdco"), try b.flt(M_TO_FT) }) })
     else
-        try b.arr(&.{ b.s("round"), try b.get("valdco") });
+        try b.arr(&.{
+            b.s("case"),
+            try b.arr(&.{ b.s("<"), try b.get("valdco"), b.int(31) }),
+            // The small addend keeps a tenth that a float has a hair low.
+            try b.arr(&.{ b.s("/"), try b.arr(&.{ b.s("floor"), try b.arr(&.{ b.s("+"), try b.arr(&.{ b.s("*"), try b.get("valdco"), b.int(10) }), try b.flt(1e-6) }) }), b.int(10) }),
+            try b.arr(&.{ b.s("floor"), try b.get("valdco") }),
+        });
     return b.arr(&.{
         b.s("case"),
         try b.arr(&.{ b.s("has"), b.s("valdco") }),
