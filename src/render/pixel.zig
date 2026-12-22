@@ -45,7 +45,7 @@ const OpKind = union(enum) {
     /// A shaped label (outlines for raster + the glyph run for text-object
     /// canvases). `bbox` [minx,miny,maxx,maxy] and `group` (the S-52 text group)
     /// feed the collision pass.
-    text: struct { run: cv.GlyphRun, bbox: [4]f32, group: i64, class: []const u8 },
+    text: struct { run: cv.GlyphRun, bbox: [4]f32, group: i64, class: []const u8, line: dc.Line },
 };
 
 /// Paint class. This is a TAG, not a sort key — the ONE thing it still orders
@@ -637,6 +637,7 @@ pub const PixelSurface = struct {
             .bbox = .{ bbox[0] - halo_w, bbox[1] - halo_w, bbox[2] + halo_w, bbox[3] + halo_w },
             .group = group,
             .class = self.cur.class,
+            .line = .{ .x = anchor.x, .y = anchor.y, .dy_mm = oy_mm },
         } });
     }
 
@@ -737,7 +738,7 @@ pub const PixelSurface = struct {
         for (self.ops.items) |op| {
             if (op.kind != .text) continue;
             const b = op.kind.text.bbox;
-            try pool.add(self.a, op.seq, op.kind.text.group, op.kind.text.class, op.kind.text.run.text, .{ .x0 = b[0], .y0 = b[1], .x1 = b[2], .y1 = b[3] });
+            try pool.addLine(self.a, op.seq, op.kind.text.group, op.kind.text.class, op.kind.text.run.text, .{ .x0 = b[0], .y0 = b[1], .x1 = b[2], .y1 = b[3] }, op.kind.text.line);
         }
         // Canvas px include the device scale (supersample x physical), so the
         // reference spacing scales with it.
