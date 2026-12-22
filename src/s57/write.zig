@@ -90,17 +90,32 @@ pub const Codes = struct {
     }
 
     /// The object class code of an acronym, for example "LIGHTS" gives 75.
+    /// `codeOf` gives the rule of the match.
     pub fn objectCode(self: *const Codes, acronym: []const u8) ?u16 {
-        var it = self.objects.iterator();
-        while (it.next()) |e| if (std.ascii.eqlIgnoreCase(e.value_ptr.*, acronym)) return e.key_ptr.*;
-        return null;
+        return codeOf(&self.objects, acronym);
     }
 
     /// The attribute code of an acronym, for example "COLOUR" gives 75.
+    /// `codeOf` gives the rule of the match.
     pub fn attributeCode(self: *const Codes, acronym: []const u8) ?u16 {
-        var it = self.attributes.iterator();
-        while (it.next()) |e| if (std.ascii.eqlIgnoreCase(e.value_ptr.*, acronym)) return e.key_ptr.*;
-        return null;
+        return codeOf(&self.attributes, acronym);
+    }
+
+    /// The code of an acronym. An exact match comes before a match that
+    /// ignores the case: the table has RESTRN (131) of S-57 and restrn
+    /// (17004) of the inland ENC. Of equal matches, the lowest code is the
+    /// result, so the order of the map has no effect.
+    fn codeOf(map: *const std.AutoHashMapUnmanaged(u16, []const u8), acronym: []const u8) ?u16 {
+        var exact: ?u16 = null;
+        var folded: ?u16 = null;
+        var it = map.iterator();
+        while (it.next()) |e| {
+            const code = e.key_ptr.*;
+            if (!std.ascii.eqlIgnoreCase(e.value_ptr.*, acronym)) continue;
+            folded = @min(folded orelse code, code);
+            if (std.mem.eql(u8, e.value_ptr.*, acronym)) exact = @min(exact orelse code, code);
+        }
+        return exact orelse folded;
     }
 };
 
@@ -726,6 +741,35 @@ test "a written cell reads back with the same features, attributes, and geometry
         for (e.points) |p| try ring.append(a, .{ .lon = p.lon(), .lat = p.lat() });
         try ring.append(a, .{ .lon = n.lon(), .lat = n.lat() });
         try std.testing.expectEqual(want_cw, signedArea(ring.items) < 0);
+    }
+}
+
+test "an exact acronym comes before a match that ignores the case" {
+    const a = std.testing.allocator;
+    var codes = try Codes.init(a);
+    defer codes.deinit();
+    // The attributes of the inland ENC that differ from S-57 only in case.
+    const Pair = struct { s57: []const u8, s57_code: u16, inland: []const u8, inland_code: u16 };
+    for ([_]Pair{
+        .{ .s57 = "CATACH", .s57_code = 8, .inland = "catach", .inland_code = 17000 },
+        .{ .s57 = "CATDIS", .s57_code = 21, .inland = "catdis", .inland_code = 17001 },
+        .{ .s57 = "MARSYS", .s57_code = 109, .inland = "marsys", .inland_code = 17009 },
+        .{ .s57 = "RESTRN", .s57_code = 131, .inland = "restrn", .inland_code = 17004 },
+        .{ .s57 = "VERDAT", .s57_code = 185, .inland = "verdat", .inland_code = 17005 },
+    }) |p| {
+        try std.testing.expectEqual(p.s57_code, codes.attributeCode(p.s57).?);
+        try std.testing.expectEqual(p.inland_code, codes.attributeCode(p.inland).?);
+    }
+    // With no exact match, the case has no effect, and the lowest code wins.
+    try std.testing.expectEqual(@as(u16, 131), codes.attributeCode("Restrn").?);
+    try std.testing.expectEqual(@as(u16, 75), codes.objectCode("lights").?);
+    // Each code of the tables comes back from its own acronym.
+    var objects = codes.objects.iterator();
+    while (objects.next()) |e| try std.testing.expectEqual(e.key_ptr.*, codes.objectCode(e.value_ptr.*).?);
+    var attributes = codes.attributes.iterator();
+    while (attributes.next()) |e| {
+        if (std.mem.eql(u8, e.value_ptr.*, "N/A")) continue; // seven codes have no acronym
+        try std.testing.expectEqual(e.key_ptr.*, codes.attributeCode(e.value_ptr.*).?);
     }
 }
 
