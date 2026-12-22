@@ -42,6 +42,8 @@ const raster_pkg = @import("raster"); // picture charts, for the inventory probe
 /// The symbology of the catalogue, one item at a time (the sheet and the
 /// symbology PNGs).
 pub const symbology = @import("render/symbology.zig");
+/// The picture of described features (`portray.png` of the public API).
+pub const featurepng = @import("render/featurepng.zig");
 
 // lua_shim.c is compiled into every binary that links the portray module, and
 // it references 30 symbols exported from portray.zig, s101/catalogue.zig and
@@ -2535,6 +2537,12 @@ pub fn decodedCoverageFromArchive(a: std.mem.Allocator, archive: []const u8) !?s
 /// first GPU-scene build; calling again with a new ratio rebuilds the atlas.
 pub fn warmup() void {
     catalogue.warmUp();
+    registerLinestyles();
+}
+
+/// Register the complex line styles of the embedded catalogue. The second call
+/// and each later one change nothing.
+pub fn registerLinestyles() void {
     var ls_srcs = std.ArrayList(style.LineStyleSrc).empty;
     defer ls_srcs.deinit(gpa);
     for (embedded_assets.linestyles) |e| ls_srcs.append(gpa, .{ .id = e.name, .xml = e.bytes }) catch {};
