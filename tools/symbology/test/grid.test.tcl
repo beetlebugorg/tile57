@@ -66,6 +66,14 @@ proc gridtest::settle {} {
     vwait ::gridtest::settled
 }
 
+# Waits until the type-ahead buffer starts again. The buffer reads
+# [clock milliseconds], the time of the system. The virtual clock of the
+# timers does not move that time, so this wait uses the time of the system.
+proc gridtest::pause {} {
+    set end [expr {[clock milliseconds] + $symbology::grid::typeahead + 100}]
+    while {[clock milliseconds] < $end} {after 20}
+}
+
 # Puts the focus in the grid with one Tab from the first button.
 proc gridtest::enter {path} {
     set top [winfo toplevel $path]
@@ -192,21 +200,42 @@ test grid-2.5 {PageDown and PageUp move by one screen of rows} -body {
 
 test grid-2.6 {the typed text BOYC selects the first ID that starts with BOYC} -body {
     set g .gt.g
+    set order [gridtest::order $g]
+    set want [lsearch -inline -glob $order BOYC*]
+    # Run 1 starts from the first tile.
     gridtest::keys $g Primary+Home
     gridtest::keys $g B O Y C
-    set want [lsearch -inline -glob [gridtest::order $g] BOYC*]
-    list [symbology::grid::selection $g] $want
-} -match glob -result {BOYC* BOYC*}
+    set run1 [symbology::grid::selection $g]
+    # Run 2 starts from the tile after the last BOYC ID, so the search
+    # must go past the end of the order to the start.
+    gridtest::pause
+    set last [lindex [lsearch -all -glob $order BOYC*] end]
+    set from [lindex $order [expr {$last + 1}]]
+    symbology::grid::select $g $from
+    update
+    gridtest::keys $g B O Y C
+    set run2 [symbology::grid::selection $g]
+    list [string match BOYC* $want] [expr {$from ne ""}] \
+        [expr {$run1 eq $want}] [expr {$run2 eq $want}]
+} -result {1 1 1 1}
 
 test grid-2.7 {a type-ahead letter with no match keeps the selection} -body {
     set g .gt.g
     set before [symbology::grid::selection $g]
-    after 800 {set ::gridtest::pause 1}
-    vwait ::gridtest::pause
-    # The buffer starts again after the pause. No ID starts with Q.
-    gridtest::keys $g Q
-    expr {[symbology::grid::selection $g] eq $before}
-} -result 1
+    # The first letter that starts no ID.
+    set order [gridtest::order $g]
+    set free ""
+    foreach c [split ABCDEFGHIJKLMNOPQRSTUVWXYZ ""] {
+        if {[lsearch -glob $order $c*] < 0} {
+            set free $c
+            break
+        }
+    }
+    # The buffer starts again after the pause.
+    gridtest::pause
+    gridtest::keys $g $free
+    list [expr {$free ne ""}] [expr {[symbology::grid::selection $g] eq $before}]
+} -result {1 1}
 
 test grid-2.8 {CMD gets one "select ID" after 10 fast arrow keys, then "open ID" at Enter} -body {
     set g .gt.g
@@ -247,13 +276,15 @@ test grid-3.1 {each of the 725 symbols has a picture when the work ends} -body {
 
 test grid-3.2 {the drawn part of ACHARE03 and of 9 other small symbols is 20 px or more} -body {
     set g .gt.g
-    # The 10 smallest drawings at scale 1, by the long side of their bounds.
+    # ACHARE03 and the 9 smallest other drawings at scale 1, by the long
+    # side of their bounds.
     set sizes {}
     foreach d [engine::list symbol] {
         lassign [dict get $d bounds] x0 y0 x1 y1
         lappend sizes [list [dict get $d id] [expr {max($x1 - $x0, $y1 - $y0)}]]
     }
-    set small [lmap s [lrange [lsort -real -index 1 $sizes] 0 8] {lindex $s 0}]
+    set others [lsearch -all -inline -not -glob [lsort -real -index 1 $sizes] {ACHARE03 *}]
+    set small [lmap s [lrange $others 0 8] {lindex $s 0}]
     lappend small ACHARE03
     set ground [symbology::grid::Ground day]
     set out {}
@@ -261,7 +292,7 @@ test grid-3.2 {the drawn part of ACHARE03 and of 9 other small symbols is 20 px 
         set side [gridtest::drawnSide [$g.t_$id cget -image] $ground]
         if {$side < 20} {lappend out "$id: $side px"}
     }
-    list [llength $small] $out
+    list [llength [lsort -unique $small]] $out
 } -result {10 {}}
 
 test grid-3.3 {a fit over 2x shows the badge of the fit, and a fit of 2x or less shows none} -body {
@@ -366,18 +397,38 @@ test grid-3.7 {destroy frees each photo: 3 cycles of create and destroy} -body {
     destroy .gt
     set before [llength [image names]]
     set counts {}
+    # The keys and the photos that stay after a destroy.
+    set left {}
+    set framed 0
     for {set i 0} {$i < 3} {incr i} {
         set g [gridtest::window symbol]
         symbology::grid::items $g [engine::list symbol]
         gridtest::drawn $g
         symbology::grid::palette $g dusk
         update
+        # The photos of the grid: the tiles, the well, the work photo, and
+        # the overlays of the frames.
+        set photos [list $::symbology::grid::S($g,blank) $::symbology::grid::S($g,tmp)]
+        foreach v {T O} {
+            foreach {k img} [array get ::symbology::grid::$v $g,*] {lappend photos $img}
+        }
+        foreach img $photos {
+            if {[info exists ::symbology::grid::R($img)]} {incr framed}
+        }
         destroy .gt
         lappend counts [expr {[llength [image names]] - $before}]
+        foreach v {S I F P H T W B O} {
+            set n [llength [array names ::symbology::grid::$v $g,*]]
+            if {$n > 0} {lappend left "$v: $n keys"}
+        }
+        foreach img $photos {
+            if {[info exists ::symbology::grid::R($img)]} {lappend left "R($img)"}
+        }
     }
-    list $counts [llength [array names symbology::grid::C .gt.g,*]] \
-        [llength [array names symbology::grid::S .gt.g,*]]
-} -result {{0 0 0} 0 0}
+    # Each tile photo has an R key before the destroy, so the R check
+    # can fail.
+    list $counts [expr {$framed >= 3 * 725}] $left
+} -result {{0 0 0} 1 {}}
 
 test grid-3.8 {a scheme change gives the frames the colours of the chrome} -body {
     set g [gridtest::window symbol]
