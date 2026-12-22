@@ -25,7 +25,7 @@
 #               this scale and rotation. The drawing is never cut.
 #   linestyle   the extent of the line at its length, angle, and curvature,
 #               plus the margin of the engine (12 px on each side) and the
-#               room of the symbols on the line (12 px for a scale of 1).
+#               room of the symbols on the line (20 px for a scale of 1).
 #   pattern     the box.
 #
 # The engine has a cap of 4096 device px on a side of the PNG, and a cap of
@@ -75,8 +75,9 @@ namespace eval symbology::params {
     # The margin of the engine around a line, on both sides together, in px.
     variable margin 24
     # The room of the symbols of a line style on each side of the line, in px
-    # at scale 1. The largest one (CHCRDEL1) needs 11.9 px.
-    variable room 12
+    # at scale 1. The largest one (RCRDEF11, a text at the end of the line)
+    # needs 18.2 px more than the margin.
+    variable room 20
 }
 
 namespace eval symbology::thumb {
