@@ -107,7 +107,7 @@ test host-6.4 {the engine gives the cell of each pattern in mm} -body {
 test host-6.5 {a pattern cell over the cap is a named error} -body {
     list [catch {engine::png pattern DIAMOND1 -scale 6 -size {296 296} -ratio 1} m o] \
         [dict get $o -errorcode] $m
-} -result {1 {TILE57 BADARG} {the cell of pattern DIAMOND1 is 383 x 734 px; the cap is 640 px}}
+} -result {1 {TILE57 BADARG} {the cell of pattern DIAMOND1 is 510 x 978 px; the cap is 854 px}}
 
 # The `load` of ztk loads only its own package Tk, so it is not in the list.
 test host-7.1 {the app has no file, channel, exec, or socket command} -body {

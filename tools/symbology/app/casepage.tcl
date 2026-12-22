@@ -551,7 +551,7 @@ proc symbology::casepage::Bounds {id} {
 }
 
 # The largest scale at which the engine draws each pattern: it has a cap of
-# 640 px on a side of the cell.
+# 854 px on a side of the cell.
 proc symbology::casepage::Limit {} {
     variable limit
     if {$limit eq ""} {
@@ -559,7 +559,7 @@ proc symbology::casepage::Limit {} {
         foreach p [engine::list pattern] {
             foreach mm [dict get $p cell] {set side [expr {max($side, $mm * [PxPerMm])}]}
         }
-        set limit [expr {640.0 / $side}]
+        set limit [expr {854.0 / $side}]
     }
     return $limit
 }

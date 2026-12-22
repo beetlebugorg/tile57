@@ -19,15 +19,13 @@ const SYMBOL_SCALE: f64 = @import("render").sndfrm.SYMBOL_SCALE;
 // "on" runs as line segments + each embedded symbol as a point rotated to the local
 // tangent. Mirrors Go bake/complexline.go + linestyle_catalog.go. The mm geometry is
 // parsed by style.parseLineStyle; the baker converts it to Info at the PresLib
-// FEATURE scale (ls_px_per_mm) and registers it before baking.
+// FEATURE scale (LINESTYLE_PX_PER_MM) and registers it before baking.
 
-const ls_feature_scale: f64 = 0.01 / 0.35278; // px per 0.01-mm PresLib unit (= SYMBOL_SCALE)
-const ls_px_per_mm: f64 = 100.0 * ls_feature_scale; // mm -> screen px
 /// The mm->px feature scale the baker must apply when building an Info from the raw
 /// millimetre LineStyles geometry (style.parseLineStyle), so the tessellator and the
-/// table agree. Differs from the symbol-scale style.analysePattern uses for the
-/// client linestyles.json.
-pub const LINESTYLE_PX_PER_MM = ls_px_per_mm;
+/// table agree. style.analysePattern uses the same scale for the client
+/// linestyles.json.
+pub const LINESTYLE_PX_PER_MM: f64 = SYMBOL_SCALE * 100.0;
 
 pub const Symbol = struct { name: []const u8, offset_px: f64 };
 pub const Info = struct {

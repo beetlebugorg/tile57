@@ -29,7 +29,7 @@
 #   pattern     the box.
 #
 # The engine has a cap of 4096 device px on a side of the PNG, and a cap of
-# 640 device px on a side of the cell of a pattern. Above a cap, "fit"
+# 854 device px on a side of the cell of a pattern. Above a cap, "fit"
 # lowers the pixel ratio first, because the size on the screen stays the
 # same. A pattern cell over its cap at ratio 1 also lowers the scale. The
 # note names the value that is drawn, and what the value of the user needs.
@@ -278,7 +278,7 @@ proc symbology::params::Below {kind name v} {
     }
 }
 
-proc symbology::params::fit {kind d {item {}} {cap 4096} {cellcap 640}} {
+proc symbology::params::fit {kind d {item {}} {cap 4096} {cellcap 854}} {
     set kind [Kind $kind]
     set d [clamp $kind $d]
     set notes {}

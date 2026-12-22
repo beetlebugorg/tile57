@@ -18,7 +18,7 @@ const chart = @import("../chart.zig");
 const rs = render.surface;
 const linestyle = scene.linestyle;
 
-/// The symbol scale of the S-52 screen pitch.
+/// The symbol scale of the engine.
 pub const SYMBOL_SCALE = render.sndfrm.SYMBOL_SCALE;
 /// Canvas px per millimetre at a size scale of 1.
 pub const PX_PER_MM: f64 = SYMBOL_SCALE * 100.0;
@@ -30,7 +30,7 @@ pub const MAX_PIXEL_RATIO: f64 = 16;
 /// engine draws no larger cell. Above it, `png` gives PatternTooLarge. The
 /// sweep test of the patterns in api_test.zig keeps this number and the cap
 /// of the store equal.
-pub const MAX_PATTERN_CELL_PX: u32 = 640;
+pub const MAX_PATTERN_CELL_PX: u32 = 854;
 
 pub const Palette = render.resolve.PaletteId;
 
@@ -188,7 +188,7 @@ pub fn drawPatternBox(a: std.mem.Allocator, ps: *render.pixel.PixelSurface, stor
 /// Draw the line style `id` along `line`, in canvas px. A style in the
 /// complex line style table walks its period at `size_scale`. Any other style
 /// is one stroke with the pen of `xml`, or with `fallback` when `xml` has none.
-pub fn drawLinestyle(a: std.mem.Allocator, ps: *render.pixel.PixelSurface, upp: f64, id: []const u8, xml: []const u8, line: []const [2]f64, size_scale: f64, px_per_mm: f64, fallback: []const u8) !void {
+pub fn drawLinestyle(a: std.mem.Allocator, ps: *render.pixel.PixelSurface, upp: f64, id: []const u8, xml: []const u8, line: []const [2]f64, size_scale: f64, fallback: []const u8) !void {
     if (line.len < 2) return;
     const sf = ps.asSurface();
     const m = rs.FeatureMeta{ .display_category = 0 };
@@ -212,7 +212,7 @@ pub fn drawLinestyle(a: std.mem.Allocator, ps: *render.pixel.PixelSurface, upp: 
         // A style with no repeat interval: one stroke with its pen.
         const parsed = style.parseLineStyle(a, xml) catch style.ParsedLine{};
         const pen = if (parsed.pen_color.len > 0) parsed.pen_color else fallback;
-        const w = @max(parsed.pen_width * px_per_mm, 0.9);
+        const w = @max(parsed.pen_width * PX_PER_MM, 0.9); // strokeLine applies the device scale
         const tp = try a.alloc(rs.TilePoint, line.len);
         for (line, 0..) |p, i| tp[i] = pt(upp, p[0], p[1]);
         const lines = [_][]const rs.TilePoint{tp};
@@ -396,7 +396,7 @@ fn drawPng(alloc: std.mem.Allocator, item: Item, p: Params) !?[]u8 {
                 q[0] = wf / 2 + (q[0] - (lo[0] + hi[0]) / 2) * k;
                 q[1] = hf / 2 + (q[1] - (lo[1] + hi[1]) / 2) * k;
             }
-            try drawLinestyle(a, &ps, upp, item.id, xml, &pts, settings.size_scale, PX_PER_MM * dev, "CHBLK");
+            try drawLinestyle(a, &ps, upp, item.id, xml, &pts, settings.size_scale, "CHBLK");
         },
     }
     return try sf.endScene(alloc);
