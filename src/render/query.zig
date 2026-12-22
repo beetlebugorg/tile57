@@ -41,7 +41,7 @@ pub const QuerySurface = struct {
     qx: f64,
     qy: f64,
     radius: f64, // near-hit radius for line/point features (tile units)
-    view_zoom: f64, // the view zoom, for the SCAMIN visibility cull
+    view_zoom: f64, // resolve.scaleZoom of the view, for the SCAMIN visibility cull
     cb: ?*const QueryCb = null,
     /// The callback that also gets the identity of the feature.
     hits: ?HitCb = null,

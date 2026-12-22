@@ -40,7 +40,7 @@ const tile = @import("tiles").tile;
 
 const FALLBACK = cv.Color{ .r = 255, .g = 0, .b = 255 };
 /// The zoom the display gates evaluate at — high enough that SCAMIN never gates
-/// (log2(DENOM_Z0/scamin) < 28 for any scamin >= 1), so every feature is emitted
+/// (log2(DENOM_Z0/scamin) < 29 for any scamin >= 1), so every feature is emitted
 /// and the host culls by the per-feature scamin we pass through.
 const GATE_ZOOM = 30.0;
 
@@ -994,7 +994,7 @@ pub const VectorSurface = struct {
         // deeper than it is: the survivors pack the screen, and zooming out never
         // thins them. Gate before the pool sees it, not after.
         self.dbg_seen += 1;
-        if (!self.settings.ignore_scamin and !resolve.scaminVisible(c.scamin, self.view_zoom)) {
+        if (!self.settings.ignore_scamin and !resolve.scaminVisible(c.scamin, resolve.scaleZoomAt(self.view_zoom, c.anchor.y))) {
             self.dbg_scamin += 1;
             return;
         }

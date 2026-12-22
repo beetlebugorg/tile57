@@ -148,7 +148,7 @@ pub const PixelSurface = struct {
     colors: *const resolve.Colors,
     palette: resolve.PaletteId,
     settings: *const resolve.Settings,
-    /// Fractional display zoom the gates evaluate at.
+    /// The zoom of the SCAMIN and overscale gates: resolve.scaleZoom of the view.
     zoom: f64,
     /// Output size in pixels; a tile render is square (w == h == px_per_tile),
     /// a view spans several tiles. `scale` maps tile-extent units into px;
@@ -226,19 +226,21 @@ pub const PixelSurface = struct {
     /// `a` should be the same scratch arena the engine allocates geometry
     /// from — buffered ops live until endScene, exactly like the tile
     /// surface's feature lists.
+    /// The gates have the scale of the equator. A view uses initView.
     pub fn init(a: Allocator, colors: *const resolve.Colors, palette: resolve.PaletteId, settings: *const resolve.Settings, zoom: f64, size_px: u32, tile_extent: u32) PixelSurface {
-        return initView(a, colors, palette, settings, zoom, size_px, size_px, @floatFromInt(size_px), tile_extent);
+        return initView(a, colors, palette, settings, zoom, 0, size_px, size_px, @floatFromInt(size_px), tile_extent);
     }
 
     /// A multi-tile view scene: w x h output px, each source tile occupying
-    /// px_per_tile px (fractional zoom = a non-power-of-two px_per_tile).
-    pub fn initView(a: Allocator, colors: *const resolve.Colors, palette: resolve.PaletteId, settings: *const resolve.Settings, zoom: f64, w_px: u32, h_px: u32, px_per_tile: f32, tile_extent: u32) PixelSurface {
+    /// px_per_tile px (fractional zoom = a non-power-of-two px_per_tile). `lat` is
+    /// the latitude of the view, which its scale depends on.
+    pub fn initView(a: Allocator, colors: *const resolve.Colors, palette: resolve.PaletteId, settings: *const resolve.Settings, zoom: f64, lat: f64, w_px: u32, h_px: u32, px_per_tile: f32, tile_extent: u32) PixelSurface {
         return .{
             .a = a,
             .colors = colors,
             .palette = palette,
             .settings = settings,
-            .zoom = zoom,
+            .zoom = resolve.scaleZoom(zoom, lat),
             .w_px = w_px,
             .h_px = h_px,
             .px_per_tile = px_per_tile,
@@ -1036,7 +1038,7 @@ test "PixelSurface: the size of a mark does not follow the zoom" {
         for ([_]f64{ 1, 2 }) |dpr| {
             // The size of a tile in a view (scene.generateView).
             const per_tile = 256.0 * std.math.pow(f64, 2.0, zoom - @round(zoom)) * dpr;
-            var ps = PixelSurface.initView(a, &colors, .day, &settings, zoom, 512, 512, @floatCast(per_tile), 4096);
+            var ps = PixelSurface.initView(a, &colors, .day, &settings, zoom, 0, 512, 512, @floatCast(per_tile), 4096);
             try std.testing.expectApproxEqRel(dpr, ps.devScale(), 1e-6);
             // The period of a complex line style is in tile units: on the canvas
             // it is as long as on a 256 px tile at a whole zoom.

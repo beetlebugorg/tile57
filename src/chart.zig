@@ -152,7 +152,7 @@ pub fn renderMltTileSurface(bytes: []const u8, z: u8, x: u32, y: u32, palette: r
     try surf.beginScene(z);
     if (mlt.decode(a, bytes)) |layers| {
         vs.setTile(z, x, y);
-        scene.replayTile(a, surf, layers) catch |err| reportTileLost(z, x, y, err);
+        scene.replayComposedTile(a, surf, layers, z) catch |err| reportTileLost(z, x, y, err);
     } else |_| {} // an undecodable tile paints nothing, not an error
     _ = try surf.endScene(a);
 }
@@ -2023,7 +2023,7 @@ pub fn renderComposeView(src: *compose_mod.ComposeSource, lon: f64, lat: f64, zo
     defer store.deinit();
 
     const pt: f32 = @floatCast(256.0 * std.math.pow(f64, 2.0, zoom - @round(zoom)));
-    var ps = render.pixel.PixelSurface.initView(a, colors, palette, settings, zoom, w, h, pt, tile.EXTENT);
+    var ps = render.pixel.PixelSurface.initView(a, colors, palette, settings, zoom, lat, w, h, pt, tile.EXTENT);
     ps.store = store.asStore();
     ps.output = output;
     ps.cb = cb_table;
@@ -2036,7 +2036,7 @@ pub fn renderComposeView(src: *compose_mod.ComposeSource, lon: f64, lat: f64, zo
         const bytes = res.tile orelse continue;
         const layers = mlt.decode(a, bytes) catch continue; // the compositor serves raw MLT
         ps.setOrigin(t.origin_x, t.origin_y);
-        scene.replayTile(a, surf, layers) catch return error.TileGen;
+        scene.replayComposedTile(a, surf, layers, t.z) catch return error.TileGen;
     }
     return surf.endScene(gpa) catch error.TileGen;
 }
@@ -2096,7 +2096,7 @@ pub fn renderComposeLabels(src: *compose_mod.ComposeSource, lon: f64, lat: f64, 
             const res = try self.src.tile(self.a, z, x, y);
             const bytes = res.tile orelse return;
             const layers = try mlt.decode(self.a, bytes);
-            try scene.replayTile(self.a, self.surf, layers);
+            try scene.replayComposedTile(self.a, self.surf, layers, z);
         }
     };
     const ctx = Portray{ .src = src, .a = a, .surf = surf, .vs = &vs, .store = &store, .palette = palette };
@@ -2170,7 +2170,7 @@ pub fn renderComposeSurfaceView(src: *compose_mod.ComposeSource, lon: f64, lat: 
         const bytes = res.tile orelse continue;
         const layers = mlt.decode(a, bytes) catch continue;
         vs.setTile(t.z, t.x, t.y);
-        scene.replayTile(a, surf, layers) catch continue;
+        scene.replayComposedTile(a, surf, layers, t.z) catch continue;
     }
     _ = try surf.endScene(a);
 }
@@ -2429,13 +2429,13 @@ fn composeTileGpuScene(src: *compose_mod.ComposeSource, z: u8, x: u32, y: u32, p
     };
     if (tile_res) |res| switch (res.content) {
         // Seam-composed: the features come back decoded — portray them as-is.
-        .layers => |layers| scene.replayTile(sa, surf, layers) catch |err| {
+        .layers => |layers| scene.replayComposedTile(sa, surf, layers, z) catch |err| {
             note("TILE LOST z{d}/{d}/{d}: replay FAILED ({s}) on composed layers\n", .{ z, x, y, @errorName(err) });
         },
         // Verbatim single-owner blob: decode the stored MLT, then portray.
         .bytes => |bytes| {
             if (mlt.decode(sa, bytes)) |layers| {
-                scene.replayTile(sa, surf, layers) catch |err| {
+                scene.replayComposedTile(sa, surf, layers, z) catch |err| {
                     note("TILE LOST z{d}/{d}/{d}: replay FAILED ({s}) after {d} served bytes\n", .{ z, x, y, @errorName(err), bytes.len });
                 };
             } else |err| {
@@ -2490,7 +2490,7 @@ pub fn composeQueryPoint(src: *compose_mod.ComposeSource, lon: f64, lat: f64, zo
         .qx = @floatFromInt(local.x),
         .qy = @floatFromInt(local.y),
         .radius = PICK_RADIUS_PX * upp, // whatever the tile is stretched to
-        .view_zoom = zoom, // raw view zoom for the SCAMIN cull
+        .view_zoom = render.resolve.scaleZoom(zoom, lat), // for the SCAMIN cull
         .cb = &inner_cb,
         .store = if (store) |st| st.asStore() else null,
         .units_per_px = upp,
@@ -2504,10 +2504,10 @@ pub fn composeQueryPoint(src: *compose_mod.ComposeSource, lon: f64, lat: f64, zo
         qs.qy = qt.qy;
         const res = src.tileContent(a, z, qt.tx, qt.ty) catch continue;
         switch (res.content) {
-            .layers => |layers| scene.replayTile(a, surf, layers) catch continue,
+            .layers => |layers| scene.replayComposedTile(a, surf, layers, z) catch continue,
             .bytes => |bytes| {
                 const layers = mlt.decode(a, bytes) catch continue;
-                scene.replayTile(a, surf, layers) catch continue;
+                scene.replayComposedTile(a, surf, layers, z) catch continue;
             },
             .none => continue,
         }
@@ -3167,7 +3167,7 @@ pub const Chart = struct {
         // Continuous scaling between integer zooms; the host applies physical
         // calibration / @2x via settings.size_scale.
         const pt: f32 = @floatCast(256.0 * std.math.pow(f64, 2.0, zoom - @round(zoom)));
-        var ps = render.pixel.PixelSurface.initView(a, colors, palette, settings, zoom, w, h, pt, @import("tiles").tile.EXTENT);
+        var ps = render.pixel.PixelSurface.initView(a, colors, palette, settings, zoom, lat, w, h, pt, @import("tiles").tile.EXTENT);
         ps.store = store.asStore();
         ps.output = output;
         ps.cb = cb_table;
@@ -3681,7 +3681,7 @@ pub const Chart = struct {
         const store: ?*sprite.CatalogStore = self.viewStoreFor(.day) catch null;
         const upp = render.query.unitsPerPx(t.EXTENT, zc, zoom);
         qs.radius = PICK_RADIUS_PX * upp; // whatever the tile is stretched to
-        qs.view_zoom = zoom; // raw view zoom for the SCAMIN cull
+        qs.view_zoom = render.resolve.scaleZoom(zoom, lat); // for the SCAMIN cull
         qs.store = if (store) |st| st.asStore() else null;
         qs.units_per_px = upp;
         const surf = qs.asSurface();
@@ -3737,7 +3737,7 @@ pub const Chart = struct {
         // generic dashed stroke is exactly the fidelity a text grid carries.
         const colors = try sharedColors();
         const pt: f32 = @floatCast(256.0 * std.math.pow(f64, 2.0, zoom - @round(zoom)));
-        var as = render.ascii.AsciiSurface.initView(a, colors, palette, settings, zoom, cols, rows, pt, @import("tiles").tile.EXTENT);
+        var as = render.ascii.AsciiSurface.initView(a, colors, palette, settings, zoom, lat, cols, rows, pt, @import("tiles").tile.EXTENT);
         as.ansi = ansi;
 
         switch (self.backend) {
@@ -4030,7 +4030,7 @@ pub fn renderFeature(
     s.ignore_scamin = true;
 
     const pt: f32 = @floatCast(256.0 * std.math.pow(f64, 2.0, zoom - @round(zoom)));
-    var ps = render.pixel.PixelSurface.initView(a, colors, palette, &s, zoom, w, h, pt, tile.EXTENT);
+    var ps = render.pixel.PixelSurface.initView(a, colors, palette, &s, zoom, lat, w, h, pt, tile.EXTENT);
     ps.store = store.asStore();
     ps.output = output;
     ps.bg_token = bg;
@@ -4103,7 +4103,7 @@ pub fn renderCellView(
     scene.linestyle.registerLinestylesXml(gpa, ls_srcs.items);
 
     const pt: f32 = @floatCast(256.0 * std.math.pow(f64, 2.0, zoom - @round(zoom)));
-    var ps = render.pixel.PixelSurface.initView(a, colors, palette, settings, zoom, w, h, pt, tile.EXTENT);
+    var ps = render.pixel.PixelSurface.initView(a, colors, palette, settings, zoom, lat, w, h, pt, tile.EXTENT);
     ps.store = store.asStore();
     ps.output = output;
 

@@ -43,6 +43,7 @@ pub const linestyle = @import("linestyle.zig");
 // Baked-tile replay (scene/replay.zig): a decoded tile -> Surface draw calls.
 const replay = @import("replay.zig");
 pub const replayTile = replay.replayTile;
+pub const replayComposedTile = replay.replayComposedTile;
 
 /// Output tile encoding: classic Mapbox Vector Tile, or MapLibre Tile.
 pub const TileFormat = enum { mvt, mlt };

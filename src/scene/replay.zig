@@ -9,7 +9,9 @@ const Allocator = std.mem.Allocator;
 const mvt = @import("tiles").mvt;
 const numcast = @import("tiles").numcast;
 const tile = @import("tiles").tile;
+const band = @import("tiles").band;
 const rs = @import("render").surface;
+const resolve = @import("render").resolve;
 const linestyle = @import("linestyle.zig");
 const sndfrm = @import("render").sndfrm;
 const SYMBOL_SCALE: f64 = sndfrm.SYMBOL_SCALE;
@@ -127,6 +129,52 @@ fn nationalTexts(a: Allocator, props: []const mvt.Prop) ![]const rs.NationalText
 }
 
 pub fn replayTile(a: Allocator, surf: rs.Surface, layers: []const mvt.DecodedLayer) !void {
+    return replay(a, surf, layers, null);
+}
+
+/// replayTile for a tile of level `z` that has more than one chart, in a view of
+/// the engine.
+pub fn replayComposedTile(a: Allocator, surf: rs.Surface, layers: []const mvt.DecodedLayer, z: u8) !void {
+    return replay(a, surf, layers, z);
+}
+
+/// The SCAMIN of an object in a composed view. A chart takes the ground from the
+/// coarser chart at the first level of its band, and that chart has the object
+/// for the coarser scales. The bake raises the SCAMIN to the scale of that level
+/// in the style (bake_enc.effScaminFloor), so that no object is missing between
+/// the two charts. A view of the engine draws the level at up to 2^1.5 times that
+/// scale: its tiles are 256 px wide, and it takes the level from half a zoom
+/// before. So the SCAMIN goes up to that scale here. Below the band no coarser
+/// chart has the ground, and the SCAMIN of the chart applies.
+fn composedScamin(scamin: ?i64, chart_band: u8, z: u8) ?i64 {
+    const s = scamin orelse return null;
+    if (s <= 0 or chart_band > @backingInt(band.Band.overview)) return s;
+    const first = band.bandZooms(@fromBackingInt(@intCast(chart_band))).min;
+    if (first == 0 or z < first) return s;
+    const denom = resolve.DENOM_Z0 * std.math.pow(f64, 2, 1.5 - @as(f64, @floatFromInt(first)));
+    return @max(s, @as(i64, @intFromFloat(@ceil(denom))));
+}
+
+test "an object of a composed view shows from the first level of its chart" {
+    // A buoy of a harbor chart, which starts at level 13, with SCAMIN 1:12,000.
+    // The bake raised it to the scale of level 13 in the style.
+    const baked: i64 = @intFromFloat(@ceil(resolve.DENOM_Z0 / 8192.0));
+    const harbor: u8 = @backingInt(band.Band.harbor);
+    for ([_]f64{ 0, 45, 70 }) |lat| {
+        for ([_]f64{ 12.5, 12.9, 13, 13.4, 14, 16 }) |zoom| {
+            const z: u8 = @intFromFloat(@round(zoom));
+            try std.testing.expect(resolve.scaminVisible(composedScamin(baked, harbor, z), resolve.scaleZoom(zoom, lat)));
+        }
+    }
+    // Before that level the SCAMIN applies, and a view of the chart alone has it.
+    try std.testing.expectEqual(@as(?i64, baked), composedScamin(baked, harbor, 12));
+    try std.testing.expect(!resolve.scaminVisible(baked, resolve.scaleZoom(13, 0)));
+    try std.testing.expectEqual(@as(?i64, null), composedScamin(null, harbor, 14));
+    try std.testing.expectEqual(@as(?i64, 5), composedScamin(5, @backingInt(band.Band.overview), 3));
+    try std.testing.expectEqual(@as(?i64, 5), composedScamin(5, rs.BAND_UNKNOWN, 14));
+}
+
+fn replay(a: Allocator, surf: rs.Surface, layers: []const mvt.DecodedLayer, composed_z: ?u8) !void {
     // Pre-scan the tile's depth-contour ladder (DEPCN valdco + DEPARE drval1)
     // so a render surface can snap the mariner's safety contour to the next
     // DEEPER contour that actually exists (S-52) — and bold exactly that line.
@@ -168,7 +216,8 @@ pub fn replayTile(a: Allocator, surf: rs.Surface, layers: []const mvt.DecodedLay
         const is_pick = std.mem.eql(u8, layer.name, "pick_areas");
         if (is_pick and !surf.wantsPickArea()) continue;
         for (layer.features) |f| {
-            const meta = metaFromProps(f.properties);
+            var meta = metaFromProps(f.properties);
+            if (composed_z) |z| meta.scamin = composedScamin(meta.scamin, meta.band, z);
             try surf.beginFeature(&meta);
             defer surf.endFeature() catch {};
             if (is_pick) {

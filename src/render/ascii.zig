@@ -156,13 +156,13 @@ pub const AsciiSurface = struct {
     /// `a` should be a scratch arena, like PixelSurface: buffered ops live
     /// until endScene. `px_per_tile` is the view driver's usual
     /// 256 * 2^(zoom - round(zoom)) — one character column plays one CSS px.
-    pub fn initView(a: Allocator, colors: *const resolve.Colors, palette: resolve.PaletteId, settings: *const resolve.Settings, zoom: f64, cols: u32, rows: u32, px_per_tile: f32, tile_extent: u32) AsciiSurface {
+    pub fn initView(a: Allocator, colors: *const resolve.Colors, palette: resolve.PaletteId, settings: *const resolve.Settings, zoom: f64, lat: f64, cols: u32, rows: u32, px_per_tile: f32, tile_extent: u32) AsciiSurface {
         return .{
             .a = a,
             .colors = colors,
             .palette = palette,
             .settings = settings,
-            .zoom = zoom,
+            .zoom = resolve.scaleZoom(zoom, lat),
             .cols = cols,
             .rows = rows,
             .w_px = cols,
@@ -625,7 +625,7 @@ test "AsciiSurface: fills shade by token, strokes pick slope chars, glyphs and l
     var colors = try resolve.Colors.init(a, test_profile);
     const settings = resolve.Settings{};
     // 32x16 chars = a 32x32 px canvas; tile extent 32 makes tile units = px.
-    var as = AsciiSurface.initView(a, &colors, .day, &settings, 14.0, 32, 16, 32, 32);
+    var as = AsciiSurface.initView(a, &colors, .day, &settings, 14.0, 0, 32, 16, 32, 32);
     const surf = as.asSurface();
     try surf.beginScene(14);
 
@@ -650,7 +650,7 @@ test "AsciiSurface: fills shade by token, strokes pick slope chars, glyphs and l
     try surf.endFeature();
 
     // A SCAMIN 1:30000 feature at zoom 10 (gate ~13.19): dropped entirely.
-    var as_low = AsciiSurface.initView(a, &colors, .day, &settings, 10.0, 32, 16, 32, 32);
+    var as_low = AsciiSurface.initView(a, &colors, .day, &settings, 10.0, 0, 32, 16, 32, 32);
     const gated = rs.FeatureMeta{ .display_priority = 9, .scamin = 30000 };
     try as_low.asSurface().beginFeature(&gated);
     try as_low.asSurface().fillArea("LANDA", &rings, null);
@@ -682,7 +682,7 @@ test "labels declutter: highest priority claims the cells, overlap is dropped" {
 
     var colors = try resolve.Colors.init(a, test_profile);
     const settings = resolve.Settings{};
-    var as = AsciiSurface.initView(a, &colors, .day, &settings, 14.0, 32, 16, 32, 32);
+    var as = AsciiSurface.initView(a, &colors, .day, &settings, 14.0, 0, 32, 16, 32, 32);
     const surf = as.asSurface();
 
     // IMPORTANT text (a bridge's vertical clearance, group 11) against Other
@@ -714,7 +714,7 @@ test "labels declutter: a sounding neither drops a label nor is dropped by one" 
 
     var colors = try resolve.Colors.init(a, test_profile);
     const settings = resolve.Settings{};
-    var as = AsciiSurface.initView(a, &colors, .day, &settings, 14.0, 32, 16, 32, 32);
+    var as = AsciiSurface.initView(a, &colors, .day, &settings, 14.0, 0, 32, 16, 32, 32);
     const surf = as.asSurface();
 
     // The sounding is drawn FIRST, right where the light description lands. It
@@ -747,7 +747,7 @@ test "ANSI mode: tokens quantize to xterm-256, rows reset, plain mode stays esca
 
     var colors = try resolve.Colors.init(a, test_profile);
     const settings = resolve.Settings{};
-    var as = AsciiSurface.initView(a, &colors, .day, &settings, 14.0, 8, 4, 8, 8);
+    var as = AsciiSurface.initView(a, &colors, .day, &settings, 14.0, 0, 8, 4, 8, 8);
     as.ansi = true;
     const surf = as.asSurface();
     const full = [_]rs.TilePoint{ .{ .x = 0, .y = 0 }, .{ .x = 8, .y = 0 }, .{ .x = 8, .y = 8 }, .{ .x = 0, .y = 8 } };
@@ -760,7 +760,7 @@ test "ANSI mode: tokens quantize to xterm-256, rows reset, plain mode stays esca
     try std.testing.expect(std.mem.indexOf(u8, text, "\x1b[48;5;") != null); // fill = background
     try std.testing.expect(std.mem.indexOf(u8, text, "\x1b[0m\n") != null); // rows end reset
 
-    var plain = AsciiSurface.initView(a, &colors, .day, &settings, 14.0, 8, 4, 8, 8);
+    var plain = AsciiSurface.initView(a, &colors, .day, &settings, 14.0, 0, 8, 4, 8, 8);
     const psurf = plain.asSurface();
     try psurf.beginFeature(&meta);
     try psurf.fillArea("DEPVS", &rings, null);

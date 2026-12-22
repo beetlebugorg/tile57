@@ -12,7 +12,8 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const rs = @import("surface.zig");
-const mariner = @import("style").mariner;
+const style = @import("style");
+const mariner = style.mariner;
 
 pub const Settings = mariner.Settings;
 
@@ -172,13 +173,36 @@ pub fn categoryVisible(cat: ?i64, class: []const u8, m: *const Settings) bool {
     };
 }
 
-/// 1:N scale denominator of the whole world in one 256px tile at z0 — the
-/// constant the style's SCAMIN gate divides by (style/maplibre.zig SCAMIN_GATE).
-pub const DENOM_Z0 = 279541132.0;
+/// The denominator N of the display scale 1:N at the equator, at zoom 0 of the
+/// style: the world is 512 px wide there. The gates below count in these zooms.
+pub const DENOM_Z0 = 78271.516964020485 / 0.0002645;
 
-/// SCAMIN gate at a (fractional) display zoom — mirrors the style expression
-/// `zoom >= log2(DENOM_Z0 / scamin)` (style/maplibre.zig SCAMIN_GATE). A feature
-/// without SCAMIN (null) always shows.
+/// The zoom of the gates for a view of the engine. A view draws the world
+/// 256 * 2^`view_zoom` px wide, so a zoom of the view has half the scale of the
+/// same zoom of the style. The scale of the display is that of the ground at the
+/// view, and web-mercator is 1 / cos(latitude) times as large there as at the
+/// equator. Without the latitude an object goes out of the view too early: at 60
+/// degrees north at half its SCAMIN.
+pub fn scaleZoom(view_zoom: f64, lat: f64) f64 {
+    return zoomOfCos(view_zoom, @cos(lat * std.math.pi / 180.0));
+}
+
+/// scaleZoom at a world position: `world_y` is 0 at the north edge of
+/// web-mercator and 1 at the south edge.
+pub fn scaleZoomAt(view_zoom: f64, world_y: f64) f64 {
+    return zoomOfCos(view_zoom, 1 / std.math.cosh(std.math.pi * (1 - 2 * world_y)));
+}
+
+fn zoomOfCos(view_zoom: f64, cos_lat: f64) f64 {
+    // Past the edge of web-mercator (85.05 degrees) the scale stays that of the
+    // edge. NaN gives the edge too.
+    const c = if (cos_lat > 0.0862) cos_lat else 0.0862;
+    return view_zoom - 1 - @log2(c);
+}
+
+/// SCAMIN gate at a zoom of the style (scaleZoom gives it for a view): an object
+/// shows when the display scale is 1:`scamin` or larger. A feature without
+/// SCAMIN (null) always shows.
 pub fn scaminVisible(scamin: ?i64, zoom: f64) bool {
     const s = scamin orelse return true;
     if (s <= 0) return true;
@@ -606,11 +630,30 @@ test "the filters of the dangers give the results of Danger" {
 }
 
 test "scaminVisible mirrors the style SCAMIN_GATE" {
-    // 1:30000 gates at log2(279541132/30000) ~= 13.186.
+    // 1:30000 gates at log2(295922559/30000) ~= 13.268.
     try std.testing.expect(!scaminVisible(30000, 13.0));
-    try std.testing.expect(scaminVisible(30000, 13.2));
+    try std.testing.expect(scaminVisible(30000, 13.3));
+    try std.testing.expectApproxEqRel(style.scaminGateK(0), DENOM_Z0, 1e-12);
     try std.testing.expect(scaminVisible(null, 0)); // no SCAMIN -> always
     try std.testing.expect(scaminVisible(0, 0)); // degenerate 0 -> always
+}
+
+test "a view hides an object at the scale of its SCAMIN, at each latitude" {
+    // The ground in one px of a view, over the size of the px, is the scale.
+    const px_mm = 0.2645;
+    for ([_]f64{ 0, 38.97, -32.6, 60, 78 }) |lat| {
+        for ([_]i64{ 4000, 45000, 1500000 }) |scamin| {
+            for ([_]f64{ 0.5, 0.99, 1.01, 1.9 }) |f| {
+                const denom = @as(f64, @floatFromInt(scamin)) * f;
+                const ground = 40075016.686 * @cos(lat * std.math.pi / 180.0); // the parallel, in m
+                const zoom = @log2(ground / (denom * px_mm / 1000.0) / 256.0);
+                try std.testing.expectEqual(f < 1, scaminVisible(scamin, scaleZoom(zoom, lat)));
+                const y = 0.5 - std.math.asinh(@tan(lat * std.math.pi / 180.0)) / (2 * std.math.pi);
+                try std.testing.expectApproxEqAbs(scaleZoom(zoom, lat), scaleZoomAt(zoom, y), 1e-9);
+            }
+        }
+    }
+    try std.testing.expect(std.math.isFinite(scaleZoom(10, 90)));
 }
 
 test "osclVisible: the X2 hatch never fires at/below 1x, fires past 2x" {
@@ -637,7 +680,7 @@ test "osclVisible: the X2 hatch never fires at/below 1x, fires past 2x" {
 test "visible: the overscale hatch honours show_overscale + the oscl gate" {
     const m = Settings{};
     // Baked X2 gate denom for a 1:260000 cell (cscl/OVERSCALE_FACTOR = 130000).
-    // z_2x ~= log2(279541132/130000) ~= 11.07 — grossly overscale past there.
+    // z_2x ~= log2(295922559/130000) ~= 11.15 — grossly overscale past there.
     const hatch = rs.FeatureMeta{ .display_category = 0, .oscl = 130000, .overscale = true };
     try std.testing.expect(!visible(&hatch, null, 10.5, &m)); // < 2x: no hatch
     try std.testing.expect(visible(&hatch, null, 12.0, &m)); // grossly overscale: hatch shows

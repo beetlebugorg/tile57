@@ -43,12 +43,14 @@ A display at a larger scale than the compilation scale of a chart is overscale. 
 
 ## SCAMIN
 
-A feature can have the S-57 attribute SCAMIN: the smallest display scale for the feature. The tiles keep it in the field `scamin`. The renderers and the style hide the feature when the display is coarser than 1:`scamin`. On the sample chart, the buoy `Lake Ogleton Buoy 7` has `SCAMIN = 29999`: it shows at 1:29,999 and finer.
+A feature can have the S-57 attribute SCAMIN: the smallest display scale for the feature. The tiles keep it in the field `scamin`. The renderers and the style hide the feature when the display is coarser than 1:`scamin`. The scale is that of the latitude of the view. On the sample chart, the buoy `Lake Ogleton Buoy 7` has `SCAMIN = 29999`: it shows at 1:29,999 and finer.
 
 `tile57_chart_scamin` gives the SCAMIN values of an archive. `tile57_style_build` uses them to make one style layer for each value. The mariner setting `ignore_scamin` shows each feature at each scale.
 
 An isolated danger in safe water shows at each scale. The S-101 rules remove its SCAMIN, so the tiles have no `scamin` for it.
 
+In a composed set, a chart takes the ground from the coarser chart at the first zoom of its band. There, its features show from that zoom, also when their SCAMIN is for a finer scale. Without this, a feature of both charts would be in neither of them between the two scales.
+
 ## The scale of a view
 
-`tile57_compose_max_zoom_at` gives the deepest zoom with data at a point. A chartplotter can use it to stop the zoom of the camera. The scale of a view at zoom Z and latitude φ is about 559,082,264 × cos φ / 2^Z for a display with pixels of 0.28 mm.
+`tile57_compose_max_zoom_at` gives the deepest zoom with data at a point. A chartplotter can use it to stop the zoom of the camera. The renderers take the scale of a view at zoom Z and latitude φ as 1:N with N = 591,845,000 × cos φ / 2^Z. This is the ground in one pixel over a pixel of 0.2645 mm, the CSS pixel. In the MapLibre style, the same zoom has half that N, because a map of MapLibre is 512 pixels wide at zoom 0. The SCAMIN and the overscale gates of the two use the same scale.

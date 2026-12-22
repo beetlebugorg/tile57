@@ -199,7 +199,7 @@ function hud() {
   $("databox").hidden = !on;
   $("welcome").hidden = on;
   if (!on) return;
-  $("hud-scale").textContent = `1:${Math.round(scaleDenom(cam.zoom)).toLocaleString()}`;
+  $("hud-scale").textContent = `1:${Math.round(scaleDenom(cam.zoom, cam.lat)).toLocaleString()}`;
   $("hud-z").textContent = `z${cam.zoom.toFixed(1)}`;
   const [lon, lat] = cursorLL ?? [cam.lon, cam.lat];
   $("hud-coord").textContent = `${lat.toFixed(4)}, ${lon.toFixed(4)}`;

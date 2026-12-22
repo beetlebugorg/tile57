@@ -238,8 +238,11 @@ pub fn run(io: std.Io, a: std.mem.Allocator, args: []const [:0]const u8, output:
         const dpr: f32 = if (@min(size_w, size_h) >= 512) 2 else 1;
         const zi = @round(zoom);
         const pt = 256.0 * std.math.pow(f64, 2.0, zoom - zi) * dpr;
-        break :blk render.pixel.PixelSurface.initView(a, &colors, palette, &settings, zoom, size_w, size_h, @floatCast(pt), engine.tile.EXTENT);
-    } else render.pixel.PixelSurface.init(a, &colors, palette, &settings, zoom, size_w, engine.tile.EXTENT);
+        break :blk render.pixel.PixelSurface.initView(a, &colors, palette, &settings, zoom, view.?.lat, size_w, size_h, @floatCast(pt), engine.tile.EXTENT);
+    } else blk: {
+        const tb = engine.tile.tileBoundsLonLat(z, x, y);
+        break :blk render.pixel.PixelSurface.initView(a, &colors, palette, &settings, zoom, (tb[1] + tb[3]) / 2, size_w, size_w, @floatFromInt(size_w), engine.tile.EXTENT);
+    };
 
     // Vector symbol store over the embedded catalogue, palette-matched CSS.
     const css_name = switch (palette) {

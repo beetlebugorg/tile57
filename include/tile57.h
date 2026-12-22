@@ -1289,7 +1289,12 @@ typedef struct {
     float mvp[16];       /* column-major world ([0,1] web-mercator) -> clip    */
     float px_to_clip[2]; /* reference-px -> clip delta (the ox/oy channel)     */
     float size_scale;    /* density x mariner symbol size, on that channel     */
-    float current_scale; /* the view's 1:N denominator, tested against scamin  */
+    float current_scale; /* the view's 1:N denominator, tested against scamin:
+                          * the metres of ground in one reference px at the
+                          * latitude of the view, over 0.0002645 m. At a zoom z
+                          * where the world is 256 * 2^z reference px wide, it is
+                          * 591845119 * cos(latitude) / 2^z. A value without the
+                          * latitude is too large, and hides objects too early. */
     uint32_t cat_mask;   /* bit per disp_cat; a 0 clears that category         */
     float wrap_x;        /* camera centre world-x (the antimeridian wrap)      */
     float rot_sin;

@@ -599,6 +599,16 @@ pub const GpuSurface = struct {
         };
     }
 
+    /// The display gates of the current feature. The scene is for the zooms around
+    /// that of the tile, and each vertex has its SCAMIN for the host to test at
+    /// each frame. So the SCAMIN hides nothing here: a gate at the zoom of the
+    /// tile left an object out of a closer view of the same tile.
+    fn shows(self: *const GpuSurface, symbol_name: ?[]const u8) bool {
+        var m = self.cur;
+        m.scamin = null;
+        return resolve.visible(&m, symbol_name, resolve.scaleZoomAt(self.zoom, self.tile_oy + 0.5 * self.tile_scale * @as(f64, @floatFromInt(tile.EXTENT))), self.settings);
+    }
+
     // ---- Surface impl -------------------------------------------------------
 
     fn beginScene(_: *anyopaque, _: u8) rs.Error!void {}
@@ -611,7 +621,7 @@ pub const GpuSurface = struct {
 
     fn fillArea(ctx: *anyopaque, token: rs.ColorToken, rings: []const []const rs.TilePoint, depth: ?rs.DepthRange) rs.Error!void {
         const self = sp(ctx);
-        if (!resolve.visible(&self.cur, "", self.zoom, self.settings)) return;
+        if (!self.shows("")) return;
         // Chart over picture: the water and land fills are what hide the raster
         // chart beneath, so they drop out. Everything else this feature draws —
         // its contours, symbols, soundings, text — arrives through the other
@@ -639,7 +649,7 @@ pub const GpuSurface = struct {
     fn fillPattern(ctx: *anyopaque, name: rs.SymbolName, rings: []const []const rs.TilePoint) rs.Error!void {
         const self = sp(ctx);
         const store = self.store orelse return;
-        if (!resolve.visible(&self.cur, name, self.zoom, self.settings)) return;
+        if (!self.shows(name)) return;
         // Same density the pixel path rasterizes at, so a pattern repeats at the
         // same on-screen period on every surface.
         const ppm: f32 = @floatCast(sndfrm.SYMBOL_SCALE * 100.0 * self.refDev());
@@ -667,7 +677,7 @@ pub const GpuSurface = struct {
 
     fn strokeLine(ctx: *anyopaque, token: rs.ColorToken, width_px: f64, dash: rs.Dash, lines: []const []const rs.TilePoint, valdco: ?f64) rs.Error!void {
         const self = sp(ctx);
-        if (!resolve.visible(&self.cur, "", self.zoom, self.settings)) return;
+        if (!self.shows("")) return;
         // THE safety contour (S-52 §10.5.5): the depth contour matching the
         // effective safety value draws bold and solid — the boundary between
         // safe and unsafe water must be unmistakable, and it must be the SAME
@@ -899,7 +909,7 @@ pub const GpuSurface = struct {
     fn drawSymbol(ctx: *anyopaque, name: rs.SymbolName, at: rs.TilePoint, rot_deg: f64, scale: f64, rot_north: bool, _: rs.SymbolPlacement, danger_depth: ?f64) rs.Error!void {
         const self = sp(ctx);
         const store = self.store orelse return;
-        if (!resolve.visible(&self.cur, name, self.zoom, self.settings)) return;
+        if (!self.shows(name)) return;
         // The style path gates INFORM01 information callouts behind
         // show_inform_callouts (mariner.zig); the live Surface path bypasses the
         // style, so mirror that toggle here (as vector.zig / pixel.zig do).
@@ -915,7 +925,7 @@ pub const GpuSurface = struct {
     fn drawSounding(ctx: *anyopaque, depth_m: f64, swept: bool, low_acc: bool, at: rs.TilePoint) rs.Error!void {
         const self = sp(ctx);
         const store = self.store orelse return;
-        if (!resolve.visible(&self.cur, null, self.zoom, self.settings)) return;
+        if (!self.shows(null)) return;
         // Bold/faint split at the mariner's LIVE safety depth (metres), value in
         // the mariner's unit — the same composition the pixel and vector paths
         // run, from the one shared SNDFRM routine.
@@ -952,7 +962,7 @@ pub const GpuSurface = struct {
     fn drawContourLabel(ctx: *anyopaque, valdco_m: f64, at: rs.TilePoint) rs.Error!void {
         const self = sp(ctx);
         const store = self.store orelse return;
-        if (!resolve.visible(&self.cur, null, self.zoom, self.settings)) return;
+        if (!self.shows(null)) return;
         const feet = self.settings.depth_unit == .feet;
         const shown = if (feet) valdco_m * sndfrm.M_TO_FT else valdco_m;
         const list = try sndfrm.safconSyms(self.a, shown, feet);
@@ -1083,7 +1093,7 @@ pub const GpuSurface = struct {
 
     fn drawText(ctx: *anyopaque, text: []const u8, style: *const rs.TextStyle, at: rs.TilePoint) rs.Error!void {
         const self = sp(ctx);
-        if (!resolve.visible(&self.cur, null, self.zoom, self.settings)) return;
+        if (!self.shows(null)) return;
         if (!resolve.textGroupVisible(style.group, self.settings)) return;
         if (self.fnt == null) return;
         // Pick the per-face SDF atlas + its matching face: bold place names sample
@@ -1751,7 +1761,7 @@ pub fn assembleLabels(arena: Allocator, scratch: Allocator, cands: []const Label
         // SCAMIN at the view zoom — base category (0) is never hidden (S-52).
         if (!ignore_scamin and c.disp_cat != 0 and c.scamin > 0 and
             // Saturating: the SCAMIN comes from the tile.
-            !resolve.scaminVisible(numcast.satInt(i64, c.scamin), view_zoom)) continue;
+            !resolve.scaminVisible(numcast.satInt(i64, c.scamin), resolve.scaleZoomAt(view_zoom, c.ay))) continue;
         // A contour value whose visible piece is too short to carry a legible run
         // at this zoom drops before the pool ranks it (mirrors the vector path).
         if (c.gate_world_len > 0 and @as(f64, c.gate_world_len) * s < LEGIBLE_PX) continue;
