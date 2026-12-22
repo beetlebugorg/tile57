@@ -479,3 +479,35 @@ test "the bake keeps a data-quality zone of each depth range" {
     try std.testing.expect(!has((try portray.portrayCell(a, &cell, ""))[0], "DQUALA21"));
     try std.testing.expect(has((try portray.portrayCellWith(a, &cell, "", .{ .safety_contour = 10 }))[0], "DQUALA21"));
 }
+
+test "each rhythm of a light has its own signal group" {
+    portray.setQuiet(true);
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // The combinations and the groups are the examples of S-57 Appendix A,
+    // chapter 2, attribute SIGGRP. LITDSN02.lua leaves out () and (1).
+    const rows = [_]struct { litchr: []const u8, siggrp: []const u8, text: []const u8, n: usize }{
+        .{ .litchr = "25", .siggrp = "(6)(1)", .text = "Q(6)+LFl", .n = 2 },
+        .{ .litchr = "14", .siggrp = "(2)(3)", .text = "Fl(2)+LFl(3)", .n = 2 },
+        .{ .litchr = "2", .siggrp = "(2+1)", .text = "Fl(2+1)", .n = 1 },
+        .{ .litchr = "2", .siggrp = "(2)", .text = "Fl(2)", .n = 1 },
+    };
+    for (rows) |row| {
+        var b = try write.Builder.init(std.testing.allocator, .{ .dsnm = "TEST03.000", .isdt = "20261221", .params = .{ .cscl = 12000 } });
+        defer b.deinit();
+        _ = try b.point(try b.objectCode("LIGHTS"), .{ .lon = -76.47, .lat = 38.95 }, &.{
+            .{ .code = try b.attributeCode("COLOUR"), .value = "1" },
+            .{ .code = try b.attributeCode("LITCHR"), .value = row.litchr },
+            .{ .code = try b.attributeCode("SIGGRP"), .value = row.siggrp },
+            .{ .code = try b.attributeCode("SIGPER"), .value = "15" },
+        });
+        const r = try portray.feature(a, b.cell(), .{}, .{});
+        const rhythm = try attribute(r.features[0].s101_attrs, "rhythmOfLight");
+        try std.testing.expectEqual(row.n, (try attribute(rhythm.instances[0], "signalGroup")).values.len);
+        try std.testing.expectEqualStrings(
+            try std.fmt.allocPrint(a, "{s} W 15s", .{row.text}),
+            (try only(r.features[0].items, .text)).id,
+        );
+    }
+}

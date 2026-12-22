@@ -1127,7 +1127,25 @@ static int lp_feature_simple_attr(lua_State *L) { /* (id, path, code) -> {value(
         int is_list = vt != NULL &&
             ((vtl == 11 && memcmp(vt, "enumeration", 11) == 0) ||
              (vtl == 7 && memcmp(vt, "integer", 7) == 0));
-        if (is_list) {
+        /* The signalGroup of a rhythm (rhythmOfLight, sectorCharacteristics) is a
+         * list: SIGGRP "(6)(1)" of Q(6)+LFl has one group in brackets for each
+         * rhythm. Each value keeps its brackets. The signalGroup of a feature (a
+         * fog signal, a radar beacon) has one value. */
+        int is_groups = path && *path && strcmp(code, "signalGroup") == 0;
+        if (is_groups) {
+            int idx = 1;
+            const char *p = v, *vend = v + len;
+            while (p < vend) {
+                while (p < vend && (*p == ',' || *p == ' ')) p++;
+                const char *s = p;
+                while (p < vend && *p != ')') p++;
+                if (p < vend) p++; /* the bracket */
+                if (p > s) {
+                    lua_pushlstring(L, s, (size_t)(p - s));
+                    lua_rawseti(L, -2, idx++);
+                }
+            }
+        } else if (is_list) {
             int idx = 1;
             const char *start = v;
             const char *vend = v + len;

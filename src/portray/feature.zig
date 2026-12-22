@@ -148,7 +148,7 @@ pub fn cellFeatures(arena: std.mem.Allocator, cell: *const s57.Cell, indexes: []
         r.* = .{ .s101_class = "", .instructions = null, .items = &.{} };
         if (adapted_of[fi]) |k| {
             r.s101_class = adapted[k].code;
-            r.s101_attrs = try view(arena, adapted[k].root);
+            r.s101_attrs = try view(arena, adapted[k].root, true);
         }
         r.instructions = if (fi < streams.len) streams[fi] else null;
         if (r.instructions) |raw| r.items = try items_mod.items(arena, raw);
@@ -164,13 +164,14 @@ pub fn cellFeatures(arena: std.mem.Allocator, cell: *const s57.Cell, indexes: []
 // catalogue (catalogue.zig). The rules split a list value by this type.
 extern fn tgc_simple_valuetype(code: [*]const u8, code_len: usize, out_len: *usize) callconv(.c) [*]const u8;
 
-/// The S-101 view of an adapted attribute node.
-fn view(arena: std.mem.Allocator, node: adapter.CNode) ![]const Attribute {
+/// The S-101 view of an adapted attribute node. `root` is true for the node of
+/// the feature.
+fn view(arena: std.mem.Allocator, node: adapter.CNode, root: bool) ![]const Attribute {
     const out = try arena.alloc(Attribute, node.simple.len + node.children.len);
-    for (node.simple, out[0..node.simple.len]) |s, *o| o.* = .{ .code = s.name, .values = try values(arena, s.name, s.value) };
+    for (node.simple, out[0..node.simple.len]) |s, *o| o.* = .{ .code = s.name, .values = try values(arena, s.name, s.value, root) };
     for (node.children, out[node.simple.len..]) |ch, *o| {
         const inst = try arena.alloc([]const Attribute, ch.nodes.len);
-        for (ch.nodes, inst) |n, *x| x.* = try view(arena, n);
+        for (ch.nodes, inst) |n, *x| x.* = try view(arena, n, false);
         o.* = .{ .code = ch.code, .complex = true, .instances = inst };
     }
     return out;
@@ -178,7 +179,8 @@ fn view(arena: std.mem.Allocator, node: adapter.CNode) ![]const Attribute {
 
 /// The values of simple attribute `code` as the rules read them: the same
 /// split as the rule bridge (lua_shim.c) makes.
-fn values(arena: std.mem.Allocator, code: []const u8, raw: []const u8) ![]const []const u8 {
+fn values(arena: std.mem.Allocator, code: []const u8, raw: []const u8, root: bool) ![]const []const u8 {
+    if (!root and std.mem.eql(u8, code, "signalGroup")) return signalGroups(arena, raw);
     var vtl: usize = 0;
     const vt = tgc_simple_valuetype(code.ptr, code.len, &vtl)[0..vtl];
     const is_list = std.mem.eql(u8, vt, "enumeration") or std.mem.eql(u8, vt, "integer");
@@ -188,6 +190,19 @@ fn values(arena: std.mem.Allocator, code: []const u8, raw: []const u8) ![]const 
     while (it.next()) |part| {
         const v = std.mem.trim(u8, part, " \t");
         if (v.len > 0) try list.append(arena, v);
+    }
+    return list.items;
+}
+
+/// The signal groups of a light, one in brackets for each rhythm: "(6)(1)"
+/// gives "(6)" and "(1)".
+fn signalGroups(arena: std.mem.Allocator, raw: []const u8) ![]const []const u8 {
+    var list = std.ArrayList([]const u8).empty;
+    var rest = std.mem.trimStart(u8, raw, ", ");
+    while (rest.len > 0) {
+        const end = if (std.mem.indexOfScalar(u8, rest, ')')) |i| i + 1 else rest.len;
+        try list.append(arena, rest[0..end]);
+        rest = std.mem.trimStart(u8, rest[end..], ", ");
     }
     return list.items;
 }
