@@ -186,7 +186,7 @@ const DepthIndex = struct {
     }
 
     /// Whether (lon,lat) lies inside ANY indexed area (depth value irrelevant).
-    /// Used for the inTheWater land/water test over the LNDARE and DEPARE indices.
+    /// Used for the inTheWater land/water test over the land and water indices.
     fn containsPoint(self: DepthIndex, lon: f64, lat: f64) bool {
         for (self.areas) |area| {
             if (lon < area.min_lon or lon > area.max_lon or lat < area.min_lat or lat > area.max_lat) continue;
@@ -1044,9 +1044,10 @@ pub fn languages(a: std.mem.Allocator, adapted: []const Adapted) ![]const []cons
 /// Adapt all mappable features of a cell. Allocates into `a` (use an arena).
 pub fn adaptCell(a: std.mem.Allocator, cell: *const s57.Cell) ![]Adapted {
     var out = std.ArrayList(Adapted).empty;
-    const depth_index = DepthIndex{ .areas = try buildAreaIndex(a, cell, &.{ 42, 46 }) }; // DEPARE / DRGARE = water
+    // The charted water: DEPARE, DRGARE, and UNSARE. An unsurveyed area has no depth.
+    const depth_index = DepthIndex{ .areas = try buildAreaIndex(a, cell, &.{ 42, 46, 154 }) };
     // Land areas, for the inTheWater test: a structure is "in the water" when its
-    // representative point is over a depth area AND over no LNDARE (S-65 §4.8.15).
+    // representative point is over the water AND over no LNDARE (S-65 §4.8.15).
     const land_index = DepthIndex{ .areas = try buildAreaIndex(a, cell, &.{s57.OBJL_LNDARE}) };
     // TOPMAR features (built from the FULL feature set) fold into co-located
     // buoys/beacons below; the standalone features are then skipped.
@@ -1296,9 +1297,9 @@ pub fn adaptCell(a: std.mem.Allocator, cell: *const s57.Cell) ![]Adapted {
             }
         }
 
-        // inTheWater (S-65 §4.8.15): a structure over a depth area and over no land
-        // area is a navigational hazard, not a land feature. No S-57 source exists —
-        // it's a producer spatial computation — so derive it from the water/land
+        // inTheWater (S-65 §4.8.15): a structure over a depth area, a dredged area, or
+        // an unsurveyed area, and over no land area, is a navigational hazard, not a
+        // land feature. S-57 has no source for it, so derive it from the water/land
         // indices. Emit true only when confidently in the water; otherwise leave the
         // attribute absent (the rule's land-plane default). Never emit false: a false
         // value would still be a positive assertion the ENC did not make.
@@ -2311,6 +2312,61 @@ test "inTheWater predicate: containsPoint over water and land indices" {
     try t.expect(!(water.containsPoint(5, 5) and !land.containsPoint(5, 5)));
     // (20,20): no water coverage -> not in the water (attribute stays absent).
     try t.expect(!water.containsPoint(20, 20));
+}
+
+/// A feature of `squaresCell`: a square with the corner (x, y) and the side `size`, or a
+/// point when `size` is 0.
+const TestShape = struct { objl: u16, x: f64, y: f64, size: f64 = 0, attrs: []const s57.Attr = &.{} };
+
+fn squaresCell(a: std.mem.Allocator, shapes: []const TestShape) !s57.Cell {
+    var nodes = std.AutoHashMap(u64, s57.LonLat).init(a);
+    var edges = std.AutoHashMap(u32, usize).init(a);
+    const vecs = try a.alloc(s57.VectorRecord, shapes.len);
+    const feats = try a.alloc(s57.Feature, shapes.len);
+    for (shapes, vecs, feats, 1..) |sh, *v, *f, n| {
+        const id: u32 = @intCast(n);
+        const area = sh.size > 0;
+        const rcnm: u8 = if (area) s57.RCNM_VC else s57.RCNM_VI;
+        try nodes.put((@as(u64, rcnm) << 32) | id, s57.LonLat.init(sh.x, sh.y));
+        v.* = .{ .rcnm = rcnm, .rcid = id, .points = &.{}, .soundings = &.{} };
+        if (area) {
+            const corners = try a.dupe(s57.LonLat, &.{
+                s57.LonLat.init(sh.x + sh.size, sh.y),
+                s57.LonLat.init(sh.x + sh.size, sh.y + sh.size),
+                s57.LonLat.init(sh.x, sh.y + sh.size),
+            });
+            v.* = .{ .rcnm = s57.RCNM_VE, .rcid = id, .points = corners, .soundings = &.{}, .begin_node = id, .end_node = id };
+            try edges.put(id, n - 1);
+        }
+        const refs = try a.dupe(s57.SpatialRef, &.{.{ .name = .{ .rcnm = v.rcnm, .rcid = id }, .ornt = 1 }});
+        f.* = .{ .rcnm = 100, .rcid = id, .prim = if (area) 3 else 1, .objl = sh.objl, .refs = refs, .attrs = sh.attrs };
+    }
+    return .{
+        .params = .{},
+        .vectors = vecs,
+        .features = feats,
+        .nodes = nodes,
+        .edges = edges,
+        .sounding_vecs = std.AutoHashMap(u64, usize).init(a),
+        .arena = std.heap.ArenaAllocator.init(a),
+    };
+}
+
+test "a structure over each kind of charted water is in the water" {
+    const t = std.testing;
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // DEPARE, DRGARE, UNSARE, then LNDARE, with a landmark in each one.
+    for ([_]u16{ 42, 46, 154, s57.OBJL_LNDARE }) |ground| {
+        errdefer std.debug.print("ground {d}\n", .{ground});
+        const cell = try squaresCell(a, &.{
+            .{ .objl = 74, .x = 5, .y = 5 },
+            .{ .objl = ground, .x = 0, .y = 0, .size = 10 },
+        });
+        const in_water = (try adaptCell(a, &cell))[0].root.resolve("").?.simpleValue("inTheWater");
+        try t.expectEqual(ground != s57.OBJL_LNDARE, in_water != null);
+    }
 }
 
 test "inTheWater end-to-end: a LNDMRK over DEPARE geometry gets inTheWater=true (land excludes)" {
