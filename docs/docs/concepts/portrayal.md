@@ -51,9 +51,6 @@ The soundings have their own switch, `soundings`, because a mariner often wants 
 |---|---|
 | ![Standard](../img/gen/annapolis-standard.png) | ![All categories](../img/gen/annapolis-soundings.png) |
 
-> [!NOTE]
-> Issue [#80](https://github.com/beetlebugorg/tile57/issues/80) is open: with `soundings` 1 and the category Standard, the PNG and PDF outputs show the soundings, and the generated MapLibre style does not.
-
 ## Depths and contours
 
 The mariner sets four depths, in meters:

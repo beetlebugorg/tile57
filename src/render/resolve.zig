@@ -406,6 +406,86 @@ test "categoryVisible mirrors mariner.categoryFilter" {
     try std.testing.expect(categoryVisible(2, "UWTROC", "ISODGR01", &iso));
 }
 
+// Evaluates the operators that mariner.categoryFilter emits, with the rules of
+// MapLibre, on the properties of one feature. An absent property is null.
+fn evalFilter(e: std.json.Value, props: *const std.json.ObjectMap) error{UnknownOperator}!std.json.Value {
+    if (e != .array) return e;
+    const x = e.array.items;
+    const op = x[0].string;
+    const eql = std.mem.eql;
+    if (eql(u8, op, "literal")) return x[1];
+    if (eql(u8, op, "get")) return props.get(x[1].string) orelse .null;
+    if (eql(u8, op, "!")) return .{ .bool = !(try evalFilter(x[1], props)).bool };
+    if (eql(u8, op, "==")) return .{ .bool = sameValue(try evalFilter(x[1], props), try evalFilter(x[2], props)) };
+    if (eql(u8, op, "!=")) return .{ .bool = !sameValue(try evalFilter(x[1], props), try evalFilter(x[2], props)) };
+    if (eql(u8, op, "all") or eql(u8, op, "any")) {
+        const stop = eql(u8, op, "any");
+        for (x[1..]) |arg| if ((try evalFilter(arg, props)).bool == stop) return .{ .bool = stop };
+        return .{ .bool = !stop };
+    }
+    if (eql(u8, op, "coalesce")) {
+        for (x[1..]) |arg| {
+            const v = try evalFilter(arg, props);
+            if (v != .null) return v;
+        }
+        return .null;
+    }
+    if (eql(u8, op, "case")) {
+        var i: usize = 1;
+        while (i + 1 < x.len) : (i += 2) if ((try evalFilter(x[i], props)).bool) return evalFilter(x[i + 1], props);
+        return evalFilter(x[i], props);
+    }
+    if (eql(u8, op, "in")) {
+        const needle = try evalFilter(x[1], props);
+        for ((try evalFilter(x[2], props)).array.items) |v| if (sameValue(needle, v)) return .{ .bool = true };
+        return .{ .bool = false };
+    }
+    return error.UnknownOperator;
+}
+
+fn sameValue(l: std.json.Value, r: std.json.Value) bool {
+    return switch (l) {
+        .null => r == .null,
+        .integer => |n| r == .integer and r.integer == n,
+        .string => |str| r == .string and std.mem.eql(u8, r.string, str),
+        else => false,
+    };
+}
+
+test "categoryFilter gives the result of categoryVisible for each soundings switch" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+
+    // Each set of categories (bit 0 base, 1 standard, 2 other), each value of
+    // the switch, and the data-quality overlay off and on.
+    for (0..8) |cats| for ([_]?bool{ null, true, false }) |switch_value| for ([_]bool{ false, true }) |quality| {
+        const m = Settings{
+            .display_base = cats & 1 != 0,
+            .display_standard = cats & 2 != 0,
+            .display_other = cats & 4 != 0,
+            .show_soundings = switch_value,
+            .data_quality = quality,
+        };
+        const filter = try mariner.categoryFilter(.{ .a = a }, &m);
+        for ([_][]const u8{ "SOUNDG", "OBSTRN", "M_QUAL", "" }) |class| for ([_]?i64{ 0, 1, 2, null }) |cat| {
+            // The properties that the bake writes: an empty class is absent,
+            // and `mq` is on the data-quality features only.
+            var props: std.json.ObjectMap = .empty;
+            if (class.len > 0) try props.put(a, "class", .{ .string = class });
+            if (cat) |c| try props.put(a, "display_category", .{ .integer = c });
+            if (mariner.isDataQuality(class)) try props.put(a, "mq", .{ .integer = 1 });
+
+            const style_shows = (try evalFilter(filter, &props)).bool;
+            errdefer std.debug.print("class={s} cat={?d} cats={b:0>3} switch={?} quality={}\n", .{ class, cat, cats, switch_value, quality });
+            try std.testing.expectEqual(categoryVisible(cat, class, null, &m), style_shows);
+            if (std.mem.eql(u8, class, "SOUNDG")) {
+                if (switch_value) |on| try std.testing.expectEqual(on, style_shows);
+            }
+        };
+    };
+}
+
 test "scaminVisible mirrors the style SCAMIN_GATE" {
     // 1:30000 gates at log2(279541132/30000) ~= 13.186.
     try std.testing.expect(!scaminVisible(30000, 13.0));

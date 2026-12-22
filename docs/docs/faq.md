@@ -22,10 +22,6 @@ No, but a bake makes the renders faster and smaller. `tile57 png` and `tile57 pd
 
 No. The tiles keep the S-52 color tokens and the depths of the depth areas and the soundings as fields. The style and the renderers apply the palette, the water colors of the contours, and the unit of depth at draw time ([Portrayal and display settings](concepts/portrayal.md)). Bake again for a new edition or a new update of a chart, or for a new version of tile57.
 
-## The soundings are on, but a MapLibre map does not show them at the category Standard. Why?
-
-This is issue [#80](https://github.com/beetlebugorg/tile57/issues/80), open in this version. With `soundings` set to 1 (always on) and the display category Standard, the PNG, PDF, canvas, and GPU outputs draw the soundings. The generated MapLibre style does not: its category filter has no exception for the class SOUNDG. To show the soundings in a MapLibre map, turn on the display category Other.
-
 ## Does tile57 show the national names of features (NOBJNM)?
 
 Yes. Issue [#63](https://github.com/beetlebugorg/tile57/issues/63) asked for it, and it is closed. Set `preferred_language` of `tile57_mariner` to an ISO 639-2 code (`--language` on the CLI):

@@ -510,7 +510,9 @@ pub fn isDataQuality(class: []const u8) bool {
         std.mem.eql(u8, class, "QualityOfBathymetricData");
 }
 
-// Display category (S-52 §10.3.4) + M_QUAL data-quality overlay.
+// Display category (S-52 §10.3.4) + M_QUAL data-quality overlay + the switch of
+// the spot soundings. render/resolve.zig categoryVisible is the same gate for the
+// native surfaces.
 //
 // Reads the tile57/3 precomputes: `display_category` (the always-present int
 // the bake emits; no tile carries a `cat` property), `iso` (1 on ISODGR01, replacing the symbol_name string compare)
@@ -529,9 +531,17 @@ pub fn categoryFilter(b: B, m: *const Settings) !Value {
     });
     const inCat = try b.arr(&.{ b.s("in"), cat, try b.arr(&.{ b.s("literal"), .{ .array = en } }) });
     const isQual = try b.arr(&.{ b.s("=="), try b.get("mq"), b.int(1) });
-    if (m.data_quality)
-        return b.arr(&.{ b.s("any"), isQual, try b.arr(&.{ b.s("all"), inCat, try b.arr(&.{ b.s("!"), isQual }) }) });
-    return b.arr(&.{ b.s("all"), inCat, try b.arr(&.{ b.s("!"), isQual }) });
+    const gate = if (m.data_quality)
+        try b.arr(&.{ b.s("any"), isQual, try b.arr(&.{ b.s("all"), inCat, try b.arr(&.{ b.s("!"), isQual }) }) })
+    else
+        try b.arr(&.{ b.s("all"), inCat, try b.arr(&.{ b.s("!"), isQual }) });
+    // Spot soundings have their own switch. When the host sets it, it replaces
+    // the category gate for the class SOUNDG. Unset adds no clause, so SOUNDG
+    // follows its category.
+    const on = m.show_soundings orelse return gate;
+    const class = try b.coalesce(try b.get("class"), b.s(""));
+    if (on) return b.arr(&.{ b.s("any"), try b.arr(&.{ b.s("=="), class, b.s("SOUNDG") }), gate });
+    return b.arr(&.{ b.s("all"), try b.arr(&.{ b.s("!="), class, b.s("SOUNDG") }), gate });
 }
 
 // NOAA band visibility: show a feature only if its baked `band` rank is enabled.
