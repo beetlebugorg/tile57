@@ -1648,7 +1648,8 @@ pub fn buildFeatBBox(a: Allocator, cell: *const s57.Cell, geo: ?GeoParts) ![]?[4
     return out;
 }
 
-/// Per-feature area representative (label) point cache, indexed by feature index —
+/// Per-feature anchor cache: the representative (label) point of an area, and the
+/// middle of a line (featureAnchor), indexed by feature index —
 /// stored on the cell (cell.label_cache) and reused by the per-tile emit. The pole-
 /// of-inaccessibility (polylabel) search depends only on the feature's full geometry
 /// (tile-invariant), so computing it ONCE per cell removes the per-tile recompute that
@@ -1664,8 +1665,7 @@ pub fn buildLabelCache(a: Allocator, cell: *const s57.Cell, geo: ?GeoParts, stre
     var tmp = std.heap.ArenaAllocator.init(a);
     defer tmp.deinit();
     for (cell.features, 0..) |f, i| {
-        // Polylabel (areaRepresentativePoint) is AREA-only — lines anchor at their mid-vertex.
-        if (f.prim != 3) continue;
+        if (f.prim != 2 and f.prim != 3) continue;
         const stream: ?[]const u8 = if (i < ss.len) ss[i] else null;
         // Cache exactly the areas whose per-tile emit anchors something at the representative
         // point. A plain fill/boundary area — the vast majority (DEPARE, LNDARE, SBDARE, DEPCNT,
@@ -1689,7 +1689,7 @@ pub fn buildLabelCache(a: Allocator, cell: *const s57.Cell, geo: ?GeoParts, stre
             false;
         if (!hasAdditionalInfo(f) and !unmapped_qmark and !places_symbol) continue;
         const parts = featureParts(tmp.allocator(), cell.*, geo, i, f) catch continue;
-        out[i] = s57.areaRepresentativePoint(tmp.allocator(), parts);
+        out[i] = if (f.prim == 2) lineMiddle(parts) else s57.areaRepresentativePoint(tmp.allocator(), parts);
         _ = tmp.reset(.retain_capacity);
     }
     return out;
@@ -1792,70 +1792,91 @@ fn labelPoint(a: Allocator, cell: s57.Cell, fi: usize, geo_parts: [][]s57.LonLat
 }
 
 /// Anchor for a centred label / point symbol / info marker on a line or area
-/// feature, mirroring the oracle's textAnchor (build.go:145-162): a LINE anchors
-/// at the MIDDLE VERTEX of its flat FSPT-order coordinate chain (g.line[len/2]);
-/// an AREA at its representative pole-of-inaccessibility point (labelPoint). A
-/// point feature anchors at its node and never reaches here. `geo_parts` is the
-/// assembled line/area geometry. The line case indexes the concatenation of the
-/// parts: lineGeometryParts splits only at genuine discontinuities (where no node
-/// is shared), so the total vertex count and ordering match the oracle's single
-/// constructLineStringGeometry sequence. A line is never polylabelled like an
-/// area: that drifts its label/symbol off the line.
+/// feature: a LINE anchors at the middle of its length, an AREA at its
+/// representative pole-of-inaccessibility point (labelPoint). A point feature
+/// anchors at its node and never reaches here. `geo_parts` is the assembled
+/// line/area geometry. A line is never polylabelled like an area: that drifts
+/// its label/symbol off the line.
 fn featureAnchor(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize, geo_parts: [][]s57.LonLat) ?s57.LonLat {
-    if (f.prim == 2) return lineMidVertex(geo_parts);
+    if (f.prim == 2) {
+        // The projection of each vertex of a long line is work for each tile.
+        if (cell.label_cache) |lc| if (fi < lc.len) if (lc[fi]) |p| return p;
+        return lineMiddle(geo_parts);
+    }
     return labelPoint(a, cell, fi, geo_parts);
 }
 
-/// The middle vertex of a line's flat FSPT-order coordinate chain — the oracle's
-/// textAnchor line case, g.line[len/2]. `geo_parts` is that chain split only at
-/// genuine discontinuities (no node is shared across a split), so the concatenated
-/// vertex count + ordering match the oracle's single constructLineStringGeometry
-/// sequence; walk the parts to the global middle index.
-fn lineMidVertex(geo_parts: [][]s57.LonLat) ?s57.LonLat {
-    var total: usize = 0;
-    for (geo_parts) |p| total += p.len;
-    if (total == 0) return null;
-    var mid = total / 2;
+/// The point at half the length of a line, as the rules place the symbols and
+/// the text of a curve (LinePlacement:Relative,0.5). The length is that of the
+/// drawing, in web-mercator. The gap between two parts has no length, so the
+/// point is always on the line. A line with no length gives its first point.
+fn lineMiddle(geo_parts: []const []s57.LonLat) ?s57.LonLat {
+    var total: f64 = 0;
+    var first: ?s57.LonLat = null;
     for (geo_parts) |p| {
-        if (mid < p.len) return p[mid];
-        mid -= p.len;
+        if (first == null and p.len > 0) first = p[0];
+        for (0..p.len -| 1) |i| total += worldLen(p[i], p[i + 1]);
     }
-    return null; // unreachable: mid < total
+    if (!(total > 0)) return first;
+    var left = total / 2;
+    var last = first;
+    for (geo_parts) |p| {
+        for (0..p.len -| 1) |i| {
+            const len = worldLen(p[i], p[i + 1]);
+            if (len <= 0) continue;
+            // At the end of a part, the rounding does not move the point to the next.
+            if (left <= len * (1 + 1e-9)) {
+                const a = tile.lonLatToWorld(p[i].lon(), p[i].lat());
+                const b = tile.lonLatToWorld(p[i + 1].lon(), p[i + 1].lat());
+                const t = @min(left / len, 1);
+                // A straight line in web-mercator, as the tiles draw it.
+                const at = tile.tileToLonLat(a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1]), 0, 0, 0, 1);
+                return s57.LonLat.init(at[0], at[1]);
+            }
+            left -= len;
+            last = p[i + 1];
+        }
+    }
+    return last; // the rounding of the sum left a rest past the last segment
 }
 
-test "lineMidVertex: middle vertex of the concatenated FSPT chain" {
-    const v = struct {
-        fn f(i: i32) s57.LonLat {
-            return .{ .lon_e7 = i, .lat_e7 = i };
+fn worldLen(a: s57.LonLat, b: s57.LonLat) f64 {
+    const wa = tile.lonLatToWorld(a.lon(), a.lat());
+    const wb = tile.lonLatToWorld(b.lon(), b.lat());
+    return std.math.hypot(wb[0] - wa[0], wb[1] - wa[1]);
+}
+
+test "lineMiddle: half the length of the line, not its middle vertex" {
+    const pt = s57.LonLat.init;
+    const near = struct {
+        fn f(want: s57.LonLat, parts: []const []s57.LonLat) !void {
+            const got = lineMiddle(parts).?;
+            try std.testing.expect(@abs(got.lon_e7 - want.lon_e7) <= 1);
+            try std.testing.expect(@abs(got.lat_e7 - want.lat_e7) <= 1);
         }
     }.f;
-    {
-        var empty: [0][]s57.LonLat = .{};
-        try std.testing.expect(lineMidVertex(&empty) == null);
-        var ep: [0]s57.LonLat = .{};
-        var one_empty = [_][]s57.LonLat{&ep};
-        try std.testing.expect(lineMidVertex(&one_empty) == null);
-    }
-    // Single part, 5 vertices -> index 2.
-    {
-        var p0 = [_]s57.LonLat{ v(0), v(1), v(2), v(3), v(4) };
-        var parts = [_][]s57.LonLat{&p0};
-        try std.testing.expectEqual(@as(i32, 2), lineMidVertex(&parts).?.lon_e7);
-    }
-    // Two parts (3 + 2 = 5) -> global index 2 is the last vertex of part 0.
-    {
-        var p0 = [_]s57.LonLat{ v(0), v(1), v(2) };
-        var p1 = [_]s57.LonLat{ v(3), v(4) };
-        var parts = [_][]s57.LonLat{ &p0, &p1 };
-        try std.testing.expectEqual(@as(i32, 2), lineMidVertex(&parts).?.lon_e7);
-    }
-    // Two parts (2 + 3 = 5) -> global index 2 is the first vertex of part 1.
-    {
-        var p0 = [_]s57.LonLat{ v(0), v(1) };
-        var p1 = [_]s57.LonLat{ v(2), v(3), v(4) };
-        var parts = [_][]s57.LonLat{ &p0, &p1 };
-        try std.testing.expectEqual(@as(i32, 2), lineMidVertex(&parts).?.lon_e7);
-    }
+    try std.testing.expect(lineMiddle(&.{}) == null);
+    var none: [0]s57.LonLat = .{};
+    try std.testing.expect(lineMiddle(&.{&none}) == null);
+    // Two points: the middle vertex is the end of the line.
+    var two = [_]s57.LonLat{ pt(10, 0), pt(20, 0) };
+    try near(pt(15, 0), &.{&two});
+    // The vertices are close together at one end.
+    var dense = [_]s57.LonLat{ pt(0, 0), pt(0.1, 0), pt(0.2, 0), pt(0.3, 0), pt(10, 0) };
+    try near(pt(5, 0), &.{&dense});
+    // The gap between two parts has no length: 4 + 4 degrees of line.
+    var west = [_]s57.LonLat{ pt(0, 0), pt(4, 0) };
+    var east = [_]s57.LonLat{ pt(50, 0), pt(54, 0) };
+    try near(pt(4, 0), &.{ &west, &east });
+    var east6 = [_]s57.LonLat{ pt(50, 0), pt(56, 0) };
+    try near(pt(51, 0), &.{ &west, &east6 });
+    // A north-south line: the middle of the drawing is north of the mean
+    // latitude, because web-mercator stretches toward the pole.
+    var north = [_]s57.LonLat{ pt(0, 0), pt(0, 60) };
+    try std.testing.expectApproxEqAbs(@as(f64, 35.264), lineMiddle(&.{&north}).?.lat(), 0.001);
+    // No length: the first point.
+    var dot = [_]s57.LonLat{ pt(7, 7), pt(7, 7) };
+    try near(pt(7, 7), &.{&dot});
 }
 
 test "the dashes of a complex line style have the pen of the style" {
@@ -3095,8 +3116,8 @@ pub const ViewTiles = struct {
     }
 };
 
-/// Emit one centred point symbol at the feature's anchor — its node (point), line
-/// middle vertex, or area representative point (see featureAnchor) — routed to the
+/// Emit one centred point symbol at the feature's anchor — its node (point), the
+/// middle of the line, or area representative point (see featureAnchor) — routed to the
 /// scamin bucket and carrying the feature's pick meta (class/cell/s57/scamin/band).
 /// Shared by the §10.6.1.1 INFORM01 "info available" marker and the §10.1.1
 /// QUESMRK1 unknown-object mark, which differ only in symbol/priority/category.
