@@ -5,15 +5,10 @@ package tile57
 /*
 #include "tile57.h"
 
-// Trampoline: the C ring callback calls back into this exported Go function.
-// (cgo exports can't carry const, so the helper casts to the header's type.)
-extern void tile57GoCoverageRing(void *ctx, double *lonlat, size_t npts);
-
-// Build the callback table C-side so no C function pointer crosses into Go.
-static tile57_status t57CoverageGo(tile57_chart *chart, void *handle, tile57_error *err) {
-	tile57_coverage_cb cb = {handle, (void (*)(void *, const double *, size_t))tile57GoCoverageRing};
-	return tile57_chart_coverage(chart, &cb, err);
-}
+// The C side of the callbacks is in callbacks.c: a preamble here that
+// declares an exported Go function breaks the build on Windows with Go
+// 1.25 and older, whose _cgo_export.h declares it again with dllexport.
+tile57_status t57CoverageGo(tile57_chart *chart, void *handle, tile57_error *err);
 */
 import "C"
 
