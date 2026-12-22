@@ -380,6 +380,81 @@ test lab-3.8 {each preset gives a drawing with no error of the rules} -body {
     set bad
 } -result {}
 
+# ---- what each attribute does -------------------------------------------------------------
+
+# Waits until the rows say what each attribute does.
+proc labtest::judged {} {
+    settle
+    for {set i 0} {$i < 3000 && [symbology::lab::judging]} {incr i} {wait 10}
+    if {[symbology::lab::judging]} {error "the work on the attributes did not end"}
+}
+
+# The line of a row, or "".
+proc labtest::line {acronym} {
+    set f [paths::labeffect $acronym]
+    if {"gone" in [ztk::class $f]} {return {}}
+    return [string trim [$f.text cget -text]]
+}
+
+test lab-10.1 {CATCAM of a cardinal beacon: only with simplified symbols, and its button switches them} -body {
+    symbology::state::set mariner {}
+    labtest::open beacon-cardinal-south
+    labtest::judged
+    set out [list [labtest::line CATCAM] [labtest::line BCNSHP]]
+    set before [labtest::instructions]
+    labtest::type CATCAM 1
+    labtest::judged
+    lappend out [expr {[labtest::instructions] eq $before}]
+    focus [paths::labinput CATCAM]
+    labtest::key Tab
+    lappend out [expr {[focus] eq "[paths::labeffect CATCAM].go"}] \
+        [expr {[dict get [ztk::accessible [focus]] -name] eq "Switch to simplified symbols"}]
+    labtest::key space
+    lappend out [symbology::state::get mariner] [expr {[focus] eq [paths::labinput CATCAM]}]
+    labtest::judged
+    lappend out [labtest::line CATCAM] [labtest::line BCNSHP] [string match *BCNCAR01* [labtest::instructions]]
+    [paths::labeffect BCNSHP].go invoke
+    labtest::judged
+    lappend out [symbology::state::get mariner] [labtest::line CATCAM]
+} -cleanup {symbology::state::set mariner {}} -result {{Only with simplified symbols} {} 1 1 1 {simplified_points 1} 1 {} {Only with paper chart symbols} 1 {} {Only with simplified symbols}}
+
+test lab-10.2 {an attribute that no rule uses says so, and is after the ones that matter} -body {
+    labtest::open beacon-cardinal-south
+    labtest::judged
+    set shown $symbology::lab::shown
+    set y {}
+    foreach a {OBJNAM CONDTN} {lappend y [winfo rooty [paths::labrow $a]]}
+    list [labtest::line CONDTN] [labtest::line OBJNAM] \
+        [expr {[lsearch -exact $shown OBJNAM] < [lsearch -exact $shown CONDTN]}] [expr {[lindex $y 0] < [lindex $y 1]}] \
+        [dict get [ztk::accessible [paths::labinput CONDTN]] -description]
+} -result {{In the spec, not in the drawing} {} 1 1 {In the spec, not in the drawing}}
+
+test lab-10.3 {the values that draw the same say it, and a pick of one has a clean name} -body {
+    labtest::open beacon-cardinal-south
+    labtest::type BCNSHP 5
+    labtest::key Return
+    labtest::judged
+    set w [paths::labinput BCNSHP]
+    set same [lsearch -inline [$w cget -values] {7 *}]
+    set out [list [string match {*(same drawing)} $same] [string match {*(same drawing)} [lsearch -inline [$w cget -values] {3 *}]]]
+    $w current [lsearch -exact [$w cget -values] $same]
+    labtest::settle
+    lappend out [labtest::value BCNSHP] [string match *drawing* [$w get]] $symbology::lab::faults
+} -result {1 0 7 0 {}}
+
+test lab-10.4 {another feature ends the work, and the calls are not in the timings} -body {
+    set symbology::labeffect::memory {}
+    labtest::open beacon-cardinal-south
+    set n [llength [engine::dbgStats]]
+    while {[symbology::labeffect::step] == 0} {labtest::wait 5}
+    set out [symbology::lab::judging]
+    symbology::lab::Select f2
+    lappend out [symbology::labeffect::step] [dict exists $symbology::lab::effects CATCAM]
+    labtest::judged
+    lappend out [dict exists $symbology::lab::effects TOPSHP] [dict exists $symbology::lab::effects CATCAM] \
+        [expr {[llength [engine::dbgStats]] - $n <= 4}]
+} -result {1 0 0 1 0 1}
+
 # ---- the faults ------------------------------------------------------------------------
 
 test lab-4.1 {a bad value has its fault beside the field, and the last good picture stays} -body {

@@ -16,6 +16,9 @@
 #   symbology::labmodel::undo|redo|reset  ;# 1 when the model changed
 #   symbology::labmodel::place            ;# {LON LAT} of the features
 #   symbology::labmodel::spec             ;# the JSON text for the engine
+#   symbology::labmodel::snapshot         ;# the model, for attrs and variant
+#   symbology::labmodel::attrs MODEL ID   ;# the attributes of a feature of it
+#   symbology::labmodel::variant MODEL ID CHANGES ;# the JSON text with other values (ACR VALUE ...)
 #   symbology::labmodel::check INFO VALUE ;# "" or the fault of a value
 #   symbology::labmodel::diff OLD NEW     ;# {{MARK KEY VALUE OLDVALUE} ...}
 #
@@ -487,6 +490,38 @@ proc symbology::labmodel::spec {} {
         lappend rel "{\"master\":[Json $m],\"slave\":[Json $s]}"
     }
     return "{\"description\":1,\"name\":\"TS5LAB00\",\"scale\":12000,\"features\":\[[join $list ,]\],\"relations\":\[[join $rel ,]\]}"
+}
+
+proc symbology::labmodel::snapshot {} {
+    variable model
+    return $model
+}
+
+proc symbology::labmodel::attrs {m id} {
+    foreach f [dict get $m features] {
+        if {[dict get $f id] eq $id} {return [dict get $f attrs]}
+    }
+    return {}
+}
+
+# The open model and its undo steps stay as they are. An empty value takes
+# the attribute away.
+proc symbology::labmodel::variant {m id changes} {
+    variable model
+    ::set keep $model
+    dict set m features [lmap f [dict get $m features] {
+        if {[dict get $f id] eq $id} {
+            foreach {a v} $changes {
+                if {$v eq ""} {dict unset f attrs $a} else {dict set f attrs $a $v}
+            }
+        }
+        ::set f
+    }]
+    ::set model $m
+    ::set code [catch spec text]
+    ::set model $keep
+    if {$code} {error $text}
+    return $text
 }
 
 # ---- the checks -------------------------------------------------------------------

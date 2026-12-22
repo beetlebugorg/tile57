@@ -124,6 +124,9 @@ proc paths::labinput {acronym} {
 proc paths::labfault {acronym} {
     return $paths::labrows.r_$acronym.fault
 }
+proc paths::labeffect {acronym} {
+    return $paths::labrows.r_$acronym.effect
+}
 proc paths::labfeature {id} {
     return $paths::labstack.b_$id
 }
