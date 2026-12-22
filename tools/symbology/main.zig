@@ -20,13 +20,18 @@
 //!     --dark              the dark scheme
 //!     --clock virtual|real  with --headless: the clock of the timers
 //!     --screenshot FILE   with --headless: write the window as a PNG, then exit
+//!     --config DIR        the folder of the preference file symbology.json
+//!                         (default $XDG_CONFIG_HOME/tile57, else $HOME/.config/tile57)
 //!     --test PATH         run a test file, or each *.test.tcl of a folder, then exit
 //!     --dev               read app/ from the disk (tools/symbology/app below the
 //!                         current folder) in place of the copy in the program
 //!
 //! With --test, the host loads the app, then runs each test file in the
 //! same interpreter with the commands of tcltest. It prints "N pass, M
-//! fail" and exits with 0 when no test failed, else 1.
+//! fail" and exits with 0 when no test failed, else 1. A test run without
+//! --config keeps its preferences in a new folder below the temporary
+//! folder ($TMPDIR, else /tmp), and removes the folder at exit. The
+//! preference file of the user stays as it is.
 
 const std = @import("std");
 const builtin = @import("builtin");
@@ -62,6 +67,7 @@ const Flags = struct {
     cases: ?[]const u8 = null,
     ground: ?[]const u8 = null,
     enc: ?[]const u8 = null,
+    config: ?[]const u8 = null,
     route: []const u8 = "",
     headless: bool = false,
     size: ?ztk.geom.Size = null,
@@ -76,7 +82,7 @@ const Flags = struct {
 const usage =
     \\usage: tile57-symbology [--cases DIR] [--ground FILE] [--enc DIR] [--route TEXT]
     \\         [--headless] [--size WxH] [--scale N] [--dark] [--clock virtual|real]
-    \\         [--screenshot FILE] [--test PATH] [--dev]
+    \\         [--screenshot FILE] [--config DIR] [--test PATH] [--dev]
     \\
 ;
 
@@ -98,7 +104,7 @@ fn parseFlags(args: []const []const u8) Flags {
     var i: usize = 1;
     while (i < args.len) : (i += 1) {
         const a = args[i];
-        const takes_value = for ([_][]const u8{ "--cases", "--ground", "--enc", "--route", "--size", "--scale", "--clock", "--screenshot", "--test" }) |n| {
+        const takes_value = for ([_][]const u8{ "--cases", "--ground", "--enc", "--config", "--route", "--size", "--scale", "--clock", "--screenshot", "--test" }) |n| {
             if (std.mem.eql(u8, a, n)) break true;
         } else false;
         if (takes_value) {
@@ -108,6 +114,7 @@ fn parseFlags(args: []const []const u8) Flags {
             if (std.mem.eql(u8, a, "--cases")) f.cases = v;
             if (std.mem.eql(u8, a, "--ground")) f.ground = v;
             if (std.mem.eql(u8, a, "--enc")) f.enc = v;
+            if (std.mem.eql(u8, a, "--config")) f.config = v;
             if (std.mem.eql(u8, a, "--route")) f.route = v;
             if (std.mem.eql(u8, a, "--screenshot")) f.screenshot = v;
             if (std.mem.eql(u8, a, "--test")) f.test_path = v;
@@ -180,7 +187,33 @@ fn shotError(e: anyerror) void {
 /// `exit` of the app: the screenshot first, as at the end of main.
 fn exitNow(code: u8) noreturn {
     writeShot();
+    removeTestConfig();
     std.process.exit(code);
+}
+
+// ---- the preference folder of a test run ------------------------------------------
+
+/// The temporary preference folder of a test run, or null.
+var test_config: ?[]const u8 = null;
+
+/// Makes a new folder below $TMPDIR, else /tmp, for the preferences of a
+/// test run. The name has the process id and the time.
+fn makeTestConfig(io: Io, a: std.mem.Allocator, env: *const std.process.Environ.Map) ![]const u8 {
+    const tmp = env.get("TMPDIR") orelse "/tmp";
+    const ns = Io.Timestamp.now(io, .real).nanoseconds;
+    const name = try std.fmt.allocPrint(a, "tile57-symbology-test-{d}-{d}", .{ std.c.getpid(), ns });
+    const dir = try std.fs.path.join(a, &.{ if (tmp.len > 0) tmp else "/tmp", name });
+    try Io.Dir.cwd().createDir(io, dir, .default_dir);
+    test_config = dir;
+    return dir;
+}
+
+/// Removes the temporary preference folder of a test run.
+fn removeTestConfig() void {
+    const dir = test_config orelse return;
+    test_config = null;
+    Io.Dir.cwd().deleteTree(out_io, dir) catch |e|
+        std.debug.print("tile57-symbology: cannot remove {s}: {s}\n", .{ dir, @errorName(e) });
 }
 
 // ---- read roots -------------------------------------------------------------------
@@ -324,6 +357,16 @@ pub fn main(init: std.process.Init) !void {
         try ztcl.vfs.mountBytes(&it, "app", "", zip);
     }
 
+    // The preference folder: --config, else a new folder for a test run,
+    // else the folder of the user. A child of `app::test::run` gets the
+    // same folder through --config.
+    var config_dir = flags.config;
+    if (config_dir == null and flags.test_path != null)
+        config_dir = makeTestConfig(io, arena, env) catch |e| die("cannot make a preference folder for the test run: {s}", .{@errorName(e)});
+    defer removeTestConfig();
+    if (config_dir) |d| try child_args.appendSlice(arena, &.{ "--config", d });
+    const prefs_path = if (config_dir) |d| try std.fs.path.join(arena, &.{ d, "symbology.json" }) else try app_host.prefsPath(arena, env);
+
     // The engine and the host.
     try engine.register(&it, .{ .io = io, .gpa = gpa, .read = readable, .read_ctx = @ptrCast(&roots) });
     defer engine.unregister(&it);
@@ -331,7 +374,7 @@ pub fn main(init: std.process.Init) !void {
         .gpa = gpa,
         .io = io,
         .headless = head != null,
-        .prefs_path = try app_host.prefsPath(arena, env),
+        .prefs_path = prefs_path,
         .roots = roots.items,
         .ground_name = ground_name,
         .app_file = appFile,
@@ -358,7 +401,9 @@ pub fn main(init: std.process.Init) !void {
         h.self_exe = try std.process.executablePathAlloc(io, arena);
         h.child_args = child_args.items;
         try app_host.registerTest(&it);
-        std.process.exit(runTests(io, arena, &it, app, path));
+        const code = runTests(io, arena, &it, app, path);
+        removeTestConfig();
+        std.process.exit(code);
     }
 
     const main_tcl = appFile("main.tcl") orelse die("no app/main.tcl", .{});
