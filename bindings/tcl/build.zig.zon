@@ -12,8 +12,8 @@
         // The Tcl interpreter in Zig, for the tests of the binding only: a
         // program gives its own ztcl. The pin is the pin of ztk.
         .ztcl = .{
-            .url = "git+https://github.com/beetlebugorg/ztcl#6ae8ecebc32f8a18d6f7d874bf50d163ff612e7a",
-            .hash = "ztcl-1.0.0-beta.26-WhPN_niSegEZtzH7mO07rWd4fbQrDHh54OQzjHdiKqRz",
+            .url = "git+https://github.com/beetlebugorg/ztcl#0c59e8238e2f49f5c78f886030524f5ad9510a53",
+            .hash = "ztcl-1.0.0-beta.27-WhPN_uyJewEBRaBMBbCB5cQ3c_lCqFQQbNIcqcTH6LTu",
             .lazy = true,
         },
     },

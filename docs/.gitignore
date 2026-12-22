@@ -12,6 +12,7 @@
 # for local testing) — the engine wasm is a build artifact, never committed.
 /static/demo-app
 /static/catalogue-app
+/static/symbology-app
 
 # Misc
 .DS_Store

@@ -6,9 +6,9 @@
 
   Query parameters:
     ?cases=URL  the folder of the chart cases (index.json and the archives),
-                default ./cases/
+                default data-cases of the html element
 -->
-<html lang="en">
+<html lang="en" data-cases="./cases/">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -24,13 +24,13 @@
 </style>
 </head>
 <body>
-<main id="app"><p id="status" role="status">The engine loads.</p></main>
+<main id="app"><p id="status" role="status">The symbology app loads. The first visit downloads about 6 MB.</p></main>
 <script type="module">
   import { mountSymbology } from "./symbology.mjs";
   const status = document.getElementById("status");
-  const cases = new URLSearchParams(location.search).get("cases");
+  const cases = new URLSearchParams(location.search).get("cases") || document.documentElement.dataset.cases;
   try {
-    globalThis.symbology = await mountSymbology(document.getElementById("app"), cases ? { cases } : {});
+    globalThis.symbology = await mountSymbology(document.getElementById("app"), { cases });
     status.textContent = "";
   } catch (e) {
     status.textContent = `The view did not start: ${e.message}`;
