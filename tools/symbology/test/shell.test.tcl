@@ -59,12 +59,15 @@ proc shell::overlaps {w} {
             lappend kids $c
         }
     }
+    # The items of a list that scrolls go past its box, and its box clips
+    # them.
+    set scrolls [regexp {(symgrid|symrows|token)} [ztk::class $w]]
     foreach c $kids {
         set x [winfo x $c]
         set y [winfo y $c]
         set r [expr {$x + [winfo width $c]}]
         set b [expr {$y + [winfo height $c]}]
-        if {$x < 0 || $y < 0 || $r > [winfo width $w] || $b > [winfo height $w]} {
+        if {!$scrolls && ($x < 0 || $y < 0 || $r > [winfo width $w] || $b > [winfo height $w])} {
             lappend bad "$c is outside $w"
         }
         foreach o $kids {
@@ -100,11 +103,11 @@ test shell-1.3 {the tab names are the heads of the route} -body {
     lmap t [$paths::tabs tabs] {winfo name $t}
 } -result $symbology::route::heads
 
-test shell-1.4 {the search, the palette, and the disabled mariner and help buttons} -body {
+test shell-1.4 {the search, the palette, and the disabled mariner button, and the help button} -body {
     list [winfo class $paths::search] \
         [lmap p {day dusk night} {[paths::palette $p] cget -text}] \
         [$paths::mariner instate disabled] [$paths::help instate disabled]
-} -result {TEntry {Day Dusk Night} 1 1}
+} -result {TEntry {Day Dusk Night} 1 0}
 
 test shell-1.5 {the header is one row at 1280 px} -body {
     set ys {}
@@ -148,12 +151,17 @@ test shell-2.3 {the browse pane, the splitter, and the detail are one row} -body
         [expr {$d + [winfo width $paths::detail] == [winfo width $paths::body]}]
 } -result {1 1 1 1}
 
-test shell-2.4 {each empty pane shows one line} -body {
-    list [expr {[$paths::browsenote cget -text] ne ""}] \
-        [winfo ismapped $paths::browsenote] \
+test shell-2.4 {a tab with no list and each empty page show one line} -body {
+    set out {}
+    foreach tab {lab symbols} {
+        symbology::shell::tab $tab
+        update
+        lappend out [winfo ismapped $paths::browsenote]
+    }
+    lappend out [expr {[$paths::browsenote cget -text] ne ""}] \
         [expr {[[paths::page drawing].empty.note cget -text] ne ""}] \
         [$paths::detailid cget -text]
-} -result {1 1 1 {No symbol selected}}
+} -result {1 0 1 1 ACHARE02}
 
 test shell-2.5 {the detail has the pages Drawing, Grounds, Real charts, and Data} -body {
     lmap t [$paths::pages tabs] {$paths::pages tab $t -text}
@@ -271,12 +279,12 @@ test shell-3.8 {the limits hold at a small width} -body {
 
 # ---- the keys -----------------------------------------------------------------
 
-test shell-4.1 {Tab reaches the tabs, the search, the palette, and the splitter, each with a focus ring} -body {
+test shell-4.1 {Tab reaches each part of the header, the list as one stop, the splitter, the detail, and the status, each with a focus ring} -body {
     focus $paths::tabs
     update
     set seen [list [focus]]
     set rings {}
-    for {set i 0} {$i < 8} {incr i} {
+    for {set i 0} {$i < 12} {incr i} {
         ztk::inject . key Tab
         update
         set f [focus]
@@ -289,10 +297,11 @@ test shell-4.1 {Tab reaches the tabs, the search, the palette, and the splitter,
         if {[lindex [dict get [ztk::debug style $w] outline] 0] < 2} {lappend rings $w}
     }
     list $seen $rings
-} -result [list [list $paths::tabs $paths::search [paths::palette day] $paths::split $paths::pages] {}]
+} -result [list [list $paths::tabs $paths::search [paths::palette day] $paths::help \
+    [paths::tile symbols ACHARE02] $paths::split $paths::copylink $paths::pages $paths::statuscall] {}]
 
 test shell-4.2 {Shift+Tab goes back} -body {
-    focus $paths::split
+    focus $paths::help
     update
     ztk::inject . key Tab -state 1
     update
@@ -392,9 +401,9 @@ test shell-5.1 {a tab change sets the state, the route, and the window title} -b
 } -cleanup {
     symbology::shell::tab symbols
     update
-} -result {patterns #patterns #patterns {tile57 symbology: #patterns}}
+} -result {patterns #patterns/AIRARE02 #patterns/AIRARE02 {tile57 symbology: #patterns/AIRARE02}}
 
-test shell-5.2 {each tab gives its route head and its line in the browse pane} -body {
+test shell-5.2 {each tab gives its route head and its first item, or its line in the browse pane} -body {
     set out {}
     foreach tab $symbology::route::heads {
         symbology::shell::tab $tab
@@ -405,21 +414,21 @@ test shell-5.2 {each tab gives its route head and its line in the browse pane} -
 } -cleanup {
     symbology::shell::tab symbols
     update
-} -result [list #symbols 1 #lines 1 #patterns 1 #colours 1 #lab 1 #inspector 1]
+} -result [list #symbols/ACHARE02 1 #lines/ACHARE51 1 #patterns/AIRARE02 1 #colours/ADINF 1 #lab 1 #inspector 1]
 
 test shell-5.3 {a palette change goes to the route} -body {
     [paths::palette night] invoke
     list [symbology::state::get palette] [app::route]
 } -cleanup {
     symbology::state::set palette day
-} -result {night #symbols?palette=night}
+} -result {night #symbols/ACHARE02?palette=night}
 
 test shell-5.4 {--route "#patterns" starts on Patterns} -body {
     lassign [app::test::run $fixtures/shell-start.tcl --route #patterns] code out
     regexp {start=(.*)} $out -> start
     list $code [dict get $start tab] [dict get $start selected] [dict get $start route] \
         [dict get $start errors]
-} -result {0 patterns patterns #patterns 0}
+} -result {0 patterns patterns #patterns/AIRARE02 0}
 
 test shell-5.5 {a bad route opens Symbols and says what was wrong} -body {
     lassign [app::test::run $fixtures/shell-start.tcl --route #nosuch/X] code out
@@ -462,7 +471,7 @@ test shell-6.3 {the palette never changes the chrome} -body {
 
 test shell-6.4 {each chrome text keeps 4.5:1 on its fill, in light and dark} -body {
     set bad {}
-    set texts [list $paths::name $paths::search $paths::browsenote $paths::detailid \
+    set texts [list $paths::name $paths::search [paths::tile symbols ACHARE03] $paths::detailid \
         $paths::detaildesc $paths::statustext $paths::statuscall [paths::page drawing].empty.note]
     foreach scheme {light dark} {
         symbology::shell::scheme $scheme
@@ -552,7 +561,7 @@ test shell-8.4 {the list box of the modes changes the tab} -body {
 } -cleanup {
     symbology::shell::tab symbols
     shell::size 1280 800
-} -result {patterns #patterns}
+} -result {patterns #patterns/AIRARE02}
 
 test shell-8.5 {the overlap check finds two frames that overlap and a frame past its parent} -body {
     # The frames are one level down, so the check must also go into the

@@ -13,8 +13,8 @@
 # The heads are symbols, lines, patterns, colours, lab, and inspector.
 # The route dict has the keys tab item palette ground page case preset lon
 # lat zoom note. A key with no value in the text is the empty text. The
-# default palette (day) and the default ground (usual) are also the empty
-# text. The case is the number of the real chart case, from 1. The note is
+# default palette (day), the default ground (usual), and the default page
+# (drawing) are also the empty text. The case is the number of the real chart case, from 1. The note is
 # empty, or it gives each bad part of the text, joined by ". ".
 #
 # IDS is a dict of kind -> the list of known IDs. The kinds are symbol,
@@ -218,7 +218,8 @@ proc symbology::route::Parse {text ids} {
             set v [Value $k $v]
             # The default values are the empty text, as in a link with
             # no such key.
-            if {($k eq "palette" && $v eq "day") || ($k eq "ground" && $v eq "usual")} {
+            if {($k eq "palette" && $v eq "day") || ($k eq "ground" && $v eq "usual")
+                    || ($k eq "page" && $v eq "drawing")} {
                 set v {}
             }
             dict set d $k $v
@@ -297,6 +298,7 @@ proc symbology::route::of {d} {
         }
         if {$k eq "ground" && $v eq "usual"} continue
         if {$k eq "palette" && $v eq "day"} continue
+        if {$k eq "page" && $v eq "drawing"} continue
         if {$v eq "" || [Value $k $v] eq ""} continue
         lappend pairs $k=[Encode [Value $k $v]]
     }
