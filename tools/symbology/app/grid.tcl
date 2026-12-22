@@ -128,7 +128,19 @@ proc symbology::grid::create {path args} {
     set S($path,tmp) [image create photo -density $ratio]
     Blank $path
     bind $path <Destroy> [list symbology::grid::Destroyed $path %W]
+    if {$kind ne "linestyle"} {bind $path <Configure> [list symbology::grid::Center $path %w]}
     return $path
+}
+
+# Puts the columns of the tiles in the middle of the list. The last row
+# keeps its left edge, which "justify-content: center" would not do. A
+# tile has 104 px, a gap 8 px, and the list 12 px at each side (Style).
+proc symbology::grid::Center {path width} {
+    set room [expr {$width - 24}]
+    set cols [expr {max(1, ($room + 8) / 112)}]
+    set left [expr {12 + max(0, ($room + 8 - 112 * $cols) / 2)}]
+    set pad [list $left 12 12 12]
+    if {[$path cget -padding] ne $pad} {$path configure -padding $pad}
 }
 
 proc symbology::grid::Destroyed {path w} {

@@ -9,6 +9,7 @@
 #
 #   symbology::well::create PATH
 #   symbology::well::show PATH PHOTO FILL ?-outline B? ?-area BOX? ?-look BOX?
+#       ?-pivot {X Y X0 Y0 X1 Y1}?
 #   symbology::well::message PATH TEXT
 #
 # "draw" gives a dict: ok (1 when the photo has the picture), params and size
@@ -27,7 +28,9 @@
 # A BOX is {X0 Y0 X1 Y1} in CSS px from the middle of the picture. "-outline
 # 1" marks the edge of the picture with a dotted line of the app. "-area" is
 # the part of the picture that the well holds, or "" for each part. When the
-# well scrolls, it starts at the middle of the "-look" box.
+# well scrolls, it starts at the middle of the "-look" box. "-pivot" is the
+# place of the pivot and the box of the drawing: the marks of the pivot are
+# around that box.
 
 namespace eval symbology::picture {
     # The items of ground.json, read at the first use, and 1 when the file
@@ -135,7 +138,8 @@ proc symbology::picture::Options {kind p size palette token} {
         -ratio [dict get $p ratio] -scale [dict get $p scale]]
     switch -- $kind {
         symbol {
-            lappend o -rotation [dict get $p rotation] -pivot [dict get $p pivot] \
+            # The well draws the pivot, around the symbol and not on it.
+            lappend o -rotation [dict get $p rotation] -pivot 0 \
                 -bbox [dict get $p extent]
         }
         linestyle {
@@ -150,7 +154,7 @@ proc symbology::picture::Options {kind p size palette token} {
 }
 
 proc symbology::picture::draw {photo kind id params palette token} {
-    set out [dict create ok 0 params $params size {0 0} extent {} note {} hint {} error {} bytes {}]
+    set out [dict create ok 0 params $params size {0 0} extent {} pivot {} note {} hint {} error {} bytes {}]
     set item [engine::item $kind $id]
     if {$item eq ""} {
         set noun [dict get {symbol symbol linestyle {line style} pattern pattern} $kind]
@@ -167,6 +171,9 @@ proc symbology::picture::draw {photo kind id params palette token} {
         lassign [symbology::params extent $p $item 1] x0 y0 x1 y1
         dict set out extent [list [expr {$x0 - $pad}] [expr {$y0 - $pad}] \
             [expr {$x1 + $pad}] [expr {$y1 + $pad}]]
+        if {[dict get $p pivot]} {
+            dict set out pivot [concat [symbology::params pivot $p $item] [symbology::params extent $p $item]]
+        }
     }
     dict set out note [dict get $f note]
     dict set out hint [dict get $f grown]
@@ -234,16 +241,26 @@ proc symbology::well::Forget {path w} {
 
 proc symbology::well::show {path photo fill args} {
     variable data
-    set o [dict merge {-outline 0 -area {} -look {}} $args]
+    set o [dict merge {-outline 0 -area {} -look {} -pivot {}} $args]
     dict set data $path $o
     $path.c delete all
     $path.c configure -background $fill
     $path.c create image 0 0 -image $photo -anchor center -tags picture
+    # Black or white, the one with the larger contrast to the fill.
+    set white [expr {[symbology::theme contrast $fill #ffffff] > [symbology::theme contrast $fill #000000]}]
+    set ink [expr {$white ? "#ffffff" : "#000000"}]
     if {[dict get $o -outline]} {
-        # Black or white, the one with the larger contrast to the fill.
-        set ink [expr {[symbology::theme contrast $fill #ffffff] > [symbology::theme contrast $fill #000000]
-            ? "#ffffff" : "#000000"}]
         $path.c create rectangle 0 0 1 1 -outline $ink -dash {1 3} -width 1 -tags outline
+    }
+    if {[dict get $o -pivot] ne ""} {
+        # Four arms outside of the drawing point at the pivot, and a small
+        # dot is on it. The halo keeps them clear on each ground.
+        foreach {tag color wide} [list halo [expr {$white ? "#000000" : "#ffffff"}] 4 arm $ink 1.5] {
+            for {set i 0} {$i < 4} {incr i} {
+                $path.c create line 0 0 1 1 -fill $color -width $wide -capstyle round -tags [list pivot $tag$i]
+            }
+        }
+        $path.c create oval 0 0 1 1 -fill $ink -outline [expr {$white ? "#000000" : "#ffffff"}] -width 1 -tags {pivot dot}
     }
     Place $path
 }
@@ -259,6 +276,13 @@ proc symbology::well::message {path text} {
     ztk::accessible $path.c -name $text
     ztk::announce $text
     Place $path
+}
+
+# The box that holds the boxes A and B.
+proc symbology::well::Union {a b} {
+    lassign $a ax0 ay0 ax1 ay1
+    lassign $b bx0 by0 bx1 by1
+    return [list [expr {min($ax0, $bx0)}] [expr {min($ay0, $by0)}] [expr {max($ax1, $bx1)}] [expr {max($ay1, $by1)}]]
 }
 
 # The area of the picture goes to the middle of the well. An area larger
@@ -286,6 +310,20 @@ proc symbology::well::Place {path} {
     if {$area eq ""} {
         set area [list [expr {-$iw / 2}] [expr {-$ih / 2}] [expr {$iw / 2}] [expr {$ih / 2}]]
     }
+    set look [dict get $o -look]
+    if {$look eq ""} {set look $area}
+    # The marks of the pivot are a part of the area too: their gap, their
+    # length, and the halo.
+    set gap 6
+    set long 18
+    if {[dict get $o -pivot] ne ""} {
+        lassign [dict get $o -pivot] pvx pvy ex0 ey0 ex1 ey1
+        set reach [expr {$gap + $long + 3}]
+        set marks [list [expr {min($ex0, $pvx) - $reach}] [expr {min($ey0, $pvy) - $reach}] \
+            [expr {max($ex1, $pvx) + $reach}] [expr {max($ey1, $pvy) + $reach}]]
+        set area [Union $area $marks]
+        set look [Union $look $marks]
+    }
     lassign $area ax0 ay0 ax1 ay1
     set aw [expr {$ax1 - $ax0}]
     set ah [expr {$ay1 - $ay0}]
@@ -308,10 +346,21 @@ proc symbology::well::Place {path} {
         $c coords outline [expr {$px - $iw / 2 - 0.5}] [expr {$py - $ih / 2 - 0.5}] \
             [expr {$px + $iw / 2 + 0.5}] [expr {$py + $ih / 2 + 0.5}]
     }
+    if {[dict get $o -pivot] ne ""} {
+        set x [expr {$px + $pvx}]
+        set y [expr {$py + $pvy}]
+        set l [expr {$px + min($ex0, $pvx) - $gap}]
+        set r [expr {$px + max($ex1, $pvx) + $gap}]
+        set u [expr {$py + min($ey0, $pvy) - $gap}]
+        set d [expr {$py + max($ey1, $pvy) + $gap}]
+        foreach i {0 1 2 3} box [list [list [expr {$l - $long}] $y $l $y] [list $r $y [expr {$r + $long}] $y] \
+                [list $x [expr {$u - $long}] $x $u] [list $x $d $x [expr {$d + $long}]]] {
+            foreach tag {halo arm} {$c coords $tag$i {*}$box}
+        }
+        $c coords dot [expr {$x - 1.5}] [expr {$y - 1.5}] [expr {$x + 1.5}] [expr {$y + 1.5}]
+    }
     set scrolls [expr {$sx || $sy}]
     $c configure -scrollregion [list 0 0 $rw $rh] -takefocus $scrolls
-    set look [dict get $o -look]
-    if {$look eq ""} {set look $area}
     lassign $look lx0 ly0 lx1 ly1
     set x [expr {$px + ($lx0 + $lx1) / 2 - $vw / 2.0}]
     set y [expr {$py + ($ly0 + $ly1) / 2 - $vh / 2.0}]

@@ -38,8 +38,12 @@ proc drawtest::reset {} {
     settle
 }
 
+# The picture, with the marks of the pivot that the well draws.
 proc drawtest::bytes {} {
-    dict get [symbology::drawing::shown] bytes
+    set c $symbology::drawing::frame.view.main.well.c
+    set bytes [dict get [symbology::drawing::shown] bytes]
+    if {$bytes eq ""} {return ""}
+    return $bytes[lmap i [$c find withtag pivot] {$c coords $i}]
 }
 
 proc drawtest::key {w keysym {state 0}} {
@@ -216,6 +220,22 @@ test draw-1.9 {ten fast changes draw the last value, and not each value} -body {
 
 # ---- the limits -------------------------------------------------------------------
 
+test draw-1.10 {the anchor point can be off, and stays off after a reset} -body {
+    drawtest::item symbols BOYCAN11
+    set c $symbology::drawing::frame.view.main.well.c
+    set out [llength [$c find withtag pivot]]
+    foreach on {0 1} {
+        set symbology::drawing::B(pivot) $on
+        symbology::drawing::Flag symbol pivot
+        drawtest::settle
+        lappend out [llength [$c find withtag pivot]] [app::prefs get drawing.anchor]
+        symbology::drawing::reset symbol
+        drawtest::settle
+        lappend out [llength [$c find withtag pivot]]
+    }
+    set out
+} -cleanup {app::prefs set drawing.anchor 1; drawtest::reset} -result {9 0 0 0 9 1 9}
+
 test draw-2.1 {each pattern at each scale and ratio is a picture, with a note when a value is lower} -body {
     set bad {}
     set notes 0
@@ -306,6 +326,52 @@ test draw-2.6 {the dotted line is at the edge of the picture at each pixel ratio
     }
     set bad
 } -cleanup {drawtest::reset} -result {}
+
+test draw-2.7 {the marks of the pivot are around the symbol, and point at the pivot} -body {
+    set bad {}
+    foreach id {BOYCAN11 ACHARE02 AIRARE02P TOPMAR04} {
+        drawtest::item symbols $id
+        foreach {scale rotation} {1 0 3 0 2 30} {
+            symbology::drawing::set symbol scale $scale
+            symbology::drawing::set symbol rotation $rotation
+            drawtest::settle
+            set c $symbology::drawing::frame.view.main.well.c
+            lassign [$c coords picture] px py
+            lassign [symbology::params extent [dict get [symbology::drawing::shown] params] [engine::item symbol $id]] x0 y0 x1 y1
+            lassign [$c coords dot] a b
+            set x [expr {$a + 1.5 - $px}]
+            set y [expr {$b + 1.5 - $py}]
+            foreach i {0 1 2 3} side {x x y y} {
+                lassign [lmap v [$c coords arm$i] o [list $px $py $px $py] {expr {$v - $o}}] ax ay bx by
+                # On the axis of the pivot, and outside of the drawing.
+                set on [expr {$side eq "x" ? abs($ay - $y) < 0.01 && $ay == $by : abs($ax - $x) < 0.01 && $ax == $bx}]
+                set out [expr {max($ax, $bx) <= $x0 - 4 || min($ax, $bx) >= $x1 + 4 || max($ay, $by) <= $y0 - 4 || min($ay, $by) >= $y1 + 4}]
+                if {!$on || !$out} {lappend bad $id $scale $rotation $i $on $out}
+            }
+        }
+    }
+    set bad
+} -cleanup {drawtest::reset} -result {}
+
+test draw-2.8 {the marks of the anchor point can scroll into view for a large symbol} -body {
+    set out {}
+    foreach {id scale rotation} {DIAMOND1P 4 0 ACHRES51 8 45} {
+        drawtest::item symbols $id
+        symbology::drawing::set symbol scale $scale
+        symbology::drawing::set symbol rotation $rotation
+        drawtest::settle
+        set c $symbology::drawing::frame.view.main.well.c
+        lassign [$c cget -scrollregion] x0 y0 x1 y1
+        set in 1
+        foreach i {0 1 2 3} {
+            foreach {x y} [$c coords halo$i] {
+                if {$x < $x0 || $x > $x1 || $y < $y0 || $y > $y1} {set in 0}
+            }
+        }
+        lappend out $in
+    }
+    set out
+} -cleanup {drawtest::reset} -result {1 1}
 
 test draw-2.5 {an unknown item gives a message in the well} -body {
     symbology::shell::tab symbols
@@ -415,6 +481,26 @@ test draw-4.3 {the Grounds page has Usual and the six grounds, and a large pictu
         [dict get [symbology::groundpage::shown] ground] \
         [llength [$paths::groundwell find withtag picture]]
 } -cleanup drawtest::reset -result {{Usual: very shallow water, from a real chart} {{Land (LANDA)} {Intertidal (DEPIT)} {Very shallow water (DEPVS)} {Medium shallow water (DEPMS)} {Medium deep water (DEPMD)} {Deep water (DEPDW)}} DEPVS 1}
+
+test draw-4.9 {a symbol is in the middle of its small ground tile, and a pattern fills it} -constraints ground -body {
+    set out {}
+    foreach {tab id} {symbols BOYCAN11 patterns DRGARE01} {
+        drawtest::item $tab $id
+        drawtest::page grounds
+        set tile [lindex [winfo children $paths::groundtiles] 0]
+        set img [lindex [concat [$tile cget -image] [lmap c [winfo children $tile] {if {[catch {$c cget -image} i] || $i eq ""} continue; set i}]] 0]
+        set r [$img cget -density]
+        set w [expr {[image width $img] * $r}]
+        set h [expr {[image height $img] * $r}]
+        lassign [drawtest::drawn $img [engine::hex LANDA day]] x0 y0 x1 y1
+        if {$tab eq "symbols"} {
+            lappend out [expr {abs(($x0 + $x1) / 2.0 - $w / 2.0) < 0.1 * $w && abs(($y0 + $y1) / 2.0 - $h / 2.0) < 0.1 * $h}]
+        } else {
+            lappend out [expr {$x1 - $x0 > 0.8 * $w && $y1 - $y0 > 0.7 * $h}]
+        }
+    }
+    set out
+} -cleanup drawtest::reset -result {1 1}
 
 test draw-4.4 {each tile has its ground, and the item is on it} -body {
     set bad {}

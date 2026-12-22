@@ -38,7 +38,7 @@
 # This file is pure Tcl 8.6, with no Tk and no file I/O.
 
 namespace eval symbology::params {
-    namespace export table defaults clamp size need fit extent screen
+    namespace export table defaults clamp size need fit extent pivot screen
     variable screen 1
     namespace ensemble create
 
@@ -49,7 +49,7 @@ namespace eval symbology::params {
             {rotation Rotation deg 0 359 1 0}
             {box {Box size} px 64 1024 8 296}
             {ratio {Pixel ratio} x 1 4 1 1}
-            {pivot {Show the pivot point} {} 0 1 1 1}
+            {pivot {Show the anchor point} {} 0 1 1 1}
             {extent {Show the extent of the drawing} {} 0 1 1 0}
         }
         linestyle {
@@ -199,6 +199,17 @@ proc symbology::params::extent {d item {pivot 0}} {
         [tcl::mathfunc::max {*}$xs] [tcl::mathfunc::max {*}$ys]]
 }
 
+# The place of the pivot of a symbol in its picture, {X Y} in CSS px from
+# the middle of the picture.
+proc symbology::params::pivot {d item} {
+    if {![dict exists $item bounds] || [llength [dict get $item bounds]] != 4} {return {0 0}}
+    set d [clamp symbol $d]
+    lassign [dict get $item bounds] x0 y0 x1 y1
+    set k [expr {[dict get $item px_per_mm] * [dict get $d scale]}]
+    return [list [expr {-(min($x0, 0) + max($x1, 0)) / 2.0 * $k}] \
+        [expr {-(min($y0, 0) + max($y1, 0)) / 2.0 * $k}]]
+}
+
 # The width and the height of a line with its angle and curvature. The arc
 # is a parabola, and its height is the curvature times the length.
 proc symbology::params::LineExtent {d} {
@@ -231,7 +242,7 @@ proc symbology::params::size {kind d {item {}}} {
         symbol {
             set box [dict get $d box]
             lassign [extent $d $item 1] x0 y0 x1 y1
-            # The pen goes past the bounds, and the pivot cross has 4 px.
+            # The pen goes past the bounds.
             set pad [expr {4 + 2 * [dict get $d scale]}]
             set w [expr {2 * (max(-$x0, $x1) + $pad)}]
             set h [expr {2 * (max(-$y0, $y1) + $pad)}]

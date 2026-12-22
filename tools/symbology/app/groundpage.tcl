@@ -182,7 +182,8 @@ proc symbology::groundpage::Draw {} {
         # A symbol has its own extent, so its box and the empty part of the
         # picture do not make the well scroll.
         symbology::well::show $m.well $photo [engine::hex $token $palette] \
-            -area [expr {$kind eq "symbol" ? [dict get $last extent] : ""}]
+            -area [expr {$kind eq "symbol" ? [dict get $last extent] : ""}] \
+            -pivot [dict get $last pivot]
         set over [symbology::picture::over $token]
         ztk::accessible $m.well.c -name "$id at scale [dict get $last params scale], $palette palette, $over"
         set text "$id $over ($token), [engine::hex $token $palette] in the $palette palette."
@@ -239,8 +240,9 @@ proc symbology::groundpage::Tile {tile kind id params palette token} {
     $tile put $fill -to 0 0 $w $h
     if {![dict get $d ok]} return
     # The part of the picture that the tile shows, in device px.
-    set iw [image width $raw]
-    set ih [image height $raw]
+    # The size of a photo is in CSS px, and "copy" takes device px.
+    set iw [expr {[image width $raw] * $r}]
+    set ih [expr {[image height $raw] * $r}]
     set x [expr {round($iw / 2.0 + $cx * $r - $w / 2.0)}]
     set y [expr {round($ih / 2.0 + $cy * $r - $h / 2.0)}]
     set sx [expr {max(0, $x)}]

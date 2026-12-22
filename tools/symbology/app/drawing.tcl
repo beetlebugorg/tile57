@@ -81,6 +81,11 @@ proc symbology::drawing::values {kind} {
     variable params
     if {![dict exists $params $kind]} {
         dict set params $kind [symbology::params defaults $kind]
+        # The anchor point stays off for a person who turned it off, also
+        # after a reset and at the next start.
+        if {$kind eq "symbol"} {
+            dict set params symbol pivot [expr {![string is false -strict [app::prefs get drawing.anchor 1]]}]
+        }
     }
     return [dict get $params $kind]
 }
@@ -229,7 +234,7 @@ proc symbology::drawing::Controls {kind} {
     frame $c.reset -borderwidth 0
     ztk::class $c.reset add param
     ttk::button $c.reset.b -text "Reset" -command [list symbology::drawing::reset $kind]
-    ztk::tooltip $c.reset.b "The defaults of each parameter. The palette and the ground stay."
+    ztk::tooltip $c.reset.b "The defaults of each parameter. The palette, the ground, and the choice of the anchor point stay."
     pack $c.reset.b -side left
     Fill
 }
@@ -290,6 +295,7 @@ proc symbology::drawing::Typed {kind name} {
 proc symbology::drawing::Flag {kind name} {
     variable B
     set $kind $name $B($name)
+    if {$name eq "pivot"} {app::prefs set drawing.anchor $B($name)}
 }
 
 proc symbology::drawing::PaletteStep {dir} {
@@ -384,7 +390,8 @@ proc symbology::drawing::Draw {} {
     ::set note [string trim "[dict get $last note] [dict get $last hint]"]
     if {[dict get $last ok]} {
         symbology::well::show $m.well $photo [engine::hex $token $palette] \
-            -outline [expr {$kind in {symbol pattern}}] -look [dict get $last extent]
+            -outline [expr {$kind in {symbol pattern}}] -look [dict get $last extent] \
+            -pivot [dict get $last pivot]
         ztk::accessible $m.well.c -name "$id at scale [dict get $last params scale], $palette palette, [symbology::picture::over $token]"
         $m.facts configure -text [Facts $kind $id $last]
     } else {
@@ -405,7 +412,7 @@ proc symbology::drawing::Facts {kind id d} {
     switch -- $kind {
         symbol {
             lassign [dict get $item bounds] x0 y0 x1 y1
-            ::set text [format "%.1f x %.1f mm, %d x %d px at scale %s. The extent about the pivot is %s to %s mm across and %s to %s mm down." \
+            ::set text [format "%.1f x %.1f mm, %d x %d px at scale %s. The extent about the anchor point is %s to %s mm across and %s to %s mm down." \
                 [expr {$x1 - $x0}] [expr {$y1 - $y0}] \
                 [expr {round(($x1 - $x0) * $ppm * $scale)}] \
                 [expr {round(($y1 - $y0) * $ppm * $scale)}] $scale $x0 $x1 $y0 $y1]

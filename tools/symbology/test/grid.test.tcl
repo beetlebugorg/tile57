@@ -134,6 +134,25 @@ test grid-1.1 {create checks its options} -body {
     1 {bad option "-size": must be -command, -kind, -palette, or -ratio} \
     1 {bad ratio "9": must be a number from 1 to 4} 0]
 
+test grid-1.7 {the columns are in the middle of the list, and the last row starts at the left} -body {
+    set out {}
+    foreach width {1280 900 500 130} {
+        set g [gridtest::window pattern]
+        symbology::grid::items $g [engine::list pattern]
+        wm geometry .gt ${width}x800
+        update
+        update
+        set tiles [winfo children $g]
+        set y0 [winfo y [lindex $tiles 0]]
+        set row [lmap w $tiles {if {[winfo y $w] != $y0} continue; set w}]
+        set left [winfo x [lindex $row 0]]
+        set right [expr {[winfo width $g] - [winfo x [lindex $row end]] - [winfo width [lindex $row end]]}]
+        set last [lindex [lsort -integer [lmap w $tiles {if {[winfo y $w] != [winfo y [lindex $tiles end]]} continue; winfo x $w}]] 0]
+        lappend out [expr {[llength $row] == [llength $tiles] || abs($left - $right) <= 1}] [expr {$last == $left}]
+    }
+    set out
+} -cleanup {destroy .gt} -result {1 1 1 1 1 1 1 1}
+
 test grid-1.2 {the 725 symbols: one tile for each, named PATH.t_ID} -body {
     set g [gridtest::window symbol]
     set items [engine::list symbol]
