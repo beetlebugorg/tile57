@@ -370,9 +370,12 @@ pub const portray = struct {
     /// The options of `feature`: the folder of the rule files ("" is the
     /// embedded catalogue), and `trace`, the rule trace of each feature.
     pub const Options = mod.Options;
-    /// The portrayal of one described feature: its S-101 class, its
-    /// instruction stream, its display items, and its rule trace when
-    /// `Options.trace` is set.
+    /// One attribute of the S-101 view of a feature: a simple attribute and
+    /// its values, or a complex attribute and its instances.
+    pub const Attribute = mod.Attribute;
+    /// The portrayal of one described feature: its S-101 class and
+    /// attributes, its instruction stream, its display items, and its rule
+    /// trace when `Options.trace` is set.
     pub const FeatureResult = mod.FeatureResult;
     /// The time of each step of `feature` in nanoseconds: write, parse,
     /// adapt, rules, and the total.
