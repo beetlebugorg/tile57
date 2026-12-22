@@ -849,3 +849,17 @@ test "a gate shows the height and the width of its open passage" {
         try std.testing.expectEqualStrings("V.clr op 21.5|H.clr op 24.0", got.texts);
     }
 }
+
+test "an anchorage or an anchor berth with CATACH 8 is a mooring area for small craft" {
+    try expectClasses(&.{
+        .{ "ACHARE", 1, "CATACH=8", "MooringArea", "BOYMOR02" },
+        .{ "ACHARE", 3, "CATACH=8", "MooringArea", "BOYMOR51" },
+        .{ "ACHBRT", 3, "CATACH=8", "MooringArea", "BOYMOR51" },
+        .{ "ACHARE", 3, "CATACH=7", "AnchorageArea", "ACHARE51" },
+        .{ "ACHARE", 3, "", "AnchorageArea", "ACHARE51" },
+    });
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const berth = try shownOf(arena.allocator(), "ACHBRT", 1, "CATACH=7", .{});
+    try std.testing.expectEqualStrings("AnchorBerth", berth.class);
+}
