@@ -87,3 +87,11 @@ test search-colour-id-before-description {
     set r [unit::find depdw]
     check {[lsearch $r DEPDW] < [lsearch $r LANDA]}
 }
+
+test search-near {
+    set ids {ACHARE02 BOYCAN01 BOYCAN10 BOYCAR01 BOYLAT13 BCNCAR01}
+    equal [symbology::search near BOYCANXX $ids] {BOYCAN01 BOYCAN10 BOYCAR01} "the longest common start first"
+    equal [symbology::search near boycan1 $ids 1] {BOYCAN10} "no regard to case"
+    equal [symbology::search near NOPE $ids] {} "no common start"
+    equal [symbology::search near "" $ids] {} "an empty ID"
+}
