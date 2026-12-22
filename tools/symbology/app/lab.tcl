@@ -1873,7 +1873,15 @@ proc symbology::lab::EffectText {class a} {
         }
         with {return "Only with $with"}
         wait {return " "}
-        read {return "No visible effect found"}
+        read {
+            # A sector needs its two limits, and the job changes one value
+            # of another attribute at a time.
+            set pair [string map {SECTR1 SECTR2 SECTR2 SECTR1} [expr {$a in {SECTR1 SECTR2} ? $a : ""}]]
+            if {$pair ne "" && [symbology::labmodel::value [symbology::labmodel::get sel] $pair] eq ""} {
+                return "Only with $pair"
+            }
+            return "No visible effect found"
+        }
         none {
             if {![dict exists [Schema $class] attributes $a]} {return "Not in the drawing"}
             return "In the spec, not in the drawing"
