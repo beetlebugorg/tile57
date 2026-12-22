@@ -1,26 +1,33 @@
-//! The spec runner: it runs the engine-neutral test cases of spec/ against
-//! tile57, in the ztcl interpreter.
+//! The spec runner: it runs the engine-neutral test cases of the spec
+//! suite against tile57, in the ztcl interpreter.
+//!
+//! The suite is a repository of its own. The runner finds it with
+//! --suite DIR, else with the environment variable TILE57_SPEC_SUITE, else
+//! in the folder spec-suite/ of the working folder. With no suite, it
+//! prints one line and exits with 0.
 //!
 //! The layers, from the bottom:
 //!
 //! 1. The `tile57::` package of bindings/tcl: native commands that call the
 //!    Zig API of tile57 (src/tile57.zig), with a small Tcl part.
 //! 2. The adapter (tools/spec/adapter/tile57.tcl): it maps the verbs of the
-//!    adapter contract (spec/ADAPTER.md) to `tile57::`, and gives the results
-//!    in the terms of the specifications.
-//! 3. The DSL (spec/lib/spec.tcl) and the cases (spec/**/*.tcl): these name
-//!    no engine.
+//!    adapter contract (ADAPTER.md of the suite) to `tile57::`, and gives
+//!    the results in the terms of the specifications.
+//! 3. The DSL (lib/spec.tcl of the suite) and the cases (the other *.tcl
+//!    files of the suite): these name no engine.
 //!
 //! Each spec file runs in a new interpreter with compute and memory limits
 //! and no capability: no file, channel, exec, or network command. The
 //! native commands read only the cells below the cell folders and the spec
-//! data root.
+//! data root. The cell folders are, in order: cells/ and cells/gen/ of the
+//! suite, the data root, and each --cells DIR.
 //!
 //! With --adapter exec:CMD, the adapter is a program in another process
-//! (spec/ADAPTER.md): tools/spec/adapter/exec.tcl sends each verb to it as
-//! one JSON line. With --build CMD, each build runs `CMD CELL OUTDIR` first.
+//! (ADAPTER.md of the suite): tools/spec/adapter/exec.tcl sends each verb to
+//! it as one JSON line. With --build CMD, each build runs `CMD CELL OUTDIR`
+//! first.
 //!
-//! Usage: spec [--json] [--adapter tile57|maplibre|exec:CMD] [--build CMD] [--data DIR] [FILE|DIR]...
+//! Usage: tile57-spec [--json] [--suite DIR] [--cells DIR]... [--adapter tile57|maplibre|exec:CMD] [--build CMD] [--data DIR] [FILE|DIR]...
 
 const std = @import("std");
 const ztcl = @import("ztcl");
@@ -41,8 +48,10 @@ const COMPUTE_LIMIT: u64 = 2_000_000_000;
 /// The heap of the interpreter of one spec file.
 const MEM_LIMIT: usize = 256 << 20;
 
-/// The folders that `cell NAME` looks in, below the repo root, in order.
-const CELL_DIRS = [_][]const u8{ "spec/cells", "bindings/go/testdata" };
+/// The top folders of the suite that hold no cases.
+const SUITE_SKIP = [_][]const u8{ "lib", "cells", "lint", "bin", "test" };
+
+const USAGE = "usage: tile57-spec [--json] [--suite DIR] [--cells DIR]... [--adapter tile57|maplibre|exec:CMD] [--build CMD] [--data DIR] [FILE|DIR]...\n";
 
 const Status = enum { pass, fail, skip, na };
 
@@ -100,6 +109,12 @@ fn readOk(ctx: ?*anyopaque, real: []const u8) bool {
 
 fn realPath(st: *State, path: []const u8) ?[]const u8 {
     return std.Io.Dir.cwd().realPathFileAlloc(st.io, path, st.gpa) catch null;
+}
+
+fn isDir(st: *State, path: []const u8) bool {
+    var dir = std.Io.Dir.cwd().openDir(st.io, path, .{}) catch return false;
+    dir.close(st.io);
+    return true;
 }
 
 fn strVal(it: *Interp, s: []const u8) Error!Value {
@@ -230,9 +245,9 @@ fn marinerJson(it: *Interp, v: Value) Error![]const u8 {
 /// The line limit of one JSON response.
 const LINE_MAX: usize = 16 << 20;
 
-/// An adapter program (spec/ADAPTER.md, "An adapter in another process"). It
-/// runs for the whole run: one JSON request goes to its stdin for each line,
-/// and one JSON response comes back on its stdout.
+/// An adapter program (ADAPTER.md of the suite, "An adapter in another
+/// process"). It runs for the whole run: one JSON request goes to its stdin
+/// for each line, and one JSON response comes back on its stdout.
 const Exec = struct {
     child: std.process.Child,
     w: std.Io.File.Writer,
@@ -363,8 +378,8 @@ fn execEnsureBuilt(it: *Interp, st: *State, ex: *Exec) Error!void {
     ex.sent = st.dupe(key) catch return error.OutOfMemory;
 }
 
-/// `adapter::_exec VERB ?ARG ...?`: one verb of spec/ADAPTER.md, sent to
-/// the adapter program. `levels` and `fields` come from the handshake.
+/// `adapter::_exec VERB ?ARG ...?`: one verb of ADAPTER.md of the suite,
+/// sent to the adapter program. `levels` and `fields` come from the handshake.
 /// `build` names the cell, and `mariner` sets the settings: the build
 /// request goes out at the next question.
 fn cmdExec(it: *Interp, argv: []const Value, _: ?*Cmd) Error!Value {
@@ -496,8 +511,8 @@ fn readText(st: *State, path: []const u8) ![]u8 {
 }
 
 /// Collects the spec files below `path` (a file, or a folder walked for
-/// *.tcl outside lib/), sorted.
-fn collect(st: *State, path: []const u8, out: *std.ArrayList([]const u8)) !void {
+/// *.tcl outside lib/ and outside the top folders `skip`), sorted.
+fn collect(st: *State, path: []const u8, skip: []const []const u8, out: *std.ArrayList([]const u8)) !void {
     var dir = std.Io.Dir.cwd().openDir(st.io, path, .{ .iterate = true }) catch {
         try out.append(st.gpa, try st.dupe(path));
         return;
@@ -510,6 +525,10 @@ fn collect(st: *State, path: []const u8, out: *std.ArrayList([]const u8)) !void 
     while (try walker.next(st.io)) |e| {
         if (e.kind != .file or !std.mem.endsWith(u8, e.path, ".tcl")) continue;
         if (std.mem.startsWith(u8, e.path, "lib/") or std.mem.indexOf(u8, e.path, "/lib/") != null) continue;
+        const top = e.path[0 .. std.mem.indexOfScalar(u8, e.path, '/') orelse 0];
+        if (for (skip) |x| {
+            if (std.mem.eql(u8, top, x)) break true;
+        } else false) continue;
         try found.append(st.gpa, try std.fs.path.join(st.gpa, &.{ path, e.path }));
     }
     std.mem.sort([]const u8, found.items, {}, struct {
@@ -605,6 +624,8 @@ pub fn main(init: std.process.Init) !void {
     var adapter: []const u8 = "tile57";
     var data: ?[]const u8 = init.environ_map.get("TILE57_SPEC_DATA");
     var build_cmd: ?[]const u8 = null;
+    var suite_arg: ?[]const u8 = null;
+    var cells = std.ArrayList([]const u8).empty;
     var paths = std.ArrayList([]const u8).empty;
     var i: usize = 1;
     while (i < args.len) : (i += 1) {
@@ -620,8 +641,14 @@ pub fn main(init: std.process.Init) !void {
         } else if (std.mem.eql(u8, a, "--data") and i + 1 < args.len) {
             i += 1;
             data = args[i];
+        } else if (std.mem.eql(u8, a, "--suite") and i + 1 < args.len) {
+            i += 1;
+            suite_arg = args[i];
+        } else if (std.mem.eql(u8, a, "--cells") and i + 1 < args.len) {
+            i += 1;
+            try cells.append(gpa, args[i]);
         } else if (std.mem.startsWith(u8, a, "-")) {
-            std.debug.print("usage: spec [--json] [--adapter tile57|maplibre|exec:CMD] [--build CMD] [--data DIR] [FILE|DIR]...\n", .{});
+            std.debug.print(USAGE, .{});
             std.process.exit(2);
         } else try paths.append(gpa, a);
     }
@@ -633,6 +660,16 @@ pub fn main(init: std.process.Init) !void {
     }
     if (build_cmd != null and exec_cmd == null and !is_ml) {
         std.debug.print("error: --build is for an external adapter; the tile57 adapter builds in the same process\n", .{});
+        std.process.exit(2);
+    }
+    // The suite: --suite DIR, else TILE57_SPEC_SUITE, else ./spec-suite.
+    const env_suite = init.environ_map.get("TILE57_SPEC_SUITE");
+    const suite: []const u8 = suite_arg orelse if (env_suite != null and env_suite.?.len > 0) env_suite.? else if (isDir(&st, "spec-suite")) "spec-suite" else {
+        std.debug.print("tile57-spec: no spec suite. Give --suite DIR, set TILE57_SPEC_SUITE, or clone the suite to ./spec-suite.\n", .{});
+        std.process.exit(0);
+    };
+    if (!isDir(&st, suite)) {
+        std.debug.print("error: no spec suite folder \"{s}\"\n", .{suite});
         std.process.exit(2);
     }
     if (exec_cmd != null or is_ml) {
@@ -664,14 +701,19 @@ pub fn main(init: std.process.Init) !void {
         st.ml = ml;
     }
     defer if (st.ex) |ex| stopExec(&st, ex);
-    if (paths.items.len == 0) try paths.append(gpa, "spec");
     // The default data root is spec-data/ at the repo root, when it is there.
     if (data == null) {
         std.Io.Dir.cwd().access(io, "spec-data", .{}) catch {};
         if (realPath(&st, "spec-data")) |_| data = "spec-data";
     }
 
-    for (CELL_DIRS) |d| if (realPath(&st, d)) |r| {
+    // The cell folders, in order: SUITE/cells, SUITE/cells/gen, the data
+    // root, and each --cells DIR. Each one is a read root.
+    const suite_cells = [_][]const u8{
+        try std.fs.path.join(gpa, &.{ suite, "cells" }),
+        try std.fs.path.join(gpa, &.{ suite, "cells", "gen" }),
+    };
+    for (suite_cells) |d| if (realPath(&st, d)) |r| {
         try st.cell_dirs.append(gpa, r);
         try st.read_roots.append(gpa, r);
     };
@@ -680,15 +722,35 @@ pub fn main(init: std.process.Init) !void {
         try st.read_roots.append(gpa, r);
         try st.cell_dirs.append(gpa, r);
     };
+    for (cells.items) |d| if (realPath(&st, d)) |r| {
+        try st.cell_dirs.append(gpa, r);
+        try st.read_roots.append(gpa, r);
+    };
 
     tile57.portray.setQuiet(true);
-    const prelude_tile57 = [_][]const u8{ "spec/lib/spec.tcl", "tools/spec/adapter/tile57.tcl" };
-    const prelude_exec = [_][]const u8{ "spec/lib/spec.tcl", "tools/spec/adapter/exec.tcl" };
-    const prelude_ml = [_][]const u8{ "spec/lib/spec.tcl", "tools/spec/adapter/maplibre.tcl" };
-    const prelude: []const []const u8 = if (st.ex != null) &prelude_exec else if (st.ml != null) &prelude_ml else &prelude_tile57;
+    // The prelude: the DSL of the suite (lib/spec.tcl, then lib/cell.tcl
+    // when it is there), then the files of the adapter.
+    var prelude = std.ArrayList([]const u8).empty;
+    try prelude.append(gpa, try std.fs.path.join(gpa, &.{ suite, "lib", "spec.tcl" }));
+    const cell_tcl = try std.fs.path.join(gpa, &.{ suite, "lib", "cell.tcl" });
+    if (std.Io.Dir.cwd().access(io, cell_tcl, .{})) |_| try prelude.append(gpa, cell_tcl) else |_| {}
+    const adapter_files: []const []const u8 = if (st.ex != null)
+        &.{"tools/spec/adapter/exec.tcl"}
+    else if (st.ml != null)
+        &.{"tools/spec/adapter/maplibre.tcl"}
+    else
+        &.{"tools/spec/adapter/tile57.tcl"};
+    try prelude.appendSlice(gpa, adapter_files);
+    // A FILE|DIR is a path from the working folder, else below the suite.
+    // With none: each case of the suite.
     var files = std.ArrayList([]const u8).empty;
-    for (paths.items) |p| try collect(&st, p, &files);
-    for (files.items) |f| try runFile(&st, prelude, f, json);
+    if (paths.items.len == 0) try collect(&st, suite, &SUITE_SKIP, &files);
+    for (paths.items) |p| {
+        const below = try std.fs.path.join(gpa, &.{ suite, p });
+        const found = if (std.Io.Dir.cwd().access(io, p, .{})) |_| p else |_| if (std.Io.Dir.cwd().access(io, below, .{})) |_| below else |_| p;
+        try collect(&st, found, &.{}, &files);
+    }
+    for (files.items) |f| try runFile(&st, prelude.items, f, json);
 
     const sums = try summarize(&st);
     var failed = false;

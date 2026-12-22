@@ -1,8 +1,10 @@
-# The cases of the test of the exec adapter. Run them with the fake adapter
-# program:
+# The cases of the test of the exec adapter. They read the DSL from the
+# suite. The cell US5MD1MC.000 is a sample chart of the repository.
+# Run them with the fake adapter program:
 #
 #   zig build spec -- --adapter "exec:tclsh tools/spec/test/fake-adapter.tcl" \
-#       --build tools/spec/test/fake-build.sh tools/spec/test/exec-cases.tcl
+#       --build tools/spec/test/fake-build.sh --suite DIR \
+#       --cells bindings/go/testdata tools/spec/test/exec-cases.tcl
 #
 # The first three cases and the case "no tile57" pass. The last case needs the question ids, which
 # the fake adapter does not answer, so it is n/a.

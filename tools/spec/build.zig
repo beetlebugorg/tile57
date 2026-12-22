@@ -1,5 +1,5 @@
 //! The build of the spec runner. The root build.zig runs it for
-//! `zig build spec -- [FILE|DIR]... [--json]`.
+//! `zig build spec -- [--suite DIR] [--cells DIR]... [FILE|DIR]... [--json]`.
 
 const std = @import("std");
 
@@ -65,7 +65,8 @@ pub fn build(b: *std.Build) void {
     }
     b.installArtifact(exe);
     const run = b.addRunArtifact(exe);
-    // The cases, the cell folders, and the DSL are below the repo root.
+    // The runner works from the repo root: the adapter files are below
+    // tools/spec/, and the default suite is ./spec-suite.
     run.setCwd(b.path("../.."));
     run.addPassthruArgs();
     run_step.dependOn(&run.step);
