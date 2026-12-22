@@ -339,6 +339,11 @@ fn hasListVal(csv: []const u8, want: i64) bool {
     return false;
 }
 
+/// Whether LIGHTS feature `f` marks a direction to steer (CATLIT 1).
+fn isDirectional(f: s57.Feature) bool {
+    return hasListVal(attrTrim(f, s57.ATTR_CATLIT), 1);
+}
+
 /// S-101 light class for an S-57 LIGHTS feature (port of complex.go resolveLightClass):
 /// two sector limits OR a directional light -> LightSectored (sector legs/arcs +
 /// directional characters); air obstruction / fog detector -> their dedicated rules;
@@ -347,7 +352,7 @@ fn resolveLightClass(f: s57.Feature) []const u8 {
     if (attrTrim(f, s57.ATTR_SECTR1).len > 0 and attrTrim(f, s57.ATTR_SECTR2).len > 0)
         return "LightSectored";
     const catlit = attrTrim(f, s57.ATTR_CATLIT);
-    if (hasListVal(catlit, 1)) return "LightSectored"; // directional function
+    if (isDirectional(f)) return "LightSectored"; // directional function
     if (hasListVal(catlit, 6)) return "LightAirObstruction";
     if (hasListVal(catlit, 7)) return "LightFogDetector";
     return "LightAllAround";
@@ -615,8 +620,7 @@ fn buildLightSectors(a: std.mem.Allocator, children: *std.ArrayList(ChildEntry),
     const sectr2 = attrTrim(f, s57.ATTR_SECTR2);
     const orient = attrTrim(f, s57.ATTR_ORIENT);
     const sectored = sectr1.len > 0 and sectr2.len > 0;
-    const directional = hasListVal(attrTrim(f, s57.ATTR_CATLIT), 1) and orient.len > 0;
-    if (!sectored and !directional) return;
+    if (!sectored and !isDirectional(f)) return;
 
     var sc = NodeBuilder{ .a = a };
     try sc.addSimple("lightCharacteristic", attrTrim(f, s57.ATTR_LITCHR));
@@ -640,6 +644,8 @@ fn buildLightSectors(a: std.mem.Allocator, children: *std.ArrayList(ChildEntry),
         try sl.addChild("sectorLimitTwo", two.build());
         try ls.addChild("sectorLimit", sl.build());
     } else { // directional
+        // The orientation complex is mandatory. A light with no ORIENT has it
+        // with no value, and the rule then draws the question mark.
         var dc = NodeBuilder{ .a = a };
         var o = NodeBuilder{ .a = a };
         try o.addSimple("orientationValue", orient);

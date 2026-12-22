@@ -511,3 +511,34 @@ test "each rhythm of a light has its own signal group" {
         );
     }
 }
+
+/// The portrayal of lights at one point, one light for each entry of `lights`.
+/// An entry has pairs of an attribute acronym and its value.
+fn lightsAtOnePoint(a: std.mem.Allocator, lights: []const []const [2][]const u8) !portray.Result {
+    portray.setQuiet(true);
+    var b = try write.Builder.init(std.testing.allocator, .{ .dsnm = "TEST04.000", .isdt = "20261222", .params = .{ .cscl = 12000 } });
+    defer b.deinit();
+    for (lights) |pairs| {
+        const attrs = try a.alloc(s57.Attr, pairs.len);
+        for (pairs, attrs) |p, *at| at.* = .{ .code = try b.attributeCode(p[0]), .value = p[1] };
+        _ = try b.point(try b.objectCode("LIGHTS"), .{ .lon = -76.47, .lat = 38.95 }, attrs);
+    }
+    return portray.feature(a, b.cell(), .{}, .{});
+}
+
+/// Whether the instruction stream of `f` has the text `want`.
+fn draws(f: anytype, want: []const u8) !bool {
+    return std.mem.indexOf(u8, f.instructions orelse return error.NoStream, want) != null;
+}
+
+test "a directional light with no ORIENT shows the question mark" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const r = try lightsAtOnePoint(arena.allocator(), &.{
+        &.{ .{ "CATLIT", "1" }, .{ "COLOUR", "1" }, .{ "LITCHR", "1" }, .{ "VALNMR", "5" } },
+    });
+    try std.testing.expectEqualStrings("LightSectored", r.features[0].s101_class);
+    try std.testing.expectEqualStrings("QUESMRK1", (try only(r.features[0].items, .symbol)).id);
+    try std.testing.expectEqualStrings("F W 5M", (try only(r.features[0].items, .text)).id);
+    try std.testing.expect(!try draws(r.features[0], "AugmentedRay:"));
+}
