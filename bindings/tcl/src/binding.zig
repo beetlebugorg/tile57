@@ -71,6 +71,7 @@ const Error = ztcl.interp.Error;
 const Cmd = ztcl.interp.Cmd;
 const s57 = tile57.formats.s57;
 const catalogue = tile57.formats.s101.catalogue;
+const adapter = tile57.formats.s101.adapter;
 const Mariner = tile57.Mariner;
 
 /// The Tcl part of the package.
@@ -346,12 +347,22 @@ fn primName(p: u8) []const u8 {
     };
 }
 
+/// The S-57 acronym of a class. The portrayal catalogue does not have the
+/// collection classes (C_AGGR, C_ASSO, C_STAC).
+fn acronymOf(objl: u16) ?[]const u8 {
+    if (catalogue.acronymByObjl(objl)) |c| return c;
+    for (s57.write.extra_objects) |e| if (e[0] == objl) return e[1];
+    return null;
+}
+
 fn className(it: *Interp, f: s57.Feature) Error![]const u8 {
-    if (catalogue.acronymByObjl(f.objl)) |c| return c;
+    if (acronymOf(f.objl)) |c| return c;
     return std.fmt.allocPrint(it.alloc(), "?{d}", .{f.objl});
 }
 
-/// The attributes of a feature as a flat list ACRONYM VALUE ...
+/// The attributes of a feature as a flat list ACRONYM VALUE ... An attribute
+/// that the chart gives with no value (not known, S-57 Part 3, 2.1) has the
+/// value "".
 fn attrList(it: *Interp, f: s57.Feature) Error!Value {
     var items = std.ArrayList(Value).empty;
     for (f.attrs) |at| {
@@ -555,7 +566,7 @@ fn cmdChart(it: *Interp, argv: []const Value, _: ?*Cmd) Error!Value {
         const want: ?[]const u8 = if (argv.len > 3) try it.str(argv[3]) else null;
         var items = std.ArrayList(Value).empty;
         for (cell.features, 0..) |f, i| {
-            if (want) |w| if (!std.mem.eql(u8, catalogue.acronymByObjl(f.objl) orelse "", w)) continue;
+            if (want) |w| if (!std.mem.eql(u8, acronymOf(f.objl) orelse "", w)) continue;
             try items.append(it.alloc(), .{ .int = @intCast(i) });
         }
         return listVal(it, items.items);
@@ -613,7 +624,8 @@ fn cmdChart(it: *Interp, argv: []const Value, _: ?*Cmd) Error!Value {
     }
     if (std.mem.eql(u8, op, "at")) {
         // at ID LON LAT ZOOM: the indexes of the features that the display
-        // shows at the position, each feature one time.
+        // shows at the position, each feature one time. The topmark of a buoy
+        // or a beacon comes after it: the display draws the two as one.
         if (argv.len != 6) return it.wrongArgs("tile57::_chart at id lon lat zoom");
         const lon = try it.real(argv[3]);
         const lat = try it.real(argv[4]);
@@ -623,7 +635,11 @@ fn cmdChart(it: *Interp, argv: []const Value, _: ?*Cmd) Error!Value {
         var items = std.ArrayList(Value).empty;
         for (hits) |hit| {
             const fi = hit.feature orelse continue;
-            if (fi < cell.features.len) try items.append(it.alloc(), .{ .int = fi });
+            if (fi >= cell.features.len) continue;
+            try items.append(it.alloc(), .{ .int = fi });
+            for (cell.features, 0..) |t, ti| {
+                if (adapter.isTopmarkOf(cell, t, cell.features[fi])) try items.append(it.alloc(), .{ .int = @intCast(ti) });
+            }
         }
         return listVal(it, items.items);
     }
@@ -701,6 +717,41 @@ test "at: two features with the same attributes each give their own index" {
     try std.testing.expectEqualStrings("2 3", try evalOk(&it, "$c features OBSTRN"));
     try std.testing.expectEqualStrings("0 2", try evalOk(&it, "lsort [$c at 10.005 50.005 15]"));
     try std.testing.expectEqualStrings("1 3", try evalOk(&it, "lsort [$c at 10.015 50.005 15]"));
+    _ = try evalOk(&it, "$c close");
+}
+
+test "the features keep unknown values, topmarks, and collections" {
+    const a = std.testing.allocator;
+    var b = try tile57.enc.Builder.init(a, .{ .dsnm = "KEEP01.000", .params = .{ .cscl = 12000 } });
+    defer b.deinit();
+    _ = try b.area(try b.objectCode("DEPARE"), &.{&box(10.00, 10.02)}, &.{
+        .{ .code = try b.attributeCode("DRVAL1"), .value = "" },
+        .{ .code = try b.attributeCode("DRVAL2"), .value = "30" },
+    });
+    // Two buoys. Only the first one has a topmark.
+    for ([_]f64{ 10.005, 10.015 }) |lon| _ = try b.point(try b.objectCode("BOYSPP"), .{ .lon = lon, .lat = 50.005 }, &.{
+        .{ .code = try b.attributeCode("BOYSHP"), .value = "4" },
+        .{ .code = try b.attributeCode("COLOUR"), .value = "6" },
+    });
+    _ = try b.point(try b.objectCode("TOPMAR"), .{ .lon = 10.005, .lat = 50.005 }, &.{.{ .code = try b.attributeCode("TOPSHP"), .value = "7" }});
+    _ = try b.noGeometry(try b.objectCode("C_AGGR"), &.{.{ .code = try b.attributeCode("OBJNAM"), .value = "Range" }});
+    const bytes = try b.write(a, null);
+    defer a.free(bytes);
+    const open = try std.fmt.allocPrint(a, "set c [tile57::chart open -bytes [binary decode hex {x}]]", .{bytes});
+    defer a.free(open);
+
+    var it: Interp = undefined;
+    try it.init(a);
+    defer it.deinit();
+    try register(&it, .{ .io = std.testing.io, .gpa = a });
+    defer unregister(&it);
+    _ = try evalOk(&it, open);
+    try std.testing.expectEqualStrings("DRVAL1 {} DRVAL2 30", try evalOk(&it, "set d [dict get [$c feature 0] attrs]; list DRVAL1 [dict get $d DRVAL1] DRVAL2 [dict get $d DRVAL2]"));
+    try std.testing.expectEqualStrings("0 1 3", try evalOk(&it, "lsort [$c at 10.005 50.005 15]"));
+    try std.testing.expectEqualStrings("0 2", try evalOk(&it, "lsort [$c at 10.015 50.005 15]"));
+    try std.testing.expectEqualStrings("class TOPMAR prim point attrs {TOPSHP 7}", try evalOk(&it, "$c feature 3"));
+    try std.testing.expectEqualStrings("4", try evalOk(&it, "$c features C_AGGR"));
+    try std.testing.expectEqualStrings("class C_AGGR prim none attrs {OBJNAM Range}", try evalOk(&it, "$c feature 4"));
     _ = try evalOk(&it, "$c close");
 }
 
