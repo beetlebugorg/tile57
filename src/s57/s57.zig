@@ -564,6 +564,7 @@ pub const ATTR_COLOUR: u16 = 75; // colour -> topmark.colour (and the simple `co
 pub const ATTR_CATLIT: u16 = 37; // category of light (1 directional, 6 air obstruction, 7 fog detector)
 pub const ATTR_CATMOR: u16 = 40; // category of mooring/warping facility -> MORFAC class routing
 pub const ATTR_CATCBL: u16 = 11; // category of cable -> categoryOfCable (4, 5 -> 10)
+pub const ATTR_CATPRA: u16 = 48; // category of production area -> also categoryOfOffshoreProductionArea
 pub const ATTR_CONRAD: u16 = 82; // radar conspicuous -> the boolean radarConspicuous
 pub const ATTR_CURVEL: u16 = 84; // current velocity (knots) -> speed.speedMaximum
 pub const ATTR_NATSUR: u16 = 113; // nature of surface (list) -> surfaceCharacteristics[].natureOfSurface
