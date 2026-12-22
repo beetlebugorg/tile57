@@ -622,6 +622,11 @@ fn resolveMooringClass(f: s57.Feature) ?[]const u8 {
     return if (catalogue.hasFeature(code)) code else null;
 }
 
+/// Whether the S-57 list value `csv` is the one value `want`.
+fn isOnlyVal(csv: []const u8, want: i64) bool {
+    return std.mem.indexOfScalar(u8, csv, ',') == null and firstListVal(csv) == want;
+}
+
 /// S-57 object class -> S-101 feature class, including the attribute-dependent
 /// aliases (LIGHTS, MORFAC, ADMARE, TSELNE/TSEZNE) and the meta classes (M_*);
 /// an unmapped class returns null. Port of complex.go resolveCode + resolveClass.
@@ -633,6 +638,15 @@ pub fn resolveClass(f: s57.Feature) ?[]const u8 {
         s57.OBJL_ADMARE => if (catalogue.hasFeature("AdministrationArea")) return "AdministrationArea",
         s57.OBJL_MORFAC => if (resolveMooringClass(f)) |code| return code,
         s57.OBJL_TSELNE, s57.OBJL_TSEZNE => if (catalogue.hasFeature("SeparationZoneOrLine")) return "SeparationZoneOrLine",
+
+        // One S-57 class, two S-101 classes: a value of the category gives the
+        // class of its own. S-101 removed the value from the first class, so
+        // the object must not stay there with no category. A primitive that the
+        // second class does not have stays in the first class: S-65 does not
+        // convert a line of foul ground, and an obstruction is the safe drawing.
+        s57.OBJL_OBSTRN => if (f.prim != 2 and isOnlyVal(attrTrim(f, s57.ATTR_CATOBS), 7)) return "FoulGround", // S-65 §6.2.2
+        s57.OBJL_LNDMRK => if (f.prim == 1 and isOnlyVal(attrTrim(f, s57.ATTR_CATLMK), 19)) return "WindTurbine", // S-65 §4.8.15
+        s57.OBJL_WEDKLP => if (f.prim != 2 and isOnlyVal(attrTrim(f, s57.ATTR_CATWED), 3)) return "Seagrass", // S-65 §7.2.2
 
         // CTRPNT (control point) has no S-101 class of its own; S-65 §4.3 re-models it
         // to Landmark (its categoryOfLandmark is synthesized from CATCTR in adaptCell).
