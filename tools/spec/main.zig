@@ -559,21 +559,24 @@ fn collect(st: *State, path: []const u8, skip: []const []const u8, out: *std.Arr
     try out.appendSlice(st.gpa, found.items);
 }
 
-fn evalText(it: *Interp, name: []const u8, text: []const u8) !void {
-    _ = it.eval(text) catch |e| {
-        if (e == error.TclError) {
-            const msg = it.str(it.result) catch "?";
-            const trace = if (it.getVar("::errorInfo")) |v| (it.str(v) catch "") else |_| "";
-            std.debug.print("error: {s}: {s}\n{s}\n", .{ name, msg, trace });
-        } else std.debug.print("error: {s}: {s}\n", .{ name, @errorName(e) });
-        return error.ScriptFailed;
-    };
+/// Stops the run with exit status 2 and one line on stderr: a file of the
+/// prelude or a case file that does not load, or a run with no case.
+fn stop(st: *State, comptime fmt: []const u8, args: anytype) noreturn {
+    std.debug.print("error: " ++ fmt ++ "\n", args);
+    if (st.ex) |ex| stopExec(st, ex);
+    if (st.tmp.len > 0) std.Io.Dir.cwd().deleteTree(st.io, st.tmp) catch {};
+    std.process.exit(2);
 }
 
-fn evalFile(it: *Interp, st: *State, path: []const u8) !void {
-    const text = try readText(st, path);
-    defer st.gpa.free(text);
-    try evalText(it, path, text);
+/// Runs the script `text` of the file `name`. A script error outside a case
+/// stops the run: the file does not load.
+fn evalText(it: *Interp, st: *State, name: []const u8, text: []const u8) void {
+    _ = it.eval(text) catch |e| {
+        if (e != error.TclError) stop(st, "{s} does not load: {s}", .{ name, @errorName(e) });
+        const msg = it.str(it.result) catch "?";
+        const line = msg[0 .. std.mem.indexOfScalar(u8, msg, '\n') orelse msg.len];
+        stop(st, "{s} does not load: {s}", .{ name, line });
+    };
 }
 
 fn runFile(st: *State, prelude: []const Source, path: []const u8, json: bool) !void {
@@ -597,10 +600,10 @@ fn runFile(st: *State, prelude: []const Source, path: []const u8, json: bool) !v
     try it.register("adapter::_exec", cmdExec);
     try it.register("adapter::_ml", cmdMl);
     const before = st.outcomes.items.len;
-    for (prelude) |p| evalText(&it, p.name, p.text) catch return;
-    evalFile(&it, st, path) catch {
-        try st.outcomes.append(st.gpa, .{ .file = st.file, .suite = "-", .clause = "-", .title = "the file", .source = "", .status = .fail, .message = "the file did not run" });
-    };
+    for (prelude) |p| evalText(&it, st, p.name, p.text);
+    const text = readText(st, path) catch |e| stop(st, "{s} does not load: {s}", .{ path, @errorName(e) });
+    defer st.gpa.free(text);
+    evalText(&it, st, path, text);
     if (!json) for (st.outcomes.items[before..]) |o| printLine(o);
 }
 
@@ -716,7 +719,13 @@ pub fn main(init: std.process.Init) !void {
     }
     // The suite: --suite DIR, else TILE57_SPEC_SUITE, else ./spec-suite.
     const env_suite = init.environ_map.get("TILE57_SPEC_SUITE");
+    // With no suite and no FILE, the run has no case to run: one line and
+    // exit status 0. A FILE needs the DSL of a suite.
     const suite: []const u8 = suite_arg orelse if (env_suite != null and env_suite.?.len > 0) env_suite.? else if (isDir(&st, "spec-suite")) "spec-suite" else {
+        if (paths.items.len > 0) {
+            std.debug.print("error: no spec suite for the files: give --suite DIR, set TILE57_SPEC_SUITE, or clone the suite to ./spec-suite\n", .{});
+            std.process.exit(2);
+        }
         std.debug.print("tile57-spec: no spec suite. Give --suite DIR, set TILE57_SPEC_SUITE, or clone the suite to ./spec-suite.\n", .{});
         std.process.exit(0);
     };
@@ -784,10 +793,10 @@ pub fn main(init: std.process.Init) !void {
     // when it is there), then the file of the adapter.
     var prelude = std.ArrayList(Source).empty;
     const spec_tcl = try std.fs.path.join(gpa, &.{ suite, "lib", "spec.tcl" });
-    try prelude.append(gpa, .{ .name = spec_tcl, .text = try readText(&st, spec_tcl) });
+    try prelude.append(gpa, .{ .name = spec_tcl, .text = readText(&st, spec_tcl) catch |e| stop(&st, "{s} does not load: {s}", .{ spec_tcl, @errorName(e) }) });
     const cell_tcl = try std.fs.path.join(gpa, &.{ suite, "lib", "cell.tcl" });
     if (std.Io.Dir.cwd().access(io, cell_tcl, .{})) |_|
-        try prelude.append(gpa, .{ .name = cell_tcl, .text = try readText(&st, cell_tcl) })
+        try prelude.append(gpa, .{ .name = cell_tcl, .text = readText(&st, cell_tcl) catch |e| stop(&st, "{s} does not load: {s}", .{ cell_tcl, @errorName(e) }) })
     else |_| {}
     try prelude.append(gpa, if (st.ex != null)
         .{ .name = "adapter/exec.tcl", .text = adapter_exec }
@@ -805,6 +814,9 @@ pub fn main(init: std.process.Init) !void {
         try collect(&st, found, &.{}, &files);
     }
     for (files.items) |f| try runFile(&st, prelude.items, f, json);
+    // A run with a suite and no case is an error: a gate must not pass on
+    // it.
+    if (st.outcomes.items.len == 0) stop(&st, "no case ran", .{});
 
     const sums = try summarize(&st);
     var failed = false;
