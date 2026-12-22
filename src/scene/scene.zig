@@ -2223,6 +2223,7 @@ fn processFeatureParsed(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize,
         var want_geo = false;
         var want_proj = false;
         if (!opts.suppress_lines) for (p.lines) |ln| {
+            if (ln.edges.len > 0) continue; // clipped with its own edges below
             if (!std.mem.eql(u8, ln.style, "solid") and linestyle.lookup(ln.style) != null) want_geo = true else want_proj = true;
         };
         if (want_geo) stroke_geo = clipGeoPartsOutsideCover(a, stroke_geo, cc, z, x, y);
@@ -2232,6 +2233,10 @@ fn processFeatureParsed(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize,
     const force_dash = !quaposSolidClass(f.objl) and s57.isLowAccuracyQuapos(cell.featureQuapos(f));
 
     if (!opts.suppress_lines) for (p.lines) |ln| {
+        if (ln.edges.len > 0) {
+            try emitEdgeLine(a, cell, f, ln, fmeta, valdco, z, x, y, tb, box, opts, surf);
+            continue;
+        }
         if (!std.mem.eql(u8, ln.style, "solid")) {
             if (linestyle.lookup(ln.style)) |info| {
                 // Complex linestyle: tessellated dash runs + tangent-rotated symbols.
@@ -2323,6 +2328,36 @@ fn processFeatureParsed(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize,
             }
         }
     }
+}
+
+/// A line on some of the edges of a feature (instructions.Line.edges): the rule
+/// gave the look of these edges from their own position quality, so the dashes
+/// for a low accuracy do not apply here. The edges that the feature does not
+/// draw stay out, as for a line on the whole geometry.
+fn emitEdgeLine(a: Allocator, cell: s57.Cell, f: s57.Feature, ln: instructions.Line, fmeta: rs.FeatureMeta, valdco: ?f64, z: u8, x: u32, y: u32, tb: [4]f64, box: tile.Box, opts: CellOpts, surf: rs.Surface) !void {
+    var on: std.AutoHashMapUnmanaged(u32, void) = .empty;
+    for (ln.edges) |rcid| try on.put(a, rcid, {});
+    var refs = std.ArrayList(s57.SpatialRef).empty;
+    for (f.refs) |ref| if (ref.name.rcnm == s57.RCNM_VE and on.contains(ref.name.rcid)) try refs.append(a, ref);
+    var part_of = f;
+    part_of.refs = refs.items;
+    var geo = std.ArrayList([]s57.LonLat).empty;
+    for (try cell.drawableLineParts(a, part_of)) |part| {
+        if (part.len >= 2 and overlaps(geomBounds(part), tb)) try geo.append(a, part);
+    }
+    if (linestyle.lookup(ln.style)) |info| {
+        const parts = if (opts.cover_clip) |cc| clipGeoPartsOutsideCover(a, geo.items, cc, z, x, y) else geo.items;
+        return linestyle.drawComplexLine(a, parts, info, ln.style, ln.color, !opts.suppress_points, z, x, y, box, &fmeta, surf);
+    }
+    var proj = std.ArrayList([]const mvt.Point).empty;
+    for (geo.items) |part| {
+        const pts = try a.alloc(mvt.Point, part.len);
+        for (part, pts) |p, *q| q.* = tile.project(p.lon(), p.lat(), z, x, y, tile.EXTENT);
+        try proj.append(a, pts);
+    }
+    const parts = if (opts.cover_clip) |cc| clipRunsOutsideCover(a, proj.items, cc) else proj.items;
+    const dash: rs.Dash = if (std.mem.eql(u8, ln.style, "solid")) .solid else .dashed;
+    try linestyle.drawPlainLine(a, parts, ln.color, ln.width, dash, box, opts.detail, &fmeta, valdco, surf);
 }
 
 /// The safety contour on the edges that depth area `fi` draws: a DEPSC line of
@@ -3493,6 +3528,55 @@ test "processFeatureInstr tags pts 0/1 when a point's simplified symbol differs"
     try std.testing.expectEqualStrings("BOYLAT11", findProp(ms.points.items[1].properties, "symbol_name").?.string);
     // Boundary axis untouched on a point: no `bnd` tag.
     try std.testing.expectEqual(@as(?mvt.Value, null), findProp(ms.points.items[0].properties, "bnd"));
+}
+
+test "a line on some edges of a feature is on those edges alone" {
+    const gpa = std.testing.allocator;
+    var arena = std.heap.ArenaAllocator.init(gpa);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // Three edges from west to east. Two of three have a low accuracy, so a
+    // line on the whole feature is dashed.
+    var vectors: [3]s57.VectorRecord = undefined;
+    var cell = s57.Cell{
+        .params = .{},
+        .vectors = &vectors,
+        .features = &.{},
+        .nodes = std.AutoHashMap(u64, s57.LonLat).init(gpa),
+        .edges = std.AutoHashMap(u32, usize).init(gpa),
+        .sounding_vecs = std.AutoHashMap(u64, usize).init(gpa),
+        .arena = std.heap.ArenaAllocator.init(gpa),
+    };
+    defer cell.deinit();
+    var refs: [3]s57.SpatialRef = undefined;
+    for (0..4) |i| try cell.nodes.put((@as(u64, s57.RCNM_VC) << 32) | (i + 1), s57.LonLat.init(-90 + 45 * @as(f64, @floatFromInt(i)), 0));
+    for (0..3) |i| {
+        const n: u32 = @intCast(i);
+        vectors[i] = .{ .rcnm = s57.RCNM_VE, .rcid = n + 7, .points = &.{}, .soundings = &.{}, .begin_node = n + 1, .end_node = n + 2, .quapos = if (i == 1) 1 else 4 };
+        try cell.edges.put(n + 7, i);
+        refs[i] = .{ .name = .{ .rcnm = s57.RCNM_VE, .rcid = n + 7 }, .ornt = 1 };
+    }
+    const f = s57.Feature{ .rcnm = 100, .rcid = 1, .prim = 2, .objl = 30, .refs = &refs };
+    var ms = TileSurface.init(a, .mvt);
+    const box = tile.Box.default(tile.EXTENT, tile.BUFFER);
+    const tb = [4]f64{ -180, -80, 180, 80 };
+    try processFeatureInstr(a, cell, f, 0, null, null, "SpatialReference:7#E;LineStyle:_simple_,5.4,1,CHBLK;LineInstruction:_simple_;ClearGeometry;" ++
+        "SpatialReference:8#E;LineStyle:_simple_,,1,CSTLN;LineInstruction:_simple_;ClearGeometry;" ++
+        "SpatialReference:9#E;LineStyle:_simple_,5.4,1,CHBLK;LineInstruction:_simple_;ClearGeometry", null, null, null, &.{}, 0, 0, 0, tb, box, .{}, ms.asSurface());
+    const Want = struct { color: []const u8, dash: []const u8, from: i32, to: i32 };
+    const want = [_]Want{
+        .{ .color = "CHBLK", .dash = "dashed", .from = 1024, .to = 1536 },
+        .{ .color = "CHBLK", .dash = "dashed", .from = 2048, .to = 2560 },
+        .{ .color = "CSTLN", .dash = "solid", .from = 1536, .to = 2048 },
+    };
+    try std.testing.expectEqual(want.len, ms.lines.items.len);
+    for (want, ms.lines.items) |w, l| {
+        try std.testing.expectEqualStrings(w.color, findProp(l.properties, "color_token").?.string);
+        try std.testing.expectEqualStrings(w.dash, findProp(l.properties, "dash").?.string);
+        try std.testing.expectEqual(@as(usize, 1), l.parts.len);
+        try std.testing.expectEqual(w.from, l.parts[0][0].x);
+        try std.testing.expectEqual(w.to, l.parts[0][l.parts[0].len - 1].x);
+    }
 }
 
 test "processFeatureInstr tags bnd 1/0 when an area's plain boundary differs" {

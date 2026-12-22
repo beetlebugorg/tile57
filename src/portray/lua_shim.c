@@ -1002,7 +1002,7 @@ static unsigned int edge_rcid(const char *sid, size_t slen) {
     return v > UINT32_MAX ? 0 : (unsigned int)v;
 }
 /* _HostFeatureEdges(fid) -> array of {spatialID, forward} for the edges of a
- * depth area. Empty for each other feature. */
+ * feature whose rule reads them one by one. Empty for each other feature. */
 static int lp_feature_edges(lua_State *L) {
     size_t i = check_fid(L, 1);
     lua_newtable(L);
@@ -1358,10 +1358,14 @@ int tg_portray_run(const char *dir, size_t dir_len, const tg_portray_ctx *ctx) {
     // re-read re-enters GetSpatial forever (the OBSTRN/WRECKS "C stack overflow").
     // Line/area boundary geometry isn't read here — scene attaches it directly.
     // The boundary of a depth area is one curve per edge (`#E`), in the composite
-    // curve `#R`: DEPARE03 reads the features on each edge.
+    // curve `#R`: DEPARE03 reads the features on each edge. A line or an area with
+    // edges of different position quality has the same form.
     static const char *glue =
         "function HostFeatureGetSpatialAssociations(fid)\n"
         "  local pt=_HostFeaturePrimitive(fid); if pt=='' then return nil end\n"
+        "  if pt=='Curve' and _HostFeatureEdges(fid)[1] then\n"
+        "    return {Type='array:SpatialAssociation', CreateSpatialAssociation('CompositeCurve', fid..'#R', Orientation.Forward)}\n"
+        "  end\n"
         "  local arr={Type='array:SpatialAssociation'}\n"
         "  arr[1]=CreateSpatialAssociation(pt, fid..'#'..string.sub(pt,1,1), Orientation.Forward)\n"
         "  return arr\nend\n"
@@ -1399,6 +1403,7 @@ int tg_portray_run(const char *dir, size_t dir_len, const tg_portray_ctx *ctx) {
          * feature root (s101_adapt s65RemapQuapos), so a feature that carries it
          * exposes ONE SpatialQuality association on every spatial of its geometry —
          * the same per-feature granularity as the scene force_dash approximation.
+         * An edge spatial (`#E`) has the quality of its own edge.
          * This lights the real rule branches: QUAPNT02's LOWACC01 mark, QUALIN02's
          * LOWACC21 coastline, DEPCNT03/DEPARE03's dashed low-accuracy contours. */
         "function HostSpatialGetAssociatedInformationIDs(sid, assoc, role)\n"
