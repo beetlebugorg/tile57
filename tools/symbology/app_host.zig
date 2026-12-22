@@ -88,6 +88,8 @@ pub const Host = struct {
     /// For `app::test::run`: the program and the flags of the read roots.
     self_exe: ?[]const u8 = null,
     child_args: []const []const u8 = &.{},
+    /// The device pixels in one logical pixel now.
+    density: *const fn (it: *Interp) f64,
     /// The page of the web build, else null.
     page: ?Page = null,
 
@@ -439,6 +441,7 @@ fn cmdConfig(it: *Interp, argv: []const Value, _: ?*Cmd) Error!Value {
         .{ .str = "enc" },      .{ .int = @intFromBool(enc) },
         .{ .str = "headless" }, .{ .int = @intFromBool(h.headless) },
         .{ .str = "dark" },     .{ .int = @intFromBool(h.dark) },
+        .{ .str = "density" },  .{ .double = h.density(it) },
         .{ .str = "web" },      .{ .int = @intFromBool(h.page != null) },
     });
 }

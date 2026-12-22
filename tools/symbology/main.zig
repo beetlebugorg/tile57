@@ -57,6 +57,11 @@ const embedded = blk: {
 /// The files of app/ that --dev read from the disk.
 var dev_files: ?std.StringHashMapUnmanaged([]const u8) = null;
 
+/// The scale of the main window, or 1 with no window.
+fn density(it: *ztcl.interp.Interp) f64 {
+    return if (ztk.App.of(it).window) |w| w.scale else 1;
+}
+
 fn appFile(name: []const u8) ?[]const u8 {
     if (std.mem.indexOfScalar(u8, name, '/') != null or std.mem.indexOf(u8, name, "..") != null) return null;
     if (dev_files) |m| return m.get(name);
@@ -380,6 +385,7 @@ pub fn main(init: std.process.Init) !void {
         .roots = roots.items,
         .ground_name = ground_name,
         .app_file = appFile,
+        .density = density,
     };
     defer h.deinit();
     try app_host.register(&it, &h);

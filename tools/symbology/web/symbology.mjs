@@ -121,6 +121,9 @@ export async function mountSymbology(el, options = {}) {
   app = await mount(el, { size: "fill", ...options.ztk, theme: resolveTheme(page), log: print });
   const destroy = () => { life.abort(); app.destroy(); };
   try {
+    const density = () => app.exports.symbology_density(window.devicePixelRatio || 1);
+    density();
+    window.addEventListener("resize", density, { signal });
     const prefs = stored(PREFS_KEY);
     if (prefs) call("symbology_prefs", prefs);
     await Promise.all([load("ground.json"), load("index.json")]);
