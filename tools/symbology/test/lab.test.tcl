@@ -172,6 +172,40 @@ test lab-1.7 {a link that opens a feature ends a pick that waits} -body {
     list [symbology::labmodel::get preset] [$paths::lablist selection]
 } -result {buoy-lateral-port-a p:buoy-lateral-port-a}
 
+# The text goes in with the keys. An error of a binding is in
+# symbology::errors, and makes one more row of the result.
+test lab-1.8 {a quotation mark or a brace in a search field is a text with no match} -body {
+    labtest::open light-all-around
+    set out {}
+    foreach text [list \" \{ \} "a \"b" \\] {
+        labtest::search $text
+        lappend out [llength [$paths::lablist children {}]] \
+            [expr {[string first $text [$paths::lablist cget -emptytext]] >= 0}]
+        labtest::search ""
+        lappend out [expr {[llength [$paths::lablist children {}]] > 5}] [llength [symbology::lab::Places $text]]
+        focus $paths::labfind
+        update
+        ztk::inject . text $text
+        update
+        lappend out [winfo ismapped [paths::labrow SIGPER]]
+        $paths::labfind selection range 0 end
+        labtest::key Delete
+        lappend out [winfo ismapped [paths::labrow SIGPER]]
+        foreach w [list $paths::labadd $paths::labhand] {
+            focus $w
+            update
+            ztk::inject . text $text
+            labtest::key Return
+            lappend out [expr {[string match "*S-57 *" [$paths::labnote cget -text]]}]
+            $w delete 0 end
+            symbology::lab::Note {}
+        }
+        lappend out [llength [symbology::labmodel::features]]
+    }
+    lappend out {*}$symbology::errors
+    lsort -unique [lmap {a b c d e f g h i} $out {list $a $b $c $d $e $f $g $h $i}]
+} -result {{0 1 1 0 0 1 1 1 2}}
+
 # ---- the form ----------------------------------------------------------------------
 
 # Each attribute of a class that has no row, or whose input does not take
