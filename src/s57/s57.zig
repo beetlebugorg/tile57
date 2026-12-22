@@ -579,6 +579,7 @@ pub const ATTR_VALNMR: u16 = 178; // value of nominal range -> valueOfNominalRan
 pub const ATTR_CATCTR: u16 = 16; // category of control point -> categoryOfLandmark (S-65 §4.3: 1->22, 5->23)
 pub const ATTR_CATBRG: u16 = 9; // category of bridge -> openingBridge (2..8 = opening) + categoryOfOpeningBridge
 pub const ATTR_BOYSHP: u16 = 4; // buoy shape
+pub const ATTR_CATDIS: u16 = 21; // category of distance mark -> distanceMarkVisible
 pub const ATTR_CATLMK: u16 = 35; // category of landmark (19 = windmotor -> WindTurbine)
 pub const ATTR_CATOBS: u16 = 42; // category of obstruction (7 = foul ground -> FoulGround)
 pub const ATTR_CATSPM: u16 = 66; // category of special purpose mark
@@ -590,6 +591,7 @@ pub const OBJL_CTRPNT: u16 = 33; // CTRPNT: control point -> Landmark (S-65 §4.
 pub const OBJL_BOYSPP: u16 = 19; // BOYSPP: -> SpecialPurposeGeneralBuoy / EmergencyWreckMarkingBuoy
 pub const OBJL_BRIDGE: u16 = 11; // BRIDGE: -> Bridge (line/area) / Landmark (point); openingBridge from CATBRG
 pub const OBJL_DAMCON: u16 = 38; // DAMCON: dam -> Dam (line/area) / Landmark (point, S-65 §4.8.15)
+pub const OBJL_DISMAR: u16 = 44; // DISMAR: distance mark
 pub const OBJL_LNDARE: u16 = 71; // LNDARE: land area (inTheWater land/water test)
 pub const OBJL_LIGHTS: u16 = 75; // LIGHTS: attribute-dependent class routing
 pub const OBJL_LNDMRK: u16 = 74; // LNDMRK: -> Landmark / WindTurbine (CATLMK 19)
