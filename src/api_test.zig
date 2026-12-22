@@ -601,8 +601,8 @@ test "symbology.png tells an unknown pattern from a pattern cell over the cap" {
     const sym = tile57.symbology;
     try std.testing.expect((try sym.png(gpa, .{ .kind = .pattern, .id = "NOSUCH99" }, .{})) == null);
     const cases = [_]struct { id: []const u8, scale: f64, cell: [2]u32 }{
-        .{ .id = "DIAMOND1", .scale = 6, .cell = .{ 383, 734 } },
-        .{ .id = "AIRARE02", .scale = 3, .cell = .{ 325, 646 } },
+        .{ .id = "DIAMOND1", .scale = 6, .cell = .{ 510, 978 } },
+        .{ .id = "AIRARE02", .scale = 3, .cell = .{ 434, 862 } },
     };
     for (cases) |cs| {
         const item = sym.Item{ .kind = .pattern, .id = cs.id };
@@ -612,7 +612,7 @@ test "symbology.png tells an unknown pattern from a pattern cell over the cap" {
         var buf: [256]u8 = undefined;
         const text = sym.fault(&buf, item, p).?;
         try std.testing.expect(std.mem.indexOf(u8, text, cs.id) != null);
-        try std.testing.expect(std.mem.indexOf(u8, text, "640 px") != null);
+        try std.testing.expect(std.mem.indexOf(u8, text, "854 px") != null);
         // The control: one scale step below, the pattern draws.
         const ok = (try sym.png(gpa, item, .{ .px_w = 296, .px_h = 296, .scale = cs.scale - 1 })).?;
         gpa.free(ok);

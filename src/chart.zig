@@ -1378,6 +1378,10 @@ test "the GPU atlas declares the scale its cells were baked at" {
         render.sndfrm.SYMBOL_SCALE,
         1e-12,
     );
+    // A symbol and a line of the same length in mm have the same length on the
+    // display: the widths and the line styles use the same px in one mm.
+    try std.testing.expectEqual(s101.instructions.PX_PER_MM, render.sndfrm.PX_PER_MM);
+    try std.testing.expectEqual(style.linestyle_px_per_mm, render.sndfrm.SYMBOL_SCALE * 100.0);
 }
 
 /// The file's modification time in nanoseconds, or null if it doesn't exist / can't be statted.
@@ -3392,9 +3396,9 @@ pub const Chart = struct {
     }
 
     /// How far past a tile's edge a drawn mark can reach, in tile units: the
-    /// biggest S-52 point symbols stand under 40 reference px tall.
+    /// biggest S-52 point symbols stand under 54 reference px tall.
     fn pickReach(units_per_px: f64) f64 {
-        return 48.0 * units_per_px;
+        return 64.0 * units_per_px;
     }
 
     /// A query across several tiles answers once per feature, as the single-tile

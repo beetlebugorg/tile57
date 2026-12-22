@@ -100,11 +100,11 @@ test params-clamp-angle-wraps {
 
 # The items of the tests: the form of engine::item.
 namespace eval unit {
-    variable buoy {id BUOY bounds {-3 -4 3 1} px_per_mm 2.834627777338028}
+    variable buoy {id BUOY bounds {-3 -4 3 1} px_per_mm 3.779575228691101}
     # A drawing far from its pivot, as a topmark.
-    variable far {id FAR bounds {-18 -20 -10 -12} px_per_mm 2.834627777338028}
+    variable far {id FAR bounds {-18 -20 -10 -12} px_per_mm 3.779575228691101}
     # The cell of DIAMOND1.
-    variable diamond {id DIAMOND1 cell {22.5 43.13} px_per_mm 2.834627777338028}
+    variable diamond {id DIAMOND1 cell {22.5 43.13} px_per_mm 3.779575228691101}
 }
 
 test params-size-pattern {
@@ -138,20 +138,20 @@ test params-size-symbol {
     equal [symbology::params size symbol {box 296 scale 8}] {296 296}
     equal [symbology::params size symbol {box 296 scale 1} $::unit::buoy] {296 296}
     # The drawing has 6 x 5 mm. Its middle is the middle of the picture, so
-    # the picture is 6 x 8 x 2.8346 + 2 x 20 px wide.
-    equal [symbology::params size symbol {box 64 scale 8} $::unit::buoy] {177 154}
+    # the picture is 6 x 8 x 3.7796 + 2 x 20 px wide.
+    equal [symbology::params size symbol {box 64 scale 8} $::unit::buoy] {222 192}
 }
 
 test params-extent-rotation {
     # The pivot stays at its place, and the drawing turns about it.
-    set px [expr {(18 + 0) / 2.0 * 2.834627777338028}]
-    set py [expr {(20 + 0) / 2.0 * 2.834627777338028}]
+    set px [expr {(18 + 0) / 2.0 * 3.779575228691101}]
+    set py [expr {(20 + 0) / 2.0 * 3.779575228691101}]
     lassign [symbology::params extent {scale 1 rotation 0} $::unit::far] x0 y0 x1 y1
-    equal [format %.2f $x1] [format %.2f [expr {$px - 10 * 2.834627777338028}]]
-    equal [format %.2f $y0] [format %.2f [expr {$py - 20 * 2.834627777338028}]]
+    equal [format %.2f $x1] [format %.2f [expr {$px - 10 * 3.779575228691101}]]
+    equal [format %.2f $y0] [format %.2f [expr {$py - 20 * 3.779575228691101}]]
     # 180 degrees: the drawing goes to the other side of the pivot.
     lassign [symbology::params extent {scale 1 rotation 180} $::unit::far] x0 y0 x1 y1
-    equal [format %.2f $x0] [format %.2f [expr {$px + 10 * 2.834627777338028}]]
+    equal [format %.2f $x0] [format %.2f [expr {$px + 10 * 3.779575228691101}]]
     # The picture has room for it.
     set w [lindex [symbology::params size symbol {box 64 scale 1 rotation 180} $::unit::far] 0]
     check {$w / 2.0 >= $x1} "$w / 2 >= $x1"
@@ -171,7 +171,7 @@ test params-fit-pattern-scale {
     equal [dict get $r clamped] 1
     equal [dict get $r params scale] 5
     equal [dict get $r params ratio] 1
-    equal [dict get $r note] {Drawn at scale 5, the largest for this pattern. Scale 6 needs a cell of 383 x 734 px, and the limit is 640 px.}
+    equal [dict get $r note] {Drawn at scale 5, the largest for this pattern. Scale 6 needs a cell of 510 x 978 px, and the limit is 854 px.}
 }
 
 test params-fit-pattern-ratio {
@@ -179,19 +179,19 @@ test params-fit-pattern-ratio {
     set r [symbology::params fit pattern {box 296 scale 2 ratio 4} $::unit::diamond]
     equal [dict get $r params scale] 2 "the scale stays"
     equal [dict get $r params ratio] 2
-    equal [dict get $r note] {Drawn at pixel ratio 2, the largest for this pattern at scale 2. Pixel ratio 4 needs a cell of 978 px, and the limit is 640 px.}
+    equal [dict get $r note] {Drawn at pixel ratio 2, the largest for this pattern at scale 2. Pixel ratio 4 needs a cell of 1304 px, and the limit is 854 px.}
 }
 
 test params-fit-pattern-each {
     # The cell is at the limit or below it for each value on the range, and
     # each lower value has a note.
-    foreach item [list $::unit::diamond {id A cell {38.24 76.08} px_per_mm 2.834627777338028}] {
+    foreach item [list $::unit::diamond {id A cell {38.24 76.08} px_per_mm 3.779575228691101}] {
         for {set scale 0.25} {$scale <= 6} {set scale [expr {$scale + 0.25}]} {
             foreach ratio {1 2 3 4} {
                 set r [symbology::params fit pattern [dict create scale $scale ratio $ratio] $item]
                 set p [dict get $r params]
-                set px [expr {[lindex [dict get $item cell] 1] * 2.834627777338028 * [dict get $p scale] * [dict get $p ratio]}]
-                check {$px <= 640} "$scale $ratio $px"
+                set px [expr {[lindex [dict get $item cell] 1] * 3.779575228691101 * [dict get $p scale] * [dict get $p ratio]}]
+                check {$px <= 854} "$scale $ratio $px"
                 set same [expr {[dict get $p scale] == $scale && [dict get $p ratio] == $ratio}]
                 equal [expr {[dict get $r note] eq ""}] $same "note at $scale $ratio"
             }
@@ -222,7 +222,7 @@ test params-fit-symbol-grown {
     set r [symbology::params fit symbol {box 64 scale 8} $::unit::buoy]
     equal [dict get $r clamped] 0
     equal [dict get $r note] {}
-    equal [dict get $r grown] {The drawing needs 177 x 154 px at this scale, so the picture is larger than the box of 64 px.}
+    equal [dict get $r grown] {The drawing needs 222 x 192 px at this scale, so the picture is larger than the box of 64 px.}
     equal [dict get [symbology::params fit symbol {box 296 scale 1} $::unit::buoy] grown] {}
 }
 

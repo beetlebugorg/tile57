@@ -4,9 +4,9 @@
 //!
 //! Each section draws through the vector PDF path of the engine: the pixel
 //! surface buffers the symbols, patterns, line styles, and text, and paints
-//! each page onto one PdfCanvas. One canvas px is one PDF point, and the
-//! surface draws symbols at the S-52 screen pitch of 2.835 px per mm, so a
-//! symbol prints at its true size in millimetres.
+//! each page onto one PdfCanvas. One canvas px is one PDF point, of 72 in an
+//! inch. The engine sizes a symbol for a px of 96 in an inch, so the sheet draws
+//! the items of the catalogue at 0.75 and each prints at its true size.
 
 const std = @import("std");
 const engine = @import("engine");
@@ -28,8 +28,9 @@ const PAGE_H: u32 = 842;
 const MARGIN: f64 = 36;
 /// Surface units per point: the surface is one 256 px tile of tile.EXTENT units.
 const UNITS: f64 = @as(f64, @floatFromInt(tile.EXTENT)) / 256.0;
-/// Points per millimetre at the S-52 screen pitch.
-const PT_PER_MM: f64 = SYMBOL_SCALE * 100.0;
+const PT_PER_MM: f64 = 72.0 / 25.4;
+/// The size of an item on the page, relative to its size on a display.
+const PAPER: f64 = PT_PER_MM / (SYMBOL_SCALE * 100.0);
 
 /// The page colours do not change with the palette: the sheet is white
 /// paper, like the pages of the specifications. These names are added to
@@ -261,7 +262,7 @@ fn drawSymbols(s: *Sheet, srcs: []const sprite.SvgSrc, stats: *Stats) !void {
         const sf = s.surf();
         const m = Sheet.meta;
         try sf.beginFeature(&m);
-        try sf.drawSymbol(src.id, Sheet.pt(f.px, f.py), 0, SYMBOL_SCALE * fit, false, .point, null);
+        try sf.drawSymbol(src.id, Sheet.pt(f.px, f.py), 0, SYMBOL_SCALE * PAPER * fit, false, .point, null);
         try sf.endFeature();
         // The pivot: a small red cross, drawn over the symbol.
         try symbology.drawPivot(sf, UNITS, f.px, f.py, 3.0, 0.5, RED);
@@ -316,7 +317,14 @@ fn drawLinestyles(s: *Sheet, srcs: []const style.LineStyleSrc, stats: *Stats) !v
         try s.text(src.id, MARGIN, y, 8, .bold, "left", "middle", BLACK);
         stats.linestyles += 1;
         const line = [_][2]f64{ .{ x0, y }, .{ x0 + len, y } };
-        try symbology.drawLinestyle(s.a, s.ps.?, UNITS, src.id, src.xml, &line, 1.0, PT_PER_MM, BLACK);
+        // The size scale applies to the pen and to the symbols on the line. The
+        // text of the page keeps its size, so the scale is for this line only.
+        const ps = s.ps.?;
+        var paper = s.settings.*;
+        paper.size_scale = PAPER;
+        ps.settings = &paper;
+        defer ps.settings = s.settings;
+        try symbology.drawLinestyle(s.a, ps, UNITS, src.id, src.xml, &line, PAPER, BLACK);
     }
 }
 

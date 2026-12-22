@@ -1216,7 +1216,7 @@ test "symbology: a pattern cell over the cap and a size over the limit are named
     try register(&it, .{ .io = std.testing.io, .gpa = std.testing.allocator });
     defer unregister(&it);
     const cases = [_][3][]const u8{
-        .{ "pattern DIAMOND1 -scale 6 -size {296 296} -ratio 1", "TILE57 BADARG", "the cell of pattern DIAMOND1 is 383 x 734 px; the cap is 640 px" },
+        .{ "pattern DIAMOND1 -scale 6 -size {296 296} -ratio 1", "TILE57 BADARG", "the cell of pattern DIAMOND1 is 510 x 978 px; the cap is 854 px" },
         .{ "pattern DIAMOND1 -size {4097 10}", "TILE57 BADARG", "the width px_w is 4097 px; it must be 1 to 4096 px" },
         .{ "symbol BOYCAN11 -size {2048 2048} -ratio 4", "TILE57 BADARG", "px_w * pixel_ratio is 8192 px; it must be 1 to 4096 px" },
     };

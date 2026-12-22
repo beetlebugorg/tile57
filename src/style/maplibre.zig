@@ -132,7 +132,7 @@ const FILT_DASHED = .{ "==", .{ "get", "dash" }, "dashed" };
 
 // The sheet is baked at the drawn scale (sprite.zig mln_drawn_scale), so the
 // engine SYMBOL_SCALE is the unit: a feature at that scale samples 1:1.
-const MLN_BAKE_SCALE: f64 = 0.02834627777338028;
+const MLN_BAKE_SCALE: f64 = @import("style.zig").linestyle_px_per_mm / 100.0;
 const ICON_SIZE = .{ "/", .{ "coalesce", .{ "get", "scale" }, 0.08 }, MLN_BAKE_SCALE };
 
 const VROW = .{ "match", .{ "coalesce", .{ "get", "valign" }, "middle" }, "top", "top", "bottom", "bottom", "center" };

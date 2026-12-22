@@ -509,7 +509,7 @@ pub const PixelSurface = struct {
         const shown = rs.labelText(text, style, self.settings.preferred_language, self.settings.official_text);
         const font_px: f32 = @floatCast(if (style.font_size > 0) style.font_size else 12);
         // LocalOffset is millimetres, converted inside pushText at the S-52
-        // screen pitch (2.835 px/mm x device scale) — NOT via em units of the
+        // screen pitch (3.78 px/mm x device scale) — NOT via em units of the
         // font size, which would overshoot the spec offset for a 12px label.
         const ox: f32 = @floatCast(style.offset_x);
         const oy: f32 = @floatCast(style.offset_y);
@@ -986,15 +986,16 @@ test "drawSymbol: pivot/scale/rotate transform, even-odd fill, danger swap, soun
 
     const meta = rs.FeatureMeta{ .display_priority = 9 };
     try surf.beginFeature(&meta);
-    // scale 0.02835 px per 0.01mm -> k = 2.835 px/mm at 256px; 90° rotation.
+    // A symbol of the catalogue is in mm: 96 px in an inch at 256px; 90° rotation.
+    const mm: f32 = 96.0 / 25.4;
     try surf.drawSymbol("BOYLAT13", .{ .x = 128, .y = 128 }, 90, sndfrm.SYMBOL_SCALE, false, .point, null);
     try surf.endFeature();
     try std.testing.expectEqual(@as(usize, 1), ps.ops.items.len);
     const fill = ps.ops.items[0].kind.fill;
     try std.testing.expectEqual(cv.FillRule.even_odd, fill.rule);
-    // (-1,-1)mm * 2.835, rotated 90° -> (2.835, -2.835) + anchor(128,128).
-    try std.testing.expectApproxEqAbs(@as(f32, 128 + 2.835), fill.rings[0][0].x, 1e-2);
-    try std.testing.expectApproxEqAbs(@as(f32, 128 - 2.835), fill.rings[0][0].y, 1e-2);
+    // (-1,-1)mm, rotated 90° -> (1,-1)mm + anchor(128,128).
+    try std.testing.expectApproxEqAbs(128 + mm, fill.rings[0][0].x, 1e-2);
+    try std.testing.expectApproxEqAbs(128 - mm, fill.rings[0][0].y, 1e-2);
 
     // Danger swap: deeper than the (default 10 m) safety depth -> DANGER02.
     try surf.beginFeature(&meta);

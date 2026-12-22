@@ -6,7 +6,7 @@
 //! (implemented over nanosvg in the sprite module, or a test fake) hands over
 //! ready Symbol values. Geometry is in the catalogue's user units (mm for
 //! S-101), with the S-52 pivot at `pivot` — the engine's `scale` argument
-//! (screen px per 0.01 mm, e.g. 0.02835 ≈ 2.835 px/mm) maps units to pixels.
+//! (screen px per 0.01 mm, 0.0378 for 3.78 px/mm) maps units to pixels.
 
 const std = @import("std");
 const cv = @import("canvas.zig");

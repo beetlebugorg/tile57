@@ -27,7 +27,7 @@ test {
 pub const px_per_unit: f64 = 0.08;
 const px_per_mm: f64 = px_per_unit * 100.0; // 8 px/mm
 const atlas_pad: u32 = 1;
-const max_cell_side: u32 = 640;
+const max_cell_side: u32 = 854;
 /// Atlas width for the ~724 S-101 symbols: wide enough that the packed height
 /// stays under the 4096 WebGL texture limit (the Go oracle's s101AtlasWidth).
 pub const sprite_atlas_width: u32 = 2048;
@@ -481,8 +481,8 @@ pub fn patternAtlas(a: std.mem.Allocator, fills: []const AreaFillSrc, symbols: [
 // (spritePatterns), also with bare IDs, at the tiling pixel ratio.
 
 // Patterns are registered at this pixel ratio so the seamless tile repeats at the
-// right on-screen density: atlasPpu / FEATURE_SCALE = 0.08 / (0.01/0.35278).
-const pattern_pixel_ratio: f64 = px_per_unit / (0.01 / 0.35278); // ≈ 2.822
+// right on-screen density: the sheet scale over the drawn scale.
+const pattern_pixel_ratio: f64 = px_per_unit / render.sndfrm.SYMBOL_SCALE; // ≈ 2.117
 
 const MlnCell = struct { name: []const u8, w: u32, h: u32, ratio: f64, rgba: []const u8 };
 
@@ -499,14 +499,14 @@ const MlnCell = struct { name: []const u8, w: u32, h: u32, ratio: f64, rgba: []c
 /// The GPU-scene cell-map (chart.buildGpuAtlases) and a host's uploaded texture
 /// (tile57_bake_sprite_mln) MUST pass the SAME ratio, or the normalized UVs the
 /// scene emits will not index the texture the host uploaded.
-/// Every MapLibre-drawn symbol renders at the engine SYMBOL_SCALE (0.0283…),
+/// Every MapLibre-drawn symbol renders at the engine SYMBOL_SCALE (0.0378),
 /// measured across a full ENC library (134k features, 4.5k distinct names,
 /// not one above it). A sheet at the 0.08 catalogue scale has 8x the area
 /// anything draws at, and that oversize sets both the resident-memory floor
 /// (the map clones every image per style) and the frame-time floor (its atlas
 /// churn runs renderUpdate at 60+ ms during a zoom). Baked at drawn scale, icon-size 1.0 samples the artwork 1:1.
 /// maplibre.zig's icon-size divisor must equal SYMBOL_SCALE for that to hold.
-pub const mln_drawn_scale: f64 = 0.02834627777338028 / 0.08;
+pub const mln_drawn_scale: f64 = render.sndfrm.SYMBOL_SCALE / px_per_unit;
 
 /// The px per mm this builder rasterizes at, for `ratio`. A consumer that
 /// converts a cell back to a size reads this, and does not recompute it. The
