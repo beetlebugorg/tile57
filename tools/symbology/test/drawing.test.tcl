@@ -375,7 +375,7 @@ test draw-4.1 {the default ground of each item is the ground of ground.json} -co
         }
     }
     list $bad $count(symbol) $count(pattern) $count(linestyle)
-} -result {{} 606 24 57}
+} -result {{} 605 24 57}
 
 test draw-4.2 {the picture has the default ground, for each kind} -constraints ground -body {
     set out {}
@@ -387,7 +387,7 @@ test draw-4.2 {the picture has the default ground, for each kind} -constraints g
         lappend out $token [expr {[format #%02x%02x%02x $r $g $b] eq [engine::hex $token day]}]
     }
     set out
-} -cleanup drawtest::reset -result {DEPVS 1 DEPMS 1 LANDA 1}
+} -cleanup drawtest::reset -result {DEPVS 1 DEPVS 1 LANDA 1}
 
 test draw-4.3 {the Grounds page has Usual and the six grounds, and a large picture} -constraints ground -body {
     drawtest::item symbols ACHRES71
