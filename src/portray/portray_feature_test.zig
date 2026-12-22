@@ -569,3 +569,26 @@ test "a light whose limits make no sector shows as an all-round light" {
         try std.testing.expect(try draws(r.features[0], "ArcByRadius:0,0,20,"));
     }
 }
+
+test "a moire effect light shows its line, its bearing, and the moire symbol" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const r = try lightsAtOnePoint(a, &.{
+        &.{ .{ "CATLIT", "16" }, .{ "ORIENT", "45" }, .{ "COLOUR", "6" }, .{ "LITCHR", "1" }, .{ "VALNMR", "1" } },
+        &.{ .{ "CATLIT", "16" }, .{ "COLOUR", "6" }, .{ "LITCHR", "1" }, .{ "VALNMR", "1" } },
+        &.{ .{ "CATLIT", "1" }, .{ "ORIENT", "45" }, .{ "COLOUR", "6" }, .{ "LITCHR", "1" }, .{ "VALNMR", "1" } },
+    });
+    // ORIENT is from seaward, so the line and the flare point to 225.
+    const moire = r.features[0];
+    try std.testing.expectEqualStrings("LightSectored", moire.s101_class);
+    try std.testing.expect(try draws(moire, "AugmentedRay:GeographicCRS,225"));
+    try std.testing.expect(try draws(moire, "PointInstruction:LIGHTS13"));
+    try std.testing.expect(try draws(moire, "PointInstruction:MOIRE01"));
+    try std.testing.expect(try draws(moire, "045 deg"));
+    // With no ORIENT it has the question mark and the moire symbol.
+    try std.testing.expect(try draws(r.features[1], "PointInstruction:QUESMRK1"));
+    try std.testing.expect(try draws(r.features[1], "PointInstruction:MOIRE01"));
+    // A directional light has no moire symbol.
+    try std.testing.expect(!try draws(r.features[2], "MOIRE01"));
+}

@@ -366,9 +366,15 @@ fn sectorLimit(f: s57.Feature, code: u16) ?f64 {
     return if (std.math.isFinite(v)) v else null;
 }
 
-/// Whether LIGHTS feature `f` marks a direction to steer (CATLIT 1).
+/// Whether LIGHTS feature `f` marks a direction to steer: a directional light
+/// (CATLIT 1) or a moire effect light (CATLIT 16), which is a type of
+/// directional light.
 fn isDirectional(f: s57.Feature) bool {
-    return hasListVal(attrTrim(f, s57.ATTR_CATLIT), 1);
+    return hasListVal(attrTrim(f, s57.ATTR_CATLIT), 1) or isMoire(f);
+}
+
+fn isMoire(f: s57.Feature) bool {
+    return hasListVal(attrTrim(f, s57.ATTR_CATLIT), 16);
 }
 
 /// S-101 light class for an S-57 LIGHTS feature (port of complex.go resolveLightClass):
@@ -378,7 +384,7 @@ fn isDirectional(f: s57.Feature) bool {
 fn resolveLightClass(f: s57.Feature) []const u8 {
     if (lightSector(f) != null) return "LightSectored";
     const catlit = attrTrim(f, s57.ATTR_CATLIT);
-    if (isDirectional(f)) return "LightSectored"; // directional function
+    if (isDirectional(f)) return "LightSectored"; // directional function, moire effect
     if (hasListVal(catlit, 6)) return "LightAirObstruction";
     if (hasListVal(catlit, 7)) return "LightFogDetector";
     return "LightAllAround";
@@ -676,6 +682,7 @@ fn buildLightSectors(a: std.mem.Allocator, children: *std.ArrayList(ChildEntry),
         var o = NodeBuilder{ .a = a };
         try o.addSimple("orientationValue", orient);
         try dc.addChild("orientation", o.build());
+        if (isMoire(f)) try dc.addSimple("moireEffect", "true");
         try ls.addChild("directionalCharacter", dc.build());
     }
 
