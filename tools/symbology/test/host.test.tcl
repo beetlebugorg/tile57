@@ -3,6 +3,13 @@
 
 set fixtures [harness::dir]/fixtures
 
+# The default ground file is docs/catalogue/ground.json below the current
+# folder. A run from another folder has no ground file and no read root.
+testConstraint ground [expr {[dict get [app::config] ground] ne ""}]
+if {![testConstraint ground]} {
+    puts "host-2.1, host-2.2: skip: no ground file; run from the repo root or give --ground FILE"
+}
+
 test host-1.1 {app::prefs set, then a second process reads the value} -body {
     set v "probe-[clock microseconds]"
     app::prefs set test.probe $v
@@ -18,12 +25,12 @@ test host-1.3 {app::prefs get with no default fails for a missing key} -body {
     app::prefs get test.missing
 } -returnCodes error -result {no preference "test.missing"}
 
-test host-2.1 {app::read reads the ground file} -body {
+test host-2.1 {app::read reads the ground file} -constraints ground -body {
     set ground [app::json decode [app::read [dict get [app::config] ground]]]
     expr {[llength [dict get $ground items]] > 100}
 } -result 1
 
-test host-2.2 {app::read refuses a path outside the read roots} -body {
+test host-2.2 {app::read refuses a path outside the read roots} -constraints ground -body {
     app::read ../../AGENTS.md
 } -returnCodes error -result {path "../../AGENTS.md" is outside the read roots}
 
