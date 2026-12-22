@@ -978,7 +978,10 @@ pub fn json(alloc: std.mem.Allocator, opts: Options) ![]u8 {
     // glyphs are available, so a sprite-only bundle still renders (a missing
     // glyph source otherwise aborts the whole style load in MapLibre).
     const glyphs_on = opts.glyphs != null;
-    const sea = if (palette.get("DEPDW")) |v| v.string else "#93aebb";
+    // The ground under the chart is NODTA, as in the pixel outputs. A map shows
+    // it where no depth area and no land area is. A depth color there reads as
+    // a depth that no chart gives.
+    const no_data = if (palette.get("NODTA")) |v| v.string else "#93aebb";
 
     // The SINGLE band-independent SCAMIN gate that rides every merged source-layer (one
     // per render family). Exactly one mode, no per-value bucket layers:
@@ -1102,7 +1105,7 @@ pub fn json(alloc: std.mem.Allocator, opts: Options) ![]u8 {
     try js.objectField("layers");
     try js.beginArray();
 
-    // 1. background
+    // 1. background: the color for no data
     try js.beginObject();
     try js.objectField("id");
     try js.write("background");
@@ -1111,7 +1114,7 @@ pub fn json(alloc: std.mem.Allocator, opts: Options) ![]u8 {
     try js.objectField("paint");
     try js.beginObject();
     try js.objectField("background-color");
-    try js.write(sea);
+    try js.write(no_data);
     try js.endObject();
     try js.endObject();
 
@@ -1514,7 +1517,7 @@ pub fn diff(alloc: std.mem.Allocator, old_json: []const u8, new_json: []const u8
 
 test "json: valid JSON, expected layers, palette-resolved colour" {
     const ct =
-        \\{"day":{"DEPDW":"#c9edff","CHGRD":"#4c5b63","CHBLK":"#000000"},"dusk":{},"night":{"DEPDW":"#0a141e"}}
+        \\{"day":{"DEPDW":"#c9edff","NODTA":"#93aebb","CHGRD":"#4c5b63","CHBLK":"#000000"},"dusk":{},"night":{"DEPDW":"#0a141e"}}
     ;
     const out = try json(std.testing.allocator, .{
         .scheme = "day",
@@ -1530,10 +1533,51 @@ test "json: valid JSON, expected layers, palette-resolved colour" {
     const layers = parsed.value.object.get("layers").?.array;
     try std.testing.expect(layers.items.len > 15);
     try std.testing.expectEqualStrings("background", layers.items[0].object.get("id").?.string);
-    try std.testing.expectEqualStrings("#c9edff", layers.items[0].object.get("paint").?.object.get("background-color").?.string);
+    try std.testing.expectEqualStrings("#93aebb", layers.items[0].object.get("paint").?.object.get("background-color").?.string);
     try std.testing.expect(parsed.value.object.get("sprite") != null);
     try std.testing.expect(std.mem.indexOf(u8, out, "\"fill-areas\"") != null);
     try std.testing.expect(std.mem.indexOf(u8, out, "#c9edff") != null);
+}
+
+fn expectBackground(style_json: []const u8, color: []const u8) !void {
+    const parsed = try std.json.parseFromSlice(std.json.Value, std.testing.allocator, style_json, .{});
+    defer parsed.deinit();
+    const layer = parsed.value.object.get("layers").?.array.items[0].object;
+    try std.testing.expectEqualStrings("background", layer.get("type").?.string);
+    try std.testing.expectEqualStrings(color, layer.get("paint").?.object.get("background-color").?.string);
+}
+
+test "json: ground with no depth area has the no-data color of each palette" {
+    const a = std.testing.allocator;
+    // The colors differ from the real tables, so a fixed value in the code fails.
+    const ct =
+        \\{"day":{"DEPDW":"#010101","NODTA":"#020202"},"dusk":{"DEPDW":"#030303","NODTA":"#040404"},"night":{"DEPDW":"#050505","NODTA":"#060606"}}
+    ;
+    const cases = [_]struct { mariner.Scheme, []const u8, []const u8 }{
+        .{ .day, "day", "#020202" },
+        .{ .dusk, "dusk", "#040404" },
+        .{ .night, "night", "#060606" },
+    };
+    for (cases) |case| {
+        const direct = try json(a, .{ .scheme = case[1], .colortables_json = ct });
+        defer a.free(direct);
+        try expectBackground(direct, case[2]);
+        // The template is the day style, as in the bindings.
+        const built = try buildFromTemplate(a, cs_template, &.{ .scheme = case[0] }, ct, null, 1700000000);
+        defer a.free(built);
+        try expectBackground(built, case[2]);
+    }
+
+    // A change of the palette at run time changes the background too.
+    const day = try buildFromTemplate(a, cs_template, &.{ .scheme = .day }, ct, null, 1700000000);
+    defer a.free(day);
+    const night = try buildFromTemplate(a, cs_template, &.{ .scheme = .night }, ct, null, 1700000000);
+    defer a.free(night);
+    const ops = try diff(a, day, night);
+    defer a.free(ops);
+    try std.testing.expect(std.mem.indexOf(u8, ops,
+        \\{"op":"setPaintProperty","layer":"background","property":"background-color","value":"#060606"}
+    ) != null);
 }
 
 test "json: ignore_scamin drops SCAMIN gating (no buckets, no zoom-gate)" {

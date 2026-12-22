@@ -12,7 +12,7 @@ A comparison with the reference plots of IHO S-64 on 2026-12-22 found two faults
 - **Fixed on main: shallow water can show the color of deep water.** An area with a hole can lose the hole where a tile border cuts it. The fill of the deep area then covers the shallow area, and the wrong color ends in a straight line. A chart library that an older tile57 baked keeps the wrong fills: bake it again.
 - **A danger can be missing.** The symbol of an isolated danger depends on the safety contour of the mariner. A chart library and the chart handle of the API choose the dangers one time for a contour of 30 m. With another contour, dangers can be missing in the display categories Base and Standard.
 
-In the MapLibre style, ground with no depth area has the color of deep water, because the background of the style has that color. The other outputs show the color for no data there. Do not read that color as a depth.
+In each output, ground with no depth area has the color for no data (`NODTA`). In the MapLibre style, that color is the background layer. This is fixed on the main branch, and no release has the fix yet. A style from release 0.4.0 or earlier has the color of deep water there: do not read that color as a depth, and make the style again with a build of main.
 
 [The conformance results](https://beetlebug.org/tile57/conformance/) list the other faults that the tests found.
 
