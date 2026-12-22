@@ -216,6 +216,8 @@ pub const LabelCandidate = struct {
     indices: []const u32 = &.{},
     ax: f32, // world anchor
     ay: f32,
+    /// How far the rule puts the text below the anchor, in mm (declutter.Line).
+    dy_mm: f32 = 0,
     bx0: f32, // collision box, local px relative to the anchor
     by0: f32,
     bx1: f32,
@@ -1124,6 +1126,7 @@ pub const GpuSurface = struct {
             .indices = try ci.toOwnedSlice(self.a),
             .ax = aw[0],
             .ay = aw[1],
+            .dy_mm = @floatCast(style.offset_y),
             .bx0 = x0,
             .by0 = baseline - f.ascent * px,
             .bx1 = x0 + pen,
@@ -1707,7 +1710,7 @@ pub fn assembleLabels(arena: Allocator, scratch: Allocator, cands: []const Label
             try spool.addSymbol(scratch, sids.items.len, c.sym_priority, box);
             try sids.append(scratch, i);
         } else {
-            try pool.add(scratch, ids.items.len, c.group, c.cls, c.text, box);
+            try pool.addLine(scratch, ids.items.len, c.group, c.cls, c.text, box, .{ .x = ax, .y = ay, .dy_mm = c.dy_mm });
             try ids.append(scratch, i);
         }
     }

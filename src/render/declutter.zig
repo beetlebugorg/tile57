@@ -48,6 +48,13 @@
 //! which a repeat is redundant rather than informative. A long contour still
 //! carries its value again further along, which is what a chart wants.
 //!
+//! THE LINES OF ONE LABEL do not compete. A rule sets the texts of a feature
+//! below each other at one anchor, one line height apart: the two heights and
+//! the width of a bridge. A line box is higher than that, so the first line
+//! would drop each line below it, and a bridge would show its height and not
+//! its width. Two texts of one class at one anchor whose offsets are a line
+//! apart are lines of one label (Line), and one never drops the other.
+//!
 //! What the pool deliberately does NOT do is let placement fall out of the
 //! order the engine happened to walk the cell. Every candidate is RANKED
 //! before any of them claims space. That is the whole point: a light
@@ -87,6 +94,14 @@ pub fn tier(group: i64) u8 {
     return if (group >= 10 and group <= 19) 0 else 1;
 }
 
+/// Where a rule puts a text: the anchor in the units of the box, and how far
+/// the text is below it in mm (S-101 LocalOffset).
+pub const Line = struct { x: f64, y: f64, dy_mm: f64 };
+
+/// The rules set lines 3.51 mm apart, the body of a text of 10 pt. The margin
+/// is for an offset that went through the numbers of a tile.
+const LINE_MM: f64 = 3.4;
+
 /// One candidate label. `id` is the caller's handle (an op index, a buffered
 /// item index — the pool just hands it back); `seq` is the emission sequence,
 /// assigned by the pool on `add`.
@@ -99,6 +114,10 @@ const Candidate = struct {
     /// key are the same label — the same feature cut across tiles, or a name so
     /// close by that repeating it tells the mariner nothing.
     key: u64,
+    /// The label that this text is a line of (class + anchor), and its offset.
+    /// 0 = a text of its own.
+    label: u64 = 0,
+    dy_mm: f64 = 0,
 };
 
 /// Rank order: important text first, then the earlier-emitted label. A total
@@ -107,6 +126,11 @@ const Candidate = struct {
 fn ranks(_: void, l: Candidate, r: Candidate) bool {
     if (l.tier != r.tier) return l.tier < r.tier;
     return l.seq < r.seq;
+}
+
+/// Whether two texts are two lines of one label.
+fn sameLabel(l: Candidate, r: Candidate) bool {
+    return l.label != 0 and l.label == r.label and @abs(l.dy_mm - r.dy_mm) > LINE_MM;
 }
 
 /// The labels that survived, by caller id.
@@ -133,8 +157,19 @@ pub const Pool = struct {
 
     /// `class` + `text` identify the label for the repeat rule (see the header).
     pub fn add(self: *Pool, a: Allocator, id: usize, group: i64, class: []const u8, text: []const u8, box: Box) !void {
+        return self.addLine(a, id, group, class, text, box, null);
+    }
+
+    /// `add` for a text that can be one line of a label (see the header).
+    pub fn addLine(self: *Pool, a: Allocator, id: usize, group: i64, class: []const u8, text: []const u8, box: Box, line: ?Line) !void {
         var h = std.hash.Wyhash.init(0);
         h.update(class);
+        var label: u64 = 0;
+        if (line) |l| {
+            var at = h;
+            at.update(std.mem.asBytes(&[2]f64{ l.x, l.y }));
+            label = at.final() | 1;
+        }
         h.update(text);
         try self.cands.append(a, .{
             .id = id,
@@ -142,6 +177,8 @@ pub const Pool = struct {
             .seq = self.cands.items.len,
             .box = box,
             .key = h.final(),
+            .label = label,
+            .dy_mm = if (line) |l| l.dy_mm else 0,
         });
     }
 
@@ -180,7 +217,7 @@ pub const Pool = struct {
         errdefer kept.deinit(a);
 
         for (self.cands.items) |c| {
-            if (grid.hits(c.box)) continue;
+            if (grid.hits(c)) continue;
             const cx = (c.box.x0 + c.box.x1) * 0.5;
             const cy = (c.box.y0 + c.box.y1) * 0.5;
             if (repeat_px > 0) {
@@ -197,7 +234,7 @@ pub const Pool = struct {
                     if (repeats) continue;
                 }
             }
-            try grid.claim(a, c.box);
+            try grid.claim(a, c);
             try kept.ids.put(a, c.id, {});
             if (repeat_px > 0) {
                 const gop = try placed.getOrPut(a, c.key);
@@ -216,8 +253,8 @@ pub const Pool = struct {
 const Occupancy = struct {
     const BUCKET: f64 = 64.0;
 
-    /// bucket (col,row) packed into a key -> the boxes claimed in it.
-    cells: std.AutoHashMapUnmanaged(u64, std.ArrayListUnmanaged(Box)) = .empty,
+    /// bucket (col,row) packed into a key -> the labels that claimed it.
+    cells: std.AutoHashMapUnmanaged(u64, std.ArrayListUnmanaged(Candidate)) = .empty,
 
     fn key(cx: i32, cy: i32) u64 {
         return (@as(u64, @as(u32, @bitCast(cx))) << 32) | @as(u64, @as(u32, @bitCast(cy)));
@@ -235,28 +272,28 @@ const Occupancy = struct {
         return .{ c.f(b.x0), c.f(b.y0), c.f(b.x1), c.f(b.y1) };
     }
 
-    fn hits(self: *const Occupancy, b: Box) bool {
-        const s = span(b);
+    fn hits(self: *const Occupancy, c: Candidate) bool {
+        const s = span(c.box);
         var cy = s[1];
         while (cy <= s[3]) : (cy += 1) {
             var cx = s[0];
             while (cx <= s[2]) : (cx += 1) {
                 const bucket = self.cells.get(key(cx, cy)) orelse continue;
-                for (bucket.items) |k| if (b.overlaps(k)) return true;
+                for (bucket.items) |k| if (c.box.overlaps(k.box) and !sameLabel(c, k)) return true;
             }
         }
         return false;
     }
 
-    fn claim(self: *Occupancy, a: Allocator, b: Box) !void {
-        const s = span(b);
+    fn claim(self: *Occupancy, a: Allocator, c: Candidate) !void {
+        const s = span(c.box);
         var cy = s[1];
         while (cy <= s[3]) : (cy += 1) {
             var cx = s[0];
             while (cx <= s[2]) : (cx += 1) {
                 const gop = try self.cells.getOrPut(a, key(cx, cy));
                 if (!gop.found_existing) gop.value_ptr.* = .empty;
-                try gop.value_ptr.append(a, b);
+                try gop.value_ptr.append(a, c);
             }
         }
     }
@@ -288,6 +325,23 @@ test "important text claims space over other text, whatever the emission order" 
     defer kept.deinit(t.allocator);
     try t.expect(kept.has(2));
     try t.expect(!kept.has(1));
+}
+
+test "the lines of one label do not drop each other, and each other text still competes" {
+    var p = Pool{};
+    defer p.deinit(t.allocator);
+    const at = Line{ .x = 100, .y = 50, .dy_mm = 0 };
+    const below = Line{ .x = 100, .y = 50, .dy_mm = 3.51 };
+    try p.addLine(t.allocator, 1, 11, "BRIDGE", "V.clr 7.3", bx(100, 40, 140, 54), at);
+    try p.addLine(t.allocator, 2, 11, "BRIDGE", "H.clr 18.2", bx(100, 53, 140, 67), below);
+    // The same line of a second bridge at the place, another class, and a text
+    // with another anchor.
+    try p.addLine(t.allocator, 3, 11, "BRIDGE", "V.clr 9.9", bx(100, 40, 140, 54), at);
+    try p.addLine(t.allocator, 4, 11, "GATCON", "H.clr 5", bx(100, 53, 140, 67), below);
+    try p.addLine(t.allocator, 5, 11, "BRIDGE", "H.clr 6", bx(101, 53, 141, 67), .{ .x = 101, .y = 50, .dy_mm = 3.51 });
+    var kept = try p.resolve(t.allocator, 0);
+    defer kept.deinit(t.allocator);
+    for ([_]bool{ true, true, false, false, false }, 1..) |want, id| try t.expectEqual(want, kept.has(id));
 }
 
 test "peers within a tier fall to the SENC sequence — the first label wins" {
