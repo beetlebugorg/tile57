@@ -208,6 +208,42 @@ test "orientAreaRings: rings that touch, and an exterior that the clip cuts in p
     }
 }
 
+test "orientAreaRings: one ring that passes a vertex two times" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var prng = std.Random.DefaultPrng.init(4);
+    const rnd = prng.random();
+
+    // Two holes that touch at a vertex, chained to one ring. The two loops
+    // have opposite windings in `cross`, and the same winding in `turn`.
+    const cross = [_]Point{
+        .{ .x = 500, .y = 500 }, .{ .x = 200, .y = 500 }, .{ .x = 200, .y = 200 }, .{ .x = 500, .y = 200 },
+        .{ .x = 500, .y = 500 }, .{ .x = 500, .y = 800 }, .{ .x = 800, .y = 800 }, .{ .x = 800, .y = 500 },
+    };
+    const turn = [_]Point{
+        .{ .x = 500, .y = 500 }, .{ .x = 200, .y = 500 }, .{ .x = 200, .y = 200 }, .{ .x = 500, .y = 200 },
+        .{ .x = 500, .y = 500 }, .{ .x = 800, .y = 500 }, .{ .x = 800, .y = 800 }, .{ .x = 500, .y = 800 },
+    };
+    // A hole that touches the exterior at a vertex, in one ring with it.
+    const inner = [_]Point{
+        .{ .x = 0, .y = 0 },   .{ .x = 1000, .y = 0 },  .{ .x = 1000, .y = 1000 }, .{ .x = 0, .y = 1000 },
+        .{ .x = 0, .y = 500 }, .{ .x = 400, .y = 700 }, .{ .x = 400, .y = 300 },   .{ .x = 0, .y = 500 },
+    };
+    const ext = try rect(a, 0, 0, 1000, 1000);
+    for (0..16) |_| {
+        for ([_][]const Point{ &cross, &turn }) |shape| {
+            const r = try a.dupe(Point, shape);
+            shuffleRing(rnd, r);
+            try expectSameArea(a, rnd, &.{r}, BOX, null, 2, 60);
+            try expectSameArea(a, rnd, &.{ r, ext }, BOX, null, 2, 60);
+        }
+        const r = try a.dupe(Point, &inner);
+        shuffleRing(rnd, r);
+        try expectSameArea(a, rnd, &.{r}, BOX, null, 2, 60);
+    }
+}
+
 /// A star-shaped ring around (`cx`, `cy`) with radii from `r0` to `r1`.
 fn blob(a: Allocator, rnd: std.Random, cx: f64, cy: f64, r0: f64, r1: f64) ![]Point {
     const n = rnd.intRangeAtMost(usize, 5, 24);

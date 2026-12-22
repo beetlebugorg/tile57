@@ -624,7 +624,7 @@ fn ringSignedArea(ring: []const Point) i64 {
     return area;
 }
 
-/// A ring of an area, with the values that place it among the others.
+/// A simple ring of an area, with the values that place it among the others.
 const AreaRing = struct {
     pts: []const Point,
     /// Twice the area, positive for a clockwise ring (y is down).
@@ -735,6 +735,41 @@ fn crossing(p: Point, q: Point, y: f64) f64 {
     return px + (qx - px) * (y - py) / (qy - py);
 }
 
+/// Append the simple loops of `ring` to `out`. A ring that passes a vertex two
+/// times (two holes that touch, or a hole that touches the exterior) is more
+/// than one loop, and one winding cannot be correct for all of them. A ring
+/// that passes each vertex one time is appended as it is.
+fn appendLoops(a: std.mem.Allocator, ring: []const Point, out: *std.ArrayList([]const Point)) !void {
+    var n = ring.len;
+    while (n > 1 and std.meta.eql(ring[n - 1], ring[0])) n -= 1; // the closing point
+    if (n < 3) return;
+    var at = std.AutoHashMap(Point, usize).init(a);
+    defer at.deinit();
+    try at.ensureTotalCapacity(@intCast(n));
+    const first_repeat = for (ring[0..n], 0..) |p, i| {
+        if (at.fetchPutAssumeCapacity(p, i) != null) break i;
+    } else return out.append(a, ring[0..n]);
+
+    // Walk the ring with the open path in `path`. A vertex that is in the path
+    // closes a loop: take the loop off the path.
+    var path = std.ArrayList(Point).empty;
+    try path.appendSlice(a, ring[0..first_repeat]);
+    at.clearRetainingCapacity();
+    for (path.items, 0..) |p, i| at.putAssumeCapacity(p, i);
+    for (ring[first_repeat..n]) |p| {
+        if (at.get(p)) |start| {
+            const loop = path.items[start..];
+            if (loop.len >= 3) try out.append(a, try a.dupe(Point, loop));
+            for (loop[1..]) |q| _ = at.remove(q);
+            path.items.len = start + 1;
+        } else {
+            at.putAssumeCapacity(p, path.items.len);
+            try path.append(a, p);
+        }
+    }
+    if (path.items.len >= 3) try out.append(a, path.items);
+}
+
 /// Orient + order a feature's clipped area rings into MVT multipolygon parts so
 /// holes are SUBTRACTED instead of filled (e.g. an island inside a sea/depth
 /// area). Classify each ring by geometric nesting depth (even = exterior, odd =
@@ -742,8 +777,8 @@ fn crossing(p: Point, q: Point, y: f64) f64 {
 /// space) and holes to negative, and emit each exterior immediately followed by
 /// the holes it directly contains. This is independent of the FSPT USAG tags, and
 /// keeps disjoint multi-part areas (multiple exteriors) working as a proper
-/// multipolygon. `rings` are the clipped rings (open, >= 3 pts); returned parts
-/// may reverse a ring into a fresh copy. The scene emitter and the ownership
+/// multipolygon. `rings` are the clipped rings (>= 3 pts); returned parts are open
+/// and may reverse a ring into a fresh copy. The scene emitter and the ownership
 /// partition both wind rings through this, so they agree.
 ///
 /// The clip puts vertices of a hole and of its exterior on the same border of
@@ -753,11 +788,13 @@ fn crossing(p: Point, q: Point, y: f64) f64 {
 /// The result is empty when the rings enclose no area, as in a tile that is
 /// inside a hole: two equal rings cancel. The caller then has no area to emit.
 pub fn orientAreaRings(a: std.mem.Allocator, rings: []const []const Point) ![]const []const Point {
+    var loops = std.ArrayList([]const Point).empty;
+    for (rings) |r| try appendLoops(a, r, &loops);
+
     var list = std.ArrayList(AreaRing).empty;
-    try list.ensureTotalCapacityPrecise(a, rings.len);
+    try list.ensureTotalCapacityPrecise(a, loops.items.len);
     var xs = std.ArrayList(f64).empty;
-    next: for (rings) |pts| {
-        if (pts.len < 3) continue;
+    next: for (loops.items) |pts| {
         const r = try AreaRing.init(a, pts, &xs) orelse continue;
         for (list.items, 0..) |*o, i| if (o.same(&r)) {
             _ = list.orderedRemove(i);
