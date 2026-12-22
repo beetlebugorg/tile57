@@ -4371,6 +4371,7 @@ const BakeWork = struct {
             // projection on every tile the area spans — the last per-tile projection hotspot
             // on Inland-ENC river cells (long shared coast boundaries).
             cell.drawn_boundary = scene.buildDrawnBoundary(p.allocator(), &cell) catch null;
+            cell.safety_runs = scene.buildSafetyRuns(p.allocator(), &cell) catch null;
         }
         // M_COVR coverage + scale for per-cell quilting (allocate into the cell's own
         // arena before the move, so it outlives with the backend).

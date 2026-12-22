@@ -66,7 +66,7 @@ The mariner sets four depths, in meters:
 
 ![The sample chart with a safety contour of 5 m and depths in feet](../img/gen/annapolis-safety-5-feet.png)
 
-A render of a raw chart runs the rules with these values, as an ECDIS does. A baked archive has the results of the rules at the bake. The style and the renderers change the parts that the tiles keep as fields: the water colors from `drval1` and `drval2`, and the soundings in meters and in feet.
+A render of a raw chart runs the rules with these values, as an ECDIS does. A baked archive has the results of the rules at the bake. The style and the renderers change the parts that the tiles keep as fields: the water colors from `drval1` and `drval2`, the safety contour from the layer `safety_contour`, and the soundings in meters and in feet.
 
 ## Other settings
 

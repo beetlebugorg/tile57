@@ -229,6 +229,7 @@ pub fn textGroupVisible(group: i64, m: *const Settings) bool {
 pub fn visible(meta: *const rs.FeatureMeta, symbol_name: ?[]const u8, zoom: f64, m: *const Settings) bool {
     if (!categoryVisible(meta.display_category, meta.class, symbol_name, m)) return false;
     if (!viewingGroupVisible(meta.vg, m.viewing_groups_off)) return false;
+    if (meta.safety) |e| if (!e.shows(m.safety_contour)) return false;
     if (!m.ignore_scamin and !scaminVisible(meta.scamin, zoom)) return false;
     // The AP(OVERSC01) overscale hatch (S-52 §10.1.10): the mariner toggle, plus
     // the oscl scale gate. Hidden under ignore_scamin (the debug toggle drops all
