@@ -73,7 +73,8 @@ proc symbology::shell::create {} {
     variable sheets
 
     ztk::style theme modern
-    set sheets [list [Colours] [ztk::style add [app::text symbology.css]]]
+    set sheets [list [Colours] [ztk::style add [app::text look.css]] \
+        [ztk::style add [app::text symbology.css]]]
 
     foreach kind {symbol linestyle pattern color} {
         dict set counts $kind [llength [symbology::timed engine::list $kind]]

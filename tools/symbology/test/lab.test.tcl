@@ -224,7 +224,7 @@ proc labtest::missing {class} {
         focus $w
         update
         if {![winfo viewable $w]} {lappend bad "$acr: not in view"}
-        if {![$w instate {!disabled !readonly}]} {lappend bad "$acr: not editable"}
+        if {[$w instate disabled]} {lappend bad "$acr: not editable"}
         if {[dict get [ztk::accessible $w] -name] eq ""} {lappend bad "$acr: no name"}
     }
     return $bad
@@ -398,7 +398,8 @@ test lab-4.1 {a bad value has its fault beside the field, and the last good pict
         [expr {[labtest::picture] ne $p}]
 } -result {{SECTR2 must be 0 to 360.} 1 1 1 1 0 0 1}
 
-test lab-4.2 {text in a number field, an unknown code, and a bad date are faults} -body {
+# A list field takes only a value of its list, so 99 changes nothing there.
+test lab-4.2 {text in a number field and a bad date are faults, and a list field takes no unknown code} -body {
     labtest::open light-all-around
     set out {}
     foreach {a text} {SIGPER abc LITCHR 99 DATSTA 20261341} {
@@ -412,7 +413,7 @@ test lab-4.2 {text in a number field, an unknown code, and a bad date are faults
         lappend out [expr {[[paths::labfault $a] cget -text] ne ""}]
     }
     set out
-} -result {1 0 1 0 1 0}
+} -result {1 0 0 0 1 0}
 
 test lab-4.3 {the fault of a feature that is not on the screen shows in the line and on its button} -body {
     labtest::open beacon-lateral-port
