@@ -451,8 +451,8 @@ fn filterPermitted(a: std.mem.Allocator, class: []const u8, attr: []const u8, v:
 // sync: the coverage tool reports the read-side at-risk view, this enforces the write
 // side). SOUNDG/EXPSOU never fires here (SOUNDG is skipped upstream as a multipoint);
 // it is kept for a 1:1 correspondence with the coverage table.
-const AttrDrop = struct { obj: []const u8, acr: []const u8 };
-const DROP_ATTRS = [_]AttrDrop{
+pub const AttrDrop = struct { obj: []const u8, acr: []const u8 };
+pub const DROP_ATTRS = [_]AttrDrop{
     .{ .obj = "DEPARE", .acr = "QUASOU" },
     .{ .obj = "CBLSUB", .acr = "DRVAL1" },
     .{ .obj = "CBLSUB", .acr = "DRVAL2" },

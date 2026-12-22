@@ -198,6 +198,9 @@ pub const attribute_names = [_]AttrName{
     .{ .acronym = "WATLEV", .name = "Water level effect" },
 };
 
+/// Attribute -> the symbol of its unit of measure.
+pub const AttrUnit = struct { acronym: []const u8, unit: []const u8 };
+
 pub const EnumValue = struct { acronym: []const u8, code: u16, value: []const u8 };
 
 /// Every enumerated/list attribute's official values, one entry per code.

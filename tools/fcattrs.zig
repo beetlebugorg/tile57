@@ -1,8 +1,8 @@
 const std = @import("std");
 
 // Emit src/s57/catalog_s101.zig from the vendored S-101 Feature Catalogue
-// XML: every simple attribute's label and, for enumeration types, its
-// listed values, keyed by the S-101 code (beaconShape). The tool does not
+// XML: every simple attribute's label, its unit of measure, and, for
+// enumeration types, its listed values, keyed by the S-101 code (beaconShape). The tool does not
 // emit enum values under the S-57 aliases. S-101 changed attributes that
 // it took from S-57 (CATTRK became a boolean; BUISHP keeps five shapes),
 // so an S-57 code must not read the S-101 tables. catalog.zig stays the
@@ -33,6 +33,7 @@ pub fn run(io: std.Io, a: std.mem.Allocator, args: []const [:0]const u8) !void {
     );
 
     var enums = std.ArrayList(u8).empty;
+    var units = std.ArrayList(u8).empty;
     var n_attrs: usize = 0;
     var n_vals: usize = 0;
 
@@ -51,6 +52,8 @@ pub fn run(io: std.Io, a: std.mem.Allocator, args: []const [:0]const u8) !void {
         _ = alias;
         try emitName(a, &out, code, name);
         n_attrs += 1;
+        // The unit of measure is after the listed values.
+        if (element(block, "S100FC:uom")) |uom| if (element(uom, "S100Base:symbol")) |sym| try emitUnit(a, &units, code, sym);
 
         // Every listed value: label, then its own code. definitionReference
         // carries an unrelated sourceIdentifier, so the label anchors the
@@ -76,6 +79,15 @@ pub fn run(io: std.Io, a: std.mem.Allocator, args: []const [:0]const u8) !void {
         \\
     );
     try out.appendSlice(a, enums.items);
+    try out.appendSlice(a, "};\n");
+
+    try out.appendSlice(a,
+        \\
+        \\/// The symbol of the unit of measure of each S-101 attribute that has one.
+        \\pub const units = [_]catalog.AttrUnit{
+        \\
+    );
+    try out.appendSlice(a, units.items);
     try out.appendSlice(a, "};\n");
 
     // Feature types: the object-class names. Emit the S-101 code always.
@@ -156,6 +168,14 @@ fn emitName(a: std.mem.Allocator, out: *std.ArrayList(u8), key: []const u8, name
     try appendEscaped(a, out, key);
     try out.appendSlice(a, "\", .name = \"");
     try appendEscaped(a, out, name);
+    try out.appendSlice(a, "\" },\n");
+}
+
+fn emitUnit(a: std.mem.Allocator, out: *std.ArrayList(u8), key: []const u8, unit: []const u8) !void {
+    try out.appendSlice(a, "    .{ .acronym = \"");
+    try appendEscaped(a, out, key);
+    try out.appendSlice(a, "\", .unit = \"");
+    try appendEscaped(a, out, unit);
     try out.appendSlice(a, "\" },\n");
 }
 
