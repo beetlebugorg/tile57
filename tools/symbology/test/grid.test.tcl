@@ -115,7 +115,7 @@ test grid-1.1 {create checks its options} -body {
         [catch {symbology::grid::create .bad -size 3} m3] $m3 \
         [catch {symbology::grid::create .bad -ratio 9} m4] $m4 \
         [winfo exists .bad]
-} -result [list 1 {bad kind "line": must be symbol or pattern} \
+} -result [list 1 {bad kind "line": must be symbol, linestyle, or pattern} \
     1 {bad palette "noon": must be day, dusk, or night} \
     1 {bad option "-size": must be -command, -kind, -palette, or -ratio} \
     1 {bad ratio "9": must be a number from 1 to 4} 0]
@@ -450,7 +450,7 @@ test grid-5.1 {the names for assistive tools: one listbox, options with the ID, 
         incr n
         set id [dict get $d id]
         set t [ztk::accessible $g.t_$id]
-        set want [list option "$id, [dict get $d description]" "$n of 725"]
+        set want [list option "$id, [symbology::text describe [dict get $d description]]" "$n of 725"]
         set have [list [dict get $t -role] [dict get $t -name] [dict get $t -description]]
         if {$have ne $want} {lappend bad $id}
     }
@@ -478,6 +478,34 @@ test grid-5.2 {a filter shows the subset, and the keys and "n of m" follow it} -
         $desc [llength [gridtest::order $g]] [winfo ismapped $g.t_ACHARE02] \
         [dict get [ztk::accessible $g.t_[lindex $boys 1]] -description]
 } -result [list 0 1 1 1 725 1 "[expr {[lsearch [lmap d [engine::list symbol] {dict get $d id}] BOY*] + 2}] of 725"]
+
+test grid-5.4 {a filter in another order moves the tiles, and no filter gives the old order back} -body {
+    set g .gt.g
+    symbology::grid::filter $g {BOYCAN30 ACHARE03 BOYCAN01}
+    update
+    set xs [lmap id {BOYCAN30 ACHARE03 BOYCAN01} {winfo x $g.t_$id}]
+    symbology::grid::select $g BOYCAN30
+    gridtest::enter $g
+    gridtest::keys $g Right
+    set second [symbology::grid::selection $g]
+    symbology::grid::filter $g
+    update
+    set order [lrange [gridtest::order $g] 0 2]
+    set back [lmap id $order {winfo x $g.t_$id}]
+    list [expr {$xs eq [lsort -integer -unique $xs]}] $second \
+        [expr {$back eq [lsort -integer -unique $back]}] $order
+} -result {1 ACHARE03 1 {ACHARE02 ACHARE03 ACHARE51}}
+
+test grid-5.5 {Primary+C gives "copy ID", and Space gives "select ID" with no delay} -body {
+    set g .gt.g
+    symbology::grid::select $g ACHARE02
+    gridtest::enter $g
+    set gridtest::calls {}
+    gridtest::keys $g Primary+c Right space
+    set now $gridtest::calls
+    gridtest::settle
+    list $now [expr {$gridtest::calls eq $now}]
+} -result {{copy ACHARE02 select ACHARE03} 1}
 
 test grid-5.3 {select from a script moves the focus tile and gives no call to CMD} -body {
     set g .gt.g
@@ -513,6 +541,39 @@ test grid-6.2 {the dark chrome gives the selection its dark fill} -body {
     set want [string tolower [dict get [symbology::theme colors dark] --accent-soft]]
     list [expr {$light ne $dark}] [expr {[string range $dark 0 6] eq $want}]
 } -result {1 1}
+
+test grid-6.3 {-kind linestyle: the 65 line styles as rows, with one left edge for the pictures} -body {
+    set g [gridtest::window linestyle]
+    set items [engine::list linestyle]
+    symbology::grid::items $g $items
+    gridtest::enter $g
+    gridtest::keys $g Down Down Down
+    set third [symbology::grid::selection $g]
+    gridtest::keys $g Primary+End
+    set last [symbology::grid::selection $g]
+    gridtest::keys $g Primary+Home
+    gridtest::drawn $g
+    set s [symbology::grid::stats $g]
+    set img [$g.t_[dict get [lindex $items 0] id] cget -image]
+    list [llength $items] [expr {$third eq [dict get [lindex $items 3] id]}] \
+        [expr {$last eq [dict get [lindex $items end] id]}] \
+        [dict get $s drawn] [dict get $s empty] [image width $img] [image height $img] \
+        [llength [lsort -unique [lmap w [winfo children $g] {winfo x $w}]]] \
+        [dict get [ztk::accessible $g] -name] \
+        [$g.t_ACHARE51.d cget -text]
+} -result {65 1 1 65 0 240 32 1 {Line styles} {boundary of an anchorage area}}
+
+test grid-6.4 {a click on the description of a line style selects its row} -body {
+    set g .gt.g
+    set id [lindex [gridtest::order $g] 2]
+    set w $g.t_$id.d
+    set x [expr {[winfo rootx $w] - [winfo rootx .gt] + 10}]
+    set y [expr {[winfo rooty $w] - [winfo rooty .gt] + 6}]
+    ztk::inject .gt press 1 $x $y
+    ztk::inject .gt release 1 $x $y
+    update
+    expr {[symbology::grid::selection $g] eq $id}
+} -result 1
 
 test grid-7.1 {no background error} -body {
     destroy .gt

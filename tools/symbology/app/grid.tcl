@@ -1,13 +1,16 @@
-# The grid of symbols or patterns: a widget with its own create command.
+# The grid of symbols or patterns, and the list of line styles: a widget
+# with its own create command.
 #
-#   symbology::grid::create PATH -kind symbol|pattern ?-palette day|dusk|night?
-#                           ?-ratio R? ?-command CMD?
+#   symbology::grid::create PATH -kind symbol|linestyle|pattern
+#                           ?-palette day|dusk|night? ?-ratio R? ?-command CMD?
 #   symbology::grid::items PATH LIST      ;# the dicts of engine::list
 #   symbology::grid::select PATH ID       ;# the selection and the focus tile
 #   symbology::grid::selection PATH       ;# the ID of the selection, or ""
 #   symbology::grid::see PATH ID          ;# scrolls the tile into view
 #   symbology::grid::palette PATH ?P?     ;# day, dusk, or night
-#   symbology::grid::filter PATH ?IDS?    ;# the visible subset; no IDS: all
+#   symbology::grid::filter PATH ?IDS?    ;# the visible subset in the order of IDS;
+#                                         ;# no IDS: all, in the order of the items
+#   symbology::grid::focus PATH           ;# the focus goes to the focus tile
 #   symbology::grid::stats PATH           ;# the counts and the times of the work
 #
 # PATH is a ttk::frame. It is a flex container that wraps the tiles and
@@ -15,9 +18,14 @@
 # picture over the ID. The grid is one tab stop. Only the focus tile has
 # -takefocus 1, and the arrow keys move the focus from tile to tile. The
 # selection follows the focus. CMD gets "select ID" 150 ms after the last
-# move, and "open ID" at Enter or at a double click. A call of `select`
-# from a script gives no "select" to CMD. PATH gets <<GridDrawn>> when each
+# move or at Space, "open ID" at Enter or at a double click, and "copy ID"
+# at Primary+C. A call of `select` from a script gives no "select" to CMD.
+# PATH gets <<GridDrawn>> when each
 # tile shows the picture of the current palette.
+#
+# The line styles are one column of rows: a picture of 240x32 px, then the
+# ID over the description. Each picture is the line at scale 1 along the
+# whole box, so the left margin is the same in each row.
 #
 # The pictures come from engine::png. A symbol fits 60 of the 72 px of its
 # box (symbology::thumb::scale), with no upper limit. A fit above 2x shows
@@ -42,6 +50,7 @@
 
 if {![namespace exists ::symbology::thumb]} {app::source params.tcl}
 if {![namespace exists ::symbology::theme]} {app::source theme.tcl}
+if {![namespace exists ::symbology::text]} {app::source text.tcl}
 
 namespace eval symbology::grid {
     # The state of each grid. S has the keys "PATH,NAME". The arrays of
@@ -63,10 +72,12 @@ namespace eval symbology::grid {
     variable R
     variable O
     foreach v {S I F P H T W B R O} {array set $v {}}
-    # The logical side of a picture in px. The time slices of the work in
+    # The logical side of the picture of a symbol or a pattern in px, and
+    # the logical size of the picture of a line style. The time slices of the work in
     # ms: the bytes of the engine, then the photos (Work). The delay of
     # "select" in ms. The time of the type-ahead buffer in ms.
     variable box 72
+    variable line {240 32}
     variable slice 30
     variable long 300
     variable delay 150
@@ -82,7 +93,7 @@ proc symbology::grid::create {path args} {
     variable S
     set o [dict create -kind symbol -palette day -ratio 1 -command {}]
     if {[llength $args] % 2} {
-        error "wrong # args: should be \"symbology::grid::create path -kind symbol|pattern ?-palette P? ?-ratio R? ?-command CMD?\""
+        error "wrong # args: should be \"symbology::grid::create path -kind symbol|linestyle|pattern ?-palette P? ?-ratio R? ?-command CMD?\""
     }
     foreach {k v} $args {
         if {![dict exists $o $k]} {
@@ -91,8 +102,8 @@ proc symbology::grid::create {path args} {
         dict set o $k $v
     }
     set kind [dict get $o -kind]
-    if {$kind ni {symbol pattern}} {
-        error "bad kind \"$kind\": must be symbol or pattern"
+    if {$kind ni {symbol linestyle pattern}} {
+        error "bad kind \"$kind\": must be symbol, linestyle, or pattern"
     }
     CheckPalette [dict get $o -palette]
     set ratio [dict get $o -ratio]
@@ -101,18 +112,18 @@ proc symbology::grid::create {path args} {
     }
     Style
     ttk::frame $path
-    ztk::class $path add symgrid
+    ztk::class $path add [expr {$kind eq "linestyle" ? "symrows" : "symgrid"}]
     ztk::accessible $path -role listbox \
-        -name [dict get {symbol Symbols pattern Patterns} $kind]
+        -name [dict get {symbol Symbols linestyle {Line styles} pattern Patterns} $kind]
     foreach {k v} [list kind $kind palette [dict get $o -palette] \
             ratio $ratio command [dict get $o -command] ids {} order {} \
             focus "" selection "" typed "" typedAt 0 pending "" work "" \
-            gen 0 sig "" view {} queue {} next 0 \
+            gen 0 sig "" view {} queue {} next 0 ranked {} \
             scheme [Scheme] stats [dict create start 0 first {} all {} empty 0 error {}]] {
         set S($path,$k) $v
     }
-    set side [Px $path]
-    set S($path,blank) [image create photo -width $side -height $side -density $ratio]
+    lassign [Px $path] w h
+    set S($path,blank) [image create photo -width $w -height $h -density $ratio]
     # The photo of the decode of a picture that the grid crops.
     set S($path,tmp) [image create photo -density $ratio]
     Blank $path
@@ -164,6 +175,7 @@ proc symbology::grid::items {path list} {
     set S($path,focus) ""
     set S($path,selection) ""
     set S($path,stats) [dict create start [clock microseconds] first {} all {} empty 0 error {}]
+    set S($path,ranked) {}
     incr S($path,gen)
     set kind $S($path,kind)
     set ppm [PxPerMm]
@@ -181,8 +193,12 @@ proc symbology::grid::items {path list} {
     }
     foreach id $ids {
         set t $path.t_$id
-        ttk::label $t -image $blank -text $id -compound top \
-            -anchor center -font TkFixedFont -takefocus 0
+        if {$kind eq "linestyle"} {
+            Row $path $id
+        } else {
+            ttk::label $t -image $blank -text $id -compound top \
+                -anchor center -font TkFixedFont -takefocus 0
+        }
         bindtags $t [list $t SymbologyGrid TLabel $top all]
     }
     set S($path,ids) $ids
@@ -195,6 +211,25 @@ proc symbology::grid::items {path list} {
     return
 }
 
+# The tile of a line style: the picture, the ID, and under the ID a label
+# with the description. A label has one font and one colour, so the
+# description is a second label.
+proc symbology::grid::Row {path id} {
+    variable S
+    variable I
+    variable line
+    set t $path.t_$id
+    ttk::label $t -image $S($path,blank) -text "$id\n" -compound left \
+        -anchor w -font TkFixedFont -takefocus 0
+    ttk::label $t.d -text [symbology::text describe [dict get $I($path,$id) description]] \
+        -anchor w -takefocus 0
+    ztk::class $t.d add symdesc
+    bindtags $t.d [list $t.d SymbologyGridPart TLabel all]
+    # The space between a picture and its text in a ttk::label is 4 px.
+    set x [expr {[lindex $line 0] + 4}]
+    place $t.d -x $x -rely 0.5 -relwidth 1 -width [expr {-$x}] -anchor nw
+}
+
 proc symbology::grid::select {path id} {
     variable S
     variable P
@@ -204,10 +239,10 @@ proc symbology::grid::select {path id} {
     }
     after cancel $S($path,pending)
     set S($path,pending) ""
-    set had [string match $path.* [focus]]
+    set had [string match $path.* [::focus]]
     Roving $path $id
     Select $path $id
-    if {$had} {focus $path.t_$id}
+    if {$had} {::focus $path.t_$id}
     flex see $path.t_$id
     Schedule $path
     return
@@ -217,6 +252,16 @@ proc symbology::grid::selection {path} {
     variable S
     Check $path
     return $S($path,selection)
+}
+
+# The focus goes to the focus tile. Gives 0 when the grid shows no tile.
+proc symbology::grid::focus {path} {
+    variable S
+    Check $path
+    if {![llength $S($path,order)]} {return 0}
+    ::focus $path.t_$S($path,focus)
+    flex see $path.t_$S($path,focus)
+    return 1
 }
 
 proc symbology::grid::see {path id} {
@@ -256,11 +301,14 @@ proc symbology::grid::filter {path args} {
     if {[llength $args] == 0} {
         set keep $S($path,ids)
     } else {
-        set want {}
-        foreach id [lindex $args 0] {dict set want $id 1}
+        set known {}
+        foreach id $S($path,ids) {dict set known $id 1}
         set keep {}
-        foreach id $S($path,ids) {
-            if {[dict exists $want $id]} {lappend keep $id}
+        foreach id [lindex $args 0] {
+            if {[dict exists $known $id]} {
+                lappend keep $id
+                dict unset known $id
+            }
         }
     }
     Order $path $keep
@@ -268,9 +316,9 @@ proc symbology::grid::filter {path args} {
     # The focus tile stays when it is visible. Else the focus goes to the
     # first visible tile, and the selection stays.
     if {[llength $keep] && ![info exists P($path,$S($path,focus))]} {
-        set had [expr {[focus] eq "$path.t_$S($path,focus)"}]
+        set had [expr {[::focus] eq "$path.t_$S($path,focus)"}]
         Roving $path [lindex $keep 0]
-        if {$had} {focus $path.t_[lindex $keep 0]}
+        if {$had} {::focus $path.t_[lindex $keep 0]}
     }
     Schedule $path
     return
@@ -319,11 +367,19 @@ proc symbology::grid::PxPerMm {} {
     return [expr {72 / 25.4}]
 }
 
-# The side of a picture in device px.
-proc symbology::grid::Px {path} {
+# The logical size of a picture: {WIDTH HEIGHT}.
+proc symbology::grid::Box {path} {
     variable S
     variable box
-    return [expr {int(round($box * $S($path,ratio)))}]
+    variable line
+    if {$S($path,kind) eq "linestyle"} {return $line}
+    return [list $box $box]
+}
+
+# The size of a picture in device px: {WIDTH HEIGHT}.
+proc symbology::grid::Px {path} {
+    variable S
+    return [lmap v [Box $path] {expr {int(round($v * $S($path,ratio)))}}]
 }
 
 proc symbology::grid::Key {path id} {
@@ -348,8 +404,10 @@ proc symbology::grid::Fit {kind d ppm} {
     return [list $s $dx $dy]
 }
 
-# Sets the visible IDs, in the order of the items. The name of a tile is
-# its ID and its description, and its description is "N of M".
+# Sets the visible IDs, in the order of KEEP. The name of a tile is its ID
+# and its description, and its description is "N of M". The order on the
+# screen is the order of creation, so KEEP in another order gives each of
+# its tiles the flex option -order.
 proc symbology::grid::Order {path keep} {
     variable S
     variable I
@@ -359,24 +417,34 @@ proc symbology::grid::Order {path keep} {
     foreach id $keep {dict set want $id 1}
     set S($path,order) $keep
     array unset P $path,*
-    set m [llength $keep]
-    set n 0
     foreach id $S($path,ids) {
-        set t $path.t_$id
-        if {[dict exists $want $id]} {
-            set P($path,$id) $n
-            incr n
-            if {[info exists H($path,$id)]} {
-                ztk::class $t remove gone
-                unset H($path,$id)
-            }
-            set desc [dict get $I($path,$id) description]
-            set name [expr {$desc eq "" ? $id : "$id, $desc"}]
-            ztk::accessible $t -role option -name $name -description "$n of $m"
-        } elseif {![info exists H($path,$id)]} {
-            ztk::class $t add gone
+        if {![dict exists $want $id] && ![info exists H($path,$id)]} {
+            ztk::class $path.t_$id add gone
             set H($path,$id) 1
         }
+    }
+    set ranked [expr {$keep ne [lmap id $S($path,ids) {
+        if {![dict exists $want $id]} continue
+        set id
+    }]}]
+    foreach id $S($path,ranked) {
+        if {!$ranked || ![dict exists $want $id]} {flex $path.t_$id -order 0}
+    }
+    set S($path,ranked) [expr {$ranked ? $keep : {}}]
+    set m [llength $keep]
+    set n 0
+    foreach id $keep {
+        set t $path.t_$id
+        set P($path,$id) $n
+        incr n
+        if {[info exists H($path,$id)]} {
+            ztk::class $t remove gone
+            unset H($path,$id)
+        }
+        if {$ranked} {flex $t -order $n}
+        set desc [symbology::text describe [dict get $I($path,$id) description]]
+        set name [expr {$desc eq "" ? $id : "$id, $desc"}]
+        ztk::accessible $t -role option -name $name -description "$n of $m"
     }
 }
 
@@ -409,9 +477,10 @@ proc symbology::grid::Call {path args} {
 
 # ---- the keys and the mouse ------------------------------------------------
 
-# The grid and the ID of a tile, or of the badge of a tile.
+# The grid and the ID of a tile, or of a part of a tile: its badge (b) or
+# its description (d).
 proc symbology::grid::Of {w} {
-    if {[winfo class $w] eq "Badge"} {set w [winfo parent $w]}
+    if {[winfo name $w] in {b d}} {set w [winfo parent $w]}
     return [list [winfo parent $w] [string range [winfo name $w] 2 end]]
 }
 
@@ -428,7 +497,7 @@ proc symbology::grid::Go {path index} {
     set id [lindex $S($path,order) $index]
     Roving $path $id
     Select $path $id
-    focus $path.t_$id
+    ::focus $path.t_$id
     flex see $path.t_$id
     after cancel $S($path,pending)
     set S($path,pending) [after $delay [list symbology::grid::Selected $path $id]]
@@ -440,6 +509,15 @@ proc symbology::grid::Selected {path id} {
     if {![info exists S($path,pending)]} return
     set S($path,pending) ""
     Call $path select $id
+}
+
+# Gives a pending "select" to CMD now.
+proc symbology::grid::Flush {path} {
+    variable S
+    if {$S($path,pending) eq ""} return
+    after cancel $S($path,pending)
+    set S($path,pending) ""
+    Call $path select $S($path,selection)
 }
 
 # The count of the tiles on a row, and the count of the rows in view.
@@ -469,6 +547,8 @@ proc symbology::grid::Press {w keysym char state} {
     if {![info exists P($path,$id)]} return
     set i $P($path,$id)
     set n [llength $S($path,order)]
+    # Alt with a key belongs to the window, such as Alt+Left.
+    if {($state & 8) && [tk windowingsystem] ne "aqua"} return
     # Primary is Control (4), or Command (Mod1, 8) on macOS.
     set primary [expr {($state & 4) || ([tk windowingsystem] eq "aqua" && ($state & 8))}]
     switch -- $keysym {
@@ -495,13 +575,20 @@ proc symbology::grid::Press {w keysym char state} {
         Return - KP_Enter {
             # A pending "select" goes first, so CMD gets "select ID" before
             # "open ID".
-            if {$S($path,pending) ne ""} {
-                after cancel $S($path,pending)
-                set S($path,pending) ""
-                Call $path select $id
-            }
+            Flush $path
             Call $path open $id
             return -code break
+        }
+        space {
+            # The selection follows the focus, so Space only ends the delay.
+            Flush $path
+            return -code break
+        }
+        c - C {
+            if {$primary} {
+                Call $path copy $id
+                return -code break
+            }
         }
     }
     # Control, Mod1, or Mod2 with a letter is not type-ahead.
@@ -601,14 +688,14 @@ proc symbology::grid::Frame {path img {p ""}} {
     if {![info exists O($k)]} {
         lassign [Lines $scheme $p] outer inner
         set r [expr {max(1, int(round($S($path,ratio))))}]
-        set w [Px $path]
-        set ov [image create photo -width $w -height $w]
+        lassign [Px $path] w h
+        set ov [image create photo -width $w -height $h]
         foreach {c d} [list $outer 0 $inner $r] {
             set e [expr {$d + $r}]
             $ov put $c -to $d $d [expr {$w - $d}] $e
-            $ov put $c -to $d [expr {$w - $e}] [expr {$w - $d}] [expr {$w - $d}]
-            $ov put $c -to $d $e $e [expr {$w - $e}]
-            $ov put $c -to [expr {$w - $e}] $e [expr {$w - $d}] [expr {$w - $e}]
+            $ov put $c -to $d [expr {$h - $e}] [expr {$w - $d}] [expr {$h - $d}]
+            $ov put $c -to $d $e $e [expr {$h - $e}]
+            $ov put $c -to [expr {$w - $e}] $e [expr {$w - $d}] [expr {$h - $e}]
         }
         set O($k) $ov
     }
@@ -635,13 +722,13 @@ proc symbology::grid::Bytes {path id} {
     variable S
     variable F
     variable B
-    variable box
     set key [Key $path $id]
     if {[info exists B($path,$key)]} return
     lassign $F($path,$id) s dx dy
     # The canvas holds the box about the middle of the drawing.
-    set cw [expr {$box + 2 * int(ceil(abs($dx)))}]
-    set ch [expr {$box + 2 * int(ceil(abs($dy)))}]
+    lassign [Box $path] bw bh
+    set cw [expr {$bw + 2 * int(ceil(abs($dx)))}]
+    set ch [expr {$bh + 2 * int(ceil(abs($dy)))}]
     if {[catch {engine::png $S($path,kind) $id -size [list $cw $ch] \
             -scale $s -palette $S($path,palette) -ratio $S($path,ratio)} png]} {
         dict set S($path,stats) error "$id: $png"
@@ -682,7 +769,7 @@ proc symbology::grid::Draw {path id} {
         set r $S($path,ratio)
         set cw [expr {$box + 2 * int(ceil(abs($dx)))}]
         set ch [expr {$box + 2 * int(ceil(abs($dy)))}]
-        set side [Px $path]
+        lassign [Px $path] side
         set x [expr {int(round(($cw / 2.0 + $dx - $box / 2.0) * $r))}]
         set y [expr {int(round(($ch / 2.0 + $dy - $box / 2.0) * $r))}]
         set tmp $S($path,tmp)
@@ -700,7 +787,7 @@ proc symbology::grid::Draw {path id} {
             ztk::badge $t.b -text $badge
             ztk::class $t.b add symfit
             ztk::accessible $t.b -name "shown at $badge"
-            bindtags $t.b [list $t.b SymbologyGridBadge Badge all]
+            bindtags $t.b [list $t.b SymbologyGridPart Badge all]
             # The top right corner of the tile, beside the well: the badge
             # covers the least of the drawing there.
             place $t.b -relx 1 -x -2 -y 2 -anchor ne
@@ -918,10 +1005,31 @@ proc symbology::grid::Style {} {
             outline: 2px solid var(--focus-ring); outline-offset: 2px;
         }
         TFrame.symgrid > TLabel.gone { display: none; }
+        TFrame.symrows {
+            display: flex; flex-direction: column;
+            overflow-y: auto; gap: 4px; padding: 8px 12px;
+            --grid-soft: @SOFT@; --grid-line: @LINE@;
+        }
+        @media (prefers-color-scheme: dark) {
+            TFrame.symrows { --grid-soft: @DSOFT@; --grid-line: @DLINE@; }
+        }
+        TFrame.symrows > TLabel {
+            flex: 0 0 44px; padding: 4px 6px;
+            border: 2px solid transparent; border-radius: 6px;
+        }
+        TFrame.symrows > TLabel:hover { border-color: var(--grid-line); }
+        TFrame.symrows > TLabel:state(selected) {
+            border-color: var(--accent); background: var(--grid-soft);
+        }
+        TFrame.symrows > TLabel:focus {
+            outline: 2px solid var(--focus-ring); outline-offset: 2px;
+        }
+        TFrame.symrows > TLabel.gone { display: none; }
+        TLabel.symdesc { font-family: Inter; font-size: 12px; padding: 0px; color: var(--muted); text-overflow: ellipsis; }
         Badge.symfit { font-size: 10px; padding: 0px 4px; }
     }]
     bind SymbologyGrid <Key> {symbology::grid::Press %W %K %A %s}
-    foreach tag {SymbologyGrid SymbologyGridBadge} {
+    foreach tag {SymbologyGrid SymbologyGridPart} {
         bind $tag <ButtonPress-1> {symbology::grid::Click %W}
         bind $tag <Double-ButtonPress-1> {symbology::grid::Double %W}
     }
