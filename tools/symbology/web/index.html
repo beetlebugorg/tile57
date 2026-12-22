@@ -1,0 +1,40 @@
+<!doctype html>
+<!--
+  The symbology view of tile57 in a browser. ztk.wasm has the widgets, the
+  engine, and the app inside. symbology.mjs joins the app to this page.
+  Serve the folder over HTTP.
+
+  Query parameters:
+    ?cases=URL  the folder of the chart cases (index.json and the archives),
+                default ./cases/
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="The symbols, line styles, area fill patterns, and colours of the S-101 portrayal catalogue, drawn live by tile57.">
+<title>tile57 symbology</title>
+<style>
+  :root { color-scheme: light dark; }
+  html, body { height: 100%; margin: 0; }
+  body { background: light-dark(#f8f4ea, #1a1915); color: light-dark(#2a2721, #e4ddcd); font: 15px/1.5 system-ui, sans-serif; }
+  #app { position: relative; height: 100%; }
+  #status { position: absolute; inset: 0; margin: 0; padding: 16px; white-space: pre-wrap; }
+  #status:empty { display: none; }
+</style>
+</head>
+<body>
+<main id="app"><p id="status" role="status">The engine loads.</p></main>
+<script type="module">
+  import { mountSymbology } from "./symbology.mjs";
+  const status = document.getElementById("status");
+  const cases = new URLSearchParams(location.search).get("cases");
+  try {
+    globalThis.symbology = await mountSymbology(document.getElementById("app"), cases ? { cases } : {});
+    status.textContent = "";
+  } catch (e) {
+    status.textContent = `The view did not start: ${e.message}`;
+  }
+</script>
+</body>
+</html>

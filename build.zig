@@ -1159,6 +1159,26 @@ pub fn build(b: *std.Build) void {
         b.step("symbology", "Run the symbology view: zig build symbology -- [--headless] [ARGS]").dependOn(&sym.step);
     }
 
+    // The symbology view for a browser, from the same package: the web
+    // build of ztk with the tile57:: commands inside. Only this step and
+    // `symbology` fetch ztk.
+    {
+        const web = b.addSystemCommand(&.{ b.graph.zig_exe, "build", "web", "--release=safe" });
+        web.setCwd(b.path("tools/symbology"));
+        web.setEnvironmentVariable("ZIG_LOCAL_PKG_DIR", "../../zig-pkg");
+        web.addArg("--cache-dir");
+        web.addDirectoryArg(std.Build.LazyPath.cache_root);
+        web.addArg("--prefix");
+        web.addDirectoryArg(.{ .relative = .{ .base = .install_prefix } });
+        // The ztk of the pin does not build for this step: its package has
+        // no web/ztk.js, and ztk::get does not compile with a libc in a
+        // web build. A checkout with both changes takes its place here.
+        if (b.option([]const u8, "symbology-ztk", "A ztk checkout for symbology-web, in place of the pinned ztk")) |dir|
+            web.addArg(b.fmt("--fork={s}", .{dir}));
+        web.has_side_effects = true;
+        b.step("symbology-web", "Build the symbology view for a browser into zig-out/symbology-web").dependOn(&web.step);
+    }
+
     const test_step = b.step("test", "Run unit tests");
     test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = mod })).step);
     // The CLI's own tests. Only the executable references tools/*.zig, and an

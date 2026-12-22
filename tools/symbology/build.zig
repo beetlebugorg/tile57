@@ -3,6 +3,11 @@
 //!
 //! -Dheadless=true builds ztk with the headless backend only and no
 //! Vulkan, so the build needs no system GUI library.
+//!
+//! `zig build web` (zig build symbology-web at the root) builds the same
+//! app for a browser into zig-out/symbology-web: ztk.wasm with the
+//! tile57:: and app:: commands and the files of app/ inside, the page
+//! module of ztk, the fonts, and the page of web/.
 
 const std = @import("std");
 
@@ -11,6 +16,7 @@ pub fn build(b: *std.Build) void {
     const optimize = b.standardOptimizeOption(.{ .preferred_optimize_mode = .ReleaseSafe });
     const headless = b.option(bool, "headless", "Build ztk with the headless backend only and no Vulkan") orelse false;
     const run_step = b.step("run", "Run the symbology view");
+    const web_step = b.step("web", "Build the symbology view for a browser into zig-out/symbology-web");
 
     const ztk_dep = (if (headless)
         b.lazyDependency("ztk", .{ .target = target, .optimize = optimize, .backends = @as([]const u8, "headless"), .vulkan = false })
@@ -50,6 +56,69 @@ pub fn build(b: *std.Build) void {
     run.setCwd(b.path("../.."));
     run.addPassthruArgs();
     run_step.dependOn(&run.step);
+
+    web(b, web_step, ztk_dep, opts);
+}
+
+/// The build for a browser. The engine needs a libc (Lua, libtess2,
+/// SQLite, nanosvg), and ztk has its web code for a freestanding target
+/// only. Zig gives each module its own target: the program and the engine
+/// are wasm32-wasi, and ztk and ztcl stay freestanding, as in the web build
+/// of ztk. web_wasi.zig answers each WASI call inside the module, because
+/// the page module of ztk (ztk.js) gives no WASI import.
+fn web(b: *std.Build, step: *std.Build.Step, ztk_dep: *std.Build.Dependency, opts: *std.Build.Step.Options) void {
+    // The functions of build.zig of ztk, with no fetch in another build.
+    const ztk = b.lazyImport(@This(), "ztk") orelse return;
+    // No LTO: the sjlj lowering of Lua and libtess2 is a flag of the
+    // compile of each C file, and LTO moves that step to the linker.
+    const base = ztk.webBase(ztk_dep.builder, .{ .lto = false });
+    const wasi = b.resolveTargetQuery(.{ .cpu_arch = .wasm32, .os_tag = .wasi, .abi = .musl });
+
+    const tcl_mod = b.dependency("tile57_tcl", .{ .target = wasi, .optimize = base.optimize }).module("tile57_tcl");
+    tcl_mod.addImport("ztcl", base.ztcl);
+    const commands = b.createModule(.{
+        .root_source_file = b.path("web.zig"),
+        .target = wasi,
+        .optimize = base.optimize,
+        .imports = &.{
+            .{ .name = "tile57_tcl", .module = tcl_mod },
+            .{ .name = "ztcl", .module = base.ztcl },
+            .{ .name = "symbology_options", .module = opts.createModule() },
+        },
+    });
+    const wasm = b.addExecutable(.{ .name = "ztk", .root_module = b.createModule(.{
+        .root_source_file = b.path("web_root.zig"),
+        .target = wasi,
+        .optimize = base.optimize,
+        .strip = true,
+        .link_libc = true,
+        .imports = &.{.{ .name = "ztk_web", .module = ztk.webWasm(b, base, .{ .extensions = commands }).root_module }},
+    }) });
+    wasm.root_module.addObject(b.addObject(.{ .name = "web-wasi", .root_module = b.createModule(.{
+        .root_source_file = b.path("web_wasi.zig"),
+        .target = base.target,
+        .optimize = base.optimize,
+        .strip = true,
+    }) }));
+    wasm.entry = .disabled;
+    wasm.rdynamic = true;
+    wasm.wasi_exec_model = .reactor;
+    // A portrayal goes down a deep call stack, as in the wasm engine.
+    wasm.stack_size = 32 * 1024 * 1024;
+
+    // The files of installWeb of ztk, with the module as the linker writes
+    // it: the tool that packs the module (webPack) does not know the
+    // exception instructions of the sjlj lowering.
+    const into: std.Build.InstallDir = .{ .custom = "symbology-web" };
+    step.dependOn(&b.addInstallFileWithDir(wasm.getEmittedBin(), into, "ztk.wasm").step);
+    for ([_][]const u8{ "ztk.js", "webgpu.js" }) |name|
+        step.dependOn(&b.addInstallFileWithDir(ztk_dep.path(b.fmt("web/{s}", .{name})), into, name).step);
+    for ([_][]const u8{ "InterVariable.ttf", "JetBrainsMonoVariable.ttf", "LICENSE-Inter.txt", "LICENSE-JetBrainsMono.txt" }) |name|
+        step.dependOn(&b.addInstallFileWithDir(ztk_dep.path(b.fmt("assets/fonts/{s}", .{name})), into, b.fmt("fonts/{s}", .{name})).step);
+    for ([_][]const u8{ "index.html", "symbology.mjs" }) |name|
+        step.dependOn(&b.addInstallFileWithDir(b.path(b.fmt("web/{s}", .{name})), into, name).step);
+    for ([_][]const u8{ "ground.json", "cases-manifest.json" }) |name|
+        step.dependOn(&b.addInstallFileWithDir(b.path(b.fmt("../../docs/catalogue/{s}", .{name})), into, b.fmt("data/{s}", .{name})).step);
 }
 
 /// The names of the files of app/, sorted.

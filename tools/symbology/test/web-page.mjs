@@ -1,0 +1,151 @@
+// Runs the page of the web build in a headless Chromium: the start, the
+// theme, the hash, the data files, and a picture of the engine. It uses the
+// DevTools protocol, so it needs no package.
+//
+//   node tools/symbology/test/web-page.mjs zig-out/symbology-web [SHOTS]
+//
+// CHROMIUM is the program of the browser (default chromium). SHOTS is a
+// folder for screenshots. The script prints one line for each check, and
+// exits with 1 when one fails.
+
+import { spawn } from "node:child_process";
+import fs from "node:fs";
+import http from "node:http";
+import os from "node:os";
+import path from "node:path";
+
+const [dir, shots] = process.argv.slice(2);
+if (!dir) { console.error("usage: web-page.mjs FOLDER [SHOTS]"); process.exit(2); }
+const root = path.resolve(dir);
+let failed = 0;
+const check = (ok, what) => { console.log(`${ok ? "ok" : "FAIL"}: ${what}`); if (!ok) failed++; };
+
+// The parent page stands for a page of the docs site.
+const PARENT = `<!doctype html><html data-theme="light"><body style="margin:0">
+<iframe id="f" src="./index.html" style="display:block;border:0;width:100vw;height:100vh"></iframe></body></html>`;
+const TYPES = { ".html": "text/html", ".js": "text/javascript", ".mjs": "text/javascript", ".wasm": "application/wasm", ".json": "application/json" };
+const asked = [];
+const server = http.createServer((req, res) => {
+  const name = decodeURIComponent(new URL(req.url, "http://x").pathname);
+  asked.push(name);
+  if (name === "/parent.html") return res.writeHead(200, { "content-type": "text/html" }).end(PARENT);
+  if (name === "/cases/probe.bin") return res.writeHead(200).end(Buffer.from([0, 255, 128, 7]));
+  const file = path.join(root, path.normalize(name === "/" ? "/index.html" : name));
+  if (!file.startsWith(root) || !fs.existsSync(file)) return res.writeHead(404).end();
+  res.writeHead(200, { "content-type": TYPES[path.extname(file)] ?? "application/octet-stream" });
+  fs.createReadStream(file).pipe(res);
+});
+await new Promise((r) => server.listen(0, "127.0.0.1", r));
+const base = `http://127.0.0.1:${server.address().port}`;
+
+const profile = fs.mkdtempSync(path.join(os.tmpdir(), "symbology-web-"));
+const browser = spawn(process.env.CHROMIUM ?? "chromium", ["--headless", "--no-first-run", "--disable-gpu",
+  "--remote-debugging-port=0", `--user-data-dir=${profile}`, "--window-size=1280,800", "about:blank"], { stdio: ["ignore", "ignore", "pipe"] });
+const end = (code) => {
+  browser.once("exit", () => { fs.rmSync(profile, { recursive: true, force: true }); process.exit(code); });
+  browser.kill();
+};
+const wsUrl = await new Promise((res, rej) => {
+  let text = "";
+  browser.stderr.on("data", (d) => { text += d; const m = text.match(/ws:\/\/\S+/); if (m) res(m[0]); });
+  browser.on("error", rej);
+  browser.on("exit", () => rej(new Error(`the browser ended: ${text}`)));
+});
+const ws = new WebSocket(wsUrl);
+await new Promise((r) => { ws.onopen = r; });
+let id = 0;
+const waits = new Map(), errors = [];
+ws.onmessage = (e) => {
+  const m = JSON.parse(e.data);
+  if (m.id) { waits.get(m.id)(m); waits.delete(m.id); }
+  if (m.method === "Runtime.exceptionThrown") errors.push(m.params.exceptionDetails.exception?.description ?? m.params.exceptionDetails.text);
+};
+const cdp = (method, params = {}, sessionId) => new Promise((res, rej) => {
+  waits.set(++id, (m) => (m.error ? rej(new Error(`${method}: ${m.error.message}`)) : res(m.result)));
+  ws.send(JSON.stringify({ id, method, params, sessionId }));
+});
+
+const open = async (url) => {
+  const { targetId } = await cdp("Target.createTarget", { url: "about:blank" });
+  const { sessionId } = await cdp("Target.attachToTarget", { targetId, flatten: true });
+  const send = (m, p) => cdp(m, p, sessionId);
+  await send("Page.enable");
+  await send("Runtime.enable");
+  const js = async (expression) => {
+    const r = await send("Runtime.evaluate", { expression: `(async () => { ${expression} })()`, awaitPromise: true, returnByValue: true });
+    if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description ?? r.exceptionDetails.text);
+    return r.result.value;
+  };
+  const until = async (expression, ms = 15000) => {
+    for (const t0 = Date.now(); Date.now() - t0 < ms; await new Promise((r) => setTimeout(r, 100))) {
+      if (await js(`return Boolean(${expression})`).catch(() => false)) return true;
+    }
+    return false;
+  };
+  const shot = async (name) => {
+    if (!shots) return;
+    fs.mkdirSync(shots, { recursive: true });
+    const { data } = await send("Page.captureScreenshot", { format: "png" });
+    fs.writeFileSync(path.join(shots, name), Buffer.from(data, "base64"));
+  };
+  await send("Page.navigate", { url });
+  return { send, js, until, shot };
+};
+
+try {
+  // ---- the page alone ----
+  let t0 = Date.now();
+  let p = await open(`${base}/index.html#symbols/BOYCAN11`);
+  const up = await p.until("globalThis.symbology || !/loads/.test(document.getElementById('status').textContent)", 60000);
+  const status = await p.js("return document.getElementById('status').textContent");
+  check(up && status === "", `the view starts in ${Date.now() - t0} ms ${status}`);
+  const tcl = (page, frame = "globalThis") => async (script) => page.js(`const r = ${frame}.symbology.app.eval(${JSON.stringify(script)}); if (!r.ok) throw new Error(r.result); return r.result;`);
+  let run = tcl(p);
+  const jspi = await p.js("return typeof WebAssembly.Suspending === 'function'");
+  const png = Buffer.from(await run("binary encode base64 [tile57::symbology png symbol BOYCAN11 -size {128 128}]"), "base64");
+  check(png.subarray(1, 4).toString() === "PNG", `tile57::symbology png in the browser: ${png.length} bytes`);
+  check(await run("symbology::state::get item") === "BOYCAN11", "the hash of the address gives the item");
+  check(await run("set ::symbology::errors") === "", "no background error");
+  await p.shot("page.png");
+
+  await p.js("location.hash = '#lines/NAVARE51'; return 0");
+  check(await p.until("symbology.app.eval('symbology::state::get item').result === 'NAVARE51'"), "a new hash changes the item");
+  await run("symbology::state::set palette night");
+  check(await p.until("location.hash === '#lines/NAVARE51?palette=night'"), "a setting goes to the hash");
+  const steps = await p.js("return history.length");
+  await run("symbology::state::set item ACHARE51");
+  check(await p.until("location.hash.startsWith('#lines/ACHARE51')") && await p.js("return history.length") === steps + 1, "another item is a step of the history");
+  await p.js("history.back(); return 0");
+  check(await p.until("symbology.app.eval('symbology::state::get item').result === 'NAVARE51'"), "the back button shows the item before");
+
+  const bytes = await p.js("const r = await symbology.app.evalAsync('binary encode hex [app::read probe.bin]'); return r.result");
+  check(jspi ? bytes === "00ff8007" : true, `app::read waits for a file of the cases (JSPI ${jspi}): ${bytes}`);
+  await run("app::prefs set test.key 7");
+  check((await p.js("return localStorage.getItem('tile57-symbology')")).includes('"test.key": "7"'), "the preferences are in localStorage");
+
+  await p.js("localStorage.setItem('beetlebug-theme', 'dark'); return 0");
+  await p.send("Page.navigate", { url: `${base}/index.html` });
+  await p.until("globalThis.symbology", 60000);
+  check(await run("app::theme") === "dark", "the stored choice of the docs site gives the dark scheme");
+  await p.js("localStorage.removeItem('beetlebug-theme'); return 0");
+
+  // ---- in a frame of the docs site ----
+  p = await open(`${base}/parent.html#symbols/BCNCAR01`);
+  const frame = "document.getElementById('f').contentWindow";
+  check(await p.until(`${frame}.symbology`, 60000), "the view starts in a frame");
+  run = tcl(p, frame);
+  check(await run("symbology::state::get item") === "BCNCAR01", "the hash of the parent page gives the item");
+  check(await run("app::theme") === "light", "data-theme of the parent page gives the light scheme");
+  await p.js("document.documentElement.dataset.theme = 'dark'; return 0");
+  check(await p.until(`${frame}.symbology.app.eval('app::theme').result === 'dark'`), "a change of data-theme changes the scheme");
+  check(await run("symbology::state::get scheme") === "dark", "the state of the app has the new scheme");
+  await run("symbology::state::set item BOYCAN11");
+  check(await p.until("location.hash === '#symbols/BOYCAN11'"), "the route goes to the hash of the parent page");
+  await new Promise((r) => setTimeout(r, 500));
+  await p.shot("frame-dark.png");
+  check(errors.length === 0, `no error of the page ${errors.join(" | ")}`);
+  check(!asked.some((n) => /ztcl|webidl/.test(n)), "the page asks for no file that the build does not have");
+} catch (e) {
+  check(false, e.stack);
+}
+end(failed ? 1 : 0);
