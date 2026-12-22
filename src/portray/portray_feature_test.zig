@@ -150,3 +150,161 @@ test "an unknown object class gives the error of the writer" {
     cell.features = feats;
     try std.testing.expectError(error.UnknownObjectClass, portray.feature(a, cell, .{}, .{}));
 }
+
+/// The events of `kind` in `events`.
+fn count(events: []const portray.TraceEvent, kind: std.meta.Tag(portray.TraceEvent)) usize {
+    var n: usize = 0;
+    for (events) |ev| {
+        if (ev == kind) n += 1;
+    }
+    return n;
+}
+
+test "the trace option gives the rule trace of each feature" {
+    portray.setQuiet(true);
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var b = try buoyChart(std.testing.allocator);
+    defer b.deinit();
+
+    const r = try portray.feature(a, b.cell(), .{}, .{ .trace = true });
+    const buoy = r.features[1];
+    try std.testing.expectEqualStrings("LateralBuoy", buoy.s101_class);
+    try std.testing.expectEqualStrings("BOYCAN11", (try only(buoy.items, .symbol)).id);
+    const ev = buoy.trace;
+    try std.testing.expectEqualStrings("LateralBuoy", ev[0].rule.name);
+    try std.testing.expect(std.mem.endsWith(u8, ev[0].rule.source, "LateralBuoy.lua"));
+    try std.testing.expectEqual(@as(usize, 1), count(ev, .rule));
+    try std.testing.expect(count(ev, .attr) >= 1);
+    try std.testing.expectEqual(@as(usize, 0), count(ev, .err));
+    // The rule reads the shape of the buoy.
+    var shape = false;
+    for (ev) |e| if (e == .attr and std.mem.eql(u8, e.attr.code, "buoyShape")) {
+        try std.testing.expectEqualStrings("2", e.attr.value.?);
+        shape = true;
+    };
+    try std.testing.expect(shape);
+    // One emit event: the instruction text of the feature.
+    try std.testing.expectEqual(@as(usize, 1), count(ev, .emit));
+    for (ev) |e| if (e == .emit) try std.testing.expectEqualStrings(buoy.instructions.?, e.emit.text);
+    // The depth area has its own trace.
+    try std.testing.expectEqualStrings("DepthArea", r.features[0].trace[0].rule.name);
+    for (r.features[0].trace) |e| if (e == .emit) try std.testing.expectEqualStrings(r.features[0].instructions.?, e.emit.text);
+}
+
+test "without the trace option the result has no trace and the same instructions" {
+    portray.setQuiet(true);
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var b = try buoyChart(std.testing.allocator);
+    defer b.deinit();
+
+    for ([_]portray.Context{ .{}, .{ .safety_contour = 10, .shallow_contour = 2 }, .{ .simplified_symbols = true } }) |ctx| {
+        const off = try portray.feature(a, b.cell(), ctx, .{});
+        const on = try portray.feature(a, b.cell(), ctx, .{ .trace = true });
+        try std.testing.expectEqual(off.features.len, on.features.len);
+        for (off.features, on.features) |x, y| {
+            try std.testing.expectEqual(@as(usize, 0), x.trace.len);
+            try std.testing.expect(y.trace.len > 0);
+            try std.testing.expectEqualStrings(x.s101_class, y.s101_class);
+            try std.testing.expectEqualStrings(x.instructions.?, y.instructions.?);
+        }
+    }
+}
+
+/// A named lateral buoy (red-green-red can, BOYSHP 2) with a topmark and a
+/// light at the same point. With `related`, the buoy points at both, in the
+/// NOAA form: the FFPT is on the aid, RIND slave.
+fn aidChart(gpa: std.mem.Allocator, related: bool) !write.Builder {
+    var b = try write.Builder.init(gpa, .{ .dsnm = "TEST02.000", .isdt = "20261221", .params = .{ .cscl = 12000 } });
+    errdefer b.deinit();
+    const at: write.Point = .{ .lon = -76.47, .lat = 38.95 };
+    const colour = try b.attributeCode("COLOUR");
+    const buoy = try b.point(try b.objectCode("BOYLAT"), at, &.{
+        .{ .code = try b.attributeCode("BOYSHP"), .value = "2" },
+        .{ .code = colour, .value = "3,4,3" },
+        .{ .code = try b.attributeCode("CATLAM"), .value = "3" },
+        .{ .code = try b.attributeCode("OBJNAM"), .value = "R 2" },
+    });
+    const topmark = try b.point(try b.objectCode("TOPMAR"), at, &.{
+        .{ .code = try b.attributeCode("TOPSHP"), .value = "2" },
+        .{ .code = colour, .value = "3" },
+    });
+    const light = try b.point(try b.objectCode("LIGHTS"), at, &.{
+        .{ .code = colour, .value = "3" },
+        .{ .code = try b.attributeCode("LITCHR"), .value = "2" },
+        .{ .code = try b.attributeCode("SIGPER"), .value = "4" },
+    });
+    if (related) {
+        try b.relate(buoy, topmark, .slave);
+        try b.relate(buoy, light, .slave);
+    }
+    return b;
+}
+
+/// The count of the "assoc" spatial queries of `events`, summed.
+fn assocFound(events: []const portray.TraceEvent) u32 {
+    var n: u32 = 0;
+    for (events) |e| if (e == .spatial and std.mem.eql(u8, e.spatial.kind, "assoc")) {
+        n += e.spatial.count;
+    };
+    return n;
+}
+
+test "a buoy with a related topmark and light: each feature as portray.cell gives it" {
+    portray.setQuiet(true);
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var b = try aidChart(std.testing.allocator, true);
+    defer b.deinit();
+
+    const parsed = try s57.parseCell(a, try write.writeCell(a, b.cell(), null));
+    try std.testing.expectEqual(@as(usize, 2), parsed.features[0].frefs.len);
+    for ([_]portray.Context{ .{}, .{ .simplified_symbols = true } }) |ctx| {
+        const streams = try portray.portrayCellWith(a, &parsed, "", ctx);
+        for ([_]bool{ false, true }) |traced| {
+            const r = try portray.feature(a, b.cell(), ctx, .{ .trace = traced });
+            try std.testing.expectEqual(@as(usize, 3), r.features.len);
+            for (b.cell().features, parsed.features, r.features, 0..) |want, got, fr, i| {
+                try std.testing.expectEqual(want.rcid, got.rcid);
+                if (streams[i]) |s| {
+                    try std.testing.expectEqualStrings(s, fr.instructions orelse return error.NoStream);
+                } else try std.testing.expect(fr.instructions == null);
+            }
+        }
+    }
+
+    // The rules see the links: the text placement of the named buoy asks
+    // for its equipment, and finds the light. With no links it finds none.
+    const linked = try portray.feature(a, b.cell(), .{}, .{ .trace = true });
+    try std.testing.expectEqualStrings("LateralBuoy", linked.features[0].s101_class);
+    try std.testing.expect(assocFound(linked.features[0].trace) >= 1);
+    var u = try aidChart(std.testing.allocator, false);
+    defer u.deinit();
+    const loose = try portray.feature(a, u.cell(), .{}, .{ .trace = true });
+    try std.testing.expectEqual(@as(u32, 0), assocFound(loose.features[0].trace));
+}
+
+test "the timings of portray.feature with the trace off and on" {
+    portray.setQuiet(true);
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    var b = try aidChart(std.testing.allocator, true);
+    defer b.deinit();
+
+    // The first call loads the rules. Take the best of 5 calls of each.
+    _ = try portray.feature(arena.allocator(), b.cell(), .{}, .{});
+    var off: u64 = std.math.maxInt(u64);
+    var on: u64 = std.math.maxInt(u64);
+    for (0..5) |_| {
+        off = @min(off, (try portray.feature(arena.allocator(), b.cell(), .{}, .{})).timings.total_ns);
+        on = @min(on, (try portray.feature(arena.allocator(), b.cell(), .{}, .{ .trace = true })).timings.total_ns);
+    }
+    try std.testing.expect(off > 0 and on > 0);
+    // A passing test binary has no stderr output. Set TILE57_TIMINGS to print the cost.
+    if (std.c.getenv("TILE57_TIMINGS") != null)
+        std.debug.print("portray.feature, 3 features: total {d} ns with the trace off, {d} ns with the trace on\n", .{ off, on });
+}
