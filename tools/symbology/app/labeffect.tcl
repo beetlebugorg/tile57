@@ -1,7 +1,9 @@
 # What each attribute of a feature does to its drawing.
 #
 #   symbology::labeffect::start JOB     ;# begins a job, and ends the one before
-#   symbology::labeffect::step          ;# one call of the rules; 1 while there is more to do
+#   symbology::labeffect::step ?END?    ;# calls the rules until the time END (clock
+#                                       ;# milliseconds), at least one time; 1 while
+#                                       ;# there is more to do
 #   symbology::labeffect::cancel        ;# ends the job
 #   symbology::labeffect::result        ;# the answer of the last complete job, or ""
 #   symbology::labeffect::rank EFFECT   ;# 0, 1, or 2: the key rank, or the place for its kind
@@ -43,9 +45,11 @@
 # the presets and a few more, so it says "read" and never "none" for them
 # when a rule reads them.
 #
-# A run is slow for a frame of the screen, so the job is a coroutine that
-# stops after each one. The runs stay in a memory with the description and
-# the settings as the key.
+# A run is slow for a frame of the screen, so the job stops between two runs.
+# It is no coroutine, which the web build does not have: a step starts the
+# job from its first line again, and the log gives the runs that it has
+# already. The runs also stay in a memory with the description and the
+# settings as the key, for the next job.
 #
 # This file is pure Tcl 8.6, with no Tk and no file I/O.
 
@@ -56,6 +60,13 @@ namespace eval symbology::labeffect {
     variable drawings {}
     variable limit 4000
     variable answer {}
+    # The job, or "" with no job. The log has its runs in order, and at is
+    # the next one. The step ends at the time end when it made a run.
+    variable current {}
+    variable log {}
+    variable at 0
+    variable end 0
+    variable made 0
     # The most drawings that the second try of one attribute starts from.
     variable contexts 12
     # Acronym -> its values in the presets.
@@ -67,25 +78,36 @@ proc symbology::labeffect::start {job} {
     variable memory
     variable drawings
     variable limit
+    variable current
     cancel
     set answer {}
     if {[dict size $memory] > $limit} {
         set memory {}
         set drawings {}
     }
-    coroutine Job symbology::labeffect::Run $job
+    set current $job
     return
 }
 
 proc symbology::labeffect::cancel {} {
-    if {[llength [info commands [namespace current]::Job]]} {rename [namespace current]::Job {}}
+    variable current {}
+    variable log {}
     return
 }
 
-proc symbology::labeffect::step {} {
-    if {![llength [info commands [namespace current]::Job]]} {return 0}
-    Job
-    expr {[llength [info commands [namespace current]::Job]] > 0}
+proc symbology::labeffect::step {{until 0}} {
+    variable current
+    variable at 0
+    variable end $until
+    variable made 0
+    if {$current eq ""} {return 0}
+    try {
+        Run $current
+    } trap {SYMBOLOGY LATER} {} {
+        return 1
+    }
+    cancel
+    return 0
 }
 
 proc symbology::labeffect::result {} {
@@ -105,10 +127,18 @@ proc symbology::labeffect::rank {effect} {
 proc symbology::labeffect::Try {job changes mariner} {
     variable memory
     variable drawings
+    variable log
+    variable at
+    variable end
+    variable made
+    set i $at
+    incr at
+    if {$i < [llength $log]} {return [lindex $log $i]}
     set spec [symbology::labmodel::variant [dict get $job model] [dict get $job id] $changes]
     set key [list $spec $mariner]
     if {![dict exists $memory $key]} {
-        yield
+        if {$made && [clock milliseconds] >= $end} {throw {SYMBOLOGY LATER} "the time of the step is over"}
+        set made 1
         if {[catch {{*}[dict get $job portray] $spec $mariner} result]} {
             set run {{} {}}
         } else {
@@ -118,7 +148,9 @@ proc symbology::labeffect::Try {job changes mariner} {
         }
         dict set memory $key $run
     }
-    return [dict get $memory $key]
+    set run [dict get $memory $key]
+    lappend log $run
+    return $run
 }
 
 # The S-101 attributes that the rules read, as paths with dots. The ground
@@ -198,7 +230,6 @@ proc symbology::labeffect::Values {info now} {
 proc symbology::labeffect::Run {job} {
     variable answer
     variable contexts
-    yield
     set mariner [dict get $job mariner]
     set other [dict get $job other]
     set infos [dict get $job infos]

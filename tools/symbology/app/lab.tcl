@@ -1740,9 +1740,9 @@ proc symbology::lab::EffectStep {key} {
     variable effecttimer
     variable effectkey
     variable effects
-    set end [expr {[clock milliseconds] + 6}]
+    set end [expr {[clock milliseconds] + 16}]
     set more 1
-    while {$more && [clock milliseconds] < $end} {set more [symbology::labeffect::step]}
+    while {$more && [clock milliseconds] < $end} {set more [symbology::labeffect::step $end]}
     if {$more} {
         set effecttimer [after 4 [list symbology::lab::EffectStep $key]]
         return

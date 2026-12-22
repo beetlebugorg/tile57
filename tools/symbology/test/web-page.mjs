@@ -129,6 +129,18 @@ try {
   check(await run("app::theme") === "dark", "the stored choice of the docs site gives the dark scheme");
   await p.js("localStorage.removeItem('beetlebug-theme'); return 0");
 
+  // ---- the Lab ----
+  await p.send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+  await p.send("Page.navigate", { url: "about:blank" });
+  await p.send("Page.navigate", { url: `${base}/index.html#lab/BCNCAR` });
+  await p.until("globalThis.symbology", 60000);
+  const text = "symbology.app.eval('symbology::lab::EffectText BCNCAR CATCAM').result";
+  check(await p.until(`/simplified symbols/.test(${text})`, 60000), `the Lab says when an attribute changes the drawing: ${await p.js(`return ${text}`)}`);
+  await p.shot("lab.png");
+  await run("symbology::browse::CopyLink");
+  check(await run("clipboard get") === `${base}/index.html#lab/BCNCAR`, `Copy link gives the full address: ${await run("clipboard get")}`);
+  check(await run("set ::symbology::errors") === "", "no background error in the Lab");
+
   // ---- in a frame of the docs site ----
   p = await open(`${base}/parent.html#symbols/BCNCAR01`);
   const frame = "document.getElementById('f').contentWindow";
