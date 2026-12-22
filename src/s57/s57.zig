@@ -650,6 +650,9 @@ pub const Feature = struct {
     foid: u64 = 0,
     refs: []const SpatialRef = &.{}, // FSPT spatial pointers
     attrs: []const Attr = &.{}, // ATTF attributes
+    /// The attributes that the record names with no value: the value is not known
+    /// (S-57 Part 3, 2.1). They are not in `attrs`, so attr() reads them as absent.
+    unknown: []const u16 = &.{},
     frefs: []const FeatureRef = &.{}, // FFPT feature-to-feature object pointers
 
     pub fn attr(self: Feature, code: u16) ?[]const u8 {
@@ -1472,8 +1475,8 @@ fn mergeNatf(a: Allocator, attf: []const Attr, natf_data: []const u8) ![]Attr {
 
 /// The attribute DELTA an update's MODIFY carries: ATTF + NATF parsed with the
 /// DEL (0x7F) tombstones kept, so mergeAttrDelta can see deletions. ATTF wins
-/// on a code NATF repeats, like mergeNatf. Empty ATVLs stay dropped — an empty
-/// value is "absent", not "delete"; removal is the DEL marker (§8.4.2.2).
+/// on a code NATF repeats, like mergeNatf. An empty ATVL is not in the delta:
+/// unknownAttrs gives it.
 fn parseAttrDelta(a: Allocator, attf: ?[]const u8, natf: ?[]const u8) ![]Attr {
     const at: []Attr = if (attf) |d| try parseAttrsKeepDel(a, d) else &.{};
     const nd = natf orelse return at;
@@ -1507,6 +1510,52 @@ fn mergeAttrDelta(a: Allocator, base: []const Attr, delta: []const Attr) ![]Attr
             list.appendAssumeCapacity(d);
     }
     return list.items;
+}
+
+/// The codes of the attributes that `fields` (ATTF and NATF) name with no value,
+/// without those of `attrs`: a code can repeat with a value.
+fn unknownAttrs(a: Allocator, fields: [2]?[]const u8, attrs: []const Attr) ![]const u16 {
+    var list = std.ArrayList(u16).empty;
+    for (fields) |field| {
+        const data = field orelse continue;
+        const two = isDoubleByteField(data);
+        var off: usize = 0;
+        while (off + 2 <= data.len) {
+            if (two and isUcs2FieldEnd(data, off)) break;
+            const code = u16le(data, off);
+            off += 2;
+            const end = (if (two) ucs2ValueEnd(data, off) else std.mem.indexOfScalarPos(u8, data, off, iso.UT)) orelse break;
+            if (end == off and !hasCode(attrs, code) and std.mem.indexOfScalar(u16, list.items, code) == null)
+                try list.append(a, code);
+            off = end + @as(usize, if (two) 2 else 1);
+        }
+    }
+    return list.items;
+}
+
+fn hasCode(attrs: []const Attr, code: u16) bool {
+    for (attrs) |at| if (at.code == code) return true;
+    return false;
+}
+
+/// Apply the attributes of a MODIFY to a feature (S-57 8.4.2.2 a). An attribute
+/// with no value in the update replaces the old value too: it is not known from
+/// there on.
+fn applyAttrs(a: Allocator, ex: *Feature, attf: ?[]const u8, natf: ?[]const u8) !void {
+    const delta = try parseAttrDelta(a, attf, natf);
+    const unknown = try unknownAttrs(a, .{ attf, natf }, delta);
+    if (delta.len == 0 and unknown.len == 0) return;
+    var kept = std.ArrayList(u16).empty;
+    for (ex.unknown) |code| {
+        if (!hasCode(delta, code) and std.mem.indexOfScalar(u16, unknown, code) == null) try kept.append(a, code);
+    }
+    try kept.appendSlice(a, unknown);
+    var base = std.ArrayList(Attr).empty;
+    for (ex.attrs) |at| {
+        if (std.mem.indexOfScalar(u16, unknown, at.code) == null) try base.append(a, at);
+    }
+    ex.attrs = try mergeAttrDelta(a, base.items, delta);
+    ex.unknown = kept.items;
 }
 
 /// ATTV holds the spatial-level attributes. Quality of position lives on the
@@ -2160,6 +2209,7 @@ fn mergeFile(
             if (flds.ffpt) |ff| f.frefs = try parseFFPT(a, ff);
             if (flds.attf) |at| f.attrs = try parseATTF(a, at);
             if (flds.natf) |nt| f.attrs = try mergeNatf(a, f.attrs, nt);
+            f.unknown = try unknownAttrs(a, .{ flds.attf, flds.natf }, f.attrs);
 
             if (ruin == 3) {
                 // MODIFY of an absent feature errors (updates.go:202) -> cell dropped.
@@ -2185,8 +2235,7 @@ fn mergeFile(
                     // every attribute an update didn't restate: an LNM buoy
                     // reposition kept OBJNAM/SORDAT/SORIND/STATUS, lost
                     // BOYSHP/COLOUR/SCAMIN, and portrayed as QUESMRK1 for good.
-                    const delta = try parseAttrDelta(a, flds.attf, flds.natf);
-                    if (delta.len > 0) ex.attrs = try mergeAttrDelta(a, ex.attrs, delta);
+                    try applyAttrs(a, ex, flds.attf, flds.natf);
                 } else return error.ModifyMissingFeature;
                 continue;
             }
@@ -2857,6 +2906,29 @@ test "parseATTF drops an empty ATVL (matches oracle valueEnd > offset)" {
     const f = Feature{ .rcnm = 100, .rcid = 1, .prim = 1, .objl = 0, .attrs = attrs };
     try std.testing.expectEqual(@as(?[]const u8, null), f.attr(116));
     try std.testing.expectEqualStrings("5", f.attr(87).?);
+}
+
+test "an attribute with no value is unknown, and an update can make it so" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // VALSOU (179) and OBJNAM (116) have no value, DRVAL1 (87) has one.
+    const attf = [_]u8{ 179, 0, iso.UT, 87, 0, '5', iso.UT, 116, 0, iso.UT };
+    // NATF at lexical level 2: NOBJNM (301) has no value, NINFOM (300) has "a".
+    const natf = [_]u8{ 0x2D, 1, iso.UT, 0, 0x2C, 1, 'a', 0, iso.UT, 0 };
+    var f = Feature{ .rcnm = 100, .rcid = 1, .prim = 1, .objl = 0 };
+    f.attrs = try mergeNatf(a, try parseATTF(a, &attf), &natf);
+    f.unknown = try unknownAttrs(a, .{ &attf, &natf }, f.attrs);
+    try std.testing.expectEqualSlices(u16, &.{ 179, 116, 301 }, f.unknown);
+    try std.testing.expectEqualStrings("a", f.attr(300).?);
+
+    // The update gives VALSOU a value, takes the value of DRVAL1, deletes
+    // OBJNAM, and says nothing about NOBJNM.
+    const update = [_]u8{ 179, 0, '7', iso.UT, 87, 0, iso.UT, 116, 0, 0x7F, iso.UT };
+    try applyAttrs(a, &f, &update, null);
+    try std.testing.expectEqualSlices(u16, &.{ 301, 87 }, f.unknown);
+    try std.testing.expectEqualStrings("7", f.attr(179).?);
+    try std.testing.expect(f.attr(87) == null and f.attr(116) == null);
 }
 
 test "parseATTF drops an S-57 DEL (0x7F) attribute-delete marker" {
@@ -3585,6 +3657,7 @@ test "a single-byte attribute field is left alone" {
     const ha = try parseATTF(a, &hulk);
     try std.testing.expectEqual(@as(usize, 1), ha.len);
     try std.testing.expectEqualStrings("3", ha[0].value);
+    try std.testing.expectEqualSlices(u16, &.{31}, try unknownAttrs(a, .{ &hulk, null }, ha));
 }
 
 test "a UCS-2 field keeps its two-byte field terminator" {
