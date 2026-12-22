@@ -153,7 +153,7 @@ test shell-2.3 {the browse pane, the splitter, and the detail are one row} -body
 
 test shell-2.4 {a tab with no list and each empty page show one line} -body {
     set out {}
-    foreach tab {lab symbols} {
+    foreach tab {inspector symbols} {
         symbology::shell::tab $tab
         update
         lappend out [winfo ismapped $paths::browsenote]
@@ -280,6 +280,8 @@ test shell-3.8 {the limits hold at a small width} -body {
 # ---- the keys -----------------------------------------------------------------
 
 test shell-4.1 {Tab reaches each part of the header, the list as one stop, the splitter, the detail, and the status, each with a focus ring} -body {
+    # The Data page has no control of its own. drawing.test.tcl has the controls.
+    $paths::pages select 3
     focus $paths::tabs
     update
     set seen [list [focus]]
@@ -297,6 +299,9 @@ test shell-4.1 {Tab reaches each part of the header, the list as one stop, the s
         if {[lindex [dict get [ztk::debug style $w] outline] 0] < 2} {lappend rings $w}
     }
     list $seen $rings
+} -cleanup {
+    $paths::pages select 0
+    update
 } -result [list [list $paths::tabs $paths::search [paths::palette day] $paths::help \
     [paths::tile symbols ACHARE02] $paths::split $paths::copylink $paths::pages $paths::statuscall] {}]
 
@@ -408,7 +413,7 @@ test shell-5.2 {each tab gives its route head and its first item, or its line in
     foreach tab $symbology::route::heads {
         symbology::shell::tab $tab
         update
-        lappend out [lindex [split [app::route] /] 0] [expr {[$paths::browsenote cget -text] ne ""}]
+        lappend out [regsub {^(#lab)/.*} [app::route] {\1}] [expr {[$paths::browsenote cget -text] ne ""}]
     }
     set out
 } -cleanup {

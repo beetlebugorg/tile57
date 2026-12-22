@@ -376,7 +376,7 @@ test keys-5.4 {a part of the app adds places} -body {
 } -cleanup {
     set symbology::keys::sources {}
     keys::start
-} -result {{LIGHTS  Light} #lab/LIGHTS 1}
+} -result {{LIGHTS  Light} #lab/LIGHTS?preset=light-sectors 1}
 
 test keys-9.1 {no background error} -body {
     harness::restore

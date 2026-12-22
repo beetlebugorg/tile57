@@ -1724,7 +1724,8 @@ proc symbology::lab::Draws {name} {
     set spec [symbology::labmodel::spec]
     foreach {v value} $keep {set symbology::labmodel::$v $value}
     set out {}
-    if {[catch {engine::labPortray $spec {}} r]} {return {}}
+    # The user did not ask for this call, so the timings do not show it.
+    if {[catch {engine::dbgQuiet engine::labPortray $spec {}} r]} {return {}}
     foreach f [dict get $r features] {
         if {[dict get $f id] eq "below"} continue
         foreach item [dict get $f items] {
