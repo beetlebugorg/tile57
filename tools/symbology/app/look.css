@@ -3,11 +3,11 @@
    sidebar a see-through material, which also makes the title bar
    see-through, and it draws the tabs in a centred strip. The app has its
    own colours, so it keeps the shapes of the modern theme. */
-TNotebook { padding: 8px 12px 12px; }
+TNotebook { padding: 4px 8px 8px; }
 TNotebook::tabs {
   justify-content: flex-start;
   margin-bottom: 0px;
-  padding: 0px 8px;
+  padding: 0px 4px;
   background-color: transparent;
   border-radius: 0px;
 }
@@ -15,7 +15,7 @@ TNotebook::client {
   background-color: var(--field-bg);
   border: 1px solid var(--border);
   border-radius: var(--radius);
-  padding: 12px;
+  padding: 8px;
 }
 TNotebook::tab, TNotebook::tab-selected, TNotebook::tab-hover, TNotebook::tab-disabled {
   color: var(--muted);
@@ -45,3 +45,13 @@ Treeview.sidebar {
   padding: 6px;
 }
 Treeview.sidebar::selection { border-radius: 6px; }
+
+/* The focus of a tab list shows on its current tab, and only for a person
+   who uses the keys (the class "keys", keys.tcl). After a click, the line
+   below the tab is enough. */
+TNotebook:focus { outline: 0px solid transparent; }
+TNotebook.keys:focus::tab-selected {
+  color: var(--accent-fg);
+  background-color: var(--accent);
+  border-radius: 6px 6px 0px 0px;
+}

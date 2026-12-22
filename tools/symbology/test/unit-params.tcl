@@ -29,7 +29,7 @@ test params-row-keys {
 
 test params-ranges {
     set p [unit::param symbol scale]
-    equal [list [dict get $p min] [dict get $p max] [dict get $p step] [dict get $p default]] {0.25 8 0.25 4}
+    equal [list [dict get $p min] [dict get $p max] [dict get $p step] [dict get $p default]] {0.25 8 0.25 1}
     set p [unit::param linestyle length]
     equal [list [dict get $p min] [dict get $p max] [dict get $p step] [dict get $p default]] {80 600 10 300}
     set p [unit::param linestyle curve]
@@ -78,12 +78,12 @@ test params-clamp-step {
 }
 
 test params-clamp-fills-defaults {
-    equal [symbology::params clamp pattern {}] {box 296 scale 1.5 phasex 0 phasey 0 ratio 1}
+    equal [symbology::params clamp pattern {}] {box 296 scale 1 phasex 0 phasey 0 ratio 1}
 }
 
 test params-clamp-bad-number {
     set d [symbology::params clamp symbol {scale abc rotation NaN}]
-    equal [dict get $d scale] 4
+    equal [dict get $d scale] 1
     equal [dict get $d rotation] 0
 }
 
@@ -227,25 +227,19 @@ test params-fit-symbol-grown {
 }
 
 test thumb-scale-small {
-    # A 1.5 x 1.5 mm symbol at 3.2 px per mm is 4.8 px: it fits 60 px.
-    set s [symbology::thumb scale 1.5 1.5 3.2 72]
-    equal [format %.3f [expr {1.5 * 3.2 * $s}]] 60.000
-    equal [symbology::thumb badge $s] x12.5
+    # A small symbol keeps its size on a chart.
+    equal [symbology::thumb scale 1.5 1.5 3.2 72] 1.0
+    equal [symbology::thumb badge 1.0] {}
 }
 
 test thumb-scale-larger-side {
     set s [symbology::thumb scale 30 10 4 72]
     equal [format %.1f [expr {30 * 4 * $s}]] 60.0
-    equal [symbology::thumb badge $s] {}
-}
-
-test thumb-scale-no-2x-limit {
-    check {[symbology::thumb scale 0.5 0.5 4 72] > 20}
+    equal [symbology::thumb badge $s] x0.5
 }
 
 test thumb-scale-box {
-    set s [symbology::thumb scale 10 10 1 144]
-    equal [format %.1f $s] 12.0
+    equal [symbology::thumb scale 200 10 1 144] 0.6
 }
 
 test thumb-scale-empty {
@@ -253,10 +247,8 @@ test thumb-scale-empty {
 }
 
 test thumb-badge {
-    equal [symbology::thumb badge 6] x6
-    equal [symbology::thumb badge 6.02] x6
-    equal [symbology::thumb badge 2.5] x2.5
-    equal [symbology::thumb badge 2] {}
     equal [symbology::thumb badge 1] {}
-    equal [symbology::thumb badge 0.5] {}
+    equal [symbology::thumb badge 0.98] {}
+    equal [symbology::thumb badge 0.5] x0.5
+    equal [symbology::thumb badge 0.02] x0.1
 }

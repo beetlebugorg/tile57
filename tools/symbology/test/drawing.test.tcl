@@ -159,7 +159,7 @@ test draw-1.5 {the picture is on the page, and the well has the colour of the gr
     set token [dict get [symbology::picture::usual symbol BOYCAN11] token]
     list [llength [$paths::drawingwell find withtag picture]] \
         [expr {[$paths::drawingwell cget -background] eq [engine::hex $token day]}] \
-        [string match "BOYCAN11 at scale 4, day palette, over *" [dict get [ztk::accessible $paths::drawingwell] -name]]
+        [string match "BOYCAN11 at scale 1, day palette, over *" [dict get [ztk::accessible $paths::drawingwell] -name]]
 } -cleanup drawtest::reset -result {1 1 1}
 
 test draw-1.6 {the keys of a slider: one step, ten steps, and the limits} -body {
@@ -172,7 +172,7 @@ test draw-1.6 {the keys of a slider: one step, ten steps, and the limits} -body 
     # An angle wraps.
     drawtest::key [paths::control rotation slide] Left
     lappend out [dict get [symbology::drawing::values symbol] rotation]
-} -cleanup drawtest::reset -result {4.25 4.5 4.25 6.75 4.25 0.25 8 359}
+} -cleanup drawtest::reset -result {1.25 1.5 1.25 3.75 1.25 0.25 8 359}
 
 test draw-1.7 {a typed value goes on the range, and a text gives the old value back} -body {
     drawtest::item symbols BOYCAN11

@@ -117,6 +117,21 @@ test shell-1.5 {the header is one row at 1280 px} -body {
     expr {[tcl::mathfunc::max {*}$ys] - [tcl::mathfunc::min {*}$ys] < 12}
 } -result 1
 
+test shell-1.5b {the header has a button for the light and the dark look} -body {
+    symbology::shell::scheme light
+    update
+    set out [list [$paths::theme cget -text]]
+    $paths::theme invoke
+    update
+    lappend out [app::theme] [$paths::theme cget -text] [app::prefs get theme.choice]
+    $paths::theme invoke
+    update
+    lappend out [app::theme] [$paths::theme cget -text]
+} -cleanup {
+    symbology::shell::scheme system
+    update
+} -result {Dark dark Light dark light Dark}
+
 test shell-1.6 {the desktop has View > System, Light, Dark} -body {
     set out {}
     for {set i 0} {$i <= [$paths::view index end]} {incr i} {
@@ -279,7 +294,7 @@ test shell-3.8 {the limits hold at a small width} -body {
 
 # ---- the keys -----------------------------------------------------------------
 
-test shell-4.1 {Tab reaches each part of the header, the list as one stop, the splitter, the detail, and the status, each with a focus ring} -body {
+test shell-4.1 {Tab reaches each part of the header, the list as one stop, the splitter, the detail, and the status, each with a focus ring, or a filled tab in a tab list} -body {
     # The Data page has no control of its own. drawing.test.tcl has the controls.
     $paths::pages select 3
     focus $paths::tabs
@@ -296,14 +311,31 @@ test shell-4.1 {Tab reaches each part of the header, the list as one stop, the s
     foreach w $seen {
         focus $w
         update
-        if {[lindex [dict get [ztk::debug style $w] outline] 0] < 2} {lappend rings $w}
+        if {[winfo class $w] eq "TNotebook"} {
+            if {"keys" ni [ztk::class $w]} {lappend rings $w}
+        } elseif {[lindex [dict get [ztk::debug style $w] outline] 0] < 2} {lappend rings $w}
     }
     list $seen $rings
 } -cleanup {
     $paths::pages select 0
     update
-} -result [list [list $paths::tabs $paths::search [paths::palette day] $paths::help \
+} -result [list [list $paths::tabs $paths::search [paths::palette day] $paths::theme $paths::help \
     [paths::tile symbols ACHARE02] $paths::split $paths::copylink $paths::pages $paths::statuscall] {}]
+
+test shell-4.1b {a click on a tab shows no mark of the focus} -body {
+    focus $paths::tabs
+    ztk::inject . key Tab
+    update
+    set out [expr {"keys" in [ztk::class $paths::tabs]}]
+    event generate $paths::tabs <ButtonPress-1> -x 2 -y 2
+    event generate $paths::tabs <ButtonRelease-1> -x 2 -y 2
+    focus $paths::tabs
+    update
+    lappend out [expr {"keys" in [ztk::class $paths::tabs]}]
+} -cleanup {
+    symbology::shell::tab symbols
+    update
+} -result {1 0}
 
 test shell-4.2 {Shift+Tab goes back} -body {
     focus $paths::help
@@ -311,7 +343,7 @@ test shell-4.2 {Shift+Tab goes back} -body {
     ztk::inject . key Tab -state 1
     update
     focus
-} -result [paths::palette day]
+} -result $paths::theme
 
 test shell-4.3 {the arrow keys move between the six tabs} -body {
     set out {}
@@ -600,7 +632,7 @@ test shell-9.1 {only engine.tcl calls tile57::} -body {
 
 test shell-9.2 {the sheets of the app have no diagnostics} -body {
     lmap id $symbology::shell::sheets {ztk::style diagnostics $id}
-} -result {{} {}}
+} -result {{} {} {}}
 
 test shell-9.3 {no background error} -body {
     update

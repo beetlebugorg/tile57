@@ -12,6 +12,7 @@ namespace eval paths {
     variable search .hdr.search
     variable palette .hdr.palette
     variable mariner .hdr.mariner
+    variable theme .hdr.theme
     variable help .hdr.help
     variable menu .menubar
     variable view .menubar.view

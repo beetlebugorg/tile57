@@ -103,7 +103,6 @@ TLabel.labnote.alert {
   border-radius: 4px;
 }
 TNotebook.labout { flex: 2 1 140px; min-height: 110px; background-color: var(--bg); }
-TNotebook.labout:focus { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
 
 Frame.labbrowse { background-color: var(--bg); }
 

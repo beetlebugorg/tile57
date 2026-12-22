@@ -38,6 +38,7 @@ Frame.hdr > Frame.space { flex: 1 1 0px; min-width: 0px; }
 Frame.hdr > TEntry.search { flex: 1 1 150px; min-width: 120px; max-width: 280px; }
 Frame.hdr > Frame.palette { flex-shrink: 0; }
 Frame.hdr > TButton { flex-shrink: 0; }
+Frame.hdr > TButton.gone { display: none; }
 
 TNotebook.modes {
   background-color: var(--surface);
@@ -54,10 +55,6 @@ TNotebook.modes::client {
 TNotebook.modes::tab, TNotebook.modes::tab-selected,
 TNotebook.modes::tab-hover, TNotebook.modes::tab-disabled {
   padding: 12px 10px;
-}
-TNotebook.modes:focus, TNotebook.pages:focus {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: -2px;
 }
 /* The tab list as a list box, for a narrow window. */
 TCombobox.modes { display: none; flex: 1 1 140px; }

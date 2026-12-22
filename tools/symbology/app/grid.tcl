@@ -27,10 +27,10 @@
 # ID over the description. Each picture is the line at scale 1 along the
 # whole box, so the left margin is the same in each row.
 #
-# The pictures come from engine::png. A symbol fits 60 of the 72 px of its
-# box (symbology::thumb::scale), with no upper limit. A fit above 2x shows
-# the badge of symbology::thumb::badge in the top right corner of the
-# tile. The engine puts the middle of the union of the drawing and the
+# The pictures come from engine::png. A symbol has its size on a chart, and
+# one over 60 of the 72 px of its box is smaller (symbology::thumb::scale).
+# A smaller one shows the badge of symbology::thumb::badge in the top right
+# corner of the tile. The engine puts the middle of the union of the drawing and the
 # pivot in the middle of the canvas, and some pivots are far from the
 # drawing (the topmarks). So the canvas is larger by the offset of the
 # drawing, and the grid crops the 72 px box about the middle of the

@@ -71,6 +71,15 @@ export async function mountSymbology(el, options = {}) {
       if (route === null) setTimeout(showRoute, 0);
       route = text.startsWith("#") ? text : "#" + text;
     },
+    theme: (name) => {
+      const root = page.document.documentElement;
+      try {
+        if (name === "system") localStorage.removeItem(THEME_KEY);
+        else localStorage.setItem(THEME_KEY, name);
+      } catch { /* no storage: the choice lasts as long as the page */ }
+      if (name === "system") delete root.dataset.theme;
+      else root.dataset.theme = name;
+    },
     open: (url) => { window.open(url, "_blank", "noopener"); },
     need: (rel) => { load(rel); },
   };
