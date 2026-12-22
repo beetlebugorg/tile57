@@ -165,11 +165,17 @@ test browse-2.3 {a route sets the page of the detail, and a page change goes to 
     lappend out [symbology::state::get route]
 } -cleanup browse::start -result {data #symbols/BOYCAN01?page=grounds}
 
-test browse-2.4 {--route opens the item at the start} -body {
-    lassign [app::test::run [harness::dir]/fixtures/shell-start.tcl --route #lines/navare51?palette=dusk] code out
-    regexp {start=(.*)} $out -> start
-    list $code [dict get $start route] [dict get $start errors]
-} -result {0 #lines/NAVARE51?palette=dusk 0}
+test browse-2.4 {--route opens the item at the start, with its tile in view and in focus, in each tab} -body {
+    set out {}
+    foreach route {#symbols/WRECKS05 #lines/navare51?palette=dusk #patterns/VEGATN03 #colours/DEPVS} {
+        lassign [app::test::run [harness::dir]/fixtures/shell-start.tcl --route $route] code out1
+        regexp {start=(.*)} $out1 -> start
+        lappend out $code [dict get $start route] [dict get $start list] [dict get $start inview] \
+            [dict get $start errors]
+    }
+    set out
+} -result [list 0 #symbols/WRECKS05 WRECKS05 1 0 0 #lines/NAVARE51?palette=dusk NAVARE51 1 0\
+    0 #patterns/VEGATN03 VEGATN03 1 0 0 #colours/DEPVS DEPVS 1 0]
 
 test browse-2.5 {each tab keeps its own item} -body {
     symbology::history::open #symbols/BOYCAN01

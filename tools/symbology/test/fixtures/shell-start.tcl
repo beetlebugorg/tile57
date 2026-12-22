@@ -9,6 +9,9 @@ test shell-start-1 {the second process prints the start of the shell} -body {
         tab [symbology::state::get tab] \
         selected [winfo name [.hdr.tabs select]] \
         route [app::route] \
+        list [symbology::browse::Run [symbology::state::get tab] selection] \
+        inview [expr {![winfo exists [focus]] ? 0 : [winfo viewable [focus]]
+            && [winfo rooty [focus]] < [winfo rooty .status]}] \
         scheme [app::theme] \
         background [dict get [ztk::debug style .body] background] \
         status [symbology::state::get status] \
