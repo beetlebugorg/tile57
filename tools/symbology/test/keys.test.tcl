@@ -364,7 +364,7 @@ test keys-5.3 {a link in the box opens, and Escape closes the box with no change
 } -cleanup keys::start -result {{#lines/NAVARE51?palette=dusk} 1 0 1}
 
 test keys-5.4 {a part of the app adds places} -body {
-    symbology::keys::places {apply {{} {return {{LIGHTS class #lab/LIGHTS {Light}}}}}}
+    symbology::keys::places {apply {{text} {return {{LIGHTS class #lab/LIGHTS {Light}}}}}}
     keys::key k 4
     ztk::inject $paths::goto text lights
     update
