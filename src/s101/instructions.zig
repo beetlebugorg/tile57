@@ -213,7 +213,7 @@ fn toFloat(s: []const u8) f64 {
 /// string. The escape char (`&a` -> `&`) MUST be decoded LAST or an encoded
 /// separator like `&as` (== literal `&s`) would wrongly become `;`. Mirrors Go
 /// decodeDEF (pkg/s100/instructions/instructions.go:337). Allocates into `a`.
-fn decodeDEF(a: Allocator, s: []const u8) ![]const u8 {
+pub fn decodeDEF(a: Allocator, s: []const u8) ![]const u8 {
     if (std.mem.indexOfScalar(u8, s, '&') == null) return s;
     var r = try std.mem.replaceOwned(u8, a, s, "&s", ";");
     r = try std.mem.replaceOwned(u8, a, r, "&c", ":");

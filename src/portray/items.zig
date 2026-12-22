@@ -4,6 +4,7 @@
 //! instructions, and the first ':' separates the key from the value.
 
 const std = @import("std");
+const decodeDEF = @import("s101").instructions.decodeDEF;
 
 /// One thing that an instruction stream draws. Each item has the viewing
 /// group, the drawing priority, and the display plane that are in effect at
@@ -13,7 +14,8 @@ pub const Item = struct {
 
     kind: Kind,
     /// The symbol, the pattern, the line style, or the text. A fill has no
-    /// id. A `_simple_` line has the id "simple".
+    /// id. A `_simple_` line has the id "simple". A text has its characters,
+    /// with the escapes of the instruction (`&s`, `&c`, `&m`, `&a`) decoded.
     id: []const u8,
     /// The colour token: the fill colour, the colour of a `_simple_` line,
     /// or the font colour of a text. Empty for the other items.
@@ -36,8 +38,8 @@ pub const Item = struct {
 /// Each instruction that draws gives one item. The other instructions set
 /// the state of the next items: ViewingGroup, DrawingPriority, DisplayPlane,
 /// FontColor (the colour of the next text), and LineStyle (the colour of the
-/// next `_simple_` line). The items and their text are slices of `raw` in an
-/// array from `arena`. The call has no shared state.
+/// next `_simple_` line). The items are an array from `arena`. Their text
+/// is a slice of `raw`, or a copy from `arena` where a text has an escape. The call has no shared state.
 pub fn items(arena: std.mem.Allocator, raw: []const u8) ![]Item {
     var out = std.ArrayList(Item).empty;
     var vg: []const u8 = "";
@@ -93,7 +95,7 @@ pub fn items(arena: std.mem.Allocator, raw: []const u8) ![]Item {
             }
         } else if (eql(u8, key, "TextInstruction")) {
             kind = .text;
-            id = val;
+            id = try decodeDEF(arena, val);
             color = font;
         } else continue;
         try out.append(arena, .{

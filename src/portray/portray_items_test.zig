@@ -44,6 +44,11 @@ const cases = [_]Case{
         .want = &.{.{ .kind = .text, .id = "by 7,21,24", .color = "CHBLK", .viewing_group = "21", .priority = 24, .plane = "", .instruction = 3 }},
     },
     .{
+        .name = "a text has its characters, and no escapes",
+        .raw = "FontColor:CHBLK;TextInstruction:Fort&m No&c 4&s &as",
+        .want = &.{.{ .kind = .text, .id = "Fort, No: 4; &s", .color = "CHBLK", .viewing_group = "", .priority = 0, .plane = "", .instruction = 1 }},
+    },
+    .{
         .name = "empty instructions do not count, and colon-less ones do",
         .raw = ";;ClearGeometry;;PointInstruction:QUESMRK1;",
         .want = &.{.{ .kind = .symbol, .id = "QUESMRK1", .color = "", .viewing_group = "", .priority = 0, .plane = "", .instruction = 1 }},
