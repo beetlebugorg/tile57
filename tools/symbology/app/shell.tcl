@@ -278,8 +278,8 @@ proc symbology::shell::Status {} {
     ShowCall
 }
 
-# The menu bar of the desktop: View > Theme. keys.tcl adds the Go and Help
-# menus.
+# The menu bar of the desktop: View > Theme. A page shows no menu bar, and
+# the theme is that of the page.
 proc symbology::shell::Menu {} {
     menu .menubar -tearoff 0
     menu .menubar.view -tearoff 0
@@ -289,7 +289,7 @@ proc symbology::shell::Menu {} {
             -variable symbology::shell::themechoice -value $choice \
             -command [list symbology::shell::scheme $choice]
     }
-    . configure -menu .menubar
+    if {![dict get [app::config] web]} {. configure -menu .menubar}
 }
 
 # The global keys: one ztk::shortcut table. No key is a bare letter or a

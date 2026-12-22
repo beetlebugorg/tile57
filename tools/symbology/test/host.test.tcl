@@ -73,6 +73,10 @@ test host-5.4 {app::open refuses a URL that is not http or https} -body {
     app::open file:///etc/passwd
 } -returnCodes error -match glob -result {bad URL*}
 
+test host-5.5 {app::text gives a file of app/, and no other file} -body {
+    list [string match "*app::source*" [app::text main.tcl]] [catch {app::text ../main.zig} m] $m
+} -result {1 1 {no file "../main.zig" in app/}}
+
 test host-6.1 {the engine gives the PNG bytes of a symbol} -body {
     string range [engine::png symbol BOYCAN11 -size {32 32}] 0 3
 } -result "\x89PNG"
