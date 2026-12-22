@@ -13,7 +13,8 @@
 //!     app::json decode TEXT           objects to dicts, arrays to lists
 //!     app::open URL                   opens an http or https URL in the browser
 //!     app::source NAME                runs the file NAME of app/
-//!     app::config                     a dict: ground cases enc headless dark
+//!     app::config                     a dict: ground cases enc headless dark density
+//!                                     (the device pixels in one logical pixel now)
 //!
 //! The preference file is $XDG_CONFIG_HOME/tile57/symbology.json, else
 //! $HOME/.config/tile57/symbology.json: one JSON object of strings. The
@@ -384,6 +385,7 @@ fn cmdConfig(it: *Interp, argv: []const Value, _: ?*Cmd) Error!Value {
         .{ .str = "enc" },      .{ .int = @intFromBool(enc) },
         .{ .str = "headless" }, .{ .int = @intFromBool(h.headless) },
         .{ .str = "dark" },     .{ .int = @intFromBool(h.dark) },
+        .{ .str = "density" },  .{ .double = if (ztk.App.of(it).window) |w| w.scale else 1 },
     });
 }
 
