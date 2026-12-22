@@ -44,7 +44,7 @@ The portrayal rules are S-101 rules. An S-57 chart goes through a converter (`sr
   - `AugmentedPath`: the figures of a group draw one by one, not as one path.
   - `AlertReference`: alert metadata of an ECDIS, with no visual effect.
   - `DisplayPlane`, `Hover`, `LinePlacement`, and `TextVerticalOffset`.
-  - The standalone forms of `ScaleMinimum`, `ScaleMaximum`, and `Dash`.
+  - The standalone forms of `ScaleMinimum`, `ScaleMaximum`, and `Dash`. The translator reads only a `ScaleMinimum` with no limit, which the rules give to a danger in safe water.
 - **The bake has no full-length sector lines.** Sector legs draw at their fixed S-52 display length. The engine does not write the variant of the mariner that draws each leg to the nominal range of the light. The setting `show_full_sector_lines` has no data to act on.
 - **A sector figure can stop at the edge of a tile outside its chart.** The compositor keeps the sector legs and arcs of a light whole across the borders of ownership. They are decorations of fixed size at the light, and the face clip does not cut them. In a tile where the chart of the light owns no ground, the compositor does not read that chart. A figure near the edge of the ground of its chart (about one tile) can stop at the edge of that tile. A leg with a length on the ground can reach further.
 - **Some rules accept only one primitive.** An S-101 rule can handle one primitive only. For example, the rule of RecommendedTrack accepts a curve only. A chart that encodes such a feature with another primitive, such as an area, causes an error in the rule, and the feature does not draw.

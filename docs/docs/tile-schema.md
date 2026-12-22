@@ -49,7 +49,7 @@ Each feature has these fields, in each layer. The style and the pick report read
 | `display_priority` | int | The S-52 draw priority: the order of fills and strokes. |
 | `cat` | int | The display category: base, standard, or other. |
 | `band` | int | The rank of the navigational band. |
-| `scamin` | int | The SCAMIN denominator N of 1:N. Only a feature with a SCAMIN has it. |
+| `scamin` | int | The SCAMIN denominator N of 1:N. Only a feature with a SCAMIN has it. An isolated danger in safe water has none. |
 
 The engine writes the gate fields `bnd`, `pts`, `plane`, `vg`, and the `date_*` keys only on the features that use them. The fields of each layer follow.
 

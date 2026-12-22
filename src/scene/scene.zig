@@ -1951,7 +1951,7 @@ fn lnamRefsProp(a: Allocator, f: s57.Feature, on: bool) []const u8 {
 }
 
 fn processFeatureParsed(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize, geo: ?GeoParts, geo_world: ?GeoWorld, p: instructions.Portrayal, nat_texts: []const ParsedLang, bnd: i64, pts: i64, sect: i64, z: u8, x: u32, y: u32, tb: [4]f64, box: tile.Box, opts: CellOpts, surf: rs.Surface) !void {
-    const scamin = effScamin(f, opts);
+    const scamin = if (p.no_scale_minimum) null else effScamin(f, opts);
     const cell_name = if (opts.pick_attrs) cell.name else "";
     const fmeta = rs.FeatureMeta{
         .display_priority = p.display_priority,
@@ -2922,7 +2922,9 @@ fn appendCellFeatures(
         // the requested feature, skip the rest of the cell.
         if (opts.only_fi) |only| if (fi != only) continue;
         if (subband_min_denom > 0) {
-            if (effScamin(f, opts)) |sc| {
+            // A danger in safe water has no SCAMIN (S-52 PresLib 13.2.19).
+            const always = if (portrayal) |pp| fi < pp.len and pp[fi] != null and instructions.noScaleMinimum(pp[fi].?) else false;
+            if (if (always) null else effScamin(f, opts)) |sc| {
                 if (@as(f64, @floatFromInt(sc)) < subband_min_denom) continue;
             } else if (f.objl == 75) {
                 // LIGHTS is the one class whose SCAMIN-less features do NOT ride
@@ -3292,6 +3294,16 @@ test "processFeatureInstr routes SCAMIN point to the bucket + carries display_pr
     try std.testing.expectEqual(@as(usize, 1), ms.points_scamin.items.len);
     try std.testing.expectEqual(@as(i64, 7), findProp(ms.points_scamin.items[0].properties, "display_priority").?.int);
     try std.testing.expectEqual(@as(i64, 22000), findProp(ms.points_scamin.items[0].properties, "scamin").?.int);
+
+    // A danger in safe water: the rule gives an infinite ScaleMinimum, so the SCAMIN of
+    // the feature does not count. It keeps its SCAMIN in shallow water.
+    var danger = TileSurface.init(a, .mvt);
+    try processFeatureInstr(a, cell, f_sc, 0, null, null, "ScaleMinimum:22000;ViewingGroup:14010;ScaleMinimum:2147483647;PointInstruction:ISODGR01", null, null, null, &.{}, 0, 0, 0, tb, box, .{}, danger.asSurface());
+    try std.testing.expectEqual(@as(usize, 1), danger.points.items.len);
+    try std.testing.expectEqual(@as(usize, 0), danger.points_scamin.items.len);
+    try std.testing.expectEqual(@as(?mvt.Value, null), findProp(danger.points.items[0].properties, "scamin"));
+    try processFeatureInstr(a, cell, f_sc, 0, null, null, "ScaleMinimum:22000;ViewingGroup:24020;PointInstruction:ISODGR01", null, null, null, &.{}, 0, 0, 0, tb, box, .{}, danger.asSurface());
+    try std.testing.expectEqual(@as(usize, 1), danger.points_scamin.items.len);
 
     // No SCAMIN -> base point_symbols layer, display_priority default 0, no scamin.
     const f_base = s57.Feature{

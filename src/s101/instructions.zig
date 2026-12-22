@@ -136,7 +136,22 @@ pub const Portrayal = struct {
     // Constructed screen-space sector figures (LightSectored legs/arcs), tessellated
     // around the feature anchor by the baker. Empty for non-sectored features.
     aug_figures: []const AugFigure = &.{},
+    // The rule set an infinite ScaleMinimum: the feature shows at each scale, whatever
+    // its SCAMIN is. UDWHAZ05 does that for a danger in safe water.
+    no_scale_minimum: bool = false,
 };
+
+/// The ScaleMinimum of the rules that has no limit (scaminInfinite of the catalogue).
+const SCAMIN_INFINITE = "2147483647";
+
+/// Whether the last ScaleMinimum of an instruction stream has no limit.
+pub fn noScaleMinimum(stream: []const u8) bool {
+    const key = "ScaleMinimum:";
+    const at = std.mem.lastIndexOf(u8, stream, key) orelse return false;
+    if (at > 0 and stream[at - 1] != ';') return false;
+    var it = std.mem.splitScalar(u8, stream[at + key.len ..], ';');
+    return std.mem.eql(u8, it.first(), SCAMIN_INFINITE);
+}
 
 /// Display-category rank for a viewing group, from its leading digit (S-52 §10.3.4):
 /// 1xxxx Base, 2xxxx Standard, 3xxxx/9xxxx Other. Anything else (text-group
@@ -433,7 +448,19 @@ pub fn parse(a: Allocator, stream: []const u8) !Portrayal {
         .date_start = date_start,
         .date_end = date_end,
         .aug_figures = aug_figures.items,
+        .no_scale_minimum = noScaleMinimum(stream),
     };
+}
+
+test "an infinite ScaleMinimum takes the place of the one of the feature" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const safe = try parse(a, "ScaleMinimum:21999;ViewingGroup:14010;DrawingPriority:24;ScaleMinimum:2147483647;PointInstruction:ISODGR01");
+    try std.testing.expect(safe.no_scale_minimum);
+    const shallow = try parse(a, "ScaleMinimum:21999;ViewingGroup:24020;PointInstruction:ISODGR01");
+    try std.testing.expect(!shallow.no_scale_minimum);
+    try std.testing.expect(!(try parse(a, "PointInstruction:ISODGR01")).no_scale_minimum);
 }
 
 test "decodeDEF reverses the framework escaping (escape char decoded last)" {

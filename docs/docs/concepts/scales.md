@@ -47,6 +47,8 @@ A feature can have the S-57 attribute SCAMIN: the smallest display scale for the
 
 `tile57_chart_scamin` gives the SCAMIN values of an archive. `tile57_style_build` uses them to make one style layer for each value. The mariner setting `ignore_scamin` shows each feature at each scale.
 
+An isolated danger in safe water shows at each scale. The S-101 rules remove its SCAMIN, so the tiles have no `scamin` for it.
+
 ## The scale of a view
 
 `tile57_compose_max_zoom_at` gives the deepest zoom with data at a point. A chartplotter can use it to stop the zoom of the camera. The scale of a view at zoom Z and latitude φ is about 559,082,264 × cos φ / 2^Z for a display with pixels of 0.28 mm.
