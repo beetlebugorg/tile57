@@ -637,10 +637,8 @@ proc dbg::Why {} {
         return
     }
     if {$cur eq ""} {
-        set text "The rules give no drawing for [Name $f]."
-        if {[dict get $f s101 class] eq ""} {
-            set text "[dict get $f class] has no class in S-101 of its own, so no rule draws it."
-        }
+        set text [dbg::model norule $f]
+        if {$text eq ""} {set text "The rules give no drawing for [Name $f]."}
         Say $text
         return
     }
@@ -767,7 +765,8 @@ proc dbg::ShowInstructions {} {
         $f.bar.count configure -text ""
         return
     }
-    Empty $t "The rules give no instruction for this feature."
+    set none [dbg::model norule $feature]
+    Empty $t [expr {$none eq "" ? "The rules give no instruction for this feature." : $none}]
     set all [dict get $feature instructions]
     set v [View]
     if {[dict exists $v marks [dict get $v feature]]} {
@@ -1048,9 +1047,8 @@ proc dbg::ShowTrace {} {
         return
     }
     if {![llength $steps]} {
-        Empty $t [expr {[dict get $feature s101 class] eq ""
-            ? "[dict get $feature class] has no class in S-101 of its own, so no rule runs for it."
-            : "This portrayal has no rule trace."}]
+        set none [dbg::model norule $feature]
+        Empty $t [expr {$none eq "" ? "This portrayal has no rule trace." : $none}]
         return
     }
     set calls 0
@@ -1217,7 +1215,8 @@ proc dbg::ShowMariner {} {
 # Runs the portrayal again with each setting changed, a few settings in each
 # step, and compares the rows. So the panel says which settings have an
 # effect. A flag gets its other value. A depth gets 0 m and 1000 m. The
-# steps stop when another panel shows.
+# steps stop when another panel shows. The rows do not show soundings, so
+# the effect on them is not known.
 proc dbg::Probe {} {
     variable F
     variable page
@@ -1226,7 +1225,7 @@ proc dbg::Probe {} {
     if {![Shown] || $page ne "mariner"} return
     set v [View]
     set t $F.mariner.tree
-    if {$v eq "" || [dict get $v rerun] eq ""} {
+    if {$v eq "" || [dict get $v rerun] eq "" || [dbg::model direct [Feature]]} {
         foreach s [dbg::model settings] {
             if {[$t exists [dict get $s key]]} {
                 $t set [dict get $s key] effect [expr {$v eq "" ? "" : "not known for this portrayal"}]
@@ -1404,6 +1403,11 @@ proc dbg::Rerun {} {
 
 # The status text after a change: what changed in the drawing.
 proc dbg::Summary {} {
+    if {[dbg::model direct [Feature]]} {
+        symbology::state::set status \
+            "tile57 draws the soundings directly, so the panels do not show their changes."
+        return
+    }
     set out {}
     foreach m [Marked] {
         lassign $m state text row

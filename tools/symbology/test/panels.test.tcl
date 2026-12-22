@@ -10,6 +10,19 @@ namespace eval dbgtest {
         {"id":"d1","class":"DEPARE","prim":"area","geometry":[[[-76.5,38.9],[-76.48,38.9],[-76.48,38.92],[-76.5,38.92],[-76.5,38.9]]],"attrs":{"DRVAL1":"5","DRVAL2":"10"}},
         {"id":"b7","class":"BOYLAT","prim":"point","geometry":[[-76.49,38.905]],"attrs":{"BOYSHP":"2","COLOUR":"4","CATLAM":"1","OBJNAM":"7"}},
         {"id":"l1","class":"LIGHTS","prim":"point","geometry":[[-76.485,38.91]],"attrs":{"COLOUR":"3","LITCHR":"2","SIGGRP":"(2)","SIGPER":"6","SECTR1":"120","SECTR2":"240"}}],"relations":[]}}
+    variable soundings {{"description":1,"name":"TS5SOUND","scale":12000,"features":[
+        {"id":"s1","class":"SOUNDG","prim":"soundings","geometry":[[-76.49,38.905,3.2],[-76.485,38.91,12]],"attrs":{}}],"relations":[]}}
+}
+
+# Shows the soundings in the Inspector tab.
+proc dbgtest::soundings {} {
+    variable soundings
+    symbology::shell::tab inspector
+    symbology::state::set mariner {}
+    dbg::clear
+    dbg::show [engine::dbgPortray $soundings {} 1] -rerun [list engine::dbgPortray $soundings]
+    dbg::page instructions
+    update
 }
 
 # Shows the chart in the Inspector tab, with the default settings.
@@ -305,6 +318,27 @@ test dbg-3.6 {a result with no trace says so} -body {
     update
     [dbgtest::tree trace] cget -emptytext
 } -cleanup dbgtest::end -result {This portrayal has no rule trace.}
+
+# The class with the most features of a chart. The engine draws it with no
+# rule.
+test dbg-3.7 {for soundings, each panel says that tile57 draws them directly} -body {
+    dbgtest::soundings
+    set out [list [ztk::tooltip $dbgtest::F.why.text] [[dbgtest::tree instructions] cget -emptytext]]
+    dbg::page trace
+    update
+    lappend out [[dbgtest::tree trace] cget -emptytext]
+    list [llength [lsort -unique $out]] [lindex $out 0]
+} -cleanup dbgtest::end -result {1 {tile57 draws the soundings directly, with no rule, so there is no instruction and no trace.}}
+
+test dbg-3.8 {for soundings, the effect of a setting is not known} -body {
+    dbgtest::soundings
+    dbg::page mariner
+    dbgtest::effects
+    set t [dbgtest::tree mariner]
+    set out [list [$t set safety_depth effect] [$t set display_other effect]]
+    dbg::Change safety_depth 1
+    lappend out [symbology::state::get status]
+} -cleanup dbgtest::end -result {{not known for this portrayal} {not known for this portrayal} {tile57 draws the soundings directly, so the panels do not show their changes.}}
 
 # ---- the mariner settings --------------------------------------------------------------
 

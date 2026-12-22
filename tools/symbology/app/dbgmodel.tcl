@@ -9,6 +9,8 @@
 #   dbg::model times CALLS                 ;# count, median, and maximum of each command
 #   dbg::model settings                    ;# the mariner settings of the panel
 #   dbg::model text RAW                    ;# the characters of a text instruction
+#   dbg::model direct FEATURE              ;# 1 when the engine draws it with no rule
+#   dbg::model norule FEATURE              ;# why a feature has no rule, or ""
 #
 # FEATURE is one dict of the list `features` of the result. MARINER is a
 # dict of tile57::mariner defaults. An instruction index counts from 0, as
@@ -43,7 +45,7 @@
 namespace eval dbg {}
 
 namespace eval dbg::model {
-    namespace export rows rest steps explain diff times settings text
+    namespace export rows rest steps explain diff times settings text direct norule
     namespace ensemble create
 
     # The settings that the panel shows:
@@ -95,6 +97,20 @@ proc dbg::model::Get {d key default} {
 # escape.
 proc dbg::model::text {raw} {
     return [string map {&s ; &c : &m , &a &} $raw]
+}
+
+# The engine draws the soundings of a chart itself: the adapter to S-101
+# skips them, so the result has no S-101 class, instruction, or trace.
+proc dbg::model::direct {feature} {
+    return [expr {[dict get $feature class] in {SOUNDG Sounding} && [dict get $feature s101 class] eq ""}]
+}
+
+proc dbg::model::norule {feature} {
+    if {[dict get $feature s101 class] ne ""} {return {}}
+    if {[direct $feature]} {
+        return "tile57 draws the soundings directly, with no rule, so there is no instruction and no trace."
+    }
+    return "The S-101 adapter gives no class for [dict get $feature class], so no rule runs for it."
 }
 
 # ---- the rows ------------------------------------------------------------------
