@@ -262,7 +262,7 @@ test cases-4.1 {an item inside a line style shows the line style, with a button 
     update
     set d [symbology::casepage::shown]
     lappend out [symbology::state::get tab] [symbology::state::get item] [dict get $d in] [casetest::parts] \
-        [string match "*middle of the area*" [$paths::cases.facts cget -text]]
+        [string match "*part of its edge that the chart draws*" [$paths::cases.facts cget -text]]
 } -result {{linestyle ACHARE51} {bar facts head inside well} {EMACHAR1 is a part of the line style ACHARE51. The charts show ACHARE51.} lines ACHARE51 {} {bar facts head well} 1}
 
 # ---- the zoom ----------------------------------------------------------------------------

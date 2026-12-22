@@ -505,7 +505,7 @@ proc symbology::casepage::Case {kind id d} {
         append facts " The safety depth is [dict get $settings safety_depth] m."
     }
     if {[lindex $drawn 0] eq "linestyle"} {
-        append facts " For an area, the marker is on the middle of the area. The line is its edge, which can be outside the picture."
+        append facts " For an area, the marker is on a part of its edge that the chart draws."
     }
     $v.facts configure -text $facts
     ztk::accessible $v.well.c -name "$id on the NOAA chart $name, case [expr {$i + 1}] of $n, zoom [expr {1 << $z}]x, $palette palette"
