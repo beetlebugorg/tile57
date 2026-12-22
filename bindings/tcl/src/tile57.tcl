@@ -26,6 +26,11 @@
 #   tile57::enc charts PATH           ;# the charts of a cell or a folder
 #   tile57::enc features PATH CLASSES ;# GeoJSON as a dict
 #   tile57::enc features -bytes BYTES CLASSES
+#   tile57::enc attributes CLASS      ;# dict: class, name, s101 (the S-101
+#                                     ;# classes of the source, or empty),
+#                                     ;# attributes (a list of dicts)
+#   tile57::enc attribute ACRONYM     ;# dict: acronym, name, type, unit,
+#                                     ;# values {CODE NAME ...}, source, s101
 #   set m [tile57::compose open ?-partition BYTES? CHART ...]
 #   $m meta                           ;# dict: minzoom maxzoom charts bounds
 #   $m png -at {LON LAT} -zoom Z -size {W H} ?-mariner DICT?
@@ -186,7 +191,15 @@ proc tile57::enc {op args} {
                 default { error "wrong # args: should be \"tile57::enc features ?-bytes? path|bytes classes\"" }
             }
         }
-        default { error "bad op \"$op\": must be charts or features" }
+        attributes {
+            if {[llength $args] != 1} { error "wrong # args: should be \"tile57::enc attributes class\"" }
+            tile57::_enc attributes [lindex $args 0]
+        }
+        attribute {
+            if {[llength $args] != 1} { error "wrong # args: should be \"tile57::enc attribute acronym\"" }
+            tile57::_enc attribute [lindex $args 0]
+        }
+        default { error "bad op \"$op\": must be charts, features, attributes, or attribute" }
     }
 }
 

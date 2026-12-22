@@ -33,6 +33,8 @@
 //!                                    ;# BADARG over a limit or the pattern cap
 //!   tile57::enc charts PATH          ;# the charts of a cell or a folder
 //!   tile57::enc features ?-bytes? PATH|BYTES CLASSES ;# GeoJSON as a dict
+//!   tile57::enc attributes CLASS     ;# the attributes of an S-57 class
+//!   tile57::enc attribute ACRONYM    ;# one S-57 attribute
 //!   tile57::compose open ?-partition BYTES? CHART ... ;# a handle command
 //!
 //! A compositor borrows its charts: close it before its charts. Its
@@ -41,7 +43,7 @@
 //! Bytes cross as byte arrays of ztcl: a PNG goes straight into
 //! `image create photo -data`. A call that fails gives a Tcl error with
 //! the error code {TILE57 KIND}, where KIND is OPEN, PARSE, DENIED,
-//! BADARG, SETTING, or RENDER. A call that has nothing to give (an empty
+//! BADARG, SETTING, RENDER, UNKNOWN_CLASS, or UNKNOWN_ATTRIBUTE. A call that has nothing to give (an empty
 //! portrayal) gives an empty result, not an error.
 //!
 //! Lifetime and threads: the charts belong to the interpreter, and
@@ -797,15 +799,19 @@ fn applyParams(it: *Interp, p: *symbology.Params, dict: Value) Error!void {
 /// (comma-separated acronyms) as a GeoJSON FeatureCollection dict.
 /// `tile57::_enc featuresbytes BYTES CLASSES`: the same, from the bytes
 /// of one cell.
+/// `tile57::_enc attributes CLASS`: the attributes of an S-57 class.
+/// `tile57::_enc attribute ACRONYM`: one S-57 attribute.
 fn cmdEnc(it: *Interp, argv: []const Value, _: ?*Cmd) Error!Value {
     if (argv.len < 3) return it.wrongArgs("tile57::_enc op arg ?arg ...?");
     const op = try it.str(argv[1]);
     const b = of(it);
+    if (std.mem.eql(u8, op, "attributes")) return encAttributes(it, argv);
+    if (std.mem.eql(u8, op, "attribute")) return encAttribute(it, argv);
     const is_charts = std.mem.eql(u8, op, "charts");
     const is_features = std.mem.eql(u8, op, "features");
     const is_bytes = std.mem.eql(u8, op, "featuresbytes");
     if (!is_charts and !is_features and !is_bytes)
-        return it.failCode("TILE57 BADARG", "bad op \"{s}\": must be charts, features, or featuresbytes", .{op});
+        return it.failCode("TILE57 BADARG", "bad op \"{s}\": must be charts, features, featuresbytes, attributes, or attribute", .{op});
     if (argv.len != (if (is_charts) @as(usize, 3) else 4)) return it.wrongArgs("tile57::_enc op path|bytes ?classes?");
     const c = if (is_bytes) blk: {
         const bytes = try bytesArg(it, argv[2]);
@@ -824,6 +830,60 @@ fn cmdEnc(it: *Interp, argv: []const Value, _: ?*Cmd) Error!Value {
     const t = text orelse return Value.empty;
     defer tile57.freeBytes(t);
     return jsonText(it, t);
+}
+
+/// The class dict: class, name, s101 (the S-101 classes, empty when the
+/// source has no entry), and attributes (a list of attribute dicts).
+fn encAttributes(it: *Interp, argv: []const Value) Error!Value {
+    if (argv.len != 3) return it.wrongArgs("tile57::_enc attributes class");
+    const class = try it.str(argv[2]);
+    const info = tile57.enc.classAttributes(it.alloc(), class) catch |e| switch (e) {
+        error.OutOfMemory => return error.OutOfMemory,
+        else => return it.failCode("TILE57 UNKNOWN_CLASS", "unknown S-57 object class \"{s}\"", .{class}),
+    };
+    const list = try it.alloc().alloc(Value, info.attributes.len);
+    for (info.attributes, list) |x, *v| v.* = try attrVal(it, x);
+    return listVal(it, &.{
+        try strVal(it, "class"),      try strVal(it, info.class),
+        try strVal(it, "name"),       try strVal(it, info.name),
+        try strVal(it, "s101"),       try strList(it, info.s101),
+        try strVal(it, "attributes"), try listVal(it, list),
+    });
+}
+
+fn encAttribute(it: *Interp, argv: []const Value) Error!Value {
+    if (argv.len != 3) return it.wrongArgs("tile57::_enc attribute acronym");
+    const acronym = try it.str(argv[2]);
+    const info = tile57.enc.attributeInfo(it.alloc(), acronym) catch |e| switch (e) {
+        error.OutOfMemory => return error.OutOfMemory,
+        else => return it.failCode("TILE57 UNKNOWN_ATTRIBUTE", "unknown S-57 attribute \"{s}\"", .{acronym}),
+    };
+    return attrVal(it, info);
+}
+
+/// The attribute dict: acronym, name, type, unit, values (a dict of code
+/// and name), source, and s101 (the S-101 paths).
+fn attrVal(it: *Interp, x: tile57.enc.AttrInfo) Error!Value {
+    const values = try it.alloc().alloc(Value, 2 * x.values.len);
+    for (x.values, 0..) |v, i| {
+        values[2 * i] = .{ .int = v.code };
+        values[2 * i + 1] = try strVal(it, v.name);
+    }
+    return listVal(it, &.{
+        try strVal(it, "acronym"), try strVal(it, x.acronym),
+        try strVal(it, "name"),    try strVal(it, x.name),
+        try strVal(it, "type"),    try strVal(it, @tagName(x.type)),
+        try strVal(it, "unit"),    try strVal(it, x.unit),
+        try strVal(it, "values"),  try listVal(it, values),
+        try strVal(it, "source"),  try strVal(it, @tagName(x.source)),
+        try strVal(it, "s101"),    try strList(it, x.s101),
+    });
+}
+
+fn strList(it: *Interp, items: []const []const u8) Error!Value {
+    const out = try it.alloc().alloc(Value, items.len);
+    for (items, out) |s, *v| v.* = try strVal(it, s);
+    return listVal(it, out);
 }
 
 // ---- tile57::_compose -----------------------------------------------------------
@@ -983,6 +1043,25 @@ test "enc: the features of a class as GeoJSON" {
     defer unregister(&it);
     try std.testing.expectEqualStrings("FeatureCollection", try evalOk(&it, "dict get [tile57::enc features " ++ SAMPLE ++ " DEPARE] type"));
     _ = try evalOk(&it, "tile57::enc charts " ++ SAMPLE);
+}
+
+test "enc: the attributes of a class, and one attribute" {
+    var it: Interp = undefined;
+    try it.init(std.testing.allocator);
+    defer it.deinit();
+    try register(&it, .{ .io = std.testing.io, .gpa = std.testing.allocator });
+    defer unregister(&it);
+    _ = try evalOk(&it, "set c [tile57::enc attributes LIGHTS]; foreach x [dict get $c attributes] { dict set by [dict get $x acronym] $x }");
+    try std.testing.expectEqualStrings("LIGHTS Light", try evalOk(&it, "list [dict get $c class] [dict get $c name]"));
+    try std.testing.expectEqualStrings("LightAllAround LightSectored LightAirObstruction", try evalOk(&it, "dict get $c s101"));
+    try std.testing.expectEqualStrings("29", try evalOk(&it, "dict size $by"));
+    try std.testing.expectEqualStrings("list Red catalogue", try evalOk(&it, "list [dict get $by COLOUR type] [dict get $by COLOUR values 3] [dict get $by COLOUR source]"));
+    try std.testing.expectEqualStrings("float s {}", try evalOk(&it, "list [dict get $by SIGPER type] [dict get $by SIGPER unit] [dict get $by SIGPER values]"));
+    // The source has no entry for this class.
+    try std.testing.expectEqualStrings("{} {}", try evalOk(&it, "set c [tile57::enc attributes RIVBNK]; list [dict get $c s101] [dict get $c attributes]"));
+    try std.testing.expectEqualStrings("unknown none", try evalOk(&it, "set x [tile57::enc attribute SORIND]; list [dict get $x type] [dict get $x source]"));
+    try std.testing.expectEqualStrings("1 {TILE57 UNKNOWN_CLASS} {unknown S-57 object class \"NOSUCH\"}", try evalOk(&it, "list [catch {tile57::enc attributes NOSUCH} m o] [dict get $o -errorcode] $m"));
+    try std.testing.expectEqualStrings("1 {TILE57 UNKNOWN_ATTRIBUTE} {unknown S-57 attribute \"NOSUCH\"}", try evalOk(&it, "list [catch {tile57::enc attribute NOSUCH} m o] [dict get $o -errorcode] $m"));
 }
 
 test "compose: a compositor over one baked chart" {
