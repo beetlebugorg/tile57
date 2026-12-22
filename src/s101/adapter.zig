@@ -339,18 +339,44 @@ fn hasListVal(csv: []const u8, want: i64) bool {
     return false;
 }
 
+/// The sector of a light: the bearing from seaward of its first limit, and
+/// its width clockwise from there. Both are in degrees.
+const LightSector = struct {
+    start: f64,
+    width: f64,
+
+    /// A difference of bearings below this is a rounding error. SECTR1 and
+    /// SECTR2 have a resolution of 0.01 degrees.
+    const eps = 1e-6;
+};
+
+/// The sector of LIGHTS feature `f`, or null when its limits make no sector
+/// (LIGHTS06, S-52 13.2.4): a limit is absent, the two limits are equal, or
+/// they are 0 and 360. A limit that is not a number counts as absent.
+fn lightSector(f: s57.Feature) ?LightSector {
+    const one = sectorLimit(f, s57.ATTR_SECTR1) orelse return null;
+    const two = sectorLimit(f, s57.ATTR_SECTR2) orelse return null;
+    const width = @mod(two - one, 360.0);
+    if (width < LightSector.eps or width > 360.0 - LightSector.eps) return null;
+    return .{ .start = one, .width = width };
+}
+
+fn sectorLimit(f: s57.Feature, code: u16) ?f64 {
+    const v = std.fmt.parseFloat(f64, attrTrim(f, code)) catch return null;
+    return if (std.math.isFinite(v)) v else null;
+}
+
 /// Whether LIGHTS feature `f` marks a direction to steer (CATLIT 1).
 fn isDirectional(f: s57.Feature) bool {
     return hasListVal(attrTrim(f, s57.ATTR_CATLIT), 1);
 }
 
 /// S-101 light class for an S-57 LIGHTS feature (port of complex.go resolveLightClass):
-/// two sector limits OR a directional light -> LightSectored (sector legs/arcs +
+/// limits that make a sector OR a directional light -> LightSectored (sector legs/arcs +
 /// directional characters); air obstruction / fog detector -> their dedicated rules;
 /// everything else an all-around light.
 fn resolveLightClass(f: s57.Feature) []const u8 {
-    if (attrTrim(f, s57.ATTR_SECTR1).len > 0 and attrTrim(f, s57.ATTR_SECTR2).len > 0)
-        return "LightSectored";
+    if (lightSector(f) != null) return "LightSectored";
     const catlit = attrTrim(f, s57.ATTR_CATLIT);
     if (isDirectional(f)) return "LightSectored"; // directional function
     if (hasListVal(catlit, 6)) return "LightAirObstruction";
@@ -619,7 +645,7 @@ fn buildLightSectors(a: std.mem.Allocator, children: *std.ArrayList(ChildEntry),
     const sectr1 = attrTrim(f, s57.ATTR_SECTR1);
     const sectr2 = attrTrim(f, s57.ATTR_SECTR2);
     const orient = attrTrim(f, s57.ATTR_ORIENT);
-    const sectored = sectr1.len > 0 and sectr2.len > 0;
+    const sectored = lightSector(f) != null;
     if (!sectored and !isDirectional(f)) return;
 
     var sc = NodeBuilder{ .a = a };
