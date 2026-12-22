@@ -464,7 +464,10 @@ function readHash() {
   if (["day", "dusk", "night"].includes(hp.get("palette"))) state.palette = hp.get("palette");
   if (tab in state.selected) {
     state.tab = tab;
-    if (id) state.selected[tab] = decodeURIComponent(id);
+    if (id) {
+      // A bad escape in the hash keeps the raw text, so the app still starts.
+      try { state.selected[tab] = decodeURIComponent(id); } catch { state.selected[tab] = id; }
+    }
   }
 }
 

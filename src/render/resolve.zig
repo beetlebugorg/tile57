@@ -131,6 +131,16 @@ pub fn seabedToken(d: rs.DepthRange, m: *const Settings) []const u8 {
     return "DEPIT";
 }
 
+/// SEABED01 shallow water (S-52 10.5.7): true when the depth area is not
+/// deeper than the safety contour, so it gets the DIAMOND1 pattern. Mirrors
+/// mariner.seabedShallowFilter. The deep band starts at or below the
+/// safety contour (seabedToken), so only the safety band decides.
+pub fn seabedShallow(d: rs.DepthRange, m: *const Settings) bool {
+    const d1: f64 = d.d1;
+    const d2: f64 = d.d2;
+    return !(d1 >= m.safety_contour and d2 > m.safety_contour);
+}
+
 // ---- display gates ----------------------------------------------------------
 
 /// S-52 §10.3.4 display-category gate — mirrors mariner.categoryFilter:
@@ -320,6 +330,57 @@ test "seabedToken mirrors mariner.seabedTokenExpr" {
     const shoal = Settings{ .shallow_contour = 2, .safety_contour = 5, .deep_contour = 10 };
     try std.testing.expectEqualStrings("DEPDW", seabedToken(dr(12, 20), &shoal));
     try std.testing.expectEqualStrings("DEPMD", seabedToken(dr(12, 20), &four));
+}
+
+// Evaluates the small expression subset of mariner.seabedShallowFilter
+// (all, !, has, get, coalesce, >=, >, numbers) on one feature.
+fn evalShallow(v: std.json.Value, d1: f64, d2: f64) f64 {
+    switch (v) {
+        .integer => |n| return @floatFromInt(n),
+        .number_string => |t| return std.fmt.parseFloat(f64, t) catch unreachable,
+        .float => |f| return f,
+        .array => |arr| {
+            const op = arr.items[0].string;
+            const eql = std.mem.eql;
+            if (eql(u8, op, "get")) return if (eql(u8, arr.items[1].string, "drval1")) d1 else d2;
+            if (eql(u8, op, "has")) return 1;
+            if (eql(u8, op, "coalesce")) return evalShallow(arr.items[1], d1, d2);
+            if (eql(u8, op, "!")) return if (evalShallow(arr.items[1], d1, d2) != 0) 0 else 1;
+            if (eql(u8, op, "all")) {
+                for (arr.items[1..]) |x| if (evalShallow(x, d1, d2) == 0) return 0;
+                return 1;
+            }
+            const l = evalShallow(arr.items[1], d1, d2);
+            const r = evalShallow(arr.items[2], d1, d2);
+            if (eql(u8, op, ">=")) return if (l >= r) 1 else 0;
+            if (eql(u8, op, ">")) return if (l > r) 1 else 0;
+            unreachable;
+        },
+        else => unreachable,
+    }
+}
+
+test "seabedShallow agrees with mariner.seabedShallowFilter" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const b = mariner.B{ .a = arena.allocator() };
+    const cases = [_]struct { d1: f32, d2: f32 }{
+        .{ .d1 = 0, .d2 = 2 },    .{ .d1 = 2, .d2 = 10 }, .{ .d1 = 5, .d2 = 10 },
+        .{ .d1 = 10, .d2 = 20 },  .{ .d1 = 9, .d2 = 12 }, .{ .d1 = -2, .d2 = 0 },
+        .{ .d1 = 30, .d2 = 100 },
+    };
+    for ([_]f64{ 3, 10, 30 }) |safety| {
+        const m = Settings{ .safety_contour = safety };
+        const f = try mariner.seabedShallowFilter(b, &m);
+        for (cases) |c| {
+            const want = seabedShallow(.{ .d1 = c.d1, .d2 = c.d2 }, &m);
+            try std.testing.expectEqual(want, evalShallow(f, c.d1, c.d2) != 0);
+        }
+    }
+    // The rule itself: 10..20 is safe at a 10 m safety contour, 9..12 is not.
+    const ten = Settings{ .safety_contour = 10 };
+    try std.testing.expect(!seabedShallow(.{ .d1 = 10, .d2 = 20 }, &ten));
+    try std.testing.expect(seabedShallow(.{ .d1 = 9, .d2 = 12 }, &ten));
 }
 
 test "categoryVisible mirrors mariner.categoryFilter" {

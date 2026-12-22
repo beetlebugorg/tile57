@@ -115,6 +115,9 @@ pub const bake = struct {
     pub const Assets = BakeAssets;
     pub const Progress = chart.BakeProgress;
     pub const Label = chart.BakeLabel;
+    /// The options of `chartsToFiles` and `zipCharts`: the aux files, and the
+    /// S-57 feature links in the tiles.
+    pub const Options = chart.BakeOptions;
 };
 
 // ---- Zip: charts inside a .zip ---------------------------------------------
@@ -304,6 +307,7 @@ pub const sprite = struct {
     pub const mlnPpm = mod.mlnPpm;
     pub const spriteMln = mod.spriteMln;
     pub const spriteMlnOpts = mod.spriteMlnOpts;
+    pub const spritePatterns = mod.spritePatterns;
     pub const RunImage = mod.RunImage;
     pub const renderSymbolRun = mod.renderSymbolRun;
     pub const parseSymbol = mod.parseSymbol;

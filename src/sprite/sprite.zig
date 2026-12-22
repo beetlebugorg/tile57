@@ -476,10 +476,9 @@ pub fn patternAtlas(a: std.mem.Allocator, fills: []const AreaFillSrc, symbols: [
 //
 // MapLibre always draws an icon centred on the point and consumes a sprite of
 // {x,y,width,height,pixelRatio}. We build it DIRECTLY from the rendered cells
-// (no raw→assemble round-trip): each symbol is pivot-centred into its cell; a
-// "ctr:"-prefixed bbox-centred copy is added for the pivot_center area-symbol
-// case; area-fill patterns are added as "pat:" at the tiling pixel ratio. Port
-// of scripts/build_sprite.py (now removed), applied to RenderedSym in memory.
+// (no raw→assemble round-trip): each symbol is pivot-centred into its cell and
+// named by its bare S-101 ID. The area-fill patterns are a second sheet
+// (spritePatterns), also with bare IDs, at the tiling pixel ratio.
 
 // Patterns are registered at this pixel ratio so the seamless tile repeats at the
 // right on-screen density: atlasPpu / FEATURE_SCALE = 0.08 / (0.01/0.35278).
@@ -488,7 +487,7 @@ const pattern_pixel_ratio: f64 = px_per_unit / (0.01 / 0.35278); // ≈ 2.822
 const MlnCell = struct { name: []const u8, w: u32, h: u32, ratio: f64, rgba: []const u8 };
 
 /// A MapLibre sprite (sprite-mln.json + sprite-mln.png) assembled from the S-101
-/// symbols + area-fill patterns + the soundings' composite glyph stacks. Returns
+/// symbols + the soundings' composite glyph stacks. Returns
 /// allocator-owned bytes. `soundings` are the distinct comma-joined glyph lists
 /// the soundings layer references (collected from the baked tiles); pass &.{} to
 /// skip them (e.g. the catalogue-only `sprite-mln` command without tiles).
@@ -516,14 +515,47 @@ pub fn mlnPpm(ratio: f64) f64 {
     return px_per_mm * ratio * mln_drawn_scale;
 }
 
-pub fn spriteMln(a: std.mem.Allocator, symbols: []const SvgSrc, fills: []const AreaFillSrc, css_data: []const u8, soundings: []const []const u8, ratio: f64) !Atlas {
-    return spriteMlnOpts(a, symbols, fills, css_data, soundings, ratio, true);
+pub fn spriteMln(a: std.mem.Allocator, symbols: []const SvgSrc, css_data: []const u8, soundings: []const []const u8, ratio: f64) !Atlas {
+    return spriteMlnOpts(a, symbols, css_data, soundings, ratio, true);
+}
+
+/// The pattern sheet of the MapLibre sprite (sprite-pat.json + .png): one
+/// seamless tile for each S-101 area fill, named by its bare ID. A style
+/// names it as the sheet "pat" of its sprite array, so a layer asks for
+/// "pat:ID". The tiles have a fixed density (the pattern pixel ratio), so a
+/// pattern repeats at the same period on every display; `ratio` scales the
+/// atlas width only, as in spriteMln.
+pub fn spritePatterns(a: std.mem.Allocator, symbols: []const SvgSrc, fills: []const AreaFillSrc, css_data: []const u8, ratio: f64) !Atlas {
+    var arena_state = std.heap.ArenaAllocator.init(a);
+    defer arena_state.deinit();
+    const ar = arena_state.allocator();
+    var css = try loadCss(ar, css_data);
+    const atlas_w: u32 = @intFromFloat(@round(@as(f64, @floatFromInt(sprite_atlas_width)) * @max(ratio, 1)));
+    var cells = std.ArrayList(MlnCell).empty;
+    // Area fills, id order (deterministic packing).
+    const fill_ordered = try ar.dupe(AreaFillSrc, fills);
+    std.mem.sort(AreaFillSrc, fill_ordered, {}, struct {
+        fn less(_: void, x: AreaFillSrc, y: AreaFillSrc) bool {
+            return std.mem.lessThan(u8, x.id, y.id);
+        }
+    }.less);
+    var sym_by_id = std.StringHashMap([]const u8).init(ar);
+    for (symbols) |s| try sym_by_id.put(s.id, s.svg);
+    for (fill_ordered) |f| {
+        const af = parseAreaFill(f.xml);
+        if (af.symbol_ref.len == 0) continue;
+        const svg = sym_by_id.get(af.symbol_ref) orelse continue;
+        const sym = renderSym(ar, svg, &css) orelse continue;
+        const t = seamlessTile(ar, sym, af) orelse continue;
+        try cells.append(ar, .{ .name = f.id, .w = t.w, .h = t.h, .ratio = pattern_pixel_ratio, .rgba = t.rgba });
+    }
+    return packMlnOpts(a, ar, cells.items, atlas_w, true);
 }
 
 /// `want_pixels = false`: layout only (cells + dims, empty png) — for the
 /// in-process GPU-scene atlas, which never reads the pixels and must not pay
 /// the compositing + PNG compression of a full device-density bake.
-pub fn spriteMlnOpts(a: std.mem.Allocator, symbols: []const SvgSrc, fills: []const AreaFillSrc, css_data: []const u8, soundings: []const []const u8, ratio: f64, want_pixels: bool) !Atlas {
+pub fn spriteMlnOpts(a: std.mem.Allocator, symbols: []const SvgSrc, css_data: []const u8, soundings: []const []const u8, ratio: f64, want_pixels: bool) !Atlas {
     var arena_state = std.heap.ArenaAllocator.init(a);
     defer arena_state.deinit();
     const ar = arena_state.allocator();
@@ -552,28 +584,6 @@ pub fn spriteMlnOpts(a: std.mem.Allocator, symbols: []const SvgSrc, fills: []con
         if (@as(f64, @floatFromInt(sym.w)) > cell_cap or @as(f64, @floatFromInt(sym.h)) > cell_cap) continue;
         const c = centredCanvas(ar, sym) orelse continue;
         try cells.append(ar, .{ .name = s.id, .w = c.w, .h = c.h, .ratio = ratio, .rgba = c.rgba });
-        // "ctr:" — the raw cell, bbox-centred by MapLibre (pivot ignored).
-        const ctr_name = try std.fmt.allocPrint(ar, "ctr:{s}", .{s.id});
-        try cells.append(ar, .{ .name = ctr_name, .w = sym.w, .h = sym.h, .ratio = ratio, .rgba = sym.rgba });
-    }
-
-    // Area-fill patterns, id order, keyed "pat:<id>" at the pattern pixel ratio.
-    const fill_ordered = try ar.dupe(AreaFillSrc, fills);
-    std.mem.sort(AreaFillSrc, fill_ordered, {}, struct {
-        fn less(_: void, x: AreaFillSrc, y: AreaFillSrc) bool {
-            return std.mem.lessThan(u8, x.id, y.id);
-        }
-    }.less);
-    var sym_by_id = std.StringHashMap([]const u8).init(ar);
-    for (symbols) |s| try sym_by_id.put(s.id, s.svg);
-    for (fill_ordered) |f| {
-        const af = parseAreaFill(f.xml);
-        if (af.symbol_ref.len == 0) continue;
-        const svg = sym_by_id.get(af.symbol_ref) orelse continue;
-        const sym = renderSym(ar, svg, &css) orelse continue;
-        const t = seamlessTile(ar, sym, af) orelse continue;
-        const name = try std.fmt.allocPrint(ar, "pat:{s}", .{f.id});
-        try cells.append(ar, .{ .name = name, .w = t.w, .h = t.h, .ratio = pattern_pixel_ratio, .rgba = t.rgba });
     }
 
     // Sounding glyph stacks: composite each comma-joined list into one pivot-

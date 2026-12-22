@@ -85,7 +85,7 @@ test "bake.zip and bake.zipCharts bake a chart out of a zip" {
     defer arc.deinit();
     const one = try std.fs.path.join(a, &.{ dir, "one.pmtiles" });
     const none = try std.fs.path.join(a, &.{ dir, "none.pmtiles" });
-    const baked = tile57.bake.zipCharts(io, &arc, &.{ "ENC_ROOT/US5MD1MC/US5MD1MC.000", "ENC_ROOT/NOPE.000" }, &.{ one, none }, null, 1, null, null, null, false);
+    const baked = tile57.bake.zipCharts(io, &arc, &.{ "ENC_ROOT/US5MD1MC/US5MD1MC.000", "ENC_ROOT/NOPE.000" }, &.{ one, none }, null, 1, null, null, null, .{ .aux = false });
     try testing.expectEqual(@as(usize, 1), baked);
     try testing.expect(exists(io, one));
 }

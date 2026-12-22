@@ -27,6 +27,8 @@ tile57 style --scheme day \
     -o web/style.json
 ```
 
+`tile57 sprite-mln` writes two sheets: the symbols (`sprite-mln`) and the area fill patterns (`sprite-mln-pat`). The style names both in its sprite array.
+
 The style has a vector source `chart` with the tile URL, the zooms 9 to 16 (`--minzoom` and `--maxzoom` change them), and 179 layers. The sprite adds the symbol and pattern layers, and the glyphs add the text layers.
 
 ## Write the tile server

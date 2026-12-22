@@ -130,6 +130,8 @@ pub fn run(io: std.Io, a: std.mem.Allocator, args: []const [:0]const u8) !void {
     // a pick report that cannot read its caution note is worth less than the
     // few kilobytes.
     var want_aux = true;
+    // The S-57 feature links (LNAM, LNAM_REFS) in the tiles: off by default.
+    var feature_links = false;
 
     var f = Flags{ .args = args };
     while (f.next()) |arg| {
@@ -143,6 +145,8 @@ pub fn run(io: std.Io, a: std.mem.Allocator, args: []const [:0]const u8) !void {
             if (workers == 0) return usageErr("-j/--workers must be >= 1");
         } else if (std.mem.eql(u8, arg, "--no-aux")) {
             want_aux = false;
+        } else if (std.mem.eql(u8, arg, "--feature-links")) {
+            feature_links = true;
         } else if (std.mem.startsWith(u8, arg, "-")) {
             return usageErr("unknown flag");
         } else if (base == null) {
@@ -274,9 +278,9 @@ pub fn run(io: std.Io, a: std.mem.Allocator, args: []const [:0]const u8) !void {
             .paths = cell_paths.items,
         };
         const baked = if (zip_arc) |arc|
-            chart.bakeZipChartsToFiles(io, arc, cell_paths.items, out_paths.items, rules_dir, n_workers, null, &prog, onCell, want_aux)
+            chart.bakeZipChartsToFiles(io, arc, cell_paths.items, out_paths.items, rules_dir, n_workers, null, &prog, onCell, .{ .aux = want_aux, .feature_links = feature_links })
         else
-            chart.bakeChartsToFiles(io, cell_paths.items, out_paths.items, rules_dir, n_workers, null, &prog, onCell, want_aux);
+            chart.bakeChartsToFiles(io, cell_paths.items, out_paths.items, rules_dir, n_workers, null, &prog, onCell, .{ .aux = want_aux, .feature_links = feature_links });
         if (baked == 0) nothingBaked("no cells baked (no .000 with M_COVR found)");
 
         // bakeChartsToFiles reports a count, not which ones — a cell with no M_COVR

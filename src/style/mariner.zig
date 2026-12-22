@@ -372,6 +372,25 @@ pub fn seabedTokenExpr(b: B, m: *const Settings) !Value {
     });
 }
 
+// SEABED01 shallow water (S-52 10.5.7): a depth area that is not deeper than
+// the safety contour gets the DIAMOND1 pattern. The test is the safety band
+// of seabedTokenExpr, negated: `drval1 >= safety && drval2 > safety` is safe
+// water. The engine twin is resolve.seabedShallow; keep the two in step.
+pub fn seabedShallowFilter(b: B, m: *const Settings) !Value {
+    const d1 = try b.coalesce(try b.get("drval1"), b.int(-1));
+    const d2 = try b.coalesce(try b.get("drval2"), b.int(0));
+    const safe = try b.arr(&.{
+        b.s("all"),
+        try b.arr(&.{ b.s(">="), d1, try b.flt(m.safety_contour) }),
+        try b.arr(&.{ b.s(">"), d2, try b.flt(m.safety_contour) }),
+    });
+    return b.arr(&.{
+        b.s("all"),
+        try b.arr(&.{ b.s("has"), b.s("drval1") }),
+        try b.arr(&.{ b.s("!"), safe }),
+    });
+}
+
 // Fill colour for the `areas` layer: depth areas (carry drval1) shade live via
 // SEABED01; everything else uses its baked colour token.
 pub fn areasFillColor(b: B, palette: *const ObjectMap, m: *const Settings) !Value {
@@ -403,7 +422,7 @@ pub fn soundingsIconImage(b: B, m: *const Settings) !Value {
 }
 
 // OBSTRN06/WRECKS05: a danger symbol deeper than the live safety contour swaps to
-// the less-prominent DANGER02 (sym_deep). pivot_center draws the "ctr:" variant.
+// the less-prominent DANGER02 (sym_deep). The image name is the S-101 symbol ID.
 //
 // A depth-contour label rides this layer too, as the composed SAFCON glyph run
 // its unit calls for — safcon in metres, safcon_ft in feet, the same swap
@@ -412,7 +431,7 @@ pub fn soundingsIconImage(b: B, m: *const Settings) !Value {
 // label rather than nothing.
 pub fn pointSymbolImage(b: B, m: *const Settings) !Value {
     const contour = if (m.depth_unit == .feet) "safcon_ft" else "safcon";
-    const name = try b.arr(&.{
+    return b.arr(&.{
         b.s("case"),
         try b.arr(&.{ b.s("has"), b.s(contour) }),
         try b.get(contour),
@@ -423,12 +442,6 @@ pub fn pointSymbolImage(b: B, m: *const Settings) !Value {
         }),
         try b.get("sym_deep"),
         try b.get("symbol_name"),
-    });
-    return b.arr(&.{
-        b.s("case"),
-        try b.arr(&.{ b.s("=="), try b.coalesce(try b.get("pivot_center"), b.int(0)), b.int(1) }),
-        try b.arr(&.{ b.s("concat"), b.s("ctr:"), name }),
-        name,
     });
 }
 

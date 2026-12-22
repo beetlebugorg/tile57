@@ -252,20 +252,21 @@ pub const Options = struct {
 // Precomputed, mariner-aware style expressions shared by every layer of one
 // json call — the single style builder. Colours / depth shading / icon images
 // resolve ONCE through the mariner builders
-// is retired); `common`/`text_group` are the S-52 display filters, empty/null in
-// template mode (opts.mariner == null) so a template renders without baked gating.
+// is retired); `common`/`text_group` are the S-52 display filters (the default
+// settings in a template, opts.mariner == null).
 const SCtx = struct {
     fill_color: std.json.Value, // areas fill (SEABED01 depth shading)
+    shallow: std.json.Value, // the SEABED01 shallow-water filter (DIAMOND1)
     line_color: std.json.Value,
     text_color: std.json.Value,
     halo: std.json.Value,
     contour_color: std.json.Value,
     sound_img: std.json.Value, // soundings icon-image (SNDFRM04 safety split)
-    point_img: std.json.Value, // point icon-image (OBSTRN/WRECKS danger swap + ctr:)
+    point_img: std.json.Value, // point icon-image (OBSTRN/WRECKS danger swap)
     contour_field: std.json.Value, // DEPCNT label text-field (SAFCON01 unit)
     text_field: std.json.Value, // label text-field (dredged depth unit)
-    common: []const std.json.Value, // filters AND-ed onto every chart layer ([] = template)
-    text_group: ?std.json.Value, // extra filter for text layers (null = template)
+    common: []const std.json.Value, // filters AND-ed onto every chart layer
+    text_group: ?std.json.Value, // extra filter for text layers
     size_scale: f64, // §4 physical-scale multiplier for icon/line/text sizes (1.0 = verbatim)
     // The overscale (oscl) clauses' gate value (writeOsclClause): the injected
     // DENOM literal under the live filter-gate, else the per-archive K/2^zoom.
@@ -716,6 +717,24 @@ fn patternLayer(js: *Stringify, s: *const SCtx, sl: []const u8, bkt: Bucket) !vo
     try js.endObject();
 }
 
+// The SEABED01 shallow-water pattern (S-52 10.5.7) over the depth areas of
+// `areas`. The bake leaves DIAMOND1 out of the tiles, because it follows the
+// safety contour of the mariner: this layer evaluates the rule from drval1
+// and drval2, as the depth colours do. The filter is
+// mariner.seabedShallowFilter, the twin of resolve.seabedShallow.
+fn shallowPatternLayer(js: *Stringify, s: *const SCtx, bkt: Bucket) !void {
+    var buf: [96]u8 = undefined;
+    try js.beginObject();
+    try layerHead(js, try std.fmt.bufPrint(&buf, "depth-shallow-pattern{s}", .{bkt.suffix}), "fill", "areas");
+    try js.objectField("paint");
+    try js.beginObject();
+    try js.objectField("fill-pattern");
+    try js.write("pat:DIAMOND1");
+    try js.endObject();
+    try applyBucket(js, s.shallow, true, bkt, s, null);
+    try js.endObject();
+}
+
 // The AP(OVERSC01) overscale-indication layer (S-52 §10.1.10):
 // every contributing cell's M_COVR coverage polygon (baked into `area_patterns`
 // as pattern OVERSC01, tagged `oscl`), shown only while the display is FINER than
@@ -992,17 +1011,23 @@ pub fn json(alloc: std.mem.Allocator, opts: Options) ![]u8 {
     // The single style builder: resolve every mariner-aware colour / icon / display
     // filter ONCE through the mariner builders
     // template-patch pass). scheme always comes from opts.scheme (the bundle emits one
-    // style per scheme); a null opts.mariner is a TEMPLATE — default mariner for the
-    // colour/layout exprs, but NO display filters baked in (the client gates live).
+    // style per scheme); a null opts.mariner is a TEMPLATE: the default mariner
+    // settings, with no date filter. A client that changes the settings builds
+    // the style again from the template (buildFromTemplate).
     const scheme_e: mariner.Scheme = if (std.mem.eql(u8, opts.scheme, "night"))
         .night
     else if (std.mem.eql(u8, opts.scheme, "dusk")) .dusk else .day;
-    var m: mariner.Settings = opts.mariner orelse .{};
+    // A template carries the display filters of the default settings, so that
+    // a client that loads it as it is shows the default display: one point
+    // symbol style, one boundary style, one sector-leg length, and the
+    // default display categories. It has no date filter: a template is a
+    // static file, and the date of its build would go stale.
+    var m: mariner.Settings = opts.mariner orelse .{ .date_dependent = false };
     m.scheme = scheme_e;
-    const filters_on = opts.mariner != null;
     const b = mariner.B{ .a = ba };
     const s = SCtx{
         .fill_color = try mariner.areasFillColor(b, &palette, &m),
+        .shallow = try mariner.seabedShallowFilter(b, &m),
         .line_color = try mariner.lineColor(b, &palette),
         .text_color = try mariner.textColor(b, m.scheme, &palette),
         .halo = mariner.textHaloColor(b, m.scheme),
@@ -1011,8 +1036,8 @@ pub fn json(alloc: std.mem.Allocator, opts: Options) ![]u8 {
         .point_img = try mariner.pointSymbolImage(b, &m),
         .contour_field = try mariner.contourLabelField(b, &m),
         .text_field = try mariner.labelTextField(b, &m),
-        .common = if (filters_on) try mariner.commonChartFilters(ba, &m, opts.enabled_bands, opts.now_unix) else &.{},
-        .text_group = if (filters_on) try mariner.textGroupFilter(b, &m) else null,
+        .common = try mariner.commonChartFilters(ba, &m, opts.enabled_bands, opts.now_unix),
+        .text_group = try mariner.textGroupFilter(b, &m),
         .size_scale = opts.size_scale,
         // Overscale gate mode follows the SCAMIN gating mode: the filter-gate
         // literal when the live client drives it (same injected DENOM), else the
@@ -1029,8 +1054,7 @@ pub fn json(alloc: std.mem.Allocator, opts: Options) ![]u8 {
         else
             .{ .zoom_k = scaminGateK(opts.scamin_lat) },
         .show_overscale = m.show_overscale,
-        // A TEMPLATE (null mariner) keeps soundings visible; the client gates.
-        .soundings_on = if (filters_on) (m.show_soundings orelse m.display_other) else true,
+        .soundings_on = m.show_soundings orelse m.display_other,
     };
 
     var aw: std.Io.Writer.Allocating = .init(alloc);
@@ -1104,8 +1128,10 @@ pub fn json(alloc: std.mem.Allocator, opts: Options) ![]u8 {
         for (scamin_buckets) |bkt| try fillLayer(js, &s, "areas", bkt);
     }
 
-    // 3. area fill patterns over the merged `area_patterns` layer (sprite required).
+    // 3. the shallow-water pattern of the depth areas, then the area fill
+    // patterns over the merged `area_patterns` layer (sprite required).
     if (sprite_on) {
+        for (scamin_buckets) |bkt| try shallowPatternLayer(js, &s, bkt);
         for (scamin_buckets) |bkt| try patternLayer(js, &s, "area_patterns", bkt);
     }
 
@@ -1172,8 +1198,15 @@ pub fn json(alloc: std.mem.Allocator, opts: Options) ![]u8 {
         try js.write(g);
     }
     if (opts.sprite) |sp| {
+        // Two sheets: the symbols (the default sheet, bare S-101 IDs) and the
+        // area fill patterns (the sheet "pat", at SPRITE-pat). MapLibre names
+        // an image of the sheet "pat" as "pat:ID", so a pattern and a symbol
+        // with the same S-101 ID do not collide.
         try js.objectField("sprite");
-        try js.write(sp);
+        try js.beginArray();
+        try js.write(.{ .id = "default", .url = sp });
+        try js.write(.{ .id = "pat", .url = try std.fmt.allocPrint(ba, "{s}-pat", .{sp}) });
+        try js.endArray();
     }
     // Carry the analysed linestyles in the style itself, so a mariner rebuild from this
     // style-as-template (buildFromTemplateScamin) re-emits the ls_style decoration layers.
@@ -1252,9 +1285,18 @@ pub fn buildFromTemplateScamin(
     };
     if (parsed.value == .object) {
         const root = parsed.value.object;
-        if (root.get("sprite")) |v| {
-            if (v == .string) opts.sprite = v.string;
-        }
+        if (root.get("sprite")) |v| switch (v) {
+            .string => |u| opts.sprite = u,
+            // The array form: the default sheet is the base (the pattern sheet
+            // is the base + "-pat").
+            .array => |arr| for (arr.items) |e| {
+                if (e != .object) continue;
+                const id = e.object.get("id") orelse continue;
+                const url = e.object.get("url") orelse continue;
+                if (id == .string and url == .string and std.mem.eql(u8, id.string, "default")) opts.sprite = url.string;
+            },
+            else => {},
+        };
         if (root.get("glyphs")) |v| {
             if (v == .string) opts.glyphs = v.string;
         }
@@ -1589,11 +1631,12 @@ test "json: the soundings switch drives the soundings layers' visibility" {
         .glyphs = "glyphs/{fontstack}/{range}.pbf",
     };
 
-    // A template (no mariner) keeps soundings visible — the client gates live.
+    // A template (no mariner) shows the default display: display OTHER is
+    // off, so the soundings are hidden.
     const tmpl = try json(a, base);
     defer a.free(tmpl);
     try std.testing.expect(std.mem.indexOf(u8, tmpl, "\"id\":\"soundings\",\"type\":\"symbol\",\"source\":\"chart\",\"source-layer\":\"soundings\"") != null);
-    try std.testing.expect(std.mem.indexOf(u8, tmpl, "\"visibility\":\"none\"") == null);
+    try std.testing.expect(std.mem.indexOf(u8, tmpl, "\"visibility\":\"none\"") != null);
 
     // soundings OFF hides the layer outright.
     var m = mariner.Settings{ .show_soundings = false };
