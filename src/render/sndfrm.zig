@@ -9,6 +9,10 @@ const Allocator = std.mem.Allocator;
 /// Metres -> feet, for the recreational whole-feet display variant.
 pub const M_TO_FT: f64 = 3.280839895;
 
+/// Reference px in one mm: 96 px in an inch, as a CSS px. In the float32 form of
+/// instructions.PX_PER_MM, so that the widths and the lengths of a line agree.
+pub const PX_PER_MM: f64 = @as(f64, @as(f32, 0.01 / 0.26458)) * 100.0;
+
 /// The S-52 symbol scale every point symbol / sounding is drawn at: screen px
 /// per 0.01 mm symbol unit (2.8346 px/mm = the classic 72 dpi mm). The tile
 /// path emits it as the `scale` prop (icon-size = scale / atlas ppu); the

@@ -129,7 +129,6 @@ const FILL_SORT = .{ "-", .{ "*", .{ "coalesce", .{ "get", "display_priority" },
 // run must not also paint as a plain solid stroke here.
 const FILT_SOLID = .{ "==", .{ "coalesce", .{ "get", "dash" }, "solid" }, "solid" };
 const FILT_DASHED = .{ "==", .{ "get", "dash" }, "dashed" };
-const FILT_DOTTED = .{ "==", .{ "get", "dash" }, "dotted" };
 
 // The sheet is baked at the drawn scale (sprite.zig mln_drawn_scale), so the
 // engine SYMBOL_SCALE is the unit: a feature at that scale samples 1:1.
@@ -336,7 +335,7 @@ fn writeScaled(js: *Stringify, expr: anytype, scale: f64) !void {
     }
 }
 
-fn linePaint(js: *Stringify, line_color: std.json.Value, dash: ?[2]i64, scale: f64) !void {
+fn linePaint(js: *Stringify, line_color: std.json.Value, dash: ?[2]f64, scale: f64) !void {
     try js.beginObject();
     try js.objectField("line-color");
     try js.write(line_color);
@@ -463,7 +462,7 @@ fn applyBucket(js: *Stringify, base: anytype, has_base: bool, bkt: Bucket, s: *c
     }
 }
 
-fn lineLayer(js: *Stringify, s: *const SCtx, sl: []const u8, name: []const u8, filt: anytype, dash: ?[2]i64, bkt: Bucket) !void {
+fn lineLayer(js: *Stringify, s: *const SCtx, sl: []const u8, name: []const u8, filt: anytype, dash: ?[2]f64, bkt: Bucket) !void {
     var buf: [96]u8 = undefined;
     const id = try std.fmt.bufPrint(&buf, "{s}-{s}{s}", .{ sl, name, bkt.suffix });
     try js.beginObject();
@@ -490,8 +489,32 @@ fn lineLayer(js: *Stringify, s: *const SCtx, sl: []const u8, name: []const u8, f
 // solid / dashed / dotted line layers for one source-layer (one SCAMIN bucket).
 fn lineLayers(js: *Stringify, s: *const SCtx, sl: []const u8, bkt: Bucket) !void {
     try lineLayer(js, s, sl, "solid", FILT_SOLID, null, bkt);
-    try lineLayer(js, s, sl, "dashed", FILT_DASHED, .{ 4, 3 }, bkt);
-    try lineLayer(js, s, sl, "dotted", FILT_DOTTED, .{ 1, 2 }, bkt);
+    // The wider pens first, so that a thin line stays on top.
+    inline for (.{ 128, 96, 64, 32 }) |pen| try dashLayer(js, s, sl, "dashed", .{ 3.6, 1.8 }, pen, bkt);
+    try dashLayer(js, s, sl, "long_dashed", .{ 6, 2 }, 32, bkt);
+    inline for (.{ 64, 32 }) |pen| try dashLayer(js, s, sl, "dotted", .{ 0.6, 1.2 }, pen, bkt);
+}
+
+/// The lines of one dash kind (render.surface.Dash) and one pen width of the
+/// rules, in 0.01 mm. `mm` has the lengths of the mark and of the gap, which are
+/// the same for each pen. A line-dasharray counts in line widths and takes no
+/// value of the feature, so each pen has a layer. The widest and the thinnest
+/// pen of a kind also have the widths outside the range of the rules.
+fn dashLayer(js: *Stringify, s: *const SCtx, sl: []const u8, comptime kind: []const u8, mm: [2]f64, comptime pen: comptime_int, bkt: Bucket) !void {
+    const px = @import("style.zig").linestyle_px_per_mm / 100.0; // px in 0.01 mm
+    const top = comptime if (std.mem.eql(u8, kind, "dashed")) 128 else if (std.mem.eql(u8, kind, "dotted")) 64 else 32;
+    const width = .{ "coalesce", .{ "get", "width_px" }, 1 };
+    const lo = if (pen == 32) 0 else (pen - 16) * px;
+    const hi = if (pen == top) 1e6 else (pen + 16) * px;
+    const name = if (pen == 32) kind else std.fmt.comptimePrint("{s}-{d}", .{ kind, pen });
+    const w = @as(f64, pen) / 100.0;
+    const dash = [2]f64{ round3(mm[0] / w), round3(mm[1] / w) };
+    const filt = .{ "all", .{ "==", .{ "get", "dash" }, kind }, .{ ">=", width, round3(lo) }, .{ "<", width, round3(hi) } };
+    try lineLayer(js, s, sl, name, filt, dash, bkt);
+}
+
+fn round3(v: f64) f64 {
+    return @round(v * 1000) / 1000;
 }
 
 fn pointLayout(js: *Stringify, alignment: []const u8, icon: std.json.Value, scale: f64) !void {
@@ -1177,7 +1200,8 @@ pub fn json(alloc: std.mem.Allocator, opts: Options) ![]u8 {
     // mariner's safety contour. Above the lines, under the point symbols.
     for (scamin_buckets) |bkt| {
         try lineLayer(js, &s, "safety_contour", "solid", .{ "all", s.safety, FILT_SOLID }, null, bkt);
-        try lineLayer(js, &s, "safety_contour", "dashed", .{ "all", s.safety, FILT_DASHED }, .{ 4, 3 }, bkt);
+        // The rules draw the safety contour with one pen, of 0.64 mm.
+        try lineLayer(js, &s, "safety_contour", "dashed", .{ "all", s.safety, FILT_DASHED }, .{ 3.6 / 0.64, 1.8 / 0.64 }, bkt);
     }
 
     // 5. point symbols + soundings (sprite required) over the merged `point_symbols`
@@ -1748,6 +1772,42 @@ test "json: the soundings switch drives the soundings layers' visibility" {
     const on = try json(a, base);
     defer a.free(on);
     try std.testing.expect(std.mem.indexOf(u8, on, "\"visibility\":\"none\"") == null);
+}
+
+test "json: a dash and a dot keep their length in mm for each pen" {
+    const a = std.testing.allocator;
+    const out = try json(a, .{ .scheme = "day", .colortables_json = cs_ct });
+    defer a.free(out);
+    const doc = try std.json.parseFromSlice(std.json.Value, a, out, .{});
+    defer doc.deinit();
+    const Pen = struct { mm: f64, on: f64, off: f64, dash: []const u8 };
+    const pens = [_]Pen{
+        .{ .mm = 0.32, .on = 3.6, .off = 1.8, .dash = "dashed" },
+        .{ .mm = 0.64, .on = 3.6, .off = 1.8, .dash = "dashed" },
+        .{ .mm = 0.96, .on = 3.6, .off = 1.8, .dash = "dashed" },
+        .{ .mm = 1.28, .on = 3.6, .off = 1.8, .dash = "dashed" },
+        .{ .mm = 0.32, .on = 0.6, .off = 1.2, .dash = "dotted" },
+        .{ .mm = 0.64, .on = 0.6, .off = 1.2, .dash = "dotted" },
+        .{ .mm = 0.32, .on = 6, .off = 2, .dash = "long_dashed" },
+    };
+    for (pens) |pen| {
+        var layers: usize = 0;
+        for (doc.value.object.get("layers").?.array.items) |l| {
+            const lo = l.object;
+            if (!std.mem.startsWith(u8, lo.get("id").?.string, "lines-")) continue;
+            const array = lo.get("paint").?.object.get("line-dasharray") orelse continue;
+            // ["all", ["==", ["get","dash"], KIND], [">=", W, LO], ["<", W, HI]], and the clauses of the mariner.
+            var f = lo.get("filter").?.array.items;
+            if (f[1].array.items[0].string.len == 3) f = f[1].array.items; // a nested "all"
+            if (!std.mem.eql(u8, f[1].array.items[2].string, pen.dash)) continue;
+            const w = pen.mm * 96 / 25.4;
+            if (w < jsonNumV(f[2].array.items[2]).? or w >= jsonNumV(f[3].array.items[2]).?) continue;
+            layers += 1;
+            try std.testing.expectApproxEqAbs(pen.on, jsonNumV(array.array.items[0]).? * pen.mm, 1e-3);
+            try std.testing.expectApproxEqAbs(pen.off, jsonNumV(array.array.items[1]).? * pen.mm, 1e-3);
+        }
+        try std.testing.expectEqual(@as(usize, 1), layers);
+    }
 }
 
 test "json: size_scale wraps icon/line/text sizes in a multiplier" {

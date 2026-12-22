@@ -193,7 +193,7 @@ pub fn replayTile(a: Allocator, surf: rs.Surface, layers: []const mvt.DecodedLay
                 // Without its range a line has no test, and a false safety
                 // contour is worse than none.
                 if (meta.safety == null) continue;
-                const dash: rs.Dash = if (std.mem.eql(u8, propStr(f.properties, "dash"), "solid")) .solid else .dashed;
+                const dash = rs.Dash.named(propStr(f.properties, "dash"));
                 try surf.strokeLine(propStr(f.properties, "color_token"), propF64(f.properties, "width_px") orelse 1, dash, f.parts, null);
             } else if (is_lines) {
                 // Complex (symbolised) linestyle: the bake stored the clipped run
@@ -217,7 +217,7 @@ pub fn replayTile(a: Allocator, surf: rs.Surface, layers: []const mvt.DecodedLay
                     try surf.strokeLine(propStr(f.properties, "color_token"), propF64(f.properties, "width_px") orelse 1, .dashed, f.parts, null);
                     continue;
                 }
-                const dash: rs.Dash = if (std.mem.eql(u8, propStr(f.properties, "dash"), "solid")) .solid else .dashed;
+                const dash = rs.Dash.named(propStr(f.properties, "dash"));
                 try surf.strokeLine(propStr(f.properties, "color_token"), propF64(f.properties, "width_px") orelse 1, dash, f.parts, propF64(f.properties, "valdco"));
             } else if (is_points) {
                 if (f.parts.len == 0 or f.parts[0].len == 0) continue;
