@@ -234,9 +234,13 @@ test cases-3.4 {the focus goes to the page tabs when the picture goes away} -bod
 } -result $paths::pages
 
 test cases-3.5 {a colour token and an empty selection have a text} -body {
-    set out [dict get [casetest::show colours DEPDW] title]
+    # Another widget can take the place of the pages in the colours tab, so
+    # the test asks for the page itself.
+    casetest::show colours DEPDW
+    symbology::casepage::Sync
+    set out [list [dict get [symbology::casepage::shown] title]]
     lappend out [dict get [casetest::show symbols {}] title]
-} -result {Colours have no real chart case. {No symbol selected.}}
+} -result {{Colours have no real chart case.} {No symbol selected.}}
 
 test cases-3.6 {no cases folder has a text of its own} -body {
     set symbology::casepage::index none
