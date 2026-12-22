@@ -63,25 +63,37 @@ proc engine::png {kind id args} {
     return [tile57::symbology png $kind $id {*}$args]
 }
 
-# ---- The Drawing and Grounds pages (drawing.tcl, groundpage.tcl) ------------
+# ---- The feature form of the Lab page -----------------------------------------
 
-# One item of a kind: its dict of engine::list with the key px_per_mm (the
-# CSS px in one mm at scale 1), or "" for an unknown ID.
-proc engine::item {kind id} {
-    variable index
-    if {![info exists index($kind)]} {
-        set index($kind) {}
-        foreach item [list $kind] {dict set index($kind) [dict get $item id] $item}
-    }
-    if {![dict exists $index($kind) $id]} {return {}}
-    return [dict create {*}[dict get $index($kind) $id] \
-        px_per_mm [dict get [Catalogue] px_per_mm]]
+# The attributes of an S-57 class: a dict with class, name, s101, and
+# attributes. An empty s101 means that the source has no entry for the
+# class. An attribute is a dict with acronym, name, type (enum, list,
+# integer, float, string, or unknown), unit, values (CODE NAME ...), source
+# (catalogue, adapter, dropped, or none), and s101. An unknown class gives
+# the error code TILE57 UNKNOWN_CLASS.
+proc engine::attributes {class} {
+    return [tile57::enc attributes $class]
 }
 
-# The hex value (#rrggbb) of a colour token in a palette, or "" for an
-# unknown token.
-proc engine::hex {token palette} {
-    set item [item color $token]
-    if {![dict exists $item $palette]} {return {}}
-    return [dict get $item $palette]
+# One S-57 attribute, for a row that a person adds by hand. An unknown
+# acronym gives the error code TILE57 UNKNOWN_ATTRIBUTE.
+proc engine::attribute {acronym} {
+    return [tile57::enc attribute $acronym]
+}
+
+# ---- The live result of the Lab page (lab.tcl) ---------------------------------
+
+# The features of a cell description (JSON) after the rules: a dict with
+# features and timings. Each feature is a dict with id, class, s101,
+# instructions, items, and trace. MARINER is a dict of the settings that are
+# not at their default.
+proc engine::labPortray {spec mariner} {
+    return [tile57::portray feature -spec $spec -mariner $mariner -trace 1]
+}
+
+# The PNG bytes of the features of a cell description. The options are those
+# of tile57::portray png: -size -zoom -palette -ratio -ground -at -draw
+# -mariner.
+proc engine::labPng {spec args} {
+    return [tile57::portray png -spec $spec {*}$args]
 }

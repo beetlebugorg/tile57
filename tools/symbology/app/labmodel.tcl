@@ -3,7 +3,7 @@
 # the engine portrays.
 #
 #   symbology::labmodel::open PRESET      ;# starts with a preset; clears undo
-#   symbology::labmodel::blank CLASS      ;# starts with one feature with no attributes
+#   symbology::labmodel::blank CLASS      ;# starts with one feature with no attributes: the preset "none"
 #   symbology::labmodel::get KEY          ;# preset class ground zoom sel features
 #   symbology::labmodel::features         ;# the feature dicts, the ground area last
 #   symbology::labmodel::feature ID       ;# {id class prim attrs first}
@@ -77,7 +77,7 @@ proc symbology::labmodel::blank {class} {
     if {$info ne ""} {::set prim [string index [dict get $info prims] 0]}
     ::set usual DEPMD
     if {$info ne "" && [dict get $info group] eq "Land"} {::set usual LANDA}
-    Start [dict create preset {} class $class ground usual usual $usual zoom 14 sel f1 next 1 features {}] \
+    Start [dict create preset none class $class ground usual usual $usual zoom 14 sel f1 next 1 features {}] \
         [list [list $class $prim {}]]
 }
 

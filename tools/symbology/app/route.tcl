@@ -298,7 +298,8 @@ proc symbology::route::of {d} {
         }
         if {$k eq "ground" && $v eq "usual"} continue
         if {$k eq "palette" && $v eq "day"} continue
-        if {$k eq "page" && $v eq "drawing"} continue
+        # The state keeps the preset of the Lab in each tab.
+        if {$k eq "preset" && $tab ne "lab"} continue
         if {$v eq "" || [Value $k $v] eq ""} continue
         lappend pairs $k=[Encode [Value $k $v]]
     }

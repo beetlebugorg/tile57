@@ -31,10 +31,23 @@ namespace eval paths {
     variable detailnote .body.detail.empty.note
     variable drawer .body.detail.drawer
 
-    # The message bar, and the sheets.
-    variable notice .notice
-    variable helpsheet .help
-    variable goto .goto
+    # The feature editor (the Lab tab).
+    variable lablist .body.browse.lab.list
+    variable lab .body.detail.lab
+    variable labstack .body.detail.lab.stack.list
+    variable labadd .body.detail.lab.stack.add
+    variable labremove .body.detail.lab.stack.remove
+    variable labundo .body.detail.lab.bar.undo
+    variable labground .body.detail.lab.bar.ground
+    variable labzoom .body.detail.lab.bar.zoom
+    variable labrows .body.detail.lab.main.left.rows
+    variable labfind .body.detail.lab.main.left.find.text
+    variable labhand .body.detail.lab.main.left.find.hand
+    variable labwell .body.detail.lab.main.right.well
+    variable labnote .body.detail.lab.main.right.note
+    variable labinstructions .body.detail.lab.main.right.out.instructions.tree
+    variable labs101 .body.detail.lab.main.right.out.s101.tree
+    variable labopen .body.detail.head.lab
 
     # The status bar.
     variable status .status
@@ -67,20 +80,17 @@ proc paths::page {name} {
     return $paths::pages.$name
 }
 
-# The Drawing and Grounds pages.
-namespace eval paths {
-    variable drawing .body.detail.pages.drawing.view
-    variable drawingwell .body.detail.pages.drawing.view.main.well.c
-    variable drawingnote .body.detail.pages.drawing.view.main.note
-    variable drawingfacts .body.detail.pages.drawing.view.main.facts
-    variable controls .body.detail.pages.drawing.view.controls
-    variable grounds .body.detail.pages.grounds.view
-    variable groundwell .body.detail.pages.grounds.view.main.well.c
-    variable groundusual .body.detail.pages.grounds.view.usual
-    variable groundtiles .body.detail.pages.grounds.view.tiles
+# The row, the input, and the fault line of an attribute of the feature
+# editor, and the button of a feature.
+proc paths::labrow {acronym} {
+    return $paths::labrows.r_$acronym
 }
-
-# A control of the Drawing page: PART is slide, box, or flag.
-proc paths::control {name part} {
-    return $paths::controls.$name.$part
+proc paths::labinput {acronym} {
+    return $paths::labrows.r_$acronym.in.v
+}
+proc paths::labfault {acronym} {
+    return $paths::labrows.r_$acronym.fault
+}
+proc paths::labfeature {id} {
+    return $paths::labstack.b_$id
 }
