@@ -133,7 +133,9 @@ const complex_from_simple = [_]ComplexFromSimple{
 };
 
 pub const Adapted = struct {
-    feature_index: usize, // index into cell.features (for geometry)
+    // Index into cell.features (for geometry). A bridge can have two entries, its
+    // Bridge and its span: portray.zig joins their instruction streams.
+    feature_index: usize,
     code: []const u8, // S-101 feature class name (== rule file name)
     primitive: []const u8, // "Point" | "Curve" | "Surface"
     // The synthesized attribute tree: root.simple = the feature's own simple attrs
@@ -638,6 +640,37 @@ fn isOnlyVal(csv: []const u8, want: i64) bool {
     return std.mem.indexOfScalar(u8, csv, ',') == null and firstListVal(csv) == want;
 }
 
+/// True when CATBRG of `f` has a kind of bridge that opens: opening, swing,
+/// lifting, bascule, or draw bridge. A pontoon or transporter bridge is fixed,
+/// unless the list also has one of these (S-65 §4.8.10).
+fn isOpeningBridge(f: s57.Feature) bool {
+    const cb = attrTrim(f, s57.ATTR_CATBRG);
+    for ([_]i64{ 2, 3, 4, 5, 7 }) |k| if (hasListVal(cb, k)) return true;
+    return false;
+}
+
+/// The span class that has the clearances of BRIDGE `f`, or null when it has
+/// none. In S-101 only a span has a clearance. The clearance that the chart
+/// gives selects the class: VERCCL and VERCOP are of an opening span, and
+/// VERCLR is of a fixed span, which an opening bridge can have too.
+fn resolveSpanClass(f: s57.Feature) ?[]const u8 {
+    const moves = attrTrim(f, s57.ATTR_VERCCL).len > 0 or attrTrim(f, s57.ATTR_VERCOP).len > 0;
+    const fixed = attrTrim(f, s57.ATTR_VERCLR).len > 0;
+    if (moves and fixed) return if (isOpeningBridge(f)) "SpanOpening" else "SpanFixed";
+    if (moves) return "SpanOpening";
+    if (fixed) return "SpanFixed";
+    if (attrTrim(f, s57.ATTR_HORCLR).len == 0) return null;
+    return if (isOpeningBridge(f)) "SpanOpening" else "SpanFixed";
+}
+
+/// True when BRIDGE `f` with a span also needs its Bridge feature drawn: for the
+/// name, or for the opening symbol of a bridge whose span is fixed. Without
+/// these, S-101 has the bridge with no geometry, and the span is the drawing.
+fn needsBridgeAndSpan(f: s57.Feature, span: []const u8) bool {
+    if (attrTrim(f, s57.ATTR_OBJNAM).len > 0 or attrTrim(f, s57.ATTR_NOBJNM).len > 0) return true;
+    return isOpeningBridge(f) and std.mem.eql(u8, span, "SpanFixed");
+}
+
 /// S-57 object class -> S-101 feature class, including the attribute-dependent
 /// aliases (LIGHTS, MORFAC, ADMARE, TSELNE/TSEZNE) and the meta classes (M_*);
 /// an unmapped class returns null. Port of complex.go resolveCode + resolveClass.
@@ -664,17 +697,16 @@ pub fn resolveClass(f: s57.Feature) ?[]const u8 {
         // to Landmark (its categoryOfLandmark is synthesized from CATCTR in adaptCell).
         // Without this it resolves to null and the feature is dropped entirely.
         s57.OBJL_CTRPNT => if (catalogue.hasFeature("Landmark")) return "Landmark",
-        // BRIDGE aliases three S-101 classes (Bridge/SpanFixed/SpanOpening); the
-        // catalogue's last-alias-wins map resolves objl 11 to SpanOpening, which draws
-        // EVERY bridge as an opening span (BRIDGE01 symbol) and leaves the primary
-        // Bridge structure rule dead. Route to the primary Bridge class (S-57 has no
-        // per-span object to fan out to); openingBridge is synthesized from CATBRG in
-        // adaptCell. A point bridge has no Bridge/Span primitive (Bridge.lua errors on
-        // Point), so re-model it to Landmark per S-65 §4.8.15.
+        // BRIDGE aliases three S-101 classes (Bridge/SpanFixed/SpanOpening). The
+        // clearances of a bridge are attributes of a span, so a bridge with a
+        // clearance is a span (resolveSpanClass), and adaptCell adds its Bridge
+        // feature where that draws more. A bridge with no clearance is a Bridge, with
+        // openingBridge from CATBRG. A point bridge has no Bridge/Span primitive
+        // (Bridge.lua errors on Point), so re-model it to Landmark per S-65 §4.8.10.
         s57.OBJL_BRIDGE => {
             if (f.prim == 1) {
                 if (catalogue.hasFeature("Landmark")) return "Landmark";
-            } else if (catalogue.hasFeature("Bridge")) return "Bridge";
+            } else return resolveSpanClass(f) orelse "Bridge";
         },
         // DAMCON (dam) aliases the S-101 Dam class, whose rule handles only Curve/Surface
         // and errors on a Point (Dam.lua:55). A point dam therefore has no valid Dam
@@ -1070,15 +1102,19 @@ pub fn adaptCell(a: std.mem.Allocator, cell: *const s57.Cell) ![]Adapted {
                 try appendChild(a, &children, "horizontalClearanceOpen", .{ .simple = subs });
             }
         }
-        // SpanOpening (opening bridges) indexes feature.verticalClearanceClosed
-        // unconditionally (a draft-rule bug), so guarantee the complex exists —
-        // empty when the bridge carries no VERCCL — and the rule reads a nil value
-        // instead of crashing on a nil complex.
-        if (std.mem.eql(u8, code, "SpanOpening")) {
-            const vc = f.attr(s57.ATTR_VERCCL);
-            const present = vc != null and std.mem.trim(u8, vc.?, " ").len > 0;
-            if (!present) try appendChild(a, &children, "verticalClearanceClosed", .{});
-        }
+        // The span rules index feature.verticalClearanceFixed / …Closed
+        // unconditionally, so guarantee that the complex exists: empty when the
+        // bridge has no such clearance, and the rule reads a nil value instead of
+        // crashing on a nil complex.
+        const span_fixed = std.mem.eql(u8, code, "SpanFixed");
+        const span_opening = std.mem.eql(u8, code, "SpanOpening");
+        if (span_fixed and attrTrim(f, s57.ATTR_VERCLR).len == 0)
+            try appendChild(a, &children, "verticalClearanceFixed", .{});
+        // An opening span with no VERCOP gets no height when open. S-65 §4.8.10 gives
+        // it an unlimited height, but a VERCOP with no value is an unknown height,
+        // and the parser reads both as absent.
+        if (span_opening and attrTrim(f, s57.ATTR_VERCCL).len == 0)
+            try appendChild(a, &children, "verticalClearanceClosed", .{});
 
         // SeabedArea reads feature.surfaceCharacteristics[i].natureOfSurface; split
         // the S-57 NATSUR list into per-value complex instances (off-list values drop).
@@ -1116,14 +1152,12 @@ pub fn adaptCell(a: std.mem.Allocator, cell: *const s57.Cell) ![]Adapted {
         }
 
         // Bridge.lua branches on feature.openingBridge to add the opening-bridge symbol
-        // (BRIDGE01). It has no S-57 alias (a producer boolean), so derive it from CATBRG
-        // per S-52 (Bridge.lua:55): categories 2..8 (opening / swing / lifting / bascule /
-        // pontoon / draw / transporter) are opening; 1 (fixed) is not. S-57 BRIDGE carries
-        // a single CATBRG. (categoryOfOpeningBridge, which aliases CATBRG, flows through the
-        // generic loop + filterPermitted [3,4,5,7] for a valid model, but no rule reads it.)
-        if (std.mem.eql(u8, code, "Bridge")) {
-            const cb = firstListVal(attrTrim(f, s57.ATTR_CATBRG));
-            if (cb >= 2 and cb <= 8) try attrs.append(a, .{ .name = "openingBridge", .value = "true" });
+        // (BRIDGE01). It has no S-57 alias (a producer boolean), so derive it from
+        // CATBRG (S-65 §4.8.10). A bridge with an opening span is an opening bridge.
+        // (categoryOfOpeningBridge, which aliases CATBRG, flows through the generic
+        // loop + filterPermitted [3,4,5,7] for a valid model, but no rule reads it.)
+        if (std.mem.eql(u8, code, "Bridge") or span_fixed or span_opening) {
+            if (span_opening or isOpeningBridge(f)) try attrs.append(a, .{ .name = "openingBridge", .value = "true" });
         }
 
         // CTRPNT -> Landmark reads feature.categoryOfLandmark to pick its symbol. That
@@ -1252,6 +1286,11 @@ pub fn adaptCell(a: std.mem.Allocator, cell: *const s57.Cell) ![]Adapted {
                 points = arr;
             }
         }
+
+        // The Bridge feature of a span goes first, so that the span, which has the
+        // clearances, is the class of the feature for a reader of one class.
+        if ((span_fixed or span_opening) and needsBridgeAndSpan(f, code))
+            try out.append(a, .{ .feature_index = i, .code = "Bridge", .primitive = prim, .root = .{ .simple = attrs.items, .children = children.items }, .points = points });
 
         try out.append(a, .{ .feature_index = i, .code = code, .primitive = prim, .root = .{ .simple = attrs.items, .children = children.items }, .points = points });
     }
@@ -1732,7 +1771,7 @@ test "BRIDGE re-models: line -> Bridge (openingBridge from CATBRG), point -> Lan
 
     const adapted = try adaptCell(a, &cell);
     try std.testing.expectEqual(@as(usize, 3), adapted.len);
-    // CATBRG=2 (opening): Bridge with openingBridge=true (drives the BRIDGE01 symbol).
+    // CATBRG=2 (opening), no clearance: Bridge with openingBridge=true (drives the BRIDGE01 symbol).
     try std.testing.expectEqualStrings("Bridge", adapted[0].code);
     try std.testing.expectEqualStrings("true", adapted[0].root.resolve("").?.simpleValue("openingBridge").?);
     // CATBRG=1 (fixed): Bridge, no openingBridge (drawn as a plain fixed bridge).

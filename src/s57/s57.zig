@@ -577,7 +577,7 @@ pub const ATTR_SIGGRP: u16 = 141; // signal group -> signalGroup
 pub const ATTR_SIGPER: u16 = 142; // signal period -> signalPeriod
 pub const ATTR_VALNMR: u16 = 178; // value of nominal range -> valueOfNominalRange
 pub const ATTR_CATCTR: u16 = 16; // category of control point -> categoryOfLandmark (S-65 §4.3: 1->22, 5->23)
-pub const ATTR_CATBRG: u16 = 9; // category of bridge -> openingBridge (2..8 = opening) + categoryOfOpeningBridge
+pub const ATTR_CATBRG: u16 = 9; // category of bridge -> openingBridge (2, 3, 4, 5, 7 = opening) + categoryOfOpeningBridge
 pub const ATTR_BOYSHP: u16 = 4; // buoy shape
 pub const ATTR_CATDIS: u16 = 21; // category of distance mark -> distanceMarkVisible
 pub const ATTR_CATLMK: u16 = 35; // category of landmark (19 = windmotor -> WindTurbine)

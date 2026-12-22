@@ -639,9 +639,37 @@ fn runPass(arena: std.mem.Allocator, cell: *const s57.Cell, adapted: []const ada
     for (by_feature) |*b| b.* = null;
     for (adapted, 0..) |ad, i| {
         const r = results[src[i]];
-        if (r.len > 0) by_feature[ad.feature_index] = r;
+        if (r.len == 0) continue;
+        const prev = by_feature[ad.feature_index] orelse "";
+        by_feature[ad.feature_index] = if (prev.len == 0) r else try joinStreams(arena, prev, r);
     }
     return by_feature;
+}
+
+/// Join the streams of the two S-101 features of one S-57 bridge, the Bridge and
+/// its span. Each stream starts from the initial text and offset state. Both draw
+/// the line and the opening symbol of the bridge, so the first one leaves out a
+/// drawing that the second one has. The stream of the span stays whole: its
+/// alert is in force for its line.
+fn joinStreams(arena: std.mem.Allocator, first: []const u8, second: []const u8) ![]const u8 {
+    var out = std.ArrayList(u8).empty;
+    var it = std.mem.splitScalar(u8, first, ';');
+    while (it.next()) |item| {
+        if (item.len == 0) continue;
+        if (std.mem.startsWith(u8, item, "PointInstruction:") or std.mem.startsWith(u8, item, "LineInstruction:")) {
+            var have = std.mem.splitScalar(u8, second, ';');
+            const drawn = while (have.next()) |h| {
+                if (std.mem.eql(u8, h, item)) break true;
+            } else false;
+            if (drawn) continue;
+        }
+        if (out.items.len > 0) try out.append(arena, ';');
+        try out.appendSlice(arena, item);
+    }
+    if (out.items.len > 0) try out.append(arena, ';');
+    try out.appendSlice(arena, "LocalOffset:0,0;TextAlignHorizontal:Start;TextAlignVertical:Bottom;");
+    try out.appendSlice(arena, second);
+    return out.items;
 }
 
 /// Portray a cell: returns an array indexed by cell.features index, each the
