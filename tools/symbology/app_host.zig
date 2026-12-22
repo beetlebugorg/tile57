@@ -241,7 +241,8 @@ fn cmdTheme(it: *Interp, argv: []const Value, _: ?*Cmd) Error!Value {
 
 // ---- read ---------------------------------------------------------------------
 
-fn inside(real: []const u8, root: []const u8) bool {
+/// True when the real path `real` is below the folder `root`.
+pub fn below(real: []const u8, root: []const u8) bool {
     if (!std.mem.startsWith(u8, real, root)) return false;
     if (real.len == root.len) return false;
     return root[root.len - 1] == '/' or real[root.len] == '/';
@@ -258,7 +259,7 @@ fn cmdRead(it: *Interp, argv: []const Value, _: ?*Cmd) Error!Value {
         const joined = try std.fs.path.join(a, &.{ r.real, rel });
         const real = std.Io.Dir.cwd().realPathFileAlloc(h.io, joined, h.gpa) catch continue;
         defer h.gpa.free(real);
-        if (!inside(real, r.real)) {
+        if (!below(real, r.real)) {
             outside = true;
             continue;
         }
@@ -330,13 +331,21 @@ fn cmdOpen(it: *Interp, argv: []const Value, _: ?*Cmd) Error!Value {
         .windows => return it.fail("app::open is not on this system", .{}),
         else => "xdg-open",
     };
-    _ = std.process.spawn(h.io, .{
+    const child = std.process.spawn(h.io, .{
         .argv = &.{ opener, url },
         .stdin = .ignore,
         .stdout = .ignore,
         .stderr = .ignore,
     }) catch |e| return it.fail("cannot open \"{s}\": {s}", .{ url, @errorName(e) });
+    // A thread waits for the opener, so that no zombie process stays. When
+    // no thread starts, the command waits itself.
+    if (std.Thread.spawn(.{}, waitChild, .{ h.io, child })) |t| t.detach() else |_| waitChild(h.io, child);
     return strVal(it, url);
+}
+
+fn waitChild(io: std.Io, child: std.process.Child) void {
+    var c = child;
+    _ = c.wait(io) catch {};
 }
 
 // ---- source and config --------------------------------------------------------
