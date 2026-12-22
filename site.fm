@@ -8,8 +8,9 @@
 # docs/reference/*.tcl. The docs workflow builds the demo app into
 # docs/static/demo-app/, the symbol catalogue into
 # docs/static/catalogue-app/, and the symbology app into
-# docs/static/symbology-app/. It renders the pictures of docs/docs/img/gen/
-# with scripts/docs-images.sh.
+# docs/static/symbology-app/. The page of the conformance results is
+# docs/static/conformance/, with the data of tools/spec-page.tcl. It
+# renders the pictures of docs/docs/img/gen/ with scripts/docs-images.sh.
 format  1
 title   tile57
 url     https://beetlebug.org/tile57/
@@ -31,6 +32,7 @@ assets {
     docs/static/demo-app             demo-app
     docs/static/catalogue-app        catalogue-app
     docs/static/symbology-app        symbology-app
+    docs/static/conformance          conformance
 }
 pages {
     group Start

@@ -1,0 +1,248 @@
+<!doctype html>
+<!-- Copyright (c) 2026 Jeremy Collins. SPDX-License-Identifier: MIT
+     The results of the spec tests. The page reads results.json, which
+     tools/spec-page.tcl makes, and notes.json, which is optional. The
+     colors are the tokens of docs/static/kit/bb.css. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Conformance results · tile57</title>
+<meta name="description" content="The results of the conformance tests of tile57 against the IHO specifications.">
+<link rel="icon" href="data:,">
+<script>try{var t=localStorage.getItem("beetlebug-theme");if(t=="light"||t=="dark")document.documentElement.dataset.theme=t}catch(e){}</script>
+<style>
+@font-face { font-family: "Inter"; font-weight: 400 500; font-display: swap; src: local("Inter"), local("Inter Regular"), url("../assets/kit/fonts/Inter-Regular.ttf") format("truetype"); }
+@font-face { font-family: "Inter"; font-weight: 600 800; font-display: swap; src: local("Inter Bold"), local("Inter-Bold"), url("../assets/kit/fonts/Inter-Bold.ttf") format("truetype"); }
+:root {
+  color-scheme: light dark;
+  --accent: #1f3a6e; --accent-ink: #f8f4ea; --bg: #f8f4ea; --bg-soft: #efe9da; --surface: #fbf8f1;
+  --text: #2a2721; --text-2: #45413a; --text-3: #5c574d; --line: #e2dacb; --line-strong: #cbc1ac;
+  --pass: #24603c; --fail: #a3231a; --skip: #8a4600; --na: #5c574d; --fail-soft: #f7e0d8;
+  --sans: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --accent: #a9c1ee; --accent-ink: #14161b; --bg: #1a1915; --bg-soft: #23211b; --surface: #1f1d18;
+  --text: #e4ddcd; --text-2: #c6bfb0; --text-3: #aaa393; --line: #332f28; --line-strong: #555046;
+  --pass: #8ccba2; --fail: #ff9c8a; --skip: #f0b867; --na: #aaa393; --fail-soft: #3a221c;
+} }
+:root[data-theme="dark"] {
+  --accent: #a9c1ee; --accent-ink: #14161b; --bg: #1a1915; --bg-soft: #23211b; --surface: #1f1d18;
+  --text: #e4ddcd; --text-2: #c6bfb0; --text-3: #aaa393; --line: #332f28; --line-strong: #555046;
+  --pass: #8ccba2; --fail: #ff9c8a; --skip: #f0b867; --na: #aaa393; --fail-soft: #3a221c;
+}
+:root[data-theme="light"] { color-scheme: light; }
+:root[data-theme="dark"] { color-scheme: dark; }
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; scrollbar-gutter: stable; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.6 var(--sans); -webkit-font-smoothing: antialiased; }
+a { color: var(--accent); text-underline-offset: .18em; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+[hidden] { display: none !important; }
+.skip-link { position: absolute; left: -999px; }
+.skip-link:focus { left: 16px; top: 8px; background: var(--bg); padding: 8px; z-index: 1; }
+.top { border-bottom: 1px solid var(--line-strong); }
+.wrap { max-width: 1180px; margin: 0 auto; padding: 0 clamp(16px, 4vw, 24px); }
+.top .wrap { display: flex; align-items: center; gap: 16px; height: 60px; }
+.logo { display: inline-flex; align-items: center; gap: 10px; margin-right: auto; color: var(--text); text-decoration: none; font-weight: 700; font-size: 22px; }
+.glyph { width: 34px; height: 26px; display: grid; place-items: center; background: var(--accent); color: var(--accent-ink); font: 600 13px/1 ui-monospace, Menlo, Consolas, monospace; }
+button, input { font: inherit; color: inherit; border-radius: 0; }
+.theme { padding: 5px 10px; border: 1px solid var(--line-strong); background: var(--surface); cursor: pointer; }
+h1 { font-size: clamp(2rem, 5vw, 3.2rem); line-height: 1.2; margin: 32px 0 8px; }
+h2 { font-size: clamp(1.4rem, 3vw, 1.9rem); line-height: 1.2; margin: 40px 0 12px; }
+p { max-width: 46rem; margin: 0 0 12px; }
+.lead { max-width: none; font-size: clamp(1.15rem, 2.4vw, 1.45rem); line-height: 1.45; }
+.bar { display: flex; gap: 2px; height: 28px; margin: 20px 0 12px; }
+.bar span { min-width: 6px; }
+.pass { --c: var(--pass); } .fail { --c: var(--fail); } .skip { --c: var(--skip); } .na { --c: var(--na); }
+.bar span { background: var(--c); }
+.counts { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; list-style: none; margin: 0 0 20px; padding: 0; }
+.counts li { border-top: 4px solid var(--c); background: var(--surface); padding: 10px 14px; }
+.counts b { display: block; font-size: 2.2rem; line-height: 1.2; font-variant-numeric: tabular-nums; }
+.about { display: grid; grid-template-columns: max-content 1fr; gap: 4px 20px; margin: 20px 0; padding: 14px 0; border-block: 1px solid var(--line-strong); }
+.about dt { font-weight: 600; } .about dd { margin: 0; overflow-wrap: anywhere; }
+.tools { display: flex; flex-wrap: wrap; gap: 12px 24px; align-items: end; margin: 32px 0 8px; }
+fieldset { border: 0; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
+legend, .tools label.find { font-weight: 600; padding: 0; margin-bottom: 0; }
+legend { margin-bottom: 4px; }
+.choice { position: relative; }
+.choice input { position: absolute; inset: 0; opacity: 0; width: 100%; height: 100%; margin: 0; cursor: pointer; }
+.choice span { display: block; padding: 6px 12px; border: 1px solid var(--line-strong); background: var(--surface); }
+.choice input:checked + span { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+.choice input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 2px; }
+.find { display: block; flex: 1 1 260px; max-width: 420px; }
+.find input { display: block; width: 100%; height: 40px; margin-top: 4px; padding: 6px 10px; border: 1px solid var(--line-strong); background: var(--surface); font-weight: 400; }
+details { border: 1px solid var(--line-strong); background: var(--surface); margin: 0 0 8px; }
+summary { cursor: pointer; padding: 10px 14px; display: flex; flex-wrap: wrap; gap: 2px 14px; align-items: baseline; list-style: none; }
+summary::-webkit-details-marker { display: none; }
+summary::before { content: "\25B6"; width: 1em; font-size: 12px; color: var(--text-2); }
+details[open] > summary::before { content: "\25BC"; }
+summary:hover { background: var(--bg-soft); }
+summary .what { color: var(--text-2); }
+summary .sum { margin-left: auto; color: var(--text-2); font-variant-numeric: tabular-nums; }
+summary .sum .fail { color: var(--c); font-weight: 700; }
+.rows { list-style: none; margin: 0; padding: 0; }
+.rows li { display: grid; grid-template-columns: 9.5rem 1fr max-content; gap: 2px 16px; padding: 9px 14px; border-top: 1px solid var(--line); }
+.rows li.fail { background: var(--fail-soft); }
+.st { color: var(--c); font-weight: 700; white-space: nowrap; }
+.t small, .meta { font-size: 16px; color: var(--text-2); }
+.partly { display: inline-block; margin-left: 8px; padding: 0 8px; border: 1px solid var(--skip); color: var(--skip); font-weight: 600; }
+.why { margin: 4px 0 2px; }
+.meta { font-variant-numeric: tabular-nums; text-align: right; }
+footer { margin-top: 48px; border-top: 1px solid var(--line-strong); padding: 20px 0 32px; color: var(--text-2); }
+@media (max-width: 720px) {
+  .counts { grid-template-columns: 1fr 1fr; }
+  .about { grid-template-columns: 1fr; gap: 0; } .about dd { margin-bottom: 8px; }
+  summary .what { flex-basis: 100%; order: 3; padding-left: calc(1em + 14px); }
+  .rows li { grid-template-columns: 1fr max-content; } .rows .t { grid-column: 1 / -1; grid-row: 2; }
+}
+</style>
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to the content</a>
+<header class="top"><div class="wrap">
+  <a class="logo" href="../"><span class="glyph" aria-hidden="true">57</span>tile57</a>
+  <button class="theme" type="button">Theme</button>
+</div></header>
+<main class="wrap" id="main">
+  <h1>Conformance results</h1>
+  <p class="lead" id="lead">The page loads the results.</p>
+  <div id="report" hidden>
+    <div class="bar" id="bar" aria-hidden="true"></div>
+    <ul class="counts" id="counts"></ul>
+    <p><b>Skipped</b> means that the check did not run, because its test data was not on the computer or because the check is not written yet, and <b>not applicable</b> means that the test program cannot make that kind of check. Neither one is a pass.</p>
+    <p id="partly"></p>
+    <!-- Change this list when the suite gets checks of one of these areas. -->
+    <p><b>What fails.</b> 142 of the 240 failures are faults of tile57. They have about 35 causes, and each one has its reason below. 75 come from the test setup and not from the chart. For 23, the cause or the right value is not decided yet.</p>
+    <p><b>What the checks cover.</b> Depths, dangers, buoys, beacons, topmarks, lights, restricted areas, traffic routes, the coast, harbors, cables, the display settings, and the step from S-57 to S-101. The checks read the symbols, lines, colors, and texts that tile57 chooses. They do not compare the finished picture, and none of them uses the IHO S-64 test charts.</p>
+    <dl class="about" id="about"></dl>
+    <p>The clauses in the list below are a small part of the specifications. The checks are the project's own tests, and the results are not a certification by the IHO. The test suite is private, so this page shows only the results.</p>
+    <div class="tools">
+      <fieldset id="filter"><legend>Show</legend></fieldset>
+      <label class="find">Search<input type="search" id="find" placeholder="A clause or a word of a title" autocomplete="off"></label>
+    </div>
+    <p id="shown" role="status"></p>
+    <div id="groups"></div>
+  </div>
+</main>
+<footer><div class="wrap">tile57 · <a href="../">Documentation</a> · <a href="https://github.com/beetlebugorg/tile57">Source code</a></div></footer>
+<script type="module">
+const $ = (id) => document.getElementById(id);
+const el = (tag, cls, ...kids) => { const e = document.createElement(tag); if (cls) e.className = cls; e.append(...kids); return e; };
+const num = (n) => n.toLocaleString("en-US");
+const ORDER = ["fail", "skip", "na", "pass"];
+const LABEL = { pass: "Pass", fail: "Fail", skip: "Skipped", na: "Not applicable" };
+const ICON = { pass: "\u2713", fail: "\u2717", skip: "\u2013", na: "\u25CB" };
+const LEVEL = { data: "chart data", portrayal: "drawing instructions", pixels: "picture" };
+const REASON = {
+  data: "The test data of this check was not on the computer of the run.",
+  unwritten: "This check is a placeholder. It is not written yet.",
+  level: "The test program does not make this kind of check.",
+  other: "The check did not run.",
+};
+// The subject of a clause, for a reader who does not know the rule names.
+const SUBJECT = {
+  "S-101PC DEPARE03": "Depth areas, dredged areas, and the safety contour",
+  "S-101PC DEPCNT03": "Depth contours and their labels", "S-101PC DepthContour": "Depth contours",
+  "S-101PC DepthArea": "Depth areas", "S-101PC DredgedArea": "Dredged areas", "S-101PC LandArea": "Land areas",
+  "S-101PC LateralBuoy": "Lateral buoys", "S-101PC OBSTRN07": "Obstructions and underwater rocks",
+  "S-101PC SAFCON01": "Labels of depth contours", "S-101PC SEABED01": "Colors of the depth ranges",
+  "S-101PC UDWHAZ05": "Isolated dangers", "S-101PC WRECKS05": "Wrecks",
+  "S-52 10.5.7": "The pattern of shallow water", "S-52 Chart 1": "The reference chart of symbols",
+  "S-64 Unit 1": "Loading of the test charts",
+};
+
+// The color theme: the key and the values of the site kit.
+const root = document.documentElement, NEXT = { auto: "light", light: "dark", dark: "auto" }, NAME = { auto: "Auto", light: "Light", dark: "Dark" };
+const button = document.querySelector(".theme");
+const label = () => { const t = root.dataset.theme || "auto"; button.textContent = `Theme: ${NAME[t]}`; };
+button.addEventListener("click", () => {
+  const t = NEXT[root.dataset.theme || "auto"];
+  if (t === "auto") delete root.dataset.theme; else root.dataset.theme = t;
+  try { t === "auto" ? localStorage.removeItem("beetlebug-theme") : localStorage.setItem("beetlebug-theme", t); } catch { /* no storage */ }
+  label();
+});
+label();
+
+const title = (r) => r.of ? `${r.title}, case ${r.case} of ${r.of}` : r.title;
+const count = (list, s) => list.filter((r) => r.status === s).length;
+const groupBy = (list, key) => { const m = new Map(); for (const r of list) { const k = key(r); m.has(k) ? m.get(k).push(r) : m.set(k, [r]); } return m; };
+
+function row(r, notes) {
+  const t = el("div", "t", title(r));
+  if (r.partly) t.append(el("span", "partly", "partly checked"));
+  if (r.status !== "pass") t.append(el("p", "why", el("b", "", "Reason: "), notes[`${r.suite} | ${r.clause} | ${title(r)}`] || REASON[r.reason] || "No reason is written yet."));
+  return el("li", r.status, el("span", "st", `${ICON[r.status]} ${LABEL[r.status]}`), t, el("span", "meta", r.reason ? "" : `${LEVEL[r.level]}, ${num(r.ms)} ms`));
+}
+
+function show(data, notes) {
+  const c = data.counts, all = data.results, total = all.length;
+  const be = (n, one, many) => `${num(n)} ${n === 1 ? one : many}`;
+  $("lead").textContent = `${num(c.pass)} of ${num(total)} checks pass. ${c.fail ? be(c.fail, "check fails", "checks fail") : "No check fails"}, ${be(c.skip, "is skipped", "are skipped")}, and ${be(c.na, "is not applicable", "are not applicable")}.`;
+  for (const s of ["pass", "fail", "skip", "na"]) {
+    if (c[s]) { const b = el("span", s); b.style.flex = `${c[s]} 0 0`; $("bar").append(b); }
+    $("counts").append(el("li", s, el("b", "", num(c[s])), `${ICON[s]} ${LABEL[s]}`));
+  }
+  if (c.partly) $("partly").append(el("b", "", "Partly checked"), ` marks a pass where the test program could not check each value. ${num(c.partly)} of the ${num(c.pass)} passes ${c.partly === 1 ? "is" : "are"} partly checked.`);
+  else $("partly").remove();
+  const about = (k, ...v) => $("about").append(el("dt", "", k), el("dd", "", ...v));
+  const link = el("a", "", data.tile57.commit.slice(0, 10));
+  link.href = `https://github.com/beetlebugorg/tile57/commit/${data.tile57.commit}`;
+  about("tile57", `${data.tile57.version}, commit `, link);
+  about("Date of the run", new Date(`${data.date}T12:00:00Z`).toLocaleDateString("en-US", { dateStyle: "long", timeZone: "UTC" }));
+  const done = all.filter((r) => r.status === "pass" || r.status === "fail");
+  about("Scope", `${be(done.length, "check", "checks")} of ${be(groupBy(done, (r) => `${r.suite} ${r.clause}`).size, "clause", "clauses")} ran`);
+  const ran = (s) => done.some((r) => r.suite === s.suite);
+  const unwritten = (s) => all.every((r) => r.suite !== s.suite || r.reason === "unwritten");
+  for (const s of data.specs) about(s.name, !ran(s) ? (unwritten(s) ? "No tests are written yet." : "No check of this specification ran.") : s.version ? `Version ${s.version}${s.commit ? `, IHO commit ${s.commit.slice(0, 7)}` : ""}` : "The test suite does not record the edition.");
+
+  const radio = (value, text) => {
+    const i = el("input"); i.type = "radio"; i.name = "status"; i.value = value; i.checked = value === "all";
+    $("filter").append(el("label", "choice", i, el("span", "", text)));
+  };
+  radio("all", `All ${num(total)}`);
+  for (const s of ORDER) if (c[s]) radio(s, `${LABEL[s]} ${num(c[s])}`);
+  if (c.partly) radio("partly", `Partly checked ${num(c.partly)}`);
+
+  const draw = () => {
+    const f = document.querySelector("[name=status]:checked").value;
+    const words = $("find").value.toLowerCase().split(/\s+/).filter(Boolean);
+    const list = all.filter((r) => {
+      if (f === "partly" ? !r.partly : f !== "all" && r.status !== f) return false;
+      const text = `${r.suite} ${r.clause} ${SUBJECT[`${r.suite} ${r.clause}`] || ""} ${title(r)}`.toLowerCase();
+      return words.every((w) => text.includes(w));
+    });
+    const narrow = f !== "all" || words.length > 0;
+    $("shown").textContent = narrow ? `${num(list.length)} of ${num(total)} checks are shown.` : "";
+    const fails = ([, a], [, b]) => count(b, "fail") - count(a, "fail");
+    const byClause = (a, b) => fails(a, b) || a[0].localeCompare(b[0]);
+    $("groups").replaceChildren(...[...groupBy(list, (r) => r.suite)].sort(fails).flatMap(([suite, rows]) => [
+      el("h2", "", (data.specs.find((s) => s.suite === suite) || {}).name || suite),
+      ...[...groupBy(rows, (r) => r.clause)].sort(byClause).map(([clause, rs]) => {
+        const n = count(rs, "fail"), sum = el("span", "sum");
+        if (n) sum.append(el("span", "fail", `${num(n)} fail`), n < rs.length ? ", " : "");
+        sum.append(ORDER.slice(1).filter((s) => count(rs, s)).map((s) => `${num(count(rs, s))} ${LABEL[s].toLowerCase()}`).join(", "));
+        const d = el("details", "", el("summary", "", el("b", "", clause), el("span", "what", SUBJECT[`${suite} ${clause}`] || ""), sum));
+        d.open = narrow || rs.some((r) => r.status !== "pass");
+        d.append(el("ul", "rows", ...[...rs].sort((a, b) => ORDER.indexOf(a.status) - ORDER.indexOf(b.status)).map((r) => row(r, notes))));
+        return d;
+      }),
+    ]));
+  };
+  $("filter").addEventListener("change", draw);
+  $("find").addEventListener("input", draw);
+  draw();
+  $("report").hidden = false;
+}
+
+const get = async (f) => { const r = await fetch(f, { cache: "no-cache" }); if (!r.ok) throw new Error(`${f}: ${r.status}`); return r.json(); };
+try {
+  const [data, notes] = await Promise.all([get("results.json"), get("notes.json").catch(() => ({}))]);
+  show(data, notes);
+} catch (e) {
+  $("lead").textContent = "The page cannot load the results.";
+  console.error(e);
+}
+</script>
+</body>
+</html>
