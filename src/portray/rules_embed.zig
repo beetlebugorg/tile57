@@ -23,6 +23,12 @@ const registry = @import("rules_registry");
 // TABLE -> "attempt to concatenate a table value" -> the rule errors -> Default() paints
 // QUESMRK1 on every ebb-category (CAT_TS=2) tidal stream. The flood/idle branches correctly
 // use `feature.orientationValue` (lines 8, 32). Replace `..` with `.`.
+//
+// Correction 2 — CableSubmarine.lua: the branches of a telecommunications cable
+// (categoryOfCable 10) and of a disused cable (status 4) set the viewing group of the
+// instructions, 34070, and do not give it to `viewingGroup`, which the rule returns. The
+// framework makes an error of a rule with no viewing group, and Default() paints QUESMRK1 on
+// the cable. Set the variable in the two branches, as the other branches do.
 
 fn origBytes(comptime name: []const u8) []const u8 {
     for (registry.entries) |e| if (std.mem.eql(u8, e.name, name)) return e.bytes;
@@ -31,7 +37,8 @@ fn origBytes(comptime name: []const u8) []const u8 {
 
 fn correctedLen(comptime orig: []const u8, comptime from: []const u8, comptime to: []const u8) usize {
     @setEvalBranchQuota(1_000_000); // scanning a multi-KB rule source blows the default 1000
-    return orig.len - std.mem.count(u8, orig, from) * (from.len - to.len);
+    const n = std.mem.count(u8, orig, from);
+    return orig.len + n * to.len - n * from.len;
 }
 
 /// A comptime copy of `orig` with every `from` replaced by `to`, returned BY VALUE so it
@@ -46,9 +53,15 @@ fn correctedSource(comptime orig: []const u8, comptime from: []const u8, comptim
 
 const tidal_fixed = correctedSource(origBytes("TidalStreamFloodEbb"), "feature..orientationValue", "feature.orientationValue");
 
+const cbl07 = "featurePortrayal:AddInstructions('LineInstruction:CBLSUB07')";
+const cbl08 = "featurePortrayal:AddInstructions('LineInstruction:CBLSUB08')";
+const cable_telecom = correctedSource(origBytes("CableSubmarine"), cbl07, "viewingGroup = 34070; " ++ cbl07);
+const cable_fixed = correctedSource(&cable_telecom, cbl08, "viewingGroup = 34070; " ++ cbl08);
+
 const Override = struct { name: []const u8, bytes: []const u8 };
 const overrides = [_]Override{
     .{ .name = "TidalStreamFloodEbb", .bytes = &tidal_fixed },
+    .{ .name = "CableSubmarine", .bytes = &cable_fixed },
 };
 
 /// Look up an embedded Lua module by its `require` name (the file stem, e.g.

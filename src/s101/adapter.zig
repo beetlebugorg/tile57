@@ -366,6 +366,8 @@ fn resolveLightClass(f: s57.Feature) []const u8 {
 //     DepthNoBottomFound; SOUNDG is emitted as a multipoint upstream of this adapter,
 //     so here — Wreck/Obstruction/UnderwaterAwashRock — the attribute simply drops.)
 //
+//   CATCBL: 4 (telephone) and 5 (telegraph) have the one value 10
+//     (telecommunications cable) in S-101.
 //   CONRAD: radarConspicuous is a boolean. 1 (radar conspicuous) and 3 (radar
 //     conspicuous, has a radar reflector) are true, and 2 is false (DCEG 2.4.10).
 //
@@ -373,7 +375,7 @@ fn resolveLightClass(f: s57.Feature) []const u8 {
 // single dropped value) yields "" and the caller omits the attribute.
 fn s65RemapValue(a: std.mem.Allocator, code: u16, v: []const u8) ![]const u8 {
     if (code == s57.ATTR_CONRAD) return if (hasListVal(v, 1) or hasListVal(v, 3)) "true" else if (hasListVal(v, 2)) "false" else "";
-    if (code != s57.ATTR_TECSOU and code != s57.ATTR_QUASOU) return v;
+    if (code != s57.ATTR_TECSOU and code != s57.ATTR_QUASOU and code != s57.ATTR_CATCBL) return v;
     var out = std.ArrayList(u8).empty;
     var it = std.mem.splitScalar(u8, v, ',');
     while (it.next()) |p| {
@@ -385,6 +387,10 @@ fn s65RemapValue(a: std.mem.Allocator, code: u16, v: []const u8) ![]const u8 {
             continue;
         };
         const mapped: ?i64 = switch (code) {
+            s57.ATTR_CATCBL => switch (n) {
+                4, 5 => 10, // telephone, telegraph -> telecommunications cable
+                else => n,
+            },
             s57.ATTR_TECSOU => switch (n) {
                 6, 7 => null, // prohibited in S-101
                 14 => 17, // computer generated -> hyperspectral imagery
