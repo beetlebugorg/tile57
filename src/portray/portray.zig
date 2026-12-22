@@ -534,10 +534,8 @@ pub fn probeBridge(arena: std.mem.Allocator, cell: *const s57.Cell, adapted: []a
 /// the same as `portrayCellWith` gives. `rules_dir` "" is the embedded
 /// catalogue. All memory comes from `arena`.
 pub fn traced(arena: std.mem.Allocator, cell: *const s57.Cell, rules_dir: []const u8, ctx: Context, indexes: []const u32) ![]FeatureTrace {
-    const adapted = try adapter.adaptCell(arena, cell);
     var sink = try trace.Sink.init(arena, cell.features.len, indexes);
-    const by_feature = try runPass(arena, cell, adapted, rules_dir, ctx, &sink);
-    if (sink.failed) return error.OutOfMemory;
+    const by_feature = try portrayCellTracedAdapted(arena, cell, try adapter.adaptCell(arena, cell), rules_dir, ctx, &sink);
     const out = try arena.alloc(FeatureTrace, indexes.len);
     for (indexes, out) |fi, *o| {
         o.* = .{ .feature = fi, .instructions = null, .events = &.{} };
@@ -552,7 +550,14 @@ pub fn traced(arena: std.mem.Allocator, cell: *const s57.Cell, rules_dir: []cons
 /// `indexes`, by feature index, the same as `portrayCellWith` gives.
 pub fn tracedStreams(arena: std.mem.Allocator, cell: *const s57.Cell, rules_dir: []const u8, ctx: Context, indexes: []const u32) ![]?[]const u8 {
     var sink = try trace.Sink.init(arena, cell.features.len, indexes);
-    const by_feature = try runPass(arena, cell, try adapter.adaptCell(arena, cell), rules_dir, ctx, &sink);
+    return portrayCellTracedAdapted(arena, cell, try adapter.adaptCell(arena, cell), rules_dir, ctx, &sink);
+}
+
+/// Like `portrayCellWithAdapted`, and record the rule trace of the features
+/// of `sink` in it (see `traced`). The instruction text of every feature is
+/// the same as an untraced pass gives.
+pub fn portrayCellTracedAdapted(arena: std.mem.Allocator, cell: *const s57.Cell, adapted: []const adapter.Adapted, rules_dir: []const u8, ctx: Context, sink: *trace.Sink) ![]?[]const u8 {
+    const by_feature = try runPass(arena, cell, adapted, rules_dir, ctx, sink);
     if (sink.failed) return error.OutOfMemory;
     return by_feature;
 }

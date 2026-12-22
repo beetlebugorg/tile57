@@ -8,6 +8,7 @@ const s57 = @import("s57");
 const adapter = @import("s101").adapter;
 const portray = @import("portray.zig");
 const items_mod = @import("items.zig");
+const trace = @import("trace.zig");
 
 const write = s57.write;
 
@@ -15,6 +16,9 @@ const write = s57.write;
 pub const Options = struct {
     /// The folder of the rule files. "" is the embedded catalogue.
     rules_dir: []const u8 = "",
+    /// Record the rule trace of each feature in `FeatureResult.trace`. The
+    /// instructions are the same with the trace and without it.
+    trace: bool = false,
 };
 
 /// The portrayal of one feature of the described chart.
@@ -27,6 +31,10 @@ pub const FeatureResult = struct {
     instructions: ?[]const u8,
     /// The display items of `instructions`, in instruction order.
     items: []items_mod.Item,
+    /// The rule trace of the feature (the entry `rule` first), when
+    /// `Options.trace` is set. Empty when the option is off, or when no
+    /// rule ran for the feature.
+    trace: []const trace.TraceEvent = &.{},
 };
 
 /// The time of each step of `feature`, in nanoseconds of the monotonic clock.
@@ -65,26 +73,35 @@ pub fn feature(arena: std.mem.Allocator, cell: write.Cell, ctx: portray.Context,
     const t2 = now();
     const adapted = try adapter.adaptCell(arena, &parsed);
     const t3 = now();
-    const streams = try portray.portrayCellWithAdapted(arena, &parsed, adapted, opts.rules_dir, ctx);
+    // The trace pass traces every feature of the chart. Without the trace,
+    // the call runs the untraced pass of portray.cell.
+    var sink: ?trace.Sink = null;
+    const streams = if (opts.trace) blk: {
+        const all = try arena.alloc(u32, parsed.features.len);
+        for (all, 0..) |*x, i| x.* = @intCast(i);
+        sink = try trace.Sink.init(arena, parsed.features.len, all);
+        break :blk try portray.portrayCellTracedAdapted(arena, &parsed, adapted, opts.rules_dir, ctx, &sink.?);
+    } else try portray.portrayCellWithAdapted(arena, &parsed, adapted, opts.rules_dir, ctx);
     const t4 = now();
 
     // The reader keeps the record ID of each feature. Find each input
     // feature in the parsed cell by its ID.
     var by_rcid = std.AutoHashMap(u32, usize).init(arena);
     for (parsed.features, 0..) |f, i| try by_rcid.put(f.rcid, i);
-    const classes = try arena.alloc([]const u8, parsed.features.len);
-    @memset(classes, "");
-    for (adapted) |ad| {
-        if (ad.feature_index < classes.len) classes[ad.feature_index] = ad.code;
+    const adapted_of = try arena.alloc(?usize, parsed.features.len);
+    @memset(adapted_of, null);
+    for (adapted, 0..) |ad, k| {
+        if (ad.feature_index < adapted_of.len) adapted_of[ad.feature_index] = k;
     }
 
     const out = try arena.alloc(FeatureResult, cell.features.len);
     for (cell.features, out) |f, *r| {
         r.* = .{ .s101_class = "", .instructions = null, .items = &.{} };
         const pi = by_rcid.get(f.rcid) orelse continue;
-        r.s101_class = classes[pi];
+        if (adapted_of[pi]) |k| r.s101_class = adapted[k].code;
         r.instructions = if (pi < streams.len) streams[pi] else null;
         if (r.instructions) |raw| r.items = try items_mod.items(arena, raw);
+        if (sink) |*t| r.trace = t.eventsOf(pi);
     }
     const t5 = now();
     return .{
