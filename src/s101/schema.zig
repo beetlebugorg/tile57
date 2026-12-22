@@ -401,7 +401,7 @@ test "each class: the enumerations have names, and the adapter classes are in th
         }
     }.lt);
     // The classes that the S-101 catalogue does not name.
-    try testing.expectEqualStrings("CANBNK C_ASSO C_STAC ICNARE LAKSHR M_HDAT M_HOPA M_PROD M_UNIT RIVBNK SQUARE", try std.mem.join(a, " ", empty.items));
+    try testing.expectEqualStrings("CANBNK C_ASSO C_STAC ICNARE LAKSHR M_HDAT M_HOPA M_PROD M_UNIT RIVBNK SQUARE TS_PNH TS_PRH TS_TIS T_HMON T_NHMN T_TIMS", try std.mem.join(a, " ", empty.items));
 }
 
 test "the type, the unit, the values, and the paths of an attribute" {

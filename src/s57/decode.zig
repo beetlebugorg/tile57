@@ -313,8 +313,8 @@ test "the signature is the chart's shorthand" {
 
 // ---- the report -------------------------------------------------------------
 
-/// Classes the generated table cannot name: the S-57 meta and collection
-/// objects that S-101 does not contain, and the classes whose S-57 alias
+/// Classes the generated table cannot name: the S-57 meta, collection, and
+/// tide objects that S-101 does not contain, and the classes whose S-57 alias
 /// is claimed by more than one S-101 feature.
 const class_leftovers = [_]catalog.AttrName{
     .{ .acronym = "ADMARE", .name = "Administration area" },
@@ -331,6 +331,12 @@ const class_leftovers = [_]catalog.AttrName{
     .{ .acronym = "M_CSCL", .name = "Compilation scale" },
     .{ .acronym = "C_AGGR", .name = "Aggregation" },
     .{ .acronym = "C_ASSO", .name = "Association" },
+    .{ .acronym = "TS_PRH", .name = "Tidal stream, harmonic prediction" },
+    .{ .acronym = "TS_PNH", .name = "Tidal stream, non-harmonic prediction" },
+    .{ .acronym = "TS_TIS", .name = "Tidal stream, time series" },
+    .{ .acronym = "T_HMON", .name = "Tide, harmonic prediction" },
+    .{ .acronym = "T_NHMN", .name = "Tide, non-harmonic prediction" },
+    .{ .acronym = "T_TIMS", .name = "Tide, time series" },
 };
 
 /// The chart's name for an object class, or the class itself.
