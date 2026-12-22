@@ -1,40 +1,14 @@
-# The symbology view: the first window. The header shows the version of
-# tile57, the status line shows the count of each kind of item, and one
-# row shows the first 16 symbols.
+# The symbology view. The shell (shell.tcl) makes the window: the header
+# with the six mode tabs, the browse pane, the splitter, the detail pane,
+# and the status bar. The other parts of the app go into its panes.
+#
+# The app calls the engine only through engine.tcl, and the host only
+# through the app:: commands.
 
-app::source engine.tcl
-
-namespace eval symbology {
-    variable counts {}
+foreach file {state.tcl route.tcl theme.tcl search.tcl grounds.tcl params.tcl text.tcl
+        engine.tcl splitter.tcl shell.tcl} {
+    app::source $file
 }
+unset file
 
-ztk::style theme modern
-
-ttk::frame .head -padding 8
-ttk::label .head.title -text "tile57 [engine::version]" -font TkHeadingFont
-pack .head.title -side left
-pack .head -side top -fill x
-
-ttk::label .status -padding {8 4}
-pack .status -side bottom -fill x
-
-ttk::frame .row -padding 8
-pack .row -side top -fill both -expand 1
-flex container .row -wrap wrap -gap 8 -align start -aligncontent start
-
-foreach kind {symbol linestyle pattern color} {
-    dict set symbology::counts $kind [llength [engine::list $kind]]
-}
-.status configure -text [format "%d symbols, %d line styles, %d patterns, %d colours" \
-    [dict get $symbology::counts symbol] [dict get $symbology::counts linestyle] \
-    [dict get $symbology::counts pattern] [dict get $symbology::counts color]]
-
-set n 0
-foreach item [engine::list symbol] {
-    if {$n == 16} break
-    set id [dict get $item id]
-    image create photo sym_$id -data [engine::png symbol $id -size {64 64}]
-    ttk::label .row.t_$id -image sym_$id -text $id -compound top -padding 4
-    flex .row.t_$id
-    incr n
-}
+symbology::shell::create

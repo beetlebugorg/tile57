@@ -47,11 +47,10 @@ test host-4.1 {ztk::snapshot . gives PNG data} -body {
     string range [binary decode base64 [ztk::snapshot .]] 0 7
 } -result "\x89PNG\r\n\x1a\n"
 
-test host-4.2 {the first window has the version, the counts, and 16 symbols} -body {
-    list [string match "tile57 *" [.head.title cget -text]] \
-        [regexp {^\d+ symbols, \d+ line styles, \d+ patterns, \d+ colours$} [.status cget -text]] \
-        [llength [winfo children .row]]
-} -result {1 1 16}
+test host-4.2 {the window has the version and the counts} -body {
+    list [string match "tile57 *" [ztk::tooltip $paths::version]] \
+        [regexp {^Ready\. \d+ symbols, \d+ line styles, \d+ patterns, \d+ colours\.$} [$paths::statustext cget -text]]
+} -result {1 1}
 
 test host-5.1 {app::theme set changes the scheme} -body {
     set before [app::theme]

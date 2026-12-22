@@ -26,8 +26,9 @@
 //!     --dev               read app/ from the disk (tools/symbology/app below the
 //!                         current folder) in place of the copy in the program
 //!
-//! With --test, the host loads the app, then runs each test file in the
-//! same interpreter with the commands of tcltest. It prints "N pass, M
+//! With --test, the host loads the app, then runs paths.tcl and
+//! harness.tcl of the test folder when they are there, then each test file
+//! in the same interpreter with the commands of tcltest. It prints "N pass, M
 //! fail" and exits with 0 when no test failed, else 1. A test run without
 //! --config keeps its preferences in a new folder below the temporary
 //! folder ($TMPDIR, else /tmp), and removes the folder at exit. The
@@ -374,6 +375,7 @@ pub fn main(init: std.process.Init) !void {
         .gpa = gpa,
         .io = io,
         .headless = head != null,
+        .dark = flags.dark,
         .prefs_path = prefs_path,
         .roots = roots.items,
         .ground_name = ground_name,
@@ -495,15 +497,18 @@ fn runTests(io: Io, a: std.mem.Allocator, it: *ztcl.Interp, app: *ztk.App, path:
         return 1;
     };
     app.flush() catch {};
-    // A harness.tcl next to the tests runs first.
+    // A paths.tcl (the widget paths) and a harness.tcl next to the tests
+    // run first, in that order.
     const base = if (files.len == 1 and !std.mem.endsWith(u8, path, "/") and std.mem.eql(u8, files[0], path)) std.fs.path.dirname(path) orelse "." else path;
-    const harness = std.fs.path.join(a, &.{ base, "harness.tcl" }) catch return 1;
-    if (Io.Dir.cwd().access(io, harness, .{})) |_| {
-        evalFile(io, a, it, harness) catch |e| {
-            scriptError(it, e);
-            return 1;
-        };
-    } else |_| {}
+    for ([_][]const u8{ "paths.tcl", "harness.tcl" }) |name| {
+        const helper = std.fs.path.join(a, &.{ base, name }) catch return 1;
+        if (Io.Dir.cwd().access(io, helper, .{})) |_| {
+            evalFile(io, a, it, helper) catch |e| {
+                scriptError(it, e);
+                return 1;
+            };
+        } else |_| {}
+    }
     var file_errors: u32 = 0;
     for (files) |f| {
         evalFile(io, a, it, f) catch |e| {

@@ -1,0 +1,142 @@
+/* The sheet of the symbology app, over the modern theme. The colour
+   variables come from theme.tcl: shell.tcl adds them as a sheet of their
+   own. The chrome follows light and dark only. The S-52 palette (day,
+   dusk, night) changes the engine pictures, never these rules. */
+
+:root {
+  --focus-ring: var(--accent);
+  --separator: var(--line-strong);
+}
+
+/* A label has the fill of its parent. */
+TLabel { background-color: transparent; }
+
+/* The header: one row at 1280 px and wider, else the tabs go to a row of
+   their own. */
+Frame.hdr {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: 8px;
+  row-gap: 0px;
+  padding: 4px 12px;
+  background-color: var(--surface);
+}
+Frame.hdr Frame { background-color: var(--surface); }
+Frame.hdr > Frame.brand { flex-shrink: 0; }
+TLabel.name {
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--fg);
+}
+Badge.version {
+  color: var(--fg);
+  background-color: var(--bg);
+  border-color: var(--line-strong);
+}
+Frame.hdr > Frame.space { flex: 1 1 0px; min-width: 0px; }
+Frame.hdr > TEntry.search { flex: 1 1 150px; min-width: 120px; max-width: 280px; }
+Frame.hdr > Frame.palette { flex-shrink: 0; }
+Frame.hdr > TButton { flex-shrink: 0; }
+
+TNotebook.modes {
+  background-color: var(--surface);
+  padding: 0px;
+  flex-shrink: 0;
+}
+TNotebook.modes::tabs { padding: 0px; }
+TNotebook.modes::client {
+  border: 0px solid transparent;
+  border-radius: 0px;
+  padding: 0px;
+  background-color: transparent;
+}
+TNotebook.modes::tab, TNotebook.modes::tab-selected,
+TNotebook.modes::tab-hover, TNotebook.modes::tab-disabled {
+  padding: 12px 10px;
+}
+TNotebook.modes:focus, TNotebook.pages:focus {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+/* The tab list as a list box, for a narrow window. */
+TCombobox.modes { display: none; flex: 1 1 140px; }
+
+Frame.rule { background-color: var(--border); }
+
+/* The body: the browse pane, the splitter, and the detail pane. */
+Frame.body { display: flex; background-color: var(--bg); }
+Frame.body > Frame.browse { flex: 1 1 0px; min-width: 0px; background-color: var(--bg); }
+Frame.body > Frame.detail { min-width: 0px; background-color: var(--bg); }
+/* Wide detail: the browse pane and the splitter go away (splitter.tcl). */
+Frame.gone { display: none; }
+
+Frame.splitter { background-color: var(--bg); }
+Frame.splitter > Frame.line { background-color: var(--line-strong); }
+Frame.splitter:hover { background-color: var(--accent-soft); }
+Frame.splitter:hover > Frame.line { background-color: var(--accent); }
+Frame.splitter:focus {
+  background-color: var(--accent-soft);
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+Frame.splitter:focus > Frame.line { background-color: var(--accent); }
+
+/* One calm line in an empty pane. */
+Frame.empty { background-color: var(--bg); }
+TNotebook.pages Frame.empty, Frame.drawer Frame.empty { background-color: var(--surface); }
+TLabel.note { color: var(--muted); font-size: 14px; }
+
+Frame.dhead { background-color: var(--bg); }
+TLabel.id { font-size: 20px; font-weight: 600; color: var(--fg); }
+TLabel.desc { color: var(--muted); font-size: 14px; }
+
+TNotebook.pages { background-color: var(--bg); }
+TNotebook.pages::client { background-color: var(--surface); }
+TNotebook.pages > Frame { background-color: var(--surface); }
+
+Frame.drawer {
+  border: 1px solid var(--border);
+  border-color: var(--border);
+  border-radius: 6px;
+  background-color: var(--surface);
+}
+Frame.drawer.closed { display: none; }
+
+/* The status bar: the status text, and the last engine call on the right. */
+Frame.status {
+  display: flex;
+  align-items: center;
+  column-gap: 12px;
+  padding: 2px 12px;
+  min-height: 24px;
+  background-color: var(--surface);
+}
+Frame.status > TLabel { font-size: 12px; color: var(--fg); }
+Frame.status > TLabel.text { flex: 1 1 0px; min-width: 0px; text-overflow: ellipsis; }
+Frame.status > TLabel.call { flex-shrink: 0; color: var(--muted); font-variant-numeric: tabular-nums; }
+
+/* Under 1280 px: the tabs go to a second row of the header. */
+@media (max-width: 1279px) {
+  Frame.hdr > TNotebook.modes { order: 10; flex-basis: 100%; }
+}
+
+/* Under 760 px: one column. The browse pane fills the body, the splitter
+   and the detail hide, and a list box is in place of the tabs. */
+@media (max-width: 759px) {
+  Frame.body > Frame.splitter, Frame.body > Frame.detail { display: none; }
+  Frame.hdr > TNotebook.modes { display: none; }
+  Frame.hdr > TCombobox.modes { display: block; }
+  Frame.hdr > Frame.space { display: none; }
+  Frame.hdr > TEntry.search { flex: 1 1 160px; }
+  Frame.hdr { row-gap: 4px; padding: 4px 8px 8px 8px; }
+}
+
+@media (pointer: coarse) {
+  Frame.body > Frame.splitter { min-width: 24px; }
+}
+
+@media (prefers-contrast: more) {
+  TLabel.note, TLabel.desc, Frame.status > TLabel.call { color: var(--fg); }
+  Frame.splitter > Frame.line { background-color: var(--fg); }
+}
