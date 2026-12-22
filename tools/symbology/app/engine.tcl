@@ -65,6 +65,13 @@ proc engine::png {kind id args} {
 
 # ---- the debug panels (dbg.tcl) ----------------------------------------------
 
+namespace eval engine {
+    # The mariner defaults, read at the first use.
+    variable dbgDefaults {}
+    # The calls that dbgQuiet took out of the list of tile57::stats.
+    variable dbgCalls {}
+}
+
 # The result dict of the features of a cell description (JSON): features
 # and timings. MARINER is a dict of settings, and TRACE 1 adds the rule
 # trace of each feature.
@@ -72,16 +79,31 @@ proc engine::dbgPortray {spec mariner trace} {
     return [tile57::portray feature -spec $spec -mariner $mariner -trace $trace]
 }
 
-# The last calls of the engine, the oldest first: dicts with the keys cmd,
-# ms, bytes, and ok. RESET 1 empties the list after that.
+# The last 200 calls of the engine, the oldest first: dicts with the keys
+# cmd, ms, bytes, and ok. RESET 1 empties the list after that.
 proc engine::dbgStats {{reset 0}} {
-    if {$reset} {return [tile57::stats -reset]}
-    return [tile57::stats]
+    variable dbgCalls
+    set new [expr {$reset ? [tile57::stats -reset] : [tile57::stats]}]
+    set all [lrange [concat $dbgCalls $new] end-199 end]
+    if {$reset} {set dbgCalls {}}
+    return $all
+}
+
+# Runs a command whose engine calls stay out of dbgStats. The binding keeps
+# 200 calls, so the calls before the command move to a list of the app.
+proc engine::dbgQuiet {args} {
+    variable dbgCalls
+    set dbgCalls [lrange [concat $dbgCalls [tile57::stats -reset]] end-199 end]
+    catch {uplevel 1 $args} result options
+    tile57::stats -reset
+    return -options $options $result
 }
 
 # The default of each mariner setting, a dict.
 proc engine::dbgMariner {} {
-    return [tile57::mariner defaults]
+    variable dbgDefaults
+    if {$dbgDefaults eq ""} {set dbgDefaults [tile57::mariner defaults]}
+    return $dbgDefaults
 }
 
 # The px in one mm of an item at scale 1.

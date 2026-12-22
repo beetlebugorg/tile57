@@ -29,7 +29,8 @@
 #   instructions  one row for each drawing, or the raw text of the rules
 #   trace         the rule, its calls, the reads, and the instructions
 #   mariner       the settings, with their effect on this drawing
-#   timings       the steps of this portrayal and the last engine calls
+#   timings       the steps of this portrayal and the last engine calls,
+#                 without the calls that the panels make for themselves
 #   log           the errors of the app, the engine, and the rules
 #
 # One instruction is the selection. The rows, the raw text, and the trace
@@ -862,7 +863,7 @@ proc dbg::Picture {row} {
         # The canvas has the 28 x 18 px about the middle of the drawing.
         set w [expr {28 + 2 * int(ceil(abs($dx)))}]
         set h [expr {18 + 2 * int(ceil(abs($dy)))}]
-        if {[catch {engine::png $kind $id -size [list $w $h] -scale $scale -ratio 2 -palette $palette} png]
+        if {[catch {engine::dbgQuiet engine::png $kind $id -size [list $w $h] -scale $scale -ratio 2 -palette $palette} png]
                 || $png eq ""} {
             image delete $img
             return {}
@@ -1253,7 +1254,7 @@ proc dbg::Probe {} {
             foreach other $others {
                 set m $now
                 dict set m $key $other
-                if {[catch {{*}[dict get $v rerun] [Changes $m] 0} r]} {
+                if {[catch {engine::dbgQuiet {*}[dict get $v rerun] [Changes $m] 0} r]} {
                     log error "the portrayal with $key $other failed: $r"
                     return
                 }
