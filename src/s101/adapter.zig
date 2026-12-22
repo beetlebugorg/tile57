@@ -348,7 +348,40 @@ const LightSector = struct {
     /// A difference of bearings below this is a rounding error. SECTR1 and
     /// SECTR2 have a resolution of 0.01 degrees.
     const eps = 1e-6;
+
+    /// Whether the two sectors have more than a limit in common.
+    fn overlaps(self: LightSector, other: LightSector) bool {
+        return @mod(other.start - self.start, 360.0) < self.width - eps or
+            @mod(self.start - other.start, 360.0) < other.width - eps;
+    }
 };
+
+/// The sectors of the lights at each position (pointLocKey).
+const SectorIndex = std.StringHashMap(std.ArrayList(LightSector));
+
+fn buildSectorIndex(a: std.mem.Allocator, cell: *const s57.Cell) !SectorIndex {
+    var idx = SectorIndex.init(a);
+    for (cell.features) |f| {
+        if (f.objl != s57.OBJL_LIGHTS) continue;
+        const sector = lightSector(f) orelse continue;
+        const pt = cell.pointGeometry(f) orelse continue;
+        const slot = try idx.getOrPut(try pointLocKey(a, pt));
+        if (!slot.found_existing) slot.value_ptr.* = .empty;
+        try slot.value_ptr.append(a, sector);
+    }
+    return idx;
+}
+
+/// Whether the arc of `sector` must move out from 20 mm to 25 mm: a wider
+/// sector at the same position overlaps it, and the two arcs are on each
+/// other at 20 mm (the loop for co-located lights of LIGHTS06, S-52 13.2.4).
+/// S-101 has the result as sectorArcExtension.
+fn arcExtended(sector: LightSector, at_position: []const LightSector) bool {
+    for (at_position) |other| {
+        if (other.width > sector.width + LightSector.eps and sector.overlaps(other)) return true;
+    }
+    return false;
+}
 
 /// The sector of LIGHTS feature `f`, or null when its limits make no sector
 /// (LIGHTS06, S-52 13.2.4): a limit is absent, the two limits are equal, or
@@ -647,12 +680,13 @@ pub fn resolveClass(f: s57.Feature) ?[]const u8 {
 /// directionalCharacter tree LightSectored reads, from the S-57 LIGHTS attributes.
 /// One S-57 LIGHTS feature carries exactly one sector; multiple sectors at a position
 /// are separate co-located features. Port of complex.go buildLightSectors.
-fn buildLightSectors(a: std.mem.Allocator, children: *std.ArrayList(ChildEntry), f: s57.Feature) !void {
+/// `at_position` has the sectors of the lights at the position of `f`.
+fn buildLightSectors(a: std.mem.Allocator, children: *std.ArrayList(ChildEntry), f: s57.Feature, at_position: []const LightSector) !void {
     const sectr1 = attrTrim(f, s57.ATTR_SECTR1);
     const sectr2 = attrTrim(f, s57.ATTR_SECTR2);
     const orient = attrTrim(f, s57.ATTR_ORIENT);
-    const sectored = lightSector(f) != null;
-    if (!sectored and !isDirectional(f)) return;
+    const sector = lightSector(f);
+    if (sector == null and !isDirectional(f)) return;
 
     var sc = NodeBuilder{ .a = a };
     try sc.addSimple("lightCharacteristic", attrTrim(f, s57.ATTR_LITCHR));
@@ -666,7 +700,7 @@ fn buildLightSectors(a: std.mem.Allocator, children: *std.ArrayList(ChildEntry),
     try ls.addSimple("valueOfNominalRange", attrTrim(f, s57.ATTR_VALNMR));
     try ls.addSimple("lightVisibility", attrTrim(f, s57.ATTR_LITVIS));
 
-    if (sectored) {
+    if (sector) |own| {
         var sl = NodeBuilder{ .a = a };
         var one = NodeBuilder{ .a = a };
         try one.addSimple("sectorBearing", sectr1);
@@ -675,6 +709,7 @@ fn buildLightSectors(a: std.mem.Allocator, children: *std.ArrayList(ChildEntry),
         try sl.addChild("sectorLimitOne", one.build());
         try sl.addChild("sectorLimitTwo", two.build());
         try ls.addChild("sectorLimit", sl.build());
+        if (arcExtended(own, at_position)) try ls.addSimple("sectorArcExtension", "true");
     } else { // directional
         // The orientation complex is mandatory. A light with no ORIENT has it
         // with no value, and the rule then draws the question mark.
@@ -861,6 +896,7 @@ pub fn adaptCell(a: std.mem.Allocator, cell: *const s57.Cell) ![]Adapted {
     // TOPMAR features (built from the FULL feature set) fold into co-located
     // buoys/beacons below; the standalone features are then skipped.
     var topmark_index = try buildTopmarkIndex(a, cell);
+    const sector_index = try buildSectorIndex(a, cell);
     for (cell.features, 0..) |f, i| {
         // SOUNDG (objl 129) is emitted directly as a multipoint by scene
         // (bypassing portrayal), so don't portray it — it would just error on the
@@ -1120,8 +1156,12 @@ pub fn adaptCell(a: std.mem.Allocator, cell: *const s57.Cell) ![]Adapted {
         // information complex (INFORM/TXTDSC) — nautical-info indicators + pick text.
         try buildInformation(a, &children, f);
 
-        if (f.objl == 75) {
-            try buildLightSectors(a, &children, f);
+        if (f.objl == s57.OBJL_LIGHTS) {
+            const at_position: []const LightSector = if (cell.pointGeometry(f)) |pt|
+                if (sector_index.get(try pointLocKey(a, pt))) |l| l.items else &.{}
+            else
+                &.{};
+            try buildLightSectors(a, &children, f, at_position);
             try buildRhythmOfLight(a, &children, f);
             // majorLight: LightAllAround draws the range ring (ArcByRadius 0,0,26,0,360 —
             // a full circle stroked black + the light colour) ONLY when feature.majorLight

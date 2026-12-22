@@ -592,3 +592,41 @@ test "a moire effect light shows its line, its bearing, and the moire symbol" {
     // A directional light has no moire symbol.
     try std.testing.expect(!try draws(r.features[2], "MOIRE01"));
 }
+
+test "the arc of the narrower of two sectors that overlap has a radius of 25 mm" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // Two sectors at one point, as SECTR1 and SECTR2, and the radius of each.
+    const rows = [_]struct { one: [2][]const u8, two: [2][]const u8, r1: []const u8, r2: []const u8 }{
+        .{ .one = .{ "10", "190" }, .two = .{ "60", "80" }, .r1 = "20", .r2 = "25" }, // inside
+        .{ .one = .{ "10", "100" }, .two = .{ "90", "110" }, .r1 = "20", .r2 = "25" }, // across one limit
+        .{ .one = .{ "350", "10" }, .two = .{ "300", "60" }, .r1 = "25", .r2 = "20" }, // across north
+        .{ .one = .{ "10", "190" }, .two = .{ "10", "20" }, .r1 = "20", .r2 = "25" }, // one limit in common, inside
+        .{ .one = .{ "10", "100.1" }, .two = .{ "100.1", "130" }, .r1 = "20", .r2 = "20" }, // side by side
+        .{ .one = .{ "270", "360" }, .two = .{ "0", "30" }, .r1 = "20", .r2 = "20" }, // side by side at north
+        .{ .one = .{ "10", "100" }, .two = .{ "10", "100" }, .r1 = "20", .r2 = "20" }, // the same sector
+        .{ .one = .{ "0", "360" }, .two = .{ "10", "100" }, .r1 = "26", .r2 = "20" }, // an all-round light
+    };
+    for (rows) |row| {
+        const r = try lightsAtOnePoint(a, &.{
+            &.{ .{ "SECTR1", row.one[0] }, .{ "SECTR2", row.one[1] }, .{ "COLOUR", "3" }, .{ "LITCHR", "7" }, .{ "VALNMR", "12" } },
+            &.{ .{ "SECTR1", row.two[0] }, .{ "SECTR2", row.two[1] }, .{ "COLOUR", "1" }, .{ "LITCHR", "7" }, .{ "VALNMR", "12" } },
+        });
+        for (r.features, [_][]const u8{ row.r1, row.r2 }) |f, radius|
+            try std.testing.expect(try draws(f, try std.fmt.allocPrint(a, "ArcByRadius:0,0,{s},", .{radius})));
+    }
+
+    // A wider sector at another point has no effect.
+    portray.setQuiet(true);
+    var b = try write.Builder.init(std.testing.allocator, .{ .dsnm = "TEST05.000", .isdt = "20261222", .params = .{ .cscl = 12000 } });
+    defer b.deinit();
+    for ([_][3][]const u8{ .{ "10", "190", "3" }, .{ "60", "80", "1" } }, [_]f64{ -76.47, -76.46 }) |l, lon|
+        _ = try b.point(try b.objectCode("LIGHTS"), .{ .lon = lon, .lat = 38.95 }, &.{
+            .{ .code = try b.attributeCode("SECTR1"), .value = l[0] },
+            .{ .code = try b.attributeCode("SECTR2"), .value = l[1] },
+            .{ .code = try b.attributeCode("COLOUR"), .value = l[2] },
+        });
+    const apart = try portray.feature(a, b.cell(), .{}, .{});
+    for (apart.features) |f| try std.testing.expect(try draws(f, "ArcByRadius:0,0,20,"));
+}
