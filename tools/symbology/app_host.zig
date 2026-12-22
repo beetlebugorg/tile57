@@ -62,7 +62,8 @@ pub const Root = struct {
 /// The calls of the web build into the page.
 pub const Page = struct {
     /// Gives the page the message `op` with a text: `prefs` (the JSON of
-    /// the preferences), `route`, or `open` (a URL).
+    /// the preferences), `route`, `theme` (light, dark,
+    /// or system), or `open` (a URL).
     send: *const fn (op: []const u8, text: []const u8) void,
     /// The bytes of the file `rel`, which live as long as the page.
     read: *const fn (it: *Interp, rel: []const u8) Error![]const u8,
@@ -288,6 +289,8 @@ fn cmdTheme(it: *Interp, argv: []const Value, _: ?*Cmd) Error!Value {
         } else return it.fail("bad scheme \"{s}\": must be light, dark, or system", .{name});
         const cmd = try ztcl.value.newList(it.alloc(), &.{ .{ .str = "ztk::style" }, .{ .str = "scheme" }, .{ .str = name } });
         _ = try it.eval(try it.str(cmd));
+        // The page keeps the choice, and the app follows the page.
+        if (of().page) |p| p.send("theme", name);
     } else if (argv.len != 1) return it.wrongArgs("app::theme ?set light|dark|system?");
     return it.eval("ztk::style scheme");
 }

@@ -44,7 +44,7 @@ namespace eval symbology::params {
     # name label unit min max step default
     variable tables {
         symbol {
-            {scale Scale x 0.25 8 0.25 4}
+            {scale Scale x 0.25 8 0.25 1}
             {rotation Rotation deg 0 359 1 0}
             {box {Box size} px 64 1024 8 296}
             {ratio {Pixel ratio} x 1 4 1 1}
@@ -55,12 +55,12 @@ namespace eval symbology::params {
             {length Length px 80 600 10 300}
             {angle Angle deg 0 359 1 0}
             {curve Curvature {} -1 1 0.05 0}
-            {scale Scale x 0.25 6 0.25 1.5}
+            {scale Scale x 0.25 6 0.25 1}
             {ratio {Pixel ratio} x 1 4 1 1}
         }
         pattern {
             {box {Box size} px 64 600 8 296}
-            {scale Scale x 0.25 6 0.25 1.5}
+            {scale Scale x 0.25 6 0.25 1}
             {phasex {Phase x} px 0 100 1 0}
             {phasey {Phase y} px 0 100 1 0}
             {ratio {Pixel ratio} x 1 4 1 1}
@@ -299,20 +299,18 @@ proc symbology::params::fit {kind d {item {}} {cap 4096} {cellcap 640}} {
     return [dict create params $d size $size clamped $clamped note [join $notes " "] grown $grown]
 }
 
-# The scale that fits the larger side of a drawing to 60 px of a 72 px box
-# (or the same part of another box). Small symbols scale up with no limit.
+# The scale of a drawing in a box: 1, the size on a chart. A drawing with a
+# side over 60 px of a 72 px box (or the same part of another box) is smaller.
 proc symbology::thumb::scale {w_mm h_mm px_per_mm box} {
     set side [expr {max(double($w_mm), double($h_mm)) * $px_per_mm}]
     if {$side <= 0} {return 1}
-    return [expr {($box * 60.0 / 72.0) / $side}]
+    return [expr {min(1.0, ($box * 60.0 / 72.0) / $side)}]
 }
 
-# The badge of a thumbnail: "x6" for a scale above 2, else the empty text.
+# The badge of a thumbnail: "x0.5" for a drawing smaller than on a chart,
+# else the empty text.
 proc symbology::thumb::badge {scale} {
-    if {$scale <= 2} {return {}}
     set r [expr {round($scale * 10) / 10.0}]
-    if {$r == round($r)} {
-        return x[expr {int(round($r))}]
-    }
-    return x$r
+    if {$r >= 1} {return {}}
+    return x[expr {max($r, 0.1)}]
 }

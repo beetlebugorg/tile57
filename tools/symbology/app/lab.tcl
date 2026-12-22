@@ -71,7 +71,7 @@ namespace eval symbology::lab {
     variable drawn {}
     variable zoom 14
     # The size of the picture: 2 draws each symbol two times as large.
-    variable size 2
+    variable size 1
     variable geometry P
     variable current f1
     variable filter {}

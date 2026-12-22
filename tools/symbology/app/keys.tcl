@@ -33,6 +33,8 @@ namespace eval symbology::keys {
     }
     # Region -> the last widget with the focus in it.
     variable last {}
+    # 1 when the last input was a key.
+    variable used 0
     variable escapes {}
     # 1 when the last Escape closed the list of a combobox.
     variable posted 0
@@ -83,6 +85,13 @@ proc symbology::keys::create {} {
 [bind TCombobox <Key-Escape>]"
     bind all <Key-Escape> {+symbology::keys::FieldEscape %W}
     bind all <FocusIn> {+symbology::keys::Remember %W}
+    # A tab list shows its focus after a key, not after a click.
+    # The tag of the window comes before "all", where Tab moves the focus.
+    bind . <Key> {+symbology::keys::Used 1}
+    bind . <ButtonPress> {+symbology::keys::Used 0}
+    bind TNotebook <FocusIn> {+symbology::keys::Tabs %W}
+    bind TNotebook <Key> {+symbology::keys::Used 1; symbology::keys::Tabs %W}
+    bind TNotebook <ButtonPress-1> {+symbology::keys::Used 0; symbology::keys::Tabs %W}
     # A value of a list is no text to edit, so it shows no text selection.
     bind TCombobox <<ComboboxSelected>> {+after idle {catch {%W selection clear}}}
     bind TCombobox <FocusIn> {+after idle {catch {%W selection clear}}}
@@ -116,6 +125,15 @@ proc symbology::keys::Of {w} {
         }
     }
     return $out
+}
+
+# KEYS is 1 after a key, and 0 after a click.
+proc symbology::keys::Used {keys} {
+    variable used $keys
+}
+proc symbology::keys::Tabs {w} {
+    variable used
+    ztk::class $w [expr {$used ? "add" : "remove"}] keys
 }
 
 proc symbology::keys::Remember {w} {

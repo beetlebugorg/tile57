@@ -280,28 +280,21 @@ test grid-3.1 {each of the 725 symbols has a picture when the work ends} -body {
     list [dict get $s n] [dict get $s drawn] [dict get $s empty] $none
 } -result {725 725 0 0}
 
-test grid-3.2 {the drawn part of ACHARE03 and of 9 other small symbols is 20 px or more} -body {
+test grid-3.2 {a symbol has its size on a chart, and only one larger than its box is smaller} -body {
     set g .gt.g
-    # ACHARE03 and the 9 smallest other drawings at scale 1, by the long
-    # side of their bounds.
-    set sizes {}
+    set ppm [symbology::grid::PxPerMm]
+    set bad {}
     foreach d [engine::list symbol] {
+        if {![dict exists $d bounds]} continue
         lassign [dict get $d bounds] x0 y0 x1 y1
-        lappend sizes [list [dict get $d id] [expr {max($x1 - $x0, $y1 - $y0)}]]
+        set side [expr {max($x1 - $x0, $y1 - $y0) * $ppm}]
+        set s [lindex $symbology::grid::F($g,[dict get $d id]) 0]
+        if {$s > 1 || ($side <= 60 && $s != 1) || $side * $s > 60.01} {lappend bad "[dict get $d id]: $side px at $s"}
     }
-    set others [lsearch -all -inline -not -glob [lsort -real -index 1 $sizes] {ACHARE03 *}]
-    set small [lmap s [lrange $others 0 8] {lindex $s 0}]
-    lappend small ACHARE03
-    set ground [symbology::grid::Ground day]
-    set out {}
-    foreach id $small {
-        set side [gridtest::drawnSide [$g.t_$id cget -image] $ground]
-        if {$side < 20} {lappend out "$id: $side px"}
-    }
-    list [llength [lsort -unique $small]] $out
-} -result {10 {}}
+    set bad
+} -result {}
 
-test grid-3.3 {a fit over 2x shows the badge of the fit, and a fit of 2x or less shows none} -body {
+test grid-3.3 {only a symbol smaller than on a chart shows its scale} -body {
     set g .gt.g
     set bad {}
     set badges 0
@@ -311,8 +304,8 @@ test grid-3.3 {a fit over 2x shows the badge of the fit, and a fit of 2x or less
         if {$have ne $want} {lappend bad "$id: $have, not $want"}
         if {$have ne ""} {incr badges}
     }
-    list [expr {$badges > 0}] [winfo ismapped $g.t_ACHARE03.b] [$g.t_ACHARE03.b cget -text] $bad
-} -result {1 1 x4.9 {}}
+    list [expr {$badges > 0 && $badges < 100}] [winfo exists $g.t_ACHARE03.b] $bad
+} -result {1 0 {}}
 
 # The engine time of the 725 pictures at their fit, and the decode of
 # each into a photo, with no grid: the least time that the work can take.

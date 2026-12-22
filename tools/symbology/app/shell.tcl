@@ -191,6 +191,11 @@ proc symbology::shell::Header {} {
 
     ttk::button .hdr.mariner -text "Mariner" -state disabled
     ztk::tooltip .hdr.mariner "The mariner settings (F9)"
+    # The panel of the settings is not there yet, so the button does not show.
+    ztk::class .hdr.mariner add gone
+    # The light or dark look of the app. The palette of the pictures is
+    # apart from it.
+    ttk::button .hdr.theme -width 5 -command symbology::shell::ToggleScheme
     ttk::button .hdr.help -text "?" -width 3 -command symbology::keys::help
     ztk::tooltip .hdr.help "The keys of the app (?)"
     ztk::accessible .hdr.help -name "Help"
@@ -328,13 +333,16 @@ proc symbology::shell::Theme {} {
     set themechoice [app::prefs get theme.choice system]
     if {$themechoice ni {system light dark}} {set themechoice system}
     set config [app::config]
-    if {[dict exists $config dark] && [dict get $config dark]} {
+    if {[dict get $config web]} {
+        # The page has the choice (web/symbology.mjs).
+    } elseif {[dict exists $config dark] && [dict get $config dark]} {
         app::theme set dark
     } elseif {$themechoice ne "system"} {
         app::theme set $themechoice
     }
     bind . <<SchemeChanged>> {symbology::state::set scheme [app::theme]}
     symbology::state::set scheme [app::theme]
+    ThemeButton
 }
 
 proc symbology::shell::scheme {choice} {
@@ -421,7 +429,20 @@ proc symbology::shell::StatusChanged {key text} {
     .status.text configure -text $text
 }
 
+proc symbology::shell::ToggleScheme {} {
+    scheme [expr {[symbology::state::get scheme] eq "dark" ? "light" : "dark"}]
+}
+
+# The button has the name of the look that it gives.
+proc symbology::shell::ThemeButton {} {
+    set to [expr {[symbology::state::get scheme] eq "dark" ? "Light" : "Dark"}]
+    .hdr.theme configure -text $to
+    ztk::tooltip .hdr.theme "Change the app to its [string tolower $to] look. The chart palette stays."
+    ztk::accessible .hdr.theme -name "Change the app to its [string tolower $to] look"
+}
+
 proc symbology::shell::SchemeChanged {key scheme} {
+    ThemeButton
     event generate . <<SymbologyScheme>> -when tail
 }
 
