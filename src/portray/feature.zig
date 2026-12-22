@@ -21,11 +21,33 @@ pub const Options = struct {
     trace: bool = false,
 };
 
+/// One attribute of the S-101 view of a feature: a simple attribute with
+/// its values, or a complex attribute with its instances.
+pub const Attribute = struct {
+    /// The S-101 attribute code, for example "colour" or "topmark".
+    code: []const u8,
+    /// True for a complex attribute, false for a simple attribute.
+    complex: bool = false,
+    /// The values of a simple attribute, as the rules read them. An
+    /// enumeration or an integer gives one value for each item of its S-57
+    /// list ("3,4,3" gives 3 values). Other types give one value. Empty for a
+    /// complex attribute.
+    values: []const []const u8 = &.{},
+    /// The instances of a complex attribute, in order. Each instance holds
+    /// the sub-attributes of the instance. Empty for a simple attribute.
+    instances: []const []const Attribute = &.{},
+};
+
 /// The portrayal of one feature of the described chart.
 pub const FeatureResult = struct {
     /// The S-101 feature class that the adapter gives, for example
     /// "LateralBuoy". Empty when the S-57 class has no S-101 class.
     s101_class: []const u8,
+    /// The attributes of the S-101 feature after the adapt step: the simple
+    /// attributes, then the complex attributes, in the order of the adapter.
+    /// These are the attributes that the rules can read. Empty when the
+    /// S-57 class has no S-101 class.
+    s101_attrs: []const Attribute = &.{},
     /// The instruction stream of the rules. Null when no rule ran or the
     /// rule gave no instructions.
     instructions: ?[]const u8,
@@ -98,7 +120,10 @@ pub fn feature(arena: std.mem.Allocator, cell: write.Cell, ctx: portray.Context,
     for (cell.features, out) |f, *r| {
         r.* = .{ .s101_class = "", .instructions = null, .items = &.{} };
         const pi = by_rcid.get(f.rcid) orelse continue;
-        if (adapted_of[pi]) |k| r.s101_class = adapted[k].code;
+        if (adapted_of[pi]) |k| {
+            r.s101_class = adapted[k].code;
+            r.s101_attrs = try view(arena, adapted[k].root);
+        }
         r.instructions = if (pi < streams.len) streams[pi] else null;
         if (r.instructions) |raw| r.items = try items_mod.items(arena, raw);
         if (sink) |*t| r.trace = t.eventsOf(pi);
@@ -114,6 +139,38 @@ pub fn feature(arena: std.mem.Allocator, cell: write.Cell, ctx: portray.Context,
             .total_ns = t5 - t0,
         },
     };
+}
+
+// The value type of an S-101 simple attribute, from the embedded feature
+// catalogue (catalogue.zig). The rules split a list value by this type.
+extern fn tgc_simple_valuetype(code: [*]const u8, code_len: usize, out_len: *usize) callconv(.c) [*]const u8;
+
+/// The S-101 view of an adapted attribute node.
+fn view(arena: std.mem.Allocator, node: adapter.CNode) ![]const Attribute {
+    const out = try arena.alloc(Attribute, node.simple.len + node.children.len);
+    for (node.simple, out[0..node.simple.len]) |s, *o| o.* = .{ .code = s.name, .values = try values(arena, s.name, s.value) };
+    for (node.children, out[node.simple.len..]) |ch, *o| {
+        const inst = try arena.alloc([]const Attribute, ch.nodes.len);
+        for (ch.nodes, inst) |n, *x| x.* = try view(arena, n);
+        o.* = .{ .code = ch.code, .complex = true, .instances = inst };
+    }
+    return out;
+}
+
+/// The values of simple attribute `code` as the rules read them: the same
+/// split as the rule bridge (lua_shim.c) makes.
+fn values(arena: std.mem.Allocator, code: []const u8, raw: []const u8) ![]const []const u8 {
+    var vtl: usize = 0;
+    const vt = tgc_simple_valuetype(code.ptr, code.len, &vtl)[0..vtl];
+    const is_list = std.mem.eql(u8, vt, "enumeration") or std.mem.eql(u8, vt, "integer");
+    if (!is_list) return arena.dupe([]const u8, &.{raw});
+    var list = std.ArrayList([]const u8).empty;
+    var it = std.mem.splitScalar(u8, raw, ',');
+    while (it.next()) |part| {
+        const v = std.mem.trim(u8, part, " \t");
+        if (v.len > 0) try list.append(arena, v);
+    }
+    return list.items;
 }
 
 fn now() u64 {

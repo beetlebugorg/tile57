@@ -288,6 +288,46 @@ test "a buoy with a related topmark and light: each feature as portray.cell give
     try std.testing.expectEqual(@as(u32, 0), assocFound(loose.features[0].trace));
 }
 
+fn attribute(attrs: []const portray.Attribute, code: []const u8) !portray.Attribute {
+    for (attrs) |at| if (std.mem.eql(u8, at.code, code)) return at;
+    return error.NoAttribute;
+}
+
+test "the S-101 view of a buoy: the class and the attribute tree" {
+    portray.setQuiet(true);
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var b = try aidChart(std.testing.allocator, true);
+    defer b.deinit();
+
+    const r = try portray.feature(a, b.cell(), .{}, .{});
+    const buoy = r.features[0];
+    try std.testing.expectEqualStrings("LateralBuoy", buoy.s101_class);
+    // A list attribute: one value for each item, as the rules read it.
+    const colour = try attribute(buoy.s101_attrs, "colour");
+    try std.testing.expect(!colour.complex);
+    try std.testing.expectEqual(@as(usize, 3), colour.values.len);
+    for (colour.values, [_][]const u8{ "3", "4", "3" }) |got, want| try std.testing.expectEqualStrings(want, got);
+    try std.testing.expectEqualStrings("2", (try attribute(buoy.s101_attrs, "buoyShape")).values[0]);
+    // A complex attribute: the topmark at the same point, one instance with
+    // its shape and colour.
+    const topmark = try attribute(buoy.s101_attrs, "topmark");
+    try std.testing.expect(topmark.complex);
+    try std.testing.expectEqual(@as(usize, 0), topmark.values.len);
+    try std.testing.expectEqual(@as(usize, 1), topmark.instances.len);
+    try std.testing.expectEqualStrings("2", (try attribute(topmark.instances[0], "topmarkDaymarkShape")).values[0]);
+    try std.testing.expectEqualStrings("3", (try attribute(topmark.instances[0], "colour")).values[0]);
+    // A text value stays whole.
+    const name = try attribute(buoy.s101_attrs, "featureName");
+    try std.testing.expect(name.complex);
+    try std.testing.expectEqualStrings("R 2", (try attribute(name.instances[0], "name")).values[0]);
+
+    // The topmark has no S-101 class of its own: no view.
+    try std.testing.expectEqualStrings("", r.features[1].s101_class);
+    try std.testing.expectEqual(@as(usize, 0), r.features[1].s101_attrs.len);
+}
+
 test "the timings of portray.feature with the trace off and on" {
     portray.setQuiet(true);
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);

@@ -28,6 +28,7 @@ const feature_mod = @import("feature.zig");
 /// The options, the result, and the timings of `feature` (see feature.zig).
 pub const Options = feature_mod.Options;
 pub const FeatureResult = feature_mod.FeatureResult;
+pub const Attribute = feature_mod.Attribute;
 pub const Timings = feature_mod.Timings;
 pub const Result = feature_mod.Result;
 /// Portray the features of a chart that the caller describes.
