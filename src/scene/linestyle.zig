@@ -36,6 +36,13 @@ pub const Info = struct {
     symbols: []const Symbol,
     color_token: []const u8,
     width_px: f64,
+
+    /// The color of the dashes. A named line style has its own pen, so the
+    /// color of an earlier LineStyle instruction does not apply to it.
+    /// `fallback` is for a style with no pen color.
+    pub fn pen(self: Info, fallback: []const u8) []const u8 {
+        return if (self.color_token.len > 0) self.color_token else fallback;
+    }
 };
 
 // Set once by the baker before tile generation; read-only during the parallel bake
@@ -137,6 +144,7 @@ fn lsSubPathByArc(a: Allocator, rp: []const tile.FPoint, rarc: []const f64, d0_i
 /// are multiplied by `size_scale`, so spacing and brick size both scale with the
 /// display (vector.zig scales the brick to match) and the BAKED tiles stay
 /// display-independent. `size_scale <= 0` (bake / CLI) collapses to 1.0.
+/// `color` is the pen of a style that has none (Info.pen).
 pub fn drawComplexRun(a: Allocator, rp: []const tile.FPoint, arc0: f64, info: Info, color: []const u8, size_scale: f64, emit_symbols: bool, surf: rs.Surface) !void {
     if (rp.len < 2) return;
     const ext: f64 = @floatFromInt(tile.EXTENT);
@@ -162,7 +170,7 @@ pub fn drawComplexRun(a: Allocator, rp: []const tile.FPoint, arc0: f64, info: In
             for (sub, 0..) |spt, i| seg[i] = tile.quantizeF(spt);
             const segparts = try a.alloc([]const mvt.Point, 1);
             segparts[0] = seg;
-            try surf.strokeLine(color, info.width_px, .solid, segparts, null);
+            try surf.strokeLine(info.pen(color), info.width_px, .solid, segparts, null);
         }
         if (!emit_symbols) continue;
         for (info.symbols) |sym| { // embedded symbols -> tangent-rotated points
@@ -207,7 +215,7 @@ pub fn drawComplexLine(a: Allocator, parts: []const []s57.LonLat, info: Info, li
                 // BAKE: store the clipped run un-tessellated (display-independent).
                 const qpts = try a.alloc(mvt.Point, run.points.len);
                 for (run.points, 0..) |p, i| qpts[i] = tile.quantizeF(p);
-                try surf.storeComplexRun(line_style, color, info.width_px, run.arc0, qpts);
+                try surf.storeComplexRun(line_style, info.pen(color), info.width_px, run.arc0, qpts);
             } else {
                 // LIVE / CLI render: walk the period at this surface's display scale.
                 try drawComplexRun(a, run.points, run.arc0, info, color, ss, emit_symbols, surf);
