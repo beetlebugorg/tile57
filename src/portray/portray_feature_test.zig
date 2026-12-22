@@ -863,3 +863,14 @@ test "an anchorage or an anchor berth with CATACH 8 is a mooring area for small 
     const berth = try shownOf(arena.allocator(), "ACHBRT", 1, "CATACH=7", .{});
     try std.testing.expectEqualStrings("AnchorBerth", berth.class);
 }
+
+test "an archipelagic sea lane and its axis draw their lines" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const lane = try shownOf(arena.allocator(), "ARCSLN", 3, "", .{});
+    try std.testing.expectEqualStrings("ArchipelagicSeaLaneArea", lane.class);
+    try std.testing.expectEqual(@as(usize, 1), lane.lines);
+    const axis = try shownOf(arena.allocator(), "ASLXIS", 2, "", .{});
+    try std.testing.expectEqualStrings("ArchipelagicSeaLaneAxis", axis.class);
+    try std.testing.expectEqual(@as(usize, 1), axis.lines);
+}
