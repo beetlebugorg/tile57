@@ -46,6 +46,12 @@ fn appFile(name: []const u8) ?[]const u8 {
 var files: std.StringHashMapUnmanaged(?[]const u8) = .empty;
 var interp: ?*Interp = null;
 var host: app_host.Host = undefined;
+/// The devicePixelRatio of the page.
+var page_density: f64 = 1;
+
+fn density(_: *Interp) f64 {
+    return page_density;
+}
 
 pub fn register(it: *Interp) !void {
     // The entry of a WASI reactor: the constructors of the libc. The page
@@ -62,6 +68,7 @@ pub fn register(it: *Interp) !void {
         .headless = false,
         .ground_name = "ground.json",
         .app_file = appFile,
+        .density = density,
         .page = .{ .send = send, .read = read },
     };
     interp = it;
@@ -121,6 +128,11 @@ fn read(it: *Interp, rel: []const u8) Error![]const u8 {
 /// The preferences of the page, as JSON.
 export fn symbology_prefs(ptr: [*]const u8, len: usize) void {
     app_host.parsePrefs(&host, ptr[0..len]);
+}
+
+/// The devicePixelRatio of the page, at the start and at each change.
+export fn symbology_density(d: f64) void {
+    if (d > 0) page_density = d;
 }
 
 /// A data file of the page.
