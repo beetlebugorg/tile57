@@ -187,6 +187,7 @@ pub fn run(io: std.Io, a: std.mem.Allocator, args: []const [:0]const u8, output:
         const pctx = engine.portray.Context{
             .safety_contour = m.safety_contour,
             .safety_depth = m.safety_depth,
+            .shallow_water_dangers = m.show_isolated_dangers_shallow,
             .shallow_contour = m.shallow_contour,
             .deep_contour = m.deep_contour,
             .plain_boundaries = m.boundary_style == .plain,

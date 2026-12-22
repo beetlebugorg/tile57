@@ -68,7 +68,7 @@ The mariner sets four depths, in meters:
 
 A render of a raw chart runs the rules with these values, as an ECDIS does. A baked archive has the results of the rules at the bake. The style and the renderers change the parts that the tiles keep as fields: the water colors from `drval1` and `drval2`, the safety contour from the layer `safety_contour`, and the soundings in meters and in feet.
 
-An obstruction, a wreck, or an underwater rock at or above the safety contour, in water that is safe, shows as an isolated danger (symbol ISODGR01) in the category Base. The bake keeps each result of these rules, so a baked archive and the style select the symbol with the safety contour of the mariner too ([Dangers](../tile-schema.md#dangers)). `show_isolated_dangers_shallow` also shows the symbol for the dangers in unsafe water, in the category Standard.
+An obstruction, a wreck, or an underwater rock at or above the safety contour, in water that is safe, shows as an isolated danger (symbol ISODGR01) in the category Base. The bake keeps each result of these rules, so a baked archive and the style select the symbol with the safety contour of the mariner too ([Dangers](../tile-schema.md#dangers)). `show_isolated_dangers_shallow` (`--shallow-dangers`) also shows the symbol for the dangers in unsafe water, in the category Standard.
 
 ## Other settings
 

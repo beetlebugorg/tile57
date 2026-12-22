@@ -38,7 +38,7 @@ command {tile57 style} {
 
         The background layer has the color for no data (`NODTA`), so ground with no depth area and no land shows gray.
 
-        The mariner flags are the flags of `tile57 render`: `--palette`, `--safety`, `--safety-depth`, `--shallow`, `--deep`, `--two-shades`, `--feet`, `--language`, `--no-names`, `--no-light-text`, `--no-other-text`, `--no-other`, `--soundings`, `--no-soundings`, `--plain`, `--simplified`, and `--full-sectors`. With one or more of them, the style shows the display of those settings, and the other settings take their defaults. With none, the style is the template, and a client sets the display. `--palette` is the same as `--scheme`.
+        The mariner flags are the flags of `tile57 render`: `--palette`, `--safety`, `--safety-depth`, `--shallow`, `--deep`, `--two-shades`, `--feet`, `--language`, `--no-names`, `--no-light-text`, `--no-other-text`, `--no-other`, `--soundings`, `--no-soundings`, `--plain`, `--simplified`, `--shallow-dangers`, and `--full-sectors`. With one or more of them, the style shows the display of those settings, and the other settings take their defaults. With none, the style is the template, and a client sets the display. `--palette` is the same as `--scheme`.
     }
     argument CATALOG { summary {A folder of an S-101 Portrayal Catalogue.} }
     option -o {
@@ -111,6 +111,7 @@ command {tile57 style} {
     option --no-soundings { summary {Hides the soundings.} }
     option --plain { summary {Draws plain boundaries in place of symbolized boundaries.} }
     option --simplified { summary {Draws simplified point symbols in place of paper chart symbols.} }
+    option --shallow-dangers { summary {Shows the isolated dangers in unsafe water, in the Standard display.} }
     option --full-sectors { summary {Asks for light sector lines at full length.} }
     example {tile57 style --scheme night -o style.json} {
         wrote style.json (night,
