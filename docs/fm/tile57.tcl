@@ -5,7 +5,10 @@
 # docs/static/demo-app/. Same origin, so drag and drop, the worker, and
 # WebGPU work inside the frame, and allowfullscreen lets its full screen
 # button work. The hook also adds the page catalogue/: the symbol catalogue
-# of docs/static/catalogue-app/, on the same wasm engine.
+# of docs/static/catalogue-app/, on the same wasm engine. The page symbology/
+# is the ztk app of tools/symbology/, in docs/static/symbology-app/. That app
+# keeps its route in the hash of the parent page, so a link to a place in the
+# app is symbology/#lab/LIGHTS.
 
 proc pages {list} {
     set body {<h1>Live demo</h1>
@@ -20,6 +23,12 @@ proc pages {list} {
 }
     lappend list [dict create src "" page catalogue/ group "" label "Symbol catalogue" menu 0 body $body \
         description "The symbols, line styles, area fill patterns, and colours of the S-101 portrayal catalogue, drawn live by tile57 in WebAssembly."]
+    set body {<h1>Symbology</h1>
+<p>Browse the symbols, line styles, area fill patterns, and colours of the S-101 portrayal catalogue. In <a href="../symbology-app/#lab/LIGHTS">the Lab</a>, set the attributes of a chart feature and see how tile57 draws it. Open the app <a href="../symbology-app/">in its own tab</a>.</p>
+<iframe src="../symbology-app/" title="tile57 symbology app" style="display:block;width:100%;height:calc(100vh - 140px);min-height:480px;border:1px solid var(--line)"></iframe>
+}
+    lappend list [dict create src "" page symbology/ group "" label "Symbology" menu 0 body $body \
+        description "The S-101 symbols of tile57, and a Lab that draws a chart feature from its attributes, in your browser."]
     return $list
 }
 

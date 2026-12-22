@@ -11,8 +11,8 @@
         // The Tcl interpreter in Zig: the pin of ztk, so that the runner
         // and the ztk app build the binding with the same ztcl.
         .ztcl = .{
-            .url = "git+https://github.com/beetlebugorg/ztcl#6ae8ecebc32f8a18d6f7d874bf50d163ff612e7a",
-            .hash = "ztcl-1.0.0-beta.26-WhPN_niSegEZtzH7mO07rWd4fbQrDHh54OQzjHdiKqRz",
+            .url = "git+https://github.com/beetlebugorg/ztcl#0c59e8238e2f49f5c78f886030524f5ad9510a53",
+            .hash = "ztcl-1.0.0-beta.27-WhPN_uyJewEBRaBMBbCB5cQ3c_lCqFQQbNIcqcTH6LTu",
         },
         // The MapLibre renderer in Zig, for the MapLibre adapter only
         // (-Dmaplibre). Pinned to one commit.

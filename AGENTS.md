@@ -30,7 +30,7 @@ systemd-run --user --scope -q -p MemoryMax=6G -p MemorySwapMax=0 -- COMMAND
 | `zig build s101-coverage` | Reads the S-101 portrayal rules and checks the attribute coverage of the adapter. |
 | `zig build wasm` | Builds the WebAssembly style engine into `zig-out/bin`. |
 | `zig build wasm-engine` | Builds the full engine as a WebAssembly reactor, which the live demo uses. CI runs it. |
-| `zig build symbology-web -Dsymbology-ztk=DIR` | Builds the symbology view for a browser into `zig-out/symbology-web`. DIR is a ztk checkout that takes the place of the pinned ztk: the comment at the step in `build.zig` says why. Two scripts check the result: `node tools/symbology/test/web-smoke.mjs zig-out/symbology-web` (the module, Node.js 26) and `node tools/symbology/test/web-page.mjs zig-out/symbology-web` (the page, in a headless Chromium of `$CHROMIUM`). |
+| `zig build symbology-web` | Builds the symbology view for a browser into `zig-out/symbology-web`. `-Dsymbology-ztk=DIR` uses a ztk checkout in place of the pinned ztk. Two scripts check the result: `node tools/symbology/test/web-smoke.mjs zig-out/symbology-web` (the module, Node.js 26) and `node tools/symbology/test/web-page.mjs zig-out/symbology-web` (the page, in a headless Chromium of `$CHROMIUM`). |
 | `zig build style-parity` | Builds the native oracle of the style parity. |
 | `zig build run -- ARGS` | Runs the `tile57` program. |
 | `zig build realcheck -- KIND PATH...` | Decodes real chart files and prints one line for each. KIND is `archives` (each tile entry of a `.pmtiles`), `kaps` (the raster of a `.kap`), or `mbtiles` (a tile sample). A folder is walked. The paths come only from the arguments. It exits 1 when a file fails. Run it with an old build and a new build, and compare the output. |

@@ -1170,9 +1170,8 @@ pub fn build(b: *std.Build) void {
         web.addDirectoryArg(std.Build.LazyPath.cache_root);
         web.addArg("--prefix");
         web.addDirectoryArg(.{ .relative = .{ .base = .install_prefix } });
-        // The ztk of the pin does not build for this step: its package has
-        // no web/ztk.js, and ztk::get does not compile with a libc in a
-        // web build. A checkout with both changes takes its place here.
+        // A ztk checkout in place of the pinned ztk, to test a change of
+        // ztk with this app.
         if (b.option([]const u8, "symbology-ztk", "A ztk checkout for symbology-web, in place of the pinned ztk")) |dir|
             web.addArg(b.fmt("--fork={s}", .{dir}));
         web.has_side_effects = true;

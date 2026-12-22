@@ -13,8 +13,8 @@
         // Tk in Zig, pinned to one commit. The host takes ztcl from ztk,
         // so the package has one ztcl.
         .ztk = .{
-            .url = "git+https://github.com/beetlebugorg/ztk#cef171211051fd2e49175925c3e934e30cc68dd3",
-            .hash = "ztk-1.0.0-beta.26-pPTF2FxdLgGxG7SlTRI4VT4KwIcq_iJu8S6DZjcKQNb8",
+            .url = "git+https://github.com/beetlebugorg/ztk#3d566026e35fed558fd66b873047f26b3f2162c2",
+            .hash = "ztk-1.0.0-beta.27-pPTF2JFwMQE2tO4tU7rOBRjH8q48W_VUsi66zizX074i",
             .lazy = true,
         },
     },
