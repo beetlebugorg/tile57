@@ -371,7 +371,7 @@ proc symbology::keys::Find {args} {
     } elseif {$text ne ""} {
         set order 0
         foreach row [concat [symbology::browse::Places $text] \
-                {*}[lmap cmd $sources {uplevel #0 $cmd}]] {
+                {*}[lmap cmd $sources {uplevel #0 [list {*}$cmd $text]}]] {
             lassign $row id kind route desc
             set rank [Rank $text $id $desc]
             if {$rank >= 0} {lappend ranked [list $rank [incr order] $row]}
