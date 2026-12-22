@@ -55,7 +55,11 @@ Frame.controls > Frame.param { flex: 1 1 300px; min-width: 0px; }
 TLabel.unit { color: var(--muted); font-size: 12px; }
 
 Frame.dpage.wide { flex-direction: row; gap: 16px; }
-Frame.dpage > Frame.dmain.wide { flex: 1 1 0px; }
+/* The page scrolls, so ztk gives each item the width of its content as the
+   smallest width. An item that clips has no such limit: the long texts then
+   wrap, and the controls stay in the page. The smallest height holds the
+   well and both texts, so a low window scrolls the page and cuts no text. */
+Frame.dpage > Frame.dmain.wide { flex: 1 1 0px; min-height: 240px; overflow: hidden; }
 Frame.dpage > Frame.controls.wide { flex: 0 0 320px; width: 320px; align-self: flex-start; }
 
 /* The tiles of the grounds. */
