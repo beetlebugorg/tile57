@@ -579,6 +579,7 @@ pub const ATTR_VALNMR: u16 = 178; // value of nominal range -> valueOfNominalRan
 pub const ATTR_CATCTR: u16 = 16; // category of control point -> categoryOfLandmark (S-65 §4.3: 1->22, 5->23)
 pub const ATTR_CATBRG: u16 = 9; // category of bridge -> openingBridge (2, 3, 4, 5, 7 = opening) + categoryOfOpeningBridge
 pub const ATTR_BOYSHP: u16 = 4; // buoy shape
+pub const ATTR_CATACH: u16 = 8; // category of anchorage (8 = small craft mooring -> MooringArea)
 pub const ATTR_CATDIS: u16 = 21; // category of distance mark -> distanceMarkVisible
 pub const ATTR_CATLMK: u16 = 35; // category of landmark (19 = windmotor -> WindTurbine)
 pub const ATTR_CATOBS: u16 = 42; // category of obstruction (7 = foul ground -> FoulGround)
@@ -587,6 +588,8 @@ pub const ATTR_CATWED: u16 = 70; // category of weed/kelp (3 = sea grass -> Seag
 pub const ATTR_COLPAT: u16 = 76; // colour pattern
 
 pub const OBJL_ADMARE: u16 = 1; // ADMARE: administration area
+pub const OBJL_ACHBRT: u16 = 3; // ACHBRT: -> AnchorBerth / MooringArea (CATACH 8)
+pub const OBJL_ACHARE: u16 = 4; // ACHARE: -> AnchorageArea / MooringArea (CATACH 8)
 pub const OBJL_CTRPNT: u16 = 33; // CTRPNT: control point -> Landmark (S-65 §4.3)
 pub const OBJL_BOYSPP: u16 = 19; // BOYSPP: -> SpecialPurposeGeneralBuoy / EmergencyWreckMarkingBuoy
 pub const OBJL_BRIDGE: u16 = 11; // BRIDGE: -> Bridge (line/area) / Landmark (point); openingBridge from CATBRG

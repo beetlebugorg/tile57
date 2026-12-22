@@ -635,6 +635,13 @@ fn isEmergencyWreckBuoy(f: s57.Feature) bool {
     return std.mem.eql(u8, attrTrim(f, s57.ATTR_COLOUR), "5,6");
 }
 
+/// True when the anchorage or anchor berth `f` is a mooring area for small craft
+/// (CATACH 8). S-101 has the class MooringArea for it, and no value 8 in
+/// categoryOfAnchorage. S-65 §9.2.1 and §9.2.2.
+fn isSmallCraftMooring(f: s57.Feature) bool {
+    return f.prim != 2 and isOnlyVal(attrTrim(f, s57.ATTR_CATACH), 8);
+}
+
 /// Whether the S-57 list value `csv` is the one value `want`.
 fn isOnlyVal(csv: []const u8, want: i64) bool {
     return std.mem.indexOfScalar(u8, csv, ',') == null and firstListVal(csv) == want;
@@ -691,6 +698,7 @@ pub fn resolveClass(f: s57.Feature) ?[]const u8 {
         s57.OBJL_OBSTRN => if (f.prim != 2 and isOnlyVal(attrTrim(f, s57.ATTR_CATOBS), 7)) return "FoulGround", // S-65 §6.2.2
         s57.OBJL_LNDMRK => if (f.prim == 1 and isOnlyVal(attrTrim(f, s57.ATTR_CATLMK), 19)) return "WindTurbine", // S-65 §4.8.15
         s57.OBJL_WEDKLP => if (f.prim != 2 and isOnlyVal(attrTrim(f, s57.ATTR_CATWED), 3)) return "Seagrass", // S-65 §7.2.2
+        s57.OBJL_ACHARE, s57.OBJL_ACHBRT => if (isSmallCraftMooring(f)) return "MooringArea",
         s57.OBJL_BOYSPP => if (isEmergencyWreckBuoy(f)) return "EmergencyWreckMarkingBuoy",
 
         // CTRPNT (control point) has no S-101 class of its own; S-65 §4.3 re-models it
@@ -1145,6 +1153,10 @@ pub fn adaptCell(a: std.mem.Allocator, cell: *const s57.Cell) ![]Adapted {
             };
             if (category) |c| try attrs.append(a, .{ .name = "categoryOfOffshoreProductionArea", .value = c });
         }
+
+        // MooringArea from CATACH 8 is the category "small craft" of S-101.
+        if (std.mem.eql(u8, code, "MooringArea"))
+            try attrs.append(a, .{ .name = "categoryOfMooringArea", .value = "1" });
 
         // distanceMarkVisible (S-65 §4.4): CATDIS 1 is a distance mark that is not
         // physically installed, and so is a mark with no CATDIS. Each other value
