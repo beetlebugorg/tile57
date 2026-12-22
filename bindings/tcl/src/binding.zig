@@ -773,6 +773,7 @@ fn applyParams(it: *Interp, p: *symbology.Params, dict: Value) Error!void {
         bbox: bool,
         curve: f64,
         angle_deg: f64,
+        length_px: f64,
         phase_x: f64,
         phase_y: f64,
     };
@@ -938,6 +939,8 @@ test "symbology: the list and a picture of one item" {
     _ = try evalOk(&it, "set p [tile57::symbology png symbol BOYCAN01 -palette night -size {48 32} -pivot 1]");
     try std.testing.expectEqualStrings("89504e47", try evalOk(&it, "binary encode hex [string range $p 0 3]"));
     try std.testing.expectEqualStrings("TILE57 BADARG", try evalOk(&it, "catch {tile57::symbology png symbol BOYCAN01 -scale 0} - o; dict get $o -errorcode"));
+    // -length sets the chord of a line style, whatever the box.
+    try std.testing.expectEqualStrings("1 0", try evalOk(&it, "set a [tile57::symbology png linestyle ACHARE51 -size {324 80}]; list [string equal $a [tile57::symbology png linestyle ACHARE51 -size {324 80} -length 300]] [string equal $a [tile57::symbology png linestyle ACHARE51 -size {324 80} -length 200]]"));
 }
 
 test "symbology: a pattern cell over the cap and a size over the limit are named errors" {

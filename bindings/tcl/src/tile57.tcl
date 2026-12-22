@@ -22,7 +22,7 @@
 #   tile57::symbology png KIND ID ?-option value ...?
 #       -palette day|dusk|night -size {W H} -ratio R -scale S
 #       -rotation DEG -pivot 0|1 -bbox 0|1 -curve C -angle DEG
-#       -phase {X Y} -ground TOKEN
+#       -length PX -phase {X Y} -ground TOKEN
 #   tile57::enc charts PATH           ;# the charts of a cell or a folder
 #   tile57::enc features PATH CLASSES ;# GeoJSON as a dict
 #   tile57::enc features -bytes BYTES CLASSES
@@ -141,7 +141,7 @@ proc tile57::symbology {op args} {
             }
             lassign $args kind id
             set o [tile57::Options "tile57::symbology png" \
-                {-palette -size -ratio -scale -rotation -pivot -bbox -curve -angle -phase -ground} \
+                {-palette -size -ratio -scale -rotation -pivot -bbox -curve -angle -length -phase -ground} \
                 [lrange $args 2 end]]
             set p {}
             dict for {k v} $o {
@@ -159,6 +159,7 @@ proc tile57::symbology {op args} {
                     -ratio { dict set p pixel_ratio $v }
                     -rotation { dict set p rotation_deg $v }
                     -angle { dict set p angle_deg $v }
+                    -length { dict set p length_px $v }
                     default { dict set p [string range $k 1 end] $v }
                 }
             }
