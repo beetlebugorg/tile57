@@ -83,6 +83,10 @@ TLabel.fault {
   border-radius: 4px;
  
 }
+/* When the attribute changes the drawing. */
+Frame.effect { grid-column: 1 / 5; display: flex; align-items: center; gap: 6px; min-height: 22px; }
+Frame.effect > TLabel { color: var(--muted); font-size: 11px; flex: 0 1 auto; min-width: 0px; }
+Frame.effect > TButton.effectgo { padding: 1px 8px; font-size: 11px; flex-shrink: 0; }
 TButton.clear { padding: 0px 4px; border-color: transparent; background-color: transparent; }
 TButton.clear.unused { color: transparent; }
 TButton.chip { padding: 2px 8px; font-size: 12px; border-radius: 10px; }
@@ -107,5 +111,5 @@ TNotebook.labout { flex: 2 1 140px; min-height: 110px; background-color: var(--b
 Frame.labbrowse { background-color: var(--bg); }
 
 @media (prefers-contrast: more) {
-  TLabel.attrname, TLabel.unit, TLabel.about, TLabel.labnote { color: var(--fg); }
+  TLabel.attrname, TLabel.unit, TLabel.about, TLabel.labnote, Frame.effect > TLabel { color: var(--fg); }
 }

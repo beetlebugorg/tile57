@@ -29,6 +29,10 @@
 # state key "ground". The state key "mariner" has the mariner settings that
 # are not at their default.
 #
+# In idle time after a result, labeffect.tcl runs the rules for the other
+# values of each attribute. A row then says when its attribute changes the
+# drawing only with something else, or not at all.
+#
 # <<LabResult>> goes to the window after each good result.
 
 namespace eval symbology::lab {
@@ -86,6 +90,18 @@ namespace eval symbology::lab {
         7 #8a8a8a 8 #8a5a2b 9 #ffbf00 10 #7b3fc4 11 #f07c14 12 #c8379b 13 #f4a6c0
     }
     variable zooms {8 18}
+    # What each attribute does to the drawing (labeffect.tcl): the answer
+    # for the selected feature, the key of the answer, the timer, and the
+    # delay in ms after a result.
+    variable effects {}
+    variable effectkey {}
+    variable effecttimer {}
+    variable effectdelay 300
+    # The rows below "Not set", and 1 after their sort. The sort is one time
+    # for each form, with its first result, so that no later answer moves a
+    # row.
+    variable unset {}
+    variable sorted 0
 }
 
 # ---- the panes ------------------------------------------------------------------
@@ -140,7 +156,7 @@ proc symbology::lab::create {} {
     }
     symbology::state::on ground symbology::lab::GroundChanged
     symbology::state::on palette symbology::lab::DrawSoon
-    symbology::state::on mariner symbology::lab::Later
+    symbology::state::on mariner symbology::lab::MarinerChanged
     # The parts of the shell that read the keys: Escape, and the box "go to
     # anything".
     if {[namespace exists ::symbology::keys]} {
@@ -541,6 +557,7 @@ proc symbology::lab::Start {class preset} {
     set ran {}
     set base {}
     set step {}
+    EffectStop
     set zoom [symbology::labmodel::get zoom]
     if {[symbology::state::get tab] eq "lab"} {
         symbology::state::set item $class
@@ -553,6 +570,7 @@ proc symbology::lab::Start {class preset} {
 # The first show, and a link: the class and the preset of the state.
 proc symbology::lab::StateChanged {key value} {
     if {[symbology::state::get tab] ne "lab"} {
+        EffectStop
         Offer
         return
     }
@@ -573,6 +591,7 @@ proc symbology::lab::Follow {} {
         symbology::state::set preset [symbology::labmodel::get preset]
         Head
         DrawSoon
+        EffectSoon
         return
     }
     if {$class eq ""} {
@@ -667,6 +686,7 @@ proc symbology::lab::Select {id} {
     Refresh 1
     Result
     ShowFaults
+    EffectSoon
     if {[llength [info commands ::dbg::feature]]} {catch {dbg::feature $id}}
 }
 
@@ -827,6 +847,13 @@ proc symbology::lab::Form {} {
     variable inputs
     variable extra
     variable filling
+    variable effects
+    variable effectkey
+    variable unset
+    variable sorted
+    set sorted 0
+    set effects {}
+    set effectkey {}
     set r $D.main.left.rows
     foreach w [winfo children $r] {destroy $w}
     flex scroll $r 0 0
@@ -847,6 +874,7 @@ proc symbology::lab::Form {} {
     }
     set shown {}
     set inputs {}
+    set unset $other
     set n 0
     ttk::label $r.about -anchor w -justify left
     ztk::class $r.about add about
@@ -927,6 +955,9 @@ proc symbology::lab::Row {class a} {
     ztk::class $w.fault add gone
     ztk::accessible $w.fault -role alert
     Wrap $w.fault
+    frame $w.effect -borderwidth 0
+    ztk::class $w.effect add effect
+    ztk::class $w.effect add gone
 
     set unit [dict get $info unit]
     ztk::accessible $w.in.v -name "$a, [dict get $info name][expr {$unit eq {} ? {} : ", $unit"}]"
@@ -1013,9 +1044,24 @@ proc symbology::lab::Fill {} {
 
 proc symbology::lab::Value {info text} {
     if {[dict get $info type] eq "enum"} {
+        # A value of the list can have the mark of the same drawing.
+        regsub { \(same drawing\)$} $text {} text
         return [symbology::labmodel::code [dict get $info values] $text]
     }
     return [string trim $text]
+}
+
+# After a pick, the input has the name of the value with no mark.
+proc symbology::lab::Tidy {a} {
+    variable V
+    variable filling
+    variable shown
+    if {$a ni $shown} return
+    set class [dict get [symbology::labmodel::feature [symbology::labmodel::get sel]] class]
+    set info [Info $class $a]
+    set filling 1
+    set V($a) [Text $info [Value $info $V($a)]]
+    set filling 0
 }
 
 proc symbology::lab::About {} {
@@ -1052,6 +1098,7 @@ proc symbology::lab::Edited {name a op} {
     variable V
     variable filling
     if {$filling} return
+    if {[string match {*(same drawing)} $V($a)]} {after idle [list symbology::lab::Tidy $a]}
     set id [symbology::labmodel::get sel]
     set info [Info [dict get [symbology::labmodel::feature $id] class] $a]
     Change $a [Value $info $V($a)]
@@ -1114,6 +1161,7 @@ proc symbology::lab::Tab {w dir} {
             }
         }
         lappend stops [dict get $inputs $a]
+        if {[winfo exists $row.effect.go]} {lappend stops $row.effect.go}
     }
     set to [lindex $stops [expr {[lsearch -exact $stops $w] + $dir}]]
     if {$to eq ""} {return 0}
@@ -1284,6 +1332,7 @@ proc symbology::lab::Later {args} {
     variable delay
     if {![symbology::labmodel::ready]} return
     after cancel $timer
+    EffectStop
     set timer [after $delay symbology::lab::Run]
 }
 
@@ -1361,6 +1410,7 @@ proc symbology::lab::Run {} {
     }
     ShowFaults
     Draw
+    EffectSoon
 }
 
 # The feature and the attribute that an error of the engine names.
@@ -1403,7 +1453,7 @@ proc symbology::lab::ShowFaults {} {
         set text [expr {[dict exists $here $a] ? [dict get $here $a] : ""}]
         if {[$w.fault cget -text] ne $text} {
             $w.fault configure -text $text
-            ztk::accessible [dict get $inputs $a] -description $text
+            Describe $a
         }
         ztk::class $w.fault [expr {$text eq "" ? "add" : "remove"}] gone
         [dict get $inputs $a] state [expr {$text eq "" ? "!invalid" : "invalid"}]
@@ -1528,6 +1578,7 @@ proc symbology::lab::Result {} {
     }
     About
     Reads $f
+    First
 }
 
 # The attributes of a tree as a dict: "rhythmOfLight.signalPeriod" -> value.
@@ -1587,9 +1638,7 @@ proc symbology::lab::Reads {f} {
     set read {}
     foreach e $events {
         if {[dict get $e event] ne "attr"} continue
-        set path [regsub -all {[:\[][0-9]+\]?} [dict get $e path] {}]
-        set path [string trim [string map {; . / .} $path] .]
-        dict set read [string trim $path.[dict get $e code] .] 1
+        dict set read [symbology::labeffect::path $e] 1
     }
     set class [dict get $f class]
     foreach a $shown {
@@ -1602,6 +1651,307 @@ proc symbology::lab::Reads {f} {
         ztk::class $w [expr {$hit ? "add" : "remove"}] read
         ztk::tooltip $w "[Help $info]\n[expr {$hit ? "The rules read it." : "The rules did not read it."}]"
     }
+}
+
+# ---- what each attribute does ---------------------------------------------------------
+
+# Another kind of symbols makes "Only with simplified symbols" false at
+# once. Its line is blank until the next answer, and the rows do not move.
+proc symbology::lab::MarinerChanged {args} {
+    variable effects
+    variable built
+    if {!$built || ![symbology::labmodel::ready]} return
+    set class [dict get [symbology::labmodel::feature [symbology::labmodel::get sel]] class]
+    dict for {a e} $effects {
+        if {[dict get $e kind] eq "symbols"} {
+            dict set effects $a {kind wait}
+            Effect $class $a
+        }
+    }
+    Later
+}
+
+# Ends the work. The rows keep what they say until the next answer.
+proc symbology::lab::EffectStop {} {
+    variable effecttimer
+    after cancel $effecttimer
+    set effecttimer {}
+    symbology::labeffect::cancel
+}
+
+# 1 while the work goes on.
+proc symbology::lab::judging {} {
+    variable effecttimer
+    expr {$effecttimer ne ""}
+}
+
+proc symbology::lab::EffectSoon {} {
+    variable effecttimer
+    variable effectdelay
+    EffectStop
+    set effecttimer [after $effectdelay symbology::lab::EffectStart]
+}
+
+# The settings with one value: a value at its default is not in them.
+proc symbology::lab::With {mariner key value} {
+    dict set mariner $key $value
+    if {[dict get [engine::dbgMariner] $key] eq $value} {dict unset mariner $key}
+    return $mariner
+}
+
+proc symbology::lab::Simplified {} {
+    expr {bool([dict get [dict merge [engine::dbgMariner] [symbology::state::get mariner]] simplified_points])}
+}
+
+proc symbology::lab::EffectStart {} {
+    variable effecttimer
+    variable effectkey
+    variable faults
+    variable shown
+    variable ran
+    set effecttimer {}
+    if {[symbology::state::get tab] ne "lab" || [llength $faults] || $ran eq ""} return
+    set id [symbology::labmodel::get sel]
+    set class [dict get [symbology::labmodel::feature $id] class]
+    # tile57 draws a sounding with no rule, so the instructions do not say
+    # what its attributes do.
+    if {$class eq "SOUNDG"} return
+    set key [list $id $ran [lsort $shown]]
+    if {$key eq $effectkey} return
+    set mariner [symbology::state::get mariner]
+    set all [dict merge [engine::dbgMariner] $mariner]
+    set more {}
+    foreach k {radar_overlay show_full_sector_lines show_isolated_dangers_shallow four_shade_water} {
+        lappend more [With $mariner $k [expr {![dict get $all $k]}]]
+    }
+    lappend more [With $mariner boundary_style [expr {[dict get $all boundary_style] eq "plain" ? "symbolized" : "plain"}]]
+    set infos {}
+    foreach a $shown {dict set infos $a [Info $class $a]}
+    symbology::labeffect::start [dict create \
+        model [symbology::labmodel::snapshot] id $id infos $infos \
+        all [expr {[llength [dict get [Schema $class] info s101]] > 1}] mariner $mariner \
+        other [With $mariner simplified_points [expr {![Simplified]}]] more $more \
+        portray {engine::dbgQuiet engine::labPortray}]
+    EffectStep $key
+}
+
+# A few calls of the rules, and then the events of the person.
+proc symbology::lab::EffectStep {key} {
+    variable effecttimer
+    variable effectkey
+    variable effects
+    set end [expr {[clock milliseconds] + 6}]
+    set more 1
+    while {$more && [clock milliseconds] < $end} {set more [symbology::labeffect::step]}
+    if {$more} {
+        set effecttimer [after 4 [list symbology::lab::EffectStep $key]]
+        return
+    }
+    set effecttimer {}
+    set effectkey $key
+    set effects [symbology::labeffect::result]
+    Effects
+}
+
+# The first order of the rows below "Not set": the attributes that the rules
+# read now, those that they read with the other kind of symbols, and the
+# rest. An attribute with no read now gets a blank line for the answer. This is one more call
+# of the rules, before the form is on the screen.
+proc symbology::lab::First {} {
+    variable good
+    variable ran
+    variable shown
+    variable effects
+    variable sorted
+    if {$sorted || $good eq "" || $ran eq ""} return
+    set sorted 1
+    set id [symbology::labmodel::get sel]
+    set class [dict get [symbology::labmodel::feature $id] class]
+    if {$class eq "SOUNDG"} return
+    lassign $ran spec mariner
+    set mariner [With $mariner simplified_points [expr {![Simplified]}]]
+    set now [symbology::labeffect::Paths $good $id]
+    set other {}
+    if {![catch {engine::dbgQuiet engine::labPortray $spec $mariner} result]} {
+        set other [symbology::labeffect::Paths $result $id]
+    }
+    foreach a $shown {
+        set info [Info $class $a]
+        # A read of the value itself: the answer is a change, most times.
+        if {[symbology::labeffect::Read $info $now]} continue
+        dict set effects $a [dict create kind wait rank [expr {
+            [symbology::labeffect::Read $info $now 1] ? 0 : [symbology::labeffect::Read $info $other 1] ? 1 : 2}]]
+        Effect $class $a
+    }
+    Sort
+}
+
+# Writes the answer in the rows. The row with the focus, or the first one in
+# the view, stays at its place on the screen.
+proc symbology::lab::Effects {} {
+    variable D
+    variable shown
+    set r $D.main.left.rows
+    set class [dict get [symbology::labmodel::feature [symbology::labmodel::get sel]] class]
+    set at [Anchor]
+    if {$at ne ""} {set y0 [winfo rooty $at]}
+    set moved 0
+    foreach a $shown {if {[Effect $class $a]} {set moved 1}}
+    if {!$moved || $at eq ""} return
+    lassign [flex scroll $r] x y
+    if {$y == 0 && ![string match $r.* [focus]]} return
+    update idletasks
+    flex scroll $r $x [expr {$y + [winfo rooty $at] - $y0}]
+}
+
+proc symbology::lab::Anchor {} {
+    variable D
+    variable shown
+    set r $D.main.left.rows
+    foreach a $shown {
+        if {[string match $r.r_$a.* [focus]]} {return $r.r_$a}
+    }
+    set top [winfo rooty $r]
+    foreach a $shown {
+        if {[winfo ismapped $r.r_$a] && [winfo rooty $r.r_$a] >= $top} {return $r.r_$a}
+    }
+    return {}
+}
+
+proc symbology::lab::Sort {} {
+    variable D
+    variable shown
+    variable unset
+    set order {}
+    foreach rank {0 1 2} {
+        foreach a $unset {
+            if {[symbology::labeffect::rank [EffectOf $a]] == $rank} {lappend order $a}
+        }
+    }
+    set first [lsearch -exact $shown [lindex $unset 0]]
+    if {$order eq $unset || $first < 0} return
+    set shown [lreplace $shown $first [expr {$first + [llength $order] - 1}] {*}$order]
+    # The rows after "Not set" stay after them.
+    set after 0
+    foreach w [winfo children $D.main.left.rows] {
+        set a [string range [winfo name $w] 2 end]
+        if {[string match r_* [winfo name $w]] && $a in $unset} {
+            flex $w -order [expr {1 + [lsearch -exact $order $a]}]
+            set after 1
+        } elseif {$after} {
+            flex $w -order 1000
+        }
+    }
+}
+
+proc symbology::lab::EffectOf {a} {
+    variable effects
+    if {[dict exists $effects $a]} {return [dict get $effects $a]}
+    return {}
+}
+
+# The line of a row, or "".
+proc symbology::lab::EffectText {class a} {
+    set effect [EffectOf $a]
+    if {$effect eq ""} return
+    set with {}
+    if {[dict exists $effect by]} {
+        set by [dict get $effect by]
+        set value [dict get $effect value]
+        if {$value eq ""} {
+            set with "no $by"
+        } else {
+            set another [expr {[symbology::labmodel::value [symbology::labmodel::get sel] $by] eq "" ? "" : "another "}]
+            set with "$another$by, such as [Text [Info $class $by] $value]"
+        }
+    }
+    switch -- [dict get $effect kind] {
+        symbols {
+            set text "Only with [expr {[Simplified] ? "paper chart" : "simplified"}] symbols"
+            if {$with ne ""} {append text " and $with"}
+            return $text
+        }
+        with {return "Only with $with"}
+        wait {return " "}
+        read {return "No visible effect found"}
+        none {
+            if {![dict exists [Schema $class] attributes $a]} {return "Not in the drawing"}
+            return "In the spec, not in the drawing"
+        }
+    }
+    return
+}
+
+# Writes the line of a row: 1 when the line came or went.
+proc symbology::lab::Effect {class a} {
+    variable D
+    variable inputs
+    set w $D.main.left.rows.r_$a
+    set info [Info $class $a]
+    set effect [EffectOf $a]
+    set text [EffectText $class $a]
+    # The title of the last group says it for its rows.
+    if {[dict get $info source] eq "dropped" && [symbology::labmodel::value [symbology::labmodel::get sel] $a] eq ""} {
+        set text {}
+    }
+    set f $w.effect
+    # A line stays when its text goes, so that no row moves.
+    if {$text eq "" && "gone" ni [ztk::class $f]} {set text " "}
+    if {$text ne "" && ![winfo exists $f.text]} {
+        ttk::label $f.text -anchor w -justify left
+        pack $f.text -side left
+    }
+    if {[winfo exists $f.text]} {$f.text configure -text $text}
+    set switch [expr {$effect ne "" && [dict get $effect kind] eq "symbols"}]
+    if {$switch && ![winfo exists $f.go]} {
+        ttk::button $f.go -text "Switch" -command [list symbology::lab::Switch $a]
+        ztk::class $f.go add effectgo
+        bindtags $f.go [linsert [bindtags $f.go] 0 LabInput]
+        bind $f.go <Key-Return> {%W invoke; break}
+        pack $f.go -side left
+    } elseif {!$switch && [winfo exists $f.go]} {
+        if {[focus] eq "$f.go"} {focus [dict get $inputs $a]}
+        destroy $f.go
+    }
+    if {$switch} {
+        set to "Switch to [expr {[Simplified] ? "paper chart" : "simplified"}] symbols"
+        ztk::accessible $f.go -name $to -description "$a changes the drawing only with them."
+        ztk::tooltip $f.go $to
+    }
+    set was [expr {"gone" in [ztk::class $f]}]
+    ztk::class $f [expr {$text eq "" ? "add" : "remove"}] gone
+    Describe $a
+
+    # The values of the list that draw the same as the value now.
+    if {[dict get $info type] eq "enum" && ![$w.in.v instate pressed]} {
+        set same {}
+        if {$effect ne "" && [dict exists $effect same]} {set same [dict get $effect same]}
+        set items {}
+        dict for {c name} [dict get $info values] {
+            lappend items "$c $name[expr {$c in $same ? " (same drawing)" : ""}]"
+        }
+        if {[$w.in.v cget -values] ne $items} {$w.in.v configure -values $items}
+    }
+    expr {$was != ($text eq "")}
+}
+
+# The description of an input: its fault, or what its attribute does.
+proc symbology::lab::Describe {a} {
+    variable D
+    variable inputs
+    set w $D.main.left.rows.r_$a
+    set text [$w.fault cget -text]
+    if {$text eq "" && [winfo exists $w.effect.text]} {set text [string trim [$w.effect.text cget -text]]}
+    ztk::accessible [dict get $inputs $a] -description $text
+}
+
+# Switches between the paper chart symbols and the simplified symbols. The
+# row then has no button, so the focus goes to its input.
+proc symbology::lab::Switch {a} {
+    variable inputs
+    symbology::state::set mariner [With [symbology::state::get mariner] simplified_points [expr {![Simplified]}]]
+    focus [dict get $inputs $a]
+    Now
 }
 
 # ---- the picture --------------------------------------------------------------------------

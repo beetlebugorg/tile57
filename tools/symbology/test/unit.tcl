@@ -15,7 +15,7 @@ namespace eval unit {
     variable only *
     if {[llength $::argv]} {set only [lindex $::argv 0]}
     # The core files: pure Tcl, with no Tk and no engine.
-    variable core {state route theme search grounds params text cases labdata labmodel dbgmodel}
+    variable core {state route theme search grounds params text cases labdata labmodel labeffect dbgmodel}
 }
 
 proc unit::Failure {text} {
