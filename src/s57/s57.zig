@@ -23,6 +23,10 @@ pub const numcast = @import("numcast");
 pub const catalog = @import("catalog.zig");
 pub const catalog_s101 = @import("catalog_s101.zig");
 pub const decode = @import("decode.zig");
+/// The writer of base cells: the inverse of `parseCell`.
+pub const write = @import("write.zig");
+/// The cell description: a small chart in JSON, written as a base cell.
+pub const describe = @import("describe.zig");
 pub const safety = @import("safety.zig");
 const iso = iso8211;
 

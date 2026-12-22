@@ -6,13 +6,22 @@
 # through the app:: commands.
 
 foreach file {state.tcl route.tcl theme.tcl search.tcl grounds.tcl params.tcl text.tcl
-        engine.tcl splitter.tcl
-        labdata.tcl labmodel.tcl lab.tcl shell.tcl} {
+        cases.tcl engine.tcl splitter.tcl grid.tcl colours.tcl browse.tcl history.tcl
+        keys.tcl labdata.tcl labmodel.tcl lab.tcl shell.tcl casepage.tcl picture.tcl
+        drawing.tcl groundpage.tcl} {
     app::source $file
 }
 unset file
 
 symbology::shell::create
+
+# The Real charts page of the detail.
+symbology::casepage::mount .body.detail.pages.charts
+
+# The Drawing and Grounds pages of the detail.
+symbology::picture::Start
+symbology::drawing::mount .body.detail.pages.drawing
+symbology::groundpage::mount .body.detail.pages.grounds
 
 # The debug panels go into the drawer of the detail pane.
 app::source dbgmodel.tcl

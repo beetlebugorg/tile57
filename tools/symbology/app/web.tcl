@@ -10,19 +10,7 @@ namespace eval symbology::web {}
 
 # The page calls it at a change of the hash: a link, or the back button.
 proc symbology::web::go {text} {
-    set ids {}
-    foreach kind {symbol linestyle pattern} {
-        dict set ids $kind [lmap d [engine::list $kind] {dict get $d id}]
-    }
-    dict set ids colour [lmap d [engine::list color] {dict get $d id}]
-    set r [symbology::route parse $text $ids]
-    symbology::state::set tab [dict get $r tab]
-    symbology::state::set item [dict get $r item]
-    foreach {key default} {palette day ground usual} {
-        set v [dict get $r $key]
-        symbology::state::set $key [expr {$v eq "" ? $default : $v}]
-    }
-    if {[dict get $r note] ne ""} {symbology::state::set status [dict get $r note]}
+    symbology::history::open $text
 }
 
 # ztk sends <<SchemeChanged>> for a change of the system and of

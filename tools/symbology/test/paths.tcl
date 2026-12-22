@@ -32,6 +32,19 @@ namespace eval paths {
     variable detailnote .body.detail.empty.note
     variable drawer .body.detail.drawer
 
+    # The Real charts page.
+    variable cases .body.detail.pages.charts.view
+    variable casewell .body.detail.pages.charts.view.well.c
+    variable caseprev .body.detail.pages.charts.view.bar.step.prev
+    variable casenext .body.detail.pages.charts.view.bar.step.next
+    variable casecount .body.detail.pages.charts.view.bar.step.count
+    variable casemark .body.detail.pages.charts.view.bar.mark
+
+    # The message bar, and the sheets.
+    variable notice .notice
+    variable helpsheet .help
+    variable goto .goto
+
     # The feature editor (the Lab tab).
     variable lablist .body.browse.lab.list
     variable lab .body.detail.lab
@@ -80,6 +93,24 @@ proc paths::tile {tab id} {
 # The page of the detail: drawing, grounds, charts, or data.
 proc paths::page {name} {
     return $paths::pages.$name
+}
+
+# The Drawing and Grounds pages.
+namespace eval paths {
+    variable drawing .body.detail.pages.drawing.view
+    variable drawingwell .body.detail.pages.drawing.view.main.well.c
+    variable drawingnote .body.detail.pages.drawing.view.main.note
+    variable drawingfacts .body.detail.pages.drawing.view.main.facts
+    variable controls .body.detail.pages.drawing.view.controls
+    variable grounds .body.detail.pages.grounds.view
+    variable groundwell .body.detail.pages.grounds.view.main.well.c
+    variable groundusual .body.detail.pages.grounds.view.usual
+    variable groundtiles .body.detail.pages.grounds.view.tiles
+}
+
+# A control of the Drawing page: PART is slide, box, or flag.
+proc paths::control {name part} {
+    return $paths::controls.$name.$part
 }
 
 # The row, the input, and the fault line of an attribute of the feature

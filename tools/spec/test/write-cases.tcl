@@ -1,8 +1,8 @@
 # The cases of the test of the hook spec::_write: each case writes a small
-# chart from a cell description (JSON) and builds it. Run them with the
-# tile57 adapter:
+# chart from a cell description (JSON) and builds it. They read the DSL
+# from the suite. Run them with the tile57 adapter:
 #
-#   tile57-spec tools/spec/test/write-cases.tcl
+#   zig build spec -- --suite DIR tools/spec/test/write-cases.tcl
 #
 # All cases pass.
 

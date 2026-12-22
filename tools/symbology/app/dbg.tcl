@@ -131,7 +131,7 @@ proc dbg::Build {} {
     set built 1
     foreach w [winfo children $F] {destroy $w}
     ztk::class $F add dbg
-    set sheet [ztk::style load dbg.css]
+    set sheet [ztk::style add [app::text dbg.css]]
 
     set saved [app::prefs get layout.drawer $split]
     if {![string is double -strict $saved] || $saved <= 0 || $saved >= 1} {set saved $split}

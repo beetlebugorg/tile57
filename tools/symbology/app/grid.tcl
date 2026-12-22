@@ -813,8 +813,8 @@ proc symbology::grid::Draw {path id} {
             ztk::class $t.b add symfit
             ztk::accessible $t.b -name "shown at $badge"
             bindtags $t.b [list $t.b SymbologyGridPart Badge all]
-            # The top right corner of the tile, beside the well: the badge
-            # covers the least of the drawing there.
+            # The top right corner of the tile, on the well: the badge
+            # covers a part of the frame, and the least of the drawing.
             place $t.b -relx 1 -x -2 -y 2 -anchor ne
         }
     }

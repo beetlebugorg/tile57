@@ -123,6 +123,8 @@ proc symbology::history::apply {r} {
         set item [lindex $ids 0]
     }
     if {$item ne ""} {symbology::state::set item $item}
+    # The other tabs keep the preset of the Lab.
+    if {$tab eq "lab"} {symbology::state::set preset [dict get $r preset]}
     # The case is last: a new item sets its own first case.
     symbology::state::set case $case
     if {$note ne ""} {

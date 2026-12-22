@@ -44,7 +44,7 @@ namespace eval symbology::drawing {
 proc symbology::drawing::mount {f} {
     variable frame $f
     variable photo
-    ztk::style load detail.css
+    ztk::style add [app::text detail.css]
     ::set photo [image create photo]
 
     frame $f.view -borderwidth 0

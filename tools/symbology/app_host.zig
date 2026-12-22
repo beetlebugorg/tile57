@@ -14,7 +14,8 @@
 //!     app::open URL                   opens an http or https URL in the browser
 //!     app::source NAME                runs the file NAME of app/
 //!     app::text NAME                  the text of the file NAME of app/
-//!     app::config                     a dict: ground cases enc headless dark web
+//!     app::config                     a dict: ground cases enc headless dark density web
+//!                                     (density: the device pixels in one logical pixel now)
 //!
 //! The preference file is $XDG_CONFIG_HOME/tile57/symbology.json, else
 //! $HOME/.config/tile57/symbology.json: one JSON object of strings. The

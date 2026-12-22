@@ -115,6 +115,7 @@ proc symbology::shell::create {} {
     foreach key {tab item preset palette ground page case} {
         symbology::state::on $key symbology::shell::Route
     }
+    symbology::keys::create
     symbology::lab::create
     Start
 }
@@ -300,8 +301,8 @@ proc symbology::shell::Status {} {
     ShowCall
 }
 
-# The menu bar of the desktop: View > Theme. A page shows no menu bar, and
-# the theme is that of the page.
+# The menu bar of the desktop: View > Theme. keys.tcl adds the Go and Help
+# menus. A page shows no menu bar, and the theme is that of the page.
 proc symbology::shell::Menu {} {
     menu .menubar -tearoff 0
     menu .menubar.view -tearoff 0
@@ -373,21 +374,11 @@ proc symbology::shell::scheme {choice} {
 # The first state: the route of the start, else the Symbols tab.
 proc symbology::shell::Start {} {
     variable counts
-    set ids {}
-    foreach kind {symbol linestyle pattern} {
-        dict set ids $kind [lmap d [engine::list $kind] {dict get $d id}]
-    }
-    dict set ids colour [lmap d [engine::list color] {dict get $d id}]
-    set r [symbology::route parse [app::route] $ids]
-    if {[dict get $r palette] ne ""} {symbology::state::set palette [dict get $r palette]}
-    if {[dict get $r ground] ne ""} {symbology::state::set ground [dict get $r ground]}
-    # The tab listener runs for a change only, so the first tab shows
-    # here.
-    set tab [dict get $r tab]
-    symbology::state::set tab $tab
-    TabChanged tab $tab
-    if {[dict get $r item] ne ""} {symbology::state::set item [dict get $r item]}
-    if {[dict get $r preset] ne ""} {symbology::state::set preset [dict get $r preset]}
+    set r [symbology::route parse [app::route] [symbology::browse::ids]]
+    # The listeners run for a change only, so the first tab shows here.
+    TabChanged tab [symbology::state::get tab]
+    symbology::history::apply $r
+    symbology::browse::TabChanged tab [symbology::state::get tab]
     PaletteChanged palette [symbology::state::get palette]
     set text [format "Ready. %d symbols, %d line styles, %d patterns, %d colours." \
         [dict get $counts symbol] [dict get $counts linestyle] \
@@ -415,10 +406,10 @@ proc symbology::shell::TabChanged {key tab} {
         Note .body.browse.empty "The list of the $n $nouns shows here."
         .body.detail.head.id configure -text "No $noun selected"
         .body.detail.head.desc configure -text "Select a $noun in the list to see it here."
-        Note .body.detail.pages.drawing.empty "Select a $noun to see its drawing."
-        Note .body.detail.pages.grounds.empty "Select a $noun to see it over each ground."
-        Note .body.detail.pages.charts.empty "Select a $noun to see it on real NOAA charts."
-        Note .body.detail.pages.data.empty "Select a $noun to see its data."
+        Note .body.detail.pages.drawing.empty "The drawing of the $noun shows here."
+        Note .body.detail.pages.grounds.empty "The $noun shows here over each ground."
+        Note .body.detail.pages.charts.empty "The $noun shows here on real NOAA charts."
+        Note .body.detail.pages.data.empty "The data of the $noun shows here."
     } else {
         if {$tab eq "lab"} {
             Note .body.browse.empty "The S-57 classes and the presets show here."
@@ -588,12 +579,6 @@ proc symbology::shell::ShowDrawer {} {
     } else {
         ztk::class .body.detail.drawer add closed
     }
-}
-
-# Escape, when no field uses the key: the wide detail ends.
-proc symbology::shell::Back {} {
-    if {[symbology::lab::Escape]} return
-    if {[symbology::splitter::wide .body.split]} {Wide}
 }
 
 # A pane and its widgets. A part of the app makes its widget in the pane,

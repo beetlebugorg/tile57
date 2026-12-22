@@ -49,6 +49,7 @@ const Ctx = struct {
     arena: std.mem.Allocator,
     cell: *const s57.Cell, // for FFPT feature-to-feature association resolution
     feat_to_adapted: []const ?usize, // cell.features index -> this pass's adapted index
+    trace: ?*trace.Sink = null, // the rule trace of a traced pass; null otherwise
     /// Edge RCID -> the features of this pass on it, for the edges of the depth
     /// areas. Empty when the pass does not serve edges (Context.shared_edges).
     edge_features: std.AutoHashMapUnmanaged(u32, std.ArrayList(usize)) = .empty,
@@ -527,7 +528,22 @@ fn runPass(arena: std.mem.Allocator, cell: *const s57.Cell, adapted: []const ada
         if (ad.feature_index < feat_to_adapted.len) feat_to_adapted[ad.feature_index] = i;
     }
 
-    var ctx = Ctx{ .adapted = reduced.items, .results = results, .arena = arena, .cell = cell, .feat_to_adapted = feat_to_adapted };
+    if (sink) |t| {
+        // A traced duplicate of a traced representative shares its events.
+        for (adapted, 0..) |ad, i| {
+            const rep = reduced.items[src[i]].feature_index;
+            if (rep != ad.feature_index) t.share(ad.feature_index, rep);
+        }
+        const fis = try arena.alloc(usize, reduced.items.len);
+        const codes = try arena.alloc([]const u8, reduced.items.len);
+        for (reduced.items, 0..) |ad, i| {
+            fis[i] = ad.feature_index;
+            codes[i] = ad.code;
+        }
+        try t.bind(fis, codes);
+    }
+
+    var ctx = Ctx{ .adapted = reduced.items, .results = results, .arena = arena, .cell = cell, .feat_to_adapted = feat_to_adapted, .trace = sink };
     if (pctx.shared_edges) {
         for (adapted) |ad| {
             if (!readsEdges(ad.code)) continue;

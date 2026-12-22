@@ -1359,6 +1359,15 @@ pub fn build(b: *std.Build) void {
         .{ .name = "portray", .module = portray_mod },
         .{ .name = "s57", .module = s57_mod },
     });
+    // The display items of an instruction stream.
+    _ = addPkgTest(b, test_step, "src/portray/portray_items_test.zig", target, optimize, &.{
+        .{ .name = "portray", .module = portray_mod },
+    });
+    // The portrayal of a described chart: writer, reader, adapter, and rules.
+    _ = addPkgTest(b, test_step, "src/portray/portray_feature_test.zig", target, optimize, &.{
+        .{ .name = "portray", .module = portray_mod },
+        .{ .name = "s57", .module = s57_mod },
+    });
     // The safety contour on depth area edges, from the rules and for the tiles.
     const portray_edge = addPkgTest(b, test_step, "src/portray/portray_edge_test.zig", target, optimize, &.{
         .{ .name = "portray", .module = portray_mod },

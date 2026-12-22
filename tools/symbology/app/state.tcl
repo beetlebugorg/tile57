@@ -23,7 +23,7 @@ namespace eval symbology {
     variable errors {}
     namespace eval state {
         # The keys of the state, in order.
-        variable keys {tab item preset palette ground scheme divider focus route
+        variable keys {tab item preset palette ground page scheme divider focus route
             editor mariner case status}
         variable data {}
         # Tab name -> the selected item of that tab.
