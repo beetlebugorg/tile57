@@ -149,10 +149,11 @@ pub const Adapted = struct {
     points: []const [3]f64 = &.{},
 };
 
-// --- Derived depth attributes (S-52 PresLib 13.2.3 and 13.2.19) ------------
+// --- Derived depth attributes (S-101 DCEG 30.1 and 30.4) -------------------
 // OBSTRN07 and WRECKS05 need a depth for each danger. A danger with no VALSOU has
-// defaultClearanceDepth, which S-57 does not have, so it is derived here from the
-// attributes of the danger and the DRVAL1 of the DEPARE/DRGARE that it is in.
+// defaultClearanceDepth, and UDWHAZ05 compares surroundingDepth with the safety
+// contour. S-57 has neither, so they are derived here from the attributes of the
+// danger and the DRVAL1 of each DEPARE/DRGARE that it lies on.
 
 const DepthArea = struct {
     drval1: f64,
@@ -167,22 +168,43 @@ const DepthArea = struct {
 const DepthIndex = struct {
     areas: []const DepthArea,
 
-    /// Smallest (shoalest) DRVAL1 among the depth areas CONTAINING (lon,lat); null
-    /// if the point lies in no depth area with a known DRVAL1 (depth then unknown).
-    fn shoalestDrval1(self: DepthIndex, lon: f64, lat: f64) ?f64 {
-        var best: f64 = 0;
-        var found = false;
+    /// The shoalest and the deepest DRVAL1 of the areas that danger `f` lies on. An
+    /// unsurveyed area, and an area with no DRVAL1, can have any depth. One such area
+    /// makes the shoalest depth unknown (S-101 DCEG 30.1), and the deepest depth is 0
+    /// when all the areas are so (30.4). Both are null with no area.
+    fn below(self: DepthIndex, a: std.mem.Allocator, cell: *const s57.Cell, f: s57.Feature) !DepthsBelow {
+        var out = DepthsBelow{};
+        var unknown = false;
+        const shape = if (f.prim == 1) blk: {
+            const p = cell.pointGeometry(f) orelse return out;
+            break :blk Shape{ .point = p };
+        } else blk: {
+            const parts = try cell.lineGeometryParts(a, f);
+            break :blk if (f.prim == 2) Shape{ .line = parts } else Shape{ .area = parts };
+        };
+        // The bounds of a line or an area, to pass each depth area that is not near it.
+        const bounds: ?[4]f64 = switch (shape) {
+            .point => null,
+            .line, .area => |parts| boundsOf(parts),
+        };
         for (self.areas) |area| {
-            if (!area.has_drval1) continue;
-            if (lon < area.min_lon or lon > area.max_lon or lat < area.min_lat or lat > area.max_lat) continue;
-            if (s57.pointInRingsEvenOdd(lon, lat, area.rings)) {
-                if (!found or area.drval1 < best) {
-                    best = area.drval1;
-                    found = true;
-                }
+            if (bounds) |b| {
+                if (b[0] > area.max_lon + ON_BOUNDARY or b[2] < area.min_lon - ON_BOUNDARY or
+                    b[1] > area.max_lat + ON_BOUNDARY or b[3] < area.min_lat - ON_BOUNDARY) continue;
             }
+            if (!try liesOn(a, shape, area)) continue;
+            if (!area.has_drval1) {
+                unknown = true;
+                continue;
+            }
+            out.shoalest = @min(out.shoalest orelse area.drval1, area.drval1);
+            out.deepest = @max(out.deepest orelse area.drval1, area.drval1);
         }
-        return if (found) best else null;
+        if (unknown) {
+            out.shoalest = null;
+            out.deepest = out.deepest orelse 0;
+        }
+        return out;
     }
 
     /// Whether (lon,lat) lies inside ANY indexed area (depth value irrelevant).
@@ -196,8 +218,157 @@ const DepthIndex = struct {
     }
 };
 
+const DepthsBelow = struct { shoalest: ?f64 = null, deepest: ?f64 = null };
+
+const Shape = union(enum) {
+    point: s57.LonLat,
+    line: []const []s57.LonLat,
+    area: []const []s57.LonLat,
+};
+
+/// A position this near to a boundary, in degrees (about 0.1 m), is on the boundary.
+/// Objects that share an edge have the same vertices, so this is only for the
+/// rounding of the coordinates and of the intersections.
+const ON_BOUNDARY: f64 = 1e-6;
+
+/// Whether a danger lies on a depth area (S-52 PresLib 13.2.19: the area intersects or
+/// includes the danger). A point or a line on the boundary of an area lies on it. A
+/// danger area must share more than its boundary with the depth area.
+fn liesOn(a: std.mem.Allocator, danger: Shape, area: DepthArea) !bool {
+    switch (danger) {
+        .point => |p| {
+            if (p.lon() < area.min_lon - ON_BOUNDARY or p.lon() > area.max_lon + ON_BOUNDARY or
+                p.lat() < area.min_lat - ON_BOUNDARY or p.lat() > area.max_lat + ON_BOUNDARY) return false;
+            return s57.pointInRingsEvenOdd(p.lon(), p.lat(), area.rings) or onBoundary(p, area.rings);
+        },
+        .line => |parts| return runInside(a, parts, area.rings, true),
+        .area => |rings| {
+            if (try runInside(a, rings, area.rings, false)) return true;
+            // No part of the boundary of the danger is inside the depth area, so the
+            // two overlap only when the danger covers the whole depth area.
+            if (try runInside(a, area.rings, rings, false)) return true;
+            // The two boundaries can be the same.
+            const p = s57.areaRepresentativePoint(a, rings) orelse return false;
+            return s57.pointInRingsEvenOdd(p.lon(), p.lat(), area.rings) and !onBoundary(p, area.rings);
+        },
+    }
+}
+
+fn boundsOf(rings: []const []s57.LonLat) [4]f64 {
+    const inf = std.math.inf(f64);
+    var b = [4]f64{ inf, inf, -inf, -inf };
+    for (rings) |ring| for (ring) |p| {
+        b = .{ @min(b[0], p.lon()), @min(b[1], p.lat()), @max(b[2], p.lon()), @max(b[3], p.lat()) };
+    };
+    return b;
+}
+
+fn segmentMeets(p: s57.LonLat, q: s57.LonLat, b: [4]f64) bool {
+    return @max(p.lon(), q.lon()) >= b[0] - ON_BOUNDARY and @min(p.lon(), q.lon()) <= b[2] + ON_BOUNDARY and
+        @max(p.lat(), q.lat()) >= b[1] - ON_BOUNDARY and @min(p.lat(), q.lat()) <= b[3] + ON_BOUNDARY;
+}
+
+fn onSegment(p: s57.LonLat, s: [2]s57.LonLat) bool {
+    if (!segmentMeets(s[0], s[1], .{ p.lon(), p.lat(), p.lon(), p.lat() })) return false;
+    const dx = s[1].lon() - s[0].lon();
+    const dy = s[1].lat() - s[0].lat();
+    const len2 = dx * dx + dy * dy;
+    const t = if (len2 == 0) 0 else std.math.clamp(((p.lon() - s[0].lon()) * dx + (p.lat() - s[0].lat()) * dy) / len2, 0, 1);
+    return std.math.hypot(p.lon() - s[0].lon() - t * dx, p.lat() - s[0].lat() - t * dy) <= ON_BOUNDARY;
+}
+
+fn onBoundary(p: s57.LonLat, rings: []const []s57.LonLat) bool {
+    const lat = p.lat();
+    for (rings) |ring| {
+        if (ring.len == 0) continue;
+        var v = ring[ring.len - 1];
+        for (ring) |w| {
+            // Most segments are clear of the latitude of `p`.
+            const clear = @min(v.lat(), w.lat()) > lat + ON_BOUNDARY or @max(v.lat(), w.lat()) < lat - ON_BOUNDARY;
+            if (!clear and onSegment(p, .{ v, w })) return true;
+            v = w;
+        }
+    }
+    return false;
+}
+
+/// Whether some length of the lines `parts` is inside `rings`. A length on the boundary
+/// of `rings` counts only with `boundary_counts`.
+///
+/// Each segment is cut where it meets the boundary. All of a line between two cuts is on
+/// one side, so one position of it gives the answer for the length to the next cut.
+fn runInside(a: std.mem.Allocator, parts: []const []s57.LonLat, rings: []const []s57.LonLat, boundary_counts: bool) !bool {
+    const pb = boundsOf(parts);
+    const rb = boundsOf(rings);
+    if (pb[0] > rb[2] or pb[2] < rb[0] or pb[1] > rb[3] or pb[3] < rb[1]) return false;
+    // The boundary segments near the lines.
+    var near = std.ArrayList([2]s57.LonLat).empty;
+    defer near.deinit(a);
+    for (rings) |ring| for (ring, 0..) |v, i| {
+        const w = ring[(i + 1) % ring.len];
+        if (segmentMeets(v, w, pb)) try near.append(a, .{ v, w });
+    };
+    var cuts = std.ArrayList(f64).empty;
+    defer cuts.deinit(a);
+    for (parts) |part| {
+        if (part.len < 2) continue;
+        var known = false; // the length since the last cut has its answer: outside
+        for (part[0 .. part.len - 1], part[1..]) |p, q| {
+            const dx = q.lon() - p.lon();
+            const dy = q.lat() - p.lat();
+            const len = std.math.hypot(dx, dy);
+            if (len == 0) continue;
+            // A segment that is clear of the bounds of `rings` is outside.
+            if (!segmentMeets(p, q, rb)) {
+                known = true;
+                continue;
+            }
+            cuts.clearRetainingCapacity();
+            const sb = [4]f64{ @min(p.lon(), q.lon()), @min(p.lat(), q.lat()), @max(p.lon(), q.lon()), @max(p.lat(), q.lat()) };
+            for (near.items) |s| {
+                if (!segmentMeets(s[0], s[1], sb)) continue;
+                // An end of the boundary segment on this segment.
+                for (s) |v| {
+                    if (onSegment(v, .{ p, q })) try cuts.append(a, ((v.lon() - p.lon()) * dx + (v.lat() - p.lat()) * dy) / (len * len));
+                }
+                // An end of this segment on the boundary segment.
+                if (onSegment(p, s)) try cuts.append(a, 0);
+                if (onSegment(q, s)) try cuts.append(a, 1);
+                const ex = s[1].lon() - s[0].lon();
+                const ey = s[1].lat() - s[0].lat();
+                const det = dx * ey - dy * ex;
+                if (det == 0) continue;
+                const ox = s[0].lon() - p.lon();
+                const oy = s[0].lat() - p.lat();
+                const t = (ox * ey - oy * ex) / det;
+                const u = (ox * dy - oy * dx) / det;
+                if (t >= 0 and t <= 1 and u >= 0 and u <= 1) try cuts.append(a, t);
+            }
+            if (cuts.items.len == 0 and known) continue;
+            try cuts.appendSlice(a, &.{ 0, 1 });
+            std.mem.sort(f64, cuts.items, {}, std.sort.asc(f64));
+            var from: f64 = 0;
+            for (cuts.items) |c| {
+                const to = std.math.clamp(c, 0, 1);
+                if ((to - from) * len <= ON_BOUNDARY and to < 1) continue;
+                if (to > from) {
+                    const mid = s57.LonLat.init(p.lon() + dx * (from + to) / 2, p.lat() + dy * (from + to) / 2);
+                    const on = for (near.items) |s| {
+                        if (onSegment(mid, s)) break true;
+                    } else false;
+                    if (if (on) boundary_counts else s57.pointInRingsEvenOdd(mid.lon(), mid.lat(), rings)) return true;
+                }
+                from = to;
+            }
+            // A cut at the end of this segment starts a new length.
+            known = cuts.items[cuts.items.len - 2] < 1;
+        }
+    }
+    return false;
+}
+
 /// Index the cell's polygons of the given S-57 object classes (rings + DRVAL1 +
-/// bbox), for the shoalest-depth and point-in-area lookups. Allocates into `a`.
+/// bbox), for the depth and point-in-area lookups. Allocates into `a`.
 fn buildAreaIndex(a: std.mem.Allocator, cell: *const s57.Cell, objls: []const u16) ![]DepthArea {
     var areas = std.ArrayList(DepthArea).empty;
     for (cell.features) |f| {
@@ -228,7 +399,7 @@ fn buildAreaIndex(a: std.mem.Allocator, cell: *const s57.Cell, objls: []const u1
     return areas.items;
 }
 
-/// A danger feature's representative point: its node for a point primitive, else
+/// A structure's representative point: its node for a point primitive, else
 /// the area representative point of its assembled parts.
 fn representativePoint(a: std.mem.Allocator, cell: *const s57.Cell, f: s57.Feature) ?s57.LonLat {
     if (f.prim == 1) return cell.pointGeometry(f);
@@ -1354,16 +1525,18 @@ pub fn adaptCell(a: std.mem.Allocator, cell: *const s57.Cell) ![]Adapted {
         }
 
         // Derived depth attributes of a danger: defaultClearanceDepth ALWAYS (else the
-        // rule errors on a nil depth) and surroundingDepth ONLY when the danger sits in
+        // rule errors on a nil depth) and surroundingDepth ONLY when the danger lies on
         // a depth area (its absence keeps UDWHAZ05's conservative "unknown surrounding
         // => dangerous" branch). The rules read VALSOU before defaultClearanceDepth.
+        //
+        // The danger can lie on more than one depth area. Its own depth then comes from
+        // the shoalest one (S-101 DCEG 30.1). The deepest one is surroundingDepth (30.4):
+        // one area from the safety contour on makes it a danger in safe water (S-52
+        // PresLib 13.2.19), for each safety contour that the mariner sets.
         if (isDangerCode(code)) {
-            const least_depth: ?f64 = if (representativePoint(a, cell, f)) |pt|
-                depth_index.shoalestDrval1(pt.lon(), pt.lat())
-            else
-                null;
-            if (least_depth) |d| try attrs.append(a, .{ .name = "surroundingDepth", .value = try fmtFloat(a, d) });
-            try attrs.append(a, .{ .name = "defaultClearanceDepth", .value = try fmtFloat(a, defaultClearanceDepth(code, f, least_depth)) });
+            const depths = try depth_index.below(a, cell, f);
+            if (depths.deepest) |d| try attrs.append(a, .{ .name = "surroundingDepth", .value = try fmtFloat(a, d) });
+            try attrs.append(a, .{ .name = "defaultClearanceDepth", .value = try fmtFloat(a, defaultClearanceDepth(code, f, depths.shoalest)) });
         }
 
         // Low-accuracy geometry (QUAPOS): expose the per-feature aggregate as the
@@ -2150,37 +2323,87 @@ test "sectored LIGHTS adapts to LightSectored + nested sectorCharacteristics tre
     try std.testing.expectEqualStrings("6", rol.simpleValue("signalPeriod").?);
 }
 
-test "DepthIndex shoalest DRVAL1 lookup" {
+test "the depths below a danger come from each depth area that it lies on" {
     const t = std.testing;
-    // Area A is a 10x10 box (DRVAL1 10); area B a 2..8 box inside it (DRVAL1 3).
-    var ring_a = [_]s57.LonLat{
-        s57.LonLat.init(0, 0),   s57.LonLat.init(10, 0),
-        s57.LonLat.init(10, 10), s57.LonLat.init(0, 10),
+    const wreck = 159;
+    const depare = 42;
+    const d5 = [_]s57.Attr{.{ .code = s57.ATTR_DRVAL1, .value = "5" }};
+    const d10 = [_]s57.Attr{.{ .code = s57.ATTR_DRVAL1, .value = "10" }};
+    const Case = struct {
+        /// The west and the south side, and the size (0: a point).
+        danger: [3]f64,
+        around: ?[]const u8, // surroundingDepth: the deepest
+        own: []const u8, // defaultClearanceDepth: the shoalest, or the fail-safe value
     };
-    var ring_b = [_]s57.LonLat{
-        s57.LonLat.init(2, 2), s57.LonLat.init(8, 2),
-        s57.LonLat.init(8, 8), s57.LonLat.init(2, 8),
+    // Water from 5 m in x 0 to 10, from 10 m in x 10 to 20, and from 5 m in x 20 to 30.
+    // An unsurveyed area is in x 30 to 40.
+    const cases = [_]Case{
+        .{ .danger = .{ 4, 4, 0 }, .around = "5", .own = "5" },
+        .{ .danger = .{ 14, 4, 0 }, .around = "10", .own = "10" },
+        // A point on the line between two areas.
+        .{ .danger = .{ 10, 4, 0 }, .around = "10", .own = "5" },
+        .{ .danger = .{ 20, 4, 0 }, .around = "10", .own = "5" },
+        // An area in one of the two waters, or against the line between them.
+        .{ .danger = .{ 4, 4, 2 }, .around = "5", .own = "5" },
+        .{ .danger = .{ 14, 4, 2 }, .around = "10", .own = "10" },
+        .{ .danger = .{ 8, 4, 2 }, .around = "5", .own = "5" },
+        .{ .danger = .{ 10, 4, 2 }, .around = "10", .own = "10" },
+        // An area across the line, with its larger part in the shallow water.
+        .{ .danger = .{ 7, 4, 4 }, .around = "10", .own = "5" },
+        .{ .danger = .{ 19, 4, 4 }, .around = "10", .own = "5" },
+        // An area that is a depth area, and one that covers a depth area.
+        .{ .danger = .{ 10, 0, 10 }, .around = "10", .own = "10" },
+        .{ .danger = .{ 9, -1, 12 }, .around = "10", .own = "5" },
+        // An area that is partly in water with no survey.
+        .{ .danger = .{ 29, 4, 2 }, .around = "5", .own = "-15" },
+        .{ .danger = .{ 34, 4, 2 }, .around = "0", .own = "-15" },
+        // A danger in no charted water.
+        .{ .danger = .{ 50, 4, 2 }, .around = null, .own = "-15" },
     };
-    var parts_a = [_][]s57.LonLat{ring_a[0..]};
-    var parts_b = [_][]s57.LonLat{ring_b[0..]};
-    const areas = [_]DepthArea{
-        .{ .drval1 = 10, .has_drval1 = true, .rings = parts_a[0..], .min_lon = 0, .min_lat = 0, .max_lon = 10, .max_lat = 10 },
-        .{ .drval1 = 3, .has_drval1 = true, .rings = parts_b[0..], .min_lon = 2, .min_lat = 2, .max_lon = 8, .max_lat = 8 },
-    };
-    const idx = DepthIndex{ .areas = &areas };
+    for (cases, 0..) |c, n| {
+        errdefer std.debug.print("case {d}\n", .{n});
+        var arena = std.heap.ArenaAllocator.init(t.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        const cell = try squaresCell(a, &.{
+            .{ .objl = wreck, .x = c.danger[0], .y = c.danger[1], .size = c.danger[2], .attrs = &.{
+                .{ .code = s57.ATTR_CATWRK, .value = "2" },
+                .{ .code = s57.ATTR_WATLEV, .value = "3" },
+                .{ .code = s57.ATTR_EXPSOU, .value = "1" },
+            } },
+            .{ .objl = depare, .x = 0, .y = 0, .size = 10, .attrs = &d5 },
+            .{ .objl = depare, .x = 10, .y = 0, .size = 10, .attrs = &d10 },
+            .{ .objl = depare, .x = 20, .y = 0, .size = 10, .attrs = &d5 },
+            .{ .objl = 154, .x = 30, .y = 0, .size = 10 },
+        });
+        const root = (try adaptCell(a, &cell))[0].root.resolve("").?;
+        const around = root.simpleValue("surroundingDepth");
+        if (c.around) |d| try t.expectEqualStrings(d, around.?) else try t.expect(around == null);
+        try t.expectEqualStrings(c.own, root.simpleValue("defaultClearanceDepth").?);
+    }
+}
 
-    // (5,5) is inside BOTH areas -> shoalest (smallest) DRVAL1 = 3.
-    try t.expectEqual(@as(f64, 3), idx.shoalestDrval1(5, 5).?);
-    // (1,1) is inside only the larger area A (DRVAL1 10).
-    try t.expectEqual(@as(f64, 10), idx.shoalestDrval1(1, 1).?);
-    // (20,20) is outside every area -> no containing depth area (depth unknown).
-    try t.expect(idx.shoalestDrval1(20, 20) == null);
-    // An area without a known DRVAL1 doesn't satisfy the lookup.
-    const no_drval = [_]DepthArea{
-        .{ .drval1 = 0, .has_drval1 = false, .rings = parts_a[0..], .min_lon = 0, .min_lat = 0, .max_lon = 10, .max_lat = 10 },
-    };
-    const idx2 = DepthIndex{ .areas = &no_drval };
-    try t.expect(idx2.shoalestDrval1(5, 5) == null);
+test "a line danger lies on the water that it goes through or along" {
+    const t = std.testing;
+    var ring = [_]s57.LonLat{ s57.LonLat.init(0, 0), s57.LonLat.init(10, 0), s57.LonLat.init(10, 10), s57.LonLat.init(0, 10), s57.LonLat.init(0, 0) };
+    var rings = [_][]s57.LonLat{&ring};
+    const area = DepthArea{ .drval1 = 5, .has_drval1 = true, .rings = &rings, .min_lon = 0, .min_lat = 0, .max_lon = 10, .max_lat = 10 };
+    const Case = struct { line: [3][2]f64, on: bool };
+    for ([_]Case{
+        .{ .line = .{ .{ 2, 2 }, .{ 4, 4 }, .{ 6, 2 } }, .on = true },
+        // Both ends are outside, and the middle goes through.
+        .{ .line = .{ .{ -5, 5 }, .{ -4, 5 }, .{ 15, 6 } }, .on = true },
+        .{ .line = .{ .{ -5, 5 }, .{ -3, 6 }, .{ -1, 5 } }, .on = false },
+        // Along the boundary, and beside the bounds of the area.
+        .{ .line = .{ .{ 10, -5 }, .{ 10, 5 }, .{ 10, 15 } }, .on = true },
+        .{ .line = .{ .{ 9, -5 }, .{ 12, -1 }, .{ 15, 5 } }, .on = false },
+    }, 0..) |c, n| {
+        errdefer std.debug.print("case {d}\n", .{n});
+        var line: [3]s57.LonLat = undefined;
+        for (c.line, &line) |p, *q| q.* = s57.LonLat.init(p[0], p[1]);
+        var parts = [_][]s57.LonLat{&line};
+        try t.expectEqual(c.on, try liesOn(t.allocator, .{ .line = &parts }, area));
+    }
 }
 
 test "a danger with no sounding has the clearance depth of its attributes" {
@@ -2190,7 +2413,7 @@ test "a danger with no sounding has the clearance depth of its attributes" {
         cat: []const u8 = "", // CATWRK or CATOBS
         watlev: []const u8 = "",
         expsou: []const u8 = "",
-        /// DRVAL1 of the depth area below the danger. Null: the danger is in no depth area.
+        /// DRVAL1 of the depth area below the danger. Null: the area has none.
         drval1: ?[]const u8 = "30",
         want: []const u8,
     };
@@ -2283,7 +2506,7 @@ test "a danger with no sounding has the clearance depth of its attributes" {
         try t.expectEqualStrings(c.want, root.simpleValue("defaultClearanceDepth").?);
         // The depth of the water around the danger does not depend on the danger.
         const around = root.simpleValue("surroundingDepth");
-        if (c.drval1) |d| try t.expectEqualStrings(d, around.?) else try t.expect(around == null);
+        try t.expectEqualStrings(c.drval1 orelse "0", around.?);
     }
 }
 
