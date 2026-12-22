@@ -1,0 +1,50 @@
+# The widget paths of the symbology app. The tests use these variables,
+# never a path in their own text, so a move of a widget changes this file
+# only. The host runs this file before harness.tcl.
+
+namespace eval paths {
+    # The header.
+    variable header .hdr
+    variable name .hdr.brand.name
+    variable version .hdr.brand.version
+    variable tabs .hdr.tabs
+    variable modes .hdr.mode
+    variable search .hdr.search
+    variable palette .hdr.palette
+    variable mariner .hdr.mariner
+    variable help .hdr.help
+    variable menu .menubar
+    variable view .menubar.view
+
+    # The body.
+    variable body .body
+    variable browse .body.browse
+    variable browsenote .body.browse.empty.note
+    variable split .body.split
+    variable detail .body.detail
+    variable detailid .body.detail.head.id
+    variable detaildesc .body.detail.head.desc
+    variable pages .body.detail.pages
+    variable detailnote .body.detail.empty.note
+    variable drawer .body.detail.drawer
+
+    # The status bar.
+    variable status .status
+    variable statustext .status.text
+    variable statuscall .status.call
+}
+
+# The tab of a mode tab, such as "patterns", in the tab list.
+proc paths::tab {name} {
+    return $paths::tabs.$name
+}
+
+# The button of a palette: day, dusk, or night.
+proc paths::palette {name} {
+    return $paths::palette.$name
+}
+
+# The page of the detail: drawing, grounds, charts, or data.
+proc paths::page {name} {
+    return $paths::pages.$name
+}
