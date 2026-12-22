@@ -849,8 +849,7 @@ pub const GpuSurface = struct {
         if (!self.settings.show_inform_callouts and std.mem.eql(u8, name, "INFORM01")) return;
         var eff = name;
         if (danger_depth) |dd| {
-            const sc = self.eff_safety orelse self.settings.safety_contour;
-            eff = if (dd > sc) "DANGER02" else "DANGER01";
+            eff = if (dd > self.settings.safety_depth) "DANGER02" else "DANGER01";
         }
         const s = store.get(eff) orelse return;
         try self.emitSprite(.symbol, eff, s, at, rot_deg, scale, self.refDev(), rot_north);

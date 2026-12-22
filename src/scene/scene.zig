@@ -720,7 +720,7 @@ pub const TileSurface = struct {
         if (danger_depth) |depth| {
             // OBSTRN07/WRECKS05 picked DANGER01 (shallow) vs 02 (deep) against the
             // BAKE-TIME safety depth; normalize to DANGER01 + danger_depth/sym_deep
-            // so the style swaps live against the mariner's safety contour.
+            // so the style swaps live against the mariner's safety depth.
             try props.append(s.a, .{ .key = "symbol_name", .value = .{ .string = "DANGER01" } });
             try props.append(s.a, .{ .key = "danger_depth", .value = .{ .double = depth } });
             try props.append(s.a, .{ .key = "sym_deep", .value = .{ .string = "DANGER02" } });

@@ -415,12 +415,12 @@ pub const PixelSurface = struct {
         // show_inform_callouts (mariner.zig); mirror it here like the vector
         // surface does, so all three portrayal paths agree.
         if (!self.settings.show_inform_callouts and std.mem.eql(u8, name, "INFORM01")) return;
-        // Live danger swap (mirrors mariner.pointSymbolImage): a danger lying
-        // DEEPER than the mariner's safety contour draws the subdued DANGER02.
+        // Live danger swap (mirrors mariner.pointSymbolImage): a danger
+        // below the mariner's safety depth draws the subdued DANGER02
+        // (OBSTRN07, WRECKS05).
         var eff = name;
         if (danger_depth) |dd| {
-            const sc = self.eff_safety orelse self.settings.safety_contour;
-            eff = if (dd > sc) "DANGER02" else "DANGER01";
+            eff = if (dd > self.settings.safety_depth) "DANGER02" else "DANGER01";
         }
         const s = store.get(eff) orelse return; // unknown glyph: skip (the tile
         // path shows QUESMRK1 for unmapped CLASSES; an unmapped symbol NAME is
@@ -996,7 +996,7 @@ test "drawSymbol: pivot/scale/rotate transform, even-odd fill, danger swap, soun
     try std.testing.expectApproxEqAbs(@as(f32, 128 + 2.835), fill.rings[0][0].x, 1e-2);
     try std.testing.expectApproxEqAbs(@as(f32, 128 - 2.835), fill.rings[0][0].y, 1e-2);
 
-    // Danger swap: deeper than the (default 10 m) safety contour -> DANGER02.
+    // Danger swap: deeper than the (default 10 m) safety depth -> DANGER02.
     try surf.beginFeature(&meta);
     try surf.drawSymbol("DANGER01", .{ .x = 10, .y = 10 }, 0, sndfrm.SYMBOL_SCALE, false, .point, 15.0);
     try surf.drawSymbol("DANGER01", .{ .x = 10, .y = 10 }, 0, sndfrm.SYMBOL_SCALE, false, .point, 5.0);

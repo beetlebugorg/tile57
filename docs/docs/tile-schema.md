@@ -137,7 +137,7 @@ One symbol at a point, such as a buoy or a beacon.
 | `rotation_deg` | number | The rotation in degrees. |
 | `rot_north` | int | `1` keeps the symbol north-up, for line-placed and point symbols. |
 | `scale` | number | The scale factor. |
-| `danger_depth`, `sym_deep` | number, string | The depth of an isolated danger, and the symbol for deep water. The style uses them to select DANGER01 or DANGER02. |
+| `danger_depth`, `sym_deep` | number, string | The sounding of a danger, and the symbol for a sounding below the safety depth. The style uses them to select DANGER01 or DANGER02. |
 
 ### soundings
 

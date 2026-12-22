@@ -60,7 +60,7 @@ The mariner sets four depths, in meters:
 | `shallow_contour` | `--shallow` | 2 | The border between the shallow and the very shallow water colors. |
 | `safety_contour` | `--safety` | 10 | The safety contour: a thick line, and the border between the safe and the unsafe water colors. |
 | `deep_contour` | `--deep` | 30 | The border between the medium and the deep water colors. |
-| `safety_depth` | `--safety-depth` | 10 | The depth at which a sounding changes from bold (shallower) to faint (deeper). |
+| `safety_depth` | `--safety-depth` | 10 | The depth at which a sounding changes from bold (shallower) to faint (deeper), and the symbol of a danger from DANGER01 to DANGER02. |
 
 `four_shade_water` (default on) uses four water colors. `depth_unit` sets meters or feet (`--feet`). This render has the safety contour at 5 m and depths in feet:
 

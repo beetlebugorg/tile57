@@ -503,7 +503,7 @@ pub fn soundingsIconImage(b: B, m: *const Settings) !Value {
     });
 }
 
-// OBSTRN06/WRECKS05: a danger symbol deeper than the live safety contour swaps to
+// OBSTRN07/WRECKS05: a danger symbol deeper than the live safety depth swaps to
 // the less-prominent DANGER02 (sym_deep). The image name is the S-101 symbol ID.
 //
 // A depth-contour label rides this layer too, as the composed SAFCON glyph run
@@ -520,7 +520,7 @@ pub fn pointSymbolImage(b: B, m: *const Settings) !Value {
         try b.arr(&.{
             b.s("all"),
             try b.arr(&.{ b.s("has"), b.s("sym_deep") }),
-            try b.arr(&.{ b.s(">"), try b.coalesce(try b.get("danger_depth"), b.int(0)), try b.flt(m.safety_contour) }),
+            try b.arr(&.{ b.s(">"), try b.coalesce(try b.get("danger_depth"), b.int(0)), try b.flt(m.safety_depth) }),
         }),
         try b.get("sym_deep"),
         try b.get("symbol_name"),
