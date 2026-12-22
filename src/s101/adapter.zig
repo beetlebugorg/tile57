@@ -149,11 +149,10 @@ pub const Adapted = struct {
     points: []const [3]f64 = &.{},
 };
 
-// --- Derived depth attributes (S-52 DEPVAL) --------------------------------
-// Under/awash dangers (Obstruction/Wreck/UnderwaterAwashRock) of unknown depth
-// make OBSTRN07/WRECKS05 error ("arithmetic on a nil Value") because they hard-
-// require a depth. The danger inherits the shoalest DRVAL1 of the DEPARE/DRGARE it
-// lies in. Port of internal/engine/portrayal/s101depth.go (DepthIndex/DerivedAttrs).
+// --- Derived depth attributes (S-52 PresLib 13.2.3 and 13.2.19) ------------
+// OBSTRN07 and WRECKS05 need a depth for each danger. A danger with no VALSOU has
+// defaultClearanceDepth, which S-57 does not have, so it is derived here from the
+// attributes of the danger and the DRVAL1 of the DEPARE/DRGARE that it is in.
 
 const DepthArea = struct {
     drval1: f64,
@@ -290,6 +289,38 @@ fn isDangerCode(code: []const u8) bool {
     return std.mem.eql(u8, code, "Obstruction") or
         std.mem.eql(u8, code, "Wreck") or
         std.mem.eql(u8, code, "UnderwaterAwashRock");
+}
+
+/// The depth that stands for the unknown depth of a danger. S-57 has no attribute for
+/// it, so it has the values of S-101 DCEG 30.1. They follow S-52 PresLib 13.2.3
+/// (DEPVAL02), 13.2.5 (OBSTRN07), and 13.2.20 (WRECKS05). `least_depth` is the DRVAL1
+/// of the depth area below the danger, or null when that is unknown.
+///
+/// The least depth stands for the danger only when the chart says that the danger is
+/// always under water (WATLEV 3) and is not shoaler than the depth area (EXPSOU 1 or
+/// 3). A missing EXPSOU says nothing about the danger. Each other case has a fail-safe
+/// value of 0.1 m or less, so the danger is shoaler than the safety contour. The
+/// exception is a non-dangerous wreck, which has at least 20.1 m of water over it.
+/// (S-52 has 0.01 m where S-101 has 0.1 m. S-101 depths have steps of 0.1 m.)
+fn defaultClearanceDepth(code: []const u8, f: s57.Feature, least_depth: ?f64) f64 {
+    const watlev = firstListVal(attrTrim(f, s57.ATTR_WATLEV));
+    const expsou = firstListVal(attrTrim(f, s57.ATTR_EXPSOU));
+    if (least_depth) |d| {
+        if (watlev == 3 and (expsou == 1 or expsou == 3)) return d;
+    }
+
+    if (std.mem.eql(u8, code, "Wreck")) {
+        const catwrk = attrTrim(f, s57.ATTR_CATWRK);
+        if (catwrk.len == 0) return if (watlev == 3 or watlev == 5) 0 else -15;
+        if (firstListVal(catwrk) != 1) return -15;
+        // The wreck is not dangerous. In deep water it can rise 66 m from the seabed.
+        const over_wreck = (least_depth orelse 0) - 66;
+        return @max(20.1, @round(over_wreck * 100) / 100);
+    }
+
+    const foul_area = std.mem.eql(u8, code, "Obstruction") and firstListVal(attrTrim(f, s57.ATTR_CATOBS)) == 6;
+    if (foul_area or watlev == 3) return 0.1;
+    return if (watlev == 5) 0 else -15;
 }
 
 // S-101 structure classes whose rule branches on feature.inTheWater (a producer-
@@ -1321,19 +1352,17 @@ pub fn adaptCell(a: std.mem.Allocator, cell: *const s57.Cell) ![]Adapted {
             if (valnmr >= 10.0) try attrs.append(a, .{ .name = "majorLight", .value = "true" });
         }
 
-        // Derived depth attributes for under/awash dangers (S-52 DEPVAL): supply
-        // defaultClearanceDepth ALWAYS (else the rule errors on a nil depth) and
-        // surroundingDepth ONLY when the danger sits in a depth area (its absence
-        // keeps UDWHAZ05's conservative "unknown surrounding => dangerous" branch).
+        // Derived depth attributes of a danger: defaultClearanceDepth ALWAYS (else the
+        // rule errors on a nil depth) and surroundingDepth ONLY when the danger sits in
+        // a depth area (its absence keeps UDWHAZ05's conservative "unknown surrounding
+        // => dangerous" branch). The rules read VALSOU before defaultClearanceDepth.
         if (isDangerCode(code)) {
-            var clearance: f64 = 0;
-            if (representativePoint(a, cell, f)) |pt| {
-                if (depth_index.shoalestDrval1(pt.lon(), pt.lat())) |d| {
-                    clearance = d;
-                    try attrs.append(a, .{ .name = "surroundingDepth", .value = try fmtFloat(a, d) });
-                }
-            }
-            try attrs.append(a, .{ .name = "defaultClearanceDepth", .value = try fmtFloat(a, clearance) });
+            const least_depth: ?f64 = if (representativePoint(a, cell, f)) |pt|
+                depth_index.shoalestDrval1(pt.lon(), pt.lat())
+            else
+                null;
+            if (least_depth) |d| try attrs.append(a, .{ .name = "surroundingDepth", .value = try fmtFloat(a, d) });
+            try attrs.append(a, .{ .name = "defaultClearanceDepth", .value = try fmtFloat(a, defaultClearanceDepth(code, f, least_depth)) });
         }
 
         // Low-accuracy geometry (QUAPOS): expose the per-feature aggregate as the
@@ -2151,6 +2180,110 @@ test "DepthIndex shoalest DRVAL1 lookup" {
     };
     const idx2 = DepthIndex{ .areas = &no_drval };
     try t.expect(idx2.shoalestDrval1(5, 5) == null);
+}
+
+test "a danger with no sounding has the clearance depth of its attributes" {
+    const t = std.testing;
+    const Case = struct {
+        objl: u16, // 159 WRECKS, 86 OBSTRN, 153 UWTROC
+        cat: []const u8 = "", // CATWRK or CATOBS
+        watlev: []const u8 = "",
+        expsou: []const u8 = "",
+        /// DRVAL1 of the depth area below the danger. Null: the danger is in no depth area.
+        drval1: ?[]const u8 = "30",
+        want: []const u8,
+    };
+    const cases = [_]Case{
+        // The depth area gives the depth only with WATLEV 3 and EXPSOU 1 or 3.
+        .{ .objl = 159, .cat = "2", .watlev = "3", .expsou = "1", .want = "30" },
+        .{ .objl = 159, .cat = "1", .watlev = "3", .expsou = "3", .want = "30" },
+        .{ .objl = 86, .watlev = "3", .expsou = "1", .want = "30" },
+        .{ .objl = 153, .watlev = "3", .expsou = "3", .want = "30" },
+        .{ .objl = 159, .cat = "2", .watlev = "3", .expsou = "2", .want = "-15" },
+        .{ .objl = 159, .cat = "2", .watlev = "5", .expsou = "1", .want = "-15" },
+        .{ .objl = 159, .cat = "2", .watlev = "3", .expsou = "1", .drval1 = null, .want = "-15" },
+        .{ .objl = 86, .watlev = "3", .expsou = "2", .want = "0.1" },
+        .{ .objl = 153, .watlev = "3", .expsou = "1", .drval1 = null, .want = "0.1" },
+        // A wreck that is dangerous, or that shows its masts or its hull.
+        .{ .objl = 159, .cat = "2", .watlev = "3", .want = "-15" },
+        .{ .objl = 159, .cat = "2", .want = "-15" },
+        .{ .objl = 159, .cat = "4", .watlev = "2", .want = "-15" },
+        .{ .objl = 159, .cat = "5", .watlev = "2", .want = "-15" },
+        // A non-dangerous wreck: 20.1 m, or 66 m above the seabed in deep water.
+        .{ .objl = 159, .cat = "1", .watlev = "3", .want = "20.1" },
+        .{ .objl = 159, .cat = "1", .watlev = "3", .drval1 = "5", .want = "20.1" },
+        .{ .objl = 159, .cat = "1", .watlev = "3", .drval1 = "100.3", .want = "34.3" },
+        .{ .objl = 159, .cat = "1", .watlev = "3", .drval1 = null, .want = "20.1" },
+        // A wreck with no category.
+        .{ .objl = 159, .watlev = "3", .want = "0" },
+        .{ .objl = 159, .watlev = "5", .want = "0" },
+        .{ .objl = 159, .watlev = "4", .want = "-15" },
+        .{ .objl = 159, .want = "-15" },
+        // Obstructions and rocks.
+        .{ .objl = 86, .cat = "6", .want = "0.1" },
+        .{ .objl = 86, .watlev = "3", .want = "0.1" },
+        .{ .objl = 86, .watlev = "5", .want = "0" },
+        .{ .objl = 86, .watlev = "4", .want = "-15" },
+        .{ .objl = 86, .want = "-15" },
+        .{ .objl = 153, .watlev = "3", .want = "0.1" },
+        .{ .objl = 153, .watlev = "5", .want = "0" },
+        .{ .objl = 153, .watlev = "4", .want = "-15" },
+        .{ .objl = 153, .want = "-15" },
+    };
+    for (cases, 0..) |c, n| {
+        errdefer std.debug.print("case {d}\n", .{n});
+        var arena = std.heap.ArenaAllocator.init(t.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+
+        // A triangle A(0,0) B(10,0) C(5,10) is the depth area. The danger is at (5,3).
+        var nodes = std.AutoHashMap(u64, s57.LonLat).init(a);
+        try nodes.put((@as(u64, s57.RCNM_VC) << 32) | 1, s57.LonLat.init(0, 0));
+        try nodes.put((@as(u64, s57.RCNM_VC) << 32) | 2, s57.LonLat.init(10, 0));
+        try nodes.put((@as(u64, s57.RCNM_VC) << 32) | 3, s57.LonLat.init(5, 10));
+        try nodes.put((@as(u64, s57.RCNM_VI) << 32) | 100, s57.LonLat.init(5, 3));
+        var vecs = [_]s57.VectorRecord{
+            .{ .rcnm = s57.RCNM_VE, .rcid = 10, .points = &.{}, .soundings = &.{}, .begin_node = 1, .end_node = 2 },
+            .{ .rcnm = s57.RCNM_VE, .rcid = 11, .points = &.{}, .soundings = &.{}, .begin_node = 2, .end_node = 3 },
+            .{ .rcnm = s57.RCNM_VE, .rcid = 12, .points = &.{}, .soundings = &.{}, .begin_node = 3, .end_node = 1 },
+        };
+        var edges = std.AutoHashMap(u32, usize).init(a);
+        for ([_]u32{ 10, 11, 12 }, 0..) |id, i| try edges.put(id, i);
+        const area_refs = [_]s57.SpatialRef{
+            .{ .name = .{ .rcnm = s57.RCNM_VE, .rcid = 10 }, .ornt = 1 },
+            .{ .name = .{ .rcnm = s57.RCNM_VE, .rcid = 11 }, .ornt = 1 },
+            .{ .name = .{ .rcnm = s57.RCNM_VE, .rcid = 12 }, .ornt = 1 },
+        };
+        const danger_refs = [_]s57.SpatialRef{.{ .name = .{ .rcnm = s57.RCNM_VI, .rcid = 100 }, .ornt = 255 }};
+
+        const area_attrs = [_]s57.Attr{.{ .code = s57.ATTR_DRVAL1, .value = c.drval1 orelse "" }};
+        var danger_attrs = std.ArrayList(s57.Attr).empty;
+        const cat_code: u16 = if (c.objl == 159) s57.ATTR_CATWRK else s57.ATTR_CATOBS;
+        if (c.cat.len > 0) try danger_attrs.append(a, .{ .code = cat_code, .value = c.cat });
+        if (c.watlev.len > 0) try danger_attrs.append(a, .{ .code = s57.ATTR_WATLEV, .value = c.watlev });
+        if (c.expsou.len > 0) try danger_attrs.append(a, .{ .code = s57.ATTR_EXPSOU, .value = c.expsou });
+        const feats = [_]s57.Feature{
+            .{ .rcnm = 100, .rcid = 1, .prim = 1, .objl = c.objl, .refs = &danger_refs, .attrs = danger_attrs.items },
+            .{ .rcnm = 100, .rcid = 2, .prim = 3, .objl = 42, .refs = &area_refs, .attrs = &area_attrs }, // DEPARE
+        };
+        var cell = s57.Cell{
+            .params = .{},
+            .vectors = &vecs,
+            .features = &feats,
+            .nodes = nodes,
+            .edges = edges,
+            .sounding_vecs = std.AutoHashMap(u64, usize).init(a),
+            .arena = std.heap.ArenaAllocator.init(t.allocator),
+        };
+        defer cell.arena.deinit();
+
+        const adapted = try adaptCell(a, &cell);
+        const root = adapted[0].root.resolve("").?;
+        try t.expectEqualStrings(c.want, root.simpleValue("defaultClearanceDepth").?);
+        // The depth of the water around the danger does not depend on the danger.
+        const around = root.simpleValue("surroundingDepth");
+        if (c.drval1) |d| try t.expectEqualStrings(d, around.?) else try t.expect(around == null);
+    }
 }
 
 test "inTheWater predicate: containsPoint over water and land indices" {

@@ -539,6 +539,9 @@ pub const VectorRecord = struct {
 pub const ATTR_DRVAL1: u16 = 87;
 pub const ATTR_DRVAL2: u16 = 88;
 pub const ATTR_VALSOU: u16 = 179;
+pub const ATTR_CATWRK: u16 = 71; // category of wreck (1 non-dangerous) -> defaultClearanceDepth
+pub const ATTR_EXPSOU: u16 = 93; // exposition of sounding against the depth area -> defaultClearanceDepth
+pub const ATTR_WATLEV: u16 = 187; // water level effect -> defaultClearanceDepth
 pub const ATTR_VALDCO: u16 = 174;
 pub const ATTR_QUASOU: u16 = 125; // quality of sounding measurement -> SNDFRM04 low-accuracy ring (3,4,5,8,9)
 pub const ATTR_TECSOU: u16 = 156; // technique of sounding measurement -> SNDFRM04 swept B1 (4,18)
@@ -588,7 +591,7 @@ pub const ATTR_BOYSHP: u16 = 4; // buoy shape
 pub const ATTR_CATACH: u16 = 8; // category of anchorage (8 = small craft mooring -> MooringArea)
 pub const ATTR_CATDIS: u16 = 21; // category of distance mark -> distanceMarkVisible
 pub const ATTR_CATLMK: u16 = 35; // category of landmark (19 = windmotor -> WindTurbine)
-pub const ATTR_CATOBS: u16 = 42; // category of obstruction (7 = foul ground -> FoulGround)
+pub const ATTR_CATOBS: u16 = 42; // category of obstruction (6 = foul area -> defaultClearanceDepth, 7 = foul ground -> FoulGround)
 pub const ATTR_CATSPM: u16 = 66; // category of special purpose mark
 pub const ATTR_CATWED: u16 = 70; // category of weed/kelp (3 = sea grass -> Seagrass)
 pub const ATTR_COLPAT: u16 = 76; // colour pattern
