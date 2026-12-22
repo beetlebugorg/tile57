@@ -332,6 +332,15 @@ pub fn contourLabelColor(b: B, scheme: Scheme, palette: *const ObjectMap) !Value
 
 // ---- depth shading (SEABED01) ----------------------------------------------
 
+/// A contour of the mariner as the depth tests of the tiles compare it. The
+/// tiles have `drval1` and `drval2` as 32-bit floats, so the contour is rounded
+/// the same way. Without it a depth of 3.6 m reads as 3.5999999, and an area
+/// from 3.6 m is not as deep as a contour of 3.6 m.
+pub fn tileDepth(x: f64) f64 {
+    if (!std.math.isFinite(x)) return x;
+    return @as(f32, @floatCast(x));
+}
+
 // DRVAL1/DRVAL2 vs the mariner's contours -> a depth colour token. Deepest band
 // first (first match in a `case` wins). `>= X && > X` on both bounds per spec.
 pub fn seabedTokenExpr(b: B, m: *const Settings) !Value {
@@ -339,8 +348,8 @@ pub fn seabedTokenExpr(b: B, m: *const Settings) !Value {
     const d2 = try b.coalesce(try b.get("drval2"), b.int(0));
     const band = struct {
         fn make(bb: B, dd1: Value, dd2: Value, x: f64) !Value {
-            const ge = try bb.arr(&.{ bb.s(">="), dd1, try bb.flt(x) });
-            const gt = try bb.arr(&.{ bb.s(">"), dd2, try bb.flt(x) });
+            const ge = try bb.arr(&.{ bb.s(">="), dd1, try bb.flt(tileDepth(x)) });
+            const gt = try bb.arr(&.{ bb.s(">"), dd2, try bb.flt(tileDepth(x)) });
             return bb.arr(&.{ bb.s("all"), ge, gt });
         }
     }.make;
@@ -381,8 +390,8 @@ pub fn seabedShallowFilter(b: B, m: *const Settings) !Value {
     const d2 = try b.coalesce(try b.get("drval2"), b.int(0));
     const safe = try b.arr(&.{
         b.s("all"),
-        try b.arr(&.{ b.s(">="), d1, try b.flt(m.safety_contour) }),
-        try b.arr(&.{ b.s(">"), d2, try b.flt(m.safety_contour) }),
+        try b.arr(&.{ b.s(">="), d1, try b.flt(tileDepth(m.safety_contour)) }),
+        try b.arr(&.{ b.s(">"), d2, try b.flt(tileDepth(m.safety_contour)) }),
     });
     return b.arr(&.{
         b.s("all"),

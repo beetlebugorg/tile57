@@ -381,10 +381,14 @@ pub const Surface = struct {
     /// scanned per TILE: a tile holding only a drval1=0 depth area (open sound,
     /// contours all in the neighbouring tiles) would snap safety to 0 and paint
     /// every fill DEPMD, one tile-shaped box of wrong shade.
+    ///
+    /// The depths of the areas in a tile are 32-bit floats, so the test is at
+    /// that precision: an area from 1.8 m is a rung for a contour of 1.8 m.
     pub fn effectiveSafety(safety: f64, ladder: []const f64) f64 {
+        const want: f32 = @floatCast(safety);
         var next: ?f64 = null;
         for (ladder) |v| {
-            if (v >= safety and (next == null or v < next.?)) next = v;
+            if (@as(f32, @floatCast(v)) >= want and (next == null or v < next.?)) next = v;
         }
         return next orelse safety;
     }
@@ -459,6 +463,9 @@ test "effectiveSafety: next-deeper snap, never shallower, empty ladder" {
     try t.expectEqual(@as(f64, 10), Surface.effectiveSafety(10, &.{0}));
     // no ladder -> the mariner's own value
     try t.expectEqual(@as(f64, 7), Surface.effectiveSafety(7, &.{}));
+    // A rung from a 32-bit depth of a tile: 1.8 there is below 1.8.
+    const rung: f64 = @as(f32, 1.8);
+    try t.expectEqual(rung, Surface.effectiveSafety(1.8, &.{ rung, 3.6 }));
 }
 
 test "a NaN or infinite transparency reads as opaque" {

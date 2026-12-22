@@ -111,7 +111,8 @@ pub fn seabedToken(d: rs.DepthRange, m: *const Settings) []const u8 {
     const d2: f64 = d.d2;
     const band = struct {
         fn at(dd1: f64, dd2: f64, x: f64) bool {
-            return dd1 >= x and dd2 > x;
+            const c = mariner.tileDepth(x);
+            return dd1 >= c and dd2 > c;
         }
     }.at;
     if (!m.four_shade_water) {
@@ -138,7 +139,8 @@ pub fn seabedToken(d: rs.DepthRange, m: *const Settings) []const u8 {
 pub fn seabedShallow(d: rs.DepthRange, m: *const Settings) bool {
     const d1: f64 = d.d1;
     const d2: f64 = d.d2;
-    return !(d1 >= m.safety_contour and d2 > m.safety_contour);
+    const safety = mariner.tileDepth(m.safety_contour);
+    return !(d1 >= safety and d2 > safety);
 }
 
 // ---- display gates ----------------------------------------------------------
@@ -357,6 +359,12 @@ test "seabedToken mirrors mariner.seabedTokenExpr" {
     const shoal = Settings{ .shallow_contour = 2, .safety_contour = 5, .deep_contour = 10 };
     try std.testing.expectEqualStrings("DEPDW", seabedToken(dr(12, 20), &shoal));
     try std.testing.expectEqualStrings("DEPMD", seabedToken(dr(12, 20), &four));
+    // The depths of a tile are 32-bit floats, and 3.6 and 1.8 are below their
+    // values there. An area is still as deep as a contour of its own DRVAL1.
+    const fathoms = Settings{ .shallow_contour = 1.8, .safety_contour = 3.6, .deep_contour = 9.1 };
+    try std.testing.expectEqualStrings("DEPMS", seabedToken(dr(1.8, 3.6), &fathoms));
+    try std.testing.expectEqualStrings("DEPMD", seabedToken(dr(3.6, 5.4), &fathoms));
+    try std.testing.expectEqualStrings("DEPDW", seabedToken(dr(9.1, 18.2), &fathoms));
 }
 
 // Evaluates the small expression subset of mariner.seabedShallowFilter
@@ -392,11 +400,11 @@ test "seabedShallow agrees with mariner.seabedShallowFilter" {
     defer arena.deinit();
     const b = mariner.B{ .a = arena.allocator() };
     const cases = [_]struct { d1: f32, d2: f32 }{
-        .{ .d1 = 0, .d2 = 2 },    .{ .d1 = 2, .d2 = 10 }, .{ .d1 = 5, .d2 = 10 },
-        .{ .d1 = 10, .d2 = 20 },  .{ .d1 = 9, .d2 = 12 }, .{ .d1 = -2, .d2 = 0 },
-        .{ .d1 = 30, .d2 = 100 },
+        .{ .d1 = 0, .d2 = 2 },    .{ .d1 = 2, .d2 = 10 },    .{ .d1 = 5, .d2 = 10 },
+        .{ .d1 = 10, .d2 = 20 },  .{ .d1 = 9, .d2 = 12 },    .{ .d1 = -2, .d2 = 0 },
+        .{ .d1 = 30, .d2 = 100 }, .{ .d1 = 3.6, .d2 = 5.4 },
     };
-    for ([_]f64{ 3, 10, 30 }) |safety| {
+    for ([_]f64{ 3, 3.6, 10, 30 }) |safety| {
         const m = Settings{ .safety_contour = safety };
         const f = try mariner.seabedShallowFilter(b, &m);
         for (cases) |c| {
@@ -408,6 +416,11 @@ test "seabedShallow agrees with mariner.seabedShallowFilter" {
     const ten = Settings{ .safety_contour = 10 };
     try std.testing.expect(!seabedShallow(.{ .d1 = 10, .d2 = 20 }, &ten));
     try std.testing.expect(seabedShallow(.{ .d1 = 9, .d2 = 12 }, &ten));
+    // 3.6 m as a 32-bit float is below 3.6: the area from 3.6 m is still safe
+    // water for a contour of 3.6 m.
+    const fathoms = Settings{ .safety_contour = 3.6 };
+    try std.testing.expect(!seabedShallow(.{ .d1 = 3.6, .d2 = 5.4 }, &fathoms));
+    try std.testing.expect(evalShallow(try mariner.seabedShallowFilter(b, &fathoms), @as(f32, 3.6), @as(f32, 5.4)) == 0);
 }
 
 test "categoryVisible mirrors mariner.categoryFilter" {
