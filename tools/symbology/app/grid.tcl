@@ -291,6 +291,30 @@ proc symbology::grid::palette {path args} {
     return
 }
 
+# A new pixel ratio, for a screen of another density: each picture is drawn
+# again.
+proc symbology::grid::ratio {path r} {
+    variable S
+    variable T
+    variable O
+    Check $path
+    if {$r == $S($path,ratio)} return
+    set S($path,ratio) $r
+    array unset O $path,*
+    lassign [Px $path] w h
+    # A new image of the same name has no size of the old one.
+    image create photo $S($path,blank) -width $w -height $h -density $r
+    image create photo $S($path,tmp) -density $r
+    Blank $path
+    foreach id $S($path,ids) {
+        image create photo $T($path,$id) -density $r
+        $path.t_$id configure -image $S($path,blank)
+    }
+    set S($path,stats) [dict create start [clock microseconds] first {} all {} empty 0 error {}]
+    incr S($path,gen)
+    Schedule $path
+}
+
 proc symbology::grid::filter {path args} {
     variable S
     variable P

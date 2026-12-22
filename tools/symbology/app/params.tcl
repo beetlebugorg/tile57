@@ -38,7 +38,8 @@
 # This file is pure Tcl 8.6, with no Tk and no file I/O.
 
 namespace eval symbology::params {
-    namespace export table defaults clamp size need fit extent
+    namespace export table defaults clamp size need fit extent screen
+    variable screen 1
     namespace ensemble create
 
     # name label unit min max step default
@@ -95,11 +96,21 @@ proc symbology::params::Kind {kind} {
     return $kind
 }
 
+# The device px in one px of the screen, 1 to 4: the default pixel ratio, so
+# a picture is sharp. With N, it sets the value.
+proc symbology::params::screen {args} {
+    variable screen
+    if {[llength $args]} {set screen [expr {max(1, min(4, int(ceil([lindex $args 0] - 0.01))))}]}
+    return $screen
+}
+
 proc symbology::params::table {kind} {
     variable tables
+    variable screen
     set out {}
     foreach row [dict get $tables [Kind $kind]] {
         lassign $row name label unit min max step def
+        if {$name eq "ratio"} {set def $screen}
         lappend out [dict create name $name label $label unit $unit \
             min $min max $max step $step default $def]
     }

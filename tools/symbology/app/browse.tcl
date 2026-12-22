@@ -119,10 +119,19 @@ proc symbology::browse::Ensure {tab} {
     if {[winfo exists $w]} return
     set opts [list -palette [symbology::state::get palette] \
         -command [list symbology::browse::Listen $tab]]
-    if {$ns eq "symbology::grid"} {lappend opts -kind $kind}
+    if {$ns eq "symbology::grid"} {lappend opts -kind $kind -ratio [symbology::params screen]}
     ${ns}::create $w {*}$opts
     ${ns}::items $w [engine::list $kind]
     symbology::shell::mount browse $w $tab
+}
+
+# The lists draw their pictures at the density of the screen.
+proc symbology::browse::screen {} {
+    variable lists
+    dict for {tab spec} $lists {
+        lassign $spec kind w ns
+        if {$ns eq "symbology::grid" && [winfo exists $w]} {${ns}::ratio $w [symbology::params screen]}
+    }
 }
 
 # The calls of a list: "select ID", "open ID", and "copy ID".

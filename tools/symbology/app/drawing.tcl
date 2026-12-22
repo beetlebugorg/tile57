@@ -96,6 +96,17 @@ proc symbology::drawing::set {kind name v} {
     return [dict get $new $name]
 }
 
+# The window is on a screen of another density. A pixel ratio that the
+# person picked stays.
+proc symbology::drawing::screen {was now} {
+    variable params
+    dict for {kind d} $params {
+        if {[dict get $d ratio] == $was} {dict set params $kind ratio $now}
+    }
+    Fill
+    Changed
+}
+
 proc symbology::drawing::reset {kind} {
     variable params
     dict unset params $kind

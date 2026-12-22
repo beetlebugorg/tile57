@@ -252,3 +252,12 @@ test thumb-badge {
     equal [symbology::thumb badge 0.5] x0.5
     equal [symbology::thumb badge 0.02] x0.1
 }
+
+test params-screen {
+    # The default pixel ratio is that of the screen, a whole number.
+    symbology::params screen 1.5
+    equal [dict get [symbology::params defaults symbol] ratio] 2
+    equal [dict get [symbology::params defaults pattern] ratio] 2
+    symbology::params screen 1
+    equal [dict get [symbology::params defaults symbol] ratio] 1
+}

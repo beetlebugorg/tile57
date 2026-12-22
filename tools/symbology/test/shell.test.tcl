@@ -632,6 +632,12 @@ test shell-9.1 {only engine.tcl calls tile57::} -body {
     set bad
 } -result {}
 
+test shell-9.1b {the pictures have the density of the screen, also after a move to another one} -body {
+    lassign [app::test::run $fixtures/density.tcl --scale 2] code out
+    # The file has no test of its own, so the exit code says nothing.
+    lrange [split [string trim $out] \n] 0 1
+} -result {{start 2 72 2 2} {moved 1 72 1 1}}
+
 test shell-9.2 {the sheets of the app have no diagnostics} -body {
     lmap id $symbology::shell::sheets {ztk::style diagnostics $id}
 } -result {{} {} {}}

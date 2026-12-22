@@ -106,6 +106,10 @@ proc symbology::shell::create {} {
     symbology::state::on status symbology::shell::StatusChanged
     symbology::state::on page symbology::shell::PageChanged
     symbology::state::on scheme symbology::shell::SchemeChanged
+    symbology::params screen [dict get [app::config] density]
+    # The window gets its screen when it shows, and another one at a move.
+    bind . <Configure> {+if {"%W" eq "."} {symbology::shell::Density}}
+    bind . <Map> {+if {"%W" eq "."} {symbology::shell::Density}}
     symbology::browse::create
     symbology::history::create
     foreach key {tab item preset palette ground page case} {
@@ -114,6 +118,16 @@ proc symbology::shell::create {} {
     symbology::keys::create
     symbology::lab::create
     Start
+}
+
+# The pictures follow the density of the screen, so they are sharp.
+proc symbology::shell::Density {} {
+    set was [symbology::params screen]
+    set now [symbology::params screen [dict get [app::config] density]]
+    if {$now == $was} return
+    symbology::browse::screen
+    symbology::drawing::screen $was $now
+    symbology::lab::DrawSoon
 }
 
 # The colour variables of theme.tcl, as one sheet: the light values on

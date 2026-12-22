@@ -1617,8 +1617,7 @@ proc symbology::lab::DrawSoon {args} {
 # The device pixels in one logical pixel, 1 to 4: a photo has a whole
 # density.
 proc symbology::lab::Ratio {} {
-    set r [expr {int(ceil([winfo fpixels . 72p] / 96.0))}]
-    return [expr {$r < 1 ? 1 : $r > 4 ? 4 : $r}]
+    return [symbology::params screen]
 }
 
 proc symbology::lab::Draw {} {
