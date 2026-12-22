@@ -94,6 +94,19 @@ pub const enc = struct {
     pub const Rind = w.Rind;
     /// A small chart in JSON (`Description.parse`), written as a base cell.
     pub const Description = @import("s57").describe.Description;
+
+    const schema = @import("s101").schema;
+    /// The attributes of an S-57 object class, with their types, units, and
+    /// enumerated values. The data comes from the vendored S-101 feature
+    /// catalogue, through the S-57 aliases of its classes and attributes.
+    /// It is not the S-57 object catalogue: an attribute that S-101 does
+    /// not bind, for example SORIND, is not in the list.
+    pub const classAttributes = schema.classAttributes;
+    /// The description of one S-57 attribute, for an attribute that the
+    /// caller adds to a class by hand.
+    pub const attributeInfo = schema.attributeInfo;
+    pub const ClassInfo = schema.ClassInfo;
+    pub const AttrInfo = schema.AttrInfo;
 };
 
 // ---- Bake: charts -> per-chart PMTiles archives ----------------------------

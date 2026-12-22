@@ -325,6 +325,81 @@ pub fn hasFeature(code: []const u8) bool {
     return c.feature_bindings.contains(code);
 }
 
+// ---- Zig-side lists (for the attribute schema) -----------------------------
+
+/// The codes of the feature classes, in catalogue order.
+pub fn featureCodes() []const []const u8 {
+    ensureLoaded();
+    return if (g_cat) |c| c.feature_codes else &.{};
+}
+
+/// The codes of the simple attributes, in catalogue order.
+pub fn simpleCodes() []const []const u8 {
+    ensureLoaded();
+    return if (g_cat) |c| c.simple_codes else &.{};
+}
+
+/// The attributes that a feature class or a complex attribute binds.
+pub fn bindings(code: []const u8) []const Binding {
+    ensureLoaded();
+    const c = &(g_cat orelse return &.{});
+    return c.feature_bindings.get(code) orelse c.complex_bindings.get(code) orelse &.{};
+}
+
+/// True when a class or a complex attribute binds `ref` more than one time.
+pub fn isRepeated(ref: []const u8) bool {
+    ensureLoaded();
+    const c = &(g_cat orelse return false);
+    for ([_]*std.StringHashMap([]Binding){ &c.feature_bindings, &c.complex_bindings }) |map| {
+        var it = map.valueIterator();
+        while (it.next()) |list| for (list.*) |b| {
+            if (b.upper != 1 and std.mem.eql(u8, b.ref, ref)) return true;
+        };
+    }
+    return false;
+}
+
+/// The value type of a simple attribute, for example "real", or null.
+pub fn valueType(code: []const u8) ?[]const u8 {
+    ensureLoaded();
+    const c = &(g_cat orelse return null);
+    return c.simple_valuetype.get(code);
+}
+
+/// The aliases of a feature class, a simple attribute, or a complex
+/// attribute, as the catalogue spells them. An alias is an S-57 acronym or
+/// another name of the same thing ("Sector Light"). `section` is
+/// "featureTypes", "simpleAttrs", or "complexAttrs".
+pub fn aliases(section: []const u8, code: []const u8) []const std.json.Value {
+    ensureLoaded();
+    const c = &(g_cat orelse return &.{});
+    const s = c.parsed.value.object.get(section) orelse return &.{};
+    const entry = s.object.get(code) orelse return &.{};
+    const list = entry.object.get("alias") orelse return &.{};
+    return if (list == .array) list.array.items else &.{};
+}
+
+/// True for the acronym of an S-57 object class with a code in the table.
+/// The meta and collection classes are not in the table.
+pub fn isObjectAcronym(acronym: []const u8) bool {
+    ensureLoaded();
+    const c = &(g_cat orelse return false);
+    return hasValue(&c.obj_acronym, acronym);
+}
+
+/// True for the acronym of an S-57 attribute.
+pub fn isAttrAcronym(acronym: []const u8) bool {
+    ensureLoaded();
+    const c = &(g_cat orelse return false);
+    return hasValue(&c.attr_acronym, acronym);
+}
+
+fn hasValue(map: *const std.AutoHashMap(u16, []const u8), s: []const u8) bool {
+    var it = map.valueIterator();
+    while (it.next()) |v| if (std.mem.eql(u8, v.*, s)) return true;
+    return false;
+}
+
 // ---- C-ABI accessors (for lua_shim.c) ------------------------------------
 
 export fn tgc_loaded() callconv(.c) bool {
