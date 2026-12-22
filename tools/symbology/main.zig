@@ -423,9 +423,7 @@ pub fn main(init: std.process.Init) !void {
 /// The read policy of the engine: a real path below a read root.
 fn readable(ctx: ?*anyopaque, real: []const u8) bool {
     const roots: *std.ArrayList(app_host.Root) = @ptrCast(@alignCast(ctx.?));
-    for (roots.items) |r| {
-        if (std.mem.startsWith(u8, real, r.real) and real.len > r.real.len and real[r.real.len] == '/') return true;
-    }
+    for (roots.items) |r| if (app_host.below(real, r.real)) return true;
     return false;
 }
 
