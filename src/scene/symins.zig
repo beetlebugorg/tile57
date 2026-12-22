@@ -270,9 +270,8 @@ pub fn buildSyminsPortrayal(a: Allocator, f: s57.Feature) !?instructions.Portray
             if (w <= 0) w = 1;
             w = @min(w, MAX_LINE_WIDTH);
             const st = std.mem.trim(u8, args[0], " \t");
-            const dashed = std.ascii.eqlIgnoreCase(st, "DASH") or std.ascii.eqlIgnoreCase(st, "DOTT");
             try lines.append(a, .{
-                .style = if (dashed) "dash" else "solid",
+                .style = if (std.ascii.eqlIgnoreCase(st, "DASH")) "dashed" else if (std.ascii.eqlIgnoreCase(st, "DOTT")) "dotted" else "solid",
                 .width = @floatFromInt(w),
                 .color = std.mem.trim(u8, args[2], " \t"),
             });
@@ -406,7 +405,7 @@ test "buildSyminsPortrayal parses SY/TX/LS/LC/AC/AP" {
     try std.testing.expectEqual(@as(i64, 28), p.texts[0].group);
 
     try std.testing.expectEqual(@as(usize, 3), p.lines.len); // 2x LS + 1x LC
-    try std.testing.expectEqualStrings("dash", p.lines[0].style); // DASH -> dashed
+    try std.testing.expectEqualStrings("dashed", p.lines[0].style); // DASH
     try std.testing.expectEqual(@as(f64, 3), p.lines[0].width);
     try std.testing.expectEqualStrings("CHGRD", p.lines[0].color);
     try std.testing.expectEqualStrings("solid", p.lines[1].style); // SOLD -> solid

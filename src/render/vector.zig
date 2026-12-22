@@ -39,8 +39,6 @@ const fontmod = @import("font.zig");
 const tile = @import("tiles").tile;
 
 const FALLBACK = cv.Color{ .r = 255, .g = 0, .b = 255 };
-const DASH_ON = 4.0;
-const DASH_OFF = 3.0;
 /// The zoom the display gates evaluate at — high enough that SCAMIN never gates
 /// (log2(DENOM_Z0/scamin) < 28 for any scamin >= 1), so every feature is emitted
 /// and the host culls by the per-feature scamin we pass through.
@@ -690,10 +688,10 @@ pub const VectorSurface = struct {
             return;
         }
         const w: f32 = @floatCast(width_px * self.refDev());
-        const on: f32, const off: f32 = switch (dash) {
-            .solid => .{ 0, 0 },
-            .dashed => .{ DASH_ON * w, DASH_OFF * w },
-        };
+        const mm = sndfrm.PX_PER_MM * self.refDev();
+        const pat = dash.pattern() orelse [2]f64{ 0, 0 };
+        const on: f32 = @floatCast(pat[0] * mm);
+        const off: f32 = @floatCast(pat[1] * mm);
         const wr = try self.worldRings(lines);
         try self.push(.line, .{ .stroke = .{ .rings = wr, .w = w, .on = on, .off = off, .color = ccolor(self.resolveColor(token)) } });
         // Depth-contour value label, laid out ALONG the contour (see emitContourLabel).

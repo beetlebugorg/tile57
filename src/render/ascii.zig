@@ -418,7 +418,7 @@ pub const AsciiSurface = struct {
     }
 
     /// Bresenham over character cells, one segment at a time. Dashed lines
-    /// skip alternating pairs of cells — the [4,3] px pattern's grid cousin.
+    /// skip alternating pairs of cells. A cell is too coarse for the lengths in mm.
     fn paintStroke(self: *AsciiSurface, grid: []Cell, lines: []const []const Pt, dash: rs.Dash, color: ?u8) void {
         for (lines) |line| {
             for (0..line.len -| 1) |i| {

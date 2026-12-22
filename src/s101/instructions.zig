@@ -198,6 +198,15 @@ fn decodeDEF(a: Allocator, s: []const u8) ![]const u8 {
 // scaled width matches the oracle.
 pub const PX_PER_MM: f64 = @as(f64, @as(f32, 0.01 / 0.26458)) * 100.0;
 
+/// The name of a simple line style from the interval of its LineStyle in mm. The
+/// rules have three intervals: 1.8 (dot), 5.4 (dash), and 8 (the limit of an
+/// information area). A solid line has no interval.
+fn simpleStyle(interval_mm: f64) []const u8 {
+    if (!(interval_mm > 0)) return "solid";
+    if (interval_mm < 3.6) return "dotted";
+    return if (interval_mm < 6.7) "dashed" else "long_dashed";
+}
+
 /// Parse one feature's instruction stream. Allocates into `a` (use an arena).
 pub fn parse(a: Allocator, stream: []const u8) !Portrayal {
     var patterns = std.ArrayList([]const u8).empty;
@@ -316,10 +325,9 @@ pub fn parse(a: Allocator, stream: []const u8) !Portrayal {
                 });
             } else if (std.mem.eql(u8, val, "_simple_")) {
                 // mm -> px (Go SimpleLine.Width * pxPerMM); raw mm rendered ~3.78x too thin.
-                // dashFor (oracle s101emit.go:278): LineStyle DashLength>0 strokes dashed,
-                // else solid. The emit side maps an unregistered "dashed" style to a generic
-                // dashed stroke (scene.zig:923), matching StrokeLine{Dash: DashDashed}.
-                const simple_style: []const u8 = if (cur_dash_len > 0) "dashed" else "solid";
+                // The interval of the LineStyle tells a dotted line (1.8 mm) from a
+                // dashed one (5.4 mm). render.surface.Dash.named reads the name.
+                const simple_style = simpleStyle(cur_dash_len);
                 try lines.append(a, .{ .style = simple_style, .width = cur_width * PX_PER_MM, .color = cur_color });
             } else {
                 // named complex line pattern
@@ -475,6 +483,18 @@ test "decodeDEF reverses the framework escaping (escape char decoded last)" {
     // form of a literal "&s" is "&as", which must decode to "&s", not ";".
     try std.testing.expectEqualStrings("R&D", try decodeDEF(a, "R&aD"));
     try std.testing.expectEqualStrings("&s", try decodeDEF(a, "&as"));
+}
+
+test "a simple line keeps its kind: solid, dotted, dashed, or long dashed" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const p = try parse(arena.allocator(), "LineStyle:_simple_,,0.64,CHBLK;LineInstruction:_simple_;" ++
+        "Dash:0,0.6;LineStyle:_simple_,1.8,0.64,CHBLK;LineInstruction:_simple_;" ++
+        "Dash:0,3.6;LineStyle:_simple_,5.4,0.32,CHMGD;LineInstruction:_simple_;" ++
+        "Dash:2,6;LineStyle:_simple_,8,0.32,CHMGF;LineInstruction:_simple_");
+    const want = [_][]const u8{ "solid", "dotted", "dashed", "long_dashed" };
+    try std.testing.expectEqual(want.len, p.lines.len);
+    for (want, p.lines) |w, l| try std.testing.expectEqualStrings(w, l.style);
 }
 
 test "TextInstruction decodes DEF and drops empty text" {

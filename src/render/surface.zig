@@ -36,7 +36,34 @@ pub const ColorToken = []const u8;
 pub const SymbolName = []const u8;
 
 /// Line dash pattern.
-pub const Dash = enum { solid, dashed };
+pub const Dash = enum {
+    solid,
+    /// 3.6 mm of each 5.4 mm.
+    dashed,
+    /// 0.6 mm of each 1.8 mm, such as the limit of a danger.
+    dotted,
+    /// 6 mm of each 8 mm, the limit of an information area.
+    long_dashed,
+
+    /// The marks and the gaps of the line in mm: { on, off }. Null for a solid
+    /// line. The S-101 rules (SimpleLineStyle) give the same lengths for each
+    /// line width, so a surface does not scale them with the width.
+    pub fn pattern(self: Dash) ?[2]f64 {
+        return switch (self) {
+            .solid => null,
+            .dashed => .{ 3.6, 1.8 },
+            .dotted => .{ 0.6, 1.2 },
+            .long_dashed => .{ 6, 2 },
+        };
+    }
+
+    /// The dash of a simple line style name (instructions.simpleStyle), which is
+    /// also the `dash` field of the tiles. Another name is dashed: a line with an unknown style
+    /// does not look like a solid limit.
+    pub fn named(name: []const u8) Dash {
+        return std.meta.stringToEnum(Dash, name) orelse .dashed;
+    }
+};
 
 /// How a symbol was placed by the engine.
 /// `.point`: at a feature anchor (node / centroid); rotation is the rule's.

@@ -266,6 +266,8 @@ pub const style = struct {
     pub const json = mod.json;
     pub const displayDenom = mod.displayDenom;
     pub const displayDenomZ = mod.displayDenomZ;
+    /// CSS px in one mm: the scale of the lines and of the symbols.
+    pub const linestyle_px_per_mm = mod.linestyle_px_per_mm;
     pub const scaminDisplayZoom = mod.scaminDisplayZoom;
     pub const scaminGateK = mod.scaminGateK;
     pub const buildFromTemplate = mod.buildFromTemplate;
