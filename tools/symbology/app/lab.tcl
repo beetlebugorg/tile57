@@ -99,7 +99,7 @@ proc symbology::lab::create {} {
     ztk::class $D add lab
     symbology::shell::mount browse $B lab
     symbology::shell::mount whole $D lab
-    ztk::style load lab.css
+    ztk::style add [app::text lab.css]
 
     ztk::shortcut add lab-undo Primary+Z -label "Undo" -command {symbology::lab::Undo undo}
     ztk::shortcut add lab-redo {Shift+Primary+Z Primary+Y} -label "Redo" \

@@ -73,7 +73,7 @@ proc symbology::shell::create {} {
     variable sheets
 
     ztk::style theme modern
-    set sheets [list [Colours] [ztk::style load symbology.css]]
+    set sheets [list [Colours] [ztk::style add [app::text symbology.css]]]
 
     foreach kind {symbol linestyle pattern color} {
         dict set counts $kind [llength [symbology::timed engine::list $kind]]
@@ -282,7 +282,7 @@ proc symbology::shell::Status {} {
 }
 
 # The menu bar of the desktop: View > Theme. keys.tcl adds the Go and Help
-# menus.
+# menus. A page shows no menu bar, and the theme is that of the page.
 proc symbology::shell::Menu {} {
     menu .menubar -tearoff 0
     menu .menubar.view -tearoff 0
@@ -292,7 +292,7 @@ proc symbology::shell::Menu {} {
             -variable symbology::shell::themechoice -value $choice \
             -command [list symbology::shell::scheme $choice]
     }
-    . configure -menu .menubar
+    if {![dict get [app::config] web]} {. configure -menu .menubar}
 }
 
 # The global keys: one ztk::shortcut table. No key is a bare letter or a

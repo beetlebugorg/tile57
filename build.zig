@@ -395,7 +395,12 @@ pub fn build(b: *std.Build) void {
     // LUA_USE_WINDOWS. The portray module is target-agnostic (it inherits each
     // consumer's target), but on a given host the lib + baker share this OS, so
     // gate the flag on the top-level target.
-    const lua_posix = target.result.os.tag != .windows;
+    // A program that takes the package for wasm32-wasi, such as the web
+    // build of tools/symbology, gets the same C flags as the wasm engine
+    // below: the sjlj lowering for Lua and libtess2, SQLite with no
+    // threads, and no pic.
+    const for_wasm = target.result.cpu.arch.isWasm();
+    const lua_posix = target.result.os.tag != .windows and !for_wasm;
 
     // Foundational packages, mirroring the Go oracle's pkg layout. Pure Zig (no
     // libc/Lua) and target-agnostic: they omit target/optimize so the same module
@@ -465,7 +470,7 @@ pub fn build(b: *std.Build) void {
         }
     }.f;
     addFont(b, render_mod);
-    addTess(b, render_mod, target, false);
+    addTess(b, render_mod, target, for_wasm);
 
     // Integer computational geometry (src/geometry/): the Martinez polygon boolean +
     // the coverage-clipped best-available partition. Pure (std-only); the scene
@@ -523,13 +528,13 @@ pub fn build(b: *std.Build) void {
     const portray_mod = b.addModule("portray", .{
         .root_source_file = b.path("src/portray/portray.zig"),
         .link_libc = true,
-        .pic = true,
+        .pic = !for_wasm,
         .imports = &.{
             .{ .name = "s57", .module = s57_mod },
             .{ .name = "s101", .module = s101_mod },
         },
     });
-    addLua(b, portray_mod, .{ .posix = lua_posix, .ios = target.result.os.tag == .ios });
+    addLua(b, portray_mod, .{ .posix = lua_posix, .ios = target.result.os.tag == .ios, .wasm = for_wasm });
     // Embed the S-101 Lua rules (216 framework + feature-class files) so the Lua
     // `require` searcher in lua_shim.c can load them from memory — tile57 portrays
     // S-57 cells with no on-disk catalogue. An explicit rules dir still overrides.
@@ -573,7 +578,7 @@ pub fn build(b: *std.Build) void {
     const raster_mod = b.addModule("raster", .{
         .root_source_file = b.path("src/raster/raster.zig"),
         .link_libc = true,
-        .pic = true,
+        .pic = !for_wasm,
         // The RNC bake writes the same per-chart archive the ENC bake does:
         // PMTiles + PNG tiles (tiles) carrying the chart's own coverage
         // (coverage, over s57's integer lon/lat point).
@@ -583,7 +588,7 @@ pub fn build(b: *std.Build) void {
             .{ .name = "s57", .module = s57_mod },
         },
     });
-    addSqlite(b, raster_mod, false);
+    addSqlite(b, raster_mod, for_wasm);
 
     // All pure packages, imported by name into engine / libtile57.a / the baker.
     // (portray is libc, wired separately into the lib + baker only.)
@@ -678,6 +683,8 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
         .link_libc = true,
     });
+    // Lua's os.clock on wasi: clock(3) is in an emulation library.
+    if (for_wasm) tile57_mod.linkSystemLibrary("wasi-emulated-process-clocks", .{});
     addPkgs(tile57_mod, &pure_pkgs);
     tile57_mod.addImport("portray", portray_mod);
     tile57_mod.addImport("sprite", sprite_mod); // sprite/pattern atlas generation
@@ -1150,6 +1157,26 @@ pub fn build(b: *std.Build) void {
         sym.addPassthruArgs();
         sym.has_side_effects = true;
         b.step("symbology", "Run the symbology view: zig build symbology -- [--headless] [ARGS]").dependOn(&sym.step);
+    }
+
+    // The symbology view for a browser, from the same package: the web
+    // build of ztk with the tile57:: commands inside. Only this step and
+    // `symbology` fetch ztk.
+    {
+        const web = b.addSystemCommand(&.{ b.graph.zig_exe, "build", "web", "--release=safe" });
+        web.setCwd(b.path("tools/symbology"));
+        web.setEnvironmentVariable("ZIG_LOCAL_PKG_DIR", "../../zig-pkg");
+        web.addArg("--cache-dir");
+        web.addDirectoryArg(std.Build.LazyPath.cache_root);
+        web.addArg("--prefix");
+        web.addDirectoryArg(.{ .relative = .{ .base = .install_prefix } });
+        // The ztk of the pin does not build for this step: its package has
+        // no web/ztk.js, and ztk::get does not compile with a libc in a
+        // web build. A checkout with both changes takes its place here.
+        if (b.option([]const u8, "symbology-ztk", "A ztk checkout for symbology-web, in place of the pinned ztk")) |dir|
+            web.addArg(b.fmt("--fork={s}", .{dir}));
+        web.has_side_effects = true;
+        b.step("symbology-web", "Build the symbology view for a browser into zig-out/symbology-web").dependOn(&web.step);
     }
 
     const test_step = b.step("test", "Run unit tests");

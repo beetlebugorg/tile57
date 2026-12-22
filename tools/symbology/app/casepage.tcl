@@ -65,7 +65,7 @@ proc symbology::casepage::mount {f} {
     variable frame $f
     variable photo [image create photo]
     variable markvar
-    variable sheet [ztk::style load cases.css]
+    variable sheet [ztk::style add [app::text cases.css]]
 
     set v $f.view
     frame $v -borderwidth 0

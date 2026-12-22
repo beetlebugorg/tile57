@@ -383,16 +383,7 @@ pub fn main(init: std.process.Init) !void {
     };
     defer h.deinit();
     try app_host.register(&it, &h);
-    // A background error goes to symbology::errors and to stderr.
-    _ = try it.eval(
-        \\namespace eval ::symbology { variable errors {} }
-        \\proc ::symbology::bgerror {msg opts} {
-        \\    lappend ::symbology::errors $msg
-        \\    set info [expr {[dict exists $opts -errorinfo] ? [dict get $opts -errorinfo] : $msg}]
-        \\    puts stderr "background error: $info"
-        \\}
-    );
-    it.bg_handler = "::symbology::bgerror";
+    try app_host.bgErrors(&it);
     _ = try it.eval("app::route {}");
     if (flags.route.len > 0) {
         const cmd = try ztcl.value.newList(it.alloc(), &.{ .{ .str = "app::route" }, .{ .str = flags.route } });
