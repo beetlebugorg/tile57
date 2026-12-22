@@ -21,6 +21,7 @@ namespace eval adapter {
         ShallowContour shallow_contour
         DeepContour deep_contour
         SafetyHeight safety_height
+        PreferredLanguage preferred_language
     }
 }
 
