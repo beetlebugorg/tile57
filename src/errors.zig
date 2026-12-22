@@ -24,7 +24,7 @@ pub fn kindOf(e: anyerror) Kind {
     return switch (e) {
         error.OutOfMemory => .nomem,
         error.Unsupported => .unsupported,
-        error.InvalidView => .badarg,
+        error.InvalidView, error.InvalidParams, error.PatternTooLarge => .badarg,
         error.RenderFailed, error.TileGen => .render,
         error.InvalidCell, error.InvalidArchive, error.InvalidPartition => .parse,
         // Specific S-57 / ISO 8211 parse failures, propagated so the message
@@ -123,6 +123,8 @@ pub fn describe(e: anyerror) []const u8 {
         error.TooManyAttributes => "feature has too many attribute records",
         error.AttrTooDeep => "complex attributes nest too deep",
         error.TileGen => "tile generation failed",
+        error.InvalidParams => "a parameter is out of range",
+        error.PatternTooLarge => "the pattern cell is larger than its cap",
         error.InvalidView => "lon, lat and zoom must be finite, |lon| at most 36000, and width/height 1..16384",
         // Zip archive failures.
         error.BadLocalHeader => "zip entry has no valid local header",
