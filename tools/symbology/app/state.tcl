@@ -23,7 +23,7 @@ namespace eval symbology {
     variable errors {}
     namespace eval state {
         # The keys of the state, in order.
-        variable keys {tab item palette ground scheme divider focus route
+        variable keys {tab item palette ground page scheme divider focus route
             editor mariner case status}
         variable data {}
         # Tab name -> the selected item of that tab.
@@ -40,6 +40,7 @@ proc symbology::state::initial {} {
         item {} \
         palette day \
         ground usual \
+        page drawing \
         scheme light \
         divider 62 \
         focus {} \
