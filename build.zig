@@ -1338,6 +1338,12 @@ pub fn build(b: *std.Build) void {
         .{ .name = "portray", .module = portray_mod },
         .{ .name = "s57", .module = s57_mod },
     });
+    // The safety contour on depth area edges, from the rules and for the tiles.
+    const portray_edge = addPkgTest(b, test_step, "src/portray/portray_edge_test.zig", target, optimize, &.{
+        .{ .name = "portray", .module = portray_mod },
+        .{ .name = "s57", .module = s57_mod },
+    });
+    portray_edge.addAnonymousImport("sample_chart", .{ .root_source_file = b.path("bindings/go/testdata/US5MD1MC.000") });
     // The Lua boundary: the rules path as data and the bridge accessor checks.
     _ = addPkgTest(b, test_step, "src/portray/portray_bridge_test.zig", target, optimize, &.{
         .{ .name = "portray", .module = portray_mod },

@@ -7,7 +7,7 @@ The version of the schema is `tile57/2`. The tiles and the portrayal assets come
 Each tile has an extent of 4096 and a buffer of 64.
 
 > [!NOTE]
-> A tile has the same schema when it comes from a baked PMTiles archive and when the engine makes it live from a raw S-57 chart. The live path (`src/scene/`) writes the layers `areas`, `area_patterns`, `lines`, `point_symbols`, `soundings`, and `text`. A feature with SCAMIN (attribute 133) keeps it in the field `scamin`. Each feature has a `display_priority` for the S-52 order of fills. A DEPCNT line has `valdco`, the value of the contour, for the labels at the center of the line. This includes the drying line at 0 m. The same schema encodes as MLT or as MVT ([Architecture](architecture.md)).
+> A tile has the same schema when it comes from a baked PMTiles archive and when the engine makes it live from a raw S-57 chart. The live path (`src/scene/`) writes the layers `areas`, `area_patterns`, `lines`, `safety_contour`, `point_symbols`, `soundings`, and `text`. A feature with SCAMIN (attribute 133) keeps it in the field `scamin`. Each feature has a `display_priority` for the S-52 order of fills. A DEPCNT line has `valdco`, the value of the contour, for the labels at the center of the line. This includes the drying line at 0 m. The same schema encodes as MLT or as MVT ([Architecture](architecture.md)).
 
 ## A color is a name
 
@@ -53,7 +53,7 @@ Each feature has these fields, in each layer. The style and the pick report read
 
 The engine writes the gate fields `bnd`, `pts`, `plane`, `vg`, and the `date_*` keys only on the features that use them. The fields of each layer follow.
 
-## The six layers
+## The layers
 
 ### areas
 
@@ -86,6 +86,24 @@ Stroked lines, such as depth contours and the coastline. This layer also has the
 | `valdco` | number | The value of a DEPCNT contour, with the drying line at 0 m, for the labels at the center of the line. |
 | `ls_style` | string | The name of the complex line style of a symbolized line. |
 | `ls_arc0` | number | The start bearing of the arc of a sector light leg. |
+
+### safety_contour
+
+The edges of depth areas that are the safety contour for some value of the mariner (S-101 rule DEPARE03). A renderer must test each line against the safety contour S of the mariner, and draw only the lines that match:
+
+- `valdco` is S, or
+- `safety_lo` is less than S, and `safety_hi` is S or more.
+
+An edge that two areas share is in the layer one time.
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `color_token` | string | The name of the stroke color, `DEPSC`. |
+| `width_px` | number | The width of the stroke in pixels. |
+| `dash` | string | `dashed` when the position of the edge is approximate, and `solid` for each other edge. |
+| `safety_lo` | number | The `DRVAL1` of the shallow side in meters. It is absent when land is on that side: each depth is more than land. |
+| `safety_hi` | number | The `DRVAL1` of the deep side in meters. |
+| `valdco` | number | The value of the depth contour on the edge. It is present only when a contour is on the edge. |
 
 ### point_symbols
 

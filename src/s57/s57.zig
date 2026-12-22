@@ -27,6 +27,7 @@ pub const decode = @import("decode.zig");
 pub const write = @import("write.zig");
 /// The cell description: a small chart in JSON, written as a base cell.
 pub const describe = @import("describe.zig");
+pub const safety = @import("safety.zig");
 const iso = iso8211;
 
 // Geographic coordinate stored in S-57's native integer ×1e7 units (lon ±1.8e9,
@@ -665,6 +666,12 @@ pub const Cell = struct {
     /// S-57 App. B.1 Annex A §17 scn 2. Arena-backed (freed with the cell); empty for
     /// cells with no coast.
     coast_edges: std.AutoHashMapUnmanaged(u32, void) = .{},
+    /// The depth area edges that are the safety contour for some value of the
+    /// mariner, by edge RCID. Arena-backed.
+    safety_edges: safety.Edges = .empty,
+    /// The lines of `safety_edges` for each feature index, built once by the
+    /// baker (scene.buildSafetyRuns). null = assembled for each tile.
+    safety_runs: ?[]const []const safety.Run = null,
     /// FOID (LNAM composite key) -> index into `features`, built once from the
     /// flattened features. Resolves an FFPT feature-to-feature pointer's LNAM to the
     /// feature it references (Cell.featureIndexByFoid). Arena-backed (freed with the
@@ -742,7 +749,7 @@ pub const Cell = struct {
 
     /// One edge's full coordinates: begin node + interior SG2D + end node,
     /// reversed if ornt==2. Returns a fresh slice (caller arena).
-    fn edgeCoordsRaw(self: Cell, a: Allocator, edge_rcid: u32, ornt: u8) ![]LonLat {
+    pub fn edgeCoordsRaw(self: Cell, a: Allocator, edge_rcid: u32, ornt: u8) ![]LonLat {
         const idx = self.edges.get(edge_rcid) orelse return &.{};
         const e = self.vectors[idx];
         var tmp = std.ArrayList(LonLat).empty;
@@ -2416,7 +2423,7 @@ pub fn parseCellWithUpdates(gpa: Allocator, base_bytes: []const u8, updates: []c
         if (f.foid != 0) try foid_index.put(a, f.foid, i);
     }
 
-    return .{ .params = params, .dsid = dsid, .updates_applied = applied, .vectors = vectors.items, .features = features.items, .nodes = nodes, .edges = edges, .sounding_vecs = sounding_vecs, .coast_edges = coast_edges, .foid_index = foid_index, .arena = arena };
+    return .{ .params = params, .dsid = dsid, .updates_applied = applied, .vectors = vectors.items, .features = features.items, .nodes = nodes, .edges = edges, .sounding_vecs = sounding_vecs, .coast_edges = coast_edges, .safety_edges = try safety.edges(a, gpa, features.items, null), .foid_index = foid_index, .arena = arena };
 }
 
 // ---- tests --------------------------------------------------------------

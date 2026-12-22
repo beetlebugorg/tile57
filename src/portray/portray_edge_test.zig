@@ -1,0 +1,96 @@
+//! The safety contour on depth area edges: the stream of DEPARE03 on the sample
+//! chart, and s57.safety, which gives the same edges to the tiles.
+
+const std = @import("std");
+const portray = @import("portray");
+const s57 = @import("s57");
+
+/// Edge RCID -> true when the rule draws the line dashed.
+const Drawn = std.AutoHashMap(u32, bool);
+
+/// The edges with a safety contour section in `streams`.
+fn ruleEdges(a: std.mem.Allocator, streams: []const ?[]const u8) !Drawn {
+    var out = Drawn.init(a);
+    for (streams) |stream| {
+        var sections = std.mem.splitSequence(u8, stream orelse continue, "ViewingGroup:13010;");
+        _ = sections.next();
+        while (sections.next()) |s| {
+            const section = s[0 .. std.mem.indexOf(u8, s, "ClearGeometry") orelse return error.OpenSection];
+            const at = (std.mem.indexOf(u8, section, "SpatialReference:") orelse return error.NoEdge) + "SpatialReference:".len;
+            const end = std.mem.indexOfPos(u8, section, at, "#E") orelse return error.NoEdge;
+            try std.testing.expect(std.mem.indexOf(u8, section, "0.64,DEPSC;LineInstruction:_simple_") != null);
+            try out.put(try std.fmt.parseInt(u32, section[at..end], 10), std.mem.indexOf(u8, section, "Dash:0,3.6") != null);
+        }
+    }
+    return out;
+}
+
+test "the tiles and DEPARE03 agree on the edges of the safety contour" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var cell = try s57.parseCell(std.testing.allocator, @embedFile("sample_chart"));
+    defer cell.deinit();
+    portray.setQuiet(true);
+
+    var total: usize = 0;
+    for ([_]f64{ 0, 0.5, 1.8, 3, 3.6, 5.4, 7, 9.1, 10, 40 }) |safety| {
+        const streams = try portray.portrayCellWith(a, &cell, "", .{ .safety_contour = safety });
+        const rule = try ruleEdges(a, streams);
+        total += rule.count();
+        var shown: usize = 0;
+        var it = cell.safety_edges.iterator();
+        while (it.next()) |e| {
+            const v = e.value_ptr.*;
+            const shows = v.valdco == safety or (v.lo < safety and safety <= v.hi);
+            try std.testing.expectEqual(shows, rule.contains(e.key_ptr.*));
+            if (!shows) continue;
+            shown += 1;
+            const quapos = cell.vectors[cell.edges.get(e.key_ptr.*).?].quapos;
+            try std.testing.expectEqual(s57.isLowAccuracyQuapos(quapos), rule.get(e.key_ptr.*).?);
+        }
+        try std.testing.expectEqual(rule.count(), shown);
+    }
+    // Control: the rule draws edges, so the comparison has data.
+    try std.testing.expect(total > 0);
+}
+
+test "a pass with no shared edges has no safety contour section" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var cell = try s57.parseCell(std.testing.allocator, @embedFile("sample_chart"));
+    defer cell.deinit();
+    portray.setQuiet(true);
+    const on = try ruleEdges(a, try portray.portrayCellWith(a, &cell, "", .{ .safety_contour = 9.1 }));
+    try std.testing.expect(on.count() > 0);
+    const off = try ruleEdges(a, try portray.portrayCellWith(a, &cell, "", .{ .safety_contour = 9.1, .shared_edges = false }));
+    try std.testing.expectEqual(@as(u32, 0), off.count());
+    // The bake portrays with no shared edges: its safety contour is fixed.
+    const baked = try ruleEdges(a, (try portray.portrayCellVariants(a, &cell, "")).base);
+    try std.testing.expectEqual(@as(u32, 0), baked.count());
+}
+
+test "each edge of the safety contour is in one run of one feature" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var cell = try s57.parseCell(std.testing.allocator, @embedFile("sample_chart"));
+    defer cell.deinit();
+
+    // Each segment of the chart's safety edges comes out one time.
+    const Segment = [2]s57.LonLat;
+    var seen = std.AutoHashMap(Segment, void).init(a);
+    for (0..cell.features.len) |fi| for (try s57.safety.runs(a, cell, fi)) |run| {
+        for (run.points[0 .. run.points.len - 1], run.points[1..]) |p, q| {
+            const forward = p.lon_e7 < q.lon_e7 or (p.lon_e7 == q.lon_e7 and p.lat_e7 < q.lat_e7);
+            const g = try seen.getOrPut(if (forward) .{ p, q } else .{ q, p });
+            try std.testing.expect(!g.found_existing);
+        }
+    };
+    var want: usize = 0;
+    var it = cell.safety_edges.keyIterator();
+    while (it.next()) |rcid| want += (try cell.edgeCoordsRaw(a, rcid.*, 1)).len - 1;
+    try std.testing.expect(want > 0);
+    try std.testing.expectEqual(want, seen.count());
+}

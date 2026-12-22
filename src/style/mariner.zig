@@ -391,6 +391,23 @@ pub fn seabedShallowFilter(b: B, m: *const Settings) !Value {
     });
 }
 
+// The safety contour lines (S-101 DEPARE03) for the live safety contour: the
+// contour of the edge has the value, or one side is safe and the other is not.
+// A line with no safety_lo has land on its unsafe side. The engine twin is
+// SafetyEdge.shows in render/surface.zig; keep the two in step.
+pub fn safetyEdgeFilter(b: B, m: *const Settings) !Value {
+    const safety = try b.flt(m.safety_contour);
+    return b.arr(&.{
+        b.s("any"),
+        try b.arr(&.{ b.s("=="), try b.get("valdco"), safety }),
+        try b.arr(&.{
+            b.s("all"),
+            try b.arr(&.{ b.s("<"), try b.coalesce(try b.get("safety_lo"), b.int(-1_000_000)), safety }),
+            try b.arr(&.{ b.s(">="), try b.coalesce(try b.get("safety_hi"), b.int(-1_000_000)), safety }),
+        }),
+    });
+}
+
 // Fill colour for the `areas` layer: depth areas (carry drval1) shade live via
 // SEABED01; everything else uses its baked colour token.
 pub fn areasFillColor(b: B, palette: *const ObjectMap, m: *const Settings) !Value {
