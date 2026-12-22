@@ -103,6 +103,32 @@ Frame.drawer {
 }
 Frame.drawer.closed { display: none; }
 
+/* A button that reads as a link. */
+TButton.link {
+  padding: 2px 6px;
+  border: 1px solid transparent;
+  background-color: transparent;
+  color: var(--accent);
+}
+TButton.link:hover { background-color: var(--accent-soft); }
+TButton.link:disabled { color: var(--muted); }
+TButton.link:focus, TButton.copylink:focus {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 0px;
+}
+
+/* The line over a list during a search. */
+Frame.found, Frame.found Frame { background-color: var(--surface); }
+Frame.found > TLabel { color: var(--fg); font-weight: 600; }
+
+/* The message bar of a link with a bad part. */
+Frame.notice, Frame.notice > Frame { background-color: var(--warn-soft); }
+Frame.notice > TLabel { color: var(--warn); font-weight: 600; }
+
+/* The sheets: the keyboard help and "go to anything". */
+Toplevel.sheet { background-color: var(--surface); }
+Toplevel.sheet Frame { background-color: var(--surface); }
+
 /* The status bar: the status text, and the last engine call on the right. */
 Frame.status {
   display: flex;
@@ -115,6 +141,8 @@ Frame.status {
 Frame.status > TLabel { font-size: 12px; color: var(--fg); }
 Frame.status > TLabel.text { flex: 1 1 0px; min-width: 0px; text-overflow: ellipsis; }
 Frame.status > TLabel.call { flex-shrink: 0; color: var(--muted); font-variant-numeric: tabular-nums; }
+
+Frame.status > TLabel.call:focus { outline: 2px solid var(--focus-ring); outline-offset: -1px; }
 
 /* Under 1280 px: the tabs go to a second row of the header. */
 @media (max-width: 1279px) {

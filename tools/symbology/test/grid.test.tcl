@@ -9,6 +9,11 @@ namespace eval gridtest {
     variable calls {}
 }
 
+# The app has its own grid of 725 tiles. Each widget of the program makes a
+# new picture slower, so the grid of the app goes away for this file. The
+# last test makes it again.
+destroy [symbology::browse::widget symbols]
+
 # A test window: a button, the grid, and a second button, in the order of
 # the focus. Gives the path of the grid.
 proc gridtest::window {kind args} {
@@ -577,6 +582,7 @@ test grid-6.4 {a click on the description of a line style selects its row} -body
 
 test grid-7.1 {no background error} -body {
     destroy .gt
+    symbology::browse::TabChanged tab [symbology::state::get tab]
     update
     set symbology::errors
 } -result {}

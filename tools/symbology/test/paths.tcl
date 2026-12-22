@@ -20,13 +20,21 @@ namespace eval paths {
     variable body .body
     variable browse .body.browse
     variable browsenote .body.browse.empty.note
+    variable found .body.browse.found
     variable split .body.split
     variable detail .body.detail
     variable detailid .body.detail.head.id
     variable detaildesc .body.detail.head.desc
+    variable copylink .body.detail.head.copy
+    variable token .body.detail.token
     variable pages .body.detail.pages
     variable detailnote .body.detail.empty.note
     variable drawer .body.detail.drawer
+
+    # The message bar, and the sheets.
+    variable notice .notice
+    variable helpsheet .help
+    variable goto .goto
 
     # The status bar.
     variable status .status
@@ -42,6 +50,16 @@ proc paths::tab {name} {
 # The button of a palette: day, dusk, or night.
 proc paths::palette {name} {
     return $paths::palette.$name
+}
+
+# The list of a catalogue tab: symbols, lines, patterns, or colours.
+proc paths::list {tab} {
+    return $paths::browse.[dict get {symbols grid lines lines patterns patterns colours colours} $tab]
+}
+
+# The tile of a symbol, a pattern, or a line style.
+proc paths::tile {tab id} {
+    return [paths::list $tab].t_$id
 }
 
 # The page of the detail: drawing, grounds, charts, or data.
