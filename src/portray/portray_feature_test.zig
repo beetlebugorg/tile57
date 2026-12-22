@@ -441,3 +441,16 @@ test "a telephone cable and a telegraph cable are telecommunications cables" {
         try std.testing.expect(has(stream, try std.fmt.allocPrint(a, "LineInstruction:{s}", .{line})));
     }
 }
+
+test "an offshore production area has the symbol of what it produces" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    for ([_][]const u8{ "9", "8", "1" }, [_][]const u8{ "WNDFRM52", "TNKFRM", "CTYARE51" }) |catpra, symbol| {
+        const stream = try streamOf(a, "OSPARE", .area, &.{.{ "CATPRA", catpra }});
+        try std.testing.expect(has(stream, try std.fmt.allocPrint(a, "PointInstruction:{s}", .{symbol})));
+        // The category of a production area on land is not one of its attributes.
+        const land = try streamOf(a, "PRDARE", .area, &.{.{ "CATPRA", catpra }});
+        try std.testing.expect(!has(land, "CTYARE51"));
+    }
+}

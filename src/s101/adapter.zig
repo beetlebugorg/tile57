@@ -894,6 +894,8 @@ pub fn adaptCell(a: std.mem.Allocator, cell: *const s57.Cell) ![]Adapted {
                 // attribute so the adapted model never carries a value the class
                 // rejects. Precedes the value-level filters below.
                 if (isDroppedAttr(f.objl, at.code)) continue;
+                // The class has its own category, built below.
+                if (at.code == s57.ATTR_CATPRA and std.mem.eql(u8, code, "OffshoreProductionArea")) continue;
                 // S-65 Annex B value-level conversion: some raw S-57 values are
                 // invalid in S-101 and must be dropped or remapped before the rule
                 // reads them. First the global value remaps (TECSOU/QUASOU), then the
@@ -987,6 +989,19 @@ pub fn adaptCell(a: std.mem.Allocator, cell: *const s57.Cell) ![]Adapted {
         if (std.mem.eql(u8, code, "Dolphin")) {
             const cm = attrTrim(f, s57.ATTR_CATMOR);
             if (cm.len > 0) try attrs.append(a, .{ .name = "categoryOfDolphin", .value = cm });
+        }
+
+        // CATPRA is the alias of two S-101 attributes with their own lists. The
+        // generic loop gives categoryOfProductionArea, which only an area on land
+        // has. At sea, 9 (wind farm) is 1 and 8 (tank farm) is 4. The other values
+        // of CATPRA are for land and have no value at sea.
+        if (std.mem.eql(u8, code, "OffshoreProductionArea")) {
+            const category: ?[]const u8 = switch (firstListVal(attrTrim(f, s57.ATTR_CATPRA))) {
+                9 => "1",
+                8 => "4",
+                else => null,
+            };
+            if (category) |c| try attrs.append(a, .{ .name = "categoryOfOffshoreProductionArea", .value = c });
         }
 
         // Bridge.lua branches on feature.openingBridge to add the opening-bridge symbol
