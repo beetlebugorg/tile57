@@ -7,7 +7,8 @@
 
 foreach file {state.tcl route.tcl theme.tcl search.tcl grounds.tcl params.tcl text.tcl
         cases.tcl engine.tcl splitter.tcl grid.tcl colours.tcl browse.tcl history.tcl
-        keys.tcl shell.tcl casepage.tcl picture.tcl drawing.tcl groundpage.tcl} {
+        keys.tcl labdata.tcl labmodel.tcl lab.tcl shell.tcl casepage.tcl picture.tcl
+        drawing.tcl groundpage.tcl} {
     app::source $file
 }
 unset file

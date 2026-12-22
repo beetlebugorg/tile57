@@ -44,8 +44,9 @@ namespace eval symbology::shell {
     variable mindetail 440
     # The text of the last engine call and its time.
     variable lastcall {}
-    # Tab -> 1 when the debug drawer is open.
-    variable drawer {symbols 0 lines 0 patterns 0 colours 0 lab 1 inspector 1}
+    # Tab -> 1 when the debug drawer is open. The Lab has the instructions in
+    # its page, so its drawer starts closed.
+    variable drawer {symbols 0 lines 0 patterns 0 colours 0 lab 0 inspector 1}
     # Pane -> the widgets that the parts of the app mounted in it, each
     # with its tabs: W -> TABS. No tabs: each tab.
     variable mounted {browse {} detail {} whole {}}
@@ -106,10 +107,11 @@ proc symbology::shell::create {} {
     symbology::state::on scheme symbology::shell::SchemeChanged
     symbology::browse::create
     symbology::history::create
-    foreach key {tab item palette ground page case} {
+    foreach key {tab item preset palette ground page case} {
         symbology::state::on $key symbology::shell::Route
     }
     symbology::keys::create
+    symbology::lab::create
     Start
 }
 

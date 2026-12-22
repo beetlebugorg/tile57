@@ -125,3 +125,20 @@ proc engine::hex {token palette} {
     if {![dict exists $item $palette]} {return {}}
     return [dict get $item $palette]
 }
+
+# ---- The live result of the Lab page (lab.tcl) ---------------------------------
+
+# The features of a cell description (JSON) after the rules: a dict with
+# features and timings. Each feature is a dict with id, class, s101,
+# instructions, items, and trace. MARINER is a dict of the settings that are
+# not at their default.
+proc engine::labPortray {spec mariner} {
+    return [tile57::portray feature -spec $spec -mariner $mariner -trace 1]
+}
+
+# The PNG bytes of the features of a cell description. The options are those
+# of tile57::portray png: -size -zoom -palette -ratio -ground -at -draw
+# -mariner.
+proc engine::labPng {spec args} {
+    return [tile57::portray png -spec $spec {*}$args]
+}
