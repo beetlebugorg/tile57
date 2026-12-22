@@ -167,7 +167,8 @@ set s [Statuses $out]
 Check "the next file starts the program again" {[lrange $s 5 end] eq [lrange $s 0 4]} "$s"
 
 # The metadata of a case in the JSON report: the first result of the
-# suite run from the temp folder.
+# suite run from the temp folder. The cell is a file of the suite or the
+# name of a chart that a case writes.
 set first [string range $out_tmp [string first "\"results\"" $out_tmp] [string first "\n    \}" $out_tmp]]
 set keys {}
 foreach {- k} [regexp -all -inline {\n      "([a-z]+)":} $first] { lappend keys $k }
@@ -175,7 +176,7 @@ set want {id area level source cell at scale mariner ms unchecked}
 set missing {}
 foreach k $want { if {$k ni $keys} { lappend missing $k } }
 Check "a JSON result has the metadata of its case" {[llength $missing] == 0} "missing: $missing in $first"
-Check "a JSON result names its cell and its scale" {[regexp {"cell": "[^"]+\.000"} $first] && [regexp {"scale": [0-9]} $first]} $first
+Check "a JSON result names its cell and its scale" {[regexp {"cell": "[^"]+"} $first] && [regexp {"scale": [0-9]} $first]} $first
 
 file delete -force $tmp
 exit $failed
