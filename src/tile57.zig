@@ -404,6 +404,23 @@ pub const portray = struct {
     /// gives error.NoFeature. All memory comes from `arena`. The call is not
     /// synchronized: one call at a time on a thread.
     pub const cellFeatures = mod.cellFeatures;
+    /// The `Context` of the settings of the mariner. The language text is in
+    /// `arena`.
+    pub const marinerContext = chart.featurepng.marinerContext;
+    /// How `png` draws: the size, the zoom, the centre, the palette, the ground
+    /// colour, the features that draw, and the settings of the mariner.
+    pub const PngParams = chart.featurepng.Params;
+    /// The largest side of the picture of `png`, in device px.
+    pub const MAX_PNG_PX = chart.featurepng.MAX_PX;
+    /// The largest pixel ratio of `png`.
+    pub const MAX_PNG_PIXEL_RATIO = chart.featurepng.MAX_PIXEL_RATIO;
+    /// The PNG of the features of a chart that the caller describes, over a
+    /// ground of one colour. The input is that of `feature`. The caller owns
+    /// the bytes. The call is not synchronized: one call at a time on a thread.
+    pub const png = chart.featurepng.png;
+    /// The reason that `png` gives error.InvalidParams, with the field and its
+    /// limit. Null when the parameters pass.
+    pub const pngFault = chart.featurepng.fault;
 };
 
 // ---- Render surfaces -------------------------------------------------------
