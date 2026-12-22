@@ -68,6 +68,7 @@ command {tile57 png} {
     option --no-names { summary {Hides the names.} }
     option --no-light-text { summary {Hides the descriptions of lights.} }
     option --no-other-text { summary {Hides the other text.} }
+    option --official-text { summary {Writes the labels as the S-101 rules do: `by` or `bn` before the name of an aid, and the seabed as an abbreviation.} }
     option --no-other { summary {Hides the display category Other. The default shows it.} }
     option --over-image {
         summary {Removes the opaque fills of water and land, for a chart over a raster image.}

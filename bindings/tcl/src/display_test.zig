@@ -80,6 +80,8 @@ test "display: a label has the text of the view, and text is last" {
     );
     // The view draws the name of a buoy with no tag before it.
     try expect(&it, "1", "expr {{Six} in [ids BOYSPP 10.02 50.01 15]}");
+    // With the official form, it has the tag of the rule.
+    try expect(&it, "1", "expr {{by Six} in [lmap i [$c display 10.02 50.01 15 0 1] {dict get $i id}]}");
 }
 
 test "display: a feature past its SCAMIN needs ignore_scale_minimum" {

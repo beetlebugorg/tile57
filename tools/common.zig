@@ -91,6 +91,8 @@ pub fn marinerFlag(f: *Flags, arg: []const u8, m: anytype, palette: *?[]const u8
         m.show_light_descriptions = false;
     } else if (eql(u8, arg, "--no-other-text")) {
         m.text_other = false;
+    } else if (eql(u8, arg, "--official-text")) {
+        m.official_text = true;
     } else if (eql(u8, arg, "--no-other")) {
         m.display_other = false;
     } else if (eql(u8, arg, "--soundings")) {
@@ -234,7 +236,7 @@ pub fn printUsage() void {
         \\      --shallow M, --deep M, --two-shades, --feet, --language CODE,
         \\      --no-names, --no-light-text, --no-other-text, --no-other,
         \\      --soundings, --no-soundings, --plain, --simplified,
-        \\      --shallow-dangers, --full-sectors.
+        \\      --shallow-dangers, --full-sectors, --official-text.
         \\      With none, the style is the template.
         \\
         \\  tile57 sheet -o <file.pdf> [--palette day|dusk|night] [--catalog DIR]

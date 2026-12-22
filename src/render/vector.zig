@@ -891,7 +891,8 @@ pub const VectorSurface = struct {
         // An ordinary label stays upright under a rotated view: no rotation, and
         // screen-referenced so the host does not turn it with the chart. It carries
         // no legibility gate — a point label places at every zoom.
-        try self.holdLabel(text, font_css, halign, valign, @floatCast(style.offset_x), @floatCast(style.offset_y), self.resolveColor(style.color), 0, .viewport, false, 0, style.group, style.weight, style.slant, at);
+        const shown = rs.labelText(text, style, "", self.settings.official_text);
+        try self.holdLabel(shown, font_css, halign, valign, @floatCast(style.offset_x), @floatCast(style.offset_y), self.resolveColor(style.color), 0, .viewport, false, 0, style.group, style.weight, style.slant, at);
     }
 
     /// Shape a label and HOLD it: which labels survive is a property of the WHOLE

@@ -159,6 +159,7 @@ Text labels. The name usually comes from `OBJNAM` through the attribute `feature
 | --- | --- | --- |
 | `text` | string | The text of the label. |
 | `text_LANG` | string | The same label in one language of the chart, with the ISO 639-2 code as LANG. An S-57 national name (`NOBJNM`) has the key `text_und`, because S-57 records no language for it. A client selects the field from the language of the mariner, with no new bake. |
+| `text_official` | string | The label as the S-101 rule writes it: `by Six` for the name `Six` of a buoy, `bn` for a beacon, and `S` for `sand`. It is present only when it is not equal to `text`. `text_official_LANG` is the same for `text_LANG`. |
 | `font_size_px` | number | The font size in pixels. |
 | `color_token` | string | The name of the text color. |
 | `halo_color_token` | string | The name of the halo color. Empty is no halo. |

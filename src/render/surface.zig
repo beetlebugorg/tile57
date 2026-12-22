@@ -74,6 +74,7 @@ pub fn fillToken(token: ColorToken) struct { name: []const u8, alpha: u8 } {
 pub const NationalText = struct {
     lang: []const u8,
     text: []const u8,
+    official: []const u8 = "", // see TextStyle.official
 };
 
 pub const TextStyle = struct {
@@ -91,7 +92,32 @@ pub const TextStyle = struct {
     /// as `text_<lang>`, and replay reads them back, so both paths hand a
     /// surface the same set. A surface picks by the mariner's language.
     national: []const NationalText = &.{},
+    /// The text of the S-101 rule ("by Six", "S"), when the label shows a
+    /// readable form of it ("Six", "sand"). "" when the two are the same. A tile
+    /// bakes it as `text_official`.
+    official: []const u8 = "",
 };
+
+/// The text that a label shows: in the language `pref` of the mariner ("" is the
+/// portrayed one), and with `official` in the form of the S-101 rule.
+pub fn labelText(text: []const u8, style: *const TextStyle, pref: []const u8, official: bool) []const u8 {
+    const readable, const rule = if (nationalOf(style.national, pref)) |n| .{ n.text, n.official } else .{ text, style.official };
+    return if (official and rule.len > 0) rule else readable;
+}
+
+test "labelText gives the form and the language that the mariner asks for" {
+    const eq = std.testing.expectEqualStrings;
+    const style = TextStyle{ .color = "CHBLK", .font_size = 10, .official = "by Six", .national = &.{
+        .{ .lang = "fra", .text = "Six F", .official = "by Six F" }, .{ .lang = "und", .text = "Sechs" },
+    } };
+    try eq("Six", labelText("Six", &style, "", false));
+    try eq("by Six", labelText("Six", &style, "", true));
+    try eq("Six F", labelText("Six", &style, "fra", false));
+    try eq("by Six F", labelText("Six", &style, "fra", true));
+    // A form that is the same in the two has no official text.
+    try eq("Sechs", labelText("Six", &style, "deu", true));
+    try eq("F W 5M", labelText("F W 5M", &.{ .color = "CHBLK", .font_size = 10 }, "", true));
+}
 
 /// Per-feature S-52 metadata, bracketed around each feature's draw calls via
 /// beginFeature / endFeature. All pick data is pre-computed by the engine so
@@ -103,12 +129,16 @@ pub const BAND_UNKNOWN: u8 = 255;
 /// `und` entry answers any preference, because an S-57 cell states no language
 /// for its national name and a mariner asking for one wants it.
 pub fn nationalFor(alts: []const NationalText, pref: []const u8) ?[]const u8 {
+    return if (nationalOf(alts, pref)) |n| n.text else null;
+}
+
+fn nationalOf(alts: []const NationalText, pref: []const u8) ?NationalText {
     if (pref.len == 0 or alts.len == 0) return null;
     for (alts) |alt| {
-        if (std.mem.eql(u8, alt.lang, pref)) return alt.text;
+        if (std.mem.eql(u8, alt.lang, pref)) return alt;
     }
     for (alts) |alt| {
-        if (std.mem.eql(u8, alt.lang, "und")) return alt.text;
+        if (std.mem.eql(u8, alt.lang, "und")) return alt;
     }
     return null;
 }

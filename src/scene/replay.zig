@@ -115,16 +115,21 @@ fn dangerFromProps(props: []const mvt.Prop) ?rs.Danger {
 
 /// Replay one decoded tile's layers as Surface calls (between the caller's
 /// begin/endScene). Layer names route exactly as TileSurface emitted them.
-/// The `text_<lang>` properties a tile holds for one label. The key after
-/// `text_` is the language code the scene baked it under.
+/// The `text_<lang>` properties a tile holds for one label, each with its
+/// `text_official_<lang>`. The key after `text_` is the language code the scene
+/// baked it under.
 fn nationalTexts(a: Allocator, props: []const mvt.Prop) ![]const rs.NationalText {
     var out = std.ArrayList(rs.NationalText).empty;
     for (props) |p| {
         if (!std.mem.startsWith(u8, p.key, "text_")) continue;
         const lang = p.key["text_".len..];
         if (lang.len == 0 or std.mem.eql(u8, lang, "ft")) continue; // the depth twin
+        if (std.mem.startsWith(u8, lang, "official")) continue; // the twin of a text
         switch (p.value) {
-            .string => |v| try out.append(a, .{ .lang = lang, .text = v }),
+            .string => |v| try out.append(a, .{ .lang = lang, .text = v, .official = official: {
+                const key = try std.fmt.allocPrint(a, "text_official_{s}", .{lang});
+                break :official propStr(props, key);
+            } }),
             else => {},
         }
     }
@@ -278,6 +283,7 @@ pub fn replayTile(a: Allocator, surf: rs.Surface, layers: []const mvt.DecodedLay
                     // surface reading a bundle sees the same set the scene
                     // hands one reading a chart.
                     .national = try nationalTexts(a, f.properties),
+                    .official = propStr(f.properties, "text_official"),
                 };
                 // A dredged area's depth was baked as its raw metres beside the
                 // metric string, so the surface writes it in the mariner's unit.
@@ -295,6 +301,24 @@ pub fn replayTile(a: Allocator, surf: rs.Surface, layers: []const mvt.DecodedLay
             }
         }
     }
+}
+
+test "nationalTexts pairs each language with its official text" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const got = try nationalTexts(arena.allocator(), &.{
+        .{ .key = "text", .value = .{ .string = "Six" } },
+        .{ .key = "text_official", .value = .{ .string = "by Six" } },
+        .{ .key = "text_und", .value = .{ .string = "Sechs" } },
+        .{ .key = "text_official_und", .value = .{ .string = "by Sechs" } },
+        .{ .key = "text_ft", .value = .{ .string = "12 ft" } },
+        .{ .key = "text_fra", .value = .{ .string = "Six F" } },
+    });
+    try std.testing.expectEqual(2, got.len);
+    try std.testing.expectEqualStrings("Sechs", got[0].text);
+    try std.testing.expectEqualStrings("by Sechs", got[0].official);
+    try std.testing.expectEqualStrings("fra", got[1].lang);
+    try std.testing.expectEqualStrings("", got[1].official);
 }
 
 test "a NaN, infinite, or huge tile property does not reach an integer" {

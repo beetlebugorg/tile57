@@ -41,6 +41,7 @@ const Row = struct {
 const List = struct {
     a: std.mem.Allocator,
     ctx: Context,
+    official: bool = false,
     rows: std.ArrayList(Row) = .empty,
 
     fn add(l: *List, layer: paint.Layer, item: Item, class: []const u8, feature: u32, priority: i64, plane: i64) !void {
@@ -78,10 +79,10 @@ const List = struct {
                 .symbol => .symbol,
                 .text => .text,
             };
-            if (item.kind == .text) {
+            if (item.kind == .text and !l.official) {
                 item.id = try tile57.scene.labelText(l.a, class, item.id);
-                if (item.id.len == 0) continue;
             }
+            if (item.kind == .text and item.id.len == 0) continue;
             // An area is at the point only when the point is inside it.
             if ((item.kind == .fill or item.kind == .pattern) and !hit.parts.inside) continue;
             // The view leaves the limit of an area out on some edges, and it
@@ -107,9 +108,10 @@ fn isDigit(symbol: []const u8) bool {
 }
 
 /// The items of `hits` in drawing order. `streams` has the instruction stream
-/// of each feature of `cell`, for the settings `ctx`.
-pub fn items(it: *Interp, cell: *const s57.Cell, streams: []const ?[]const u8, hits: []const Hit, ctx: Context) Error!Value {
-    var l = List{ .a = it.alloc(), .ctx = ctx };
+/// of each feature of `cell`, for the settings `ctx`. `official` is the setting
+/// official_text of the mariner.
+pub fn items(it: *Interp, cell: *const s57.Cell, streams: []const ?[]const u8, hits: []const Hit, ctx: Context, official: bool) Error!Value {
+    var l = List{ .a = it.alloc(), .ctx = ctx, .official = official };
     for (hits) |hit| {
         const fi = hit.feature orelse continue;
         if (fi >= cell.features.len) continue;

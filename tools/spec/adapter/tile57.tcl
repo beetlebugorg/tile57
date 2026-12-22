@@ -2,6 +2,10 @@
 # tile57:: package, in the same process. The build step opens the cell (tile57 also
 # renders it for the position questions). The answers are in the terms of
 # the specifications: the S-101 drawing instructions become display items.
+#
+# The cases run with the setting official_text of the mariner on: the names have
+# "by" and "bn", and the seabed is an abbreviation, as the S-101 rules write
+# them. The default of tile57 is off: "Six" for "by Six", and "sand" for "S".
 
 namespace eval adapter {
     variable chart ""
@@ -104,7 +108,7 @@ proc adapter::data {lon lat scale} {
 proc adapter::display {lon lat scale} {
     set out {}
     set n 0
-    foreach item [[Chart] display $lon $lat [Zoom $scale $lat] 1] {
+    foreach item [[Chart] display $lon $lat [Zoom $scale $lat] 1 1] {
         dict with item {
             lappend out [dict create kind $kind id $id color $color \
                 viewingGroup $viewing_group priority $priority plane $plane \

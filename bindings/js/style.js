@@ -37,6 +37,7 @@
  * @property {boolean} text_names             Show name text group.
  * @property {boolean} show_light_descriptions Show light-description text.
  * @property {boolean} text_other             Show other text groups.
+ * @property {boolean} official_text          Labels in the form of the S-101 rules ("by Six", "S").
  * @property {boolean} date_dependent         Apply date-dependent display.
  * @property {boolean} highlight_date_dependent Highlight (CHDATD01) date features.
  * @property {string}  date_view              Viewing date "YYYYMMDD" or "today" (""=none).
@@ -70,6 +71,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
   text_names: true,
   show_light_descriptions: true,
   text_other: true,
+  official_text: false,
   date_dependent: true,
   highlight_date_dependent: true,
   date_view: '',

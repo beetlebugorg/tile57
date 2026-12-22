@@ -115,6 +115,7 @@ footer { margin-top: 48px; border-top: 1px solid var(--line-strong); padding: 20
     <!-- Change this list when the suite gets checks of one of these areas. -->
     <p><b>What fails.</b> 142 of the 240 failures are faults of tile57. They have about 35 causes, and each one has its reason below. 75 come from the test setup and not from the chart. For 23, the cause or the right value is not decided yet.</p>
     <p><b>What the checks cover.</b> Depths, dangers, buoys, beacons, topmarks, lights, restricted areas, traffic routes, the coast, harbors, cables, the display settings, and the step from S-57 to S-101. The checks read the symbols, lines, colors, and texts that tile57 chooses. They do not compare the finished picture, and none of them uses the IHO S-64 test charts.</p>
+    <p><b>The text of the labels.</b> The checks read the labels in the form of the S-101 rules, such as <i>by Six</i> and <i>S</i>: the setting <code>official_text</code>. It is off by default, and tile57 then shows <i>Six</i> and <i>sand</i>.</p>
     <dl class="about" id="about"></dl>
     <p>The clauses in the list below are a small part of the specifications. The checks are the project's own tests, and the results are not a certification by the IHO. The test suite is private, so this page shows only the results.</p>
     <div class="tools">

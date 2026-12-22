@@ -25,6 +25,7 @@ Start from [`tile57_mariner_defaults`](https://beetlebug.org/tile57/reference/ti
 | `boundary_style`, `simplified_points` | Plain or symbolized boundaries, and simplified or paper-chart point symbols. |
 | `show_full_sector_lines` | Sector legs to the nominal range of the light. |
 | `text_names`, `show_light_descriptions`, `text_other` | The text groups. |
+| `official_text` | The labels as the S-101 rules write them: `by` or `bn` before the name of a buoy or a beacon, and the seabed as an abbreviation (`S`). Off, the default, shows the name alone and the seabed in words (`sand`). |
 | `date_dependent`, `highlight_date_dependent`, `date_view` | The date filter and the date mark. `date_view` is `YYYYMMDD`, or `today`. With `""` there is no viewing date: each object with dates stays on the chart with the mark `CHDATD01`. Only the style has the date filter. A picture (`png`, `pdf`) shows each object, with the mark. |
 | `ignore_scamin`, `scamin_filter_gate` | Debug switches of the SCAMIN gate. They are not S-52 settings. |
 | `size_scale`, `text_size_scale`, `sounding_size_scale` | Size factors. 0 in the last two means 1.0. |

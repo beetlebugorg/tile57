@@ -1880,6 +1880,25 @@ test "buildFromTemplate: a language preference reads that language's twin" {
     try std.testing.expect(izho < ift);
 }
 
+test "buildFromTemplate: official_text reads the official twin before its text" {
+    const a = std.testing.allocator;
+    const field = struct {
+        fn at(out: []const u8, comptime name: []const u8) ?usize {
+            return std.mem.indexOf(u8, out, "[\"get\",\"" ++ name ++ "\"]");
+        }
+    }.at;
+    const off = try buildFromTemplate(a, cs_template, &.{}, cs_ct, null, 1700000000);
+    defer a.free(off);
+    try std.testing.expect(std.mem.indexOf(u8, off, "text_official") == null);
+    const on = try buildFromTemplate(a, cs_template, &.{ .official_text = true, .preferred_language = "zho" }, cs_ct, null, 1700000000);
+    defer a.free(on);
+    try std.testing.expect(field(on, "text_official_zho").? < field(on, "text_zho").?);
+    try std.testing.expect(field(on, "text_zho").? < field(on, "text_official_und").?);
+    try std.testing.expect(field(on, "text_official_und").? < field(on, "text_und").?);
+    try std.testing.expect(field(on, "text_und").? < field(on, "text_official").?);
+    try std.testing.expect(field(on, "text_official").? < field(on, "text").?);
+}
+
 test "buildFromTemplate: enabled bands add a band filter" {
     const a = std.testing.allocator;
     const m = mariner.Settings{};

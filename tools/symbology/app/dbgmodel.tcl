@@ -68,6 +68,7 @@ namespace eval dbg::model {
         {text_names {Text: names} flag}
         {show_light_descriptions {Text: light descriptions} flag}
         {text_other {Text: other} flag}
+        {official_text {Text: official form} flag}
         {data_quality {Data quality} flag}
         {show_meta_bounds {Limits of meta objects} flag}
         {ignore_scamin {Ignore the minimum scale} flag}

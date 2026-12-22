@@ -98,6 +98,10 @@ pub const Settings = struct {
     text_names: bool = true,
     show_light_descriptions: bool = true,
     text_other: bool = true,
+    /// Labels in the form of the S-101 rules: "by" and "bn" before the name of a
+    /// buoy and a beacon, and the seabed as an abbreviation ("S"). Off shows the
+    /// name alone and the seabed in words ("sand"). The bake stores the two forms.
+    official_text: bool = false,
     /// The mariner's label language, as an ISO 639-2 code. Empty draws the
     /// portrayed name. A code the chart states draws that language's name. Any
     /// other code still draws an S-57 national name, because S-57 records no
@@ -587,13 +591,15 @@ pub fn contourLabelField(b: B, m: *const Settings) !Value {
 
 // The label text-field. The bake stores twins beside the portrayed string:
 // text_ft, a dredged area's depth in feet, and one text_<lang> per language the
-// chart states. Each setting reads its twin and falls back to `text`, so a
-// chart baked before a twin existed still labels.
+// chart states. With `official_text`, text_official and text_official_<lang>
+// come before the text that they are the official form of. Each setting reads its
+// twin and falls back to `text`, so a chart baked before a twin existed still
+// labels.
 //
 // A feature has at most one of the two kinds, so their relative order in the
 // coalesce has no effect.
 pub fn labelTextField(b: B, m: *const Settings) !Value {
-    var terms: [6]Value = undefined;
+    var terms: [9]Value = undefined;
     var n: usize = 0;
     terms[n] = b.s("coalesce");
     n += 1;
@@ -602,13 +608,25 @@ pub fn labelTextField(b: B, m: *const Settings) !Value {
         // states no language. The key is allocated, because the expression
         // holds the slice after this returns.
         const key = try std.fmt.allocPrint(b.a, "text_{s}", .{m.preferred_language});
+        if (m.official_text) {
+            terms[n] = try b.get(try std.fmt.allocPrint(b.a, "text_official_{s}", .{m.preferred_language}));
+            n += 1;
+        }
         terms[n] = try b.get(key);
         n += 1;
+        if (m.official_text) {
+            terms[n] = try b.get("text_official_und");
+            n += 1;
+        }
         terms[n] = try b.get("text_und");
         n += 1;
     }
     if (m.depth_unit == .feet) {
         terms[n] = try b.get("text_ft");
+        n += 1;
+    }
+    if (m.official_text) {
+        terms[n] = try b.get("text_official");
         n += 1;
     }
     terms[n] = try b.get("text");
