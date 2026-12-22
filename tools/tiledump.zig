@@ -4,8 +4,8 @@
 //! symbol_name, ls). For debugging what a bake or the compositor actually put
 //! in a tile.
 //!
-//! --geom CLASS switches to per-feature geometry mode: each polygon/line
-//! feature with class=CLASS prints its properties and, per ring/part, the
+//! --geom CLASS switches to per-feature geometry mode: each feature with
+//! class=CLASS (point, line, or polygon) prints its properties and, per ring/part, the
 //! point count, bbox, and (polygons) signed area — plus the full coordinate
 //! list under --coords. For hunting degenerate geometry.
 //!
@@ -167,7 +167,6 @@ fn dumpGeom(io: std.Io, a: std.mem.Allocator, layers: []const engine.mvt.Decoded
     var out = std.ArrayList(u8).empty;
     for (layers) |layer| {
         for (layer.features, 0..) |f, fi| {
-            if (f.geom_type == .point) continue;
             const matched = for (f.properties) |p| {
                 if (std.mem.eql(u8, p.key, "class") and p.value == .string and std.mem.eql(u8, p.value.string, cls)) break true;
             } else false;

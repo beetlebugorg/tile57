@@ -534,14 +534,14 @@ fn exFormatDetail12(a: std.mem.Allocator, out: *std.ArrayList(u8), row: ExRow) !
         try out.appendSlice(a, "     raw: (class unmapped, or emitted nothing)\n");
     }
     if (row.parsed) |p| {
-        try out.print(a, "     parsed: prio={d} cat={s} vg={d}", .{ p.display_priority, exCatName(p.cat), p.vg });
+        try out.print(a, "     parsed: max prio={d} cat={s} vg={d}", .{ p.display_priority, exCatName(p.cat), p.vg });
         if (p.date_start.len > 0 or p.date_end.len > 0) try out.print(a, " date=[{s}..{s}]", .{ p.date_start, p.date_end });
         try out.append(a, '\n');
-        if (p.fill_token) |t| try out.print(a, "       fill:   AC({s})\n", .{t});
-        for (p.patterns) |pat| try out.print(a, "       pattern: AP({s})\n", .{pat});
-        for (p.lines) |ln| try out.print(a, "       line:   LS({s}, w={d:.2}, {s})\n", .{ ln.style, ln.width, ln.color });
-        for (p.points) |pt| try out.print(a, "       symbol: SY({s}) rot={d:.0}{s} off={d:.2},{d:.2}\n", .{ pt.symbol, pt.rotation, if (pt.rot_north) "N" else "", pt.offset_x, pt.offset_y });
-        for (p.texts) |tx| try out.print(a, "       text:   TX(\"{s}\") {s} size={d:.0} {s}/{s} grp={d}\n", .{ tx.text, tx.color, tx.font_size, tx.halign, tx.valign, tx.group });
+        if (p.fill_token) |t| try out.print(a, "       fill:   AC({s}) prio={d}\n", .{ t, p.fill_priority });
+        for (p.patterns, 0..) |pat, j| try out.print(a, "       pattern: AP({s}) prio={d}\n", .{ pat, if (j < p.pattern_priorities.len) p.pattern_priorities[j] else 0 });
+        for (p.lines) |ln| try out.print(a, "       line:   LS({s}, w={d:.2}, {s}) prio={d}\n", .{ ln.style, ln.width, ln.color, ln.priority });
+        for (p.points) |pt| try out.print(a, "       symbol: SY({s}) rot={d:.0}{s} off={d:.2},{d:.2} prio={d}\n", .{ pt.symbol, pt.rotation, if (pt.rot_north) "N" else "", pt.offset_x, pt.offset_y, pt.priority });
+        for (p.texts) |tx| try out.print(a, "       text:   TX(\"{s}\") {s} size={d:.0} {s}/{s} grp={d} prio={d}\n", .{ tx.text, tx.color, tx.font_size, tx.halign, tx.valign, tx.group, tx.priority });
         if (p.aug_figures.len > 0) {
             var rays: usize = 0;
             var arcs: usize = 0;

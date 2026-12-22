@@ -38,7 +38,7 @@ fn dumpAtlas(io: std.Io, a: std.mem.Allocator) !void {
 /// tile57_gpu_quad).
 pub fn run(io: std.Io, a: std.mem.Allocator, args: []const [:0]const u8) !void {
     if (args.len >= 3 and std.mem.eql(u8, args[2], "atlas")) return dumpAtlas(io, a);
-    if (args.len < 6) return common.usageErr("gpudbg <archive-dir> <lon> <lat> <zoom>");
+    if (args.len < 6) return common.usageErr("gpudbg <archive-dir> <lon> <lat> <zoom> [ranges]");
     const dir = args[2];
     const lon = std.fmt.parseFloat(f64, args[3]) catch return common.usageErr("bad lon");
     const lat = std.fmt.parseFloat(f64, args[4]) catch return common.usageErr("bad lat");
@@ -100,5 +100,18 @@ pub fn run(io: std.Io, a: std.mem.Allocator, args: []const [:0]const u8) !void {
         std.debug.print("contour-label quads: {d} (flip=1, map-aligned); sample corner off=({d:.2},{d:.2}) tangent~{d:.0}deg\n", .{ flipped, off[0], off[1], deg });
     } else {
         std.debug.print("contour-label quads: {d}\n", .{flipped});
+    }
+    // "ranges": one line for each range, in paint order, with its paint key
+    // split into the levels of render.paint.key.
+    if (args.len >= 7 and std.mem.eql(u8, args[6], "ranges")) {
+        const classes: u32 = @typeInfo(render.gpu.Kind).@"enum".field_names.len;
+        for (gs.scene.ranges, 0..) |r, i| {
+            const rest = r.paint_key / classes;
+            const band = rest / (render.paint.PRIO_MAX + 1);
+            std.debug.print("range {d}: {s} {s} #{x:0>2}{x:0>2}{x:0>2} count={d} key={d} text={d} plane={d} prio={d}\n", .{
+                i,        @tagName(r.kind), @tagName(r.prim),                   r.color[0], r.color[1], r.color[2], r.count, r.paint_key,
+                band / 2, band % 2,         rest % (render.paint.PRIO_MAX + 1),
+            });
+        }
     }
 }

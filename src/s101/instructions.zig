@@ -18,8 +18,12 @@ const Allocator = std.mem.Allocator;
 pub const Weight = enum { regular, bold };
 pub const Slant = enum { upright, italic };
 
-pub const Line = struct { style: []const u8, width: f64, color: []const u8 };
-pub const Point = struct { symbol: []const u8, rotation: f64, offset_x: f64, offset_y: f64, rot_north: bool = false };
+// `priority` on a drawn part is the DrawingPriority in force at its own
+// instruction. A rule draws one feature in several viewing-group sections, each
+// with its own DrawingPriority (a land area fills at 3 and names at 24), so the
+// parts of one feature do not share one priority.
+pub const Line = struct { style: []const u8, width: f64, color: []const u8, priority: i64 = 0 };
+pub const Point = struct { symbol: []const u8, rotation: f64, offset_x: f64, offset_y: f64, rot_north: bool = false, priority: i64 = 0 };
 pub const Text = struct {
     text: []const u8,
     color: []const u8,
@@ -44,6 +48,7 @@ pub const Text = struct {
     // with the TextAlign anchor, as the S-52 model intends.
     offset_x: f64 = 0,
     offset_y: f64 = 0,
+    priority: i64 = 0,
 };
 
 /// Map an S-100 Part 9 TextAlignHorizontal to the tile `halign`. The catalogue uses
@@ -96,18 +101,21 @@ pub const AugFigure = struct {
     anchor_lat: f64 = 0,
     has_anchor: bool = false,
     vg: i64 = 0, // the figure's draw viewing group, so sector arcs filter independently
+    priority: i64 = 0, // the DrawingPriority in force at the figure's LineInstruction
 };
 
 pub const Portrayal = struct {
     fill_token: ?[]const u8 = null, // ColorFill (last wins)
+    fill_priority: i64 = 0, // the DrawingPriority in force at that ColorFill
     patterns: []const []const u8 = &.{}, // AreaFillReference
+    pattern_priorities: []const i64 = &.{}, // the DrawingPriority of each pattern, same length
     lines: []const Line = &.{},
     points: []const Point = &.{},
     texts: []const Text = &.{},
-    // S-52 DrawingPriority for the feature = the MAX priority over its draw
-    // instructions (mirrors the Go s101build feature DisplayPriority). 0 when the
-    // stream carries no DrawingPriority. Surfaced as the MVT `display_priority` property
-    // so the style can paint area fills in S-52 display order (DEPARE 3 < LNDARE 12).
+    // The highest DrawingPriority of the stream, 0 when it has none. It is a
+    // summary for the tools that print one value for a feature. The scene draws
+    // each part at the `priority` of that part, and the tile property
+    // `display_priority` of each drawn part carries that value.
     display_priority: i64 = 0,
     // S-101 DisplayPlane: 0 = UnderRadar (the near-universal default), 1 = OverRadar.
     // Surfaced as the MVT `plane` property (emitted only when 1); the style's
@@ -186,13 +194,16 @@ pub const PX_PER_MM: f64 = @as(f64, @as(f32, 0.01 / 0.26458)) * 100.0;
 /// Parse one feature's instruction stream. Allocates into `a` (use an arena).
 pub fn parse(a: Allocator, stream: []const u8) !Portrayal {
     var patterns = std.ArrayList([]const u8).empty;
+    var pattern_priorities = std.ArrayList(i64).empty;
     var lines = std.ArrayList(Line).empty;
     var points = std.ArrayList(Point).empty;
     var texts = std.ArrayList(Text).empty;
     var aug_figures = std.ArrayList(AugFigure).empty;
 
     var fill_token: ?[]const u8 = null;
-    var display_priority: i64 = 0; // feature DrawingPriority = max seen in the stream
+    var fill_priority: i64 = 0;
+    var display_priority: i64 = 0; // the highest DrawingPriority seen in the stream
+    var cur_prio: i64 = 0; // the DrawingPriority in force, applied at each draw verb
     var plane: i64 = 0; // S-101 DisplayPlane: 0 UnderRadar (default), 1 OverRadar
     var cat: i64 = -1; // most-visible display-category rank; -1 until a banded VG is seen
     var vg: i64 = 0; // controlling viewing group = most-visible draw's banded VG (band(vg)==cat)
@@ -262,12 +273,16 @@ pub fn parse(a: Allocator, stream: []const u8) !Portrayal {
 
         if (std.mem.eql(u8, key, "ColorFill")) {
             fill_token = val;
+            fill_priority = cur_prio;
         } else if (std.mem.eql(u8, key, "AreaFillReference")) {
             // DIAMOND1 (SEABED01 shallow-water pattern) follows the safety
             // contour of the mariner, so the style draws it from drval1 and
             // drval2 (the depth-shallow-pattern layer). Baking it would fix
             // it to the safety contour of the bake.
-            if (!std.mem.eql(u8, val, "DIAMOND1")) try patterns.append(a, val);
+            if (!std.mem.eql(u8, val, "DIAMOND1")) {
+                try patterns.append(a, val);
+                try pattern_priorities.append(a, cur_prio);
+            }
         } else if (std.mem.eql(u8, key, "LineStyle")) {
             // _simple_,<dashLength>,<width>,<color>
             cur_style = nthCsv(val, 0);
@@ -298,6 +313,7 @@ pub fn parse(a: Allocator, stream: []const u8) !Portrayal {
                     .anchor_lat = cur_anchor_lat,
                     .has_anchor = cur_has_anchor,
                     .vg = cur_draw_vg,
+                    .priority = cur_prio,
                 });
             } else if (std.mem.eql(u8, val, "_simple_")) {
                 // mm -> px (Go SimpleLine.Width * pxPerMM); raw mm rendered ~3.78x too thin.
@@ -305,10 +321,10 @@ pub fn parse(a: Allocator, stream: []const u8) !Portrayal {
                 // else solid. The emit side maps an unregistered "dashed" style to a generic
                 // dashed stroke (scene.zig:923), matching StrokeLine{Dash: DashDashed}.
                 const simple_style: []const u8 = if (cur_dash_len > 0) "dashed" else "solid";
-                try lines.append(a, .{ .style = simple_style, .width = cur_width * PX_PER_MM, .color = cur_color });
+                try lines.append(a, .{ .style = simple_style, .width = cur_width * PX_PER_MM, .color = cur_color, .priority = cur_prio });
             } else {
                 // named complex line pattern
-                try lines.append(a, .{ .style = val, .width = cur_width, .color = cur_color });
+                try lines.append(a, .{ .style = val, .width = cur_width, .color = cur_color, .priority = cur_prio });
             }
         } else if (std.mem.eql(u8, key, "AugmentedRay")) {
             // "AugmentedRay:<bearingCRS>,<bearing>,<lenCRS>,<len>" — a leg from the
@@ -351,7 +367,7 @@ pub fn parse(a: Allocator, stream: []const u8) !Portrayal {
             cur_ox = toFloat(nthCsv(val, 0));
             cur_oy = toFloat(nthCsv(val, 1));
         } else if (std.mem.eql(u8, key, "PointInstruction")) {
-            try points.append(a, .{ .symbol = val, .rotation = cur_rot, .offset_x = cur_ox, .offset_y = cur_oy, .rot_north = cur_rot_north });
+            try points.append(a, .{ .symbol = val, .rotation = cur_rot, .offset_x = cur_ox, .offset_y = cur_oy, .rot_north = cur_rot_north, .priority = cur_prio });
         } else if (std.mem.eql(u8, key, "FontColor")) {
             cur_font = val;
         } else if (std.mem.eql(u8, key, "FontSize")) {
@@ -373,12 +389,13 @@ pub fn parse(a: Allocator, stream: []const u8) !Portrayal {
             // `if cmd.Reference == "" return nil`) — skip it here, equivalently.
             const txt = try decodeDEF(a, val);
             if (txt.len == 0) continue;
-            try texts.append(a, .{ .text = txt, .color = cur_font, .group = cur_tgrp, .font_size = cur_font_size, .weight = cur_weight, .slant = cur_slant, .halign = mapHAlign(cur_align_h), .valign = mapVAlign(cur_align_v), .offset_x = cur_ox, .offset_y = cur_oy });
+            try texts.append(a, .{ .text = txt, .color = cur_font, .group = cur_tgrp, .font_size = cur_font_size, .weight = cur_weight, .slant = cur_slant, .halign = mapHAlign(cur_align_h), .valign = mapVAlign(cur_align_v), .offset_x = cur_ox, .offset_y = cur_oy, .priority = cur_prio });
         } else if (std.mem.eql(u8, key, "DrawingPriority")) {
             // S-52 display priority. A feature draws across several viewing groups,
-            // each with its own DrawingPriority; the feature's priority is the MAX
-            // (matches Go s101build's `priority = max(c.Priority)`).
+            // each with its own DrawingPriority. The value stays in force until the
+            // next DrawingPriority, and each draw verb takes the value in force.
             const v = std.fmt.parseInt(i64, std.mem.trim(u8, val, " "), 10) catch continue;
+            cur_prio = v;
             if (v > display_priority) display_priority = v;
         } else if (std.mem.eql(u8, key, "ViewingGroup")) {
             // The feature's display category is the most-visible (lowest-rank) band
@@ -422,7 +439,9 @@ pub fn parse(a: Allocator, stream: []const u8) !Portrayal {
 
     return .{
         .fill_token = fill_token,
+        .fill_priority = fill_priority,
         .patterns = patterns.items,
+        .pattern_priorities = pattern_priorities.items,
         .lines = lines.items,
         .points = points.items,
         .texts = texts.items,
@@ -603,6 +622,30 @@ test "parse LightSectored augmented legs + arcs" {
     // The characteristic text still parses (rhythmOfLight path).
     try std.testing.expectEqual(@as(usize, 1), p.texts.len);
     try std.testing.expectEqualStrings("Fl W 2.5s11.6m", p.texts[0].text);
+}
+
+test "each drawn part takes the DrawingPriority in force at its instruction" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+
+    // A named land area: the fill in a section at 3, the name in a section at 24.
+    const land = try parse(a, "ViewingGroup:12010;DrawingPriority:3;DisplayPlane:UnderRadar;ColorFill:LANDA;" ++
+        "FontColor:CHBLK;ViewingGroup:26,12010;DrawingPriority:24;TextInstruction:Grosse Ile");
+    try std.testing.expectEqual(@as(i64, 3), land.fill_priority);
+    try std.testing.expectEqual(@as(i64, 24), land.texts[0].priority);
+    // The summary for the tools stays the highest value.
+    try std.testing.expectEqual(@as(i64, 24), land.display_priority);
+
+    // A pattern, a line, a symbol, and a sector figure each keep their own value.
+    const mix = try parse(a, "DrawingPriority:9;AreaFillReference:MARCUL02;" ++
+        "DrawingPriority:12;LineStyle:_simple_,,0.32,CHMGD;LineInstruction:_simple_;" ++
+        "DrawingPriority:15;PointInstruction:MARCUL02;" ++
+        "DrawingPriority:24;ArcByRadius:0,0,20,0,90;LineInstruction:_simple_;ClearGeometry");
+    try std.testing.expectEqual(@as(i64, 9), mix.pattern_priorities[0]);
+    try std.testing.expectEqual(@as(i64, 12), mix.lines[0].priority);
+    try std.testing.expectEqual(@as(i64, 15), mix.points[0].priority);
+    try std.testing.expectEqual(@as(i64, 24), mix.aug_figures[0].priority);
 }
 
 test "parse line + point + text instructions" {
