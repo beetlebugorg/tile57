@@ -16,6 +16,10 @@ proc keys::settle {} {
     update
 }
 
+# The commands that the parts of the app added. A test puts them back.
+set keys::escapes $symbology::keys::escapes
+set keys::sources $symbology::keys::sources
+
 proc keys::start {} {
     foreach w [list $paths::helpsheet $paths::goto] {symbology::keys::Shut $w}
     $paths::search delete 0 end
@@ -229,7 +233,7 @@ test keys-2.4 {a command of onescape runs before the other steps} -body {
     keys::key Escape
     list $a [focus]
 } -cleanup {
-    set symbology::keys::escapes {}
+    set symbology::keys::escapes $keys::escapes
     keys::start
 } -result [list $paths::pages [paths::tile symbols ACHARE02]]
 
@@ -374,7 +378,7 @@ test keys-5.4 {a part of the app adds places} -body {
     keys::settle
     list $text [symbology::state::get route] [winfo viewable [focus]]
 } -cleanup {
-    set symbology::keys::sources {}
+    set symbology::keys::sources $keys::sources
     keys::start
 } -result {{LIGHTS  Light} #lab/LIGHTS?preset=light-sectors 1}
 
