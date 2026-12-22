@@ -6,9 +6,12 @@
 # through the app:: commands.
 
 foreach file {state.tcl route.tcl theme.tcl search.tcl grounds.tcl params.tcl text.tcl
-        engine.tcl splitter.tcl shell.tcl} {
+        cases.tcl engine.tcl splitter.tcl shell.tcl casepage.tcl} {
     app::source $file
 }
 unset file
 
 symbology::shell::create
+
+# The Real charts page of the detail.
+symbology::casepage::mount .body.detail.pages.charts

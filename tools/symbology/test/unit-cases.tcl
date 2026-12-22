@@ -81,6 +81,9 @@ test cases-settings {
     equal [dict get $d display_other] 1
     check {![dict exists $d simplified_points]}
     check {![dict exists $d data_quality]}
+    check {![dict exists $d safety_contour]}
+    equal [dict get [symbology::cases settings SOUNDG15 base day] safety_depth] 30
+    equal [dict get [symbology::cases settings DANGER02 base day] safety_contour] 30
     equal [dict get [symbology::cases settings BOYCAN60 simplified day] simplified_points] 1
     equal [dict get [symbology::cases settings ACHRES71 plain day] boundary_style] plain
     equal [dict get [symbology::cases settings INFORM01 base day] show_inform_callouts] 1

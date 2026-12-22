@@ -63,20 +63,24 @@ proc engine::png {kind id args} {
     return [tile57::symbology png $kind $id {*}$args]
 }
 
-# ---- The feature form of the Lab page -----------------------------------------
+# ---- The Real charts page (casepage.tcl) -------------------------------------
 
-# The attributes of an S-57 class: a dict with class, name, s101, and
-# attributes. An empty s101 means that the source has no entry for the
-# class. An attribute is a dict with acronym, name, type (enum, list,
-# integer, float, string, or unknown), unit, values (CODE NAME ...), source
-# (catalogue, adapter, dropped, or none), and s101. An unknown class gives
-# the error code TILE57 UNKNOWN_CLASS.
-proc engine::attributes {class} {
-    return [tile57::enc attributes $class]
+# Opens an archive from its bytes. It gives the handle of the chart.
+proc engine::chartopen {bytes} {
+    return [tile57::chart open -bytes $bytes]
 }
 
-# One S-57 attribute, for a row that a person adds by hand. An unknown
-# acronym gives the error code TILE57 UNKNOWN_ATTRIBUTE.
-proc engine::attribute {acronym} {
-    return [tile57::enc attribute $acronym]
+proc engine::chartclose {chart} {
+    $chart close
+}
+
+# The PNG bytes of a view: AT is {LON LAT}, SIZE is {W H} in px, and
+# SETTINGS is a dict of mariner settings.
+proc engine::chartpng {chart at zoom size settings} {
+    return [$chart png -at $at -zoom $zoom -size $size -mariner $settings]
+}
+
+# The features at a place: a list of dicts with class and attrs.
+proc engine::chartquery {chart at zoom} {
+    return [$chart query -at $at -zoom $zoom]
 }
