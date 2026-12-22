@@ -22,3 +22,8 @@ symbology::casepage::mount .body.detail.pages.charts
 symbology::picture::Start
 symbology::drawing::mount .body.detail.pages.drawing
 symbology::groundpage::mount .body.detail.pages.grounds
+
+# The debug panels go into the drawer of the detail pane.
+app::source dbgmodel.tcl
+app::source dbg.tcl
+dbg::mount .body.detail.drawer
