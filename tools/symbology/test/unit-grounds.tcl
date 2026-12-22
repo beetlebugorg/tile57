@@ -33,7 +33,7 @@ test ground-default-rules {
 
 test ground-default-missing {
     equal [symbology::ground default symbol NOPE $::unit::table] \
-        {token DEPDW source none text {Usual: deep water (no table entry)}}
+        {token DEPDW source none text {Usual: deep water (no data)}}
     equal [dict get [symbology::ground default symbol X {}] token] DEPDW
 }
 
