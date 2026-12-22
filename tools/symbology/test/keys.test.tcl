@@ -88,6 +88,89 @@ test keys-1.4 {the focus never stays in a hidden widget} -body {
     lappend out [winfo ismapped $paths::browse] [symbology::keys::Of [focus]]
 } -cleanup keys::start -result {1 detail 1 1 0 detail}
 
+# The wide detail hides the list, so the focus must never go to a tile
+# there. The state of the focus: its region, 1 when it shows, and 1 when
+# the detail is still wide.
+proc keys::where {} {
+    list [symbology::keys::Of [focus]] \
+        [expr {[focus] ne "." && [winfo viewable [focus]]}] \
+        [symbology::splitter::wide $paths::split]
+}
+
+test keys-1.5 {the first text of a search ends the wide detail, and Down goes to the first match} -body {
+    set out {}
+    keys::key backslash
+    keys::key slash
+    lappend out [keys::where]
+    ztk::inject $paths::search text WRECKS
+    keys::settle
+    lappend out [keys::where] [winfo viewable $paths::found]
+    keys::key Down
+    lappend out [keys::where] [focus]
+    keys::key Right
+    lappend out [keys::where]
+} -cleanup keys::start -result [list {header 1 1} {header 1 0} 1 \
+    {browse 1 0} [paths::tile symbols WRECKS01] {browse 1 0}]
+
+test keys-1.6 {a fast Enter after the text of a search ends the wide detail too} -body {
+    set out {}
+    foreach text {WRECKS zzzz} {
+        if {![symbology::splitter::wide $paths::split]} symbology::shell::Wide
+        focus $paths::search
+        $paths::search delete 0 end
+        ztk::inject $paths::search text $text
+        ztk::inject . key Return
+        update
+        lappend out [keys::where] [winfo viewable $paths::found]
+    }
+    lappend out [$paths::detailid cget -text]
+} -cleanup keys::start -result {{browse 1 0} 1 {header 1 0} 1 {No item matches}}
+
+test keys-1.7 {Escape in an empty search ends the wide detail and goes to the list} -body {
+    set out {}
+    foreach tab {symbols lines patterns colours} {
+        symbology::shell::tab $tab
+        update
+        if {![symbology::splitter::wide $paths::split]} {keys::key backslash}
+        keys::key slash
+        keys::key Escape
+        lappend out [keys::where]
+    }
+    set out
+} -cleanup keys::start -result {{browse 1 0} {browse 1 0} {browse 1 0} {browse 1 0}}
+
+test keys-1.8 {the message bar in the wide detail gives the focus to the detail} -body {
+    set out {}
+    keys::key backslash
+    foreach button {close id0} {
+        symbology::history::open #symbols/BOYCAN1
+        update
+        focus $paths::notice.$button
+        update
+        keys::key space
+        lappend out [winfo ismapped $paths::notice] [keys::where]
+    }
+    set out
+} -cleanup keys::start -result {0 {detail 1 1} 0 {detail 1 1}}
+
+test keys-1.9 {Primary+K and Enter in the wide detail give the focus to the detail} -body {
+    set out {}
+    keys::key backslash
+    foreach text {WRECKS04 DEPVS NAVARE51} {
+        keys::key k 4
+        ztk::inject $paths::goto text $text
+        update
+        keys::key Return 0 $paths::goto
+        keys::settle
+        lappend out [symbology::state::get item] [keys::where]
+    }
+    # The list shows the item at the end of the wide detail.
+    keys::key Escape
+    keys::key Escape
+    lappend out [focus] [keys::where]
+} -cleanup keys::start -result [list WRECKS04 {detail 1 1} DEPVS {detail 1 1} NAVARE51 {detail 1 1} \
+    [paths::tile lines NAVARE51] {browse 1 0}]
+
 # ---- Escape ------------------------------------------------------------------------
 
 test keys-2.1 {Escape in the wide detail gives the list back, then goes to the list} -body {

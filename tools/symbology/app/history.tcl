@@ -165,7 +165,7 @@ proc symbology::history::notice {text {ids {}}} {
         if {[winfo manager $f] eq ""} return
         set had [string match $f.* [focus]]
         pack forget $f
-        if {$had} {symbology::browse::focus}
+        if {$had} symbology::keys::land
         return
     }
     if {[llength $ids]} {append text " Close IDs:"}
@@ -188,5 +188,5 @@ proc symbology::history::notice {text {ids {}}} {
 proc symbology::history::Close {id} {
     symbology::state::set item $id
     notice ""
-    symbology::browse::focus
+    symbology::keys::land
 }
