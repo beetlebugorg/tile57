@@ -532,6 +532,7 @@ fn emitFacesZoom(sw: *engine.pmtiles.StreamWriter, sa: std.mem.Allocator, faces:
                 }
                 if (parts.items.len == 0) continue;
                 const oriented = try engine.mvt.orientAreaRings(sa, parts.items);
+                if (oriented.len == 0) continue; // the tile is inside a hole
                 const gop = try tilemap.getOrPut(.{ .x = tx, .y = ty });
                 if (!gop.found_existing) gop.value_ptr.* = .{ .polys = .empty, .labels = .empty };
                 try gop.value_ptr.polys.append(sa, .{ .geom_type = .polygon, .parts = oriented, .properties = props });

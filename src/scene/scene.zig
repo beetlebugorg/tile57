@@ -2064,15 +2064,18 @@ fn processFeatureParsed(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize,
         const arings = if (opts.cover_clip) |cc| subtractCoverage(a, rings.items, cc) else rings.items;
         if (arings.len > 0) {
             const rparts = try mvt.orientAreaRings(a, arings);
+            // A tile that is inside a hole has rings, and no area. A line of the
+            // feature can still be in it.
+            const has_area = rparts.len > 0;
             const dv = depthVals(f);
             const dr: ?rs.DepthRange = if (dv) |d| .{ .d1 = d[0], .d2 = d[1] } else null;
             const fillmeta = fmeta;
-            if (!opts.suppress_fills) if (p.fill_token) |token| {
+            if (has_area and !opts.suppress_fills) if (p.fill_token) |token| {
                 try surf.beginFeature(&fillmeta);
                 try surf.fillArea(token, rparts, dr);
                 try surf.endFeature();
             };
-            if (!opts.suppress_patterns) for (p.patterns) |pat| {
+            if (has_area and !opts.suppress_patterns) for (p.patterns) |pat| {
                 try surf.beginFeature(&fillmeta);
                 try surf.fillPattern(pat, rparts);
                 try surf.endFeature();
@@ -2485,6 +2488,7 @@ fn emitOverscaleHatch(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize, g
     }
     if (rings.items.len == 0) return;
     const parts = try mvt.orientAreaRings(a, rings.items);
+    if (parts.len == 0) return; // the tile is inside a hole
     const fmeta = rs.FeatureMeta{
         // S-52 §10.1.10.2: the overscale pattern draws at display priority 3 in
         // DISPLAY BASE (the indication is never optional content). No class/pick
@@ -2840,7 +2844,8 @@ fn emitPickArea(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize, geo: ?G
         const ring = try clipSimplifyPoly(a, proj, box, opts.detail);
         if (ring.len >= 3) try rings.append(a, ring);
     }
-    if (rings.items.len == 0) return;
+    const oriented = try mvt.orientAreaRings(a, rings.items);
+    if (oriented.len == 0) return; // no ring in the tile, or the tile is inside a hole
     const fmeta = rs.FeatureMeta{
         .display_priority = 8,
         .display_category = 2,
@@ -2854,7 +2859,7 @@ fn emitPickArea(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize, geo: ?G
         .band = opts.band,
     };
     try surf.beginFeature(&fmeta);
-    try surf.pickArea(try mvt.orientAreaRings(a, rings.items));
+    try surf.pickArea(oriented);
     try surf.endFeature();
 }
 
@@ -3067,6 +3072,7 @@ fn appendCellFeatures(
             }
             if (rings.items.len == 0) continue;
             const parts = try mvt.orientAreaRings(a, rings.items);
+            if (parts.len == 0) continue; // the tile is inside a hole
             var aprops = std.ArrayList(mvt.Prop).empty;
             try aprops.append(a, .{ .key = "class", .value = .{ .string = cls.name } });
             try aprops.append(a, .{ .key = "color_token", .value = .{ .string = cls.color } });

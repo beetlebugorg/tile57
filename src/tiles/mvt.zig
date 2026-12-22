@@ -624,27 +624,115 @@ fn ringSignedArea(ring: []const Point) i64 {
     return area;
 }
 
-/// Even-odd ray test: is tile-space point `pt` inside `ring`?
-fn ringContains(ring: []const Point, pt: Point) bool {
-    if (ring.len < 3) return false;
-    var inside = false;
-    const px: f64 = @floatFromInt(pt.x);
-    const py: f64 = @floatFromInt(pt.y);
-    var j: usize = ring.len - 1;
-    for (ring, 0..) |p, i| {
-        const q = ring[j];
-        const ax: f64 = @floatFromInt(p.x);
-        const ay: f64 = @floatFromInt(p.y);
-        const bx: f64 = @floatFromInt(q.x);
-        const by: f64 = @floatFromInt(q.y);
-        if ((ay > py) != (by > py) and
-            px < (bx - ax) * (py - ay) / (by - ay) + ax)
-        {
-            inside = !inside;
+/// A ring of an area, with the values that place it among the others.
+const AreaRing = struct {
+    pts: []const Point,
+    /// Twice the area, positive for a clockwise ring (y is down).
+    area2: i64,
+    min: Point,
+    max: Point,
+    /// A point strictly inside the ring. y is half way between two integers,
+    /// so the point is on no vertex and on no edge along x.
+    x: f64,
+    y: f64,
+
+    fn init(a: std.mem.Allocator, pts: []const Point, xs: *std.ArrayList(f64)) !?AreaRing {
+        const area2 = ringSignedArea(pts);
+        if (area2 == 0) return null;
+        var min = pts[0];
+        var max = pts[0];
+        for (pts[1..]) |p| {
+            min = .{ .x = @min(min.x, p.x), .y = @min(min.y, p.y) };
+            max = .{ .x = @max(max.x, p.x), .y = @max(max.y, p.y) };
         }
-        j = i;
+        const h = @as(i64, max.y) - min.y;
+        var width: f64 = 0;
+        var x: f64 = 0;
+        var y: f64 = 0;
+        // The widest span of three rows is far from the edges in most rings.
+        for ([_]i64{ @divFloor(h, 2), @divFloor(h, 4), @divFloor(3 * h, 4) }) |dy| {
+            try widestSpan(a, pts, min.y + @min(dy, h - 1), xs, &width, &x, &y);
+        }
+        // Else look at one row in each band between two vertices. A ring with
+        // an area has a span in one of them.
+        if (width == 0) for (pts) |p| {
+            try widestSpan(a, pts, p.y, xs, &width, &x, &y);
+        };
+        if (width == 0) return null;
+        return .{ .pts = pts, .area2 = area2, .min = min, .max = max, .x = x, .y = y };
     }
-    return inside;
+
+    /// Set `x` and `y` to the middle of the widest span of the ring on the
+    /// line `row` + 0.5, when that span is wider than `width`.
+    fn widestSpan(a: std.mem.Allocator, pts: []const Point, row: i64, xs: *std.ArrayList(f64), width: *f64, x: *f64, y: *f64) !void {
+        xs.clearRetainingCapacity();
+        const py = @as(f64, @floatFromInt(row)) + 0.5;
+        var q = pts[pts.len - 1];
+        for (pts) |p| {
+            if ((p.y > row) != (q.y > row)) try xs.append(a, crossing(p, q, py));
+            q = p;
+        }
+        std.mem.sort(f64, xs.items, {}, std.sort.asc(f64));
+        var i: usize = 0;
+        while (i + 1 < xs.items.len) : (i += 2) {
+            const w = xs.items[i + 1] - xs.items[i];
+            if (w <= width.*) continue;
+            width.* = w;
+            x.* = xs.items[i] + w / 2;
+            y.* = py;
+        }
+    }
+
+    /// Whether `inner`, a ring that does not cross this one, is inside it.
+    /// Of two such rings only the larger one can contain the other. The point
+    /// inside `inner` is then in this ring, or `inner` is outside it.
+    fn contains(self: *const AreaRing, inner: *const AreaRing) bool {
+        // Two rings of one area are in the order of their array, so that two
+        // rings that cross by a rounding error do not contain each other.
+        const mine = @abs(self.area2);
+        const its = @abs(inner.area2);
+        if (mine < its or (mine == its and @intFromPtr(self) > @intFromPtr(inner))) return false;
+        const x0: f64 = @floatFromInt(self.min.x);
+        const y0: f64 = @floatFromInt(self.min.y);
+        const x1: f64 = @floatFromInt(self.max.x);
+        const y1: f64 = @floatFromInt(self.max.y);
+        if (inner.x < x0 or inner.x > x1 or inner.y < y0 or inner.y > y1) return false;
+        var in = false;
+        var q = self.pts[self.pts.len - 1];
+        for (self.pts) |p| {
+            const above = @as(f64, @floatFromInt(p.y)) > inner.y;
+            if (above != (@as(f64, @floatFromInt(q.y)) > inner.y) and inner.x < crossing(p, q, inner.y)) in = !in;
+            q = p;
+        }
+        return in;
+    }
+
+    /// Whether both rings have the same vertices in the same cyclic order, in
+    /// one direction or the other.
+    fn same(self: *const AreaRing, other: *const AreaRing) bool {
+        const n = self.pts.len;
+        if (n != other.pts.len or @abs(self.area2) != @abs(other.area2)) return false;
+        if (!std.meta.eql(self.min, other.min) or !std.meta.eql(self.max, other.max)) return false;
+        const forward = (self.area2 > 0) == (other.area2 > 0);
+        // A vertex occurs one time in a simple ring, so one start is enough.
+        const start = for (other.pts, 0..) |p, i| {
+            if (std.meta.eql(p, self.pts[0])) break i;
+        } else return false;
+        for (self.pts, 0..) |p, i| {
+            const k = if (forward) (start + i) % n else (start + n - i) % n;
+            if (!std.meta.eql(p, other.pts[k])) return false;
+        }
+        return true;
+    }
+};
+
+/// The x of the edge from `p` to `q` at `y`. The edge is not along x.
+fn crossing(p: Point, q: Point, y: f64) f64 {
+    const px: f64 = @floatFromInt(p.x);
+    const py: f64 = @floatFromInt(p.y);
+    const qx: f64 = @floatFromInt(q.x);
+    const qy: f64 = @floatFromInt(q.y);
+    return px + (qx - px) * (y - py) / (qy - py);
 }
 
 /// Orient + order a feature's clipped area rings into MVT multipolygon parts so
@@ -657,13 +745,34 @@ fn ringContains(ring: []const Point, pt: Point) bool {
 /// multipolygon. `rings` are the clipped rings (open, >= 3 pts); returned parts
 /// may reverse a ring into a fresh copy. The scene emitter and the ownership
 /// partition both wind rings through this, so they agree.
+///
+/// The clip puts vertices of a hole and of its exterior on the same border of
+/// the tile, so a vertex does not tell if one ring is inside the other. The
+/// nesting uses a point strictly inside the ring (see AreaRing.contains).
+///
+/// The result is empty when the rings enclose no area, as in a tile that is
+/// inside a hole: two equal rings cancel. The caller then has no area to emit.
 pub fn orientAreaRings(a: std.mem.Allocator, rings: []const []const Point) ![]const []const Point {
-    const n = rings.len;
+    var list = std.ArrayList(AreaRing).empty;
+    try list.ensureTotalCapacityPrecise(a, rings.len);
+    var xs = std.ArrayList(f64).empty;
+    next: for (rings) |pts| {
+        if (pts.len < 3) continue;
+        const r = try AreaRing.init(a, pts, &xs) orelse continue;
+        for (list.items, 0..) |*o, i| if (o.same(&r)) {
+            _ = list.orderedRemove(i);
+            continue :next;
+        };
+        list.appendAssumeCapacity(r);
+    }
+
+    const all = list.items;
+    const n = all.len;
     const depth = try a.alloc(usize, n);
-    for (rings, 0..) |ri, i| {
+    for (all, 0..) |*ri, i| {
         var d: usize = 0;
-        for (rings, 0..) |rj, j| {
-            if (i != j and ringContains(rj, ri[0])) d += 1;
+        for (all, 0..) |*rj, j| {
+            if (i != j and rj.contains(ri)) d += 1;
         }
         depth[i] = d;
     }
@@ -673,14 +782,14 @@ pub fn orientAreaRings(a: std.mem.Allocator, rings: []const []const Point) ![]co
     var out = std.ArrayList([]const Point).empty;
 
     const emit = struct {
-        fn one(al: std.mem.Allocator, list: *std.ArrayList([]const Point), ring: []const Point, d: usize) !void {
+        fn one(al: std.mem.Allocator, to: *std.ArrayList([]const Point), ring: AreaRing, d: usize) !void {
             const want_pos = (d % 2) == 0; // even depth = exterior (positive), odd = hole
-            if ((ringSignedArea(ring) >= 0) == want_pos) {
-                try list.append(al, ring);
+            if ((ring.area2 > 0) == want_pos) {
+                try to.append(al, ring.pts);
             } else {
-                const rev = try al.alloc(Point, ring.len);
-                for (ring, 0..) |p, k| rev[ring.len - 1 - k] = p;
-                try list.append(al, rev);
+                const rev = try al.alloc(Point, ring.pts.len);
+                for (ring.pts, 0..) |p, k| rev[ring.pts.len - 1 - k] = p;
+                try to.append(al, rev);
             }
         }
     }.one;
@@ -690,12 +799,12 @@ pub fn orientAreaRings(a: std.mem.Allocator, rings: []const []const Point) ![]co
     for (0..n) |i| {
         if (done[i] or depth[i] % 2 != 0) continue;
         done[i] = true;
-        try emit(a, &out, rings[i], depth[i]);
+        try emit(a, &out, all[i], depth[i]);
         for (0..n) |k| {
             if (done[k] or depth[k] != depth[i] + 1) continue;
-            if (ringContains(rings[i], rings[k][0])) {
+            if (all[i].contains(&all[k])) {
                 done[k] = true;
-                try emit(a, &out, rings[k], depth[k]);
+                try emit(a, &out, all[k], depth[k]);
             }
         }
     }
@@ -703,7 +812,7 @@ pub fn orientAreaRings(a: std.mem.Allocator, rings: []const []const Point) ![]co
     for (0..n) |i| {
         if (done[i]) continue;
         done[i] = true;
-        try emit(a, &out, rings[i], depth[i]);
+        try emit(a, &out, all[i], depth[i]);
     }
     return out.items;
 }

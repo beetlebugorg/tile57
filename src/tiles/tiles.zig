@@ -32,4 +32,5 @@ test {
     _ = band;
     _ = png;
     _ = filemap;
+    _ = @import("orient_test.zig");
 }

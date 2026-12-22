@@ -366,6 +366,7 @@ fn composeLayers(ra: std.mem.Allocator, part: *const geometry.partition.Partitio
     for (&buckets, 0..) |*bucket, li| {
         if (bucket.items.len == 0) continue;
         const feats = try orientPolys(ra, bucket.items);
+        if (feats.len == 0) continue;
         try out_layers.append(ra, .{ .name = mvt.VECTOR_LAYERS[li], .features = feats });
         // The per-style line layers ride right after their base layer, keeping
         // the canonical order around them.
@@ -1367,15 +1368,19 @@ fn scaleUpTile(layers: []mvt.DecodedLayer, shift: u5, tx: u32, ty: u32) void {
 
 // Re-orient each polygon feature's rings (the sole MVT winding authority). Non-area features
 // pass through; the input `properties` are borrowed unchanged (display_priority et al. survive).
+// A polygon whose rings enclose no area is dropped.
 fn orientPolys(a: std.mem.Allocator, feats: []const mvt.Feature) ![]const mvt.Feature {
-    const out = try a.alloc(mvt.Feature, feats.len);
-    for (feats, 0..) |f, i| {
-        out[i] = if (f.geom_type == .polygon)
-            .{ .id = f.id, .geom_type = .polygon, .parts = try mvt.orientAreaRings(a, f.parts), .properties = f.properties }
-        else
-            f;
+    var out = try std.ArrayList(mvt.Feature).initCapacity(a, feats.len);
+    for (feats) |f| {
+        if (f.geom_type != .polygon) {
+            out.appendAssumeCapacity(f);
+            continue;
+        }
+        const parts = try mvt.orientAreaRings(a, f.parts);
+        if (parts.len == 0) continue;
+        out.appendAssumeCapacity(.{ .id = f.id, .geom_type = .polygon, .parts = parts, .properties = f.properties });
     }
-    return out;
+    return out.items;
 }
 
 // The metadata JSON of an archive (decompressed), borrowed from the reader (or `a` if gzipped),
