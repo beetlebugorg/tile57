@@ -150,6 +150,9 @@ pub const FeatureMeta = struct {
     class: []const u8 = "", // S-57 object-class acronym (e.g. "LIGHTS")
     s57_json: []const u8 = "", // cursor-pick blob: acronym->value JSON or ""
     cell_name: []const u8 = "", // source ENC cell name or ""
+    /// The index of the feature in the records of its source cell. A replayed
+    /// tile has no index, and leaves null.
+    feature: ?u32 = null,
     lnam: []const u8 = "", // the feature's LNAM (feature links on) or ""
     lnam_refs: []const u8 = "", // its FFPT LNAMs, comma-joined, or ""
     /// Usage band (tiles.band.Band ordinal) of the SOURCE cell, or BAND_UNKNOWN
