@@ -65,7 +65,7 @@ type Mariner struct {
 	SimplifiedPoints, ShowFullSectorLines                   bool
 	TextNames, ShowLightDescriptions, TextOther             bool
 	DateDependent, HighlightDateDependent                   bool
-	DateView                                                string  // "YYYYMMDD" or "" (today)
+	DateView                                                string  // "YYYYMMDD", "today", or "" (no viewing date)
 	IgnoreScamin                                            bool    // ?ignoreScamin: drop SCAMIN gating, show all in-band
 	ScaminFilterGate                                        bool    // one live-filtered *_scamin layer per render-type instead of per-value buckets
 	ShowOverscale                                           bool    // S-52 §10.1.10 AP(OVERSC01) overscale indication (default true)

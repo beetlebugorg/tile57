@@ -753,10 +753,7 @@ pub const VectorSurface = struct {
         if (self.labels_only) return; // a symbol is not text and never enters the pool
         const store = self.store orelse return;
         if (!resolve.visible(&self.cur, name, GATE_ZOOM, self.settings)) return;
-        // The style path gates INFORM01 information callouts behind
-        // show_inform_callouts (mariner.zig); the live Surface path bypasses
-        // the style, so mirror that toggle here.
-        if (!self.settings.show_inform_callouts and std.mem.eql(u8, name, "INFORM01")) return;
+        if (!resolve.markVisible(name, self.settings)) return;
         var eff = name;
         if (danger_depth) |dd| {
             eff = if (dd > self.settings.safety_depth) "DANGER02" else "DANGER01";

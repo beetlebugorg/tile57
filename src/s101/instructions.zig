@@ -307,6 +307,7 @@ pub fn parse(a: Allocator, stream: []const u8) !Portrayal {
     var cur_anchor_lat: f64 = 0;
     var cur_has_anchor: bool = false;
     var in_safety_edge = false;
+    var in_date_mark = false;
 
     var it = std.mem.splitScalar(u8, stream, ';');
     while (it.next()) |item| {
@@ -459,6 +460,9 @@ pub fn parse(a: Allocator, stream: []const u8) !Portrayal {
             // S-52 display priority. A feature draws across several viewing groups,
             // each with its own DrawingPriority; the feature's priority is the MAX
             // (matches Go s101build's `priority = max(c.Priority)`).
+            // The section of SY(CHDATD01) is no part of the object: its priority 24
+            // would lift a dated area or line over the points on it.
+            if (in_date_mark) continue;
             const v = std.fmt.parseInt(i64, std.mem.trim(u8, val, " "), 10) catch continue;
             if (v > display_priority) display_priority = v;
         } else if (std.mem.eql(u8, key, "ViewingGroup")) {
@@ -468,6 +472,7 @@ pub fn parse(a: Allocator, stream: []const u8) !Portrayal {
             // maps to -1 (no band), so it correctly never lowers the category.
             const arg0 = std.mem.trim(u8, nthCsv(val, 0), " ");
             const arg1 = std.mem.trim(u8, nthCsv(val, 1), " ");
+            in_date_mark = std.mem.eql(u8, arg1, "90022");
             const vg0 = std.fmt.parseInt(i64, arg0, 10) catch continue;
             cur_groups = try groupList(a, val);
             cur_tgrp = vg0; // for a text instruction, arg 0 is its S-52 text group
@@ -608,6 +613,19 @@ test "the lines of a boundary with edges of two qualities keep their edges" {
     try std.testing.expectEqualSlices(u32, &.{ 8, 9 }, p.lines[1].edges);
     // A reference to the whole geometry is a line on the whole feature.
     try std.testing.expectEqual(@as(usize, 0), p.lines[2].edges.len);
+}
+
+test "the date mark keeps the display priority of its object" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const p = try parse(arena.allocator(), "Date:20270101;TimeValid:geSemiInterval;" ++
+        "ViewingGroup:25010;DrawingPriority:12;DisplayPlane:UnderRadar;LineStyle:_simple_,,0.32,TRFCF;LineInstruction:_simple_;" ++
+        "ViewingGroup:25010,90022;DrawingPriority:24;PointInstruction:CHDATD01");
+    try std.testing.expectEqual(@as(i64, 12), p.display_priority);
+    try std.testing.expectEqual(@as(i64, 25010), p.vg);
+    try std.testing.expectEqual(@as(usize, 1), p.points.len);
+    try std.testing.expectEqualStrings("20270101", p.date_start);
+    try std.testing.expectEqualStrings("", p.date_end);
 }
 
 test "DisplayPlane:OverRadar parses to plane=1 (UnderRadar/absent stay 0)" {

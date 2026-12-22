@@ -120,8 +120,11 @@ pub const Settings = struct {
 
     // -- date-dependent display (S-52 §10.4.1.1) --
     date_dependent: bool = true,
-    highlight_date_dependent: bool = false,
-    date_view: []const u8 = "", // pinned viewing date "YYYYMMDD" (empty = today)
+    // An object with dates shows SY(CHDATD01). With a viewing date, the objects
+    // outside their dates do not show. With none ("", the default) every object
+    // stays, so the mark is on by default.
+    highlight_date_dependent: bool = true,
+    date_view: []const u8 = "", // "YYYYMMDD", "today" (the clock of the host), or "" (no viewing date)
 
     // -- SCAMIN gating override (host ?ignoreScamin debug toggle) — NOT an S-52
     // display setting; a render-time transport flag the C ABI carries through to
@@ -798,14 +801,16 @@ pub fn dateFilter(b: B, today_str: []const u8) !Value {
     });
 }
 
-// The viewing date "YYYYMMDD": the mariner's pinned date if set, else `now_unix`
-// (Unix epoch seconds, supplied by the host) rendered as a UTC calendar date.
-pub fn viewingDate(b: B, m: *const Settings, now_unix: i64) ![]const u8 {
+// The viewing date "YYYYMMDD" of the mariner, or null with none set. "today" is
+// `now_unix` (Unix epoch seconds, supplied by the host) as a UTC calendar date.
+// A text that is no date is no viewing date: it must not hide an object.
+pub fn viewingDate(b: B, m: *const Settings, now_unix: i64) !?[]const u8 {
     if (m.date_view.len == 8) {
         var digits = true;
         for (m.date_view) |c| digits = digits and (c >= '0' and c <= '9');
         if (digits) return m.date_view;
     }
+    if (!std.mem.eql(u8, m.date_view, "today")) return null;
     // C++ uses localtime; Zig keeps wall-clock behind Io and this module is
     // pure, so the host injects the epoch seconds and this renders them as UTC. A
     // date-boundary day off at worst, only when the mariner hasn't pinned a date.
@@ -813,7 +818,7 @@ pub fn viewingDate(b: B, m: *const Settings, now_unix: i64) ![]const u8 {
     const eday = (std.time.epoch.EpochSeconds{ .secs = secs }).getEpochDay();
     const yd = eday.calculateYearDay();
     const md = yd.calculateMonthDay();
-    return std.fmt.allocPrint(b.a, "{d:0>4}{d:0>2}{d:0>2}", .{ yd.year, md.month.numeric(), @as(u32, md.day_index) + 1 });
+    return try std.fmt.allocPrint(b.a, "{d:0>4}{d:0>2}{d:0>2}", .{ yd.year, md.month.numeric(), @as(u32, md.day_index) + 1 });
 }
 
 // The S-52 display filters AND-ed onto EVERY source:"chart" layer (category +
@@ -847,7 +852,7 @@ pub fn commonChartFilters(a: std.mem.Allocator, m: *const Settings, enabled_band
     if (!m.highlight_date_dependent)
         try clauses.append(try b.arr(&.{ b.s("!="), try b.coalesce(try b.get("symbol_name"), b.s("")), b.s("CHDATD01") }));
     if (m.date_dependent)
-        try clauses.append(try dateFilter(b, try viewingDate(b, m, now_unix)));
+        if (try viewingDate(b, m, now_unix)) |date| try clauses.append(try dateFilter(b, date));
     if (!m.show_meta_bounds)
         try clauses.append(try b.arr(&.{
             b.s("!"),
