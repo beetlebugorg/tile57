@@ -40,6 +40,8 @@
 #   tile57::portray png -spec JSON ?-option value ...?
 #       -size {W H} -zoom Z -ratio R -palette day|dusk|night -ground TOKEN
 #       -at {LON LAT} -draw {ID ...} -mariner DICT
+#   tile57::stats ?-reset?            ;# the last 200 calls, oldest first:
+#                                     ;# {cmd C ms MS bytes N ok 0|1}
 
 namespace eval tile57 {
     variable seq 0
@@ -155,6 +157,12 @@ proc tile57::portray {op args} {
         if {$k ni {-spec -mariner}} { dict set p [string range $k 1 end] $v }
     }
     tile57::_portray png [dict get $o -spec] $p $mariner
+}
+
+# The last calls of the native commands, the oldest first.
+proc tile57::stats {args} {
+    if {$args ni {{} -reset}} { error "wrong # args: should be \"tile57::stats ?-reset?\"" }
+    tile57::_stats [expr {$args eq "-reset"}]
 }
 
 # The png of a chart or a compositor: `native` is _chart or _compose.
