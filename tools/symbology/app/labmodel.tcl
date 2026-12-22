@@ -475,10 +475,17 @@ proc symbology::labmodel::relations {} {
     return [lmap s $slaves {list $master $s}]
 }
 
-# The description of the features. The ground area is the first one.
-proc symbology::labmodel::spec {} {
+# The description of the features. The ground area is the first one. A
+# picture has space for one text at a place, and the first feature gets it.
+# FIRST is the ID of the feature that comes directly after the ground.
+proc symbology::labmodel::spec {{first {}}} {
     ::set list {}
-    foreach f [concat [list [feature below]] [lrange [features] 0 end-1]] {
+    ::set order [lrange [features] 0 end-1]
+    if {$first ni {{} below}} {
+        ::set order [concat [lsearch -all -inline -exact $order [feature $first]] \
+            [lsearch -all -inline -not -exact $order [feature $first]]]
+    }
+    foreach f [concat [list [feature below]] $order] {
         lassign [Geometry [dict get $f id] [dict get $f prim]] prim geometry
         ::set attrs {}
         dict for {k v} [dict get $f attrs] {lappend attrs "[Json $k]:[Json $v]"}

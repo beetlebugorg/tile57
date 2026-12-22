@@ -686,6 +686,7 @@ proc symbology::lab::Select {id} {
     Refresh 1
     Result
     ShowFaults
+    DrawSoon
     EffectSoon
     if {[llength [info commands ::dbg::feature]]} {catch {dbg::feature $id}}
 }
@@ -2002,6 +2003,11 @@ proc symbology::lab::Draw {} {
     set ratio [Ratio]
     set times [expr {min(4 / $ratio, $size)}]
     set palette [symbology::state::get palette]
+    # The selected feature gets the text of the picture. The marks and the
+    # instructions keep the order of the model.
+    if {$spec eq [symbology::labmodel::spec]} {
+        set spec [symbology::labmodel::spec [symbology::labmodel::get sel]]
+    }
     set key [list $spec $mariner $w $h $zoom $times $ratio $palette]
     if {$key eq $drawn} return
     if {[catch {

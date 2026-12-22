@@ -695,6 +695,38 @@ test lab-6.5 {the zoom and the palette change the picture, not the instructions}
     set out
 } -result {1 1 1}
 
+# Three lights at one place: the picture has space for one text only.
+test lab-6.20 {each value of the selected light changes the picture} -body {
+    set same {}
+    foreach id {f1 f2 f3} {
+        foreach {a v} {LITCHR 2 SIGGRP (3) SIGPER 12 HEIGHT 40 VALNMR 20 SECTR1 200} {
+            labtest::open light-sectors
+            symbology::lab::Select $id
+            labtest::settle
+            set before [labtest::picture]
+            symbology::lab::Change $a $v
+            labtest::settle
+            if {[labtest::picture] eq $before} {lappend same $id.$a}
+        }
+    }
+    set same
+} -cleanup {
+    labtest::open light-sectors
+} -result {}
+
+test lab-6.21 {the selection of a light puts its text on the picture, and the result stays} -body {
+    labtest::open light-sectors
+    set first [labtest::picture]
+    set instructions [labtest::instructions]
+    symbology::lab::Select f3
+    labtest::settle
+    set third [labtest::picture]
+    symbology::lab::Select f1
+    labtest::settle
+    list [expr {$third ne $first}] [expr {[labtest::picture] eq $first}] \
+        [expr {[labtest::instructions] eq $instructions}]
+} -result {1 1 1}
+
 # ---- the keys ------------------------------------------------------------------------------------
 
 test lab-7.1 {keys only: pick the class, change its colour and its light, and undo} -body {
