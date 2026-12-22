@@ -24,6 +24,8 @@
 //!   $c feature INDEX                 ;# dict: class, prim, attrs
 //!   $c settings ?DICT?               ;# the portrayal context
 //!   $c portray -feature INDEX        ;# drawing instructions: {KEY VALUE} pairs
+//!   $c portray INDEX ?-trace 0|1? ?-mariner DICT?
+//!                                    ;# the dict of tile57::portray feature
 //!   $c at LON LAT ZOOM               ;# indexes of the features at a point
 //!
 //! The catalogue, the raw source data, and the compositor:
@@ -34,6 +36,12 @@
 //!   tile57::enc charts PATH          ;# the charts of a cell or a folder
 //!   tile57::enc features ?-bytes? PATH|BYTES CLASSES ;# GeoJSON as a dict
 //!   tile57::compose open ?-partition BYTES? CHART ... ;# a handle command
+//!
+//! The portrayal of features that the script describes (portray.zig has the
+//! form of the result):
+//!
+//!   tile57::portray feature -spec JSON ?-mariner DICT? ?-trace 0|1?
+//!   tile57::portray png -spec JSON ?-size {W H}? ?-zoom Z? ?-ground TOKEN? ...
 //!
 //! A compositor borrows its charts: close it before its charts. Its
 //! handle has the methods meta, png, query, and close.
@@ -51,6 +59,7 @@
 const std = @import("std");
 const ztcl = @import("ztcl");
 const tile57 = @import("tile57");
+const portray = @import("portray.zig");
 
 const Interp = ztcl.interp.Interp;
 const Value = ztcl.value.Value;
@@ -74,6 +83,9 @@ pub const Options = struct {
     /// The largest file or byte array that a chart opens.
     max_bytes: usize = 512 << 20,
 };
+
+/// The object class code of SOUNDG.
+const objl_soundg: u16 = 129;
 
 /// The largest side of a picture, in pixels.
 pub const MAX_PX: u32 = 8192;
@@ -99,7 +111,7 @@ const ChartH = struct {
     }
 };
 
-const Binding = struct {
+pub const Binding = struct {
     opts: Options,
     charts: std.ArrayList(?*ChartH) = .empty,
     composers: std.ArrayList(?*ComposeH) = .empty,
@@ -124,7 +136,7 @@ const Binding = struct {
 var bindings: std.AutoHashMapUnmanaged(*Interp, *Binding) = .empty;
 var bindings_gpa: ?std.mem.Allocator = null;
 
-fn of(it: *Interp) *Binding {
+pub fn of(it: *Interp) *Binding {
     return bindings.get(it).?;
 }
 
@@ -146,6 +158,7 @@ pub fn register(it: *Interp, opts: Options) !void {
     try it.register("tile57::_symbology", cmdSymbology);
     try it.register("tile57::_enc", cmdEnc);
     try it.register("tile57::_compose", cmdCompose);
+    try it.register("tile57::_portray", portray.cmdPortray);
     _ = try it.eval(script);
 }
 
@@ -159,17 +172,17 @@ pub fn unregister(it: *Interp) void {
 
 // ---- values ---------------------------------------------------------------------
 
-fn strVal(it: *Interp, s: []const u8) Error!Value {
+pub fn strVal(it: *Interp, s: []const u8) Error!Value {
     return .{ .str = try it.alloc().dupe(u8, s) };
 }
 
-fn listVal(it: *Interp, items: []const Value) Error!Value {
+pub fn listVal(it: *Interp, items: []const Value) Error!Value {
     return ztcl.value.newList(it.alloc(), items);
 }
 
 /// A byte array with a copy of `b`: the value keeps its slice, and the
 /// caller frees `b`.
-fn bytesVal(it: *Interp, b: []const u8) Error!Value {
+pub fn bytesVal(it: *Interp, b: []const u8) Error!Value {
     if (b.len == 0) return Value.empty;
     return ztcl.value.newBytes(it.alloc(), try it.alloc().dupe(u8, b));
 }
@@ -212,12 +225,17 @@ fn fieldVal(it: *Interp, comptime T: type, v: T) Error!?Value {
 
 fn setField(it: *Interp, comptime T: type, dst: *T, key: []const u8, v: Value) Error!void {
     switch (@typeInfo(T)) {
-        .bool => dst.* = (try it.int(v)) != 0,
-        .float => dst.* = @floatCast(try it.real(v)),
-        .int => dst.* = std.math.cast(T, try it.int(v)) orelse return it.failCode("TILE57 SETTING", "setting \"{s}\" is out of range", .{key}),
+        .bool => dst.* = (v.asInt() orelse return badSetting(it, key, v)) != 0,
+        .float => {
+            const n = v.asNumber() orelse return badSetting(it, key, v);
+            const x: f64 = if (n == .int) @floatFromInt(n.int) else n.double;
+            if (!std.math.isFinite(x)) return badSetting(it, key, v);
+            dst.* = @floatCast(x);
+        },
+        .int => dst.* = std.math.cast(T, v.asInt() orelse return badSetting(it, key, v)) orelse return it.failCode("TILE57 SETTING", "setting \"{s}\" is out of range", .{key}),
         .@"enum" => {
             const s = try it.str(v);
-            dst.* = std.meta.stringToEnum(T, s) orelse return it.failCode("TILE57 SETTING", "bad value \"{s}\" for the setting \"{s}\"", .{ s, key });
+            dst.* = std.meta.stringToEnum(T, s) orelse return badSetting(it, key, v);
         },
         .optional => |o| {
             const s = try it.str(v);
@@ -233,8 +251,12 @@ fn setField(it: *Interp, comptime T: type, dst: *T, key: []const u8, v: Value) E
     }
 }
 
+fn badSetting(it: *Interp, key: []const u8, v: Value) Error {
+    return it.failCode("TILE57 SETTING", "bad value \"{s}\" for the setting \"{s}\"", .{ try it.str(v), key });
+}
+
 /// Sets the fields of `dict` on `s`.
-fn applyDict(it: *Interp, comptime S: type, s: *S, dict: Value) Error!void {
+pub fn applyDict(it: *Interp, comptime S: type, s: *S, dict: Value) Error!void {
     const kv = try it.list(dict);
     if (kv.len % 2 != 0) return it.failCode("TILE57 SETTING", "settings need key value pairs", .{});
     var i: usize = 0;
@@ -346,7 +368,7 @@ fn portrayal(it: *Interp, h: *ChartH, cell: *s57.Cell) Error![]const ?[]const u8
 
 /// The instruction text as a list of {KEY VALUE} pairs, in order. A bare
 /// KEY (as `AlertReference`) has the value "".
-fn instructionList(it: *Interp, raw: []const u8) Error!Value {
+pub fn instructionList(it: *Interp, raw: []const u8) Error!Value {
     var items = std.ArrayList(Value).empty;
     var parts = std.mem.splitScalar(u8, raw, ';');
     while (parts.next()) |part| {
@@ -571,6 +593,31 @@ fn cmdChart(it: *Interp, argv: []const Value, _: ?*Cmd) Error!Value {
         const raw = (if (fi < p.len) p[fi] else null) orelse return Value.empty;
         return instructionList(it, raw);
     }
+    if (std.mem.eql(u8, op, "portrayal")) {
+        // portrayal ID INDEX TRACE ?MARINER?: the dict of portray.zig, for one
+        // feature. Without MARINER, the settings of the chart apply.
+        if (argv.len != 5 and argv.len != 6) return it.wrongArgs("tile57::_chart portrayal id index trace ?mariner?");
+        const fi = try featureArg(it, cell, argv[3]);
+        const traced = try portray.traceArg(it, argv[4]);
+        var arena = std.heap.ArenaAllocator.init(b.opts.gpa);
+        defer arena.deinit();
+        const a = arena.allocator();
+        var ctx = h.ctx;
+        if (argv.len == 6) {
+            var m: Mariner = .{};
+            try applyDict(it, Mariner, &m, argv[5]);
+            ctx = try tile57.portray.marinerContext(a, m);
+        }
+        const r = tile57.portray.cellFeatures(a, cell, &.{@intCast(fi)}, ctx, .{ .trace = traced }) catch |e|
+            return it.failCode("TILE57 RENDER", "the portrayal failed: {s}", .{@errorName(e)});
+        const f = cell.features[fi];
+        const head = portray.Head{
+            .id = .{ .int = @intCast(fi) },
+            .class = try className(it, f),
+            .prim = if (f.objl == objl_soundg) "soundings" else primName(f.prim),
+        };
+        return portray.resultVal(it, &.{head}, r);
+    }
     if (std.mem.eql(u8, op, "at")) {
         // at ID LON LAT ZOOM: the indexes of the features that the display
         // shows at the position. The query of the rendered chart gives the
@@ -604,14 +651,18 @@ fn cmdChart(it: *Interp, argv: []const Value, _: ?*Cmd) Error!Value {
         }
         return listVal(it, items.items);
     }
-    return it.failCode("TILE57 BADARG", "bad op \"{s}\": must be open, openbytes, close, info, png, query, features, feature, settings, portray, or at", .{op});
+    return it.failCode("TILE57 BADARG", "bad op \"{s}\": must be open, openbytes, close, info, png, query, features, feature, settings, portray, portrayal, or at", .{op});
 }
 
 // ---- tests ------------------------------------------------------------------------
 
+test {
+    _ = @import("portray_test.zig");
+}
+
 const SAMPLE = "bindings/go/testdata/US5MD1MC.000";
 
-fn evalOk(it: *Interp, text: []const u8) ![]const u8 {
+pub fn evalOk(it: *Interp, text: []const u8) ![]const u8 {
     const v = it.eval(text) catch |e| {
         std.debug.print("error: {s}\n", .{it.str(it.result) catch "?"});
         return e;
