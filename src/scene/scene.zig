@@ -1325,6 +1325,12 @@ fn stripNameTag(text: []const u8) []const u8 {
     return text;
 }
 
+/// The text that a label shows, from the decoded text of its instruction and
+/// the class of its feature.
+pub fn labelText(a: Allocator, class: []const u8, text: []const u8) ![]const u8 {
+    return expandSeabedText(a, class, stripNameTag(text));
+}
+
 /// Build the TextStyle for one parsed label, applying the label-tier resolver
 /// (render.labeltier): a geographic-name class (city, bay, point…) is sized and
 /// weighted by its S-57 class + SCAMIN + category, so a major place reads bolder
@@ -2231,7 +2237,7 @@ fn processFeatureParsed(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize,
             }
             for (p.texts, 0..) |t, ti| {
                 var ts = textStyleFor(t, f, fmeta);
-                const label = try expandSeabedText(a, fmeta.class, stripNameTag(t.text));
+                const label = try labelText(a, fmeta.class, t.text);
                 ts.national = try nationalTexts(a, fmeta.class, nat_texts, ti, t.text);
                 try surf.beginFeature(&painted(fmeta, t.paint));
                 try surf.drawText(label, &ts, pt);
@@ -2373,7 +2379,7 @@ fn processFeatureParsed(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize,
                 const cpt = tile.project(rp.lon(), rp.lat(), z, x, y, tile.EXTENT);
                 for (p.texts, 0..) |t, ti| {
                     var ts = textStyleFor(t, f, fmeta);
-                    const body = try expandSeabedText(a, fmeta.class, stripNameTag(t.text));
+                    const body = try labelText(a, fmeta.class, t.text);
                     ts.national = try nationalTexts(a, fmeta.class, nat_texts, ti, t.text);
                     try surf.beginFeature(&painted(fmeta, t.paint));
                     if (dredgedDepth(f, surf, body)) |d| {

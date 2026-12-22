@@ -6,7 +6,8 @@
 //! shows at the point, with the settings of the chart. At an edge of an area,
 //! a line is there only when the view draws it on that edge. The view draws some
 //! things in its own way, so those items come from the code of the view: the
-//! digits of the soundings (`render.sndfrm`) and the order (`render.paint`).
+//! digits of the soundings (`render.sndfrm`), the text of the labels
+//! (`scene.labelText`), and the order (`render.paint`).
 
 const std = @import("std");
 const ztcl = @import("ztcl");
@@ -66,7 +67,7 @@ const List = struct {
     fn stream(l: *List, raw: []const u8, hit: Hit, class: []const u8, feature: u32) !void {
         var digits = false;
         for (try tile57.portray.items(l.a, raw)) |x| {
-            const item = x;
+            var item = x;
             const safety = std.mem.eql(u8, item.viewing_group, SAFETY_CONTOUR_VG);
             const priority = item.priority;
             const plane = @intFromBool(std.mem.eql(u8, item.plane, "OverRadar"));
@@ -77,6 +78,10 @@ const List = struct {
                 .symbol => .symbol,
                 .text => .text,
             };
+            if (item.kind == .text) {
+                item.id = try tile57.scene.labelText(l.a, class, item.id);
+                if (item.id.len == 0) continue;
+            }
             // An area is at the point only when the point is inside it.
             if ((item.kind == .fill or item.kind == .pattern) and !hit.parts.inside) continue;
             // The view leaves the limit of an area out on some edges, and it
