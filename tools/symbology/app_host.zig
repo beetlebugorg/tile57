@@ -23,8 +23,9 @@
 //! relative. `app::read` tries each root in that order. The real path of
 //! the file, with each link resolved, must be below the root.
 //!
-//! With --test, `app::test::run FILE` runs the host again in a new process
-//! with the same read roots, the same preference folder, and `--test FILE`.
+//! With --test, `app::test::run FILE ?FLAG ...?` runs the host again in a
+//! new process with the same read roots, the same preference folder, the
+//! flags (such as --dark or --route TEXT), and `--test FILE`.
 //! It gives the exit code and the output. A test uses it to check what a
 //! second process sees.
 
@@ -380,13 +381,14 @@ fn cmdConfig(it: *Interp, argv: []const Value, _: ?*Cmd) Error!Value {
 // ---- test ---------------------------------------------------------------------
 
 fn cmdTestRun(it: *Interp, argv: []const Value, _: ?*Cmd) Error!Value {
-    if (argv.len != 2) return it.wrongArgs("app::test::run file");
+    if (argv.len < 2) return it.wrongArgs("app::test::run file ?flag ...?");
     const h = of();
     const exe = h.self_exe orelse return it.fail("app::test::run needs --test", .{});
     const a = it.alloc();
     var args: std.ArrayList([]const u8) = .empty;
     try args.append(a, exe);
     try args.appendSlice(a, h.child_args);
+    for (argv[2..]) |v| try args.append(a, try it.str(v));
     try args.appendSlice(a, &.{ "--test", try it.str(argv[1]) });
     const r = std.process.run(h.gpa, h.io, .{ .argv = args.items }) catch |e|
         return it.fail("cannot run the host: {s}", .{@errorName(e)});
