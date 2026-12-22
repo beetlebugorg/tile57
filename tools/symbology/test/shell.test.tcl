@@ -286,7 +286,7 @@ test shell-4.1 {Tab reaches the tabs, the search, the palette, and the splitter,
     foreach w $seen {
         focus $w
         update
-        if {[lindex [dict get [ztk::debug style $w] outline] 0] < 1} {lappend rings $w}
+        if {[lindex [dict get [ztk::debug style $w] outline] 0] < 2} {lappend rings $w}
     }
     list $seen $rings
 } -result [list [list $paths::tabs $paths::search [paths::palette day] $paths::split $paths::pages] {}]
@@ -484,6 +484,26 @@ test shell-6.4 {each chrome text keeps 4.5:1 on its fill, in light and dark} -bo
     update
 } -result {}
 
+test shell-6.5 {the contrast check fails a weak pair, and finds the fill of a far parent} -body {
+    # The labels have no fill, and the middle frame has no fill, so the
+    # fill comes from the outer frame.
+    frame .ctl -background #ffffff -borderwidth 0
+    frame .ctl.mid -background "" -borderwidth 0
+    ttk::label .ctl.mid.weak -text weak -foreground #777777
+    ttk::label .ctl.mid.strong -text strong -foreground #2a2721
+    pack .ctl.mid.weak .ctl.mid.strong -side top
+    pack .ctl.mid
+    place .ctl -x 0 -y 0 -width 200 -height 100
+    update
+    lmap w {.ctl.mid.weak .ctl.mid.strong} {
+        lassign [shell::pair $w] fg bg
+        list $fg $bg [expr {[symbology::theme contrast $fg $bg] >= 4.5}]
+    }
+} -cleanup {
+    destroy .ctl
+    update
+} -result [list [list #777777 #ffffff 0] [list #2a2721 #ffffff 1]]
+
 # ---- the status bar -----------------------------------------------------------
 
 test shell-7.1 {the status bar has the counts and the last engine call} -body {
@@ -533,6 +553,24 @@ test shell-8.4 {the list box of the modes changes the tab} -body {
     symbology::shell::tab symbols
     shell::size 1280 800
 } -result {patterns #patterns}
+
+test shell-8.5 {the overlap check finds two frames that overlap and a frame past its parent} -body {
+    # The frames are one level down, so the check must also go into the
+    # children of a child.
+    frame .ctl -borderwidth 0
+    frame .ctl.box -borderwidth 0
+    foreach {name x y} {a 0 0 b 25 25 c 180 0} {
+        frame .ctl.box.$name -borderwidth 0
+        place .ctl.box.$name -x $x -y $y -width 50 -height 50
+    }
+    place .ctl.box -x 0 -y 0 -relwidth 1 -relheight 1
+    place .ctl -x 0 -y 0 -width 200 -height 100
+    update
+    shell::overlaps .ctl
+} -cleanup {
+    destroy .ctl
+    update
+} -result {{.ctl.box.a overlaps .ctl.box.b} {.ctl.box.c is outside .ctl.box}}
 
 # ---- the boundaries of the app ------------------------------------------------
 
