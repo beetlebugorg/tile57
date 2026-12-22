@@ -62,6 +62,7 @@
 const std = @import("std");
 const ztcl = @import("ztcl");
 const tile57 = @import("tile57");
+const display = @import("display.zig");
 const portray = @import("portray.zig");
 const stats = @import("stats.zig");
 
@@ -90,7 +91,7 @@ pub const Options = struct {
 };
 
 /// The object class code of SOUNDG.
-const objl_soundg: u16 = 129;
+pub const objl_soundg: u16 = 129;
 
 /// The largest side of a picture, in pixels.
 pub const MAX_PX: u32 = 8192;
@@ -355,7 +356,7 @@ fn acronymOf(objl: u16) ?[]const u8 {
     return null;
 }
 
-fn className(it: *Interp, f: s57.Feature) Error![]const u8 {
+pub fn className(it: *Interp, f: s57.Feature) Error![]const u8 {
     if (acronymOf(f.objl)) |c| return c;
     return std.fmt.allocPrint(it.alloc(), "?{d}", .{f.objl});
 }
@@ -622,16 +623,26 @@ fn cmdChart(it: *Interp, argv: []const Value, _: ?*Cmd) Error!Value {
         };
         return portray.resultVal(it, &.{head}, r);
     }
-    if (std.mem.eql(u8, op, "at")) {
+    if (std.mem.eql(u8, op, "at") or std.mem.eql(u8, op, "display")) {
         // at ID LON LAT ZOOM: the indexes of the features that the display
         // shows at the position, each feature one time. The topmark of a buoy
         // or a beacon comes after it: the display draws the two as one.
-        if (argv.len != 6) return it.wrongArgs("tile57::_chart at id lon lat zoom");
+        // display ID LON LAT ZOOM: what they draw (display.zig).
+        // MAP is 1 for the zoom of a map with the generated style.
+        if (argv.len != 6 and argv.len != 7) return it.wrongArgs("tile57::_chart at|display id lon lat zoom ?map?");
+        const map = argv.len == 7 and try it.real(argv[6]) != 0;
         const lon = try it.real(argv[3]);
         const lat = try it.real(argv[4]);
         const zoom = try it.real(argv[5]);
         const c = try renderChart(it, h);
-        const hits = c.queryFeatures(it.alloc(), lon, lat, zoom) catch |e| return it.failCode("TILE57 RENDER", "the query failed: {s}", .{@errorName(e)});
+        const streams = if (op[0] == 'd') try portrayal(it, h, cell) else null;
+        const hits = c.queryFeaturesWith(it.alloc(), lon, lat, zoom, .{
+            .ignore_scamin = h.ctx.ignore_scale_minimum,
+            .map = map,
+            .view = if (streams) |x| .{ .streams = x, .safety_contour = h.ctx.safety_contour } else null,
+        }) catch |e|
+            return it.failCode("TILE57 RENDER", "the query failed: {s}", .{@errorName(e)});
+        if (streams) |x| return display.items(it, cell, x, hits, h.ctx);
         var items = std.ArrayList(Value).empty;
         for (hits) |hit| {
             const fi = hit.feature orelse continue;
@@ -643,13 +654,14 @@ fn cmdChart(it: *Interp, argv: []const Value, _: ?*Cmd) Error!Value {
         }
         return listVal(it, items.items);
     }
-    return it.failCode("TILE57 BADARG", "bad op \"{s}\": must be open, openbytes, close, info, png, query, features, feature, settings, portray, portrayal, or at", .{op});
+    return it.failCode("TILE57 BADARG", "bad op \"{s}\": must be open, openbytes, close, info, png, query, features, feature, settings, portray, portrayal, at, or display", .{op});
 }
 
 // ---- tests ------------------------------------------------------------------------
 
 test {
     _ = @import("portray_test.zig");
+    _ = @import("display_test.zig");
 }
 
 const SAMPLE = "bindings/go/testdata/US5MD1MC.000";
