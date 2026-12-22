@@ -289,6 +289,24 @@ test draw-2.4 {the picture of a symbol is never cut} -body {
     set bad
 } -result {}
 
+test draw-2.6 {the dotted line is at the edge of the picture at each pixel ratio} -body {
+    set bad {}
+    foreach {tab kind id} {patterns pattern AIRARE02 symbols symbol BOYCAN11} {
+        drawtest::item $tab $id
+        foreach ratio {1 2 3} {
+            symbology::drawing::set $kind ratio $ratio
+            symbology::drawing::set $kind box 200
+            drawtest::settle
+            set c $symbology::drawing::frame.view.main.well.c
+            lassign [$c coords outline] x0 y0 x1 y1
+            set size [list [expr {round($x1 - $x0 - 1)}] [expr {round($y1 - $y0 - 1)}]]
+            set img [$c itemcget picture -image]
+            if {$size ne [list [image width $img] [image height $img]]} {lappend bad $id $ratio $size}
+        }
+    }
+    set bad
+} -cleanup {drawtest::reset} -result {}
+
 test draw-2.5 {an unknown item gives a message in the well} -body {
     symbology::shell::tab symbols
     symbology::state::set item NOPE99

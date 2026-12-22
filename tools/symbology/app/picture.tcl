@@ -279,9 +279,9 @@ proc symbology::well::Place {path} {
     }
     set o [dict get $data $path]
     set img [$c itemcget picture -image]
-    set density [$img cget -density]
-    set iw [expr {[image width $img] / double($density)}]
-    set ih [expr {[image height $img] / double($density)}]
+    # The size of a photo is in CSS px: ztk has divided by its density.
+    set iw [expr {double([image width $img])}]
+    set ih [expr {double([image height $img])}]
     set area [dict get $o -area]
     if {$area eq ""} {
         set area [list [expr {-$iw / 2}] [expr {-$ih / 2}] [expr {$iw / 2}] [expr {$ih / 2}]]
