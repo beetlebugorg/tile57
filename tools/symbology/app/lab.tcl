@@ -339,6 +339,7 @@ proc symbology::lab::Page {} {
     ztk::class $D.stack.list add labstack
     ztk::accessible $D.stack.list -name "The features at this place" -role radiogroup
     ttk::combobox $D.stack.add -placeholder "Add a feature" -width 18
+    ztk::class $D.stack.add add labadd
     ztk::accessible $D.stack.add -name "Add a related feature" \
         -description "Pick a class, or type the acronym of a class and press Enter."
     ztk::tooltip $D.stack.add "Add a related feature: pick a class, or type an acronym and press Enter"
@@ -407,7 +408,7 @@ proc symbology::lab::Page {} {
     }
     Tags
     bind . <<SchemeChanged>> {+symbology::lab::Tags}
-    bind $D <Configure> {if {"%W" eq $symbology::lab::D} {symbology::lab::Shape %w}}
+    bind $D <Configure> {if {"%W" eq $symbology::lab::D} {symbology::lab::Shape %w %h}}
 }
 
 # Breaks the text of a label at the width that it gets.
@@ -427,10 +428,13 @@ proc symbology::lab::Timed {name args} {
     return -options $opts $result
 }
 
-# One column in a narrow pane.
-proc symbology::lab::Shape {w} {
+# One column in a narrow pane. In a low pane, below the open drawer, the
+# picture gets the room of the result lists: the drawer has the
+# instructions.
+proc symbology::lab::Shape {w h} {
     variable D
     ztk::class $D.main [expr {$w < 620 ? "add" : "remove"}] narrow
+    ztk::class $D.main.right.out [expr {$h < 400 ? "add" : "remove"}] gone
 }
 
 # The colours of the marks. A tag of a treeview has no CSS.

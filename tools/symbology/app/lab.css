@@ -14,6 +14,7 @@ Frame.labmain.narrow > Frame.lableft { flex: 2 1 0px; }
 Frame.labbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; flex-shrink: 0; }
 Frame.labbar > TButton { padding: 4px 10px; }
 Frame.labbar > TCombobox { flex: 0 1 215px; min-width: 110px; }
+Frame.labbar > TCombobox.labadd { flex: 0 1 150px; }
 Frame.labbar > TEntry { flex: 1 1 90px; min-width: 0px; }
 Frame.labbar > TLabel { color: var(--muted); font-size: 12px; margin-left: 6px; }
 
