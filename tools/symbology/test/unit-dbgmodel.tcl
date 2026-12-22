@@ -134,6 +134,28 @@ test dbg-hidden-soundings-and-meta-objects {
     equal [unit::column [dbg::model rows $f {display_other 1}] hidden] {{Hidden: the limits of meta objects are off.}}
 }
 
+# The engine gives ISODGR01 its own category (categoryVisible of the
+# engine): Standard with the shallow water dangers on, and Base with them
+# off. The other symbols keep the category of their group.
+test dbg-hidden-isolated-danger {
+    set f [unit::feature OBSTRN Obstruction "ViewingGroup:34051;PointInstruction:ISODGR01;PointInstruction:DANGER01" \
+        {{symbol ISODGR01 {} 1} {symbol DANGER01 {} 2}} {}]
+    set hidden [list {f mariner} {unit::column [dbg::model rows $f $mariner] hidden} ::]
+    set other "Hidden: the Other display is off."
+    # On, with no Standard display: the engine draws no ISODGR01.
+    equal [apply $hidden $f {show_isolated_dangers_shallow 1 display_standard 0 display_other 1}] \
+        {{Hidden: the Standard display is off. ISODGR01 is in it while the shallow water dangers are on.} {}}
+    # On, with no Base display: the engine draws ISODGR01.
+    equal [apply $hidden $f {show_isolated_dangers_shallow 1 display_base 0}] [list {} $other]
+    # Off: the Base display shows it, and the Standard display does not.
+    equal [apply $hidden $f {display_standard 0}] [list {} $other]
+    equal [apply $hidden $f {display_base 0 display_other 1}] \
+        {{Hidden: the Base display is off. ISODGR01 is in it while the shallow water dangers are off.} {}}
+    # The rule is for a symbol only, and the text groups stay.
+    set f [unit::feature OBSTRN Obstruction "ViewingGroup:34051;TextInstruction:ISODGR01" {{text ISODGR01 CHBLK 1}} {}]
+    equal [unit::column [dbg::model rows $f {display_base 0 display_other 1}] hidden] {{}}
+}
+
 test dbg-a-feature-with-no-rule-says-why {
     set f [unit::feature SOUNDG {} {} {} {}]
     equal [dbg::model direct $f] 1
