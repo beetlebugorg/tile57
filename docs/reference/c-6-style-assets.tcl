@@ -499,7 +499,7 @@ command tile57_symbology_png {
             tile57_free(png);
     }
     returns {The PNG in `*out` and `*out_len`, or NULL and 0 for an unknown ID. Free it with `tile57_free`.}
-    status TILE57_ERR_BADARG {An argument is NULL; `kind` or `palette` is not a value of its enum; a number is not finite; `px_w` or `px_h` times `pixel_ratio` is not 1 to 4096; `pixel_ratio` is not above 0 and at most 16; `scale` is not above 0 and at most 64; `curve` is not -1 to 1; or `ground` is empty or longer than 16 bytes.}
+    status TILE57_ERR_BADARG {An argument is NULL; `kind` or `palette` is not a value of its enum; a number is not finite; `px_w` or `px_h` times `pixel_ratio` is not 1 to 4096; `pixel_ratio` is not above 0 and at most 16; `scale` is not above 0 and at most 64; `curve` is not -1 to 1; `ground` is empty or longer than 16 bytes; or the cell of a pattern is over 640 device px on a side at this scale and pixel ratio. The message of `err` names the field and its limit, or the pattern, its cell in px, and the cap, for example `the cell of pattern DIAMOND1 is 383 x 734 px; the cap is 640 px`.}
     status TILE57_ERR_RENDER {The drawing fails.}
     see {tile57_symbology_params_defaults tile57_symbology_list {tile57 sheet}}
     zig {

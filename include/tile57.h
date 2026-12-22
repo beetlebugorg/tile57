@@ -1963,10 +1963,12 @@ void tile57_symbology_params_defaults(tile57_symbology_params *p);
 
 /* Every item of the catalogue as JSON, sorted by ID:
  *   {"px_per_mm":N, "symbols":[{"id","desc","bounds":[x0,y0,x1,y1]}],
- *    "linestyles":[{"id","desc"}], "patterns":[{"id","desc"}],
+ *    "linestyles":[{"id","desc"}], "patterns":[{"id","desc","cell":[w,h]}],
  *    "colors":{"day":[{"token","desc","hex","rgb":[r,g,b]}],"dusk":[...],"night":[...]}}
  * px_per_mm is the CSS px in one mm of an item at scale 1. `bounds` is the
- * extent of the drawing of a symbol about its pivot, in mm.
+ * extent of the drawing of a symbol about its pivot, in mm. `cell` is the
+ * lattice cell of a pattern, in mm. The cell in device px is
+ * cell * px_per_mm * scale * pixel_ratio, and its cap is 640 px on a side.
  * Free *out with tile57_free. */
 tile57_status tile57_symbology_list(uint8_t **out, size_t *out_len, tile57_error *err);
 
@@ -1976,8 +1978,11 @@ tile57_status tile57_symbology_list(uint8_t **out, size_t *out_len, tile57_error
  * fills the box. NULL `p` gives the defaults. An ID that the catalogue does
  * not have gives TILE57_OK with *out NULL. TILE57_ERR_BADARG: an argument is
  * NULL, `kind` or `palette` is not a value of its enum, a number is not
- * finite or is out of its range, or `ground` is empty or longer than 16
- * bytes. TILE57_ERR_RENDER: the drawing fails. Free *out with tile57_free. */
+ * finite or is out of its range, `ground` is empty or longer than 16
+ * bytes, or the cell of a pattern is over 640 device px on a side at this
+ * scale and pixel ratio. The message of `err` names the field and its limit,
+ * or the pattern, its cell in px, and the cap.
+ * TILE57_ERR_RENDER: the drawing fails. Free *out with tile57_free. */
 tile57_status tile57_symbology_png(tile57_symbology_kind kind, const char *id,
                                    const tile57_symbology_params *p,
                                    uint8_t **out, size_t *out_len, tile57_error *err);

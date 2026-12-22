@@ -168,6 +168,27 @@ test "tile57_symbology_png checks its parameters" {
     bad = p;
     bad.px_w = 5000;
     try eq(c.TILE57_ERR_BADARG, c.tile57_symbology_png(c.TILE57_SYMBOLOGY_PATTERN, "DIAMOND1", &bad, &out, &n, &e));
+    // The message names the field and its limit.
+    try testing.expectEqualStrings("the width px_w is 5000 px; it must be 1 to 4096 px", std.mem.sliceTo(&e.message, 0));
+    bad = p;
+    bad.px_w = 2048;
+    bad.px_h = 2048;
+    bad.pixel_ratio = 4;
+    try eq(c.TILE57_ERR_BADARG, c.tile57_symbology_png(c.TILE57_SYMBOLOGY_SYMBOL, "BOYCAN11", &bad, &out, &n, &e));
+    try testing.expectEqualStrings("px_w * pixel_ratio is 8192 px; it must be 1 to 4096 px", std.mem.sliceTo(&e.message, 0));
+    // A pattern cell over the cap: BADARG, with the pattern, the cell in
+    // px, and the cap. One scale step below, the pattern draws.
+    bad = p;
+    bad.px_w = 296;
+    bad.px_h = 296;
+    bad.scale = 6;
+    try eq(c.TILE57_ERR_BADARG, c.tile57_symbology_png(c.TILE57_SYMBOLOGY_PATTERN, "DIAMOND1", &bad, &out, &n, &e));
+    try testing.expect(out == null and n == 0);
+    try testing.expectEqualStrings("the cell of pattern DIAMOND1 is 383 x 734 px; the cap is 640 px", std.mem.sliceTo(&e.message, 0));
+    bad.scale = 5;
+    try eq(c.TILE57_OK, c.tile57_symbology_png(c.TILE57_SYMBOLOGY_PATTERN, "DIAMOND1", &bad, &out, &n, &e));
+    try testing.expect(out != null and n > 8);
+    c.tile57_free(out);
     bad = p;
     bad.pixel_ratio = 17;
     try eq(c.TILE57_ERR_BADARG, c.tile57_symbology_png(c.TILE57_SYMBOLOGY_LINESTYLE, "ACHARE51", &bad, &out, &n, &e));
