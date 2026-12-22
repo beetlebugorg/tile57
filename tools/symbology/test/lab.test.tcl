@@ -600,6 +600,10 @@ test lab-9.1 {the picture and the form are side by side, and in one column when 
     list $side $stack
 } -result {1 1}
 
+test lab-8.6 {the places of "go to anything" have the classes and the presets} -body {
+    join [lmap p [symbology::lab::Places "isolated danger beacon"] {lindex $p 2}]
+} -result {#lab/BCNISD #lab/BCNISD?preset=beacon-isolated-danger}
+
 test lab-9.2 {no listener and no background command failed} -body {
     set symbology::errors
 } -result {}

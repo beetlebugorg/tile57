@@ -136,7 +136,36 @@ proc symbology::lab::create {} {
     symbology::state::on ground symbology::lab::GroundChanged
     symbology::state::on palette symbology::lab::DrawSoon
     symbology::state::on mariner symbology::lab::Later
+    # The parts of the shell that read the keys: Escape, and the box "go to
+    # anything".
+    if {[namespace exists ::symbology::keys]} {
+        symbology::keys::onescape symbology::lab::Escape
+        symbology::keys::places symbology::lab::Places
+    }
     StateChanged tab [symbology::state::get tab]
+}
+
+# The classes and the presets that match a text, as places: {ID KIND ROUTE
+# TEXT}.
+proc symbology::lab::Places {text} {
+    set text [string tolower [string trim $text]]
+    set out {}
+    dict for {group rows} [symbology::labdata classes] {
+        foreach row $rows {
+            lassign $row class name
+            if {[Match $text "$class $name"]} {
+                lappend out [list $class class [symbology::route of [dict create tab lab item $class]] $name]
+            }
+            foreach p [symbology::labdata presets $class] {
+                set title [dict get [symbology::labdata preset $p] title]
+                if {[Match $text $title]} {
+                    lappend out [list $class preset \
+                        [symbology::route of [dict create tab lab item $class preset $p]] $title]
+                }
+            }
+        }
+    }
+    return $out
 }
 
 proc symbology::lab::Build {} {
