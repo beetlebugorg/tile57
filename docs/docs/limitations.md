@@ -5,12 +5,14 @@
 
 tile57 runs the S-101 Portrayal Catalogue of the IHO. On the test charts (`US4MD81M.000`, and `US5MD1MC.000` with its updates), each feature portrays with no rule error. This includes depth areas and contours, soundings, coastline and land, buoys and beacons, lights with sector legs and arcs, dangers (obstructions, wrecks, and rocks), data quality zones, restricted areas, anchorage areas, and text labels.
 
-## Faults that can hide a danger
+## Faults that could hide a danger
 
-A comparison with the reference plots of IHO S-64 on 2026-12-22 found two faults. The first one is fixed on the main branch, and no release has the fix yet. The fix of the second one is in work.
+A comparison with the reference plots of IHO S-64 on 2026-12-22 found two faults. Both are fixed on the main branch, and no release has the fixes yet.
 
-- **Fixed on main: shallow water can show the color of deep water.** An area with a hole can lose the hole where a tile border cuts it. The fill of the deep area then covers the shallow area, and the wrong color ends in a straight line. A chart library that an older tile57 baked keeps the wrong fills: bake it again.
-- **A danger can be missing.** The symbol of an isolated danger depends on the safety contour of the mariner. A chart library and the chart handle of the API choose the dangers one time for a contour of 30 m. With another contour, dangers can be missing in the display categories Base and Standard.
+- **Shallow water could show the color of deep water.** An area with a hole could lose the hole where a tile border cuts it. The fill of the deep area then covered the shallow area, and the wrong color ended in a straight line.
+- **A danger could be missing.** A chart library and the chart handle of the API chose the isolated dangers one time, for a safety contour of 30 m. With another contour, dangers could be missing in the display categories Base and Standard.
+
+**Bake your charts again.** A chart library of an older tile57 keeps the wrong fills, and it has the dangers for a safety contour of 30 m only. Each danger in it that is not known to be deeper than the safety contour of the mariner shows in the category Base, with the symbol for 30 m ([Dangers](tile-schema.md#dangers)).
 
 In each output, ground with no depth area has the color for no data (`NODTA`). In the MapLibre style, that color is the background layer. This is fixed on the main branch, and no release has the fix yet. A style from release 0.4.0 or earlier has the color of deep water there: do not read that color as a depth, and make the style again with a build of main.
 
