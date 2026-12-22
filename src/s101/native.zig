@@ -74,6 +74,18 @@ fn surrogateObjl(class: []const u8) u16 {
     return 0;
 }
 
+/// The S-57 object class that the safety contour of a depth area edge reads for
+/// an S-101 class (s57.safety), or the surrogate of the class.
+fn safetyObjl(class: []const u8, objl: u16) u16 {
+    const classes = [_]struct { []const u8, u16 }{
+        .{ "UnsurveyedArea", 154 }, .{ "DockArea", 45 }, .{ "LockBasin", 79 },
+        .{ "River", 114 },          .{ "Lake", 69 },     .{ "Canal", 23 },
+        .{ "Gate", 61 },            .{ "Dam", 38 },      .{ "Causeway", 26 },
+    };
+    for (classes) |c| if (std.mem.eql(u8, class, c[0])) return c[1];
+    return objl;
+}
+
 /// S-101 simple-attribute name -> the S-57 attribute code `scene.zig`'s special-case
 /// branches (and the danger-depth derivation) read directly, or null. General
 /// portrayal reads attributes by S-101 NAME through the `CNode`; this is only the
@@ -267,6 +279,9 @@ fn assemble(gpa: Allocator, ds: *dataset.Dataset) !Loaded {
         for (f.refs) |ref| if (ref.name.rcnm == VE) try coast_edges.put(a, ref.name.rcid, {});
     }
 
+    const safety_codes = try a.alloc(u16, features.items.len);
+    for (safety_codes, pick_classes.items, features.items) |*c, class, f| c.* = safetyObjl(class, f.objl);
+
     // FOID -> feature index (feature-to-feature association resolution).
     var foid_index: std.AutoHashMapUnmanaged(u64, usize) = .{};
     for (features.items, 0..) |f, i| {
@@ -281,6 +296,7 @@ fn assemble(gpa: Allocator, ds: *dataset.Dataset) !Loaded {
         .edges = edges,
         .sounding_vecs = sounding_vecs,
         .coast_edges = coast_edges,
+        .safety_edges = try s57.safety.edges(a, gpa, features.items, safety_codes),
         .foid_index = foid_index,
         .native = true,
         .pick_class = pick_classes.items,

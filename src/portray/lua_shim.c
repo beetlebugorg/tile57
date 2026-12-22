@@ -26,6 +26,9 @@ extern void tgp_emit(size_t i, const char *instr, size_t len);
 extern size_t tgp_points_count(size_t i);
 extern void tgp_point(size_t i, size_t j, double *x, double *y, double *z);
 extern size_t tgp_colocated(size_t i, size_t *out, size_t max);
+extern unsigned int tgp_edge(size_t i, size_t *next, int *forward);
+extern size_t tgp_edge_features(unsigned int rcid, size_t *out, size_t max);
+extern int tgp_edge_quality(unsigned int rcid);
 extern size_t tgp_assoc_features(size_t i, const char *assoc, size_t assoc_len,
                                  const char *role, size_t role_len,
                                  size_t *out, size_t max);
@@ -965,20 +968,66 @@ static int lp_feature_points(lua_State *L) {
     }
     return 1;
 }
+/* The RCID of an edge spatial ID ("<rcid>#E"), or 0 for another spatial. */
+static unsigned int edge_rcid(const char *sid, size_t slen) {
+    unsigned long v = 0;
+    if (slen < 3 || slen > 12 || sid[slen - 2] != '#' || sid[slen - 1] != 'E') return 0;
+    for (size_t k = 0; k < slen - 2; k++) {
+        if (sid[k] < '0' || sid[k] > '9') return 0;
+        v = v * 10 + (unsigned long)(sid[k] - '0');
+    }
+    return v > UINT32_MAX ? 0 : (unsigned int)v;
+}
+/* _HostFeatureEdges(fid) -> array of {spatialID, forward} for the edges of a
+ * depth area. Empty for each other feature. */
+static int lp_feature_edges(lua_State *L) {
+    size_t i = check_fid(L, 1);
+    lua_newtable(L);
+    size_t next = 0;
+    int forward = 1;
+    unsigned int rcid;
+    for (lua_Integer n = 1; (rcid = tgp_edge(i, &next, &forward)) != 0; n++) {
+        char id[24];
+        snprintf(id, sizeof id, "%u#E", rcid);
+        lua_newtable(L);
+        lua_pushstring(L, id);
+        lua_rawseti(L, -2, 1);
+        lua_pushboolean(L, forward);
+        lua_rawseti(L, -2, 2);
+        lua_rawseti(L, -2, n);
+    }
+    return 1;
+}
+/* _HostEdgeQuality(spatialID) -> qualityOfHorizontalMeasurement, or nil. */
+static int lp_edge_quality(lua_State *L) {
+    size_t slen = 0;
+    const char *sid = luaL_checklstring(L, 1, &slen);
+    int q = tgp_edge_quality(edge_rcid(sid, slen));
+    if (q == 0) return 0;
+    char v[16];
+    snprintf(v, sizeof v, "%d", q);
+    lua_pushstring(L, v);
+    return 1;
+}
 /* HostSpatialGetAssociatedFeatureIDs(spatialID): for a POINT spatial ("<fid>#P"),
  * return the feature IDs co-located with <fid> so LightFlareAndDescription's
  * co-located-light rule (the 45-degree flare — an S-101 portrayal DEFAULT; S-65
- * does not derive flareBearing for this) can run. Line/area spatials (#S/#M/#exterior)
- * return an empty list, so the curve/area rules that also read AssociatedFeatures are
- * unaffected. IDs are the decimal feature indices lp_feature_ids/featureCache use. */
+ * does not derive flareBearing for this) can run. For an EDGE spatial ("<rcid>#E"),
+ * return the features on the edge, so DEPARE03 finds the safety contour. Each other
+ * spatial returns an empty list. IDs are the decimal feature indices lp_feature_ids/featureCache use. */
 static int lp_spatial_assoc_features(lua_State *L) {
     size_t slen = 0;
     const char *sid = luaL_checklstring(L, 1, &slen);
     lua_newtable(L);
-    if (slen < 3 || sid[slen - 2] != '#' || sid[slen - 1] != 'P') return 1; /* points only */
-    size_t i = fid_parse(L, sid, slen - 2); /* the "<fid>" prefix */
     size_t buf[64];
-    size_t n = tgp_colocated(i, buf, sizeof buf / sizeof buf[0]);
+    size_t n = 0;
+    unsigned int rcid = edge_rcid(sid, slen);
+    if (rcid != 0) {
+        n = tgp_edge_features(rcid, buf, sizeof buf / sizeof buf[0]);
+    } else if (slen >= 3 && sid[slen - 2] == '#' && sid[slen - 1] == 'P') {
+        size_t i = fid_parse(L, sid, slen - 2); /* the "<fid>" prefix */
+        n = tgp_colocated(i, buf, sizeof buf / sizeof buf[0]);
+    }
     for (size_t k = 0; k < n; k++) {
         char id[24];
         snprintf(id, sizeof id, "%zu", buf[k]);
@@ -1158,6 +1207,8 @@ int tg_portray_run(const char *dir, size_t dir_len, const tg_portray_ctx *ctx) {
     lua_register(L, "_HostFeaturePoints", lp_feature_points);
     lua_register(L, "HostFeatureGetSimpleAttribute", lp_feature_simple_attr);
     lua_register(L, "HostFeatureGetComplexAttributeCount", lp_feature_complex_count);
+    lua_register(L, "_HostFeatureEdges", lp_feature_edges);
+    lua_register(L, "_HostEdgeQuality", lp_edge_quality);
     lua_register(L, "HostPortrayalEmit", l_true);
     lua_register(L, "HostDebuggerEntry", l_debug_entry);
     lua_register(L, "tg_store", lp_store);
@@ -1196,6 +1247,8 @@ int tg_portray_run(const char *dir, size_t dir_len, const tg_portray_ctx *ctx) {
     // then re-reads `self.Spatial`, and a nil leaves the field absent so the
     // re-read re-enters GetSpatial forever (the OBSTRN/WRECKS "C stack overflow").
     // Line/area boundary geometry isn't read here — scene attaches it directly.
+    // The boundary of a depth area is one curve per edge (`#E`), in the composite
+    // curve `#R`: DEPARE03 reads the features on each edge.
     static const char *glue =
         "function HostFeatureGetSpatialAssociations(fid)\n"
         "  local pt=_HostFeaturePrimitive(fid); if pt=='' then return nil end\n"
@@ -1206,8 +1259,17 @@ int tg_portray_run(const char *dir, size_t dir_len, const tg_portray_ctx *ctx) {
         "  local suf=string.sub(sid,-2)\n"
         "  if suf=='#S' then\n"
         "    local fid=string.sub(sid,1,-3)\n"
+        "    if _HostFeatureEdges(fid)[1] then\n"
+        "      return CreateSurface(CreateSpatialAssociation('CompositeCurve', fid..'#R', Orientation.Forward), {})\n"
+        "    end\n"
         "    local ext=CreateSpatialAssociation('Curve', fid..'#exterior', Orientation.Forward)\n"
         "    return CreateSurface(ext, {})\n  end\n"
+        "  if suf=='#R' then\n"
+        "    local arr={Type='array:SpatialAssociation'}\n"
+        "    for i,e in ipairs(_HostFeatureEdges(string.sub(sid,1,-3))) do\n"
+        "      arr[i]=CreateSpatialAssociation('Curve', e[1], e[2] and Orientation.Forward or Orientation.Reverse)\n"
+        "    end\n"
+        "    return CreateCompositeCurve(arr)\n  end\n"
         "  if suf=='#M' then\n"
         "    local fid=string.sub(sid,1,-3)\n"
         "    local pts=_HostFeaturePoints(fid)\n"
@@ -1231,6 +1293,8 @@ int tg_portray_run(const char *dir, size_t dir_len, const tg_portray_ctx *ctx) {
          * LOWACC21 coastline, DEPCNT03/DEPARE03's dashed low-accuracy contours. */
         "function HostSpatialGetAssociatedInformationIDs(sid, assoc, role)\n"
         "  if assoc~='SpatialAssociation' then return nil end\n"
+        "  if string.sub(sid,-2)=='#E' then\n"
+        "    return _HostEdgeQuality(sid) and { sid..'#SQ' } or nil\n  end\n"
         "  local fid=string.match(sid,'^(.-)#')\n"
         "  if not fid then return nil end\n"
         "  local v=HostFeatureGetSimpleAttribute(fid,'','qualityOfHorizontalMeasurement')\n"
@@ -1242,6 +1306,7 @@ int tg_portray_run(const char *dir, size_t dir_len, const tg_portray_ctx *ctx) {
         "function HostInformationTypeGetSimpleAttribute(iid, path, code)\n"
         "  if code=='qualityOfHorizontalMeasurement' then\n"
         "    local fid=string.match(iid,'^(.-)#SQ$')\n"
+        "    if fid and string.sub(fid,-2)=='#E' then return { _HostEdgeQuality(fid) } end\n"
         "    if fid then return HostFeatureGetSimpleAttribute(fid,'',code) end\n"
         "  end\n"
         "  return {}\nend\n";

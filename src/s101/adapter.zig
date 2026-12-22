@@ -406,7 +406,7 @@ fn s65RemapValue(a: std.mem.Allocator, code: u16, v: []const u8) ![]const u8 {
 /// drop (null, as does the 0 "absent" aggregate). Applied to the featureQuapos
 /// aggregate; the low-accuracy dashed-line switch reads that raw aggregate directly
 /// (scene), so this remap only shapes the value carried in the adapted feature model.
-fn s65RemapQuapos(q: i32) ?i64 {
+pub fn s65RemapQuapos(q: i32) ?i64 {
     return switch (q) {
         3, 4, 6, 7, 8, 9, 11 => 4,
         5 => 5,

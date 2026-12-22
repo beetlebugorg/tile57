@@ -26,7 +26,15 @@ const Ctx = struct {
     arena: std.mem.Allocator,
     cell: *const s57.Cell, // for FFPT feature-to-feature association resolution
     feat_to_adapted: []const ?usize, // cell.features index -> this pass's adapted index
+    /// Edge RCID -> the features of this pass on it, for the edges of the depth
+    /// areas. Empty when the pass does not serve edges (Context.shared_edges).
+    edge_features: std.AutoHashMapUnmanaged(u32, std.ArrayList(usize)) = .empty,
 };
+
+/// True for the classes whose rule (DEPARE03) reads the features on each edge.
+fn readsEdges(code: []const u8) bool {
+    return std.mem.eql(u8, code, "DepthArea") or std.mem.eql(u8, code, "DredgedArea");
+}
 
 // One in-flight portrayal per thread. The tgp_* accessors below run on the same
 // thread that called portrayCell (the C shim's Lua callbacks are synchronous), so
@@ -176,6 +184,41 @@ export fn tgp_colocated(i: usize, out: [*]usize, max: usize) callconv(.c) usize 
     return n;
 }
 
+/// The next edge of depth area i, for the curve associations of its boundary:
+/// gives the RCID and the direction, and moves the cursor `next`, which starts
+/// at 0. Gives 0 past the last edge. A feature whose rule does not read edges
+/// has none.
+export fn tgp_edge(i: usize, next: *usize, forward: *c_int) callconv(.c) u32 {
+    const c = g_ctx orelse return 0;
+    if (c.edge_features.size == 0 or i >= c.adapted.len or !readsEdges(c.adapted[i].code)) return 0;
+    const refs = c.cell.features[c.adapted[i].feature_index].refs;
+    while (next.* < refs.len) {
+        const ref = refs[next.*];
+        next.* += 1;
+        if (ref.name.rcnm != s57.RCNM_VE) continue;
+        forward.* = @intFromBool(ref.ornt != 2);
+        return ref.name.rcid;
+    }
+    return 0;
+}
+
+/// The features on edge `rcid`. Writes up to `max` indices into `out`, and
+/// returns the count.
+export fn tgp_edge_features(rcid: u32, out: [*]usize, max: usize) callconv(.c) usize {
+    const c = g_ctx orelse return 0;
+    const list = c.edge_features.get(rcid) orelse return 0;
+    const n = @min(list.items.len, max);
+    @memcpy(out[0..n], list.items[0..n]);
+    return n;
+}
+
+/// qualityOfHorizontalMeasurement of edge `rcid`, or 0 when it has none.
+export fn tgp_edge_quality(rcid: u32) callconv(.c) c_int {
+    const c = g_ctx orelse return 0;
+    const v = c.cell.edges.get(rcid) orelse return 0;
+    return @intCast(adapter.s65RemapQuapos(c.cell.vectors[v].quapos) orelse 0);
+}
+
 fn eqlAny(role: []const u8, names: []const []const u8) bool {
     for (names) |n| if (std.mem.eql(u8, role, n)) return true;
     return false;
@@ -264,7 +307,7 @@ export fn tgp_emit(i: usize, instr_ptr: [*]const u8, instr_len: usize) callconv(
 /// S-101 context parameters for a portrayal pass. The DEFAULTS are the fixed
 /// bake context (SafetyContour/Depth 30 etc. — see live-mariner-swap: the tile
 /// path bakes with this context and defers mariner choices to swappable props),
-/// so `.{}` reproduces baked output exactly. A native render (render-engine
+/// so `.{ .shared_edges = false }` reproduces baked output exactly. A native render (render-engine
 /// P1+) passes the mariner's REAL settings here — the rules then evaluate the
 /// actual safety contour, boundary style, and point-symbol style, with no
 /// prop-swap machinery.
@@ -285,6 +328,11 @@ pub const Context = struct {
     /// catalogue's GetFeatureName returns the entry whose language equals this
     /// and falls back to the nameUsage 1 entry when none does.
     preferred_language: [:0]const u8 = "eng",
+    /// Give DEPARE03 the features on each edge of a depth area, so that it adds
+    /// the safety contour of this context to the stream. The bake turns it
+    /// off: its safety contour is fixed, and the tiles keep the edges for
+    /// each safety contour (s57.safety).
+    shared_edges: bool = true,
 
     fn toC(self: Context) CContext {
         return .{
@@ -369,7 +417,9 @@ fn runAdapted(arena: std.mem.Allocator, cell: *const s57.Cell, adapted: []const 
     const src = try arena.alloc(usize, adapted.len);
     var groups = std.StringHashMap(usize).init(arena); // dedupKey -> representative's reduced index
     for (adapted, 0..) |ad, i| {
-        const key = dedupKey(arena, ad, cell.features[ad.feature_index], &referenced);
+        // The stream of a depth area depends on its neighbours when the rules
+        // read the edges.
+        const key = if (pctx.shared_edges and readsEdges(ad.code)) "" else dedupKey(arena, ad, cell.features[ad.feature_index], &referenced);
         if (key.len > 0) {
             if (groups.get(key)) |ri| {
                 src[i] = ri; // a later duplicate reuses the representative's result
@@ -397,6 +447,23 @@ fn runAdapted(arena: std.mem.Allocator, cell: *const s57.Cell, adapted: []const 
     }
 
     var ctx = Ctx{ .adapted = reduced.items, .results = results, .arena = arena, .cell = cell, .feat_to_adapted = feat_to_adapted };
+    if (pctx.shared_edges) {
+        for (adapted) |ad| {
+            if (!readsEdges(ad.code)) continue;
+            for (cell.features[ad.feature_index].refs) |ref| {
+                if (ref.name.rcnm == s57.RCNM_VE) _ = try ctx.edge_features.getOrPutValue(arena, ref.name.rcid, .empty);
+            }
+        }
+        // A feature that shares its result has the class and the attributes of
+        // its representative, which is all that DEPARE03 reads of a neighbour.
+        for (adapted, src) |ad, ri| {
+            for (cell.features[ad.feature_index].refs) |ref| {
+                if (ref.name.rcnm != s57.RCNM_VE) continue;
+                const list = ctx.edge_features.getPtr(ref.name.rcid) orelse continue;
+                if (std.mem.indexOfScalar(usize, list.items, ri) == null) try list.append(arena, ri);
+            }
+        }
+    }
     g_ctx = &ctx;
     defer g_ctx = null;
 
@@ -494,7 +561,7 @@ pub fn portrayCellVariants(arena: std.mem.Allocator, cell: *const s57.Cell, rule
 /// records (`s101.native`), so this bypasses `adapter.adaptCell` entirely: the
 /// dedup / three-variant machinery is identical, only the adaptation source differs.
 pub fn portrayCellVariantsAdapted(arena: std.mem.Allocator, cell: *const s57.Cell, adapted: []const adapter.Adapted, rules_dir: []const u8) !CellPortrayal {
-    const base = try runAdapted(arena, cell, adapted, rules_dir, .{});
+    const base = try runAdapted(arena, cell, adapted, rules_dir, .{ .shared_edges = false });
 
     // Partition the adapted features by the variant they can contribute. "Surface"
     // → the plain-boundary variant; "Point" → the simplified-symbol variant
@@ -516,11 +583,11 @@ pub fn portrayCellVariantsAdapted(arena: std.mem.Allocator, cell: *const s57.Cel
 
     var cp = CellPortrayal{ .base = base };
     if (areas.items.len > 0)
-        cp.plain = runAdapted(arena, cell, areas.items, rules_dir, .{ .plain_boundaries = true }) catch null;
+        cp.plain = runAdapted(arena, cell, areas.items, rules_dir, .{ .plain_boundaries = true, .shared_edges = false }) catch null;
     if (points.items.len > 0)
-        cp.simplified = runAdapted(arena, cell, points.items, rules_dir, .{ .simplified_symbols = true }) catch null;
+        cp.simplified = runAdapted(arena, cell, points.items, rules_dir, .{ .simplified_symbols = true, .shared_edges = false }) catch null;
     if (lights.items.len > 0)
-        cp.lights = runAdapted(arena, cell, lights.items, rules_dir, .{ .full_light_lines = true }) catch null;
+        cp.lights = runAdapted(arena, cell, lights.items, rules_dir, .{ .full_light_lines = true, .shared_edges = false }) catch null;
     // One pass per language the chart states. The catalogue compares
     // featureName.language against PreferredLanguage, so each pass picks that
     // language's name and leaves every other instruction as it was.
@@ -533,7 +600,7 @@ pub fn portrayCellVariantsAdapted(arena: std.mem.Allocator, cell: *const s57.Cel
             @memcpy(buf[0..lang.len], lang);
             buf[lang.len] = 0;
             const z: [:0]const u8 = buf[0..lang.len :0];
-            const st = runAdapted(arena, cell, adapted, rules_dir, .{ .preferred_language = z }) catch continue;
+            const st = runAdapted(arena, cell, adapted, rules_dir, .{ .preferred_language = z, .shared_edges = false }) catch continue;
             try passes.append(arena, .{ .lang = lang, .streams = st });
         }
         cp.national = passes.items;
