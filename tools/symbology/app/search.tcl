@@ -1,6 +1,7 @@
 # The search of the symbology app.
 #
 #   symbology::search match KIND QUERY ITEMS  ;# the IDs that match, in rank order
+#   symbology::search near ID IDS ?N?         ;# at most N IDs (3) close to an unknown ID
 #
 # ITEMS is a list of dicts. A symbol, a line style, or a pattern has the
 # keys id and desc (or description). A colour has the keys token (or id),
@@ -23,7 +24,7 @@
 # This file is pure Tcl 8.6, with no Tk and no file I/O.
 
 namespace eval symbology::search {
-    namespace export match
+    namespace export match near
     namespace ensemble create
 }
 
@@ -110,4 +111,50 @@ proc symbology::search::ColourMatch {item hex rgb q} {
         if {[string index $q 0] eq "#" && [string first $hex $h] == 0} {return 1}
     }
     return 0
+}
+
+# The IDs with the longest common start, of 3 characters or more. Of these,
+# the IDs with the fewest different characters come first.
+proc symbology::search::near {id ids {n 3}} {
+    set id [string toupper [string trim $id]]
+    set ranked {}
+    set i 0
+    foreach other $ids {
+        set o [string toupper $other]
+        set same 0
+        while {$same < [string length $id] && [string index $id $same] eq [string index $o $same]} {
+            incr same
+        }
+        if {$same >= 3} {lappend ranked [list [expr {-$same}] [Distance $id $o] $i $other]}
+        incr i
+    }
+    set out {}
+    foreach r [lrange [lsort -command [list apply {{a b} {
+        foreach x [lrange $a 0 2] y [lrange $b 0 2] {
+            if {$x != $y} {return [expr {$x < $y ? -1 : 1}]}
+        }
+        return 0
+    }}] $ranked] 0 [expr {$n - 1}]] {
+        lappend out [lindex $r 3]
+    }
+    return $out
+}
+
+# The count of the inserts, deletes, and changes of one character between
+# two texts.
+proc symbology::search::Distance {a b} {
+    set row {}
+    for {set j 0} {$j <= [string length $b]} {incr j} {lappend row $j}
+    set i 0
+    foreach ca [split $a {}] {
+        set next [list [incr i]]
+        set j 0
+        foreach cb [split $b {}] {
+            lappend next [expr {min([lindex $row $j] + ($ca ne $cb),
+                [lindex $row $j+1] + 1, [lindex $next $j] + 1)}]
+            incr j
+        }
+        set row $next
+    }
+    return [lindex $row end]
 }
