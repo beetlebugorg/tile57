@@ -630,3 +630,98 @@ test "the arc of the narrower of two sectors that overlap has a radius of 25 mm"
     const apart = try portray.feature(a, b.cell(), .{}, .{});
     for (apart.features) |f| try std.testing.expect(try draws(f, "ArcByRadius:0,0,20,"));
 }
+
+const Shown = struct { class: []const u8, symbols: []const u8, texts: []const u8, lines: usize };
+
+/// The S-101 class, the symbols, the texts, and the number of lines of one
+/// feature. `prim` is 1, 2, or 3, and `attrs` is "ACRONYM=value ...".
+fn shownOf(a: std.mem.Allocator, class: []const u8, prim: u8, attrs: []const u8, ctx: portray.Context) !Shown {
+    var b = try write.Builder.init(a, .{ .dsnm = "TEST01.000", .isdt = "20261221", .params = .{ .cscl = 12000 } });
+    var list = std.ArrayList(s57.Attr).empty;
+    var it = std.mem.tokenizeScalar(u8, attrs, ' ');
+    while (it.next()) |pair| {
+        const eq = std.mem.indexOfScalar(u8, pair, '=').?;
+        try list.append(a, .{ .code = try b.attributeCode(pair[0..eq]), .value = pair[eq + 1 ..] });
+    }
+    const objl = try b.objectCode(class);
+    _ = switch (prim) {
+        1 => try b.point(objl, .{ .lon = -76.47, .lat = 38.95 }, list.items),
+        2 => try b.line(objl, &.{ .{ .lon = -76.48, .lat = 38.95 }, .{ .lon = -76.46, .lat = 38.95 } }, list.items),
+        else => try b.area(objl, &.{&.{
+            .{ .lon = -76.48, .lat = 38.94 },
+            .{ .lon = -76.46, .lat = 38.94 },
+            .{ .lon = -76.46, .lat = 38.96 },
+            .{ .lon = -76.48, .lat = 38.94 },
+        }}, list.items),
+    };
+    portray.setQuiet(true);
+    const r = try portray.feature(a, b.cell(), ctx, .{});
+    return shown(a, r.features[0]);
+}
+
+fn shown(a: std.mem.Allocator, f: anytype) !Shown {
+    var symbols = std.ArrayList(u8).empty;
+    var texts = std.ArrayList(u8).empty;
+    var lines: usize = 0;
+    for (f.items) |i| switch (i.kind) {
+        .symbol => {
+            if (symbols.items.len > 0) try symbols.append(a, ' ');
+            try symbols.appendSlice(a, i.id);
+        },
+        .text => {
+            if (texts.items.len > 0) try texts.append(a, '|');
+            try texts.appendSlice(a, i.id);
+        },
+        .line => lines += 1,
+        else => {},
+    };
+    return .{ .class = f.s101_class, .symbols = symbols.items, .texts = texts.items, .lines = lines };
+}
+
+const Row = struct { []const u8, u8, []const u8, []const u8, []const u8 };
+
+fn expectClasses(rows: []const Row) !void {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    for (rows) |r| {
+        errdefer std.debug.print("{s} prim {d} {s}\n", .{ r[0], r[1], r[2] });
+        const got = try shownOf(arena.allocator(), r[0], r[1], r[2], .{});
+        try std.testing.expectEqualStrings(r[3], got.class);
+        try std.testing.expectEqualStrings(r[4], got.symbols);
+    }
+}
+
+test "OBSTRN with CATOBS 7 is a foul ground, but a line of it stays an obstruction" {
+    try expectClasses(&.{
+        .{ "OBSTRN", 1, "CATOBS=7", "FoulGround", "FOULGND1" },
+        .{ "OBSTRN", 1, "CATOBS=7 VALSOU=14.2", "FoulGround", "FOULGND1" },
+        .{ "OBSTRN", 3, "CATOBS=7", "FoulGround", "FOULGD51" },
+    });
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    for ([_]struct { u8, []const u8 }{ .{ 2, "CATOBS=7" }, .{ 1, "CATOBS=6 VALSOU=3" } }) |r| {
+        const got = try shownOf(arena.allocator(), "OBSTRN", r[0], r[1], .{});
+        try std.testing.expectEqualStrings("Obstruction", got.class);
+    }
+}
+
+test "a point LNDMRK with CATLMK 19 is a wind turbine" {
+    try expectClasses(&.{
+        .{ "LNDMRK", 1, "CATLMK=19", "WindTurbine", "WIMCON01" },
+        .{ "LNDMRK", 1, "CATLMK=19 CONVIS=1", "WindTurbine", "WIMCON11" },
+    });
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    for ([_]struct { u8, []const u8 }{ .{ 3, "CATLMK=19" }, .{ 1, "CATLMK=18" }, .{ 1, "CATLMK=17,19" } }) |r| {
+        const got = try shownOf(arena.allocator(), "LNDMRK", r[0], r[1], .{});
+        try std.testing.expectEqualStrings("Landmark", got.class);
+    }
+}
+
+test "WEDKLP with CATWED 3 is sea grass" {
+    try expectClasses(&.{
+        .{ "WEDKLP", 1, "CATWED=3", "Seagrass", "SEAGRASS" },
+        .{ "WEDKLP", 3, "CATWED=3", "Seagrass", "SEAGRASS" },
+        .{ "WEDKLP", 1, "CATWED=1", "WeedKelp", "WEDKLP03" },
+    });
+}

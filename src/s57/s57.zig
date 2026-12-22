@@ -578,6 +578,9 @@ pub const ATTR_SIGPER: u16 = 142; // signal period -> signalPeriod
 pub const ATTR_VALNMR: u16 = 178; // value of nominal range -> valueOfNominalRange
 pub const ATTR_CATCTR: u16 = 16; // category of control point -> categoryOfLandmark (S-65 §4.3: 1->22, 5->23)
 pub const ATTR_CATBRG: u16 = 9; // category of bridge -> openingBridge (2..8 = opening) + categoryOfOpeningBridge
+pub const ATTR_CATLMK: u16 = 35; // category of landmark (19 = windmotor -> WindTurbine)
+pub const ATTR_CATOBS: u16 = 42; // category of obstruction (7 = foul ground -> FoulGround)
+pub const ATTR_CATWED: u16 = 70; // category of weed/kelp (3 = sea grass -> Seagrass)
 
 pub const OBJL_ADMARE: u16 = 1; // ADMARE: administration area
 pub const OBJL_CTRPNT: u16 = 33; // CTRPNT: control point -> Landmark (S-65 §4.3)
@@ -585,6 +588,9 @@ pub const OBJL_BRIDGE: u16 = 11; // BRIDGE: -> Bridge (line/area) / Landmark (po
 pub const OBJL_DAMCON: u16 = 38; // DAMCON: dam -> Dam (line/area) / Landmark (point, S-65 §4.8.15)
 pub const OBJL_LNDARE: u16 = 71; // LNDARE: land area (inTheWater land/water test)
 pub const OBJL_LIGHTS: u16 = 75; // LIGHTS: attribute-dependent class routing
+pub const OBJL_LNDMRK: u16 = 74; // LNDMRK: -> Landmark / WindTurbine (CATLMK 19)
+pub const OBJL_OBSTRN: u16 = 86; // OBSTRN: -> Obstruction / FoulGround (CATOBS 7)
+pub const OBJL_WEDKLP: u16 = 158; // WEDKLP: -> WeedKelp / Seagrass (CATWED 3)
 pub const OBJL_MORFAC: u16 = 84; // MORFAC: mooring/warping facility (CATMOR-routed)
 pub const OBJL_TOPMAR: u16 = 144; // TOPMAR: folded into its co-located buoy/beacon
 pub const OBJL_TSELNE: u16 = 145; // TSELNE: traffic separation line -> SeparationZoneOrLine
