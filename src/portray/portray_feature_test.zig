@@ -542,3 +542,30 @@ test "a directional light with no ORIENT shows the question mark" {
     try std.testing.expectEqualStrings("F W 5M", (try only(r.features[0].items, .text)).id);
     try std.testing.expect(!try draws(r.features[0], "AugmentedRay:"));
 }
+
+test "a light whose limits make no sector shows as an all-round light" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const limits = [_][2][]const u8{ .{ "0", "360" }, .{ "360", "0" }, .{ "45", "45" }, .{ "45.50", "45.5" }, .{ "45", "" } };
+    for (limits) |l| {
+        const r = try lightsAtOnePoint(a, &.{
+            &.{ .{ "SECTR1", l[0] }, .{ "SECTR2", l[1] }, .{ "COLOUR", "3" }, .{ "LITCHR", "7" }, .{ "VALNMR", "8" } },
+            &.{ .{ "SECTR1", l[0] }, .{ "SECTR2", l[1] }, .{ "COLOUR", "3" }, .{ "LITCHR", "7" }, .{ "VALNMR", "18" } },
+        });
+        for (r.features) |f| {
+            try std.testing.expectEqualStrings("LightAllAround", f.s101_class);
+            try std.testing.expect(!try draws(f, "AugmentedRay:"));
+        }
+        // Below 10 M the light has the flare. From 10 M it has the full ring.
+        try std.testing.expectEqualStrings("LIGHTS11", (try only(r.features[0].items, .symbol)).id);
+        try std.testing.expect(!try draws(r.features[0], "ArcByRadius:"));
+        try std.testing.expect(try draws(r.features[1], "ArcByRadius:0,0,26,0,360"));
+    }
+    // A narrow sector and a sector of nearly a full circle are sectors.
+    for ([_][2][]const u8{ .{ "41.5", "41.51" }, .{ "0", "359.99" }, .{ "350", "10" } }) |l| {
+        const r = try lightsAtOnePoint(a, &.{&.{ .{ "SECTR1", l[0] }, .{ "SECTR2", l[1] }, .{ "COLOUR", "3" }, .{ "LITCHR", "7" } }});
+        try std.testing.expectEqualStrings("LightSectored", r.features[0].s101_class);
+        try std.testing.expect(try draws(r.features[0], "ArcByRadius:0,0,20,"));
+    }
+}
