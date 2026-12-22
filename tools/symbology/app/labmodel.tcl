@@ -14,6 +14,7 @@
 #   symbology::labmodel::prim ID PRIM     ;# P, L, A, or S
 #   symbology::labmodel::ground TOKEN     ;# usual, or a depth band, or LANDA
 #   symbology::labmodel::undo|redo|reset  ;# 1 when the model changed
+#   symbology::labmodel::place            ;# {LON LAT} of the features
 #   symbology::labmodel::spec             ;# the JSON text for the engine
 #   symbology::labmodel::check INFO VALUE ;# "" or the fault of a value
 #   symbology::labmodel::diff OLD NEW     ;# {{MARK KEY VALUE OLDVALUE} ...}
@@ -385,6 +386,13 @@ proc symbology::labmodel::Json {text} {
         }
     }
     return "\"$out\""
+}
+
+# The middle of the features: {LON LAT}.
+proc symbology::labmodel::place {} {
+    variable lon
+    variable lat
+    list $lon $lat
 }
 
 # A point at E, N metres from the middle.
