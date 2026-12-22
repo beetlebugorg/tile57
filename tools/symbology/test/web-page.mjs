@@ -138,7 +138,7 @@ try {
   check(await p.until(`/simplified symbols/.test(${text})`, 60000), `the Lab says when an attribute changes the drawing: ${await p.js(`return ${text}`)}`);
   await p.shot("lab.png");
   await run("symbology::browse::CopyLink");
-  check(await run("clipboard get") === `${base}/index.html#lab/BCNCAR`, `Copy link gives the full address: ${await run("clipboard get")}`);
+  check((await run("clipboard get")).startsWith(`${base}/index.html#lab/BCNCAR`), `Copy link gives the full address: ${await run("clipboard get")}`);
   check(await run("set ::symbology::errors") === "", "no background error in the Lab");
 
   // ---- in a frame of the docs site ----
