@@ -167,6 +167,8 @@ proc symbology::browse::TabChanged {key tab} {
         symbology::state::set item [Run $tab selection]
     }
     Filter
+    # A route can set the item before the tab has its list.
+    ItemChanged item [symbology::state::get item]
     Show
     # The focus leaves a list that hides.
     after idle symbology::keys::settle
