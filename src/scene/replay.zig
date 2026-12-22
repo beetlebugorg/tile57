@@ -81,6 +81,10 @@ fn metaFromProps(props: []const mvt.Prop) rs.FeatureMeta {
         .masked = propInt(props, "masked", 0) != 0,
         .date_start = propStr(props, "date_start"),
         .date_end = propStr(props, "date_end"),
+        .zone = if (propOf(props, "zone_lo") != null or propOf(props, "zone_hi") != null) .{
+            .lo = propF64(props, "zone_lo") orelse -std.math.inf(f64),
+            .hi = propF64(props, "zone_hi") orelse std.math.inf(f64),
+        } else null,
         .safety = if (propF64(props, "safety_hi")) |hi| .{
             .lo = propF64(props, "safety_lo") orelse -std.math.inf(f64),
             .hi = hi,

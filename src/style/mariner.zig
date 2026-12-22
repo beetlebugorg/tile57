@@ -494,6 +494,19 @@ pub fn dangerMustShow(b: B, m: *const Settings) !Value {
     });
 }
 
+// A zone of bathymetric data quality shows only for a safety contour in its
+// depth range (S-101 QualityOfBathymetricData). A feature with no range has no
+// limit. The engine twin is ZoneRange.shows in render/surface.zig; keep the two
+// in step.
+pub fn zoneFilter(b: B, m: *const Settings) !Value {
+    const contour = try b.flt(@ceil(m.safety_contour * 10) / 10);
+    return b.arr(&.{
+        b.s("all"),
+        try b.arr(&.{ b.s("<="), try b.coalesce(try b.get("zone_lo"), b.int(-1_000_000)), contour }),
+        try b.arr(&.{ b.s(">="), try b.coalesce(try b.get("zone_hi"), b.int(1_000_000)), contour }),
+    });
+}
+
 // Fill colour for the `areas` layer: depth areas (carry drval1) shade live via
 // SEABED01; everything else uses its baked colour token.
 pub fn areasFillColor(b: B, palette: *const ObjectMap, m: *const Settings) !Value {
@@ -806,6 +819,7 @@ pub fn commonChartFilters(a: std.mem.Allocator, m: *const Settings, enabled_band
     if (m.display_base and !m.display_standard and m.show_isolated_dangers_shallow) try shown.append(try shallowDangers(b));
     try clauses.append(if (shown.items.len > 2) .{ .array = shown } else category);
     try clauses.append(try dangerFilter(b, m));
+    if (m.data_quality) try clauses.append(try zoneFilter(b, m));
     if (enabled_bands) |eb| try clauses.append(try bandFilter(b, eb));
     try clauses.append(try boundaryFilter(b, m));
     try clauses.append(try pointStyleFilter(b, m));

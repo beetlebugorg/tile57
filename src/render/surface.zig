@@ -193,6 +193,24 @@ pub const Danger = struct {
     }
 };
 
+/// The depth range of a zone of bathymetric data quality, in metres. The zone
+/// shows only for a safety contour in its range (S-101 QualityOfBathymetricData).
+pub const ZoneRange = struct {
+    lo: f64 = -std.math.inf(f64),
+    hi: f64 = std.math.inf(f64),
+
+    /// The rule rounds the safety contour up to 0.1 m, so that it is never in
+    /// the gap of 0.1 m between two zones.
+    pub fn contour(safety: f64) f64 {
+        return @ceil(safety * 10) / 10;
+    }
+
+    pub fn shows(self: ZoneRange, safety: f64) bool {
+        const c = contour(safety);
+        return self.lo <= c and c <= self.hi;
+    }
+};
+
 pub const FeatureMeta = struct {
     display_priority: i64 = 0,
     /// S-101 DisplayPlane: 0 UnderRadar (default), 1 OverRadar. Outranks
@@ -201,6 +219,9 @@ pub const FeatureMeta = struct {
     display_plane: i64 = 0,
     display_category: i64 = 1, // 0 base, 1 standard, 2 other
     vg: i64 = 0, // raw viewing group (0 = none)
+    /// The depth range of a data-quality zone. Null for each other feature and
+    /// for a zone with no range.
+    zone: ?ZoneRange = null,
     scamin: ?i64 = null, // SCAMIN 1:N denominator (null = no display limit)
     oscl: i64 = 0, // the source cell's X2 overscale gate denominator
     // (cscl/OVERSCALE_FACTOR, 0 = unknown): tagged on area fills +

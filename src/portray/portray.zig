@@ -826,11 +826,30 @@ pub fn portrayCellVariants(arena: std.mem.Allocator, cell: *const s57.Cell, rule
     return portrayCellVariantsAdapted(arena, cell, try adapter.adaptCell(arena, cell), rules_dir);
 }
 
+/// `adapted` with no depth range on the zones of bathymetric data quality. The
+/// rule draws a zone only when the safety contour is in its range, and the
+/// safety contour of the bake is fixed. The tiles keep each zone with its range
+/// (FeatureMeta.zone), and the display tests the safety contour of the mariner.
+fn zonesForEachContour(arena: std.mem.Allocator, adapted: []const adapter.Adapted) ![]const adapter.Adapted {
+    const out = try arena.dupe(adapter.Adapted, adapted);
+    for (out) |*ad| {
+        if (!std.mem.eql(u8, ad.code, "QualityOfBathymetricData")) continue;
+        var simple = std.ArrayList(adapter.NameVal).empty;
+        for (ad.root.simple) |at| {
+            if (std.mem.eql(u8, at.name, "depthRangeMinimumValue") or std.mem.eql(u8, at.name, "depthRangeMaximumValue")) continue;
+            try simple.append(arena, at);
+        }
+        ad.root.simple = simple.items;
+    }
+    return out;
+}
+
 /// Like `portrayCellVariants` but over a PRE-BUILT adapted set — the native-S-101
 /// entry point. A native cell's features already carry S-101 class + attribute
 /// records (`s101.native`), so this bypasses `adapter.adaptCell` entirely: the
 /// dedup / three-variant machinery is identical, only the adaptation source differs.
-pub fn portrayCellVariantsAdapted(arena: std.mem.Allocator, cell: *const s57.Cell, adapted: []const adapter.Adapted, rules_dir: []const u8) !CellPortrayal {
+pub fn portrayCellVariantsAdapted(arena: std.mem.Allocator, cell: *const s57.Cell, all: []const adapter.Adapted, rules_dir: []const u8) !CellPortrayal {
+    const adapted = try zonesForEachContour(arena, all);
     const base = try runAdapted(arena, cell, adapted, rules_dir, .{ .shared_edges = false });
 
     // Partition the adapted features by the variant they can contribute. "Surface"
