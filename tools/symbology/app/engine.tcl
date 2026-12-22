@@ -21,7 +21,8 @@ proc engine::Catalogue {} {
 
 # The items of one kind: symbol, linestyle, pattern, or color. Each item
 # is a dict with the keys id and description. A symbol also has bounds
-# (mm about the pivot). A colour token also has day, dusk, and night
+# (mm about the pivot). A pattern also has cell (the lattice cell, width
+# and height in mm). A colour token also has day, dusk, and night
 # (#rrggbb).
 proc engine::list {kind} {
     set c [Catalogue]
@@ -32,6 +33,7 @@ proc engine::list {kind} {
             foreach item [dict get $c $key] {
                 set d [dict create id [dict get $item id] description [dict get $item desc]]
                 if {[dict exists $item bounds]} {dict set d bounds [dict get $item bounds]}
+                if {[dict exists $item cell]} {dict set d cell [dict get $item cell]}
                 lappend out $d
             }
         }
@@ -54,7 +56,9 @@ proc engine::list {kind} {
 
 # The PNG bytes of one item, or "" for an unknown ID. The options are
 # those of tile57::symbology png: -palette -size -ratio -scale -rotation
-# -pivot -bbox -curve -angle -phase -ground.
+# -pivot -bbox -curve -angle -phase -ground. A value over its limit, or a
+# pattern cell over 640 px (cell x px_per_mm x scale x ratio), gives the
+# error code TILE57 BADARG with a message that names the limit.
 proc engine::png {kind id args} {
     return [tile57::symbology png $kind $id {*}$args]
 }
