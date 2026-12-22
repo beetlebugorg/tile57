@@ -11,6 +11,7 @@
 
 proc pages {list} {
     set body {<h1>Live demo</h1>
+<p><b>Not for navigation.</b> The chart can show a wrong depth color and leave out a danger. Read <a href="../limitations/">Known limitations</a>.</p>
 <p>A chartplotter in your browser: tile57, compiled to WebAssembly, bakes S-57 charts and renders S-52 views, with no server. Open it <a href="../demo-app/">in its own tab</a>.</p>
 <iframe src="../demo-app/" title="tile57 wasm chartplotter" allowfullscreen style="display:block;width:100%;height:calc(100vh - 140px);min-height:480px;border:1px solid var(--line)"></iframe>
 }

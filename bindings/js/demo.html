@@ -24,10 +24,13 @@
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='0.9em' font-size='90'%3E%E2%9A%93%3C/text%3E%3C/svg%3E">
 <style>
   html, body { margin: 0; height: 100%; overflow: hidden; overscroll-behavior: none; background: #93aebb; }
+  #warning { position: fixed; z-index: 9; left: 50%; top: 14px; transform: translateX(-50%); margin: 0; padding: 4px 12px;
+    background: #7a1f1a; color: #fff; font: 600 14px/1.4 system-ui, sans-serif; border-radius: 6px; pointer-events: none; white-space: nowrap; }
 </style>
 </head>
 <body>
 <div id="root"></div>
+<p id="warning" role="note">Not for navigation</p>
 <script>
   // Catch drops from the first paint. The module below spends seconds
   // fetching and compiling the engine, and a drop the page does not cancel

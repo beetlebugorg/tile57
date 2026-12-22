@@ -5,6 +5,17 @@
 
 tile57 runs the S-101 Portrayal Catalogue of the IHO. On the test charts (`US4MD81M.000`, and `US5MD1MC.000` with its updates), each feature portrays with no rule error. This includes depth areas and contours, soundings, coastline and land, buoys and beacons, lights with sector legs and arcs, dangers (obstructions, wrecks, and rocks), data quality zones, restricted areas, anchorage areas, and text labels.
 
+## Faults that can hide a danger
+
+A comparison with the reference plots of IHO S-64 on 2026-12-22 found two faults. The fixes are in work.
+
+- **Shallow water can show the color of deep water.** An area with a hole can lose the hole where a tile border cuts it. The fill of the deep area then covers the shallow area, and the wrong color ends in a straight line.
+- **A danger can be missing.** The symbol of an isolated danger depends on the safety contour of the mariner. A chart library and the chart handle of the API choose the dangers one time for a contour of 30 m. With another contour, dangers can be missing in the display categories Base and Standard.
+
+[The conformance results](https://beetlebug.org/tile57/conformance/) list the other faults that the tests found.
+
+## The scope of this page
+
 A run with no rule error is not a full S-52 display. This page lists the parts that are not complete. The list comes from the code of the engine.
 
 ## Native S-101 charts
