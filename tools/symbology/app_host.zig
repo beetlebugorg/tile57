@@ -15,7 +15,8 @@
 //!     app::config                     a dict: ground cases enc headless
 //!
 //! The preference file is $XDG_CONFIG_HOME/tile57/symbology.json, else
-//! $HOME/.config/tile57/symbology.json: one JSON object of strings. A
+//! $HOME/.config/tile57/symbology.json: one JSON object of strings. The
+//! host gives a different file for --config and for --test (main.zig). A
 //! write goes to a temporary file first, then a rename replaces the file.
 //!
 //! The read roots are the folders of --cases, --ground, and --enc. REL is
@@ -23,8 +24,9 @@
 //! the file, with each link resolved, must be below the root.
 //!
 //! With --test, `app::test::run FILE` runs the host again in a new process
-//! with the same read roots and `--test FILE`, and gives the exit code and
-//! the output. A test uses it to check what a second process sees.
+//! with the same read roots, the same preference folder, and `--test FILE`.
+//! It gives the exit code and the output. A test uses it to check what a
+//! second process sees.
 
 const std = @import("std");
 const ztcl = @import("ztcl");
