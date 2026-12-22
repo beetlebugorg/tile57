@@ -1767,6 +1767,30 @@ test "lineMidVertex: middle vertex of the concatenated FSPT chain" {
     }
 }
 
+test "the dashes of a complex line style have the pen of the style" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const info = linestyle.Info{ .period_px = 40, .on_runs = &.{.{ 0, 20 }}, .symbols = &.{}, .color_token = "CHMGD", .width_px = 1.2 };
+    var line = [_]s57.LonLat{ s57.LonLat.init(-90, 0), s57.LonLat.init(90, 0) };
+    const parts = [_][]s57.LonLat{&line};
+    const box = tile.Box.default(tile.EXTENT, tile.BUFFER);
+    const meta = rs.FeatureMeta{};
+    // The running pen of the instructions is black (instructions.parse).
+    var drawn = @import("render").inspect.InspectSurface.init(a);
+    try linestyle.drawComplexLine(a, &parts, info, "CTYARE51", "CHBLK", true, 0, 0, 0, box, &meta, drawn.asSurface());
+    const calls = drawn.features.items[0].calls.items;
+    try std.testing.expect(calls.len > 1);
+    for (calls) |c| try std.testing.expectEqualStrings("CHMGD", c.stroke_line.token);
+    var baked = TileSurface.init(a, .mvt);
+    try linestyle.drawComplexLine(a, &parts, info, "CTYARE51", "CHBLK", true, 0, 0, 0, box, &meta, baked.asSurface());
+    try std.testing.expectEqualStrings("CHMGD", findProp(baked.lines.items[0].properties, "color_token").?.string);
+    // A style with no pen keeps the color of the instruction.
+    var bare = info;
+    bare.color_token = "";
+    try std.testing.expectEqualStrings("CHGRD", bare.pen("CHGRD"));
+}
+
 /// True when `variant` is a usable display-variant stream that genuinely differs
 /// from the default `base` stream — i.e. this feature's portrayal actually changes
 /// under the override, so it needs a two-pass (rank 0/1) split. An absent, errored,
