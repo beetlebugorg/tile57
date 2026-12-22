@@ -810,22 +810,23 @@ fn buildRhythmOfLight(a: std.mem.Allocator, children: *std.ArrayList(ChildEntry)
 /// Build the S-101 `information` complex (alias INFORM) that ProcessNauticalInformation
 /// reads for the "information available" (VG 90020) / "file available" (VG 90021)
 /// indicators — and that pick reports surface. One instance per present source: INFORM
-/// -> {language, text}; TXTDSC -> {language, fileReference} (the external text file).
-/// `language` is mandatory on the complex (FC multiplicity [1,1]); NOAA text is English.
-/// National NINFOM/NTXTDS are deferred. Runs for every feature (any class can carry it).
+/// and NINFOM -> {language, text}; TXTDSC and NTXTDS -> {language, fileReference} (the
+/// external text file). `language` is mandatory on the complex (FC multiplicity [1,1]).
+/// S-57 does not record the language of the national attributes, so they get ISO 639-2
+/// "und", undetermined, as NOBJNM does. Runs for every feature (any class can carry it).
 fn buildInformation(a: std.mem.Allocator, children: *std.ArrayList(ChildEntry), f: s57.Feature) !void {
-    const inform = attrTrim(f, s57.ATTR_INFORM);
-    if (inform.len > 0) {
+    const sources = [_]struct { attr: u16, language: []const u8, part: []const u8 }{
+        .{ .attr = s57.ATTR_INFORM, .language = "eng", .part = "text" },
+        .{ .attr = s57.ATTR_NINFOM, .language = "und", .part = "text" },
+        .{ .attr = s57.ATTR_TXTDSC, .language = "eng", .part = "fileReference" },
+        .{ .attr = s57.ATTR_NTXTDS, .language = "und", .part = "fileReference" },
+    };
+    for (sources) |src| {
+        const v = attrTrim(f, src.attr);
+        if (v.len == 0) continue;
         const subs = try a.alloc(NameVal, 2);
-        subs[0] = .{ .name = "language", .value = "eng" };
-        subs[1] = .{ .name = "text", .value = inform };
-        try appendChild(a, children, "information", .{ .simple = subs });
-    }
-    const txtdsc = attrTrim(f, s57.ATTR_TXTDSC);
-    if (txtdsc.len > 0) {
-        const subs = try a.alloc(NameVal, 2);
-        subs[0] = .{ .name = "language", .value = "eng" };
-        subs[1] = .{ .name = "fileReference", .value = txtdsc };
+        subs[0] = .{ .name = "language", .value = src.language };
+        subs[1] = .{ .name = src.part, .value = v };
         try appendChild(a, children, "information", .{ .simple = subs });
     }
 }
@@ -2477,6 +2478,38 @@ test "a repeated name attribute reads the same way the surface reads it" {
     try std.testing.expectEqualStrings("Eerste", adapted[0].root.resolve("featureName:2").?.simpleValue("name").?);
     try std.testing.expectEqualStrings("First", feats[0].attr(s57.ATTR_OBJNAM).?);
     try std.testing.expectEqualStrings("Eerste", feats[0].attr(s57.ATTR_NOBJNM).?);
+}
+
+test "a note or a text file in the national language alone gives information" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+
+    const note = [_]s57.Attr{.{ .code = s57.ATTR_NINFOM, .value = "R\u{E9}gates" }};
+    const file = [_]s57.Attr{.{ .code = s57.ATTR_NTXTDS, .value = "TEST01A.TXT" }};
+    const all = [_]s57.Attr{
+        .{ .code = s57.ATTR_INFORM, .value = "Races" },
+        .{ .code = s57.ATTR_NINFOM, .value = "R\u{E9}gates" },
+    };
+    const feats = [_]s57.Feature{
+        .{ .rcnm = 100, .rcid = 1, .prim = 1, .objl = 17, .attrs = &note },
+        .{ .rcnm = 100, .rcid = 2, .prim = 1, .objl = 17, .attrs = &file },
+        .{ .rcnm = 100, .rcid = 3, .prim = 1, .objl = 17, .attrs = &all },
+    };
+    var cell = testCell(a, &feats);
+    defer cell.arena.deinit();
+    const adapted = try adaptCell(a, &cell);
+    try std.testing.expectEqual(@as(usize, 3), adapted.len);
+
+    const n = adapted[0].root.resolve("information:1") orelse return error.NoInformation;
+    try std.testing.expectEqualStrings("R\u{E9}gates", n.simpleValue("text").?);
+    try std.testing.expectEqualStrings("und", n.simpleValue("language").?);
+    const t = adapted[1].root.resolve("information:1") orelse return error.NoInformation;
+    try std.testing.expectEqualStrings("TEST01A.TXT", t.simpleValue("fileReference").?);
+    try std.testing.expect(t.simpleValue("text") == null);
+    // The two texts of one note are two instances, the English one first.
+    try std.testing.expectEqual(@as(usize, 2), adapted[2].root.childCount("information"));
+    try std.testing.expectEqualStrings("Races", adapted[2].root.resolve("information:1").?.simpleValue("text").?);
 }
 
 test "languages lists the non-English featureName languages" {
