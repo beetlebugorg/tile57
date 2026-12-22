@@ -6,7 +6,8 @@
 # through the app:: commands.
 
 foreach file {state.tcl route.tcl theme.tcl search.tcl grounds.tcl params.tcl text.tcl
-        engine.tcl splitter.tcl shell.tcl} {
+        engine.tcl splitter.tcl
+        labdata.tcl labmodel.tcl lab.tcl shell.tcl} {
     app::source $file
 }
 unset file

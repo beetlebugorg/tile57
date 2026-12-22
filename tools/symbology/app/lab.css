@@ -1,0 +1,110 @@
+/* The feature editor. The colour variables come from theme.tcl. The S-52
+   colours are only in the picture. */
+
+Frame.lab { display: flex; flex-direction: column; gap: 8px; padding: 0px 0px 10px 0px; background-color: var(--bg); }
+Frame.lab Frame { background-color: var(--bg); }
+Frame.lab .gone { display: none; }
+Frame.labmain { display: flex; flex-direction: row; gap: 14px; flex: 1 1 200px; min-height: 0px; }
+Frame.labmain > Frame.lableft { display: flex; flex-direction: column; flex: 1 1 0px; min-width: 0px; gap: 8px; }
+Frame.labmain > Frame.labright { display: flex; flex-direction: column; flex: 1 1 0px; min-width: 0px; gap: 6px; }
+Frame.labmain.narrow { flex-direction: column; }
+Frame.labmain.narrow > Frame.labright { order: -1; }
+
+Frame.labbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; flex-shrink: 0; }
+Frame.labbar > TButton { padding: 4px 10px; }
+Frame.labbar > TCombobox { flex: 0 1 190px; min-width: 110px; }
+Frame.labbar > TEntry { flex: 1 1 90px; min-width: 0px; }
+Frame.labbar > TLabel { color: var(--muted); font-size: 12px; margin-left: 6px; }
+
+/* One button for each feature at the place. */
+Frame.labstack { display: flex; flex-wrap: wrap; gap: 4px; }
+Radiobutton.segmented.labfeature {
+  padding: 4px 10px;
+  font-size: 12px;
+  color: var(--fg);
+  background-color: var(--surface);
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+}
+Radiobutton.segmented.labfeature:checked {
+  color: var(--accent-fg);
+  background-color: var(--accent);
+  border-color: var(--accent);
+}
+Radiobutton.segmented.labfeature:focus { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+
+TLabel.about { color: var(--muted); font-size: 12px; flex-shrink: 0; }
+
+/* The rows of the attributes. */
+Frame.labrows {
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+  gap: 2px;
+  flex: 1 1 120px;
+  min-height: 80px;
+  padding: 4px 10px 4px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+Frame.lab Frame.labrows, Frame.lab Frame.labrows Frame { background-color: var(--surface); }
+TLabel.group {
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 600;
+  padding: 8px 0px 2px 0px;
+  flex-shrink: 0;
+}
+Frame.labrow {
+  display: grid;
+  grid-template-columns: minmax(90px, 1fr) minmax(110px, 1.2fr) 14px 24px;
+  column-gap: 6px;
+  row-gap: 0px;
+  align-items: center;
+  padding: 2px 0px;
+  flex-shrink: 0;
+}
+TLabel.acr { font-family: monospace; font-size: 12px; color: var(--fg); }
+TLabel.acr.changed { color: var(--warn); font-weight: 600; }
+TLabel.attrname { font-size: 11px; color: var(--muted); text-overflow: ellipsis; }
+TLabel.attrname.read { color: var(--fg); }
+Frame.labin { display: flex; flex-direction: column; gap: 3px; }
+Frame.labin TEntry:invalid, Frame.labin TSpinbox:invalid, Frame.labin TCombobox:invalid { border-color: var(--warn); }
+Frame.chips { display: flex; flex-wrap: wrap; gap: 3px; }
+TLabel.unit { color: var(--muted); font-size: 12px; }
+TLabel.fault {
+  grid-column: 1 / 5;
+  color: var(--warn);
+  background-color: var(--warn-soft);
+  font-size: 12px;
+  padding: 3px 6px;
+  border-radius: 4px;
+ 
+}
+TButton.clear { padding: 0px 4px; border-color: transparent; background-color: transparent; }
+TButton.clear.unused { color: transparent; }
+TButton.chip { padding: 2px 8px; font-size: 12px; border-radius: 10px; }
+
+/* The picture. The frame has a contrast of 3:1 or more in light and dark. */
+Frame.lab Frame.labwell {
+  flex: 3 1 160px;
+  min-height: 120px;
+  border: 1px solid var(--muted);
+}
+Frame.lab Frame.labwell.stale { border: 1px dashed var(--warn); }
+/* Two lines, so a fault does not change the size of the picture. */
+TLabel.labnote { color: var(--muted); font-size: 12px; flex-shrink: 0; min-height: 38px; }
+TLabel.labnote.alert {
+  color: var(--warn);
+  background-color: var(--warn-soft);
+  padding: 4px 8px;
+  border-radius: 4px;
+}
+TNotebook.labout { flex: 2 1 140px; min-height: 110px; background-color: var(--bg); }
+TNotebook.labout:focus { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
+
+Frame.labbrowse { background-color: var(--bg); }
+
+@media (prefers-contrast: more) {
+  TLabel.attrname, TLabel.unit, TLabel.about, TLabel.labnote { color: var(--fg); }
+}

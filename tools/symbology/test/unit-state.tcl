@@ -3,7 +3,7 @@
 proc unit::record {key value} {lappend ::unit::calls [list $key $value]}
 
 test state-keys {
-    equal [dict keys [symbology::state]] {tab item palette ground scheme divider focus route editor mariner case status}
+    equal [dict keys [symbology::state]] {tab item preset palette ground scheme divider focus route editor mariner case status}
 }
 
 test state-initial {

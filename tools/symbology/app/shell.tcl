@@ -1,7 +1,8 @@
 # The shell of the symbology app: the frame that holds the other parts.
 #
 #   symbology::shell::create          ;# makes the window; call it once
-#   symbology::shell::mount PANE W    ;# shows the widget W in a pane
+#   symbology::shell::mount PANE W ?TABS? ;# shows the widget W in a pane
+#   symbology::shell::cover TEXT      ;# one line in place of the detail; "" ends it
 #   symbology::shell::tab NAME        ;# selects a mode tab
 #   symbology::shell::scheme CHOICE   ;# system, light, or dark; saved
 #   symbology::timed CMD ARG ...      ;# runs an engine call and shows its time
@@ -45,8 +46,11 @@ namespace eval symbology::shell {
     variable lastcall {}
     # Tab -> 1 when the debug drawer is open.
     variable drawer {symbols 0 lines 0 patterns 0 colours 0 lab 1 inspector 1}
-    # Pane -> the widget that a later part mounted in it.
-    variable mounted {}
+    # Pane -> the widgets that the parts of the app mounted in it, each
+    # with its tabs: W -> TABS. No tabs: each tab.
+    variable mounted {browse {} detail {} whole {}}
+    # The line that covers the detail, or "".
+    variable covered {}
     # The ids of the stylesheets of the app.
     variable sheets {}
 }
@@ -99,9 +103,10 @@ proc symbology::shell::create {} {
     symbology::state::on palette symbology::shell::PaletteChanged
     symbology::state::on status symbology::shell::StatusChanged
     symbology::state::on scheme symbology::shell::SchemeChanged
-    foreach key {tab item palette ground case} {
+    foreach key {tab item preset palette ground case} {
         symbology::state::on $key symbology::shell::Route
     }
+    symbology::lab::create
     Start
 }
 
@@ -350,6 +355,7 @@ proc symbology::shell::Start {} {
     symbology::state::set tab $tab
     TabChanged tab $tab
     if {[dict get $r item] ne ""} {symbology::state::set item [dict get $r item]}
+    if {[dict get $r preset] ne ""} {symbology::state::set preset [dict get $r preset]}
     PaletteChanged palette [symbology::state::get palette]
     set text [format "Ready. %d symbols, %d line styles, %d patterns, %d colours." \
         [dict get $counts symbol] [dict get $counts linestyle] \
@@ -379,8 +385,6 @@ proc symbology::shell::TabChanged {key tab} {
         Note .body.detail.pages.grounds.empty "Select a $noun to see it over each ground."
         Note .body.detail.pages.charts.empty "Select a $noun to see it on real NOAA charts."
         Note .body.detail.pages.data.empty "Select a $noun to see its data."
-        pack forget .body.detail.empty
-        pack .body.detail.pages -side top -fill both -expand 1 -padx 16
     } else {
         if {$tab eq "lab"} {
             Note .body.browse.empty "The S-57 classes and the presets show here."
@@ -393,9 +397,8 @@ proc symbology::shell::TabChanged {key tab} {
             .body.detail.head.desc configure -text "Pick a place on a chart to see its features and instructions."
             Note .body.detail.empty "Open a chart to inspect it."
         }
-        pack forget .body.detail.pages
-        pack .body.detail.empty -side top -fill both -expand 1 -padx 16
     }
+    ShowPanes
     ShowDrawer
 }
 
@@ -528,17 +531,63 @@ proc symbology::shell::Back {} {
     if {[symbology::splitter::wide .body.split]} {Wide}
 }
 
-# A pane and its widget. A later part of the app makes its widget in the
-# pane, then calls mount: the calm line of the pane goes away.
-proc symbology::shell::mount {pane w} {
+# A pane and its widgets. A part of the app makes its widget in the pane,
+# then calls mount: the calm line of the pane goes away. With TABS, a list
+# of tab names, the widget shows only in those tabs. The panes:
+#
+#   browse   .body.browse, the list
+#   detail   .body.detail.pages.drawing, the Drawing page
+#   whole    .body.detail, in place of the pages of the detail
+proc symbology::shell::mount {pane w {tabs {}}} {
     variable mounted
-    set panes {browse .body.browse detail .body.detail.pages.drawing}
-    if {![dict exists $panes $pane]} {
-        error "bad pane \"$pane\": must be [join [dict keys $panes] {, }]"
+    if {![dict exists $mounted $pane]} {
+        error "bad pane \"$pane\": must be [join [dict keys $mounted] {, }]"
     }
-    set frame [dict get $panes $pane]
-    pack forget $frame.empty
-    pack $w -in $frame -fill both -expand 1
-    dict set mounted $pane $w
+    dict set mounted $pane $w $tabs
+    ShowPanes
     return $w
+}
+
+proc symbology::shell::cover {text} {
+    variable covered
+    if {$text eq $covered} return
+    set covered $text
+    ShowPanes
+}
+
+# Shows the widgets of the current tab in each pane, or the calm line of
+# the pane.
+proc symbology::shell::ShowPanes {} {
+    variable tabs
+    variable mounted
+    variable covered
+    set tab [symbology::state::get tab]
+    foreach {pane frame} {browse .body.browse detail .body.detail.pages.drawing whole .body.detail} {
+        set shown($pane) 0
+        dict for {w only} [dict get $mounted $pane] {
+            if {![winfo exists $w]} continue
+            if {([llength $only] && $tab ni $only) || ($pane eq "whole" && $covered ne "")} {
+                pack forget $w
+            } else {
+                Pack $w $frame [expr {$pane eq "whole" ? 16 : 0}]
+                set shown($pane) 1
+            }
+        }
+        if {$pane eq "whole"} break
+        if {$shown($pane)} {pack forget $frame.empty} else {Pack $frame.empty $frame 0}
+    }
+    # The pages of a catalogue tab, or the calm line of the detail.
+    set pages [expr {!$shown(whole) && $covered eq "" && [lindex [dict get $tabs $tab] 1] ne ""}]
+    if {$covered ne ""} {Note .body.detail.empty $covered}
+    if {$pages} {Pack .body.detail.pages .body.detail 16} else {pack forget .body.detail.pages}
+    if {$pages || $shown(whole)} {
+        pack forget .body.detail.empty
+    } else {
+        Pack .body.detail.empty .body.detail 16
+    }
+}
+
+proc symbology::shell::Pack {w frame padx} {
+    if {[winfo manager $w] eq "pack"} return
+    pack $w -in $frame -side top -fill both -expand 1 -padx $padx
 }
