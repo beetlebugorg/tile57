@@ -4,6 +4,9 @@
 #   symbology::web::scheme       ;# the page changed the light or dark scheme
 #   symbology::web::arrived REL  ;# a data file is here, after `app::read` of it
 #
+# The page sets symbology::web::address, its URL with no hash, for the
+# command "Copy link".
+#
 # The desktop host does not run this file.
 
 namespace eval symbology::web {}

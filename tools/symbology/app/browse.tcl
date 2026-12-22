@@ -151,8 +151,12 @@ proc symbology::browse::copy {text what} {
     symbology::state::set status "Copied $what."
 }
 
+# In a browser, the link has the address of the page, so it opens anywhere.
 proc symbology::browse::CopyLink {} {
     set text [symbology::state::get route]
+    if {[info exists ::symbology::web::address]} {
+        set text $::symbology::web::address#[string trimleft $text #]
+    }
     copy $text "the link $text"
 }
 

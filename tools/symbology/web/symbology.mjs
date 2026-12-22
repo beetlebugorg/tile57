@@ -136,7 +136,7 @@ export async function mountSymbology(el, options = {}) {
     const prefs = stored(PREFS_KEY);
     if (prefs) call("symbology_prefs", prefs);
     await Promise.all([load("ground.json"), load("index.json")]);
-    const start = await app.evalAsync(`app::route ${word(page.location.hash)}\napp::source main.tcl\napp::source web.tcl`);
+    const start = await app.evalAsync(`app::route ${word(page.location.hash)}\napp::source main.tcl\napp::source web.tcl\nset symbology::web::address ${word(page.location.href.split("#")[0])}`);
     if (!start.ok) throw new Error(start.result);
     app.started = true;
   } catch (e) {
