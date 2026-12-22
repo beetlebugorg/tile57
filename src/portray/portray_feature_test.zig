@@ -431,3 +431,13 @@ test "a feature with a radar reflector is radar conspicuous" {
         try std.testing.expectEqual(want, has(cable, "PointInstruction:RACNSP01"));
     }
 }
+
+test "a telephone cable and a telegraph cable are telecommunications cables" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    for ([_][]const u8{ "1", "4", "5" }, [_][]const u8{ "CBLSUB06", "CBLSUB07", "CBLSUB07" }) |catcbl, line| {
+        const stream = try streamOf(a, "CBLSUB", .line, &.{.{ "CATCBL", catcbl }});
+        try std.testing.expect(has(stream, try std.fmt.allocPrint(a, "LineInstruction:{s}", .{line})));
+    }
+}
