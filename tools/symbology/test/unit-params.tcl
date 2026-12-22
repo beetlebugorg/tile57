@@ -115,22 +115,22 @@ test params-size-pattern {
 }
 
 test params-size-line-angle {
-    # The room at scale 1 is 12 px on each side, and the engine margin is 24.
-    equal [symbology::params size linestyle {length 300 angle 0 scale 1}] {348 48}
-    equal [symbology::params size linestyle {length 300 angle 90 scale 1}] {48 348}
-    equal [symbology::params size linestyle {length 300 angle 180 scale 1}] {348 48}
-    # 300 x cos 45 = 212.1, plus 48.
-    equal [symbology::params size linestyle {length 300 angle 45 scale 1}] {261 261}
+    # The room at scale 1 is 20 px on each side, and the engine margin is 24.
+    equal [symbology::params size linestyle {length 300 angle 0 scale 1}] {364 64}
+    equal [symbology::params size linestyle {length 300 angle 90 scale 1}] {64 364}
+    equal [symbology::params size linestyle {length 300 angle 180 scale 1}] {364 64}
+    # 300 x cos 45 = 212.1, plus 64.
+    equal [symbology::params size linestyle {length 300 angle 45 scale 1}] {277 277}
     # 300 x cos 30 = 259.8, 300 x sin 30 = 150.
-    equal [symbology::params size linestyle {length 300 angle 30 scale 1}] {308 198}
-    equal [symbology::params size linestyle {length 600 angle 0 scale 6}] {768 168}
+    equal [symbology::params size linestyle {length 300 angle 30 scale 1}] {324 214}
+    equal [symbology::params size linestyle {length 600 angle 0 scale 6}] {864 264}
 }
 
 test params-size-line-curve {
     # The height of the arc is the curvature times the length.
-    equal [symbology::params size linestyle {length 300 curve 0.5 scale 1}] {348 198}
-    equal [symbology::params size linestyle {length 300 curve -0.5 scale 1}] {348 198}
-    equal [symbology::params size linestyle {length 300 curve 0.5 angle 90 scale 1}] {198 348}
+    equal [symbology::params size linestyle {length 300 curve 0.5 scale 1}] {364 214}
+    equal [symbology::params size linestyle {length 300 curve -0.5 scale 1}] {364 214}
+    equal [symbology::params size linestyle {length 300 curve 0.5 angle 90 scale 1}] {214 364}
 }
 
 test params-size-symbol {
@@ -200,13 +200,13 @@ test params-fit-pattern-each {
 }
 
 test params-fit-over-cap {
-    set r [symbology::params fit linestyle {length 600 scale 6 ratio 4} {} 1600]
+    set r [symbology::params fit linestyle {length 600 scale 6 ratio 4} {} 1800]
     equal [dict get $r clamped] 1
     equal [dict get $r params ratio] 2
     equal [dict get $r params scale] 6
-    check {[symbology::params need linestyle [dict get $r params]] <= 1600}
-    check {[symbology::params need linestyle [dict replace [dict get $r params] ratio 3]] > 1600} "the largest step"
-    equal [dict get $r note] {Drawn at pixel ratio 2, the largest that fits 1600 px. Pixel ratio 4 needs 3072 px.}
+    check {[symbology::params need linestyle [dict get $r params]] <= 1800}
+    check {[symbology::params need linestyle [dict replace [dict get $r params] ratio 3]] > 1800} "the largest step"
+    equal [dict get $r note] {Drawn at pixel ratio 2, the largest that fits 1800 px. Pixel ratio 4 needs 3456 px.}
 }
 
 test params-fit-line-in-range {
