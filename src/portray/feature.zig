@@ -59,21 +59,23 @@ pub const FeatureResult = struct {
     trace: []const trace.TraceEvent = &.{},
 };
 
-/// The time of each step of `feature`, in nanoseconds of the monotonic clock.
+/// The time of each step of `feature` or `cellFeatures`, in nanoseconds of
+/// the monotonic clock.
 pub const Timings = struct {
-    /// The S-57 writer: the check and the ISO 8211 records.
+    /// The S-57 writer: the check and the ISO 8211 records. 0 for
+    /// `cellFeatures`.
     write_ns: u64 = 0,
-    /// The S-57 reader.
+    /// The S-57 reader. 0 for `cellFeatures`.
     parse_ns: u64 = 0,
     /// The S-57 to S-101 adapter.
     adapt_ns: u64 = 0,
     /// The rules of the catalogue.
     rules_ns: u64 = 0,
-    /// The whole call. It includes the four steps and the decode of the items.
+    /// The whole call. It includes the steps and the decode of the items.
     total_ns: u64 = 0,
 };
 
-/// The result of `feature`.
+/// The result of `feature` and `cellFeatures`.
 pub const Result = struct {
     /// One result for each feature of the input, in the same order.
     features: []FeatureResult,
@@ -93,51 +95,68 @@ pub fn feature(arena: std.mem.Allocator, cell: write.Cell, ctx: portray.Context,
     const t1 = now();
     const parsed = try s57.parseCell(arena, bytes);
     const t2 = now();
-    const adapted = try adapter.adaptCell(arena, &parsed);
-    const t3 = now();
-    // The trace pass traces every feature of the chart. Without the trace,
-    // the call runs the untraced pass of portray.cell.
-    var sink: ?trace.Sink = null;
-    const streams = if (opts.trace) blk: {
-        const all = try arena.alloc(u32, parsed.features.len);
-        for (all, 0..) |*x, i| x.* = @intCast(i);
-        sink = try trace.Sink.init(arena, parsed.features.len, all);
-        break :blk try portray.portrayCellTracedAdapted(arena, &parsed, adapted, opts.rules_dir, ctx, &sink.?);
-    } else try portray.portrayCellWithAdapted(arena, &parsed, adapted, opts.rules_dir, ctx);
-    const t4 = now();
+    const all = try arena.alloc(u32, parsed.features.len);
+    for (all, 0..) |*x, i| x.* = @intCast(i);
+    const r = try cellFeatures(arena, &parsed, all, ctx, opts);
 
     // The reader keeps the record ID of each feature. Find each input
     // feature in the parsed cell by its ID.
     var by_rcid = std.AutoHashMap(u32, usize).init(arena);
     for (parsed.features, 0..) |f, i| try by_rcid.put(f.rcid, i);
-    const adapted_of = try arena.alloc(?usize, parsed.features.len);
-    @memset(adapted_of, null);
-    for (adapted, 0..) |ad, k| {
-        if (ad.feature_index < adapted_of.len) adapted_of[ad.feature_index] = k;
-    }
-
     const out = try arena.alloc(FeatureResult, cell.features.len);
-    for (cell.features, out) |f, *r| {
-        r.* = .{ .s101_class = "", .instructions = null, .items = &.{} };
-        const pi = by_rcid.get(f.rcid) orelse continue;
-        if (adapted_of[pi]) |k| {
-            r.s101_class = adapted[k].code;
-            r.s101_attrs = try view(arena, adapted[k].root);
-        }
-        r.instructions = if (pi < streams.len) streams[pi] else null;
-        if (r.instructions) |raw| r.items = try items_mod.items(arena, raw);
-        if (sink) |*t| r.trace = t.eventsOf(pi);
+    for (cell.features, out) |f, *o| {
+        o.* = if (by_rcid.get(f.rcid)) |pi| r.features[pi] else .{ .s101_class = "", .instructions = null, .items = &.{} };
     }
-    const t5 = now();
     return .{
         .features = out,
         .timings = .{
             .write_ns = t1 - t0,
             .parse_ns = t2 - t1,
-            .adapt_ns = t3 - t2,
-            .rules_ns = t4 - t3,
-            .total_ns = t5 - t0,
+            .adapt_ns = r.timings.adapt_ns,
+            .rules_ns = r.timings.rules_ns,
+            .total_ns = now() - t0,
         },
+    };
+}
+
+/// Portray the features `indexes` of a parsed chart: `features[i]` of the
+/// result belongs to feature `indexes[i]` of `cell`. The pass portrays the
+/// whole chart, because the rules read the features near a feature, so the
+/// instructions are the same as `portrayCellWith` gives. An index outside
+/// the chart gives error.NoFeature. All memory of the result comes from
+/// `arena`, and the result refers to `cell`. The call is not synchronized: one
+/// call at a time on a thread.
+pub fn cellFeatures(arena: std.mem.Allocator, cell: *const s57.Cell, indexes: []const u32, ctx: portray.Context, opts: Options) !Result {
+    for (indexes) |fi| if (fi >= cell.features.len) return error.NoFeature;
+    const t0 = now();
+    const adapted = try adapter.adaptCell(arena, cell);
+    const t1 = now();
+    var sink: ?trace.Sink = null;
+    const streams = if (opts.trace) blk: {
+        sink = try trace.Sink.init(arena, cell.features.len, indexes);
+        break :blk try portray.portrayCellTracedAdapted(arena, cell, adapted, opts.rules_dir, ctx, &sink.?);
+    } else try portray.portrayCellWithAdapted(arena, cell, adapted, opts.rules_dir, ctx);
+    const t2 = now();
+
+    const adapted_of = try arena.alloc(?usize, cell.features.len);
+    @memset(adapted_of, null);
+    for (adapted, 0..) |ad, k| {
+        if (ad.feature_index < adapted_of.len) adapted_of[ad.feature_index] = k;
+    }
+    const out = try arena.alloc(FeatureResult, indexes.len);
+    for (indexes, out) |fi, *r| {
+        r.* = .{ .s101_class = "", .instructions = null, .items = &.{} };
+        if (adapted_of[fi]) |k| {
+            r.s101_class = adapted[k].code;
+            r.s101_attrs = try view(arena, adapted[k].root);
+        }
+        r.instructions = if (fi < streams.len) streams[fi] else null;
+        if (r.instructions) |raw| r.items = try items_mod.items(arena, raw);
+        if (sink) |*t| r.trace = t.eventsOf(fi);
+    }
+    return .{
+        .features = out,
+        .timings = .{ .adapt_ns = t1 - t0, .rules_ns = t2 - t1, .total_ns = now() - t0 },
     };
 }
 

@@ -348,3 +348,30 @@ test "the timings of portray.feature with the trace off and on" {
     if (std.c.getenv("TILE57_TIMINGS") != null)
         std.debug.print("portray.feature, 3 features: total {d} ns with the trace off, {d} ns with the trace on\n", .{ off, on });
 }
+
+test "cellFeatures gives the features of a parsed chart, in the order of the indexes" {
+    portray.setQuiet(true);
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var b = try aidChart(std.testing.allocator, true);
+    defer b.deinit();
+
+    const parsed = try s57.parseCell(a, try write.writeCell(a, b.cell(), null));
+    const ctx: portray.Context = .{ .simplified_symbols = true };
+    const want = try portray.feature(a, b.cell(), ctx, .{});
+    const streams = try portray.portrayCellWith(a, &parsed, "", ctx);
+    for ([_]bool{ false, true }) |traced| {
+        const r = try portray.cellFeatures(a, &parsed, &.{ 2, 0 }, ctx, .{ .trace = traced });
+        try std.testing.expectEqual(@as(usize, 2), r.features.len);
+        for (r.features, [_]usize{ 2, 0 }) |got, fi| {
+            try std.testing.expectEqualStrings(want.features[fi].s101_class, got.s101_class);
+            try std.testing.expectEqualStrings(streams[fi].?, got.instructions.?);
+            try std.testing.expectEqual(want.features[fi].items.len, got.items.len);
+            try std.testing.expectEqual(traced, got.trace.len > 0);
+        }
+        try std.testing.expect(!std.mem.eql(u8, r.features[0].s101_class, r.features[1].s101_class));
+        try std.testing.expectEqual(@as(u64, 0), r.timings.write_ns);
+    }
+    try std.testing.expectError(error.NoFeature, portray.cellFeatures(a, &parsed, &.{3}, ctx, .{}));
+}

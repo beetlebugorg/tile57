@@ -14,6 +14,8 @@
 #   $c feature INDEX                  ;# a cell: dict of class, prim, attrs
 #   $c settings ?DICT?                ;# a cell: the portrayal context
 #   $c portray -feature INDEX         ;# a cell: {KEY VALUE} pairs
+#   $c portray INDEX ?-trace 0|1? ?-mariner DICT?
+#                                     ;# a cell: the dict of tile57::portray feature
 #   $c at LON LAT ZOOM                ;# a cell: the features at a point
 #   $c id                             ;# the number of the chart
 #   $c close                          ;# an error while a compositor holds it
@@ -31,6 +33,15 @@
 #   $m png -at {LON LAT} -zoom Z -size {W H} ?-mariner DICT?
 #   $m query -at {LON LAT} ?-zoom Z?
 #   $m close
+#
+#   tile57::portray feature -spec JSON ?-mariner DICT? ?-trace 0|1?
+#       a dict: features {FEATURE ...} timings {write_ms .. total_ms}
+#       a FEATURE: id class prim s101 instructions raw items trace
+#   tile57::portray png -spec JSON ?-option value ...?
+#       -size {W H} -zoom Z -ratio R -palette day|dusk|night -ground TOKEN
+#       -at {LON LAT} -draw {ID ...} -mariner DICT
+#   tile57::stats ?-reset?            ;# the last 200 calls, oldest first:
+#                                     ;# {cmd C ms MS bytes N ok 0|1}
 
 namespace eval tile57 {
     variable seq 0
@@ -93,12 +104,7 @@ proc tile57::chart {op args} {
             }
             id { return ID }
             png { tile57::View _chart ID "CMD" $args }
-            portray {
-                if {[llength $args] != 2 || [lindex $args 0] ne "-feature"} {
-                    error "wrong # args: should be \"CMD portray -feature id\""
-                }
-                tile57::_chart portray ID [lindex $args 1]
-            }
+            portray { tile57::Portrayal ID "CMD" $args }
             query {
                 set o [tile57::Options "CMD query" {-at -zoom} $args]
                 set zoom 14
@@ -112,6 +118,51 @@ proc tile57::chart {op args} {
         }
     }]
     return $cmd
+}
+
+# The portray of a chart. `-feature INDEX` gives the {KEY VALUE} pairs, and
+# INDEX first gives the dict of tile57::portray feature.
+proc tile57::Portrayal {id cmd list} {
+    if {[llength $list] == 2 && [lindex $list 0] eq "-feature"} {
+        return [tile57::_chart portray $id [lindex $list 1]]
+    }
+    if {[llength $list] % 2 != 1} {
+        error "wrong # args: should be \"$cmd portray index ?-trace 0|1? ?-mariner dict?\" or \"$cmd portray -feature index\""
+    }
+    set o [tile57::Options "$cmd portray" {-trace -mariner} [lrange $list 1 end]]
+    set trace 0
+    if {[dict exists $o -trace]} { set trace [dict get $o -trace] }
+    set call [list tile57::_chart portrayal $id [lindex $list 0] $trace]
+    if {[dict exists $o -mariner]} { lappend call [dict get $o -mariner] }
+    {*}$call
+}
+
+proc tile57::portray {op args} {
+    switch -- $op {
+        feature { set allowed {-spec -mariner -trace} }
+        png { set allowed {-spec -size -zoom -ratio -palette -ground -at -draw -mariner} }
+        default { error "bad op \"$op\": must be feature or png" }
+    }
+    set o [tile57::Options "tile57::portray $op" $allowed $args]
+    if {![dict exists $o -spec]} { error "portray $op needs -spec" }
+    set mariner {}
+    if {[dict exists $o -mariner]} { set mariner [dict get $o -mariner] }
+    if {$op eq "feature"} {
+        set trace 0
+        if {[dict exists $o -trace]} { set trace [dict get $o -trace] }
+        return [tile57::_portray feature [dict get $o -spec] $trace $mariner]
+    }
+    set p {}
+    dict for {k v} $o {
+        if {$k ni {-spec -mariner}} { dict set p [string range $k 1 end] $v }
+    }
+    tile57::_portray png [dict get $o -spec] $p $mariner
+}
+
+# The last calls of the native commands, the oldest first.
+proc tile57::stats {args} {
+    if {$args ni {{} -reset}} { error "wrong # args: should be \"tile57::stats ?-reset?\"" }
+    tile57::_stats [expr {$args eq "-reset"}]
 }
 
 # The png of a chart or a compositor: `native` is _chart or _compose.

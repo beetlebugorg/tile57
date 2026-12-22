@@ -33,6 +33,8 @@ pub const Timings = feature_mod.Timings;
 pub const Result = feature_mod.Result;
 /// Portray the features of a chart that the caller describes.
 pub const feature = feature_mod.feature;
+/// Portray some features of a parsed chart, with the same result type.
+pub const cellFeatures = feature_mod.cellFeatures;
 
 // The embedded S-101 rules accessor (tg_embedded_lua) — referenced so its C-ABI
 // exports land in the compiled module; the Lua `require` searcher in lua_shim.c
