@@ -228,10 +228,24 @@ pub fn parse(a: Allocator, stream: []const u8) !Portrayal {
     var cur_anchor_lon: f64 = 0;
     var cur_anchor_lat: f64 = 0;
     var cur_has_anchor: bool = false;
+    var in_safety_edge = false;
 
     var it = std.mem.splitScalar(u8, stream, ';');
     while (it.next()) |item| {
         if (item.len == 0) continue;
+        // The safety contour of DEPARE03, one section for each edge of a depth
+        // area, from its viewing group 13010 to ClearGeometry. It follows the
+        // safety contour of the mariner, so the engine draws it from
+        // Cell.safety_edges. The section names an edge, and this parse has no
+        // edge: it would put the line and its priority on the whole area.
+        if (in_safety_edge) {
+            in_safety_edge = !std.mem.eql(u8, item, "ClearGeometry");
+            continue;
+        }
+        if (std.mem.eql(u8, item, "ViewingGroup:13010")) {
+            in_safety_edge = true;
+            continue;
+        }
         // ClearGeometry / other colon-less verbs: end of an augmented-geometry run —
         // drop the explicit anchor and constructed figure so later draws re-attach to
         // the feature geometry (mirrors Go's ClearGeometry).
@@ -466,6 +480,22 @@ test "parse the real DEPARE03 instruction stream" {
     try std.testing.expectEqual(@as(i64, 0), p.plane);
     // Display category = most visible over {13030 -> Base, 90000 -> Other} = Base.
     try std.testing.expectEqual(@as(i64, 0), p.cat);
+}
+
+test "the safety contour sections of a depth area stay out of its portrayal" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const fill = "ViewingGroup:13030;DrawingPriority:3;DisplayPlane:UnderRadar;ColorFill:DEPMD";
+    const edge = ";AlertReference:SafetyContour;ViewingGroup:13010;DrawingPriority:24;DisplayPlane:OverRadar;" ++
+        "SpatialReference:7#E;LineStyle:_simple_,,0.64,DEPSC;LineInstruction:_simple_;" ++
+        "ViewingGroup:90030;DrawingPriority:24;DisplayPlane:OverRadar;LinePlacement:Relative,0.5,,true;" ++
+        "PointInstruction:SAFCON09;ClearGeometry;AlertReference";
+    const p = try parse(a, fill ++ edge ++ edge ++ ";LineStyle:_simple_,,0.32,CHGRF;LineInstruction:_simple_");
+    try std.testing.expectEqualDeep(try parse(a, fill ++ ";LineStyle:_simple_,,0.32,CHGRF;LineInstruction:_simple_"), p);
+    // Control: the line after the sections stays.
+    try std.testing.expectEqual(@as(usize, 1), p.lines.len);
+    try std.testing.expectEqualStrings("CHGRF", p.lines[0].color);
 }
 
 test "DisplayPlane:OverRadar parses to plane=1 (UnderRadar/absent stay 0)" {
