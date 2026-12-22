@@ -622,6 +622,17 @@ fn resolveMooringClass(f: s57.Feature) ?[]const u8 {
     return if (catalogue.hasFeature(code)) code else null;
 }
 
+/// True when BOYSPP `f` marks a new wreck: a general warning mark (CATSPM 27)
+/// in blue and yellow (COLOUR 5,6) vertical stripes (COLPAT 2), with a
+/// buoy shape that the S-101 class permits (BOYSHP 1 to 6). S-65 §12.4.1.1.
+fn isEmergencyWreckBuoy(f: s57.Feature) bool {
+    const shape = firstListVal(attrTrim(f, s57.ATTR_BOYSHP));
+    if (shape < 1 or shape > 6) return false;
+    if (!isOnlyVal(attrTrim(f, s57.ATTR_CATSPM), 27)) return false;
+    if (!isOnlyVal(attrTrim(f, s57.ATTR_COLPAT), 2)) return false;
+    return std.mem.eql(u8, attrTrim(f, s57.ATTR_COLOUR), "5,6");
+}
+
 /// Whether the S-57 list value `csv` is the one value `want`.
 fn isOnlyVal(csv: []const u8, want: i64) bool {
     return std.mem.indexOfScalar(u8, csv, ',') == null and firstListVal(csv) == want;
@@ -647,6 +658,7 @@ pub fn resolveClass(f: s57.Feature) ?[]const u8 {
         s57.OBJL_OBSTRN => if (f.prim != 2 and isOnlyVal(attrTrim(f, s57.ATTR_CATOBS), 7)) return "FoulGround", // S-65 §6.2.2
         s57.OBJL_LNDMRK => if (f.prim == 1 and isOnlyVal(attrTrim(f, s57.ATTR_CATLMK), 19)) return "WindTurbine", // S-65 §4.8.15
         s57.OBJL_WEDKLP => if (f.prim != 2 and isOnlyVal(attrTrim(f, s57.ATTR_CATWED), 3)) return "Seagrass", // S-65 §7.2.2
+        s57.OBJL_BOYSPP => if (isEmergencyWreckBuoy(f)) return "EmergencyWreckMarkingBuoy",
 
         // CTRPNT (control point) has no S-101 class of its own; S-65 §4.3 re-models it
         // to Landmark (its categoryOfLandmark is synthesized from CATCTR in adaptCell).
