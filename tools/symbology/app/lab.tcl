@@ -190,15 +190,17 @@ proc symbology::lab::Browse {} {
     pack $B.list -side left -fill both -expand 1
     List
     bind $B.list <<TreeviewSelect>> symbology::lab::Picked
-    bind $B.list <Key-Return> {symbology::lab::FocusForm; break}
+    bind $B.list <Key-Return> {symbology::lab::OpenNow; symbology::lab::FocusForm; break}
     bind $B.list <Key> {if {[symbology::lab::TypeAhead %A %s]} break}
     bind .hdr.search <KeyRelease> {+symbology::lab::Search}
 }
 
-# Fills the list. TEXT keeps the classes and the presets that match.
+# Fills the list. TEXT keeps the classes and the presets that match. The
+# selection stays on its row, when the row is there again.
 proc symbology::lab::List {{text ""}} {
     variable B
     set t $B.list
+    set row [lindex [$t selection] 0]
     $t delete [$t children {}]
     set text [string tolower [string trim $text]]
     set n 0
@@ -229,7 +231,7 @@ proc symbology::lab::List {{text ""}} {
         }
     }
     if {$n == 0} {$t configure -emptytext "No class and no preset matches \"$text\"."}
-    Reveal
+    if {$row ne "" && [$t exists $row]} {RevealRow $row} else Reveal
 }
 
 proc symbology::lab::Match {text in} {
@@ -247,14 +249,23 @@ proc symbology::lab::Search {} {
     List $text
 }
 
-# The row of the open preset or class gets the selection.
+# The row of the open preset or class gets the selection. With no such row,
+# no row has it.
 proc symbology::lab::Reveal {} {
     variable B
     if {![symbology::labmodel::ready]} return
     set class [symbology::labmodel::get class]
     set preset [symbology::labmodel::get preset]
     set row [expr {$preset ne "none" ? "p:$preset" : [$B.list exists n:$class] ? "n:$class" : "c:$class"}]
-    if {![$B.list exists $row]} return
+    if {[$B.list exists $row]} {
+        RevealRow $row
+    } elseif {[llength [$B.list selection]]} {
+        $B.list selection set {}
+    }
+}
+
+proc symbology::lab::RevealRow {row} {
+    variable B
     if {[$B.list selection] ne [list $row]} {$B.list selection set [list $row]}
     $B.list focus $row
     $B.list see $row
@@ -283,27 +294,46 @@ proc symbology::lab::TypeAhead {char state} {
     return 1
 }
 
+# <<TreeviewSelect>> comes from a pick of a person, and also from Reveal and
+# from List. OpenPicked compares the row with the open feature, so only a
+# pick of another class or preset opens.
 proc symbology::lab::Picked {} {
-    variable B
     variable opentimer
     variable opendelay
     after cancel $opentimer
     set opentimer [after $opendelay symbology::lab::OpenPicked]
 }
 
+# Opens the class or the preset of the selected row. The row keeps the
+# selection: the arrow keys go on from there. The row of the open class, and
+# the row of the open preset, open nothing: the edits stay.
 proc symbology::lab::OpenPicked {} {
     variable B
+    variable opentimer
+    after cancel $opentimer
+    set opentimer {}
     set row [lindex [$B.list selection] 0]
     set name [string range $row 2 end]
+    set class $name
+    set preset {}
     switch -glob -- $row {
-        c:* {open $name}
-        n:* {open $name none}
+        c:* {}
+        n:* {set preset none}
         p:* {
-            if {$name ne [symbology::labmodel::get preset]} {
-                open [dict get [symbology::labdata preset $name] class] $name
-            }
+            set class [dict get [symbology::labdata preset $name] class]
+            set preset $name
         }
+        default return
     }
+    if {[symbology::labmodel::ready] && $class eq [symbology::labmodel::get class]
+            && $preset in [list {} [symbology::labmodel::get preset]]} return
+    Start $class $preset
+}
+
+# Opens a pick that waits for its delay.
+proc symbology::lab::OpenNow {} {
+    variable opentimer
+    if {$opentimer ne ""} OpenPicked
 }
 
 # The detail: a bar with undo, the ground, and the zoom; the features at
@@ -461,8 +491,17 @@ proc symbology::lab::Tags {} {
 
 # Edits a preset of the class. With no preset, the first one of the class
 # opens. The preset "none" is one feature with no values, and a class with
-# no preset opens with it.
+# no preset opens with it. The list goes to the row of it.
 proc symbology::lab::open {class {preset {}}} {
+    variable opentimer
+    after cancel $opentimer
+    set opentimer {}
+    Start $class $preset
+    Reveal
+}
+
+# Edits a preset of the class. The selection of the list stays as it is.
+proc symbology::lab::Start {class preset} {
     variable extra
     variable zoom
     variable good
@@ -498,7 +537,6 @@ proc symbology::lab::open {class {preset {}}} {
         symbology::state::set item $class
         symbology::state::set preset $preset
     }
-    Reveal
     Refresh 1
     Now
 }

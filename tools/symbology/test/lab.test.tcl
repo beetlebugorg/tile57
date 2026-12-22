@@ -116,6 +116,62 @@ test lab-1.4 {the search keeps the classes and the presets that match} -body {
     list $n $hit [expr {[llength [$paths::lablist children {}]] > 5}]
 } -result {1 1 1}
 
+# Types a text in the search of the header, and waits for more than the
+# delay of the list. An empty text clears the search.
+proc labtest::search {text} {
+    focus $paths::search
+    update
+    $paths::search selection range 0 end
+    if {$text eq ""} {key Delete} else {ztk::inject . text $text}
+    update
+    wait 250
+    settle
+}
+
+test lab-1.5 {a search keeps the edits and the undo steps of a feature that started with no values} -body {
+    set out {}
+    foreach {class acronym} {WRECKS VALSOU BRIDGE VERCLR} {
+        symbology::lab::open $class none
+        labtest::settle
+        labtest::wait 250
+        labtest::type $acronym 5
+        labtest::settle
+        labtest::search [string tolower $class]
+        lappend out [labtest::value $acronym] [symbology::labmodel::can undo] [$paths::lablist selection]
+        # With no row of the open feature in the list, no row is selected.
+        labtest::search racon
+        lappend out [labtest::value $acronym] [$paths::lablist selection]
+        labtest::search ""
+        lappend out [labtest::value $acronym] [symbology::labmodel::can undo] [$paths::lablist selection]
+    }
+    set out
+} -result {5 1 n:WRECKS 5 {} 5 1 n:WRECKS 5 1 c:BRIDGE 5 {} 5 1 c:BRIDGE}
+
+test lab-1.6 {an edit right after the open stays, and a pick of the open row does nothing} -body {
+    set out {}
+    foreach {class preset acronym} {WRECKS none VALSOU BRIDGE none VERCLR LIGHTS light-all-around SIGPER} {
+        symbology::lab::open $class $preset
+        update
+        labtest::type $acronym 5
+        labtest::wait 250
+        lappend out [labtest::value $acronym]
+        event generate $paths::lablist <<TreeviewSelect>>
+        labtest::wait 250
+        lappend out [labtest::value $acronym] [symbology::labmodel::can undo]
+    }
+    set out
+} -result {5 5 1 5 5 1 5 5 1}
+
+test lab-1.7 {a link that opens a feature ends a pick that waits} -body {
+    labtest::open light-all-around
+    $paths::lablist selection set c:WRECKS
+    update
+    symbology::lab::open BOYLAT buoy-lateral-port-a
+    labtest::wait 250
+    labtest::settle
+    list [symbology::labmodel::get preset] [$paths::lablist selection]
+} -result {buoy-lateral-port-a p:buoy-lateral-port-a}
+
 # ---- the form ----------------------------------------------------------------------
 
 # Each attribute of a class that has no row, or whose input does not take
@@ -508,6 +564,47 @@ test lab-7.1 {keys only: pick the class, change its colour and its light, and un
     lappend out [labtest::value COLOUR]
     set out
 } -result {BCNLAT 1 1 4,1 1,4 4,1}
+
+# A key in the list, and a wait that is longer than the delay of the list:
+# {SELECTION FOCUS PRESET}.
+proc labtest::listkey {keysym} {
+    key $keysym
+    wait 250
+    settle
+    list [$paths::lablist selection] [$paths::lablist focus] [symbology::labmodel::get preset]
+}
+
+test lab-7.7 {keys only: Up goes from a preset to its class and on, and the edits stay on the way} -body {
+    labtest::open buoy-lateral-port-a
+    labtest::type OBJNAM Edited
+    labtest::settle
+    labtest::key Escape
+    set out [list [expr {[focus] eq $paths::lablist}]]
+    lappend out [labtest::listkey Up] [labtest::value OBJNAM] [symbology::labmodel::can undo]
+    # Left closes the class, and Right opens its rows again.
+    lappend out [labtest::listkey Left] [$paths::lablist item c:BOYLAT -open]
+    lappend out [labtest::listkey Right] [$paths::lablist item c:BOYLAT -open]
+    lappend out [lrange [labtest::listkey Down] 0 1] [labtest::value OBJNAM] [symbology::labmodel::can undo]
+    # The class above opens, and its row keeps the selection.
+    labtest::listkey Up
+    set above [$paths::lablist prev c:BOYLAT]
+    $paths::lablist item $above -open 0
+    lappend out [expr {[lrange [labtest::listkey Up] 0 1] eq [list $above $above]}] \
+        [expr {"c:[symbology::labmodel::get class]" eq $above}]
+    # One more Up goes on.
+    lappend out [expr {[lindex [labtest::listkey Up] 0] ni [list $above c:BOYLAT p:buoy-lateral-port-a]}]
+} -result {1 {c:BOYLAT c:BOYLAT buoy-lateral-port-a} Edited 1 {c:BOYLAT c:BOYLAT buoy-lateral-port-a} 0 {c:BOYLAT c:BOYLAT buoy-lateral-port-a} 1 {p:buoy-lateral-port-a p:buoy-lateral-port-a} Edited 1 1 1 1}
+
+test lab-7.8 {Enter right after a pick goes to the form of the picked class} -body {
+    labtest::open light-all-around
+    focus $paths::lablist
+    update
+    ztk::inject . text bcnl
+    labtest::key Return
+    set a [list [symbology::labmodel::get class] [string match $paths::labrows.* [focus]]]
+    labtest::wait 250
+    lappend a [symbology::labmodel::get class] [string match $paths::labrows.* [focus]]
+} -result {BCNLAT 1 BCNLAT 1}
 
 # The stops of Tab from the first row, until the focus leaves the form.
 test lab-7.5 {Tab goes through each row of the form, also the rows out of the view} -body {
