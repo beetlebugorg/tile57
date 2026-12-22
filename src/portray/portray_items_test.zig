@@ -89,6 +89,15 @@ test "portray.items gives the item fields of each instruction kind" {
     }
 }
 
+test "an item keeps each viewing group of its instruction" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const got = try portray.items(arena.allocator(), "ViewingGroup:27010;PointInstruction:BOYCAN01;ViewingGroup:27010,27050;PointInstruction:TOPMAR13");
+    try std.testing.expectEqualStrings("27010", got[0].viewing_groups);
+    try std.testing.expectEqualStrings("27010", got[1].viewing_group);
+    try std.testing.expectEqualStrings("27010,27050", got[1].viewing_groups);
+}
+
 test "the instruction index of an item points at its source instruction" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();

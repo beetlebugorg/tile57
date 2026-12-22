@@ -111,8 +111,11 @@ pub const Settings = struct {
     // groups the mariner has turned OFF. null/empty = every viewing group shown
     // (default); a non-empty list hides features whose raw `vg` (the tile property,
     // already baked) is in the off-set and shows everything else — so any new
-    // catalogue group defaults visible. Features without a `vg` always show. Matches
-    // the host's `viewingGroupsOff` model.
+    // catalogue group defaults visible. Features without a `vg` always show. A symbol
+    // can have a second group (`vg2`): 27050 hides the topmarks alone, 90011 the marks
+    // of low accuracy, and 90022 the marks of dates. A text group (21 for the names of
+    // aids) hides its texts; the important texts (11) always show. Matches the host's
+    // `viewingGroupsOff` model.
     viewing_groups_off: ?[]const i32 = null,
 
     // -- date-dependent display (S-52 §10.4.1.1) --
@@ -714,24 +717,35 @@ pub fn textGroupFilter(b: B, m: *const Settings) !Value {
             try b.arr(&.{ b.s("!="), g, b.int(23) }),
             try b.arr(&.{ b.s("match"), g, try namedSet(b), b.boolean(false), b.boolean(true) }),
         }));
-    return .{ .array = any };
+    const off = m.viewing_groups_off orelse return .{ .array = any };
+    if (off.len == 0) return .{ .array = any };
+    // A text group is a viewing group too, so the deny-list also turns it off.
+    return b.arr(&.{
+        b.s("all"),
+        .{ .array = any },
+        try b.arr(&.{ b.s("any"), try b.arr(&.{ b.s("=="), g, b.int(11) }), try groupOn(b, "tgrp", off) }),
+    });
 }
 
 // S-52 §14.5 fine-grained viewing-group selection — a DENY-LIST (the host's
 // `viewingGroupsOff` model). null/empty off-set =>
-// no filter (every group shown). Otherwise a feature shows iff it has no `vg`
-// (unbanded — always shown) OR its `vg` is NOT in the off-set, so any group the
-// host didn't list stays visible. Byte-identical to the host's s52-style.mjs
-// expression, so whichever backend builds the style produces the same filter.
+// no filter (every group shown). Otherwise a feature shows iff none of its
+// groups is in the off-set: `vg`, and the second group `vg2` of a symbol. A
+// feature with no group (unbanded) always shows, and any group the host didn't
+// list stays visible. The text groups are in textGroupFilter.
 pub fn viewingGroupFilter(b: B, m: *const Settings) !?Value {
     const off = m.viewing_groups_off orelse return null;
     if (off.len == 0) return null;
+    return try b.arr(&.{ b.s("all"), try groupOn(b, "vg", off), try groupOn(b, "vg2", off) });
+}
+
+fn groupOn(b: B, prop: []const u8, off: []const i32) !Value {
     var en = Array.init(b.a);
     for (off) |v| try en.append(b.int(v));
-    return try b.arr(&.{
+    return b.arr(&.{
         b.s("any"),
-        try b.arr(&.{ b.s("!"), try b.arr(&.{ b.s("has"), b.s("vg") }) }),
-        try b.arr(&.{ b.s("!"), try b.arr(&.{ b.s("in"), try b.get("vg"), try b.arr(&.{ b.s("literal"), .{ .array = en } }) }) }),
+        try b.arr(&.{ b.s("!"), try b.arr(&.{ b.s("has"), b.s(prop) }) }),
+        try b.arr(&.{ b.s("!"), try b.arr(&.{ b.s("in"), try b.get(prop), try b.arr(&.{ b.s("literal"), .{ .array = en } }) }) }),
     });
 }
 

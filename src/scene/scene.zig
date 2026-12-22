@@ -636,6 +636,7 @@ pub const TileSurface = struct {
             .display_plane = meta.display_plane,
             .display_category = meta.display_category,
             .vg = meta.vg,
+            .vg2 = meta.vg2,
             .zone = meta.zone,
             .scamin = meta.scamin,
             .oscl = meta.oscl,
@@ -1204,6 +1205,7 @@ const Meta = struct {
     safety: ?rs.SafetyEdge = null, // the range of a safety contour line
     danger: ?rs.Danger = null, // the result of the danger rules that the marks belong to
     zone: ?rs.ZoneRange = null, // the depth range of a data-quality zone
+    vg2: i64 = 0, // the second viewing group of a symbol (0 = none)
 };
 
 /// Append the shared metadata tags: S-52 draw priority + display category + band
@@ -1456,6 +1458,7 @@ fn appendMeta(a: Allocator, props: *std.ArrayList(mvt.Prop), m: Meta) !void {
             if (d.deep) |deep| try props.append(a, .{ .key = "danger_deep", .value = .{ .int = @intFromBool(deep) } });
         }
     };
+    if (m.vg2 != 0) try props.append(a, .{ .key = "vg2", .value = .{ .int = m.vg2 } });
     // A side with no limit has no property.
     if (m.zone) |r| {
         if (std.math.isFinite(r.lo)) try props.append(a, .{ .key = "zone_lo", .value = .{ .double = r.lo } });
@@ -2054,6 +2057,17 @@ fn lnamRefsProp(a: Allocator, f: s57.Feature, on: bool) []const u8 {
     return out;
 }
 
+/// The metadata of one symbol of a feature: that of the feature, and the group
+/// of the symbol that the feature does not have. The rules give a symbol at most
+/// one such group.
+fn symbolMeta(base: rs.FeatureMeta, sym: instructions.Point) rs.FeatureMeta {
+    var meta = base;
+    for (sym.groups) |g| if (g != base.vg) {
+        meta.vg2 = g;
+    };
+    return meta;
+}
+
 /// The depth range of a data-quality zone (M_QUAL), or null for each other
 /// feature and for a zone with no range.
 fn zoneRange(class: []const u8, f: s57.Feature) ?rs.ZoneRange {
@@ -2130,7 +2144,8 @@ fn processFeatureParsed(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize,
                 const is_d12 = std.mem.eql(u8, sym.symbol, "DANGER01") or std.mem.eql(u8, sym.symbol, "DANGER02");
                 const danger_class = f.objl == 86 or f.objl == 153 or f.objl == 159;
                 const danger_depth: ?f64 = if (is_d12 and danger_class) f.attrFloat(s57.ATTR_VALSOU) else null;
-                try surf.beginFeature(&fmeta);
+                const meta = symbolMeta(fmeta, sym);
+                try surf.beginFeature(&meta);
                 try surf.drawSymbol(sym.symbol, pt, sym.rotation, SYMBOL_SCALE, sym.rot_north, .point, danger_depth);
                 try surf.endFeature();
             }
@@ -2318,16 +2333,18 @@ fn processFeatureParsed(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize,
                 // so a chart shown in feet reads in feet; its SAFCON glyphs are
                 // then dropped below. Surfaces without a unit keep them.
                 var routed_contour = false;
+                var contour_meta = fmeta;
                 if (valdco) |v| {
                     if (surf.wantsContourLabel()) {
                         for (p.points) |sym| {
                             if (isSafconName(sym.symbol)) {
                                 routed_contour = true;
+                                contour_meta = symbolMeta(fmeta, sym);
                                 break;
                             }
                         }
                         if (routed_contour) {
-                            try surf.beginFeature(&fmeta);
+                            try surf.beginFeature(&contour_meta);
                             try surf.drawContourLabel(v, cpt);
                             try surf.endFeature();
                         }
@@ -2339,7 +2356,8 @@ fn processFeatureParsed(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize,
                     const is_d12 = std.mem.eql(u8, sym.symbol, "DANGER01") or std.mem.eql(u8, sym.symbol, "DANGER02");
                     const danger_class = f.objl == 86 or f.objl == 153 or f.objl == 159;
                     const danger_depth: ?f64 = if (is_d12 and danger_class) f.attrFloat(s57.ATTR_VALSOU) else null;
-                    try surf.beginFeature(&fmeta);
+                    const meta = symbolMeta(fmeta, sym);
+                    try surf.beginFeature(&meta);
                     try surf.drawSymbol(sym.symbol, cpt, sym.rotation, SYMBOL_SCALE, sym.rot_north, .point, danger_depth);
                     try surf.endFeature();
                 }
@@ -3498,6 +3516,39 @@ test "processFeatureInstr routes SCAMIN point to the bucket + carries display_pr
     try std.testing.expectEqual(@as(usize, 2), ms.points.items.len);
     try std.testing.expectEqual(@as(?mvt.Value, null), findProp(ms.points.items[0].properties, "scamin"));
     try std.testing.expectEqual(@as(i64, 22000), findProp(ms.points.items[1].properties, "scamin").?.int);
+}
+
+test "a symbol has its second viewing group in the tile" {
+    const gpa = std.testing.allocator;
+    var arena = std.heap.ArenaAllocator.init(gpa);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var cell = s57.Cell{
+        .params = .{},
+        .vectors = &.{},
+        .features = &.{},
+        .nodes = std.AutoHashMap(u64, s57.LonLat).init(gpa),
+        .edges = std.AutoHashMap(u32, usize).init(gpa),
+        .sounding_vecs = std.AutoHashMap(u64, usize).init(gpa),
+        .arena = std.heap.ArenaAllocator.init(gpa),
+    };
+    defer cell.deinit();
+    try cell.nodes.put((@as(u64, s57.RCNM_VI) << 32) | 1, s57.LonLat.init(0, 0));
+    const f = s57.Feature{
+        .rcnm = 100,
+        .rcid = 1,
+        .prim = 1,
+        .objl = 17,
+        .refs = &.{.{ .name = .{ .rcnm = s57.RCNM_VI, .rcid = 1 }, .ornt = 255 }},
+    };
+    var ms = TileSurface.init(a, .mvt);
+    const box = tile.Box.default(tile.EXTENT, tile.BUFFER);
+    try processFeatureInstr(a, cell, f, 0, null, null, "ViewingGroup:27010;PointInstruction:BOYCAN01;" ++
+        "ViewingGroup:27010,27050;PointInstruction:TOPMAR13", null, null, null, &.{}, 0, 0, 0, .{ -1, -1, 1, 1 }, box, .{}, ms.asSurface());
+    try std.testing.expectEqual(@as(usize, 2), ms.points.items.len);
+    try std.testing.expectEqual(@as(?mvt.Value, null), findProp(ms.points.items[0].properties, "vg2"));
+    try std.testing.expectEqual(@as(i64, 27010), findProp(ms.points.items[1].properties, "vg").?.int);
+    try std.testing.expectEqual(@as(i64, 27050), findProp(ms.points.items[1].properties, "vg2").?.int);
 }
 
 test "variantDiffers: absent/errored/identical = common, real change = split" {

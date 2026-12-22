@@ -686,6 +686,10 @@ typedef struct tile57_mariner {
                          * NOT an S-52 setting. 1.0 = catalogue sizes verbatim. */
     const int32_t *viewing_groups_off; /* S-52 §14.5 fine-grained viewing-group control:
                          * a DENY-LIST of the raw `vg` ids the mariner turned OFF. The
+                         * list hides a symbol by its second group too: 27050 topmarks,
+                         * 90011 marks of low accuracy, 90022 marks of dates. A text
+                         * group (21, 26, 29, ...) hides its texts; the important
+                         * texts (11) always show. The
                          * pointee must outlive the call it is passed to. NULL/len 0 ->
                          * every viewing group shown. */
     uint32_t viewing_groups_off_len;

@@ -26,7 +26,16 @@ pub const Line = struct {
     /// a line on the whole geometry of the feature.
     edges: []const u32 = &.{},
 };
-pub const Point = struct { symbol: []const u8, rotation: f64, offset_x: f64, offset_y: f64, rot_north: bool = false };
+pub const Point = struct {
+    symbol: []const u8,
+    rotation: f64,
+    offset_x: f64,
+    offset_y: f64,
+    rot_north: bool = false,
+    /// Each viewing group of the symbol. A topmark has the group of its buoy and
+    /// the group of topmarks. The symbol shows only when all its groups are on.
+    groups: []const i64 = &.{},
+};
 pub const Text = struct {
     text: []const u8,
     color: []const u8,
@@ -213,6 +222,21 @@ fn edgeRef(val: []const u8) ?u32 {
     return std.fmt.parseInt(u32, id[0 .. id.len - 2], 10) catch null;
 }
 
+/// The viewing groups of a ViewingGroup instruction. A text group (a number
+/// under 100, S-52 section 14.5) is not one of them: it is for a text alone.
+/// A rule can draw a symbol after a text with no new ViewingGroup, and that
+/// symbol must not go away with the names.
+fn groupList(a: Allocator, val: []const u8) ![]const i64 {
+    var out = std.ArrayList(i64).empty;
+    var it = std.mem.splitScalar(u8, val, ',');
+    while (it.next()) |part| {
+        const n = std.fmt.parseInt(i64, std.mem.trim(u8, part, " "), 10) catch continue;
+        if (n < 100) continue;
+        try out.append(a, n);
+    }
+    return out.items;
+}
+
 /// Add a line to `lines`. A line on edges joins an earlier line of the same
 /// look: the rules draw a boundary edge by edge, and one line on all its edges
 /// keeps the dashes and the pattern in step from edge to edge.
@@ -267,6 +291,7 @@ pub fn parse(a: Allocator, stream: []const u8) !Portrayal {
     var cur_align_v: []const u8 = ""; // TextAlignVertical (raw; mapped at TextInstruction)
     var cur_tgrp: i64 = 0; // text group (S-52 §14.5) of the most recent ViewingGroup
     var cur_dash_len: f64 = 0; // dash length (LineStyle arg1) of the current _simple_ stroke
+    var cur_groups: []const i64 = &.{}; // each viewing group of the most recent ViewingGroup
     var cur_draw_vg: i64 = 0; // draw viewing group of the most recent ViewingGroup section
     // The screen-space figure currently under construction (AugmentedRay/ArcByRadius);
     // a LineInstruction strokes it (rather than the feature geometry) until ClearGeometry.
@@ -407,7 +432,7 @@ pub fn parse(a: Allocator, stream: []const u8) !Portrayal {
             cur_ox = toFloat(nthCsv(val, 0));
             cur_oy = toFloat(nthCsv(val, 1));
         } else if (std.mem.eql(u8, key, "PointInstruction")) {
-            try points.append(a, .{ .symbol = val, .rotation = cur_rot, .offset_x = cur_ox, .offset_y = cur_oy, .rot_north = cur_rot_north });
+            try points.append(a, .{ .symbol = val, .rotation = cur_rot, .offset_x = cur_ox, .offset_y = cur_oy, .rot_north = cur_rot_north, .groups = cur_groups });
         } else if (std.mem.eql(u8, key, "FontColor")) {
             cur_font = val;
         } else if (std.mem.eql(u8, key, "FontSize")) {
@@ -444,6 +469,7 @@ pub fn parse(a: Allocator, stream: []const u8) !Portrayal {
             const arg0 = std.mem.trim(u8, nthCsv(val, 0), " ");
             const arg1 = std.mem.trim(u8, nthCsv(val, 1), " ");
             const vg0 = std.fmt.parseInt(i64, arg0, 10) catch continue;
+            cur_groups = try groupList(a, val);
             cur_tgrp = vg0; // for a text instruction, arg 0 is its S-52 text group
             // The feature's display category AND its controlling viewing group come from
             // the SAME most-visible (lowest-rank) draw, so band(vg) == cat always holds
@@ -636,6 +662,22 @@ test "viewing group: controlling VG = most-visible draw, band(vg)==cat" {
     // No banded VG at all -> vg stays 0.
     const none = try parse(a, "FontColor:CHBLK;TextInstruction:foo");
     try std.testing.expectEqual(@as(i64, 0), none.vg);
+}
+
+test "a symbol keeps each of its viewing groups" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // TOPMAR02 adds the group of topmarks for the topmark alone.
+    const p = try parse(a, "ViewingGroup:27010;PointInstruction:BOYCAN01;ViewingGroup:27010,27050;PointInstruction:TOPMAR13;" ++
+        "ViewingGroup:27010;PointInstruction:BOYCAN02");
+    try std.testing.expectEqualSlices(i64, &.{27010}, p.points[0].groups);
+    try std.testing.expectEqualSlices(i64, &.{ 27010, 27050 }, p.points[1].groups);
+    try std.testing.expectEqualSlices(i64, &.{27010}, p.points[2].groups);
+    try std.testing.expectEqual(@as(i64, 27010), p.vg);
+    // A symbol after a text is not in the text group of that text.
+    const q = try parse(a, "ViewingGroup:21,27010;DrawingPriority:24;TextInstruction:by A;PointInstruction:BOYCAN03");
+    try std.testing.expectEqualSlices(i64, &.{27010}, q.points[0].groups);
 }
 
 test "parse LightSectored augmented legs + arcs" {

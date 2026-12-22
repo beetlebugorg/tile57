@@ -51,7 +51,9 @@ Each feature has these fields, in each layer. The style and the pick report read
 | `band` | int | The rank of the navigational band. |
 | `scamin` | int | The SCAMIN denominator N of 1:N. Only a feature with a SCAMIN has it. An isolated danger in safe water has none. |
 
-The engine writes the gate fields `bnd`, `pts`, `plane`, `vg`, and the `date_*` keys only on the features that use them.
+The engine writes the gate fields `bnd`, `pts`, `plane`, `vg`, `vg2`, and the `date_*` keys only on the features that use them. `vg` is the viewing group of the feature. A symbol with a second viewing group has it in `vg2`: a topmark has 27050 there, a mark of low accuracy has 90011, and a mark of dates has 90022. A renderer must draw such a symbol only when both groups are on. The fields of each layer follow.
+
+A zone of bathymetric data quality (`M_QUAL`) with a depth range also has `zone_lo` and `zone_hi`, the `DRVAL1` and the `DRVAL2` of the zone in meters. A renderer must draw the zone only when the safety contour of the mariner, rounded up to 0.1 m, is from `zone_lo` to `zone_hi`. A side with no limit has no field.
 
 ### Dangers
 
@@ -74,8 +76,6 @@ A renderer must select the marks with the safety contour S and the safety depth 
 A tile of a version before `tile57/4` has no field `danger`. Its dangers are those of a safety contour of 30 m, and nothing in the tile tells which of them are isolated dangers for another contour. The renderers and the style of tile57 then show each danger that is not known to be deeper than the safety contour in the category Base, at each scale. Bake the chart again to get the correct symbols.
 
 The fields of each layer follow.
-
-A zone of bathymetric data quality (`M_QUAL`) with a depth range also has `zone_lo` and `zone_hi`, the `DRVAL1` and the `DRVAL2` of the zone in meters. A renderer must draw the zone only when the safety contour of the mariner, rounded up to 0.1 m, is from `zone_lo` to `zone_hi`. A side with no limit has no field.
 
 ## The layers
 

@@ -20,6 +20,9 @@ pub const Item = struct {
     color: []const u8,
     /// The first viewing group of the last ViewingGroup instruction.
     viewing_group: []const u8,
+    /// Each viewing group of that instruction, separated by ','. The item
+    /// shows only when all of them are on.
+    viewing_groups: []const u8 = "",
     /// The value of the last DrawingPriority instruction (0 if none).
     priority: i32,
     /// The value of the last DisplayPlane instruction.
@@ -38,6 +41,7 @@ pub const Item = struct {
 pub fn items(arena: std.mem.Allocator, raw: []const u8) ![]Item {
     var out = std.ArrayList(Item).empty;
     var vg: []const u8 = "";
+    var groups: []const u8 = "";
     var prio: i32 = 0;
     var plane: []const u8 = "";
     var font: []const u8 = "";
@@ -56,6 +60,7 @@ pub fn items(arena: std.mem.Allocator, raw: []const u8) ![]Item {
         var color: []const u8 = "";
         if (eql(u8, key, "ViewingGroup")) {
             vg = firstCsv(val);
+            groups = val;
             continue;
         } else if (eql(u8, key, "DrawingPriority")) {
             prio = parsePriority(val);
@@ -96,6 +101,7 @@ pub fn items(arena: std.mem.Allocator, raw: []const u8) ![]Item {
             .id = id,
             .color = color,
             .viewing_group = vg,
+            .viewing_groups = groups,
             .priority = prio,
             .plane = plane,
             .instruction = index,

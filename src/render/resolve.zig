@@ -211,9 +211,11 @@ pub fn viewingGroupVisible(vg: i64, off: ?[]const i32) bool {
 
 /// S-52 §14.5 text-group gate — mirrors mariner.textGroupFilter: important
 /// text (group 11) is always on; 21/26/29 ride text_names; 23 rides
-/// show_light_descriptions; everything else rides text_other.
+/// show_light_descriptions; everything else rides text_other. A text group is a
+/// viewing group too, so the deny-list also turns it off.
 pub fn textGroupVisible(group: i64, m: *const Settings) bool {
     if (group == 11) return true;
+    if (!viewingGroupVisible(group, m.viewing_groups_off)) return false;
     if (group == 21 or group == 26 or group == 29) return m.text_names;
     if (group == 23) return m.show_light_descriptions;
     return m.text_other;
@@ -257,6 +259,7 @@ pub fn visible(meta: *const rs.FeatureMeta, symbol_name: ?[]const u8, zoom: f64,
     }
     if (!categoryVisible(liveCategory(meta, m), meta.class, m)) return false;
     if (!viewingGroupVisible(meta.vg, m.viewing_groups_off)) return false;
+    if (!viewingGroupVisible(meta.vg2, m.viewing_groups_off)) return false;
     if (meta.safety) |e| if (!e.shows(m.safety_contour)) return false;
     if (meta.zone) |r| if (!r.shows(m.safety_contour)) return false;
     if (!m.ignore_scamin and !scaminVisible(meta.scamin, zoom)) return false;
@@ -635,6 +638,48 @@ test "zoneFilter gives the result of ZoneRange.shows for each safety contour" {
         const none: std.json.ObjectMap = .empty;
         try std.testing.expect((try evalFilter(filter, &none)).bool);
         try std.testing.expect(visible(&.{ .class = "M_QUAL", .display_category = 2 }, null, 15, &m));
+    }
+}
+
+test "the mariner turns off topmarks, marks, and names alone" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const Case = struct { vg: i64, vg2: i64 = 0, tgrp: ?i64 = null };
+    const cases = [_]Case{
+        .{ .vg = 27010 }, // a buoy
+        .{ .vg = 27010, .vg2 = 27050 }, // its topmark
+        .{ .vg = 34051, .vg2 = 90011 }, // the mark of accuracy of a danger
+        .{ .vg = 27010, .vg2 = 90022 }, // the mark of dates of a buoy
+        .{ .vg = 27010, .tgrp = 21 }, // the name of a buoy
+        .{ .vg = 27010, .tgrp = 11 }, // an important text
+        .{ .vg = 0 }, // no viewing group
+    };
+    const offs = [_]i32{ 27050, 90011, 90022, 21, 11, 27010 };
+    const want = [offs.len][cases.len]bool{
+        .{ true, false, true, true, true, true, true },
+        .{ true, true, false, true, true, true, true },
+        .{ true, true, true, false, true, true, true },
+        .{ true, true, true, true, false, true, true },
+        .{ true, true, true, true, true, true, true }, // important text stays
+        .{ false, false, true, false, false, false, true },
+    };
+    for (offs, want) |off, row| {
+        const m = Settings{ .display_other = true, .viewing_groups_off = &.{off} };
+        const groups = (try mariner.viewingGroupFilter(.{ .a = a }, &m)).?;
+        const texts = try mariner.textGroupFilter(.{ .a = a }, &m);
+        for (cases, row) |c, shows| {
+            var props: std.json.ObjectMap = .empty;
+            if (c.vg != 0) try props.put(a, "vg", .{ .integer = c.vg });
+            if (c.vg2 != 0) try props.put(a, "vg2", .{ .integer = c.vg2 });
+            if (c.tgrp) |g| try props.put(a, "tgrp", .{ .integer = g });
+            errdefer std.debug.print("off={d} vg={d} vg2={d} tgrp={?d}\n", .{ off, c.vg, c.vg2, c.tgrp });
+            const meta = rs.FeatureMeta{ .vg = c.vg, .vg2 = c.vg2 };
+            const engine = visible(&meta, null, 15, &m) and (if (c.tgrp) |g| textGroupVisible(g, &m) else true);
+            try std.testing.expectEqual(shows, engine);
+            const by_style = (try evalFilter(groups, &props)).bool and (c.tgrp == null or (try evalFilter(texts, &props)).bool);
+            try std.testing.expectEqual(shows, by_style);
+        }
     }
 }
 
