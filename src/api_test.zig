@@ -251,6 +251,41 @@ test "render.mltTile draws a baked tile, and paints nothing for bytes that do no
     try testing.expectEqual(@as(usize, 0), Count.calls);
 }
 
+/// Counts the safety contour lines: a depth area strokes at priority 24.
+fn safetyStroke(_: ?*anyopaque, f: *const V.CFeature, _: *const V.CWorldRings, _: f32, _: f32, _: f32, _: V.CColor) callconv(.c) void {
+    if (f.display_priority == 24 and std.mem.eql(u8, std.mem.span(f.cls), "DEPARE")) Count.calls += 1;
+}
+
+test "one baked tile draws the safety contour of each mariner" {
+    const pm = (try tile57.bake.chartBytes(sample, null)) orelse return error.NoArchive;
+    defer tile57.freeBytes(pm);
+    var r = try tile57.pmtiles.Reader.init(testing.allocator, pm);
+    defer r.deinit();
+    // The tile of the depth contour of 9.1 m, between DRVAL1 5.4 and 9.1.
+    const z = 14;
+    const at = tile57.tile.lonLatToWorld(-76.4267287, 38.9394418);
+    const n: f64 = 1 << z;
+    const x: u32 = @intFromFloat(at[0] * n);
+    const y: u32 = @intFromFloat(at[1] * n);
+    const tile = (try r.getTile(testing.allocator, z, x, y)) orelse return error.NoTile;
+    defer testing.allocator.free(tile);
+
+    const none = struct {
+        fn fill(_: ?*anyopaque, _: *const V.CFeature, _: *const V.CWorldRings, _: V.CColor, _: c_int) callconv(.c) void {}
+        fn symbol(_: ?*anyopaque, _: *const V.CFeature, _: V.CWorldPt, _: *const V.CLocalRings, _: V.CColor, _: c_int, _: f32, _: V.CRotAlign) callconv(.c) void {}
+        fn text(_: ?*anyopaque, _: *const V.CFeature, _: V.CWorldPt, _: *const V.CLocalRings, _: V.CColor, _: V.CColor, _: f32, _: V.CRotAlign, _: i32) callconv(.c) void {}
+    };
+    const cb = V.CSurface{ .ctx = null, .fill_area = none.fill, .stroke_line = safetyStroke, .draw_symbol = none.symbol, .draw_text = none.text };
+    // 9.1 is the contour, and 7 has no contour, so the next deeper one shows.
+    // No depth of the chart is 60 m or more.
+    for ([_]f64{ 9.1, 7, 60 }, [_]bool{ true, true, false }) |safety, shows| {
+        const settings = tile57.render.resolve.Settings{ .safety_contour = safety };
+        Count.calls = 0;
+        try tile57.render.mltTile(tile, z, x, y, .day, &settings, &cb);
+        try testing.expectEqual(shows, Count.calls > 0);
+    }
+}
+
 test "style.fontCovers and style.labelFontCovers" {
     const font = tile57.render.font.notosans;
     try testing.expect(try tile57.style.fontCovers(testing.allocator, font, 'A'));

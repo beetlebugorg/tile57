@@ -180,6 +180,9 @@ pub const QuerySurface = struct {
     }
     fn strokeLine(ctx: *anyopaque, _: rs.ColorToken, _: f64, _: rs.Dash, lines: []const []const rs.TilePoint, _: ?f64) rs.Error!void {
         const self = sp(ctx);
+        // The depth area answers for its safety contour lines, which hold every
+        // edge and not only those that the view shows.
+        if (self.cur.safety != null) return;
         if (self.nearLines(lines)) self.hit = true;
     }
     /// The drawn box UNIONED with the anchor radius: the radius stays a floor,

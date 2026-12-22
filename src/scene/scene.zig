@@ -521,6 +521,8 @@ pub const TileSurface = struct {
     // (see Surface.pick_area). One list — a note area gates on its own `scamin`
     // property like a sounding does.
     pick_areas: std.ArrayList(mvt.Feature) = .empty,
+    /// The `safety_contour` layer: lines with a FeatureMeta.safety range.
+    safety: std.ArrayList(mvt.Feature) = .empty,
     /// Current feature meta, set by beginFeature; the draw methods read it.
     cur: Meta = .{ .display_priority = 0 },
     /// Latitude (degrees) the v3 gate-zoom precomputes correct for — the
@@ -640,6 +642,7 @@ pub const TileSurface = struct {
             .bnd = meta.bnd,
             .pts = meta.pts,
             .sect = meta.sect,
+            .safety = meta.safety,
         };
     }
 
@@ -689,6 +692,15 @@ pub const TileSurface = struct {
         };
         try props.append(s.a, .{ .key = "dash", .value = .{ .string = dash_str } });
         if (valdco) |v| try props.append(s.a, .{ .key = "valdco", .value = .{ .double = v } });
+        if (s.cur.safety) |e| {
+            // A land side has no depth, so its line has no safety_lo.
+            if (std.math.isFinite(e.lo)) try props.append(s.a, .{ .key = "safety_lo", .value = .{ .double = e.lo } });
+            try props.append(s.a, .{ .key = "safety_hi", .value = .{ .double = e.hi } });
+            if (e.valdco) |v| try props.append(s.a, .{ .key = "valdco", .value = .{ .double = v } });
+            try appendMeta(s.a, &props, s.cur);
+            try s.safety.append(s.a, .{ .geom_type = .linestring, .parts = lines, .properties = props.items });
+            return;
+        }
         try appendMeta(s.a, &props, s.cur);
         try s.linesL().append(s.a, .{ .geom_type = .linestring, .parts = lines, .properties = props.items });
     }
@@ -849,6 +861,7 @@ pub const TileSurface = struct {
         try augmentV3(s.a, s.areas.items, .area, s.gate_lat);
         try augmentV3(s.a, s.area_patterns.items, .area, s.gate_lat);
         try augmentV3(s.a, s.lines.items, .line, s.gate_lat);
+        try augmentV3(s.a, s.safety.items, .line, s.gate_lat);
         try augmentV3(s.a, s.points.items, .point, s.gate_lat);
         try augmentV3(s.a, s.soundings.items, .point, s.gate_lat);
         try augmentV3(s.a, s.texts.items, .text, s.gate_lat);
@@ -879,6 +892,7 @@ pub const TileSurface = struct {
         if (base_lines.items.len > 0) try layers.append(s.a, .{ .name = "lines", .features = base_lines.items });
         var ls_it = ls_split.iterator();
         while (ls_it.next()) |e| try layers.append(s.a, .{ .name = e.key_ptr.*, .features = e.value_ptr.items });
+        if (s.safety.items.len > 0) try layers.append(s.a, .{ .name = "safety_contour", .features = s.safety.items });
         if (s.points.items.len > 0) try layers.append(s.a, .{ .name = "point_symbols", .features = s.points.items });
         if (s.soundings.items.len > 0) try layers.append(s.a, .{ .name = "soundings", .features = s.soundings.items });
         if (s.texts.items.len > 0) try layers.append(s.a, .{ .name = "text", .features = s.texts.items });
@@ -1181,6 +1195,7 @@ const Meta = struct {
     /// Sector-leg length (S-52 §12.2.4): 2 = length-independent, 0/1 = the
     /// 25 mm / full-length pass; the client's sectorFilter keys off it.
     sect: i64 = 2,
+    safety: ?rs.SafetyEdge = null, // the range of a safety contour line
 };
 
 /// Append the shared metadata tags: S-52 draw priority + display category + band
@@ -2126,6 +2141,8 @@ fn processFeatureParsed(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize,
         const dash: rs.Dash = if (std.mem.eql(u8, dash_str, "solid")) .solid else .dashed;
         try linestyle.drawPlainLine(a, stroke_proj, ln.color, ln.width, dash, box, opts.detail, &fmeta, valdco, surf);
     };
+    // Once for the feature: the edges are the same in the two boundary passes.
+    if (!opts.suppress_lines and bnd != 0) try emitSafetyEdges(a, cell, fi, fmeta, z, x, y, tb, box, opts, surf);
 
     if (!opts.suppress_points and p.texts.len > 0) {
         if (featureAnchor(a, cell, f, fi, geo_parts)) |rp| {
@@ -2201,6 +2218,41 @@ fn processFeatureParsed(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize,
             }
         }
     }
+}
+
+/// The safety contour on the edges that depth area `fi` draws: a DEPSC line of
+/// 0.64 mm in viewing group 13010 at priority 24 (S-101 DEPARE03). Each line has
+/// its range, so a surface shows only those of the mariner's safety contour.
+/// The depth contour on the edge has its own label, so the line has none.
+fn emitSafetyEdges(a: Allocator, cell: s57.Cell, fi: usize, base: rs.FeatureMeta, z: u8, x: u32, y: u32, tb: [4]f64, box: tile.Box, opts: CellOpts, surf: rs.Surface) !void {
+    if (cell.safety_edges.size == 0 or cell.features[fi].prim != 3) return;
+    const cached: ?[]const []const s57.safety.Run = cell.safety_runs;
+    for (if (cached) |c| c[fi] else try s57.safety.runs(a, cell, fi)) |run| {
+        if (!overlaps(geomBounds(run.points), tb)) continue;
+        const proj = try a.alloc(mvt.Point, run.points.len);
+        for (run.points, proj) |p, *q| q.* = tile.project(p.lon(), p.lat(), z, x, y, tile.EXTENT);
+        var parts: []const []const mvt.Point = &.{proj};
+        if (opts.cover_clip) |cc| parts = clipRunsOutsideCover(a, parts, cc);
+        var meta = base;
+        meta.display_priority = 24;
+        meta.display_plane = 0;
+        meta.display_category = 0;
+        meta.vg = 13010;
+        meta.bnd = 2;
+        meta.s57_json = ""; // the depth area answers the pick
+        meta.lnam = "";
+        meta.lnam_refs = "";
+        meta.safety = .{ .lo = run.lo, .hi = run.hi, .valdco = run.valdco };
+        try linestyle.drawPlainLine(a, parts, "DEPSC", 0.64 * instructions.PX_PER_MM, if (run.low_accuracy) .dashed else .solid, box, opts.detail, &meta, null, surf);
+    }
+}
+
+/// The runs of each feature (Cell.safety_runs), assembled once for all tiles
+/// of a bake.
+pub fn buildSafetyRuns(a: Allocator, cell: *const s57.Cell) ![]const []const s57.safety.Run {
+    const out = try a.alloc([]const s57.safety.Run, cell.features.len);
+    for (out, 0..) |*o, fi| o.* = if (cell.features[fi].prim == 3) try s57.safety.runs(a, cell.*, fi) else &.{};
+    return out;
 }
 
 /// Native S-52 fallback for SweptArea (SWPARE, objl 134). The S-101 Portrayal

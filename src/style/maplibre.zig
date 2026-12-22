@@ -257,6 +257,7 @@ pub const Options = struct {
 const SCtx = struct {
     fill_color: std.json.Value, // areas fill (SEABED01 depth shading)
     shallow: std.json.Value, // the SEABED01 shallow-water filter (DIAMOND1)
+    safety: std.json.Value, // the DEPARE03 safety contour filter
     line_color: std.json.Value,
     text_color: std.json.Value,
     halo: std.json.Value,
@@ -1028,6 +1029,7 @@ pub fn json(alloc: std.mem.Allocator, opts: Options) ![]u8 {
     const s = SCtx{
         .fill_color = try mariner.areasFillColor(b, &palette, &m),
         .shallow = try mariner.seabedShallowFilter(b, &m),
+        .safety = try mariner.safetyEdgeFilter(b, &m),
         .line_color = try mariner.lineColor(b, &palette),
         .text_color = try mariner.textColor(b, m.scheme, &palette),
         .halo = mariner.textHaloColor(b, m.scheme),
@@ -1148,6 +1150,14 @@ pub fn json(alloc: std.mem.Allocator, opts: Options) ![]u8 {
     // (the OpenCPN plugin re-walks the same runs natively via replay.zig).
     if (ls_parsed) |lsv| {
         for (scamin_buckets) |bkt| try linestyleLayers(js, &s, lsv, bkt, sprite_on);
+    }
+
+    // 4c. the safety contour (S-101 DEPARE03, priority 24): the tiles have each
+    // depth area edge with its range, and the filter shows those of the
+    // mariner's safety contour. Above the lines, under the point symbols.
+    for (scamin_buckets) |bkt| {
+        try lineLayer(js, &s, "safety_contour", "solid", .{ "all", s.safety, FILT_SOLID }, null, bkt);
+        try lineLayer(js, &s, "safety_contour", "dashed", .{ "all", s.safety, FILT_DASHED }, .{ 4, 3 }, bkt);
     }
 
     // 5. point symbols + soundings (sprite required) over the merged `point_symbols`
@@ -2251,6 +2261,20 @@ test "json: tile57/3 linestyle layers read per-style source-layers, constant ico
     try std.testing.expect(std.mem.indexOf(u8, out, "\"symbol-spacing\":64") != null);
     // The base line layers keep the plain `lines` source-layer.
     try std.testing.expect(std.mem.indexOf(u8, out, "\"id\":\"lines-solid\",\"type\":\"line\",\"source\":\"chart\",\"source-layer\":\"lines\"") != null);
+}
+
+test "json: the safety contour layers show the edges of the live safety contour" {
+    const a = std.testing.allocator;
+    const out = try json(a, .{ .scheme = "day", .colortables_json = "{\"day\":{\"DEPSC\":\"#4c5b63\"}}", .mariner = .{ .safety_contour = 7.5 } });
+    defer a.free(out);
+    const filter =
+        \\["any",["==",["get","valdco"],7.5],["all",["<",["coalesce",["get","safety_lo"],-1000000],7.5],[">=",["coalesce",["get","safety_hi"],-1000000],7.5]]]
+    ;
+    // One solid layer and one dashed layer, each with the test.
+    try std.testing.expectEqual(@as(usize, 2), std.mem.count(u8, out, filter));
+    try std.testing.expectEqual(@as(usize, 2), std.mem.count(u8, out, "\"source-layer\":\"safety_contour\""));
+    try std.testing.expect(std.mem.indexOf(u8, out, "\"id\":\"safety_contour-solid\"") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out, "\"id\":\"safety_contour-dashed\"") != null);
 }
 
 test "diff: a style nested too deep -> rebuild" {

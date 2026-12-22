@@ -80,6 +80,11 @@ fn metaFromProps(props: []const mvt.Prop) rs.FeatureMeta {
         .masked = propInt(props, "masked", 0) != 0,
         .date_start = propStr(props, "date_start"),
         .date_end = propStr(props, "date_end"),
+        .safety = if (propF64(props, "safety_hi")) |hi| .{
+            .lo = propF64(props, "safety_lo") orelse -std.math.inf(f64),
+            .hi = hi,
+            .valdco = propF64(props, "valdco"),
+        } else null,
     };
 }
 
@@ -133,6 +138,7 @@ pub fn replayTile(a: Allocator, surf: rs.Surface, layers: []const mvt.DecodedLay
     for (layers) |layer| {
         const is_areas = std.mem.startsWith(u8, layer.name, "areas");
         const is_patterns = std.mem.startsWith(u8, layer.name, "area_patterns");
+        const is_safety = std.mem.eql(u8, layer.name, "safety_contour");
         const is_lines = std.mem.startsWith(u8, layer.name, "lines");
         const is_points = std.mem.startsWith(u8, layer.name, "point_symbols");
         const is_soundings = std.mem.eql(u8, layer.name, "soundings");
@@ -153,6 +159,12 @@ pub fn replayTile(a: Allocator, surf: rs.Surface, layers: []const mvt.DecodedLay
                 const d1 = propF64(f.properties, "drval1");
                 const dr: ?rs.DepthRange = if (d1) |v| .{ .d1 = @floatCast(v), .d2 = @floatCast(propF64(f.properties, "drval2") orelse v) } else null;
                 try surf.fillArea(propStr(f.properties, "color_token"), f.parts, dr);
+            } else if (is_safety) {
+                // Without its range a line has no test, and a false safety
+                // contour is worse than none.
+                if (meta.safety == null) continue;
+                const dash: rs.Dash = if (std.mem.eql(u8, propStr(f.properties, "dash"), "solid")) .solid else .dashed;
+                try surf.strokeLine(propStr(f.properties, "color_token"), propF64(f.properties, "width_px") orelse 1, dash, f.parts, null);
             } else if (is_lines) {
                 // Complex (symbolised) linestyle: the bake stored the clipped run
                 // un-tessellated (tagged ls_style). Re-walk the period at the render

@@ -113,6 +113,24 @@ pub fn nationalFor(alts: []const NationalText, pref: []const u8) ?[]const u8 {
     return null;
 }
 
+/// The safety contour on one edge of a depth area (S-52 DEPARE), as data that
+/// a surface tests against the live safety contour of the mariner. s57.safety
+/// has the rule.
+pub const SafetyEdge = struct {
+    /// DRVAL1 of the shallow side in metres. Negative infinity for land.
+    lo: f64,
+    /// DRVAL1 of the deep side in metres.
+    hi: f64,
+    /// The value of the depth contour on the edge.
+    valdco: ?f64 = null,
+
+    /// True when the edge is the safety contour for the value `safety`.
+    pub fn shows(self: SafetyEdge, safety: f64) bool {
+        if (self.valdco) |v| if (v == safety) return true;
+        return self.lo < safety and safety <= self.hi;
+    }
+};
+
 pub const FeatureMeta = struct {
     display_priority: i64 = 0,
     /// S-101 DisplayPlane: 0 UnderRadar (default), 1 OverRadar. Outranks
@@ -152,6 +170,8 @@ pub const FeatureMeta = struct {
     // view can outline meta objects; the standard display never shows it (the
     // meta classes are filtered out entirely unless meta-bounds is on).
     masked: bool = false,
+    /// Set on a safety contour line: it shows only for a matching safety contour.
+    safety: ?SafetyEdge = null,
 };
 
 /// The render engine Surface vtable.
@@ -344,6 +364,16 @@ pub const Surface = struct {
         return self.vtable.store_complex_run.?(self.ptr, style, color, width_px, arc0, run);
     }
 };
+
+test "SafetyEdge: the contour value, or a safe side and an unsafe side" {
+    const t = std.testing;
+    const e = SafetyEdge{ .lo = 5.4, .hi = 9.1, .valdco = 12 };
+    for ([_]f64{ 5.5, 9.1, 12 }) |s| try t.expect(e.shows(s));
+    for ([_]f64{ 5, 5.4, 9.2, 11.9 }) |s| try t.expect(!e.shows(s));
+    const shore = SafetyEdge{ .lo = -std.math.inf(f64), .hi = 0 };
+    try t.expect(shore.shows(0));
+    try t.expect(!shore.shows(1));
+}
 
 test "effectiveSafety: next-deeper snap, never shallower, empty ladder" {
     const t = @import("std").testing;
