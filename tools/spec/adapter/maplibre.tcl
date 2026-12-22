@@ -7,6 +7,7 @@
 
 namespace eval adapter {}
 
+proc adapter::contract {} { return 1 }
 proc adapter::levels {} { adapter::_ml levels }
 proc adapter::fields {} { adapter::_ml fields }
 proc adapter::reset {} { adapter::_ml reset }

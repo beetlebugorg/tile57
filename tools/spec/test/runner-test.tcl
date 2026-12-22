@@ -121,5 +121,50 @@ file delete [file join $bad lib spec.tcl]
 lassign [Run $tmp --suite $bad] rc out err
 Check "a prelude file that is not there: one line, exit 2" {$rc == 2 && [llength [Lines $err]] == 1} "exit $rc: $err"
 
+# The exec adapter: the fake adapter program, and a mode that breaks the
+# contract.
+proc Exec {mode args} {
+    global here suite root tmp
+    set cmd "tclsh [file join $here fake-adapter.tcl] $mode"
+    Run $tmp --json --adapter "exec:$cmd" --build [file join $here fake-build.sh] \
+        --suite $suite --cells [file join $root bindings go testdata] {*}$args
+}
+
+# Messages JSON: the message of each result of a JSON report, in order.
+proc Messages {json} {
+    set out {}
+    foreach {- m} [regexp -all -inline {"message": "([^"]*)"} $json] { lappend out $m }
+    return $out
+}
+
+set cases [file join $here exec-cases.tcl]
+lassign [Exec "" $cases] rc out err
+set s [Statuses $out]
+Check "the fake adapter: 4 pass, 1 n/a" {$rc == 0 && [Count $s pass] == 4 && [Count $s na] == 1} "exit $rc, $s: $err"
+
+lassign [Exec contract2 $cases] rc out err
+set m [lsort -unique [Messages $out]]
+Check "contract 2 fails each case" {$rc == 1 && [Count [Statuses $out] fail] == 5 && $m eq [list "the adapter has contract 2: the suite needs contract 1"]} "exit $rc, $m"
+
+# The first case of exec-cases.tcl asks display; the rest of the file
+# fails with the stop.
+set t0 [clock milliseconds]
+lassign [Exec mute --timeout 1 $cases] rc out err
+set ms [expr {[clock milliseconds] - $t0}]
+set s [Statuses $out]
+set m [Messages $out]
+Check "no response fails the case after the time limit" {$rc == 1 && [lindex $s 0] eq "fail" && [lindex $m 0] eq "the adapter program gave no response in 1 s" && $ms < 10000} "exit $rc, $s, $m, $ms ms"
+Check "after no response, each later case fails" {[Count $s fail] == 5 && [lsort -unique [lrange $m 1 end]] eq [list "the adapter program stopped"]} "$s, $m"
+
+lassign [Exec exit $cases] rc out err
+set s [Statuses $out]
+set m [Messages $out]
+Check "a program that exits fails the case" {$rc == 1 && [lindex $s 0] eq "fail" && [lindex $m 0] eq "the adapter program stopped"} "exit $rc, $s, $m"
+Check "after the exit, each later case fails" {[Count $s fail] == 5 && [lsort -unique [lrange $m 1 end]] eq [list "the adapter program stopped"]} "$s, $m"
+
+lassign [Exec exit $cases $cases] rc out err
+set s [Statuses $out]
+Check "the next file starts the program again" {[lrange $s 5 end] eq [lrange $s 0 4]} "$s"
+
 file delete -force $tmp
 exit $failed

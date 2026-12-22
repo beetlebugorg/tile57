@@ -24,6 +24,11 @@ namespace eval adapter {
     }
 }
 
+# contract: the number of the adapter contract (ADAPTER.md of the suite).
+proc adapter::contract {} {
+    return 1
+}
+
 # levels: the levels that this adapter answers, and the extra question
 # "ids" (the features by ID).
 proc adapter::levels {} {
