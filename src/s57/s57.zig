@@ -718,7 +718,8 @@ pub const Cell = struct {
     /// cell); empty for cells whose features carry no FOID. Last-wins on duplicate FOID,
     /// matching the update-merge index.
     foid_index: std.AutoHashMapUnmanaged(u64, usize) = .{},
-    /// Per-feature area representative (label) point, indexed by feature index; built
+    /// Per-feature anchor, indexed by feature index: the representative (label) point
+    /// of an area, or the middle of a line. Built
     /// once per cell by the baker (scene.buildLabelCache) so the per-tile emit reuses
     /// it instead of re-running the pole-of-inaccessibility (polylabel) search for every
     /// tile a feature touches — the dominant bake cost. null = not built (the live
