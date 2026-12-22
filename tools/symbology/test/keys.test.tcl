@@ -154,16 +154,22 @@ test keys-2.4 {a command of onescape runs before the other steps} -body {
 
 test keys-3.1 {a letter or a digit in a list changes only the item} -body {
     set bad {}
+    set items {}
     foreach c [split abcdefghijklmnopqrstuvwxyz0123456789 {}] {
         set before [dict remove [symbology::state] item route status]
         symbology::browse::focus
+        # The pause of the type-ahead is in system time, and the clock of
+        # the test is virtual, so each key starts a new text here.
+        set symbology::grid::S([paths::list symbols],typedAt) 0
         keys::key $c
         keys::settle
+        dict set items [string index [symbology::state::get item] 0] 1
         if {[dict remove [symbology::state] item route status] ne $before
                 || ![string match [paths::list symbols].* [focus]]} {lappend bad $c}
     }
-    set bad
-} -cleanup keys::start -result {}
+    # The items start with many letters, so the keys did the type-ahead.
+    list $bad [expr {[dict size $items] > 15}]
+} -cleanup keys::start -result {{} 1}
 
 test keys-3.2 {the punctuation keys do not type in a list, and they work there} -body {
     keys::key slash
