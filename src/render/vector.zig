@@ -640,7 +640,7 @@ pub const VectorSurface = struct {
 
     fn beginFeature(ctx: *anyopaque, meta: *const rs.FeatureMeta) rs.Error!void {
         const self = sp(ctx);
-        self.cur = meta.*;
+        self.cur = resolve.liveMeta(meta, self.settings);
         // Everything but SCAMIN: evaluate at GATE_ZOOM so SCAMIN always passes.
         self.cur_visible = resolve.visible(meta, null, GATE_ZOOM, self.settings);
     }

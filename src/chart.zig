@@ -251,6 +251,7 @@ const CellBackend = struct {
     portrayal_plain: ?[]const ?[]const u8 = null, // PlainBoundaries variant (areas)
     portrayal_simplified: ?[]const ?[]const u8 = null, // SimplifiedSymbols variant (points)
     portrayal_lights: ?[]const ?[]const u8 = null, // FullLightLines variant (sectored lights)
+    dangers: ?[]const s57.danger.Entry = null, // the results of the danger rules
     portrayal_national: []const scene.LangStreams = &.{}, // one pass per national language
     portray_arena: ?*std.heap.ArenaAllocator = null,
     coverage: []const []const []const s57.LonLat = &.{}, // M_COVR (in portray_arena)
@@ -289,6 +290,7 @@ fn cellRef(cb: *CellBackend) scene.CellRef {
         .portrayal_plain = cb.portrayal_plain,
         .portrayal_simplified = cb.portrayal_simplified,
         .portrayal_lights = cb.portrayal_lights,
+        .dangers = cb.dangers,
         .portrayal_national = cb.portrayal_national,
         .geo = cb.geo,
         .geo_world = cb.geo_world,
@@ -313,6 +315,7 @@ const LazyCell = struct {
     portrayal_plain: ?[]const ?[]const u8 = null,
     portrayal_simplified: ?[]const ?[]const u8 = null,
     portrayal_lights: ?[]const ?[]const u8 = null,
+    dangers: ?[]const s57.danger.Entry = null, // the results of the danger rules
     portrayal_national: []const scene.LangStreams = &.{},
     arena: ?*std.heap.ArenaAllocator = null,
     tick: u64 = 0, // LRU: last tile that used this cell
@@ -642,6 +645,7 @@ fn lazyEnsureLoaded(ls: *LazySource, lc: *LazyCell) void {
             lc.portrayal_plain = cp.plain;
             lc.portrayal_simplified = cp.simplified;
             lc.portrayal_lights = cp.lights;
+            lc.dangers = cp.dangers;
             lc.portrayal_national = nationalPasses(p.allocator(), cp.national);
             lc.arena = p;
         } else |_| {
@@ -672,6 +676,7 @@ fn lazyUnload(lc: *LazyCell) void {
     lc.portrayal_plain = null;
     lc.portrayal_simplified = null;
     lc.portrayal_lights = null;
+    lc.dangers = null;
     lc.portrayal_national = &.{};
     if (lc.arena) |p| {
         p.deinit();
@@ -815,6 +820,7 @@ fn buildCellBackend(base: []const u8, updates: []const []const u8, dir: []const 
         cb.portrayal_plain = cp.plain;
         cb.portrayal_simplified = cp.simplified;
         cb.portrayal_lights = cp.lights;
+        cb.dangers = cp.dangers;
         cb.portrayal_national = nationalPasses(pa.allocator(), cp.national);
     } else |_| {}
     // Assemble geometry + its projection + per-feature bboxes ONCE (the baker's
@@ -3187,6 +3193,7 @@ pub const Chart = struct {
                     .portrayal_plain = cb.portrayal_plain,
                     .portrayal_simplified = cb.portrayal_simplified,
                     .portrayal_lights = cb.portrayal_lights,
+                    .dangers = cb.dangers,
                     .portrayal_national = cb.portrayal_national,
                 }};
                 return scene.generateView(&ps, a, gpa, &one, lon, lat, zoom, self.pick_attrs) catch error.TileGen;
@@ -3464,6 +3471,7 @@ pub const Chart = struct {
                     .portrayal_plain = cb2.portrayal_plain,
                     .portrayal_simplified = cb2.portrayal_simplified,
                     .portrayal_lights = cb2.portrayal_lights,
+                    .dangers = cb2.dangers,
                     .portrayal_national = cb2.portrayal_national,
                     .geo = cb2.geo,
                     .geo_world = cb2.geo_world,
@@ -3697,6 +3705,7 @@ pub const Chart = struct {
                         .portrayal_plain = cb2.portrayal_plain,
                         .portrayal_simplified = cb2.portrayal_simplified,
                         .portrayal_lights = cb2.portrayal_lights,
+                        .dangers = cb2.dangers,
                         .portrayal_national = cb2.portrayal_national,
                     }};
                     scene.appendTile(surf, a, &one, z, qt.tx, qt.ty, self.pick_attrs) catch continue;
@@ -3752,6 +3761,7 @@ pub const Chart = struct {
                     .portrayal_plain = cb.portrayal_plain,
                     .portrayal_simplified = cb.portrayal_simplified,
                     .portrayal_lights = cb.portrayal_lights,
+                    .dangers = cb.dangers,
                     .portrayal_national = cb.portrayal_national,
                 }};
                 return scene.generateView(&as, a, gpa, &one, lon, lat, zoom, self.pick_attrs) catch error.TileGen;
@@ -4428,6 +4438,7 @@ const BakeWork = struct {
         var portrayal_plain: ?[]const ?[]const u8 = null;
         var portrayal_simplified: ?[]const ?[]const u8 = null;
         var portrayal_lights: ?[]const ?[]const u8 = null;
+        var dangers: ?[]const s57.danger.Entry = null;
         var portrayal_national: []const scene.LangStreams = &.{};
         var geo: ?scene.GeoParts = null;
         var geo_world: ?scene.GeoWorld = null;
@@ -4440,6 +4451,7 @@ const BakeWork = struct {
                 portrayal_plain = cp.plain;
                 portrayal_simplified = cp.simplified;
                 portrayal_lights = cp.lights;
+                dangers = cp.dangers;
                 portrayal_national = nationalPasses(p.allocator(), cp.national);
             } else |_| {}
             // Build the geometry cache for EVERY cell, unconditionally.
@@ -4480,7 +4492,7 @@ const BakeWork = struct {
         // Sector-figure reach (exact, from the portrayal streams): buildTileMap
         // addresses the neighbouring tiles the cell's light legs/arcs cross.
         const lr = scene.collectLightReach(&cell, portrayal);
-        c.outs[i] = .{ .cell = cell, .portrayal = portrayal, .portrayal_plain = portrayal_plain, .portrayal_simplified = portrayal_simplified, .portrayal_lights = portrayal_lights, .portrayal_national = portrayal_national, .geo = geo, .geo_world = geo_world, .feat_bbox = feat_bbox, .bounds = b, .cscl = cscl, .coverage = coverage, .scamins = scamins, .light_bbox = lr.bbox, .light_range_m = lr.range_m };
+        c.outs[i] = .{ .cell = cell, .portrayal = portrayal, .portrayal_plain = portrayal_plain, .portrayal_simplified = portrayal_simplified, .portrayal_lights = portrayal_lights, .dangers = dangers, .portrayal_national = portrayal_national, .geo = geo, .geo_world = geo_world, .feat_bbox = feat_bbox, .bounds = b, .cscl = cscl, .coverage = coverage, .scamins = scamins, .light_bbox = lr.bbox, .light_range_m = lr.range_m };
         c.arenas[i] = pa;
     }
 };

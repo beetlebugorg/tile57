@@ -604,7 +604,7 @@ pub const GpuSurface = struct {
     fn beginScene(_: *anyopaque, _: u8) rs.Error!void {}
 
     fn beginFeature(ctx: *anyopaque, meta: *const rs.FeatureMeta) rs.Error!void {
-        sp(ctx).cur = meta.*;
+        sp(ctx).cur = resolve.liveMeta(meta, sp(ctx).settings);
     }
 
     fn endFeature(_: *anyopaque) rs.Error!void {}

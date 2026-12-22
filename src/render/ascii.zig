@@ -239,7 +239,7 @@ pub const AsciiSurface = struct {
 
     fn beginFeature(ctx: *anyopaque, meta: *const rs.FeatureMeta) rs.Error!void {
         const self = sp(ctx);
-        self.cur = meta.*;
+        self.cur = resolve.liveMeta(meta, self.settings);
         // Category / viewing-group / SCAMIN gates apply per feature, exactly
         // like the pixel surface.
         self.cur_visible = resolve.visible(meta, null, self.zoom, self.settings) and

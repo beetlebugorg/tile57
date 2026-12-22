@@ -29,6 +29,7 @@ extern size_t tgp_colocated(size_t i, size_t *out, size_t max);
 extern unsigned int tgp_edge(size_t i, size_t *next, int *forward);
 extern size_t tgp_edge_features(unsigned int rcid, size_t *out, size_t max);
 extern int tgp_edge_quality(unsigned int rcid);
+extern int tgp_danger_settings(size_t i, double *contour, double *depth, int *shallow);
 extern size_t tgp_assoc_features(size_t i, const char *assoc, size_t assoc_len,
                                  const char *role, size_t role_len,
                                  size_t *out, size_t max);
@@ -1031,6 +1032,25 @@ static int lp_edge_quality(lua_State *L) {
     lua_pushstring(L, v);
     return 1;
 }
+/* _HostDangerSettings(featureID): SafetyContour, SafetyDepth, and
+ * ShallowWaterDangers of the feature in a danger pass, as encoded values. With
+ * no argument: whether the pass is a danger pass. */
+static int lp_danger_settings(lua_State *L) {
+    double contour = 0, depth = 0;
+    int shallow = 0;
+    if (lua_isnoneornil(L, 1)) {
+        lua_pushboolean(L, tgp_danger_settings(0, &contour, &depth, &shallow));
+        return 1;
+    }
+    if (!tgp_danger_settings(check_fid(L, 1), &contour, &depth, &shallow)) return 0;
+    char num[64];
+    snprintf(num, sizeof num, "%.10g", contour);
+    lua_pushstring(L, num);
+    snprintf(num, sizeof num, "%.10g", depth);
+    lua_pushstring(L, num);
+    lua_pushstring(L, shallow ? "true" : "false");
+    return 3;
+}
 /* HostSpatialGetAssociatedFeatureIDs(spatialID): for a POINT spatial ("<fid>#P"),
  * return the feature IDs co-located with <fid> so LightFlareAndDescription's
  * co-located-light rule (the 45-degree flare — an S-101 portrayal DEFAULT; S-65
@@ -1295,6 +1315,7 @@ int tg_portray_run(const char *dir, size_t dir_len, const tg_portray_ctx *ctx) {
     lua_register(L, "HostFeatureGetComplexAttributeCount", lp_feature_complex_count);
     lua_register(L, "_HostFeatureEdges", lp_feature_edges);
     lua_register(L, "_HostEdgeQuality", lp_edge_quality);
+    lua_register(L, "_HostDangerSettings", lp_danger_settings);
     lua_register(L, "HostPortrayalEmit", l_true);
     lua_register(L, "HostDebuggerEntry", l_debug_entry);
     lua_register(L, "tg_store", lp_store);
@@ -1447,6 +1468,15 @@ int tg_portray_run(const char *dir, size_t dir_len, const tg_portray_ctx *ctx) {
         "    else run[#run + 1] = id end\n"
         "  end\n"
         "  if #run > 0 then PortrayalMain(run) end\n"
+        /* A danger pass gives each feature its own settings. */
+        "elseif _HostDangerSettings() then\n"
+        "  for _, id in ipairs(HostGetFeatureIDs()) do\n"
+        "    local contour, depth, shallow = _HostDangerSettings(id)\n"
+        "    PortrayalSetContextParameter('SafetyContour', contour)\n"
+        "    PortrayalSetContextParameter('SafetyDepth', depth)\n"
+        "    PortrayalSetContextParameter('ShallowWaterDangers', shallow)\n"
+        "    PortrayalMain({id})\n"
+        "  end\n"
         "else\n"
         "  PortrayalMain()\n"
         "end\n";

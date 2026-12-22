@@ -145,11 +145,9 @@ pub fn seabedShallow(d: rs.DepthRange, m: *const Settings) bool {
 
 /// S-52 §10.3.4 display-category gate — mirrors mariner.categoryFilter:
 /// the effective category is the feature's `cat` (0 base / 1 standard /
-/// 2 other; null defaults to standard, like the style's coalesce), except
-/// ISODGR01 which rides the isolated-dangers-shallow toggle instead of its
-/// baked category. The data-quality overlay is shown iff the overlay is on
+/// 2 other; null defaults to standard, like the style's coalesce). The data-quality overlay is shown iff the overlay is on
 /// (then regardless of category), hidden otherwise.
-pub fn categoryVisible(cat: ?i64, class: []const u8, symbol_name: ?[]const u8, m: *const Settings) bool {
+pub fn categoryVisible(cat: ?i64, class: []const u8, m: *const Settings) bool {
     if (mariner.isDataQuality(class)) return m.data_quality;
     // Meta-object boundaries (mirrors mariner.commonChartFilters): hidden unless
     // the meta-bounds inspection view is on; when on, category still applies.
@@ -164,11 +162,7 @@ pub fn categoryVisible(cat: ?i64, class: []const u8, symbol_name: ?[]const u8, m
     if (std.mem.eql(u8, class, "SOUNDG")) {
         if (m.show_soundings) |on| return on;
     }
-    var c = cat orelse 1;
-    if (symbol_name) |sn| {
-        if (std.mem.eql(u8, sn, "ISODGR01")) c = if (m.show_isolated_dangers_shallow) 1 else 0;
-    }
-    return switch (c) {
+    return switch (cat orelse 1) {
         0 => m.display_base,
         1 => m.display_standard,
         2 => m.display_other,
@@ -223,11 +217,31 @@ pub fn textGroupVisible(group: i64, m: *const Settings) bool {
     return m.text_other;
 }
 
+/// `meta` as the settings show it. A danger with no data for the safety contour
+/// takes the gates of an isolated danger in safe water (UDWHAZ05): Display Base,
+/// viewing group 14010, and no SCAMIN. Each other feature stays as it is. A
+/// surface keeps this meta, because a host tests the category and the SCAMIN
+/// again.
+pub fn liveMeta(meta: *const rs.FeatureMeta, m: *const Settings) rs.FeatureMeta {
+    var out = meta.*;
+    if (meta.danger) |d| if (d.mustShow(m.safety_contour)) {
+        out.danger = .{ .kind = .fixed };
+        out.display_category = 0;
+        out.vg = mariner.VG_ISOLATED_DANGER;
+        out.scamin = null;
+    };
+    return out;
+}
+
 /// Combined per-feature gate for pixel surfaces: display category + viewing
 /// group + SCAMIN at the scene zoom. `symbol_name` is the symbol about to be
-/// drawn (null for fills/lines/text) — only consulted for the ISODGR01 case.
+/// drawn (null for fills/lines/text). No gate reads it.
 pub fn visible(meta: *const rs.FeatureMeta, symbol_name: ?[]const u8, zoom: f64, m: *const Settings) bool {
-    if (!categoryVisible(meta.display_category, meta.class, symbol_name, m)) return false;
+    if (meta.danger) |d| {
+        if (!d.shows(m.safety_contour, m.safety_depth, m.show_isolated_dangers_shallow)) return false;
+        if (d.mustShow(m.safety_contour)) return visible(&liveMeta(meta, m), symbol_name, zoom, m);
+    }
+    if (!categoryVisible(meta.display_category, meta.class, m)) return false;
     if (!viewingGroupVisible(meta.vg, m.viewing_groups_off)) return false;
     if (meta.safety) |e| if (!e.shows(m.safety_contour)) return false;
     if (!m.ignore_scamin and !scaminVisible(meta.scamin, zoom)) return false;
@@ -289,20 +303,20 @@ test "soundings ride their own switch, not the OTHER category" {
     // The everyday ECDIS setting: STANDARD category, soundings ON. Before the switch existed a
     // host had to turn OTHER on for this, and got the seabed/cables/clutter with it.
     const std_plus_soundings = Settings{ .display_other = false, .show_soundings = true };
-    try std.testing.expect(categoryVisible(2, "SOUNDG", null, &std_plus_soundings));
-    try std.testing.expect(!categoryVisible(2, "OBSTRN", null, &std_plus_soundings)); // rest of OTHER stays off
-    try std.testing.expect(categoryVisible(1, "DEPCNT", null, &std_plus_soundings)); // standard unaffected
+    try std.testing.expect(categoryVisible(2, "SOUNDG", &std_plus_soundings));
+    try std.testing.expect(!categoryVisible(2, "OBSTRN", &std_plus_soundings)); // rest of OTHER stays off
+    try std.testing.expect(categoryVisible(1, "DEPCNT", &std_plus_soundings)); // standard unaffected
 
     // ...and the reverse: the whole OTHER category on, but soundings explicitly off.
     const other_no_soundings = Settings{ .display_other = true, .show_soundings = false };
-    try std.testing.expect(!categoryVisible(2, "SOUNDG", null, &other_no_soundings));
-    try std.testing.expect(categoryVisible(2, "OBSTRN", null, &other_no_soundings));
+    try std.testing.expect(!categoryVisible(2, "SOUNDG", &other_no_soundings));
+    try std.testing.expect(categoryVisible(2, "OBSTRN", &other_no_soundings));
 
     // null (a host that never set it) = the old behaviour: soundings follow the category.
     const legacy_std = Settings{ .display_other = false };
     const legacy_other = Settings{ .display_other = true };
-    try std.testing.expect(!categoryVisible(2, "SOUNDG", null, &legacy_std));
-    try std.testing.expect(categoryVisible(2, "SOUNDG", null, &legacy_other));
+    try std.testing.expect(!categoryVisible(2, "SOUNDG", &legacy_std));
+    try std.testing.expect(categoryVisible(2, "SOUNDG", &legacy_other));
 }
 
 test "seabedToken mirrors mariner.seabedTokenExpr" {
@@ -386,25 +400,18 @@ test "seabedShallow agrees with mariner.seabedShallowFilter" {
 
 test "categoryVisible mirrors mariner.categoryFilter" {
     const def = Settings{}; // base+standard on, other off, no overlays
-    try std.testing.expect(categoryVisible(0, "DEPARE", null, &def));
-    try std.testing.expect(categoryVisible(1, "DEPARE", null, &def));
-    try std.testing.expect(!categoryVisible(2, "DEPARE", null, &def));
-    try std.testing.expect(categoryVisible(null, "DEPARE", null, &def)); // null -> standard
+    try std.testing.expect(categoryVisible(0, "DEPARE", &def));
+    try std.testing.expect(categoryVisible(1, "DEPARE", &def));
+    try std.testing.expect(!categoryVisible(2, "DEPARE", &def));
+    try std.testing.expect(categoryVisible(null, "DEPARE", &def)); // null -> standard
     // M_QUAL: data-quality overlay only.
-    try std.testing.expect(!categoryVisible(0, "M_QUAL", null, &def));
+    try std.testing.expect(!categoryVisible(0, "M_QUAL", &def));
     const dq = Settings{ .data_quality = true };
-    try std.testing.expect(categoryVisible(2, "M_QUAL", null, &dq)); // shown regardless of cat
+    try std.testing.expect(categoryVisible(2, "M_QUAL", &dq)); // shown regardless of cat
     // The same feature under S-101, which names it QualityOfBathymetricData.
-    try std.testing.expect(!categoryVisible(0, "QualityOfBathymetricData", null, &def));
-    try std.testing.expect(!categoryVisible(2, "QualityOfBathymetricData", null, &def));
-    try std.testing.expect(categoryVisible(2, "QualityOfBathymetricData", null, &dq));
-    // ISODGR01 rides its own toggle: off -> cat 0 (base on -> visible);
-    // base ALSO off -> hidden; toggle on -> cat 1 (standard).
-    try std.testing.expect(categoryVisible(2, "UWTROC", "ISODGR01", &def));
-    const no_base = Settings{ .display_base = false };
-    try std.testing.expect(!categoryVisible(2, "UWTROC", "ISODGR01", &no_base));
-    const iso = Settings{ .display_base = false, .show_isolated_dangers_shallow = true };
-    try std.testing.expect(categoryVisible(2, "UWTROC", "ISODGR01", &iso));
+    try std.testing.expect(!categoryVisible(0, "QualityOfBathymetricData", &def));
+    try std.testing.expect(!categoryVisible(2, "QualityOfBathymetricData", &def));
+    try std.testing.expect(categoryVisible(2, "QualityOfBathymetricData", &dq));
 }
 
 // Evaluates the operators that mariner.categoryFilter emits, with the rules of
@@ -419,6 +426,15 @@ fn evalFilter(e: std.json.Value, props: *const std.json.ObjectMap) error{Unknown
     if (eql(u8, op, "!")) return .{ .bool = !(try evalFilter(x[1], props)).bool };
     if (eql(u8, op, "==")) return .{ .bool = sameValue(try evalFilter(x[1], props), try evalFilter(x[2], props)) };
     if (eql(u8, op, "!=")) return .{ .bool = !sameValue(try evalFilter(x[1], props), try evalFilter(x[2], props)) };
+    if (eql(u8, op, ">")) return .{ .bool = number(try evalFilter(x[1], props)) > number(try evalFilter(x[2], props)) };
+    if (eql(u8, op, "<=")) return .{ .bool = number(try evalFilter(x[1], props)) <= number(try evalFilter(x[2], props)) };
+    if (eql(u8, op, ">=")) return .{ .bool = number(try evalFilter(x[1], props)) >= number(try evalFilter(x[2], props)) };
+    if (eql(u8, op, "has")) return .{ .bool = props.contains(x[1].string) };
+    if (eql(u8, op, "match")) { // a match with a list of labels
+        const needle = try evalFilter(x[1], props);
+        for (x[2].array.items) |v| if (sameValue(needle, v)) return x[3];
+        return x[4];
+    }
     if (eql(u8, op, "all") or eql(u8, op, "any")) {
         const stop = eql(u8, op, "any");
         for (x[1..]) |arg| if ((try evalFilter(arg, props)).bool == stop) return .{ .bool = stop };
@@ -442,6 +458,16 @@ fn evalFilter(e: std.json.Value, props: *const std.json.ObjectMap) error{Unknown
         return .{ .bool = false };
     }
     return error.UnknownOperator;
+}
+
+/// The number of a value of a filter. NaN for another value.
+fn number(v: std.json.Value) f64 {
+    return switch (v) {
+        .integer => |n| @floatFromInt(n),
+        .float => |f| f,
+        .number_string => |s| std.fmt.parseFloat(f64, s) catch std.math.nan(f64),
+        else => std.math.nan(f64),
+    };
 }
 
 fn sameValue(l: std.json.Value, r: std.json.Value) bool {
@@ -479,11 +505,60 @@ test "categoryFilter gives the result of categoryVisible for each soundings swit
 
             const style_shows = (try evalFilter(filter, &props)).bool;
             errdefer std.debug.print("class={s} cat={?d} cats={b:0>3} switch={?} quality={}\n", .{ class, cat, cats, switch_value, quality });
-            try std.testing.expectEqual(categoryVisible(cat, class, null, &m), style_shows);
+            try std.testing.expectEqual(categoryVisible(cat, class, &m), style_shows);
             if (std.mem.eql(u8, class, "SOUNDG")) {
                 if (switch_value) |on| try std.testing.expectEqual(on, style_shows);
             }
         };
+    };
+}
+
+test "the filters of the dangers give the results of Danger" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const depths = [_]f64{ -2, 0, 4.9, 5, 5.1, 12.8, 30, 40 };
+    for (depths) |contour| for ([_]f64{ 0, 5, 30 }) |safety_depth| for ([_]bool{ false, true }) |shallow| {
+        const m = Settings{ .safety_contour = contour, .safety_depth = safety_depth, .show_isolated_dangers_shallow = shallow };
+        const marks = try mariner.dangerFilter(.{ .a = a }, &m);
+        const must = try mariner.dangerMustShow(.{ .a = a }, &m);
+        for (depths) |depth| for ([_]?f64{ null, -1, 0, 5, 20 }) |water| for ([_]?bool{ null, false, true }) |deep| {
+            var n: usize = 0;
+            for ([_]rs.Danger.Kind{ .fixed, .normal, .isolated, .shallow }) |kind| {
+                const d = rs.Danger{ .kind = kind, .depth = depth, .water = water orelse std.math.inf(f64), .deep = deep };
+                var props: std.json.ObjectMap = .empty;
+                try props.put(a, "class", .{ .string = "WRECKS" });
+                try props.put(a, "danger", .{ .integer = @backingInt(kind) });
+                try props.put(a, "danger_lo", .{ .float = depth });
+                if (water) |w| try props.put(a, "danger_hi", .{ .float = w });
+                if (deep) |v| try props.put(a, "danger_deep", .{ .integer = @intFromBool(v) });
+                const shows = d.shows(contour, safety_depth, shallow);
+                try std.testing.expectEqual(shows, (try evalFilter(marks, &props)).bool);
+                try std.testing.expect(!(try evalFilter(must, &props)).bool);
+                if (kind != .fixed) n += @intFromBool(shows);
+            }
+            // Each setting has the marks of one result.
+            try std.testing.expect(n == 1 or (deep != null and n == 0));
+        };
+        // A tile with no results: the depth is in the symbol, in the digits, or nowhere.
+        for (depths) |depth| for ([_]?[]const u8{ "danger_depth", "depth", null }) |key| {
+            const d = rs.Danger{ .kind = .unknown, .depth = if (key != null) depth else -std.math.inf(f64) };
+            var props: std.json.ObjectMap = .empty;
+            try props.put(a, "class", .{ .string = "UWTROC" });
+            if (key) |k| try props.put(a, k, .{ .float = depth });
+            try std.testing.expect((try evalFilter(marks, &props)).bool);
+            try std.testing.expectEqual(d.mustShow(contour), (try evalFilter(must, &props)).bool);
+            const base = Settings{ .safety_contour = contour, .display_standard = false };
+            const meta = rs.FeatureMeta{ .class = "UWTROC", .display_category = 2, .vg = 34050, .scamin = 10000, .danger = d };
+            try std.testing.expectEqual(d.mustShow(contour), visible(&meta, "DANGER01", 5, &base));
+            // The callout beside the danger keeps its gates.
+            try props.put(a, "symbol_name", .{ .string = "INFORM01" });
+            try std.testing.expect(!(try evalFilter(must, &props)).bool);
+        };
+        var other: std.json.ObjectMap = .empty;
+        try other.put(a, "class", .{ .string = "BOYLAT" });
+        try std.testing.expect((try evalFilter(marks, &other)).bool);
+        try std.testing.expect(!(try evalFilter(must, &other)).bool);
     };
 }
 

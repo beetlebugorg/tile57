@@ -134,26 +134,21 @@ test dbg-hidden-soundings-and-meta-objects {
     equal [unit::column [dbg::model rows $f {display_other 1}] hidden] {{Hidden: the limits of meta objects are off.}}
 }
 
-# The engine gives ISODGR01 its own category (categoryVisible of the
-# engine): Standard with the shallow water dangers on, and Base with them
-# off. The other symbols keep the category of their group.
+# ISODGR01 has the category of its viewing group, as each other symbol: Base in
+# safe water (14010), and Standard in unsafe water (24020).
 test dbg-hidden-isolated-danger {
-    set f [unit::feature OBSTRN Obstruction "ViewingGroup:34051;PointInstruction:ISODGR01;PointInstruction:DANGER01" \
-        {{symbol ISODGR01 {} 1} {symbol DANGER01 {} 2}} {}]
     set hidden [list {f mariner} {unit::column [dbg::model rows $f $mariner] hidden} ::]
-    set other "Hidden: the Other display is off."
-    # On, with no Standard display: the engine draws no ISODGR01.
-    equal [apply $hidden $f {show_isolated_dangers_shallow 1 display_standard 0 display_other 1}] \
-        {{Hidden: the Standard display is off. ISODGR01 is in it while the shallow water dangers are on.} {}}
-    # On, with no Base display: the engine draws ISODGR01.
-    equal [apply $hidden $f {show_isolated_dangers_shallow 1 display_base 0}] [list {} $other]
-    # Off: the Base display shows it, and the Standard display does not.
-    equal [apply $hidden $f {display_standard 0}] [list {} $other]
-    equal [apply $hidden $f {display_base 0 display_other 1}] \
-        {{Hidden: the Base display is off. ISODGR01 is in it while the shallow water dangers are off.} {}}
-    # The rule is for a symbol only, and the text groups stay.
-    set f [unit::feature OBSTRN Obstruction "ViewingGroup:34051;TextInstruction:ISODGR01" {{text ISODGR01 CHBLK 1}} {}]
-    equal [unit::column [dbg::model rows $f {display_base 0 display_other 1}] hidden] {{}}
+    foreach {vg category mariner} {
+        14010 Base {display_base 0}
+        24020 Standard {display_standard 0}
+    } {
+        set f [unit::feature OBSTRN Obstruction "ViewingGroup:$vg;PointInstruction:ISODGR01" {{symbol ISODGR01 {} 1}} {}]
+        foreach shallow {0 1} {
+            equal [apply $hidden $f [dict merge [dict create show_isolated_dangers_shallow $shallow] $mariner]] \
+                [list "Hidden: the $category display is off."]
+            equal [apply $hidden $f [dict create show_isolated_dangers_shallow $shallow]] {{}}
+        }
+    }
 }
 
 test dbg-a-feature-with-no-rule-says-why {

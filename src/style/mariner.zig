@@ -408,6 +408,71 @@ pub fn safetyEdgeFilter(b: B, m: *const Settings) !Value {
     });
 }
 
+/// The viewing group of an isolated danger in safe water (S-101 UDWHAZ05).
+pub const VG_ISOLATED_DANGER: i32 = 14010;
+
+// The marks of a danger show only for the settings of their result: `danger` is
+// 1 for a danger below the safety contour or in unsafe water, 2 for one in safe
+// water, and 3 for one in unsafe water when the mariner shows these. The marks
+// with `danger_deep` are for one side of the safety depth too. A feature with no
+// `danger`, or with 0, always passes. The engine twin is Danger.shows in
+// render/surface.zig; keep the two in step.
+pub fn dangerFilter(b: B, m: *const Settings) !Value {
+    const contour = try b.flt(m.safety_contour);
+    const water = try b.coalesce(try b.get("danger_hi"), b.int(1_000_000));
+    const unsafe = if (m.show_isolated_dangers_shallow)
+        try b.arr(&.{ b.s("case"), try b.arr(&.{ b.s(">="), water, b.int(0) }), b.int(3), b.int(1) })
+    else
+        b.int(1);
+    const result = try b.arr(&.{
+        b.s("case"),
+        try b.arr(&.{ b.s(">"), try b.coalesce(try b.get("danger_lo"), b.int(-1_000_000)), contour }),
+        b.int(1),
+        try b.arr(&.{ b.s(">="), water, contour }),
+        b.int(2),
+        unsafe,
+    });
+    const below = try b.arr(&.{
+        b.s("case"),
+        try b.arr(&.{ b.s(">"), try b.coalesce(try b.get("danger_lo"), b.int(-1_000_000)), try b.flt(m.safety_depth) }),
+        b.int(1),
+        b.int(0),
+    });
+    return b.arr(&.{
+        b.s("any"),
+        try b.arr(&.{ b.s("=="), try b.coalesce(try b.get("danger"), b.int(0)), b.int(0) }),
+        try b.arr(&.{
+            b.s("all"),
+            try b.arr(&.{ b.s("=="), try b.get("danger"), result }),
+            try b.arr(&.{
+                b.s("any"),
+                try b.arr(&.{ b.s("!"), try b.arr(&.{ b.s("has"), b.s("danger_deep") }) }),
+                try b.arr(&.{ b.s("=="), try b.get("danger_deep"), below }),
+            }),
+        }),
+    });
+}
+
+// A danger of a tile that is older than tile57/4: the tile has no `danger`, so it
+// cannot tell an isolated danger from another one. Its marks then pass the gates
+// that hide an object, for each depth not below the safety contour and for no
+// depth. The engine twin is Danger.mustShow in render/surface.zig.
+pub fn dangerMustShow(b: B, m: *const Settings) !Value {
+    const depth = try b.coalesce(try b.get("danger_depth"), try b.coalesce(try b.get("depth"), b.int(-1_000_000)));
+    const classes = try b.arr(&.{ b.s("OBSTRN"), b.s("WRECKS"), b.s("UWTROC"), b.s("Obstruction"), b.s("Wreck"), b.s("UnderwaterAwashRock") });
+    return b.arr(&.{
+        b.s("all"),
+        try b.arr(&.{ b.s("match"), try b.coalesce(try b.get("class"), b.s("")), classes, b.boolean(true), b.boolean(false) }),
+        try b.arr(&.{ b.s("!"), try b.arr(&.{ b.s("has"), b.s("danger") }) }),
+        try b.arr(&.{ b.s("!"), try b.arr(&.{ b.s("has"), b.s("text") }) }),
+        try b.arr(&.{ b.s("<="), depth, try b.flt(m.safety_contour) }),
+        try b.arr(&.{
+            b.s("!"),
+            try b.arr(&.{ b.s("in"), try b.coalesce(try b.get("symbol_name"), b.s("")), try b.arr(&.{ b.s("literal"), try b.arr(&.{ b.s("INFORM01"), b.s("CHDATD01") }) }) }),
+        }),
+    });
+}
+
 // Fill colour for the `areas` layer: depth areas (carry drval1) shade live via
 // SEABED01; everything else uses its baked colour token.
 pub fn areasFillColor(b: B, palette: *const ObjectMap, m: *const Settings) !Value {
@@ -531,21 +596,14 @@ pub fn isDataQuality(class: []const u8) bool {
 // the spot soundings. render/resolve.zig categoryVisible is the same gate for the
 // native surfaces.
 //
-// Reads the tile57/3 precomputes: `display_category` (the always-present int
-// the bake emits; no tile carries a `cat` property), `iso` (1 on ISODGR01, replacing the symbol_name string compare)
-// and `mq` (1 on M_QUAL, replacing the class string compare).
+// Reads `display_category` (the always-present int the bake emits; no tile
+// carries a `cat` property) and the tile57/3 precompute `mq` (1 on M_QUAL, replacing the class string compare).
 pub fn categoryFilter(b: B, m: *const Settings) !Value {
     var en = Array.init(b.a);
     if (m.display_base) try en.append(b.int(0));
     if (m.display_standard) try en.append(b.int(1));
     if (m.display_other) try en.append(b.int(2));
-    const isoCat: i64 = if (m.show_isolated_dangers_shallow) 1 else 0;
-    const cat = try b.arr(&.{
-        b.s("case"),
-        try b.arr(&.{ b.s("=="), try b.get("iso"), b.int(1) }),
-        b.int(isoCat),
-        try b.coalesce(try b.get("display_category"), b.int(1)),
-    });
+    const cat = try b.coalesce(try b.get("display_category"), b.int(1));
     const inCat = try b.arr(&.{ b.s("in"), cat, try b.arr(&.{ b.s("literal"), .{ .array = en } }) });
     const isQual = try b.arr(&.{ b.s("=="), try b.get("mq"), b.int(1) });
     const gate = if (m.data_quality)
@@ -719,12 +777,19 @@ pub fn viewingDate(b: B, m: *const Settings, now_unix: i64) ![]const u8 {
 pub fn commonChartFilters(a: std.mem.Allocator, m: *const Settings, enabled_bands: ?[]const i32, now_unix: i64) ![]Value {
     const b = B{ .a = a };
     var clauses = Array.init(a);
-    try clauses.append(try categoryFilter(b, m));
+    const category = try categoryFilter(b, m);
+    // With each category on there is nothing for the second test to add.
+    const all = m.display_standard and m.display_other;
+    try clauses.append(if (m.display_base and !all) try b.arr(&.{ b.s("any"), category, try dangerMustShow(b, m) }) else category);
+    try clauses.append(try dangerFilter(b, m));
     if (enabled_bands) |eb| try clauses.append(try bandFilter(b, eb));
     try clauses.append(try boundaryFilter(b, m));
     try clauses.append(try pointStyleFilter(b, m));
     try clauses.append(try sectorFilter(b, m));
-    if (try viewingGroupFilter(b, m)) |vgf| try clauses.append(vgf); // §14.5 (future use; no-op when null)
+    if (try viewingGroupFilter(b, m)) |vgf| { // §14.5 (future use; no-op when null)
+        const hidden = std.mem.indexOfScalar(i32, m.viewing_groups_off.?, VG_ISOLATED_DANGER) != null;
+        try clauses.append(if (hidden) vgf else try b.arr(&.{ b.s("any"), vgf, try dangerMustShow(b, m) }));
+    }
     if (!m.show_inform_callouts)
         try clauses.append(try b.arr(&.{ b.s("!="), try b.coalesce(try b.get("symbol_name"), b.s("")), b.s("INFORM01") }));
     if (!m.highlight_date_dependent)

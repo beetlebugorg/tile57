@@ -267,9 +267,7 @@ proc dbg::model::Least {rows} {
 }
 
 # The reason that MARINER hides a row, or "". The tests are those of the
-# display of tile57: the category of the feature, then the text group. The
-# symbol ISODGR01 has its own category: Standard with the setting "Shallow
-# water dangers", and Base without it.
+# display of tile57: the category of the feature, then the text group.
 proc dbg::model::Hidden {feature row least mariner} {
     set class [dict get $feature class]
     if {$class eq "M_QUAL"} {
@@ -277,18 +275,12 @@ proc dbg::model::Hidden {feature row least mariner} {
     } elseif {$class in {M_NPUB M_NSYS M_COVR M_CSCL} && ![Get $mariner show_meta_bounds 0]} {
         return "Hidden: the limits of meta objects are off."
     } else {
-        set why {}
-        if {[dict get $row kind] eq "symbol" && [dict get $row item] eq "ISODGR01"} {
-            set shallow [Get $mariner show_isolated_dangers_shallow 0]
-            set least [expr {$shallow ? "Standard" : "Base"}]
-            set why " ISODGR01 is in it while the shallow water dangers are [expr {$shallow ? {on} : {off}}]."
-        }
         set key display_[string tolower $least]
         set own [expr {$class eq "SOUNDG" ? [Get $mariner show_soundings auto] : "auto"}]
         if {$own ne "auto"} {
             if {!$own} {return "Hidden: the soundings are off."}
         } elseif {![Get $mariner $key [expr {$least ne "Other"}]]} {
-            return "Hidden: the $least display is off.$why"
+            return "Hidden: the $least display is off."
         }
     }
     if {[dict get $row kind] eq "text"} {

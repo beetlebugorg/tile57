@@ -131,6 +131,68 @@ pub const SafetyEdge = struct {
     }
 };
 
+/// The result of the danger rules that a mark belongs to (S-101 UDWHAZ05,
+/// OBSTRN07, and WRECKS05), as data that a surface tests against the live
+/// settings of the mariner. A feature has its marks one time for each result.
+/// s57.danger has the rules.
+pub const Danger = struct {
+    kind: Kind = .fixed,
+    /// The depth of the danger in metres.
+    depth: f64 = -std.math.inf(f64),
+    /// The depth of the water around it in metres. Infinity when it is not
+    /// known: the rules then take the water as safe.
+    water: f64 = std.math.inf(f64),
+    /// The side of the safety depth that the marks are for: true for a depth
+    /// below it. Null when the marks are for both sides.
+    deep: ?bool = null,
+
+    /// The numbers are the field `danger` of the tiles.
+    pub const Kind = enum(u8) {
+        /// No setting changes the marks.
+        fixed = 0,
+        /// The danger is deeper than the safety contour, or in unsafe water.
+        normal = 1,
+        /// The danger is not deeper than the safety contour, in safe water.
+        isolated = 2,
+        /// The same in unsafe water, when the mariner shows these dangers.
+        shallow = 3,
+        /// The tile does not have the results: it is older than tile57/4. The
+        /// marks are those of a safety contour of 30 m. They show as an isolated
+        /// danger does when the depth is not below the safety contour.
+        unknown = 255,
+    };
+
+    /// True for the object classes of the danger rules, in S-57 and in S-101.
+    pub fn isClass(class: []const u8) bool {
+        for ([_][]const u8{ "OBSTRN", "WRECKS", "UWTROC", "Obstruction", "Wreck", "UnderwaterAwashRock" }) |c| {
+            if (std.mem.eql(u8, class, c)) return true;
+        }
+        return false;
+    }
+
+    /// The result of the rules for a safety contour in metres. `shallow` is the
+    /// switch of the dangers in unsafe water.
+    pub fn result(self: Danger, contour: f64, shallow: bool) Kind {
+        if (self.depth > contour) return .normal;
+        if (contour <= self.water) return .isolated;
+        return if (shallow and self.water >= 0) .shallow else .normal;
+    }
+
+    /// True when the marks are the ones for the settings.
+    pub fn shows(self: Danger, contour: f64, safety_depth: f64, shallow: bool) bool {
+        if (self.kind == .fixed or self.kind == .unknown) return true;
+        if (self.result(contour, shallow) != self.kind) return false;
+        const deep = self.deep orelse return true;
+        return (self.depth > safety_depth) == deep;
+    }
+
+    /// True when the danger can be an isolated danger, and the tile has no data
+    /// to tell. Then no display gate hides it.
+    pub fn mustShow(self: Danger, contour: f64) bool {
+        return self.kind == .unknown and self.depth <= contour;
+    }
+};
+
 pub const FeatureMeta = struct {
     display_priority: i64 = 0,
     /// S-101 DisplayPlane: 0 UnderRadar (default), 1 OverRadar. Outranks
@@ -175,6 +237,10 @@ pub const FeatureMeta = struct {
     masked: bool = false,
     /// Set on a safety contour line: it shows only for a matching safety contour.
     safety: ?SafetyEdge = null,
+    /// Set on the marks of a danger: they show only for the settings of their
+    /// result. Null for each other feature, and for a portrayal that ran with
+    /// the settings of the mariner.
+    danger: ?Danger = null,
 };
 
 /// The render engine Surface vtable.

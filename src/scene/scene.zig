@@ -458,6 +458,14 @@ pub const CellOpts = struct {
     /// per-zoom reach (lightReachTiles) so a directional light's full-nominal-range
     /// leg isn't culled on the tiles it crosses. 0 = display-mm figures only.
     light_range_m: f64 = 0,
+    /// The results of the danger rules (see CellRef.dangers).
+    dangers: ?[]const s57.danger.Entry = null,
+    /// The result that the marks of this pass belong to. Null when the feature
+    /// has one pass for each setting.
+    danger: ?rs.Danger = null,
+    /// Draw only the marks that have no SCAMIN: the SCAMIN of the feature hides
+    /// the others in this tile.
+    no_scamin_only: bool = false,
     /// Isolated single-feature render (the `explore --kitty` thumbnail): portray
     /// ONLY the feature at this index, skipping every other feature in the cell.
     /// null = the normal whole-cell pass. See CellRef.only_fi.
@@ -643,6 +651,7 @@ pub const TileSurface = struct {
             .pts = meta.pts,
             .sect = meta.sect,
             .safety = meta.safety,
+            .danger = meta.danger,
         };
     }
 
@@ -953,8 +962,6 @@ const AugmentKind = enum { area, line, point, text };
 ///  - mq (int 1): present on the data-quality meta feature, under either
 ///    standard; the data-quality clause becomes an int check instead of a
 ///    string compare.
-///  - iso (int 1): present on ISODGR01 danger symbols; the isolated-danger
-///    category override stops string-comparing symbol_name per feature.
 ///  - lt (int 1): present on LIGHTS points; the point-family partition stops
 ///    string-comparing class per feature.
 ///  - ep (int): the effective DrawingPriority sort value the point layers
@@ -978,8 +985,6 @@ fn augmentV3(a: Allocator, feats: []mvt.Feature, kind: AugmentKind, gate_lat: f6
             try extra.append(a, .{ .key = "mq", .value = .{ .int = 1 } });
         switch (kind) {
             .point => {
-                if (propString(f.properties, "symbol_name")) |sn| if (std.mem.eql(u8, sn, "ISODGR01"))
-                    try extra.append(a, .{ .key = "iso", .value = .{ .int = 1 } });
                 if (std.mem.eql(u8, class, "LIGHTS"))
                     try extra.append(a, .{ .key = "lt", .value = .{ .int = 1 } });
                 const danger = std.mem.eql(u8, class, "OBSTRN") or
@@ -1196,6 +1201,7 @@ const Meta = struct {
     /// 25 mm / full-length pass; the client's sectorFilter keys off it.
     sect: i64 = 2,
     safety: ?rs.SafetyEdge = null, // the range of a safety contour line
+    danger: ?rs.Danger = null, // the result of the danger rules that the marks belong to
 };
 
 /// Append the shared metadata tags: S-52 draw priority + display category + band
@@ -1439,6 +1445,15 @@ fn appendMeta(a: Allocator, props: *std.ArrayList(mvt.Prop), m: Meta) !void {
     // Raw viewing group (§14.5): emitted only when the feature has a banded draw VG,
     // so undated/unbanded features keep their tile footprint unchanged.
     if (m.vg != 0) try props.append(a, .{ .key = "vg", .value = .{ .int = m.vg } });
+    // An unknown result has no tag, as in a tile that is older than the tag.
+    if (m.danger) |d| if (d.kind != .unknown) {
+        try props.append(a, .{ .key = "danger", .value = .{ .int = @backingInt(d.kind) } });
+        if (d.kind != .fixed) {
+            try props.append(a, .{ .key = "danger_lo", .value = .{ .double = d.depth } });
+            if (std.math.isFinite(d.water)) try props.append(a, .{ .key = "danger_hi", .value = .{ .double = d.water } });
+            if (d.deep) |deep| try props.append(a, .{ .key = "danger_deep", .value = .{ .int = @intFromBool(deep) } });
+        }
+    };
     try props.append(a, .{ .key = "band", .value = .{ .int = m.band } });
     if (m.class.len > 0) try props.append(a, .{ .key = "class", .value = .{ .string = m.class } });
     if (m.s57.len > 0) try props.append(a, .{ .key = "s57", .value = .{ .string = m.s57 } });
@@ -1763,6 +1778,63 @@ fn variantDiffers(base: []const u8, variant: ?[]const u8) bool {
     return !std.mem.eql(u8, base, v);
 }
 
+/// The entry of a danger in CellOpts.dangers. Null for an object of another
+/// class, and for a portrayal that ran with the settings of the mariner.
+fn dangerEntry(f: s57.Feature, fi: usize, opts: CellOpts) ?s57.danger.Entry {
+    if (f.objl != 86 and f.objl != 153 and f.objl != 159) return null; // OBSTRN, UWTROC, WRECKS
+    const list = opts.dangers orelse return null;
+    return if (fi < list.len) list[fi] else .unknown;
+}
+
+/// The FeatureMeta.danger of the marks of `f` that are the same for each setting.
+fn dangerMeta(f: s57.Feature, fi: usize, opts: CellOpts) ?rs.Danger {
+    return switch (dangerEntry(f, fi, opts) orelse return null) {
+        .unknown => .{ .kind = .unknown },
+        .fixed, .choice => .{ .kind = .fixed },
+    };
+}
+
+/// Walks the results of the danger rules for one feature: each stream with the
+/// settings that it is for. No two of them show for the same settings. The two
+/// sides of the safety depth are one item when they differ only in the glyphs
+/// that the surfaces select again: the digits of the depth, and DANGER01 or
+/// DANGER02.
+const DangerMarks = struct {
+    choice: s57.danger.Choice,
+    at: usize = 0,
+
+    const Item = struct { stream: []const u8, danger: rs.Danger };
+
+    fn next(self: *DangerMarks, a: Allocator) !?Item {
+        while (self.at < 2 * s57.danger.Outcome.count) {
+            const o = self.at / 2;
+            const below = self.at % 2 == 1;
+            self.at += 1;
+            const shoal = self.choice.shoal[o] orelse continue;
+            const both = if (self.choice.deep[o]) |deep| try sameMarks(a, shoal, deep) else true;
+            if (both and below) continue;
+            return .{ .stream = if (below) self.choice.deep[o].? else shoal, .danger = .{
+                .kind = switch (std.enums.values(s57.danger.Outcome)[o]) {
+                    .normal => .normal,
+                    .isolated => .isolated,
+                    .shallow => .shallow,
+                },
+                .depth = self.choice.depth,
+                .water = self.choice.water orelse std.math.inf(f64),
+                .deep = if (both) null else below,
+            } };
+        }
+        return null;
+    }
+
+    fn sameMarks(a: Allocator, shoal: []const u8, deep: []const u8) !bool {
+        if (std.mem.eql(u8, shoal, deep)) return true;
+        const ring = try std.mem.replaceOwned(u8, a, deep, "SOUNDGC2", "SOUNDSC3");
+        const digits = try std.mem.replaceOwned(u8, a, ring, "PointInstruction:SOUNDG", "PointInstruction:SOUNDS");
+        return std.mem.eql(u8, shoal, try std.mem.replaceOwned(u8, a, digits, "PointInstruction:DANGER02", "PointInstruction:DANGER01"));
+    }
+};
+
 /// Drive one feature's S-101 instruction stream (plus its optional plain/simplified
 /// display variants) through the Surface: parse each pass and hand it to
 /// processFeatureParsed, splitting into two passes only when a variant differs
@@ -1777,6 +1849,15 @@ fn processFeatureInstr(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize, 
         try nat_list.append(a, .{ .lang = p.lang, .texts = (try instructions.parse(a, p.stream.?)).texts });
     }
     const nat_texts: []const ParsedLang = nat_list.items;
+    if (dangerEntry(f, fi, opts)) |e| if (e == .choice) {
+        var it = DangerMarks{ .choice = e.choice };
+        while (try it.next(a)) |m| {
+            var mopts = opts;
+            mopts.danger = m.danger;
+            try processFeatureParsed(a, cell, f, fi, geo, geo_world, try instructions.parse(a, m.stream), nat_texts, 2, 2, 2, z, x, y, tb, box, mopts, surf);
+        }
+        return;
+    };
     if (f.prim == 1) {
         // The sector-leg axis first: only LightSectored features carry a
         // lights variant, and none of those carries a simplified one, so the
@@ -1951,7 +2032,10 @@ fn lnamRefsProp(a: Allocator, f: s57.Feature, on: bool) []const u8 {
 }
 
 fn processFeatureParsed(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize, geo: ?GeoParts, geo_world: ?GeoWorld, p: instructions.Portrayal, nat_texts: []const ParsedLang, bnd: i64, pts: i64, sect: i64, z: u8, x: u32, y: u32, tb: [4]f64, box: tile.Box, opts: CellOpts, surf: rs.Surface) !void {
-    const scamin = if (p.no_scale_minimum) null else effScamin(f, opts);
+    const danger = opts.danger orelse dangerMeta(f, fi, opts);
+    const unknown = if (danger) |d| d.kind == .unknown else false;
+    const scamin = if (p.no_scale_minimum or unknown) null else effScamin(f, opts);
+    if (opts.no_scamin_only and scamin != null) return;
     const cell_name = if (opts.pick_attrs) cell.name else "";
     const fmeta = rs.FeatureMeta{
         .display_priority = p.display_priority,
@@ -1972,6 +2056,7 @@ fn processFeatureParsed(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize,
         .bnd = bnd,
         .pts = pts,
         .sect = sect,
+        .danger = danger,
     };
 
     // ── Point features ──────────────────────────────────────────────────────────
@@ -2570,6 +2655,9 @@ pub const CellRef = struct {
     /// Max ground-distance sector-leg length (metres) among the cell's lights
     /// (see CellOpts.light_range_m) — the honest LIGHTS cull margin.
     light_range_m: f64 = 0,
+    /// The results of the danger rules by feature index (s57.danger). Null when
+    /// `portrayal` is for the settings of the mariner.
+    dangers: ?[]const s57.danger.Entry = null,
     /// Isolated single-feature render (see CellOpts.only_fi): portray ONLY the
     /// feature at this index. null = the normal whole-cell pass.
     only_fi: ?usize = null,
@@ -2612,6 +2700,7 @@ pub fn encodeTile(scratch: Allocator, out: Allocator, cells: []const CellRef, z:
             .pick_attrs = pick_attrs,
             .feature_links = cr.feature_links,
             .light_range_m = cr.light_range_m,
+            .dangers = cr.dangers,
             .only_fi = cr.only_fi,
         };
         try appendCellFeatures(a, surf, &mvt_surf, opts, cr.cell, cr.portrayal, cr.portrayal_plain, cr.portrayal_simplified, cr.portrayal_lights, cr.portrayal_national, cr.geo, cr.geo_world, cr.feat_bbox, z, x, y, tb, box);
@@ -2674,6 +2763,7 @@ pub fn appendTile(surf: rs.Surface, scratch: Allocator, cells: []const CellRef, 
             .pick_attrs = pick_attrs,
             .feature_links = cr.feature_links,
             .light_range_m = cr.light_range_m,
+            .dangers = cr.dangers,
             .only_fi = cr.only_fi,
         };
         try appendCellFeatures(scratch, surf, null, opts, cr.cell, cr.portrayal, cr.portrayal_plain, cr.portrayal_simplified, cr.portrayal_lights, cr.portrayal_national, cr.geo, cr.geo_world, cr.feat_bbox, z, x, y, tb, box);
@@ -2814,6 +2904,7 @@ fn emitCentredSymbol(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize, ge
     const fmeta = rs.FeatureMeta{
         .display_priority = prio,
         .display_category = cat,
+        .danger = dangerMeta(f, fi, opts),
         .scamin = effScamin(f, opts),
         .class = pickClass(cell, f, fi),
         .feature = @intCast(fi),
@@ -2849,6 +2940,7 @@ fn emitPickArea(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize, geo: ?G
     const fmeta = rs.FeatureMeta{
         .display_priority = 8,
         .display_category = 2,
+        .danger = dangerMeta(f, fi, opts),
         .scamin = effScamin(f, opts),
         .class = pickClass(cell, f, fi),
         .feature = @intCast(fi),
@@ -2921,11 +3013,20 @@ fn appendCellFeatures(
         // Isolated single-feature render (explore --kitty thumbnail): draw only
         // the requested feature, skip the rest of the cell.
         if (opts.only_fi) |only| if (fi != only) continue;
+        var no_scamin_only = false;
         if (subband_min_denom > 0) {
             // A danger in safe water has no SCAMIN (S-52 PresLib 13.2.19).
-            const always = if (portrayal) |pp| fi < pp.len and pp[fi] != null and instructions.noScaleMinimum(pp[fi].?) else false;
-            if (if (always) null else effScamin(f, opts)) |sc| {
-                if (@as(f64, @floatFromInt(sc)) < subband_min_denom) continue;
+            const always = if (dangerEntry(f, fi, opts)) |e|
+                e != .fixed
+            else if (portrayal) |pp|
+                fi < pp.len and pp[fi] != null and instructions.noScaleMinimum(pp[fi].?)
+            else
+                false;
+            if (effScamin(f, opts)) |sc| {
+                if (@as(f64, @floatFromInt(sc)) < subband_min_denom) {
+                    if (!always) continue;
+                    no_scamin_only = true;
+                }
             } else if (f.objl == 75) {
                 // LIGHTS is the one class whose SCAMIN-less features do NOT ride
                 // sub-band: producers leave SCAMIN off most fine-band lights (cell
@@ -2950,6 +3051,7 @@ fn appendCellFeatures(
         };
         var fopts = opts;
         fopts.detail = detail;
+        fopts.no_scamin_only = no_scamin_only;
         // Coverage-clipped best-available composite (point half): where a finer
         // cell's M_COVR contains this feature's position, drop its symbols/text.
         // A POINT tests its own node geometry — exact, and independent of the
@@ -3676,7 +3778,7 @@ test "endScene v3: ls_style lines split into per-style source-layers" {
     try std.testing.expect(have_lines and have_cbl and have_ach);
 }
 
-test "augmentV3: vz/ep/lt/iso/mq/lsk precomputes" {
+test "augmentV3: vz/ep/lt/mq/lsk precomputes" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
@@ -3699,7 +3801,7 @@ test "augmentV3: vz/ep/lt/iso/mq/lsk precomputes" {
     try std.testing.expectEqual(@as(i64, 1), findP(pts[0].properties, "lt").?.int);
     try std.testing.expectEqual(@as(i64, 24), findP(pts[0].properties, "ep").?.int);
 
-    // A danger class folds to the ep 19 deviation; ISODGR01 carries iso.
+    // A danger class folds to the ep 19 deviation.
     var dgr = [_]mvt.Feature{.{ .geom_type = .point, .parts = &.{}, .properties = &.{
         .{ .key = "class", .value = .{ .string = "WRECKS" } },
         .{ .key = "symbol_name", .value = .{ .string = "ISODGR01" } },
@@ -3707,7 +3809,6 @@ test "augmentV3: vz/ep/lt/iso/mq/lsk precomputes" {
     } }};
     try augmentV3(a, &dgr, .point, 0);
     try std.testing.expectEqual(@as(i64, 19), findP(dgr[0].properties, "ep").?.int);
-    try std.testing.expectEqual(@as(i64, 1), findP(dgr[0].properties, "iso").?.int);
     try std.testing.expectEqual(@as(?mvt.Value, null), findP(dgr[0].properties, "lt"));
 
     // A line: lsk = priority*1000 - width; M_QUAL carries mq.

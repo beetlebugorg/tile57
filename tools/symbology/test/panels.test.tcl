@@ -464,7 +464,7 @@ test dbg-4.9 {an isolated danger is hidden in the panel when the engine draws no
         }
     }
     set out
-} -result {{0 0} {1 1} {1 1} {0 0}}
+} -result {{1 1} {0 0} {1 1} {0 0}}
 
 # ---- the timings and the log ----------------------------------------------------------------
 

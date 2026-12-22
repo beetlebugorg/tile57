@@ -19,9 +19,10 @@ const SYMBOL_SCALE: f64 = sndfrm.SYMBOL_SCALE;
 // replayed onto any Surface — the substrate for rendering PMTiles bundles to
 // pixels with no source cells. LOSSY by design: the bake-time portrayal
 // context is frozen (SafetyContour/Depth 30); the live-swappable props the
-// tile path bakes (danger_depth/sym_deep, sym_s/sym_g depth + quality-ring
-// prefixes) are re-expanded here, so the mariner's danger swap, sounding
-// bold/faint split, and display unit still evaluate LIVE.
+// tile path bakes (the results of the danger rules, danger_depth/sym_deep,
+// sym_s/sym_g depth + quality-ring prefixes) are re-expanded here, so the
+// mariner's dangers, sounding bold/faint split, and display unit still
+// evaluate LIVE.
 
 fn propOf(props: []const mvt.Prop, key: []const u8) ?mvt.Value {
     for (props) |p| if (std.mem.eql(u8, p.key, key)) return p.value;
@@ -85,6 +86,25 @@ fn metaFromProps(props: []const mvt.Prop) rs.FeatureMeta {
             .hi = hi,
             .valdco = propF64(props, "valdco"),
         } else null,
+        .danger = dangerFromProps(props),
+    };
+}
+
+/// The data of a danger, or null for each other feature. A tile that is older
+/// than tile57/4 has no `danger`: its label and its callouts keep the gates of the
+/// tile, and each other mark is of an unknown result.
+fn dangerFromProps(props: []const mvt.Prop) ?rs.Danger {
+    if (propOf(props, "danger") == null) {
+        if (!rs.Danger.isClass(propStr(props, "class")) or propOf(props, "text") != null) return null;
+        for ([_][]const u8{ "INFORM01", "CHDATD01" }) |callout| if (std.mem.eql(u8, propStr(props, "symbol_name"), callout)) return null;
+        return .{ .kind = .unknown, .depth = propF64(props, "danger_depth") orelse propF64(props, "depth") orelse -std.math.inf(f64) };
+    }
+    return .{
+        // A number that this version does not have reads as a mark that always shows.
+        .kind = std.enums.fromInt(rs.Danger.Kind, std.math.clamp(propInt(props, "danger", 0), 0, 254)) orelse .fixed,
+        .depth = propF64(props, "danger_lo") orelse -std.math.inf(f64),
+        .water = propF64(props, "danger_hi") orelse std.math.inf(f64),
+        .deep = if (propOf(props, "danger_deep") != null) propInt(props, "danger_deep", 0) != 0 else null,
     };
 }
 
@@ -293,4 +313,23 @@ test "a NaN, infinite, or huge tile property does not reach an integer" {
         try std.testing.expectEqual(c.int, propInt(&props, "k", -1));
         try std.testing.expectEqual(c.num, propF64(&props, "k"));
     }
+}
+
+test "the result of the danger rules reads back from a tile, and an older tile has none" {
+    const t = std.testing;
+    const wreck = mvt.Prop{ .key = "class", .value = .{ .string = "WRECKS" } };
+    const d = dangerFromProps(&.{ wreck, .{ .key = "danger", .value = .{ .int = 2 } }, .{ .key = "danger_lo", .value = .{ .double = 3.5 } }, .{ .key = "danger_hi", .value = .{ .double = 10 } }, .{ .key = "danger_deep", .value = .{ .int = 1 } } }).?;
+    try t.expectEqual(rs.Danger{ .kind = .isolated, .depth = 3.5, .water = 10, .deep = true }, d);
+    // An unknown depth of the water has no field, and is safe for each contour.
+    const open_water = dangerFromProps(&.{ wreck, .{ .key = "danger", .value = .{ .int = 2 } }, .{ .key = "danger_lo", .value = .{ .double = 3.5 } } }).?;
+    try t.expect(open_water.shows(1000, 0, false));
+    // A number of a later version always shows.
+    try t.expect(dangerFromProps(&.{ wreck, .{ .key = "danger", .value = .{ .int = 9 } } }).?.shows(0, 0, false));
+
+    const old = dangerFromProps(&.{ wreck, .{ .key = "danger_depth", .value = .{ .double = 12 } } }).?;
+    try t.expect(old.mustShow(12) and !old.mustShow(11));
+    try t.expect(dangerFromProps(&.{wreck}).?.mustShow(-10));
+    try t.expectEqual(@as(?rs.Danger, null), dangerFromProps(&.{ wreck, .{ .key = "text", .value = .{ .string = "a" } } }));
+    try t.expectEqual(@as(?rs.Danger, null), dangerFromProps(&.{ wreck, .{ .key = "symbol_name", .value = .{ .string = "INFORM01" } } }));
+    try t.expectEqual(@as(?rs.Danger, null), dangerFromProps(&.{.{ .key = "class", .value = .{ .string = "BOYLAT" } }}));
 }

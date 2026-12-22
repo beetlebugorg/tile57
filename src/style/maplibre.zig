@@ -267,6 +267,7 @@ const SCtx = struct {
     contour_field: std.json.Value, // DEPCNT label text-field (SAFCON01 unit)
     text_field: std.json.Value, // label text-field (dredged depth unit)
     common: []const std.json.Value, // filters AND-ed onto every chart layer
+    danger_must_show: std.json.Value, // true for a danger that no gate may hide
     text_group: ?std.json.Value, // extra filter for text layers
     size_scale: f64, // §4 physical-scale multiplier for icon/line/text sizes (1.0 = verbatim)
     // The overscale (oscl) clauses' gate value (writeOsclClause): the injected
@@ -447,7 +448,14 @@ fn applyBucket(js: *Stringify, base: anytype, has_base: bool, bkt: Bucket, s: *c
             try js.write("all");
         }
         if (has_base) try js.write(base);
-        if (has_clause) try writeScaminClause(js, bkt);
+        if (has_clause) {
+            // The SCAMIN does not hide a danger of an older tile (mariner.dangerMustShow).
+            try js.beginArray();
+            try js.write("any");
+            try writeScaminClause(js, bkt);
+            try js.write(s.danger_must_show);
+            try js.endArray();
+        }
         if (has_oscl) try writeOsclClause(js, s.oscl_gate, bkt.oscl == .at_scale);
         for (s.common) |c| try js.write(c);
         if (extra) |e| try js.write(e);
@@ -1050,6 +1058,7 @@ pub fn json(alloc: std.mem.Allocator, opts: Options) ![]u8 {
         .contour_field = try mariner.contourLabelField(b, &m),
         .text_field = try mariner.labelTextField(b, &m),
         .common = try mariner.commonChartFilters(ba, &m, opts.enabled_bands, opts.now_unix),
+        .danger_must_show = try mariner.dangerMustShow(b, &m),
         .text_group = try mariner.textGroupFilter(b, &m),
         .size_scale = opts.size_scale,
         // Overscale gate mode follows the SCAMIN gating mode: the filter-gate
@@ -1786,8 +1795,7 @@ test "buildFromTemplate: defaults bake SEABED fill + category/M_QUAL filter (sin
     const out = try buildFromTemplate(a, cs_template, &m, cs_ct, null, 1700000000);
     defer a.free(out);
     try std.testing.expect(std.mem.indexOf(u8, out, "DEPMD") != null); // SEABED01 band
-    // Category filter reads the v3 precomputes: iso (ISODGR01) + mq (M_QUAL) ints.
-    try std.testing.expect(std.mem.indexOf(u8, out, "[\"get\",\"iso\"]") != null);
+    // Category filter reads the v3 precompute mq (M_QUAL), an int.
     try std.testing.expect(std.mem.indexOf(u8, out, "[\"get\",\"mq\"]") != null);
     try std.testing.expect(std.mem.indexOf(u8, out, "[\"get\",\"display_category\"]") != null);
     try std.testing.expect(std.mem.indexOf(u8, out, "10.0") != null); // float depth edges

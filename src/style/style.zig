@@ -25,7 +25,12 @@ const std = @import("std");
 /// scene.augmentV3. The style's filters and sort keys read the precomputes;
 /// a /2 archive under a /3 style renders, but SCAMIN-gates nothing and sorts
 /// by tile order.
-pub const SCHEMA_VERSION = "tile57/3";
+/// tile57/4 = /3 plus the results of the danger rules: an OBSTRN, WRECKS, or
+/// UWTROC has `danger`, and its marks are in the tile one time for each result
+/// (`danger_lo`, `danger_hi`, `danger_deep`). `iso` is gone. A /3 archive under
+/// a /4 style shows each danger that it cannot tell apart in Display Base
+/// (mariner.dangerMustShow). A /3 style on a /4 archive draws each result.
+pub const SCHEMA_VERSION = "tile57/4";
 
 // MapLibre style.json generation lives in maplibre.zig.
 pub const Options = @import("maplibre.zig").Options;

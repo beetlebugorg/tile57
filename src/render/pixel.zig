@@ -300,7 +300,7 @@ pub const PixelSurface = struct {
 
     fn beginFeature(ctx: *anyopaque, meta: *const rs.FeatureMeta) rs.Error!void {
         const self = sp(ctx);
-        self.cur = meta.*;
+        self.cur = resolve.liveMeta(meta, self.settings);
         // Category / viewing-group / SCAMIN gates apply per feature; the
         // symbol-specific ISODGR01 case re-evaluates at drawSymbol (P3).
         self.cur_visible = resolve.visible(meta, null, self.zoom, self.settings);

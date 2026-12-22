@@ -53,6 +53,16 @@ const Ctx = struct {
     /// Edge RCID -> the features of this pass on it, for the edges of the depth
     /// areas. Empty when the pass does not serve edges (Context.shared_edges).
     edge_features: std.AutoHashMapUnmanaged(u32, std.ArrayList(usize)) = .empty,
+    /// The settings of each feature of a danger pass, per adapted index. Empty
+    /// in a pass with one context.
+    settings: []const DangerSettings = &.{},
+};
+
+/// The settings that the danger rules read, for one feature of a danger pass.
+const DangerSettings = struct {
+    safety_contour: f64,
+    safety_depth: f64,
+    shallow_water_dangers: bool,
 };
 
 /// True for the classes whose rule (DEPARE03) reads the features on each edge.
@@ -253,6 +263,16 @@ export fn tgp_edge_quality(rcid: u32) callconv(.c) c_int {
     const c = g_ctx orelse return 0;
     const v = c.cell.edges.get(rcid) orelse return 0;
     return @intCast(adapter.s65RemapQuapos(c.cell.vectors[v].quapos) orelse 0);
+}
+
+/// The settings of feature i in a danger pass. Gives 0 in each other pass.
+export fn tgp_danger_settings(i: usize, contour: *f64, depth: *f64, shallow: *c_int) callconv(.c) c_int {
+    const c = g_ctx orelse return 0;
+    if (i >= c.settings.len) return 0;
+    contour.* = c.settings[i].safety_contour;
+    depth.* = c.settings[i].safety_depth;
+    shallow.* = @intFromBool(c.settings[i].shallow_water_dangers);
+    return 1;
 }
 
 fn eqlAny(role: []const u8, names: []const []const u8) bool {
@@ -670,6 +690,8 @@ pub const CellPortrayal = struct {
     /// label text differs from `base`, which is what scene bakes as the
     /// per-language text twin.
     national: []const LangStreams = &.{},
+    /// The outcomes of the danger rules, by feature index (see s57.danger).
+    dangers: ?[]const s57.danger.Entry = null,
 };
 
 /// A portrayal pass and the language it was run for.
@@ -677,6 +699,95 @@ pub const LangStreams = struct {
     lang: []const u8,
     streams: []const ?[]const u8,
 };
+
+/// True for the S-101 classes whose rule compares depths with the settings of
+/// the mariner (OBSTRN07 and WRECKS05).
+fn isDanger(code: []const u8) bool {
+    return eqlAny(code, &.{ "Obstruction", "Wreck", "UnderwaterAwashRock" });
+}
+
+fn depthAttr(ad: adapter.Adapted, name: []const u8) ?f64 {
+    const v = std.fmt.parseFloat(f64, ad.root.simpleValue(name) orelse return null) catch return null;
+    return if (std.math.isFinite(v)) v else null;
+}
+
+/// Run the rules one time for each outcome of each danger, in one pass. The
+/// settings of a run are on the side of the depths of the feature that gives
+/// the outcome, so the rules make each choice and this code makes none.
+fn runDangers(arena: std.mem.Allocator, cell: *const s57.Cell, adapted: []const adapter.Adapted, rules_dir: []const u8) ![]const s57.danger.Entry {
+    const Outcome = s57.danger.Outcome;
+    const out = try arena.alloc(s57.danger.Entry, cell.features.len);
+    @memset(out, .fixed);
+
+    var runs = std.ArrayList(adapter.Adapted).empty;
+    var settings = std.ArrayList(DangerSettings).empty;
+    for (adapted) |ad| {
+        if (!isDanger(ad.code)) continue;
+        out[ad.feature_index] = .unknown;
+        const sounding = depthAttr(ad, "valueOfSounding");
+        const depth = sounding orelse depthAttr(ad, "defaultClearanceDepth") orelse continue;
+        const water = depthAttr(ad, "surroundingDepth");
+        out[ad.feature_index] = .{ .choice = .{ .depth = depth, .water = water, .sounding = sounding, .shoal = @splat(null), .deep = @splat(null) } };
+        for (std.enums.values(Outcome)) |o| {
+            const contour = contourFor(o, depth, water) orelse continue;
+            for ([_]bool{ false, true }) |below| {
+                if (below and sounding == null) continue;
+                try runs.append(arena, ad);
+                try settings.append(arena, .{
+                    .safety_contour = contour,
+                    .safety_depth = if (below) depth - 1 else depth,
+                    .shallow_water_dangers = o == .shallow,
+                });
+            }
+        }
+    }
+    if (runs.items.len == 0) return out;
+
+    const results = try arena.alloc([]const u8, runs.items.len);
+    for (results) |*r| r.* = "";
+    const feat_to_adapted = try arena.alloc(?usize, cell.features.len);
+    @memset(feat_to_adapted, null);
+    for (runs.items, 0..) |ad, i| feat_to_adapted[ad.feature_index] = i;
+    var ctx = Ctx{ .adapted = runs.items, .results = results, .arena = arena, .cell = cell, .feat_to_adapted = feat_to_adapted, .settings = settings.items };
+    g_ctx = &ctx;
+    defer g_ctx = null;
+    const cctx = (Context{ .shared_edges = false }).toC();
+    _ = tg_portray_run(rules_dir.ptr, rules_dir.len, &cctx);
+
+    // The runs of a feature follow each other in the order of the loops above.
+    var i: usize = 0;
+    for (adapted) |ad| {
+        const e = &out[ad.feature_index];
+        if (!isDanger(ad.code) or e.* != .choice) continue;
+        const c = &e.choice;
+        const first = i;
+        var failed = false;
+        for (std.enums.values(Outcome)) |o| {
+            if (contourFor(o, c.depth, c.water) == null) continue;
+            for ([_]bool{ false, true }) |below| {
+                if (below and c.sounding == null) continue;
+                const r = results[i];
+                i += 1;
+                if (r.len == 0 or std.mem.startsWith(u8, r, "ERROR:")) failed = true;
+                (if (below) &c.deep else &c.shoal)[@backingInt(o)] = r;
+            }
+        }
+        const same = for (results[first..i]) |r| {
+            if (!std.mem.eql(u8, r, results[first])) break false;
+        } else true;
+        if (failed) e.* = .unknown else if (same) e.* = .fixed;
+    }
+    return out;
+}
+
+/// A safety contour that gives the outcome `o`, or null when no contour does.
+fn contourFor(o: s57.danger.Outcome, depth: f64, water: ?f64) ?f64 {
+    return switch (o) {
+        .normal => depth - 1,
+        .isolated => if (water == null or depth <= water.?) depth else null,
+        .shallow => if (water) |w| (if (w >= 0) @max(depth, w) + 1 else null) else null,
+    };
+}
 
 /// Portray a cell three ways so the client can toggle boundary style (areas) and
 /// point-symbol style (points) live: the default pass, a PlainBoundaries pass over
@@ -713,7 +824,7 @@ pub fn portrayCellVariantsAdapted(arena: std.mem.Allocator, cell: *const s57.Cel
         }
     }
 
-    var cp = CellPortrayal{ .base = base };
+    var cp = CellPortrayal{ .base = base, .dangers = try runDangers(arena, cell, adapted, rules_dir) };
     if (areas.items.len > 0)
         cp.plain = runAdapted(arena, cell, areas.items, rules_dir, .{ .plain_boundaries = true, .shared_edges = false }) catch null;
     if (points.items.len > 0)

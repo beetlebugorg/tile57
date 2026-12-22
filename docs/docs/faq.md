@@ -20,7 +20,7 @@ No, but a bake makes the renders faster and smaller. `tile57 png` and `tile57 pd
 
 ## Must I bake again to change the palette or the safety contour?
 
-No. The tiles keep the S-52 color tokens and the depths of the depth areas and the soundings as fields. The style and the renderers apply the palette, the water colors of the contours, and the unit of depth at draw time ([Portrayal and display settings](concepts/portrayal.md)). Bake again for a new edition or a new update of a chart, or for a new version of tile57.
+No. The tiles keep the S-52 color tokens and the depths of the depth areas, the soundings, and the dangers as fields. The style and the renderers apply the palette, the water colors of the contours, the isolated dangers, and the unit of depth at draw time ([Portrayal and display settings](concepts/portrayal.md)). Bake again for a new edition or a new update of a chart, or for a new version of tile57.
 
 ## Does tile57 show the national names of features (NOBJNM)?
 

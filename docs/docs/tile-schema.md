@@ -2,7 +2,7 @@
 
 The vector tiles of tile57 have a fixed set of layers and fields. The generated MapLibre style uses this schema, so the names are a contract. To rename a layer or a field, change the style generator (`src/style/maplibre.zig`) to match, and increase the version of the schema.
 
-The version of the schema is `tile57/2`. The tiles and the portrayal assets come from the same S-101 catalogue, and both have this `schema_version`. A renderer can refuse a schema that it does not read. A change of a layer name or a field key increases the version.
+The version of the schema is `tile57/4`. The tiles and the portrayal assets come from the same S-101 catalogue, and both have this `schema_version`. A renderer can refuse a schema that it does not read. A change of a layer name or a field key increases the version.
 
 Each tile has an extent of 4096 and a buffer of 64.
 
@@ -51,7 +51,29 @@ Each feature has these fields, in each layer. The style and the pick report read
 | `band` | int | The rank of the navigational band. |
 | `scamin` | int | The SCAMIN denominator N of 1:N. Only a feature with a SCAMIN has it. An isolated danger in safe water has none. |
 
-The engine writes the gate fields `bnd`, `pts`, `plane`, `vg`, and the `date_*` keys only on the features that use them. The fields of each layer follow.
+The engine writes the gate fields `bnd`, `pts`, `plane`, `vg`, and the `date_*` keys only on the features that use them.
+
+### Dangers
+
+The S-101 rules of an obstruction, a wreck, and an underwater rock (`OBSTRN`, `WRECKS`, `UWTROC`) compare the depth of the danger, and the depth of the water around it, with the safety contour and the safety depth of the mariner. A bake runs the rules for each result that a setting can give. The tile has the marks of the danger one time for each result, in each layer, with these fields:
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `danger` | int | The result that the mark belongs to: `0` each setting, `1` a danger below the safety contour or in unsafe water, `2` an isolated danger in safe water, `3` an isolated danger in unsafe water. |
+| `danger_lo` | number | The depth of the danger in meters: its sounding, or the depth that the converter derives for it. |
+| `danger_hi` | number | The depth of the water around the danger in meters. It is absent when the chart does not give it. The rules then take the water as safe. |
+| `danger_deep` | int | `1` for a danger below the safety depth, `0` for each other danger. It is present only when the two have different marks. |
+
+A renderer must select the marks with the safety contour S and the safety depth D of the mariner, and draw no others:
+
+- When `danger_lo` is more than S, the result is 1.
+- Otherwise, when `danger_hi` is S or more, or is absent, the result is 2.
+- Otherwise the result is 3 when the mariner shows the isolated dangers in unsafe water and `danger_hi` is 0 or more, and it is 1 when not.
+- A mark with `danger_deep` shows only when `danger_deep` is 1 and `danger_lo` is more than D, or when `danger_deep` is 0 and `danger_lo` is D or less.
+
+A tile of a version before `tile57/4` has no field `danger`. Its dangers are those of a safety contour of 30 m, and nothing in the tile tells which of them are isolated dangers for another contour. The renderers and the style of tile57 then show each danger that is not known to be deeper than the safety contour in the category Base, at each scale. Bake the chart again to get the correct symbols.
+
+The fields of each layer follow.
 
 ## The layers
 
