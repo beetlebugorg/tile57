@@ -199,11 +199,11 @@ command {tile57 objlcount} {
 
 command {tile57 cases} {
     group cli:Inspect
-    synopsis {tile57 cases index CHART... ?--instances? ?--max N? ?--rules DIR?}
+    synopsis {tile57 cases index CHART... ?--instances? ?--max N? ?--view WxH? ?--rules DIR?}
     synopsis {tile57 cases ground --index FILE ?--manifest FILE? ?-o FILE? CHART...}
     summary {Prints where each item of the portrayal catalogue draws in each chart, and the typical ground of each item.}
     description {
-        The command portrays each chart in four passes: the base pass, plain boundaries, simplified symbols, and the full sectors of the lights. It records each symbol of a point instruction, each line style of a line instruction, and each area pattern. The output is tab-separated text. A line `C` gives a chart: its name, edition, update, compilation scale, and bounding box. A line `I` gives an item of a chart and its count: the kind (`s` symbol, `l` line style, `p` pattern) and the ID. With `--instances`, a line `X` gives one place of an item: the longitude, the latitude, the SCAMIN, the primitive, and the pass. A chart that does not parse gives a line `F` with the error, and the run continues.
+        The command portrays each chart in four passes: the base pass, plain boundaries, simplified symbols, and the full sectors of the lights. It records each symbol of a point instruction, each line style of a line instruction, and each area pattern. The output is tab-separated text. A line `C` gives a chart: its name, edition, update, compilation scale, and bounding box. A line `I` gives an item of a chart and its count: the kind (`s` symbol, `l` line style, `p` pattern) and the ID. With `--instances`, a line `X` gives one place of an item: the longitude, the latitude, the SCAMIN, the primitive, and the pass. With `--view`, the line also gives the gray part of a view of the place, from 0 to 1, and the longitude and the latitude of the center of that view. The view is at the largest zoom of the band of the chart, at most 16, with tiles of 512 px. A chart is gray outside its data coverage and in an unsurveyed area. The center is the place, or the nearest point with no gray in the view. A chart that does not parse gives a line `F` with the error, and the run continues.
 
         The subcommand `ground` reads the case index (`index.json` of `scripts/catalogue-cases.sh build`) and writes JSON: the typical ground of each item, LANDA or one of the depth bands DEPIT, DEPVS, DEPMS, DEPMD, and DEPDW. For each case, it finds the land area or the depth area under the place on the given charts. The depth band uses the shallowest depth of the area and the contours 2 m, 10 m, and 30 m. The most common ground wins. An item with no case, from the list `uncovered` of the manifest, gets the ground of the S-101 rules that name it: land for a class on land, DEPVS for a class at the shore, DEPDW for a class of the open sea, and DEPMD for any other class. Each entry gives its source: `cases` or `rules`. An item with neither has no entry.
     }
@@ -224,6 +224,10 @@ command {tile57 cases} {
     option --max {
         synopsis {--max N}
         summary {The most places of one item in one chart (default 50), spread over its places.}
+    }
+    option --view {
+        synopsis {--view WxH}
+        summary {With `--instances`: the size in px of the view of each place. Each side is from 1 to 4096.}
     }
     option --rules {
         synopsis {--rules DIR}

@@ -125,12 +125,16 @@ async function archiveHandle(name) {
 
 const caseCache = new Map();
 function casePng(c, palette) {
-  const key = JSON.stringify([c.archive, c.lon, c.lat, c.zoom, c.variant, palette]);
+  // A case near the edge of its chart has the center of its view. The
+  // engine draws a tile 256 px wide, and the archive has the tiles of a
+  // view of 512 x 384 px at 512 px for each tile: one zoom more.
+  const [lon, lat] = c.view ?? [c.lon, c.lat];
+  const key = JSON.stringify([c.archive, lon, lat, c.zoom, c.variant, palette]);
   if (caseCache.has(key)) return caseCache.get(key);
   const p = (async () => {
     const chart = await archiveHandle(c.archive);
     const mariner = { scheme: palette, ...(VARIANT_MARINER[c.variant] ?? {}) };
-    const bytes = await rpc("png", { chart, lon: c.lon, lat: c.lat, zoom: c.zoom, w: 512, h: 384, mariner });
+    const bytes = await rpc("png", { chart, lon, lat, zoom: c.zoom + 1, w: 512, h: 384, mariner });
     return URL.createObjectURL(new Blob([bytes], { type: "image/png" }));
   })();
   caseCache.set(key, p);

@@ -199,4 +199,5 @@ test {
 test {
     _ = common;
     _ = sheet;
+    _ = @import("viewfit.zig");
 }

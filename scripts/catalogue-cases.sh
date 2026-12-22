@@ -26,7 +26,14 @@ exec tclsh "$0" "$@"
 # downloaded again. It bakes the charts, finds the places of each item,
 # and picks 5 cases for each item: on different charts first, with the
 # fewest other items near the place. A case is a view of 512 x 384 px at
-# the largest zoom of the chart's band, centered on the place. The output
+# the largest zoom of the chart's band, centered on the place. No view has
+# a gray part: the data of the chart (M_COVR) covers all of it, and no
+# unsurveyed area is in it. An item with too few such places gets places
+# near the edge of the data, with the view moved inside. Its case then has
+# "view": the center of the view. An item with no view free of gray gets
+# the one with the least gray, and the log names it. The pattern
+# NODATA03 marks an unsurveyed area, which is gray, so its cases show that
+# gray, and the log names them. The output
 # folder (default zig-out/catalogue) gets one archive for each chart with
 # the tiles of its cases, and index.json. A newer NOAA edition is used,
 # and the log names each change of edition and of coverage. A change does
@@ -376,9 +383,11 @@ proc pmOpen {path} {
     dict create ch $ch head $head comp $comp meta $meta tiles $tiles
 }
 
-# Writes an archive with the tiles `ids` of the open archive `src`. Gives
-# the count of the tiles.
-proc pmWrite {src ids path} {
+# Writes an archive with the tiles `ids`, all of zoom `z`, of the open archive
+# `src`. Gives the count of the tiles. The header has z as the only zoom.
+# The engine enlarges the tiles of the largest zoom of the header, and a
+# tile that is missing below that zoom draws gray.
+proc pmWrite {src ids z path} {
     set ch [dict get $src ch]
     set comp [dict get $src comp]
     set data ""
@@ -409,7 +418,7 @@ proc pmWrite {src ids path} {
     set head [dict get $src head]
     set fields [binary format wu11 [list $rdo [string length $rootDir] $mo [string length $meta] \
         $dato 0 $dato [string length $data] $n $n $n]]
-    set head "[string range $head 0 7]$fields[string range $head 96 end]"
+    set head "[string range $head 0 7]$fields[string range $head 96 99][binary format cc $z $z][string range $head 102 end]"
     set out [open $path wb]
     puts -nonewline $out $head$rootDir$meta$data
     close $out
@@ -444,13 +453,14 @@ proc worldPx {lon lat z} {
     list $x $y
 }
 
-# The largest zoom of the band of a compilation scale, as the bake uses
-# it, at most 16.
+# The largest zoom of the band of a compilation scale, at most 16. The
+# limits are those of bandOf and bandZooms in src/tiles/band.zig, which
+# `tile57 cases index --view` uses too.
 proc bandMax {scale} {
-    foreach {lim z} {22000 16 90000 13 350000 11 1500000 9} {
+    foreach {lim z} {32000 16 130000 13 500000 11 2300000 9} {
         if {$scale > 0 && $scale <= $lim} {return $z}
     }
-    if {$scale == 0} {return 13}
+    if {$scale <= 0} {return 13}
     return 7
 }
 
@@ -507,7 +517,7 @@ proc build {argv} {
     set byCell [dict create]
     set inManifest [dict create]
     foreach c $charts {dict set inManifest [lindex $c 0] [lrange $c 1 2]}
-    foreach line [runIndex $paths --instances --max 200] {
+    foreach line [runIndex $paths --instances --max 200 --view ${viewW}x$viewH] {
         set f [split $line \t]
         switch -- [lindex $f 0] {
             C {
@@ -519,8 +529,8 @@ proc build {argv} {
                 }
             }
             X {
-                lassign $f - name kind id lon lat scamin prim variant
-                dict lappend places $kind:$id [list $name $lon $lat $variant]
+                lassign $f - name kind id lon lat scamin prim variant gray vlon vlat
+                dict lappend places $kind:$id [list $name $lon $lat $variant $gray $vlon $vlat]
                 dict lappend byCell $name [list $lon $lat]
             }
             F {log "a chart did not index: [join [lrange $f 1 end] { }]"}
@@ -543,7 +553,7 @@ proc build {argv} {
         if {$in ne ""} continue
         set cand {}
         foreach p [expr {[dict exists $places $key] ? [dict get $places $key] : {}}] {
-            lassign $p name lon lat variant
+            lassign $p name lon lat variant gray vlon vlat
             set z [bandMax [dict get $scale $name]]
             lassign [worldPx $lon $lat $z] x y
             set gx [expr {int($x / 256)}]; set gy [expr {int($y / 256)}]
@@ -554,20 +564,35 @@ proc build {argv} {
                     if {[dict exists $grid $g]} {incr clutter [dict get $grid $g]}
                 }
             }
-            lappend cand [list $clutter $name $lon $lat $variant $z]
+            lappend cand [list $clutter $name $lon $lat $variant $z $gray $vlon $vlat]
         }
         set cand [lsort -index 0 -integer [lsort -index 2 -real [lsort -index 1 $cand]]]
-        # Different charts first.
+        # The places in the middle of their view come first, then those
+        # with a moved view. In each group, different charts come first.
+        set middle {}
+        set moved {}
+        foreach c $cand {
+            if {[lindex $c 6] > 0} continue
+            if {[lindex $c 2] == [lindex $c 7] && [lindex $c 3] == [lindex $c 8]} {lappend middle $c} else {lappend moved $c}
+        }
         set pick {}
         set used {}
-        foreach pass {0 1} {
-            foreach c $cand {
+        foreach {pass group} [list 0 $middle 1 $middle 0 $moved 1 $moved] {
+            foreach c $group {
                 if {[llength $pick] >= $need} break
                 if {$c in $pick} continue
                 if {$pass == 0 && [lindex $c 1] in $used} continue
                 lappend pick $c
                 lappend used [lindex $c 1]
             }
+        }
+        if {![llength $pick] && [llength $cand]} {
+            set pick [lrange [lsort -index 6 -real $cand] 0 0]
+            lassign [lindex $pick 0] - name lon lat - - gray
+            log "gray: $key has no view inside the data of a chart. The best view, on $name at $lon $lat, is [format %.1f [expr {$gray * 100}]] % gray"
+        }
+        if {$key eq "p:NODATA03"} {
+            log "gray: $key marks an unsurveyed area, which is gray: [llength $pick] cases, on [join [lsort -unique [lmap c $pick {lindex $c 1}]] {, }]"
         }
         if {[llength $pick] != $wantN} {log "coverage: $key has [llength $pick] cases, the manifest has $wantN"}
         dict set cases $key $pick
@@ -577,7 +602,7 @@ proc build {argv} {
     set tiles [dict create]
     dict for {key pick} $cases {
         foreach c $pick {
-            lassign $c - name lon lat variant z
+            lassign $c - name - - - z - lon lat
             lassign [worldPx $lon $lat $z] x y
             set x0 [expr {int(floor(($x - $viewW / 2.0) / 512))}]
             set x1 [expr {int(floor(($x + $viewW / 2.0) / 512))}]
@@ -595,7 +620,7 @@ proc build {argv} {
         set path [file join $bake $name $name.pmtiles]
         if {![file exists $path]} {log "no archive for $name"; continue}
         set src [pmOpen $path]
-        incr ntiles [pmWrite $src $ids [file join $out $name.pmtiles]]
+        incr ntiles [pmWrite $src $ids [bandMax [dict get $scale $name]] [file join $out $name.pmtiles]]
         close [dict get $src ch]
         incr bytes [file size [file join $out $name.pmtiles]]
     }
@@ -608,9 +633,11 @@ proc build {argv} {
         lassign [split $key :] kind id
         set cs {}
         foreach c $pick {
-            lassign $c - name lon lat variant z
-            lappend cs [format {{"chart": "%s", "archive": "%s.pmtiles", "lon": %.6f, "lat": %.6f, "zoom": %d, "variant": "%s", "source": "Source: NOAA ENC %s"}} \
-                $name $name $lon $lat $z $variant $name]
+            lassign $c - name lon lat variant z gray vlon vlat
+            set view ""
+            if {$vlon != $lon || $vlat != $lat} {set view [format {"view": [%.6f, %.6f], } $vlon $vlat]}
+            lappend cs [format {{"chart": "%s", "archive": "%s.pmtiles", "lon": %.6f, "lat": %.6f, "zoom": %d, %s"variant": "%s", "source": "Source: NOAA ENC %s"}} \
+                $name $name $lon $lat $z $view $variant $name]
         }
         set inField [expr {$in eq "" ? "" : [format {, "in": "%s"} [string range $in 2 end]]}]
         set kindName [dict get {s symbol l linestyle p pattern} $kind]

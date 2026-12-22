@@ -208,7 +208,8 @@ proc symbology::casepage::mark {on} {
 # The last picture or message: state (cases, or a state of "cases look", or
 # nobuild, bad, none), kind, id, and, for a case, count, index, chart, lon,
 # lat, variant, view (the dict of "cases view"), at (the zoom of the
-# engine), and error ("" when the picture is there).
+# engine), offset ({X Y} of the place from the middle of the picture), and
+# error ("" when the picture is there).
 proc symbology::casepage::shown {} {
     variable last
     return $last
@@ -464,7 +465,7 @@ proc symbology::casepage::Case {kind id d} {
     set chart [dict get $c chart]
     set last [dict create state cases kind $kind id $id count $n index $i zoom $z \
         chart $chart lon [dict get $c lon] lat [dict get $c lat] \
-        variant [dict get $c variant] in $in view {} at {} error {}]
+        variant [dict get $c variant] in $in view {} at {} offset {0 0} error {}]
     dict set case index $i
     dict set case chart $chart
     dict set case zoom $z
@@ -583,10 +584,12 @@ proc symbology::casepage::Draw {c settings} {
     dict set settings size_scale [dict get $view scale]
     dict set last view $view
     dict set last at $at
+    set middle [symbology::cases center $c [dict get $view size] [dict get $last zoom]]
+    dict set last offset [dict get $middle offset]
     if {[catch {
         set chart [Archive [dict get $c archive]]
         set t0 [clock microseconds]
-        set png [engine::chartpng $chart [list [dict get $c lon] [dict get $c lat]] $at $size $settings]
+        set png [engine::chartpng $chart [dict get $middle at] $at $size $settings]
         # The status bar has room for a short name of the call only.
         set symbology::shell::lastcall [list \
             [format "chart png %s zoom %.4g" [dict get $c chart] $at] \
@@ -653,11 +656,13 @@ proc symbology::casepage::Marker {} {
     Place
 }
 
-# The picture in the middle of the well, and the marker on the middle of the
-# picture: the engine puts the place of the case there.
+# The picture in the middle of the well, and the marker on the place of the
+# case: the middle of the picture, or a point beside it for a case near the
+# edge of its chart.
 proc symbology::casepage::Place {} {
     variable frame
     variable photo
+    variable last
     set w $frame.view.well.c
     set W [winfo width $w]
     set H [winfo height $w]
@@ -670,7 +675,8 @@ proc symbology::casepage::Place {} {
     }
     if {[llength [$w find withtag marker]]} {
         lassign [Middle $w] mx my
-        $w move marker [expr {$cx - $mx}] [expr {$cy - $my}]
+        lassign [dict get $last offset] ox oy
+        $w move marker [expr {$cx + $ox - $mx}] [expr {$cy + $oy - $my}]
     }
     $w itemconfigure message -width [expr {max(60, $W - 40)}]
     $w coords message $cx $cy

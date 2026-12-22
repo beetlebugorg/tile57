@@ -8,11 +8,14 @@
 #   symbology::cases scale N              ;# "1:12,000"
 #   symbology::cases settings ID VARIANT PALETTE ?MARINER? ;# for the picture
 #   symbology::cases view W H ZOOM DENSITY ?LIMIT? ;# the size and the zoom of the picture
+#   symbology::cases center CASE SIZE ZOOM ;# the place in the middle of the picture
 #
 # INDEX is index.json of the cases folder: a list of dicts with the keys
 # kind, id, cases, and, for a symbol inside a line style or a pattern, in.
 # Each case has the keys chart, archive, lon, lat, zoom, variant, and
-# source. MANIFEST is cases-manifest.json: the keys uncovered (kind id
+# source. A case near the edge of its chart also has the key view: {LON LAT},
+# the center of the part of the chart that its archive holds. In the other
+# cases the place is the center. MANIFEST is cases-manifest.json: the keys uncovered (kind id
 # reason) and charts (name scale) are used here.
 #
 # The dict of "look" has the key state:
@@ -29,7 +32,7 @@
 # This file is pure Tcl 8.6, with no Tk and no file I/O.
 
 namespace eval symbology::cases {
-    namespace export read look chart place scale settings view
+    namespace export read look chart place scale settings view center
     namespace ensemble create
 
     # "KIND:ID" -> the dict of index.json, and the reason of the manifest.
@@ -199,4 +202,42 @@ proc symbology::cases::view {w h zoom density {limit 100}} {
     set levels [expr {1 + log($total) / log(2)}]
     return [dict create size [list $w $h] density $d pixels $pixels levels $levels \
         scale [expr {$total / pow(2, $levels - round($levels))}]]
+}
+
+# The middle of a picture of SIZE {W H} CSS px at the zoom step ZOOM, and the
+# place of the case in it. The picture stays inside the part of the chart
+# that the archive holds, and the place is as near to its middle as that
+# permits. The keys of the result: at, {LON LAT} of the middle, and offset,
+# {X Y} of the place from the middle in CSS px.
+proc symbology::cases::center {case size zoom} {
+    variable width
+    variable height
+    set place [list [dict get $case lon] [dict get $case lat]]
+    if {![dict exists $case view]} {return [dict create at $place offset {0 0}]}
+    set k [expr {1 << $zoom}]
+    set z [dict get $case zoom]
+    set at {}
+    set offset {}
+    foreach p [World {*}$place $z] c [World {*}[dict get $case view] $z] \
+            full [list $width $height] side $size {
+        set room [expr {max(0.0, ($full - double($side) / $k) / 2)}]
+        set m [expr {max($c - $room, min($c + $room, $p))}]
+        lappend at $m
+        lappend offset [expr {($p - $m) * $k}]
+    }
+    return [dict create at [Unworld {*}$at $z] offset $offset]
+}
+
+# Web Mercator px at a zoom, with tiles of 512 px, and the reverse.
+proc symbology::cases::World {lon lat z} {
+    set side [expr {512.0 * (1 << $z)}]
+    set r [expr {$lat * acos(-1) / 180}]
+    return [list [expr {($lon + 180.0) / 360 * $side}] \
+        [expr {(1 - log(tan($r) + 1 / cos($r)) / acos(-1)) / 2 * $side}]]
+}
+
+proc symbology::cases::Unworld {x y z} {
+    set side [expr {512.0 * (1 << $z)}]
+    return [list [expr {$x / $side * 360 - 180}] \
+        [expr {atan(sinh(acos(-1) * (1 - 2 * $y / $side))) * 180 / acos(-1)}]]
 }

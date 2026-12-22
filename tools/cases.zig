@@ -7,13 +7,21 @@
 //!
 //!   C <chart> <edition> <update> <scale> <west> <south> <east> <north>
 //!   I <chart> <kind> <item> <count>
-//!   X <chart> <kind> <item> <lon> <lat> <scamin> <prim> <variant>
+//!   X <chart> <kind> <item> <lon> <lat> <scamin> <prim> <variant> [<gray> <view lon> <view lat>]
 //!
 //! `kind` is `s`, `l` or `p`. `variant` is the portrayal pass that drew the
 //! item: `base`, `plain` (plain boundaries), `simplified` (simplified
 //! symbols) or `lights`. The C and I records come always. The X records come
 //! only with --instances, at most --max N for each item of a chart (default
 //! 50), spread over the chart's instances.
+//!
+//! With --view WxH, each X record has the center of a view of W x H px at the
+//! largest zoom of the chart's band (at most 16, 512 px tiles), and the part
+//! of that view that is gray, from 0 to 1. The center is the place, or the
+//! nearest point that keeps the view inside the data of the chart
+//! (viewfit.zig). The pattern NODATA03 marks an unsurveyed area, which is gray:
+//! its views stay on such an area. The kept instances are first those with no gray around the
+//! place, then the others.
 //!
 //! `tile57 cases ground --index FILE [--manifest FILE] [-o FILE] <cell.000>...` gives each
 //! item its typical ground: LANDA, or the depth band DEPIT, DEPVS, DEPMS,
@@ -30,6 +38,7 @@ const engine = @import("engine");
 const rules_registry = @import("rules_registry");
 const common = @import("common.zig");
 const usageErr = common.usageErr;
+const viewfit = @import("viewfit.zig");
 
 const s57 = engine.s57;
 const instructions = engine.s101_instructions;
@@ -39,10 +48,19 @@ const DRVAL1: u16 = 87;
 const OBJL_DEPARE: u16 = 42;
 const OBJL_DRGARE: u16 = 46;
 const OBJL_LNDARE: u16 = 71;
+const OBJL_UNSARE: u16 = 154;
+/// The largest zoom of a case, and the least distance in px of a place from
+/// the edges of its view. A place with no gray-free view at the first
+/// distance tries the second.
+const view_max_zoom = 16;
+/// The pattern of an unsurveyed area. The fill of the area is gray, so the
+/// gray part of its views counts only what is outside the data of the chart.
+const unsurveyed_item = "p:NODATA03";
+const view_keep = [2]f64{ 48, 12 };
 
 const Kind = enum(u8) { s = 's', l = 'l', p = 'p' };
 
-const Inst = struct { lon: f64, lat: f64, scamin: []const u8, prim: u8, variant: []const u8 };
+const Inst = struct { lon: f64, lat: f64, scamin: []const u8, prim: u8, variant: []const u8, fit: ?viewfit.Fit = null };
 
 const Item = struct {
     count: u32 = 0,
@@ -55,12 +73,17 @@ pub fn run(io: std.Io, a: std.mem.Allocator, args: []const [:0]const u8) !void {
     var with_insts = false;
     var max_insts: usize = 50;
     var rules_flag: ?[]const u8 = null;
+    var view: ?[2]f64 = null;
     var paths: std.ArrayList([]const u8) = .empty;
     var i: usize = 3;
     while (i < args.len) : (i += 1) {
         const arg = args[i];
         if (std.mem.eql(u8, arg, "--instances")) {
             with_insts = true;
+        } else if (std.mem.eql(u8, arg, "--view")) {
+            i += 1;
+            if (i >= args.len) return usageErr("--view needs a size WxH");
+            view = viewSize(args[i]) orelse return usageErr("--view needs a size WxH, each side from 1 to 4096");
         } else if (std.mem.eql(u8, arg, "--max")) {
             i += 1;
             if (i >= args.len) return usageErr("--max needs a number");
@@ -81,11 +104,19 @@ pub fn run(io: std.Io, a: std.mem.Allocator, args: []const [:0]const u8) !void {
     for (paths.items) |path| {
         var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
         defer arena.deinit();
-        indexChart(io, arena.allocator(), path, rules, with_insts, max_insts, w) catch |e| {
+        indexChart(io, arena.allocator(), path, rules, with_insts, max_insts, view, w) catch |e| {
             try w.print("F\t{s}\t{s}\n", .{ path, @errorName(e) });
         };
         try w.flush();
     }
+}
+
+fn viewSize(text: []const u8) ?[2]f64 {
+    const x = std.mem.indexOfScalar(u8, text, 'x') orelse return null;
+    const w = std.fmt.parseInt(u16, text[0..x], 10) catch return null;
+    const h = std.fmt.parseInt(u16, text[x + 1 ..], 10) catch return null;
+    if (w < 1 or h < 1 or w > 4096 or h > 4096) return null;
+    return .{ @floatFromInt(w), @floatFromInt(h) };
 }
 
 fn readUpdates(io: std.Io, a: std.mem.Allocator, base_path: []const u8) ![]const []const u8 {
@@ -105,7 +136,7 @@ fn readUpdates(io: std.Io, a: std.mem.Allocator, base_path: []const u8) ![]const
     return list.items;
 }
 
-fn indexChart(io: std.Io, a: std.mem.Allocator, path: []const u8, rules: []const u8, with_insts: bool, max_insts: usize, w: *std.Io.Writer) !void {
+fn indexChart(io: std.Io, a: std.mem.Allocator, path: []const u8, rules: []const u8, with_insts: bool, max_insts: usize, view: ?[2]f64, w: *std.Io.Writer) !void {
     if (!std.mem.endsWith(u8, path, ".000")) return error.NotABaseCell;
     const base = try std.Io.Dir.cwd().readFileAlloc(io, path, a, .unlimited);
     const updates = try readUpdates(io, a, path);
@@ -136,6 +167,57 @@ fn indexChart(io: std.Io, a: std.mem.Allocator, path: []const u8, rules: []const
             for (p.patterns) |pat| try note(a, &items, .p, pat, &cell, f, pass.name, with_insts);
         }
     }
+    if (with_insts) if (view) |size| {
+        const zoom = @min(view_max_zoom, engine.bake_enc.bandZooms(engine.bake_enc.bandOf(info.scale)).max);
+        var cov: viewfit.Coverage = .{ .zoom = zoom, .w = size[0], .h = size[1] };
+        for (cell.mcovrCoverage(a)) |rings| try cov.add(a, .covered, rings);
+        for (cell.features) |f| {
+            if (f.objl != OBJL_UNSARE) continue;
+            try cov.add(a, .unsurveyed, cell.areaGeometryParts(a, f) catch continue);
+        }
+        // Many items draw at one place.
+        var fits: std.AutoHashMapUnmanaged([2]u64, viewfit.Fit) = .empty;
+        const all = cov.withUnsurveyed();
+        for (items.keys(), items.values()) |key, *it| {
+            if (std.mem.eql(u8, key, unsurveyed_item)) {
+                // The middle of the box of an area can be outside the area.
+                // Such a place does not show the pattern.
+                var n: usize = 0;
+                for (it.insts.items) |x| {
+                    const at = viewfit.worldPx(x.lon, x.lat, zoom);
+                    if (!cov.isUnsurveyed(at)) continue;
+                    var fit = try all.fit(std.heap.page_allocator, at, view_keep[0]);
+                    fit.center = if (fit.moved) viewfit.lonLat(fit.center, zoom) else .{ x.lon, x.lat };
+                    it.insts.items[n] = x;
+                    it.insts.items[n].fit = fit;
+                    n += 1;
+                }
+                it.insts.shrinkRetainingCapacity(n);
+            } else for (it.insts.items) |*x| {
+                const gop = try fits.getOrPut(a, .{ @bitCast(x.lon), @bitCast(x.lat) });
+                if (!gop.found_existing) {
+                    const at = viewfit.worldPx(x.lon, x.lat, zoom);
+                    for (view_keep) |keep| {
+                        gop.value_ptr.* = try cov.fit(std.heap.page_allocator, at, keep);
+                        if (gop.value_ptr.gray == 0) break;
+                    }
+                }
+                var fit = gop.value_ptr.*;
+                fit.center = if (fit.moved) viewfit.lonLat(fit.center, zoom) else .{ x.lon, x.lat };
+                x.fit = fit;
+            }
+            // A stable sort: the places with no move come first, then those
+            // with a view with no gray, each in the order of the chart.
+            std.mem.sort(Inst, it.insts.items, {}, struct {
+                fn rank(x: Inst) u8 {
+                    return if (x.fit.?.gray > 0) 2 else @intFromBool(x.fit.?.moved);
+                }
+                fn lt(_: void, x: Inst, y: Inst) bool {
+                    return rank(x) < rank(y);
+                }
+            }.lt);
+        }
+    };
     const keys = items.keys();
     const order = try a.alloc(usize, keys.len);
     for (order, 0..) |*o, k| o.* = k;
@@ -149,12 +231,25 @@ fn indexChart(io: std.Io, a: std.mem.Allocator, path: []const u8, rules: []const
         const it = items.values()[k];
         try w.print("I\t{s}\t{c}\t{s}\t{d}\n", .{ name, key[0], key[2..], it.count });
         if (!with_insts) continue;
-        // Spread the kept instances over the whole list.
-        const n = it.insts.items.len;
+        // Spread the kept instances over the whole list, or over the
+        // places with no move when these are enough.
+        var n = it.insts.items.len;
+        if (view != null) {
+            var whole: usize = 0;
+            for (it.insts.items) |x| {
+                if (x.fit.?.moved or x.fit.?.gray > 0) break;
+                whole += 1;
+            }
+            if (whole >= max_insts) n = whole;
+        }
         const keep = @min(n, max_insts);
         for (0..keep) |j| {
             const x = it.insts.items[j * n / keep];
-            try w.print("X\t{s}\t{c}\t{s}\t{d:.6}\t{d:.6}\t{s}\t{d}\t{s}\n", .{ name, key[0], key[2..], x.lon, x.lat, x.scamin, x.prim, x.variant });
+            try w.print("X\t{s}\t{c}\t{s}\t{d:.6}\t{d:.6}\t{s}\t{d}\t{s}", .{ name, key[0], key[2..], x.lon, x.lat, x.scamin, x.prim, x.variant });
+            // A gray part that rounds to 0 is still gray. The center has the
+            // digits of the place, so the two are equal without a move.
+            if (x.fit) |f| try w.print("\t{d:.4}\t{d:.6}\t{d:.6}", .{ if (f.gray > 0) @max(f.gray, 0.0001) else 0, f.center[0], f.center[1] });
+            try w.writeByte('\n');
         }
     }
 }

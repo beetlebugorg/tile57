@@ -137,3 +137,25 @@ test cases-view-limit {
     # Below the limit, the picture is the full one.
     equal [dict get [symbology::cases view 900 600 1 1 3] pixels] {900 600}
 }
+
+test cases-center {
+    set c [cases-fixture::one US5A]
+    set place {-71.860947 19.683466}
+    # The view of most cases has the place in its middle.
+    equal [symbology::cases center $c {512 384} 0] [list at $place offset {0 0}]
+    # A view that is 100 px to the east and 50 px to the north of the place.
+    lassign [symbology::cases::World {*}$place 16] x y
+    dict set c view [symbology::cases::Unworld [expr {$x + 100}] [expr {$y - 50}] 16]
+    # The whole view shows, so the place is beside the middle.
+    set d [symbology::cases center $c {512 384} 0]
+    cases-fixture::near [dict get $d offset] {-100 50}
+    cases-fixture::near [dict get $d at] [dict get $c view]
+    # At 4 times, the same view is 4 times as large.
+    cases-fixture::near [dict get [symbology::cases center $c {2048 1536} 2] offset] {-400 200}
+    # A well with 80 px and 60 px of room for the 100 px and the 50 px.
+    cases-fixture::near [dict get [symbology::cases center $c {704 528} 1] offset] {-40 0}
+    # A small part of the view has the place in its middle.
+    set d [symbology::cases center $c {600 400} 2]
+    cases-fixture::near [dict get $d offset] {0 0}
+    cases-fixture::near [dict get $d at] $place
+}

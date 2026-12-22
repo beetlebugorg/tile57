@@ -367,6 +367,33 @@ test cases-6.2 {the marker stays on the middle of the picture after a new window
     set out
 } -result {1 1 1}
 
+test cases-6.3 {the marker stays on the place of a case with a moved view, and the picture on the view} -body {
+    # The center of the view is 100 px to the east of the place.
+    set lon [expr {-76.1 + 100 * 360.0 / (512 << 16)}]
+    set c [dict create {*}[casetest::one US5A -76.1] view [list $lon 38.5]]
+    symbology::cases read [list [dict create kind symbol id BOYCAN11 cases [list $c]]] {}
+    set out {}
+    foreach z {0 2} {
+        symbology::casepage::zoom $z
+        casetest::show symbols BOYCAN11
+        update
+        set last [symbology::casepage::shown]
+        set width [lindex [dict get $last view size] 0]
+        set k [expr {1 << $z}]
+        # The picture shows no more than the 512 px of the view.
+        set at [lindex [dict get [lindex $casetest::calls end] at] 0]
+        set right [expr {($at - $lon) * (512 << 16) / 360.0 + $width / 2.0 / $k}]
+        lassign [casetest::middles] marker picture
+        set moved [expr {[lindex $marker 0] - [lindex $picture 0]}]
+        lappend out [expr {$right <= 256.01}] \
+            [expr {abs($moved - ($lon - $at) * (512 << 16) / 360.0 * $k + 100 * $k) <= 1}]
+    }
+    set out
+} -cleanup {
+    symbology::casepage::zoom 0
+    casetest::fake
+} -result {1 1 1 1}
+
 # ---- the palette, the files, and the page -----------------------------------------------------
 
 test cases-7.1 {the palette goes to the engine, and night has a note} -body {
