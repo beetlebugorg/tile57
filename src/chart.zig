@@ -3111,11 +3111,30 @@ pub const Chart = struct {
         }
     }
 
+    /// The tile level that a view of an archive reads, and how many times wider
+    /// than usual it draws the tiles.
+    const ViewLevel = struct {
+        z: u8,
+        stretch: f32,
+
+        /// The most levels between the view and its tiles: a tile of the
+        /// widest view stays below the limit of scene.ViewTiles.
+        const max_levels = 7;
+
+        fn of(zoom: f64, max_zoom: u8) ViewLevel {
+            const want: u8 = @intFromFloat(std.math.clamp(@round(zoom), 0, 22));
+            const over = @min(want -| max_zoom, max_levels);
+            return .{ .z = want - over, .stretch = @floatFromInt(@as(u32, 1) << @intCast(over)) };
+        }
+    };
+
     /// Render a VIEW of the chart — centre + fractional zoom + pixel size —
     /// through the native S-52 pixel path: real portrayal, vector symbols,
     /// labels + declutter over the whole canvas. Returns PNG bytes (gpa-owned;
-    /// free with freeBytes). Cell-backed sources only; a baked PMTiles source
-    /// has no portrayal to render from (bundle-sourced rendering is future work).
+    /// free with freeBytes). A cell draws from its portrayal, and an archive
+    /// from its baked tiles. A view past the deepest zoom of an archive draws
+    /// the deepest tiles larger, up to 7 zoom levels, and the symbols, the
+    /// lines, and the text keep their size.
     pub fn renderView(self: *Chart, lon: f64, lat: f64, zoom: f64, w: u32, h: u32, palette: render.resolve.PaletteId, settings: *const render.resolve.Settings, output: render.pixel.Output, cb_table: ?*const render.cb_canvas.CCanvas) ![]u8 {
         try tile.checkView(lon, lat, zoom, w, h);
         var arena = std.heap.ArenaAllocator.init(gpa);
@@ -3139,7 +3158,9 @@ pub const Chart = struct {
                 // re-emit it as Surface calls. Lossy by design — the bake-time
                 // portrayal context is frozen — but the live-swappable props
                 // (danger depth, sounding composition/unit) re-evaluate here.
-                var vt = scene.ViewTiles.init(lon, lat, zoom, w, h, pt);
+                const level = ViewLevel.of(zoom, rd.header.max_zoom);
+                ps.setStretch(level.stretch);
+                var vt = scene.ViewTiles.initAt(lon, lat, level.z, w, h, pt * level.stretch);
                 const surf = ps.asSurface();
                 try surf.beginScene(vt.z);
                 while (vt.next()) |t| {
@@ -5039,6 +5060,51 @@ test "a view or query with bad coordinates gives InvalidView" {
     try c.queryPoint(540, -90, -5, &cb);
     const png = try c.renderView(180, 85, 0, 64, 64, .day, &.{}, .png, null);
     freeBytes(png);
+}
+
+test "a view past the deepest zoom of an archive draws the deepest tiles larger" {
+    // One tile at z0: land in the west half, and nothing in the east half.
+    const west = [_]tiles_mvt.Point{ .{ .x = 0, .y = 0 }, .{ .x = 2048, .y = 0 }, .{ .x = 2048, .y = 4096 }, .{ .x = 0, .y = 4096 }, .{ .x = 0, .y = 0 } };
+    const layers = [_]tiles_mvt.Layer{.{ .name = "areas", .features = &.{.{
+        .geom_type = .polygon,
+        .parts = &.{&west},
+        .properties = &.{ .{ .key = "class", .value = .{ .string = "LNDARE" } }, .{ .key = "color_token", .value = .{ .string = "LANDA" } }, .{ .key = "cat", .value = .{ .int = 0 } } },
+    }} }};
+    const tile_bytes = try tiles_mvt.encode(gpa, .{ .layers = &layers });
+    defer gpa.free(tile_bytes);
+    var w = pmtiles.StreamWriter.init(gpa);
+    defer w.deinit();
+    try w.add(0, 0, 0, tile_bytes);
+    const archive = try w.finishBytes(.{});
+    defer gpa.free(archive);
+    const c = try Chart.openBytes(archive, .pmtiles, null);
+    defer c.deinit();
+
+    const at_max = try c.renderView(0, 0, 0, 64, 64, .day, &.{}, .png, null);
+    defer freeBytes(at_max);
+    const east = try c.renderView(90, 0, 0, 64, 64, .day, &.{}, .png, null);
+    defer freeBytes(east);
+    // The two views are different: the control.
+    try std.testing.expect(!std.mem.eql(u8, at_max, east));
+    // The edge of the land is at longitude 0 at each zoom, so the view keeps
+    // its picture. A view with no tile has the picture of the east half.
+    for ([_]f64{ 1, 3, 7 }) |z| {
+        const png = try c.renderView(0, 0, z, 64, 64, .day, &.{}, .png, null);
+        defer freeBytes(png);
+        try std.testing.expectEqualSlices(u8, at_max, png);
+    }
+    const past = try c.renderView(0, 0, 9, 64, 64, .day, &.{}, .png, null);
+    defer freeBytes(past);
+    try std.testing.expectEqualSlices(u8, east, past);
+}
+
+test "ViewLevel: the level and the stretch of a view" {
+    const L = Chart.ViewLevel;
+    try std.testing.expectEqual(L{ .z = 12, .stretch = 1 }, L.of(12.4, 16));
+    try std.testing.expectEqual(L{ .z = 16, .stretch = 1 }, L.of(16.4, 16));
+    try std.testing.expectEqual(L{ .z = 16, .stretch = 2 }, L.of(17, 16));
+    try std.testing.expectEqual(L{ .z = 16, .stretch = 8 }, L.of(19.2, 16));
+    try std.testing.expectEqual(L{ .z = 15, .stretch = 128 }, L.of(22, 7));
 }
 
 /// Prints a progress or diagnostic line to stderr. A test binary prints
