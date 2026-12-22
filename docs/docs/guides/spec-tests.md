@@ -12,7 +12,7 @@ The runner finds the suite in this order:
 2. The environment variable `TILE57_SPEC_SUITE`.
 3. The folder `spec-suite/` at the root of the repository. This folder is in `.gitignore`.
 
-Clone the suite to `spec-suite/`, or give its folder with one of the first two. With no suite, the runner prints one line and exits with 0. A folder from `--suite` or `TILE57_SPEC_SUITE` that is not there is an error (exit status 2).
+Clone the suite to `spec-suite/`, or give its folder with one of the first two. With no suite and no FILE or DIR, the runner prints one line and exits with 0. A FILE or DIR with no suite is an error (exit status 2), because the cases need the DSL of the suite. A folder from `--suite` or `TILE57_SPEC_SUITE` that is not there is also an error.
 
 ## Run the tests
 
@@ -25,10 +25,70 @@ zig build spec -- s101pc/depth-area.tcl --json
 
 A FILE or DIR is a path from the working folder, else a path below the suite. With no FILE or DIR, the runner runs each `*.tcl` file of the suite, except the files in the top folders `lib`, `cells`, `lint`, `bin`, and `test`.
 
-The runner prints one line for each case: pass, fail, skip, or n/a, then the suite, the clause, and the title. A summary for each suite comes last. `--json` prints the same results as JSON. The exit status is 1 when a case fails.
+The runner prints one line for each case: pass, fail, skip, or n/a, then the suite, the clause, and the title. A summary for each suite comes last. `--json` prints the same results as JSON (below).
 
 - **skip:** the case needs data that is not on the computer.
 - **n/a:** the adapter cannot answer the level of the case. This is not a failure.
+
+The working folder does not change the result. The runner has its adapter files in the program, and a relative FILE, DIR, `--suite`, or `--cells` path is from the working folder.
+
+The exit status:
+
+| Status | Meaning |
+|---|---|
+| 0 | Each case passed, skipped, or was n/a. Also a run with no suite and no FILE or DIR. |
+| 1 | A case failed. |
+| 2 | The run stopped: a bad option, a FILE or DIR with no suite, a file of the DSL or a case file that does not load, or a run with no case ("no case ran"). The runner prints one line on stderr. |
+
+A case file does not load when the runner cannot read it, or when its script gives an error outside a case.
+
+## The JSON report
+
+`--json` prints one object with the keys `results`, `suites`, and `failed`. Each entry of `results` is one case:
+
+| Key | Value |
+|---|---|
+| `file` | The case file. |
+| `suite`, `clause`, `title` | The suite, the clause, and the title of the case. |
+| `status` | `pass`, `fail`, `skip`, or `na`. |
+| `message` | The message of the case, or an empty string. |
+| `id` | The `-id` of the case, or an empty string. |
+| `area` | The `-area` of the case (a letter from A to L), or an empty string. |
+| `level` | `data`, `portrayal`, or `pixels`. |
+| `source`, `requires` | The `-source` and `-requires` lists of the case. |
+| `cell` | The name of the last cell that the case built, or an empty string. |
+| `at` | The last position that the case asked, `[LON, LAT]`, or `null`. |
+| `scale` | The scale denominator of the last question, or `null`. |
+| `mariner` | The mariner settings of the case, as an object. |
+| `ms` | The time of the case, in milliseconds. |
+| `unchecked` | The item fields that the case selected on and that the adapter does not fill. A pass with a field in this list is a weak pass. |
+
+Each entry of `suites` has the counts of one suite: `pass`, `fail`, `skip`, `na`, and `unchecked` (the passes with an unchecked field).
+
+## The adapters
+
+An adapter connects the cases to one system under test. The contract of an adapter is `ADAPTER.md` of the suite. The runner has three adapters:
+
+- `--adapter tile57`: tile57 in the same process. This is the default.
+- `--adapter exec:CMD`: a program in another process. The runner starts CMD with the shell, makes the handshake, and sends each verb to it as one JSON line.
+- `--adapter maplibre`: MapLibre output from any pipeline. Build the runner with `-Dspec-maplibre`.
+
+An external adapter (exec or maplibre) can need a separate build program. Give it with `--build CMD`. The runner runs `CMD CELL OUTDIR` once for each cell and mariner settings.
+
+With no `--build`, the MapLibre adapter bakes the cell and writes the style with the tile57 CLI. The environment variable `TILE57` names the CLI. When `TILE57` is not set, the runner uses the `tile57` program in the folder of the runner program when it is there, else `zig-out/bin/tile57`.
+
+```sh
+zig build install
+zig build spec -Dspec-maplibre -- --adapter maplibre
+```
+
+### The time limit of an adapter program
+
+An adapter program has 30 seconds for each response. Give another limit with `--timeout SECONDS`. When the program gives no response in the limit, or when it stops, the case fails and the runner stops the program. Each later case of the same file fails with the message "the adapter program stopped". The runner starts the program again for the next file.
+
+### The contract version
+
+Each adapter gives the number of its contract. The tile57 and MapLibre adapters give 1. The exec adapter gives the key `contract` of the handshake, or 1 when the handshake has no `contract`. When the number is not 1, each case fails with the message of `ADAPTER.md`.
 
 Only this step fetches and builds ztcl. `zig build`, `zig build test`, and the library do not use it.
 
@@ -41,12 +101,28 @@ A case names a cell by its file name, for example `cell US5MD1MC.000`. The runne
 3. The data root (below).
 4. Each folder of `--cells DIR`. Give `--cells` more than one time for more folders.
 
-The test of the exec adapter in `tools/spec/test/` reads the DSL from the suite. Its cell is a sample chart of the repository:
+## The tests of the runner
+
+The tests of the runner are in `tools/spec/test/`. They read the DSL from the suite, so each one needs a suite.
+
+The test of the exec adapter has a fake adapter program that answers from fixed data, a fake build program, and the cases. Its cell is a sample chart of the repository:
 
 ```sh
 zig build spec -- --adapter "exec:tclsh tools/spec/test/fake-adapter.tcl" \
     --build tools/spec/test/fake-build.sh --cells bindings/go/testdata \
     tools/spec/test/exec-cases.tcl
+```
+
+The test of the hook `spec::_write` writes small charts from cell descriptions:
+
+```sh
+zig build spec -- tools/spec/test/write-cases.tcl
+```
+
+`runner-test.tcl` runs the runner program as a child process from a temp folder. It checks the exit status, the output, the time limit of an adapter program, the contract check, and the JSON report. Give it the runner program and the suite:
+
+```sh
+tclsh tools/spec/test/runner-test.tcl RUNNER SUITE
 ```
 
 ## The IHO test data
@@ -86,6 +162,7 @@ The folder `spec-data/` at the root of the repository is in `.gitignore`. Use it
 | Where | What it has |
 |---|---|
 | The suite | The test cases, the DSL (`lib/spec.tcl`), the cells of the cases (`cells/`), and the contract of an adapter (`ADAPTER.md`). These name no engine. |
-| `tools/spec/` | The runner, the `tile57::` Tcl package, the adapters (tile57, exec, and MapLibre), and the test of the exec adapter. |
+| `tools/spec/` | The runner, the adapters (tile57, exec, and MapLibre), and the tests of the runner. |
+| `bindings/tcl/` | The `tile57::` Tcl package. |
 
 The runner gives each script no file, channel, network, or process command. The native commands read only the cell folders and the data root. Each script has a limit of compute and memory.

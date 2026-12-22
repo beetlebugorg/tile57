@@ -28,9 +28,10 @@
 //! first.
 //!
 //! `spec::_write JSON` writes the base cell of a cell description to the
-//! temp folder of the run (tools/spec/cellwrite.zig).
+//! temp folder of the run (tools/spec/cellwrite.zig). `spec::_case DICT`
+//! gives the metadata of each case to the JSON report.
 //!
-//! Usage: tile57-spec [--json] [--suite DIR] [--cells DIR]... [--adapter tile57|maplibre|exec:CMD] [--build CMD] [--data DIR] [FILE|DIR]...
+//! Usage: tile57-spec [--json] [--suite DIR] [--cells DIR]... [--adapter tile57|maplibre|exec:CMD] [--build CMD] [--timeout SECONDS] [--data DIR] [FILE|DIR]...
 //!        tile57-spec write DESC.json OUT.000
 
 const std = @import("std");
@@ -53,21 +54,76 @@ const COMPUTE_LIMIT: u64 = 2_000_000_000;
 /// The heap of the interpreter of one spec file.
 const MEM_LIMIT: usize = 256 << 20;
 
+/// The files of the adapters, in the program, so that no path of the
+/// runner depends on the working folder.
+const adapter_tile57 = @embedFile("adapter/tile57.tcl");
+const adapter_exec = @embedFile("adapter/exec.tcl");
+const adapter_maplibre = @embedFile("adapter/maplibre.tcl");
+/// The default build program of the MapLibre adapter. The runner writes it
+/// to the temp folder of the run.
+const build_maplibre = @embedFile("build/tile57-maplibre.tcl");
+
+/// A file of the prelude: its name for the messages, and its text.
+const Source = struct { name: []const u8, text: []const u8 };
+
 /// The top folders of the suite that hold no cases.
 const SUITE_SKIP = [_][]const u8{ "lib", "cells", "lint", "bin", "test" };
 
-const USAGE = "usage: tile57-spec [--json] [--suite DIR] [--cells DIR]... [--adapter tile57|maplibre|exec:CMD] [--build CMD] [--data DIR] [FILE|DIR]...\n";
+const USAGE = "usage: tile57-spec [--json] [--suite DIR] [--cells DIR]... [--adapter tile57|maplibre|exec:CMD] [--build CMD] [--timeout SECONDS] [--data DIR] [FILE|DIR]...\n";
 
 const Status = enum { pass, fail, skip, na };
 
+/// One result of the run, as it goes to the JSON report.
 const Outcome = struct {
     file: []const u8,
     suite: []const u8,
     clause: []const u8,
     title: []const u8,
-    source: []const u8,
     status: Status,
     message: []const u8,
+    /// The metadata of the case (spec::_case).
+    id: []const u8 = "",
+    area: []const u8 = "",
+    level: []const u8 = "",
+    source: []const []const u8 = &.{},
+    requires: []const []const u8 = &.{},
+    cell: []const u8 = "",
+    at: ?[2]f64 = null,
+    scale: ?f64 = null,
+    mariner: RawJson = .{ .text = "{}" },
+    /// The time of the case, in milliseconds.
+    ms: Millis = .{ .ms = 0 },
+    /// The item fields that the case selected on and the adapter does not
+    /// fill.
+    unchecked: []const []const u8 = &.{},
+};
+
+/// The metadata of the case that spec::_emit reports next.
+const Meta = struct {
+    id: []const u8 = "",
+    area: []const u8 = "",
+    level: []const u8 = "",
+    requires: []const []const u8 = &.{},
+    cell: []const u8 = "",
+    at: ?[2]f64 = null,
+    scale: ?f64 = null,
+    mariner: []const u8 = "{}",
+};
+
+/// A JSON text that goes to the report as it is.
+const RawJson = struct {
+    text: []const u8,
+    pub fn jsonStringify(self: RawJson, w: *std.json.Stringify) !void {
+        try w.print("{s}", .{self.text});
+    }
+};
+
+/// A time in milliseconds, with 3 decimals in the report.
+const Millis = struct {
+    ms: f64,
+    pub fn jsonStringify(self: Millis, w: *std.json.Stringify) !void {
+        try w.print("{d:.3}", .{self.ms});
+    }
 };
 
 const State = struct {
@@ -91,6 +147,11 @@ const State = struct {
     /// The temp folder of the run, $TMPDIR/tile57-spec-PID. The runner
     /// deletes it at exit.
     tmp: []const u8 = "",
+    /// The metadata of the next result, from spec::_case.
+    meta: ?Meta = null,
+    /// The start of the case that runs, in nanoseconds: the end of the last
+    /// case, or the start of the file after the prelude.
+    case_start: i96 = 0,
 
     fn of(it: *Interp) *State {
         return @ptrCast(@alignCast(it.user.?));
@@ -139,16 +200,104 @@ fn listVal(it: *Interp, items: []const Value) Error!Value {
 fn cmdEmit(it: *Interp, argv: []const Value, _: ?*Cmd) Error!Value {
     if (argv.len != 7) return it.wrongArgs("spec::_emit suite clause title source status message");
     const st = State.of(it);
-    const status = std.meta.stringToEnum(Status, try it.str(argv[5])) orelse return it.fail("bad status", .{});
+    var status = std.meta.stringToEnum(Status, try it.str(argv[5])) orelse return it.fail("bad status", .{});
+    var message = try st.dupe(try it.str(argv[6]));
+    // A stopped adapter program fails the case in which it stopped, and
+    // each later case of the file.
+    if (st.ex) |ex| if (ex.lost) |lost| {
+        if (!ex.lost_now) {
+            message = "the adapter program stopped";
+        } else if (status != .fail) message = lost;
+        status = .fail;
+        ex.lost_now = false;
+    };
+    const now = std.Io.Timestamp.now(st.io, .awake).toNanoseconds();
+    const m = st.meta orelse Meta{};
+    st.meta = null;
     st.outcomes.append(st.gpa, .{
         .file = st.file,
         .suite = try st.dupe(try it.str(argv[1])),
         .clause = try st.dupe(try it.str(argv[2])),
         .title = try st.dupe(try it.str(argv[3])),
-        .source = try st.dupe(try it.str(argv[4])),
         .status = status,
-        .message = try st.dupe(try it.str(argv[6])),
+        .message = message,
+        .id = m.id,
+        .area = m.area,
+        .level = m.level,
+        .source = try strList(it, st, argv[4]),
+        .requires = m.requires,
+        .cell = m.cell,
+        .at = m.at,
+        .scale = m.scale,
+        .mariner = .{ .text = m.mariner },
+        .ms = .{ .ms = @as(f64, @floatFromInt(now - st.case_start)) / 1e6 },
+        .unchecked = try unchecked(it, st),
     }) catch return error.OutOfMemory;
+    st.case_start = std.Io.Timestamp.now(st.io, .awake).toNanoseconds();
+    return Value.empty;
+}
+
+/// A Tcl list of strings, copied to the memory of the run.
+fn strList(it: *Interp, st: *State, v: Value) Error![]const []const u8 {
+    const items = try it.list(v);
+    const out = st.gpa.alloc([]const u8, items.len) catch return error.OutOfMemory;
+    for (items, out) |x, *o| o.* = try st.dupe(try it.str(x));
+    return out;
+}
+
+/// The keys of ::spec::unchecked of the DSL, sorted, each one once.
+fn unchecked(it: *Interp, st: *State) Error![]const []const u8 {
+    const v = it.getVar("::spec::unchecked") catch return &.{};
+    const keys = try strList(it, st, v);
+    const sorted: [][]const u8 = @constCast(keys);
+    std.mem.sort([]const u8, sorted, {}, struct {
+        fn lt(_: void, x: []const u8, y: []const u8) bool {
+            return std.mem.lessThan(u8, x, y);
+        }
+    }.lt);
+    var n: usize = 0;
+    for (sorted) |k| {
+        if (n > 0 and std.mem.eql(u8, sorted[n - 1], k)) continue;
+        sorted[n] = k;
+        n += 1;
+    }
+    return sorted[0..n];
+}
+
+/// `spec::_case DICT`: the metadata of the case that spec::_emit reports
+/// next. The keys are id, area, level, source, requires, cell, at, scale,
+/// and mariner (ADAPTER.md of the suite).
+fn cmdCase(it: *Interp, argv: []const Value, _: ?*Cmd) Error!Value {
+    if (argv.len != 2) return it.wrongArgs("spec::_case dict");
+    const st = State.of(it);
+    const kv = try it.list(argv[1]);
+    if (kv.len % 2 != 0) return it.fail("spec::_case needs key value pairs", .{});
+    var m = Meta{};
+    var k: usize = 0;
+    while (k < kv.len) : (k += 2) {
+        const key = try it.str(kv[k]);
+        const v = kv[k + 1];
+        const eql = std.mem.eql;
+        if (eql(u8, key, "id")) {
+            m.id = try st.dupe(try it.str(v));
+        } else if (eql(u8, key, "area")) {
+            m.area = try st.dupe(try it.str(v));
+        } else if (eql(u8, key, "level")) {
+            m.level = try st.dupe(try it.str(v));
+        } else if (eql(u8, key, "requires")) {
+            m.requires = try strList(it, st, v);
+        } else if (eql(u8, key, "cell")) {
+            m.cell = try st.dupe(try it.str(v));
+        } else if (eql(u8, key, "at")) {
+            const xy = try it.list(v);
+            m.at = if (xy.len == 2) .{ it.real(xy[0]) catch continue, it.real(xy[1]) catch continue } else null;
+        } else if (eql(u8, key, "scale")) {
+            m.scale = it.real(v) catch null;
+        } else if (eql(u8, key, "mariner")) {
+            m.mariner = st.dupe(marinerJson(it, v) catch "{}") catch return error.OutOfMemory;
+        }
+    }
+    st.meta = m;
     return Value.empty;
 }
 
@@ -257,21 +406,32 @@ const LINE_MAX: usize = 16 << 20;
 /// process"). It runs for the whole run: one JSON request goes to its stdin
 /// for each line, and one JSON response comes back on its stdout.
 const Exec = struct {
+    /// The shell command line of the program.
+    cmd: []const u8,
     child: std.process.Child,
     w: std.Io.File.Writer,
     r: std.Io.File.Reader,
-    /// The answer of the handshake: the levels, and the item fields that
-    /// the program fills (all fields when it names none).
+    /// The time limit of one response, in milliseconds.
+    timeout_ms: i64,
+    /// The answer of the handshake: the contract, the levels, and the item
+    /// fields that the program fills (all fields when it names none).
+    contract: []const u8 = "1",
     levels: []const []const u8 = &.{},
     fields: []const []const u8 = &all_fields,
     /// The build that the program has, by "CELL\x00SETTINGS".
     sent: []const u8 = "",
+    /// The message of the stop, when the program stopped or gave no
+    /// response in the time limit. The runner then stops the program, and
+    /// each later case of the file fails. The next file starts it again.
+    lost: ?[]const u8 = null,
+    /// True when the program stopped in the case that runs.
+    lost_now: bool = false,
 };
 
 /// The fields of a display item.
 const all_fields = [_][]const u8{ "kind", "id", "color", "viewingGroup", "priority", "plane", "class", "order" };
 
-fn startExec(st: *State, cmd: []const u8) !*Exec {
+fn startExec(st: *State, cmd: []const u8, timeout_ms: i64) !*Exec {
     const ex = try st.gpa.create(Exec);
     // The command is a shell command line, so that it can carry arguments.
     const child = try std.process.spawn(st.io, .{
@@ -280,17 +440,37 @@ fn startExec(st: *State, cmd: []const u8) !*Exec {
         .stdout = .pipe,
     });
     ex.* = .{
+        .cmd = cmd,
         .child = child,
         .w = child.stdin.?.writerStreaming(st.io, try st.gpa.alloc(u8, 64 << 10)),
         .r = child.stdout.?.readerStreaming(st.io, try st.gpa.alloc(u8, LINE_MAX)),
+        .timeout_ms = timeout_ms,
     };
+    errdefer if (ex.child.id != null) ex.child.kill(st.io);
     const resp = try exchange(st, ex, "{\"verb\":\"levels\"}");
     defer st.heap.free(resp);
     const parsed = try std.json.parseFromSliceLeaky(std.json.Value, st.gpa, resp, .{});
     if (parsed != .object) return error.BadHandshake;
     ex.levels = try strings(st, parsed.object.get("levels") orelse return error.BadHandshake);
     if (parsed.object.get("fields")) |f| ex.fields = try strings(st, f);
+    // With no key contract, the program has contract 1.
+    if (parsed.object.get("contract")) |c| ex.contract = switch (c) {
+        .integer => |n| try std.fmt.allocPrint(st.gpa, "{d}", .{n}),
+        .string, .number_string => |t| try st.dupe(t),
+        else => try std.json.Stringify.valueAlloc(st.gpa, c, .{}),
+    };
     return ex;
+}
+
+/// Starts the program again at the start of a file when it stopped in
+/// the last file. When it does not start, each case of the file fails.
+fn restartExec(st: *State) void {
+    const old = st.ex.?;
+    if (old.lost == null) return;
+    st.ex = startExec(st, old.cmd, old.timeout_ms) catch {
+        old.lost_now = false;
+        return;
+    };
 }
 
 fn strings(st: *State, v: std.json.Value) ![]const []const u8 {
@@ -301,18 +481,49 @@ fn strings(st: *State, v: std.json.Value) ![]const []const u8 {
 }
 
 fn stopExec(st: *State, ex: *Exec) void {
+    if (ex.child.id == null) return;
     if (ex.child.stdin) |f| f.close(st.io);
     ex.child.stdin = null;
     _ = ex.child.wait(st.io) catch {};
 }
 
-/// Sends one request line, and gives the response line.
+/// Sends one request line, and gives the response line. The response must
+/// come in the time limit.
 fn exchange(st: *State, ex: *Exec, req: []const u8) ![]const u8 {
-    try ex.w.interface.writeAll(req);
-    try ex.w.interface.writeByte('\n');
-    try ex.w.interface.flush();
-    const line = (try ex.r.interface.takeDelimiter('\n')) orelse return error.AdapterClosed;
-    return st.heap.dupe(u8, line) catch error.OutOfMemory;
+    ex.w.interface.writeAll(req) catch return error.AdapterClosed;
+    ex.w.interface.writeByte('\n') catch return error.AdapterClosed;
+    ex.w.interface.flush() catch return error.AdapterClosed;
+    const r = &ex.r.interface;
+    const deadline = std.Io.Timestamp.now(st.io, .awake).toMilliseconds() + ex.timeout_ms;
+    while (true) {
+        const have = r.buffered();
+        if (std.mem.indexOfScalar(u8, have, '\n')) |n| {
+            const line = try st.heap.dupe(u8, have[0..n]);
+            r.toss(n + 1);
+            return line;
+        }
+        if (have.len == r.buffer.len) return error.StreamTooLong;
+        const left = deadline - std.Io.Timestamp.now(st.io, .awake).toMilliseconds();
+        if (left <= 0) return error.Timeout;
+        var fds = [_]std.posix.pollfd{.{ .fd = ex.child.stdout.?.handle, .events = std.posix.POLL.IN, .revents = 0 }};
+        if (try std.posix.poll(&fds, @intCast(@min(left, std.math.maxInt(i32)))) == 0) return error.Timeout;
+        r.fillMore() catch |e| return if (e == error.EndOfStream) error.AdapterClosed else e;
+    }
+}
+
+/// Records the stop of the program, and stops it. Gives the message of
+/// the case.
+fn execLost(st: *State, ex: *Exec, e: anyerror) Error![]const u8 {
+    const msg = switch (e) {
+        error.OutOfMemory => return error.OutOfMemory,
+        error.Timeout => std.fmt.allocPrint(st.gpa, "the adapter program gave no response in {d} s", .{@divTrunc(ex.timeout_ms + 999, 1000)}) catch return error.OutOfMemory,
+        error.AdapterClosed => "the adapter program stopped",
+        else => std.fmt.allocPrint(st.gpa, "the adapter program stopped: {s}", .{@errorName(e)}) catch return error.OutOfMemory,
+    };
+    ex.lost = msg;
+    ex.lost_now = true;
+    if (ex.child.id != null) ex.child.kill(st.io);
+    return msg;
 }
 
 /// A JSON value as a Tcl value: an object becomes a flat list of keys and
@@ -357,8 +568,9 @@ fn writeSetting(w: *std.json.Stringify, text: []const u8) !void {
 /// Sends one request, and gives the answer as Tcl data: the items, or
 /// nothing.
 fn execRequest(it: *Interp, st: *State, ex: *Exec, req: []const u8) Error!Value {
+    if (ex.lost != null) return it.failCode("SPEC ADAPTER", "the adapter program stopped", .{});
     const resp = exchange(st, ex, req) catch |e|
-        return it.failCode("SPEC ADAPTER", "the adapter program did not answer: {s}", .{@errorName(e)});
+        return it.failCode("SPEC ADAPTER", "{s}", .{try execLost(st, ex, e)});
     defer st.heap.free(resp);
     const parsed = std.json.parseFromSliceLeaky(std.json.Value, it.alloc(), resp, .{}) catch
         return it.failCode("SPEC ADAPTER", "the adapter program gave no JSON: {s}", .{resp});
@@ -398,6 +610,7 @@ fn cmdExec(it: *Interp, argv: []const Value, _: ?*Cmd) Error!Value {
     const verb = try it.str(argv[1]);
     const args = argv[2..];
     const eql = std.mem.eql;
+    if (eql(u8, verb, "contract")) return strVal(it, ex.contract);
     if (eql(u8, verb, "levels") or eql(u8, verb, "fields")) {
         var items = std.ArrayList(Value).empty;
         for (if (verb[0] == 'l') ex.levels else ex.fields) |l| try items.append(it.alloc(), try strVal(it, l));
@@ -407,7 +620,11 @@ fn cmdExec(it: *Interp, argv: []const Value, _: ?*Cmd) Error!Value {
         b.cell = null;
         b.mariner = "{}";
         ex.sent = "";
-        return execRequest(it, st, ex, "{\"verb\":\"reset\"}");
+        // The DSL resets outside the checks of a case. A stopped program
+        // gives no error here: spec::_emit fails the case.
+        if (ex.lost != null) return Value.empty;
+        return execRequest(it, st, ex, "{\"verb\":\"reset\"}") catch |e|
+            if (ex.lost != null) Value.empty else e;
     }
     if (eql(u8, verb, "build")) {
         if (args.len != 1) return it.wrongArgs("adapter::_exec build path");
@@ -547,20 +764,27 @@ fn collect(st: *State, path: []const u8, skip: []const []const u8, out: *std.Arr
     try out.appendSlice(st.gpa, found.items);
 }
 
-fn evalFile(it: *Interp, st: *State, path: []const u8) !void {
-    const text = try readText(st, path);
-    defer st.gpa.free(text);
+/// Stops the run with exit status 2 and one line on stderr: a file of the
+/// prelude or a case file that does not load, or a run with no case.
+fn stop(st: *State, comptime fmt: []const u8, args: anytype) noreturn {
+    std.debug.print("error: " ++ fmt ++ "\n", args);
+    if (st.ex) |ex| stopExec(st, ex);
+    if (st.tmp.len > 0) std.Io.Dir.cwd().deleteTree(st.io, st.tmp) catch {};
+    std.process.exit(2);
+}
+
+/// Runs the script `text` of the file `name`. A script error outside a case
+/// stops the run: the file does not load.
+fn evalText(it: *Interp, st: *State, name: []const u8, text: []const u8) void {
     _ = it.eval(text) catch |e| {
-        if (e == error.TclError) {
-            const msg = it.str(it.result) catch "?";
-            const trace = if (it.getVar("::errorInfo")) |v| (it.str(v) catch "") else |_| "";
-            std.debug.print("error: {s}: {s}\n{s}\n", .{ path, msg, trace });
-        } else std.debug.print("error: {s}: {s}\n", .{ path, @errorName(e) });
-        return error.ScriptFailed;
+        if (e != error.TclError) stop(st, "{s} does not load: {s}", .{ name, @errorName(e) });
+        const msg = it.str(it.result) catch "?";
+        const line = msg[0 .. std.mem.indexOfScalar(u8, msg, '\n') orelse msg.len];
+        stop(st, "{s} does not load: {s}", .{ name, line });
     };
 }
 
-fn runFile(st: *State, prelude: []const []const u8, path: []const u8, json: bool) !void {
+fn runFile(st: *State, prelude: []const Source, path: []const u8, json: bool) !void {
     var it: Interp = undefined;
     try it.init(st.heap);
     defer it.deinit();
@@ -568,7 +792,9 @@ fn runFile(st: *State, prelude: []const []const u8, path: []const u8, json: bool
     it.mem_limit = MEM_LIMIT;
     it.user = st;
     st.file = try st.dupe(path);
+    if (st.ex != null) restartExec(st);
     try it.register("spec::_emit", cmdEmit);
+    try it.register("spec::_case", cmdCase);
     try it.register("spec::_data", cmdData);
     try it.register("spec::_cell", cmdCell);
     try it.register("spec::_write", cellwrite.Hook(State).cmdWrite);
@@ -581,10 +807,12 @@ fn runFile(st: *State, prelude: []const []const u8, path: []const u8, json: bool
     try it.register("adapter::_exec", cmdExec);
     try it.register("adapter::_ml", cmdMl);
     const before = st.outcomes.items.len;
-    for (prelude) |p| evalFile(&it, st, p) catch return;
-    evalFile(&it, st, path) catch {
-        try st.outcomes.append(st.gpa, .{ .file = st.file, .suite = "-", .clause = "-", .title = "the file", .source = "", .status = .fail, .message = "the file did not run" });
-    };
+    for (prelude) |p| evalText(&it, st, p.name, p.text);
+    const text = readText(st, path) catch |e| stop(st, "{s} does not load: {s}", .{ path, @errorName(e) });
+    defer st.gpa.free(text);
+    st.meta = null;
+    st.case_start = std.Io.Timestamp.now(st.io, .awake).toNanoseconds();
+    evalText(&it, st, path, text);
     if (!json) for (st.outcomes.items[before..]) |o| printLine(o);
 }
 
@@ -611,7 +839,7 @@ fn summarize(st: *State) ![]Summary {
         switch (o.status) {
             .pass => {
                 s.pass += 1;
-                if (std.mem.startsWith(u8, o.message, "not checked: ")) s.unchecked += 1;
+                if (o.unchecked.len > 0) s.unchecked += 1;
             },
             .fail => s.fail += 1,
             .skip => s.skip += 1,
@@ -619,6 +847,32 @@ fn summarize(st: *State) ![]Summary {
         }
     }
     return out.items;
+}
+
+/// The default build program of the MapLibre adapter: the embedded script,
+/// written to the temp folder of the run. When TILE57 is not set and the
+/// tile57 CLI is next to the runner program, TILE57 names that CLI.
+fn defaultBuild(st: *State, env: *std.process.Environ.Map) ![]const u8 {
+    const path = try std.fs.path.join(st.gpa, &.{ st.tmp, "tile57-maplibre.tcl" });
+    try std.Io.Dir.cwd().createDirPath(st.io, st.tmp);
+    try std.Io.Dir.cwd().writeFile(st.io, .{ .sub_path = path, .data = build_maplibre });
+    const have = env.get("TILE57");
+    if (have == null or have.?.len == 0) {
+        if (std.process.executableDirPathAlloc(st.io, st.gpa)) |dir| {
+            const cli = try std.fs.path.join(st.gpa, &.{ dir, "tile57" });
+            if (std.Io.Dir.cwd().access(st.io, cli, .{})) |_| try env.put("TILE57", cli) else |_| {}
+        } else |_| {}
+    }
+    return std.fmt.allocPrint(st.gpa, "tclsh {s}", .{try shellQuote(st.gpa, path)});
+}
+
+/// A word for /bin/sh: the text in single quotes.
+fn shellQuote(gpa: std.mem.Allocator, text: []const u8) ![]const u8 {
+    var out: std.Io.Writer.Allocating = .init(gpa);
+    try out.writer.writeByte('\'');
+    for (text) |c| if (c == '\'') try out.writer.writeAll("'\\''") else try out.writer.writeByte(c);
+    try out.writer.writeByte('\'');
+    return out.written();
 }
 
 pub fn main(init: std.process.Init) !void {
@@ -634,6 +888,8 @@ pub fn main(init: std.process.Init) !void {
     var adapter: []const u8 = "tile57";
     var data: ?[]const u8 = init.environ_map.get("TILE57_SPEC_DATA");
     var build_cmd: ?[]const u8 = null;
+    // The time limit of one response of an adapter program.
+    var timeout_ms: i64 = 30_000;
     var suite_arg: ?[]const u8 = null;
     var cells = std.ArrayList([]const u8).empty;
     var paths = std.ArrayList([]const u8).empty;
@@ -648,6 +904,14 @@ pub fn main(init: std.process.Init) !void {
         } else if (std.mem.eql(u8, a, "--build") and i + 1 < args.len) {
             i += 1;
             build_cmd = args[i];
+        } else if (std.mem.eql(u8, a, "--timeout") and i + 1 < args.len) {
+            i += 1;
+            const secs = std.fmt.parseFloat(f64, args[i]) catch -1;
+            if (!(secs > 0 and secs < 1e6)) {
+                std.debug.print("error: bad --timeout \"{s}\": must be a number of seconds over 0\n", .{args[i]});
+                std.process.exit(2);
+            }
+            timeout_ms = @intFromFloat(@ceil(secs * 1000));
         } else if (std.mem.eql(u8, a, "--data") and i + 1 < args.len) {
             i += 1;
             data = args[i];
@@ -674,7 +938,13 @@ pub fn main(init: std.process.Init) !void {
     }
     // The suite: --suite DIR, else TILE57_SPEC_SUITE, else ./spec-suite.
     const env_suite = init.environ_map.get("TILE57_SPEC_SUITE");
+    // With no suite and no FILE, the run has no case to run: one line and
+    // exit status 0. A FILE needs the DSL of a suite.
     const suite: []const u8 = suite_arg orelse if (env_suite != null and env_suite.?.len > 0) env_suite.? else if (isDir(&st, "spec-suite")) "spec-suite" else {
+        if (paths.items.len > 0) {
+            std.debug.print("error: no spec suite for the files: give --suite DIR, set TILE57_SPEC_SUITE, or clone the suite to ./spec-suite\n", .{});
+            std.process.exit(2);
+        }
         std.debug.print("tile57-spec: no spec suite. Give --suite DIR, set TILE57_SPEC_SUITE, or clone the suite to ./spec-suite.\n", .{});
         std.process.exit(0);
     };
@@ -687,13 +957,13 @@ pub fn main(init: std.process.Init) !void {
     if (exec_cmd != null or is_ml) {
         st.builds = .{
             // The MapLibre adapter builds with tile57 when no build program is given.
-            .cmd = build_cmd orelse if (is_ml) "tclsh tools/spec/build/tile57-maplibre.tcl" else null,
+            .cmd = build_cmd orelse if (is_ml) try defaultBuild(&st, init.environ_map) else null,
             .out_root = st.tmp,
             .env = init.environ_map,
         };
     }
     if (exec_cmd) |cmd| {
-        st.ex = startExec(&st, cmd) catch |e| {
+        st.ex = startExec(&st, cmd, timeout_ms) catch |e| {
             std.debug.print("error: the adapter program \"{s}\" did not start: {s}\n", .{ cmd, @errorName(e) });
             std.process.exit(2);
         };
@@ -739,18 +1009,20 @@ pub fn main(init: std.process.Init) !void {
 
     tile57.portray.setQuiet(true);
     // The prelude: the DSL of the suite (lib/spec.tcl, then lib/cell.tcl
-    // when it is there), then the files of the adapter.
-    var prelude = std.ArrayList([]const u8).empty;
-    try prelude.append(gpa, try std.fs.path.join(gpa, &.{ suite, "lib", "spec.tcl" }));
+    // when it is there), then the file of the adapter.
+    var prelude = std.ArrayList(Source).empty;
+    const spec_tcl = try std.fs.path.join(gpa, &.{ suite, "lib", "spec.tcl" });
+    try prelude.append(gpa, .{ .name = spec_tcl, .text = readText(&st, spec_tcl) catch |e| stop(&st, "{s} does not load: {s}", .{ spec_tcl, @errorName(e) }) });
     const cell_tcl = try std.fs.path.join(gpa, &.{ suite, "lib", "cell.tcl" });
-    if (std.Io.Dir.cwd().access(io, cell_tcl, .{})) |_| try prelude.append(gpa, cell_tcl) else |_| {}
-    const adapter_files: []const []const u8 = if (st.ex != null)
-        &.{"tools/spec/adapter/exec.tcl"}
+    if (std.Io.Dir.cwd().access(io, cell_tcl, .{})) |_|
+        try prelude.append(gpa, .{ .name = cell_tcl, .text = readText(&st, cell_tcl) catch |e| stop(&st, "{s} does not load: {s}", .{ cell_tcl, @errorName(e) }) })
+    else |_| {}
+    try prelude.append(gpa, if (st.ex != null)
+        .{ .name = "adapter/exec.tcl", .text = adapter_exec }
     else if (st.ml != null)
-        &.{"tools/spec/adapter/maplibre.tcl"}
+        .{ .name = "adapter/maplibre.tcl", .text = adapter_maplibre }
     else
-        &.{"tools/spec/adapter/tile57.tcl"};
-    try prelude.appendSlice(gpa, adapter_files);
+        .{ .name = "adapter/tile57.tcl", .text = adapter_tile57 });
     // A FILE|DIR is a path from the working folder, else below the suite.
     // With none: each case of the suite.
     var files = std.ArrayList([]const u8).empty;
@@ -761,6 +1033,9 @@ pub fn main(init: std.process.Init) !void {
         try collect(&st, found, &.{}, &files);
     }
     for (files.items) |f| try runFile(&st, prelude.items, f, json);
+    // A run with a suite and no case is an error: a gate must not pass on
+    // it.
+    if (st.outcomes.items.len == 0) stop(&st, "no case ran", .{});
 
     const sums = try summarize(&st);
     var failed = false;
