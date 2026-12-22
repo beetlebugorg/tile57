@@ -1107,6 +1107,22 @@ pub const Cell = struct {
         return 0;
     }
 
+    /// True when the drawn edges of a line or an area have both a low-accuracy
+    /// QUAPOS and another one, so no value of `featureQuapos` is right for the
+    /// whole feature.
+    pub fn mixedQuapos(self: Cell, f: Feature) bool {
+        if (f.prim == 1) return false;
+        var low = false;
+        var other = false;
+        for (f.refs) |ref| {
+            if (ref.name.rcnm != RCNM_VE or ref.mask == 1 or ref.usag == 3) continue;
+            const idx = self.edges.get(ref.name.rcid) orelse continue;
+            if (isLowAccuracyQuapos(self.vectors[idx].quapos)) low = true else other = true;
+            if (low and other) return true;
+        }
+        return false;
+    }
+
     /// Bounding box of all vector coordinates (lon/lat). Returns null if empty.
     pub fn bounds(self: Cell) ?[4]f64 {
         var min_lon: f64 = 1e9;

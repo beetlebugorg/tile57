@@ -18,7 +18,14 @@ const Allocator = std.mem.Allocator;
 pub const Weight = enum { regular, bold };
 pub const Slant = enum { upright, italic };
 
-pub const Line = struct { style: []const u8, width: f64, color: []const u8 };
+pub const Line = struct {
+    style: []const u8,
+    width: f64,
+    color: []const u8,
+    /// The RCIDs of the edges that the line is on (SpatialReference). Empty for
+    /// a line on the whole geometry of the feature.
+    edges: []const u32 = &.{},
+};
 pub const Point = struct { symbol: []const u8, rotation: f64, offset_x: f64, offset_y: f64, rot_north: bool = false };
 pub const Text = struct {
     text: []const u8,
@@ -198,10 +205,41 @@ fn decodeDEF(a: Allocator, s: []const u8) ![]const u8 {
 // scaled width matches the oracle.
 pub const PX_PER_MM: f64 = @as(f64, @as(f32, 0.01 / 0.26458)) * 100.0;
 
+/// The RCID of an edge reference `<rcid>#E` or `<rcid>#E,false`. Null for a
+/// reference to the whole geometry.
+fn edgeRef(val: []const u8) ?u32 {
+    const id = nthCsv(val, 0);
+    if (!std.mem.endsWith(u8, id, "#E")) return null;
+    return std.fmt.parseInt(u32, id[0 .. id.len - 2], 10) catch null;
+}
+
+/// Add a line to `lines`. A line on edges joins an earlier line of the same
+/// look: the rules draw a boundary edge by edge, and one line on all its edges
+/// keeps the dashes and the pattern in step from edge to edge.
+fn addLine(a: Allocator, lines: *std.ArrayList(Line), line_edges: *std.ArrayList(std.ArrayList(u32)), line: Line, on: []const u32) !void {
+    if (on.len > 0) for (lines.items, line_edges.items) |*l, *e| {
+        if (e.items.len == 0 or !std.mem.eql(u8, l.style, line.style)) continue;
+        // A named line style has its own pen, so the last LineStyle has no part in it.
+        const plain = std.mem.eql(u8, line.style, "solid") or std.mem.eql(u8, line.style, "dashed");
+        if (plain and (l.width != line.width or !std.mem.eql(u8, l.color, line.color))) continue;
+        try e.appendSlice(a, on);
+        l.edges = e.items;
+        return;
+    };
+    var e = std.ArrayList(u32).empty;
+    try e.appendSlice(a, on);
+    try line_edges.append(a, e);
+    var l = line;
+    l.edges = e.items;
+    try lines.append(a, l);
+}
+
 /// Parse one feature's instruction stream. Allocates into `a` (use an arena).
 pub fn parse(a: Allocator, stream: []const u8) !Portrayal {
     var patterns = std.ArrayList([]const u8).empty;
     var lines = std.ArrayList(Line).empty;
+    var line_edges = std.ArrayList(std.ArrayList(u32)).empty; // per line: Line.edges
+    var cur_edges = std.ArrayList(u32).empty; // the edges that SpatialReference names
     var points = std.ArrayList(Point).empty;
     var texts = std.ArrayList(Text).empty;
     var aug_figures = std.ArrayList(AugFigure).empty;
@@ -265,6 +303,7 @@ pub fn parse(a: Allocator, stream: []const u8) !Portrayal {
         // drop the explicit anchor and constructed figure so later draws re-attach to
         // the feature geometry (mirrors Go's ClearGeometry).
         if (std.mem.eql(u8, item, "ClearGeometry")) {
+            cur_edges.clearRetainingCapacity();
             cur_aug = null;
             cur_has_anchor = false;
             cur_anchor_lon = 0;
@@ -277,6 +316,8 @@ pub fn parse(a: Allocator, stream: []const u8) !Portrayal {
 
         if (std.mem.eql(u8, key, "ColorFill")) {
             fill_token = val;
+        } else if (std.mem.eql(u8, key, "SpatialReference")) {
+            if (edgeRef(val)) |rcid| try cur_edges.append(a, rcid);
         } else if (std.mem.eql(u8, key, "AreaFillReference")) {
             // DIAMOND1 (SEABED01 shallow-water pattern) follows the safety
             // contour of the mariner, so the style draws it from drval1 and
@@ -320,10 +361,10 @@ pub fn parse(a: Allocator, stream: []const u8) !Portrayal {
                 // else solid. The emit side maps an unregistered "dashed" style to a generic
                 // dashed stroke (scene.zig:923), matching StrokeLine{Dash: DashDashed}.
                 const simple_style: []const u8 = if (cur_dash_len > 0) "dashed" else "solid";
-                try lines.append(a, .{ .style = simple_style, .width = cur_width * PX_PER_MM, .color = cur_color });
+                try addLine(a, &lines, &line_edges, .{ .style = simple_style, .width = cur_width * PX_PER_MM, .color = cur_color }, cur_edges.items);
             } else {
                 // named complex line pattern
-                try lines.append(a, .{ .style = val, .width = cur_width, .color = cur_color });
+                try addLine(a, &lines, &line_edges, .{ .style = val, .width = cur_width, .color = cur_color }, cur_edges.items);
             }
         } else if (std.mem.eql(u8, key, "AugmentedRay")) {
             // "AugmentedRay:<bearingCRS>,<bearing>,<lenCRS>,<len>" — a leg from the
@@ -523,6 +564,24 @@ test "the safety contour sections of a depth area stay out of its portrayal" {
     // Control: the line after the sections stays.
     try std.testing.expectEqual(@as(usize, 1), p.lines.len);
     try std.testing.expectEqualStrings("CHGRF", p.lines[0].color);
+}
+
+test "the lines of a boundary with edges of two qualities keep their edges" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const solid = "LineStyle:_simple_,,0.32,CSTLN;LineInstruction:_simple_;ClearGeometry;";
+    const p = try parse(a, "ViewingGroup:12410;SpatialReference:7#E;LineInstruction:LOWACC21;ClearGeometry;" ++
+        "SpatialReference:8#E,false;" ++ solid ++ "SpatialReference:9#E;" ++ solid ++
+        "SpatialReference:11#E;LineInstruction:LOWACC21;ClearGeometry;" ++
+        "SpatialReference:3#C;LineInstruction:LOWACC21");
+    try std.testing.expectEqual(@as(usize, 3), p.lines.len);
+    try std.testing.expectEqualStrings("LOWACC21", p.lines[0].style);
+    try std.testing.expectEqualSlices(u32, &.{ 7, 11 }, p.lines[0].edges);
+    try std.testing.expectEqualStrings("solid", p.lines[1].style);
+    try std.testing.expectEqualSlices(u32, &.{ 8, 9 }, p.lines[1].edges);
+    // A reference to the whole geometry is a line on the whole feature.
+    try std.testing.expectEqual(@as(usize, 0), p.lines[2].edges.len);
 }
 
 test "DisplayPlane:OverRadar parses to plane=1 (UnderRadar/absent stay 0)" {

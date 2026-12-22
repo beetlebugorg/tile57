@@ -53,6 +53,9 @@ const Ctx = struct {
     /// Edge RCID -> the features of this pass on it, for the edges of the depth
     /// areas. Empty when the pass does not serve edges (Context.shared_edges).
     edge_features: std.AutoHashMapUnmanaged(u32, std.ArrayList(usize)) = .empty,
+    /// Per feature of this pass: its rule gets the edges one by one, each with
+    /// its own quality (readsQuality).
+    by_edge: []const bool = &.{},
     /// The settings of each feature of a danger pass, per adapted index. Empty
     /// in a pass with one context.
     settings: []const DangerSettings = &.{},
@@ -68,6 +71,17 @@ const DangerSettings = struct {
 /// True for the classes whose rule (DEPARE03) reads the features on each edge.
 fn readsEdges(code: []const u8) bool {
     return std.mem.eql(u8, code, "DepthArea") or std.mem.eql(u8, code, "DredgedArea");
+}
+
+/// True for a line or an area with edges of different position quality, of a
+/// class whose rule draws each edge by its own quality: QUALIN02, SLCONS04,
+/// DEPCNT03, OBSTRN07, and WRECKS05. A feature with one quality on all its
+/// edges needs no edges: the attribute of the feature gives the same lines.
+fn readsQuality(cell: *const s57.Cell, ad: adapter.Adapted) bool {
+    for ([_][]const u8{ "Coastline", "LandArea", "ShorelineConstruction", "DepthContour", "Obstruction", "Wreck" }) |code| {
+        if (std.mem.eql(u8, ad.code, code)) return cell.mixedQuapos(cell.features[ad.feature_index]);
+    }
+    return false;
 }
 
 // One in-flight portrayal per thread. The tgp_* accessors below run on the same
@@ -230,13 +244,15 @@ fn colocated(c: *const Ctx, i: usize, out: [*]usize, max: usize) usize {
     return n;
 }
 
-/// The next edge of depth area i, for the curve associations of its boundary:
+/// The next edge of feature i, for the curve associations of its geometry:
 /// gives the RCID and the direction, and moves the cursor `next`, which starts
 /// at 0. Gives 0 past the last edge. A feature whose rule does not read edges
 /// has none.
 export fn tgp_edge(i: usize, next: *usize, forward: *c_int) callconv(.c) u32 {
     const c = g_ctx orelse return 0;
-    if (c.edge_features.size == 0 or i >= c.adapted.len or !readsEdges(c.adapted[i].code)) return 0;
+    if (i >= c.adapted.len) return 0;
+    const own_edges = i < c.by_edge.len and c.by_edge[i];
+    if (!own_edges and (c.edge_features.size == 0 or !readsEdges(c.adapted[i].code))) return 0;
     const refs = c.cell.features[c.adapted[i].feature_index].refs;
     while (next.* < refs.len) {
         const ref = refs[next.*];
@@ -258,11 +274,15 @@ export fn tgp_edge_features(rcid: u32, out: [*]usize, max: usize) callconv(.c) u
     return n;
 }
 
-/// qualityOfHorizontalMeasurement of edge `rcid`, or 0 when it has none.
+/// qualityOfHorizontalMeasurement of edge `rcid`, or 0 when it has none. Each
+/// QUAPOS of low accuracy gives a value, also 2 (unsurveyed), which S-101 does
+/// not list: the line stays an approximate one.
 export fn tgp_edge_quality(rcid: u32) callconv(.c) c_int {
     const c = g_ctx orelse return 0;
     const v = c.cell.edges.get(rcid) orelse return 0;
-    return @intCast(adapter.s65RemapQuapos(c.cell.vectors[v].quapos) orelse 0);
+    const q = c.cell.vectors[v].quapos;
+    if (!s57.isLowAccuracyQuapos(q)) return 0;
+    return @intCast(adapter.s65RemapQuapos(q) orelse 4);
 }
 
 /// The settings of feature i in a danger pass. Gives 0 in each other pass.
@@ -510,12 +530,15 @@ fn runPass(arena: std.mem.Allocator, cell: *const s57.Cell, adapted: []const ada
     // The reduced pass = representatives + every non-deduped feature, in original order.
     // `src` maps each original adapted index to the reduced index whose result it takes.
     var reduced = std.ArrayList(adapter.Adapted).empty;
+    var by_edge = std.ArrayList(bool).empty; // per reduced feature: readsQuality
     const src = try arena.alloc(usize, adapted.len);
     var groups = std.StringHashMap(usize).init(arena); // dedupKey -> representative's reduced index
     for (adapted, 0..) |ad, i| {
         // The stream of a depth area depends on its neighbours when the rules
-        // read the edges.
-        const key = if (pctx.shared_edges and readsEdges(ad.code)) "" else dedupKey(arena, ad, cell.features[ad.feature_index], &referenced);
+        // read the edges, and the stream of a feature of mixed quality names
+        // its own edges.
+        const own_edges = readsQuality(cell, ad);
+        const key = if (own_edges or (pctx.shared_edges and readsEdges(ad.code))) "" else dedupKey(arena, ad, cell.features[ad.feature_index], &referenced);
         if (key.len > 0) {
             if (groups.get(key)) |ri| {
                 src[i] = ri; // a later duplicate reuses the representative's result
@@ -531,6 +554,7 @@ fn runPass(arena: std.mem.Allocator, cell: *const s57.Cell, adapted: []const ada
         }
         src[i] = reduced.items.len;
         try reduced.append(arena, ad);
+        try by_edge.append(arena, own_edges);
     }
 
     const results = try arena.alloc([]const u8, reduced.items.len);
@@ -563,7 +587,7 @@ fn runPass(arena: std.mem.Allocator, cell: *const s57.Cell, adapted: []const ada
         try t.bind(fis, codes);
     }
 
-    var ctx = Ctx{ .adapted = reduced.items, .results = results, .arena = arena, .cell = cell, .feat_to_adapted = feat_to_adapted, .trace = sink };
+    var ctx = Ctx{ .adapted = reduced.items, .results = results, .arena = arena, .cell = cell, .feat_to_adapted = feat_to_adapted, .trace = sink, .by_edge = by_edge.items };
     if (pctx.shared_edges) {
         for (adapted) |ad| {
             if (!readsEdges(ad.code)) continue;
@@ -721,18 +745,21 @@ fn runDangers(arena: std.mem.Allocator, cell: *const s57.Cell, adapted: []const 
 
     var runs = std.ArrayList(adapter.Adapted).empty;
     var settings = std.ArrayList(DangerSettings).empty;
+    var by_edge = std.ArrayList(bool).empty; // per run: readsQuality, as in runPass
     for (adapted) |ad| {
         if (!isDanger(ad.code)) continue;
         out[ad.feature_index] = .unknown;
         const sounding = depthAttr(ad, "valueOfSounding");
         const depth = sounding orelse depthAttr(ad, "defaultClearanceDepth") orelse continue;
         const water = depthAttr(ad, "surroundingDepth");
+        const own_edges = readsQuality(cell, ad);
         out[ad.feature_index] = .{ .choice = .{ .depth = depth, .water = water, .sounding = sounding, .shoal = @splat(null), .deep = @splat(null) } };
         for (std.enums.values(Outcome)) |o| {
             const contour = contourFor(o, depth, water) orelse continue;
             for ([_]bool{ false, true }) |below| {
                 if (below and sounding == null) continue;
                 try runs.append(arena, ad);
+                try by_edge.append(arena, own_edges);
                 try settings.append(arena, .{
                     .safety_contour = contour,
                     .safety_depth = if (below) depth - 1 else depth,
@@ -748,7 +775,7 @@ fn runDangers(arena: std.mem.Allocator, cell: *const s57.Cell, adapted: []const 
     const feat_to_adapted = try arena.alloc(?usize, cell.features.len);
     @memset(feat_to_adapted, null);
     for (runs.items, 0..) |ad, i| feat_to_adapted[ad.feature_index] = i;
-    var ctx = Ctx{ .adapted = runs.items, .results = results, .arena = arena, .cell = cell, .feat_to_adapted = feat_to_adapted, .settings = settings.items };
+    var ctx = Ctx{ .adapted = runs.items, .results = results, .arena = arena, .cell = cell, .feat_to_adapted = feat_to_adapted, .settings = settings.items, .by_edge = by_edge.items };
     g_ctx = &ctx;
     defer g_ctx = null;
     const cctx = (Context{ .shared_edges = false }).toC();

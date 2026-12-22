@@ -94,3 +94,61 @@ test "each edge of the safety contour is in one run of one feature" {
     try std.testing.expect(want > 0);
     try std.testing.expectEqual(want, seen.count());
 }
+
+test "a line and an area with edges of two qualities draw each edge by its own quality" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // Edge 10 is approximate, 20 and 40 are surveyed, 30 is unsurveyed, and 50
+    // is calculated, which is not a low accuracy.
+    const rcids = [_]u32{ 10, 20, 30, 40, 50 };
+    var vectors: [5]s57.VectorRecord = undefined;
+    var edges = std.AutoHashMap(u32, usize).init(a);
+    for (rcids, [_]i32{ 4, 1, 2, 0, 11 }, 0..) |rcid, quapos, i| {
+        vectors[i] = .{ .rcnm = s57.RCNM_VE, .rcid = rcid, .points = &.{}, .soundings = &.{}, .quapos = quapos };
+        try edges.put(rcid, i);
+    }
+    var refs: [5]s57.SpatialRef = undefined;
+    for (rcids, &refs) |rcid, *r| r.* = .{ .name = .{ .rcnm = s57.RCNM_VE, .rcid = rcid }, .ornt = 1 };
+    const Case = struct { objl: u16, prim: u8, low: []const u8, other: []const u8 };
+    const cases = [_]Case{
+        .{ .objl = 122, .prim = 3, .low = "LineInstruction:LOWACC21", .other = "0.64,CSTLN;LineInstruction:_simple_" }, // SLCONS
+        .{ .objl = 71, .prim = 2, .low = "LineInstruction:LOWACC21", .other = "0.32,CSTLN;LineInstruction:_simple_" }, // LNDARE
+        .{ .objl = 30, .prim = 2, .low = "LineInstruction:LOWACC21", .other = "0.32,CSTLN;LineInstruction:_simple_" }, // COALNE
+    };
+    var feats: [cases.len + 2]s57.Feature = undefined;
+    for (cases, 0..) |c, i| feats[i] = .{ .rcnm = 100, .rcid = @intCast(i + 1), .prim = c.prim, .objl = c.objl, .refs = &refs };
+    // DEPCNT, whose rule names all the edges of one look together, and a coast
+    // with one quality.
+    feats[3] = .{ .rcnm = 100, .rcid = 8, .prim = 2, .objl = 43, .refs = &refs };
+    feats[4] = .{ .rcnm = 100, .rcid = 9, .prim = 2, .objl = 30, .refs = refs[0..1] };
+    var cell = s57.Cell{
+        .params = .{},
+        .vectors = &vectors,
+        .features = &feats,
+        .nodes = std.AutoHashMap(u64, s57.LonLat).init(a),
+        .edges = edges,
+        .sounding_vecs = std.AutoHashMap(u64, usize).init(a),
+        .arena = std.heap.ArenaAllocator.init(std.testing.allocator),
+    };
+    defer cell.arena.deinit();
+    portray.setQuiet(true);
+    // The bake pass and the pass of a view give the same edges.
+    for ([_][]const ?[]const u8{ (try portray.portrayCellVariants(a, &cell, "")).base, try portray.portrayCell(a, &cell, "") }) |streams| {
+        for (cases, 0..) |c, i| {
+            var sections = std.mem.splitSequence(u8, streams[i].?, "SpatialReference:");
+            _ = sections.next();
+            for (rcids, [_]bool{ true, false, true, false, false }) |rcid, low| {
+                const s = sections.next() orelse return error.TooFewEdges;
+                try std.testing.expect(std.mem.startsWith(u8, s, try std.fmt.allocPrint(a, "{d}#E;", .{rcid})));
+                try std.testing.expect(std.mem.indexOf(u8, s, if (low) c.low else c.other) != null);
+            }
+            try std.testing.expect(sections.next() == null);
+        }
+        const contour = streams[3].?;
+        try std.testing.expect(std.mem.indexOf(u8, contour, "_simple_,5.4,0.32,DEPCN;SpatialReference:10#E;SpatialReference:30#E;LineInstruction") != null);
+        try std.testing.expect(std.mem.indexOf(u8, contour, "_simple_,,0.32,DEPCN;SpatialReference:20#E;SpatialReference:40#E;SpatialReference:50#E;LineInstruction") != null);
+        try std.testing.expect(std.mem.indexOf(u8, streams[4].?, "#E") == null);
+        try std.testing.expect(std.mem.indexOf(u8, streams[4].?, "LOWACC21") != null);
+    }
+}
