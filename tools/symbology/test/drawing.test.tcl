@@ -362,19 +362,19 @@ test draw-4.1 {the default ground of each item is the ground of ground.json} -co
     }
     set bad {}
     foreach kind {symbol pattern linestyle} {
-        set n($kind) 0
+        set count($kind) 0
         foreach item [engine::list $kind] {
             set id [dict get $item id]
             set d [symbology::picture::usual $kind $id]
             if {[dict exists $want $kind,$id]} {
-                incr n($kind)
+                incr count($kind)
                 if {[dict get $d token] ne [dict get $want $kind,$id]} {lappend bad "$kind $id"}
             } elseif {[dict get $d token] ne "DEPDW" || [dict get $d text] ne "Usual: deep water (no data)"} {
                 lappend bad "$kind $id: no entry"
             }
         }
     }
-    list $bad $n(symbol) $n(pattern) $n(linestyle)
+    list $bad $count(symbol) $count(pattern) $count(linestyle)
 } -result {{} 606 24 57}
 
 test draw-4.2 {the picture has the default ground, for each kind} -constraints ground -body {
@@ -518,7 +518,7 @@ test draw-6.1 {the controls are below the well, and on its right in a wide detai
     drawtest::reset
 } -result {1 1 320}
 
-test draw-6.2 {with no item, each page shows its line} -body {
+test draw-6.2 {with no item, each page shows the line of the shell} -body {
     symbology::shell::tab symbols
     set old [symbology::state::get item]
     symbology::state::set item {}
@@ -526,16 +526,24 @@ test draw-6.2 {with no item, each page shows its line} -body {
     foreach page {drawing grounds} {
         drawtest::page $page
         set none [paths::page $page].view.none.note
-        lappend out [winfo ismapped $none] [$none cget -text] [winfo ismapped [paths::page $page].view.main]
+        lappend out [winfo ismapped $none] \
+            [expr {[$none cget -text] ne "" && [$none cget -text] eq [[paths::page $page].empty.note cget -text]}] \
+            [winfo ismapped [paths::page $page].view.main]
     }
     symbology::state::set item $old
     set out
-} -cleanup drawtest::reset -result {1 {Select a symbol to see its drawing.} 0 1 {Select a symbol to see it over each ground.} 0}
+} -cleanup drawtest::reset -result {1 1 0 1 1 0}
 
 test draw-7.1 {no background error} -body {
     update
     set symbology::errors
 } -result {}
 
-symbology::shell::tab symbols
+# No selected item, as at the start, for the next test file.
+unset -nocomplain bad count d fill hints id img item kind out seen text want
+foreach tab {lines patterns symbols} {
+    symbology::shell::tab $tab
+    symbology::state::set item {}
+}
+update
 image delete $drawtest::scratch
