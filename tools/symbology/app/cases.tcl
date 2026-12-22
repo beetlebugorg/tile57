@@ -184,8 +184,8 @@ proc symbology::cases::settings {id variant palette {mariner {}}} {
 # LIMIT is the largest scale at which the engine draws each pattern. Over
 # it, the pattern would be missing in the picture. The engine draws a tile
 # 256 px wide and a case has tiles of 512 px, so the first level goes to
-# that. Between two whole zooms the engine enlarges the symbols itself, so
-# the scale leaves that part out.
+# that. The engine keeps the size of a symbol at each zoom, so the scale has
+# the whole enlargement.
 proc symbology::cases::view {w h zoom density {limit 100}} {
     variable width
     variable height
@@ -198,5 +198,5 @@ proc symbology::cases::view {w h zoom density {limit 100}} {
     foreach v [list $w $h] {lappend pixels [expr {max(2, 2 * round($v * $total / $k / 2))}]}
     set levels [expr {1 + log($total) / log(2)}]
     return [dict create size [list $w $h] density $d pixels $pixels levels $levels \
-        scale [expr {$total / pow(2, $levels - round($levels))}]]
+        scale $total]
 }

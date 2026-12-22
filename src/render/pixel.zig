@@ -161,6 +161,9 @@ pub const PixelSurface = struct {
     /// How many times wider than px_per_tile the view draws each tile
     /// (setStretch).
     stretch: f32 = 1,
+    /// How many times wider than at its own zoom the view draws each tile: the
+    /// fraction of the zoom, from 0.71 to 1.41. It is in px_per_tile.
+    zoom_stretch: f64 = 1,
     origin: cv.Point = .{ .x = 0, .y = 0 },
     /// Catalogue symbol geometry (null = symbols/soundings are skipped —
     /// fills/lines-only render). Wired from the sprite module's nanosvg-backed
@@ -240,6 +243,7 @@ pub const PixelSurface = struct {
             .h_px = h_px,
             .px_per_tile = px_per_tile,
             .scale = px_per_tile / @as(f32, @floatFromInt(tile_extent)),
+            .zoom_stretch = @exp2(zoom - @round(zoom)),
             .fnt = fontmod.Font.init(fontmod.notosans) catch null,
             .fnt_bold = fontmod.Font.init(fontmod.notosans_bold) catch null,
             .fnt_italic = fontmod.Font.init(fontmod.notosans_italic) catch null,
@@ -318,12 +322,13 @@ pub const PixelSurface = struct {
     }
 
     /// Device px per CSS px: the supersample factor (a 512px tile is the @2x
-    /// render of the 256 baseline) times the mariner's physical-size
+    /// render of the 256 baseline, and the fraction of the zoom is no part of
+    /// it: a symbol has a fixed size at each zoom) times the mariner's physical-size
     /// multiplier (settings.size_scale — the style applies the same factor to
     /// icon-size / line-width / text-size so 1 S-52 mm reads as a true mm on
     /// a calibrated display).
     fn devScale(self: *const PixelSurface) f64 {
-        return self.settings.size_scale * @as(f64, @floatCast(self.px_per_tile)) / 256.0;
+        return self.settings.size_scale * @as(f64, @floatCast(self.px_per_tile)) / (256.0 * self.zoom_stretch);
     }
 
     /// devScale with the mariner's extra TEXT multiplier (mariner.text_size_scale) —
@@ -340,7 +345,7 @@ pub const PixelSurface = struct {
     /// In a stretched tile a period of the same size has fewer tile units.
     fn sizeScale(ctx: *anyopaque) f64 {
         const self = sp(ctx);
-        return self.settings.size_scale / self.stretch;
+        return self.settings.size_scale / (self.stretch * self.zoom_stretch);
     }
 
     fn fillPattern(ctx: *anyopaque, name: rs.SymbolName, rings: []const []const rs.TilePoint) rs.Error!void {
@@ -1017,6 +1022,26 @@ test "drawSymbol: pivot/scale/rotate transform, even-odd fill, danger swap, soun
     try surf.endFeature();
     try std.testing.expectEqualStrings("SOUNDG15", fake.hits.items[5]);
     try std.testing.expectEqualStrings("SOUNDG04", fake.hits.items[6]);
+}
+
+test "PixelSurface: the size of a mark does not follow the zoom" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var colors = try resolve.Colors.init(a, test_profile);
+    const settings = resolve.Settings{};
+    for ([_]f64{ 14.0, 14.4, 14.49, 14.5, 14.75, 13.9 }) |zoom| {
+        for ([_]f64{ 1, 2 }) |dpr| {
+            // The size of a tile in a view (scene.generateView).
+            const per_tile = 256.0 * std.math.pow(f64, 2.0, zoom - @round(zoom)) * dpr;
+            var ps = PixelSurface.initView(a, &colors, .day, &settings, zoom, 512, 512, @floatCast(per_tile), 4096);
+            try std.testing.expectApproxEqRel(dpr, ps.devScale(), 1e-6);
+            // The period of a complex line style is in tile units: on the canvas
+            // it is as long as on a 256 px tile at a whole zoom.
+            const on_canvas = 40.0 * 4096.0 / 256.0 * PixelSurface.sizeScale(&ps) * ps.scale;
+            try std.testing.expectApproxEqRel(40.0 * dpr, on_canvas, 1e-6);
+        }
+    }
 }
 
 test "drawText: shaping, group gate, halo, and collision declutter" {
