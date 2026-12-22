@@ -17,6 +17,13 @@ pub const QueryCb = extern struct {
     feature: *const fn (?*anyopaque, cls: [*]const u8, cls_len: usize, s57: [*]const u8, s57_len: usize, cell: [*]const u8, cell_len: usize) callconv(.c) void,
 };
 
+/// The Zig callback of a query: one call per feature that the point falls in,
+/// with the full meta of the feature. The texts are valid only for the call.
+pub const HitCb = struct {
+    ctx: *anyopaque,
+    feature: *const fn (*anyopaque, *const rs.FeatureMeta) void,
+};
+
 /// Tile units per reference pixel for a tile of level `tile_z` shown at
 /// `view_zoom`.
 ///
@@ -35,7 +42,9 @@ pub const QuerySurface = struct {
     qy: f64,
     radius: f64, // near-hit radius for line/point features (tile units)
     view_zoom: f64, // the view zoom, for the SCAMIN visibility cull
-    cb: *const QueryCb,
+    cb: ?*const QueryCb = null,
+    /// The callback that also gets the identity of the feature.
+    hits: ?HitCb = null,
     /// Catalogue symbol geometry, so a pick answers on the mark that is DRAWN.
     /// Null falls back to the anchor radius alone.
     store: ?sym.SymbolStore = null,
@@ -83,7 +92,8 @@ pub const QuerySurface = struct {
         const self = sp(ctx);
         if (!self.hit or !self.visible) return;
         const m = self.cur;
-        self.cb.feature(self.cb.ctx, m.class.ptr, m.class.len, m.s57_json.ptr, m.s57_json.len, m.cell_name.ptr, m.cell_name.len);
+        if (self.hits) |h| h.feature(h.ctx, &self.cur);
+        if (self.cb) |cb| cb.feature(cb.ctx, m.class.ptr, m.class.len, m.s57_json.ptr, m.s57_json.len, m.cell_name.ptr, m.cell_name.len);
     }
     fn endScene(_: *anyopaque, out: std.mem.Allocator) rs.Error![]u8 {
         return out.alloc(u8, 0);

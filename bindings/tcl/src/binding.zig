@@ -359,24 +359,6 @@ fn instructionList(it: *Interp, raw: []const u8) Error!Value {
     return listVal(it, items.items);
 }
 
-/// The raw hits of a query: class and attribute text of each.
-const HitAcc = struct {
-    a: std.mem.Allocator,
-    hits: std.ArrayList([2][]const u8) = .empty,
-    failed: bool = false,
-
-    fn feature(ctx: ?*anyopaque, cls: [*]const u8, cls_len: usize, attrs: [*]const u8, attrs_len: usize, _: [*]const u8, _: usize) callconv(.c) void {
-        const self: *HitAcc = @ptrCast(@alignCast(ctx.?));
-        const c = self.a.dupe(u8, cls[0..cls_len]) catch return self.fail();
-        const t = self.a.dupe(u8, attrs[0..attrs_len]) catch return self.fail();
-        self.hits.append(self.a, .{ c, t }) catch return self.fail();
-    }
-
-    fn fail(self: *HitAcc) void {
-        self.failed = true;
-    }
-};
-
 const QueryAcc = struct {
     it: *Interp,
     items: std.ArrayList(Value) = .empty,
@@ -573,34 +555,17 @@ fn cmdChart(it: *Interp, argv: []const Value, _: ?*Cmd) Error!Value {
     }
     if (std.mem.eql(u8, op, "at")) {
         // at ID LON LAT ZOOM: the indexes of the features that the display
-        // shows at the position. The query of the rendered chart gives the
-        // class and the attributes of each; this matches them to the
-        // features of the parsed cell.
+        // shows at the position, each feature one time.
         if (argv.len != 6) return it.wrongArgs("tile57::_chart at id lon lat zoom");
         const lon = try it.real(argv[3]);
         const lat = try it.real(argv[4]);
         const zoom = try it.real(argv[5]);
         const c = try renderChart(it, h);
-        var acc = HitAcc{ .a = it.alloc() };
-        const cb = tile57.render.query.QueryCb{ .ctx = &acc, .feature = HitAcc.feature };
-        c.queryPoint(lon, lat, zoom, &cb) catch |e| return it.failCode("TILE57 RENDER", "the query failed: {s}", .{@errorName(e)});
-        if (acc.failed) return error.OutOfMemory;
-        // A hit has no feature index. Features with the same class and the
-        // same attributes have the same portrayal, so the first feature
-        // that matches stands for the hit.
-        const encs = try it.alloc().alloc(?[]const u8, cell.features.len);
-        @memset(encs, null);
+        const hits = c.queryFeatures(it.alloc(), lon, lat, zoom) catch |e| return it.failCode("TILE57 RENDER", "the query failed: {s}", .{@errorName(e)});
         var items = std.ArrayList(Value).empty;
-        for (acc.hits.items) |hit| {
-            for (cell.features, 0..) |f, fi| {
-                const cls = catalogue.acronymByObjl(f.objl) orelse continue;
-                if (!std.mem.eql(u8, hit[0], cls)) continue;
-                if (encs[fi] == null) encs[fi] = tile57.scene.encodeS57Attrs(it.alloc(), f) catch return error.OutOfMemory;
-                if (std.mem.eql(u8, hit[1], encs[fi].?)) {
-                    try items.append(it.alloc(), .{ .int = @intCast(fi) });
-                    break;
-                }
-            }
+        for (hits) |hit| {
+            const fi = hit.feature orelse continue;
+            if (fi < cell.features.len) try items.append(it.alloc(), .{ .int = fi });
         }
         return listVal(it, items.items);
     }
@@ -643,6 +608,49 @@ test "a picture is PNG bytes" {
     _ = try evalOk(&it, "set c [tile57::chart open " ++ SAMPLE ++ "]");
     _ = try evalOk(&it, "set p [$c png -at {-76.48 38.98} -zoom 13 -size {64 48} -mariner {scheme night}]");
     try std.testing.expectEqualStrings("89504e47", try evalOk(&it, "binary encode hex [string range $p 0 3]"));
+}
+
+test "at: two features with the same attributes each give their own index" {
+    const a = std.testing.allocator;
+    var b = try tile57.enc.Builder.init(a, .{ .dsnm = "SAME01.000", .params = .{ .cscl = 12000 } });
+    defer b.deinit();
+    const drval1 = try b.attributeCode("DRVAL1");
+    const drval2 = try b.attributeCode("DRVAL2");
+    const depare = try b.objectCode("DEPARE");
+    _ = try b.area(depare, &.{&box(10.00, 10.01)}, &.{ .{ .code = drval1, .value = "-2" }, .{ .code = drval2, .value = "0" } });
+    _ = try b.area(depare, &.{&box(10.01, 10.02)}, &.{ .{ .code = drval1, .value = "20" }, .{ .code = drval2, .value = "30" } });
+    const obstrn = try b.objectCode("OBSTRN");
+    for ([_]f64{ 10.005, 10.015 }) |lon| _ = try b.point(obstrn, .{ .lon = lon, .lat = 50.005 }, &.{
+        .{ .code = try b.attributeCode("VALSOU"), .value = "2" },
+        .{ .code = try b.attributeCode("WATLEV"), .value = "3" },
+    });
+    const bytes = try b.write(a, null);
+    defer a.free(bytes);
+    const open = try std.fmt.allocPrint(a, "set c [tile57::chart open -bytes [binary decode hex {x}]]", .{bytes});
+    defer a.free(open);
+
+    var it: Interp = undefined;
+    try it.init(a);
+    defer it.deinit();
+    try register(&it, .{ .io = std.testing.io, .gpa = a });
+    defer unregister(&it);
+    _ = try evalOk(&it, open);
+    // The feature indexes: 0 and 1 the depth areas, 2 and 3 the obstructions.
+    try std.testing.expectEqualStrings("2 3", try evalOk(&it, "$c features OBSTRN"));
+    try std.testing.expectEqualStrings("0 2", try evalOk(&it, "lsort [$c at 10.005 50.005 15]"));
+    try std.testing.expectEqualStrings("1 3", try evalOk(&it, "lsort [$c at 10.015 50.005 15]"));
+    _ = try evalOk(&it, "$c close");
+}
+
+/// A closed ring from `west` to `east`, 0.01 degrees high.
+fn box(west: f64, east: f64) [5]tile57.enc.Point {
+    return .{
+        .{ .lon = west, .lat = 50 },
+        .{ .lon = east, .lat = 50 },
+        .{ .lon = east, .lat = 50.01 },
+        .{ .lon = west, .lat = 50.01 },
+        .{ .lon = west, .lat = 50 },
+    };
 }
 
 test "errors carry the code TILE57" {

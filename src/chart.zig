@@ -3446,9 +3446,6 @@ pub const Chart = struct {
         _ = try surf.endScene(a);
     }
 
-    /// Cursor object-query: replay the finest tile covering (lon,lat) through a
-    /// QuerySurface and report each feature the point falls in (class + S-57
-    /// attribute JSON + source cell) via `cb`. Used for the S-52 §10.8 pick.
     /// The tiles a pick must replay: the one under the point, and every
     /// neighbour whose edge stands within `reach` tile units of it. A symbol is
     /// drawn AROUND its anchor and its mark overhangs its tile's edge, but the
@@ -3538,12 +3535,92 @@ pub const Chart = struct {
         }
     };
 
+    /// Cursor object-query: replay the finest tile covering (lon,lat) through a
+    /// QuerySurface and report each feature the point falls in (class + S-57
+    /// attribute JSON + source cell) via `cb`. Used for the S-52 §10.8 pick.
     pub fn queryPoint(self: *Chart, lon: f64, lat: f64, zoom: f64, cb: *const render.query.QueryCb) !void {
         try tile.checkView(lon, lat, zoom, 1, 1);
-        const t = @import("tiles").tile;
         var arena = std.heap.ArenaAllocator.init(gpa);
         defer arena.deinit();
         const a = arena.allocator();
+        var dedupe = PickDedupe{ .inner = cb, .alloc = a };
+        const inner_cb = dedupe.cb();
+        var qs = render.query.QuerySurface{ .qx = 0, .qy = 0, .radius = 0, .view_zoom = zoom, .cb = &inner_cb };
+        try self.replayPick(a, lon, lat, zoom, &qs);
+    }
+
+    /// One feature that the display shows at a point.
+    pub const QueryHit = struct {
+        /// The index of the feature in the records of the source cell. It is
+        /// null for a chart from an archive, which has no index.
+        feature: ?u32,
+        /// The object class acronym.
+        class: []const u8,
+        /// The attributes as a JSON object, or "".
+        attrs_json: []const u8,
+        /// The name of the source cell, or "".
+        chart_name: []const u8,
+    };
+
+    /// The features at (lon,lat), as `queryPoint` finds them, with the
+    /// identity of each. Two features with the same class and the same
+    /// attributes give two hits. The hits of an archive have no index, so
+    /// there such features give one hit, as with `queryPoint`. `arena` holds
+    /// the result.
+    pub fn queryFeatures(self: *Chart, arena: std.mem.Allocator, lon: f64, lat: f64, zoom: f64) ![]QueryHit {
+        try tile.checkView(lon, lat, zoom, 1, 1);
+        var tmp = std.heap.ArenaAllocator.init(gpa);
+        defer tmp.deinit();
+        var list = HitList{ .arena = arena };
+        var qs = render.query.QuerySurface{
+            .qx = 0,
+            .qy = 0,
+            .radius = 0,
+            .view_zoom = zoom,
+            .hits = .{ .ctx = &list, .feature = HitList.feature },
+        };
+        try self.replayPick(tmp.allocator(), lon, lat, zoom, &qs);
+        if (list.failed) return error.OutOfMemory;
+        return list.items.toOwnedSlice(arena);
+    }
+
+    /// The hits of `queryFeatures`, one for each feature. A feature is in the
+    /// tiles on both sides of an edge, and in each display variant.
+    const HitList = struct {
+        arena: std.mem.Allocator,
+        items: std.ArrayList(QueryHit) = .empty,
+        failed: bool = false,
+
+        fn feature(ctx: *anyopaque, m: *const render.surface.FeatureMeta) void {
+            const self: *HitList = @ptrCast(@alignCast(ctx));
+            for (self.items.items) |h| if (same(h, m)) return;
+            self.add(m) catch {
+                self.failed = true;
+            };
+        }
+
+        fn same(h: QueryHit, m: *const render.surface.FeatureMeta) bool {
+            if (h.feature != null or m.feature != null) return h.feature == m.feature;
+            return std.mem.eql(u8, h.class, m.class) and
+                std.mem.eql(u8, h.attrs_json, m.s57_json) and
+                std.mem.eql(u8, h.chart_name, m.cell_name);
+        }
+
+        fn add(self: *HitList, m: *const render.surface.FeatureMeta) !void {
+            try self.items.append(self.arena, .{
+                .feature = m.feature,
+                .class = try self.arena.dupe(u8, m.class),
+                .attrs_json = try self.arena.dupe(u8, m.s57_json),
+                .chart_name = try self.arena.dupe(u8, m.cell_name),
+            });
+        }
+    };
+
+    /// Replays the tiles at (lon,lat) through `qs`. It sets the point, the
+    /// radius, the view zoom, and the symbols of `qs`. The caller sets the
+    /// callback.
+    fn replayPick(self: *Chart, a: std.mem.Allocator, lon: f64, lat: f64, zoom: f64, qs: *render.query.QuerySurface) !void {
+        const t = @import("tiles").tile;
         // Query the tile at the VIEW zoom, not the finest: its features are already
         // SCAMIN-bucketed to what's displayed, the tile exists (it's what's drawn),
         // and the pick radius (tile units) maps to a constant on-screen distance.
@@ -3560,17 +3637,10 @@ pub const Chart = struct {
         // pick. A store failure degrades to the anchor radius.
         const store: ?*sprite.CatalogStore = self.viewStoreFor(.day) catch null;
         const upp = render.query.unitsPerPx(t.EXTENT, zc, zoom);
-        var dedupe = PickDedupe{ .inner = cb, .alloc = a };
-        const inner_cb = dedupe.cb();
-        var qs = render.query.QuerySurface{
-            .qx = @floatFromInt(local.x),
-            .qy = @floatFromInt(local.y),
-            .radius = PICK_RADIUS_PX * upp, // whatever the tile is stretched to
-            .view_zoom = zoom, // raw view zoom for the SCAMIN cull
-            .cb = &inner_cb,
-            .store = if (store) |st| st.asStore() else null,
-            .units_per_px = upp,
-        };
+        qs.radius = PICK_RADIUS_PX * upp; // whatever the tile is stretched to
+        qs.view_zoom = zoom; // raw view zoom for the SCAMIN cull
+        qs.store = if (store) |st| st.asStore() else null;
+        qs.units_per_px = upp;
         const surf = qs.asSurface();
         try surf.beginScene(z);
         var slots: [4]QueryTile = undefined;
