@@ -133,6 +133,39 @@ test lab-model-5 {
     equal [symbology::labmodel::token] DEPMS
 }
 
+test lab-model-8 {
+    # The same ground puts back the depths of an edit, as one undo step.
+    symbology::labmodel::open light-sectors
+    foreach token {usual DEPMS} {
+        symbology::labmodel::ground $token
+        set v1 [symbology::labmodel::value below DRVAL1]
+        set v2 [symbology::labmodel::value below DRVAL2]
+        equal [symbology::labmodel::ground $token] 0 $token
+        symbology::labmodel::set below DRVAL1 7
+        equal [symbology::labmodel::token] "" $token
+        equal [symbology::labmodel::ground $token] 1 $token
+        equal [symbology::labmodel::value below DRVAL1] $v1 $token
+        symbology::labmodel::undo
+        equal [symbology::labmodel::value below DRVAL1] 7 $token
+        symbology::labmodel::redo
+        equal [symbology::labmodel::value below DRVAL1] $v1 $token
+        # The order of the attributes makes no difference.
+        symbology::labmodel::set below DRVAL1 ""
+        equal [symbology::labmodel::ground $token] 1 $token
+        symbology::labmodel::set below DRVAL1 ""
+        symbology::labmodel::settle
+        symbology::labmodel::set below DRVAL1 $v1
+        equal [symbology::labmodel::ground $token] 0 $token
+        equal [symbology::labmodel::value below DRVAL2] $v2 $token
+    }
+    # The land area has no depths.
+    symbology::labmodel::ground LANDA
+    equal [symbology::labmodel::ground LANDA] 0
+    symbology::labmodel::set below OBJNAM Island
+    equal [symbology::labmodel::ground LANDA] 1
+    equal [symbology::labmodel::value below OBJNAM] ""
+}
+
 # A piece of JSON: ' is a quotation mark, and < and > are braces.
 proc lab::json {text} {
     string map {' \" < \{ > \}} $text

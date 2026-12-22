@@ -318,14 +318,23 @@ proc symbology::labmodel::prim {id prim} {
     return 1
 }
 
+# Puts the area of a ground below the features. The same ground again puts
+# back its depths when an edit changed them.
 proc symbology::labmodel::ground {token} {
     variable model
-    if {[dict get $model ground] eq $token} {return 0}
+    ::set below [Below [expr {$token eq "usual" ? [dict get $model usual] : $token}]]
+    if {[dict get $model ground] eq $token && [Same [feature below] $below]} {return 0}
     Step
     dict set model ground $token
-    ::set real [expr {$token eq "usual" ? [dict get $model usual] : $token}]
-    dict set model features [lreplace [features] end end [Below $real]]
+    dict set model features [lreplace [features] end end $below]
     return 1
+}
+
+# 1 when two features have the same class and the same attributes, in any
+# order.
+proc symbology::labmodel::Same {a b} {
+    expr {[dict get $a class] eq [dict get $b class]
+        && [lsort -stride 2 [dict get $a attrs]] eq [lsort -stride 2 [dict get $b attrs]]}
 }
 
 proc symbology::labmodel::undo {} {
