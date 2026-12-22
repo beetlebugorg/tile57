@@ -124,6 +124,7 @@ const complex_from_simple = [_]ComplexFromSimple{
     .{ .code = s57.ATTR_VERCCL, .complex = "verticalClearanceClosed", .sub = "verticalClearanceValue" },
     .{ .code = s57.ATTR_VERCLR, .complex = "verticalClearanceFixed", .sub = "verticalClearanceValue" },
     .{ .code = s57.ATTR_VERCOP, .complex = "verticalClearanceOpen", .sub = "verticalClearanceValue" },
+    .{ .code = s57.ATTR_VERCSA, .complex = "verticalClearanceSafe", .sub = "verticalClearanceValue" },
     .{ .code = s57.ATTR_HORCLR, .complex = "horizontalClearanceFixed", .sub = "horizontalClearanceValue" },
     // Current velocity (knots) -> speed.speedMaximum: CurrentNonGravitational /
     // TidalStreamFloodEbb read feature.speed.speedMaximum to place the "%4.1f kn"
