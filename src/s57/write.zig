@@ -341,6 +341,7 @@ pub fn writeCell(gpa: Allocator, cell: Cell, detail: ?*Detail) ![]u8 {
         var attf = std.ArrayList(s57.Attr).empty;
         var natf = std.ArrayList(s57.Attr).empty;
         for (f.attrs) |at| try (if (isNational(at.code)) &natf else &attf).append(a, at);
+        for (f.unknown) |code| try (if (isNational(code)) &natf else &attf).append(a, .{ .code = code, .value = "" });
         if (attf.items.len > 0) try fields.append(a, .{ .tag = "ATTF", .data = try attrBytes(a, attf.items, false) });
         if (natf.items.len > 0) try fields.append(a, .{ .tag = "NATF", .data = try attrBytes(a, natf.items, nall == 2) });
         if (f.frefs.len > 0) {
@@ -901,6 +902,7 @@ fn diffCells(a: Allocator, x: *const s57.Cell, y: *const s57.Cell) !?[]const u8 
             const v = g.attr(at.code) orelse return try std.fmt.allocPrint(a, "feature {d}: attribute {d} is missing", .{ f.rcid, at.code });
             if (!std.mem.eql(u8, v, at.value)) return try std.fmt.allocPrint(a, "feature {d}: attribute {d} \"{s}\", then \"{s}\"", .{ f.rcid, at.code, at.value, v });
         }
+        if (!std.mem.eql(u16, f.unknown, g.unknown)) return try std.fmt.allocPrint(a, "feature {d}: the attributes with no value", .{f.rcid});
         if (f.refs.len != g.refs.len) return try std.fmt.allocPrint(a, "feature {d}: spatial pointers", .{f.rcid});
         for (f.refs, g.refs) |r, q| {
             if (!std.meta.eql(r.name, q.name) or r.ornt != q.ornt or (r.usag != q.usag and r.usag != 0) or (r.mask != q.mask and r.mask != 0))

@@ -361,6 +361,11 @@ fn attrList(it: *Interp, f: s57.Feature) Error!Value {
         try items.append(it.alloc(), try strVal(it, acr));
         try items.append(it.alloc(), try strVal(it, v));
     }
+    for (f.unknown) |code| {
+        const acr = catalogue.attrAcronym(code) orelse continue;
+        try items.append(it.alloc(), try strVal(it, acr));
+        try items.append(it.alloc(), Value.empty);
+    }
     return listVal(it, items.items);
 }
 
