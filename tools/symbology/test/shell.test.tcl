@@ -5,6 +5,8 @@
 set fixtures [harness::dir]/fixtures
 
 namespace eval shell {}
+# The first item of each tab, also after the tests of another file.
+harness::restore
 
 # The size of the window, in logical pixels.
 proc shell::size {w h} {

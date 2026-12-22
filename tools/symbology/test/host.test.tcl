@@ -47,6 +47,8 @@ test host-4.1 {ztk::snapshot . gives PNG data} -body {
     string range [binary decode base64 [ztk::snapshot .]] 0 7
 } -result "\x89PNG\r\n\x1a\n"
 
+# The status text of the start, also after the tests of another file.
+harness::restore
 test host-4.2 {the window has the version and the counts} -body {
     list [string match "tile57 *" [ztk::tooltip $paths::version]] \
         [regexp {^Ready\. \d+ symbols, \d+ line styles, \d+ patterns, \d+ colours\.$} [$paths::statustext cget -text]]
