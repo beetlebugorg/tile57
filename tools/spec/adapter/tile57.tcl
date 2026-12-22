@@ -99,7 +99,7 @@ proc adapter::data {lon lat scale} {
 }
 
 # display LON LAT SCALE: the items that the display shows at the position,
-# in drawing order. tile57 gives the items and their order from
+# in drawing order. tile57 gives the items, their text, and their order from
 # the code that draws a view (bindings/tcl/src/display.zig).
 proc adapter::display {lon lat scale} {
     set out {}

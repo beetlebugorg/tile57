@@ -69,7 +69,7 @@ test "display: a sounding gives the digits that the view draws, at the point onl
     try expect(&it, "symbol 18 UnderRadar", "set i [lindex [$c display 10.005 50.01 15] end]; list [dict get $i kind] [dict get $i priority] [dict get $i plane]");
 }
 
-test "display: a text has its characters, and text is last" {
+test "display: a label has the text of the view, and text is last" {
     var it: Interp = undefined;
     try start(&it);
     defer stop(&it);
@@ -78,6 +78,8 @@ test "display: a text has its characters, and text is last" {
         \\set k [lmap i [$c display 10.02 50.01 15] { dict get $i kind }]
         \\list [lindex $k 0] [expr {[lsearch $k symbol] < [lsearch $k text]}] [lindex $k end]
     );
+    // The view draws the name of a buoy with no tag before it.
+    try expect(&it, "1", "expr {{Six} in [ids BOYSPP 10.02 50.01 15]}");
 }
 
 test "display: a feature past its SCAMIN needs ignore_scale_minimum" {
