@@ -14,7 +14,7 @@
 //!     app::open URL                   opens an http or https URL in the browser
 //!     app::source NAME                runs the file NAME of app/
 //!     app::text NAME                  the text of the file NAME of app/
-//!     app::config                     a dict: ground cases enc headless dark
+//!     app::config                     a dict: ground cases enc headless dark web
 //!
 //! The preference file is $XDG_CONFIG_HOME/tile57/symbology.json, else
 //! $HOME/.config/tile57/symbology.json: one JSON object of strings. The
@@ -439,6 +439,7 @@ fn cmdConfig(it: *Interp, argv: []const Value, _: ?*Cmd) Error!Value {
         .{ .str = "enc" },      .{ .int = @intFromBool(enc) },
         .{ .str = "headless" }, .{ .int = @intFromBool(h.headless) },
         .{ .str = "dark" },     .{ .int = @intFromBool(h.dark) },
+        .{ .str = "web" },      .{ .int = @intFromBool(h.page != null) },
     });
 }
 
