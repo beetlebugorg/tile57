@@ -520,6 +520,22 @@ test lab-7.4 {Control+Delete clears the attribute with the focus} -body {
     list [labtest::value SIGPER] [expr {[focus] eq [paths::labinput SIGPER]}]
 } -result {{} 1}
 
+test lab-7.6 {Escape goes from the form back to the list, and first closes an open list of names} -body {
+    labtest::open light-all-around
+    focus [paths::labinput LITCHR]
+    update
+    labtest::key Down
+    set open [[paths::labinput LITCHR] instate pressed]
+    labtest::key Escape
+    set a [focus]
+    labtest::key Escape
+    set b [focus]
+    focus $paths::labstack.b_f1
+    update
+    labtest::key Escape
+    list $open [expr {$a eq [paths::labinput LITCHR]}] [expr {$b eq $paths::lablist}] [expr {[focus] eq $paths::lablist}]
+} -result {1 1 1 1}
+
 # ---- the links --------------------------------------------------------------------------------------
 
 test lab-8.1 {the route has the class and the preset} -body {

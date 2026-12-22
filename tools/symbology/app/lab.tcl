@@ -109,6 +109,12 @@ proc symbology::lab::create {} {
             bind LabInput $seq "symbology::lab::Undo $what; break"
         }
     }
+    # Escape goes back to the list. An open list of a combobox closes first.
+    bind LabInput <Key-Escape> {
+        if {[winfo class %W] ne "TCombobox" || ![%W instate pressed]} {
+            if {[symbology::lab::Escape]} break
+        }
+    }
     bind LabInput <Control-Delete> {symbology::lab::ClearFocus %W; break}
     bind LabInput <Key-Return> {symbology::lab::Now}
     # A row out of the view is not mapped, and Tab does not go to a widget
@@ -1525,6 +1531,17 @@ proc symbology::lab::Draw {} {
 }
 
 # ---- undo, redo, and reset --------------------------------------------------------------------
+
+# Escape in the detail: the focus goes back to the list. 0 when the key is
+# not for the editor.
+proc symbology::lab::Escape {} {
+    variable B
+    variable D
+    if {[symbology::state::get tab] ne "lab" || ![string match $D.* [focus]]
+            || ![winfo viewable $B.list]} {return 0}
+    focus $B.list
+    return 1
+}
 
 proc symbology::lab::Undo {what} {
     variable D

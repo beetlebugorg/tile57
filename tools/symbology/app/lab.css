@@ -8,11 +8,12 @@ Frame.labmain { display: flex; flex-direction: row; gap: 14px; flex: 1 1 200px; 
 Frame.labmain > Frame.lableft { display: flex; flex-direction: column; flex: 1 1 0px; min-width: 0px; gap: 8px; }
 Frame.labmain > Frame.labright { display: flex; flex-direction: column; flex: 1 1 0px; min-width: 0px; gap: 6px; }
 Frame.labmain.narrow { flex-direction: column; }
-Frame.labmain.narrow > Frame.labright { order: -1; }
+Frame.labmain.narrow > Frame.labright { order: -1; flex: 3 1 0px; }
+Frame.labmain.narrow > Frame.lableft { flex: 2 1 0px; }
 
 Frame.labbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; flex-shrink: 0; }
 Frame.labbar > TButton { padding: 4px 10px; }
-Frame.labbar > TCombobox { flex: 0 1 190px; min-width: 110px; }
+Frame.labbar > TCombobox { flex: 0 1 215px; min-width: 110px; }
 Frame.labbar > TEntry { flex: 1 1 90px; min-width: 0px; }
 Frame.labbar > TLabel { color: var(--muted); font-size: 12px; margin-left: 6px; }
 
