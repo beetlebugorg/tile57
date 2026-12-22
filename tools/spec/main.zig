@@ -53,6 +53,18 @@ const COMPUTE_LIMIT: u64 = 2_000_000_000;
 /// The heap of the interpreter of one spec file.
 const MEM_LIMIT: usize = 256 << 20;
 
+/// The files of the adapters, in the program, so that no path of the
+/// runner depends on the working folder.
+const adapter_tile57 = @embedFile("adapter/tile57.tcl");
+const adapter_exec = @embedFile("adapter/exec.tcl");
+const adapter_maplibre = @embedFile("adapter/maplibre.tcl");
+/// The default build program of the MapLibre adapter. The runner writes it
+/// to the temp folder of the run.
+const build_maplibre = @embedFile("build/tile57-maplibre.tcl");
+
+/// A file of the prelude: its name for the messages, and its text.
+const Source = struct { name: []const u8, text: []const u8 };
+
 /// The top folders of the suite that hold no cases.
 const SUITE_SKIP = [_][]const u8{ "lib", "cells", "lint", "bin", "test" };
 
@@ -547,20 +559,24 @@ fn collect(st: *State, path: []const u8, skip: []const []const u8, out: *std.Arr
     try out.appendSlice(st.gpa, found.items);
 }
 
-fn evalFile(it: *Interp, st: *State, path: []const u8) !void {
-    const text = try readText(st, path);
-    defer st.gpa.free(text);
+fn evalText(it: *Interp, name: []const u8, text: []const u8) !void {
     _ = it.eval(text) catch |e| {
         if (e == error.TclError) {
             const msg = it.str(it.result) catch "?";
             const trace = if (it.getVar("::errorInfo")) |v| (it.str(v) catch "") else |_| "";
-            std.debug.print("error: {s}: {s}\n{s}\n", .{ path, msg, trace });
-        } else std.debug.print("error: {s}: {s}\n", .{ path, @errorName(e) });
+            std.debug.print("error: {s}: {s}\n{s}\n", .{ name, msg, trace });
+        } else std.debug.print("error: {s}: {s}\n", .{ name, @errorName(e) });
         return error.ScriptFailed;
     };
 }
 
-fn runFile(st: *State, prelude: []const []const u8, path: []const u8, json: bool) !void {
+fn evalFile(it: *Interp, st: *State, path: []const u8) !void {
+    const text = try readText(st, path);
+    defer st.gpa.free(text);
+    try evalText(it, path, text);
+}
+
+fn runFile(st: *State, prelude: []const Source, path: []const u8, json: bool) !void {
     var it: Interp = undefined;
     try it.init(st.heap);
     defer it.deinit();
@@ -581,7 +597,7 @@ fn runFile(st: *State, prelude: []const []const u8, path: []const u8, json: bool
     try it.register("adapter::_exec", cmdExec);
     try it.register("adapter::_ml", cmdMl);
     const before = st.outcomes.items.len;
-    for (prelude) |p| evalFile(&it, st, p) catch return;
+    for (prelude) |p| evalText(&it, p.name, p.text) catch return;
     evalFile(&it, st, path) catch {
         try st.outcomes.append(st.gpa, .{ .file = st.file, .suite = "-", .clause = "-", .title = "the file", .source = "", .status = .fail, .message = "the file did not run" });
     };
@@ -619,6 +635,32 @@ fn summarize(st: *State) ![]Summary {
         }
     }
     return out.items;
+}
+
+/// The default build program of the MapLibre adapter: the embedded script,
+/// written to the temp folder of the run. When TILE57 is not set and the
+/// tile57 CLI is next to the runner program, TILE57 names that CLI.
+fn defaultBuild(st: *State, env: *std.process.Environ.Map) ![]const u8 {
+    const path = try std.fs.path.join(st.gpa, &.{ st.tmp, "tile57-maplibre.tcl" });
+    try std.Io.Dir.cwd().createDirPath(st.io, st.tmp);
+    try std.Io.Dir.cwd().writeFile(st.io, .{ .sub_path = path, .data = build_maplibre });
+    const have = env.get("TILE57");
+    if (have == null or have.?.len == 0) {
+        if (std.process.executableDirPathAlloc(st.io, st.gpa)) |dir| {
+            const cli = try std.fs.path.join(st.gpa, &.{ dir, "tile57" });
+            if (std.Io.Dir.cwd().access(st.io, cli, .{})) |_| try env.put("TILE57", cli) else |_| {}
+        } else |_| {}
+    }
+    return std.fmt.allocPrint(st.gpa, "tclsh {s}", .{try shellQuote(st.gpa, path)});
+}
+
+/// A word for /bin/sh: the text in single quotes.
+fn shellQuote(gpa: std.mem.Allocator, text: []const u8) ![]const u8 {
+    var out: std.Io.Writer.Allocating = .init(gpa);
+    try out.writer.writeByte('\'');
+    for (text) |c| if (c == '\'') try out.writer.writeAll("'\\''") else try out.writer.writeByte(c);
+    try out.writer.writeByte('\'');
+    return out.written();
 }
 
 pub fn main(init: std.process.Init) !void {
@@ -677,7 +719,7 @@ pub fn main(init: std.process.Init) !void {
     if (exec_cmd != null or is_ml) {
         st.builds = .{
             // The MapLibre adapter builds with tile57 when no build program is given.
-            .cmd = build_cmd orelse if (is_ml) "tclsh tools/spec/build/tile57-maplibre.tcl" else null,
+            .cmd = build_cmd orelse if (is_ml) try defaultBuild(&st, init.environ_map) else null,
             .out_root = st.tmp,
             .env = init.environ_map,
         };
@@ -729,18 +771,20 @@ pub fn main(init: std.process.Init) !void {
 
     tile57.portray.setQuiet(true);
     // The prelude: the DSL of the suite (lib/spec.tcl, then lib/cell.tcl
-    // when it is there), then the files of the adapter.
-    var prelude = std.ArrayList([]const u8).empty;
-    try prelude.append(gpa, try std.fs.path.join(gpa, &.{ suite, "lib", "spec.tcl" }));
+    // when it is there), then the file of the adapter.
+    var prelude = std.ArrayList(Source).empty;
+    const spec_tcl = try std.fs.path.join(gpa, &.{ suite, "lib", "spec.tcl" });
+    try prelude.append(gpa, .{ .name = spec_tcl, .text = try readText(&st, spec_tcl) });
     const cell_tcl = try std.fs.path.join(gpa, &.{ suite, "lib", "cell.tcl" });
-    if (std.Io.Dir.cwd().access(io, cell_tcl, .{})) |_| try prelude.append(gpa, cell_tcl) else |_| {}
-    const adapter_files: []const []const u8 = if (st.ex != null)
-        &.{"tools/spec/adapter/exec.tcl"}
+    if (std.Io.Dir.cwd().access(io, cell_tcl, .{})) |_|
+        try prelude.append(gpa, .{ .name = cell_tcl, .text = try readText(&st, cell_tcl) })
+    else |_| {}
+    try prelude.append(gpa, if (st.ex != null)
+        .{ .name = "adapter/exec.tcl", .text = adapter_exec }
     else if (st.ml != null)
-        &.{"tools/spec/adapter/maplibre.tcl"}
+        .{ .name = "adapter/maplibre.tcl", .text = adapter_maplibre }
     else
-        &.{"tools/spec/adapter/tile57.tcl"};
-    try prelude.appendSlice(gpa, adapter_files);
+        .{ .name = "adapter/tile57.tcl", .text = adapter_tile57 });
     // A FILE|DIR is a path from the working folder, else below the suite.
     // With none: each case of the suite.
     var files = std.ArrayList([]const u8).empty;
