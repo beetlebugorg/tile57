@@ -874,3 +874,20 @@ test "an archipelagic sea lane and its axis draw their lines" {
     try std.testing.expectEqualStrings("ArchipelagicSeaLaneAxis", axis.class);
     try std.testing.expectEqual(@as(usize, 1), axis.lines);
 }
+
+test "the classes of the tides and the tidal streams have their S-57 codes" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var b = try write.Builder.init(a, .{ .dsnm = "TEST01.000", .isdt = "20261221", .params = .{ .cscl = 12000 } });
+    const classes = [_]struct { []const u8, u16 }{
+        .{ "TS_PRH", 136 }, .{ "TS_PNH", 137 }, .{ "TS_PAD", 138 }, .{ "TS_TIS", 139 },
+        .{ "T_HMON", 140 }, .{ "T_NHMN", 141 }, .{ "T_TIMS", 142 },
+    };
+    for (classes) |c| try std.testing.expectEqual(c[1], try b.objectCode(c[0]));
+    // S-101 has a class for the panel of a tidal stream only.
+    try expectClasses(&.{
+        .{ "TS_PAD", 1, "", "TidalStreamPanelData", "TIDSTR01" },
+        .{ "TS_PAD", 3, "", "TidalStreamPanelData", "TIDSTR01" },
+    });
+}
