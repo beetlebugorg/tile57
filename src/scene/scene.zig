@@ -1884,7 +1884,7 @@ fn emitAugFigures(a: Allocator, figs: []const instructions.AugFigure, anchor: s5
         for (sub) |run| if (run.len >= 2) try kept.append(a, run);
         if (kept.items.len == 0) continue;
 
-        var fig_meta = fmeta;
+        var fig_meta = partMeta(fmeta, fig.priority);
         fig_meta.vg = if (fig.vg != 0) fig.vg else fmeta.vg; // sector arcs filter on their own VG
         try surf.beginFeature(&fig_meta);
         try surf.strokeLine(fig.color, fig.width_mm * pxmm, if (fig.dashed) .dashed else .solid, kept.items, null);
@@ -1950,6 +1950,23 @@ fn lnamRefsProp(a: Allocator, f: s57.Feature, on: bool) []const u8 {
     return out;
 }
 
+/// The meta of one drawn part: the meta of its feature with the DrawingPriority
+/// in force at the instruction of that part. The parts of one feature can have
+/// different priorities (a land area fills at 3 and names at 24), and each
+/// surface orders the parts by this value.
+fn partMeta(fmeta: rs.FeatureMeta, priority: i64) rs.FeatureMeta {
+    var m = fmeta;
+    m.display_priority = priority;
+    return m;
+}
+
+/// The priority of the sounding glyph that a surface draws in place of the
+/// sounding symbols: the priority of the first of those symbols.
+fn soundingPriority(points: []const instructions.Point, fallback: i64) i64 {
+    for (points) |sym| if (isSoundingName(sym.symbol)) return sym.priority;
+    return fallback;
+}
+
 fn processFeatureParsed(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize, geo: ?GeoParts, geo_world: ?GeoWorld, p: instructions.Portrayal, nat_texts: []const ParsedLang, bnd: i64, pts: i64, sect: i64, z: u8, x: u32, y: u32, tb: [4]f64, box: tile.Box, opts: CellOpts, surf: rs.Surface) !void {
     const scamin = effScamin(f, opts);
     const cell_name = if (opts.pick_attrs) cell.name else "";
@@ -2000,7 +2017,8 @@ fn processFeatureParsed(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize,
                 }
                 if (has and std.math.isFinite(valsou)) {
                     const q = soundingQualityFlags(f);
-                    try surf.beginFeature(&fmeta);
+                    const smeta = partMeta(fmeta, soundingPriority(p.points, fmeta.display_priority));
+                    try surf.beginFeature(&smeta);
                     try surf.drawSounding(valsou, q.swept, q.low_acc, pt);
                     try surf.endFeature();
                     routed_sounding = true;
@@ -2011,7 +2029,8 @@ fn processFeatureParsed(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize,
                 const is_d12 = std.mem.eql(u8, sym.symbol, "DANGER01") or std.mem.eql(u8, sym.symbol, "DANGER02");
                 const danger_class = f.objl == 86 or f.objl == 153 or f.objl == 159;
                 const danger_depth: ?f64 = if (is_d12 and danger_class) f.attrFloat(s57.ATTR_VALSOU) else null;
-                try surf.beginFeature(&fmeta);
+                const smeta = partMeta(fmeta, sym.priority);
+                try surf.beginFeature(&smeta);
                 try surf.drawSymbol(sym.symbol, pt, sym.rotation, SYMBOL_SCALE, sym.rot_north, .point, danger_depth);
                 try surf.endFeature();
             }
@@ -2019,7 +2038,8 @@ fn processFeatureParsed(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize,
                 var ts = textStyleFor(t, f, fmeta);
                 const label = try expandSeabedText(a, fmeta.class, stripNameTag(t.text));
                 ts.national = try nationalTexts(a, fmeta.class, nat_texts, ti, t.text);
-                try surf.beginFeature(&fmeta);
+                const tmeta = partMeta(fmeta, t.priority);
+                try surf.beginFeature(&tmeta);
                 try surf.drawText(label, &ts, pt);
                 try surf.endFeature();
             }
@@ -2066,14 +2086,15 @@ fn processFeatureParsed(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize,
             const rparts = try mvt.orientAreaRings(a, arings);
             const dv = depthVals(f);
             const dr: ?rs.DepthRange = if (dv) |d| .{ .d1 = d[0], .d2 = d[1] } else null;
-            const fillmeta = fmeta;
             if (!opts.suppress_fills) if (p.fill_token) |token| {
+                const fillmeta = partMeta(fmeta, p.fill_priority);
                 try surf.beginFeature(&fillmeta);
                 try surf.fillArea(token, rparts, dr);
                 try surf.endFeature();
             };
-            if (!opts.suppress_patterns) for (p.patterns) |pat| {
-                try surf.beginFeature(&fillmeta);
+            if (!opts.suppress_patterns) for (p.patterns, 0..) |pat, pi| {
+                const patmeta = partMeta(fmeta, if (pi < p.pattern_priorities.len) p.pattern_priorities[pi] else fmeta.display_priority);
+                try surf.beginFeature(&patmeta);
                 try surf.fillPattern(pat, rparts);
                 try surf.endFeature();
             };
@@ -2128,10 +2149,11 @@ fn processFeatureParsed(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize,
     const force_dash = !quaposSolidClass(f.objl) and s57.isLowAccuracyQuapos(cell.featureQuapos(f));
 
     if (!opts.suppress_lines) for (p.lines) |ln| {
+        const lmeta = partMeta(fmeta, ln.priority);
         if (!std.mem.eql(u8, ln.style, "solid")) {
             if (linestyle.lookup(ln.style)) |info| {
                 // Complex linestyle: tessellated dash runs + tangent-rotated symbols.
-                try linestyle.drawComplexLine(a, stroke_geo, info, ln.style, ln.color, !opts.suppress_points, z, x, y, box, &fmeta, surf);
+                try linestyle.drawComplexLine(a, stroke_geo, info, ln.style, ln.color, !opts.suppress_points, z, x, y, box, &lmeta, surf);
                 continue;
             }
         }
@@ -2140,7 +2162,7 @@ fn processFeatureParsed(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize,
         else
             "dashed";
         const dash: rs.Dash = if (std.mem.eql(u8, dash_str, "solid")) .solid else .dashed;
-        try linestyle.drawPlainLine(a, stroke_proj, ln.color, ln.width, dash, box, opts.detail, &fmeta, valdco, surf);
+        try linestyle.drawPlainLine(a, stroke_proj, ln.color, ln.width, dash, box, opts.detail, &lmeta, valdco, surf);
     };
     // Once for the feature: the edges are the same in the two boundary passes.
     if (!opts.suppress_lines and bnd != 0) try emitSafetyEdges(a, cell, fi, fmeta, z, x, y, tb, box, opts, surf);
@@ -2153,7 +2175,8 @@ fn processFeatureParsed(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize,
                     var ts = textStyleFor(t, f, fmeta);
                     const body = try expandSeabedText(a, fmeta.class, stripNameTag(t.text));
                     ts.national = try nationalTexts(a, fmeta.class, nat_texts, ti, t.text);
-                    try surf.beginFeature(&fmeta);
+                    const tmeta = partMeta(fmeta, t.priority);
+                    try surf.beginFeature(&tmeta);
                     if (dredgedDepth(f, surf, body)) |d| {
                         try surf.drawDepthText(d.value, d.trailer, &ts, cpt);
                     } else {
@@ -2180,7 +2203,8 @@ fn processFeatureParsed(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize,
                     }
                     if (has and std.math.isFinite(valsou)) {
                         const q = soundingQualityFlags(f);
-                        try surf.beginFeature(&fmeta);
+                        const smeta = partMeta(fmeta, soundingPriority(p.points, fmeta.display_priority));
+                        try surf.beginFeature(&smeta);
                         try surf.drawSounding(valsou, q.swept, q.low_acc, cpt);
                         try surf.endFeature();
                         routed_sounding = true;
@@ -2193,14 +2217,17 @@ fn processFeatureParsed(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize,
                 var routed_contour = false;
                 if (valdco) |v| {
                     if (surf.wantsContourLabel()) {
+                        var label_prio = fmeta.display_priority;
                         for (p.points) |sym| {
                             if (isSafconName(sym.symbol)) {
                                 routed_contour = true;
+                                label_prio = sym.priority;
                                 break;
                             }
                         }
                         if (routed_contour) {
-                            try surf.beginFeature(&fmeta);
+                            const cmeta = partMeta(fmeta, label_prio);
+                            try surf.beginFeature(&cmeta);
                             try surf.drawContourLabel(v, cpt);
                             try surf.endFeature();
                         }
@@ -2212,7 +2239,8 @@ fn processFeatureParsed(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize,
                     const is_d12 = std.mem.eql(u8, sym.symbol, "DANGER01") or std.mem.eql(u8, sym.symbol, "DANGER02");
                     const danger_class = f.objl == 86 or f.objl == 153 or f.objl == 159;
                     const danger_depth: ?f64 = if (is_d12 and danger_class) f.attrFloat(s57.ATTR_VALSOU) else null;
-                    try surf.beginFeature(&fmeta);
+                    const smeta = partMeta(fmeta, sym.priority);
+                    try surf.beginFeature(&smeta);
                     try surf.drawSymbol(sym.symbol, cpt, sym.rotation, SYMBOL_SCALE, sym.rot_north, .point, danger_depth);
                     try surf.endFeature();
                 }
@@ -3246,6 +3274,48 @@ test "featureScamin reads s57 attr 133" {
     try std.testing.expectEqual(@as(?i64, null), featureScamin(zero)); // 0 = "always shown", not a bucket
     const without = s57.Feature{ .rcnm = 0, .rcid = 3, .prim = 1, .objl = 14 };
     try std.testing.expectEqual(@as(?i64, null), featureScamin(without));
+}
+
+test "each drawn part of an area keeps the DrawingPriority of its own section" {
+    const gpa = std.testing.allocator;
+    var arena = std.heap.ArenaAllocator.init(gpa);
+    defer arena.deinit();
+    const a = arena.allocator();
+
+    var cell = s57.Cell{
+        .params = .{},
+        .vectors = &.{},
+        .features = &.{},
+        .nodes = std.AutoHashMap(u64, s57.LonLat).init(gpa),
+        .edges = std.AutoHashMap(u32, usize).init(gpa),
+        .sounding_vecs = std.AutoHashMap(u64, usize).init(gpa),
+        .arena = std.heap.ArenaAllocator.init(gpa),
+    };
+    defer cell.deinit();
+
+    // A named land area (LNDARE) as the rule LandArea draws it: the fill in a
+    // section at priority 3, the name in a section at priority 24.
+    const ring = try a.dupe(s57.LonLat, &.{
+        s57.LonLat.init(-40, -40), s57.LonLat.init(40, -40),  s57.LonLat.init(40, 40),
+        s57.LonLat.init(-40, 40),  s57.LonLat.init(-40, -40),
+    });
+    const parts = try a.dupe([]s57.LonLat, &.{ring});
+    const geo: GeoParts = try a.dupe(?[][]s57.LonLat, &.{parts});
+    const f = s57.Feature{ .rcnm = 100, .rcid = 1, .prim = 3, .objl = 71 };
+    const stream = "ViewingGroup:12010;DrawingPriority:3;DisplayPlane:UnderRadar;ColorFill:LANDA;" ++
+        "LocalOffset:-3.51,3.51;TextAlignHorizontal:Center;TextAlignVertical:Center;FontSize:10;FontColor:CHBLK;" ++
+        "ViewingGroup:26,12010;DrawingPriority:24;TextInstruction:Grosse Ile";
+
+    var ms = TileSurface.init(a, .mvt);
+    const tb = [4]f64{ -180, -85, 180, 85 };
+    const box = tile.Box.default(tile.EXTENT, tile.BUFFER);
+    try processFeatureInstr(a, cell, f, 0, geo, null, stream, null, null, null, &.{}, 0, 0, 0, tb, box, .{}, ms.asSurface());
+
+    try std.testing.expectEqual(@as(usize, 1), ms.areas.items.len);
+    try std.testing.expectEqual(@as(usize, 1), ms.texts.items.len);
+    // The fill keeps 3, so a landmark at 12 paints over it; the name keeps 24.
+    try std.testing.expectEqual(@as(i64, 3), findProp(ms.areas.items[0].properties, "display_priority").?.int);
+    try std.testing.expectEqual(@as(i64, 24), findProp(ms.texts.items[0].properties, "display_priority").?.int);
 }
 
 test "processFeatureInstr routes SCAMIN point to the bucket + carries display_priority/scamin" {
