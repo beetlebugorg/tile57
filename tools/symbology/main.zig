@@ -240,7 +240,6 @@ pub fn main(init: std.process.Init) !void {
     if (flags.cases == null) flags.cases = env.get("TILE57_SYMBOLOGY_CASES");
     if (flags.enc == null) flags.enc = env.get("ENC_ROOT");
     if (std.mem.eql(u8, env.get("ZTK_HEADLESS") orelse "", "1")) flags.headless = true;
-    if (!ztk.wayland_enabled and !ztk.appkit_enabled) flags.headless = true;
     if (flags.screenshot != null and !flags.headless) die("--screenshot needs --headless", .{});
 
     // The read roots: the folders of the flags. A default path that is not
@@ -289,16 +288,8 @@ pub fn main(init: std.process.Init) !void {
     // The backend.
     var head: ?*ztk.headless.Headless = null;
     defer if (head) |h| h.deinit();
-    var wl: if (ztk.wayland_enabled) ?*ztk.wayland.Wayland else void = if (ztk.wayland_enabled) null else {};
-    var xc: if (ztk.wayland_enabled) ?*ztk.x11.X11 else void = if (ztk.wayland_enabled) null else {};
-    var mac: if (ztk.appkit_enabled) ?*ztk.appkit.AppKit else void = if (ztk.appkit_enabled) null else {};
-    defer if (ztk.appkit_enabled) {
-        if (mac) |m| m.deinit();
-    };
-    defer if (ztk.wayland_enabled) {
-        if (wl) |w| w.deinit();
-        if (xc) |x| x.deinit();
-    };
+    var window: ?ztk.backend.Backend = null;
+    defer if (window) |w| w.deinit();
     var platform: ztk.platform.Platform = undefined;
     if (flags.headless) {
         head = try ztk.headless.Headless.init(gpa);
@@ -308,30 +299,12 @@ pub fn main(init: std.process.Init) !void {
         head.?.real_clock = flags.clock orelse !capture;
         if (flags.size) |s| head.?.screen = .{ .w = s.w, .h = s.h };
         platform = head.?.platform();
-    } else if (comptime ztk.wayland_enabled) {
-        if (env.get("WAYLAND_DISPLAY") == null and env.get("DISPLAY") != null) {
-            var auth_buf: [4096]u8 = undefined;
-            const authority = env.get("XAUTHORITY") orelse if (env.get("HOME")) |h| std.fmt.bufPrint(&auth_buf, "{s}/.Xauthority", .{h}) catch null else null;
-            xc = ztk.x11.X11.init(gpa, .{
-                .display = env.get("DISPLAY").?,
-                .authority = authority,
-                .app_id = "tile57-symbology",
-                .home = env.get("HOME"),
-            }) catch |e| die("cannot use the X display: {s}", .{@errorName(e)});
-            platform = xc.?.platform();
-        } else {
-            if (env.get("WAYLAND_DISPLAY") == null) die("no Wayland or X display: use --headless", .{});
-            wl = ztk.wayland.Wayland.init(gpa, .{
-                .runtime_dir = env.get("XDG_RUNTIME_DIR"),
-                .display = env.get("WAYLAND_DISPLAY"),
-            }) catch |e| die("cannot use the Wayland display: {s}", .{@errorName(e)});
-            platform = wl.?.platform();
-        }
-    } else if (comptime ztk.appkit_enabled) {
-        ztk.appkit.app_title = app_host.title;
-        mac = ztk.appkit.AppKit.init(gpa) catch |e| die("cannot open a window on macOS: {s}", .{@errorName(e)});
-        platform = mac.?.platform();
-    } else die("this build has only the headless backend: use --headless", .{});
+    } else {
+        // ztk picks the backend of the system.
+        if (comptime ztk.appkit_enabled) ztk.appkit.app_title = app_host.title;
+        window = ztk.backend.open(gpa, .fromMap(env), true) catch |e| die("cannot open a window: {s}. Use --headless for no window", .{@errorName(e)});
+        platform = window.?.platform();
+    }
 
     const app = try ztk.App.init(gpa, &it, .{
         .platform = platform,
