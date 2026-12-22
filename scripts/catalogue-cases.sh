@@ -24,8 +24,10 @@ exec tclsh "$0" "$@"
 # zip for each chart, into the cache (default $CATALOGUE_CACHE, else
 # ~/.cache/tile57-catalogue). A zip that NOAA did not change is not
 # downloaded again. It bakes the charts, finds the places of each item,
-# and picks 5 cases for each item: on different charts first, with the
-# fewest other items near the place. A case is a view of 512 x 384 px at
+# and picks 5 cases for each item: on different charts first, with a
+# number of other items near the place close to the median for the item.
+# It checks the first 20 candidates of each item with `tile57 cases check`
+# and drops each view that does not show its item. A case is a view of 512 x 384 px at
 # the largest zoom of the chart's band, centered on the place. The output
 # folder (default zig-out/catalogue) gets one archive for each chart with
 # the tiles of its cases, and index.json. A newer NOAA edition is used,
@@ -42,6 +44,8 @@ set root [file dirname [file dirname [file normalize [info script]]]]
 set tile57 [expr {[info exists env(TILE57)] && $env(TILE57) ne "" ? $env(TILE57) : [file join $root zig-out bin tile57]}]
 set noaa https://charts.noaa.gov/ENCs
 set need 5
+# The candidates of each item that the build checks, in the order of the pick.
+set check 20
 # The view of one case, in px.
 set viewW 512
 set viewH 384
@@ -457,7 +461,7 @@ proc bandMax {scale} {
 # ---- build ----------------------------------------------------------------
 
 proc build {argv} {
-    global root env noaa tile57 need viewW viewH
+    global root env noaa tile57 need check viewW viewH
     set out [file join $root zig-out catalogue]
     set cache [expr {[info exists env(CATALOGUE_CACHE)] && $env(CATALOGUE_CACHE) ne "" ? $env(CATALOGUE_CACHE) : [file join $env(HOME) .cache tile57-catalogue]}]
     set manifest [file join $root docs catalogue cases-manifest.json]
@@ -536,8 +540,8 @@ proc build {argv} {
             dict incr grid "$name [expr {int($x / 256)}] [expr {int($y / 256)}]"
         }
     }
-    # 4. Pick the cases.
-    set cases [dict create]
+    # 4. Order the candidates of each item.
+    set order [dict create]
     foreach it $items {
         lassign $it key wantN in
         if {$in ne ""} continue
@@ -556,7 +560,42 @@ proc build {argv} {
             }
             lappend cand [list $clutter $name $lon $lat $variant $z]
         }
-        set cand [lsort -index 0 -integer [lsort -index 2 -real [lsort -index 1 $cand]]]
+        # A moderate clutter first: an empty place shows no context, and a
+        # full place hides the item. The target is the median clutter of the
+        # places of the item.
+        set cs [lsort -integer [lmap c $cand {lindex $c 0}]]
+        set mid [expr {[llength $cs] ? [lindex $cs [expr {[llength $cs] / 2}]] : 0}]
+        set cand [lmap c $cand {linsert $c 0 [expr {abs([lindex $c 0] - $mid)}]}]
+        set cand [lmap c [lsort -index 0 -integer [lsort -index 3 -real [lsort -index 2 $cand]]] {lrange $c 1 end}]
+        dict set order $key [lrange $cand 0 [expr {$check - 1}]]
+    }
+    # 5. Check that each view shows its item, with `tile57 cases check`, and
+    # drop each candidate that does not.
+    set tsv [file join $cache check.tsv]
+    set ch [open $tsv w]
+    dict for {key cand} $order {
+        foreach c $cand {
+            lassign $c - name lon lat variant z
+            puts $ch [join [list $key [file join $bake $name $name.pmtiles] $lon $lat $z $variant] \t]
+        }
+    }
+    close $ch
+    set shows [dict create]
+    foreach line [split [exec $tile57 cases check $tsv] \n] {
+        set f [split $line \t]
+        if {[llength $f] == 7} {dict set shows [lrange $f 0 5] [lindex $f 6]}
+    }
+    set dropped 0
+    set cases [dict create]
+    foreach it $items {
+        lassign $it key wantN in
+        if {$in ne ""} continue
+        set cand {}
+        foreach c [expr {[dict exists $order $key] ? [dict get $order $key] : {}}] {
+            lassign $c - name lon lat variant z
+            set k [list $key [file join $bake $name $name.pmtiles] $lon $lat $z $variant]
+            if {[dict exists $shows $k] && [dict get $shows $k] eq "ok"} {lappend cand $c} else {incr dropped}
+        }
         # Different charts first.
         set pick {}
         set used {}
@@ -572,7 +611,8 @@ proc build {argv} {
         if {[llength $pick] != $wantN} {log "coverage: $key has [llength $pick] cases, the manifest has $wantN"}
         dict set cases $key $pick
     }
-    # 5. The archives: the tiles of the views of each chart.
+    log "$dropped candidates do not show their item"
+    # 6. The archives: the tiles of the views of each chart.
     file mkdir $out
     set tiles [dict create]
     dict for {key pick} $cases {
@@ -599,7 +639,7 @@ proc build {argv} {
         close [dict get $src ch]
         incr bytes [file size [file join $out $name.pmtiles]]
     }
-    # 6. The index.
+    # 7. The index.
     set rows {}
     foreach it $items {
         lassign $it key wantN in

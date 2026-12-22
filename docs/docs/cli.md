@@ -56,6 +56,7 @@ These commands take an optional CATALOG argument: the folder of an S-101 Portray
 | `tile57 tiledump TILE` | Prints the layers and the property counts of one raw MLT or MVT tile. |
 | `tile57 objlcount CHART OBJL ?PRIM?` | Counts the features of one S-57 class code in a chart. |
 | `tile57 cases index CHART...` | Prints where each symbol, line style, and area pattern of the catalogue draws in each chart, with counts and, with `--instances`, positions. The catalogue page uses it to find real cases. |
+| `tile57 cases check FILE` | Reads the views of the cases in FILE, one for each line, from the baked archives, and prints whether each view shows its item: `ok`, `none`, or `under` (an opaque fill covers it). |
 | `tile57 cases ground --index FILE CHART...` | Prints the typical ground of each catalogue item as JSON: land, or a depth band. The catalogue page draws each item on its ground. |
 | `tile57 raster info CHART` | Prints what a raster chart declares, beside what its file name says. |
 

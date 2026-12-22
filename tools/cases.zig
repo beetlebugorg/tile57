@@ -22,6 +22,9 @@
 //! takes the most common ground. An item with no case, from the `uncovered`
 //! list of the manifest, gets the ground of the S-101 rules that draw it. The output is JSON.
 //!
+//! `tile57 cases check FILE` reads the view of each case in FILE from its
+//! baked archive and prints whether the view shows the item. See `check`.
+//!
 //! The charts come from the command line only. A chart that does not parse
 //! gives one `F <path> <error>` record and the run goes on.
 
@@ -51,7 +54,8 @@ const Item = struct {
 
 pub fn run(io: std.Io, a: std.mem.Allocator, args: []const [:0]const u8) !void {
     if (args.len >= 3 and std.mem.eql(u8, args[2], "ground")) return ground(io, a, args);
-    if (args.len < 3 or !std.mem.eql(u8, args[2], "index")) return usageErr("tile57 cases needs the subcommand index or ground");
+    if (args.len >= 3 and std.mem.eql(u8, args[2], "check")) return check(io, a, args);
+    if (args.len < 3 or !std.mem.eql(u8, args[2], "index")) return usageErr("tile57 cases needs the subcommand index, ground, or check");
     var with_insts = false;
     var max_insts: usize = 50;
     var rules_flag: ?[]const u8 = null;
@@ -473,4 +477,292 @@ fn groundChart(io: std.Io, a: std.mem.Allocator, path: []const u8, places: []con
         const g = got orelse continue;
         tallies.getPtr(pl.key).?.n[@backingInt(g)] += 1;
     }
+}
+
+// ---- check -----------------------------------------------------------------
+
+/// The margin of the view, in px, that a mark must be inside of.
+const CHECK_MARGIN: f64 = 24;
+/// The step of the samples along a line and over an area, in px.
+const CHECK_STEP: f64 = 8;
+/// The visible samples that a line style or a pattern needs.
+const CHECK_MIN_LINE: usize = 4;
+const CHECK_MIN_AREA: usize = 16;
+
+/// The result of the check of one case.
+const Seen = enum { ok, none, under };
+
+/// One area fill of a view: its rings in world px, and its rank in the
+/// paint order.
+const Fill = struct { rings: []const []const [2]f64, rank: i64 };
+
+/// `tile57 cases check FILE`: for each line of FILE,
+/// `KEY <tab> ARCHIVE <tab> LON <tab> LAT <tab> ZOOM <tab> VARIANT`, it renders
+/// nothing but reads the tiles of the view of 512 x 384 px at ZOOM, centered
+/// on LON, LAT, and finds the item KEY (`s:ID`, `l:ID` or `p:ID`). It prints
+/// the line with a last field: `ok` when the view shows the item, `none` when
+/// the item does not draw inside the view, and `under` when it draws there
+/// but an opaque area fill of a higher draw order covers each of its marks.
+/// A symbol needs its anchor inside the view, a line style a run of 32 px,
+/// and a pattern 1000 px², each at 24 px or more from the edge of the view.
+fn check(io: std.Io, a: std.mem.Allocator, args: []const [:0]const u8) !void {
+    if (args.len != 4) return usageErr("use: tile57 cases check FILE");
+    const text = try std.Io.Dir.cwd().readFileAlloc(io, args[3], a, .unlimited);
+    var buf: [64 * 1024]u8 = undefined;
+    var fw = std.Io.File.stdout().writer(io, &buf);
+    const w = &fw.interface;
+    var open_path: []const u8 = "";
+    var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+    defer arena.deinit();
+    var reader: ?engine.pmtiles.Reader = null;
+    var lines = std.mem.splitScalar(u8, text, '\n');
+    while (lines.next()) |line| {
+        if (line.len == 0) continue;
+        var f = std.mem.splitScalar(u8, line, '\t');
+        const key = f.next() orelse continue;
+        const path = f.next() orelse continue;
+        const lon = std.fmt.parseFloat(f64, f.next() orelse continue) catch continue;
+        const lat = std.fmt.parseFloat(f64, f.next() orelse continue) catch continue;
+        const z = std.fmt.parseInt(u8, f.next() orelse continue, 10) catch continue;
+        const variant = f.next() orelse "base";
+        if (key.len < 3 or key[1] != ':') continue;
+        if (!std.mem.eql(u8, path, open_path)) {
+            if (reader) |*r| r.deinit();
+            reader = null;
+            _ = arena.reset(.free_all);
+            const bytes = std.Io.Dir.cwd().readFileAlloc(io, path, arena.allocator(), .unlimited) catch {
+                try w.print("{s}\tnone\n", .{line});
+                continue;
+            };
+            reader = engine.pmtiles.Reader.init(arena.allocator(), bytes) catch null;
+            open_path = try a.dupe(u8, path);
+        }
+        var tmp = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+        defer tmp.deinit();
+        const seen = if (reader) |*r| checkView(tmp.allocator(), r, key[0], key[2..], lon, lat, z, variant) catch .none else .none;
+        try w.print("{s}\t{s}\n", .{ line, @tagName(seen) });
+    }
+    try w.flush();
+}
+
+fn worldPx(lon: f64, lat: f64, z: u8) [2]f64 {
+    const size = 512.0 * std.math.pow(f64, 2, @floatFromInt(z));
+    const r = lat * std.math.pi / 180.0;
+    const y = (1.0 - @log(@tan(r) + 1.0 / @cos(r)) / std.math.pi) / 2.0;
+    return .{ (lon + 180.0) / 360.0 * size, y * size };
+}
+
+fn propOf(props: []const engine.mvt.Prop, key: []const u8) ?engine.mvt.Value {
+    for (props) |p| if (std.mem.eql(u8, p.key, key)) return p.value;
+    return null;
+}
+
+fn propInt(props: []const engine.mvt.Prop, key: []const u8, default: i64) i64 {
+    const v = propOf(props, key) orelse return default;
+    return switch (v) {
+        .int => |x| x,
+        .uint => |x| @intCast(@min(x, std.math.maxInt(i64))),
+        .double => |x| @intFromFloat(x),
+        .float => |x| @intFromFloat(x),
+        else => default,
+    };
+}
+
+fn propStr(props: []const engine.mvt.Prop, key: []const u8) []const u8 {
+    const v = propOf(props, key) orelse return "";
+    return switch (v) {
+        .string => |s| s,
+        else => "",
+    };
+}
+
+/// True when the variant pass of the case draws a feature with these props.
+/// A tag of 2 is common to all passes; `plain` takes the plain boundaries,
+/// `simplified` the simplified points, and `lights` the full sector legs.
+fn inVariant(props: []const engine.mvt.Prop, variant: []const u8) bool {
+    const bnd = propInt(props, "bnd", 2);
+    const pts = propInt(props, "pts", 2);
+    const sect = propInt(props, "sect", 2);
+    const plain = std.mem.eql(u8, variant, "plain");
+    const simplified = std.mem.eql(u8, variant, "simplified");
+    const lights = std.mem.eql(u8, variant, "lights");
+    if (bnd != 2 and bnd != @as(i64, if (plain) 0 else 1)) return false;
+    if (pts != 2 and pts != @as(i64, if (simplified) 1 else 0)) return false;
+    if (sect != 2 and sect != @as(i64, if (lights) 1 else 0)) return false;
+    return propInt(props, "masked", 0) == 0;
+}
+
+/// True when a point feature draws the symbol `id`. The symbol is its
+/// symbol name, a glyph of its contour label (`safcon`) or of its sounding
+/// (`sym_s`, `sym_g`), or the danger symbol of the deep side (`sym_deep`).
+/// The glyphs are lists of symbol names with commas.
+fn hasGlyph(props: []const engine.mvt.Prop, id: []const u8) bool {
+    for ([_][]const u8{ "symbol_name", "safcon", "sym_s", "sym_g", "sym_deep" }) |key| {
+        var it = std.mem.splitScalar(u8, propStr(props, key), ',');
+        while (it.next()) |g| if (std.mem.eql(u8, g, id)) return true;
+    }
+    return false;
+}
+
+/// True when a fill token has no transparency: `NAME`, or `NAME,T` with a
+/// transparency T of 0.
+fn isOpaque(token: []const u8) bool {
+    const comma = std.mem.indexOfScalar(u8, token, ',') orelse return token.len > 0;
+    const t = std.fmt.parseFloat(f64, std.mem.trim(u8, token[comma + 1 ..], " ")) catch return false;
+    return t == 0;
+}
+
+/// The paint order of a feature: the display plane first, then the priority.
+fn rank(props: []const engine.mvt.Prop) i64 {
+    return propInt(props, "display_plane", 0) * 1_000_000 + propInt(props, "display_priority", 0);
+}
+
+/// True when the point is inside the rings, by the even-odd rule.
+fn inside(rings: []const []const [2]f64, p: [2]f64) bool {
+    var in = false;
+    for (rings) |ring| {
+        if (ring.len < 3) continue;
+        var j = ring.len - 1;
+        for (ring, 0..) |q, i| {
+            const r = ring[j];
+            if ((q[1] > p[1]) != (r[1] > p[1]) and
+                p[0] < (r[0] - q[0]) * (p[1] - q[1]) / (r[1] - q[1]) + q[0]) in = !in;
+            j = i;
+        }
+    }
+    return in;
+}
+
+fn checkView(a: std.mem.Allocator, r: *engine.pmtiles.Reader, kind: u8, id: []const u8, lon: f64, lat: f64, z: u8, variant: []const u8) !Seen {
+    const c = worldPx(lon, lat, z);
+    const lo = [2]f64{ c[0] - 256 + CHECK_MARGIN, c[1] - 192 + CHECK_MARGIN };
+    const hi = [2]f64{ c[0] + 256 - CHECK_MARGIN, c[1] + 192 - CHECK_MARGIN };
+    const is_mlt = r.header.tile_type == .mlt;
+    // The marks of the item (sample points with their rank) and the fills.
+    const Mark = struct { p: [2]f64, rank: i64 };
+    var marks: std.ArrayList(Mark) = .empty;
+    var fills: std.ArrayList(Fill) = .empty;
+    var areas: std.ArrayList(Fill) = .empty;
+    const x0: u32 = @intFromFloat(@floor((c[0] - 256) / 512));
+    const x1: u32 = @intFromFloat(@floor((c[0] + 256) / 512));
+    const y0: u32 = @intFromFloat(@floor((c[1] - 192) / 512));
+    const y1: u32 = @intFromFloat(@floor((c[1] + 192) / 512));
+    var tx = x0;
+    while (tx <= x1) : (tx += 1) {
+        var ty = y0;
+        while (ty <= y1) : (ty += 1) {
+            const bytes = (r.getTile(a, z, tx, ty) catch continue) orelse continue;
+            if (bytes.len == 0) continue;
+            const layers = (if (is_mlt) engine.mlt.decode(a, bytes) else engine.mvt.decode(a, bytes)) catch continue;
+            for (layers) |layer| {
+                const s = 512.0 / @as(f64, @floatFromInt(layer.extent));
+                const ox = @as(f64, @floatFromInt(tx)) * 512.0;
+                const oy = @as(f64, @floatFromInt(ty)) * 512.0;
+                const is_areas = std.mem.startsWith(u8, layer.name, "areas");
+                const is_patterns = std.mem.startsWith(u8, layer.name, "area_patterns");
+                const is_lines = std.mem.startsWith(u8, layer.name, "lines");
+                const is_points = std.mem.startsWith(u8, layer.name, "point_symbols");
+                const is_soundings = std.mem.eql(u8, layer.name, "soundings");
+                for (layer.features) |f| {
+                    if (!inVariant(f.properties, variant)) continue;
+                    const want = switch (kind) {
+                        's' => (is_points or is_soundings) and hasGlyph(f.properties, id),
+                        'l' => is_lines and std.mem.eql(u8, propStr(f.properties, "ls_style"), id),
+                        'p' => is_patterns and std.mem.eql(u8, propStr(f.properties, "pattern_name"), id),
+                        else => false,
+                    };
+                    if (!want and !is_areas) continue;
+                    const parts = try a.alloc([]const [2]f64, f.parts.len);
+                    for (f.parts, 0..) |part, i| {
+                        const pts = try a.alloc([2]f64, part.len);
+                        for (part, 0..) |p, k| pts[k] = .{ ox + @as(f64, @floatFromInt(p.x)) * s, oy + @as(f64, @floatFromInt(p.y)) * s };
+                        parts[i] = pts;
+                    }
+                    const rk = rank(f.properties);
+                    if (is_areas) {
+                        if (isOpaque(propStr(f.properties, "color_token")))
+                            try fills.append(a, .{ .rings = parts, .rank = rk });
+                        continue;
+                    }
+                    switch (kind) {
+                        's' => for (parts) |part| for (part) |p| try marks.append(a, .{ .p = p, .rank = rk }),
+                        'l' => for (parts) |part| {
+                            if (part.len < 2) continue;
+                            for (part[0 .. part.len - 1], part[1..]) |p, q| {
+                                const len = std.math.hypot(q[0] - p[0], q[1] - p[1]);
+                                const n: usize = @intFromFloat(@max(1, @ceil(len / CHECK_STEP)));
+                                for (0..n) |k| {
+                                    const t = @as(f64, @floatFromInt(k)) / @as(f64, @floatFromInt(n));
+                                    try marks.append(a, .{ .p = .{ p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t }, .rank = rk });
+                                }
+                            }
+                        },
+                        else => try areas.append(a, .{ .rings = parts, .rank = rk }),
+                    }
+                }
+            }
+        }
+    }
+    if (kind == 'p') {
+        var y = lo[1];
+        while (y <= hi[1]) : (y += CHECK_STEP) {
+            var x = lo[0];
+            while (x <= hi[0]) : (x += CHECK_STEP) {
+                for (areas.items) |ar| if (inside(ar.rings, .{ x, y })) {
+                    try marks.append(a, .{ .p = .{ x, y }, .rank = ar.rank });
+                    break;
+                };
+            }
+        }
+    }
+    const need: usize = switch (kind) {
+        's' => 1,
+        'l' => CHECK_MIN_LINE,
+        else => CHECK_MIN_AREA,
+    };
+    var in_view: usize = 0;
+    var shown: usize = 0;
+    for (marks.items) |m| {
+        if (m.p[0] < lo[0] or m.p[0] > hi[0] or m.p[1] < lo[1] or m.p[1] > hi[1]) continue;
+        in_view += 1;
+        const covered = for (fills.items) |fl| {
+            if (fl.rank > m.rank and inside(fl.rings, m.p)) break true;
+        } else false;
+        if (!covered) shown += 1;
+    }
+    if (shown >= need) return .ok;
+    if (in_view >= need) return .under;
+    return .none;
+}
+
+test "a point is inside a ring and outside its hole" {
+    const outer = [_][2]f64{ .{ 0, 0 }, .{ 10, 0 }, .{ 10, 10 }, .{ 0, 10 } };
+    const hole = [_][2]f64{ .{ 4, 4 }, .{ 6, 4 }, .{ 6, 6 }, .{ 4, 6 } };
+    const rings = [_][]const [2]f64{ &outer, &hole };
+    try std.testing.expect(inside(&rings, .{ 2, 2 }));
+    try std.testing.expect(!inside(&rings, .{ 5, 5 }));
+    try std.testing.expect(!inside(&rings, .{ 12, 5 }));
+}
+
+test "a case reads only the features of its variant pass" {
+    const P = engine.mvt.Prop;
+    const plain = [_]P{.{ .key = "bnd", .value = .{ .int = 0 } }};
+    const symbolized = [_]P{.{ .key = "bnd", .value = .{ .int = 1 } }};
+    try std.testing.expect(inVariant(&.{}, "base"));
+    try std.testing.expect(inVariant(&symbolized, "base"));
+    try std.testing.expect(!inVariant(&plain, "base"));
+    try std.testing.expect(inVariant(&plain, "plain"));
+    const masked = [_]P{.{ .key = "masked", .value = .{ .int = 1 } }};
+    try std.testing.expect(!inVariant(&masked, "base"));
+}
+
+test "a glyph list and a fill token" {
+    const P = engine.mvt.Prop;
+    const sounding = [_]P{.{ .key = "sym_s", .value = .{ .string = "SOUNDS12,SOUNDS21" } }};
+    try std.testing.expect(hasGlyph(&sounding, "SOUNDS21"));
+    try std.testing.expect(!hasGlyph(&sounding, "SOUNDS2"));
+    try std.testing.expect(isOpaque("LANDA"));
+    try std.testing.expect(isOpaque("DEPDW,0"));
+    try std.testing.expect(!isOpaque("CHBRN,0.75"));
+    try std.testing.expect(!isOpaque(""));
 }
