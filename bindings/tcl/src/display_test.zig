@@ -1,4 +1,5 @@
-//! The tests of `$c display`, on a chart that the test writes.
+//! The tests of `$c display` and of the setting preferred_language, on a
+//! chart that the test writes.
 
 const std = @import("std");
 const ztcl = @import("ztcl");
@@ -87,4 +88,14 @@ test "display: a feature past its SCAMIN needs ignore_scale_minimum" {
     // The zoom of a map with tiles of 512 px: 1:10,000 at this latitude is 14.21.
     try expect(&it, "1 0", "list [llength [ids BOYSPP 10.03 50.01 14.22 1]] [llength [ids BOYSPP 10.03 50.01 14.2 1]]");
     try expect(&it, "1", "$c settings {ignore_scale_minimum 1}; llength [ids BOYSPP 10.03 50.01 13]");
+}
+
+test "settings: preferred_language is a language code" {
+    var it: Interp = undefined;
+    try start(&it);
+    defer stop(&it);
+    try expect(&it, "eng", "dict get [$c settings] preferred_language");
+    try expect(&it, "fra", "dict get [$c settings {preferred_language fra}] preferred_language");
+    try expect(&it, "fra 1", "list [dict get [$c settings {safety_depth 5}] preferred_language] [llength [lsearch -all -glob [ids BOYSPP 10.02 50.01 15] *Six]]");
+    try expect(&it, "TILE57 SETTING", "catch {$c settings {preferred_language French}} - o; dict get $o -errorcode");
 }
