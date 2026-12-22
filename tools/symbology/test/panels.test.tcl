@@ -12,6 +12,10 @@ namespace eval dbgtest {
         {"id":"l1","class":"LIGHTS","prim":"point","geometry":[[-76.485,38.91]],"attrs":{"COLOUR":"3","LITCHR":"2","SIGGRP":"(2)","SIGPER":"6","SECTR1":"120","SECTR2":"240"}}],"relations":[]}}
     variable soundings {{"description":1,"name":"TS5SOUND","scale":12000,"features":[
         {"id":"s1","class":"SOUNDG","prim":"soundings","geometry":[[-76.49,38.905,3.2],[-76.485,38.91,12]],"attrs":{}}],"relations":[]}}
+    # An obstruction of 3 m in water of 20 to 30 m.
+    variable danger {{"description":1,"name":"TS5DANGR","scale":12000,"features":[
+        {"id":"d1","class":"DEPARE","prim":"area","geometry":[[[-76.5,38.9],[-76.48,38.9],[-76.48,38.92],[-76.5,38.92],[-76.5,38.9]]],"attrs":{"DRVAL1":"20","DRVAL2":"30"}},
+        {"id":"o1","class":"OBSTRN","prim":"point","geometry":[[-76.49,38.91]],"attrs":{"VALSOU":"3","WATLEV":"3"}}],"relations":[]}}
 }
 
 # Shows the soundings in the Inspector tab.
@@ -438,6 +442,29 @@ test dbg-4.6 {"All defaults" empties the settings} -body {
     lappend out [symbology::state::get mariner] [lindex [dbg::model diff $dbg::rows \
         [dbg::model rows [dbg::Feature] [dbg::Mariner]]] 0 0]
 } -cleanup dbgtest::end -result {2 {} same}
+
+# The picture of the engine is the reference: with a hidden symbol, it is the
+# picture of the ground.
+test dbg-4.9 {an isolated danger is hidden in the panel when the engine draws none} -body {
+    set out {}
+    foreach mariner {
+        {show_isolated_dangers_shallow 1 display_standard 0 display_other 0}
+        {show_isolated_dangers_shallow 1 display_base 0 display_other 0}
+        {show_isolated_dangers_shallow 0 display_standard 0 display_other 0}
+        {show_isolated_dangers_shallow 0 display_base 0 display_other 0}
+    } {
+        set spec $dbgtest::danger
+        set drawn [expr {[tile57::portray png -spec $spec -draw o1 -mariner $mariner]
+            ne [tile57::portray png -spec $spec -draw {} -mariner $mariner]}]
+        set f [lindex [dict get [engine::dbgPortray $spec $mariner 0] features] 1]
+        foreach row [dbg::model rows $f [dict merge [engine::dbgMariner] $mariner]] {
+            if {[dict get $row item] eq "ISODGR01"} {
+                lappend out [list $drawn [expr {[dict get $row hidden] eq ""}]]
+            }
+        }
+    }
+    set out
+} -result {{0 0} {1 1} {1 1} {0 0}}
 
 # ---- the timings and the log ----------------------------------------------------------------
 
