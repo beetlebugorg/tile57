@@ -423,6 +423,8 @@ proc symbology::shell::ShowCall {} {
     variable lastcall
     if {![winfo exists .status.call] || $lastcall eq ""} return
     lassign $lastcall name ms
+    # The call and its item. The options make the line too long.
+    regsub { -[a-z].*$} $name {} name
     .status.call configure -text [format "last call: %s, %.1f ms" [string trim $name] $ms]
 }
 
