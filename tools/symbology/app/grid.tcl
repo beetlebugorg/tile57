@@ -504,7 +504,8 @@ proc symbology::grid::Press {w keysym char state} {
             return -code break
         }
     }
-    # Control, Mod1, or Mod2 with a letter is not type-ahead.
+    # Control (4) or Mod1 (8) with a letter is not type-ahead. The mask
+    # has no Mod2 (16, NumLock on X11), so type-ahead works with NumLock on.
     if {($state & 12) == 0 && [string length $char] == 1 && [string is alnum $char]} {
         TypeAhead $path $char
         return -code break
@@ -701,8 +702,8 @@ proc symbology::grid::Draw {path id} {
             ztk::class $t.b add symfit
             ztk::accessible $t.b -name "shown at $badge"
             bindtags $t.b [list $t.b SymbologyGridBadge Badge all]
-            # The top right corner of the tile, beside the well: the badge
-            # covers the least of the drawing there.
+            # The top right corner of the tile, on the well: the badge
+            # covers a part of the frame, and the least of the drawing.
             place $t.b -relx 1 -x -2 -y 2 -anchor ne
         }
     }
