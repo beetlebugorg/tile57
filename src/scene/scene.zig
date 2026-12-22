@@ -175,6 +175,15 @@ fn isSoundingName(name: []const u8) bool {
     return std.mem.startsWith(u8, name, "SOUNDS") or std.mem.startsWith(u8, name, "SOUNDG");
 }
 
+/// Whether the symbols have the low accuracy ring of SNDFRM04. The rule draws it also for
+/// a danger at an approximate position (QUAPOS), which the attributes do not show.
+fn hasAccuracyRing(points: []const instructions.Point) bool {
+    for (points) |p| {
+        if (std.mem.eql(u8, p.symbol, "SOUNDSC3") or std.mem.eql(u8, p.symbol, "SOUNDGC2")) return true;
+    }
+    return false;
+}
+
 /// True for a SAFCON01 depth-contour digit-glyph symbol name. DEPCNT03 calls
 /// SAFCON01 to compose a contour's value one glyph per digit, in metres only —
 /// see Surface.draw_contour_label for why the emitter drops them.
@@ -2205,7 +2214,7 @@ fn processFeatureParsed(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize,
                 if (has and std.math.isFinite(valsou)) {
                     const q = soundingQualityFlags(f);
                     try surf.beginFeature(&painted(fmeta, soundingPaint(p)));
-                    try surf.drawSounding(valsou, q.swept, q.low_acc, pt);
+                    try surf.drawSounding(valsou, q.swept, q.low_acc or hasAccuracyRing(p.points), pt);
                     try surf.endFeature();
                     routed_sounding = true;
                 }
@@ -2394,7 +2403,7 @@ fn processFeatureParsed(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize,
                     if (has and std.math.isFinite(valsou)) {
                         const q = soundingQualityFlags(f);
                         try surf.beginFeature(&painted(fmeta, soundingPaint(p)));
-                        try surf.drawSounding(valsou, q.swept, q.low_acc, cpt);
+                        try surf.drawSounding(valsou, q.swept, q.low_acc or hasAccuracyRing(p.points), cpt);
                         try surf.endFeature();
                         routed_sounding = true;
                     }
@@ -3564,6 +3573,23 @@ test "processFeatureInstr routes SCAMIN point to the bucket + carries display_pr
     try std.testing.expectEqual(@as(?mvt.Value, null), findProp(danger.points.items[0].properties, "scamin"));
     try processFeatureInstr(a, cell, f_sc, 0, null, null, "ScaleMinimum:22000;ViewingGroup:24020;PointInstruction:ISODGR01", null, null, null, &.{}, 0, 0, 0, tb, box, .{}, danger.asSurface());
     try std.testing.expectEqual(@as(usize, 1), danger.points_scamin.items.len);
+
+    // The depth of a danger at an approximate position keeps the ring of the rule, and
+    // the symbol of the low accuracy goes to the points.
+    const f_doubt = s57.Feature{
+        .rcnm = 0,
+        .rcid = 3,
+        .prim = 1,
+        .objl = 86,
+        .refs = f_sc.refs,
+        .attrs = &.{.{ .code = s57.ATTR_VALSOU, .value = "5" }},
+    };
+    var doubt = TileSurface.init(a, .mvt);
+    try processFeatureInstr(a, cell, f_doubt, 0, null, null, "PointInstruction:SOUNDSC3;PointInstruction:SOUNDS15;PointInstruction:LOWACC01", null, null, null, &.{}, 0, 0, 0, tb, box, .{}, doubt.asSurface());
+    try std.testing.expectEqual(@as(usize, 1), doubt.points.items.len);
+    try std.testing.expectEqualStrings("SOUNDSC3,SOUNDS15", findProp(doubt.soundings.items[0].properties, "sym_s").?.string);
+    try processFeatureInstr(a, cell, f_doubt, 0, null, null, "PointInstruction:SOUNDS15", null, null, null, &.{}, 0, 0, 0, tb, box, .{}, doubt.asSurface());
+    try std.testing.expectEqualStrings("SOUNDS15", findProp(doubt.soundings.items[1].properties, "sym_s").?.string);
 
     // No SCAMIN -> base point_symbols layer, display_priority default 0, no scamin.
     const f_base = s57.Feature{

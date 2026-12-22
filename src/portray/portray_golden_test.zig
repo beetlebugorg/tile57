@@ -69,6 +69,47 @@ test "golden Part-9 stream: opening vs fixed Bridge, DepthArea (BRIDGE->Bridge +
     try std.testing.expect(!has(streams[2], "BRIDGE01"));
 }
 
+test "golden Part-9 stream: a danger at an approximate position has the low accuracy mark" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+
+    // Three wrecks at 5 m, in no charted water. The node of the first one has QUAPOS 4
+    // (approximate), of the second one QUAPOS 1 (surveyed), of the third one none.
+    const wreck = [_]s57.Attr{
+        .{ .code = s57.ATTR_CATWRK, .value = "2" },
+        .{ .code = s57.ATTR_WATLEV, .value = "3" },
+        .{ .code = s57.ATTR_VALSOU, .value = "5" },
+    };
+    var vecs: [3]s57.VectorRecord = undefined;
+    var feats: [3]s57.Feature = undefined;
+    var refs: [3][1]s57.SpatialRef = undefined;
+    var nodes = std.AutoHashMap(u64, s57.LonLat).init(a);
+    for (&vecs, &feats, &refs, [_]i32{ 4, 1, 0 }, 1..) |*v, *f, *ref, quapos, n| {
+        const id: u32 = @intCast(n);
+        v.* = .{ .rcnm = s57.RCNM_VI, .rcid = id, .points = &.{}, .soundings = &.{}, .quapos = quapos };
+        ref.* = .{.{ .name = .{ .rcnm = s57.RCNM_VI, .rcid = id }, .ornt = 255 }};
+        f.* = .{ .rcnm = 100, .rcid = id, .prim = 1, .objl = 159, .refs = ref, .attrs = &wreck };
+        try nodes.put((@as(u64, s57.RCNM_VI) << 32) | id, s57.LonLat.init(@floatFromInt(n), 0));
+    }
+    var cell = s57.Cell{
+        .params = .{},
+        .vectors = &vecs,
+        .features = &feats,
+        .nodes = nodes,
+        .edges = std.AutoHashMap(u32, usize).init(a),
+        .sounding_vecs = std.AutoHashMap(u64, usize).init(a),
+        .arena = std.heap.ArenaAllocator.init(std.testing.allocator),
+    };
+    defer cell.arena.deinit();
+
+    portray.setQuiet(true);
+    const streams = try portray.portrayCell(a, &cell, "");
+    try std.testing.expect(has(streams[0], ",90011;PointInstruction:LOWACC01"));
+    try std.testing.expect(!has(streams[1], "LOWACC01"));
+    try std.testing.expect(!has(streams[2], "LOWACC01"));
+}
+
 test "golden Part-9 stream: FFPT StructureEquipment suppresses DistanceMark's standalone symbol" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
@@ -271,28 +312,32 @@ test "golden Part-9 stream: low-accuracy QUAPOS lights the SpatialQuality rule b
     // Two coastlines drawn over VE edges: one carrying QUAPOS=3 (inadequately
     // surveyed -> remapped qualityOfHorizontalMeasurement=4), one surveyed (QUAPOS=1
     // -> no spatial quality). QUALIN02 must draw LOWACC21 for the first and the
-    // solid CSTLN line for the second. A low-accuracy wreck point must gain
-    // QUAPNT02's LOWACC01 quality mark next to its danger symbol.
-    var vectors = try a.alloc(s57.VectorRecord, 2);
+    // solid CSTLN line for the second. A wreck on an isolated node with QUAPOS=3
+    // must gain QUAPNT02's LOWACC01 quality mark next to its danger symbol.
+    var vectors = try a.alloc(s57.VectorRecord, 3);
     vectors[0] = .{ .rcnm = s57.RCNM_VE, .rcid = 10, .points = &.{}, .soundings = &.{}, .quapos = 3 };
     vectors[1] = .{ .rcnm = s57.RCNM_VE, .rcid = 20, .points = &.{}, .soundings = &.{}, .quapos = 1 };
+    vectors[2] = .{ .rcnm = s57.RCNM_VI, .rcid = 30, .points = &.{}, .soundings = &.{}, .quapos = 3 };
     var edges = std.AutoHashMap(u32, usize).init(a);
     try edges.put(10, 0);
     try edges.put(20, 1);
+    var nodes = std.AutoHashMap(u64, s57.LonLat).init(a);
+    try nodes.put((@as(u64, s57.RCNM_VI) << 32) | 30, s57.LonLat.init(0, 0));
 
     const refs_low = [_]s57.SpatialRef{.{ .name = .{ .rcnm = s57.RCNM_VE, .rcid = 10 }, .ornt = 1 }};
     const refs_ok = [_]s57.SpatialRef{.{ .name = .{ .rcnm = s57.RCNM_VE, .rcid = 20 }, .ornt = 1 }};
+    const refs_node = [_]s57.SpatialRef{.{ .name = .{ .rcnm = s57.RCNM_VI, .rcid = 30 }, .ornt = 255 }};
     const wreck_attrs = [_]s57.Attr{.{ .code = 71, .value = "2" }}; // CATWRK=2 dangerous wreck
     const feats = [_]s57.Feature{
         .{ .rcnm = 100, .rcid = 1, .prim = 2, .objl = 30, .refs = &refs_low }, // COALNE, low accuracy
         .{ .rcnm = 100, .rcid = 2, .prim = 2, .objl = 30, .refs = &refs_ok }, // COALNE, surveyed
-        .{ .rcnm = 100, .rcid = 3, .prim = 1, .objl = 159, .refs = &refs_low, .attrs = &wreck_attrs }, // WRECKS, low accuracy
+        .{ .rcnm = 100, .rcid = 3, .prim = 1, .objl = 159, .refs = &refs_node, .attrs = &wreck_attrs }, // WRECKS, low accuracy
     };
     var cell = s57.Cell{
         .params = .{},
         .vectors = vectors,
         .features = &feats,
-        .nodes = std.AutoHashMap(u64, s57.LonLat).init(a),
+        .nodes = nodes,
         .edges = edges,
         .sounding_vecs = std.AutoHashMap(u64, usize).init(a),
         .arena = std.heap.ArenaAllocator.init(std.testing.allocator),

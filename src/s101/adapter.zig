@@ -709,6 +709,23 @@ pub fn s65RemapQuapos(q: i32) ?i64 {
     };
 }
 
+fn nodeKey(rcnm: u8, rcid: u32) u64 {
+    return (@as(u64, rcnm) << 32) | rcid;
+}
+
+/// QUAPOS of the node that gives point feature `f` its position (Cell.pointGeometry), or
+/// 0 when the node has none.
+fn nodeQuapos(cell: *const s57.Cell, quapos: *const std.AutoHashMap(u64, i32), f: s57.Feature) i32 {
+    if (quapos.count() == 0) return 0;
+    for (f.refs) |ref| {
+        for ([_]u8{ ref.name.rcnm, s57.RCNM_VI, s57.RCNM_VC }) |rcnm| {
+            const key = nodeKey(rcnm, ref.name.rcid);
+            if (cell.nodes.contains(key)) return quapos.get(key) orelse 0;
+        }
+    }
+    return 0;
+}
+
 /// Drop enumerate values not on the S-101 per-class permitted list (FeatureCatalogue
 /// attributeBinding <permittedValues>; S-65 Table A-2 "restricted allowable values").
 /// List-valued attributes filter element-wise; a fully-emptied list returns "" and the
@@ -1220,6 +1237,12 @@ pub fn adaptCell(a: std.mem.Allocator, cell: *const s57.Cell) ![]Adapted {
     // Land areas, for the inTheWater test: a structure is "in the water" when its
     // representative point is over the water AND over no LNDARE (S-65 §4.8.15).
     const land_index = DepthIndex{ .areas = try buildAreaIndex(a, cell, &.{s57.OBJL_LNDARE}) };
+    // The QUAPOS of each node that has one.
+    var node_quapos = std.AutoHashMap(u64, i32).init(a);
+    for (cell.vectors) |v| {
+        if (v.quapos == 0 or (v.rcnm != s57.RCNM_VI and v.rcnm != s57.RCNM_VC)) continue;
+        try node_quapos.put(nodeKey(v.rcnm, v.rcid), v.quapos);
+    }
     // TOPMAR features (built from the FULL feature set) fold into co-located
     // buoys/beacons below; the standalone features are then skipped.
     var topmark_index = try buildTopmarkIndex(a, cell);
@@ -1539,7 +1562,8 @@ pub fn adaptCell(a: std.mem.Allocator, cell: *const s57.Cell) ![]Adapted {
             try attrs.append(a, .{ .name = "defaultClearanceDepth", .value = try fmtFloat(a, defaultClearanceDepth(code, f, depths.shoalest)) });
         }
 
-        // Low-accuracy geometry (QUAPOS): expose the per-feature aggregate as the
+        // Low-accuracy geometry (QUAPOS): the value of the node of a point, else the
+        // aggregate of the edges. Expose it as the
         // S-101 qualityOfHorizontalMeasurement, remapped per S-65 §2.2.3 (the raw
         // S-57 QUAPOS enumerate is not a valid S-101 value — s65RemapQuapos drops
         // 1/2/10 and collapses 3/6/7/8/9/11 to 4). The approximate-position dashed
@@ -1547,7 +1571,8 @@ pub fn adaptCell(a: std.mem.Allocator, cell: *const s57.Cell) ![]Adapted {
         // which reads the raw aggregate directly (scene cell.featureQuapos), so it
         // is unaffected by this remap. The per-class permitted list still applies —
         // Quality of Survey allows only 4 (§2.2.3.2), so a doubtful-position 5 drops.
-        if (s65RemapQuapos(cell.featureQuapos(f))) |m| {
+        const quapos = if (f.prim == 1) nodeQuapos(cell, &node_quapos, f) else cell.featureQuapos(f);
+        if (s65RemapQuapos(quapos)) |m| {
             const qv = try std.fmt.allocPrint(a, "{d}", .{m});
             const pv = try filterPermitted(a, code, "qualityOfHorizontalMeasurement", qv);
             if (pv.len > 0) try attrs.append(a, .{ .name = "qualityOfHorizontalMeasurement", .value = pv });
@@ -2573,6 +2598,27 @@ fn squaresCell(a: std.mem.Allocator, shapes: []const TestShape) !s57.Cell {
         .sounding_vecs = std.AutoHashMap(u64, usize).init(a),
         .arena = std.heap.ArenaAllocator.init(a),
     };
+}
+
+test "a point has the position quality of its node" {
+    const t = std.testing;
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const Case = struct { quapos: i32, want: ?[]const u8 };
+    for ([_]Case{
+        .{ .quapos = 4, .want = "4" }, // approximate
+        .{ .quapos = 5, .want = "5" }, // position doubtful
+        .{ .quapos = 8, .want = "4" }, // reported, not confirmed
+        .{ .quapos = 1, .want = null }, // surveyed
+        .{ .quapos = 0, .want = null },
+    }) |c| {
+        errdefer std.debug.print("QUAPOS {d}\n", .{c.quapos});
+        const cell = try squaresCell(a, &.{.{ .objl = 86, .x = 5, .y = 5 }});
+        cell.vectors[0].quapos = c.quapos;
+        const got = (try adaptCell(a, &cell))[0].root.resolve("").?.simpleValue("qualityOfHorizontalMeasurement");
+        if (c.want) |w| try t.expectEqualStrings(w, got.?) else try t.expect(got == null);
+    }
 }
 
 test "a structure over each kind of charted water is in the water" {
