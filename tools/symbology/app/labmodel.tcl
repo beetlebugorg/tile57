@@ -60,6 +60,10 @@ namespace eval symbology::labmodel {
         SIGFRQ {0 {} 100} LIFCAP {0 {} 1} CURVEL {0 {} 0.5}
         DRVAL1 {{} {} 1} DRVAL2 {{} {} 1} VALSOU {{} {} 0.5} VALDCO {{} {} 1}
     }
+    # The areas that cover the seabed and the land with no overlap (S-57:
+    # Group 1). The ground area has a hole at the place of such an area.
+    variable cover {DEPARE DRGARE FLODOC HULKES LNDARE PONTON UNSARE}
+    variable shape {-600 -400 600 -400 600 250 300 450 -600 450 -600 -400}
     variable dates {DATSTA DATEND PERSTA PEREND SORDAT SURSTA SUREND CPDATE NMDATE RECDAT}
 }
 
@@ -403,23 +407,37 @@ proc symbology::labmodel::At {e n} {
         [expr {$lat + $n / 111320.0}]
 }
 
+proc symbology::labmodel::Points {list} {
+    ::set out {}
+    foreach {e n} $list {lappend out [At $e $n]}
+    return $out
+}
+
 # {PRIM GEOMETRY} of the description, for a letter of labdata.
 proc symbology::labmodel::Geometry {id prim} {
     variable lon
     variable lat
+    variable cover
+    variable shape
     if {$id eq "below"} {
         ::set list {}
         foreach {x y} {-1 -1 1 -1 1 1 -1 1 -1 -1} {
             lappend list [format {[%.7f,%.7f]} [expr {$lon + $x}] [expr {$lat + $y}]]
         }
-        return [list area "\[\[[join $list ,]\]\]"]
+        ::set rings "\[[join $list ,]\]"
+        foreach f [lrange [features] 0 end-1] {
+            if {[dict get $f class] in $cover && [dict get $f prim] eq "A"} {
+                # The points of a hole go the other way.
+                append rings ",\[[join [lreverse [Points $shape]] ,]\]"
+                break
+            }
+        }
+        return [list area "\[$rings\]"]
     }
     switch -- $prim {
         P {return [list point "\[[At 0 0]\]"]}
-        L {return [list line "\[[At -700 -350],[At -200 100],[At 250 -50],[At 700 350]\]"]}
-        A {
-            return [list area "\[\[[At -600 -400],[At 600 -400],[At 600 250],[At 300 450],[At -600 450],[At -600 -400]\]\]"]
-        }
+        L {return [list line "\[[join [Points {-600 -300 -200 100 250 -50 600 300}] ,]\]"]}
+        A {return [list area "\[\[[join [Points $shape] ,]\]\]"]}
         S {
             ::set list {}
             foreach {e n d} {-350 -100 4.2 0 120 7 350 -100 13} {

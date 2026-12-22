@@ -153,6 +153,21 @@ test lab-model-6 {
     check {[string first [lab::json "'relations':\[<'master':'f1','slave':'f2'>,<'master':'f1','slave':'f3'>\]>"] $s] > 0} $s
 }
 
+test lab-model-7 {
+    # An area of Group 1 makes a hole in the ground area. No other feature
+    # does.
+    symbology::labmodel::open land
+    set s [symbology::labmodel::spec]
+    set below [string range $s [string first below $s] [string first {"id":"f1"} $s]]
+    equal [regexp -all {\],\[\[} $below] 1
+    symbology::labmodel::prim f1 P
+    set s [symbology::labmodel::spec]
+    equal [regexp -all {\],\[\[} [string range $s 0 [string first {"id":"f1"} $s]]] 0
+    symbology::labmodel::open restricted-no-anchor
+    set s [symbology::labmodel::spec]
+    equal [regexp -all {\],\[\[} [string range $s 0 [string first {"id":"f1"} $s]]] 0
+}
+
 test lab-check-1 {
     set c {1 white 3 red 4 green}
     equal [symbology::labmodel::check [lab::info COLOUR list $c] 1,3,1] ""

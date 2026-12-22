@@ -70,6 +70,8 @@ namespace eval symbology::lab {
     # The key of the picture in the well, and the size of the well.
     variable drawn {}
     variable zoom 14
+    # The size of the picture: 2 draws each symbol two times as large.
+    variable size 2
     variable geometry P
     variable current f1
     variable filter {}
@@ -332,6 +334,12 @@ proc symbology::lab::Page {} {
         -width 3 -textvariable symbology::lab::zoom
     ztk::accessible $D.bar.zoom -name "Zoom"
     trace add variable symbology::lab::zoom write {symbology::lab::DrawSoon}
+    ttk::label $D.bar.sizelabel -text "Size \u00d7"
+    ttk::spinbox $D.bar.size -from 1 -to 4 -increment 1 -width 2 \
+        -textvariable symbology::lab::size
+    ztk::accessible $D.bar.size -name "Size of the picture"
+    ztk::tooltip $D.bar.size "Draws the symbols, the lines, and the text larger"
+    trace add variable symbology::lab::size write {symbology::lab::DrawSoon}
 
     frame $D.stack -borderwidth 0
     ztk::class $D.stack add labbar
@@ -1359,6 +1367,9 @@ proc symbology::lab::Summary {} {
             }
         }
     }
+    if {[symbology::labmodel::get class] eq "SOUNDG"} {
+        return "tile57 draws the soundings with no instruction of the rules."
+    }
     if {![llength $ids]} {return "The rules draw no symbol, line style, pattern, or text."}
     return "Draws [join $ids {, }]."
 }
@@ -1537,24 +1548,29 @@ proc symbology::lab::Draw {} {
     variable drawn
     variable zoom
     variable zooms
+    variable size
     after cancel $drawtimer
     set drawtimer {}
     if {$ran eq "" || [symbology::state::get tab] ne "lab"} return
     set w [winfo width $D.main.right.well]
     set h [winfo height $D.main.right.well]
     if {$w < 20 || $h < 20} return
-    # A bad zoom keeps the last picture.
-    if {![string is double -strict $zoom] || $zoom < [lindex $zooms 0] || $zoom > [lindex $zooms 1]} {
+    # A bad zoom or size keeps the last picture.
+    if {![string is double -strict $zoom] || $zoom < [lindex $zooms 0] || $zoom > [lindex $zooms 1]
+            || $size ni {1 2 3 4}} {
         return
     }
     lassign $ran spec mariner
+    # The engine draws at most 4 px for one px of its picture.
     set ratio [Ratio]
+    set times [expr {min(4 / $ratio, $size)}]
     set palette [symbology::state::get palette]
-    set key [list $spec $mariner $w $h $zoom $ratio $palette]
+    set key [list $spec $mariner $w $h $zoom $times $ratio $palette]
     if {$key eq $drawn} return
     if {[catch {
-        Timed "portray png" engine::labPng $spec -size [list [expr {$w - 2}] [expr {$h - 2}]] \
-            -at [symbology::labmodel::place] -zoom $zoom -palette $palette -ratio $ratio -mariner $mariner
+        Timed "portray png" engine::labPng $spec \
+            -size [list [expr {($w - 2) / $times}] [expr {($h - 2) / $times}]] \
+            -at [symbology::labmodel::place] -zoom $zoom -palette $palette -ratio [expr {$times * $ratio}] -mariner $mariner
     } png]} {
         Note "No picture: $png" alert
         return

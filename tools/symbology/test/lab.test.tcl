@@ -71,6 +71,7 @@ proc labtest::rows {tree {parent {}}} {
     return $out
 }
 
+set labtest::status [symbology::state::get status]
 wm geometry . 1280x800
 symbology::state::set ground usual
 symbology::state::set palette day
@@ -155,7 +156,7 @@ test lab-2.3 {the input fits the type: names for codes, a list with chips, numbe
         [winfo exists [paths::labrow COLOUR].in.chips.c0] [[paths::labrow COLOUR].in.chips.c0 cget -text] \
         [winfo class [paths::labinput SIGPER]] [[paths::labrow SIGPER].unit cget -text] \
         [winfo class [paths::labinput OBJNAM]]
-} -result {TCombobox {2 flashing} 1 {1 white} TSpinbox s TEntry}
+} -result {TCombobox {2 Flashing} 1 {1 White} TSpinbox s TEntry}
 
 test lab-2.4 {an attribute that is not in the schema goes in by its acronym} -body {
     labtest::open light-all-around
@@ -171,6 +172,7 @@ test lab-2.4 {an attribute that is not in the schema goes in by its acronym} -bo
 
 test lab-2.5 {an unknown acronym gives a message and no row} -body {
     focus $paths::labhand
+    update
     ztk::inject . text nosuch
     labtest::key Return
     set text [$paths::labnote cget -text]
@@ -281,7 +283,8 @@ test lab-3.8 {each preset gives a drawing with no error of the rules} -body {
                 if {[dict get $e event] eq "err"} {lappend bad "$name: [dict get $e message]"}
             }
         }
-        if {![llength $items]} {lappend bad "$name: no item"}
+        # The engine draws a sounding with no rule.
+        if {![llength $items] && $name ne "sounding"} {lappend bad "$name: no item"}
         foreach i $items {if {[dict get $i id] eq "QUESMRK1"} {lappend bad "$name: QUESMRK1"}}
     }
     set bad
@@ -419,6 +422,42 @@ test lab-6.4 {an area can become a point where the class permits it} -body {
     labtest::settle
     list [dict get [symbology::labmodel::feature f1] prim] [expr {[labtest::instructions] ne $before}]
 } -result {P 1}
+
+test lab-6.6 {the size draws the symbols larger, and the picture stays in its frame} -body {
+    labtest::open buoy-safe-water
+    $paths::labsize set 1
+    labtest::settle
+    set p [labtest::picture]
+    $paths::labsize set 3
+    labtest::settle
+    set out [list [expr {[labtest::picture] ne $p}] \
+        [expr {abs([image width symbology::lab::photo] - [winfo width $paths::labwell]) <= 5}]]
+    set p [labtest::picture]
+    $paths::labsize set x
+    labtest::settle
+    lappend out [expr {[labtest::picture] eq $p}]
+    $paths::labsize set 2
+    labtest::settle
+    set out
+} -result {1 1 1}
+
+# The colour of the middle pixel of the picture, as "r g b".
+proc labtest::middle {} {
+    symbology::lab::photo get [expr {[image width symbology::lab::photo] / 2}] \
+        [expr {[image height symbology::lab::photo] / 2}]
+}
+
+test lab-6.7 {a land area and an unsurveyed area show in the hole of the depth area} -body {
+    labtest::open land
+    set land [labtest::middle]
+    symbology::state::set ground LANDA
+    labtest::settle
+    set ground [labtest::middle]
+    symbology::state::set ground usual
+    symbology::lab::open UNSARE none
+    labtest::settle
+    list [expr {$land eq $ground}] [expr {[labtest::middle] ne $land}]
+} -result {1 1}
 
 test lab-6.5 {the zoom and the palette change the picture, not the instructions} -body {
     labtest::open light-sectors
@@ -610,4 +649,5 @@ test lab-9.2 {no listener and no background command failed} -body {
 
 symbology::state::set tab symbols
 symbology::state::set item {}
+symbology::state::set status $labtest::status
 update

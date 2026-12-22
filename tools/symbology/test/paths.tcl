@@ -40,6 +40,7 @@ namespace eval paths {
     variable labundo .body.detail.lab.bar.undo
     variable labground .body.detail.lab.bar.ground
     variable labzoom .body.detail.lab.bar.zoom
+    variable labsize .body.detail.lab.bar.size
     variable labrows .body.detail.lab.main.left.rows
     variable labfind .body.detail.lab.main.left.find.text
     variable labhand .body.detail.lab.main.left.find.hand
