@@ -62,6 +62,10 @@ pub const Params = struct {
     curve: f64 = 0,
     /// Line style: the direction of the line, in degrees clockwise from east.
     angle_deg: f64 = 0,
+    /// Line style: the chord of the line, in CSS px. A line that goes past the
+    /// margin of the box is drawn smaller. 0 gives the longest chord that
+    /// stays inside the box at this angle.
+    length_px: f64 = 0,
     /// Pattern: the origin of the pattern lattice, in CSS px from the corner.
     phase_x: f64 = 0,
     phase_y: f64 = 0,
@@ -74,7 +78,8 @@ pub const ParamsError = error{InvalidParams};
 
 /// Check `p`: each number is finite, the box is 1 to MAX_PX on each side,
 /// the pixel ratio is above 0 and at most MAX_PIXEL_RATIO, the scale is above
-/// 0 and at most 64, and the curve is from -1 to 1. `fault` gives the reason.
+/// 0 and at most 64, the curve is from -1 to 1, and the length is 0 to MAX_PX.
+/// `fault` gives the reason.
 pub fn check(p: Params) ParamsError!void {
     var buf: [160]u8 = undefined;
     if (paramsFault(&buf, p) != null) return error.InvalidParams;
@@ -83,14 +88,15 @@ pub fn check(p: Params) ParamsError!void {
 /// The reason that `p` fails `check`, with the field and its limit, in
 /// `buf`. Null when `p` passes.
 fn paramsFault(buf: []u8, p: Params) ?[]const u8 {
-    const names = [_][]const u8{ "pixel_ratio", "scale", "rotation_deg", "curve", "angle_deg", "phase_x", "phase_y" };
-    const nums = [_]f64{ p.pixel_ratio, p.scale, p.rotation_deg, p.curve, p.angle_deg, p.phase_x, p.phase_y };
+    const names = [_][]const u8{ "pixel_ratio", "scale", "rotation_deg", "curve", "angle_deg", "length_px", "phase_x", "phase_y" };
+    const nums = [_]f64{ p.pixel_ratio, p.scale, p.rotation_deg, p.curve, p.angle_deg, p.length_px, p.phase_x, p.phase_y };
     for (names, nums) |n, v| if (!std.math.isFinite(v)) return say(buf, "{s} is not a finite number", .{n});
     if (p.px_w == 0 or p.px_w > MAX_PX) return say(buf, "the width px_w is {d} px; it must be 1 to {d} px", .{ p.px_w, MAX_PX });
     if (p.px_h == 0 or p.px_h > MAX_PX) return say(buf, "the height px_h is {d} px; it must be 1 to {d} px", .{ p.px_h, MAX_PX });
     if (!(p.pixel_ratio > 0) or p.pixel_ratio > MAX_PIXEL_RATIO) return say(buf, "pixel_ratio is {d}; it must be above 0 and at most {d}", .{ p.pixel_ratio, MAX_PIXEL_RATIO });
     if (!(p.scale > 0) or p.scale > 64) return say(buf, "scale is {d}; it must be above 0 and at most 64", .{p.scale});
     if (p.curve < -1 or p.curve > 1) return say(buf, "curve is {d}; it must be from -1 to 1", .{p.curve});
+    if (p.length_px < 0 or p.length_px > MAX_PX) return say(buf, "length_px is {d}; it must be 0 to {d} px", .{ p.length_px, MAX_PX });
     const w = @as(f64, @floatFromInt(p.px_w)) * p.pixel_ratio;
     const h = @as(f64, @floatFromInt(p.px_h)) * p.pixel_ratio;
     if (w > MAX_PX or w < 1) return say(buf, "px_w * pixel_ratio is {d} px; it must be 1 to {d} px", .{ w, MAX_PX });
@@ -359,7 +365,7 @@ fn drawPng(alloc: std.mem.Allocator, item: Item, p: Params) !?[]u8 {
             const ay = @abs(@sin(ang));
             const hx = if (ax > 1e-9) (wf / 2 - margin) / ax else std.math.inf(f64);
             const hy = if (ay > 1e-9) (hf / 2 - margin) / ay else std.math.inf(f64);
-            const half_len = @max(@min(hx, hy), 1);
+            const half_len = @max(if (p.length_px > 0) p.length_px * r / 2 else @min(hx, hy), 1);
             const n = 96;
             var pts: [n + 1][2]f64 = undefined;
             const ux = @cos(ang);
@@ -547,4 +553,6 @@ test "check rejects a number that is not finite and a box too large" {
     try std.testing.expectError(error.InvalidParams, check(.{ .pixel_ratio = 17 }));
     try std.testing.expectError(error.InvalidParams, check(.{ .px_w = 4096, .pixel_ratio = 2 }));
     try std.testing.expectError(error.InvalidParams, check(.{ .curve = 2 }));
+    try std.testing.expectError(error.InvalidParams, check(.{ .length_px = -1 }));
+    try std.testing.expectError(error.InvalidParams, check(.{ .length_px = MAX_PX + 1 }));
 }
