@@ -28,10 +28,11 @@
 //! first.
 //!
 //! `spec::_write JSON` writes the base cell of a cell description to the
-//! temp folder of the run (tools/spec/cellwrite.zig).
+//! temp folder of the run (tools/spec/cellwrite.zig). `spec::_case DICT`
+//! gives the metadata of each case to the JSON report.
 //!
-//! Usage: spec [--json] [--adapter tile57|maplibre|exec:CMD] [--build CMD] [--data DIR] [FILE|DIR]...
-//!        spec write DESC.json OUT.000
+//! Usage: tile57-spec [--json] [--suite DIR] [--cells DIR]... [--adapter tile57|maplibre|exec:CMD] [--build CMD] [--timeout SECONDS] [--data DIR] [FILE|DIR]...
+//!        tile57-spec write DESC.json OUT.000
 
 const std = @import("std");
 const ztcl = @import("ztcl");
@@ -72,14 +73,57 @@ const USAGE = "usage: tile57-spec [--json] [--suite DIR] [--cells DIR]... [--ada
 
 const Status = enum { pass, fail, skip, na };
 
+/// One result of the run, as it goes to the JSON report.
 const Outcome = struct {
     file: []const u8,
     suite: []const u8,
     clause: []const u8,
     title: []const u8,
-    source: []const u8,
     status: Status,
     message: []const u8,
+    /// The metadata of the case (spec::_case).
+    id: []const u8 = "",
+    area: []const u8 = "",
+    level: []const u8 = "",
+    source: []const []const u8 = &.{},
+    requires: []const []const u8 = &.{},
+    cell: []const u8 = "",
+    at: ?[2]f64 = null,
+    scale: ?f64 = null,
+    mariner: RawJson = .{ .text = "{}" },
+    /// The time of the case, in milliseconds.
+    ms: Millis = .{ .ms = 0 },
+    /// The item fields that the case selected on and the adapter does not
+    /// fill.
+    unchecked: []const []const u8 = &.{},
+};
+
+/// The metadata of the case that spec::_emit reports next.
+const Meta = struct {
+    id: []const u8 = "",
+    area: []const u8 = "",
+    level: []const u8 = "",
+    requires: []const []const u8 = &.{},
+    cell: []const u8 = "",
+    at: ?[2]f64 = null,
+    scale: ?f64 = null,
+    mariner: []const u8 = "{}",
+};
+
+/// A JSON text that goes to the report as it is.
+const RawJson = struct {
+    text: []const u8,
+    pub fn jsonStringify(self: RawJson, w: *std.json.Stringify) !void {
+        try w.print("{s}", .{self.text});
+    }
+};
+
+/// A time in milliseconds, with 3 decimals in the report.
+const Millis = struct {
+    ms: f64,
+    pub fn jsonStringify(self: Millis, w: *std.json.Stringify) !void {
+        try w.print("{d:.3}", .{self.ms});
+    }
 };
 
 const State = struct {
@@ -103,6 +147,11 @@ const State = struct {
     /// The temp folder of the run, $TMPDIR/tile57-spec-PID. The runner
     /// deletes it at exit.
     tmp: []const u8 = "",
+    /// The metadata of the next result, from spec::_case.
+    meta: ?Meta = null,
+    /// The start of the case that runs, in nanoseconds: the end of the last
+    /// case, or the start of the file after the prelude.
+    case_start: i96 = 0,
 
     fn of(it: *Interp) *State {
         return @ptrCast(@alignCast(it.user.?));
@@ -162,15 +211,93 @@ fn cmdEmit(it: *Interp, argv: []const Value, _: ?*Cmd) Error!Value {
         status = .fail;
         ex.lost_now = false;
     };
+    const now = std.Io.Timestamp.now(st.io, .awake).toNanoseconds();
+    const m = st.meta orelse Meta{};
+    st.meta = null;
     st.outcomes.append(st.gpa, .{
         .file = st.file,
         .suite = try st.dupe(try it.str(argv[1])),
         .clause = try st.dupe(try it.str(argv[2])),
         .title = try st.dupe(try it.str(argv[3])),
-        .source = try st.dupe(try it.str(argv[4])),
         .status = status,
         .message = message,
+        .id = m.id,
+        .area = m.area,
+        .level = m.level,
+        .source = try strList(it, st, argv[4]),
+        .requires = m.requires,
+        .cell = m.cell,
+        .at = m.at,
+        .scale = m.scale,
+        .mariner = .{ .text = m.mariner },
+        .ms = .{ .ms = @as(f64, @floatFromInt(now - st.case_start)) / 1e6 },
+        .unchecked = try unchecked(it, st),
     }) catch return error.OutOfMemory;
+    st.case_start = std.Io.Timestamp.now(st.io, .awake).toNanoseconds();
+    return Value.empty;
+}
+
+/// A Tcl list of strings, copied to the memory of the run.
+fn strList(it: *Interp, st: *State, v: Value) Error![]const []const u8 {
+    const items = try it.list(v);
+    const out = st.gpa.alloc([]const u8, items.len) catch return error.OutOfMemory;
+    for (items, out) |x, *o| o.* = try st.dupe(try it.str(x));
+    return out;
+}
+
+/// The keys of ::spec::unchecked of the DSL, sorted, each one once.
+fn unchecked(it: *Interp, st: *State) Error![]const []const u8 {
+    const v = it.getVar("::spec::unchecked") catch return &.{};
+    const keys = try strList(it, st, v);
+    const sorted: [][]const u8 = @constCast(keys);
+    std.mem.sort([]const u8, sorted, {}, struct {
+        fn lt(_: void, x: []const u8, y: []const u8) bool {
+            return std.mem.lessThan(u8, x, y);
+        }
+    }.lt);
+    var n: usize = 0;
+    for (sorted) |k| {
+        if (n > 0 and std.mem.eql(u8, sorted[n - 1], k)) continue;
+        sorted[n] = k;
+        n += 1;
+    }
+    return sorted[0..n];
+}
+
+/// `spec::_case DICT`: the metadata of the case that spec::_emit reports
+/// next. The keys are id, area, level, source, requires, cell, at, scale,
+/// and mariner (ADAPTER.md of the suite).
+fn cmdCase(it: *Interp, argv: []const Value, _: ?*Cmd) Error!Value {
+    if (argv.len != 2) return it.wrongArgs("spec::_case dict");
+    const st = State.of(it);
+    const kv = try it.list(argv[1]);
+    if (kv.len % 2 != 0) return it.fail("spec::_case needs key value pairs", .{});
+    var m = Meta{};
+    var k: usize = 0;
+    while (k < kv.len) : (k += 2) {
+        const key = try it.str(kv[k]);
+        const v = kv[k + 1];
+        const eql = std.mem.eql;
+        if (eql(u8, key, "id")) {
+            m.id = try st.dupe(try it.str(v));
+        } else if (eql(u8, key, "area")) {
+            m.area = try st.dupe(try it.str(v));
+        } else if (eql(u8, key, "level")) {
+            m.level = try st.dupe(try it.str(v));
+        } else if (eql(u8, key, "requires")) {
+            m.requires = try strList(it, st, v);
+        } else if (eql(u8, key, "cell")) {
+            m.cell = try st.dupe(try it.str(v));
+        } else if (eql(u8, key, "at")) {
+            const xy = try it.list(v);
+            m.at = if (xy.len == 2) .{ it.real(xy[0]) catch continue, it.real(xy[1]) catch continue } else null;
+        } else if (eql(u8, key, "scale")) {
+            m.scale = it.real(v) catch null;
+        } else if (eql(u8, key, "mariner")) {
+            m.mariner = st.dupe(marinerJson(it, v) catch "{}") catch return error.OutOfMemory;
+        }
+    }
+    st.meta = m;
     return Value.empty;
 }
 
@@ -667,6 +794,7 @@ fn runFile(st: *State, prelude: []const Source, path: []const u8, json: bool) !v
     st.file = try st.dupe(path);
     if (st.ex != null) restartExec(st);
     try it.register("spec::_emit", cmdEmit);
+    try it.register("spec::_case", cmdCase);
     try it.register("spec::_data", cmdData);
     try it.register("spec::_cell", cmdCell);
     try it.register("spec::_write", cellwrite.Hook(State).cmdWrite);
@@ -682,6 +810,8 @@ fn runFile(st: *State, prelude: []const Source, path: []const u8, json: bool) !v
     for (prelude) |p| evalText(&it, st, p.name, p.text);
     const text = readText(st, path) catch |e| stop(st, "{s} does not load: {s}", .{ path, @errorName(e) });
     defer st.gpa.free(text);
+    st.meta = null;
+    st.case_start = std.Io.Timestamp.now(st.io, .awake).toNanoseconds();
     evalText(&it, st, path, text);
     if (!json) for (st.outcomes.items[before..]) |o| printLine(o);
 }
@@ -709,7 +839,7 @@ fn summarize(st: *State) ![]Summary {
         switch (o.status) {
             .pass => {
                 s.pass += 1;
-                if (std.mem.startsWith(u8, o.message, "not checked: ")) s.unchecked += 1;
+                if (o.unchecked.len > 0) s.unchecked += 1;
             },
             .fail => s.fail += 1,
             .skip => s.skip += 1,
