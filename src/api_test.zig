@@ -463,6 +463,53 @@ test "Chart.queryFeaturesWith at the zoom of a map hides a feature at the scale 
     }
 }
 
+test "Chart.queryFeaturesWith follows the safety contour: a danger in safe water has no SCAMIN" {
+    const a = testing.allocator;
+    var arena_state = std.heap.ArenaAllocator.init(a);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    var b = try tile57.enc.Builder.init(a, .{ .dsnm = "SAFE01.000", .params = .{ .cscl = 12000 } });
+    defer b.deinit();
+    // A danger at 2 m over water from 20 m, with a SCAMIN of 1:21,999.
+    const danger = tile57.enc.Point{ .lon = 10.01, .lat = 50.005 };
+    _ = try b.point(try b.objectCode("OBSTRN"), danger, &.{
+        .{ .code = try b.attributeCode("VALSOU"), .value = "2" },
+        .{ .code = try b.attributeCode("WATLEV"), .value = "3" },
+        .{ .code = try b.attributeCode("SCAMIN"), .value = "21999" },
+    });
+    _ = try b.area(try b.objectCode("DEPARE"), &.{&.{
+        .{ .lon = 10.0, .lat = 50.0 },  .{ .lon = 10.02, .lat = 50.0 }, .{ .lon = 10.02, .lat = 50.01 },
+        .{ .lon = 10.0, .lat = 50.01 }, .{ .lon = 10.0, .lat = 50.0 },
+    }}, &.{
+        .{ .code = try b.attributeCode("DRVAL1"), .value = "20" },
+        .{ .code = try b.attributeCode("DRVAL2"), .value = "30" },
+    });
+    const bytes = try b.write(a, null);
+    defer a.free(bytes);
+    var cell = try tile57.formats.s57.parseCell(a, bytes);
+    defer cell.deinit();
+    const chart = try tile57.Chart.openBytes(bytes, .auto, null);
+    defer chart.deinit();
+
+    // With a safety contour of 10 m the danger is in safe water, and it shows at each
+    // scale. With 30 m it is in shallow water, and its SCAMIN is its smallest scale.
+    // Zoom 15 is about 1:17,000, and zoom 12 about 1:136,000.
+    for ([_]struct { contour: f64, zoom: f64, shows: bool }{
+        .{ .contour = 10, .zoom = 15, .shows = true },
+        .{ .contour = 10, .zoom = 12, .shows = true },
+        .{ .contour = 10, .zoom = 8, .shows = true },
+        .{ .contour = 30, .zoom = 15, .shows = true },
+        .{ .contour = 30, .zoom = 12, .shows = false },
+    }) |c| {
+        errdefer std.debug.print("safety contour {d}, zoom {d}\n", .{ c.contour, c.zoom });
+        const streams = try tile57.portray.cell(arena, &cell, "", .{ .safety_contour = c.contour });
+        const hits = try chart.queryFeaturesWith(arena, danger.lon, danger.lat, c.zoom, .{
+            .view = .{ .streams = streams, .safety_contour = c.contour },
+        });
+        try expectObstructions(if (c.shows) &.{0} else &.{}, hits);
+    }
+}
+
 fn expectObstructions(want: []const ?u32, hits: []const tile57.Chart.QueryHit) !void {
     var n: usize = 0;
     for (hits) |h| {

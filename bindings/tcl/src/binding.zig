@@ -633,8 +633,9 @@ fn cmdChart(it: *Interp, argv: []const Value, _: ?*Cmd) Error!Value {
     }
     if (std.mem.eql(u8, op, "at") or std.mem.eql(u8, op, "display")) {
         // at ID LON LAT ZOOM: the indexes of the features that the display
-        // shows at the position, each feature one time. The topmark of a buoy
-        // or a beacon comes after it: the display draws the two as one.
+        // shows at the position with the settings of the chart, each feature one
+        // time. The topmark of a buoy or a beacon comes after it: the display
+        // draws the two as one.
         // display ID LON LAT ZOOM: what they draw (display.zig).
         // MAP is 1 for the zoom of a map with the generated style.
         if (argv.len != 6 and argv.len != 7) return it.wrongArgs("tile57::_chart at|display id lon lat zoom ?map?");
@@ -643,14 +644,14 @@ fn cmdChart(it: *Interp, argv: []const Value, _: ?*Cmd) Error!Value {
         const lat = try it.real(argv[4]);
         const zoom = try it.real(argv[5]);
         const c = try renderChart(it, h);
-        const streams = if (op[0] == 'd') try portrayal(it, h, cell) else null;
+        const streams = try portrayal(it, h, cell);
         const hits = c.queryFeaturesWith(it.alloc(), lon, lat, zoom, .{
             .ignore_scamin = h.ctx.ignore_scale_minimum,
             .map = map,
-            .view = if (streams) |x| .{ .streams = x, .safety_contour = h.ctx.safety_contour } else null,
+            .view = .{ .streams = streams, .safety_contour = h.ctx.safety_contour },
         }) catch |e|
             return it.failCode("TILE57 RENDER", "the query failed: {s}", .{@errorName(e)});
-        if (streams) |x| return display.items(it, cell, x, hits, h.ctx);
+        if (op[0] == 'd') return display.items(it, cell, streams, hits, h.ctx);
         var items = std.ArrayList(Value).empty;
         for (hits) |hit| {
             const fi = hit.feature orelse continue;
