@@ -1087,7 +1087,10 @@ pub fn adaptCell(a: std.mem.Allocator, cell: *const s57.Cell) ![]Adapted {
             if (v.len == 0) continue;
             const subs = try a.alloc(NameVal, 1);
             subs[0] = .{ .name = m.sub, .value = v };
-            try appendChild(a, &children, m.complex, .{ .simple = subs });
+            // GATCON has VERCLR and no VERCOP. Gate has verticalClearanceOpen
+            // only, so the height is of the open passage, as HORCLR is below.
+            const open_gate = m.code == s57.ATTR_VERCLR and std.mem.eql(u8, code, "Gate");
+            try appendChild(a, &children, if (open_gate) "verticalClearanceOpen" else m.complex, .{ .simple = subs });
         }
         // Gate's HORCLR is a movable gate's clearance-when-open: its S-101 FeatureCatalogue
         // binding permits horizontalClearanceOpen only (Canal/DockArea/Span… bind …Fixed,
