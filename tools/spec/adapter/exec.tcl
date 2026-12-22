@@ -1,12 +1,13 @@
 # The adapter in another process: each verb of the contract (ADAPTER.md of
 # the suite) goes to the adapter program as one JSON line, through the
-# native command adapter::_exec of the runner. The runner made the handshake (`levels`, and
-# `fields`) at the start. `build` and `mariner` only record the case: the
-# runner runs the build program of --build, and sends the build request,
-# at the first question after them.
+# native command adapter::_exec of the runner. The runner made the handshake
+# (`contract`, `levels`, and `fields`) at the start. `build` and `mariner`
+# only record the case: the runner runs the build program of --build, and
+# sends the build request, at the first question after them.
 
 namespace eval adapter {}
 
+proc adapter::contract {} { adapter::_exec contract }
 proc adapter::levels {} { adapter::_exec levels }
 proc adapter::fields {} { adapter::_exec fields }
 proc adapter::reset {} { adapter::_exec reset }
