@@ -3585,7 +3585,7 @@ pub const Chart = struct {
         var dedupe = PickDedupe{ .inner = cb, .alloc = a };
         const inner_cb = dedupe.cb();
         var qs = render.query.QuerySurface{ .qx = 0, .qy = 0, .radius = 0, .view_zoom = zoom, .cb = &inner_cb };
-        try self.replayPick(a, lon, lat, zoom, &qs);
+        try self.replayPick(a, lon, lat, zoom, .{}, &qs);
     }
 
     /// One feature that the display shows at a point.
@@ -3599,6 +3599,38 @@ pub const Chart = struct {
         attrs_json: []const u8,
         /// The name of the source cell, or "".
         chart_name: []const u8,
+        /// The viewing group, the drawing priority, and the display plane (1
+        /// is over the radar picture) that a view paints the feature with.
+        vg: i64 = 0,
+        display_priority: i64 = 0,
+        display_plane: i64 = 0,
+        /// The soundings that the feature draws in the tiles at the point.
+        /// `hit` tells those at the point.
+        soundings: []const render.query.Sounding = &.{},
+        /// The lines and the edges of the feature at the point.
+        parts: render.query.Parts = .{},
+    };
+
+    pub const QueryOptions = struct {
+        /// Find a feature at each scale, also past its SCAMIN.
+        ignore_scamin: bool = false,
+        /// The view is a map with the generated style, in which a tile has
+        /// 512 px. The style hides a feature by the scale at its latitude
+        /// (`style.displayDenom`). The views of this library have tiles of
+        /// 256 px, and one scale for each zoom.
+        map: bool = false,
+        /// Report what a view draws with these settings. Null reports each
+        /// variant of a feature for the settings of the bake.
+        view: ?View = null,
+    };
+
+    /// The settings of a view of one cell.
+    pub const View = struct {
+        /// The instruction stream of each feature, from the S-101 rules with
+        /// the settings.
+        streams: []const ?[]const u8,
+        /// The safety contour in metres. The hits have its lines too.
+        safety_contour: f64,
     };
 
     /// The features at (lon,lat), as `queryPoint` finds them, with the
@@ -3607,6 +3639,11 @@ pub const Chart = struct {
     /// there such features give one hit, as with `queryPoint`. `arena` holds
     /// the result.
     pub fn queryFeatures(self: *Chart, arena: std.mem.Allocator, lon: f64, lat: f64, zoom: f64) ![]QueryHit {
+        return self.queryFeaturesWith(arena, lon, lat, zoom, .{});
+    }
+
+    /// `queryFeatures` with options.
+    pub fn queryFeaturesWith(self: *Chart, arena: std.mem.Allocator, lon: f64, lat: f64, zoom: f64, opts: QueryOptions) ![]QueryHit {
         try tile.checkView(lon, lat, zoom, 1, 1);
         var tmp = std.heap.ArenaAllocator.init(gpa);
         defer tmp.deinit();
@@ -3616,9 +3653,12 @@ pub const Chart = struct {
             .qy = 0,
             .radius = 0,
             .view_zoom = zoom,
-            .hits = .{ .ctx = &list, .feature = HitList.feature },
+            .ignore_scamin = opts.ignore_scamin,
+            .denom = if (opts.map) style.displayDenom(zoom, lat) else null,
+            .safety_contour = if (opts.view) |v| v.safety_contour else null,
+            .hits = .{ .ctx = &list, .feature = HitList.feature, .sounding = HitList.sounding },
         };
-        try self.replayPick(tmp.allocator(), lon, lat, zoom, &qs);
+        try self.replayPick(tmp.allocator(), lon, lat, zoom, opts, &qs);
         if (list.failed) return error.OutOfMemory;
         return list.items.toOwnedSlice(arena);
     }
@@ -3629,11 +3669,37 @@ pub const Chart = struct {
         arena: std.mem.Allocator,
         items: std.ArrayList(QueryHit) = .empty,
         failed: bool = false,
+        /// The soundings of the feature `of` that no hit has yet. Each part
+        /// of a feature can hit by itself, and the soundings come first.
+        pending: std.ArrayList(render.query.Sounding) = .empty,
+        of: ?u32 = null,
 
-        fn feature(ctx: *anyopaque, m: *const render.surface.FeatureMeta) void {
+        fn sounding(ctx: *anyopaque, m: *const render.surface.FeatureMeta, s: render.query.Sounding) void {
             const self: *HitList = @ptrCast(@alignCast(ctx));
-            for (self.items.items) |h| if (same(h, m)) return;
-            self.add(m) catch {
+            if (m.feature == null) return;
+            if (self.of != m.feature) self.pending.clearRetainingCapacity();
+            self.of = m.feature;
+            self.pending.append(self.arena, s) catch {
+                self.failed = true;
+            };
+        }
+
+        fn attach(self: *HitList, h: *QueryHit) void {
+            if (self.pending.items.len == 0 or h.feature == null or self.of != h.feature) return;
+            h.soundings = std.mem.concat(self.arena, render.query.Sounding, &.{ h.soundings, self.pending.items }) catch {
+                self.failed = true;
+                return;
+            };
+            self.pending.clearRetainingCapacity();
+        }
+
+        fn feature(ctx: *anyopaque, m: *const render.surface.FeatureMeta, parts: render.query.Parts) void {
+            const self: *HitList = @ptrCast(@alignCast(ctx));
+            for (self.items.items) |*h| if (same(h.*, m)) {
+                h.parts = h.parts.with(parts);
+                return self.attach(h);
+            };
+            self.add(m, parts) catch {
                 self.failed = true;
             };
         }
@@ -3645,26 +3711,33 @@ pub const Chart = struct {
                 std.mem.eql(u8, h.chart_name, m.cell_name);
         }
 
-        fn add(self: *HitList, m: *const render.surface.FeatureMeta) !void {
+        fn add(self: *HitList, m: *const render.surface.FeatureMeta, parts: render.query.Parts) !void {
             try self.items.append(self.arena, .{
                 .feature = m.feature,
                 .class = try self.arena.dupe(u8, m.class),
                 .attrs_json = try self.arena.dupe(u8, m.s57_json),
                 .chart_name = try self.arena.dupe(u8, m.cell_name),
+                .vg = m.vg,
+                .display_priority = m.display_priority,
+                .display_plane = m.display_plane,
+                .parts = parts,
             });
+            self.attach(&self.items.items[self.items.items.len - 1]);
         }
     };
 
     /// Replays the tiles at (lon,lat) through `qs`. It sets the point, the
     /// radius, the view zoom, and the symbols of `qs`. The caller sets the
     /// callback.
-    fn replayPick(self: *Chart, a: std.mem.Allocator, lon: f64, lat: f64, zoom: f64, qs: *render.query.QuerySurface) !void {
+    fn replayPick(self: *Chart, a: std.mem.Allocator, lon: f64, lat: f64, zoom: f64, opts: QueryOptions, qs: *render.query.QuerySurface) !void {
         const t = @import("tiles").tile;
         // Query the tile at the VIEW zoom, not the finest: its features are already
         // SCAMIN-bucketed to what's displayed, the tile exists (it's what's drawn),
         // and the pick radius (tile units) maps to a constant on-screen distance.
         const zr = self.zoomRange();
-        const zc = std.math.clamp(@round(zoom), @as(f64, @floatFromInt(@min(zr.min, t.MAX_ZOOM))), @as(f64, @floatFromInt(@min(zr.max, t.MAX_ZOOM))));
+        // A map with tiles of 512 px shows the tile of the whole zoom below.
+        const zw = if (opts.map) @floor(zoom) else @round(zoom);
+        const zc = std.math.clamp(zw, @as(f64, @floatFromInt(@min(zr.min, t.MAX_ZOOM))), @as(f64, @floatFromInt(@min(zr.max, t.MAX_ZOOM))));
         const z: u8 = @intFromFloat(zc);
         const at = t.tileAt(lon, lat, z);
         const tx = at.x;
@@ -3675,7 +3748,7 @@ pub const Chart = struct {
         // supplies only fill and stroke colours — so the day store serves every
         // pick. A store failure degrades to the anchor radius.
         const store: ?*sprite.CatalogStore = self.viewStoreFor(.day) catch null;
-        const upp = render.query.unitsPerPx(t.EXTENT, zc, zoom);
+        const upp = render.query.unitsPerPx(t.EXTENT, zc, zoom) * @as(f64, if (opts.map) 0.5 else 1);
         qs.radius = PICK_RADIUS_PX * upp; // whatever the tile is stretched to
         qs.view_zoom = zoom; // raw view zoom for the SCAMIN cull
         qs.store = if (store) |st| st.asStore() else null;
@@ -3699,7 +3772,10 @@ pub const Chart = struct {
                     scene.replayTile(a, surf, layers) catch continue;
                 },
                 .cell => |*cb2| {
-                    const one = [_]scene.CellRef{.{
+                    const one = [_]scene.CellRef{if (opts.view) |v| .{
+                        .cell = &cb2.cell,
+                        .portrayal = v.streams,
+                    } else .{
                         .cell = &cb2.cell,
                         .portrayal = cb2.portrayal,
                         .portrayal_plain = cb2.portrayal_plain,

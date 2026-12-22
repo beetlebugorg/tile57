@@ -408,6 +408,61 @@ test "Chart.queryFeatures gives the index of each feature, also with equal attri
     try expectObstructions(&.{null}, try baked.queryFeatures(arena, here.lon, here.lat, 15));
 }
 
+test "Chart.queryFeaturesWith gives the soundings of a feature, and finds one past its SCAMIN" {
+    const a = testing.allocator;
+    var arena_state = std.heap.ArenaAllocator.init(a);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    var b = try tile57.enc.Builder.init(a, .{ .dsnm = "DEEP01.000", .params = .{ .cscl = 12000 } });
+    defer b.deinit();
+    _ = try b.soundings(&.{ .{ 10.005, 50.005, 4.7 }, .{ 10.006, 50.005, 12 } }, &.{
+        .{ .code = try b.attributeCode("SCAMIN"), .value = "10000" },
+        .{ .code = try b.attributeCode("QUASOU"), .value = "4" },
+    });
+    const bytes = try b.write(a, null);
+    defer a.free(bytes);
+    const chart = try tile57.Chart.openBytes(bytes, .auto, null);
+    defer chart.deinit();
+
+    const hits = try chart.queryFeatures(arena, 10.005, 50.005, 15);
+    try testing.expectEqual(1, hits.len);
+    try testing.expectEqual(18, hits[0].display_priority);
+    var at_point: usize = 0;
+    for (hits[0].soundings) |s| if (s.hit) {
+        at_point += 1;
+        try testing.expectApproxEqAbs(4.7, s.depth_m, 1e-6);
+        try testing.expect(s.low_acc and !s.swept);
+    };
+    try testing.expectEqual(1, at_point);
+    // At a small scale the SCAMIN hides the soundings, and the option finds them.
+    try testing.expectEqual(0, (try chart.queryFeatures(arena, 10.005, 50.005, 13)).len);
+    try testing.expectEqual(1, (try chart.queryFeaturesWith(arena, 10.005, 50.005, 13, .{ .ignore_scamin = true })).len);
+}
+
+test "Chart.queryFeaturesWith at the zoom of a map hides a feature at the scale of its latitude" {
+    const a = testing.allocator;
+    var arena_state = std.heap.ArenaAllocator.init(a);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    var b = try tile57.enc.Builder.init(a, .{ .dsnm = "MAPS01.000", .params = .{ .cscl = 12000 } });
+    defer b.deinit();
+    _ = try b.point(try b.objectCode("BOYSPP"), .{ .lon = 10.005, .lat = 60.005 }, &.{
+        .{ .code = try b.attributeCode("BOYSHP"), .value = "4" },
+        .{ .code = try b.attributeCode("SCAMIN"), .value = "22000" },
+    });
+    const bytes = try b.write(a, null);
+    defer a.free(bytes);
+    const chart = try tile57.Chart.openBytes(bytes, .auto, null);
+    defer chart.deinit();
+    const Case = struct { denom: f64, want: usize };
+    for ([_]Case{ .{ .denom = 21999, .want = 1 }, .{ .denom = 22000, .want = 1 }, .{ .denom = 22100, .want = 0 } }) |c| {
+        const zoom = tile57.style.scaminDisplayZoom(c.denom, 60.005);
+        const hits = try chart.queryFeaturesWith(arena, 10.005, 60.005, zoom, .{ .map = true });
+        try testing.expectEqual(c.want, hits.len);
+        if (hits.len > 0) try testing.expect(!hits[0].parts.line);
+    }
+}
+
 fn expectObstructions(want: []const ?u32, hits: []const tile57.Chart.QueryHit) !void {
     var n: usize = 0;
     for (hits) |h| {

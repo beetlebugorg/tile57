@@ -93,7 +93,7 @@ The public API joins the modules into these entry points:
 
 - **`Chart`**: one open chart, with no composition. Open a baked PMTiles archive with `openPmtilesPath` (mapped into memory) or `openBytes`. Then get its outputs:
   - views: `renderView` (PNG, PDF, or a callback canvas) and `renderSurfaceView` (GPU callbacks in world space),
-  - the pick: `queryPoint`, or `queryFeatures` for the feature index of each hit of a source chart,
+  - the pick: `queryPoint`, or `queryFeatures` for the feature index of each hit of a source chart, with the settings of the view and the soundings at the point in `queryFeaturesWith`,
   - the metadata getters,
   - for an archive, its stored tiles through `pmtilesReader()`.
 
