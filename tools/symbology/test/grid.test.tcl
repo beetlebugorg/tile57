@@ -9,10 +9,11 @@ namespace eval gridtest {
     variable calls {}
 }
 
-# The app has its own grid of 725 tiles. Each widget of the program makes a
-# new picture slower, so the grid of the app goes away for this file. The
-# last test makes it again.
-destroy [symbology::browse::widget symbols]
+# The app has its own lists, with a grid of 725 tiles. Each widget of the
+# program makes a new picture slower, so the lists of the app go away for
+# this file. The last test makes the list of the current tab again, and
+# the app makes the others at the next show of their tabs.
+foreach tab {symbols lines patterns colours} {destroy [symbology::browse::widget $tab]}
 
 # A test window: a button, the grid, and a second button, in the order of
 # the focus. Gives the path of the grid.
