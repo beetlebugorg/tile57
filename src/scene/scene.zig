@@ -2030,7 +2030,7 @@ fn emitAugFigures(a: Allocator, figs: []const instructions.AugFigure, anchor: s5
         for (sub) |run| if (run.len >= 2) try kept.append(a, run);
         if (kept.items.len == 0) continue;
 
-        var fig_meta = fmeta;
+        var fig_meta = painted(fmeta, fig.paint);
         fig_meta.vg = if (fig.vg != 0) fig.vg else fmeta.vg; // sector arcs filter on their own VG
         try surf.beginFeature(&fig_meta);
         try surf.strokeLine(fig.color, fig.width_mm * pxmm, if (fig.dashed) .dashed else .solid, kept.items, null);
@@ -2133,6 +2133,22 @@ fn zoneRange(class: []const u8, f: s57.Feature) ?rs.ZoneRange {
     return .{ .lo = lo orelse -std.math.inf(f64), .hi = hi orelse std.math.inf(f64) };
 }
 
+/// `m` with the drawing priority and the display plane of one instruction.
+fn painted(m: rs.FeatureMeta, paint: ?instructions.Paint) rs.FeatureMeta {
+    var out = m;
+    if (paint) |p| {
+        out.display_priority = p.priority;
+        out.display_plane = p.plane;
+    }
+    return out;
+}
+
+/// The paint of the digits of a sounding.
+fn soundingPaint(p: instructions.Portrayal) ?instructions.Paint {
+    for (p.points) |sym| if (isSoundingName(sym.symbol)) return sym.paint;
+    return null;
+}
+
 fn processFeatureParsed(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize, geo: ?GeoParts, geo_world: ?GeoWorld, p: instructions.Portrayal, nat_texts: []const ParsedLang, bnd: i64, pts: i64, sect: i64, z: u8, x: u32, y: u32, tb: [4]f64, box: tile.Box, opts: CellOpts, surf: rs.Surface) !void {
     const danger = opts.danger orelse dangerMeta(f, fi, opts);
     const unknown = if (danger) |d| d.kind == .unknown else false;
@@ -2188,7 +2204,7 @@ fn processFeatureParsed(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize,
                 }
                 if (has and std.math.isFinite(valsou)) {
                     const q = soundingQualityFlags(f);
-                    try surf.beginFeature(&fmeta);
+                    try surf.beginFeature(&painted(fmeta, soundingPaint(p)));
                     try surf.drawSounding(valsou, q.swept, q.low_acc, pt);
                     try surf.endFeature();
                     routed_sounding = true;
@@ -2199,7 +2215,7 @@ fn processFeatureParsed(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize,
                 const is_d12 = std.mem.eql(u8, sym.symbol, "DANGER01") or std.mem.eql(u8, sym.symbol, "DANGER02");
                 const danger_class = f.objl == 86 or f.objl == 153 or f.objl == 159;
                 const danger_depth: ?f64 = if (is_d12 and danger_class) f.attrFloat(s57.ATTR_VALSOU) else null;
-                const meta = symbolMeta(fmeta, sym);
+                const meta = symbolMeta(painted(fmeta, sym.paint), sym);
                 try surf.beginFeature(&meta);
                 try surf.drawSymbol(sym.symbol, pt, sym.rotation, SYMBOL_SCALE, sym.rot_north, .point, danger_depth);
                 try surf.endFeature();
@@ -2208,7 +2224,7 @@ fn processFeatureParsed(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize,
                 var ts = textStyleFor(t, f, fmeta);
                 const label = try expandSeabedText(a, fmeta.class, stripNameTag(t.text));
                 ts.national = try nationalTexts(a, fmeta.class, nat_texts, ti, t.text);
-                try surf.beginFeature(&fmeta);
+                try surf.beginFeature(&painted(fmeta, t.paint));
                 try surf.drawText(label, &ts, pt);
                 try surf.endFeature();
             }
@@ -2258,14 +2274,13 @@ fn processFeatureParsed(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize,
             const has_area = rparts.len > 0;
             const dv = depthVals(f);
             const dr: ?rs.DepthRange = if (dv) |d| .{ .d1 = d[0], .d2 = d[1] } else null;
-            const fillmeta = fmeta;
             if (has_area and !opts.suppress_fills) if (p.fill_token) |token| {
-                try surf.beginFeature(&fillmeta);
+                try surf.beginFeature(&painted(fmeta, p.fill_paint));
                 try surf.fillArea(token, rparts, dr);
                 try surf.endFeature();
             };
-            if (has_area and !opts.suppress_patterns) for (p.patterns) |pat| {
-                try surf.beginFeature(&fillmeta);
+            if (has_area and !opts.suppress_patterns) for (p.patterns, 0..) |pat, i| {
+                try surf.beginFeature(&painted(fmeta, if (i < p.pattern_paints.len) p.pattern_paints[i] else null));
                 try surf.fillPattern(pat, rparts);
                 try surf.endFeature();
             };
@@ -2321,14 +2336,15 @@ fn processFeatureParsed(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize,
     const force_dash = !quaposSolidClass(f.objl) and s57.isLowAccuracyQuapos(cell.featureQuapos(f));
 
     if (!opts.suppress_lines) for (p.lines) |ln| {
+        const lmeta = painted(fmeta, ln.paint);
         if (ln.edges.len > 0) {
-            try emitEdgeLine(a, cell, f, ln, fmeta, valdco, z, x, y, tb, box, opts, surf);
+            try emitEdgeLine(a, cell, f, ln, lmeta, valdco, z, x, y, tb, box, opts, surf);
             continue;
         }
         if (!std.mem.eql(u8, ln.style, "solid")) {
             if (linestyle.lookup(ln.style)) |info| {
                 // Complex linestyle: tessellated dash runs + tangent-rotated symbols.
-                try linestyle.drawComplexLine(a, stroke_geo, info, ln.style, ln.color, !opts.suppress_points, z, x, y, box, &fmeta, surf);
+                try linestyle.drawComplexLine(a, stroke_geo, info, ln.style, ln.color, !opts.suppress_points, z, x, y, box, &lmeta, surf);
                 continue;
             }
         }
@@ -2337,7 +2353,7 @@ fn processFeatureParsed(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize,
         else
             "dashed";
         const dash: rs.Dash = if (std.mem.eql(u8, dash_str, "solid")) .solid else .dashed;
-        try linestyle.drawPlainLine(a, stroke_proj, ln.color, ln.width, dash, box, opts.detail, &fmeta, valdco, surf);
+        try linestyle.drawPlainLine(a, stroke_proj, ln.color, ln.width, dash, box, opts.detail, &lmeta, valdco, surf);
     };
     // Once for the feature: the edges are the same in the two boundary passes.
     if (!opts.suppress_lines and bnd != 0) try emitSafetyEdges(a, cell, fi, fmeta, z, x, y, tb, box, opts, surf);
@@ -2350,7 +2366,7 @@ fn processFeatureParsed(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize,
                     var ts = textStyleFor(t, f, fmeta);
                     const body = try expandSeabedText(a, fmeta.class, stripNameTag(t.text));
                     ts.national = try nationalTexts(a, fmeta.class, nat_texts, ti, t.text);
-                    try surf.beginFeature(&fmeta);
+                    try surf.beginFeature(&painted(fmeta, t.paint));
                     if (dredgedDepth(f, surf, body)) |d| {
                         try surf.drawDepthText(d.value, d.trailer, &ts, cpt);
                     } else {
@@ -2377,7 +2393,7 @@ fn processFeatureParsed(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize,
                     }
                     if (has and std.math.isFinite(valsou)) {
                         const q = soundingQualityFlags(f);
-                        try surf.beginFeature(&fmeta);
+                        try surf.beginFeature(&painted(fmeta, soundingPaint(p)));
                         try surf.drawSounding(valsou, q.swept, q.low_acc, cpt);
                         try surf.endFeature();
                         routed_sounding = true;
@@ -2394,7 +2410,7 @@ fn processFeatureParsed(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize,
                         for (p.points) |sym| {
                             if (isSafconName(sym.symbol)) {
                                 routed_contour = true;
-                                contour_meta = symbolMeta(fmeta, sym);
+                                contour_meta = symbolMeta(painted(fmeta, sym.paint), sym);
                                 break;
                             }
                         }
@@ -2411,7 +2427,7 @@ fn processFeatureParsed(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize,
                     const is_d12 = std.mem.eql(u8, sym.symbol, "DANGER01") or std.mem.eql(u8, sym.symbol, "DANGER02");
                     const danger_class = f.objl == 86 or f.objl == 153 or f.objl == 159;
                     const danger_depth: ?f64 = if (is_d12 and danger_class) f.attrFloat(s57.ATTR_VALSOU) else null;
-                    const meta = symbolMeta(fmeta, sym);
+                    const meta = symbolMeta(painted(fmeta, sym.paint), sym);
                     try surf.beginFeature(&meta);
                     try surf.drawSymbol(sym.symbol, cpt, sym.rotation, SYMBOL_SCALE, sym.rot_north, .point, danger_depth);
                     try surf.endFeature();
@@ -3766,6 +3782,18 @@ test "processFeatureInstr tags bnd 1/0 when an area's plain boundary differs" {
     try std.testing.expectEqual(@as(usize, 2), ms.lines.items.len);
     try std.testing.expectEqual(@as(i64, 1), findProp(ms.lines.items[0].properties, "bnd").?.int);
     try std.testing.expectEqual(@as(i64, 0), findProp(ms.lines.items[1].properties, "bnd").?.int);
+
+    // Each item has the priority of its own section: a name (24) does not lift
+    // the fill (3) of its area over the objects on the area.
+    ms.areas.clearRetainingCapacity();
+    ms.lines.clearRetainingCapacity();
+    const named = "DrawingPriority:3;ColorFill:LANDA;DrawingPriority:12;DisplayPlane:OverRadar;LineStyle:_simple_,,1,CSTLN;LineInstruction:_simple_;" ++
+        "DrawingPriority:24;DisplayPlane:UnderRadar;TextInstruction:Big Island";
+    try processFeatureInstr(a, cell, f, 0, geo_one, null, named, null, null, null, &.{}, 0, 0, 0, tb, box, .{}, surf);
+    try std.testing.expectEqual(@as(i64, 3), findProp(ms.areas.items[0].properties, "display_priority").?.int);
+    try std.testing.expectEqual(@as(i64, 12), findProp(ms.lines.items[0].properties, "display_priority").?.int);
+    try std.testing.expectEqual(@as(i64, 1), findProp(ms.lines.items[0].properties, "display_plane").?.int);
+    try std.testing.expectEqual(@as(i64, 24), findProp(ms.texts.items[0].properties, "display_priority").?.int);
 }
 
 test "detailAt: generalize only BELOW the chart's own band window" {
