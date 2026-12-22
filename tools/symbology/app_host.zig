@@ -7,12 +7,13 @@
 //!     app::prefs set KEY VALUE        stores it in the preference file
 //!     app::route ?NEW?                the route text; the window title follows it
 //!     app::theme                      light or dark
-//!     app::theme set light|dark       sets the scheme (the test hook)
+//!     app::theme set light|dark       sets the scheme; a system change no longer changes it
+//!     app::theme set system           the scheme follows the system again
 //!     app::read REL                   the bytes of a file below a read root
 //!     app::json decode TEXT           objects to dicts, arrays to lists
 //!     app::open URL                   opens an http or https URL in the browser
 //!     app::source NAME                runs the file NAME of app/
-//!     app::config                     a dict: ground cases enc headless
+//!     app::config                     a dict: ground cases enc headless dark
 //!
 //! The preference file is $XDG_CONFIG_HOME/tile57/symbology.json, else
 //! $HOME/.config/tile57/symbology.json: one JSON object of strings. The
@@ -54,6 +55,8 @@ pub const Host = struct {
     gpa: std.mem.Allocator,
     io: std.Io,
     headless: bool,
+    /// The --dark flag.
+    dark: bool = false,
     /// The preference file, or null when no folder is known.
     prefs_path: ?[]const u8 = null,
     prefs: std.StringArrayHashMapUnmanaged([]const u8) = .empty,
@@ -232,11 +235,16 @@ fn cmdTheme(it: *Interp, argv: []const Value, _: ?*Cmd) Error!Value {
     const app = ztk.App.of(it);
     if (argv.len == 3 and std.mem.eql(u8, try it.str(argv[1]), "set")) {
         const name = try it.str(argv[2]);
-        const dark = if (std.mem.eql(u8, name, "dark")) true else if (std.mem.eql(u8, name, "light")) false else return it.fail("bad scheme \"{s}\": must be light or dark", .{name});
+        if (std.mem.eql(u8, name, "system")) {
+            app.scheme_set = false;
+            app.followSystem();
+            return .{ .str = if (app.env.dark) "dark" else "light" };
+        }
+        const dark = if (std.mem.eql(u8, name, "dark")) true else if (std.mem.eql(u8, name, "light")) false else return it.fail("bad scheme \"{s}\": must be light, dark, or system", .{name});
         // The system no longer changes the scheme after a set.
         app.scheme_set = true;
         app.setScheme(dark);
-    } else if (argv.len != 1) return it.wrongArgs("app::theme ?set light|dark?");
+    } else if (argv.len != 1) return it.wrongArgs("app::theme ?set light|dark|system?");
     return .{ .str = if (app.env.dark) "dark" else "light" };
 }
 
@@ -375,6 +383,7 @@ fn cmdConfig(it: *Interp, argv: []const Value, _: ?*Cmd) Error!Value {
         .{ .str = "cases" },    .{ .int = @intFromBool(cases) },
         .{ .str = "enc" },      .{ .int = @intFromBool(enc) },
         .{ .str = "headless" }, .{ .int = @intFromBool(h.headless) },
+        .{ .str = "dark" },     .{ .int = @intFromBool(h.dark) },
     });
 }
 

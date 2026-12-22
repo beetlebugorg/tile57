@@ -322,6 +322,7 @@ pub fn main(init: std.process.Init) !void {
 
     const app = try ztk.App.init(gpa, &it, .{
         .platform = platform,
+        .dark = flags.dark,
         .style_root = "//zipfs:/app",
         .app_name = "tile57-symbology",
         .root_class = "Tile57Symbology",
