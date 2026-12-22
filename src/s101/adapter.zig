@@ -170,8 +170,12 @@ const DepthIndex = struct {
 
     /// The shoalest and the deepest DRVAL1 of the areas that danger `f` lies on. An
     /// unsurveyed area, and an area with no DRVAL1, can have any depth. One such area
-    /// makes the shoalest depth unknown (S-101 DCEG 30.1), and the deepest depth is 0
-    /// when all the areas are so (30.4). Both are null with no area.
+    /// makes both unknown. For the shoalest one this is S-101 DCEG 30.1. For the
+    /// deepest one DCEG 30.4 and S-52 PresLib 13.2.19 ask for 0, which is unsafe water:
+    /// the danger then loses the isolated danger symbol and leaves the display base.
+    /// tile57 differs on purpose, because a known danger must stay on the standard
+    /// display. UDWHAZ05 takes an unknown depth as safe water. Both are null with no
+    /// area too.
     fn below(self: DepthIndex, a: std.mem.Allocator, cell: *const s57.Cell, f: s57.Feature) !DepthsBelow {
         var out = DepthsBelow{};
         var unknown = false;
@@ -200,11 +204,7 @@ const DepthIndex = struct {
             out.shoalest = @min(out.shoalest orelse area.drval1, area.drval1);
             out.deepest = @max(out.deepest orelse area.drval1, area.drval1);
         }
-        if (unknown) {
-            out.shoalest = null;
-            out.deepest = out.deepest orelse 0;
-        }
-        return out;
+        return if (unknown) .{} else out;
     }
 
     /// Whether (lon,lat) lies inside ANY indexed area (depth value irrelevant).
@@ -2380,8 +2380,8 @@ test "the depths below a danger come from each depth area that it lies on" {
         .{ .danger = .{ 10, 0, 10 }, .around = "10", .own = "10" },
         .{ .danger = .{ 9, -1, 12 }, .around = "10", .own = "5" },
         // An area that is partly in water with no survey.
-        .{ .danger = .{ 29, 4, 2 }, .around = "5", .own = "-15" },
-        .{ .danger = .{ 34, 4, 2 }, .around = "0", .own = "-15" },
+        .{ .danger = .{ 29, 4, 2 }, .around = null, .own = "-15" },
+        .{ .danger = .{ 34, 4, 2 }, .around = null, .own = "-15" },
         // A danger in no charted water.
         .{ .danger = .{ 50, 4, 2 }, .around = null, .own = "-15" },
     };
@@ -2531,7 +2531,7 @@ test "a danger with no sounding has the clearance depth of its attributes" {
         try t.expectEqualStrings(c.want, root.simpleValue("defaultClearanceDepth").?);
         // The depth of the water around the danger does not depend on the danger.
         const around = root.simpleValue("surroundingDepth");
-        try t.expectEqualStrings(c.drval1 orelse "0", around.?);
+        if (c.drval1) |d| try t.expectEqualStrings(d, around.?) else try t.expect(around == null);
     }
 }
 

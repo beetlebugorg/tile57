@@ -18,6 +18,10 @@ In each output, ground with no depth area has the color for no data (`NODTA`). I
 
 [The conformance results](https://beetlebug.org/tile57/conformance/) list the other faults that the tests found.
 
+## Where tile57 differs from the rules on purpose
+
+- **A danger over water of unknown depth keeps the isolated danger symbol.** Water of unknown depth is an unsurveyed area (`UNSARE`), or a depth area with no shoal depth (`DEPARE` with no `DRVAL1`). S-52 PresLib 13.2.19 and S-101 DCEG 30.4 count it as unsafe water. The danger then has only its own symbol, outside the category Base. tile57 counts the depth as not known, and the danger is an isolated danger (`ISODGR01`) in the category Base for each safety contour that is not shoaler than the danger. The reason: a known danger must not leave the standard display.
+
 ## The scope of this page
 
 A run with no rule error is not a full S-52 display. This page lists the parts that are not complete. The list comes from the code of the engine.
@@ -45,7 +49,7 @@ The portrayal rules are S-101 rules. An S-57 chart goes through a converter (`sr
 - **Some keys of the portrayal instructions have no effect.** The translator of the instructions (`src/s101/instructions.zig`) reads the keys that the catalogue uses: point, line, and text instructions, color fills, area fills, viewing groups, and the constructions `AugmentedRay`, `ArcByRadius`, and `AugmentedPoint`. The light sector legs and arcs use these constructions. The translator skips these keys:
   - `AugmentedPath`: the figures of a group draw one by one, not as one path.
   - `AlertReference`: alert metadata of an ECDIS, with no visual effect.
-  - `DisplayPlane`, `Hover`, `LinePlacement`, and `TextVerticalOffset`.
+  - `Hover`, `LinePlacement`, and `TextVerticalOffset`.
   - The standalone forms of `ScaleMinimum`, `ScaleMaximum`, and `Dash`. The translator reads only a `ScaleMinimum` with no limit, which the rules give to a danger in safe water.
 - **The bake has no full-length sector lines.** Sector legs draw at their fixed S-52 display length. The engine does not write the variant of the mariner that draws each leg to the nominal range of the light. The setting `show_full_sector_lines` has no data to act on.
 - **A sector figure has its size at whole zooms only.** The rings, arcs, and short legs of a light are lines in the tiles, and a tile has them at the size for its own zoom. A map stretches the tile between two zooms, so a ring of 26 mm grows up to 52 mm just before the next zoom. The renderers of tile57 show a tile at 256 px, and a figure has half its size there at a whole zoom.

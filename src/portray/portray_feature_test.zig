@@ -931,3 +931,63 @@ test "an object with dates has the date mark and its symbol" {
         } else try std.testing.expect(std.mem.indexOf(u8, raw, "TimeValid:") == null);
     }
 }
+
+test "a danger over water of unknown depth is an isolated danger with each safety contour" {
+    portray.setQuiet(true);
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const Square = struct {
+        fn ring(west: f64, east: f64) [5]write.Point {
+            return .{
+                .{ .lon = west, .lat = 38.90 }, .{ .lon = east, .lat = 38.90 }, .{ .lon = east, .lat = 38.92 },
+                .{ .lon = west, .lat = 38.92 }, .{ .lon = west, .lat = 38.90 },
+            };
+        }
+    };
+    var b = try write.Builder.init(a, .{ .dsnm = "TEST06.000", .isdt = "20261222", .params = .{ .cscl = 12000 } });
+    // An unsurveyed area, a drying area with DRVAL2 0 and no DRVAL1, and water from 2 m.
+    _ = try b.area(try b.objectCode("UNSARE"), &.{&Square.ring(-76.50, -76.48)}, &.{});
+    _ = try b.area(try b.objectCode("DEPARE"), &.{&Square.ring(-76.48, -76.46)}, &.{.{ .code = try b.attributeCode("DRVAL2"), .value = "0" }});
+    _ = try b.area(try b.objectCode("DEPARE"), &.{&Square.ring(-76.46, -76.44)}, &.{
+        .{ .code = try b.attributeCode("DRVAL1"), .value = "2" }, .{ .code = try b.attributeCode("DRVAL2"), .value = "5" },
+    });
+    const wreck = [_]s57.Attr{
+        .{ .code = try b.attributeCode("CATWRK"), .value = "2" },
+        .{ .code = try b.attributeCode("WATLEV"), .value = "3" },
+        .{ .code = try b.attributeCode("SCAMIN"), .value = "21999" },
+    };
+    const sounding = [_]s57.Attr{.{ .code = try b.attributeCode("VALSOU"), .value = "1.5" }};
+    // In each unknown water, on the line between them, and across it and the known
+    // shallow water, with a sounding and with none.
+    const first = b.cell().features.len;
+    for ([_]f64{ -76.49, -76.47, -76.48 }) |lon| {
+        _ = try b.point(try b.objectCode("WRECKS"), .{ .lon = lon, .lat = 38.91 }, &wreck);
+        _ = try b.point(try b.objectCode("WRECKS"), .{ .lon = lon, .lat = 38.915 }, &(wreck ++ sounding));
+    }
+    for ([_][2]f64{ .{ -76.485, -76.475 }, .{ -76.465, -76.455 } }) |x| {
+        _ = try b.area(try b.objectCode("OBSTRN"), &.{&.{
+            .{ .lon = x[0], .lat = 38.903 }, .{ .lon = x[1], .lat = 38.903 }, .{ .lon = x[1], .lat = 38.905 }, .{ .lon = x[0], .lat = 38.903 },
+        }}, &(wreck[1..].* ++ sounding));
+    }
+    // Control: a danger in the known shallow water alone.
+    _ = try b.point(try b.objectCode("WRECKS"), .{ .lon = -76.45, .lat = 38.91 }, &(wreck ++ sounding));
+    const cell = try s57.parseCell(a, try b.write(a, null));
+    const control = cell.features.len - 1;
+
+    // The view of a chart, and the choice that a baked archive has.
+    const baked = (try portray.portrayCellVariants(a, &cell, "")).dangers.?;
+    for ([_]f64{ 5, 10, 30 }) |contour| {
+        const streams = try portray.portrayCellWith(a, &cell, "", .{ .safety_contour = contour, .shallow_water_dangers = false });
+        for (first..control) |i| {
+            errdefer std.debug.print("contour {d}, feature {d}\n", .{ contour, i });
+            try std.testing.expect(has(streams[i], "ViewingGroup:14010;"));
+            try std.testing.expect(has(streams[i], "ScaleMinimum:2147483647;"));
+            try std.testing.expect(has(streams[i], "PointInstruction:ISODGR01"));
+            try std.testing.expectEqual(null, baked[i].choice.water);
+            try std.testing.expect(baked[i].choice.depth <= contour);
+        }
+        try std.testing.expect(!has(streams[control], "ISODGR01"));
+        try std.testing.expectEqual(2, baked[control].choice.water.?);
+    }
+}
