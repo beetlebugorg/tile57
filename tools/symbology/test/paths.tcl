@@ -28,6 +28,14 @@ namespace eval paths {
     variable detailnote .body.detail.empty.note
     variable drawer .body.detail.drawer
 
+    # The Real charts page.
+    variable cases .body.detail.pages.charts.view
+    variable casewell .body.detail.pages.charts.view.well.c
+    variable caseprev .body.detail.pages.charts.view.bar.step.prev
+    variable casenext .body.detail.pages.charts.view.bar.step.next
+    variable casecount .body.detail.pages.charts.view.bar.step.count
+    variable casemark .body.detail.pages.charts.view.bar.mark
+
     # The status bar.
     variable status .status
     variable statustext .status.text

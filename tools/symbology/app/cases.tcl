@@ -43,13 +43,11 @@ namespace eval symbology::cases {
     # this view only.
     variable width 512
     variable height 384
-    # The settings that make the engine draw each item of a case. The cases
-    # come from the rules with a safety contour and a safety depth of 30 m.
-    # Each display category shows. The hatch of an enlarged chart would
-    # cover the picture, and a date would hide a seasonal buoy.
+    # The settings that make the engine draw each item of a case. Each
+    # display category shows. The hatch of an enlarged chart would cover the
+    # picture, and a date would hide a seasonal buoy.
     variable base {
         display_base 1 display_standard 1 display_other 1
-        safety_contour 30 safety_depth 30
         show_overscale 0 date_dependent 0 ignore_scamin 1
     }
     # Variant -> its setting.
@@ -59,10 +57,15 @@ namespace eval symbology::cases {
         plain {boundary_style plain}
         lights {show_full_sector_lines 1}
     }
-    # The items that the engine draws only with a setting of their own.
+    # The items that the engine draws only with a setting of their own. The
+    # cases come from the rules with a safety contour and a safety depth of
+    # 30 m, which select the symbol of a danger and the digits of a sounding.
     variable special {
+        DANGER0[12] {safety_contour 30 safety_depth 30}
+        SOUND[SG]* {safety_contour 30 safety_depth 30}
         INFORM01 {show_inform_callouts 1}
         DQUAL* {data_quality 1}
+        NODATA03 {data_quality 1}
     }
 }
 
