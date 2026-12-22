@@ -234,8 +234,14 @@ proc symbology::lab::List {{text ""}} {
     if {$row ne "" && [$t exists $row]} {RevealRow $row} else Reveal
 }
 
+# The words of a text that a person typed. The text is not a Tcl list: it
+# can have a quotation mark or a brace.
+proc symbology::lab::Words {text} {
+    return [regexp -all -inline {\S+} $text]
+}
+
 proc symbology::lab::Match {text in} {
-    foreach word $text {
+    foreach word [Words $text] {
         if {[string first $word [string tolower $in]] < 0} {return 0}
     }
     return 1
@@ -672,7 +678,7 @@ proc symbology::lab::Roam {dir} {
 
 proc symbology::lab::AddFeature {} {
     variable D
-    set class [string toupper [lindex [$D.stack.add get] 0]]
+    set class [string toupper [lindex [Words [$D.stack.add get]] 0]]
     if {$class eq ""} return
     $D.stack.add set {}
     if {[symbology::labdata class $class] eq "" && [catch {engine::attributes $class}]} {
