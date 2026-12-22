@@ -807,6 +807,53 @@ fn buildRhythmOfLight(a: std.mem.Allocator, children: *std.ArrayList(ChildEntry)
     try appendChild(a, children, "rhythmOfLight", rol.build());
 }
 
+/// fixedDateRange from DATSTA/DATEND and periodicDateRange from PERSTA/PEREND, for a
+/// class that has the complex attribute. ProcessFixedAndPeriodicDates reads them for the
+/// dates of the object, and AddDateDependentSymbol puts SY(CHDATD01) at it. S-57 does not
+/// require the two ends, and one end is enough for the symbol, so a range has the ends
+/// that the chart gives.
+fn buildDateRanges(a: std.mem.Allocator, children: *std.ArrayList(ChildEntry), f: s57.Feature, code: []const u8) !void {
+    const ranges = [_]struct { complex: []const u8, start: u16, end: u16 }{
+        .{ .complex = "fixedDateRange", .start = s57.ATTR_DATSTA, .end = s57.ATTR_DATEND },
+        .{ .complex = "periodicDateRange", .start = s57.ATTR_PERSTA, .end = s57.ATTR_PEREND },
+    };
+    for (ranges) |r| {
+        const start = attrTrim(f, r.start);
+        const end = attrTrim(f, r.end);
+        if (start.len == 0 and end.len == 0) continue;
+        for (catalogue.bindings(code)) |b| {
+            if (std.mem.eql(u8, b.ref, r.complex)) break;
+        } else continue;
+        var range = NodeBuilder{ .a = a };
+        try range.addSimple("dateStart", try truncatedDate(a, start));
+        try range.addSimple("dateEnd", try truncatedDate(a, end));
+        if (range.simple.items.len > 0) try appendChild(a, children, r.complex, range.build());
+    }
+}
+
+/// An S-57 date in the form of S-101 (S100_TruncatedDate), which has 8 places with a
+/// dash for each digit that is not given. S-57 writes a yearly date with 2 dashes for
+/// the year: "--0401" is "----0401", and "--04" (the whole month) is "----04--". A text
+/// that is no date gives "". So does a year alone ("2027" can also be a month and a day
+/// with no dashes).
+fn truncatedDate(a: std.mem.Allocator, raw: []const u8) ![]const u8 {
+    const digits = std.mem.trim(u8, raw, "- ");
+    for (digits) |c| if (!std.ascii.isDigit(c)) return "";
+    const yearly = std.mem.startsWith(u8, raw, "--");
+    const year: usize = if (yearly) 0 else 4;
+    if (digits.len != year + 2 and digits.len != year + 4) return "";
+    const month = std.fmt.parseInt(u8, digits[year..][0..2], 10) catch return "";
+    if (month < 1 or month > 12) return "";
+    if (digits.len == year + 4) {
+        const day = std.fmt.parseInt(u8, digits[year + 2 ..][0..2], 10) catch return "";
+        if (day < 1 or day > 31) return "";
+    }
+    const out = try a.alloc(u8, 8);
+    @memset(out, '-');
+    @memcpy(out[4 - year ..][0..digits.len], digits);
+    return out;
+}
+
 /// Build the S-101 `information` complex (alias INFORM) that ProcessNauticalInformation
 /// reads for the "information available" (VG 90020) / "file available" (VG 90021)
 /// indicators — and that pick reports surface. One instance per present source: INFORM
@@ -1026,6 +1073,8 @@ pub fn adaptCell(a: std.mem.Allocator, cell: *const s57.Cell) ![]Adapted {
             // framework then ignores (isComplex("information")).
             switch (at.code) {
                 s57.ATTR_INFORM, s57.ATTR_TXTDSC => continue,
+                // The dates feed their complexes (buildDateRanges below).
+                s57.ATTR_DATSTA, s57.ATTR_DATEND, s57.ATTR_PERSTA, s57.ATTR_PEREND => continue,
                 // NOBJNM feeds the featureName complex below, like OBJNAM.
                 s57.ATTR_NOBJNM => continue,
                 // CATDIS is a category, and S-101 has a boolean (below).
@@ -1241,6 +1290,7 @@ pub fn adaptCell(a: std.mem.Allocator, cell: *const s57.Cell) ![]Adapted {
         // buildRhythmOfLight). Gated on the S-57 LIGHTS object class (OBJL 75).
         // information complex (INFORM/TXTDSC) — nautical-info indicators + pick text.
         try buildInformation(a, &children, f);
+        try buildDateRanges(a, &children, f, code);
 
         if (f.objl == s57.OBJL_LIGHTS) {
             const at_position: []const LightSector = if (cell.pointGeometry(f)) |pt|
@@ -2478,6 +2528,56 @@ test "a repeated name attribute reads the same way the surface reads it" {
     try std.testing.expectEqualStrings("Eerste", adapted[0].root.resolve("featureName:2").?.simpleValue("name").?);
     try std.testing.expectEqualStrings("First", feats[0].attr(s57.ATTR_OBJNAM).?);
     try std.testing.expectEqualStrings("Eerste", feats[0].attr(s57.ATTR_NOBJNM).?);
+}
+
+test "truncatedDate gives the 8 places of an S-101 date" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const rows = [_][2][]const u8{
+        .{ "20270401", "20270401" }, .{ "--0401", "----0401" }, .{ "--04", "----04--" },
+        .{ "202704", "202704--" },   .{ "2027", "" },           .{ "--04--", "----04--" },
+        .{ "", "" },                 .{ "--", "" },             .{ "--1301", "" },
+        .{ "20270400", "" },         .{ "0401", "" },           .{ "spring", "" },
+    };
+    for (rows) |row| try std.testing.expectEqualStrings(row[1], try truncatedDate(arena.allocator(), row[0]));
+}
+
+test "the dates of an object give its date ranges, for a class that has them" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+
+    const dates = [_]s57.Attr{
+        .{ .code = s57.ATTR_DATSTA, .value = "20270101" },
+        .{ .code = s57.ATTR_DATEND, .value = "20291231" },
+        .{ .code = s57.ATTR_PERSTA, .value = "--0401" },
+        .{ .code = s57.ATTR_PEREND, .value = "--10" },
+    };
+    const start = [_]s57.Attr{.{ .code = s57.ATTR_DATSTA, .value = "20270101" }};
+    const feats = [_]s57.Feature{
+        .{ .rcnm = 100, .rcid = 1, .prim = 1, .objl = 17, .attrs = &dates }, // BOYLAT
+        .{ .rcnm = 100, .rcid = 2, .prim = 1, .objl = 17, .attrs = &start },
+        .{ .rcnm = 100, .rcid = 3, .prim = 1, .objl = 17 },
+        .{ .rcnm = 100, .rcid = 4, .prim = 3, .objl = 42, .attrs = &dates }, // DEPARE has no dates
+    };
+    var cell = testCell(a, &feats);
+    defer cell.arena.deinit();
+    const adapted = try adaptCell(a, &cell);
+    try std.testing.expectEqual(@as(usize, 4), adapted.len);
+
+    const fixed = adapted[0].root.resolve("fixedDateRange:1") orelse return error.NoRange;
+    try std.testing.expectEqualStrings("20270101", fixed.simpleValue("dateStart").?);
+    try std.testing.expectEqualStrings("20291231", fixed.simpleValue("dateEnd").?);
+    const season = adapted[0].root.resolve("periodicDateRange:1") orelse return error.NoRange;
+    try std.testing.expectEqualStrings("----0401", season.simpleValue("dateStart").?);
+    try std.testing.expectEqualStrings("----10--", season.simpleValue("dateEnd").?);
+    const from = adapted[1].root.resolve("fixedDateRange:1") orelse return error.NoRange;
+    try std.testing.expect(from.simpleValue("dateEnd") == null);
+    for (adapted[1..], [_]usize{ 1, 0, 0 }) |ad, n| {
+        try std.testing.expectEqual(n, ad.root.childCount("fixedDateRange"));
+        try std.testing.expectEqual(@as(usize, 0), ad.root.childCount("periodicDateRange"));
+    }
+    for (adapted) |ad| try std.testing.expect(ad.root.simpleValue("dateStart") == null);
 }
 
 test "a note or a text file in the national language alone gives information" {

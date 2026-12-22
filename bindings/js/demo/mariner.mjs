@@ -111,7 +111,7 @@ export function settingsGroups(m) {
       items: [
         { key: "dateDependent", type: "toggle", label: "Hide out-of-date features", desc: "Hide seasonal or expired features outside their validity dates" },
         { key: "highlightDateDependent", type: "toggle", label: "Highlight date-dependent", desc: "Mark features that carry date conditions with the “d” symbol" },
-        { key: "dateView", type: "date", label: "Viewing date", desc: "Evaluate date-dependent features against this date (blank = today)" },
+        { key: "dateView", type: "date", label: "Viewing date", desc: "Evaluate date-dependent features against this date (blank = show all dates)" },
       ],
     },
   ];

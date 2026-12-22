@@ -677,7 +677,9 @@ typedef struct tile57_mariner {
     bool simplified_points, show_full_sector_lines;
     bool text_names, show_light_descriptions, text_other;
     bool date_dependent, highlight_date_dependent;
-    char date_view[9]; /* "YYYYMMDD" or "" (empty -> today) */
+    char date_view[9]; /* "YYYYMMDD", "today", or "" (no viewing date: no
+                        * object is hidden by its dates). Only a style has
+                        * the date filter: a picture shows each object. */
     bool ignore_scamin; /* host debug toggle: drop SCAMIN scale-gating so every
                          * feature shows in-band (the *_scamin layers become a
                          * single ungated layer). NOT an S-52 setting. Default false. */
@@ -779,7 +781,7 @@ typedef struct tile57_mariner {
 } tile57_mariner;
 
 /* Fill *m with the canonical default mariner settings (so a host needn't
- * hardcode them). date_view is set to "" (today).
+ * hardcode them). date_view is set to "" (no viewing date).
  *
  * A call that takes a mariner returns TILE57_ERR_BADARG when a contour or
  * safety depth is not finite, when a size or device scale is not finite or is

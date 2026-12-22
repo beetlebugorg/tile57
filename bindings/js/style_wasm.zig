@@ -71,8 +71,8 @@ export fn style_result_len() usize {
 ///   settings_ptr/len : UTF-8 JSON object (see bindings/shared/settings.zig for
 ///                      the schema; any missing field falls back to its default).
 ///   now_unix         : current time in Unix epoch SECONDS (passed as f64 so JS
-///                      sends a plain number, not a BigInt). Used only to resolve
-///                      "today" when the mariner hasn't pinned a date_view.
+///                      sends a plain number, not a BigInt). Used only for a
+///                      date_view of "today".
 /// Returns 1 on success (then read style_result_ptr/_len), 0 on failure.
 export fn style_build(settings_ptr: usize, settings_len: usize, now_unix: f64) i32 {
     // Arena holds the parsed settings (incl. any date_view string) alive across

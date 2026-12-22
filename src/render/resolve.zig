@@ -209,6 +209,24 @@ pub fn viewingGroupVisible(vg: i64, off: ?[]const i32) bool {
     return true;
 }
 
+/// The switches of the marks that an object has beside its own symbol. Mirrors
+/// the symbol clauses of mariner.commonChartFilters, so the style and each
+/// surface agree: INFORM01 (S-52 §10.6.1.1) rides show_inform_callouts, and
+/// CHDATD01 (S-52 §10.4.1.1) rides highlight_date_dependent.
+pub fn markVisible(symbol_name: []const u8, m: *const Settings) bool {
+    if (std.mem.eql(u8, symbol_name, "INFORM01")) return m.show_inform_callouts;
+    if (std.mem.eql(u8, symbol_name, "CHDATD01")) return m.highlight_date_dependent;
+    return true;
+}
+
+test "markVisible: each mark has its switch, and the date mark is on by default" {
+    try std.testing.expect(markVisible("CHDATD01", &.{}));
+    try std.testing.expect(!markVisible("CHDATD01", &.{ .highlight_date_dependent = false }));
+    try std.testing.expect(!markVisible("INFORM01", &.{}));
+    try std.testing.expect(markVisible("INFORM01", &.{ .show_inform_callouts = true }));
+    try std.testing.expect(markVisible("BOYCAN11", &.{ .highlight_date_dependent = false }));
+}
+
 /// S-52 §14.5 text-group gate — mirrors mariner.textGroupFilter: important
 /// text (group 11) is always on; 21/26/29 ride text_names; 23 rides
 /// show_light_descriptions; everything else rides text_other. A text group is a

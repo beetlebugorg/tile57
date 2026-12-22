@@ -1889,7 +1889,7 @@ test "buildFromTemplate: enabled bands add a band filter" {
     try std.testing.expect(std.mem.indexOf(u8, out, "\"band\"") != null);
 }
 
-test "buildFromTemplate: date resolution (pinned + today + off)" {
+test "buildFromTemplate: date resolution (pinned + today + none + off)" {
     const a = std.testing.allocator;
     const m1 = mariner.Settings{ .date_view = "20240115" };
     const o1 = try buildFromTemplate(a, cs_template, &m1, cs_ct, null, 1700000000);
@@ -1897,12 +1897,26 @@ test "buildFromTemplate: date resolution (pinned + today + off)" {
     try std.testing.expect(std.mem.indexOf(u8, o1, "20240115") != null);
     try std.testing.expect(std.mem.indexOf(u8, o1, "0115") != null);
 
-    const m2 = mariner.Settings{};
+    const m2 = mariner.Settings{ .date_view = "today" };
     const o2 = try buildFromTemplate(a, cs_template, &m2, cs_ct, null, 1700000000);
     defer a.free(o2);
     try std.testing.expect(std.mem.indexOf(u8, o2, "20231114") != null);
 
-    const m3 = mariner.Settings{ .date_dependent = false };
+    // With no viewing date, no filter hides an object by its dates, and no
+    // filter hides the date mark. A text that is no date is no viewing date.
+    for ([_][]const u8{ "", "2024-1-1" }) |view| {
+        const m0 = mariner.Settings{ .date_view = view };
+        const o0 = try buildFromTemplate(a, cs_template, &m0, cs_ct, null, 1700000000);
+        defer a.free(o0);
+        try std.testing.expect(std.mem.indexOf(u8, o0, "date_recurring") == null);
+        try std.testing.expect(std.mem.indexOf(u8, o0, "[\"!=\",[\"coalesce\",[\"get\",\"symbol_name\"],\"\"],\"CHDATD01\"]") == null);
+    }
+
+    const unmarked = try buildFromTemplate(a, cs_template, &.{ .highlight_date_dependent = false }, cs_ct, null, 1700000000);
+    defer a.free(unmarked);
+    try std.testing.expect(std.mem.indexOf(u8, unmarked, "[\"!=\",[\"coalesce\",[\"get\",\"symbol_name\"],\"\"],\"CHDATD01\"]") != null);
+
+    const m3 = mariner.Settings{ .date_dependent = false, .date_view = "20240115" };
     const o3 = try buildFromTemplate(a, cs_template, &m3, cs_ct, null, 1700000000);
     defer a.free(o3);
     try std.testing.expect(std.mem.indexOf(u8, o3, "date_recurring") == null);

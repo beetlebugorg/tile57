@@ -891,3 +891,43 @@ test "the classes of the tides and the tidal streams have their S-57 codes" {
         .{ "TS_PAD", 3, "", "TidalStreamPanelData", "TIDSTR01" },
     });
 }
+
+test "an object with dates has the date mark and its symbol" {
+    portray.setQuiet(true);
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const Date = struct { acronym: []const u8, value: []const u8 };
+    const rows = [_]struct { dates: []const Date, instruction: ?[]const u8, marks: usize }{
+        .{ .dates = &.{}, .instruction = null, .marks = 0 },
+        .{ .dates = &.{ .{ .acronym = "DATSTA", .value = "20270401" }, .{ .acronym = "DATEND", .value = "20271031" } }, .instruction = "Date:20270401,20271031;TimeValid:closedInterval;", .marks = 1 },
+        .{ .dates = &.{.{ .acronym = "DATSTA", .value = "20270401" }}, .instruction = "Date:20270401;TimeValid:geSemiInterval;", .marks = 1 },
+        .{ .dates = &.{.{ .acronym = "DATEND", .value = "20271031" }}, .instruction = "Date:,20271031;TimeValid:leSemiInterval;", .marks = 1 },
+        .{ .dates = &.{ .{ .acronym = "PERSTA", .value = "--04" }, .{ .acronym = "PEREND", .value = "--1031" } }, .instruction = "Date:----04--,----1031;TimeValid:closedInterval;", .marks = 1 },
+        // One end of a season gives no range, and the mark.
+        .{ .dates = &.{.{ .acronym = "PERSTA", .value = "--0401" }}, .instruction = null, .marks = 1 },
+    };
+    for (rows) |row| {
+        var b = try write.Builder.init(std.testing.allocator, .{ .dsnm = "TEST04.000", .isdt = "20261221", .params = .{ .cscl = 12000 } });
+        defer b.deinit();
+        var attrs = std.ArrayList(s57.Attr).empty;
+        try attrs.appendSlice(a, &.{
+            .{ .code = try b.attributeCode("BOYSHP"), .value = "2" },
+            .{ .code = try b.attributeCode("COLOUR"), .value = "4" },
+        });
+        for (row.dates) |d| try attrs.append(a, .{ .code = try b.attributeCode(d.acronym), .value = d.value });
+        _ = try b.point(try b.objectCode("BOYLAT"), .{ .lon = -76.47, .lat = 38.95 }, attrs.items);
+        const r = try portray.feature(a, b.cell(), .{}, .{});
+        var marks: usize = 0;
+        var buoys: usize = 0;
+        for (r.features[0].items) |it| if (it.kind == .symbol) {
+            if (std.mem.eql(u8, it.id, "CHDATD01")) marks += 1 else buoys += 1;
+        };
+        try std.testing.expectEqual(row.marks, marks);
+        try std.testing.expectEqual(@as(usize, 1), buoys);
+        const raw = r.features[0].instructions.?;
+        if (row.instruction) |want| {
+            try std.testing.expect(std.mem.indexOf(u8, raw, want) != null);
+        } else try std.testing.expect(std.mem.indexOf(u8, raw, "TimeValid:") == null);
+    }
+}

@@ -1208,6 +1208,57 @@ const Meta = struct {
     vg2: i64 = 0, // the second viewing group of a symbol (0 = none)
 };
 
+/// An S-101 truncated date as the digits MMDD (yearly) or YYYYMMDD. A date with
+/// no day or no month is the first day of its range, or the last with `last`:
+/// "----10--" as an end is "1031", so the whole month is in the range.
+fn completeDate(a: Allocator, date: []const u8, last: bool) ![]const u8 {
+    const digits = std.mem.trim(u8, date, "-");
+    const full: usize = if (std.mem.startsWith(u8, date, "--")) 4 else 8;
+    if (digits.len == 0 or digits.len >= full) return digits;
+    const rest: []const u8 = if (last) "1231" else "0101";
+    if (full - digits.len > rest.len) return digits;
+    return std.mem.concat(a, u8, &.{ digits, rest[rest.len - (full - digits.len) ..] });
+}
+
+test "completeDate gives the first or the last day of a date with no day" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const rows = [_]struct { date: []const u8, first: []const u8, last: []const u8 }{
+        .{ .date = "----04--", .first = "0401", .last = "0431" },
+        .{ .date = "----0415", .first = "0415", .last = "0415" },
+        .{ .date = "202704--", .first = "20270401", .last = "20270431" },
+        .{ .date = "2027----", .first = "20270101", .last = "20271231" },
+        .{ .date = "20270401", .first = "20270401", .last = "20270401" },
+        .{ .date = "", .first = "", .last = "" },
+    };
+    for (rows) |r| {
+        try std.testing.expectEqualStrings(r.first, try completeDate(arena.allocator(), r.date, false));
+        try std.testing.expectEqualStrings(r.last, try completeDate(arena.allocator(), r.date, true));
+    }
+}
+
+test "appendMeta gives the dates of an object, and none for a range with no order" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var props = std.ArrayList(mvt.Prop).empty;
+    try appendMeta(a, &props, .{ .display_priority = 0, .date_start = "----04--", .date_end = "----10--" });
+    var seen: usize = 0;
+    for (props.items) |p| {
+        if (std.mem.eql(u8, p.key, "date_recurring")) seen += @intCast(p.value.int);
+        if (std.mem.eql(u8, p.key, "date_start")) try std.testing.expectEqualStrings("0401", p.value.string);
+        if (std.mem.eql(u8, p.key, "date_end")) {
+            try std.testing.expectEqualStrings("1031", p.value.string);
+            seen += 1;
+        }
+    }
+    try std.testing.expectEqual(@as(usize, 2), seen);
+
+    props.clearRetainingCapacity();
+    try appendMeta(a, &props, .{ .display_priority = 0, .date_start = "----0401", .date_end = "20271031" });
+    for (props.items) |p| try std.testing.expect(!std.mem.startsWith(u8, p.key, "date_"));
+}
+
 /// Append the shared metadata tags: S-52 draw priority + display category + band
 /// (always), the object-class acronym (data-quality/meta/light filters), the SCAMIN
 /// 1:N denominator (when gated), the boundary/point-style variant tags (only when
@@ -1480,14 +1531,18 @@ fn appendMeta(a: Allocator, props: *std.ArrayList(mvt.Prop), m: Meta) !void {
     // §8.6.2-suppressed boundary piece — present only on the meta-bounds extras,
     // so every normally-drawn feature's tile footprint is unchanged.
     if (m.masked) try props.append(a, .{ .key = "masked", .value = .{ .int = 1 } });
-    // Date-dependent display (S-52 §10.4.1.1): recurring iff a "--" month-day prefix,
-    // stripped so the client compares MMDD (recurring) / YYYYMMDD (fixed).
-    if (m.date_start.len > 0 or m.date_end.len > 0) {
-        const recurring: i64 = if (std.mem.startsWith(u8, m.date_start, "--") or
-            std.mem.startsWith(u8, m.date_end, "--")) 1 else 0;
+    // Date-dependent display (S-52 §10.4.1.1): recurring iff a "--" month-day prefix.
+    // The client compares MMDD (recurring) / YYYYMMDD (fixed) as text, so each date is
+    // complete (completeDate).
+    // A range from a yearly date to a full date has no order, so it gives no dates.
+    const start_yearly = std.mem.startsWith(u8, m.date_start, "--");
+    const end_yearly = std.mem.startsWith(u8, m.date_end, "--");
+    const mixed = m.date_start.len > 0 and m.date_end.len > 0 and start_yearly != end_yearly;
+    if (!mixed and (m.date_start.len > 0 or m.date_end.len > 0)) {
+        const recurring: i64 = if (start_yearly or end_yearly) 1 else 0;
         try props.append(a, .{ .key = "date_recurring", .value = .{ .int = recurring } });
-        const ds = std.mem.trimStart(u8, m.date_start, "-");
-        const de = std.mem.trimStart(u8, m.date_end, "-");
+        const ds = try completeDate(a, m.date_start, false);
+        const de = try completeDate(a, m.date_end, true);
         if (ds.len > 0) try props.append(a, .{ .key = "date_start", .value = .{ .string = ds } });
         if (de.len > 0) try props.append(a, .{ .key = "date_end", .value = .{ .string = de } });
     }

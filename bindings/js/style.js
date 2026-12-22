@@ -39,7 +39,7 @@
  * @property {boolean} text_other             Show other text groups.
  * @property {boolean} date_dependent         Apply date-dependent display.
  * @property {boolean} highlight_date_dependent Highlight (CHDATD01) date features.
- * @property {string}  date_view              Pinned viewing date "YYYYMMDD" (""=today).
+ * @property {string}  date_view              Viewing date "YYYYMMDD" or "today" (""=none).
  */
 
 /**
@@ -71,7 +71,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
   show_light_descriptions: true,
   text_other: true,
   date_dependent: true,
-  highlight_date_dependent: false,
+  highlight_date_dependent: true,
   date_view: '',
 });
 
@@ -122,7 +122,7 @@ export class StyleEngine {
    * @param {Partial<MarinerSettings>} [settings] Only the fields you want to
    *   change; omitted fields use the engine default.
    * @param {{ nowUnix?: number, asString?: boolean }} [opts]
-   *   nowUnix: epoch seconds used to resolve "today" when no date_view is pinned
+   *   nowUnix: epoch seconds that a date_view of "today" stands for
    *   (default: now). asString: return the raw JSON string instead of an object.
    * @returns {object|string} The MapLibre style.
    */
@@ -131,7 +131,9 @@ export class StyleEngine {
       throw new TypeError('settings must be an object');
     }
     const nowUnix = opts.nowUnix ?? Math.floor(Date.now() / 1000);
-    const json = JSON.stringify(settings);
+    // With no viewing date, no object is hidden by its dates. A module that is
+    // older than this file reads "" as today, so turn off its date filter.
+    const json = JSON.stringify(settings.date_view ? settings : { ...settings, date_dependent: false });
     const bytes = textEncoder.encode(json);
 
     const x = this._x;

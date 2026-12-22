@@ -57,7 +57,7 @@ export interface MarinerSettings {
   date_dependent: boolean;
   /** Highlight (CHDATD01) date-dependent features. */
   highlight_date_dependent: boolean;
-  /** Pinned viewing date "YYYYMMDD" ("" = today). */
+  /** Viewing date "YYYYMMDD" or "today" ("" = none: no object is hidden by its dates). */
   date_view: string;
 }
 
@@ -65,7 +65,7 @@ export interface MarinerSettings {
 export const DEFAULT_SETTINGS: Readonly<MarinerSettings>;
 
 export interface GenerateOptions {
-  /** Epoch seconds for "today" when no `date_view` is pinned. Default: now. */
+  /** Epoch seconds for a `date_view` of "today". Default: now. */
   nowUnix?: number;
   /** Return the raw JSON string instead of a parsed object. Default: false. */
   asString?: boolean;
