@@ -291,6 +291,10 @@ pub fn main(init: std.process.Init) !void {
     defer if (head) |h| h.deinit();
     var wl: if (ztk.wayland_enabled) ?*ztk.wayland.Wayland else void = if (ztk.wayland_enabled) null else {};
     var xc: if (ztk.wayland_enabled) ?*ztk.x11.X11 else void = if (ztk.wayland_enabled) null else {};
+    var mac: if (ztk.appkit_enabled) ?*ztk.appkit.AppKit else void = if (ztk.appkit_enabled) null else {};
+    defer if (ztk.appkit_enabled) {
+        if (mac) |m| m.deinit();
+    };
     defer if (ztk.wayland_enabled) {
         if (wl) |w| w.deinit();
         if (xc) |x| x.deinit();
@@ -323,6 +327,10 @@ pub fn main(init: std.process.Init) !void {
             }) catch |e| die("cannot use the Wayland display: {s}", .{@errorName(e)});
             platform = wl.?.platform();
         }
+    } else if (comptime ztk.appkit_enabled) {
+        ztk.appkit.app_title = app_host.title;
+        mac = ztk.appkit.AppKit.init(gpa) catch |e| die("cannot open a window on macOS: {s}", .{@errorName(e)});
+        platform = mac.?.platform();
     } else die("this build has only the headless backend: use --headless", .{});
 
     const app = try ztk.App.init(gpa, &it, .{
