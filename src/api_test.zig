@@ -368,6 +368,58 @@ test "enc.Builder writes a cell that bakes, and the archive holds its features" 
     try testing.expect(!QueryClasses.has("LIGHTS"));
 }
 
+test "Chart.queryFeatures gives the index of each feature, also with equal attributes" {
+    const a = testing.allocator;
+    var arena_state = std.heap.ArenaAllocator.init(a);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    var b = try tile57.enc.Builder.init(a, .{ .dsnm = "SAME01.000", .params = .{ .cscl = 12000 } });
+    defer b.deinit();
+    const obstrn = try b.objectCode("OBSTRN");
+    const attrs = [_]tile57.enc.Attr{ .{ .code = try b.attributeCode("VALSOU"), .value = "2" }, .{ .code = try b.attributeCode("WATLEV"), .value = "3" } };
+    // Features 0 and 1 are at one position, and feature 2 is away from them.
+    const here = tile57.enc.Point{ .lon = 10.005, .lat = 50.005 };
+    const there = tile57.enc.Point{ .lon = 10.015, .lat = 50.005 };
+    for ([_]tile57.enc.Point{ here, here, there }) |p| _ = try b.point(obstrn, p, &attrs);
+    _ = try b.area(try b.objectCode("M_COVR"), &.{&.{
+        .{ .lon = 10.0, .lat = 50.0 },  .{ .lon = 10.02, .lat = 50.0 }, .{ .lon = 10.02, .lat = 50.01 },
+        .{ .lon = 10.0, .lat = 50.01 }, .{ .lon = 10.0, .lat = 50.0 },
+    }}, &.{.{ .code = try b.attributeCode("CATCOV"), .value = "1" }});
+    const bytes = try b.write(a, null);
+    defer a.free(bytes);
+
+    const chart = try tile57.Chart.openBytes(bytes, .auto, null);
+    defer chart.deinit();
+    try expectObstructions(&.{ 0, 1 }, try chart.queryFeatures(arena, here.lon, here.lat, 15));
+    try expectObstructions(&.{2}, try chart.queryFeatures(arena, there.lon, there.lat, 15));
+    // The control: a point away from each obstruction.
+    try expectObstructions(&.{}, try chart.queryFeatures(arena, 10.01, 50.002, 15));
+
+    // An archive has no index: the two equal features give one hit.
+    const io = testIo();
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try std.fs.path.join(arena, &.{ try tmpPath(arena, &tmp), "SAME01.000" });
+    try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = path, .data = bytes });
+    const pm = (try tile57.bake.chartBytes(path, null)) orelse return error.NoArchive;
+    defer tile57.freeBytes(pm);
+    const baked = try tile57.Chart.openBytes(pm, .pmtiles, null);
+    defer baked.deinit();
+    try expectObstructions(&.{null}, try baked.queryFeatures(arena, here.lon, here.lat, 15));
+}
+
+fn expectObstructions(want: []const ?u32, hits: []const tile57.Chart.QueryHit) !void {
+    var n: usize = 0;
+    for (hits) |h| {
+        if (!std.mem.eql(u8, h.class, "OBSTRN")) continue;
+        try testing.expect(n < want.len);
+        try testing.expectEqual(want[n], h.feature);
+        try testing.expect(std.mem.indexOf(u8, h.attrs_json, "VALSOU") != null);
+        n += 1;
+    }
+    try testing.expectEqual(want.len, n);
+}
+
 test "symbology.list gives every kind of item" {
     const gpa = std.testing.allocator;
     const json = try tile57.symbology.list(gpa);
