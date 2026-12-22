@@ -6,9 +6,15 @@
 # through the app:: commands.
 
 foreach file {state.tcl route.tcl theme.tcl search.tcl grounds.tcl params.tcl text.tcl
-        engine.tcl splitter.tcl shell.tcl} {
+        engine.tcl splitter.tcl shell.tcl
+        picture.tcl drawing.tcl groundpage.tcl} {
     app::source $file
 }
 unset file
 
 symbology::shell::create
+
+# The Drawing and Grounds pages of the detail.
+symbology::picture::Start
+symbology::drawing::mount .body.detail.pages.drawing
+symbology::groundpage::mount .body.detail.pages.grounds
