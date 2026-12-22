@@ -635,7 +635,7 @@ const Shown = struct { class: []const u8, symbols: []const u8, texts: []const u8
 
 /// The S-101 class, the symbols, the texts, and the number of lines of one
 /// feature. `prim` is 1, 2, or 3, and `attrs` is "ACRONYM=value ...".
-fn shownOf(a: std.mem.Allocator, class: []const u8, prim: u8, attrs: []const u8, ctx: portray.Context) !Shown {
+fn resultOf(a: std.mem.Allocator, class: []const u8, prim: u8, attrs: []const u8, ctx: portray.Context) !portray.FeatureResult {
     var b = try write.Builder.init(a, .{ .dsnm = "TEST01.000", .isdt = "20261221", .params = .{ .cscl = 12000 } });
     var list = std.ArrayList(s57.Attr).empty;
     var it = std.mem.tokenizeScalar(u8, attrs, ' ');
@@ -656,7 +656,11 @@ fn shownOf(a: std.mem.Allocator, class: []const u8, prim: u8, attrs: []const u8,
     };
     portray.setQuiet(true);
     const r = try portray.feature(a, b.cell(), ctx, .{});
-    return shown(a, r.features[0]);
+    return r.features[0];
+}
+
+fn shownOf(a: std.mem.Allocator, class: []const u8, prim: u8, attrs: []const u8, ctx: portray.Context) !Shown {
+    return shown(a, try resultOf(a, class, prim, attrs, ctx));
 }
 
 fn shown(a: std.mem.Allocator, f: anytype) !Shown {
@@ -788,4 +792,50 @@ test "a distance mark on a structure has no symbol of its own" {
         if (f.rcid == pier) try std.testing.expectEqual(null, stream);
         if (f.rcid == on_pier) try std.testing.expect(std.mem.indexOf(u8, stream.?, "PointInstruction") == null);
     }
+}
+
+test "a bridge shows its clearances, its name, and one symbol when it opens" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // The attributes, the class, the symbols, and the texts.
+    const rows = [_][4][]const u8{
+        .{ "CATBRG=1 VERCLR=26", "SpanFixed", "", "V.clr 26.0" },
+        .{ "CATBRG=1 VERCLR=26 HORCLR=60", "SpanFixed", "", "V.clr 26.0|H.clr 60.0" },
+        .{ "CATBRG=1 VERCLR=26 OBJNAM=Bay", "SpanFixed", "", "Bay|V.clr 26.0" },
+        .{ "CATBRG=1 HORCLR=60", "SpanFixed", "", "H.clr 60.0" },
+        .{ "CATBRG=1", "Bridge", "", "" },
+        .{ "CATBRG=1 OBJNAM=Bay", "Bridge", "", "Bay" },
+        .{ "CATBRG=5 VERCCL=5 VERCOP=38", "SpanOpening", "BRIDGE01", "V.clr cl  5.0|V.clr op 38.0" },
+        .{ "CATBRG=9,4 VERCCL=5 VERCOP=38 OBJNAM=Bay", "SpanOpening", "BRIDGE01", "Bay|V.clr cl  5.0|V.clr op 38.0" },
+        // With no VERCOP, the height of the open bridge is not shown.
+        .{ "CATBRG=5 VERCCL=5", "SpanOpening", "BRIDGE01", "V.clr cl  5.0" },
+        // The one clearance of an opening bridge is of a fixed span.
+        .{ "CATBRG=5 VERCLR=12", "SpanFixed", "BRIDGE01", "V.clr 12.0" },
+        .{ "CATBRG=5", "Bridge", "BRIDGE01", "" },
+        // A pontoon bridge and a transporter bridge open only when the list says so.
+        .{ "CATBRG=6 VERCLR=3", "SpanFixed", "", "V.clr  3.0" },
+        .{ "CATBRG=8", "Bridge", "", "" },
+        .{ "CATBRG=2,6", "Bridge", "BRIDGE01", "" },
+    };
+    for (rows) |r| for ([_]u8{ 2, 3 }) |prim| {
+        errdefer std.debug.print("prim {d} {s}\n", .{ prim, r[0] });
+        const got = try shownOf(a, "BRIDGE", prim, r[0], .{});
+        try std.testing.expectEqualStrings(r[1], got.class);
+        try std.testing.expectEqualStrings(r[2], got.symbols);
+        try std.testing.expectEqualStrings(r[3], got.texts);
+        try std.testing.expectEqual(@as(usize, 1), got.lines);
+    };
+    // A height at or below the safety height gives an alert, and the alert comes
+    // before the one line of the bridge, also when the bridge has a name.
+    for ([_][]const u8{ "CATBRG=1 VERCLR=26", "CATBRG=1 VERCLR=26 OBJNAM=Bay", "CATBRG=5 VERCCL=26 OBJNAM=Bay" }) |attrs| for ([_]u8{ 2, 3 }) |prim| {
+        errdefer std.debug.print("prim {d} {s}\n", .{ prim, attrs });
+        const low = (try resultOf(a, "BRIDGE", prim, attrs, .{ .safety_height = 30 })).instructions.?;
+        const alert = std.mem.indexOf(u8, low, "AlertReference:NavHazard").?;
+        try std.testing.expect(alert < std.mem.indexOf(u8, low, "LineInstruction:").?);
+        const high = (try resultOf(a, "BRIDGE", prim, attrs, .{ .safety_height = 20 })).instructions.?;
+        try std.testing.expect(std.mem.indexOf(u8, high, "AlertReference") == null);
+    };
+    // A point bridge has no span.
+    try std.testing.expectEqualStrings("Landmark", (try shownOf(a, "BRIDGE", 1, "VERCLR=26", .{})).class);
 }
