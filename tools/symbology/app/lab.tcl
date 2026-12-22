@@ -1493,7 +1493,7 @@ proc symbology::lab::Reads {f} {
     foreach e $events {
         if {[dict get $e event] ne "attr"} continue
         set path [regsub -all {[:\[][0-9]+\]?} [dict get $e path] {}]
-        set path [string trim [string map {/ .} $path] .]
+        set path [string trim [string map {; . / .} $path] .]
         dict set read [string trim $path.[dict get $e code] .] 1
     }
     set class [dict get $f class]
@@ -1550,7 +1550,7 @@ proc symbology::lab::Draw {} {
     if {$key eq $drawn} return
     if {[catch {
         Timed "portray png" engine::labPng $spec -size [list [expr {$w - 2}] [expr {$h - 2}]] \
-            -zoom $zoom -palette $palette -ratio $ratio -mariner $mariner
+            -at [symbology::labmodel::place] -zoom $zoom -palette $palette -ratio $ratio -mariner $mariner
     } png]} {
         Note "No picture: $png" alert
         return
