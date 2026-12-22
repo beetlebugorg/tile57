@@ -1,0 +1,145 @@
+//! The display items at a point of a cell: `$c display LON LAT ZOOM`. Each
+//! item is a dict with the keys kind, id, color, viewing_group, priority,
+//! plane, class, and feature (the index).
+//!
+//! The items come from the instruction stream of each feature that the view
+//! shows at the point, with the settings of the chart. At an edge of an area,
+//! a line is there only when the view draws it on that edge. The view draws some
+//! things in its own way, so those items come from the code of the view: the
+//! digits of the soundings (`render.sndfrm`) and the order (`render.paint`).
+
+const std = @import("std");
+const ztcl = @import("ztcl");
+const tile57 = @import("tile57");
+const binding = @import("binding.zig");
+
+const Interp = ztcl.interp.Interp;
+const Value = ztcl.value.Value;
+const Error = ztcl.interp.Error;
+const Item = tile57.portray.Item;
+const Context = tile57.portray.Context;
+const Hit = tile57.Chart.QueryHit;
+const paint = tile57.render.paint;
+const s57 = tile57.formats.s57;
+
+/// The viewing group of the safety contour, which the view draws as its own
+/// line.
+const SAFETY_CONTOUR_VG = "13010";
+
+const Row = struct {
+    item: Item,
+    class: []const u8,
+    feature: u32,
+    key: u32,
+
+    fn before(_: void, x: Row, y: Row) bool {
+        return x.key < y.key;
+    }
+};
+
+const List = struct {
+    a: std.mem.Allocator,
+    ctx: Context,
+    rows: std.ArrayList(Row) = .empty,
+
+    fn add(l: *List, layer: paint.Layer, item: Item, class: []const u8, feature: u32, priority: i64, plane: i64) !void {
+        try l.rows.append(l.a, .{
+            .item = item,
+            .class = class,
+            .feature = feature,
+            .key = paint.key(layer, priority, plane, l.ctx.radar_overlay),
+        });
+    }
+
+    /// One symbol item for each digit and mark of a sounding, as `like`.
+    fn sounding(l: *List, s: tile57.render.query.Sounding, like: Item, class: []const u8, feature: u32, priority: i64, plane: i64) !void {
+        const prefix: []const u8 = if (s.depth_m <= l.ctx.safety_depth) "SOUNDS" else "SOUNDG";
+        var names = std.mem.tokenizeScalar(u8, try tile57.render.sndfrm.syms(l.a, prefix, s.depth_m, s.swept, s.low_acc, false), ',');
+        while (names.next()) |name| {
+            var item = like;
+            item.id = name;
+            try l.add(.sounding, item, class, feature, priority, plane);
+        }
+    }
+
+    /// The items of a feature with an instruction stream.
+    fn stream(l: *List, raw: []const u8, hit: Hit, class: []const u8, feature: u32) !void {
+        var digits = false;
+        for (try tile57.portray.items(l.a, raw)) |x| {
+            const item = x;
+            const safety = std.mem.eql(u8, item.viewing_group, SAFETY_CONTOUR_VG);
+            const priority = item.priority;
+            const plane = @intFromBool(std.mem.eql(u8, item.plane, "OverRadar"));
+            const layer: paint.Layer = switch (item.kind) {
+                .fill => .area,
+                .pattern => .pattern,
+                .line => .line,
+                .symbol => .symbol,
+                .text => .text,
+            };
+            // An area is at the point only when the point is inside it.
+            if ((item.kind == .fill or item.kind == .pattern) and !hit.parts.inside) continue;
+            // The view leaves the limit of an area out on some edges, and it
+            // draws the safety contour only between safe and unsafe water.
+            if (item.kind == .line and (if (safety) !hit.parts.safety else hit.parts.bareEdge())) continue;
+            // The view composes the digits of a danger from its depth.
+            if (item.kind == .symbol and isDigit(item.id)) {
+                if (hit.soundings.len > 0) {
+                    if (!digits) try l.sounding(hit.soundings[0], item, class, feature, priority, plane);
+                    digits = true;
+                    continue;
+                }
+                try l.add(.sounding, item, class, feature, priority, plane);
+                continue;
+            }
+            try l.add(layer, item, class, feature, priority, plane);
+        }
+    }
+};
+
+fn isDigit(symbol: []const u8) bool {
+    return std.mem.startsWith(u8, symbol, "SOUNDS") or std.mem.startsWith(u8, symbol, "SOUNDG");
+}
+
+/// The items of `hits` in drawing order. `streams` has the instruction stream
+/// of each feature of `cell`, for the settings `ctx`.
+pub fn items(it: *Interp, cell: *const s57.Cell, streams: []const ?[]const u8, hits: []const Hit, ctx: Context) Error!Value {
+    var l = List{ .a = it.alloc(), .ctx = ctx };
+    for (hits) |hit| {
+        const fi = hit.feature orelse continue;
+        if (fi >= cell.features.len) continue;
+        const f = cell.features[fi];
+        const class = try binding.className(it, f);
+        if (f.objl == binding.objl_soundg) {
+            // No rule portrays SOUNDG: the view draws its depths by itself.
+            const like = Item{
+                .kind = .symbol,
+                .id = "",
+                .color = "",
+                .viewing_group = if (hit.vg == 0) "" else try std.fmt.allocPrint(l.a, "{d}", .{hit.vg}),
+                .priority = std.math.lossyCast(i32, hit.display_priority),
+                .plane = if (hit.display_plane == 0) "UnderRadar" else "OverRadar",
+                .instruction = 0,
+            };
+            for (hit.soundings) |s| if (s.hit)
+                l.sounding(s, like, class, fi, hit.display_priority, hit.display_plane) catch return error.OutOfMemory;
+            continue;
+        }
+        const raw = (if (fi < streams.len) streams[fi] else null) orelse continue;
+        l.stream(raw, hit, class, fi) catch return error.OutOfMemory;
+    }
+    // The sort is stable: equal keys keep the order of the features.
+    std.mem.sort(Row, l.rows.items, {}, Row.before);
+    const out = try l.a.alloc(Value, l.rows.items.len);
+    for (l.rows.items, out) |r, *o| o.* = try binding.listVal(it, &.{
+        try binding.strVal(it, "kind"),          try binding.strVal(it, @tagName(r.item.kind)),
+        try binding.strVal(it, "id"),            try binding.strVal(it, r.item.id),
+        try binding.strVal(it, "color"),         try binding.strVal(it, r.item.color),
+        try binding.strVal(it, "viewing_group"), try binding.strVal(it, r.item.viewing_group),
+        try binding.strVal(it, "priority"),      .{ .int = r.item.priority },
+        try binding.strVal(it, "plane"),         try binding.strVal(it, r.item.plane),
+        try binding.strVal(it, "class"),         try binding.strVal(it, r.class),
+        try binding.strVal(it, "feature"),       .{ .int = r.feature },
+    });
+    return binding.listVal(it, out);
+}

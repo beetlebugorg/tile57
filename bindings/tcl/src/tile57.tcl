@@ -16,7 +16,13 @@
 #   $c portray -feature INDEX         ;# a cell: {KEY VALUE} pairs
 #   $c portray INDEX ?-trace 0|1? ?-mariner DICT?
 #                                     ;# a cell: the dict of tile57::portray feature
-#   $c at LON LAT ZOOM                ;# a cell: the features at a point
+#   $c at LON LAT ZOOM ?MAP?          ;# a cell: the features at a point. MAP
+#                                     ;# is 1 for the zoom of a map with the
+#                                     ;# generated style (tiles of 512 px)
+#   $c display LON LAT ZOOM ?MAP?     ;# a cell: what they draw, in drawing
+#                                     ;# order: dicts of kind, id, color,
+#                                     ;# viewing_group, priority, plane, class,
+#                                     ;# feature
 #   $c id                             ;# the number of the chart
 #   $c close                          ;# an error while a compositor holds it
 #

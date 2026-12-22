@@ -78,9 +78,12 @@ proc adapter::mariner {settings} {
     return
 }
 
-# The zoom of a display scale (1:SCALE), for 256 px tiles at the equator.
-proc adapter::Zoom {scale} {
-    expr {log(559082264.028 / $scale) / log(2)}
+# The zoom at which a map of tile57 shows the scale 1:SCALE at the latitude.
+# The generated style has the same formula for SCAMIN (`style.scaminDisplayZoom`):
+# a tile has 512 px, zoom 0 has 78,271.517 metres in a pixel at the equator,
+# and a pixel is 0.2645 mm.
+proc adapter::Zoom {scale lat} {
+    expr {log(78271.516964020485 * cos($lat * acos(-1) / 180) / (0.0002645 * $scale)) / log(2)}
 }
 
 # data LON LAT SCALE: the features at the position, as dicts
@@ -88,68 +91,25 @@ proc adapter::Zoom {scale} {
 proc adapter::data {lon lat scale} {
     set c [Chart]
     set out {}
-    foreach i [$c at $lon $lat [Zoom $scale]] {
+    foreach i [$c at $lon $lat [Zoom $scale $lat] 1] {
         lappend out [$c feature $i]
     }
     return $out
 }
 
 # display LON LAT SCALE: the items that the display shows at the position,
-# in drawing order.
+# in drawing order. tile57 gives the items and their order from
+# the code that draws a view (bindings/tcl/src/display.zig).
 proc adapter::display {lon lat scale} {
-    set c [Chart]
     set out {}
-    foreach i [$c at $lon $lat [Zoom $scale]] {
-        set class [dict get [$c feature $i] class]
-        lappend out {*}[Items [$c portray -feature $i] $class]
-    }
-    # lsort is stable: the items of one priority keep their order.
-    set sorted {}
     set n 0
-    foreach item [lsort -integer -index 9 $out] {
-        dict set item order $n
-        lappend sorted $item
-        incr n
-    }
-    return $sorted
-}
-
-# Items INSTRUCTIONS CLASS: the display items of one instruction stream. An
-# item is a dict {kind K id ID color TOKEN viewingGroup VG priority P plane
-# PLANE class CLASS}. The kinds are fill, pattern, symbol, line, and text.
-proc adapter::Items {di class} {
-    set vg ""
-    set prio 0
-    set plane ""
-    set font ""
-    set linecolor ""
-    set out {}
-    foreach pair $di {
-        lassign $pair k v
-        set item {}
-        switch -- $k {
-            ViewingGroup { set vg [lindex [split $v ,] 0] }
-            DrawingPriority { set prio $v }
-            DisplayPlane { set plane $v }
-            FontColor { set font $v }
-            LineStyle { set linecolor [lindex [split $v ,] end] }
-            ColorFill { set item [list fill "" [lindex [split $v ,] 0]] }
-            AreaFillReference { set item [list pattern $v ""] }
-            PointInstruction { set item [list symbol $v ""] }
-            LineInstruction {
-                if {$v eq "_simple_"} {
-                    set item [list line simple $linecolor]
-                } else {
-                    set item [list line $v ""]
-                }
-            }
-            TextInstruction { set item [list text $v $font] }
-        }
-        if {[llength $item]} {
-            lassign $item kind id color
+    foreach item [[Chart] display $lon $lat [Zoom $scale $lat] 1] {
+        dict with item {
             lappend out [dict create kind $kind id $id color $color \
-                viewingGroup $vg priority $prio plane $plane class $class]
+                viewingGroup $viewing_group priority $priority plane $plane \
+                class $class order $n]
         }
+        incr n
     }
     return $out
 }

@@ -1,0 +1,90 @@
+//! The tests of `$c display`, on a chart that the test writes.
+
+const std = @import("std");
+const ztcl = @import("ztcl");
+const tile57 = @import("tile57");
+const binding = @import("binding.zig");
+
+const Interp = ztcl.interp.Interp;
+const testing = std.testing;
+const evalOk = binding.evalOk;
+
+/// The features by index: 0 a depth area, 1 three soundings, 2 a sea area
+/// name and 3 a buoy at one position, 4 a buoy with a SCAMIN of 1:10,000.
+fn start(it: *Interp) !void {
+    const a = testing.allocator;
+    var b = try tile57.enc.Builder.init(a, .{ .dsnm = "SHOW01.000", .params = .{ .cscl = 12000 } });
+    defer b.deinit();
+    const ring = [_]tile57.enc.Point{
+        .{ .lon = 10.00, .lat = 50.00 }, .{ .lon = 10.05, .lat = 50.00 }, .{ .lon = 10.05, .lat = 50.02 },
+        .{ .lon = 10.00, .lat = 50.02 }, .{ .lon = 10.00, .lat = 50.00 },
+    };
+    const name = try b.attributeCode("OBJNAM");
+    _ = try b.area(try b.objectCode("DEPARE"), &.{&ring}, &.{
+        .{ .code = try b.attributeCode("DRVAL1"), .value = "40" },
+        .{ .code = try b.attributeCode("DRVAL2"), .value = "50" },
+    });
+    _ = try b.soundings(&.{ .{ 10.005, 50.01, 4.7 }, .{ 10.010, 50.01, 31.7 }, .{ 10.015, 50.01, -1.3 } }, &.{});
+    _ = try b.point(try b.objectCode("SEAARE"), .{ .lon = 10.02, .lat = 50.01 }, &.{.{ .code = name, .value = "Fort, Reach: 4" }});
+    const boyspp = try b.objectCode("BOYSPP");
+    const shape = tile57.enc.Attr{ .code = try b.attributeCode("BOYSHP"), .value = "4" };
+    _ = try b.point(boyspp, .{ .lon = 10.02, .lat = 50.01 }, &.{ shape, .{ .code = name, .value = "Six" } });
+    _ = try b.point(boyspp, .{ .lon = 10.03, .lat = 50.01 }, &.{ shape, .{ .code = try b.attributeCode("SCAMIN"), .value = "10000" } });
+    const bytes = try b.write(a, null);
+    defer a.free(bytes);
+    const open = try std.fmt.allocPrint(a, "set c [tile57::chart open -bytes [binary decode hex {x}]]", .{bytes});
+    defer a.free(open);
+
+    try it.init(a);
+    errdefer it.deinit();
+    try binding.register(it, .{ .io = testing.io, .gpa = a });
+    errdefer binding.unregister(it);
+    _ = try evalOk(it, open);
+    _ = try evalOk(it, "proc ids {class args} { set o {}; foreach i [$::c display {*}$args] { if {[dict get $i class] eq $class} { lappend o [dict get $i id] } }; set o }");
+}
+
+fn stop(it: *Interp) void {
+    binding.unregister(it);
+    it.deinit();
+}
+
+fn expect(it: *Interp, want: []const u8, script: []const u8) !void {
+    testing.expectEqualStrings(want, try evalOk(it, script)) catch |e| {
+        std.debug.print("script: {s}\n", .{script});
+        return e;
+    };
+}
+
+test "display: a sounding gives the digits that the view draws, at the point only" {
+    var it: Interp = undefined;
+    try start(&it);
+    defer stop(&it);
+    try expect(&it, "SOUNDS14 SOUNDS57", "ids SOUNDG 10.005 50.01 15");
+    try expect(&it, "SOUNDG13 SOUNDG01", "ids SOUNDG 10.010 50.01 15");
+    try expect(&it, "SOUNDSA1 SOUNDS11 SOUNDS53", "ids SOUNDG 10.015 50.01 15");
+    try expect(&it, "", "ids SOUNDG 10.0125 50.01 15");
+    // The safety depth of the settings selects the bold digits.
+    try expect(&it, "SOUNDG14 SOUNDG57", "$c settings {safety_depth 4}; ids SOUNDG 10.005 50.01 15");
+    try expect(&it, "symbol 18 UnderRadar", "set i [lindex [$c display 10.005 50.01 15] end]; list [dict get $i kind] [dict get $i priority] [dict get $i plane]");
+}
+
+test "display: a text has its characters, and text is last" {
+    var it: Interp = undefined;
+    try start(&it);
+    defer stop(&it);
+    try expect(&it, "{Fort, Reach: 4}", "ids SEAARE 10.02 50.01 15");
+    try expect(&it, "fill 1 text",
+        \\set k [lmap i [$c display 10.02 50.01 15] { dict get $i kind }]
+        \\list [lindex $k 0] [expr {[lsearch $k symbol] < [lsearch $k text]}] [lindex $k end]
+    );
+}
+
+test "display: a feature past its SCAMIN needs ignore_scale_minimum" {
+    var it: Interp = undefined;
+    try start(&it);
+    defer stop(&it);
+    try expect(&it, "1 0", "list [llength [ids BOYSPP 10.03 50.01 15]] [llength [ids BOYSPP 10.03 50.01 13]]");
+    // The zoom of a map with tiles of 512 px: 1:10,000 at this latitude is 14.21.
+    try expect(&it, "1 0", "list [llength [ids BOYSPP 10.03 50.01 14.22 1]] [llength [ids BOYSPP 10.03 50.01 14.2 1]]");
+    try expect(&it, "1", "$c settings {ignore_scale_minimum 1}; llength [ids BOYSPP 10.03 50.01 13]");
+}
