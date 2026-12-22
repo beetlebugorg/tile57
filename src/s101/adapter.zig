@@ -987,6 +987,8 @@ pub fn adaptCell(a: std.mem.Allocator, cell: *const s57.Cell) ![]Adapted {
                 s57.ATTR_INFORM, s57.ATTR_TXTDSC => continue,
                 // NOBJNM feeds the featureName complex below, like OBJNAM.
                 s57.ATTR_NOBJNM => continue,
+                // CATDIS is a category, and S-101 has a boolean (below).
+                s57.ATTR_CATDIS => if (f.objl == s57.OBJL_DISMAR) continue,
                 else => {},
             }
             if (catalogue.resolveAttrByCode(at.code)) |aname| {
@@ -1103,6 +1105,14 @@ pub fn adaptCell(a: std.mem.Allocator, cell: *const s57.Cell) ![]Adapted {
                 else => null,
             };
             if (category) |c| try attrs.append(a, .{ .name = "categoryOfOffshoreProductionArea", .value = c });
+        }
+
+        // distanceMarkVisible (S-65 §4.4): CATDIS 1 is a distance mark that is not
+        // physically installed, and so is a mark with no CATDIS. Each other value
+        // is a mark that a mariner can see.
+        if (f.objl == s57.OBJL_DISMAR) {
+            const cd = firstListVal(attrTrim(f, s57.ATTR_CATDIS));
+            try attrs.append(a, .{ .name = "distanceMarkVisible", .value = if (cd > 1) "true" else "false" });
         }
 
         // Bridge.lua branches on feature.openingBridge to add the opening-bridge symbol

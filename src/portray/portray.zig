@@ -56,6 +56,9 @@ const Ctx = struct {
     /// Per feature of this pass: its rule gets the edges one by one, each with
     /// its own quality (readsQuality).
     by_edge: []const bool = &.{},
+    /// cell.features index of an equipment -> the features of this pass that
+    /// name it as their equipment.
+    structures_of: std.AutoHashMapUnmanaged(usize, std.ArrayList(usize)) = .empty,
     /// The settings of each feature of a danger pass, per adapted index. Empty
     /// in a pass with one context.
     settings: []const DangerSettings = &.{},
@@ -345,7 +348,6 @@ fn assocFeatures(c: *const Ctx, i: usize, assoc: []const u8, role: []const u8, o
     const fi = c.adapted[i].feature_index;
     if (fi >= c.cell.features.len) return 0;
     const frefs = c.cell.features[fi].frefs;
-    if (frefs.len == 0) return 0;
     var n: usize = 0;
     for (frefs) |fr| {
         if (!roleMatchesRind(role, fr.rind)) continue;
@@ -354,6 +356,17 @@ fn assocFeatures(c: *const Ctx, i: usize, assoc: []const u8, role: []const u8, o
         const aj = c.feat_to_adapted[tfi] orelse continue;
         if (aj == i) continue; // a feature never associates with itself
         if (n >= max) break;
+        out[n] = aj;
+        n += 1;
+    }
+    // The pointer of S-57 is on the structure (the master), and it names the
+    // equipment as its slave. S-101 lets the equipment ask for its structure, so
+    // answer from the pointers that name feature i.
+    if (role.len > 0 and !std.mem.eql(u8, role, "theStructure")) return n;
+    const structures = c.structures_of.get(fi) orelse return n;
+    for (structures.items) |aj| {
+        if (n >= max) break;
+        if (aj == i or std.mem.indexOfScalar(usize, out[0..n], aj) != null) continue;
         out[n] = aj;
         n += 1;
     }
@@ -588,6 +601,15 @@ fn runPass(arena: std.mem.Allocator, cell: *const s57.Cell, adapted: []const ada
     }
 
     var ctx = Ctx{ .adapted = reduced.items, .results = results, .arena = arena, .cell = cell, .feat_to_adapted = feat_to_adapted, .trace = sink, .by_edge = by_edge.items };
+    for (reduced.items, 0..) |ad, i| {
+        if (feat_to_adapted[ad.feature_index] != i) continue; // one entry for each structure
+        for (cell.features[ad.feature_index].frefs) |fr| {
+            if (fr.rind != 2) continue;
+            const equipment = cell.featureIndexByFoid(fr.lnam) orelse continue;
+            const e = try ctx.structures_of.getOrPutValue(arena, equipment, .empty);
+            try e.value_ptr.append(arena, i);
+        }
+    }
     if (pctx.shared_edges) {
         for (adapted) |ad| {
             if (!readsEdges(ad.code)) continue;
@@ -816,6 +838,16 @@ fn contourFor(o: s57.danger.Outcome, depth: f64, water: ?f64) ?f64 {
     };
 }
 
+/// True when `ad` names a distance mark as its equipment.
+fn hasDistanceMark(cell: *const s57.Cell, ad: adapter.Adapted) bool {
+    for (cell.features[ad.feature_index].frefs) |fr| {
+        if (fr.rind != 2) continue;
+        const k = cell.featureIndexByFoid(fr.lnam) orelse continue;
+        if (cell.features[k].objl == s57.OBJL_DISMAR) return true;
+    }
+    return false;
+}
+
 /// Portray a cell three ways so the client can toggle boundary style (areas) and
 /// point-symbol style (points) live: the default pass, a PlainBoundaries pass over
 /// only the area features, and a SimplifiedSymbols pass over only the point
@@ -870,11 +902,22 @@ pub fn portrayCellVariantsAdapted(arena: std.mem.Allocator, cell: *const s57.Cel
         }
     }
 
+    // DistanceMark asks for its structure, which can be a line or an area. That
+    // structure is in the point pass too, and its stream is removed after it.
+    const points_len = points.items.len;
+    for (adapted) |ad| {
+        if (!std.mem.eql(u8, ad.primitive, "Point") and hasDistanceMark(cell, ad)) try points.append(arena, ad);
+    }
+
     var cp = CellPortrayal{ .base = base, .dangers = try runDangers(arena, cell, adapted, rules_dir) };
     if (areas.items.len > 0)
         cp.plain = runAdapted(arena, cell, areas.items, rules_dir, .{ .plain_boundaries = true, .shared_edges = false }) catch null;
-    if (points.items.len > 0)
-        cp.simplified = runAdapted(arena, cell, points.items, rules_dir, .{ .simplified_symbols = true, .shared_edges = false }) catch null;
+    if (points_len > 0) {
+        if (runAdapted(arena, cell, points.items, rules_dir, .{ .simplified_symbols = true, .shared_edges = false })) |streams| {
+            for (points.items[points_len..]) |ad| streams[ad.feature_index] = null;
+            cp.simplified = streams;
+        } else |_| {}
+    }
     if (lights.items.len > 0)
         cp.lights = runAdapted(arena, cell, lights.items, rules_dir, .{ .full_light_lines = true, .shared_edges = false }) catch null;
     // One pass per language the chart states. The catalogue compares

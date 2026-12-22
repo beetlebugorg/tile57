@@ -747,3 +747,45 @@ test "a blue and yellow striped warning buoy marks a new wreck" {
         try std.testing.expectEqualStrings("SpecialPurposeGeneralBuoy", got.class);
     }
 }
+
+test "a distance mark is visible for each CATDIS but 1" {
+    try expectClasses(&.{
+        .{ "DISMAR", 1, "", "DistanceMark", "DISMAR06" },
+        .{ "DISMAR", 1, "CATDIS=1", "DistanceMark", "DISMAR06" },
+        .{ "DISMAR", 1, "CATDIS=2", "DistanceMark", "DISMAR07" },
+        .{ "DISMAR", 1, "CATDIS=3", "DistanceMark", "DISMAR07" },
+        .{ "DISMAR", 1, "CATDIS=4", "DistanceMark", "DISMAR07" },
+    });
+}
+
+test "a distance mark on a structure has no symbol of its own" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    portray.setQuiet(true);
+    var b = try write.Builder.init(a, .{ .dsnm = "TEST01.000", .isdt = "20261221", .params = .{ .cscl = 12000 } });
+    const at: write.Point = .{ .lon = -76.47, .lat = 38.95 };
+    const catdis = [_]s57.Attr{.{ .code = try b.attributeCode("CATDIS"), .value = "3" }};
+    const beacon = try b.point(try b.objectCode("BCNSPP"), at, &.{.{ .code = try b.attributeCode("BCNSHP"), .value = "5" }});
+    const on_beacon = try b.point(try b.objectCode("DISMAR"), at, &catdis);
+    const pier = try b.line(try b.objectCode("SLCONS"), &.{ at, .{ .lon = -76.46, .lat = 38.95 } }, &.{});
+    const on_pier = try b.point(try b.objectCode("DISMAR"), at, &catdis);
+    const alone = try b.point(try b.objectCode("DISMAR"), at, &catdis);
+    try b.relate(beacon, on_beacon, .slave);
+    try b.relate(pier, on_pier, .slave);
+
+    const r = try portray.feature(a, b.cell(), .{}, .{});
+    try std.testing.expect((try shown(a, r.features[beacon - 1])).symbols.len > 0);
+    try std.testing.expectEqualStrings("", (try shown(a, r.features[on_beacon - 1])).symbols);
+    try std.testing.expectEqualStrings("", (try shown(a, r.features[on_pier - 1])).symbols);
+    try std.testing.expectEqualStrings("DISMAR07", (try shown(a, r.features[alone - 1])).symbols);
+
+    // The pass with simplified symbols has the points only. The pier is not in
+    // its result, and its distance mark still has no symbol.
+    const parsed = try s57.parseCell(a, try write.writeCell(a, b.cell(), null));
+    const v = (try portray.portrayCellVariants(a, &parsed, "")).simplified.?;
+    for (parsed.features, v) |f, stream| {
+        if (f.rcid == pier) try std.testing.expectEqual(null, stream);
+        if (f.rcid == on_pier) try std.testing.expect(std.mem.indexOf(u8, stream.?, "PointInstruction") == null);
+    }
+}
