@@ -35,6 +35,8 @@
 #             wrong   for a check that fails: 1 when tile57 fails on this one,
 #                     0 when a person saw that this one is right
 #   not     what must not be there, the same objects
+#   read    who read the words of `must` and `not` beside the picture, and
+#           when: "Faye, 2026-12-23". Without it the page leaves them out
 #   ship    what the ship has set: [["Safety contour", "10 m"], ...]
 #   order   for a check of the order: [["With the radar on", "over the
 #           radar picture"], ...]
@@ -50,7 +52,7 @@
 namespace eval page {
     variable signs
     variable signdir [file join $root vendor S-101_Portrayal-Catalogue PortrayalCatalog Symbols]
-    variable lookKeys {says chart must not ship order}
+    variable lookKeys {says chart must not ship order read}
     variable wantKeys {name sign line note wrong}
     variable shotSize {width="960" height="720"}
 }
@@ -71,7 +73,7 @@ proc page::loadLooks {known} {
         if {![dict exists $known $id]} {lappend staleLooks $id}
         dict for {k v} $look {
             if {$k ni $lookKeys} {error "looks.json: $id has the key \"$k\": must be [join $lookKeys {, }]"}
-            if {$k in {says chart}} {clean $v}
+            if {$k in {says chart read}} {clean $v}
             if {$k in {ship order}} {
                 foreach row $v {
                     if {[llength $row] != 2} {error "looks.json: $id: a row of $k needs two texts"}
@@ -277,8 +279,14 @@ proc page::checkPage {sv index} {
     # What the check asks, and what the ship has set.
     set seen [expr {[Get $c partly 0] ? "weak" : $result}]
     set right ""
-    set must [Get $look must]
-    set not [Get $look not]
+    # A program made these words from the test, and some name the wrong thing.
+    # So the page has them only when a person read them beside the picture.
+    set must {}
+    set not {}
+    if {[dict exists $look read]} {
+        set must [Get $look must]
+        set not [Get $look not]
+    }
     if {[llength $must] || [llength $not]} {
         set some [expr {[Wrong $must] || [Wrong $not]}]
         set parts {}

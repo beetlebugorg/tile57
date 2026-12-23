@@ -139,7 +139,7 @@ page::write [file join $page::signdir ROCK01.svg] {<svg width="7mm" viewBox="-2 
 page::write [file join $page::signdir daySvgStyle.css] ".layout {display:none}\n.sCHBLK {stroke:#000000}"
 set thing {{"name": "The <rock> at 5 m", "sign": "ROCK01", "note": "Group 1", "wrong": 1}}
 set look "\"must\": \[$thing, {\"name\": \"A line\", \"line\": \"CHBLK\"}\], \"not\": \[{\"name\": \"A buoy\"}\], \"ship\": \[\[\"Depth\", \"10 m\"\]\]"
-put looks.json "{\"format\": 1, \"checks\": {\"$fails\": {\"says\": \"In plain words\", $look}, \"$passes\": {$look}, \"[dict get $ids "A weak pass"]\": {$look}, \"00000000\": {}}}"
+put looks.json "{\"format\": 1, \"checks\": {\"$fails\": {\"says\": \"In plain words\", \"read\": \"Test, 2026-01-04\", $look}, \"$passes\": {\"read\": \"Test, 2026-01-04\", $look}, \"[dict get $ids "A weak pass"]\": {\"read\": \"Test, 2026-01-04\", $look}, \"00000000\": {}}}"
 file mkdir [file join $dir shots]
 foreach id [list $passes [dict get $ids "A weak pass"]] {page::write [file join $dir shots $id.webp] x}
 is "checks" [page::checks $dir] "spec-page: 10 pages of checks. 2 checks have a picture, and 3 have words\nlooks.json has words for no check of the run: 00000000"
@@ -154,10 +154,16 @@ has "the failure" [html "A table1"] [list "<h1>In plain words</h1>" "The &lt;roc
     "The same fault on a real chart" "This check has no picture yet" {class="sCHBLK"} "../shots/$passes.webp" "$passes.html"] {"It is there<" "It is not there"}
 has "the pass" [html "A table2"] {"<h1>A table, case 2 of 2</h1>" "It is there</span>" "It is not there</span>" {aria-current="true"><a} og:image} {"It is missing" "What goes wrong"}
 has "a weak pass" [html "A weak pass"] {"The &lt;rock&gt;" "this pass is weak"} {"It is there" "It is not there"}
+# Words that nobody read beside the picture are not on the page.
+set unread [page::read [file join $page::home conformance looks.json]]
+put looks.json "{\"format\": 1, \"checks\": {\"$passes\": {\"must\": \[{\"name\": \"a word nobody read\"}\]}}}"
+page::checks $dir $passes
+has "unread words" [html "A table2"] {"What the rule asks"} {"a word nobody read" "It is there" "This must be there"}
+put looks.json $unread
 # Each thing of a failure has its own mark, and the wrong ones stand first.
 proc want {args} {return "{[join [lmap {k v} $args {string cat "\"$k\": " [expr {$k eq "wrong" ? $v : "\"$v\""}]}] ", "]}"}
 proc marks {must not} {
-    put looks.json "{\"format\": 1, \"checks\": {\"$::fails\": {\"must\": \[[join $must ,]\], \"not\": \[[join $not ,]\]}}}"
+    put looks.json "{\"format\": 1, \"checks\": {\"$::fails\": {\"read\": \"Test, 2026-01-04\", \"must\": \[[join $must ,]\], \"not\": \[[join $not ,]\]}}}"
     page::checks $::dir $::fails
     set html [html "A table1"]
     return [lmap {- a b} [regexp -all -inline {<h2>This must (be|<em>not)|<p>(thing [^<]*)</p>(?:<span class="st[^>]*><span[^>]*>[^<]*</span> [^<]*)?} $html] {expr {$b eq "" ? $a : $b}}]
@@ -180,7 +186,7 @@ foreach {what entry} {"a wrong key" {"title": "x"} "a private text" {"says": "In
     put looks.json "{\"format\": 1, \"checks\": {\"$passes\": {$entry}}}"
     is "$what in looks.json" [catch {page::check $dir}] 1
 }
-put looks.json "{\"format\": 1, \"checks\": {\"$passes\": {\"must\": \[{\"name\": \"x\", \"sign\": \"NOSIGN01\"}\]}}}"
+put looks.json "{\"format\": 1, \"checks\": {\"$passes\": {\"read\": \"Test, 2026-01-04\", \"must\": \[{\"name\": \"x\", \"sign\": \"NOSIGN01\"}\]}}}"
 is "a sign that is not in the catalogue" [catch {page::checks $dir}] 1
 put looks.json {{"format": 1, "checks": {}}}
 
