@@ -283,6 +283,8 @@ const Tables = struct {
     /// updates 1 through 3, a bare `7` edition 7. Empty when the record has
     /// no readable value there.
     dsed: []const u8 = "",
+    /// DSID's date, YYYYMMDD. Empty when the record has no date there.
+    date: []const u8 = "",
     fc: CodeTable = .{}, // FTCS (feature classes)
     ac: CodeTable = .{}, // ATCS (attributes)
     ic: CodeTable = .{}, // ITCS (information types)
@@ -535,6 +537,14 @@ pub fn parseResults(gpa: Allocator, base: []const u8, updates: []const []const u
                 result = .in_base;
                 continue;
             }
+        }
+        // The edition 0 does not say which edition it ends. A date before the
+        // one of the base says that it ended an earlier one, as on the S-57 path.
+        if (cancels and s57.dateBefore(t.date, base_tables.date)) {
+            result = .other_edition;
+            continue;
+        }
+        if (updateNumber(t.dsnm)) |n| {
             // `at` is below `n` here, so the add cannot overflow.
             if (n != at + 1) {
                 result = .gap;
@@ -718,7 +728,7 @@ fn readHeader(a: Allocator, bytes: []const u8) !Tables {
     while (it.next()) |rec| {
         const lead = rec.firstTag() orelse continue;
         if (!std.mem.eql(u8, lead, "DSID")) continue;
-        try parseDatasetRecord(a, rec, &t.dsnm, &t.dsed, &t.params, &t.fc, &t.ac, &t.ic, &t.arc);
+        try parseDatasetRecord(a, rec, &t.dsnm, &t.dsed, &t.date, &t.params, &t.fc, &t.ac, &t.ic, &t.arc);
         break;
     }
     return t;
@@ -729,6 +739,7 @@ fn parseDatasetRecord(
     rec: iso.RecordView,
     dsnm: *[]const u8,
     dsed: *[]const u8,
+    date: *[]const u8,
     params: *Params,
     feature_codes: *CodeTable,
     attr_codes: *CodeTable,
@@ -747,6 +758,8 @@ fn parseDatasetRecord(
             var i: usize = 0;
             while (it.next()) |part| : (i += 1) {
                 if (i == 5) dsnm.* = try a.dupe(u8, part);
+                // The date has 8 digits, and the language follows it at once.
+                if (i == 7 and part.len >= 8) date.* = try a.dupe(u8, part[0..8]);
                 if (i == 9) {
                     if (looksNumeric(part)) dsed.* = try a.dupe(u8, part);
                     break;

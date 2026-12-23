@@ -315,11 +315,36 @@ test "an S-57 cancellation after a missing update still cancels the chart" {
     defer o.cell.deinit();
     try testing.expect(o.report.cancelled);
     try expectUnused(&.{ .{ "TS5TEST1.002", .missing }, .{ "TS5TEST1.003", .gap } }, o.report);
+}
 
-    // One with an earlier date than the base is of an earlier edition.
-    const old = try f.arena.allocator().dupe(u8, cancel.bytes.?);
-    @memcpy(old[std.mem.indexOf(u8, old, "20261222").?..][0..8], "20260101");
-    var current = try f.open(0, &.{.{ .name = "TS5TEST1.003", .number = 3, .bytes = old }});
-    defer current.cell.deinit();
-    try testing.expect(!current.report.cancelled);
+test "a cancellation of an earlier edition does not cancel the new one" {
+    for ([_]bool{ false, true }) |native| {
+        var f = Fixture.init(native);
+        defer f.deinit();
+        const a = f.arena.allocator();
+        // It follows the base, comes after a gap, and has records.
+        for ([_]struct { u32, tc.Body }{ .{ 1, .none }, .{ 3, .none }, .{ 1, .adds } }) |case| {
+            const n, const body = case;
+            // The base has the date 20261221. On the same day, the file cancels it.
+            for ([_]bool{ true, false }) |old| {
+                const id: tc.Id = .{ .edition = "0", .update = n, .date = if (old) "20260101" else "20261221" };
+                const name = try std.fmt.allocPrint(a, "TS5TEST1.{d:0>3}", .{n});
+                var o = try f.open(0, &.{.{ .name = name, .number = n, .bytes = if (native) try tc.s101Update(a, id, body) else try tc.s57Update(a, id, body) }});
+                defer o.cell.deinit();
+                try testing.expectEqual(@as(usize, 0), obstructions(o));
+                if (old) {
+                    try testing.expect(!o.report.cancelled);
+                    try expectUnused(&.{.{ name, .other_edition }}, o.report);
+                } else if (!native) try testing.expect(o.report.cancelled);
+            }
+        }
+        // The updates of the new edition stay in use beside a later number of the old one.
+        const late: tc.Id = .{ .edition = "0", .update = 2, .date = "20260101" };
+        const bytes = if (native) try tc.s101Update(a, late, .none) else try tc.s57Update(a, late, .none);
+        var o = try f.open(0, &.{ try f.file(1, "2", .adds), .{ .name = "TS5TEST1.002", .number = 2, .bytes = bytes } });
+        defer o.cell.deinit();
+        try testing.expect(!o.report.cancelled);
+        try testing.expectEqual(@as(u32, 1), o.report.update);
+        try testing.expectEqual(@as(usize, 1), obstructions(o));
+    }
 }

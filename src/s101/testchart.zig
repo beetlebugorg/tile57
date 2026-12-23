@@ -24,6 +24,8 @@ pub const Id = struct {
     edition: []const u8 = "2",
     /// The update number: 0 for a base, or the last update of a re-issued base.
     update: u32 = 0,
+    /// The issue date of an update, YYYYMMDD. A base has 20261221.
+    date: []const u8 = "20261222",
 };
 
 fn le(comptime T: type, v: T) [@sizeOf(T)]u8 {
@@ -78,7 +80,7 @@ fn s57Dsid(a: Allocator, out: *std.ArrayList(u8), id: Id, profile: u8) !void {
     var d = std.ArrayList(u8).empty;
     defer d.deinit(a);
     try d.appendSlice(a, &.{ 10, 1, 0, 0, 0, profile, 5 });
-    try d.print(a, "{s}.{d:0>3}\x1f{s}\x1f{d}\x1f        20261222", .{ id.stem, if (profile == 2) id.update else 0, id.edition, id.update });
+    try d.print(a, "{s}.{d:0>3}\x1f{s}\x1f{d}\x1f        {s}", .{ id.stem, if (profile == 2) id.update else 0, id.edition, id.update, id.date });
     try d.appendSlice(a, "03.1" ++ .{1} ++ "\x1f" ++ "2.0\x1f" ++ .{profile} ++ le(u16, 550) ++ "\x1f");
     try iso.writeRecord(a, out, 'D', &.{.{ .tag = "DSID", .data = d.items }});
 }
@@ -137,7 +139,7 @@ fn s101Dsid(a: Allocator, out: *std.ArrayList(u8), id: Id, n: u32, counts: [7]u3
     var d = std.ArrayList(u8).empty;
     defer d.deinit(a);
     try d.appendSlice(a, &.{ 10, 1, 0, 0, 0 });
-    try d.print(a, "S-100 Part 10a\x1f5.2\x1fINT.IHO.S-101.2.1\x1f2.1\x1f{d}\x1f{s}.{d:0>3}\x1f\x1f20261221EN\x1f\x1f{s}\x1f", .{ @as(u8, if (n > 0) 2 else 1), id.stem, n, id.edition });
+    try d.print(a, "S-100 Part 10a\x1f5.2\x1fINT.IHO.S-101.2.1\x1f2.1\x1f{d}\x1f{s}.{d:0>3}\x1f\x1f{s}EN\x1f\x1f{s}\x1f", .{ @as(u8, if (n > 0) 2 else 1), id.stem, n, if (n > 0) id.date else "20261221", id.edition });
     var s: [64]u8 = @splat(0);
     // The updates of S-164 have another factor for the depths than their base.
     for ([3]u32{ 10_000_000, 10_000_000, if (n > 0) 100 else 10 }, 0..) |v, i| s[24 + 4 * i ..][0..4].* = le(u32, v);
