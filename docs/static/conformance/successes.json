@@ -1,0 +1,265 @@
+{
+  "format": 1,
+  "engine": "3245c57",
+  "pictures": [{
+      "id": "wreck",
+      "subject": "dangers",
+      "title": "A wreck in deep water has a sign of its own",
+      "asks": "A wreck that is not deeper than the safety contour and lies in safe water has the sign of an isolated danger. It stays on the display in each category.",
+      "draws": "The magenta sign with a cross. The wreck is 7.6 m deep, and the water around it is at least 10 m deep.",
+      "place": "South of Nashawena Island, Massachusetts",
+      "setting": "Safety contour 10 m, display category Standard.",
+      "cell": "US5MA1DH",
+      "scale": 12000,
+      "rules": ["S-52 13.2.19", "S-101 UDWHAZ05", "S-101 WRECKS05"],
+      "size": [960, 720],
+      "rings": [[54.8, 51.4, 12]],
+      "shots": [{
+        "src": "img/wreck-good.webp",
+        "caption": "What tile57 draws",
+        "alt": "Pale water south of an island, with the sign of an isolated danger in the middle."
+      }]
+    }, {
+      "id": "rocks",
+      "subject": "dangers",
+      "title": "Rocks near the shore show one by one",
+      "asks": "A rock has a symbol that depends on its depth and on the water level.",
+      "draws": "A black star for each rock that covers and uncovers with the tide or is level with low water, and a thick dashed line around the foul area.",
+      "place": "Phillips Point, Swampscott, Massachusetts",
+      "setting": "Safety contour 10 m, names off, all display categories.",
+      "cell": "US5MA1RG",
+      "scale": 12000,
+      "rules": ["S-52 13.2.5", "S-101 OBSTRN07", "S-101 UnderwaterAwashRock"],
+      "size": [960, 720],
+      "rings": [],
+      "shots": [{
+        "src": "img/rocks-good.webp",
+        "caption": "What tile57 draws",
+        "alt": "A rocky point with many black stars in shallow water, and soundings in the deeper water."
+      }]
+    }, {
+      "id": "contour",
+      "subject": "depths",
+      "title": "The safety contour follows the depth that you select",
+      "asks": "A thick line is between the safe and the unsafe water, and the water changes its color there. The line follows the depth that the mariner selects, or the next deeper contour when the chart does not have that depth.",
+      "draws": "The thick gray line around the shoal. With 5 m, the shoal is smaller. The wreck of 5.7 m has its danger sign with 10 m, and not with 5 m.",
+      "place": "Hedge Fence, Nantucket Sound, Massachusetts",
+      "setting": "Display category Standard.",
+      "cell": "US5MA1EL",
+      "scale": 12000,
+      "rules": ["S-52 13.2.1", "S-52 3.2.2", "S-52 13.2.14", "S-101 DEPARE03", "S-101 SEABED01"],
+      "size": [960, 720],
+      "rings": [],
+      "shots": [{
+        "src": "img/contour-good.webp",
+        "caption": "Safety contour 10 m",
+        "alt": "A long shoal in dark blue with a thick line around it, and a wreck sign beside it."
+      }, {
+        "src": "img/contour-good2.webp",
+        "caption": "Safety contour 5 m",
+        "alt": "The same shoal, smaller, with the thick line closer to its shallow part."
+      }]
+    }, {
+      "id": "soundings",
+      "subject": "depths",
+      "title": "Shallow soundings are bold, and deep ones are pale",
+      "asks": "A sounding of the safety depth or less has bold figures, and a deeper one has pale figures.",
+      "draws": "Black figures to 10 m and gray figures below 10 m. The safety contour is between them.",
+      "place": "Nahant Bay, Massachusetts",
+      "setting": "Safety depth and safety contour 10 m, names off, all display categories.",
+      "cell": "US5MA1RG",
+      "scale": 12000,
+      "rules": ["S-52 13.2.15", "S-101 SNDFRM04"],
+      "size": [960, 720],
+      "rings": [],
+      "shots": [{
+        "src": "img/soundings-good.webp",
+        "caption": "What tile57 draws",
+        "alt": "Black depth figures on the left of the safety contour and gray figures on the right."
+      }]
+    }, {
+      "id": "sectors",
+      "subject": "lights",
+      "title": "A lighthouse shows its red and white sectors",
+      "asks": "The colored arcs show from which side a mariner sees each color. A white light has a yellow arc on the display.",
+      "draws": "Two red arcs and two yellow arcs around the lighthouse, with a dashed line at each limit.",
+      "place": "Thomas Point Shoal Light, Chesapeake Bay, Maryland",
+      "setting": "Names and light texts off, display category Standard.",
+      "cell": "US5MD1LC",
+      "scale": 12000,
+      "rules": ["S-52 13.2.4", "S-101 LightSectored"],
+      "size": [480, 360],
+      "rings": [],
+      "shots": [{
+        "src": "img/sectors-good.webp",
+        "caption": "What tile57 draws",
+        "alt": "A lighthouse in the water with a ring of two red and two yellow arcs."
+      }]
+    }, {
+      "id": "cardinal",
+      "subject": "buoys",
+      "title": "Cardinal buoys show on which side the safe water is",
+      "asks": "A north buoy has two cones that point up. A south buoy has two cones that point down. The black and yellow parts are different too. The safe water is north of a north buoy and south of a south buoy.",
+      "draws": "The north buoy is north of the ledge, and the south buoy is south of it.",
+      "place": "Half Tide Ledge near Eastport, Maine, at the border to Canada",
+      "setting": "Soundings and names off, all display categories.",
+      "cell": "US5ME3HH",
+      "scale": 12000,
+      "rules": ["S-101 CardinalBuoy"],
+      "size": [960, 720],
+      "rings": [[60.7, 15.2, 12], [42.1, 81.4, 12]],
+      "shots": [{
+        "src": "img/cardinal-good.webp",
+        "caption": "What tile57 draws",
+        "alt": "A ledge with two rocks, a black and yellow buoy above it, and another one below it."
+      }]
+    }, {
+      "id": "channel",
+      "subject": "buoys",
+      "title": "Red and green buoys mark the two sides of a channel",
+      "asks": "A buoy at the side of a channel has its shape and its color.",
+      "draws": "Pairs of a red and a green buoy along the channel, each with the flare of its light.",
+      "place": "Southern approach of the Chesapeake Bay, Virginia",
+      "setting": "Soundings, names, and light texts off, all display categories.",
+      "cell": "US3EC08M",
+      "scale": 200000,
+      "rules": ["S-101 LateralBuoy"],
+      "size": [960, 720],
+      "rings": [],
+      "shots": [{
+        "src": "img/channel-good.webp",
+        "caption": "What tile57 draws",
+        "alt": "A channel with pairs of red and green buoys."
+      }]
+    }, {
+      "id": "lanes",
+      "subject": "routes",
+      "title": "Traffic lanes show the direction of the ships",
+      "asks": "Each lane has an arrow in the direction of its traffic. The outer limit is a dashed magenta line. A deep water route has the letters DW.",
+      "draws": "Arrows toward the sea in one lane, arrows toward the bay in the other lane, and the deep water route between the two lanes.",
+      "place": "Southern approach of the Chesapeake Bay, Virginia",
+      "setting": "Soundings and texts off, all display categories.",
+      "cell": "US3EC08M",
+      "scale": 200000,
+      "rules": ["S-101 TrafficSeparationSchemeLanePart", "S-101 TrafficSeparationSchemeBoundary", "S-101 DeepWaterRoutePart"],
+      "size": [960, 720],
+      "rings": [],
+      "shots": [{
+        "src": "img/lanes-good.webp",
+        "caption": "What tile57 draws",
+        "alt": "Two traffic lanes with arrows in opposite directions, and a marked channel between them."
+      }]
+    }, {
+      "id": "anchorage",
+      "subject": "areas",
+      "title": "Anchorages have an anchor and a limit",
+      "asks": "An anchorage has an anchor in its middle. With symbolized boundaries, its limit has anchors too, so that one sees on which side the area is.",
+      "draws": "Three round anchorages in an area where ships must take care.",
+      "place": "Off Jacksonville, Florida",
+      "setting": "Soundings and texts off, all display categories.",
+      "cell": "US4FL2QF",
+      "scale": 45000,
+      "rules": ["S-101 AnchorageArea", "S-101 PrecautionaryArea", "S-52 8.6.1"],
+      "size": [960, 720],
+      "rings": [],
+      "shots": [{
+        "src": "img/anchorage-good.webp",
+        "caption": "What tile57 draws",
+        "alt": "Three circles with an anchor in each, inside an area with thin magenta stripes."
+      }]
+    }, {
+      "id": "coast",
+      "subject": "coast",
+      "title": "The coast, the drying shore, and a lighthouse",
+      "asks": "Land, the shore that dries at low water, and the water have different colors. A landmark that one sees from far away is black.",
+      "draws": "The island in light brown, the drying shore in green, and the lighthouse in black.",
+      "place": "Fayerweather Island, Bridgeport, Connecticut",
+      "setting": "Soundings off, all display categories.",
+      "cell": "US4CT1AA",
+      "scale": 45000,
+      "rules": ["S-101 Coastline", "S-101 LandArea", "S-101 Landmark", "S-101 ShorelineConstruction"],
+      "size": [960, 720],
+      "rings": [],
+      "shots": [{
+        "src": "img/coast-good.webp",
+        "caption": "What tile57 draws",
+        "alt": "A narrow island with a green shore, a black lighthouse, and rocks along its east side."
+      }]
+    }, {
+      "id": "bridges",
+      "subject": "bridges",
+      "title": "Bridges stay on the display",
+      "asks": "A bridge is in the group of objects that the mariner cannot turn off.",
+      "draws": "Two bridges over the river as thick gray lines, also with all other information off.",
+      "place": "Connecticut River at Old Saybrook, Connecticut",
+      "setting": "Soundings and names off, display category Standard.",
+      "cell": "US4CT1AD",
+      "scale": 45000,
+      "rules": ["S-101 Bridge", "S-52 14.2"],
+      "size": [960, 720],
+      "rings": [],
+      "shots": [{
+        "src": "img/bridges-good.webp",
+        "caption": "What tile57 draws",
+        "alt": "A river between two banks, with one bridge in the north and one in the south."
+      }]
+    }, {
+      "id": "names",
+      "subject": "text",
+      "title": "Names of places and of buoys",
+      "asks": "The name of a place, a buoy, or a beacon is on the chart, and the mariner can turn the names off.",
+      "draws": "Upright letters for land and buoys, and slanted letters for water and shoals.",
+      "place": "Phillips Point and Dread Ledge, Massachusetts",
+      "setting": "Safety contour 10 m, display category Standard.",
+      "cell": "US5MA1RG",
+      "scale": 12000,
+      "rules": ["S-52 14.4", "S-52 9.1", "S-57 OBJNAM"],
+      "size": [960, 720],
+      "rings": [],
+      "shots": [{
+        "src": "img/names-good.webp",
+        "caption": "What tile57 draws",
+        "alt": "A coast with the names of its points and beaches, and of its buoys."
+      }]
+    }, {
+      "id": "currents",
+      "subject": "seabed",
+      "title": "Tidal streams have an arrow and a speed",
+      "asks": "A tidal stream has an arrow in its direction, and its highest speed in knots when the chart gives it. The arrow of the flood has feathers, and the arrow of the ebb has none.",
+      "draws": "Arrows of the flood and of the ebb. Most of them have a speed, from 0.4 to 1.3 knots.",
+      "place": "Potomac River at Piney Point, Maryland",
+      "setting": "Soundings, names, and light texts off, all display categories.",
+      "cell": "US4MD40M",
+      "scale": 80000,
+      "rules": ["S-101 TidalStreamFloodEbb"],
+      "size": [960, 720],
+      "rings": [],
+      "shots": [{
+        "src": "img/currents-good.webp",
+        "caption": "What tile57 draws",
+        "alt": "A wide river with thin arrows, most of them with a number and the letters kn."
+      }]
+    }, {
+      "id": "night",
+      "subject": "display",
+      "title": "Night colors are dark",
+      "asks": "The display has colors for day, dusk, and night. At night the picture is dark, so that the mariner still sees the sea outside.",
+      "draws": "The same place in the colors of the day and of the night.",
+      "place": "Statue of Liberty, New York Harbor",
+      "setting": "Soundings and texts off, all display categories.",
+      "cell": "US4NY1AQ",
+      "scale": 45000,
+      "rules": ["S-64 3.3.8"],
+      "size": [960, 720],
+      "rings": [],
+      "shots": [{
+        "src": "img/night-good.webp",
+        "caption": "Day",
+        "alt": "New York Harbor in light blue and brown."
+      }, {
+        "src": "img/night-good2.webp",
+        "caption": "Night",
+        "alt": "The same harbor in very dark colors."
+      }]
+    }]
+}
