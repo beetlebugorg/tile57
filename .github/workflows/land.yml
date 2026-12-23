@@ -73,7 +73,7 @@ jobs:
           go-version-file: bindings/go/go.mod
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 26
       - name: Install tclsh
         run: command -v tclsh > /dev/null || { sudo apt-get update -qq; sudo apt-get install -y -qq tcl > /dev/null; }
       # The failed commits (they do not land again) and the states of main.

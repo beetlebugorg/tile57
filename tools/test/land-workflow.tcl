@@ -1,5 +1,5 @@
 # Copyright (c) 2026 Jeremy Collins
-# SPDX-License-Identifier: BSD-2-Clause
+# SPDX-License-Identifier: MIT
 #
 # Tests of the two jobs of the workflow Land (tools/land.tcl -handoff and
 # -publish), with the fake checks of TILE57_LAND_FAKE, on a bare origin in
@@ -93,8 +93,20 @@ dict set forged tree [string repeat 1 40]
 dict set forged name land/c-next
 dict set forged commit $nextTip
 wfile $h/land-c-next.land $forged
+# Keys of the file never become variables of the publish job.
+set evil [readFile $tmp/saved.land]
+set pwned [file join $tmp pwned]
+dict set evil ::env(GIT_CONFIG_COUNT) 1
+dict set evil ::env(GIT_CONFIG_KEY_0) core.fsmonitor
+dict set evil ::env(GIT_CONFIG_VALUE_0) "touch '$pwned'; false"
+dict set evil state [file join $tmp elsewhere]
+dict set evil name land/c-next
+dict set evil commit $nextTip
+wfile $h/land-c-next2.land $evil
 lassign [land -publish $h] rc out
 check "publish: exit code" $rc 0
+check "publish: a key ::env(X) runs no command" [file exists $pwned] 0
+check "publish: a key state writes nowhere else" [file exists [file join $tmp elsewhere]] 0
 check "publish: the good branch lands" [onMain src/c.zig] 1
 check "publish: another tree does not land" [onMain src/d.zig] 0
 check "publish: the branches that stay" [heads] {a-bad c-next}
