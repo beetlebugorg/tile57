@@ -380,8 +380,10 @@ fn has(stream: ?[]const u8, needle: []const u8) bool {
     return std.mem.indexOf(u8, stream orelse return false, needle) != null;
 }
 
-/// The stream of one feature of class `obj` with `attrs`, a line or an area.
-fn streamOf(arena: std.mem.Allocator, obj: []const u8, prim: enum { line, area }, attrs: []const [2][]const u8) ![]const u8 {
+const Prim = enum { point, line, area };
+
+/// The stream of one feature of class `obj` with `attrs`.
+fn streamOf(arena: std.mem.Allocator, obj: []const u8, prim: Prim, attrs: []const [2][]const u8) ![]const u8 {
     const gpa = std.testing.allocator;
     var b = try write.Builder.init(gpa, .{ .dsnm = "TEST02.000", .params = .{ .cscl = 12000 } });
     defer b.deinit();
@@ -393,6 +395,7 @@ fn streamOf(arena: std.mem.Allocator, obj: []const u8, prim: enum { line, area }
     };
     const code = try b.objectCode(obj);
     _ = switch (prim) {
+        .point => try b.point(code, ring[0], list.items),
         .line => try b.line(code, ring[0..3], list.items),
         .area => try b.area(code, &.{&ring}, list.items),
     };
@@ -1095,6 +1098,45 @@ test "the top of a slope that is in the water is in Display Other" {
         errdefer std.debug.print("{s}: {s}\n", .{ ground, f.instructions orelse "-" });
         try std.testing.expect(try draws(f, group));
         try std.testing.expectEqual(std.mem.eql(u8, ground, "DEPARE"), try draws(f, "LineInstruction:CLIFFSUB2"));
+    }
+}
+
+test "a note of S-65 gives an object its class of S-101" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    for ([_]struct { obj: []const u8, prim: Prim, note: []const u8, yes: []const u8, no: []const u8 }{
+        .{ .obj = "OBSTRN", .prim = .line, .note = "Submerged weir", .yes = "ViewingGroup:22010;", .no = "ISODGR01" },
+        .{ .obj = "OBSTRN", .prim = .area, .note = "submerged weir", .yes = "ColorFill:CHBRN", .no = "ISODGR01" },
+        .{ .obj = "OBSTRN", .prim = .point, .note = "Active submarine volcano", .yes = "VOLCANO01", .no = "ISODGR01" },
+        .{ .obj = "CTNARE", .prim = .area, .note = "Discoloured water", .yes = "DSCWTR51", .no = "CTNARE51" },
+        // S-65 §5.8.4: a gap between two surveys stays an unsurveyed area, with its fill.
+        .{ .obj = "UNSARE", .prim = .area, .note = "Depth discontinuity", .yes = "ColorFill:NODTA", .no = "ViewingGroup:33020;" },
+        // Each other text leaves the object as it is.
+        .{ .obj = "OBSTRN", .prim = .line, .note = "Submerged weir removed", .yes = "ISODGR01", .no = "ViewingGroup:22010;" },
+        .{ .obj = "OBSTRN", .prim = .point, .note = "No active submarine volcano", .yes = "ISODGR01", .no = "VOLCANO01" },
+        // The rule has no volcano of an area, and the danger must not go.
+        .{ .obj = "OBSTRN", .prim = .area, .note = "Active submarine volcano", .yes = "ISODGR01", .no = "VOLCANO01" },
+        .{ .obj = "CTNARE", .prim = .area, .note = "Races", .yes = "CTNARE51", .no = "DSCWTR51" },
+        .{ .obj = "UNSARE", .prim = .area, .note = "", .yes = "ColorFill:NODTA", .no = "ViewingGroup:33020;" },
+    }) |row| {
+        const s = try streamOf(a, row.obj, row.prim, &.{ .{ "INFORM", row.note }, .{ "WATLEV", "3" } });
+        errdefer std.debug.print("{s} {s}: {s}\n", .{ row.obj, row.note, s });
+        try std.testing.expect(!has(s, "QUESMRK1"));
+        try std.testing.expect(has(s, row.yes));
+        try std.testing.expect(!has(s, row.no));
+    }
+}
+
+test "a dredged area shows the source date after its depth" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    for ([_][2][]const u8{ .{ "20240315", "8m (20240315)" }, .{ "202403", "8m (202403--)" }, .{ "2024", "8m (2024----)" }, .{ "", "8m" }, .{ "soon", "8m" } }) |row| {
+        const s = try streamOf(a, "DRGARE", .area, &.{ .{ "DRVAL1", "8" }, .{ "DRVAL2", "12" }, .{ "SORDAT", row[0] } });
+        errdefer std.debug.print("{s}: {s}\n", .{ row[0], s });
+        try std.testing.expect(has(s, row[1]));
+        try std.testing.expectEqual(std.mem.indexOfScalar(u8, row[1], '(') != null, has(s, "8m ("));
     }
 }
 
