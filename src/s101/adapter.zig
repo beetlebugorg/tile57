@@ -399,12 +399,46 @@ fn buildAreaIndex(a: std.mem.Allocator, cell: *const s57.Cell, objls: []const u1
     return areas.items;
 }
 
-/// A structure's representative point: its node for a point primitive, else
-/// the area representative point of its assembled parts.
+/// A structure's representative point: its node for a point primitive, the middle of
+/// its longest part for a line, else the area representative point of its parts. The
+/// centre of a line that bends can be off the line: the top of a slope along the bank
+/// of a river has its centre in the river.
 fn representativePoint(a: std.mem.Allocator, cell: *const s57.Cell, f: s57.Feature) ?s57.LonLat {
     if (f.prim == 1) return cell.pointGeometry(f);
     const parts = cell.lineGeometryParts(a, f) catch return null;
+    if (f.prim == 2) return middleOfLine(parts);
     return s57.areaRepresentativePoint(a, parts);
+}
+
+/// The middle of the longest part of a line, by length in degrees with the longitude
+/// scaled to the latitude.
+fn middleOfLine(parts: []const []const s57.LonLat) ?s57.LonLat {
+    var longest: []const s57.LonLat = &.{};
+    var length: f64 = 0;
+    for (parts) |part| {
+        var l: f64 = 0;
+        for (part[@min(1, part.len)..], 0..) |q, i| l += segmentLength(part[i], q);
+        if (longest.len == 0 or l > length) {
+            longest = part;
+            length = l;
+        }
+    }
+    if (longest.len == 0) return null;
+    var left = length / 2;
+    for (longest[1..], 0..) |q, i| {
+        const p = longest[i];
+        const l = segmentLength(p, q);
+        if (l > 0 and l >= left) {
+            const t = left / l;
+            return s57.LonLat.init(p.lon() + (q.lon() - p.lon()) * t, p.lat() + (q.lat() - p.lat()) * t);
+        }
+        left -= l;
+    }
+    return longest[longest.len - 1];
+}
+
+fn segmentLength(p: s57.LonLat, q: s57.LonLat) f64 {
+    return std.math.hypot((q.lon() - p.lon()) * @cos(p.lat() * std.math.pi / 180.0), q.lat() - p.lat());
 }
 
 // --- TOPMAR folding (S-52 TOPMAR02) ----------------------------------------

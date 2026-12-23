@@ -1138,3 +1138,29 @@ test "a danger of an S-101 chart with no depth attribute gets its depth from the
         try std.testing.expect(baked.dangers.?[0] == .unknown);
     }
 }
+
+test "the top of a slope that bends around water is on land" {
+    portray.setQuiet(true);
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const Box = struct {
+        fn ring(w: f64, s: f64, e: f64, n: f64) [5]write.Point {
+            return .{ .{ .lon = w, .lat = s }, .{ .lon = e, .lat = s }, .{ .lon = e, .lat = n }, .{ .lon = w, .lat = n }, .{ .lon = w, .lat = s } };
+        }
+    };
+    // Water in the south, land in the north. The slope goes along the bank, and the space
+    // between its ends is water.
+    var b = try write.Builder.init(a, .{ .dsnm = "TEST10.000", .isdt = "20261222", .params = .{ .cscl = 12000 } });
+    _ = try b.area(try b.objectCode("DEPARE"), &.{&Box.ring(-76.48, 38.90, -76.46, 38.95)}, &.{});
+    _ = try b.area(try b.objectCode("LNDARE"), &.{&Box.ring(-76.48, 38.95, -76.46, 38.96)}, &.{});
+    _ = try b.area(try b.objectCode("LNDARE"), &.{&Box.ring(-76.49, 38.90, -76.48, 38.96)}, &.{});
+    _ = try b.area(try b.objectCode("LNDARE"), &.{&Box.ring(-76.46, 38.90, -76.45, 38.96)}, &.{});
+    _ = try b.line(try b.objectCode("SLOTOP"), &.{
+        .{ .lon = -76.481, .lat = 38.91 }, .{ .lon = -76.481, .lat = 38.951 }, .{ .lon = -76.459, .lat = 38.951 }, .{ .lon = -76.459, .lat = 38.91 },
+    }, &.{});
+    const f = (try portray.feature(a, b.cell(), .{}, .{})).features[4];
+    errdefer std.debug.print("{s}\n", .{f.instructions orelse "-"});
+    try std.testing.expect(try draws(f, "ViewingGroup:32010;"));
+    try std.testing.expect(!try draws(f, "CLIFFSUB2"));
+}
