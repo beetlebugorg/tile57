@@ -65,7 +65,6 @@ set skip {
     docs/docs/installation.md     {*sudo install *}           {installs a program}
     docs/docs/installation.md     {xattr *}                   {macOS only}
     docs/docs/installation.md     {git clone *}               {the check runs in a build of the checkout}
-    docs/docs/installation.md     {export TILE57_*}           {needs a font of the reader}
     docs/docs/guides/c-program.md {*releases/download*}       {the check gives the build of the checkout}
     docs/docs/guides/bindings.md  {git clone *}               {the check runs in a build of the checkout}
     docs/docs/guides/bindings.md  {cd /path/to/tile57?zig *}  {the check runs in a build of the checkout}
@@ -229,6 +228,15 @@ proc freePort {} {
 # --- The run ---
 
 set lib [lindex [glob -nocomplain -directory [file join $ROOT zig-out lib] libtile57.a tile57.lib] 0]
+# The full path: the wrapper `zig` of a page is first in its PATH, so the bare
+# name in the wrapper would start the wrapper again.
+if {$ZIG ne ""} {
+    if {[catch {exec sh -c "command -v [lindex $ZIG 0]"} path]} {
+        puts "no program [lindex $ZIG 0]"
+        exit 1
+    }
+    set ZIG [lreplace $ZIG 0 0 $path]
+}
 if {$lib eq "" || ![file exists [file join $ROOT zig-out bin tile57]]} {
     puts "no build in zig-out/: run `zig build` first"
     exit 1
@@ -285,6 +293,10 @@ foreach {page needs} $pages {
         # The checkout in place of the fetched package.
         spit [file join $work zig] "#!/bin/sh\nexec $ZIG \"\$@\"\n"
         file attributes [file join $work zig] -permissions 0755
+        # The packages of the checkout, so that the check needs no network.
+        if {[file isdirectory [file join $ROOT zig-pkg]]} {
+            file link -symbolic [file join $work zig-pkg] [file join $ROOT zig-pkg]
+        }
         lappend vars "PATH='$work':\"\$PATH\""
     }
     foreach b $list {
