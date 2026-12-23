@@ -1180,7 +1180,7 @@ test "a tidal stream with no speed has its arrow and no text" {
     try std.testing.expect(has(try streamOf(a, "TS_FEB", .area, &(flood ++ [_][2][]const u8{.{ "CURVEL", "1.5" }})), "TextInstruction: 1.5 kn"));
 }
 
-test "a tie-up wall is a shore work, and a mooring chain is a mooring cable" {
+test "a tie-up wall is a shore work, and a mooring chain is a junction cable" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
@@ -1189,7 +1189,7 @@ test "a tie-up wall is a shore work, and a mooring chain is a mooring cable" {
     try std.testing.expect(has(wall, "ViewingGroup:12410") and has(wall, "CSTLN;LineInstruction:_simple_"));
     try std.testing.expectEqualStrings("CableSubmarine", (try shownOf(a, "MORFAC", 2, "CATMOR=6", .{})).class);
     const chain = try streamOf(a, "MORFAC", .line, &.{.{ "CATMOR", "6" }});
-    try std.testing.expect(has(chain, "ViewingGroup:24010;DrawingPriority:18;Dash:0,3.6;LineStyle:_simple_,5.4,0.32,CHMGD;LineInstruction:_simple_"));
+    try std.testing.expect(has(chain, "ViewingGroup:34070;DrawingPriority:9;LineInstruction:CBLSUB06"));
     // The other kinds stay.
     try expectClasses(&.{
         .{ "MORFAC", 1, "CATMOR=5", "Pile", "PILPNT02" },
