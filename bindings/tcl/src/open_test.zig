@@ -76,6 +76,8 @@ test "chart open applies the updates, and gives the instructions of the bake" {
         }
         // The feature draws, and a pick finds it.
         try f.expect("1", "expr {[string length [$c png -at {-76.45 38.95} -zoom 13 -size {64 64}]] > 100}");
+        // The same view as raw pixels: the header, then three bytes a pixel.
+        try f.expect("P6 64 48 255 9229", "set p [$c ppm -at {-76.45 38.95} -zoom 13 -size {64 48}]; list {*}[string range $p 0 12] [string length $p]");
         try f.expect("1", "expr {3 in [$c at -76.46 38.95 15]}");
         // What the feature draws has the class of the chart itself.
         try f.expect(if (native) "Obstruction" else "OBSTRN", "set k {}; foreach d [$c display -76.46 38.95 15] { if {[dict get $d feature] == 3} { set k [dict get $d class] } }; set k");

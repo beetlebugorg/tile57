@@ -586,14 +586,14 @@ proc symbology::casepage::Draw {c settings} {
     if {[catch {
         set chart [Archive [dict get $c archive]]
         set t0 [clock microseconds]
-        set png [engine::chartpng $chart [list [dict get $c lon] [dict get $c lat]] $at $size $settings]
+        set picture [engine::chartpicture $chart [list [dict get $c lon] [dict get $c lat]] $at $size $settings]
         # The status bar has room for a short name of the call only.
         set symbology::shell::lastcall [list \
-            [format "chart png %s zoom %.4g" [dict get $c chart] $at] \
+            [format "chart picture %s zoom %.4g" [dict get $c chart] $at] \
             [expr {([clock microseconds] - $t0) / 1000.0}]]
         symbology::shell::ShowCall
-        if {$png eq ""} {error "the engine gave no picture"}
-        $photo configure -data $png -density $d
+        if {$picture eq ""} {error "the engine gave no picture"}
+        $photo configure -data $picture -density $d
         if {$size ne $full} {ztk::photo resize $photo $photo {*}$full}
     } msg]} {
         dict set last error $msg

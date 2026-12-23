@@ -3,7 +3,7 @@
 # data. The last part reads the real cases of --cases.
 
 namespace eval casetest {
-    # The arguments of each engine::chartpng, and the open and closed
+    # The arguments of each engine::chartpicture, and the open and closed
     # archives.
     variable calls {}
     variable opened {}
@@ -20,14 +20,14 @@ proc casetest::fake {} {
     variable calls {}
     variable opened {}
     variable closed {}
-    foreach p {chartopen chartpng chartclose} {
+    foreach p {chartopen chartpicture chartclose} {
         if {[info commands ::engine::real_$p] eq ""} {rename ::engine::$p ::engine::real_$p}
     }
     if {[info commands ::app::real_read] eq ""} {rename ::app::read ::app::real_read}
     namespace eval ::app {proc read {rel} {return $rel}}
     proc ::engine::chartopen {name} {lappend casetest::opened $name; return $name}
     proc ::engine::chartclose {name} {lappend casetest::closed $name}
-    proc ::engine::chartpng {chart at zoom size settings} {
+    proc ::engine::chartpicture {chart at zoom size settings} {
         lappend casetest::calls [dict create chart $chart at $at zoom $zoom size $size settings $settings]
         if {$chart eq "US5BAD.pmtiles"} {error "no archive"}
         lassign $size w h
@@ -60,7 +60,7 @@ proc casetest::fake {} {
 }
 
 proc casetest::real {} {
-    foreach p {chartopen chartpng chartclose} {
+    foreach p {chartopen chartpicture chartclose} {
         if {[info commands ::engine::real_$p] ne ""} {
             rename ::engine::$p {}
             rename ::engine::real_$p ::engine::$p

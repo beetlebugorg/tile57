@@ -15,6 +15,8 @@
 //!
 //!   $c info                          ;# dict: path, kind, features
 //!   $c png -at {LON LAT} -zoom Z -size {W H} ?-mariner DICT?
+//!   $c ppm -at {LON LAT} -zoom Z -size {W H} ?-mariner DICT?
+//!                                    ;# the same picture as raw pixels
 //!   $c query -at {LON LAT} ?-zoom Z? ;# pick records: {class C attrs DICT}
 //!   $c close
 //!
@@ -47,7 +49,7 @@
 //!   tile57::stats ?-reset?           ;# the last 200 calls: {cmd C ms MS bytes N ok 0|1}
 //!
 //! A compositor borrows its charts: close it before its charts. Its
-//! handle has the methods meta, png, query, and close.
+//! handle has the methods meta, png, ppm, query, and close.
 //!
 //! Bytes cross as byte arrays of ztcl: a PNG goes straight into
 //! `image create photo -data`. A call that fails gives a Tcl error with
@@ -95,6 +97,19 @@ pub const objl_soundg: u16 = 129;
 
 /// The largest side of a picture, in pixels.
 pub const MAX_PX: u32 = 8192;
+
+/// The forms of the picture of a view, by the name of the method.
+const Picture = enum {
+    png,
+    ppm,
+
+    fn output(p: Picture) tile57.render.pixel.Output {
+        return switch (p) {
+            .png => .png,
+            .ppm => .ppm,
+        };
+    }
+};
 
 /// One open chart.
 const ChartH = struct {
@@ -585,9 +600,9 @@ fn cmdChart(it: *Interp, argv: []const Value, _: ?*Cmd) Error!Value {
         const r = h.report orelse return Value.empty;
         return jsonText(it, try r.json(it.alloc()));
     }
-    if (std.mem.eql(u8, op, "png")) {
+    if (std.meta.stringToEnum(Picture, op)) |form| {
         // png ID LON LAT ZOOM W H ?MARINER?
-        if (argv.len != 8 and argv.len != 9) return it.wrongArgs("tile57::_chart png id lon lat zoom w h ?mariner?");
+        if (argv.len != 8 and argv.len != 9) return it.wrongArgs("tile57::_chart png|ppm id lon lat zoom w h ?mariner?");
         const lon = try it.real(argv[3]);
         const lat = try it.real(argv[4]);
         const zoom = try it.real(argv[5]);
@@ -602,7 +617,7 @@ fn cmdChart(it: *Interp, argv: []const Value, _: ?*Cmd) Error!Value {
             .dusk => .dusk,
             .night => .night,
         };
-        const png = c.renderView(lon, lat, zoom, @intCast(w), @intCast(hh), palette, &settings, .png, null) catch |e|
+        const png = c.renderView(lon, lat, zoom, @intCast(w), @intCast(hh), palette, &settings, form.output(), null) catch |e|
             return it.failCode("TILE57 RENDER", "the picture failed: {s}", .{@errorName(e)});
         defer tile57.freeBytes(png);
         return bytesVal(it, png);
@@ -1165,8 +1180,8 @@ fn cmdCompose(it: *Interp, argv: []const Value, _: ?*Cmd) Error!Value {
             try strVal(it, "bounds"),  try listVal(it, &.{ .{ .double = s.bounds[0] }, .{ .double = s.bounds[1] }, .{ .double = s.bounds[2] }, .{ .double = s.bounds[3] } }),
         });
     }
-    if (std.mem.eql(u8, op, "png")) {
-        if (argv.len != 8 and argv.len != 9) return it.wrongArgs("tile57::_compose png id lon lat zoom w h ?mariner?");
+    if (std.meta.stringToEnum(Picture, op)) |form| {
+        if (argv.len != 8 and argv.len != 9) return it.wrongArgs("tile57::_compose png|ppm id lon lat zoom w h ?mariner?");
         const w = try it.int(argv[6]);
         const hh = try it.int(argv[7]);
         if (w < 1 or hh < 1 or w > MAX_PX or hh > MAX_PX) return it.failCode("TILE57 BADARG", "the size must be 1 to {d} px on each side", .{MAX_PX});
@@ -1177,7 +1192,7 @@ fn cmdCompose(it: *Interp, argv: []const Value, _: ?*Cmd) Error!Value {
             .dusk => .dusk,
             .night => .night,
         };
-        const png = tile57.compose.renderView(h.src, try it.real(argv[3]), try it.real(argv[4]), try it.real(argv[5]), @intCast(w), @intCast(hh), palette, &settings, .png, null) catch |e|
+        const png = tile57.compose.renderView(h.src, try it.real(argv[3]), try it.real(argv[4]), try it.real(argv[5]), @intCast(w), @intCast(hh), palette, &settings, form.output(), null) catch |e|
             return it.failCode("TILE57 RENDER", "the picture failed: {s}", .{@errorName(e)});
         defer tile57.freeBytes(png);
         return bytesVal(it, png);
