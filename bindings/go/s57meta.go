@@ -218,15 +218,22 @@ type Feature struct {
 // Features returns the features of the S-57 data at path (one chart, updates
 // applied, or a whole ENC_ROOT) for the given object-class acronyms (e.g.
 // "DEPARE", "DRGARE"), parsed without portrayal. A whole-ENC_ROOT extraction
-// walks every chart — the caller owns that cost. The features are those of the
-// updates that apply, and nothing here says that one is missing: [SourceReports]
-// does.
+// walks every chart — the caller owns that cost. The result does not say that a
+// chart lacks an update: use [FeaturesReport] when that matters.
 func Features(path string, classes ...string) ([]Feature, error) {
+	feats, _, err := FeaturesReport(path, classes...)
+	return feats, err
+}
+
+// FeaturesReport is [Features] with what the charts lack. The [Report] has only
+// the charts that are not complete or are cancelled. It is nil when each chart
+// is complete and nothing matched, or when classes is empty.
+func FeaturesReport(path string, classes ...string) ([]Feature, *Report, error) {
 	if path == "" {
-		return nil, fmt.Errorf("tile57: empty path: %w", ErrEmptyInput)
+		return nil, nil, fmt.Errorf("tile57: empty path: %w", ErrEmptyInput)
 	}
 	if len(classes) == 0 {
-		return nil, nil
+		return nil, nil, nil
 	}
 	cPath := C.CString(path)
 	defer C.free(unsafe.Pointer(cPath))
@@ -236,7 +243,7 @@ func Features(path string, classes ...string) ([]Feature, error) {
 	var outLen C.size_t
 	var cerr C.tile57_error
 	if st := C.tile57_enc_features(cPath, cs, &out, &outLen, &cerr); st != C.TILE57_OK {
-		return nil, statusError(st, &cerr)
+		return nil, nil, statusError(st, &cerr)
 	}
 	return decodeFeatures(out, outLen)
 }
@@ -259,14 +266,16 @@ func FeaturesBytes(base []byte, classes ...string) ([]Feature, error) {
 	if st := C.tile57_enc_features_bytes((*C.uint8_t)(unsafe.Pointer(&base[0])), C.size_t(len(base)), cs, &out, &outLen, &cerr); st != C.TILE57_OK {
 		return nil, statusError(st, &cerr)
 	}
-	return decodeFeatures(out, outLen)
+	feats, _, err := decodeFeatures(out, outLen)
+	return feats, err
 }
 
 // decodeFeatures unmarshals an engine GeoJSON FeatureCollection buffer (freeing
-// it) into []Feature. A nil buffer (nothing matched) decodes to nil.
-func decodeFeatures(out *C.uint8_t, outLen C.size_t) ([]Feature, error) {
+// it) into []Feature and its report. A nil buffer (nothing matched, and nothing
+// to report) decodes to nil, and so does an empty list of features.
+func decodeFeatures(out *C.uint8_t, outLen C.size_t) ([]Feature, *Report, error) {
 	if out == nil {
-		return nil, nil
+		return nil, nil, nil
 	}
 	raw := tileBytes(out, outLen)
 	var fc struct {
@@ -274,9 +283,13 @@ func decodeFeatures(out *C.uint8_t, outLen C.size_t) ([]Feature, error) {
 			Geometry   json.RawMessage   `json:"geometry"`
 			Properties map[string]string `json:"properties"`
 		} `json:"features"`
+		Report *Report `json:"report"`
 	}
 	if err := json.Unmarshal(raw, &fc); err != nil {
-		return nil, fmt.Errorf("tile57: feature decode: %w", err)
+		return nil, nil, fmt.Errorf("tile57: feature decode: %w", err)
+	}
+	if len(fc.Features) == 0 {
+		return nil, fc.Report, nil
 	}
 	feats := make([]Feature, len(fc.Features))
 	for i, f := range fc.Features {
@@ -292,5 +305,5 @@ func decodeFeatures(out *C.uint8_t, outLen C.size_t) ([]Feature, error) {
 		}
 		delete(feats[i].Attrs, "class")
 	}
-	return feats, nil
+	return feats, fc.Report, nil
 }

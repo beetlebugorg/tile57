@@ -2326,6 +2326,12 @@ pub const SetReport = struct {
         return true;
     }
 
+    /// True when the producer withdrew one of the charts.
+    pub fn cancelled(self: SetReport) bool {
+        for (self.charts) |c| if (c.source) |r| if (r.cancelled) return true;
+        return false;
+    }
+
     /// `{"complete":false,"charts":[{"file":"A.000","name":"A","source":{...}}],
     /// "lost":[{"file":"B.000","text":"the chart has no feature records"}]}`. See
     /// `source.Report.json` for the source object. `all` false leaves out the
@@ -3812,8 +3818,11 @@ pub const Chart = struct {
     /// S-57 acronym→value attribute map, plus the feature links in GDAL's
     /// names: LNAM, LNAM_REFS, FFPT_RIND}. A feature with no geometry (a
     /// collection) has a null geometry. Parsed without portrayal. Polygon
-    /// rings are emitted largest-first (exterior heuristic). Returns null when
-    /// nothing matched. gpa-owned; free with freeBytes.
+    /// rings are emitted largest-first (exterior heuristic). The member "report"
+    /// names each chart that is not complete or is cancelled. Returns null when
+    /// nothing matched and the report names no chart: with a missing update, "no
+    /// wreck" can be wrong, so that collection is empty and has the report.
+    /// gpa-owned; free with freeBytes.
     pub fn featuresJson(self: *Chart, classes: []const u8) !?[]u8 {
         var arena = std.heap.ArenaAllocator.init(gpa);
         defer arena.deinit();
@@ -3847,9 +3856,9 @@ pub const Chart = struct {
                 }
             },
         }
-        if (n == 0) return null;
-        // GeoJSON lets a collection have other members (RFC 7946 6.1).
         const r = SetReport{ .charts = rows.items, .lost = self.lost.items };
+        if (n == 0 and r.complete() and !r.cancelled()) return null;
+        // GeoJSON lets a collection have other members (RFC 7946 6.1).
         try out.print(a, "],\"report\":{s}}}", .{try r.json(a, false)});
         return try gpa.dupe(u8, out.items);
     }

@@ -261,15 +261,17 @@ tile57_status tile57_enc_report_bytes(const uint8_t *base, size_t len,
  * member "report": the object of tile57_enc_report, with only the charts that are
  * not complete or are cancelled. A native S-101 chart gives the S-57 class and
  * attributes that its own ones have. TILE57_OK with the JSON in *out / *out_len
- * (free with tile57_free); NULL/0 when nothing matched. When no chart at `path`
- * opens, the call fails with the reason. */
+ * (free with tile57_free). NULL/0 when nothing matched and "report" would name no
+ * chart. When nothing matched in a chart that lacks an update, the collection is
+ * empty and has the report. When no chart at `path` opens, the call fails with
+ * the reason. */
 tile57_status tile57_enc_features(const char *path, const char *classes,
                                   uint8_t **out, size_t *out_len,
                                   tile57_error *err);
 
 /* tile57_enc_features over in-memory base .000 bytes (read from a zip member,
  * say) instead of a path. No update chain is applied: "report" says so, with
- * `looked` false. */
+ * `looked` false, also when nothing matched. */
 tile57_status tile57_enc_features_bytes(const uint8_t *base, size_t len,
                                         const char *classes,
                                         uint8_t **out, size_t *out_len,

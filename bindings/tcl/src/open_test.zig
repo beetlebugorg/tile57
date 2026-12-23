@@ -97,6 +97,8 @@ test "chart open names the update that is missing" {
     try f.expect("0 1", "set c [tile57::chart open $dir/TS5TEST1.000]; list [dict get [$c info] complete] [dict get [$c info] update]");
     try f.expect("TS5TEST1.002 missing TS5TEST1.003 gap", "concat {*}[lmap u [dict get [$c report] unused] { list [dict get $u file] [dict get $u reason] }]");
     try f.expect("0 TS5TEST1.002", "set r [tile57::enc report $dir/TS5TEST1.000]; set u [dict get [lindex [dict get $r charts] 0] source unused]; list [dict get $r complete] [dict get [lindex $u 0] file]");
+    // The features say it too, also when no feature has the class.
+    try f.expect("0 0", "set r [tile57::enc features $dir/TS5TEST1.000 WRECKS]; list [llength [dict get $r features]] [dict get $r report complete]");
     // Bytes have no folder.
     const hex = try std.fmt.allocPrint(a, "set b [binary decode hex {x}]", .{try tc.s57Base(a, .{}, true)});
     _ = try evalOk(&f.it, hex);

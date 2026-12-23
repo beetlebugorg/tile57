@@ -81,6 +81,17 @@ func TestReportNamesEachUpdateThatIsNotUsed(t *testing.T) {
 		t.Fatalf("a gap: %+v", src)
 	}
 
+	// The features have it too, also when no feature has the class.
+	for _, class := range []string{"OBSTRN", "TSSLPT"} {
+		feats, fr, err := FeaturesReport(path, class)
+		if err != nil || fr == nil || fr.Complete || len(fr.Charts) != 1 || len(fr.Charts[0].Source.Unused) != 2 {
+			t.Fatalf("FeaturesReport %s: %+v %v", class, fr, err)
+		}
+		if (len(feats) == 0) != (class == "TSSLPT") {
+			t.Fatalf("FeaturesReport %s: %d features", class, len(feats))
+		}
+	}
+
 	// The archive of the bake has the same report.
 	archive, err := BakeChart(path)
 	if err != nil {
