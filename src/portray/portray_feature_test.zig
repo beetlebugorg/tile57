@@ -998,8 +998,9 @@ test "a danger of known depth partly in unsurveyed water follows the water with 
     defer arena.deinit();
     const a = arena.allocator();
     var b = try write.Builder.init(a, .{ .dsnm = "TEST07.000", .isdt = "20261222", .params = .{ .cscl = 12000 } });
-    // Water from 5 m, an unsurveyed area, and water from 20 m, from west to east.
-    for ([_]struct { []const u8, f64, []const u8 }{ .{ "DEPARE", -76.50, "5" }, .{ "UNSARE", -76.48, "" }, .{ "DEPARE", -76.46, "20" } }) |w| {
+    // Water from 5 m, an unsurveyed area, water from 20 m, an unsurveyed area, and
+    // ground that dries 2 m, from west to east.
+    for ([_]struct { []const u8, f64, []const u8 }{ .{ "DEPARE", -76.50, "5" }, .{ "UNSARE", -76.48, "" }, .{ "DEPARE", -76.46, "20" }, .{ "UNSARE", -76.44, "" }, .{ "DEPARE", -76.42, "-2" } }) |w| {
         const depth = [_]s57.Attr{ .{ .code = try b.attributeCode("DRVAL1"), .value = w[2] }, .{ .code = try b.attributeCode("DRVAL2"), .value = "30" } };
         _ = try b.area(try b.objectCode(w[0]), &.{&.{
             .{ .lon = w[1], .lat = 38.90 }, .{ .lon = w[1] + 0.02, .lat = 38.90 }, .{ .lon = w[1] + 0.02, .lat = 38.92 },
@@ -1010,14 +1011,15 @@ test "a danger of known depth partly in unsurveyed water follows the water with 
     const first = b.cell().features.len;
     // Lines of 9 m: across the 5 m water and the unsurveyed area, in the unsurveyed
     // area alone, and across the unsurveyed area and the 20 m water. Then the first
-    // one with no known depth.
-    for ([_]struct { f64, []const u8 }{ .{ -76.48, "9" }, .{ -76.47, "9" }, .{ -76.46, "9" }, .{ -76.48, "" } }) |d| {
+    // one with no known depth, and one of 9 m across the unsurveyed area and the ground
+    // that dries.
+    for ([_]struct { f64, []const u8 }{ .{ -76.48, "9" }, .{ -76.47, "9" }, .{ -76.46, "9" }, .{ -76.48, "" }, .{ -76.42, "9" } }) |d| {
         const attrs = [_]s57.Attr{ .{ .code = try b.attributeCode("WATLEV"), .value = "3" }, .{ .code = try b.attributeCode("VALSOU"), .value = d[1] } };
         _ = try b.line(obstrn, &.{ .{ .lon = d[0] - 0.005, .lat = 38.91 }, .{ .lon = d[0] + 0.005, .lat = 38.91 } }, attrs[0..if (d[1].len > 0) 2 else 1]);
     }
     const cell = try s57.parseCell(a, try b.write(a, null));
     // The contour of 10 m is between the two waters. At 30 m both are unsafe.
-    for ([_]f64{ 10, 30 }, [_][4]bool{ .{ false, true, true, true }, .{ false, true, false, true } }) |contour, marks| {
+    for ([_]f64{ 10, 30 }, [_][5]bool{ .{ false, true, true, true, false }, .{ false, true, false, true, false } }) |contour, marks| {
         for ([_]bool{ false, true }) |shallow| {
             const streams = try portray.portrayCellWith(a, &cell, "", .{ .safety_contour = contour, .shallow_water_dangers = shallow });
             for (marks, streams[first..], 0..) |mark, s, i| {
