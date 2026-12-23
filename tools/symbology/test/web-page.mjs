@@ -1,5 +1,6 @@
-// Runs the page of the web build in a headless Chromium: the start, the
-// theme, the hash, the data files, and a picture of the engine. It uses the
+// Runs the page of the web build in a headless Chromium: the loading
+// screen, the start, the theme, the hash, the data files, a picture of the
+// engine, and the Inspector. It uses the
 // DevTools protocol, so it needs no package.
 //
 //   node tools/symbology/test/web-page.mjs zig-out/symbology-web [SHOTS]
@@ -13,6 +14,7 @@ import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
+import zlib from "node:zlib";
 
 const [dir, shots] = process.argv.slice(2);
 if (!dir) { console.error("usage: web-page.mjs FOLDER [SHOTS]"); process.exit(2); }
@@ -25,6 +27,22 @@ const PARENT = `<!doctype html><html data-theme="light"><body style="margin:0">
 <iframe id="f" src="./index.html" style="display:block;border:0;width:100vw;height:100vh"></iframe></body></html>`;
 const TYPES = { ".html": "text/html", ".js": "text/javascript", ".mjs": "text/javascript", ".wasm": "application/wasm", ".json": "application/json" };
 const asked = [];
+// The way that the server sends ztk.wasm: "" (the file), slow (compressed,
+// in 12 parts, 120 ms apart), or broken (half of the file, then the end of
+// the connection).
+let way = "";
+const sendModule = async (res, file) => {
+  const zip = way === "slow", stop = way === "broken";
+  const bytes = zip ? zlib.gzipSync(fs.readFileSync(file), { level: 1 }) : fs.readFileSync(file);
+  res.writeHead(200, { "content-type": "application/wasm", "content-length": bytes.length, "cache-control": "no-store", ...(zip ? { "content-encoding": "gzip" } : {}) });
+  const step = Math.ceil(bytes.length / 12);
+  for (let at = 0; at < bytes.length; at += step) {
+    if (stop && at > bytes.length / 2) return res.destroy();
+    res.write(bytes.subarray(at, at + step));
+    await new Promise((r) => setTimeout(r, 120));
+  }
+  res.end();
+};
 const server = http.createServer((req, res) => {
   const name = decodeURIComponent(new URL(req.url, "http://x").pathname);
   asked.push(name);
@@ -32,6 +50,7 @@ const server = http.createServer((req, res) => {
   if (name === "/cases/probe.bin") return res.writeHead(200).end(Buffer.from([0, 255, 128, 7]));
   const file = path.join(root, path.normalize(name === "/" ? "/index.html" : name));
   if (!file.startsWith(root) || !fs.existsSync(file)) return res.writeHead(404).end();
+  if (way && name === "/ztk.wasm") return void sendModule(res, file);
   res.writeHead(200, { "content-type": TYPES[path.extname(file)] ?? "application/octet-stream" });
   fs.createReadStream(file).pipe(res);
 });
@@ -93,11 +112,43 @@ const open = async (url) => {
 };
 
 try {
+  // ---- the loading screen ----
+  // What the screen shows, one entry for each change of the percent.
+  const watch = `(() => { const seen = []; globalThis.seen = seen; const t = setInterval(() => {
+    const l = document.getElementById("loading"); if (!l) return seen.length && clearInterval(t);
+    const now = [document.getElementById("status").textContent, document.getElementById("bar").getAttribute("aria-valuenow"), document.getElementById("percent").textContent].join("|");
+    if (seen.at(-1) !== now) seen.push(now); }, 20); })()`;
+  way = "slow";
+  let p = await open("about:blank");
+  await p.send("Page.addScriptToEvaluateOnNewDocument", { source: watch });
+  await p.send("Page.navigate", { url: `${base}/index.html` });
+  await p.until("Number(document.getElementById('bar')?.getAttribute('aria-valuenow')) > 30", 60000);
+  await p.shot("loading.png");
+  check(await p.js("return document.getElementById('status').getAttribute('role') === 'status' && document.getElementById('bar').getAttribute('role') === 'progressbar'"), "the loading screen has a status and a progress bar");
+  await p.until("globalThis.symbology && !document.getElementById('loading')", 60000);
+  const seen = await p.js("return seen");
+  const parts = seen.map((s) => s.split("|")).filter((s) => s[2]).map((s) => Number(s[1]));
+  check(parts.length >= 5 && parts.every((n, i) => n <= 100 && (i === 0 || n >= parts[i - 1])) && parts.at(-1) >= 75 && parts[0] < 50,
+    `the bar follows the bytes of a compressed module: ${parts.join(" ")}`);
+  check(await p.js("const r = document.querySelector('#app canvas').getBoundingClientRect(); return r.left === 0 && r.top === 0 && r.width === innerWidth && r.height === innerHeight"), "the app fills the page after the loading screen");
+
+  way = "broken";
+  await p.send("Page.navigate", { url: "about:blank" });
+  await p.send("Page.navigate", { url: `${base}/index.html` });
+  check(await p.until("document.querySelector('#loading.failed')", 60000), "a broken download gives the error state");
+  const said = await p.js("return [document.getElementById('status').textContent, document.getElementById('hint').textContent, document.activeElement.textContent].join(' ')");
+  check(said === "The app did not load. The download stopped. Check your connection, and try again. Try again", `the error says what to do: ${said}`);
+  await p.shot("loading-error.png");
+  way = "";
+  await p.js("document.getElementById('retry').click(); return 0");
+  check(await p.until("globalThis.symbology && !document.getElementById('loading')", 60000), "Try again starts the app");
+  errors.length = 0;
+
   // ---- the page alone ----
   let t0 = Date.now();
-  let p = await open(`${base}/index.html#symbols/BOYCAN11`);
-  const up = await p.until("globalThis.symbology || !/loads/.test(document.getElementById('status').textContent)", 60000);
-  const status = await p.js("return document.getElementById('status').textContent");
+  p = await open(`${base}/index.html#symbols/BOYCAN11`);
+  const up = await p.until("globalThis.symbology || document.querySelector('#loading.failed')", 60000);
+  const status = await p.js("return document.getElementById('status')?.textContent ?? ''");
   check(up && status === "", `the view starts in ${Date.now() - t0} ms ${status}`);
   const tcl = (page, frame = "globalThis") => async (script) => page.js(`const r = ${frame}.symbology.app.eval(${JSON.stringify(script)}); if (!r.ok) throw new Error(r.result); return r.result;`);
   let run = tcl(p);
@@ -141,26 +192,6 @@ try {
   check((await run("clipboard get")).startsWith(`${base}/index.html#lab/BCNCAR`), `Copy link gives the full address: ${await run("clipboard get")}`);
   check(await run("set ::symbology::errors") === "", "no background error in the Lab");
 
-  // ---- in a frame of the docs site ----
-  p = await open(`${base}/parent.html#symbols/BCNCAR01`);
-  const frame = "document.getElementById('f').contentWindow";
-  check(await p.until(`${frame}.symbology`, 60000), "the view starts in a frame");
-  run = tcl(p, frame);
-  check(await run("symbology::state::get item") === "BCNCAR01", "the hash of the parent page gives the item");
-  check(await run("app::theme") === "light", "data-theme of the parent page gives the light scheme");
-  await p.js("document.documentElement.dataset.theme = 'dark'; return 0");
-  check(await p.until(`${frame}.symbology.app.eval('app::theme').result === 'dark'`), "a change of data-theme changes the scheme");
-  check(await run("symbology::state::get scheme") === "dark", "the state of the app has the new scheme");
-  await run("symbology::state::set item BOYCAN11");
-  check(await p.until("location.hash === '#symbols/BOYCAN11'"), "the route goes to the hash of the parent page");
-  await new Promise((r) => setTimeout(r, 500));
-  await p.shot("frame-dark.png");
-  check(errors.length === 0, `no error of the page ${errors.join(" | ")}`);
-  check(!asked.some((n) => /ztcl|webidl/.test(n)), "the page asks for no file that the build does not have");
-} catch (e) {
-  check(false, e.stack);
-}
-end(failed ? 1 : 0);
   // ---- the Inspector ----
   await p.send("Page.navigate", { url: "about:blank" });
   await p.send("Page.navigate", { url: `${base}/index.html#inspector` });
@@ -199,3 +230,23 @@ end(failed ? 1 : 0);
   check(await p.until("symbology.app.eval('winfo viewable .notice').result === '1'"), "a chart file that is not there gives a message");
   check(await run("set ::symbology::errors") === "", "no background error in the Inspector");
 
+  // ---- in a frame of the docs site ----
+  p = await open(`${base}/parent.html#symbols/BCNCAR01`);
+  const frame = "document.getElementById('f').contentWindow";
+  check(await p.until(`${frame}.symbology`, 60000), "the view starts in a frame");
+  run = tcl(p, frame);
+  check(await run("symbology::state::get item") === "BCNCAR01", "the hash of the parent page gives the item");
+  check(await run("app::theme") === "light", "data-theme of the parent page gives the light scheme");
+  await p.js("document.documentElement.dataset.theme = 'dark'; return 0");
+  check(await p.until(`${frame}.symbology.app.eval('app::theme').result === 'dark'`), "a change of data-theme changes the scheme");
+  check(await run("symbology::state::get scheme") === "dark", "the state of the app has the new scheme");
+  await run("symbology::state::set item BOYCAN11");
+  check(await p.until("location.hash === '#symbols/BOYCAN11'"), "the route goes to the hash of the parent page");
+  await new Promise((r) => setTimeout(r, 500));
+  await p.shot("frame-dark.png");
+  check(errors.length === 0, `no error of the page ${errors.join(" | ")}`);
+  check(!asked.some((n) => /ztcl|webidl/.test(n)), "the page asks for no file that the build does not have");
+} catch (e) {
+  check(false, e.stack);
+}
+end(failed ? 1 : 0);

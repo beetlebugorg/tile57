@@ -115,10 +115,21 @@ fn web(b: *std.Build, step: *std.Build.Step, ztk_dep: *std.Build.Dependency, opt
         step.dependOn(&b.addInstallFileWithDir(ztk_dep.path(b.fmt("web/{s}", .{name})), into, name).step);
     for ([_][]const u8{ "InterVariable.ttf", "JetBrainsMonoVariable.ttf", "LICENSE-Inter.txt", "LICENSE-JetBrainsMono.txt" }) |name|
         step.dependOn(&b.addInstallFileWithDir(ztk_dep.path(b.fmt("assets/fonts/{s}", .{name})), into, b.fmt("fonts/{s}", .{name})).step);
-    for ([_][]const u8{ "index.html", "symbology.mjs" }) |name|
-        step.dependOn(&b.addInstallFileWithDir(b.path(b.fmt("web/{s}", .{name})), into, name).step);
+    step.dependOn(&b.addInstallFileWithDir(b.path("web/symbology.mjs"), into, "symbology.mjs").step);
+    // The page, with the size of the module for the progress of the load.
+    const page = b.addRunArtifact(b.addExecutable(.{ .name = "web-page", .root_module = b.createModule(.{
+        .root_source_file = b.path("web_page.zig"),
+        .target = b.graph.host,
+        .optimize = .debug,
+    }) }));
+    page.addFileArg(b.path("web/index.html"));
+    const index = page.addOutputFileArg("index.html");
+    page.addPrefixedFileArg("ztk.wasm=", wasm.getEmittedBin());
+    step.dependOn(&b.addInstallFileWithDir(index, into, "index.html").step);
     for ([_][]const u8{ "ground.json", "cases-manifest.json" }) |name|
         step.dependOn(&b.addInstallFileWithDir(b.path(b.fmt("../../docs/catalogue/{s}", .{name})), into, b.fmt("data/{s}", .{name})).step);
+    // The chart that the Inspector shows in a build with no chart cases.
+    step.dependOn(&b.addInstallFileWithDir(b.path("../../bindings/go/testdata/US5MD1MC.000"), into, "data/US5MD1MC.000").step);
 }
 
 /// The names of the files of app/, sorted.
@@ -128,8 +139,6 @@ fn appFiles(b: *std.Build) []const []const u8 {
     b.dependOnDirectoryMetadata(b.path("app"));
     var dir = b.root.openDir(io, "app", .{ .iterate = true }) catch @panic("tools/symbology/app is missing");
     defer dir.close(io);
-    // The chart that the Inspector shows in a build with no chart cases.
-    step.dependOn(&b.addInstallFileWithDir(b.path("../../bindings/go/testdata/US5MD1MC.000"), into, "data/US5MD1MC.000").step);
     var names: std.ArrayList([]const u8) = .empty;
     var it = dir.iterate();
     while (it.next(io) catch @panic("cannot read tools/symbology/app")) |e| {

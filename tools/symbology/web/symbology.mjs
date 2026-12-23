@@ -12,6 +12,14 @@
 //   cases   the URL of the folder of index.json and the case archives
 //           (default cases/ here); with no index.json, the view has no cases
 //   ztk     more options of ztk.mount, such as wasm, fonts, and renderer
+//   module  the response of ztk.wasm, or a promise of it, when the page
+//           started that download itself (default: a fetch of ./ztk.wasm)
+//   moduleBytes  the size of ztk.wasm with no compression, for progress
+//   progress  called as progress(STEP, PART) during the start. STEP is
+//           download, start, or app. PART is the received part of
+//           ztk.wasm, 0 to 1, or null when the size is not known.
+//
+// An error of a download has the property download: true.
 //
 // In a frame of a page of the same origin, such as the docs site, the theme
 // and the hash are those of the parent page.
@@ -43,6 +51,41 @@ export function resolveTheme(page = pageWindow()) {
 
 /** A Tcl word: a backslash before each character that Tcl reads. */
 const word = (s) => (s === "" ? "{}" : String(s).replace(/[\\[\]{}$";#\s]/g, (c) => (c === "\n" ? "\\n" : "\\" + c)));
+
+/** Compiles ztk.wasm while it comes, and gives each received part to
+ * `progress`. The body has the bytes after the browser unpacks them, so
+ * Content-Length is the total only for a file with no Content-Encoding. */
+async function compileModule(response, bytes, progress) {
+  const broken = (e) => { throw Object.assign(new Error(`ztk.wasm: ${e.message}`), { download: true }); };
+  const res = await Promise.resolve(response).catch(broken);
+  if (!res.ok) broken(new Error(`HTTP ${res.status}`));
+  const total = bytes || (res.headers.get("content-encoding") ? 0 : Number(res.headers.get("content-length")) || 0);
+  let got = 0, stopped = null;
+  const reader = res.body.getReader();
+  const body = new ReadableStream({
+    async pull(control) {
+      try {
+        const { done, value } = await reader.read();
+        if (done) return control.close();
+        got += value.length;
+        // A total that is too small (another build of the module) stops
+        // below the end.
+        progress("download", total ? got <= total ? got / total : 0.99 : null);
+        control.enqueue(value);
+      } catch (e) {
+        stopped = e;
+        control.error(e);
+      }
+    },
+  });
+  try {
+    const whole = new Response(body, { headers: { "content-type": "application/wasm" } });
+    return await (WebAssembly.compileStreaming ? WebAssembly.compileStreaming(whole) : WebAssembly.compile(await whole.arrayBuffer()));
+  } catch (e) {
+    if (stopped) broken(stopped);
+    throw e;
+  }
+}
 
 export async function mountSymbology(el, options = {}) {
   const page = pageWindow();
@@ -83,6 +126,20 @@ export async function mountSymbology(el, options = {}) {
     },
     open: (url) => { window.open(url, "_blank", "noopener"); },
     need: (rel) => { load(rel); },
+    pick: () => {
+      const input = document.createElement("input");
+      input.type = "file";
+      input.accept = ".000,.pmtiles";
+      input.addEventListener("change", async () => {
+        const file = input.files[0];
+        if (!file) return;
+        const name = `picked/${file.name}`;
+        call("symbology_file", name, new Uint8Array(await file.arrayBuffer()));
+        run(`symbology::web::picked ${word(name)}`);
+        call("symbology_missing", name); // frees the copy
+      });
+      input.click();
+    },
   };
   const log = options.ztk?.log ?? ((t) => { if (t.trim()) console.log(t.replace(/\n$/, "")); });
   const print = (text) => {
@@ -103,13 +160,21 @@ export async function mountSymbology(el, options = {}) {
     });
     try { return ex[name](...blocks.flat()); } finally { for (const [at, n] of blocks) ex.ztk_free(at, Math.max(n, 1)); }
   };
+  // The files of the start come at the same time as the module.
+  const source = (rel) => new URL(rel, DATA_FILES.includes(rel) ? data : cases);
+  const early = new Map(["ground.json", "index.json"].map((rel) => {
+    const file = fetch(source(rel), { signal });
+    file.catch(() => {});
+    return [rel, file];
+  }));
   const loading = new Map();
   /** Fetches a data file and gives it to the app. False: there is no such file. */
   const load = (rel) => {
     if (!loading.has(rel)) loading.set(rel, (async () => {
       let bytes = null;
       try {
-        const r = await fetch(new URL(rel, DATA_FILES.includes(rel) ? data : cases), { signal });
+        const r = await (early.get(rel) ?? fetch(source(rel), { signal }));
+        early.delete(rel);
         if (r.ok) bytes = new Uint8Array(await r.arrayBuffer());
       } catch (e) { if (!signal.aborted) log(`${rel}: ${e.message}`); }
       loading.delete(rel);
@@ -126,23 +191,15 @@ export async function mountSymbology(el, options = {}) {
     const r = app.eval(script);
     if (!r.ok) log(`symbology: ${r.result}`);
     return r.result;
-    pick: () => {
-      const input = document.createElement("input");
-      input.type = "file";
-      input.accept = ".000,.pmtiles";
-      input.addEventListener("change", async () => {
-        const file = input.files[0];
-        if (!file) return;
-        const name = `picked/${file.name}`;
-        call("symbology_file", name, new Uint8Array(await file.arrayBuffer()));
-        run(`symbology::web::picked ${word(name)}`);
-        call("symbology_missing", name); // frees the copy
-      });
-      input.click();
-    },
   };
 
-  app = await mount(el, { size: "fill", ...options.ztk, theme: resolveTheme(page), log: print });
+  const progress = options.progress ?? (() => {});
+  const ztk = { ...options.ztk };
+  if (!ztk.module && !ztk.wasm) {
+    ztk.module = await compileModule(options.module ?? fetch(new URL("./ztk.wasm", import.meta.url), { signal }), options.moduleBytes, progress);
+  }
+  progress("start", 1);
+  app = await mount(el, { size: "fill", ...ztk, theme: resolveTheme(page), log: print });
   const destroy = () => { life.abort(); app.destroy(); };
   try {
     const density = () => app.exports.symbology_density(window.devicePixelRatio || 1);
@@ -151,6 +208,9 @@ export async function mountSymbology(el, options = {}) {
     const prefs = stored(PREFS_KEY);
     if (prefs) call("symbology_prefs", prefs);
     await Promise.all([load("ground.json"), load("index.json")]);
+    progress("app", 1);
+    // The start of the app runs in one piece. The step shows first.
+    await new Promise((r) => { requestAnimationFrame(() => setTimeout(r, 0)); setTimeout(r, 100); });
     const start = await app.evalAsync(`app::route ${word(page.location.hash)}\napp::source main.tcl\napp::source web.tcl\nset symbology::web::address ${word(page.location.href.split("#")[0])}`);
     if (!start.ok) throw new Error(start.result);
     app.started = true;
@@ -173,12 +233,6 @@ export async function mountSymbology(el, options = {}) {
   window.addEventListener("storage", (e) => { if (e.key === THEME_KEY || e.key === null) theme(); }, { signal });
   theme();
 
-  // ---- the hash ----
-  const go = () => { app.evalAsync(`symbology::web::go ${word(page.location.hash)}`); };
-  page.addEventListener("popstate", go, { signal });
-
-  return { app, destroy };
-}
   // ---- a pinch of two fingers ----
   // ztk takes the first finger of a touch screen as the pointer, and sends
   // no event for a second one. The two fingers give the pinch events that a
@@ -208,3 +262,9 @@ export async function mountSymbology(el, options = {}) {
     app.exports.ztk_pinch?.(2, pinch);
   });
 
+  // ---- the hash ----
+  const go = () => { app.evalAsync(`symbology::web::go ${word(page.location.hash)}`); };
+  page.addEventListener("popstate", go, { signal });
+
+  return { app, destroy };
+}
