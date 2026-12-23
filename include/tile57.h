@@ -233,8 +233,10 @@ tile57_status tile57_enc_charts(const char *path, uint8_t **out, size_t *out_len
  * `standard` is s57 or s101. `looked` is false when nothing looked for updates.
  * `applied` counts the update files in the chart, and `update` is the number
  * that the chart is at. `cancelled` is true when the producer withdrew the
- * chart: its features are the last ones it had. `missingRecords` counts the
- * records that a cut file lacks. `reason` is one of missing, gap, in_base,
+ * chart: its features are the last ones it had. tile57_chart_png and its peers
+ * draw a band and stripes over it. The tiles have only the stripes, so a host that
+ * draws them shows its own message. `missingRecords` counts the records that a
+ * cut file lacks. `reason` is one of missing, gap, in_base,
  * other_edition, other_chart, other_factors, damaged, unreadable, and wrong_crc,
  * and `text` is the same for a person. in_base is no fault: a re-issued base has
  * its earlier updates in it. `complete` is true when no chart is in `lost`, each
@@ -1594,9 +1596,10 @@ typedef struct {
 
 /* Open a compositor over `n` open charts (each a per-chart archive from the
  * bake, opened with tile57_chart_open). Charts whose archives embed no coverage are
- * skipped — they can own no ground; if none carries coverage the open is
- * TILE57_ERR_UNSUPPORTED. The ownership partition is an internal detail: it is
- * found beside the archives, reused when it still matches the cell set, and
+ * skipped — they can own no ground. A chart that its producer withdrew is
+ * skipped too, with each copy of it that is not newer. If no chart is left the
+ * open is TILE57_ERR_UNSUPPORTED. The ownership partition is an internal detail:
+ * it is found beside the archives, reused when it still matches the cell set, and
  * rebuilt (and refreshed on disk) when it does not. Nothing to pass, nothing to
  * manage. TILE57_OK with *out set (close with tile57_compose_close — BEFORE
  * closing the charts). A chart whose archive holds PICTURES (a baked RNC) is
@@ -1761,9 +1764,10 @@ tile57_status tile57_compose_query(tile57_compose *c, double lon, double lat, do
 /* Fill *out with the compositor's zoom range + union coverage bounds. */
 void tile57_compose_get_meta(tile57_compose *c, tile57_compose_meta *out);
 
-/* Charts handed to the open that embed no usable coverage: they own no ground
- * and are absent from every composed tile, so a host reads this to tell a
- * complete quilt from one with holes in it. 0 for a NULL handle.
+/* Charts handed to the open that embed no usable coverage, or that their producer
+ * withdrew: they own no ground and are absent from every composed tile, so a host
+ * reads this to tell a complete quilt from one with holes in it. 0 for a NULL
+ * handle.
  *
  * A call rather than a tile57_compose_meta field: that struct ends on a double
  * with no padding left, so any field added to it moves the bounds and grows the

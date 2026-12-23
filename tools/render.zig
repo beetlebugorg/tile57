@@ -157,7 +157,10 @@ pub fn run(io: std.Io, a: std.mem.Allocator, args: []const [:0]const u8, output:
             return;
         }
         const src = (compose.ComposeSource.openFiles(io, a, paths, null) catch return usageErr("cannot open the baked library")) orelse
-            return usageErr("no chart in the library carries coverage");
+            {
+                std.debug.print("error: no chart in the library carries coverage, or its producer withdrew each one\n", .{});
+                std.process.exit(1);
+            };
         defer src.deinit();
         m.data_quality = dq;
         m.size_scale = size_scale;
@@ -248,6 +251,10 @@ pub fn run(io: std.Io, a: std.mem.Allocator, args: []const [:0]const u8, output:
     defer store.deinit();
     ps.store = store.asStore();
     ps.output = output;
+    if (view != null) ps.cancelled_chart = if (from_bundle) blk: {
+        const cov = (chart.decodedCoverageFromArchive(a, data) catch null) orelse break :blk null;
+        break :blk if (cov.cancelled) cov.name else null;
+    } else if (cell.cancelled) std.fs.path.stem(path) else null;
 
     // Complex-linestyle table (idempotent; arena-backed — this run only).
     const ls_srcs = try a.alloc(style.LineStyleSrc, catalog_embed.linestyles.len);

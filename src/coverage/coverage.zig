@@ -33,6 +33,9 @@ pub const ChartCoverage = struct {
     // cell constructs no figures) — decodeFromMetadata fills it so the compositor
     // can widen tile addressing without re-portraying the cell.
     light_reach: ?LightReach = null,
+    /// The producer withdrew the chart (the report in the metadata, `source.cancelled`).
+    /// decodeFromMetadata fills it, and a compositor leaves such a chart out.
+    cancelled: bool = false,
 };
 
 /// Sector-figure reach summary carried beside "coverage" in the per-cell archive
@@ -66,6 +69,7 @@ pub fn fromCell(a: std.mem.Allocator, cell: *const s57.Cell, name: []const u8, b
         .band = band,
         .bbox = bboxOf(cov1),
         .cov1 = cov1,
+        .cancelled = cell.cancelled,
     };
 }
 
@@ -104,7 +108,11 @@ const Dto = struct {
 
 // The metadata object as far as this module cares: everything else (name, format,
 // vector_layers, scamin) is skipped via ignore_unknown_fields.
-const Envelope = struct { coverage: ?Dto = null, light_reach: ?LightReach = null };
+const Envelope = struct {
+    coverage: ?Dto = null,
+    light_reach: ?LightReach = null,
+    source: ?struct { cancelled: bool = false } = null,
+};
 
 /// Serialize `cov` to the JSON object embedded under the metadata's "coverage" key.
 /// Caller owns the returned bytes (allocated in `a`).
@@ -144,6 +152,7 @@ pub fn decodeFromMetadata(a: std.mem.Allocator, scratch: std.mem.Allocator, meta
         .cov1 = try fromWire(a, dto.cov1),
         .cov2 = try fromWire(a, dto.cov2),
         .light_reach = parsed.value.light_reach, // POD — safe past parsed.deinit()
+        .cancelled = if (parsed.value.source) |s| s.cancelled else false,
     };
 }
 

@@ -181,6 +181,9 @@ pub const PixelSurface = struct {
     /// Optional selection highlight painted over the finished raster (see
     /// ScreenHighlight); null for every normal render.
     highlight: ?ScreenHighlight = null,
+    /// Set for a view of one chart that its producer withdrew: the name of the chart,
+    /// or "". The finished picture gets stripes and a band, which no setting hides.
+    cancelled_chart: ?[]const u8 = null,
     /// The embedded label face; null only if the embedded TTF fails to parse.
     fnt: ?fontmod.Font = null,
     fnt_bold: ?fontmod.Font = null,
@@ -302,7 +305,9 @@ pub const PixelSurface = struct {
         self.cur = resolve.liveMeta(meta, self.settings);
         // Category / viewing-group / SCAMIN gates apply per feature; the
         // symbol-specific ISODGR01 case re-evaluates at drawSymbol (P3).
-        self.cur_visible = resolve.visible(meta, null, self.zoom, self.settings);
+        // A view of a cancelled chart draws its own stripes: see drawCancelled.
+        self.cur_visible = resolve.visible(meta, null, self.zoom, self.settings) and
+            !(meta.cancelled and self.cancelled_chart != null);
     }
 
     fn fillArea(ctx: *anyopaque, token: rs.ColorToken, rings: []const []const rs.TilePoint, depth: ?rs.DepthRange) rs.Error!void {
@@ -655,6 +660,58 @@ pub const PixelSurface = struct {
         };
     }
 
+    /// The band and the stripes over a chart that its producer withdrew. They are in
+    /// canvas pixels, so each part of the view has them at each zoom. The stripes are
+    /// partly clear, and the chart under them stays readable.
+    fn drawCancelled(self: *PixelSurface, canvas: cv.Canvas) !void {
+        const name = self.cancelled_chart orelse return;
+        const w: f32 = @floatFromInt(self.w_px);
+        const h: f32 = @floatFromInt(self.h_px);
+        const px: f32 = @floatCast(self.textDev());
+        const color = self.resolveColor("CHMGD");
+        // White is dim at dusk and at night, so the text has the color of the contour labels.
+        const ink = switch (self.palette) {
+            .day => self.resolveColor("CHWHT"),
+            .dusk => cv.Color{ .r = 0xdd, .g = 0xe7, .b = 0xec },
+            .night => cv.Color{ .r = 0xaa, .g = 0xb7, .b = 0xbf },
+        };
+        var clear = color;
+        clear.a = 150;
+        // The PDF canvas has no partly clear colors, so its stripes are thinner.
+        const width: f32 = if (self.output == .pdf) 1.5 else 3;
+        var c: f32 = 22 * px;
+        while (c < w + h) : (c += 44 * px) {
+            try canvas.strokePath(&.{&.{ .{ .x = 0, .y = c }, .{ .x = c, .y = 0 } }}, width * px, null, clear);
+        }
+
+        const texts = [_]struct { text: []const u8, size: f32, face: u32, y: f32 }{
+            .{ .text = "CANCELLED CHART", .size = 20, .face = 1, .y = 20 },
+            .{
+                .text = try std.fmt.allocPrint(self.a, "{s} is withdrawn. Do not use it to navigate.", .{if (name.len > 0) name else "The chart"}),
+                .size = 16,
+                .face = 0,
+                .y = 43,
+            },
+        };
+        var runs: [texts.len]?Op = @splat(null);
+        // The band is at most a third of the picture, and its text fits the width.
+        var fit: f32 = @min(1, h / (3 * 58 * px));
+        for (0..2) |pass| {
+            for (texts, &runs) |t, *run| {
+                const face = if (t.face == 1) &(self.fnt_bold orelse continue) else &(self.fnt orelse continue);
+                const n = self.ops.items.len;
+                try self.pushText(face, t.face, t.text, t.size * fit, "left", "middle", 0, 0, ink, false, 0, .{ .x = 14 * px * fit, .y = t.y * px * fit });
+                run.* = if (self.ops.items.len > n) self.ops.pop() else null;
+                if (pass == 0) if (run.*) |r| {
+                    fit = @min(fit, fit * (w - 14 * px * fit) / r.kind.text.bbox[2]);
+                };
+            }
+        }
+        const y = 58 * px * fit;
+        try canvas.fillPath(&.{&.{ .{ .x = 0, .y = 0 }, .{ .x = w, .y = 0 }, .{ .x = w, .y = y }, .{ .x = 0, .y = y } }}, color, .nonzero);
+        for (&runs) |*run| if (run.*) |*r| try canvas.drawGlyphRun(&r.kind.text.run);
+    }
+
     // Paint the selection HIGHLIGHT (if any) over the finished chart: a ring +
     // crosshair reticle at the feature's anchor and, for a line/area, a dashed
     // box around its extent. A hi-vis amber core over a near-black halo so it
@@ -755,6 +812,7 @@ pub const PixelSurface = struct {
                 // The isolated-feature thumbnail overrides this via bg_token.
                 rc.clear(self.resolveColor(self.bg_token orelse "NODTA"));
                 try self.paintOps(rc.asCanvas(), &kept);
+                try self.drawCancelled(rc.asCanvas());
                 try self.drawHighlight(rc.asCanvas());
                 return png.encodeRgba(out, rc.px, rc.w, rc.h);
             },
@@ -772,6 +830,7 @@ pub const PixelSurface = struct {
                 const bg_rings = [_][]const cv.Point{&bg};
                 try canvas.fillPath(&bg_rings, self.resolveColor(self.bg_token orelse "NODTA"), .nonzero);
                 try self.paintOps(canvas, &kept);
+                try self.drawCancelled(canvas);
                 try self.drawHighlight(canvas);
                 return pc.finish(out);
             },
@@ -790,6 +849,7 @@ pub const PixelSurface = struct {
                 const bg_rings = [_][]const cv.Point{&bg};
                 try canvas.fillPath(&bg_rings, self.resolveColor(self.bg_token orelse "NODTA"), .nonzero);
                 try self.paintOps(canvas, &kept);
+                try self.drawCancelled(canvas);
                 return out.alloc(u8, 0);
             },
         }

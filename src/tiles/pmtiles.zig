@@ -600,6 +600,9 @@ const InputTile = struct { z: u8, x: u32, y: u32, mvt: []const u8 };
 
 pub const WriteOptions = struct {
     metadata_json: []const u8 = "{}",
+    /// Write an archive of the metadata alone when there is no tile. Without it
+    /// `finishBytes` gives no bytes then.
+    without_tiles: bool = false,
     min_lon_e7: i32 = -1800000000,
     min_lat_e7: i32 = -850000000,
     max_lon_e7: i32 = 1800000000,
@@ -776,7 +779,7 @@ pub const StreamWriter = struct {
     /// `initFile`). The streaming CLI concatenates prefix + the data file instead.
     pub fn finishBytes(self: *StreamWriter, opts: WriteOptions) ![]u8 {
         std.debug.assert(self.sink == null); // a file-backed writer has no in-memory data
-        if (self.num_addressed == 0) return self.gpa.alloc(u8, 0);
+        if (self.num_addressed == 0 and !opts.without_tiles) return self.gpa.alloc(u8, 0);
         const pre = try self.prefix(self.gpa, opts);
         defer self.gpa.free(pre);
         const out = try self.gpa.alloc(u8, pre.len + self.data.items.len);

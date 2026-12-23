@@ -656,6 +656,7 @@ pub const TileSurface = struct {
             .lnam_refs = meta.lnam_refs,
             .band = meta.band,
             .masked = meta.masked,
+            .cancelled = meta.cancelled,
             .date_start = meta.date_start,
             .date_end = meta.date_end,
             .bnd = meta.bnd,
@@ -1205,6 +1206,7 @@ const Meta = struct {
     lnam: []const u8 = "",
     lnam_refs: []const u8 = "",
     band: u8 = 0, // NOAA band rank (0 finest … 5 coarsest)
+    cancelled: bool = false, // the stripes over a chart that its producer withdrew
     masked: bool = false, // S-52 §8.6.2 suppressed boundary piece (meta-bounds view only)
     date_start: []const u8 = "",
     date_end: []const u8 = "",
@@ -1559,6 +1561,7 @@ fn appendMeta(a: Allocator, props: *std.ArrayList(mvt.Prop), m: Meta) !void {
     // §8.6.2-suppressed boundary piece — present only on the meta-bounds extras,
     // so every normally-drawn feature's tile footprint is unchanged.
     if (m.masked) try props.append(a, .{ .key = "masked", .value = .{ .int = 1 } });
+    if (m.cancelled) try props.append(a, .{ .key = "cancelled", .value = .{ .int = 1 } });
     // Date-dependent display (S-52 §10.4.1.1): recurring iff a "--" month-day prefix.
     // The client compares MMDD (recurring) / YYYYMMDD (fixed) as text, so each date is
     // complete (completeDate).
@@ -3185,6 +3188,28 @@ fn emitPickArea(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize, geo: ?G
     try surf.endFeature();
 }
 
+/// The stripes over a chart that its producer withdrew: diagonal lines over the whole
+/// tile, 6 in each width of a tile, so that they meet in the next tile. They are
+/// under the point symbols and the text, and above the areas and most lines.
+fn emitCancelledStripes(a: Allocator, surf: rs.Surface) !void {
+    const per_tile = 6;
+    const extent: i32 = tile.EXTENT;
+    const lines = try a.alloc([]const mvt.Point, 2 * per_tile - 1);
+    for (lines, 1..) |*line, i| {
+        // The line x + y = c, from the lower left to the upper right.
+        const c: i32 = @divTrunc(@as(i32, @intCast(i)) * extent, per_tile);
+        const pts = try a.alloc(mvt.Point, 2);
+        const lo = @max(0, c - extent);
+        const hi = @min(extent, c);
+        pts[0] = .{ .x = lo, .y = c - lo };
+        pts[1] = .{ .x = hi, .y = c - hi };
+        line.* = pts;
+    }
+    try surf.beginFeature(&.{ .display_priority = 17, .display_category = 0, .cancelled = true });
+    try surf.strokeLine("CHMGD", 2, .solid, lines, null);
+    try surf.endFeature();
+}
+
 /// Append one cell's features for tile (z,x,y), driving the Surface interface:
 /// the S-101 portrayal path through processFeatureInstr, native S-52 fallbacks
 /// (SWPARE / NEWOBJ / M_NSYS / INFORM01 / QUESMRK1 / SOUNDG) through their emit*
@@ -3239,6 +3264,7 @@ fn appendCellFeatures(
         const k = @import("style").scaminGateK(max_abs_lat);
         break :blk k / @as(f64, @floatFromInt(@as(u64, 1) << @intCast(z))) / 2.0;
     } else 0;
+    if (cell.cancelled and opts.only_fi == null) try emitCancelledStripes(a, surf);
     for (cell.features, 0..) |f, fi| {
         // Isolated single-feature render (explore --kitty thumbnail): draw only
         // the requested feature, skip the rest of the cell.

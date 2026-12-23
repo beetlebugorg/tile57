@@ -56,7 +56,7 @@ The library writes these lines to standard error. A C host gets the same lines. 
 | Line | Cause | Fix |
 |---|---|---|
 | `UPDATE NOT USED FILE: REASON` | The update is not in the chart. The chart stays at the last update before it. The reason names the cause, such as `the update is missing` or `the update is for another edition of the chart`. | Get the file that is missing, or the new edition of the chart. |
-| `CHART CANCELLED NAME: the producer withdrew the chart` | An update with edition 0 cancels the chart. The features are the last ones that it had. | Remove the chart, and get the charts that replace it. |
+| `CHART CANCELLED NAME: the producer withdrew the chart` | An update with edition 0 cancels the chart. The features are the last ones that it had. A library leaves the chart out. | Remove the chart, and get the charts that replace it. |
 | `CHART CUT NAME: N records are missing` | The file ends before its last record. | Download the chart again. |
 | `CHART LOST NAME: the file could not be read` | The program cannot read the file. | Check the file and its permissions. |
 | `CHART LOST NAME: catalogue CRC is X, file is Y`, `the file does not match the CRC of the catalogue` | The bytes of the file do not agree with the CRC of `CATALOG.031`. The file is damaged, or it is not the file of the catalogue. | Download the chart again. |

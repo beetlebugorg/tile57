@@ -346,3 +346,113 @@ test "a cancelled chart keeps its features, and says that it is withdrawn" {
         try testing.expect(try hasObstruction(c, 1));
     }
 }
+
+/// The view of `png`, with each switch of the mariner off.
+fn quiet(c: *Chart) ![]u8 {
+    const settings: tile57.Mariner = .{ .display_base = false, .display_standard = false, .display_other = false, .show_overscale = false };
+    return c.renderView(-76.45, 38.95, 14, 256, 256, .day, &settings, .png, null);
+}
+
+/// True when the tile under the view of `png` has the stripes of a cancelled chart.
+fn striped(a: std.mem.Allocator, c: *Chart) !bool {
+    const bytes = (try c.pmtilesReader().?.getTile(a, 14, 4712, 6264)) orelse return error.NoTile;
+    return std.mem.indexOf(u8, bytes, "cancelled") != null;
+}
+
+test "a cancelled chart by itself has a band and stripes that no setting hides" {
+    const io = testIo();
+    for ([_]bool{ false, true }) |native| {
+        var f = Folder.init(native);
+        defer f.deinit();
+        const a = f.arena.allocator();
+        try f.write("good", &.{1});
+        try f.write("gone", &.{1});
+        const id: tc.Id = .{ .edition = "0", .update = 2 };
+        try tc.write(io, f.tmp.dir, &.{.{ .name = "gone/TS5TEST1.002", .data = if (native) try tc.s101Update(a, id, .none) else try tc.s57Update(a, id, .none) }});
+        var views: [2][2][]u8 = undefined;
+        for ([_][]const u8{ "good/TS5TEST1.000", "gone/TS5TEST1.000" }, &views, 0..) |name, *v, gone| {
+            const path = try f.path(name);
+            const live = try Chart.openFile(io, path, null);
+            defer live.deinit();
+            const archive = (try tile57.bake.chartBytes(path, null)) orelse return error.NoArchive;
+            defer tile57.freeBytes(archive);
+            const baked = try Chart.openBytes(archive, .pmtiles, null);
+            defer baked.deinit();
+            try testing.expectEqual(gone == 1, try striped(a, baked));
+            for ([_]*Chart{ live, baked }, v) |c, *view| {
+                const p = try quiet(c);
+                defer tile57.freeBytes(p);
+                view.* = try a.dupe(u8, p);
+            }
+        }
+        // The chart itself is off in each view, so the two sources give one picture.
+        try testing.expectEqualSlices(u8, views[0][0], views[0][1]);
+        try testing.expectEqualSlices(u8, views[1][0], views[1][1]);
+        try testing.expect(!std.mem.eql(u8, views[0][0], views[1][0]));
+    }
+}
+
+test "a library leaves a cancelled chart out, and each older copy of it" {
+    const io = testIo();
+    var f = Folder.init(false);
+    defer f.deinit();
+    const a = f.arena.allocator();
+    try f.write("in/A", &.{1});
+    try f.write("in/B", &.{1});
+    try tc.write(io, f.tmp.dir, &.{.{ .name = "in/B/TS5TEST1.002", .data = try tc.s57Update(a, .{ .edition = "0", .update = 2 }, .none) }});
+    const out = try f.path("out");
+    try testing.expectEqual(@as(usize, 2), try tile57.bake.tree(io, try f.path("in"), out, null, 1, null, null, null));
+    const good = try f.path("out/A/TS5TEST1.pmtiles");
+    const gone = try f.path("out/B/TS5TEST1.pmtiles");
+
+    const Source = tile57.compose.ComposeSource;
+    const alone = (try Source.openFiles(io, testing.allocator, &.{good}, null)) orelse return error.NoChart;
+    alone.deinit();
+    for ([_][]const []const u8{ &.{gone}, &.{ good, gone }, &.{ gone, good } }) |paths| {
+        try testing.expectEqual(null, try Source.openFiles(io, testing.allocator, paths, null));
+        // The same over open charts.
+        var charts: [2]*Chart = undefined;
+        var archives: [2]tile57.compose.ChartArchive = undefined;
+        for (paths, 0..) |p, i| {
+            charts[i] = try Chart.openFile(io, p, null);
+            archives[i] = .{ .reader = charts[i].pmtilesReader().?, .cov = charts[i].decodedCoverage().? };
+        }
+        defer for (charts[0..paths.len]) |c| c.deinit();
+        try testing.expectEqual(null, try Source.open(testing.allocator, archives[0..paths.len], null));
+        // A newer chart with the same name is a new chart.
+        if (paths.len == 2) {
+            for (&archives) |*ar| if (!ar.cov.cancelled) {
+                ar.cov.date = "29990101";
+            };
+            const again = (try Source.open(testing.allocator, &archives, null)) orelse return error.NoChart;
+            defer again.deinit();
+            try testing.expectEqual(@as(usize, 1), again.readers.len);
+        }
+    }
+}
+
+test "the bake of a chart that is only a cancellation takes the place of the old archive" {
+    const io = testIo();
+    var f = Folder.init(false);
+    defer f.deinit();
+    const a = f.arena.allocator();
+    try f.write("in/A", &.{});
+    const in = try f.path("in");
+    const out = try f.path("out");
+    try testing.expectEqual(@as(usize, 1), try tile57.bake.tree(io, in, out, null, 1, null, null, null));
+    try std.Io.sleep(io, .fromMilliseconds(50), .awake); // past the step of the file times
+    try tc.write(io, f.tmp.dir, &.{.{ .name = "in/A/TS5TEST1.000", .data = try tc.s57Empty(a, .{ .edition = "0" }) }});
+    try testing.expectEqual(@as(usize, 1), try tile57.bake.tree(io, in, out, null, 1, null, null, null));
+    const path = try f.path("out/A/TS5TEST1.pmtiles");
+    const c = try Chart.openFile(io, path, null);
+    defer c.deinit();
+    try testing.expect((try one(a, c)).cancelled);
+    try testing.expectEqual(null, try tile57.compose.ComposeSource.openFiles(io, testing.allocator, &.{path}, null));
+    const view = try png(c);
+    defer tile57.freeBytes(view);
+    const live = try Chart.openFile(io, try f.path("in/A/TS5TEST1.000"), null);
+    defer live.deinit();
+    const same = try png(live);
+    defer tile57.freeBytes(same);
+    try testing.expectEqualSlices(u8, same, view);
+}

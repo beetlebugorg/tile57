@@ -80,6 +80,7 @@ fn metaFromProps(props: []const mvt.Prop) rs.FeatureMeta {
         .pts = propInt(props, "pts", 2),
         .sect = propInt(props, "sect", 2),
         .masked = propInt(props, "masked", 0) != 0,
+        .cancelled = propInt(props, "cancelled", 0) != 0,
         .date_start = propStr(props, "date_start"),
         .date_end = propStr(props, "date_end"),
         .zone = if (propOf(props, "zone_lo") != null or propOf(props, "zone_hi") != null) .{

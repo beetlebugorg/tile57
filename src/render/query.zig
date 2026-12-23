@@ -134,7 +134,7 @@ pub const QuerySurface = struct {
         self.parts = .{};
         // Only report what the view actually shows: apply the same SCAMIN cull the
         // renderer does, so a zoomed-out click doesn't return finer-scale features.
-        self.visible = (self.ignore_scamin or self.scaminShows(meta.scamin)) and
+        self.visible = !meta.cancelled and (self.ignore_scamin or self.scaminShows(meta.scamin)) and
             !(meta.masked and self.safety_contour != null);
     }
     fn scaminShows(self: *const QuerySurface, scamin: ?i64) bool {

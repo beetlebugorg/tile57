@@ -39,7 +39,7 @@ One part of native S-101 is not complete:
 
 ## Updates
 
-A chart that its producer cancels keeps its last features. The report of the open and the line `CHART CANCELLED` say that it is withdrawn, and the host decides whether to show it. An update states its edition, so an update of an older edition in the folder does not apply.
+A chart that its producer cancels keeps its last features. The report of the open and the line `CHART CANCELLED` say that it is withdrawn. The compositor leaves such a chart out, with each copy of it that is not newer. A view of the chart by itself has a band with "CANCELLED CHART" and stripes over the chart, and no setting hides them. The tiles have the stripes and not the band: a host that draws from tiles, or with the surface or GPU calls, reads `cancelled` in the report and shows its own message. An archive from an earlier version of tile57 can have no mark of the cancellation, so bake the chart again. An update states its edition, so an update of an older edition in the folder does not apply.
 
 A file that is cut between two records opens with the records that it has. The report gives the count of the records that are missing.
 

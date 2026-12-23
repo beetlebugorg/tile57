@@ -671,7 +671,8 @@ pub const ComposeSource = struct {
     /// is common, and everything above it — clip a feature or stack a picture,
     /// portray or not — is not. Set at open and never changed.
     kind: Kind = .vector,
-    /// Charts handed to the open that embed no usable coverage. They own no
+    /// Charts handed to the open that embed no usable coverage, or that their
+    /// producer withdrew. They own no
     /// ground, so they are absent from every composed tile, and the open
     /// succeeds without them.
     skipped: u32 = 0,
@@ -929,6 +930,7 @@ fn openSourceFiles(io: std.Io, gpa: std.mem.Allocator, paths: []const []const u8
     // is not a degraded chart, it is nonsense.
     var kind: ?Kind = null;
     var wrong_kind: usize = 0;
+    var withdrawn = std.ArrayList(Withdrawn).empty;
     for (paths) |path| {
         var f = std.Io.Dir.cwd().openFile(io, path, .{}) catch continue;
         const st = f.stat(io) catch {
@@ -966,6 +968,12 @@ fn openSourceFiles(io: std.Io, gpa: std.mem.Allocator, paths: []const []const u8
             filemap.unmap(map);
             continue;
         };
+        if (cc.cancelled) {
+            try withdrawn.append(a, .{ .name = cc.name, .date = cc.date });
+            rp.deinit();
+            filemap.unmap(map);
+            continue;
+        }
         const k = kindOf(rp);
         if (kind == null) kind = k;
         if (kind != k) {
@@ -978,6 +986,22 @@ fn openSourceFiles(io: std.Io, gpa: std.mem.Allocator, paths: []const []const u8
         try readers.append(a, rp);
         try shims.append(a, .{ .name = cc.name, .date = cc.date, .cscl = cc.cscl, .coverage = cc.cov1, .bounds = covDegBounds(cc), .light_reach = cc.light_reach });
     }
+    var kept: usize = 0;
+    for (readers.items, maps.items, shims.items) |r, m, s| {
+        if (Withdrawn.has(withdrawn.items, s.name, s.date)) {
+            r.deinit();
+            filemap.unmap(m);
+            continue;
+        }
+        readers.items[kept] = r;
+        maps.items[kept] = m;
+        shims.items[kept] = s;
+        kept += 1;
+    }
+    readers.shrinkRetainingCapacity(kept);
+    maps.shrinkRetainingCapacity(kept);
+    shims.shrinkRetainingCapacity(kept);
+    noteWithdrawn(withdrawn.items);
     if (readers.items.len == 0) {
         src.arena.deinit();
         gpa.destroy(src);
@@ -987,6 +1011,21 @@ fn openSourceFiles(io: std.Io, gpa: std.mem.Allocator, paths: []const []const u8
     src.kind = kind orelse .vector;
     return try finishOpen(gpa, src, readers.items, maps.items, shims.items, load_partition, true);
 }
+
+/// A chart that its producer withdrew. A compositor leaves it out, and each copy of
+/// the same chart that is not newer: a library can hold the chart in two folders,
+/// with the cancellation in one of them.
+const Withdrawn = struct {
+    name: []const u8,
+    date: []const u8,
+
+    fn has(list: []const Withdrawn, name: []const u8, date: []const u8) bool {
+        for (list) |w| {
+            if (std.mem.eql(u8, w.name, name) and std.mem.order(u8, date, w.date) != .gt) return true;
+        }
+        return false;
+    }
+};
 
 /// One already-open per-cell archive for a compositor to compose over: the archive's
 /// PMTiles reader plus the per-cell coverage embedded in its metadata. The compositor
@@ -1012,6 +1051,10 @@ fn openSourceRasters(gpa: std.mem.Allocator, archives: []const ChartArchive, loa
     return openBorrowed(gpa, archives, load_partition, .raster);
 }
 
+fn noteWithdrawn(list: []const Withdrawn) void {
+    for (list) |w| note("CHART CANCELLED {s}: the producer withdrew the chart, and the library leaves it out\n", .{w.name});
+}
+
 fn openBorrowed(gpa: std.mem.Allocator, archives: []const ChartArchive, load_partition: ?[]const u8, kind: Kind) !?*ComposeSource {
     const src = try gpa.create(ComposeSource);
     src.* = .{ .gpa = gpa, .arena = std.heap.ArenaAllocator.init(gpa), .maps = &.{}, .readers = &.{}, .part = undefined, .minz = 0, .maxz = 0, .loop_max = 0, .bounds = .{ 0, 0, 0, 0 } };
@@ -1022,13 +1065,19 @@ fn openBorrowed(gpa: std.mem.Allocator, archives: []const ChartArchive, load_par
     const a = src.arena.allocator();
     var readers = std.ArrayList(*pmtiles.Reader).empty;
     var shims = std.ArrayList(LoadedCov).empty;
+    var withdrawn = std.ArrayList(Withdrawn).empty;
+    for (archives) |ar| {
+        if (ar.cov.cancelled) try withdrawn.append(a, .{ .name = ar.cov.name, .date = ar.cov.date });
+    }
+    noteWithdrawn(withdrawn.items);
     for (archives) |ar| {
         // A caller that hands a picture archive to a vector compositor (or the
         // reverse) has made a category error, not a recoverable one: the tiles
         // would be decoded as a format they are not. Say so rather than
         // composing nonsense.
         if (kindOf(ar.reader) != kind) return error.MixedChartKinds;
-        if (ar.cov.cov1.len == 0) continue;
+        if (ar.cov.cov1.len == 0 or ar.cov.cancelled) continue;
+        if (Withdrawn.has(withdrawn.items, ar.cov.name, ar.cov.date)) continue;
         try readers.append(a, ar.reader);
         try shims.append(a, .{ .name = ar.cov.name, .date = ar.cov.date, .cscl = ar.cov.cscl, .coverage = ar.cov.cov1, .bounds = covDegBounds(ar.cov), .light_reach = ar.cov.light_reach });
     }
