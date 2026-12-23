@@ -30,6 +30,7 @@ const symins = @import("symins.zig"); // SYMINS02 native fallback (NEWOBJ produc
 
 // Light-sector reach (scene/lightreach.zig), re-exported so chart + bake_enc keep
 // reaching it through the scene module.
+pub const shared_edges = @import("shared_edges.zig"); // S-52 10.3.4.1: one line on a shared edge
 const lightreach = @import("lightreach.zig");
 pub const LightReach = lightreach.LightReach;
 pub const collectLightReach = lightreach.collectLightReach;
@@ -469,6 +470,8 @@ pub const CellOpts = struct {
     light_range_m: f64 = 0,
     /// The results of the danger rules (see CellRef.dangers).
     dangers: ?[]const s57.danger.Entry = null,
+    /// The lines that a line of higher priority hides in part (see CellRef.line_cuts).
+    line_cuts: ?*const shared_edges.Cuts = null,
     /// The result that the marks of this pass belong to. Null when the feature
     /// has one pass for each setting.
     danger: ?rs.Danger = null,
@@ -2153,7 +2156,7 @@ fn appendDepthVals(a: Allocator, props: *std.ArrayList(mvt.Prop), f: s57.Feature
 /// clipping/simplification, anchoring — so surfaces only ever see draw calls.
 /// The cursor-pick report's class name for a feature. A native S-101 cell serves
 /// its S-101 class; an S-57 cell serves the S-57 acronym.
-fn pickClass(cell: s57.Cell, f: s57.Feature, fi: usize) []const u8 {
+pub fn pickClass(cell: s57.Cell, f: s57.Feature, fi: usize) []const u8 {
     if (cell.native) return if (cell.pick_class) |pc| (if (fi < pc.len) pc[fi] else "") else "";
     return catalogue.acronymByObjl(f.objl) orelse "";
 }
@@ -2409,8 +2412,13 @@ fn processFeatureParsed(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize,
 
     const force_dash = !quaposSolidClass(f.objl) and s57.isLowAccuracyQuapos(cell.featureQuapos(f));
 
-    if (!opts.suppress_lines) for (p.lines) |ln| {
+    if (!opts.suppress_lines) for (p.lines, 0..) |ln, li| {
         const lmeta = painted(fmeta, ln.paint);
+        if (opts.line_cuts) |cuts| if (cuts.get(.{ .feature = @intCast(fi), .line = @intCast(li), .plain = bnd == 0 })) |kept| {
+            const solid = std.mem.eql(u8, ln.style, "solid") and (ln.edges.len > 0 or !force_dash);
+            try emitCutLine(a, kept, ln, solid, lmeta, valdco, z, x, y, tb, box, opts, surf);
+            continue;
+        };
         if (ln.edges.len > 0) {
             try emitEdgeLine(a, cell, f, ln, lmeta, valdco, z, x, y, tb, box, opts, surf);
             continue;
@@ -2536,6 +2544,31 @@ fn emitEdgeLine(a: Allocator, cell: s57.Cell, f: s57.Feature, ln: instructions.L
     }
     const parts = if (opts.cover_clip) |cc| clipRunsOutsideCover(a, proj.items, cc) else proj.items;
     const dash: rs.Dash = if (std.mem.eql(u8, ln.style, "solid")) .solid else .dashed;
+    try linestyle.drawPlainLine(a, parts, ln.color, ln.width, dash, box, opts.detail, &fmeta, valdco, surf);
+}
+
+/// The parts of a line that no line of higher priority hides (shared_edges.zig).
+fn emitCutLine(a: Allocator, kept: s57.DrawnBoundary, ln: instructions.Line, solid: bool, fmeta: rs.FeatureMeta, valdco: ?f64, z: u8, x: u32, y: u32, tb: [4]f64, box: tile.Box, opts: CellOpts, surf: rs.Surface) !void {
+    const complex = if (std.mem.eql(u8, ln.style, "solid")) null else linestyle.lookup(ln.style);
+    var geo = std.ArrayList([]s57.LonLat).empty;
+    var proj = std.ArrayList([]const mvt.Point).empty;
+    for (kept.parts, kept.world) |part, world| {
+        if (!overlaps(geomBounds(part), tb)) continue;
+        if (complex != null) {
+            try geo.append(a, part);
+            continue;
+        }
+        const pts = try a.alloc(mvt.Point, world.len);
+        for (world, pts) |w, *q| q.* = tile.worldToTile(w, z, x, y, tile.EXTENT);
+        try proj.append(a, pts);
+    }
+    if (complex) |info| {
+        const parts = if (opts.cover_clip) |cc| clipGeoPartsOutsideCover(a, geo.items, cc, z, x, y) else geo.items;
+        return linestyle.drawComplexLine(a, parts, info, ln.style, ln.color, !opts.suppress_points, z, x, y, box, &fmeta, surf);
+    }
+    const parts = if (opts.cover_clip) |cc| clipRunsOutsideCover(a, proj.items, cc) else proj.items;
+    // As emitEdgeLine for a line on edges, and as the plain stroke for the others.
+    const dash: rs.Dash = if (solid) .solid else if (ln.edges.len > 0 or std.mem.eql(u8, ln.style, "solid")) .dashed else rs.Dash.named(ln.style);
     try linestyle.drawPlainLine(a, parts, ln.color, ln.width, dash, box, opts.detail, &fmeta, valdco, surf);
 }
 
@@ -2888,6 +2921,10 @@ pub const CellRef = struct {
     /// The results of the danger rules by feature index (s57.danger). Null when
     /// `portrayal` is for the settings of the mariner.
     dangers: ?[]const s57.danger.Entry = null,
+    /// The parts that stay of each line with a shared edge under a line of
+    /// higher priority, from `portrayal` and `portrayal_plain`
+    /// (shared_edges.build). Null draws each line in full.
+    line_cuts: ?*const shared_edges.Cuts = null,
     /// Isolated single-feature render (see CellOpts.only_fi): portray ONLY the
     /// feature at this index. null = the normal whole-cell pass.
     only_fi: ?usize = null,
@@ -2931,6 +2968,7 @@ pub fn encodeTile(scratch: Allocator, out: Allocator, cells: []const CellRef, z:
             .feature_links = cr.feature_links,
             .light_range_m = cr.light_range_m,
             .dangers = cr.dangers,
+            .line_cuts = cr.line_cuts,
             .only_fi = cr.only_fi,
         };
         try appendCellFeatures(a, surf, &mvt_surf, opts, cr.cell, cr.portrayal, cr.portrayal_plain, cr.portrayal_simplified, cr.portrayal_lights, cr.portrayal_national, cr.geo, cr.geo_world, cr.feat_bbox, z, x, y, tb, box);
@@ -2994,6 +3032,7 @@ pub fn appendTile(surf: rs.Surface, scratch: Allocator, cells: []const CellRef, 
             .feature_links = cr.feature_links,
             .light_range_m = cr.light_range_m,
             .dangers = cr.dangers,
+            .line_cuts = cr.line_cuts,
             .only_fi = cr.only_fi,
         };
         try appendCellFeatures(scratch, surf, null, opts, cr.cell, cr.portrayal, cr.portrayal_plain, cr.portrayal_simplified, cr.portrayal_lights, cr.portrayal_national, cr.geo, cr.geo_world, cr.feat_bbox, z, x, y, tb, box);

@@ -110,6 +110,8 @@ const ChartH = struct {
     ctx: tile57.portray.Context = .{},
     /// The portrayal for `ctx`, by feature index. Null after a change of ctx.
     portrayal: ?[]const ?[]const u8 = null,
+    /// The lines of `portrayal` that another line hides in part.
+    line_cuts: ?tile57.scene.shared_edges.Cuts = null,
     /// The chart for `png` and `query`. A cell opens it at the first use.
     chart: ?*tile57.Chart = null,
     /// The open compositors that hold this chart.
@@ -404,6 +406,7 @@ fn portrayal(it: *Interp, h: *ChartH, cell: *s57.Cell) Error![]const ?[]const u8
     const p = tile57.portray.cell(h.arena.allocator(), cell, if (std.c.getenv("TILE57_S101_RULES")) |d| std.mem.span(d) else "", h.ctx) catch |e|
         return it.failCode("TILE57 RENDER", "the portrayal failed: {s}", .{@errorName(e)});
     h.portrayal = p;
+    h.line_cuts = tile57.scene.shared_edges.build(h.arena.allocator(), cell, .{ .base = p }) catch null;
     return p;
 }
 
@@ -652,6 +655,7 @@ fn cmdChart(it: *Interp, argv: []const Value, _: ?*Cmd) Error!Value {
             ctx.preferred_language = try h.arena.allocator().dupeSentinel(u8, ctx.preferred_language, 0);
             h.ctx = ctx;
             h.portrayal = null;
+            h.line_cuts = null;
         }
         return dictOf(it, tile57.portray.Context, h.ctx);
     }
@@ -706,7 +710,7 @@ fn cmdChart(it: *Interp, argv: []const Value, _: ?*Cmd) Error!Value {
         const hits = c.queryFeaturesWith(it.alloc(), lon, lat, zoom, .{
             .ignore_scamin = h.ctx.ignore_scale_minimum,
             .map = map,
-            .view = .{ .streams = streams, .safety_contour = h.ctx.safety_contour },
+            .view = .{ .streams = streams, .safety_contour = h.ctx.safety_contour, .line_cuts = if (h.line_cuts) |*lc| lc else null },
         }) catch |e|
             return it.failCode("TILE57 RENDER", "the query failed: {s}", .{@errorName(e)});
         if (op[0] == 'd') return display.items(it, cell, streams, hits, h.ctx, official);
