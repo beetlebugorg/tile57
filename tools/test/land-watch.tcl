@@ -50,6 +50,16 @@ set code [land::watched {perl -e '$e = time + 6; 1 while time < $e'
     perl -e 'for (1 .. 8) {$t = (times)[0]; 1 while (times)[0] < $t + 0.2; select(undef, undef, undef, 0.8)}'} $log]
 check "busy: after a process with much CPU time ended" $code 0
 
+# A check of many short processes that work: ps counts whole seconds on
+# Linux and leaves out the processes that ended, so it looked idle there.
+set code [land::watched {end=$(($(date +%s) + 8)); while [ $(date +%s) -lt $end ]; do perl -e '1 for 1 .. 200000'; done; exit 0} $log]
+check "busy: many short processes" $code 0
+
+# A sleeping loop with a little CPU time is idle.
+set t0 [clock seconds]
+set code [land::watched {while true; do sleep 0.2; done} $log]
+check "idle: a loop with sleep" [list $code [expr {[clock seconds] - $t0 < 30}]] {1 1}
+
 # A group of a stopped land: ended only when the start time is the same.
 proc group {} {
     set ch [open |[list perl -e {setpgrp(0, 0); exec @ARGV or die} sleep 60] r]

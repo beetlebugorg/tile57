@@ -400,9 +400,24 @@ proc land::idleLimit {} {
     return 600
 }
 
-# The CPU seconds of the processes of the group PGID, from ps: the form
-# of the time is [[DD-]HH:]MM:SS[.CC] on Linux and on macOS.
+# The CPU seconds of the processes of the group PGID. On Linux from
+# /proc: the kernel counts in hundredths, with the time of the children
+# that ended (cutime, cstime); ps counts whole seconds there and leaves
+# them out, so a check of many short processes looked idle. Elsewhere
+# from ps: the form of the time is [[DD-]HH:]MM:SS[.CC]. -1 when neither
+# works.
 proc land::groupCpu {pgid} {
+    if {[file exists /proc/self/stat]} {
+        set ticks 0
+        foreach stat [glob -nocomplain -directory /proc {[0-9]*/stat}] {
+            if {[catch {set f [open $stat]; set line [read $f]; close $f}]} continue
+            # The name of the process can have spaces: read after its ")".
+            set v [string range $line [string last ")" $line]+2 end]
+            if {[lindex $v 2] ne $pgid} continue
+            foreach i {11 12 13 14} {incr ticks [lindex $v $i]}
+        }
+        return [expr {$ticks / 100.0}]
+    }
     set sum 0
     if {[catch {exec ps -A -o pgid= -o time=} lines]} {return -1}
     foreach line [split $lines \n] {
@@ -436,7 +451,12 @@ proc land::stopGroup {pgid} {
 # LOG. Without perl and ps (Windows), the check runs as before.
 proc land::watched {script log} {
     if {[auto_execok perl] eq "" || [groupCpu 0] < 0 || $::tcl_platform(platform) eq "windows"} {
-        return [catch {exec sh -c $script}]
+        set code [catch {exec sh -c $script}]
+        if {$::tcl_platform(platform) ne "windows"} {
+            # Say it: a check with no watch looks like a check with one.
+            set f [open $log a]; puts $f "land: no watch of this check (no perl, or no CPU time from /proc or ps)"; close $f
+        }
+        return $code
     }
     set pf [file join [file dirname $log] check.pgid]
     stale $pf
@@ -457,8 +477,10 @@ proc land::watched {script log} {
         if {[clock seconds] - $since < 30 && $idle >= 30} continue
         set now [groupCpu $pgid]
         # The sum is of the processes that live now, so it falls when a
-        # compiler ends: each change is work.
-        if {$now != $last} {
+        # compiler ends: each change is work, of at least a tenth of the
+        # limit and at most 1 s of CPU time since the last work, so a loop
+        # with sleep in it still looks idle.
+        if {abs($now - $last) >= min(1.0, $idle / 10.0)} {
             set last $now
             set since [clock seconds]
         } elseif {[clock seconds] - $since >= $idle} {
