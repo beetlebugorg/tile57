@@ -223,10 +223,10 @@ pub fn run(io: std.Io, a: std.mem.Allocator, args: []const [:0]const u8, output:
 
     const zoom: f64 = if (view) |v| v.zoom else @floatFromInt(z);
     var ps = if (view != null) blk: {
-        // 512-and-up outputs read as @2x (the CSS baseline is 256/tile).
-        const dpr: f32 = if (@min(size_w, size_h) >= 512) 2 else 1;
-        const zi = @round(zoom);
-        const pt = 256.0 * std.math.pow(f64, 2.0, zoom - zi) * dpr;
+        // A tile is 256 px wide at a whole zoom, as in the views of
+        // src/chart.zig. So the ground of a pixel depends only on the zoom:
+        // not on the size of the picture, and not on the kind of the source.
+        const pt = 256.0 * std.math.pow(f64, 2.0, zoom - @round(zoom));
         break :blk render.pixel.PixelSurface.initView(a, &colors, palette, &settings, zoom, size_w, size_h, @floatCast(pt), engine.tile.EXTENT);
     } else render.pixel.PixelSurface.init(a, &colors, palette, &settings, zoom, size_w, engine.tile.EXTENT);
 

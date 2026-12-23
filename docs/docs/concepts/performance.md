@@ -21,7 +21,7 @@ The measurements below are on a desktop computer with a 4-core, 8-thread x86-64 
 | One composed tile (z14) | `tile57 compose-tile out 14 4711 6263` | 7 ms in the program, 0.01 s for the run | 12 MB |
 | 16 composed tiles | `tile57 compose-tile out 14 4711 6263 --bench 4` | 2.5 ms for each tile | 22 MB |
 | A view of the baked library, 1600×1200 PNG | `tile57 png out --view -76.48,38.974,15 --size 1600x1200` | 0.8 s | 62 MB |
-| The same view from the raw chart | `tile57 png US5MD1MC.000 --view ...` | 1.1 s | 234 MB |
+| The same view from the raw chart | `tile57 png US5MD1MC.000 --view ...` | 1.7 s | 730 MB |
 | The same view as a PDF | `tile57 pdf out --view ...` | 0.14 s | 63 MB |
 
 The bake of three runs took 1.18 s to 1.30 s. The archive is 1.4 MB.

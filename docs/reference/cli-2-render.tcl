@@ -13,7 +13,7 @@ command {tile57 png} {
         - For an archive, the renderer replays the baked tiles.
         - For a folder, the compositor opens each `*.pmtiles` file below the folder and renders the composed view of all charts. A folder needs `--view`.
 
-        With Z X Y, the command renders one tile. With `--view`, it renders a view at any center, at a fractional zoom, at any size. `tile57 renderpng` is the same command.
+        With Z X Y, the command renders one tile. With `--view`, it renders a view at any center, at a fractional zoom, at any size. The world is 256 × 2^ZOOM pixels wide, for each source and each size of the image. `tile57 renderpng` is the same command.
     }
     argument SOURCE { summary {A chart (`.000`), a baked archive (`.pmtiles`), or a folder of baked archives.} }
     argument {Z X Y} { summary {The address of the tile to render.} }

@@ -12,7 +12,7 @@ S-57 ENC charts with their updates, native S-101 charts, BSB/KAP raster sheets, 
 
 ## Must I bake a chart before I render it?
 
-No, but a bake makes the renders faster and smaller. `tile57 png` and `tile57 pdf` accept a `.000` file. On the sample chart, a 1600×1200 PNG from the `.000` file needs 1.1 s and 234 MB. The same PNG from the archive needs 0.8 s and 62 MB ([Memory and speed](concepts/performance.md)). A compositor, a MapLibre map, and `tile57 ascii` need the archives.
+No, but a bake makes the renders faster and smaller. `tile57 png` and `tile57 pdf` accept a `.000` file. On the sample chart, a 1600×1200 PNG from the `.000` file needs 1.7 s and 730 MB. The same PNG from the archive needs 0.8 s and 62 MB ([Memory and speed](concepts/performance.md)). A compositor, a MapLibre map, and `tile57 ascii` need the archives.
 
 ## Why does a second `tile57 bake` take the same time as the first?
 
