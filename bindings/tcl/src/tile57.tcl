@@ -37,8 +37,8 @@
 #                                     ;# a cell: what they draw, in drawing
 #                                     ;# order. OFFICIAL is the setting
 #                                     ;# official_text of the mariner: dicts of kind, id, color,
-#                                     ;# viewing_group, priority, plane, class,
-#                                     ;# feature
+#                                     ;# viewing_group, viewing_groups, priority,
+#                                     ;# plane, class, feature
 #   $c id                             ;# the number of the chart
 #   $c close                          ;# an error while a compositor holds it
 #

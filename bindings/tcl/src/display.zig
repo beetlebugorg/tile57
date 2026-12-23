@@ -1,6 +1,6 @@
 //! The display items at a point of a cell: `$c display LON LAT ZOOM`. Each
-//! item is a dict with the keys kind, id, color, viewing_group, priority,
-//! plane, class, and feature (the index).
+//! item is a dict with the keys kind, id, color, viewing_group, viewing_groups,
+//! priority, plane, class, and feature (the index).
 //!
 //! The items come from the instruction stream of each feature that the view
 //! shows at the point, with the settings of the chart. At an edge of an area,
@@ -119,11 +119,13 @@ pub fn items(it: *Interp, cell: *const s57.Cell, streams: []const ?[]const u8, h
         const class = try binding.classOf(it, cell, fi);
         if (f.objl == binding.objl_soundg) {
             // No rule portrays SOUNDG: the view draws its depths by itself.
+            const group: []const u8 = if (hit.vg == 0) "" else try std.fmt.allocPrint(l.a, "{d}", .{hit.vg});
             const like = Item{
                 .kind = .symbol,
                 .id = "",
                 .color = "",
-                .viewing_group = if (hit.vg == 0) "" else try std.fmt.allocPrint(l.a, "{d}", .{hit.vg}),
+                .viewing_group = group,
+                .viewing_groups = group,
                 .priority = std.math.lossyCast(i32, hit.display_priority),
                 .plane = if (hit.display_plane == 0) "UnderRadar" else "OverRadar",
                 .instruction = 0,
@@ -139,14 +141,15 @@ pub fn items(it: *Interp, cell: *const s57.Cell, streams: []const ?[]const u8, h
     std.mem.sort(Row, l.rows.items, {}, Row.before);
     const out = try l.a.alloc(Value, l.rows.items.len);
     for (l.rows.items, out) |r, *o| o.* = try binding.listVal(it, &.{
-        try binding.strVal(it, "kind"),          try binding.strVal(it, @tagName(r.item.kind)),
-        try binding.strVal(it, "id"),            try binding.strVal(it, r.item.id),
-        try binding.strVal(it, "color"),         try binding.strVal(it, r.item.color),
-        try binding.strVal(it, "viewing_group"), try binding.strVal(it, r.item.viewing_group),
-        try binding.strVal(it, "priority"),      .{ .int = r.item.priority },
-        try binding.strVal(it, "plane"),         try binding.strVal(it, r.item.plane),
-        try binding.strVal(it, "class"),         try binding.strVal(it, r.class),
-        try binding.strVal(it, "feature"),       .{ .int = r.feature },
+        try binding.strVal(it, "kind"),           try binding.strVal(it, @tagName(r.item.kind)),
+        try binding.strVal(it, "id"),             try binding.strVal(it, r.item.id),
+        try binding.strVal(it, "color"),          try binding.strVal(it, r.item.color),
+        try binding.strVal(it, "viewing_group"),  try binding.strVal(it, r.item.viewing_group),
+        try binding.strVal(it, "viewing_groups"), try binding.strVal(it, r.item.viewing_groups),
+        try binding.strVal(it, "priority"),       .{ .int = r.item.priority },
+        try binding.strVal(it, "plane"),          try binding.strVal(it, r.item.plane),
+        try binding.strVal(it, "class"),          try binding.strVal(it, r.class),
+        try binding.strVal(it, "feature"),        .{ .int = r.feature },
     });
     return binding.listVal(it, out);
 }

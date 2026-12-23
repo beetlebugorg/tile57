@@ -11,7 +11,8 @@ const testing = std.testing;
 const evalOk = binding.evalOk;
 
 /// The features by index: 0 a depth area, 1 three soundings, 2 a sea area
-/// name and 3 a buoy at one position, 4 a buoy with a SCAMIN of 1:10,000.
+/// name and 3 a buoy at one position, 4 a buoy with a SCAMIN of 1:10,000,
+/// 5 a buoy and 6 its topmark.
 fn start(it: *Interp) !void {
     const a = testing.allocator;
     var b = try tile57.enc.Builder.init(a, .{ .dsnm = "SHOW01.000", .params = .{ .cscl = 12000 } });
@@ -31,6 +32,8 @@ fn start(it: *Interp) !void {
     const shape = tile57.enc.Attr{ .code = try b.attributeCode("BOYSHP"), .value = "4" };
     _ = try b.point(boyspp, .{ .lon = 10.02, .lat = 50.01 }, &.{ shape, .{ .code = name, .value = "Six" } });
     _ = try b.point(boyspp, .{ .lon = 10.03, .lat = 50.01 }, &.{ shape, .{ .code = try b.attributeCode("SCAMIN"), .value = "10000" } });
+    _ = try b.point(boyspp, .{ .lon = 10.04, .lat = 50.01 }, &.{shape});
+    _ = try b.point(try b.objectCode("TOPMAR"), .{ .lon = 10.04, .lat = 50.01 }, &.{.{ .code = try b.attributeCode("TOPSHP"), .value = "7" }});
     const bytes = try b.write(a, null);
     defer a.free(bytes);
     const open = try std.fmt.allocPrint(a, "set c [tile57::chart open -bytes [binary decode hex {x}]]", .{bytes});
@@ -69,6 +72,16 @@ test "display: a sounding gives the digits that the view draws, at the point onl
     try expect(&it, "symbol 18 UnderRadar", "set i [lindex [$c display 10.005 50.01 15] end]; list [dict get $i kind] [dict get $i priority] [dict get $i plane]");
     // The group of the soundings, by which a mariner turns them off.
     try expect(&it, "33010", "dict get [lindex [$c display 10.005 50.01 15] end] viewing_group");
+    try expect(&it, "33010", "dict get [lindex [$c display 10.005 50.01 15] end] viewing_groups");
+}
+
+test "display: a topmark is in the group of its buoy and in the group of topmarks" {
+    var it: Interp = undefined;
+    try start(&it);
+    defer stop(&it);
+    _ = try evalOk(&it, "foreach i [$c display 10.04 50.01 15] { set g([string range [dict get $i id] 0 2]) [list [dict get $i viewing_group] [dict get $i viewing_groups]] }");
+    try expect(&it, "27010 27010", "set g(BOY)");
+    try expect(&it, "27010 27010,27050", "set g(TOP)");
 }
 
 test "display: a label has the text of the view, and text is last" {
