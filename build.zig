@@ -16,17 +16,20 @@ const PORTRAYAL_CATALOG = "vendor/S-101_Portrayal-Catalogue/PortrayalCatalog";
 // Where the PortrayalCatalog actually is for THIS build: `.b` is the builder
 // whose root the relative `.root` resolves under (the tile57 build itself for
 // the submodule, the s101_portrayal dependency's builder for the fetched
-// fallback) — embedDir walks and @embedFile's through it. Null means the lazy
-// dependency fetch was just scheduled and build() must return so zig can re-run
-// it with the package on disk.
+// fallback) — embedDir walks and @embedFile's through it. `.fetched` is false
+// when the fetch of the lazy dependency was just scheduled: zig then discards
+// this run of build(), downloads the package, and runs build() again. The run
+// must still declare each module, option, and artifact, because the build of a
+// program that depends on tile57 asks for them (`dep.module("tile57")`) and
+// panics when one is missing, before zig downloads anything.
 // The path of a file or directory below the build root. The result is
 // absolute when the build root is absolute, and relative to the cwd otherwise.
 fn pathFromRoot(b: *std.Build, rel: []const u8) []const u8 {
     return b.root.joinString(b.allocator, rel) catch @panic("OOM");
 }
 
-const Catalog = struct { b: *std.Build, root: []const u8 };
-fn resolveCatalog(b: *std.Build) ?Catalog {
+const Catalog = struct { b: *std.Build, root: []const u8, fetched: bool = true };
+fn resolveCatalog(b: *std.Build) Catalog {
     // Probe a directory only an *initialized* submodule has (a plain clone
     // leaves vendor/S-101_Portrayal-Catalogue as an empty directory).
     const probe = pathFromRoot(b, PORTRAYAL_CATALOG ++ "/Rules");
@@ -35,7 +38,8 @@ fn resolveCatalog(b: *std.Build) ?Catalog {
         d.close(b.graph.io);
         return .{ .b = b, .root = PORTRAYAL_CATALOG };
     } else |_| {}
-    const dep = b.lazyDependency("s101_portrayal", .{}) orelse return null;
+    const dep = b.lazyDependency("s101_portrayal", .{}) orelse
+        return .{ .b = b, .root = PORTRAYAL_CATALOG, .fetched = false };
     return .{ .b = dep.builder, .root = "PortrayalCatalog" };
 }
 
@@ -239,7 +243,7 @@ fn addMvtFixture(b: *std.Build, mod: *std.Build.Module) void {
     mod.addAnonymousImport("mvt_fixture", .{ .root_source_file = b.path("src/testdata/annapolis_z14.mvt") });
 }
 
-// Embed every `ext` file under the build-root-relative `dir_rel` into a generated
+// Embed every `ext` file under the folder `sub` of the catalogue into a generated
 // Zig module that exposes:
 //     pub const Entry = struct { name: []const u8, bytes: []const u8 };
 //     pub const entries = [_]Entry{ ... };
@@ -249,7 +253,13 @@ fn addMvtFixture(b: *std.Build, mod: *std.Build.Module) void {
 // walked at configure time (host fs) and the entries are sorted for a
 // reproducible build. Used to bake the S-101 portrayal catalogue (Rules, Symbols,
 // LineStyles, …) into the binary so tile57 needs no on-disk catalogue at runtime.
-fn embedDir(b: *std.Build, registry_name: []const u8, dir_rel: []const u8, ext: []const u8) *std.Build.Module {
+// With no catalogue on disk yet, the module has no entries (see Catalog.fetched).
+fn embedDir(catalog: Catalog, registry_name: []const u8, sub: []const u8, ext: []const u8) *std.Build.Module {
+    const b = catalog.b;
+    if (!catalog.fetched) return b.createModule(.{
+        .root_source_file = b.addWriteFiles().add(b.fmt("{s}.zig", .{registry_name}), ""),
+    });
+    const dir_rel = b.pathJoin(&.{ catalog.root, sub });
     const io = b.graph.io;
     const abs = pathFromRoot(b, dir_rel);
     var dir = std.Io.Dir.cwd().openDir(io, abs, .{ .iterate = true }) catch |e|
@@ -363,9 +373,8 @@ fn androidLibcFile(b: *std.Build, ndk: []const u8, triple: []const u8, api: u32)
 
 pub fn build(b: *std.Build) void {
     // The S-101 PortrayalCatalog source (submodule, or the lazy dependency for
-    // a fetched package). On the first pass of a fetch this is null — return so
-    // zig downloads the package and re-runs build().
-    const catalog = resolveCatalog(b) orelse return;
+    // a fetched package).
+    const catalog = resolveCatalog(b);
 
     const target = b.standardTargetOptions(.{});
     // Default to the fast mode: the tile57 CLI is a compute-heavy baking tool,
@@ -540,7 +549,7 @@ pub fn build(b: *std.Build) void {
     // S-57 cells with no on-disk catalogue. An explicit rules dir still overrides.
     // ONE registry module, shared with the wasm portray variant below (a second
     // embedDir for the same dir would make a second same-named module).
-    const rules_registry = embedDir(catalog.b, "rules_registry", catalog.b.pathJoin(&.{ catalog.root, "Rules" }), ".lua");
+    const rules_registry = embedDir(catalog, "rules_registry", "Rules", ".lua");
     portray_mod.addImport("rules_registry", rules_registry);
 
     // MapLibre style generation (src/style/): color tables, line styles, the
@@ -630,7 +639,7 @@ pub fn build(b: *std.Build) void {
     // directly (tile57_colortables_default / tile57_style_template) AND it rides on
     // catalog_embed below. A second embedDir for the same dir would create a second
     // same-named module and collide in the libtile57.a build (where both are present).
-    const colorprofile_registry = embedDir(catalog.b, "colorprofile_registry", catalog.b.pathJoin(&.{ catalog.root, "ColorProfiles" }), ".xml");
+    const colorprofile_registry = embedDir(catalog, "colorprofile_registry", "ColorProfiles", ".xml");
 
     // The S-101 portrayal *assets* embedded into the binary: symbol SVGs, the palette
     // CSS, line-style + area-fill XML, and the colour profile. The bundle pipeline
@@ -638,10 +647,10 @@ pub fn build(b: *std.Build) void {
     // catalogue; a --catalog / positional dir still overrides (read from disk). Shared
     // by the CLI baker AND libtile57.a (so the C ABI bake_bundle needs no catalogue).
     const catalog_embed = b.createModule(.{ .root_source_file = b.path("tools/catalog_embed.zig") });
-    catalog_embed.addImport("symbols_registry", embedDir(catalog.b, "symbols_registry", catalog.b.pathJoin(&.{ catalog.root, "Symbols" }), ".svg"));
-    catalog_embed.addImport("css_registry", embedDir(catalog.b, "css_registry", catalog.b.pathJoin(&.{ catalog.root, "Symbols" }), ".css"));
-    catalog_embed.addImport("linestyles_registry", embedDir(catalog.b, "linestyles_registry", catalog.b.pathJoin(&.{ catalog.root, "LineStyles" }), ".xml"));
-    catalog_embed.addImport("areafills_registry", embedDir(catalog.b, "areafills_registry", catalog.b.pathJoin(&.{ catalog.root, "AreaFills" }), ".xml"));
+    catalog_embed.addImport("symbols_registry", embedDir(catalog, "symbols_registry", "Symbols", ".svg"));
+    catalog_embed.addImport("css_registry", embedDir(catalog, "css_registry", "Symbols", ".css"));
+    catalog_embed.addImport("linestyles_registry", embedDir(catalog, "linestyles_registry", "LineStyles", ".xml"));
+    catalog_embed.addImport("areafills_registry", embedDir(catalog, "areafills_registry", "AreaFills", ".xml"));
     catalog_embed.addImport("colorprofile_registry", colorprofile_registry);
     // The catalogue index: its version and its list of symbols (the sheet command).
     catalog_embed.addAnonymousImport("portrayal_catalogue_xml", .{ .root_source_file = catalog.b.path(catalog.b.pathJoin(&.{ catalog.root, "portrayal_catalogue.xml" })) });
