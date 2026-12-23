@@ -1,0 +1,19 @@
+name: Land start
+
+# A push of a branch land/NAME starts the workflow Land at once: Land
+# follows this workflow (workflow_run), and runs as it is on main. The
+# schedule of Land alone started no run for hours. This job has one step
+# and no rights.
+on:
+  push:
+    branches: ['land/**']
+
+permissions: {}
+
+jobs:
+  start:
+    name: Start the lander
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - run: echo "${GITHUB_REF_NAME} waits for the lander"
