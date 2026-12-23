@@ -293,3 +293,33 @@ test "an update with no number does not apply after a file that did not read" {
     try testing.expectEqual(@as(usize, 2), obstructions(whole));
     try testing.expect(whole.report.complete());
 }
+
+test "an S-57 update with edition 0 cancels the chart when it has records" {
+    var f = Fixture.init(false);
+    defer f.deinit();
+    // The records are not applied, whether they read or not.
+    for ([_]tc.Body{ .adds, .damaged }) |body| {
+        var o = try f.open(0, &.{ try f.file(1, "2", .adds), try f.file(2, "0", body) });
+        defer o.cell.deinit();
+        try testing.expect(o.report.cancelled);
+        try testing.expectEqual(@as(u32, 2), o.report.update);
+        try testing.expectEqual(@as(usize, 1), obstructions(o));
+    }
+}
+
+test "an S-57 cancellation after a missing update still cancels the chart" {
+    var f = Fixture.init(false);
+    defer f.deinit();
+    const cancel = try f.file(3, "0", .none);
+    var o = try f.open(0, &.{ try f.file(1, "2", .adds), cancel });
+    defer o.cell.deinit();
+    try testing.expect(o.report.cancelled);
+    try expectUnused(&.{ .{ "TS5TEST1.002", .missing }, .{ "TS5TEST1.003", .gap } }, o.report);
+
+    // One with an earlier date than the base is of an earlier edition.
+    const old = try f.arena.allocator().dupe(u8, cancel.bytes.?);
+    @memcpy(old[std.mem.indexOf(u8, old, "20261222").?..][0..8], "20260101");
+    var current = try f.open(0, &.{.{ .name = "TS5TEST1.003", .number = 3, .bytes = old }});
+    defer current.cell.deinit();
+    try testing.expect(!current.report.cancelled);
+}
