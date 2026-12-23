@@ -431,6 +431,23 @@ test "a library leaves a cancelled chart out, and each older copy of it" {
     }
 }
 
+test "a library keeps a new edition beside the cancellation of the earlier one" {
+    const io = testIo();
+    for ([_]bool{ false, true }) |native| {
+        var f = Folder.init(native);
+        defer f.deinit();
+        const a = f.arena.allocator();
+        try f.write("in/A", &.{});
+        const id: tc.Id = .{ .edition = "0", .update = 1, .date = "20260101" };
+        try tc.write(io, f.tmp.dir, &.{.{ .name = "in/A/TS5TEST1.001", .data = if (native) try tc.s101Update(a, id, .none) else try tc.s57Update(a, id, .none) }});
+        const out = try f.path("out");
+        try testing.expectEqual(@as(usize, 1), try tile57.bake.tree(io, try f.path("in"), out, null, 1, null, null, null));
+        const library = (try tile57.compose.ComposeSource.openFiles(io, testing.allocator, &.{try f.path("out/A/TS5TEST1.pmtiles")}, null)) orelse return error.NoChart;
+        defer library.deinit();
+        try testing.expectEqual(@as(usize, 1), library.readers.len);
+    }
+}
+
 test "the bake of a chart that is only a cancellation takes the place of the old archive" {
     const io = testIo();
     var f = Folder.init(false);

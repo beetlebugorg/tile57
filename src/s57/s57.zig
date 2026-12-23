@@ -2301,7 +2301,7 @@ fn editionZero(edtn: []const u8) bool {
 }
 
 /// True when both are dates (YYYYMMDD) and `d` is the earlier one.
-fn dateBefore(d: []const u8, than: []const u8) bool {
+pub fn dateBefore(d: []const u8, than: []const u8) bool {
     const x = std.fmt.parseInt(u32, std.mem.trim(u8, d, " "), 10) catch return false;
     const y = std.fmt.parseInt(u32, std.mem.trim(u8, than, " "), 10) catch return false;
     return x < y;
@@ -2484,6 +2484,7 @@ pub fn parseCellResults(gpa: Allocator, base_bytes: []const u8, updates: []const
     // sequence, so the next file has one higher.
     var last_updn: u32 = std.fmt.parseInt(u32, std.mem.trim(u8, dsid.updn, " "), 10) catch 0;
     const base_edtn = dsid.edtn;
+    const base_isdt = dsid.isdt;
     for (updates, 0..) |u, ui| {
         var result: UpdateResult = .damaged;
         defer if (results) |rs| {
@@ -2520,12 +2521,20 @@ pub fn parseCellResults(gpa: Allocator, base_bytes: []const u8, updates: []const
                 result = .in_base;
                 continue;
             }
+        }
+        // A cancellation states the edition 0 and not the one that it ends, so
+        // only its date tells whose it is. One of an earlier edition can stay
+        // in the folder of a new base, which then has the later date.
+        if (editionZero(uh.edtn) and dateBefore(uh.isdt, base_isdt)) {
+            result = .other_edition;
+            stopped = true;
+            continue;
+        }
+        if (updn.len > 0) {
             // `last_updn` is below `number` here, so the add cannot overflow.
             if (number != last_updn + 1) {
-                // The chart is withdrawn whatever the files before this one
-                // say. A cancellation of an earlier edition can stay in the
-                // folder of a new base, which then has the later date.
-                if (editionZero(uh.edtn) and !dateBefore(uh.isdt, dsid.isdt)) cancelled = true;
+                // The chart is withdrawn whatever the files before this one say.
+                if (editionZero(uh.edtn)) cancelled = true;
                 result = .gap;
                 stopped = true;
                 continue;
