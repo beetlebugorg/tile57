@@ -885,11 +885,13 @@ fn buildSurfaceCharacteristics(a: std.mem.Allocator, children: *std.ArrayList(Ch
 /// classes (no single alias). Port of complex.go resolveMooringClass.
 fn resolveMooringClass(f: s57.Feature) ?[]const u8 {
     const code: []const u8 = switch (firstListVal(attrTrim(f, s57.ATTR_CATMOR))) {
+        4 => "ShorelineConstruction", // tie-up wall
         1, 2 => "Dolphin", // dolphin, deviation dolphin
         3 => "Bollard",
-        6 => "MooringTrot", // chain / wire / cable
+        // A chain, wire, or cable. The class of a submarine cable has a line only.
+        6 => if (f.prim == 2) "CableSubmarine" else "MooringTrot",
         7 => "MooringBuoy",
-        else => "Pile", // post or pile (5), tie-up wall (4), unknown
+        else => "Pile", // post or pile (5), unknown
     };
     return if (catalogue.hasFeature(code)) code else null;
 }
@@ -910,6 +912,16 @@ fn isEmergencyWreckBuoy(f: s57.Feature) bool {
 /// categoryOfAnchorage. S-65 §9.2.1 and §9.2.2.
 fn isSmallCraftMooring(f: s57.Feature) bool {
     return f.prim != 2 and isOnlyVal(attrTrim(f, s57.ATTR_CATACH), 8);
+}
+
+const OBJL_VEGATN: u16 = 155;
+const ATTR_CATVEG: u16 = 68;
+
+/// True when VEGATN `f` has mangroves (CATVEG 7) or mangrove trees (21), also
+/// beside other plants: the mangroves are the danger.
+fn isMangrove(f: s57.Feature) bool {
+    const plants = attrTrim(f, ATTR_CATVEG);
+    return hasListVal(plants, 7) or hasListVal(plants, 21);
 }
 
 /// Whether the S-57 list value `csv` is the one value `want`.
@@ -967,6 +979,8 @@ pub fn resolveClass(f: s57.Feature) ?[]const u8 {
         // convert a line of foul ground, and an obstruction is the safe drawing.
         s57.OBJL_OBSTRN => if (f.prim != 2 and isOnlyVal(attrTrim(f, s57.ATTR_CATOBS), 7)) return "FoulGround", // S-65 §6.2.2
         s57.OBJL_LNDMRK => if (f.prim == 1 and isOnlyVal(attrTrim(f, s57.ATTR_CATLMK), 19)) return "WindTurbine", // S-65 §4.8.15
+        // A line stays vegetation: the rule Obstruction has no drawing of mangroves for it.
+        OBJL_VEGATN => if (f.prim != 2 and isMangrove(f)) return "Obstruction", // S-65 §4.7.11
         s57.OBJL_WEDKLP => if (f.prim != 2 and isOnlyVal(attrTrim(f, s57.ATTR_CATWED), 3)) return "Seagrass", // S-65 §7.2.2
         s57.OBJL_ACHARE, s57.OBJL_ACHBRT => if (isSmallCraftMooring(f)) return "MooringArea",
         s57.OBJL_BOYSPP => if (isEmergencyWreckBuoy(f)) return "EmergencyWreckMarkingBuoy",
@@ -1442,6 +1456,10 @@ pub fn adaptCell(a: std.mem.Allocator, cell: *const s57.Cell) ![]Adapted {
                 try appendChild(a, &children, "horizontalClearanceOpen", .{ .simple = subs });
             }
         }
+        // TidalStreamFloodEbb reads the maximum of the speed with no test that there is
+        // a speed. An empty one gives the arrow with no text.
+        if (std.mem.eql(u8, code, "TidalStreamFloodEbb") and attrTrim(f, s57.ATTR_CURVEL).len == 0)
+            try appendChild(a, &children, "speed", .{});
         // The span rules index feature.verticalClearanceFixed / …Closed
         // unconditionally, so guarantee that the complex exists: empty when the
         // bridge has no such clearance, and the rule reads a nil value instead of
@@ -1469,6 +1487,19 @@ pub fn adaptCell(a: std.mem.Allocator, cell: *const s57.Cell) ![]Adapted {
             const cm = attrTrim(f, s57.ATTR_CATMOR);
             if (cm.len > 0) try attrs.append(a, .{ .name = "categoryOfDolphin", .value = cm });
         }
+
+        // Two kinds of MORFAC are a category of another class (S-65 §4.6.7.1). S-65
+        // gives a chain the category 9, a cable that joins the parts of a mooring
+        // structure. The S-101 DCEG has 6, a mooring cable, for a chain that holds a
+        // vessel or a buoy. S-52 draws a chain as the rule draws 6: in the category
+        // Standard. With 9 it is a power cable, in the category Other.
+        if (f.objl == s57.OBJL_MORFAC) {
+            if (std.mem.eql(u8, code, "ShorelineConstruction")) try attrs.append(a, .{ .name = "categoryOfShorelineConstruction", .value = "23" });
+            if (std.mem.eql(u8, code, "CableSubmarine")) try attrs.append(a, .{ .name = "categoryOfCable", .value = "6" });
+        }
+        // Mangroves are an obstruction of the category 23 (S-65 §4.7.11).
+        if (f.objl == OBJL_VEGATN and std.mem.eql(u8, code, "Obstruction"))
+            try attrs.append(a, .{ .name = "categoryOfObstruction", .value = "23" });
 
         // CATPRA is the alias of two S-101 attributes with their own lists. The
         // generic loop gives categoryOfProductionArea, which only an area on land
