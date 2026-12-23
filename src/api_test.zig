@@ -895,3 +895,24 @@ test "the shallow water pattern shows when the mariner turns it on" {
         if (pattern) |i| try testing.expectEqual(@as(i32, 9), rec.list.items[i].priority);
     }
 }
+
+test "a line and an area of an unknown class have their line" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    for ([_]bool{ false, true }) |plain| {
+        const rec = try drawnOnShallowWater(arena.allocator(), .{ .boundary_style = if (plain) .plain else .symbolized });
+        // S-101 Default: priority 15, and the question mark on the area alone.
+        var lines: usize = 0;
+        var marks: usize = 0;
+        for (rec.list.items) |d| {
+            if (!std.mem.eql(u8, d.class, "SQUARE")) continue;
+            if (d.kind == .line) lines += 1;
+            if (d.kind == .symbol and std.mem.eql(u8, d.name, "QUESMRK1")) marks += 1;
+            try testing.expectEqual(@as(i32, 15), d.priority);
+        }
+        try testing.expect(lines >= 2);
+        try testing.expectEqual(@as(usize, 1), marks);
+        // A meta object with no S-101 class has no mark.
+        for (rec.list.items) |d| try testing.expect(!std.mem.eql(u8, d.class, "M_HOPA"));
+    }
+}
