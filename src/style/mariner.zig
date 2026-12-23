@@ -442,6 +442,12 @@ fn shallowDangers(b: B) !Value {
     return b.arr(&.{ b.s("in"), try b.coalesce(try b.get("vg"), b.int(0)), try b.arr(&.{ b.s("literal"), .{ .array = groups } }) });
 }
 
+/// A setting of the mariner as the depth of a danger is compared with it. The
+/// engine twin is Danger.metres in render/surface.zig.
+fn dangerMetres(setting: f64) f64 {
+    return @round(setting * 1e6) / 1e6;
+}
+
 // The marks of a danger show only for the settings of their result: `danger` is
 // 1 for a danger below the safety contour or in unsafe water, 2 for one in safe
 // water, and 3 for one in unsafe water when the mariner shows these. The marks
@@ -449,7 +455,7 @@ fn shallowDangers(b: B) !Value {
 // `danger`, or with 0, always passes. The engine twin is Danger.shows in
 // render/surface.zig; keep the two in step.
 pub fn dangerFilter(b: B, m: *const Settings) !Value {
-    const contour = try b.flt(m.safety_contour);
+    const contour = try b.flt(dangerMetres(m.safety_contour));
     const water = try b.coalesce(try b.get("danger_hi"), b.int(1_000_000));
     const unsafe = if (m.show_isolated_dangers_shallow)
         try b.arr(&.{ b.s("case"), try b.arr(&.{ b.s(">="), water, b.int(0) }), b.int(3), b.int(1) })
@@ -465,7 +471,7 @@ pub fn dangerFilter(b: B, m: *const Settings) !Value {
     });
     const below = try b.arr(&.{
         b.s("case"),
-        try b.arr(&.{ b.s(">"), try b.coalesce(try b.get("danger_lo"), b.int(-1_000_000)), try b.flt(m.safety_depth) }),
+        try b.arr(&.{ b.s(">"), try b.coalesce(try b.get("danger_lo"), b.int(-1_000_000)), try b.flt(dangerMetres(m.safety_depth)) }),
         b.int(1),
         b.int(0),
     });
@@ -496,7 +502,7 @@ pub fn dangerMustShow(b: B, m: *const Settings) !Value {
         try b.arr(&.{ b.s("match"), try b.coalesce(try b.get("class"), b.s("")), classes, b.boolean(true), b.boolean(false) }),
         try b.arr(&.{ b.s("!"), try b.arr(&.{ b.s("has"), b.s("danger") }) }),
         try b.arr(&.{ b.s("!"), try b.arr(&.{ b.s("has"), b.s("text") }) }),
-        try b.arr(&.{ b.s("<="), depth, try b.flt(m.safety_contour) }),
+        try b.arr(&.{ b.s("<="), depth, try b.flt(dangerMetres(m.safety_contour)) }),
         try b.arr(&.{
             b.s("!"),
             try b.arr(&.{ b.s("in"), try b.coalesce(try b.get("symbol_name"), b.s("")), try b.arr(&.{ b.s("literal"), try b.arr(&.{ b.s("INFORM01"), b.s("CHDATD01") }) }) }),

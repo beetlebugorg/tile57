@@ -202,7 +202,8 @@ pub const Danger = struct {
 
     /// The result of the rules for a safety contour in metres. `shallow` is the
     /// switch of the dangers in unsafe water.
-    pub fn result(self: Danger, contour: f64, shallow: bool) Kind {
+    pub fn result(self: Danger, safety_contour: f64, shallow: bool) Kind {
+        const contour = metres(safety_contour);
         if (self.depth > contour) return .normal;
         if (contour <= self.water) return .isolated;
         return if (shallow and self.water >= 0) .shallow else .normal;
@@ -213,13 +214,21 @@ pub const Danger = struct {
         if (self.kind == .fixed or self.kind == .unknown) return true;
         if (self.result(contour, shallow) != self.kind) return false;
         const deep = self.deep orelse return true;
-        return (self.depth > safety_depth) == deep;
+        return (self.depth > metres(safety_depth)) == deep;
     }
 
     /// True when the danger can be an isolated danger, and the tile has no data
     /// to tell. Then no display gate hides it.
     pub fn mustShow(self: Danger, contour: f64) bool {
-        return self.kind == .unknown and self.depth <= contour;
+        return self.kind == .unknown and self.depth <= metres(contour);
+    }
+
+    /// A setting of the mariner, to 0.001 mm. A contour that a host calculates,
+    /// such as 1.9 - 0.1, can be 1.7999999999999998. A danger at 1.8 m is not
+    /// deeper than that contour, and it must keep its symbol. The style twin is
+    /// dangerMetres in style/mariner.zig.
+    pub fn metres(setting: f64) f64 {
+        return @round(setting * 1e6) / 1e6;
     }
 };
 
