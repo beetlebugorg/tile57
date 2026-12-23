@@ -35,6 +35,45 @@ check "idle: stopped" [list $code [expr {[clock seconds] - $t0 < 20}]] {1 1}
 check "idle: the line in the log" [string match "*used no CPU time for 3 s: stopped*" [readFile $log]] 1
 check "idle: no pid file" [file exists [file join $tmp check.pgid]] 0
 
+check "idle: the reason" $land::stop "used no CPU time for 3 s"
+
+# Why a check ended: a signal from outside, no start, or its own exit code.
+foreach {name script want} {
+    "its own failure" {exit 1} ""
+    "a crash" {sh -c 'kill -SEGV $$'} ""
+    "the signal TERM" {kill -TERM $$} "stopped by the signal TERM"
+    "the signal KILL of a child" {sh -c 'kill -KILL $$'; exit $?} "stopped by the signal KILL"
+    "no program" {tile57-no-such-program} "a command of the check did not start (exit code 127)"
+} {
+    set code [land::watched "($script) 2> /dev/null" $log]
+    check "reason: $name" [list $code $land::stop] [list 1 $want]
+}
+# A check that passes, and the log of a build whose child was killed.
+land::watched {exit 0} $log
+check "reason: none" $land::stop ""
+set f [open $log w]; puts $f "error: process terminated with signal KILL"; close $f
+check "log: a child of the build was killed" [land::infraFault $log] "terminated with signal KILL"
+set f [open $log w]; puts $f "error: process terminated with signal SEGV"; close $f
+check "log: a crash is a failure" [land::infraFault $log] ""
+
+# systemd-run with no user bus: the checks run with no cap, and not at all
+# with a cap that fails.
+set bin [file join $tmp bin]
+file mkdir $bin
+set path $env(PATH)
+set env(PATH) "$bin:$path"
+foreach {name text want} {
+    "no bus" "echo 'Failed to connect to bus' >&2; exit 1" ""
+    "works" {while [ "$1" != -- ]; do shift; done; shift; exec "$@"} "systemd-run *"
+} {
+    set f [open [file join $bin systemd-run] w]; puts $f "#!/bin/sh\n$text"; close $f
+    file attributes [file join $bin systemd-run] -permissions 0755
+    auto_reset
+    unset -nocomplain land::wrapper
+    check "systemd-run: $name" [string match $want [land::wrap]] 1
+}
+set env(PATH) $path
+
 set pf [file join $tmp left.pid]
 set code [land::watched "sleep 60 > /dev/null 2>&1 & echo \$! > [land::shq $pf]; exit 0" $log]
 set left [string trim [readFile $pf]]

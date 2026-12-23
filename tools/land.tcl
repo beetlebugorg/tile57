@@ -53,17 +53,20 @@
 # 3. Find the areas of the changed files (the table areas below), and
 #    run the checks of each area, in the order of the table checks. fmt
 #    and repo run always. Each check runs under systemd-run with a
-#    memory cap of 6 GB and no swap, when systemd-run is on the PATH.
+#    memory cap of 6 GB and no swap, when a trial of systemd-run works.
 # 4. A check that fails runs on main too, at the same commit. When each
 #    failed check fails on main too, the land goes on, and the output and
-#    the comment name those checks. GITDIR/tile57-land/main-SHA.tsv keeps
+#    the comment name those checks. GITDIR/tile57-land/states-SHA.tsv keeps
 #    the states of main, so a check runs at most once for each commit. A
-#    land writes the states of its checks to main-SHA.tsv of the commit it
+#    land writes the states of its checks to states-SHA.tsv of the commit it
 #    pushes, so a check that passed in the land of a main commit is ok
 #    there, and its failure on a branch fails the land.
-#    A failure whose log shows an infra fault (the cache, a spawn, memory)
-#    runs again one time. A second infra fault fails the land with the
-#    state infra, and infra never counts as "fails on main too".
+#    A check that was stopped (a signal, the memory cap, no CPU time) or
+#    did not start says nothing about the code. The same is true for a
+#    log that shows a fault of the host (the cache, a spawn, memory). Such
+#    a check runs again one time. A second fault stops the land with the
+#    state infra, and infra never counts as "fails on main too", on the
+#    branch and on main.
 # 5. Fetch main again. When main moved during the checks, go back to
 #    step 2 (at most -tries times). Then push to main with a fast-forward.
 # 6. For each issue that a commit names ("Closes #N", "Fixes #N",
@@ -299,8 +302,9 @@ proc land::pause {} {
 
 # TILE57_LAND_FAKE=SECONDS is for the tests of this tool: each check is a
 # sleep of SECONDS, and a land pushes nothing and comments on nothing.
-# TILE57_LAND_FAKE_FAIL is a list of NAME or NAME=infra: with
-# TILE57_LAND_FAKE, the check NAME fails, or fails with an infra fault.
+# TILE57_LAND_FAKE_FAIL is a list of NAME or NAME=KIND: with
+# TILE57_LAND_FAKE, the check NAME fails. The kind infra fails with a
+# fault of the host, stop ends with a signal, and nostart does not start.
 proc land::fake {} {
     if {[info exists ::env(TILE57_LAND_FAKE)]} {return $::env(TILE57_LAND_FAKE)}
     return ""
@@ -310,7 +314,7 @@ proc land::fakeFail {name} {
     if {[fake] eq "" || ![info exists ::env(TILE57_LAND_FAKE_FAIL)]} {return ""}
     foreach w $::env(TILE57_LAND_FAKE_FAIL) {
         lassign [split $w =] n kind
-        if {$n eq $name} {return [expr {$kind eq "infra" ? "infra" : "fail"}]}
+        if {$n eq $name} {return [expr {$kind in {infra stop nostart} ? $kind : "fail"}]}
     }
     return ""
 }
@@ -328,6 +332,9 @@ proc land::infraFault {log} {
         {\mout of memory\M[^\n]*}
         {\mKilled\M[^\n]*}
         {oom-kill[^\n]*}
+        {(terminated|stopped) with signal (KILL|TERM|HUP|INT|XCPU|STOP)\M[^\n]*}
+        {Failed to connect to bus[^\n]*}
+        {Failed to start transient [^\n]*}
     } {
         if {[regexp -nocase -- $re $text m]} {return [string range $m 0 119]}
     }
@@ -349,10 +356,40 @@ proc land::zig {} {
     return zig
 }
 
-# The wrapper of each check: a memory cap of 6 GB with no swap.
+# The wrapper of each check: a memory cap of 6 GB with no swap. A host can
+# have systemd-run and no user bus, as in a container: each check would fail
+# at once there. So a trial comes first, one time for each run of this tool.
 proc land::wrap {} {
+    variable wrapper
+    if {[info exists wrapper]} {return $wrapper}
+    set wrapper ""
     if {[auto_execok systemd-run] eq ""} {return ""}
-    return "systemd-run --user --scope -q -p MemoryMax=6G -p MemorySwapMax=0 --"
+    set w "systemd-run --user --scope -q -p MemoryMax=6G -p MemorySwapMax=0 --"
+    if {[catch {exec {*}$w true 2>@1} err]} {
+        puts "land: systemd-run does not work here ([lindex [split $err \n] 0]): the checks have no memory cap"
+    } else {
+        set wrapper $w
+    }
+    return $wrapper
+}
+
+# Gives why a check stopped before its end, or "" when it ended by itself.
+# OPTS are the options of the catch of its close. A shell gives 128 + N
+# for a command that the signal N ended. A signal of a crash (SEGV, ABRT,
+# ILL, FPE, BUS) is a fault of the code, so it is no stop.
+proc land::stopReason {opts} {
+    if {![dict exists $opts -errorcode]} {return ""}
+    lassign [dict get $opts -errorcode] kind - value
+    set stops {129 HUP 130 INT 137 KILL 143 TERM 152 XCPU}
+    if {$kind eq "CHILDKILLED"} {
+        set name [string range $value 3 end]
+        return [expr {$name in [dict values $stops] ? "stopped by the signal $name" : ""}]
+    }
+    if {$kind ne "CHILDSTATUS"} {return ""}
+    if {[dict exists $stops $value]} {return "stopped by the signal [dict get $stops $value]"}
+    if {$value in {126 127}} {return "a command of the check did not start (exit code $value)"}
+    if {$value == 124} {return "stopped by its time limit"}
+    return ""
 }
 
 # Gives the item of a ref: a dict with the ref, the branch land/NAME (or
@@ -451,10 +488,13 @@ proc land::stopGroup {pgid} {
 # and the start time of its leader while it runs, so a later land in the
 # folder ends the processes of a land that was stopped (stale). A check whose group
 # uses no CPU time for [idleLimit] seconds is stopped, with a line in
-# LOG. Without perl and ps (Windows), the check runs as before.
+# LOG. Without perl and ps (Windows), the check runs as before. The
+# variable stop has the reason when the check did not run to its end, else "".
 proc land::watched {script log} {
+    variable stop ""
     if {[auto_execok perl] eq "" || [groupCpu 0] < 0 || $::tcl_platform(platform) eq "windows"} {
-        set code [catch {exec sh -c $script}]
+        set code [catch {exec sh -c $script} - opts]
+        set stop [stopReason $opts]
         if {$::tcl_platform(platform) ne "windows"} {
             # Say it: a check with no watch looks like a check with one.
             set f [open $log a]; puts $f "land: no watch of this check (no perl, or no CPU time from /proc or ps)"; close $f
@@ -496,7 +536,7 @@ proc land::watched {script log} {
         }
     }
     fconfigure $ch -blocking 1
-    set code [catch {close $ch}]
+    set code [catch {close $ch} - opts]
     # A process of the group that outlived the shell ends with it.
     stopGroup $pgid
     file delete $pf
@@ -504,8 +544,10 @@ proc land::watched {script log} {
         set f [open $log a]
         puts $f "land: the check used no CPU time for $idle s: stopped"
         close $f
+        set stop "used no CPU time for $idle s"
         return 1
     }
+    set stop [stopReason $opts]
     return $code
 }
 
@@ -529,6 +571,14 @@ proc land::stale {pf} {
     file delete $pf
 }
 
+# Why the last check says nothing about the code: it stopped or did not
+# start, or its log shows a fault of the host. "" for a failure of the code.
+proc land::Fault {log} {
+    variable stop
+    if {$stop ne ""} {return $stop}
+    infraFault $log
+}
+
 # Runs the checks in the worktree, one line for each. Gives a list of
 # {name state seconds note}.
 proc land::runChecks {wt names logs} {
@@ -550,16 +600,19 @@ proc land::runChecks {wt names logs} {
         switch [fakeFail $n] {
             fail {set command "sleep [fake]; echo 'fake failure'; exit 1"}
             infra {set command "sleep [fake]; echo 'error: failed to spawn configure script'; exit 1"}
+            stop {set command "sleep [fake]; kill -TERM \$\$"}
+            nostart {set command "tile57-no-such-program"}
         }
         set log [file join $logs $n.log]
         set t0 [clock seconds]
         set code [watched "cd [shq $wt] && env $env $wrap sh -c [shq $command] > [shq $log] 2>&1" $log]
-        set infra [expr {$code ? [infraFault $log] : ""}]
-        if {$infra ne ""} {
+        set infra [expr {$code ? [Fault $log] : ""}]
+        # A second run of a check with no CPU time takes the whole limit again.
+        if {$infra ne "" && ![string match "used no CPU time*" $infra]} {
             puts [format "infra %-6s %s: run again" $n $infra]
             flush stdout
             set code [watched "cd [shq $wt] && env $env $wrap sh -c [shq $command] > [shq $log] 2>&1" $log]
-            set infra [expr {$code ? [infraFault $log] : ""}]
+            set infra [expr {$code ? [Fault $log] : ""}]
         }
         set secs [expr {[clock seconds] - $t0}]
         set state [expr {$code ? ($infra ne "" ? "infra" : "fail") : "ok"}]
@@ -581,12 +634,15 @@ proc land::runChecks {wt names logs} {
 }
 
 # The states of the checks `names` on main at the commit `base`, as a
-# dict: name -> ok, fail, or skip. The file main-BASE.tsv of `dir` keeps
-# the states, so each check runs at most once for each commit of main.
+# dict: name -> ok, fail, or skip. The file states-BASE.tsv of `dir` keeps
+# the states, so each check runs at most once for each commit of main. The
+# files main-BASE.tsv of an older lander can have "fail" for a check that was
+# stopped, so they are deleted.
 proc land::onMain {dir base names tag} {
-    set f [file join $dir main-$base.tsv]
+    set f [file join $dir states-$base.tsv]
+    file delete {*}[glob -nocomplain -directory $dir main-*.tsv]
     # Keep the states of the 50 newest commits of main.
-    set old [lsort -index 0 -integer -decreasing [lmap g [glob -nocomplain -directory $dir main-*.tsv] {list [file mtime $g] $g}]]
+    set old [lsort -index 0 -integer -decreasing [lmap g [glob -nocomplain -directory $dir states-*.tsv] {list [file mtime $g] $g}]]
     foreach e [lrange $old 50 end] {file delete [lindex $e 1]}
     set known [dict create]
     if {[file exists $f]} {
@@ -608,6 +664,9 @@ proc land::onMain {dir base names tag} {
         foreach r [runChecks $wt $run [file join $dir logs-$tag-main]] {
             lassign $r n state
             # An infra fault says nothing about main: keep no state.
+            if {$n in $todo && $state eq "infra"} {
+                puts "land: $n did not run to its end on main ([lindex $r 3]): its state there is not known"
+            }
             if {$n ni $todo || $state eq "infra"} continue
             dict set known $n $state
             set ch [open $f a]; puts $ch [list $n $state]; close $ch
@@ -787,7 +846,7 @@ proc land::publish {dir} {
                 continue
             }
             catch {git worktree remove --force $wt}
-            set ch [open [file join $state main-$sha.tsv] w]
+            set ch [open [file join $state states-$sha.tsv] w]
             foreach r $rows {if {[lindex $r 1] in {ok fail}} {puts $ch [list [lindex $r 0] [lindex $r 1]]}}
             close $ch
             set secs [expr {[dict exists $h secs] && [string is integer -strict [dict get $h secs]] ? [dict get $h secs] : 0}]
@@ -801,7 +860,7 @@ proc land::publish {dir} {
         }
         set why [switch $result {
             failed {string cat "the checks failed ([join [lmap r $rows {if {[lindex $r 1] ne "fail" || [lindex $r 0] in $onMain} continue; lindex $r 0}] {, }])"}
-            infra {string cat "infra: a check failed two times with a fault of the host, not of the code"}
+            infra {string cat "infra: [join [lmap r $rows {if {[lindex $r 1] ne "infra"} continue; lindex $r 0}] {, }] did not run to the end (a fault of the host, not of the code)"}
             conflict {string cat "the branch does not rebase on main, or has a merge commit"}
             moved {string cat "main moved in each run"}
         }]
@@ -841,7 +900,11 @@ proc land::one {ref o} {
         set rows [runChecks $wt $names $logs]
         set onMain {}
         set infra [lmap r $rows {if {[lindex $r 1] ne "infra"} continue; lindex $r 0}]
-        if {[llength $infra]} {set result infra; break}
+        if {[llength $infra]} {
+            puts "land: [join $infra {, }] did not run to the end, so nothing is known about the code: the land stops"
+            set result infra
+            break
+        }
         set failed [lmap r $rows {if {[lindex $r 1] ne "fail"} continue; lindex $r 0}]
         if {[llength $failed]} {
             set m [onMain $dir $base $failed $tag]
@@ -868,7 +931,7 @@ proc land::one {ref o} {
         }
         set result landed
         # The states of this land are the states of the new main.
-        set ch [open [file join $dir main-$sha.tsv] w]
+        set ch [open [file join $dir states-$sha.tsv] w]
         foreach r $rows {if {[lindex $r 1] in {ok fail}} {puts $ch [list [lindex $r 0] [lindex $r 1]]}}
         close $ch
         break
@@ -910,7 +973,7 @@ proc land::one {ref o} {
                 set why "the checks failed ([join $bad {, }]; logs: $logs)"
             } elseif {$result eq "infra"} {
                 set bad [lmap r $rows {if {[lindex $r 1] ne "infra"} continue; lindex $r 0}]
-                set why "infra: [join $bad {, }] failed two times with a fault of the host, not of the code (logs: $logs)"
+                set why "infra: [join $bad {, }] did not run to the end (a fault of the host, not of the code; logs: $logs)"
             } elseif {$result eq "moved"} {
                 set why "main moved in each of $tries runs"
             }
