@@ -1,80 +1,54 @@
 # tile57
 
 > [!WARNING]
-> tile57 is not a certified or tested navigation product. Do not use it to navigate. [Known limitations](limitations.md) lists the gaps.
+> tile57 is not a certified navigation product. Do not use it to navigate. [Known limitations](limitations.md) lists the gaps.
 
-tile57 is a nautical chart engine. It reads electronic navigational charts (ENCs) in two formats of the IHO:
+## Draw your first chart
 
-- S-101, the format of the S-100 family. Hydrographic offices start to publish charts in this format.
-- S-57, the older format. NOAA and other offices publish thousands of S-57 charts. The S-57 standard calls one chart at one compilation scale a *cell*.
+NOAA gives its charts away, and one of them is in our repository: the harbor of Annapolis. These three commands install tile57, get that chart, and draw it.
 
-tile57 finds the format of a chart from its file. A native S-101 chart goes straight to the portrayal. An S-57 chart goes through a conversion to the S-101 data model first. This conversion is best effort, because S-57 has no exact S-101 equivalent ([Known limitations](limitations.md)). Then tile57 runs the S-101 Portrayal Catalogue of the IHO in embedded Lua. The catalogue decides how to draw each feature, with the S-101 symbology. S-101 symbology replaces S-52.
-
-## The outputs
-
-The main output is vector tiles, which a client gets by `(z, x, y)`:
-
-- [MapLibre Tiles](https://github.com/maplibre/maplibre-tile-spec) (MLT), the default.
-- Mapbox Vector Tiles (MVT).
-
-tile57 also writes the MapLibre GL style of the tiles, and the portrayal assets of the style: the color tables, the line styles, the sprite atlas, and the atlas of the area fills. A renderer such as [MapLibre](https://github.com/maplibre/maplibre-native) draws a full chart from these files alone.
-
-The [native renderer](rendering.md) draws the same scene to other outputs, with no browser and no GPU:
-
-- PNG images.
-- Vector PDF pages. The same input gives the same bytes.
-- A terminal, as a grid of Unicode characters or as kitty graphics.
-
-The renderer applies the display settings of the mariner at the time of the render.
-
-The engine is one Zig library with a C ABI. The repository also has Go bindings. The library builds for Linux, macOS, and Windows, and for WebAssembly.
-
-## The pipeline
-
-```text
-S-57 ENC cell (.000)
-   │  ISO 8211 decode                    src/iso8211/
-   ▼
-S-57 feature and geometry model          src/s57/
-   │  S-57 to S-101 conversion           src/s101/ (adapter)
-   ▼
-S-101 feature records
-   │  S-101 portrayal (embedded Lua)     src/portray/ and the rules
-   ▼
-portrayal instructions                   src/s101/ (instructions)
-   │  scene generation                   src/scene/ (project, clip, draw calls)
-   ▼
-render Surface ──► MVT or MLT tiles, PMTiles (src/tiles/), MapLibre style.json, assets
-             └───► PNG, vector PDF, terminal text (src/render/)
+```sh
+brew install beetlebugorg/tap/tile57
+curl -LO \
+  https://raw.githubusercontent.com/beetlebugorg/tile57/main/bindings/go/testdata/US5MD1MC.000
+tile57 png US5MD1MC.000 --view -76.48,38.974,15 --size 800x600 -o chart.png
 ```
 
-This is the flow of one S-57 chart. A native S-101 chart starts at the S-101 feature records. [Architecture](architecture.md) shows both paths.
+`--view` is the longitude, the latitude, and the zoom of the middle of the picture. This is `chart.png`:
 
-The rule of the engine is "bake, then compose". Each source chart bakes one time to its own PMTiles archive. Each output comes from the baked archives: a tile, a PNG, or a query. The [runtime compositor](architecture.md) joins the charts that overlap into one chart when a client asks for a tile.
+![Annapolis Harbor: depths, buoys, and the docks of the town](img/gen/annapolis-day.png)
 
-## The memory model
+The numbers are depths in meters, and the dark blue water is shallow. Red and green marks are the buoys of the channel. For Linux and Windows, see [Installation](installation.md). [Getting started](getting-started.md) goes on from here.
 
-The engine holds only the data of the current work:
+## What you can build
 
-- An ENC_ROOT with many charts gets a small index: the band and the bounding box of each chart. A streaming open reads the bytes of a chart only when a query of metadata or features needs them. It frees the bytes when the chart leaves the cache.
-- Each chart bakes to its own PMTiles archive at its compilation scale. A bake holds one chart at a time.
-- The compositor maps the archives into memory and joins the charts for each `(z, x, y)` through an ownership partition. A server does not load the full set of charts.
-- The format and encoder modules (`iso8211`, `s57`, `s101`, `tiles`, `render`, `scene`, `style`) use no libc. Only the Lua portrayal (`portray`) and the sprite rasterizer (`sprite`) use C.
+| You want | tile57 gives you | Start here |
+|---|---|---|
+| A chart on a web page | Vector tiles and a style for MapLibre | [Serve tiles to a web map](guides/web-map.md) |
+| A chartplotter in your app | One C library with no dependencies, and a scene that is ready for the GPU | [Embed tile57 in an app](guides/embed.md) |
+| A chart with no server | The full engine as WebAssembly | [WebAssembly](wasm.md) |
+| A picture or a printed page | PNG, and PDF with sharp lines at each size | [Render PNG and PDF](guides/render-images.md) |
+| Answers from the chart | What is at a position: the depth, the light, the note of the chart | [Getting started](getting-started.md) |
 
-## Portrayal
+You can call tile57 from [Zig](zig-api.md), [C](c-api.md), [Go, JavaScript, and Tcl](guides/bindings.md), or from the [command line](cli.md).
 
-tile57 runs the Lua rule files of the IHO S-101 Portrayal Catalogue in embedded Lua 5.4. The tiles have color tokens of S-52, not RGB values. The file `colortables.json` gives the Day, Dusk, and Night value of each token. A renderer changes the palette with no new tiles.
+## One chart for day, dusk, and night
 
-## The next pages
+A bridge is dark at night, and a white screen blinds the eyes. So a chart has three sets of colors. The tiles hold the names of the colors and not the colors, and your app changes from day to night with no new tiles.
 
-- [Installation](installation.md): install the program, or build it from source.
-- [Getting started](getting-started.md): bake a chart, and get a tile from the CLI, C, and Zig.
-- [The CLI](cli.md): the commands of the `tile57` program.
-- [Zig API](zig-api.md): the module `tile57`.
-- [C API](c-api.md): the functions `tile57_*` of `include/tile57.h`.
-- [Reference](https://beetlebug.org/tile57/reference/): one entry for each command and each C function.
-- [Architecture](architecture.md): the pipeline and the Zig modules.
-- [Tile schema](tile-schema.md): the layers and the fields of the tiles.
-- [Rendering](rendering.md): the native renderer for PNG and PDF.
-- [GPU rendering](gpu-rendering.md): the buffers, the uniform block, the shaders, and the batcher of a GPU host.
-- [Known limitations](limitations.md): the parts that do not render yet.
+| Day | Dusk | Night |
+|---|---|---|
+| ![The harbor by day](img/gen/annapolis-day.png) | ![The harbor at dusk](img/gen/annapolis-dusk.png) | ![The harbor at night](img/gen/annapolis-night.png) |
+
+## How it works
+
+1. **Read.** tile57 opens a chart in the format S-57, which most offices publish today, or S-101, which replaces it. It applies the updates of the chart, and says when one is missing.
+2. **Decide.** The International Hydrographic Organization (IHO) publishes the rules for how a chart looks, as a program. tile57 runs that program on each buoy, rock, and depth. We do not draw our own idea of a chart.
+3. **Bake.** The result goes into one archive for each chart. You do this one time.
+4. **Compose.** Charts overlap: a harbor in detail, and the coast around it. For each view, tile57 takes the most detailed chart for each place and joins them into one map.
+
+[Architecture](architecture.md) shows the parts and the code. [Charts and cells](concepts/charts.md) explains the words.
+
+## Does it draw the chart right?
+
+We test it in public. Thousands of checks compare what tile57 draws with what the standards ask, and the page shows the failures too: [Conformance results](https://beetlebug.org/tile57/conformance/). In the [Lab](https://beetlebug.org/tile57/symbology-app/#lab/LIGHTS) you change a light, a buoy, or a wreck yourself, and see at once how it is drawn.

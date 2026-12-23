@@ -38,7 +38,20 @@ proc pages {list} {
 # empty element with the anchor of the rule of GitHub before each heading
 # whose anchors differ, so that the old links keep their place.
 
+# The top of the main page: what tile57 is, two buttons, and a chart. It
+# takes the place of the <h1> of docs/docs/intro.md.
+set home {<div class="home-top"><h1 id="tile57">Nautical charts for any app</h1>
+<p class="home-lead">tile57 turns the official charts of NOAA and other hydrographic offices into maps: on a web page, in your own program, or on paper.</p>
+<p class="home-go"><a class="go" href="demo/">Try it in your browser</a> <a href="getting-started/">Get started</a></p>
+<a href="demo/"><picture><source media="(max-width: 700px)" srcset="img/gen/home-phone.png"><img src="img/gen/home.png" width="1800" height="900" alt="A chart of Annapolis Harbor, drawn by tile57"></picture></a>
+<p class="home-by">Annapolis Harbor, drawn by tile57 from a free chart of NOAA.</p></div>
+}
+
 proc html {page body} {
+    global home
+    if {[dict get $page page] eq "" && ![regsub {<h1[^>]*>.*?</h1>} $body [string map {& \\&} $home] body]} {
+        error "docs/docs/intro.md has no title"
+    }
     set out ""
     set at 0
     while {[regexp -start $at -indices {<h[1-6] id="([^"]*?)"[^>]*?>(.*?)(?:<a class="anchor"|</h[1-6]>)} $body all id text]} {
