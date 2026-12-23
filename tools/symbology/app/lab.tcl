@@ -120,6 +120,10 @@ namespace eval symbology::lab {
     # {ID ACRONYM WAS} of the last edit, and the sentence of what it did.
     variable edit {}
     variable said {}
+    # {VIEW PNG} of the picture in the well, and of the one before the last
+    # edit. VIEW is all that the picture depends on, without the features.
+    variable shot {}
+    variable baseshot {}
     # The attribute whose list has an open field for one more value.
     variable adding {}
     # On a phone, one pane shows at a time: page or list. phone is 1 when
@@ -243,7 +247,7 @@ proc symbology::lab::Browse {} {
     List
     bind $B.list <<TreeviewSelect>> symbology::lab::Picked
     bind $B.list <ButtonRelease-1> {after idle {symbology::lab::Tapped %x %y}}
-    bind $B.list <Key-Return> {symbology::lab::OpenNow; symbology::lab::FocusForm; break}
+    bind $B.list <Key-Return> {symbology::lab::Entered; break}
     bind $B.list <Key> {if {[symbology::lab::TypeAhead %A %s]} break}
     bind .hdr.search <KeyRelease> {+symbology::lab::Search}
 }
@@ -446,16 +450,23 @@ proc symbology::lab::OpenPicked {} {
     if {[symbology::labmodel::ready] && $class eq [symbology::labmodel::get class]
             && $preset in [list {} [symbology::labmodel::get preset]]} return
     Start $class $preset
-    # On a phone, the page of the pick shows. A class with presets opens them.
-    if {![llength [$B.list children $row]]} {View page}
 }
 
-# A click on the row of the open preset: on a phone, its page shows again.
+# A click on a row: on a phone, its page shows. A class with presets opens
+# them. The arrow keys do not show the page, so they go through the list.
 proc symbology::lab::Tapped {x y} {
     variable B
     set row [$B.list identify row $x $y]
-    if {$row ne "" && $row eq [lindex [$B.list selection] 0] && ![llength [$B.list children $row]]
-            && $symbology::lab::opentimer eq ""} {View page}
+    if {$row eq "" || $row ne [lindex [$B.list selection] 0] || [llength [$B.list children $row]]} return
+    OpenNow
+    View page
+}
+
+# Enter opens the row, and the focus goes to the form.
+proc symbology::lab::Entered {} {
+    OpenNow
+    View page
+    FocusForm
 }
 
 # Opens a pick that waits for its delay.
@@ -1197,6 +1208,8 @@ proc symbology::lab::Arrange {} {
     foreach a $unset {flex $r.r_$a -order [incr i]}
     if {[winfo exists $r.h1]} {flex $r.h1 -order [incr i]}
     foreach a $dropped {flex $r.r_$a -order [incr i]}
+    # Tab goes into the form at its first child: the first question.
+    raise $r.more
     ShowRows
 }
 
@@ -1545,7 +1558,14 @@ proc symbology::lab::Tab {w dir} {
         if {$a eq $last} {lappend stops $button}
     }
     set to [lindex $stops [expr {[lsearch -exact $stops $w] + $dir}]]
-    if {$to eq ""} {return 0}
+    if {$to eq ""} {
+        # The order of the children is not the order on the screen. Go to the
+        # first widget out of the form.
+        set next [expr {$dir > 0 ? "tk_focusNext" : "tk_focusPrev"}]
+        set to [$next $w]
+        while {$to ne $w && [string match $D.main.ask.rows.* $to]} {set to [$next $to]}
+        if {$to eq $w} {return 0}
+    }
     focus $to
     return 1
 }
@@ -1833,7 +1853,10 @@ proc symbology::lab::Run {} {
         # The marks compare with the result before the edit. The keys of one
         # value are one edit.
         set key $symbology::labmodel::open
-        if {$key eq "" || $key ne $step} {set base $good}
+        if {$key eq "" || $key ne $step} {
+            set base $good
+            variable baseshot $symbology::lab::shot
+        }
         set step $key
         set good $result
         set ran [list $spec $mariner]
@@ -1955,8 +1978,10 @@ proc symbology::lab::Items {result texts} {
 }
 
 # What the last edit did: the attribute, the two values, and the change of
-# the drawing between the two results.
-proc symbology::lab::Say {} {
+# the drawing between the two results. SAME is 1 or 0 when the two pictures are
+# there: the picture has space for one text at a place, and tile57 draws some
+# parts with no rule, so the results alone do not say if the picture changed.
+proc symbology::lab::Say {{same {}}} {
     variable edit
     variable good
     variable base
@@ -1969,15 +1994,15 @@ proc symbology::lab::Say {} {
     set text {}
     # tile57 draws a sounding with no rule.
     if {$base ne "" && $class ne "SOUNDG"} {
-        set same 1
+        set equal 1
         foreach g [dict get $good features] {
-            if {[dict get $g instructions] ne [dict get [concat {instructions {}} [Of $base [dict get $g id]]] instructions]} {set same 0}
+            if {[dict get $g instructions] ne [dict get [concat {instructions {}} [Of $base [dict get $g id]]] instructions]} {set equal 0}
         }
         set texts [Items $good 1]
         set fresh {}
         foreach t $texts {if {$t ni [Items $base 1]} {lappend fresh [TextOf [lindex $t 1]]}}
-        if {$same} {
-            set effect same
+        if {$equal} {
+            set effect [expr {$same eq "0" ? "drawing" : "same"}]
         } elseif {[Items $good 0] ne [Items $base 0]} {
             set effect symbol
         } elseif {[llength $fresh]} {
@@ -1988,6 +2013,7 @@ proc symbology::lab::Say {} {
         } else {
             set effect drawing
         }
+        if {$same eq "1"} {set effect [expr {$effect eq "text" ? "hidden" : "same"}]}
     }
     return [symbology::labwords::said [Label $class $a] [Said $class $a $was] [Said $class $a $now] $effect $text]
 }
@@ -2017,8 +2043,9 @@ proc symbology::lab::Summary {} {
     foreach i [dict get $r items] {
         switch -- [dict get $i kind] {
             text {
-                # The group 23 has the text of a light, and not its name.
-                if {[dict get $i viewing_group] == 23} {lappend texts [TextOf [dict get $i id]]}
+                # The group 23 has the text of a light, and not its name. It
+                # also has the direction of a directional light: "045 deg".
+                if {[dict get $i viewing_group] == 23 && ![string match "* deg" [dict get $i id]]} {lappend texts [TextOf [dict get $i id]]}
             }
             symbol {
                 set d [engine::item symbol [dict get $i id]]
@@ -2538,6 +2565,9 @@ proc symbology::lab::Fit {w h} {
         if {[dict exists $f first SECTR1]} {
             set most 3
             set high 98
+        } elseif {[dict get $f class] eq "TOPMAR"} {
+            # The topmark is above its buoy, 29 px from the middle.
+            set high [expr {max($high, 60)}]
         }
     }
     # The text starts right of the symbol. The symbol is at one third of the
@@ -2560,11 +2590,12 @@ proc symbology::lab::Middle {wide} {
 # The picture of the engine for a well of W by H px: its two sides in chart
 # px, and its pixel ratio. ztk draws a photo of up to 1,022 px on a side in
 # full, so a larger well has a picture of 1,000 px that the canvas scales.
-# Above the ratio 4, the engine leaves out large fill patterns.
+# The engine has a ratio of at most 12. Above the ratio 4, it leaves out large
+# fill patterns.
 proc symbology::lab::Sides {w h screen} {
     variable size
     variable widest
-    set ratio [expr {$size * min($screen, double($widest) / max($w, $h))}]
+    set ratio [expr {min(12, $size * min($screen, double($widest) / max($w, $h)))}]
     foreach f [lrange [symbology::labmodel::features] 0 end-1] {
         if {[dict get $f prim] ne "P"} {set ratio [expr {min(4, $ratio)}]}
     }
@@ -2630,6 +2661,22 @@ proc symbology::lab::Draw {} {
     ztk::draw clear symbology::lab::drawing
     ztk::draw image symbology::lab::drawing symbology::lab::photo 0 0 [expr {$wide * $size}] [expr {$high * $size}]
     set drawn $key
+    variable shot [list [list {*}[lrange $key 1 end] [symbology::labmodel::get sel]] $png]
+    Seen
+}
+
+# Corrects the sentence of the last edit with the two pictures.
+proc symbology::lab::Seen {} {
+    variable edit
+    variable said
+    variable shot
+    variable baseshot
+    variable faults
+    if {$edit eq "" || [llength $faults] || [lindex $shot 0] ne [lindex $baseshot 0]} return
+    set text [Say [expr {[lindex $shot 1] eq [lindex $baseshot 1]}]]
+    if {$text eq $said} return
+    set said $text
+    if {$said ne ""} {Note $said}
 }
 
 # ---- undo, redo, and reset --------------------------------------------------------------------

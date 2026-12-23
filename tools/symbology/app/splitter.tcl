@@ -6,6 +6,7 @@
 #   symbology::splitter::ratio PATH ?R?   ;# the share of the after pane, 0.0 to 1.0
 #   symbology::splitter::shown PATH       ;# the share on the screen now
 #   symbology::splitter::reset PATH       ;# back to the default share
+#   symbology::splitter::default PATH R   ;# another default share
 #   symbology::splitter::limits PATH      ;# {MIN MAX}: the shares that the limits allow
 #   symbology::splitter::wide PATH ?BOOL? ;# 1: the after pane fills the container
 #
@@ -160,6 +161,11 @@ proc symbology::splitter::ratio {path args} {
 proc symbology::splitter::shown {path} {
     variable data
     return [Clamp $path [dict get $data $path ratio]]
+}
+
+proc symbology::splitter::default {path r} {
+    variable data
+    dict set data $path default [Round $r]
 }
 
 proc symbology::splitter::reset {path} {

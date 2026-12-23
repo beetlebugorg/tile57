@@ -208,7 +208,7 @@ proc symbology::labwords::part {class name attrs colours} {
     return [lindex [split $name ,] 0]
 }
 
-# EFFECT is same, text, symbol, drawing, or "". TEXT is the new text on the chart.
+# EFFECT is same, text, hidden, notext, symbol, drawing, or "". TEXT is the new text on the chart.
 proc symbology::labwords::said {label was now effect text} {
     if {$was eq $now} return
     if {$now eq ""} {
@@ -221,6 +221,7 @@ proc symbology::labwords::said {label was now effect text} {
     switch -- $effect {
         same {append out " The picture stays the same."}
         text {append out " The text on the chart is now \"$text\"."}
+        hidden {append out " The rules give the text \"$text\", but the picture has no space for it."}
         notext {append out " The text on the chart is gone."}
         symbol {append out " The symbol changed."}
         drawing {append out " The picture changed."}

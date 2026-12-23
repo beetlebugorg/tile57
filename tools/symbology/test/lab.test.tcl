@@ -1069,9 +1069,19 @@ test lab-9.3 {on a phone the page is in place of the list, and a button goes bac
     $paths::labback invoke
     update
     lappend out [winfo ismapped $paths::labwell] [winfo ismapped $paths::lablist]
-    # A tap on another example opens its page.
-    $paths::lablist selection set e:rock-awash
+    # The keys go through the list, and a tap or Enter opens the page.
+    labtest::key Down
     labtest::wait 250
+    labtest::settle
+    lappend out [symbology::labmodel::get preset] [winfo ismapped $paths::lablist]
+    $paths::lablist see e:rock-awash
+    update
+    lassign [$paths::lablist bbox e:rock-awash] x y w h
+    set x [expr {[winfo rootx $paths::lablist] + $x + $w / 2}]
+    set y [expr {[winfo rooty $paths::lablist] + $y + $h / 2}]
+    ztk::inject . press 1 $x $y
+    ztk::inject . release 1 $x $y
+    labtest::wait 50
     labtest::settle
     lappend out [symbology::labmodel::get preset] [winfo ismapped $paths::labwell]
     # The other tabs have the list, as before.
@@ -1083,7 +1093,65 @@ test lab-9.3 {on a phone the page is in place of the list, and a button goes bac
     update
     labtest::settle
     lappend out [winfo ismapped $paths::browse] [winfo ismapped $paths::labwell]
-} -result {1 1 0 1 1 0 1 rock-awash 1 1 1 1}
+} -result {1 1 0 1 1 0 1 light-all-around 1 rock-awash 1 1 1 1}
+
+test lab-9.4 {each size of the picture is in the limits of the engine on a dense screen} -body {
+    set out {}
+    set keep $symbology::lab::size
+    foreach preset {light-sectors obstruction-foul} {
+        labtest::open $preset
+        foreach symbology::lab::size {1 3 6} {
+            lassign [symbology::lab::Sides 356 180 4] w h ratio
+            lappend out [format %.1f $ratio]
+            engine::labPng [symbology::labmodel::spec] -size [list $w $h] -at [symbology::labmodel::place] -ratio $ratio
+        }
+    }
+    set symbology::lab::size $keep
+    set out
+} -result {2.8 8.4 12.0 2.8 4.0 4.0}
+
+test lab-11.10 {the sentence of an edit agrees with the picture} -body {
+    set out {}
+    foreach {preset a v} {light-directional SIGPER 3 wreck-sounded QUASOU 5 light-all-around OBJNAM {}} {
+        labtest::open $preset
+        if {$preset eq "light-directional"} {lappend out [$paths::labnote cget -text]}
+        set before [labtest::picture]
+        symbology::lab::Change $a $v
+        labtest::settle
+        lappend out [expr {[labtest::picture] ne $before}] [regsub {^.*?\. } "[$paths::labnote cget -text]" {}]
+    }
+    set out
+} -result {{"Iso W 4s10M" on the chart means: white, on and off for equal times, every 4 s, seen from 10 miles.} 0 {The rules give the text "Iso W 3s10M", but the picture has no space for it.} 1 {The picture changed.} 0 {The picture stays the same.}}
+
+test lab-9.5 {Tab goes to the first question, and Tab and Shift+Tab leave the form} -body {
+    symbology::lab::More 0
+    labtest::open light-sectors
+    focus [paths::labfeature f1]
+    update
+    labtest::key Tab
+    set out [list [expr {[focus] eq "[paths::labrow COLOUR].in.chips.c0"}]]
+    foreach {from shift} [list $paths::labmore 0 [paths::labrow COLOUR].in.chips.c0 1] {
+        focus $from
+        update
+        labtest::key Tab $shift
+        lappend out [string match $paths::labrows.* [focus]]
+    }
+    symbology::lab::More 1
+    set out
+} -result {1 0 0}
+
+test lab-9.6 {the splitter of the Lab has a default share of its own} -body {
+    labtest::open light-sectors
+    symbology::splitter::User .body.split reset
+    set out [symbology::splitter::ratio .body.split]
+    symbology::state::set tab symbols
+    update
+    symbology::splitter::User .body.split reset
+    lappend out [symbology::splitter::ratio .body.split]
+    symbology::state::set tab lab
+    update
+    set out
+} -result {0.78 0.62}
 
 test lab-8.6 {the places of "go to anything" have the classes and the presets} -body {
     join [lmap p [symbology::lab::Places "isolated danger beacon"] {lindex $p 2}]

@@ -565,8 +565,10 @@ proc symbology::shell::SplitKey {tab} {
 proc symbology::shell::SplitTab {tab} {
     variable split
     variable labsplit
-    set r [app::prefs get [SplitKey $tab] [expr {$tab eq "lab" ? $labsplit : $split}]]
-    if {![string is double -strict $r] || $r <= 0 || $r >= 1} {set r $split}
+    set default [expr {$tab eq "lab" ? $labsplit : $split}]
+    set r [app::prefs get [SplitKey $tab] $default]
+    if {![string is double -strict $r] || $r <= 0 || $r >= 1} {set r $default}
+    symbology::splitter::default .body.split $default
     symbology::splitter::ratio .body.split $r
     symbology::state::set divider [expr {round($r * 100)}]
 }
