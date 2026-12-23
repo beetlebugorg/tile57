@@ -936,3 +936,15 @@ test "a direction of buoyage has its arrow and its limit" {
         try testing.expectEqual(null, rec.find("M_NSYS", .symbol, "EMMARS01"));
     }
 }
+
+test "each symbol of a SYMINS is over the water" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const rec = try drawnOnShallowWater(arena.allocator(), .{});
+    const water = rec.find("DEPARE", .fill, "") orelse return error.NoFill;
+    for ([_][]const u8{ "BRTHNO01", "BCNCAR01" }) |name| {
+        const i = rec.find("NEWOBJ", .symbol, name) orelse return error.NoSymins;
+        try testing.expect(i > water);
+    }
+    try testing.expect(rec.find("NEWOBJ", .text, "V-AIS") != null);
+}
