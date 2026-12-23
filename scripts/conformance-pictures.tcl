@@ -586,13 +586,21 @@ proc chartFile {cell} {
 
 proc sizeOf {c} {return [expr {[dict exists $c size] ? [dict get $c size] : $::normal}]}
 
+# The view and the scale of the symbols of cause C. The view of a chart file
+# with 512 px or more on each side was chosen with a program that drew it
+# two times as large, so it needs one zoom more.
+proc viewOf {c} {
+    lassign [split [dict get $c view] ,] lon lat zoom
+    if {[dict get $c bake] || [tcl::mathfunc::min {*}[sizeOf $c]] < 512} {return [list $lon $lat $zoom 2]}
+    return [list $lon $lat [expr {$zoom + 1}] 4]
+}
+
 # The rings of cause C in percent of its picture. A view of zoom Z has
-# 256 * 2^Z px around the earth. For a chart file, `tile57 png` doubles this
-# when each side of the picture has 512 px or more.
+# 256 * 2^Z px around the earth.
 proc ringsOf {c} {
-    lassign [split [dict get $c view] ,] lon0 lat0 zoom
+    lassign [viewOf $c] lon0 lat0 zoom
     lassign [sizeOf $c] w h
-    set world [expr {256 * 2 ** $zoom * (![dict get $c bake] && min($w, $h) >= 512 ? 2 : 1)}]
+    set world [expr {256 * 2 ** $zoom}]
     set out {}
     foreach r [dict get $c rings] {
         lassign [concat $r {0 0}] lon lat width dx dy
@@ -622,7 +630,8 @@ proc draw {c which out} {
     }
     set size [sizeOf $c]
     set png [file join $::work [file tail $out].png]
-    exec $program png $src --view [dict get $c view] --size [join $size x] --scale 2 {*}[dict get $c flags] -o $png 2>@1
+    lassign [viewOf $c] lon lat zoom scale
+    exec $program png $src --view $lon,$lat,$zoom --size [join $size x] --scale $scale {*}[dict get $c flags] -o $png 2>@1
     exec cwebp -quiet -q 80 -m 6 $png -o $out.webp
     if {$::opt(-keep) eq ""} {file delete $png}
 }
