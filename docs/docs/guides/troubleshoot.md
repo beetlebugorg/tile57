@@ -35,7 +35,10 @@ This page gives the error texts of the `tile57` program and of the library, with
 | `no cells baked (no .000 with M_COVR found)` | No chart of the input gave an archive. The lines `CHART LOST` before it give the reason for each chart. | See [Library messages](#library-messages). |
 | `cannot read archive` | The `.zip` file is damaged, or it is not a `.zip` file. | Download the file again. |
 | `error: FileNotFound` | The input file of the command does not exist. | Check the path. |
-| `cannot open FILE` | `tile57 cells` cannot read the file or the folder. If a folder has a `CATALOG.031`, the command reads the charts that the catalogue lists. | Check the path. In a folder that you made from many `.zip` files, delete `CATALOG.031` ([Bake an ENC_ROOT](enc-root.md)). |
+| `FILE: the chart has no feature records` | The file has no features. A chart has at least its coverage. The file is not a chart, or it is cut. | Download the chart again. |
+| `FILE: the file is an update of a chart: open the base chart, the .000 file` | The file is an update, such as `.001`. | Give the `.000` file. The program reads the updates of the same folder. |
+| `FILE: malformed ASCII integer field`, `FILE: ISO 8211 record length is out of range` | The file is not an S-57 or S-101 file, or it ends in the middle of a record. | Download the chart again. |
+| `FILE: no chart in it opened` | `tile57 cells` or `tile57 features` cannot read a chart of the folder. If a folder has a `CATALOG.031`, the command reads the charts that the catalogue lists. | Check the path. In a folder that you made from many `.zip` files, delete `CATALOG.031` ([Bake an ENC_ROOT](enc-root.md)). |
 
 ## Baked archives
 
@@ -45,7 +48,6 @@ This page gives the error texts of the `tile57` program and of the library, with
 | `no *.cell.tmp / *.pmtiles archives found` | `tile57 compose-tile` got a folder with no archives. | Give the output folder of a bake. |
 | `no chart in the library carries coverage`, `no coverage-carrying archives (nothing to compose)` | The archives have no M_COVR coverage, so no chart owns ground. | Bake the charts again with this version of tile57. |
 | `cannot open the baked library` | The program cannot open the archives of the folder. | Bake again to a new folder. |
-| `render failed` (from `tile57 ascii`) | In this version, `tile57 ascii` does not render a `.000` file. | Bake the chart, and give the `.pmtiles` archive. |
 
 ## Library messages
 
@@ -53,10 +55,14 @@ The library writes these lines to standard error. A C host gets the same lines. 
 
 | Line | Cause | Fix |
 |---|---|---|
-| `CHART LOST NAME: cell did not read` | The program cannot read the file. | Check the file and its permissions. |
-| `CHART LOST NAME: catalogue CRC is X, file is Y` | The bytes of the file do not agree with the CRC of `CATALOG.031`. The file is damaged, or it is not the file of the catalogue. | Download the chart again. |
-| `CHART LOST NAME: cell did not parse`, `parse produced no cell` | The file is not a valid S-57 or S-101 file, or it is incomplete. | Download the chart again. |
-| `CHART LOST NAME: cell has no extent` | The chart has no coverage (M_COVR) and no geometry. | Check the source of the chart. |
+| `UPDATE NOT USED FILE: REASON` | The update is not in the chart. The chart stays at the last update before it. The reason names the cause, such as `the update is missing` or `the update is for another edition of the chart`. | Get the file that is missing, or the new edition of the chart. |
+| `CHART CANCELLED NAME: the producer withdrew the chart` | An update with edition 0 cancels the chart. The features are the last ones that it had. | Remove the chart, and get the charts that replace it. |
+| `CHART CUT NAME: N records are missing` | The file ends before its last record. | Download the chart again. |
+| `CHART LOST NAME: the file could not be read` | The program cannot read the file. | Check the file and its permissions. |
+| `CHART LOST NAME: catalogue CRC is X, file is Y`, `the file does not match the CRC of the catalogue` | The bytes of the file do not agree with the CRC of `CATALOG.031`. The file is damaged, or it is not the file of the catalogue. | Download the chart again. |
+| `CHART LOST NAME: malformed S-57 cell`, `parse produced no cell`, or a reason of [Inputs](#inputs) | The file is not a valid S-57 or S-101 file, or it is incomplete. | Download the chart again. |
+| `CHART LOST NAME: the catalogue of the folder does not list the chart` | The folder has a `CATALOG.031`, and the command reads the charts that it lists. | In a folder that you made from many `.zip` files, delete `CATALOG.031`. |
+| `CHART LOST NAME: the chart has no coordinates` | The chart has no coverage (M_COVR) and no geometry. | Check the source of the chart. |
 | `CHART LOST NAME: bake produced no archive` | The bake of the chart failed. A line before it gives the cause. | Fix the cause of the line before it. |
 | `compose: N twin archive(s) of already-present cell editions dropped` | The folder has two archives of the same chart and edition. The compositor uses one of them. | Delete the extra archive. |
 

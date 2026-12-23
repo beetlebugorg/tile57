@@ -287,31 +287,22 @@ pub fn emitSpriteMln(io: std.Io, a: std.mem.Allocator, catalog_dir: []const u8, 
     return atlas;
 }
 
-// Read + parse one cell (base .000 + sequential updates) from `dir`; null on
-// any failure. The parsed cell allocates from c_allocator (thread-safe, and
-// returns freed pages to the OS between cells — see chart.zig's gpa note).
+// Read + open one cell (base .000 + its updates) from `dir`; null when it does
+// not open, with a line on stderr: the partition then lacks its ground. The
+// cell allocates from c_allocator (thread-safe, and returns freed pages to the OS
+// between cells — see chart.zig's gpa note).
 fn readParseCell(io: std.Io, dir: std.Io.Dir, bpath: []const u8) ?engine.s57.Cell {
+    return openCell(io, dir, bpath) catch |e| {
+        std.debug.print("CHART LOST {s}: {s}\n", .{ bpath, @errorName(e) });
+        return null;
+    };
+}
+
+fn openCell(io: std.Io, dir: std.Io.Dir, bpath: []const u8) !engine.s57.Cell {
     const gpa = std.heap.c_allocator;
-    const base = dir.readFileAlloc(io, bpath, gpa, .unlimited) catch return null;
-    defer gpa.free(base);
-    if (base.len == 0) return null;
-    var ups = std.ArrayList([]const u8).empty;
-    defer {
-        for (ups.items) |ub| gpa.free(ub);
-        ups.deinit(gpa);
-    }
-    const stem = bpath[0 .. bpath.len - 4];
-    var u: u32 = 1;
-    while (u <= 999) : (u += 1) {
-        const upn = std.fmt.allocPrint(gpa, "{s}.{d:0>3}", .{ stem, u }) catch break;
-        defer gpa.free(upn);
-        const ub = dir.readFileAlloc(io, upn, gpa, .unlimited) catch break;
-        ups.append(gpa, ub) catch {
-            gpa.free(ub);
-            break;
-        };
-    }
-    return engine.s57.parseCellWithUpdates(gpa, base, ups.items) catch null;
+    var files = try engine.s101.source.read(io, gpa, dir, bpath, null);
+    defer files.deinit(gpa);
+    return (try engine.s101.source.open(gpa, files)).cell;
 }
 
 /// THE eager cell-coverage loader: walk an ENC_ROOT, parse each cell once (base +

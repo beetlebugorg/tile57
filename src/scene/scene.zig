@@ -1136,8 +1136,10 @@ pub const VECTOR_LAYERS = mvt.VECTOR_LAYERS;
 /// `light_reach_json` (see `coverage.encodeLightReachJson`), when non-null, is the
 /// cell's sector-figure reach summary spliced under a "light_reach" key so the
 /// compositor can widen its tile addressing without re-portraying the cell.
+/// `source_json` (see `s101.source.Report.json`), when non-null, says which
+/// updates are in the chart, under a "source" key.
 /// Caller owns the returned bytes (allocated in `a`).
-pub fn metadataJson(a: Allocator, scamin: []const u32, languages: []const []const u8, coverage_json: ?[]const u8, light_reach_json: ?[]const u8) ![]const u8 {
+pub fn metadataJson(a: Allocator, scamin: []const u32, languages: []const []const u8, coverage_json: ?[]const u8, light_reach_json: ?[]const u8, source_json: ?[]const u8) ![]const u8 {
     var b = std.ArrayList(u8).empty;
     try b.appendSlice(a, "{\"name\":\"chartplotter\",\"format\":\"pbf\",\"vector_layers\":[");
     for (VECTOR_LAYERS, 0..) |name, i| {
@@ -1173,6 +1175,10 @@ pub fn metadataJson(a: Allocator, scamin: []const u32, languages: []const []cons
     if (light_reach_json) |lj| {
         try b.appendSlice(a, ",\"light_reach\":");
         try b.appendSlice(a, lj);
+    }
+    if (source_json) |sj| {
+        try b.appendSlice(a, ",\"source\":");
+        try b.appendSlice(a, sj);
     }
     try b.append(a, '}');
     return b.toOwnedSlice(a);
@@ -4218,13 +4224,13 @@ test "nationalFor prefers the mariner's language and falls back to und" {
 
 test "metadataJson states the chart's languages" {
     const a = std.testing.allocator;
-    const with = try metadataJson(a, &.{}, &.{ "und", "zho" }, null, null);
+    const with = try metadataJson(a, &.{}, &.{ "und", "zho" }, null, null, null);
     defer a.free(with);
     try std.testing.expect(std.mem.indexOf(u8, with, "\"languages\":[\"und\",\"zho\"]") != null);
 
     // A chart naming every feature in English states none, and the key is left
     // out rather than written empty.
-    const without = try metadataJson(a, &.{}, &.{}, null, null);
+    const without = try metadataJson(a, &.{}, &.{}, null, null, null);
     defer a.free(without);
     try std.testing.expect(std.mem.indexOf(u8, without, "languages") == null);
 }

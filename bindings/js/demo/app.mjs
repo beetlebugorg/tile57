@@ -223,12 +223,13 @@ function progress(done, total, label) {
 
 // ---- importing ------------------------------------------------------------
 async function importFiles(files) {
-  const { added, failed, skipped } = await importer.loadFiles(files, {
+  const { added, failed, warned, skipped } = await importer.loadFiles(files, {
     progress,
     onChart: () => hud(),
   });
   progress(0, -1);
   if (failed.length) toast(failed.slice(0, 2).join("; ") + (failed.length > 2 ? ` (+${failed.length - 2} more)` : ""), true);
+  else if (warned.length) toast(warned.slice(0, 2).join("; ") + (warned.length > 2 ? ` (+${warned.length - 2} more)` : ""), true);
   if (skipped) sub(`${skipped} chart${skipped > 1 ? "s" : ""} already in the library`);
   if (!added.length) { hud(); return; }
   fitTo(added);

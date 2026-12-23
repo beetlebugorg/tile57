@@ -48,7 +48,7 @@ These commands take an optional CATALOG argument: the folder of an S-101 Portray
 |---|---|
 | `tile57 explore CHART` | Prints the S-57 attributes, the S-101 portrayal instructions, and the draw calls of each feature. `--class`, `--object`, and `--view` select the features. `--json` prints JSON, and `--tui` opens an explorer. |
 | `tile57 cells SOURCE` | Prints the metadata of each chart as JSON: name, scale, edition, update, issue date, agency, and bounding box. |
-| `tile57 cell CHART` | Prints a summary of one S-57 chart. |
+| `tile57 cell CHART` | Prints a summary of one chart. |
 | `tile57 features SOURCE ACR,...` | Prints the features of the named classes as GeoJSON. |
 | `tile57 catalog CATALOG.031` | Prints the entries of the catalogue file of an exchange set. |
 | `tile57 s101 CHART` | Inspects a native S-101 chart, and runs the portrayal rules on it. |
@@ -58,6 +58,8 @@ These commands take an optional CATALOG argument: the folder of an S-101 Portray
 | `tile57 cases index CHART...` | Prints where each symbol, line style, and area pattern of the catalogue draws in each chart, with counts and, with `--instances`, positions. The catalogue page uses it to find real cases. |
 | `tile57 cases ground --index FILE CHART...` | Prints the typical ground of each catalogue item as JSON: land, or a depth band. The catalogue page draws each item on its ground. |
 | `tile57 raster info CHART` | Prints what a raster chart declares, beside what its file name says. |
+
+Each command that reads a `.000` file applies the updates beside it, in either format. Standard error gets the line `UPDATE NOT USED` for each update that is not in the chart, with the reason, and `CHART CANCELLED` for a chart that its producer withdrew. The output of `features` has the same facts in its member `report`. A chart that does not open, or that has no features, is an error with the exit code 1.
 
 The commands `cells`, `features`, and `catalog` give the same data as the C functions `tile57_enc_charts`, `tile57_enc_features`, and `tile57_enc_catalog`.
 

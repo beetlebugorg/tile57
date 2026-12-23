@@ -73,6 +73,14 @@ for (const cell of cells) {
   charts.push(dv().getUint32(outPtr, true));
   E.tile57_free(arcPtr);
   console.log(`${cell}: baked ${arcLen} bytes in ${(performance.now() - t0).toFixed(0)} ms`);
+  // The archive says which updates beside the .000 file are in it.
+  check("chart_report", E.tile57_chart_report(charts.at(-1), outPtr, outLen, errPtr));
+  const [repPtr, repLen] = readOut();
+  const source = JSON.parse(new TextDecoder().decode(u8().slice(repPtr, repPtr + repLen))).charts[0].source;
+  E.tile57_free(repPtr);
+  if (!source.looked) throw new Error(`${cell}: the bake did not look for updates`);
+  console.log(`${cell}: at update ${source.update}, ${source.complete ? "complete" : "not complete"}`);
+  for (const u of source.unused) console.log(`${cell}: ${u.file}: ${u.text}`);
 }
 
 // ---- union bounds -> the view ---------------------------------------------

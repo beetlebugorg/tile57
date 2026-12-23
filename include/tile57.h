@@ -220,21 +220,56 @@ const tile57_inventory_row *tile57_inventory_rows(tile57_inventory *inv,
 tile57_status tile57_enc_charts(const char *path, uint8_t **out, size_t *out_len,
                                tile57_error *err);
 
+/* What is in each source chart at `path` (one chart, or a whole ENC_ROOT), as
+ * JSON. Ask it before you use a chart for navigation: a chart that lacks an
+ * update opens and draws as a complete one does.
+ *   {"complete":false,
+ *    "charts":[{"file":"US5MD1MC.000","name":"US5MD1MC","source":{
+ *       "standard":"s57","looked":true,"applied":1,"update":1,
+ *       "complete":false,"cancelled":false,"missingRecords":0,
+ *       "unused":[{"file":"US5MD1MC.002","update":2,"reason":"missing","text":"..."},
+ *                 {"file":"US5MD1MC.003","update":3,"reason":"gap","text":"..."}]}}],
+ *    "lost":[{"file":"US5MD1MD.000","text":"the chart has no feature records"}]}
+ * `standard` is s57 or s101. `looked` is false when nothing looked for updates.
+ * `applied` counts the update files in the chart, and `update` is the number
+ * that the chart is at. `cancelled` is true when the producer withdrew the
+ * chart: its features are the last ones it had. `missingRecords` counts the
+ * records that a cut file lacks. `reason` is one of missing, gap, in_base,
+ * other_edition, other_chart, other_factors, damaged, unreadable, and wrong_crc,
+ * and `text` is the same for a person. in_base is no fault: a re-issued base has
+ * its earlier updates in it. `complete` is true when no chart is in `lost`, each
+ * chart has each update that is there, and none lacks records.
+ * The call parses each chart. TILE57_OK with the JSON in *out / *out_len (free
+ * with tile57_free). */
+tile57_status tile57_enc_report(const char *path, uint8_t **out, size_t *out_len,
+                                tile57_error *err);
+
+/* tile57_enc_report over in-memory base .000 bytes. Bytes have no folder, so
+ * `looked` and `complete` are false: the chart is the base, and it can have
+ * updates. */
+tile57_status tile57_enc_report_bytes(const uint8_t *base, size_t len,
+                                      uint8_t **out, size_t *out_len,
+                                      tile57_error *err);
+
 /* The features of the S-57 data at `path` (one chart or a whole ENC_ROOT) for
  * the given object classes (comma-separated acronyms, e.g. "DEPARE,DRGARE") as
  * a GeoJSON FeatureCollection: geometry in lon/lat (Polygon rings
  * largest-first, MultiPoint with depths for soundings, LineString/Point as
  * encoded), properties = {"class":"DEPARE", ...the feature's full S-57
  * acronym->value attribute map}. Parsed without portrayal; a whole-ENC_ROOT
- * extraction walks every chart — the caller owns that cost. TILE57_OK with the
- * JSON in *out / *out_len (free with tile57_free); NULL/0 when nothing
- * matched. */
+ * extraction walks every chart — the caller owns that cost. The collection has a
+ * member "report": the object of tile57_enc_report, with only the charts that are
+ * not complete or are cancelled. A native S-101 chart gives the S-57 class and
+ * attributes that its own ones have. TILE57_OK with the JSON in *out / *out_len
+ * (free with tile57_free); NULL/0 when nothing matched. When no chart at `path`
+ * opens, the call fails with the reason. */
 tile57_status tile57_enc_features(const char *path, const char *classes,
                                   uint8_t **out, size_t *out_len,
                                   tile57_error *err);
 
 /* tile57_enc_features over in-memory base .000 bytes (read from a zip member,
- * say) instead of a path. No update chain is applied. */
+ * say) instead of a path. No update chain is applied: "report" says so, with
+ * `looked` false. */
 tile57_status tile57_enc_features_bytes(const uint8_t *base, size_t len,
                                         const char *classes,
                                         uint8_t **out, size_t *out_len,
@@ -259,7 +294,9 @@ tile57_status tile57_enc_catalog(const uint8_t *catalog_031, size_t len,
  * its NATIVE band zoom range and nothing else. Returned in *out / *out_len
  * (free with tile57_free); NULL/0 when the chart produced no tiles. For a host
  * persisting a per-chart tile cache to disk — open the archives as charts
- * (section 4) and compose them (section 5). */
+ * (section 4) and compose them (section 5). A chart that does not open, or that
+ * has no features, is an error. An update that does not apply is not: the
+ * archive has the chart without it, and tile57_chart_report names it. */
 tile57_status tile57_bake_chart_bytes(const char *path, uint8_t **out, size_t *out_len,
                                      tile57_error *err);
 
@@ -548,6 +585,14 @@ typedef enum {
     TILE57_TILE_TYPE_MVT = 1, /* Mapbox Vector Tile */
     TILE57_TILE_TYPE_MLT = 2, /* MapLibre Tile (the bake default) */
 } tile57_tile_type;
+
+/* What is in the chart: the object of tile57_enc_report with one chart, from the
+ * report that the bake wrote in the archive. `source` is null, and `complete`
+ * false, for an archive that does not say: an older bake, a raster chart, or the
+ * archive of another program. TILE57_OK with the JSON in *out / *out_len (free
+ * with tile57_free). */
+tile57_status tile57_chart_report(tile57_chart *chart, uint8_t **out, size_t *out_len,
+                                  tile57_error *err);
 
 /* Fixed chart metadata. Bounds/anchor validity are flagged (false -> those
  * fields are 0). tile_type is the archive's stored encoding (a

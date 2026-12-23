@@ -6,24 +6,8 @@
 const std = @import("std");
 const engine = @import("engine");
 const s101 = engine.s101;
-
-/// The numbered update files beside a `<stem>.000` base, ascending. A gap does
-/// not end the walk, because a re-issued base is delivered with only the
-/// updates that follow it. This gathers the files present and leaves the
-/// selection to the parse, as the engine's reader does. Empty for a non-.000
-/// path.
-fn readUpdates(io: std.Io, a: std.mem.Allocator, base_path: []const u8) []const []const u8 {
-    if (!std.mem.endsWith(u8, base_path, ".000")) return &.{};
-    const stem = base_path[0 .. base_path.len - 3];
-    var list = std.ArrayList([]const u8).empty;
-    var n: u32 = 1;
-    while (n < 1000) : (n += 1) {
-        const p = std.fmt.allocPrint(a, "{s}{d:0>3}", .{ stem, n }) catch break;
-        const bytes = std.Io.Dir.cwd().readFileAlloc(io, p, a, .unlimited) catch continue;
-        list.append(a, bytes) catch break;
-    }
-    return list.items;
-}
+const s57 = engine.s57;
+const common = @import("common.zig");
 
 pub fn run(io: std.Io, a: std.mem.Allocator, args: []const [:0]const u8) !void {
     if (args.len < 3) {
@@ -45,10 +29,13 @@ pub fn run(io: std.Io, a: std.mem.Allocator, args: []const [:0]const u8) !void {
 
     // Auto-apply the sequential .001.. update files beside the base (like the render
     // path), so the inspection reflects the merged, up-to-date dataset.
-    const updates = readUpdates(io, a, path);
-    if (updates.len > 0) std.debug.print("  applied {d} update file(s)\n", .{updates.len});
+    const files = try s101.source.read(io, a, std.Io.Dir.cwd(), path, null);
+    const updates = try a.alloc([]const u8, files.updates.len);
+    for (updates, files.updates) |*u, f| u.* = f.bytes orelse "";
+    const results = try a.alloc(s57.UpdateResult, updates.len);
 
-    var ds = try s101.dataset.parseWithUpdates(a, data, updates);
+    var ds = s101.dataset.parseResults(a, data, updates, results) catch |e| common.fail(path, e);
+    for (files.updates, results) |f, x| std.debug.print("  {s}: {t}\n", .{ f.name, x });
     defer ds.deinit();
     const p = ds.params;
     std.debug.print(

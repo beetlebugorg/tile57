@@ -36,6 +36,14 @@ const chart = @import("chart.zig");
 pub const Chart = chart.Chart;
 pub const Format = chart.Format;
 pub const ChartInput = chart.ChartInput;
+/// The open of one source chart (.000), S-57 or native S-101, with its updates:
+/// `source.read` takes the files from a folder, `source.open` gives the parsed
+/// chart and a `source.Report` of each update that is not in it.
+/// `Chart.openFile` and `Chart.openFiles` use it, and `Chart.report` gives the
+/// report of an open chart.
+pub const source = @import("s101").source;
+/// The report of an open chart or of a set: `Chart.report`.
+pub const SetReport = chart.SetReport;
 pub const Progress = chart.Progress;
 /// A draw-ready GPU scene: geometry already triangulated, in paint order, and
 /// split into one-pipeline ranges. Built by `Chart.renderGpuScene` (one chart) or
@@ -47,6 +55,8 @@ pub const GpuScene = chart.GpuScene;
 pub const ChartMeta = chart.ChartMeta;
 pub const ChartBytes = chart.ChartBytes;
 pub const ChartReadFn = chart.ChartReadFn;
+/// The text of an error of this API, for a person.
+pub const errorText = @import("errors").describe;
 /// Free bytes returned by the render / bake entry points.
 pub const freeBytes = chart.freeBytes;
 /// Warm the embedded S-101 catalogue + Lua rules once, before serving.

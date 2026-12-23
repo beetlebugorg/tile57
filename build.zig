@@ -826,6 +826,7 @@ pub fn build(b: *std.Build) void {
             .{ .name = "auxfiles", .module = auxfiles_mod },
         },
     });
+    chart_mod.addImport("errors", errors_mod); // the text of an open that failed
     chart_mod.addImport("style", style_mod); // linestyle XML analysis
     chart_mod.addImport("coverage", coverage_mod); // embedded-coverage attach on PMTiles opens
     chart_mod.addImport("compose", compose_mod); // compose-backed view renders
@@ -853,6 +854,7 @@ pub fn build(b: *std.Build) void {
             .{ .name = "render", .module = render_mod }, // renderpng pixel path
             .{ .name = "chart", .module = chart_mod }, // ENC_ROOT view renders
             .{ .name = "raster", .module = raster_mod }, // `raster info`
+            .{ .name = "errors", .module = errors_mod }, // the text of an open that failed
             .{ .name = "buildinfo", .module = buildinfo_mod }, // the VERSION banner
         },
     });
@@ -1312,6 +1314,7 @@ pub fn build(b: *std.Build) void {
             .link_libc = true,
         });
         abi_mod.addImport("c", abi_c.createModule());
+        abi_mod.addImport("s101", s101_mod); // its made-up test charts
         abi_mod.addAnonymousImport("font_ttf", .{ .root_source_file = b.path("vendor/fonts/NotoSans-Regular.ttf") });
         abi_mod.addAnonymousImport("template_json", .{ .root_source_file = b.path("bindings/js/assets/template.json") });
         abi_mod.addAnonymousImport("colortables_json", .{ .root_source_file = b.path("bindings/js/assets/colortables.json") });

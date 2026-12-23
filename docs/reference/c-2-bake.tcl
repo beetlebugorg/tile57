@@ -80,7 +80,7 @@ command tile57_enc_charts {
     synopsis {tile57_status tile57_enc_charts(const char *path, uint8_t **out, size_t *out_len, tile57_error *err);}
     summary {Gives the metadata of each S-57 chart of a chart file or of an ENC_ROOT, as JSON.}
     description {
-        PATH is one chart (a `.000` file) or an ENC_ROOT folder. The call reads the update files `.001` and up of each chart from the folder of the chart, and applies them. The result is a JSON array with one object for each chart:
+        PATH is one chart (a `.000` file) or an ENC_ROOT folder. The call reads the update files `.001` and up of each chart from the folder of the chart, and applies those that follow the base. `update` is the last one that applied. `tile57_enc_report` names the others. The result is a JSON array with one object for each chart:
 
         ```json
         [{"name":"US5MD1MC","scale":12000,"edition":"13","update":"3",
@@ -92,15 +92,15 @@ command tile57_enc_charts {
     returns {The JSON in `*out` and `*out_len`. Free it with `tile57_free`.}
     status TILE57_ERR_BADARG {An argument is NULL.}
     status TILE57_ERR_IO {The call cannot read PATH.}
-    status TILE57_ERR_PARSE {A chart has a bad form.}
-    see {tile57_enc_features tile57_inventory_open {tile57 cells}}
+    status TILE57_ERR_PARSE {No chart opens: each has a bad form or no features.}
+    see {tile57_enc_report tile57_enc_features tile57_inventory_open {tile57 cells}}
     zig {
         function {tile57.Chart.openPath tile57.Chart.chartsJson}
-        errors tile57.Chart.openPath {AccessDenied BadPathName Canceled FileNotFound NameTooLong NetworkNotFound NoDevice NotDir NotFound OpenFailed OutOfMemory PermissionDenied ProcessFdQuotaExceeded SymLinkLoop SystemFdQuotaExceeded SystemResources Unexpected}
-        errors tile57.Chart.chartsJson {OutOfMemory}
+        errors tile57.Chart.openPath {AccessDenied AntivirusInterference AttrTooDeep BadAsciiDigit BadAsciiInt BadFeatureRecord BadLeader BadPathName BadRecordLength Canceled ConnectionResetByPeer DeviceBusy EndOfRecords FieldOutOfBounds FileBusy FileLocksUnsupported FileNotFound FileTooBig InputOutput InvalidCell IsDir LockViolation MissingField MissingFieldTerminator ModifyMissingFeature ModifyMissingSpatial NameTooLong NetworkNotFound NoDevice NoExtent NoFeatures NoSpaceLeft NotADDR NotDir NotFound NotInCatalogue NotOpenForReading NotS101 OpenFailed OutOfMemory PathAlreadyExists PermissionDenied PipeBusy ProcessFdQuotaExceeded ReadFailed ReadOnlyFileSystem ShortLeader SocketUnconnected StreamTooLong SymLinkLoop SystemFdQuotaExceeded SystemResources TooManyAttributes Unexpected UnknownRUIN UpdateAsBase WouldBlock WrongCrc}
+        errors tile57.Chart.chartsJson {AccessDenied AntivirusInterference AttrTooDeep BadAsciiDigit BadAsciiInt BadFeatureRecord BadLeader BadPathName BadRecordLength Canceled ConnectionResetByPeer DeviceBusy EndOfRecords FieldOutOfBounds FileBusy FileLocksUnsupported FileNotFound FileTooBig InputOutput IsDir LockViolation MissingField MissingFieldTerminator ModifyMissingFeature ModifyMissingSpatial NameTooLong NetworkNotFound NoDevice NoFeatures NoSpaceLeft NotADDR NotDir NotOpenForReading NotS101 OutOfMemory PathAlreadyExists PermissionDenied PipeBusy ProcessFdQuotaExceeded ReadFailed ReadOnlyFileSystem ShortLeader SocketUnconnected StreamTooLong SymLinkLoop SystemFdQuotaExceeded SystemResources TooManyAttributes Unexpected UnknownRUIN UpdateAsBase WouldBlock}
         synopsis {pub fn Chart.openPath(path: []const u8, rules_dir: ?[]const u8, pick_attrs: bool) !*Chart}
         synopsis {pub fn Chart.chartsJson(self: *Chart) !?[]u8}
-        description {`Chart.openPath` opens one chart or a whole ENC_ROOT as a stream: it reads the bounds and the scale of each chart, and reads the bytes of a chart only when a call needs them. `chartsJson` gives the metadata of each chart, as a JSON array. Free the bytes with `tile57.freeBytes`.}
+        description {`Chart.openPath` opens one chart or a whole ENC_ROOT as a stream: it reads the bounds and the scale of each chart, and reads the bytes of a chart only when a call needs them. One chart is parsed at the open, and gives its error there. `chartsJson` gives the metadata of each chart, as a JSON array. Free the bytes with `tile57.freeBytes`.}
         code {
             fn listCharts() !void {
                 var chart = try tile57.Chart.openPath("enc/ENC_ROOT", null, false);
@@ -109,6 +109,115 @@ command tile57_enc_charts {
                     defer tile57.freeBytes(json);
                     std.debug.print("{s}\n", .{json});
                 }
+            }
+        }
+    }
+}
+
+command tile57_enc_report {
+    group c:Bake
+    synopsis {tile57_status tile57_enc_report(const char *path, uint8_t **out, size_t *out_len, tile57_error *err);}
+    summary {Says which updates are in each source chart of a path, and which are not and why, as JSON.}
+    description {
+        PATH is one chart or an ENC_ROOT. A chart that lacks an update opens and draws as a complete one does. Ask for the report before you use a chart for navigation.
+
+        ```json
+        {"complete":false,
+         "charts":[{"file":"US5MD1MC.000","name":"US5MD1MC","source":{
+           "standard":"s57","looked":true,"applied":1,"update":1,
+           "complete":false,"cancelled":false,"missingRecords":0,
+           "unused":[{"file":"US5MD1MC.002","update":2,"reason":"missing",
+                      "text":"the update is missing"},
+                     {"file":"US5MD1MC.003","update":3,"reason":"gap",
+                      "text":"an update before it is missing or did not apply"}]}}],
+         "lost":[{"file":"US5MD1MD.000","text":"the chart has no feature records"}]}
+        ```
+
+        | Member | Description |
+        |---|---|
+        | `complete` | True when each chart opened, has each update that is there, and lacks no record. The same member of `source` is for one chart. |
+        | `standard` | `s57` or `s101`. |
+        | `looked` | False when nothing looked for updates: the chart comes from bytes alone. |
+        | `applied` | The count of the update files in the chart. |
+        | `update` | The number of the update that the chart is at. A re-issued base has the number of its last update. |
+        | `cancelled` | True when the producer withdrew the chart with an update of edition 0. The features are the last ones that the chart had. |
+        | `missingRecords` | The count of the records that the base states and does not have, in a file that is cut. |
+        | `unused` | The updates that are not in the chart, by number. |
+        | `lost` | The charts that did not open. |
+
+        The reasons of an unused update are:
+
+        | Reason | Description |
+        |---|---|
+        | `missing` | The file is not there, and a later one is. |
+        | `gap` | An update before it is missing or did not apply. |
+        | `in_base` | The base has this update already. This is no fault, and the chart is complete. |
+        | `other_edition` | The update is for another edition of the chart. |
+        | `other_chart` | The update is for a chart with another name. |
+        | `other_factors` | The update has other coordinate factors than the base. |
+        | `damaged` | The file does not read as an update of this chart. |
+        | `unreadable` | The program cannot read the file. |
+        | `wrong_crc` | The file does not agree with the CRC of the catalogue. |
+
+        The call parses each chart.
+    }
+    returns {The JSON in `*out` and `*out_len`. Free it with `tile57_free`.}
+    status TILE57_ERR_BADARG {An argument is NULL.}
+    status TILE57_ERR_IO {The call cannot read PATH.}
+    status TILE57_ERR_PARSE {PATH is one chart that has a bad form, or that has no features.}
+    see {tile57_enc_report_bytes tile57_chart_report tile57_enc_charts}
+    zig {
+        function {tile57.Chart.report tile57.SetReport.json tile57.SetReport.complete}
+        errors tile57.Chart.report {OutOfMemory}
+        errors tile57.SetReport.json {OutOfMemory}
+        errors tile57.SetReport.complete {}
+        synopsis {pub fn Chart.report(self: *Chart, a: std.mem.Allocator) !SetReport}
+        synopsis {pub fn SetReport.json(self: SetReport, a: std.mem.Allocator, all: bool) ![]u8}
+        synopsis {pub fn SetReport.complete(self: SetReport) bool}
+        description {`Chart.report` works for each open chart: a source chart, a set of `Chart.openPath`, and an archive. A `SetReport` has `charts`, each with a `tile57.source.Report`, and `lost`. Its strings are in the allocator, so give an arena. `json` gives the text of the C call, and with ALL false it leaves out the complete charts.}
+        code {
+            fn checkUpdates(arena: std.mem.Allocator) !void {
+                var set = try tile57.Chart.openPath("enc/ENC_ROOT", null, false);
+                defer set.deinit();
+                const r = try set.report(arena);
+                if (r.complete()) return;
+                for (r.charts) |c| {
+                    const src = c.source orelse continue;
+                    for (src.unused) |u| std.debug.print("{s}: {s}\n", .{ u.file, u.reason.text() });
+                }
+                for (r.lost) |l| std.debug.print("{s}: {s}\n", .{ l.file, tile57.errorText(l.err) });
+            }
+        }
+    }
+}
+
+command tile57_enc_report_bytes {
+    group c:Bake
+    synopsis {tile57_status tile57_enc_report_bytes(const uint8_t *base, size_t len, uint8_t **out, size_t *out_len, tile57_error *err);}
+    summary {Gives the report of `tile57_enc_report` for the bytes of a `.000` file.}
+    description {
+        Bytes have no folder, so the call cannot find updates. `looked` and `complete` are false: the chart is the base alone, and it can have updates.
+    }
+    returns {The JSON in `*out` and `*out_len`. Free it with `tile57_free`.}
+    status TILE57_ERR_BADARG {An argument is NULL.}
+    status TILE57_ERR_PARSE {The bytes are not a valid chart, or the chart has no features.}
+    see {tile57_enc_report tile57_enc_features_bytes}
+    zig {
+        function {tile57.source.open tile57.source.Files.fromBytes tile57.source.Report.complete}
+        errors tile57.source.open {AttrTooDeep BadAsciiDigit BadAsciiInt BadFeatureRecord BadLeader BadRecordLength EndOfRecords FieldOutOfBounds MissingField MissingFieldTerminator ModifyMissingFeature ModifyMissingSpatial NoFeatures NotADDR NotS101 OutOfMemory ShortLeader TooManyAttributes UnknownRUIN UpdateAsBase}
+        errors tile57.source.Files.fromBytes {OutOfMemory}
+        errors tile57.source.Report.complete {}
+        synopsis {pub fn source.open(gpa: Allocator, files: Files) !Opened}
+        synopsis {pub fn source.Files.fromBytes(a: Allocator, name: []const u8, base: []const u8, updates: []const []const u8) !Files}
+        synopsis {pub fn source.Report.complete(self: Report) bool}
+        description {`source.open` gives the parsed chart and its `Report`. `source.Files` has the bytes of the base and of the updates. A caller that has the updates in memory gives them, and then `looked` is true. `source.read` takes the files from a folder.}
+        code {
+            fn openWithUpdates(base: []const u8, updates: []const []const u8) !void {
+                const files = try tile57.source.Files.fromBytes(gpa, "US5MD1MC.000", base, updates);
+                defer gpa.free(files.updates);
+                var chart = try tile57.source.open(gpa, files);
+                defer chart.cell.deinit();
+                if (!chart.report.complete()) std.debug.print("at update {d}\n", .{chart.report.update});
             }
         }
     }
@@ -123,18 +232,20 @@ command tile57_enc_features {
 
         The properties also hold the feature links, in the names of the GDAL S-57 driver. `LNAM` is the long name of the feature: AGEN, FIDN and FIDS as 16 upper-case hex digits. `LNAM_REFS` is the list of the long names that the FFPT fields of the feature point to, in record order. `FFPT_RIND` is the list of the relationship indicators of these pointers: 1 is master, 2 is slave, and 3 is peer. A feature with no FFPT field has no `LNAM_REFS` and no `FFPT_RIND`. A feature with no geometry, such as `C_AGGR`, has a null geometry.
 
+        The collection has a member `report`: the object of `tile57_enc_report`, with only the charts that are not complete or are cancelled. A chart that does not open is in its list `lost`. When no chart of PATH opens, the call fails.
+
         The call parses the charts and runs no portrayal. With an ENC_ROOT, the call reads each chart.
     }
     argument classes { summary {The object class acronyms, with commas.} }
     returns {The JSON in `*out` and `*out_len`. Free it with `tile57_free`. NULL and 0 when no feature matches.}
     status TILE57_ERR_BADARG {An argument is NULL.}
     status TILE57_ERR_IO {The call cannot read PATH.}
-    status TILE57_ERR_PARSE {A chart has a bad form.}
+    status TILE57_ERR_PARSE {No chart opens: each has a bad form or no features.}
     see {tile57_enc_features_bytes {tile57 features}}
     zig {
         function {tile57.Chart.openPath tile57.Chart.featuresJson}
-        errors tile57.Chart.openPath {AccessDenied BadPathName Canceled FileNotFound NameTooLong NetworkNotFound NoDevice NotDir NotFound OpenFailed OutOfMemory PermissionDenied ProcessFdQuotaExceeded SymLinkLoop SystemFdQuotaExceeded SystemResources Unexpected}
-        errors tile57.Chart.featuresJson {OutOfMemory}
+        errors tile57.Chart.openPath {AccessDenied AntivirusInterference AttrTooDeep BadAsciiDigit BadAsciiInt BadFeatureRecord BadLeader BadPathName BadRecordLength Canceled ConnectionResetByPeer DeviceBusy EndOfRecords FieldOutOfBounds FileBusy FileLocksUnsupported FileNotFound FileTooBig InputOutput InvalidCell IsDir LockViolation MissingField MissingFieldTerminator ModifyMissingFeature ModifyMissingSpatial NameTooLong NetworkNotFound NoDevice NoExtent NoFeatures NoSpaceLeft NotADDR NotDir NotFound NotInCatalogue NotOpenForReading NotS101 OpenFailed OutOfMemory PathAlreadyExists PermissionDenied PipeBusy ProcessFdQuotaExceeded ReadFailed ReadOnlyFileSystem ShortLeader SocketUnconnected StreamTooLong SymLinkLoop SystemFdQuotaExceeded SystemResources TooManyAttributes Unexpected UnknownRUIN UpdateAsBase WouldBlock WrongCrc}
+        errors tile57.Chart.featuresJson {AccessDenied AntivirusInterference AttrTooDeep BadAsciiDigit BadAsciiInt BadFeatureRecord BadLeader BadPathName BadRecordLength Canceled ConnectionResetByPeer DeviceBusy EndOfRecords FieldOutOfBounds FileBusy FileLocksUnsupported FileNotFound FileTooBig InputOutput IsDir LockViolation MissingField MissingFieldTerminator ModifyMissingFeature ModifyMissingSpatial NameTooLong NetworkNotFound NoDevice NoFeatures NoSpaceLeft NotADDR NotDir NotOpenForReading NotS101 OutOfMemory PathAlreadyExists PermissionDenied PipeBusy ProcessFdQuotaExceeded ReadFailed ReadOnlyFileSystem ShortLeader SocketUnconnected StreamTooLong SymLinkLoop SystemFdQuotaExceeded SystemResources TooManyAttributes Unexpected UnknownRUIN UpdateAsBase WouldBlock}
         synopsis {pub fn Chart.openPath(path: []const u8, rules_dir: ?[]const u8, pick_attrs: bool) !*Chart}
         synopsis {pub fn Chart.featuresJson(self: *Chart, classes: []const u8) !?[]u8}
         description {`featuresJson` gives the features of the object classes of CLASSES (acronyms with commas) as GeoJSON. Free the bytes with `tile57.freeBytes`.}
@@ -155,16 +266,16 @@ command tile57_enc_features_bytes {
     synopsis {tile57_status tile57_enc_features_bytes(const uint8_t *base, size_t len, const char *classes, uint8_t **out, size_t *out_len, tile57_error *err);}
     summary {Gives the features of some S-57 object classes from the bytes of a `.000` file.}
     description {
-        This call is `tile57_enc_features` for bytes in memory, such as an entry of a zip file. It applies no update files.
+        This call is `tile57_enc_features` for bytes in memory, such as an entry of a zip file. It applies no update files, and the member `report` says so: `looked` is false.
     }
     returns {The JSON in `*out` and `*out_len`. Free it with `tile57_free`. NULL and 0 when no feature matches.}
     status TILE57_ERR_BADARG {An argument is NULL.}
-    status TILE57_ERR_PARSE {The bytes are not a valid chart.}
+    status TILE57_ERR_PARSE {The bytes are not a valid chart, or the chart has no features.}
     see {tile57_enc_features}
     zig {
         function {tile57.Chart.openCharts tile57.Chart.featuresJson}
-        errors tile57.Chart.openCharts {InvalidCell NotFound OutOfMemory}
-        errors tile57.Chart.featuresJson {OutOfMemory}
+        errors tile57.Chart.openCharts {AttrTooDeep BadAsciiDigit BadAsciiInt BadFeatureRecord BadLeader BadRecordLength EndOfRecords FieldOutOfBounds InvalidCell MissingField MissingFieldTerminator ModifyMissingFeature ModifyMissingSpatial NoFeatures NotADDR NotFound NotS101 OutOfMemory ShortLeader TooManyAttributes UnknownRUIN UpdateAsBase}
+        errors tile57.Chart.featuresJson {AccessDenied AntivirusInterference AttrTooDeep BadAsciiDigit BadAsciiInt BadFeatureRecord BadLeader BadPathName BadRecordLength Canceled ConnectionResetByPeer DeviceBusy EndOfRecords FieldOutOfBounds FileBusy FileLocksUnsupported FileNotFound FileTooBig InputOutput IsDir LockViolation MissingField MissingFieldTerminator ModifyMissingFeature ModifyMissingSpatial NameTooLong NetworkNotFound NoDevice NoFeatures NoSpaceLeft NotADDR NotDir NotOpenForReading NotS101 OutOfMemory PathAlreadyExists PermissionDenied PipeBusy ProcessFdQuotaExceeded ReadFailed ReadOnlyFileSystem ShortLeader SocketUnconnected StreamTooLong SymLinkLoop SystemFdQuotaExceeded SystemResources TooManyAttributes Unexpected UnknownRUIN UpdateAsBase WouldBlock}
         synopsis {pub fn Chart.openCharts(cells_in: []const ChartInput, rules_dir: ?[]const u8, pick_attrs: bool) !*Chart}
         synopsis {pub fn Chart.featuresJson(self: *Chart, classes: []const u8) !?[]u8}
         description {`Chart.openCharts` opens charts from bytes in memory. A `tile57.ChartInput` has the bytes of the base file, the bytes of each update, and the name of the chart.}
@@ -220,17 +331,17 @@ command tile57_bake_chart_bytes {
     synopsis {tile57_status tile57_bake_chart_bytes(const char *path, uint8_t **out, size_t *out_len, tile57_error *err);}
     summary {Bakes one chart and its updates to the bytes of a PMTiles archive.}
     description {
-        The call reads the `.000` file at PATH and its update files, and bakes the tiles of the zoom range of its navigational band. It writes no file. Open the bytes with `tile57_chart_open_bytes`, or write them to a file.
+        The call reads the `.000` file at PATH and its update files, and bakes the tiles of the zoom range of its navigational band. An update that does not apply is not in the archive, and `tile57_chart_report` names it. It writes no file. Open the bytes with `tile57_chart_open_bytes`, or write them to a file.
     }
     returns {The archive in `*out` and `*out_len`. Free it with `tile57_free`. NULL and 0 when the chart gives no tiles.}
     status TILE57_ERR_BADARG {An argument is NULL.}
     status TILE57_ERR_IO {The call cannot read PATH.}
-    status TILE57_ERR_PARSE {The chart has a bad form.}
+    status TILE57_ERR_PARSE {The chart has a bad form, or it has no features.}
     status TILE57_ERR_RENDER {The generation of a tile failed.}
     see {tile57_bake_charts tile57_chart_open_bytes}
     zig {
         function {tile57.bake.chartBytes}
-        errors tile57.bake.chartBytes {AccessDenied AntivirusInterference BadPathName BakeFailed Canceled ConnectionResetByPeer DeviceBusy FileBusy FileLocksUnsupported FileNotFound FileTooBig InputOutput IsDir LockViolation NameTooLong NetworkNotFound NoDevice NoSpaceLeft NotDir NotOpenForReading OutOfMemory PathAlreadyExists PermissionDenied PipeBusy ProcessFdQuotaExceeded ReadOnlyFileSystem SocketUnconnected StreamTooLong SymLinkLoop SystemFdQuotaExceeded SystemResources Unexpected WouldBlock}
+        errors tile57.bake.chartBytes {AccessDenied AntivirusInterference AttrTooDeep BadAsciiDigit BadAsciiInt BadFeatureRecord BadLeader BadPathName BadRecordLength BakeFailed Canceled ConnectionResetByPeer DeviceBusy EndOfRecords FieldOutOfBounds FileBusy FileLocksUnsupported FileNotFound FileTooBig InputOutput IsDir LockViolation MissingField MissingFieldTerminator ModifyMissingFeature ModifyMissingSpatial NameTooLong NetworkNotFound NoDevice NoFeatures NoSpaceLeft NotADDR NotDir NotOpenForReading NotS101 OutOfMemory PathAlreadyExists PermissionDenied PipeBusy ProcessFdQuotaExceeded ReadFailed ReadOnlyFileSystem ShortLeader SocketUnconnected StreamTooLong SymLinkLoop SystemFdQuotaExceeded SystemResources TooManyAttributes Unexpected UnknownRUIN UpdateAsBase WouldBlock}
         synopsis {pub fn bake.chartBytes(cell_path: []const u8, rules_dir: ?[]const u8) !?[]u8}
         description {The call bakes one `.000` file and its updates to the bytes of an archive. It gives null when the chart gives no tiles. Free the bytes with `tile57.freeBytes`.}
         code {

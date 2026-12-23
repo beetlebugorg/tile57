@@ -1,0 +1,346 @@
+//! Each way to open a chart, through the public Zig API: a file, a folder, a
+//! zip, bytes, and the bake. Each one gives the same updates, and each one says
+//! which updates it did not use. A chart with no features is an error in each.
+
+const std = @import("std");
+const tile57 = @import("tile57");
+const zipsrc = @import("zipsrc"); // the test archive writer
+const testing = std.testing;
+const tc = tile57.formats.s101.testchart;
+const Chart = tile57.Chart;
+const Report = tile57.source.Report;
+
+fn testIo() std.Io {
+    return std.Io.Threaded.global_single_threaded.io();
+}
+
+/// A folder with one chart, in one of the two formats.
+const Folder = struct {
+    arena: std.heap.ArenaAllocator,
+    tmp: testing.TmpDir,
+    native: bool,
+
+    fn init(native: bool) Folder {
+        return .{ .arena = .init(testing.allocator), .tmp = testing.tmpDir(.{}), .native = native };
+    }
+    fn deinit(f: *Folder) void {
+        f.tmp.cleanup();
+        f.arena.deinit();
+    }
+    fn path(f: *Folder, name: []const u8) ![]const u8 {
+        return std.fs.path.join(f.arena.allocator(), &.{ ".zig-cache", "tmp", &f.tmp.sub_path, name });
+    }
+    fn base(f: *Folder) ![]const u8 {
+        const a = f.arena.allocator();
+        return if (f.native) tc.s101Base(a, .{ .edition = "2.0" }) else tc.s57Base(a, .{}, true);
+    }
+    fn update(f: *Folder, n: u32) ![]const u8 {
+        const a = f.arena.allocator();
+        return if (f.native) tc.s101Update(a, .{ .update = n }, .adds) else tc.s57Update(a, .{ .update = n }, .adds);
+    }
+    /// Writes TS5TEST1.000 and the updates `numbers` into the folder `dir`.
+    fn write(f: *Folder, dir: []const u8, numbers: []const u32) !void {
+        const io = testIo();
+        const a = f.arena.allocator();
+        try f.tmp.dir.createDirPath(io, dir);
+        try tc.write(io, f.tmp.dir, &.{.{ .name = try std.fs.path.join(a, &.{ dir, "TS5TEST1.000" }), .data = try f.base() }});
+        for (numbers) |n| try tc.write(io, f.tmp.dir, &.{.{
+            .name = try std.fmt.allocPrint(a, "{s}/TS5TEST1.{d:0>3}", .{ dir, n }),
+            .data = try f.update(n),
+        }});
+    }
+};
+
+/// The features under the obstruction of update `n`, by class.
+var picked: [16][32]u8 = undefined;
+var picked_n: usize = 0;
+fn onPick(_: ?*anyopaque, cls: [*]const u8, len: usize, _: [*]const u8, _: usize, _: [*]const u8, _: usize) callconv(.c) void {
+    if (picked_n == picked.len or len > 32) return;
+    @memset(&picked[picked_n], 0);
+    @memcpy(picked[picked_n][0..len], cls[0..len]);
+    picked_n += 1;
+}
+fn hasObstruction(c: *Chart, n: u32) !bool {
+    picked_n = 0;
+    const at = tc.obstruction(n);
+    const cb: tile57.render.query.QueryCb = .{ .ctx = null, .feature = &onPick };
+    try c.queryPoint(at.lon, at.lat, 15, &cb);
+    for (picked[0..picked_n]) |s| {
+        const name = std.mem.sliceTo(&s, 0);
+        if (std.mem.eql(u8, name, "OBSTRN") or std.mem.eql(u8, name, "Obstruction")) return true;
+    }
+    return false;
+}
+
+/// The report of the one chart that `c` has.
+fn one(a: std.mem.Allocator, c: *Chart) !Report {
+    const r = try c.report(a);
+    try testing.expectEqual(@as(usize, 1), r.charts.len);
+    try testing.expectEqual(@as(usize, 0), r.lost.len);
+    const s = r.charts[0].source orelse return error.NoReport;
+    try testing.expectEqual(s.complete(), r.complete());
+    return s;
+}
+
+fn count(text: []const u8, what: []const u8) usize {
+    return std.mem.count(u8, text, what);
+}
+
+fn png(c: *Chart) ![]u8 {
+    const settings: tile57.Mariner = .{ .display_other = true };
+    return c.renderView(-76.45, 38.95, 14, 256, 256, .day, &settings, .png, null);
+}
+
+test "each open of a chart file applies the updates beside it" {
+    const io = testIo();
+    for ([_]bool{ false, true }) |native| {
+        var f = Folder.init(native);
+        defer f.deinit();
+        const a = f.arena.allocator();
+        try f.write("in", &.{ 1, 2 });
+        const path = try f.path("in/TS5TEST1.000");
+
+        const file = try Chart.openFile(io, path, null);
+        defer file.deinit();
+        const archive = (try tile57.bake.chartBytes(path, null)) orelse return error.NoArchive;
+        defer tile57.freeBytes(archive);
+        const baked = try Chart.openBytes(archive, .auto, null);
+        defer baked.deinit();
+        try testing.expectEqual(tile57.Format.pmtiles, baked.format());
+
+        try zipsrc.writeTestZip(a, io, try f.path("t.zip"), &.{
+            .{ .name = "ENC_ROOT/TS5TEST1.000", .data = try f.base(), .deflate = true },
+            .{ .name = "ENC_ROOT/TS5TEST1.001", .data = try f.update(1), .deflate = true },
+            .{ .name = "ENC_ROOT/TS5TEST1.002", .data = try f.update(2), .deflate = true },
+        });
+        try testing.expectEqual(@as(usize, 1), try tile57.bake.zip(io, try f.path("t.zip"), try f.path("z"), null, 1, null, null, null));
+        const zipped = try Chart.openFile(io, try f.path("z/TS5TEST1/TS5TEST1.pmtiles"), null);
+        defer zipped.deinit();
+
+        for ([_]*Chart{ file, baked, zipped }) |c| {
+            try testing.expect(try hasObstruction(c, 1));
+            try testing.expect(try hasObstruction(c, 2));
+            const r = try one(a, c);
+            try testing.expect(r.complete());
+            try testing.expectEqual(@as(u32, 2), r.update);
+            try testing.expectEqual(@as(tile57.source.Standard, if (native) .s101 else .s57), r.standard);
+        }
+
+        // A picture has the updates: it is another one than that of the base.
+        const alone = try Chart.openBytes(try f.base(), .auto, null);
+        defer alone.deinit();
+        try testing.expect(!try hasObstruction(alone, 1));
+        const with = try png(file);
+        defer tile57.freeBytes(with);
+        const without = try png(alone);
+        defer tile57.freeBytes(without);
+        try testing.expect(!std.mem.eql(u8, with, without));
+        const r = try one(a, alone);
+        try testing.expect(!r.looked and !r.complete());
+
+        // The raw readers.
+        const set = try Chart.openPath(path, null, false);
+        defer set.deinit();
+        const json = (try set.featuresJson("OBSTRN")) orelse return error.NoFeatures;
+        defer tile57.freeBytes(json);
+        try testing.expectEqual(@as(usize, 2), count(json, "\"type\":\"Feature\""));
+        try testing.expect(count(json, "\"report\":{\"complete\":true,\"charts\":[],\"lost\":[]}") == 1);
+        const meta = (try set.chartsJson()) orelse return error.NoCharts;
+        defer tile57.freeBytes(meta);
+        try testing.expect(count(meta, "\"update\":\"2\"") == 1);
+        try testing.expect((try one(a, set)).complete());
+    }
+}
+
+test "each open names the update that a gap lacks, and keeps the chart" {
+    const io = testIo();
+    for ([_]bool{ false, true }) |native| {
+        var f = Folder.init(native);
+        defer f.deinit();
+        const a = f.arena.allocator();
+        try f.write("in", &.{ 1, 3 });
+        const path = try f.path("in/TS5TEST1.000");
+
+        const file = try Chart.openFile(io, path, null);
+        defer file.deinit();
+        const archive = (try tile57.bake.chartBytes(path, null)) orelse return error.NoArchive;
+        defer tile57.freeBytes(archive);
+        const baked = try Chart.openBytes(archive, .pmtiles, null);
+        defer baked.deinit();
+        const set = try Chart.openPath(path, null, false);
+        defer set.deinit();
+        const folder = try Chart.openPath(try f.path("in"), null, false);
+        defer folder.deinit();
+        const bytes = try Chart.openCharts(&.{.{ .base = try f.base(), .updates = &.{ try f.update(1), try f.update(3) } }}, null, false);
+        defer bytes.deinit();
+
+        for ([_]*Chart{ file, baked, set, folder, bytes }, 0..) |c, i| {
+            const r = try one(a, c);
+            try testing.expect(!r.complete());
+            try testing.expectEqual(@as(u32, 1), r.update);
+            try testing.expectEqual(@as(usize, 2), r.unused.len);
+            try testing.expectEqual(tile57.source.Reason.missing, r.unused[0].reason);
+            try testing.expectEqual(@as(u32, 2), r.unused[0].number);
+            try testing.expectEqual(tile57.source.Reason.gap, r.unused[1].reason);
+            if (i < 4) try testing.expectEqualStrings("TS5TEST1.002", r.unused[0].file);
+        }
+        try testing.expect(try hasObstruction(baked, 1));
+        try testing.expect(!try hasObstruction(baked, 3));
+
+        // The chart is at update 1, and not at the last file.
+        const meta = (try folder.chartsJson()) orelse return error.NoCharts;
+        defer tile57.freeBytes(meta);
+        try testing.expect(count(meta, "\"update\":\"1\"") == 1);
+        const json = (try folder.featuresJson("OBSTRN")) orelse return error.NoFeatures;
+        defer tile57.freeBytes(json);
+        try testing.expectEqual(@as(usize, 1), count(json, "\"type\":\"Feature\""));
+        try testing.expect(count(json, "\"report\":{\"complete\":false,\"charts\":[{\"file\":\"TS5TEST1.000\"") == 1);
+    }
+}
+
+test "a chart with no features fails in each open, and a file that is no chart too" {
+    const io = testIo();
+    var f = Folder.init(false);
+    defer f.deinit();
+    const a = f.arena.allocator();
+    const empty = try tc.s57Empty(a, .{});
+    const page = "<html><body>404 not found, and more text than a leader</body></html>";
+    const base = try f.base();
+    try tc.write(io, f.tmp.dir, &.{
+        .{ .name = "TS5EMPTY.000", .data = empty },
+        .{ .name = "TS5PAGE1.000", .data = page },
+        .{ .name = "TS5CUT01.000", .data = base[0 .. base.len - 20] },
+        .{ .name = "TS5TEST1.001", .data = try f.update(1) },
+    });
+    const Case = struct { []const u8, []const u8, anyerror };
+    for ([_]Case{
+        .{ "TS5EMPTY.000", empty, error.NoFeatures },
+        .{ "TS5PAGE1.000", page, error.BadAsciiInt },
+        .{ "TS5CUT01.000", base[0 .. base.len - 20], error.BadRecordLength },
+        .{ "TS5TEST1.001", try f.update(1), error.UpdateAsBase },
+    }) |c| {
+        errdefer std.debug.print("file: {s}\n", .{c[0]});
+        const path = try f.path(c[0]);
+        try testing.expectError(c[2], Chart.openFile(io, path, null));
+        try testing.expectError(c[2], Chart.openPath(path, null, false));
+        try testing.expectError(c[2], Chart.openBytes(c[1], .auto, null));
+        try testing.expectError(c[2], Chart.openBytes(c[1], .s57, null));
+        try testing.expectError(c[2], Chart.openCharts(&.{.{ .base = c[1] }}, null, false));
+        try testing.expectError(c[2], tile57.bake.chartBytes(path, null));
+        try testing.expect(tile57.errorText(c[2]).ptr != @errorName(c[2]).ptr);
+    }
+    try testing.expectError(error.FileNotFound, Chart.openPath(try f.path("none.000"), null, false));
+    // Bytes that say they are an archive fail as one.
+    try testing.expectError(error.InvalidArchive, Chart.openBytes("PMTiles\x03 and no header", .auto, null));
+
+    // A chart with its coverage only is a chart.
+    const cover = try Chart.openBytes(try tc.s57Base(a, .{}, false), .auto, null);
+    cover.deinit();
+}
+
+test "a set keeps its good charts, and names the ones that did not open" {
+    var f = Folder.init(false);
+    defer f.deinit();
+    const a = f.arena.allocator();
+    try f.write("set/A", &.{1});
+    // The extent of this chart reads, and its features are cut off.
+    const base = try f.base();
+    var end: usize = 0;
+    while (std.mem.indexOf(u8, base[end..][0..@min(120, base.len - end)], "FRID") == null or end == 0) {
+        end += try std.fmt.parseInt(usize, base[end..][0..5], 10);
+    }
+    try tc.write(testIo(), f.tmp.dir, &.{
+        .{ .name = "set/TS5NOFTR.000", .data = base[0..end] },
+        .{ .name = "set/TS5PAGE1.000", .data = "not a chart, but a text that is long enough" },
+    });
+    const set = try Chart.openPath(try f.path("set"), null, false);
+    defer set.deinit();
+    const json = (try set.featuresJson("OBSTRN")) orelse return error.NoFeatures;
+    defer tile57.freeBytes(json);
+    try testing.expectEqual(@as(usize, 1), count(json, "\"type\":\"Feature\""));
+    const r = try set.report(a);
+    try testing.expect(!r.complete());
+    try testing.expectEqual(@as(usize, 1), r.charts.len);
+    try testing.expectEqual(@as(usize, 2), r.lost.len);
+    try testing.expectEqual(@as(u32, 2), set.skipped_cells);
+    const text = try r.json(a, true);
+    try testing.expect(count(text, "{\"file\":\"TS5NOFTR.000\",\"text\":\"the chart has no feature records\"}") == 1);
+
+    // When no chart opens, a call fails: no features is no answer.
+    try tc.write(testIo(), f.tmp.dir, &.{.{ .name = "set/A/TS5TEST1.000", .data = base[0..end] }});
+    const bad = try Chart.openPath(try f.path("set"), null, false);
+    defer bad.deinit();
+    try testing.expectError(error.NoFeatures, bad.featuresJson("OBSTRN"));
+    try testing.expectError(error.NoFeatures, bad.chartsJson());
+}
+
+test "a chart that the catalogue of its folder does not list is lost, with its name" {
+    const io = testIo();
+    var f = Folder.init(false);
+    defer f.deinit();
+    const a = f.arena.allocator();
+    try f.write("set/A", &.{1});
+    try f.write("set/B", &.{1});
+    const iso = tile57.formats.iso8211;
+    var catalog = std.ArrayList(u8).empty;
+    try iso.writeRecord(a, &catalog, 'L', &.{.{ .tag = "0000", .data = "0000;&   " }});
+    try iso.writeRecord(a, &catalog, 'D', &.{.{ .tag = "CATD", .data = "CD1A\\TS5TEST1.000\x1f\x1f\x1fBIN0\x1f0\x1f0\x1f0" }});
+    try tc.write(io, f.tmp.dir, &.{.{ .name = "set/CATALOG.031", .data = catalog.items }});
+    {
+        const set = try Chart.openPath(try f.path("set"), null, false);
+        defer set.deinit();
+        const r = try set.report(a);
+        try testing.expectEqual(@as(usize, 1), r.charts.len);
+        try testing.expect(r.charts[0].source.?.complete());
+        try testing.expectEqual(@as(usize, 1), r.lost.len);
+        try testing.expectEqual(error.NotInCatalogue, r.lost[0].err);
+        try testing.expect(!r.complete());
+    }
+    // A catalogue that does not read lists nothing: each chart is in the set.
+    try tc.write(io, f.tmp.dir, &.{.{ .name = "set/CATALOG.031", .data = "not a catalogue, but a text that is long" }});
+    const set = try Chart.openPath(try f.path("set"), null, false);
+    defer set.deinit();
+    const r = try set.report(a);
+    try testing.expectEqual(@as(usize, 2), r.charts.len);
+    try testing.expect(r.complete());
+}
+
+test "bake.tree bakes a chart again for a new update, also after a gap" {
+    const io = testIo();
+    var f = Folder.init(false);
+    defer f.deinit();
+    try f.write("in/A", &.{});
+    const in = try f.path("in");
+    const out = try f.path("out");
+    try testing.expectEqual(@as(usize, 1), try tile57.bake.tree(io, in, out, null, 1, null, null, null));
+    try testing.expectEqual(@as(usize, 0), try tile57.bake.tree(io, in, out, null, 1, null, null, null));
+    // Past the step of the file times.
+    try std.Io.sleep(io, .fromMilliseconds(50), .awake);
+    try tc.write(io, f.tmp.dir, &.{.{ .name = "in/A/TS5TEST1.002", .data = try f.update(2) }});
+    try testing.expectEqual(@as(usize, 1), try tile57.bake.tree(io, in, out, null, 1, null, null, null));
+    const c = try Chart.openFile(io, try f.path("out/A/TS5TEST1.pmtiles"), null);
+    defer c.deinit();
+    try testing.expect(!(try one(f.arena.allocator(), c)).complete());
+}
+
+test "a cancelled chart keeps its features, and says that it is withdrawn" {
+    const io = testIo();
+    for ([_]bool{ false, true }) |native| {
+        var f = Folder.init(native);
+        defer f.deinit();
+        const a = f.arena.allocator();
+        try f.write("in", &.{1});
+        const id: tc.Id = .{ .edition = "0", .update = 2 };
+        const gone = if (native) try tc.s101Update(a, id, .none) else try tc.s57Update(a, id, .none);
+        try tc.write(io, f.tmp.dir, &.{.{ .name = "in/TS5TEST1.002", .data = gone }});
+        const path = try f.path("in/TS5TEST1.000");
+        const archive = (try tile57.bake.chartBytes(path, null)) orelse return error.NoArchive;
+        defer tile57.freeBytes(archive);
+        const c = try Chart.openBytes(archive, .pmtiles, null);
+        defer c.deinit();
+        const r = try one(a, c);
+        try testing.expect(r.cancelled);
+        try testing.expectEqual(@as(u32, 2), r.update);
+        try testing.expect(try hasObstruction(c, 1));
+    }
+}

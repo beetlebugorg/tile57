@@ -101,19 +101,21 @@ const ops = {
   },
 
   // Bake one cell and describe it: the info (bounds, scale, zooms) rides
-  // along so the page can catalog the chart without opening the archive.
+  // along so the page can catalog the chart without opening the archive. The
+  // report says which updates are not in it.
   bakeCell({ path }) {
     const arc = t.bakeChartBytes(path);
     if (!arc) return null;
     const handle = t.chartOpenBytes(arc);
     const info = t.chartGetInfo(handle);
+    const report = t.chartReport(handle);
     t.chartClose(handle);
-    return [{ archive: arc, info }, [arc.buffer]];
+    return [{ archive: arc, info, report }, [arc.buffer]];
   },
 
   openChartBytes({ bytes }) {
     const handle = t.chartOpenBytes(bytes);
-    return { handle, info: t.chartGetInfo(handle) };
+    return { handle, info: t.chartGetInfo(handle), report: t.chartReport(handle) };
   },
   closeChart({ handle }) { t.chartClose(handle); },
   composeOpen({ handles }) { return t.composeOpen(handles); },

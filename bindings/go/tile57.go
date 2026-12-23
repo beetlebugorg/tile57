@@ -152,6 +152,23 @@ func OpenBytes(pmtiles []byte) (*Source, error) {
 	return &Source{ptr: ptr}, nil
 }
 
+// Report says what is in the chart: the update that it is at, and each update
+// that is not in it, from the report that the bake wrote in the archive.
+func (s *Source) Report() (*Report, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.ptr == nil {
+		return nil, ErrSourceClosed
+	}
+	var out *C.uint8_t
+	var outLen C.size_t
+	var cerr C.tile57_error
+	if st := C.tile57_chart_report(s.ptr, &out, &outLen, &cerr); st != C.TILE57_OK {
+		return nil, statusError(st, &cerr)
+	}
+	return decodeReport(out, outLen)
+}
+
 // ChartInfo is a chart's fixed metadata — zoom range, bands, bounds, a good
 // initial camera, the archive's tile encoding, and the compilation scale the bake
 // embedded. HasBounds/HasAnchor guard the respective fields.

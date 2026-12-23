@@ -172,7 +172,7 @@ pub fn run(io: std.Io, a: std.mem.Allocator, args: []const [:0]const u8, output:
     const from_bundle = std.mem.endsWith(u8, path, ".pmtiles");
     if (from_bundle and view == null) return usageErr("a .pmtiles source needs --view");
 
-    const data = try std.Io.Dir.cwd().readFileAlloc(io, path, a, .unlimited);
+    const data: []const u8 = if (from_bundle) try std.Io.Dir.cwd().readFileAlloc(io, path, a, .unlimited) else "";
     var cell: engine.s57.Cell = undefined;
     var streams: []const ?[]const u8 = &.{};
     if (!from_bundle) {
@@ -202,21 +202,10 @@ pub fn run(io: std.Io, a: std.mem.Allocator, args: []const [:0]const u8, output:
         // are all English portraying as it did.
         var lctx = pctx;
         var lang_buf: [16]u8 = undefined;
-        if (engine.s101.dataset.detect(data)) {
-            const loaded = try engine.s101.native.parseDataset(a, data, readUpdates(io, a, path));
-            cell = loaded.cell;
-            if (m.preferred_language.len > 0) lctx.preferred_language = chartLanguage(a, loaded.adapted, m.preferred_language, &lang_buf);
-            streams = try engine.portray.portrayCellWithAdapted(a, &cell, loaded.adapted, resolveRulesDir(rules), lctx);
-        } else {
-            cell = try engine.s57.parseCellWithUpdates(a, data, readUpdates(io, a, path));
-            if (m.preferred_language.len > 0) {
-                const ad = try engine.s101.adapter.adaptCell(a, &cell);
-                lctx.preferred_language = chartLanguage(a, ad, m.preferred_language, &lang_buf);
-                streams = try engine.portray.portrayCellWithAdapted(a, &cell, ad, resolveRulesDir(rules), lctx);
-            } else {
-                streams = try engine.portray.portrayCellWith(a, &cell, resolveRulesDir(rules), lctx);
-            }
-        }
+        cell = (common.openChart(io, a, std.Io.Dir.cwd(), path, true) catch |e| common.fail(path, e)).cell;
+        const ad = try engine.s101.adapter.adaptCell(a, &cell);
+        if (m.preferred_language.len > 0) lctx.preferred_language = chartLanguage(a, ad, m.preferred_language, &lang_buf);
+        streams = try engine.portray.portrayCellWithAdapted(a, &cell, ad, resolveRulesDir(rules), lctx);
     }
     defer if (!from_bundle) cell.deinit();
 
@@ -299,20 +288,4 @@ pub fn run(io: std.Io, a: std.mem.Allocator, args: []const [:0]const u8, output:
     } else {
         std.debug.print("wrote {s}: tile {d}/{d}/{d}, {d}x{d}px, {d} draw ops, {d} bytes\n", .{ out, z, x, y, size_w, size_h, ps.ops.items.len, bytes.len });
     }
-}
-
-// Auto-discover a base cell's sequential .001.. update files beside it
-// (mirrors explore.exReadUpdates + the streaming chart loader). Missing file =
-// end of chain; a non-.000 source has no updates.
-fn readUpdates(io: std.Io, a: std.mem.Allocator, base_path: []const u8) []const []const u8 {
-    if (!std.mem.endsWith(u8, base_path, ".000")) return &.{};
-    const stem = base_path[0 .. base_path.len - 4];
-    var list = std.ArrayList([]const u8).empty;
-    var u: u32 = 1;
-    while (u <= 999) : (u += 1) {
-        const upn = std.fmt.allocPrint(a, "{s}.{d:0>3}", .{ stem, u }) catch break;
-        const ub = std.Io.Dir.cwd().readFileAlloc(io, upn, a, .unlimited) catch break;
-        list.append(a, ub) catch break;
-    }
-    return list.items;
 }

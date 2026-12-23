@@ -436,7 +436,7 @@ fn exBuildRow(a: std.mem.Allocator, cell: *engine.s57.Cell, cell_name: []const u
         .prim = f.prim,
         .objl = f.objl,
         .class = class orelse (std.fmt.allocPrint(a, "?{d}", .{f.objl}) catch "?"),
-        .s101 = engine.catalogue.resolveFeatureByObjl(f.objl) orelse "",
+        .s101 = if (cell.pick_class) |names| names[fi] else engine.catalogue.resolveFeatureByObjl(f.objl) orelse "",
         .attrs = attrs.items,
         .raw = raw,
         .parsed = parsed,
@@ -457,7 +457,7 @@ fn exProcessCell(a: std.mem.Allocator, cell: *engine.s57.Cell, name: []const u8,
     const cell_name = try a.dupe(u8, if (name.len > 0) name else cell.name);
 
     for (cell.features, 0..) |f, fi| {
-        const class = engine.catalogue.acronymByObjl(f.objl);
+        const class = exClass(cell, f, fi);
         if (!exPasses(F, class, f, fi)) continue;
         const row = try exBuildRow(a, cell, cell_name, cell_id, fi, f, class, portrayal, ctx, F);
         try rows.append(a, row);
@@ -630,35 +630,25 @@ fn exWriteJsonRow(a: std.mem.Allocator, out: *std.ArrayList(u8), row: ExRow) !vo
     try out.appendSlice(a, "}");
 }
 
-// Read a base cell's sequential .001.. update files from `dir` (auto-discovery,
-// like the streaming chart loader). Missing = end of chain.
-fn exReadUpdates(io: std.Io, a: std.mem.Allocator, dir: std.Io.Dir, base_rel: []const u8) []const []const u8 {
-    if (!std.mem.endsWith(u8, base_rel, ".000")) return &.{};
-    const stem = base_rel[0 .. base_rel.len - 4];
-    var list = std.ArrayList([]const u8).empty;
-    var u: u32 = 1;
-    while (u <= 999) : (u += 1) {
-        const upn = std.fmt.allocPrint(a, "{s}.{d:0>3}", .{ stem, u }) catch break;
-        const ub = dir.readFileAlloc(io, upn, a, .unlimited) catch break;
-        list.append(a, ub) catch break;
-    }
-    return list.items;
-}
-
-// Parse `base_rel` from `dir` (with its updates) into `a`. All cell allocations
+// Open `base_rel` from `dir` (with its updates) into `a`. All cell allocations
 // (bytes, updates, the parsed Cell + its child arena/maps) live in `a`, so the
 // caller reclaims them by resetting `a` — no cell.deinit() needed. `quiet`
-// suppresses the read/parse diagnostics for the throwaway count pre-pass.
-fn exParseCellFrom(io: std.Io, a: std.mem.Allocator, dir: std.Io.Dir, base_rel: []const u8, quiet: bool) ?engine.s57.Cell {
-    const base = dir.readFileAlloc(io, base_rel, a, .unlimited) catch {
-        if (!quiet) std.debug.print("cannot read {s}\n", .{base_rel});
+// suppresses the diagnostics, for the second read of a chart. A chart that does
+// not open, the only one of the run, ends the program.
+fn exParseCellFrom(io: std.Io, a: std.mem.Allocator, dir: std.Io.Dir, base_rel: []const u8, quiet: bool, only: bool) ?engine.s57.Cell {
+    const o = common.openChart(io, a, dir, base_rel, !quiet) catch |e| {
+        if (only) common.fail(base_rel, e);
+        if (!quiet) std.debug.print("CHART LOST {s}: {s}\n", .{ base_rel, @errorName(e) });
         return null;
     };
-    const updates = exReadUpdates(io, a, dir, base_rel);
-    return engine.s57.parseCellWithUpdates(a, base, updates) catch {
-        if (!quiet) std.debug.print("cannot parse {s}\n", .{base_rel});
-        return null;
-    };
+    return o.cell;
+}
+
+// The class of a feature: the S-101 class of a native chart, else the S-57
+// acronym.
+fn exClass(cell: *const engine.s57.Cell, f: engine.s57.Feature, fi: usize) ?[]const u8 {
+    if (cell.pick_class) |names| return names[fi];
+    return engine.catalogue.acronymByObjl(f.objl);
 }
 
 // A small buffered sink over stdout: append into a reusable buffer and flush in
@@ -718,7 +708,7 @@ fn exStreamCell(
     const cell_name = try ca.dupe(u8, if (name.len > 0) name else cell.name);
 
     for (cell.features, 0..) |f, fi| {
-        const class = engine.catalogue.acronymByObjl(f.objl);
+        const class = exClass(cell, f, fi);
         if (!exPasses(F, class, f, fi)) continue;
 
         _ = fa_arena.reset(.retain_capacity);
@@ -855,7 +845,7 @@ pub fn run(io: std.Io, a: std.mem.Allocator, args: []const [:0]const u8) !void {
     var cell_paths = std.ArrayList([]const u8).empty;
     if (std.mem.endsWith(u8, path, ".000")) {
         const dirp = std.fs.path.dirname(path) orelse ".";
-        dir = std.Io.Dir.cwd().openDir(io, dirp, .{}) catch return usageErr("cannot open cell directory");
+        dir = std.Io.Dir.cwd().openDir(io, dirp, .{ .iterate = true }) catch return usageErr("cannot open cell directory");
         try cell_paths.append(a, try a.dupe(u8, std.fs.path.basename(path)));
     } else {
         const v = view orelse {
@@ -880,7 +870,10 @@ pub fn run(io: std.Io, a: std.mem.Allocator, args: []const [:0]const u8) !void {
             const sa = scan_arena.allocator();
             const bytes = dir.readFileAlloc(io, entry.path, sa, .unlimited) catch continue;
             scanned += 1;
-            const meta = engine.s57.peekMeta(sa, bytes) orelse continue;
+            const meta = chart.peekMeta(bytes) orelse {
+                std.debug.print("CHART LOST {s}: it does not read\n", .{entry.path});
+                continue;
+            };
             const bb = meta.bounds orelse continue; // [west, south, east, north]
             if (bb[0] <= vb[2] and bb[2] >= vb[0] and bb[1] <= vb[3] and bb[3] >= vb[1])
                 try matches.append(a, .{ .path = try a.dupe(u8, entry.path), .cscl = meta.cscl });
@@ -924,7 +917,7 @@ pub fn run(io: std.Io, a: std.mem.Allocator, args: []const [:0]const u8) !void {
         for (cell_paths.items, 0..) |base_rel, cid| {
             _ = cell_arena.reset(.free_all);
             const ca = cell_arena.allocator();
-            var cell = exParseCellFrom(io, ca, dir, base_rel, false) orelse continue;
+            var cell = exParseCellFrom(io, ca, dir, base_rel, false, cell_paths.items.len == 1) orelse continue;
             var rows = std.ArrayList(ExRow).empty; // transient (scratch)
             exProcessCell(ca, &cell, std.fs.path.basename(base_rel), rules, index_F, cid, &rows) catch {};
             for (rows.items) |row| {
@@ -962,7 +955,7 @@ pub fn run(io: std.Io, a: std.mem.Allocator, args: []const [:0]const u8) !void {
         var first = true;
         for (cell_paths.items) |base_rel| {
             _ = cell_arena.reset(.free_all);
-            var cell = exParseCellFrom(io, cell_arena.allocator(), dir, base_rel, false) orelse continue;
+            var cell = exParseCellFrom(io, cell_arena.allocator(), dir, base_rel, false, cell_paths.items.len == 1) orelse continue;
             exStreamCell(&cell_arena, &feat_arena, &cell, std.fs.path.basename(base_rel), rules, F, .json, &outbuf, &first, palette, &m) catch {};
         }
         outbuf.write("]\n");
@@ -976,9 +969,9 @@ pub fn run(io: std.Io, a: std.mem.Allocator, args: []const [:0]const u8) !void {
     var total: usize = 0;
     for (cell_paths.items) |base_rel| {
         _ = cell_arena.reset(.free_all);
-        const cell = exParseCellFrom(io, cell_arena.allocator(), dir, base_rel, true) orelse continue;
+        const cell = exParseCellFrom(io, cell_arena.allocator(), dir, base_rel, false, cell_paths.items.len == 1) orelse continue;
         for (cell.features, 0..) |fe, fi| {
-            if (exPasses(F, engine.catalogue.acronymByObjl(fe.objl), fe, fi)) total += 1;
+            if (exPasses(F, exClass(&cell, fe, fi), fe, fi)) total += 1;
         }
     }
     if (total == 0) {
@@ -988,7 +981,7 @@ pub fn run(io: std.Io, a: std.mem.Allocator, args: []const [:0]const u8) !void {
     outbuf.write(std.fmt.allocPrint(a, "{d} feature(s)\n", .{total}) catch "");
     for (cell_paths.items) |base_rel| {
         _ = cell_arena.reset(.free_all);
-        var cell = exParseCellFrom(io, cell_arena.allocator(), dir, base_rel, false) orelse continue;
+        var cell = exParseCellFrom(io, cell_arena.allocator(), dir, base_rel, true, cell_paths.items.len == 1) orelse continue;
         exStreamCell(&cell_arena, &feat_arena, &cell, std.fs.path.basename(base_rel), rules, F, .console, &outbuf, &first, palette, &m) catch {};
     }
 }
@@ -1351,7 +1344,7 @@ fn exLoadCell(
     out_resolved: *[]?ExLevel3,
     out_thumb: *[]?ExThumb,
 ) void {
-    const cell_val = exParseCellFrom(io, sa, dir, base_rel, true) orelse return;
+    const cell_val = exParseCellFrom(io, sa, dir, base_rel, true, false) orelse return;
     // Persist the parsed Cell in `sa` so the map render + level 3 can reach it
     // across frames (a stack local would dangle once this function returns).
     const cell = sa.create(engine.s57.Cell) catch return;
@@ -1372,7 +1365,7 @@ fn exLoadCell(
         } else |_| {}
     }
     for (cell.features, 0..) |fe, cfi| {
-        const class = engine.catalogue.acronymByObjl(fe.objl);
+        const class = exClass(cell, fe, cfi);
         if (!exPasses(F, class, fe, cfi)) continue;
         if (ctx) |c2| {
             if (cfi < rbf.len) rbf[cfi] = exFoldResolved(sa, fe, class, c2) catch null;

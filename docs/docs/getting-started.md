@@ -146,6 +146,6 @@ pub fn main() !void {
 
 ## An ENC_ROOT and its updates
 
-An ENC_ROOT is a folder of many charts. Each chart can have sequential updates: `.001`, `.002`, and after. `Chart.openPath` (Zig) and `tile57_enc_charts` (C) read a full ENC_ROOT in one call, and apply the updates of each chart. `tile57 bake` and `tile57_bake_tree` turn it into the archives that the compositor reads.
+An ENC_ROOT is a folder of many charts. Each chart can have sequential updates: `.001`, `.002`, and after. `Chart.openPath` (Zig) and `tile57_enc_charts` (C) read a full ENC_ROOT in one call, and apply the updates of each chart. When an update is missing or does not apply, the chart stays at the update before it. `Chart.report` and `tile57_enc_report` name each such update, and `tile57_chart_report` does so for a baked archive. `tile57 bake` and `tile57_bake_tree` turn it into the archives that the compositor reads.
 
 [Architecture](architecture.md) explains the parts of the engine.

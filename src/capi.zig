@@ -240,6 +240,41 @@ export fn tile57_enc_charts(path: ?[*:0]const u8, out: ?*?[*]u8, out_len: ?*usiz
     return exportOut(err, o, n, bytes);
 }
 
+/// What is in each chart at `path`, as JSON: the update that the chart is at, and
+/// each update that is not used, with the reason. See tile57.h.
+export fn tile57_enc_report(path: ?[*:0]const u8, out: ?*?[*]u8, out_len: ?*usize, err: ?*CError) callconv(.c) c_int {
+    const o, const n = bytesOut(out, out_len) catch return failWith(err, .badarg, bad_out);
+    const p = spanOpt(path) orelse return failWith(err, .badarg, "path must not be null");
+    const c = Chart.openPath(p, null, false) catch |e| return failCtx(err, e, p);
+    defer c.deinit();
+    return reportOut(c, o, n, err);
+}
+
+/// tile57_enc_report over the bytes of one base chart. See tile57.h.
+export fn tile57_enc_report_bytes(base: ?[*]const u8, len: usize, out: ?*?[*]u8, out_len: ?*usize, err: ?*CError) callconv(.c) c_int {
+    const o, const n = bytesOut(out, out_len) catch return failWith(err, .badarg, bad_out);
+    const b = base orelse return failWith(err, .badarg, "base must not be null");
+    if (len == 0) return failWith(err, .badarg, "len must not be zero");
+    const c = Chart.openCharts(&.{.{ .base = b[0..len] }}, null, false) catch |e| return fail(err, e);
+    defer c.deinit();
+    return reportOut(c, o, n, err);
+}
+
+/// What is in an open chart: the report that its bake wrote. See tile57.h.
+export fn tile57_chart_report(handle: ?*Chart, out: ?*?[*]u8, out_len: ?*usize, err: ?*CError) callconv(.c) c_int {
+    const o, const n = bytesOut(out, out_len) catch return failWith(err, .badarg, bad_out);
+    const c = handle orelse return failWith(err, .badarg, "chart must not be null");
+    return reportOut(c, o, n, err);
+}
+
+fn reportOut(c: *Chart, o: *?[*]u8, n: *usize, err: ?*CError) c_int {
+    var arena = std.heap.ArenaAllocator.init(gpa);
+    defer arena.deinit();
+    const r = c.report(arena.allocator()) catch |e| return fail(err, e);
+    const bytes = r.json(gpa, true) catch |e| return fail(err, e);
+    return exportOut(err, o, n, bytes);
+}
+
 /// The features of the S-57 data at `path` (one cell or a whole ENC_ROOT) for the
 /// comma-separated object-class acronyms `classes`, as a GeoJSON FeatureCollection
 /// (lon/lat geometry; properties = {"class", ...full S-57 attribute map}). Parsed
