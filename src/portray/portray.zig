@@ -9,6 +9,7 @@
 const std = @import("std");
 const s57 = @import("s57");
 const adapter = @import("s101").adapter;
+const unmapped = @import("unmapped.zig");
 /// One adapted feature, as the bridge accessors serve it to the rules.
 pub const Adapted = adapter.Adapted;
 const catalogue = @import("s101").catalogue; // S-57 OBJL -> acronym for the quesmrk diagnostic
@@ -723,12 +724,29 @@ pub fn tracedStreams(arena: std.mem.Allocator, cell: *const s57.Cell, rules_dir:
 pub fn portrayCellTracedAdapted(arena: std.mem.Allocator, cell: *const s57.Cell, adapted: []const adapter.Adapted, rules_dir: []const u8, ctx: Context, sink: *trace.Sink) ![]?[]const u8 {
     const by_feature = try runPass(arena, cell, adapted, rules_dir, ctx, sink);
     if (sink.failed) return error.OutOfMemory;
-    return by_feature;
+    return drawUnmapped(arena, cell, by_feature, ctx, .all);
+}
+
+/// Give each S-57 object with no S-101 class its instructions in `streams`
+/// (see unmapped.zig), and give `streams` back.
+fn drawUnmapped(arena: std.mem.Allocator, cell: *const s57.Cell, streams: []?[]const u8, ctx: Context, which: enum { all, areas }) ![]?[]const u8 {
+    if (cell.native) return streams;
+    for (cell.features, streams) |f, *st| {
+        if (st.* != null or (which == .areas and f.prim != 3) or !unmapped.isUnmapped(f)) continue;
+        st.* = try unmapped.stream(arena, f, .{ .plain_boundaries = ctx.plain_boundaries, .radar_overlay = ctx.radar_overlay });
+    }
+    return streams;
+}
+
+fn hasUnmappedArea(cell: *const s57.Cell) bool {
+    if (cell.native) return false;
+    for (cell.features) |f| if (f.prim == 3 and unmapped.isUnmapped(f)) return true;
+    return false;
 }
 
 pub fn portrayCell(arena: std.mem.Allocator, cell: *const s57.Cell, rules_dir: []const u8) ![]?[]const u8 {
     const adapted = try adapter.adaptCell(arena, cell);
-    return runAdapted(arena, cell, adapted, rules_dir, .{});
+    return portrayCellWithAdapted(arena, cell, adapted, rules_dir, .{});
 }
 
 /// Portray a cell with an explicit S-101 context — the native-render entry
@@ -742,7 +760,7 @@ pub fn portrayCellWith(arena: std.mem.Allocator, cell: *const s57.Cell, rules_di
 /// Like `portrayCellWith` but over a PRE-BUILT adapted set — the native-S-101 entry
 /// point (skips `adapter.adaptCell`; see `portrayCellVariantsAdapted`).
 pub fn portrayCellWithAdapted(arena: std.mem.Allocator, cell: *const s57.Cell, adapted: []const adapter.Adapted, rules_dir: []const u8, ctx: Context) ![]?[]const u8 {
-    return runAdapted(arena, cell, adapted, rules_dir, ctx);
+    return drawUnmapped(arena, cell, try runAdapted(arena, cell, adapted, rules_dir, ctx), ctx, .all);
 }
 
 /// A cell's default portrayal plus its display-variant passes. `plain` is the
@@ -910,7 +928,7 @@ fn zonesForEachContour(arena: std.mem.Allocator, adapted: []const adapter.Adapte
 /// dedup / three-variant machinery is identical, only the adaptation source differs.
 pub fn portrayCellVariantsAdapted(arena: std.mem.Allocator, cell: *const s57.Cell, all: []const adapter.Adapted, rules_dir: []const u8) !CellPortrayal {
     const adapted = try zonesForEachContour(arena, all);
-    const base = try runAdapted(arena, cell, adapted, rules_dir, .{ .shared_edges = false });
+    const base = try portrayCellWithAdapted(arena, cell, adapted, rules_dir, .{ .shared_edges = false });
 
     // Partition the adapted features by the variant they can contribute. "Surface"
     // → the plain-boundary variant; "Point" → the simplified-symbol variant
@@ -938,8 +956,12 @@ pub fn portrayCellVariantsAdapted(arena: std.mem.Allocator, cell: *const s57.Cel
     }
 
     var cp = CellPortrayal{ .base = base, .dangers = try runDangers(arena, cell, adapted, rules_dir) };
-    if (areas.items.len > 0)
-        cp.plain = runAdapted(arena, cell, areas.items, rules_dir, .{ .plain_boundaries = true, .shared_edges = false }) catch null;
+    if (areas.items.len > 0 or hasUnmappedArea(cell)) {
+        const ctx = Context{ .plain_boundaries = true, .shared_edges = false };
+        if (runAdapted(arena, cell, areas.items, rules_dir, ctx)) |streams| {
+            cp.plain = try drawUnmapped(arena, cell, streams, ctx, .areas);
+        } else |_| {}
+    }
     if (points_len > 0) {
         if (runAdapted(arena, cell, points.items, rules_dir, .{ .simplified_symbols = true, .shared_edges = false })) |streams| {
             for (points.items[points_len..]) |ad| streams[ad.feature_index] = null;
@@ -960,7 +982,7 @@ pub fn portrayCellVariantsAdapted(arena: std.mem.Allocator, cell: *const s57.Cel
             @memcpy(buf[0..lang.len], lang);
             buf[lang.len] = 0;
             const z: [:0]const u8 = buf[0..lang.len :0];
-            const st = runAdapted(arena, cell, adapted, rules_dir, .{ .preferred_language = z, .shared_edges = false }) catch continue;
+            const st = portrayCellWithAdapted(arena, cell, adapted, rules_dir, .{ .preferred_language = z, .shared_edges = false }) catch continue;
             try passes.append(arena, .{ .lang = lang, .streams = st });
         }
         cp.national = passes.items;

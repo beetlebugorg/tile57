@@ -3376,8 +3376,8 @@ fn appendCellFeatures(
             try emitNavSystemFallback(a, cell.*, f, fi, geo, z, x, y, tb, box, fopts, surf);
             continue;
         }
-        // "Unknown feature -> ?" fallback: only for S-57 cells, where an object class
-        // with no S-101 mapping was never portrayed. A NATIVE S-101 feature always has
+        // "Unknown feature -> ?" fallback for a chart with no portrayal at all: the
+        // portrayal gives an object with no S-101 class its own stream. Only for S-57. A NATIVE S-101 feature always has
         // a valid class (it came from the dataset's own FTCS table); a null/empty
         // portrayal stream there means the rule ran and emitted nothing, not "unknown".
         if (!cell.native and f.objl != s57.OBJL_TOPMAR and adapter.resolveClass(f) == null) {
