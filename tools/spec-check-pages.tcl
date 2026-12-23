@@ -229,13 +229,15 @@ proc page::Said {result text} {
 }
 proc page::Rows {rows} {return [join [lmap r $rows {lassign $r a b; string cat "<dt>[t $a]</dt><dd>[t $b]</dd>"}] ""]}
 proc page::Facts {args} {return [join [lmap {a b} $args {string cat "<dt>$a</dt><dd>$b</dd>"}] \n]}
-proc page::Shot {id result alt} {
+proc page::Shot {id result alt level} {
     variable shotSize
-    return "<span class=\"pic $result\"><img src=\"../shots/$id.webp\" alt=\"[t $alt]\" $shotSize loading=\"lazy\"><span class=\"ring\" style=\"left:50%;top:50%;width:16%\"></span></span>"
+    set ring [expr {$level eq "data" ? "" : {<span class="ring" style="left:50%;top:50%;width:16%"></span>}}]
+    return "<span class=\"pic $result\"><img src=\"../shots/$id.webp\" alt=\"[t $alt]\" $shotSize loading=\"lazy\">$ring</span>"
 }
 # The large picture of the page. With no rings from a person, one ring shows
 # the middle, where the test looks. It is green for a pass. It is red only
-# for a fault of tile57: a red ring says that the drawing is wrong.
+# for a fault of tile57: a red ring says that the drawing is wrong. A STATE
+# of "none" gives no ring, for a check that does not look at the drawing.
 proc page::Large {src size alt rings state} {
     lassign $size w h
     set out ""
@@ -247,7 +249,7 @@ proc page::Large {src size alt rings state} {
         if {$label ne ""} {append out "<span class=\"tag\" style=\"left:$x%;top:$y%\">[t $label]</span>"}
         if {$is eq "wrong"} {set wrong 1}
     }
-    if {![llength $rings]} {set out "<span class=\"ring $state\" style=\"left:50%;top:50%;width:16%\"></span>"}
+    if {![llength $rings] && $state ne "none"} {set out "<span class=\"ring $state\" style=\"left:50%;top:50%;width:16%\"></span>"}
     # A wide picture with many things moves to the side on a phone.
     set wide [expr {$w > 1.5 * $h ? " wide" : ""}]
     set key ""
@@ -368,6 +370,11 @@ proc page::checkPage {sv index} {
     } elseif {$shot} {
         set state [expr {$result eq "pass" ? "right" : $kind eq "fault" ? "wrong" : ""}]
         set tell [expr {[llength [Get $look rings]] ? "" : " The ring shows where the test looks."}]
+        if {[Get $c level] eq "data"} {
+            # The drawing can be wrong in a check of the data that passes.
+            set state none
+            set tell " This check reads the data. It does not look at this picture."
+        }
         set left "<figure>[Large shots/$id.webp {960 720} $chart [Get $look rings] $state]<figcaption><p>[t $chart]</p><small>Test chart of tile57, drawn by tile57.$tell</small></figcaption></figure>"
     } else {
         lassign [NoPicture $c $look] head text
@@ -456,7 +463,7 @@ proc page::checkPage {sv index} {
             set p [lindex $s(checks) $i]
             set pid [dict get $p id]
             set here [expr {$i == $index}]
-            append places "<li[expr {$here ? { aria-current="true"} : ""}]><a href=\"$pid.html\">[Shot $pid [dict get $p result] ""][mark [dict get $p result]]<b>[t [says $p $s(looks)]]</b>[expr {$here ? "<small>This check</small>" : ""}]</a></li>\n"
+            append places "<li[expr {$here ? { aria-current="true"} : ""}]><a href=\"$pid.html\">[Shot $pid [dict get $p result] "" [Get $p level]][mark [dict get $p result]]<b>[t [says $p $s(looks)]]</b>[expr {$here ? "<small>This check</small>" : ""}]</a></li>\n"
         }
         set places "<h2>The same rule in other places</h2>\n<ul class=\"places\">\n$places</ul>"
     }

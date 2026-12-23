@@ -194,6 +194,14 @@ has "words for another result" [html "A table2"] {"The plain rule." "2 rocks."} 
 put looks.json {{"format": 1, "checks": {}}}
 page::checks $dir
 has "the ring of a pass" [html "A table2"] {{class="ring right"}} {}
+# A check of the data does not look at the drawing, so no ring says that the
+# drawing is right.
+set kept [page::read [file join $dir results.json]]
+page::write [file join $dir results.json] [regsub "\"id\": ?\"$passes\"" $kept "&, \"level\": \"data\""]
+page::checks $dir
+has "a check of the data" [html "A table2"] {"This check reads the data. It does not look at this picture."} {{class="ring right"} "The ring shows"}
+page::write [file join $dir results.json] $kept
+page::checks $dir
 put looks.json "{\"format\": 1, \"checks\": {\"$fails\": {\"none\": \"An alarm is a sound.\"}}}"
 page::checks $dir $fails
 has "why there is no picture" [html "A table1"] {"This check has no picture</h2>" "An alarm is a sound."} {"no picture yet"}
