@@ -69,9 +69,10 @@ foreach {name text want} {
     set f [open [file join $bin systemd-run] w]; puts $f "#!/bin/sh\n$text"; close $f
     file attributes [file join $bin systemd-run] -permissions 0755
     auto_reset
-    unset -nocomplain land::wrapper
+    unset -nocomplain land::capped
     check "systemd-run: $name" [string match $want [land::wrap]] 1
 }
+check "systemd-run: the cap of a check" [regexp -inline {MemoryMax=\S+} [land::wrap 10]] MemoryMax=10G
 set env(PATH) $path
 
 set pf [file join $tmp left.pid]

@@ -53,7 +53,8 @@
 # 3. Find the areas of the changed files (the table areas below), and
 #    run the checks of each area, in the order of the table checks. fmt
 #    and repo run always. Each check runs under systemd-run with a
-#    memory cap of 6 GB and no swap, when a trial of systemd-run works.
+#    memory cap and no swap, when a trial of systemd-run works. The cap is
+#    6 GB, or the number of the check in the table checks.
 # 4. A check that fails runs on main too, at the same commit. When each
 #    failed check fails on main too, the land goes on, and the output and
 #    the comment name those checks. GITDIR/tile57-land/states-SHA.tsv keeps
@@ -134,9 +135,11 @@ namespace eval land {
             {cross}
         }
     }
-    # name -> {needs command}, in the order of a run. A command is a line
+    # name -> {needs command ?gigabytes?}, in the order of a run. A command is a line
     # of sh in the root of the worktree, with $ZIG set. A check whose
-    # needs are not on the PATH skips, and the comment names it.
+    # needs are not on the PATH skips, and the comment names it. The memory
+    # cap is 6 GB, or the number of gigabytes here. The build of the symbology
+    # app with ztk needs 7.8 GB (one compiler, --release=safe).
     variable checks {
         fmt   {{} {"$ZIG" fmt --check src/ tools/ build.zig}}
         repo  {{} {tclsh tools/check-repo.tcl}}
@@ -146,7 +149,7 @@ namespace eval land {
         js    {{node} {node bindings/js/demo/report-test.mjs}}
         go    {{go} {cd bindings/go && go test ./...}}
         symbology-unit {{} {tclsh tools/symbology/test/unit.tcl}}
-        symbology {{} {"$ZIG" build symbology -Dsymbology-headless=true -- --headless --test tools/symbology/test}}
+        symbology {{} {"$ZIG" build symbology -Dsymbology-headless=true -- --headless --test tools/symbology/test} 10}
         symbology-web {{node} {"$ZIG" build symbology-web && node tools/symbology/test/web-smoke.mjs zig-out/symbology-web}}
         cross {{} {for t in x86_64-linux-gnu aarch64-linux-gnu x86_64-windows-gnu aarch64-windows-gnu; do "$ZIG" build -Dtarget=$t -Doptimize=fast --prefix .land-cross/$t || exit 1; done; rm -rf .land-cross}}
     }
@@ -355,21 +358,23 @@ proc land::zig {} {
     return zig
 }
 
-# The wrapper of each check: a memory cap of 6 GB with no swap. A host can
+# The wrapper of a check: a memory cap of GB gigabytes with no swap. A host can
 # have systemd-run and no user bus, as in a container: each check would fail
 # at once there. So a trial comes first, one time for each run of this tool.
-proc land::wrap {} {
-    variable wrapper
-    if {[info exists wrapper]} {return $wrapper}
-    set wrapper ""
-    if {[auto_execok systemd-run] eq ""} {return ""}
-    set w "systemd-run --user --scope -q -p MemoryMax=6G -p MemorySwapMax=0 --"
-    if {[catch {exec {*}$w true 2>@1} err]} {
-        puts "land: systemd-run does not work here ([lindex [split $err \n] 0]): the checks have no memory cap"
-    } else {
-        set wrapper $w
+proc land::wrap {{gb 6}} {
+    variable capped
+    set w "systemd-run --user --scope -q -p MemoryMax=${gb}G -p MemorySwapMax=0 --"
+    if {![info exists capped]} {
+        set capped 0
+        if {[auto_execok systemd-run] ne ""} {
+            if {[catch {exec {*}$w true 2>@1} err]} {
+                puts "land: systemd-run does not work here ([lindex [split $err \n] 0]): the checks have no memory cap"
+            } else {
+                set capped 1
+            }
+        }
     }
-    return $wrapper
+    return [expr {$capped ? $w : ""}]
 }
 
 # Gives why a check stopped before its end, or "" when it ended by itself.
@@ -585,10 +590,10 @@ proc land::runChecks {wt names logs} {
     file mkdir $logs
     set cache [cacheDir]
     set env "ZIG=[shq [zig]] ZIG_LOCAL_CACHE_DIR=[shq $cache]"
-    set wrap [wrap]
     set out {}
     foreach n $names {
-        lassign [dict get $checks $n] needs command
+        lassign [dict get $checks $n] needs command gb
+        set wrap [wrap [expr {$gb eq "" ? 6 : $gb}]]
         if {[fake] ne ""} {set needs {}; set command "sleep [fake]"}
         set miss [lmap p $needs {if {[auto_execok $p] ne ""} continue; set p}]
         if {[llength $miss]} {
