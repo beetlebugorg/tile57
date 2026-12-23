@@ -1078,6 +1078,31 @@ test "the preferred language can be a list, and the first language with a name w
     }
 }
 
+test "the radar setting changes only the display plane of the marks" {
+    portray.setQuiet(true);
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // The tiles have the planes with the radar on, and serve a view with no radar too.
+    // So no rule may give another symbol, priority, or group for the radar.
+    var cell = try s57.parseCell(std.testing.allocator, @embedFile("sample_chart"));
+    defer cell.deinit();
+    const on = try portray.portrayCellWith(a, &cell, "", .{ .radar_overlay = true });
+    const off = try portray.portrayCellWith(a, &cell, "", .{});
+    var over: usize = 0;
+    for (on, off) |x, y| {
+        const stream = x orelse {
+            try std.testing.expectEqual(null, y);
+            continue;
+        };
+        over += @intFromBool(has(stream, "DisplayPlane:OverRadar"));
+        const under = try std.mem.replaceOwned(u8, a, stream, "DisplayPlane:OverRadar", "DisplayPlane:UnderRadar");
+        try std.testing.expectEqualStrings(y orelse return error.NoStream, under);
+        try std.testing.expect(!has(y, "DisplayPlane:OverRadar"));
+    }
+    try std.testing.expect(over > 100);
+}
+
 test "the top of a slope that is in the water is in Display Other" {
     portray.setQuiet(true);
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);

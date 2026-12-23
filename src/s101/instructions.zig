@@ -140,9 +140,8 @@ pub const Portrayal = struct {
     // its own in `paint`, and the scene draws it with that one.
     display_priority: i64 = 0,
     // S-101 DisplayPlane: 0 = UnderRadar (the near-universal default), 1 = OverRadar.
-    // Surfaced as the MVT `plane` property (emitted only when 1); the style's
-    // symbol-sort-key uses plane*64 + display_priority, so an OverRadar symbol sorts above an
-    // UnderRadar one of equal priority.
+    // Surfaced as the MVT `plane` property (emitted only when 1), and
+    // an order of the marks only with a radar picture (render.paint.key).
     plane: i64 = 0,
     // S-52 display-category rank (§10.3.4): 0=base, 1=standard, 2=other. The feature
     // takes the MOST-VISIBLE (lowest) band over its instructions' viewing groups;
@@ -536,8 +535,7 @@ pub fn parse(a: Allocator, stream: []const u8) !Portrayal {
             date_end = std.mem.trim(u8, nthCsv(val, 1), " ");
         } else if (std.mem.eql(u8, key, "DisplayPlane")) {
             // S-101 draw plane vs the radar overlay. UnderRadar (the near-universal
-            // default) stays 0; OverRadar -> 1 so the style's symbol-sort-key
-            // (plane*64 + display_priority) sorts it above an equal-priority UnderRadar symbol.
+            // default) stays 0, and OverRadar is 1.
             // Any other/unknown value stays 0.
             paint.plane = @intFromBool(std.mem.eql(u8, std.mem.trim(u8, val, " "), "OverRadar"));
             if (paint.plane == 1) plane = 1;
