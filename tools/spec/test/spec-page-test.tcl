@@ -139,7 +139,7 @@ page::write [file join $page::signdir ROCK01.svg] {<svg width="7mm" viewBox="-2 
 page::write [file join $page::signdir daySvgStyle.css] ".layout {display:none}\n.sCHBLK {stroke:#000000}"
 set thing {{"name": "The <rock> at 5 m", "sign": "ROCK01", "note": "Group 1", "wrong": 1}}
 set look "\"must\": \[$thing, {\"name\": \"A line\", \"line\": \"CHBLK\"}\], \"not\": \[{\"name\": \"A buoy\"}\], \"ship\": \[\[\"Depth\", \"10 m\"\]\]"
-put looks.json "{\"format\": 1, \"checks\": {\"$fails\": {\"says\": \"In plain words\", \"read\": \"Test, 2026-01-04\", $look}, \"$passes\": {\"read\": \"Test, 2026-01-04\", $look}, \"[dict get $ids "A weak pass"]\": {\"read\": \"Test, 2026-01-04\", $look}, \"00000000\": {}}}"
+put looks.json "{\"format\": 1, \"checks\": {\"$fails\": {\"says\": \"In plain words\", \"why\": \"The test expects a rock. It got none.\", \"read\": \"Test, 2026-01-04\", $look}, \"$passes\": {\"why\": \"An old sentence\", \"read\": \"Test, 2026-01-04\", $look}, \"[dict get $ids "A weak pass"]\": {\"read\": \"Test, 2026-01-04\", $look}, \"00000000\": {}}}"
 file mkdir [file join $dir shots]
 foreach id [list $passes [dict get $ids "A weak pass"]] {page::write [file join $dir shots $id.webp] x}
 is "checks" [page::checks $dir] "spec-page: 10 pages of checks. 2 checks have a picture, and 3 have words\nlooks.json has words for no check of the run: 00000000"
@@ -150,9 +150,9 @@ proc has {what text yes no} {
     foreach s $no {is "$what has no $s" [expr {[string first $s $text] >= 0}] 0}
 }
 foreach f [glob -directory [file join $dir check] *.html] {has $f [page::read $f] {} {SECRET 76.123 98765 \{\{ META svgBox}}
-has "the failure" [html "A table1"] [list "<h1>In plain words</h1>" "The &lt;rock&gt; at 5\u00a0m" "It is missing" "A rock is missing." "Danger." \
+has "the failure" [html "A table1"] [list "<h1>In plain words</h1>" "The &lt;rock&gt; at 5\u00a0m" "It is missing" "A rock is missing." "<b>What the test saw.</b> The test expects a rock. It got none." "Danger." \
     "The same fault on a real chart" "This check has no picture yet" {class="sCHBLK"} "../shots/$passes.webp" "$passes.html"] {"It is there<" "It is not there"}
-has "the pass" [html "A table2"] {"<h1>A table, case 2 of 2</h1>" "It is there</span>" "It is not there</span>" {aria-current="true"><a} og:image} {"It is missing" "What goes wrong"}
+has "the pass" [html "A table2"] {"<h1>A table, case 2 of 2</h1>" "It is there</span>" "It is not there</span>" {aria-current="true"><a} og:image} {"It is missing" "What goes wrong" "An old sentence"}
 has "a weak pass" [html "A weak pass"] {"The &lt;rock&gt;" "this pass is weak"} {"It is there" "It is not there"}
 # Words that nobody read beside the picture are not on the page.
 set unread [page::read [file join $page::home conformance looks.json]]
@@ -214,7 +214,7 @@ is "the first words of a weak pass" [string match "*not each value*" [page::Verd
 has "a check with no data" [html "No data"] {"This check did not run" "The test data of this check"} {}
 has "the colors" [page::read [file join $dir check signs.css]] {".sign .sCHBLK {stroke:#000000}"} {layout}
 is "an unknown ID" [catch {page::checks $dir 12345678}] 1
-foreach {what entry} {"a wrong key" {"title": "x"} "a private text" {"says": "In US5XX1XX"} "a private value" {"ship": [["Depth", "x=5"]]} "half a row" {"ship": [["Depth"]]} "no name" {"must": [{"sign": "ROCK01"}]} "a wrong value of wrong" {"must": [{"name": "x", "wrong": 2}]} "draws with no result" {"draws": "x"} "a ring with no verdict" {"when": "pass", "rings": [[1, 2, 3, "x"]]} "a ring with a word" {"when": "pass", "rings": [["a", 2, 3, "right"]]} "a picture of another place" {"when": "pass", "picture": {"src": "../x.webp", "size": [1, 1]}} "a short row" {"when": "pass", "list": {"title": "x", "rows": [["a", "b"], ["c"]]}}} {
+foreach {what entry} {"a wrong key" {"title": "x"} "a private text" {"says": "In US5XX1XX"} "a private reason" {"why": "In US5XX1XX"} "a private value" {"ship": [["Depth", "x=5"]]} "half a row" {"ship": [["Depth"]]} "no name" {"must": [{"sign": "ROCK01"}]} "a wrong value of wrong" {"must": [{"name": "x", "wrong": 2}]} "draws with no result" {"draws": "x"} "a ring with no verdict" {"when": "pass", "rings": [[1, 2, 3, "x"]]} "a ring with a word" {"when": "pass", "rings": [["a", 2, 3, "right"]]} "a picture of another place" {"when": "pass", "picture": {"src": "../x.webp", "size": [1, 1]}} "a short row" {"when": "pass", "list": {"title": "x", "rows": [["a", "b"], ["c"]]}}} {
     put looks.json "{\"format\": 1, \"checks\": {\"$passes\": {$entry}}}"
     is "$what in looks.json" [catch {page::check $dir}] 1
 }

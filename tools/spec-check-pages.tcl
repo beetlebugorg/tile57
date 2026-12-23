@@ -30,6 +30,7 @@
 #   none    why this check can have no picture: "An alarm is a sound."
 #   chart   what the chart of the picture has. It is also the text for a
 #           reader who does not see the picture
+#   why     for a check that fails: what the test expects, and what it got
 #   must    what must be there, a list of objects:
 #             name    the thing, in words
 #             sign    its name in the catalogue, such as ISODGR01
@@ -74,7 +75,7 @@
 namespace eval page {
     variable signs
     variable signdir [file join $root vendor S-101_Portrayal-Catalogue PortrayalCatalog Symbols]
-    variable lookKeys {says sign none chart must not ship order read rule needs case cases when draws picture rings list}
+    variable lookKeys {says sign none chart why must not ship order read rule needs case cases when draws picture rings list}
     variable wantKeys {name sign line note wrong}
     variable shotSize {width="960" height="720"}
 }
@@ -95,7 +96,7 @@ proc page::loadLooks {known} {
         if {![dict exists $known $id]} {lappend staleLooks $id}
         dict for {k v} $look {
             if {$k ni $lookKeys} {error "looks.json: $id has the key \"$k\": must be [join $lookKeys {, }]"}
-            if {$k in {says sign none chart read rule needs case cases draws}} {clean $v}
+            if {$k in {says sign none chart why read rule needs case cases draws}} {clean $v}
             if {$k in {ship order}} {
                 foreach row $v {
                     if {[llength $row] != 2} {error "looks.json: $id: a row of $k needs two texts"}
@@ -430,6 +431,7 @@ proc page::checkPage {sv index} {
                 open "It is not decided if tile57 is wrong." purpose ""} $kind]</p>"
             if {[dict get $cause risk] ne ""} {append why "<p><b>Why it matters.</b> [t [dict get $cause risk]]</p>"}
         }
+        if {[Get $look why] ne ""} {append why "<p><b>What the test saw.</b> [t [dict get $look why]]</p>"}
         set why "<div class=\"why $result\">$why</div>"
     } elseif {[Get $c partly 0]} {
         set why "<div class=\"why untested\"><p>The test program could not check each value, so this pass is weak.</p></div>"
