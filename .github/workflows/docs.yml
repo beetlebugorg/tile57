@@ -25,10 +25,12 @@ permissions:
   pages: write
   id-token: write
 
-# Allow one concurrent deployment; cancel in-progress runs.
+# One run at a time. The run in work ends, and only the newest run waits
+# behind it. With a land every few minutes, a cancel stopped each run
+# before its deploy.
 concurrency:
   group: pages
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   build:
@@ -48,13 +50,77 @@ jobs:
         with:
           version: 0.17.1
 
+      # Four parts take minutes to build: the wasm engine, the symbology
+      # app, the pictures of the docs, and the cases of the catalogue. Each
+      # has a cache with a key from all the files that go into it
+      # (scripts/docs-parts.sh), and builds only when its key is new. The
+      # zips of the charts of the cases come first: they are part of the key
+      # of the cases.
+      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        id: zips
+        with:
+          path: ~/.cache/tile57-catalogue/zips
+          key: catalogue-zips-${{ github.run_id }}
+          restore-keys: |
+            catalogue-zips-
+            catalogue-cases-
+      # A failed download leaves the cases out, and the page then says that
+      # the build has no case.
+      - name: Fetch the charts of the catalogue cases
+        id: fetch
+        continue-on-error: true
+        run: |
+          command -v tclsh > /dev/null || { sudo apt-get update -qq; sudo apt-get install -y -qq tcl > /dev/null; }
+          scripts/catalogue-cases.sh fetch -cache ~/.cache/tile57-catalogue
+          echo "key=catalogue-zips-$(cd ~/.cache/tile57-catalogue/zips && sha256sum -- *.zip | sha256sum | cut -c1-40)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        if: steps.fetch.outcome == 'success' && steps.fetch.outputs.key != steps.zips.outputs.cache-matched-key
+        with:
+          path: ~/.cache/tile57-catalogue/zips
+          key: ${{ steps.fetch.outputs.key }}
+
+      - name: Find the keys of the parts
+        id: keys
+        run: |
+          for part in wasm symbology pictures catalogue; do
+            echo "$part=$(scripts/docs-parts.sh key $part)" >> "$GITHUB_OUTPUT"
+          done
+      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        id: wasm
+        with:
+          path: .parts/wasm
+          key: ${{ steps.keys.outputs.wasm }}
+      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        id: symbology
+        with:
+          path: .parts/symbology
+          key: ${{ steps.keys.outputs.symbology }}
+      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        id: pictures
+        with:
+          path: .parts/pictures
+          key: ${{ steps.keys.outputs.pictures }}
+      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        id: catalogue
+        with:
+          path: .parts/catalogue
+          key: ${{ steps.keys.outputs.catalogue }}
+
       # The live demo: the full engine as wasm plus the demo page, staged
       # under static/demo-app/ and framed by the page demo/ of the plugin
       # docs/fm/tile57.tcl.
       # GitHub Pages is https, so WebGPU is available to it. The small mode:
       # one third the download, and this workload runs just as fast.
       - name: Build wasm engine
-        run: zig build wasm-engine -Doptimize=small
+        if: steps.wasm.outputs.cache-hit != 'true'
+        run: |
+          zig build wasm-engine -Doptimize=small
+          scripts/docs-parts.sh keep wasm zig-out/bin/tile57-engine.wasm
+      - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        if: steps.wasm.outputs.cache-hit != 'true'
+        with:
+          path: .parts/wasm
+          key: ${{ steps.keys.outputs.wasm }}
 
       - name: Stage demo
         run: |
@@ -66,7 +132,7 @@ jobs:
              bindings/js/chart-library.mjs \
              docs/static/demo-app/
           cp -r bindings/js/demo docs/static/demo-app/demo
-          cp zig-out/bin/tile57-engine.wasm docs/static/demo-app/
+          cp .parts/wasm/out/tile57-engine.wasm docs/static/demo-app/
 
       # The symbol catalogue: the same wasm engine draws each item of the
       # portrayal catalogue. The page catalogue/ of docs/fm/tile57.tcl
@@ -79,7 +145,7 @@ jobs:
              bindings/js/engine-worker.mjs bindings/js/worker-rpc.mjs \
              docs/static/catalogue-app/
           cp -r bindings/js/catalogue docs/static/catalogue-app/catalogue
-          cp zig-out/bin/tile57-engine.wasm docs/static/catalogue-app/
+          cp .parts/wasm/out/tile57-engine.wasm docs/static/catalogue-app/
           # The ground of each item for the context view, from
           # `tile57 cases ground`. Without it the view uses deep water.
           if [ -f docs/catalogue/ground.json ]; then
@@ -92,11 +158,20 @@ jobs:
       # wasm module. The page symbology/ of docs/fm/tile57.tcl frames it.
       # It reads the chart cases of the symbol catalogue, so the site has
       # one copy of them.
-      - name: Build and stage the symbology app
+      - name: Build the symbology app
+        if: steps.symbology.outputs.cache-hit != 'true'
         run: |
           zig build symbology-web
+          scripts/docs-parts.sh keep symbology zig-out/symbology-web
+      - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        if: steps.symbology.outputs.cache-hit != 'true'
+        with:
+          path: .parts/symbology
+          key: ${{ steps.keys.outputs.symbology }}
+      - name: Stage the symbology app
+        run: |
           mkdir -p docs/static/symbology-app
-          cp -r zig-out/symbology-web/. docs/static/symbology-app/
+          cp -r .parts/symbology/out/. docs/static/symbology-app/
           sed -i 's|data-cases="./cases/"|data-cases="../catalogue-app/cases/"|' docs/static/symbology-app/index.html
           grep -q 'data-cases="../catalogue-app/cases/"' docs/static/symbology-app/index.html
           command -v tclsh > /dev/null || { sudo apt-get update -qq; sudo apt-get install -y -qq tcl > /dev/null; }
@@ -118,12 +193,27 @@ jobs:
           (cd "$tmp/enc" && zip -qr "$tmp/sample.zip" .)
           cp "$tmp/sample.zip" docs/static/demo-app/sample.zip
 
+      # The tile57 program of this commit, for the pictures and the cases.
+      - name: Build tile57
+        if: steps.pictures.outputs.cache-hit != 'true' || steps.catalogue.outputs.cache-hit != 'true'
+        run: zig build
+
       # The pictures of the concept and guide pages: renders of the sample
       # chart by the tile57 program of this commit. They are not in git.
       - name: Render the pictures of the docs
+        if: steps.pictures.outputs.cache-hit != 'true'
         run: |
-          zig build
           scripts/docs-images.sh
+          scripts/docs-parts.sh keep pictures docs/docs/img/gen
+      - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        if: steps.pictures.outputs.cache-hit != 'true'
+        with:
+          path: .parts/pictures
+          key: ${{ steps.keys.outputs.pictures }}
+      - name: Stage the pictures of the docs
+        run: |
+          mkdir -p docs/docs/img/gen
+          cp -r .parts/pictures/out/. docs/docs/img/gen/
 
       # The pictures of the conformance checks, from the release
       # conformance-data. The list in git has the hash of the archive. A
@@ -134,21 +224,28 @@ jobs:
           tclsh tools/check-pictures.tcl fetch
 
       # The real chart cases of the symbol catalogue: the charts of
-      # docs/catalogue/cases-manifest.json from the NOAA ENC site, baked by
-      # the tile57 program of this commit. Only the zips (52 MB) go in the
-      # cache: the bakes depend on the program. The zips stay until
-      # the manifest changes. A failed download leaves the cases out, and
-      # the page then says that the build has no case.
-      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
-        with:
-          path: ~/.cache/tile57-catalogue/zips
-          key: catalogue-cases-${{ hashFiles('docs/catalogue/cases-manifest.json') }}
-          restore-keys: catalogue-cases-
+      # docs/catalogue/cases-manifest.json from the NOAA ENC site (fetched
+      # above), baked by the tile57 program of this commit. A failed build
+      # leaves the cases out, and the page then says that the build has no
+      # case.
       - name: Make the catalogue cases
+        id: cases
+        if: steps.catalogue.outputs.cache-hit != 'true'
         continue-on-error: true
         run: |
-          command -v tclsh >/dev/null || { sudo apt-get update -q && sudo apt-get install -yq tcl; }
-          scripts/catalogue-cases.sh build -o docs/static/catalogue-app/cases -cache ~/.cache/tile57-catalogue
+          scripts/catalogue-cases.sh build -o zig-out/catalogue -cache ~/.cache/tile57-catalogue
+          scripts/docs-parts.sh keep catalogue zig-out/catalogue
+      - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        if: steps.cases.outcome == 'success'
+        with:
+          path: .parts/catalogue
+          key: ${{ steps.keys.outputs.catalogue }}
+      - name: Stage the catalogue cases
+        run: |
+          if [ -d .parts/catalogue/out ]; then
+            mkdir -p docs/static/catalogue-app/cases
+            cp -r .parts/catalogue/out/. docs/static/catalogue-app/cases/
+          fi
 
       # The model of the search by meaning: the build reuses the last one
       # when the text changes little.
@@ -179,6 +276,15 @@ jobs:
       - uses: actions/upload-pages-artifact@v5
         with:
           path: _site
+
+      - name: Say which parts are new
+        if: always()
+        run: |
+          {
+            echo "### The parts of the site"
+            echo
+            scripts/docs-parts.sh summary wasm symbology pictures catalogue
+          } >> "$GITHUB_STEP_SUMMARY"
 
   deploy:
     needs: build
