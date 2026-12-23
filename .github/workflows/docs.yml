@@ -8,6 +8,8 @@ on:
     paths:
       - "docs/**"
       - "site.fm"
+      - "CHANGELOG.md"
+      - "changes/**"
       - "bindings/js/**"
       - "src/**"
       - "build.zig"
@@ -145,6 +147,12 @@ jobs:
           path: .fm-cache
           key: fm-cache-${{ github.run_id }}
           restore-keys: fm-cache-
+
+      # The entries of changes/ go into the section Unreleased of the page.
+      - name: Put the entries of the changelog on its page
+        run: |
+          command -v tclsh > /dev/null || { sudo apt-get update -qq; sudo apt-get install -y -qq tcl > /dev/null; }
+          tclsh tools/changelog.tcl --merge
 
       # The site of site.fm, built by Flight Manual into _site/.
       - uses: beetlebugorg/flight-manual@v1.0.0-alpha.11

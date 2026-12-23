@@ -33,6 +33,8 @@ A pull request is welcome:
 2. Build and test it: `zig build` and `zig build test` ([Installation](installation.md)).
 3. Expect a review for correctness and safety.
 
+Each change that a user can see brings its entry of the [changelog](../../CHANGELOG.md) as a file in `changes/` ([changes/README.md](https://github.com/beetlebugorg/tile57/blob/main/changes/README.md)).
+
 When a change adds or renames a command of the `tile57` program or a function of the C API, add or change its entry in `docs/reference/`. The check `tools/ref-coverage.tcl` fails when a command or a function has no entry ([docs/reference/README.md](https://github.com/beetlebugorg/tile57/blob/main/docs/reference/README.md)).
 
 ## Make a release
@@ -43,7 +45,7 @@ The version is in three files. It must be the same in each file and in the tag. 
 - `src/tile57.zig`: `pub const version`
 - `tools/common.zig`: `pub const VERSION`
 
-Change the three files and commit. Then tag and push:
+Change the three files. `tclsh tools/changelog.tcl --release 0.5.0 2027-01-15` makes the section of the version in `CHANGELOG.md` from the entries, and the release takes its notes from there. Commit, then tag and push:
 
 ```sh
 git tag v0.4.0

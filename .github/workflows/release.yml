@@ -60,6 +60,12 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     steps:
+      # CHANGELOG.md, for the notes.
+      - uses: actions/checkout@v7
+
+      - name: Install tclsh
+        run: command -v tclsh > /dev/null || { sudo apt-get update -qq; sudo apt-get install -y -qq tcl > /dev/null; }
+
       - uses: actions/download-artifact@v8
         with:
           path: dist
@@ -80,7 +86,9 @@ jobs:
           if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
             gh release upload "$GITHUB_REF_NAME" dist/* --clobber
           else
-            gh release create "$GITHUB_REF_NAME" --generate-notes --verify-tag \
+            # The notes are the section of this version in CHANGELOG.md.
+            tclsh tools/changelog.tcl --notes "${GITHUB_REF_NAME#v}" > notes.md
+            gh release create "$GITHUB_REF_NAME" --notes-file notes.md --verify-tag \
               ${{ contains(github.ref_name, '-') && '--prerelease' || '' }} \
               dist/*
           fi

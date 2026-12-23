@@ -68,5 +68,8 @@ pages {
     docs/docs/glossary.md            glossary/              Glossary
     docs/docs/faq.md                 faq/                   FAQ
     docs/docs/limitations.md         limitations/           "Known limitations"
+    https://beetlebug.org/tile57/conformance/ ""            "Conformance results"
+    https://beetlebug.org/tile57/symbology-app/ ""          "Symbology and the Lab"
+    CHANGELOG.md                     changelog/             Changelog
     docs/docs/contributing.md        contributing/          Contributing
 }

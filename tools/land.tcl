@@ -120,6 +120,7 @@ namespace eval land {
     variable checks {
         fmt   {{} {"$ZIG" fmt --check src/ tools/ build.zig}}
         repo  {{} {tclsh tools/check-repo.tcl}}
+        changes {{} {tclsh tools/changelog.tcl --check origin/main}}
         test  {{} {"$ZIG" build install test}}
         wasm  {{} {"$ZIG" build wasm-engine}}
         go    {{go} {cd bindings/go && go test ./...}}
@@ -127,7 +128,7 @@ namespace eval land {
         symbology-web {{node} {"$ZIG" build symbology-web && node tools/symbology/test/web-smoke.mjs zig-out/symbology-web}}
         cross {{} {for t in x86_64-linux-gnu aarch64-linux-gnu x86_64-windows-gnu aarch64-windows-gnu; do "$ZIG" build -Dtarget=$t -Doptimize=fast --prefix .land-cross/$t || exit 1; done; rm -rf .land-cross}}
     }
-    variable always {fmt repo}
+    variable always {fmt repo changes}
 }
 
 # The regular expression of a glob: * and ? stay in one folder, ** goes
