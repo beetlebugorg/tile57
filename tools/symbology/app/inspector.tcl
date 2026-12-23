@@ -623,13 +623,13 @@ proc symbology::inspector::Draw {} {
     set settings [dict merge {show_overscale 0} [symbology::state::get mariner] [dict create scheme $palette size_scale $d]]
     set size [lmap v [list $w $h] {expr {(int($v) / 2 + $margin) * 2 * $d}}]
     if {[catch {
-        Timed [format "chart png %s zoom %.4g" [dict get $chart name] $zoom] engine::chartpng [dict get $chart handle] [list $lon $lat] [expr {$zoom + log($d) / log(2)}] $size $settings
-    } png]} {
-        Message "The picture failed: $png"
+        Timed [format "chart picture %s zoom %.4g" [dict get $chart name] $zoom] engine::chartpicture [dict get $chart handle] [list $lon $lat] [expr {$zoom + log($d) / log(2)}] $size $settings
+    } picture]} {
+        Message "The picture failed: $picture"
         return
     }
     set fault {}
-    $photo configure -data $png -density $d
+    $photo configure -data $picture -density $d
     set base $view
     set drawn [list $w $h $view]
     $C delete message picture

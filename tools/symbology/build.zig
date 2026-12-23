@@ -77,7 +77,7 @@ fn web(b: *std.Build, step: *std.Build.Step, ztk_dep: *std.Build.Dependency, opt
     const base = ztk.webBase(ztk_dep.builder, .{ .lto = false });
     const wasi = b.resolveTargetQuery(.{ .cpu_arch = .wasm32, .os_tag = .wasi, .abi = .musl });
 
-    const tcl_mod = b.dependency("tile57_tcl", .{ .target = wasi, .optimize = base.optimize }).module("tile57_tcl");
+    const tcl_mod = b.dependency("tile57_tcl", .{ .target = wasi, .optimize = .fast }).module("tile57_tcl");
     tcl_mod.addImport("ztcl", base.ztcl);
     const commands = b.createModule(.{
         .root_source_file = b.path("web.zig"),
@@ -92,7 +92,7 @@ fn web(b: *std.Build, step: *std.Build.Step, ztk_dep: *std.Build.Dependency, opt
     const wasm = b.addExecutable(.{ .name = "ztk", .root_module = b.createModule(.{
         .root_source_file = b.path("web_root.zig"),
         .target = wasi,
-        .optimize = base.optimize,
+        .optimize = .fast,
         .strip = true,
         .link_libc = true,
         .imports = &.{.{ .name = "ztk_web", .module = ztk.webWasm(b, base, .{ .extensions = commands }).root_module }},

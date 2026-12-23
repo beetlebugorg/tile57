@@ -27,6 +27,7 @@ const std = @import("std");
 const common = @import("common.zig");
 
 const bake = @import("bake.zig");
+const bench57 = @import("bench57.zig");
 const compose_tile = @import("compose_tile.zig");
 const assets = @import("assets.zig");
 const sprite = @import("sprite.zig");
@@ -63,6 +64,7 @@ pub fn main(init: std.process.Init) !void {
 
     const sub: []const u8 = if (args.len >= 2) args[1] else "help";
 
+    if (std.mem.eql(u8, sub, "bench57")) return bench57.run(io, arena, args);
     if (std.mem.eql(u8, sub, "bake")) {
         return bake.run(io, arena, args);
     }

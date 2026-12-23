@@ -21,6 +21,16 @@ const Edge = struct { x0: f32, y0: f32, x1: f32, y1: f32, dir: i32 };
 
 const Crossing = struct { x: f32, dir: i32 };
 
+/// Most rows cross a few edges, and there a sort with no set-up is fastest.
+fn sortCrossings(items: []Crossing) void {
+    const byX = struct {
+        fn lt(_: void, l: Crossing, r: Crossing) bool {
+            return l.x < r.x;
+        }
+    }.lt;
+    if (items.len <= 24) std.sort.insertion(Crossing, items, {}, byX) else std.mem.sort(Crossing, items, {}, byX);
+}
+
 pub const RasterCanvas = struct {
     a: Allocator,
     w: u32,
@@ -33,7 +43,13 @@ pub const RasterCanvas = struct {
     edges: std.ArrayList(Edge) = .empty,
     active: std.ArrayList(Edge) = .empty,
     crossings: std.ArrayList(Crossing) = .empty,
+    /// The coverage of the pixels of one row. Zero outside of a row.
     cov: []f32,
+    /// The part of `cov` that the row touched. A chart is thousands of small
+    /// shapes, so a step over the whole width for each of their rows would
+    /// be most of the time of a picture.
+    cov_lo: usize = std.math.maxInt(usize),
+    cov_hi: usize = 0,
 
     const vtable = cv.Canvas.VTable{
         .fillPath = fillPathImpl,
@@ -47,6 +63,7 @@ pub const RasterCanvas = struct {
         errdefer a.free(px);
         @memset(px, 0);
         const cov = try a.alloc(f32, w);
+        @memset(cov, 0);
         return .{ .a = a, .w = w, .h = h, .px = px, .cov = cov };
     }
 
@@ -153,6 +170,7 @@ pub const RasterCanvas = struct {
             const len = @sqrt(dx * dx + dy * dy);
             if (len < 1e-6) continue;
             any = true;
+            if (self.outside(@min(p.x, q.x) - r, @min(p.y, q.y) - r, @max(p.x, q.x) + r, @max(p.y, q.y) + r)) continue;
             // Unit normal r-scaled; ring p+n, q+n, q-n, p-n is CW for any
             // segment direction (n is d rotated by a fixed 90°).
             const nx = -dy / len * r;
@@ -163,7 +181,14 @@ pub const RasterCanvas = struct {
             try self.addEdge(.{ .x = p.x - nx, .y = p.y - ny }, .{ .x = p.x + nx, .y = p.y + ny });
         }
         if (!any) return;
-        for (line) |v| try self.addDisc(v, r);
+        for (line) |v| if (!self.outside(v.x - r, v.y - r, v.x + r, v.y + r)) try self.addDisc(v, r);
+    }
+
+    /// True for a box with no pixel of the canvas, with a pixel to spare for
+    /// the rounding. A closed piece of a stroke there changes no winding
+    /// inside the canvas.
+    fn outside(self: *const RasterCanvas, x0: f32, y0: f32, x1: f32, y1: f32) bool {
+        return x1 < -1 or y1 < -1 or x0 > @as(f32, @floatFromInt(self.w)) + 1 or y0 > @as(f32, @floatFromInt(self.h)) + 1;
     }
 
     // Clockwise (y-down) disc approximation; segment count scales with radius
@@ -239,7 +264,9 @@ pub const RasterCanvas = struct {
 
         // Active-edge sweep: edges sorted by top; add as the scanline reaches
         // them, drop when passed.
-        std.mem.sort(Edge, self.edges.items, {}, struct {
+        // Edges with the same top can come in any order: the crossings of a
+        // row are in the order of x.
+        std.sort.pdq(Edge, self.edges.items, {}, struct {
             fn lt(_: void, l: Edge, r: Edge) bool {
                 return l.y0 < r.y0;
             }
@@ -263,22 +290,18 @@ pub const RasterCanvas = struct {
             }
             if (self.active.items.len == 0) continue;
 
-            @memset(self.cov, 0);
             var s: u32 = 0;
             while (s < SUBSAMPLES) : (s += 1) {
                 const sy = row_top + (@as(f32, @floatFromInt(s)) + 0.5) * SUB_WEIGHT;
                 self.crossings.clearRetainingCapacity();
+                try self.crossings.ensureTotalCapacity(self.a, self.active.items.len);
                 for (self.active.items) |e| {
                     if (sy < e.y0 or sy >= e.y1) continue;
                     const x = e.x0 + (sy - e.y0) * (e.x1 - e.x0) / (e.y1 - e.y0);
-                    try self.crossings.append(self.a, .{ .x = x, .dir = e.dir });
+                    self.crossings.appendAssumeCapacity(.{ .x = x, .dir = e.dir });
                 }
                 if (self.crossings.items.len < 2) continue;
-                std.mem.sort(Crossing, self.crossings.items, {}, struct {
-                    fn lt(_: void, l: Crossing, r: Crossing) bool {
-                        return l.x < r.x;
-                    }
-                }.lt);
+                sortCrossings(self.crossings.items);
                 var winding: i32 = 0;
                 var span_start: f32 = 0;
                 for (self.crossings.items) |c| {
@@ -301,7 +324,11 @@ pub const RasterCanvas = struct {
                     }
                 }
             }
+            if (self.cov_lo >= self.cov_hi) continue;
             self.compositeRow(y, paint);
+            @memset(self.cov[self.cov_lo..self.cov_hi], 0);
+            self.cov_lo = std.math.maxInt(usize);
+            self.cov_hi = 0;
         }
     }
 
@@ -316,6 +343,8 @@ pub const RasterCanvas = struct {
         if (xb <= xa) return;
         const first: usize = @intFromFloat(@floor(xa));
         const last: usize = @intFromFloat(@floor(xb));
+        self.cov_lo = @min(self.cov_lo, first);
+        self.cov_hi = @max(self.cov_hi, @min(last + 1, self.cov.len));
         if (first == last) {
             self.cov[first] += (xb - xa) * SUB_WEIGHT;
             return;
@@ -331,8 +360,17 @@ pub const RasterCanvas = struct {
     // y mod h) — the phase is canvas-anchored so adjacent fills tile as one.
     fn compositeRow(self: *RasterCanvas, y: u32, paint: Paint) void {
         const row = self.px[@as(usize, y) * self.w * 4 ..];
-        for (self.cov, 0..) |c, i| {
+        const opaque_px: ?[4]u8 = switch (paint) {
+            .solid => |k| if (k.a == 255) .{ k.r, k.g, k.b, 255 } else null,
+            .pattern => null,
+        };
+        for (self.cov[self.cov_lo..self.cov_hi], self.cov_lo..) |c, i| {
             if (c <= 0) continue;
+            // The blend below gives the paint itself here.
+            if (c >= 1) if (opaque_px) |k| {
+                row[i * 4 ..][0..4].* = k;
+                continue;
+            };
             var src: [4]u8 = undefined;
             switch (paint) {
                 .solid => |color| src = .{ color.r, color.g, color.b, color.a },
@@ -494,4 +532,35 @@ test "fillPattern: the phase (ox, oy) moves the repeat" {
     // Odd/odd canvas coords are now red, even/even are background.
     try std.testing.expectEqual([4]u8{ 255, 0, 0, 255 }, pxAt(&rc, 7, 7));
     try std.testing.expectEqual([4]u8{ 0, 0, 0, 255 }, pxAt(&rc, 6, 6));
+}
+
+test "stroke: a line far past the canvas paints the same pixels as its visible part" {
+    const a = std.testing.allocator;
+    var bufs: [2]u64 = undefined;
+    // The same straight line, with its far ends 4000 px or 40 px outside.
+    for ([_]f32{ 4000, 40 }, 0..) |far, n| {
+        var rc = try RasterCanvas.init(a, 32, 32);
+        defer rc.deinit();
+        rc.clear(.{ .r = 0, .g = 0, .b = 0 });
+        const line = [_]cv.Point{ .{ .x = -far, .y = 9 }, .{ .x = 16, .y = 9 }, .{ .x = 32 + far, .y = 9 } };
+        const lines = [_][]const cv.Point{&line};
+        try rc.asCanvas().strokePath(&lines, 5, null, .{ .r = 0, .g = 200, .b = 0, .a = 128 });
+        try std.testing.expect(pxAt(&rc, 0, 9)[1] > 0 and pxAt(&rc, 31, 9)[1] > 0);
+        bufs[n] = std.hash.Wyhash.hash(0, rc.px);
+    }
+    try std.testing.expectEqual(bufs[0], bufs[1]);
+}
+
+test "fill: a row with no coverage left over from the row of another shape" {
+    const a = std.testing.allocator;
+    var rc = try RasterCanvas.init(a, 32, 8);
+    defer rc.deinit();
+    rc.clear(.{ .r = 0, .g = 0, .b = 0 });
+    const left = [_]cv.Point{ .{ .x = 1, .y = 2 }, .{ .x = 6, .y = 2 }, .{ .x = 6, .y = 6 }, .{ .x = 1, .y = 6 } };
+    const right = [_]cv.Point{ .{ .x = 20, .y = 2 }, .{ .x = 32, .y = 2 }, .{ .x = 32, .y = 6 }, .{ .x = 20, .y = 6 } };
+    try rc.asCanvas().fillPath(&.{&left}, .{ .r = 255, .g = 0, .b = 0 }, .nonzero);
+    try rc.asCanvas().fillPath(&.{&right}, .{ .r = 0, .g = 255, .b = 0 }, .nonzero);
+    try std.testing.expectEqual([4]u8{ 255, 0, 0, 255 }, pxAt(&rc, 3, 3));
+    try std.testing.expectEqual([4]u8{ 0, 0, 0, 255 }, pxAt(&rc, 12, 3));
+    try std.testing.expectEqual([4]u8{ 0, 255, 0, 255 }, pxAt(&rc, 31, 3));
 }

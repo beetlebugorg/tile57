@@ -92,10 +92,11 @@ proc engine::chartclose {chart} {
     $chart close
 }
 
-# The PNG bytes of a view: AT is {LON LAT}, SIZE is {W H} in px, and
-# SETTINGS is a dict of mariner settings.
-proc engine::chartpng {chart at zoom size settings} {
-    return [$chart png -at $at -zoom $zoom -size $size -mariner $settings]
+# The picture of a view, for a photo: raw pixels (PPM), as a PNG is packed
+# here and unpacked at once by the photo. AT is {LON LAT}, SIZE is {W H} in
+# px, and SETTINGS is a dict of mariner settings.
+proc engine::chartpicture {chart at zoom size settings} {
+    return [$chart ppm -at $at -zoom $zoom -size $size -mariner $settings]
 }
 
 # The features at a place: a list of dicts with class and attrs.

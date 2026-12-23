@@ -116,6 +116,25 @@ fn orderLt(radar: bool, l: Op, r: Op) bool {
     return l.seq < r.seq; // equal key: emission order (SENC sequence)
 }
 
+/// The bytes of a binary PPM: a header of text, then R, G, and B of each
+/// pixel of `rgba`, row by row.
+fn encodePpm(a: Allocator, rgba: []const u8, w: u32, h: u32) Allocator.Error![]u8 {
+    var buf: [40]u8 = undefined;
+    const head = std.fmt.bufPrint(&buf, "P6\n{d} {d}\n255\n", .{ w, h }) catch unreachable;
+    const n = rgba.len / 4;
+    const out = try a.alloc(u8, head.len + 3 * n);
+    @memcpy(out[0..head.len], head);
+    const rgb = out[head.len..];
+    for (0..n) |i| rgb[3 * i ..][0..3].* = rgba[4 * i ..][0..3].*;
+    return out;
+}
+
+test "ppm: the header, and the colours with no alpha" {
+    const got = try encodePpm(std.testing.allocator, &.{ 1, 2, 3, 255, 250, 251, 252, 255 }, 2, 1);
+    defer std.testing.allocator.free(got);
+    try std.testing.expectEqualSlices(u8, "P6\n2 1\n255\n\x01\x02\x03\xfa\xfb\xfc", got);
+}
+
 const Op = struct {
     layer: OpLayer,
     prio: i64,
@@ -124,7 +143,10 @@ const Op = struct {
     kind: OpKind,
 };
 
-pub const Output = enum { png, pdf, callback };
+/// `ppm` is the raw picture for a host in the same process: a binary PPM
+/// (P6), with no compression to do and undo. A view is opaque, so the three
+/// colours are the whole pixel.
+pub const Output = enum { png, ppm, pdf, callback };
 
 /// A selection HIGHLIGHT overlay painted ON TOP of the finished chart raster —
 /// the `explore --tui` live cell map sets it so the SELECTED feature stands out
@@ -750,7 +772,7 @@ pub const PixelSurface = struct {
         std.mem.sort(Op, self.ops.items, self.settings.imageBeneath(), orderLt);
 
         switch (self.output) {
-            .png => {
+            .png, .ppm => {
                 var rc = try raster.RasterCanvas.init(self.a, self.w_px, self.h_px);
                 defer rc.deinit();
                 // NODTA under everything (S-52 no-data); the palette picks the shade.
@@ -758,6 +780,7 @@ pub const PixelSurface = struct {
                 rc.clear(self.resolveColor(self.bg_token orelse "NODTA"));
                 try self.paintOps(rc.asCanvas(), &kept);
                 try self.drawHighlight(rc.asCanvas());
+                if (self.output == .ppm) return encodePpm(out, rc.px, rc.w, rc.h);
                 return png.encodeRgba(out, rc.px, rc.w, rc.h);
             },
             .pdf => {
