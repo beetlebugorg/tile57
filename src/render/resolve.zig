@@ -578,6 +578,32 @@ test "the switch of the dangers in unsafe water shows them in the Base display" 
     };
 }
 
+test "a danger at the safety contour keeps its symbol when the contour has a rounding error" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // A host that calculates 1.9 - 0.1 gets the number below 1.8.
+    var depth: f64 = 1.9;
+    depth -= 0.1;
+    try std.testing.expect(depth < 1.8);
+    for ([_]f64{ depth, 1.8, std.math.nextAfter(f64, 1.8, 2) }) |contour| {
+        const m = Settings{ .safety_contour = contour, .safety_depth = contour };
+        // At 1.8 m over water of 1.8 m: an isolated danger, not below the safety depth.
+        for ([_]rs.Danger.Kind{ .normal, .isolated }) |kind| for ([_]bool{ false, true }) |deep| {
+            const d = rs.Danger{ .kind = kind, .depth = 1.8, .water = 1.8, .deep = deep };
+            var props: std.json.ObjectMap = .empty;
+            try props.put(a, "danger", .{ .integer = @backingInt(kind) });
+            try props.put(a, "danger_lo", .{ .float = 1.8 });
+            try props.put(a, "danger_hi", .{ .float = 1.8 });
+            try props.put(a, "danger_deep", .{ .integer = @intFromBool(deep) });
+            const want = kind == .isolated and !deep;
+            try std.testing.expectEqual(want, d.shows(contour, contour, false));
+            try std.testing.expectEqual(want, (try evalFilter(try mariner.dangerFilter(.{ .a = a }, &m), &props)).bool);
+        };
+        try std.testing.expect((rs.Danger{ .kind = .unknown, .depth = 1.8 }).mustShow(contour));
+    }
+}
+
 test "the filters of the dangers give the results of Danger" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
