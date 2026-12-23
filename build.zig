@@ -646,6 +646,9 @@ pub fn build(b: *std.Build) void {
     // The catalogue index: its version and its list of symbols (the sheet command).
     catalog_embed.addAnonymousImport("portrayal_catalogue_xml", .{ .root_source_file = catalog.b.path(catalog.b.pathJoin(&.{ catalog.root, "portrayal_catalogue.xml" })) });
 
+    // The boxes of the symbols, for the place of the symbol of an area.
+    scene_mod.addImport("catalog", catalog_embed);
+
     // The chart-bundle module: S-101 portrayal asset emission + the per-cell composite
     // (ownership partition + on-demand compositor). Target-agnostic + libc (the sprite
     // atlas builder), so the CLI baker AND libtile57.a share the SAME emitters over the
@@ -987,6 +990,7 @@ pub fn build(b: *std.Build) void {
             .{ .name = "geometry", .module = geometry_mod },
             .{ .name = "coverage", .module = coverage_mod },
             .{ .name = "style", .module = style_mod },
+            .{ .name = "catalog", .module = catalog_embed },
         },
     });
 
@@ -1227,6 +1231,7 @@ pub fn build(b: *std.Build) void {
     raster_test.link_libc = true;
     addSqlite(b, raster_test, false);
     _ = addPkgTest(b, test_step, "src/scene/scene.zig", target, optimize, &.{
+        .{ .name = "catalog", .module = catalog_embed },
         .{ .name = "s57", .module = s57_mod },
         .{ .name = "s101", .module = s101_mod },
         .{ .name = "tiles", .module = tiles_mod },
@@ -1428,6 +1433,14 @@ pub fn build(b: *std.Build) void {
     danger_view.addAnonymousImport("sample_chart", .{ .root_source_file = b.path("bindings/go/testdata/US5MD1MC.000") });
     // The shades of the depth areas of a baked tile against the rules, for each contour.
     _ = addPkgTest(b, test_step, "src/render/depth_shade_test.zig", target, optimize, &.{
+        .{ .name = "portray", .module = portray_mod },
+        .{ .name = "s57", .module = s57_mod },
+        .{ .name = "scene", .module = scene_mod },
+        .{ .name = "render", .module = render_mod },
+        .{ .name = "tiles", .module = tiles_mod },
+    });
+    // The symbols of the areas at the limit of a chart, in the tiles.
+    _ = addPkgTest(b, test_step, "src/scene/symplace_test.zig", target, optimize, &.{
         .{ .name = "portray", .module = portray_mod },
         .{ .name = "s57", .module = s57_mod },
         .{ .name = "scene", .module = scene_mod },

@@ -686,6 +686,14 @@ pub const Cell = struct {
     /// single-tile path falls back to an on-demand search). Allocated in the baker's
     /// geometry arena, not the cell arena.
     label_cache: ?[]const ?LonLat = null,
+    /// The coverage of `mcovrCoverage`, kept for the places of the area symbols
+    /// (scene.symplace). null = not built: the scene assembles it for each tile.
+    /// It is in the arena of the chart that sets it.
+    coverage: ?[]const []const []const LonLat = null,
+    /// For each feature, the distance in mm from its area to its symbol
+    /// (scene.buildSymbolOffsets). null = not built. Only a cell with a cull by
+    /// the box of a feature needs it.
+    symbol_offsets: ?[]const f32 = null,
     /// Per-feature DRAWN-boundary cache (area features whose stroked boundary differs
     /// from the full fill ring — `needsDrawableBoundary`), built once per cell by the
     /// baker (scene.buildDrawnBoundary). A null slot means "stroke the full ring" (no

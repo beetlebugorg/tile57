@@ -815,6 +815,7 @@ fn buildCellBackend(base: []const u8, updates: []const []const u8, dir: []const 
     cb.portray_arena = pa;
     // Real M_COVR data-coverage polygons for the host to report as chart coverage.
     cb.coverage = cb.cell.mcovrCoverage(pa.allocator());
+    cb.cell.coverage = cb.coverage;
     if (portrayVariantsAny(pa.allocator(), &cb.cell, loaded.adapted, dir)) |cp| {
         cb.portrayal = cp.base;
         cb.portrayal_plain = cp.plain;
@@ -4472,10 +4473,13 @@ const BakeWork = struct {
             // Without it every feature in the cell is walked (and its portrayal parsed)
             // for every tile, even the ones it lies nowhere near.
             feat_bbox = scene.buildFeatBBox(p.allocator(), &cell, geo) catch null;
+            // The label points and the symbols of the areas go on this ground.
+            cell.coverage = cell.mcovrCoverage(cell.arena.allocator());
             // Per-feature label-point (polylabel) cache — tile-invariant, so compute it ONCE
             // per cell (only for Text/centred-symbol features) instead of re-running the search
             // for every tile a feature touches; the arena outlives the call via c.arenas.
             cell.label_cache = scene.buildLabelCache(p.allocator(), &cell, geo, portrayal) catch null;
+            cell.symbol_offsets = scene.buildSymbolOffsets(p.allocator(), &cell, &.{ portrayal, portrayal_plain, portrayal_simplified }) catch null;
             // Per-feature drawn-boundary cache (masked/coast-clipped area boundaries):
             // assemble the drawableLineParts subset + precompute its world coords ONCE, so
             // the per-tile stroke reprojects with a linear map instead of the transcendental
@@ -4486,7 +4490,7 @@ const BakeWork = struct {
         }
         // M_COVR coverage + scale for per-cell quilting (allocate into the cell's own
         // arena before the move, so it outlives with the backend).
-        const coverage = cell.mcovrCoverage(cell.arena.allocator());
+        const coverage = cell.coverage orelse cell.mcovrCoverage(cell.arena.allocator());
         const scamins = bake_enc.collectScamins(cell.arena.allocator(), &cell) catch &.{};
         const cscl = cell.params.cscl;
         // Sector-figure reach (exact, from the portrayal streams): buildTileMap

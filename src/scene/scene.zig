@@ -30,6 +30,7 @@ const symins = @import("symins.zig"); // SYMINS02 native fallback (NEWOBJ produc
 
 // Light-sector reach (scene/lightreach.zig), re-exported so chart + bake_enc keep
 // reaching it through the scene module.
+const symplace = @import("symplace.zig");
 const lightreach = @import("lightreach.zig");
 pub const LightReach = lightreach.LightReach;
 pub const collectLightReach = lightreach.collectLightReach;
@@ -470,6 +471,12 @@ pub const CellOpts = struct {
     /// ONLY the feature at this index, skipping every other feature in the cell.
     /// null = the normal whole-cell pass. See CellRef.only_fi.
     only_fi: ?usize = null,
+    /// The coverage of the chart (s57.Cell.coverage). The symbol of an area
+    /// goes on this ground.
+    coverage: symplace.Coverage = &.{},
+    /// The limit of the coverage is near the tile, so the symbol of an area that
+    /// is outside of the tile can be in it (symplace.nearLimit).
+    near_limit: bool = false,
     /// How hard this cell's geometry is generalized into the tile. Set per cell
     /// per tile by appendCellFeatures from the cell's own band window — full
     /// resolution inside it, tile.Detail.fill_down below it — so it is never a
@@ -1572,6 +1579,7 @@ pub fn buildLabelCache(a: Allocator, cell: *const s57.Cell, geo: ?GeoParts, stre
     const ss = streams orelse return out;
     var tmp = std.heap.ArenaAllocator.init(a);
     defer tmp.deinit();
+    const ground = cell.coverage orelse cell.mcovrCoverage(a);
     for (cell.features, 0..) |f, i| {
         // Polylabel (areaRepresentativePoint) is AREA-only — lines anchor at their mid-vertex.
         if (f.prim != 3) continue;
@@ -1598,8 +1606,24 @@ pub fn buildLabelCache(a: Allocator, cell: *const s57.Cell, geo: ?GeoParts, stre
             false;
         if (!hasAdditionalInfo(f) and !unmapped_qmark and !places_symbol) continue;
         const parts = featureParts(tmp.allocator(), cell.*, geo, i, f) catch continue;
-        out[i] = s57.areaRepresentativePoint(tmp.allocator(), parts);
+        out[i] = symplace.areaPoint(tmp.allocator(), parts, ground);
         _ = tmp.reset(.retain_capacity);
+    }
+    return out;
+}
+
+/// For each feature, the longest distance in mm from the pivot of a symbol to
+/// its middle (cell.symbol_offsets). 0 for a feature that is no area or has no
+/// symbol. `passes` has the instruction streams of the display variants.
+pub fn buildSymbolOffsets(a: Allocator, cell: *const s57.Cell, passes: []const ?[]const ?[]const u8) ![]f32 {
+    const out = try a.alloc(f32, cell.features.len);
+    for (cell.features, out, 0..) |f, *mm, i| {
+        mm.* = 0;
+        if (f.prim != 3) continue;
+        if (hasAdditionalInfo(f)) mm.* = @floatCast(symplace.offsetOf("INFORM01"));
+        for (passes) |pass| if (pass) |streams| if (i < streams.len) if (streams[i]) |s| {
+            mm.* = @max(mm.*, symplace.longestOffset(s));
+        };
     }
     return out;
 }
@@ -1689,15 +1713,25 @@ pub fn featureParts(a: Allocator, cell: s57.Cell, geo: ?GeoParts, fi: usize, f: 
     return cell.geometryParts(a, f);
 }
 
+fn inTile(p: s57.LonLat, tb: [4]f64) bool {
+    return p.lon() >= tb[0] and p.lon() <= tb[2] and p.lat() >= tb[1] and p.lat() <= tb[3];
+}
+
+/// The representative point that the baker keeps for a feature, or null.
+fn labelAt(cell: *const s57.Cell, fi: usize) ?s57.LonLat {
+    const lc = cell.label_cache orelse return null;
+    return if (fi < lc.len) lc[fi] else null;
+}
+
 /// The feature's area representative (label) point: the per-cell cached value (baker
 /// path) if present, else an on-demand polylabel search (live single-tile path).
 /// Byte-identical either way — the cache is the same search precomputed once.
-fn labelPoint(a: Allocator, cell: s57.Cell, fi: usize, geo_parts: [][]s57.LonLat) ?s57.LonLat {
+fn labelPoint(a: Allocator, cell: s57.Cell, fi: usize, geo_parts: [][]s57.LonLat, ground: symplace.Coverage) ?s57.LonLat {
     // Use the cache only when it holds a point for this feature; a null slot means
     // "not cached" (an unlabelled feature, or one the cache skipped) and falls back to
     // a live search — so the cached path is always byte-identical to the live one.
-    if (cell.label_cache) |lc| if (fi < lc.len) if (lc[fi]) |p| return p;
-    return s57.areaRepresentativePoint(a, geo_parts);
+    if (labelAt(&cell, fi)) |p| return p;
+    return symplace.areaPoint(a, geo_parts, ground);
 }
 
 /// Anchor for a centred label / point symbol / info marker on a line or area
@@ -1710,9 +1744,9 @@ fn labelPoint(a: Allocator, cell: s57.Cell, fi: usize, geo_parts: [][]s57.LonLat
 /// is shared), so the total vertex count and ordering match the oracle's single
 /// constructLineStringGeometry sequence. A line is never polylabelled like an
 /// area: that drifts its label/symbol off the line.
-fn featureAnchor(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize, geo_parts: [][]s57.LonLat) ?s57.LonLat {
+fn featureAnchor(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize, geo_parts: [][]s57.LonLat, ground: symplace.Coverage) ?s57.LonLat {
     if (f.prim == 2) return lineMidVertex(geo_parts);
-    return labelPoint(a, cell, fi, geo_parts);
+    return labelPoint(a, cell, fi, geo_parts, ground);
 }
 
 /// The middle vertex of a line's flat FSPT-order coordinate chain — the oracle's
@@ -2153,7 +2187,12 @@ fn processFeatureParsed(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize,
             try projected.append(a, proj);
         }
     }
-    if (!any_overlap or projected.items.len == 0) return;
+    // The symbol of an area at the limit of the chart can be in a tile that the
+    // area does not reach (symplace). Such a tile gets the symbol only.
+    const symbol_moves = f.prim == 3 and opts.near_limit;
+    const outside = !any_overlap or projected.items.len == 0;
+    if (outside and !symbol_moves) return;
+    if (outside) projected.clearRetainingCapacity();
 
     if (f.prim == 3) {
         var rings = std.ArrayList([]const mvt.Point).empty;
@@ -2229,6 +2268,8 @@ fn processFeatureParsed(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize,
         if (want_proj) stroke_proj = clipRunsOutsideCover(a, stroke_proj, cc);
     }
 
+    if (outside) stroke_geo = &.{};
+
     const force_dash = !quaposSolidClass(f.objl) and s57.isLowAccuracyQuapos(cell.featureQuapos(f));
 
     if (!opts.suppress_lines) for (p.lines) |ln| {
@@ -2250,7 +2291,7 @@ fn processFeatureParsed(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize,
     if (!opts.suppress_lines and bnd != 0) try emitSafetyEdges(a, cell, fi, fmeta, z, x, y, tb, box, opts, surf);
 
     if (!opts.suppress_points and p.texts.len > 0) {
-        if (featureAnchor(a, cell, f, fi, geo_parts)) |rp| {
+        if (featureAnchor(a, cell, f, fi, geo_parts, opts.coverage)) |rp| {
             if (rp.lon() >= tb[0] and rp.lon() <= tb[2] and rp.lat() >= tb[1] and rp.lat() <= tb[3]) {
                 const cpt = tile.project(rp.lon(), rp.lat(), z, x, y, tile.EXTENT);
                 for (p.texts, 0..) |t, ti| {
@@ -2270,11 +2311,12 @@ fn processFeatureParsed(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize,
     }
 
     if (!opts.suppress_points and p.points.len > 0) {
-        if (featureAnchor(a, cell, f, fi, geo_parts)) |rp| {
-            if (rp.lon() >= tb[0] and rp.lon() <= tb[2] and rp.lat() >= tb[1] and rp.lat() <= tb[3]) {
+        if (featureAnchor(a, cell, f, fi, geo_parts, opts.coverage)) |rp| {
+            const here = inTile(rp, tb);
+            if (here or symbol_moves) {
                 const cpt = tile.project(rp.lon(), rp.lat(), z, x, y, tile.EXTENT);
                 var routed_sounding = false;
-                if (f.attrFloat(s57.ATTR_VALSOU)) |valsou| {
+                if (here) if (f.attrFloat(s57.ATTR_VALSOU)) |valsou| {
                     var has = false;
                     for (p.points) |sym| {
                         if (isSoundingName(sym.symbol)) {
@@ -2289,7 +2331,7 @@ fn processFeatureParsed(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize,
                         try surf.endFeature();
                         routed_sounding = true;
                     }
-                }
+                };
                 // The catalogue composed this contour's value in metres. A
                 // surface that composes it itself takes the raw value instead,
                 // so a chart shown in feet reads in feet; its SAFCON glyphs are
@@ -2313,11 +2355,14 @@ fn processFeatureParsed(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize,
                 for (p.points) |sym| {
                     if (routed_sounding and isSoundingName(sym.symbol)) continue;
                     if (routed_contour and isSafconName(sym.symbol)) continue;
+                    const pivot = if (symbol_moves) symplace.pivot(opts.coverage, rp, sym.symbol, sym.rotation, z, tb) else rp;
+                    if (!inTile(pivot, tb)) continue;
+                    const spt = tile.project(pivot.lon(), pivot.lat(), z, x, y, tile.EXTENT);
                     const is_d12 = std.mem.eql(u8, sym.symbol, "DANGER01") or std.mem.eql(u8, sym.symbol, "DANGER02");
                     const danger_class = f.objl == 86 or f.objl == 153 or f.objl == 159;
                     const danger_depth: ?f64 = if (is_d12 and danger_class) f.attrFloat(s57.ATTR_VALSOU) else null;
                     try surf.beginFeature(&fmeta);
-                    try surf.drawSymbol(sym.symbol, cpt, sym.rotation, SYMBOL_SCALE, sym.rot_north, .point, danger_depth);
+                    try surf.drawSymbol(sym.symbol, spt, sym.rotation, SYMBOL_SCALE, sym.rot_north, .point, danger_depth);
                     try surf.endFeature();
                 }
             }
@@ -2400,7 +2445,7 @@ fn emitSweptAreaFallback(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize
     // SWPARE51 bracket + "swept to <DRVAL1>" label at the representative point. Drop
     // both where a finer band covers the whole tile (suppress_points).
     if (!opts.suppress_points) blk: {
-        const rp = labelPoint(a, cell, fi, geo_parts) orelse break :blk;
+        const rp = labelPoint(a, cell, fi, geo_parts, opts.coverage) orelse break :blk;
         if (rp.lon() < tb[0] or rp.lon() > tb[2] or rp.lat() < tb[1] or rp.lat() > tb[3]) break :blk;
         const cpt = tile.project(rp.lon(), rp.lat(), z, x, y, tile.EXTENT);
         try surf.drawSymbol("SWPARE51", cpt, 0, SYMBOL_SCALE, false, .point, null);
@@ -2912,7 +2957,8 @@ fn emitCentredSymbol(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize, ge
         cell.pointGeometry(f)
     else rpblk: {
         const gp = featureParts(a, cell, geo, fi, f) catch break :rpblk null;
-        break :rpblk featureAnchor(a, cell, f, fi, gp);
+        const at = featureAnchor(a, cell, f, fi, gp, opts.coverage) orelse break :rpblk null;
+        break :rpblk if (f.prim == 3 and opts.near_limit) symplace.pivot(opts.coverage, at, symbol, 0, z, tb) else at;
     };
     const p = rp orelse return;
     if (p.lon() < tb[0] or p.lon() > tb[2] or p.lat() < tb[1] or p.lat() > tb[3]) return;
@@ -3025,6 +3071,8 @@ fn appendCellFeatures(
         const k = @import("style").scaminGateK(max_abs_lat);
         break :blk k / @as(f64, @floatFromInt(@as(u64, 1) << @intCast(z))) / 2.0;
     } else 0;
+    const ground = cell.coverage orelse cell.mcovrCoverage(a);
+    const near_limit = symplace.nearLimit(ground, tb);
     for (cell.features, 0..) |f, fi| {
         // Isolated single-feature render (explore --kitty thumbnail): draw only
         // the requested feature, skip the rest of the cell.
@@ -3063,9 +3111,17 @@ fn appendCellFeatures(
             mt = @max(mt, (tb[3] - tb[1]) * light_reach);
         }
         if (feat_bbox) |fbb| if (fi < fbb.len) if (fbb[fi]) |b| {
-            if (b[2] < tb[0] - ml or b[0] > tb[2] + ml or b[3] < tb[1] - mt or b[1] > tb[3] + mt) continue;
+            if (b[2] < tb[0] - ml or b[0] > tb[2] + ml or b[3] < tb[1] - mt or b[1] > tb[3] + mt) {
+                // The symbol of an area at the limit of the chart can be here.
+                if (!near_limit or f.prim != 3) continue;
+                const mm = if (cell.symbol_offsets) |offsets| offsets[fi] else symplace.MAX_OFFSET_MM;
+                const moves = if (labelAt(cell, fi)) |at| symplace.movesInto(ground, at, mm, tb) else mm > 0 and symplace.mayMoveInto(b, tb);
+                if (!moves) continue;
+            }
         };
         var fopts = opts;
+        fopts.coverage = ground;
+        fopts.near_limit = near_limit;
         fopts.detail = detail;
         fopts.no_scamin_only = no_scamin_only;
         // Coverage-clipped best-available composite (point half): where a finer
@@ -3752,6 +3808,7 @@ test "DANGER01/02 on a VALSOU danger normalizes + tags danger_depth/sym_deep for
 test {
     _ = bake_enc;
     _ = symins;
+    _ = symplace;
     _ = lightreach;
     _ = linestyle;
     _ = replay;
