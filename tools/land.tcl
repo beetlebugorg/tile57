@@ -374,6 +374,114 @@ proc land::prepare {wt item} {
     return $main
 }
 
+# The seconds with no CPU time that stop a check (TILE57_LAND_IDLE,
+# default 600).
+proc land::idleLimit {} {
+    if {[info exists ::env(TILE57_LAND_IDLE)] && [string is integer -strict $::env(TILE57_LAND_IDLE)]} {
+        return $::env(TILE57_LAND_IDLE)
+    }
+    return 600
+}
+
+# The CPU seconds of the processes of the group PGID, from ps: the form
+# of the time is [[DD-]HH:]MM:SS[.CC] on Linux and on macOS.
+proc land::groupCpu {pgid} {
+    set sum 0
+    if {[catch {exec ps -A -o pgid= -o time=} lines]} {return -1}
+    foreach line [split $lines \n] {
+        lassign $line g t
+        if {$g ne $pgid} continue
+        set days 0
+        if {[regexp {^(\d+)-(.*)$} $t -> days t]} {}
+        set secs 0.0
+        foreach part [split $t :] {set secs [expr {$secs * 60 + [scan $part %f]}]}
+        set sum [expr {$sum + $days * 86400 + $secs}]
+    }
+    return $sum
+}
+
+# Ends each process of the group PGID: TERM, and KILL after 5 s.
+proc land::stopGroup {pgid} {
+    catch {exec kill -TERM -- -$pgid}
+    for {set i 0} {$i < 10} {incr i} {
+        if {[catch {exec kill -0 -- -$pgid}]} return
+        after 500
+    }
+    catch {exec kill -KILL -- -$pgid}
+}
+
+# Runs the shell SCRIPT of a check in a process group of its own, and
+# gives its exit code as catch gives it (0 or 1). The file check.pgid in
+# the folder of LOG (one folder for each land and dry run) names the group
+# and the start time of its leader while it runs, so a later land in the
+# folder ends the processes of a land that was stopped (stale). A check whose group
+# uses no CPU time for [idleLimit] seconds is stopped, with a line in
+# LOG. Without perl and ps (Windows), the check runs as before.
+proc land::watched {script log} {
+    if {[auto_execok perl] eq "" || [groupCpu 0] < 0 || $::tcl_platform(platform) eq "windows"} {
+        return [catch {exec sh -c $script}]
+    }
+    set pf [file join [file dirname $log] check.pgid]
+    stale $pf
+    # setpgrp makes the shell the leader of a new group: its pid is the
+    # id of the group.
+    set ch [open |[list perl -e {setpgrp(0, 0); exec @ARGV or die} sh -c $script] r]
+    set pgid [pid $ch]
+    set f [open $pf w]; puts $f [list $pgid [started $pgid]]; close $f
+    fconfigure $ch -blocking 0
+    set idle [idleLimit]
+    set last [groupCpu $pgid]
+    set since [clock seconds]
+    set stopped 0
+    while {1} {
+        read $ch
+        if {[eof $ch]} break
+        after 1000
+        if {[clock seconds] - $since < 30 && $idle >= 30} continue
+        set now [groupCpu $pgid]
+        if {$now > $last} {
+            set last $now
+            set since [clock seconds]
+        } elseif {[clock seconds] - $since >= $idle} {
+            set stopped 1
+            stopGroup $pgid
+            break
+        }
+    }
+    fconfigure $ch -blocking 1
+    set code [catch {close $ch}]
+    # A process of the group that outlived the shell ends with it.
+    stopGroup $pgid
+    file delete $pf
+    if {$stopped} {
+        set f [open $log a]
+        puts $f "land: the check used no CPU time for $idle s: stopped"
+        close $f
+        return 1
+    }
+    return $code
+}
+
+# The start time of the process PID, as ps gives it, or "".
+proc land::started {pid} {
+    if {[catch {exec ps -o lstart= -p $pid} t]} {return ""}
+    string trim $t
+}
+
+# Ends the group of a check of a land that was stopped: the file PF names
+# it. Only when its leader is the same process (the same start time): the
+# id can belong to another process now.
+proc land::stale {pf} {
+    if {![file exists $pf]} return
+    set f [open $pf]; set line [string trim [read $f]]; close $f
+    lassign $line g at
+    if {[string is integer -strict $g] && $g > 1 && $at ne "" && [started $g] eq $at} {
+        puts "land: end the processes of a stopped check (group $g)"
+        stopGroup $g
+    }
+    file delete $pf
+}
+
 # Runs the checks in the worktree, one line for each. Gives a list of
 # {name state seconds note}.
 proc land::runChecks {wt names logs} {
@@ -398,12 +506,12 @@ proc land::runChecks {wt names logs} {
         }
         set log [file join $logs $n.log]
         set t0 [clock seconds]
-        set code [catch {exec sh -c "cd [shq $wt] && env $env $wrap sh -c [shq $command] > [shq $log] 2>&1"}]
+        set code [watched "cd [shq $wt] && env $env $wrap sh -c [shq $command] > [shq $log] 2>&1" $log]
         set infra [expr {$code ? [infraFault $log] : ""}]
         if {$infra ne ""} {
             puts [format "infra %-6s %s: run again" $n $infra]
             flush stdout
-            set code [catch {exec sh -c "cd [shq $wt] && env $env $wrap sh -c [shq $command] > [shq $log] 2>&1"}]
+            set code [watched "cd [shq $wt] && env $env $wrap sh -c [shq $command] > [shq $log] 2>&1" $log]
             set infra [expr {$code ? [infraFault $log] : ""}]
         }
         set secs [expr {[clock seconds] - $t0}]
