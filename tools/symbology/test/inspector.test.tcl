@@ -355,13 +355,13 @@ test inspector-9.1 {no background error} -body {
 
 test inspector-8.9 {short stops between the steps of the wheel start no draw while a picture is slow} -setup {
     insptest::start
-    rename engine::chartpng insptest::realpng
+    rename engine::chartpicture insptest::realpicture
     set ::insptest::draws 0
-    proc engine::chartpng {args} {
+    proc engine::chartpicture {args} {
         incr ::insptest::draws
         set end [expr {[clock milliseconds] + 250}]
         while {[clock milliseconds] < $end} {}
-        insptest::realpng {*}$args
+        insptest::realpicture {*}$args
     }
     symbology::inspector::zoom 1
     insptest::settle
@@ -376,8 +376,8 @@ test inspector-8.9 {short stops between the steps of the wheel start no draw whi
     insptest::settle
     list $during $::insptest::draws [lindex $symbology::inspector::base 2]
 } -cleanup {
-    rename engine::chartpng {}
-    rename insptest::realpng engine::chartpng
+    rename engine::chartpicture {}
+    rename insptest::realpicture engine::chartpicture
     set symbology::inspector::cost 0
     insptest::start
 } -result {0 1 15.0}

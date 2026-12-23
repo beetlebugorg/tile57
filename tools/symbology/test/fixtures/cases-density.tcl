@@ -3,7 +3,7 @@
 # stand-in for the engine draws one red square at the middle of its picture.
 test cases-density-1 {the second process prints the middles} -body {
     proc ::symbology::casepage::Archive {name} {return $name}
-    proc ::engine::chartpng {chart at zoom size settings} {
+    proc ::engine::chartpicture {chart at zoom size settings} {
         lassign $size w h
         set img [image create photo -width $w -height $h]
         $img put #c9edfc -to 0 0 $w $h

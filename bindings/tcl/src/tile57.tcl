@@ -19,6 +19,10 @@
 #                                     ;# reason, text. Empty for an archive that
 #                                     ;# does not say.
 #   $c png -at {LON LAT} -zoom Z -size {W H} ?-mariner DICT?
+#   $c ppm -at {LON LAT} -zoom Z -size {W H} ?-mariner DICT?
+#                                     ;# the same picture as raw pixels: for
+#                                     ;# a photo of Tk, with no PNG to pack
+#                                     ;# and unpack
 #   $c query -at {LON LAT} ?-zoom Z?  ;# pick records: {class C attrs DICT}
 #   $c features ?CLASS?               ;# a cell: feature indexes
 #   $c feature INDEX                  ;# a cell: dict of class, prim, attrs
@@ -58,6 +62,7 @@
 #   set m [tile57::compose open ?-partition BYTES? CHART ...]
 #   $m meta                           ;# dict: minzoom maxzoom charts bounds
 #   $m png -at {LON LAT} -zoom Z -size {W H} ?-mariner DICT?
+#   $m ppm -at {LON LAT} -zoom Z -size {W H} ?-mariner DICT?
 #   $m query -at {LON LAT} ?-zoom Z?
 #   $m close
 #
@@ -130,7 +135,7 @@ proc tile57::chart {op args} {
                 rename CMD {}
             }
             id { return ID }
-            png { tile57::View _chart ID "CMD" $args }
+            png - ppm { tile57::View _chart $op ID "CMD" $args }
             portray { tile57::Portrayal ID "CMD" $args }
             query {
                 set o [tile57::Options "CMD query" {-at -zoom} $args]
@@ -192,17 +197,18 @@ proc tile57::stats {args} {
     tile57::_stats [expr {$args eq "-reset"}]
 }
 
-# The png of a chart or a compositor: `native` is _chart or _compose.
-proc tile57::View {native id cmd list} {
-    set o [tile57::Options "$cmd png" {-at -zoom -size -mariner} $list]
+# The picture of a chart or a compositor: `native` is _chart or _compose, and
+# `form` is png or ppm.
+proc tile57::View {native form id cmd list} {
+    set o [tile57::Options "$cmd $form" {-at -zoom -size -mariner} $list]
     foreach k {-at -zoom -size} {
-        if {![dict exists $o $k]} { error "png needs $k" }
+        if {![dict exists $o $k]} { error "$form needs $k" }
     }
     set at [dict get $o -at]
     set size [dict get $o -size]
-    if {[llength $at] != 2} { error "png needs -at {lon lat}" }
-    if {[llength $size] != 2} { error "png needs -size {width height}" }
-    set call [list tile57::$native png $id {*}$at [dict get $o -zoom] {*}$size]
+    if {[llength $at] != 2} { error "$form needs -at {lon lat}" }
+    if {[llength $size] != 2} { error "$form needs -size {width height}" }
+    set call [list tile57::$native $form $id {*}$at [dict get $o -zoom] {*}$size]
     if {[dict exists $o -mariner]} { lappend call [dict get $o -mariner] }
     {*}$call
 }
@@ -309,7 +315,7 @@ proc tile57::compose {op args} {
                 rename CMD {}
             }
             meta { tile57::_compose meta ID }
-            png { tile57::View _compose ID "CMD" $args }
+            png - ppm { tile57::View _compose $op ID "CMD" $args }
             query {
                 set o [tile57::Options "CMD query" {-at -zoom} $args]
                 set zoom 14
@@ -319,7 +325,7 @@ proc tile57::compose {op args} {
                 }
                 tile57::_compose query ID {*}[dict get $o -at] $zoom
             }
-            default { error "bad op \"$op\": must be close, meta, png, or query" }
+            default { error "bad op \"$op\": must be close, meta, png, ppm, or query" }
         }
     }]
     return $cmd
