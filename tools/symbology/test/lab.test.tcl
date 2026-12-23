@@ -1134,7 +1134,7 @@ test lab-11.10 {the sentence of an edit agrees with the picture} -body {
         lappend out [expr {[labtest::picture] ne $before}] [regsub {^.*?\. } "[$paths::labnote cget -text]" {}]
     }
     set out
-} -result {{"Iso W 4s10M" on the chart means: white, on and off for equal times, every 4 s, seen from 10 miles.} 0 {The rules give the text "Iso W 3s10M", but the picture has no space for it.} 1 {The picture changed.} 0 {The picture stays the same.}}
+} -result {{"Iso W 4s10M" on the chart means: white, on and off for equal times, every 4 s, seen from 10 miles.} 0 {The rules give the text "Iso W 3s10M", but the picture has no space for it.} 1 {The symbol changed.} 0 {The picture stays the same.}}
 
 test lab-9.5 {Tab goes to the first question, and Tab and Shift+Tab leave the form} -body {
     symbology::lab::More 0
