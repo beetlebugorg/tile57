@@ -1634,11 +1634,12 @@ proc symbology::lab::Chips {a {go {}}} {
     # A focus in the chips stays in them.
     if {$go eq "" && [string match $c.c* [focus]]} {set go [string range [winfo name [focus]] 1 end]}
     foreach w [winfo children $c] {destroy $w}
+    set width [ChipWidth $class $a]
     set i 0
     foreach code $codes {
         set w $c.c$i
         set name [symbology::labwords::name $a $code [Meaning $class $a $code]]
-        ttk::menubutton $w -text $name -takefocus [expr {$i == 0}] -menu $w.m
+        ttk::menubutton $w -text $name -width $width -takefocus [expr {$i == 0}] -menu $w.m
         menu $w.m -tearoff 0 -postcommand [list symbology::lab::ChipMenu $a $i $w.m]
         if {$a eq "COLOUR" && [set img [Swatch $code]] ne ""} {
             $w configure -image $img -compound left
@@ -1672,6 +1673,17 @@ proc symbology::lab::Chips {a {go {}}} {
 }
 
 # The menu of a chip: each value of the list, and what else a chip can do.
+# The width of a chip: that of the longest name in its menu, so that a
+# new value moves nothing beside it. A list with sentences as names has a
+# least width, and a longer name makes its own chip wider.
+proc symbology::lab::ChipWidth {class a} {
+    set most 0
+    dict for {code name} [dict get [Info $class $a] values] {
+        set most [expr {max($most, [string length [symbology::labwords::name $a $code $name]])}]
+    }
+    return -[expr {min($most, 18)}]
+}
+
 proc symbology::lab::ChipMenu {a i menu} {
     set class [dict get [symbology::labmodel::feature [symbology::labmodel::get sel]] class]
     $menu delete 0 end

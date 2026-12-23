@@ -369,6 +369,19 @@ test lab-2.2 {each attribute of BCNLAT in the schema has a row that takes input}
     list [expr {$n >= 15}] [labtest::missing BCNLAT]
 } -result {1 {}}
 
+test lab-2.2.1 {a chip of a colour has one width for each colour} -setup {
+    labtest::open light-sectors
+} -body {
+    set chip [paths::labrow COLOUR].in.chips.c0
+    set widths {}
+    foreach code {1 2 3 4 5 6 8 9 10 11 12 13} {
+        symbology::lab::ChipPut COLOUR 0 $code
+        update
+        lappend widths [winfo width $chip]
+    }
+    list [llength [lsort -unique $widths]] [expr {[lindex $widths 0] > 60}]
+} -result {1 1}
+
 test lab-2.3 {the input fits the type: names for codes, a list with chips, numbers with a unit} -body {
     labtest::open light-all-around
     list [winfo class [paths::labinput LITCHR]] [[paths::labinput LITCHR] get] \
