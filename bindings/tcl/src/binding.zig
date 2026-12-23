@@ -98,9 +98,13 @@ pub const MAX_PX: u32 = 8192;
 const ChartH = struct {
     path: []const u8,
     arena: std.heap.ArenaAllocator,
-    bytes: []const u8 = "",
-    /// The parsed cell, for a chart from an S-57 cell.
+    /// The files of a source chart: the base and the updates beside it.
+    files: tile57.source.Files = .{ .base = "" },
+    /// The parsed chart, for a source chart in either format. The updates that
+    /// follow the base are in it.
     cell: ?s57.Cell = null,
+    /// What is in the chart, and each update that is not.
+    report: ?tile57.source.Report = null,
     ctx: tile57.portray.Context = .{},
     /// The portrayal for `ctx`, by feature index. Null after a change of ctx.
     portrayal: ?[]const ?[]const u8 = null,
@@ -311,7 +315,7 @@ fn cmdBake(it: *Interp, argv: []const Value, _: ?*Cmd) Error!Value {
     if (argv.len != 3 or !std.mem.eql(u8, try it.str(argv[1]), "chart")) return it.wrongArgs("tile57::bake chart path");
     const real = try readablePath(it, of(it), try it.str(argv[2]));
     const out = tile57.bake.chartBytes(real, null) catch |e|
-        return it.failCode("TILE57 PARSE", "cannot bake \"{s}\": {s}", .{ real, @errorName(e) });
+        return it.failCode("TILE57 PARSE", "cannot bake \"{s}\": {s}", .{ real, tile57.errorText(e) });
     const bytes = out orelse return Value.empty;
     defer tile57.freeBytes(bytes);
     return bytesVal(it, bytes);
@@ -351,6 +355,13 @@ fn className(it: *Interp, f: s57.Feature) Error![]const u8 {
     return std.fmt.allocPrint(it.alloc(), "?{d}", .{f.objl});
 }
 
+/// The class of a feature: the S-101 class of a native chart, else the S-57
+/// acronym.
+fn classOf(it: *Interp, cell: *const s57.Cell, fi: usize) Error![]const u8 {
+    if (cell.pick_class) |names| return names[fi];
+    return className(it, cell.features[fi]);
+}
+
 /// The attributes of a feature as a flat list ACRONYM VALUE ...
 fn attrList(it: *Interp, f: s57.Feature) Error!Value {
     var items = std.ArrayList(Value).empty;
@@ -387,6 +398,37 @@ pub fn instructionList(it: *Interp, raw: []const u8) Error!Value {
     return listVal(it, items.items);
 }
 
+/// The attributes in the JSON object `text` as a flat list NAME VALUE ..., by
+/// name. The value of a complex attribute stays JSON.
+fn attrsOfJson(it: *Interp, text: []const u8) Error!Value {
+    var flat = std.ArrayList(Value).empty;
+    if (text.len == 0) return listVal(it, &.{});
+    const parsed = std.json.parseFromSliceLeaky(std.json.Value, it.alloc(), text, .{}) catch |e| switch (e) {
+        error.OutOfMemory => return error.OutOfMemory,
+        else => return it.failCode("TILE57 PARSE", "the engine gave JSON that does not parse", .{}),
+    };
+    if (parsed == .object) {
+        var keys = std.ArrayList([]const u8).empty;
+        var ki = parsed.object.iterator();
+        while (ki.next()) |e| try keys.append(it.alloc(), e.key_ptr.*);
+        std.mem.sort([]const u8, keys.items, {}, struct {
+            fn lt(_: void, x: []const u8, y: []const u8) bool {
+                return std.mem.lessThan(u8, x, y);
+            }
+        }.lt);
+        for (keys.items) |k| {
+            const v = parsed.object.get(k).?;
+            const value = switch (v) {
+                .string => |x| x,
+                else => try std.json.Stringify.valueAlloc(it.alloc(), v, .{}),
+            };
+            try flat.append(it.alloc(), try strVal(it, k));
+            try flat.append(it.alloc(), try strVal(it, value));
+        }
+    }
+    return listVal(it, flat.items);
+}
+
 const QueryAcc = struct {
     it: *Interp,
     items: std.ArrayList(Value) = .empty,
@@ -401,32 +443,9 @@ const QueryAcc = struct {
 
     fn add(self: *QueryAcc, cls: []const u8, attrs_json: []const u8) !void {
         const it = self.it;
-        var flat = std.ArrayList(Value).empty;
-        if (attrs_json.len > 0) {
-            const parsed = try std.json.parseFromSliceLeaky(std.json.Value, it.alloc(), attrs_json, .{});
-            if (parsed == .object) {
-                var keys = std.ArrayList([]const u8).empty;
-                var ki = parsed.object.iterator();
-                while (ki.next()) |e| try keys.append(it.alloc(), e.key_ptr.*);
-                std.mem.sort([]const u8, keys.items, {}, struct {
-                    fn lt(_: void, x: []const u8, y: []const u8) bool {
-                        return std.mem.lessThan(u8, x, y);
-                    }
-                }.lt);
-                for (keys.items) |k| {
-                    const v = parsed.object.get(k).?;
-                    const text = switch (v) {
-                        .string => |s| s,
-                        else => try std.json.Stringify.valueAlloc(it.alloc(), v, .{}),
-                    };
-                    try flat.append(it.alloc(), try strVal(it, k));
-                    try flat.append(it.alloc(), try strVal(it, text));
-                }
-            }
-        }
         const rec = try listVal(it, &.{
             try strVal(it, "class"), try strVal(it, cls),
-            try strVal(it, "attrs"), try listVal(it, flat.items),
+            try strVal(it, "attrs"), try attrsOfJson(it, attrs_json),
         });
         try self.items.append(it.alloc(), rec);
     }
@@ -435,8 +454,8 @@ const QueryAcc = struct {
 /// The chart of `h` for a picture or a query.
 fn renderChart(it: *Interp, h: *ChartH) Error!*tile57.Chart {
     if (h.chart) |c| return c;
-    h.chart = tile57.Chart.openBytes(h.bytes, .auto, null) catch |e|
-        return it.failCode("TILE57 OPEN", "cannot open \"{s}\": {s}", .{ h.path, @errorName(e) });
+    h.chart = tile57.Chart.openFiles(h.files, null) catch |e|
+        return it.failCode("TILE57 OPEN", "cannot open \"{s}\": {s}", .{ h.path, tile57.errorText(e) });
     return h.chart.?;
 }
 
@@ -444,23 +463,51 @@ fn isPmtiles(bytes: []const u8) bool {
     return std.mem.startsWith(u8, bytes, "PMTiles");
 }
 
-/// Opens a chart from `bytes`, which `h.arena` owns.
-fn openChart(it: *Interp, b: *Binding, h: *ChartH) Error!Value {
-    if (isPmtiles(h.bytes)) {
-        h.chart = tile57.Chart.openBytes(h.bytes, .pmtiles, null) catch |e| {
-            h.close();
-            b.opts.gpa.destroy(h);
-            return it.failCode("TILE57 PARSE", "cannot open the archive \"{s}\": {s}", .{ h.path, @errorName(e) });
-        };
-    } else {
-        h.cell = s57.parseCell(h.arena.allocator(), h.bytes) catch |e| {
-            h.close();
-            b.opts.gpa.destroy(h);
-            return it.failCode("TILE57 PARSE", "cannot parse \"{s}\": {s}", .{ h.path, @errorName(e) });
-        };
-    }
+/// Opens a chart from `files`, which `h.arena` owns: a baked archive, or a
+/// source chart in either format. It frees `h` when it fails.
+fn openChart(it: *Interp, b: *Binding, h: *ChartH, files: tile57.source.Files) Error!Value {
+    openFiles(h, files) catch |e| {
+        const text = it.failCode("TILE57 PARSE", "cannot open \"{s}\": {s}", .{ h.path, tile57.errorText(e) });
+        h.close();
+        b.opts.gpa.destroy(h);
+        return text;
+    };
     b.charts.append(b.opts.gpa, h) catch return error.OutOfMemory;
     return .{ .int = @intCast(b.charts.items.len - 1) };
+}
+
+fn openFiles(h: *ChartH, files: tile57.source.Files) !void {
+    const a = h.arena.allocator();
+    if (isPmtiles(files.base)) {
+        const c = try tile57.Chart.openBytes(files.base, .pmtiles, null);
+        h.chart = c;
+        const r = try c.report(a);
+        h.report = r.charts[0].source;
+        return;
+    }
+    const o = try tile57.source.open(a, files);
+    h.files = files;
+    h.cell = o.cell;
+    h.report = o.report;
+}
+
+/// The files of the chart at `real`. An update that the program does not allow
+/// to read is not in the chart, and the report names it.
+fn chartFiles(b: *Binding, a: std.mem.Allocator, real: []const u8) !tile57.source.Files {
+    const cwd = std.Io.Dir.cwd();
+    const st = try cwd.statFile(b.opts.io, real, .{});
+    if (st.size > b.opts.max_bytes) return error.TooLarge;
+    var files = try tile57.source.read(b.opts.io, a, cwd, real, null);
+    const ok = b.opts.read orelse return files;
+    const dir = real[0 .. real.len - files.name.len];
+    const ups = try a.dupe(tile57.source.Update, files.updates);
+    for (ups) |*u| {
+        const path = try std.fmt.allocPrint(a, "{s}{s}", .{ dir, u.name });
+        const target = cwd.realPathFileAlloc(b.opts.io, path, a) catch path;
+        if (!ok(b.opts.read_ctx, target)) u.bytes = null;
+    }
+    files.updates = ups;
+    return files;
 }
 
 /// `tile57::_chart OP ...`: the native part of `tile57::chart`.
@@ -476,20 +523,20 @@ fn cmdChart(it: *Interp, argv: []const Value, _: ?*Cmd) Error!Value {
         h.* = .{ .path = real, .arena = .init(b.opts.gpa) };
         const a = h.arena.allocator();
         h.path = a.dupe(u8, real) catch return error.OutOfMemory;
-        h.bytes = std.Io.Dir.cwd().readFileAlloc(b.opts.io, real, a, .limited(b.opts.max_bytes)) catch |e| {
+        const files = chartFiles(b, a, real) catch |e| {
             h.close();
             b.opts.gpa.destroy(h);
-            return it.failCode("TILE57 OPEN", "cannot read \"{s}\": {s}", .{ path, @errorName(e) });
+            return it.failCode("TILE57 OPEN", "cannot read \"{s}\": {s}", .{ path, tile57.errorText(e) });
         };
-        return openChart(it, b, h);
+        return openChart(it, b, h, files);
     }
     if (std.mem.eql(u8, op, "openbytes")) {
         const data = try bytesArg(it, argv[2]);
         if (data.len > b.opts.max_bytes) return it.failCode("TILE57 BADARG", "the bytes are larger than {d}", .{b.opts.max_bytes});
         const h = b.opts.gpa.create(ChartH) catch return error.OutOfMemory;
         h.* = .{ .path = "(bytes)", .arena = .init(b.opts.gpa) };
-        h.bytes = h.arena.allocator().dupe(u8, data) catch return error.OutOfMemory;
-        return openChart(it, b, h);
+        const base = h.arena.allocator().dupe(u8, data) catch return error.OutOfMemory;
+        return openChart(it, b, h, .{ .base = base });
     }
 
     const h = try chartArg(it, argv[2]);
@@ -506,7 +553,13 @@ fn cmdChart(it: *Interp, argv: []const Value, _: ?*Cmd) Error!Value {
             try strVal(it, "path"),     try strVal(it, h.path),
             try strVal(it, "kind"),     try strVal(it, if (h.cell != null) "cell" else "archive"),
             try strVal(it, "features"), .{ .int = n },
+            try strVal(it, "update"),   .{ .int = if (h.report) |r| r.update else 0 },
+            try strVal(it, "complete"), .{ .int = @intFromBool(if (h.report) |r| r.complete() else false) },
         });
+    }
+    if (std.mem.eql(u8, op, "report")) {
+        const r = h.report orelse return Value.empty;
+        return jsonText(it, try r.json(it.alloc()));
     }
     if (std.mem.eql(u8, op, "png")) {
         // png ID LON LAT ZOOM W H ?MARINER?
@@ -550,18 +603,21 @@ fn cmdChart(it: *Interp, argv: []const Value, _: ?*Cmd) Error!Value {
         const want: ?[]const u8 = if (argv.len > 3) try it.str(argv[3]) else null;
         var items = std.ArrayList(Value).empty;
         for (cell.features, 0..) |f, i| {
-            if (want) |w| if (!std.mem.eql(u8, catalogue.acronymByObjl(f.objl) orelse "", w)) continue;
+            // A native S-101 chart matches by its own class too.
+            if (want) |w| if (!std.mem.eql(u8, catalogue.acronymByObjl(f.objl) orelse "", w) and
+                !std.mem.eql(u8, if (cell.pick_class) |names| names[i] else "", w)) continue;
             try items.append(it.alloc(), .{ .int = @intCast(i) });
         }
         return listVal(it, items.items);
     }
     if (std.mem.eql(u8, op, "feature")) {
         if (argv.len != 4) return it.wrongArgs("tile57::_chart feature id index");
-        const f = cell.features[try featureArg(it, cell, argv[3])];
+        const fi = try featureArg(it, cell, argv[3]);
+        const f = cell.features[fi];
         return listVal(it, &.{
-            try strVal(it, "class"), try strVal(it, try className(it, f)),
+            try strVal(it, "class"), try strVal(it, try classOf(it, cell, fi)),
             try strVal(it, "prim"),  try strVal(it, primName(f.prim)),
-            try strVal(it, "attrs"), try attrList(it, f),
+            try strVal(it, "attrs"), if (cell.pick_json) |j| try attrsOfJson(it, j[fi]) else try attrList(it, f),
         });
     }
     if (std.mem.eql(u8, op, "settings")) {
@@ -601,7 +657,7 @@ fn cmdChart(it: *Interp, argv: []const Value, _: ?*Cmd) Error!Value {
         const f = cell.features[fi];
         const head = portray.Head{
             .id = .{ .int = @intCast(fi) },
-            .class = try className(it, f),
+            .class = try classOf(it, cell, fi),
             .prim = if (f.objl == objl_soundg) "soundings" else primName(f.prim),
         };
         return portray.resultVal(it, &.{head}, r);
@@ -622,13 +678,14 @@ fn cmdChart(it: *Interp, argv: []const Value, _: ?*Cmd) Error!Value {
         }
         return listVal(it, items.items);
     }
-    return it.failCode("TILE57 BADARG", "bad op \"{s}\": must be open, openbytes, close, info, png, query, features, feature, settings, portray, portrayal, or at", .{op});
+    return it.failCode("TILE57 BADARG", "bad op \"{s}\": must be open, openbytes, close, info, report, png, query, features, feature, settings, portray, portrayal, or at", .{op});
 }
 
 // ---- tests ------------------------------------------------------------------------
 
 test {
     _ = @import("portray_test.zig");
+    _ = @import("open_test.zig");
 }
 
 const SAMPLE = "bindings/go/testdata/US5MD1MC.000";
@@ -851,6 +908,8 @@ fn applyParams(it: *Interp, p: *symbology.Params, dict: Value) Error!void {
 // ---- tile57::_enc ---------------------------------------------------------------
 
 /// `tile57::_enc charts PATH`: the charts of a cell or a folder.
+/// `tile57::_enc report PATH` and `reportbytes BYTES`: what is in each chart,
+/// and each update that is not used.
 /// `tile57::_enc features PATH CLASSES`: the features of the classes
 /// (comma-separated acronyms) as a GeoJSON FeatureCollection dict.
 /// `tile57::_enc featuresbytes BYTES CLASSES`: the same, from the bytes
@@ -865,24 +924,29 @@ fn cmdEnc(it: *Interp, argv: []const Value, _: ?*Cmd) Error!Value {
     if (std.mem.eql(u8, op, "attribute")) return encAttribute(it, argv);
     const is_charts = std.mem.eql(u8, op, "charts");
     const is_features = std.mem.eql(u8, op, "features");
-    const is_bytes = std.mem.eql(u8, op, "featuresbytes");
-    if (!is_charts and !is_features and !is_bytes)
-        return it.failCode("TILE57 BADARG", "bad op \"{s}\": must be charts, features, featuresbytes, attributes, or attribute", .{op});
-    if (argv.len != (if (is_charts) @as(usize, 3) else 4)) return it.wrongArgs("tile57::_enc op path|bytes ?classes?");
+    const is_report = std.mem.startsWith(u8, op, "report");
+    const is_bytes = std.mem.eql(u8, op, "featuresbytes") or std.mem.eql(u8, op, "reportbytes");
+    if (!is_charts and !is_features and !is_bytes and !std.mem.eql(u8, op, "report"))
+        return it.failCode("TILE57 BADARG", "bad op \"{s}\": must be charts, report, reportbytes, features, featuresbytes, attributes, or attribute", .{op});
+    if (argv.len != (if (is_charts or is_report) @as(usize, 3) else 4)) return it.wrongArgs("tile57::_enc op path|bytes ?classes?");
     const c = if (is_bytes) blk: {
         const bytes = try bytesArg(it, argv[2]);
         if (bytes.len == 0) return it.failCode("TILE57 BADARG", "the bytes are empty", .{});
         const in = [_]tile57.ChartInput{.{ .base = bytes }};
         break :blk tile57.Chart.openCharts(&in, null, false) catch |e|
-            return it.failCode("TILE57 PARSE", "cannot parse the bytes: {s}", .{@errorName(e)});
+            return it.failCode("TILE57 PARSE", "cannot parse the bytes: {s}", .{tile57.errorText(e)});
     } else blk: {
         const real = try readablePath(it, b, try it.str(argv[2]));
         break :blk tile57.Chart.openPath(real, null, false) catch |e|
-            return it.failCode("TILE57 OPEN", "cannot open \"{s}\": {s}", .{ real, @errorName(e) });
+            return it.failCode("TILE57 OPEN", "cannot open \"{s}\": {s}", .{ real, tile57.errorText(e) });
     };
     defer c.deinit();
+    if (is_report) {
+        const r = c.report(it.alloc()) catch |e| return it.failCode("TILE57 PARSE", "the read failed: {s}", .{tile57.errorText(e)});
+        return jsonText(it, try r.json(it.alloc(), true));
+    }
     const text = (if (is_charts) c.chartsJson() else c.featuresJson(try it.str(argv[3]))) catch |e|
-        return it.failCode("TILE57 PARSE", "the read failed: {s}", .{@errorName(e)});
+        return it.failCode("TILE57 PARSE", "the read failed: {s}", .{tile57.errorText(e)});
     const t = text orelse return Value.empty;
     defer tile57.freeBytes(t);
     return jsonText(it, t);
