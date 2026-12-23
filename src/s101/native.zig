@@ -230,7 +230,7 @@ fn assemble(gpa: Allocator, ds: *dataset.Dataset) !Loaded {
             if (at.paix != 0) continue; // only top-level simple attrs surrogate
             const nm = ds.attrName(at) orelse continue;
             if (surrogateAttr(nm)) |code| {
-                const v = std.mem.trim(u8, at.val, " ");
+                const v = adapter.trimValue(at.val);
                 if (v.len > 0) try s57attrs.append(a, .{ .code = code, .value = try a.dupe(u8, v) });
             }
         }
@@ -466,7 +466,7 @@ fn buildNodeAt(a: Allocator, ds: dataset.Dataset, attrs: []const dataset.Attr, p
                 try child_lists.append(a, list);
             }
         } else {
-            const v = std.mem.trim(u8, at.val, " ");
+            const v = adapter.trimValue(at.val);
             if (v.len == 0) continue; // a blank simple attr means "absent"
             try appendSimple(a, &simple, name, v);
         }
