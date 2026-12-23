@@ -431,7 +431,7 @@ test "symbology.list gives every kind of item" {
     try std.testing.expect(o.get("linestyles").?.array.items.len > 50);
     try std.testing.expect(o.get("patterns").?.array.items.len > 20);
     try std.testing.expect(o.get("colors").?.object.get("night").?.array.items.len > 60);
-    try std.testing.expect(o.get("px_per_mm").?.float > 0);
+    try std.testing.expect(jsonNumber(o.get("px_per_mm").?) > 0);
     const rgb = o.get("colors").?.object.get("day").?.array.items[0].object.get("rgb").?;
     try std.testing.expectEqual(@as(usize, 3), rgb.array.items.len);
 }
@@ -520,6 +520,16 @@ test "symbology.png tells an unknown pattern from a pattern cell over the cap" {
     try std.testing.expect(sym.fault(&buf, box, .{}) == null);
 }
 
+/// A number of a JSON text. A whole number has no decimal point in the text,
+/// so the parser gives it as an integer.
+fn jsonNumber(v: std.json.Value) f64 {
+    return switch (v) {
+        .integer => |n| @floatFromInt(n),
+        .float => |x| x,
+        else => unreachable,
+    };
+}
+
 test "symbology.png of each pattern gives a picture or PatternTooLarge, as the list predicts" {
     const gpa = std.testing.allocator;
     const sym = tile57.symbology;
@@ -527,14 +537,14 @@ test "symbology.png of each pattern gives a picture or PatternTooLarge, as the l
     defer gpa.free(json);
     const parsed = try std.json.parseFromSlice(std.json.Value, gpa, json, .{});
     defer parsed.deinit();
-    const px_per_mm = parsed.value.object.get("px_per_mm").?.float;
+    const px_per_mm = jsonNumber(parsed.value.object.get("px_per_mm").?);
     const patterns = parsed.value.object.get("patterns").?.array.items;
     try std.testing.expectEqual(@as(usize, 25), patterns.len);
     var too_large: usize = 0;
     for (patterns) |e| {
         const id = e.object.get("id").?.string;
         const cell = e.object.get("cell").?.array.items;
-        const big = @max(cell[0].float, cell[1].float);
+        const big = @max(jsonNumber(cell[0]), jsonNumber(cell[1]));
         try std.testing.expect(big > 0);
         for ([_]f64{ 1, 2, 4 }) |ratio| {
             var first_fail: ?f64 = null;
