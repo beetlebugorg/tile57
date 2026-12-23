@@ -1223,3 +1223,53 @@ test "a local magnetic anomaly shows its degrees, and no number when the value i
         }
     }
 }
+
+test "a tidal stream with no speed has its arrow and no text" {
+    try expectClasses(&.{
+        .{ "TS_FEB", 1, "CAT_TS=1 ORIENT=90", "TidalStreamFloodEbb", "FLDSTR01" },
+        .{ "TS_FEB", 1, "CAT_TS=2 ORIENT=90", "TidalStreamFloodEbb", "EBBSTR01" },
+        .{ "TS_FEB", 3, "CAT_TS=3 ORIENT=90", "TidalStreamFloodEbb", "CURENT01" },
+        .{ "TS_FEB", 1, "", "TidalStreamFloodEbb", "CURDEF01" },
+    });
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const flood = [_][2][]const u8{ .{ "CAT_TS", "1" }, .{ "ORIENT", "90" } };
+    try std.testing.expect(!has(try streamOf(a, "TS_FEB", .area, &flood), "TextInstruction"));
+    try std.testing.expect(has(try streamOf(a, "TS_FEB", .area, &(flood ++ [_][2][]const u8{.{ "CURVEL", "1.5" }})), "TextInstruction: 1.5 kn"));
+}
+
+test "a tie-up wall is a shore work, and a mooring chain is a mooring cable" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    try std.testing.expectEqualStrings("ShorelineConstruction", (try shownOf(a, "MORFAC", 2, "CATMOR=4", .{})).class);
+    const wall = try streamOf(a, "MORFAC", .line, &.{.{ "CATMOR", "4" }});
+    try std.testing.expect(has(wall, "ViewingGroup:12410") and has(wall, "CSTLN;LineInstruction:_simple_"));
+    try std.testing.expectEqualStrings("CableSubmarine", (try shownOf(a, "MORFAC", 2, "CATMOR=6", .{})).class);
+    const chain = try streamOf(a, "MORFAC", .line, &.{.{ "CATMOR", "6" }});
+    try std.testing.expect(has(chain, "ViewingGroup:24010;DrawingPriority:18;Dash:0,3.6;LineStyle:_simple_,5.4,0.32,CHMGD;LineInstruction:_simple_"));
+    // The other kinds stay.
+    try expectClasses(&.{
+        .{ "MORFAC", 1, "CATMOR=5", "Pile", "PILPNT02" },
+        .{ "MORFAC", 1, "", "Pile", "PILPNT02" },
+    });
+}
+
+test "mangroves are an obstruction, and another plant is vegetation" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    try expectClasses(&.{
+        .{ "VEGATN", 1, "CATVEG=7", "Obstruction", "VEGATN04P" },
+        .{ "VEGATN", 1, "CATVEG=21", "Obstruction", "VEGATN04P" },
+    });
+    for ([_][]const u8{ "7", "21", "6,7" }) |plants| {
+        const s = try streamOf(a, "VEGATN", .area, &.{.{ "CATVEG", plants }});
+        errdefer std.debug.print("CATVEG {s}: {s}\n", .{ plants, s });
+        try std.testing.expect(has(s, "ViewingGroup:12410") and has(s, "AreaFillReference:VEGATN04"));
+        try std.testing.expect(!has(s, "ISODGR01"));
+    }
+    try std.testing.expectEqualStrings("Vegetation", (try shownOf(a, "VEGATN", 3, "CATVEG=6", .{})).class);
+    try std.testing.expectEqualStrings("Vegetation", (try shownOf(a, "VEGATN", 2, "CATVEG=7", .{})).class);
+}
