@@ -431,7 +431,10 @@ fn testFiles(io: Io, a: std.mem.Allocator, path: []const u8) ![]const []const u8
     var iter = dir.iterate();
     while (try iter.next(io)) |e| {
         if (e.kind != .file or !std.mem.endsWith(u8, e.name, ".test.tcl")) continue;
-        try out.append(a, try std.fs.path.join(a, &.{ path, e.name }));
+        // A Tcl path: `/` on each system, also on Windows, where
+        // std.fs.path.join gives `\\` and `info script` of a test then has
+        // no folder for the scripts that cut it at `/`.
+        try out.append(a, try std.mem.concat(a, u8, &.{ std.mem.trimEnd(u8, path, "/\\"), "/", e.name }));
     }
     std.mem.sort([]const u8, out.items, {}, struct {
         fn lt(_: void, x: []const u8, y: []const u8) bool {
