@@ -5,16 +5,25 @@ name: CI
 # variants to compare. Started by hand: gh workflow run ci.yml --ref BRANCH.
 on:
   workflow_dispatch:
+    inputs:
+      only:
+        description: The names of the jobs to run (all when empty)
+        default: ""
 
 jobs:
   time:
     name: ${{ matrix.name }}
+    if: ${{ !inputs.only || contains(inputs.only, matrix.name) }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
         include:
+          - name: fast-path-cold
+            run: zig fmt --check src/ tools/ build.zig && tclsh tools/check-repo.tcl && git fetch -q origin main && tclsh tools/changelog.tcl --check origin/main; zig build
+          - name: text-path
+            run: zig fmt --check src/ tools/ build.zig && tclsh tools/check-repo.tcl && tclsh tools/spec/test/check-pictures-test.tcl && tclsh tools/spec/test/spec-page-test.tcl && tclsh tools/spec-page.tcl check docs/static/conformance && tclsh tools/spec-page.tcl checks docs/static/conformance
           - name: cross-fast-now
             run: for t in x86_64-linux-gnu aarch64-linux-gnu x86_64-windows-gnu aarch64-windows-gnu; do zig build -Dtarget=$t -Doptimize=fast --prefix .land-cross/$t || exit 1; done
           - name: cross-debug
