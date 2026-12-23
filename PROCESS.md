@@ -28,7 +28,7 @@ The model has two aims: `main` stays correct, and the work goes in at a steady p
 - Owns the review. It reads each PR, tests it, and asks for changes.
 - Lands. No other role lands a PR.
 - Owns the releases: the version, the notes, and the tag.
-- Fixes `main` first when a check of `main` fails.
+- Fixes `main` first when a check of `main` fails. The lander lands no other change while the CI of `main` is red on GitHub.
 - Writes a PR itself only when no PR waits for a test or a land. The land of the open PRs comes first.
 
 ### A worker
@@ -65,7 +65,7 @@ One test tree for several PRs is the key step. The checks run one time for the s
 
 ## Rules of the coordinator
 
-- Test before each land. A check that CI runs must also be in the lander (`tools/land.tcl`).
+- Test before each land. A check that CI runs must also be in the lander (`tools/land.tcl`), and `tools/land-test.tcl` checks that.
 - Show a visual change to the owner before the land: a change of the portrayal, the style, the docs site, or the demo.
 - Compare the head of a PR before and after the test.
 - State in the report what ran and what did not run, for example "The Go tests did not run here."

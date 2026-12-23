@@ -7,11 +7,13 @@
 #   tclsh tools/land.tcl -watch          land each pushed branch land/NAME
 #   tclsh tools/land.tcl fix-x -dry      check only: no push, no comment
 #   tclsh tools/land.tcl -dry            check the current branch
+#   tclsh tools/land.tcl fix-x -red      land while the CI of main is red
 #   tclsh tools/land.tcl -why FILE       the areas of a file, and the checks
 #
 # Options: -tries N is the most runs of the checks when main moves
 # (default 3). -keep keeps the worktree. -every S is the time between two
-# looks of -watch (default 60). -all runs each check.
+# looks of -watch (default 60). -all runs each check. -red lands while a
+# workflow of main fails on GitHub: use it for the fix of main.
 #
 # Environment: ZIG is the Zig program (default zig). DEV_WORKTREES is the
 # folder of the temp worktree (default: the folder of the main checkout).
@@ -39,8 +41,10 @@
 #    common git folder.
 # 3. Find the areas of the changed files (the table areas below), and
 #    run the checks of each area, in the order of the table checks. fmt
-#    and repo run always. Each check runs under systemd-run with a
-#    memory cap of 6 GB and no swap, when systemd-run is on the PATH.
+#    and repo run always. The checks of one lane (the table lanes below)
+#    run one after the other, and the lanes run at the same time. Each
+#    check runs under systemd-run with a memory cap of 6 GB and no swap,
+#    when systemd-run works on the host.
 # 4. A check that fails runs on main too, at the same commit. When each
 #    failed check fails on main too, the land goes on, and the output and
 #    the comment name those checks. GITDIR/tile57-land/main-SHA.tsv keeps
@@ -57,6 +61,13 @@
 #    "Resolves #N", "Refs #N", "Part of #N"), comment "Landed in SHA"
 #    with the checks and their times. "Closes #N" closes the issue.
 #    Delete the branch land/NAME.
+#
+# The state of main on GitHub: before the checks, and again at the end,
+# each run asks GitHub for the newest finished run of each workflow of
+# main. When one failed, a real land stops before its checks, comments on
+# nothing, and exits 1, and the branch stays. With -red it goes on. A dry
+# run goes on. The message is also the last output of each run. When
+# GitHub gives no answer, the run says so and goes on.
 #
 # A failed land comments on each issue with the failed checks, keeps the
 # branch, and records the commit in GITDIR/tile57-land/failed, so -watch
@@ -83,7 +94,7 @@ namespace eval land {
     variable areas {
         engine {
             {src/** include/** shaders/** vendor/** tools/*.zig tools/*.json}
-            {test wasm go}
+            {test wasm go safe}
         }
         go {
             {bindings/go/**}
@@ -95,7 +106,7 @@ namespace eval land {
         }
         release {
             {scripts/**}
-            {test}
+            {test safe}
         }
         docs {
             {docs/** site.fm}
@@ -103,7 +114,7 @@ namespace eval land {
         }
         tools {
             {tools/*.tcl}
-            {}
+            {land}
         }
         cross {
             {}
@@ -112,16 +123,24 @@ namespace eval land {
     }
     # name -> {needs command}, in the order of a run. A command is a line
     # of sh in the root of the worktree, with $ZIG set. A check whose
-    # needs are not on the PATH skips, and the comment names it.
+    # needs are not on the PATH skips, and the comment names it. Each
+    # command of .github/workflows/ci.yml is in this table: the check land
+    # (tools/land-test.tcl) compares the two.
     variable checks {
         fmt   {{} {"$ZIG" fmt --check src/ tools/ build.zig}}
         repo  {{} {tclsh tools/check-repo.tcl}}
+        land  {{} {tclsh tools/land-test.tcl}}
         test  {{} {"$ZIG" build install test}}
         wasm  {{} {"$ZIG" build wasm-engine}}
         go    {{go} {cd bindings/go && go test ./...}}
         cross {{} {for t in x86_64-linux-gnu aarch64-linux-gnu x86_64-windows-gnu aarch64-windows-gnu; do "$ZIG" build -Dtarget=$t -Doptimize=fast --prefix .land-cross/$t || exit 1; done; rm -rf .land-cross}}
+        safe  {{} {"$ZIG" build test -Doptimize=safe}}
     }
     variable always {fmt repo}
+    # The lanes that run at the same time as the main lane, which has each
+    # other check. A check of a lane here does not use zig-out, because
+    # the main lane writes it.
+    variable lanes {{safe}}
 }
 
 # The regular expression of a glob: * and ? stay in one folder, ** goes
@@ -301,6 +320,7 @@ proc land::infraFault {log} {
         {\mout of memory\M[^\n]*}
         {\mKilled\M[^\n]*}
         {oom-kill[^\n]*}
+        {Failed to connect to[^\n]* bus[^\n]*}
     } {
         if {[regexp -nocase -- $re $text m]} {return [string range $m 0 119]}
     }
@@ -322,10 +342,22 @@ proc land::zig {} {
     return zig
 }
 
-# The wrapper of each check: a memory cap of 6 GB with no swap.
+# The wrapper of each check: a memory cap of 6 GB with no swap. A host
+# with systemd-run and no user bus fails each command of the wrapper, on
+# the branch and on main, so that the land passes with no test. One call
+# at the start finds that, and then the checks run with no cap.
 proc land::wrap {} {
+    variable wrapper
+    if {[info exists wrapper]} {return $wrapper}
+    set wrapper ""
     if {[auto_execok systemd-run] eq ""} {return ""}
-    return "systemd-run --user --scope -q -p MemoryMax=6G -p MemorySwapMax=0 --"
+    set scope "systemd-run --user --scope -q -p MemoryMax=6G -p MemorySwapMax=0 --"
+    if {[catch {exec {*}$scope true 2>@1} err]} {
+        puts "land: no memory cap: systemd-run fails: [lindex [split $err \n] 0]"
+    } else {
+        set wrapper $scope
+    }
+    return $wrapper
 }
 
 # Gives the item of a ref: a dict with the ref, the branch land/NAME (or
@@ -367,55 +399,138 @@ proc land::prepare {wt item} {
     return $main
 }
 
-# Runs the checks in the worktree, one line for each. Gives a list of
-# {name state seconds note}.
-proc land::runChecks {wt names logs} {
-    variable checks
-    file mkdir $logs
-    set cache [cacheDir]
-    set env "ZIG=[shq [zig]] ZIG_LOCAL_CACHE_DIR=[shq $cache]"
-    set wrap [wrap]
-    set out {}
-    foreach n $names {
-        lassign [dict get $checks $n] needs command
-        if {[fake] ne ""} {set needs {}; set command "sleep [fake]"}
-        set miss [lmap p $needs {if {[auto_execok $p] ne ""} continue; set p}]
-        if {[llength $miss]} {
-            lappend out [list $n skip 0 "no [join $miss {, }] on the PATH"]
-            puts [format "skip  %-6s no %s on the PATH" $n [join $miss {, }]]
-            continue
-        }
-        switch [fakeFail $n] {
-            fail {set command "sleep [fake]; echo 'fake failure'; exit 1"}
-            infra {set command "sleep [fake]; echo 'error: failed to spawn configure script'; exit 1"}
-        }
-        set log [file join $logs $n.log]
-        set t0 [clock seconds]
-        set code [catch {exec sh -c "cd [shq $wt] && env $env $wrap sh -c [shq $command] > [shq $log] 2>&1"}]
-        set infra [expr {$code ? [infraFault $log] : ""}]
-        if {$infra ne ""} {
-            puts [format "infra %-6s %s: run again" $n $infra]
-            flush stdout
-            set code [catch {exec sh -c "cd [shq $wt] && env $env $wrap sh -c [shq $command] > [shq $log] 2>&1"}]
-            set infra [expr {$code ? [infraFault $log] : ""}]
-        }
-        set secs [expr {[clock seconds] - $t0}]
-        set state [expr {$code ? ($infra ne "" ? "infra" : "fail") : "ok"}]
-        set note ""
-        if {$infra ne ""} {
-            set note $infra
-        } elseif {$code} {
-            # The last line of the log says why.
-            set f [open $log]
-            set lines [split [string trimright [read $f]] \n]
-            close $f
-            set note [string range [lindex $lines end] 0 119]
-        }
-        puts [format "%-5s %-6s %4d s  %s" $state $n $secs $note]
-        flush stdout
-        lappend out [list $n $state $secs $note]
+# Runs a line of sh in a coroutine, so that other lanes go on. Gives 1
+# when the line failed.
+proc land::sh {line} {
+    set ch [open [list | sh -c $line 2>@1] r]
+    fconfigure $ch -blocking 0
+    fileevent $ch readable [info coroutine]
+    while 1 {
+        yield
+        read $ch
+        if {[eof $ch]} break
     }
-    return $out
+    # A close in the blocking mode waits for the exit status.
+    fconfigure $ch -blocking 1
+    catch {close $ch}
+}
+
+# Runs the checks in the worktree, one line for each: each lane in a
+# coroutine. Gives a list of {name state seconds note}, in the order of
+# `names`.
+proc land::runChecks {wt names logs} {
+    variable lanes
+    variable rows [dict create]
+    variable running 0
+    file mkdir $logs
+    set beside [concat {*}$lanes]
+    set all [list [lmap n $names {if {$n in $beside} continue; set n}]]
+    foreach l $lanes {lappend all [lmap n $names {if {$n ni $l} continue; set n}]}
+    foreach l $all {
+        if {![llength $l]} continue
+        incr running
+        coroutine lane[incr i] apply {{wt names logs} {
+            # Start in the event loop: an error here goes to bgerror, and
+            # the lane still counts as ended.
+            after 0 [info coroutine]
+            yield
+            try {
+                foreach n $names {dict set ::land::rows $n [runCheck $wt $n $logs]}
+            } finally {
+                incr ::land::running -1
+            }
+        } ::land} $wt $l $logs
+    }
+    while {$running > 0} {vwait ::land::running}
+    # A check with no state is an error of this tool, never a pass.
+    lmap n $names {
+        if {![dict exists $rows $n]} {error "the check $n gave no state"}
+        dict get $rows $n
+    }
+}
+
+# Runs one check in the coroutine of its lane. Gives its row.
+proc land::runCheck {wt n logs} {
+    variable checks
+    set env "ZIG=[shq [zig]] ZIG_LOCAL_CACHE_DIR=[shq [cacheDir]]"
+    lassign [dict get $checks $n] needs command
+    if {[fake] ne ""} {set needs {}; set command "sleep [fake]"}
+    set miss [lmap p $needs {if {[auto_execok $p] ne ""} continue; set p}]
+    if {[llength $miss]} {
+        puts [format "skip  %-6s no %s on the PATH" $n [join $miss {, }]]
+        return [list $n skip 0 "no [join $miss {, }] on the PATH"]
+    }
+    switch [fakeFail $n] {
+        fail {set command "sleep [fake]; echo 'fake failure'; exit 1"}
+        infra {set command "sleep [fake]; echo 'error: failed to spawn configure script'; exit 1"}
+    }
+    set log [file join $logs $n.log]
+    set line "cd [shq $wt] && env $env [wrap] sh -c [shq $command] > [shq $log] 2>&1"
+    set t0 [clock seconds]
+    set code [sh $line]
+    set infra [expr {$code ? [infraFault $log] : ""}]
+    if {$infra ne ""} {
+        puts [format "infra %-6s %s: run again" $n $infra]
+        flush stdout
+        set code [sh $line]
+        set infra [expr {$code ? [infraFault $log] : ""}]
+    }
+    set secs [expr {[clock seconds] - $t0}]
+    set state [expr {$code ? ($infra ne "" ? "infra" : "fail") : "ok"}]
+    set note ""
+    if {$infra ne ""} {
+        set note $infra
+    } elseif {$code} {
+        # The last line of the log says why.
+        set f [open $log]
+        set lines [split [string trimright [read $f]] \n]
+        close $f
+        set note [string range [lindex $lines end] 0 119]
+    }
+    puts [format "%-5s %-6s %4d s  %s" $state $n $secs $note]
+    flush stdout
+    return [list $n $state $secs $note]
+}
+
+# The workflows of main that fail on GitHub: a dict with the state (green,
+# red, or unknown) and the lines that say it. The newest finished run of a
+# workflow gives its state. A canceled or skipped run gives none.
+proc land::github {} {
+    variable repo
+    set q {.workflow_runs[] | select(.status == "completed") | [.name, .conclusion, .head_sha[0:10], .html_url] | @tsv}
+    if {[catch {exec gh api "repos/$repo/actions/runs?branch=main&event=push&per_page=100" --jq $q 2>@1} text]} {
+        return [dict create state unknown lines [list "GitHub gave no state of main: [lindex [split $text \n] 0]"]]
+    }
+    set runs [dict create]
+    foreach line [split $text \n] {
+        lassign [split $line \t] name conclusion sha url
+        if {$conclusion in {"" cancelled skipped neutral}} continue
+        dict lappend runs $name [list $conclusion $sha $url]
+    }
+    if {[dict size $runs] == 0} {
+        return [dict create state unknown lines [list "GitHub gave no finished run of main"]]
+    }
+    set lines {}
+    dict for {name list} $runs {
+        lassign [lindex $list 0] conclusion sha url
+        if {$conclusion eq "success"} continue
+        # The failed runs since the last run that passed.
+        set n 0
+        foreach r $list {if {[lindex $r 0] eq "success"} break; incr n; set first [lindex $r 1]}
+        lappend lines "$name: $conclusion on $sha, $n failed [expr {$n == 1 ? "run" : "runs"}] since $first: $url"
+    }
+    dict create state [expr {[llength $lines] ? "red" : "green"}] lines $lines
+}
+
+# Prints the state of main on GitHub when it is not green.
+proc land::banner {state} {
+    if {[dict get $state state] eq "green"} return
+    set bar [string repeat # 66]
+    puts "land: $bar"
+    if {[dict get $state state] eq "red"} {puts "land: MAIN IS RED ON GITHUB. Fix main first."}
+    foreach l [dict get $state lines] {puts "land: $l"}
+    puts "land: $bar"
+    flush stdout
 }
 
 # The states of the checks `names` on main at the commit `base`, as a
@@ -565,6 +680,13 @@ proc land::one {ref o} {
     if {[catch {resolve $ref} item]} {puts "land: $ref: $item"; set ::land::bad 1; return}
     set commit [dict get $item commit]
     set short [string range $commit 0 9]
+    set github [github]
+    banner $github
+    if {[dict get $github state] eq "red" && !$dry && !$red} {
+        puts "land: $ref did not land: main is red on GitHub. -red lands it anyway (use it for the fix of main)"
+        set ::land::bad 1
+        return
+    }
     set start [clock seconds]
     set rows {}
     set onMain {}
@@ -619,6 +741,7 @@ proc land::one {ref o} {
         landed {
             set text "Landed in [string range $sha 0 9] ([expr {$secs / 60}] min)."
             if {[llength $onMain]} {append text " [join $onMain {, }] fails on main too."}
+            if {[dict get $github state] eq "red"} {append text " The CI of main was red before this land: [join [dict get $github lines] {; }]"}
             append text "\n\n[table $rows]"
             tell $dir $nums $text 1
             if {[dict get $item branch] ne "" && [fake] eq ""} {
@@ -651,6 +774,8 @@ proc land::one {ref o} {
         }
     }
     if {!$keep && [file exists $wt]} {catch {git worktree remove --force $wt}}
+    # The checks take long: ask again, so that the last lines are the news.
+    banner [github]
 }
 
 proc land::many {refs o} {
@@ -686,13 +811,13 @@ proc land::main {argv} {
         }
         return
     }
-    set o [dict create dry 0 keep 0 all 0 tries 3 watch 0 every 60 tag land]
+    set o [dict create dry 0 keep 0 all 0 tries 3 watch 0 every 60 tag land red 0]
     set refs {}
     for {set i 0} {$i < [llength $argv]} {incr i} {
         set a [lindex $argv $i]
         if {[string index $a 0] ne "-"} {lappend refs $a; continue}
         set a [string range $a 1 end]
-        if {$a in {dry keep all watch}} {dict set o $a 1
+        if {$a in {dry keep all watch red}} {dict set o $a 1
         } elseif {$a in {tries every}} {dict set o $a [lindex $argv [incr i]]
         } else {puts stderr "land: no option -$a"; exit 2}
     }
@@ -708,7 +833,7 @@ proc land::main {argv} {
         }
         if {[dict get $o dry]} {dict set o tag dry-[regsub -all {[^A-Za-z0-9._-]} $name -]}
         if {![llength $refs]} {
-            puts stderr "use: tclsh tools/land.tcl REF... ?-dry? ?-all? ?-tries N? ?-keep? | -watch ?-every S? | -why FILE..."
+            puts stderr "use: tclsh tools/land.tcl REF... ?-dry? ?-all? ?-red? ?-tries N? ?-keep? | -watch ?-every S? | -why FILE..."
             exit 2
         }
         if {[catch {many $refs $o} err]} {puts stderr "land: $err"; exit 1}
@@ -735,4 +860,5 @@ proc land::main {argv} {
     }
 }
 
-land::main $argv
+# tools/land-test.tcl reads this file for the tables and runs nothing.
+if {[info exists argv0] && [file normalize $argv0] eq [file normalize [info script]]} {land::main $argv}
