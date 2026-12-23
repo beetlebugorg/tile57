@@ -6,6 +6,7 @@ exec tclsh "$0" "$@"
 #
 #   scripts/catalogue-cases.sh select -catalog DIR ENC_DIR... [-o FILE]
 #   scripts/catalogue-cases.sh build [-o OUT] [-cache DIR] [-j N]
+#   scripts/catalogue-cases.sh fetch [-cache DIR]
 #   scripts/catalogue-cases.sh charts ENC_ROOT OUT
 #
 # select runs rarely, on a machine with a large set of charts. It runs
@@ -36,6 +37,10 @@ exec tclsh "$0" "$@"
 # A symbol that is drawn only inside a line style or a pattern gets the
 # cases of that line style or pattern, marked "in": the ID of the
 # container.
+#
+# fetch does only the downloads of build. The docs workflow runs it first,
+# and the zips are part of the key of the cases in its cache
+# (scripts/docs-parts.sh).
 #
 # build also copies the source charts of docs/catalogue/inspector-charts.json
 # to the output folder, and writes charts.json with the ones that are there.
@@ -462,28 +467,13 @@ proc bandMax {scale} {
 
 # ---- build ----------------------------------------------------------------
 
-proc build {argv} {
-    global root env noaa tile57 need viewW viewH
-    set out [file join $root zig-out catalogue]
-    set cache [expr {[info exists env(CATALOGUE_CACHE)] && $env(CATALOGUE_CACHE) ne "" ? $env(CATALOGUE_CACHE) : [file join $env(HOME) .cache tile57-catalogue]}]
-    set manifest [file join $root docs catalogue cases-manifest.json]
-    set jobs 4
-    for {set i 0} {$i < [llength $argv]} {incr i} {
-        set a [lindex $argv $i]
-        switch -- $a {
-            -o {set out [lindex $argv [incr i]]}
-            -cache {set cache [lindex $argv [incr i]]}
-            -j {set jobs [lindex $argv [incr i]]}
-            -manifest {set manifest [lindex $argv [incr i]]}
-            default {die "use: build ?-o OUT? ?-cache DIR? ?-j N? ?-manifest FILE?"}
-        }
-    }
-    if {![file executable $tile57]} {die "no program $tile57: run zig build, or set TILE57"}
-    lassign [readManifest $manifest] charts items
+# Downloads each zip of the charts that NOAA changed into the folder zips of
+# the cache, and unpacks it into the folder enc.
+proc download {charts cache} {
+    global noaa
     set zips [file join $cache zips]
     set enc [file join $cache enc]
     file mkdir $zips $enc
-    # 1. Download each zip that NOAA changed, and unpack it.
     set got 0
     foreach c $charts {
         set name [lindex $c 0]
@@ -503,6 +493,43 @@ proc build {argv} {
         }
     }
     log "[llength $charts] charts, $got downloaded"
+}
+
+proc fetch {argv} {
+    global root env
+    set cache [expr {[info exists env(CATALOGUE_CACHE)] && $env(CATALOGUE_CACHE) ne "" ? $env(CATALOGUE_CACHE) : [file join $env(HOME) .cache tile57-catalogue]}]
+    set manifest [file join $root docs catalogue cases-manifest.json]
+    for {set i 0} {$i < [llength $argv]} {incr i} {
+        switch -- [lindex $argv $i] {
+            -cache {set cache [lindex $argv [incr i]]}
+            -manifest {set manifest [lindex $argv [incr i]]}
+            default {die "use: fetch ?-cache DIR? ?-manifest FILE?"}
+        }
+    }
+    download [lindex [readManifest $manifest] 0] $cache
+}
+
+proc build {argv} {
+    global root env noaa tile57 need viewW viewH
+    set out [file join $root zig-out catalogue]
+    set cache [expr {[info exists env(CATALOGUE_CACHE)] && $env(CATALOGUE_CACHE) ne "" ? $env(CATALOGUE_CACHE) : [file join $env(HOME) .cache tile57-catalogue]}]
+    set manifest [file join $root docs catalogue cases-manifest.json]
+    set jobs 4
+    for {set i 0} {$i < [llength $argv]} {incr i} {
+        set a [lindex $argv $i]
+        switch -- $a {
+            -o {set out [lindex $argv [incr i]]}
+            -cache {set cache [lindex $argv [incr i]]}
+            -j {set jobs [lindex $argv [incr i]]}
+            -manifest {set manifest [lindex $argv [incr i]]}
+            default {die "use: build ?-o OUT? ?-cache DIR? ?-j N? ?-manifest FILE?"}
+        }
+    }
+    if {![file executable $tile57]} {die "no program $tile57: run zig build, or set TILE57"}
+    lassign [readManifest $manifest] charts items
+    set enc [file join $cache enc]
+    # 1. Download each zip that NOAA changed, and unpack it.
+    download $charts $cache
     # 2. Bake them.
     set bake [file join $cache bake]
     exec -ignorestderr $tile57 bake [file join $enc ENC_ROOT] -o $bake -j $jobs >@ stdout
@@ -658,6 +685,7 @@ proc inspectorCharts {enc out} {
 switch -- [lindex $argv 0] {
     select {select [lrange $argv 1 end]}
     build {build [lrange $argv 1 end]}
+    fetch {fetch [lrange $argv 1 end]}
     charts {inspectorCharts {*}[lrange $argv 1 2]}
-    default {die "use: catalogue-cases.sh select|build|charts ..."}
+    default {die "use: catalogue-cases.sh select|build|fetch|charts ..."}
 }
