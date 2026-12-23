@@ -187,6 +187,7 @@ const DepthIndex = struct {
     fn below(self: DepthIndex, a: std.mem.Allocator, cell: *const s57.Cell, f: s57.Feature) !DepthsBelow {
         var out = DepthsBelow{};
         var unknown = false;
+        var unsurveyed = false;
         const known_danger = attrTrim(f, s57.ATTR_VALSOU).len > 0;
         const shape = if (f.prim == 1) blk: {
             const p = cell.pointGeometry(f) orelse return out;
@@ -207,12 +208,17 @@ const DepthIndex = struct {
             }
             if (!try liesOn(a, shape, area)) continue;
             if (!area.has_drval1) {
-                if (!(area.unsurveyed and known_danger)) unknown = true;
+                if (area.unsurveyed and known_danger) unsurveyed = true else unknown = true;
                 continue;
             }
             out.shoalest = @min(out.shoalest orelse area.drval1, area.drval1);
             out.deepest = @max(out.deepest orelse area.drval1, area.drval1);
         }
+        // The unsurveyed part counts as 0 m (S-101 DCEG 30.4). So a danger that is partly
+        // on ground that dries has its sign when the dangers in shallow water are on.
+        if (unsurveyed) if (out.deepest) |d| {
+            out.deepest = @max(d, 0);
+        };
         return if (unknown) .{} else out;
     }
 
