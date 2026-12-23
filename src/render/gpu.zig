@@ -23,6 +23,7 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const rs = @import("surface.zig");
 const resolve = @import("resolve.zig");
+const seethrough = @import("seethrough.zig");
 const tess = @import("tess.zig");
 const sym = @import("symbols.zig");
 const sndfrm = @import("sndfrm.zig");
@@ -623,7 +624,10 @@ pub const GpuSurface = struct {
         // symbols. Mirrors vector/pixel (which always did this).
         var eff = self.effSettings();
         const name = if (depth) |d| resolve.seabedToken(d, &eff) else token;
-        try self.push(.area, self.rgba(name), .{ .fill = .{ .rings = rings, .rule = .nonzero } });
+        const color = self.rgba(name);
+        const drawn = if (color[3] < 255) try seethrough.cut(self.a, rings) else rings;
+        if (drawn.len == 0) return;
+        try self.push(.area, color, .{ .fill = .{ .rings = drawn, .rule = .nonzero } });
     }
 
     /// An area-fill pattern: the polygon interior, plus the cell to tile over it.
@@ -1881,6 +1885,43 @@ test "gpu: geometry walked across tiles keeps each tile's world position" {
     // 0.25. The collapse bug made every vertex land in one tile.
     try testing.expectApproxEqAbs(@as(f32, 2.5), min_x, 1e-4);
     try testing.expectApproxEqAbs(@as(f32, 3.25), max_x, 1e-4);
+}
+
+test "gpu: the see-through fills of two tiles meet at the border and do not overlap" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var colors = try resolve.Colors.init(a, "");
+    const settings = resolve.Settings{};
+    // The fill of a tile goes 64 units past its border.
+    const lo = -tile.BUFFER;
+    const hi = tile.EXTENT + tile.BUFFER;
+    const ring = [_]rs.TilePoint{ .{ .x = lo, .y = lo }, .{ .x = hi, .y = lo }, .{ .x = hi, .y = hi }, .{ .x = lo, .y = hi } };
+    for ([_]struct { token: []const u8, overlap: bool }{
+        .{ .token = "TRFCF,0.75", .overlap = false },
+        .{ .token = "DEPVS", .overlap = true },
+    }) |case| {
+        var ends: [2][2]f32 = undefined;
+        for (0..2) |i| {
+            var gs = try GpuSurface.init(a, &colors, .day, &settings, 12.0);
+            defer gs.deinit();
+            const surf = gs.asSurface();
+            gs.setTile(12, @intCast(1237 + i), 1533);
+            try surf.beginFeature(&.{ .class = "TSEZNE" });
+            try surf.fillArea(case.token, &.{&ring}, null);
+            try surf.endFeature();
+            const scene = try gs.build(a);
+            try testing.expect(scene.vertices.len >= 4);
+            ends[i] = .{ 1, 0 };
+            for (scene.vertices) |v| ends[i] = .{ @min(ends[i][0], v.x), @max(ends[i][1], v.x) };
+        }
+        if (case.overlap) {
+            try testing.expect(ends[0][1] > ends[1][0]);
+        } else {
+            // The same float on the two sides, so no gap and no second layer.
+            try testing.expectEqual(ends[0][1], ends[1][0]);
+        }
+    }
 }
 
 test "gpu: ranges come out sorted by paint_key regardless of walk order" {

@@ -22,6 +22,8 @@ const resolve = @import("resolve.zig");
 const cv = @import("canvas.zig");
 const raster = @import("raster.zig");
 const png = @import("tiles").png;
+const tile = @import("tiles").tile;
+const seethrough = @import("seethrough.zig");
 const sym = @import("symbols.zig");
 const sndfrm = @import("sndfrm.zig");
 const dc = @import("declutter.zig");
@@ -167,6 +169,9 @@ pub const PixelSurface = struct {
     /// (setStretch).
     stretch: f32 = 1,
     origin: cv.Point = .{ .x = 0, .y = 0 },
+    /// The first origin of the scene. The borders of the tiles count from it.
+    first_origin: cv.Point = .{ .x = 0, .y = 0 },
+    has_origin: bool = false,
     /// Catalogue symbol geometry (null = symbols/soundings are skipped —
     /// fills/lines-only render). Wired from the sprite module's nanosvg-backed
     /// store, or a test fake.
@@ -262,6 +267,8 @@ pub const PixelSurface = struct {
     /// Position the NEXT tile's geometry: its top-left corner in canvas px.
     pub fn setOrigin(self: *PixelSurface, x: f32, y: f32) void {
         self.origin = .{ .x = x, .y = y };
+        if (!self.has_origin) self.first_origin = self.origin;
+        self.has_origin = true;
     }
 
     pub fn asSurface(self: *PixelSurface) rs.Surface {
@@ -288,6 +295,29 @@ pub const PixelSurface = struct {
             out[i] = pts;
         }
         return out;
+    }
+
+    /// The canvas rings of a see-through fill, cut at the borders of the tile
+    /// (seethrough.zig). A border that is inside of a pixel gives that pixel a
+    /// part of each fill, which is less than one full fill. So the border goes
+    /// to the nearest whole pixel.
+    fn cutToTile(self: *PixelSurface, rings: []const []const rs.TilePoint) ![]const []const cv.Point {
+        const parts = try seethrough.cut(self.a, rings);
+        const out = try self.toCanvas(parts);
+        for (parts, out) |part, pts| for (part, @constCast(pts)) |p, *q| {
+            if (p.x == 0 or p.x == tile.EXTENT) q.x = self.border(self.origin.x, self.first_origin.x, p.x != 0);
+            if (p.y == 0 or p.y == tile.EXTENT) q.y = self.border(self.origin.y, self.first_origin.y, p.y != 0);
+        };
+        return out;
+    }
+
+    /// The whole pixel of the border of a tile: its near side, or its `far`
+    /// side. Each border is a count of tiles from the first tile of the view,
+    /// so the two tiles of a border get one result.
+    fn border(self: *const PixelSurface, at: f32, first: f32, far: bool) f32 {
+        const width = @as(f64, self.scale) * @as(f64, @floatFromInt(tile.EXTENT));
+        const n = @round((@as(f64, at) - first) / width) + @as(f64, if (far) 1 else 0);
+        return @floatCast(@round(first + n * width));
     }
 
     fn push(self: *PixelSurface, layer: OpLayer, kind: OpKind) !void {
@@ -319,7 +349,12 @@ pub const PixelSurface = struct {
         const name = if (depth) |d| resolve.seabedToken(d, &effm) else ft.name;
         var col = self.resolveColor(name);
         col.a = ft.alpha;
-        try self.push(.area, .{ .fill = .{ .rings = try self.toCanvas(rings), .color = col } });
+        // The canvas ends at the border of a scene of one tile. The PDF canvas
+        // draws each color opaque, so its tiles overlap.
+        const cut = col.a < 255 and self.has_origin and self.output != .pdf;
+        const drawn = if (cut) try self.cutToTile(rings) else try self.toCanvas(rings);
+        if (drawn.len == 0) return;
+        try self.push(.area, .{ .fill = .{ .rings = drawn, .color = col } });
     }
 
     /// Device px per CSS px: the supersample factor (a 512px tile is the @2x
@@ -914,6 +949,65 @@ test "PixelSurface: resolves tokens, gates SCAMIN, sorts by display_priority" {
     try std.testing.expectEqualSlices(u8, &.{ 0x89, 'P', 'N', 'G' }, bytes[0..4]);
     try std.testing.expectEqual(@as(i64, 2), ps.ops.items[0].prio);
     try std.testing.expectEqual(@as(i64, 8), ps.ops.items[1].prio);
+}
+
+test "PixelSurface: a see-through fill has one color at the borders of the tiles" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var colors = try resolve.Colors.init(a, test_profile);
+    defer colors.deinit(a);
+    const settings = resolve.Settings{};
+    const none = dc.Kept{};
+    // An area over four tiles, with a hole over the corner that they share. The
+    // fill of a tile goes 64 units past its border.
+    const lo = -tile.BUFFER;
+    const hi = tile.EXTENT + tile.BUFFER;
+    const full = [_]rs.TilePoint{ .{ .x = lo, .y = lo }, .{ .x = hi, .y = lo }, .{ .x = hi, .y = hi }, .{ .x = lo, .y = hi } };
+    var prng = std.Random.DefaultPrng.init(100);
+    for (0..60) |i| {
+        // The borders at each part of a pixel, half pixels too, and tiles of
+        // each size that a view has.
+        const f: f32 = if (i % 6 == 0) 0.5 else prng.random().float(f32);
+        const size: f32 = if (i % 5 == 0) 64 else 45.3 + 45 * prng.random().float(f32);
+        for ([_][]const u8{ "CHBLK,0.75", "CHBLK,0.5", "CHBLK" }) |token| {
+            var ps = PixelSurface.initView(a, &colors, .day, &settings, 12, 60, 60, size, tile.EXTENT);
+            const surf = ps.asSurface();
+            for (0..2) |ty| for (0..2) |tx| {
+                ps.setOrigin(30 + f - size + size * @as(f32, @floatFromInt(tx)), 30 + f - size + size * @as(f32, @floatFromInt(ty)));
+                // The hole has the other winding. It is 256 units to each side.
+                const hx: i32 = if (tx == 0) tile.EXTENT else 0;
+                const hy: i32 = if (ty == 0) tile.EXTENT else 0;
+                const hole = [_]rs.TilePoint{
+                    .{ .x = @max(hx - 256, lo), .y = @max(hy - 256, lo) }, .{ .x = @max(hx - 256, lo), .y = @min(hy + 256, hi) },
+                    .{ .x = @min(hx + 256, hi), .y = @min(hy + 256, hi) }, .{ .x = @min(hx + 256, hi), .y = @max(hy - 256, lo) },
+                };
+                try surf.beginFeature(&.{ .class = "TSEZNE" });
+                try surf.fillArea(token, &.{ &full, &hole }, null);
+            };
+            var rc = try raster.RasterCanvas.init(a, 60, 60);
+            rc.clear(ps.resolveColor("NODTA"));
+            try ps.paintOps(rc.asCanvas(), &none);
+            const at = struct {
+                fn px(c: *const raster.RasterCanvas, x: usize, y: usize) [3]u8 {
+                    return c.px[(y * 60 + x) * 4 ..][0..3].*;
+                }
+            }.px;
+            errdefer std.debug.print("{s}: border at {d}, tile {d}\n", .{ token, 30 + f, size });
+            const want = at(&rc, 2, 2);
+            try std.testing.expect(!std.meta.eql(want, [3]u8{ 160, 160, 160 }));
+            for (0..60) |y| for (0..60) |x| {
+                // Outside of the hole and its edge.
+                const m = size / 16 + 2;
+                const fx = @abs(@as(f32, @floatFromInt(x)) + 0.5 - 30 - f);
+                const fy = @abs(@as(f32, @floatFromInt(y)) + 0.5 - 30 - f);
+                if (fx < m and fy < m) continue;
+                try std.testing.expectEqual(want, at(&rc, x, y));
+            };
+            // The hole shows the ground.
+            try std.testing.expectEqual([3]u8{ 160, 160, 160 }, at(&rc, 30, 30));
+        }
+    }
 }
 
 test "PixelSurface: unknown token falls back magenta, dashed maps to [4w,3w]" {
