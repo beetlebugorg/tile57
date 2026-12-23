@@ -154,6 +154,8 @@ test dbg-hidden-by-the-group-of-the-row {
     set f [unit::feature LNDARE LandArea "ViewingGroup:12010;PointInstruction:A;ViewingGroup:32010;PointInstruction:B" \
         {{symbol A {} 1} {symbol B {} 3}} {}]
     equal [unit::column [dbg::model rows $f] hidden] {{} {Hidden: the Other display is off.}}
+    set f [unit::feature M_NSYS LocalDirectionOfBuoyage "ViewingGroup:27040;PointInstruction:DIRBOYA1" {{symbol DIRBOYA1 {} 1}} {}]
+    equal [unit::column [dbg::model rows $f] hidden] {{}}
 }
 
 # ISODGR01 has the category of its viewing group, as each other symbol: Base in

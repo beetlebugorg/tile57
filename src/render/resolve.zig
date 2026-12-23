@@ -157,13 +157,6 @@ pub fn shallowPattern(d: rs.DepthRange, m: *const Settings) bool {
 /// (then regardless of category), hidden otherwise.
 pub fn categoryVisible(cat: ?i64, class: []const u8, m: *const Settings) bool {
     if (mariner.isDataQuality(class)) return m.data_quality;
-    // Meta-object boundaries (mirrors mariner.commonChartFilters): hidden unless
-    // the meta-bounds inspection view is on; when on, category still applies.
-    if (!m.show_meta_bounds) {
-        for ([_][]const u8{ "M_NPUB", "M_NSYS", "M_COVR", "M_CSCL" }) |mc| {
-            if (std.mem.eql(u8, class, mc)) return false;
-        }
-    }
     // Spot soundings ride their own switch when the host set one: S-52 files SOUNDG under the
     // OTHER category, but a mariner asking for soundings is not asking for the seabed and the
     // cables too. `show_soundings == null` keeps the old behaviour (follow the category).
@@ -176,6 +169,17 @@ pub fn categoryVisible(cat: ?i64, class: []const u8, m: *const Settings) bool {
         2 => m.display_other,
         else => false,
     };
+}
+
+/// Meta-object boundaries (mirrors mariner.commonChartFilters): hidden unless the
+/// meta-bounds inspection view is on. The arrow and the limit of a direction of
+/// buoyage are part of the chart, so they always pass.
+pub fn metaObjectVisible(class: []const u8, vg: i64, m: *const Settings) bool {
+    if (m.show_meta_bounds or vg == mariner.VG_BUOYAGE_DIRECTION) return true;
+    for ([_][]const u8{ "M_NPUB", "M_NSYS", "M_COVR", "M_CSCL" }) |mc| {
+        if (std.mem.eql(u8, class, mc)) return false;
+    }
+    return true;
 }
 
 /// 1:N scale denominator of the whole world in one 256px tile at z0 — the
@@ -282,6 +286,7 @@ pub fn visible(meta: *const rs.FeatureMeta, symbol_name: ?[]const u8, zoom: f64,
         if (d.mustShow(m.safety_contour)) return visible(&liveMeta(meta, m), symbol_name, zoom, m);
     }
     if (!categoryVisible(liveCategory(meta, m), meta.class, m)) return false;
+    if (!metaObjectVisible(meta.class, meta.vg, m)) return false;
     if (!viewingGroupVisible(meta.vg, m.viewing_groups_off)) return false;
     if (!viewingGroupVisible(meta.vg2, m.viewing_groups_off)) return false;
     if (meta.safety) |e| if (!e.shows(m.safety_contour)) return false;
@@ -732,6 +737,32 @@ test "the mariner turns off topmarks, marks, and names alone" {
             try std.testing.expectEqual(shows, engine);
             const by_style = (try evalFilter(groups, &props)).bool and (c.tgrp == null or (try evalFilter(texts, &props)).bool);
             try std.testing.expectEqual(shows, by_style);
+        }
+    }
+}
+
+test "a direction of buoyage shows, and the limits of the meta objects do not" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const cases = [_]struct { class: []const u8, vg: i64, shows: bool }{
+        .{ .class = "M_NSYS", .vg = 27040, .shows = true },
+        .{ .class = "M_NSYS", .vg = 0, .shows = false },
+        .{ .class = "M_COVR", .vg = 0, .shows = false },
+        .{ .class = "BOYLAT", .vg = 27010, .shows = true },
+    };
+    for ([_]bool{ false, true }) |bounds| {
+        const m = Settings{ .show_meta_bounds = bounds, .show_inform_callouts = true, .highlight_date_dependent = true, .date_dependent = false };
+        const filters = try mariner.commonChartFilters(a, &m, null, 0);
+        for (cases) |c| {
+            const meta = rs.FeatureMeta{ .class = c.class, .vg = c.vg };
+            try std.testing.expectEqual(c.shows or bounds, visible(&meta, null, 12, &m));
+            var props: std.json.ObjectMap = .empty;
+            try props.put(a, "class", .{ .string = c.class });
+            if (c.vg != 0) try props.put(a, "vg", .{ .integer = c.vg });
+            var shows = true;
+            for (filters) |f| shows = shows and (try evalFilter(f, &props)).bool;
+            try std.testing.expectEqual(c.shows or bounds, shows);
         }
     }
 }

@@ -66,7 +66,7 @@ The portrayal rules are S-101 rules. An S-57 chart goes through a converter (`sr
   - The text of a directional light has no "Dir", and the text of a fog detector light has no "Fog Det Lt". The Feature Catalogue has no value for a directional light in the category of light, and the rule of the fog detector light gives a number where the text rule reads a list.
 - **Some rules accept only one primitive.** An S-101 rule can handle one primitive only. For example, the rule of RecommendedTrack accepts a curve only. A chart that encodes such a feature with another primitive, such as an area, causes an error in the rule, and the feature does not draw.
 - **The ring of a low-accuracy sounding ignores the spatial QUAPOS.** The rule SNDFRM04 draws the ring from the quality attributes of the sounding (QUASOU and STATUS) and from the quality of position of the geometry (QUAPOS). For a feature of the class SOUNDG, the engine does not read the QUAPOS. A sounding that has only the spatial QUAPOS gets no ring. The depth of a wreck, a rock, or an obstruction gets the ring. The dash of a line with an approximate position uses the spatial QUAPOS.
-- **No arrow for the direction of buoyage of M_NSYS.** The engine draws the border between the IALA-A and IALA-B systems (the line styles MARSYS51 and NAVARE51). It does not draw the arrow of DIRBOY01, DIRBOYA1, or DIRBOYB1 from ORIENT (CentreOnArea).
+- **An M_NSYS with no ORIENT does not show.** S-101 draws only a local direction of buoyage, which is an M_NSYS area with ORIENT. The limit between the IALA-A and IALA-B systems (the line style MARSYS51 of S-52) shows only with `show_meta_bounds`.
 
 ## Gaps of the display and the style
 

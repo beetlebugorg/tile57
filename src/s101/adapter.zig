@@ -1012,9 +1012,14 @@ pub fn resolveClass(f: s57.Feature) ?[]const u8 {
     // classes absent from the numeric table (M_QUAL -> QualityOfBathymetricData, …).
     if (resolveCode(f.objl)) |code| return code;
     if (catalogue.acronymByObjl(f.objl)) |acr| {
-        // M_NSYS's oracle output is the navSystemBuild S-52 boundary, not its
-        // LocalDirectionOfBuoyage alias; skip until that override is ported.
-        if (std.mem.eql(u8, acr, "M_NSYS")) return null;
+        // M_NSYS is two S-101 classes. An area with ORIENT is a local direction
+        // of buoyage. An area with no ORIENT is a navigational system of marks,
+        // which S-101 does not draw: the scene has its limit for the view of the
+        // meta objects.
+        if (std.mem.eql(u8, acr, "M_NSYS")) {
+            if (f.prim != 3 or attrTrim(f, s57.ATTR_ORIENT).len == 0) return null;
+            return "LocalDirectionOfBuoyage";
+        }
         return catalogue.resolveFeature(acr);
     }
     return null;
