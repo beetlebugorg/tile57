@@ -154,11 +154,29 @@ has "the failure" [html "A table1"] [list "<h1>In plain words</h1>" "The &lt;roc
     "The same fault on a real chart" "This check has no picture yet" {class="sCHBLK"} "../shots/$passes.webp" "$passes.html"] {"It is there<" "It is not there"}
 has "the pass" [html "A table2"] {"<h1>A table, case 2 of 2</h1>" "It is there</span>" "It is not there</span>" {aria-current="true"><a} og:image} {"It is missing" "What goes wrong"}
 has "a weak pass" [html "A weak pass"] {"The &lt;rock&gt;" "this pass is weak"} {"It is there" "It is not there"}
+# Each thing of a failure has its own mark, and the wrong ones stand first.
+proc want {args} {return "{[join [lmap {k v} $args {string cat "\"$k\": " [expr {$k eq "wrong" ? $v : "\"$v\""}]}] ", "]}"}
+proc marks {must not} {
+    put looks.json "{\"format\": 1, \"checks\": {\"$::fails\": {\"must\": \[[join $must ,]\], \"not\": \[[join $not ,]\]}}}"
+    page::checks $::dir $::fails
+    set html [html "A table1"]
+    return [lmap {- a b} [regexp -all -inline {<h2>This must (be|<em>not)|<p>(thing [^<]*)</p>(?:<span class="st[^>]*><span[^>]*>[^<]*</span> [^<]*)?} $html] {expr {$b eq "" ? $a : $b}}]
+}
+proc said {name} {expr {[regexp "<p>$name</p><span class=\"st (\[a-z]+)\"><span\[^>]*>\[^<]*</span> (\[^<]*)</span>" [html "A table1"] - c text] ? "$c: $text" : "none"}}
+is "the missing thing is first" [marks [list [want name "thing a" wrong 0] [want name "thing b"] [want name "thing c" wrong 1]] [list [want name "thing d" wrong 0]]] {be {thing c} {thing a} {thing b} <em>not {thing d}}
+is "the missing thing" [said "thing c"] "fail: It is missing"
+is "the thing that is there" [said "thing a"] "pass: It is there"
+is "a thing that nobody looked at" [said "thing b"] "untested: Not known"
+is "the thing that is rightly not there" [said "thing d"] "pass: It is not there"
+is "a fault in the second part comes first" [marks [list [want name "thing a" wrong 0]] [list [want name "thing b" wrong 1]]] {<em>not {thing b} be {thing a}}
+is "the thing that must not be there" [said "thing b"] "fail: It is there, and must not be"
+marks [list [want name "thing a" wrong 0] [want name "thing b"]] {}
+is "with no wrong thing there is no mark" [list [said "thing a"] [said "thing b"]] {none none}
 has "a check with no words" [html "On purpose"] {"What the rule asks" "What tile57 does."} {"This must be there"}
 has "a check with no data" [html "No data"] {"This check did not run" "The test data of this check"} {}
 has "the colors" [page::read [file join $dir check signs.css]] {".sign .sCHBLK {stroke:#000000}"} {layout}
 is "an unknown ID" [catch {page::checks $dir 12345678}] 1
-foreach {what entry} {"a wrong key" {"title": "x"} "a private text" {"says": "In US5XX1XX"} "a private value" {"ship": [["Depth", "x=5"]]} "half a row" {"ship": [["Depth"]]} "no name" {"must": [{"sign": "ROCK01"}]}} {
+foreach {what entry} {"a wrong key" {"title": "x"} "a private text" {"says": "In US5XX1XX"} "a private value" {"ship": [["Depth", "x=5"]]} "half a row" {"ship": [["Depth"]]} "no name" {"must": [{"sign": "ROCK01"}]} "a wrong value of wrong" {"must": [{"name": "x", "wrong": 2}]}} {
     put looks.json "{\"format\": 1, \"checks\": {\"$passes\": {$entry}}}"
     is "$what in looks.json" [catch {page::check $dir}] 1
 }

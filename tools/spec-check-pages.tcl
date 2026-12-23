@@ -32,7 +32,8 @@
 #             sign    its name in the catalogue, such as ISODGR01
 #             line    or the color of a line, such as CHBLK
 #             note    a detail, such as "Group 34050"
-#             wrong   1 when tile57 fails on this one
+#             wrong   for a check that fails: 1 when tile57 fails on this one,
+#                     0 when a person saw that this one is right
 #   not     what must not be there, the same objects
 #   ship    what the ship has set: [["Safety contour", "10 m"], ...]
 #   order   for a check of the order: [["With the radar on", "over the
@@ -40,8 +41,11 @@
 #
 # The result of a check never comes from looks.json. When the run says that
 # a check passes, each thing of `must` is there. A pass that did not look at
-# each value (`partly`) marks no thing. When it fails, only the
-# things with `wrong` are marked, and with no `wrong` the page marks none.
+# each value (`partly`) marks no thing. When it fails and a thing has
+# `wrong` 1, each thing gets its mark, and the wrong ones stand first. A
+# thing with no `wrong` gets "Not known": the run gives one result for the
+# whole check, so the page does not guess. With no `wrong` 1, the page
+# marks none.
 
 namespace eval page {
     variable signs
@@ -80,6 +84,7 @@ proc page::loadLooks {known} {
                 if {$k ni $wantKeys} {error "looks.json: $id: a thing has the key \"$k\": must be [join $wantKeys {, }]"}
                 clean $v
             }
+            if {[Get $w wrong 0] ni {0 1}} {error "looks.json: $id: \"wrong\" must be 0 or 1"}
             if {[Get $w name] eq ""} {error "looks.json: $id: a thing has no name"}
         }
     }
@@ -129,15 +134,22 @@ proc page::signsCss {} {
 
 # ---- One page ------------------------------------------------------------
 
-# "It is there" is a claim about the run, so only a full pass gives it.
+# "It is there" is a claim, so it needs a full pass, or a person who looked.
 # RESULT is the one of the check, or `weak` for a pass that did not look at
-# each value. A weak pass marks no thing.
-proc page::Want {w must result} {
+# each value. A weak pass marks no thing. SOME is 1 when a thing of this
+# check is marked as wrong: then each other thing needs its own mark, or the
+# page looks as if it denies what the picture shows.
+proc page::Want {w must result some} {
+    set right [expr {$must ? "It is there" : "It is not there"}]
     set state ""
     if {$result eq "pass"} {
-        set state [Said pass [expr {$must ? "It is there" : "It is not there"}]]
-    } elseif {$result in {fail purpose} && [Get $w wrong 0]} {
-        set state [Said $result [expr {$must ? "It is missing" : "It is there, and must not be"}]]
+        set state [Said pass $right]
+    } elseif {$result in {fail purpose} && $some} {
+        switch -- [Get $w wrong] {
+            1 {set state [Said $result [expr {$must ? "It is missing" : "It is there, and must not be"}]]}
+            0 {set state [Said pass $right]}
+            default {set state [Said untested "Not known"]}
+        }
     }
     set sign ""
     if {[dict exists $w sign]} {set sign [sign [dict get $w sign]]} elseif {[dict exists $w line]} {set sign [line [dict get $w line]]}
@@ -146,6 +158,19 @@ proc page::Want {w must result} {
     append out "<div><p>[t [dict get $w name]]</p>$state"
     if {[Get $w note] ne ""} {append out "<small>[t [dict get $w note]]</small>"}
     return "$out</div></div>"
+}
+# Is a thing of the list THINGS marked as wrong?
+proc page::Wrong {things} {
+    foreach w $things {if {[Get $w wrong 0] == 1} {return 1}}
+    return 0
+}
+# The part of a page for the list THINGS: the wrong ones first.
+proc page::Wants {head things must result some} {
+    set order {}
+    foreach first {1 0} {
+        foreach w $things {if {([Get $w wrong 0] == 1) == $first} {lappend order $w}}
+    }
+    return "<h2>$head</h2>[join [lmap w $order {Want $w $must $result $some}] ""]"
 }
 proc page::Said {result text} {
     variable words
@@ -255,9 +280,13 @@ proc page::checkPage {sv index} {
     set must [Get $look must]
     set not [Get $look not]
     if {[llength $must] || [llength $not]} {
-        append right "<section class=\"answer $result\">"
-        if {[llength $must]} {append right "<h2>This must be there</h2>[join [lmap w $must {Want $w 1 $seen}] ""]"}
-        if {[llength $not]} {append right "<h2>This must <em>not</em> be there</h2>[join [lmap w $not {Want $w 0 $seen}] ""]"}
+        set some [expr {[Wrong $must] || [Wrong $not]}]
+        set parts {}
+        if {[llength $must]} {lappend parts [Wants "This must be there" $must 1 $seen $some]}
+        if {[llength $not]} {lappend parts [Wants "This must <em>not</em> be there" $not 0 $seen $some]}
+        # What is wrong stands first, also when it is only in the second part.
+        if {[Wrong $not] && ![Wrong $must]} {set parts [lreverse $parts]}
+        append right "<section class=\"answer $result\">[join $parts ""]"
         append right "</section>"
     } else {
         append right "<section class=\"answer $result\"><h2>What the rule asks</h2><p>[t [dict get $r asks]]</p></section>"
@@ -271,8 +300,8 @@ proc page::checkPage {sv index} {
             set why "<p>The cause of this failure is not written yet.</p>"
         } else {
             set kind [dict get $cause kind]
-            set why "<p><b>[expr {$kind eq "purpose" ? "What tile57 does." : "What goes wrong."}]</b> [t [dict get $cause text]] [dict get {
-                fault "This is a fault of tile57." setup "The fault is in the test program, and not in the chart."
+            set why "<p><b>[dict get {purpose "What tile57 does." setup "The chart is right here. Our test is wrong." fault "What goes wrong." open "What goes wrong."} $kind]</b> [t [dict get $cause text]] [dict get {
+                fault "This is a fault of tile57." setup ""
                 open "It is not decided if tile57 is wrong." purpose ""} $kind]</p>"
             if {[dict get $cause risk] ne ""} {append why "<p><b>Why it matters.</b> [t [dict get $cause risk]]</p>"}
         }
