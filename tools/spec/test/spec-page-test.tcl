@@ -46,12 +46,13 @@ proc results {} {page::parse [page::read [file join $::dir results.json]]}
 
 # The texts of the test, with the templates of the page.
 file mkdir [file join $tmp conformance]
-foreach f {top index pictures checks tests} {file copy [file join $root tools conformance $f.html] [file join $tmp conformance]}
+foreach f {top index pictures checks tests check} {file copy [file join $root tools conformance $f.html] [file join $tmp conformance]}
 set page::home $tmp
 put rules.txt "== S-101 | Portrayal Catalogue |\nRULE01 | dangers | Rocks | A rock shows.\n== S-52 | Presentation Library | PresLib.\n13.2 | depths | Depths | A depth shows.\n13.2.1 | depths | Areas | An area shows."
 put apart.txt "S-101PC | RULE01 | Another\nS-101PC | RULE01 | A weak pass"
 put causes.txt "safety rock |\npurpose keep | S-52 13.2 | A title | The rule | tile57 keeps it. | A reason"
 notes "{}"
+put looks.json {{"format": 1, "checks": {}}}
 set cause {{"id": "rock", "title": "No rock", "risk": "Danger.", "look": "A rock.", "reasons": ["Fault of tile57: a rock is missing."], "found": "", "cell": "US5XX1XX", "scale": 12000, "place": "A bay", "setting": "None.", "rule": "R", "fix": "F", "size": [960, 720], "rings": [[1, 2, 3]], "before": "img/a.webp", "alt_before": "A", "after": "img/b.webp", "alt_after": "B"}}
 page::write [file join $dir failures.json] "{\"format\": 1, \"before\": \"abc\", \"fixed\": \"No.\", \"groups\": \[{\"title\": \"G\", \"causes\": \[$cause\]}\], \"bare\": \[\], \"other\": \[\]}"
 page::write [file join $dir successes.json] {{"format": 1, "pictures": [{"id": "good", "subject": "dangers", "title": "A <rock>", "asks": "A", "draws": "D", "place": "P", "setting": "S", "cell": "US5XX1XX", "scale": 12000, "rules": ["S-101 RULE01"], "size": [960, 720], "rings": [], "shots": [{"src": "img/c.webp", "caption": "C", "alt": "X"}]}]}}
@@ -124,6 +125,45 @@ is "and the picture of today is the one with the fix" [regexp {What it draws now
 is "and not on the summary" [string first pictures.html#rock [page::read [file join $dir index.html]]] -1
 page::write $file $before
 make -date 2026-01-03
+
+# ---- the page of each check ----------------------------------------------
+report {*}$first
+notes {{"S-101PC | RULE01 | A table, case 1 of 2": "Fault of tile57: a rock is missing.", "S-101PC | RULE01 | On purpose": "On purpose: keep"}}
+make -date 2026-01-04
+foreach c [dict get [results] checks] {dict set ids "[dict get $c title][page::Get $c row]" [dict get $c id]}
+set fails [dict get $ids "A table1"]
+set passes [dict get $ids "A table2"]
+set page::signdir [file join $tmp signs]
+file mkdir $page::signdir
+page::write [file join $page::signdir ROCK01.svg] {<svg width="7mm" viewBox="-2 -2 4 4"><title>T</title><metadata><a:b>META</a:b></metadata><rect class="svgBox layout" x="1"/><path d="M0 0" class="sl sCHBLK"/></svg>}
+page::write [file join $page::signdir daySvgStyle.css] ".layout {display:none}\n.sCHBLK {stroke:#000000}"
+set thing {{"name": "The <rock> at 5 m", "sign": "ROCK01", "note": "Group 1", "wrong": 1}}
+set look "\"must\": \[$thing, {\"name\": \"A line\", \"line\": \"CHBLK\"}\], \"not\": \[{\"name\": \"A buoy\"}\], \"ship\": \[\[\"Depth\", \"10 m\"\]\]"
+put looks.json "{\"format\": 1, \"checks\": {\"$fails\": {\"says\": \"In plain words\", $look}, \"$passes\": {$look}, \"00000000\": {}}}"
+file mkdir [file join $dir shots]
+foreach id [list $passes [dict get $ids "A weak pass"]] {page::write [file join $dir shots $id.webp] x}
+is "checks" [page::checks $dir] "spec-page: 10 pages of checks. 2 checks have a picture, and 2 have words\nlooks.json has words for no check of the run: 00000000"
+is "a page for each check" [llength [glob -directory [file join $dir check] *.html]] 10
+proc html {title} {page::read [file join $::dir check [dict get $::ids $title].html]}
+proc has {what text yes no} {
+    foreach s $yes {is "$what has $s" [expr {[string first $s $text] >= 0}] 1}
+    foreach s $no {is "$what has no $s" [expr {[string first $s $text] >= 0}] 0}
+}
+foreach f [glob -directory [file join $dir check] *.html] {has $f [page::read $f] {} {SECRET 76.123 98765 \{\{ META svgBox}}
+has "the failure" [html "A table1"] [list "<h1>In plain words</h1>" "The &lt;rock&gt; at 5\u00a0m" "It is missing" "A rock is missing." "Danger." \
+    "The same fault on a real chart" "This check has no picture yet" {class="sCHBLK"} "../shots/$passes.webp" "$passes.html"] {"It is there<" "It is not there"}
+has "the pass" [html "A table2"] {"<h1>A table, case 2 of 2</h1>" "It is there</span>" "It is not there</span>" {aria-current="true"><a} og:image} {"It is missing" "What goes wrong"}
+has "a check with no words" [html "On purpose"] {"What the rule asks" "What tile57 does."} {"This must be there"}
+has "a check with no data" [html "No data"] {"This check did not run" "The test data of this check"} {}
+has "the colors" [page::read [file join $dir check signs.css]] {".sign .sCHBLK {stroke:#000000}"} {layout}
+is "an unknown ID" [catch {page::checks $dir 12345678}] 1
+foreach {what entry} {"a wrong key" {"title": "x"} "a private text" {"says": "In US5XX1XX"} "a private value" {"ship": [["Depth", "x=5"]]} "half a row" {"ship": [["Depth"]]} "no name" {"must": [{"sign": "ROCK01"}]}} {
+    put looks.json "{\"format\": 1, \"checks\": {\"$passes\": {$entry}}}"
+    is "$what in looks.json" [catch {page::check $dir}] 1
+}
+put looks.json "{\"format\": 1, \"checks\": {\"$passes\": {\"must\": \[{\"name\": \"x\", \"sign\": \"NOSIGN01\"}\]}}}"
+is "a sign that is not in the catalogue" [catch {page::checks $dir}] 1
+put looks.json {{"format": 1, "checks": {}}}
 
 # ---- the rules -----------------------------------------------------------
 set parts [page::loadRules]

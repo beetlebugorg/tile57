@@ -13,6 +13,9 @@ cache.sqlite
 # Generated, machine-specific styles (absolute asset paths) — gen-style.sh
 /style/chart-*.json
 
+# The page of each check: tools/spec-page.tcl checks docs/static/conformance
+/docs/static/conformance/check/
+
 # Zig
 /.zig-cache/
 /zig-out/

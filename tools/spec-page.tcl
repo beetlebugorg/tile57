@@ -9,6 +9,7 @@
 #         ?-previous results.json?
 #   tclsh tools/spec-page.tcl page OUTDIR
 #   tclsh tools/spec-page.tcl check OUTDIR
+#   tclsh tools/spec-page.tcl checks OUTDIR ?ID ...?
 #   tclsh tools/spec-page.tcl find ID REPORT
 #
 # make reads the report and writes OUTDIR/results.json, then the pages.
@@ -20,7 +21,8 @@
 # scripts/conformance-pictures.tcl, and the templates of tools/conformance.
 # Each number of a page comes from these files. check fails when a file has
 # a key or a text that is not public, or when a page is not the output of
-# page. find prints the case of the private suite that has the public ID.
+# page. checks writes the page of each check (tools/spec-check-pages.tcl).
+# find prints the case of the private suite that has the public ID.
 #
 # The texts that a person writes are in tools/conformance/:
 #   rules.txt    each clause: its subject, its name, and what it asks
@@ -28,6 +30,8 @@
 #                of the page ("TITLE, case 2 of 9" for a row), and the
 #                reason. The repository is public, so a key with the input
 #                values of a row stops the tool
+#   looks.json   what a check looks for, in words (the format is at the top
+#                of tools/spec-check-pages.tcl)
 #   causes.txt   the failures that matter for safety, and the decisions
 #   apart.txt    the checks that no chart engine can run
 #   *.html       the templates, with {{NAME}} for each part that is made
@@ -831,9 +835,13 @@ proc page::check {dir} {
     foreach {name text} [pages $dir] {
         if {[read [file join $dir $name]] ne "$text\n"} {error "$name is not the output of the tool: run spec-page.tcl page"}
     }
+    # The words of the pages of the checks.
+    variable staleLooks
+    loadLooks $seen
     set out "spec-page: [llength [dict get $d checks]] checks, $count"
     if {[info exists missing] && [llength $missing]} {append out "\nrules.txt has no line for: [join [lsort -unique $missing] {, }]"}
     if {[info exists stale] && [llength $stale]} {append out "\nnotes of notes.json that are for no check of the report: [llength $stale]"}
+    if {[llength $staleLooks]} {append out "\nlooks.json has words for no check of the run: [join $staleLooks {, }]"}
     if {[info exists nocause] && $nocause} {append out "\nfailed checks with no note in notes.json: $nocause"}
     return $out
 }
@@ -844,11 +852,13 @@ proc page::find {id report} {
     error "no case of the report has the ID $id"
 }
 
+source [file join [file dirname [file normalize [info script]]] spec-check-pages.tcl]
+
 if {[info exists argv0] && [file normalize $argv0] eq [file normalize [info script]]} {
-    set n [dict create make 3 page 2 check 2 find 3]
+    set n [dict create make 3 page 2 check 2 checks 2 find 3]
     set verb [lindex $argv 0]
     if {![dict exists $n $verb] || [llength $argv] < [dict get $n $verb]} {
-        puts stderr "usage: spec-page.tcl make REPORT OUTDIR -commit REV -suite REV -date YYYY-MM-DD ?-catalogue FILE? ?-previous FILE?\n       spec-page.tcl page OUTDIR\n       spec-page.tcl check OUTDIR\n       spec-page.tcl find ID REPORT"
+        puts stderr "usage: spec-page.tcl make REPORT OUTDIR -commit REV -suite REV -date YYYY-MM-DD ?-catalogue FILE? ?-previous FILE?\n       spec-page.tcl page OUTDIR\n       spec-page.tcl check OUTDIR\n       spec-page.tcl checks OUTDIR ?ID ...?\n       spec-page.tcl find ID REPORT"
         exit 2
     }
     fconfigure stdout -encoding utf-8
