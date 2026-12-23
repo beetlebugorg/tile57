@@ -293,11 +293,12 @@ test inspector-5.1 {a chart of the user opens, is the first of the list, and sho
 } -result {MINE MINE MINE.000 1 1}
 
 test inspector-5.2 {a file that is no chart gives a message} -body {
-    symbology::inspector::Dropped {/etc/hosts}
+    # A file of each system that is no chart: /etc/hosts is not on Windows.
+    symbology::inspector::Dropped [harness::dir]/paths.tcl
     $paths::notice.text cget -text
 } -cleanup {
     symbology::history::notice ""
-} -result {"hosts" is not a chart: a chart is a .000 or a .pmtiles file.}
+} -result {"paths.tcl" is not a chart: a chart is a .000 or a .pmtiles file.}
 
 test inspector-5.3 {bytes that do not parse give a message, and another chart opens after it} -body {
     symbology::inspector::add BAD.000 "012345L garbage"
