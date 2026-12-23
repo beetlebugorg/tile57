@@ -352,3 +352,32 @@ test inspector-9.1 {no background error} -body {
     harness::restore
     set symbology::errors
 } -result {}
+
+test inspector-8.9 {short stops between the steps of the wheel start no draw while a picture is slow} -setup {
+    insptest::start
+    rename engine::chartpng insptest::realpng
+    set ::insptest::draws 0
+    proc engine::chartpng {args} {
+        incr ::insptest::draws
+        set end [expr {[clock milliseconds] + 250}]
+        while {[clock milliseconds] < $end} {}
+        insptest::realpng {*}$args
+    }
+    symbology::inspector::zoom 1
+    insptest::settle
+} -body {
+    set ::insptest::draws 0
+    foreach step {0.5 0.5 -0.5 -0.5 -0.5 0.5} {
+        symbology::inspector::zoom $step
+        after 120 {set ::insptest::go 1}
+        vwait ::insptest::go
+    }
+    set during $::insptest::draws
+    insptest::settle
+    list $during $::insptest::draws [lindex $symbology::inspector::base 2]
+} -cleanup {
+    rename engine::chartpng {}
+    rename insptest::realpng engine::chartpng
+    set symbology::inspector::cost 0
+    insptest::start
+} -result {0 1 15.0}

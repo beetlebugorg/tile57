@@ -54,6 +54,8 @@ namespace eval symbology::inspector {
     variable timer {}
     variable dirty 1
     variable reading 0
+    # The time of the last picture in ms (Move).
+    variable cost 0
     # The drag: the start of the pointer, and 1 after it moved.
     variable drag {}
     variable moved 0
@@ -622,6 +624,8 @@ proc symbology::inspector::Draw {} {
     # The hatch of an enlarged chart would cover what the person looks at.
     set settings [dict merge {show_overscale 0} [symbology::state::get mariner] [dict create scheme $palette size_scale $d]]
     set size [lmap v [list $w $h] {expr {(int($v) / 2 + $margin) * 2 * $d}}]
+    variable cost
+    set t0 [clock milliseconds]
     if {[catch {
         Timed [format "chart png %s zoom %.4g" [dict get $chart name] $zoom] engine::chartpng [dict get $chart handle] [list $lon $lat] [expr {$zoom + log($d) / log(2)}] $size $settings
     } png]} {
@@ -630,6 +634,7 @@ proc symbology::inspector::Draw {} {
     }
     set fault {}
     $photo configure -data $png -density $d
+    set cost [expr {[clock milliseconds] - $t0}]
     set base $view
     set drawn [list $w $h $view]
     $C delete message picture
@@ -645,7 +650,9 @@ proc symbology::inspector::Draw {} {
 }
 
 # Moves and scales the last picture to the view. The engine draws when the
-# input rests.
+# input rests. The app answers no input while it draws, and a browser needs
+# a second or two for a large view. So a slow picture waits longer: a short
+# stop between two steps of the wheel starts no draw.
 proc symbology::inspector::Move {} {
     variable C
     variable view
@@ -661,7 +668,8 @@ proc symbology::inspector::Move {} {
     $C view center [expr {$x - $x0}] [expr {$y - $y0}]
     Cross
     after cancel $timer
-    set timer [after 90 symbology::inspector::Rest]
+    variable cost
+    set timer [after [expr {max(90, min(1500, $cost))}] symbology::inspector::Rest]
 }
 
 proc symbology::inspector::Rest {} {
