@@ -7,7 +7,8 @@
 //! a line is there only when the view draws it on that edge. The view draws some
 //! things in its own way, so those items come from the code of the view: the
 //! digits of the soundings (`render.sndfrm`), the text of the labels
-//! (`scene.labelText`), and the order (`render.paint`).
+//! (`scene.labelText`), a new object with its own symbol instruction
+//! (`scene.newObjectDrawing`), and the order (`render.paint`).
 
 const std = @import("std");
 const ztcl = @import("ztcl");
@@ -64,10 +65,10 @@ const List = struct {
         }
     }
 
-    /// The items of a feature with an instruction stream.
-    fn stream(l: *List, raw: []const u8, hit: Hit, class: []const u8, feature: u32) !void {
+    /// The items `list` of a feature.
+    fn drawn(l: *List, list: []const Item, hit: Hit, class: []const u8, feature: u32) !void {
         var digits = false;
-        for (try tile57.portray.items(l.a, raw)) |x| {
+        for (list) |x| {
             var item = x;
             const safety = std.mem.eql(u8, item.viewing_group, SAFETY_CONTOUR_VG);
             const priority = item.priority;
@@ -107,6 +108,63 @@ fn isDigit(symbol: []const u8) bool {
     return std.mem.startsWith(u8, symbol, "SOUNDS") or std.mem.startsWith(u8, symbol, "SOUNDG");
 }
 
+/// The items of a new object that has its own symbol instruction.
+fn newObject(a: std.mem.Allocator, p: tile57.formats.s101.instructions.Portrayal) ![]const Item {
+    const vg = try std.fmt.allocPrint(a, "{d}", .{p.vg});
+    const like = Item{
+        .kind = .symbol,
+        .id = "",
+        .color = "",
+        .viewing_group = vg,
+        .viewing_groups = vg,
+        .priority = std.math.lossyCast(i32, p.display_priority),
+        .plane = if (p.plane == 0) "UnderRadar" else "OverRadar",
+        .instruction = 0,
+    };
+    var out = std.ArrayList(Item).empty;
+    if (p.fill_token) |color| {
+        var item = like;
+        item.kind = .fill;
+        item.color = color;
+        if (p.fill_paint) |own| item.priority = std.math.lossyCast(i32, own.priority);
+        try out.append(a, item);
+    }
+    for (p.patterns) |name| {
+        var item = like;
+        item.kind = .pattern;
+        item.id = name;
+        try out.append(a, item);
+    }
+    for (p.lines) |line| {
+        var item = like;
+        item.kind = .line;
+        const simple = for ([_][]const u8{ "solid", "dashed", "dotted" }) |s| {
+            if (std.mem.eql(u8, line.style, s)) break true;
+        } else false;
+        item.id = if (simple) "simple" else line.style;
+        if (simple) item.color = line.color;
+        try out.append(a, item);
+    }
+    for (p.points) |point| {
+        var item = like;
+        item.id = point.symbol;
+        try out.append(a, item);
+    }
+    for (p.texts) |text| {
+        var item = like;
+        item.kind = .text;
+        item.id = text.text;
+        item.color = text.color;
+        if (text.group != 0) {
+            // As in a rule: the group of the text, then the group of the object.
+            item.viewing_group = try std.fmt.allocPrint(a, "{d}", .{text.group});
+            item.viewing_groups = try std.fmt.allocPrint(a, "{d},{s}", .{ text.group, vg });
+        }
+        try out.append(a, item);
+    }
+    return out.items;
+}
+
 /// The items of `hits` in drawing order. `streams` has the instruction stream
 /// of each feature of `cell`, for the settings `ctx`. `official` is the setting
 /// official_text of the mariner.
@@ -134,8 +192,12 @@ pub fn items(it: *Interp, cell: *const s57.Cell, streams: []const ?[]const u8, h
                 l.sounding(s, like, class, fi, hit.display_priority, hit.display_plane) catch return error.OutOfMemory;
             continue;
         }
+        if (tile57.scene.newObjectDrawing(l.a, f) catch return error.OutOfMemory) |p| {
+            l.drawn(newObject(l.a, p) catch return error.OutOfMemory, hit, class, fi) catch return error.OutOfMemory;
+            continue;
+        }
         const raw = (if (fi < streams.len) streams[fi] else null) orelse continue;
-        l.stream(raw, hit, class, fi) catch return error.OutOfMemory;
+        l.drawn(tile57.portray.items(l.a, raw) catch return error.OutOfMemory, hit, class, fi) catch return error.OutOfMemory;
     }
     // The sort is stable: equal keys keep the order of the features.
     std.mem.sort(Row, l.rows.items, {}, Row.before);

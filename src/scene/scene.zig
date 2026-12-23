@@ -3117,6 +3117,14 @@ pub const ViewTiles = struct {
     }
 };
 
+/// The drawing of a new object (NEWOBJ) from its own symbol instruction (SYMINS),
+/// or null when it has none. It takes the place of the S-101 rule. The view and
+/// the question for the display items at a point both ask here, so they agree.
+pub fn newObjectDrawing(a: Allocator, f: s57.Feature) !?instructions.Portrayal {
+    if (f.objl != 163) return null;
+    return symins.buildSyminsPortrayal(a, f);
+}
+
 /// The metadata of a drawing that no rule gives.
 fn fallbackMeta(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize, prio: i64, opts: CellOpts) rs.FeatureMeta {
     return .{
@@ -3384,11 +3392,9 @@ fn appendCellFeatures(
             try emitSoundings(a, cell.*, f, smeta, z, x, y, tb, surf);
             continue;
         }
-        if (f.objl == 163) {
-            if (try symins.buildSyminsPortrayal(a, f)) |sp| {
-                try processFeatureParsed(a, cell.*, f, fi, geo, geo_world, sp, &.{}, 2, 2, 2, z, x, y, tb, box, fopts, surf);
-                continue;
-            }
+        if (try newObjectDrawing(a, f)) |sp| {
+            try processFeatureParsed(a, cell.*, f, fi, geo, geo_world, sp, &.{}, 2, 2, 2, z, x, y, tb, box, fopts, surf);
+            continue;
         }
         const stream: ?[]const u8 = if (portrayal) |pp| (if (fi < pp.len) pp[fi] else null) else null;
         const errored = stream != null and std.mem.startsWith(u8, stream.?, "ERROR:");
