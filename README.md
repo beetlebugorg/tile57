@@ -1,10 +1,9 @@
 <h1 align="center">tile57</h1>
 
 <p align="center">
-  <b>A nautical chart engine in Zig.</b><br>
-  tile57 reads the electronic navigational charts that hydrographic offices
-  publish, and draws them with the portrayal rules of the IHO: in your app,
-  on your server, or in the browser.
+  <b>Nautical charts for any app.</b><br>
+  tile57 turns the official charts of NOAA and other hydrographic offices into maps:<br>
+  on a web page, in your own program, or on paper.
 </p>
 
 <p align="center">
@@ -12,45 +11,59 @@
   &nbsp;·&nbsp;
   <a href="https://beetlebug.org/tile57/"><b>Docs</b></a>
   &nbsp;·&nbsp;
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="License"></a>
+  <a href="https://beetlebug.org/tile57/conformance/"><b>Test results</b></a>
 </p>
 
----
-
-## The live demo
-
 <a href="https://beetlebug.org/tile57/demo/">
-  <img src="docs/docs/img/wasm-chartplotter.webp" alt="Annapolis Harbor drawn by tile57" width="100%">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/docs/img/annapolis-dusk-wide.webp">
+    <img src="docs/docs/img/annapolis-day-wide.webp" alt="A chart of Annapolis Harbor, drawn by tile57" width="100%">
+  </picture>
 </a>
-
-The [live demo](https://beetlebug.org/tile57/demo/) is an S-57 and S-101 chart viewer in one page. Download a free chart zip file from [NOAA](https://charts.noaa.gov/ENCs/ENCs.shtml), and drop it on the map. The page bakes the charts, keeps them in the browser, and draws them with WebGPU. You can pan, zoom, and rotate a full chart library. The page uploads nothing and uses no server.
 
 > [!WARNING]
 > tile57 is not a certified navigation product. Do not use it to navigate. Read [Known limitations](docs/docs/limitations.md).
 
-## Features
+## Draw your first chart
 
-- **Chartplotters.** tile57 runs on the desktop, on mobile, on embedded devices, and in the browser. It turns a folder of charts into one map that you can query.
-- **A quilt of a full library.** tile57 joins charts of all scales into one chart. In each area, the most detailed chart draws, the general chart fills the area around it, and a newer edition wins an overlap. The map goes from the harbor to the ocean with no break, as in an ECDIS.
-- **Tiles for any map client.** Bake the charts one time, and serve standard vector tiles with a matching style. MapLibre draws them with no change.
-- **GPU rendering.** tile57 gives the GPU a scene that is ready to draw. A pan, a zoom, or a rotation builds nothing again.
-- **Charts on paper.** tile57 writes PNG images and vector PDF pages from the source data.
-- **Pictures under the chart.** Satellite photos (MBTiles) and scanned raster charts (BSB/KAP) draw below the vector chart. The vector chart removes its fills over them, and keeps each buoy, light, and depth on top.
-- **Queries.** tile57 tells what is under the cursor, what the chart says about it, and the notes and pictures of the chart.
-
-tile57 runs the portrayal rules of the IHO on the records of the chart, so the portrayal is the official one. It reads S-57 charts and S-101 charts. It is one small library with no run-time dependencies.
-
-## Start
+NOAA gives its charts away, and one of them is in this repository. These three commands install tile57, get the chart, and draw it:
 
 ```sh
 brew install beetlebugorg/tap/tile57
-tile57 bake ENC_ROOT -o out/
-tile57 png out/ --view -76.48,38.974,15 --size 1600x1200 -o chart.png
+curl -LO https://raw.githubusercontent.com/beetlebugorg/tile57/main/bindings/go/testdata/US5MD1MC.000
+tile57 png US5MD1MC.000 --view -76.48,38.974,15 --size 800x600 -o chart.png
 ```
 
-The first command installs the program. The second bakes each chart of an ENC_ROOT to its own archive. The third renders a view of the baked library.
+`--view` is the longitude, the latitude, and the zoom. For Linux and Windows, get the program from the [releases](https://github.com/beetlebugorg/tile57/releases).
 
-Each [release](https://github.com/beetlebugorg/tile57/releases) has programs for macOS, Linux, and Windows. Use the engine from [C](https://beetlebug.org/tile57/c-api/), [Zig](https://beetlebug.org/tile57/zig-api/), [JavaScript](https://beetlebug.org/tile57/wasm/), or [Go](https://github.com/beetlebugorg/tile57/tree/main/bindings/go), or with the [CLI](https://beetlebug.org/tile57/cli/). The [docs](https://beetlebug.org/tile57/) have the full guide and a [reference](https://beetlebug.org/tile57/reference/) of each command and function.
+No terminal? Open the [live demo](https://beetlebug.org/tile57/demo/), and drop a [free chart of NOAA](https://charts.noaa.gov/ENCs/ENCs.shtml) on it. The chart stays in your browser.
+
+## What you can build
+
+| You want | tile57 gives you |
+|---|---|
+| **A chart on a web page** | Vector tiles and a style for [MapLibre](https://beetlebug.org/tile57/guides/web-map/) |
+| **A chartplotter in your app** | One C library with no dependencies, and a scene that is [ready for the GPU](https://beetlebug.org/tile57/gpu-rendering/) |
+| **A chart with no server** | The full engine as [WebAssembly](https://beetlebug.org/tile57/wasm/) |
+| **A picture or a printed page** | [PNG and PDF](https://beetlebug.org/tile57/guides/render-images/), with sharp lines at each size |
+| **Answers from the chart** | What is at a position: the depth, the light, the note of the chart |
+
+Call it from [Zig](https://beetlebug.org/tile57/zig-api/), [C](https://beetlebug.org/tile57/c-api/), [Go, JavaScript, and Tcl](https://beetlebug.org/tile57/guides/bindings/), or the [command line](https://beetlebug.org/tile57/cli/).
+
+A full folder of charts works like one chart. This bakes a folder one time, and then draws any part of it:
+
+```sh
+tile57 bake ENC_ROOT -o out/
+tile57 png out/ --view -76.48,38.974,13 --size 1600x1200 -o chart.png
+```
+
+Where charts overlap, the most detailed one draws, and the others fill the area around it. So the map goes from the dock to the open sea with no break.
+
+## Why the charts look right
+
+The International Hydrographic Organization publishes the rules for how a chart looks, as a program. tile57 runs that program on each buoy, rock, and depth. It reads S-57 charts, which most offices publish today, and S-101 charts, which replace them.
+
+We test it in public. Thousands of checks compare the result with the standards, and [the results](https://beetlebug.org/tile57/conformance/) show the failures too.
 
 ## Build from source
 
