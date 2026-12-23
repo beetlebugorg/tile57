@@ -1367,7 +1367,9 @@ fn textStyleFor(t: instructions.Text, f: s57.Feature, fmeta: rs.FeatureMeta) rs.
         (if (f.attrFloat(cc)) |x| numcast.toInt(i64, x) else null)
     else
         null;
-    if (render.labeltier.resolve(fmeta.class, fmeta.scamin, cat)) |tier| {
+    // The scale minimum of the producer ranks a name. fmeta has the one of
+    // effScamin, which a bake raises to the floor of the band of the chart.
+    if (render.labeltier.resolve(fmeta.class, featureScamin(f), cat)) |tier| {
         size = tier.size_px;
         weight = tier.weight;
         slant = tier.slant;
@@ -3548,6 +3550,16 @@ test "featureScamin reads s57 attr 133" {
     try std.testing.expectEqual(@as(?i64, null), featureScamin(zero)); // 0 = "always shown", not a bucket
     const without = s57.Feature{ .rcnm = 0, .rcid = 3, .prim = 1, .objl = 14 };
     try std.testing.expectEqual(@as(?i64, null), featureScamin(without));
+}
+
+test "the size of a name does not change when a bake raises its scale minimum" {
+    const attrs = [_]s57.Attr{.{ .code = ATTR_SCAMIN, .value = "17999" }};
+    const f = s57.Feature{ .rcnm = 100, .rcid = 1, .prim = 3, .objl = 119, .attrs = &attrs };
+    const rule = instructions.Text{ .text = "Severn River", .color = "CHBLK", .font_size = 10 };
+    const from_chart = textStyleFor(rule, f, .{ .class = "SEAARE", .scamin = 17999 });
+    const from_bake = textStyleFor(rule, f, .{ .class = "SEAARE", .scamin = 90000 });
+    try std.testing.expectEqual(@as(f64, 12), from_chart.font_size);
+    try std.testing.expectEqual(from_chart.font_size, from_bake.font_size);
 }
 
 test "processFeatureInstr routes SCAMIN point to the bucket + carries display_priority/scamin" {
