@@ -1,0 +1,5 @@
+# Tips of branches land/* that never land (tools/land.tcl, the workflow
+# Land): the first word of a line is the full hash. A new tip of the
+# branch lands as usual.
+# 2026-12-23: an old branch that conflicts with main and waits for its author.
+530ada33fe4bb88108a367ef29466c92ba85e861 land/docs-quality 2026-12-20
