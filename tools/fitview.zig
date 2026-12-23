@@ -5,6 +5,9 @@ const std = @import("std");
 
 pub const View = struct { lon: f64, lat: f64, zoom: f64 };
 
+/// The last latitude of Web Mercator, north and south.
+const max_lat = 85.05112878;
+
 /// The view that shows all of `bounds` ([west, south, east, north] in
 /// degrees) in a picture of `w` by `h` pixels, with a margin of 5 % on each
 /// side. The world is 256 pixels wide at zoom 0, in Web Mercator. The zoom is
@@ -14,8 +17,11 @@ pub const View = struct { lon: f64, lat: f64, zoom: f64 };
 /// the same picture.
 pub fn fitView(bounds: [4]f64, maxz: u8, w: u32, h: u32) View {
     const rad = std.math.rad_per_deg;
-    const y_s = @log(@tan(std.math.pi / 4.0 + bounds[1] * rad / 2.0));
-    const y_n = @log(@tan(std.math.pi / 4.0 + bounds[3] * rad / 2.0));
+    // Web Mercator ends at this latitude: a pole has no place in it.
+    const south = std.math.clamp(bounds[1], -max_lat, max_lat);
+    const north = std.math.clamp(bounds[3], -max_lat, max_lat);
+    const y_s = @log(@tan(std.math.pi / 4.0 + south * rad / 2.0));
+    const y_n = @log(@tan(std.math.pi / 4.0 + north * rad / 2.0));
     const y_mid = (y_s + y_n) / 2.0;
     // The part of the world that the bounds cover on each axis.
     const part_x = @max((bounds[2] - bounds[0]) / 360.0, 1e-9);
@@ -47,6 +53,22 @@ test "fitView: the bounds fill 90 % of the short side of the picture" {
     try std.testing.expectEqual(@as(f64, 5), fitView(.{ -0.5, -0.5, 0.5, 0.5 }, 5, 256, 256).zoom);
     // The center is the middle of the picture in Mercator, north of the middle latitude.
     try std.testing.expect(fitView(.{ 0, 60, 1, 70 }, 16, 256, 256).lat > 65.0);
+}
+
+test "fitView: a library that reaches a pole has its center on the map" {
+    // The whole world: the center is the equator, and 256 pixels show it
+    // at zoom log2(0.9), which is below 0.
+    const world = fitView(.{ -180, -90, 180, 90 }, 16, 256, 256);
+    try std.testing.expectEqual(@as(f64, 0), world.lon);
+    try std.testing.expectEqual(@as(f64, 0), world.lat);
+    try std.testing.expectEqual(@as(f64, 0), world.zoom);
+    // A chart of Antarctica: the south edge is the edge of the map.
+    const south = fitView(.{ -180, -90, 180, -60 }, 16, 1024, 256);
+    try std.testing.expect(south.lat > -85.0 and south.lat < -60.0);
+    // Bounds with no pole stay as they were: the middle of 80 south and
+    // 84 north in Mercator is about 14.5 north.
+    const v = fitView(.{ -180, -80, 180, 84 }, 16, 256, 256);
+    try std.testing.expectApproxEqAbs(@as(f64, 14.5), v.lat, 0.5);
 }
 
 test "fitView: the numbers print in 5 and 2 decimal places" {
