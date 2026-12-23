@@ -55,10 +55,13 @@ check "busy: after a process with much CPU time ended" $code 0
 set code [land::watched {end=$(($(date +%s) + 8)); while [ $(date +%s) -lt $end ]; do perl -e '1 for 1 .. 200000'; done; exit 0} $log]
 check "busy: many short processes" $code 0
 
-# A sleeping loop with a little CPU time is idle.
-set t0 [clock seconds]
-set code [land::watched {while true; do sleep 0.2; done} $log]
-check "idle: a loop with sleep" [list $code [expr {[clock seconds] - $t0 < 30}]] {1 1}
+# A sleeping loop with a little CPU time is idle. Only Linux counts
+# exactly enough to tell it from work.
+if {[file exists /proc/self/stat]} {
+    set t0 [clock seconds]
+    set code [land::watched {while true; do sleep 0.2; done} $log]
+    check "idle: a loop with sleep" [list $code [expr {[clock seconds] - $t0 < 30}]] {1 1}
+}
 
 # A group of a stopped land: ended only when the start time is the same.
 proc group {} {

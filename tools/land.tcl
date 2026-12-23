@@ -450,6 +450,7 @@ proc land::watched {script log} {
     set f [open $pf w]; puts $f [list $pgid [started $pgid]]; close $f
     fconfigure $ch -blocking 0
     set idle [idleLimit]
+    set least [expr {[file exists /proc/self/stat] ? min(1.0, $idle / 10.0) : 0.0}]
     set last [groupCpu $pgid]
     set since [clock seconds]
     set stopped 0
@@ -463,7 +464,9 @@ proc land::watched {script log} {
         # compiler ends: each change is work, of at least a tenth of the
         # limit and at most 1 s of CPU time since the last work, so a loop
         # with sleep in it still looks idle.
-        if {abs($now - $last) >= min(1.0, $idle / 10.0)} {
+        # Elsewhere than Linux the time of an ended child is not in the sum, so
+        # each change counts there.
+        if {abs($now - $last) >= $least && $now != $last} {
             set last $now
             set since [clock seconds]
         } elseif {[clock seconds] - $since >= $idle} {
