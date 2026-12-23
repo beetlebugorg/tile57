@@ -325,6 +325,44 @@ test "bake.tree bakes a chart again for a new update, also after a gap" {
     try testing.expect(!(try one(f.arena.allocator(), c)).complete());
 }
 
+test "the bake copies the files that a chart names, and no other file beside it" {
+    const io = testIo();
+    for ([_]bool{ false, true }) |native| {
+        var f = Folder.init(native);
+        defer f.deinit();
+        const a = f.arena.allocator();
+        try f.write("in/TS5TEST1", &.{});
+        // Only the update names the note, in another case than the file has.
+        const id = tc.Id{ .update = 1, .note = "TS5NOTE.TXT" };
+        const files = [_]tc.File{
+            .{ .name = "in/TS5TEST1/TS5TEST1.001", .data = if (native) try tc.s101Update(a, id, .adds) else try tc.s57Update(a, id, .adds) },
+            .{ .name = "in/TS5TEST1/ts5note.txt", .data = "a caution note" },
+            .{ .name = "in/TS5TEST1/holiday.jpg", .data = "private" },
+            .{ .name = "in/TS5TEST1/notes.txt", .data = "private" },
+        };
+        try tc.write(io, f.tmp.dir, &files);
+        try testing.expectEqual(@as(usize, 1), try tile57.bake.tree(io, try f.path("in"), try f.path("out"), null, 1, null, null, null));
+
+        const zp = try f.path("set.zip");
+        var entries: [files.len + 1]zipsrc.TestFile = undefined;
+        entries[0] = .{ .name = "in/TS5TEST1/TS5TEST1.000", .data = try f.base(), .deflate = true };
+        for (entries[1..], files) |*e, file| e.* = .{ .name = file.name, .data = file.data, .deflate = true };
+        try zipsrc.writeTestZip(a, io, zp, &entries);
+        try testing.expectEqual(@as(usize, 1), try tile57.bake.zip(io, zp, try f.path("zout"), null, 1, null, null, null));
+
+        for ([_][]const u8{ "out", "zout" }) |out| {
+            const dir = try f.path(try std.fmt.allocPrint(a, "{s}/TS5TEST1", .{out}));
+            var r = (try tile57.aux.Reader.open(io, testing.allocator, dir)) orelse return error.NoNote;
+            defer r.deinit();
+            try testing.expectEqualStrings("a caution note", (try r.get(io, id.note)).?.bytes);
+            for ([_][]const u8{ "holiday.jpg", "notes.txt" }) |private| {
+                try testing.expect((try r.get(io, private)) == null);
+                try testing.expectError(error.FileNotFound, std.Io.Dir.cwd().access(io, try std.fs.path.join(a, &.{ dir, private }), .{}));
+            }
+        }
+    }
+}
+
 test "a cancelled chart keeps its features, and says that it is withdrawn" {
     const io = testIo();
     for ([_]bool{ false, true }) |native| {
