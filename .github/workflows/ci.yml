@@ -1,14 +1,13 @@
 name: CI
 
+# The cross builds of the four systems. Main check (main-check.yml) calls
+# this workflow after each push to main, and its job verdict freezes the
+# lander when one is red. The build, the tests, and test-safe are in Main
+# check.
 on:
-  # push only on main; PR branches are covered by pull_request. Scoping push this
-  # way avoids the double run (a push to a branch with an open PR otherwise fires
-  # both events).
-  push:
-    branches: [main]
   pull_request:
-  # The workflow Land starts it: a push of its token starts no workflow.
   workflow_dispatch:
+  workflow_call:
 
 # libtile57 (the static lib linked into chartplotter's CGO binary) and the tile57
 # CLI are built with Zig 0.17. The nested submodules carry the IHO S-101 catalogues
@@ -21,47 +20,6 @@ on:
 # cross-compile matrix guards that here, in the engine repo, instead of only
 # surfacing downstream when chartplotter tags a release.
 jobs:
-  build-test:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          submodules: recursive
-      - name: Install Zig
-        uses: mlugg/setup-zig@v2
-        with:
-          version: 0.17.1
-      - name: Format check
-        run: zig fmt --check src/ tools/ build.zig
-      # Debug keeps the tests' safety checks. The matrix below covers the fast mode.
-      - name: Build and test
-        run: zig build install test
-      # The full-engine wasm reactor (docs.yml ships it as the live demo).
-      - name: Build wasm engine
-        run: zig build wasm-engine
-      # The Go bindings link the zig-out/lib/libtile57.a of the build above.
-      - name: Install Go
-        uses: actions/setup-go@v6
-        with:
-          go-version-file: bindings/go/go.mod
-      - name: Go tests
-        run: cd bindings/go && go test ./...
-
-  # The safe mode keeps the safety checks with optimization on, so the parser
-  # fuzz loops in the tests run with bounds and overflow checks at speed.
-  test-safe:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          submodules: recursive
-      - name: Install Zig
-        uses: mlugg/setup-zig@v2
-        with:
-          version: 0.17.1
-      - name: Test in the safe mode
-        run: zig build test -Doptimize=safe
-
   cross-compile:
     runs-on: ubuntu-latest
     strategy:
