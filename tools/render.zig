@@ -7,6 +7,7 @@ const chart = @import("chart");
 const compose = @import("compose"); // the runtime compositor, for a whole baked library
 const catalog_embed = @import("catalog"); // embedded portrayal assets (colour profile)
 const common = @import("common.zig");
+const fitview = @import("fitview.zig");
 const Flags = common.Flags;
 const usageErr = common.usageErr;
 
@@ -14,6 +15,9 @@ const usageErr = common.usageErr;
 // src/chart.zig — env/IO live in C). NULL -> the embedded profile.
 extern fn tg_colorprofile_override(len: *usize) callconv(.c) ?[*]const u8;
 const resolveRulesDir = common.resolveRulesDir;
+
+const View = fitview.View;
+const fitView = fitview.fitView;
 
 /// Every *.pmtiles under `dir`, recursively — the charts a baked library's
 /// compositor is opened over.
@@ -32,6 +36,7 @@ fn archivePaths(io: std.Io, a: std.mem.Allocator, dir: []const u8) ![]const []co
 
 // tile57 png|pdf <cell.000 | bundle.pmtiles> <z> <x> <y> -o <out> [flags]  (one tile)
 // tile57 png|pdf <source> --view <lon,lat,zoom> --size WxH -o <out> [flags] (a view)
+// tile57 png|pdf <baked-dir> --size WxH -o <out> [flags] (the whole library: fitView)
 // tile57 png|pdf <baked-library-dir> --view <lon,lat,zoom> -o <out> [flags]  (composed)
 // The render-engine pixel path: parse + portray a cell (or replay a baked
 // PMTiles bundle), drive the engine through PixelSurface -> RasterCanvas ->
@@ -71,7 +76,8 @@ fn loadFallbackFont(io: std.Io, a: std.mem.Allocator) void {
 pub fn run(io: std.Io, a: std.mem.Allocator, args: []const [:0]const u8, output: render.pixel.Output) !void {
     if (args.len < 4) {
         std.debug.print("usage: tile57 {s} <cell.000|bundle.pmtiles> <z> <x> <y> -o <out> [--size N] [--palette day|dusk|night] [--rules DIR] [--dq] [--meta] [--scale F]\n" ++
-            "       tile57 {s} <source> --view <lon,lat,zoom> --size WxH -o <out> [flags]\n", .{ @tagName(output), @tagName(output) });
+            "       tile57 {s} <source> --view <lon,lat,zoom> --size WxH -o <out> [flags]\n" ++
+            "       tile57 {s} <baked-dir> --size WxH -o <out> [flags]    (no --view: the whole library)\n", .{ @tagName(output), @tagName(output), @tagName(output) });
         return;
     }
     const path = args[2];
@@ -93,7 +99,7 @@ pub fn run(io: std.Io, a: std.mem.Allocator, args: []const [:0]const u8, output:
     var rules: ?[]const u8 = null;
     var dq = false;
     var size_scale: f64 = 1.0; // physical-size multiplier (S-52 mm -> true mm)
-    var view: ?struct { lon: f64, lat: f64, zoom: f64 } = null;
+    var view: ?View = null;
     // Mariner settings (defaults match the app: other ON for spot soundings).
     var m = render.resolve.Settings{ .display_other = true };
     var f = Flags{ .args = args, .i = if (tile_mode) 5 else 2 };
@@ -139,7 +145,6 @@ pub fn run(io: std.Io, a: std.mem.Allocator, args: []const [:0]const u8, output:
     else
         .day;
     const out = out_path orelse return usageErr("-o <out.png> is required");
-    if (!tile_mode and view == null) return usageErr("--view lon,lat,zoom is required without z x y");
 
     // Baked tiles are the only multi-cell path: an ENC_ROOT is baked first, then
     // rendered — either one chart's .pmtiles (tile replay) or, for a whole baked
@@ -150,15 +155,20 @@ pub fn run(io: std.Io, a: std.mem.Allocator, args: []const [:0]const u8, output:
         break :blk true;
     };
     if (is_dir) {
-        const v = view orelse return usageErr("a baked library directory needs --view lon,lat,zoom");
         const paths = try archivePaths(io, a, path);
         if (paths.len == 0) {
+            const v = view orelse {
+                std.debug.print("no *.pmtiles under {s} — bake first:\n  tile57 bake {s} -o <out>\n", .{ path, path });
+                return;
+            };
             std.debug.print("no *.pmtiles under {s} — bake first:\n  tile57 bake {s} -o <out>\n  tile57 {s} <out> --view {d},{d},{d} -o {s}\n", .{ path, path, @tagName(output), v.lon, v.lat, v.zoom, out });
             return;
         }
         const src = (compose.ComposeSource.openFiles(io, a, paths, null) catch return usageErr("cannot open the baked library")) orelse
             return usageErr("no chart in the library carries coverage");
         defer src.deinit();
+        // With no --view, the picture shows the whole library.
+        const v = view orelse fitView(src.bounds, src.maxz, size_w, size_h);
         m.data_quality = dq;
         m.size_scale = size_scale;
         const settings = m;
@@ -171,6 +181,7 @@ pub fn run(io: std.Io, a: std.mem.Allocator, args: []const [:0]const u8, output:
 
     const from_bundle = std.mem.endsWith(u8, path, ".pmtiles");
     if (from_bundle and view == null) return usageErr("a .pmtiles source needs --view");
+    if (!tile_mode and view == null) return usageErr("--view lon,lat,zoom is required without z x y");
 
     const data: []const u8 = if (from_bundle) try std.Io.Dir.cwd().readFileAlloc(io, path, a, .unlimited) else "";
     var cell: engine.s57.Cell = undefined;

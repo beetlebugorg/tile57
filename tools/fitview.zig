@@ -1,0 +1,44 @@
+//! The view of `tile57 png` and `tile57 pdf` for a baked library with no
+//! `--view`: the center and the zoom that show the whole library.
+
+const std = @import("std");
+
+pub const View = struct { lon: f64, lat: f64, zoom: f64 };
+
+/// The view that shows all of `bounds` ([west, south, east, north] in
+/// degrees) in a picture of `w` by `h` pixels, with a margin of 5 % on each
+/// side. The world is 256 pixels wide at zoom 0, in Web Mercator. The zoom is
+/// at most `maxz`, the deepest zoom of the library.
+pub fn fitView(bounds: [4]f64, maxz: u8, w: u32, h: u32) View {
+    const rad = std.math.rad_per_deg;
+    const y_s = @log(@tan(std.math.pi / 4.0 + bounds[1] * rad / 2.0));
+    const y_n = @log(@tan(std.math.pi / 4.0 + bounds[3] * rad / 2.0));
+    const y_mid = (y_s + y_n) / 2.0;
+    // The part of the world that the bounds cover on each axis.
+    const part_x = @max((bounds[2] - bounds[0]) / 360.0, 1e-9);
+    const part_y = @max((y_n - y_s) / std.math.tau, 1e-9);
+    const px_x = 0.9 * @as(f64, @floatFromInt(w)) / 256.0;
+    const px_y = 0.9 * @as(f64, @floatFromInt(h)) / 256.0;
+    const zoom = @log2(@min(px_x / part_x, px_y / part_y));
+    return .{
+        .lon = (bounds[0] + bounds[2]) / 2.0,
+        .lat = (2.0 * std.math.atan(@exp(y_mid)) - std.math.pi / 2.0) / rad,
+        .zoom = std.math.clamp(zoom, 0.0, @as(f64, @floatFromInt(maxz))),
+    };
+}
+
+test "fitView: the bounds fill 90 % of the short side of the picture" {
+    // One degree by about one degree at the equator, in 256 by 256 pixels:
+    // 360 degrees are 256 pixels at zoom 0, so 1 degree is 230.4 pixels at
+    // zoom log2(0.9 * 360).
+    const v = fitView(.{ -0.5, -0.5, 0.5, 0.5 }, 16, 256, 256);
+    try std.testing.expectApproxEqAbs(@as(f64, 0), v.lon, 1e-9);
+    try std.testing.expectApproxEqAbs(@as(f64, 0), v.lat, 1e-9);
+    try std.testing.expectApproxEqAbs(@log2(0.9 * 360.0), v.zoom, 1e-3);
+    // A wide picture: the height sets the zoom, so it stays the same.
+    try std.testing.expectApproxEqAbs(v.zoom, fitView(.{ -0.5, -0.5, 0.5, 0.5 }, 16, 1024, 256).zoom, 1e-9);
+    // The zoom stops at the deepest zoom of the library.
+    try std.testing.expectEqual(@as(f64, 5), fitView(.{ -0.5, -0.5, 0.5, 0.5 }, 5, 256, 256).zoom);
+    // The center is the middle of the picture in Mercator, north of the middle latitude.
+    try std.testing.expect(fitView(.{ 0, 60, 1, 70 }, 16, 256, 256).lat > 65.0);
+}
