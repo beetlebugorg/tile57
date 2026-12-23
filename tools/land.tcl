@@ -599,7 +599,9 @@ proc land::publish {dir} {
                 ![dict exists $h tree] || ![dict exists $h result] || ![dict exists $h rows]} {
             puts "land: [file tail $f]: not a result"; continue
         }
-        dict with h {}
+        # Only the named keys: the file comes from the job that runs the
+        # code of a branch, so its keys never become variables.
+        foreach k {name commit base tree result rows} {set $k [dict get $h $k]}
         if {![regexp {^land/[A-Za-z0-9._/-]+$} $name] || [string match */../* /$name/] || ![regexp {^[0-9a-f]{40}$} $commit] ||
                 ($base ne "" && ![regexp {^[0-9a-f]{40}$} $base]) || ($tree ne "" && ![regexp {^[0-9a-f]{40}$} $tree]) ||
                 $result ni {passed failed infra conflict moved}} {
