@@ -1043,11 +1043,12 @@ fn effScamin(f: s57.Feature, opts: CellOpts) ?i64 {
 const OBJL_SOUNDG: u16 = 129;
 
 /// How far past its compilation scale a cell's soundings stay readable when the
-/// producer set no SCAMIN at all. The band windows already sit ~1.7x underzoomed
-/// at a band's floor zoom, so 2x keeps such a sounding across the zoom window its
-/// own cell owns and drops it only beyond that — where a coarser cell, with its
-/// own sparser soundings, is the intended source.
-pub const SOUNDING_UNDERZOOM: i64 = 2;
+/// producer set no SCAMIN at all. S-57 shows such a sounding at each scale, so the
+/// limit is not tight: a view of the engine draws the first level of a band at up
+/// to about 5x the scale of the band, and 4x keeps such a sounding across nearly
+/// all of the window that its cell owns. A coarser cell, with its own sparser
+/// soundings, is the source for the scales beyond that.
+pub const SOUNDING_UNDERZOOM: i64 = 4;
 
 /// The display denominator beyond which a cell's SCAMIN-LESS soundings stop
 /// showing: its compilation scale, allowed SOUNDING_UNDERZOOM x. 0 (unknown
@@ -1055,6 +1056,18 @@ pub const SOUNDING_UNDERZOOM: i64 = 2;
 pub fn soundingScamin(cscl: i32) i64 {
     if (cscl <= 0) return 0;
     return @as(i64, cscl) * SOUNDING_UNDERZOOM;
+}
+
+test "a sounding with no SCAMIN stays in a view to 4 times the scale of its chart" {
+    const resolve = @import("render").resolve;
+    for ([_]f64{ 0, 40, 65 }) |lat| {
+        for ([_]f64{ 1, 3.9, 4.1 }) |times| {
+            const denom = 12_000 * times;
+            const zoom = @log2(40075016.686 / 256.0 * @cos(lat * std.math.pi / 180.0) / 0.0002645 / denom);
+            try std.testing.expectEqual(times < 4, resolve.scaminVisible(soundingScamin(12_000), resolve.scaleZoom(zoom, lat)));
+        }
+    }
+    try std.testing.expectEqual(@as(i64, 0), soundingScamin(0));
 }
 
 /// S-52 §10.6.1.1: does the feature carry ancillary information warranting the
