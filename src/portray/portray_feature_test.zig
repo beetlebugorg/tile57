@@ -1164,3 +1164,23 @@ test "the top of a slope that bends around water is on land" {
     try std.testing.expect(try draws(f, "ViewingGroup:32010;"));
     try std.testing.expect(!try draws(f, "CLIFFSUB2"));
 }
+
+test "a local magnetic anomaly shows its minutes as degrees" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    inline for (.{ .line, .area }) |prim| {
+        const two = try streamOf(a, "LOCMAG", prim, &.{.{ "VALLMA", "120" }});
+        try std.testing.expect(has(two, "TextInstruction:(2°)"));
+        // An unknown value has the symbol and no number. LocalMagneticAnomaly.lua has a
+        // text for it, "Local Magnetic Anomaly", which never draws: the framework gives
+        // the rule nil for an unknown value. This test fails when a later release of the
+        // catalogue has the fix.
+        for ([_][]const [2][]const u8{ &.{.{ "VALLMA", "" }}, &.{} }) |none| {
+            const s = try streamOf(a, "LOCMAG", prim, none);
+            errdefer std.debug.print("{s}\n", .{s});
+            try std.testing.expect(has(s, "PointInstruction:LOCMAG"));
+            try std.testing.expect(!has(s, "TextInstruction"));
+        }
+    }
+}
