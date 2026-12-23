@@ -320,6 +320,10 @@ pub const VectorSurface = struct {
     /// Portray zoom (set by the driver) — the scale at which labels/symbols are
     /// decluttered, and the shared occupancy grid.
     view_zoom: f64 = 0,
+    /// The zoom at which the SCAMIN of a label is tested. Null is that of the view.
+    /// The surface of one tile has the closest zoom at which a host draws the
+    /// tile (setTileZoom).
+    scamin_zoom: ?f64 = null,
     // Label-pass diagnostics (TILE57_LABEL_DEBUG=1): where candidates go.
     dbg_seen: usize = 0,
     dbg_scamin: usize = 0,
@@ -468,6 +472,16 @@ pub const VectorSurface = struct {
     /// icon-rotation-alignment switch on `rot_north`.
     fn alignOf(rot_north: bool) CRotAlign {
         return if (rot_north) .map else .viewport;
+    }
+
+    /// The labels of ONE tile of level `z`, which a host keeps and draws up to
+    /// the next level. A label has its SCAMIN for the host, so only a label that
+    /// shows at no zoom of the tile is left out. With the zoom of the tile itself,
+    /// the light of a buoy with SCAMIN 1:29,999 had no text on a level 14 tile
+    /// at 1:25,000.
+    pub fn setTileZoom(self: *VectorSurface, z: u8) void {
+        self.view_zoom = @floatFromInt(z);
+        self.scamin_zoom = self.view_zoom + 1;
     }
 
     /// A world anchor's position in the world-pixel grid the declutter uses,
@@ -991,7 +1005,7 @@ pub const VectorSurface = struct {
         // deeper than it is: the survivors pack the screen, and zooming out never
         // thins them. Gate before the pool sees it, not after.
         self.dbg_seen += 1;
-        if (!self.settings.ignore_scamin and !resolve.scaminVisible(c.scamin, resolve.scaleZoomAt(self.view_zoom, c.anchor.y))) {
+        if (!self.settings.ignore_scamin and !resolve.scaminVisible(c.scamin, resolve.scaleZoomAt(self.scamin_zoom orelse self.view_zoom, c.anchor.y))) {
             self.dbg_scamin += 1;
             return;
         }
@@ -1271,6 +1285,31 @@ test "VectorSurface: a sounding claims no space — a label on top of it survive
 
     try testing.expectEqual(@as(usize, 1), rec.texts.items.len);
     try testing.expectEqualStrings("Fl R 4s", rec.texts.items[0].text);
+}
+
+test "VectorSurface: a tile keeps the labels that a closer view of it shows" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+
+    var colors = try resolve.Colors.init(a, "");
+    const settings = resolve.Settings{};
+    // A level 14 tile at the equator is 1:36,123 at its own zoom, and 1:18,061 at 15.
+    for ([_]i64{ 29_999, 17_999 }, [_]usize{ 1, 0 }) |scamin, want| {
+        var rec = RecordCb{ .a = a };
+        const cb = rec.surface();
+        var vs = VectorSurface.init(a, &colors, .day, &settings, &cb);
+        vs.setTileZoom(14);
+        vs.setTile(14, 8192, 8191);
+        const surf = vs.asSurface();
+        const light = rs.FeatureMeta{ .class = "LIGHTS", .display_priority = 24, .scamin = scamin };
+        try surf.beginFeature(&light);
+        const style = rs.TextStyle{ .color = "CHBLK", .font_size = 12, .group = 23 };
+        try surf.drawText("Fl R 4s", &style, .{ .x = 2000, .y = 2000 });
+        try surf.endFeature();
+        _ = try surf.endScene(a);
+        try testing.expectEqual(want, rec.texts.items.len);
+    }
 }
 
 test "VectorSurface: important text outranks a name it overlaps, whatever the walk order" {

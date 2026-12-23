@@ -146,7 +146,7 @@ pub fn renderMltTileSurface(bytes: []const u8, z: u8, x: u32, y: u32, palette: r
 
     var vs = render.vector.VectorSurface.init(a, colors, palette, settings, cb);
     vs.store = store.asStore();
-    vs.view_zoom = @floatFromInt(z); // declutter at the tile's native zoom
+    vs.setTileZoom(z); // declutter at the tile's native zoom
     const surf = vs.asSurface();
 
     try surf.beginScene(z);
@@ -3457,7 +3457,7 @@ pub const Chart = struct {
 
         var vs = render.vector.VectorSurface.init(a, colors, palette, settings, cb);
         vs.store = store.asStore();
-        vs.view_zoom = @floatFromInt(z); // declutter at the tile's native zoom
+        vs.setTileZoom(z); // declutter at the tile's native zoom
         const surf = vs.asSurface();
 
         try surf.beginScene(z);
