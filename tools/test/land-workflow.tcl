@@ -10,6 +10,8 @@
 # - the publish job pushes that branch, writes the states of the new
 #   main, and deletes the branch;
 # - a failed check goes into the file failed, and its branch stays;
+# - a check that was stopped or did not start stops the land, on the
+#   branch and on main, and leaves no state of main;
 # - a forged result, a result of an older tip, a held tip, and a tree
 #   that is not the checked tree do not land.
 #
@@ -65,7 +67,7 @@ set state [file join $wc .git tile57-land]
 set env(TILE57_LAND_FAKE_FAIL) fmt=fail
 set badTip [branch land/a-bad [list src/b.zig "// b\n"]]
 file mkdir $state
-wfile $state/main-[g rev-parse origin/main].tsv "fmt ok\n"
+wfile $state/states-[g rev-parse origin/main].tsv "fmt ok\n"
 set h [file join $tmp h1]
 lassign [land -watch -once -handoff $h] rc out
 unset env(TILE57_LAND_FAKE_FAIL)
@@ -75,6 +77,29 @@ check "failed: exit code" $rc 0
 check "failed: in the file failed" [string trim [readFile $state/failed]] $badTip
 check "failed: the branch stays" [heads] {a-bad}
 check "failed: main stays" [onMain src/b.zig] 0
+
+# 1b. A check that ends with a signal or does not start is no failure of the
+# code. The states of main say that it fails there, and the land still stops.
+foreach {kind reason} {stop "stopped by the signal TERM" nostart "did not start"} {
+    set tip [branch land/a-$kind [list src/$kind.zig "// $kind\n"]]
+    set base [g rev-parse origin/main]
+    wfile $state/states-$base.tsv "fmt fail\n"
+    set env(TILE57_LAND_FAKE_FAIL) fmt=$kind
+    set h [file join $tmp h-$kind]
+    lassign [land -watch -once -handoff $h] rc out
+    unset env(TILE57_LAND_FAKE_FAIL)
+    set r [readFile $h/land-a-$kind.land]
+    check "$kind: the result" [dict get $r result] infra
+    check "$kind: the row of fmt" [lrange [lsearch -inline -index 0 [dict get $r rows] fmt] 0 1] {fmt infra}
+    check "$kind: the reason" [string match "*$reason*" $out] 1
+    check "$kind: a clear line" [string match "*fmt did not run to the end*the land stops*" $out] 1
+    check "$kind: no fails on main too" [string match "*fails on main too*" $out] 0
+    lassign [land -publish $h] rc out
+    check "$kind: main stays" [onMain src/$kind.zig] 0
+    check "$kind: in the file failed" [expr {$tip in [split [readFile $state/failed] \n]}] 1
+    g push -q origin --delete land/a-$kind
+    g fetch -q --prune origin
+}
 
 # 2. Two good branches: the check job pushes nothing and stops at the
 # first; the publish job lands it.
@@ -110,7 +135,7 @@ check "publish: a key state writes nowhere else" [file exists [file join $tmp el
 check "publish: the good branch lands" [onMain src/c.zig] 1
 check "publish: another tree does not land" [onMain src/d.zig] 0
 check "publish: the branches that stay" [heads] {a-bad c-next}
-check "publish: the states of the new main" [file exists $state/main-[g rev-parse origin/main].tsv] 1
+check "publish: the states of the new main" [file exists $state/states-[g rev-parse origin/main].tsv] 1
 check "publish: a forged result is no result" [string match "*junk.land: not a result*" $out] 1
 
 # 3. A result of an older tip, and a held tip.
