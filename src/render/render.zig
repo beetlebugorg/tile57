@@ -33,6 +33,7 @@ pub const raster = @import("raster.zig");
 pub const png = @import("tiles").png;
 pub const pixel = @import("pixel.zig");
 pub const ascii = @import("ascii.zig");
+const seethrough = @import("seethrough.zig"); // see-through fills at the borders of the tiles
 pub const tess = @import("tess.zig");
 pub const paint = @import("paint.zig");
 pub const gpu = @import("gpu.zig");
@@ -55,6 +56,7 @@ test {
     _ = gpu;
     _ = batch;
     _ = surface;
+    _ = seethrough;
     _ = tess;
     _ = vector;
     _ = declutter;
