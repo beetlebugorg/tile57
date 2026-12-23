@@ -15,8 +15,8 @@
         // fetched as a zig package — zig's fetcher doesn't do git submodules).
         // Bumping the submodule means bumping this url + hash too.
         .s101_portrayal = .{
-            .url = "https://github.com/iho-ohi/S-101_Portrayal-Catalogue/archive/62f7773a5641fb22ad88e5508a58d668ad2a7b98.tar.gz",
-            .hash = "N-V-__8AAJSTIgAc0-UiqHpiCVuhG76L46b8rGvny0aPFvtf",
+            .url = "https://github.com/iho-ohi/S-101_Portrayal-Catalogue/archive/05063500e898544c90078ab78a61efc72b7e62f3.tar.gz",
+            .hash = "N-V-__8AALmoIgAKpQpogDuQIp4R2oAyhv6-07ku9OIYUYYO",
             .lazy = true,
         },
     },

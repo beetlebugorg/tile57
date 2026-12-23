@@ -11,6 +11,9 @@
 #    large local data and private notes.
 # 4. The reference covers each command and each C function, and each
 #    function of include/tile57.h has a Zig form (tools/ref-coverage.tcl).
+# 5. build.zig.zon names the commit of the S-101 catalogue that the
+#    submodule has. A checkout builds with the submodule, and a program
+#    that uses the Zig package builds with build.zig.zon.
 
 set root [file dirname [file dirname [file normalize [info script]]]]
 proc git {args} {exec git -C $::root {*}$args}
@@ -55,6 +58,17 @@ foreach f $files {
 
 if {[catch {exec [info nameofexecutable] [file join $root tools ref-coverage.tcl]} out]} {
     fail "the reference: $out"
+}
+
+set catalogue vendor/S-101_Portrayal-Catalogue
+set commit [lindex [git ls-files -s $catalogue] 1]
+set ch [open [file join $root build.zig.zon]]
+set zon [read $ch]
+close $ch
+if {![regexp {S-101_Portrayal-Catalogue/archive/([0-9a-f]+)\.tar\.gz} $zon -> pinned]} {
+    fail "build.zig.zon: no archive of the S-101 catalogue"
+} elseif {$pinned ne $commit} {
+    fail "build.zig.zon: the S-101 catalogue is at $pinned, and $catalogue is at $commit. Change the url, then the hash (zig fetch URL)"
 }
 
 puts "check-repo: [llength $code] files of code, $bad faults"
