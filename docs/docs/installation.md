@@ -1,25 +1,25 @@
 # Installation
 
-Each [release](https://github.com/beetlebugorg/tile57/releases) has programs for macOS, Linux, and Windows, on x86-64 and arm64. Each archive has these files:
+Each [release](https://github.com/beetlebugorg/tile57/releases) has the `tile57` program, the C library, and the C header, for macOS, Linux, and Windows on x86-64 and arm64. One package has everything: the program and the library have the S-101 Portrayal Catalogue of the IHO and the fonts in them, and need no other file at run time.
 
-- The `tile57` program.
-- The static library `libtile57.a`.
-- The C header `include/tile57.h`.
-
-The program and the library have the IHO S-101 Portrayal Catalogue in them. They need no other file at run time.
+| You want | Do this |
+|---|---|
+| The program on macOS or Linux | [Homebrew](#homebrew) |
+| The program and the C library on Debian or Ubuntu | [The `.deb` package](#debian-and-ubuntu) |
+| The program and the C library on any platform | [The archive of the release](#download-an-archive) |
+| tile57 in a Zig program | [Use the Zig API](zig-api.md) |
+| tile57 in a Go or JavaScript program | [Use the bindings](guides/bindings.md) |
+| The newest code | [Build from source](#build-from-source) |
 
 ## Homebrew
 
-On macOS and Linux, install the program from the Homebrew tap of beetlebug:
-
 ```sh
 brew install beetlebugorg/tap/tile57
-tile57 version
 ```
 
 ## Debian and Ubuntu
 
-Each release has a `.deb` package for `amd64` and for `arm64`. There is no apt repository. To upgrade, download the package of the next release. Set `version` to the version of the release, and run these commands:
+Set `version` to the version of the release. For arm64, write `arm64` in place of `amd64`:
 
 ```sh
 version=0.4.0
@@ -27,20 +27,18 @@ curl -fsSLO https://github.com/beetlebugorg/tile57/releases/download/v$version/t
 sudo apt install ./tile57_${version}_amd64.deb
 ```
 
-## Download the program
+There is no apt repository. To upgrade, install the package of the next release in the same way.
 
-Each release has an archive for each platform, `tile57-VERSION-TARGET.tar.gz`, and a `.zip` for Windows. TARGET is the Zig target triple:
+## Download an archive
 
-| Platform | TARGET |
+Set `version` to the version of the release and `target` to your platform:
+
+| Platform | `target` |
 |---|---|
 | macOS on Apple silicon | `aarch64-macos` |
 | macOS on Intel | `x86_64-macos` |
 | Linux on arm64 | `aarch64-linux-gnu` |
 | Linux on x86-64 | `x86_64-linux-gnu` |
-| Windows on arm64 | `aarch64-windows-gnu` |
-| Windows on x86-64 | `x86_64-windows-gnu` |
-
-Set `version` and `target`, and run these commands:
 
 ```sh
 version=0.4.0
@@ -50,60 +48,69 @@ curl -fsSLO https://github.com/beetlebugorg/tile57/releases/download/v$version/S
 shasum -a 256 -c SHA256SUMS --ignore-missing
 tar xzf tile57-$version-$target.tar.gz
 sudo install -m755 tile57-$version-$target/bin/tile57 /usr/local/bin/
-tile57 version
 ```
 
-The macOS programs are not notarized. If Gatekeeper does not open the program, remove the quarantine attribute from the folder before you install it. Homebrew does this step for you.
+The third command compares the archive with the published hash, and prints `OK`. The folder of the archive has these files:
+
+| File | Description |
+|---|---|
+| `bin/tile57` | The program. |
+| `lib/libtile57.a` | The static library of the [C API](c-api.md). |
+| `include/tile57.h` | The header of the C API. |
+
+On Windows, download the `.zip` file of `x86_64-windows-gnu` or `aarch64-windows-gnu` from the [release page](https://github.com/beetlebugorg/tile57/releases). Extract it, and add its folder `bin` to the `PATH`.
+
+## Check the installation
+
+Print the version. Then download the sample chart, the harbor of Annapolis from NOAA, and draw it:
+
+```console
+$ tile57 version
+tile57 0.4.0
+$ curl -fsSLO https://raw.githubusercontent.com/beetlebugorg/tile57/main/bindings/go/testdata/US5MD1MC.000
+$ tile57 png US5MD1MC.000 --view -76.48,38.974,15 --size 800x600 -o chart.png
+wrote chart.png: view -76.4800,38.9740 z15.00, 800x600px, ... draw ops, 301873 bytes
+```
+
+![The harbor of Annapolis, drawn from the sample chart](img/gen/annapolis-day.png)
+
+[Getting started](getting-started.md) continues with this chart.
+
+## Build from source
+
+The build needs Git and Zig 0.17.1, and no other tool: no CMake, no Lua, and no system library. Download Zig from [ziglang.org/download](https://ziglang.org/download/), and put its folder in the `PATH`.
+
+```sh
+git clone https://github.com/beetlebugorg/tile57.git
+cd tile57
+zig build
+```
+
+The first build downloads the portrayal catalogue and compiles the full engine, which can take some minutes. It writes `zig-out/bin/tile57` and `zig-out/lib/libtile57.a`. The header is `include/tile57.h`. A build from source reports the version `0.0.0-dev`.
+
+[Contributing](contributing.md) gives the tests and the other build steps.
+
+## When it does not work
+
+| Fault | Fix |
+|---|---|
+| macOS says that it cannot open `tile57` or cannot verify it. | The programs of the archive are not notarized. Remove the quarantine attribute before you install the program: see the command below the table. Homebrew does this step for you. |
+| `tile57: command not found` | The folder of the program is not in the `PATH`. Open a new terminal, or give the full path, such as `/usr/local/bin/tile57`. |
+| `curl: (22) The requested URL returned error: 404` | The release has no file with this version and target. Compare the name with the [release page](https://github.com/beetlebugorg/tile57/releases). |
+| `cannot execute binary file` or `Bad CPU type in executable` | The archive is for another platform. `uname -sm` prints yours. |
+| The Zig build stops with `unable to connect` or an error of a download. | The first build needs the network for the portrayal catalogue. In a checkout, `git submodule update --init vendor/S-101_Portrayal-Catalogue` gets it with Git, and the build then needs no network. |
 
 ```sh
 xattr -dr com.apple.quarantine tile57-$version-$target
 ```
 
-## Build from source
-
-The build needs Zig 0.17.1 and no other tool: no CMake and no system libraries. Download Zig 0.17.1 from [ziglang.org/download](https://ziglang.org/download/), and put it in a folder of the `PATH`.
-
-```sh
-git clone https://github.com/beetlebugorg/tile57.git
-cd tile57
-git submodule update --init --recursive
-zig build
-zig build test
-```
-
-The submodule command gets the IHO S-101 Portrayal Catalogue in `vendor/`. `zig build` writes these files:
-
-| File | Description |
-|--------|-----------|
-| `zig-out/bin/tile57` | The `tile57` program: bake, render, and inspect charts, and write the portrayal assets ([The CLI](cli.md)). |
-| `zig-out/lib/libtile57.a` | The static library of the [C API](c-api.md) (`include/tile57.h`). |
-
-The catalogue is necessary at build time only. `zig build` embeds the catalogue in the program with `@embedFile`: the Lua portrayal rules, the symbols, the line styles, the area fills, and the color profile. The build also compiles Lua 5.4 from `vendor/lua`, so the host needs no Lua.
-
-## Use the Zig package
-
-The engine is a Zig package with the name `tile57`. Add it to a project from the tag of a release:
-
-```sh
-zig fetch --save "https://github.com/beetlebugorg/tile57/archive/refs/tags/v0.4.0.tar.gz"
-```
-
-Then add the module to the build of your program:
-
-```zig
-const tile57 = b.dependency("tile57", .{ .target = target, .optimize = optimize });
-exe.root_module.addImport("tile57", tile57.module("tile57"));
-```
-
-The fetcher of Zig does not get git submodules. The package gets the portrayal catalogue as a lazy dependency, so it needs no submodule step. [Zig API](zig-api.md) gives the API of the module.
+[Troubleshoot](guides/troubleshoot.md) has the error texts of the program.
 
 ## Environment variables
 
+The program and the library need none of these variables:
+
 | Name | Description |
 |---|---|
-| `TILE57_S101_RULES` | A folder of S-101 portrayal rules for raw S-57 charts. The rules are in the program, so set this variable only to use another catalogue. It applies when a caller gives `NULL` (C) or `null` (Zig) for the rules folder. |
-| `TILE57_FONT_FALLBACK` | A TrueType file or collection for the scripts that the embedded font does not have. `tile57 png`, `tile57 pdf`, and `tile57 ascii` read it ([Known limitations](limitations.md)). |
-
-On the command line, `--rules DIR` sets the rules folder of one command, and a CATALOG argument sets the catalogue of the asset commands. An explicit path has priority over the embedded catalogue. The rules run without the io, os, and debug libraries of Lua.
-
-Next: [Getting started](getting-started.md) bakes a chart and gets a tile.
+| `TILE57_S101_RULES` | A folder of S-101 portrayal rules to use in place of the rules in the program. It applies when a caller gives no folder: `NULL` in C, `null` in Zig, and no `--rules` on the command line. |
+| `TILE57_FONT_FALLBACK` | A TrueType file or collection for the scripts that the embedded font does not have, such as Chinese. `tile57 png`, `tile57 pdf`, and `tile57 ascii` read it ([Known limitations](limitations.md)). |

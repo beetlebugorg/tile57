@@ -118,7 +118,7 @@ This renders one chart with no composition. For a view of a full chart library, 
 
 ### From Zig
 
-Both interfaces are in the Zig API. Make a `PixelSurface`, and drive it with `scene.generateTile` or `scene.generateView`, or replay a decoded tile with `scene.replayTile`. The entry points of `Chart` are `renderView` (PNG, PDF, or canvas), `renderSurfaceView`, and `renderGpuScene` ([Render surfaces](api/render.md#render-surfaces)).
+Both interfaces are in the Zig API. Make a `PixelSurface`, and drive it with `scene.generateTile` or `scene.generateView`, or replay a decoded tile with `scene.replayTile`. The entry points of `Chart` are `renderView` (PNG, PDF, or canvas), `renderSurfaceView`, and `renderGpuScene` ([Render surfaces](api/render.md)).
 
 ## Extensions
 
@@ -126,7 +126,7 @@ Both interfaces are in the Zig API. Make a `PixelSurface`, and drive it with `sc
 
 **A new tile format is one Surface implementation.** Implement the ten methods of the Surface, and you get the full stream of draw calls with their meaning. MVT and MLT use this interface (`TileSurface` in `src/scene/scene.zig`). A GeoJSON dump or a GPU display list can use it too.
 
-**The C ABI** gives the same engine in three forms, all in S-52 paint order ([Render surfaces](api/render.md#render-surfaces)):
+**The C ABI** gives the same engine in three forms, all in S-52 paint order ([Render surfaces](api/render.md)):
 
 - `tile57_chart_canvas` calls a `tile57_canvas_cb` with resolved flat paths, patterns, and glyph outlines in pixel space: the Canvas.
 - `tile57_chart_surface` calls a `tile57_surface_cb` with a stream in world space with meaning: the class and the SCAMIN of each feature, the world anchors, and outlines in reference pixels. A GPU host tessellates the stream one time and transforms it for each frame: the Surface.

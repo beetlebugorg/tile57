@@ -1,14 +1,83 @@
 # WebAssembly
 
-The [live demo](https://beetlebug.org/tile57/demo/) is the browser demo of this page. Drop a NOAA ENC zip file on it: the page bakes and renders the charts.
+The full engine runs in a browser: a page can bake charts, make tiles, and draw them, with no server and no upload. The [live demo](https://beetlebug.org/tile57/demo/) is a chartplotter that works in this way. This page starts with the smallest page that draws a chart, and then explains the parts.
 
-The full engine builds to one wasm module:
+For a program in Node.js, read [Use the bindings](guides/bindings.md#javascript).
+
+## Build the engine
+
+The engine is one file, `tile57-engine.wasm`. Build it in a checkout, with Zig 0.17.1:
 
 ```sh
-zig build wasm-engine
+git clone https://github.com/beetlebugorg/tile57.git
+cd tile57
+zig build wasm-engine -Doptimize=small
 ```
 
-The build writes `zig-out/bin/tile57-engine.wasm`. The module has the full [C API](c-api.md): bake, chart, compose, style, and raster. It also has the embedded Lua portrayal engine, the S-101 catalogue, and the label fonts. A JavaScript host can bake charts and get tiles in the client, with no server.
+The build can take some minutes. It writes `zig-out/bin/tile57-engine.wasm`, about 6.6 MB. A build with no `-Doptimize=small` is more than three times larger and not faster in the demo.
+
+## The smallest page
+
+In an empty folder, copy the engine and its modules from the checkout, and download the sample chart:
+
+```sh
+cp /path/to/tile57/bindings/js/*.mjs .
+cp /path/to/tile57/zig-out/bin/tile57-engine.wasm .
+curl -fsSLO https://raw.githubusercontent.com/beetlebugorg/tile57/main/bindings/go/testdata/US5MD1MC.000
+```
+
+`index.html`:
+
+```html
+<!doctype html>
+<meta charset="utf-8">
+<title>tile57 in a page</title>
+<p id="status">Loading the engine...</p>
+<img id="view" width="800" height="600" alt="">
+<script type="module">
+  import { createEngine } from "./index.mjs";
+
+  const status = document.getElementById("status");
+  const { engine, fs } = await createEngine("tile57-engine.wasm");
+
+  // Any .000 file: from a fetch, a file input, or a drop on the page.
+  const reply = await fetch("US5MD1MC.000");
+  fs.add("US5MD1MC/US5MD1MC.000", new Uint8Array(await reply.arrayBuffer()));
+
+  const archive = engine.bakeChartBytes("/enc/US5MD1MC/US5MD1MC.000");
+  const chart = engine.chartOpenBytes(archive);
+  const png = engine.chartPng(chart, -76.48, 38.974, 15, 800, 600);
+
+  document.getElementById("view").src =
+    URL.createObjectURL(new Blob([png], { type: "image/png" }));
+  status.textContent = `tile57 ${engine.version()}: ${archive.length} bytes of archive`;
+</script>
+```
+
+A page that you open as a file cannot load modules, so start a server:
+
+```sh
+python3 -m http.server 8000
+```
+
+Open `http://localhost:8000/`:
+
+![The page: one line of text and the harbor of Annapolis](img/wasm-page.webp)
+
+- `createEngine` loads the module and gives the engine and `fs`, a file tree in memory. `fs.add("US5MD1MC/US5MD1MC.000", bytes)` puts a file below `/enc`. Add the update files `.001` and after in the same folder.
+- `bakeChartBytes` gives the archive of the chart. To keep it, write it to the storage of the browser: a page that starts from an archive does not bake.
+- `chartPng` has the arguments longitude, latitude, zoom, width, height, and the optional display settings of `engine.marinerDefaults()`.
+
+The bake runs for some seconds, and the page does not react during that time. A real page runs the engine in a worker: `engine-worker.mjs` does this, and [the demo](#the-browser-demo) uses it.
+
+## When it does not work
+
+| Fault | Fix |
+|---|---|
+| `Incorrect response MIME type. Expected 'application/wasm'` | The server sends `.wasm` files with another type. Set the type, or give the bytes: `createEngine(new Uint8Array(await (await fetch(url)).arrayBuffer()))`. |
+| `CompileError` when the module loads | The browser does not have the exception handling of WebAssembly. Use a current version. |
+| `Failed to fetch dynamically imported module`, or an error with `file://` | The page was opened as a file. Use the server. |
+| `bake_chart_bytes: status ...` | The file is not a chart, or its path is not below `/enc`. The console has the reason. |
 
 ## The host contract
 
@@ -25,21 +94,7 @@ The build writes `zig-out/bin/tile57-engine.wasm`. The module has the full [C AP
 
 ## The JavaScript package
 
-`bindings/js` is the JavaScript package of the engine, with the name `tile57`. Its main export is the full engine:
-
-- `tile57.mjs` wraps each export of the module: the allocation in linear memory, the C strings, the output parameters, and the decode of `tile57_error`.
-- `createEngine` in `index.mjs` starts an engine in a browser or in Node.js.
-- The modules of the worker, the bake pool, the GPU renderer, and the chart library are the parts of the demo.
-- The subpath `tile57/style` has the engine of the style only.
-
-## Smoke test
-
-`bindings/js/engine-smoke.mjs` runs the real pipeline under the WASI host of Node.js. It bakes S-57 charts, opens the archives from bytes, composes them, gets a vector tile, and renders a PNG view:
-
-```sh
-zig build wasm-engine
-node bindings/js/engine-smoke.mjs ENC_ROOT US5BDRAB/US5BDRAB.000 US5BDRBB/US5BDRBB.000 --png out.png
-```
+[`bindings/js`](https://github.com/beetlebugorg/tile57/tree/main/bindings/js) has the modules. `tile57.mjs` has one method for each call of the C API, so the [API reference](https://beetlebug.org/tile57/reference/c-bake/) also describes the JavaScript calls. The [README](https://github.com/beetlebugorg/tile57/blob/main/bindings/js/README.md) lists the modules. The package is not on npm: copy the modules or use a path.
 
 ## WebGPU
 

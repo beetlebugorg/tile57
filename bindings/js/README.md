@@ -1,73 +1,93 @@
 # tile57 for JavaScript
 
-The full [tile57](https://github.com/beetlebugorg/tile57) chart engine,
-compiled to WebAssembly, with JavaScript bindings for the browser and node.
-It bakes official S-57/S-101 charts to PMTiles archives, composes them, and
-renders vector tiles, PNG views, and draw-ready WebGPU scenes, all with no
-server.
+This package is the full [tile57](https://beetlebug.org/tile57/) engine as WebAssembly, for the browser and Node.js. It bakes S-57 and S-101 charts, makes map tiles, and draws PNG pictures and WebGPU scenes, with no server and no native code. The [live demo](https://beetlebug.org/tile57/demo/) is a chartplotter made of these modules, and [`demo.html`](demo.html) is its source.
 
-**See it run:** the [live demo](https://beetlebugorg.github.io/tile57/demo)
-is a chart viewer in one page, built entirely from this package's modules.
-[`demo.html`](./demo.html) is its source and the reference host.
+> [!WARNING]
+> tile57 is not a certified navigation product. Do not use it to navigate.
 
-> **Not for navigation.** This is not a certified navigation product.
+## Start
 
-## Quick start
-
-```js
-import { createEngine } from "tile57";
-
-const { engine, fs } = await createEngine("./tile57-engine.wasm");
-fs.add("US5BDRAB/US5BDRAB.000", cellBytes);            // an S-57 cell
-
-const archive = engine.bakeChartBytes("/enc/US5BDRAB/US5BDRAB.000");
-const chart = engine.chartOpenBytes(archive);           // open from bytes
-const png = engine.chartPng(chart, -73.18, 41.16, 14, 1600, 1200);
-```
-
-`Tile57` wraps the whole C API (bake, chart, compose, GPU scenes, style),
-one call per method. See the
-[WebAssembly docs](https://beetlebugorg.github.io/tile57/wasm) for the host
-contract and the full surface.
-
-## The pieces
-
-| Module | What it is |
-|---|---|
-| `tile57.mjs` | The engine wrapper over the wasm exports |
-| `wasi-shim.mjs` | A dependency-free WASI host with a writable in-memory file tree |
-| `gpu-renderer.mjs` | WebGPU over the engine's draw-ready scenes; live pan/zoom/rotate |
-| `engine-worker.mjs` | The engine in a Web Worker, one call per RPC message |
-| `bake-pool.mjs` | Parallel cell bakes across a pool of engine workers |
-| `chart-library.mjs` | Baked archives persisted in the browser (OPFS) |
-
-## Building the wasm
-
-The engine wasm is a build artifact, not committed:
+The package is not on npm. Build the engine in a checkout, with Zig 0.17.1:
 
 ```sh
-npm run build       # zig build wasm-engine + copy (needs Zig 0.17)
-npm run smoke       # bake + compose + render under node's WASI host
+git clone https://github.com/beetlebugorg/tile57.git
+cd tile57
+zig build wasm-engine -Doptimize=small
 ```
 
-## The style-only engine
+In an empty folder, get the engine and a sample chart:
 
-`tile57/style` is a much smaller module for front-ends that render baked
-tiles themselves: it turns S-52 mariner settings into a complete MapLibre
-style.json, client-side.
+```sh
+cp /path/to/tile57/zig-out/bin/tile57-engine.wasm .
+curl -fsSLO https://raw.githubusercontent.com/beetlebugorg/tile57/main/bindings/go/testdata/US5MD1MC.000
+```
+
+`chart.mjs`:
 
 ```js
-import { loadStyleEngine } from "tile57/style";
+import { readFileSync, writeFileSync } from "node:fs";
+import { createEngine } from "/path/to/tile57/bindings/js/index.mjs";
 
-const styleEngine = await loadStyleEngine();
-const style = styleEngine.buildStyle({ colorScheme: "dusk", safetyContour: 5 });
+const { engine, fs } = await createEngine("tile57-engine.wasm");
+
+// The engine reads files from its own file tree, below /enc.
+fs.add("US5MD1MC/US5MD1MC.000", readFileSync("US5MD1MC.000"));
+const chart = engine.chartOpenBytes(engine.bakeChartBytes("/enc/US5MD1MC/US5MD1MC.000"));
+
+// The harbor of Annapolis: longitude, latitude, zoom, width, height.
+writeFileSync("chart.png", engine.chartPng(chart, -76.48, 38.974, 15, 800, 600));
+engine.chartClose(chart);
 ```
 
-Types are in [`style.d.ts`](./style.d.ts); `examples/` shows it standalone
-and inside a MapLibre page.
+```sh
+node chart.mjs
+```
+
+The program writes `chart.png`. [WebAssembly](https://beetlebug.org/tile57/wasm/) has the same program as a web page, and the contract between the module and its host. [Use the bindings](https://beetlebug.org/tile57/guides/bindings/#javascript) explains the calls.
+
+## The modules
+
+| Module | Description |
+|---|---|
+| `index.mjs` | `createEngine`, and the exports of the other modules. |
+| `tile57.mjs` | The class `Tile57`, with one method for each call of the C API. |
+| `wasi-shim.mjs` | The host of the module: WASI with a file tree in memory. |
+| `engine-worker.mjs`, `worker-rpc.mjs` | The engine in a Web Worker. |
+| `bake-pool.mjs` | Bakes of many charts in a pool of workers. |
+| `chart-library.mjs` | Keeps the archives in the browser (OPFS). |
+| `gpu-renderer.mjs` | Draws the GPU scenes of the engine with WebGPU. |
+| `style.js` | The style engine alone. |
+
+## The style engine alone
+
+A page that draws tiles with MapLibre needs only the style. `style.js` makes it from the display settings. Its module `style-engine.wasm` is small, and it is in the repository.
+
+`style-demo.mjs`:
+
+```js
+import { loadStyleEngine } from "/path/to/tile57/bindings/js/style.js";
+
+const styles = await loadStyleEngine();
+const style = styles.generateStyle({ scheme: "dusk", safety_contour: 5 });
+console.log(style.version, style.layers.length > 100);
+```
+
+```console
+$ node style-demo.mjs
+8 true
+```
+
+[`style.d.ts`](style.d.ts) has each setting. The style has no address of your tiles. Set `style.sources.chart`, `style.sprite`, and `style.glyphs` before you give it to the map.
+
+## Tests
+
+In the checkout, after the build of the engine:
+
+```sh
+cd /path/to/tile57
+node bindings/js/engine-smoke.mjs bindings/go/testdata US5MD1MC.000
+```
 
 ## License
 
-MIT, per the [repository license](../../LICENSE). The engine embeds the IHO
-S-101 Portrayal Catalogue (© IHO). NOAA ENC charts are U.S. public domain and
-**not for navigation**.
+MIT, as the [repository](https://github.com/beetlebugorg/tile57/blob/main/LICENSE). The engine has the S-101 Portrayal Catalogue in it, with the copyright of the IHO.

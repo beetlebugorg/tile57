@@ -1,72 +1,101 @@
 # Use the C API
 
-The library `libtile57.a` has the whole engine behind a C ABI: the header [`include/tile57.h`](https://github.com/beetlebugorg/tile57/blob/main/include/tile57.h), with the prefix `tile57_`. The C API is a layer over the [Zig API](zig-api.md), and the two have the same shape: bake, then compose (or bake, then render).
+The library `libtile57.a` has the whole engine: it bakes charts, makes map tiles, and draws pictures. A program needs the library and one header, [`tile57.h`](https://github.com/beetlebugorg/tile57/blob/main/include/tile57.h). Each language that can call C can use it.
 
-The [API reference](https://beetlebug.org/tile57/reference/c-bake/) has each function. Choose the tab C of an entry for the C form. This page gives the rules that each function uses. [Use the C API in a C program](guides/c-program.md) builds a full program.
+[Use the C API in a C program](guides/c-program.md) is the tutorial: it gets the library, builds a full program, and explains the compiler errors. This page gives the rules that each function follows. The [API reference](https://beetlebug.org/tile57/reference/c-bake/) has each function, with the tab C for the C form.
 
-## Errors
+## The smallest program
 
-Each call that can fail gives a `tile57_status`. `TILE57_OK` (0) is success, and each other value is a failure with a cause. The call also takes an optional `tile57_error *` as its last argument. Give NULL, or a struct that you own, such as a local variable. On a failure, the call fills the struct with the status and a message. The struct needs no free.
+This program opens one baked archive and prints what it is. In an empty folder, bake the sample chart:
 
-The results come back through out-arguments. An out-argument is always set on return: the result on `TILE57_OK`, and NULL or 0 on a failure. A call that finds nothing does not fail. It gives `TILE57_OK` with NULL or 0.
-
-```c
-typedef enum {
-    TILE57_OK = 0,          /* success */
-    TILE57_ERR_BADARG,      /* a NULL or out-of-range argument */
-    TILE57_ERR_IO,          /* a file/directory could not be opened, read, or written */
-    TILE57_ERR_PARSE,       /* malformed input (S-57 chart, PMTiles, partition, JSON) */
-    TILE57_ERR_NOMEM,       /* an allocation failed */
-    TILE57_ERR_UNSUPPORTED, /* valid but unusable input */
-    TILE57_ERR_RENDER,      /* tile generation or rendering failed */
-    TILE57_ERR_INTERNAL,    /* an unexpected engine failure */
-} tile57_status;
-
-const char *tile57_status_str(tile57_status status);
-
-#define TILE57_ERROR_MSG_MAX 256
-typedef struct {
-    tile57_status status;
-    char message[TILE57_ERROR_MSG_MAX];  /* NUL-terminated; "" when no detail */
-} tile57_error;
+```sh
+curl -fsSLO https://raw.githubusercontent.com/beetlebugorg/tile57/main/bindings/go/testdata/US5MD1MC.000
+tile57 bake US5MD1MC.000 -o out
 ```
 
+`info.c`:
+
 ```c
-tile57_chart *chart = NULL;
-tile57_error err;
-if (tile57_chart_open("out/US5MD1MC/US5MD1MC.pmtiles", &chart, &err) != TILE57_OK) {
-    fprintf(stderr, "open failed: %s\n", err.message);
+#include <stdio.h>
+#include "tile57.h"
+
+int main(int argc, char **argv) {
+    tile57_chart *chart = NULL;
+    tile57_error err;
+    if (tile57_chart_open(argc > 1 ? argv[1] : "", &chart, &err) != TILE57_OK) {
+        fprintf(stderr, "%s: %s\n", tile57_status_str(err.status), err.message);
+        return 1;
+    }
+    tile57_info info;
+    tile57_chart_get_info(chart, &info);
+    printf("scale 1:%d, zoom %u to %u\n", info.native_scale, info.min_zoom, info.max_zoom);
+    printf("west %.3f, south %.3f, east %.3f, north %.3f\n",
+           info.west, info.south, info.east, info.north);
+    tile57_chart_close(chart);
+    return 0;
 }
 ```
 
-[`tile57_status_str`](https://beetlebug.org/tile57/reference/tile57_status_str/) gives a static text for a status.
+`TILE57` is the folder of the release ([Get the library](guides/c-program.md#get-the-library)):
 
-## Lifetime and threading
-
-> [!WARNING]
-> A handle has no lock. Do not call one handle from two threads at the same time. Different handles are independent.
-
-- A handle must stay open while another handle borrows it. A compositor borrows its charts, so close the compositor first, then the charts.
-- While a compositor serves, do not call its charts from other threads.
-- A chart that you open from a path maps its file. The file must stay in place while the chart is open.
-- A call copies its input bytes. You can free them after the call.
-- A call that gives bytes allocates `*out`. Free it with `tile57_free`.
-
-## Warmup and free
-
-```c
-void tile57_warmup(void);
-void tile57_free(void *ptr);
+```console
+$ cc -std=c11 -I "$TILE57/include" info.c "$TILE57/lib/libtile57.a" -lm -lpthread -o info
+$ ./info out/US5MD1MC/US5MD1MC.pmtiles
+scale 1:12000, zoom 0 to 16
+west -76.500, south 38.925, east -76.425, north 39.000
 ```
 
-[`tile57_warmup`](https://beetlebug.org/tile57/reference/tile57_warmup/) fills the global read-only tables of the process: the S-100 feature catalogue and the table of complex line styles. Call it one time on the main thread before you open or bake charts from worker threads. More calls have no effect.
+A wrong path gives a status and a message, and the program does not stop:
 
-[`tile57_free`](https://beetlebug.org/tile57/reference/tile57_free/) releases each buffer that the engine gives: a tile, a style, an array of SCAMIN values, or colour tables. Each buffer has its length before its first byte, so the pointer is enough.
+```console
+$ ./info missing.pmtiles 2>&1 || true
+I/O error: missing.pmtiles: not found
+```
 
-## The diagnostics header
+## The names
 
-[`include/tile57_diag.h`](https://github.com/beetlebugorg/tile57/blob/main/include/tile57_diag.h) has the self-tests of the embedded Lua and of the S-101 framework (`tile57_diag_*`). They are for the development of the engine, and they are not part of the API for a host.
+The first part of a name tells what the function works on:
+
+| Prefix | Description |
+|---|---|
+| `tile57_bake_` | Turn source charts into archives. |
+| `tile57_enc_` | Read source charts directly: the list of the charts, their features, and their updates. |
+| `tile57_chart_` | One open archive. |
+| `tile57_compose_` | Many archives as one map. |
+| `tile57_style_` | Make a MapLibre style. |
+
+A chart and a compositor have the same outputs: `tile`, `png`, `pdf`, `canvas`, `surface`, and `query`. `tile57_chart_png` draws one chart, and `tile57_compose_png` draws the whole set.
+
+## Errors
+
+Each call that can fail gives a `tile57_status`. `TILE57_OK` is 0. The last argument is a `tile57_error *`: give the address of a local variable to get the message, or NULL. The struct needs no free.
+
+- An out-argument is always set. On a failure it is NULL or 0.
+- When there is no result, such as a tile outside the charts, the call gives `TILE57_OK`, with NULL or 0 in the out-argument. Test the pointer before you use it.
+
+[Troubleshoot](guides/troubleshoot.md#c-status-codes) gives the cause of each status.
+
+## Memory
+
+- A call that gives bytes allocates them. Free them with `tile57_free`. The `free` of C stops the program.
+- A call copies its input bytes. You can free them after the call.
+- A chart that you open from a path maps its file. Do not move or change the file while the chart is open.
+- A compositor of `tile57_compose_open` borrows its charts. Close the compositor first, then the charts. A compositor of `tile57_compose_tree` owns its charts, so close only the compositor.
+
+## Threads
+
+> [!WARNING]
+> A handle has no lock. Do not call one handle from two threads at the same time.
+
+- Two handles are independent, with one exception: while a compositor works, do not call the charts that it borrows from another thread.
+- Call [`tile57_warmup`](https://beetlebug.org/tile57/reference/tile57_warmup/) one time on the main thread before other threads open or bake charts. It fills the read-only tables of the process.
+
+## The updates of a chart
+
+A producer corrects a chart with update files, `.001`, `.002`, and after, in the folder of the `.000` file. The bake and the `tile57_enc_*` calls that open a path apply them in order. When an update is missing or does not apply, the call continues with the chart at the update before it. To tell the user, ask for the report: [`tile57_enc_report`](https://beetlebug.org/tile57/reference/tile57_enc_report/) for a source chart, and [`tile57_chart_report`](https://beetlebug.org/tile57/reference/tile57_chart_report/) for an archive.
 
 ## Versions
 
-[`tile57_version`](https://beetlebug.org/tile57/reference/tile57_version/) gives the version of the library. The macros `TILE57_VERSION_MAJOR`, `TILE57_VERSION_MINOR`, and `TILE57_VERSION_PATCH` give the version of the header. The version is below 1.0, and the ABI can change.
+[`tile57_version`](https://beetlebug.org/tile57/reference/tile57_version/) gives the version of the library. The macros `TILE57_VERSION_MAJOR`, `TILE57_VERSION_MINOR`, and `TILE57_VERSION_PATCH` give the version of the header. The version is below 1.0, and the API can change between two releases. Use the header and the library of the same release.
+
+The header [`tile57_diag.h`](https://github.com/beetlebugorg/tile57/blob/main/include/tile57_diag.h) has self-tests for the development of the engine. It is not part of the API.

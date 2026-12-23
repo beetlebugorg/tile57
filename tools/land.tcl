@@ -100,15 +100,15 @@ namespace eval land {
     variable areas {
         engine {
             {src/** include/** shaders/** vendor/** tools/*.zig tools/*.json}
-            {test wasm go}
+            {test wasm go examples}
         }
         go {
             {bindings/go/**}
-            {test go}
+            {test go examples}
         }
         wasm {
             {bindings/js/** bindings/shared/** bindings/parity/** bindings/scripts/**}
-            {wasm js}
+            {wasm js examples}
         }
         release {
             {scripts/**}
@@ -116,7 +116,7 @@ namespace eval land {
         }
         docs {
             {docs/** site.fm}
-            {}
+            {examples}
         }
         tools {
             {tools/*.tcl tools/conformance/** tools/spec/test/spec-page-test.tcl scripts/conformance-pictures.tcl}
@@ -142,6 +142,7 @@ namespace eval land {
         wasm  {{} {"$ZIG" build wasm-engine}}
         js    {{node} {node bindings/js/demo/report-test.mjs}}
         go    {{go} {cd bindings/go && go test ./...}}
+        examples {{} {"$ZIG" build install && tclsh tools/docs-examples.tcl -zig "$ZIG"}}
         symbology {{} {"$ZIG" build symbology -Dsymbology-headless=true -- --headless --test tools/symbology/test}}
         symbology-web {{node} {"$ZIG" build symbology-web && node tools/symbology/test/web-smoke.mjs zig-out/symbology-web}}
         cross {{} {for t in x86_64-linux-gnu aarch64-linux-gnu x86_64-windows-gnu aarch64-windows-gnu; do "$ZIG" build -Dtarget=$t -Doptimize=fast --prefix .land-cross/$t || exit 1; done; rm -rf .land-cross}}

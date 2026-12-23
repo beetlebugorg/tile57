@@ -1,39 +1,56 @@
 # Use the bindings
 
-The repository has two bindings over the C API, in `bindings/`:
+A Go or JavaScript program can use the full engine: bake charts, make map tiles, draw pictures, and find the features under a point. This page has one full program for each language, which draws the harbor of Annapolis:
 
-| Binding | Folder | How it reaches the engine |
+![The harbor of Annapolis, drawn from the sample chart](../img/gen/annapolis-day.png)
+
+| Binding | How it works | Use it for |
 |---|---|---|
-| Go | `bindings/go` | cgo, with the static library `libtile57.a`. |
-| JavaScript | `bindings/js` | The full engine as WebAssembly (`tile57-engine.wasm`), in a browser or in Node.js. |
+| [Go](#go) | cgo, with the static library `libtile57.a` | Servers and tools. |
+| [JavaScript](#javascript) | The engine as WebAssembly | A browser, or Node.js with no native code. |
 
-Each binding has the same model as the C API: bake, open, compose, render, and pick. The folders `bindings/shared` and `bindings/parity` have Zig code that the bindings share and a test that compares them.
+Both are in the repository of tile57, and neither is a published package. You build the engine one time in a checkout, and your program points to the checkout. The functions have the names of the C API, so the [API reference](https://beetlebug.org/tile57/reference/c-bake/) describes them too.
+
+## Get the checkout
+
+You need Git and Zig 0.17.1 ([Build from source](../installation.md#build-from-source)):
+
+```sh
+git clone https://github.com/beetlebugorg/tile57.git
+```
+
+In the commands below, `/path/to/tile57` is the full path of this folder. `pwd` prints it.
 
 ## Go
 
-The Go binding calls the C API through cgo. It has no dependency outside the standard library of Go.
+You need Go 1.22 or later and a C compiler, because cgo links the library.
 
 ### Build the library
 
-The package links `zig-out/lib/libtile57.a` of the checkout (`tile57.lib` on Windows), so build it first. In a checkout of tile57:
+In the checkout:
 
 ```sh
-git submodule update --init --recursive
+cd /path/to/tile57
 zig build
 ```
 
+The build writes `zig-out/lib/libtile57.a` (`tile57.lib` on Windows). The binding finds it in the checkout.
+
 ### Make a module
 
-The package has no release tag. Point a `replace` line at the checkout:
+In an empty folder:
 
 ```sh
-mkdir chartdemo && cd chartdemo
+mkdir -p chartdemo/enc/US5MD1MC
+cd chartdemo/enc/US5MD1MC
+curl -fsSLO https://raw.githubusercontent.com/beetlebugorg/tile57/main/bindings/go/testdata/US5MD1MC.000
+cd ../..
 go mod init example.com/chartdemo
 go mod edit -require github.com/beetlebugorg/tile57/bindings/go@v0.0.0 \
     -replace github.com/beetlebugorg/tile57/bindings/go=/path/to/tile57/bindings/go
-mkdir -p enc/US5MD1MC
-cp /path/to/tile57/bindings/go/testdata/US5MD1MC.000 enc/US5MD1MC/
 ```
+
+The `replace` line gives the folder of the binding. Go cannot download the binding, because the library is not in the repository.
 
 ### Write the program
 
@@ -84,7 +101,7 @@ func main() {
 	if err := os.WriteFile("view.png", png, 0o644); err != nil {
 		log.Fatal(err)
 	}
-	fmt.Println("wrote view.png")
+	fmt.Println("view.png:", len(png), "bytes")
 }
 ```
 
@@ -95,13 +112,17 @@ $ go run . 2>/dev/null
 0.0.0-dev
 US5MD1MC 12000
 baked 1 charts
-tile 14/4711/6263: 102137 bytes, owned true
-wrote view.png
+tile 14/4711/6263: 114625 bytes, owned true
+view.png: 299605 bytes
 ```
 
-The engine writes progress lines to standard error. The `2>/dev/null` hides them.
+The engine writes progress lines to standard error, and `2>/dev/null` hides them. When a call fails, leave it out.
 
-The package has these groups of functions:
+- `BakeTree` has the input folder, the output folder, the count of threads, and a progress function, which can be nil. A second run bakes only the charts that changed.
+- `Tile` gives the tile and `owned`. An empty tile with `owned` false is a place where no chart is.
+- `PNG` has the longitude, the latitude, the zoom, the width, the height, and the display settings.
+
+### The functions
 
 | Group | Functions |
 |---|---|
@@ -112,23 +133,26 @@ The package has these groups of functions:
 | Style | `Style`, `StyleTemplate`, `BuildStyle`, `StyleDiff`, `MarinerDefaults` |
 | Inspect | `Charts`, `Features`, `CatalogEntries`, `PMTilesMetadata` |
 
-A `*ComposeSource` has a lock, so many goroutines can call it. The calls of one compositor run one at a time. [Serve tiles to a web map](web-map.md) uses the Go binding in an HTTP server.
+A `*Source` and a `*ComposeSource` have a lock, so many goroutines can call one handle. Its calls run one at a time. Call `Close` when you are done. [Serve tiles to a web map](web-map.md) uses the binding in an HTTP server.
 
 ## JavaScript
 
-The JavaScript binding runs the full engine as WebAssembly, with a WASI host in JavaScript and a file tree in memory. The same module runs in a browser and in Node.js. The [live demo](https://beetlebug.org/tile57/demo/) uses it.
-
 ### Build the engine
 
+In the checkout:
+
 ```sh
+cd /path/to/tile57
 zig build wasm-engine -Doptimize=small
 ```
 
-The build writes `zig-out/bin/tile57-engine.wasm`.
+The build writes `zig-out/bin/tile57-engine.wasm`, about 6.6 MB. It can take some minutes.
 
 ### Write the program
 
-`bake.mjs`, for Node.js:
+This program is for Node.js 22 or later. [WebAssembly](../wasm.md) has the same program as a web page.
+
+`bake.mjs`:
 
 ```js
 import { readFileSync, writeFileSync } from "node:fs";
@@ -161,16 +185,23 @@ engine.chartClose(chart);
 
 ### Run it
 
+In the folder of `bake.mjs`:
+
 ```console
 $ cp /path/to/tile57/zig-out/bin/tile57-engine.wasm .
+$ curl -fsSLO https://raw.githubusercontent.com/beetlebugorg/tile57/main/bindings/go/testdata/US5MD1MC.000
 $ node bake.mjs 2>/dev/null
 tile57 0.0.0-dev
-archive: 1407491 bytes
-dusk.png: 169624 bytes
+archive: 1567720 bytes
+dusk.png: 172169 bytes
 BOYLAT Lake Ogleton Buoy 7
 ```
 
-The class `Tile57` (`bindings/js/tile57.mjs`) has one method for each call of the C API. The other modules of the package are for a browser application:
+- The engine cannot see the files of the disk. `fs.add` copies a file into its own file tree, below `/enc`.
+- A chart, an archive, and a compositor are numbers. JavaScript does not free them: call `chartClose` and `composeClose`.
+- `pick` gives the features under a point. `cls` is the S-57 class, and `s57` has the attributes.
+
+### The modules
 
 | Module | Description |
 |---|---|
@@ -180,4 +211,12 @@ The class `Tile57` (`bindings/js/tile57.mjs`) has one method for each call of th
 | `gpu-renderer.mjs` | Draws the GPU scenes of the engine with WebGPU. |
 | `style.js` | A small module that makes MapLibre styles from the mariner settings, for a page that draws with MapLibre. |
 
-[WebAssembly](../wasm.md) gives the details of the host.
+## When it does not work
+
+| Fault | Fix |
+|---|---|
+| Go: `cannot find -ltile57`, or `libtile57.a: No such file` | Run `zig build` in the checkout. |
+| Go: `build constraints exclude all Go files`, or `undefined: tile57.Version` | cgo is off. Install a C compiler, and set `CGO_ENABLED=1`. |
+| Go: `module github.com/beetlebugorg/tile57/bindings/go: ... not found` | The `replace` line is missing, or its path is wrong. It ends in `/bindings/go`. |
+| Node.js: `Cannot find module '/path/to/tile57/...'` | Write the path of your checkout in the `import` line. |
+| Node.js: `ENOENT: no such file or directory, open 'tile57-engine.wasm'` | Copy the engine to the folder where you run `node`. |
