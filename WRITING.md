@@ -4,6 +4,21 @@ These rules apply to commit messages, code comments, issues, and the docs (`READ
 
 Say what changed and why. Leave out summaries of the work, reflection on it, and statements of its significance.
 
+## Write for a reader who was not there
+
+A title, a message, an issue, or a page must make sense to a person who has not seen the work. This comes before every other rule here. When a short sentence is not clear, write a longer one.
+
+- **A title says what was wrong or what is new, and where.** A person who reads only the title knows what changed.
+- **Name a thing as a user knows it.** The name of a function or of a test goes in the body.
+- **Do not hide the subject behind a small verb.** Titles that start with Give, Take, Put, Keep, or Let often say nothing. Fix, Add, Remove, Show, and Speed up say more.
+- **Before you publish, read the title alone.** If it is a riddle, write it again.
+
+| Not clear | Clear |
+|---|---|
+| Take a buoy for the Lab test of a changed picture | Fix a Lab test that no longer saw the picture change |
+| Give the handle of a gone widget to the next one | Reuse the handles of deleted widgets, so that long runs do not stop |
+| Show the press of a tap between two steps | Fix quick taps that a game missed |
+
 ## Avoid these constructions
 
 - Reversals: "Pinned, not changed." State the thing and drop the contrast.
