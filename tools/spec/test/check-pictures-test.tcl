@@ -64,18 +64,13 @@ set b [lossy 640 480 "another picture"]
 in [list 00000001.webp $a 00000002.webp $b 00000003.webp $a]
 like "pack" [pack] {0 {check-pictures: 3 checks, 2 pictures, * bytes}}
 is "check" [run check] {0 {check-pictures: 3 of 4 checks have a picture}}
-set list [pictures::slurp $tmp/site/pictures.txt 0]
-set text [pictures::slurp $tmp/site/results.json 0]
-lassign [pictures::results $text] -> checks
-is "equal pictures are one" [expr {[dict get $checks 00000001] eq [dict get $checks 00000003] && [dict get $checks 00000001] ne [dict get $checks 00000002]}] 1
-is "a check with none" [dict get $checks 00000004] ""
-is "the rest of a line stays" [regsub -all {, "picture": "[0-9a-f]{16}"} $text {}] [results; pictures::slurp $tmp/site/results.json 0]
-pictures::spit $tmp/site/results.json $text 0
-file mkdir $tmp/site/check
-pictures::spit $tmp/site/check/0123456789abcdef.webp old
-like "fetch" [run fetch -from $tar] {0 {check-pictures: 2 pictures in *}}
-is "the files" [lsort [glob -tails -directory $tmp/site/check *]] [lsort [list [dict get $checks 00000001].webp [dict get $checks 00000002].webp]]
-is "the bytes" [expr {[pictures::slurp $tmp/site/check/[dict get $checks 00000002].webp] eq $b}] 1
+set of [pictures::byCheck [pictures::parse [pictures::slurp $tmp/site/pictures.txt 0]]]
+is "equal pictures are one" [expr {[dict get $of 00000001] eq [dict get $of 00000003] && [dict get $of 00000001] ne [dict get $of 00000002]}] 1
+file mkdir $tmp/site/shots
+pictures::spit $tmp/site/shots/00000004.webp old
+like "fetch" [run fetch -from $tar] {0 {check-pictures: the pictures of 3 checks in *}}
+is "the files" [lsort [glob -tails -directory $tmp/site/shots *]] {00000001.webp 00000002.webp 00000003.webp}
+is "the bytes" [list [expr {[pictures::slurp $tmp/site/shots/00000002.webp] eq $b}] [expr {[pictures::slurp $tmp/site/shots/00000003.webp] eq $a}]] {1 1}
 if {[auto_execok tar] ne "" && $tcl_platform(platform) ne "windows"} {
     is "tar reads the archive" [llength [exec tar tf $tar]] 2
 }
@@ -93,14 +88,42 @@ proc broken {name file from to want} {
     like $name [run check] [list 1 $want]
     pictures::spit $::tmp/site/$file $keep 0
 }
-broken "a picture that is not in the list" results.json {"Four", "result": "pass"} {"Four", "result": "pass", "picture": "0123456789abcdef"} {*00000004*none for it}
-broken "a picture that the results do not have" results.json {(00000003[^\n]*), "picture": "[0-9a-f]+"} {\1} {*for 00000003, and results.json has none*}
-broken "another picture" results.json {"picture": "[0-9a-f]+"} {"picture": "0123456789abcdef"} {*and pictures.txt has *}
+broken "a check that is not there" pictures.txt "00000003" "0000000f" {*0000000f, and results.json*}
+broken "two pictures of a check" pictures.txt "00000002" "00000001" {*two pictures for the check 00000001}
 broken "a run with no new pictures" results.json "$commit" [string repeat cd 20] {*make them again*}
 broken "a line that is not one" pictures.txt "size 640" "size x" {*the line*}
-file rename $tmp/site/pictures.txt $tmp/keep
-like "no list" [run check] {1 {*3 checks have a picture, and there is no pictures.txt}}
-file rename $tmp/keep $tmp/site/pictures.txt
+
+# ---- A check that loses its picture --------------------------------------
+set whole [pictures::slurp $tmp/site/pictures.txt 0]
+in [list 00000001.webp $a]
+like "a lost picture" [pack] {1 {*2 checks had a picture and have none now: 00000002 00000003*}}
+like "a lost picture that is right" [run pack $tmp/in -commit $commit -out $tmp/out -lost ok] {0 *}
+is "the list names it" [dict get [pictures::parse [pictures::slurp $tmp/site/pictures.txt 0]] lost] {00000002 00000003}
+is "check with lost pictures" [run check] {0 {check-pictures: 1 of 4 checks have a picture}}
+like "it stays lost" [pack] {1 {*2 checks had a picture*}}
+in [list 00000001.webp $a 00000002.webp $b 00000003.webp $a]
+like "the pictures are back" [pack] {0 *}
+is "the list is the first one again" [pictures::slurp $tmp/site/pictures.txt 0] $whole
+# The list of the base is in a repository of its own.
+file mkdir $tmp/repo/tools $tmp/repo/docs/static
+file copy $tool $tmp/repo/tools
+file copy $tmp/site $tmp/repo/docs/static/conformance
+proc git {args} {exec git -C $::tmp/repo -c user.name=t -c user.email=t@example.com {*}$args}
+proc land {} {
+    set code [catch {exec [info nameofexecutable] $::tmp/repo/tools/check-pictures.tcl check -base base 2>@1} out]
+    return [list $code [lindex [split $out \n] 0]]
+}
+git init -q
+git add -A
+git commit -q -m base
+git tag base
+is "a land with the same list" [land] {0 {check-pictures: 3 of 4 checks have a picture}}
+set list $tmp/repo/docs/static/conformance/pictures.txt
+set keep [pictures::slurp $list 0]
+pictures::spit $list [string map {" 00000003" ""} $keep] 0
+like "a land that loses a picture" [land] {1 {*1 checks lost their picture, and pictures.txt does not say so: 00000003}}
+file delete $list
+like "a land with no list" [land] {1 {*pictures.txt is on base and not here}}
 
 # ---- What stops fetch ----------------------------------------------------
 pictures::spit $tmp/other.tar [string replace $first 600 600 X]
@@ -116,6 +139,7 @@ foreach {name change} {
 # ---- What stops pack -----------------------------------------------------
 set exif [part EXIF "the name of a chart"]
 set good [part VP8L [string range $a 20 end]]
+file delete $tmp/site/pictures.txt
 foreach {name files want} [list \
     "a name with no ID" [list US5XX1XX.webp $a] {*is not ID.webp} \
     "a script" [list 00000001.webp $a case.tcl x] {*is not ID.webp} \
@@ -125,6 +149,7 @@ foreach {name files want} [list \
     "the flag of XMP" [list 00000001.webp [riff [part VP8X [binary format cx9 4]]$good]] {*a color profile, EXIF, XMP*} \
     "bytes after the end" [list 00000001.webp ${a}US5XX1XX] {*bytes after its end*} \
     "two sizes" [list 00000001.webp $a 00000002.webp [picture 640 481 x]] {*has the size 640x481*} \
+    "a shape that the page does not have" [list 00000001.webp [picture 640 400 x]] {*4 to 3} \
     "a large picture" [list 00000001.webp [picture 1600 1200 x]] {*at most 1000*} \
     "no file" {} {*has no file} \
 ] {
