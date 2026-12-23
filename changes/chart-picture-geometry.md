@@ -1,0 +1,2 @@
+<!-- area: Speed -->
+- **A picture of a chart that is not baked draws about seven times faster, with the same pixels.** A picture has many tiles, and each tile made the geometry of every feature of the chart again. Now all tiles use the geometry that the chart keeps from its opening. The text picture and a pick on a picture use it too. The many small shapes of a chart also take less time. In the web build, a picture of 3000 by 1200 pixels at zoom 14 went from 4.2 to 0.6 seconds.

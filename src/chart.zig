@@ -3048,15 +3048,7 @@ pub const Chart = struct {
                 return surf.endScene(gpa) catch error.TileGen;
             },
             .cell => |*cb| {
-                const one = [_]scene.CellRef{.{
-                    .cell = &cb.cell,
-                    .portrayal = cb.portrayal,
-                    .portrayal_plain = cb.portrayal_plain,
-                    .portrayal_simplified = cb.portrayal_simplified,
-                    .portrayal_lights = cb.portrayal_lights,
-                    .dangers = cb.dangers,
-                    .portrayal_national = cb.portrayal_national,
-                }};
+                const one = [_]scene.CellRef{cellRef(cb)};
                 return scene.generateView(&ps, a, gpa, &one, lon, lat, zoom, self.pick_attrs) catch error.TileGen;
             },
             // Baked tiles only: a multi-cell live view render would re-implement
@@ -3636,15 +3628,10 @@ pub const Chart = struct {
                     const one = [_]scene.CellRef{if (opts.view) |v| .{
                         .cell = &cb2.cell,
                         .portrayal = v.streams,
-                    } else .{
-                        .cell = &cb2.cell,
-                        .portrayal = cb2.portrayal,
-                        .portrayal_plain = cb2.portrayal_plain,
-                        .portrayal_simplified = cb2.portrayal_simplified,
-                        .portrayal_lights = cb2.portrayal_lights,
-                        .dangers = cb2.dangers,
-                        .portrayal_national = cb2.portrayal_national,
-                    }};
+                        .geo = cb2.geo,
+                        .geo_world = cb2.geo_world,
+                        .feat_bbox = cb2.feat_bbox,
+                    } else cellRef(cb2)};
                     scene.appendTile(surf, a, &one, z, qt.tx, qt.ty, self.pick_attrs) catch continue;
                 },
                 .cells => return,
@@ -3692,15 +3679,7 @@ pub const Chart = struct {
                 return surf.endScene(gpa) catch error.TileGen;
             },
             .cell => |*cb| {
-                const one = [_]scene.CellRef{.{
-                    .cell = &cb.cell,
-                    .portrayal = cb.portrayal,
-                    .portrayal_plain = cb.portrayal_plain,
-                    .portrayal_simplified = cb.portrayal_simplified,
-                    .portrayal_lights = cb.portrayal_lights,
-                    .dangers = cb.dangers,
-                    .portrayal_national = cb.portrayal_national,
-                }};
+                const one = [_]scene.CellRef{cellRef(cb)};
                 return scene.generateView(&as, a, gpa, &one, lon, lat, zoom, self.pick_attrs) catch error.TileGen;
             },
             // Baked tiles only: a multi-cell live view render would re-implement
