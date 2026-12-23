@@ -473,6 +473,13 @@ fn isDangerCode(code: []const u8) bool {
 /// value of 0.1 m or less, so the danger is shoaler than the safety contour. The
 /// exception is a non-dangerous wreck, which has at least 20.1 m of water over it.
 /// (S-52 has 0.01 m where S-101 has 0.1 m. S-101 depths have steps of 0.1 m.)
+///
+/// This function is the one place that decides for an S-57 chart. The catalogue has its
+/// own copy of the rule (DEPVAL02.lua), which runs only for a danger with no
+/// defaultClearanceDepth. An S-57 chart has no such danger. The copy differs in two
+/// points, and each makes a danger less visible: it takes the deepest depth area below
+/// the danger as its depth, and it gives no depth to a danger that is always dry
+/// (WATLEV 1 or 2), which then has no alert and leaves the display base.
 fn defaultClearanceDepth(code: []const u8, f: s57.Feature, least_depth: ?f64) f64 {
     const watlev = firstListVal(attrTrim(f, s57.ATTR_WATLEV));
     const expsou = firstListVal(attrTrim(f, s57.ATTR_EXPSOU));

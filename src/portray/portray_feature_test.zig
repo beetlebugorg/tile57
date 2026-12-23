@@ -991,3 +991,150 @@ test "a danger over water of unknown depth is an isolated danger with each safet
         try std.testing.expectEqual(2, baked[control].choice.water.?);
     }
 }
+
+test "a submarine cable that is out of use has the line of a disused cable" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // STATUS is a list, and 4 is "not in use". The category does not matter then.
+    const rows = [_]struct { catcbl: []const u8, status: []const u8, line: []const u8 }{
+        .{ .catcbl = "1", .status = "4", .line = "CBLSUB08" },
+        .{ .catcbl = "4", .status = "4", .line = "CBLSUB08" },
+        .{ .catcbl = "6", .status = "4", .line = "CBLSUB08" },
+        .{ .catcbl = "1", .status = "1,4", .line = "CBLSUB08" },
+        .{ .catcbl = "1", .status = "1", .line = "CBLSUB06" },
+        .{ .catcbl = "4", .status = "1", .line = "CBLSUB07" },
+    };
+    for (rows) |row| {
+        const stream = try streamOf(a, "CBLSUB", .line, &.{ .{ "CATCBL", row.catcbl }, .{ "STATUS", row.status } });
+        errdefer std.debug.print("CATCBL {s} STATUS {s}: {s}\n", .{ row.catcbl, row.status, stream });
+        try std.testing.expect(has(stream, try std.fmt.allocPrint(a, "ViewingGroup:34070;DrawingPriority:9;LineInstruction:{s}", .{row.line})));
+        try std.testing.expect(!has(stream, "QUESMRK1"));
+    }
+}
+
+test "a cable area for telephone or telegraph cables has the symbol of each cable area" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // CableArea.lua has the symbol CBLARE52A for telecommunications (10), and compares the
+    // list categoryOfCable with a number, so the symbol never draws. This test fails when a
+    // later release of the catalogue has the fix.
+    for ([_][]const u8{ "1", "4", "5" }) |catcbl| {
+        const stream = try streamOf(a, "CBLARE", .area, &.{.{ "CATCBL", catcbl }});
+        try std.testing.expect(has(stream, "PointInstruction:CBLARE51;"));
+    }
+}
+
+test "the clearance text of an overhead cable has the viewing group 15110" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // 11 is the group of important text. 15110 is in Display Base, as the cable (12210) is.
+    const fixed = try streamOf(a, "CBLOHD", .line, &.{.{ "VERCLR", "45" }});
+    try std.testing.expect(has(fixed, "ViewingGroup:11,15110;DrawingPriority:24;TextInstruction:clr 45.0"));
+    const safe = try streamOf(a, "CBLOHD", .line, &.{.{ "VERCSA", "38.5" }});
+    try std.testing.expect(has(safe, "ViewingGroup:11,15110;DrawingPriority:24;TextInstruction:sf clr 38.5"));
+}
+
+test "the text of a light names each of its categories" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const rows = [_]struct { attrs: []const [2][]const u8, text: []const u8 }{
+        // Aeronautical (5) has a text, and leading (4) has none.
+        .{ .attrs = &.{ .{ "CATLIT", "4,5" }, .{ "COLOUR", "1" }, .{ "LITCHR", "2" } }, .text = "Aero Fl W" },
+        .{ .attrs = &.{ .{ "CATLIT", "5" }, .{ "COLOUR", "1" }, .{ "LITCHR", "2" } }, .text = "Aero Fl W" },
+        // LITDSN02 has "Dir " for a directional light (1), but the S-101 Feature Catalogue
+        // has no value 1, so no S-101 light has it.
+        .{ .attrs = &.{ .{ "CATLIT", "1,5" }, .{ "ORIENT", "90" }, .{ "COLOUR", "1" }, .{ "LITCHR", "2" } }, .text = "Aero Fl W" },
+        .{ .attrs = &.{ .{ "CATLIT", "4" }, .{ "COLOUR", "1" }, .{ "LITCHR", "2" } }, .text = "Fl W" },
+        .{ .attrs = &.{ .{ "COLOUR", "1" }, .{ "LITCHR", "2" } }, .text = "Fl W" },
+    };
+    for (rows) |row| {
+        const r = try lightsAtOnePoint(a, &.{row.attrs});
+        const f = r.features[0];
+        errdefer std.debug.print("want {s}: {s}\n", .{ row.text, f.instructions orelse "-" });
+        try std.testing.expect(try draws(f, try std.fmt.allocPrint(a, "TextInstruction:{s}", .{row.text})));
+    }
+}
+
+test "the preferred language can be a list, and the first language with a name wins" {
+    portray.setQuiet(true);
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var b = try write.Builder.init(a, .{ .dsnm = "TEST07.000", .isdt = "20261222", .params = .{ .cscl = 12000 } });
+    // OBJNAM is the name in English, and NOBJNM has the language "und".
+    _ = try b.point(try b.objectCode("BOYSPP"), .{ .lon = -76.47, .lat = 38.95 }, &.{
+        .{ .code = try b.attributeCode("BOYSHP"), .value = "4" },
+        .{ .code = try b.attributeCode("OBJNAM"), .value = "South" },
+        .{ .code = try b.attributeCode("NOBJNM"), .value = "Zuid" },
+    });
+    for ([_][:0]const u8{ "eng", "und", "nld,und,eng", "nld, eng,und", "nld" }, [_][]const u8{ "South", "Zuid", "Zuid", "South", "South" }) |languages, name| {
+        const r = try portray.feature(a, b.cell(), .{ .preferred_language = languages }, .{});
+        errdefer std.debug.print("{s}: {s}\n", .{ languages, r.features[0].instructions orelse "-" });
+        try std.testing.expect(std.mem.endsWith(u8, (try only(r.features[0].items, .text)).id, name));
+    }
+}
+
+test "the top of a slope that is in the water is in Display Other" {
+    portray.setQuiet(true);
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // Display Other is each group from 30000 on. The slope on land has 32010.
+    for ([_][]const u8{ "DEPARE", "LNDARE" }, [_][]const u8{ "ViewingGroup:33020;", "ViewingGroup:32010;" }) |ground, group| {
+        var b = try write.Builder.init(a, .{ .dsnm = "TEST08.000", .isdt = "20261222", .params = .{ .cscl = 12000 } });
+        _ = try b.area(try b.objectCode(ground), &.{&.{
+            .{ .lon = -76.48, .lat = 38.94 }, .{ .lon = -76.46, .lat = 38.94 }, .{ .lon = -76.46, .lat = 38.96 },
+            .{ .lon = -76.48, .lat = 38.96 }, .{ .lon = -76.48, .lat = 38.94 },
+        }}, &.{});
+        _ = try b.line(try b.objectCode("SLOTOP"), &.{ .{ .lon = -76.475, .lat = 38.95 }, .{ .lon = -76.47, .lat = 38.95 }, .{ .lon = -76.465, .lat = 38.95 } }, &.{});
+        const f = (try portray.feature(a, b.cell(), .{}, .{})).features[1];
+        errdefer std.debug.print("{s}: {s}\n", .{ ground, f.instructions orelse "-" });
+        try std.testing.expect(try draws(f, group));
+        try std.testing.expectEqual(std.mem.eql(u8, ground, "DEPARE"), try draws(f, "LineInstruction:CLIFFSUB2"));
+    }
+}
+
+test "a danger of an S-101 chart with no depth attribute gets its depth from the rules" {
+    portray.setQuiet(true);
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // The converter gives each danger of an S-57 chart a defaultClearanceDepth, so DEPVAL02
+    // runs only for an S-101 chart that has none. S-101 DCEG 30.1 does not permit such a chart.
+    var b = try write.Builder.init(a, .{ .dsnm = "TEST09.000", .isdt = "20261222", .params = .{ .cscl = 12000 } });
+    _ = try b.point(try b.objectCode("WRECKS"), .{ .lon = -76.47, .lat = 38.95 }, &.{});
+    const cell = try s57.parseCell(a, try b.write(a, null));
+    const rows = [_]struct { code: []const u8, watlev: []const u8, category: ?[]const u8 = null, exposition: []const u8 = "", danger: bool }{
+        .{ .code = "Obstruction", .watlev = "3", .danger = true },
+        .{ .code = "Obstruction", .watlev = "3", .exposition = "1", .danger = false }, // in 100 m of water
+        .{ .code = "UnderwaterAwashRock", .watlev = "5", .danger = true },
+        .{ .code = "Wreck", .watlev = "3", .category = "2", .danger = true },
+        .{ .code = "Wreck", .watlev = "4", .danger = true },
+        .{ .code = "Wreck", .watlev = "3", .category = "1", .danger = false }, // 34 m over it
+    };
+    for (rows) |row| {
+        var simple = std.ArrayList(@typeInfo(@FieldType(@FieldType(portray.Adapted, "root"), "simple")).pointer.child).empty;
+        try simple.append(a, .{ .name = "waterLevelEffect", .value = row.watlev });
+        try simple.append(a, .{ .name = "surroundingDepth", .value = "100" });
+        if (row.category) |c| try simple.append(a, .{ .name = "categoryOfWreck", .value = c });
+        if (row.exposition.len > 0) try simple.append(a, .{ .name = "expositionOfSounding", .value = row.exposition });
+        const adapted = [_]portray.Adapted{.{
+            .feature_index = 0,
+            .code = row.code,
+            .primitive = "Point",
+            .root = .{ .simple = simple.items },
+            .points = &.{.{ -76.47, 38.95, 0 }},
+        }};
+        const stream = (try portray.portrayCellWithAdapted(a, &cell, &adapted, "", .{ .safety_contour = 30 }))[0];
+        errdefer std.debug.print("{s} {s}: {s}\n", .{ row.code, row.watlev, stream orelse "-" });
+        try std.testing.expect(!has(stream, "QUESMRK1"));
+        try std.testing.expectEqual(row.danger, has(stream, "PointInstruction:ISODGR01"));
+        // The bake has no depth to compare, so no setting of the mariner hides the danger.
+        const baked = try portray.portrayCellVariantsAdapted(a, &cell, &adapted, "");
+        try std.testing.expect(baked.dangers.?[0] == .unknown);
+    }
+}
