@@ -768,3 +768,120 @@ test "portray.marinerContext gives the settings of the mariner to the rules" {
     try testing.expect(c.simplified_symbols and c.plain_boundaries and !c.four_shades and c.full_light_lines);
     try testing.expectEqualStrings("fra", c.preferred_language);
 }
+
+/// One drawing of a tile, in paint order.
+const Drawn = struct {
+    kind: enum { fill, pattern, line, symbol, text },
+    class: []const u8,
+    /// The symbol, the pattern, or the text. Empty for a fill and a line.
+    name: []const u8,
+    priority: i32,
+    dashed: bool = false,
+};
+
+const Recorder = struct {
+    a: std.mem.Allocator,
+    list: std.ArrayList(Drawn) = .empty,
+
+    fn add(ctx: ?*anyopaque, f: *const V.CFeature, d: Drawn) void {
+        const self: *Recorder = @ptrCast(@alignCast(ctx.?));
+        var out = d;
+        out.class = self.a.dupe(u8, std.mem.span(f.cls)) catch unreachable;
+        out.name = self.a.dupe(u8, d.name) catch unreachable;
+        out.priority = f.display_priority;
+        self.list.append(self.a, out) catch unreachable;
+    }
+    fn fill(ctx: ?*anyopaque, f: *const V.CFeature, _: *const V.CWorldRings, _: V.CColor, _: c_int) callconv(.c) void {
+        add(ctx, f, .{ .kind = .fill, .class = "", .name = "", .priority = 0 });
+    }
+    fn stroke(ctx: ?*anyopaque, f: *const V.CFeature, _: *const V.CWorldRings, _: f32, on: f32, _: f32, _: V.CColor) callconv(.c) void {
+        add(ctx, f, .{ .kind = .line, .class = "", .name = "", .priority = 0, .dashed = on > 0 });
+    }
+    fn outline(_: ?*anyopaque, _: *const V.CFeature, _: V.CWorldPt, _: *const V.CLocalRings, _: V.CColor, _: c_int, _: f32, _: V.CRotAlign) callconv(.c) void {}
+    fn glyphs(_: ?*anyopaque, _: *const V.CFeature, _: V.CWorldPt, _: *const V.CLocalRings, _: V.CColor, _: V.CColor, _: f32, _: V.CRotAlign, _: i32) callconv(.c) void {}
+    fn sprite(ctx: ?*anyopaque, f: *const V.CFeature, name: [*]const u8, len: usize, _: V.CWorldPt, _: f32, _: V.CRotAlign, _: f32, _: f32) callconv(.c) void {
+        add(ctx, f, .{ .kind = .symbol, .class = "", .name = name[0..len], .priority = 0 });
+    }
+    fn pattern(ctx: ?*anyopaque, f: *const V.CFeature, name: [*]const u8, len: usize, _: *const V.CWorldRings) callconv(.c) void {
+        add(ctx, f, .{ .kind = .pattern, .class = "", .name = name[0..len], .priority = 0 });
+    }
+    fn string(ctx: ?*anyopaque, f: *const V.CFeature, _: V.CWorldPt, _: f32, _: f32, s: [*]const u8, len: usize, _: f32, _: f32, _: V.CRotAlign, _: V.CColor, _: V.CColor, _: i32, _: i32) callconv(.c) void {
+        add(ctx, f, .{ .kind = .text, .class = "", .name = s[0..len], .priority = 0 });
+    }
+
+    /// The place in the paint order of the first drawing of `class` with this
+    /// kind and name, or null.
+    fn find(self: *const Recorder, class: []const u8, kind: @FieldType(Drawn, "kind"), name: []const u8) ?usize {
+        for (self.list.items, 0..) |d, i| {
+            if (d.kind == kind and std.mem.eql(u8, d.class, class) and std.mem.eql(u8, d.name, name)) return i;
+        }
+        return null;
+    }
+};
+
+/// The drawings of a small baked chart: a depth area of 0 to 5 m, and on it one
+/// object of each case below. The safety contour is 10 m.
+fn drawnOnShallowWater(arena: std.mem.Allocator, mariner: tile57.render.resolve.Settings) !Recorder {
+    const Pt = tile57.enc.Point;
+    const Attr = tile57.enc.Attr;
+    const box = struct {
+        fn at(x: f64, y: f64, w: f64) [5]Pt {
+            const l = 10.005 + x * 0.001;
+            const b = 50.004 + y * 0.001;
+            const d = w * 0.001;
+            return .{ .{ .lon = l, .lat = b }, .{ .lon = l + d, .lat = b }, .{ .lon = l + d, .lat = b + d }, .{ .lon = l, .lat = b + d }, .{ .lon = l, .lat = b } };
+        }
+    }.at;
+    var b = try tile57.enc.Builder.init(arena, .{ .dsnm = "PRIO01.000", .params = .{ .cscl = 12000 } });
+    // The zone is before the depth area: the order of the file does not count.
+    _ = try b.area(try b.objectCode("EXEZNE"), &.{&box(0, 0, 1)}, &.{});
+    // SQUARE has no S-101 class, and M_HOPA is a meta object with none.
+    const SQUARE: u16 = 131;
+    _ = try b.area(SQUARE, &.{&box(1.2, 0, 1)}, &.{});
+    _ = try b.line(SQUARE, &.{ .{ .lon = 10.0075, .lat = 50.004 }, .{ .lon = 10.0085, .lat = 50.004 } }, &.{});
+    _ = try b.area(try b.objectCode("M_HOPA"), &.{&box(0.2, 0.2, 2)}, &.{});
+    _ = try b.area(try b.objectCode("M_NSYS"), &.{&box(0, 1.2, 1)}, &.{
+        Attr{ .code = try b.attributeCode("MARSYS"), .value = "2" },
+        Attr{ .code = try b.attributeCode("ORIENT"), .value = "45" },
+    });
+    _ = try b.area(try b.objectCode("M_NSYS"), &.{&box(1.2, 1.2, 1)}, &.{Attr{ .code = try b.attributeCode("MARSYS"), .value = "1" }});
+    _ = try b.point(try b.objectCode("NEWOBJ"), .{ .lon = 10.0082, .lat = 50.0055 }, &.{
+        Attr{ .code = try b.attributeCode("SYMINS"), .value = "SY(BRTHNO01);SY(BCNCAR01);TX('V-AIS',3,2,2,'15110',2,0,CHMGD,11)" },
+    });
+    for ([_][]const u8{ "DEPARE", "M_COVR" }) |class| _ = try b.area(try b.objectCode(class), &.{&box(-1, -1, 6)}, if (class[0] == 'D') &.{
+        Attr{ .code = try b.attributeCode("DRVAL1"), .value = "0" },
+        Attr{ .code = try b.attributeCode("DRVAL2"), .value = "5" },
+    } else &.{Attr{ .code = try b.attributeCode("CATCOV"), .value = "1" }});
+    const io = testIo();
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try std.fs.path.join(arena, &.{ try tmpPath(arena, &tmp), "PRIO01.000" });
+    try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = path, .data = try b.write(arena, null) });
+    const pm = (try tile57.bake.chartBytes(path, null)) orelse return error.NoArchive;
+    defer tile57.freeBytes(pm);
+    var r = try tile57.pmtiles.Reader.init(arena, pm);
+    const z = 14;
+    const n: f64 = 1 << z;
+    const at = tile57.tile.lonLatToWorld(10.0062, 50.0052);
+    const x: u32 = @intFromFloat(at[0] * n);
+    const y: u32 = @intFromFloat(at[1] * n);
+    const tile = (try r.getTile(arena, z, x, y)) orelse return error.NoTile;
+
+    var rec = Recorder{ .a = arena };
+    var settings = mariner;
+    settings.safety_contour = 10;
+    settings.display_other = true;
+    const cb = V.CSurface{ .ctx = &rec, .fill_area = Recorder.fill, .stroke_line = Recorder.stroke, .draw_symbol = Recorder.outline, .draw_text = Recorder.glyphs, .draw_sprite = Recorder.sprite, .draw_pattern = Recorder.pattern, .draw_text_str = Recorder.string };
+    try tile57.render.mltTile(tile, z, x, y, .day, &settings, &cb);
+    return rec;
+}
+
+test "the fill of shallow water is under a zone" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const rec = try drawnOnShallowWater(arena.allocator(), .{});
+    const water = rec.find("DEPARE", .fill, "") orelse return error.NoFill;
+    try testing.expectEqual(@as(i32, 3), rec.list.items[water].priority);
+    const zone = rec.find("EXEZNE", .line, "") orelse return error.NoZone;
+    try testing.expect(zone > water);
+}
