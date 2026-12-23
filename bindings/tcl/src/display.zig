@@ -116,7 +116,7 @@ pub fn items(it: *Interp, cell: *const s57.Cell, streams: []const ?[]const u8, h
         const fi = hit.feature orelse continue;
         if (fi >= cell.features.len) continue;
         const f = cell.features[fi];
-        const class = try binding.className(it, f);
+        const class = try binding.classOf(it, cell, fi);
         if (f.objl == binding.objl_soundg) {
             // No rule portrays SOUNDG: the view draws its depths by itself.
             const like = Item{

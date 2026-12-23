@@ -7,7 +7,17 @@
 #   set c [tile57::chart open PATH]   ;# a handle command
 #   set c [tile57::chart open -bytes BYTES]
 #
-#   $c info                           ;# dict: path, kind, features
+#   A source chart (.000), S-57 or native S-101, has each update beside it that
+#   applies. -bytes has no folder: it opens the base alone. An open does not fail
+#   for an update that does not apply, so ask for the report.
+#
+#   $c info                           ;# dict: path, kind, features, update,
+#                                     ;# complete (0: see report)
+#   $c report                         ;# dict: standard, looked, applied, update,
+#                                     ;# complete, cancelled, missingRecords, and
+#                                     ;# unused, a list of dicts: file, update,
+#                                     ;# reason, text. Empty for an archive that
+#                                     ;# does not say.
 #   $c png -at {LON LAT} -zoom Z -size {W H} ?-mariner DICT?
 #   $c query -at {LON LAT} ?-zoom Z?  ;# pick records: {class C attrs DICT}
 #   $c features ?CLASS?               ;# a cell: feature indexes
@@ -34,6 +44,8 @@
 #       -rotation DEG -pivot 0|1 -bbox 0|1 -curve C -angle DEG
 #       -length PX -phase {X Y} -ground TOKEN
 #   tile57::enc charts PATH           ;# the charts of a cell or a folder
+#   tile57::enc report PATH           ;# dict: complete, charts (each with its
+#   tile57::enc report -bytes BYTES   ;# report as source), lost (not opened)
 #   tile57::enc features PATH CLASSES ;# GeoJSON as a dict
 #   tile57::enc features -bytes BYTES CLASSES
 #   tile57::enc attributes CLASS      ;# dict: class, name, s101 (the S-101
@@ -251,6 +263,13 @@ proc tile57::enc {op args} {
                 default { error "wrong # args: should be \"tile57::enc features ?-bytes? path|bytes classes\"" }
             }
         }
+        report {
+            if {[llength $args] == 2 && [lindex $args 0] eq "-bytes"} {
+                return [tile57::_enc reportbytes [lindex $args 1]]
+            }
+            if {[llength $args] != 1} { error "wrong # args: should be \"tile57::enc report ?-bytes? path|bytes\"" }
+            tile57::_enc report [lindex $args 0]
+        }
         attributes {
             if {[llength $args] != 1} { error "wrong # args: should be \"tile57::enc attributes class\"" }
             tile57::_enc attributes [lindex $args 0]
@@ -259,7 +278,7 @@ proc tile57::enc {op args} {
             if {[llength $args] != 1} { error "wrong # args: should be \"tile57::enc attribute acronym\"" }
             tile57::_enc attribute [lindex $args 0]
         }
-        default { error "bad op \"$op\": must be charts, features, attributes, or attribute" }
+        default { error "bad op \"$op\": must be charts, report, features, attributes, or attribute" }
     }
 }
 
