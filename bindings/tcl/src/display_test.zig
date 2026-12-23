@@ -67,6 +67,8 @@ test "display: a sounding gives the digits that the view draws, at the point onl
     // The safety depth of the settings selects the bold digits.
     try expect(&it, "SOUNDG14 SOUNDG57", "$c settings {safety_depth 4}; ids SOUNDG 10.005 50.01 15");
     try expect(&it, "symbol 18 UnderRadar", "set i [lindex [$c display 10.005 50.01 15] end]; list [dict get $i kind] [dict get $i priority] [dict get $i plane]");
+    // The group of the soundings, by which a mariner turns them off.
+    try expect(&it, "33010", "dict get [lindex [$c display 10.005 50.01 15] end] viewing_group");
 }
 
 test "display: a label has the text of the view, and text is last" {

@@ -113,6 +113,7 @@ proc page::sign {name} {
     return $signs($name)
 }
 proc page::line {color} {
+    if {![regexp {^[A-Z][A-Z0-9]{4}$} $color]} {error "looks.json: \"$color\" is no color of the catalogue"}
     return "<svg viewBox=\"0 0 52 16\" width=\"52\" height=\"16\" aria-hidden=\"true\"><path d=\"M2 8H50\" class=\"s$color\" stroke-width=\"3\" fill=\"none\"/></svg>"
 }
 # The colors of the day of the catalogue, only for the signs of these pages.

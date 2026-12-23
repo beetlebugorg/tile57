@@ -3330,6 +3330,9 @@ fn appendCellFeatures(
             const smeta = rs.FeatureMeta{
                 .display_priority = 18,
                 .display_category = 2,
+                // The group of the soundings (S-52 14.2, and Sounding.lua). With
+                // group 0, no mariner could turn them off by their group.
+                .vg = 33010,
                 .class = if (cell.native) pickClass(cell.*, f, fi) else "SOUNDG",
                 .feature = @intCast(fi),
                 .s57_json = pickJson(a, cell.*, f, fi, fopts.pick_attrs),
