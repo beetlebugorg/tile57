@@ -214,6 +214,8 @@ pub const Candidate = struct {
     baseline: f32,
     /// How far the rule puts the text below the anchor, in mm (declutter.Line).
     dy_mm: f32 = 0,
+    /// The column of the text at its anchor (declutter.column).
+    column: u64 = 0,
     color: cv.Color,
     /// The S-52 text group the pool ranks on.
     group: i64,
@@ -971,6 +973,7 @@ pub const VectorSurface = struct {
             .x0 = x0,
             .baseline = baseline,
             .dy_mm = oy_mm,
+            .column = dc.column(halign, valign, ox_mm),
             .color = color,
             .group = group,
             .rot_rad = rot_rad,
@@ -1007,7 +1010,7 @@ pub const VectorSurface = struct {
             return;
         }
         const rot_deg = (if (c.upright) self.uprightTangent(c.rot_rad) else c.rot_rad) * 180.0 / std.math.pi;
-        try self.pool.addLine(self.a, self.labels.items.len, c.group, c.cls, c.text, self.labelBox(c.anchor, c.x0, c.baseline, c.pen, c.px, rot_deg, c.rot_align), .{ .x = c.anchor.x, .y = c.anchor.y, .dy_mm = c.dy_mm });
+        try self.pool.addLine(self.a, self.labels.items.len, c.group, c.cls, c.text, self.labelBox(c.anchor, c.x0, c.baseline, c.pen, c.px, rot_deg, c.rot_align), .{ .x = c.anchor.x, .y = c.anchor.y, .dy_mm = c.dy_mm, .column = c.column });
         try self.labels.append(self.a, .{
             .feat = .{ .cls = c.cls.ptr, .scamin = c.scamin, .display_priority = c.display_priority, .display_plane = c.display_plane, .display_category = c.display_category, .paint_key = c.paint_key },
             .anchor = c.anchor,

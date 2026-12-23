@@ -637,7 +637,7 @@ pub const PixelSurface = struct {
             .bbox = .{ bbox[0] - halo_w, bbox[1] - halo_w, bbox[2] + halo_w, bbox[3] + halo_w },
             .group = group,
             .class = self.cur.class,
-            .line = .{ .x = anchor.x, .y = anchor.y, .dy_mm = oy_mm },
+            .line = .{ .x = anchor.x, .y = anchor.y, .dy_mm = oy_mm, .column = dc.column(halign, valign, ox_mm) },
         } });
     }
 

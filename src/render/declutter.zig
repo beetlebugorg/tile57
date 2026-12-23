@@ -52,7 +52,7 @@
 //! below each other at one anchor, one line height apart: the two heights and
 //! the width of a bridge. A line box is higher than that, so the first line
 //! would drop each line below it, and a bridge would show its height and not
-//! its width. Two texts of one class at one anchor whose offsets are a line
+//! its width. Two texts of one class at one anchor and in one column whose offsets are a line
 //! apart are lines of one label (Line), and one never drops the other.
 //!
 //! What the pool deliberately does NOT do is let placement fall out of the
@@ -95,8 +95,21 @@ pub fn tier(group: i64) u8 {
 }
 
 /// Where a rule puts a text: the anchor in the units of the box, and how far
-/// the text is below it in mm (S-101 LocalOffset).
-pub const Line = struct { x: f64, y: f64, dy_mm: f64 };
+/// the text is below it in mm (S-101 LocalOffset). `column` is the value of
+/// `column()`: only the texts of one column are lines of one label.
+pub const Line = struct { x: f64, y: f64, dy_mm: f64, column: u64 };
+
+/// The column of a text at its anchor: the offset to the side and the two
+/// alignments. The name of a light and its description have one anchor, and
+/// they stand beside each other in two columns, so they compete.
+pub fn column(halign: []const u8, valign: []const u8, ox_mm: f32) u64 {
+    var h = std.hash.Wyhash.init(0);
+    h.update(halign);
+    h.update(",");
+    h.update(valign);
+    h.update(std.mem.asBytes(&ox_mm));
+    return h.final();
+}
 
 /// The rules set lines 3.51 mm apart, the body of a text of 10 pt. The margin
 /// is for an offset that went through the numbers of a tile.
@@ -114,7 +127,7 @@ const Candidate = struct {
     /// key are the same label — the same feature cut across tiles, or a name so
     /// close by that repeating it tells the mariner nothing.
     key: u64,
-    /// The label that this text is a line of (class + anchor), and its offset.
+    /// The label that this text is a line of (class + anchor + column), and its offset.
     /// 0 = a text of its own.
     label: u64 = 0,
     dy_mm: f64 = 0,
@@ -168,6 +181,7 @@ pub const Pool = struct {
         if (line) |l| {
             var at = h;
             at.update(std.mem.asBytes(&[2]f64{ l.x, l.y }));
+            at.update(std.mem.asBytes(&l.column));
             label = at.final() | 1;
         }
         h.update(text);
@@ -327,18 +341,31 @@ test "important text claims space over other text, whatever the emission order" 
     try t.expect(!kept.has(1));
 }
 
+test "the name of a light and its description compete, since they stand in two columns" {
+    var p = Pool{};
+    defer p.deinit(t.allocator);
+    const right = column("left", "middle", 7.02);
+    try p.addLine(t.allocator, 1, 11, "LIGHTS", "Fl(2) W 6s12m9M", bx(120, 40, 220, 54), .{ .x = 100, .y = 50, .dy_mm = 0, .column = right });
+    try p.addLine(t.allocator, 2, 26, "LIGHTS", "Outer Light", bx(80, 44, 130, 58), .{ .x = 100, .y = 50, .dy_mm = 3.51, .column = column("center", "middle", 0) });
+    // A second line below the description stays.
+    try p.addLine(t.allocator, 3, 11, "LIGHTS", "Q R 9m", bx(120, 53, 180, 67), .{ .x = 100, .y = 50, .dy_mm = 3.51, .column = right });
+    var kept = try p.resolve(t.allocator, 0);
+    defer kept.deinit(t.allocator);
+    for ([_]bool{ true, false, true }, 1..) |want, id| try t.expectEqual(want, kept.has(id));
+}
+
 test "the lines of one label do not drop each other, and each other text still competes" {
     var p = Pool{};
     defer p.deinit(t.allocator);
-    const at = Line{ .x = 100, .y = 50, .dy_mm = 0 };
-    const below = Line{ .x = 100, .y = 50, .dy_mm = 3.51 };
+    const at = Line{ .x = 100, .y = 50, .dy_mm = 0, .column = 1 };
+    const below = Line{ .x = 100, .y = 50, .dy_mm = 3.51, .column = 1 };
     try p.addLine(t.allocator, 1, 11, "BRIDGE", "V.clr 7.3", bx(100, 40, 140, 54), at);
     try p.addLine(t.allocator, 2, 11, "BRIDGE", "H.clr 18.2", bx(100, 53, 140, 67), below);
     // The same line of a second bridge at the place, another class, and a text
     // with another anchor.
     try p.addLine(t.allocator, 3, 11, "BRIDGE", "V.clr 9.9", bx(100, 40, 140, 54), at);
     try p.addLine(t.allocator, 4, 11, "GATCON", "H.clr 5", bx(100, 53, 140, 67), below);
-    try p.addLine(t.allocator, 5, 11, "BRIDGE", "H.clr 6", bx(101, 53, 141, 67), .{ .x = 101, .y = 50, .dy_mm = 3.51 });
+    try p.addLine(t.allocator, 5, 11, "BRIDGE", "H.clr 6", bx(101, 53, 141, 67), .{ .x = 101, .y = 50, .dy_mm = 3.51, .column = 1 });
     var kept = try p.resolve(t.allocator, 0);
     defer kept.deinit(t.allocator);
     for ([_]bool{ true, true, false, false, false }, 1..) |want, id| try t.expectEqual(want, kept.has(id));
