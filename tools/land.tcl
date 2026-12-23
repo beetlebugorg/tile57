@@ -105,6 +105,10 @@ namespace eval land {
             {tools/*.tcl}
             {}
         }
+        symbology {
+            {tools/symbology/**}
+            {symbology}
+        }
         cross {
             {}
             {cross}
@@ -119,6 +123,7 @@ namespace eval land {
         test  {{} {"$ZIG" build install test}}
         wasm  {{} {"$ZIG" build wasm-engine}}
         go    {{go} {cd bindings/go && go test ./...}}
+        symbology {{} {"$ZIG" build symbology -Dsymbology-headless=true -- --headless --test tools/symbology/test}}
         cross {{} {for t in x86_64-linux-gnu aarch64-linux-gnu x86_64-windows-gnu aarch64-windows-gnu; do "$ZIG" build -Dtarget=$t -Doptimize=fast --prefix .land-cross/$t || exit 1; done; rm -rf .land-cross}}
     }
     variable always {fmt repo}
