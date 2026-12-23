@@ -1,0 +1,275 @@
+//! Tests of source.zig, in both formats: which updates are in a chart, and
+//! what the report says about the others.
+
+const std = @import("std");
+const s57 = @import("s57");
+const source = @import("source.zig");
+const tc = @import("testchart.zig");
+const testing = std.testing;
+const Reason = source.Reason;
+
+const Fixture = struct {
+    arena: std.heap.ArenaAllocator,
+    native: bool,
+
+    fn init(native: bool) Fixture {
+        return .{ .arena = .init(testing.allocator), .native = native };
+    }
+    fn deinit(f: *Fixture) void {
+        f.arena.deinit();
+    }
+    fn base(f: *Fixture, at: u32) ![]const u8 {
+        const a = f.arena.allocator();
+        if (!f.native) return tc.s57Base(a, .{ .update = at }, true);
+        return tc.s101Base(a, .{ .edition = try std.fmt.allocPrint(a, "2.{d}", .{at}) });
+    }
+    fn update(f: *Fixture, n: u32, edition: []const u8, body: tc.Body) ![]const u8 {
+        const a = f.arena.allocator();
+        const id: tc.Id = .{ .edition = edition, .update = n };
+        return if (f.native) tc.s101Update(a, id, body) else tc.s57Update(a, id, body);
+    }
+    fn file(f: *Fixture, n: u32, edition: []const u8, body: tc.Body) !source.Update {
+        const name = try std.fmt.allocPrint(f.arena.allocator(), "TS5TEST1.{d:0>3}", .{n});
+        return .{ .name = name, .number = n, .bytes = try f.update(n, edition, body) };
+    }
+    fn open(f: *Fixture, base_at: u32, updates: []const source.Update) !source.Opened {
+        return source.open(testing.allocator, .{ .name = "TS5TEST1.000", .base = try f.base(base_at), .updates = updates, .looked = true });
+    }
+};
+
+/// The number of obstructions: one for each update in the chart.
+fn obstructions(o: source.Opened) usize {
+    var n: usize = 0;
+    for (o.cell.features) |f| {
+        if (f.objl == 86) n += 1;
+    }
+    return n;
+}
+
+const Want = struct { []const u8, Reason };
+
+fn expectUnused(want: []const Want, r: source.Report) !void {
+    errdefer for (r.unused) |u| std.debug.print("unused: {s} {d} {s}\n", .{ u.file, u.number, @tagName(u.reason) });
+    try testing.expectEqual(want.len, r.unused.len);
+    for (want, r.unused) |w, u| {
+        try testing.expectEqualStrings(w[0], u.file);
+        try testing.expectEqual(w[1], u.reason);
+    }
+}
+
+test "updates apply in sequence, and the report is complete" {
+    for ([_]bool{ false, true }) |native| {
+        var f = Fixture.init(native);
+        defer f.deinit();
+        var o = try f.open(0, &.{ try f.file(1, "2", .adds), try f.file(2, "2", .adds) });
+        defer o.cell.deinit();
+        try testing.expectEqual(@as(usize, 2), obstructions(o));
+        try testing.expectEqual(@as(u32, 2), o.report.applied);
+        try testing.expectEqual(@as(u32, 2), o.report.update);
+        try testing.expect(o.report.complete());
+        try testing.expect(!o.report.cancelled);
+        try testing.expectEqual(@as(u32, 0), o.report.missing_records);
+        try testing.expectEqual(native, o.adapted != null);
+        try testing.expectEqualStrings("2", o.cell.dsid.updn);
+        try testing.expectEqualStrings("2", o.cell.dsid.edtn);
+    }
+}
+
+test "a gap keeps the updates before it, and names the missing one" {
+    for ([_]bool{ false, true }) |native| {
+        var f = Fixture.init(native);
+        defer f.deinit();
+        var o = try f.open(0, &.{ try f.file(1, "2", .adds), try f.file(3, "2", .adds), try f.file(4, "2", .adds) });
+        defer o.cell.deinit();
+        try testing.expectEqual(@as(usize, 1), obstructions(o));
+        try testing.expectEqual(@as(u32, 1), o.report.update);
+        try testing.expect(!o.report.complete());
+        try expectUnused(&.{ .{ "TS5TEST1.002", .missing }, .{ "TS5TEST1.003", .gap }, .{ "TS5TEST1.004", .gap } }, o.report);
+    }
+}
+
+test "an update of another edition is not used, and is no gap" {
+    for ([_]bool{ false, true }) |native| {
+        var f = Fixture.init(native);
+        defer f.deinit();
+        // .003 is a file of edition 1 that a new edition left in the folder.
+        var o = try f.open(0, &.{ try f.file(1, "2", .adds), try f.file(3, "1", .adds) });
+        defer o.cell.deinit();
+        try testing.expectEqual(@as(usize, 1), obstructions(o));
+        try testing.expect(!o.report.complete());
+        try expectUnused(&.{.{ "TS5TEST1.003", .other_edition }}, o.report);
+    }
+}
+
+test "a re-issued base goes on after the updates that it has" {
+    for ([_]bool{ false, true }) |native| {
+        var f = Fixture.init(native);
+        defer f.deinit();
+        var o = try f.open(2, &.{ try f.file(1, "2", .adds), try f.file(2, "2", .adds), try f.file(3, "2", .adds) });
+        defer o.cell.deinit();
+        try testing.expectEqual(@as(usize, 1), obstructions(o));
+        try testing.expectEqual(@as(u32, 1), o.report.applied);
+        try testing.expectEqual(@as(u32, 3), o.report.update);
+        // The files that the base has are in the list, and lack nothing.
+        try expectUnused(&.{ .{ "TS5TEST1.001", .in_base }, .{ "TS5TEST1.002", .in_base } }, o.report);
+        try testing.expect(o.report.complete());
+    }
+}
+
+test "a damaged update changes nothing, and the ones after it do not apply" {
+    for ([_]bool{ false, true }) |native| {
+        var f = Fixture.init(native);
+        defer f.deinit();
+        var o = try f.open(0, &.{ try f.file(1, "2", .adds), try f.file(2, "2", .damaged), try f.file(3, "2", .adds) });
+        defer o.cell.deinit();
+        try testing.expectEqual(@as(usize, 1), obstructions(o));
+        try expectUnused(&.{ .{ "TS5TEST1.002", .damaged }, .{ "TS5TEST1.003", .gap } }, o.report);
+    }
+}
+
+test "a file that did not read has its own reason" {
+    var f = Fixture.init(false);
+    defer f.deinit();
+    var o = try f.open(0, &.{ .{ .name = "TS5TEST1.001", .number = 1, .bytes = null, .fault = .wrong_crc }, try f.file(2, "2", .adds) });
+    defer o.cell.deinit();
+    try testing.expectEqual(@as(usize, 0), obstructions(o));
+    try expectUnused(&.{ .{ "TS5TEST1.001", .wrong_crc }, .{ "TS5TEST1.002", .gap } }, o.report);
+}
+
+test "an update with edition 0 and no record cancels the chart" {
+    for ([_]bool{ false, true }) |native| {
+        var f = Fixture.init(native);
+        defer f.deinit();
+        var o = try f.open(0, &.{ try f.file(1, "2", .adds), try f.file(2, "0", .none) });
+        defer o.cell.deinit();
+        try testing.expect(o.report.cancelled);
+        try testing.expect(o.report.complete());
+        try testing.expectEqual(@as(usize, 1), obstructions(o));
+    }
+}
+
+test "bytes alone say that nothing looked for updates" {
+    for ([_]bool{ false, true }) |native| {
+        var f = Fixture.init(native);
+        defer f.deinit();
+        var o = try source.open(testing.allocator, .{ .base = try f.base(0) });
+        defer o.cell.deinit();
+        try testing.expect(!o.report.looked);
+        try testing.expect(!o.report.complete());
+        // With the updates of the caller, in the bytes and with no names.
+        const files = try source.Files.fromBytes(f.arena.allocator(), "", try f.base(0), &.{ try f.update(1, "2", .adds), try f.update(3, "2", .adds) });
+        var u = try source.open(testing.allocator, files);
+        defer u.cell.deinit();
+        try testing.expectEqual(@as(usize, 2), u.report.unused.len);
+        try testing.expectEqualDeep(source.Unused{ .file = "", .number = 2, .reason = .missing }, u.report.unused[0]);
+        try testing.expectEqualDeep(source.Unused{ .file = "", .number = 3, .reason = .gap }, u.report.unused[1]);
+    }
+}
+
+test "a chart with no feature is an error, and a true empty one is not" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const gpa = testing.allocator;
+    try testing.expectError(error.NoFeatures, s57.parseCell(gpa, try tc.s57Empty(a, .{})));
+    try testing.expectError(error.NoFeatures, source.open(gpa, .{ .base = try tc.s57Empty(a, .{}) }));
+    // The S-57 reader finds no feature in a native chart.
+    const native = try tc.s101Base(a, .{ .edition = "2.0" });
+    try testing.expectError(error.NoFeatures, s57.parseCell(gpa, native));
+    // An update is no base, in either format.
+    try testing.expectError(error.UpdateAsBase, source.open(gpa, .{ .base = try tc.s57Update(a, .{ .update = 1 }, .adds) }));
+    try testing.expectError(error.UpdateAsBase, source.open(gpa, .{ .base = try tc.s101Update(a, .{ .update = 1 }, .adds) }));
+    // A file that is no chart.
+    try testing.expectError(error.ShortLeader, source.open(gpa, .{ .base = "" }));
+    try testing.expectError(error.BadAsciiInt, source.open(gpa, .{ .base = "<html><body>not a chart</body></html>" }));
+
+    // A chart with its coverage only has one feature.
+    var cover = try s57.parseCell(gpa, try tc.s57Base(a, .{}, false));
+    defer cover.deinit();
+    try testing.expectEqual(@as(usize, 1), cover.features.len);
+    // A base that is itself a cancellation is empty by its own records.
+    var gone = try source.open(gpa, .{ .base = try tc.s57Empty(a, .{ .edition = "0" }), .looked = true });
+    defer gone.cell.deinit();
+    try testing.expect(gone.report.cancelled);
+}
+
+test "a file cut between two records says how many are missing, and one cut in a record fails" {
+    const gpa = testing.allocator;
+    for ([_]bool{ false, true }) |native| {
+        var f = Fixture.init(native);
+        defer f.deinit();
+        const base = try f.base(0);
+        // The start of the last record.
+        var last: usize = 0;
+        var at: usize = 0;
+        while (at < base.len) {
+            last = at;
+            at += try std.fmt.parseInt(usize, base[at..][0..5], 10);
+        }
+        var o = try source.open(gpa, .{ .base = base[0..last], .looked = true });
+        defer o.cell.deinit();
+        try testing.expectEqual(@as(u32, 1), o.report.missing_records);
+        try testing.expect(!o.report.complete());
+        try testing.expectError(error.BadRecordLength, source.open(gpa, .{ .base = base[0 .. last + 40] }));
+    }
+}
+
+test "read finds the updates beside the base, and only those" {
+    var f = Fixture.init(false);
+    defer f.deinit();
+    const a = f.arena.allocator();
+    const io = testing.io;
+    var tmp = testing.tmpDir(.{ .iterate = true });
+    defer tmp.cleanup();
+    try tmp.dir.createDirPath(io, "d");
+    const one = try f.update(1, "2", .adds);
+    try tc.write(io, tmp.dir, &.{
+        .{ .name = "d/TS5TEST1.000", .data = try f.base(0) },
+        .{ .name = "d/TS5TEST1.001", .data = one },
+        .{ .name = "d/TS5TEST1.002", .data = try f.update(2, "2", .adds) },
+        .{ .name = "d/TS5TEST1.TXT", .data = "a note" },
+        .{ .name = "d/TS5TEST2.003", .data = "another chart" },
+        .{ .name = "ab", .data = try f.base(0) },
+    });
+    {
+        var files = try source.read(io, testing.allocator, tmp.dir, "d/TS5TEST1.000", null);
+        defer files.deinit(testing.allocator);
+        try testing.expect(files.looked);
+        try testing.expectEqual(@as(usize, 2), files.updates.len);
+        try testing.expectEqualStrings("TS5TEST1.002", files.updates[1].name);
+    }
+    {
+        var crcs: source.Crcs = .empty;
+        try crcs.put(a, "d/TS5TEST1.001", std.hash.Crc32.hash(one));
+        try crcs.put(a, "d/TS5TEST1.002", 1);
+        var files = try source.read(io, testing.allocator, tmp.dir, "d/TS5TEST1.000", &crcs);
+        defer files.deinit(testing.allocator);
+        try testing.expect(files.updates[0].bytes != null);
+        try testing.expect(files.updates[1].bytes == null and files.updates[1].fault == .wrong_crc);
+    }
+    {
+        // A short name has no number, so nothing can look for its updates.
+        var files = try source.read(io, testing.allocator, tmp.dir, "ab", null);
+        defer files.deinit(testing.allocator);
+        try testing.expect(!files.looked);
+    }
+    try testing.expectError(error.FileNotFound, source.read(io, testing.allocator, tmp.dir, "none.000", null));
+}
+
+test "the report as JSON and as text" {
+    var f = Fixture.init(false);
+    defer f.deinit();
+    const a = f.arena.allocator();
+    var o = try f.open(0, &.{try f.file(2, "2", .adds)});
+    defer o.cell.deinit();
+    try testing.expectEqualStrings(
+        \\{"standard":"s57","looked":true,"applied":0,"update":0,"complete":false,"cancelled":false,"missingRecords":0,"unused":[{"file":"TS5TEST1.001","update":1,"reason":"missing","text":"the update is missing"},{"file":"TS5TEST1.002","update":2,"reason":"gap","text":"an update before it is missing or did not apply"}]}
+    , try o.report.json(a));
+    var w = std.Io.Writer.Allocating.init(a);
+    try o.report.print(&w.writer, "TS5TEST1");
+    try testing.expectEqualStrings(
+        \\UPDATE NOT USED TS5TEST1.001: the update is missing
+        \\UPDATE NOT USED TS5TEST1.002: an update before it is missing or did not apply
+        \\
+    , w.written());
+}

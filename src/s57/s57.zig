@@ -687,6 +687,14 @@ pub const Cell = struct {
     /// Update files applied whole. Short of the chain supplied when one failed
     /// to merge, which stops the chain and keeps the cell.
     updates_applied: usize = 0,
+    /// The producer cancelled the chart (S-57 Appendix B.1, 5.7): an update
+    /// with edition 0 and no record beside its DSID. The features are those of
+    /// the chart before it, so a caller has to say that the chart is withdrawn.
+    cancelled: bool = false,
+    /// The records that the base states in DSSI and does not have: a file that
+    /// was cut between two records. 0 when all are there, or when DSSI states
+    /// no counts.
+    missing_records: u32 = 0,
     vectors: []VectorRecord,
     features: []const Feature,
     nodes: std.AutoHashMap(u64, LonLat), // (rcnm<<32|rcid) -> point (VI/VC)
@@ -731,7 +739,7 @@ pub const Cell = struct {
     /// True when this cell was assembled from a NATIVE S-101 dataset (s101.native)
     /// rather than parsed from an S-57 source. It carries the S-57 geometry model
     /// but its features draw their portrayal from S-101-native `adapter.Adapted`
-    /// (not `adaptCell`), so an `objl` may be a surrogate or 0 even though the
+    /// (`native_adapted`), so an `objl` may be a surrogate or 0 even though the
     /// feature has a valid S-101 class. Downstream code that would treat "no S-57
     /// class" as "unknown feature" must exempt native cells.
     native: bool = false,
@@ -742,6 +750,10 @@ pub const Cell = struct {
     /// which would report only the surrogate attributes. Arena-backed (freed with the cell).
     pick_class: ?[]const []const u8 = null,
     pick_json: ?[]const []const u8 = null,
+    /// The portrayal records of a native chart: a `*const []s101.adapter.Adapted`
+    /// in the arena. `adapter.adaptCell` gives them, so that no caller converts a
+    /// native chart as an S-57 one.
+    native_adapted: ?*const anyopaque = null,
     arena: std.heap.ArenaAllocator,
 
     pub fn deinit(self: *Cell) void {
@@ -1740,6 +1752,9 @@ pub const Dsid = struct {
     updn: []const u8 = "",
     isdt: []const u8 = "",
     agen: u16 = 0,
+    /// PROF, the application profile: 1 a base chart (EN), 2 an update (ER),
+    /// 0 when the record ends before it.
+    prof: u8 = 0,
 };
 
 fn parseDSID(a: Allocator, data: []const u8) ?Dsid {
@@ -1774,6 +1789,7 @@ fn parseDSID(a: Allocator, data: []const u8) ?Dsid {
     off += 1; // PRSP
     _ = ascii(data, &off); // PSDN
     _ = ascii(data, &off); // PRED
+    if (off < data.len) d.prof = data[off];
     off += 1; // PROF
     if (off + 2 <= data.len) d.agen = u16le(data, off);
     return d;
@@ -1782,8 +1798,7 @@ fn parseDSID(a: Allocator, data: []const u8) ?Dsid {
 /// A cell's identity + coverage, cheaply peeked (no topology): DSID after the
 /// update chain, DSPM scale, and the geometry bounding box. The edition comes
 /// from the base. The update number and the issue date come from the last
-/// update that gives them. An update does not change the edition: NOAA
-/// writes EDTN 0 in each update. Strings are allocator-owned. Null if
+/// update that gives them. An update does not change the edition. Strings are allocator-owned. Null if
 /// unparseable.
 pub const CellInfo = struct {
     name: []const u8 = "", // DSNM stem (extension trimmed)
@@ -2265,11 +2280,6 @@ fn mergeFile(
     }
 }
 
-/// Parse an S-57 base cell and apply its sequential update files (.001, .002, …
-/// in order). Updates are merged at the record level (S-57 §8.4): insert / delete
-/// / modify by (RCNM,RCID) for features and vectors alike, with SGCC/FSPC control
-/// fields for indexed coordinate/pointer edits. Pass an empty `updates` for a
-/// plain base cell.
 /// The identity and coordinate factors an update file declares, read before it
 /// is applied. S-57 3.2.1 and 3.3 scope COMF and SOMF to the data set, and an
 /// update file is its own data set, so its coordinates are only decodable with
@@ -2278,7 +2288,15 @@ const UpdateHeader = struct {
     edtn: []const u8 = "",
     updn: []const u8 = "",
     params: ?DatasetParams = null,
+    /// The records after the DSID, up to the first: 0 in a file that has none.
+    records: usize = 0,
 };
+
+/// True for the edition 0, which only a cancellation has.
+fn editionZero(edtn: []const u8) bool {
+    const n = std.fmt.parseInt(u32, std.mem.trim(u8, edtn, " "), 10) catch return false;
+    return n == 0;
+}
 
 fn peekUpdateHeader(a: Allocator, bytes: []const u8) UpdateHeader {
     var h = UpdateHeader{};
@@ -2289,6 +2307,7 @@ fn peekUpdateHeader(a: Allocator, bytes: []const u8) UpdateHeader {
         if (h.params == null) {
             if (rec.field("DSPM")) |d| h.params = parseDSPM(d);
         }
+        if (h.records == 0 and (rec.field("FRID") != null or rec.field("VRID") != null)) h.records = 1;
         if (!seen_dsid) {
             if (rec.field("DSID")) |d| {
                 seen_dsid = true;
@@ -2298,29 +2317,72 @@ fn peekUpdateHeader(a: Allocator, bytes: []const u8) UpdateHeader {
                 }
             }
         }
-        if (h.params != null and seen_dsid) break;
+        if (h.params != null and seen_dsid and h.records > 0) break;
     }
     return h;
+}
+
+/// The number that an update file states in UPDN, 0 when it states none.
+pub fn peekUpdateNumber(bytes: []const u8) u32 {
+    var buf: [256]u8 = undefined;
+    var fixed = std.heap.FixedBufferAllocator.init(&buf);
+    const h = peekUpdateHeader(fixed.allocator(), bytes);
+    return std.fmt.parseInt(u32, std.mem.trim(u8, h.updn, " "), 10) catch 0;
 }
 
 /// True when a base and an update name different editions, so the update was
 /// written against other data.
 ///
-/// An update need not repeat the edition. NOAA writes EDTN 0 on an update that
-/// leaves the edition alone, beside a base at edition 10, and blank appears
-/// too. Only two stated editions can disagree. The compare is numeric, so a
-/// producer padding the field does not read as a different edition.
+/// Edition 0 is the cancellation of the chart, whatever its edition, and a
+/// blank one names none. Only two stated editions can disagree. The compare is
+/// numeric, so a producer padding the field does not read as a different edition.
 fn edtnDiffers(base_edtn: []const u8, upd_edtn: []const u8) bool {
     const b = std.mem.trim(u8, base_edtn, " ");
     const u = std.mem.trim(u8, upd_edtn, " ");
     if (b.len == 0 or u.len == 0) return false;
     const bn = std.fmt.parseInt(u32, b, 10) catch return !std.mem.eql(u8, b, u);
     const un = std.fmt.parseInt(u32, u, 10) catch return !std.mem.eql(u8, b, u);
-    if (un == 0) return false; // the update names no edition
+    if (un == 0) return false; // the cancellation
     return bn != un;
 }
 
+/// What the reader did with one update file.
+pub const UpdateResult = enum {
+    applied,
+    /// The base has this update: it is a re-issue, which has the number of the
+    /// last update in it (S-57 Appendix B.1, 5.7).
+    in_base,
+    /// An update before it is missing or did not apply.
+    gap,
+    /// The update is of another edition than the base.
+    other_edition,
+    /// The update is of a chart with another name.
+    other_chart,
+    /// The update has other coordinate factors than the base. Only in S-57: a
+    /// native S-101 file is decoded with its own.
+    other_factors,
+    /// The file does not read as an update of this chart.
+    damaged,
+};
+
+/// Parse an S-57 base cell and apply its sequential update files (.001, .002, …
+/// in order). Updates are merged at the record level (S-57 §8.4): insert / delete
+/// / modify by (RCNM,RCID) for features and vectors alike, with SGCC/FSPC control
+/// fields for indexed coordinate/pointer edits. Pass an empty `updates` for a
+/// plain base cell.
 pub fn parseCellWithUpdates(gpa: Allocator, base_bytes: []const u8, updates: []const []const u8) !Cell {
+    return parseCellResults(gpa, base_bytes, updates, null);
+}
+
+/// parseCellWithUpdates, with the result of each update in `results`, which
+/// has the length of `updates`.
+///
+/// A base with no feature record is `error.NoFeatures`: a chart has at least
+/// the feature of its coverage, and an empty chart reads as open water. The
+/// one exception is a base that is itself a cancellation: edition 0 and no
+/// record. An update in the place of the base is `error.UpdateAsBase`.
+pub fn parseCellResults(gpa: Allocator, base_bytes: []const u8, updates: []const []const u8, results: ?[]UpdateResult) !Cell {
+    if (results) |rs| std.debug.assert(rs.len == updates.len);
     var arena = std.heap.ArenaAllocator.init(gpa);
     errdefer arena.deinit();
     const a = arena.allocator();
@@ -2331,6 +2393,7 @@ pub fn parseCellWithUpdates(gpa: Allocator, base_bytes: []const u8, updates: []c
     var dsid = Dsid{};
     var nfeat_hint: usize = 0; // DSSI record counts, to pre-size the merge indices
     var nvec_hint: usize = 0;
+    var stated: u64 = 0; // the records that DSSI states
     {
         // Lazy: DSPM + DSID sit in the first data records, so walk them in
         // place instead of arena-building the whole record model. Strict walk
@@ -2361,6 +2424,7 @@ pub fn parseCellWithUpdates(gpa: Allocator, base_bytes: []const u8, updates: []c
                         // The sums are u64, so four u32 counts cannot overflow
                         // on a 32-bit target before the clamp.
                         const cap: u64 = base_bytes.len / 24;
+                        for (0..8) |k| stated += u32le(ds, 3 + 4 * k);
                         nfeat_hint = @intCast(@min(@as(u64, u32le(ds, 3)) + u32le(ds, 7) + u32le(ds, 11) + u32le(ds, 15), cap));
                         nvec_hint = @intCast(@min(@as(u64, u32le(ds, 19)) + u32le(ds, 23) + u32le(ds, 27) + u32le(ds, 31), cap));
                     }
@@ -2389,11 +2453,15 @@ pub fn parseCellWithUpdates(gpa: Allocator, base_bytes: []const u8, updates: []c
         try vecs.ensureTotalCapacity(a, nvec_hint);
     }
 
+    if (dsid.prof == 2) return error.UpdateAsBase;
     try mergeFile(a, &feats, &fidx, &vecs, &vidx, base_bytes, comf, somf, false);
+    var cancelled = editionZero(dsid.edtn) and feats.items.len == 0 and vecs.items.len == 0;
+    if (feats.items.len == 0 and !cancelled) return error.NoFeatures;
+    const missing_records = std.math.lossyCast(u32, stated -| (feats.items.len + vecs.items.len));
 
-    // A broken update stops the chain and keeps the cell. A cell applied
+    // A broken update ends the sequence and keeps the cell. A cell applied
     // through update 3 is a chart, and dropping it because update 4 is corrupt
-    // leaves the mariner with none. chart.readCellFiles applies the same
+    // leaves the mariner with none. s101.source.read applies the same
     // policy for the read; this is the parse.
     //
     // mergeFile edits feats and vecs in place, so a file that fails part way
@@ -2401,31 +2469,57 @@ pub fn parseCellWithUpdates(gpa: Allocator, base_bytes: []const u8, updates: []c
     // before each file and restore them on failure, which leaves the cell at
     // the last update that applied whole.
     var applied: usize = 0;
+    var stopped = false; // a file before this one did not apply
     // The update number the chain has reached. S-57 8.4.2.1 applies updates in
     // sequence, so the next file has one higher.
     var last_updn: u32 = std.fmt.parseInt(u32, std.mem.trim(u8, dsid.updn, " "), 10) catch 0;
     const base_edtn = dsid.edtn;
-    for (updates) |u| {
+    for (updates, 0..) |u, ui| {
+        var result: UpdateResult = .damaged;
+        defer if (results) |rs| {
+            rs[ui] = result;
+        };
         // Read what the file says about itself before applying any of it. A
-        // mismatch stops the chain and keeps the cell, the same policy a merge
-        // failure follows below.
+        // file that does not follow is passed over, and the chart stays at the
+        // last update that applied. `last_updn` stays too, so the next file
+        // applies only when it is the one that follows.
         const uh = peekUpdateHeader(a, u);
         if (uh.params) |up| {
             // Decoding this file's coordinates with the base factors scales
             // them wrong, and degToE7 clamps the extreme case rather than
             // failing, so the error reads as a plausible position.
-            if (up.comf != params.comf or up.somf != params.somf) break;
+            if (up.comf != params.comf or up.somf != params.somf) {
+                result = .other_factors;
+                stopped = true;
+                continue;
+            }
         }
-        if (edtnDiffers(base_edtn, uh.edtn)) break;
-        if (uh.updn.len > 0) {
-            const got = std.fmt.parseInt(u32, std.mem.trim(u8, uh.updn, " "), 10) catch break;
-            // No update can follow the largest UPDN value, so a
-            // file claiming to is corrupt or hostile. Stopping here also keeps
-            // the add below from overflowing, which panics in a safe build and
-            // ends the whole bake run over one bad file.
-            if (last_updn == std.math.maxInt(u32)) break;
-            if (got != last_updn + 1) break;
-            last_updn = got;
+        if (edtnDiffers(base_edtn, uh.edtn)) {
+            result = .other_edition;
+            stopped = true;
+            continue;
+        }
+        var number = last_updn;
+        const updn = std.mem.trim(u8, uh.updn, " ");
+        if (updn.len > 0) {
+            number = std.fmt.parseInt(u32, updn, 10) catch {
+                stopped = true;
+                continue;
+            };
+            if (number <= last_updn) {
+                result = .in_base;
+                continue;
+            }
+            // `last_updn` is below `number` here, so the add cannot overflow.
+            if (number != last_updn + 1) {
+                result = .gap;
+                stopped = true;
+                continue;
+            }
+        } else if (stopped) {
+            // The file states no number, so nothing shows that it follows.
+            result = .gap;
+            continue;
         }
 
         const feats_snap = try gpa.dupe(?Feature, feats.items);
@@ -2447,13 +2541,17 @@ pub fn parseCellWithUpdates(gpa: Allocator, base_bytes: []const u8, updates: []c
             fidx = fidx_snap;
             vidx.deinit();
             vidx = vidx_snap;
-            break;
+            stopped = true;
+            continue;
         }
         applied += 1;
+        last_updn = number;
+        result = .applied;
+        if (uh.records == 0 and editionZero(uh.edtn)) cancelled = true;
 
         // Merge the update's DSID: a non-empty UPDN or ISDT revises the base.
-        // The edition stays the base's: an update with EDTN 0 names no
-        // edition, and edtnDiffers stopped any update of another edition.
+        // The edition stays the base's: EDTN 0 is a cancellation, and
+        // edtnDiffers passed over any update of another edition.
         // The update just strict-parsed cleanly in mergeFile, so the tolerant
         // walk here sees the same records.
         var uit = iso.iterate(u);
@@ -2525,7 +2623,7 @@ pub fn parseCellWithUpdates(gpa: Allocator, base_bytes: []const u8, updates: []c
         if (f.foid != 0) try foid_index.put(a, f.foid, i);
     }
 
-    return .{ .params = params, .dsid = dsid, .updates_applied = applied, .vectors = vectors.items, .features = features.items, .nodes = nodes, .edges = edges, .sounding_vecs = sounding_vecs, .coast_edges = coast_edges, .safety_edges = try safety.edges(a, gpa, features.items, null), .foid_index = foid_index, .arena = arena };
+    return .{ .params = params, .dsid = dsid, .updates_applied = applied, .cancelled = cancelled, .missing_records = missing_records, .vectors = vectors.items, .features = features.items, .nodes = nodes, .edges = edges, .sounding_vecs = sounding_vecs, .coast_edges = coast_edges, .safety_edges = try safety.edges(a, gpa, features.items, null), .foid_index = foid_index, .arena = arena };
 }
 
 // ---- tests --------------------------------------------------------------
@@ -3378,7 +3476,7 @@ test "a spatial MODIFY carrying ATTV updates QUAPOS" {
 }
 
 test "a broken update stops the chain and keeps the cell" {
-    // chart.readCellFiles sets the policy for the read: an ENC applied
+    // s101.source.read sets the policy for the read: an ENC applied
     // through update 3 is a chart. The parse dropped the whole cell instead,
     // base included, when a later update failed to merge.
     const gpa = std.testing.allocator;
@@ -3468,7 +3566,7 @@ test "an update out of sequence or against another edition stops the chain" {
     defer applied_cell.deinit();
     try std.testing.expectEqual(@as(usize, 1), applied_cell.updates_applied);
 
-    // The same file twice: the second gives update 1 again, so the chain stops
+    // The same file twice: the second gives update 1 again, so it is not used
     // and its edits do not run a second time.
     var twice = try parseCellWithUpdates(gpa, base.items, &.{ ok_u.items, ok_u.items });
     defer twice.deinit();
@@ -3486,10 +3584,7 @@ test "an update out of sequence or against another edition stops the chain" {
     defer other_edition.deinit();
     try std.testing.expectEqual(@as(usize, 0), other_edition.updates_applied);
 
-    // An update leaving the edition alone applies. NOAA writes EDTN 0 on such
-    // an update, beside a base at edition 2, and reading the 0 as a different
-    // edition dropped the update from 184 of the 2129 cells in one exchange
-    // set that carry one.
+    // An update with edition 0 applies: the 0 is not another edition.
     var edtn_zero = std.ArrayList(u8).empty;
     defer edtn_zero.deinit(gpa);
     var b4: [64]u8 = undefined;
@@ -3583,11 +3678,13 @@ test "a sounding-only cell reports an extent" {
     std.mem.writeInt(i32, sg3d[16..20], -763000000, .little); // lon -76.3
     std.mem.writeInt(i32, sg3d[20..24], 74, .little);
     const vrid = [_]u8{ 110, 1, 0, 0, 0, 1, 0, 1 }; // RCNM=VI RCID=1 insert
+    const frid = [_]u8{ 100, 9, 0, 0, 0, 1, 2, 129, 0, 1, 0, 1 }; // SOUNDG
 
     var base = std.ArrayList(u8).empty;
     defer base.deinit(gpa);
     try iso.writeRecord(gpa, &base, 'L', &.{.{ .tag = "0000", .data = "0000;&   " }});
     try iso.writeRecord(gpa, &base, 'D', &.{ .{ .tag = "VRID", .data = &vrid }, .{ .tag = "SG3D", .data = &sg3d } });
+    try iso.writeRecord(gpa, &base, 'D', &.{.{ .tag = "FRID", .data = &frid }});
 
     var cell = try parseCellWithUpdates(gpa, base.items, &.{});
     defer cell.deinit();
