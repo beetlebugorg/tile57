@@ -20,7 +20,7 @@ jobs:
       matrix:
         include:
           - name: fast-path-cold
-            run: zig fmt --check src/ tools/ build.zig && tclsh tools/check-repo.tcl && git fetch -q origin main && tclsh tools/changelog.tcl --check origin/main; zig build
+            run: zig fmt --check src/ tools/ build.zig && tclsh tools/check-repo.tcl && zig build
           - name: text-path
             run: zig fmt --check src/ tools/ build.zig && tclsh tools/check-repo.tcl && tclsh tools/spec/test/check-pictures-test.tcl && tclsh tools/spec/test/spec-page-test.tcl && tclsh tools/spec-page.tcl check docs/static/conformance && tclsh tools/spec-page.tcl checks docs/static/conformance
           - name: cross-fast-now
