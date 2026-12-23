@@ -29,8 +29,11 @@ pub const Scheme = enum(c_int) { day = 0, dusk = 1, night = 2 };
 pub const DepthUnit = enum(c_int) { meters = 0, feet = 1 };
 pub const BoundaryStyle = enum(c_int) { symbolized = 0, plain = 1 }; // S-52 §8.6.1
 
-/// The S-52 mariner display options. Defaults match the recreational web
-/// client's defaults.
+/// The S-52 mariner display options. The defaults are for smaller boats, and
+/// not the ones of S-52: the safety contour and the safety depth are 10 m
+/// (S-52 has 30 m), and the dangers in shallow water are on. So a danger
+/// between 10 and 30 m has only its own symbol, and no danger mark, until the
+/// mariner sets a deeper contour.
 pub const Settings = struct {
     // -- colour scheme (S-52 day/dusk/night palette) --
     scheme: Scheme = .day,
@@ -80,7 +83,9 @@ pub const Settings = struct {
     data_quality: bool = false,
     show_inform_callouts: bool = false,
     show_meta_bounds: bool = false,
-    show_isolated_dangers_shallow: bool = false,
+    /// The marks of dangers in unsafe water (ISODGR01). On at the start, so
+    /// that a boat with a small draft sees a rock in shallow water (#112).
+    show_isolated_dangers_shallow: bool = true,
 
     // -- overscale indication (S-52 §10.1.10, ON by default) --
     // AP(OVERSC01) vertical-line hatch over regions whose best displayed data is

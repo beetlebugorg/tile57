@@ -837,6 +837,11 @@ typedef struct tile57_mariner {
 /* Fill *m with the canonical default mariner settings (so a host needn't
  * hardcode them). date_view is set to "" (no viewing date).
  *
+ * The values are for smaller boats, and not the ones of S-52: the safety
+ * contour and the safety depth are 10 m (S-52 has 30 m), and the dangers in
+ * shallow water are on. A danger between 10 and 30 m has only its own symbol,
+ * and no danger mark (ISODGR01), until safety_contour is deeper.
+ *
  * A call that takes a mariner returns TILE57_ERR_BADARG when a contour or
  * safety depth is not finite, when a size or device scale is not finite or is
  * above 64, or when viewing_groups_off_len is above 65536. */

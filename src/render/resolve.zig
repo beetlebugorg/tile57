@@ -100,8 +100,8 @@ fn collectItems(a: Allocator, block: []const u8, map: *std.StringHashMapUnmanage
 /// a depth colour token. Mirrors mariner.seabedTokenExpr (the `case` the MapLibre
 /// client evaluates on the tile's drval1/drval2 props) — keep the two in step.
 ///
-/// The rules bake the fill token against the FIXED bake context (portray.Context's
-/// defaults: safety/deep 30 m, shallow 2 m), because a baked tile must serve every
+/// The rules bake the fill token against the FIXED bake context (portray.Context.bake:
+/// safety/deep 30 m, shallow 2 m), because a baked tile must serve every
 /// mariner. So the baked token is NOT the mariner's shading, and a resolving surface
 /// has to redo this the way the style does: deepest band first, `>=` on DRVAL1 and
 /// `>` on DRVAL2 per spec, so an area whose range straddles a contour takes the

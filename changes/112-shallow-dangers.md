@@ -1,0 +1,2 @@
+<!-- area: Safety -->
+- **Dangers in shallow water have their mark from the start** (#112). A rock at 3 m in water of 5 to 10 m had only its own symbol, unless the program turned `show_isolated_dangers_shallow` on. It is on in `tile57_mariner_defaults` now, in the style, and in the rules with no settings. Baked charts stay as they are. The safety contour and the safety depth stay at 10 m, where S-52 has 30 m. To get the old picture, set `show_isolated_dangers_shallow` to false, or give `--no-shallow-dangers`.

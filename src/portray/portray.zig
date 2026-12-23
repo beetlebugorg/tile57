@@ -429,11 +429,11 @@ export fn tgp_trace(kind: c_int, i: usize, a_ptr: ?[*]const u8, a_len: usize, b_
 
 // ---- entry point ---------------------------------------------------------
 
-/// S-101 context parameters for a portrayal pass. The DEFAULTS are the fixed
-/// bake context (SafetyContour/Depth 30 etc. — see live-mariner-swap: the tile
-/// path bakes with this context and defers mariner choices to swappable props),
-/// so `.{ .shared_edges = false }` reproduces baked output exactly. A native render (render-engine
-/// P1+) passes the mariner's REAL settings here — the rules then evaluate the
+/// S-101 context parameters for a portrayal pass. The defaults are the start
+/// values of the mariner (style/mariner.zig), which are not the ones of S-52:
+/// 10 m in place of 30 m, and the dangers in shallow water on. The tile path
+/// uses `bake`, which is fixed, and defers mariner choices to swappable props.
+/// A native render passes the mariner's REAL settings here — the rules then evaluate the
 /// actual safety contour, boundary style, and point-symbol style, with no
 /// prop-swap machinery.
 pub const Context = struct {
@@ -443,9 +443,9 @@ pub const Context = struct {
     four_shades: bool = true,
     full_light_lines: bool = false,
     ignore_scale_minimum: bool = false,
-    shallow_water_dangers: bool = false,
-    safety_contour: f64 = 30,
-    safety_depth: f64 = 30,
+    shallow_water_dangers: bool = true,
+    safety_contour: f64 = 10,
+    safety_depth: f64 = 10,
     shallow_contour: f64 = 2,
     deep_contour: f64 = 30,
     safety_height: f64 = 0,
@@ -458,6 +458,20 @@ pub const Context = struct {
     /// off: its safety contour is fixed, and the tiles keep the edges for
     /// each safety contour (s57.safety).
     shared_edges: bool = true,
+
+    /// The context of the tiles. The runs of a danger for the other settings
+    /// (dangerRuns) and the style depend on these values.
+    pub const bake: Context = .{ .shallow_water_dangers = false, .safety_contour = 30, .safety_depth = 30, .shared_edges = false };
+
+    /// This context with the fields of `change`, such as
+    /// `Context.bake.with(.{ .plain_boundaries = true })`. Each pass of the
+    /// tiles starts from `bake`, because `.{ ... }` starts from the values of
+    /// the mariner.
+    pub fn with(self: Context, change: anytype) Context {
+        var c = self;
+        inline for (comptime std.meta.fieldNames(@TypeOf(change))) |name| @field(c, name) = @field(change, name);
+        return c;
+    }
 
     fn toC(self: Context) CContext {
         return .{
@@ -726,9 +740,11 @@ pub fn portrayCellTracedAdapted(arena: std.mem.Allocator, cell: *const s57.Cell,
     return by_feature;
 }
 
+/// Portray a cell with the settings of the tiles (Context.bake), and with the
+/// safety contour of them on the edges of the depth areas.
 pub fn portrayCell(arena: std.mem.Allocator, cell: *const s57.Cell, rules_dir: []const u8) ![]?[]const u8 {
     const adapted = try adapter.adaptCell(arena, cell);
-    return runAdapted(arena, cell, adapted, rules_dir, .{});
+    return runAdapted(arena, cell, adapted, rules_dir, Context.bake.with(.{ .shared_edges = true }));
 }
 
 /// Portray a cell with an explicit S-101 context — the native-render entry
@@ -828,7 +844,7 @@ fn runDangers(arena: std.mem.Allocator, cell: *const s57.Cell, adapted: []const 
     var ctx = Ctx{ .adapted = runs.items, .results = results, .arena = arena, .cell = cell, .feat_to_adapted = feat_to_adapted, .settings = settings.items, .by_edge = by_edge.items };
     g_ctx = &ctx;
     defer g_ctx = null;
-    const cctx = (Context{ .shared_edges = false }).toC();
+    const cctx = Context.bake.toC();
     _ = tg_portray_run(rules_dir.ptr, rules_dir.len, &cctx);
 
     // The runs of a feature follow each other in the order of the loops above.
@@ -910,7 +926,7 @@ fn zonesForEachContour(arena: std.mem.Allocator, adapted: []const adapter.Adapte
 /// dedup / three-variant machinery is identical, only the adaptation source differs.
 pub fn portrayCellVariantsAdapted(arena: std.mem.Allocator, cell: *const s57.Cell, all: []const adapter.Adapted, rules_dir: []const u8) !CellPortrayal {
     const adapted = try zonesForEachContour(arena, all);
-    const base = try runAdapted(arena, cell, adapted, rules_dir, .{ .shared_edges = false });
+    const base = try runAdapted(arena, cell, adapted, rules_dir, Context.bake);
 
     // Partition the adapted features by the variant they can contribute. "Surface"
     // → the plain-boundary variant; "Point" → the simplified-symbol variant
@@ -939,15 +955,15 @@ pub fn portrayCellVariantsAdapted(arena: std.mem.Allocator, cell: *const s57.Cel
 
     var cp = CellPortrayal{ .base = base, .dangers = try runDangers(arena, cell, adapted, rules_dir) };
     if (areas.items.len > 0)
-        cp.plain = runAdapted(arena, cell, areas.items, rules_dir, .{ .plain_boundaries = true, .shared_edges = false }) catch null;
+        cp.plain = runAdapted(arena, cell, areas.items, rules_dir, Context.bake.with(.{ .plain_boundaries = true })) catch null;
     if (points_len > 0) {
-        if (runAdapted(arena, cell, points.items, rules_dir, .{ .simplified_symbols = true, .shared_edges = false })) |streams| {
+        if (runAdapted(arena, cell, points.items, rules_dir, Context.bake.with(.{ .simplified_symbols = true }))) |streams| {
             for (points.items[points_len..]) |ad| streams[ad.feature_index] = null;
             cp.simplified = streams;
         } else |_| {}
     }
     if (lights.items.len > 0)
-        cp.lights = runAdapted(arena, cell, lights.items, rules_dir, .{ .full_light_lines = true, .shared_edges = false }) catch null;
+        cp.lights = runAdapted(arena, cell, lights.items, rules_dir, Context.bake.with(.{ .full_light_lines = true })) catch null;
     // One pass per language the chart states. The catalogue compares
     // featureName.language against PreferredLanguage, so each pass picks that
     // language's name and leaves every other instruction as it was.
@@ -960,7 +976,7 @@ pub fn portrayCellVariantsAdapted(arena: std.mem.Allocator, cell: *const s57.Cel
             @memcpy(buf[0..lang.len], lang);
             buf[lang.len] = 0;
             const z: [:0]const u8 = buf[0..lang.len :0];
-            const st = runAdapted(arena, cell, adapted, rules_dir, .{ .preferred_language = z, .shared_edges = false }) catch continue;
+            const st = runAdapted(arena, cell, adapted, rules_dir, Context.bake.with(.{ .preferred_language = z })) catch continue;
             try passes.append(arena, .{ .lang = lang, .streams = st });
         }
         cp.national = passes.items;

@@ -213,6 +213,75 @@ test "a danger in water of each depth shows for each setting, at each scale" {
     }
 }
 
+test "with no setting changed, a danger in shallow water has its mark" {
+    portray.setQuiet(true);
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // A rock at 3.5 m in water of 5 to 10 m. The start contour is 10 m, so the
+    // water around it is not safe.
+    var b = try s57.write.Builder.init(std.testing.allocator, .{ .dsnm = "TEST01.000", .isdt = "20261223", .params = .{ .cscl = 52000 } });
+    defer b.deinit();
+    _ = try b.area(try b.objectCode("DEPARE"), &.{&.{
+        .{ .lon = -76.50, .lat = 38.90 }, .{ .lon = -76.44, .lat = 38.90 },
+        .{ .lon = -76.44, .lat = 38.96 }, .{ .lon = -76.50, .lat = 38.96 },
+        .{ .lon = -76.50, .lat = 38.90 },
+    }}, &.{ .{ .code = try b.attributeCode("DRVAL1"), .value = "5" }, .{ .code = try b.attributeCode("DRVAL2"), .value = "10" } });
+    _ = try b.point(try b.objectCode("UWTROC"), .{ .lon = -76.47, .lat = 38.93 }, &.{
+        .{ .code = try b.attributeCode("VALSOU"), .value = "3.5" }, .{ .code = try b.attributeCode("WATLEV"), .value = "3" },
+    });
+    var cell = try s57.parseCell(std.testing.allocator, try s57.write.writeCell(a, b.cell(), null));
+    defer cell.deinit();
+    const at = tiles.tile.tileAt(-76.47, 38.93, 13);
+    const t = Tile{ .z = 13, .x = at.x, .y = at.y };
+    const layers = try baked(a, &cell, t);
+    const off = Settings{ .show_isolated_dangers_shallow = false };
+    for ([_]Settings{ .{}, off }, [_]usize{ 1, 0 }) |m, n| {
+        try std.testing.expectEqual(n, has(try live(a, &cell, t, &m), "ISODGR01"));
+        try std.testing.expectEqual(n, has(try shown(a, layers, 13, &m), "ISODGR01"));
+    }
+    // The two sets of start values are one set.
+    const ctx = portray.Context{};
+    const m = Settings{};
+    try std.testing.expectEqual(m.safety_contour, ctx.safety_contour);
+    try std.testing.expectEqual(m.safety_depth, ctx.safety_depth);
+    try std.testing.expectEqual(m.shallow_contour, ctx.shallow_contour);
+    try std.testing.expectEqual(m.deep_contour, ctx.deep_contour);
+    try std.testing.expectEqual(m.show_isolated_dangers_shallow, ctx.shallow_water_dangers);
+}
+
+test "each pass of the tiles has the settings of the bake, and not of the mariner" {
+    portray.setQuiet(true);
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // At 12.8 m, a danger is one for the 30 m of the bake, and none for the
+    // 10 m of the mariner.
+    var b = try dangerChart(std.testing.allocator);
+    defer b.deinit();
+    _ = try b.area(try b.objectCode("OBSTRN"), &.{&.{
+        .{ .lon = -76.478, .lat = 38.955 }, .{ .lon = -76.474, .lat = 38.955 },
+        .{ .lon = -76.474, .lat = 38.958 }, .{ .lon = -76.478, .lat = 38.955 },
+    }}, &.{ .{ .code = try b.attributeCode("VALSOU"), .value = "12.8" }, .{ .code = try b.attributeCode("WATLEV"), .value = "3" } });
+    var cell = try s57.parseCell(std.testing.allocator, try s57.write.writeCell(a, b.cell(), null));
+    defer cell.deinit();
+    const cp = try portray.portrayCellVariants(a, &cell, "");
+    const bake = portray.Context.bake;
+    const mariner = portray.Context{ .shared_edges = false };
+    var differ = [_]usize{ 0, 0 };
+    for ([_]?[]const ?[]const u8{ cp.plain, cp.simplified }, 0..) |pass, i| {
+        const right = try portray.portrayCellWith(a, &cell, "", if (i == 0) bake.with(.{ .plain_boundaries = true }) else bake.with(.{ .simplified_symbols = true }));
+        const wrong = try portray.portrayCellWith(a, &cell, "", if (i == 0) mariner.with(.{ .plain_boundaries = true }) else mariner.with(.{ .simplified_symbols = true }));
+        for (pass.?, right, wrong) |got, want, other| {
+            const g = got orelse continue;
+            try std.testing.expectEqualStrings(want.?, g);
+            differ[i] += @intFromBool(!std.mem.eql(u8, want.?, other.?));
+        }
+    }
+    // Control: the two contexts give another drawing in each pass.
+    try std.testing.expect(differ[0] > 0 and differ[1] > 0);
+}
+
 test "a tile with no results of the rules shows each danger that can be isolated" {
     portray.setQuiet(true);
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);

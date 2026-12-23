@@ -64,7 +64,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
   data_quality: false,
   show_inform_callouts: false,
   show_meta_bounds: false,
-  show_isolated_dangers_shallow: false,
+  show_isolated_dangers_shallow: true,
   boundary_style: 'symbolized',
   simplified_points: false,
   show_full_sector_lines: false,
