@@ -165,7 +165,7 @@ namespace eval land {
     # app with ztk needs 7.8 GB (one compiler, --release=safe).
     variable checks {
         fmt   {{} {"$ZIG" fmt --check src/ tools/ build.zig}}
-        repo  {{} {tclsh tools/check-repo.tcl}}
+        repo  {{} {tclsh tools/check-repo.tcl && tclsh tools/start-test.tcl}}
         changes {{} {tclsh tools/changelog.tcl --check origin/main}}
         pictures {{curl} {tclsh tools/spec/test/check-pictures-test.tcl && tclsh tools/check-pictures.tcl check -base origin/main}}
         check-pages {{} {tclsh tools/spec/test/spec-page-test.tcl && tclsh tools/spec-page.tcl check docs/static/conformance && tclsh tools/spec-page.tcl checks docs/static/conformance}}
