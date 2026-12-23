@@ -413,6 +413,10 @@ pub fn seabedShallowFilter(b: B, m: *const Settings) !Value {
     });
 }
 
+/// The viewing group of a direction of buoyage (S-101 LocalDirectionOfBuoyage).
+/// The other drawings of M_NSYS are limits of the meta object, with no group.
+pub const VG_BUOYAGE_DIRECTION = 27040;
+
 /// The shallow water pattern shows: its switch is on, and its viewing group is
 /// not off.
 pub fn shallowPatternOn(m: *const Settings) bool {
@@ -888,14 +892,19 @@ pub fn commonChartFilters(a: std.mem.Allocator, m: *const Settings, enabled_band
         try clauses.append(try b.arr(&.{ b.s("!="), try b.coalesce(try b.get("symbol_name"), b.s("")), b.s("CHDATD01") }));
     if (m.date_dependent)
         if (try viewingDate(b, m, now_unix)) |date| try clauses.append(try dateFilter(b, date));
+    // The engine twin is resolve.metaObjectVisible.
     if (!m.show_meta_bounds)
         try clauses.append(try b.arr(&.{
-            b.s("!"),
+            b.s("any"),
             try b.arr(&.{
-                b.s("in"),
-                try b.coalesce(try b.get("class"), b.s("")),
-                try b.arr(&.{ b.s("literal"), try b.arr(&.{ b.s("M_NPUB"), b.s("M_NSYS"), b.s("M_COVR"), b.s("M_CSCL") }) }),
+                b.s("!"),
+                try b.arr(&.{
+                    b.s("in"),
+                    try b.coalesce(try b.get("class"), b.s("")),
+                    try b.arr(&.{ b.s("literal"), try b.arr(&.{ b.s("M_NPUB"), b.s("M_NSYS"), b.s("M_COVR"), b.s("M_CSCL") }) }),
+                }),
             }),
+            try b.arr(&.{ b.s("=="), try b.get("vg"), b.int(VG_BUOYAGE_DIRECTION) }),
         }));
     return clauses.items;
 }
