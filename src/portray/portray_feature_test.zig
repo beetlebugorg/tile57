@@ -1273,3 +1273,61 @@ test "mangroves are an obstruction, and another plant is vegetation" {
     try std.testing.expectEqualStrings("Vegetation", (try shownOf(a, "VEGATN", 3, "CATVEG=6", .{})).class);
     try std.testing.expectEqualStrings("Vegetation", (try shownOf(a, "VEGATN", 2, "CATVEG=7", .{})).class);
 }
+
+/// The instructions of an object of class `objl` in each pass of a bake.
+fn expectStreams(objl: u16, prim: u8, base: []const u8, plain: ?[]const u8) !void {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var b = try write.Builder.init(a, .{ .dsnm = "TEST05.000", .params = .{ .cscl = 12000 } });
+    const ring = [_]write.Point{
+        .{ .lon = -76.48, .lat = 38.94 }, .{ .lon = -76.46, .lat = 38.94 },
+        .{ .lon = -76.46, .lat = 38.96 }, .{ .lon = -76.48, .lat = 38.94 },
+    };
+    // The writer takes known classes only, so the object gets its class after it is read.
+    const any = try b.objectCode("BOYLAT");
+    _ = switch (prim) {
+        1 => try b.point(any, ring[0], &.{}),
+        2 => try b.line(any, ring[0..3], &.{}),
+        else => try b.area(any, &.{&ring}, &.{}),
+    };
+    errdefer std.debug.print("class {d} prim {d}\n", .{ objl, prim });
+    var parsed = try s57.parseCell(a, try write.writeCell(a, b.cell(), null));
+    var object = parsed.features[0];
+    object.objl = objl;
+    parsed.features = &.{object};
+    const one = try portray.cellFeatures(a, &parsed, &.{0}, .{}, .{});
+    try std.testing.expectEqualStrings(base, one.features[0].instructions.?);
+    const all = try portray.portrayCellVariants(a, &parsed, "");
+    try std.testing.expectEqualStrings(base, all.base[0].?);
+    if (plain) |want| {
+        try std.testing.expectEqualStrings(want, all.plain.?[0].?);
+        const p = try portray.cellFeatures(a, &parsed, &.{0}, .{ .plain_boundaries = true }, .{});
+        try std.testing.expectEqualStrings(want, p.features[0].instructions.?);
+    } else try std.testing.expect(all.plain == null);
+}
+
+test "an object of an unknown class has the question mark, its line, and its edge" {
+    // The class 999 is in no catalogue. Default.lua has these instructions.
+    const head = "ViewingGroup:21010;DrawingPriority:15;DisplayPlane:UnderRadar;";
+    try expectStreams(999, 1, head ++ "PointInstruction:QUESMRK1", null);
+    try expectStreams(999, 2, head ++ "LineInstruction:QUESMRK1", null);
+    try expectStreams(999, 3, head ++ "PointInstruction:QUESMRK1;LineInstruction:QUESMRK1", head ++ "PointInstruction:QUESMRK1;Dash:0,3.6;LineStyle:_simple_,5.4,0.32,CHMGD;LineInstruction:_simple_");
+}
+
+test "a tide table, a tidal stream table, and an incineration area have their symbols" {
+    const Class = struct { u16, []const u8, []const u8, []const u8, []const u8, []const u8, []const u8 };
+    inline for ([_]Class{
+        .{ 67, "26250", "9", "CHINFO07", "INFARE51", "CTYARE51", "CHMGF" },
+        .{ 136, "33060", "6", "TIDSTR01", "TIDSTR01", "TIDINF51", "CHGRD" },
+        .{ 137, "33060", "6", "TIDSTR01", "TIDSTR01", "TIDINF51", "CHGRD" },
+        .{ 139, "33060", "6", "TIDSTR01", "TIDSTR01", "TIDINF51", "CHGRD" },
+        .{ 140, "33050", "6", "TIDEHT01", "TIDEHT01", "TIDINF51", "CHGRD" },
+        .{ 141, "33050", "6", "TIDEHT01", "TIDEHT01", "TIDINF51", "CHGRD" },
+        .{ 142, "33050", "6", "TIDEHT01", "TIDEHT01", "TIDINF51", "CHGRD" },
+    }) |c| {
+        try expectStreams(c[0], 1, "ViewingGroup:" ++ c[1] ++ ";DrawingPriority:12;DisplayPlane:UnderRadar;PointInstruction:" ++ c[3], null);
+        const head = "ViewingGroup:" ++ c[1] ++ ";DrawingPriority:" ++ c[2] ++ ";DisplayPlane:UnderRadar;PointInstruction:" ++ c[4];
+        try expectStreams(c[0], 3, head ++ ";LineInstruction:" ++ c[5], head ++ ";Dash:0,3.6;LineStyle:_simple_,5.4,0.32," ++ c[6] ++ ";LineInstruction:_simple_");
+    }
+}
