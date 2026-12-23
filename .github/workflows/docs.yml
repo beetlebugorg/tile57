@@ -22,14 +22,12 @@ on:
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
 
 # One run at a time. The run in work ends, and only the newest run waits
 # behind it. With a land every few minutes, a cancel stopped each run
 # before its deploy.
 concurrency:
-  group: pages
+  group: docs-cache-experiment
   cancel-in-progress: false
 
 jobs:
@@ -286,13 +284,3 @@ jobs:
             scripts/docs-parts.sh summary wasm symbology pictures catalogue
           } >> "$GITHUB_STEP_SUMMARY"
 
-  deploy:
-    needs: build
-    runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-    steps:
-      - name: Deploy to GitHub Pages
-        id: deployment
-        uses: actions/deploy-pages@v5
