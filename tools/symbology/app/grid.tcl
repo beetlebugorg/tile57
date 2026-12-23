@@ -583,8 +583,9 @@ proc symbology::grid::Press {w keysym char state} {
     if {![info exists P($path,$id)]} return
     set i $P($path,$id)
     set n [llength $S($path,order)]
-    # Alt with a key belongs to the window, such as Alt+Left.
-    if {($state & 8) && [tk windowingsystem] ne "aqua"} return
+    # Alt with a key belongs to the window, such as Alt+Left. Alt is Mod1
+    # (8), or Option (16) on macOS.
+    if {$state & ([tk windowingsystem] eq "aqua" ? 16 : 8)} return
     # Primary is Control (4), or Command (Mod1, 8) on macOS.
     set primary [expr {($state & 4) || ([tk windowingsystem] eq "aqua" && ($state & 8))}]
     switch -- $keysym {

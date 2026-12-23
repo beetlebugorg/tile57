@@ -161,7 +161,7 @@ test keys-1.9 {Primary+K and Enter in the wide detail give the focus to the deta
     set out {}
     keys::key backslash
     foreach text {WRECKS04 DEPVS NAVARE51} {
-        keys::key k 4
+        keys::key k $harness::primary
         ztk::inject $paths::goto text $text
         update
         keys::key Return 0 $paths::goto
@@ -330,7 +330,7 @@ test keys-4.3 {a part of the app adds a group and a key to the help} -body {
 # ---- go to anything ----------------------------------------------------------------------
 
 test keys-5.1 {Primary+K, an ID, and Enter: the item in its tab, with the focus in its list} -body {
-    keys::key k 4
+    keys::key k $harness::primary
     ztk::inject $paths::goto text depvs
     update
     set rows [lmap r [$paths::goto.list children {}] {$paths::goto.list item $r -text}]
@@ -341,7 +341,7 @@ test keys-5.1 {Primary+K, an ID, and Enter: the item in its tab, with the focus 
 } -cleanup keys::start -result [list "DEPVS  Very shallow water" #colours/DEPVS 0 1]
 
 test keys-5.2 {Down chooses the second result, at most 10 results show} -body {
-    keys::key k 4
+    keys::key k $harness::primary
     ztk::inject $paths::goto text boy
     update
     set rows [$paths::goto.list children {}]
@@ -353,13 +353,13 @@ test keys-5.2 {Down chooses the second result, at most 10 results show} -body {
 } -cleanup keys::start -result {10 1}
 
 test keys-5.3 {a link in the box opens, and Escape closes the box with no change} -body {
-    keys::key k 4
+    keys::key k $harness::primary
     ztk::inject $paths::goto text "#lines/navare51?palette=dusk"
     update
     keys::key Return 0 $paths::goto
     keys::settle
     set route [symbology::state::get route]
-    keys::key k 4
+    keys::key k $harness::primary
     ztk::inject $paths::goto text boy
     update
     keys::key Escape 0 $paths::goto
@@ -369,7 +369,7 @@ test keys-5.3 {a link in the box opens, and Escape closes the box with no change
 
 test keys-5.4 {a part of the app adds places} -body {
     symbology::keys::places {apply {{text} {return {{LIGHTS class #lab/LIGHTS {Light}}}}}}
-    keys::key k 4
+    keys::key k $harness::primary
     ztk::inject $paths::goto text lights
     update
     set row [lindex [$paths::goto.list children {}] 0]

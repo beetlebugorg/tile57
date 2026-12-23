@@ -296,8 +296,9 @@ proc symbology::colours::Press {path keysym char state} {
     variable S
     set n [llength $S($path,order)]
     if {!$n} return
-    # Alt with a key belongs to the window, such as Alt+Left.
-    if {($state & 8) && [tk windowingsystem] ne "aqua"} return
+    # Alt with a key belongs to the window, such as Alt+Left. Alt is Mod1
+    # (8), or Option (16) on macOS.
+    if {$state & ([tk windowingsystem] eq "aqua" ? 16 : 8)} return
     set i [lsearch -exact $S($path,order) [$path focus]]
     set primary [expr {($state & 4) || ([tk windowingsystem] eq "aqua" && ($state & 8))}]
     switch -- $keysym {

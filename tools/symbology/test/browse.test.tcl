@@ -78,7 +78,7 @@ test browse-1.1 {the keyboard alone reaches 725 symbols, 65 line styles, 25 patt
 test browse-1.2 {Up goes through the list back to its first item} -body {
     symbology::history::open #lines
     symbology::browse::focus
-    browse::key End 4
+    browse::key End $harness::primary
     browse::key space
     set last [symbology::state::get item]
     set seen [browse::walk Up 65]
@@ -125,7 +125,7 @@ test browse-1.5 {Primary+C copies the ID} -body {
     symbology::history::open #symbols/BOYCAN01
     symbology::browse::focus
     update
-    browse::key c 4
+    browse::key c $harness::primary
     update
     list [clipboard get] [$paths::statustext cget -text]
 } -cleanup browse::start -result {BOYCAN01 {Copied BOYCAN01.}}
@@ -205,7 +205,7 @@ test browse-3.1 {Alt+Left and Alt+Right go through the items, across the tabs} -
     symbology::history::entries
     set out {}
     foreach k {Left Left Right Right} {
-        browse::key $k 8
+        browse::key $k $harness::alt
         update
         lappend out [app::route]
     }
@@ -309,7 +309,7 @@ test browse-4.5 {the message bar and the line of the search show all of their pa
 
 test browse-4.4 {Copy link gives a route that opens the same view} -body {
     symbology::history::open #lines/NAVARE51?palette=night&ground=LANDA&page=data
-    browse::key l 4
+    browse::key l $harness::primary
     update
     set link [clipboard get]
     set before [symbology::state]

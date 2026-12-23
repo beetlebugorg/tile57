@@ -49,6 +49,9 @@ pub fn build(b: *std.Build) void {
             },
         }),
     });
+    // The headless backend of ztk links no framework of macOS, but its
+    // webview code calls the Objective-C runtime.
+    if (headless and target.result.os.tag == .macos) exe.root_module.linkSystemLibrary("objc", .{});
     b.installArtifact(exe);
     const run = b.addRunArtifact(exe);
     // The default paths (docs/catalogue/ground.json, zig-out/catalogue) are

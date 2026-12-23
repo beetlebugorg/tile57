@@ -4,6 +4,10 @@
 namespace eval harness {
     # The status text of the start.
     variable status [symbology::state::get status]
+    # The state bits of Primary and Alt for ztk::inject: Control and Mod1,
+    # or Command and Option on macOS.
+    variable primary [expr {[tk windowingsystem] eq "aqua" ? 8 : 4}]
+    variable alt [expr {[tk windowingsystem] eq "aqua" ? 16 : 8}]
 }
 
 # Raises an error when the expression is false.

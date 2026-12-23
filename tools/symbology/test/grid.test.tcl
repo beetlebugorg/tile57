@@ -57,7 +57,7 @@ proc gridtest::keys {path args} {
     set top [winfo toplevel $path]
     foreach k $args {
         if {[string match Primary+* $k]} {
-            ztk::inject $top key [string range $k 8 end] -state 4
+            ztk::inject $top key [string range $k 8 end] -state $harness::primary
         } else {
             ztk::inject $top key $k
         }

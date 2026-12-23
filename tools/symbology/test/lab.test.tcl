@@ -90,10 +90,6 @@ update
 
 # ---- the list --------------------------------------------------------------------
 
-# The shortcuts with Primary fail on macOS (tile57#98): these tests skip
-# there, so that a new failure still stops a land of the app.
-testConstraint notMac98 [expr {$::tcl_platform(os) ne "Darwin" && [tk windowingsystem] ne "aqua"}]
-
 test lab-1.1 {the Lab tab opens with a sectored light, and the list shows it} -body {
     symbology::state::set preset {}
     symbology::state::set tab lab
@@ -643,7 +639,7 @@ test lab-4.4 {an error of the engine goes beside the field that it names} -body 
 
 # ---- undo --------------------------------------------------------------------------------
 
-test lab-5.1 {undo and redo in an input go through each edit, and the result follows} -constraints notMac98 -body {
+test lab-5.1 {undo and redo in an input go through each edit, and the result follows} -body {
     labtest::open light-all-around
     set start [labtest::instructions]
     labtest::type SIGPER 12
@@ -651,13 +647,13 @@ test lab-5.1 {undo and redo in an input go through each edit, and the result fol
     labtest::type OBJNAM Beta
     labtest::settle
     set last [labtest::instructions]
-    labtest::key z 4
-    labtest::key z 4
+    labtest::key z $harness::primary
+    labtest::key z $harness::primary
     labtest::settle
     set out [list [expr {[labtest::instructions] eq $start}] [[paths::labinput SIGPER] get] \
         [[paths::labinput OBJNAM] get] [$paths::labundo instate disabled]]
-    labtest::key Z 5
-    labtest::key Z 5
+    labtest::key Z [expr {$harness::primary | 1}]
+    labtest::key Z [expr {$harness::primary | 1}]
     labtest::settle
     lappend out [expr {[labtest::instructions] eq $last}] [[paths::labinput OBJNAM] get]
 } -result {1 6 {Outer Light} 1 1 Beta}
@@ -861,7 +857,7 @@ test lab-6.21 {the selection of a light puts its text on the picture, and the re
 
 # ---- the keys ------------------------------------------------------------------------------------
 
-test lab-7.1 {keys only: pick the class, change its colour and its light, and undo} -constraints notMac98 -body {
+test lab-7.1 {keys only: pick the class, change its colour and its light, and undo} -body {
     labtest::open wreck-dangerous
     focus $paths::lablist
     update
@@ -888,7 +884,7 @@ test lab-7.1 {keys only: pick the class, change its colour and its light, and un
     labtest::key Left 1
     lappend out [labtest::value COLOUR]
     labtest::settle
-    labtest::key z 4
+    labtest::key z $harness::primary
     lappend out [labtest::value COLOUR]
     set out
 } -result {BCNLAT 1 1 4,1 1,4 4,1}
