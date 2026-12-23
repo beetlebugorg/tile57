@@ -698,15 +698,18 @@ test "the mariner turns off topmarks, marks, and names alone" {
         .{ .vg = 27010, .tgrp = 21 }, // the name of a buoy
         .{ .vg = 27010, .tgrp = 11 }, // an important text
         .{ .vg = 0 }, // no viewing group
+        .{ .vg = 12210, .tgrp = 11 }, // the clearance of an overhead cable (11,15110)
     };
-    const offs = [_]i32{ 27050, 90011, 90022, 21, 11, 27010 };
+    const offs = [_]i32{ 27050, 90011, 90022, 21, 11, 27010, 15110, 12210 };
     const want = [offs.len][cases.len]bool{
-        .{ true, false, true, true, true, true, true },
-        .{ true, true, false, true, true, true, true },
-        .{ true, true, true, false, true, true, true },
-        .{ true, true, true, true, false, true, true },
-        .{ true, true, true, true, true, true, true }, // important text stays
-        .{ false, false, true, false, false, false, true },
+        .{ true, false, true, true, true, true, true, true },
+        .{ true, true, false, true, true, true, true, true },
+        .{ true, true, true, false, true, true, true, true },
+        .{ true, true, true, true, false, true, true, true },
+        .{ true, true, true, true, true, true, true, true }, // important text stays
+        .{ false, false, true, false, false, false, true, true },
+        .{ true, true, true, true, true, true, true, true }, // the clearance is important text
+        .{ true, true, true, true, true, true, true, false },
     };
     for (offs, want) |off, row| {
         const m = Settings{ .display_other = true, .viewing_groups_off = &.{off} };
