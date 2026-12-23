@@ -155,6 +155,7 @@ pub fn run(io: std.Io, a: std.mem.Allocator, args: []const [:0]const u8, output:
         break :blk true;
     };
     if (is_dir) {
+        if (tile_mode and view == null) return usageErr("a baked library directory needs --view lon,lat,zoom");
         const paths = try archivePaths(io, a, path);
         if (paths.len == 0) {
             const v = view orelse {
