@@ -976,7 +976,7 @@ const AugmentKind = enum { area, line, point, text };
 ///  - lt (int 1): present on LIGHTS points; the point-family partition stops
 ///    string-comparing class per feature.
 ///  - ep (int): the effective DrawingPriority sort value the point layers
-///    order by — display_plane*64 + display_priority, with the S-52
+///    order by: display_priority, with the S-52
 ///    danger-over-sounding deviation (OBSTRN/WRECKS/UWTROC → 19) folded in.
 ///  - lsk (int): the line z-order sort value — priority*1000 - width_px, so
 ///    an S-52 outline+ink pair keeps the wide outline underneath.
@@ -1001,8 +1001,7 @@ fn augmentV3(a: Allocator, feats: []mvt.Feature, kind: AugmentKind, gate_lat: f6
                 const danger = std.mem.eql(u8, class, "OBSTRN") or
                     std.mem.eql(u8, class, "WRECKS") or std.mem.eql(u8, class, "UWTROC");
                 // Saturating: the properties come from the tile.
-                const ep: i64 = if (danger) 19 else (propInt(f.properties, "display_plane") orelse 0) *| 64 +|
-                    (propInt(f.properties, "display_priority") orelse 0);
+                const ep: i64 = if (danger) 19 else propInt(f.properties, "display_priority") orelse 0;
                 try extra.append(a, .{ .key = "ep", .value = .{ .int = ep } });
             },
             .line => {
@@ -2560,7 +2559,7 @@ fn emitSafetyEdges(a: Allocator, cell: s57.Cell, fi: usize, base: rs.FeatureMeta
         if (opts.cover_clip) |cc| parts = clipRunsOutsideCover(a, parts, cc);
         var meta = base;
         meta.display_priority = 24;
-        meta.display_plane = 0;
+        meta.display_plane = 1; // DEPARE03
         meta.display_category = 0;
         meta.vg = 13010;
         meta.bnd = 2;
@@ -3357,6 +3356,7 @@ fn appendCellFeatures(
         if (f.objl == 129) {
             const smeta = rs.FeatureMeta{
                 .display_priority = 18,
+                .display_plane = 1,
                 .display_category = 2,
                 // The group of the soundings (S-52 14.2, and Sounding.lua). With
                 // group 0, no mariner could turn them off by their group.
