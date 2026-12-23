@@ -848,6 +848,12 @@ fn drawnOnShallowWater(arena: std.mem.Allocator, mariner: tile57.render.resolve.
     _ = try b.point(try b.objectCode("NEWOBJ"), .{ .lon = 10.0082, .lat = 50.0055 }, &.{
         Attr{ .code = try b.attributeCode("SYMINS"), .value = "SY(BRTHNO01);SY(BCNCAR01);TX('V-AIS',3,2,2,'15110',2,0,CHMGD,11)" },
     });
+    // A virtual aid has the same drawing, and a class name of S-57 UOC table 12.6.
+    _ = try b.point(try b.objectCode("NEWOBJ"), .{ .lon = 10.0072, .lat = 50.0055 }, &.{
+        Attr{ .code = try b.attributeCode("CLSNAM"), .value = "Virtual AtoN, East Cardinal" },
+        Attr{ .code = try b.attributeCode("SYMINS"), .value = "SY(BRTHNO01);SY(BCNCAR02);TX('V-AIS',3,2,2,'15110',2,0,CHMGD,11)" },
+        Attr{ .code = try b.attributeCode("INFORM"), .value = "Virtual AIS AtoN, East Cardinal" },
+    });
     for ([_][]const u8{ "DEPARE", "M_COVR" }) |class| _ = try b.area(try b.objectCode(class), &.{&box(-1, -1, 6)}, if (class[0] == 'D') &.{
         Attr{ .code = try b.attributeCode("DRVAL1"), .value = "0" },
         Attr{ .code = try b.attributeCode("DRVAL2"), .value = "5" },
@@ -935,6 +941,17 @@ test "a direction of buoyage has its arrow and its limit" {
         // The area with no ORIENT shows only with the limits of the meta objects.
         try testing.expectEqual(null, rec.find("M_NSYS", .symbol, "EMMARS01"));
     }
+}
+
+test "a virtual aid has the S-101 symbol of its type, and not the drawing of the chart" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const rec = try drawnOnShallowWater(arena.allocator(), .{});
+    const water = rec.find("DEPARE", .fill, "") orelse return error.NoFill;
+    const aid = rec.find("NEWOBJ", .symbol, "VATON02") orelse return error.NoAid;
+    try testing.expect(aid > water);
+    for ([_][]const u8{ "BCNCAR02", "VATON00", "INFORM01" }) |name|
+        try testing.expectEqual(null, rec.find("NEWOBJ", .symbol, name));
 }
 
 test "each symbol of a SYMINS is over the water" {
