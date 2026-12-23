@@ -165,6 +165,10 @@ const DepthArea = struct {
     max_lat: f64,
 };
 
+const OBJL_CTNARE: u16 = 27;
+const OBJL_UNSARE: u16 = 154;
+const ATTR_SORDAT: u16 = 147;
+
 const DepthIndex = struct {
     areas: []const DepthArea,
 
@@ -925,6 +929,19 @@ fn isOnlyVal(csv: []const u8, want: i64) bool {
     return std.mem.indexOfScalar(u8, csv, ',') == null and firstListVal(csv) == want;
 }
 
+/// True when INFORM of `f` is the note `text`. S-57 has no value for some objects of
+/// S-101, so the producer writes a fixed note, and S-65 gives the object its class or its
+/// category by it. The note must be the whole text: a longer text can say the opposite.
+fn hasNote(f: s57.Feature, text: []const u8) bool {
+    return std.ascii.eqlIgnoreCase(attrTrim(f, s57.ATTR_INFORM), text);
+}
+
+/// True when the unsurveyed area `f` is the narrow gap between two surveys whose depths
+/// do not agree. S-101 has a line for it (S-65 §5.8.1).
+fn isDepthDiscontinuity(f: s57.Feature) bool {
+    return f.objl == OBJL_UNSARE and f.prim == 3 and hasNote(f, "Depth discontinuity");
+}
+
 /// True when CATBRG of `f` has a kind of bridge that opens: opening, swing,
 /// lifting, bascule, or draw bridge. A pontoon or transporter bridge is fixed,
 /// unless the list also has one of these (S-65 §4.8.10).
@@ -973,7 +990,12 @@ pub fn resolveClass(f: s57.Feature) ?[]const u8 {
         // the object must not stay there with no category. A primitive that the
         // second class does not have stays in the first class: S-65 does not
         // convert a line of foul ground, and an obstruction is the safe drawing.
-        s57.OBJL_OBSTRN => if (f.prim != 2 and isOnlyVal(attrTrim(f, s57.ATTR_CATOBS), 7)) return "FoulGround", // S-65 §6.2.2
+        s57.OBJL_OBSTRN => { // S-65 §6.2.2
+            if (f.prim != 2 and isOnlyVal(attrTrim(f, s57.ATTR_CATOBS), 7)) return "FoulGround";
+            if (f.prim != 1 and hasNote(f, "Submerged weir")) return "Dam";
+        },
+        OBJL_CTNARE => if (f.prim != 2 and hasNote(f, "Discoloured water")) return "DiscolouredWater", // S-65 §6.5
+        OBJL_UNSARE => if (isDepthDiscontinuity(f)) return "DepthDiscontinuity", // S-65 §5.8.1
         s57.OBJL_LNDMRK => if (f.prim == 1 and isOnlyVal(attrTrim(f, s57.ATTR_CATLMK), 19)) return "WindTurbine", // S-65 §4.8.15
         s57.OBJL_WEDKLP => if (f.prim != 2 and isOnlyVal(attrTrim(f, s57.ATTR_CATWED), 3)) return "Seagrass", // S-65 §7.2.2
         s57.OBJL_ACHARE, s57.OBJL_ACHBRT => if (isSmallCraftMooring(f)) return "MooringArea",
@@ -1107,6 +1129,13 @@ fn buildDateRanges(a: std.mem.Allocator, children: *std.ArrayList(ChildEntry), f
         try range.addSimple("dateEnd", try truncatedDate(a, end));
         if (range.simple.items.len > 0) try appendChild(a, children, r.complex, range.build());
     }
+}
+
+/// A source date in the form of S-101. Here a year alone is a year: "2024" is "2024----".
+fn sourceDate(a: std.mem.Allocator, raw: []const u8) ![]const u8 {
+    if (raw.len != 4) return truncatedDate(a, raw);
+    for (raw) |c| if (!std.ascii.isDigit(c)) return "";
+    return std.fmt.allocPrint(a, "{s}----", .{raw});
 }
 
 /// An S-57 date in the form of S-101 (S100_TruncatedDate), which has 8 places with a
@@ -1310,7 +1339,8 @@ pub fn adaptCell(a: std.mem.Allocator, cell: *const s57.Cell) ![]Adapted {
         // aliases (LIGHTS, MORFAC, ADMARE, TSELNE/TSEZNE) and the meta classes (M_*);
         // an unmapped class is skipped.
         const code = resolveClass(f) orelse continue;
-        const prim = primitiveName(f.prim);
+        // The line of a depth discontinuity is the boundary of the S-57 area.
+        const prim = if (isDepthDiscontinuity(f)) "Curve" else primitiveName(f.prim);
         if (prim.len == 0) continue;
         // S-65 Annex B §10.1.1: surface is NOT an allowable geometric primitive for
         // Recommended Track, so "RECTRC of geometric primitive area will not be converted
@@ -1491,6 +1521,22 @@ pub fn adaptCell(a: std.mem.Allocator, cell: *const s57.Cell) ![]Adapted {
                 else => null,
             };
             if (category) |c| try attrs.append(a, .{ .name = "categoryOfOffshoreProductionArea", .value = c });
+        }
+
+        // A volcano has no value of CATOBS, only a note (S-65 §6.2.2). The rule permits it
+        // for a point only, so a line and an area stay an obstruction, with its danger.
+        if (f.prim == 1 and std.mem.eql(u8, code, "Obstruction") and hasNote(f, "Active submarine volcano")) {
+            for (attrs.items) |*at| {
+                if (!std.mem.eql(u8, at.name, "categoryOfObstruction")) continue;
+                at.value = "21";
+                break;
+            } else try attrs.append(a, .{ .name = "categoryOfObstruction", .value = "21" });
+        }
+
+        // The source date of a dredged area is the date of its depth (S-65 §5.5).
+        if (std.mem.eql(u8, code, "DredgedArea")) {
+            const date = try sourceDate(a, attrTrim(f, ATTR_SORDAT));
+            if (date.len > 0) try attrs.append(a, .{ .name = "dredgedDate", .value = date });
         }
 
         // MooringArea from CATACH 8 is the category "small craft" of S-101.
