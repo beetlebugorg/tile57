@@ -42,6 +42,7 @@ pub const linestyle = @import("linestyle.zig");
 
 // Baked-tile replay (scene/replay.zig): a decoded tile -> Surface draw calls.
 const replay = @import("replay.zig");
+pub const area_signs = @import("area_signs.zig"); // one sign of an area in each view
 pub const replayTile = replay.replayTile;
 
 /// Output tile encoding: classic Mapbox Vector Tile, or MapLibre Tile.
@@ -538,6 +539,8 @@ pub const TileSurface = struct {
     // (see Surface.pick_area). One list — a note area gates on its own `scamin`
     // property like a sounding does.
     pick_areas: std.ArrayList(mvt.Feature) = .empty,
+    /// The `area_signs` layer: the spare places of the symbols of the large areas.
+    area_signs: std.ArrayList(mvt.Feature) = .empty,
     /// The `safety_contour` layer: lines with a FeatureMeta.safety range.
     safety: std.ArrayList(mvt.Feature) = .empty,
     /// Current feature meta, set by beginFeature; the draw methods read it.
@@ -579,6 +582,7 @@ pub const TileSurface = struct {
         // native; replay re-walks the period display-scaled).
         .store_complex_run = storeComplexRun,
         .pick_area = pickArea,
+        .spare_symbol = spareSymbol,
         .draw_contour_label = drawContourLabel,
         .draw_depth_text = drawDepthText,
     };
@@ -664,6 +668,7 @@ pub const TileSurface = struct {
             .sect = meta.sect,
             .safety = meta.safety,
             .danger = meta.danger,
+            .area = meta.area,
         };
     }
 
@@ -746,12 +751,34 @@ pub const TileSurface = struct {
         // Linestyle-embedded: tangent rotation turns with the chart, so rot_north is
         // inherent — and historically serialized AFTER scale. Keep that order.
         if (placement == .line) try props.append(s.a, .{ .key = "rot_north", .value = .{ .int = 1 } });
+        if (placement == .point and s.cur.area != 0) try props.append(s.a, .{ .key = "area", .value = .{ .int = s.cur.area } });
         try appendMeta(s.a, &props, s.cur);
         const parts = try s.a.alloc([]const mvt.Point, 1);
         const single = try s.a.alloc(mvt.Point, 1);
         single[0] = at;
         parts[0] = single;
         try s.pointsL().append(s.a, .{ .geom_type = .point, .parts = parts, .properties = props.items });
+    }
+
+    fn spareSymbol(ctx: *anyopaque, name: rs.SymbolName, places: []const rs.TilePoint, rot_deg: f64, scale: f64, rot_north: bool) rs.Error!void {
+        const s = sp(ctx);
+        if (places.len == 0) return;
+        var props = std.ArrayList(mvt.Prop).empty;
+        try props.append(s.a, .{ .key = "symbol_name", .value = .{ .string = name } });
+        try props.append(s.a, .{ .key = "rotation_deg", .value = .{ .double = rot_deg } });
+        if (rot_north) try props.append(s.a, .{ .key = "rot_north", .value = .{ .int = 1 } });
+        try props.append(s.a, .{ .key = "scale", .value = .{ .double = scale } });
+        try props.append(s.a, .{ .key = "area", .value = .{ .int = s.cur.area } });
+        // A pick finds the area itself, so its report is not here again.
+        var meta = s.cur;
+        meta.s57 = "";
+        meta.cell = "";
+        meta.lnam = "";
+        meta.lnam_refs = "";
+        try appendMeta(s.a, &props, meta);
+        const parts = try s.a.alloc([]const mvt.Point, places.len);
+        for (places, parts) |*p, *part| part.* = p[0..1];
+        try s.area_signs.append(s.a, .{ .geom_type = .point, .parts = parts, .properties = props.items });
     }
 
     /// BAKE: store one clipped complex-linestyle run UN-TESSELLATED, tagged with its style id
@@ -918,6 +945,7 @@ pub const TileSurface = struct {
         if (s.soundings.items.len > 0) try layers.append(s.a, .{ .name = "soundings", .features = s.soundings.items });
         if (s.texts.items.len > 0) try layers.append(s.a, .{ .name = "text", .features = s.texts.items });
         if (s.pick_areas.items.len > 0) try layers.append(s.a, .{ .name = "pick_areas", .features = s.pick_areas.items });
+        if (s.area_signs.items.len > 0) try layers.append(s.a, .{ .name = area_signs.LAYER, .features = s.area_signs.items });
         if (layers.items.len == 0) return out.alloc(u8, 0);
         return switch (s.format) {
             .mvt => mvt.encode(out, .{ .layers = layers.items }),
@@ -1223,6 +1251,7 @@ const Meta = struct {
     danger: ?rs.Danger = null, // the result of the danger rules that the marks belong to
     zone: ?rs.ZoneRange = null, // the depth range of a data-quality zone
     vg2: i64 = 0, // the second viewing group of a symbol (0 = none)
+    area: u32 = 0, // the number of a large area, on its symbols (0 = none)
 };
 
 /// An S-101 truncated date as the digits MMDD (yearly) or YYYYMMDD. A date with
@@ -2341,6 +2370,7 @@ fn processFeatureParsed(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize,
     }
     if (!any_overlap or projected.items.len == 0) return;
 
+    var in_tile: []const []const mvt.Point = &.{}; // the area in this tile
     if (f.prim == 3) {
         var rings = std.ArrayList([]const mvt.Point).empty;
         for (projected.items) |proj| {
@@ -2351,6 +2381,7 @@ fn processFeatureParsed(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize,
         const arings = if (opts.cover_clip) |cc| subtractCoverage(a, rings.items, cc) else rings.items;
         if (arings.len > 0) {
             const rparts = try mvt.orientAreaRings(a, arings);
+            in_tile = rparts;
             // A tile that is inside a hole has rings, and no area. A line of the
             // feature can still be in it.
             const has_area = rparts.len > 0;
@@ -2461,6 +2492,17 @@ fn processFeatureParsed(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize,
 
     if (!opts.suppress_points and p.points.len > 0) {
         if (featureAnchor(a, cell, f, fi, geo_parts)) |rp| {
+            const area = if (f.prim == 3 and movesAsOne(f, p.points)) largeArea(cell, fi, projected.items, surf) else 0;
+            if (area != 0 and in_tile.len > 0) {
+                const places = try area_signs.spares(a, in_tile, tile.project(rp.lon(), rp.lat(), z, x, y, tile.EXTENT));
+                for (p.points) |sym| {
+                    var meta = symbolMeta(painted(fmeta, sym.paint), sym);
+                    meta.area = area;
+                    try surf.beginFeature(&meta);
+                    try surf.spareSymbol(sym.symbol, places, sym.rotation, SYMBOL_SCALE, sym.rot_north);
+                    try surf.endFeature();
+                }
+            }
             if (rp.lon() >= tb[0] and rp.lon() <= tb[2] and rp.lat() >= tb[1] and rp.lat() <= tb[3]) {
                 const cpt = tile.project(rp.lon(), rp.lat(), z, x, y, tile.EXTENT);
                 var routed_sounding = false;
@@ -2508,7 +2550,8 @@ fn processFeatureParsed(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize,
                     const is_d12 = std.mem.eql(u8, sym.symbol, "DANGER01") or std.mem.eql(u8, sym.symbol, "DANGER02");
                     const danger_class = f.objl == 86 or f.objl == 153 or f.objl == 159;
                     const danger_depth: ?f64 = if (is_d12 and danger_class) f.attrFloat(s57.ATTR_VALSOU) else null;
-                    const meta = symbolMeta(painted(fmeta, sym.paint), sym);
+                    var meta = symbolMeta(painted(fmeta, sym.paint), sym);
+                    meta.area = area;
                     try surf.beginFeature(&meta);
                     try surf.drawSymbol(sym.symbol, cpt, sym.rotation, SYMBOL_SCALE, sym.rot_north, .point, danger_depth);
                     try surf.endFeature();
@@ -2516,6 +2559,24 @@ fn processFeatureParsed(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize,
             }
         }
     }
+}
+
+/// The number of an area that is large in a tile of this zoom, for its symbols
+/// and their spare places (area_signs.zig). 0 for a small area, and for a surface
+/// that stores no spare places. `rings` is the area in units of the tile.
+fn largeArea(cell: s57.Cell, fi: usize, rings: []const []const mvt.Point, surf: rs.Surface) u32 {
+    if (!surf.wantsSpareSymbols() or !area_signs.isLarge(rings)) return 0;
+    return area_signs.areaNumber(if (cell.dsid.dsnm.len > 0) cell.dsid.dsnm else cell.name, fi);
+}
+
+/// False for the marks of an area that show a depth: the digits, and the danger
+/// sign of a depth. A depth in a second place reads as a second depth.
+fn movesAsOne(f: s57.Feature, points: []const instructions.Point) bool {
+    if (f.attrFloat(s57.ATTR_VALSOU) == null) return true;
+    for (points) |sym| {
+        if (isSoundingName(sym.symbol) or isSafconName(sym.symbol) or std.mem.startsWith(u8, sym.symbol, "DANGER0")) return false;
+    }
+    return true;
 }
 
 /// A line on some of the edges of a feature (instructions.Line.edges): the rule
@@ -3028,12 +3089,16 @@ pub fn generateTile(surf: rs.Surface, scratch: Allocator, out: Allocator, cells:
 /// 256 * 2^(zoom - round(zoom)) * supersample.
 pub fn generateView(ps: anytype, scratch: Allocator, out: Allocator, cells: []const CellRef, center_lon: f64, center_lat: f64, zoom: f64, pick_attrs: bool) ![]u8 {
     var vt = ViewTiles.init(center_lon, center_lat, zoom, ps.w_px, ps.h_px, ps.px_per_tile);
-    const surf = ps.asSurface();
+    var tee = area_signs.Tee{ .a = scratch, .inner = ps.asSurface() };
+    const surf = tee.surface();
+    var signs = area_signs.View{ .a = scratch, .w = @floatFromInt(ps.w_px), .h = @floatFromInt(ps.h_px), .scale = ps.scale };
     try surf.beginScene(vt.z);
     while (vt.next()) |t| {
         ps.setOrigin(t.origin_x, t.origin_y);
         try appendTile(surf, scratch, cells, t.z, t.x, t.y, pick_attrs);
+        try signs.add(t, tee.take());
     }
+    try area_signs.drawOnPicture(&signs, ps);
     return surf.endScene(out);
 }
 
@@ -3152,7 +3217,7 @@ fn fallbackMeta(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize, prio: i
 /// scamin bucket and carrying the feature's pick meta (class/cell/s57/scamin/band).
 /// The §10.6.1.1 INFORM01 "info available" marker uses it.
 /// No-op when the anchor doesn't resolve or falls outside the raw tile bounds.
-fn emitCentredSymbol(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize, geo: ?GeoParts, symbol: []const u8, prio: i64, cat: i64, z: u8, x: u32, y: u32, tb: [4]f64, opts: CellOpts, surf: rs.Surface) !void {
+fn emitCentredSymbol(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize, geo: ?GeoParts, symbol: []const u8, prio: i64, cat: i64, z: u8, x: u32, y: u32, tb: [4]f64, rings: AreaInTile, opts: CellOpts, surf: rs.Surface) !void {
     const rp: ?s57.LonLat = if (f.prim == 1)
         cell.pointGeometry(f)
     else rpblk: {
@@ -3160,24 +3225,54 @@ fn emitCentredSymbol(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize, ge
         break :rpblk featureAnchor(a, cell, f, fi, gp);
     };
     const p = rp orelse return;
-    if (p.lon() < tb[0] or p.lon() > tb[2] or p.lat() < tb[1] or p.lat() > tb[3]) return;
     const pt = tile.project(p.lon(), p.lat(), z, x, y, tile.EXTENT);
+    const area = largeArea(cell, fi, rings.whole, surf);
+    const here = p.lon() >= tb[0] and p.lon() <= tb[2] and p.lat() >= tb[1] and p.lat() <= tb[3];
+    if (!here and (area == 0 or rings.clipped.len == 0)) return;
     const fmeta = rs.FeatureMeta{
         .display_priority = prio,
         .display_category = cat,
+        .area = area,
         .danger = dangerMeta(f, fi, opts),
         .scamin = effScamin(f, opts),
         .class = pickClass(cell, f, fi),
         .feature = @intCast(fi),
-        .s57_json = pickJson(a, cell, f, fi, opts.pick_attrs),
+        .s57_json = if (here) pickJson(a, cell, f, fi, opts.pick_attrs) else "",
         .lnam = lnamProp(a, f, opts.feature_links),
         .lnam_refs = lnamRefsProp(a, f, opts.feature_links),
         .cell_name = if (opts.pick_attrs) cell.name else "",
         .band = opts.band,
     };
     try surf.beginFeature(&fmeta);
-    try surf.drawSymbol(symbol, pt, 0, SYMBOL_SCALE, false, .point, null);
+    if (area != 0) try surf.spareSymbol(symbol, try area_signs.spares(a, rings.clipped, pt), 0, SYMBOL_SCALE, false);
+    if (here) try surf.drawSymbol(symbol, pt, 0, SYMBOL_SCALE, false, .point, null);
     try surf.endFeature();
+}
+
+const AreaInTile = struct {
+    whole: []const []const mvt.Point = &.{},
+    clipped: []const []const mvt.Point = &.{},
+};
+
+/// The rings of an area in units of a tile: whole, and clipped to the box of the tile.
+fn areaInTile(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize, geo: ?GeoParts, geo_world: ?GeoWorld, z: u8, x: u32, y: u32, box: tile.Box, opts: CellOpts) !AreaInTile {
+    const parts = featureParts(a, cell, geo, fi, f) catch return .{};
+    const wparts: ?[]const WPart = if (geo_world) |gw| (if (fi < gw.len) gw[fi] else null) else null;
+    var whole = std.ArrayList([]const mvt.Point).empty;
+    var rings = std.ArrayList([]const mvt.Point).empty;
+    for (parts, 0..) |gp, pi| {
+        if (gp.len < 3) continue;
+        const proj = try a.alloc(mvt.Point, gp.len);
+        // The cache has the world position of each vertex: the same numbers, faster.
+        const world: ?WPart = if (wparts) |w| (if (pi < w.len and w[pi].pts.len == gp.len) w[pi] else null) else null;
+        if (world) |w| {
+            for (w.pts, 0..) |ww, i| proj[i] = tile.worldToTile(ww, z, x, y, tile.EXTENT);
+        } else for (gp, 0..) |p, i| proj[i] = tile.project(p.lon(), p.lat(), z, x, y, tile.EXTENT);
+        try whole.append(a, proj);
+        const ring = try clipSimplifyPoly(a, proj, box, opts.detail);
+        if (ring.len >= 3) try rings.append(a, ring);
+    }
+    return .{ .whole = whole.items, .clipped = try mvt.orientAreaRings(a, rings.items) };
 }
 
 /// The rings a cursor pick needs from an area the chart does not fill. The pick
@@ -3186,17 +3281,8 @@ fn emitCentredSymbol(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize, ge
 /// reports the water under it. Emit the clipped rings for EVERY tile the area
 /// spans (the marker rides one tile only), so the note answers across its own
 /// ground. Only the bake encoder and the query surface take the call.
-fn emitPickArea(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize, geo: ?GeoParts, z: u8, x: u32, y: u32, box: tile.Box, opts: CellOpts, surf: rs.Surface) !void {
-    const parts = featureParts(a, cell, geo, fi, f) catch return;
-    var rings = std.ArrayList([]const mvt.Point).empty;
-    for (parts) |gp| {
-        if (gp.len < 3) continue;
-        const proj = try a.alloc(mvt.Point, gp.len);
-        for (gp, 0..) |p, i| proj[i] = tile.project(p.lon(), p.lat(), z, x, y, tile.EXTENT);
-        const ring = try clipSimplifyPoly(a, proj, box, opts.detail);
-        if (ring.len >= 3) try rings.append(a, ring);
-    }
-    const oriented = try mvt.orientAreaRings(a, rings.items);
+fn emitPickArea(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize, rings: AreaInTile, opts: CellOpts, surf: rs.Surface) !void {
+    const oriented = rings.clipped;
     if (oriented.len == 0) return; // no ring in the tile, or the tile is inside a hole
     const fmeta = rs.FeatureMeta{
         .display_priority = 8,
@@ -3362,9 +3448,12 @@ fn appendCellFeatures(
             };
         };
         if (!fopts.suppress_points and hasAdditionalInfo(f)) {
-            try emitCentredSymbol(a, cell.*, f, fi, geo, "INFORM01", 8, 2, z, x, y, tb, fopts, surf);
-            if (f.prim == 3 and surf.wantsPickArea())
-                try emitPickArea(a, cell.*, f, fi, geo, z, x, y, box, fopts, surf);
+            const rings: AreaInTile = if (f.prim == 3 and (surf.wantsPickArea() or surf.wantsSpareSymbols()))
+                try areaInTile(a, cell.*, f, fi, geo, geo_world, z, x, y, box, fopts)
+            else
+                .{};
+            try emitCentredSymbol(a, cell.*, f, fi, geo, "INFORM01", 8, 2, z, x, y, tb, rings, fopts, surf);
+            if (f.prim == 3 and surf.wantsPickArea()) try emitPickArea(a, cell.*, f, fi, rings, fopts, surf);
         }
         // S-52 §10.1.10.2 overscale area at a chart scale boundary:
         // a cell's M_COVR (CATCOV=1) coverage polygon rides
@@ -4175,6 +4264,7 @@ test {
     _ = lightreach;
     _ = linestyle;
     _ = replay;
+    _ = area_signs;
 }
 
 test "endScene v3: ls_style lines split into per-style source-layers" {

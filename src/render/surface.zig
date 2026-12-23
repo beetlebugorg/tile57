@@ -326,6 +326,9 @@ pub const FeatureMeta = struct {
     // view can outline meta objects; the standard display never shows it (the
     // meta classes are filtered out entirely unless meta-bounds is on).
     masked: bool = false,
+    /// The number that the symbols of a large area share with their spare places
+    /// (area_signs.areaNumber). 0 = none: the area is small, or it is no area.
+    area: u32 = 0,
     /// Set on the stripes over a chart that its producer withdrew. No setting of
     /// the mariner hides them, and a pick does not report them.
     cancelled: bool = false,
@@ -433,6 +436,11 @@ pub const Surface = struct {
         /// SEABED01). Null on the bake encoder: the pattern follows the live
         /// safety contour, so a tile does not have it.
         shallow_pattern: ?*const fn (*anyopaque, depth: DepthRange) bool = null,
+        /// Present only on the bake encoder: the spare places of a symbol of a
+        /// large area, for a view that does not show the first place. A tile does
+        /// not know the view, so the renderer selects one of them (scene
+        /// area_signs.zig). `FeatureMeta.area` joins them to the symbol.
+        spare_symbol: ?*const fn (*anyopaque, name: SymbolName, places: []const TilePoint, rot_deg: f64, scale: f64, rot_north: bool) Error!void = null,
     };
 
     /// Draw the shallow water pattern of a depth area when the surface shows it:
@@ -450,6 +458,15 @@ pub const Surface = struct {
         try self.beginFeature(&m);
         try self.fillPattern("DIAMOND1", rings);
         try self.endFeature();
+    }
+
+    /// True on the bake encoder: a large area gives spare places for its symbols.
+    pub fn wantsSpareSymbols(self: Surface) bool {
+        return self.vtable.spare_symbol != null;
+    }
+
+    pub fn spareSymbol(self: Surface, name: SymbolName, places: []const TilePoint, rot_deg: f64, scale: f64, rot_north: bool) Error!void {
+        if (self.vtable.spare_symbol) |f| try f(self.ptr, name, places, rot_deg, scale, rot_north);
     }
 
     /// True when the surface formats depth text itself, so the emitter replaces

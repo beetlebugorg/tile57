@@ -140,6 +140,7 @@ One symbol at a point, such as a buoy or a beacon.
 | `rot_north` | int | `1` keeps the symbol north-up, for line-placed and point symbols. |
 | `scale` | number | The scale factor. |
 | `danger_depth`, `sym_deep` | number, string | The sounding of a danger, and the symbol for a sounding below the safety depth. The style uses them to select DANGER01 or DANGER02. |
+| `area` | int | The number of a large area. Each symbol of the area has it, and its spare places in `area_signs` have it too. |
 
 ### soundings
 
@@ -167,3 +168,14 @@ Text labels. The name usually comes from `OBJNAM` through the attribute `feature
 | `halign`, `valign` | string | The horizontal and the vertical alignment. |
 | `loff` | string | The offset `"ux,uy"` from the anchor in pixels. It is present only when it is not zero. |
 | `tgrp` | int | The S-52 text viewing group. |
+
+### area_signs
+
+Spare places for the symbols of an area that is larger than 64 px. The symbols of an area are in `point_symbols` one time, near the middle of the area. S-100 Part 9a puts a symbol in the visible part of an area, and a tile does not know the view. So a feature of this layer is one symbol with several points: at most one in each 64 px of the tile, and each one inside the area.
+
+**Do not draw each point.** For each area, a renderer that knows its view does this:
+
+- When a symbol of `point_symbols` with the same `area` is in the view, draw nothing from this layer.
+- Otherwise select one point of the area that is in the view, and draw each symbol of the area there.
+
+The fields are `symbol_name`, `rotation_deg`, `rot_north`, `scale`, and `area`, as in `point_symbols`. An area whose symbols show a depth has no spare places. The generated MapLibre style does not use this layer.

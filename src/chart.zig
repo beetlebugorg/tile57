@@ -276,12 +276,53 @@ pub const GpuScene = struct {
     /// A cached tile's shaped label candidates (empty on assembled/label scenes),
     /// decluttered per view into the final label geometry. Arena-owned.
     candidates: []render.gpu.LabelCandidate = &.{},
+    /// The signs of the large areas of a cached tile, for the view to select from
+    /// (scene area_signs.zig). Arena-owned.
+    signs: []const area_signs.Sign = &.{},
 
     pub fn deinit(self: *GpuScene) void {
         self.arena.deinit();
         gpa.destroy(self);
     }
 };
+
+const area_signs = scene.area_signs;
+
+/// The selection of the signs of the large areas for a view of `w` x `h` px, with
+/// `scale` px for each unit of a tile.
+fn signView(a: std.mem.Allocator, w: u32, h: u32, scale: f32, rotation_rad: f64) area_signs.View {
+    return .{ .a = a, .w = @floatFromInt(w), .h = @floatFromInt(h), .scale = scale, .rotation = rotation_rad };
+}
+
+/// Draw the spare signs of the view on a surface that takes tiles (setTile).
+fn drawAreaSigns(view: *const area_signs.View, s: anytype) !void {
+    for (try view.place()) |p| {
+        s.setTile(p.z, p.x, p.y);
+        try area_signs.draw(s.asSurface(), p);
+    }
+}
+
+/// The spare signs of the view as scenes, one for each sign, after the scenes of
+/// the tiles. A cached tile has no spare sign, because the view selects them.
+fn areaSignScenes(sa: std.mem.Allocator, parts: *std.ArrayList(render.gpu.Scene), cands: *std.ArrayList(render.gpu.LabelCandidate), view: *const area_signs.View, colors: *const render.resolve.Colors, palette: render.resolve.PaletteId, settings: *const render.resolve.Settings, pixel_ratio: f64) !void {
+    const placed = try view.place();
+    if (placed.len == 0) return;
+    const store = try viewSymbolStore(sa, palette);
+    defer store.deinit();
+    for (placed) |p| {
+        var gs = try render.gpu.GpuSurface.init(sa, colors, palette, settings, @floatFromInt(p.z));
+        defer gs.deinit();
+        gs.store = store.asStore();
+        gs.sprites = sharedGpuAtlases(pixel_ratio).sprites;
+        gs.setTile(p.z, p.x, p.y);
+        const surf = gs.asSurface();
+        try surf.beginScene(p.z);
+        try area_signs.draw(surf, p);
+        try parts.append(sa, try gs.build(sa));
+        // A sign on a view that is too small for its chart competes for its place.
+        try cands.appendSlice(sa, try gs.takeCandidates(sa));
+    }
+}
 
 /// The live-cell backend as the scene engine's one-cell reference: the cell plus
 /// the open-time portrayal streams and per-cell geometry caches the view paths
@@ -1734,6 +1775,7 @@ pub fn renderComposeView(src: *compose_mod.ComposeSource, lon: f64, lat: f64, zo
     ps.setStretch(level.stretch);
     var vt = scene.ViewTiles.initAt(lon, lat, level.z, w, h, pt * level.stretch);
     const surf = ps.asSurface();
+    var signs = signView(a, w, h, ps.scale, 0);
     try surf.beginScene(vt.z);
     while (vt.next()) |t| {
         const res = src.tile(a, t.z, t.x, t.y) catch continue;
@@ -1741,7 +1783,9 @@ pub fn renderComposeView(src: *compose_mod.ComposeSource, lon: f64, lat: f64, zo
         const layers = mlt.decode(a, bytes) catch continue; // the compositor serves raw MLT
         ps.setOrigin(t.origin_x, t.origin_y);
         scene.replayTile(a, surf, layers) catch return error.TileGen;
+        try signs.add(t, try area_signs.collect(a, layers));
     }
+    try area_signs.drawOnPicture(&signs, &ps);
     return surf.endScene(gpa) catch error.TileGen;
 }
 
@@ -1868,6 +1912,7 @@ pub fn renderComposeSurfaceView(src: *compose_mod.ComposeSource, lon: f64, lat: 
 
     var vt = scene.ViewTiles.init(lon, lat, zoom, w, h, pt);
     const surf = vs.asSurface();
+    var signs = signView(a, w, h, pt / @as(f32, tile.EXTENT), rotation_rad);
     try surf.beginScene(vt.z);
     while (vt.next()) |t| {
         const res = src.tile(a, t.z, t.x, t.y) catch continue;
@@ -1875,7 +1920,9 @@ pub fn renderComposeSurfaceView(src: *compose_mod.ComposeSource, lon: f64, lat: 
         const layers = mlt.decode(a, bytes) catch continue;
         vs.setTile(t.z, t.x, t.y);
         scene.replayTile(a, surf, layers) catch continue;
+        try signs.add(t, try area_signs.collect(a, layers));
     }
+    try drawAreaSigns(&signs, &vs);
     _ = try surf.endScene(a);
 }
 
@@ -2019,6 +2066,7 @@ fn renderComposeGpuSceneInner(src: *compose_mod.ComposeSource, lon: f64, lat: f6
     // scene digest) identical to the one-thread build; the workers touch nothing
     // shared but their own slot.
     var slots = std.ArrayList(TileSlot).empty;
+    var signs = signView(sa, w, h, pt / @as(f32, tile.EXTENT), 0);
     while (vt.next()) |t| {
         total += 1;
         const key = GeomKey{ .handle = @intFromPtr(src), .z = t.z, .x = t.x, .y = t.y };
@@ -2063,6 +2111,7 @@ fn renderComposeGpuSceneInner(src: *compose_mod.ComposeSource, lon: f64, lat: f6
                 if (ephemeral.append(sa, built)) |_| {
                     parts.append(sa, built.scene) catch {};
                     cands.appendSlice(sa, built.candidates) catch {};
+                    signs.add(s.t, built.signs) catch {};
                 } else |_| built.deinit();
                 continue;
             }
@@ -2072,6 +2121,7 @@ fn renderComposeGpuSceneInner(src: *compose_mod.ComposeSource, lon: f64, lat: f6
             if (g.scene.vertices.len == 0 and g.scene.quads.len == 0) empty += 1;
             parts.append(sa, g.scene) catch {};
             cands.appendSlice(sa, g.candidates) catch {};
+            signs.add(s.t, g.signs) catch {};
         } else {
             failed += 1; // built but could not be cached (geomPut freed it)
             last_err = "CachePutFailed";
@@ -2082,6 +2132,7 @@ fn renderComposeGpuSceneInner(src: *compose_mod.ComposeSource, lon: f64, lat: f6
     // first thing to read when tile-shaped holes appear over charted ground.
     if (empty > 0) note("gpu scene z{d}: {d}/{d} tiles empty ({d} fresh)\n", .{ vt.z, empty, total, fresh });
 
+    try areaSignScenes(sa, &parts, &cands, &signs, try sharedColors(), palette, settings, pixel_ratio);
     parts.append(sa, try render.gpu.assembleLabels(sa, sa, cands.items, zoom, settings.ignore_scamin)) catch {};
 
     out.scene = try render.gpu.assemble(out.arena.allocator(), sa, parts.items);
@@ -2133,12 +2184,16 @@ fn composeTileGpuScene(src: *compose_mod.ComposeSource, z: u8, x: u32, y: u32, p
     };
     if (tile_res) |res| switch (res.content) {
         // Seam-composed: the features come back decoded — portray them as-is.
-        .layers => |layers| scene.replayTile(sa, surf, layers) catch |err| {
-            note("TILE LOST z{d}/{d}/{d}: replay FAILED ({s}) on composed layers\n", .{ z, x, y, @errorName(err) });
+        .layers => |layers| {
+            out.signs = try area_signs.collect(out.arena.allocator(), layers);
+            scene.replayTile(sa, surf, layers) catch |err| {
+                note("TILE LOST z{d}/{d}/{d}: replay FAILED ({s}) on composed layers\n", .{ z, x, y, @errorName(err) });
+            };
         },
         // Verbatim single-owner blob: decode the stored MLT, then portray.
         .bytes => |bytes| {
             if (mlt.decode(sa, bytes)) |layers| {
+                out.signs = try area_signs.collect(out.arena.allocator(), layers);
                 scene.replayTile(sa, surf, layers) catch |err| {
                     note("TILE LOST z{d}/{d}/{d}: replay FAILED ({s}) after {d} served bytes\n", .{ z, x, y, @errorName(err), bytes.len });
                 };
@@ -3051,12 +3106,15 @@ pub const Chart = struct {
                 ps.setStretch(level.stretch);
                 var vt = scene.ViewTiles.initAt(lon, lat, level.z, w, h, pt * level.stretch);
                 const surf = ps.asSurface();
+                var signs = signView(a, w, h, ps.scale, 0);
                 try surf.beginScene(vt.z);
                 while (vt.next()) |t| {
                     const layers = self.viewTileLayers(rd, t.z, t.x, t.y) orelse continue;
                     ps.setOrigin(t.origin_x, t.origin_y);
                     scene.replayTile(a, surf, layers) catch return error.TileGen;
+                    try signs.add(t, try area_signs.collect(a, layers));
                 }
+                try area_signs.drawOnPicture(&signs, &ps);
                 return surf.endScene(gpa) catch error.TileGen;
             },
             .cell => |*cb| {
@@ -3091,6 +3149,7 @@ pub const Chart = struct {
         const surf = vs.asSurface();
 
         var vt = scene.ViewTiles.init(lon, lat, zoom, w, h, pt);
+        var signs = signView(a, w, h, pt / @as(f32, tile.EXTENT), rotation_rad);
         try surf.beginScene(vt.z);
         switch (self.backend) {
             .reader => |*rd| {
@@ -3098,14 +3157,19 @@ pub const Chart = struct {
                     const layers = self.viewTileLayers(rd, t.z, t.x, t.y) orelse continue;
                     vs.setTile(t.z, t.x, t.y);
                     scene.replayTile(a, surf, layers) catch continue;
+                    try signs.add(t, try area_signs.collect(a, layers));
                 }
+                try drawAreaSigns(&signs, &vs);
             },
             .cell => |*cb2| {
+                var tee = area_signs.Tee{ .a = a, .inner = surf };
                 const one = [_]scene.CellRef{cellRef(cb2)};
                 while (vt.next()) |t| {
                     vs.setTile(t.z, t.x, t.y);
-                    scene.appendTile(surf, a, &one, t.z, t.x, t.y, self.pick_attrs) catch continue;
+                    scene.appendTile(tee.surface(), a, &one, t.z, t.x, t.y, self.pick_attrs) catch continue;
+                    try signs.add(t, tee.take());
                 }
+                try drawAreaSigns(&signs, &vs);
             },
             .cells => return error.Unsupported,
         }
@@ -3152,6 +3216,7 @@ pub const Chart = struct {
 
         const pt: f32 = @floatCast(256.0 * std.math.pow(f64, 2.0, zoom - @round(zoom)));
         var vt = scene.ViewTiles.init(lon, lat, zoom, w, h, pt);
+        var signs = signView(sa, w, h, pt / @as(f32, tile.EXTENT), 0);
         var failed: usize = 0;
         var total: usize = 0;
         var last_err: []const u8 = "";
@@ -3169,9 +3234,12 @@ pub const Chart = struct {
             if (geomGet(key)) |g| {
                 parts.append(sa, g.scene) catch {};
                 cands.appendSlice(sa, g.candidates) catch {};
+                signs.add(t, g.signs) catch {};
             }
         }
         if (failed > 0) note("gpu scene z{d}: {d}/{d} tiles FAILED ({s}) — tile-shaped holes\n", .{ vt.z, failed, total, last_err });
+
+        try areaSignScenes(sa, &parts, &cands, &signs, try self.viewColorsRef(), palette, settings, pixel_ratio);
 
         // Labels: box every candidate at the view zoom and declutter across the
         // WHOLE view at once, so a name never repeats across a seam. Cheap — no
@@ -3214,11 +3282,16 @@ pub const Chart = struct {
         try surf.beginScene(z);
         switch (self.backend) {
             .reader => |*rd| {
-                if (self.viewTileLayers(rd, z, x, y)) |layers| scene.replayTile(sa, surf, layers) catch |err| reportTileLost(z, x, y, err);
+                if (self.viewTileLayers(rd, z, x, y)) |layers| {
+                    out.signs = try area_signs.collect(out.arena.allocator(), layers);
+                    scene.replayTile(sa, surf, layers) catch |err| reportTileLost(z, x, y, err);
+                }
             },
             .cell => |*cb2| {
                 const one = [_]scene.CellRef{cellRef(cb2)};
-                scene.appendTile(surf, sa, &one, z, x, y, self.pick_attrs) catch |err| reportTileLost(z, x, y, err);
+                var tee = area_signs.Tee{ .a = out.arena.allocator(), .inner = surf };
+                scene.appendTile(tee.surface(), sa, &one, z, x, y, self.pick_attrs) catch |err| reportTileLost(z, x, y, err);
+                out.signs = tee.take();
             },
             .cells => return error.Unsupported,
         }
@@ -3677,6 +3750,7 @@ pub const Chart = struct {
                 // Bundle-sourced replay, exactly like renderView.
                 var vt = scene.ViewTiles.init(lon, lat, zoom, as.w_px, as.h_px, as.px_per_tile);
                 const surf = as.asSurface();
+                var signs = signView(a, as.w_px, as.h_px, as.scale, 0);
                 try surf.beginScene(vt.z);
                 const is_mlt = rd.header.tile_type == .mlt;
                 while (vt.next()) |t| {
@@ -3687,7 +3761,9 @@ pub const Chart = struct {
                         @import("tiles").mvt.decode(a, bytes) catch continue;
                     as.setOrigin(t.origin_x, t.origin_y);
                     scene.replayTile(a, surf, layers) catch return error.TileGen;
+                    try signs.add(t, try area_signs.collect(a, layers));
                 }
+                try area_signs.drawOnPicture(&signs, &as);
                 return surf.endScene(gpa) catch error.TileGen;
             },
             .cell => |*cb| {

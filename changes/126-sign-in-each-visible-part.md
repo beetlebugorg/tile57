@@ -1,0 +1,2 @@
+<!-- area: Rules -->
+- **A view of a part of a large area shows the sign of the area** (#126). An area had its sign only near its middle, so a view of a corner had none: nothing said that the entry is prohibited there. Now the pictures and the views of the libraries have the sign in the part that you see. Bake the charts again to get it. The MapLibre style still shows only the sign near the middle.

@@ -10,6 +10,7 @@ const sample = "bindings/go/testdata/US5MD1MC.000";
 
 test {
     _ = @import("open_test.zig"); // each way to open a chart
+    _ = @import("area_sign_test.zig"); // one sign of an area in each view
 }
 
 fn testIo() std.Io {

@@ -285,6 +285,8 @@ pub fn run(io: std.Io, a: std.mem.Allocator, args: []const [:0]const u8, output:
         ps.setStretch(level.stretch);
         var vt = engine.scene.ViewTiles.initAt(v.lon, v.lat, level.z, size_w, size_h, ps.px_per_tile * level.stretch);
         const surf = ps.asSurface();
+        const area_signs = engine.scene.area_signs;
+        var signs = area_signs.View{ .a = a, .w = @floatFromInt(size_w), .h = @floatFromInt(size_h), .scale = ps.scale };
         try surf.beginScene(vt.z);
         const is_mlt = rd.header.tile_type == .mlt;
         while (vt.next()) |t| {
@@ -295,7 +297,9 @@ pub fn run(io: std.Io, a: std.mem.Allocator, args: []const [:0]const u8, output:
                 engine.mvt.decode(a, tb) catch continue;
             ps.setOrigin(t.origin_x, t.origin_y);
             try engine.scene.replayTile(a, surf, layers);
+            try signs.add(t, try area_signs.collect(a, layers));
         }
+        try area_signs.drawOnPicture(&signs, &ps);
         break :blk try surf.endScene(a);
     } else blk: {
         const cells = [_]engine.scene.CellRef{.{ .cell = &cell, .portrayal = streams }};

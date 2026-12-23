@@ -29,7 +29,7 @@ fn propOf(props: []const mvt.Prop, key: []const u8) ?mvt.Value {
     return null;
 }
 
-fn propInt(props: []const mvt.Prop, key: []const u8, default: i64) i64 {
+pub fn propInt(props: []const mvt.Prop, key: []const u8, default: i64) i64 {
     const v = propOf(props, key) orelse return default;
     return switch (v) {
         .int => |i| i,
@@ -41,7 +41,7 @@ fn propInt(props: []const mvt.Prop, key: []const u8, default: i64) i64 {
     };
 }
 
-fn propF64(props: []const mvt.Prop, key: []const u8) ?f64 {
+pub fn propF64(props: []const mvt.Prop, key: []const u8) ?f64 {
     const v = propOf(props, key) orelse return null;
     return switch (v) {
         // A NaN or infinite property reads as absent.
@@ -53,7 +53,7 @@ fn propF64(props: []const mvt.Prop, key: []const u8) ?f64 {
     };
 }
 
-fn propStr(props: []const mvt.Prop, key: []const u8) []const u8 {
+pub fn propStr(props: []const mvt.Prop, key: []const u8) []const u8 {
     const v = propOf(props, key) orelse return "";
     return switch (v) {
         .string => |s| s,
@@ -61,7 +61,7 @@ fn propStr(props: []const mvt.Prop, key: []const u8) []const u8 {
     };
 }
 
-fn metaFromProps(props: []const mvt.Prop) rs.FeatureMeta {
+pub fn metaFromProps(props: []const mvt.Prop) rs.FeatureMeta {
     return .{
         .display_priority = propInt(props, "display_priority", 0),
         // Emitted only for OverRadar (see scene.appendMeta), so absent => 0
@@ -184,6 +184,8 @@ pub fn replayTile(a: Allocator, surf: rs.Surface, layers: []const mvt.DecodedLay
         // surface has nothing to do with them.
         const is_pick = std.mem.eql(u8, layer.name, "pick_areas");
         if (is_pick and !surf.wantsPickArea()) continue;
+        // The renderer of a view selects from these (area_signs.zig).
+        if (std.mem.eql(u8, layer.name, "area_signs")) continue;
         for (layer.features) |f| {
             const meta = metaFromProps(f.properties);
             const range = if (is_areas and !is_patterns) depthRange(f.properties) else null;

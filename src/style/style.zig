@@ -30,6 +30,8 @@ const std = @import("std");
 /// (`danger_lo`, `danger_hi`, `danger_deep`). `iso` is gone. A /3 archive under
 /// a /4 style shows each danger that it cannot tell apart in Display Base
 /// (mariner.dangerMustShow). A /3 style on a /4 archive draws each result.
+/// /4 also has the layer `area_signs` and the number `area` on the symbols of a
+/// large area. The style does not use them.
 pub const SCHEMA_VERSION = "tile57/4";
 
 // MapLibre style.json generation lives in maplibre.zig.
