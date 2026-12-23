@@ -78,7 +78,7 @@ pub fn run(io: std.Io, a: std.mem.Allocator, args: []const [:0]const u8, output:
         std.debug.print("usage: tile57 {s} <cell.000|bundle.pmtiles> <z> <x> <y> -o <out> [--size N] [--palette day|dusk|night] [--rules DIR] [--dq] [--meta] [--scale F]\n" ++
             "       tile57 {s} <source> --view <lon,lat,zoom> --size WxH -o <out> [flags]\n" ++
             "       tile57 {s} <baked-dir> --size WxH -o <out> [flags]    (no --view: the whole library)\n", .{ @tagName(output), @tagName(output), @tagName(output) });
-        return;
+        std.process.exit(2);
     }
     const path = args[2];
     const tile_mode = args[3].len > 0 and args[3][0] != '-';
@@ -160,10 +160,10 @@ pub fn run(io: std.Io, a: std.mem.Allocator, args: []const [:0]const u8, output:
         if (paths.len == 0) {
             const v = view orelse {
                 std.debug.print("no *.pmtiles under {s} — bake first:\n  tile57 bake {s} -o <out>\n", .{ path, path });
-                return;
+                std.process.exit(1);
             };
             std.debug.print("no *.pmtiles under {s} — bake first:\n  tile57 bake {s} -o <out>\n  tile57 {s} <out> --view {d},{d},{d} -o {s}\n", .{ path, path, @tagName(output), v.lon, v.lat, v.zoom, out });
-            return;
+            std.process.exit(1);
         }
         const src = (compose.ComposeSource.openFiles(io, a, paths, null) catch return usageErr("cannot open the baked library")) orelse
             {

@@ -12,7 +12,7 @@ const common = @import("common.zig");
 pub fn run(io: std.Io, a: std.mem.Allocator, args: []const [:0]const u8) !void {
     if (args.len < 3) {
         std.debug.print("usage: tile57 s101 <file.000> [--features N]\n", .{});
-        return;
+        std.process.exit(2);
     }
     const path = args[2];
     var want_features: usize = 3;
@@ -152,7 +152,7 @@ pub fn run(io: std.Io, a: std.mem.Allocator, args: []const [:0]const u8) !void {
     engine.portray.setQuiet(true);
     const streams = engine.portray.portrayCellWithAdapted(a, &cell, loaded.adapted, "", .{}) catch {
         std.debug.print("  portrayal FAILED to run\n", .{});
-        return;
+        std.process.exit(1);
     };
     var ok: usize = 0;
     var empty: usize = 0;

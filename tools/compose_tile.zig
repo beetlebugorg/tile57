@@ -113,10 +113,10 @@ pub fn run(io: std.Io, a: std.mem.Allocator, args: []const [:0]const u8) !void {
     const open_t0 = nowNs(io);
     const src = (compose.ComposeSource.openFiles(io, a, paths.items, load_bytes) catch |err| {
         std.debug.print("error: open compose source failed ({s})\n", .{@errorName(err)});
-        return;
+        std.process.exit(1);
     }) orelse {
         std.debug.print("no coverage-carrying archives in {s}\n", .{dir});
-        return;
+        std.process.exit(1);
     };
     defer src.deinit();
     const open_ms = @as(f64, @floatFromInt(nowNs(io) - open_t0)) / 1e6;

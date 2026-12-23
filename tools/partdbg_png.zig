@@ -19,7 +19,7 @@ fn hex(s: []const u8) cv.Color {
 pub fn run(io: std.Io, a: std.mem.Allocator, args: []const [:0]const u8) !void {
     if (args.len < 7) {
         std.debug.print("usage: tile57 partdbg-png <file.pmtiles> <z> <x> <y> <out.png>\n", .{});
-        return;
+        std.process.exit(2);
     }
     const path = args[2];
     const z = try std.fmt.parseInt(u8, args[3], 10);
@@ -32,7 +32,7 @@ pub fn run(io: std.Io, a: std.mem.Allocator, args: []const [:0]const u8) !void {
     defer r.deinit();
     const tb = (try r.getTile(a, z, x, y)) orelse {
         std.debug.print("tile {d}/{d}/{d} not found\n", .{ z, x, y });
-        return;
+        std.process.exit(1);
     };
     const layers = try engine.mvt.decode(a, tb);
 

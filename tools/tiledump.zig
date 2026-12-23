@@ -26,7 +26,7 @@ const Count = struct { pts: u32 = 0, lines: u32 = 0, polys: u32 = 0 };
 pub fn run(io: std.Io, a: std.mem.Allocator, args: []const [:0]const u8) !void {
     if (args.len < 3) {
         std.debug.print("usage: tile57 tiledump <tile.mlt|tile.mvt> [--prop KEY] [--geom CLASS [--coords]] [--verts]\n", .{});
-        return;
+        std.process.exit(2);
     }
     const bytes = try std.Io.Dir.cwd().readFileAlloc(io, args[2], a, .unlimited);
     var extra_prop: ?[]const u8 = null;
@@ -51,7 +51,7 @@ pub fn run(io: std.Io, a: std.mem.Allocator, args: []const [:0]const u8) !void {
         const layers = engine.mlt.decode(a, bytes) catch |mlt_err| blk: {
             break :blk engine.mvt.decode(a, bytes) catch {
                 std.debug.print("not a decodable MLT ({s}) or MVT tile\n", .{@errorName(mlt_err)});
-                return;
+                std.process.exit(1);
             };
         };
         return dumpVerts(io, a, layers);
@@ -60,7 +60,7 @@ pub fn run(io: std.Io, a: std.mem.Allocator, args: []const [:0]const u8) !void {
     const layers = engine.mlt.decode(a, bytes) catch |mlt_err| blk: {
         break :blk engine.mvt.decode(a, bytes) catch {
             std.debug.print("not a decodable MLT ({s}) or MVT tile\n", .{@errorName(mlt_err)});
-            return;
+            std.process.exit(1);
         };
     };
 

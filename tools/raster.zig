@@ -13,7 +13,7 @@ const raster = @import("raster");
 pub fn run(io: std.Io, a: std.mem.Allocator, args: []const [:0]const u8) !void {
     if (args.len < 4 or !std.mem.eql(u8, args[2], "info")) {
         std.debug.print("usage: tile57 raster info <chart.mbtiles>\n", .{});
-        return;
+        std.process.exit(2);
     }
     const path = args[3];
 
@@ -22,7 +22,7 @@ pub fn run(io: std.Io, a: std.mem.Allocator, args: []const [:0]const u8) !void {
         std.debug.print("error: {s}: {s}", .{ path, reason(e) });
         if (msg.len > 0) std.debug.print(" ({s})", .{msg.slice()});
         std.debug.print("\n", .{});
-        return;
+        std.process.exit(1);
     };
     defer rc.close();
 

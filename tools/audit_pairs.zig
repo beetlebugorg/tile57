@@ -9,7 +9,7 @@ const engine = @import("engine");
 pub fn run(io: std.Io, a: std.mem.Allocator, args: []const [:0]const u8) !void {
     if (args.len < 3) {
         std.debug.print("usage: tile57 audit-pairs <file.pmtiles>\n", .{});
-        return;
+        std.process.exit(2);
     }
     const data = try std.Io.Dir.cwd().readFileAlloc(io, args[2], a, .unlimited);
     var r = try engine.pmtiles.Reader.init(a, data);
