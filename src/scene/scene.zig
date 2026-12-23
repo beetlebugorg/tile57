@@ -3119,11 +3119,19 @@ pub const ViewTiles = struct {
     }
 };
 
+// The drawing of an object of an unknown class: the instructions of the S-101
+// rule Default. A point has the question mark, a line has the line style with
+// question marks, and an area has the mark and a line around it.
+const UNKNOWN = "ViewingGroup:21010;DrawingPriority:15;DisplayPlane:UnderRadar;";
+const UNKNOWN_POINT = UNKNOWN ++ "PointInstruction:QUESMRK1";
+const UNKNOWN_LINE = UNKNOWN ++ "LineInstruction:QUESMRK1";
+const UNKNOWN_AREA = UNKNOWN_POINT ++ ";LineInstruction:QUESMRK1";
+const UNKNOWN_AREA_PLAIN = UNKNOWN_POINT ++ ";Dash:0,3.6;LineStyle:_simple_,5.4,0.32,CHMGD;LineInstruction:_simple_";
+
 /// Emit one centred point symbol at the feature's anchor — its node (point), the
 /// middle of the line, or area representative point (see featureAnchor) — routed to the
 /// scamin bucket and carrying the feature's pick meta (class/cell/s57/scamin/band).
-/// Shared by the §10.6.1.1 INFORM01 "info available" marker and the §10.1.1
-/// QUESMRK1 unknown-object mark, which differ only in symbol/priority/category.
+/// The §10.6.1.1 INFORM01 "info available" marker uses it.
 /// No-op when the anchor doesn't resolve or falls outside the raw tile bounds.
 fn emitCentredSymbol(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize, geo: ?GeoParts, symbol: []const u8, prio: i64, cat: i64, z: u8, x: u32, y: u32, tb: [4]f64, opts: CellOpts, surf: rs.Surface) !void {
     const rp: ?s57.LonLat = if (f.prim == 1)
@@ -3385,7 +3393,16 @@ fn appendCellFeatures(
         // a valid class (it came from the dataset's own FTCS table); a null/empty
         // portrayal stream there means the rule ran and emitted nothing, not "unknown".
         if (!cell.native and f.objl != s57.OBJL_TOPMAR and adapter.resolveClass(f) == null) {
-            if (!fopts.suppress_points) try emitCentredSymbol(a, cell.*, f, fi, geo, "QUESMRK1", 6, 1, z, x, y, tb, fopts, surf);
+            // A meta object with no S-101 class (M_HOPA, M_PROD, M_UNIT) tells
+            // about the data. S-57 knows it, and the display has no mark for it.
+            if (f.objl >= 300 and f.objl < 400) continue;
+            const s, const plain: ?[]const u8 = switch (f.prim) {
+                1 => .{ UNKNOWN_POINT, null },
+                2 => .{ UNKNOWN_LINE, null },
+                3 => .{ UNKNOWN_AREA, UNKNOWN_AREA_PLAIN },
+                else => continue,
+            };
+            try processFeatureInstr(a, cell.*, f, fi, geo, geo_world, s, plain, null, null, &.{}, z, x, y, tb, box, fopts, surf);
             continue;
         }
         if (errored) continue;
