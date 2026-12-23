@@ -48,7 +48,6 @@ pub const replayTile = replay.replayTile;
 pub const TileFormat = enum { mvt, mlt };
 const instructions = @import("s101").instructions;
 const catalogue = @import("s101").catalogue;
-const adapter = @import("s101").adapter;
 
 // S-52 symbol scale the Go baker emits for every point symbol / sounding. The
 // style's icon-size = scale / ATLAS_PPU (0.08), so this renders symbols at
@@ -1676,20 +1675,15 @@ pub fn buildLabelCache(a: Allocator, cell: *const s57.Cell, geo: ?GeoParts, stre
         // point is only ever spurious, never missing — labelPoint (which recomputes the SAME
         // search from the SAME geometry on a miss) stays byte-identical either way:
         //   • hasAdditionalInfo -> the §10.6.1.1 INFORM01 marker (stream-independent),
-        //   • an unmapped S-57 area -> the QUESMRK1 "?" fallback. It carries a NULL/errored
-        //     portrayal stream yet still runs featureAnchor for EVERY tile the polygon spans —
-        //     the per-tile pole-of-inaccessibility search that dominated Inland-ENC bakes (objl
-        //     17000+ area classes with no S-101 mapping, huge river/fairway polygons). Mirror the
-        //     emit-side QUESMRK1 guard exactly so this leaves the live path only when that fires.
         //   • a portrayed area placing a centred label (TextInstruction) or symbol
-        //     (PointInstruction).
-        const unmapped_qmark = !cell.native and f.objl != s57.OBJL_TOPMAR and adapter.resolveClass(f) == null;
+        //     (PointInstruction). An object with no S-101 class has one too, from
+        //     portray's unmapped.zig.
         const places_symbol = if (stream) |s|
             std.mem.indexOf(u8, s, "TextInstruction:") != null or
                 std.mem.indexOf(u8, s, "PointInstruction:") != null
         else
             false;
-        if (!hasAdditionalInfo(f) and !unmapped_qmark and !places_symbol) continue;
+        if (!hasAdditionalInfo(f) and !places_symbol) continue;
         const parts = featureParts(tmp.allocator(), cell.*, geo, i, f) catch continue;
         out[i] = if (f.prim == 2) lineMiddle(parts) else s57.areaRepresentativePoint(tmp.allocator(), parts);
         _ = tmp.reset(.retain_capacity);
@@ -3118,15 +3112,6 @@ pub const ViewTiles = struct {
     }
 };
 
-// The drawing of an object of an unknown class: the instructions of the S-101
-// rule Default. A point has the question mark, a line has the line style with
-// question marks, and an area has the mark and a line around it.
-const UNKNOWN = "ViewingGroup:21010;DrawingPriority:15;DisplayPlane:UnderRadar;";
-const UNKNOWN_POINT = UNKNOWN ++ "PointInstruction:QUESMRK1";
-const UNKNOWN_LINE = UNKNOWN ++ "LineInstruction:QUESMRK1";
-const UNKNOWN_AREA = UNKNOWN_POINT ++ ";LineInstruction:QUESMRK1";
-const UNKNOWN_AREA_PLAIN = UNKNOWN_POINT ++ ";Dash:0,3.6;LineStyle:_simple_,5.4,0.32,CHMGD;LineInstruction:_simple_";
-
 /// The metadata of a drawing that no rule gives.
 fn fallbackMeta(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize, prio: i64, opts: CellOpts) rs.FeatureMeta {
     return .{
@@ -3404,23 +3389,6 @@ fn appendCellFeatures(
         }
         if (f.objl == 306 and f.prim == 3) {
             try emitNavSystemFallback(a, cell.*, f, fi, geo, z, x, y, tb, box, fopts, surf);
-            continue;
-        }
-        // "Unknown feature -> ?" fallback: only for S-57 cells, where an object class
-        // with no S-101 mapping was never portrayed. A NATIVE S-101 feature always has
-        // a valid class (it came from the dataset's own FTCS table); a null/empty
-        // portrayal stream there means the rule ran and emitted nothing, not "unknown".
-        if (!cell.native and f.objl != s57.OBJL_TOPMAR and adapter.resolveClass(f) == null) {
-            // A meta object with no S-101 class (M_HOPA, M_PROD, M_UNIT) tells
-            // about the data. S-57 knows it, and the display has no mark for it.
-            if (f.objl >= 300 and f.objl < 400) continue;
-            const s, const plain: ?[]const u8 = switch (f.prim) {
-                1 => .{ UNKNOWN_POINT, null },
-                2 => .{ UNKNOWN_LINE, null },
-                3 => .{ UNKNOWN_AREA, UNKNOWN_AREA_PLAIN },
-                else => continue,
-            };
-            try processFeatureInstr(a, cell.*, f, fi, geo, geo_world, s, plain, null, null, &.{}, z, x, y, tb, box, fopts, surf);
             continue;
         }
         if (errored) continue;
