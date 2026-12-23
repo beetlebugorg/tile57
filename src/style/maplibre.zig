@@ -1193,6 +1193,16 @@ pub fn json(alloc: std.mem.Allocator, opts: Options) ![]u8 {
     // so there is NO sector_lines source-layer to draw.
     for (scamin_buckets) |bkt| try lineLayers(js, &s, "lines", bkt);
 
+    // The stripes over a chart that its producer withdrew. The layer has no gate, so
+    // no setting of the mariner hides it.
+    try js.beginObject();
+    try layerHead(js, "cancelled-chart", "line", "lines");
+    try js.objectField("filter");
+    try js.write(.{ "has", "cancelled" });
+    try js.objectField("paint");
+    try linePaint(js, s.line_color, null, s.size_scale);
+    try js.endObject();
+
     // 4b. complex (symbolised) linestyles: the tiles carry each run UN-tessellated,
     // tagged ls_style + color_token + width_px (scene.zig storeComplexRun), in a
     // source-layer of its own style, so lines-solid never sees them. One dasharray line layer
@@ -1586,6 +1596,14 @@ test "json: valid JSON, expected layers, palette-resolved colour" {
     try std.testing.expect(parsed.value.object.get("sprite") != null);
     try std.testing.expect(std.mem.indexOf(u8, out, "\"fill-areas\"") != null);
     try std.testing.expect(std.mem.indexOf(u8, out, "#c9edff") != null);
+    // The stripes of a cancelled chart have one test, and no setting is in it.
+    for (layers.items) |l| {
+        if (!std.mem.eql(u8, l.object.get("id").?.string, "cancelled-chart")) continue;
+        const filter = l.object.get("filter").?.array.items;
+        try std.testing.expectEqual(2, filter.len);
+        try std.testing.expectEqualStrings("cancelled", filter[1].string);
+        break;
+    } else return error.NoCancelledLayer;
 }
 
 fn expectBackground(style_json: []const u8, color: []const u8) !void {

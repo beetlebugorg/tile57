@@ -307,7 +307,7 @@ pub fn run(io: std.Io, a: std.mem.Allocator, args: []const [:0]const u8) !void {
     const src = (compose.ComposeSource.openFiles(io, a, archive_paths.items, null) catch |err| {
         std.debug.print("error: open compose source failed ({s})\n", .{@errorName(err)});
         return;
-    }) orelse return usageErr("no coverage-carrying archives (nothing to compose)");
+    }) orelse nothingBaked("no archive to compose: none has coverage, or its producer withdrew each chart");
     defer src.deinit();
 
     const part_bytes = src.serializePartition(a) catch |err| {

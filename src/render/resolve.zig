@@ -281,6 +281,7 @@ pub fn liveMeta(meta: *const rs.FeatureMeta, m: *const Settings) rs.FeatureMeta 
 /// group + SCAMIN at the scene zoom. `symbol_name` is the symbol about to be
 /// drawn (null for fills/lines/text). No gate reads it.
 pub fn visible(meta: *const rs.FeatureMeta, symbol_name: ?[]const u8, zoom: f64, m: *const Settings) bool {
+    if (meta.cancelled) return true;
     if (meta.danger) |d| {
         if (!d.shows(m.safety_contour, m.safety_depth, m.show_isolated_dangers_shallow)) return false;
         if (d.mustShow(m.safety_contour)) return visible(&liveMeta(meta, m), symbol_name, zoom, m);

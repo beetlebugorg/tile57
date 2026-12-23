@@ -1,0 +1,2 @@
+<!-- area: Safety -->
+- **A chart that its producer withdrew no longer looks current** (#121). A library leaves it out, and each older copy of it. Opened by itself, it has a band with "CANCELLED CHART" and stripes that no setting hides. A MapLibre style has the stripes in the layer `cancelled-chart`. A bake writes an archive for a chart that is only a cancellation, so the archive of the old chart does not stay in the library.

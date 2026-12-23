@@ -326,6 +326,9 @@ pub const FeatureMeta = struct {
     // view can outline meta objects; the standard display never shows it (the
     // meta classes are filtered out entirely unless meta-bounds is on).
     masked: bool = false,
+    /// Set on the stripes over a chart that its producer withdrew. No setting of
+    /// the mariner hides them, and a pick does not report them.
+    cancelled: bool = false,
     /// Set on a safety contour line: it shows only for a matching safety contour.
     safety: ?SafetyEdge = null,
     /// Set on the marks of a danger: they show only for the settings of their

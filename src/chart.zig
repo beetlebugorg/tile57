@@ -544,7 +544,7 @@ fn attachEmbeddedCoverage(src: *Chart) void {
         }
     }.f;
     const cov = (cell_coverage.decodeFromMetadata(a, gpa, json) catch null) orelse return drop(cov_arena);
-    if (cov.cscl == 0 and cov.cov1.len == 0) return drop(cov_arena);
+    if (cov.cscl == 0 and cov.cov1.len == 0 and !cov.cancelled) return drop(cov_arena);
     src.cell_cov = cov;
     src.coverage_arena = cov_arena;
 }
@@ -799,6 +799,7 @@ fn bakeCellFilesOpts(cf: *const CellFiles, cell_name: []const u8, rules_dir: ?[]
     const side: Sidecar = .{
         .coverage = scene.coverage.encodeJson(cov_arena.allocator(), cc) catch null,
         .source = try opened.report.json(cov_arena.allocator()),
+        .cancelled = opened.cell.cancelled,
     };
 
     // The cell's band window, plus the extend_min fill DOWN to z0: sub-band tiles
@@ -2235,7 +2236,7 @@ pub fn pmtilesMetadata(a: std.mem.Allocator, archive: []const u8) !?[]u8 {
 /// partition without re-parsing the source .000.
 pub fn decodedCoverageFromArchive(a: std.mem.Allocator, archive: []const u8) !?scene.coverage.ChartCoverage {
     const json = (try pmtilesMetadata(a, archive)) orelse return null;
-    return scene.coverage.decodeFromMetadata(a, json);
+    return scene.coverage.decodeFromMetadata(a, gpa, json);
 }
 
 /// Populate the process-global READ-ONLY registries (the S-100 feature catalogue and
@@ -2835,6 +2836,16 @@ pub const Chart = struct {
         };
     }
 
+    /// The name of the chart when its producer withdrew it, else null. The name can
+    /// be empty.
+    fn cancelledName(self: *const Chart) ?[]const u8 {
+        if (self.cell_cov) |cc| if (cc.cancelled) return cc.name;
+        return switch (self.backend) {
+            .cell => |*c| if (c.cell.cancelled) std.fs.path.stem(c.cell.dsid.dsnm) else null,
+            else => null,
+        };
+    }
+
     /// The cell's compilation scale (DSPM CSCL, 1:N), so the host doesn't derive an
     /// over-detailed one from the 0..18 zoom range. A live cell parses it; a per-cell
     /// baked PMTiles reads the copy in its archive metadata. 0 = unknown (derive from
@@ -3028,6 +3039,7 @@ pub const Chart = struct {
         ps.store = store.asStore();
         ps.output = output;
         ps.cb = cb_table;
+        ps.cancelled_chart = self.cancelledName();
 
         switch (self.backend) {
             .reader => |*rd| {
@@ -4036,6 +4048,7 @@ pub fn renderCellView(
     var ps = render.pixel.PixelSurface.initView(a, colors, palette, settings, zoom, w, h, pt, tile.EXTENT);
     ps.store = store.asStore();
     ps.output = output;
+    if (cell.cancelled) ps.cancelled_chart = std.fs.path.stem(cell.dsid.dsnm);
 
     // Project the highlight's lon/lat (and bbox) into this view's canvas px so
     // the surface can pin the selected feature over the finished chart. The view
@@ -4488,7 +4501,13 @@ pub fn bakeArchive(
 }
 
 /// What the bake of one chart writes about it in the metadata of the archive.
-const Sidecar = struct { coverage: ?[]const u8 = null, source: ?[]const u8 = null };
+const Sidecar = struct {
+    coverage: ?[]const u8 = null,
+    source: ?[]const u8 = null,
+    /// The producer withdrew the chart. Its archive is written also when it has no
+    /// tile, so that it takes the place of the archive of an earlier bake.
+    cancelled: bool = false,
+};
 
 // bakeArchive with the feature links (BakeOptions.feature_links).
 fn bakeArchiveOpts(
@@ -4649,7 +4668,8 @@ fn bakeArchiveOpts(
             } else {
                 // The bake keeps going. This line is the report: a cell absent
                 // from the archive with no word for it reads as empty ocean.
-                note("CHART LOST {s}: parse produced no cell\n", .{cells_in[ci].name});
+                // A chart that is only a cancellation has nothing to parse.
+                if (!side.cancelled) note("CHART LOST {s}: parse produced no cell\n", .{cells_in[ci].name});
             }
         }
         if (progress) |cb| if (has_work) cb(user, 0, loaded, cells_in.len, band_ord - 1, band_count, @tagName(band).ptr);
@@ -4760,8 +4780,8 @@ fn bakeArchiveOpts(
         band_arenas.deinit(gpa);
     }
 
-    if (sw.num_addressed == 0) return null;
-    const ub = baker.unionBounds();
+    if (sw.num_addressed == 0 and !side.cancelled) return null;
+    const ub = if (sw.num_addressed == 0) [4]f64{ 0, 0, 0, 0 } else baker.unionBounds();
     var scamin_vals = std.ArrayList(u32).empty;
     defer scamin_vals.deinit(gpa);
     {
@@ -4781,6 +4801,7 @@ fn bakeArchiveOpts(
     defer gpa.free(meta);
     return try sw.finishBytes(.{
         .metadata_json = meta,
+        .without_tiles = side.cancelled,
         .min_lon_e7 = @intFromFloat(@round(ub[0] * 1e7)),
         .min_lat_e7 = @intFromFloat(@round(ub[1] * 1e7)),
         .max_lon_e7 = @intFromFloat(@round(ub[2] * 1e7)),
