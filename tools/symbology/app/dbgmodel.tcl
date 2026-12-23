@@ -282,7 +282,7 @@ proc dbg::model::Hidden {feature row least mariner} {
     }
     if {$class eq "M_QUAL"} {
         if {![Get $mariner data_quality 0]} {return "Hidden: the data quality is off."}
-    } elseif {$class in {M_NPUB M_NSYS M_COVR M_CSCL} && ![Get $mariner show_meta_bounds 0]} {
+    } elseif {$class in {M_NPUB M_NSYS M_COVR M_CSCL} && ![string match 27040* [dict get $row vg]] && ![Get $mariner show_meta_bounds 0]} {
         return "Hidden: the limits of meta objects are off."
     } else {
         set key display_[string tolower $least]

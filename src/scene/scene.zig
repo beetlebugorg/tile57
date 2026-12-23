@@ -2588,15 +2588,14 @@ fn emitSweptAreaFallback(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize
     try surf.endFeature();
 }
 
-/// Native S-52 fallback for M_NSYS (objl 306) — the Go reference's navSystemBuild.
+/// Native S-52 fallback for an M_NSYS (objl 306) with no portrayal, for the
+/// meta-bounds view. The S-101 rule draws an area with ORIENT.
 /// A marine navigation-system meta-area whose boundary is the IALA-A / IALA-B system
 /// limit: stroke each ring with the MARSYS51 complex linestyle — the dashed "—A——B—"
 /// pattern carrying the EMMARS01 (IALA-A) and EMMARS02 (IALA-B) letter symbols — or
 /// NAVARE51 when ORIENT marks a direction of buoyage. The S-101 catalogue routes
 /// M_NSYS to nothing (the S-101 adapter excludes it so this rule owns it), so without this
-/// the boundary draws nothing. DrawingPriority 12. NOTE: the ORIENT-only DIRBOY
-/// direction-of-buoyage arrow (DIRBOY01/A1/B1, CentreOnArea) is not yet ported —
-/// absent on the reference data; the A/B boundary line is the visible feature.
+/// the boundary draws nothing. DrawingPriority 12.
 fn emitNavSystemFallback(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize, geo: ?GeoParts, z: u8, x: u32, y: u32, tb: [4]f64, box: tile.Box, opts: CellOpts, surf: rs.Surface) !void {
     if (opts.suppress_lines) return;
     // S-52 §8.6.2 boundary masking, mirrored from the portrayal stroke path: the
@@ -3084,6 +3083,21 @@ const UNKNOWN_LINE = UNKNOWN ++ "LineInstruction:QUESMRK1";
 const UNKNOWN_AREA = UNKNOWN_POINT ++ ";LineInstruction:QUESMRK1";
 const UNKNOWN_AREA_PLAIN = UNKNOWN_POINT ++ ";Dash:0,3.6;LineStyle:_simple_,5.4,0.32,CHMGD;LineInstruction:_simple_";
 
+/// The metadata of a drawing that no rule gives.
+fn fallbackMeta(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize, prio: i64, opts: CellOpts) rs.FeatureMeta {
+    return .{
+        .display_priority = prio,
+        .scamin = effScamin(f, opts),
+        .class = pickClass(cell, f, fi),
+        .feature = @intCast(fi),
+        .s57_json = pickJson(a, cell, f, fi, opts.pick_attrs),
+        .lnam = lnamProp(a, f, opts.feature_links),
+        .lnam_refs = lnamRefsProp(a, f, opts.feature_links),
+        .cell_name = if (opts.pick_attrs) cell.name else "",
+        .band = opts.band,
+    };
+}
+
 /// Emit one centred point symbol at the feature's anchor — its node (point), line
 /// middle vertex, or area representative point (see featureAnchor) — routed to the
 /// scamin bucket and carrying the feature's pick meta (class/cell/s57/scamin/band).
@@ -3328,6 +3342,10 @@ fn appendCellFeatures(
                     if (fi < p.streams.len) try nat_streams.append(a, .{ .lang = p.lang, .stream = p.streams[fi] });
                 }
                 const national: []const LangStream = nat_streams.items;
+                // The limit of the cell on a direction of buoyage, for the
+                // meta-bounds view alone: it has no viewing group.
+                if (f.objl == 306 and !fopts.suppress_lines and cell.needsDrawableBoundary(f))
+                    try emitMaskedBoundary(a, cell.*, f, fallbackMeta(a, cell.*, f, fi, 12, fopts), z, x, y, tb, box, fopts.detail, surf);
                 try processFeatureInstr(a, cell.*, f, fi, geo, geo_world, s, plain, simplified, lights, national, z, x, y, tb, box, fopts, surf);
                 continue;
             }

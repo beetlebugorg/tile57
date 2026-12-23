@@ -916,3 +916,19 @@ test "a line and an area of an unknown class have their line" {
         for (rec.list.items) |d| try testing.expect(!std.mem.eql(u8, d.class, "M_HOPA"));
     }
 }
+
+test "a direction of buoyage has its arrow and its limit" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    for ([_]bool{ false, true }) |plain| {
+        const rec = try drawnOnShallowWater(arena.allocator(), .{ .boundary_style = if (plain) .plain else .symbolized });
+        // S-101 LocalDirectionOfBuoyage: the arrow of IALA B, and priority 12.
+        const arrow = rec.find("M_NSYS", .symbol, "DIRBOYB1") orelse return error.NoArrow;
+        try testing.expectEqual(@as(i32, 12), rec.list.items[arrow].priority);
+        const limit = rec.find("M_NSYS", .line, "") orelse return error.NoLimit;
+        // The dashes of the symbolized limit are lines of their own.
+        try testing.expectEqual(plain, rec.list.items[limit].dashed);
+        // The area with no ORIENT shows only with the limits of the meta objects.
+        try testing.expectEqual(null, rec.find("M_NSYS", .symbol, "EMMARS01"));
+    }
+}

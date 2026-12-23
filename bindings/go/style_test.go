@@ -77,16 +77,18 @@ func TestViewingGroupsOff(t *testing.T) {
 		}
 		return string(style)
 	}
+	// The filter of the meta objects reads vg too, so look for the test of the list.
+	const gate = `["has","vg"]`
 	// nil off-set -> no vg filter.
-	if g := build(nil); strings.Contains(g, `"vg"`) {
+	if g := build(nil); strings.Contains(g, gate) {
 		t.Fatalf("nil off-set should produce no vg filter; found \"vg\"")
 	}
 	// empty off-set -> also no vg filter (show all).
-	if g := build([]int32{}); strings.Contains(g, `"vg"`) {
+	if g := build([]int32{}); strings.Contains(g, gate) {
 		t.Fatalf("empty off-set should produce no vg filter; found \"vg\"")
 	}
 	// A non-empty off-set -> a vg deny-list filter referencing the off id.
-	if on := build([]int32{27070}); !strings.Contains(on, `"vg"`) || !strings.Contains(on, "27070") {
+	if on := build([]int32{27070}); !strings.Contains(on, gate) || !strings.Contains(on, "27070") {
 		t.Fatalf("off-set {27070} should add a vg deny-list filter referencing 27070; got none")
 	}
 }
