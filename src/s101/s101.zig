@@ -9,6 +9,8 @@
 //!   * instructions — the portrayal instruction stream (points, lines, text)
 //!   * dataset      — native S-101 (S-100 Part 10a) dataset reader (.000 files)
 //!   * native       — native S-101 dataset -> s57.Cell shell + adapter.Adapted
+//!   * source       — the open of a .000 chart in either format, with its updates
+//!   * testchart    — small made-up charts with updates, for the tests
 
 pub const catalogue = @import("catalogue.zig");
 pub const adapter = @import("adapter.zig");
@@ -16,6 +18,8 @@ pub const schema = @import("schema.zig");
 pub const instructions = @import("instructions.zig");
 pub const dataset = @import("dataset.zig");
 pub const native = @import("native.zig");
+pub const source = @import("source.zig");
+pub const testchart = @import("testchart.zig");
 
 test {
     _ = catalogue;
@@ -24,4 +28,6 @@ test {
     _ = instructions;
     _ = dataset;
     _ = native;
+    _ = source;
+    _ = @import("source_test.zig");
 }

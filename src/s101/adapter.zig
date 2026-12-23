@@ -801,8 +801,10 @@ pub fn languages(a: std.mem.Allocator, adapted: []const Adapted) ![]const []cons
     return out.items;
 }
 
-/// Adapt all mappable features of a cell. Allocates into `a` (use an arena).
+/// Adapt all mappable features of a cell. Allocates into `a` (use an arena). A
+/// native S-101 chart has its records already, and gives those.
 pub fn adaptCell(a: std.mem.Allocator, cell: *const s57.Cell) ![]Adapted {
+    if (cell.native_adapted) |p| return @as(*const []Adapted, @ptrCast(@alignCast(p))).*;
     var out = std.ArrayList(Adapted).empty;
     const depth_index = DepthIndex{ .areas = try buildAreaIndex(a, cell, &.{ 42, 46 }) }; // DEPARE / DRGARE = water
     // Land areas, for the inTheWater test: a structure is "in the water" when its

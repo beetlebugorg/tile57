@@ -43,10 +43,29 @@ pub const Loaded = struct {
 /// chain. On a non-S-101 base returns `error.NotS101` so the caller can fall through
 /// to the S-57 reader.
 pub fn parseDataset(gpa: Allocator, base: []const u8, updates: []const []const u8) !Loaded {
+    return parseResults(gpa, base, updates, null);
+}
+
+/// parseDataset, with the result of each update in `results`, which has the
+/// length of `updates`.
+pub fn parseResults(gpa: Allocator, base: []const u8, updates: []const []const u8, results: ?[]s57.UpdateResult) !Loaded {
     if (!dataset.detect(base)) return error.NotS101;
-    var ds = try dataset.parseWithUpdates(gpa, base, updates);
+    var ds = try dataset.parseResults(gpa, base, updates, results);
     defer ds.deinit(); // the shell dupes everything it keeps into its own arena
-    return assemble(gpa, &ds);
+    var l = try assemble(gpa, &ds);
+    errdefer l.cell.deinit();
+    // A feature with a class code that no table names is left out.
+    if (l.cell.features.len == 0 and ds.features.len > 0) return error.NoFeatures;
+    l.cell.updates_applied = ds.updates_applied;
+    l.cell.cancelled = ds.cancelled;
+    l.cell.missing_records = ds.missing_records;
+    // The identity in the fields of the S-57 one, so a reader of the cell does
+    // not ask which format the chart has. DSED gives the edition before its dot.
+    const ca = l.cell.arena.allocator();
+    l.cell.dsid.dsnm = try ca.dupe(u8, ds.dsnm);
+    l.cell.dsid.edtn = try ca.dupe(u8, ds.dsed[0 .. std.mem.indexOfScalar(u8, ds.dsed, '.') orelse ds.dsed.len]);
+    l.cell.dsid.updn = try std.fmt.allocPrint(ca, "{d}", .{ds.update});
+    return l;
 }
 
 fn combineOrnt(a: u8, b: u8) u8 {
@@ -288,7 +307,10 @@ fn assemble(gpa: Allocator, ds: *dataset.Dataset) !Loaded {
         if (f.foid != 0) try foid_index.put(a, f.foid, i);
     }
 
+    const own = try a.create([]adapter.Adapted);
+    own.* = adapted.items;
     const cell = s57.Cell{
+        .native_adapted = @ptrCast(own),
         .params = .{ .comf = @intFromFloat(ds.params.cmfx), .somf = @intFromFloat(ds.params.cmfz), .cscl = chart_cscl },
         .vectors = vectors.items,
         .features = features.items,

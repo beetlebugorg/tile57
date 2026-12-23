@@ -193,6 +193,17 @@ pub const Dataset = struct {
     surfaces: []SurfaceRec = &.{},
     infos: []InfoRec = &.{},
 
+    /// DSID of the base: its name, and its edition as DSED writes it.
+    dsnm: []const u8 = "",
+    dsed: []const u8 = "",
+    /// The update number that the chart is at.
+    update: u32 = 0,
+    updates_applied: usize = 0,
+    /// The producer cancelled the chart (S-101 11.3.3). See s57.Cell.cancelled.
+    cancelled: bool = false,
+    /// The records that DSSI states and the base does not have.
+    missing_records: u32 = 0,
+
     pub fn deinit(self: *Dataset) void {
         self.arena.deinit();
     }
@@ -317,6 +328,23 @@ const Merge = struct {
     composites: Idx(CompositeRec) = .{},
     surfaces: Idx(SurfaceRec) = .{},
     infos: Idx(InfoRec) = .{},
+
+    fn count(m: Merge) usize {
+        var n: usize = 0;
+        inline for (@typeInfo(Merge).@"struct".field_names) |f| n += @field(m, f).idx.count();
+        return n;
+    }
+
+    /// A copy that a failed update restores. The records point into the arena,
+    /// and an update replaces a slice and never writes into one.
+    fn clone(m: Merge, a: Allocator) !Merge {
+        var out: Merge = .{};
+        inline for (@typeInfo(Merge).@"struct".field_names) |f| {
+            @field(out, f).list = try @field(m, f).list.clone(a);
+            @field(out, f).idx = try @field(m, f).idx.clone(a);
+        }
+        return out;
+    }
 };
 
 /// Parse a native S-101 base cell (no updates). Caller must `deinit` the result.
@@ -324,10 +352,6 @@ pub fn parse(gpa: Allocator, bytes: []const u8) !Dataset {
     return parseWithUpdates(gpa, bytes, &.{});
 }
 
-/// Parse a native S-101 base cell and apply its sequential update files (`.001`,
-/// `.002`, … in order), merging records by (RCNM, RCID): RUIN 1=insert, 2=delete,
-/// 3=modify (S-100 Part 10a §4a-4.5). Names resolve per file (each carries its own
-/// code tables). All kept bytes are duped into the result's arena, so the base and
 /// The update number in a dataset name, from the extension S-100 Part 10a
 /// gives it (`10100AA_X01SW.003` is update 3, and a base has `.000`). Null
 /// when the name has no numeric extension.
@@ -423,8 +447,21 @@ fn sameDataset(a_name: []const u8, b_name: []const u8) bool {
     return std.mem.eql(u8, sa, sb);
 }
 
+/// Parse a native S-101 base cell and apply its sequential update files (`.001`,
+/// `.002`, … in order), merging records by (RCNM, RCID): RUIN 1=insert, 2=delete,
+/// 3=modify (S-100 Part 10a §4a-4.5). Names resolve per file (each carries its own
+/// code tables). All kept bytes are duped into the result's arena, so the base and
 /// update ISO readers are transient. Pass an empty `updates` for a plain base cell.
 pub fn parseWithUpdates(gpa: Allocator, base: []const u8, updates: []const []const u8) !Dataset {
+    return parseResults(gpa, base, updates, null);
+}
+
+/// parseWithUpdates, with the result of each update in `results`, which has the
+/// length of `updates`. A base with no feature record is `error.NoFeatures`,
+/// and an update in the place of the base is `error.UpdateAsBase`, by the rules
+/// of s57.parseCellResults.
+pub fn parseResults(gpa: Allocator, base: []const u8, updates: []const []const u8, results: ?[]s57.UpdateResult) !Dataset {
+    if (results) |rs| std.debug.assert(rs.len == updates.len);
     var arena = std.heap.ArenaAllocator.init(gpa);
     errdefer arena.deinit();
     const a = arena.allocator();
@@ -438,54 +475,100 @@ pub fn parseWithUpdates(gpa: Allocator, base: []const u8, updates: []const []con
     // state) rather than half-applied.
     try iso.validate(base);
     const base_tables = try readHeader(a, base);
+    // A base has the extension .000 in its own name, a re-issue too.
+    const base_number = updateNumber(base_tables.dsnm) orelse 0;
+    if (base_number != 0) return error.UpdateAsBase;
     try decodeInto(a, &m, base, base_tables);
+    const p = base_tables.params;
+    const records = m.count();
+    var cancelled = editionOf(base_tables.dsed) == 0 and records == 0;
+    if (m.features.list.items.len == 0 and !cancelled) return error.NoFeatures;
+    const stated = @as(u64, p.n_info) + p.n_point + p.n_multipoint + p.n_curve + p.n_composite + p.n_surface + p.n_feature;
+    const missing_records = std.math.lossyCast(u32, stated -| records);
 
-    // The chain stops on anything that says this file does not follow the last
-    // one applied, the way the S-57 path stops on a mismatched edition or
-    // update number. A corrupt update stops it too, keeping the prior state.
+    // A file that does not follow the last one applied is passed over, and a
+    // corrupt one is rejected whole, as on the S-57 path. The chart stays at
+    // the last update that applied.
     // Where the base already stands. A re-issue is delivered as `.000` like any
     // base, so its file name gives 0 and only its edition gives the updates it
     // was re-issued through. Seeding from the name alone re-applied the updates
     // the re-issue already included, corrupting the chart.
-    var applied: u32 = updatesFolded(base_tables.dsed) orelse
-        updateNumber(base_tables.dsnm) orelse 0;
+    var at: u32 = updatesFolded(base_tables.dsed) orelse 0;
+    var applied: usize = 0;
+    var stopped = false; // a file before this one did not apply
     const base_edition = editionOf(base_tables.dsed);
-    for (updates) |u| {
-        iso.validate(u) catch break;
-        const t = readHeader(a, u) catch break;
-        // S-100 Part 10a 3.2: the factors scale every coordinate in the file
-        // that declares them, so the base's factors decode this one by the
-        // wrong scale.
-        if (t.params.cmfx != base_tables.params.cmfx or
-            t.params.cmfy != base_tables.params.cmfy or
-            t.params.cmfz != base_tables.params.cmfz) break;
-        if (!sameDataset(base_tables.dsnm, t.dsnm)) break;
+    for (updates, 0..) |u, ui| {
+        var result: s57.UpdateResult = .damaged;
+        defer {
+            if (results) |rs| rs[ui] = result;
+            if (result != .applied and result != .in_base) stopped = true;
+        }
+        iso.validate(u) catch continue;
+        const t = readHeader(a, u) catch continue;
+        // An update can have other coordinate factors than the base: the S-164
+        // updates have 100 for the depths, and their base has 10. `decodeInto`
+        // decodes each file with its own.
+        if (!sameDataset(base_tables.dsnm, t.dsnm)) {
+            result = .other_chart;
+            continue;
+        }
         // A new edition restarts its updates at `.001` and is delivered as
         // `.000` under the same name, so the extension alone cannot tell an
-        // update of THIS edition from one left behind by the last. The S-57
-        // path stops on an EDTN mismatch; this is the same stop.
+        // update of THIS edition from one left behind by the last. Edition 0 is
+        // the cancellation of the chart, whatever its edition.
+        const cancels = editionOf(t.dsed) == 0;
         if (base_edition) |be| {
             if (editionOf(t.dsed)) |ue| {
-                if (ue != be) break;
+                if (ue != be and !cancels) {
+                    result = .other_edition;
+                    continue;
+                }
             }
         }
+        var number = at;
         if (updateNumber(t.dsnm)) |n| {
             // An update at or below where the base already stands is one the
             // base was re-issued with. Skipping it resumes the chain at the
             // first file with something new, instead of stopping on the
             // superseded files an earlier exchange set left in the directory.
-            if (n <= applied) continue;
-            // No update follows the largest number statable, and stopping here
-            // keeps the add below from overflowing.
-            if (applied == std.math.maxInt(u32)) break;
-            if (n != applied + 1) break;
-            applied = n;
+            if (n <= at) {
+                result = .in_base;
+                continue;
+            }
+            // `at` is below `n` here, so the add cannot overflow.
+            if (n != at + 1) {
+                result = .gap;
+                continue;
+            }
+            number = n;
+        } else if (stopped) {
+            // The file states no number, so nothing shows that it follows.
+            result = .gap;
+            continue;
         }
-        decodeInto(a, &m, u, t) catch break;
+        const data = hasData(u);
+        if (cancels and data) {
+            // Only a cancellation has edition 0, and it has no record.
+            if (base_edition != null and base_edition.? != 0) {
+                result = .other_edition;
+                continue;
+            }
+        }
+        const before = try m.clone(a);
+        decodeInto(a, &m, u, t) catch {
+            m = before;
+            continue;
+        };
+        if (cancels and !data) cancelled = true;
+        at = number;
+        applied += 1;
+        result = .applied;
     }
 
-    return .{
-        .arena = arena,
+    // The arena goes in last: `flatten` allocates in it, and a copy from before
+    // that does not own what it allocates.
+    var out: Dataset = .{
+        .arena = undefined,
         .params = base_tables.params,
         .feature_codes = base_tables.fc,
         .attr_codes = base_tables.ac,
@@ -498,7 +581,28 @@ pub fn parseWithUpdates(gpa: Allocator, base: []const u8, updates: []const []con
         .composites = try m.composites.flatten(a),
         .surfaces = try m.surfaces.flatten(a),
         .infos = try m.infos.flatten(a),
+        .dsnm = base_tables.dsnm,
+        .dsed = base_tables.dsed,
+        .update = at,
+        .updates_applied = applied,
+        .cancelled = cancelled,
+        .missing_records = missing_records,
     };
+    out.arena = arena;
+    return out;
+}
+
+/// True when a file has a record after its DSID.
+fn hasData(bytes: []const u8) bool {
+    var it = iso.iterate(bytes);
+    _ = it.next(); // the DDR
+    while (it.next()) |rec| {
+        const lead = rec.firstTag() orelse continue;
+        for ([_][]const u8{ "IRID", "PRID", "MRID", "CRID", "CCID", "SRID", "FRID" }) |tag| {
+            if (std.mem.eql(u8, lead, tag)) return true;
+        }
+    }
+    return false;
 }
 
 /// Decode one ISO file's data records into the merge set, applying each record's
