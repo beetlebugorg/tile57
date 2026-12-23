@@ -86,3 +86,11 @@ jobs:
       - name: Check the exports of the DLL
         if: contains(matrix.target, 'windows')
         run: zig build exports-test -Dshared -Dtarget=${{ matrix.target }} -Doptimize=fast
+      - name: Install Go
+        if: contains(matrix.target, 'windows')
+        uses: actions/setup-go@v6
+        with:
+          go-version-file: bindings/go/go.mod
+      - name: Build the Go tests for Windows
+        if: contains(matrix.target, 'windows')
+        run: scripts/go-windows.sh ${{ matrix.target }}

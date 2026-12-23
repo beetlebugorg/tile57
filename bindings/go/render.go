@@ -6,28 +6,13 @@ package tile57
 #include <stdlib.h>
 #include "tile57.h"
 
-extern void tile57GoQueryFeature(void *ctx, char *cls, size_t cls_len,
-                                 char *s57, size_t s57_len,
-                                 char *chart, size_t chart_len);
-
-static void tile57_go_query_thunk(void *ctx, const char *cls, size_t cls_len,
-                                  const char *s57, size_t s57_len,
-                                  const char *chart, size_t chart_len) {
-	tile57GoQueryFeature(ctx, (char *)cls, cls_len, (char *)s57, s57_len,
-	                     (char *)chart, chart_len);
-}
-
-static tile57_status tile57_go_compose_query(tile57_compose *c, double lon, double lat,
-                                             double zoom, void *ctx, tile57_error *err) {
-	tile57_query_cb cb = { ctx, tile57_go_query_thunk };
-	return tile57_compose_query(c, lon, lat, zoom, &cb, err);
-}
-
-static tile57_status tile57_go_chart_query(tile57_chart *ch, double lon, double lat,
-                                           double zoom, void *ctx, tile57_error *err) {
-	tile57_query_cb cb = { ctx, tile57_go_query_thunk };
-	return tile57_chart_query(ch, lon, lat, zoom, &cb, err);
-}
+// The C side of the callbacks is in callbacks.c: a preamble here that
+// declares an exported Go function breaks the build on Windows with Go
+// 1.25 and older, whose _cgo_export.h declares it again with dllexport.
+tile57_status tile57_go_compose_query(tile57_compose *c, double lon, double lat,
+                                      double zoom, void *ctx, tile57_error *err);
+tile57_status tile57_go_chart_query(tile57_chart *ch, double lon, double lat,
+                                    double zoom, void *ctx, tile57_error *err);
 */
 import "C"
 

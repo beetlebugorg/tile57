@@ -6,68 +6,18 @@ package tile57
 #include <stdlib.h>
 #include "tile57.h"
 
-extern void tile57GoSurfFill(void *ctx, tile57_feature *f, tile57_world_rings *rings,
-                             tile57_color color, int even_odd);
-extern void tile57GoSurfLine(void *ctx, tile57_feature *f, tile57_world_rings *lines,
-                             float width_px, float dash_on, float dash_off, tile57_color color);
-extern void tile57GoSurfSymbol(void *ctx, tile57_feature *f, tile57_world_point anchor,
-                               tile57_local_rings *rings, tile57_color color, int even_odd,
-                               float stroke_w, int align);
-extern void tile57GoSurfText(void *ctx, tile57_feature *f, tile57_world_point anchor,
-                             tile57_local_rings *glyphs, tile57_color color, tile57_color halo,
-                             float halo_px, int align, int32_t text_group);
-
-static void surf_fill_thunk(void *ctx, const tile57_feature *f, const tile57_world_rings *r,
-                            tile57_color c, int eo) {
-	tile57GoSurfFill(ctx, (tile57_feature *)f, (tile57_world_rings *)r, c, eo);
-}
-static void surf_line_thunk(void *ctx, const tile57_feature *f, const tile57_world_rings *l,
-                            float w, float don, float doff, tile57_color c) {
-	tile57GoSurfLine(ctx, (tile57_feature *)f, (tile57_world_rings *)l, w, don, doff, c);
-}
-static void surf_symbol_thunk(void *ctx, const tile57_feature *f, tile57_world_point a,
-                              const tile57_local_rings *r, tile57_color c, int eo, float sw,
-                              tile57_rot_align al) {
-	tile57GoSurfSymbol(ctx, (tile57_feature *)f, a, (tile57_local_rings *)r, c, eo, sw, al);
-}
-static void surf_text_thunk(void *ctx, const tile57_feature *f, tile57_world_point a,
-                            const tile57_local_rings *g, tile57_color c, tile57_color h, float hp,
-                            tile57_rot_align al, int32_t tg) {
-	tile57GoSurfText(ctx, (tile57_feature *)f, a, (tile57_local_rings *)g, c, h, hp, al, tg);
-}
-
-// sprite / pattern / text_str stay NULL: the engine then tessellates symbols and
-// text as vector outlines (draw_symbol / draw_text) and flat-tints patterned
-// areas — the whole chart arrives as fillable rings.
-static tile57_status tile57_go_compose_surface(tile57_compose *c, double lon, double lat,
-                                               double zoom, double rot, uint32_t w, uint32_t h,
-                                               const tile57_mariner *m, void *ctx,
-                                               tile57_error *err) {
-	tile57_surface_cb cb = {
-	    ctx, surf_fill_thunk, surf_line_thunk, surf_symbol_thunk, surf_text_thunk,
-	    NULL, NULL, NULL,
-	};
-	return tile57_compose_surface(c, lon, lat, zoom, rot, w, h, m, &cb, err);
-}
-static tile57_status tile57_go_chart_surface(tile57_chart *ch, double lon, double lat,
-                                             double zoom, double rot, uint32_t w, uint32_t h,
-                                             const tile57_mariner *m, void *ctx,
-                                             tile57_error *err) {
-	tile57_surface_cb cb = {
-	    ctx, surf_fill_thunk, surf_line_thunk, surf_symbol_thunk, surf_text_thunk,
-	    NULL, NULL, NULL,
-	};
-	return tile57_chart_surface(ch, lon, lat, zoom, rot, w, h, m, &cb, err);
-}
-static tile57_status tile57_go_chart_tile_surface(tile57_chart *ch, uint8_t z, uint32_t x,
-                                                  uint32_t y, const tile57_mariner *m,
-                                                  void *ctx, tile57_error *err) {
-	tile57_surface_cb cb = {
-	    ctx, surf_fill_thunk, surf_line_thunk, surf_symbol_thunk, surf_text_thunk,
-	    NULL, NULL, NULL,
-	};
-	return tile57_chart_tile_surface(ch, z, x, y, m, &cb, err);
-}
+// The C side of the callbacks is in callbacks.c: a preamble here that
+// declares an exported Go function breaks the build on Windows with Go
+// 1.25 and older, whose _cgo_export.h declares it again with dllexport.
+tile57_status tile57_go_compose_surface(tile57_compose *c, double lon, double lat,
+                                        double zoom, double rot, uint32_t w, uint32_t h,
+                                        const tile57_mariner *m, void *ctx, tile57_error *err);
+tile57_status tile57_go_chart_surface(tile57_chart *ch, double lon, double lat,
+                                      double zoom, double rot, uint32_t w, uint32_t h,
+                                      const tile57_mariner *m, void *ctx, tile57_error *err);
+tile57_status tile57_go_chart_tile_surface(tile57_chart *ch, uint8_t z, uint32_t x,
+                                           uint32_t y, const tile57_mariner *m,
+                                           void *ctx, tile57_error *err);
 */
 import "C"
 

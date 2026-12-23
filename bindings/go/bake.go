@@ -6,8 +6,10 @@ package tile57
 #include <stdlib.h>
 #include "tile57.h"
 
-// Trampoline: the C progress callback calls back into this exported Go function.
-extern bool tile57GoBakeProgress(void *ctx, uint32_t done, uint32_t total);
+// The C side of the callbacks is in callbacks.c: a preamble here that
+// declares an exported Go function breaks the build on Windows with Go
+// 1.25 and older, whose _cgo_export.h declares it again with dllexport.
+tile57_bake_progress t57BakeProgress(void);
 */
 import "C"
 
@@ -83,7 +85,7 @@ func BakeTree(inDir, outDir string, workers int, onProgress func(done, total int
 	if onProgress != nil {
 		h := cgo.NewHandle(onProgress)
 		defer h.Delete()
-		cb = C.tile57_bake_progress(C.tile57GoBakeProgress)
+		cb = C.t57BakeProgress()
 		// The address of the handle, not the handle as a pointer: the
 		// runtime/cgo documentation gives this form for a void* context. The C
 		// call uses it only while it runs.
@@ -147,7 +149,7 @@ func BakeFiles(inPaths, outPaths []string, workers int, opts BakeOptions, onProg
 	if onProgress != nil {
 		h := cgo.NewHandle(onProgress)
 		defer h.Delete()
-		cb = C.tile57_bake_progress(C.tile57GoBakeProgress)
+		cb = C.t57BakeProgress()
 		ctx = unsafe.Pointer(&h)
 	}
 	var baked C.uint32_t
