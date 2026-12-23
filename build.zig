@@ -1434,6 +1434,15 @@ pub fn build(b: *std.Build) void {
         .{ .name = "render", .module = render_mod },
         .{ .name = "tiles", .module = tiles_mod },
     });
+    // Each mark of a baked tile against the rules, for settings near the depths of the chart.
+    const tile_marks = addPkgTest(b, test_step, "src/render/tile_marks_test.zig", target, optimize, &.{
+        .{ .name = "portray", .module = portray_mod },
+        .{ .name = "s57", .module = s57_mod },
+        .{ .name = "scene", .module = scene_mod },
+        .{ .name = "render", .module = render_mod },
+        .{ .name = "tiles", .module = tiles_mod },
+    });
+    tile_marks.addAnonymousImport("sample_chart", .{ .root_source_file = b.path("bindings/go/testdata/US5MD1MC.000") });
     // bindings/ shared settings parser (used by the wasm engine + parity oracle).
     _ = addPkgTest(b, test_step, "bindings/shared/settings.zig", target, optimize, &.{
         .{ .name = "style", .module = style_mod },
