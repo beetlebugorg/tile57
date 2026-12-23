@@ -11,6 +11,8 @@
 #
 #   tclsh tools/land.tcl -watch -once -handoff DIR
 #                                        the check job of the workflow Land
+#   ... -only fast|full                  only the branches of the fast path
+#                                        (fast and text), or only the others
 #   tclsh tools/land.tcl -publish DIR    the publish job of the workflow Land
 #
 # The workflow Land (.github/workflows/land.yml) lands in two jobs. The
@@ -79,6 +81,21 @@
 # branch, and records the commit in GITDIR/tile57-land/failed, so -watch
 # does not land the same commit again.
 #
+# Each branch has one of three ways (land::pathOf), so that a change
+# whose session ran the tests does not wait for a full run:
+#
+# - text: its files select only the checks of text (textChecks below),
+#   such as docs, conformance pages, and changes. These checks run.
+# - fast: a branch land/NAME whose base is main, or whose files main did
+#   not change since its base, and with no deep file. The session that
+#   pushed it ran the tests, so it lands after the compile check (build)
+#   and the checks that run always.
+# - full: each other branch, with the checks of its areas.
+#
+# The workflow Land runs text and fast branches in one job and the full
+# ones in another (-only), each in a concurrency group of its own, so a
+# full run holds no branch of the fast path.
+#
 # The rules of the areas, in this order:
 #
 # 1. A deep file selects each area: the build, the workflows, this tool.
@@ -146,6 +163,7 @@ namespace eval land {
         changes {{} {tclsh tools/changelog.tcl --check origin/main}}
         pictures {{curl} {tclsh tools/spec/test/check-pictures-test.tcl && tclsh tools/check-pictures.tcl check -base origin/main}}
         check-pages {{} {tclsh tools/spec/test/spec-page-test.tcl && tclsh tools/spec-page.tcl check docs/static/conformance && tclsh tools/spec-page.tcl checks docs/static/conformance}}
+        build {{} {"$ZIG" build}}
         test  {{} {"$ZIG" build install test}}
         wasm  {{} {"$ZIG" build wasm-engine}}
         js    {{node} {node bindings/js/demo/report-test.mjs}}
@@ -156,6 +174,8 @@ namespace eval land {
         cross {{} {for t in x86_64-linux-gnu aarch64-linux-gnu x86_64-windows-gnu aarch64-windows-gnu; do "$ZIG" build -Dtarget=$t -Doptimize=fast --prefix .land-cross/$t || exit 1; done; rm -rf .land-cross}}
     }
     variable always {fmt repo changes}
+    # The checks of a branch of text (land::pathOf): no compile.
+    variable textChecks {fmt repo changes pictures check-pages}
 }
 
 # The regular expression of a glob: * and ? stay in one folder, ** goes
@@ -205,6 +225,41 @@ proc land::plan {files all} {
         dict for {a why} [areasOf $f] {lappend want {*}[lindex [dict get $areas $a] 1]}
     }
     lmap n [dict keys $checks] {if {$n ni $want} continue; set n}
+}
+
+# The way of ITEM to main, on the main commit MAIN: text, fast, or full
+# (see the header).
+proc land::pathOf {item main} {
+    variable textChecks
+    variable deep
+    set commit [dict get $item commit]
+    set base [git merge-base $commit $main]
+    set mine [lmap f [split [git diff --name-only $base $commit] \n] {if {$f eq ""} continue; set f}]
+    if {![llength [lmap n [plan $mine 0] {if {$n in $textChecks} continue; set n}]]} {return text}
+    if {[dict get $item branch] eq ""} {return full}
+    foreach f $mine {if {[matches $deep $f]} {return full}}
+    if {$base eq $main} {return fast}
+    foreach f [split [git diff --name-only $base $main] \n] {
+        if {$f ne "" && $f in $mine} {return full}
+    }
+    return fast
+}
+
+# The checks of the way PATH, for the changed FILES.
+proc land::checksOf {path files all} {
+    variable checks
+    variable always
+    if {$path ne "fast"} {return [plan $files $all]}
+    lmap n [dict keys $checks] {if {$n ni [concat $always build]} continue; set n}
+}
+
+# The words of a comment for the way PATH.
+proc land::pathWords {path} {
+    switch $path {
+        fast {return " by the fast path: a compile check, because the session that pushed it ran the tests"}
+        text {return " as text, with its own checks"}
+        default {return ""}
+    }
 }
 
 # A word for sh, in single quotes.
@@ -856,7 +911,8 @@ proc land::publish {dir} {
             foreach r $rows {if {[lindex $r 1] in {ok fail}} {puts $ch [list [lindex $r 0] [lindex $r 1]]}}
             close $ch
             set secs [expr {[dict exists $h secs] && [string is integer -strict [dict get $h secs]] ? [dict get $h secs] : 0}]
-            set text "Landed in [string range $sha 0 9] ([expr {$secs / 60}] min)."
+            set path [expr {[dict exists $h path] && [dict get $h path] in {text fast full} ? [dict get $h path] : "full"}]
+            set text "Landed in [string range $sha 0 9] ([expr {$secs / 60}] min)[pathWords $path]."
             if {[llength $onMain]} {append text " [join $onMain {, }] fails on main too."}
             append text "\n\n[table $rows]"
             tell $state $nums $text 1
@@ -893,6 +949,7 @@ proc land::one {ref o} {
     set rows {}
     set onMain {}
     set result moved
+    set path full
     for {set try 1} {$try <= $tries} {incr try} {
         if {[catch {prepare $wt $item} base opts]} {
             if {[dict get $opts -errorcode] ne "LAND"} {return -options $opts $base}
@@ -901,8 +958,9 @@ proc land::one {ref o} {
             break
         }
         set files [split [exec git -C $wt diff --name-only $base HEAD] \n]
-        set names [plan $files $all]
-        puts "land: $ref ($short) on main [string range $base 0 9], run $try: [join $names {, }]"
+        set path [expr {$all ? "full" : [pathOf $item $base]}]
+        set names [checksOf $path $files $all]
+        puts "land: $ref ($short) on main [string range $base 0 9], run $try ($path): [join $names {, }]"
         set rows [runChecks $wt $names $logs]
         set onMain {}
         set infra [lmap r $rows {if {[lindex $r 1] ne "infra"} continue; lindex $r 0}]
@@ -947,7 +1005,7 @@ proc land::one {ref o} {
         # The check job has no rights: the publish job pushes and comments.
         set tree [expr {$result eq "passed" ? [exec git -C $wt rev-parse HEAD^{tree}] : ""}]
         set h [dict create name [dict get $item branch] commit $commit base [expr {[info exists base] ? $base : ""}] \
-            tree $tree result $result rows $rows onMain $onMain secs $secs]
+            tree $tree result $result rows $rows onMain $onMain secs $secs path $path]
         file mkdir $::land::handoff
         set ch [open [file join $::land::handoff [regsub -all {[^A-Za-z0-9._-]} [dict get $item branch] -].land] w]
         puts $ch $h
@@ -960,7 +1018,7 @@ proc land::one {ref o} {
     set nums [issues [git merge-base $commit [git rev-parse origin/main]] $commit]
     switch $result {
         landed {
-            set text "Landed in [string range $sha 0 9] ([expr {$secs / 60}] min)."
+            set text "Landed in [string range $sha 0 9] ([expr {$secs / 60}] min)[pathWords $path]."
             if {[llength $onMain]} {append text " [join $onMain {, }] fails on main too."}
             append text "\n\n[table $rows]"
             tell $dir $nums $text 1
@@ -1035,16 +1093,17 @@ proc land::main {argv} {
         if {[catch {publish [lindex $argv 1]} err]} {puts stderr "land: $err"; exit 1}
         return
     }
-    set o [dict create dry 0 keep 0 all 0 tries 3 watch 0 once 0 every 60 tag land handoff ""]
+    set o [dict create dry 0 keep 0 all 0 tries 3 watch 0 once 0 every 60 tag land handoff "" only ""]
     set refs {}
     for {set i 0} {$i < [llength $argv]} {incr i} {
         set a [lindex $argv $i]
         if {[string index $a 0] ne "-"} {lappend refs $a; continue}
         set a [string range $a 1 end]
         if {$a in {dry keep all watch once}} {dict set o $a 1
-        } elseif {$a in {tries every handoff}} {dict set o $a [lindex $argv [incr i]]
+        } elseif {$a in {tries every handoff only}} {dict set o $a [lindex $argv [incr i]]
         } else {puts stderr "land: no option -$a"; exit 2}
     }
+    if {[dict get $o only] ni {"" fast full}} {puts stderr "land: -only fast or -only full"; exit 2}
     set ::land::handoff [dict get $o handoff]
     set ::land::quiet [expr {[dict get $o dry] || $::land::handoff ne ""}]
     if {![dict get $o watch]} {
@@ -1058,7 +1117,7 @@ proc land::main {argv} {
         }
         if {[dict get $o dry]} {dict set o tag dry-[regsub -all {[^A-Za-z0-9._-]} $name -]}
         if {![llength $refs]} {
-            puts stderr "use: tclsh tools/land.tcl REF... ?-dry? ?-all? ?-tries N? ?-keep? | -watch ?-every S? | -why FILE..."
+            puts stderr "use: tclsh tools/land.tcl REF... ?-dry? ?-all? ?-tries N? ?-keep? | -watch ?-every S? ?-only fast|full? | -why FILE..."
             exit 2
         }
         if {[catch {many $refs $o} err]} {puts stderr "land: $err"; exit 1}
@@ -1077,6 +1136,11 @@ proc land::main {argv} {
         set todo {}
         foreach {name sha} [split $lines " \n"] {
             if {$name eq "" || $sha in $failed} continue
+            # -only: the branches of one way. An error of git counts as full.
+            if {[dict get $o only] ne ""} {
+                if {[catch {pathOf [resolve $name] [git rev-parse origin/main]} p]} {set p full}
+                if {($p eq "full") != ([dict get $o only] eq "full")} continue
+            }
             lappend todo $name
         }
         set ::land::bad 0

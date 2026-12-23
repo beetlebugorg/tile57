@@ -13,7 +13,10 @@
 # - a check that was stopped or did not start stops the land, on the
 #   branch and on main, and leaves no state of main;
 # - a forged result, a result of an older tip, a held tip, and a tree
-#   that is not the checked tree do not land.
+#   that is not the checked tree do not land;
+# - a branch of text runs only the checks of text, a branch on main (or
+#   on an older main that did not change its files) the compile check,
+#   and the others a full run; -only picks the branches of one way.
 #
 #   tclsh tools/test/land-workflow.tcl
 
@@ -157,6 +160,76 @@ lassign [land -publish $h] rc out
 check "held: no land" [list [onMain src/d.zig] [string match "*held*" $out]] {0 1}
 lassign [land -watch -once -handoff [file join $tmp h5]] rc out
 check "held: the check job skips it" [glob -nocomplain -directory [file join $tmp h5] *.land] {}
+
+# 4. The ways to main (land::pathOf): text, fast, and full.
+proc rowsOf {name} {lmap r [dict get [readFile $::h/[string map {/ -} $name].land] rows] {lindex $r 0}}
+proc pathOf {name} {dict get [readFile $::h/[string map {/ -} $name].land] path}
+foreach b [heads] {g push -q origin --delete land/$b}
+g fetch -q --prune origin
+set h [file join $tmp h6]
+branch land/d-text [list docs/a.md "# a\n" docs/dev/b.txt "b\n"]
+lassign [land -watch -once -handoff $h] rc out
+check "text: the way" [pathOf land/d-text] text
+check "text: its checks, with no compile" [rowsOf land/d-text] {fmt repo changes pictures check-pages}
+lassign [land -publish $h] rc out
+check "text: it lands" [list [onMain docs/a.md] [string match "*as text, with its own checks*" $out]] {1 0}
+# A branch on main: the compile check only.
+set h [file join $tmp h7]
+branch land/e-fast [list src/e.zig "// e\n"]
+lassign [land -watch -once -handoff $h] rc out
+check "fast: the way" [pathOf land/e-fast] fast
+check "fast: its checks" [rowsOf land/e-fast] {fmt repo changes build}
+lassign [land -publish $h] rc out
+check "fast: it lands" [onMain src/e.zig] 1
+# An old base: fast when main did not change its files, full when it did.
+g checkout -q -B old origin/main
+wfile $wc/src/long.zig [string repeat "// line\n" 10]
+g add -A
+g commit -q -m "A long file"
+g push -q origin old:main
+set oldBase [g rev-parse HEAD]
+proc branchOn {base name files} {
+    g checkout -q -B work $base
+    foreach {p t} $files {wfile $::wc/$p $t}
+    g add -A
+    g commit -q -m "Change $name"
+    g push -q -f origin work:refs/heads/$name
+    g fetch -q origin
+}
+g checkout -q -B up origin/main
+wfile $wc/src/long.zig "// first\n[string repeat "// line\n" 9]"
+g add -A
+g commit -q -m "Change long on main"
+g push -q origin up:main
+g fetch -q origin
+branchOn $oldBase land/f-other [list src/f.zig "// f\n"]
+set h [file join $tmp h8]
+lassign [land -watch -once -handoff $h] rc out
+check "old base, other files: fast" [pathOf land/f-other] fast
+lassign [land -publish $h] rc out
+check "old base, other files: it lands" [onMain src/f.zig] 1
+branchOn $oldBase land/g-same [list src/long.zig "[string repeat "// line\n" 9]// last\n"]
+set h [file join $tmp h9]
+lassign [land -watch -once -handoff $h -only fast] rc out
+check "old base, same file: -only fast skips it" [glob -nocomplain -directory $h *.land] {}
+lassign [land -watch -once -handoff $h -only full] rc out
+check "old base, same file: full" [pathOf land/g-same] full
+check "full: the checks of its area" [rowsOf land/g-same] {fmt repo changes test wasm go}
+g push -q origin --delete land/g-same
+# A deep file never gets the fast path, and -only full skips a fast one.
+branch land/h-deep [list build.zig "// build\n"]
+set h [file join $tmp h10]
+lassign [land -watch -once -handoff $h -only fast] rc out
+check "deep: -only fast skips it" [glob -nocomplain -directory $h *.land] {}
+g push -q origin --delete land/h-deep
+branch land/i-fast [list src/i.zig "// i\n"]
+set h [file join $tmp h11]
+lassign [land -watch -once -handoff $h -only full] rc out
+check "fast: -only full skips it" [glob -nocomplain -directory $h *.land] {}
+lassign [land -watch -once -handoff $h -only fast] rc out
+check "fast: -only fast picks it" [pathOf land/i-fast] fast
+lassign [land -watch -once -handoff $h -only other] rc out
+check "-only: a bad word" $rc 1
 
 if {!$fails} {file delete -force $tmp}
 puts [expr {$fails ? "land-workflow: $fails failed" : "land-workflow: all passed"}]

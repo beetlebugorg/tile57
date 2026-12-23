@@ -4,9 +4,17 @@ name: Land
 # tclsh tools/land.tcl -watch on a desk machine. Each 5 minutes, and by
 # hand (gh workflow run land.yml), one pass lands the next branch land/*.
 #
+# Two chains of jobs, each with a concurrency group of its own, so a full
+# run holds no branch of the fast path (tools/land.tcl, the header):
+# - fast: the branches of text and of the fast path (-only fast), with a
+#   compile check or the checks of text, in a few minutes.
+# - full: the other branches, with the checks of their areas (-only full).
+# The two publish jobs share one group: each saves the state of the
+# lander (.git/tile57-land) whole, so two at once can lose a line of it.
+#
 # The workflow and tools/land.tcl always come from main: the workflow has
 # no trigger of a push, so a branch cannot change its own lander. Two
-# jobs:
+# jobs in each chain:
 # - check, with no rights: tools/land.tcl -watch -once -handoff runs the
 #   checks of each branch as a land does, and stops at the first branch
 #   that passes. It pushes no commit and writes no comment: it writes the
@@ -33,10 +41,6 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: tile57-land
-  cancel-in-progress: false
-
 jobs:
   # A run with no branch land/* starts no other job.
   waits:
@@ -55,8 +59,134 @@ jobs:
           echo "branches land/*: $n"
           echo "count=$n" >> "$GITHUB_OUTPUT"
 
-  check:
-    name: Check the branches land/*
+  check-fast:
+    concurrency:
+      group: tile57-land-fast
+      cancel-in-progress: false
+    name: Check the branches land/* (the fast path)
+    needs: waits
+    if: needs.waits.outputs.count != '0'
+    # A compile, or the checks of text.
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 0
+          submodules: recursive
+          persist-credentials: false
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.1
+      - name: Install tclsh
+        run: command -v tclsh > /dev/null || { sudo apt-get update -qq; sudo apt-get install -y -qq tcl > /dev/null; }
+      # The failed commits (they do not land again) and the states of main.
+      # The publish job saves them.
+      - name: Restore the state of the lander
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: .git/tile57-land
+          key: tile57-land-${{ github.run_id }}
+          restore-keys: tile57-land-
+      # The build cache of the runs before. Without it each run compiles all of
+      # tile57 again, 45 minutes for each branch. Only the check job reads it:
+      # it runs the code of the branches, so nothing with a right to write may
+      # trust these files.
+      - name: Restore the build cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ${{ runner.temp }}/zig-cache
+          key: tile57-land-zig-${{ github.run_id }}-fast
+          restore-keys: tile57-land-zig-
+      - name: One pass of the checks
+        env:
+          DEV_WORKTREES: ${{ runner.temp }}/wt
+          TILE57_ZIG_CACHE: ${{ runner.temp }}/zig-cache
+          # GitHub keeps 10 GB for a repository. Above this size the lander
+          # empties the cache, and the next run is a slow one.
+          TILE57_LAND_PRUNE_GB: 4
+        run: |
+          git config user.name "Jeremy Collins"
+          git config user.email jeremy.collins@beetlebug.org
+          mkdir -p "$DEV_WORKTREES" handoff
+          start=$(date +%s)
+          tclsh tools/land.tcl -watch -once -handoff handoff -only fast
+          echo "check pass (fast): $(( $(date +%s) - start )) s" >> "$GITHUB_STEP_SUMMARY"
+      - name: Save the build cache
+        if: always()
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ${{ runner.temp }}/zig-cache
+          key: tile57-land-zig-${{ github.run_id }}-fast
+      - uses: actions/upload-artifact@v7
+        with:
+          name: land-handoff-fast
+          path: handoff
+          if-no-files-found: ignore
+          retention-days: 3
+
+  publish-fast:
+    concurrency:
+      group: tile57-land-publish
+      cancel-in-progress: false
+    name: Push and comment (the fast path)
+    needs: check-fast
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      issues: write
+      actions: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 0
+      - name: Install tclsh
+        run: command -v tclsh > /dev/null || { sudo apt-get update -qq; sudo apt-get install -y -qq tcl > /dev/null; }
+      - uses: actions/download-artifact@v8
+        with:
+          name: land-handoff-fast
+          path: handoff
+        continue-on-error: true
+      - name: Restore the state of the lander
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: .git/tile57-land
+          key: tile57-land-${{ github.run_id }}-fast
+          restore-keys: tile57-land-
+      - name: Push and comment
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEV_WORKTREES: ${{ runner.temp }}/wt
+        run: |
+          git config user.name "Jeremy Collins"
+          git config user.email jeremy.collins@beetlebug.org
+          mkdir -p "$DEV_WORKTREES" handoff
+          before=$(git rev-parse origin/main)
+          tclsh tools/land.tcl -publish handoff
+          git fetch -q origin main
+          if [ "$(git rev-parse origin/main)" != "$before" ]; then
+            gh workflow run ci.yml --ref main || true
+            gh workflow run docs.yml --ref main || true
+            n=$(gh api "repos/${{ github.repository }}/git/matching-refs/heads/land/" --jq length)
+            if [ "$n" != 0 ]; then gh workflow run land.yml --ref main; fi
+          fi
+      - name: Save the state of the lander
+        if: always()
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: .git/tile57-land
+          key: tile57-land-${{ github.run_id }}-fast
+
+  check-full:
+    concurrency:
+      group: tile57-land-full
+      cancel-in-progress: false
+    name: Check the branches land/* (full runs)
     needs: waits
     if: needs.waits.outputs.count != '0'
     # The checks of a branch take about 13 minutes on a quiet Mac. A
@@ -99,7 +229,7 @@ jobs:
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: ${{ runner.temp }}/zig-cache
-          key: tile57-land-zig-${{ github.run_id }}
+          key: tile57-land-zig-${{ github.run_id }}-full
           restore-keys: tile57-land-zig-
       - name: One pass of the checks
         env:
@@ -113,24 +243,27 @@ jobs:
           git config user.email jeremy.collins@beetlebug.org
           mkdir -p "$DEV_WORKTREES" handoff
           start=$(date +%s)
-          tclsh tools/land.tcl -watch -once -handoff handoff
-          echo "check pass: $(( $(date +%s) - start )) s" >> "$GITHUB_STEP_SUMMARY"
+          tclsh tools/land.tcl -watch -once -handoff handoff -only full
+          echo "check pass (full): $(( $(date +%s) - start )) s" >> "$GITHUB_STEP_SUMMARY"
       - name: Save the build cache
         if: always()
         uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: ${{ runner.temp }}/zig-cache
-          key: tile57-land-zig-${{ github.run_id }}
+          key: tile57-land-zig-${{ github.run_id }}-full
       - uses: actions/upload-artifact@v7
         with:
-          name: land-handoff
+          name: land-handoff-full
           path: handoff
           if-no-files-found: ignore
           retention-days: 3
 
-  publish:
-    name: Push and comment
-    needs: check
+  publish-full:
+    concurrency:
+      group: tile57-land-publish
+      cancel-in-progress: false
+    name: Push and comment (full runs)
+    needs: check-full
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -146,14 +279,14 @@ jobs:
         run: command -v tclsh > /dev/null || { sudo apt-get update -qq; sudo apt-get install -y -qq tcl > /dev/null; }
       - uses: actions/download-artifact@v8
         with:
-          name: land-handoff
+          name: land-handoff-full
           path: handoff
         continue-on-error: true
       - name: Restore the state of the lander
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: .git/tile57-land
-          key: tile57-land-${{ github.run_id }}
+          key: tile57-land-${{ github.run_id }}-full
           restore-keys: tile57-land-
       - name: Push and comment
         env:
@@ -177,4 +310,4 @@ jobs:
         uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: .git/tile57-land
-          key: tile57-land-${{ github.run_id }}
+          key: tile57-land-${{ github.run_id }}-full
