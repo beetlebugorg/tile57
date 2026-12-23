@@ -1,4 +1,7 @@
 {
+"S-52 | 14.2 | A wood on land shows only when the mariner asks for Other Information": "Test setup, not the chart: the test gives the wood a wrong code, so it asks for the group of another plant. A newer form of the test has the right code, and passes.",
+"S-52 | PresLib.13.2.19 | A danger in water with no survey keeps the isolated danger symbol, also with the switch for shallow water off, case 4 of 7": "Test setup, not the chart: the depth of this danger is known, and the rule then looks only at the surveyed water around it. So the danger has no sign here. A newer form of the test asks for that, and passes.",
+"S-52 | PresLib.13.2.19 | A danger in water with no survey keeps the isolated danger symbol, also with the switch for shallow water off, case 5 of 7": "Test setup, not the chart: the depth of this danger is known, and the rule then looks only at the surveyed water around it. So the danger has no sign here. A newer form of the test asks for that, and passes.",
 "S-52 | 3.2.2 | With no choice of the mariner, the safety contour is 30 m, case 1 of 2": "On purpose: start-contour",
 "S-52 | PresLib.13.2.15 | With no choice of the mariner, soundings of 30 m or less are bold, case 1 of 2": "On purpose: start-contour",
 "S-52 | PresLib.13.2.15 | With no choice of the mariner, the depth of a rock is bold to 30 m, case 1 of 2": "On purpose: start-contour",
