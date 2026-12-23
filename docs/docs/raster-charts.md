@@ -2,9 +2,16 @@
 
 ![An ENC drawn over a satellite raster chart at the Golden Gate](img/raster-over-chart.webp)
 
-The picture shows an ENC over a satellite raster chart. Where the raster chart has coverage, the ENC does not draw its depth and land fills. It keeps the data that a picture cannot show: the depth contours, the traffic separation, the buoys, the lights, the soundings, and the labels ([Chart over picture](#chart-over-picture)).
+Some things that a sailor wants to see are not in an ENC. A satellite image shows the color of a sandbar that moved last winter, or the real shape of a marina. Many people also like the old paper charts, which NOAA published as scans (raster navigational charts, RNC).
 
-A raster chart is a chart of pictures. Examples are satellite images that a mariner supplies as MBTiles, the chart of another vendor as tiles, and an RNC from a BSB/KAP sheet.
+Both are *raster charts*: charts of pictures. tile57 reads them, and draws an ENC over them. A picture cannot answer a question, so a raster chart has no features to query and no warning for a danger. Do not use one in place of an ENC.
+
+The picture above shows an ENC over a satellite raster chart. Where the raster chart has coverage, the ENC does not draw its depth and land fills. It keeps the data that a picture cannot show: the depth contours, the traffic separation, the buoys, the lights, the soundings, and the labels ([Chart over picture](#chart-over-picture)).
+
+tile57 reads two kinds of files:
+
+- MBTiles: a file of map tiles, such as satellite images.
+- BSB/KAP: one scanned chart sheet, with its position and its scale.
 
 `tile57_raster_chart` is a peer of `tile57_chart`, not a kind of it. It gives tiles and nothing else. It has no features, so it has no portrayal, no pick, and no view.
 
@@ -53,7 +60,11 @@ The scale decides whether a raster chart can quilt. A baked RNC gives a scale an
 
 ## Chart over picture
 
-The area fills of a vector chart are opaque. They hide a raster chart below them.
+The area fills of a vector chart are opaque. They hide a raster chart below them. The sample chart shows the difference:
+
+| Usual | Over a picture |
+|---|---|
+| ![The sample chart with its fills](img/gen/annapolis-day.png) | ![The sample chart with no fills of land and water, on a transparent background](img/gen/annapolis-over-image.png) |
 
 `mariner.chart_over_image` removes the fills of `DEPARE`, `DRGARE`, `UNSARE`, and `LNDARE`. These stay: each depth contour, with the emphasis of the safety contour, each point symbol, the lights and their sectors, the soundings, the text, and each boundary that draws as a line or a pattern. On the command line, the option is `--over-image`:
 

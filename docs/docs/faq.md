@@ -1,10 +1,14 @@
 # FAQ
 
-This page answers the questions of the issues of the repository, and other usual questions. The answers come from the code and from runs on the sample chart.
+This page answers usual questions. If the words are new to you, start with [Charts and cells](concepts/charts.md) and the [Glossary](glossary.md).
 
 ## Can I use tile57 for navigation?
 
-No. tile57 follows the display rules of S-52 and runs the S-101 Portrayal Catalogue of the IHO, but it is not a certified ECDIS. [Known limitations](limitations.md) gives the gaps.
+No. tile57 follows the display rules of S-52 and runs the S-101 Portrayal Catalogue of the IHO, but it is not a certified ECDIS. [Known limitations](limitations.md) gives the gaps, and the faults that can mislead.
+
+## Where do I get charts?
+
+NOAA gives its ENCs of U.S. waters for free, in S-57. Other countries often sell theirs, and some encrypt them. tile57 does not read encrypted charts (S-63). For a first test, use the sample chart of the repository, `bindings/go/testdata/US5MD1MC.000`: the harbor of Annapolis.
 
 ## Which charts does tile57 read?
 
@@ -22,9 +26,25 @@ No, but a bake makes the renders faster and smaller. `tile57 png` and `tile57 pd
 
 No. The tiles keep the S-52 color tokens and the depths of the depth areas, the soundings, and the dangers as fields. The style and the renderers apply the palette, the water colors of the contours, the isolated dangers, and the unit of depth at draw time ([Portrayal and display settings](concepts/portrayal.md)). Bake again for a new edition or a new update of a chart, or for a new version of tile57.
 
+## Why is all of the water dark blue?
+
+The safety contour is 10 m by default, and the water of your chart is less deep. The colors tell a ship that needs 10 m to stay out. Set the depth that your ship needs, such as `--safety 5` ([Depths and contours](concepts/portrayal.md#depths-and-contours)).
+
+## Why are there no buoys when I zoom out?
+
+A feature can have a coarsest scale, SCAMIN. Below the zooms of its chart, tile57 hides such a feature. On the sample chart, the buoys show from zoom 13 ([SCAMIN](concepts/scales.md#scamin)).
+
+## Why is my picture gray and empty?
+
+The view is outside the data. Check these three things:
+
+- The order of `--view` is longitude, latitude, zoom. Annapolis is `-76.48,38.974,15`.
+- The zoom is not past the deepest zoom of the archive. `tile57 inspect FILE.pmtiles` gives it: 16 for the sample chart.
+- The chart covers the point. `tile57 cells` gives the bounding box.
+
 ## Does tile57 show the national names of features (NOBJNM)?
 
-Yes. Issue [#63](https://github.com/beetlebugorg/tile57/issues/63) asked for it, and it is closed. Set `preferred_language` of `tile57_mariner` to an ISO 639-2 code (`--language` on the CLI):
+Yes. Set `preferred_language` of `tile57_mariner` to an ISO 639-2 code (`--language` on the CLI):
 
 - On an S-57 chart, any code draws the national name (NOBJNM) where a feature has one. S-57 records no language for NOBJNM, so the engine gives it the code `und`.
 - On an S-101 chart, a code that the chart states draws the name in that language. `tile57_chart_languages` gives the codes of a chart.
@@ -38,7 +58,7 @@ No. The `tile57` program and the C library work offline. The JavaScript binding 
 
 ## How much disk space does a library use?
 
-About the same as the source charts. The eight NOAA charts of the area of Annapolis (11 MB with their updates) give 8.6 MB of archives. The sample chart (1.5 MB) gives an archive of 1.4 MB.
+About the same as the source charts. The eight NOAA charts of the area of Annapolis (11 MB with their updates) give 8.6 MB of archives. The sample chart (1.56 MB) gives an archive of 1.57 MB.
 
 ## Which zoom levels does a bake give?
 

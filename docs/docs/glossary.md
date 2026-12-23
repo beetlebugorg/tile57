@@ -1,6 +1,6 @@
 # Glossary
 
-This page gives the meaning of each term that these docs use. A term in *italics* in a meaning has its own entry.
+This page gives the meaning of each term that these docs use, for a reader who knows software and not charts. [Charts and cells](concepts/charts.md) shows many of them in one picture. A term in *italics* in a meaning has its own entry.
 
 **Archive**: A PMTiles file that a *bake* writes for one *chart*: `DIR/NAME/NAME.pmtiles`. It has the vector *tiles* of the chart and metadata with its *coverage*, its *compilation scale*, and its identity.
 
@@ -22,6 +22,10 @@ This page gives the meaning of each term that these docs use. A term in *italics
 
 **Coverage**: The area of a chart that has data: the S-57 meta object M_COVR. The *ownership partition* uses it.
 
+**Danger**: A rock, a wreck, or another object below or near the surface that a ship can hit.
+
+**Depth area** and **depth contour**: An area of water with a least and a greatest depth (`DEPARE`), and the line between two of them (`DEPCNT`).
+
 **Display category**: One of the three S-52 groups of features: Base, Standard, and Other. The *mariner settings* select the categories that show.
 
 **ECDIS**: Electronic Chart Display and Information System: a certified navigation system that shows ENCs. tile57 follows the display rules of ECDIS, but it is not a certified ECDIS.
@@ -30,15 +34,21 @@ This page gives the meaning of each term that these docs use. A term in *italics
 
 **ENC_ROOT**: A folder of ENC files, at any depth. A NOAA download has one.
 
-**Edition** and **update**: An edition is a full new `.000` file of a chart. An update (`.001`, `.002`, ...) changes one edition. The *bake* applies the updates in order.
+**Edition** and **update**: An edition is a full new `.000` file of a chart. An update (`.001`, `.002`, ...) changes one edition. tile57 applies the updates in order, and reports each one that it does not use.
 
 **Feature**: One object of a chart, with an object class (such as `BOYLAT`), a geometry (point, line, or area), and attributes.
+
+**IHO**: International Hydrographic Organization. It publishes the standards *S-52*, *S-57*, *S-65*, and *S-101*.
+
+**Isolated danger**: A *danger* in water that is safe for the ship. It has its own symbol, and it shows at each scale.
 
 **Mariner settings**: The display settings of the user of a chart: the *palette*, the depths of the contours, the *display categories*, and others. The C type is `tile57_mariner`. [Portrayal and display settings](concepts/portrayal.md).
 
 **MLT**: MapLibre Tile, the default encoding of the vector *tiles* of a bake. MapLibre GL JS 5.12 and later decodes it.
 
 **MVT**: Mapbox Vector Tile, the other encoding of vector tiles. `tile57_info.tile_type` tells the encoding of an archive.
+
+**NOAA**: The U.S. agency that makes the charts of U.S. waters. Its *ENCs* are free.
 
 **Overscale**: A display at a larger scale than the *compilation scale* of a chart. S-52 asks for an indication. The engine draws the pattern `OVERSC01`.
 
@@ -54,6 +64,8 @@ This page gives the meaning of each term that these docs use. A term in *italics
 
 **Safety contour**: The depth contour that the mariner sets as the limit of safe water. The display draws it as a thick line, and colors the water on each side.
 
+**Scale**: 1:N, the size on the display to the size on the ground. A chart of 1:12,000 is *finer* than a chart of 1:80,000: it shows less ground with more details. [Scales and zoom levels](concepts/scales.md).
+
 **SCAMIN**: The S-57 attribute that gives the smallest display scale for a feature. At a coarser scale, the feature does not show.
 
 **S-52**: The IHO specification of the display of ENC in an ECDIS: the colors, the palettes, the display categories, and the mariner settings.
@@ -63,6 +75,8 @@ This page gives the meaning of each term that these docs use. A term in *italics
 **S-65**: The IHO guidance for the conversion of S-57 ENC data to S-101.
 
 **S-101**: The ENC product specification of the S-100 framework of the IHO. Its Portrayal Catalogue has the rules that tile57 runs.
+
+**Sounding**: One measured depth, shown as a number. The large digits are meters, and the small digit is tenths of a meter.
 
 **Tile**: One square of a web map at a *zoom level* Z, with the address Z/X/Y. A tile of tile57 has vector data in *MLT* or *MVT*, or a picture for a raster chart.
 

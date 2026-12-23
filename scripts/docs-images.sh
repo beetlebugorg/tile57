@@ -27,10 +27,17 @@ done
 "$tile57" png US5MD1MC.000 --view -76.4720,38.9725,14.8 --scale 1.4 --no-other --size 1000x1000 -o "$out/home-phone.png" 2>/dev/null
 "$tile57" pdf out --view "$view" --size 800x600 -o "$out/annapolis.pdf" 2>/dev/null
 "$tile57" png out --view "$view" --size 800x600 --over-image -o "$out/annapolis-over-image.png" 2>/dev/null
-"$tile57" png US5MD1MC.000 --view "$view" --size 800x600 --safety 5 --feet -o "$out/annapolis-safety-5-feet.png" 2>/dev/null
-"$tile57" png US5MD1MC.000 --view "$view" --size 800x600 --no-other --no-soundings -o "$out/annapolis-standard.png" 2>/dev/null
-"$tile57" png US5MD1MC.000 --view "$view" --size 800x600 --soundings -o "$out/annapolis-soundings.png" 2>/dev/null
-"$tile57" png US5MD1MC.000 --view "$view" --size 800x600 --dq -o "$out/annapolis-dq.png" 2>/dev/null
-"$tile57" png US5MD1MC.000 --view -76.46,38.96,13 --size 800x600 -o "$out/annapolis-z13.png" 2>/dev/null
+# All pictures of a page come from the folder, so that one view has one size.
+"$tile57" png out --view "$view" --size 800x600 --safety 5 --feet -o "$out/annapolis-safety-5-feet.png" 2>/dev/null
+"$tile57" png out --view "$view" --size 800x600 --no-soundings -o "$out/annapolis-safety-10.png" 2>/dev/null
+"$tile57" png out --view "$view" --size 800x600 --no-soundings --safety 5 --safety-depth 5 -o "$out/annapolis-safety-5.png" 2>/dev/null
+"$tile57" png out --view "$view" --size 800x600 --no-other --no-soundings -o "$out/annapolis-standard.png" 2>/dev/null
+"$tile57" png out --view "$view" --size 800x600 --soundings -o "$out/annapolis-soundings.png" 2>/dev/null
+"$tile57" png out --view "$view" --size 800x600 --dq -o "$out/annapolis-dq.png" 2>/dev/null
+"$tile57" png out --view -76.46,38.96,13 --size 800x600 -o "$out/annapolis-z13.png" 2>/dev/null
+"$tile57" png out --view -76.4725,38.9471,16 --size 800x400 -o "$out/lake-ogleton-z16.png" 2>/dev/null
+for zoom in 12.9 13; do
+    "$tile57" png out --view "-76.4725,38.9471,$zoom" --size 400x300 --no-soundings -o "$out/lake-ogleton-z$zoom.png" 2>/dev/null
+done
 "$tile57" png US5MD1MC.000 14 4711 6263 --size 512 -o "$out/tile-14-4711-6263.png" 2>/dev/null
 ls "$out"

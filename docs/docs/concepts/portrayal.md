@@ -1,10 +1,14 @@
 # Portrayal and display settings
 
-Portrayal is the step that decides how to draw each feature: its symbol, its color, its line style, and its text. tile57 runs the S-101 Portrayal Catalogue of the IHO for this step. The display settings of the mariner then select what shows. This page explains both, with renders of the sample chart.
+A chart file says "here is a green can buoy". It does not say how to draw one. Portrayal is the step that decides: the symbol, the color, the line style, and the text of each feature.
 
-## The S-101 Portrayal Catalogue
+A chart engine does not choose its own look. A mariner who steps from one ship to another must find the same symbols, so the IHO publishes the drawing rules together with the format. tile57 runs these rules.
 
-The catalogue is a set of Lua rule files, SVG symbols, line styles, area fills, and a color profile. The IHO publishes it with S-101. The build of tile57 embeds the release 2.1.0 of the catalogue from `vendor/S-101_Portrayal-Catalogue`, and runs the rules with no change in embedded Lua 5.4.
+The mariner then has some settings: day or night colors, more or fewer details, and the depth that the ship needs. This page explains the rules first, and then the settings, with pictures of the sample chart.
+
+## The rules
+
+The rules are the S-101 Portrayal Catalogue of the IHO: a set of Lua files, SVG symbols, line styles, area fills, and colors. The release 2.1.0 of the catalogue is in the tile57 library, and its rules run with no change in embedded Lua 5.4. You install nothing for it.
 
 For each feature, a rule writes portrayal instructions. `tile57 explore` shows them:
 
@@ -15,13 +19,22 @@ $ tile57 explore US5MD1MC.000 --object 37
      raw: ScaleMinimum:29999;AlertReference:NavHazard;Hover:true;ViewingGroup:27010;DrawingPriority:24;DisplayPlane:UnderRadar;PointInstruction:BOYCAN11;...
 ```
 
-For this buoy, the rule draws the symbol `BOYCAN11` and the text "by Lake Ogleton Buoy 7", in viewing group 27010, at draw priority 24. The engine turns the instructions into draw calls ([Rendering](../rendering.md)).
+Read this line as a small program for a pen:
 
-The S-101 symbology replaces the S-52 presentation library of S-57. The display rules of S-52 still apply: the palettes, the display categories, the viewing groups, and the safety contour.
+| Instruction | Meaning |
+|---|---|
+| `ScaleMinimum:29999` | The coarsest scale of the buoy ([SCAMIN](scales.md#scamin)). |
+| `ViewingGroup:27010` | The kind of feature. A host can hide a kind. |
+| `DrawingPriority:24` | The order: a higher number draws later, on top. |
+| `PointInstruction:BOYCAN11` | Draw this symbol at the position of the buoy. |
+
+The rule also writes the text "by Lake Ogleton Buoy 7". tile57 shows it as "Lake Ogleton Buoy 7", because the readable form is the default (`official_text` below). The engine turns the instructions into draw calls ([Rendering](../rendering.md)).
+
+The settings come from S-52, the older display standard of the IHO: the palettes, the display categories, the viewing groups, and the safety contour. They apply to the S-101 symbols too.
 
 ## The palettes
 
-S-52 has three color schemes for the light on the bridge: day, dusk, and night. The tiles have color tokens, such as `DEPVS`, not RGB values. `colortables.json` gives the value of each token in each scheme, so one set of tiles shows in each palette.
+At night, a bright screen makes the eyes of the crew blind for the dark sea. So S-52 has three color schemes: day, dusk, and night. The tiles have color tokens, such as `DEPVS`, not RGB values. `colortables.json` gives the value of each token in each scheme, so one set of tiles shows in each palette.
 
 | Day | Dusk | Night |
 |---|---|---|
@@ -35,7 +48,7 @@ The field `scheme` of `tile57_mariner` sets the palette in C. `tile57_mariner_im
 
 ## Display categories
 
-S-52 puts each feature in a display category:
+A chart with all of its data is hard to read. S-52 puts each feature in one of three categories, so that a mariner can remove details and never loses the most important ones:
 
 | Category | Content | Default |
 |---|---|---|
@@ -53,24 +66,38 @@ The soundings have their own switch, `soundings`, because a mariner often wants 
 
 ## Depths and contours
 
+This is the most important setting. A ship has a draft, the depth of its hull below the surface. Water that is safe for a sailboat is not safe for a tanker, so the chart cannot know which water is safe. The mariner says it: the *safety contour* is the border between the water that the ship can use and the water that it must not use.
+
+| Safety contour 10 m (default) | Safety contour 5 m |
+|---|---|
+| ![The harbor of Annapolis, with all water in the two shallow colors](../img/gen/annapolis-safety-10.png) | ![The same harbor, with the deeper water in a lighter color inside a thick line](../img/gen/annapolis-safety-5.png) |
+
+The chart and the view are the same. On the left, all of the water of this view is unsafe for a ship that needs 10 m. On the right, the lighter areas inside the thick line are safe for a ship that needs 5 m.
+
+The thick line is not at 5 m. A chart has only the contours that its producer drew, and this one has them at 0, 1.8, 3.6, 5.4, and 9.1 m. tile57 takes the next deeper one, 5.4 m, so the result is on the safe side.
+
 The mariner sets four depths, in meters:
 
 | Field | CLI option | Default | Effect |
 |---|---|---|---|
-| `shallow_contour` | `--shallow` | 2 | The border between the shallow and the very shallow water colors. |
-| `safety_contour` | `--safety` | 10 | The safety contour: a thick line, and the border between the safe and the unsafe water colors. |
-| `deep_contour` | `--deep` | 30 | The border between the medium and the deep water colors. |
-| `safety_depth` | `--safety-depth` | 10 | The depth at which a sounding changes from bold (shallower) to faint (deeper), and the symbol of a danger from DANGER01 to DANGER02. |
+| `shallow_contour` | `--shallow` | 2 | The border between the two colors of unsafe water. |
+| `safety_contour` | `--safety` | 10 | The safety contour: a thick line, and the border between the safe and the unsafe colors. |
+| `deep_contour` | `--deep` | 30 | The border between the two colors of safe water. |
+| `safety_depth` | `--safety-depth` | 10 | A sounding at this depth or less is bold, and a deeper one is faint. It also selects between two symbols of a danger. |
 
-`four_shade_water` (default on) uses four water colors. `depth_unit` sets meters or feet (`--feet`). This render has the safety contour at 5 m and depths in feet:
+`four_shade_water` (default on) uses these four water colors. With it off, there are two: safe and unsafe. `depth_unit` shows the depths in meters or in feet (`--feet`). The settings stay in meters:
 
 ![The sample chart with a safety contour of 5 m and depths in feet](../img/gen/annapolis-safety-5-feet.png)
 
-A render of a raw chart runs the rules with these values, as an ECDIS does. A baked archive has the results of the rules at the bake. The style and the renderers change the parts that the tiles keep as fields: the water colors from `drval1` and `drval2`, the safety contour from the layer `safety_contour`, and the soundings in meters and in feet.
+You do not bake again for these settings. The tiles keep the depths as fields, and the style and the renderers select the colors and the lines when they draw.
 
-An obstruction, a wreck, or an underwater rock at or above the safety contour, in water that is safe, shows as an isolated danger (symbol ISODGR01) in the category Base. The bake keeps each result of these rules, so a baked archive and the style select the symbol with the safety contour of the mariner too ([Dangers](../tile-schema.md#dangers)). `show_isolated_dangers_shallow` shows the symbol for the dangers in unsafe water too, with the category Standard on or off. It is on by default, and `--no-shallow-dangers` turns it off.
+### Isolated dangers
+
+A rock in safe water is the worst surprise: all of the water around it looks good. An obstruction, a wreck, or an underwater rock that is not deeper than the safety contour, in water that is safe, has its own symbol, `ISODGR01`. It is in the category Base, so no category setting hides it. The bake keeps each result of this rule, so an archive and the style follow the safety contour of the mariner too ([Dangers](../tile-schema.md#dangers)). `show_isolated_dangers_shallow` also shows the symbol for the dangers in unsafe water, with the category Standard on or off. It is on by default, and `--no-shallow-dangers` turns it off.
 
 ## Other settings
+
+The mariner settings are the C type `tile57_mariner`. These are the usual ones:
 
 | Field | CLI option | Effect |
 |---|---|---|
