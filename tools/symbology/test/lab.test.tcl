@@ -1125,7 +1125,7 @@ test lab-9.4 {each size of the picture is in the limits of the engine on a dense
 
 test lab-11.10 {the sentence of an edit agrees with the picture} -body {
     set out {}
-    foreach {preset a v} {light-directional SIGPER 3 wreck-sounded QUASOU 5 light-all-around OBJNAM {}} {
+    foreach {preset a v} {light-directional SIGPER 3 buoy-lateral-port-b COLOUR 3 light-all-around OBJNAM {}} {
         labtest::open $preset
         if {$preset eq "light-directional"} {lappend out [$paths::labnote cget -text]}
         set before [labtest::picture]

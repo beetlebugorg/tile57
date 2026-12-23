@@ -410,14 +410,19 @@ test draw-3.2 {no line style is cut at scale 6} -body {
     set fill [engine::hex DEPDW day]
     foreach item [engine::list linestyle] {
         set id [dict get $item id]
-        foreach {angle curve} {0 0 45 0 90 0.5} {
-            drawtest::draw linestyle $id [list angle $angle curve $curve scale 6]
+        # At 130 px, the last arrow of RCRTCL11 goes the furthest past the end.
+        foreach {angle curve length} {0 0 300 0 0 130 45 0 300 90 0.5 300} {
+            drawtest::draw linestyle $id [list angle $angle curve $curve scale 6 length $length]
             set w [image width $drawtest::scratch]
             set h [image height $drawtest::scratch]
             set b [drawtest::drawn $drawtest::scratch $fill]
-            if {$b eq ""} {lappend bad "$id $angle: empty"; continue}
+            if {$b eq ""} {
+                # A style with a long period has no symbol on a line of 130 px.
+                if {$length == 300} {lappend bad "$id $angle $length: empty"}
+                continue
+            }
             lassign $b x0 y0 x1 y1
-            if {$x0 < 1 || $y0 < 1 || $x1 > $w - 2 || $y1 > $h - 2} {lappend bad "$id $angle: $b of $w x $h"}
+            if {$x0 < 1 || $y0 < 1 || $x1 > $w - 2 || $y1 > $h - 2} {lappend bad "$id $angle $length: $b of $w x $h"}
         }
     }
     set bad
