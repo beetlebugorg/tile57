@@ -146,8 +146,13 @@ pub fn replayComposedTile(a: Allocator, surf: rs.Surface, layers: []const mvt.De
 /// scale: its tiles are 256 px wide, and it takes the level from half a zoom
 /// before. So the SCAMIN goes up to that scale here. Below the band no coarser
 /// chart has the ground, and the SCAMIN of the chart applies.
-fn composedScamin(scamin: ?i64, chart_band: u8, z: u8) ?i64 {
+///
+/// The soundings keep their SCAMIN, as in the bake (scene.effScamin): it sets
+/// their density. The soundings of a 1:12,000 chart at 1:75,000 lie on each other
+/// and cover the lights and the dangers between them.
+fn composedScamin(scamin: ?i64, class: []const u8, chart_band: u8, z: u8) ?i64 {
     const s = scamin orelse return null;
+    if (std.mem.eql(u8, class, "SOUNDG") or std.mem.eql(u8, class, "Sounding")) return s;
     if (s <= 0 or chart_band > @backingInt(band.Band.overview)) return s;
     const first = band.bandZooms(@fromBackingInt(@intCast(chart_band))).min;
     if (first == 0 or z < first) return s;
@@ -163,15 +168,18 @@ test "an object of a composed view shows from the first level of its chart" {
     for ([_]f64{ 0, 45, 70 }) |lat| {
         for ([_]f64{ 12.5, 12.9, 13, 13.4, 14, 16 }) |zoom| {
             const z: u8 = @intFromFloat(@round(zoom));
-            try std.testing.expect(resolve.scaminVisible(composedScamin(baked, harbor, z), resolve.scaleZoom(zoom, lat)));
+            try std.testing.expect(resolve.scaminVisible(composedScamin(baked, "BOYLAT", harbor, z), resolve.scaleZoom(zoom, lat)));
         }
     }
     // Before that level the SCAMIN applies, and a view of the chart alone has it.
-    try std.testing.expectEqual(@as(?i64, baked), composedScamin(baked, harbor, 12));
+    try std.testing.expectEqual(@as(?i64, baked), composedScamin(baked, "BOYLAT", harbor, 12));
     try std.testing.expect(!resolve.scaminVisible(baked, resolve.scaleZoom(13, 0)));
-    try std.testing.expectEqual(@as(?i64, null), composedScamin(null, harbor, 14));
-    try std.testing.expectEqual(@as(?i64, 5), composedScamin(5, @backingInt(band.Band.overview), 3));
-    try std.testing.expectEqual(@as(?i64, 5), composedScamin(5, rs.BAND_UNKNOWN, 14));
+    try std.testing.expectEqual(@as(?i64, null), composedScamin(null, "BOYLAT", harbor, 14));
+    try std.testing.expectEqual(@as(?i64, 5), composedScamin(5, "BOYLAT", @backingInt(band.Band.overview), 3));
+    try std.testing.expectEqual(@as(?i64, 5), composedScamin(5, "BOYLAT", rs.BAND_UNKNOWN, 14));
+    // A sounding keeps its SCAMIN.
+    try std.testing.expectEqual(@as(?i64, 17999), composedScamin(17999, "SOUNDG", harbor, 13));
+    try std.testing.expectEqual(@as(?i64, 17999), composedScamin(17999, "Sounding", harbor, 13));
 }
 
 fn replay(a: Allocator, surf: rs.Surface, layers: []const mvt.DecodedLayer, composed_z: ?u8) !void {
@@ -217,7 +225,7 @@ fn replay(a: Allocator, surf: rs.Surface, layers: []const mvt.DecodedLayer, comp
         if (is_pick and !surf.wantsPickArea()) continue;
         for (layer.features) |f| {
             var meta = metaFromProps(f.properties);
-            if (composed_z) |z| meta.scamin = composedScamin(meta.scamin, meta.band, z);
+            if (composed_z) |z| meta.scamin = composedScamin(meta.scamin, meta.class, meta.band, z);
             try surf.beginFeature(&meta);
             defer surf.endFeature() catch {};
             if (is_pick) {

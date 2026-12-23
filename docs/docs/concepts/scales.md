@@ -49,7 +49,7 @@ A feature can have the S-57 attribute SCAMIN: the smallest display scale for the
 
 An isolated danger in safe water shows at each scale. The S-101 rules remove its SCAMIN, so the tiles have no `scamin` for it.
 
-In a composed set, a chart takes the ground from the coarser chart at the first zoom of its band. There, its features show from that zoom, also when their SCAMIN is for a finer scale. Without this, a feature of both charts would be in neither of them between the two scales.
+In a composed set, a chart takes the ground from the coarser chart at the first zoom of its band. There, its features show from that zoom, also when their SCAMIN is for a finer scale. Without this, a feature of both charts would be in neither of them between the two scales. The soundings keep their SCAMIN, because it sets their density.
 
 ## The scale of a view
 
