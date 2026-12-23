@@ -127,6 +127,10 @@ test dbg-hidden-soundings-and-meta-objects {
     equal [unit::column [dbg::model rows $f {show_soundings auto display_other 1}] hidden] {{}}
     equal [unit::column [dbg::model rows $f {show_soundings 1}] hidden] {{}}
     equal [unit::column [dbg::model rows $f {show_soundings 0 display_other 1}] hidden] {{Hidden: the soundings are off.}}
+    # A native S-101 chart gives the S-101 name of the class.
+    dict set f class Sounding
+    equal [unit::column [dbg::model rows $f {show_soundings 1}] hidden] {{}}
+    equal [unit::column [dbg::model rows $f {show_soundings 0 display_other 1}] hidden] {{Hidden: the soundings are off.}}
     dict set f class M_QUAL
     equal [unit::column [dbg::model rows $f] hidden] {{Hidden: the data quality is off.}}
     equal [unit::column [dbg::model rows $f {data_quality 1}] hidden] {{}}

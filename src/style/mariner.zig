@@ -613,6 +613,17 @@ pub fn isDataQuality(class: []const u8) bool {
         std.mem.eql(u8, class, "QualityOfBathymetricData");
 }
 
+/// The classes of a spot sounding: the S-57 acronym, and the S-101 name that a
+/// native S-101 chart has.
+pub const SOUNDING_CLASSES = [_][]const u8{ "SOUNDG", "Sounding" };
+
+/// True when `class` is a spot sounding, which has a switch of its own. The
+/// depth of a danger is no spot sounding: it shows with the danger.
+pub fn isSounding(class: []const u8) bool {
+    for (SOUNDING_CLASSES) |c| if (std.mem.eql(u8, class, c)) return true;
+    return false;
+}
+
 // Display category (S-52 §10.3.4) + M_QUAL data-quality overlay + the switch of
 // the spot soundings. render/resolve.zig categoryVisible is the same gate for the
 // native surfaces.
@@ -632,12 +643,15 @@ pub fn categoryFilter(b: B, m: *const Settings) !Value {
     else
         try b.arr(&.{ b.s("all"), inCat, try b.arr(&.{ b.s("!"), isQual }) });
     // Spot soundings have their own switch. When the host sets it, it replaces
-    // the category gate for the class SOUNDG. Unset adds no clause, so SOUNDG
-    // follows its category.
+    // the category gate for the classes of isSounding. Unset adds no clause, so
+    // a sounding follows its category.
     const on = m.show_soundings orelse return gate;
+    var classes = Array.init(b.a);
+    for (SOUNDING_CLASSES) |c| try classes.append(b.s(c));
     const class = try b.coalesce(try b.get("class"), b.s(""));
-    if (on) return b.arr(&.{ b.s("any"), try b.arr(&.{ b.s("=="), class, b.s("SOUNDG") }), gate });
-    return b.arr(&.{ b.s("all"), try b.arr(&.{ b.s("!="), class, b.s("SOUNDG") }), gate });
+    const sounding = try b.arr(&.{ b.s("in"), class, try b.arr(&.{ b.s("literal"), .{ .array = classes } }) });
+    if (on) return b.arr(&.{ b.s("any"), sounding, gate });
+    return b.arr(&.{ b.s("all"), try b.arr(&.{ b.s("!"), sounding }), gate });
 }
 
 // NOAA band visibility: show a feature only if its baked `band` rank is enabled.
