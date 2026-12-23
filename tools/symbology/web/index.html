@@ -46,6 +46,10 @@
   }
   html, body { height: 100%; margin: 0; overflow: hidden; }
   body { background: var(--bg); color: var(--fg); font: 15px/1.5 system-ui, sans-serif; }
+  /* The header of the docs site, when tools/symbology/web/header.tcl put it
+     in: above the app. */
+  body:has(> .bb-top) { display: flex; flex-direction: column; }
+  body:has(> .bb-top) #app { flex: 1; min-height: 0; height: auto; }
   #app { position: relative; height: 100%; }
 
   #loading { position: fixed; inset: 0; display: grid; place-items: center; overflow: hidden; background: var(--bg); transition: opacity .35s ease; }
@@ -94,6 +98,7 @@
 </style>
 </head>
 <body>
+<!-- the header of the site -->
 <main id="app"></main>
 <div id="loading">
   <!-- A coast of our own, with its shoals and depth contours: the lines of

@@ -99,6 +99,8 @@ jobs:
           cp -r zig-out/symbology-web/. docs/static/symbology-app/
           sed -i 's|data-cases="./cases/"|data-cases="../catalogue-app/cases/"|' docs/static/symbology-app/index.html
           grep -q 'data-cases="../catalogue-app/cases/"' docs/static/symbology-app/index.html
+          command -v tclsh > /dev/null || { sudo apt-get update -qq; sudo apt-get install -y -qq tcl > /dev/null; }
+          tclsh tools/symbology/web/header.tcl docs/static/symbology-app/index.html
 
       # A first visit with no charts offers a sample: Annapolis (public
       # domain NOAA cells) - the harbor at 1:12,000, the Severn and bay
