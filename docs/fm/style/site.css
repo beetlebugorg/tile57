@@ -137,6 +137,14 @@ img, svg { max-width: 100%; }
 .logo { display: inline-flex; align-items: center; gap: 10px; color: var(--text); text-decoration: none; font: 700 19px/1 var(--mono); letter-spacing: -.01em; }
 .logo:hover { color: var(--text); }
 @media (max-width: 640px) { .bb-switch summary span:not(.bb-caret), .bb-sep { display: none; } }
+/* A phone: the name of the site stays whole. The language menu gives its
+   place to it: the tabs of each code sample set the same choice. */
+@media (max-width: 560px) {
+  .bb-brand, .bb-logo, .bb-logo-name, .bb-switch summary svg { flex: none; }
+  .bb-end .fm-code-lang { display: none; }
+}
+@media (max-width: 380px) { .bb-top .bb-links a.bb-keep { padding: 8px 0; font-size: 15px; letter-spacing: .03em; } }
+@media (max-width: 350px) { .bb-switch summary svg, .bb-logo .bb-glyph { display: none; } }
 .logo .glyph { width: 34px; height: 26px; border-radius: 7px; background: var(--accent); color: var(--accent-ink); display: grid; place-items: center; font-size: 13px; }
 
 /* Buttons. */
