@@ -361,7 +361,7 @@ test dbg-4.1 {the safety contour changes the fill of a depth area, and its patte
     lappend out [dbgtest::column #0] [lindex [dbgtest::column notes] 0] \
         [lindex [dbgtest::column notes] 1] \
         [$dbgtest::F.bar.tabs tab $dbgtest::F.bar.tabs.instructions -text]
-} -cleanup dbgtest::end -result {{DEPMS DIAMOND1} {DEPMD DIAMOND1} {● DEPMS → DEPMD} {● removed} {Instructions (2 changed)}}
+} -cleanup dbgtest::end -result {{DEPMS DIAMOND1} {DEPMD DIAMOND1} {● DEPMS → DEPMD} {● removed; Hidden: the shallow water pattern is off} {Instructions (2 changed)}}
 
 test dbg-4.7 {the status bar says what changed} -body {
     dbgtest::start d1
