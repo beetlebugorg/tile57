@@ -104,6 +104,23 @@ A thing has a `name` in words. `sign` is the name of a sign in the catalogue, su
 
 The words never give the result. The page says "It is there" only when the last run says that the check passes. When a check fails, the page marks only the things with `wrong`.
 
+### The pictures of the checks
+
+A check that draws a chart can have a picture. The pictures are too large for git: they are in one archive at the release `conformance-data`, and `docs/static/conformance/pictures.txt` has its hash. To add the pictures of a run:
+
+1. Make the pages with `tools/spec-page.tcl make`.
+2. Draw one WebP picture for each check with the same build of tile57, all of one size. The name of a file is `ID.webp`, with the `id` of the check in `results.json`.
+3. Make the archive and the list:
+
+   ```sh
+   tclsh tools/check-pictures.tcl pack PICTURES -commit HEAD_SHA
+   ```
+
+4. Put the archive at the release. `pack` prints the command.
+5. Commit `pictures.txt` and `results.json`.
+
+The docs workflow gets the archive, checks the hash, and writes the pictures to the site. The lander stops a change of the list when the archive is not at the release, or when `results.json` and the list differ.
+
 ## The adapters
 
 An adapter connects the cases to one system under test. The contract of an adapter is `ADAPTER.md` of the suite. The runner has three adapters:
