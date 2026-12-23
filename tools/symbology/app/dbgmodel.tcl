@@ -299,7 +299,7 @@ proc dbg::model::Hidden {feature row least mariner} {
         return "Hidden: the limits of meta objects are off."
     } else {
         set key display_[string tolower $least]
-        set own [expr {$class eq "SOUNDG" ? [Get $mariner show_soundings auto] : "auto"}]
+        set own [expr {$class in {SOUNDG Sounding} ? [Get $mariner show_soundings auto] : "auto"}]
         if {$own ne "auto"} {
             if {!$own} {return "Hidden: the soundings are off."}
         } elseif {$least eq "Standard" && [Get $mariner show_isolated_dangers_shallow 0]

@@ -971,8 +971,8 @@ fn contourLabelLayer(js: *Stringify, s: *const SCtx, sl: []const u8, bkt: Bucket
 // on top — and DANGER01/02 have an OPAQUE interior, so those digits must be
 // emitted ABOVE the danger markers or the oval hides them. Spot soundings sit
 // below the markers, where they belong.
-const FILT_SPOT_SND = .{ "==", .{ "coalesce", .{ "get", "class" }, "SOUNDG" }, "SOUNDG" };
-const FILT_DANGER_SND = .{ "!=", .{ "coalesce", .{ "get", "class" }, "SOUNDG" }, "SOUNDG" };
+const FILT_SPOT_SND = .{ "in", .{ "coalesce", .{ "get", "class" }, "SOUNDG" }, .{ "literal", mariner.SOUNDING_CLASSES } };
+const FILT_DANGER_SND = .{ "!", FILT_SPOT_SND };
 
 fn soundingsLayer(js: *Stringify, s: *const SCtx, bkt: Bucket, id: []const u8, filt: anytype) !void {
     try js.beginObject();
@@ -1843,6 +1843,27 @@ test "json: a dash and a dot keep their length in mm for each pen" {
         }
         try std.testing.expectEqual(@as(usize, 1), layers);
     }
+}
+
+test "json: a sounding of a native S-101 chart is in the layer of the spot soundings" {
+    // A tile of a native chart has the S-101 class name on the feature. The
+    // danger layer draws above the danger symbols, so a spot sounding there
+    // hides them.
+    const a = std.testing.allocator;
+    const m = mariner.Settings{ .show_soundings = true, .display_other = false };
+    const out = try json(a, .{
+        .scheme = "day",
+        .colortables_json =
+        \\{"day":{"DEPDW":"#c9edff"},"dusk":{},"night":{}}
+        ,
+        .sprite = "sprite",
+        .mariner = m,
+    });
+    defer a.free(out);
+    const spot = "[\"in\",[\"coalesce\",[\"get\",\"class\"],\"SOUNDG\"],[\"literal\",[\"SOUNDG\",\"Sounding\"]]]";
+    const layer = "\"type\":\"symbol\",\"source\":\"chart\",\"source-layer\":\"soundings\",\"filter\":[\"all\",";
+    try std.testing.expect(std.mem.indexOf(u8, out, "\"id\":\"soundings\"," ++ layer ++ spot) != null);
+    try std.testing.expect(std.mem.indexOf(u8, out, "\"id\":\"danger_soundings\"," ++ layer ++ "[\"!\"," ++ spot ++ "]") != null);
 }
 
 test "json: size_scale wraps icon/line/text sizes in a multiplier" {
