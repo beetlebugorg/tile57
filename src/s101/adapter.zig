@@ -554,6 +554,14 @@ fn fmtFloat(a: std.mem.Allocator, v: f64) ![]const u8 {
     return std.fmt.allocPrint(a, "{d}", .{v});
 }
 
+/// The degrees of a VALLMA, which S-57 gives in minutes (S-65 Annex B 3.1.2), or
+/// "" when it is not a number.
+fn anomalyDegrees(a: std.mem.Allocator, minutes: []const u8) ![]const u8 {
+    const v = std.fmt.parseFloat(f64, minutes) catch return "";
+    if (!std.math.isFinite(v)) return "";
+    return fmtFloat(a, @round(v / 60 * 1e4) / 1e4);
+}
+
 /// S-57 object class (OBJL) -> S-101 feature class code, via the Feature
 /// Catalogue (OBJL -> acronym -> code). Covers all ~150 classes. (Attribute-
 /// dependent aliasing — LIGHTS, MORFAC, ADMARE — is handled later; this returns
@@ -1358,6 +1366,8 @@ pub fn adaptCell(a: std.mem.Allocator, cell: *const s57.Cell) ![]Adapted {
                 s57.ATTR_NOBJNM => continue,
                 // CATDIS is a category, and S-101 has a boolean (below).
                 s57.ATTR_CATDIS => if (f.objl == s57.OBJL_DISMAR) continue,
+                // In minutes. The complex below has the degrees.
+                s57.ATTR_VALLMA => continue,
                 else => {},
             }
             if (catalogue.resolveAttrByCode(at.code)) |aname| {
@@ -1520,18 +1530,15 @@ pub fn adaptCell(a: std.mem.Allocator, cell: *const s57.Cell) ![]Adapted {
             if (mapped) |m| try attrs.append(a, .{ .name = "categoryOfLandmark", .value = m });
         }
 
-        // LocalMagneticAnomaly reads feature.valueOfLocalMagneticAnomaly[1].magneticAnomalyValue
-        // to place the "(N°)" deviation label. S-57 VALLMA maps 1:1 to magneticAnomalyValue
-        // (same real degrees; FC alias), so wrap it as a single-instance complex. The
-        // optional referenceDirection (E/W) has no S-57 source and stays absent — the rule
-        // then formats the bare "(%.0f°)" branch.
+        // LocalMagneticAnomaly writes valueOfLocalMagneticAnomaly[1].magneticAnomalyValue
+        // beside its symbol. S-57 has no direction (east or west) for it, so
+        // referenceDirection stays absent and the rule writes the bare "(N°)". A
+        // value that is unknown is there with no value: the rule then writes "Local
+        // Magnetic Anomaly", and it stops when the attribute is absent.
         if (std.mem.eql(u8, code, "LocalMagneticAnomaly")) {
-            const vlma = attrTrim(f, s57.ATTR_VALLMA);
-            if (vlma.len > 0) {
-                const subs = try a.alloc(NameVal, 1);
-                subs[0] = .{ .name = "magneticAnomalyValue", .value = vlma };
-                try appendChild(a, &children, "valueOfLocalMagneticAnomaly", .{ .simple = subs });
-            }
+            const subs = try a.alloc(NameVal, 1);
+            subs[0] = .{ .name = "magneticAnomalyValue", .value = try anomalyDegrees(a, attrTrim(f, s57.ATTR_VALLMA)) };
+            try appendChild(a, &children, "valueOfLocalMagneticAnomaly", .{ .simple = subs });
         }
 
         // inTheWater (S-65 §4.8.15): a structure over a depth area, a dredged area, or
@@ -1994,13 +2001,13 @@ test "MORFAC CATMOR=2 routes to Dolphin carrying categoryOfDolphin=2" {
     try std.testing.expectEqualStrings("2", adapted[0].root.resolve("").?.simpleValue("categoryOfDolphin").?);
 }
 
-test "VALLMA synthesizes valueOfLocalMagneticAnomaly[1].magneticAnomalyValue" {
+test "the minutes of VALLMA are degrees in valueOfLocalMagneticAnomaly" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
 
     const node_ref = [_]s57.SpatialRef{.{ .name = .{ .rcnm = s57.RCNM_VI, .rcid = 1 }, .ornt = 255 }};
-    const attrs = [_]s57.Attr{.{ .code = s57.ATTR_VALLMA, .value = "7" }};
+    const attrs = [_]s57.Attr{.{ .code = s57.ATTR_VALLMA, .value = "100" }};
     const feats = [_]s57.Feature{
         .{ .rcnm = 100, .rcid = 1, .prim = 1, .objl = 78, .refs = &node_ref, .attrs = &attrs }, // LOCMAG
     };
@@ -2021,7 +2028,9 @@ test "VALLMA synthesizes valueOfLocalMagneticAnomaly[1].magneticAnomalyValue" {
     try std.testing.expectEqualStrings("LocalMagneticAnomaly", adapted[0].code);
     const root = &adapted[0].root;
     try std.testing.expectEqual(@as(usize, 1), root.childCount("valueOfLocalMagneticAnomaly"));
-    try std.testing.expectEqualStrings("7", root.resolve("valueOfLocalMagneticAnomaly:1").?.simpleValue("magneticAnomalyValue").?);
+    try std.testing.expectEqualStrings("1.6667", root.resolve("valueOfLocalMagneticAnomaly:1").?.simpleValue("magneticAnomalyValue").?);
+    // The minutes are not in the model under the name of the degrees.
+    try std.testing.expectEqual(@as(?[]const u8, null), root.simpleValue("magneticAnomalyValue"));
 }
 
 test "CTRPNT routes to Landmark with categoryOfLandmark synthesized from CATCTR (S-65 §4.3)" {

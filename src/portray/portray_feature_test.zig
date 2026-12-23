@@ -1164,3 +1164,21 @@ test "the top of a slope that bends around water is on land" {
     try std.testing.expect(try draws(f, "ViewingGroup:32010;"));
     try std.testing.expect(!try draws(f, "CLIFFSUB2"));
 }
+
+test "a local magnetic anomaly shows its degrees, and no number when the value is unknown" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    inline for (.{ .line, .area }) |prim| {
+        const two = try streamOf(a, "LOCMAG", prim, &.{.{ "VALLMA", "120" }});
+        try std.testing.expect(has(two, "TextInstruction:(2°)"));
+        for ([_][]const [2][]const u8{ &.{.{ "VALLMA", "" }}, &.{} }) |none| {
+            const s = try streamOf(a, "LOCMAG", prim, none);
+            // The rule has the text "Local Magnetic Anomaly" for it, but the framework
+            // gives nil for an unknown value, so the rule writes no text.
+            try std.testing.expect(has(s, "LOCMAG"));
+            try std.testing.expect(!has(s, "TextInstruction"));
+            try std.testing.expect(!has(s, "QUESMRK1"));
+        }
+    }
+}
