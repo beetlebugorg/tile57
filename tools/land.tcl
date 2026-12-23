@@ -108,7 +108,7 @@ namespace eval land {
         }
         wasm {
             {bindings/js/** bindings/shared/** bindings/parity/** bindings/scripts/**}
-            {wasm}
+            {wasm js}
         }
         release {
             {scripts/**}
@@ -140,6 +140,7 @@ namespace eval land {
         changes {{} {tclsh tools/changelog.tcl --check origin/main}}
         test  {{} {"$ZIG" build install test}}
         wasm  {{} {"$ZIG" build wasm-engine}}
+        js    {{node} {node bindings/js/demo/report-test.mjs}}
         go    {{go} {cd bindings/go && go test ./...}}
         symbology {{} {"$ZIG" build symbology -Dsymbology-headless=true -- --headless --test tools/symbology/test}}
         symbology-web {{node} {"$ZIG" build symbology-web && node tools/symbology/test/web-smoke.mjs zig-out/symbology-web}}

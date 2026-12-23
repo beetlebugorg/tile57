@@ -8,16 +8,7 @@
 // they are done with, so a big batch stays flat in memory.
 
 import { BakePool } from "../bake-pool.mjs";
-
-/** What a baked chart lacks, as one line, or "" for a complete chart. */
-function lacking(report) {
-  const src = report?.charts?.[0]?.source;
-  if (!src) return "";
-  if (src.cancelled) return "the producer withdrew the chart";
-  const u = src.unused.find((x) => x.reason !== "in_base");
-  if (u) return `${u.file}: ${u.text}`;
-  return src.missingRecords ? `the file is cut: ${src.missingRecords} records are missing` : "";
-}
+import { lacking } from "./report.mjs";
 
 export class ChartImporter {
   /** `progress(done, total, label)` drives the data card's job row;
@@ -138,9 +129,10 @@ export class ChartImporter {
           try {
             const res = await run(pool);
             if (!res) { failed.push(`${stem}: produced no archive`); continue; }
-            const entry = await this.store.register(stem, res.archive, res.info);
-            if (entry) { added.push(entry); onChart?.(entry); }
+            // The library keeps what the chart lacks with its info.
             const lacks = lacking(res.report);
+            const entry = await this.store.register(stem, res.archive, { ...res.info, lacks });
+            if (entry) { added.push(entry); onChart?.(entry); }
             if (lacks) warned.push(`${stem}: ${lacks}`);
           } catch (e) {
             console.error(e);

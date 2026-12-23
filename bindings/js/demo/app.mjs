@@ -15,6 +15,7 @@ import {
 import { wireGestures } from "./gestures.mjs";
 import { ChartStore } from "./chart-store.mjs";
 import { ChartImporter } from "./import.mjs";
+import { lackingCharts, shortList } from "./report.mjs";
 import { loadStored, saveStored, SCHEMES } from "./mariner.mjs";
 import { renderSettings } from "./settings-panel.mjs";
 
@@ -38,7 +39,12 @@ const sub = (msg, bad = false) => {
   $("db-sub").classList.toggle("bad", bad);
 };
 const splash = (label) => { $("splash-label").textContent = label; };
-const splashDone = () => { $("splash").classList.add("hide"); setTimeout(() => $("splash").remove(), 500); };
+const splashDone = () => { // also after the splash is gone
+  const el = $("splash");
+  if (!el) return;
+  el.classList.add("hide");
+  setTimeout(() => el.remove(), 500);
+};
 setTimeout(splashDone, 30000); // never trap the user behind the splash
 
 // ---- the engine, in its worker --------------------------------------------
@@ -228,8 +234,8 @@ async function importFiles(files) {
     onChart: () => hud(),
   });
   progress(0, -1);
-  if (failed.length) toast(failed.slice(0, 2).join("; ") + (failed.length > 2 ? ` (+${failed.length - 2} more)` : ""), true);
-  else if (warned.length) toast(warned.slice(0, 2).join("; ") + (warned.length > 2 ? ` (+${warned.length - 2} more)` : ""), true);
+  if (failed.length) toast(shortList(failed), true);
+  if (warned.length) toast(shortList(warned), true);
   if (skipped) sub(`${skipped} chart${skipped > 1 ? "s" : ""} already in the library`);
   if (!added.length) { hud(); return; }
   fitTo(added);
@@ -341,6 +347,8 @@ if (store.catalog.length) {
   if (!restoreView()) fitTo(store.catalog);
   sub(`${store.catalog.length} chart${store.catalog.length > 1 ? "s" : ""} in the library`);
   await rebuild();
+  const lacks = lackingCharts(store.catalog);
+  if (lacks.length) toast(shortList(lacks), true);
 } else {
   splashDone();
 }

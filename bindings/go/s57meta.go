@@ -218,7 +218,9 @@ type Feature struct {
 // Features returns the features of the S-57 data at path (one chart, updates
 // applied, or a whole ENC_ROOT) for the given object-class acronyms (e.g.
 // "DEPARE", "DRGARE"), parsed without portrayal. A whole-ENC_ROOT extraction
-// walks every chart — the caller owns that cost.
+// walks every chart — the caller owns that cost. The features are those of the
+// updates that apply, and nothing here says that one is missing: [SourceReports]
+// does.
 func Features(path string, classes ...string) ([]Feature, error) {
 	if path == "" {
 		return nil, fmt.Errorf("tile57: empty path: %w", ErrEmptyInput)

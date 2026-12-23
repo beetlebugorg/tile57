@@ -47,7 +47,8 @@
 #   tile57::enc report PATH           ;# dict: complete, charts (each with its
 #   tile57::enc report -bytes BYTES   ;# report as source), lost (not opened)
 #   tile57::enc features PATH CLASSES ;# GeoJSON as a dict
-#   tile57::enc features -bytes BYTES CLASSES
+#   tile57::enc features -bytes BYTES CLASSES ;# with the updates that
+#                                     ;# apply: ask enc report for a missing one
 #   tile57::enc attributes CLASS      ;# dict: class, name, s101 (the S-101
 #                                     ;# classes of the source, or empty),
 #                                     ;# attributes (a list of dicts)

@@ -5,6 +5,7 @@
 // on disk stays a handful of charts in memory.
 
 import { ChartLibrary } from "../chart-library.mjs";
+import { lacking } from "./report.mjs";
 import { cam, cssWorld, viewW, viewH, lonLatToWorld, worldToLonLat, scaleDenom } from "./camera.mjs";
 
 export class ChartStore {
@@ -45,10 +46,10 @@ export class ChartStore {
       const bytes = await this.library.get(c.name);
       if (!bytes) continue;
       try {
-        const { handle, info } = await this.rpc("openChartBytes", { bytes }, [bytes.buffer]);
+        const { handle, info, report } = await this.rpc("openChartBytes", { bytes }, [bytes.buffer]);
         await this.rpc("closeChart", { handle });
-        c.info = info;
-        await this.library.putInfo(c.name, info);
+        c.info = { ...info, lacks: lacking(report) };
+        await this.library.putInfo(c.name, c.info);
       } catch (e) {
         console.warn(`library index ${c.name}:`, e);
       }
