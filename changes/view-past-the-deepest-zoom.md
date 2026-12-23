@@ -1,0 +1,2 @@
+<!-- area: Pictures -->
+- **A picture past the deepest zoom of a baked folder was empty.** `tile57 png DIR --view LON,LAT,ZOOM` gave one flat color, with exit code 0, when the zoom was more than half a level past the deepest zoom of the charts. So did the same view of one `.pmtiles` file, and the view functions of a library in the C API. The picture now shows the deepest tiles larger, up to 7 levels, and the symbols, the lines, and the text keep their size.
