@@ -100,7 +100,6 @@ const show = () => list(state());
 function go(s, replace) { history[replace ? "replaceState" : "pushState"](null, "", address(s)); }
 
 try {
-  if (state().check) location.replace(page(state().check));
   data = await get("results.json");
   if (data.format !== 2) throw new Error(`results.json has format ${data.format}`);
   const names = new Map(data.subjects.map((x) => [x.id, x.name]));
@@ -110,6 +109,12 @@ try {
     c.text = `${title(c)} ${clause(c.at)} ${c.at.name} ${names.get(c.at.subject)} ${c.id}`.toLowerCase();
   }
   form = $("filters").elements;
+  const old = state().check;
+  if (data.checks.some((c) => c.id === old)) location.replace(page(old));
+  else if (old) {
+    $("error").textContent = "No check has this address. The check is not in this run, or it has a new name.";
+    $("error").hidden = false;
+  }
   const read = () => ({ q: form.q.value.trim(), subject: form.subject.value, spec: form.spec.value, rule: form.rule.value, cause: state().cause, result: $("results").querySelector(":checked")?.value || "" });
   let wait;
   form.q.addEventListener("input", () => { clearTimeout(wait); wait = setTimeout(() => { go(read(), true); show(); }, 120); });
