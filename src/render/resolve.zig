@@ -160,7 +160,7 @@ pub fn categoryVisible(cat: ?i64, class: []const u8, m: *const Settings) bool {
     // Spot soundings ride their own switch when the host set one: S-52 files SOUNDG under the
     // OTHER category, but a mariner asking for soundings is not asking for the seabed and the
     // cables too. `show_soundings == null` keeps the old behaviour (follow the category).
-    if (std.mem.eql(u8, class, "SOUNDG")) {
+    if (mariner.isSounding(class)) {
         if (m.show_soundings) |on| return on;
     }
     return switch (cat orelse 1) {
@@ -554,7 +554,7 @@ test "categoryFilter gives the result of categoryVisible for each soundings swit
             .data_quality = quality,
         };
         const filter = try mariner.categoryFilter(.{ .a = a }, &m);
-        for ([_][]const u8{ "SOUNDG", "OBSTRN", "M_QUAL", "" }) |class| for ([_]?i64{ 0, 1, 2, null }) |cat| {
+        for ([_][]const u8{ "SOUNDG", "Sounding", "OBSTRN", "Obstruction", "M_QUAL", "" }) |class| for ([_]?i64{ 0, 1, 2, null }) |cat| {
             // The properties that the bake writes: an empty class is absent,
             // and `mq` is on the data-quality features only.
             var props: std.json.ObjectMap = .empty;
@@ -565,7 +565,7 @@ test "categoryFilter gives the result of categoryVisible for each soundings swit
             const style_shows = (try evalFilter(filter, &props)).bool;
             errdefer std.debug.print("class={s} cat={?d} cats={b:0>3} switch={?} quality={}\n", .{ class, cat, cats, switch_value, quality });
             try std.testing.expectEqual(categoryVisible(cat, class, &m), style_shows);
-            if (std.mem.eql(u8, class, "SOUNDG")) {
+            if (std.mem.eql(u8, class, "SOUNDG") or std.mem.eql(u8, class, "Sounding")) {
                 if (switch_value) |on| try std.testing.expectEqual(on, style_shows);
             }
         };
