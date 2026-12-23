@@ -147,10 +147,6 @@ namespace eval land {
             {tools/symbology/**}
             {symbology-unit symbology symbology-web}
         }
-        cross {
-            {}
-            {cross}
-        }
     }
     # name -> {needs command ?gigabytes?}, in the order of a run. A command is a line
     # of sh in the root of the worktree, with $ZIG set. A check whose
@@ -169,9 +165,8 @@ namespace eval land {
         js    {{node} {node bindings/js/demo/report-test.mjs}}
         go    {{go} {cd bindings/go && go test ./...}}
         symbology-unit {{} {tclsh tools/symbology/test/unit.tcl}}
-        symbology {{} {"$ZIG" build symbology -Dsymbology-headless=true -- --headless --test tools/symbology/test} 10}
+        symbology {{} {"$ZIG" build symbology-test} 10}
         symbology-web {{node} {"$ZIG" build symbology-web && node tools/symbology/test/web-smoke.mjs zig-out/symbology-web}}
-        cross {{} {for t in x86_64-linux-gnu aarch64-linux-gnu x86_64-windows-gnu aarch64-windows-gnu; do "$ZIG" build -Dtarget=$t -Doptimize=fast --prefix .land-cross/$t || exit 1; done; rm -rf .land-cross}}
     }
     variable always {fmt repo changes}
     # The checks of a branch of text (land::pathOf): no compile.

@@ -1163,6 +1163,24 @@ pub fn build(b: *std.Build) void {
         b.step("symbology", "Run the symbology view: zig build symbology -- [--headless] [ARGS]").dependOn(&sym.step);
     }
 
+    // The tests of the symbology view: one program, and one process for each
+    // test file, side by side (tools/symbology/test/all.tcl). The program
+    // reads the Tcl files from the disk, so only a change of Zig builds it.
+    {
+        const make = b.addSystemCommand(&.{ b.graph.zig_exe, "build", "install", "--release=safe", "-Ddev=true", "-Dheadless=true" });
+        make.setCwd(b.path("tools/symbology"));
+        make.setEnvironmentVariable("ZIG_LOCAL_PKG_DIR", "../../zig-pkg");
+        make.addArg("--cache-dir");
+        make.addDirectoryArg(std.Build.LazyPath.cache_root);
+        make.addArgs(&.{ "--prefix", "../../zig-out/symbology-test" });
+        make.has_side_effects = true;
+        const all = b.addSystemCommand(&.{ "tclsh", "tools/symbology/test/all.tcl", "zig-out/symbology-test/bin/tile57-symbology" });
+        all.setCwd(b.path("."));
+        all.step.dependOn(&make.step);
+        all.has_side_effects = true;
+        b.step("symbology-test", "Run each test file of the symbology view, side by side").dependOn(&all.step);
+    }
+
     // The symbology view for a browser, from the same package: the web
     // build of ztk with the tile57:: commands inside. Only this step and
     // `symbology` fetch ztk.

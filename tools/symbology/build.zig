@@ -15,6 +15,10 @@ pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{ .preferred_optimize_mode = .ReleaseSafe });
     const headless = b.option(bool, "headless", "Build ztk with the headless backend only and no Vulkan") orelse false;
+    // With -Ddev the program has no file of app/ inside. It reads them from
+    // the disk with its flag --dev, so a change of Tcl compiles nothing. The
+    // tests use it.
+    const dev = b.option(bool, "dev", "Put no file of app/ into the program: run it with --dev") orelse false;
     const run_step = b.step("run", "Run the symbology view");
     const web_step = b.step("web", "Build the symbology view for a browser into zig-out/symbology-web");
 
@@ -32,7 +36,7 @@ pub fn build(b: *std.Build) void {
     // The files of app/ go into the program with @embedFile. The list of
     // names comes from the folder at build time.
     const opts = b.addOptions();
-    opts.addOption([]const []const u8, "app_files", appFiles(b));
+    opts.addOption([]const []const u8, "app_files", if (dev) &.{} else appFiles(b));
 
     const exe = b.addExecutable(.{
         .name = "tile57-symbology",
