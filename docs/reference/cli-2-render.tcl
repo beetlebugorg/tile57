@@ -60,6 +60,7 @@ command {tile57 png} {
         summary {The deep contour.}
     }
     option --two-shades { summary {Fills the water with two shades in place of four.} }
+    option --shallow-pattern { summary {Draws the pattern `DIAMOND1` on water that is not deeper than the safety contour.} }
     option --feet { summary {Shows depths in feet.} }
     option --language {
         synopsis {--language CODE}

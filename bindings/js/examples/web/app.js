@@ -60,6 +60,7 @@ function readSettings() {
     // symbols
     simplified_points: chk('simplified_points'),
     show_isolated_dangers_shallow: chk('show_isolated_dangers_shallow'),
+    shallow_pattern: chk('shallow_pattern'),
     show_full_sector_lines: chk('show_full_sector_lines'),
     show_inform_callouts: chk('show_inform_callouts'),
     // text

@@ -832,6 +832,12 @@ typedef struct tile57_mariner {
                          * stores the two forms, so this switches without a
                          * re-bake. Appended for ABI-append-safety; a zeroed
                          * struct is off. */
+    bool shallow_pattern; /* The shallow water pattern DIAMOND1 on each depth area
+                         * that is not deeper than the safety contour (S-52
+                         * PresLib 10.5.7). It helps to tell the two sides of the
+                         * safety contour apart at night. Default false. The
+                         * viewing group is 90000. Appended for ABI-append-safety;
+                         * a zeroed struct is off. */
 } tile57_mariner;
 
 /* Fill *m with the canonical default mariner settings (so a host needn't
