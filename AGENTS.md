@@ -96,7 +96,7 @@ Work:
 
 - A change that a user can see brings its entry as a new file in `changes/` ([changes/README.md](changes/README.md)). For another change of the code, a commit has a line `No-changelog: REASON`.
 - Follow the commit rules in WRITING.md.
-- End each commit message with the line `Agent: NAME (ROLE)`, such as `Agent: Drew (architect)`, for the agent that made the change. End each issue, pull request, and comment of an agent with `— NAME, ROLE`. Never name an AI model or its maker, and add no co-author lines and no session links. The author of a commit is the owner.
+- End each commit message with the line `Agent: NAME (ROLE)`, such as `Agent: Drew (architect)`, for the agent that made the change. End each issue, pull request, and comment of an agent with `— NAME, ROLE`. Never name an AI model or its maker, and add no session links. The author of a commit is the agent that made it. The owner, Jeremy Collins, is the co-author of each commit and never the author: the setup of the agent adds that line, so do not type it. No tool is a co-author.
 - Stage explicit paths. Never use `git add -A`: `vendor/` has submodules, and `charts/` and `test/` hold large local data.
 - Do not push, add a remote, or make a tag, unless the user asks. A branch `land/NAME` and the lander are the exceptions: they are the way to main.
 - Start each issue with `tclsh tools/start.tcl N`. Continue parked work, never redo it. Park unfinished work as `park/N-NAME` with a note on the issue.
