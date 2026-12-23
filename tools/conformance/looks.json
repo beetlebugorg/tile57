@@ -1,0 +1,208 @@
+{
+  "format": 1,
+  "checks": {
+    "ba3ce60a": {
+      "says": "An obstruction deeper than the safety contour is no isolated danger",
+      "chart": "Water of 20 to 30 m. In it: an obstruction at a depth of 2 m, always under water.",
+      "must": [
+        {"name": "The dotted oval of a danger less deep than the safety depth, with the other information", "sign": "DANGER01", "note": "Group 34050, priority 12"}
+      ],
+      "not": [
+        {"name": "The sign of an isolated danger", "sign": "ISODGR01"}
+      ],
+      "ship": [["Safety contour", "1 m"], ["Safety depth", "10 m"], ["Dangers in shallow water", "On"], ["Scale", "1:12,000"]]
+    },
+    "84062a08": {
+      "says": "In shallow water, the danger sign comes when the mariner asks for it",
+      "chart": "Water of 5 to 10 m. In it: an obstruction at a depth of 2 m, always under water.",
+      "must": [
+        {"name": "The sign of an isolated danger, in the standard display", "sign": "ISODGR01", "note": "Group 24020, priority 24"}
+      ],
+      "not": [
+        {"name": "The dotted oval of a danger less deep than the safety depth", "sign": "DANGER01"}
+      ],
+      "ship": [["Safety contour", "10 m"], ["Safety depth", "10 m"], ["Dangers in shallow water", "On"], ["Scale", "1:12,000"]]
+    },
+    "b0552ff0": {
+      "says": "In shallow water, the danger sign stays away when the mariner does not ask for it",
+      "chart": "Water of 5 to 10 m. In it: an obstruction at a depth of 2 m, always under water.",
+      "must": [
+        {"name": "The dotted oval of a danger less deep than the safety depth, with the other information", "sign": "DANGER01", "note": "Group 34050, priority 12"}
+      ],
+      "not": [
+        {"name": "The sign of an isolated danger", "sign": "ISODGR01"}
+      ],
+      "ship": [["Safety contour", "10 m"], ["Safety depth", "10 m"], ["Dangers in shallow water", "Off"], ["Scale", "1:12,000"]]
+    },
+    "782ac0a8": {
+      "says": "With the radar on, the sign of a danger is over the radar picture",
+      "chart": "Water of 20 to 30 m. In it: an obstruction at a depth of 2 m, always under water.",
+      "must": [
+        {"name": "The sign of an isolated danger, on top of the radar picture, always on the display", "sign": "ISODGR01", "note": "Group 14010"}
+      ],
+      "ship": [["Safety contour", "10 m"], ["Safety depth", "10 m"], ["Radar picture", "On"], ["Scale", "1:12,000"]]
+    },
+    "f2a632c0": {
+      "says": "With the radar off, the sign of a danger is under the radar picture",
+      "chart": "Water of 20 to 30 m. In it: an obstruction at a depth of 2 m, always under water.",
+      "must": [
+        {"name": "The sign of an isolated danger, under the radar picture", "sign": "ISODGR01"}
+      ],
+      "ship": [["Safety contour", "10 m"], ["Safety depth", "10 m"], ["Radar picture", "Off"], ["Scale", "1:12,000"]]
+    },
+    "78d75084": {
+      "says": "An obstruction that is always above water has a sign of its own",
+      "chart": "Water of 20 to 30 m. In it: an obstruction at a depth of 1 m, always above water.",
+      "must": [
+        {"name": "The sign of an obstruction that is always above water, always on the display", "sign": "OBSTRN11", "note": "Group 14050, priority 24"}
+      ],
+      "not": [
+        {"name": "The sign of an isolated danger", "sign": "ISODGR01"}
+      ],
+      "ship": [["Safety contour", "10 m"], ["Safety depth", "10 m"], ["Dangers in shallow water", "On"], ["Scale", "1:12,000"]]
+    },
+    "ad924f07": {
+      "says": "An obstruction deeper than the safety depth has a pale depth",
+      "chart": "Water of 20 to 30 m. In it: an obstruction at a depth of 8 m, always under water.",
+      "must": [
+        {"name": "The dotted oval of a danger deeper than the safety depth, with the other information", "sign": "DANGER02", "note": "Group 34050, priority 12"},
+        {"name": "A digit of the depth", "sign": "SOUNDG18"}
+      ],
+      "not": [
+        {"name": "The dotted oval of a danger less deep than the safety depth", "sign": "DANGER01"}
+      ],
+      "ship": [["Safety contour", "5 m"], ["Safety depth", "5 m"], ["Scale", "1:12,000"]]
+    },
+    "1733906b": {
+      "says": "An obstruction above water, with no known depth",
+      "chart": "Water of 5 to 10 m. In it: an obstruction with no known depth, always above water.",
+      "must": [
+        {"name": "The sign of an obstruction that is always above water, with the other information", "sign": "OBSTRN11", "note": "Group 34050, priority 12"}
+      ],
+      "not": [
+        {"name": "The sign of an obstruction in shallow water", "sign": "OBSTRN01"}
+      ],
+      "ship": [["Safety contour", "10 m"], ["Safety depth", "10 m"], ["Dangers in shallow water", "Off"], ["Scale", "1:12,000"]]
+    },
+    "db4a0edb": {
+      "says": "A rock that is always under water has its depth in a dotted oval",
+      "chart": "Water of 5 to 10 m. In it: a rock at a depth of 4 m, always under water.",
+      "must": [
+        {"name": "The dotted oval of a danger less deep than the safety depth, with the other information", "sign": "DANGER01", "note": "Group 34050, priority 12"},
+        {"name": "A digit of the depth", "sign": "SOUNDS14"}
+      ],
+      "not": [
+        {"name": "The sign of a rock that covers and uncovers", "sign": "UWTROC04"}
+      ],
+      "ship": [["Safety contour", "10 m"], ["Safety depth", "10 m"], ["Dangers in shallow water", "Off"], ["Scale", "1:12,000"]]
+    },
+    "daf69490": {
+      "says": "A line obstruction that is an isolated danger is a black line with the danger sign",
+      "chart": "Water of 20 to 30 m. In it: an obstruction as a line at a depth of 2 m, always under water.",
+      "must": [
+        {"name": "A line of an obstruction in black", "line": "CHBLK"},
+        {"name": "The sign of an isolated danger, always on the display", "sign": "ISODGR01", "note": "Group 14010, priority 24"}
+      ],
+      "ship": [["Safety contour", "10 m"], ["Safety depth", "10 m"], ["Scale", "1:12,000"]]
+    },
+    "6f01764b": {
+      "says": "An area obstruction deeper than the safety depth has a gray edge and its depth",
+      "chart": "Water of 20 to 30 m. In it: an obstruction as an area at a depth of 15 m, always under water.",
+      "must": [
+        {"name": "A line of an obstruction in dark gray, with the other information", "line": "CHGRD", "note": "Group 34050, priority 12"},
+        {"name": "A digit of the depth", "sign": "SOUNDG11"}
+      ],
+      "not": [
+        {"name": "The color of an obstruction"}
+      ],
+      "ship": [["Safety contour", "10 m"], ["Safety depth", "10 m"], ["Scale", "1:12,000"]]
+    },
+    "43c4ef53": {
+      "chart": "Water of 20 to 30 m. In it: a dangerous wreck at a depth of 2 m, always under water.",
+      "must": [
+        {"name": "The sign of an isolated danger, always on the display", "sign": "ISODGR01", "note": "Group 14010, priority 24"}
+      ],
+      "not": [
+        {"name": "The ring of an inaccurate depth", "sign": "SOUNDS12"}
+      ],
+      "ship": [["Safety contour", "10 m"], ["Safety depth", "10 m"], ["Scale", "1:12,000"]]
+    },
+    "9ecffe0d": {
+      "says": "A wreck that is not dangerous, with no known depth, has its own sign",
+      "chart": "Water of 5 to 10 m. In it: a wreck that is not dangerous with no known depth, always under water.",
+      "must": [
+        {"name": "The sign of a wreck that is not dangerous, with the other information", "sign": "WRECKS04", "note": "Group 34050, priority 12"}
+      ],
+      "not": [
+        {"name": "The sign of a wreck that shows above water", "sign": "WRECKS01"}
+      ],
+      "ship": [["Safety contour", "10 m"], ["Safety depth", "10 m"], ["Dangers in shallow water", "Off"], ["Scale", "1:12,000"]]
+    },
+    "c3ccf1fb": {
+      "says": "Foul ground has the sign of foul ground, and no danger sign",
+      "chart": "Water of 20 to 30 m. In it: foul ground with no known depth, always under water.",
+      "must": [
+        {"name": "A sign of an obstruction, with the other information", "note": "Group 34050, priority 12"},
+        {"name": "The sign of foul ground, with the other information, at its place in the order of drawing", "sign": "FOULGND1", "note": "Group 34050, priority 12"}
+      ],
+      "not": [
+        {"name": "The sign of an isolated danger", "sign": "ISODGR01"},
+        {"name": "The dotted oval of a danger less deep than the safety depth", "sign": "DANGER01"},
+        {"name": "The dotted oval of a danger deeper than the safety depth", "sign": "DANGER02"},
+        {"name": "The sign of an obstruction in shallow water", "sign": "OBSTRN01"}
+      ],
+      "ship": [["Scale", "1:12,000"]]
+    },
+    "0fcc1043": {
+      "says": "An ice boom has the sign of its kind",
+      "chart": "Water of 20 to 30 m. In it: an ice boom with no known depth, floating.",
+      "must": [
+        {"name": "A sign of an obstruction, with the other information", "note": "Group 34050"}
+      ],
+      "ship": [["Scale", "1:12,000"]]
+    },
+    "a1aaaa5b": {
+      "says": "An active volcano under water shows the sign of a volcano",
+      "chart": "Water of 20 to 30 m. In it: an obstruction at a depth of 2 m, with no known water level, with the note \"Active submarine volcano\".",
+      "must": [
+        {"name": "The sign of a volcano", "sign": "VOLCANO01", "wrong": 1}
+      ],
+      "ship": [["Safety contour", "10 m"], ["Safety depth", "0.5 m"], ["Scale", "1:12,000"]]
+    },
+    "c7bd59a1": {
+      "says": "A weir under water shows as a dam, and not as an isolated danger",
+      "chart": "Water of 20 to 30 m. In it: an obstruction as a line at a depth of 1 m, with no known water level, with the note \"Submerged weir\".",
+      "must": [
+        {"name": "A line of an obstruction, in brown", "line": "CHBRN", "wrong": 1}
+      ],
+      "ship": [["Safety contour", "10 m"], ["Safety depth", "0.5 m"], ["Scale", "1:12,000"]]
+    },
+    "49e023b2": {
+      "says": "A line across two depths is judged by the deepest one",
+      "chart": "Water of 20 to 30 m and water of 5 to 10 m. Across them: an obstruction as a line at a depth of 2 m, always under water.",
+      "must": [
+        {"name": "The sign of an isolated danger, always on the display", "sign": "ISODGR01", "note": "Group 14010"}
+      ],
+      "ship": [["Safety contour", "10 m"], ["Safety depth", "30 m"], ["Dangers in shallow water", "Off"], ["Scale", "1:12,000"]]
+    },
+    "1b12c62e": {
+      "says": "A danger in the hole of a deep area is judged by the water in the hole",
+      "chart": "Water of 5 to 10 m. In it: an obstruction at a depth of 2 m, always under water.",
+      "must": [
+        {"name": "A drawing of an obstruction"}
+      ],
+      "not": [
+        {"name": "The sign of an isolated danger", "sign": "ISODGR01"}
+      ],
+      "ship": [["Safety contour", "10 m"], ["Safety depth", "30 m"], ["Dangers in shallow water", "Off"], ["Scale", "1:12,000"]]
+    },
+    "253d7173": {
+      "says": "A danger with no known depth in unknown water is an isolated danger",
+      "chart": "Water that nobody has surveyed. In it: a foul area with no known depth, as deep as the water around it, with no known water level.",
+      "must": [
+        {"name": "The sign of an isolated danger, always on the display", "sign": "ISODGR01", "note": "Group 14010"}
+      ],
+      "ship": [["Safety contour", "0.1 m"], ["Safety depth", "30 m"], ["Dangers in shallow water", "On"], ["Scale", "1:12,000"]]
+    }
+  }
+}

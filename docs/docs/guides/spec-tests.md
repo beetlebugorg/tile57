@@ -77,6 +77,33 @@ tclsh tools/spec-page.tcl make report.json docs/static/conformance \
 
 The pages show no test and no chart of the suite. The top of `tools/spec-page.tcl` has the format of `results.json`. When a new check fails, write its reason in `tools/conformance/notes.json`, and run the script again. The script prints each clause that `tools/conformance/rules.txt` does not have.
 
+### The page of one check
+
+Each check has a page of its own, `conformance/check/ID.html`. The docs build makes these pages, and they are not in git. To see them on your computer, get the signs of the catalogue one time, and run the script:
+
+```sh
+git submodule update --init vendor/S-101_Portrayal-Catalogue
+tclsh tools/spec-page.tcl checks docs/static/conformance
+```
+
+A page always has the title, the rule, the result, the cause of a failure, and the history. Two more files make it better:
+
+- **The picture:** `docs/static/conformance/shots/ID.webp`. It is 4 wide to 3 high, such as 960 by 720 pixels, and the place that the check looks at is in the middle. The page draws a ring there. tile57 draws the picture at the place, the scale, and the settings of the check.
+- **The words:** the entry of the ID in `tools/conformance/looks.json`. Each key is optional.
+
+| Key | Value |
+|---|---|
+| `says` | The title in plain words, when the title of the suite has the name of a sign or of a color. |
+| `chart` | What the chart of the picture has. It is also the text for a reader who does not see the picture. |
+| `must` | What must be there: a list of things. |
+| `not` | What must not be there: a list of things. |
+| `ship` | The settings of the ship: `[["Safety contour", "10 m"]]`. |
+| `order` | For a check of the order of the drawing: `[["With the radar on", "over the radar picture"]]`. |
+
+A thing has a `name` in words. `sign` is the name of a sign in the catalogue, such as `ISODGR01`, and the page draws it. `line` is the color of a line, such as `CHBLK`. `note` is a detail, such as `Group 34050`. Give `wrong` the value 1 when tile57 fails on this thing.
+
+The words never give the result. The page says "It is there" only when the last run says that the check passes. When a check fails, the page marks only the things with `wrong`.
+
 ## The adapters
 
 An adapter connects the cases to one system under test. The contract of an adapter is `ADAPTER.md` of the suite. The runner has three adapters:

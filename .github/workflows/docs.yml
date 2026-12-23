@@ -154,6 +154,10 @@ jobs:
           command -v tclsh > /dev/null || { sudo apt-get update -qq; sudo apt-get install -y -qq tcl > /dev/null; }
           tclsh tools/changelog.tcl --merge
 
+      # The page of each conformance check. They are not in git.
+      - name: Make the pages of the checks
+        run: tclsh tools/spec-page.tcl checks docs/static/conformance
+
       # The site of site.fm, built by Flight Manual into _site/.
       - uses: beetlebugorg/flight-manual@v1.0.0-alpha.11
         with:
