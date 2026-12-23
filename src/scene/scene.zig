@@ -2503,6 +2503,7 @@ fn processFeatureParsed(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize,
                     const danger_depth: ?f64 = if (is_d12 and danger_class) f.attrFloat(s57.ATTR_VALSOU) else null;
                     const meta = symbolMeta(painted(fmeta, sym.paint), sym);
                     try surf.beginFeature(&meta);
+                    if (f.prim == 3 and protoOut(sym.symbol, rp, geo_parts)) continue;
                     try surf.drawSymbol(sym.symbol, cpt, sym.rotation, SYMBOL_SCALE, sym.rot_north, .point, danger_depth);
                     try surf.endFeature();
                 }
@@ -4324,4 +4325,25 @@ test "a NaN, infinite, or huge tile property reads as absent" {
         try std.testing.expectEqual(c.int, propInt(&props, "k"));
         try std.testing.expectEqual(c.num, propNum(&props, "k"));
     }
+}
+
+const proto_cat = @import("catalog");
+extern "c" fn getenv([*:0]const u8) ?[*:0]const u8;
+fn protoNum(tag: []const u8, key: []const u8) f64 {
+    const i = std.mem.indexOf(u8, tag, key).? + key.len;
+    return std.fmt.parseFloat(f64, tag[i..std.mem.indexOfScalarPos(u8, tag, i, '"').?]) catch unreachable;
+}
+fn protoOut(name: []const u8, p: s57.LonLat, parts: [][]s57.LonLat) bool {
+    const N = std.fmt.parseFloat(f64, std.mem.span(getenv("PROTO_N") orelse return false)) catch return false;
+    if (std.mem.startsWith(u8, name, "SOUND") or std.mem.startsWith(u8, name, "INFORM")) return false;
+    for (proto_cat.symbols) |sy| if (std.mem.eql(u8, sy.name, name)) {
+        const at = std.mem.indexOf(u8, sy.bytes, "class=\"symbolBox") orelse return false;
+        const st = std.mem.lastIndexOfScalar(u8, sy.bytes[0..at], '<').?;
+        const t = sy.bytes[st..std.mem.indexOfScalarPos(u8, sy.bytes, at, '>').?];
+        const mx = protoNum(t, " x=\"") + protoNum(t, " width=\"") / 2;
+        const my = protoNum(t, " y=\"") + protoNum(t, " height=\"") / 2;
+        const kx = 111320.0 * @cos(p.lat() * std.math.pi / 180.0);
+        return !s57.pointInRingsEvenOdd(p.lon() + mx * N / 1000 / kx, p.lat() - my * N / 1000 / 110900.0, parts);
+    };
+    return false;
 }
