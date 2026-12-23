@@ -1318,6 +1318,27 @@ pub fn build(b: *std.Build) void {
         abi_mod.linkLibrary(lib);
         test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = abi_mod })).step);
     }
+    // The library exports the functions of include/tile57.h and no other name.
+    // The check reads a DLL, or a static archive of 64-bit ELF objects, where
+    // the visibility of a name says if a DLL exports it. So the main suite
+    // finds a leaked name on a Linux host, with no second build of the engine.
+    {
+        const exports = b.addExecutable(.{
+            .name = "exports",
+            .root_module = b.createModule(.{
+                .root_source_file = b.path("tools/exports.zig"),
+                .target = b.graph.host,
+            }),
+        });
+        const run_exports = b.addRunArtifact(exports);
+        run_exports.addFileArg(lib.getEmittedBin());
+        run_exports.addFileArg(b.path("include/tile57.h"));
+        run_exports.expectExitCode(0);
+        b.step("exports-test", "Check that the library exports only the functions of tile57.h").dependOn(&run_exports.step);
+        const t = target.result;
+        const readable = if (shared_lib) t.os.tag == .windows else t.ofmt == .elf and t.ptrBitWidth() == 64;
+        if (readable) test_step.dependOn(&run_exports.step);
+    }
     // The public Zig API as a Zig host calls it (src/api_test.zig).
     {
         const api_mod = b.createModule(.{

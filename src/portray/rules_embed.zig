@@ -60,7 +60,7 @@ const overrides = [_]Override{
 /// A linear scan over comptime-constant tables — no global state — so it's safe to
 /// call concurrently from the parallel baker's worker threads, and each distinct
 /// module is only resolved once per Lua state (require caches it).
-export fn tg_embedded_lua(name_ptr: [*]const u8, name_len: usize, out_len: *usize) callconv(.c) ?[*]const u8 {
+fn tg_embedded_lua(name_ptr: [*]const u8, name_len: usize, out_len: *usize) callconv(.c) ?[*]const u8 {
     const name = name_ptr[0..name_len];
     for (overrides) |o| {
         if (std.mem.eql(u8, o.name, name)) {
@@ -78,8 +78,18 @@ export fn tg_embedded_lua(name_ptr: [*]const u8, name_len: usize, out_len: *usiz
 }
 
 /// Count of embedded rule modules (diagnostics / sanity checks).
-export fn tg_embedded_lua_count() callconv(.c) usize {
+fn tg_embedded_lua_count() callconv(.c) usize {
     return registry.entries.len;
+}
+
+// lua_shim.c links these by name. The hidden visibility keeps them out of
+// the exports of a shared library, so it exports only the C API.
+comptime {
+    const accessors = .{
+        .{ "tg_embedded_lua", &tg_embedded_lua },
+        .{ "tg_embedded_lua_count", &tg_embedded_lua_count },
+    };
+    for (accessors) |f| @export(f[1], .{ .name = f[0], .visibility = .hidden });
 }
 
 test "TidalStreamFloodEbb override removes the `feature..orientationValue` typo" {

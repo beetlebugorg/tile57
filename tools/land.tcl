@@ -118,7 +118,7 @@ namespace eval land {
         }
         cross {
             {}
-            {cross}
+            {cross dll}
         }
     }
     # name -> {needs command}, in the order of a run. A command is a line
@@ -134,6 +134,7 @@ namespace eval land {
         wasm  {{} {"$ZIG" build wasm-engine}}
         go    {{go} {cd bindings/go && go test ./...}}
         cross {{} {for t in x86_64-linux-gnu aarch64-linux-gnu x86_64-windows-gnu aarch64-windows-gnu; do "$ZIG" build -Dtarget=$t -Doptimize=fast --prefix .land-cross/$t || exit 1; done; rm -rf .land-cross}}
+        dll   {{} {for t in x86_64-windows-gnu aarch64-windows-gnu; do "$ZIG" build exports-test -Dshared -Dtarget=$t -Doptimize=fast || exit 1; done}}
         safe  {{} {"$ZIG" build test -Doptimize=safe}}
     }
     variable always {fmt repo}

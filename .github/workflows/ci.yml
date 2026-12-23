@@ -83,3 +83,6 @@ jobs:
       # binary, so a green matrix means the downstream cross-build will link.
       - name: Cross-compile ${{ matrix.target }}
         run: zig build -Dtarget=${{ matrix.target }} -Doptimize=fast
+      - name: Check the exports of the DLL
+        if: contains(matrix.target, 'windows')
+        run: zig build exports-test -Dshared -Dtarget=${{ matrix.target }} -Doptimize=fast

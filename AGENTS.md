@@ -26,6 +26,7 @@ systemd-run --user --scope -q -p MemoryMax=6G -p MemorySwapMax=0 -- COMMAND
 | `zig build lib` | Builds only `libtile57.a` for the target. |
 | `zig build -Dtarget=TARGET -Doptimize=fast` | Builds the library and the program for one target. CI builds `x86_64-linux-gnu`, `aarch64-linux-gnu`, `x86_64-windows-gnu`, and `aarch64-windows-gnu`. |
 | `zig build compose-test` | Runs the tests of the runtime compositor and of the clip core. |
+| `zig build exports-test` | Checks that the library exports each function of `include/tile57.h` and no other name. It reads the static archive on Linux. With `-Dshared -Dtarget=x86_64-windows-gnu` it reads the DLL, as CI does. `zig build test` includes it. |
 | `zig build bundle-test` | Runs the tests of the bundle and of the composite of each chart. |
 | `zig build s101-coverage` | Reads the S-101 portrayal rules and checks the attribute coverage of the adapter. |
 | `zig build wasm` | Builds the WebAssembly style engine into `zig-out/bin`. |
