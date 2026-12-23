@@ -57,6 +57,8 @@ When NOAA publishes an update, the `.zip` file of the chart has the new update f
 
    The bake finds the update files next to the `.000` file. It replaces `out/US5MD1MC/` and leaves the other charts as they are.
 
+   When the bake cannot use an update file, it prints a line that starts with `UPDATES LOST`, and the chart is out of date. A missing file in the sequence is one cause. The metadata of the archive has the same information in the key `updates_unused`.
+
 3. Open the output folder again in your application. The compositor finds that `partition.tpart` does not match the set of charts. It builds the partition again and writes a new `partition.tpart`.
 
 A server that holds a compositor must open a new compositor to see the new archive. Open the new compositor, change to it, then close the old one.

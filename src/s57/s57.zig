@@ -676,6 +676,36 @@ fn finite(v: ?f64) ?f64 {
     return if (std.math.isFinite(x)) x else null;
 }
 
+/// Why the chain of updates of a chart stopped before its last file. Each
+/// update depends on the one before it, so the files after the stop are not
+/// used, and the chart is older than its files.
+pub const UpdateStop = enum {
+    /// The file has no data, or its bytes are not a data set.
+    unreadable,
+    /// The file has other coordinate factors than the base.
+    other_factors,
+    /// The file is an update of another chart.
+    other_chart,
+    /// The file is an update of another edition of the chart.
+    other_edition,
+    /// A file is missing from the sequence, or the number is not readable.
+    out_of_sequence,
+    /// A record of the file cannot be applied.
+    broken_record,
+
+    /// The reason in words, for a message.
+    pub fn text(self: UpdateStop) []const u8 {
+        return switch (self) {
+            .unreadable => "it is not readable",
+            .other_factors => "it has other coordinate factors than the chart",
+            .other_chart => "it is for another chart",
+            .other_edition => "it is for another edition",
+            .out_of_sequence => "it does not follow the update before it",
+            .broken_record => "a record in it cannot be applied",
+        };
+    }
+};
+
 pub const Cell = struct {
     params: DatasetParams,
     /// DSID identification after the applied update chain (strings arena-owned).
@@ -687,6 +717,12 @@ pub const Cell = struct {
     /// Update files applied whole. Short of the chain supplied when one failed
     /// to merge, which stops the chain and keeps the cell.
     updates_applied: usize = 0,
+    /// Update files not used, because the chain stopped: the file that stopped
+    /// it and each file after it. A file that the base already includes is not
+    /// counted.
+    updates_unused: usize = 0,
+    /// Why the chain stopped, or null when each file is in the chart.
+    update_stop: ?UpdateStop = null,
     vectors: []VectorRecord,
     features: []const Feature,
     nodes: std.AutoHashMap(u64, LonLat), // (rcnm<<32|rcid) -> point (VI/VC)
@@ -2405,7 +2441,11 @@ pub fn parseCellWithUpdates(gpa: Allocator, base_bytes: []const u8, updates: []c
     // sequence, so the next file has one higher.
     var last_updn: u32 = std.fmt.parseInt(u32, std.mem.trim(u8, dsid.updn, " "), 10) catch 0;
     const base_edtn = dsid.edtn;
-    for (updates) |u| {
+    var update_stop: ?UpdateStop = null;
+    var unused: usize = 0;
+    for (updates, 0..) |u, ui| {
+        // The count is right at each `break` below.
+        unused = updates.len - ui;
         // Read what the file says about itself before applying any of it. A
         // mismatch stops the chain and keeps the cell, the same policy a merge
         // failure follows below.
@@ -2414,17 +2454,35 @@ pub fn parseCellWithUpdates(gpa: Allocator, base_bytes: []const u8, updates: []c
             // Decoding this file's coordinates with the base factors scales
             // them wrong, and degToE7 clamps the extreme case rather than
             // failing, so the error reads as a plausible position.
-            if (up.comf != params.comf or up.somf != params.somf) break;
+            if (up.comf != params.comf or up.somf != params.somf) {
+                update_stop = .other_factors;
+                break;
+            }
         }
-        if (edtnDiffers(base_edtn, uh.edtn)) break;
+        if (edtnDiffers(base_edtn, uh.edtn)) {
+            update_stop = .other_edition;
+            break;
+        }
         if (uh.updn.len > 0) {
-            const got = std.fmt.parseInt(u32, std.mem.trim(u8, uh.updn, " "), 10) catch break;
+            const got = std.fmt.parseInt(u32, std.mem.trim(u8, uh.updn, " "), 10) catch {
+                update_stop = .out_of_sequence;
+                break;
+            };
+            // A base that was issued again includes its earlier updates, and
+            // their files can still be beside it. Step over them to the first
+            // one with something new.
+            if (got <= last_updn) {
+                unused = 0;
+                continue;
+            }
             // No update can follow the largest UPDN value, so a
             // file claiming to is corrupt or hostile. Stopping here also keeps
             // the add below from overflowing, which panics in a safe build and
             // ends the whole bake run over one bad file.
-            if (last_updn == std.math.maxInt(u32)) break;
-            if (got != last_updn + 1) break;
+            if (last_updn == std.math.maxInt(u32) or got != last_updn + 1) {
+                update_stop = .out_of_sequence;
+                break;
+            }
             last_updn = got;
         }
 
@@ -2447,9 +2505,15 @@ pub fn parseCellWithUpdates(gpa: Allocator, base_bytes: []const u8, updates: []c
             fidx = fidx_snap;
             vidx.deinit();
             vidx = vidx_snap;
+            iso.validate(u) catch {
+                update_stop = .unreadable;
+                break;
+            };
+            update_stop = .broken_record;
             break;
         }
         applied += 1;
+        unused = 0;
 
         // Merge the update's DSID: a non-empty UPDN or ISDT revises the base.
         // The edition stays the base's: an update with EDTN 0 names no
@@ -2525,7 +2589,7 @@ pub fn parseCellWithUpdates(gpa: Allocator, base_bytes: []const u8, updates: []c
         if (f.foid != 0) try foid_index.put(a, f.foid, i);
     }
 
-    return .{ .params = params, .dsid = dsid, .updates_applied = applied, .vectors = vectors.items, .features = features.items, .nodes = nodes, .edges = edges, .sounding_vecs = sounding_vecs, .coast_edges = coast_edges, .safety_edges = try safety.edges(a, gpa, features.items, null), .foid_index = foid_index, .arena = arena };
+    return .{ .params = params, .dsid = dsid, .updates_applied = applied, .updates_unused = unused, .update_stop = update_stop, .vectors = vectors.items, .features = features.items, .nodes = nodes, .edges = edges, .sounding_vecs = sounding_vecs, .coast_edges = coast_edges, .safety_edges = try safety.edges(a, gpa, features.items, null), .foid_index = foid_index, .arena = arena };
 }
 
 // ---- tests --------------------------------------------------------------
@@ -3409,6 +3473,8 @@ test "a broken update stops the chain and keeps the cell" {
     defer cell.deinit();
 
     try std.testing.expectEqual(@as(usize, 1), cell.updates_applied);
+    try std.testing.expectEqual(@as(?UpdateStop, .broken_record), cell.update_stop);
+    try std.testing.expectEqual(@as(usize, 1), cell.updates_unused);
     try std.testing.expectEqual(@as(usize, 1), cell.features.len);
     var name: []const u8 = "";
     for (cell.features[0].attrs) |at| if (at.code == 116) {
@@ -3420,6 +3486,15 @@ test "a broken update stops the chain and keeps the cell" {
     var ok = try parseCellWithUpdates(gpa, base.items, &.{up1.items});
     defer ok.deinit();
     try std.testing.expectEqual(@as(usize, 1), ok.updates_applied);
+    try std.testing.expectEqual(@as(?UpdateStop, null), ok.update_stop);
+    try std.testing.expectEqual(@as(usize, 0), ok.updates_unused);
+
+    // A file with no data stops the chain, and the good file after it counts.
+    var empty = try parseCellWithUpdates(gpa, base.items, &.{ "", up1.items });
+    defer empty.deinit();
+    try std.testing.expectEqual(@as(usize, 0), empty.updates_applied);
+    try std.testing.expectEqual(@as(?UpdateStop, .unreadable), empty.update_stop);
+    try std.testing.expectEqual(@as(usize, 2), empty.updates_unused);
 }
 
 test "an update out of sequence or against another edition stops the chain" {
@@ -3468,11 +3543,34 @@ test "an update out of sequence or against another edition stops the chain" {
     defer applied_cell.deinit();
     try std.testing.expectEqual(@as(usize, 1), applied_cell.updates_applied);
 
-    // The same file twice: the second gives update 1 again, so the chain stops
-    // and its edits do not run a second time.
+    // The same file twice: the second gives update 1 again, so its
+    // edits do not run a second time.
     var twice = try parseCellWithUpdates(gpa, base.items, &.{ ok_u.items, ok_u.items });
     defer twice.deinit();
     try std.testing.expectEqual(@as(usize, 1), twice.updates_applied);
+    try std.testing.expectEqual(@as(?UpdateStop, null), twice.update_stop);
+
+    // A base issued again through update 3, with an old file beside it. The
+    // chain takes update 4, and stops at the gap before update 6.
+    var b5: [64]u8 = undefined;
+    var again = std.ArrayList(u8).empty;
+    defer again.deinit(gpa);
+    try iso.writeRecord(gpa, &again, 'L', &.{.{ .tag = "0000", .data = "0000;&   " }});
+    try iso.writeRecord(gpa, &again, 'D', &.{.{ .tag = "DSID", .data = dsidFor("2", "3", &b5) }});
+    try iso.writeRecord(gpa, &again, 'D', &.{ .{ .tag = "FRID", .data = &frid_base }, .{ .tag = "ATTF", .data = &attf_base } });
+    var later: [2]std.ArrayList(u8) = .{ .empty, .empty };
+    defer for (&later) |*l| l.deinit(gpa);
+    for (&later, [_][]const u8{ "4", "6" }) |*l, n| {
+        try iso.writeRecord(gpa, l, 'L', &.{.{ .tag = "0000", .data = "0000;&   " }});
+        try iso.writeRecord(gpa, l, 'D', &.{.{ .tag = "DSID", .data = dsidFor("2", n, &b5) }});
+        try iso.writeRecord(gpa, l, 'D', &.{ .{ .tag = "FRID", .data = &frid_mod }, .{ .tag = "ATTF", .data = &attf_upd } });
+    }
+    var reissue = try parseCellWithUpdates(gpa, again.items, &.{ ok_u.items, later[0].items, later[1].items });
+    defer reissue.deinit();
+    try std.testing.expectEqual(@as(usize, 1), reissue.updates_applied);
+    try std.testing.expectEqualStrings("4", reissue.dsid.updn);
+    try std.testing.expectEqual(@as(?UpdateStop, .out_of_sequence), reissue.update_stop);
+    try std.testing.expectEqual(@as(usize, 1), reissue.updates_unused);
 
     // An update issued against edition 3 does not apply to an edition 2 base.
     var wrong_edtn = std.ArrayList(u8).empty;
@@ -3485,6 +3583,7 @@ test "an update out of sequence or against another edition stops the chain" {
     var other_edition = try parseCellWithUpdates(gpa, base.items, &.{wrong_edtn.items});
     defer other_edition.deinit();
     try std.testing.expectEqual(@as(usize, 0), other_edition.updates_applied);
+    try std.testing.expectEqual(@as(?UpdateStop, .other_edition), other_edition.update_stop);
 
     // An update leaving the edition alone applies. NOAA writes EDTN 0 on such
     // an update, beside a base at edition 2, and reading the 0 as a different
@@ -3556,6 +3655,8 @@ test "an update declaring other coordinate factors stops the chain" {
     var cell = try parseCellWithUpdates(gpa, base.items, &.{upd.items});
     defer cell.deinit();
     try std.testing.expectEqual(@as(usize, 0), cell.updates_applied);
+    try std.testing.expectEqual(@as(?UpdateStop, .other_factors), cell.update_stop);
+    try std.testing.expectEqual(@as(usize, 1), cell.updates_unused);
 
     // The same factors apply.
     var same = std.ArrayList(u8).empty;

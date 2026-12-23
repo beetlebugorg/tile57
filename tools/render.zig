@@ -219,6 +219,9 @@ pub fn run(io: std.Io, a: std.mem.Allocator, args: []const [:0]const u8, output:
         }
     }
     defer if (!from_bundle) cell.deinit();
+    if (!from_bundle) if (cell.update_stop) |why| {
+        std.debug.print("UPDATES LOST {s}: {d} update file(s) NOT USED, the chart is out of date. The first one: {s}\n", .{ path, cell.updates_unused, why.text() });
+    };
 
     // Honour the TILE57_COLORPROFILE override (same knob the viewer's render path
     // uses via chart.zig sharedColors) so `tile57 png` previews a custom profile.
@@ -311,7 +314,12 @@ fn readUpdates(io: std.Io, a: std.mem.Allocator, base_path: []const u8) []const 
     var u: u32 = 1;
     while (u <= 999) : (u += 1) {
         const upn = std.fmt.allocPrint(a, "{s}.{d:0>3}", .{ stem, u }) catch break;
-        const ub = std.Io.Dir.cwd().readFileAlloc(io, upn, a, .unlimited) catch break;
+        // A gap does not end the walk: a base that was issued again has only
+        // the updates that follow it. The parse finds a file that is missing.
+        const ub = std.Io.Dir.cwd().readFileAlloc(io, upn, a, .unlimited) catch |e| switch (e) {
+            error.FileNotFound => continue,
+            else => "",
+        };
         list.append(a, ub) catch break;
     }
     return list.items;

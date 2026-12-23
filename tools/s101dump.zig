@@ -46,10 +46,10 @@ pub fn run(io: std.Io, a: std.mem.Allocator, args: []const [:0]const u8) !void {
     // Auto-apply the sequential .001.. update files beside the base (like the render
     // path), so the inspection reflects the merged, up-to-date dataset.
     const updates = readUpdates(io, a, path);
-    if (updates.len > 0) std.debug.print("  applied {d} update file(s)\n", .{updates.len});
-
     var ds = try s101.dataset.parseWithUpdates(a, data, updates);
     defer ds.deinit();
+    if (updates.len > 0) std.debug.print("  applied {d} of {d} update file(s)\n", .{ ds.updates_applied, updates.len });
+    if (ds.update_stop) |why| std.debug.print("  NOT USED: {d} update file(s). The first one: {s}\n", .{ ds.updates_unused, why.text() });
     const p = ds.params;
     std.debug.print(
         "  params: cmfx={d} cmfy={d} cmfz={d}\n  DSSI counts: point={d} multi={d} curve={d} composite={d} surface={d} feature={d} info={d}\n",

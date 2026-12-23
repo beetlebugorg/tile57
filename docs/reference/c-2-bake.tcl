@@ -603,6 +603,8 @@ command tile57_pmtiles_metadata {
     summary {Gives the metadata JSON of a PMTiles archive, decompressed.}
     description {
         The bake of a chart puts the M_COVR coverage, the compilation scale, the date, and the name of the chart in the key `coverage` of the metadata.
+
+        When the bake cannot use an update file, the archive has the key `updates_unused`: `{"count":2,"reason":"out_of_sequence"}`. The chart is then older than its files. The count has the file that stopped the updates and each file after it. The reason is `unreadable`, `other_factors`, `other_chart`, `other_edition`, `out_of_sequence`, or `broken_record`. An archive with all its updates does not have the key.
     }
     returns {The JSON in `*out` and `*out_len`. Free it with `tile57_free`. NULL and 0 when the archive has no metadata.}
     status TILE57_ERR_BADARG {An argument is NULL.}

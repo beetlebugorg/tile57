@@ -193,6 +193,12 @@ pub const Dataset = struct {
     surfaces: []SurfaceRec = &.{},
     infos: []InfoRec = &.{},
 
+    /// Update files applied whole, the count not used because the chain
+    /// stopped, and why it stopped (see the same fields of s57.Cell).
+    updates_applied: usize = 0,
+    updates_unused: usize = 0,
+    update_stop: ?s57.UpdateStop = null,
+
     pub fn deinit(self: *Dataset) void {
         self.arena.deinit();
     }
@@ -450,23 +456,36 @@ pub fn parseWithUpdates(gpa: Allocator, base: []const u8, updates: []const []con
     var applied: u32 = updatesFolded(base_tables.dsed) orelse
         updateNumber(base_tables.dsnm) orelse 0;
     const base_edition = editionOf(base_tables.dsed);
-    for (updates) |u| {
-        iso.validate(u) catch break;
-        const t = readHeader(a, u) catch break;
-        // S-100 Part 10a 3.2: the factors scale every coordinate in the file
-        // that declares them, so the base's factors decode this one by the
-        // wrong scale.
-        if (t.params.cmfx != base_tables.params.cmfx or
-            t.params.cmfy != base_tables.params.cmfy or
-            t.params.cmfz != base_tables.params.cmfz) break;
-        if (!sameDataset(base_tables.dsnm, t.dsnm)) break;
+    var files_applied: usize = 0;
+    var update_stop: ?s57.UpdateStop = null;
+    var unused: usize = 0;
+    for (updates, 0..) |u, ui| {
+        // The count is right at each `break` below.
+        unused = updates.len - ui;
+        iso.validate(u) catch {
+            update_stop = .unreadable;
+            break;
+        };
+        // The coordinate factors of the file can differ from those of the base:
+        // decodeInto reads each file with its own, into degrees and metres.
+        const t = readHeader(a, u) catch {
+            update_stop = .broken_record;
+            break;
+        };
+        if (!sameDataset(base_tables.dsnm, t.dsnm)) {
+            update_stop = .other_chart;
+            break;
+        }
         // A new edition restarts its updates at `.001` and is delivered as
         // `.000` under the same name, so the extension alone cannot tell an
         // update of THIS edition from one left behind by the last. The S-57
         // path stops on an EDTN mismatch; this is the same stop.
         if (base_edition) |be| {
             if (editionOf(t.dsed)) |ue| {
-                if (ue != be) break;
+                if (ue != be) {
+                    update_stop = .other_edition;
+                    break;
+                }
             }
         }
         if (updateNumber(t.dsnm)) |n| {
@@ -474,18 +493,38 @@ pub fn parseWithUpdates(gpa: Allocator, base: []const u8, updates: []const []con
             // base was re-issued with. Skipping it resumes the chain at the
             // first file with something new, instead of stopping on the
             // superseded files an earlier exchange set left in the directory.
-            if (n <= applied) continue;
+            if (n <= applied) {
+                unused = 0;
+                continue;
+            }
             // No update follows the largest number statable, and stopping here
             // keeps the add below from overflowing.
-            if (applied == std.math.maxInt(u32)) break;
-            if (n != applied + 1) break;
+            if (applied == std.math.maxInt(u32) or n != applied + 1) {
+                update_stop = .out_of_sequence;
+                break;
+            }
             applied = n;
         }
-        decodeInto(a, &m, u, t) catch break;
+        // decodeInto changes the records as it reads, so a broken record near
+        // the end of a file would leave half of the update in the chart. Read
+        // the whole file into an empty set first.
+        {
+            var trial_arena = std.heap.ArenaAllocator.init(gpa);
+            defer trial_arena.deinit();
+            var trial: Merge = .{};
+            decodeInto(trial_arena.allocator(), &trial, u, t) catch |e| {
+                if (e == error.OutOfMemory) return e;
+                update_stop = .broken_record;
+                break;
+            };
+        }
+        try decodeInto(a, &m, u, t);
+        files_applied += 1;
+        unused = 0;
     }
 
-    return .{
-        .arena = arena,
+    var ds = Dataset{
+        .arena = undefined,
         .params = base_tables.params,
         .feature_codes = base_tables.fc,
         .attr_codes = base_tables.ac,
@@ -498,7 +537,13 @@ pub fn parseWithUpdates(gpa: Allocator, base: []const u8, updates: []const []con
         .composites = try m.composites.flatten(a),
         .surfaces = try m.surfaces.flatten(a),
         .infos = try m.infos.flatten(a),
+        .updates_applied = files_applied,
+        .updates_unused = unused,
+        .update_stop = update_stop,
     };
+    // The last step: a copy from before an allocation does not own its memory.
+    ds.arena = arena;
+    return ds;
 }
 
 /// Decode one ISO file's data records into the merge set, applying each record's
@@ -1059,4 +1104,130 @@ test "parseAttrs caps the attribute count" {
     try std.testing.expectEqual(@as(usize, max_attrs), ok.len);
     try attrBytes(&buf, ar, 1, 0, "v");
     try std.testing.expectError(error.TooManyAttributes, parseAttrs(ar, buf.items, .{}));
+}
+
+/// One S-101 file for the tests of the chain: DSID with DSSI, then the records.
+const TestFile = struct {
+    dsnm: []const u8,
+    dsed: []const u8 = "1",
+    cmf: [3]u32 = .{ 10_000_000, 10_000_000, 10 }, // CMFX, CMFY, CMFZ
+    /// Inserts point RCID at LAT, LON (raw integers).
+    point: ?struct { rcid: u8, lat: i32, lon: i32 } = null,
+    /// Inserts multipoint RCID with one sounding: LAT, LON, DEPTH (raw integers).
+    sounding: ?struct { rcid: u8, lat: i32, lon: i32, depth: i32 } = null,
+    /// Adds a record that cannot be applied at the end.
+    broken: bool = false,
+
+    fn bytes(f: TestFile, a: Allocator) ![]const u8 {
+        const uts = [_]u8{0x1f};
+        const dsid = try std.mem.concat(a, u8, &.{
+            &[_]u8{ 10, 1, 0, 0, 0 }, "S-100 Part 10a", &uts, "1.1",  &uts,
+            "INT.IHO.S-101.1.1.0",    &uts,             "1",  &uts,   "1",
+            &uts,                     f.dsnm,           &uts, "note", &uts,
+            "20050908EN",             &uts,             &uts, f.dsed, &uts,
+        });
+        var dssi: [64]u8 = @splat(0);
+        for (f.cmf, 0..) |v, i| std.mem.writeInt(u32, dssi[24 + i * 4 ..][0..4], v, .little);
+        var buf = std.ArrayList(u8).empty;
+        try iso.writeRecord(a, &buf, 'L', &.{ .{ .tag = "0000", .data = "0000;&   " }, .{ .tag = "FTCS", .data = "FTCS;&   " } });
+        try iso.writeRecord(a, &buf, 'D', &.{ .{ .tag = "DSID", .data = dsid }, .{ .tag = "DSSI", .data = &dssi } });
+        if (f.point) |p| {
+            var c: [8]u8 = undefined;
+            std.mem.writeInt(i32, c[0..4], p.lat, .little);
+            std.mem.writeInt(i32, c[4..8], p.lon, .little);
+            try iso.writeRecord(a, &buf, 'D', &.{ .{ .tag = "PRID", .data = &.{ 110, p.rcid, 0, 0, 0, 1, 0, 1 } }, .{ .tag = "C2IT", .data = &c } });
+        }
+        if (f.sounding) |s| {
+            var c: [13]u8 = @splat(0); // VCID, then the three coordinates
+            std.mem.writeInt(i32, c[1..5], s.lat, .little);
+            std.mem.writeInt(i32, c[5..9], s.lon, .little);
+            std.mem.writeInt(i32, c[9..13], s.depth, .little);
+            try iso.writeRecord(a, &buf, 'D', &.{ .{ .tag = "MRID", .data = &.{ 115, s.rcid, 0, 0, 0, 1, 0, 1 } }, .{ .tag = "C3IL", .data = &c } });
+        }
+        if (f.broken) {
+            var attr = std.ArrayList(u8).empty;
+            for (0..max_attrs + 1) |_| try attrBytes(&attr, a, 1, 0, "x");
+            // Too many attributes. This writer has no limit on a field's length.
+            try iso.writer.writeDr(a, &buf, &.{ .{ .tag = "FRID", .data = &.{ 100, 9, 0, 0, 0, 1, 0, 1, 0, 1 } }, .{ .tag = "ATTR", .data = attr.items } });
+        }
+        return buf.items;
+    }
+};
+
+test "an update with other coordinate factors keeps its places and depths" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // The same place and depth in each file: 38.5 N, 76.25 W, 12.3 m.
+    const base = try (TestFile{
+        .dsnm = "101TEST.000",
+        .point = .{ .rcid = 1, .lat = 385_000_000, .lon = -762_500_000 },
+        .sounding = .{ .rcid = 1, .lat = 385_000_000, .lon = -762_500_000, .depth = 123 },
+    }).bytes(a);
+    const up1 = try (TestFile{
+        .dsnm = "101TEST.001",
+        .cmf = .{ 1_000_000, 100_000, 100 },
+        .point = .{ .rcid = 2, .lat = 3_850_000, .lon = -76_250_000 },
+        .sounding = .{ .rcid = 2, .lat = 3_850_000, .lon = -76_250_000, .depth = 1_230 },
+    }).bytes(a);
+    // The factors of the base again: an update does not change them for the next.
+    const up2 = try (TestFile{
+        .dsnm = "101TEST.002",
+        .point = .{ .rcid = 3, .lat = 385_000_000, .lon = -762_500_000 },
+        .sounding = .{ .rcid = 3, .lat = 385_000_000, .lon = -762_500_000, .depth = 123 },
+    }).bytes(a);
+
+    var ds = try parseWithUpdates(std.testing.allocator, base, &.{ up1, up2 });
+    defer ds.deinit();
+    try std.testing.expectEqual(@as(usize, 2), ds.updates_applied);
+    try std.testing.expectEqual(@as(usize, 0), ds.updates_unused);
+    try std.testing.expectEqual(@as(?s57.UpdateStop, null), ds.update_stop);
+    try std.testing.expectEqual(@as(usize, 3), ds.points.len);
+    for (ds.points) |p| {
+        try std.testing.expectApproxEqAbs(@as(f64, 38.5), p.lat, 1e-9);
+        try std.testing.expectApproxEqAbs(@as(f64, -76.25), p.lon, 1e-9);
+    }
+    try std.testing.expectEqual(@as(usize, 3), ds.multis.len);
+    for (ds.multis) |m| {
+        try std.testing.expectEqual(@as(usize, 1), m.soundings.len);
+        try std.testing.expectApproxEqAbs(@as(f64, 12.3), m.soundings[0].depth, 1e-9);
+        try std.testing.expectApproxEqAbs(@as(f64, 38.5), m.soundings[0].lat(), 1e-6);
+        try std.testing.expectApproxEqAbs(@as(f64, -76.25), m.soundings[0].lon(), 1e-6);
+    }
+}
+
+test "a chain of updates that stops says why, and how many files it leaves" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const base = try (TestFile{ .dsnm = "101TEST.000", .dsed = "1.1", .point = .{ .rcid = 1, .lat = 1, .lon = 1 } }).bytes(a);
+    const old = try (TestFile{ .dsnm = "101TEST.001", .point = .{ .rcid = 9, .lat = 1, .lon = 1 } }).bytes(a);
+    const good = try (TestFile{ .dsnm = "101TEST.002", .point = .{ .rcid = 2, .lat = 1, .lon = 1 } }).bytes(a);
+    const last = try (TestFile{ .dsnm = "101TEST.003", .point = .{ .rcid = 3, .lat = 1, .lon = 1 } }).bytes(a);
+    const cases = [_]struct { stop: ?s57.UpdateStop, file: []const u8 }{
+        .{ .stop = .unreadable, .file = "" },
+        .{ .stop = .unreadable, .file = good[0 .. good.len - 3] },
+        .{ .stop = .other_chart, .file = try (TestFile{ .dsnm = "101OTHER.003" }).bytes(a) },
+        .{ .stop = .other_edition, .file = try (TestFile{ .dsnm = "101TEST.003", .dsed = "2" }).bytes(a) },
+        .{ .stop = .out_of_sequence, .file = try (TestFile{ .dsnm = "101TEST.004" }).bytes(a) },
+        // The point before the broken record must not be in the chart.
+        .{ .stop = .broken_record, .file = try (TestFile{ .dsnm = "101TEST.003", .point = .{ .rcid = 7, .lat = 1, .lon = 1 }, .broken = true }).bytes(a) },
+    };
+    for (cases) |c| {
+        errdefer std.debug.print("{?}\n", .{c.stop});
+        // The base includes update 1, so its file is not a loss.
+        var ds = try parseWithUpdates(std.testing.allocator, base, &.{ old, good, c.file, last });
+        defer ds.deinit();
+        try std.testing.expectEqual(c.stop, ds.update_stop);
+        try std.testing.expectEqual(@as(usize, 1), ds.updates_applied);
+        try std.testing.expectEqual(@as(usize, 2), ds.updates_unused);
+        try std.testing.expectEqual(@as(usize, 2), ds.points.len);
+    }
+    // Each file is used or in the base: nothing to say.
+    for ([_][]const []const u8{ &.{}, &.{old}, &.{ old, good, last } }) |files| {
+        var ds = try parseWithUpdates(std.testing.allocator, base, files);
+        defer ds.deinit();
+        try std.testing.expectEqual(@as(?s57.UpdateStop, null), ds.update_stop);
+        try std.testing.expectEqual(@as(usize, 0), ds.updates_unused);
+    }
 }

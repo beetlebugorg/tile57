@@ -484,7 +484,8 @@ tile57_status tile57_zip_extract(const char *zip_path, const char *const *names,
 /* Read a PMTiles archive's metadata JSON blob (decompressed) into *out /
  * *out_len (free with tile57_free); NULL/0 when the archive carries none. A
  * per-chart bake embeds the chart's M_COVR coverage + cscl + date/name under a
- * "coverage" key. */
+ * "coverage" key. When update files are not in the chart, the "updates_unused"
+ * key has their count and the reason: the chart is older than its files. */
 tile57_status tile57_pmtiles_metadata(const uint8_t *pmtiles, size_t len,
                                       uint8_t **out, size_t *out_len,
                                       tile57_error *err);

@@ -1136,8 +1136,10 @@ pub const VECTOR_LAYERS = mvt.VECTOR_LAYERS;
 /// `light_reach_json` (see `coverage.encodeLightReachJson`), when non-null, is the
 /// cell's sector-figure reach summary spliced under a "light_reach" key so the
 /// compositor can widen its tile addressing without re-portraying the cell.
+/// `updates` with a count adds "updates_unused", so a host can tell a chart that
+/// is older than its files. Zero -> omit the field.
 /// Caller owns the returned bytes (allocated in `a`).
-pub fn metadataJson(a: Allocator, scamin: []const u32, languages: []const []const u8, coverage_json: ?[]const u8, light_reach_json: ?[]const u8) ![]const u8 {
+pub fn metadataJson(a: Allocator, scamin: []const u32, languages: []const []const u8, coverage_json: ?[]const u8, light_reach_json: ?[]const u8, updates: UpdatesUnused) ![]const u8 {
     var b = std.ArrayList(u8).empty;
     try b.appendSlice(a, "{\"name\":\"chartplotter\",\"format\":\"pbf\",\"vector_layers\":[");
     for (VECTOR_LAYERS, 0..) |name, i| {
@@ -1174,9 +1176,16 @@ pub fn metadataJson(a: Allocator, scamin: []const u32, languages: []const []cons
         try b.appendSlice(a, ",\"light_reach\":");
         try b.appendSlice(a, lj);
     }
+    if (updates.count > 0) {
+        try b.print(a, ",\"updates_unused\":{{\"count\":{d},\"reason\":\"{s}\"}}", .{ updates.count, if (updates.stop) |s| @tagName(s) else "" });
+    }
     try b.append(a, '}');
     return b.toOwnedSlice(a);
 }
+
+/// The update files of a bake that are not in its archive, and why the first
+/// chain of them stopped.
+pub const UpdatesUnused = struct { count: usize = 0, stop: ?s57.UpdateStop = null };
 
 /// Feature-level metadata shared by every primitive a feature emits, so the
 /// client's S-52 mariner filters can select on it.
@@ -4218,15 +4227,16 @@ test "nationalFor prefers the mariner's language and falls back to und" {
 
 test "metadataJson states the chart's languages" {
     const a = std.testing.allocator;
-    const with = try metadataJson(a, &.{}, &.{ "und", "zho" }, null, null);
+    const with = try metadataJson(a, &.{}, &.{ "und", "zho" }, null, null, .{});
     defer a.free(with);
     try std.testing.expect(std.mem.indexOf(u8, with, "\"languages\":[\"und\",\"zho\"]") != null);
 
     // A chart naming every feature in English states none, and the key is left
     // out rather than written empty.
-    const without = try metadataJson(a, &.{}, &.{}, null, null);
+    const without = try metadataJson(a, &.{}, &.{}, null, null, .{});
     defer a.free(without);
     try std.testing.expect(std.mem.indexOf(u8, without, "languages") == null);
+    try std.testing.expect(std.mem.indexOf(u8, without, "updates_unused") == null);
 }
 
 test "ViewTiles.init is safe for any input" {

@@ -622,6 +622,14 @@ fn nationalPasses(a: std.mem.Allocator, passes: []const portray.LangStreams) []c
     return out;
 }
 
+/// Says that a chart is older than its files, because the chain of its updates
+/// stopped. The chart is used, so this line and the metadata of the archive
+/// (scene.UpdatesUnused) are the only signs that an edit is not in it.
+fn reportUpdatesLost(name: []const u8, cell: *const s57.Cell) void {
+    const why = cell.update_stop orelse return;
+    note("UPDATES LOST {s}: {d} update file(s) NOT USED, the chart is out of date. The first one: {s}\n", .{ name, cell.updates_unused, why.text() });
+}
+
 fn portrayVariantsAny(arena: std.mem.Allocator, cell: *const s57.Cell, adapted: ?[]const s101.adapter.Adapted, dir: []const u8) !portray.CellPortrayal {
     if (adapted) |ad| return portray.portrayCellVariantsAdapted(arena, cell, ad, dir);
     return portray.portrayCellVariants(arena, cell, dir);
@@ -638,6 +646,7 @@ fn lazyEnsureLoaded(ls: *LazySource, lc: *LazyCell) void {
     const loaded = parseAnyCell(lc.base, lc.updates) orelse return;
     var cell = loaded.cell;
     cell.name = lc.name; // pick-report source-cell badge (gpa-owned, lives with the source)
+    reportUpdatesLost(lc.name, &cell);
     if (gpa.create(std.heap.ArenaAllocator)) |p| {
         p.* = std.heap.ArenaAllocator.init(gpa);
         if (portrayVariantsAny(p.allocator(), &cell, loaded.adapted, ls.rules_dir)) |cp| {
@@ -929,7 +938,9 @@ fn readCellFiles(path: []const u8) !CellFiles {
         for (nums.items) |u| {
             const upn = std.fmt.allocPrint(gpa, "{s}.{d:0>3}", .{ stem, u }) catch break;
             defer gpa.free(upn);
-            const ub = dir.readFileAlloc(io, upn, gpa, .limited(MAX_CELL_BYTES)) catch break;
+            // A file that does not read goes on as one with no data, so the
+            // parse stops there and counts it (s57.UpdateStop).
+            const ub: []u8 = dir.readFileAlloc(io, upn, gpa, .limited(MAX_CELL_BYTES)) catch &.{};
             updates.append(gpa, ub) catch {
                 gpa.free(ub);
                 break;
@@ -962,9 +973,10 @@ pub fn readCellFromZip(io: std.Io, arc: *const zipsrc.Archive, idx: usize) !Cell
     }
     // A broken update stops the chain rather than the cell: an ENC applied
     // through update 3 is a chart, and refusing to draw it because update 4
-    // is corrupt leaves the mariner with nothing.
+    // is corrupt leaves the mariner with nothing. A file that does not read
+    // goes on as one with no data, and the parse counts it (s57.UpdateStop).
     for (up_idx) |ui| {
-        const ub = arc.readAlloc(gpa, io, ui, MAX_CELL_BYTES) catch break;
+        const ub: []u8 = arc.readAlloc(gpa, io, ui, MAX_CELL_BYTES) catch &.{};
         updates.append(gpa, ub) catch {
             gpa.free(ub);
             break;
@@ -4647,6 +4659,8 @@ fn bakeArchiveOpts(
     // metadata so the client builds one native-minzoom bucket per value at load
     // (host-canonical-backend.md §2). Collected from the parsed cells (the source
     // of truth) while they're alive, before each band frees them.
+    // The update files that are not in the archive, for its metadata.
+    var updates_unused: scene.UpdatesUnused = .{};
     var scamin_set = std.AutoHashMap(u32, void).init(gpa);
     defer scamin_set.deinit();
     // The label languages every cell in the bake states, for the archive's
@@ -4749,8 +4763,11 @@ fn bakeArchiveOpts(
         // Count the cells that produced a backend. `idxs.len` counted the ones
         // attempted, so progress reached the total whether they loaded or not.
         for (outs, idxs) |o, ci| {
-            if (o != null) {
+            if (o) |be| {
                 loaded += 1;
+                reportUpdatesLost(cells_in[ci].name, &be.cell);
+                updates_unused.count += be.cell.updates_unused;
+                if (updates_unused.stop == null) updates_unused.stop = be.cell.update_stop;
             } else {
                 // The bake keeps going. This line is the report: a cell absent
                 // from the archive with no word for it reads as empty ocean.
@@ -4882,7 +4899,7 @@ fn bakeArchiveOpts(
     var light_reach_json: ?[]const u8 = null;
     defer if (light_reach_json) |lj| gpa.free(lj);
     if (lr_union) |u| light_reach_json = scene.coverage.encodeLightReachJson(gpa, .{ .bbox = u, .range_m = lr_range_m }) catch null;
-    const meta = try scene.metadataJson(gpa, scamin_vals.items, langs.items, coverage_json, light_reach_json);
+    const meta = try scene.metadataJson(gpa, scamin_vals.items, langs.items, coverage_json, light_reach_json, updates_unused);
     defer gpa.free(meta);
     return try sw.finishBytes(.{
         .metadata_json = meta,
@@ -5274,6 +5291,50 @@ test "ViewLevel: the level and the stretch of a view" {
     try std.testing.expectEqual(L{ .z = 16, .stretch = 2 }, L.of(17, 16));
     try std.testing.expectEqual(L{ .z = 16, .stretch = 8 }, L.of(19.2, 16));
     try std.testing.expectEqual(L{ .z = 15, .stretch = 128 }, L.of(22, 7));
+}
+
+test "an archive says which updates of its chart are not in it" {
+    const a = std.testing.allocator;
+    var arena = std.heap.ArenaAllocator.init(a);
+    defer arena.deinit();
+    const aa = arena.allocator();
+    // A small overview chart, so the bake has few tiles.
+    var b = try s57.write.Builder.init(a, .{ .dsnm = "TEST01.000", .isdt = "20261222", .params = .{ .cscl = 3_000_000 } });
+    defer b.deinit();
+    const ring = [_]s57.write.Point{
+        .{ .lon = -76.5, .lat = 38.9 }, .{ .lon = -76.4, .lat = 38.9 },
+        .{ .lon = -76.4, .lat = 39.0 }, .{ .lon = -76.5, .lat = 39.0 },
+        .{ .lon = -76.5, .lat = 38.9 },
+    };
+    _ = try b.area(try b.objectCode("M_COVR"), &.{&ring}, &.{.{ .code = try b.attributeCode("CATCOV"), .value = "1" }});
+    _ = try b.area(try b.objectCode("DEPARE"), &.{&ring}, &.{ .{ .code = try b.attributeCode("DRVAL1"), .value = "5" }, .{ .code = try b.attributeCode("DRVAL2"), .value = "10" } });
+    const base = try s57.write.writeCell(aa, b.cell(), null);
+
+    // From a folder: update 1 has no data, so the file after it is not used.
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const io = std.testing.io;
+    try tmp.dir.writeFile(io, .{ .sub_path = "TEST01.000", .data = base });
+    try tmp.dir.writeFile(io, .{ .sub_path = "TEST01.001", .data = "" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "TEST01.002", .data = "" });
+    const path = try std.fmt.allocPrint(aa, ".zig-cache/tmp/{s}/TEST01.000", .{tmp.sub_path});
+    const stale = (try bakeChartBytes(path, null)) orelse return error.NoArchive;
+    defer freeBytes(stale);
+    var r = try pmtiles.Reader.init(a, stale);
+    defer r.deinit();
+    const meta = (try r.metadataJson(a)).?;
+    defer meta.deinit(a);
+    try std.testing.expect(std.mem.indexOf(u8, meta.text, "\"updates_unused\":{\"count\":2,\"reason\":\"unreadable\"}") != null);
+
+    // With no update file, the archive has no such key.
+    var cf = CellFiles{ .base = @constCast(base), .updates = &.{} };
+    const whole = (try bakeCellFiles(&cf, "TEST01.000", null)) orelse return error.NoArchive;
+    defer freeBytes(whole);
+    var r2 = try pmtiles.Reader.init(a, whole);
+    defer r2.deinit();
+    const meta2 = (try r2.metadataJson(a)).?;
+    defer meta2.deinit(a);
+    try std.testing.expect(std.mem.indexOf(u8, meta2.text, "updates_unused") == null);
 }
 
 /// Prints a progress or diagnostic line to stderr. A test binary prints

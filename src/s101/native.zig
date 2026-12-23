@@ -290,6 +290,9 @@ fn assemble(gpa: Allocator, ds: *dataset.Dataset) !Loaded {
 
     const cell = s57.Cell{
         .params = .{ .comf = @intFromFloat(ds.params.cmfx), .somf = @intFromFloat(ds.params.cmfz), .cscl = chart_cscl },
+        .updates_applied = ds.updates_applied,
+        .updates_unused = ds.updates_unused,
+        .update_stop = ds.update_stop,
         .vectors = vectors.items,
         .features = features.items,
         .nodes = nodes,
@@ -616,4 +619,15 @@ test "parseAttrs and buildNode survive truncated and changed ATTR fields" {
         _ = work.reset(.retain_capacity);
         run(work.allocator(), ds, copy);
     }
+}
+
+test "a chart carries the updates that its dataset did not use" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    var ds = dataset.Dataset{ .arena = arena, .updates_applied = 2, .updates_unused = 3, .update_stop = .other_chart };
+    var loaded = try assemble(std.testing.allocator, &ds);
+    defer loaded.cell.deinit();
+    try std.testing.expectEqual(@as(usize, 2), loaded.cell.updates_applied);
+    try std.testing.expectEqual(@as(usize, 3), loaded.cell.updates_unused);
+    try std.testing.expectEqual(@as(?s57.UpdateStop, .other_chart), loaded.cell.update_stop);
 }
