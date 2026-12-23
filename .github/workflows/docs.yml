@@ -123,6 +123,14 @@ jobs:
           zig build
           scripts/docs-images.sh
 
+      # The pictures of the conformance checks, from the release
+      # conformance-data. The list in git has the hash of the archive. A
+      # wrong hash stops the build, and the site stays as it is.
+      - name: Get the pictures of the checks
+        run: |
+          command -v tclsh > /dev/null || { sudo apt-get update -qq; sudo apt-get install -y -qq tcl > /dev/null; }
+          tclsh tools/check-pictures.tcl fetch
+
       # The real chart cases of the symbol catalogue: the charts of
       # docs/catalogue/cases-manifest.json from the NOAA ENC site, baked by
       # the tile57 program of this commit. Only the zips (52 MB) go in the

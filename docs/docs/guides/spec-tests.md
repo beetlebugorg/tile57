@@ -77,6 +77,23 @@ tclsh tools/spec-page.tcl make report.json docs/static/conformance \
 
 The pages show no test and no chart of the suite. The top of `tools/spec-page.tcl` has the format of `results.json`. When a new check fails, write its reason in `tools/conformance/notes.json`, and run the script again. The script prints each clause that `tools/conformance/rules.txt` does not have.
 
+### The pictures of the checks
+
+A check that draws a chart can have a picture. The pictures are too large for git: they are in one archive at the release `conformance-data`, and `docs/static/conformance/pictures.txt` has its hash. To add the pictures of a run:
+
+1. Make the pages with `tools/spec-page.tcl make`.
+2. Draw one WebP picture for each check with the same build of tile57, all of one size. The name of a file is `ID.webp`, with the `id` of the check in `results.json`.
+3. Make the archive and the list:
+
+   ```sh
+   tclsh tools/check-pictures.tcl pack PICTURES -commit HEAD_SHA
+   ```
+
+4. Put the archive at the release. `pack` prints the command.
+5. Commit `pictures.txt` and `results.json`.
+
+The docs workflow gets the archive, checks the hash, and writes the pictures to the site. The lander stops a change of the list when the archive is not at the release, or when `results.json` and the list differ.
+
 ## The adapters
 
 An adapter connects the cases to one system under test. The contract of an adapter is `ADAPTER.md` of the suite. The runner has three adapters:

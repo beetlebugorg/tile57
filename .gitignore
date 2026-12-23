@@ -60,6 +60,8 @@ bindings/js/tile57-engine.wasm
 .fm-cache/
 _site/
 docs/docs/img/gen/
+# The pictures of the conformance checks (tools/check-pictures.tcl)
+docs/static/conformance/check/
 
 # The local IHO test data of the spec tests (docs/docs/guides/spec-tests.md)
 /spec-data/

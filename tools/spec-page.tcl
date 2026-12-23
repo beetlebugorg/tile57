@@ -53,6 +53,8 @@
 #                       instructions
 #             row rows  the place of a check in a table of values
 #             partly    1: the test program did not check each value
+#             picture   the name of its picture: check/NAME.webp. It comes
+#                       from pictures.txt (tools/check-pictures.tcl)
 #             history   [[RUN, RESULT], ...], RUN an index of runs: the
 #                       first run of the check and each change after it.
 #                       With no key: the same result since the first run
@@ -75,7 +77,7 @@ namespace eval page {
         run {date tile57 suite catalogue totals}
         rule {id spec part clause subject name asks}
         cause {id kind title text safety picture risk asks clause}
-        check {id rule title result cause why level row rows partly history}
+        check {id rule title result cause why level row rows partly history picture}
     }
     # The texts that a public string never has.
     variable private {
@@ -114,6 +116,8 @@ namespace eval page {
         pass {Pass &#10003;} fail {Fail &#10007;} purpose {"Different on purpose" &#8800;} untested {"Not tested" &#8211;}
     }
 }
+
+source [file join $page::home check-pictures.tcl]
 
 # ---- JSON: an object is a dict, an array is a list -----------------------
 
@@ -495,6 +499,12 @@ proc page::make {report dir args} {
         subjects [arr [lmap {i n a} $subjects {obj id [quote $i] name [quote $n] about [quote $a]}]] \
         specs [arr [lmap {i n a} $specs {obj id [quote $i] name [quote $n] about [quote $a]}]] \
         rules [arr $rules] causes [arr [lmap c [dict values $causes] {Causeobj $c}]] checks [arr $checks]]
+    # The pictures of pictures.txt, when they are of this commit.
+    set list [file join $dir pictures.txt]
+    if {[file exists $list]} {
+        set text [pictures::mark [read [file join $dir results.json]] [pictures::parse [read $list]]]
+        write [file join $dir results.json] [string trimright $text \n]
+    }
     page $dir
     return [check $dir]
 }
@@ -813,6 +823,7 @@ proc page::check {dir} {
         if {![regexp {^[0-9a-f]{8}$} [dict get $c id]] || [dict exists $seen [dict get $c id]]} {error "the ID \"[dict get $c id]\""}
         dict set seen [dict get $c id] 1
         if {[dict get $c result] ni $results} {error "the result \"[dict get $c result]\""}
+        if {![regexp {^([0-9a-f]{16})?$} [Get $c picture]]} {error "the picture \"[dict get $c picture]\""}
         if {[Get $c why other] ni {data unwritten level other}} {error "the reason \"[dict get $c why]\""}
         dict incr count [dict get $c result]
         dict incr count partly [Get $c partly 0]
