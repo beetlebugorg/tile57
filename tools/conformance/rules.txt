@@ -1,0 +1,319 @@
+# The rules of the conformance page, in our own words. One line for each
+# clause: clause | subject | name | what the rule asks.
+#
+# tools/spec-page.tcl reads this file. A line that starts with "==" names
+# the specification, the part, and the forms of the clause in the report
+# of the suite: the tool removes the first form that fits. A clause that
+# is not here gets the line of its longest prefix (3.3.4b, 3.3.4, 3.3),
+# and the tool prints its name.
+#
+# Write what the rule asks and never copy a sentence of a specification.
+# Read the clause before you change a line about a danger.
+
+== S-52 | Presentation Library | PresLib.
+8.5.1 | areas | Place of the symbols of an area | The symbols in the middle of an area are near its center, and a second symbol for a restriction is beside the first one.
+8.5.1.1 | areas | Symbol inside its area | The symbol of an area stays inside the area, also when the area has a bend or a hole.
+8.6.1 | areas | Plain and symbolized boundaries | The mariner selects plain limits of areas, or limits with symbols that tell the kind of area and its side.
+9.1 | text | Texts on the chart | A text shows only when its object shows, and it is over the other objects. The mariner can turn off a text and keep its object.
+10.1.10.1 | display | Zoom past the scale of the chart | The program tells the mariner that the display is larger than the scale of the chart. The overscale pattern is only for parts with data of a smaller scale.
+10.3.4.1 | display | Drawing order | An object of higher priority is over an object of lower priority. At the same priority, points are over lines, and lines are over areas.
+10.3.4.2 | display | Radar picture | Each object is over or under the radar picture, as its rule says.
+10.3.4.3 | display | Display categories | Each object is in Display Base, Standard Display, or Other Information. Display Base stays on the display at all times.
+10.3.4.4 | display | Switches of the mariner | The mariner has a switch for each selection of the rule, for example dangers in shallow water and the shallow water pattern.
+10.3.4.6 | display | Viewing groups | Each object is in a viewing group, so the mariner can turn groups of objects on and off.
+10.3.4.7 | display | Category of the safety contour | The safety contour goes to Display Base, and the other contours do not.
+10.4.1 | dates | Objects with dates | An object with dates or a season shows only inside its dates, unless the mariner asks for it. The mariner selects the date of the display, and the display says when this date is not today.
+10.4.1.1 | dates | Mark for dates | An object with dates has a mark that says so, when its dates are in the range that the mariner selects.
+10.4.2 | display | Smallest scale of an object | An object goes off the display at scales that are smaller than its smallest scale. The mariner can turn this off.
+10.5.7 | depths | Shallow water pattern | A faint pattern marks the water that is shallower than the safety contour, and the mariner has a switch for it.
+10.5.12 | depths | Alarm at the safety contour | The alarm of the safety contour is for water that is shallower than the safety contour. It is also for land, water with no survey, piers, pontoons, floating docks, and hulks. A rock, a wreck, or an obstruction has the check for dangers and not this alarm.
+10.6.1.1 | text | More information on an object | An object with a note, a document, or a picture has a mark, and the mariner has a switch for the mark.
+10.8 | text | Report on an object | The report on an object that the mariner selects has its names and its values in full.
+12 | buoys | Paper chart and simplified symbols | The mariner selects the symbols of the paper chart or the simplified symbols for buoys and beacons.
+13.2.1 | depths | Color of depth areas (DEPARE03) | The color of a depth area comes from its own depth. The line between safe and unsafe water is the safety contour, and it stays on the display at all times.
+13.2.2 | depths | Depth contours (DEPCNT03) | The safety contour stands out from the other depth contours, and an uncertain contour has dashes.
+13.2.3 | dangers | Danger with no depth (DEPVAL02) | A danger with no measured depth gets the depth of the water around it only when the chart says that it is always under water and is not shallower than that water. Else, and in water with no survey, it gets a careful value.
+13.2.4 | lights | Lights and their sectors (LIGHTS06) | A light has a flare, a ring, or colored sectors. The arc of a small sector moves out when a larger one covers it.
+13.2.5 | dangers | Obstructions and rocks (OBSTRN07) | An obstruction or a rock that is an isolated danger has the danger sign. Another one has a symbol that depends on its depth, its water level, and the safety depth.
+13.2.14 | depths | Shades of the water (SEABED01) | The mariner selects two or four shades of blue, and the limits between them.
+13.2.15 | depths | Figures of soundings (SNDFRM04) | A sounding of the safety depth or less is bold, and a deeper one is pale. An uncertain sounding has a mark.
+13.2.18 | buoys | Topmarks (TOPMAR01) | A buoy or a beacon has the topmark of its shape when the mariner selects paper chart symbols.
+13.2.19 | dangers | Isolated dangers (UDWHAZ05) | A wreck, a rock, or an obstruction that is not deeper than the safety contour and lies in safe water has a sign of its own. The sign stays on the display at all times and at each scale. A danger that shows above the water keeps its own symbol, and it stays on the display too. The mariner can ask for the sign on the dangers in shallow water.
+14.2 | display | Category of each kind of object | The table of the rule gives the category and the viewing group of each kind of object, so the mariner cannot turn off an object that must stay.
+14.4 | text | Text groups | A text that matters for safety, such as the height of a bridge, is important text. Names and descriptions are in other groups. The mariner has a switch for important text and a switch for other text.
+Chart 1 | display | Reference chart of the symbols | The display matches the reference chart of the Presentation Library.
+2.23 | display | Size of a symbol | A symbol has the size of the catalogue in millimeters, at each scale of the display.
+7.1.2 | display | Colors of the palettes | Each color has one value for day, one for dusk, and one for night.
+13.2.4 | lights | Lights (LIGHTS06) | A light has the flare, the sectors, and the text of its color, its limits, and its range.
+
+== S-52 | Main document |
+2.3.3 | display | Selection of the display | The selection of the symbols and the selection of the boundaries do not change each other.
+3.2.2 | depths | Safety contour, shades, and isolated dangers | The safety contour is the contour of the depth that the mariner selects. When the chart does not have it, the next deeper contour is the safety contour.
+
+== S-57 | Part 3, structure of the data | P3- | Part 3
+2.1 | data | Unknown values | A value that the chart maker does not know stays unknown, and the program does not make up a value.
+2.4 | text | Letters of a text | A name or a note keeps each letter, with its accents and in the letters of the country.
+3.2 | data | Positions | An object is at its position, in each quarter of the world.
+4.2.1 | data | Points, lines, and areas | The data keeps if an object is a point, a line, or an area, or has no position of its own.
+4.4 | data | Codes of the standard | A code that S-57 does not have does not become another code.
+4.5 | text | Names in the national language | A name in the national language keeps its letters.
+4.7.1 | data | Place of a point | A mark is at its position, and not beside it.
+4.7.2 | data | Place of a line | A line is where the chart has it, and at no other place.
+4.7.3 | data | Limits of an area | Water outside the limit of an area is not a part of the area.
+4.7.3.3 | data | Holes in an area | A hole in an area is not a part of the area.
+5.1.4.1 | depths | Groups of soundings | Each depth of a group of soundings has its own position and its own figure.
+6.2 | data | Links between objects | A link between two objects does not draw a mark of its own.
+6.3 | buoys | Parts of a buoy or a beacon | A buoy or a beacon and its parts, such as the topmark and the light, show one time each.
+2.3 | data | Codes of the classes | A code that S-57 does not have does not become another code.
+
+== S-57 | Appendix A, objects and attributes | AppA. | AppA
+1 | data | Object classes | An object keeps its class, its shape, and its note.
+2.1 | data | Attributes | A number, a list, and a text keep the value that the chart gives.
+INFORM | text | Notes (INFORM) | A long note is complete.
+OBJNAM | text | Names (OBJNAM) | A name on the display has its accents and its punctuation marks.
+DATSTA | dates | Start and end dates (DATSTA) | An object shows from its start date to its end date. When the chart gives only one date, the other end is open.
+PERSTA | dates | Seasons (PERSTA) | An object with a season shows in its season.
+PEREND | dates | End of a season (PEREND) | The data keeps the dates of a season as the chart gives them.
+TOPMAR | buoys | Topmarks (TOPMAR) | A topmark keeps its shape, and it goes away with its buoy.
+TOPSHP | buoys | Shape of a topmark (TOPSHP) | The data keeps the shape of a topmark.
+RTPBCN | buoys | Radar beacons (RTPBCN) | The data keeps the Morse letter and the range of a radar beacon.
+NEWOBJ | data | New objects (NEWOBJ) | The data keeps the name and the definition of a new kind of object.
+COMCHA | routes | Radio channels (COMCHA) | The data keeps each radio channel of a calling-in point.
+C_AGGR | routes | Route systems (C_AGGR) | The data keeps a route system as one group with its name.
+TSSLPT | routes | Traffic lanes (TSSLPT) | A position in a traffic lane gives the lane.
+
+== S-101 | Data Classification and Encoding Guide | DCEG-
+2.5.8 | text | Names in more than one language | An object with two names shows one name in the language that the mariner selects.
+30.1 | dangers | Careful depth of a danger | A danger with no known depth gets a careful depth from its kind and from the water around it.
+30.4 | dangers | Water around a danger | A danger has the depth of the water around it. Its sign depends on that depth.
+
+== S-64 | Test data sets | Unit
+1 | updates | Loading of the test charts | The program loads the official test charts of the IHO.
+2.1 | updates | Loading of charts | The program loads each chart of the set with each of its objects.
+2.1.1 | updates | Loading of charts | The program loads each chart of the set with each of its objects.
+2.2 | updates | Updates of a chart | An update changes, adds, and removes the objects that it names.
+2.2.2 | updates | Updates in sequence | Each update changes, adds, and removes the objects that it names.
+2.2.3 | updates | Update out of sequence | An update that does not come next in the sequence does not change the chart. The program tells the mariner that the chart is not up to date.
+2.2.4 | updates | Update of a newer edition | An update goes only on the edition of the chart that it is for. With an update of a newer edition, the program tells the mariner that the chart is not up to date.
+2.2.5 | updates | Update of an older edition | An update of an old edition does not change a newer one, and the program gives the reason.
+2.2.6 | updates | Chart that is issued again | A chart that is issued again has its earlier updates in it, and the next update goes on it.
+2.5 | updates | Encrypted charts | The program loads an encrypted chart only with a permit for this chart and a valid signature. It tells the mariner when the permit is too old, because the chart can be out of date.
+3.1 | display | Display categories | The display shows the objects of the category that the mariner selects.
+3.1.1 | display | Display Base | The objects of Display Base stay on the display at all times.
+3.1.2 | display | Standard Display | Standard Display shows its objects with the correct symbols.
+3.1.3 | display | Other Information | The other objects show when the mariner turns them on.
+3.1.4 | display | Switches of the Standard Display | Each switch turns on and off its own objects, and no other object.
+3.1.5 | display | Switches of Other Information | Each switch turns on and off its own objects, and no other object.
+3.1.6 | text | Switches of the texts | Each switch turns on and off its own texts, and no other text.
+3.2 | data | Unknown objects | An object that the program does not know shows with a question mark, and its data stays available.
+3.2.1 | data | Unknown objects on the display | An object that the program does not know shows with a question mark, and it does not go off the display.
+3.2.2 | data | Report on unknown objects | The data of an unknown object, or of an object with an unknown value, stays available.
+3.3 | display | Selections of the mariner | Each selection of the mariner changes the part of the display that it names.
+3.3.1 | buoys | Paper chart and simplified symbols | The mariner selects the symbols of the paper chart or the simplified symbols.
+3.3.2 | areas | Plain and symbolized boundaries | The mariner selects plain limits of areas, or limits with symbols.
+3.3.3 | dates | Objects with dates | An object with dates shows on the dates that it has, and a mark says that it has dates. The display says when the date that the mariner selects is not today.
+3.3.4 | depths | Safety contour | The safety contour follows the depth that the mariner selects, or is the next deeper contour of the chart.
+3.3.4c | dangers | Isolated dangers | A danger in safe water that is not deeper than the safety contour has the sign of an isolated danger. With the switch for dangers in shallow water on, a danger in shallow water has the sign too.
+3.3.4d | depths | Four shades of the water | Each depth area has the shade of its shallow limit.
+3.3.5 | depths | Safety depth | A sounding of the safety depth or less is bold, and a deeper one is pale.
+3.3.6 | depths | Shallow water pattern | The pattern is on the water that is shallower than the safety contour.
+3.3.7 | depths | Labels of depth contours | The labels with the depth of the depth contours are an option. The mariner can turn them on.
+3.3.8 | display | Day, dusk, and night colors | The display has colors for day, dusk, and night.
+3.3.9 | text | Mark for more information | An object with a note, a document, or a picture has a mark, and the mariner has a switch for it.
+3.3.10 | display | Smallest scale of an object | An object goes off the display at scales that are smaller than its smallest scale. The mariner can turn this off.
+3.3.11 | lights | Full length of light sectors | The lines of a light sector are short, or have the full range of the light when the mariner selects this.
+3.3.12 | text | National language | The mariner can select names and notes in the national language.
+3.4 | display | Limit of data that is not official | A line shows where data that is not official starts, and the program tells the mariner to use the official chart.
+3.5 | display | Area with no data | An area with no chart data has a color and a pattern of its own.
+3.6 | display | Drawing order | An object of higher priority is over an object of lower priority.
+3.6.5 | text | Texts over symbols | A text is over symbols, lines, and areas.
+3.6.9 | dangers | Order of dangers and depths | The drawings of depths, dangers, and restrictions have the order that their rules give.
+3.6.10 | areas | Symbol inside its area | The symbol of an area is inside the area, also when only a part of the area is on the display. It moves aside for the symbol of the ship.
+3.7 | display | Scale of the chart | The program tells the mariner when the display is larger than the scale of the chart, and when a chart with more detail is available. It shows where the scale of the data changes.
+3.7.7 | display | Smallest scale of an object | An object goes off the display at scales that are smaller than its smallest scale.
+3.8 | display | Objects of the mariner and tides | The mariner can add objects of their own. The height of the tide does not change the depths on the display.
+3.9 | display | Polar regions | A chart near a pole loads, and its objects are at their places.
+4 | display | Tools of the display | The display has the tools and the information that the standard names.
+4.4 | data | Information on an object | The program gives each object at a position with its values, also a value that it does not know.
+4.5 | display | Radar picture | Each kind of object is over or under the radar picture, as its rule says.
+5 | dangers | Dangers near a route | The program tells the mariner when a planned route is closer to a danger than the distance that the mariner sets. The test repeats this for many safety contours.
+6 | areas | Areas with special conditions | The program tells the mariner when a planned route is close to an area that is prohibited or has special conditions.
+7 | depths | Safety contour of the ship | The program tells the mariner when a planned route crosses the safety contour, or an object that counts as unsafe water, such as land.
+2.3 | updates | Changes by the mariner | The mariner can add a change to the chart by hand.
+2.4 | updates | Delivery of ready charts | The program can load charts that a distributor has converted.
+5.1 | dangers | Dangers and the safety contour | Each danger has the right sign for many safety contours, and each other object of the list shows its symbol.
+5.2 | dangers | Dangers on the overview chart | The dangers of the overview chart have the right sign too.
+6.1 | areas | Signs of areas with special conditions | Each area with a special condition has its symbol and its limit.
+7.1 | depths | Place of the safety contour | The safety contour is the edge between safe and unsafe water, for each depth that the mariner selects.
+7.2 | depths | Safety contour on the overview chart | The overview chart shows its land and its safety contour.
+8 | updates | Updates that change a danger | When an update changes the water at a danger, the sign of the danger changes with it.
+
+== S-57 | S-65 Annex B, conversion to S-101 | S-65
+4.7.11 | data | Vegetation | Mangroves are an obstruction for ships. Other plants are vegetation.
+
+== S-164 | Test data sets for S-101 | 
+DisplayCategories | display | Three levels of the display | Each object of the test charts is in the level of the display that its rule gives.
+SequentialUpdates | updates | Updates in order | Each update that follows the last one changes the chart.
+InvalidSequence | updates | Updates that do not fit | An update with a gap before it, or of another edition, leaves the chart as it was.
+SafetyContour | depths | Safety contour | The safety contour is the edge between safe and unsafe water, for each depth that the mariner selects.
+NavigationalHazards | dangers | Dangers and the safety contour | Each danger has the right sign for many safety contours.
+SpecialConditions | areas | Areas with special conditions | Each area with a special condition has its symbol and its limit.
+
+== S-101 | Portrayal Catalogue | 
+main | display | All objects | The name, the smallest scale, and the information mark of each object follow one common rule. When the rule of an object stops with an error, the object has a question mark.
+Class | data | Classes of S-57 in S-101 | Each kind of object of S-57 becomes the kind of S-101 that means the same, and so gets the correct symbol.
+S100Scripting | dates | Date marks | An object with dates follows its dates, and its date mark is over the object.
+DrawingPriority | routes | Drawing order of a traffic scheme | A separation line is over the limit of the scheme, and both are over the separation zone.
+RadarOverlay | display | Radar picture | With the radar picture on, most points and lines stay over it, and most areas with their limits stay under it. A virtual mark stays under it.
+NullInstruction | routes | Schemes with no drawing | A traffic scheme as one object has no drawing of its own, because its parts have one.
+SimpleLineStyle | routes | Dashed limits of route areas | The limit of each kind of route area has the line width of its rule.
+PlainBoundaries | areas | Boundaries at the start | Before the mariner selects anything, the limits of areas have the style that the catalogue names.
+AlertReference | routes | Alerts for a route | An area that a route should avoid has an alert for the check of the route.
+NavHazard | dangers | Alerts for dangers | An object that a ship can hit gives an alert for the check of the route.
+UDWHAZ05 | dangers | Isolated dangers | A danger that is not deeper than the safety contour and lies in safe water has the sign of an isolated danger. It has the sign too when the data does not give the depth of the water around it. A danger that shows above the water keeps its own symbol.
+WRECKS05 | dangers | Wrecks | A wreck that is an isolated danger has the danger sign. Another wreck has a symbol that depends on its depth, its kind, its water level, and the safety depth.
+OBSTRN07 | dangers | Obstructions and rocks | An obstruction or a rock that is an isolated danger has the danger sign. Another one has a symbol that depends on its depth, its water level, and the safety depth.
+UnderwaterAwashRock | dangers | Rocks | A rock is an isolated danger when it is not deeper than the safety contour and lies in safe water. Else it has the symbol of a rock, or its depth with dots around it when it is always under water and the chart gives the depth.
+Obstruction | dangers | Floating obstructions and ground tackle | A floating obstruction, a boom, or ground tackle has the symbol or the dashed limit of its kind.
+FoulGround | dangers | Foul ground | A ship can pass over foul ground. It is bad for an anchor, for fishing on the bottom, and for a ship that sits on the ground. It has a symbol of its own and no danger sign.
+QUAPNT02 | dangers | Uncertain position of a danger | A danger at an approximate or reported position has a mark that says so.
+Pile | dangers | Piles | A pile has its symbol.
+WaterTurbulence | dangers | Breakers and eddies | Breakers and other rough water have a symbol.
+DEPARE03 | depths | Depth areas and dredged areas | The color of a depth area comes from its own depth. The safety contour is the thick line where safe water ends, and it stays on the display at all times. A dredged area has a pattern and a limit.
+DepthArea | depths | Depth areas | A depth area has the shade of its depth. An area with no depth in the chart has the color of no data and a pattern of its own, and never the color of a depth.
+DredgedArea | depths | Dredged areas | A dredged area shows its depth as a text.
+DepthContour | depths | Depth contours | The mariner can turn off the depth contours. The safety contour is in a viewing group of its own, so it stays on the display.
+DEPCNT03 | depths | Depth contours | A depth contour is a thin line, and an uncertain contour has dashes.
+SAFCON01 | depths | Labels of depth contours | A depth contour has a label with its depth. The contour of a height that dries has no label.
+SEABED01 | depths | Shades of the water | Each range of depth has its shade, with two or with four shades.
+SNDFRM04 | depths | Figures of depths | A depth of the safety depth or less has bold figures, and a deeper one has pale figures. A small part of a meter is cut off, so the figures of a depth under water are never deeper than the depth.
+Sounding | depths | Soundings | The soundings have a viewing group of their own, so the mariner can turn them off.
+SOUNDG03 | depths | Groups of soundings | Each sounding of a group is bold or pale by its own depth.
+UnsurveyedArea | depths | Water with no survey | Water with no survey has the color and the pattern of no data, and never the color of a depth.
+QualityOfBathymetricData | depths | Quality of the survey | An area shows with stars how good its depth survey is. A zone shows when the safety contour is in its depth range.
+QualityOfNonBathymetricData | depths | Quality of positions | An area with a given accuracy of positions has a gray limit.
+QualityOfSurvey | depths | Limits of a survey | The limits of a survey do not show on the chart.
+DataCoverage | display | Coverage of a chart | The limit of the data of a chart does not show as an object.
+LightFlareAndDescription | lights | Flare and description of a light | A light has a flare in its color, and a text with its rhythm, height, and range.
+LightAllAround | lights | All-round lights | A light that shines in all directions has a text and a flare, or a ring when it is a major light. A flood light, a spotlight, or a strip light has a symbol of its own and no text with its rhythm.
+LightSectored | lights | Sector lights | A sector light shows the limits and the color of each sector. A sector where the light is faint or hidden has a dashed arc with no color. A light in one direction shows its line and its bearing when the chart gives them.
+LightAirObstruction | lights | Lights for aircraft | A light that warns aircraft has a flare and a text.
+LightFogDetector | lights | Fog detector lights | A fog detector light has a flare in its color.
+LITDSN02 | lights | Text of a light | The text of a light gives its rhythm, colors, period, height, and range in the correct order. It has only the parts that the chart gives.
+CardinalBuoy | buoys | Cardinal buoys | The safe water is on the side of the quarter of the buoy: north, east, south, or west. With simplified symbols, the symbol tells the quarter. With paper chart symbols, the topmark tells it, and the colors of some shapes do too.
+CardinalBeacon | buoys | Cardinal beacons | The safe water is on the side of the quarter of the beacon: north, east, south, or west. With simplified symbols, the symbol tells the quarter. With paper chart symbols, the topmark tells it, and the colors of some shapes do too.
+IsolatedDangerBuoy | buoys | Isolated danger buoys | A buoy over a danger with safe water around it has one simplified symbol. With paper chart symbols, it has the symbol of its shape, and some shapes are black and red when the chart gives these colors.
+IsolatedDangerBeacon | buoys | Isolated danger beacons | A beacon on a danger with safe water around it has one simplified symbol. With paper chart symbols, it has the symbol of its shape, and some shapes are black and red when the chart gives these colors.
+SafeWaterBuoy | buoys | Safe water buoys | A buoy with safe water around it has one simplified symbol. With paper chart symbols, it has the symbol of its shape, and some shapes are red and white when the chart gives these colors.
+SafeWaterBeacon | buoys | Safe water beacons | A beacon with safe water around it has a large or a small simplified symbol. With paper chart symbols, it has the symbol of its shape, and some shapes are red and white when the chart gives these colors.
+LateralBuoy | buoys | Channel buoys | A buoy at the side of a channel is red or green when the chart gives the color. With paper chart symbols, it has its own shape. With simplified symbols, it is a can or a cone, and a band of the other color does not show.
+LateralBeacon | buoys | Channel beacons | With simplified symbols, a beacon at the side of a channel is red or green when the chart gives the color. With paper chart symbols, it has the symbol of its shape, and only some shapes show the color.
+SpecialPurposeGeneralBuoy | buoys | Special purpose buoys | A buoy for a special purpose has the symbol of its shape. A simplified symbol is yellow. A paper chart symbol is yellow only when the chart gives this color.
+SpecialPurposeGeneralBeacon | buoys | Special purpose beacons | A beacon for a special purpose has a yellow simplified symbol. With paper chart symbols, it has the symbol of its shape, and only some shapes show the color.
+EmergencyWreckMarkingBuoy | buoys | Buoys on new wrecks | A buoy that marks a new wreck is blue and yellow, so that it stands out from each other buoy. A paper chart symbol has these colors only for a sphere, a pillar, and a spar. Each other shape has the general symbol of a buoy.
+InstallationBuoy | buoys | Loading buoys | A buoy for the loading of oil or gas has a paper chart symbol of its own. Its simplified symbol is the same as the one of a mooring buoy.
+MooringBuoy | buoys | Mooring buoys | A mooring buoy has a symbol that tells it from the buoys of a channel.
+TOPMAR02 | buoys | Topmarks | With paper chart symbols, a buoy or a beacon shows the topmark of its shape. With simplified symbols, it has no topmark.
+Daymark | buoys | Daymarks | A daymark shows its triangle, or a square board for each other shape.
+LightFloat | buoys | Light floats | A light float has its symbol and its name.
+LightVessel | buoys | Light vessels | A light vessel has its symbol and its name.
+VirtualAISAidToNavigation | buoys | Virtual marks | A mark that is only a radio signal has a symbol that tells it from a real mark.
+FogSignal | buoys | Fog signals | A fog signal has its symbol.
+Retroreflector | buoys | Reflectors for lamps | A retroreflector has its symbol.
+RadarReflector | buoys | Radar reflectors | A radar reflector has its symbol.
+RadarTransponderBeacon | buoys | Radar beacons | A radar beacon has its symbol.
+DistanceMark | buoys | Distance marks | The symbol tells a real distance mark from a point with no mark.
+AnchorageArea | areas | Anchorages | An anchorage has an anchor symbol. A mooring area for small craft looks different from an anchorage for ships.
+AnchorBerth | areas | Anchor berths | An anchor berth shows its symbol and its number.
+RestrictedArea | areas | Restricted areas | A restricted area shows its limit and the symbol of its restriction. A sea area with a special protection of nature has a sign of its own in the place of that symbol.
+RESARE04 | areas | Most important restriction | An area with more than one restriction shows the most important one, and a mark for the others.
+RESCSP03 | areas | Restrictions of other areas | An area of another kind with a restriction shows the symbol of the most important one.
+RESTRN01 | areas | Restrictions beside another symbol | An area keeps its own symbol and adds the symbol of its restriction.
+CautionArea | areas | Caution areas | A caution area shows its symbol and its limit.
+DumpingGround | areas | Dumping grounds | A dumping ground shows its symbol and its limit.
+MilitaryPracticeArea | areas | Military practice areas | A military practice area shows its symbol and its limit.
+MarineFarmCulture | areas | Marine farms | A marine farm shows its symbol and its limit.
+CargoTranshipmentArea | areas | Cargo transshipment areas | An area where ships move cargo shows its symbol and its limit.
+SeaplaneLandingArea | areas | Seaplane landing areas | A landing area for seaplanes shows its symbol and its limit.
+SubmarineTransitLane | areas | Submarine transit lanes | A lane for submarines shows its limit.
+TerritorialSeaArea | areas | Territorial sea | The limit of the territorial sea is a faint gray line.
+ContiguousZone | areas | Contiguous zone | The limit of a contiguous zone is a faint gray line.
+ExclusiveEconomicZone | areas | Exclusive economic zone | The limit of an exclusive economic zone is a faint gray line, and the zone does not cover the chart.
+ContinentalShelfArea | areas | Continental shelf | The limit of a continental shelf area has a display group of its own.
+FisheryZone | areas | Fishery zones | The limit of a fishery zone has a display group of its own.
+CustomZone | areas | Customs zones | The limit of a customs zone has a display group of its own.
+AdministrationArea | areas | Administration areas | The limit of an administration area is a gray line, plain or with symbols.
+StraightTerritorialSeaBaseline | areas | Baseline of the territorial sea | The baseline of the territorial sea is a faint gray line.
+PrecautionaryArea | routes | Precautionary areas | An area where ships must take care shows its symbol and its limit.
+TrafficSeparationSchemeLanePart | routes | Traffic lanes | A traffic lane shows an arrow in the direction of the traffic, or a caution sign when the chart does not give the direction.
+TrafficSeparationSchemeBoundary | routes | Limits of a traffic scheme | The outer limit of a traffic scheme is a dashed magenta line.
+SeparationZoneOrLine | routes | Separation zones and lines | A separation line is a wide band, and a separation zone is filled, so that it does not look like a lane.
+TrafficSeparationSchemeCrossing | routes | Crossings of traffic lanes | The crossing of a traffic scheme shows its pattern and its symbol.
+TrafficSeparationSchemeRoundabout | routes | Roundabouts | A roundabout of a traffic scheme shows its symbol.
+InshoreTrafficZone | routes | Inshore traffic zones | An inshore traffic zone shows its symbol and its limit.
+DeepWaterRoutePart | routes | Deep water routes | A deep water route shows the letters DW and an arrow. The symbol is a different one when the chart does not give the direction.
+DeepWaterRouteCentreline | routes | Center lines of deep water routes | The center line of a deep water route shows the direction of the traffic and its course.
+TwoWayRoutePart | routes | Two-way routes | A two-way route shows arrows for its traffic. A part with traffic in one direction has one arrow.
+RecommendedTrack | routes | Recommended tracks | A recommended track shows its direction, its course, and if fixed marks define it.
+RecommendedRouteCentreline | routes | Recommended routes | A recommended route shows its direction, its course, and if fixed marks define it.
+RecommendedTrafficLanePart | routes | Recommended directions of traffic | A recommended direction of traffic is an arrow, or a question mark when the chart does not give it.
+NavigationLine | routes | Leading and clearing lines | A navigation line is a thin dashed line. A clearing line or a transit line has its bearing as a text. A leading line of a recommended track has no bearing, because the track shows the course.
+RangeSystem | routes | Systems of range marks | The parts of a system show as they do alone.
+Fairway | routes | Fairways | A fairway with a known direction shows an arrow.
+FerryRoute | routes | Ferries | A ferry that moves freely has its own line, and a cable ferry has another one.
+ArchipelagicSeaLaneArea | routes | Archipelagic sea lanes | The limit of an archipelagic sea lane has a line of its own.
+ArchipelagicSeaLaneAxis | routes | Axis of an archipelagic sea lane | The axis of an archipelagic sea lane is a dashed magenta line.
+RadioCallingInPoint | routes | Radio calling-in points | A calling-in point shows the direction of the traffic that must report.
+PilotBoardingPlace | routes | Pilot boarding places | A pilot boarding place shows its symbol and its name.
+NauticalInformation | text | Mark for more information | An object with a note shows the information mark.
+Bridge | bridges | Bridges | A bridge is a line in Display Base.
+SpanFixed | bridges | Height of fixed bridges | A fixed bridge shows its height above the water as important text. It gives an alert when its height is not more than the safety height of the ship, or is not in the chart.
+SpanOpening | bridges | Height of opening bridges | A bridge that opens has a symbol of its own, and shows its height when it is closed and when it is open. It gives an alert when its closed height is not more than the safety height of the ship, or is not in the chart.
+PylonBridgeSupport | bridges | Piers of bridges | The tower or the pier of a bridge is in Display Base.
+CableOverhead | bridges | Cables over the water | A cable over the water shows its safe height, or its height when the chart has no safe height. A power cable with one of these heights, or one that shows well on radar, has a line of its own. Another power cable has the line of each other cable.
+CableSubmarine | bridges | Cables on the seabed | A telephone or data cable and a mooring cable have lines of their own. Each other cable on the seabed has one common line, also when the chart does not give its kind.
+CableArea | bridges | Cable areas | A cable area has its symbol and its limit.
+PipelineOverhead | bridges | Pipelines over the water | A pipeline over the water is a gray line in Display Base, with its height as important text when the chart gives it.
+PipelineSubmarineOnLand | bridges | Pipelines on the seabed | A pipeline for water, sewage, or air is a gray line. Each other pipeline is a magenta line, as for oil and gas, also when the chart does not give its product.
+SubmarinePipelineArea | bridges | Pipeline areas | The limit of an area with water pipes is gray. Each other pipeline area has a magenta limit, as for oil and gas, also when the chart does not give the product.
+Gate | bridges | Gates and locks | A gate shows the height and the width of its passage when the chart gives them. Its symbol tells a lock gate that ships can pass from each other gate.
+Coastline | coast | Coastline | The coastline is in Display Base, and it is over the depth areas.
+QUALIN02 | coast | Accuracy of the coastline | An uncertain coastline and a coast that shows well on radar have lines of their own.
+LandArea | coast | Land | Land shows at all times, also an islet that is one point on the chart.
+LandElevation | coast | Heights on land | A height at one point on land shows its value in full meters. A line of equal height has no text.
+Landmark | coast | Landmarks | Each kind of landmark has its symbol. A conspicuous one is black, and another one is brown.
+Building | coast | Buildings | A building shows its use, and if it is conspicuous.
+BuiltUpArea | coast | Towns | A town is a brown area with its name. A part of a town over the water is gray, and the water shows through it.
+SiloTank | coast | Silos and tanks | Each kind of silo or tank has its symbol.
+WindTurbine | coast | Wind turbines | A wind turbine has a symbol of its own. In the water it stays on the display at all times.
+ShorelineConstruction | coast | Piers and wharves | A pier or a wharf is in Display Base.
+SLCONS04 | coast | Lines of piers and wharves | The line of a pier or a wharf shows its kind, its state, and if its position is uncertain.
+Berth | coast | Berths | A berth shows its number.
+Dolphin | coast | Posts for mooring | Each kind of mooring post has its symbol, and a post gives an alert for the check of the route.
+FloatingDock | coast | Floating docks | A floating dock is in Display Base. As a line on the chart, it is thicker than a pontoon.
+Pontoon | coast | Pontoons | A floating structure covers the water with brown and is in Display Base.
+DryDock | coast | Dry docks | A dry dock is land with a coastline, and not water.
+LockBasin | coast | Locks | A lock is water inside the land, with its name and its width.
+Road | coast | Roads and railways | A road or a railway is a brown line.
+River | coast | Rivers | A river is a thin line or shallow water in the land.
+Canal | coast | Canals | A canal shows its name and its width. A canal area that is not in normal use, for example one that is not finished or is in ruins, has dashes.
+Lake | coast | Lakes | The shore of a lake is a thin line, and not a coastline.
+RadarStation | coast | Radar stations | A coast radar station has a symbol.
+SignalStationTraffic | coast | Traffic signal stations | A traffic signal station has its own symbol.
+SignalStationWarning | coast | Warning signal stations | A warning signal station has its own symbol.
+FishingFacility | seabed | Fishing stakes and nets | A fishing facility has the symbol or the line of its kind.
+OffshorePlatform | seabed | Offshore platforms | An offshore platform has its symbol in Display Base, with its name.
+OffshoreProductionArea | seabed | Offshore production areas | An offshore production area shows what it produces, for example wind power.
+SeabedArea | seabed | Kinds of seabed | The kind of seabed is a short text on the chart. An area of rock or coral that dries at low water has a pattern in place of the text.
+WeedKelp | seabed | Kelp | Kelp and seagrass have different symbols.
+Seagrass | seabed | Seagrass | An area of seagrass has its symbol and a faint gray limit.
+Spring | seabed | Springs | A spring on the seabed has its symbol.
+Sandwave | seabed | Sand waves | Sand waves have their symbol.
+CurrentNonGravitational | seabed | Currents | A current shows an arrow and its speed. With no known direction, it has a different symbol and no arrow.
+Dam | dangers | Dams and weirs | A dam or a weir has the line and the area of its kind, also when it is under water.
+DepthDiscontinuity | depths | Break between surveys | The line between two surveys that do not agree shows as a line.
+DepthNoBottomFound | depths | No bottom found | A depth at which nobody found the bottom has a sign of its own.
+DiscolouredWater | dangers | Discolored water | Water with another color can lie over a shoal. It has a sign of its own.
+HighConfidenceDepthArea | depths | Swept areas | A swept area shows the depth to which it is clear.
+Line styles | display | Line styles | A line has the color and the rhythm of dashes that the catalogue gives.
+Wreck | dangers | Wrecks | A wreck shows as a wreck or as foul ground, by its kind.

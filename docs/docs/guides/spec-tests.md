@@ -65,6 +65,18 @@ A case file does not load when the runner cannot read it, or when its script giv
 
 Each entry of `suites` has the counts of one suite: `pass`, `fail`, `skip`, `na`, and `unchecked` (the passes with an unchecked field).
 
+## The pages of the results
+
+The site has the results as pages: a summary, pictures of real charts, and a list of all checks. One script makes them from the JSON report:
+
+```sh
+zig build spec -- --json > report.json
+tclsh tools/spec-page.tcl make report.json docs/static/conformance \
+    -commit HEAD -suite SUITE_COMMIT -date YYYY-MM-DD
+```
+
+The pages show no test and no chart of the suite. The top of `tools/spec-page.tcl` has the format of `results.json`. When a new check fails, write its reason in `tools/conformance/notes.json`, and run the script again. The script prints each clause that `tools/conformance/rules.txt` does not have.
+
 ## The adapters
 
 An adapter connects the cases to one system under test. The contract of an adapter is `ADAPTER.md` of the suite. The runner has three adapters:

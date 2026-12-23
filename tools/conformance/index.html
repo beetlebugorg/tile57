@@ -1,0 +1,84 @@
+<!doctype html>
+<!-- Copyright (c) 2026 Jeremy Collins. SPDX-License-Identifier: MIT
+     tools/spec-page.tcl makes this page from tools/conformance/index.html
+     and the results. Change the template, and run the tool. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Conformance results · tile57</title>
+<meta name="description" content="What tile57 draws as the IHO chart specifications ask, and what it does not.">
+<link rel="icon" href="data:,">
+<script>try{var t=localStorage.getItem("beetlebug-theme");if(t=="light"||t=="dark")document.documentElement.dataset.theme=t}catch(e){}</script>
+<link rel="stylesheet" href="conformance.css">
+<script src="theme.js" defer></script>
+</head>
+<body>
+{{top}}
+<main class="wrap" id="main">
+<h1>Does tile57 draw the chart right?</h1>
+<p class="lead">{{lead}}</p>
+{{totalbar}}
+<div class="counts big">{{totals}}</div>
+<p>{{run}}</p>
+<p class="warn"><b>Not for navigation.</b> tile57 is in development, and the list below shows faults that can put a ship in danger. The checks are our own tests. They are not a certification by the IHO, the organization that writes the standards of electronic charts.</p>
+
+<section aria-labelledby="safety">
+<h2 id="safety">What fails and matters for safety</h2>
+<ul class="safety">
+{{safety}}
+</ul>
+<p>{{causes}} <a href="checks.html?result=fail">Show each check that fails</a></p>
+</section>
+
+<section aria-labelledby="subjects">
+<h2 id="subjects">Results by subject</h2>
+<p>Each number opens the list of its checks.</p>
+<ul class="grid">
+{{subjects}}
+</ul>
+</section>
+
+<section aria-labelledby="look">
+<h2 id="look">See it on a chart</h2>
+<ul class="cards">
+{{cards}}
+</ul>
+<p><a href="pictures.html">All pictures: {{goodcount}} places that are right, {{failcount}} that are wrong, and {{donecount}} that are fixed</a></p>
+</section>
+
+<section aria-labelledby="purpose">
+<h2 id="purpose">Different on purpose</h2>
+<p>These are decisions of the project. A check of such a rule is not a pass and not a fault.</p>
+<ul class="purpose">
+{{purpose}}
+</ul>
+</section>
+
+<section aria-labelledby="specs">
+<h2 id="specs">Results by specification</h2>
+<ul class="grid two">
+{{specs}}
+</ul>
+<p>The clauses with checks are a part of each specification, and not all of it. {{pixels}}</p>
+</section>
+
+<section aria-labelledby="words">
+<h2 id="words">What the results mean</h2>
+<dl class="words">
+<dt><span class="st pass"><span aria-hidden="true">&#10003;</span> Pass</span></dt><dd>tile57 does what the check asks.</dd>
+<dt><span class="st fail"><span aria-hidden="true">&#10007;</span> Fail</span></dt><dd>tile57 does something else, or the test program cannot see what tile57 does. The page of the check says which one, when it is known.</dd>
+<dt><span class="st purpose"><span aria-hidden="true">&#8800;</span> Different on purpose</span></dt><dd>tile57 does something else because the project decided so.</dd>
+<dt><span class="st untested"><span aria-hidden="true">&#8211;</span> Not tested</span></dt><dd>The check did not run. This is not a pass.</dd>
+</dl>
+<p>The test suite is private, so these pages show only its results. The data is one file with a written format: <a href="results.json">results.json</a>, <a href="https://github.com/beetlebugorg/tile57/blob/main/tools/spec-page.tcl">format</a>.</p>
+</section>
+
+<section aria-labelledby="runs">
+<h2 id="runs">Earlier runs</h2>
+{{history}}
+</section>
+</main>
+<footer><div class="wrap">Not for navigation. tile57 · <a href="../">Documentation</a> · <a href="https://github.com/beetlebugorg/tile57">Source code</a></div></footer>
+</body>
+</html>

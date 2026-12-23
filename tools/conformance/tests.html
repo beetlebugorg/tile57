@@ -1,0 +1,97 @@
+<!doctype html>
+<!-- Copyright (c) 2026 Jeremy Collins. SPDX-License-Identifier: MIT
+     tools/spec-page.tcl makes this page from tools/conformance/tests.html
+     and the results. Change the template, and run the tool. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>How we test · tile57</title>
+<meta name="description" content="How tile57 checks that it draws nautical charts right: each rule of the standards becomes a question, and the answer is a chart.">
+<link rel="icon" href="data:,">
+<script>try{var t=localStorage.getItem("beetlebug-theme");if(t=="light"||t=="dark")document.documentElement.dataset.theme=t}catch(e){}</script>
+<link rel="stylesheet" href="conformance.css">
+<script src="theme.js" defer></script>
+<script src="try.js" defer></script>
+</head>
+<body>
+{{top}}
+<main class="wrap" id="main">
+<h1>{{all}} questions, one chart</h1>
+<p class="lead">A chart on a screen isn't a picture. It's data and thousands of rules that say how to draw it. When one rule goes wrong, a wreck can be missing, and nobody sees that something is missing. So we ask about the rules, one by one.</p>
+{{hero}}
+<p>Big Pine Shoal in the Florida Keys, on a public NOAA chart. The danger lies partly in safe water. tile57 used to look at only one of the two depths, so the warning sign was missing. Now a test asks for it, and if the sign ever goes missing again, these pages turn red.</p>
+
+<section aria-labelledby="try">
+<h2 id="try">Try one yourself</h2>
+<div class="try">
+<svg id="sea" viewBox="0 0 600 300" role="img" aria-labelledby="sea-text">
+<title id="sea-text">A small chart: water of 5 m on the left, water of 20 m on the right, and a danger at 2 m that lies over both.</title>
+<rect id="west" width="300" height="300"/><rect id="east" x="300" width="300" height="300"/>
+<path id="edge" d="M300 0V300"/>
+<text x="24" y="40">5 m</text><text x="576" y="40" text-anchor="end">20 m</text>
+<path class="danger" d="M200 170H400"/>
+<g id="sign" transform="translate(300 170)"><circle r="20"/><path d="M-9 -9 9 9M9 -9 -9 9"/></g>
+<text x="300" y="222" text-anchor="middle">a danger, 2 m below the surface</text>
+</svg>
+<div>
+<p><b>The rule.</b> A danger gets the warning sign when a ship could sail near it. When it lies over several depths, the deepest one decides.</p>
+<label for="contour">My ship needs <output id="metres" for="contour">10</output> m of water</label>
+<input type="range" id="contour" min="3" max="30" value="10">
+<p id="answer" aria-live="polite"><b>The sign must be there.</b> The water on the right is 20 m deep, so your ship can come close.</p>
+</div>
+</div>
+<p>One test sets a value like this one, asks tile57 to draw, and looks for the sign. The next test sets a value where the sign must <em>not</em> be there. A tool that always shows the sign would pass only one of the two.</p>
+</section>
+
+<section aria-labelledby="ways">
+<h2 id="ways">Three ways to look</h2>
+<ul class="grid">
+<li><h3>What did it read?</h3><p>Did each object of the chart arrive, with its place and its values? {{n-data}} tests.</p></li>
+<li><h3>What did it choose?</h3><p>Which sign, line, color, and text does it pick for each object? {{n-drawing}} tests.</p></li>
+<li><h3>What is on the picture?</h3><p>The finished chart, dot by dot. {{n-pixels}} tests so far, and this is where we add the most.</p></li>
+</ul>
+<p>Why all three? One day all of our tests about a kind of danger passed. The sign was there, tile57 said, and that was true. It stood at the wrong end of a line, 500 meters from its place. Only the picture showed it.</p>
+</section>
+
+<section aria-labelledby="examples">
+<h2 id="examples">What the tests found</h2>
+{{examples}}
+<p><a href="pictures.html">See all the pictures</a></p>
+</section>
+
+<section aria-labelledby="fair">
+<h2 id="fair">How we keep ourselves honest</h2>
+<ul class="grid two">
+<li><h3>A test must be able to fail</h3><p>Before a test counts, we break the chart or the rule on purpose and watch it turn red. A test that can't fail proves nothing.</p></li>
+<li><h3>A test works for any engine</h3><p>No test uses a command of tile57. Any chart engine could answer them.</p></li>
+<li><h3>Failures are public</h3><p>Each run is on these pages with everything that fails, the faults that matter for safety first.</p></li>
+<li><h3>A choice is not a fault, but we say so</h3><p>In a few places tile57 differs from a standard on purpose. The <a href="./#purpose">summary</a> has each one, with the reason.</p></li>
+</ul>
+</section>
+
+<section aria-labelledby="sources">
+<h2 id="sources">Where the questions come from</h2>
+<ul class="grid two">
+{{specs}}
+</ul>
+</section>
+
+<section aria-labelledby="tools">
+<h2 id="tools">The tools</h2>
+<div class="tools">
+<figure><a href="checks.html"><img src="img/tool-checks.webp" alt="The list of all checks with a search field, filters, and one line for each rule." width="1400" height="900" loading="lazy" decoding="async"></a><figcaption><b><a href="checks.html">The list of checks.</a></b> Search for a wreck, a bridge, or a clause, and see the result and its history.</figcaption></figure>
+<figure><a href="../symbology/"><img src="img/tool-inspector.webp" alt="The Inspector with a chart of Dana Point, California. A light is selected, and a table shows the rules that drew it." width="1400" height="900" loading="lazy" decoding="async"></a><figcaption><b><a href="../symbology/">The Inspector.</a></b> Click anything on a real chart, and see the rule that drew it.</figcaption></figure>
+</div>
+</section>
+
+<section aria-labelledby="limits">
+<h2 id="limits">What the tests don't say</h2>
+<p class="warn"><b>Not for navigation.</b> These are our own tests. They are no certification by the IHO, the organization that writes the standards of electronic charts, and an engine that passes them all is still not approved for a ship.</p>
+<p>The results are public, and the test files are not: some of them need official test charts that we may use but not pass on. The pictures on these pages come from public NOAA charts.</p>
+<p><a href="./">See how tile57 does today</a></p>
+</section>
+</main>
+<footer><div class="wrap">Not for navigation. tile57 · <a href="../">Documentation</a> · <a href="https://github.com/beetlebugorg/tile57">Source code</a></div></footer>
+</body>
+</html>

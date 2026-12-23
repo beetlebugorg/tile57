@@ -1,0 +1,46 @@
+<!doctype html>
+<!-- Copyright (c) 2026 Jeremy Collins. SPDX-License-Identifier: MIT
+     tools/spec-page.tcl makes this page from tools/conformance/pictures.html
+     and the results. Change the template, and run the tool. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pictures of the results · tile57</title>
+<meta name="description" content="Real charts drawn by tile57: what is right, and what is wrong.">
+<link rel="icon" href="data:,">
+<script>try{var t=localStorage.getItem("beetlebug-theme");if(t=="light"||t=="dark")document.documentElement.dataset.theme=t}catch(e){}</script>
+<link rel="stylesheet" href="conformance.css">
+<script src="theme.js" defer></script>
+</head>
+<body>
+{{top}}
+<main class="wrap" id="main">
+<h1>What it looks like on a real chart</h1>
+<p>Each picture is a real place, drawn by tile57 with no change by hand. The charts are electronic navigational charts of NOAA (United States), which are in the public domain. A picture shows the same rule as some checks, and it is not the test: the test suite and its charts are private. A black ring shows where to look, and is not a part of the chart.</p>
+<p class="warn"><b>Not for navigation.</b></p>
+<nav class="toc" aria-label="The pictures">
+<div><h2><a href="#right">What is right</a></h2><ul>{{goodnav}}</ul></div>
+<div><h2><a href="#fixed">What is fixed</a></h2><ul>{{donenav}}</ul></div>
+<div><h2><a href="#wrong">What is wrong</a></h2><ul>{{failnav}}</ul></div>
+</nav>
+<h2 id="right">What is right</h2>
+{{good}}
+<h2 id="fixed">What is fixed</h2>
+<p>These faults were on this page or in the known limitations, and the main branch has the fix now. Each pair shows one place with the same settings.</p>
+{{done}}
+<h2 id="wrong">What is wrong</h2>
+<p>Each pair shows one place with the same settings. The left picture is what tile57 draws now (commit <a href="https://github.com/beetlebugorg/tile57/commit/{{before}}"><code>{{before}}</code></a>). The right picture is what it must draw: a picture of the program with the fix, and not a drawing by hand. {{fixed}}</p>
+{{fail}}
+<h3 class="group">Faults with no picture</h3>
+<p>These causes are faults of tile57 too. A real chart cannot show them, or the picture does not change.</p>
+<ul class="bare">
+{{bare}}</ul>
+<h3 class="group">Failures that are not faults of the chart</h3>
+<p>These checks fail because of the test program, or the cause is not decided.</p>
+<ul class="bare">
+{{other}}</ul>
+</main>
+<footer><div class="wrap">Not for navigation. tile57 · <a href="../">Documentation</a> · <a href="https://github.com/beetlebugorg/tile57">Source code</a></div></footer>
+</body>
+</html>

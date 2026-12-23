@@ -1,0 +1,155 @@
+# Copyright (c) 2026 Jeremy Collins
+# SPDX-License-Identifier: MIT
+#
+# The test of tools/spec-page.tcl. It gives the tool a report with each
+# private field, and an unknown field, and looks for each private value in
+# the output. Then it checks the results, the history, and the numbers of
+# the pages. The names and the values are not from the spec suite.
+#
+#   tclsh tools/spec/test/spec-page-test.tcl
+
+set root [file normalize [file join [file dirname [info script]] .. .. ..]]
+source [file join $root tools spec-page.tcl]
+
+set bad 0
+proc is {what got want} {
+    if {$got eq $want} return
+    puts "FAIL $what: got \"$got\", want \"$want\""
+    incr ::bad
+}
+
+set close [file tempfile tmp]
+close $close
+file delete $tmp
+file mkdir $tmp
+set dir [file join $tmp out]
+file mkdir $dir
+
+proc entry {title status args} {
+    set d [dict create file "\"SECRETFILE.tcl\"" suite {"S-101PC"} clause {"RULE01"} title [page::quote $title] \
+        status "\"$status\"" message {"SECRETMESSAGE at SECRETLINE"} id [page::quote SECRETID-$title] area {"SECRETAREA"} \
+        level {"portrayal"} source {["SECRETSOURCE"]} requires {["SECRETREQ"]} cell {"SECRETCELL.000"} \
+        at {[-76.123456, 38.654321]} scale 98765 mariner {{"SECRETSETTING": 7}} ms 1.25 unchecked {[]} \
+        later {{"code": "SECRETCODE"}}]
+    dict for {k v} $args {dict set d $k $v}
+    return "{[join [lmap {k v} $d {string cat "\"$k\": $v"}] ,]}"
+}
+proc report {args} {
+    page::write [file join $::tmp report.json] "{\"results\": \[[join $args ,]\], \"suites\": {\"S-101PC\": {\"SECRETSUITE\": 1}}, \"failed\": 1, \"SECRETTOP\": 1}"
+}
+proc make {args} {
+    list [catch {page::make [file join $::tmp report.json] $::dir -commit HEAD -suite 0123abc -date 2026-01-02 {*}$args} out] $out
+}
+proc put {name text} {page::write [file join $::tmp conformance $name] $text}
+proc notes {text} {put notes.json $text}
+proc results {} {page::parse [page::read [file join $::dir results.json]]}
+
+# The texts of the test, with the templates of the page.
+file mkdir [file join $tmp conformance]
+foreach f {top index pictures checks tests} {file copy [file join $root tools conformance $f.html] [file join $tmp conformance]}
+set page::home $tmp
+put rules.txt "== S-101 | Portrayal Catalogue |\nRULE01 | dangers | Rocks | A rock shows.\n== S-52 | Presentation Library | PresLib.\n13.2 | depths | Depths | A depth shows.\n13.2.1 | depths | Areas | An area shows."
+put causes.txt "safety rock |\npurpose keep | S-52 13.2 | A title | The rule | tile57 keeps it. | A reason"
+notes "{}"
+set cause {{"id": "rock", "title": "No rock", "risk": "Danger.", "look": "A rock.", "reasons": ["Fault of tile57: a rock is missing."], "found": "", "cell": "US5XX1XX", "scale": 12000, "place": "A bay", "setting": "None.", "rule": "R", "fix": "F", "size": [960, 720], "rings": [[1, 2, 3]], "before": "img/a.webp", "alt_before": "A", "after": "img/b.webp", "alt_after": "B"}}
+page::write [file join $dir failures.json] "{\"format\": 1, \"before\": \"abc\", \"fixed\": \"No.\", \"groups\": \[{\"title\": \"G\", \"causes\": \[$cause\]}\], \"bare\": \[\], \"other\": \[\]}"
+page::write [file join $dir successes.json] {{"format": 1, "pictures": [{"id": "good", "subject": "dangers", "title": "A <rock>", "asks": "A", "draws": "D", "place": "P", "setting": "S", "cell": "US5XX1XX", "scale": 12000, "rules": ["S-101 RULE01"], "size": [960, 720], "rings": [], "shots": [{"src": "img/c.webp", "caption": "C", "alt": "X"}]}]}}
+
+# ---- no private text -----------------------------------------------------
+set first [list [entry "A \"quoted\" title" pass] \
+    [entry "A weak pass" pass unchecked {["SECRETUNCHECKED"]}] \
+    [entry "A table (depth=SECRETROW1, level=2)" fail] \
+    [entry "A table (depth=SECRETROW2, level=3)" pass] \
+    [entry "No data" skip message {"needs SECRETPATH/x"}] [entry "No level" na message {"the adapter does not answer SECRETLEVEL"}] \
+    [entry "Not written" skip message {"placeholder: SECRETPLAN"}] [entry "Another" skip] \
+    [entry "On purpose" fail] [entry "In a picture" pass level {"pixels"}]]
+report {*}$first
+notes {{"S-101PC | RULE01 | A table, case 1 of 2": "Fault of tile57: a rock is missing.", "S-101PC | RULE01 | On purpose": "On purpose: keep"}}
+is "make" [make] {0 {spec-page: 10 checks, pass 4 fail 1 purpose 1 untested 4 partly 1}}
+foreach f {results.json index.html pictures.html checks.html} {
+    set text [page::read [file join $dir $f]]
+    foreach word {SECRET 76.123 38.654 98765 "\"mariner\"" "\"message\"" unchecked "\"source\"" "\"requires\"" "\"later\""} {
+        is "$f has no $word" [string first $word $text] -1
+    }
+}
+
+# ---- the data ------------------------------------------------------------
+set d [results]
+set c [dict get $d checks]
+is "the title" [dict get [lindex $c 0] title] "A \"quoted\" title"
+is "the weak pass" [dict get [lindex $c 1] partly] 1
+is "the row" [dict remove [lindex $c 2] id] {rule 0 title {A table} result fail cause 1 row 1 rows 2}
+is "the reasons" [lmap r [lrange $c 4 7] {dict get $r why}] {data level unwritten other}
+is "the decision" [dict get [lindex $c 8] result] purpose
+is "the level" [dict get [lindex $c 9] level] pixels
+is "the cause" [lrange [lindex [dict get $d causes] 1] 0 5] {id rock kind fault title {No rock}}
+is "no history in the first run" [llength [lsearch -all $c *history*]] 0
+is "the suite" [dict get [lindex [dict get $d runs] 0] suite commit] 0123abc
+set id [dict get [lindex $c 2] id]
+is "find" [string match "*SECRETROW1*" [page::find $id [file join $tmp report.json]]] 1
+
+# ---- the pages -----------------------------------------------------------
+set text [page::read [file join $dir index.html]]
+foreach s {"<b>4 of 10</b> checks pass. 1 fail, 1 are different on purpose, and 4 did not run." "checks.html?subject=dangers&amp;result=fail" "pictures.html#rock" "1 check looks at the finished picture"} {
+    is "the summary has $s" [expr {[string first $s $text] >= 0}] 1
+}
+is "a title is text" [expr {[string first "A &lt;rock&gt;" [page::read [file join $dir pictures.html]]] >= 0}] 1
+page::write [file join $dir index.html] [string map {"4 of 10" "9 of 10"} [string trimright $text \n]]
+is "check finds a number that a person typed" [catch {page::check $dir}] 1
+
+# ---- a second run: the same IDs, and the history -------------------------
+report [entry "A table (depth=SECRETROW1, level=2)" pass] [entry "A weak pass" pass] [entry "New" pass]
+is "the second run" [make -date 2026-01-03] [list 0 "spec-page: 3 checks, pass 3 fail 0 purpose 0 untested 0 partly 0\nnotes of notes.json that are for no check of the report: 2"]
+set d [results]
+set c [dict get $d checks]
+is "the ID stays" [dict get [lindex $c 0] id] $id
+is "the change" [dict get [lindex $c 0] history] {{0 fail} {1 pass}}
+is "no change" [dict exists [lindex $c 1] history] 0
+is "a new check" [dict get [lindex $c 2] history] {{1 pass}}
+is "a failure that is fixed is not on the summary" [string first pictures.html#rock [lindex [split [page::read [file join $dir index.html]] \n] 40]] -1
+set again [page::read [file join $dir results.json]]
+make -date 2026-01-03
+is "the same run again changes nothing" [page::read [file join $dir results.json]] $again
+
+# ---- a cause with a fix --------------------------------------------------
+set file [file join $dir failures.json]
+set before [page::read $file]
+page::write $file [string map {{"fix": "F",} {"fix": "F", "done": ["abc1234"],}} $before]
+make -date 2026-01-03
+set html [page::read [file join $dir pictures.html]]
+is "it is in the part of the fixed ones" [regexp {id="fixed".*id="rock".*id="wrong"} $html] 1
+is "with its commit" [regexp {commit/abc1234} $html] 1
+is "and the picture of today is the one with the fix" [regexp {What it draws now</figcaption>} $html] 1
+is "and not on the summary" [string first pictures.html#rock [page::read [file join $dir index.html]]] -1
+page::write $file $before
+make -date 2026-01-03
+
+# ---- the rules -----------------------------------------------------------
+set parts [page::loadRules]
+set page::missing {}
+is "a named part" [page::rule $parts S-52 PresLib.13.2.1] {S-52 {Presentation Library} 13.2.1 depths Areas {An area shows.}}
+is "a shorter clause" [lrange [page::rule $parts S-52 13.2.4b] 0 4] {S-52 {Presentation Library} 13.2.4b depths Depths}
+is "13.21 is not 13.2" [lindex [page::rule $parts S-52 13.21] 4] {Clause 13.21}
+
+# ---- what stops the tool -------------------------------------------------
+foreach t {"The chart US5XX1XX" "The file a.000" "At -76.123456" "In cells/x" "See x.tcl" "With depth=2 here" "At 38 N"} {
+    report [entry $t pass]
+    is "the title \"$t\"" [lindex [make] 0] 1
+}
+report [entry "A case" fail]
+notes {{"S-101PC | RULE01 | A case": "The chart US5XX1XX is wrong."}}
+is "a private note" [lindex [make] 0] 1
+notes {{"S-101PC | RULE01 | A case": "On purpose: nothing"}}
+notes {{"S-101PC | RULE01 | A case (depth=2)": "Text."}}
+is "a note with an input value" [lindex [make] 0] 1
+notes {{"S-101PC | RULE01 | A case": "On purpose: nothing"}}
+is "a decision that is not written" [lindex [make] 0] 1
+notes "{}"
+is "a failure with no note" [make] [list 0 "spec-page: 1 checks, pass 0 fail 1 purpose 0 untested 0 partly 0\nfailed checks with no note in notes.json: 1"]
+set text [string trimright [page::read [file join $dir results.json]] \n]
+page::write [file join $dir results.json] [string map {{"result"} {"message": "x", "result"}} $text]
+is "check finds a private key" [catch {page::check $dir}] 1
+
+file delete -force $tmp
+if {$bad} {puts "$bad failed"; exit 1}
+puts ok
