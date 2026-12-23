@@ -62,7 +62,7 @@ report, _ := tile57.SourceReports("/enc/ENC_ROOT")
 - **Charts (a baked archive: metadata + query)** — `Open` (path, mmap'd),
   `OpenBytes`; `Source.Info`, `Meta`, `Scamin`, `Coverage`, `Close`.
 - **S-57 source readers (handle-free)** — `Charts` (per-chart metadata of a .000 or
-  ENC_ROOT), `Features` / `FeaturesBytes` (GeoJSON extraction), `CatalogEntries`
+  ENC_ROOT), `Features` / `FeaturesReport` / `FeaturesBytes` (GeoJSON extraction), `CatalogEntries`
   (CATALOG.031 decode).
 - **Bake** — `BakeChart` (one chart → PMTiles bytes), `BakeTree` (an ENC_ROOT → per-chart
   archives), `BakeAssets` (portrayal assets in memory).

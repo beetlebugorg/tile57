@@ -16,7 +16,8 @@ function lacking(report) {
   if (src.cancelled) return "the producer withdrew the chart";
   const u = src.unused.find((x) => x.reason !== "in_base");
   if (u) return `${u.file}: ${u.text}`;
-  return src.missingRecords ? `the file is cut: ${src.missingRecords} records are missing` : "";
+  if (src.missingRecords) return `the file is cut: ${src.missingRecords} records are missing`;
+  return src.looked ? "" : "nothing looked for updates";
 }
 
 export class ChartImporter {

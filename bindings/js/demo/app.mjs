@@ -229,7 +229,7 @@ async function importFiles(files) {
   });
   progress(0, -1);
   if (failed.length) toast(failed.slice(0, 2).join("; ") + (failed.length > 2 ? ` (+${failed.length - 2} more)` : ""), true);
-  else if (warned.length) toast(warned.slice(0, 2).join("; ") + (warned.length > 2 ? ` (+${warned.length - 2} more)` : ""), true);
+  if (warned.length) toast(warned.slice(0, 2).join("; ") + (warned.length > 2 ? ` (+${warned.length - 2} more)` : ""), true);
   if (skipped) sub(`${skipped} chart${skipped > 1 ? "s" : ""} already in the library`);
   if (!added.length) { hud(); return; }
   fitTo(added);

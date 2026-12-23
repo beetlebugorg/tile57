@@ -232,6 +232,13 @@ test "tile57_enc_report and tile57_chart_report name an update that is not used"
     try testing.expect(std.mem.indexOf(u8, out[0..n], "\"file\":\"TS5TEST1.001\",\"update\":1,\"reason\":\"missing\"") != null);
     c.tile57_free(out);
 
+    // No feature of the class, and an update is missing: the result is empty and
+    // says so. NULL would read as "there is none".
+    try eq(c.TILE57_OK, c.tile57_enc_features(path, "WRECKS", &out, &n, &e));
+    try testing.expect(out != null);
+    try testing.expect(std.mem.indexOf(u8, out[0..n], "\"features\":[],\"report\":{\"complete\":false") != null);
+    c.tile57_free(out);
+
     // The archive of the bake says the same.
     try eq(c.TILE57_OK, c.tile57_bake_chart_bytes(path, &out, &n, &e));
     var chart: ?*c.tile57_chart = null;
