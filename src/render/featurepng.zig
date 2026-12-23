@@ -18,9 +18,10 @@ const objl_soundg: u16 = 129;
 
 /// The largest side of a picture, in device px.
 pub const MAX_PX: u32 = 4096;
-/// The largest pixel ratio. At this ratio each fill pattern of the catalogue
-/// is below the cell cap of the symbol store.
-pub const MAX_PIXEL_RATIO: f64 = 4;
+/// The largest pixel ratio. Up to 4, each fill pattern of the catalogue is
+/// below the cell cap of the symbol store. Above 4, a pattern with a large
+/// cell is left out, so a caller goes above 4 only for symbols and lines.
+pub const MAX_PIXEL_RATIO: f64 = 12;
 
 /// How `png` draws the features.
 pub const Params = struct {

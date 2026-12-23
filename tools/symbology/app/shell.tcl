@@ -40,6 +40,8 @@ namespace eval symbology::shell {
     variable themechoice system
     # The share of the detail pane at the first start, and its limits.
     variable split 0.62
+    # The Lab has a share of its own: its list is short, and its picture large.
+    variable labsplit 0.78
     variable minbrowse 280
     variable mindetail 440
     # The text of the last engine call and its time.
@@ -427,6 +429,7 @@ proc symbology::shell::TabChanged {key tab} {
     }
     # The search has no list in the Inspector.
     ztk::class .hdr.search [expr {$tab eq "inspector" ? "add" : "remove"}] gone
+    SplitTab $tab
     ShowPanes
     ShowDrawer
 }
@@ -550,8 +553,22 @@ proc symbology::shell::SearchEscape {} {
 }
 
 proc symbology::shell::SplitSaved {ratio} {
-    app::prefs set layout.split $ratio
+    app::prefs set [SplitKey [symbology::state::get tab]] $ratio
     symbology::state::set divider [expr {round($ratio * 100)}]
+}
+
+proc symbology::shell::SplitKey {tab} {
+    return [expr {$tab eq "lab" ? "layout.split.lab" : "layout.split"}]
+}
+
+# Gives the splitter the share of a tab.
+proc symbology::shell::SplitTab {tab} {
+    variable split
+    variable labsplit
+    set r [app::prefs get [SplitKey $tab] [expr {$tab eq "lab" ? $labsplit : $split}]]
+    if {![string is double -strict $r] || $r <= 0 || $r >= 1} {set r $split}
+    symbology::splitter::ratio .body.split $r
+    symbology::state::set divider [expr {round($r * 100)}]
 }
 
 # Wide detail: the detail fills the body. The share of the splitter stays.

@@ -189,7 +189,7 @@ namespace eval symbology::labdata {
             LOCMAG {Local magnetic anomaly} PLA
             MAGVAR {Magnetic variation} PLA
         }
-        "Meta" {
+        "About the chart data" {
             M_QUAL {Quality of data} A
             M_NSYS {Navigational system of marks} A
             M_COVR {Coverage} A
@@ -213,11 +213,11 @@ namespace eval symbology::labdata {
             {TOPMAR P {TOPSHP 1 COLOUR 4}}
             {LIGHTS P {COLOUR 4 LITCHR 2 SIGGRP (1) SIGPER 4 VALNMR 4}}
         }}
-        buoy-lateral-port-b {{Port can buoy with light, IALA B} DEPMD 14 {
+        buoy-lateral-port-b {{Green can buoy with light, IALA B (Americas)} DEPMD 14 {
             {BOYLAT P {BOYSHP 2 CATLAM 1 COLOUR 4 MARSYS 2 OBJNAM {"7"}}}
             {LIGHTS P {COLOUR 4 LITCHR 2 SIGGRP (1) SIGPER 2.5 VALNMR 4}}
         }}
-        buoy-lateral-starboard-b {{Starboard nun buoy, IALA B} DEPMD 14 {
+        buoy-lateral-starboard-b {{Red nun buoy, IALA B (Americas)} DEPMD 14 {
             {BOYLAT P {BOYSHP 1 CATLAM 2 COLOUR 3 MARSYS 2 OBJNAM {"8"}}}
         }}
         buoy-lateral-preferred {{Preferred channel buoy, red and green bands} DEPMD 14 {
@@ -271,13 +271,13 @@ namespace eval symbology::labdata {
         beacon-special {{Special purpose beacon} DEPVS 14 {
             {BCNSPP P {BCNSHP 1 CATSPM 27 COLOUR 6}}
         }}
-        light-all-around {{All-around light} DEPMD 14 {
+        light-all-around {{Light seen from all around} DEPMD 14 {
             {LIGHTS P {COLOUR 1 LITCHR 2 SIGGRP (2) SIGPER 6 HEIGHT 12 VALNMR 9 OBJNAM {Outer Light}}}
         }}
-        light-sectors {{Sectored light, green, white, and red} DEPMS 13 {
-            {LIGHTS P {COLOUR 4 SECTR1 180 SECTR2 240 LITCHR 8 SIGGRP (1) SIGPER 6 HEIGHT 18 VALNMR 8}}
-            {LIGHTS P {COLOUR 1 SECTR1 240 SECTR2 270 LITCHR 8 SIGGRP (1) SIGPER 6 HEIGHT 18 VALNMR 12}}
-            {LIGHTS P {COLOUR 3 SECTR1 270 SECTR2 330 LITCHR 8 SIGGRP (1) SIGPER 6 HEIGHT 18 VALNMR 8}}
+        light-sectors {{Light with green, white, and red sectors} DEPMS 13 {
+            {LIGHTS P {COLOUR 4 SECTR1 30 SECTR2 90 LITCHR 8 SIGGRP (1) SIGPER 6 HEIGHT 18 VALNMR 8}}
+            {LIGHTS P {COLOUR 1 SECTR1 90 SECTR2 120 LITCHR 8 SIGGRP (1) SIGPER 6 HEIGHT 18 VALNMR 12}}
+            {LIGHTS P {COLOUR 3 SECTR1 120 SECTR2 180 LITCHR 8 SIGGRP (1) SIGPER 6 HEIGHT 18 VALNMR 8}}
         }}
         light-sector-one {{One red sector} DEPMS 13 {
             {LIGHTS P {COLOUR 3 SECTR1 45 SECTR2 135 LITCHR 1 VALNMR 6}}
@@ -328,7 +328,7 @@ namespace eval symbology::labdata {
         landmark-church {{Church spire} LANDA 14 {
             {LNDMRK P {CATLMK 20 FUNCTN 20 CONVIS 1}}
         }}
-        restricted-no-anchor {{Restricted area, anchoring prohibited} DEPMS 14 {
+        restricted-no-anchor {{Area where you must not anchor} DEPMS 14 {
             {RESARE A {RESTRN 1}}
         }}
         restricted-no-entry {{Restricted area, entry prohibited} DEPMS 14 {

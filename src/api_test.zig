@@ -739,7 +739,7 @@ test "portray.png names the field of a bad parameter" {
     for ([_]Case{
         .{ .p = .{ .ground = "NOPE" }, .text = "ground: unknown colour token \"NOPE\"" },
         .{ .p = .{ .px_w = 0 }, .text = "px_w * pixel_ratio is 0 px; it must be 1 to 4096 px" },
-        .{ .p = .{ .pixel_ratio = 5 }, .text = "pixel_ratio is 5; it must be above 0 and at most 4" },
+        .{ .p = .{ .pixel_ratio = 13 }, .text = "pixel_ratio is 13; it must be above 0 and at most 12" },
         .{ .p = .{ .zoom = 23 }, .text = "zoom is 23; it must be from 0 to 22" },
         .{ .p = .{ .at = .{ 181, 0 } }, .text = "at: the longitude 181 is outside -180 to 180" },
         .{ .p = .{ .draw = &.{2} }, .text = "draw: no feature 2; the chart has 2" },

@@ -6,16 +6,20 @@
 #   symbology::lab::busy              ;# 1 while an edit waits for its result
 #   symbology::lab::presetof KIND ID  ;# {PRESET FEATURE} that draws an item, or ""
 #
-# The browse pane has the S-57 classes in groups, and the presets below
-# their class. The detail pane has the features at one place, the form of
-# the selected feature, and the result:
+# The browse pane has the ready examples, then the S-57 classes in groups
+# with the presets below their class. The detail pane has two parts:
 #
-#   .bar     undo, redo, reset, the ground, and the zoom
-#   .stack   one button for each feature, and the controls to add and remove
-#   .rows    one row for each attribute of the class, set or not
-#   .well    the picture of the features over their ground
-#   .out     the instructions of the rules, and the S-101 class with its
-#            attributes
+#   .pic   the picture of the features over their ground, a sentence with
+#          the last change, the buttons for undo and for the size, and the
+#          details for an expert (.expert), closed at the first start
+#   .ask   the parts of the picture (one button for each feature), and one
+#          row for each attribute of the selected part
+#
+# The questions of the class (labwords.tcl) show first. The other attributes
+# are below the button "Show more". A label is in plain words, and its S-57
+# acronym is in small type after it. The details have the ground, the zoom,
+# the controls to add a feature or any attribute, the instructions of the
+# rules, and the S-101 class with its attributes.
 #
 # The form is made from engine::attributes: the input of a row fits the
 # type of the attribute. Each edit changes the model (labmodel.tcl), and the
@@ -74,8 +78,12 @@ namespace eval symbology::lab {
     # The key of the picture in the well, and the size of the well.
     variable drawn {}
     variable zoom 14
-    # The size of the picture: 2 draws each symbol two times as large.
-    variable size 1
+    # The size of the picture: 2 draws each symbol two times as large. With
+    # fit 1, the size comes from the features and the well (Fit).
+    variable size 3
+    variable fit 1
+    variable sizes {1 6}
+    variable widest 1000
     variable geometry P
     variable current f1
     variable filter {}
@@ -102,6 +110,26 @@ namespace eval symbology::lab {
     # row.
     variable unset {}
     variable sorted 0
+    # The acronyms of the questions that show first, and those that S-101
+    # does not have. The rows of `unset` and `dropped` show when more is 1.
+    variable top {}
+    variable dropped {}
+    variable more 0
+    # 1 when the details for an expert show.
+    variable details 0
+    # {ID ACRONYM WAS} of the last edit, and the sentence of what it did.
+    variable edit {}
+    variable said {}
+    # The attribute whose list has an open field for one more value.
+    variable adding {}
+    # On a phone, one pane shows at a time: page or list. phone is 1 when
+    # the page shows in place of the list.
+    variable view page
+    variable phone 0
+    # 1 when the page has one column.
+    variable narrow 0
+    # The presets that have no small picture in the list yet.
+    variable thumbs {}
 }
 
 # ---- the panes ------------------------------------------------------------------
@@ -116,6 +144,8 @@ proc symbology::lab::create {} {
     symbology::shell::mount browse $B lab
     symbology::shell::mount whole $D lab
     ztk::style add [app::text lab.css]
+    variable more [expr {[app::prefs get lab.more 0] eq "1"}]
+    variable details [expr {[app::prefs get lab.details 0] eq "1"}]
 
     ztk::shortcut add lab-undo Primary+Z -label "Undo" -command {symbology::lab::Undo undo}
     ztk::shortcut add lab-redo {Shift+Primary+Z Primary+Y} -label "Redo" \
@@ -149,6 +179,9 @@ proc symbology::lab::create {} {
 
     ttk::button .body.detail.head.lab -text "Open in the Lab" -command symbology::lab::FromItem
     ztk::tooltip .body.detail.head.lab "Edit a feature that draws this item"
+
+    ttk::button .body.detail.head.list -text "\u2039 All examples" -command {symbology::lab::View list}
+    bind . <Configure> {+if {"%W" eq "."} {symbology::lab::Phone}}
 
     trace add variable symbology::lab::V write symbology::lab::Edited
     foreach key {tab item preset} {
@@ -209,6 +242,7 @@ proc symbology::lab::Browse {} {
     pack $B.list -side left -fill both -expand 1
     List
     bind $B.list <<TreeviewSelect>> symbology::lab::Picked
+    bind $B.list <ButtonRelease-1> {after idle {symbology::lab::Tapped %x %y}}
     bind $B.list <Key-Return> {symbology::lab::OpenNow; symbology::lab::FocusForm; break}
     bind $B.list <Key> {if {[symbology::lab::TypeAhead %A %s]} break}
     bind .hdr.search <KeyRelease> {+symbology::lab::Search}
@@ -223,6 +257,7 @@ proc symbology::lab::List {{text ""}} {
     $t delete [$t children {}]
     set text [string tolower [string trim $text]]
     set n 0
+    if {$text eq ""} Examples
     dict for {group rows} [symbology::labdata classes] {
         set g "g:$group"
         set hits {}
@@ -241,16 +276,70 @@ proc symbology::lab::List {{text ""}} {
         }
         if {![llength $hits]} continue
         $t insert {} end -id $g -text $group \
-            -open [expr {$text ne "" || $n == 0}]
+            -open [expr {$text ne ""}]
         incr n
         foreach {class name presets} $hits {
-            $t insert $g end -id c:$class -text "$class  $name" -open [expr {$text ne "" || $class eq "LIGHTS"}]
+            $t insert $g end -id c:$class -text "$name  $class" -open [expr {$text ne ""}]
             foreach {p title} $presets {$t insert c:$class end -id p:$p -text $title}
-            if {[llength $presets]} {$t insert c:$class end -id n:$class -text "No values"}
+            if {[llength $presets]} {$t insert c:$class end -id n:$class -text "Start with nothing set"}
         }
     }
     if {$n == 0} {$t configure -emptytext "No class and no preset matches \"$text\"."}
     if {$row ne "" && [$t exists $row]} {RevealRow $row} else Reveal
+}
+
+# The ready examples, the first group of the list. Each has a small picture,
+# which the engine draws in idle time, one at a time.
+proc symbology::lab::Examples {} {
+    variable B
+    variable thumbs
+    $B.list insert {} end -id g:Examples -text "Start with an example" -open 1
+    set thumbs {}
+    dict for {p about} [symbology::labwords::examples] {
+        $B.list insert g:Examples end -id e:$p -text [lindex $about 0]
+        set img symbology::lab::thumb::$p
+        if {$img in [image names]} {
+            $B.list item e:$p -image $img
+        } else {
+            lappend thumbs $p
+        }
+    }
+    after cancel symbology::lab::Thumb
+    after 400 symbology::lab::Thumb
+}
+
+proc symbology::lab::Thumb {} {
+    variable B
+    variable thumbs
+    if {![llength $thumbs]} return
+    # The picture of the page is first.
+    if {[busy] || [symbology::state::get tab] ne "lab"} {
+        after 400 symbology::lab::Thumb
+        return
+    }
+    set p [lindex $thumbs 0]
+    set thumbs [lrange $thumbs 1 end]
+    set spec [Quiet $p symbology::labmodel::spec]
+    set far [expr {[lindex [dict get [symbology::labwords::examples] $p] 1] / 34.0}]
+    set ratio [Ratio]
+    if {![catch {engine::dbgQuiet engine::labPng $spec -size [list [expr {round(34 * $far)}] [expr {round(22 * $far)}]] \
+            -at [symbology::labmodel::place] -zoom 13 -ratio [expr {$ratio / $far}] -mariner {text_names 0 show_light_descriptions 0 text_other 0}} png]} {
+        image create photo symbology::lab::thumb::$p -data $png -density $ratio
+        if {[$B.list exists e:$p]} {$B.list item e:$p -image symbology::lab::thumb::$p}
+    }
+    after 1 symbology::lab::Thumb
+}
+
+# Runs a command with a preset open. The open feature of the editor stays as
+# it is.
+proc symbology::lab::Quiet {preset args} {
+    set keep {}
+    foreach v {model done undone first open} {lappend keep $v [set symbology::labmodel::$v]}
+    symbology::labmodel::open $preset
+    set code [catch $args result]
+    foreach {v value} $keep {set symbology::labmodel::$v $value}
+    if {$code} {error $result}
+    return $result
 }
 
 # The words of a text that a person typed. The text is not a Tcl list: it
@@ -281,7 +370,8 @@ proc symbology::lab::Reveal {} {
     if {![symbology::labmodel::ready]} return
     set class [symbology::labmodel::get class]
     set preset [symbology::labmodel::get preset]
-    set row [expr {$preset ne "none" ? "p:$preset" : [$B.list exists n:$class] ? "n:$class" : "c:$class"}]
+    set row [expr {[$B.list exists e:$preset] ? "e:$preset" : $preset ne "none" ? "p:$preset" :
+        [$B.list exists n:$class] ? "n:$class" : "c:$class"}]
     if {[$B.list exists $row]} {
         RevealRow $row
     } elseif {[llength [$B.list selection]]} {
@@ -305,14 +395,17 @@ proc symbology::lab::TypeAhead {char state} {
     if {$now - $typedat > 700} {set typed {}}
     set typedat $now
     append typed [string toupper $char]
-    dict for {group rows} [symbology::labdata classes] {
-        foreach row $rows {
-            set class [lindex $row 0]
-            if {[string match $typed* $class] && [$B.list exists c:$class]} {
-                $B.list selection set [list c:$class]
-                $B.list focus c:$class
-                $B.list see c:$class
-                return 1
+    # The acronym, and then the name.
+    foreach field {0 1} {
+        dict for {group rows} [symbology::labdata classes] {
+            foreach row $rows {
+                set class [lindex $row 0]
+                if {[string match $typed* [string toupper [lindex $row $field]]] && [$B.list exists c:$class]} {
+                    $B.list selection set [list c:$class]
+                    $B.list focus c:$class
+                    $B.list see c:$class
+                    return 1
+                }
             }
         }
     }
@@ -344,7 +437,7 @@ proc symbology::lab::OpenPicked {} {
     switch -glob -- $row {
         c:* {}
         n:* {set preset none}
-        p:* {
+        p:* - e:* {
             set class [dict get [symbology::labdata preset $name] class]
             set preset $name
         }
@@ -353,6 +446,16 @@ proc symbology::lab::OpenPicked {} {
     if {[symbology::labmodel::ready] && $class eq [symbology::labmodel::get class]
             && $preset in [list {} [symbology::labmodel::get preset]]} return
     Start $class $preset
+    # On a phone, the page of the pick shows. A class with presets opens them.
+    if {![llength [$B.list children $row]]} {View page}
+}
+
+# A click on the row of the open preset: on a phone, its page shows again.
+proc symbology::lab::Tapped {x y} {
+    variable B
+    set row [$B.list identify row $x $y]
+    if {$row ne "" && $row eq [lindex [$B.list selection] 0] && ![llength [$B.list children $row]]
+            && $symbology::lab::opentimer eq ""} {View page}
 }
 
 # Opens a pick that waits for its delay.
@@ -361,117 +464,209 @@ proc symbology::lab::OpenNow {} {
     if {$opentimer ne ""} OpenPicked
 }
 
-# The detail: a bar with undo, the ground, and the zoom; the features at
-# the place; the form on the left, and the result on the right.
+# The detail: the picture with its sentence and buttons, the details for an
+# expert below it, and the questions beside it.
 proc symbology::lab::Page {} {
     variable D
     variable zooms
-    frame $D.bar -borderwidth 0
-    ztk::class $D.bar add labbar
+    frame $D.main -borderwidth 0
+    ztk::class $D.main add labmain
+    set p $D.main.pic
+    frame $p -borderwidth 0
+    ztk::class $p add labpic
+
+    frame $p.well -borderwidth 0
+    ztk::class $p.well add labwell
+    pack propagate $p.well 0
+    canvas $p.well.pic -borderwidth 0 -highlightthickness 0 -width 100 -height 80
+    ztk::accessible $p.well.pic -role img -name "The picture of the features"
+    pack $p.well.pic -fill both -expand 1
+    image create photo symbology::lab::photo
+    ztk::draw create symbology::lab::drawing
+    $p.well.pic create picture 0 0 -picture symbology::lab::drawing
+    bind $p.well <Configure> symbology::lab::DrawSoon
+    # The size of the picture, in its corner, as on a map.
+    set z $p.well.size
+    frame $z -borderwidth 0
+    ztk::class $z add labsize
+    ztk::accessible $z -name "The size of the picture" -role group
+    ttk::button $z.smaller -text "\u2212" -width 2 -command {symbology::lab::Resize -1}
+    ttk::label $z.now -text "" -anchor center -width 3
+    ttk::button $z.larger -text "+" -width 2 -command {symbology::lab::Resize 1}
+    pack $z.smaller $z.now $z.larger -side left
+    foreach {name text} {smaller "Draw the symbols smaller" larger "Draw the symbols larger"} {
+        ztk::tooltip $z.$name $text
+        ztk::accessible $z.$name -name $text
+        ztk::class $z.$name add step
+    }
+    ztk::tooltip $z.now "1\u00d7 is the size on a chart"
+    place $z -relx 1 -rely 1 -x -8 -y -8 -anchor se
+    trace add variable symbology::lab::size write {symbology::lab::DrawSoon}
+
+    ttk::label $p.note -text "" -anchor w -justify left
+    ztk::class $p.note add labnote
+    ztk::accessible $p.note -role status
+    Wrap $p.note
+
+    set b $p.bar
+    frame $b -borderwidth 0
+    ztk::class $b add labbar
     foreach {name text command tip} {
         undo Undo {symbology::lab::Undo undo} lab-undo
         redo Redo {symbology::lab::Undo redo} lab-redo
-        reset Reset symbology::lab::Reset {}
+        reset {Start over} symbology::lab::Reset {}
     } {
-        ttk::button $D.bar.$name -text $text -command $command
-        ztk::tooltip $D.bar.$name [expr {$tip eq "" ? "Back to the values of the start" : [ztk::shortcut tip $tip]}]
+        ttk::button $b.$name -text $text -command $command
+        ztk::tooltip $b.$name [expr {$tip eq "" ? "Back to the values of the start" : [ztk::shortcut tip $tip]}]
     }
-    ttk::label $D.bar.groundlabel -text "Ground"
-    ttk::combobox $D.bar.ground -state readonly -width 20 \
+    frame $b.space -borderwidth 0 -height 1
+    ztk::class $b.space add space
+    ttk::button $b.details -command {symbology::lab::Details}
+    ztk::tooltip $b.details "The water below, the zoom, more parts, any attribute, and what the S-101 rules draw"
+
+    # The details for an expert.
+    set e $p.expert
+    frame $e -borderwidth 0
+    ztk::class $e add labexpert
+    ztk::accessible $e -name "The details" -role region
+    ttk::label $e.about -text "" -anchor w -justify left
+    ztk::class $e.about add about
+    Wrap $e.about 4
+
+    frame $e.view -borderwidth 0
+    ztk::class $e.view add labbar
+    ttk::label $e.view.groundlabel -text "Below it"
+    ttk::combobox $e.view.ground -state readonly -width 20 \
         -values [concat [list "Usual ground"] [lmap g [symbology::ground list] {
             symbology::ground label [dict get $g token]
         }]]
-    ztk::accessible $D.bar.ground -name "The ground below the feature"
-    ztk::tooltip $D.bar.ground "The ground below the feature (F4)"
-    bind $D.bar.ground <<ComboboxSelected>> symbology::lab::GroundPicked
-    ttk::label $D.bar.zoomlabel -text "Zoom"
-    ttk::spinbox $D.bar.zoom -from [lindex $zooms 0] -to [lindex $zooms 1] -increment 1 \
+    ztk::accessible $e.view.ground -name "The ground below the feature"
+    ztk::tooltip $e.view.ground "The water or the land below the feature (F4)"
+    bind $e.view.ground <<ComboboxSelected>> symbology::lab::GroundPicked
+    ttk::label $e.view.zoomlabel -text "Chart zoom"
+    ttk::spinbox $e.view.zoom -from [lindex $zooms 0] -to [lindex $zooms 1] -increment 1 \
         -width 3 -textvariable symbology::lab::zoom
-    ztk::accessible $D.bar.zoom -name "Zoom"
+    ztk::accessible $e.view.zoom -name "Chart zoom"
+    ztk::tooltip $e.view.zoom "A larger zoom shows a smaller piece of the chart. The symbols keep their size."
     trace add variable symbology::lab::zoom write {symbology::lab::DrawSoon}
-    ttk::label $D.bar.sizelabel -text "Size \u00d7"
-    ttk::spinbox $D.bar.size -from 1 -to 4 -increment 1 -width 2 \
-        -textvariable symbology::lab::size
-    ztk::accessible $D.bar.size -name "Size of the picture"
-    ztk::tooltip $D.bar.size "Draws the symbols, the lines, and the text larger"
-    trace add variable symbology::lab::size write {symbology::lab::DrawSoon}
 
-    frame $D.stack -borderwidth 0
-    ztk::class $D.stack add labbar
-    frame $D.stack.list -borderwidth 0
-    ztk::class $D.stack.list add labstack
-    ztk::accessible $D.stack.list -name "The features at this place" -role radiogroup
-    ttk::combobox $D.stack.add -placeholder "Add a feature" -width 18
-    ztk::class $D.stack.add add labadd
-    ztk::accessible $D.stack.add -name "Add a related feature" \
-        -description "Pick a class, or type the acronym of a class and press Enter."
-    ztk::tooltip $D.stack.add "Add a related feature: pick a class, or type an acronym and press Enter"
-    bind $D.stack.add <<ComboboxSelected>> symbology::lab::AddFeature
-    bind $D.stack.add <Key-Return> {symbology::lab::AddFeature; break}
-    ttk::button $D.stack.remove -text "Remove" -command symbology::lab::RemoveFeature
-    ztk::tooltip $D.stack.remove "Remove the selected feature (Del)"
-    frame $D.stack.geo -borderwidth 0
-    ztk::accessible $D.stack.geo -name "Geometry" -role radiogroup
+    frame $e.stack -borderwidth 0
+    ztk::class $e.stack add labbar
+    ttk::combobox $e.stack.add -placeholder "Add a part" -width 16
+    ztk::class $e.stack.add add labadd
+    ztk::accessible $e.stack.add -name "Add a part" \
+        -description "Pick a kind of feature, or type its S-57 acronym and press Enter."
+    ztk::tooltip $e.stack.add "Add a light, a topmark, or another feature at the same place: pick it, or type its S-57 acronym and press Enter"
+    bind $e.stack.add <<ComboboxSelected>> symbology::lab::AddFeature
+    bind $e.stack.add <Key-Return> {symbology::lab::AddFeature; break}
+    ttk::button $e.stack.remove -text "Remove this part" -command symbology::lab::RemoveFeature
+    ztk::tooltip $e.stack.remove "Remove the selected part (Del)"
+    frame $e.stack.geo -borderwidth 0
+    ztk::accessible $e.stack.geo -name "Geometry" -role radiogroup
+    ttk::entry $e.stack.hand -placeholder "Any attribute, such as SORIND" -width 14
+    ztk::accessible $e.stack.hand -name "Add an attribute by its S-57 acronym"
+    ztk::tooltip $e.stack.hand "Type the acronym of an S-57 attribute, and press Enter. It goes in the list of values."
+    bind $e.stack.hand <Key-Return> {symbology::lab::AddAttribute; break}
+    ttk::button $e.stack.addhand -text "Add" -command symbology::lab::AddAttribute
+    ztk::accessible $e.stack.addhand -name "Add the attribute"
 
-    frame $D.main -borderwidth 0
-    ztk::class $D.main add labmain
-    frame $D.main.left -borderwidth 0
-    ztk::class $D.main.left add lableft
-    frame $D.main.right -borderwidth 0
-    ztk::class $D.main.right add labright
-
-    set f $D.main.left.find
-    frame $f -borderwidth 0
-    ztk::class $f add labbar
-    ttk::entry $f.text -placeholder "Find an attribute" -width 14
-    ztk::accessible $f.text -name "Find an attribute"
-    bind $f.text <KeyRelease> symbology::lab::Find
-    ttk::entry $f.hand -placeholder "Add by acronym" -width 12
-    ztk::accessible $f.hand -name "Add an attribute by its acronym"
-    ztk::tooltip $f.hand "Add any S-57 attribute to the form, such as SORIND"
-    bind $f.hand <Key-Return> {symbology::lab::AddAttribute; break}
-    ttk::button $f.add -text "Add" -command symbology::lab::AddAttribute
-
-    frame $D.main.left.rows -borderwidth 0
-    ztk::class $D.main.left.rows add labrows
-    ztk::accessible $D.main.left.rows -name "The attributes" -role form
-
-    set r $D.main.right
-    frame $r.well -borderwidth 0
-    ztk::class $r.well add labwell
-    pack propagate $r.well 0
-    ttk::label $r.well.pic -anchor center
-    ztk::accessible $r.well.pic -role img -name "The picture of the features"
-    pack $r.well.pic -expand 1
-    bind $r.well <Configure> symbology::lab::DrawSoon
-    image create photo symbology::lab::photo
-    $r.well.pic configure -image symbology::lab::photo
-
-    ttk::label $r.note -text "" -anchor w -justify left
-    ztk::class $r.note add labnote
-    ztk::accessible $r.note -role status
-    Wrap $r.note
-
-    ttk::notebook $r.out -takefocus 1
-    ztk::class $r.out add labout
-    ztk::accessible $r.out -name "The result of the rules"
+    ttk::notebook $e.out -takefocus 1
+    ztk::class $e.out add labout
+    ztk::accessible $e.out -name "The result of the rules"
     foreach {page label} {instructions Instructions s101 {S-101 feature}} {
-        set f $r.out.$page
+        set f $e.out.$page
         frame $f -borderwidth 0
         ttk::treeview $f.tree -show tree -columns {value mark} -selectmode browse -takefocus 1
         ztk::accessible $f.tree -name $label
-        $f.tree column #0 -width 160 -minwidth 90 -stretch 1
-        $f.tree column value -width 110 -minwidth 50 -stretch 1
-        $f.tree column mark -width 84 -minwidth 40 -stretch 0
+        $f.tree column #0 -width 160 -minwidth 90 -stretch 0
+        $f.tree column value -width 200 -minwidth 90 -stretch 1
+        $f.tree column mark -width 190 -minwidth 40 -stretch 0
         ttk::scrollbar $f.bar -orient vertical -takefocus 0 -command [list $f.tree yview]
         $f.tree configure -yscrollcommand [list $f.bar set]
         pack $f.bar -side right -fill y
         pack $f.tree -side left -fill both -expand 1
-        $r.out add $f -text $label
+        $e.out add $f -text $label
     }
+
+    # The questions.
+    set q $D.main.ask
+    frame $q -borderwidth 0
+    ztk::class $q add labask
+    frame $q.parts -borderwidth 0
+    ztk::class $q.parts add labstack
+    ztk::accessible $q.parts -name "The parts of the picture" -role radiogroup
+    frame $q.rows -borderwidth 0
+    ztk::class $q.rows add labrows
+    ztk::accessible $q.rows -name "The values" -role form
+    ttk::button $q.rows.more -command symbology::lab::More
+    ztk::class $q.rows.more add link
+    bindtags $q.rows.more [linsert [bindtags $q.rows.more] 0 LabInput]
+    bind $q.rows.more <Key-Return> {%W invoke; break}
+    frame $q.rows.find -borderwidth 0
+    ttk::entry $q.rows.find.text -placeholder "Find a value"
+    ztk::accessible $q.rows.find.text -name "Find a value"
+    pack $q.rows.find.text -fill x
+    bind $q.rows.find.text <KeyRelease> symbology::lab::Find
+
     Tags
     bind . <<SchemeChanged>> {+symbology::lab::Tags}
     bind $D <Configure> {if {"%W" eq $symbology::lab::D} {symbology::lab::Shape %w %h}}
+    Opened
+}
+
+# Opens or closes the details. The app keeps the choice.
+proc symbology::lab::Details {{open ""}} {
+    variable details
+    set details [expr {$open eq "" ? !$details : bool($open)}]
+    app::prefs set lab.details [expr {$details ? 1 : 0}]
+    Opened
+    if {![symbology::labmodel::ready]} return
+    Stack
+    # The codes of the values come and go with the details.
+    variable inputs
+    variable effects
+    set class [dict get [symbology::labmodel::feature [symbology::labmodel::get sel]] class]
+    dict for {a w} $inputs {
+        if {[winfo class $w] ne "TCombobox"} continue
+        set same [expr {[dict exists $effects $a same] ? [dict get $effects $a same] : ""}]
+        $w configure -values [Choices [Info $class $a] $same]
+    }
+    Fill
+}
+
+# The values of a list, with a mark on those that draw the same as the
+# value now.
+proc symbology::lab::Choices {info {same {}}} {
+    set a [dict get $info acronym]
+    set out {}
+    dict for {c name} [dict get $info values] {
+        lappend out "[Shown $a $c $name][expr {$c in $same ? " (same picture)" : ""}]"
+    }
+    return $out
+}
+
+proc symbology::lab::Opened {} {
+    variable D
+    variable details
+    variable narrow
+    # One column has no room for the questions below the details.
+    ztk::class $D.main.ask [expr {$details && $narrow ? "add" : "remove"}] gone
+    ztk::class $D.main.pic.expert [expr {$details ? "remove" : "add"}] gone
+    $D.main.pic.bar.details configure -text [expr {$details ? "Hide details" : "Details"}]
+    ztk::accessible $D.main.pic.bar.details -description [expr {$details ? "The details are open." : "The details are closed."}]
+}
+
+# Opens or closes the questions that do not show first. The app keeps the
+# choice.
+proc symbology::lab::More {{open ""}} {
+    variable D
+    variable more
+    set was $more
+    set more [expr {$open eq "" ? !$more : bool($open)}]
+    if {$more == $was} return
+    app::prefs set lab.more [expr {$more ? 1 : 0}]
+    $D.main.ask.rows.find.text delete 0 end
+    ShowRows
 }
 
 # Breaks the text of a label at the width that it gets.
@@ -496,8 +691,42 @@ proc symbology::lab::Timed {name args} {
 # instructions.
 proc symbology::lab::Shape {w h} {
     variable D
-    ztk::class $D.main [expr {$w < 620 ? "add" : "remove"}] narrow
-    ztk::class $D.main.right.out [expr {$h < 400 ? "add" : "remove"}] gone
+    variable narrow [expr {$w < 620}]
+    foreach f [list $D.main $D.main.pic $D.main.ask] {ztk::class $f [expr {$narrow ? "add" : "remove"}] narrow}
+    Opened
+    ztk::class $D.main.pic.expert.out [expr {$h < 400 ? "add" : "remove"}] gone
+}
+
+# Shows the list or the page on a phone: one column has no room for both.
+proc symbology::lab::View {pane} {
+    variable view $pane
+    Phone
+    if {$pane eq "list"} {focus $symbology::lab::B.list}
+}
+
+# The page of the Lab in place of the list, in a window with one column (the
+# limit is that of symbology.css).
+proc symbology::lab::Phone {} {
+    variable view
+    variable phone
+    set small [expr {[winfo width .] < 760 && [winfo width .] > 1}]
+    set want [expr {$small && $view eq "page" && [symbology::state::get tab] eq "lab"}]
+    if {$want == $phone} return
+    set phone $want
+    ztk::class .body.detail [expr {$want ? "add" : "remove"}] labpage
+    symbology::splitter::wide .body.split $want
+    # The way back and "Copy link" are in one row, and a long title breaks.
+    set h .body.detail.head
+    if {$want} {
+        pack forget $h.copy
+        pack $h.list -side top -anchor w -pady {0 6} -before $h.id
+        place $h.copy -relx 1 -rely 0 -anchor ne
+    } else {
+        pack forget $h.list
+        place forget $h.copy
+        pack $h.copy -side right -anchor n -before [lindex [pack slaves $h] 0]
+    }
+    foreach w {id desc} {$h.$w configure -wraplength [expr {$want ? [winfo width .] - 32 : 0}]}
 }
 
 # The colours of the marks. A tag of a treeview has no CSS.
@@ -505,7 +734,7 @@ proc symbology::lab::Tags {} {
     variable D
     set c [symbology::theme colors [app::theme]]
     foreach page {instructions s101} {
-        set t $D.main.right.out.$page.tree
+        set t $D.main.pic.expert.out.$page.tree
         $t tag configure mark -background [dict get $c --warn-soft] -foreground [dict get $c --warn]
         $t tag configure head -foreground [dict get $c --accent]
         $t tag configure removed -foreground [dict get $c --muted]
@@ -557,6 +786,10 @@ proc symbology::lab::Start {class preset} {
     set ran {}
     set base {}
     set step {}
+    variable said {}
+    variable edit {}
+    variable adding {}
+    variable fit 1
     EffectStop
     set zoom [symbology::labmodel::get zoom]
     if {[symbology::state::get tab] eq "lab"} {
@@ -572,8 +805,11 @@ proc symbology::lab::StateChanged {key value} {
     if {[symbology::state::get tab] ne "lab"} {
         EffectStop
         Offer
+        Phone
         return
     }
+    if {$key eq "tab"} {variable view page}
+    Phone
     pack forget .body.detail.head.lab
     Build
     # One action can change more than one key.
@@ -604,13 +840,12 @@ proc symbology::lab::Follow {} {
 proc symbology::lab::Head {} {
     set class [symbology::labmodel::get class]
     set preset [symbology::labmodel::get preset]
-    set name [dict get [concat {name {}} [symbology::labdata class $class]] name]
     if {$preset ne "none"} {
         set title [dict get [symbology::labdata preset $preset] title]
-        set text "$class, [string tolower $name 0 0]. Change a value, and the S-101 rules draw it again."
+        set text "Change a value, and the chart draws it again."
     } else {
-        set title "$class  $name"
-        set text "Set the attributes, and the S-101 rules draw the feature."
+        set title [dict get [concat [list name $class] [symbology::labdata class $class]] name]
+        set text "Nothing is set yet. Set a value, and the chart draws it."
     }
     .body.detail.head.id configure -text $title
     .body.detail.head.desc configure -text $text
@@ -633,26 +868,25 @@ proc symbology::lab::Refresh {{form 0}} {
     Buttons
 }
 
+# The name of a part: "Green light", "Topmark", or "Water, 2 to 10 m".
 proc symbology::lab::Short {f} {
     set class [dict get $f class]
     set attrs [dict get $f attrs]
-    set text $class
-    if {[dict get $f id] eq "below"} {set text "Below: $class"}
-    if {$class eq "LIGHTS" && [dict exists $attrs COLOUR]} {
-        set names [lmap c [split [dict get $attrs COLOUR] ,] {Meaning LIGHTS COLOUR $c}]
-        append text " [join $names {, }]"
-    } elseif {[dict exists $attrs DRVAL1]} {
-        append text " [dict get $attrs DRVAL1]"
-        if {[dict exists $attrs DRVAL2]} {append text " to [dict get $attrs DRVAL2]"}
-        append text " m"
-    }
-    return $text
+    return [symbology::labwords::part $class \
+        [dict get [concat [list name $class] [symbology::labdata class $class]] name] $attrs [Colours $class $attrs]]
+}
+
+# The names of the colours of a feature, in order.
+proc symbology::lab::Colours {class attrs} {
+    if {![dict exists $attrs COLOUR]} {return {}}
+    lmap c [split [dict get $attrs COLOUR] ,] {Meaning $class COLOUR $c}
 }
 
 proc symbology::lab::Stack {} {
     variable D
     variable faults
-    set s $D.stack.list
+    set s $D.main.ask.parts
+    set names [lmap f [symbology::labmodel::features] {Short $f}]
     set focus [focus]
     foreach w [winfo children $s] {
         if {[symbology::labmodel::feature [string range [winfo name $w] 2 end]] eq ""} {destroy $w}
@@ -670,19 +904,33 @@ proc symbology::lab::Stack {} {
             }
             bind $w <Key-Delete> {symbology::lab::RemoveFeature; break}
         }
+        # Two parts with one name have a number.
         set text [Short $f]
+        if {[llength [set same [lsearch -all -exact $names $text]]] > 1} {
+            append text " [expr {[lsearch -exact $same [lsearch -exact -index 1 [symbology::labmodel::features] $id]] + 1}]"
+        }
         if {[lsearch -exact -index 0 $faults $id] >= 0} {append text "  !"}
         $w configure -text $text \
             -takefocus [expr {$id eq [symbology::labmodel::get sel]}]
-        ztk::tooltip $w "[dict get [concat {name {}} [symbology::labdata class [dict get $f class]]] name]"
-        # The ground area stays last.
+        ztk::tooltip $w "[dict get $f class]: [dict get [concat {name {}} [symbology::labdata class [dict get $f class]]] name]"
+        # The ground area stays last. It is a part for an expert.
         flex $w -order [expr {$id eq "below" ? 99 : 1}]
+        if {$id eq "below"} {
+            variable details
+            ztk::class $w [expr {$details || $id eq [symbology::labmodel::get sel] ? "remove" : "add"}] gone
+        }
     }
+    # One part needs no choice.
+    set n 0
+    foreach w [winfo children $s] {if {"gone" ni [ztk::class $w]} {incr n}}
+    ztk::class $s [expr {$n < 2 ? "add" : "remove"}] gone
 }
 
 proc symbology::lab::Select {id} {
     if {$id eq [symbology::labmodel::get sel]} return
     symbology::labmodel::select $id
+    # The line below the picture is about the selected part.
+    Tell {}
     Refresh 1
     Result
     ShowFaults
@@ -697,50 +945,76 @@ proc symbology::lab::Roam {dir} {
     set i [lsearch -exact $ids [symbology::labmodel::get sel]]
     set id [lindex $ids [expr {($i + $dir + [llength $ids]) % [llength $ids]}]]
     Select $id
-    focus $D.stack.list.b_$id
+    focus $D.main.ask.parts.b_$id
 }
 
 proc symbology::lab::AddFeature {} {
     variable D
-    set class [string toupper [lindex [Words [$D.stack.add get]] 0]]
+    set text [$D.main.pic.expert.stack.add get]
+    set class {}
+    foreach word [Words $text] {
+        if {[symbology::labdata class [string toupper $word]] ne ""} {
+            set class [string toupper $word]
+            break
+        }
+    }
+    if {$class eq ""} {set class [string toupper [lindex [Words $text] 0]]}
     if {$class eq ""} return
-    $D.stack.add set {}
+    $D.main.pic.expert.stack.add set {}
     if {[symbology::labdata class $class] eq "" && [catch {engine::attributes $class}]} {
         Note "No S-57 class [string range $class 0 20]." alert
         return
     }
-    symbology::labmodel::add $class
+    set id [symbology::labmodel::add $class]
+    Tell "[Short [symbology::labmodel::feature $id]] is a new part of the picture."
     Refresh 1
     Now
     FocusForm
 }
 
 proc symbology::lab::RemoveFeature {} {
-    variable D
-    if {![symbology::labmodel::remove [symbology::labmodel::get sel]]} return
+    set id [symbology::labmodel::get sel]
+    set name [Short [symbology::labmodel::feature $id]]
+    if {![symbology::labmodel::remove $id]} return
+    Tell "$name is no longer in the picture."
     Refresh 1
     Now
-    focus $D.stack.list.b_[symbology::labmodel::get sel]
+    FocusPart
+}
+
+# The focus goes to the button of the selected part, or to the first answer
+# when one part shows no buttons.
+proc symbology::lab::FocusPart {} {
+    variable D
+    set w $D.main.ask.parts.b_[symbology::labmodel::get sel]
+    update idletasks
+    if {[winfo viewable $w]} {focus $w} else FocusForm
+}
+
+# Shows a sentence for a change that is not the edit of an attribute.
+proc symbology::lab::Tell {text} {
+    variable said $text
+    variable edit {}
 }
 
 proc symbology::lab::Buttons {} {
     variable D
     variable geometry
     foreach what {undo redo} {
-        $D.bar.$what state [expr {[symbology::labmodel::can $what] ? "!disabled" : "disabled"}]
+        $D.main.pic.bar.$what state [expr {[symbology::labmodel::can $what] ? "!disabled" : "disabled"}]
     }
-    $D.bar.reset state [expr {[symbology::labmodel::modified] ? "!disabled" : "disabled"}]
+    $D.main.pic.bar.reset state [expr {[symbology::labmodel::modified] ? "!disabled" : "disabled"}]
     set f [symbology::labmodel::feature [symbology::labmodel::get sel]]
     set class [dict get $f class]
-    $D.stack.remove state [expr {[symbology::labmodel::removable [dict get $f id]] ? "!disabled" : "disabled"}]
+    $D.main.pic.expert.stack.remove state [expr {[symbology::labmodel::removable [dict get $f id]] ? "!disabled" : "disabled"}]
     set values {}
     foreach c [symbology::labdata related [symbology::labmodel::get class]] {
-        lappend values "$c  [dict get [symbology::labdata class $c] name]"
+        lappend values "[dict get [symbology::labdata class $c] name]  $c"
     }
-    $D.stack.add configure -values $values
+    $D.main.pic.expert.stack.add configure -values $values
 
     # The geometry: a control only when the class permits more than one.
-    set g $D.stack.geo
+    set g $D.main.pic.expert.stack.geo
     set info [symbology::labdata class $class]
     set prims [expr {$info eq "" || [dict get $f id] eq "below" ? "" : [split [dict get $info prims] {}]}]
     if {[llength $prims] < 2} {set prims {}}
@@ -759,17 +1033,18 @@ proc symbology::lab::Buttons {} {
     # The ground of the state, or the depths of an edit.
     set token [symbology::labmodel::token]
     if {$token eq ""} {
-        $D.bar.ground set "Other depths"
+        $D.main.pic.expert.view.ground set "Other depths"
     } elseif {[symbology::labmodel::get ground] eq "usual"} {
-        $D.bar.ground set "Usual: [string tolower [symbology::ground name $token] 0 0]"
+        $D.main.pic.expert.view.ground set "Usual: [string tolower [symbology::ground name $token] 0 0]"
     } else {
-        $D.bar.ground set [symbology::ground label $token]
+        $D.main.pic.expert.view.ground set [symbology::ground label $token]
     }
 }
 
 proc symbology::lab::GeometryPicked {} {
     variable geometry
     if {[symbology::labmodel::prim [symbology::labmodel::get sel] $geometry]} {
+        Tell "It is now [dict get {P {a point} L {a line} A {an area} S soundings} $geometry]."
         Refresh
         Later
     }
@@ -779,7 +1054,7 @@ proc symbology::lab::GeometryPicked {} {
 # before and an edit changed the depths.
 proc symbology::lab::GroundPicked {} {
     variable D
-    set i [$D.bar.ground current]
+    set i [$D.main.pic.expert.view.ground current]
     if {$i < 0} return
     set token [expr {$i == 0 ? "usual" : [dict get [lindex [symbology::ground list] $i-1] token]}]
     symbology::state::set ground $token
@@ -795,6 +1070,9 @@ proc symbology::lab::GroundChanged {key token} {
 
 proc symbology::lab::SetGround {token} {
     if {[symbology::labmodel::ground $token]} {
+        set name [symbology::ground name [symbology::labmodel::token]]
+        # The Grounds page of another tab sets the ground too.
+        if {[symbology::state::get tab] eq "lab"} {Tell "Below it is now [string tolower $name 0 0]."}
         Refresh [expr {[symbology::labmodel::get sel] eq "below"}]
         Later
     } else {
@@ -844,113 +1122,181 @@ proc symbology::lab::Meaning {class acronym code} {
 # others of the class, and those that change no picture.
 proc symbology::lab::Form {} {
     variable D
-    variable shown
     variable inputs
     variable extra
-    variable filling
     variable effects
     variable effectkey
     variable unset
     variable sorted
+    variable top
+    variable dropped
+    variable adding {}
     set sorted 0
     set effects {}
     set effectkey {}
-    set r $D.main.left.rows
-    foreach w [winfo children $r] {destroy $w}
+    set r $D.main.ask.rows
+    foreach w [winfo children $r] {
+        if {[winfo name $w] ni {more find}} {destroy $w}
+    }
     flex scroll $r 0 0
     set f [symbology::labmodel::feature [symbology::labmodel::get sel]]
     set id [dict get $f id]
     set class [dict get $f class]
+    set attrs [dict get $f attrs]
     set all [dict get [Schema $class] attributes]
-    set set {}
-    set other {}
-    set dropped {}
-    dict for {a v} [dict get $f attrs] {lappend set $a}
-    if {[dict exists $extra $id]} {
-        foreach a [dict get $extra $id] {if {$a ni $set} {lappend set $a}}
-    }
-    dict for {a info} $all {
-        if {$a in $set} continue
-        if {[dict get $info source] eq "dropped"} {lappend dropped $a} else {lappend other $a}
-    }
-    set shown {}
-    set inputs {}
-    set unset $other
-    set n 0
-    ttk::label $r.about -anchor w -justify left
-    ztk::class $r.about add about
-    Wrap $r.about 4
-    foreach {title list} [list "Set" $set "Not set" $other "Not in S-101: no change of the picture" $dropped] {
-        if {![llength $list]} continue
-        ttk::label $r.h[incr n] -text "$title ([llength $list])" -anchor w
-        ztk::class $r.h$n add group
-        foreach a $list {
-            Row $class $a
-            lappend shown $a
+    # The questions of the class, those with an answer first. A class with
+    # no questions has its values first, and First adds to them.
+    set top {}
+    set ask [symbology::labwords::questions $class]
+    if {![llength $ask]} {set ask [dict keys $attrs]}
+    foreach have {1 0} {
+        foreach a $ask {
+            if {[dict exists $attrs $a] == $have && ($have || [dict exists $all $a])} {lappend top $a}
         }
+    }
+    if {[dict exists $extra $id]} {
+        foreach a [dict get $extra $id] {if {$a ni $top} {lappend top $a}}
+    }
+    set unset {}
+    set dropped {}
+    foreach a [dict keys $attrs] {if {$a ni $top} {lappend unset $a}}
+    dict for {a info} $all {
+        if {$a in $top || $a in $unset} continue
+        if {[dict get $info source] eq "dropped"} {lappend dropped $a} else {lappend unset $a}
+    }
+    set inputs {}
+    foreach a [concat $top $unset $dropped] {Row $class $a}
+    if {[llength $dropped]} {
+        ttk::label $r.h1 -text "Not in S-101, so no change of the picture" -anchor w -justify left
+        ztk::class $r.h1 add group
     }
     if {![dict size $all]} {
         ttk::label $r.none -justify left -wraplength 280 -anchor w -text \
-            "This tile57 has no attribute list for $class. Add an attribute by its acronym."
+            "This tile57 has no list of values for $class. Add an attribute by its acronym in the details."
         ztk::class $r.none add about
     }
-    $D.main.left.find.text delete 0 end
+    $r.find.text delete 0 end
+    Arrange
     Fill
 }
 
-# One row: the acronym and the name, the input with its unit, a button that
-# clears the value, and the line of a fault.
+# The order of the rows on the screen: the questions, the button "Show
+# more", and the rows below it.
+proc symbology::lab::Arrange {} {
+    variable D
+    variable shown
+    variable top
+    variable unset
+    variable dropped
+    set r $D.main.ask.rows
+    set shown [concat $top $unset $dropped]
+    set i 0
+    foreach a $top {flex $r.r_$a -order [incr i]}
+    flex $r.more -order [incr i]
+    flex $r.find -order [incr i]
+    foreach a $unset {flex $r.r_$a -order [incr i]}
+    if {[winfo exists $r.h1]} {flex $r.h1 -order [incr i]}
+    foreach a $dropped {flex $r.r_$a -order [incr i]}
+    ShowRows
+}
+
+# Shows the rows of the first questions, and the others when they are open.
+# A row with a fault shows always. A text in the field "Find a value"
+# keeps the rows that match it.
+proc symbology::lab::ShowRows {} {
+    variable D
+    variable shown
+    variable top
+    variable unset
+    variable dropped
+    variable more
+    variable faults
+    set r $D.main.ask.rows
+    set sel [symbology::labmodel::get sel]
+    set class [dict get [symbology::labmodel::feature $sel] class]
+    # With no first question, the others are the form.
+    set open [expr {$more || ![llength $top]}]
+    set text [expr {$open ? [string tolower [string trim [$r.find.text get]]] : ""}]
+    foreach a $shown {
+        if {$text ne ""} {
+            set hit [Match $text "$a [Label $class $a] [dict get [Info $class $a] name]"]
+        } else {
+            set hit [expr {$open || $a in $top || [lsearch -exact -index 1 [lsearch -all -inline -exact -index 0 $faults $sel] $a] >= 0}]
+        }
+        ztk::class $r.r_$a [expr {$hit ? "remove" : "add"}] gone
+    }
+    if {[winfo exists $r.h1]} {ztk::class $r.h1 [expr {$open && $text eq "" ? "remove" : "add"}] gone}
+    set n [expr {[llength $unset] + [llength $dropped]}]
+    ztk::class $r.find [expr {$open && $n > 6 ? "remove" : "add"}] gone
+    ztk::class $r.more [expr {$n && [llength $top] ? "remove" : "add"}] gone
+    $r.more configure -text [expr {$more ? "Show fewer" : "Show $n more"}]
+}
+
+# The plain label of an attribute.
+proc symbology::lab::Label {class a} {
+    return [symbology::labwords::label $a [dict get [Info $class $a] name]]
+}
+
+# One row: the plain label with the acronym, the input with its unit, a
+# button that clears the value, and the lines for a hint, a fault, and the
+# effect.
 proc symbology::lab::Row {class a} {
     variable D
     variable inputs
     set info [Info $class $a]
-    set w $D.main.left.rows.r_$a
+    set label [Label $class $a]
+    set w $D.main.ask.rows.r_$a
     frame $w -borderwidth 0
     ztk::class $w add labrow
     frame $w.head -borderwidth 0
+    ztk::class $w.head add labhead
+    ttk::label $w.head.name -text $label -anchor w
+    ztk::class $w.head.name add attrname
     ttk::label $w.head.acr -text $a -anchor w
     ztk::class $w.head.acr add acr
-    ttk::label $w.head.name -text [dict get $info name] -anchor w
-    ztk::class $w.head.name add attrname
-    pack $w.head.acr $w.head.name -side top -fill x
     set type [dict get $info type]
     set values [dict get $info values]
     frame $w.in -borderwidth 0
     ztk::class $w.in add labin
-    set items [list]
-    dict for {c name} $values {lappend items "$c $name"}
+    set items [Choices $info]
     switch -- $type {
         enum {
             # Only a value of the list: a typed text has no meaning here.
-            ttk::combobox $w.in.v -values $items -width 12 -placeholder "not set" -state readonly \
+            ttk::combobox $w.in.v -values $items -width 12 -placeholder "Pick one" -state readonly \
                 -textvariable symbology::lab::V($a)
         }
         list {
             frame $w.in.chips -borderwidth 0
             ztk::class $w.in.chips add chips
-            ztk::accessible $w.in.chips -name "$a, [dict get $info name]" -role list
-            ttk::combobox $w.in.v -values $items -width 12 -placeholder "not set: add a value" -state readonly
+            ztk::accessible $w.in.chips -name $label -role list
+            ttk::combobox $w.in.v -values $items -width 12 -placeholder "Pick one" -state readonly
             bind $w.in.v <<ComboboxSelected>> [list symbology::lab::ChipAdd $a]
             bind $w.in.v <Key-Return> "[list symbology::lab::ChipAdd $a]; break"
         }
         integer - float {
             lassign [symbology::labmodel::range $a] min max step
-            ttk::spinbox $w.in.v -width 8 -placeholder "not set" -increment $step \
+            ttk::spinbox $w.in.v -width 8 -placeholder "Not set" -increment $step \
                 -from [expr {$min eq "" ? -1000 : $min}] -to [expr {$max eq "" ? 10000000 : $max}] \
                 -textvariable symbology::lab::V($a)
         }
         default {
             ttk::entry $w.in.v -width 12 -textvariable symbology::lab::V($a) \
-                -placeholder [expr {[symbology::labmodel::date $a] ? "YYYYMMDD" : "not set"}]
+                -placeholder [expr {[symbology::labmodel::date $a] ? "YYYYMMDD" : "Not set"}]
         }
     }
-    ttk::label $w.unit -text [dict get $info unit] -anchor w
+    set unit [dict get $info unit]
+    ttk::label $w.unit -text $unit -anchor w
     ztk::class $w.unit add unit
-    ttk::button $w.clear -text "×" -width 2 -takefocus 0 \
+    ttk::button $w.clear -text "\u00d7" -width 2 -takefocus 0 \
         -command [list symbology::lab::Clear $a]
     ztk::class $w.clear add clear
-    ztk::tooltip $w.clear "Clear $a (Ctrl+Del)"
-    ztk::accessible $w.clear -name "Clear $a"
+    ztk::tooltip $w.clear "Clear this value (Ctrl+Del)"
+    ztk::accessible $w.clear -name "Clear $label"
+    if {[set hint [symbology::labwords::hint $a]] ne ""} {
+        ttk::label $w.hint -text $hint -anchor w -justify left
+        ztk::class $w.hint add hint
+        Wrap $w.hint 2
+    }
     ttk::label $w.fault -text "" -anchor w -justify left
     ztk::class $w.fault add fault
     ztk::class $w.fault add gone
@@ -960,8 +1306,7 @@ proc symbology::lab::Row {class a} {
     ztk::class $w.effect add effect
     ztk::class $w.effect add gone
 
-    set unit [dict get $info unit]
-    ztk::accessible $w.in.v -name "$a, [dict get $info name][expr {$unit eq {} ? {} : ", $unit"}]"
+    ztk::accessible $w.in.v -name "$label, $a[expr {$unit eq {} ? {} : ", $unit"}]"
     ztk::class $w.in.v add labinput
     bindtags $w.in.v [linsert [bindtags $w.in.v] 0 LabInput]
     ztk::tooltip $w.head.acr [Help $info]
@@ -981,7 +1326,6 @@ proc symbology::lab::Help {info} {
     return $text
 }
 
-# The text of an input for a value: the code and its name.
 # A typed character in a list field: 1 when the field used it. The
 # characters of one second are one text, up to Enter.
 set symbology::lab::jump {}
@@ -995,19 +1339,40 @@ proc symbology::lab::Jump {w char state} {
     }
     set text [string tolower [lindex $jump 2]$char]
     set jump [list $w $now $text]
-    foreach v [$w cget -values] {
-        set v [string tolower $v]
-        if {[string first $text $v] == 0 || [string first $text [regsub {^\S+ } $v {}]] == 0} {
-            $w current [lsearch -exact [string tolower [$w cget -values]] $v]
-            break
+    # The code, the plain name, or the name of S-57.
+    set a [string range [winfo name [winfo parent [winfo parent $w]]] 2 end]
+    set class [dict get [symbology::labmodel::feature [symbology::labmodel::get sel]] class]
+    set i 0
+    dict for {c name} [dict get [Info $class $a] values] {
+        foreach v [list "$c $name" $name [symbology::labwords::name $a $c $name]] {
+            if {[string first $text [string tolower $v]] == 0} {
+                $w current $i
+                return 1
+            }
         }
+        incr i
     }
     return 1
 }
 
+# A value in a list: its plain name, and its code when the details are open.
+proc symbology::lab::Shown {a code name} {
+    variable details
+    return [symbology::labwords::[expr {$details ? "value" : "name"}] $a $code $name]
+}
+
+# The code of a text in a field: a value of the list, or what a person typed.
+proc symbology::lab::CodeOf {info text} {
+    set text [string trim [symbology::labwords::code $text]]
+    dict for {c name} [dict get $info values] {
+        if {[symbology::labwords::name [dict get $info acronym] $c $name] eq $text} {return $c}
+    }
+    return [symbology::labmodel::code [dict get $info values] $text]
+}
+
 proc symbology::lab::Text {info value} {
     if {[dict get $info type] eq "enum" && [dict exists $info values $value]} {
-        return "$value [dict get $info values $value]"
+        return [Shown [dict get $info acronym] $value [dict get $info values $value]]
     }
     return $value
 }
@@ -1023,8 +1388,10 @@ proc symbology::lab::Fill {} {
     foreach a [dict keys [dict get $f attrs]] {
         # Undo brings back an attribute that has no row.
         if {$a ni $shown} {
+            variable top
             Row $class $a
-            lappend shown $a
+            lappend top $a
+            Arrange
         }
     }
     set filling 1
@@ -1045,9 +1412,7 @@ proc symbology::lab::Fill {} {
 
 proc symbology::lab::Value {info text} {
     if {[dict get $info type] eq "enum"} {
-        # A value of the list can have the mark of the same drawing.
-        regsub { \(same drawing\)$} $text {} text
-        return [symbology::labmodel::code [dict get $info values] $text]
+        return [CodeOf $info $text]
     }
     return [string trim $text]
 }
@@ -1071,25 +1436,26 @@ proc symbology::lab::About {} {
     set f [symbology::labmodel::feature [symbology::labmodel::get sel]]
     set class [dict get $f class]
     set info [dict get [Schema $class] info]
-    set text "[dict get [concat [list name $class] [symbology::labdata class $class]] name]: [llength [dict get $info attributes]] attributes, [dict size [dict get $f attrs]] set."
+    set text "S-57 class $class: [llength [dict get $info attributes]] attributes, [dict size [dict get $f attrs]] set."
     set r [Of $good [dict get $f id]]
     if {$r ne "" && [dict get $r s101 class] ne ""} {
         append text " S-101 class: [dict get $r s101 class]."
     } elseif {$class eq "TOPMAR"} {
         append text " S-101 has the topmark as an attribute of the buoy or beacon."
     }
-    if {[winfo exists $D.main.left.rows.about]} {$D.main.left.rows.about configure -text $text}
+    if {$good ne ""} {append text " [Drawn]"}
+    $D.main.pic.expert.about configure -text $text
 }
 
 # The marks of a row: a value that is not the one of the start, and an
 # attribute with a value.
 proc symbology::lab::Mark {a} {
     variable D
-    set w $D.main.left.rows.r_$a
+    set w $D.main.ask.rows.r_$a
     set id [symbology::labmodel::get sel]
     set changed [symbology::labmodel::changed $id $a]
     ztk::class $w.head.acr [expr {$changed ? "add" : "remove"}] changed
-    $w.head.acr configure -text [expr {$changed ? "$a •" : $a}]
+    $w.head.acr configure -text [expr {$changed ? "$a changed" : $a}]
     set value [symbology::labmodel::value $id $a]
     $w.clear state [expr {$value eq "" ? "disabled" : "!disabled"}]
     ztk::class $w.clear [expr {$value eq "" ? "add" : "remove"}] unused
@@ -1099,14 +1465,20 @@ proc symbology::lab::Edited {name a op} {
     variable V
     variable filling
     if {$filling} return
-    if {[string match {*(same drawing)} $V($a)]} {after idle [list symbology::lab::Tidy $a]}
+    if {[string match {*(same picture)} $V($a)]} {after idle [list symbology::lab::Tidy $a]}
     set id [symbology::labmodel::get sel]
     set info [Info [dict get [symbology::labmodel::feature $id] class] $a]
     Change $a [Value $info $V($a)]
 }
 
 proc symbology::lab::Change {a value} {
-    if {![symbology::labmodel::set [symbology::labmodel::get sel] $a $value]} return
+    variable edit
+    set id [symbology::labmodel::get sel]
+    # The keys of one value are one edit.
+    set was [expr {$symbology::labmodel::open eq [list $id $a] && [lrange $edit 0 1] eq [list $id $a] ?
+        [lindex $edit 2] : [symbology::labmodel::value $id $a]}]
+    if {![symbology::labmodel::set $id $a $value]} return
+    set edit [list $id $a $was]
     Mark $a
     Buttons
     Later
@@ -1118,7 +1490,7 @@ proc symbology::lab::Clear {a} {
     set V($a) {}
     symbology::labmodel::settle
     Fill
-    focus [dict get $inputs $a]
+    FocusRow $a
 }
 
 proc symbology::lab::ClearFocus {w} {
@@ -1134,15 +1506,17 @@ proc symbology::lab::ClearFocus {w} {
 # Enter in an input, and a move out of it: the edit is complete.
 proc symbology::lab::Leave {} {
     variable timer
+    variable adding
     symbology::labmodel::settle
     if {$timer ne ""} Now
     ShowFaults
+    if {$adding ne ""} {after idle symbology::lab::AddingEnds}
 }
 
 proc symbology::lab::Wheel {delta} {
     variable D
-    lassign [flex scroll $D.main.left.rows] x y
-    flex scroll $D.main.left.rows $x [expr {$y - $delta * 48 / 120}]
+    lassign [flex scroll $D.main.ask.rows] x y
+    flex scroll $D.main.ask.rows $x [expr {max(0, $y - $delta * 48 / 120)}]
 }
 
 # The next stop of Tab in the form after W, or the one before. 0: Tab
@@ -1150,19 +1524,25 @@ proc symbology::lab::Wheel {delta} {
 proc symbology::lab::Tab {w dir} {
     variable D
     variable shown
+    variable top
     variable inputs
     set stops {}
+    set last [lindex $top end]
+    set button $D.main.ask.rows.more
+    if {"gone" in [ztk::class $button]} {set last {}}
     foreach a $shown {
-        set row $D.main.left.rows.r_$a
-        if {"gone" in [ztk::class $row]} continue
-        # The chips are one stop: the one of the last visit.
-        if {[winfo exists $row.in.chips]} {
-            foreach chip [winfo children $row.in.chips] {
-                if {$chip eq $w || (![string match $row.in.chips.* $w] && [$chip cget -takefocus])} {lappend stops $chip}
+        set row $D.main.ask.rows.r_$a
+        if {"gone" ni [ztk::class $row]} {
+            # The chips are one stop: the one of the last visit.
+            if {[winfo exists $row.in.chips]} {
+                foreach chip [winfo children $row.in.chips] {
+                    if {$chip eq $w || (![string match $row.in.chips.* $w] && [$chip cget -takefocus])} {lappend stops $chip}
+                }
             }
+            if {"gone" ni [ztk::class [dict get $inputs $a]]} {lappend stops [dict get $inputs $a]}
+            if {[winfo exists $row.effect.go]} {lappend stops $row.effect.go}
         }
-        lappend stops [dict get $inputs $a]
-        if {[winfo exists $row.effect.go]} {lappend stops $row.effect.go}
+        if {$a eq $last} {lappend stops $button}
     }
     set to [lindex $stops [expr {[lsearch -exact $stops $w] + $dir}]]
     if {$to eq ""} {return 0}
@@ -1172,26 +1552,25 @@ proc symbology::lab::Tab {w dir} {
 
 proc symbology::lab::FocusForm {} {
     variable shown
+    if {[llength $shown]} {FocusRow [lindex $shown 0]}
+}
+
+# The focus goes to the answer of a row: its input, or the first value of a
+# list. A row that does not show comes into view.
+proc symbology::lab::FocusRow {a} {
+    variable D
     variable inputs
-    if {![llength $shown]} return
-    focus [dict get $inputs [lindex $shown 0]]
+    variable top
+    if {$a ni $top} {More 1}
+    set w [dict get $inputs $a]
+    set chip $D.main.ask.rows.r_$a.in.chips.c0
+    if {"gone" in [ztk::class $w] && [winfo exists $chip]} {set w $chip}
+    update idletasks
+    focus $w
 }
 
 proc symbology::lab::Find {} {
-    variable D
-    variable shown
-    variable inputs
-    set text [string tolower [string trim [$D.main.left.find.text get]]]
-    set class [dict get [symbology::labmodel::feature [symbology::labmodel::get sel]] class]
-    foreach a $shown {
-        set hit [expr {$text eq "" || [Match $text "$a [dict get [Info $class $a] name]"]}]
-        ztk::class $D.main.left.rows.r_$a [expr {$hit ? "remove" : "add"}] gone
-    }
-    foreach w [winfo children $D.main.left.rows] {
-        if {[string match h* [winfo name $w]]} {
-            ztk::class $w [expr {$text eq "" ? "remove" : "add"}] gone
-        }
-    }
+    ShowRows
 }
 
 proc symbology::lab::AddAttribute {} {
@@ -1199,7 +1578,7 @@ proc symbology::lab::AddAttribute {} {
     variable extra
     variable shown
     variable inputs
-    set a [string toupper [string trim [$D.main.left.find.hand get]]]
+    set a [string toupper [string trim [$D.main.pic.expert.stack.hand get]]]
     if {$a eq ""} return
     set id [symbology::labmodel::get sel]
     if {$a ni $shown} {
@@ -1210,10 +1589,8 @@ proc symbology::lab::AddAttribute {} {
         dict lappend extra $id $a
         Form
     }
-    $D.main.left.find.hand delete 0 end
-    set w [dict get $inputs $a]
-    update idletasks
-    focus $w
+    $D.main.pic.expert.stack.hand delete 0 end
+    FocusRow $a
 }
 
 # ---- an ordered list, such as COLOUR ------------------------------------------------
@@ -1224,30 +1601,33 @@ proc symbology::lab::Codes {a} {
     return [split $v ,]
 }
 
-# The chips of a list, one for each value, in order.
+# The chips of a list, one for each value, in order. A chip opens a menu
+# that changes it. With one value or more, the field for a new value is not
+# there until a person asks for one more.
 proc symbology::lab::Chips {a {go {}}} {
     variable D
     variable inputs
+    variable adding
     set class [dict get [symbology::labmodel::feature [symbology::labmodel::get sel]] class]
-    set c $D.main.left.rows.r_$a.in.chips
+    set c $D.main.ask.rows.r_$a.in.chips
     set codes [Codes $a]
     # A focus in the chips stays in them.
-    if {$go eq "" && [string match $c.* [focus]]} {set go [string range [winfo name [focus]] 1 end]}
+    if {$go eq "" && [string match $c.c* [focus]]} {set go [string range [winfo name [focus]] 1 end]}
     foreach w [winfo children $c] {destroy $w}
     set i 0
     foreach code $codes {
         set w $c.c$i
-        set name [Meaning $class $a $code]
-        ttk::button $w -text [expr {$name eq $code ? $code : "$code $name"}] \
-            -takefocus [expr {$i == 0}] -command [list focus $w]
+        set name [symbology::labwords::name $a $code [Meaning $class $a $code]]
+        ttk::menubutton $w -text $name -takefocus [expr {$i == 0}] -menu $w.m
+        menu $w.m -tearoff 0 -postcommand [list symbology::lab::ChipMenu $a $i $w.m]
         if {$a eq "COLOUR" && [set img [Swatch $code]] ne ""} {
             $w configure -image $img -compound left
         }
         ztk::class $w add chip
         bind $w <Key-Tab> {if {[symbology::lab::Tab %W 1]} break}
         bind $w <Shift-Key-Tab> {if {[symbology::lab::Tab %W -1]} break}
-        ztk::tooltip $w "Del removes it. Shift+Left and Shift+Right move it."
-        ztk::accessible $w -name "$a [expr {$i + 1}] of [llength $codes]: $name" \
+        ztk::tooltip $w "Click to change it. Del removes it. Shift+Left and Shift+Right move it."
+        ztk::accessible $w -name "[Label $class $a] [expr {$i + 1}] of [llength $codes]: $name" \
             -description "Delete removes it. Shift and Left or Right move it."
         foreach {key script} [list \
                 Delete [list ChipRemove $a $i] BackSpace [list ChipRemove $a $i] \
@@ -1259,9 +1639,55 @@ proc symbology::lab::Chips {a {go {}}} {
         }
         incr i
     }
+    if {[llength $codes]} {
+        ttk::button $c.add -text "+" -width 2 -takefocus 0 -command [list symbology::lab::ChipMore $a]
+        ztk::class $c.add add chip
+        ztk::tooltip $c.add "Add one more"
+        ztk::accessible $c.add -name "Add one more value of [Label $class $a]"
+    }
     ztk::class $c [expr {[llength $codes] ? "remove" : "add"}] gone
-    [dict get $inputs $a] configure -placeholder [expr {[llength $codes] ? "add a value" : "not set: add a value"}]
+    ztk::class [dict get $inputs $a] [expr {[llength $codes] && $adding ne $a ? "add" : "remove"}] gone
+    [dict get $inputs $a] configure -placeholder [expr {[llength $codes] ? "Add one more" : "Pick one"}]
     if {$go ne ""} {ChipGo $a $go}
+}
+
+# The menu of a chip: each value of the list, and what else a chip can do.
+proc symbology::lab::ChipMenu {a i menu} {
+    set class [dict get [symbology::labmodel::feature [symbology::labmodel::get sel]] class]
+    $menu delete 0 end
+    dict for {code name} [dict get [Info $class $a] values] {
+        set options {}
+        if {$a eq "COLOUR" && [set img [Swatch $code]] ne ""} {set options [list -image $img -compound left]}
+        $menu add command -label [symbology::labwords::name $a $code $name] {*}$options \
+            -command [list after idle [list symbology::lab::ChipPut $a $i $code]]
+    }
+    $menu add separator
+    $menu add command -label "Add one more" -command [list after idle [list symbology::lab::ChipMore $a]]
+    $menu add command -label "Remove" -command [list after idle [list symbology::lab::ChipRemove $a $i]]
+}
+
+proc symbology::lab::ChipPut {a i code} {
+    ChipSet $a [lreplace [Codes $a] $i $i $code] $i
+}
+
+# Shows the field for one more value.
+proc symbology::lab::ChipMore {a} {
+    variable adding $a
+    variable inputs
+    ztk::class [dict get $inputs $a] remove gone
+    update idletasks
+    focus [dict get $inputs $a]
+}
+
+# The field for one more value goes away with the focus.
+proc symbology::lab::AddingEnds {} {
+    variable adding
+    variable inputs
+    if {$adding eq "" || ![dict exists $inputs $adding]} return
+    set w [dict get $inputs $adding]
+    if {[focus] eq $w || ![winfo exists $w]} return
+    if {[llength [Codes $adding]]} {ztk::class $w add gone}
+    set adding {}
 }
 
 proc symbology::lab::ChipGo {a i} {
@@ -1270,12 +1696,15 @@ proc symbology::lab::ChipGo {a i} {
     set n [llength [Codes $a]]
     if {$i >= $n} {set i [expr {$n - 1}]}
     if {$i < 0} {
-        if {$n == 0} {focus [dict get $inputs $a]}
+        if {$n == 0} {
+            update idletasks
+            focus [dict get $inputs $a]
+        }
         return
     }
-    foreach w [winfo children $D.main.left.rows.r_$a.in.chips] {$w configure -takefocus 0}
-    $D.main.left.rows.r_$a.in.chips.c$i configure -takefocus 1
-    focus $D.main.left.rows.r_$a.in.chips.c$i
+    set c $D.main.ask.rows.r_$a.in.chips
+    for {set k 0} {$k < $n} {incr k} {$c.c$k configure -takefocus [expr {$k == $i}]}
+    focus $c.c$i
 }
 
 proc symbology::lab::ChipSet {a codes go} {
@@ -1290,13 +1719,17 @@ proc symbology::lab::ChipAdd {a} {
     set w [dict get $inputs $a]
     set info [Info [dict get [symbology::labmodel::feature [symbology::labmodel::get sel]] class] $a]
     set codes [Codes $a]
-    foreach part [split [$w get] ,] {
-        set code [symbology::labmodel::code [dict get $info values] $part]
+    # A name of the list can have a comma of its own.
+    set text [$w get]
+    foreach part [expr {$text in [$w cget -values] ? [list $text] : [split $text ,]}] {
+        set code [CodeOf $info $part]
         if {$code ne ""} {lappend codes $code}
     }
     $w set {}
     if {[llength $codes] == [llength [Codes $a]]} return
     symbology::labmodel::settle
+    # The field stays for one more value.
+    if {[focus] eq $w} {variable adding $a}
     Change $a [join $codes ,]
     Chips $a
 }
@@ -1378,6 +1811,8 @@ proc symbology::lab::Run {} {
     variable ran
     variable base
     variable step
+    variable edit
+    variable said
     set timer {}
     if {![symbology::labmodel::ready]} return
     set faults [Check]
@@ -1402,6 +1837,7 @@ proc symbology::lab::Run {} {
         set step $key
         set good $result
         set ran [list $spec $mariner]
+        if {$edit ne ""} {set said [Say]}
         Result
         if {[llength [info commands ::dbg::show]]} {
             dbg::show $result -rerun [list engine::dbgPortray $spec]
@@ -1450,8 +1886,8 @@ proc symbology::lab::ShowFaults {} {
         if {$id eq $sel} {dict set here $a $text}
     }
     foreach a $shown {
-        set w $D.main.left.rows.r_$a
-        set text [expr {[dict exists $here $a] ? [dict get $here $a] : ""}]
+        set w $D.main.ask.rows.r_$a
+        set text [expr {[dict exists $here $a] ? [Plain $a [dict get $here $a]] : ""}]
         if {[$w.fault cget -text] ne $text} {
             $w.fault configure -text $text
             Describe $a
@@ -1460,36 +1896,152 @@ proc symbology::lab::ShowFaults {} {
         [dict get $inputs $a] state [expr {$text eq "" ? "!invalid" : "invalid"}]
     }
     Stack
+    ShowRows
     if {[llength $faults]} {
         lassign [lindex $faults 0] id a text
         set where {}
-        if {$id ne "" && $id ne $sel} {set where "[dict get [symbology::labmodel::feature $id] class]: "}
-        Note "$where$text The picture shows the last good values." alert
+        if {$id ne ""} {
+            set f [symbology::labmodel::feature $id]
+            if {$id ne $sel} {set where "[Short $f]: "}
+            if {$a ne ""} {append where "[Label [dict get $f class] $a]: "}
+        }
+        Note "$where[Plain $a $text] The picture shows the last good values." alert
     } else {
-        Note [Summary]
+        variable said
+        Note [expr {$said ne "" ? $said : [Summary]}]
     }
-    ztk::class $D.main.right.well [expr {[llength $faults] ? "add" : "remove"}] stale
+    ztk::class $D.main.pic.well [expr {[llength $faults] ? "add" : "remove"}] stale
 }
 
 proc symbology::lab::Note {text {kind {}}} {
     variable D
-    $D.main.right.note configure -text $text
-    ztk::class $D.main.right.note [expr {$kind eq "alert" ? "add" : "remove"}] alert
-    ztk::accessible $D.main.right.note -role [expr {$kind eq "alert" ? "alert" : "status"}]
+    $D.main.pic.note configure -text $text
+    ztk::class $D.main.pic.note [expr {$kind eq "alert" ? "add" : "remove"}] alert
+    ztk::accessible $D.main.pic.note -role [expr {$kind eq "alert" ? "alert" : "status"}]
 }
 
-# What the rules drew, in one line.
+# A fault with no acronym in front: its field is beside it.
+proc symbology::lab::Plain {a text} {
+    if {$a ne "" && [string match "$a must *" $text]} {return "This [string range $text [string length $a]+1 end]"}
+    return $text
+}
+
+# A value as a person reads it: "Red", "Red, White", or "6 s".
+proc symbology::lab::Said {class a value} {
+    if {$value eq ""} return
+    set info [Info $class $a]
+    set values [dict get $info values]
+    set codes [expr {[dict get $info type] eq "list" ? [split $value ,] : [list $value]}]
+    set text [join [lmap c $codes {
+        expr {[dict exists $values $c] ? [symbology::labwords::name $a $c [dict get $values $c]] : $c}
+    }] {, }]
+    if {[dict get $info unit] ne ""} {
+        append text [expr {[dict get $info unit] eq "\u00b0" ? "" : " "}] [dict get $info unit]
+    }
+    return $text
+}
+
+# The items of the features in a result, without the ground: the texts, or
+# the rest.
+proc symbology::lab::Items {result texts} {
+    set out {}
+    if {$result eq ""} {return $out}
+    foreach f [dict get $result features] {
+        foreach i [dict get $f items] {
+            if {([dict get $i kind] eq "text") == $texts} {lappend out [list [dict get $f id] [dict get $i id]]}
+        }
+    }
+    return $out
+}
+
+# What the last edit did: the attribute, the two values, and the change of
+# the drawing between the two results.
+proc symbology::lab::Say {} {
+    variable edit
+    variable good
+    variable base
+    lassign $edit id a was
+    set f [symbology::labmodel::feature $id]
+    if {$f eq ""} return
+    set class [dict get $f class]
+    set now [symbology::labmodel::value $id $a]
+    set effect {}
+    set text {}
+    # tile57 draws a sounding with no rule.
+    if {$base ne "" && $class ne "SOUNDG"} {
+        set same 1
+        foreach g [dict get $good features] {
+            if {[dict get $g instructions] ne [dict get [concat {instructions {}} [Of $base [dict get $g id]]] instructions]} {set same 0}
+        }
+        set texts [Items $good 1]
+        set fresh {}
+        foreach t $texts {if {$t ni [Items $base 1]} {lappend fresh [TextOf [lindex $t 1]]}}
+        if {$same} {
+            set effect same
+        } elseif {[Items $good 0] ne [Items $base 0]} {
+            set effect symbol
+        } elseif {[llength $fresh]} {
+            set effect text
+            set text [lindex $fresh 0]
+        } elseif {[llength $texts] < [llength [Items $base 1]]} {
+            set effect notext
+        } else {
+            set effect drawing
+        }
+    }
+    return [symbology::labwords::said [Label $class $a] [Said $class $a $was] [Said $class $a $now] $effect $text]
+}
+
+# The text on the chart: the rules give the name of a buoy as "by NAME".
+proc symbology::lab::TextOf {id} {
+    regsub {^(by|bn|Bn) } $id {} id
+    return $id
+}
+
+# What the picture shows, in plain words: the meaning of the text of a
+# light, or the names of the symbols.
 proc symbology::lab::Summary {} {
     variable good
     if {$good eq ""} return
+    set sel [symbology::labmodel::get sel]
+    set f [symbology::labmodel::feature $sel]
+    set r [Of $good $sel]
+    if {$r eq ""} return
+    foreach e [dict get $r trace] {
+        if {[dict get $e event] eq "err"} {return "The rule for this part failed. [dict get $e message]"}
+    }
+    set class [dict get $f class]
+    set attrs [dict get $f attrs]
+    set texts {}
+    set names {}
+    foreach i [dict get $r items] {
+        switch -- [dict get $i kind] {
+            text {
+                # The group 23 has the text of a light, and not its name.
+                if {[dict get $i viewing_group] == 23} {lappend texts [TextOf [dict get $i id]]}
+            }
+            symbol {
+                set d [engine::item symbol [dict get $i id]]
+                if {$d ne "" && [dict get $d description] ni $names} {lappend names [dict get $d description]}
+            }
+        }
+    }
+    if {$class eq "LIGHTS" && [llength $texts]} {
+        set kind [expr {[dict exists $attrs LITCHR] ? [Meaning $class LITCHR [dict get $attrs LITCHR]] : ""}]
+        return "\"[lindex $texts 0]\" on the chart means: [symbology::labwords::light $attrs [Colours $class $attrs] $kind]."
+    }
+    if {[llength $names]} {return "Symbol: [join $names {, and }]."}
+    if {[llength [dict get $r items]] || $class eq "SOUNDG"} {return "This is how the chart shows it."}
+    if {$class eq "TOPMAR"} {return "The buoy or beacon draws its topmark."}
+    return "The chart shows nothing for this part."
+}
+
+# What the rules drew, for an expert.
+proc symbology::lab::Drawn {} {
+    variable good
     set ids {}
     foreach f [dict get $good features] {
         if {[dict get $f id] eq "below"} continue
-        foreach e [dict get $f trace] {
-            if {[dict get $e event] eq "err"} {
-                return "[dict get $f class]: the rule failed. [dict get $e message]"
-            }
-        }
         foreach item [dict get $f items] {
             if {[dict get $item kind] eq "text"} {
                 lappend ids "\"[dict get $item id]\""
@@ -1502,7 +2054,7 @@ proc symbology::lab::Summary {} {
         return "tile57 draws the soundings with no instruction of the rules."
     }
     if {![llength $ids]} {return "The rules draw no symbol, line style, pattern, or text."}
-    return "Draws [join $ids {, }]."
+    return "The rules draw [join $ids {, }]."
 }
 
 # ---- the result ------------------------------------------------------------------------
@@ -1521,7 +2073,7 @@ proc symbology::lab::Result {} {
     variable good
     variable base
     if {$good eq ""} return
-    set t $D.main.right.out.instructions.tree
+    set t $D.main.pic.expert.out.instructions.tree
     $t delete [$t children {}]
     set sel [symbology::labmodel::get sel]
     set first {}
@@ -1555,9 +2107,9 @@ proc symbology::lab::Result {} {
         }
     }
     # The first change is in view.
-    if {$first ne ""} {$t see $first}
+    if {$first ne ""} {$t see $first} else {$t yview moveto 0}
 
-    set t $D.main.right.out.s101.tree
+    set t $D.main.pic.expert.out.s101.tree
     $t delete [$t children {}]
     set f [Of $good $sel]
     set old [Of $base $sel]
@@ -1648,7 +2200,7 @@ proc symbology::lab::Reads {f} {
         foreach p [dict get $info s101] {
             if {[dict exists $read $p]} {set hit 1; break}
         }
-        set w $D.main.left.rows.r_$a.head.name
+        set w $D.main.ask.rows.r_$a.head.name
         ztk::class $w [expr {$hit ? "add" : "remove"}] read
         ztk::tooltip $w "[Help $info]\n[expr {$hit ? "The rules read it." : "The rules did not read it."}]"
     }
@@ -1776,6 +2328,18 @@ proc symbology::lab::First {} {
     if {![catch {engine::dbgQuiet engine::labPortray $spec $mariner} result]} {
         set other [symbology::labeffect::Paths $result $id]
     }
+    variable top
+    variable unset
+    # A class with no questions of its own shows the attributes that the
+    # rules read, up to 6.
+    if {![llength [symbology::labwords::questions $class]]} {
+        foreach a $unset {
+            if {[llength $top] >= 6} break
+            if {[symbology::labwords::common $a] || ![symbology::labeffect::Read [Info $class $a] $now]} continue
+            lappend top $a
+            set unset [lsearch -all -inline -not -exact $unset $a]
+        }
+    }
     foreach a $shown {
         set info [Info $class $a]
         # A read of the value itself: the answer is a change, most times.
@@ -1792,7 +2356,7 @@ proc symbology::lab::First {} {
 proc symbology::lab::Effects {} {
     variable D
     variable shown
-    set r $D.main.left.rows
+    set r $D.main.ask.rows
     set class [dict get [symbology::labmodel::feature [symbology::labmodel::get sel]] class]
     set at [Anchor]
     if {$at ne ""} {set y0 [winfo rooty $at]}
@@ -1808,7 +2372,7 @@ proc symbology::lab::Effects {} {
 proc symbology::lab::Anchor {} {
     variable D
     variable shown
-    set r $D.main.left.rows
+    set r $D.main.ask.rows
     foreach a $shown {
         if {[string match $r.r_$a.* [focus]]} {return $r.r_$a}
     }
@@ -1820,8 +2384,6 @@ proc symbology::lab::Anchor {} {
 }
 
 proc symbology::lab::Sort {} {
-    variable D
-    variable shown
     variable unset
     set order {}
     foreach rank {0 1 2} {
@@ -1829,20 +2391,8 @@ proc symbology::lab::Sort {} {
             if {[symbology::labeffect::rank [EffectOf $a]] == $rank} {lappend order $a}
         }
     }
-    set first [lsearch -exact $shown [lindex $unset 0]]
-    if {$order eq $unset || $first < 0} return
-    set shown [lreplace $shown $first [expr {$first + [llength $order] - 1}] {*}$order]
-    # The rows after "Not set" stay after them.
-    set after 0
-    foreach w [winfo children $D.main.left.rows] {
-        set a [string range [winfo name $w] 2 end]
-        if {[string match r_* [winfo name $w]] && $a in $unset} {
-            flex $w -order [expr {1 + [lsearch -exact $order $a]}]
-            set after 1
-        } elseif {$after} {
-            flex $w -order 1000
-        }
-    }
+    set unset $order
+    Arrange
 }
 
 proc symbology::lab::EffectOf {a} {
@@ -1860,10 +2410,10 @@ proc symbology::lab::EffectText {class a} {
         set by [dict get $effect by]
         set value [dict get $effect value]
         if {$value eq ""} {
-            set with "no $by"
+            set with "no value for [Label $class $by]"
         } else {
             set another [expr {[symbology::labmodel::value [symbology::labmodel::get sel] $by] eq "" ? "" : "another "}]
-            set with "$another$by, such as [Text [Info $class $by] $value]"
+            set with "$another[string tolower [Label $class $by] 0 0], such as [Said $class $by $value]"
         }
     }
     switch -- [dict get $effect kind] {
@@ -1879,13 +2429,12 @@ proc symbology::lab::EffectText {class a} {
             # of another attribute at a time.
             set pair [string map {SECTR1 SECTR2 SECTR2 SECTR1} [expr {$a in {SECTR1 SECTR2} ? $a : ""}]]
             if {$pair ne "" && [symbology::labmodel::value [symbology::labmodel::get sel] $pair] eq ""} {
-                return "Only with $pair"
+                return "Only with [Label $class $pair]"
             }
             return "No visible effect found"
         }
         none {
-            if {![dict exists [Schema $class] attributes $a]} {return "Not in the drawing"}
-            return "In the spec, not in the drawing"
+            return "Not shown on the chart"
         }
     }
     return
@@ -1895,7 +2444,7 @@ proc symbology::lab::EffectText {class a} {
 proc symbology::lab::Effect {class a} {
     variable D
     variable inputs
-    set w $D.main.left.rows.r_$a
+    set w $D.main.ask.rows.r_$a
     set info [Info $class $a]
     set effect [EffectOf $a]
     set text [EffectText $class $a]
@@ -1935,10 +2484,7 @@ proc symbology::lab::Effect {class a} {
     if {[dict get $info type] eq "enum" && ![$w.in.v instate pressed]} {
         set same {}
         if {$effect ne "" && [dict exists $effect same]} {set same [dict get $effect same]}
-        set items {}
-        dict for {c name} [dict get $info values] {
-            lappend items "$c $name[expr {$c in $same ? " (same drawing)" : ""}]"
-        }
+        set items [Choices $info $same]
         if {[$w.in.v cget -values] ne $items} {$w.in.v configure -values $items}
     }
     expr {$was != ($text eq "")}
@@ -1948,7 +2494,7 @@ proc symbology::lab::Effect {class a} {
 proc symbology::lab::Describe {a} {
     variable D
     variable inputs
-    set w $D.main.left.rows.r_$a
+    set w $D.main.ask.rows.r_$a
     set text [$w.fault cget -text]
     if {$text eq "" && [winfo exists $w.effect.text]} {set text [string trim [$w.effect.text cget -text]]}
     ztk::accessible [dict get $inputs $a] -description $text
@@ -1959,7 +2505,8 @@ proc symbology::lab::Describe {a} {
 proc symbology::lab::Switch {a} {
     variable inputs
     symbology::state::set mariner [With [symbology::state::get mariner] simplified_points [expr {![Simplified]}]]
-    focus [dict get $inputs $a]
+    Tell "The chart now has [expr {[Simplified] ? "simplified" : "paper chart"}] symbols."
+    FocusRow $a
     Now
 }
 
@@ -1979,6 +2526,59 @@ proc symbology::lab::Ratio {} {
     return [symbology::params screen]
 }
 
+# The size that shows the features well, in steps of 0.5: as large as the
+# well permits for the arcs of a sectored light and for the text, and small
+# for an area or a line. The numbers are px at the size 1.
+proc symbology::lab::Fit {w h} {
+    variable good
+    if {[dict get [lindex [symbology::labmodel::features] 0] prim] ne "P"} {return [expr {min($w, $h) < 300 ? 1 : 2}]}
+    set most 4
+    set high 50
+    foreach f [symbology::labmodel::features] {
+        if {[dict exists $f first SECTR1]} {
+            set most 3
+            set high 98
+        }
+    }
+    # The text starts right of the symbol. The symbol is at one third of the
+    # width (Middle).
+    set wide 40
+    foreach t [Items $good 1] {set wide [expr {max($wide, 26 + 7.8 * [string length [TextOf [lindex $t 1]]])}]}
+    set size [expr {min($most, $w * 0.66 / $wide, double($h) / $high)}]
+    return [expr {max(1, int($size * 2) / 2.0)}]
+}
+
+# The place in the middle of a picture that is WIDE chart px wide. The text
+# of a symbol is on its right, so the symbol is left of the middle.
+proc symbology::lab::Middle {wide} {
+    variable zoom
+    lassign [symbology::labmodel::place] lon lat
+    if {[dict get [lindex [symbology::labmodel::features] 0] prim] ne "P"} {return [list $lon $lat]}
+    return [list [expr {$lon + $wide / 6.0 * 360 / (512 * 2 ** $zoom)}] $lat]
+}
+
+# The picture of the engine for a well of W by H px: its two sides in chart
+# px, and its pixel ratio. ztk draws a photo of up to 1,022 px on a side in
+# full, so a larger well has a picture of 1,000 px that the canvas scales.
+# Above the ratio 4, the engine leaves out large fill patterns.
+proc symbology::lab::Sides {w h screen} {
+    variable size
+    variable widest
+    set ratio [expr {$size * min($screen, double($widest) / max($w, $h))}]
+    foreach f [lrange [symbology::labmodel::features] 0 end-1] {
+        if {[dict get $f prim] ne "P"} {set ratio [expr {min(4, $ratio)}]}
+    }
+    return [list [expr {int(ceil($w / $size))}] [expr {int(ceil($h / $size))}] $ratio]
+}
+
+# One step of the size.
+proc symbology::lab::Resize {dir} {
+    variable size
+    variable sizes
+    variable fit 0
+    set size [expr {max([lindex $sizes 0], min([lindex $sizes 1], $size + $dir))}]
+}
+
 proc symbology::lab::Draw {} {
     variable D
     variable drawtimer
@@ -1987,38 +2587,48 @@ proc symbology::lab::Draw {} {
     variable zoom
     variable zooms
     variable size
+    variable sizes
+    variable fit
     after cancel $drawtimer
     set drawtimer {}
     if {$ran eq "" || [symbology::state::get tab] ne "lab"} return
-    set w [winfo width $D.main.right.well]
-    set h [winfo height $D.main.right.well]
+    set w [winfo width $D.main.pic.well]
+    set h [winfo height $D.main.pic.well]
     if {$w < 20 || $h < 20} return
-    # A bad zoom or size keeps the last picture.
-    if {![string is double -strict $zoom] || $zoom < [lindex $zooms 0] || $zoom > [lindex $zooms 1]
-            || $size ni {1 2 3 4}} {
+    if {$fit && [set to [Fit $w $h]] != $size} {
+        set size $to
+        after cancel $drawtimer
+        set drawtimer {}
+    }
+    # A bad zoom keeps the last picture.
+    if {![string is double -strict $zoom] || $zoom < [lindex $zooms 0] || $zoom > [lindex $zooms 1]} {
         return
     }
+    $D.main.pic.well.size.now configure -text "[regsub {\.0$} $size {}]\u00d7"
+    $D.main.pic.well.size.smaller state [expr {$size <= [lindex $sizes 0] ? "disabled" : "!disabled"}]
+    $D.main.pic.well.size.larger state [expr {$size >= [lindex $sizes 1] ? "disabled" : "!disabled"}]
     lassign $ran spec mariner
-    # The engine draws at most 4 px for one px of its picture.
-    set ratio [Ratio]
-    set times [expr {min(4 / $ratio, $size)}]
+    set screen [Ratio]
     set palette [symbology::state::get palette]
     # The selected feature gets the text of the picture. The marks and the
     # instructions keep the order of the model.
     if {$spec eq [symbology::labmodel::spec]} {
         set spec [symbology::labmodel::spec [symbology::labmodel::get sel]]
     }
-    set key [list $spec $mariner $w $h $zoom $times $ratio $palette]
+    set key [list $spec $mariner $w $h $zoom $size $screen $palette]
     if {$key eq $drawn} return
+    set sides [Sides [expr {$w - 2}] [expr {$h - 2}] $screen]
+    lassign $sides wide high ratio
     if {[catch {
-        Timed "portray png" engine::labPng $spec \
-            -size [list [expr {($w - 2) / $times}] [expr {($h - 2) / $times}]] \
-            -at [symbology::labmodel::place] -zoom $zoom -palette $palette -ratio [expr {$times * $ratio}] -mariner $mariner
+        Timed "portray png" engine::labPng $spec -size [list $wide $high] \
+            -at [Middle [expr {double($w) / $size}]] -zoom $zoom -palette $palette -ratio $ratio -mariner $mariner
     } png]} {
         Note "No picture: $png" alert
         return
     }
-    symbology::lab::photo configure -data $png -density $ratio
+    symbology::lab::photo configure -data $png
+    ztk::draw clear symbology::lab::drawing
+    ztk::draw image symbology::lab::drawing symbology::lab::photo 0 0 [expr {$wide * $size}] [expr {$high * $size}]
     set drawn $key
 }
 
@@ -2042,11 +2652,14 @@ proc symbology::lab::Undo {what} {
         symbology::state::set status [dict get {undo "No edit to undo." redo "No edit to redo."} $what]
         return
     }
+    Tell [dict get {undo "The last change is undone." redo "The change is back."} $what]
     Restored
 }
 
 proc symbology::lab::Reset {} {
-    if {[symbology::labmodel::reset]} Restored
+    if {![symbology::labmodel::reset]} return
+    Tell "The picture is as it was at the start. Undo brings your changes back."
+    Restored
 }
 
 proc symbology::lab::Restored {} {
@@ -2054,9 +2667,11 @@ proc symbology::lab::Restored {} {
     set form [expr {[symbology::labmodel::get sel] ne $symbology::lab::current}]
     if {!$form && [symbology::labmodel::get sel] eq "below"} {set form 1}
     Refresh $form
+    set keep $symbology::lab::said
     symbology::state::set ground [symbology::labmodel::get ground]
+    Tell $keep
     Now
-    if {[focus] eq "" || ![winfo viewable [focus]]} {focus $D.stack.list.b_[symbology::labmodel::get sel]}
+    if {[focus] eq "" || ![winfo viewable [focus]]} FocusPart
 }
 
 # ---- the link from the catalogue ----------------------------------------------------------------
@@ -2109,11 +2724,7 @@ proc symbology::lab::Read {} {
 # The items that a preset draws: {KIND ID} -> {PRESET FEATURE}. The open
 # feature of the editor stays as it is.
 proc symbology::lab::Draws {name} {
-    set keep [list]
-    foreach v {model done undone first open} {lappend keep $v [set symbology::labmodel::$v]}
-    symbology::labmodel::open $name
-    set spec [symbology::labmodel::spec]
-    foreach {v value} $keep {set symbology::labmodel::$v $value}
+    set spec [Quiet $name symbology::labmodel::spec]
     set out {}
     # The user did not ask for this call, so the timings do not show it.
     if {[catch {engine::dbgQuiet engine::labPortray $spec {}} r]} {return {}}

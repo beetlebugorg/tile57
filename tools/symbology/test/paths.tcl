@@ -48,20 +48,27 @@ namespace eval paths {
     # The feature editor (the Lab tab).
     variable lablist .body.browse.lab.list
     variable lab .body.detail.lab
-    variable labstack .body.detail.lab.stack.list
-    variable labadd .body.detail.lab.stack.add
-    variable labremove .body.detail.lab.stack.remove
-    variable labundo .body.detail.lab.bar.undo
-    variable labground .body.detail.lab.bar.ground
-    variable labzoom .body.detail.lab.bar.zoom
-    variable labsize .body.detail.lab.bar.size
-    variable labrows .body.detail.lab.main.left.rows
-    variable labfind .body.detail.lab.main.left.find.text
-    variable labhand .body.detail.lab.main.left.find.hand
-    variable labwell .body.detail.lab.main.right.well
-    variable labnote .body.detail.lab.main.right.note
-    variable labinstructions .body.detail.lab.main.right.out.instructions.tree
-    variable labs101 .body.detail.lab.main.right.out.s101.tree
+    variable labstack .body.detail.lab.main.ask.parts
+    variable labrows .body.detail.lab.main.ask.rows
+    variable labmore .body.detail.lab.main.ask.rows.more
+    variable labfind .body.detail.lab.main.ask.rows.find.text
+    variable labwell .body.detail.lab.main.pic.well
+    variable labnote .body.detail.lab.main.pic.note
+    variable labundo .body.detail.lab.main.pic.bar.undo
+    variable labreset .body.detail.lab.main.pic.bar.reset
+    variable labsmaller .body.detail.lab.main.pic.well.size.smaller
+    variable lablarger .body.detail.lab.main.pic.well.size.larger
+    variable labdetails .body.detail.lab.main.pic.bar.details
+    variable labexpert .body.detail.lab.main.pic.expert
+    variable labground .body.detail.lab.main.pic.expert.view.ground
+    variable labzoom .body.detail.lab.main.pic.expert.view.zoom
+    variable labadd .body.detail.lab.main.pic.expert.stack.add
+    variable labremove .body.detail.lab.main.pic.expert.stack.remove
+    variable labgeometry .body.detail.lab.main.pic.expert.stack.geo
+    variable labhand .body.detail.lab.main.pic.expert.stack.hand
+    variable labinstructions .body.detail.lab.main.pic.expert.out.instructions.tree
+    variable labs101 .body.detail.lab.main.pic.expert.out.s101.tree
+    variable labback .body.detail.head.list
     variable labopen .body.detail.head.lab
 
     # The Inspector.

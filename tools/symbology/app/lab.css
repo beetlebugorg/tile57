@@ -1,32 +1,44 @@
 /* The feature editor. The colour variables come from theme.tcl. The S-52
    colours are only in the picture. */
 
-Frame.lab { display: flex; flex-direction: column; gap: 8px; padding: 0px 0px 10px 0px; background-color: var(--bg); }
+Frame.lab { display: flex; flex-direction: column; padding: 0px 0px 12px 0px; background-color: var(--bg); }
 Frame.lab Frame { background-color: var(--bg); }
 Frame.lab .gone { display: none; }
-Frame.labmain { display: flex; flex-direction: row; gap: 14px; flex: 1 1 200px; min-height: 0px; }
-Frame.labmain > Frame.lableft { display: flex; flex-direction: column; flex: 1 1 0px; min-width: 0px; gap: 8px; }
-Frame.labmain > Frame.labright { display: flex; flex-direction: column; flex: 1 1 0px; min-width: 0px; gap: 6px; }
-Frame.labmain.narrow { flex-direction: column; }
-Frame.labmain.narrow > Frame.labright { order: -1; flex: 3 1 0px; }
-Frame.labmain.narrow > Frame.lableft { flex: 2 1 0px; }
+
+/* The picture, large, and the questions beside it. */
+Frame.labmain { display: flex; flex-direction: row; gap: 18px; flex: 1 1 200px; min-height: 0px; }
+Frame.labmain > Frame.labpic { display: flex; flex-direction: column; flex: 1 1 400px; min-width: 0px; gap: 8px; }
+Frame.labmain > Frame.labask { display: flex; flex-direction: column; flex: 0 1 350px; min-width: 260px; gap: 8px; }
+/* One column in a narrow pane: the picture, and the questions or the
+   details below it. */
+Frame.labmain.narrow { flex-direction: column; gap: 8px; }
+Frame.labmain > Frame.labpic.narrow { flex: 5 1 0px; }
+Frame.labmain > Frame.labask.narrow { flex: 5 1 0px; min-width: 0px; }
+
+Frame.labmain > Frame.labask.gone { display: none; }
+
+/* On a phone, the page is in place of the list. */
+@media (max-width: 759px) {
+  Frame.body > Frame.detail.labpage { display: block; }
+}
 
 Frame.labbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; flex-shrink: 0; }
-Frame.labbar > TButton { padding: 4px 10px; }
+Frame.labbar > TButton { padding: 5px 10px; margin: 0px; flex-shrink: 0; }
+Frame.labbar > Frame.space { flex: 1 1 0px; min-width: 0px; }
 Frame.labbar > TCombobox { flex: 0 1 215px; min-width: 110px; }
-Frame.labbar > TCombobox.labadd { flex: 0 1 150px; }
-Frame.labbar > TEntry { flex: 1 1 90px; min-width: 0px; }
-Frame.labbar > TLabel { color: var(--muted); font-size: 12px; margin-left: 6px; }
+Frame.labbar > TCombobox.labadd { flex: 0 1 170px; }
+Frame.labbar > TEntry { flex: 1 1 150px; min-width: 0px; }
+Frame.labbar > TLabel { color: var(--muted); font-size: 12px; }
 
-/* One button for each feature at the place. */
-Frame.labstack { display: flex; flex-wrap: wrap; gap: 4px; }
+/* One button for each part of the picture. */
+Frame.labstack { display: flex; flex-wrap: wrap; gap: 6px; flex-shrink: 0; }
 Radiobutton.segmented.labfeature {
-  padding: 4px 10px;
-  font-size: 12px;
+  padding: 5px 12px;
+  font-size: 13px;
   color: var(--fg);
   background-color: var(--surface);
   border: 1px solid var(--line-strong);
-  border-radius: 6px;
+  border-radius: 14px;
 }
 Radiobutton.segmented.labfeature:checked {
   color: var(--accent-fg);
@@ -37,79 +49,90 @@ Radiobutton.segmented.labfeature:focus { outline: 2px solid var(--focus-ring); o
 
 TLabel.about { color: var(--muted); font-size: 12px; flex-shrink: 0; }
 
-/* The rows of the attributes. */
+/* The questions. */
 Frame.labrows {
   display: flex;
   flex-direction: column;
   overflow-y: auto;
-  gap: 2px;
+  gap: 12px;
   flex: 1 1 120px;
   min-height: 80px;
-  padding: 4px 10px 4px 8px;
+  padding: 12px 10px 12px 14px;
   border: 1px solid var(--border);
   border-radius: 6px;
 }
 Frame.lab Frame.labrows, Frame.lab Frame.labrows Frame { background-color: var(--surface); }
+Frame.labrows > TButton.link { align-self: flex-start; flex-shrink: 0; }
+Frame.labrows > Frame { flex-shrink: 0; }
 TLabel.group {
-  color: var(--accent);
+  color: var(--muted);
   font-size: 12px;
-  font-weight: 600;
-  padding: 8px 0px 2px 0px;
+  padding: 8px 0px 0px 0px;
   flex-shrink: 0;
 }
 Frame.labrow {
   display: grid;
-  grid-template-columns: minmax(90px, 1fr) minmax(110px, 1.2fr) 14px 24px;
+  grid-template-columns: minmax(110px, 1fr) 16px 24px;
   column-gap: 6px;
-  row-gap: 0px;
+  row-gap: 4px;
   align-items: center;
-  padding: 2px 0px;
   flex-shrink: 0;
 }
-TLabel.acr { font-family: monospace; font-size: 12px; color: var(--fg); }
+Frame.labhead { grid-column: 1 / 4; display: flex; align-items: center; gap: 8px; }
+TLabel.attrname { font-size: 13px; font-weight: 600; color: var(--fg); min-width: 0px; text-overflow: ellipsis; }
+TLabel.acr { font-family: monospace; font-size: 11px; color: var(--muted); flex-shrink: 0; }
 TLabel.acr.changed { color: var(--warn); font-weight: 600; }
-TLabel.attrname { font-size: 11px; color: var(--muted); text-overflow: ellipsis; }
-TLabel.attrname.read { color: var(--fg); }
-Frame.labin { display: flex; flex-direction: column; gap: 3px; }
+Frame.labin { display: flex; flex-direction: column; gap: 4px; }
 Frame.labin TEntry:invalid, Frame.labin TSpinbox:invalid, Frame.labin TCombobox:invalid { border-color: var(--warn); }
-Frame.chips { display: flex; flex-wrap: wrap; gap: 3px; }
+Frame.chips { display: flex; flex-wrap: wrap; gap: 4px; }
 TLabel.unit { color: var(--muted); font-size: 12px; }
+TLabel.hint { grid-column: 1 / 4; color: var(--muted); font-size: 12px; }
 TLabel.fault {
-  grid-column: 1 / 5;
+  grid-column: 1 / 4;
   color: var(--warn);
   background-color: var(--warn-soft);
   font-size: 12px;
   padding: 3px 6px;
   border-radius: 4px;
- 
 }
 /* When the attribute changes the drawing. */
-Frame.effect { grid-column: 1 / 5; display: flex; align-items: center; gap: 6px; min-height: 22px; }
-Frame.effect > TLabel { color: var(--muted); font-size: 11px; flex: 0 1 auto; min-width: 0px; }
-Frame.effect > TButton.effectgo { padding: 1px 8px; font-size: 11px; flex-shrink: 0; }
-TButton.clear { padding: 0px 4px; border-color: transparent; background-color: transparent; }
+Frame.effect { grid-column: 1 / 4; display: flex; align-items: center; gap: 6px; min-height: 22px; }
+Frame.effect > TLabel { color: var(--muted); font-size: 12px; flex: 0 1 auto; min-width: 0px; }
+Frame.effect > TButton.effectgo { padding: 1px 8px; font-size: 12px; flex-shrink: 0; }
+TButton.clear { padding: 0px 4px; border-color: transparent; background-color: transparent; color: var(--muted); }
+TButton.clear:hover { color: var(--fg); }
 TButton.clear.unused { color: transparent; }
-TButton.chip { padding: 2px 8px; font-size: 12px; border-radius: 10px; }
+TMenubutton.chip { padding: 5px 26px 5px 10px; }
+TButton.chip { padding: 5px 8px; }
+TMenubutton.chip, TButton.chip { margin: 0px; font-size: 13px; border-radius: 6px; border: 1px solid var(--line-strong); }
 
 /* The picture. The frame has a contrast of 3:1 or more in light and dark. */
 Frame.lab Frame.labwell {
-  flex: 3 1 160px;
+  flex: 2 1 0px;
   min-height: 120px;
   border: 1px solid var(--muted);
 }
+Frame.lab Frame.labsize { background-color: var(--surface); border: 1px solid var(--line-strong); border-radius: 6px; padding: 2px; }
+Frame.labsize > TButton { padding: 3px 6px; border-color: transparent; }
+Frame.labsize > TLabel { color: var(--fg); font-size: 12px; }
 Frame.lab Frame.labwell.stale { border: 1px dashed var(--warn); }
 /* Two lines, so a fault does not change the size of the picture. */
-TLabel.labnote { color: var(--muted); font-size: 12px; flex-shrink: 0; min-height: 38px; }
+TLabel.labnote { color: var(--fg); font-size: 14px; flex-shrink: 0; min-height: 42px; }
 TLabel.labnote.alert {
   color: var(--warn);
   background-color: var(--warn-soft);
   padding: 4px 8px;
   border-radius: 4px;
 }
-TNotebook.labout { flex: 2 1 140px; min-height: 110px; background-color: var(--bg); }
+
+/* The details for an expert. */
+Frame.labexpert { display: flex; flex-direction: column; gap: 8px; flex: 3 1 0px; min-height: 0px; }
+TNotebook.labout { flex: 1 1 110px; min-height: 90px; padding: 0px; background-color: var(--bg); }
+TNotebook.labout::client { padding: 0px; }
+TNotebook.labout Treeview { border-width: 0px; }
 
 Frame.labbrowse { background-color: var(--bg); }
 
 @media (prefers-contrast: more) {
-  TLabel.attrname, TLabel.unit, TLabel.about, TLabel.labnote, Frame.effect > TLabel { color: var(--fg); }
+  TLabel.acr, TLabel.unit, TLabel.about, TLabel.hint, Frame.effect > TLabel { color: var(--fg); }
 }

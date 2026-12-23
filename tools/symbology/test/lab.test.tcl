@@ -56,6 +56,17 @@ proc labtest::picture {} {
     symbology::lab::photo data -format png
 }
 
+# 1 when a row of the form is open. A row out of the view is not mapped.
+proc labtest::shows {w} {
+    expr {"gone" ni [ztk::class $w]}
+}
+
+# 1 when the picture has the size of its well.
+proc labtest::fills {} {
+    lassign [dict get [ztk::draw info symbology::lab::drawing] bbox] x y x2 y2
+    expr {abs($x2 - $x - [winfo width $paths::labwell]) <= 8}
+}
+
 # The value of an attribute of the selected feature in the model.
 proc labtest::value {acronym} {
     symbology::labmodel::value [symbology::labmodel::get sel] $acronym
@@ -85,7 +96,122 @@ test lab-1.1 {the Lab tab opens with a sectored light, and the list shows it} -b
     labtest::settle
     list [symbology::labmodel::get preset] [$paths::lablist selection] \
         [winfo ismapped $paths::lab] [winfo ismapped $paths::pages]
-} -result {light-sectors p:light-sectors 1 0}
+} -result {light-sectors e:light-sectors 1 0}
+
+# ---- the first visit --------------------------------------------------------------
+
+test lab-11.1 {the first visit has the examples, one form, and no part for an expert} -body {
+    list [$paths::lablist children g:Examples] [$paths::lablist item g:Examples -open] \
+        [winfo ismapped $paths::labexpert] [winfo ismapped $paths::labinstructions] \
+        [lmap a {COLOUR SECTR1 SECTR2 LITCHR} {winfo ismapped [paths::labrow $a]}] \
+        [lmap a {STATUS MARSYS} {winfo ismapped [paths::labrow $a]}] [winfo ismapped $paths::labfind] \
+        [[paths::labfeature f1] cget -text] [winfo ismapped [paths::labfeature below]]
+} -result [list [lmap p [dict keys [symbology::labwords::examples]] {string cat e: $p}] 1 0 0 {1 1 1 1} {0 0} 0 {Green light} 0]
+
+test lab-11.2 {the picture is the largest part of the page, and its symbols are large} -body {
+    list [expr {[winfo width $paths::labwell] > 1.5 * [winfo width $paths::labrows]}] $symbology::lab::size \
+        [labtest::fills]
+} -result {1 3 1}
+
+test lab-11.3 {a label is in plain words, and the acronym is after it} -body {
+    set row [paths::labrow LITCHR]
+    list [$row.head.name cget -text] [$row.head.acr cget -text] \
+        [expr {[winfo rootx $row.head.acr] > [winfo rootx $row.head.name]}] [[paths::labinput LITCHR] get]
+} -result {{Flash pattern} LITCHR 1 {On, with short dark gaps (occulting)}}
+
+test lab-11.4 {the line below the picture gives the meaning of the text of a light} -body {
+    set out [list [$paths::labnote cget -text]]
+    # The name of a light is a text too.
+    labtest::open light-all-around
+    lappend out [$paths::labnote cget -text]
+    labtest::open light-sectors
+    set out
+} -result {{"Oc G 6s18m8M" on the chart means: green, on, with short dark gaps, every 6 s, 18 m high, seen from 8 miles.} {"Fl(2) W 6s12m9M" on the chart means: white, short flashes, 2 at a time, every 6 s, 12 m high, seen from 9 miles.}}
+
+test lab-11.5 {each edit says what changed} -body {
+    set out {}
+    labtest::open light-sectors
+    foreach {a text} {SIGPER 4 SECTR2 80 LITCHR 2} {
+        labtest::type $a $text
+        labtest::key Return
+        labtest::settle
+        lappend out [$paths::labnote cget -text]
+    }
+    symbology::lab::More 1
+    labtest::type MARSYS 1
+    labtest::settle
+    lappend out [$paths::labnote cget -text]
+    symbology::lab::More 0
+    symbology::lab::Undo undo
+    labtest::settle
+    lappend out [$paths::labnote cget -text]
+    $paths::labreset invoke
+    labtest::settle
+    lappend out [$paths::labnote cget -text] [$paths::labreset instate disabled] [labtest::value SIGPER]
+} -result {{Repeats every: 6 s is now 4 s. The text on the chart is now "Oc G 4s18m8M".} {Shows to: 90° is now 80°. The picture changed.} {Flash pattern: On, with short dark gaps (occulting) is now Short flashes (flashing). The text on the chart is now "Fl G 4s18m8M".} {Buoyage system is now IALA A. The picture stays the same.} {The last change is undone.} {The picture is as it was at the start. Undo brings your changes back.} 1 6}
+
+test lab-11.6 {a click on a color opens its menu, and a pick changes the color} -body {
+    labtest::open light-sectors
+    set p [labtest::picture]
+    set chip [paths::labrow COLOUR].in.chips.c0
+    symbology::lab::ChipMenu COLOUR 0 $chip.m
+    set out [list [winfo ismapped [paths::labinput COLOUR]] [$chip.m entrycget 2 -label]]
+    $chip.m invoke 2
+    update
+    labtest::settle
+    lappend out [labtest::value COLOUR] [expr {[labtest::picture] ne $p}] [[paths::labfeature f1] cget -text]
+    # One more color: the field shows until the focus leaves it.
+    symbology::lab::ChipMore COLOUR
+    update
+    lappend out [winfo ismapped [paths::labinput COLOUR]]
+    focus [paths::labinput SECTR1]
+    update
+    lappend out [winfo ismapped [paths::labinput COLOUR]]
+} -result {0 Red 3 1 {Red light 1} 1 0}
+
+test lab-11.7 {the details and the other questions open, and the app keeps the choice} -body {
+    labtest::open light-sectors
+    $paths::labdetails invoke
+    $paths::labmore invoke
+    update
+    set out [list [[paths::labinput LITCHR] get] [symbology::labmodel::changed f1 LITCHR]]
+    lappend out [winfo ismapped $paths::labinstructions] [labtest::shows [paths::labrow STATUS]] \
+        [labtest::shows [winfo parent $paths::labfind]] [winfo ismapped [paths::labfeature below]] \
+        [app::prefs get lab.details] [app::prefs get lab.more]
+} -result "{On, with short dark gaps (occulting) \u00b7 8} 0 1 1 1 1 1 1"
+
+test lab-11.9 {each value of each list has a plain name of its own} -body {
+    set bad {}
+    foreach class {LIGHTS BOYLAT BOYCAR BCNLAT TOPMAR WRECKS OBSTRN UWTROC LNDMRK RESARE ACHARE FAIRWY BRIDGE CBLSUB} {
+        foreach info [dict get [engine::attributes $class] attributes] {
+            dict for {c name} [dict get $info values] {
+                if {[symbology::lab::CodeOf $info [symbology::labwords::name [dict get $info acronym] $c $name]] ne $c} {
+                    lappend bad $class.[dict get $info acronym].$c
+                }
+            }
+        }
+    }
+    set bad
+} -result {}
+
+test lab-11.8 {a class with no questions of its own shows the attributes that the rules read} -body {
+    symbology::lab::More 0
+    set out {}
+    foreach {class preset} {PIPSOL pipeline BERTHS none} {
+        symbology::lab::open $class $preset
+        labtest::settle
+        lappend out [expr {[llength $symbology::lab::top] <= 6}] \
+            [labtest::shows [paths::labrow [lindex $symbology::lab::shown 0]]] \
+            [llength [lmap a $symbology::lab::top {expr {[symbology::labwords::common $a] ? $a : [continue]}}]]
+    }
+    symbology::lab::More 1
+    set out
+} -result {1 1 0 1 1 0}
+
+# The next tests use each attribute and the parts for an expert.
+symbology::lab::More 1
+symbology::lab::Details 1
+labtest::open light-sectors
 
 test lab-1.2 {the list has each class, and the presets below their class} -body {
     set classes {}
@@ -221,6 +347,9 @@ proc labtest::missing {class} {
             lappend bad "$acr: no row"
             continue
         }
+        # A list with a value has a chip in place of the empty field.
+        set chip [paths::labrow $acr].in.chips.c0
+        if {[winfo exists $chip]} {set w $chip}
         focus $w
         update
         if {![winfo viewable $w]} {lappend bad "$acr: not in view"}
@@ -246,7 +375,7 @@ test lab-2.3 {the input fits the type: names for codes, a list with chips, numbe
         [winfo exists [paths::labrow COLOUR].in.chips.c0] [[paths::labrow COLOUR].in.chips.c0 cget -text] \
         [winfo class [paths::labinput SIGPER]] [[paths::labrow SIGPER].unit cget -text] \
         [winfo class [paths::labinput OBJNAM]]
-} -result {TCombobox {2 Flashing} 1 {1 White} TSpinbox s TEntry}
+} -result "TCombobox {Short flashes (flashing) \u00b7 2} 1 White TSpinbox s TEntry"
 
 test lab-2.4 {an attribute that is not in the schema goes in by its acronym} -body {
     labtest::open light-all-around
@@ -427,7 +556,7 @@ test lab-10.2 {an attribute that no rule uses says so, and is after the ones tha
     list [labtest::line CONDTN] [labtest::line OBJNAM] \
         [expr {[lsearch -exact $shown OBJNAM] < [lsearch -exact $shown CONDTN]}] [expr {[lindex $y 0] < [lindex $y 1]}] \
         [dict get [ztk::accessible [paths::labinput CONDTN]] -description]
-} -result {{In the spec, not in the drawing} {} 1 1 {In the spec, not in the drawing}}
+} -result {{Not shown on the chart} {} 1 1 {Not shown on the chart}}
 
 test lab-10.3 {the values that draw the same say it, and a pick of one has a clean name} -body {
     labtest::open beacon-cardinal-south
@@ -435,11 +564,11 @@ test lab-10.3 {the values that draw the same say it, and a pick of one has a cle
     labtest::key Return
     labtest::judged
     set w [paths::labinput BCNSHP]
-    set same [lsearch -inline [$w cget -values] {7 *}]
-    set out [list [string match {*(same drawing)} $same] [string match {*(same drawing)} [lsearch -inline [$w cget -values] {3 *}]]]
+    set same [lsearch -inline [$w cget -values] {* 7 (same picture)}]
+    set out [list [string match {*(same picture)} $same] [string match {*(same picture)} [lsearch -inline [$w cget -values] {* 3}]]]
     $w current [lsearch -exact [$w cget -values] $same]
     labtest::settle
-    lappend out [labtest::value BCNSHP] [string match *drawing* [$w get]] $symbology::lab::faults
+    lappend out [labtest::value BCNSHP] [string match {*same picture*} [$w get]] $symbology::lab::faults
 } -result {1 0 7 0 {}}
 
 test lab-10.4 {another feature ends the work, and the calls are not in the timings} -body {
@@ -471,7 +600,7 @@ test lab-4.1 {a bad value has its fault beside the field, and the last good pict
     labtest::settle
     lappend out [winfo ismapped [paths::labfault SECTR2]] [[paths::labinput SECTR2] instate invalid] \
         [expr {[labtest::picture] ne $p}]
-} -result {{SECTR2 must be 0 to 360.} 1 1 1 1 0 0 1}
+} -result {{This must be 0 to 360.} 1 1 1 1 0 0 1}
 
 # A list field takes only a value of its list, so 99 changes nothing there.
 test lab-4.2 {text in a number field and a bad date are faults, and a list field takes no unknown code} -body {
@@ -498,7 +627,7 @@ test lab-4.3 {the fault of a feature that is not on the screen shows in the line
     labtest::settle
     symbology::lab::Select f1
     update
-    list [string match "LIGHTS: SIGPER must be 0 or more.*" [$paths::labnote cget -text]] \
+    list [string match "Red light: Repeats every: This must be 0 or more.*" [$paths::labnote cget -text]] \
         [string match "*!" [[paths::labfeature f3] cget -text]]
 } -result {1 1}
 
@@ -638,28 +767,27 @@ test lab-6.9 {undo of a pick of another ground keeps the edited depths of before
 test lab-6.4 {an area can become a point where the class permits it} -body {
     labtest::open obstruction-foul
     set before [labtest::instructions]
-    $paths::lab.stack.geo.g_p invoke
+    $paths::labgeometry.g_p invoke
     labtest::settle
     list [dict get [symbology::labmodel::feature f1] prim] [expr {[labtest::instructions] ne $before}]
 } -result {P 1}
 
 test lab-6.6 {the size draws the symbols larger, and the picture stays in its frame} -body {
     labtest::open buoy-safe-water
-    $paths::labsize set 1
-    labtest::settle
+    set start $symbology::lab::size
     set p [labtest::picture]
-    $paths::labsize set 3
+    $paths::lablarger invoke
     labtest::settle
     set out [list [expr {[labtest::picture] ne $p}] \
-        [expr {abs([image width symbology::lab::photo] - [winfo width $paths::labwell]) <= 5}]]
-    set p [labtest::picture]
-    $paths::labsize set x
+        [labtest::fills]]
+    for {set i 0} {$i < 9} {incr i} {$paths::labsmaller invoke}
     labtest::settle
-    lappend out [expr {[labtest::picture] eq $p}]
-    $paths::labsize set 2
-    labtest::settle
+    lappend out [expr {$start > 2}] $symbology::lab::size [$paths::labsmaller instate disabled]
+    # Another example has the size that fits it.
+    labtest::open buoy-safe-water
+    lappend out [expr {$symbology::lab::size == $start}]
     set out
-} -result {1 1 1}
+} -result {1 1 1 1 1 1}
 
 # The colour of the middle pixel of the picture, as "r g b".
 proc labtest::middle {} {
@@ -809,7 +937,7 @@ test lab-7.5 {Tab goes through each row of the form, also the rows out of the vi
     update
     set seen {}
     for {set i 0} {$i < 200 && [string match $paths::labrows.* [focus]]} {incr i} {
-        dict set seen [lindex [split [string range [focus] [string length $paths::labrows.r_] end] .] 0] 1
+        if {[focus] ne $paths::labmore} {dict set seen [lindex [split [string range [focus] [string length $paths::labrows.r_] end] .] 0] 1}
         labtest::key Tab
     }
     set all [lmap a [dict get [engine::attributes BCNLAT] attributes] {dict get $a acronym}]
@@ -922,15 +1050,40 @@ test lab-8.4 {an unknown class or preset in a link opens the editor with a messa
 
 test lab-9.1 {the picture and the form are side by side, and in one column when narrow} -body {
     labtest::open light-sectors
-    set side [expr {[winfo rootx $paths::labwell] > [winfo rootx $paths::labrows] + 100}]
+    set side [expr {[winfo rootx $paths::labrows] > [winfo rootx $paths::labwell] + 100}]
+    symbology::lab::Details 0
     wm geometry . 820x800
     update
     labtest::settle
-    set stack [expr {[winfo rootx $paths::labwell] < [winfo rootx $paths::labrows] + 100}]
+    set stack [expr {[winfo rooty $paths::labrows] > [winfo rooty $paths::labwell] + 100}]
     wm geometry . 1280x800
     update
     list $side $stack
 } -result {1 1}
+
+test lab-9.3 {on a phone the page is in place of the list, and a button goes back to the list} -body {
+    wm geometry . 390x844
+    labtest::open light-sectors
+    set out [list [winfo ismapped $paths::labwell] [winfo ismapped $paths::labrows] [winfo ismapped $paths::lablist]]
+    lappend out [expr {[winfo width $paths::labwell] > 300}] [expr {[winfo height $paths::labwell] > 150}]
+    $paths::labback invoke
+    update
+    lappend out [winfo ismapped $paths::labwell] [winfo ismapped $paths::lablist]
+    # A tap on another example opens its page.
+    $paths::lablist selection set e:rock-awash
+    labtest::wait 250
+    labtest::settle
+    lappend out [symbology::labmodel::get preset] [winfo ismapped $paths::labwell]
+    # The other tabs have the list, as before.
+    symbology::state::set tab symbols
+    update
+    lappend out [winfo ismapped $paths::browse]
+    symbology::state::set tab lab
+    wm geometry . 1280x800
+    update
+    labtest::settle
+    lappend out [winfo ismapped $paths::browse] [winfo ismapped $paths::labwell]
+} -result {1 1 0 1 1 0 1 rock-awash 1 1 1 1}
 
 test lab-8.6 {the places of "go to anything" have the classes and the presets} -body {
     join [lmap p [symbology::lab::Places "isolated danger beacon"] {lindex $p 2}]
@@ -940,6 +1093,8 @@ test lab-9.2 {no listener and no background command failed} -body {
     set symbology::errors
 } -result {}
 
+symbology::lab::More 0
+symbology::lab::Details 0
 symbology::state::set tab symbols
 symbology::state::set item {}
 symbology::state::set status $labtest::status

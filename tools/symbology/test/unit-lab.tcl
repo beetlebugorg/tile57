@@ -253,3 +253,58 @@ test lab-diff-1 {
     equal [lab::marks [symbology::labmodel::diff {} $a]] {new new new}
     equal [symbology::labmodel::diff {} {}] {}
 }
+
+# ---- the words ------------------------------------------------------------------
+
+test lab-words-1 {
+    # Each example is a preset with a name and a span, and each question is
+    # an acronym with a label of its own.
+    dict for {p about} [symbology::labwords::examples] {
+        check {$p in [symbology::labdata presets]} $p
+        check {[llength $about] == 2 && [string is integer -strict [lindex $about 1]]} $p
+    }
+    foreach class {LIGHTS BOYLAT BOYCAR BCNLAT TOPMAR WRECKS OBSTRN UWTROC LNDMRK RESARE DEPARE} {
+        set asks [symbology::labwords::questions $class]
+        check {[llength $asks] >= 2 && [llength $asks] <= 8} $class
+        foreach a $asks {check {[symbology::labwords::label $a {}] ne ""} $a}
+    }
+    equal [symbology::labwords::questions CRANES] {}
+    equal [symbology::labwords::label CONDTN Condition] Condition
+}
+
+test lab-words-2 {
+    # The text of a value goes back to its code, and any other text stays.
+    foreach {a c name want} {
+        COLOUR 3 red Red LITCHR 8 Occulting {On, with short dark gaps (occulting)}
+        BOYSHP 1 {conical (nun, ogival)} {Cone (nun)}
+    } {
+        set text [symbology::labwords::value $a $c $name]
+        equal [symbology::labwords::name $a $c $name] $want
+        equal [symbology::labwords::code $text] $c
+        equal [symbology::labwords::code "$text (same picture)"] $c
+    }
+    equal [symbology::labwords::code red] red
+    equal [symbology::labwords::code "a \u00b7 b"] "a \u00b7 b"
+}
+
+test lab-words-3 {
+    equal [symbology::labwords::part LIGHTS Light {COLOUR 4} Green] {Green light}
+    equal [symbology::labwords::part LIGHTS Light {COLOUR 1,3} {White Red}] {White and red light}
+    equal [symbology::labwords::part LIGHTS Light {} {}] Light
+    equal [symbology::labwords::part BOYLAT {Buoy, lateral} {} {}] Buoy
+    equal [symbology::labwords::part DEPARE {Depth area} {DRVAL1 2 DRVAL2 10} {}] {Water, 2 to 10 m}
+}
+
+test lab-words-4 {
+    equal [symbology::labwords::said Color Green Red text {Oc R 6s}] \
+        {Color: Green is now Red. The text on the chart is now "Oc R 6s".}
+    equal [symbology::labwords::said Name {} Beta same {}] {Name is now Beta. The picture stays the same.}
+    equal [symbology::labwords::said Name Beta {} notext {}] {Name is empty now. The text on the chart is gone.}
+    equal [symbology::labwords::said Name Beta Beta same {}] {}
+}
+
+test lab-words-5 {
+    equal [symbology::labwords::light {COLOUR 1 LITCHR 2 SIGGRP (2) SIGPER 6 HEIGHT 12 VALNMR 9} White Flashing] \
+        {white, short flashes, 2 at a time, every 6 s, 12 m high, seen from 9 miles}
+    equal [symbology::labwords::light {LITCHR 9} {} {Interrupted quick-flashing}] {interrupted quick-flashing}
+}
