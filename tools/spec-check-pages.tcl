@@ -39,7 +39,8 @@
 #           radar picture"], ...]
 #
 # The result of a check never comes from looks.json. When the run says that
-# a check passes, each thing of `must` is there. When it fails, only the
+# a check passes, each thing of `must` is there. A pass that did not look at
+# each value (`partly`) marks no thing. When it fails, only the
 # things with `wrong` are marked, and with no `wrong` the page marks none.
 
 namespace eval page {
@@ -128,8 +129,9 @@ proc page::signsCss {} {
 
 # ---- One page ------------------------------------------------------------
 
-# "It is there" is a claim about the run, so it needs the result. RESULT is
-# the one of the check, and MARKED is 1 when a thing of the check has `wrong`.
+# "It is there" is a claim about the run, so only a full pass gives it.
+# RESULT is the one of the check, or `weak` for a pass that did not look at
+# each value. A weak pass marks no thing.
 proc page::Want {w must result} {
     set state ""
     if {$result eq "pass"} {
@@ -248,13 +250,14 @@ proc page::checkPage {sv index} {
     }
 
     # What the check asks, and what the ship has set.
+    set seen [expr {[Get $c partly 0] ? "weak" : $result}]
     set right ""
     set must [Get $look must]
     set not [Get $look not]
     if {[llength $must] || [llength $not]} {
         append right "<section class=\"answer $result\">"
-        if {[llength $must]} {append right "<h2>This must be there</h2>[join [lmap w $must {Want $w 1 $result}] ""]"}
-        if {[llength $not]} {append right "<h2>This must <em>not</em> be there</h2>[join [lmap w $not {Want $w 0 $result}] ""]"}
+        if {[llength $must]} {append right "<h2>This must be there</h2>[join [lmap w $must {Want $w 1 $seen}] ""]"}
+        if {[llength $not]} {append right "<h2>This must <em>not</em> be there</h2>[join [lmap w $not {Want $w 0 $seen}] ""]"}
         append right "</section>"
     } else {
         append right "<section class=\"answer $result\"><h2>What the rule asks</h2><p>[t [dict get $r asks]]</p></section>"

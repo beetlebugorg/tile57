@@ -120,11 +120,11 @@ namespace eval land {
         }
         docs {
             {docs/** site.fm}
-            {pictures}
+            {pictures check-pages}
         }
         tools {
             {tools/*.tcl tools/conformance/** tools/spec/test/spec-page-test.tcl tools/spec/test/check-pictures-test.tcl scripts/conformance-pictures.tcl}
-            {pictures}
+            {pictures check-pages}
         }
         symbology {
             {tools/symbology/**}
@@ -145,6 +145,7 @@ namespace eval land {
         repo  {{} {tclsh tools/check-repo.tcl}}
         changes {{} {tclsh tools/changelog.tcl --check origin/main}}
         pictures {{curl} {tclsh tools/spec/test/check-pictures-test.tcl && tclsh tools/check-pictures.tcl check -base origin/main}}
+        check-pages {{} {tclsh tools/spec/test/spec-page-test.tcl && tclsh tools/spec-page.tcl check docs/static/conformance && tclsh tools/spec-page.tcl checks docs/static/conformance}}
         test  {{} {"$ZIG" build install test}}
         wasm  {{} {"$ZIG" build wasm-engine}}
         js    {{node} {node bindings/js/demo/report-test.mjs}}
