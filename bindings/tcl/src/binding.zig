@@ -390,7 +390,7 @@ fn attrList(it: *Interp, f: s57.Feature) Error!Value {
 
 fn portrayal(it: *Interp, h: *ChartH, cell: *s57.Cell) Error![]const ?[]const u8 {
     if (h.portrayal) |p| return p;
-    const p = tile57.portray.cell(h.arena.allocator(), cell, "", h.ctx) catch |e|
+    const p = tile57.portray.cell(h.arena.allocator(), cell, if (std.c.getenv("TILE57_S101_RULES")) |d| std.mem.span(d) else "", h.ctx) catch |e|
         return it.failCode("TILE57 RENDER", "the portrayal failed: {s}", .{@errorName(e)});
     h.portrayal = p;
     return p;
