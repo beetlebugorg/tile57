@@ -129,12 +129,9 @@ command {tile57 ascii} {
     synopsis {tile57 ascii SOURCE --view LON,LAT,ZOOM ?--size COLSxROWS? ?--palette day|dusk|night? ?--ansi? ?--tui? ?--kitty? ?--language CODE? ?--rules DIR?}
     summary {Renders a view of a chart in the terminal, as a grid of Unicode characters.}
     description {
-        The default size is the size of the terminal.
-
-        > [!NOTE]
-        > In this version, the command fails with `error: render failed` on a `.000` chart. Bake the chart, and give the `.pmtiles` archive.
+        The default size is the size of the terminal. The command reads a chart or one archive, and no folder of archives.
     }
-    argument SOURCE { summary {A baked archive (`.pmtiles`).} }
+    argument SOURCE { summary {A chart (`.000`) or a baked archive (`.pmtiles`).} }
     option --view {
         synopsis {--view LON,LAT,ZOOM}
         summary {The center and the zoom of the view. It is necessary.}
@@ -159,5 +156,7 @@ command {tile57 ascii} {
         summary {A folder of S-101 portrayal rules.}
     }
     example {tile57 ascii out/US5MD1MC/US5MD1MC.pmtiles --view -76.48,38.974,14 --size 60x16} {}
+    example {tile57 ascii US5MD1MC.000 --view -76.48,38.974,14 --size 60x8} {}
+    error {tile57 ascii US5MD1MC.000} {error: --view lon,lat,zoom is required}
     see {{tile57 png} {tile57 explore}}
 }

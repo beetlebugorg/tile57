@@ -1,6 +1,6 @@
 # Run the spec tests
 
-The spec tests check tile57 against the IHO specifications: the S-101 Portrayal Catalogue, the S-52 Presentation Library (PresLib), and the S-64 ENC test data sets. The test cases are Tcl scripts in the spec suite. The ztcl interpreter runs them.
+With this guide you check tile57, or an engine of your own, against the IHO specifications: the S-101 Portrayal Catalogue, the S-52 Presentation Library (PresLib), and the S-64 ENC test data sets. The test cases are Tcl scripts in the spec suite. The ztcl interpreter runs them.
 
 ## Get the spec suite
 
@@ -12,7 +12,14 @@ The runner finds the suite in this order:
 2. The environment variable `TILE57_SPEC_SUITE`.
 3. The folder `spec-suite/` at the root of the repository. This folder is in `.gitignore`.
 
-Clone the suite to `spec-suite/`, or give its folder with one of the first two. With no suite and no FILE or DIR, the runner prints one line and exits with 0. A FILE or DIR with no suite is an error (exit status 2), because the cases need the DSL of the suite. A folder from `--suite` or `TILE57_SPEC_SUITE` that is not there is also an error.
+Clone the suite to `spec-suite/`, or give its folder with one of the first two. With no suite and no FILE or DIR, the runner prints one line and exits with 0:
+
+```console
+$ zig build spec
+tile57-spec: no spec suite. Give --suite DIR, set TILE57_SPEC_SUITE, or clone the suite to ./spec-suite.
+```
+
+ A FILE or DIR with no suite is an error (exit status 2), because the cases need the DSL of the suite. A folder from `--suite` or `TILE57_SPEC_SUITE` that is not there is also an error.
 
 ## Run the tests
 

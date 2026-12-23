@@ -1,6 +1,6 @@
 # Bake an ENC_ROOT and update a chart
 
-This guide bakes a full set of charts, then brings one chart up to date when its producer publishes an update. The examples use eight NOAA charts of the area of Annapolis.
+With this guide you turn a folder of charts into one library that renders and serves as one chart. Then you bring one chart of it up to date when its producer publishes an update. The examples use eight NOAA charts of the area of Annapolis.
 
 ## Get the charts
 
@@ -55,9 +55,16 @@ When NOAA publishes an update, the `.zip` file of the chart has the new update f
    tile57 bake enc/ENC_ROOT/US5MD1MC/US5MD1MC.000 -o out
    ```
 
-   The bake finds the update files next to the `.000` file. It replaces `out/US5MD1MC/` and leaves the other charts as they are. A line `UPDATE NOT USED` on standard error names an update that is missing or that does not apply: the chart then lacks its changes, and all that come after them.
+   The bake finds the update files next to the `.000` file. It replaces `out/US5MD1MC/` and leaves the other charts as they are. Look for the line `UPDATE NOT USED` on standard error. It names an update that is missing or that does not apply. The chart then lacks its changes, and all that come after them. This is the output when the folder has `.002` and no `.001`:
 
-3. Open the output folder again in your application. The compositor finds that `partition.tpart` does not match the set of charts. It builds the partition again and writes a new `partition.tpart`.
+   ```text
+   UPDATE NOT USED US5MD1MC.001: the update is missing
+   UPDATE NOT USED US5MD1MC.002: an update before it is missing or did not apply
+     [1/1] US5MD1MC
+     ...
+   ```
+
+3. Open the output folder again in your application. The bake of one chart wrote a `partition.tpart` with that chart only. `tile57_compose_tree` finds that it does not match the set of charts, builds the partition again, and writes a new `partition.tpart`. The `tile57` program builds the partition on each run and leaves the file as it is.
 
 A server that holds a compositor must open a new compositor to see the new archive. Open the new compositor, change to it, then close the old one.
 
@@ -87,4 +94,10 @@ baked 0 chart(s)
 
 ## Remove a chart
 
-Delete the folder of the chart from the output folder, for example `out/US5MD1MC/`. A bake does not delete an archive whose source is gone, and the compositor reads each archive of the folder.
+Delete the folder of the chart from the output folder:
+
+```sh
+rm -r out/US5MD1MC
+```
+
+ A bake does not delete an archive whose source is gone, and the compositor reads each archive of the folder.

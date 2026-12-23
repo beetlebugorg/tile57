@@ -1,13 +1,21 @@
 # Render PNG and PDF of an area
 
-This guide makes a picture of an area of a chart: a PNG for the screen, and a vector PDF for print. It uses the CLI first, then the C API.
+With this guide you get a picture of any area of a chart: a PNG for the screen, and a vector PDF for print. It uses the CLI first, then the C API.
+
+![The sample chart in the day palette](../img/gen/annapolis-day.png)
+
+The commands use the sample chart of the repository, `bindings/go/testdata/US5MD1MC.000`. Copy it into an empty folder, and run the commands there.
 
 ## Bake the charts
 
 A render reads a chart (`.000`), an archive (`.pmtiles`), or a folder of archives. A render of an archive is faster and uses less memory than a render of the chart ([Memory and speed](../concepts/performance.md)), so bake first:
 
-```sh
-tile57 bake US5MD1MC.000 -o out
+```console
+$ tile57 bake US5MD1MC.000 -o out
+  [1/1] US5MD1MC
+  ...
+live structure -> out/
+  1 per-chart directory(s) + partition.tpart (serve z 0..16)
 ```
 
 ## Find the area
@@ -16,36 +24,47 @@ A view has a center (longitude, latitude), a zoom, and a size in pixels. To get 
 
 ```console
 $ tile57 cells US5MD1MC.000
-[{"name":"US5MD1MC","scale":12000,...,"bbox":[-76.5,38.925,-76.425,39]}]
+[{"name":"US5MD1MC","scale":12000,"edition":"4","update":"0","issueDate":"20240327","agency":550,"bbox":[-76.5,38.925,-76.425,39]}]
 ```
+
+The `bbox` is west, south, east, north. A view outside it gives a picture with no chart, and no error.
 
 ## Render a PNG
 
 ```console
 $ tile57 png out --view -76.48,38.974,15 --size 800x600 -o day.png
-day.png: 1 chart(s), 800x600 at -76.48,38.974 z15 -> 299267 bytes
+  ...
+day.png: 1 chart(s), 800x600 at -76.48,38.974 z15 -> 322348 bytes
 ```
-
-![The sample chart in the day palette](../img/gen/annapolis-day.png)
 
 Add options for the display settings ([Portrayal and display settings](../concepts/portrayal.md)):
 
-```sh
-tile57 png out --view -76.48,38.974,15 --size 800x600 --palette night -o night.png
-tile57 png US5MD1MC.000 --view -76.48,38.974,15 --size 800x600 --safety 5 --feet -o feet.png
+```console
+$ tile57 png out --view -76.48,38.974,15 --size 800x600 --palette night -o night.png
+  ...
+night.png: 1 chart(s), 800x600 at -76.48,38.974 z15 -> 237904 bytes
+$ tile57 png out --view -76.48,38.974,15 --size 800x600 --safety 5 --feet -o feet.png
+  ...
+feet.png: 1 chart(s), 800x600 at -76.48,38.974 z15 -> 315485 bytes
 ```
+
+![The sample chart in the night palette](../img/gen/annapolis-night.png)
 
 To render one tile of 512 pixels, give Z X Y in place of `--view`:
 
-```sh
-tile57 png US5MD1MC.000 14 4711 6263 --size 512 -o tile.png
+```console
+$ tile57 png US5MD1MC.000 14 4711 6263 --size 512 -o tile.png
+wrote tile.png: tile 14/4711/6263, 512x512px, 2553 draw ops, 205112 bytes
 ```
+
+![The tile 14/4711/6263 of the sample chart](../img/gen/tile-14-4711-6263.png)
 
 ## Render a PDF
 
 ```console
 $ tile57 pdf out --view -76.48,38.974,15 --size 800x600 -o annapolis.pdf
-annapolis.pdf: 1 chart(s), 800x600 at -76.48,38.974 z15 -> 4878952 bytes
+  ...
+annapolis.pdf: 1 chart(s), 800x600 at -76.48,38.974 z15 -> 4915369 bytes
 ```
 
 The PDF is vector: the lines, the areas, and the symbols are paths, and the text is text with an embedded font. The page has one PDF point (1/72 inch) for each pixel of `--size`. For a landscape page of US Letter, use `--size 792x612`. For A4 landscape, use `--size 842x595`.
