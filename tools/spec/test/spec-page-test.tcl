@@ -158,7 +158,7 @@ has "a weak pass" [html "A weak pass"] {"The &lt;rock&gt;" "this pass is weak"} 
 set unread [page::read [file join $page::home conformance looks.json]]
 put looks.json "{\"format\": 1, \"checks\": {\"$passes\": {\"must\": \[{\"name\": \"a word nobody read\"}\]}}}"
 page::checks $dir $passes
-has "unread words" [html "A table2"] {"What the rule asks"} {"a word nobody read" "It is there" "This must be there"}
+has "unread words" [html "A table2"] {{<p class="lead">A rock shows.</p>}} {"a word nobody read" "It is there" "This must be there"}
 put looks.json $unread
 # Each thing of a failure has its own mark, and the wrong ones stand first.
 proc want {args} {return "{[join [lmap {k v} $args {string cat "\"$k\": " [expr {$k eq "wrong" ? $v : "\"$v\""}]}] ", "]}"}
@@ -178,11 +178,35 @@ is "a fault in the second part comes first" [marks [list [want name "thing a" wr
 is "the thing that must not be there" [said "thing b"] "fail: It is there, and must not be"
 marks [list [want name "thing a" wrong 0] [want name "thing b"]] {}
 is "with no wrong thing there is no mark" [list [said "thing a"] [said "thing b"]] {none none}
-has "a check with no words" [html "On purpose"] {"What the rule asks" "What tile57 does."} {"This must be there"}
+has "a check with no words" [html "On purpose"] {{<p class="lead">A rock shows.</p>} "What tile57 does."} {"This must be there"}
+# The words of a person: the rule, what must be here, and what tile57 draws.
+set told {{"when": "WHEN", "says": "Which rock gets \u2297?", "sign": "ROCK01", "rule": "The plain rule.", "needs": "2 rocks.", "case": "9 m", "cases": "Other ships", "draws": "Both are right.", "picture": {"src": "img/a.webp", "size": [1440, 620], "note": "Our chart."}, "rings": [[10, 20, 4, "right"], [30, 40, 5, "wrong", "No sign here", 7]], "list": {"title": "Each rock", "rows": [["Rock", "Sign"], ["Big", "Yes"]]}}}
+proc told {id when} {
+    put looks.json [string map [list ID $id TOLD [string map [list WHEN $when] $::told]] {{"format": 1, "checks": {"ID": TOLD}}}]
+    page::checks $::dir $id
+}
+told $passes pass
+has "the words of a person" [html "A table2"] {"<h1>Which rock gets <span class=\"sign\"" "The plain rule." "2 rocks." "Both are right." "../img/a.webp" "Our chart." "Each rock" "<td>Big</td>" "Other ships" "9\u00a0m <b" "</span> Right</span>"
+    {class="ring right" style="left:10%;top:20%;width:4%"} {class="ring wrong" style="left:30%;top:40%;width:5%;height:7%;aspect-ratio:auto"} "No sign here"} {"A rock shows."}
+told $passes fail
+has "words for another result" [html "A table2"] {"The plain rule." "2 rocks."} {"Both are right." "../img/a.webp" "Each rock" "No sign here"}
+# The ring of a picture of the run is green for a pass.
+put looks.json {{"format": 1, "checks": {}}}
+page::checks $dir
+has "the ring of a pass" [html "A table2"] {{class="ring right"}} {}
+put looks.json "{\"format\": 1, \"checks\": {\"$fails\": {\"none\": \"An alarm is a sound.\"}}}"
+page::checks $dir $fails
+has "why there is no picture" [html "A table1"] {"This check has no picture</h2>" "An alarm is a sound."} {"no picture yet"}
+has "a fault" [html "A table1"] {"</span> tile57 is wrong</span>"} {}
+foreach {kind text} {fault "tile57 is wrong" setup "Our test is wrong, and not the chart" open "It is not decided who is wrong"} {
+    is "the first words, $kind" [string match "*$text*" [page::Verdict {result fail} [dict create kind $kind]]] 1
+}
+is "the first words with no cause" [string match "*not known yet*" [page::Verdict {result fail} ""]] 1
+is "the first words of a weak pass" [string match "*not each value*" [page::Verdict {result pass partly 1} ""]] 1
 has "a check with no data" [html "No data"] {"This check did not run" "The test data of this check"} {}
 has "the colors" [page::read [file join $dir check signs.css]] {".sign .sCHBLK {stroke:#000000}"} {layout}
 is "an unknown ID" [catch {page::checks $dir 12345678}] 1
-foreach {what entry} {"a wrong key" {"title": "x"} "a private text" {"says": "In US5XX1XX"} "a private value" {"ship": [["Depth", "x=5"]]} "half a row" {"ship": [["Depth"]]} "no name" {"must": [{"sign": "ROCK01"}]} "a wrong value of wrong" {"must": [{"name": "x", "wrong": 2}]}} {
+foreach {what entry} {"a wrong key" {"title": "x"} "a private text" {"says": "In US5XX1XX"} "a private value" {"ship": [["Depth", "x=5"]]} "half a row" {"ship": [["Depth"]]} "no name" {"must": [{"sign": "ROCK01"}]} "a wrong value of wrong" {"must": [{"name": "x", "wrong": 2}]} "draws with no result" {"draws": "x"} "a ring with no verdict" {"when": "pass", "rings": [[1, 2, 3, "x"]]} "a ring with a word" {"when": "pass", "rings": [["a", 2, 3, "right"]]} "a picture of another place" {"when": "pass", "picture": {"src": "../x.webp", "size": [1, 1]}} "a short row" {"when": "pass", "list": {"title": "x", "rows": [["a", "b"], ["c"]]}}} {
     put looks.json "{\"format\": 1, \"checks\": {\"$passes\": {$entry}}}"
     is "$what in looks.json" [catch {page::check $dir}] 1
 }
