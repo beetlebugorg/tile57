@@ -991,3 +991,18 @@ test "a danger over water of unknown depth is an isolated danger with each safet
         try std.testing.expectEqual(2, baked[control].choice.water.?);
     }
 }
+
+test "a local magnetic anomaly shows its degrees, or its name when the value is unknown" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    inline for (.{ .line, .area }) |prim| {
+        const two = try streamOf(a, "LOCMAG", prim, &.{.{ "VALLMA", "120" }});
+        try std.testing.expect(has(two, "TextInstruction:(2°)"));
+        for ([_][]const [2][]const u8{ &.{.{ "VALLMA", "" }}, &.{} }) |none| {
+            const s = try streamOf(a, "LOCMAG", prim, none);
+            try std.testing.expect(has(s, "TextInstruction:Local Magnetic Anomaly"));
+            try std.testing.expect(!has(s, "QUESMRK1"));
+        }
+    }
+}

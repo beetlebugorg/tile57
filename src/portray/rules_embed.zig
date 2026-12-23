@@ -29,6 +29,11 @@ const registry = @import("rules_registry");
 // instructions, 34070, and do not give it to `viewingGroup`, which the rule returns. The
 // framework makes an error of a rule with no viewing group, and Default() paints QUESMRK1 on
 // the cable. Set the variable in the two branches, as the other branches do.
+//
+// Correction 3 — LocalMagneticAnomaly.lua writes "Local Magnetic Anomaly" for an unknown value,
+// but the framework gives nil for an unknown value under the name of an attribute, so the rule
+// writes nothing. The framework keeps the unknown value under "@" and the name: read that one
+// in the comparisons.
 
 fn origBytes(comptime name: []const u8) []const u8 {
     for (registry.entries) |e| if (std.mem.eql(u8, e.name, name)) return e.bytes;
@@ -58,10 +63,14 @@ const cbl08 = "featurePortrayal:AddInstructions('LineInstruction:CBLSUB08')";
 const cable_telecom = correctedSource(origBytes("CableSubmarine"), cbl07, "viewingGroup = 34070; " ++ cbl07);
 const cable_fixed = correctedSource(&cable_telecom, cbl08, "viewingGroup = 34070; " ++ cbl08);
 
+const anomaly_nil = correctedSource(origBytes("LocalMagneticAnomaly"), ".magneticAnomalyValue ~=", "['@magneticAnomalyValue'] ~=");
+const anomaly_fixed = correctedSource(&anomaly_nil, ".magneticAnomalyValue ==", "['@magneticAnomalyValue'] ==");
+
 const Override = struct { name: []const u8, bytes: []const u8 };
 const overrides = [_]Override{
     .{ .name = "TidalStreamFloodEbb", .bytes = &tidal_fixed },
     .{ .name = "CableSubmarine", .bytes = &cable_fixed },
+    .{ .name = "LocalMagneticAnomaly", .bytes = &anomaly_fixed },
 };
 
 /// Look up an embedded Lua module by its `require` name (the file stem, e.g.

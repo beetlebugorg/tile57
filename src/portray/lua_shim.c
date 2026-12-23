@@ -1161,6 +1161,11 @@ static int lp_feature_simple_attr(lua_State *L) { /* (id, path, code) -> {value(
                     start = p + 1;
                 }
             }
+        } else if (len == 0 && vt != NULL && vtl == 4 && memcmp(vt, "real", 4) == 0) {
+            /* A number that is there with no value is unknown. ConvertEncodedValue
+             * reads the marker of the rules for it, and stops at an empty text. */
+            lua_getglobal(L, "unknownAttributeValueString");
+            lua_rawseti(L, -2, 1);
         } else {
             lua_pushlstring(L, v, len);
             lua_rawseti(L, -2, 1);
