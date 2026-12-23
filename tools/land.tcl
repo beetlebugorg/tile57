@@ -98,6 +98,10 @@
 # branch, which gets the comment of its failure. A branch with a conflict
 # in the stack leaves it, and lands alone later.
 #
+# The workflow Main check runs the long checks on main after each land,
+# side by side. A red one makes the branch land-freeze at that commit,
+# and while it is there only a branch land/fix-* lands (land::frozen).
+#
 # The workflow Land runs text and fast branches in one job and the full
 # ones in another (-only), each in a concurrency group of its own, so a
 # full run holds no branch of the fast path.
@@ -868,6 +872,20 @@ proc land::held {} {
     return $out
 }
 
+# The freeze of main: the commit of the branch land-freeze of origin,
+# else "". The workflow Main check (.github/workflows/main-check.yml)
+# makes the branch at the first commit of main where a check of main
+# fails, and deletes it when main passes again. In a freeze only a branch
+# land/fix-* lands: the repair.
+proc land::frozen {} {
+    if {[catch {git ls-remote origin refs/heads/land-freeze} line]} {return ""}
+    set w [lindex $line 0]
+    expr {[regexp {^[0-9a-f]{40}$} $w] ? $w : ""}
+}
+
+# 1 when the branch NAME lands in a freeze.
+proc land::repair {name} {string match land/fix-* $name}
+
 # The publish job of the workflow Land: it has the rights, and runs no
 # code of a branch. For each result of the check job in DIR it believes
 # only the states of the checks: it fetches the tip itself, makes the
@@ -927,6 +945,12 @@ proc land::publish {dir} {
             lappend items [dict create ref $n branch $n commit $c]
         }
         if {$why ne ""} {puts "land: $why"; continue}
+        # A freeze that came during the checks: the result waits.
+        set ice [frozen]
+        if {$ice ne "" && $result eq "passed" && [llength [lmap it $items {if {[repair [dict get $it branch]]} continue; set it}]]} {
+            puts "land: $name: main is frozen at [string range $ice 0 9]: it waits"
+            continue
+        }
         set nums [issues [git merge-base $commit [git rev-parse origin/main]] $commit]
         set ::land::quiet 0
         if {$result eq "passed"} {
@@ -1223,8 +1247,11 @@ proc land::main {argv} {
         if {[file exists $failedFile]} {set ch [open $failedFile]; lappend failed {*}[split [read $ch] \n]; close $ch}
         set lines [git for-each-ref --sort=committerdate {--format=%(refname:lstrip=3) %(objectname)} refs/remotes/origin/land]
         set todo {}
+        set ice [frozen]
+        if {$ice ne ""} {puts "land: main is frozen at [string range $ice 0 9] (the branch land-freeze): only land/fix-* lands"}
         foreach {name sha} [split $lines " \n"] {
             if {$name eq "" || $sha in $failed} continue
+            if {$ice ne "" && ![repair $name]} continue
             # -only: the branches of one way. An error of git counts as full.
             if {[dict get $o only] ne ""} {
                 if {[catch {pathOf [resolve $name] [git rev-parse origin/main]} p]} {set p full}

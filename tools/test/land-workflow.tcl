@@ -18,7 +18,8 @@
 #   on an older main that did not change its files) the compile check,
 #   and the others a full run; -only picks the branches of one way;
 # - the branches that wait land as one stack; a stack that fails splits
-#   down to its branches, and a conflict puts its branch out.
+#   down to its branches, and a conflict puts its branch out;
+# - in a freeze (the branch land-freeze) only land/fix-* lands.
 #
 #   tclsh tools/test/land-workflow.tcl
 
@@ -286,6 +287,30 @@ check "conflict: the others land" [list [onMain src/s.zig] [onMain src/u.zig] [h
 set h [file join $tmp h19]
 lassign [land -watch -once -handoff $h] rc out
 check "conflict: alone, the branch fails" [dict get [readFile $h/land-t-two.land] result] conflict
+
+# 6. A freeze: the branch land-freeze of origin. Only land/fix-* lands,
+# and a result of the check job that comes in the freeze waits.
+foreach b [heads] {g push -q origin --delete land/$b}
+g fetch -q --prune origin
+set w1 [branch land/v-feature [list src/v.zig "// v\n"]]
+set h [file join $tmp h20]
+lassign [land -watch -once -handoff $h] rc out
+g push -q origin origin/main:refs/heads/land-freeze
+lassign [land -publish $h] rc out
+check "freeze: a result waits" [list [onMain src/v.zig] [string match "*main is frozen*it waits*" $out]] {0 1}
+after 1100
+set w2 [branch land/fix-main [list src/w.zig "// w\n"]]
+set h [file join $tmp h21]
+lassign [land -watch -once -handoff $h] rc out
+check "freeze: only the repair" [lmap f [lsort [glob -directory $h *.land]] {file tail $f}] {land-fix-main.land}
+check "freeze: the line" [string match "*main is frozen at*only land/fix-* lands*" $out] 1
+lassign [land -publish $h] rc out
+check "freeze: the repair lands" [list [onMain src/w.zig] [onMain src/v.zig]] {1 0}
+g push -q origin --delete land-freeze
+set h [file join $tmp h22]
+lassign [land -watch -once -handoff $h] rc out
+lassign [land -publish $h] rc out
+check "freeze: after it, the others land" [onMain src/v.zig] 1
 
 if {!$fails} {file delete -force $tmp}
 puts [expr {$fails ? "land-workflow: $fails failed" : "land-workflow: all passed"}]

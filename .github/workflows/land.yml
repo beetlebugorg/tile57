@@ -25,7 +25,8 @@ name: Land
 #   in tools/land-hold.txt, main is still the base, and the tree is the
 #   checked tree. It writes the comments, and records a failure in the
 #   file failed. A push of the token of the job starts no workflow, so it
-#   starts CI and Docs of main, and one more pass when branches wait.
+#   starts CI, Docs, and Main check of main, and one more pass when
+#   branches wait.
 on:
   schedule:
     - cron: '*/5 * * * *'
@@ -172,6 +173,7 @@ jobs:
           if [ "$(git rev-parse origin/main)" != "$before" ]; then
             gh workflow run ci.yml --ref main || true
             gh workflow run docs.yml --ref main || true
+            gh workflow run main-check.yml --ref main || true
             n=$(gh api "repos/${{ github.repository }}/git/matching-refs/heads/land/" --jq length)
             if [ "$n" != 0 ]; then gh workflow run land.yml --ref main; fi
           fi
@@ -302,6 +304,7 @@ jobs:
           if [ "$(git rev-parse origin/main)" != "$before" ]; then
             gh workflow run ci.yml --ref main || true
             gh workflow run docs.yml --ref main || true
+            gh workflow run main-check.yml --ref main || true
             n=$(gh api "repos/${{ github.repository }}/git/matching-refs/heads/land/" --jq length)
             if [ "$n" != 0 ]; then gh workflow run land.yml --ref main; fi
           fi
