@@ -75,7 +75,7 @@ const NodeBuilder = struct {
     children: std.ArrayList(ChildEntry) = .empty,
 
     fn addSimple(self: *NodeBuilder, code: []const u8, value: []const u8) !void {
-        const v = std.mem.trim(u8, value, " ");
+        const v = trimValue(value);
         if (v.len == 0) return;
         try self.simple.append(self.a, .{ .name = code, .value = v });
     }
@@ -602,9 +602,15 @@ fn primitiveName(prim: u8) []const u8 {
 // sectorLimit/directionalCharacter tree, and every light reads rhythmOfLight for its
 // characteristic text. We synthesize both from the S-57 LIGHTS simple attributes.
 
+/// The value of an attribute without the space around it. A producer can end a
+/// text with a line break, and the font has no sign for one.
+pub fn trimValue(value: []const u8) []const u8 {
+    return std.mem.trim(u8, value, " \t\r\n");
+}
+
 /// Trimmed value of S-57 attribute `code` on `f`, or "" if absent.
 fn attrTrim(f: s57.Feature, code: u16) []const u8 {
-    return std.mem.trim(u8, f.attr(code) orelse "", " ");
+    return trimValue(f.attr(code) orelse "");
 }
 
 /// Whether the S-57 comma-separated list value `csv` contains the integer `want`.
@@ -1414,7 +1420,7 @@ pub fn adaptCell(a: std.mem.Allocator, cell: *const s57.Cell) ![]Adapted {
             // malformed ScaledDecimal{Value=nil} for a 'real' attr (tonumber("")
             // == nil), which crashes the danger depth comparison. Skip it, and
             // serve the trimmed value so numeric strings parse cleanly.
-            const v = std.mem.trim(u8, at.value, " ");
+            const v = trimValue(at.value);
             if (v.len == 0) continue;
             // First match, matching s57.Feature.attr, which scene.zig reads to
             // build the label twin. S-57 types both as single valued, and
@@ -1511,7 +1517,7 @@ pub fn adaptCell(a: std.mem.Allocator, cell: *const s57.Cell) ![]Adapted {
             // RDOSTA drops ORIENT), so don't synthesize their complex either.
             if (isDroppedAttr(f.objl, m.code)) continue;
             const raw = f.attr(m.code) orelse continue;
-            const v = std.mem.trim(u8, raw, " ");
+            const v = trimValue(raw);
             if (v.len == 0) continue;
             const subs = try a.alloc(NameVal, 1);
             subs[0] = .{ .name = m.sub, .value = v };
@@ -3200,6 +3206,38 @@ test "a repeated name attribute reads the same way the surface reads it" {
     try std.testing.expectEqualStrings("Eerste", adapted[0].root.resolve("featureName:2").?.simpleValue("name").?);
     try std.testing.expectEqualStrings("First", feats[0].attr(s57.ATTR_OBJNAM).?);
     try std.testing.expectEqualStrings("Eerste", feats[0].attr(s57.ATTR_NOBJNM).?);
+}
+
+test "a name that ends with a line break has none on the chart" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+
+    // The calling-in line and the berth of S-64 3.6.5a end their names so.
+    const names = [_]s57.Attr{
+        .{ .code = s57.ATTR_OBJNAM, .value = "Pier 6\r\n" },
+        .{ .code = s57.ATTR_NOBJNM, .value = "\tKai 6 \n" },
+    };
+    const blank = [_]s57.Attr{.{ .code = s57.ATTR_OBJNAM, .value = "\r\n" }};
+    const feats = [_]s57.Feature{
+        .{ .rcnm = 100, .rcid = 1, .prim = 3, .objl = 13, .attrs = &names },
+        .{ .rcnm = 100, .rcid = 2, .prim = 3, .objl = 13, .attrs = &blank },
+    };
+    var cell = s57.Cell{
+        .params = .{},
+        .vectors = &.{},
+        .features = &feats,
+        .nodes = std.AutoHashMap(u64, s57.LonLat).init(a),
+        .edges = std.AutoHashMap(u32, usize).init(a),
+        .sounding_vecs = std.AutoHashMap(u64, usize).init(a),
+        .arena = std.heap.ArenaAllocator.init(std.testing.allocator),
+    };
+    defer cell.arena.deinit();
+
+    const adapted = try adaptCell(a, &cell);
+    try std.testing.expectEqualStrings("Pier 6", adapted[0].root.resolve("featureName:1").?.simpleValue("name").?);
+    try std.testing.expectEqualStrings("Kai 6", adapted[0].root.resolve("featureName:2").?.simpleValue("name").?);
+    try std.testing.expect(adapted[1].root.resolve("featureName:1") == null);
 }
 
 test "truncatedDate gives the 8 places of an S-101 date" {
