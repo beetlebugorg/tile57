@@ -825,6 +825,7 @@ const Drawn = struct {
     name: []const u8,
     priority: i32,
     dashed: bool = false,
+    over_radar: bool = false,
 };
 
 const Recorder = struct {
@@ -837,6 +838,7 @@ const Recorder = struct {
         out.class = self.a.dupe(u8, std.mem.span(f.cls)) catch unreachable;
         out.name = self.a.dupe(u8, d.name) catch unreachable;
         out.priority = f.display_priority;
+        out.over_radar = f.display_plane == .over_radar;
         self.list.append(self.a, out) catch unreachable;
     }
     fn fill(ctx: ?*anyopaque, f: *const V.CFeature, _: *const V.CWorldRings, _: V.CColor, _: c_int) callconv(.c) void {
@@ -956,13 +958,17 @@ test "a line and an area of an unknown class have their line" {
         // S-101 Default: priority 15, and the question mark on the area alone.
         var lines: usize = 0;
         var marks: usize = 0;
+        // The line of the line is over a radar picture, the line of the area is under it.
+        var over = [2]usize{ 0, 0 };
         for (rec.list.items) |d| {
             if (!std.mem.eql(u8, d.class, "SQUARE")) continue;
             if (d.kind == .line) lines += 1;
+            if (d.kind == .line) over[@intFromBool(d.over_radar)] += 1;
+            if (d.kind == .symbol) try testing.expect(!d.over_radar);
             if (d.kind == .symbol and std.mem.eql(u8, d.name, "QUESMRK1")) marks += 1;
             try testing.expectEqual(@as(i32, 15), d.priority);
         }
-        try testing.expect(lines >= 2);
+        try testing.expect(lines >= 2 and over[0] > 0 and over[1] > 0);
         try testing.expectEqual(@as(usize, 1), marks);
         // A meta object with no S-101 class has no mark.
         for (rec.list.items) |d| try testing.expect(!std.mem.eql(u8, d.class, "M_HOPA"));

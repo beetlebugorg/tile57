@@ -3122,11 +3122,13 @@ pub const ViewTiles = struct {
 // The drawing of an object of an unknown class: the instructions of the S-101
 // rule Default. A point has the question mark, a line has the line style with
 // question marks, and an area has the mark and a line around it.
-const UNKNOWN = "ViewingGroup:21010;DrawingPriority:15;DisplayPlane:UnderRadar;";
-const UNKNOWN_POINT = UNKNOWN ++ "PointInstruction:QUESMRK1";
-const UNKNOWN_LINE = UNKNOWN ++ "LineInstruction:QUESMRK1";
-const UNKNOWN_AREA = UNKNOWN_POINT ++ ";LineInstruction:QUESMRK1";
-const UNKNOWN_AREA_PLAIN = UNKNOWN_POINT ++ ";Dash:0,3.6;LineStyle:_simple_,5.4,0.32,CHMGD;LineInstruction:_simple_";
+// A point and a line are over a radar picture, and an area is under it.
+const UNKNOWN = "ViewingGroup:21010;DrawingPriority:15;";
+const UNKNOWN_POINT = UNKNOWN ++ "DisplayPlane:OverRadar;PointInstruction:QUESMRK1";
+const UNKNOWN_LINE = UNKNOWN ++ "DisplayPlane:OverRadar;LineInstruction:QUESMRK1";
+const UNKNOWN_AREA_MARK = UNKNOWN ++ "DisplayPlane:UnderRadar;PointInstruction:QUESMRK1";
+const UNKNOWN_AREA = UNKNOWN_AREA_MARK ++ ";LineInstruction:QUESMRK1";
+const UNKNOWN_AREA_PLAIN = UNKNOWN_AREA_MARK ++ ";Dash:0,3.6;LineStyle:_simple_,5.4,0.32,CHMGD;LineInstruction:_simple_";
 
 /// The metadata of a drawing that no rule gives.
 fn fallbackMeta(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize, prio: i64, opts: CellOpts) rs.FeatureMeta {
