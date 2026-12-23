@@ -134,6 +134,14 @@ test dbg-hidden-soundings-and-meta-objects {
     equal [unit::column [dbg::model rows $f {display_other 1}] hidden] {{Hidden: the limits of meta objects are off.}}
 }
 
+# Each row has the category of its own group. A selector (9xxxx) does not
+# depend on the category.
+test dbg-hidden-by-the-group-of-the-row {
+    set f [unit::feature LNDARE LandArea "ViewingGroup:12010;PointInstruction:A;ViewingGroup:32010;PointInstruction:B" \
+        {{symbol A {} 1} {symbol B {} 3}} {}]
+    equal [unit::column [dbg::model rows $f] hidden] {{} {Hidden: the Other display is off.}}
+}
+
 # ISODGR01 has the category of its viewing group, as each other symbol: Base in
 # safe water (14010), and Standard in unsafe water (24020). The switch of the
 # dangers in unsafe water shows the second with the Standard display off too.
