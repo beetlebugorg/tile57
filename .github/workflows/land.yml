@@ -8,7 +8,8 @@ name: Land
 # run holds no branch of the fast path (tools/land.tcl, the header):
 # - fast: the branches of text and of the fast path (-only fast), with a
 #   compile check or the checks of text, in a few minutes.
-# - full: the other branches, with the checks of their areas (-only full).
+# - full: the other branches, with the checks of their areas (-only full),
+#   in three jobs side by side, one for each group of checks (-group).
 # The two publish jobs share one group: each saves the state of the
 # lander (.git/tile57-land) whole, so two at once can lose a line of it.
 #
@@ -99,8 +100,10 @@ jobs:
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: ${{ runner.temp }}/zig-cache
-          key: tile57-land-zig-${{ github.run_id }}-fast
-          restore-keys: tile57-land-zig-
+          key: tile57-land-zig-fast-${{ github.run_id }}
+          restore-keys: |
+            tile57-land-zig-fast-
+            tile57-land-zig-main-
       - name: One pass of the checks
         env:
           DEV_WORKTREES: ${{ runner.temp }}/wt
@@ -120,7 +123,7 @@ jobs:
         uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: ${{ runner.temp }}/zig-cache
-          key: tile57-land-zig-${{ github.run_id }}-fast
+          key: tile57-land-zig-fast-${{ github.run_id }}
       - uses: actions/upload-artifact@v7
         with:
           name: land-handoff-fast
@@ -182,15 +185,21 @@ jobs:
           path: .git/tile57-land
           key: tile57-land-${{ github.run_id }}-fast
 
+  # The three groups of checks of a full run side by side (tools/land.tcl
+  # -group), each with a group of its own. The publish job lands a branch
+  # when the three pass on the same base.
   check-full:
     concurrency:
-      group: tile57-land-full
+      group: tile57-land-full-${{ matrix.group }}
       cancel-in-progress: false
-    name: Check the branches land/* (full runs)
+    name: Check the branches land/* (full runs, ${{ matrix.group }})
     needs: waits
     if: needs.waits.outputs.count != '0'
-    # The checks of a branch take about 13 minutes on a quiet Mac. A
-    # repository variable LAND_RUNNER names a larger runner.
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [main, symbology, cross]
+    # A repository variable LAND_RUNNER names a larger runner.
     runs-on: ${{ vars.LAND_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 90
     permissions:
@@ -229,8 +238,8 @@ jobs:
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: ${{ runner.temp }}/zig-cache
-          key: tile57-land-zig-${{ github.run_id }}-full
-          restore-keys: tile57-land-zig-
+          key: tile57-land-zig-${{ matrix.group }}-${{ github.run_id }}
+          restore-keys: tile57-land-zig-${{ matrix.group }}-
       - name: One pass of the checks
         env:
           DEV_WORKTREES: ${{ runner.temp }}/wt
@@ -243,17 +252,17 @@ jobs:
           git config user.email jeremy.collins@beetlebug.org
           mkdir -p "$DEV_WORKTREES" handoff
           start=$(date +%s)
-          tclsh tools/land.tcl -watch -once -handoff handoff -only full
-          echo "check pass (full): $(( $(date +%s) - start )) s" >> "$GITHUB_STEP_SUMMARY"
+          tclsh tools/land.tcl -watch -once -handoff handoff -only full -group ${{ matrix.group }}
+          echo "check pass (full, ${{ matrix.group }}): $(( $(date +%s) - start )) s" >> "$GITHUB_STEP_SUMMARY"
       - name: Save the build cache
         if: always()
         uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: ${{ runner.temp }}/zig-cache
-          key: tile57-land-zig-${{ github.run_id }}-full
+          key: tile57-land-zig-${{ matrix.group }}-${{ github.run_id }}
       - uses: actions/upload-artifact@v7
         with:
-          name: land-handoff-full
+          name: land-handoff-full-${{ matrix.group }}
           path: handoff
           if-no-files-found: ignore
           retention-days: 3
@@ -279,7 +288,8 @@ jobs:
         run: command -v tclsh > /dev/null || { sudo apt-get update -qq; sudo apt-get install -y -qq tcl > /dev/null; }
       - uses: actions/download-artifact@v8
         with:
-          name: land-handoff-full
+          pattern: land-handoff-full-*
+          merge-multiple: true
           path: handoff
         continue-on-error: true
       - name: Restore the state of the lander

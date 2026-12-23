@@ -13,6 +13,8 @@
 #                                        the check job of the workflow Land
 #   ... -only fast|full                  only the branches of the fast path
 #                                        (fast and text), or only the others
+#   ... -group main|symbology|cross      a full run: only the checks of one
+#                                        group (the table groups)
 #   tclsh tools/land.tcl -publish DIR    the publish job of the workflow Land
 #
 # The workflow Land (.github/workflows/land.yml) lands in two jobs. The
@@ -94,7 +96,10 @@
 #
 # The workflow Land runs text and fast branches in one job and the full
 # ones in another (-only), each in a concurrency group of its own, so a
-# full run holds no branch of the fast path.
+# full run holds no branch of the fast path. A full run is three jobs side
+# by side, one for each group of checks (-group). -publish lands a branch
+# of a full run only when the results of the three groups pass on the same
+# base and tree, and waits while one is missing.
 #
 # The rules of the areas, in this order:
 #
@@ -174,6 +179,15 @@ namespace eval land {
         cross {{} {for t in x86_64-linux-gnu aarch64-linux-gnu x86_64-windows-gnu aarch64-windows-gnu; do "$ZIG" build -Dtarget=$t -Doptimize=fast --prefix .land-cross/$t || exit 1; done; rm -rf .land-cross}}
     }
     variable always {fmt repo changes}
+    # The groups of a full run: the jobs of the workflow Land that run side
+    # by side (-group). Each check is in one group.
+    variable groups {
+        main {fmt repo changes pictures check-pages test wasm js go}
+        symbology {symbology-unit symbology symbology-web}
+        cross {cross}
+    }
+    # -group NAME: only the checks of that group.
+    variable group ""
     # The checks of a branch of text (land::pathOf): no compile.
     variable textChecks {fmt repo changes pictures check-pages}
 }
@@ -854,12 +868,70 @@ proc land::held {} {
 # rebase itself, and pushes only when the tip is the tip of land/NAME and
 # not held, main is still the base, and the tree is the checked tree. A
 # failure gets its comment and goes into the file failed.
+# The results of DIR for -publish, one for each branch: the results of
+# the groups of a full run (-group) become one, when the three agree on
+# the commit, the base, and the tree. Gives a list of {FILE RESULT}.
+proc land::results {dir} {
+    variable groups
+    set out {}
+    set parts [dict create]
+    foreach f [lsort [glob -nocomplain -directory $dir *.land]] {
+        set ch [open $f]; set h [read $ch]; close $ch
+        if {[catch {dict size $h}] || ![dict exists $h name] || ![dict exists $h group] || [dict get $h group] eq ""} {
+            lappend out [list $f $h]
+            continue
+        }
+        set g [dict get $h group]
+        if {![dict exists $groups $g]} {puts "land: [file tail $f]: not a result"; continue}
+        dict set parts [dict get $h name] $g [list $f $h]
+    }
+    dict for {name byGroup} $parts {
+        set have [lsort [dict keys $byGroup]]
+        set f [lindex [dict get $byGroup [lindex $have 0]] 0]
+        if {$have ne [lsort [dict keys $groups]]} {
+            puts "land: $name: the results of [join $have {, }] only, so it waits for the other groups"
+            continue
+        }
+        set hs [lmap g $have {lindex [dict get $byGroup $g] 1}]
+        set first [lindex $hs 0]
+        # The same commit and base, and when each passed, the same tree. A
+        # result that did not pass has no tree.
+        set keys {commit base}
+        if {[llength [lmap h $hs {if {[dict exists $h result] && [dict get $h result] eq "passed"} continue; set h}]] == 0} {lappend keys tree}
+        set same 1
+        foreach h $hs {
+            foreach k $keys {
+                if {![dict exists $h $k] || ![dict exists $first $k] || [dict get $h $k] ne [dict get $first $k]} {set same 0}
+            }
+        }
+        if {!$same} {puts "land: $name: the groups checked other commits or bases"; continue}
+        # The merged result: the first that did not pass, else passed.
+        set m $first
+        set rows {}
+        set onMain {}
+        set secs 0
+        foreach h $hs {
+            if {[dict exists $h result] && [dict get $h result] ne "passed" && [dict get $m result] eq "passed"} {
+                dict set m result [dict get $h result]
+            }
+            if {[dict exists $h rows]} {lappend rows {*}[dict get $h rows]}
+            if {[dict exists $h onMain]} {lappend onMain {*}[dict get $h onMain]}
+            if {[dict exists $h secs] && [string is integer -strict [dict get $h secs]] && [dict get $h secs] > $secs} {set secs [dict get $h secs]}
+        }
+        dict set m rows $rows
+        dict set m onMain $onMain
+        dict set m secs $secs
+        lappend out [list $f $m]
+    }
+    return $out
+}
+
 proc land::publish {dir} {
     variable checks
     set state [file join [gitdir] tile57-land]
     file mkdir $state
-    foreach f [lsort [glob -nocomplain -directory $dir *.land]] {
-        set ch [open $f]; set h [read $ch]; close $ch
+    foreach fh [results $dir] {
+        lassign $fh f h
         if {[catch {dict size $h}] || ![dict exists $h name] || ![dict exists $h commit] || ![dict exists $h base] || \
                 ![dict exists $h tree] || ![dict exists $h result] || ![dict exists $h rows]} {
             puts "land: [file tail $f]: not a result"; continue
@@ -960,6 +1032,10 @@ proc land::one {ref o} {
         set files [split [exec git -C $wt diff --name-only $base HEAD] \n]
         set path [expr {$all ? "full" : [pathOf $item $base]}]
         set names [checksOf $path $files $all]
+        if {$::land::group ne ""} {
+            if {$path ne "full"} {puts "land: $ref ($short) has the way $path, and -group runs only full runs"; set result skip; break}
+            set names [lmap n $names {if {$n ni [dict get $::land::groups $::land::group]} continue; set n}]
+        }
         puts "land: $ref ($short) on main [string range $base 0 9], run $try ($path): [join $names {, }]"
         set rows [runChecks $wt $names $logs]
         set onMain {}
@@ -1005,9 +1081,13 @@ proc land::one {ref o} {
         # The check job has no rights: the publish job pushes and comments.
         set tree [expr {$result eq "passed" ? [exec git -C $wt rev-parse HEAD^{tree}] : ""}]
         set h [dict create name [dict get $item branch] commit $commit base [expr {[info exists base] ? $base : ""}] \
-            tree $tree result $result rows $rows onMain $onMain secs $secs path $path]
+            tree $tree result $result rows $rows onMain $onMain secs $secs path $path group $::land::group]
+        if {$result eq "skip"} {
+            if {!$keep && [file exists $wt]} {catch {git worktree remove --force $wt}}
+            return
+        }
         file mkdir $::land::handoff
-        set ch [open [file join $::land::handoff [regsub -all {[^A-Za-z0-9._-]} [dict get $item branch] -].land] w]
+        set ch [open [file join $::land::handoff [regsub -all {[^A-Za-z0-9._-]} [dict get $item branch] -][expr {$::land::group eq "" ? "" : ".$::land::group"}].land] w]
         puts $ch $h
         close $ch
         if {$result eq "passed"} {set ::land::handed 1}
@@ -1093,17 +1173,21 @@ proc land::main {argv} {
         if {[catch {publish [lindex $argv 1]} err]} {puts stderr "land: $err"; exit 1}
         return
     }
-    set o [dict create dry 0 keep 0 all 0 tries 3 watch 0 once 0 every 60 tag land handoff "" only ""]
+    set o [dict create dry 0 keep 0 all 0 tries 3 watch 0 once 0 every 60 tag land handoff "" only "" group ""]
     set refs {}
     for {set i 0} {$i < [llength $argv]} {incr i} {
         set a [lindex $argv $i]
         if {[string index $a 0] ne "-"} {lappend refs $a; continue}
         set a [string range $a 1 end]
         if {$a in {dry keep all watch once}} {dict set o $a 1
-        } elseif {$a in {tries every handoff only}} {dict set o $a [lindex $argv [incr i]]
+        } elseif {$a in {tries every handoff only group}} {dict set o $a [lindex $argv [incr i]]
         } else {puts stderr "land: no option -$a"; exit 2}
     }
     if {[dict get $o only] ni {"" fast full}} {puts stderr "land: -only fast or -only full"; exit 2}
+    set ::land::group [dict get $o group]
+    if {$::land::group ne "" && (![dict exists $::land::groups $::land::group] || [dict get $o handoff] eq "")} {
+        puts stderr "land: -group [join [dict keys $::land::groups] |], with -handoff"; exit 2
+    }
     set ::land::handoff [dict get $o handoff]
     set ::land::quiet [expr {[dict get $o dry] || $::land::handoff ne ""}]
     if {![dict get $o watch]} {
@@ -1117,7 +1201,7 @@ proc land::main {argv} {
         }
         if {[dict get $o dry]} {dict set o tag dry-[regsub -all {[^A-Za-z0-9._-]} $name -]}
         if {![llength $refs]} {
-            puts stderr "use: tclsh tools/land.tcl REF... ?-dry? ?-all? ?-tries N? ?-keep? | -watch ?-every S? ?-only fast|full? | -why FILE..."
+            puts stderr "use: tclsh tools/land.tcl REF... ?-dry? ?-all? ?-tries N? ?-keep? | -watch ?-every S? ?-only fast|full? ?-group NAME? | -why FILE..."
             exit 2
         }
         if {[catch {many $refs $o} err]} {puts stderr "land: $err"; exit 1}

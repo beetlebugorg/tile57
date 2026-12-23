@@ -16,7 +16,9 @@
 #   that is not the checked tree do not land;
 # - a branch of text runs only the checks of text, a branch on main (or
 #   on an older main that did not change its files) the compile check,
-#   and the others a full run; -only picks the branches of one way.
+#   and the others a full run; -only picks the branches of one way;
+# - the three groups of a full run land a branch only together, on the
+#   same base.
 #
 #   tclsh tools/test/land-workflow.tcl
 
@@ -230,6 +232,49 @@ lassign [land -watch -once -handoff $h -only fast] rc out
 check "fast: -only fast picks it" [pathOf land/i-fast] fast
 lassign [land -watch -once -handoff $h -only other] rc out
 check "-only: a bad word" $rc 1
+
+# 5. The groups of a full run (-group), side by side.
+foreach b [heads] {g push -q origin --delete land/$b}
+g fetch -q --prune origin
+proc groups {h which} {foreach gr $which {land -watch -once -handoff $h -only full -group $gr}}
+set h [file join $tmp h12]
+branch land/j-deep [list build.zig "// build 2\n"]
+groups $h {main symbology}
+check "groups: one file for each group" [lmap f [lsort [glob -directory $h *.land]] {file tail $f}] {land-j-deep.main.land land-j-deep.symbology.land}
+check "groups: the checks of a group" [lmap r [dict get [readFile $h/land-j-deep.symbology.land] rows] {lindex $r 0}] {symbology-unit symbology symbology-web}
+lassign [land -publish $h] rc out
+check "groups: two of three wait" [list [onMain build.zig] [string match "*waits for the other groups*" $out]] {0 1}
+groups $h {cross}
+lassign [land -publish $h] rc out
+check "groups: three of three land" [onMain build.zig] 1
+check "groups: the states of each check" [llength [split [string trim [readFile $state/states-[g rev-parse origin/main].tsv]] \n]] 13
+# A failed group fails the land, and the branch goes into the file failed.
+set tip [branch land/k-deep [list build.zig "// build 3\n" src/k.zig "// k\n"]]
+set h [file join $tmp h13]
+wfile $state/states-[g rev-parse origin/main].tsv "cross ok\n"
+set env(TILE57_LAND_FAKE_FAIL) cross
+groups $h {main symbology cross}
+unset env(TILE57_LAND_FAKE_FAIL)
+lassign [land -publish $h] rc out
+check "groups: a failed group" [list [onMain src/k.zig] [string match "*the checks failed (cross)*" $out]] {0 1}
+check "groups: in the file failed" [expr {$tip in [split [readFile $state/failed] \n]}] 1
+g push -q origin --delete land/k-deep
+# Results of other bases do not land together.
+set tip [branch land/l-deep [list build.zig "// build 4\n" src/l.zig "// l\n"]]
+set h [file join $tmp h14]
+groups $h {main symbology cross}
+set r [readFile $h/land-l-deep.cross.land]
+dict set r base [string repeat 2 40]
+wfile $h/land-l-deep.cross.land $r
+lassign [land -publish $h] rc out
+check "groups: other bases" [list [onMain src/l.zig] [string match "*other commits or bases*" $out]] {0 1}
+# A fast branch is no work of a group, and a group needs -handoff.
+branch land/m-fast [list src/m.zig "// m\n"]
+set h [file join $tmp h15]
+groups $h {main}
+check "groups: a fast branch" [glob -nocomplain -directory $h *m-fast*] {}
+lassign [land -watch -once -group main] rc out
+check "groups: -group needs -handoff" $rc 1
 
 if {!$fails} {file delete -force $tmp}
 puts [expr {$fails ? "land-workflow: $fails failed" : "land-workflow: all passed"}]
