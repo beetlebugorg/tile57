@@ -32,6 +32,12 @@ One part of native S-101 is not complete:
 
 - **Associations between features.** The reader parses the `FASC` and `INAS` records. The query report does not resolve the StructureEquipment relation (for example, a light that its beacon supports), so it does not group related features. The test charts have no portrayal that uses this relation.
 
+## Updates
+
+A chart that its producer cancels keeps its last features. The report of the open and the line `CHART CANCELLED` say that it is withdrawn, and the host decides whether to show it. An update states its edition, so an update of an older edition in the folder does not apply.
+
+A file that is cut between two records opens with the records that it has. The report gives the count of the records that are missing.
+
 ## The conversion from S-57 to S-101
 
 The portrayal rules are S-101 rules. An S-57 chart goes through a converter (`src/s101/adapter.zig`) before the rules run. A native S-101 chart does not. S-57 has no exact S-101 equivalent. The converter follows the conversion guidance of IHO S-65, and its result is best effort:

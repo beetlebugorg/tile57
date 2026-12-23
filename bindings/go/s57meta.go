@@ -70,6 +70,99 @@ func Charts(path string) ([]ChartRecord, error) {
 	return infos, nil
 }
 
+// UnusedUpdate is one update that is not in a chart.
+type UnusedUpdate struct {
+	File   string `json:"file"`   // e.g. "US5MD1MC.002"; "" for bytes with no name
+	Update int    `json:"update"` // the update number, 0 when the file states none
+	// Reason is missing, gap, in_base, other_edition, other_chart, other_factors,
+	// damaged, unreadable, or wrong_crc. in_base is no fault: a re-issued base has
+	// its earlier updates in it.
+	Reason string `json:"reason"`
+	Text   string `json:"text"` // the reason for a person
+}
+
+// SourceReport is what an open did with the files of one source chart.
+type SourceReport struct {
+	Standard string `json:"standard"` // "s57" or "s101"
+	// Looked is false when nothing looked for updates: the chart is a base from
+	// bytes alone, and it can have updates.
+	Looked  bool `json:"looked"`
+	Applied int  `json:"applied"` // the number of update files in the chart
+	Update  int  `json:"update"`  // the update number that the chart is at
+	// Complete is true when the chart has each update that is there, and lacks no
+	// record.
+	Complete bool `json:"complete"`
+	// Cancelled is true when the producer withdrew the chart. Its features are the
+	// last ones it had.
+	Cancelled      bool           `json:"cancelled"`
+	MissingRecords int            `json:"missingRecords"` // the records that a cut file lacks
+	Unused         []UnusedUpdate `json:"unused"`
+}
+
+// ChartReport is the report of one chart. Source is nil for an archive that does
+// not say: an older bake, or the archive of another program.
+type ChartReport struct {
+	File   string        `json:"file"`
+	Name   string        `json:"name"`
+	Source *SourceReport `json:"source"`
+}
+
+// LostChart is a source chart that did not open.
+type LostChart struct {
+	File string `json:"file"`
+	Text string `json:"text"`
+}
+
+// Report says what is in a chart or in a set of charts. A chart that lacks an
+// update opens and draws as a complete one does, so ask for the report before
+// you use a chart for navigation.
+type Report struct {
+	Complete bool          `json:"complete"`
+	Charts   []ChartReport `json:"charts"`
+	Lost     []LostChart   `json:"lost"`
+}
+
+func decodeReport(out *C.uint8_t, outLen C.size_t) (*Report, error) {
+	var r Report
+	if err := json.Unmarshal(tileBytes(out, outLen), &r); err != nil {
+		return nil, fmt.Errorf("tile57: report decode: %w", err)
+	}
+	return &r, nil
+}
+
+// SourceReports says what is in each source chart at path, one .000 file or a
+// whole ENC_ROOT: the update that the chart is at, and each update that is not
+// used, with the reason. It parses each chart.
+func SourceReports(path string) (*Report, error) {
+	if path == "" {
+		return nil, fmt.Errorf("tile57: empty path: %w", ErrEmptyInput)
+	}
+	cPath := C.CString(path)
+	defer C.free(unsafe.Pointer(cPath))
+	var out *C.uint8_t
+	var outLen C.size_t
+	var cerr C.tile57_error
+	if st := C.tile57_enc_report(cPath, &out, &outLen, &cerr); st != C.TILE57_OK {
+		return nil, statusError(st, &cerr)
+	}
+	return decodeReport(out, outLen)
+}
+
+// SourceReportBytes is [SourceReports] over in-memory base .000 bytes. Bytes have
+// no folder, so Looked and Complete are false.
+func SourceReportBytes(base []byte) (*Report, error) {
+	if len(base) == 0 {
+		return nil, fmt.Errorf("tile57: empty chart bytes: %w", ErrEmptyInput)
+	}
+	var out *C.uint8_t
+	var outLen C.size_t
+	var cerr C.tile57_error
+	if st := C.tile57_enc_report_bytes((*C.uint8_t)(unsafe.Pointer(&base[0])), C.size_t(len(base)), &out, &outLen, &cerr); st != C.TILE57_OK {
+		return nil, statusError(st, &cerr)
+	}
+	return decodeReport(out, outLen)
+}
+
 // CatalogEntry is one CATD record of an exchange-set catalogue (CATALOG.031).
 type CatalogEntry struct {
 	File     string     `json:"file"`     // recorded path, '/'-normalised
@@ -147,7 +240,8 @@ func Features(path string, classes ...string) ([]Feature, error) {
 }
 
 // FeaturesBytes is [Features] over in-memory base .000 bytes (read from a
-// zip member, say). No update chain is applied.
+// zip member, say). No update chain is applied, so the features are those of the
+// base: [SourceReportBytes] says so to a program.
 func FeaturesBytes(base []byte, classes ...string) ([]Feature, error) {
 	if len(base) == 0 {
 		return nil, fmt.Errorf("tile57: empty chart bytes: %w", ErrEmptyInput)

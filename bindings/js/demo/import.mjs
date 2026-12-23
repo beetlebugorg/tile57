@@ -9,6 +9,16 @@
 
 import { BakePool } from "../bake-pool.mjs";
 
+/** What a baked chart lacks, as one line, or "" for a complete chart. */
+function lacking(report) {
+  const src = report?.charts?.[0]?.source;
+  if (!src) return "";
+  if (src.cancelled) return "the producer withdrew the chart";
+  const u = src.unused.find((x) => x.reason !== "in_base");
+  if (u) return `${u.file}: ${u.text}`;
+  return src.missingRecords ? `the file is cut: ${src.missingRecords} records are missing` : "";
+}
+
 export class ChartImporter {
   /** `progress(done, total, label)` drives the data card's job row;
    * `onChart(entry)` fires as each chart lands in the store. */
@@ -22,11 +32,12 @@ export class ChartImporter {
     this.dropSeq = 0;
   }
 
-  /** Import dropped File objects. Returns {added, failed, skipped}. */
+  /** Import dropped File objects. Returns {added, failed, warned, skipped}:
+   * `warned` names each chart that is in the library and lacks an update. */
   async loadFiles(files, { progress, onChart } = {}) {
-    if (this.loading) return { added: [], failed: ["still loading the previous drop"], skipped: 0 };
+    if (this.loading) return { added: [], failed: ["still loading the previous drop"], warned: [], skipped: 0 };
     this.loading = true;
-    const added = [], failed = [];
+    const added = [], failed = [], warned = [];
     let skipped = 0;
     const zipPaths = [];
     try {
@@ -129,6 +140,8 @@ export class ChartImporter {
             if (!res) { failed.push(`${stem}: produced no archive`); continue; }
             const entry = await this.store.register(stem, res.archive, res.info);
             if (entry) { added.push(entry); onChart?.(entry); }
+            const lacks = lacking(res.report);
+            if (lacks) warned.push(`${stem}: ${lacks}`);
           } catch (e) {
             console.error(e);
             failed.push(`${stem}: ${e.message}`);
@@ -150,6 +163,6 @@ export class ChartImporter {
       await this.store.refreshUsage();
       this.loading = false;
     }
-    return { added, failed, skipped };
+    return { added, failed, warned, skipped };
   }
 }

@@ -206,3 +206,55 @@ test "tile57_symbology_png checks its parameters" {
     try testing.expect(out != null and n > 1000);
     c.tile57_free(out);
 }
+
+test "tile57_enc_report and tile57_chart_report name an update that is not used" {
+    const tc = @import("s101").testchart;
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const io = std.Io.Threaded.global_single_threaded.io();
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const base = try tc.s57Base(a, .{}, true);
+    try tc.write(io, tmp.dir, &.{
+        .{ .name = "TS5TEST1.000", .data = base },
+        .{ .name = "TS5TEST1.002", .data = try tc.s57Update(a, .{ .update = 2 }, .adds) },
+        .{ .name = "TS5EMPTY.000", .data = try tc.s57Empty(a, .{}) },
+    });
+    const dir = try std.fs.path.join(a, &.{ ".zig-cache", "tmp", &tmp.sub_path });
+    const path = try std.fmt.allocPrintSentinel(a, "{s}/TS5TEST1.000", .{dir}, 0);
+    const empty = try std.fmt.allocPrintSentinel(a, "{s}/TS5EMPTY.000", .{dir}, 0);
+
+    var out: [*c]u8 = null;
+    var n: usize = 0;
+    var e = noErr();
+    try eq(c.TILE57_OK, c.tile57_enc_report(path, &out, &n, &e));
+    try testing.expect(std.mem.indexOf(u8, out[0..n], "\"file\":\"TS5TEST1.001\",\"update\":1,\"reason\":\"missing\"") != null);
+    c.tile57_free(out);
+
+    // The archive of the bake says the same.
+    try eq(c.TILE57_OK, c.tile57_bake_chart_bytes(path, &out, &n, &e));
+    var chart: ?*c.tile57_chart = null;
+    try eq(c.TILE57_OK, c.tile57_chart_open_bytes(out, n, &chart, &e));
+    c.tile57_free(out);
+    defer c.tile57_chart_close(chart);
+    try eq(c.TILE57_OK, c.tile57_chart_report(chart, &out, &n, &e));
+    try testing.expect(std.mem.indexOf(u8, out[0..n], "\"reason\":\"missing\"") != null);
+    c.tile57_free(out);
+
+    // Bytes alone.
+    try eq(c.TILE57_OK, c.tile57_enc_report_bytes(base.ptr, base.len, &out, &n, &e));
+    try testing.expect(std.mem.indexOf(u8, out[0..n], "\"looked\":false") != null);
+    c.tile57_free(out);
+
+    // A chart with no features fails with its reason, in each reader.
+    try eq(c.TILE57_ERR_PARSE, c.tile57_enc_charts(empty, &out, &n, &e));
+    try testing.expect(std.mem.endsWith(u8, std.mem.sliceTo(&e.message, 0), "the chart has no feature records"));
+    try eq(c.TILE57_ERR_PARSE, c.tile57_enc_features(empty, "DEPARE", &out, &n, &e));
+    try eq(c.TILE57_ERR_PARSE, c.tile57_enc_report(empty, &out, &n, &e));
+    try eq(c.TILE57_ERR_PARSE, c.tile57_bake_chart_bytes(empty, &out, &n, &e));
+    try testing.expect(out == null and n == 0);
+    try eq(c.TILE57_ERR_BADARG, c.tile57_enc_report(null, &out, &n, &e));
+    try eq(c.TILE57_ERR_BADARG, c.tile57_enc_report_bytes(null, 1, &out, &n, &e));
+    try eq(c.TILE57_ERR_BADARG, c.tile57_chart_report(null, &out, &n, &e));
+}

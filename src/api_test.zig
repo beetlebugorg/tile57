@@ -8,6 +8,10 @@ const testing = std.testing;
 
 const sample = "bindings/go/testdata/US5MD1MC.000";
 
+test {
+    _ = @import("open_test.zig"); // each way to open a chart
+}
+
 fn testIo() std.Io {
     return std.Io.Threaded.global_single_threaded.io();
 }

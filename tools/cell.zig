@@ -1,5 +1,6 @@
 const std = @import("std");
 const engine = @import("engine");
+const common = @import("common.zig");
 
 pub fn run(io: std.Io, a: std.mem.Allocator, args: []const [:0]const u8) !void {
     if (args.len < 3) {
@@ -7,8 +8,8 @@ pub fn run(io: std.Io, a: std.mem.Allocator, args: []const [:0]const u8) !void {
         return;
     }
     const path = args[2];
-    const data = try std.Io.Dir.cwd().readFileAlloc(io, path, a, .unlimited);
-    var file = try engine.iso8211.parse(a, data);
+    const data = std.Io.Dir.cwd().readFileAlloc(io, path, a, .unlimited) catch |e| common.fail(path, e);
+    var file = engine.iso8211.parse(a, data) catch |e| common.fail(path, e);
     defer file.deinit();
     const L = file.ddr.leader;
     std.debug.print(
@@ -25,10 +26,13 @@ pub fn run(io: std.Io, a: std.mem.Allocator, args: []const [:0]const u8) !void {
     }
     std.debug.print("  DSID={d} feature(FRID)={d} vector(VRID)={d} other={d}\n", .{ dsid, frid, vrid, other });
 
-    // S-57 model: coordinate factors, geometry bounds, a few object classes.
-    var cell = try engine.s57.parseCell(a, data);
+    // The model of the chart with its updates: coordinate factors, geometry
+    // bounds, a few object classes.
+    const opened = common.openChart(io, a, std.Io.Dir.cwd(), path, true) catch |e| common.fail(path, e);
+    var cell = opened.cell;
     defer cell.deinit();
-    std.debug.print("  S-57: comf={d} cscl=1:{d}  vectors={d} features={d}\n", .{ cell.params.comf, cell.params.cscl, cell.vectors.len, cell.features.len });
+    std.debug.print("  updates applied: {d}, at update {d}\n", .{ opened.report.applied, opened.report.update });
+    std.debug.print("  model: comf={d} cscl=1:{d}  vectors={d} features={d}\n", .{ cell.params.comf, cell.params.cscl, cell.vectors.len, cell.features.len });
     {
         // Per-cell memory breakdown (counts × struct sizes) to find the bloat.
         var pts: usize = 0;

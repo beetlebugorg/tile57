@@ -224,6 +224,22 @@ export class Tile57 {
     this.wasmFree(p);
     return this.view().getUint32(this.outPtr, true);
   }
+  /** What is in an open chart: {complete, charts: [{name, source}], lost}. The
+   * source object has the update that the chart is at, and `unused`, each update
+   * that is not in it with the reason (tile57_chart_report). */
+  chartReport(chart) {
+    this.check("chart_report", this.e.tile57_chart_report(chart, this.outPtr, this.outLen, this.errPtr));
+    return JSON.parse(new TextDecoder().decode(this.takeOut()));
+  }
+  /** The same for the source charts at a path in the WASI file tree
+   * (tile57_enc_report). */
+  encReport(path) {
+    const p = this.allocCString(path);
+    this.check("enc_report", this.e.tile57_enc_report(p, this.outPtr, this.outLen, this.errPtr));
+    this.wasmFree(p);
+    return JSON.parse(new TextDecoder().decode(this.takeOut()));
+  }
+
   chartClose(chart) { this.e.tile57_chart_close(chart); }
 
   /** Decode tile57_info for a chart. */

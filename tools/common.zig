@@ -4,6 +4,8 @@
 //! modules (and the dispatcher in main.zig).
 
 const std = @import("std");
+const source = @import("engine").s101.source; // the open of a source chart
+const errors = @import("errors");
 const bundle = @import("bundle"); // chart-bundle pipeline (asset emitters etc.) — the lib owns it
 
 pub const VERSION = "tile57 " ++ @import("buildinfo").version;
@@ -195,6 +197,27 @@ pub fn cellPx(ts: ?[4]u32) [2]u32 {
         if (t[2] > 0 and t[3] > 0) return .{ @max(4, t[2] / t[0]), @max(8, t[3] / t[1]) };
     }
     return .{ 10, 20 };
+}
+
+/// Prints a failure on stderr and ends the program with exit code 1. For an
+/// input that does not read: a command with no output and exit code 0 reads as
+/// a chart with nothing in it.
+pub fn fail(path: []const u8, e: anyerror) noreturn {
+    std.debug.print("error: {s}: {s}\n", .{ path, errors.describe(e) });
+    std.process.exit(1);
+}
+
+/// Opens a source chart with the updates beside it, in either format. All of it
+/// is in `a`, an arena. With `say`, stderr gets each update that is not used.
+pub fn openChart(io: std.Io, a: std.mem.Allocator, dir: std.Io.Dir, path: []const u8, say: bool) !source.Opened {
+    const files = try source.read(io, a, dir, path, null);
+    const o = try source.open(a, files);
+    if (say) {
+        var w: std.Io.Writer.Allocating = .init(a);
+        try o.report.print(&w.writer, files.name);
+        std.debug.print("{s}", .{w.written()});
+    }
+    return o;
 }
 
 pub fn usageErr(msg: []const u8) void {

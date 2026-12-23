@@ -55,7 +55,7 @@ When NOAA publishes an update, the `.zip` file of the chart has the new update f
    tile57 bake enc/ENC_ROOT/US5MD1MC/US5MD1MC.000 -o out
    ```
 
-   The bake finds the update files next to the `.000` file. It replaces `out/US5MD1MC/` and leaves the other charts as they are.
+   The bake finds the update files next to the `.000` file. It replaces `out/US5MD1MC/` and leaves the other charts as they are. A line `UPDATE NOT USED` on standard error names an update that is missing or that does not apply: the chart then lacks its changes, and all that come after them.
 
 3. Open the output folder again in your application. The compositor finds that `partition.tpart` does not match the set of charts. It builds the partition again and writes a new `partition.tpart`.
 

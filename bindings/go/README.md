@@ -52,6 +52,9 @@ scamin := chart.Scamin() // []uint32, ascending
 // Raw S-57 reading is handle-free (cell inventory, feature extraction).
 charts, _ := tile57.Charts("/enc/ENC_ROOT")
 water, _ := tile57.Features("/enc/ENC_ROOT/US5MD1MC/US5MD1MC.000", "DEPARE", "DRGARE")
+
+// Is each update in the charts? Source.Report says it for a baked archive.
+report, _ := tile57.SourceReports("/enc/ENC_ROOT")
 ```
 
 ## Surface

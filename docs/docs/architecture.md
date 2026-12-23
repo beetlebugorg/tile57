@@ -30,7 +30,7 @@ render Surface                        src/render/surface.zig
    └─► pixel surfaces: PNG, vector PDF, terminal text  (src/render/)
 ```
 
-1. **Decode ISO 8211.** S-101 and S-57 charts use the binary container format ISO/IEC 8211. The decoder reads its records and fields. The engine finds the format of the chart from the record schema of the file.
+1. **Decode ISO 8211.** S-101 and S-57 charts use the binary container format ISO/IEC 8211. The decoder reads its records and fields. The engine finds the format of the chart from the record schema of the file. One function opens a source chart for the bake, the readers, the program, and the bindings: `source.open` (`src/s101/source.zig`). It applies the updates in sequence, and its report names each update that is not in the chart.
 2. **Build the S-101 model.** The engine reads a native S-101 dataset (S-100 Part 10a) straight into S-101 feature and attribute records. The code tables of the dataset have the S-101 names of the classes and the attributes, and its complex attributes are explicit, so it needs no conversion. For an S-57 chart, the engine builds the S-57 feature and geometry model (depth areas, buoys, coastlines, and the other classes), and converts it to the same S-101 records. In both cases, the geometry (from the vector topology) and the attributes go into a model in memory that the engine can query.
 3. **Apply the S-101 portrayal.** The Lua rule files of the IHO S-101 Portrayal Catalogue run in embedded Lua 5.4. They select the symbol, the color, the line style, and the conditional symbology of each feature. Zig gives the `Host*` callbacks that the rules call. A small C shim gives the macros of Lua.
 4. **Convert the instructions.** The engine turns the portrayal output into simple primitives: filled polygons, stroked lines, symbols, patterns, soundings, and text.
@@ -66,7 +66,7 @@ Each stage is a Zig module of `build.zig`. Most modules use no libc and build fo
 |--------|------|
 | `iso8211` | The reader of the ISO/IEC 8211 container. It is the bottom layer, and uses only the standard library. |
 | `s57` | The S-57 chart parser and the geometry model. It reads the records through `iso8211`. |
-| `s101` | The S-101 catalogue, the reader of native S-101 datasets, the converter from S-57 to S-101, and the portrayal instructions. |
+| `s101` | The S-101 catalogue, the reader of native S-101 datasets, the converter from S-57 to S-101, the open of a source chart with its updates, and the portrayal instructions. |
 | `portray` | The S-101 runner in embedded Lua. It links libc. |
 | `tiles` | The MVT and MLT encoders, gzip, the PMTiles container, and the tile math of Web Mercator. |
 | `render` | The Surface, the resolver (colors and display gates), and the pixel code: Canvas, PNG, PDF, and ASCII. |
@@ -91,7 +91,7 @@ The `style` and `sprite` modules make the portrayal assets from the S-101 Portra
 
 The public API joins the modules into these entry points:
 
-- **`Chart`**: one open chart, with no composition. Open a baked PMTiles archive with `openPmtilesPath` (mapped into memory) or `openBytes`. Then get its outputs:
+- **`Chart`**: one open chart, with no composition. Open a baked PMTiles archive with `openFile` (mapped into memory) or `openBytes`. `openFile` also opens one source chart with its updates. `report` says what is in the chart. Then get its outputs:
   - views: `renderView` (PNG, PDF, or a callback canvas) and `renderSurfaceView` (GPU callbacks in world space),
   - the pick: `queryPoint`, or `queryFeatures` for the feature index of each hit of a source chart,
   - the metadata getters,
@@ -105,9 +105,9 @@ The public API joins the modules into these entry points:
 
 tile57 holds only the data of the current work:
 
-- **Each chart is read when needed.** The open of an ENC_ROOT reads the header of each chart into a small spatial index (the band and the bounding box). The engine reads and parses the bytes of a chart only when a query of metadata or features needs them. An LRU bound frees them.
+- **Each chart is read when needed.** The open of an ENC_ROOT reads the header of each chart into a small spatial index (the band and the bounding box). The engine reads and parses the bytes of a chart only when a query of metadata or features needs them, and frees them after it.
 - **Ownership, not layers.** The ownership partition resolves the charts of different compilation scales that overlap. In each band, one chart owns each part of the ground of a tile, so the composition does not load each chart that overlaps.
-- **A streaming open.** `openChartsStreaming` and its driver for files, `openPath`, take the metadata of each chart (bounding box and scale) and a reader. The C readers `tile57_enc_*` use `openPath`. The engine reads the bytes of a chart only on demand, and frees them when the chart leaves the cache. A host holds only the bytes of the current work. Use this open for a large ENC_ROOT.
+- **A streaming open.** `openChartsStreaming` and its driver for files, `openPath`, take the metadata of each chart (bounding box and scale) and a reader. The C readers `tile57_enc_*` use `openPath`. The engine reads the bytes of a chart only on demand, and frees them after each call. A host holds only the bytes of the current work. Use this open for a large ENC_ROOT.
 - **One bake for each chart.** Each chart bakes alone at its own compilation scale. A bake holds the parsed data of one chart at a time, so the memory does not grow with the size of the catalogue.
 - **A tile cache.** The engine keeps the tiles that it makes or decodes in a cache of each chart, with the key `z<<48 | x<<24 | y`. The cache goes with the chart. A host that runs for a long time closes the charts that it no longer renders.
 

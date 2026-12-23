@@ -88,33 +88,13 @@ pub fn run(io: std.Io, a: std.mem.Allocator, args: []const [:0]const u8) !void {
     }
 }
 
-fn readUpdates(io: std.Io, a: std.mem.Allocator, base_path: []const u8) ![]const []const u8 {
-    const stem = base_path[0 .. base_path.len - 3];
-    var list: std.ArrayList([]const u8) = .empty;
-    var n: u32 = 1;
-    var misses: u32 = 0;
-    while (n < 1000 and misses < 20) : (n += 1) {
-        const p = try std.fmt.allocPrint(a, "{s}{d:0>3}", .{ stem, n });
-        const bytes = std.Io.Dir.cwd().readFileAlloc(io, p, a, .unlimited) catch {
-            misses += 1;
-            continue;
-        };
-        misses = 0;
-        try list.append(a, bytes);
-    }
-    return list.items;
-}
-
 fn indexChart(io: std.Io, a: std.mem.Allocator, path: []const u8, rules: []const u8, with_insts: bool, max_insts: usize, w: *std.Io.Writer) !void {
     if (!std.mem.endsWith(u8, path, ".000")) return error.NotABaseCell;
-    const base = try std.Io.Dir.cwd().readFileAlloc(io, path, a, .unlimited);
-    const updates = try readUpdates(io, a, path);
-    const info = s57.peekCellInfo(a, base, updates) orelse return error.BadCell;
-    var cell = try s57.parseCellWithUpdates(a, base, updates);
+    var cell = (try common.openChart(io, a, std.Io.Dir.cwd(), path, true)).cell;
     defer cell.deinit();
-    const b = info.bounds orelse [4]f64{ 0, 0, 0, 0 };
-    const name = if (info.name.len > 0) info.name else std.fs.path.stem(path);
-    try w.print("C\t{s}\t{s}\t{s}\t{d}\t{d:.5}\t{d:.5}\t{d:.5}\t{d:.5}\n", .{ name, info.edition, info.update, info.scale, b[0], b[1], b[2], b[3] });
+    const b = cell.bounds() orelse [4]f64{ 0, 0, 0, 0 };
+    const name = std.fs.path.stem(if (cell.dsid.dsnm.len > 0) cell.dsid.dsnm else path);
+    try w.print("C\t{s}\t{s}\t{s}\t{d}\t{d:.5}\t{d:.5}\t{d:.5}\t{d:.5}\n", .{ name, cell.dsid.edtn, cell.dsid.updn, cell.params.cscl, b[0], b[1], b[2], b[3] });
 
     const cp = try engine.portray.portrayCellVariants(a, &cell, rules);
     var items: std.StringArrayHashMapUnmanaged(Item) = .empty;
@@ -417,9 +397,7 @@ fn namesItem(src: []const u8, id: []const u8) bool {
 }
 
 fn groundChart(io: std.Io, a: std.mem.Allocator, path: []const u8, places: []const Place, tallies: *std.StringArrayHashMapUnmanaged(Tally)) !void {
-    const base = try std.Io.Dir.cwd().readFileAlloc(io, path, a, .unlimited);
-    const updates = try readUpdates(io, a, path);
-    var cell = try s57.parseCellWithUpdates(a, base, updates);
+    var cell = (try common.openChart(io, a, std.Io.Dir.cwd(), path, true)).cell;
     defer cell.deinit();
     const Area = struct { g: Ground, rings: [][]s57.LonLat, box: [4]f64 };
     var areas: std.ArrayList(Area) = .empty;
