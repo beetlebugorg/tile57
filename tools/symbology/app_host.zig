@@ -315,11 +315,27 @@ fn cmdTheme(it: *Interp, argv: []const Value, _: ?*Cmd) Error!Value {
 
 // ---- read ---------------------------------------------------------------------
 
-/// True when the real path `real` is below the folder `root`.
+/// True when the real path `real` is below the folder `root`. A real
+/// path of Windows has `\` as its separator.
 pub fn below(real: []const u8, root: []const u8) bool {
     if (!std.mem.startsWith(u8, real, root)) return false;
     if (real.len == root.len) return false;
-    return root[root.len - 1] == '/' or real[root.len] == '/';
+    return isSep(root[root.len - 1]) or isSep(real[root.len]);
+}
+
+fn isSep(c: u8) bool {
+    return c == '/' or (builtin.os.tag == .windows and c == '\\');
+}
+
+test "below" {
+    try std.testing.expect(below("/a/b/c", "/a/b"));
+    try std.testing.expect(below("/a/b/c", "/a/b/"));
+    try std.testing.expect(!below("/a/bc", "/a/b"));
+    try std.testing.expect(!below("/a/b", "/a/b"));
+    if (builtin.os.tag == .windows) {
+        try std.testing.expect(below("C:\\w\\t\\ground.json", "C:\\w\\t"));
+        try std.testing.expect(!below("C:\\w\\tx", "C:\\w\\t"));
+    }
 }
 
 fn cmdRead(it: *Interp, argv: []const Value, _: ?*Cmd) Error!Value {
