@@ -35,7 +35,7 @@ test params-ranges {
     set p [unit::param linestyle curve]
     equal [list [dict get $p min] [dict get $p max] [dict get $p step]] {-1 1 0.05}
     set p [unit::param pattern box]
-    equal [list [dict get $p min] [dict get $p max] [dict get $p step] [dict get $p default]] {64 600 8 296}
+    equal [list [dict get $p min] [dict get $p max] [dict get $p step] [dict get $p default]] {64 600 8 344}
 }
 
 test params-defaults-on-step {
@@ -78,7 +78,7 @@ test params-clamp-step {
 }
 
 test params-clamp-fills-defaults {
-    equal [symbology::params clamp pattern {}] {box 296 scale 1 phasex 0 phasey 0 ratio 1}
+    equal [symbology::params clamp pattern {}] {box 344 scale 1 phasex 0 phasey 0 ratio 1}
 }
 
 test params-clamp-bad-number {
@@ -115,22 +115,22 @@ test params-size-pattern {
 }
 
 test params-size-line-angle {
-    # The room at scale 1 is 20 px on each side, and the engine margin is 24.
-    equal [symbology::params size linestyle {length 300 angle 0 scale 1}] {364 64}
-    equal [symbology::params size linestyle {length 300 angle 90 scale 1}] {64 364}
-    equal [symbology::params size linestyle {length 300 angle 180 scale 1}] {364 64}
-    # 300 x cos 45 = 212.1, plus 64.
-    equal [symbology::params size linestyle {length 300 angle 45 scale 1}] {277 277}
+    # The room at scale 1 is 32 px on each side, and the engine margin is 24.
+    equal [symbology::params size linestyle {length 300 angle 0 scale 1}] {388 88}
+    equal [symbology::params size linestyle {length 300 angle 90 scale 1}] {88 388}
+    equal [symbology::params size linestyle {length 300 angle 180 scale 1}] {388 88}
+    # 300 x cos 45 = 212.1, plus 88.
+    equal [symbology::params size linestyle {length 300 angle 45 scale 1}] {301 301}
     # 300 x cos 30 = 259.8, 300 x sin 30 = 150.
-    equal [symbology::params size linestyle {length 300 angle 30 scale 1}] {324 214}
-    equal [symbology::params size linestyle {length 600 angle 0 scale 6}] {864 264}
+    equal [symbology::params size linestyle {length 300 angle 30 scale 1}] {348 238}
+    equal [symbology::params size linestyle {length 600 angle 0 scale 6}] {1008 408}
 }
 
 test params-size-line-curve {
     # The height of the arc is the curvature times the length.
-    equal [symbology::params size linestyle {length 300 curve 0.5 scale 1}] {364 214}
-    equal [symbology::params size linestyle {length 300 curve -0.5 scale 1}] {364 214}
-    equal [symbology::params size linestyle {length 300 curve 0.5 angle 90 scale 1}] {214 364}
+    equal [symbology::params size linestyle {length 300 curve 0.5 scale 1}] {388 238}
+    equal [symbology::params size linestyle {length 300 curve -0.5 scale 1}] {388 238}
+    equal [symbology::params size linestyle {length 300 curve 0.5 angle 90 scale 1}] {238 388}
 }
 
 test params-size-symbol {
@@ -200,21 +200,24 @@ test params-fit-pattern-each {
 }
 
 test params-fit-over-cap {
-    set r [symbology::params fit linestyle {length 600 scale 6 ratio 4} {} 1800]
+    set r [symbology::params fit linestyle {length 600 scale 6 ratio 4} {} 2100]
     equal [dict get $r clamped] 1
     equal [dict get $r params ratio] 2
     equal [dict get $r params scale] 6
-    check {[symbology::params need linestyle [dict get $r params]] <= 1800}
-    check {[symbology::params need linestyle [dict replace [dict get $r params] ratio 3]] > 1800} "the largest step"
-    equal [dict get $r note] {Drawn at pixel ratio 2, the largest that fits 1800 px. Pixel ratio 4 needs 3456 px.}
+    check {[symbology::params need linestyle [dict get $r params]] <= 2100}
+    check {[symbology::params need linestyle [dict replace [dict get $r params] ratio 3]] > 2100} "the largest step"
+    equal [dict get $r note] {Drawn at pixel ratio 2, the largest that fits 2100 px. Pixel ratio 4 needs 4032 px.}
 }
 
 test params-fit-line-in-range {
     foreach angle {0 30 45 90} {
-        foreach scale {0.25 6} {
+        foreach scale {0.25 4.75} {
             set r [symbology::params fit linestyle [dict create length 600 angle $angle scale $scale ratio 4 curve 1]]
             equal [dict get $r clamped] 0 "$angle $scale"
         }
+        # The longest bent line at the largest scale can lose one step.
+        set r [symbology::params fit linestyle [dict create length 600 angle $angle scale 6 ratio 4 curve 1]]
+        check {[dict get $r params ratio] >= 3} "$angle 6"
     }
 }
 

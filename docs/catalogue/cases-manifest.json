@@ -765,7 +765,7 @@
     {"kind": "s", "id": "BUIREL14", "reason": "variant"},
     {"kind": "s", "id": "BUIREL15", "reason": "variant"},
     {"kind": "s", "id": "CAIRNS01", "reason": "variant"},
-    {"kind": "s", "id": "CBLARE52", "reason": "variant"},
+    {"kind": "s", "id": "CBLARE52A", "reason": "variant"},
     {"kind": "s", "id": "CHCRDEL1", "reason": "display-drawn"},
     {"kind": "s", "id": "CHCRID01", "reason": "display-drawn"},
     {"kind": "s", "id": "CHDATD01", "reason": "absent"},

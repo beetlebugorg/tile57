@@ -581,7 +581,7 @@
     {"kind": "symbol", "id": "BUIREL14", "ground": "LANDA", "source": "rules"},
     {"kind": "symbol", "id": "BUIREL15", "ground": "LANDA", "source": "rules"},
     {"kind": "symbol", "id": "CAIRNS01", "ground": "DEPMD", "source": "rules"},
-    {"kind": "symbol", "id": "CBLARE52", "ground": "DEPMD", "source": "rules"},
+    {"kind": "symbol", "id": "CBLARE52A", "ground": "DEPMD", "source": "rules"},
     {"kind": "symbol", "id": "CHIMNY01", "ground": "LANDA", "source": "rules"},
     {"kind": "symbol", "id": "CHKPNT01", "ground": "LANDA", "source": "rules"},
     {"kind": "symbol", "id": "CHRVDEL1", "ground": "DEPMD", "source": "rules"},
