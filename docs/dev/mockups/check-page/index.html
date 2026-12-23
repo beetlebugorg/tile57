@@ -1,11 +1,12 @@
 <!doctype html>
 <!-- Copyright (c) 2026 Jeremy Collins. SPDX-License-Identifier: MIT
-     A mock-up of the page of one check, with four samples: a sign that must
-     be there and is, one that must be there and is not, one that must not
-     be there, and a check with no picture. The samples are not results.
-     page() makes a page from one object (SAMPLES has the shape), so it can
-     go into docs/static/conformance/checks.js. To see it, serve the top of
-     the repository and open docs/dev/mockups/check-page/. -->
+     A mock-up of the page of one check, with the twenty checks of
+     samples.json and one with no picture. page() makes a page from one
+     object, so it can go into docs/static/conformance/checks.js. The signs
+     come from the submodule vendor/S-101_Portrayal-Catalogue, and this
+     folder has no copy of them. To see it, run
+     git submodule update --init vendor/S-101_Portrayal-Catalogue, serve the
+     top of the repository, and open docs/dev/mockups/check-page/#00. -->
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -13,6 +14,7 @@
 <title>Mock-up: the page of a check</title>
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="../../../static/conformance/conformance.css">
+<link rel="stylesheet" href="../../../../vendor/S-101_Portrayal-Catalogue/PortrayalCatalog/Symbols/daySvgStyle.css">
 <style>
 /* The page of one check */
 .head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 16px; margin: 0 0 8px; }
@@ -25,8 +27,10 @@
 .want { display: grid; grid-template-columns: 72px 1fr; gap: 16px; align-items: center; }
 .want + .want { margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--line); }
 .want p { margin: 0; } .want .st { display: block; margin-top: 4px; }
+.want + h2 { margin-top: 24px; padding-top: 16px; border-top: 1px solid var(--line); }
 .sign { position: relative; display: grid; place-items: center; width: 72px; height: 72px; background: #a6d8f9; border: 1px solid var(--line-strong); }
-.sign svg { width: 48px; height: 48px; }
+.sign svg { max-width: 52px; max-height: 52px; }
+.want.bare { grid-template-columns: 1fr; } .want small { display: block; margin-top: 4px; }
 .not .sign::after { content: ""; position: absolute; inset: 0; background: linear-gradient(to top right, transparent calc(50% - 2.5px), #111 calc(50% - 2.5px) calc(50% + 2.5px), transparent calc(50% + 2.5px)); }
 .ship { margin-top: var(--gap); } .ship dl { display: grid; grid-template-columns: 1fr auto; }
 .ship dt, .ship dd { padding: 8px 0; border-top: 1px solid var(--line); } .ship dt { font-weight: 400; color: var(--text-2); } .ship dd { font-weight: 600; text-align: right; }
@@ -38,7 +42,7 @@
 .places .pic { margin-bottom: var(--near); } .places .ring { border-width: 2px; outline-width: 1px; box-shadow: none; }
 .places [aria-current] .pic { outline: 3px solid var(--accent); outline-offset: 3px; }
 .places small, .places b { display: block; } .places b { font-weight: 600; line-height: 1.35; margin-top: 2px; }
-.about { margin-top: var(--part); } .about summary { font-weight: 600; flex-wrap: nowrap; } .about .facts { margin: 0; padding: 0 var(--card) var(--card) 46px; }
+.about { margin-top: var(--part); content-visibility: visible; } .about summary { font-weight: 600; flex-wrap: nowrap; } .about .facts { margin: 0; padding: 0 var(--card) var(--card) 46px; }
 .samples { margin: 24px 0 0; padding: 12px 16px; border: 1px dashed var(--text-3); display: flex; flex-wrap: wrap; gap: 4px 20px; }
 @media (max-width: 760px) {
   .look { grid-template-columns: minmax(0, 1fr); margin-top: var(--gap); } .places { grid-template-columns: 1fr 1fr; }
@@ -52,65 +56,85 @@
   <nav aria-label="Conformance"><a href="#">Summary</a><a href="#">Pictures</a><a href="#" aria-current="page">All checks</a><a href="#">How we test</a></nav>
 </div></header>
 <main class="wrap" id="main">
-<nav class="samples" aria-label="Samples"><b>Mock-up. The samples are not results.</b> <a href="#pass">Must be there</a> <a href="#fail">Fails</a> <a href="#not">Must not be there</a> <a href="#none">No picture</a></nav>
+<nav class="samples" aria-label="Samples"><b>Mock-up.</b> <span id="list"></span></nav>
 <article id="one"></article>
 </main>
 <footer><div class="wrap">Not for navigation. tile57</div></footer>
 <script type="module">
-const IMG = "../../../static/conformance/img/";
-const DANGER = '<svg viewBox="0 0 48 48" role="img" aria-label="A magenta sign with a pale cross"><circle cx="24" cy="24" r="21" fill="#c545c3"/><path d="M15 15 33 33M33 15 15 33" stroke="#d4eaf7" stroke-width="6" stroke-linecap="round"/></svg>';
-const RING = [57.6, 39.8, 24];
-// The other places of the same rule. "here" is the check of this page.
-const PLACES = [
-  { result: "pass", title: "Partly in safe water", src: "across-fixed.webp", ring: RING },
-  { result: "pass", title: "A wreck in deep water", src: "wreck-good.webp", ring: [54.8, 51.4, 12] },
-  { result: "pass", title: "A wreck of unknown depth", src: "no-sounding-fixed.webp", ring: [24.9, 50, 13] },
-];
-const SHIP = [["Safety contour", "10 m"], ["Safety depth", "10 m"], ["Display", "Standard"], ["Scale", "1:45,000"]];
-const RULE = "A danger that a ship could hit gets the warning sign when the water around it is safe. When it lies over several depths, the deepest one decides.";
-const SAMPLES = {
-  pass: { result: "pass", title: "A danger partly in safe water has the warning sign", clause: "S-52 Presentation Library, 13.2.19", rule: RULE,
-    picture: { src: "across-fixed.webp", alt: "An obstruction with a dashed limit and the sign of an isolated danger.", ring: RING, text: "Water of 5 to 20 m. In it, an obstruction across the safety contour.", source: "Chart of NOAA (US4FL1EU), drawn by tile57. Public domain." },
-    wants: [{ sign: DANGER, name: "The sign of an isolated danger", must: true, found: true }], ship: SHIP, places: PLACES, here: 0 },
-  fail: { result: "fail", title: "A danger partly in safe water has the warning sign", clause: "S-52 Presentation Library, 13.2.19", rule: RULE,
-    picture: { src: "across-now.webp", alt: "The same place with no sign.", ring: RING, text: "Water of 5 to 20 m. In it, an obstruction across the safety contour.", source: "Test chart of the IHO (S-64), drawn by tile57." },
-    wants: [{ sign: DANGER, name: "The sign of an isolated danger", must: true, found: false }], ship: SHIP,
-    why: ["This is a fault of tile57. It looks at only one of the two depths.", "The mariner gets no warning of a danger that the ship can hit."],
-    places: [{ ...PLACES[0], result: "fail", src: "across-now.webp" }, ...PLACES.slice(1)], here: 0 },
-  not: { result: "pass", title: "Foul ground has no warning sign", clause: "S-101 Portrayal Catalogue, FoulGround", rule: "A ship can sail over foul ground, but it must not anchor there. So foul ground has a sign of its own, and not the sign of a danger.",
-    picture: { src: "foul-fixed.webp", alt: "A harbor with the sign of foul ground.", ring: [67.8, 50, 24], text: "A river of more than 10 m, with three areas of foul ground.", source: "Chart of NOAA (US5NYCRH), drawn by tile57. Public domain." },
-    wants: [{ sign: DANGER, name: "The sign of an isolated danger", must: false, found: false }], ship: [["Soundings", "Off"], ["Display", "All objects"], ["Scale", "1:12,000"]], places: [] },
-  none: { result: "pass", title: "A danger is over the radar picture only with the radar on", clause: "S-101 Portrayal Catalogue, UDWHAZ05", rule: "With the radar picture on, the sign of a danger stays on top of it.",
-    order: [["With the radar on", "over the radar picture"], ["With the radar off", "under the radar picture"]],
-    wants: [{ sign: DANGER, name: "The sign of a danger, on top of the radar picture", must: true, found: true }], ship: [...SHIP.slice(0, 3), ["Radar picture", "On, then off"]], places: PLACES },
-};
+const CATALOG = "../../../../vendor/S-101_Portrayal-Catalogue/PortrayalCatalog/Symbols/";
+const samples = await (await fetch("samples.json")).json();
+const byId = Object.fromEntries(samples.map((c) => [c.id, c]));
+// A check that asks for the order of the drawing has no picture.
+byId.none = { ...byId["03"], id: "none", picture: null,
+  order: [["With the radar on", "over the radar picture"], ["With the radar off", "under the radar picture"]] };
+
+const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+// The last (name=value) of a title tells the cases of one test apart. It is
+// a word of the program, so it stays out of the title.
+const split = (c) => { const m = c.title.match(/^(.*?)\s*\(([\w-]+=.*)\)$/); return m ? [m[1], m[2]] : [c.title, ""]; };
+// "S-101PC:Rules/UDWHAZ05.lua" is "S-101 Portrayal Catalogue, UDWHAZ05".
+const clause = (t) => t.replace(/^S-101PC:Rules\/(.*)\.lua$/, "S-101 Portrayal Catalogue, $1").replace(/^S-101:DCEG\//, "S-101 DCEG, ").replace(/^S-65:/, "S-65, ");
+
+const line = (color, dash = "") => `<svg width="52" height="16" viewBox="0 0 52 16" aria-hidden="true"><path d="M2 8H50" stroke="${color}" stroke-width="3" fill="none" ${dash && `stroke-dasharray="${dash}"`}/></svg>`;
+const LINES = [["line of an obstruction in black", line("#000")], ["line of an obstruction in dark gray", line("#4c5b63")], ["line of an obstruction, in brown", line("#8b6a2b")]];
+const signs = {};
+async function sign(w) {
+  const l = LINES.find(([words]) => w.name.toLowerCase().includes(words));
+  if (l) return l[1];
+  if (!/^[A-Z][A-Z0-9]+$/.test(w.sign)) return "";
+  if (!(w.sign in signs)) {
+    const r = await fetch(`${CATALOG}${w.sign}.svg`);
+    const svg = r.ok ? new DOMParser().parseFromString(await r.text(), "image/svg+xml").querySelector("svg") : null;
+    if (svg) {
+      svg.querySelectorAll("title, desc, metadata, .layout").forEach((n) => n.remove());
+      // At most 6.5 px for each millimeter, so a digit stays small.
+      const [, , bw, bh] = svg.getAttribute("viewBox").split(/[ ,]+/).map(Number);
+      const k = Math.min(6.5, 52 / Math.max(bw, bh));
+      svg.setAttribute("width", bw * k); svg.setAttribute("height", bh * k); svg.setAttribute("aria-hidden", "true");
+    }
+    signs[w.sign] = svg ? svg.outerHTML : "";
+  }
+  return signs[w.sign];
+}
 
 const MARK = { pass: ["\u2713", "Pass"], fail: ["\u2717", "Fail"] };
-// The texts are ours. In checks.js, use el() and not markup from the data.
 const st = (r, text = MARK[r][1]) => `<span class="st ${r}"><span aria-hidden="true">${MARK[r][0]}</span> ${text}</span>`;
-const pic = (p, r, alt = "") => `<span class="pic ${r}"><img src="${IMG}${p.src}" alt="${alt}" width="960" height="720"><span class="ring" style="left:${p.ring[0]}%;top:${p.ring[1]}%;width:${p.ring[2]}%"></span></span>`;
+const pic = (p, r, alt = "") => `<span class="pic ${r}"><img src="${esc(p.src)}" alt="${esc(alt)}" width="960" height="720"><span class="ring" style="left:${+p.ring[0]}%;top:${+p.ring[1]}%;width:${+p.ring[2]}%"></span></span>`;
 // "Must be there" and "must not be there" are two sentences, and the sign
 // of the second one has a line through it. The color alone says nothing.
-const want = (w) => { const ok = w.must === w.found;
-  return `<div class="want ${w.must ? "" : "not"}"><span class="sign">${w.sign}</span><div><p>${w.name}</p>${st(ok ? "pass" : "fail", w.found ? (ok ? "It is there" : "It is there, and must not be") : (ok ? "It is not there" : "It is missing"))}</div></div>`; };
-function page(c) {
-  const must = c.wants.filter((w) => w.must), not = c.wants.filter((w) => !w.must);
-  const left = c.picture ? `<figure>${pic(c.picture, c.result, c.picture.alt)}<figcaption><p>${c.picture.text}</p><small>${c.picture.source} The ring shows where the test looks.</small></figcaption></figure>`
-    : `<div class="none"><h2>This check has no picture</h2><p>It asks tile57 in which order it draws, and does not look at a finished chart.</p><dl>${c.order.map(([a, b]) => `<dt>${a}</dt><dd>${b}</dd>`).join("")}</dl><p>The places below show the same rule on a chart.</p></div>`;
-  return `<a class="back" href="#">Back to the list</a>
-<p class="head">${st(c.result)} <a href="#">${c.clause}</a></p><h1>${c.title}</h1><p class="lead">${c.rule}</p>
-<div class="look">${left}<div>
-<section class="answer ${c.result}">${must.length ? `<h2>This must be there</h2>${must.map(want).join("")}` : ""}${not.length ? `<h2>This must <em>not</em> be there</h2>${not.map(want).join("")}` : ""}</section>
-<section class="ship"><h2>What the ship has set</h2><dl>${c.ship.map(([a, b]) => `<dt>${a}</dt><dd>${b}</dd>`).join("")}</dl></section>
-</div></div>
-${c.why ? `<div class="why">${c.why.map((t, i) => `<p>${i ? "<b>Why it matters.</b> " : "<b>What goes wrong.</b> "}${t}</p>`).join("")}</div>` : ""}
-${c.places.length ? `<h2>The same rule in other places</h2>
-<ul class="places">${c.places.map((p, i) => `<li${i === c.here ? ' aria-current="true"' : ""}><a href="#">${pic(p, p.result)}${st(p.result)}<b>${p.title}</b>${i === c.here ? "<small>This check</small>" : ""}</a></li>`).join("")}</ul>` : ""}
-<details class="about"><summary>The run and the address of this check</summary><dl class="facts"><dt>Run</dt><dd>December 22, 2026</dd><dt>History</dt><dd>${st(c.result)} since the first run</dd><dt>ID</dt><dd><code>sample</code></dd></dl></details>`;
+async function want(w) {
+  const ok = w.must === w.found, s = await sign(w);
+  return `<div class="want ${w.must ? "" : "not"} ${s ? "" : "bare"}">${s ? `<span class="sign">${s}</span>` : ""}<div><p>${esc(w.name)}</p>${st(ok ? "pass" : "fail", w.found ? (ok ? "It is there" : "It is there, and must not be") : (ok ? "It is not there" : "It is missing"))}${w.detail ? `<small>${esc(w.detail)}</small>` : ""}</div></div>`;
 }
-const show = () => { const id = location.hash.slice(1); if (SAMPLES[id] || !id) document.getElementById("one").innerHTML = page(SAMPLES[id || "pass"]); };
+const wants = async (l) => (await Promise.all(l.map(want))).join("");
+async function page(c) {
+  const must = c.wants.filter((w) => w.must), not = c.wants.filter((w) => !w.must);
+  const [title, variant] = split(c);
+  const places = c.places.length ? [c.id, ...c.places].sort().filter((id) => byId[id]) : [];
+  const left = c.picture ? `<figure>${pic(c.picture, c.result, c.picture.text)}<figcaption><p>${esc(c.picture.text)}</p><small>${esc(c.picture.source)} The ring shows where the test looks.</small></figcaption></figure>`
+    : `<div class="none"><h2>This check has no picture</h2><p>It asks tile57 in which order it draws, and does not look at a finished chart.</p><dl>${c.order.map(([a, b]) => `<dt>${esc(a)}</dt><dd>${esc(b)}</dd>`).join("")}</dl><p>The places below show the same rule on a chart.</p></div>`;
+  return `<a class="back" href="#">Back to the list</a>
+<p class="head">${st(c.result)} <a href="#">${esc(clause(c.clause))}</a></p><h1>${esc(title)}</h1><p class="lead">${esc(c.rule)}</p>
+<div class="look">${left}<div>
+<section class="answer ${c.result}">${must.length ? `<h2>This must be there</h2>${await wants(must)}` : ""}${not.length ? `<h2>This must <em>not</em> be there</h2>${await wants(not)}` : ""}</section>
+<section class="ship"><h2>What the ship has set</h2><dl>${c.ship.map(([a, b]) => `<dt>${esc(a)}</dt><dd>${esc(b)}</dd>`).join("")}</dl></section>
+</div></div>
+${c.why ? `<div class="why">${c.why.map((t, i) => `<p>${i ? "<b>Why it matters.</b> " : "<b>What goes wrong.</b> "}${esc(t)}</p>`).join("")}</div>` : ""}
+${places.length ? `<h2>The same rule in other places</h2>
+<ul class="places">${places.map((id) => { const p = byId[id], here = id === c.id; return `<li${here ? ' aria-current="true"' : ""}><a href="#${id}">${pic(p.picture, p.result)}${st(p.result)}<b>${esc(split(p)[0])}</b>${here ? "<small>This check</small>" : ""}</a></li>`; }).join("")}</ul>` : ""}
+<details class="about"><summary>The run and the address of this check</summary><dl class="facts"><dt>Case</dt><dd>${variant ? `<code>${esc(variant)}</code>` : "The only one of its test"}</dd><dt>ID</dt><dd><code>${esc(c.id)}</code></dd></dl></details>`;
+}
+document.getElementById("list").innerHTML = [...samples, byId.none].map((c) => `<a href="#${c.id}">${c.id === "none" ? "No picture" : c.id}${c.result === "fail" ? " (fails)" : ""}</a>`).join(" ");
+let turn = 0;
+async function show() {
+  const id = location.hash.slice(1) || "00", t = ++turn;
+  if (!byId[id]) return;
+  const html = await page(byId[id]);
+  if (t === turn) document.getElementById("one").innerHTML = html;
+}
 addEventListener("hashchange", show);
-show();
+await show();
+document.documentElement.dataset.ready = "";
 </script>
 </body>
 </html>
