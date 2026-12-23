@@ -22,7 +22,9 @@ set fails 0
 proc check {name got want} {
     if {$got ne $want} {puts "FAIL $name: got {$got}, want {$want}"; incr ::fails} else {puts "ok   $name"}
 }
-proc alive {pid} {expr {![catch {exec kill -0 $pid}]}}
+# 1 when the process runs. A child that ended and that nobody waited for (Z)
+# does not run.
+proc alive {pid} {expr {![catch {exec ps -o stat= -p $pid} s] && ![string match Z* [string trim $s]]}}
 proc readFile {path} {set f [open $path]; set t [read $f]; close $f; return $t}
 set log [file join $tmp check.log]
 
@@ -41,6 +43,12 @@ check "tree: the process left behind ends" [alive $left] 0
 
 set code [land::watched {i=0; end=$(($(date +%s) + 6)); while [ $(date +%s) -lt $end ]; do i=$((i+1)); done; exit 0} $log]
 check "busy: runs to its end" $code 0
+
+# The sum of the CPU time falls when a process with much of it ends. The
+# next process works a little, and that is no idle check.
+set code [land::watched {perl -e '$e = time + 6; 1 while time < $e'
+    perl -e 'for (1 .. 8) {$t = (times)[0]; 1 while (times)[0] < $t + 0.2; select(undef, undef, undef, 0.8)}'} $log]
+check "busy: after a process with much CPU time ended" $code 0
 
 # A group of a stopped land: ended only when the start time is the same.
 proc group {} {

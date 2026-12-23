@@ -438,7 +438,9 @@ proc land::watched {script log} {
         after 1000
         if {[clock seconds] - $since < 30 && $idle >= 30} continue
         set now [groupCpu $pgid]
-        if {$now > $last} {
+        # The sum is of the processes that live now, so it falls when a
+        # compiler ends: each change is work.
+        if {$now != $last} {
             set last $now
             set since [clock seconds]
         } elseif {[clock seconds] - $since >= $idle} {
