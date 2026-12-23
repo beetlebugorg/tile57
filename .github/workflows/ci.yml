@@ -7,6 +7,8 @@ on:
   push:
     branches: [main]
   pull_request:
+  # The workflow Land starts it: a push of its token starts no workflow.
+  workflow_dispatch:
 
 # libtile57 (the static lib linked into chartplotter's CGO binary) and the tile57
 # CLI are built with Zig 0.17. The nested submodules carry the IHO S-101 catalogues

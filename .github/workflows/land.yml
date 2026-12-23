@@ -1,0 +1,154 @@
+name: Land
+
+# The lander of tile57 on a cloud runner, in place of
+# tclsh tools/land.tcl -watch on a desk machine. Each 5 minutes, and by
+# hand (gh workflow run land.yml), one pass lands the next branch land/*.
+#
+# The workflow and tools/land.tcl always come from main: the workflow has
+# no trigger of a push, so a branch cannot change its own lander. Two
+# jobs:
+# - check, with no rights: tools/land.tcl -watch -once -handoff runs the
+#   checks of each branch as a land does, and stops at the first branch
+#   that passes. It pushes no commit and writes no comment: it writes the
+#   result of each branch for the next job.
+# - publish, with rights: tools/land.tcl -publish believes only the
+#   states of the checks. It fetches the tip itself, makes the rebase
+#   itself, and pushes only when the tip is the tip of land/NAME and not
+#   in tools/land-hold.txt, main is still the base, and the tree is the
+#   checked tree. It writes the comments, and records a failure in the
+#   file failed. A push of the token of the job starts no workflow, so it
+#   starts CI and Docs of main, and one more pass when branches wait.
+on:
+  schedule:
+    - cron: '*/5 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tile57-land
+  cancel-in-progress: false
+
+jobs:
+  # A run with no branch land/* starts no other job.
+  waits:
+    name: The branches that wait
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      count: ${{ steps.list.outputs.count }}
+    steps:
+      - id: list
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          n=$(gh api "repos/${{ github.repository }}/git/matching-refs/heads/land/" --jq length)
+          echo "branches land/*: $n"
+          echo "count=$n" >> "$GITHUB_OUTPUT"
+
+  check:
+    name: Check the branches land/*
+    needs: waits
+    if: needs.waits.outputs.count != '0'
+    # The checks of a branch take about 13 minutes on a quiet Mac. A
+    # repository variable LAND_RUNNER names a larger runner.
+    runs-on: ${{ vars.LAND_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 0
+          submodules: recursive
+          persist-credentials: false
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.1
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: bindings/go/go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install tclsh
+        run: command -v tclsh > /dev/null || { sudo apt-get update -qq; sudo apt-get install -y -qq tcl > /dev/null; }
+      # The failed commits (they do not land again) and the states of main.
+      # The publish job saves them.
+      - name: Restore the state of the lander
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: .git/tile57-land
+          key: tile57-land-${{ github.run_id }}
+          restore-keys: tile57-land-
+      - name: One pass of the checks
+        env:
+          DEV_WORKTREES: ${{ runner.temp }}/wt
+          TILE57_ZIG_CACHE: ${{ runner.temp }}/zig-cache
+        run: |
+          git config user.name "Jeremy Collins"
+          git config user.email jeremy.collins@beetlebug.org
+          mkdir -p "$DEV_WORKTREES" handoff
+          start=$(date +%s)
+          tclsh tools/land.tcl -watch -once -handoff handoff
+          echo "check pass: $(( $(date +%s) - start )) s" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: land-handoff
+          path: handoff
+          if-no-files-found: ignore
+          retention-days: 3
+
+  publish:
+    name: Push and comment
+    needs: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      issues: write
+      actions: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 0
+      - name: Install tclsh
+        run: command -v tclsh > /dev/null || { sudo apt-get update -qq; sudo apt-get install -y -qq tcl > /dev/null; }
+      - uses: actions/download-artifact@v8
+        with:
+          name: land-handoff
+          path: handoff
+        continue-on-error: true
+      - name: Restore the state of the lander
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: .git/tile57-land
+          key: tile57-land-${{ github.run_id }}
+          restore-keys: tile57-land-
+      - name: Push and comment
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEV_WORKTREES: ${{ runner.temp }}/wt
+        run: |
+          git config user.name "Jeremy Collins"
+          git config user.email jeremy.collins@beetlebug.org
+          mkdir -p "$DEV_WORKTREES" handoff
+          before=$(git rev-parse origin/main)
+          tclsh tools/land.tcl -publish handoff
+          git fetch -q origin main
+          if [ "$(git rev-parse origin/main)" != "$before" ]; then
+            gh workflow run ci.yml --ref main || true
+            gh workflow run docs.yml --ref main || true
+            n=$(gh api "repos/${{ github.repository }}/git/matching-refs/heads/land/" --jq length)
+            if [ "$n" != 0 ]; then gh workflow run land.yml --ref main; fi
+          fi
+      - name: Save the state of the lander
+        if: always()
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: .git/tile57-land
+          key: tile57-land-${{ github.run_id }}
