@@ -22,6 +22,13 @@ on:
   schedule:
     - cron: '*/5 * * * *'
   workflow_dispatch:
+  # A push of land/NAME (the workflow Land start). A run of workflow_run
+  # uses the file of main, so a branch cannot change its own lander. Land
+  # reads nothing of the event (no github.event.workflow_run, ever): a
+  # fork can make a workflow of the same name, and gets one more pass.
+  workflow_run:
+    workflows: [Land start]
+    types: [completed]
 
 permissions:
   contents: read
