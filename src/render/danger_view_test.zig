@@ -242,3 +242,97 @@ test "a tile with no results of the rules shows each danger that can be isolated
     const m = Settings{ .safety_contour = 5, .display_standard = false };
     try std.testing.expectEqual(@as(usize, 0), has(try shown(a, layers, 2, &m), "depth 12.8"));
 }
+
+/// A danger on a line: its points and the place of its mark, in degrees east
+/// and north of a corner.
+const LineDanger = struct { depth: []const u8, line: []const [2]f64, mark: []const u8, mid: [2]f64 };
+
+/// The marks of each tile of zoom `z` in an area, in the units of the tiles of
+/// the world. A mark on the edge of two tiles counts one time.
+fn placesOf(a: std.mem.Allocator, cell: *s57.Cell, z: u8, m: *const Settings, from_tile: bool, name: []const u8) !std.AutoArrayHashMapUnmanaged([2]i64, void) {
+    var out: std.AutoArrayHashMapUnmanaged([2]i64, void) = .empty;
+    const nw = tiles.tile.tileAt(-76.50, 38.96, z);
+    const se = tiles.tile.tileAt(-76.42, 38.90, z);
+    for (nw.y..se.y + 1) |y| for (nw.x..se.x + 1) |x| {
+        const t = Tile{ .z = z, .x = @intCast(x), .y = @intCast(y) };
+        const marks = if (from_tile) try shown(a, try baked(a, cell, t), @floatFromInt(z), m) else try live(a, cell, t, m);
+        for (marks.items) |k| {
+            if (!std.mem.startsWith(u8, k, name)) continue;
+            var it = std.mem.splitScalar(u8, k[std.mem.lastIndexOfScalar(u8, k, ' ').? + 1 ..], ',');
+            const px = try std.fmt.parseInt(i64, it.first(), 10);
+            const py = try std.fmt.parseInt(i64, it.next().?, 10);
+            const e: i64 = tiles.tile.EXTENT;
+            try out.put(a, .{ @as(i64, @intCast(x)) * e + px, @as(i64, @intCast(y)) * e + py }, {});
+        }
+    };
+    return out;
+}
+
+test "the mark and the depth of a danger on a line are at half of its length" {
+    portray.setQuiet(true);
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var b = try s57.write.Builder.init(std.testing.allocator, .{ .dsnm = "TEST02.000", .isdt = "20261222", .params = .{ .cscl = 52000 } });
+    defer b.deinit();
+    const watlev = try b.attributeCode("WATLEV");
+    const valsou = try b.attributeCode("VALSOU");
+    const objl = try b.objectCode("OBSTRN");
+    _ = try b.area(try b.objectCode("DEPARE"), &.{&.{
+        .{ .lon = -76.50, .lat = 38.90 }, .{ .lon = -76.42, .lat = 38.90 },
+        .{ .lon = -76.42, .lat = 38.96 }, .{ .lon = -76.50, .lat = 38.96 },
+        .{ .lon = -76.50, .lat = 38.90 },
+    }}, &.{ .{ .code = try b.attributeCode("DRVAL1"), .value = "50" }, .{ .code = try b.attributeCode("DRVAL2"), .value = "60" } });
+
+    // The edge of two tiles of z 13 is at -76.4648, so it cuts each long line.
+    const corner = [2]f64{ -76.475, 38.905 };
+    const cases = [_]LineDanger{
+        .{ .depth = "2", .line = &.{ .{ 0, 0 }, .{ 0.02, 0 } }, .mark = "ISODGR01", .mid = .{ 0.01, 0 } },
+        .{ .depth = "2", .line = &.{ .{ 0, 0.004 }, .{ 0.002, 0.004 }, .{ 0.02, 0.004 } }, .mark = "ISODGR01", .mid = .{ 0.01, 0.004 } },
+        .{ .depth = "2", .line = &.{ .{ 0, 0.008 }, .{ 0.006, 0.008 }, .{ 0.012, 0.008 }, .{ 0.02, 0.008 } }, .mark = "ISODGR01", .mid = .{ 0.01, 0.008 } },
+        .{ .depth = "15", .line = &.{ .{ 0, 0.012 }, .{ 0.006, 0.012 }, .{ 0.012, 0.012 }, .{ 0.02, 0.012 } }, .mark = "depth 15", .mid = .{ 0.01, 0.012 } },
+        // A closed line: half of its length is at the opposite corner.
+        .{ .depth = "2", .line = &.{ .{ 0, 0.016 }, .{ 0.012, 0.016 }, .{ 0.012, 0.018 }, .{ 0, 0.018 }, .{ 0, 0.016 } }, .mark = "ISODGR01", .mid = .{ 0.012, 0.018 } },
+        // Two edges, joined below.
+        .{ .depth = "2", .line = &.{ .{ 0, 0.022 }, .{ 0.004, 0.022 } }, .mark = "ISODGR01", .mid = .{ 0.01, 0.022 } },
+        .{ .depth = "2", .line = &.{ .{ 0.02, 0.022 }, .{ 0.004, 0.022 } }, .mark = "ISODGR01", .mid = .{ 0.01, 0.022 } },
+    };
+    for (cases) |c| {
+        const pts = try a.alloc(s57.write.Point, c.line.len);
+        for (c.line, pts) |q, *p| p.* = .{ .lon = corner[0] + q[0], .lat = corner[1] + q[1] };
+        _ = try b.line(objl, pts, &.{ .{ .code = watlev, .value = "3" }, .{ .code = valsou, .value = c.depth } });
+    }
+    // The last line becomes the second edge of the line before it, in the
+    // reverse direction.
+    var back = b.features.pop().?.refs[0];
+    back.ornt = 2;
+    const joined = &b.features.items[b.features.items.len - 1];
+    joined.refs = try std.mem.concat(a, s57.SpatialRef, &.{ joined.refs, &.{back} });
+
+    var cell = try s57.parseCell(std.testing.allocator, try s57.write.writeCell(a, b.cell(), null));
+    defer cell.deinit();
+    const m = Settings{ .safety_contour = 10, .safety_depth = 10, .display_standard = true, .display_other = true };
+    // All lines are in one tile of z 10, and in more than one tile of z 13.
+    for ([_]u8{ 10, 13 }) |z| for ([_]bool{ false, true }) |from_tile| {
+        errdefer std.debug.print("z{d}, from the tile {}\n", .{ z, from_tile });
+        const isolated = try placesOf(a, &cell, z, &m, from_tile, "ISODGR01");
+        const depths = try placesOf(a, &cell, z, &m, from_tile, "depth 15");
+        for (cases[0 .. cases.len - 1]) |c| {
+            const places = if (std.mem.eql(u8, c.mark, "ISODGR01")) isolated else depths;
+            const w = tiles.tile.lonLatToWorld(corner[0] + c.mid[0], corner[1] + c.mid[1]);
+            const units: f64 = @floatFromInt(@as(i64, tiles.tile.EXTENT) << @intCast(z));
+            errdefer {
+                std.debug.print("no {s} at {d:.0},{d:.0}, but at:\n", .{ c.mark, w[0] * units, w[1] * units });
+                for (places.keys()) |p| std.debug.print("  {d},{d}\n", .{ p[0], p[1] });
+            }
+            for (places.keys()) |p| {
+                const dx = @as(f64, @floatFromInt(p[0])) - w[0] * units;
+                const dy = @as(f64, @floatFromInt(p[1])) - w[1] * units;
+                if (@abs(dx) <= 1.5 and @abs(dy) <= 1.5) break;
+            } else return error.MarkNotInTheMiddle;
+        }
+        // Each danger has one mark, so none is at a second place in another tile.
+        try std.testing.expectEqual(@as(usize, 5), isolated.count());
+        try std.testing.expectEqual(@as(usize, 1), depths.count());
+    };
+}

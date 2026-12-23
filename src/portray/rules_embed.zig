@@ -89,3 +89,24 @@ test "TidalStreamFloodEbb override removes the `feature..orientationValue` typo"
     try std.testing.expect(std.mem.indexOf(u8, &tidal_fixed, "feature..orientationValue") == null);
     try std.testing.expect(std.mem.indexOf(u8, &tidal_fixed, "feature.orientationValue") != null);
 }
+
+test "each rule places the symbols of a line at half of its length" {
+    // The engine puts them there (featureAnchor of scene.zig) and does not read
+    // the instruction, so another place in a rule must fail here. The one other
+    // place is the end of the ray of a text, which is not on the feature.
+    const key = "LinePlacement:";
+    var half: usize = 0;
+    for (registry.entries) |e| {
+        var lines = std.mem.splitScalar(u8, e.bytes, '\n');
+        while (lines.next()) |line| {
+            const at = std.mem.indexOf(u8, line, key) orelse continue;
+            if (std.mem.indexOf(u8, line, "AugmentedRay:") != null) continue;
+            errdefer std.debug.print("{s}: {s}\n", .{ e.name, line });
+            const place = line[at + key.len ..];
+            try std.testing.expect(std.mem.startsWith(u8, place, "Relative,0.5"));
+            try std.testing.expect(place.len == 12 or !std.ascii.isDigit(place[12]));
+            half += 1;
+        }
+    }
+    try std.testing.expect(half > 0);
+}
