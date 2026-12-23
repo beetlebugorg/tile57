@@ -10,6 +10,9 @@ if {![testConstraint ground]} {
     puts "host-2.1, host-2.2: skip: no ground file; run from the repo root or give --ground FILE"
 }
 
+# The sample chart is there in a run from the root of the repository.
+testConstraint sample [expr {![catch {app::read US5MD1MC.000}]}]
+
 test host-1.1 {app::prefs set, then a second process reads the value} -body {
     set v "probe-[clock microseconds]"
     app::prefs set test.probe $v
@@ -37,6 +40,15 @@ test host-2.2 {app::read refuses a path outside the read roots} -constraints gro
 test host-2.3 {app::read refuses an absolute path} -body {
     app::read /etc/passwd
 } -returnCodes error -match glob -result {bad path "/etc/passwd"*}
+
+test host-2.4 {app::dropped gives the name and the bytes of a chart file} -constraints sample -body {
+    set d [app::dropped bindings/go/testdata/US5MD1MC.000]
+    list [dict get $d name] [string length [dict get $d bytes]]
+} -result {US5MD1MC.000 1559594}
+
+test host-2.5 {app::dropped refuses a file that is no chart, and one that is not there} -constraints sample -body {
+    list [catch {app::dropped docs/catalogue/ground.json} m] $m [catch {app::dropped none.000} m] $m
+} -result {1 {"ground.json" is not a chart: a chart is a .000 or a .pmtiles file} 1 {cannot read "none.000": FileNotFound}}
 
 test host-3.1 {app::json decode gives dicts and lists} -body {
     set d [app::json decode {{"a": {"b": [1, 2, {"c": "x"}]}, "t": true, "n": null}}]

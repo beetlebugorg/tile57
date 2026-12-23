@@ -99,6 +99,10 @@ expect("app::prefs set theme.choice system", (r) => r === "system", "app::prefs 
 check(messages.some((m) => m.startsWith("prefs {") && m.includes('"theme.choice": "system"')), "a change of a preference goes to the page");
 expect("app::route #lines/NAVARE51; app::source main.tcl; app::source web.tcl; set ::symbology::errors", (r) => r === "", "the app starts with no error");
 expect("list [symbology::state::get tab] [symbology::state::get item]", (r) => r === "lines NAVARE51", "the route of the start");
+// The Inspector on the sample chart, with no page: the file comes from here.
+give("symbology_file", "US5MD1MC.000", fs.readFileSync(path.join(dir, "data/US5MD1MC.000")));
+expect("symbology::web::go #inspector; for {set i 0} {$i < 5} {incr i} {update}; set d [symbology::inspector::shown]; list [dict get $d chart] [dict get $d error] [expr {[llength [dict get $d picks]] > 0}]",
+  (r) => r === "US5MD1MC {} 1", "the Inspector opens the sample chart and picks a feature");
 expect("symbology::web::go #symbols/BOYCAN11?palette=night; symbology::state::get palette", (r) => r === "night", "a new route of the page");
 check(messages.includes("route #symbols/BOYCAN11?palette=night"), "the route goes to the page");
 const quads = ex.ztk_frame(1000);

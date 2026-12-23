@@ -8,7 +8,7 @@
 foreach file {state.tcl route.tcl theme.tcl search.tcl grounds.tcl params.tcl text.tcl
         cases.tcl engine.tcl splitter.tcl grid.tcl colours.tcl browse.tcl history.tcl
         keys.tcl labdata.tcl labmodel.tcl labeffect.tcl lab.tcl shell.tcl casepage.tcl picture.tcl
-        drawing.tcl groundpage.tcl} {
+        drawing.tcl groundpage.tcl inspect.tcl inspector.tcl} {
     app::source $file
 }
 unset file
@@ -27,3 +27,7 @@ symbology::groundpage::mount .body.detail.pages.grounds
 app::source dbgmodel.tcl
 app::source dbg.tcl
 dbg::mount .body.detail.drawer
+
+# The Inspector: the charts on the left, and the live chart. It shows a
+# feature in the debug panels, so it comes after them.
+symbology::inspector::mount

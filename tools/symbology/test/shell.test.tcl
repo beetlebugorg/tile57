@@ -168,7 +168,7 @@ test shell-2.3 {the browse pane, the splitter, and the detail are one row} -body
         [expr {$d + [winfo width $paths::detail] == [winfo width $paths::body]}]
 } -result {1 1 1 1}
 
-test shell-2.4 {a tab with no list and each empty page show one line} -body {
+test shell-2.4 {each tab has a list in place of the calm line, and each empty page has one line} -body {
     set out {}
     foreach tab {inspector symbols} {
         symbology::shell::tab $tab
@@ -178,7 +178,7 @@ test shell-2.4 {a tab with no list and each empty page show one line} -body {
     lappend out [expr {[$paths::browsenote cget -text] ne ""}] \
         [expr {[[paths::page drawing].empty.note cget -text] ne ""}] \
         [$paths::detailid cget -text]
-} -result {1 0 1 1 ACHARE02}
+} -result {0 0 1 1 ACHARE02}
 
 test shell-2.5 {the detail has the pages Drawing, Grounds, Real charts, and Data} -body {
     lmap t [$paths::pages tabs] {$paths::pages tab $t -text}
@@ -447,7 +447,7 @@ test shell-5.2 {each tab gives its route head and its first item, or its line in
     foreach tab $symbology::route::heads {
         symbology::shell::tab $tab
         update
-        lappend out [regsub {^(#lab)/.*} [app::route] {\1}] [expr {[$paths::browsenote cget -text] ne ""}]
+        lappend out [regsub {^(#lab|#inspector)/.*} [app::route] {\1}] [expr {[$paths::browsenote cget -text] ne ""}]
     }
     set out
 } -cleanup {

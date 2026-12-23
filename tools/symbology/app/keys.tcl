@@ -155,7 +155,7 @@ proc symbology::keys::region {name} {
     variable last
     lassign [dict get $regions $name] frame first
     if {![winfo viewable $frame]} {return 0}
-    if {$name eq "browse"} {return [symbology::browse::focus]}
+    if {$name eq "browse" && [symbology::browse::widget [symbology::state::get tab]] ne ""} {return [symbology::browse::focus]}
     if {[dict exists $last $name]} {
         set w [dict get $last $name]
         if {[winfo exists $w] && [winfo viewable $w] && [Of $w] eq $name} {

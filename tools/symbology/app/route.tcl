@@ -70,6 +70,59 @@ proc symbology::route::Show {text} {
     return $text
 }
 
+# The UTF-8 bytes of a text, a list of numbers. The interpreter of the web
+# build has no command "encoding".
+proc symbology::route::Bytes {text} {
+    set out {}
+    foreach c [split $text {}] {
+        scan $c %c n
+        if {$n < 0x80} {
+            lappend out $n
+        } elseif {$n < 0x800} {
+            lappend out [expr {0xC0 | $n >> 6}] [expr {0x80 | $n & 0x3F}]
+        } elseif {$n < 0x10000} {
+            lappend out [expr {0xE0 | $n >> 12}] [expr {0x80 | $n >> 6 & 0x3F}] [expr {0x80 | $n & 0x3F}]
+        } else {
+            lappend out [expr {0xF0 | $n >> 18}] [expr {0x80 | $n >> 12 & 0x3F}] \
+                [expr {0x80 | $n >> 6 & 0x3F}] [expr {0x80 | $n & 0x3F}]
+        }
+    }
+    return $out
+}
+
+# The text of UTF-8 bytes. Bytes that are no UTF-8 are an error.
+proc symbology::route::Chars {bytes} {
+    set out {}
+    set need 0
+    foreach b $bytes {
+        if {$need} {
+            if {($b & 0xC0) != 0x80} {error "bad UTF-8"}
+            set n [expr {$n << 6 | $b & 0x3F}]
+            if {[incr need -1]} continue
+        } elseif {$b < 0x80} {
+            set n $b
+        } elseif {($b & 0xE0) == 0xC0} {
+            set n [expr {$b & 0x1F}]
+            set need 1
+            continue
+        } elseif {($b & 0xF0) == 0xE0} {
+            set n [expr {$b & 0x0F}]
+            set need 2
+            continue
+        } elseif {($b & 0xF8) == 0xF0} {
+            set n [expr {$b & 0x07}]
+            set need 3
+            continue
+        } else {
+            error "bad UTF-8"
+        }
+        append out [format %c $n]
+    }
+    # A long form of a character, or a part of a pair, does not come back.
+    if {$need || [Bytes $out] ne $bytes} {error "bad UTF-8"}
+    return $out
+}
+
 # Percent decoding of one part. A bad part is an error with the text of
 # the part.
 proc symbology::route::Decode {part} {
@@ -78,24 +131,11 @@ proc symbology::route::Decode {part} {
         error "bad percent text"
     }
     # The bytes of the text in UTF-8, with each %XX as its byte.
-    set bytes [encoding convertto utf-8 $part]
     set out {}
-    set n [string length $bytes]
-    for {set i 0} {$i < $n} {incr i} {
-        set c [string index $bytes $i]
-        if {$c eq "%"} {
-            scan [string range $bytes $i+1 $i+2] %x b
-            append out [format %c $b]
-            incr i 2
-        } else {
-            append out $c
-        }
+    foreach {all plain hex} [regexp -all -inline {([^%]+)|%([0-9A-Fa-f]{2})} $part] {
+        if {$hex ne ""} {lappend out [scan $hex %x]} else {lappend out {*}[Bytes $plain]}
     }
-    set s [encoding convertfrom utf-8 $out]
-    if {[encoding convertto utf-8 $s] ne $out} {
-        error "bad UTF-8"
-    }
-    return $s
+    return [Chars $out]
 }
 
 proc symbology::route::Encode {text} {
@@ -104,9 +144,7 @@ proc symbology::route::Encode {text} {
         if {[regexp {^[A-Za-z0-9_.~-]$} $c]} {
             append out $c
         } else {
-            foreach b [split [encoding convertto utf-8 $c] {}] {
-                append out [format %%%02X [scan $b %c]]
-            }
+            foreach b [Bytes $c] {append out [format %%%02X $b]}
         }
     }
     return $out
@@ -267,6 +305,8 @@ proc symbology::route::of {d} {
     variable heads
     variable query
     set tab symbols
+    # The state has the view of the Inspector in one key.
+    if {[dict exists $d place]} {lassign [dict get $d place] lon lat zoom; set d [dict merge $d [dict create lon $lon lat $lat zoom $zoom]]}
     if {[dict exists $d tab] && [dict get $d tab] in $heads} {
         set tab [dict get $d tab]
     }

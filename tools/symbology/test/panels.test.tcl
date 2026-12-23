@@ -18,6 +18,9 @@ namespace eval dbgtest {
         {"id":"o1","class":"OBSTRN","prim":"point","geometry":[[-76.49,38.91]],"attrs":{"VALSOU":"3","WATLEV":"3"}}],"relations":[]}}
 }
 
+# The panels show the charts of these tests, and not one of the Inspector.
+set symbology::inspector::live 0
+
 # Shows the soundings in the Inspector tab.
 proc dbgtest::soundings {} {
     variable soundings
@@ -388,7 +391,7 @@ test dbg-4.8 {an edit that keeps the drawing takes the marks away} -body {
     # The other feature of the edit has its mark.
     dbg::feature b7
     lappend out [lindex [dbgtest::column notes] 1]
-} -cleanup dbgtest::end -match glob -result {{} {● by 7 → by 8;*}}
+} -cleanup dbgtest::end -match glob -result {{} {● 7 → 8;*}}
 
 # With two shades, SEABED01 gives DEPVS for 5 to 10 m in place of DEPMS.
 test dbg-4.3 {the panel says which settings change the drawing} -body {
@@ -628,3 +631,5 @@ test dbg-6.8 {no background error} -body {
     update
     set symbology::errors
 } -result {}
+
+set symbology::inspector::live 1

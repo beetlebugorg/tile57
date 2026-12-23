@@ -64,6 +64,16 @@ namespace eval paths {
     variable labs101 .body.detail.lab.main.right.out.s101.tree
     variable labopen .body.detail.head.lab
 
+    # The Inspector.
+    variable inspcharts .body.browse.insp.charts
+    variable insppicks .body.browse.insp.picks.tree
+    variable inspattrs .body.browse.insp.attrs.tree
+    variable inspname .body.browse.insp.name
+    variable inspclass .body.browse.insp.class
+    variable inspat .body.browse.insp.at.place
+    variable inspbar .body.detail.insp.bar
+    variable inspcanvas .body.detail.insp.well.c
+
     # The status bar.
     variable status .status
     variable statustext .status.text

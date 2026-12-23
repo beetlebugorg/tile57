@@ -103,6 +103,52 @@ proc engine::chartquery {chart at zoom} {
     return [$chart query -at $at -zoom $zoom]
 }
 
+# ---- the Inspector (inspector.tcl) ---------------------------------------------
+
+# cell for a source chart, archive for a PMTiles archive.
+proc engine::chartkind {chart} {
+    return [dict get [$chart info] kind]
+}
+
+# The indexes of the features that the display has at a place.
+proc engine::chartat {chart lon lat zoom} {
+    return [$chart at $lon $lat $zoom]
+}
+
+# The indexes of the features of a class of a source chart.
+proc engine::chartfeatures {chart class} {
+    return [$chart features $class]
+}
+
+# The dict of a feature of a source chart: class, prim, and attrs.
+proc engine::chartfeature {chart index} {
+    return [$chart feature $index]
+}
+
+# The geometry of each feature of the classes of a source chart: a dict of
+# index and GeoJSON geometry. The engine leaves out a feature with no
+# geometry, and then the class has no entry here.
+proc engine::chartgeometry {chart bytes classes} {
+    set out {}
+    set got {}
+    set d [tile57::enc features -bytes $bytes [join $classes ,]]
+    if {$d eq ""} {return {}}
+    foreach f [dict get $d features] {
+        dict lappend got [dict get $f properties class] [dict get $f geometry]
+    }
+    dict for {class list} $got {
+        set all [$chart features $class]
+        if {[llength $all] != [llength $list]} continue
+        foreach i $all g $list {dict set out $i $g}
+    }
+    return $out
+}
+
+# The dict of dbgPortray for one feature of a source chart.
+proc engine::chartportray {chart index mariner trace} {
+    return [$chart portray $index -trace $trace -mariner $mariner]
+}
+
 # ---- The Drawing and Grounds pages (drawing.tcl, groundpage.tcl) ------------
 
 # One item of a kind: its dict of engine::list with the key px_per_mm (the

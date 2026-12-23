@@ -98,6 +98,8 @@ proc symbology::shell::create {} {
     # The first size of the window, when the host gave none (--size).
     if {[string match 1x1+* [wm geometry .]]} {wm geometry . 1280x800}
     wm minsize . 360 480
+    # The page or the user sets the size of the window, never its content.
+    pack propagate . 0
 
     Keys
     Theme
@@ -112,7 +114,7 @@ proc symbology::shell::create {} {
     bind . <Map> {+if {"%W" eq "."} {symbology::shell::Density}}
     symbology::browse::create
     symbology::history::create
-    foreach key {tab item preset palette ground page case} {
+    foreach key {tab item preset palette ground page case place} {
         symbology::state::on $key symbology::shell::Route
     }
     symbology::keys::create
@@ -273,7 +275,7 @@ proc symbology::shell::Body {} {
     Empty .body.detail.drawer.empty
     .body.detail.drawer.empty.note configure \
         -text "The debug panels show the instructions, the rule trace, and the timings of the selected item."
-    pack .body.detail.drawer -side bottom -fill x -padx {24 24} -pady {8 12}
+    pack .body.detail.drawer -side bottom -fill x -padx {16 16} -pady {8 12}
 }
 
 # A frame with one calm line.
@@ -319,7 +321,7 @@ proc symbology::shell::Menu {} {
 # digit, because those are the type-ahead of the lists.
 proc symbology::shell::Keys {} {
     ztk::shortcut add search slash -label "Search" \
-        -command {focus .hdr.search; .hdr.search selection range 0 end}
+        -command {if {[winfo viewable .hdr.search]} {focus .hdr.search; .hdr.search selection range 0 end}}
     ztk::shortcut add tab-prev braceleft -label "Previous mode tab" \
         -command {symbology::shell::TabStep -1}
     ztk::shortcut add tab-next braceright -label "Next mode tab" \
@@ -417,12 +419,14 @@ proc symbology::shell::TabChanged {key tab} {
             .body.detail.head.desc configure -text "Edit a feature and see the S-101 rules draw it."
             Note .body.detail.empty "Select a class or a preset in the list to edit a feature."
         } else {
-            Note .body.browse.empty "The open charts and the real chart cases show here."
+            Note .body.browse.empty "The charts show here."
+            # inspector.tcl has the panes, and the name of the chart.
             .body.detail.head.id configure -text "Chart inspector"
-            .body.detail.head.desc configure -text "Pick a place on a chart to see its features and instructions."
-            Note .body.detail.empty "Open a chart to inspect it."
+            .body.detail.head.desc configure -text "Click a chart to see what is there and how the rules draw it."
         }
     }
+    # The search has no list in the Inspector.
+    ztk::class .hdr.search [expr {$tab eq "inspector" ? "add" : "remove"}] gone
     ShowPanes
     ShowDrawer
 }

@@ -9,6 +9,7 @@
 #   dbg::model times CALLS                 ;# count, median, and maximum of each command
 #   dbg::model settings                    ;# the mariner settings of the panel
 #   dbg::model text RAW                    ;# the characters of a text instruction
+#   dbg::model untag TEXT                  ;# {LABEL TAG} of a text, such as "bn NAME"
 #   dbg::model direct FEATURE              ;# 1 when the engine draws it with no rule
 #   dbg::model norule FEATURE              ;# why a feature has no rule, or ""
 #
@@ -45,7 +46,7 @@
 namespace eval dbg {}
 
 namespace eval dbg::model {
-    namespace export rows rest steps explain diff times settings text direct norule
+    namespace export rows rest steps explain diff times settings text direct norule untag
     namespace ensemble create
 
     # The settings that the panel shows:
@@ -97,6 +98,14 @@ proc dbg::model::Get {d key default} {
 # escape.
 proc dbg::model::text {raw} {
     return [string map {&s ; &c : &m , &a &} $raw]
+}
+
+# The label of a text on the chart, and the tag before it: {LABEL TAG}. The
+# rules of the buoys and the beacons write "by NAME" and "bn NAME", and
+# tile57 draws the name.
+proc dbg::model::untag {text} {
+    if {[regexp {^(by|bn) (.*)$} $text -> tag label]} {return [list [string trim $label] $tag]}
+    return [list $text {}]
 }
 
 # The engine draws the soundings of a chart itself: the adapter to S-101
@@ -161,7 +170,7 @@ proc dbg::model::Scan {feature mariner} {
         set color [dict get $item color]
         lassign [Target $kind $id $color] tab target
         dict set row what [expr {
-            $kind eq "text" ? [text $id] : $kind eq "fill" ? $color : $id eq "simple" ? "Simple line" : $id}]
+            $kind eq "text" ? [lindex [untag [text $id]] 0] : $kind eq "fill" ? $color : $id eq "simple" ? "Simple line" : $id}]
         dict set row tab $tab
         dict set row item $target
         dict set row color $color
@@ -236,6 +245,10 @@ proc dbg::model::Notes {kind id value state} {
     if {[dict exists $state ScaleMinimum]} {lappend out "from 1:[dict get $state ScaleMinimum]"}
     if {[dict exists $state ScaleMaximum]} {lappend out "to 1:[dict get $state ScaleMaximum]"}
     if {[dict exists $state Date]} {lappend out "dates [dict get $state Date]"}
+    if {$kind eq "text"} {
+        set tag [lindex [untag [text $id]] 1]
+        if {$tag ne ""} {lappend out "“$tag” left out"}
+    }
     return $out
 }
 

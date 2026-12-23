@@ -38,7 +38,8 @@ proc symbology::history::entries {} {
 
 # The part of a route that makes a new entry: the tab and the item.
 proc symbology::history::Head {route} {
-    return [lindex [split $route ?] 0]
+    # A pan of the Inspector is not another view.
+    return [regsub {^(#inspector/[^@]*)@.*} [lindex [split $route ?] 0] {\1}]
 }
 
 proc symbology::history::Changed {key route} {
@@ -123,6 +124,9 @@ proc symbology::history::apply {r} {
         set item [lindex $ids 0]
     }
     if {$item ne ""} {symbology::state::set item $item}
+    if {$tab eq "inspector"} {
+        symbology::state::set place [expr {[dict get $r lon] eq "" ? {} : [list [dict get $r lon] [dict get $r lat] [dict get $r zoom]]}]
+    }
     # The other tabs keep the preset of the Lab.
     if {$tab eq "lab"} {symbology::state::set preset [dict get $r preset]}
     # The case is last: a new item sets its own first case.

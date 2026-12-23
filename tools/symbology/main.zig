@@ -266,6 +266,9 @@ pub fn main(init: std.process.Init) !void {
         try child_args.appendSlice(arena, &.{ "--enc", r });
     }
 
+    // The sample chart of the repository, for the Inspector.
+    if (realPath(io, arena, "bindings/go/testdata")) |r| try roots.append(arena, .{ .name = "sample", .real = r });
+
     // --dev: the app files from the disk.
     if (flags.dev) {
         var m: std.StringHashMapUnmanaged([]const u8) = .empty;

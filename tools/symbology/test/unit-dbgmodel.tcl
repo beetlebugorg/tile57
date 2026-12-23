@@ -102,6 +102,18 @@ test dbg-text-decodes-the-escapes {
     equal [dbg::model text "a&as&sb"] "a&s;b"
 }
 
+test dbg-the-tag-of-a-name {
+    equal [dbg::model untag "bn Dana Point Jetty Light 4"] {{Dana Point Jetty Light 4} bn}
+    equal [dbg::model untag "by 7"] {7 by}
+    equal [dbg::model untag "byway"] {byway {}}
+    set f [dict create id b1 class BCNLAT prim point s101 {class LateralBeacon attrs {}} trace {} raw {} \
+        instructions {{ViewingGroup 21} {TextInstruction {bn Pier 4}}} \
+        items {{kind text id {bn Pier 4} color CHBLK viewing_group 21 priority 24 plane UnderRadar instruction 1}}]
+    set row [lindex [dbg::model rows $f] 0]
+    equal [dict get $row what] {Pier 4}
+    equal [dict get $row notes] {{“bn” left out}}
+}
+
 test dbg-hidden-by-the-category {
     # The engine tests the category that shows first, so a depth area hides
     # with Base only.

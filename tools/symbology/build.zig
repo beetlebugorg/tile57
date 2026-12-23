@@ -128,6 +128,8 @@ fn appFiles(b: *std.Build) []const []const u8 {
     b.dependOnDirectoryMetadata(b.path("app"));
     var dir = b.root.openDir(io, "app", .{ .iterate = true }) catch @panic("tools/symbology/app is missing");
     defer dir.close(io);
+    // The chart that the Inspector shows in a build with no chart cases.
+    step.dependOn(&b.addInstallFileWithDir(b.path("../../bindings/go/testdata/US5MD1MC.000"), into, "data/US5MD1MC.000").step);
     var names: std.ArrayList([]const u8) = .empty;
     var it = dir.iterate();
     while (it.next(io) catch @panic("cannot read tools/symbology/app")) |e| {

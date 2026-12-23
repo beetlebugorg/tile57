@@ -15,6 +15,8 @@
 //!     route TEXT     the new route
 //!     open URL       a URL to open in a new tab
 //!     need REL       a data file that `app::read` waits for
+//!     pick           the page asks the user for a chart file, and gives it
+//!                    as the data file picked/NAME
 //!
 //! From the page to the app: the exports `symbology_prefs`,
 //! `symbology_file`, and `symbology_missing`. The page writes the bytes to

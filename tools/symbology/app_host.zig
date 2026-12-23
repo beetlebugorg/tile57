@@ -10,6 +10,9 @@
 //!     app::theme set light|dark       sets the scheme; a system change no longer changes it
 //!     app::theme set system           the scheme follows the system again
 //!     app::read REL                   the bytes of a file below a read root
+//!     app::pick                       the open dialog: a dict with name and bytes of the
+//!                                     chart file, or "" (a page gives the file later)
+//!     app::dropped PATH               the same dict, for a file that the user dropped
 //!     app::json decode TEXT           objects to dicts, arrays to lists
 //!     app::open URL                   opens an http or https URL in the browser
 //!     app::source NAME                runs the file NAME of app/
@@ -25,6 +28,10 @@
 //! The read roots are the folders of --cases, --ground, and --enc. REL is
 //! relative. `app::read` tries each root in that order. The real path of
 //! the file, with each link resolved, must be below the root.
+//!
+//! `app::pick` and `app::dropped` read a file outside the read roots: the
+//! user names it in a dialog or with a drop. Both take a chart file only, a
+//! .000 or a .pmtiles whose first bytes have the form of its kind.
 //!
 //! In a browser (web.zig), `Host.page` gives the calls of the page: the
 //! page keeps the preferences and the route, opens a URL, and gives the
@@ -63,7 +70,8 @@ pub const Root = struct {
 pub const Page = struct {
     /// Gives the page the message `op` with a text: `prefs` (the JSON of
     /// the preferences), `route`, `theme` (light, dark,
-    /// or system), or `open` (a URL).
+    /// or system), `open` (a URL), or `pick` (the page asks the user for a
+    /// chart file).
     send: *const fn (op: []const u8, text: []const u8) void,
     /// The bytes of the file `rel`, which live as long as the page.
     read: *const fn (it: *Interp, rel: []const u8) Error![]const u8,
@@ -123,6 +131,8 @@ pub fn register(it: *Interp, h: *Host) !void {
     try it.register("app::route", cmdRoute);
     try it.register("app::theme", cmdTheme);
     try it.register("app::read", cmdRead);
+    try it.register("app::pick", cmdPick);
+    try it.register("app::dropped", cmdDropped);
     try it.register("app::json", cmdJson);
     try it.register("app::open", cmdOpen);
     try it.register("app::source", cmdSource);
@@ -327,6 +337,61 @@ fn cmdRead(it: *Interp, argv: []const Value, _: ?*Cmd) Error!Value {
     }
     if (outside) return it.fail("path \"{s}\" is outside the read roots", .{rel});
     return it.fail("no file \"{s}\" below the read roots", .{rel});
+}
+
+// ---- a chart file of the user ----------------------------------------------------
+
+/// True when the name and the first bytes of a file are those of a source
+/// chart (ISO 8211: the length of the record as 5 digits, then the leader)
+/// or of an archive.
+pub fn isChartFile(name: []const u8, bytes: []const u8) bool {
+    const ext = std.fs.path.extension(name);
+    if (std.ascii.eqlIgnoreCase(ext, ".pmtiles")) return std.mem.startsWith(u8, bytes, "PMTiles");
+    if (!std.ascii.eqlIgnoreCase(ext, ".000") or bytes.len < 24) return false;
+    for (bytes[0..5]) |c| if (!std.ascii.isDigit(c)) return false;
+    return bytes[6] == 'L';
+}
+
+fn chartFile(it: *Interp, path: []const u8, bytes: []const u8) Error!Value {
+    const name = std.fs.path.basename(path);
+    if (!isChartFile(name, bytes)) return it.fail("\"{s}\" is not a chart: a chart is a .000 or a .pmtiles file", .{name});
+    const a = it.alloc();
+    return ztcl.value.newList(a, &.{
+        .{ .str = "name" },  try strVal(it, name),
+        .{ .str = "bytes" }, try ztcl.value.newBytes(a, bytes),
+    });
+}
+
+fn readChart(it: *Interp, path: []const u8) Error!Value {
+    const h = of();
+    const bytes = std.Io.Dir.cwd().readFileAlloc(h.io, path, it.alloc(), .limited(512 << 20)) catch |e|
+        return it.fail("cannot read \"{s}\": {s}", .{ std.fs.path.basename(path), @errorName(e) });
+    return chartFile(it, path, bytes);
+}
+
+fn cmdPick(it: *Interp, argv: []const Value, _: ?*Cmd) Error!Value {
+    if (argv.len != 1) return it.wrongArgs("app::pick");
+    if (of().page) |p| {
+        p.send("pick", "");
+        return Value.empty;
+    }
+    if (comptime on_web) return Value.empty;
+    const path = try it.str(try it.eval(
+        \\tk_getOpenFile -parent . -title "Open a chart" -filetypes {{Charts {.000 .pmtiles}} {{All files} *}}
+    ));
+    return if (path.len == 0) Value.empty else readChart(it, try it.alloc().dupe(u8, path));
+}
+
+fn cmdDropped(it: *Interp, argv: []const Value, _: ?*Cmd) Error!Value {
+    if (argv.len != 2) return it.wrongArgs("app::dropped path");
+    if (comptime on_web) {
+        // The page keeps the bytes of a drop, and ztk reads them.
+        const cmd = try ztcl.value.newList(it.alloc(), &.{ .{ .str = "ztk::dnd" }, .{ .str = "read" }, argv[1] });
+        const v = try it.eval(try it.str(cmd));
+        const bytes = if (v == .bytes) v.bytes.data else return it.fail("the drop has no bytes", .{});
+        return chartFile(it, try it.str(argv[1]), bytes);
+    }
+    return readChart(it, try it.str(argv[1]));
 }
 
 // ---- json ---------------------------------------------------------------------

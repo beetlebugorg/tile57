@@ -241,3 +241,23 @@ test route-fuzz {
     }
     equal $n 500
 }
+
+test route-utf-8 {
+    foreach text {{My chart} {Île d'Yeu 10%} {海図.000} a} {
+        set d [symbology::route parse [symbology::route of [dict create tab inspector item $text]]]
+        equal [dict get $d item] $text
+        equal [dict get $d note] {}
+    }
+    equal [symbology::route::Encode é€] %C3%A9%E2%82%AC
+    # A part of a character, a byte that starts none, and a long form.
+    foreach bad {%C3 %80 %C3%41 %C0%80 %E2%82} {
+        check {[dict get [symbology::route parse #inspector/$bad] note] ne ""} $bad
+    }
+}
+
+test route-inspector-view-of-the-state {
+    # The state has the view in one key. Another tab leaves it out.
+    equal [symbology::route of {tab inspector item US5CA60M place {-117.6965 33.4575 15}}] {#inspector/US5CA60M@-117.6965,33.4575,15}
+    equal [symbology::route of {tab inspector item US5CA60M place {}}] {#inspector/US5CA60M}
+    equal [symbology::route of {tab symbols item BOYCAN11 place {-117.6965 33.4575 15}}] {#symbols/BOYCAN11}
+}

@@ -1,6 +1,8 @@
 /* The debug panels, in the drawer of the detail pane (dbg.tcl). */
 
 Frame.dbg { background-color: var(--surface); }
+/* With no feature, a control that has nothing to do is gone. */
+Frame.dbg .gone { display: none; }
 Frame.dbg > Frame.splitter { background-color: var(--surface); }
 
 TNotebook.dbgtabs {

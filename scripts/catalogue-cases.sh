@@ -6,6 +6,7 @@ exec tclsh "$0" "$@"
 #
 #   scripts/catalogue-cases.sh select -catalog DIR ENC_DIR... [-o FILE]
 #   scripts/catalogue-cases.sh build [-o OUT] [-cache DIR] [-j N]
+#   scripts/catalogue-cases.sh charts ENC_ROOT OUT
 #
 # select runs rarely, on a machine with a large set of charts. It runs
 # `tile57 cases index` on each `.000` under the ENC_DIRs, and picks a small
@@ -35,6 +36,11 @@ exec tclsh "$0" "$@"
 # A symbol that is drawn only inside a line style or a pattern gets the
 # cases of that line style or pattern, marked "in": the ID of the
 # container.
+#
+# build also copies the source charts of docs/catalogue/inspector-charts.json
+# to the output folder, and writes charts.json with the ones that are there.
+# The Inspector of the symbology app shows them. charts does only this part,
+# from a folder of unpacked charts.
 #
 # Environment: TILE57 is the tile57 program (default zig-out/bin/tile57).
 
@@ -620,10 +626,38 @@ proc build {argv} {
     puts $ch "\[\n[join $rows ",\n"]\n\]"
     close $ch
     log "[dict size $tiles] archives, $ntiles tiles, [format %.1f [expr {$bytes / 1e6}]] MB in $out"
+    inspectorCharts [file join $enc ENC_ROOT] $out
+}
+
+# The source charts of the Inspector: a copy of each chart of
+# inspector-charts.json, and charts.json with the ones that are there. The
+# rules need the features of the source, which an archive does not have. The
+# copy is the base file of the edition, with no update.
+proc inspectorCharts {enc out} {
+    global root
+    foreach f [glob -nocomplain -directory $out *.000] {file delete $f}
+    set ch [open [file join $root docs catalogue inspector-charts.json]]
+    set text [read $ch]
+    close $ch
+    set rows {}
+    set bytes 0
+    foreach line [split $text \n] {
+        if {![regexp {^\s*(\{"name": "(\w+)".*\}),?$} $line -> row name]} continue
+        set src [file join $enc $name $name.000]
+        if {![file exists $src]} {log "no source chart $name for the Inspector"; continue}
+        file copy -force $src [file join $out $name.000]
+        incr bytes [file size $src]
+        lappend rows "    $row"
+    }
+    set ch [open [file join $out charts.json] w]
+    puts $ch "\{\n  \"charts\": \[\n[join $rows ",\n"]\n  \]\n\}"
+    close $ch
+    log "[llength $rows] source charts, [format %.1f [expr {$bytes / 1e6}]] MB in $out"
 }
 
 switch -- [lindex $argv 0] {
     select {select [lrange $argv 1 end]}
     build {build [lrange $argv 1 end]}
-    default {die "use: catalogue-cases.sh select|build ..."}
+    charts {inspectorCharts {*}[lrange $argv 1 2]}
+    default {die "use: catalogue-cases.sh select|build|charts ..."}
 }

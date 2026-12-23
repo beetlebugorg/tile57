@@ -20,7 +20,7 @@ import { mount } from "./ztk.js";
 
 const THEME_KEY = "beetlebug-theme"; // the key of the theme button of the docs site
 const PREFS_KEY = "tile57-symbology";
-const DATA_FILES = ["ground.json", "cases-manifest.json"]; // the other files are in the cases folder
+const DATA_FILES = ["ground.json", "cases-manifest.json", "US5MD1MC.000"]; // the other files are in the cases folder
 
 /** The window whose theme and hash the view follows. */
 function pageWindow() {
@@ -62,7 +62,8 @@ export async function mountSymbology(el, options = {}) {
     const old = page.location.hash;
     if (text === null || signal.aborted || text === old || (text === "#symbols" && old === "")) return;
     // Another item is a new step of the history. A change of a setting is not.
-    const path = (t) => t.split("?")[0];
+    // A pan or a zoom of the Inspector is one too.
+    const path = (t) => t.split("?")[0].replace(/^(#inspector\/[^@]*)@.*/, "$1");
     page.history[path(text) === path(old) || old === "" ? "replaceState" : "pushState"](null, "", text);
   };
   const messages = {
@@ -125,6 +126,20 @@ export async function mountSymbology(el, options = {}) {
     const r = app.eval(script);
     if (!r.ok) log(`symbology: ${r.result}`);
     return r.result;
+    pick: () => {
+      const input = document.createElement("input");
+      input.type = "file";
+      input.accept = ".000,.pmtiles";
+      input.addEventListener("change", async () => {
+        const file = input.files[0];
+        if (!file) return;
+        const name = `picked/${file.name}`;
+        call("symbology_file", name, new Uint8Array(await file.arrayBuffer()));
+        run(`symbology::web::picked ${word(name)}`);
+        call("symbology_missing", name); // frees the copy
+      });
+      input.click();
+    },
   };
 
   app = await mount(el, { size: "fill", ...options.ztk, theme: resolveTheme(page), log: print });
@@ -164,3 +179,32 @@ export async function mountSymbology(el, options = {}) {
 
   return { app, destroy };
 }
+  // ---- a pinch of two fingers ----
+  // ztk takes the first finger of a touch screen as the pointer, and sends
+  // no event for a second one. The two fingers give the pinch events that a
+  // trackpad gives (<<PinchBegan>>, <<PinchMoved>>, <<PinchEnded>>).
+  const fingers = new Map();
+  let apart = 0, pinch = 1;
+  const gap = () => { const [a, b] = [...fingers.values()]; return Math.max(1, Math.hypot(a[0] - b[0], a[1] - b[1])); };
+  const touch = (type, act) => el.addEventListener(type, (e) => { if (e.pointerType === "touch") act(e); }, { capture: true, signal });
+  touch("pointerdown", (e) => {
+    fingers.set(e.pointerId, [e.clientX, e.clientY]);
+    if (fingers.size !== 2) return;
+    apart = gap();
+    pinch = 1;
+    app.exports.ztk_pinch?.(0, 1);
+  });
+  touch("pointermove", (e) => {
+    if (!fingers.has(e.pointerId)) return;
+    fingers.set(e.pointerId, [e.clientX, e.clientY]);
+    if (!apart || fingers.size < 2) return;
+    pinch = gap() / apart;
+    app.exports.ztk_pinch?.(1, pinch);
+  });
+  for (const type of ["pointerup", "pointercancel"]) touch(type, (e) => {
+    fingers.delete(e.pointerId);
+    if (!apart || fingers.size > 1) return;
+    apart = 0;
+    app.exports.ztk_pinch?.(2, pinch);
+  });
+

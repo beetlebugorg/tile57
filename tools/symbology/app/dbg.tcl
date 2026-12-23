@@ -492,6 +492,9 @@ proc dbg::Fresh {} {
 proc dbg::Features {} {
     variable F
     set v [View]
+    foreach w [list $F.bar.feature $F.instructions.bar $F.trace.bar] {
+        ztk::class $w [expr {$v eq "" ? "add" : "remove"}] gone
+    }
     if {$v eq ""} {
         $F.bar.feature configure -values {}
         $F.bar.feature set ""
@@ -657,6 +660,10 @@ proc dbg::Why {} {
         if {$more > 0} {set reads [concat [lrange $reads 0 7] [list "and $more more"]]}
         if {[llength $reads]} {append text " Attributes read: [join $reads {; }]."}
     }
+    if {[lindex $pair 0] eq "TextInstruction"} {
+        set tag [lindex [dbg::model untag [lindex $pair 1]] 1]
+        if {$tag ne ""} {append text " The rule writes “$tag” before the name, and the chart shows the name only."}
+    }
     foreach row $rows {
         if {[dict get $row n] eq $cur && [dict get $row hidden] ne ""} {
             set text "[dict get $row hidden] $text"
@@ -690,7 +697,8 @@ proc dbg::Instructions {f} {
     pack $b.raw $b.open $b.trace $b.copy -side left -padx {0 6}
     pack $b.count -side right
     set t [Tree $f "Instructions" -columns {n kind color vg category priority plane notes}]
-    Column $t #0 Draws 150
+    # The text of a label is long: the column takes half of the free room.
+    Column $t #0 Draws 190 -stretch 1
     Column $t n # 30
     Column $t kind Kind 76
     Column $t color Colour 64

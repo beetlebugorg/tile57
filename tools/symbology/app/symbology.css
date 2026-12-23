@@ -38,7 +38,7 @@ Frame.hdr > Frame.space { flex: 1 1 0px; min-width: 0px; }
 Frame.hdr > TEntry.search { flex: 1 1 150px; min-width: 120px; max-width: 280px; }
 Frame.hdr > Frame.palette { flex-shrink: 0; }
 Frame.hdr > TButton { flex-shrink: 0; }
-Frame.hdr > TButton.gone { display: none; }
+Frame.hdr > TButton.gone, Frame.hdr > TEntry.gone { display: none; }
 
 TNotebook.modes {
   background-color: var(--surface);

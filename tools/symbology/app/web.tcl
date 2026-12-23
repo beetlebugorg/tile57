@@ -3,6 +3,7 @@
 #   symbology::web::go TEXT      ;# shows the route TEXT, such as #symbols/BOYCAN11
 #   symbology::web::scheme       ;# the page changed the light or dark scheme
 #   symbology::web::arrived REL  ;# a data file is here, after `app::read` of it
+#   symbology::web::picked REL   ;# the user chose a chart file: `app::read` has it
 #
 # The page sets symbology::web::address, its URL with no hash, for the
 # command "Copy link".
@@ -27,4 +28,15 @@ proc symbology::web::scheme {} {
 proc symbology::web::arrived {rel} {
     set ::app::arrived $rel
     event generate . <<SymbologyFile>> -data $rel -when tail
+}
+
+proc symbology::web::picked {rel} {
+    set name [lindex [split $rel /] end]
+    if {[catch {app::read $rel} bytes]} {
+        symbology::inspector::Refuse $bytes
+    } elseif {![string match PMTiles* $bytes] && ![regexp {^[0-9]{5}.L} [string range $bytes 0 6]]} {
+        symbology::inspector::Refuse "\"$name\" is not a chart: a chart is a .000 or a .pmtiles file"
+    } else {
+        symbology::inspector::add $name $bytes
+    }
 }

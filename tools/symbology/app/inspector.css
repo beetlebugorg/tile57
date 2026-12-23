@@ -1,0 +1,59 @@
+/* The Inspector: the lists in the browse pane, and the chart in the detail
+   pane. The colour variables come from theme.tcl. The S-52 colours are only
+   in the picture of the chart. */
+
+Frame.insp { background-color: var(--bg); }
+Frame.insp Frame { background-color: var(--bg); }
+Frame.browse > Frame.insp {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px 10px 10px 12px;
+}
+Frame.browse > Frame.insp > * { flex-shrink: 0; }
+Frame.browse > Frame.insp > Frame.ilist { flex: 1 1 120px; min-height: 60px; }
+Frame.browse > Frame.insp > Frame.iattrs { flex: 0 1 auto; }
+
+/* In a low window the list of the charts scrolls. */
+Frame.browse > Frame.insp > Treeview.sidebar { flex: 0 1 auto; min-height: 80px; }
+
+TLabel.ihead { font-size: 14px; font-weight: 600; color: var(--fg); }
+TLabel.iplace { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+Frame.insp Treeview { font-size: 13px; }
+Frame.insp Treeview::item { padding: 3px 6px; }
+
+Frame.detail > Frame.insp {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 0px 0px 4px 0px;
+}
+Frame.ibar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; flex-shrink: 0; }
+Frame.ibar > TLabel.iat { flex: 1 1 0px; min-width: 0px; text-align: right; }
+Frame.ibar > TCombobox.ichart { display: none; flex: 1 1 150px; }
+Frame.detail > Frame.insp > Frame.iwell {
+  flex: 1 1 160px;
+  min-height: 120px;
+  border: 1px solid var(--muted);
+  border-color: var(--muted);
+}
+Frame.detail > Frame.insp > Frame.iwell.drop { border: 2px solid var(--accent); border-color: var(--accent); }
+Canvas.iwell:focus { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
+
+Frame.browse > Frame.insp > .gone { display: none; }
+Frame.dhead > TButton.gone { display: none; }
+
+/* One column: the chart, then the features at the place. */
+@media (max-width: 759px) {
+  Frame.body.insp { flex-direction: column; }
+  Frame.body.insp > Frame.detail { display: block; order: 0; }
+  Frame.body.insp > Frame.browse { order: 1; flex: 2 1 0px; min-height: 0px; }
+  Frame.body.insp > Frame.detail > Frame.drawer { display: none; }
+  Frame.ibar > TCombobox.ichart { display: block; }
+  Frame.ibar > TLabel.iat { display: none; }
+  Frame.browse > Frame.insp > Treeview.sidebar, Frame.browse > Frame.insp > TLabel.icharts { display: none; }
+}
+
+@media (prefers-contrast: more) {
+  TLabel.iplace { color: var(--fg); }
+}

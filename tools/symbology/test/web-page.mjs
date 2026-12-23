@@ -161,3 +161,41 @@ try {
   check(false, e.stack);
 }
 end(failed ? 1 : 0);
+  // ---- the Inspector ----
+  await p.send("Page.navigate", { url: "about:blank" });
+  await p.send("Page.navigate", { url: `${base}/index.html#inspector` });
+  await p.until("globalThis.symbology && !document.getElementById('loading')", 60000);
+  const shows = async () => JSON.parse(await run(`set d [symbology::inspector::shown]; format {{"chart":"%s","zoom":%s,"picked":"%s","picks":%d}} [dict get $d chart] [expr {[lindex [dict get $d view] 2] + 0}] [dict get $d picked] [llength [dict get $d picks]]`));
+  check(await p.until("Number(symbology.app.eval('llength [dict get [symbology::inspector::shown] picks]').result) > 0", 60000), "the Inspector opens a chart and picks a feature");
+  await p.shot("inspector.png");
+  const one = await shows();
+  check(/^#inspector\/US\w+@-?[\d.]+,-?[\d.]+,[\d.]+$/.test(await p.js("return location.hash")), `the address has the chart and the view: ${await p.js("return location.hash")}`);
+  const [x, y] = (await run("set c .body.detail.insp.well.c; list [expr {[winfo rootx $c] - [winfo rootx .] + 130}] [expr {[winfo rooty $c] - [winfo rooty .] + 90}]")).split(" ").map(Number);
+  const mouse = (type, more = {}) => p.send("Input.dispatchMouseEvent", { type, x, y, button: "left", clickCount: 1, ...more });
+  await mouse("mousePressed");
+  await mouse("mouseReleased");
+  const picked = "symbology.app.eval('dict get [symbology::inspector::shown] picked').result";
+  check(await p.until(`${picked} !== ${JSON.stringify(one.picked)}`), `a click picks another place: ${await p.js(`return ${picked}`)}`);
+  // ztk takes the first wheel event of a page as the start of a scroll, so
+  // a wheel has two.
+  for (let i = 0; i < 2; i++) {
+    await p.send("Input.dispatchMouseEvent", { type: "mouseWheel", x, y, deltaX: 0, deltaY: -120 });
+    await new Promise((r) => setTimeout(r, 600));
+  }
+  await p.until(`Number(location.hash.split(",").at(-1)) > ${one.zoom}`);
+  check((await shows()).zoom > one.zoom, `the wheel zooms: ${one.zoom} to ${(await shows()).zoom}`);
+  await run("symbology::inspector::go -76.4735 38.972 14");
+  await p.until("location.hash.endsWith(',14')");
+  await p.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
+  const still = (await shows()).picked;
+  const fingers = (type, d) => p.send("Input.dispatchTouchEvent", { type, touchPoints: d === null ? [] : [{ x: x + 60, y, id: 1 }, { x: x + 60 + d, y, id: 2 }].slice(0, d ? 2 : 1) });
+  await fingers("touchStart", 0);
+  await fingers("touchStart", 60);
+  for (const d of [80, 100, 120]) await fingers("touchMove", d);
+  await fingers("touchEnd", null);
+  check(await p.until("location.hash.endsWith(',15')"), `two fingers zoom by their distance: ${await p.js("return location.hash")}`);
+  check((await shows()).picked === still, "a pinch does not pick");
+  await run(`symbology::web::picked picked/none.000`);
+  check(await p.until("symbology.app.eval('winfo viewable .notice').result === '1'"), "a chart file that is not there gives a message");
+  check(await run("set ::symbology::errors") === "", "no background error in the Inspector");
+

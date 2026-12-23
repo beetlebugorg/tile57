@@ -17,6 +17,8 @@
 # that fails does not stop the next listeners: its message goes on the
 # list symbology::errors.
 #
+# The key "place" is the view of the Inspector: {LON LAT ZOOM}, or "".
+#
 # This file is pure Tcl 8.6, with no Tk and no file I/O.
 
 namespace eval symbology {
@@ -24,7 +26,7 @@ namespace eval symbology {
     namespace eval state {
         # The keys of the state, in order.
         variable keys {tab item preset palette ground page scheme divider focus route
-            editor mariner case status}
+            editor mariner case place status}
         variable data {}
         # Tab name -> the selected item of that tab.
         variable picks {}
@@ -49,6 +51,7 @@ proc symbology::state::initial {} {
         editor {class {} attrs {}} \
         mariner {} \
         case {chart {} index 0 marker 1 zoom 0} \
+        place {} \
         status {}]
 }
 
