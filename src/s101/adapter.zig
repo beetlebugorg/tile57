@@ -158,12 +158,16 @@ pub const Adapted = struct {
 const DepthArea = struct {
     drval1: f64,
     has_drval1: bool,
+    /// An unsurveyed area (UNSARE), which has no depth.
+    unsurveyed: bool = false,
     rings: []const []s57.LonLat, // first part is the exterior ring
     min_lon: f64,
     min_lat: f64,
     max_lon: f64,
     max_lat: f64,
 };
+
+const OBJL_UNSARE: u16 = 154;
 
 const DepthIndex = struct {
     areas: []const DepthArea,
@@ -176,9 +180,14 @@ const DepthIndex = struct {
     /// tile57 differs on purpose, because a known danger must stay on the standard
     /// display. UDWHAZ05 takes an unknown depth as safe water. Both are null with no
     /// area too.
+    ///
+    /// One case is as in S-52 and the plots of S-64 5.1: a danger with a known depth
+    /// (VALSOU) that lies partly in an unsurveyed area. The part with a known depth
+    /// decides alone. A danger with no other part has null.
     fn below(self: DepthIndex, a: std.mem.Allocator, cell: *const s57.Cell, f: s57.Feature) !DepthsBelow {
         var out = DepthsBelow{};
         var unknown = false;
+        const known_danger = attrTrim(f, s57.ATTR_VALSOU).len > 0;
         const shape = if (f.prim == 1) blk: {
             const p = cell.pointGeometry(f) orelse return out;
             break :blk Shape{ .point = p };
@@ -198,7 +207,7 @@ const DepthIndex = struct {
             }
             if (!try liesOn(a, shape, area)) continue;
             if (!area.has_drval1) {
-                unknown = true;
+                if (!(area.unsurveyed and known_danger)) unknown = true;
                 continue;
             }
             out.shoalest = @min(out.shoalest orelse area.drval1, area.drval1);
@@ -378,6 +387,7 @@ fn buildAreaIndex(a: std.mem.Allocator, cell: *const s57.Cell, objls: []const u1
         var da = DepthArea{
             .drval1 = 0,
             .has_drval1 = false,
+            .unsurveyed = f.objl == OBJL_UNSARE,
             .rings = rings,
             .min_lon = rings[0][0].lon(),
             .min_lat = rings[0][0].lat(),
@@ -1276,7 +1286,7 @@ pub fn adaptCell(a: std.mem.Allocator, cell: *const s57.Cell) ![]Adapted {
     if (cell.native_adapted) |p| return @as(*const []Adapted, @ptrCast(@alignCast(p))).*;
     var out = std.ArrayList(Adapted).empty;
     // The charted water: DEPARE, DRGARE, and UNSARE. An unsurveyed area has no depth.
-    const depth_index = DepthIndex{ .areas = try buildAreaIndex(a, cell, &.{ 42, 46, 154 }) };
+    const depth_index = DepthIndex{ .areas = try buildAreaIndex(a, cell, &.{ 42, 46, OBJL_UNSARE }) };
     // Land areas, for the inTheWater test: a structure is "in the water" when its
     // representative point is over the water AND over no LNDARE (S-65 §4.8.15).
     const land_index = DepthIndex{ .areas = try buildAreaIndex(a, cell, &.{s57.OBJL_LNDARE}) };
@@ -2402,6 +2412,7 @@ test "the depths below a danger come from each depth area that it lies on" {
         danger: [3]f64,
         around: ?[]const u8, // surroundingDepth: the deepest
         own: []const u8, // defaultClearanceDepth: the shoalest, or the fail-safe value
+        valsou: []const u8 = "",
     };
     // Water from 5 m in x 0 to 10, from 10 m in x 10 to 20, and from 5 m in x 20 to 30.
     // An unsurveyed area is in x 30 to 40.
@@ -2425,6 +2436,9 @@ test "the depths below a danger come from each depth area that it lies on" {
         // An area that is partly in water with no survey.
         .{ .danger = .{ 29, 4, 2 }, .around = null, .own = "-15" },
         .{ .danger = .{ 34, 4, 2 }, .around = null, .own = "-15" },
+        // The same with a known depth: the part with a survey decides, if there is one.
+        .{ .danger = .{ 29, 4, 2 }, .around = "5", .own = "5", .valsou = "4" },
+        .{ .danger = .{ 34, 4, 2 }, .around = null, .own = "-15", .valsou = "4" },
         // A danger in no charted water.
         .{ .danger = .{ 50, 4, 2 }, .around = null, .own = "-15" },
     };
@@ -2438,6 +2452,7 @@ test "the depths below a danger come from each depth area that it lies on" {
                 .{ .code = s57.ATTR_CATWRK, .value = "2" },
                 .{ .code = s57.ATTR_WATLEV, .value = "3" },
                 .{ .code = s57.ATTR_EXPSOU, .value = "1" },
+                .{ .code = s57.ATTR_VALSOU, .value = c.valsou },
             } },
             .{ .objl = depare, .x = 0, .y = 0, .size = 10, .attrs = &d5 },
             .{ .objl = depare, .x = 10, .y = 0, .size = 10, .attrs = &d10 },
