@@ -1,0 +1,1067 @@
+[
+ {
+  "id": "00",
+  "result": "pass",
+  "title": "An obstruction at 2 m over 20 m against the safety contour (contour=sc1)",
+  "clause": "S-101PC:Rules/UDWHAZ05.lua",
+  "rule": "A rock, a wreck, or an obstruction that is less deep than the safety contour, in water that is deep enough for the ship, is an isolated danger. Its warning sign is always on the display. In water that is not deep enough, the sign comes only when the mariner asks for it. A danger that is above water has a sign of its own.",
+  "picture": {
+   "src": "samples/00.webp",
+   "ring": [
+    50,
+    50,
+    16
+   ],
+   "text": "Water of 20 to 30 m. In it: an obstruction at a depth of 2 m, always under water.",
+   "source": "Test chart of tile57, drawn by tile57."
+  },
+  "wants": [
+   {
+    "sign": "DANGER01",
+    "name": "The dotted oval of a danger less deep than the safety depth, with the other information",
+    "detail": "Group 34050, priority 12",
+    "must": true,
+    "found": true
+   },
+   {
+    "sign": "ISODGR01",
+    "name": "The sign of an isolated danger",
+    "detail": "",
+    "must": false,
+    "found": false
+   }
+  ],
+  "ship": [
+   [
+    "Safety contour",
+    "1 m"
+   ],
+   [
+    "Safety depth",
+    "10 m"
+   ],
+   [
+    "Dangers in shallow water",
+    "On"
+   ],
+   [
+    "Scale",
+    "1:12,000"
+   ]
+  ],
+  "places": [
+   "01",
+   "02",
+   "03",
+   "04",
+   "05"
+  ]
+ },
+ {
+  "id": "01",
+  "result": "pass",
+  "title": "An obstruction at 2 m over 5 m with the shallow water dangers setting (setting=on)",
+  "clause": "S-101PC:Rules/UDWHAZ05.lua",
+  "rule": "A rock, a wreck, or an obstruction that is less deep than the safety contour, in water that is deep enough for the ship, is an isolated danger. Its warning sign is always on the display. In water that is not deep enough, the sign comes only when the mariner asks for it. A danger that is above water has a sign of its own.",
+  "picture": {
+   "src": "samples/01.webp",
+   "ring": [
+    50,
+    50,
+    16
+   ],
+   "text": "Water of 5 to 10 m. In it: an obstruction at a depth of 2 m, always under water.",
+   "source": "Test chart of tile57, drawn by tile57."
+  },
+  "wants": [
+   {
+    "sign": "ISODGR01",
+    "name": "The sign of an isolated danger, in the standard display",
+    "detail": "Group 24020, priority 24",
+    "must": true,
+    "found": true
+   },
+   {
+    "sign": "DANGER01",
+    "name": "The dotted oval of a danger less deep than the safety depth",
+    "detail": "",
+    "must": false,
+    "found": false
+   }
+  ],
+  "ship": [
+   [
+    "Safety contour",
+    "10 m"
+   ],
+   [
+    "Safety depth",
+    "10 m"
+   ],
+   [
+    "Dangers in shallow water",
+    "On"
+   ],
+   [
+    "Scale",
+    "1:12,000"
+   ]
+  ],
+  "places": [
+   "00",
+   "02",
+   "03",
+   "04",
+   "05"
+  ]
+ },
+ {
+  "id": "02",
+  "result": "pass",
+  "title": "An obstruction at 2 m over 5 m with the shallow water dangers setting (setting=off)",
+  "clause": "S-101PC:Rules/UDWHAZ05.lua",
+  "rule": "A rock, a wreck, or an obstruction that is less deep than the safety contour, in water that is deep enough for the ship, is an isolated danger. Its warning sign is always on the display. In water that is not deep enough, the sign comes only when the mariner asks for it. A danger that is above water has a sign of its own.",
+  "picture": {
+   "src": "samples/02.webp",
+   "ring": [
+    50,
+    50,
+    16
+   ],
+   "text": "Water of 5 to 10 m. In it: an obstruction at a depth of 2 m, always under water.",
+   "source": "Test chart of tile57, drawn by tile57."
+  },
+  "wants": [
+   {
+    "sign": "DANGER01",
+    "name": "The dotted oval of a danger less deep than the safety depth, with the other information",
+    "detail": "Group 34050, priority 12",
+    "must": true,
+    "found": true
+   },
+   {
+    "sign": "ISODGR01",
+    "name": "The sign of an isolated danger",
+    "detail": "",
+    "must": false,
+    "found": false
+   }
+  ],
+  "ship": [
+   [
+    "Safety contour",
+    "10 m"
+   ],
+   [
+    "Safety depth",
+    "10 m"
+   ],
+   [
+    "Dangers in shallow water",
+    "Off"
+   ],
+   [
+    "Scale",
+    "1:12,000"
+   ]
+  ],
+  "places": [
+   "00",
+   "01",
+   "03",
+   "04",
+   "05"
+  ]
+ },
+ {
+  "id": "03",
+  "result": "pass",
+  "title": "An isolated danger in safe water is over the radar picture with the radar overlay",
+  "clause": "S-101PC:Rules/UDWHAZ05.lua",
+  "rule": "A rock, a wreck, or an obstruction that is less deep than the safety contour, in water that is deep enough for the ship, is an isolated danger. Its warning sign is always on the display. In water that is not deep enough, the sign comes only when the mariner asks for it. A danger that is above water has a sign of its own.",
+  "picture": {
+   "src": "samples/03.webp",
+   "ring": [
+    50,
+    50,
+    16
+   ],
+   "text": "Water of 20 to 30 m. In it: an obstruction at a depth of 2 m, always under water.",
+   "source": "Test chart of tile57, drawn by tile57."
+  },
+  "wants": [
+   {
+    "sign": "ISODGR01",
+    "name": "The sign of an isolated danger, on top of the radar picture, always on the display",
+    "detail": "Group 14010",
+    "must": true,
+    "found": true
+   }
+  ],
+  "ship": [
+   [
+    "Safety contour",
+    "10 m"
+   ],
+   [
+    "Safety depth",
+    "10 m"
+   ],
+   [
+    "Radar picture",
+    "On"
+   ],
+   [
+    "Scale",
+    "1:12,000"
+   ]
+  ],
+  "places": [
+   "00",
+   "01",
+   "02",
+   "04",
+   "05"
+  ]
+ },
+ {
+  "id": "04",
+  "result": "pass",
+  "title": "An isolated danger in safe water is under the radar picture by default",
+  "clause": "S-101PC:Rules/UDWHAZ05.lua",
+  "rule": "A rock, a wreck, or an obstruction that is less deep than the safety contour, in water that is deep enough for the ship, is an isolated danger. Its warning sign is always on the display. In water that is not deep enough, the sign comes only when the mariner asks for it. A danger that is above water has a sign of its own.",
+  "picture": {
+   "src": "samples/04.webp",
+   "ring": [
+    50,
+    50,
+    16
+   ],
+   "text": "Water of 20 to 30 m. In it: an obstruction at a depth of 2 m, always under water.",
+   "source": "Test chart of tile57, drawn by tile57."
+  },
+  "wants": [
+   {
+    "sign": "ISODGR01",
+    "name": "The sign of an isolated danger, under the radar picture",
+    "detail": "",
+    "must": true,
+    "found": true
+   }
+  ],
+  "ship": [
+   [
+    "Safety contour",
+    "10 m"
+   ],
+   [
+    "Safety depth",
+    "10 m"
+   ],
+   [
+    "Radar picture",
+    "Off"
+   ],
+   [
+    "Scale",
+    "1:12,000"
+   ]
+  ],
+  "places": [
+   "00",
+   "01",
+   "02",
+   "03",
+   "05"
+  ]
+ },
+ {
+  "id": "05",
+  "result": "pass",
+  "title": "A dry obstruction in safe water shows OBSTRN11 in viewing group 14050",
+  "clause": "S-101PC:Rules/UDWHAZ05.lua",
+  "rule": "A rock, a wreck, or an obstruction that is less deep than the safety contour, in water that is deep enough for the ship, is an isolated danger. Its warning sign is always on the display. In water that is not deep enough, the sign comes only when the mariner asks for it. A danger that is above water has a sign of its own.",
+  "picture": {
+   "src": "samples/05.webp",
+   "ring": [
+    50,
+    50,
+    16
+   ],
+   "text": "Water of 20 to 30 m. In it: an obstruction at a depth of 1 m, always above water.",
+   "source": "Test chart of tile57, drawn by tile57."
+  },
+  "wants": [
+   {
+    "sign": "OBSTRN11",
+    "name": "The sign of an obstruction that is always above water, always on the display",
+    "detail": "Group 14050, priority 24",
+    "must": true,
+    "found": true
+   },
+   {
+    "sign": "ISODGR01",
+    "name": "The sign of an isolated danger",
+    "detail": "",
+    "must": false,
+    "found": false
+   }
+  ],
+  "ship": [
+   [
+    "Safety contour",
+    "10 m"
+   ],
+   [
+    "Safety depth",
+    "10 m"
+   ],
+   [
+    "Dangers in shallow water",
+    "On"
+   ],
+   [
+    "Scale",
+    "1:12,000"
+   ]
+  ],
+  "places": [
+   "00",
+   "01",
+   "02",
+   "03",
+   "04"
+  ]
+ },
+ {
+  "id": "06",
+  "result": "pass",
+  "title": "An obstruction at 8 m against the safety depth (depth=sd5)",
+  "clause": "S-101PC:Rules/OBSTRN07.lua",
+  "rule": "A rock or an obstruction shows its depth in a dotted oval. The depth is bold when it is the safety depth or less, and pale when it is more. With no known depth, a sign shows if the danger is under water, at the surface, or above it.",
+  "picture": {
+   "src": "samples/06.webp",
+   "ring": [
+    50,
+    50,
+    16
+   ],
+   "text": "Water of 20 to 30 m. In it: an obstruction at a depth of 8 m, always under water.",
+   "source": "Test chart of tile57, drawn by tile57."
+  },
+  "wants": [
+   {
+    "sign": "DANGER02",
+    "name": "The dotted oval of a danger deeper than the safety depth, with the other information",
+    "detail": "Group 34050, priority 12",
+    "must": true,
+    "found": true
+   },
+   {
+    "sign": "SOUNDG18",
+    "name": "A digit of the depth",
+    "detail": "",
+    "must": true,
+    "found": true
+   },
+   {
+    "sign": "DANGER01",
+    "name": "The dotted oval of a danger less deep than the safety depth",
+    "detail": "",
+    "must": false,
+    "found": false
+   }
+  ],
+  "ship": [
+   [
+    "Safety contour",
+    "5 m"
+   ],
+   [
+    "Safety depth",
+    "5 m"
+   ],
+   [
+    "Scale",
+    "1:12,000"
+   ]
+  ],
+  "places": [
+   "07",
+   "08",
+   "09",
+   "10"
+  ]
+ },
+ {
+  "id": "07",
+  "result": "pass",
+  "title": "An obstruction with no sounding, by water level (level=w2)",
+  "clause": "S-101PC:Rules/OBSTRN07.lua",
+  "rule": "A rock or an obstruction shows its depth in a dotted oval. The depth is bold when it is the safety depth or less, and pale when it is more. With no known depth, a sign shows if the danger is under water, at the surface, or above it.",
+  "picture": {
+   "src": "samples/07.webp",
+   "ring": [
+    50,
+    50,
+    16
+   ],
+   "text": "Water of 5 to 10 m. In it: an obstruction with no known depth, always above water.",
+   "source": "Test chart of tile57, drawn by tile57."
+  },
+  "wants": [
+   {
+    "sign": "OBSTRN11",
+    "name": "The sign of an obstruction that is always above water, with the other information",
+    "detail": "Group 34050, priority 12",
+    "must": true,
+    "found": true
+   },
+   {
+    "sign": "OBSTRN01",
+    "name": "The sign of an obstruction in shallow water",
+    "detail": "",
+    "must": false,
+    "found": false
+   }
+  ],
+  "ship": [
+   [
+    "Safety contour",
+    "10 m"
+   ],
+   [
+    "Safety depth",
+    "10 m"
+   ],
+   [
+    "Dangers in shallow water",
+    "Off"
+   ],
+   [
+    "Scale",
+    "1:12,000"
+   ]
+  ],
+  "places": [
+   "06",
+   "08",
+   "09",
+   "10"
+  ]
+ },
+ {
+  "id": "08",
+  "result": "pass",
+  "title": "An underwater or awash rock, by sounding and water level (rock=rv3)",
+  "clause": "S-101PC:Rules/OBSTRN07.lua",
+  "rule": "A rock or an obstruction shows its depth in a dotted oval. The depth is bold when it is the safety depth or less, and pale when it is more. With no known depth, a sign shows if the danger is under water, at the surface, or above it.",
+  "picture": {
+   "src": "samples/08.webp",
+   "ring": [
+    50,
+    50,
+    16
+   ],
+   "text": "Water of 5 to 10 m. In it: a rock at a depth of 4 m, always under water.",
+   "source": "Test chart of tile57, drawn by tile57."
+  },
+  "wants": [
+   {
+    "sign": "DANGER01",
+    "name": "The dotted oval of a danger less deep than the safety depth, with the other information",
+    "detail": "Group 34050, priority 12",
+    "must": true,
+    "found": true
+   },
+   {
+    "sign": "UWTROC04",
+    "name": "The sign of a rock that covers and uncovers",
+    "detail": "",
+    "must": false,
+    "found": false
+   },
+   {
+    "sign": "SOUNDS14",
+    "name": "A digit of the depth",
+    "detail": "",
+    "must": true,
+    "found": true
+   }
+  ],
+  "ship": [
+   [
+    "Safety contour",
+    "10 m"
+   ],
+   [
+    "Safety depth",
+    "10 m"
+   ],
+   [
+    "Dangers in shallow water",
+    "Off"
+   ],
+   [
+    "Scale",
+    "1:12,000"
+   ]
+  ],
+  "places": [
+   "06",
+   "07",
+   "09",
+   "10"
+  ]
+ },
+ {
+  "id": "09",
+  "result": "pass",
+  "title": "A line obstruction that is an isolated danger is a CHBLK line with ISODGR01",
+  "clause": "S-101PC:Rules/OBSTRN07.lua",
+  "rule": "A rock or an obstruction shows its depth in a dotted oval. The depth is bold when it is the safety depth or less, and pale when it is more. With no known depth, a sign shows if the danger is under water, at the surface, or above it.",
+  "picture": {
+   "src": "samples/09.webp",
+   "ring": [
+    50,
+    50,
+    16
+   ],
+   "text": "Water of 20 to 30 m. In it: an obstruction as a line at a depth of 2 m, always under water.",
+   "source": "Test chart of tile57, drawn by tile57."
+  },
+  "wants": [
+   {
+    "sign": "",
+    "name": "A line of an obstruction in black",
+    "detail": "",
+    "must": true,
+    "found": true
+   },
+   {
+    "sign": "ISODGR01",
+    "name": "The sign of an isolated danger, always on the display",
+    "detail": "Group 14010, priority 24",
+    "must": true,
+    "found": true
+   }
+  ],
+  "ship": [
+   [
+    "Safety contour",
+    "10 m"
+   ],
+   [
+    "Safety depth",
+    "10 m"
+   ],
+   [
+    "Scale",
+    "1:12,000"
+   ]
+  ],
+  "places": [
+   "06",
+   "07",
+   "08",
+   "10"
+  ]
+ },
+ {
+  "id": "10",
+  "result": "pass",
+  "title": "An area obstruction deeper than the safety depth is a CHGRD boundary with its sounding",
+  "clause": "S-101PC:Rules/OBSTRN07.lua",
+  "rule": "A rock or an obstruction shows its depth in a dotted oval. The depth is bold when it is the safety depth or less, and pale when it is more. With no known depth, a sign shows if the danger is under water, at the surface, or above it.",
+  "picture": {
+   "src": "samples/10.webp",
+   "ring": [
+    50,
+    50,
+    16
+   ],
+   "text": "Water of 20 to 30 m. In it: an obstruction as an area at a depth of 15 m, always under water.",
+   "source": "Test chart of tile57, drawn by tile57."
+  },
+  "wants": [
+   {
+    "sign": "",
+    "name": "A line of an obstruction in dark gray, with the other information",
+    "detail": "Group 34050, priority 12",
+    "must": true,
+    "found": true
+   },
+   {
+    "sign": "SOUNDG11",
+    "name": "A digit of the depth",
+    "detail": "",
+    "must": true,
+    "found": true
+   },
+   {
+    "sign": "",
+    "name": "The color of an obstruction",
+    "detail": "",
+    "must": false,
+    "found": false
+   }
+  ],
+  "ship": [
+   [
+    "Safety contour",
+    "10 m"
+   ],
+   [
+    "Safety depth",
+    "10 m"
+   ],
+   [
+    "Scale",
+    "1:12,000"
+   ]
+  ],
+  "places": [
+   "06",
+   "07",
+   "08",
+   "09"
+  ]
+ },
+ {
+  "id": "11",
+  "result": "pass",
+  "title": "A wreck at 2 m in safe water is an isolated danger",
+  "clause": "S-101PC:Rules/WRECKS05.lua",
+  "rule": "A wreck shows its depth in a dotted oval. The depth is bold when it is the safety depth or less, and pale when it is more. With no known depth, a sign shows what kind of wreck it is.",
+  "picture": {
+   "src": "samples/11.webp",
+   "ring": [
+    50,
+    50,
+    16
+   ],
+   "text": "Water of 20 to 30 m. In it: a dangerous wreck at a depth of 2 m, always under water.",
+   "source": "Test chart of tile57, drawn by tile57."
+  },
+  "wants": [
+   {
+    "sign": "ISODGR01",
+    "name": "The sign of an isolated danger, always on the display",
+    "detail": "Group 14010, priority 24",
+    "must": true,
+    "found": true
+   },
+   {
+    "sign": "SOUNDS12",
+    "name": "The ring of an inaccurate depth",
+    "detail": "",
+    "must": false,
+    "found": false
+   }
+  ],
+  "ship": [
+   [
+    "Safety contour",
+    "10 m"
+   ],
+   [
+    "Safety depth",
+    "10 m"
+   ],
+   [
+    "Scale",
+    "1:12,000"
+   ]
+  ],
+  "places": [
+   "12"
+  ]
+ },
+ {
+  "id": "12",
+  "result": "pass",
+  "title": "A wreck with no sounding, by category and water level (wreck=c1w3)",
+  "clause": "S-101PC:Rules/WRECKS05.lua",
+  "rule": "A wreck shows its depth in a dotted oval. The depth is bold when it is the safety depth or less, and pale when it is more. With no known depth, a sign shows what kind of wreck it is.",
+  "picture": {
+   "src": "samples/12.webp",
+   "ring": [
+    50,
+    50,
+    16
+   ],
+   "text": "Water of 5 to 10 m. In it: a wreck that is not dangerous with no known depth, always under water.",
+   "source": "Test chart of tile57, drawn by tile57."
+  },
+  "wants": [
+   {
+    "sign": "WRECKS04",
+    "name": "The sign of a wreck that is not dangerous, with the other information",
+    "detail": "Group 34050, priority 12",
+    "must": true,
+    "found": true
+   },
+   {
+    "sign": "WRECKS01",
+    "name": "The sign of a wreck that shows above water",
+    "detail": "",
+    "must": false,
+    "found": false
+   }
+  ],
+  "ship": [
+   [
+    "Safety contour",
+    "10 m"
+   ],
+   [
+    "Safety depth",
+    "10 m"
+   ],
+   [
+    "Dangers in shallow water",
+    "Off"
+   ],
+   [
+    "Scale",
+    "1:12,000"
+   ]
+  ],
+  "places": [
+   "11"
+  ]
+ },
+ {
+  "id": "13",
+  "result": "pass",
+  "title": "Foul ground has the foul symbol and no danger symbol (depth=not-known)",
+  "clause": "S-101PC:Rules/FoulGround.lua",
+  "rule": "A ship can sail over foul ground, but it must not anchor there. So foul ground has a sign of its own, and not the sign of a danger.",
+  "picture": {
+   "src": "samples/13.webp",
+   "ring": [
+    50,
+    50,
+    16
+   ],
+   "text": "Water of 20 to 30 m. In it: foul ground with no known depth, always under water.",
+   "source": "Test chart of tile57, drawn by tile57."
+  },
+  "wants": [
+   {
+    "sign": "",
+    "name": "A sign of an obstruction, with the other information",
+    "detail": "Group 34050, priority 12",
+    "must": true,
+    "found": true
+   },
+   {
+    "sign": "FOULGND1",
+    "name": "The sign of foul ground, with the other information, at its place in the order of drawing",
+    "detail": "Group 34050, priority 12",
+    "must": true,
+    "found": true
+   },
+   {
+    "sign": "ISODGR01",
+    "name": "The sign of an isolated danger",
+    "detail": "",
+    "must": false,
+    "found": false
+   },
+   {
+    "sign": "DANGER01",
+    "name": "The dotted oval of a danger less deep than the safety depth",
+    "detail": "",
+    "must": false,
+    "found": false
+   },
+   {
+    "sign": "DANGER02",
+    "name": "The dotted oval of a danger deeper than the safety depth",
+    "detail": "",
+    "must": false,
+    "found": false
+   },
+   {
+    "sign": "OBSTRN01",
+    "name": "The sign of an obstruction in shallow water",
+    "detail": "",
+    "must": false,
+    "found": false
+   }
+  ],
+  "ship": [
+   [
+    "Scale",
+    "1:12,000"
+   ]
+  ],
+  "places": []
+ },
+ {
+  "id": "14",
+  "result": "pass",
+  "title": "A floating obstruction or ground tackle has the symbol of its kind (kind=ice-boom)",
+  "clause": "S-101PC:Rules/Obstruction.lua",
+  "rule": "A boom, or the gear of a mooring, is no isolated danger. It has a sign of its own.",
+  "picture": {
+   "src": "samples/14.webp",
+   "ring": [
+    50,
+    50,
+    16
+   ],
+   "text": "Water of 20 to 30 m. In it: an ice boom with no known depth, floating.",
+   "source": "Test chart of tile57, drawn by tile57."
+  },
+  "wants": [
+   {
+    "sign": "",
+    "name": "A sign of an obstruction, with the other information",
+    "detail": "Group 34050",
+    "must": true,
+    "found": true
+   }
+  ],
+  "ship": [
+   [
+    "Scale",
+    "1:12,000"
+   ]
+  ],
+  "places": []
+ },
+ {
+  "id": "15",
+  "result": "fail",
+  "title": "An active submarine volcano shows the volcano symbol in group 14020",
+  "clause": "S-65:6.2.2",
+  "rule": "An obstruction of an S-57 chart can be a different object in S-101. Its kind or its note says which one: foul ground, a dam, or an undersea volcano.",
+  "picture": {
+   "src": "samples/15.webp",
+   "ring": [
+    50,
+    50,
+    16
+   ],
+   "text": "Water of 20 to 30 m. In it: an obstruction at a depth of 2 m, with no known water level, with the note \"Active submarine volcano\".",
+   "source": "Test chart of tile57, drawn by tile57."
+  },
+  "wants": [
+   {
+    "sign": "VOLCANO01",
+    "name": "The sign VOLCANO01",
+    "detail": "",
+    "must": true,
+    "found": false
+   }
+  ],
+  "ship": [
+   [
+    "Safety contour",
+    "10 m"
+   ],
+   [
+    "Safety depth",
+    "0.5 m"
+   ],
+   [
+    "Scale",
+    "1:12,000"
+   ]
+  ],
+  "places": [
+   "16"
+  ]
+ },
+ {
+  "id": "16",
+  "result": "fail",
+  "title": "A submerged weir of a line is a Dam line and no isolated danger",
+  "clause": "S-65:6.2.2",
+  "rule": "An obstruction of an S-57 chart can be a different object in S-101. Its kind or its note says which one: foul ground, a dam, or an undersea volcano.",
+  "picture": {
+   "src": "samples/16.webp",
+   "ring": [
+    50,
+    50,
+    16
+   ],
+   "text": "Water of 20 to 30 m. In it: an obstruction as a line at a depth of 1 m, with no known water level, with the note \"Submerged weir\".",
+   "source": "Test chart of tile57, drawn by tile57."
+  },
+  "wants": [
+   {
+    "sign": "simple",
+    "name": "A line of an obstruction, in brown",
+    "detail": "",
+    "must": true,
+    "found": false
+   }
+  ],
+  "ship": [
+   [
+    "Safety contour",
+    "10 m"
+   ],
+   [
+    "Safety depth",
+    "0.5 m"
+   ],
+   [
+    "Scale",
+    "1:12,000"
+   ]
+  ],
+  "places": [
+   "15"
+  ]
+ },
+ {
+  "id": "17",
+  "result": "pass",
+  "title": "A line or an area danger is judged by the deepest of the depth areas under it (danger=line-5-20)",
+  "clause": "S-101:DCEG/30.4",
+  "rule": "The depth of the water around a danger decides if the ship can come near it. When the danger is across more than one depth area, the deepest one decides.",
+  "picture": {
+   "src": "samples/17.webp",
+   "ring": [
+    50,
+    50,
+    16
+   ],
+   "text": "Water of 20 to 30 m and water of 5 to 10 m. Across them: an obstruction as a line at a depth of 2 m, always under water.",
+   "source": "Test chart of tile57, drawn by tile57."
+  },
+  "wants": [
+   {
+    "sign": "ISODGR01",
+    "name": "The sign of an isolated danger, always on the display",
+    "detail": "Group 14010",
+    "must": true,
+    "found": true
+   }
+  ],
+  "ship": [
+   [
+    "Safety contour",
+    "10 m"
+   ],
+   [
+    "Safety depth",
+    "30 m"
+   ],
+   [
+    "Dangers in shallow water",
+    "Off"
+   ],
+   [
+    "Scale",
+    "1:12,000"
+   ]
+  ],
+  "places": [
+   "18"
+  ]
+ },
+ {
+  "id": "18",
+  "result": "pass",
+  "title": "A point in the hole of a deep area is judged by the area that fills the hole (danger=hole-point)",
+  "clause": "S-101:DCEG/30.4",
+  "rule": "The depth of the water around a danger decides if the ship can come near it. When the danger is across more than one depth area, the deepest one decides.",
+  "picture": {
+   "src": "samples/18.webp",
+   "ring": [
+    50,
+    50,
+    16
+   ],
+   "text": "Water of 5 to 10 m. In it: an obstruction at a depth of 2 m, always under water.",
+   "source": "Test chart of tile57, drawn by tile57."
+  },
+  "wants": [
+   {
+    "sign": "ISODGR01",
+    "name": "The sign of an isolated danger",
+    "detail": "",
+    "must": false,
+    "found": false
+   },
+   {
+    "sign": "",
+    "name": "A drawing of an obstruction",
+    "detail": "",
+    "must": true,
+    "found": true
+   }
+  ],
+  "ship": [
+   [
+    "Safety contour",
+    "10 m"
+   ],
+   [
+    "Safety depth",
+    "30 m"
+   ],
+   [
+    "Dangers in shallow water",
+    "Off"
+   ],
+   [
+    "Scale",
+    "1:12,000"
+   ]
+  ],
+  "places": [
+   "17"
+  ]
+ },
+ {
+  "id": "19",
+  "result": "pass",
+  "title": "A danger over unknown water has the depth of the rows for L not known, whatever EXPSOU is (danger=u-obs-foul, safety_contour=0.1)",
+  "clause": "S-101:DCEG/30.1",
+  "rule": "When nobody knows the depth of a danger, the chart takes a careful depth, by the kind of the danger and by how it lies in the water.",
+  "picture": {
+   "src": "samples/19.webp",
+   "ring": [
+    50,
+    50,
+    16
+   ],
+   "text": "Water that nobody has surveyed. In it: a foul area with no known depth, as deep as the water around it, with no known water level.",
+   "source": "Test chart of tile57, drawn by tile57."
+  },
+  "wants": [
+   {
+    "sign": "ISODGR01",
+    "name": "The sign of an isolated danger, always on the display",
+    "detail": "Group 14010",
+    "must": true,
+    "found": true
+   }
+  ],
+  "ship": [
+   [
+    "Safety contour",
+    "0.1 m"
+   ],
+   [
+    "Safety depth",
+    "30 m"
+   ],
+   [
+    "Dangers in shallow water",
+    "On"
+   ],
+   [
+    "Scale",
+    "1:12,000"
+   ]
+  ],
+  "places": []
+ }
+]
