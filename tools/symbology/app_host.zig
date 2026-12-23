@@ -45,6 +45,14 @@
 
 const std = @import("std");
 const builtin = @import("builtin");
+
+/// The id of this process, for the names of temp files. On Windows
+/// std.c.getpid gives a handle, which is no number.
+pub fn processId() u32 {
+    if (comptime builtin.os.tag == .windows) return GetCurrentProcessId();
+    return @intCast(std.c.getpid());
+}
+extern "kernel32" fn GetCurrentProcessId() callconv(.winapi) u32;
 const ztcl = @import("ztcl");
 
 const Interp = ztcl.interp.Interp;
@@ -209,7 +217,7 @@ fn savePrefs(it: *Interp, h: *Host) Error!void {
     const dir = std.Io.Dir.cwd();
     if (std.fs.path.dirname(path)) |d| dir.createDirPath(h.io, d) catch |e|
         return it.fail("cannot make the folder of the preferences: {s}", .{@errorName(e)});
-    const tmp = std.fmt.allocPrint(it.alloc(), "{s}.tmp-{d}", .{ path, std.c.getpid() }) catch return error.OutOfMemory;
+    const tmp = std.fmt.allocPrint(it.alloc(), "{s}.tmp-{d}", .{ path, processId() }) catch return error.OutOfMemory;
     dir.writeFile(h.io, .{ .sub_path = tmp, .data = out.written() }) catch |e|
         return it.fail("cannot write the preferences: {s}", .{@errorName(e)});
     std.Io.Dir.rename(dir, tmp, dir, path, h.io) catch |e| {

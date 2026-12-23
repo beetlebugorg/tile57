@@ -202,12 +202,13 @@ fn exitNow(code: u8) noreturn {
 /// The temporary preference folder of a test run, or null.
 var test_config: ?[]const u8 = null;
 
-/// Makes a new folder below $TMPDIR, else /tmp, for the preferences of a
+/// Makes a new folder below $TMPDIR, else $TEMP, else /tmp, for the preferences of a
 /// test run. The name has the process id and the time.
 fn makeTestConfig(io: Io, a: std.mem.Allocator, env: *const std.process.Environ.Map) ![]const u8 {
-    const tmp = env.get("TMPDIR") orelse "/tmp";
+    // Windows names its temp folder in TEMP.
+    const tmp = env.get("TMPDIR") orelse env.get("TEMP") orelse "/tmp";
     const ns = Io.Timestamp.now(io, .real).nanoseconds;
-    const name = try std.fmt.allocPrint(a, "tile57-symbology-test-{d}-{d}", .{ std.c.getpid(), ns });
+    const name = try std.fmt.allocPrint(a, "tile57-symbology-test-{d}-{d}", .{ app_host.processId(), ns });
     const dir = try std.fs.path.join(a, &.{ if (tmp.len > 0) tmp else "/tmp", name });
     try Io.Dir.cwd().createDir(io, dir, .default_dir);
     test_config = dir;
