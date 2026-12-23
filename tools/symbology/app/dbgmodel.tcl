@@ -56,6 +56,7 @@ namespace eval dbg::model {
         {deep_contour {Deep contour} number m}
         {safety_depth {Safety depth} number m}
         {four_shade_water {Four shades of water} flag}
+        {shallow_pattern {Shallow water pattern} flag}
         {simplified_points {Simplified symbols} flag}
         {boundary_style {Boundary style} choice {} {symbolized plain}}
         {show_full_sector_lines {Full sector lines} flag}
@@ -275,6 +276,9 @@ proc dbg::model::Hidden {feature row least mariner} {
     set class [dict get $feature class]
     foreach g [split [string map {{ } {}} [dict get $row vg]] ,] {
         if {[string match {[123]????} $g]} {set least [Category $g]; break}
+    }
+    if {[dict get $row kind] eq "pattern" && [dict get $row what] eq "DIAMOND1" && ![Get $mariner shallow_pattern 0]} {
+        return "Hidden: the shallow water pattern is off."
     }
     if {$class eq "M_QUAL"} {
         if {![Get $mariner data_quality 0]} {return "Hidden: the data quality is off."}

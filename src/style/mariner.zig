@@ -81,6 +81,9 @@ pub const Settings = struct {
     show_inform_callouts: bool = false,
     show_meta_bounds: bool = false,
     show_isolated_dangers_shallow: bool = false,
+    /// The shallow water pattern DIAMOND1 on each depth area that is not deeper
+    /// than the safety contour (S-52 PresLib 10.5.7). S-52 has it off by default.
+    shallow_pattern: bool = false,
 
     // -- overscale indication (S-52 §10.1.10, ON by default) --
     // AP(OVERSC01) vertical-line hatch over regions whose best displayed data is
@@ -408,6 +411,14 @@ pub fn seabedShallowFilter(b: B, m: *const Settings) !Value {
         try b.arr(&.{ b.s("has"), b.s("drval1") }),
         try b.arr(&.{ b.s("!"), safe }),
     });
+}
+
+/// The shallow water pattern shows: its switch is on, and its viewing group is
+/// not off.
+pub fn shallowPatternOn(m: *const Settings) bool {
+    if (!m.shallow_pattern) return false;
+    for (m.viewing_groups_off orelse return true) |g| if (g == 90000) return false;
+    return true;
 }
 
 // The safety contour lines (S-101 DEPARE03) for the live safety contour: the

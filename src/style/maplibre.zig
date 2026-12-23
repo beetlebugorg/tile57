@@ -257,6 +257,7 @@ pub const Options = struct {
 const SCtx = struct {
     fill_color: std.json.Value, // areas fill (SEABED01 depth shading)
     shallow: std.json.Value, // the SEABED01 shallow-water filter (DIAMOND1)
+    shallow_on: bool, // the mariner has the shallow-water pattern on
     safety: std.json.Value, // the DEPARE03 safety contour filter
     line_color: std.json.Value,
     text_color: std.json.Value,
@@ -730,11 +731,17 @@ fn patternLayer(js: *Stringify, s: *const SCtx, sl: []const u8, bkt: Bucket) !vo
 // `areas`. The bake leaves DIAMOND1 out of the tiles, because it follows the
 // safety contour of the mariner: this layer evaluates the rule from drval1
 // and drval2, as the depth colours do. The filter is
-// mariner.seabedShallowFilter, the twin of resolve.seabedShallow.
+// mariner.seabedShallowFilter, the twin of resolve.seabedShallow. The switch
+// of the mariner sets only the visibility, so the style has the same layers.
 fn shallowPatternLayer(js: *Stringify, s: *const SCtx, bkt: Bucket) !void {
     var buf: [96]u8 = undefined;
     try js.beginObject();
     try layerHead(js, try std.fmt.bufPrint(&buf, "depth-shallow-pattern{s}", .{bkt.suffix}), "fill", "areas");
+    try js.objectField("layout");
+    try js.beginObject();
+    try js.objectField("visibility");
+    try js.write(if (s.shallow_on) "visible" else "none");
+    try js.endObject();
     try js.objectField("paint");
     try js.beginObject();
     try js.objectField("fill-pattern");
@@ -1048,6 +1055,7 @@ pub fn json(alloc: std.mem.Allocator, opts: Options) ![]u8 {
     const s = SCtx{
         .fill_color = try mariner.areasFillColor(b, &palette, &m),
         .shallow = try mariner.seabedShallowFilter(b, &m),
+        .shallow_on = mariner.shallowPatternOn(&m),
         .safety = try mariner.safetyEdgeFilter(b, &m),
         .line_color = try mariner.lineColor(b, &palette),
         .text_color = try mariner.textColor(b, m.scheme, &palette),
@@ -1743,11 +1751,20 @@ test "json: the soundings switch drives the soundings layers' visibility" {
     defer a.free(auto_off);
     try std.testing.expect(std.mem.indexOf(u8, auto_off, "\"visibility\":\"none\"") != null);
 
-    m = mariner.Settings{ .show_soundings = true, .display_other = false };
+    // The shallow water pattern is on too, because its layer has a switch.
+    m = mariner.Settings{ .show_soundings = true, .display_other = false, .shallow_pattern = true };
     base.mariner = m;
     const on = try json(a, base);
     defer a.free(on);
     try std.testing.expect(std.mem.indexOf(u8, on, "\"visibility\":\"none\"") == null);
+
+    // Without it, only the layer of the pattern is hidden.
+    m.shallow_pattern = false;
+    base.mariner = m;
+    const no_pattern = try json(a, base);
+    defer a.free(no_pattern);
+    try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, no_pattern, "\"visibility\":\"none\""));
+    try std.testing.expect(std.mem.indexOf(u8, no_pattern, "\"id\":\"depth-shallow-pattern\",\"type\":\"fill\",\"source\":\"chart\",\"source-layer\":\"areas\",\"layout\":{\"visibility\":\"none\"}") != null);
 }
 
 test "json: size_scale wraps icon/line/text sizes in a multiplier" {
@@ -1949,7 +1966,8 @@ test "buildFromTemplate: viewing-group deny-list filter gates by vg" {
     const m = mariner.Settings{ .viewing_groups_off = &off };
     const out = try buildFromTemplate(a, cs_template, &m, cs_ct, null, 1700000000);
     defer a.free(out);
-    try std.testing.expect(std.mem.indexOf(u8, out, "\"vg\"") != null);
+    const gate = "[\"has\",\"vg\"]";
+    try std.testing.expect(std.mem.indexOf(u8, out, gate) != null);
     try std.testing.expect(std.mem.indexOf(u8, out, "26070") != null);
     // The filter is a deny-list: ["!",["in",...]] so the off groups are EXCLUDED.
     try std.testing.expect(std.mem.indexOf(u8, out, "\"in\"") != null);
@@ -1957,13 +1975,13 @@ test "buildFromTemplate: viewing-group deny-list filter gates by vg" {
     const m2 = mariner.Settings{};
     const o2 = try buildFromTemplate(a, cs_template, &m2, cs_ct, null, 1700000000);
     defer a.free(o2);
-    try std.testing.expect(std.mem.indexOf(u8, o2, "\"vg\"") == null);
+    try std.testing.expect(std.mem.indexOf(u8, o2, gate) == null);
     // empty off-set -> also no filter (show all).
     const empty = [_]i32{};
     const m3 = mariner.Settings{ .viewing_groups_off = &empty };
     const o3 = try buildFromTemplate(a, cs_template, &m3, cs_ct, null, 1700000000);
     defer a.free(o3);
-    try std.testing.expect(std.mem.indexOf(u8, o3, "\"vg\"") == null);
+    try std.testing.expect(std.mem.indexOf(u8, o3, gate) == null);
 }
 
 test "buildFromTemplateScamin: a manifest no longer buckets — the merged zoom-gate rides every layer" {

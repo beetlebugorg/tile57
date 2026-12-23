@@ -389,7 +389,29 @@ pub const Surface = struct {
         /// passes the raw value and whatever followed the depth, and the surface
         /// writes the number, the unit and the trailer.
         draw_depth_text: ?*const fn (*anyopaque, value_m: f64, trailer: []const u8, style: *const TextStyle, at: TilePoint) Error!void = null,
+        /// True when the mariner has the shallow water pattern on, and a depth
+        /// area of this range is not deeper than the safety contour (S-101
+        /// SEABED01). Null on the bake encoder: the pattern follows the live
+        /// safety contour, so a tile does not have it.
+        shallow_pattern: ?*const fn (*anyopaque, depth: DepthRange) bool = null,
     };
+
+    /// Draw the shallow water pattern of a depth area when the surface shows it:
+    /// DIAMOND1 at priority 9 in group 90000 (S-101 SEABED01). The group is a
+    /// selector of the mariner, so the pattern shows in each display category.
+    /// `meta` is that of the area. Call it between two features.
+    pub fn shallowPattern(self: Surface, meta: *const FeatureMeta, depth: ?DepthRange, rings: []const []const TilePoint) Error!void {
+        const shows = self.vtable.shallow_pattern orelse return;
+        if (!shows(self.ptr, depth orelse return)) return;
+        var m = meta.*;
+        m.display_priority = 9;
+        m.display_plane = 0;
+        m.display_category = 0;
+        m.vg = 90000;
+        try self.beginFeature(&m);
+        try self.fillPattern("DIAMOND1", rings);
+        try self.endFeature();
+    }
 
     /// True when the surface formats depth text itself, so the emitter replaces
     /// the catalogue's metres-only string.

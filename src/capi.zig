@@ -2427,6 +2427,9 @@ const CMariner = extern struct {
     // Labels in the form of the S-101 rules. Appended for ABI-append-safety; a
     // zeroed struct keeps the readable labels.
     official_text: bool,
+    // The shallow water pattern DIAMOND1 (S-52 PresLib 10.5.7). Appended for
+    // ABI-append-safety; a zeroed struct is off.
+    shallow_pattern: bool,
 };
 
 /// The tri-state `soundings` field as the engine's optional bool.
@@ -2508,6 +2511,7 @@ fn marinerFromC(cm: *const CMariner) mariner.Settings {
         .chart_over_image = cm.chart_over_image,
         .preferred_language = std.mem.sliceTo(&cm.preferred_language, 0),
         .official_text = cm.official_text,
+        .shallow_pattern = cm.shallow_pattern,
         .viewing_groups_off = if (cm.viewing_groups_off != null and cm.viewing_groups_off_len > 0)
             cm.viewing_groups_off[0..cm.viewing_groups_off_len]
         else
@@ -2696,6 +2700,7 @@ export fn tile57_mariner_defaults(cm: ?*CMariner) callconv(.c) void {
         .chart_over_image = d.chart_over_image,
         .preferred_language = langCode(d.preferred_language),
         .official_text = d.official_text,
+        .shallow_pattern = d.shallow_pattern,
     };
 }
 

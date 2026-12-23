@@ -143,6 +143,12 @@ pub fn seabedShallow(d: rs.DepthRange, m: *const Settings) bool {
     return !(d1 >= safety and d2 > safety);
 }
 
+/// Whether a surface draws the DIAMOND1 pattern on a depth area: the switch of
+/// the mariner, and seabedShallow.
+pub fn shallowPattern(d: rs.DepthRange, m: *const Settings) bool {
+    return m.shallow_pattern and seabedShallow(d, m);
+}
+
 // ---- display gates ----------------------------------------------------------
 
 /// S-52 §10.3.4 display-category gate — mirrors mariner.categoryFilter:
@@ -699,6 +705,17 @@ test "the mariner turns off topmarks, marks, and names alone" {
             try std.testing.expectEqual(shows, by_style);
         }
     }
+}
+
+test "the shallow water pattern follows its switch, its group, and the safety contour" {
+    var m = Settings{ .safety_contour = 10 };
+    try std.testing.expect(!shallowPattern(.{ .d1 = 0, .d2 = 5 }, &m)); // S-52: off by default
+    m.shallow_pattern = true;
+    try std.testing.expect(shallowPattern(.{ .d1 = 0, .d2 = 5 }, &m));
+    try std.testing.expect(!shallowPattern(.{ .d1 = 10, .d2 = 20 }, &m));
+    try std.testing.expect(mariner.shallowPatternOn(&m));
+    m.viewing_groups_off = &.{ 13030, 90000 };
+    try std.testing.expect(!mariner.shallowPatternOn(&m));
 }
 
 test "scaminVisible mirrors the style SCAMIN_GATE" {

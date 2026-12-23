@@ -136,6 +136,12 @@ fn nationalTexts(a: Allocator, props: []const mvt.Prop) ![]const rs.NationalText
     return out.items;
 }
 
+/// The depth range of an area, or null for an area that is not a depth area.
+fn depthRange(props: []const mvt.Prop) ?rs.DepthRange {
+    const d1 = propF64(props, "drval1") orelse return null;
+    return .{ .d1 = @floatCast(d1), .d2 = @floatCast(propF64(props, "drval2") orelse d1) };
+}
+
 pub fn replayTile(a: Allocator, surf: rs.Surface, layers: []const mvt.DecodedLayer) !void {
     // Pre-scan the tile's depth-contour ladder (DEPCN valdco + DEPARE drval1)
     // so a render surface can snap the mariner's safety contour to the next
@@ -179,6 +185,8 @@ pub fn replayTile(a: Allocator, surf: rs.Surface, layers: []const mvt.DecodedLay
         if (is_pick and !surf.wantsPickArea()) continue;
         for (layer.features) |f| {
             const meta = metaFromProps(f.properties);
+            const range = if (is_areas and !is_patterns) depthRange(f.properties) else null;
+            try surf.shallowPattern(&meta, range, f.parts);
             try surf.beginFeature(&meta);
             defer surf.endFeature() catch {};
             if (is_pick) {
@@ -186,9 +194,7 @@ pub fn replayTile(a: Allocator, surf: rs.Surface, layers: []const mvt.DecodedLay
             } else if (is_patterns) {
                 try surf.fillPattern(propStr(f.properties, "pattern_name"), f.parts);
             } else if (is_areas) {
-                const d1 = propF64(f.properties, "drval1");
-                const dr: ?rs.DepthRange = if (d1) |v| .{ .d1 = @floatCast(v), .d2 = @floatCast(propF64(f.properties, "drval2") orelse v) } else null;
-                try surf.fillArea(propStr(f.properties, "color_token"), f.parts, dr);
+                try surf.fillArea(propStr(f.properties, "color_token"), f.parts, range);
             } else if (is_safety) {
                 // Without its range a line has no test, and a false safety
                 // contour is worse than none.
