@@ -102,7 +102,7 @@ namespace eval land {
             {}
         }
         tools {
-            {tools/*.tcl}
+            {tools/*.tcl tools/conformance/** tools/spec/test/spec-page-test.tcl scripts/conformance-pictures.tcl}
             {}
         }
         symbology {
