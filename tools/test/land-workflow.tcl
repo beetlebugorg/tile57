@@ -16,7 +16,9 @@
 #   that is not the checked tree do not land;
 # - a branch of text runs only the checks of text, a branch on main (or
 #   on an older main that did not change its files) the compile check,
-#   and the others a full run; -only picks the branches of one way.
+#   and the others a full run; -only picks the branches of one way;
+# - the branches that wait land as one stack; a stack that fails splits
+#   down to its branches, and a conflict puts its branch out.
 #
 #   tclsh tools/test/land-workflow.tcl
 
@@ -104,15 +106,15 @@ foreach {kind reason} {stop "stopped by the signal TERM" nostart "did not start"
     g fetch -q --prune origin
 }
 
-# 2. Two good branches: the check job pushes nothing and stops at the
-# first; the publish job lands it.
+# 2. A good branch: the check job pushes no commit; the publish job lands
+# it. A second branch comes after the check.
 set goodTip [branch land/b-good [list src/c.zig "// c\n"]]
-after 1100
-set nextTip [branch land/c-next [list src/d.zig "// d\n"]]
 set h [file join $tmp h2]
 lassign [land -watch -once -handoff $h] rc out
+after 1100
+set nextTip [branch land/c-next [list src/d.zig "// d\n"]]
 check "check job: no push" [onMain src/c.zig] 0
-check "check job: stops at the first good branch" [lmap f [lsort [glob -directory $h *.land]] {file tail $f}] {land-b-good.land}
+check "check job: one result" [lmap f [lsort [glob -directory $h *.land]] {file tail $f}] {land-b-good.land}
 file copy $h/land-b-good.land $tmp/saved.land
 # A forged result and a result with another tree do not land.
 wfile $h/junk.land "name ../main commit [string repeat 0 40]"
@@ -230,6 +232,60 @@ lassign [land -watch -once -handoff $h -only fast] rc out
 check "fast: -only fast picks it" [pathOf land/i-fast] fast
 lassign [land -watch -once -handoff $h -only other] rc out
 check "-only: a bad word" $rc 1
+
+# 5. A stack: the branches that wait land as one.
+foreach b [heads] {g push -q origin --delete land/$b}
+g fetch -q --prune origin
+set h [file join $tmp h16]
+set t1 [branch land/n-one [list src/n.zig "// n\n"]]
+after 1100
+set t2 [branch land/o-two [list src/o.zig "// o\n"]]
+after 1100
+set t3 [branch land/p-three [list docs/p.md "# p\n"]]
+lassign [land -watch -once -handoff $h] rc out
+set r [readFile $h/land-n-one.land]
+check "stack: one result" [lmap f [lsort [glob -directory $h *.land]] {file tail $f}] {land-n-one.land}
+check "stack: its branches in order" [dict get $r stack] [list [list land/n-one $t1] [list land/o-two $t2] [list land/p-three $t3]]
+check "stack: its way" [dict get $r path] fast
+# A stack with a branch of another tip, or of another form, does not land.
+set bad $r
+dict set bad stack [list [list land/n-one $t1] [list land/../main $t2]]
+wfile $h/land-n-one.land $bad
+lassign [land -publish $h] rc out
+check "stack: a forged name" [list [onMain src/n.zig] [string match "*not a result*" $out]] {0 1}
+wfile $h/land-n-one.land $r
+lassign [land -publish $h] rc out
+check "stack: the three land" [list [onMain src/n.zig] [onMain src/o.zig] [onMain docs/p.md]] {1 1 1}
+check "stack: no branch stays" [heads] {}
+# A stack that fails splits down to its branches, and each is recorded.
+set u1 [branch land/q-one [list src/q.zig "// q\n"]]
+after 1100
+set u2 [branch land/r-two [list src/r.zig "// r\n"]]
+wfile $state/states-[g rev-parse origin/main].tsv "fmt ok\n"
+set env(TILE57_LAND_FAKE_FAIL) fmt
+set h [file join $tmp h17]
+lassign [land -watch -once -handoff $h] rc out
+unset env(TILE57_LAND_FAKE_FAIL)
+check "split: the halves" [string match "*the stack failed: split it*" $out] 1
+check "split: a result for each branch" [lmap f [lsort [glob -directory $h *.land]] {file tail $f}] {land-q-one.land land-r-two.land}
+lassign [land -publish $h] rc out
+set failedNow [split [readFile $state/failed] \n]
+check "split: each in the file failed" [list [expr {$u1 in $failedNow}] [expr {$u2 in $failedNow}]] {1 1}
+g push -q origin --delete land/q-one land/r-two
+# A conflict inside the stack puts its branch out; the others land.
+set v1 [branch land/s-one [list src/s.zig "// s1\n"]]
+after 1100
+set v2 [branch land/t-two [list src/s.zig "// s2\n"]]
+after 1100
+set v3 [branch land/u-three [list src/u.zig "// u\n"]]
+set h [file join $tmp h18]
+lassign [land -watch -once -handoff $h] rc out
+check "conflict: the stack without it" [dict get [readFile $h/land-s-one.land] stack] [list [list land/s-one $v1] [list land/u-three $v3]]
+lassign [land -publish $h] rc out
+check "conflict: the others land" [list [onMain src/s.zig] [onMain src/u.zig] [heads]] {1 1 t-two}
+set h [file join $tmp h19]
+lassign [land -watch -once -handoff $h] rc out
+check "conflict: alone, the branch fails" [dict get [readFile $h/land-t-two.land] result] conflict
 
 if {!$fails} {file delete -force $tmp}
 puts [expr {$fails ? "land-workflow: $fails failed" : "land-workflow: all passed"}]
