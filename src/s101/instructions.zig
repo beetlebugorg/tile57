@@ -18,13 +18,20 @@ const Allocator = std.mem.Allocator;
 pub const Weight = enum { regular, bold };
 pub const Slant = enum { upright, italic };
 
-/// The drawing priority and the display plane (1 is over the radar picture)
-/// that are in effect at one instruction. A feature draws in several viewing
-/// groups, and each has its own: the name of a land area has priority 24, and
-/// its fill has 3.
+/// The drawing priority, the display plane (1 is over the radar picture), and
+/// the viewing group that are in effect at one instruction. A feature draws in
+/// several viewing groups, and each has its own: the fill of a shallow depth
+/// area has priority 3 in group 13030, and its pattern has 9 in group 90000.
 pub const Paint = struct {
     priority: i64 = 0,
     plane: i64 = 0,
+    /// The viewing group of the feature that the instruction draws. 0 when the
+    /// section has none: the item then has the group of the feature.
+    vg: i64 = 0,
+    /// The display category of `vg`. Null when the group has none, and for a
+    /// selector of the mariner (9xxxx), which does not depend on the category:
+    /// the item then has the category of the feature.
+    cat: ?i64 = null,
 };
 
 pub const Line = struct {
@@ -194,6 +201,18 @@ fn categoryRank(vg: i64) i64 {
         3, 9 => 2, // Display Other (incl. 9xxxx quality/CATZOC overlays)
         else => -1, // no display-category band
     };
+}
+
+/// The first group of a ViewingGroup instruction that has a display category.
+/// A text section has its text group before the group of the feature, and a
+/// symbol section can have a selector (90011) after it.
+fn drawGroup(val: []const u8) i64 {
+    var it = std.mem.splitScalar(u8, val, ',');
+    while (it.next()) |part| {
+        const vg = std.fmt.parseInt(i64, std.mem.trim(u8, part, " "), 10) catch continue;
+        if (categoryRank(vg) >= 0) return vg;
+    }
+    return 0;
 }
 
 fn nthCsv(s: []const u8, n: usize) []const u8 {
@@ -512,6 +531,9 @@ pub fn parse(a: Allocator, stream: []const u8) !Portrayal {
             in_date_mark = std.mem.eql(u8, arg1, "90022");
             const vg0 = std.fmt.parseInt(i64, arg0, 10) catch continue;
             cur_groups = try groupList(a, val);
+            paint.vg = drawGroup(val);
+            const paint_rank = categoryRank(paint.vg);
+            paint.cat = if (paint_rank >= 0 and @divTrunc(paint.vg, 10000) != 9) paint_rank else null;
             cur_tgrp = vg0; // for a text instruction, arg 0 is its S-52 text group
             // The feature's display category AND its controlling viewing group come from
             // the SAME most-visible (lowest-rank) draw, so band(vg) == cat always holds
@@ -575,19 +597,21 @@ test "an infinite ScaleMinimum takes the place of the one of the feature" {
     try std.testing.expect(!(try parse(a, "PointInstruction:ISODGR01")).no_scale_minimum);
 }
 
-test "each item has the priority and the plane of its own section" {
+test "each item has the priority, the plane, and the group of its own section" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const p = try parse(arena.allocator(), "ViewingGroup:12010;DrawingPriority:3;DisplayPlane:UnderRadar;ColorFill:LANDA;" ++
-        "DrawingPriority:12;DisplayPlane:OverRadar;LineInstruction:_simple_;PointInstruction:AIRARE02;" ++
-        "DrawingPriority:9;DisplayPlane:UnderRadar;AreaFillReference:MARSHES1;AreaFillReference:DIAMOND1;" ++
-        "ViewingGroup:26,12010;DrawingPriority:24;TextInstruction:Big Island");
-    try std.testing.expectEqual(Paint{ .priority = 3 }, p.fill_paint.?);
-    try std.testing.expectEqual(Paint{ .priority = 12, .plane = 1 }, p.lines[0].paint.?);
-    try std.testing.expectEqual(Paint{ .priority = 12, .plane = 1 }, p.points[0].paint.?);
-    try std.testing.expectEqual(1, p.pattern_paints.len);
-    try std.testing.expectEqual(Paint{ .priority = 9 }, p.pattern_paints[0].?);
-    try std.testing.expectEqual(Paint{ .priority = 24 }, p.texts[0].paint.?);
+        "ViewingGroup:22010;DrawingPriority:12;DisplayPlane:OverRadar;LineInstruction:_simple_;PointInstruction:AIRARE02;" ++
+        "ViewingGroup:90000;DrawingPriority:9;DisplayPlane:UnderRadar;AreaFillReference:MARSHES1;AreaFillReference:DIAMOND1;" ++
+        "ViewingGroup:27010,90011;PointInstruction:LOWACC01;" ++
+        "ViewingGroup:26,32010;DrawingPriority:24;TextInstruction:Big Island");
+    try std.testing.expectEqual(Paint{ .priority = 3, .vg = 12010, .cat = 0 }, p.fill_paint.?);
+    try std.testing.expectEqual(Paint{ .priority = 12, .plane = 1, .vg = 22010, .cat = 1 }, p.lines[0].paint.?);
+    try std.testing.expectEqual(Paint{ .priority = 12, .plane = 1, .vg = 22010, .cat = 1 }, p.points[0].paint.?);
+    // A selector of the mariner does not depend on the display category.
+    try std.testing.expectEqualSlices(?Paint, &.{.{ .priority = 9, .vg = 90000 }}, p.pattern_paints);
+    try std.testing.expectEqual(Paint{ .priority = 9, .vg = 27010, .cat = 1 }, p.points[1].paint.?);
+    try std.testing.expectEqual(Paint{ .priority = 24, .vg = 32010, .cat = 2 }, p.texts[0].paint.?);
 
     // An item before the first DrawingPriority has no paint of its own, so it
     // keeps the largest priority of the stream and does not fall to 0.
@@ -657,8 +681,9 @@ test "parse the real DEPARE03 instruction stream" {
     try std.testing.expectEqualStrings("DEPMS", p.fill_token.?);
     // DIAMOND1 is dropped (client-owned shallow-water pattern), so no patterns remain.
     try std.testing.expectEqual(@as(usize, 0), p.patterns.len);
-    // display_priority = max(3, 9) over the two viewing-group sections.
-    try std.testing.expectEqual(@as(i64, 9), p.display_priority);
+    // The fill keeps the priority of its own section, whatever the pattern has.
+    try std.testing.expectEqual(@as(i64, 3), p.fill_paint.?.priority);
+    try std.testing.expectEqual(@as(i64, 13030), p.fill_paint.?.vg);
     // DisplayPlane:UnderRadar -> plane 0 (the default; emitted-untagged in the tile).
     try std.testing.expectEqual(@as(i64, 0), p.plane);
     // Display category = most visible over {13030 -> Base, 90000 -> Other} = Base.

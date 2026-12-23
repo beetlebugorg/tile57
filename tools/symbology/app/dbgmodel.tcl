@@ -269,8 +269,8 @@ proc dbg::model::Bearing {v} {
     return [Num [expr {$v - 360 * floor($v / 360.0)}]]
 }
 
-# The category that shows first of the rows: the engine shows a feature when
-# one of its categories is on.
+# The category that shows first of the rows: the engine gives it to a row with
+# no category of its own.
 proc dbg::model::Least {rows} {
     foreach c {Base Standard Other} {
         foreach row $rows {
@@ -281,9 +281,14 @@ proc dbg::model::Least {rows} {
 }
 
 # The reason that MARINER hides a row, or "". The tests are those of the
-# display of tile57: the category of the feature, then the text group.
+# display of tile57: the category of the group of the row, then the text group.
+# A row with no such group, and a selector of the mariner (9xxxx), has the
+# category LEAST of the feature.
 proc dbg::model::Hidden {feature row least mariner} {
     set class [dict get $feature class]
+    foreach g [split [string map {{ } {}} [dict get $row vg]] ,] {
+        if {[string match {[123]????} $g]} {set least [Category $g]; break}
+    }
     if {$class eq "M_QUAL"} {
         if {![Get $mariner data_quality 0]} {return "Hidden: the data quality is off."}
     } elseif {$class in {M_NPUB M_NSYS M_COVR M_CSCL} && ![Get $mariner show_meta_bounds 0]} {
