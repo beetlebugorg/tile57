@@ -9,6 +9,7 @@ const Allocator = std.mem.Allocator;
 const s57 = @import("s57");
 const instructions = @import("s101").instructions;
 const catalogue = @import("s101").catalogue;
+const adapter = @import("s101").adapter;
 const style = @import("style");
 
 pub const SYMINS_ATTR: u16 = 192;
@@ -286,7 +287,10 @@ const FILL_PRIORITY = 3;
 /// Build an S-101 Portrayal from a NEWOBJ's SYMINS attribute, or null when there is
 /// no usable SYMINS (caller then falls back to the default new-object symbology).
 /// Geometry/anchoring/clipping is handled by processFeatureParsed exactly like a rule stream.
+/// Null for a virtual AIS aid of a known type too: S-101 has a class and a symbol
+/// for it, and S-101 goes before S-52.
 pub fn buildSyminsPortrayal(a: Allocator, f: s57.Feature) !?instructions.Portrayal {
+    if (adapter.virtualAidType(f) != null) return null;
     const raw0 = f.attr(SYMINS_ATTR) orelse return null;
     const raw = std.mem.trim(u8, raw0, " ");
     if (raw.len == 0) return null;

@@ -1,0 +1,2 @@
+<!-- area: Rules -->
+- **A virtual AIS aid shows its type** (#114). An S-57 chart names the type of each virtual aid, such as a north cardinal mark or the mark of a wreck. tile57 now gives it to the S-101 rules, so the chart has the symbol of S-101 for that type. Before, the chart showed the older drawing of S-52, and a query named a virtual aid of an unknown type. The mark for a note is gone from these aids too, because their note only repeats the type. A lateral mark has the colors of its IALA region, A or B.

@@ -48,6 +48,7 @@ pub const replayTile = replay.replayTile;
 pub const TileFormat = enum { mvt, mlt };
 const instructions = @import("s101").instructions;
 const catalogue = @import("s101").catalogue;
+const adapter = @import("s101").adapter;
 
 // S-52 symbol scale the Go baker emits for every point symbol / sounding. The
 // style's icon-size = scale / ATLAS_PPU (0.08), so this renders symbols at
@@ -1075,8 +1076,11 @@ pub fn soundingScamin(cscl: i32) i64 {
 /// SY(INFORM01) "additional information available" marker? True when it has a
 /// non-blank INFORM/NINFOM (textual note) or TXTDSC/NTXTDS/PICREP (referenced
 /// text/picture file). Mirrors Go hasAdditionalInfo (TrimSpace != "").
+/// The INFORM of a virtual AIS aid does not count: it repeats the class name.
 fn hasAdditionalInfo(f: s57.Feature) bool {
+    const virtual_aid = adapter.virtualAidType(f) != null;
     for (f.attrs) |at| {
+        if (virtual_aid and at.code == s57.ATTR_INFORM) continue;
         const acr = catalogue.attrAcronym(at.code) orelse continue;
         const is_info = std.mem.eql(u8, acr, "INFORM") or std.mem.eql(u8, acr, "NINFOM") or
             std.mem.eql(u8, acr, "TXTDSC") or std.mem.eql(u8, acr, "NTXTDS") or
