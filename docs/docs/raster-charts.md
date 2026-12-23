@@ -64,7 +64,7 @@ The area fills of a vector chart are opaque. They hide a raster chart below them
 
 | Usual | Over a picture |
 |---|---|
-| ![The sample chart with its fills](img/gen/annapolis-day.png) | ![The sample chart with no fills of land and water, on a transparent background](img/gen/annapolis-over-image.png) |
+| ![The sample chart with its fills](img/gen/annapolis-day.png) | ![The sample chart with no fills of land and water](img/gen/annapolis-over-image.png) |
 
 `mariner.chart_over_image` removes the fills of `DEPARE`, `DRGARE`, `UNSARE`, and `LNDARE`. These stay: each depth contour, with the emphasis of the safety contour, each point symbol, the lights and their sectors, the soundings, the text, and each boundary that draws as a line or a pattern. On the command line, the option is `--over-image`:
 

@@ -11,9 +11,8 @@ These faults are on the main branch. Each one can make a chart look better than 
 
 | Fault | What you see | What to do |
 |---|---|---|
-| **A view past the deepest zoom is empty** | `tile57 png`, `tile57 pdf`, and a compositor view have the color for no data, with no error. On the sample chart, this starts at zoom 16.5. | Stop the zoom at `tile57_compose_max_zoom_at`. |
 | **A large area can have no sign** ([#126](https://github.com/beetlebugorg/tile57/issues/126)) | A no-entry area has its sign in the middle. A view of one corner shows the dashed limit, and not what it means. | Query the area (`tile57_compose_query`). |
-| **Soundings go away before other features** ([#110](https://github.com/beetlebugorg/tile57/issues/110)) | Soundings with no SCAMIN stop to show at about two times the scale of the chart. No setting brings them back. | Zoom in, or open a coarser chart of the area. |
+| **Soundings go away before other features** ([#110](https://github.com/beetlebugorg/tile57/issues/110)) | Soundings with no SCAMIN are no longer visible at about two times the scale of the chart. No setting brings them back. | Zoom in, or open a coarser chart of the area. |
 
 [The conformance results](https://beetlebug.org/tile57/conformance/) list the other faults that the tests found.
 
@@ -78,7 +77,7 @@ The portrayal rules are S-101 rules. An S-57 chart goes through a converter (`sr
 ## Gaps of the display and the style
 
 - **`ignore_scamin` does not bring back each feature** ([#109](https://github.com/beetlebugorg/tile57/issues/109)). Below the zooms of its band, an archive has no features that their SCAMIN hides, and no lights without a SCAMIN. The setting turns off the limit at the display, and these features are not in the tiles.
-- **`tile57 png` has two sizes.** A picture of a single chart file with 512 pixels or more on its shorter side draws at double size, so it shows half of the ground in each direction. A picture of a folder of archives draws at normal size.
+- **Buoys and lights show earlier than their SCAMIN asks.** A feature shows in the full band of its chart, so a harbor chart is crowded at its coarsest zooms ([SCAMIN](concepts/scales.md#scamin)).
 - **The embedded font has Latin, Greek, and Cyrillic.** A label in another script draws with the bundled Noto Sans, which has no glyphs for it, so the label shows boxes. Set `TILE57_FONT_FALLBACK` to the path of a TrueType file or collection that has the script. The pixel outputs then draw each codepoint that the bundled face does not have from the fallback face. The PDF and vector outputs embed one face for each label, so a label with two scripts still draws the fallback glyphs from the bundled face. A host that gives its own face through the surface callbacks does not have this gap.
 - **The overscale hatch is under finer fills only in the tile style.** The engine applies the S-52 overscale indication (`OVERSC01`, clause 10.1.10) correctly on all outputs ([Architecture](architecture.md)). Only the generated MapLibre style puts the hatch under the finer fills at scale. The PNG, PDF, and ASCII outputs draw in S-52 priority order with no such layer order. Where a finer chart overlaps a coarser chart, the hatch can show through fills that hide it in the style.
 - **SCAMIN gates go to whole zooms outside bucket mode.** With a SCAMIN manifest, the style makes one layer for each value, with the exact fractional zoom. The zoom filter with no manifest and the filter gate mode also use the value of each feature. MapLibre evaluates filters at whole zoom steps, so a feature shows or hides at a whole zoom, not at its exact 1:N scale.

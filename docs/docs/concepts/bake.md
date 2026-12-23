@@ -81,7 +81,7 @@ For a tile, it reads the tile of each chart that owns ground there, cuts each on
 ```console
 $ tile57 compose-tile out 14 4711 6263 -o tile.mlt
 ...
-served z14/4711/6263: 114287 bytes (raw MLT, owned=true) in 6.405 ms
+served z14/4711/6263: 114970 bytes (raw MLT, owned=true) in 6.405 ms
 ```
 
 The colored arcs around a light are an exception. They stay whole, because half of an arc would show a wrong sector.

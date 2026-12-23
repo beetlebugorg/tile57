@@ -37,7 +37,7 @@ done
 "$tile57" png out --view -76.46,38.96,13 --size 800x600 -o "$out/annapolis-z13.png" 2>/dev/null
 "$tile57" png out --view -76.4725,38.9471,16 --size 800x400 -o "$out/lake-ogleton-z16.png" 2>/dev/null
 for zoom in 12.9 13; do
-    "$tile57" png out --view "-76.4725,38.9471,$zoom" --size 400x300 --no-soundings -o "$out/lake-ogleton-z$zoom.png" 2>/dev/null
+    "$tile57" png out --view "-76.4725,38.9471,$zoom" --size 400x300 --no-soundings --no-shallow-dangers -o "$out/lake-ogleton-z$zoom.png" 2>/dev/null
 done
 "$tile57" png US5MD1MC.000 14 4711 6263 --size 512 -o "$out/tile-14-4711-6263.png" 2>/dev/null
 ls "$out"

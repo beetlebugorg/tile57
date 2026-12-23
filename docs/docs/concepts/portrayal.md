@@ -113,6 +113,6 @@ The mariner settings are the C type `tile57_mariner`. These are the usual ones:
 
 | Data quality | Chart over image |
 |---|---|
-| ![Data quality overlay](../img/gen/annapolis-dq.png) | ![Chart over image, with a transparent background](../img/gen/annapolis-over-image.png) |
+| ![Data quality overlay](../img/gen/annapolis-dq.png) | ![The chart with no fills of land and water, for use over an image](../img/gen/annapolis-over-image.png) |
 
 The reference of [`tile57_mariner_defaults`](https://beetlebug.org/tile57/reference/tile57_mariner_defaults/) and of [`tile57 png`](https://beetlebug.org/tile57/reference/tile57-png/) give each field and option.

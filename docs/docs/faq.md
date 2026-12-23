@@ -36,10 +36,9 @@ A feature can have a coarsest scale, SCAMIN. Below the zooms of its chart, tile5
 
 ## Why is my picture gray and empty?
 
-The view is outside the data. Check these three things:
+The view is outside the data. Check these two things:
 
 - The order of `--view` is longitude, latitude, zoom. Annapolis is `-76.48,38.974,15`.
-- The zoom is not past the deepest zoom of the archive. `tile57 inspect FILE.pmtiles` gives it: 16 for the sample chart.
 - The chart covers the point. `tile57 cells` gives the bounding box.
 
 ## Does tile57 show the national names of features (NOBJNM)?

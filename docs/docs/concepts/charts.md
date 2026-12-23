@@ -13,9 +13,11 @@ This is Lake Ogleton, a creek south of Annapolis, from the sample chart of the r
 | In the picture | Meaning |
 |---|---|
 | Yellow-brown area | Land. |
-| Blue area | Water. The darker blue is the shallower water. |
+| Blue area | Water. This creek is shallow, so it has one blue. Deeper water has a lighter blue. |
 | Green area | Ground that is dry at low tide. |
 | Small numbers | Soundings: the depth of the water at that point. The small second digit is tenths of a meter. |
+| Short dark lines at the shore | Piers and other structures. |
+| Brown dots with a bold name | Towns. |
 | Thin gray lines in the water | Depth contours, which connect points of the same depth. |
 | Green and red marks | Buoys. They mark the two sides of the channel. |
 
@@ -52,8 +54,8 @@ An electronic navigational chart (ENC) is an official chart of a hydrographic of
 
 | Kind | Content | Start here |
 |---|---|---|
-| S-57 | Features, in the older format. Most ENCs of today have it. | NOAA charts |
-| S-101 | Features, in the newer format of the S-100 family. | Offices start to publish it |
+| S-57 | Features, in the older format. Most ENCs of today have it. | [Bake an ENC_ROOT](../guides/enc-root.md), with the address of the NOAA charts |
+| S-101 | Features, in the newer format of the S-100 family. | [Native S-101 charts](../limitations.md#native-s-101-charts). Few offices publish it today. |
 | Raster | Pictures: satellite images, or scans of paper charts. | [Raster charts](../raster-charts.md) |
 
 You do not have to tell tile57 the format. It finds the format from the content of the file, so each command and function reads S-57 and S-101 in the same way. The portrayal rules are S-101 rules. An S-101 chart goes straight to them. For an S-57 chart, tile57 converts each feature to S-101 first. [Known limitations](../limitations.md#the-conversion-from-s-57-to-s-101) gives the gaps of this conversion.
@@ -93,7 +95,7 @@ The sample chart is the harbor of Annapolis at 1:12,000, edition 4, from NOAA (a
 
 ## A folder of charts
 
-One chart covers a small area at one scale. A region needs many charts, and offices publish them as a folder with the name `ENC_ROOT`. tile57 reads such a folder at any depth. It also reads the `.zip` file of a NOAA download with no extraction:
+One chart covers a small area at one scale. A region needs many charts, and offices publish them as a folder with the name `ENC_ROOT`. tile57 reads such a folder at any depth. `tile57 bake` also reads the `.zip` file of a NOAA download with no extraction:
 
 ```sh
 tile57 cells ENC_ROOT          # the identity of each chart

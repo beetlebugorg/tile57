@@ -59,7 +59,7 @@ At a coarse scale, 20 buoys on one centimeter hide each other and the water. The
 |---|---|
 | ![The creek with no buoys](../img/gen/lake-ogleton-z12.9.png) | ![The creek with its buoys](../img/gen/lake-ogleton-z13.png) |
 
-The buoys show from zoom 13, which is about 1:53,000. That is coarser than SCAMIN asks. The reason is the band: from zoom 13, this chart owns its ground and no coarser chart draws there. A buoy that went away at that zoom would leave a hole, so a feature shows in the full band of its chart. The soundings are the exception and follow their own SCAMIN, because the depth areas below them stay.
+The buoys show from zoom 13, which is about 1:53,000. That is too early: the producer asks for 1:29,999, and the picture is crowded. The cause is the band. From zoom 13, this chart owns its ground and no coarser chart draws there, so tile57 shows its features in the full band. With SCAMIN as written, the buoys would be in neither of the two charts. The soundings follow their own SCAMIN ([Known limitations](../limitations.md#gaps-of-the-display-and-the-style)).
 
 The tiles keep the limit in the field `scamin`, and the renderers and the style apply it. `tile57_chart_scamin` gives the values of an archive, and `tile57_style_build` makes one style layer for each of them.
 
@@ -75,4 +75,4 @@ A mariner must know about it, and S-52 clause 10.1.10 asks for an indication. ti
 
 Where no finer chart has data, the bake adds one zoom past the band, up to zoom 15.
 
-`tile57_compose_max_zoom_at` gives the deepest zoom with data at a point. Stop the zoom of your camera there. `tile57 png` draws an empty picture past the deepest zoom of an archive ([Known limitations](../limitations.md#faults-that-can-mislead)).
+`tile57_compose_max_zoom_at` gives the deepest zoom with data at a point. Past it, tile57 magnifies the last level: the picture is larger and shows no new detail.
