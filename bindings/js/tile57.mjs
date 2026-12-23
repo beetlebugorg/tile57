@@ -115,6 +115,7 @@ export class Tile57 {
       officialText: !!m[p + 141],
       showOverscale: !!m[p + 97],
       soundings: ["auto", "on", "off"][m[p + 120]] ?? "auto",
+      shallowPattern: !!m[p + 142],
     };
   }
 
@@ -169,6 +170,7 @@ export class Tile57 {
     }
     if (has("showOverscale")) m[p + 97] = s.showOverscale ? 1 : 0;
     if (has("officialText")) m[p + 141] = s.officialText ? 1 : 0;
+    if (has("shallowPattern")) m[p + 142] = s.shallowPattern ? 1 : 0;
     if (has("soundings")) m[p + 120] = { auto: 0, on: 1, off: 2 }[s.soundings] ?? 0;
     return p;
   }

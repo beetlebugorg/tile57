@@ -100,6 +100,7 @@ export function settingsGroups(m) {
       group: "Dangers & boundaries",
       items: [
         { key: "showIsolatedDangersShallow", type: "toggle", label: "Isolated dangers (shallow)", desc: "Also flag isolated dangers in shallow water" },
+        { key: "shallowPattern", type: "toggle", label: "Shallow water pattern", desc: "Pattern on water that is not deeper than the safety contour" },
         { key: "dataQuality", type: "toggle", label: "Data quality", desc: "Survey zones-of-confidence overlay" },
         { key: "showInformCallouts", type: "toggle", label: "Information callouts", desc: "“Additional information available” markers on features that carry notes" },
         { key: "showMetaBounds", type: "toggle", label: "Metadata boundaries", desc: "Chart coverage & region indicator lines" },

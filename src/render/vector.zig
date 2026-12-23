@@ -371,6 +371,7 @@ pub const VectorSurface = struct {
         .size_scale = sizeScale,
         .set_contour_ladder = setContourLadder,
         .draw_contour_label = drawContourLabel,
+        .shallow_pattern = shallowPattern,
         .draw_depth_text = drawDepthText,
     };
 
@@ -664,6 +665,12 @@ pub const VectorSurface = struct {
         var col = self.resolveColor(name);
         col.a = ft.alpha;
         try self.push(.area, .{ .fill = .{ .rings = wr, .color = ccolor(col), .even_odd = 0 } });
+    }
+
+    fn shallowPattern(ctx: *anyopaque, depth: rs.DepthRange) bool {
+        const self = sp(ctx);
+        const eff = self.effSettings();
+        return !self.labels_only and resolve.shallowPattern(depth, &eff);
     }
 
     fn fillPattern(ctx: *anyopaque, name: rs.SymbolName, rings: []const []const rs.TilePoint) rs.Error!void {

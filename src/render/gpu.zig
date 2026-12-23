@@ -471,6 +471,7 @@ pub const GpuSurface = struct {
         .size_scale = sizeScale,
         .set_contour_ladder = setContourLadder,
         .draw_contour_label = drawContourLabel,
+        .shallow_pattern = shallowPattern,
         .draw_depth_text = drawDepthText,
     };
 
@@ -628,6 +629,12 @@ pub const GpuSurface = struct {
         var eff = self.effSettings();
         const name = if (depth) |d| resolve.seabedToken(d, &eff) else token;
         try self.push(.area, self.rgba(name), .{ .fill = .{ .rings = rings, .rule = .nonzero } });
+    }
+
+    fn shallowPattern(ctx: *anyopaque, depth: rs.DepthRange) bool {
+        const self = sp(ctx);
+        const eff = self.effSettings();
+        return resolve.shallowPattern(depth, &eff);
     }
 
     /// An area-fill pattern: the polygon interior, plus the cell to tile over it.
@@ -2390,6 +2397,33 @@ test "gpu: identical patterns dedupe to one cell, distinct ones do not merge" {
     try testing.expectEqual(@as(usize, 2), scene.ranges.len);
     try testing.expectEqual(@as(u32, 0), scene.ranges[0].pattern);
     try testing.expectEqual(@as(u32, 1), scene.ranges[1].pattern);
+}
+
+test "gpu: the shallow water pattern is between the water and a zone" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var colors = try resolve.Colors.init(a, "");
+    for ([_]bool{ false, true }) |on| for ([_]f64{ 5, 10 }) |safety| {
+        const settings = resolve.Settings{ .shallow_pattern = on, .safety_contour = safety };
+        var gs = try testSurface(a, &colors, &settings);
+        var fake = FakeStore.make();
+        gs.store = .{ .ptr = &fake, .vtable = &FakeStore.vt };
+        const surf = gs.asSurface();
+        const meta = rs.FeatureMeta{ .class = "DEPARE", .display_priority = 3, .vg = 13030 };
+        const range = rs.DepthRange{ .d1 = 5, .d2 = 10 };
+        try surf.shallowPattern(&meta, range, &pat_rings);
+        try surf.beginFeature(&meta);
+        try surf.fillArea("DEPVS", &pat_rings, range);
+        try surf.endFeature();
+        const scene = try gs.build(a);
+        const shows = on and safety == 10; // 5 to 10 m is safe water for a contour of 5 m
+        try testing.expectEqual(@as(usize, if (shows) 2 else 1), scene.ranges.len);
+        try testing.expectEqual(Kind.area, scene.ranges[0].kind);
+        if (!shows) continue;
+        try testing.expectEqual(Kind.pattern, scene.ranges[1].kind);
+        try testing.expectEqual(paint.key(.pattern, 9, 0, false), scene.ranges[1].paint_key);
+    };
 }
 
 test "gpu: an unknown pattern name emits nothing rather than an untiled block" {
