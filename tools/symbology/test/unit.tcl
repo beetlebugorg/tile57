@@ -53,10 +53,10 @@ proc test {name body} {
 }
 
 foreach f $unit::core {
-    source [file join [file dirname $unit::here] app $f.tcl]
+    source -encoding utf-8 [file join [file dirname $unit::here] app $f.tcl]
 }
 foreach f [lsort [glob -nocomplain -directory $unit::here unit-*.tcl]] {
-    source $f
+    source -encoding utf-8 $f
 }
 
 puts "$unit::pass pass, $unit::fail fail"
