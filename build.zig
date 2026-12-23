@@ -1213,6 +1213,8 @@ pub fn build(b: *std.Build) void {
         .{ &.{"bake"}, 2, "error: missing" },
         .{ &.{ "bake", "x.000", "-j" }, 2, "error: missing value for -j" },
         .{ &.{"png"}, 2, "usage: tile57 png" },
+        // An input that does not open is named, and the status is 1.
+        .{ &.{ "bake", "no-such-folder", "-o", "no-such-out" }, 1, "error: no-such-folder: file not found" },
         .{ &.{"help"}, 0, "usage:" },
         .{ &.{}, 0, "usage:" },
         .{ &.{"version"}, 0, "tile57 " },

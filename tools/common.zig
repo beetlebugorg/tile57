@@ -206,7 +206,12 @@ pub fn cellPx(ts: ?[4]u32) [2]u32 {
 /// input that does not read: a command with no output and exit code 0 reads as
 /// a chart with nothing in it.
 pub fn fail(path: []const u8, e: anyerror) noreturn {
-    std.debug.print("error: {s}: {s}\n", .{ path, errors.describe(e) });
+    failMsg(path, errors.describe(e));
+}
+
+/// The same, with the cause in the words of the caller.
+pub fn failMsg(path: []const u8, msg: []const u8) noreturn {
+    std.debug.print("error: {s}: {s}\n", .{ path, msg });
     std.process.exit(1);
 }
 
