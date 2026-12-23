@@ -46,7 +46,7 @@ Each feature has these fields, in each layer. The style and the pick report read
 | `class` | string | The acronym of the S-57 object class. |
 | `cell` | string | The stem of the source chart. |
 | `s57` | string | The full S-57 attribute set of the feature, as a JSON object, for the pick report. |
-| `display_priority` | int | The S-52 draw priority: the order of fills and strokes. |
+| `display_priority` | int | The S-52 draw priority: the order of fills and strokes. Each item has the priority of its own drawing instruction, and so the items of one chart feature can have different values. |
 | `cat` | int | The display category: base, standard, or other. |
 | `band` | int | The rank of the navigational band. |
 | `scamin` | int | The SCAMIN denominator N of 1:N. Only a feature with a SCAMIN has it. An isolated danger in safe water has none. |

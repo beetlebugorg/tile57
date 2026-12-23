@@ -2206,12 +2206,15 @@ fn zoneRange(class: []const u8, f: s57.Feature) ?rs.ZoneRange {
     return .{ .lo = lo orelse -std.math.inf(f64), .hi = hi orelse std.math.inf(f64) };
 }
 
-/// `m` with the drawing priority and the display plane of one instruction.
+/// `m` with the drawing priority, the display plane, the viewing group, and the
+/// display category of one instruction.
 fn painted(m: rs.FeatureMeta, paint: ?instructions.Paint) rs.FeatureMeta {
     var out = m;
     if (paint) |p| {
         out.display_priority = p.priority;
         out.display_plane = p.plane;
+        if (p.vg != 0) out.vg = p.vg;
+        if (p.cat) |c| out.display_category = c;
     }
     return out;
 }
