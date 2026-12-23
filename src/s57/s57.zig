@@ -2288,6 +2288,7 @@ fn mergeFile(
 const UpdateHeader = struct {
     edtn: []const u8 = "",
     updn: []const u8 = "",
+    isdt: []const u8 = "",
     params: ?DatasetParams = null,
     /// The records after the DSID, up to the first: 0 in a file that has none.
     records: usize = 0,
@@ -2297,6 +2298,13 @@ const UpdateHeader = struct {
 fn editionZero(edtn: []const u8) bool {
     const n = std.fmt.parseInt(u32, std.mem.trim(u8, edtn, " "), 10) catch return false;
     return n == 0;
+}
+
+/// True when both are dates (YYYYMMDD) and `d` is the earlier one.
+fn dateBefore(d: []const u8, than: []const u8) bool {
+    const x = std.fmt.parseInt(u32, std.mem.trim(u8, d, " "), 10) catch return false;
+    const y = std.fmt.parseInt(u32, std.mem.trim(u8, than, " "), 10) catch return false;
+    return x < y;
 }
 
 fn peekUpdateHeader(a: Allocator, bytes: []const u8) UpdateHeader {
@@ -2315,6 +2323,7 @@ fn peekUpdateHeader(a: Allocator, bytes: []const u8) UpdateHeader {
                 if (parseDSID(a, d)) |pd| {
                     h.edtn = pd.edtn;
                     h.updn = pd.updn;
+                    h.isdt = pd.isdt;
                 }
             }
         }
@@ -2513,6 +2522,10 @@ pub fn parseCellResults(gpa: Allocator, base_bytes: []const u8, updates: []const
             }
             // `last_updn` is below `number` here, so the add cannot overflow.
             if (number != last_updn + 1) {
+                // The chart is withdrawn whatever the files before this one
+                // say. A cancellation of an earlier edition can stay in the
+                // folder of a new base, which then has the later date.
+                if (editionZero(uh.edtn) and !dateBefore(uh.isdt, dsid.isdt)) cancelled = true;
                 result = .gap;
                 stopped = true;
                 continue;
@@ -2520,6 +2533,19 @@ pub fn parseCellResults(gpa: Allocator, base_bytes: []const u8, updates: []const
         } else if (stopped) {
             // The file states no number, so nothing shows that it follows.
             result = .gap;
+            continue;
+        }
+
+        // Edition 0 only cancels a chart (S-57 Appendix B.1, 5.7), and such a
+        // file has no records. One that has some cancels the chart too. Its
+        // records stay out, so the chart keeps its last features.
+        if (editionZero(uh.edtn) and uh.records > 0) {
+            cancelled = true;
+            applied += 1;
+            last_updn = number;
+            result = .applied;
+            if (uh.updn.len > 0) dsid.updn = uh.updn;
+            if (uh.isdt.len > 0) dsid.isdt = uh.isdt;
             continue;
         }
 
