@@ -1,0 +1,116 @@
+<!doctype html>
+<!-- Copyright (c) 2026 Jeremy Collins. SPDX-License-Identifier: MIT
+     A mock-up of the page of one check, with four samples: a sign that must
+     be there and is, one that must be there and is not, one that must not
+     be there, and a check with no picture. The samples are not results.
+     page() makes a page from one object (SAMPLES has the shape), so it can
+     go into docs/static/conformance/checks.js. To see it, serve the top of
+     the repository and open docs/dev/mockups/check-page/. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mock-up: the page of a check</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="../../../static/conformance/conformance.css">
+<style>
+/* The page of one check */
+.head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 16px; margin: 0 0 8px; }
+.head .st { font-size: 1.3rem; }
+.head + h1 { margin: 0 0 16px; font-size: clamp(1.6rem, 3.6vw, 2.3rem); max-width: 52rem; }
+.look { display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr); gap: var(--gap) 32px; align-items: start; margin: 32px 0 0; }
+.look figure { margin: 0; } .look figcaption { margin-top: var(--near); color: var(--text-2); font-size: .92em; }
+.look h2, .none h2 { margin: 0 0 12px; padding: 0; border: 0; font-size: 1.05rem; }
+.answer { border: 2px solid var(--c); background: var(--surface); padding: var(--card); }
+.want { display: grid; grid-template-columns: 72px 1fr; gap: 16px; align-items: center; }
+.want + .want { margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--line); }
+.want p { margin: 0; } .want .st { display: block; margin-top: 4px; }
+.sign { position: relative; display: grid; place-items: center; width: 72px; height: 72px; background: #a6d8f9; border: 1px solid var(--line-strong); }
+.sign svg { width: 48px; height: 48px; }
+.not .sign::after { content: ""; position: absolute; inset: 0; background: linear-gradient(to top right, transparent calc(50% - 2.5px), #111 calc(50% - 2.5px) calc(50% + 2.5px), transparent calc(50% + 2.5px)); }
+.ship { margin-top: var(--gap); } .ship dl { display: grid; grid-template-columns: 1fr auto; }
+.ship dt, .ship dd { padding: 8px 0; border-top: 1px solid var(--line); } .ship dt { font-weight: 400; color: var(--text-2); } .ship dd { font-weight: 600; text-align: right; }
+.why { margin: var(--gap) 0 0; padding: 14px 18px; max-width: none; border-left: 4px solid var(--fail); background: var(--fail-soft); } .why p { margin: 0; } .why p + p { margin-top: 8px; }
+.none { padding: var(--card); border: 1px dashed var(--text-3); } .none p:last-child { margin: 0; }
+.none dl { display: grid; grid-template-columns: max-content 1fr; gap: 8px 24px; margin: 16px 0; } .none dd { font-variant-numeric: tabular-nums; }
+.places { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 220px), 1fr)); gap: var(--gap); }
+.places a { display: block; color: var(--text); text-decoration: none; } .places a:hover b { text-decoration: underline; }
+.places .pic { margin-bottom: var(--near); } .places .ring { border-width: 2px; outline-width: 1px; box-shadow: none; }
+.places [aria-current] .pic { outline: 3px solid var(--accent); outline-offset: 3px; }
+.places small, .places b { display: block; } .places b { font-weight: 600; line-height: 1.35; margin-top: 2px; }
+.about { margin-top: var(--part); } .about summary { font-weight: 600; flex-wrap: nowrap; } .about .facts { margin: 0; padding: 0 var(--card) var(--card) 46px; }
+.samples { margin: 24px 0 0; padding: 12px 16px; border: 1px dashed var(--text-3); display: flex; flex-wrap: wrap; gap: 4px 20px; }
+@media (max-width: 760px) {
+  .look { grid-template-columns: minmax(0, 1fr); margin-top: var(--gap); } .places { grid-template-columns: 1fr 1fr; }
+  .about .facts { padding-left: var(--card); } .none dl { grid-template-columns: 1fr; gap: 0; } .none dd { margin-bottom: 8px; }
+}
+</style>
+</head>
+<body>
+<header class="top"><div class="wrap">
+  <a class="logo" href="#"><span class="glyph" aria-hidden="true">57</span>tile57</a>
+  <nav aria-label="Conformance"><a href="#">Summary</a><a href="#">Pictures</a><a href="#" aria-current="page">All checks</a><a href="#">How we test</a></nav>
+</div></header>
+<main class="wrap" id="main">
+<nav class="samples" aria-label="Samples"><b>Mock-up. The samples are not results.</b> <a href="#pass">Must be there</a> <a href="#fail">Fails</a> <a href="#not">Must not be there</a> <a href="#none">No picture</a></nav>
+<article id="one"></article>
+</main>
+<footer><div class="wrap">Not for navigation. tile57</div></footer>
+<script type="module">
+const IMG = "../../../static/conformance/img/";
+const DANGER = '<svg viewBox="0 0 48 48" role="img" aria-label="A magenta sign with a pale cross"><circle cx="24" cy="24" r="21" fill="#c545c3"/><path d="M15 15 33 33M33 15 15 33" stroke="#d4eaf7" stroke-width="6" stroke-linecap="round"/></svg>';
+const RING = [57.6, 39.8, 24];
+// The other places of the same rule. "here" is the check of this page.
+const PLACES = [
+  { result: "pass", title: "Partly in safe water", src: "across-fixed.webp", ring: RING },
+  { result: "pass", title: "A wreck in deep water", src: "wreck-good.webp", ring: [54.8, 51.4, 12] },
+  { result: "pass", title: "A wreck of unknown depth", src: "no-sounding-fixed.webp", ring: [24.9, 50, 13] },
+];
+const SHIP = [["Safety contour", "10 m"], ["Safety depth", "10 m"], ["Display", "Standard"], ["Scale", "1:45,000"]];
+const RULE = "A danger that a ship could hit gets the warning sign when the water around it is safe. When it lies over several depths, the deepest one decides.";
+const SAMPLES = {
+  pass: { result: "pass", title: "A danger partly in safe water has the warning sign", clause: "S-52 Presentation Library, 13.2.19", rule: RULE,
+    picture: { src: "across-fixed.webp", alt: "An obstruction with a dashed limit and the sign of an isolated danger.", ring: RING, text: "The ring shows where the test looks. It is not a part of the chart." },
+    wants: [{ sign: DANGER, name: "The sign of an isolated danger", must: true, found: true }], ship: SHIP, places: PLACES, here: 0 },
+  fail: { result: "fail", title: "A danger partly in safe water has the warning sign", clause: "S-52 Presentation Library, 13.2.19", rule: RULE,
+    picture: { src: "across-now.webp", alt: "The same place with no sign.", ring: RING, text: "The ring shows where the test looks. It is not a part of the chart." },
+    wants: [{ sign: DANGER, name: "The sign of an isolated danger", must: true, found: false }], ship: SHIP,
+    why: ["This is a fault of tile57. It looks at only one of the two depths.", "The mariner gets no warning of a danger that the ship can hit."],
+    places: [{ ...PLACES[0], result: "fail", src: "across-now.webp" }, ...PLACES.slice(1)], here: 0 },
+  not: { result: "pass", title: "Foul ground has no warning sign", clause: "S-101 Portrayal Catalogue, FoulGround", rule: "A ship can sail over foul ground, but it must not anchor there. So foul ground has a sign of its own, and not the sign of a danger.",
+    picture: { src: "foul-fixed.webp", alt: "A harbor with the sign of foul ground.", ring: [67.8, 50, 24], text: "The ring shows where the test looks. It is not a part of the chart." },
+    wants: [{ sign: DANGER, name: "The sign of an isolated danger", must: false, found: false }], ship: [["Soundings", "Off"], ["Display", "All objects"], ["Scale", "1:12,000"]], places: [] },
+  none: { result: "pass", title: "A danger is over the radar picture only with the radar on", clause: "S-101 Portrayal Catalogue, UDWHAZ05", rule: "With the radar picture on, the sign of a danger stays on top of it.",
+    order: [["With the radar on", "over the radar picture"], ["With the radar off", "under the radar picture"]],
+    wants: [{ sign: DANGER, name: "The sign of a danger, on top of the radar picture", must: true, found: true }], ship: [...SHIP.slice(0, 3), ["Radar picture", "On, then off"]], places: PLACES },
+};
+
+const MARK = { pass: ["\u2713", "Pass"], fail: ["\u2717", "Fail"] };
+// The texts are ours. In checks.js, use el() and not markup from the data.
+const st = (r, text = MARK[r][1]) => `<span class="st ${r}"><span aria-hidden="true">${MARK[r][0]}</span> ${text}</span>`;
+const pic = (p, r, alt = "") => `<span class="pic ${r}"><img src="${IMG}${p.src}" alt="${alt}" width="960" height="720"><span class="ring" style="left:${p.ring[0]}%;top:${p.ring[1]}%;width:${p.ring[2]}%"></span></span>`;
+// "Must be there" and "must not be there" are two sentences, and the sign
+// of the second one has a line through it. The color alone says nothing.
+const want = (w) => { const ok = w.must === w.found;
+  return `<div class="want ${w.must ? "" : "not"}"><span class="sign">${w.sign}</span><div><p>${w.name}</p>${st(ok ? "pass" : "fail", w.found ? (ok ? "It is there" : "It is there, and must not be") : (ok ? "It is not there" : "It is missing"))}</div></div>`; };
+function page(c) {
+  const must = c.wants.filter((w) => w.must), not = c.wants.filter((w) => !w.must);
+  const left = c.picture ? `<figure>${pic(c.picture, c.result, c.picture.alt)}<figcaption>${c.picture.text}</figcaption></figure>`
+    : `<div class="none"><h2>This check has no picture</h2><p>It asks tile57 in which order it draws, and does not look at a finished chart.</p><dl>${c.order.map(([a, b]) => `<dt>${a}</dt><dd>${b}</dd>`).join("")}</dl><p>The places below show the same rule on a chart.</p></div>`;
+  return `<a class="back" href="#">Back to the list</a>
+<p class="head">${st(c.result)} <a href="#">${c.clause}</a></p><h1>${c.title}</h1><p class="lead">${c.rule}</p>
+<div class="look">${left}<div>
+<section class="answer ${c.result}">${must.length ? `<h2>This must be there</h2>${must.map(want).join("")}` : ""}${not.length ? `<h2>This must <em>not</em> be there</h2>${not.map(want).join("")}` : ""}</section>
+<section class="ship"><h2>What the ship has set</h2><dl>${c.ship.map(([a, b]) => `<dt>${a}</dt><dd>${b}</dd>`).join("")}</dl></section>
+</div></div>
+${c.why ? `<div class="why">${c.why.map((t, i) => `<p>${i ? "<b>Why it matters.</b> " : "<b>What goes wrong.</b> "}${t}</p>`).join("")}</div>` : ""}
+${c.places.length ? `<h2>The same rule in other places</h2>
+<ul class="places">${c.places.map((p, i) => `<li${i === c.here ? ' aria-current="true"' : ""}><a href="#">${pic(p, p.result)}${st(p.result)}<b>${p.title}</b>${i === c.here ? "<small>This check</small>" : ""}</a></li>`).join("")}</ul>` : ""}
+<details class="about"><summary>The run and the address of this check</summary><dl class="facts"><dt>Run</dt><dd>December 22, 2026</dd><dt>History</dt><dd>${st(c.result)} since the first run</dd><dt>ID</dt><dd><code>sample</code></dd></dl></details>`;
+}
+const show = () => { const id = location.hash.slice(1); if (SAMPLES[id] || !id) document.getElementById("one").innerHTML = page(SAMPLES[id || "pass"]); };
+addEventListener("hashchange", show);
+show();
+</script>
+</body>
+</html>
