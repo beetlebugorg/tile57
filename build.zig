@@ -1206,7 +1206,8 @@ pub fn build(b: *std.Build) void {
     // executable does not collect tests, so this step runs them.
     test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = bake_mod })).step);
     // A wrong command line ends with the status 2, so that a script sees
-    // it, and help ends with 0.
+    // it, and its message is on stderr. Help and the version end with 0
+    // and are on stdout, with no line on stderr, so that a pipe gets them.
     for ([_]struct { []const []const u8, u8, []const u8 }{
         .{ &.{"nosuch"}, 2, "error: unknown command" },
         .{ &.{"bake"}, 2, "error: missing" },
@@ -1214,11 +1215,15 @@ pub fn build(b: *std.Build) void {
         .{ &.{"png"}, 2, "usage: tile57 png" },
         .{ &.{"help"}, 0, "usage:" },
         .{ &.{}, 0, "usage:" },
+        .{ &.{"version"}, 0, "tile57 " },
     }) |c| {
         const run = b.addRunArtifact(bake);
         run.addArgs(c[0]);
         run.expectExitCode(c[1]);
-        run.expectStdErrMatch(c[2]);
+        if (c[1] == 0) {
+            run.expectStdOutMatch(c[2]);
+            run.expectStdErrEqual("");
+        } else run.expectStdErrMatch(c[2]);
         test_step.dependOn(&run.step);
     }
     // The sprite module (SDF glyph atlas lives here): needs the C glue
