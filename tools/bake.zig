@@ -305,9 +305,10 @@ pub fn run(io: std.Io, a: std.mem.Allocator, args: []const [:0]const u8) !void {
     // Open the resident compositor over the per-chart archives (mmap'd) and serialize its ownership
     // partition to <out-dir>/partition.tpart — the sidecar a runtime open loads to skip the build.
     const src = (compose.ComposeSource.openFiles(io, a, archive_paths.items, null) catch |err| {
+        if (err == error.EachChartCancelled) nothingBaked(common.errorText(err));
         std.debug.print("error: open compose source failed ({s})\n", .{@errorName(err)});
         std.process.exit(1);
-    }) orelse nothingBaked("no archive to compose: none has coverage, or its producer withdrew each chart");
+    }) orelse nothingBaked("no archive to compose: none has coverage");
     defer src.deinit();
 
     const part_bytes = src.serializePartition(a) catch |err| {

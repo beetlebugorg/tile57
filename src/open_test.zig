@@ -409,7 +409,7 @@ test "a library leaves a cancelled chart out, and each older copy of it" {
     const alone = (try Source.openFiles(io, testing.allocator, &.{good}, null)) orelse return error.NoChart;
     alone.deinit();
     for ([_][]const []const u8{ &.{gone}, &.{ good, gone }, &.{ gone, good } }) |paths| {
-        try testing.expectEqual(null, try Source.openFiles(io, testing.allocator, paths, null));
+        try testing.expectError(error.EachChartCancelled, Source.openFiles(io, testing.allocator, paths, null));
         // The same over open charts.
         var charts: [2]*Chart = undefined;
         var archives: [2]tile57.compose.ChartArchive = undefined;
@@ -418,7 +418,7 @@ test "a library leaves a cancelled chart out, and each older copy of it" {
             archives[i] = .{ .reader = charts[i].pmtilesReader().?, .cov = charts[i].decodedCoverage().? };
         }
         defer for (charts[0..paths.len]) |c| c.deinit();
-        try testing.expectEqual(null, try Source.open(testing.allocator, archives[0..paths.len], null));
+        try testing.expectError(error.EachChartCancelled, Source.open(testing.allocator, archives[0..paths.len], null));
         // A newer chart with the same name is a new chart.
         if (paths.len == 2) {
             for (&archives) |*ar| if (!ar.cov.cancelled) {
@@ -464,7 +464,7 @@ test "the bake of a chart that is only a cancellation takes the place of the old
     const c = try Chart.openFile(io, path, null);
     defer c.deinit();
     try testing.expect((try one(a, c)).cancelled);
-    try testing.expectEqual(null, try tile57.compose.ComposeSource.openFiles(io, testing.allocator, &.{path}, null));
+    try testing.expectError(error.EachChartCancelled, tile57.compose.ComposeSource.openFiles(io, testing.allocator, &.{path}, null));
     const view = try png(c);
     defer tile57.freeBytes(view);
     const live = try Chart.openFile(io, try f.path("in/A/TS5TEST1.000"), null);

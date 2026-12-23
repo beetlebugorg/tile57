@@ -1155,7 +1155,7 @@ fn cmdCompose(it: *Interp, argv: []const Value, _: ?*Cmd) Error!Value {
         var keep_part = false;
         defer if (!keep_part) gpa.free(part);
         const src = (tile57.compose.ComposeSource.open(gpa, archives[0..na], if (part.len > 0) part else null) catch |e|
-            return it.failCode("TILE57 OPEN", "the compositor did not open: {s}", .{@errorName(e)})) orelse
+            return it.failCode("TILE57 OPEN", "the compositor did not open: {s}", .{tile57.errorText(e)})) orelse
             return it.failCode("TILE57 OPEN", "no chart has a coverage", .{});
         const h = try gpa.create(ComposeH);
         h.* = .{ .src = src, .members = members, .partition = part };
