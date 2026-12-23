@@ -77,6 +77,8 @@ test "chart open applies the updates, and gives the instructions of the bake" {
         // The feature draws, and a pick finds it.
         try f.expect("1", "expr {[string length [$c png -at {-76.45 38.95} -zoom 13 -size {64 64}]] > 100}");
         try f.expect("1", "expr {3 in [$c at -76.46 38.95 15]}");
+        // What the feature draws has the class of the chart itself.
+        try f.expect(if (native) "Obstruction" else "OBSTRN", "set k {}; foreach d [$c display -76.46 38.95 15] { if {[dict get $d feature] == 3} { set k [dict get $d class] } }; set k");
         _ = try evalOk(&f.it, "$c close");
         // The archive of the bake has the report.
         try f.expect("archive 2 1", "set c [tile57::chart open -bytes [tile57::bake chart $dir/TS5TEST1.000]]; set i [$c info]; list [dict get $i kind] [dict get $i update] [dict get $i complete]");
