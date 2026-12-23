@@ -69,6 +69,9 @@ test "display: a sounding gives the digits that the view draws, at the point onl
     try expect(&it, "symbol 18 UnderRadar", "set i [lindex [$c display 10.005 50.01 15] end]; list [dict get $i kind] [dict get $i priority] [dict get $i plane]");
     // The group of the soundings, by which a mariner turns them off.
     try expect(&it, "33010", "dict get [lindex [$c display 10.005 50.01 15] end] viewing_group");
+    // A depth number is over the radar picture only when there is one, as in
+    // the rule Sounding.lua.
+    try expect(&it, "OverRadar", "$c settings {radar_overlay 1}; dict get [lindex [$c display 10.005 50.01 15] end] plane");
 }
 
 test "display: a label has the text of the view, and text is last" {

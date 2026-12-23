@@ -125,7 +125,9 @@ pub fn items(it: *Interp, cell: *const s57.Cell, streams: []const ?[]const u8, h
                 .color = "",
                 .viewing_group = if (hit.vg == 0) "" else try std.fmt.allocPrint(l.a, "{d}", .{hit.vg}),
                 .priority = std.math.lossyCast(i32, hit.display_priority),
-                .plane = if (hit.display_plane == 0) "UnderRadar" else "OverRadar",
+                // The tile says "over" always. Sounding.lua says it only with
+                // the radar setting on.
+                .plane = if (hit.display_plane == 0 or !ctx.radar_overlay) "UnderRadar" else "OverRadar",
                 .instruction = 0,
             };
             for (hit.soundings) |s| if (s.hit)
