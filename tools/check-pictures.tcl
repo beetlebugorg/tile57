@@ -5,7 +5,7 @@
 # chart. They are too large for git, so they are in one archive at a
 # release of tile57, and git has the list with the hash of the archive.
 #
-#   tclsh tools/check-pictures.tcl pack FOLDER -commit REV ?-out DIR?
+#   tclsh tools/check-pictures.tcl pack FOLDER -commit REV ?-out DIR? ?-lost ok?
 #   tclsh tools/check-pictures.tcl check ?-base REV?
 #   tclsh tools/check-pictures.tcl fetch ?-from ARCHIVE?
 #
@@ -17,32 +17,37 @@
 # the commit of tile57 that drew the pictures. It must be the commit of the
 # last run in results.json, so a picture never shows another engine than
 # the result beside it. Equal pictures become one file. pack writes
-# checks-HASH.tar to DIR (default: the working folder), the list
-# pictures.txt, and the key `picture` of each check in results.json. Then
-# it prints the command that puts the archive at the release.
+# checks-HASH.tar to DIR (default: the working folder) and the list
+# pictures.txt. Then it prints the command that puts the archive at the
+# release. A check that had a picture in the old list and has none now stops
+# pack. With -lost ok, the list names these checks.
 #
-# check compares results.json with the list, and fails when one of them has
-# a picture that the other does not have. With -base, it also gets the
-# archive and checks it when the list differs from the list of REV. So a
+# check compares the list with results.json: the same commit, and only
+# checks that are there. With -base, it also compares it with the list of
+# the commit REV. When the list is another one, a check that lost its
+# picture must have its name in the list, and check gets the archive. So a
 # land fails when the archive is not at the release yet.
 #
-# fetch gets the archive, checks its hash, and writes the pictures to the
-# folder check/ of the site. The docs workflow runs it. That folder is not
-# in git.
+# fetch gets the archive, checks its hash, and writes shots/ID.webp of the
+# site for each check. The docs workflow runs it before it makes the pages
+# of the checks. These files are not in git.
 #
 # pictures.txt:
 #   tile57 COMMIT
 #   archive NAME SHA256 BYTES
 #   size WIDTH HEIGHT
+#   lost ID ...            the checks that had a picture before. This line
+#                          can be missing
 #   NAME ID ...            one line for each picture. NAME is the start of
 #                          the SHA-256 of the file: 16 digits
-# The page finds a picture at check/NAME.webp.
 #
 # The repository is public, and the charts of some checks are not. So the
 # archive has pictures only: pack and fetch stop at a file that is not a
 # WebP picture of the one size, or that has a part with text (EXIF, XMP, a
 # color profile, bytes after the end). The names are hashes, and the tar
 # headers have no user and no time. The same pictures give the same bytes.
+# No tool sees a text that is drawn in a picture. So draw the pictures with
+# no names of objects.
 
 namespace eval pictures {
     variable root [file dirname [file dirname [file normalize [info script]]]]
@@ -143,14 +148,15 @@ proc pictures::untar {data} {
 
 # ---- The list and results.json -------------------------------------------
 
-# The dict of a list: tile57, archive {name sha bytes}, size {w h}, and
-# files {NAME {ID ...}}.
+# The dict of a list: tile57, archive {name sha bytes}, size {w h}, lost
+# {ID ...}, and files {NAME {ID ...}}.
 proc pictures::parse {text} {
-    set d [dict create tile57 "" archive "" size "" files {}]
+    set d [dict create tile57 "" archive "" size "" lost {} files {}]
     foreach line [split [string trim $text] \n] {
         if {[regexp {^tile57 ([0-9a-f]{40})$} $line -> v]} {dict set d tile57 $v; continue}
         if {[regexp {^archive (checks-[0-9a-f]{16}\.tar) ([0-9a-f]{64}) (\d+)$} $line -> n s b]} {dict set d archive [list $n $s $b]; continue}
         if {[regexp {^size (\d+) (\d+)$} $line -> w h]} {dict set d size [list $w $h]; continue}
+        if {[regexp {^lost((?: [0-9a-f]{8})+)$} $line -> ids]} {dict set d lost [string trim $ids]; continue}
         if {![regexp {^([0-9a-f]{16})((?: [0-9a-f]{8})+)$} $line -> name ids]} {error "pictures.txt: the line \"$line\""}
         if {[dict exists $d files $name]} {error "pictures.txt has $name two times"}
         dict set d files $name [string trim $ids]
@@ -168,43 +174,35 @@ proc pictures::Site {opts} {
     return $site
 }
 
-# The commit of the last run, and the picture of each check ("" for none).
-# spec-page.tcl writes each check on a line of its own, and the runs on one
-# line or more, the last run at the end.
-proc pictures::results {text} {
+# The commit of the last run, and the ids of the checks. spec-page.tcl
+# writes each check on a line of its own, and the runs on one line or more,
+# the last run at the end.
+proc pictures::results {dir} {
     set commit ""
-    set checks {}
-    foreach line [split $text \n] {
+    set ids {}
+    foreach line [split [slurp [file join $dir results.json] 0] \n] {
         foreach {- v} [regexp -all -inline {"tile57": \{"version": "[^"]*", "commit": "([0-9a-f]{40})"\}} $line] {set commit $v}
-        if {[regexp {^\{"id": "([0-9a-f]{8})", "rule": } $line -> id]} {
-            set p ""
-            regexp {, "picture": "([^"]*)"} $line -> p
-            dict set checks $id $p
-        }
+        if {[regexp {^\{"id": "([0-9a-f]{8})", "rule": } $line -> id]} {dict set ids $id 1}
     }
-    if {$commit eq "" || $checks eq ""} {error "results.json has no run or no check in the form of spec-page.tcl"}
-    return [list $commit $checks]
+    if {$commit eq "" || $ids eq ""} {error "results.json has no run or no check in the form of spec-page.tcl"}
+    return [list $commit $ids]
 }
 
-# The text of results.json with the pictures of the list, or with none when
-# the list is of another commit than the last run.
-proc pictures::mark {text list} {
-    lassign [results $text] commit
+# The picture of each check of a list: ID NAME ...
+proc pictures::byCheck {list} {
     set of {}
-    if {$list ne "" && [dict get $list tile57] eq $commit} {
-        dict for {name ids} [dict get $list files] {foreach id $ids {dict set of $id $name}}
-    }
-    set out {}
-    foreach line [split $text \n] {
-        if {[regexp {^\{"id": "([0-9a-f]{8})", "rule": } $line -> id]} {
-            regsub {, "picture": "[^"]*"} $line {} line
-            if {[dict exists $of $id]} {
-                regsub {\}(,?)$} $line ", \"picture\": \"[dict get $of $id]\"\}\\1" line
-            }
+    dict for {name ids} [dict get $list files] {
+        foreach id $ids {
+            if {[dict exists $of $id]} {error "pictures.txt has two pictures for the check $id"}
+            dict set of $id $name
         }
-        lappend out $line
     }
-    return [join $out \n]
+    return $of
+}
+
+# The checks of the results that have a picture in OLD and none in NEW.
+proc pictures::lost {old new checks} {
+    return [lsort [lmap id [dict keys $old] {if {[dict exists $new $id] || ![dict exists $checks $id]} continue; set id}]]
 }
 
 # ---- The commands --------------------------------------------------------
@@ -215,8 +213,7 @@ proc pictures::pack {folder args} {
     set dir [Site $args]
     set out [expr {[dict exists $args -out] ? [dict get $args -out] : [pwd]}]
     if {![dict exists $args -commit]} {error "pack needs -commit REV: the commit of tile57 that drew the pictures"}
-    set text [slurp [file join $dir results.json] 0]
-    lassign [results $text] commit checks
+    lassign [results $dir] commit checks
     if {[dict get $args -commit] ne $commit} {error "the last run of results.json is of $commit, and the pictures are of [dict get $args -commit]"}
     set files [lsort [glob -nocomplain -directory $folder *]]
     if {![llength $files]} {error "$folder has no file"}
@@ -230,6 +227,7 @@ proc pictures::pack {folder args} {
         if {$dims ne $size} {error "$name has the size [join $dims x], and the first picture has [join $size x]"}
     }
     if {[tcl::mathfunc::max {*}$size] > $largest} {error "the pictures are [join $size x]: at most $largest pixels wide and high"}
+    if {[lindex $size 0] * 3 != [lindex $size 1] * 4} {error "the pictures are [join $size x]: the page needs 4 to 3"}
     set names {}
     set source {}
     foreach f $files sha [sha $files] {
@@ -239,6 +237,18 @@ proc pictures::pack {folder args} {
         if {[dict exists $source $name] && [lindex [dict get $source $name] 1] ne $sha} {error "two pictures have the name $name"}
         dict lappend names $name [file rootname [file tail $f]]
         dict set source $name [list $f $sha]
+    }
+    set lost {}
+    if {[file exists [file join $dir pictures.txt]]} {
+        set new {}
+        foreach f $files {dict set new [file rootname [file tail $f]] 1}
+        set old [readList]
+        # A check that the old list names as lost stays in the list.
+        foreach id [dict get $old lost] {dict set old files lost$id $id}
+        set lost [lost [byCheck $old] $new $checks]
+        if {[llength $lost] && !([dict exists $args -lost] && [dict get $args -lost] eq "ok")} {
+            error "[llength $lost] checks had a picture and have none now: [join [lrange $lost 0 9]]. Give -lost ok if that is right"
+        }
     }
     set tar {}
     foreach name [lsort [dict keys $names]] {
@@ -254,9 +264,9 @@ proc pictures::pack {folder args} {
     set archive [file join $out checks-[string range $sha 0 15].tar]
     file rename -force $temp $archive
     set list "tile57 $commit\narchive [file tail $archive] $sha [file size $archive]\nsize $size\n"
+    if {[llength $lost]} {append list "lost $lost\n"}
     foreach name [lsort [dict keys $names]] {append list "$name [lsort [dict get $names $name]]\n"}
     spit [file join $dir pictures.txt] $list 0
-    spit [file join $dir results.json] [mark $text [parse $list]] 0
     return "check-pictures: [llength $files] checks, [dict size $names] pictures, [file size $archive] bytes\n[file normalize $archive]\nPut it at the release: gh release upload [file tail $url] [file tail $archive]"
 }
 
@@ -290,36 +300,29 @@ proc pictures::archive {list {from ""}} {
 proc pictures::check {args} {
     variable root
     set dir [Site $args]
-    lassign [results [slurp [file join $dir results.json] 0]] commit checks
-    set with [dict filter $checks script {id p} {expr {$p ne ""}}]
+    set old ""
+    if {[dict exists $args -base]} {
+        catch {set old [exec git -C $root show [dict get $args -base]:docs/static/conformance/pictures.txt]}
+    }
     if {![file exists [file join $dir pictures.txt]]} {
-        if {[dict size $with]} {error "[dict size $with] checks have a picture, and there is no pictures.txt"}
+        if {$old ne ""} {error "pictures.txt is on [dict get $args -base] and not here"}
         return "check-pictures: no pictures"
     }
+    lassign [results $dir] commit checks
     set list [readList]
-    if {[dict get $list tile57] ne $commit} {error "the pictures are of [dict get $list tile57], and the last run is of $commit: make them again, or take pictures.txt away and run spec-page.tcl make"}
-    set of {}
-    dict for {name ids} [dict get $list files] {
-        foreach id $ids {
-            if {[dict exists $of $id]} {error "pictures.txt has two pictures for the check $id"}
-            dict set of $id $name
+    if {[dict get $list tile57] ne $commit} {error "the pictures are of [dict get $list tile57], and the last run is of $commit: make them again"}
+    set of [byCheck $list]
+    foreach id [concat [dict keys $of] [dict get $list lost]] {
+        if {![dict exists $checks $id]} {error "pictures.txt has the check $id, and results.json does not have it"}
+    }
+    set out "check-pictures: [dict size $of] of [dict size $checks] checks have a picture"
+    if {[dict exists $args -base] && [string trim $old] ne [string trim [slurp [file join $dir pictures.txt] 0]]} {
+        if {$old ne ""} {
+            set gone [lmap id [lost [byCheck [parse $old]] $of $checks] {if {$id in [dict get $list lost]} continue; set id}]
+            if {[llength $gone]} {error "[llength $gone] checks lost their picture, and pictures.txt does not say so: [join [lrange $gone 0 9]]"}
         }
-    }
-    dict for {id name} $with {
-        if {![dict exists $of $id]} {error "the check $id has a picture, and pictures.txt has none for it"}
-        if {[dict get $of $id] ne $name} {error "the check $id has the picture $name, and pictures.txt has [dict get $of $id]"}
-    }
-    dict for {id name} $of {
-        if {![dict exists $with $id]} {error "pictures.txt has a picture for $id, and results.json has none for it"}
-    }
-    set out "check-pictures: [dict size $with] of [dict size $checks] checks have a picture"
-    if {[dict exists $args -base]} {
-        set old ""
-        catch {set old [exec git -C $root show [dict get $args -base]:docs/static/conformance/pictures.txt]}
-        if {[string trim $old] ne [string trim [slurp [file join $dir pictures.txt] 0]]} {
-            archive $list
-            append out ", and the archive is at the release"
-        }
+        archive $list
+        append out ", and the archive is at the release"
     }
     return $out
 }
@@ -327,25 +330,28 @@ proc pictures::check {args} {
 proc pictures::fetch {args} {
     set dir [Site $args]
     if {![file exists [file join $dir pictures.txt]]} {return "check-pictures: no pictures"}
-    set files [archive [readList] [expr {[dict exists $args -from] ? [dict get $args -from] : ""}]]
-    set to [file join $dir check]
+    set list [readList]
+    set files [archive $list [expr {[dict exists $args -from] ? [dict get $args -from] : ""}]]
+    set of [byCheck $list]
+    set to [file join $dir shots]
     file mkdir $to
+    # A picture of another run must not stay beside a result of this one.
     foreach f [glob -nocomplain -directory $to *.webp] {
-        if {![dict exists $files [file tail $f]]} {file delete $f}
+        if {![dict exists $of [file rootname [file tail $f]]]} {file delete $f}
     }
-    dict for {name data} $files {spit [file join $to $name] $data}
-    return "check-pictures: [dict size $files] pictures in $to"
+    dict for {id name} $of {spit [file join $to $id.webp] [dict get $files $name.webp]}
+    return "check-pictures: the pictures of [dict size $of] checks in $to"
 }
 
 if {[info exists argv0] && [file normalize $argv0] eq [file normalize [info script]]} {
     set verb [lindex $argv 0]
     set rest [lrange $argv 1 end]
-    set known [dict create pack {-commit -out -site} check {-base -site} fetch {-from -site}]
+    set known [dict create pack {-commit -out -lost -site} check {-base -site} fetch {-from -site}]
     set opts [expr {$verb eq "pack" ? [lrange $rest 1 end] : $rest}]
     set good [expr {[dict exists $known $verb] && [llength $opts] % 2 == 0 && ($verb ne "pack" || [llength $rest])}]
     if {$good} {foreach {k v} $opts {if {$k ni [dict get $known $verb]} {set good 0}}}
     if {!$good} {
-        puts stderr "usage: check-pictures.tcl pack FOLDER -commit REV ?-out DIR? ?-site DIR?\n       check-pictures.tcl check ?-base REV? ?-site DIR?\n       check-pictures.tcl fetch ?-from ARCHIVE? ?-site DIR?"
+        puts stderr "usage: check-pictures.tcl pack FOLDER -commit REV ?-out DIR? ?-lost ok? ?-site DIR?\n       check-pictures.tcl check ?-base REV? ?-site DIR?\n       check-pictures.tcl fetch ?-from ARCHIVE? ?-site DIR?"
         exit 2
     }
     if {[catch {pictures::$verb {*}$rest} out]} {

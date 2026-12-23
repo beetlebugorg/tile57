@@ -64,7 +64,7 @@ bindings/js/tile57-engine.wasm
 _site/
 docs/docs/img/gen/
 # The pictures of the conformance checks (tools/check-pictures.tcl)
-docs/static/conformance/check/
+docs/static/conformance/shots/
 
 # The local IHO test data of the spec tests (docs/docs/guides/spec-tests.md)
 /spec-data/
