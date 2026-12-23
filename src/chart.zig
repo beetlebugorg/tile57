@@ -806,13 +806,10 @@ fn bakeCellFilesOpts(cf: *const CellFiles, cell_name: []const u8, rules_dir: ?[]
     // coarser zooms where nothing coarser covers — a harbor-only region still
     // shows land and coast at z4. No overscale above the window.
     const zr = bake_enc.bandZooms(bake_enc.bandOf(cscl));
-    const usable = try cov_arena.allocator().alloc([]const u8, cf.updates.len);
-    var n: usize = 0;
-    for (cf.updates) |u| if (u.bytes) |b| {
-        usable[n] = b;
-        n += 1;
-    };
-    const cell_in = [_]ChartInput{.{ .base = cf.base, .updates = usable[0..n], .name = stem }};
+    // As source.open: a file that did not read keeps its place.
+    const updates = try cov_arena.allocator().alloc([]const u8, cf.updates.len);
+    for (updates, cf.updates) |*b, u| b.* = u.bytes orelse "";
+    const cell_in = [_]ChartInput{.{ .base = cf.base, .updates = updates, .name = stem }};
     return bakeArchiveOpts(&cell_in, resolveRulesDir(rules_dir), 0, zr.max, .mlt, true, opts.feature_links, null, null, side);
 }
 

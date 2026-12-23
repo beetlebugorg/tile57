@@ -267,18 +267,20 @@ pub const Error = ErrorsOf(read) || ErrorsOf(open);
 /// base. An update that does not apply is in the report. A base that does not
 /// read, that has no features, or that is an update is an error.
 pub fn open(gpa: Allocator, files: Files) !Opened {
-    var usable = std.ArrayList([]const u8).empty;
-    defer usable.deinit(gpa);
-    for (files.updates) |u| if (u.bytes) |b| try usable.append(gpa, b);
-    const results = try gpa.alloc(s57.UpdateResult, usable.items.len);
+    // A file that did not read goes in with no bytes, so the parse stops there:
+    // a file after it that states no number must not apply.
+    const updates = try gpa.alloc([]const u8, files.updates.len);
+    defer gpa.free(updates);
+    for (updates, files.updates) |*b, u| b.* = u.bytes orelse "";
+    const results = try gpa.alloc(s57.UpdateResult, updates.len);
     defer gpa.free(results);
 
     var out: Opened = blk: {
         if (dataset.detect(files.base)) {
-            const l = try native.parseResults(gpa, files.base, usable.items, results);
+            const l = try native.parseResults(gpa, files.base, updates, results);
             break :blk .{ .cell = l.cell, .adapted = l.adapted, .report = .{ .standard = .s101 } };
         }
-        break :blk .{ .cell = try s57.parseCellResults(gpa, files.base, usable.items, results), .report = .{} };
+        break :blk .{ .cell = try s57.parseCellResults(gpa, files.base, updates, results), .report = .{} };
     };
     errdefer out.cell.deinit();
     const r = &out.report;
@@ -294,15 +296,11 @@ pub fn open(gpa: Allocator, files: Files) !Opened {
 fn unusedOf(a: Allocator, files: Files, results: []const s57.UpdateResult, standard: Standard, at: u32) ![]const Unused {
     var list = std.ArrayList(Unused).empty;
     var last_gap: u32 = 0;
-    var ri: usize = 0;
-    for (files.updates) |u| {
+    for (files.updates, results) |u, result| {
         const number = if (u.number > 0) u.number else if (u.bytes) |b| statedNumber(b, standard) else 0;
-        const reason: Reason = if (u.bytes == null) u.fault else blk: {
-            defer ri += 1;
-            break :blk switch (results[ri]) {
-                .applied => continue,
-                inline else => |t| @field(Reason, @tagName(t)),
-            };
+        const reason: Reason = if (u.bytes == null) u.fault else switch (result) {
+            .applied => continue,
+            inline else => |t| @field(Reason, @tagName(t)),
         };
         if (reason == .gap) last_gap = @max(last_gap, number);
         try list.append(a, .{ .file = try a.dupe(u8, u.name), .number = number, .reason = reason });

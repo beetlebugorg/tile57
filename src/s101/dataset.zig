@@ -1164,3 +1164,87 @@ test "parseAttrs caps the attribute count" {
     try attrBytes(&buf, ar, 1, 0, "v");
     try std.testing.expectError(error.TooManyAttributes, parseAttrs(ar, buf.items, .{}));
 }
+
+/// One S-101 file for the test of the factors: DSID with DSSI, then the records.
+const TestFile = struct {
+    dsnm: []const u8,
+    dsed: []const u8 = "1",
+    cmf: [3]u32 = .{ 10_000_000, 10_000_000, 10 }, // CMFX, CMFY, CMFZ
+    /// Inserts point RCID at LAT, LON (raw integers).
+    point: ?struct { rcid: u8, lat: i32, lon: i32 } = null,
+    /// Inserts multipoint RCID with one sounding: LAT, LON, DEPTH (raw integers).
+    sounding: ?struct { rcid: u8, lat: i32, lon: i32, depth: i32 } = null,
+    /// Inserts a feature with no geometry: a base has at least one.
+    feature: bool = false,
+
+    fn bytes(f: TestFile, a: Allocator) ![]const u8 {
+        const uts = [_]u8{0x1f};
+        const dsid = try std.mem.concat(a, u8, &.{
+            &[_]u8{ 10, 1, 0, 0, 0 }, "S-100 Part 10a", &uts, "1.1",  &uts,
+            "INT.IHO.S-101.1.1.0",    &uts,             "1",  &uts,   "1",
+            &uts,                     f.dsnm,           &uts, "note", &uts,
+            "20050908EN",             &uts,             &uts, f.dsed, &uts,
+        });
+        var dssi: [64]u8 = @splat(0);
+        for (f.cmf, 0..) |v, i| std.mem.writeInt(u32, dssi[24 + i * 4 ..][0..4], v, .little);
+        var buf = std.ArrayList(u8).empty;
+        try iso.writeRecord(a, &buf, 'L', &.{ .{ .tag = "0000", .data = "0000;&   " }, .{ .tag = "FTCS", .data = "FTCS;&   " } });
+        try iso.writeRecord(a, &buf, 'D', &.{ .{ .tag = "DSID", .data = dsid }, .{ .tag = "DSSI", .data = &dssi } });
+        if (f.point) |p| {
+            var c: [8]u8 = undefined;
+            std.mem.writeInt(i32, c[0..4], p.lat, .little);
+            std.mem.writeInt(i32, c[4..8], p.lon, .little);
+            try iso.writeRecord(a, &buf, 'D', &.{ .{ .tag = "PRID", .data = &.{ 110, p.rcid, 0, 0, 0, 1, 0, 1 } }, .{ .tag = "C2IT", .data = &c } });
+        }
+        if (f.sounding) |s| {
+            var c: [13]u8 = @splat(0); // VCID, then the three coordinates
+            std.mem.writeInt(i32, c[1..5], s.lat, .little);
+            std.mem.writeInt(i32, c[5..9], s.lon, .little);
+            std.mem.writeInt(i32, c[9..13], s.depth, .little);
+            try iso.writeRecord(a, &buf, 'D', &.{ .{ .tag = "MRID", .data = &.{ 115, s.rcid, 0, 0, 0, 1, 0, 1 } }, .{ .tag = "C3IL", .data = &c } });
+        }
+        if (f.feature) try iso.writeRecord(a, &buf, 'D', &.{.{ .tag = "FRID", .data = &.{ 100, 5, 0, 0, 0, 1, 0, 1, 0, 1 } }});
+        return buf.items;
+    }
+};
+
+test "an update with other coordinate factors keeps its places and depths" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // The same place and depth in each file: 38.5 N, 76.25 W, 12.3 m.
+    const base = try (TestFile{
+        .dsnm = "101TEST.000",
+        .feature = true,
+        .point = .{ .rcid = 1, .lat = 385_000_000, .lon = -762_500_000 },
+        .sounding = .{ .rcid = 1, .lat = 385_000_000, .lon = -762_500_000, .depth = 123 },
+    }).bytes(a);
+    const up1 = try (TestFile{
+        .dsnm = "101TEST.001",
+        .cmf = .{ 1_000_000, 100_000, 100 },
+        .point = .{ .rcid = 2, .lat = 3_850_000, .lon = -76_250_000 },
+        .sounding = .{ .rcid = 2, .lat = 3_850_000, .lon = -76_250_000, .depth = 1_230 },
+    }).bytes(a);
+    // The factors of the base again: an update does not change them for the next.
+    const up2 = try (TestFile{
+        .dsnm = "101TEST.002",
+        .point = .{ .rcid = 3, .lat = 385_000_000, .lon = -762_500_000 },
+        .sounding = .{ .rcid = 3, .lat = 385_000_000, .lon = -762_500_000, .depth = 123 },
+    }).bytes(a);
+
+    var ds = try parseWithUpdates(std.testing.allocator, base, &.{ up1, up2 });
+    defer ds.deinit();
+    try std.testing.expectEqual(@as(usize, 2), ds.updates_applied);
+    try std.testing.expectEqual(@as(usize, 3), ds.points.len);
+    for (ds.points) |p| {
+        try std.testing.expectApproxEqAbs(@as(f64, 38.5), p.lat, 1e-9);
+        try std.testing.expectApproxEqAbs(@as(f64, -76.25), p.lon, 1e-9);
+    }
+    try std.testing.expectEqual(@as(usize, 3), ds.multis.len);
+    for (ds.multis) |m| {
+        try std.testing.expectEqual(@as(usize, 1), m.soundings.len);
+        try std.testing.expectApproxEqAbs(@as(f64, 12.3), m.soundings[0].depth, 1e-9);
+        try std.testing.expectApproxEqAbs(@as(f64, 38.5), m.soundings[0].lat(), 1e-6);
+        try std.testing.expectApproxEqAbs(@as(f64, -76.25), m.soundings[0].lon(), 1e-6);
+    }
+}

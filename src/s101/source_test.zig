@@ -273,3 +273,23 @@ test "the report as JSON and as text" {
         \\
     , w.written());
 }
+
+test "an update with no number does not apply after a file that did not read" {
+    var f = Fixture.init(false);
+    defer f.deinit();
+    const a = f.arena.allocator();
+    // UPDN is blank: the edition 2, then the number.
+    const key = "TS5TEST1.002\x1f2\x1f";
+    const blank = try a.dupe(u8, try f.update(2, "2", .adds));
+    blank[std.mem.indexOf(u8, blank, key).? + key.len] = ' ';
+    const second: source.Update = .{ .name = "TS5TEST1.002", .number = 2, .bytes = blank };
+    var o = try f.open(0, &.{ .{ .name = "TS5TEST1.001", .number = 1, .bytes = null }, second });
+    defer o.cell.deinit();
+    try testing.expectEqual(@as(usize, 0), obstructions(o));
+    try expectUnused(&.{ .{ "TS5TEST1.001", .unreadable }, .{ "TS5TEST1.002", .gap } }, o.report);
+    // The control: after update 1, it applies.
+    var whole = try f.open(0, &.{ try f.file(1, "2", .adds), second });
+    defer whole.cell.deinit();
+    try testing.expectEqual(@as(usize, 2), obstructions(whole));
+    try testing.expect(whole.report.complete());
+}
