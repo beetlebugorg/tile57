@@ -412,7 +412,7 @@ proc page::shared {dir sv} {
     set s(shots) {}
     foreach f [glob -nocomplain -directory [file join $dir shots] -tails *.webp] {dict set s(shots) [file rootname $f] 1}
     # The pages are one folder down.
-    set top [string trimright [read [file join $home conformance top.html]] \n]
+    set top [string trimright [Top] \n]
     foreach n {index pictures checks tests} {
         set top [string map [list "{{at-$n}}" [expr {$n eq "checks" ? { aria-current="true"} : ""}]] $top]
     }
