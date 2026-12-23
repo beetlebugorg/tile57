@@ -365,7 +365,7 @@ cause telephone [dict create \
 set none "No NOAA chart in our set of 2,855 has this case."
 set setup "The fault is in the test program, so there is no wrong chart to show."
 bare line-mark "The sign of a danger on a line is not in its middle" \
-    {} "The sign stands at a corner or at the end of the line. The line itself is right."
+    {"the sign of a danger on a line is at a corner or at the end of the line. It must be at the middle."} "The sign stands at a corner or at the end of the line. The line itself is right."
 bare scale-switch "A danger stays hidden with the smallest scale off" \
     {"an object stays hidden at small scales when the mariner turns off the smallest scale of the objects. It can be a danger."} "The mariner asks for each object and does not get it."
 bare native-empty "A program in Tcl gets an empty chart" \

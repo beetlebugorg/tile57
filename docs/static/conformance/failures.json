@@ -435,7 +435,7 @@
     {
       "id": "line-mark",
       "title": "The sign of a danger on a line is not in its middle",
-      "reasons": [],
+      "reasons": ["Fault of tile57: the sign of a danger on a line is at a corner or at the end of the line. It must be at the middle."],
       "why": "The sign stands at a corner or at the end of the line. The line itself is right."
     }, 
     {

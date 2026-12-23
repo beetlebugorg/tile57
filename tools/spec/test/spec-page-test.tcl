@@ -49,6 +49,7 @@ file mkdir [file join $tmp conformance]
 foreach f {top index pictures checks tests} {file copy [file join $root tools conformance $f.html] [file join $tmp conformance]}
 set page::home $tmp
 put rules.txt "== S-101 | Portrayal Catalogue |\nRULE01 | dangers | Rocks | A rock shows.\n== S-52 | Presentation Library | PresLib.\n13.2 | depths | Depths | A depth shows.\n13.2.1 | depths | Areas | An area shows."
+put apart.txt "S-101PC | RULE01 | Another\nS-101PC | RULE01 | A weak pass"
 put causes.txt "safety rock |\npurpose keep | S-52 13.2 | A title | The rule | tile57 keeps it. | A reason"
 notes "{}"
 set cause {{"id": "rock", "title": "No rock", "risk": "Danger.", "look": "A rock.", "reasons": ["Fault of tile57: a rock is missing."], "found": "", "cell": "US5XX1XX", "scale": 12000, "place": "A bay", "setting": "None.", "rule": "R", "fix": "F", "size": [960, 720], "rings": [[1, 2, 3]], "before": "img/a.webp", "alt_before": "A", "after": "img/b.webp", "alt_after": "B"}}
@@ -65,7 +66,7 @@ set first [list [entry "A \"quoted\" title" pass] \
     [entry "On purpose" fail] [entry "In a picture" pass level {"pixels"}]]
 report {*}$first
 notes {{"S-101PC | RULE01 | A table, case 1 of 2": "Fault of tile57: a rock is missing.", "S-101PC | RULE01 | On purpose": "On purpose: keep"}}
-is "make" [make] {0 {spec-page: 10 checks, pass 4 fail 1 purpose 1 untested 4 partly 1}}
+is "make" [make] {0 {spec-page: 10 checks, pass 4 fail 1 purpose 1 untested 3 apart 1 partly 1}}
 foreach f {results.json index.html pictures.html checks.html} {
     set text [page::read [file join $dir $f]]
     foreach word {SECRET 76.123 38.654 98765 "\"mariner\"" "\"message\"" unchecked "\"source\"" "\"requires\"" "\"later\""} {
@@ -79,7 +80,7 @@ set c [dict get $d checks]
 is "the title" [dict get [lindex $c 0] title] "A \"quoted\" title"
 is "the weak pass" [dict get [lindex $c 1] partly] 1
 is "the row" [dict remove [lindex $c 2] id] {rule 0 title {A table} result fail cause 1 row 1 rows 2}
-is "the reasons" [lmap r [lrange $c 4 7] {dict get $r why}] {data level unwritten other}
+is "the reasons" [lmap r [lrange $c 4 7] {list [dict get $r result] [page::Get $r why]}] {{untested data} {untested level} {untested unwritten} {apart {}}}
 is "the decision" [dict get [lindex $c 8] result] purpose
 is "the level" [dict get [lindex $c 9] level] pixels
 is "the cause" [lrange [lindex [dict get $d causes] 1] 0 5] {id rock kind fault title {No rock}}
@@ -90,16 +91,16 @@ is "find" [string match "*SECRETROW1*" [page::find $id [file join $tmp report.js
 
 # ---- the pages -----------------------------------------------------------
 set text [page::read [file join $dir index.html]]
-foreach s {"<b>4 of 10</b> checks pass. 1 fail, 1 are different on purpose, and 4 did not run." "checks.html?subject=dangers&amp;result=fail" "pictures.html#rock" "1 check looks at the finished picture"} {
+foreach s {"<b>4 of 9</b> checks pass. 1 fail, 1 are different on purpose, and 3 did not run." "checks.html?result=apart" "checks.html?subject=dangers&amp;result=fail" "pictures.html#rock" "1 check looks at the finished picture"} {
     is "the summary has $s" [expr {[string first $s $text] >= 0}] 1
 }
 is "a title is text" [expr {[string first "A &lt;rock&gt;" [page::read [file join $dir pictures.html]]] >= 0}] 1
-page::write [file join $dir index.html] [string map {"4 of 10" "9 of 10"} [string trimright $text \n]]
+page::write [file join $dir index.html] [string map {"4 of 9" "9 of 9"} [string trimright $text \n]]
 is "check finds a number that a person typed" [catch {page::check $dir}] 1
 
 # ---- a second run: the same IDs, and the history -------------------------
 report [entry "A table (depth=SECRETROW1, level=2)" pass] [entry "A weak pass" pass] [entry "New" pass]
-is "the second run" [make -date 2026-01-03] [list 0 "spec-page: 3 checks, pass 3 fail 0 purpose 0 untested 0 partly 0\nnotes of notes.json that are for no check of the report: 2"]
+is "the second run" [make -date 2026-01-03] [list 0 "spec-page: 3 checks, pass 3 fail 0 purpose 0 untested 0 apart 0 partly 0\nnotes of notes.json that are for no check of the report: 2"]
 set d [results]
 set c [dict get $d checks]
 is "the ID stays" [dict get [lindex $c 0] id] $id
@@ -145,7 +146,7 @@ is "a note with an input value" [lindex [make] 0] 1
 notes {{"S-101PC | RULE01 | A case": "On purpose: nothing"}}
 is "a decision that is not written" [lindex [make] 0] 1
 notes "{}"
-is "a failure with no note" [make] [list 0 "spec-page: 1 checks, pass 0 fail 1 purpose 0 untested 0 partly 0\nfailed checks with no note in notes.json: 1"]
+is "a failure with no note" [make] [list 0 "spec-page: 1 checks, pass 0 fail 1 purpose 0 untested 0 apart 0 partly 0\nfailed checks with no note in notes.json: 1"]
 set text [string trimright [page::read [file join $dir results.json]] \n]
 page::write [file join $dir results.json] [string map {{"result"} {"message": "x", "result"}} $text]
 is "check finds a private key" [catch {page::check $dir}] 1

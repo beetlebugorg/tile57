@@ -29,6 +29,7 @@
 #                reason. The repository is public, so a key with the input
 #                values of a row stops the tool
 #   causes.txt   the failures that matter for safety, and the decisions
+#   apart.txt    the checks that no chart engine can run
 #   *.html       the templates, with {{NAME}} for each part that is made
 #
 # results.json, format 2. An index counts from 0.
@@ -46,7 +47,8 @@
 #             safety is the place in the list of the first page, or 0.
 #   checks    id rule title result
 #             rule is an index of rules. result is pass, fail, purpose
-#             (different on purpose), or untested.
+#             (different on purpose), untested, or apart (it asks for a
+#             part of an ECDIS, so no chart engine can run it).
 #             cause     index of causes, for fail and purpose
 #             why       data, unwritten, level, or other, for untested
 #             level     data or pixels. With no key: the drawing
@@ -69,7 +71,7 @@
 namespace eval page {
     variable home [file dirname [file normalize [info script]]]
     variable root [file dirname $home]
-    variable results {pass fail purpose untested}
+    variable results {pass fail purpose untested apart}
     variable keys {
         top {format runs subjects specs rules causes checks}
         run {date tile57 suite catalogue totals}
@@ -112,6 +114,7 @@ namespace eval page {
     }
     variable words {
         pass {Pass &#10003;} fail {Fail &#10007;} purpose {"Different on purpose" &#8800;} untested {"Not tested" &#8211;}
+        apart {"Not for a chart engine" &#9675;}
     }
 }
 
@@ -431,10 +434,12 @@ proc page::make {report dir args} {
         lappend rows [list $r $t $place $full]
     }
     set notes [notes $titles]
+    set apart {}
+    foreach l [lines apart.txt] {dict set apart [join [cells $l] " | "] 1}
     set causes [loadCauses $dir]
     set parts [loadRules]
 
-    set count {pass 0 fail 0 purpose 0 untested 0 partly 0}
+    set count {pass 0 fail 0 purpose 0 untested 0 apart 0 partly 0}
     set ruleAt {}
     set rules {}
     set seen {}
@@ -461,6 +466,8 @@ proc page::make {report dir args} {
                 clause [quote $clause] subject [quote $subject] name [quote $name] asks [quote $asks]]
         }
         set result [dict get {pass pass fail fail skip untested na untested} $status]
+        # A check of the list that runs one day keeps its result.
+        if {$result eq "untested" && [dict exists $apart $full]} {set result apart}
         set extra {}
         if {$status eq "fail"} {
             if {[dict exists $notes $full]} {
@@ -537,8 +544,9 @@ proc page::mark {result {n ""}} {
 proc page::bar {count} {
     variable results
     set out ""
+    # What no chart engine can run is no part of the bar.
     foreach r $results {
-        if {[dict get $count $r]} {append out "<i class=\"$r\" style=\"flex-grow:[dict get $count $r]\"></i>"}
+        if {$r ne "apart" && [dict get $count $r]} {append out "<i class=\"$r\" style=\"flex-grow:[dict get $count $r]\"></i>"}
     }
     return "<span class=\"bar\" aria-hidden=\"true\">$out</span>"
 }
@@ -550,12 +558,12 @@ proc page::counts {count args} {
     variable results
     set out {}
     foreach r $results {
-        if {[dict get $count $r]} {lappend out "<a href=\"[query {*}$args result $r]\">[mark $r [dict get $count $r]]</a>"}
+        if {[Get $count $r 0]} {lappend out "<a href=\"[query {*}$args result $r]\">[mark $r [dict get $count $r]]</a>"}
     }
     if {![llength $out]} {return [mark untested]}
     return [join $out " "]
 }
-proc page::zero {} {return {pass 0 fail 0 purpose 0 untested 0}}
+proc page::zero {} {return {pass 0 fail 0 purpose 0 untested 0 apart 0}}
 
 proc page::page {dir} {
     foreach {name text} [pages $dir] {write [file join $dir $name] $text}
@@ -589,7 +597,7 @@ proc page::pages {dir} {
             if {![dict exists [set $v] $k]} {dict set $v $k [zero]}
             dict set $v $k $res [expr {[dict get [set $v] $k $res] + 1}]
         }
-        if {[Get $c level] eq "pixels" && $res ne "untested"} {incr pixels}
+        if {[Get $c level] eq "pixels" && $res ni {untested apart}} {incr pixels}
         if {$res eq "fail" || $res eq "purpose"} {
             if {[dict exists $c cause]} {
                 set cause [lindex $causes [dict get $c cause]]
@@ -608,6 +616,8 @@ proc page::pages {dir} {
     set p [dict create]
     set sha [dict get $run tile57 commit]
     dict set p lead "<b>[num [dict get $t pass]] of [num $all]</b> checks pass. [expr {[dict get $t fail] ? "[num [dict get $t fail]] fail" : "None fails"}], [num [dict get $t purpose]] are different on purpose, and [num [dict get $t untested]] did not run."
+    set k [Get $t apart 0]
+    dict set p apart [expr {$k ? "<p>[num $k] more tests of the IHO are for the full display system of a ship: its routes, its radar, or the buttons of its screen. No chart engine can run them, so <a href=\"[query result apart]\">they stand apart</a> and are not in the count.</p>" : ""}]
     dict set p run "Run of [day [dict get $run date]] with tile57 commit <a href=\"https://github.com/beetlebugorg/tile57/commit/$sha\"><code>[string range $sha 0 9]</code></a> and the test suite at commit <code>[string range [dict get $run suite commit] 0 9]</code>."
     dict set p totalbar [bar $t]
     dict set p totals [counts $t]
@@ -778,7 +788,7 @@ proc page::History {d} {
     set out ""
     foreach r [lreverse $runs] {
         set t [dict get $r totals]
-        append out "<li><span>[day [dict get $r date]], <code>[string range [dict get $r tile57 commit] 0 9]</code></span>[bar $t]<span class=\"counts\">[join [lmap k {pass fail purpose untested} {if {![dict get $t $k]} continue; mark $k [dict get $t $k]}] { }]</span></li>"
+        append out "<li><span>[day [dict get $r date]], <code>[string range [dict get $r tile57 commit] 0 9]</code></span>[bar $t]<span class=\"counts\">[join [lmap k {pass fail purpose untested apart} {if {![Get $t $k 0]} continue; mark $k [dict get $t $k]}] { }]</span></li>"
     }
     return "<ul class=\"runs\">$out</ul>"
 }
@@ -805,7 +815,7 @@ proc page::check {dir} {
         Only $c cause
         foreach k {title text risk} {clean [dict get $c $k]}
     }
-    set count {pass 0 fail 0 purpose 0 untested 0 partly 0}
+    set count {pass 0 fail 0 purpose 0 untested 0 apart 0 partly 0}
     set seen {}
     foreach c [dict get $d checks] {
         Only $c check

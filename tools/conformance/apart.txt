@@ -1,0 +1,76 @@
+# The checks that no chart engine can run: each asks for a part of an
+# ECDIS, the full display system of a ship, such as a route, own ship, the
+# radar, or a button of the screen. They have the result `apart`, and they
+# are not in the count of the checks. Decided by Jeremy Collins,
+# 2026-12-23. The list is of Tess (testing).
+#
+# SPEC | CLAUSE | TITLE, with ", case N of M" for a row
+S-164 | SafetyContour | The planned route has an indication where it crosses the safety contour
+S-164 | SpecialConditions | The planned route has an indication in each area with a special condition
+S-64 | 3.4a | The indication to refer to the official chart
+S-64 | 3.7.3 | The overscale indication of the part with the smaller scale
+S-64 | 3.9.1 | The projection of the polar cells
+S-64 | 3.1 | The ECDIS has the standard controls, case 1 of 3
+S-64 | 3.1 | The ECDIS has the standard controls, case 2 of 3
+S-64 | 3.1 | The ECDIS has the standard controls, case 3 of 3
+S-64 | 3.2.2a | The pick report opens on a selection and closes
+S-64 | 2.1.1 | The part of the test outside the chart
+S-64 | 2.1.3 | The test asks for a part of an ECDIS that this suite does not test
+S-64 | 2.1.4 | The test asks for a part of an ECDIS that this suite does not test
+S-64 | 2.2.7 | The test asks for a part of an ECDIS that this suite does not test
+S-64 | 2.2.8 | The test asks for a part of an ECDIS that this suite does not test
+S-64 | 2.3 | The test asks for a part of an ECDIS that this suite does not test
+S-64 | 2.4 | The test asks for a part of an ECDIS that this suite does not test
+S-64 | 2.5 | The test asks for a part of an ECDIS that this suite does not test
+S-64 | 3.3.3.1d | The test asks for a part of an ECDIS that this suite does not test
+S-64 | 3.3.3.2d | The test asks for a part of an ECDIS that this suite does not test
+S-64 | 3.3.3.3d | The test asks for a part of an ECDIS that this suite does not test
+S-64 | 3.6.10c | The test asks for a part of an ECDIS that this suite does not test
+S-64 | 3.7.1a | The test asks for a part of an ECDIS that this suite does not test
+S-64 | 3.7.5 | The test asks for a part of an ECDIS that this suite does not test
+S-64 | 3.7.6 | The test asks for a part of an ECDIS that this suite does not test
+S-64 | 3.8.1 | The test asks for a part of an ECDIS that this suite does not test
+S-64 | 3.8.2 | The test asks for a part of an ECDIS that this suite does not test
+S-64 | 4.1a | The test asks for a part of an ECDIS that this suite does not test
+S-64 | 4.1b | The test asks for a part of an ECDIS that this suite does not test
+S-64 | 4.1c | The test asks for a part of an ECDIS that this suite does not test
+S-64 | 4.1d | The test asks for a part of an ECDIS that this suite does not test
+S-64 | 4.1e | The test asks for a part of an ECDIS that this suite does not test
+S-64 | 4.1f | The test asks for a part of an ECDIS that this suite does not test
+S-64 | 4.2 | The test asks for a part of an ECDIS that this suite does not test
+S-64 | 4.3 | The test asks for a part of an ECDIS that this suite does not test
+S-64 | 4.4b | The test asks for a part of an ECDIS that this suite does not test
+S-64 | 4.4c | The test asks for a part of an ECDIS that this suite does not test
+S-64 | 4.4d | The test asks for a part of an ECDIS that this suite does not test
+S-64 | 4.6.1a | The test asks for a part of an ECDIS that this suite does not test
+S-64 | 4.6.1b | The test asks for a part of an ECDIS that this suite does not test
+S-64 | 4.6.1c | The test asks for a part of an ECDIS that this suite does not test
+S-64 | 4.6.2a | The test asks for a part of an ECDIS that this suite does not test
+S-64 | 4.6.2b | The test asks for a part of an ECDIS that this suite does not test
+S-64 | 4.6.2c | The test asks for a part of an ECDIS that this suite does not test
+S-64 | 4.6.3a | The test asks for a part of an ECDIS that this suite does not test
+S-64 | 4.6.3b | The test asks for a part of an ECDIS that this suite does not test
+S-64 | 4.6.3c | The test asks for a part of an ECDIS that this suite does not test
+S-64 | 4.6.4a | The test asks for a part of an ECDIS that this suite does not test
+S-64 | 4.6.4b | The test asks for a part of an ECDIS that this suite does not test
+S-64 | 4.6.4c | The test asks for a part of an ECDIS that this suite does not test
+S-64 | 4.6.5a | The test asks for a part of an ECDIS that this suite does not test
+S-64 | 4.6.5b | The test asks for a part of an ECDIS that this suite does not test
+S-64 | 4.6.5c | The test asks for a part of an ECDIS that this suite does not test
+S-64 | 4.7.5 | The test asks for a part of an ECDIS that this suite does not test
+S-64 | 4.9.1 | The test asks for a part of an ECDIS that this suite does not test
+S-64 | 5.3 | The test asks for a part of an ECDIS that this suite does not test
+S-64 | 5.4 | The test asks for a part of an ECDIS that this suite does not test
+S-64 | 6.3 | The test asks for a part of an ECDIS that this suite does not test
+S-64 | 6.4 | The test asks for a part of an ECDIS that this suite does not test
+S-64 | 7.3 | The test asks for a part of an ECDIS that this suite does not test
+S-64 | 7.4 | The test asks for a part of an ECDIS that this suite does not test
+S-64 | 4.4a | The words, the units, and the dates of the report
+S-64 | 4.4f | The panel of the tidal stream
+S-64 | 4.4h | The picture and the text on the screen
+S-64 | 4.5a | The radar picture and its targets
+S-64 | 3.6.3 | A recommended track of the primitive area suppresses the line below it
+S-64 | 5.1 | The indication of the dangers near a route
+S-64 | 5.2 | The alerts come from the chart of the largest scale
+S-64 | 6.1 | The indication of an area with a special condition near a route
+S-64 | 7.1 | The planned route has an indication where it crosses the safety contour

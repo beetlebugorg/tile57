@@ -19,7 +19,7 @@ const el = (tag, attrs, ...kids) => {
 const num = (n) => n.toLocaleString("en-US");
 const many = (n, one, more = `${one}s`) => `${num(n)} ${n === 1 ? one : more}`;
 const day = (d) => new Date(`${d}T12:00:00Z`).toLocaleDateString("en-US", { dateStyle: "long", timeZone: "UTC" });
-const RESULT = { fail: ["\u2717", "Fail"], purpose: ["\u2260", "Different on purpose"], untested: ["\u2013", "Not tested"], pass: ["\u2713", "Pass"] };
+const RESULT = { fail: ["\u2717", "Fail"], purpose: ["\u2260", "Different on purpose"], untested: ["\u2013", "Not tested"], apart: ["\u25cb", "Not for a chart engine"], pass: ["\u2713", "Pass"] };
 const ORDER = Object.keys(RESULT);
 const WHY = {
   data: "The test data of this check was not on the computer of the run.",
@@ -138,6 +138,7 @@ function one(id, focus) {
   const r = c.at, k = c.because, subject = data.subjects.find((x) => x.id === r.subject), run = data.runs.at(-1);
   const does = c.result === "pass" ? ["tile57 does what this check asks.", c.partly ? " The test program could not check each value, so this pass is weak." : ""]
     : c.result === "untested" ? [WHY[c.why]]
+    : c.result === "apart" ? ["The check asks for a part of the display system of a ship, such as a route, the radar, or a button of the screen. No chart engine can run it."]
       : k ? [k.text, " ", k.kind === "purpose" ? k.risk : KIND[k.kind]] : ["The cause of this failure is not written yet."];
   const dl = el("dl", { class: "facts" });
   const fact = (name, ...v) => dl.append(el("dt", {}, name), el("dd", {}, ...v));

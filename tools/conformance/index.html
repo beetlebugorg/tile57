@@ -20,6 +20,7 @@
 <p class="lead">{{lead}}</p>
 {{totalbar}}
 <div class="counts big">{{totals}}</div>
+{{apart}}
 <p>{{run}}</p>
 <p class="warn"><b>Not for navigation.</b> tile57 is in development, and the list below shows faults that can put a ship in danger. The checks are our own tests. They are not a certification by the IHO, the organization that writes the standards of electronic charts.</p>
 
@@ -70,6 +71,7 @@
 <dt><span class="st fail"><span aria-hidden="true">&#10007;</span> Fail</span></dt><dd>tile57 does something else, or the test program cannot see what tile57 does. The page of the check says which one, when it is known.</dd>
 <dt><span class="st purpose"><span aria-hidden="true">&#8800;</span> Different on purpose</span></dt><dd>tile57 does something else because the project decided so.</dd>
 <dt><span class="st untested"><span aria-hidden="true">&#8211;</span> Not tested</span></dt><dd>The check did not run. This is not a pass.</dd>
+<dt><span class="st apart"><span aria-hidden="true">&#9675;</span> Not for a chart engine</span></dt><dd>The check asks for a part of the display system of a ship, such as a route or the radar. It is not in the count.</dd>
 </dl>
 <p>The test suite is private, so these pages show only its results. The data is one file with a written format: <a href="results.json">results.json</a>, <a href="https://github.com/beetlebugorg/tile57/blob/main/tools/spec-page.tcl">format</a>.</p>
 </section>
