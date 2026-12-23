@@ -785,6 +785,16 @@ fn depthAttr(ad: adapter.Adapted, name: []const u8) ?f64 {
     return if (std.math.isFinite(v)) v else null;
 }
 
+/// `ctx` for the tiles. The rules use the radar setting only for the display plane, so
+/// the tiles get the plane of each mark with the radar on, and a renderer orders the
+/// marks by it only when the mariner has a radar picture (render.paint.key).
+fn bake(ctx: Context) Context {
+    var out = ctx;
+    out.radar_overlay = true;
+    out.shared_edges = false;
+    return out;
+}
+
 /// Run the rules one time for each outcome of each danger, in one pass. The
 /// settings of a run are on the side of the depths of the feature that gives
 /// the outcome, so the rules make each choice and this code makes none.
@@ -828,7 +838,7 @@ fn runDangers(arena: std.mem.Allocator, cell: *const s57.Cell, adapted: []const 
     var ctx = Ctx{ .adapted = runs.items, .results = results, .arena = arena, .cell = cell, .feat_to_adapted = feat_to_adapted, .settings = settings.items, .by_edge = by_edge.items };
     g_ctx = &ctx;
     defer g_ctx = null;
-    const cctx = (Context{ .shared_edges = false }).toC();
+    const cctx = bake(.{}).toC();
     _ = tg_portray_run(rules_dir.ptr, rules_dir.len, &cctx);
 
     // The runs of a feature follow each other in the order of the loops above.
@@ -910,7 +920,7 @@ fn zonesForEachContour(arena: std.mem.Allocator, adapted: []const adapter.Adapte
 /// dedup / three-variant machinery is identical, only the adaptation source differs.
 pub fn portrayCellVariantsAdapted(arena: std.mem.Allocator, cell: *const s57.Cell, all: []const adapter.Adapted, rules_dir: []const u8) !CellPortrayal {
     const adapted = try zonesForEachContour(arena, all);
-    const base = try runAdapted(arena, cell, adapted, rules_dir, .{ .shared_edges = false });
+    const base = try runAdapted(arena, cell, adapted, rules_dir, bake(.{}));
 
     // Partition the adapted features by the variant they can contribute. "Surface"
     // → the plain-boundary variant; "Point" → the simplified-symbol variant
@@ -939,15 +949,15 @@ pub fn portrayCellVariantsAdapted(arena: std.mem.Allocator, cell: *const s57.Cel
 
     var cp = CellPortrayal{ .base = base, .dangers = try runDangers(arena, cell, adapted, rules_dir) };
     if (areas.items.len > 0)
-        cp.plain = runAdapted(arena, cell, areas.items, rules_dir, .{ .plain_boundaries = true, .shared_edges = false }) catch null;
+        cp.plain = runAdapted(arena, cell, areas.items, rules_dir, bake(.{ .plain_boundaries = true })) catch null;
     if (points_len > 0) {
-        if (runAdapted(arena, cell, points.items, rules_dir, .{ .simplified_symbols = true, .shared_edges = false })) |streams| {
+        if (runAdapted(arena, cell, points.items, rules_dir, bake(.{ .simplified_symbols = true }))) |streams| {
             for (points.items[points_len..]) |ad| streams[ad.feature_index] = null;
             cp.simplified = streams;
         } else |_| {}
     }
     if (lights.items.len > 0)
-        cp.lights = runAdapted(arena, cell, lights.items, rules_dir, .{ .full_light_lines = true, .shared_edges = false }) catch null;
+        cp.lights = runAdapted(arena, cell, lights.items, rules_dir, bake(.{ .full_light_lines = true })) catch null;
     // One pass per language the chart states. The catalogue compares
     // featureName.language against PreferredLanguage, so each pass picks that
     // language's name and leaves every other instruction as it was.
@@ -960,7 +970,7 @@ pub fn portrayCellVariantsAdapted(arena: std.mem.Allocator, cell: *const s57.Cel
             @memcpy(buf[0..lang.len], lang);
             buf[lang.len] = 0;
             const z: [:0]const u8 = buf[0..lang.len :0];
-            const st = runAdapted(arena, cell, adapted, rules_dir, .{ .preferred_language = z, .shared_edges = false }) catch continue;
+            const st = runAdapted(arena, cell, adapted, rules_dir, bake(.{ .preferred_language = z })) catch continue;
             try passes.append(arena, .{ .lang = lang, .streams = st });
         }
         cp.national = passes.items;
