@@ -201,16 +201,13 @@ test "golden Part-9 stream: FFPT-bearing named structure does not fall to QUESMR
     try std.testing.expect(!has(streams[0], "QUESMRK1"));
 }
 
-test "golden Part-9 stream: TidalStreamFloodEbb ebb (CAT_TS=2) renders via the rule override, not QUESMRK1" {
+test "golden Part-9 stream: TidalStreamFloodEbb ebb (CAT_TS=2) renders its arrow, not QUESMRK1" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
 
-    // TS_FEB (objl 160) point, ebb category (CAT_TS=2). The vendored TidalStreamFloodEbb rule's
-    // ebb branch has an upstream typo (`feature..orientationValue`, a stray `..`) that concatenates
-    // the feature table -> crash -> QUESMRK1. rules_embed ships a comptime-corrected copy that
-    // shadows the vendored source by name (the submodule stays pristine). The tidal-stream arrows
-    // only draw in the SimplifiedSymbols pass, so portray with that context on.
+    // TS_FEB (objl 160) point, ebb category (CAT_TS=2). The arrow draws with the paper symbols
+    // and with the simplified symbols.
     const attrs = [_]s57.Attr{
         .{ .code = 188, .value = "2" }, // CAT_TS -> categoryOfTidalStream = 2 (ebb)
         .{ .code = s57.ATTR_ORIENT, .value = "195" }, // ORIENT -> orientationValue
@@ -231,11 +228,12 @@ test "golden Part-9 stream: TidalStreamFloodEbb ebb (CAT_TS=2) renders via the r
     defer cell.arena.deinit();
 
     portray.setQuiet(true);
-    const streams = try portray.portrayCellWith(a, &cell, "", .{ .simplified_symbols = true });
-    try std.testing.expectEqual(@as(usize, 1), streams.len);
-    // The ebb branch drew its arrow and did NOT fall to the "?" default (pre-override: QUESMRK1).
-    try std.testing.expect(has(streams[0], "PointInstruction:EBBSTR01"));
-    try std.testing.expect(!has(streams[0], "QUESMRK1"));
+    for ([_]bool{ false, true }) |simplified| {
+        const streams = try portray.portrayCellWith(a, &cell, "", .{ .simplified_symbols = simplified });
+        try std.testing.expectEqual(@as(usize, 1), streams.len);
+        try std.testing.expect(has(streams[0], "PointInstruction:EBBSTR01"));
+        try std.testing.expect(!has(streams[0], "QUESMRK1"));
+    }
 }
 
 test "golden Part-9 stream: SWPARE routes to HighConfidenceDepthArea (renamed from SweptArea), renders SWPARE51 not QUESMRK1" {

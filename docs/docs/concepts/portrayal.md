@@ -4,7 +4,7 @@ Portrayal is the step that decides how to draw each feature: its symbol, its col
 
 ## The S-101 Portrayal Catalogue
 
-The catalogue is a set of Lua rule files, SVG symbols, line styles, area fills, and a color profile. The IHO publishes it with S-101. The build of tile57 embeds the catalogue from `vendor/S-101_Portrayal-Catalogue`, and runs the rules in embedded Lua 5.4.
+The catalogue is a set of Lua rule files, SVG symbols, line styles, area fills, and a color profile. The IHO publishes it with S-101. The build of tile57 embeds the release 2.1.0 of the catalogue from `vendor/S-101_Portrayal-Catalogue`, and runs the rules with no change in embedded Lua 5.4.
 
 For each feature, a rule writes portrayal instructions. `tile57 explore` shows them:
 
