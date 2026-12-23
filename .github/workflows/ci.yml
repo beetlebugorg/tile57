@@ -1,87 +1,49 @@
 name: CI
 
+# A timing experiment for the lander, on a park/ branch only: each check
+# of a full land with a cold cache, as the lander runs it today, and the
+# variants to compare. Started by hand: gh workflow run ci.yml --ref BRANCH.
 on:
-  # push only on main; PR branches are covered by pull_request. Scoping push this
-  # way avoids the double run (a push to a branch with an open PR otherwise fires
-  # both events).
-  push:
-    branches: [main]
-  pull_request:
-  # The workflow Land starts it: a push of its token starts no workflow.
   workflow_dispatch:
 
-# libtile57 (the static lib linked into chartplotter's CGO binary) and the tile57
-# CLI are built with Zig 0.17. The nested submodules carry the IHO S-101 catalogues
-# that are embedded at build time, so checkout must be recursive.
-#
-# chartplotter cross-compiles its CGO binary against this engine with `zig cc` for
-# linux + windows, amd64/arm64 (see chartplotter's release/xbuild). A default
-# `zig build` builds BOTH libtile57.a and the `tile57` CLI exe, so the whole engine
-# — not just the lib — has to compile for every one of those targets. The
-# cross-compile matrix guards that here, in the engine repo, instead of only
-# surfacing downstream when chartplotter tags a release.
 jobs:
-  build-test:
+  time:
+    name: ${{ matrix.name }}
     runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          submodules: recursive
-      - name: Install Zig
-        uses: mlugg/setup-zig@v2
-        with:
-          version: 0.17.1
-      - name: Format check
-        run: zig fmt --check src/ tools/ build.zig
-      # Debug keeps the tests' safety checks. The matrix below covers the fast mode.
-      - name: Build and test
-        run: zig build install test
-      # The full-engine wasm reactor (docs.yml ships it as the live demo).
-      - name: Build wasm engine
-        run: zig build wasm-engine
-      # The Go bindings link the zig-out/lib/libtile57.a of the build above.
-      - name: Install Go
-        uses: actions/setup-go@v6
-        with:
-          go-version-file: bindings/go/go.mod
-      - name: Go tests
-        run: cd bindings/go && go test ./...
-
-  # The safe mode keeps the safety checks with optimization on, so the parser
-  # fuzz loops in the tests run with bounds and overflow checks at speed.
-  test-safe:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          submodules: recursive
-      - name: Install Zig
-        uses: mlugg/setup-zig@v2
-        with:
-          version: 0.17.1
-      - name: Test in the safe mode
-        run: zig build test -Doptimize=safe
-
-  cross-compile:
-    runs-on: ubuntu-latest
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
-        target:
-          - x86_64-linux-gnu
-          - aarch64-linux-gnu
-          - x86_64-windows-gnu
-          - aarch64-windows-gnu
+        include:
+          - name: cross-fast-now
+            run: for t in x86_64-linux-gnu aarch64-linux-gnu x86_64-windows-gnu aarch64-windows-gnu; do zig build -Dtarget=$t -Doptimize=fast --prefix .land-cross/$t || exit 1; done
+          - name: cross-debug
+            run: for t in x86_64-linux-gnu aarch64-linux-gnu x86_64-windows-gnu aarch64-windows-gnu; do zig build -Dtarget=$t -Doptimize=debug --prefix .land-cross/$t || exit 1; done
+          - name: symbology-safe-now
+            run: zig build symbology -Dsymbology-headless=true -- --headless --test tools/symbology/test
+          - name: symbology-debug
+            run: zig build symbology -Dsymbology-headless=true -Dsymbology-release=debug -- --headless --test tools/symbology/test
+          - name: symbology-web-now
+            run: zig build symbology-web && node tools/symbology/test/web-smoke.mjs zig-out/symbology-web
+          - name: test-cold-then-warm
+            run: |
+              s=$(date +%s); zig build install test; echo "cold: $(( $(date +%s) - s )) s" | tee -a "$GITHUB_STEP_SUMMARY"
+              s=$(date +%s); zig build install test; echo "warm, same tree: $(( $(date +%s) - s )) s" | tee -a "$GITHUB_STEP_SUMMARY"
     steps:
       - uses: actions/checkout@v7
         with:
           submodules: recursive
-      - name: Install Zig
-        uses: mlugg/setup-zig@v2
+      - uses: mlugg/setup-zig@v2
         with:
           version: 0.17.1
-      # Builds libtile57.a + the tile57 CLI exe for the target. This is exactly
-      # what chartplotter's `xbuild` invokes per target before linking the Go
-      # binary, so a green matrix means the downstream cross-build will link.
-      - name: Cross-compile ${{ matrix.target }}
-        run: zig build -Dtarget=${{ matrix.target }} -Doptimize=fast
+          use-cache: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26
+      - name: Install tclsh
+        run: command -v tclsh > /dev/null || { sudo apt-get update -qq; sudo apt-get install -y -qq tcl > /dev/null; }
+      - name: ${{ matrix.name }}
+        run: |
+          start=$(date +%s)
+          ${{ matrix.run }}
+          echo "${{ matrix.name }}: $(( $(date +%s) - start )) s on $(nproc) cores" | tee -a "$GITHUB_STEP_SUMMARY"

@@ -1146,7 +1146,10 @@ pub fn build(b: *std.Build) void {
     // never names the dependency. The child build shares the cache of this
     // build.
     {
-        const sym = b.addSystemCommand(&.{ b.graph.zig_exe, "build", "run", "--release=safe" });
+        const sym = b.addSystemCommand(&.{ b.graph.zig_exe, "build", "run" });
+        // The optimize mode of the view: safe, fast, or small, or debug.
+        const mode = b.option([]const u8, "symbology-release", "The optimize mode of the symbology view: safe (default), fast, small, or debug") orelse "safe";
+        if (!std.mem.eql(u8, mode, "debug")) sym.addArg(b.fmt("--release={s}", .{mode}));
         sym.setCwd(b.path("tools/symbology"));
         // The packages of the child go to zig-pkg/ at the repo root, as for
         // the spec runner.
