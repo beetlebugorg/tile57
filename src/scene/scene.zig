@@ -2356,6 +2356,7 @@ fn processFeatureParsed(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize,
                 try surf.fillArea(token, rparts, dr);
                 try surf.endFeature();
             };
+            if (has_area and !opts.suppress_patterns) try surf.shallowPattern(&fmeta, dr, rparts);
             if (has_area and !opts.suppress_patterns) for (p.patterns, 0..) |pat, i| {
                 try surf.beginFeature(&painted(fmeta, if (i < p.pattern_paints.len) p.pattern_paints[i] else null));
                 try surf.fillPattern(pat, rparts);

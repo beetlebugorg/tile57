@@ -30,6 +30,7 @@ Start from [`tile57_mariner_defaults`](https://beetlebug.org/tile57/reference/ti
 | `ignore_scamin`, `scamin_filter_gate` | Debug switches of the SCAMIN gate. They are not S-52 settings. |
 | `size_scale`, `text_size_scale`, `sounding_size_scale` | Size factors. 0 in the last two means 1.0. |
 | `viewing_groups_off`, `viewing_groups_off_len` | The viewing groups that the mariner turned off (S-52 section 14.5). |
+| `shallow_pattern` | The pattern `DIAMOND1` on water that is not deeper than the safety contour (S-52 PresLib 10.5.7). Off by default. |
 | `show_overscale` | The overscale hatch (S-52 section 10.1.10). |
 | `soundings` | 0 follows the display category, 1 always shows soundings, and 2 always hides them. |
 | `device_scale` | The device pixels for each reference pixel of the surface outputs. 0 means 1.0. |

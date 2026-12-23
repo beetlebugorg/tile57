@@ -885,3 +885,17 @@ test "the fill of shallow water is under a zone" {
     const zone = rec.find("EXEZNE", .line, "") orelse return error.NoZone;
     try testing.expect(zone > water);
 }
+
+test "the shallow water pattern shows when the mariner turns it on" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    for ([_]bool{ false, true }) |on| {
+        const rec = try drawnOnShallowWater(arena.allocator(), .{ .shallow_pattern = on });
+        const water = rec.find("DEPARE", .fill, "") orelse return error.NoFill;
+        const pattern = rec.find("DEPARE", .pattern, "DIAMOND1");
+        try testing.expectEqual(on, pattern != null);
+        // S-101 SEABED01: the pattern has priority 9, and the fill keeps 3.
+        try testing.expectEqual(@as(i32, 3), rec.list.items[water].priority);
+        if (pattern) |i| try testing.expectEqual(@as(i32, 9), rec.list.items[i].priority);
+    }
+}

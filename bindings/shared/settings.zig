@@ -76,6 +76,8 @@ pub fn parse(a: std.mem.Allocator, json: []const u8) Settings {
     m.show_meta_bounds = getBool(o, "show_meta_bounds", m.show_meta_bounds);
     m.show_isolated_dangers_shallow = getBool(o, "show_isolated_dangers_shallow", m.show_isolated_dangers_shallow);
 
+    m.shallow_pattern = getBool(o, "shallow_pattern", m.shallow_pattern);
+
     m.simplified_points = getBool(o, "simplified_points", m.simplified_points);
     m.show_full_sector_lines = getBool(o, "show_full_sector_lines", m.show_full_sector_lines);
 

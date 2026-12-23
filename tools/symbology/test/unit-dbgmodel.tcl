@@ -117,9 +117,9 @@ test dbg-the-tag-of-a-name {
 test dbg-hidden-by-the-category {
     # The engine tests the category that shows first, so a depth area hides
     # with Base only.
-    set rows [dbg::model rows $unit::shallow {display_base 1 display_other 0}]
+    set rows [dbg::model rows $unit::shallow {shallow_pattern 1 display_base 1 display_other 0}]
     equal [unit::column $rows hidden] {{} {}}
-    set rows [dbg::model rows $unit::shallow {display_base 0 display_other 1}]
+    set rows [dbg::model rows $unit::shallow {shallow_pattern 1 display_base 0 display_other 1}]
     equal [unit::column $rows hidden] [lrepeat 2 "Hidden: the Base display is off."]
     set rows [dbg::model rows $unit::sector {display_standard 0}]
     equal [lindex [unit::column $rows hidden] 0] "Hidden: the Standard display is off."
@@ -149,6 +149,8 @@ test dbg-hidden-soundings-and-meta-objects {
 # Each row has the category of its own group. A selector (9xxxx) does not
 # depend on the category.
 test dbg-hidden-by-the-group-of-the-row {
+    equal [unit::column [dbg::model rows $unit::shallow] hidden] {{} {Hidden: the shallow water pattern is off.}}
+    equal [unit::column [dbg::model rows $unit::shallow {shallow_pattern 1}] hidden] {{} {}}
     set f [unit::feature LNDARE LandArea "ViewingGroup:12010;PointInstruction:A;ViewingGroup:32010;PointInstruction:B" \
         {{symbol A {} 1} {symbol B {} 3}} {}]
     equal [unit::column [dbg::model rows $f] hidden] {{} {Hidden: the Other display is off.}}
