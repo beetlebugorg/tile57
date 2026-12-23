@@ -261,7 +261,10 @@ pub fn run(io: std.Io, a: std.mem.Allocator, args: []const [:0]const u8, output:
         const v = view.?;
         var rd = try engine.pmtiles.Reader.init(a, data);
         defer rd.deinit();
-        var vt = engine.scene.ViewTiles.init(v.lon, v.lat, v.zoom, size_w, size_h, ps.px_per_tile);
+        // Past the deepest zoom of the archive, the deepest tiles draw larger.
+        const level = chart.Chart.ViewLevel.of(v.zoom, rd.header.max_zoom);
+        ps.setStretch(level.stretch);
+        var vt = engine.scene.ViewTiles.initAt(v.lon, v.lat, level.z, size_w, size_h, ps.px_per_tile * level.stretch);
         const surf = ps.asSurface();
         try surf.beginScene(vt.z);
         const is_mlt = rd.header.tile_type == .mlt;
