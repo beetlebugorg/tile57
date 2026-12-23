@@ -1498,14 +1498,13 @@ pub fn adaptCell(a: std.mem.Allocator, cell: *const s57.Cell) ![]Adapted {
             if (cm.len > 0) try attrs.append(a, .{ .name = "categoryOfDolphin", .value = cm });
         }
 
-        // Two kinds of MORFAC are a category of another class (S-65 §4.6.7.1). S-65
-        // gives a chain the category 9, a cable that joins the parts of a mooring
-        // structure. The S-101 DCEG has 6, a mooring cable, for a chain that holds a
-        // vessel or a buoy. S-52 draws a chain as the rule draws 6: in the category
-        // Standard. With 9 it is a power cable, in the category Other.
+        // Two kinds of MORFAC are a category of another class (S-65 §4.6.7.1). A chain
+        // is a junction cable (9), which draws as a cable in the category Other. S-52
+        // draws it in the category Standard, as the rule draws a mooring cable (6). The
+        // owner decided for S-65.
         if (f.objl == s57.OBJL_MORFAC) {
             if (std.mem.eql(u8, code, "ShorelineConstruction")) try attrs.append(a, .{ .name = "categoryOfShorelineConstruction", .value = "23" });
-            if (std.mem.eql(u8, code, "CableSubmarine")) try attrs.append(a, .{ .name = "categoryOfCable", .value = "6" });
+            if (std.mem.eql(u8, code, "CableSubmarine")) try attrs.append(a, .{ .name = "categoryOfCable", .value = "9" });
         }
         // Mangroves are an obstruction of the category 23 (S-65 §4.7.11).
         if (f.objl == OBJL_VEGATN and std.mem.eql(u8, code, "Obstruction"))
