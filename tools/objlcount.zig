@@ -8,12 +8,12 @@ const common = @import("common.zig");
 pub fn run(io: std.Io, a: std.mem.Allocator, args: []const [:0]const u8) !void {
     if (args.len < 4) {
         std.debug.print("usage: tile57 objlcount <file.000> <objl> [prim]\n", .{});
-        return;
+        std.process.exit(2);
     }
     const path = args[2];
     const want_objl = std.fmt.parseInt(u16, args[3], 10) catch {
         std.debug.print("error: objl must be an integer\n", .{});
-        return;
+        std.process.exit(2);
     };
     const want_prim: ?u8 = if (args.len >= 5) (std.fmt.parseInt(u8, args[4], 10) catch null) else null;
     var cell = (common.openChart(io, a, std.Io.Dir.cwd(), path, true) catch |e| common.fail(path, e)).cell;

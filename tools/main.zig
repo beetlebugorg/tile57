@@ -184,7 +184,11 @@ pub fn main(init: std.process.Init) !void {
         return;
     }
 
-    common.printUsage();
+    if (std.mem.eql(u8, sub, "help") or std.mem.eql(u8, sub, "--help") or std.mem.eql(u8, sub, "-h")) {
+        common.printUsage();
+        return;
+    }
+    common.usageErrFmt("unknown command \"{s}\"", .{sub});
 }
 
 test {

@@ -4,7 +4,7 @@ const engine = @import("engine");
 pub fn run(io: std.Io, a: std.mem.Allocator, args: []const [:0]const u8) !void {
     if (args.len < 3) {
         std.debug.print("usage: tile57 inspect <file.pmtiles> [z x y]\n", .{});
-        return;
+        std.process.exit(2);
     }
     const path = args[2];
     const data = try std.Io.Dir.cwd().readFileAlloc(io, path, a, .unlimited);

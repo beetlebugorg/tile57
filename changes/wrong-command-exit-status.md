@@ -1,0 +1,2 @@
+<!-- area: Fixes -->
+- **A command that fails ends with an error status.** `tile57 bake` with no input, an unknown command, a flag with no value, and a file that does not open all printed an error and ended with the status 0, so a script went on as if the command worked. Now a wrong command line ends with 2 and a failed command with 1. The error is one line with a pointer to `tile57 help`, where the usage of each command, about 60 lines, came after it before.

@@ -5,7 +5,7 @@ const common = @import("common.zig");
 pub fn run(io: std.Io, a: std.mem.Allocator, args: []const [:0]const u8) !void {
     if (args.len < 3) {
         std.debug.print("usage: tile57 cell <file.000>\n", .{});
-        return;
+        std.process.exit(2);
     }
     const path = args[2];
     const data = std.Io.Dir.cwd().readFileAlloc(io, path, a, .unlimited) catch |e| common.fail(path, e);

@@ -8,7 +8,7 @@ pub fn run(io: std.Io, a: std.mem.Allocator, args: []const [:0]const u8) !void {
     // GeoJSON feature query (the tile57_chart_features ABI).
     if (args.len < 4) {
         std.debug.print("usage: tile57 features <cell.000 | ENC_ROOT> <ACR[,ACR...]>\n", .{});
-        return;
+        std.process.exit(2);
     }
     engine.portray.setQuiet(true);
     const c = chart.Chart.openPath(args[2], null, false) catch |e| common.fail(args[2], e);

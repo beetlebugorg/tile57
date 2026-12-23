@@ -306,13 +306,13 @@ pub fn run(io: std.Io, a: std.mem.Allocator, args: []const [:0]const u8) !void {
     // partition to <out-dir>/partition.tpart — the sidecar a runtime open loads to skip the build.
     const src = (compose.ComposeSource.openFiles(io, a, archive_paths.items, null) catch |err| {
         std.debug.print("error: open compose source failed ({s})\n", .{@errorName(err)});
-        return;
+        std.process.exit(1);
     }) orelse return usageErr("no coverage-carrying archives (nothing to compose)");
     defer src.deinit();
 
     const part_bytes = src.serializePartition(a) catch |err| {
         std.debug.print("error: partition serialization failed ({s})\n", .{@errorName(err)});
-        return;
+        std.process.exit(1);
     };
     const part_path = try std.fs.path.join(a, &.{ out_dir, "partition.tpart" });
     try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = part_path, .data = part_bytes });
@@ -436,13 +436,13 @@ fn bakeSheets(io: std.Io, a: std.mem.Allocator, sheets: []const []const u8, out_
     }
     const src = (compose.ComposeSource.openRasters(gpa, archives.items, null) catch |e| {
         std.debug.print("error: open raster compositor failed ({s})\n", .{@errorName(e)});
-        return;
+        std.process.exit(1);
     }) orelse return usageErr("no sheet carries a compilation scale and a border polygon");
     defer src.deinit();
 
     const part_bytes = src.serializePartition(a) catch |e| {
         std.debug.print("error: partition serialization failed ({s})\n", .{@errorName(e)});
-        return;
+        std.process.exit(1);
     };
     const part_path = try std.fs.path.join(a, &.{ out_dir, "partition.tpart" });
     try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = part_path, .data = part_bytes });

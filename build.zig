@@ -1187,6 +1187,22 @@ pub fn build(b: *std.Build) void {
     // The CLI's own tests. Only the executable references tools/*.zig, and an
     // executable does not collect tests, so this step runs them.
     test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = bake_mod })).step);
+    // A wrong command line ends with the status 2, so that a script sees
+    // it, and help ends with 0.
+    for ([_]struct { []const []const u8, u8, []const u8 }{
+        .{ &.{"nosuch"}, 2, "error: unknown command" },
+        .{ &.{"bake"}, 2, "error: missing" },
+        .{ &.{ "bake", "x.000", "-j" }, 2, "error: missing value for -j" },
+        .{ &.{"png"}, 2, "usage: tile57 png" },
+        .{ &.{"help"}, 0, "usage:" },
+        .{ &.{}, 0, "usage:" },
+    }) |c| {
+        const run = b.addRunArtifact(bake);
+        run.addArgs(c[0]);
+        run.expectExitCode(c[1]);
+        run.expectStdErrMatch(c[2]);
+        test_step.dependOn(&run.step);
+    }
     // The sprite module (SDF glyph atlas lives here): needs the C glue
     // (stb_truetype/nanosvg) + libc + render.
     const sprite_test = addPkgTest(b, test_step, "src/sprite/sprite.zig", target, optimize, &.{

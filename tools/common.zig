@@ -47,8 +47,7 @@ pub const Flags = struct {
     pub fn val(f: *Flags, flag: []const u8) ?[]const u8 {
         f.i += 1;
         if (f.i >= f.args.len) {
-            std.debug.print("error: missing value for {s}\n\n", .{flag});
-            printUsage();
+            usageErrFmt("missing value for {s}", .{flag});
             return null;
         }
         return f.args[f.i];
@@ -56,8 +55,7 @@ pub const Flags = struct {
     pub fn int(f: *Flags, comptime T: type, flag: []const u8) ?T {
         const v = f.val(flag) orelse return null;
         return std.fmt.parseInt(T, v, 10) catch {
-            std.debug.print("error: {s} must be an integer\n\n", .{flag});
-            printUsage();
+            usageErrFmt("{s} must be an integer", .{flag});
             return null;
         };
     }
@@ -116,8 +114,7 @@ pub fn marinerFlag(f: *Flags, arg: []const u8, m: anytype, palette: *?[]const u8
 fn metres(f: *Flags, flag: []const u8) ?f64 {
     const v = f.val(flag) orelse return null;
     return std.fmt.parseFloat(f64, v) catch {
-        std.debug.print("error: {s} needs metres\n\n", .{flag});
-        printUsage();
+        usageErrFmt("{s} needs metres", .{flag});
         return null;
     };
 }
@@ -222,10 +219,19 @@ pub fn openChart(io: std.Io, a: std.mem.Allocator, dir: std.Io.Dir, path: []cons
     return o;
 }
 
+/// Prints one line for a wrong command line, and the way to the help,
+/// and ends the program with the status 2. A script that calls tile57
+/// must see that the command did not run.
 pub fn usageErr(msg: []const u8) void {
-    std.debug.print("error: {s}\n\n", .{msg});
-    printUsage();
+    usageErrFmt("{s}", .{msg});
 }
+
+pub fn usageErrFmt(comptime fmt: []const u8, args: anytype) void {
+    std.debug.print("error: " ++ fmt ++ "\n" ++ help_hint, args);
+    std.process.exit(2);
+}
+
+pub const help_hint = "Run \"tile57 help\" for the commands and their flags.\n";
 
 pub fn printUsage() void {
     std.debug.print(

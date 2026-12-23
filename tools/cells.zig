@@ -8,7 +8,7 @@ pub fn run(io: std.Io, a: std.mem.Allocator, args: []const [:0]const u8) !void {
     // Per-cell metadata JSON (the tile57_chart_cells ABI).
     if (args.len < 3) {
         std.debug.print("usage: tile57 cells <cell.000 | ENC_ROOT>\n", .{});
-        return;
+        std.process.exit(2);
     }
     engine.portray.setQuiet(true);
     const c = chart.Chart.openPath(args[2], null, false) catch |e| common.fail(args[2], e);

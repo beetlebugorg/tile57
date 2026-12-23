@@ -11,7 +11,7 @@ const std = @import("std");
 pub fn run(io: std.Io, a: std.mem.Allocator, args: []const [:0]const u8) !void {
     if (args.len < 3) {
         std.debug.print("usage: tile57 fcattrs <FeatureCatalogue.xml> [> catalog.zig]\n", .{});
-        return;
+        std.process.exit(2);
     }
     const xml = try std.Io.Dir.cwd().readFileAlloc(io, args[2], a, .unlimited);
 

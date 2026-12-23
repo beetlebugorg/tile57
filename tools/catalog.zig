@@ -5,12 +5,12 @@ pub fn run(io: std.Io, a: std.mem.Allocator, args: []const [:0]const u8) !void {
     // Exchange-set catalogue JSON (the tile57_catalog_entries ABI).
     if (args.len < 3) {
         std.debug.print("usage: tile57 catalog <CATALOG.031>\n", .{});
-        return;
+        std.process.exit(2);
     }
     const data = try std.Io.Dir.cwd().readFileAlloc(io, args[2], a, .unlimited);
     const entries = engine.s57.parseCatalog(a, data) orelse {
         std.debug.print("parse error\n", .{});
-        return;
+        std.process.exit(1);
     };
     var out = std.ArrayList(u8).empty;
     try out.append(a, '[');
