@@ -12,6 +12,9 @@ const resolve = @import("resolve.zig");
 /// point are in reach of it, and no others.
 pub const MAX_PX = 64;
 
+/// The cells with no water that `reach` goes over, as two areas can leave a gap.
+const GAP = 1;
+
 const SIDE = 2 * MAX_PX + 1;
 const Mask = std.StaticBitSet(SIDE * SIDE);
 
@@ -45,20 +48,34 @@ pub const WaterSurface = struct {
 
     /// Fills `out` with the pixels of water from the point to the first cell that
     /// is no water, at most `max_px`. The first direction is `bearing`, in degrees
-    /// from north, and the others follow clockwise around the whole circle.
+    /// from north, and the others follow clockwise around the whole circle. A gap
+    /// between two areas does not end the water, and land always does.
     pub fn reach(self: *const WaterSurface, max_px: f64, bearing: f64, out: []f32) void {
         const most = std.math.clamp(max_px, 0, MAX_PX);
         for (out, 0..) |*o, i| {
             const a = std.math.degreesToRadians(bearing + 360 * @as(f64, @floatFromInt(i)) / @as(f64, @floatFromInt(out.len)));
+            var far: f64 = 0;
             var r: f64 = 0;
-            while (r < most) : (r += 1) {
+            while (r < most and r <= far + GAP) : (r += 1) {
                 const col: usize = @intFromFloat(@round(MAX_PX + r * @sin(a)));
                 const row: usize = @intFromFloat(@round(MAX_PX - r * @cos(a)));
                 const cell = row * SIDE + col;
-                if (!self.water.isSet(cell) or self.land.isSet(cell)) break;
+                if (self.land.isSet(cell)) break;
+                if (self.isWater(cell)) far = r + 1;
             }
-            o.* = @floatCast(@min(r, most));
+            o.* = @floatCast(@min(far, most));
         }
+    }
+
+    /// The cell has water, or lies in a gap of one cell between two areas of water.
+    /// The tile rounds each area by itself, so two areas with one border can leave
+    /// such a gap. It has water on two opposite sides. The cell is not at the rim.
+    fn isWater(self: *const WaterSurface, cell: usize) bool {
+        if (self.water.isSet(cell)) return true;
+        for ([_]usize{ 1, SIDE - 1, SIDE, SIDE + 1 }) |step| {
+            if (self.water.isSet(cell - step) and self.water.isSet(cell + step)) return true;
+        }
+        return false;
     }
 
     /// Adds the cells with their middle in the rings, by the even-odd rule.
@@ -160,4 +177,24 @@ test "the water ends at the land, at a hole, and at the edge of the chart" {
     s.paint(&s.land, &.{&land});
     s.reach(50, 0, &out);
     try std.testing.expectEqualSlices(f32, &.{ 0, 0, 0, 0 }, &out);
+}
+
+test "a gap between two areas with one border does not end the water" {
+    var s: WaterSurface = .{ .qx = 0, .qy = 0, .scale = .all, .units_per_px = 16 };
+    const far = 100 * 16;
+    // Two areas with a gap from 19.75 to 20.25 px north, so one row of cells is empty.
+    const south = [_]rs.TilePoint{ .{ .x = -far, .y = -20 * 16 + 4 }, .{ .x = far, .y = -20 * 16 + 4 }, .{ .x = far, .y = far }, .{ .x = -far, .y = far } };
+    const north = [_]rs.TilePoint{ .{ .x = -far, .y = -far }, .{ .x = far, .y = -far }, .{ .x = far, .y = -20 * 16 - 4 }, .{ .x = -far, .y = -20 * 16 - 4 } };
+    s.paint(&s.water, &.{&south});
+    s.paint(&s.water, &.{&north});
+    // A flat direction stays in the row for some cells, and goes on too.
+    var out: [48]f32 = undefined;
+    s.reach(50, 0, &out);
+    for (out) |px| try std.testing.expectEqual(@as(f32, 50), px);
+    // The same row as land is a shore.
+    const land = [_]rs.TilePoint{ .{ .x = -far, .y = -20 * 16 - 4 }, .{ .x = far, .y = -20 * 16 - 4 }, .{ .x = far, .y = -20 * 16 + 4 }, .{ .x = -far, .y = -20 * 16 + 4 } };
+    s.paint(&s.land, &.{&land});
+    s.reach(50, 0, &out);
+    try std.testing.expectEqual(@as(f32, 20), out[0]);
+    try std.testing.expectEqual(@as(f32, 50), out[24]);
 }
