@@ -1,13 +1,13 @@
 const std = @import("std");
 const engine = @import("engine");
 
-// Thin gaps between neighbours: walk every tile, and cut the areas of the skin of
-// the earth (depth, dredged, land, not surveyed) with one scan line for each
-// display pixel. These areas cover the ground one time, so a gap or an overlap
-// of less than MAX units between two of them comes from the way the tile was
-// made, and not from the chart.
+// Thin gaps between neighbours: walk every tile, and cut the areas of group 1 of
+// S-57 (the skin of the earth) with one scan line for each display pixel. These
+// areas cover the ground one time, so a gap or an overlap of less than MAX units
+// between two of them comes from the way the tile was made, and not from the
+// chart. The low zooms have a gap too where the bake drops a very small area.
 const MAX = 24.0;
-const SKIN = [_][]const u8{ "DEPARE", "DRGARE", "LNDARE", "UNSARE" };
+const SKIN = [_][]const u8{ "DEPARE", "DRGARE", "FLODOC", "HULKES", "LNDARE", "PONTON", "UNSARE" };
 
 const Sum = struct { tiles: usize = 0, points: usize = 0, gaps: usize = 0, gap_len: f64 = 0, overs: usize = 0, over_len: f64 = 0, crossings: usize = 0 };
 
