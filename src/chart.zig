@@ -4515,8 +4515,8 @@ const BakeWork = struct {
             // the per-tile stroke reprojects with a linear map instead of the transcendental
             // projection on every tile the area spans — the last per-tile projection hotspot
             // on Inland-ENC river cells (long shared coast boundaries).
-            cell.drawn_boundary = scene.buildDrawnBoundary(p.allocator(), gpa, &cell) catch null;
-            cell.safety_runs = scene.buildSafetyRuns(p.allocator(), &cell) catch null;
+            cell.drawn_boundary = scene.buildDrawnBoundary(p.allocator(), gpa, &cell, geo, geo_world) catch null;
+            cell.safety_runs = scene.buildSafetyRuns(p.allocator(), gpa, &cell, geo, geo_world) catch null;
             parsed = scene.buildParsed(p.allocator(), &cell, portrayal, portrayal_plain, portrayal_simplified, portrayal_lights, portrayal_national, dangers) catch null;
             cell.low_accuracy = scene.buildLowAccuracy(p.allocator(), &cell) catch null;
         }

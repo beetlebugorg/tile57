@@ -1779,7 +1779,10 @@ pub fn buildLabelCache(a: Allocator, scratch: Allocator, cell: *const s57.Cell, 
 /// routes through drawableLineParts — ANY prim whose `needsDrawableBoundary` holds, not
 /// areas only: a LINE (prim 2) with MASK/USAG edge flags takes the same drawn-subset path
 /// and was the bulk of the uncached per-tile projection on Inland-ENC cells.
-pub fn buildDrawnBoundary(a: Allocator, scratch: Allocator, cell: *const s57.Cell) ![]?s57.DrawnBoundary {
+///
+/// `geo` and `geo_world` are the lines that the chart has already. A drawn part that
+/// is a stretch of them points into them (preparePart).
+pub fn buildDrawnBoundary(a: Allocator, scratch: Allocator, cell: *const s57.Cell, geo: ?GeoParts, geo_world: ?GeoWorld) ![]?s57.DrawnBoundary {
     const out = try a.alloc(?s57.DrawnBoundary, cell.features.len);
     @memset(out, null);
     var tmp = std.heap.ArenaAllocator.init(scratch);
@@ -1787,9 +1790,11 @@ pub fn buildDrawnBoundary(a: Allocator, scratch: Allocator, cell: *const s57.Cel
     for (cell.features, 0..) |f, i| {
         if (!cell.needsDrawableBoundary(f)) continue;
         defer _ = tmp.reset(.retain_capacity);
-        const parts = copyParts(a, cell.drawableLineParts(tmp.allocator(), f) catch continue) catch continue;
-        const world = a.alloc(WPart, parts.len) catch continue;
-        for (parts, world) |part, *w| w.* = try makeWorldPart(a, part);
+        const drawn = cell.drawableLineParts(tmp.allocator(), f) catch continue;
+        const parts = a.alloc([]s57.LonLat, drawn.len) catch continue;
+        const world = a.alloc(WPart, drawn.len) catch continue;
+        var whole = WholeLines.of(geo, geo_world, i);
+        for (drawn, parts, world) |part, *p, *w| p.*, w.* = try preparePart(a, part, &whole);
         out[i] = .{ .parts = parts, .world = world };
     }
     return out;
@@ -1817,15 +1822,78 @@ fn misses(w: WPart, z: u8, x: u32, y: u32, box: tile.Box) bool {
 
 fn makeWorldPart(a: Allocator, part: []const s57.LonLat) !WPart {
     const wp = try a.alloc([2]f64, part.len);
+    for (part, wp) |pt, *w| w.* = tile.lonLatToWorld(pt.lon(), pt.lat());
+    return boundWorldPart(a, part, wp);
+}
+
+/// The part with the world coords `wp` of its points, which it keeps.
+fn boundWorldPart(a: Allocator, part: []const s57.LonLat, wp: [][2]f64) !WPart {
     var wbb = [4]f64{ 1e9, 1e9, -1e9, -1e9 };
-    for (part, wp) |pt, *w| {
-        w.* = tile.lonLatToWorld(pt.lon(), pt.lat());
+    for (wp) |w| {
         wbb[0] = @min(wbb[0], w[0]);
         wbb[1] = @min(wbb[1], w[1]);
         wbb[2] = @max(wbb[2], w[0]);
         wbb[3] = @max(wbb[3], w[1]);
     }
     return .{ .pts = wp, .bbox = geomBounds(part), .wbbox = wbb, .boxes = try tile.worldBoxes(a, wp) };
+}
+
+/// The lines of one object that the chart has already, and where in them the last
+/// stretch was found.
+const WholeLines = struct {
+    parts: []const []s57.LonLat = &.{},
+    world: []const WPart = &.{},
+    part: usize = 0,
+    point: usize = 0,
+    /// The points that `find` can still look at, so that a damaged object with a
+    /// great number of stretches does not cost the square of its points.
+    budget: usize = 0,
+
+    fn of(geo: ?GeoParts, geo_world: ?GeoWorld, fi: usize) WholeLines {
+        const parts = ((geo orelse return .{})[fi]) orelse return .{};
+        const world = ((geo_world orelse return .{})[fi]) orelse return .{};
+        var points: usize = 0;
+        for (parts) |p| points += p.len;
+        return .{ .parts = parts, .world = world, .budget = 64 * points };
+    }
+
+    /// Finds `line` as consecutive points of one part, first after the last find.
+    fn find(self: *WholeLines, line: []const s57.LonLat) ?struct { usize, usize } {
+        for (0..self.parts.len) |k| {
+            const pi = (self.part + k) % self.parts.len;
+            const part = self.parts[pi];
+            if (part.len < line.len) continue;
+            const starts = part.len - line.len + 1;
+            const first = if (k == 0 and self.point < starts) self.point else 0;
+            if (self.budget < starts) return null;
+            self.budget -= starts;
+            for ([_][2]usize{ .{ first, starts }, .{ 0, first } }) |range| {
+                for (range[0]..range[1]) |i| {
+                    if (!std.meta.eql(part[i], line[0])) continue;
+                    if (!std.mem.eql(u8, std.mem.sliceAsBytes(part[i..][0..line.len]), std.mem.sliceAsBytes(line))) continue;
+                    self.part = pi;
+                    self.point = i + line.len - 1;
+                    return .{ pi, i };
+                }
+            }
+        }
+        return null;
+    }
+};
+
+/// A line of the object, kept for all tiles, with its world coords. When it is a
+/// stretch of a line in `whole`, it points into that line: the same points have
+/// the same world coords. Else it is a copy in `a`.
+fn preparePart(a: Allocator, line: []const s57.LonLat, whole: *WholeLines) !struct { []s57.LonLat, WPart } {
+    if (line.len > 0) if (whole.find(line)) |at| {
+        const pi, const i = at;
+        const w = whole.world[pi];
+        const points = whole.parts[pi][i..][0..line.len];
+        if (points.len == w.pts.len) return .{ points, w };
+        return .{ points, try boundWorldPart(a, points, w.pts[i..][0..line.len]) };
+    };
+    const copy = try a.dupe(s57.LonLat, line);
+    return .{ copy, try makeWorldPart(a, copy) };
 }
 
 /// The points of a part for the clip at the box of a tile. With a cut at a
@@ -2780,14 +2848,19 @@ pub fn buildLowAccuracy(a: Allocator, cell: *const s57.Cell) ![]const bool {
 }
 
 /// The runs of each feature (Cell.safety_runs), assembled once for all tiles
-/// of a bake, with their world coords.
-pub fn buildSafetyRuns(a: Allocator, cell: *const s57.Cell) ![]const []const s57.safety.Run {
+/// of a bake, with their world coords. For `geo` and `geo_world` see
+/// buildDrawnBoundary.
+pub fn buildSafetyRuns(a: Allocator, scratch: Allocator, cell: *const s57.Cell, geo: ?GeoParts, geo_world: ?GeoWorld) ![]const []const s57.safety.Run {
     const out = try a.alloc([]const s57.safety.Run, cell.features.len);
+    var tmp = std.heap.ArenaAllocator.init(scratch);
+    defer tmp.deinit();
     for (out, 0..) |*o, fi| {
         o.* = &.{};
         if (cell.features[fi].prim != 3) continue;
-        const runs = try s57.safety.runs(a, cell.*, fi);
-        for (runs) |*run| run.world = try makeWorldPart(a, run.points);
+        defer _ = tmp.reset(.retain_capacity);
+        const runs = try a.dupe(s57.safety.Run, try s57.safety.runs(tmp.allocator(), cell.*, fi));
+        var whole = WholeLines.of(geo, geo_world, fi);
+        for (runs) |*run| run.points, run.world = try preparePart(a, run.points, &whole);
         o.* = runs;
     }
     return out;
@@ -4655,4 +4728,48 @@ test "a NaN, infinite, or huge tile property reads as absent" {
         try std.testing.expectEqual(c.int, propInt(&props, "k"));
         try std.testing.expectEqual(c.num, propNum(&props, "k"));
     }
+}
+
+test "a drawn stretch of a line points into the line, and any other line is a copy" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // Two rings. The second one is longer than one box of points.
+    var rings: [2][]s57.LonLat = undefined;
+    for (&rings, [_]usize{ 5, 80 }, 0..) |*ring, n, k| {
+        ring.* = try a.alloc(s57.LonLat, n);
+        for (ring.*, 0..) |*p, i| p.* = .init(-76.0 + @as(f64, @floatFromInt(i % 40)) * 0.01, 38.0 + @as(f64, @floatFromInt(i + 100 * k)) * 0.01);
+    }
+    const geo = [_]?[][]s57.LonLat{&rings};
+    const geo_world = try buildGeoWorld(a, &geo);
+
+    const T = std.testing;
+    const reversed = try a.dupe(s57.LonLat, rings[1][0..10]);
+    std.mem.reverse(s57.LonLat, reversed);
+    // The second stretch lies before the first one, in the same ring.
+    const lines = [_]struct { []const s57.LonLat, ?[*]s57.LonLat }{
+        .{ rings[1][30..75], rings[1].ptr + 30 },
+        .{ rings[1][3..20], rings[1].ptr + 3 },
+        .{ rings[0], rings[0].ptr },
+        .{ rings[1][79..], rings[1].ptr + 79 },
+        .{ reversed, null },
+    };
+    var whole = WholeLines.of(&geo, geo_world, 0);
+    for (lines) |l| {
+        const own = try a.dupe(s57.LonLat, l[0]);
+        const points, const world = try preparePart(a, own, &whole);
+        try T.expectEqualSlices(s57.LonLat, l[0], points);
+        if (l[1]) |ptr| try T.expectEqual(ptr, points.ptr) else try T.expect(points.ptr != own.ptr);
+        // The same as when it is prepared alone.
+        const alone = try makeWorldPart(a, own);
+        try T.expectEqualSlices([2]f64, alone.pts, world.pts);
+        try T.expectEqualSlices([4]f64, alone.boxes, world.boxes);
+        try T.expectEqual(alone.bbox, world.bbox);
+        try T.expectEqual(alone.wbbox, world.wbbox);
+    }
+    // With no budget left, and with no whole lines, it is a copy.
+    whole.budget = 0;
+    try T.expect((try preparePart(a, rings[0], &whole))[0].ptr != rings[0].ptr);
+    var none = WholeLines.of(null, null, 0);
+    try T.expect((try preparePart(a, rings[0], &none))[0].ptr != rings[0].ptr);
 }
