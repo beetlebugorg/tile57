@@ -34,6 +34,21 @@ pub fn resolveRulesDir(explicit: ?[]const u8) []const u8 {
     return "";
 }
 
+/// Every *.pmtiles under `dir`, recursively — the charts a baked library's
+/// compositor is opened over.
+pub fn archivePaths(io: std.Io, a: std.mem.Allocator, dir: []const u8) ![]const []const u8 {
+    var out = std.ArrayList([]const u8).empty;
+    var d = std.Io.Dir.cwd().openDir(io, dir, .{ .iterate = true }) catch return out.items;
+    defer d.close(io);
+    var walker = d.walk(a) catch return out.items;
+    defer walker.deinit();
+    while (walker.next(io) catch null) |entry| {
+        if (entry.kind != .file or !std.mem.endsWith(u8, entry.path, ".pmtiles")) continue;
+        try out.append(a, try std.fs.path.join(a, &.{ dir, entry.path }));
+    }
+    return out.items;
+}
+
 // Flag cursor shared by the subcommands: walk argv[2..], pull a value (or an int)
 // for a flag, and on a missing/bad value print usage and yield null so the caller
 // can `orelse return`. next() pre-increments, so its first call returns argv[2].

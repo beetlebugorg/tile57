@@ -19,21 +19,6 @@ const resolveRulesDir = common.resolveRulesDir;
 const View = fitview.View;
 const fitView = fitview.fitView;
 
-/// Every *.pmtiles under `dir`, recursively — the charts a baked library's
-/// compositor is opened over.
-fn archivePaths(io: std.Io, a: std.mem.Allocator, dir: []const u8) ![]const []const u8 {
-    var out = std.ArrayList([]const u8).empty;
-    var d = std.Io.Dir.cwd().openDir(io, dir, .{ .iterate = true }) catch return out.items;
-    defer d.close(io);
-    var walker = d.walk(a) catch return out.items;
-    defer walker.deinit();
-    while (walker.next(io) catch null) |entry| {
-        if (entry.kind != .file or !std.mem.endsWith(u8, entry.path, ".pmtiles")) continue;
-        try out.append(a, try std.fs.path.join(a, &.{ dir, entry.path }));
-    }
-    return out.items;
-}
-
 // tile57 png|pdf <cell.000 | bundle.pmtiles> <z> <x> <y> -o <out> [flags]  (one tile)
 // tile57 png|pdf <source> --view <lon,lat,zoom> --size WxH -o <out> [flags] (a view)
 // tile57 png|pdf <baked-dir> --size WxH -o <out> [flags] (the whole library: fitView)
@@ -156,7 +141,7 @@ pub fn run(io: std.Io, a: std.mem.Allocator, args: []const [:0]const u8, output:
     };
     if (is_dir) {
         if (tile_mode and view == null) return usageErr("a baked library directory needs --view lon,lat,zoom");
-        const paths = try archivePaths(io, a, path);
+        const paths = try common.archivePaths(io, a, path);
         if (paths.len == 0) {
             const v = view orelse {
                 std.debug.print("no *.pmtiles under {s} — bake first:\n  tile57 bake {s} -o <out>\n", .{ path, path });

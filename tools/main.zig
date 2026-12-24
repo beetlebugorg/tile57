@@ -29,6 +29,7 @@ const common = @import("common.zig");
 const bake = @import("bake.zig");
 const compose_tile = @import("compose_tile.zig");
 const assets = @import("assets.zig");
+const drawing = @import("drawing.zig");
 const sprite = @import("sprite.zig");
 const pattern = @import("pattern.zig");
 const sheet = @import("sheet.zig");
@@ -81,6 +82,10 @@ pub fn main(init: std.process.Init) !void {
 
     if (std.mem.eql(u8, sub, "gpudbg")) {
         return gpudbg.run(io, arena, args);
+    }
+
+    if (std.mem.eql(u8, sub, "drawing")) {
+        return drawing.run(io, arena, args);
     }
 
     if (std.mem.eql(u8, sub, "sprite")) {
@@ -206,5 +211,6 @@ test {
 // the files with tests here.
 test {
     _ = common;
+    _ = drawing;
     _ = sheet;
 }

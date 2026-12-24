@@ -126,6 +126,44 @@ command {tile57 pdf} {
     see {{tile57 png} tile57_chart_pdf tile57_compose_pdf}
 }
 
+command {tile57 drawing} {
+    group cli:Render
+    synopsis {tile57 drawing SOURCE --view LON,LAT,ZOOM --size WxH -o FILE ?--tolerance PX? ?--ratio R? ?OPTION ...?}
+    summary {Writes a view of a chart as one file of shapes, signs, and texts, for a program with no chart engine.}
+    description {
+        SOURCE is a baked archive (`.pmtiles`), or the output folder of `tile57 bake`.
+
+        The file has the areas, lines, signs, and texts of the view in the order of the paint, and the colors of the palettes day, dusk, and night. A program that draws them needs no chart engine and no portrayal rules. The page [The drawing file](https://beetlebug.org/tile57/drawing-file/) gives the form of the file.
+
+        The command also takes the mariner options of `tile57 png`, such as `--safety` and `--feet`. It has no `--palette`, as the file has all three palettes.
+    }
+    argument SOURCE { summary {A baked archive (`.pmtiles`), or a folder of baked archives.} }
+    option -o {
+        synopsis {-o FILE}
+        summary {The output file. It is necessary.}
+    }
+    option --view {
+        synopsis {--view LON,LAT,ZOOM}
+        summary {The center and the zoom of the view. It is necessary.}
+    }
+    option --size {
+        synopsis {--size WxH}
+        summary {The size of the view in pixels. It is necessary. A view larger than the screen gives room to move.}
+    }
+    option --tolerance {
+        synopsis {--tolerance PX}
+        summary {Leaves out each point that is nearer than PX pixels to the line without it. The default is 0.25.}
+    }
+    option --ratio {
+        synopsis {--ratio R}
+        summary {The pixels of the screen for each pixel of the view, for the pictures of the signs. The default is 1.}
+    }
+    example {tile57 drawing out --view -76.47,38.97,14 --size 1600x960 -o annapolis.t57} {
+        annapolis.t57
+    }
+    see {{tile57 png} {tile57 bake}}
+}
+
 command {tile57 ascii} {
     group cli:Render
     synopsis {tile57 ascii SOURCE --view LON,LAT,ZOOM ?--size COLSxROWS? ?--palette day|dusk|night? ?--ansi? ?--tui? ?--kitty? ?--language CODE? ?--rules DIR?}

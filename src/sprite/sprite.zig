@@ -32,6 +32,14 @@ const max_cell_side: u32 = 854;
 /// stays under the 4096 WebGL texture limit (the Go oracle's s101AtlasWidth).
 pub const sprite_atlas_width: u32 = 2048;
 
+/// Encodes an RGBA picture as PNG. The caller owns the bytes.
+pub fn encodePng(a: std.mem.Allocator, rgba: []const u8, w: u32, h: u32) ![]u8 {
+    var len: c_int = 0;
+    const p = tg_png_encode(rgba.ptr, std.math.cast(c_int, w) orelse return error.PngEncode, std.math.cast(c_int, h) orelse return error.PngEncode, &len) orelse return error.PngEncode;
+    defer tg_svg_free(p);
+    return a.dupe(u8, p[0..@intCast(len)]);
+}
+
 pub const SvgSrc = struct { id: []const u8, svg: []const u8 };
 /// One cell's rect in atlas px. Surfaced so an in-process consumer (the GPU
 /// scene path) can emit sprite-quad UVs without re-parsing `json` or decoding
@@ -852,10 +860,7 @@ fn packMlnOpts(a: std.mem.Allocator, ar: std.mem.Allocator, cells_in: []MlnCell,
                 @memcpy(rgba[dst_off .. dst_off + c.w * 4], c.rgba[src_off .. src_off + c.w * 4]);
             }
         }
-        var png_len: c_int = 0;
-        const png_ptr = tg_png_encode(rgba.ptr, std.math.cast(c_int, width) orelse return error.PngEncode, std.math.cast(c_int, height) orelse return error.PngEncode, &png_len) orelse return error.PngEncode;
-        defer tg_svg_free(png_ptr);
-        png = try a.dupe(u8, png_ptr[0..@intCast(png_len)]);
+        png = try encodePng(a, rgba, width, height);
     }
 
     // MapLibre sprite JSON: names sorted, {x,y,width,height,pixelRatio}.

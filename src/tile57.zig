@@ -339,6 +339,7 @@ pub const sprite = struct {
     pub const spriteMlnOpts = mod.spriteMlnOpts;
     pub const spritePatterns = mod.spritePatterns;
     pub const RunImage = mod.RunImage;
+    pub const encodePng = mod.encodePng;
     pub const renderSymbolRun = mod.renderSymbolRun;
     pub const parseSymbol = mod.parseSymbol;
     pub const CatalogStore = mod.CatalogStore;

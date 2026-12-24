@@ -24,6 +24,7 @@ The command bakes each chart again on each run. `tile57_bake_tree` of the C API 
 | `tile57 png SOURCE Z X Y -o FILE` | Renders one tile to a PNG image. |
 | `tile57 png SOURCE --view LON,LAT,ZOOM --size WxH -o FILE` | Renders a view: any center, a fractional zoom, any size. |
 | `tile57 pdf SOURCE --view LON,LAT,ZOOM --size WxH -o FILE` | Renders a view to a vector PDF page with text objects. |
+| `tile57 drawing SOURCE --view LON,LAT,ZOOM --size WxH -o FILE` | Writes a view as one file of shapes, signs, and texts, for a program with no chart engine ([The drawing file](drawing-file.md)). |
 | `tile57 ascii SOURCE --view LON,LAT,ZOOM` | Renders a view in the terminal as Unicode characters. `--ansi` adds colors, `--tui` adds pan and zoom, and `--kitty` draws pixels with the graphics protocol of kitty. |
 
 SOURCE is a chart (`.000`), a baked archive (`.pmtiles`), or the output folder of a bake. For a folder, the program renders the composed view of all archives in it. The options of the mariner settings are in the entry of [`tile57 png`](https://beetlebug.org/tile57/reference/tile57-png/): `--palette`, `--safety`, `--safety-depth`, `--shallow`, `--deep`, `--feet`, `--language`, `--no-names`, `--plain`, `--simplified`, `--dq`, `--scale`, `--over-image`, and others.

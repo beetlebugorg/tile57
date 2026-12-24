@@ -51,6 +51,7 @@ pages {
     group Guides
     docs/docs/guides/web-map.md      guides/web-map/        "Serve tiles to a web map"
     docs/docs/guides/render-images.md guides/render-images/ "Render PNG and PDF"
+    docs/docs/drawing-file.md        drawing-file/          "The drawing file"
     docs/docs/zig-api.md             zig-api/               "Use the Zig API"
     docs/docs/c-api.md               c-api/                 "Use the C API"
     docs/docs/guides/c-program.md    guides/c-program/      "Use the C API in a C program"
