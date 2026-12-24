@@ -292,6 +292,7 @@ pub fn run(io: std.Io, a: std.mem.Allocator, args: []const [:0]const u8, output:
         const level = chart.Chart.ViewLevel.of(v.zoom, rd.header.max_zoom);
         ps.setStretch(level.stretch);
         var vt = engine.scene.ViewTiles.initAt(v.lon, v.lat, level.z, size_w, size_h, ps.px_per_tile * level.stretch);
+        ps.world_origin = vt.worldOrigin();
         const surf = ps.asSurface();
         try surf.beginScene(vt.z);
         const is_mlt = rd.header.tile_type == .mlt;

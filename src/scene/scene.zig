@@ -3538,6 +3538,7 @@ pub fn generateTile(surf: rs.Surface, scratch: Allocator, out: Allocator, cells:
 /// tile.viewTilePx(zoom) * supersample.
 pub fn generateView(ps: anytype, scratch: Allocator, out: Allocator, cells: []const CellRef, center_lon: f64, center_lat: f64, zoom: f64, pick_attrs: bool) ![]u8 {
     var vt = ViewTiles.init(center_lon, center_lat, zoom, ps.w_px, ps.h_px, ps.px_per_tile);
+    if (@hasField(@TypeOf(ps.*), "world_origin")) ps.world_origin = vt.worldOrigin();
     const surf = ps.asSurface();
     try surf.beginScene(vt.z);
     while (vt.next()) |t| {
@@ -3604,6 +3605,11 @@ pub const ViewTiles = struct {
             .tx = tx0,
             .ty = ty0,
         };
+    }
+
+    /// The corner of the world, at 180 degrees west in the north, in canvas px.
+    pub fn worldOrigin(self: *const ViewTiles) [2]f64 {
+        return .{ -self.left, -self.top };
     }
 
     pub fn next(self: *ViewTiles) ?Tile {
