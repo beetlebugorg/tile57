@@ -14,6 +14,7 @@ const Allocator = std.mem.Allocator;
 const rs = @import("surface.zig");
 const mariner = @import("style").mariner;
 const displayDenom = @import("style").displayDenom;
+const dates = @import("style").dates;
 
 pub const Settings = mariner.Settings;
 
@@ -230,6 +231,34 @@ pub fn viewingGroupVisible(vg: i64, off: ?[]const i32) bool {
     return true;
 }
 
+/// Date gate (S-52 §10.4.1.1): with a viewing date, an object shows only on the
+/// days of its range. Mirrors mariner.dateFilter.
+pub fn dateVisible(meta: *const rs.FeatureMeta, m: *const Settings) bool {
+    if (meta.date_start.len == 0 and meta.date_end.len == 0) return true;
+    const day = mariner.viewingDay(m, m.today) orelse return true;
+    const range = dates.Range.of(meta.date_start, meta.date_end) orelse return true;
+    return range.holds(day);
+}
+
+test "visible: an object shows only in its season, and always with no viewing date" {
+    const buoy = rs.FeatureMeta{ .class = "BOYLAT", .date_start = "--0301", .date_end = "--1201" };
+    const Row = struct { view: []const u8, today: u32 = 0, on: bool = true, shows: bool };
+    for ([_]Row{
+        .{ .view = "20260715", .shows = true },
+        .{ .view = "20260115", .shows = false },
+        .{ .view = "20260115", .on = false, .shows = true },
+        .{ .view = "", .today = 20260115, .shows = true },
+        .{ .view = "winter", .shows = true },
+        .{ .view = "today", .today = 20260715, .shows = true },
+        .{ .view = "today", .today = 20260115, .shows = false },
+        .{ .view = "today", .shows = true },
+    }) |r| {
+        const m = Settings{ .date_view = r.view, .today = r.today, .date_dependent = r.on };
+        try std.testing.expectEqual(r.shows, visible(&buoy, null, .all, &m));
+        try std.testing.expect(visible(&.{ .class = "BOYLAT" }, null, .all, &m));
+    }
+}
+
 /// The switches of the marks that an object has beside its own symbol. Mirrors
 /// the symbol clauses of mariner.commonChartFilters, so the style and each
 /// surface agree: INFORM01 (S-52 §10.6.1.1) rides show_inform_callouts, and
@@ -303,6 +332,7 @@ pub fn visible(meta: *const rs.FeatureMeta, symbol_name: ?[]const u8, scale: Sca
     if (!viewingGroupVisible(meta.vg2, m.viewing_groups_off)) return false;
     if (meta.safety) |e| if (!e.shows(m.safety_contour)) return false;
     if (meta.zone) |r| if (!r.shows(m.safety_contour)) return false;
+    if (!dateVisible(meta, m)) return false;
     // The AP(OVERSC01) overscale hatch (S-52 §10.1.10): the mariner toggle, and one
     // scale gate. Its SCAMIN is the same number, for a host that culls a scene. The
     // hatch is a warning: ignore_scamin does not touch it, as in the style builder.
@@ -481,50 +511,96 @@ test "categoryVisible mirrors mariner.categoryFilter" {
     try std.testing.expect(categoryVisible(2, "QualityOfBathymetricData", &dq));
 }
 
-// Evaluates the operators that mariner.categoryFilter emits, with the rules of
+// Evaluates the operators that the filters of mariner emit, with the rules of
 // MapLibre, on the properties of one feature. An absent property is null.
 fn evalFilter(e: std.json.Value, props: *const std.json.ObjectMap) error{UnknownOperator}!std.json.Value {
+    return evalIn(e, props, &.{});
+}
+
+// `lets` has the name and the value of each variable of the `let` around it.
+fn evalIn(e: std.json.Value, props: *const std.json.ObjectMap, lets: []const std.json.Value) error{UnknownOperator}!std.json.Value {
     if (e != .array) return e;
     const x = e.array.items;
     const op = x[0].string;
     const eql = std.mem.eql;
     if (eql(u8, op, "literal")) return x[1];
+    if (eql(u8, op, "let")) return evalIn(x[x.len - 1], props, x[1 .. x.len - 1]);
+    if (eql(u8, op, "var")) {
+        var i: usize = 0;
+        while (i < lets.len) : (i += 2) if (sameValue(lets[i], x[1])) return evalIn(lets[i + 1], props, &.{});
+        return error.UnknownOperator;
+    }
     if (eql(u8, op, "get")) return props.get(x[1].string) orelse .null;
-    if (eql(u8, op, "!")) return .{ .bool = !(try evalFilter(x[1], props)).bool };
-    if (eql(u8, op, "==")) return .{ .bool = sameValue(try evalFilter(x[1], props), try evalFilter(x[2], props)) };
-    if (eql(u8, op, "!=")) return .{ .bool = !sameValue(try evalFilter(x[1], props), try evalFilter(x[2], props)) };
-    if (eql(u8, op, ">")) return .{ .bool = number(try evalFilter(x[1], props)) > number(try evalFilter(x[2], props)) };
-    if (eql(u8, op, "<=")) return .{ .bool = number(try evalFilter(x[1], props)) <= number(try evalFilter(x[2], props)) };
-    if (eql(u8, op, ">=")) return .{ .bool = number(try evalFilter(x[1], props)) >= number(try evalFilter(x[2], props)) };
+    if (eql(u8, op, "!")) return .{ .bool = !(try evalIn(x[1], props, lets)).bool };
+    if (eql(u8, op, "==")) return .{ .bool = sameValue(try evalIn(x[1], props, lets), try evalIn(x[2], props, lets)) };
+    if (eql(u8, op, "!=")) return .{ .bool = !sameValue(try evalIn(x[1], props, lets), try evalIn(x[2], props, lets)) };
+    if (eql(u8, op, ">")) return .{ .bool = number(try evalIn(x[1], props, lets)) > number(try evalIn(x[2], props, lets)) };
+    if (eql(u8, op, "<=")) if (textOrder(try evalIn(x[1], props, lets), try evalIn(x[2], props, lets))) |order| return .{ .bool = order != .gt };
+    if (eql(u8, op, "<=")) return .{ .bool = number(try evalIn(x[1], props, lets)) <= number(try evalIn(x[2], props, lets)) };
+    if (eql(u8, op, ">=")) if (textOrder(try evalIn(x[1], props, lets), try evalIn(x[2], props, lets))) |order| return .{ .bool = order != .lt };
+    if (eql(u8, op, ">=")) return .{ .bool = number(try evalIn(x[1], props, lets)) >= number(try evalIn(x[2], props, lets)) };
     if (eql(u8, op, "has")) return .{ .bool = props.contains(x[1].string) };
     if (eql(u8, op, "match")) { // a match with a list of labels
-        const needle = try evalFilter(x[1], props);
+        const needle = try evalIn(x[1], props, lets);
         for (x[2].array.items) |v| if (sameValue(needle, v)) return x[3];
         return x[4];
     }
     if (eql(u8, op, "all") or eql(u8, op, "any")) {
         const stop = eql(u8, op, "any");
-        for (x[1..]) |arg| if ((try evalFilter(arg, props)).bool == stop) return .{ .bool = stop };
+        for (x[1..]) |arg| if ((try evalIn(arg, props, lets)).bool == stop) return .{ .bool = stop };
         return .{ .bool = !stop };
     }
     if (eql(u8, op, "coalesce")) {
         for (x[1..]) |arg| {
-            const v = try evalFilter(arg, props);
+            const v = try evalIn(arg, props, lets);
             if (v != .null) return v;
         }
         return .null;
     }
     if (eql(u8, op, "case")) {
         var i: usize = 1;
-        while (i + 1 < x.len) : (i += 2) if ((try evalFilter(x[i], props)).bool) return evalFilter(x[i + 1], props);
-        return evalFilter(x[i], props);
+        while (i + 1 < x.len) : (i += 2) if ((try evalIn(x[i], props, lets)).bool) return evalIn(x[i + 1], props, lets);
+        return evalIn(x[i], props, lets);
     }
     if (eql(u8, op, "in")) {
-        const needle = try evalFilter(x[1], props);
-        for ((try evalFilter(x[2], props)).array.items) |v| if (sameValue(needle, v)) return .{ .bool = true };
+        const needle = try evalIn(x[1], props, lets);
+        for ((try evalIn(x[2], props, lets)).array.items) |v| if (sameValue(needle, v)) return .{ .bool = true };
         return .{ .bool = false };
     }
     return error.UnknownOperator;
+}
+
+/// The order of two texts. Null for other values.
+fn textOrder(l: std.json.Value, r: std.json.Value) ?std.math.Order {
+    return if (l == .string and r == .string) std.mem.order(u8, l.string, r.string) else null;
+}
+
+test "the date filter of the style gives the result of dateVisible for each day" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const texts = [_][]const u8{ "", "--0301", "--1101", "--1201", "----04--", "----10--", "20260401", "20271031", "202704--", "2026----", "soon" };
+    var hidden: usize = 0;
+    var kept: usize = 0;
+    for (texts) |start| for (texts) |end| {
+        // The properties that the bake writes for the two dates.
+        var props: std.json.ObjectMap = .empty;
+        if (dates.Range.of(start, end)) |r| {
+            try props.put(a, "date_recurring", .{ .integer = @intFromBool(r.yearly) });
+            if (r.start) |d| try props.put(a, "date_start", .{ .string = try r.text(a, d) });
+            if (r.end) |d| try props.put(a, "date_end", .{ .string = try r.text(a, d) });
+        }
+        for ([_][]const u8{ "2025", "2026", "2027", "2028" }) |year| for ([_][]const u8{ "0101", "0229", "0301", "0331", "0401", "0715", "1031", "1101", "1201", "1202", "1231" }) |day| {
+            const today = try std.mem.concat(a, u8, &.{ year, day });
+            const filter = try mariner.dateFilter(.{ .a = a }, today);
+            const shows = (try evalFilter(filter, &props)).bool;
+            errdefer std.debug.print("'{s}' to '{s}' on {s}\n", .{ start, end, today });
+            try std.testing.expectEqual(dateVisible(&.{ .date_start = start, .date_end = end }, &.{ .date_view = today }), shows);
+            if (shows) kept += 1 else hidden += 1;
+        };
+    };
+    // Control: the days are in and out of the ranges.
+    try std.testing.expect(hidden > 500 and kept > 500);
 }
 
 /// The number of a value of a filter. NaN for another value.

@@ -6,6 +6,7 @@
 const std = @import("std");
 const source = @import("engine").s101.source; // the open of a source chart
 const errors = @import("errors");
+const mariner = @import("style").mariner;
 pub const errorText = errors.describe;
 const bundle = @import("bundle"); // chart-bundle pipeline (asset emitters etc.) — the lib owns it
 
@@ -86,6 +87,12 @@ pub fn marinerFlag(f: *Flags, arg: []const u8, m: anytype, palette: *?[]const u8
         m.shallow_pattern = true;
     } else if (eql(u8, arg, "--feet")) {
         m.depth_unit = .feet;
+    } else if (eql(u8, arg, "--date")) {
+        m.date_view = f.val(arg) orelse return null;
+        if (mariner.viewingDay(m, 0) == null) {
+            usageErr("--date needs a day as YYYYMMDD, such as 20260715");
+            return null;
+        }
     } else if (eql(u8, arg, "--language")) {
         m.preferred_language = f.val(arg) orelse return null;
     } else if (eql(u8, arg, "--no-names")) {

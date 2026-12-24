@@ -286,6 +286,9 @@ pub const style = struct {
     pub const buildFromTemplateScamin = mod.buildFromTemplateScamin;
     pub const diff = mod.diff;
     pub const mariner = mod.mariner;
+    /// The dates of an object: `Range.of` the range of two dates, and `holds` if the
+    /// object shows on a day.
+    pub const dates = mod.dates;
     pub const colorTablesJson = mod.colorTablesJson;
     pub const LineStyleSrc = mod.LineStyleSrc;
     pub const Dash = mod.Dash;

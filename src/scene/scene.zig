@@ -1279,35 +1279,6 @@ const Meta = struct {
     figure: bool = false, // a line that is a light figure (rs.FeatureMeta.figure)
 };
 
-/// An S-101 truncated date as the digits MMDD (yearly) or YYYYMMDD. A date with
-/// no day or no month is the first day of its range, or the last with `last`:
-/// "----10--" as an end is "1031", so the whole month is in the range.
-fn completeDate(a: Allocator, date: []const u8, last: bool) ![]const u8 {
-    const digits = std.mem.trim(u8, date, "-");
-    const full: usize = if (std.mem.startsWith(u8, date, "--")) 4 else 8;
-    if (digits.len == 0 or digits.len >= full) return digits;
-    const rest: []const u8 = if (last) "1231" else "0101";
-    if (full - digits.len > rest.len) return digits;
-    return std.mem.concat(a, u8, &.{ digits, rest[rest.len - (full - digits.len) ..] });
-}
-
-test "completeDate gives the first or the last day of a date with no day" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const rows = [_]struct { date: []const u8, first: []const u8, last: []const u8 }{
-        .{ .date = "----04--", .first = "0401", .last = "0431" },
-        .{ .date = "----0415", .first = "0415", .last = "0415" },
-        .{ .date = "202704--", .first = "20270401", .last = "20270431" },
-        .{ .date = "2027----", .first = "20270101", .last = "20271231" },
-        .{ .date = "20270401", .first = "20270401", .last = "20270401" },
-        .{ .date = "", .first = "", .last = "" },
-    };
-    for (rows) |r| {
-        try std.testing.expectEqualStrings(r.first, try completeDate(arena.allocator(), r.date, false));
-        try std.testing.expectEqualStrings(r.last, try completeDate(arena.allocator(), r.date, true));
-    }
-}
-
 test "appendMeta gives the dates of an object, and none for a range with no order" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
@@ -1619,20 +1590,12 @@ fn appendMeta(a: Allocator, props: *std.ArrayList(mvt.Prop), m: Meta) !void {
     if (m.masked) try props.append(a, .{ .key = "masked", .value = .{ .int = 1 } });
     if (m.cancelled) try props.append(a, .{ .key = "cancelled", .value = .{ .int = 1 } });
     if (m.figure) try props.append(a, .{ .key = "figure", .value = .{ .int = 1 } });
-    // Date-dependent display (S-52 §10.4.1.1): recurring iff a "--" month-day prefix.
-    // The client compares MMDD (recurring) / YYYYMMDD (fixed) as text, so each date is
-    // complete (completeDate).
-    // A range from a yearly date to a full date has no order, so it gives no dates.
-    const start_yearly = std.mem.startsWith(u8, m.date_start, "--");
-    const end_yearly = std.mem.startsWith(u8, m.date_end, "--");
-    const mixed = m.date_start.len > 0 and m.date_end.len > 0 and start_yearly != end_yearly;
-    if (!mixed and (m.date_start.len > 0 or m.date_end.len > 0)) {
-        const recurring: i64 = if (start_yearly or end_yearly) 1 else 0;
-        try props.append(a, .{ .key = "date_recurring", .value = .{ .int = recurring } });
-        const ds = try completeDate(a, m.date_start, false);
-        const de = try completeDate(a, m.date_end, true);
-        if (ds.len > 0) try props.append(a, .{ .key = "date_start", .value = .{ .string = ds } });
-        if (de.len > 0) try props.append(a, .{ .key = "date_end", .value = .{ .string = de } });
+    // The style compares the dates as text, so each one is complete. A range that
+    // hides nothing gives no dates.
+    if (style.dates.Range.of(m.date_start, m.date_end)) |r| {
+        try props.append(a, .{ .key = "date_recurring", .value = .{ .int = @intFromBool(r.yearly) } });
+        if (r.start) |d| try props.append(a, .{ .key = "date_start", .value = .{ .string = try r.text(a, d) } });
+        if (r.end) |d| try props.append(a, .{ .key = "date_end", .value = .{ .string = try r.text(a, d) } });
     }
 }
 
