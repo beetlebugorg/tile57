@@ -105,6 +105,14 @@ is "check finds a number that a person typed" [catch {page::check $dir}] 1
 # ---- a second run: the same IDs, and the history -------------------------
 report [entry "A table (depth=SECRETROW1, level=2)" pass] [entry "A weak pass" pass] [entry "New" pass]
 is "the second run" [make -date 2026-01-03] [list 0 "spec-page: 3 checks, pass 3 fail 0 purpose 0 untested 0 apart 0 partly 0\nnotes of notes.json that are for no check of the report: 2"]
+proc waits {} {string match "*<b>5 newer checks are not on these pages yet, and 2 of them fail.</b>*" [page::read [file join $::dir index.html]]}
+is "nothing waits" [waits] 0
+make -date 2026-01-03 -waiting {5 2}
+is "the page says what the run leaves out" [waits] 1
+is "and the files agree" [catch {page::check $dir}] 0
+is "more failures than checks" [lindex [make -date 2026-01-03 -waiting {2 5}] 0] 1
+make -date 2026-01-03
+is "a run with all checks says nothing" [waits] 0
 set d [results]
 set c [dict get $d checks]
 is "the ID stays" [dict get [lindex $c 0] id] $id
