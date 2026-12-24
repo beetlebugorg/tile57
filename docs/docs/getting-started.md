@@ -1,12 +1,28 @@
 # Getting started
 
-This page bakes a chart with the `tile57` program. Then it gets a composed tile from the CLI, from C, and from Zig. Do the steps of [Installation](installation.md) first.
+Here you make a chart ready for a map, look at it, and get one tile from it: first with the `tile57` program, then from C and from Zig. You need tile57 on your computer, and [Installation](installation.md) shows how to get it.
 
-The examples use the sample chart of the repository, `bindings/go/testdata/US5MD1MC.000`: the harbor of Annapolis at 1:12,000, from NOAA. Copy it to an empty folder, and run the commands in that folder. A native S-101 chart or an S-57 chart works the same way: the engine finds the format from the file.
+You work with one real chart, the harbor of Annapolis from NOAA. This gets it into the folder where you are:
 
-## Bake a chart
+```sh
+curl -LO https://raw.githubusercontent.com/beetlebugorg/tile57/main/bindings/go/testdata/US5MD1MC.000
+```
 
-Bake the chart to the folder `out`:
+Your own chart works the same way. tile57 finds out from the file if it is an S-57 or an S-101 chart.
+
+## Look at the chart first
+
+Before you build anything, see what you have:
+
+```sh
+tile57 png US5MD1MC.000 --view -76.48,38.974,15 --size 1600x1200 -o chart.png
+```
+
+`--view` is the longitude, the latitude, and the zoom of the middle of the picture. Open `chart.png`, and you see the docks of the town and the buoys in front of them. The program draws it alone, with no browser and no GPU. With `pdf` in place of `png`, you get a page to print, with sharp lines at each size.
+
+## Bake the chart one time
+
+A chart file has the data of the chart, and says little about how it looks. The rules for that need time, too much for a map that moves under your finger. So tile57 reads the file one time, applies the rules of how a chart looks, and saves the result as tiles. We call this a bake:
 
 ```console
 $ tile57 bake US5MD1MC.000 -o out
@@ -15,70 +31,79 @@ live structure -> out/
   1 per-chart directory(s) + partition.tpart (serve z 0..16)
 ```
 
-The bake writes one archive for each chart, and the ownership partition:
+Three files are in the folder `out` now:
 
 ```text
 out/
-  US5MD1MC/US5MD1MC.pmtiles        the archive of the chart, at its compilation scale
+  US5MD1MC/US5MD1MC.pmtiles        the archive: all tiles of this chart
   US5MD1MC/US5MD1MC.pmtiles.sha    the hash of the archive
-  partition.tpart                  the ownership partition: the chart of each part of the ground
+  partition.tpart                  which chart has which part of the ground
 ```
 
-The metadata of each archive has the M_COVR coverage of its chart. There is no merged archive: the compositor makes each `(z, x, y)` tile from the charts that overlap, on demand. A new bake of one chart does not write the full ENC_ROOT again. To bake a full ENC_ROOT, give its folder in place of the chart.
+The last file is for charts that overlap, such as a harbor in detail and the coast around it.
 
-## Use the CLI
-
-Get one composed tile:
-
-```console
-$ tile57 compose-tile out 14 4711 6263 -o tile.mlt
-...
-served z14/4711/6263: 101882 bytes (raw MLT, owned=true) in 7.404 ms
-```
-
-Write the portrayal assets and a MapLibre style. The commands use the catalogue in the program:
-
-```sh
-tile57 assets -o assets          # color tables, line styles, sprite, patterns
-tile57 sprite-mln -o assets      # the MapLibre sprite sheet
-tile57 style --scheme day -o style.json
-```
-
-Render the chart, with no browser and no GPU:
-
-```sh
-tile57 png US5MD1MC.000 --view -76.48,38.974,15 --size 1600x1200 -o chart.png
-tile57 pdf US5MD1MC.000 --view -76.48,38.974,15 --size 1600x1200 -o chart.pdf
-tile57 png out --view -76.48,38.974,15 --size 1600x1200 -o library.png
-```
-
-The last command renders the composed view of all archives in `out`.
-
-Inspect the chart and the archive:
-
-```sh
-tile57 cells US5MD1MC.000                    # name, scale, edition, bounds
-tile57 cell US5MD1MC.000                     # a summary of an S-57 chart
-tile57 inspect out/US5MD1MC/US5MD1MC.pmtiles # zoom range and tile counts
-tile57 version
-```
-
-Show the chart in the terminal. `--tui` opens a view that you can pan and zoom with the keys:
+You can look at the archive in the terminal. The arrow keys move the chart, `+` and `-` zoom, and `q` ends it:
 
 ```sh
 tile57 ascii out/US5MD1MC/US5MD1MC.pmtiles --view -76.48,38.974,14 --ansi --tui
 ```
 
-[The CLI](cli.md) lists the commands, and the [reference](https://beetlebug.org/tile57/reference/) gives each option.
-
 > [!NOTE]
-> A bake encodes [MapLibre Tiles](https://github.com/maplibre/maplibre-tile-spec) (MLT) by default. MapLibre GL JS 5.12 and later decodes MLT. `tile57_style_template` sets the option `encoding` of the source from its `tile_encoding` argument. `tile57 style` does not set it: add `"encoding": "mlt"` to the source of its output ([Serve tiles to a web map](guides/web-map.md)). The engine can also encode Mapbox Vector Tiles for a client with no MLT decoder.
+> Each chart keeps its own archive, and there is no big file with all of them. When an office publishes a new edition of one chart, you bake that one chart again, and the others stay as they are.
 
-The tiles have S-52 color tokens, not RGB values. The portrayal assets resolve the tokens, so one set of tiles renders in each palette.
+## Get a tile
 
-## Get a tile from C
+A map on a screen is made of square tiles, and it asks for them by zoom, column, and row. This is the tile of the harbor at zoom 14:
 
-The C API is in [`include/tile57.h`](https://github.com/beetlebugorg/tile57/blob/main/include/tile57.h). Link the program with `libtile57.a`. This program opens the output folder of the bake as a compositor, and gets one tile:
+```console
+$ tile57 compose-tile out 14 4711 6263 -o tile.mlt
+...
+served z14/4711/6263: 116363 bytes (raw MLT, owned=true) in 8.364 ms
+```
+
+tile57 makes this tile when you ask for it, from all charts in `out` that touch it. `owned=true` says that a chart has this place. The format is [MapLibre Tiles](https://github.com/maplibre/maplibre-tile-spec) (MLT), which MapLibre GL JS reads from version 5.12 on.
+
+`tile57 png` takes the folder too, and draws all charts in it as one map:
+
+```sh
+tile57 png out --view -76.48,38.974,15 --size 1600x1200 -o library.png
+```
+
+## Give the tiles their colors
+
+A color in a tile is only a name, such as the name of shallow water. The real colors come from a table, so one bake is enough for day, dusk, and night. The colors, the symbols, and the style for MapLibre are files of their own:
+
+```sh
+tile57 assets -o assets          # color tables, line styles, symbols, patterns
+tile57 sprite-mln -o assets      # the symbols as MapLibre wants them
+tile57 style --scheme day -o style.json
+```
+
+[Serve tiles to a web map](guides/web-map.md) puts all of this on a page. One thing to know before you do it by hand: `tile57 style` does not write `"encoding": "mlt"` into the source of the style. You add it, or the map stays empty.
+
+## Bake all your charts
+
+Offices give out their charts as an ENC_ROOT, a folder with many charts. Give that folder to `tile57 bake` in place of the one file:
+
+```sh
+tile57 bake ENC_ROOT -o out
+```
+
+Beside a chart `.000` you often find files with the endings `.001`, `.002`, and so on. They are its updates: a buoy that moved, or a new wreck. tile57 applies them by itself, in their order. When one is missing, the chart stays at the update before it, and `tile57_enc_report` names the one that did not go in. An old chart looks just like a new one, so show this to the person who uses your map.
+
+To see what is in a chart or an archive, ask it:
+
+```sh
+tile57 cells US5MD1MC.000                    # name, scale, edition, bounds
+tile57 cell US5MD1MC.000                     # what is in the chart, and how much of it
+tile57 inspect out/US5MD1MC/US5MD1MC.pmtiles # the zooms, and the number of tiles
+```
+
+[The CLI](cli.md) lists all commands, and the [reference](https://beetlebug.org/tile57/reference/) gives each option.
+
+## Get the tile from C
+
+Your app does not need to start a program for each tile. The library is one header, [`tile57.h`](https://github.com/beetlebugorg/tile57/blob/main/include/tile57.h), and one file to link, `libtile57.a`. This program opens your folder `out` and gets the tile from above:
 
 ```c
 #include <stdio.h>
@@ -109,13 +134,17 @@ int main(void) {
 }
 ```
 
-`tile57_compose_tree` opens each archive below the folder, and the compositor owns them. To open the charts one at a time, use `tile57_chart_open` on each archive and `tile57_compose_open` on the charts. That compositor borrows the charts, so close it before the charts.
+It prints `111645 bytes of MLT`, a little less than the command line. The C function makes the tile ready for a map style: a line with small symbols on it, such as the border of an anchorage, becomes plain lines and points, because a style cannot place these symbols itself.
 
-The chart and the compositor give the same outputs. `tile57_chart_png` renders one chart alone, and `tile57_compose_png` renders the composed set. `tile57_chart_tile` gives the stored tiles of one chart with no change, for a host that has its own compositor. The functions `tile57_enc_*` read raw S-57 data with no handle: the list of charts, and the features. [C API](c-api.md) gives the full API.
+A tile can be empty for two reasons, and the difference is important on a chart. `owned` tells you which one it is: a chart covers this place and has nothing to draw there, or no chart covers it.
 
-## Get a tile from Zig
+`tile57_compose_tree` opens each archive in the folder and closes them again for you. If you want to open the charts yourself, use `tile57_chart_open` and `tile57_compose_open`. The compositor then only borrows your charts, so close it before you close them.
 
-Add tile57 as a dependency ([Installation](installation.md#use-the-zig-package)), and import the module `tile57`:
+[C API](c-api.md) has all the rest: pictures, PDF, and what is at a position.
+
+## Get the tile from Zig
+
+[Installation](installation.md#use-the-zig-package) shows how to add tile57 to your build. Then you import the module `tile57`:
 
 ```zig
 const std = @import("std");
@@ -128,24 +157,29 @@ pub fn main() !void {
     defer threaded.deinit();
     const io = threaded.io();
 
-    // A compositor over the archives, and one composed tile.
+    // A compositor over the archives. The content of partition.tpart saves the
+    // work to find out again which chart has which part of the ground.
     const paths = [_][]const u8{"out/US5MD1MC/US5MD1MC.pmtiles"};
-    var src = (try tile57.compose.ComposeSource.openFiles(io, gpa, &paths, "out/partition.tpart")).?;
+    const partition = try std.Io.Dir.cwd().readFileAlloc(io, "out/partition.tpart", gpa, .unlimited);
+    defer gpa.free(partition);
+    const src = (try tile57.compose.ComposeSource.openFiles(io, gpa, &paths, partition)) orelse return;
     defer src.deinit();
+
+    // One tile.
     const result = try src.tile(gpa, 14, 4711, 6263);
-    _ = result;
+    if (result.tile) |tile| {
+        defer gpa.free(tile);
+        std.debug.print("{d} bytes of MLT\n", .{tile.len});
+    }
 
     // One composed view as a PNG, with the S-52 display defaults.
     var settings = tile57.render.resolve.Settings{};
     const png = try tile57.compose.renderView(src, -76.48, 38.974, 13.5, 1600, 1200, .day, &settings, .png, null);
     defer tile57.freeBytes(png);
+    try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = "view.png", .data = png });
 }
 ```
 
-`ComposeSource.openFiles` maps each archive into memory. The same package has the bake (`tile57.bake`), the raw S-57 readers (`Chart.openPath`, then `chartsJson` and `featuresJson`), and the style builders. [Zig API](zig-api.md) gives the full API.
+The end of the example draws a picture of the same place into `view.png`. [Zig API](zig-api.md) has the bake, the readers of the raw charts, and the style.
 
-## An ENC_ROOT and its updates
-
-An ENC_ROOT is a folder of many charts. Each chart can have sequential updates: `.001`, `.002`, and after. `Chart.openPath` (Zig) and `tile57_enc_charts` (C) read a full ENC_ROOT in one call, and apply the updates of each chart. When an update is missing or does not apply, the chart stays at the update before it. `Chart.report` and `tile57_enc_report` name each such update, and `tile57_chart_report` does so for a baked archive. `tile57 bake` and `tile57_bake_tree` turn it into the archives that the compositor reads.
-
-[Architecture](architecture.md) explains the parts of the engine.
+[Architecture](architecture.md) shows what happens between the chart file and the tile.
