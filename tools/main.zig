@@ -180,12 +180,12 @@ pub fn main(init: std.process.Init) !void {
     }
 
     if (std.mem.eql(u8, sub, "version") or std.mem.eql(u8, sub, "--version")) {
-        std.debug.print("{s}\n", .{common.VERSION});
+        std.Io.File.stdout().writeStreamingAll(io, common.VERSION ++ "\n") catch {};
         return;
     }
 
     if (std.mem.eql(u8, sub, "help") or std.mem.eql(u8, sub, "--help") or std.mem.eql(u8, sub, "-h")) {
-        common.printUsage();
+        common.printUsage(io);
         return;
     }
     common.usageErrFmt("unknown command \"{s}\"", .{sub});

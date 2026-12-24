@@ -206,7 +206,12 @@ pub fn cellPx(ts: ?[4]u32) [2]u32 {
 /// input that does not read: a command with no output and exit code 0 reads as
 /// a chart with nothing in it.
 pub fn fail(path: []const u8, e: anyerror) noreturn {
-    std.debug.print("error: {s}: {s}\n", .{ path, errors.describe(e) });
+    failMsg(path, errors.describe(e));
+}
+
+/// The same, with the cause in the words of the caller.
+pub fn failMsg(path: []const u8, msg: []const u8) noreturn {
+    std.debug.print("error: {s}: {s}\n", .{ path, msg });
     std.process.exit(1);
 }
 
@@ -237,9 +242,11 @@ pub fn usageErrFmt(comptime fmt: []const u8, args: anytype) void {
 
 pub const help_hint = "Run \"tile57 help\" for the commands and their flags.\n";
 
-pub fn printUsage() void {
-    std.debug.print(
-        \\{s} — offline S-57 -> PMTiles baker / inspector
+/// Writes the usage of the program to stdout, so that a pipe to grep or to
+/// a pager gets it.
+pub fn printUsage(io: std.Io) void {
+    std.Io.File.stdout().writeStreamingAll(io, VERSION ++
+        \\ — offline S-57 -> PMTiles baker / inspector
         \\
         \\usage:
         \\  tile57 bake <cell.000 | ENC_ROOT | chart.KAP | BSB_ROOT | archive.zip> -o <out-dir> [--rules DIR] [-j N] [--no-aux] [--feature-links]
@@ -299,5 +306,5 @@ pub fn printUsage() void {
         \\      of a .pmtiles, the raster of a .kap, or a tile sample of a .mbtiles.
         \\      A folder is walked for files of the kind. Exits 1 when a file fails.
         \\
-    , .{VERSION});
+    ) catch {};
 }
