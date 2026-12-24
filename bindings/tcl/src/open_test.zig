@@ -84,6 +84,13 @@ test "chart open applies the updates, and gives the instructions of the bake" {
         _ = try evalOk(&f.it, "$c close");
         // The archive of the bake has the report.
         try f.expect("archive 2 1", "set c [tile57::chart open -bytes [tile57::bake chart $dir/TS5TEST1.000]]; set i [$c info]; list [dict get $i kind] [dict get $i update] [dict get $i complete]");
+        // A pick names what the settings of the view show.
+        const class = if (native) "Obstruction" else "OBSTRN";
+        _ = try evalOk(&f.it, "set m [tile57::compose open $c]; set off {display_base 0 display_standard 0 display_other 0}; proc there {o class args} { expr {$class in [lmap r [$o query -at {-76.46 38.95} -zoom 15 {*}$args] { dict get $r class }]} }");
+        try f.expect("1 1 0", try std.fmt.allocPrint(a, "list [there $c {0s}] [there $c {0s} -mariner {{}}] [there $c {0s} -mariner $off]", .{class}));
+        try f.expect("1 0", try std.fmt.allocPrint(a, "list [there $m {0s}] [there $m {0s} -mariner $off]", .{class}));
+        try f.expect("TILE57 SETTING", "lindex [code $c query -at {-76.46 38.95} -mariner {no_such 1}] 0");
+        _ = try evalOk(&f.it, "$m close");
         _ = try evalOk(&f.it, "$c close");
     }
 }

@@ -23,7 +23,9 @@
 #                                     ;# the same picture as raw pixels: for
 #                                     ;# a photo of Tk, with no PNG to pack
 #                                     ;# and unpack
-#   $c query -at {LON LAT} ?-zoom Z?  ;# pick records: {class C attrs DICT}
+#   $c query -at {LON LAT} ?-zoom Z? ?-mariner DICT?
+#                                     ;# pick records: {class C attrs DICT}.
+#                                     ;# With -mariner: what such a view shows
 #   $c features ?CLASS?               ;# a cell: feature indexes
 #   $c feature INDEX                  ;# a cell: dict of class, prim, attrs
 #   $c settings ?DICT?                ;# a cell: the portrayal context
@@ -63,7 +65,7 @@
 #   $m meta                           ;# dict: minzoom maxzoom charts bounds
 #   $m png -at {LON LAT} -zoom Z -size {W H} ?-mariner DICT?
 #   $m ppm -at {LON LAT} -zoom Z -size {W H} ?-mariner DICT?
-#   $m query -at {LON LAT} ?-zoom Z?
+#   $m query -at {LON LAT} ?-zoom Z? ?-mariner DICT?
 #   $m close
 #
 #   tile57::portray feature -spec JSON ?-mariner DICT? ?-trace 0|1?
@@ -138,13 +140,13 @@ proc tile57::chart {op args} {
             png - ppm { tile57::View _chart $op ID "CMD" $args }
             portray { tile57::Portrayal ID "CMD" $args }
             query {
-                set o [tile57::Options "CMD query" {-at -zoom} $args]
+                set o [tile57::Options "CMD query" {-at -zoom -mariner} $args]
                 set zoom 14
                 if {[dict exists $o -zoom]} { set zoom [dict get $o -zoom] }
                 if {![dict exists $o -at] || [llength [dict get $o -at]] != 2} {
                     error "query needs -at {lon lat}"
                 }
-                tile57::_chart query ID {*}[dict get $o -at] $zoom
+                tile57::_chart query ID {*}[dict get $o -at] $zoom {*}[dict values [dict filter $o key -mariner]]
             }
             default { tile57::_chart $op ID {*}$args }
         }
@@ -317,13 +319,13 @@ proc tile57::compose {op args} {
             meta { tile57::_compose meta ID }
             png - ppm { tile57::View _compose $op ID "CMD" $args }
             query {
-                set o [tile57::Options "CMD query" {-at -zoom} $args]
+                set o [tile57::Options "CMD query" {-at -zoom -mariner} $args]
                 set zoom 14
                 if {[dict exists $o -zoom]} { set zoom [dict get $o -zoom] }
                 if {![dict exists $o -at] || [llength [dict get $o -at]] != 2} {
                     error "query needs -at {lon lat}"
                 }
-                tile57::_compose query ID {*}[dict get $o -at] $zoom
+                tile57::_compose query ID {*}[dict get $o -at] $zoom {*}[dict values [dict filter $o key -mariner]]
             }
             default { error "bad op \"$op\": must be close, meta, png, ppm, or query" }
         }

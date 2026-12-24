@@ -675,6 +675,9 @@ tile57_status tile57_chart_coverage(tile57_chart *chart, const tile57_coverage_c
 tile57_status tile57_chart_tile(tile57_chart *chart, uint8_t z, uint32_t x, uint32_t y,
                           uint8_t **out, size_t *out_len, tile57_error *err);
 
+/* The display settings of the mariner, defined below. */
+typedef struct tile57_mariner tile57_mariner;
+
 /* Cursor object-query (S-52 §10.8 pick): feature() is invoked once per feature
  * the point (lon,lat) falls in — an area you are inside, a line within a small
  * radius, or a symbol whose drawn mark covers the point. A buoy's or beacon's
@@ -692,9 +695,16 @@ typedef struct {
  * that zoom, so it reports the features actually DISPLAYED there
  * (SCAMIN-bucketed) and the pick tolerance tracks on-screen distance. It is the
  * zoom of the views below, with tiles of 256 px: a host whose map has tiles of
- * 512 px (MapLibre) gives its own zoom + 1. */
+ * 512 px (MapLibre) gives its own zoom + 1.
+ *
+ * `m` has the settings of the view. The query then reports only what the view
+ * shows (S-52 PresLib 10.8, rule 7): no object of a display category or a viewing
+ * group that is off, or outside its dates. An object counts when one part of it
+ * shows, so a buoy whose text is off is there. NULL reports each object at this
+ * scale, for a tool that looks at the data of a chart. */
 tile57_status tile57_chart_query(tile57_chart *chart, double lon, double lat, double zoom,
-                           const tile57_query_cb *cb, tile57_error *err);
+                                 const tile57_mariner *m, const tile57_query_cb *cb,
+                                 tile57_error *err);
 
 /* How far the water of the chart goes from (lon,lat), for an effect that must
  * stay on the water, such as the ripple of a touch. It fills out[0..count] with
@@ -736,7 +746,7 @@ typedef enum { TILE57_SCHEME_DAY=0, TILE57_SCHEME_DUSK=1, TILE57_SCHEME_NIGHT=2 
 typedef enum { TILE57_DEPTH_METERS=0, TILE57_DEPTH_FEET=1 } tile57_depth_unit;
 typedef enum { TILE57_BOUNDARY_SYMBOLIZED=0, TILE57_BOUNDARY_PLAIN=1 } tile57_boundary_style;
 
-typedef struct tile57_mariner {
+struct tile57_mariner {
     tile57_scheme scheme;
     double shallow_contour, safety_contour, deep_contour, safety_depth;
     bool four_shade_water;
@@ -870,7 +880,7 @@ typedef struct tile57_mariner {
                          * when that changes. A picture (_png, _pdf) has north up and
                          * ignores this. Appended for ABI-append-safety; a zeroed struct
                          * is false. */
-} tile57_mariner;
+};
 
 /* Fill *m with the canonical default mariner settings (so a host needn't
  * hardcode them). date_view is set to "" (no viewing date).
@@ -1810,9 +1820,10 @@ tile57_status tile57_aux_get(tile57_aux *a, const char *name,
 void tile57_aux_close(tile57_aux *a);
 
 /* The composed cursor pick (S-52 §10.8, across chart boundaries): tile57_chart_query across
- * the whole composed set. */
+ * the whole composed set, with the same rule for `m`. */
 tile57_status tile57_compose_query(tile57_compose *c, double lon, double lat, double zoom,
-                                   const tile57_query_cb *cb, tile57_error *err);
+                                   const tile57_mariner *m, const tile57_query_cb *cb,
+                                   tile57_error *err);
 
 /* tile57_chart_water across the whole composed set. */
 tile57_status tile57_compose_water(tile57_compose *c, double lon, double lat, double zoom,

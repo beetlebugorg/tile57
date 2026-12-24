@@ -94,10 +94,10 @@ command tile57_wasm_free {
 
 command tile57_wasm_query {
     group {c:Diagnostics and WebAssembly}
-    synopsis {int32_t tile57_wasm_query(tile57_compose *compose, tile57_chart *chart, double lon, double lat, double zoom, uint8_t **out, size_t *out_len);}
+    synopsis {int32_t tile57_wasm_query(tile57_compose *compose, tile57_chart *chart, double lon, double lat, double zoom, const tile57_mariner *m, uint8_t **out, size_t *out_len);}
     summary {Runs the cursor pick and gives the features as one JSON array, for a JavaScript host.}
     description {
-        Only the WebAssembly module has this export. A JavaScript function cannot be a callback of `tile57_query_cb`, so this call collects the features in the module. The call queries COMPOSE when it is not NULL, and else CHART. The result is `[{"cls":"LIGHTS","s57":{},"chart":"US5BDRAB"}]`, with one object for each feature.
+        Only the WebAssembly module has this export. A JavaScript function cannot be a callback of `tile57_query_cb`, so this call collects the features in the module. The call queries COMPOSE when it is not NULL, and else CHART. M has the settings of the view, or it is NULL, as in `tile57_chart_query`. The result is `[{"cls":"LIGHTS","s57":{},"chart":"US5BDRAB"}]`, with one object for each feature.
     }
     returns {A `tile57_status`, with the JSON in `*out` and `*out_len`. Release `*out` with `tile57_wasm_free`.}
     see {tile57_compose_query tile57_chart_query}

@@ -987,10 +987,11 @@ const CQueryCb = @import("render").query.QueryCb;
 /// Cursor object-query at (lon,lat) for the view `zoom` (web-mercator): invokes
 /// cb->feature once per displayed feature the point falls in, with its S-57 class,
 /// attribute JSON, and source cell. See tile57.h.
-export fn tile57_chart_query(handle: ?*Chart, lon: f64, lat: f64, zoom: f64, cb: ?*const CQueryCb, err: ?*CError) callconv(.c) c_int {
+export fn tile57_chart_query(handle: ?*Chart, lon: f64, lat: f64, zoom: f64, m: ?*const CMariner, cb: ?*const CQueryCb, err: ?*CError) callconv(.c) c_int {
     const self = handle orelse return failWith(err, .badarg, "chart must not be null");
     const cbp = cb orelse return failWith(err, .badarg, "cb must not be null");
-    self.queryPoint(lon, lat, zoom, cbp) catch |e| return fail(err, e);
+    const settings: ?mariner.Settings = if (m) |p| (marinerChecked(p) orelse return failWith(err, .badarg, bad_mariner)) else null;
+    self.queryPoint(lon, lat, zoom, if (settings) |*s| s else null, cbp) catch |e| return fail(err, e);
     return OK;
 }
 
@@ -1934,12 +1935,13 @@ export fn tile57_compose_labels(
 /// Cursor object-query over the composed set (the S-52 pick, seams included):
 /// invokes cb->feature once per displayed feature the point falls in. See
 /// tile57.h.
-export fn tile57_compose_query(handle: ?*compose.ComposeSource, lon: f64, lat: f64, zoom: f64, cb: ?*const CQueryCb, err: ?*CError) callconv(.c) c_int {
+export fn tile57_compose_query(handle: ?*compose.ComposeSource, lon: f64, lat: f64, zoom: f64, m: ?*const CMariner, cb: ?*const CQueryCb, err: ?*CError) callconv(.c) c_int {
     const src = handle orelse return failWith(err, .badarg, "compose handle must not be null");
     if (src.kind == .raster) return failWith(err, .unsupported, raster_tiles_only);
     const cbp = cb orelse return failWith(err, .badarg, "cb must not be null");
     src.explainPoint(gpa, lon, lat, zoom); // every tap logs the serving story of that spot
-    chart.composeQueryPoint(src, lon, lat, zoom, cbp) catch |e| return fail(err, e);
+    const settings: ?mariner.Settings = if (m) |p| (marinerChecked(p) orelse return failWith(err, .badarg, bad_mariner)) else null;
+    chart.composeQueryPoint(src, lon, lat, zoom, if (settings) |*s| s else null, cbp) catch |e| return fail(err, e);
     return OK;
 }
 

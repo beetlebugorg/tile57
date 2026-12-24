@@ -2240,7 +2240,7 @@ pub fn composeWaterAround(src: *compose_mod.ComposeSource, lon: f64, lat: f64, z
 /// whole composed set — seams included): replay the composed tile covering
 /// (lon,lat) at the view zoom through a QuerySurface and report each feature the
 /// point falls in via `cb`.
-pub fn composeQueryPoint(src: *compose_mod.ComposeSource, lon: f64, lat: f64, zoom: f64, cb: *const render.query.QueryCb) !void {
+pub fn composeQueryPoint(src: *compose_mod.ComposeSource, lon: f64, lat: f64, zoom: f64, settings: ?*const render.resolve.Settings, cb: *const render.query.QueryCb) !void {
     try tile.checkView(lon, lat, zoom, 1, 1);
     var arena = std.heap.ArenaAllocator.init(gpa);
     defer arena.deinit();
@@ -2267,6 +2267,7 @@ pub fn composeQueryPoint(src: *compose_mod.ComposeSource, lon: f64, lat: f64, zo
         .qy = @floatFromInt(local.y),
         .radius = PICK_RADIUS_PX * upp, // whatever the tile is stretched to
         .scale = .at(zoom, lat),
+        .settings = settings,
         .cb = &inner_cb,
         .store = if (store) |st| st.asStore() else null,
         .units_per_px = upp,
@@ -2274,7 +2275,7 @@ pub fn composeQueryPoint(src: *compose_mod.ComposeSource, lon: f64, lat: f64, zo
     const surf = qs.asSurface();
     try surf.beginScene(z);
     var slots: [4]Chart.QueryTile = undefined;
-    composeReplay(src, a, z, Chart.pickQueryTiles(@floatFromInt(local.x), @floatFromInt(local.y), tx, ty, z, Chart.pickReach(upp), &slots), surf, &qs);
+    composeReplay(src, a, z, Chart.pickQueryTiles(@floatFromInt(local.x), @floatFromInt(local.y), tx, ty, z, Chart.pickReach(upp * @max(1, qs.size())), &slots), surf, &qs);
     _ = surf.endScene(a) catch {};
 }
 
@@ -3526,14 +3527,14 @@ pub const Chart = struct {
     /// Cursor object-query: replay the finest tile covering (lon,lat) through a
     /// QuerySurface and report each feature the point falls in (class + S-57
     /// attribute JSON + source cell) via `cb`. Used for the S-52 §10.8 pick.
-    pub fn queryPoint(self: *Chart, lon: f64, lat: f64, zoom: f64, cb: *const render.query.QueryCb) !void {
+    pub fn queryPoint(self: *Chart, lon: f64, lat: f64, zoom: f64, settings: ?*const render.resolve.Settings, cb: *const render.query.QueryCb) !void {
         try tile.checkView(lon, lat, zoom, 1, 1);
         var arena = std.heap.ArenaAllocator.init(gpa);
         defer arena.deinit();
         const a = arena.allocator();
         var dedupe = PickDedupe{ .inner = cb, .alloc = a };
         const inner_cb = dedupe.cb();
-        var qs = render.query.QuerySurface{ .qx = 0, .qy = 0, .radius = 0, .scale = .at(zoom, lat), .cb = &inner_cb };
+        var qs = render.query.QuerySurface{ .qx = 0, .qy = 0, .radius = 0, .scale = .at(zoom, lat), .settings = settings, .cb = &inner_cb };
         try self.replayPick(a, lon, lat, zoom, .{}, &qs);
     }
 
@@ -3704,7 +3705,7 @@ pub const Chart = struct {
         const surf = qs.asSurface();
         try surf.beginScene(z);
         var slots: [4]QueryTile = undefined;
-        self.replayTiles(a, z, pickQueryTiles(@floatFromInt(local.x), @floatFromInt(local.y), tx, ty, z, pickReach(upp), &slots), opts, surf, qs);
+        self.replayTiles(a, z, pickQueryTiles(@floatFromInt(local.x), @floatFromInt(local.y), tx, ty, z, pickReach(upp * @max(1, qs.size())), &slots), opts, surf, qs);
         _ = surf.endScene(a) catch {};
     }
 
@@ -5382,15 +5383,15 @@ test "a view or query with bad coordinates gives InvalidView" {
     const nan = std.math.nan(f64);
     const inf = std.math.inf(f64);
     for ([_][3]f64{ .{ nan, 0, 0 }, .{ 0, nan, 0 }, .{ 0, 0, nan }, .{ inf, 0, 0 }, .{ 1e300, 0, 0 }, .{ 0, 0, -inf } }) |v| {
-        try std.testing.expectError(error.InvalidView, c.queryPoint(v[0], v[1], v[2], &cb));
+        try std.testing.expectError(error.InvalidView, c.queryPoint(v[0], v[1], v[2], null, &cb));
         try std.testing.expectError(error.InvalidView, c.renderView(v[0], v[1], v[2], 64, 64, .day, &.{}, .png, null));
     }
     try std.testing.expectError(error.InvalidView, c.renderView(0, 0, 0, 0, 64, .day, &.{}, .png, null));
     try std.testing.expectError(error.InvalidView, c.renderView(0, 0, 0, 64, 1 << 20, .day, &.{}, .png, null));
     // Edge coordinates are good: lon 180, the poles, and a huge zoom clamp.
-    try c.queryPoint(180, 0, 0, &cb);
-    try c.queryPoint(-180, 90, 99, &cb);
-    try c.queryPoint(540, -90, -5, &cb);
+    try c.queryPoint(180, 0, 0, null, &cb);
+    try c.queryPoint(-180, 90, 99, null, &cb);
+    try c.queryPoint(540, -90, -5, null, &cb);
     const png = try c.renderView(180, 85, 0, 64, 64, .day, &.{}, .png, null);
     freeBytes(png);
 }
