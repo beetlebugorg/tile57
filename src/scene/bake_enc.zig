@@ -515,8 +515,8 @@ pub const Span = enum {
 
     /// The scale of a chart sets its zooms, so a real chart stays far below.
     const max_tiles: u64 = 1 << 20;
-    /// With data far from the coverage, a chart of this many tiles bakes in less
-    /// than half a minute.
+    /// With data far from the coverage. A damaged chart below the limits can take
+    /// more than a minute, but it ends.
     const max_far_tiles: u64 = 1 << 16;
 
     pub fn of(b: [4]f64, cover: [4]f64, light_bbox: ?[4]f64, light_range_m: f64, cscl: i32, minzoom: u8, maxzoom: u8) Span {
