@@ -24,6 +24,7 @@
 //! the contract, never back-channel.
 
 pub const surface = @import("surface.zig");
+pub const figure = @import("figure.zig"); // the shape of a light figure
 pub const noop = @import("noop.zig");
 pub const inspect = @import("inspect.zig"); // recording surface (the `tile57 explore` learning tool)
 pub const query = @import("query.zig"); // point-query surface (cursor object-query / pick)

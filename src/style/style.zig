@@ -30,6 +30,9 @@ const std = @import("std");
 /// (`danger_lo`, `danger_hi`, `danger_deep`). `iso` is gone. A /3 archive under
 /// a /4 style shows each danger that it cannot tell apart in Display Base
 /// (mariner.dangerMustShow). A /3 style on a /4 archive draws each result.
+/// /4 also has the layer `light_figures`: the ring, the arcs, and the short legs
+/// of a light, each as a point with its size in mm. The style draws the lines of
+/// these figures in `lines`, which are still there, with the mark `figure`.
 pub const SCHEMA_VERSION = "tile57/4";
 
 // MapLibre style.json generation lives in maplibre.zig.

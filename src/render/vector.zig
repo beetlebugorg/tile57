@@ -34,6 +34,7 @@ const resolve = @import("resolve.zig");
 const cv = @import("canvas.zig");
 const seethrough = @import("seethrough.zig");
 const sym = @import("symbols.zig");
+const figure = @import("figure.zig");
 const sndfrm = @import("sndfrm.zig");
 const dc = @import("declutter.zig");
 const fontmod = @import("font.zig");
@@ -320,6 +321,8 @@ pub const VectorSurface = struct {
     inv_ne: f64 = 1.0,
 
     cur: rs.FeatureMeta = .{},
+    /// The light figures of the scene: a view gets one from more than one tile.
+    figures: figure.Seen = .{},
     cur_visible: bool = true,
 
     /// Portray zoom (set by the driver) — the scale at which labels/symbols are
@@ -373,6 +376,7 @@ pub const VectorSurface = struct {
         .set_contour_ladder = setContourLadder,
         .draw_contour_label = drawContourLabel,
         .shallow_pattern = shallowPattern,
+        .draw_figure = drawFigure,
         .draw_depth_text = drawDepthText,
     };
 
@@ -783,6 +787,17 @@ pub const VectorSurface = struct {
         // → chart-relative; the rest stay upright under a rotated view.
         const rot_align = alignOf(rot_north);
         if (self.cb.draw_sprite != null) try self.emitSprite(.symbol, eff, s, at, rot_deg, scale, dev, rot_align) else try self.emitSymbol(.symbol, s, at, rot_deg, scale, dev, rot_align);
+    }
+
+    /// A figure of a light: an outline of a fixed size at the light, which turns
+    /// with the chart, on the layer of the lines.
+    fn drawFigure(ctx: *anyopaque, fig: *const rs.Figure, at: rs.TilePoint) rs.Error!void {
+        const self = sp(ctx);
+        if (!self.cur_visible or self.labels_only) return;
+        const w = self.worldOf(at);
+        if (!try self.figures.first(self.a, fig, &self.cur, w.x / self.inv_ne, w.y / self.inv_ne)) return;
+        const s = (try figure.symbol(self.a, fig, self.resolveColor(fig.color))) orelse return;
+        try self.emitSymbol(.line, &s, at, 0, sndfrm.SYMBOL_SCALE, self.refDev(), .map);
     }
 
     /// Emit a symbol as an atlas sprite: pass its un-rotated pivot-relative

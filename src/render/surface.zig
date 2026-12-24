@@ -335,6 +335,49 @@ pub const FeatureMeta = struct {
     /// result. Null for each other feature, and for a portrayal that ran with
     /// the settings of the mariner.
     danger: ?Danger = null,
+    /// Set on a line that is a light figure at the scale of its tile. A surface
+    /// that draws the figures itself (`Surface.draw_figure`) leaves the line out.
+    figure: bool = false,
+};
+
+/// A figure that a rule draws around a light, in millimetres on the screen: the
+/// ring of a major light, a sector arc, or a sector leg. render/figure.zig has
+/// its shape.
+pub const Figure = struct {
+    color: ColorToken,
+    width_mm: f64,
+    dash: Dash = .solid,
+    shape: Shape,
+
+    pub const Shape = union(enum) { ray: Ray, arc: Arc };
+    /// A line from the light, at a bearing from true north.
+    pub const Ray = struct { bearing_deg: f64, length_mm: f64 };
+    /// A part of a circle around the light, from a bearing and clockwise.
+    /// A negative sweep goes the other way.
+    pub const Arc = struct {
+        radius_mm: f64,
+        start_deg: f64,
+        sweep_deg: f64,
+
+        /// The sweep, of a full turn at most. A sweep of 0 is a full turn.
+        pub fn turn(self: Arc) f64 {
+            return if (self.sweep_deg == 0) 360 else std.math.clamp(self.sweep_deg, -360, 360);
+        }
+    };
+
+    /// The largest size of a figure in mm. The rules draw 26 mm at most.
+    pub const MAX_MM = 1000;
+
+    /// True for a figure with a size that a surface can draw.
+    pub fn valid(self: *const Figure) bool {
+        const size, const angles = switch (self.shape) {
+            .ray => |r| .{ r.length_mm, [2]f64{ r.bearing_deg, 0 } },
+            .arc => |r| .{ r.radius_mm, [2]f64{ r.start_deg, r.sweep_deg } },
+        };
+        // A NaN fails each of these tests.
+        return size > 0 and size <= MAX_MM and self.width_mm > 0 and self.width_mm <= MAX_MM and
+            @abs(angles[0]) <= 1e6 and @abs(angles[1]) <= 1e6;
+    }
 };
 
 /// The render engine Surface vtable.
@@ -433,7 +476,30 @@ pub const Surface = struct {
         /// SEABED01). Null on the bake encoder: the pattern follows the live
         /// safety contour, so a tile does not have it.
         shallow_pattern: ?*const fn (*anyopaque, depth: DepthRange) bool = null,
+        /// Draw a figure of a light around the point `at`, at its size on the
+        /// screen. A tile has each figure also as a line, which has the right
+        /// size only at the zoom of the tile. The view that covers `at` can be
+        /// that of a neighbor tile, so `at` can be outside the tile, and a view
+        /// of several tiles gets the same figure from more than one of them.
+        /// Null (the text view): the surface draws the line.
+        draw_figure: ?*const fn (*anyopaque, fig: *const Figure, at: TilePoint) Error!void = null,
+        /// True on the bake encoder: it keeps the line of a figure too, for a
+        /// renderer that draws from the style.
+        keeps_figure_lines: bool = false,
     };
+
+    pub fn wantsFigure(self: Surface) bool {
+        return self.vtable.draw_figure != null;
+    }
+
+    pub fn drawFigure(self: Surface, fig: *const Figure, at: TilePoint) Error!void {
+        if (self.vtable.draw_figure) |f| try f(self.ptr, fig, at);
+    }
+
+    /// True when the surface draws the lines of the figures.
+    pub fn wantsFigureLine(self: Surface) bool {
+        return self.vtable.draw_figure == null or self.vtable.keeps_figure_lines;
+    }
 
     /// Draw the shallow water pattern of a depth area when the surface shows it:
     /// DIAMOND1 at priority 9 in group 90000 (S-101 SEABED01). The group is a

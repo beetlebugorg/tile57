@@ -25,6 +25,7 @@ const png = @import("tiles").png;
 const tile = @import("tiles").tile;
 const seethrough = @import("seethrough.zig");
 const sym = @import("symbols.zig");
+const figure = @import("figure.zig");
 const sndfrm = @import("sndfrm.zig");
 const dc = @import("declutter.zig");
 const fontmod = @import("font.zig");
@@ -220,6 +221,8 @@ pub const PixelSurface = struct {
     glyph_cache: std.AutoHashMapUnmanaged(u32, []const []const cv.Point) = .empty,
     ops: std.ArrayList(Op) = .empty,
     cur: rs.FeatureMeta = .{},
+    /// The light figures of the scene: a view gets one from more than one tile.
+    figures: figure.Seen = .{},
     cur_visible: bool = true,
 
     eff_safety: ?f64 = null,
@@ -239,6 +242,7 @@ pub const PixelSurface = struct {
         .set_contour_ladder = setContourLadder,
         .draw_contour_label = drawContourLabel,
         .shallow_pattern = shallowPattern,
+        .draw_figure = drawFigure,
         .draw_depth_text = drawDepthText,
     };
 
@@ -532,6 +536,17 @@ pub const PixelSurface = struct {
             if (glyph.len == 0) continue;
             if (store.get(glyph)) |s| try self.pushSymbol(.symbol, s, at, 0, sndfrm.SYMBOL_SCALE);
         }
+    }
+
+    /// A figure of a light, on the layer of the lines, below the symbols.
+    fn drawFigure(ctx: *anyopaque, fig: *const rs.Figure, at: rs.TilePoint) rs.Error!void {
+        const self = sp(ctx);
+        if (!self.cur_visible) return;
+        const x = self.origin.x + @as(f32, @floatFromInt(at.x)) * self.scale;
+        const y = self.origin.y + @as(f32, @floatFromInt(at.y)) * self.scale;
+        if (!try self.figures.first(self.a, fig, &self.cur, x, y)) return;
+        const s = (try figure.symbol(self.a, fig, self.resolveColor(fig.color))) orelse return;
+        try self.pushSymbol(.line, &s, at, 0, sndfrm.SYMBOL_SCALE);
     }
 
     /// Buffer one symbol's styled paths, transformed into canvas space:

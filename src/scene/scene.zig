@@ -538,6 +538,8 @@ pub const TileSurface = struct {
     // (see Surface.pick_area). One list — a note area gates on its own `scamin`
     // property like a sounding does.
     pick_areas: std.ArrayList(mvt.Feature) = .empty,
+    /// The `light_figures` layer: see Surface.draw_figure.
+    figures: std.ArrayList(mvt.Feature) = .empty,
     /// The `safety_contour` layer: lines with a FeatureMeta.safety range.
     safety: std.ArrayList(mvt.Feature) = .empty,
     /// Current feature meta, set by beginFeature; the draw methods read it.
@@ -579,6 +581,8 @@ pub const TileSurface = struct {
         // native; replay re-walks the period display-scaled).
         .store_complex_run = storeComplexRun,
         .pick_area = pickArea,
+        .draw_figure = drawFigure,
+        .keeps_figure_lines = true,
         .draw_contour_label = drawContourLabel,
         .draw_depth_text = drawDepthText,
     };
@@ -664,6 +668,7 @@ pub const TileSurface = struct {
             .sect = meta.sect,
             .safety = meta.safety,
             .danger = meta.danger,
+            .figure = meta.figure,
         };
     }
 
@@ -689,6 +694,29 @@ pub const TileSurface = struct {
         var props = std.ArrayList(mvt.Prop).empty;
         try appendMeta(s.a, &props, s.cur);
         try s.pick_areas.append(s.a, .{ .geom_type = .polygon, .parts = rings, .properties = props.items });
+    }
+
+    fn drawFigure(ctx: *anyopaque, fig: *const rs.Figure, at: rs.TilePoint) rs.Error!void {
+        const s = sp(ctx);
+        var props = std.ArrayList(mvt.Prop).empty;
+        try props.append(s.a, .{ .key = "color_token", .value = .{ .string = fig.color } });
+        try props.append(s.a, .{ .key = "width_mm", .value = .{ .double = fig.width_mm } });
+        try props.append(s.a, .{ .key = "dash", .value = .{ .string = @tagName(fig.dash) } });
+        switch (fig.shape) {
+            .ray => |r| {
+                try props.append(s.a, .{ .key = "bearing_deg", .value = .{ .double = r.bearing_deg } });
+                try props.append(s.a, .{ .key = "length_mm", .value = .{ .double = r.length_mm } });
+            },
+            .arc => |r| {
+                try props.append(s.a, .{ .key = "radius_mm", .value = .{ .double = r.radius_mm } });
+                try props.append(s.a, .{ .key = "start_deg", .value = .{ .double = r.start_deg } });
+                try props.append(s.a, .{ .key = "sweep_deg", .value = .{ .double = r.sweep_deg } });
+            },
+        }
+        try appendMeta(s.a, &props, s.cur);
+        const parts = try s.a.alloc([]const mvt.Point, 1);
+        parts[0] = try s.a.dupe(mvt.Point, &.{at});
+        try s.figures.append(s.a, .{ .geom_type = .point, .parts = parts, .properties = props.items });
     }
 
     fn fillPattern(ctx: *anyopaque, name: rs.SymbolName, rings: []const []const rs.TilePoint) rs.Error!void {
@@ -918,6 +946,7 @@ pub const TileSurface = struct {
         if (s.soundings.items.len > 0) try layers.append(s.a, .{ .name = "soundings", .features = s.soundings.items });
         if (s.texts.items.len > 0) try layers.append(s.a, .{ .name = "text", .features = s.texts.items });
         if (s.pick_areas.items.len > 0) try layers.append(s.a, .{ .name = "pick_areas", .features = s.pick_areas.items });
+        if (s.figures.items.len > 0) try layers.append(s.a, .{ .name = "light_figures", .features = s.figures.items });
         if (layers.items.len == 0) return out.alloc(u8, 0);
         return switch (s.format) {
             .mvt => mvt.encode(out, .{ .layers = layers.items }),
@@ -1226,6 +1255,7 @@ const Meta = struct {
     danger: ?rs.Danger = null, // the result of the danger rules that the marks belong to
     zone: ?rs.ZoneRange = null, // the depth range of a data-quality zone
     vg2: i64 = 0, // the second viewing group of a symbol (0 = none)
+    figure: bool = false, // a line that is a light figure (rs.FeatureMeta.figure)
 };
 
 /// An S-101 truncated date as the digits MMDD (yearly) or YYYYMMDD. A date with
@@ -1567,6 +1597,7 @@ fn appendMeta(a: Allocator, props: *std.ArrayList(mvt.Prop), m: Meta) !void {
     // so every normally-drawn feature's tile footprint is unchanged.
     if (m.masked) try props.append(a, .{ .key = "masked", .value = .{ .int = 1 } });
     if (m.cancelled) try props.append(a, .{ .key = "cancelled", .value = .{ .int = 1 } });
+    if (m.figure) try props.append(a, .{ .key = "figure", .value = .{ .int = 1 } });
     // Date-dependent display (S-52 §10.4.1.1): recurring iff a "--" month-day prefix.
     // The client compares MMDD (recurring) / YYYYMMDD (fixed) as text, so each date is
     // complete (completeDate).
@@ -2038,7 +2069,9 @@ fn bearingToScreen(deg: f64) [2]f64 {
 
 /// Tessellate the parsed sector figures (LightSectored legs/arcs) around `anchor`
 /// into `lines_l` for tile (z,x,y). Port of internal/engine/bake.tessellateFigure:
-/// figures are fixed display-mm sized, so their geographic extent is per-zoom. A ray
+/// figures are fixed display-mm sized, so their geographic extent is per-zoom.
+/// A figure with a size in mm goes to the surface also as a rs.Figure at the light,
+/// which keeps its size when a view stretches the tile; the line does not. A ray
 /// is the anchor -> a point at its bearing/length; an arc is N points along its
 /// radius over the sweep (a 0 sweep = a full ring). Built in normalised-world coords
 /// (anchor + screen-offset/worldPx) and projected with worldToTile — identical to
@@ -2050,6 +2083,39 @@ fn bearingToScreen(deg: f64) [2]f64 {
 /// Real ECDIS shows the ring when zoomed in; gate to approach scale and finer
 /// (bake_enc.bandZooms(.approach).min = 11). Partial sector arcs are unaffected.
 const RING_MIN_ZOOM: u8 = 11;
+
+/// How far outside a tile a light can be and still have its figures in the tile,
+/// in tiles. A view does not load the tile of a light that is past its edge, so
+/// the tiles near it have the figure too. The largest one of the rules is 26 mm,
+/// which is 0.38 of a tile 256 px wide. So one tile has room for symbols 2.5 times
+/// as large. With larger ones, a part of the ring can be missing when its light
+/// is outside the view.
+const FIGURE_REACH_TILES = 1.0;
+
+/// Give the surface one figure of a size in mm, when its light is in the tile
+/// or near it.
+fn emitFigure(fig: instructions.AugFigure, light: [2]f64, fmeta: rs.FeatureMeta, z: u8, x: u32, y: u32, surf: rs.Surface) !void {
+    const n: f64 = @floatFromInt(@as(u64, 1) << @intCast(z));
+    for ([_]f64{ light[0] * n - @as(f64, @floatFromInt(x)), light[1] * n - @as(f64, @floatFromInt(y)) }) |d| {
+        if (!(d >= -FIGURE_REACH_TILES and d <= 1 + FIGURE_REACH_TILES)) return;
+    }
+    const out = rs.Figure{
+        .color = fig.color,
+        .width_mm = fig.width_mm,
+        .dash = if (fig.dashed) .dashed else .solid,
+        .shape = if (fig.is_ray)
+            .{ .ray = .{ .bearing_deg = fig.bearing_deg, .length_mm = fig.length_mm } }
+        else
+            .{ .arc = .{ .radius_mm = fig.radius_mm, .start_deg = fig.start_deg, .sweep_deg = fig.sweep_deg } },
+    };
+    if (!out.valid()) return;
+    if (!fig.is_ray and @abs(out.shape.arc.turn()) >= 360 and z < RING_MIN_ZOOM) return;
+    var meta = painted(fmeta, fig.paint);
+    if (fig.vg != 0) meta.vg = fig.vg;
+    try surf.beginFeature(&meta);
+    try surf.drawFigure(&out, tile.worldToTile(light, z, x, y, tile.EXTENT));
+    try surf.endFeature();
+}
 
 fn emitAugFigures(a: Allocator, figs: []const instructions.AugFigure, anchor: s57.LonLat, fmeta: rs.FeatureMeta, z: u8, x: u32, y: u32, box: tile.Box, surf: rs.Surface) !void {
     if (figs.len == 0) return;
@@ -2065,6 +2131,10 @@ fn emitAugFigures(a: Allocator, figs: []const instructions.AugFigure, anchor: s5
         const alon = if (fig.has_anchor) fig.anchor_lon else anchor.lon();
         const alat = if (fig.has_anchor) fig.anchor_lat else anchor.lat();
         const aw = tile.lonLatToWorld(alon, alat);
+
+        const sized = !(fig.is_ray and fig.length_ground_m > 0);
+        if (sized and surf.wantsFigure()) try emitFigure(fig, aw, fmeta, z, x, y, surf);
+        if (sized and !surf.wantsFigureLine()) continue;
 
         var wpts = std.ArrayList([2]f64).empty;
         if (fig.is_ray) {
@@ -2108,6 +2178,7 @@ fn emitAugFigures(a: Allocator, figs: []const instructions.AugFigure, anchor: s5
 
         var fig_meta = painted(fmeta, fig.paint);
         fig_meta.vg = if (fig.vg != 0) fig.vg else fmeta.vg; // sector arcs filter on their own VG
+        fig_meta.figure = sized;
         try surf.beginFeature(&fig_meta);
         try surf.strokeLine(fig.color, fig.width_mm * pxmm, if (fig.dashed) .dashed else .solid, kept.items, null);
         try surf.endFeature();
