@@ -3388,8 +3388,12 @@ pub const Chart = struct {
     /// tile's own frame (outside [0,extent] there, which the point tests take).
     const QueryTile = struct { tx: u32, ty: u32, qx: f64, qy: f64 };
 
-    fn pickQueryTiles(local_x: f64, local_y: f64, tx: u32, ty: u32, z: u8, reach: f64, out: *[4]QueryTile) []QueryTile {
+    fn pickQueryTiles(local_x: f64, local_y: f64, tx: u32, ty: u32, z: u8, full_reach: f64, out: *[4]QueryTile) []QueryTile {
         const ext: f64 = @floatFromInt(tile.EXTENT);
+        // Half a tile at most, so that a point is near one edge of each pair.
+        // A view far below the first level of an archive draws its tiles so
+        // small that the reach is wider than that.
+        const reach = @min(full_reach, ext / 2);
         const n: u32 = @as(u32, 1) << @intCast(@min(z, tile.MAX_ZOOM));
         var count: usize = 0;
         out[count] = .{ .tx = tx, .ty = ty, .qx = local_x, .qy = local_y };
@@ -3415,8 +3419,8 @@ pub const Chart = struct {
             count += 1;
         }
         // At a corner both edges are near, and the diagonal neighbour's symbol
-        // can reach the point too. reach stays far below a half tile, so at most
-        // one diagonal joins and the four slots hold.
+        // can reach the point too. At most one diagonal joins, and the four slots
+        // hold.
         if (west and north) {
             out[count] = .{ .tx = tx - 1, .ty = ty - 1, .qx = local_x + ext, .qy = local_y + ext };
             count += 1;
@@ -5186,6 +5190,32 @@ test "scanLanguageArray reads the codes the bake spliced in" {
     try std.testing.expectEqual(@as(usize, 0), none.items.len);
     scanLanguageArray("{\"languages\":[]}", &none);
     try std.testing.expectEqual(@as(usize, 0), none.items.len);
+}
+
+test "the tiles of a pick are at most four, also when its reach is wider than a tile" {
+    const ext: f64 = @floatFromInt(tile.EXTENT);
+    var slots: [4]Chart.QueryTile = undefined;
+    // The reach at 1 px, at 8 px, and in a view far below the first level.
+    for ([_]f64{ 64, 512, ext / 2, ext, 100 * ext, std.math.inf(f64) }) |reach| {
+        for ([_]f64{ 0, 1, 100, ext / 2 - 1, ext / 2, ext / 2 + 1, ext - 1, ext }) |x| {
+            for ([_]f64{ 0, 100, ext / 2, ext - 1, ext }) |y| {
+                const tiles = Chart.pickQueryTiles(x, y, 5, 5, 9, reach, &slots);
+                // A build for speed does not see the end of the slots.
+                try std.testing.expect(tiles.len <= slots.len);
+                try std.testing.expectEqual(@as(u32, 5), tiles[0].tx);
+                // Each tile is one of the nine around the point, once, and it
+                // has the point in its own units.
+                for (tiles, 0..) |t, i| {
+                    try std.testing.expectEqual(x, t.qx + (@as(f64, @floatFromInt(t.tx)) - 5) * ext);
+                    try std.testing.expectEqual(y, t.qy + (@as(f64, @floatFromInt(t.ty)) - 5) * ext);
+                    for (tiles[0..i]) |o| try std.testing.expect(o.tx != t.tx or o.ty != t.ty);
+                }
+            }
+        }
+    }
+    // Near a corner the tiles there come too.
+    try std.testing.expectEqual(@as(usize, 4), Chart.pickQueryTiles(10, 10, 5, 5, 9, 64, &slots).len);
+    try std.testing.expectEqual(@as(usize, 1), Chart.pickQueryTiles(1000, 1000, 5, 5, 9, 64, &slots).len);
 }
 
 test "a view or query with bad coordinates gives InvalidView" {
