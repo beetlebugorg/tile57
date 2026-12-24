@@ -957,6 +957,57 @@ proc land::frozen {} {
 # 1 when the branch NAME lands in a freeze.
 proc land::repair {name} {string match land/fix-* $name}
 
+# The id of a run whose full CHECK has not finished, or "" when none runs,
+# or "unknown" when GitHub cannot be asked. The publish job (it has the
+# rights) calls it before it lands a code branch of the fast lane: while a
+# full check runs, a code land moves main under it and throws its stack
+# away. The own run counts, because the fast and full lanes are jobs of the
+# same run: the fast lane publishes while its own full check still runs. It
+# asks for the newest runs of Land and reads their jobs, not the runs by
+# status, since a run can hold a live job before its own status turns (a
+# pending job was seen on 51518975502). A test sets TILE57_LAND_FULL. Off
+# GitHub, or with no gh, it returns "", so a hand run lands as before. An
+# error, or a token that cannot read the runs, returns "unknown", and the
+# publish holds the code (fail closed): a code branch is then only slower,
+# never a lost stack.
+proc land::fullInFlight {} {
+    variable repo
+    if {[info exists ::env(TILE57_LAND_FULL)]} {return [expr {$::env(TILE57_LAND_FULL) ne "0" ? "test" : ""}]}
+    if {![info exists ::env(GITHUB_ACTIONS)] || [auto_execok gh] eq ""} {return ""}
+    if {[catch {
+        set runs [exec gh api "repos/$repo/actions/workflows/land.yml/runs?per_page=15" \
+            --jq {.workflow_runs[] | select(.status != "completed") | .id}]
+        set hit ""
+        foreach id [split $runs \n] {
+            if {$id eq ""} continue
+            # The full check job is "Check ... (full runs)"; the publish job
+            # "Push and comment (full runs)" is not it. A job that has not
+            # finished (in_progress, queued, pending, ...) is live.
+            set live [exec gh api "repos/$repo/actions/runs/$id/jobs" \
+                --jq {.jobs[] | select(.status != "completed") | .name}]
+            foreach name [split $live \n] {if {[string match {Check *(full runs)} $name]} {set hit $id}}
+        }
+        set hit
+    } res]} {
+        puts "land: cannot tell if a full run is in flight ($res): hold the code (fail closed)"
+        return unknown
+    }
+    return $hit
+}
+
+# The branches that a full run made wait, one name a line, in the state
+# folder DIR. The publish job of a fast run appends a code branch here when
+# a full run is in flight; the watch of the check job gives each to the
+# next full run (land::main), and drops the ones that have landed. The list
+# rides the state file, as `failed` does: when it is lost the branch is
+# only treated as new, which is safe.
+proc land::deferred {dir} {
+    set path [file join $dir deferred]
+    if {![file exists $path]} {return {}}
+    set ch [open $path]; set names [split [read $ch] \n]; close $ch
+    return [lsort -unique [lmap n $names {if {$n eq ""} continue; set n}]]
+}
+
 # The publish job of the workflow Land: it has the rights, and runs no
 # code of a branch. For each result of the check job in DIR it believes
 # only the states of the checks: it fetches the tip itself, makes the
@@ -1026,6 +1077,23 @@ proc land::publish {dir} {
         set nums [issues [git merge-base $commit [git rev-parse origin/main]] $commit]
         set ::land::quiet 0
         if {$result eq "passed"} {
+            # A full check runs a stack against its base for up to half an
+            # hour. A code land of the fast lane now moves main under it and
+            # throws its stack away. So while a full check is in flight the
+            # fast lane hands off only text: a code branch waits, and goes
+            # with the next full run (land::deferred, picked up in
+            # land::main) with the full checks of its area. Text is safe: it
+            # selects no check the full run has not run on the same files.
+            if {[dict exists $h path] && [dict get $h path] eq "fast"} {
+                set holder [fullInFlight]
+                if {$holder ne ""} {
+                    puts "land: $name: a full check is in flight (run $holder): the fast code land waits for the next full run"
+                    set ch [open [file join $state deferred] a]
+                    foreach it $items {puts $ch [dict get $it branch]}
+                    close $ch
+                    continue
+                }
+            }
             if {[git rev-parse origin/main] ne $base} {puts "land: $name: main moved since the check"; continue}
             set bad [lmap r $rows {if {[lindex $r 1] ne "fail" || [lindex $r 0] in $onMain} continue; lindex $r 0}]
             if {[llength $bad] || ![llength $rows]} {puts "land: $name: the rows do not pass"; continue}
@@ -1140,7 +1208,7 @@ proc land::one {refs o} {
             break
         }
         set files [split [exec git -C $wt diff --name-only $base HEAD] \n]
-        set path [expr {$all ? "full" : [pathOfAll $items $base]}]
+        set path [expr {$all || $fullpath ? "full" : [pathOfAll $items $base]}]
         set names [checksOf $path $files $all]
         puts "land: $ref ($short) on main [string range $base 0 9], run $try ($path): [join $names {, }]"
         set rows [runChecks $wt $names $logs]
@@ -1312,7 +1380,7 @@ proc land::main {argv} {
         if {[catch {publish [lindex $argv 1]} err]} {puts stderr "land: $err"; exit 1}
         return
     }
-    set o [dict create dry 0 keep 0 all 0 tries 3 watch 0 once 0 every 60 tag land handoff "" only ""]
+    set o [dict create dry 0 keep 0 all 0 tries 3 watch 0 once 0 every 60 tag land handoff "" only "" fullpath 0]
     set refs {}
     for {set i 0} {$i < [llength $argv]} {incr i} {
         set a [lindex $argv $i]
@@ -1344,6 +1412,11 @@ proc land::main {argv} {
         return
     }
     set failedFile [file join [gitdir] tile57-land failed]
+    # A full run checks every branch it takes with the full checks of its
+    # area, the deferred ones (fast by nature, held back by a full run)
+    # included: they go with the full run now, so their result is full and
+    # the publish does not defer them a second time.
+    if {[dict get $o only] eq "full"} {dict set o fullpath 1}
     puts "land: watch origin for branches land/NAME, each [dict get $o every] s"
     while 1 {
         if {[catch {git fetch -q --prune origin +refs/heads/land/*:refs/remotes/origin/land/*} err]} {
@@ -1352,6 +1425,19 @@ proc land::main {argv} {
         set failed [held]
         if {[file exists $failedFile]} {set ch [open $failedFile]; lappend failed {*}[split [read $ch] \n]; close $ch}
         set lines [git for-each-ref --sort=committerdate {--format=%(refname:lstrip=3) %(objectname)} refs/remotes/origin/land]
+        # Branches a full run made wait (land::fullInFlight). They go with a
+        # full run, never the fast one, so a code land that could not take
+        # the fast lane still lands. Drop the ones that have since landed.
+        set dir [file join [gitdir] tile57-land]
+        set defer [deferred $dir]
+        if {[llength $defer]} {
+            set live [lmap {n s} [split $lines " \n"] {if {$n eq ""} continue; set n}]
+            set keep [lmap n $defer {if {$n ni $live} continue; set n}]
+            if {$keep ne $defer} {
+                set ch [open [file join $dir deferred] w]; foreach n $keep {puts $ch $n}; close $ch
+                set defer $keep
+            }
+        }
         set todo {}
         set ice [frozen]
         if {$ice ne ""} {puts "land: main is frozen at [string range $ice 0 9] (the branch land-freeze): only land/fix-* lands"}
@@ -1359,8 +1445,9 @@ proc land::main {argv} {
             if {$name eq "" || $sha in $failed} continue
             if {$ice ne "" && ![repair $name]} continue
             # -only: the branches of one way. An error of git counts as full.
+            # A deferred branch counts as full, so a full run picks it up.
             if {[dict get $o only] ne ""} {
-                if {[catch {pathOf [resolve $name] [git rev-parse origin/main]} p]} {set p full}
+                if {$name in $defer} {set p full} elseif {[catch {pathOf [resolve $name] [git rev-parse origin/main]} p]} {set p full}
                 if {($p eq "full") != ([dict get $o only] eq "full")} continue
             }
             lappend todo $name
