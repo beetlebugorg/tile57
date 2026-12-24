@@ -126,6 +126,22 @@ test "a picture draws a light figure at its size, at each zoom and symbol size" 
     }
 }
 
+test "a tile has the figures of a light up to one tile away" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var colors = try render.resolve.Colors.init(a, colorprofile_registry.entries[0].bytes);
+    for ([_]struct { f64, usize }{ .{ -0.9, 3 }, .{ 1.9, 3 }, .{ -1.1, 0 } }) |case| for ([_]bool{ true, false }) |live| {
+        var chart = try Chart.init(a, case[0] * tiles.tile.EXTENT, 2048);
+        const settings = render.resolve.Settings{ .size_scale = 2.5, .display_other = true };
+        var ps = render.pixel.PixelSurface.initView(a, &colors, .day, &settings, Z, 256, 256, 256, tiles.tile.EXTENT);
+        const surf = ps.asSurface();
+        try surf.beginScene(Z);
+        try chart.draw(a, surf, live, X, Y);
+        try testing.expectEqual(case[1], ps.ops.items.len);
+    };
+}
+
 test "the callback and the GPU drawings give a light figure a fixed size at the light" {
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();

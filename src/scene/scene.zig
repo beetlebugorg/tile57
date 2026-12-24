@@ -2083,8 +2083,10 @@ const RING_MIN_ZOOM: u8 = 11;
 /// How far outside a tile a light can be and still have its figures in the tile,
 /// in tiles. A view does not load the tile of a light that is past its edge, so
 /// the tiles near it have the figure too. The largest one of the rules is 26 mm,
-/// which is 0.38 of a tile 256 px wide.
-const FIGURE_REACH_TILES = 0.5;
+/// which is 0.38 of a tile 256 px wide. So one tile has room for symbols 2.5 times
+/// as large. With larger ones, a part of the ring can be missing when its light
+/// is outside the view.
+const FIGURE_REACH_TILES = 1.0;
 
 /// Give the surface one figure of a size in mm, when its light is in the tile
 /// or near it.

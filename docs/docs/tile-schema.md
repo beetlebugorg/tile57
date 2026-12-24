@@ -173,7 +173,7 @@ Text labels. The name usually comes from `OBJNAM` through the attribute `feature
 
 The figures of a light with a size on the screen: the ring of a major light, the arcs of the sectors, and the short legs. Each one is a point at the light. A renderer draws it around that point at its size in millimeters, times the size of the symbols, and so it does not grow with the zoom. The angles are from true north and clockwise, and the figure turns with the chart. A leg with a length on the ground is only in `lines`.
 
-The point can be outside the tile, up to half a tile away: a view then has the arc of a light that is just past its edge. A view of several tiles gets such a figure more than one time.
+The point can be outside the tile, up to one tile away: a view then has the arc of a light that is just past its edge. A view of several tiles gets such a figure more than one time.
 
 The generated style does not read this layer. It draws the lines with `figure` of the layer `lines`.
 
