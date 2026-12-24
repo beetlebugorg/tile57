@@ -606,18 +606,24 @@ test "Chart.queryFeaturesWith follows the safety contour: a danger in safe water
 
     // With a safety contour of 10 m the danger is in safe water, and it shows at each
     // scale. With 30 m it is in shallow water, and its SCAMIN is its smallest scale.
-    // Zoom 15 is about 1:17,000, and zoom 12 about 1:136,000.
-    for ([_]struct { contour: f64, zoom: f64, shows: bool }{
+    // Zoom 15 is about 1:17,000, and zoom 12 about 1:136,000. With the scale minimum
+    // off, it shows at each scale in both.
+    for ([_]struct { contour: f64, zoom: f64, shows: bool, all: bool = false }{
         .{ .contour = 10, .zoom = 15, .shows = true },
         .{ .contour = 10, .zoom = 12, .shows = true },
         .{ .contour = 10, .zoom = 8, .shows = true },
         .{ .contour = 30, .zoom = 15, .shows = true },
         .{ .contour = 30, .zoom = 12, .shows = false },
+        .{ .contour = 30, .zoom = 8, .shows = false },
+        .{ .contour = 30, .zoom = 12, .shows = true, .all = true },
+        .{ .contour = 30, .zoom = 8, .shows = true, .all = true },
+        .{ .contour = 30, .zoom = 3, .shows = true, .all = true },
     }) |c| {
         errdefer std.debug.print("safety contour {d}, zoom {d}\n", .{ c.contour, c.zoom });
         const streams = try tile57.portray.cell(arena, &cell, "", .{ .safety_contour = c.contour });
         const hits = try chart.queryFeaturesWith(arena, danger.lon, danger.lat, c.zoom, .{
             .view = .{ .streams = streams, .safety_contour = c.contour },
+            .ignore_scamin = c.all,
         });
         try expectObstructions(if (c.shows) &.{0} else &.{}, hits);
     }

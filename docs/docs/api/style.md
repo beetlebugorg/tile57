@@ -27,7 +27,8 @@ Start from [`tile57_mariner_defaults`](https://beetlebug.org/tile57/reference/ti
 | `text_names`, `show_light_descriptions`, `text_other` | The text groups. |
 | `official_text` | The labels as the S-101 rules write them: `by` or `bn` before the name of a buoy or a beacon, and the seabed as an abbreviation (`S`). Off, the default, shows the name alone and the seabed in words (`sand`). |
 | `date_dependent`, `highlight_date_dependent`, `date_view` | The date filter and the date mark. `date_view` is `YYYYMMDD`, or `today`. With `""` there is no viewing date: each object with dates stays on the chart with the mark `CHDATD01`. The style and each picture (`png`, `pdf`, `canvas`, `surface`, `gpu_scene`) use the same rule. |
-| `ignore_scamin`, `scamin_filter_gate` | Debug switches of the SCAMIN gate. They are not S-52 settings. |
+| `ignore_scamin` | The switch of S-52 PresLib 10.4.2: no object is hidden by its smallest scale. [Known limitations](../limitations.md#gaps-of-the-display-and-the-style) says which objects the coarse tiles have. |
+| `scamin_filter_gate` | A debug switch of the SCAMIN gate. It is not an S-52 setting. |
 | `size_scale`, `text_size_scale`, `sounding_size_scale` | Size factors. 0 in the last two means 1.0. |
 | `viewing_groups_off`, `viewing_groups_off_len` | The viewing groups that the mariner turned off (S-52 section 14.5). |
 | `shallow_pattern` | The pattern `DIAMOND1` on water that is not deeper than the safety contour (S-52 PresLib 10.5.7). Off by default. |

@@ -142,10 +142,10 @@ pub const Settings = struct {
     /// A style takes the clock itself. 0 is not known, and hides nothing.
     today: u32 = 0,
 
-    // -- SCAMIN gating override (host ?ignoreScamin debug toggle) — NOT an S-52
-    // display setting; a render-time transport flag the C ABI carries through to
-    // the style builder. When true, the style drops SCAMIN scale-gating so every
-    // feature shows in-band regardless of its 1:N min-display-scale. Default off.
+    // -- The scale minimum (SCAMIN) off: S-52 PresLib 10.4.2 asks for this switch.
+    // When true, no feature is hidden by its smallest scale. Below the band of its
+    // chart a tile has only the dangers (wrecks, rocks, and obstructions) of the
+    // features that their scale hides there.
     ignore_scamin: bool = false,
 
     // -- gate SCAMIN with a live client-driven filter instead of per-value bucket
