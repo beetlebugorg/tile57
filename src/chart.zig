@@ -4960,8 +4960,9 @@ fn dupeZ(a: std.mem.Allocator, s: []const u8) [:0]const u8 {
 }
 
 /// Read one shortlisted file and say what it is.
-fn inventoryRow(a: std.mem.Allocator, io: std.Io, path: []const u8, basename: []const u8, bytes: u64) InventoryRow {
-    var row: InventoryRow = .{ .path = dupeZ(a, path), .bytes = bytes };
+fn inventoryRow(a: std.mem.Allocator, io: std.Io, path: []const u8) InventoryRow {
+    const basename = std.fs.path.basename(path);
+    var row: InventoryRow = .{ .path = dupeZ(a, path), .bytes = fileBytes(io, path) };
 
     if (datasetNumber(basename)) |number| {
         const raw = std.Io.Dir.cwd().readFileAlloc(io, path, gpa, .limited(MAX_CELL_BYTES)) catch {
@@ -5043,17 +5044,14 @@ pub fn inventoryOpen(io: std.Io, path: []const u8) !*Inventory {
     errdefer inv.arena.deinit();
     const a = inv.arena.allocator();
 
-    var rows = std.ArrayList(InventoryRow).empty;
-
     if (!isDirIo(io, path)) {
-        const base = std.fs.path.basename(path);
-        if (shortlisted(base)) {
-            try rows.append(a, inventoryRow(a, io, path, base, fileBytes(io, path)));
-        }
-        inv.rows = try rows.toOwnedSlice(a);
+        if (!shortlisted(std.fs.path.basename(path))) return inv;
+        inv.rows = try a.alloc(InventoryRow, 1);
+        inv.rows[0] = inventoryRow(a, io, path);
         return inv;
     }
 
+    var paths = std.ArrayList([]const u8).empty;
     var dir = std.Io.Dir.cwd().openDir(io, path, .{ .iterate = true }) catch return error.NotFound;
     defer dir.close(io);
     var walker = try dir.walk(a);
@@ -5061,16 +5059,55 @@ pub fn inventoryOpen(io: std.Io, path: []const u8) !*Inventory {
     while (walker.next(io) catch null) |entry| {
         if (entry.kind != .file) continue;
         if (!shortlisted(entry.basename)) continue;
-        const full = std.fs.path.join(a, &.{ path, entry.path }) catch continue;
-        try rows.append(a, inventoryRow(a, io, full, entry.basename, fileBytes(io, full)));
+        try paths.append(a, std.fs.path.join(a, &.{ path, entry.path }) catch continue);
     }
-    std.mem.sort(InventoryRow, rows.items, {}, struct {
-        fn lt(_: void, x: InventoryRow, y: InventoryRow) bool {
-            return std.mem.lessThan(u8, x.path, y.path);
+    std.mem.sort([]const u8, paths.items, {}, struct {
+        fn lt(_: void, x: []const u8, y: []const u8) bool {
+            return std.mem.lessThan(u8, x, y);
         }
     }.lt);
-    inv.rows = try rows.toOwnedSlice(a);
+    inv.rows = try a.alloc(InventoryRow, paths.items.len);
+    readRows(a, io, paths.items, inv.rows);
     return inv;
+}
+
+/// The most threads that read files for one inventory. Each one holds a whole
+/// dataset in memory, so this limits the memory too.
+const MAX_INVENTORY_WORKERS = 8;
+
+const InventoryCtx = struct {
+    next: std.atomic.Value(usize) = .init(0),
+    a: std.mem.Allocator,
+    io: std.Io,
+    paths: []const []const u8,
+    rows: []InventoryRow,
+
+    fn run(ctx: *InventoryCtx) void {
+        while (true) {
+            const i = ctx.next.fetchAdd(1, .monotonic);
+            if (i >= ctx.paths.len) return;
+            ctx.rows[i] = inventoryRow(ctx.a, ctx.io, ctx.paths[i]);
+        }
+    }
+};
+
+/// Read the file of each path into the row with the same index, on all cores.
+/// `a` is the arena of the inventory, and an arena takes calls from several
+/// threads.
+fn readRows(a: std.mem.Allocator, io: std.Io, paths: []const []const u8, rows: []InventoryRow) void {
+    var ctx: InventoryCtx = .{ .a = a, .io = io, .paths = paths, .rows = rows };
+    var threads: [MAX_INVENTORY_WORKERS - 1]std.Thread = undefined;
+    var spawned: usize = 0;
+    // A build with one thread (wasm) has no spawn.
+    if (!@import("builtin").single_threaded) {
+        const cpus = std.Thread.getCpuCount() catch 1;
+        const want = @min(cpus, paths.len, MAX_INVENTORY_WORKERS);
+        while (spawned + 1 < want) : (spawned += 1) {
+            threads[spawned] = std.Thread.spawn(.{}, InventoryCtx.run, .{&ctx}) catch break;
+        }
+    }
+    ctx.run();
+    for (threads[0..spawned]) |t| t.join();
 }
 
 fn fileBytes(io: std.Io, path: []const u8) u64 {
@@ -5138,6 +5175,34 @@ test "a shortlisted file that is not a chart says so" {
     try std.testing.expectEqual(FileKind.other, inv.rows[0].kind);
     try std.testing.expectEqual(Standard.none, inv.rows[0].standard);
     try std.testing.expect(inv.rows[0].reason.len > 0);
+}
+
+test "each row of a large folder has its own file, in the order of the paths" {
+    const io = std.Io.Threaded.global_single_threaded.io();
+    var tmp = std.testing.tmpDir(.{ .iterate = true });
+    defer tmp.cleanup();
+    // More files than threads, and a size for each that no other one has.
+    const count = 100;
+    const text: [count]u8 = @splat('x');
+    for (0..count) |i| {
+        var name: [16]u8 = undefined;
+        try tmp.dir.writeFile(io, .{
+            .sub_path = try std.fmt.bufPrint(&name, "C{d:0>3}.000", .{count - 1 - i}),
+            .data = text[0 .. count - i],
+        });
+    }
+    const root = try std.fmt.allocPrint(std.testing.allocator, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    defer std.testing.allocator.free(root);
+
+    const inv = try inventoryOpen(io, root);
+    defer inv.deinit();
+    try std.testing.expectEqual(@as(usize, count), inv.rows.len);
+    for (inv.rows, 0..) |r, i| {
+        var name: [16]u8 = undefined;
+        try std.testing.expectEqualStrings(try std.fmt.bufPrint(&name, "C{d:0>3}.000", .{i}), std.fs.path.basename(r.path));
+        try std.testing.expectEqual(@as(u64, i + 1), r.bytes);
+        try std.testing.expect(r.reason.len > 0);
+    }
 }
 
 // The real cells, from the environment: T57_INV_DIR names a folder to look
