@@ -21,6 +21,11 @@ proc drawing::read {path} {
     set f [open $path rb]
     set b [::read $f]
     close $f
+    parse $b $path
+}
+
+# The same for the bytes of a file, as tile57::draw gives them.
+proc drawing::parse {b {path drawing}} {
     if {[binary scan $b a8q3n2rn magic at size ratio parts] < 5 || $magic ne "T57DRAW1"} {
         error "\"$path\" is no drawing of tile57"
     }

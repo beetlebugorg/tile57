@@ -840,6 +840,7 @@ pub fn build(b: *std.Build) void {
     const bake_mod = b.createModule(.{
         .root_source_file = b.path("tools/main.zig"),
         .target = bake_target,
+        .strip = b.option(bool, "strip-program", "Leave the symbols out of the program tile57"),
         .optimize = optimize,
         .link_libc = true,
         .imports = &.{
@@ -859,6 +860,8 @@ pub fn build(b: *std.Build) void {
         },
     });
     const bake = b.addExecutable(.{ .name = "tile57", .root_module = bake_mod });
+    // A host with no Linux loads the program where it has memory for it.
+    bake.image_base = b.option(u64, "program-base", "The address where the program tile57 begins (default: the one of the linker)");
     b.installArtifact(bake);
 
     const run_bake = b.addRunArtifact(bake);
