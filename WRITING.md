@@ -29,7 +29,7 @@ The first words of a sentence name the person or the thing, and what it does. A 
 | With one command, you have a chart. | `tile57 bake` makes the chart. |
 | After three rounds and 40 tests, it is done. | The repair is done. It took three rounds. |
 
-A condition may stand first, because the reader needs it first: "If the build stops, read the last line." A true story may set its scene one time: "One evening, all buoys were gone."
+A condition, a place, or a step may stand first, when the sentence is only true there: "If the build stops, read the last line." "In a table, leave the reason out." An instruction or a title begins with its verb. A true story may set its scene one time: "One evening, all buoys were gone."
 
 ## Avoid these constructions
 
@@ -38,7 +38,7 @@ A condition may stand first, because the reader needs it first: "If the build st
 - Aphorisms and figures of speech.
 - Fragments for emphasis. Write the full sentence.
 - Personified subjects: "The fix buys us."
-- Filler verbs: carries, takes, brings, lands, sits. Use has, is, or goes in. "Land" is correct only for the lander (PROCESS.md).
+- Filler verbs: carries, takes, brings, lands, sits. Use has, is, or goes in. "Takes" is correct for time: "It takes five minutes." "Land" is correct only for the lander (PROCESS.md).
 - Editorial asides: "Worth noting."
 - Lists of three built for rhythm.
 - Human verbs for code. Code does not know, say, want, decide, or refuse. Name the mechanism.
@@ -89,14 +89,14 @@ A guide is a page that somebody reads from top to bottom: a quick start, a lesso
 
 - **Begin with the reader and the reason.** One or two sentences say what the reader can do after this page, or what goes wrong without it. The command comes after that.
 - **Say "you".** The reader does things, and the page helps.
-- **One idea in a paragraph, two to four sentences.** Then a blank line, an example, or a new heading. White space is a part of the page.
+- **One idea in a paragraph, two to four sentences.** Then a blank line, an example, or a new heading.
 - **A heading says what the reader gets.** "Stop a script that runs forever" says more than "Set limits".
 - **Explain why, one time.** A rule with its reason stays in the memory. A rule without one gets forgotten, or broken.
-- **Tell what really happened, when it helps.** One true, short story explains a rule better than three paragraphs. Never make one up.
+- **Tell what really happened, when it helps.** One true, short story explains a rule better than three paragraphs. Never make one up. A story is in the past tense, and it may tell of an old fault. The rest of the page says what is true today.
 - **Say what does not work, in the same calm voice.** A limit that stands in the text costs a minute. One that the reader finds alone costs an evening.
 - **Stop when it is said.** No summary at the end, no "happy coding", and no praise of the product.
 
-A guide may use a picture in words when it makes something clear, at most one on a page. It may end a part with a short sentence that the reader will remember, if the sentence is true and says something new. "Avoid these constructions" holds for the rest.
+A guide may use a picture in words when it makes something clear, at most one on a page. It may end a part with one short sentence, if it is true and says something new. "Avoid these constructions" holds for the rest.
 
 **What this does not change:** a reference page, a table, an error text, and a commit message stay plain and exact. A person who looks up an option wants the option. Each fact, number, and example of a page stays correct when its voice changes, and the checks of the examples run again.
 
