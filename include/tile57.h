@@ -1609,7 +1609,8 @@ typedef struct {
  * bake, opened with tile57_chart_open). Charts whose archives embed no coverage are
  * skipped — they can own no ground. A chart that its producer withdrew is
  * skipped too, with each copy of it that is not newer. If no chart is left the
- * open is TILE57_ERR_UNSUPPORTED. The ownership partition is an internal detail:
+ * open is TILE57_ERR_UNSUPPORTED, and the message of the error says when the
+ * producer withdrew them. The ownership partition is an internal detail:
  * it is found beside the archives, reused when it still matches the cell set, and
  * rebuilt (and refreshed on disk) when it does not. Nothing to pass, nothing to
  * manage. TILE57_OK with *out set (close with tile57_compose_close — BEFORE

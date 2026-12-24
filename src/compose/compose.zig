@@ -944,7 +944,8 @@ pub fn kindOf(r: *const pmtiles.Reader) Kind {
 
 /// Open a resident ComposeSource over per-cell PMTiles at `paths` (mmap'd, so the cell set is never
 /// fully resident). If `load_partition` is non-null and valid for this cell set the partition is
-/// loaded (no build); else it is built. Returns null if no archive carries coverage. Free with
+/// loaded (no build); else it is built. Returns null if no archive carries coverage, and
+/// `error.EachChartCancelled` if the producer withdrew each chart that is left. Free with
 /// `ComposeSource.deinit`.
 fn openSourceFiles(io: std.Io, gpa: std.mem.Allocator, paths: []const []const u8, load_partition: ?[]const u8) !?*ComposeSource {
     const src = try gpa.create(ComposeSource);
@@ -1042,6 +1043,8 @@ fn openSourceFiles(io: std.Io, gpa: std.mem.Allocator, paths: []const []const u8
     maps.shrinkRetainingCapacity(kept);
     shims.shrinkRetainingCapacity(kept);
     noteWithdrawn(withdrawn.items);
+    // Not an empty library: a caller must say that the charts are withdrawn.
+    if (readers.items.len == 0 and withdrawn.items.len > 0) return error.EachChartCancelled;
     if (readers.items.len == 0) {
         src.arena.deinit();
         gpa.destroy(src);
@@ -1078,7 +1081,8 @@ pub const ChartArchive = struct {
 /// Open a resident ComposeSource over already-open charts' archives. Nothing is
 /// opened or mmap'd here and deinit closes none of it: every archive is borrowed,
 /// so the charts must OUTLIVE this source. Archives without coverage rings are
-/// skipped (they can own no ground); returns null if none carries coverage.
+/// skipped (they can own no ground); returns null if none carries coverage, and
+/// `error.EachChartCancelled` if the producer withdrew each chart that is left.
 /// `load_partition` as in `openFiles`.
 fn openSourceCharts(gpa: std.mem.Allocator, archives: []const ChartArchive, load_partition: ?[]const u8) !?*ComposeSource {
     return openBorrowed(gpa, archives, load_partition, .vector);
@@ -1121,6 +1125,8 @@ fn openBorrowed(gpa: std.mem.Allocator, archives: []const ChartArchive, load_par
         try readers.append(a, ar.reader);
         try shims.append(a, .{ .name = ar.cov.name, .date = ar.cov.date, .cscl = ar.cov.cscl, .coverage = ar.cov.cov1, .bounds = covDegBounds(ar.cov), .light_reach = ar.cov.light_reach });
     }
+    // Not an empty library: a caller must say that the charts are withdrawn.
+    if (readers.items.len == 0 and withdrawn.items.len > 0) return error.EachChartCancelled;
     if (readers.items.len == 0) {
         src.arena.deinit();
         gpa.destroy(src);
