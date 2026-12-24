@@ -137,7 +137,12 @@ pub const QuerySurface = struct {
         self.parts = .{};
         // Only report what the view actually shows: apply the same SCAMIN cull the
         // renderer does, so a zoomed-out click doesn't return finer-scale features.
-        self.visible = !meta.cancelled and (self.ignore_scamin or self.scaminShows(meta.scamin)) and
+        // A light with sectors is there two times: with short legs, and with legs as
+        // long as its range (`sect` 1). The pick knows no setting of the mariner, so
+        // it takes the short ones. A long leg that no view draws would name a light
+        // far away.
+        const far_legs = self.cb != null and meta.sect == 1;
+        self.visible = !meta.cancelled and !far_legs and (self.ignore_scamin or self.scaminShows(meta.scamin)) and
             !(meta.masked and self.safety_contour != null);
     }
     fn scaminShows(self: *const QuerySurface, scamin: ?i64) bool {
@@ -399,6 +404,30 @@ test "a symbol answers a pick on the mark it draws, above the anchor" {
         const surf = qs.asSurface();
         try surf.beginFeature(&meta);
         try surf.drawSymbol("BCNGEN03", anchor, c.rot, 0.01, false, .point, null);
+        try surf.endFeature();
+        try std.testing.expectEqual(c.want, Seen.n);
+    }
+}
+
+test "a pick answers on the short legs of a light, and not on its long ones" {
+    const Seen = struct {
+        var n: usize = 0;
+        fn feature(_: ?*anyopaque, _: [*]const u8, _: usize, _: [*]const u8, _: usize, _: [*]const u8, _: usize) callconv(.c) void {
+            n += 1;
+        }
+    };
+    const cb = QueryCb{ .ctx = null, .feature = Seen.feature };
+    const legs = [_][]const rs.TilePoint{&.{ .{ .x = 0, .y = 2048 }, .{ .x = 4096, .y = 2048 } }};
+    for ([_]struct { sect: i64, want: usize }{
+        .{ .sect = 0, .want = 1 },
+        .{ .sect = 1, .want = 0 },
+        .{ .sect = 2, .want = 1 }, // a chart with one variant only
+    }) |c| {
+        Seen.n = 0;
+        var qs = QuerySurface{ .qx = 3000, .qy = 2050, .radius = 96, .view_zoom = 16, .cb = &cb };
+        const surf = qs.asSurface();
+        try surf.beginFeature(&.{ .class = "LIGHTS", .sect = c.sect });
+        try surf.strokeLine("CHBLK", 1, .solid, &legs, null);
         try surf.endFeature();
         try std.testing.expectEqual(c.want, Seen.n);
     }
