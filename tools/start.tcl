@@ -10,7 +10,7 @@
 # It prints the branches of origin for the issue: park/N-*, and each
 # branch land/*, wip/*, or wrapup/* with a commit that names #N. Then it
 # prints the last 3 comments of the issue. When a branch park/N-* exists,
-# it makes the worktree from the newest one, rebased on origin/main.
+# it makes the worktree from the newest one, as it is.
 # Else it makes the worktree from origin/main (default folder: tile57-N in
 # $DEV_WORKTREES, else beside the main checkout). The .zig-cache of the worktree is a link to
 # the shared cache of the repo, ~/Projects/.cache/tile57-zig
@@ -65,10 +65,8 @@ if {[file exists $dir]} {puts stderr "start: $dir exists: continue there, or giv
 if {[llength $park]} {
     set branch [lindex $park 0]
     git worktree add -q -B $branch $dir refs/remotes/origin/$branch
-    if {[catch {exec git -C $dir rebase -q origin/main} err]} {
-        catch {exec git -C $dir rebase --abort}
-        puts "start: $branch does not rebase on main: rebase it by hand ($err)"
-    }
+    # The commits stay as they are, with the signatures of their authors. Who
+    # needs the newest main merges it into the branch, and signs that merge.
     puts "start: $dir on $branch, from the parked work"
 } else {
     set branch issue-$n[expr {$name eq "" ? "" : "-$name"}]

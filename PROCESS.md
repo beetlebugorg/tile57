@@ -54,10 +54,10 @@ The work is slow and steady.
 
 1. A worker commits a PR on its branch and sends one line to the coordinator.
 2. The coordinator collects the open PRs that are ready.
-3. The coordinator rebases them on `main` in one test tree and runs `tclsh tools/land.tcl -dry` on that tree.
+3. The coordinator merges them into `main` in one test tree and runs `tclsh tools/land.tcl -dry` on that tree.
 4. If a check fails, the coordinator finds the PR that causes the failure, removes it from the tree, and tells its worker.
 5. The coordinator checks that the head of each PR did not move during the test.
-6. Each change lands with `tclsh tools/land.tcl BRANCH`, or with a branch `land/NAME` for `tclsh tools/land.tcl -watch`. The lander rebases it on `main`, runs the checks, fetches `main` again, pushes it with a fast-forward, and comments on its issues.
+6. Each change lands with `tclsh tools/land.tcl BRANCH`, or with a branch `land/NAME` for `tclsh tools/land.tcl -watch`. The lander merges it into `main`, runs the checks, and lets GitHub make and sign that merge. Each commit stays as its author signed it, and one with no valid signature does not land. Then the lander moves `main` to the merge, and comments on its issues.
 7. Real lands wait in a queue and go to main in the order that they started. A dry run does not wait in the queue.
 8. The workers continue to work during steps 2 to 7. A PR that arrives during a test goes into the next tree.
 

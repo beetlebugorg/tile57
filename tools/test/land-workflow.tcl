@@ -139,6 +139,9 @@ check "publish: exit code" $rc 0
 check "publish: a key ::env(X) runs no command" [file exists $pwned] 0
 check "publish: a key state writes nowhere else" [file exists [file join $tmp elsewhere]] 0
 check "publish: the good branch lands" [onMain src/c.zig] 1
+# The commit of the author comes to main as it is, by a merge.
+check "publish: the commit stays as its author made it" [lindex [g log -1 --format=%P origin/main] 1] $goodTip
+check "publish: the merge names the branch" [string match "Merge b-good: *" [g log -1 --format=%s origin/main]] 1
 check "publish: another tree does not land" [onMain src/d.zig] 0
 check "publish: the branches that stay" [heads] {a-bad c-next}
 check "publish: the states of the new main" [file exists $state/states-[g rev-parse origin/main].tsv] 1
@@ -311,6 +314,36 @@ set h [file join $tmp h22]
 lassign [land -watch -once -handoff $h] rc out
 lassign [land -publish $h] rc out
 check "freeze: after it, the others land" [onMain src/v.zig] 1
+
+# 9. A commit with no valid signature does not land, and the reason names it.
+set odd [branch land/u-unsigned [list src/unsigned.zig "// u\n"]]
+set h [file join $tmp h30]
+lassign [land -watch -once -handoff $h] rc out
+set env(TILE57_LAND_FAKE_UNSIGNED) [list [g log -1 --format=%s $odd]]
+lassign [land -publish $h] rc out
+unset env(TILE57_LAND_FAKE_UNSIGNED)
+check "unsigned: main stays" [onMain src/unsigned.zig] 0
+check "unsigned: the reason" [string match "*no valid signature: [string range $odd 0 9] (unsigned)*" $out] 1
+check "unsigned: the branch stays, and does not run again" [list [expr {"u-unsigned" in [heads]}] [expr {$odd in [split [readFile $state/failed] \n]}]] {1 1}
+g push -q origin --delete land/u-unsigned
+
+# 10. A branch with a merge of main in it lands: so its author solves a conflict.
+g checkout -q -B work origin/main
+g commit -q --allow-empty -m "Main went on"
+set old [g rev-parse origin/main~1]
+set tip [branch land/m-merged [list src/merged.zig "// m\n"]]
+g checkout -q -B side $old
+wfile $wc/src/side.zig "// n\n"
+g add -A
+g commit -q -m "Work on n"
+g merge -q --no-ff -m "Merge main into the branch" origin/main
+g push -q origin side:refs/heads/land/n-with-main
+g push -q origin --delete land/m-merged
+g checkout -q main
+set h [file join $tmp h31]
+lassign [land -watch -once -handoff $h] rc out
+lassign [land -publish $h] rc out
+check "a branch with a merge of main lands" [onMain src/side.zig] 1
 
 if {!$fails} {file delete -force $tmp}
 puts [expr {$fails ? "land-workflow: $fails failed" : "land-workflow: all passed"}]
