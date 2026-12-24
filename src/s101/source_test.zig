@@ -307,14 +307,30 @@ test "an S-57 update with edition 0 cancels the chart when it has records" {
     }
 }
 
-test "an S-57 cancellation after a missing update still cancels the chart" {
-    var f = Fixture.init(false);
-    defer f.deinit();
-    const cancel = try f.file(3, "0", .none);
-    var o = try f.open(0, &.{ try f.file(1, "2", .adds), cancel });
-    defer o.cell.deinit();
-    try testing.expect(o.report.cancelled);
-    try expectUnused(&.{ .{ "TS5TEST1.002", .missing }, .{ "TS5TEST1.003", .gap } }, o.report);
+test "a cancellation after a missing or a damaged update still cancels the chart" {
+    for ([_]bool{ false, true }) |native| {
+        var f = Fixture.init(native);
+        defer f.deinit();
+        const first = try f.file(1, "2", .adds);
+        const cancel = try f.file(3, "0", .none);
+        {
+            var o = try f.open(0, &.{ first, cancel });
+            defer o.cell.deinit();
+            try testing.expect(o.report.cancelled);
+            try testing.expectEqual(@as(usize, 1), obstructions(o));
+            try expectUnused(&.{ .{ "TS5TEST1.002", .missing }, .{ "TS5TEST1.003", .gap } }, o.report);
+        }
+        {
+            var o = try f.open(0, &.{ first, try f.file(2, "2", .damaged), cancel });
+            defer o.cell.deinit();
+            try testing.expect(o.report.cancelled);
+            try expectUnused(&.{ .{ "TS5TEST1.002", .damaged }, .{ "TS5TEST1.003", .gap } }, o.report);
+        }
+        // An update of the same edition after the gap does not cancel it.
+        var o = try f.open(0, &.{ first, try f.file(3, "2", .none) });
+        defer o.cell.deinit();
+        try testing.expect(!o.report.cancelled);
+    }
 }
 
 test "a cancellation of an earlier edition does not cancel the new one" {
@@ -335,7 +351,7 @@ test "a cancellation of an earlier edition does not cancel the new one" {
                 if (old) {
                     try testing.expect(!o.report.cancelled);
                     try expectUnused(&.{.{ name, .other_edition }}, o.report);
-                } else if (!native) try testing.expect(o.report.cancelled);
+                } else if (!native or body == .none) try testing.expect(o.report.cancelled);
             }
         }
         // The updates of the new edition stay in use beside a later number of the old one.
