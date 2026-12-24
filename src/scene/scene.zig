@@ -1768,7 +1768,7 @@ fn makeWorldPart(a: Allocator, part: []const s57.LonLat) !WPart {
 fn projectPart(a: Allocator, w: WPart, z: u8, x: u32, y: u32, box: tile.Box, each_point: bool) ![]mvt.Point {
     if (!each_point) return tile.worldToTiles(a, w.pts, w.boxes, z, x, y, tile.EXTENT, box);
     const proj = try a.alloc(mvt.Point, w.pts.len);
-    for (w.pts, proj) |p, *q| q.* = tile.worldToTile(p, z, x, y, tile.EXTENT);
+    tile.Projector.init(z, x, y, tile.EXTENT).all(w.pts, proj);
     return proj;
 }
 

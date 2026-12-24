@@ -87,6 +87,67 @@ pub fn worldToTile(w: [2]f64, z: u8, tx: u32, ty: u32, extent: i32) mvt.Point {
     return .{ .x = roundI32(px), .y = roundI32(py) };
 }
 
+/// worldToTile for many points at a time. It does the same steps in the same
+/// order, each on its own lane, so each bit of the result is the same on each
+/// processor, with SIMD instructions and without.
+pub const Projector = struct {
+    scale: f64,
+    ext: f64,
+    /// The corner of the tile: x and y in turn.
+    corner: Lanes,
+    z: u8,
+    tx: u32,
+    ty: u32,
+    extent: i32,
+
+    /// Two points: x, y, x, y.
+    const Lanes = @Vector(4, f64);
+
+    pub fn init(z: u8, tx: u32, ty: u32, extent: i32) Projector {
+        const x: f64 = @floatFromInt(tx);
+        const y: f64 = @floatFromInt(ty);
+        return .{
+            .scale = @floatFromInt(@as(u64, 1) << @intCast(z)),
+            .ext = @floatFromInt(extent),
+            .corner = .{ x, y, x, y },
+            .z = z,
+            .tx = tx,
+            .ty = ty,
+            .extent = extent,
+        };
+    }
+
+    pub inline fn two(self: *const Projector, a: [2]f64, b: [2]f64) [2]mvt.Point {
+        const w: Lanes = .{ a[0], a[1], b[0], b[1] };
+        const v = (w * @as(Lanes, @splat(self.scale)) - self.corner) * @as(Lanes, @splat(self.ext));
+        // Out of i32, or NaN: roundI32 saturates.
+        if (!@reduce(.And, @abs(v) < @as(Lanes, @splat(2147483647.0)))) {
+            @branchHint(.cold);
+            return .{ self.one(a), self.one(b) };
+        }
+        // As roundI32: cut off the fraction, then go one away from zero when it
+        // is a half or more.
+        const cut: @Vector(4, i32) = @intFromFloat(v);
+        const frac = v - @as(Lanes, @floatFromInt(cut));
+        const zero: @Vector(4, i32) = @splat(0);
+        const up = @select(i32, frac >= @as(Lanes, @splat(0.5)), @as(@Vector(4, i32), @splat(1)), zero);
+        const down = @select(i32, frac <= @as(Lanes, @splat(-0.5)), @as(@Vector(4, i32), @splat(1)), zero);
+        const q = cut + up - down;
+        return .{ .{ .x = q[0], .y = q[1] }, .{ .x = q[2], .y = q[3] } };
+    }
+
+    pub inline fn one(self: *const Projector, w: [2]f64) mvt.Point {
+        return worldToTile(w, self.z, self.tx, self.ty, self.extent);
+    }
+
+    pub fn all(self: *const Projector, pts: []const [2]f64, out: []mvt.Point) void {
+        std.debug.assert(pts.len == out.len);
+        var i: usize = 0;
+        while (i + 2 <= pts.len) : (i += 2) out[i..][0..2].* = self.two(pts[i], pts[i + 1]);
+        if (i < pts.len) out[i] = self.one(pts[i]);
+    }
+};
+
 /// The points in one box of WorldBoxes.
 pub const BOX_POINTS = 32;
 
@@ -111,10 +172,9 @@ pub fn worldBoxes(a: Allocator, pts: []const [2]f64) ![][4]f64 {
 /// and `below` also need the world box to be between the left and the right
 /// side: clipPolygon clips left and right first, and a run that crosses one of
 /// these sides above the box leaves a corner in the clipped ring.
-fn sideBeyond(wb: [4]f64, z: u8, tx: u32, ty: u32, extent: i32, b: Box) ?Edge {
+inline fn sideBeyond(wb: [4]f64, to: *const Projector, b: Box) ?Edge {
     // worldToTile is monotonic, so these are the exact bounds of the points.
-    const lo = worldToTile(.{ wb[0], wb[1] }, z, tx, ty, extent);
-    const hi = worldToTile(.{ wb[2], wb[3] }, z, tx, ty, extent);
+    const lo, const hi = to.two(wb[0..2].*, wb[2..4].*);
     if (hi.x < b.min) return .left;
     if (lo.x > b.max) return .right;
     if (lo.x < b.min or hi.x > b.max) return null;
@@ -128,6 +188,7 @@ fn sideBeyond(wb: [4]f64, z: u8, tx: u32, ty: u32, extent: i32, b: Box) ?Edge {
 /// gives only its first and its last point: the clip drops the others, and its
 /// result is the same as with each point. `boxes` is worldBoxes(pts).
 pub fn worldToTiles(a: Allocator, pts: []const [2]f64, boxes: []const [4]f64, z: u8, tx: u32, ty: u32, extent: i32, b: Box) ![]mvt.Point {
+    const to = Projector.init(z, tx, ty, extent);
     var out = try std.ArrayList(mvt.Point).initCapacity(a, pts.len);
     // The last point of a run that is not in `out` yet, and the side of the run.
     var last: ?[2]f64 = null;
@@ -136,22 +197,22 @@ pub fn worldToTiles(a: Allocator, pts: []const [2]f64, boxes: []const [4]f64, z:
         const run = pts[i * BOX_POINTS .. @min(pts.len, (i + 1) * BOX_POINTS)];
         // At a deeper zoom, a segment from one end of a run to the other can be
         // too long for the i32 math of the clip.
-        const s = if (z <= 18) sideBeyond(wb, z, tx, ty, extent, b) else null;
+        const s = if (z <= 18) sideBeyond(wb, &to, b) else null;
         if (s == null or s != side) {
-            if (last) |p| out.appendAssumeCapacity(worldToTile(p, z, tx, ty, extent));
+            if (last) |p| out.appendAssumeCapacity(to.one(p));
             last = null;
         }
         if (s == null) {
-            for (run) |p| out.appendAssumeCapacity(worldToTile(p, z, tx, ty, extent));
+            to.all(run, out.addManyAsSliceAssumeCapacity(run.len));
         } else if (s != side) {
-            out.appendAssumeCapacity(worldToTile(run[0], z, tx, ty, extent));
+            out.appendAssumeCapacity(to.one(run[0]));
             if (run.len > 1) last = run[run.len - 1];
         } else {
             last = run[run.len - 1];
         }
         side = s;
     }
-    if (last) |p| out.appendAssumeCapacity(worldToTile(p, z, tx, ty, extent));
+    if (last) |p| out.appendAssumeCapacity(to.one(p));
     return out.items;
 }
 
@@ -1040,4 +1101,30 @@ test "worldToTiles: the clip gives the same as with each point" {
         for (want, got) |w, g| try std.testing.expectEqualSlices(mvt.Point, w, g);
     }
     try std.testing.expect(dropped > 100_000 and kept > 500);
+}
+
+test "Projector gives each bit of worldToTile" {
+    var prng = std.Random.DefaultPrng.init(12);
+    const rnd = prng.random();
+    for (0..200_000) |i| {
+        const z = rnd.uintAtMost(u8, 30);
+        const n: f64 = @floatFromInt(@as(u64, 1) << @intCast(z));
+        const tx = rnd.uintLessThan(u32, @as(u32, 1) << @intCast(z));
+        const ty = rnd.uintLessThan(u32, @as(u32, 1) << @intCast(z));
+        const at = [2]f64{ @floatFromInt(tx), @floatFromInt(ty) };
+        var p: [5][2]f64 = undefined;
+        for (&p) |*q| for (q, at) |*v, t| {
+            // Near the tile, exactly on a half of a unit, and anywhere at all.
+            v.* = switch (i % 3) {
+                0 => (t + rnd.float(f64) * 4 - 2) / n,
+                1 => (t + (@as(f64, @floatFromInt(rnd.intRangeAtMost(i32, -9000, 9000))) + 0.5) / 4096.0) / n,
+                else => rnd.float(f64) * 8 - 4,
+            };
+        };
+        if (i % 1000 == 0) p[2][0] = std.math.nan(f64);
+        if (i % 1000 == 1) p[3][1] = std.math.inf(f64);
+        var out: [5]mvt.Point = undefined;
+        Projector.init(z, tx, ty, EXTENT).all(&p, &out);
+        for (p, out) |w, got| try std.testing.expectEqual(worldToTile(w, z, tx, ty, EXTENT), got);
+    }
 }
