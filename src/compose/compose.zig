@@ -858,7 +858,8 @@ pub const ComposeSource = struct {
     }
 
     /// The complete serving story of ONE point at ONE zoom — printed on every
-    /// cursor pick, so tapping a hole in the chart explains the hole: the tile
+    /// cursor pick when TILE57_COMPOSE_DEBUG is set, so tapping a hole in the
+    /// chart explains the hole: the tile
     /// address, the owner (or NOBODY) at the governing tier and every coarser
     /// one, whether each owner's archive HAS the tile (normal and deep
     /// overscale), and what composeTile actually returns.
