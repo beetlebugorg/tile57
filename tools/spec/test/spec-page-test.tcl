@@ -54,7 +54,8 @@ put causes.txt "safety rock |\npurpose keep | S-52 13.2 | A title | The rule | t
 notes "{}"
 put looks.json {{"format": 1, "checks": {}}}
 set cause {{"id": "rock", "title": "No rock", "risk": "Danger.", "look": "A rock.", "reasons": ["Fault of tile57: a rock is missing."], "found": "", "cell": "US5XX1XX", "scale": 12000, "place": "A bay", "setting": "None.", "rule": "R", "fix": "F", "size": [960, 720], "rings": [[1, 2, 3]], "before": "img/a.webp", "alt_before": "A", "after": "img/b.webp", "alt_after": "B"}}
-page::write [file join $dir failures.json] "{\"format\": 1, \"before\": \"abc\", \"fixed\": \"No.\", \"groups\": \[{\"title\": \"G\", \"causes\": \[$cause\]}\], \"bare\": \[\], \"other\": \[\]}"
+set weir {{"id": "weir", "title": "A repaired weir", "reasons": ["Fault of tile57: a weir is a rock."], "why": "No picture."}}
+page::write [file join $dir failures.json] "{\"format\": 1, \"before\": \"abc\", \"fixed\": \"No.\", \"groups\": \[{\"title\": \"G\", \"causes\": \[$cause\]}\], \"bare\": \[$weir\], \"other\": \[\]}"
 page::write [file join $dir successes.json] {{"format": 1, "pictures": [{"id": "good", "subject": "dangers", "title": "A <rock>", "asks": "A", "draws": "D", "place": "P", "setting": "S", "cell": "US5XX1XX", "scale": 12000, "rules": ["S-101 RULE01"], "size": [960, 720], "rings": [], "shots": [{"src": "img/c.webp", "caption": "C", "alt": "X"}]}]}}
 
 # ---- no private text -----------------------------------------------------
@@ -98,6 +99,7 @@ foreach s {"<b>4 of 9</b> checks pass. 1 fail, 1 are different on purpose, and 3
 foreach f {index.html pictures.html checks.html tests.html} {
     is "$f says the day and the commit of the run" [string match "*Checked on January  2, 2026, with tile57 commit <a href=\"https://*" [page::read [file join $dir $f]]] 1
 }
+is "a repaired fault is not on the page of the pictures" [string match "*A repaired weir*" [page::read [file join $dir pictures.html]]] 0
 is "a title is text" [expr {[string first "A &lt;rock&gt;" [page::read [file join $dir pictures.html]]] >= 0}] 1
 page::write [file join $dir index.html] [string map {"4 of 9" "9 of 9"} [string trimright $text \n]]
 is "check finds a number that a person typed" [catch {page::check $dir}] 1
