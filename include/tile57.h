@@ -1634,13 +1634,24 @@ typedef struct {
  * skipped — they can own no ground. A chart that its producer withdrew is
  * skipped too, with each copy of it that is not newer. If no chart is left the
  * open is TILE57_ERR_UNSUPPORTED, and the message of the error says when the
- * producer withdrew them. The ownership partition is an internal detail:
- * it is found beside the archives, reused when it still matches the cell set, and
- * rebuilt (and refreshed on disk) when it does not. Nothing to pass, nothing to
- * manage. TILE57_OK with *out set (close with tile57_compose_close — BEFORE
+ * producer withdrew them.
+ *
+ * The compositor works out which chart owns which ground, the partition. For a
+ * large library that takes seconds, so it can stay in a file. `partition_path`
+ * names this file, in a folder of your program: the open reads it, and writes it
+ * when it is missing or does not fit the charts any more. After a change of some
+ * charts, only their ground is worked out again. Each set of charts that you open
+ * needs a path of its own, and only one open can use a path at a time. The folder
+ * must be there. A file that cannot be read or written is no error: the open only
+ * takes longer. With NULL, the open looks for a `partition.tpart` beside the
+ * archives, as tile57_bake_tree leaves one, keeps that one fresh, and makes no
+ * new file.
+ *
+ * TILE57_OK with *out set (close with tile57_compose_close — BEFORE
  * closing the charts). A chart whose archive holds PICTURES (a baked RNC) is
  * TILE57_ERR_UNSUPPORTED here: open those with tile57_compose_rasters. */
 tile57_status tile57_compose_open(tile57_chart *const *charts, size_t n,
+                                  const char *partition_path,
                                   tile57_compose **out, tile57_error *err);
 
 /* Open a compositor over `n` open RASTER charts. Ownership resolves exactly as it
@@ -1648,7 +1659,8 @@ tile57_status tile57_compose_open(tile57_chart *const *charts, size_t n,
  * same seam — because the partition sees only coverage and scale. Charts
  * declaring scale 0 or embedding no coverage are skipped: they can own no ground,
  * which is the rule tile57_compose_open already applies. None at all is
- * TILE57_ERR_UNSUPPORTED.
+ * TILE57_ERR_UNSUPPORTED. `partition_path` is as in tile57_compose_open, with a path
+ * of its own beside the one of the vector charts. With NULL, no file is read.
  *
  * The result serves tile57_compose_tile — an encoded PICTURE for (z,x,y), the
  * owning sheets stacked best-on-top — and returns TILE57_ERR_UNSUPPORTED from
@@ -1656,6 +1668,7 @@ tile57_status tile57_compose_open(tile57_chart *const *charts, size_t n,
  * pictures portrays nothing. The compositor BORROWS the charts; close it before
  * them. */
 tile57_status tile57_compose_rasters(tile57_raster_chart *const *charts, size_t n,
+                                     const char *partition_path,
                                      tile57_compose **out, tile57_error *err);
 
 /* Open a WHOLE baked tree in one call: recursively walk `dir` for the *.pmtiles
@@ -1663,10 +1676,8 @@ tile57_status tile57_compose_rasters(tile57_raster_chart *const *charts, size_t 
  * resident), and compose them — the one-call form of enumerating the directory,
  * tile57_chart_open on each, then tile57_compose_open. Unlike tile57_compose_open,
  * the returned compositor OWNS the archives it opened: the caller holds no chart
- * handles and tile57_compose_close alone releases the whole set. `partition_path`
- * (NULL to skip) behaves exactly as in tile57_compose_open — a partition sidecar
- * (tile57_compose_save_partition; the `tile57 bake` CLI emits partition.tpart) to
- * load and skip the build, with a missing/stale one falling back to building.
+ * handles and tile57_compose_close alone releases the whole set. The partition is found
+ * beside the archives, as in tile57_compose_open with a NULL `partition_path`.
  * *out_chart_count (NULL to ignore) receives the number of archives composed. No
  * *.pmtiles under `dir`, or none carrying coverage, is TILE57_ERR_UNSUPPORTED with
  * *out = NULL; an unreadable `dir` errors. TILE57_OK with *out set (close with

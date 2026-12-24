@@ -132,7 +132,7 @@ The bake refuses a sheet whose fit cannot reproduce its own control points, and 
 
 ```c
 tile57_compose *c;
-tile57_compose_rasters(charts, n, &c, &err);
+tile57_compose_rasters(charts, n, NULL, &c, &err);
 
 uint8_t *png;
 size_t len;

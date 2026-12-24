@@ -52,7 +52,7 @@ func TestComposeCloseTwiceAndUseAfterClose(t *testing.T) {
 		t.Fatalf("OpenBytes: %v", err)
 	}
 	defer src.Close()
-	c, err := OpenComposeCharts([]*Source{src})
+	c, err := OpenComposeCharts([]*Source{src}, "")
 	if err != nil {
 		t.Fatalf("OpenComposeCharts: %v", err)
 	}

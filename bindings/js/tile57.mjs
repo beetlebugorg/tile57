@@ -506,7 +506,7 @@ export class Tile57 {
     const list = this.walloc(4 * charts.length);
     const d = this.view();
     charts.forEach((c, i) => d.setUint32(list + 4 * i, c, true));
-    this.check("compose_open", this.e.tile57_compose_open(list, charts.length, this.outPtr, this.errPtr));
+    this.check("compose_open", this.e.tile57_compose_open(list, charts.length, 0, this.outPtr, this.errPtr));
     this.wasmFree(list);
     return this.view().getUint32(this.outPtr, true);
   }
