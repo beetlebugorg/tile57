@@ -395,6 +395,13 @@ test "enc.Builder writes a cell that bakes, and the archive holds its features" 
     try chart.queryPoint(-76.48, 38.97, 15, &cb);
     try testing.expect(QueryClasses.has("LIGHTS"));
     try testing.expect(QueryClasses.has("DEPARE"));
+    // The same place has water around it, and a point outside the cell has none.
+    var far: [8]f32 = undefined;
+    try chart.waterAround(-76.48, 38.97, 15, 10, 0, &far);
+    for (far) |f| try testing.expectEqual(@as(f32, 10), f);
+    try chart.waterAround(-70.0, 30.0, 15, 10, 0, &far);
+    for (far) |f| try testing.expectEqual(@as(f32, 0), f);
+    try testing.expectError(error.InvalidView, chart.waterAround(-76.48, 38.97, 15, std.math.nan(f64), 0, &far));
     // The control: a point outside the cell has no feature.
     QueryClasses.n = 0;
     try chart.queryPoint(-70.0, 30.0, 15, &cb);
