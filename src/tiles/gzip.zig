@@ -1,20 +1,16 @@
-//! gzip compress/decompress over the Zig streaming flate API.
+//! gzip: compress with deflate.zig, decompress with the flate API of Zig.
 //! Used for MVT tile payloads and PMTiles directories/metadata.
 
 const std = @import("std");
 const flate = std.compress.flate;
+const deflate = @import("deflate.zig");
 const Allocator = std.mem.Allocator;
 
-/// gzip-compress `data`. Caller owns the returned slice.
-pub fn compress(gpa: Allocator, data: []const u8) ![]u8 {
-    // Allocating output needs a non-trivial buffer (Compress asserts > 8).
-    var out = try std.Io.Writer.Allocating.initCapacity(gpa, @max(64, data.len / 2));
-    defer out.deinit();
-    var work: [flate.max_window_len]u8 = undefined; // Compress asserts >= window
-    var c = try flate.Compress.init(&out.writer, &work, .gzip, flate.Compress.Options.default);
-    try c.writer.writeAll(data);
-    try c.finish();
-    return try out.toOwnedSlice();
+/// gzip-compress `data`. Caller owns the returned slice. The bytes are those of
+/// `flate.Compress` with its default options.
+pub fn compress(gpa: Allocator, data: []const u8) Allocator.Error![]u8 {
+    var work: deflate.Work = undefined;
+    return deflate.gzip(gpa, &work, data);
 }
 
 /// The output limit of one tile payload.
