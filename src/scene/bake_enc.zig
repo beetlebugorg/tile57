@@ -693,6 +693,8 @@ const TileGenCtx = struct {
     failed: anyerror!void = {},
     backends: []Backend,
     gpa: std.mem.Allocator,
+    /// scene.CellOpts.lines
+    lines: std.heap.ArenaAllocator,
     format: scene.TileFormat = .mvt,
     pick_attrs: bool = true, // emit the per-feature pick-report attrs (s57/cell); off = lean tiles
     feature_links: bool = false, // write LNAM / LNAM_REFS (the S-57 feature links)
@@ -860,7 +862,7 @@ const TileGenCtx = struct {
             refs[nrefs] = .{ .cell = &be.cell, .feature_links = c.feature_links, .portrayal = be.portrayal, .portrayal_plain = be.portrayal_plain, .portrayal_simplified = be.portrayal_simplified, .portrayal_lights = be.portrayal_lights, .dangers = be.dangers, .portrayal_national = be.portrayal_national, .geo = be.geo, .geo_world = be.geo_world, .feat_bbox = be.feat_bbox, .parsed = be.parsed, .band = @backingInt(bandOf(be.cscl)), .suppress_fills = false, .suppress_patterns = false, .cover_clip = cover_clip, .suppress_lines = false, .suppress_points = false, .oscl = oscl, .overscale_hatch = !reach_only[j] and !holefill[j] and be.cscl > 0 and gf_tile < be.cscl and wins_somewhere, .eff_scamin_floor = effScaminFloor(be.cscl), .sounding_scamin = scene.soundingScamin(be.cscl), .light_range_m = be.light_range_m };
             nrefs += 1;
         }
-        const mvt_bytes = scene.encodeTile(scratch, scratch, refs[0..nrefs], z, x, y, c.format, c.pick_attrs) catch return;
+        const mvt_bytes = scene.encodeTileWith(&c.lines, scratch, scratch, refs[0..nrefs], z, x, y, c.format, c.pick_attrs) catch return;
         if (mvt_bytes.len > 0) c.failed = c.write(key, mvt_bytes);
         if (c.done) |d| {
             const n = d.fetchAdd(1, .monotonic) + 1;
@@ -1173,7 +1175,8 @@ pub const Baker = struct {
         // NUL-terminated — @tagName is a comptime string literal, safe across the ABI).
         const bname: [*:0]const u8 = @tagName(band).ptr;
         var done = std.atomic.Value(usize).init(0);
-        var tg = TileGenCtx{ .keys = keys, .idx_lists = idx_lists, .baker = self, .backends = backends, .gpa = self.gpa, .format = self.format, .pick_attrs = self.pick_attrs, .feature_links = self.feature_links, .context = self.context, .progress = progress, .pctx = ctx, .base = self.count, .band_base = self.band_base, .band_total = self.band_total, .band_index = self.band_index, .band_count = self.band_count, .band_name = bname, .done = &done };
+        var tg = TileGenCtx{ .keys = keys, .idx_lists = idx_lists, .baker = self, .backends = backends, .gpa = self.gpa, .lines = .init(self.gpa), .format = self.format, .pick_attrs = self.pick_attrs, .feature_links = self.feature_links, .context = self.context, .progress = progress, .pctx = ctx, .base = self.count, .band_base = self.band_base, .band_total = self.band_total, .band_index = self.band_index, .band_count = self.band_count, .band_name = bname, .done = &done };
+        defer tg.lines.deinit();
         serialFor(self.gpa, n, &tg, TileGenCtx.gen);
         try tg.failed;
 
@@ -1242,7 +1245,8 @@ pub const Baker = struct {
 
         const bname: [*:0]const u8 = @tagName(band).ptr;
         var done = std.atomic.Value(usize).init(0);
-        var tg = TileGenCtx{ .keys = keys, .idx_lists = idx_lists, .baker = self, .backends = backends, .gpa = self.gpa, .format = self.format, .pick_attrs = self.pick_attrs, .feature_links = self.feature_links, .context = self.context, .progress = progress, .pctx = ctx, .base = self.count, .band_base = self.band_base, .band_total = self.band_total, .band_index = self.band_index, .band_count = self.band_count, .band_name = bname, .done = &done };
+        var tg = TileGenCtx{ .keys = keys, .idx_lists = idx_lists, .baker = self, .backends = backends, .gpa = self.gpa, .lines = .init(self.gpa), .format = self.format, .pick_attrs = self.pick_attrs, .feature_links = self.feature_links, .context = self.context, .progress = progress, .pctx = ctx, .base = self.count, .band_base = self.band_base, .band_total = self.band_total, .band_index = self.band_index, .band_count = self.band_count, .band_name = bname, .done = &done };
+        defer tg.lines.deinit();
         serialFor(self.gpa, n, &tg, TileGenCtx.gen);
         try tg.failed;
 
