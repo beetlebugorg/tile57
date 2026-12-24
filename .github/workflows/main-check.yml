@@ -97,8 +97,16 @@ jobs:
           RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           try3() { for i in 1 2 3; do "$@" && return 0; sleep $((i * i)); done; return 1; }
-          freeze=$(git ls-remote origin refs/heads/land-freeze | cut -f1)
           short=${SHA:0:10}
+          # With no answer, a green main leaves the freeze for a later run, and
+          # a red one goes on as if there is none: the push below makes it.
+          if ! freeze=$(try3 git ls-remote origin refs/heads/land-freeze | cut -f1); then
+            freeze=""
+            if [ "$RESULT" = success ]; then
+              echo "main passes at $short, but GitHub did not say after three tries if the lander is frozen: a later passing run ends the freeze. Log: $RUN" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+          fi
           if [ "$RESULT" = success ]; then
             # Main passes: a freeze at this commit or before it ends.
             if [ -n "$freeze" ] && git merge-base --is-ancestor "$freeze" "$SHA"; then
@@ -112,7 +120,7 @@ jobs:
             exit 0
           fi
           [ "$RESULT" = failure ] || { echo "the checks ended as $RESULT: no verdict"; exit 0; }
-          bad=$(gh api "repos/$REPO/actions/runs/${{ github.run_id }}/jobs" --jq '[.jobs[] | select(.conclusion == "failure") | .name] | join(", ")' || true)
+          bad=$(gh api "repos/$REPO/actions/runs/${{ github.run_id }}/jobs" --jq '[.jobs[] | select(.conclusion == "failure") | .name] | join(", ")') || bad="a check"
           # The commits of the push: the lands that came with it.
           range="$SHA^..$SHA"
           if [ -n "$BEFORE" ] && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then range="$BEFORE..$SHA"; fi
