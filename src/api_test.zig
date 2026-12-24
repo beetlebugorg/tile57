@@ -401,6 +401,50 @@ test "enc.Builder writes a cell that bakes, and the archive holds its features" 
     try testing.expect(!QueryClasses.has("LIGHTS"));
 }
 
+test "a pick far from a light with sectors does not name it" {
+    const a = testing.allocator;
+    var b = try tile57.enc.Builder.init(a, .{ .dsnm = "TEST01.000", .isdt = "20261221", .params = .{ .cscl = 12000 } });
+    defer b.deinit();
+    // The leg at 0 degrees from the sea goes south from the light.
+    _ = try b.point(try b.objectCode("LIGHTS"), .{ .lon = -76.48, .lat = 38.97 }, &.{
+        .{ .code = try b.attributeCode("COLOUR"), .value = "3" },
+        .{ .code = try b.attributeCode("VALNMR"), .value = "3" },
+        .{ .code = try b.attributeCode("SECTR1"), .value = "0" },
+        .{ .code = try b.attributeCode("SECTR2"), .value = "90" },
+    });
+    const ring = [_]tile57.enc.Point{
+        .{ .lon = -76.5, .lat = 38.9 }, .{ .lon = -76.4, .lat = 38.9 }, .{ .lon = -76.4, .lat = 39.0 },
+        .{ .lon = -76.5, .lat = 39.0 }, .{ .lon = -76.5, .lat = 38.9 },
+    };
+    _ = try b.area(try b.objectCode("DEPARE"), &.{&ring}, &.{ .{ .code = try b.attributeCode("DRVAL1"), .value = "5" }, .{ .code = try b.attributeCode("DRVAL2"), .value = "10" } });
+    _ = try b.area(try b.objectCode("M_COVR"), &.{&ring}, &.{.{ .code = try b.attributeCode("CATCOV"), .value = "1" }});
+    const bytes = try b.write(a, null);
+    defer a.free(bytes);
+
+    const io = testIo();
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const dir = try tmpPath(a, &tmp);
+    defer a.free(dir);
+    const path = try std.fs.path.join(a, &.{ dir, "TEST01.000" });
+    defer a.free(path);
+    try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = path, .data = bytes });
+
+    const pm = (try tile57.bake.chartBytes(path, null)) orelse return error.NoArchive;
+    defer tile57.freeBytes(pm);
+    const chart = try tile57.Chart.openBytes(pm, .pmtiles, null);
+    defer chart.deinit();
+    const cb: tile57.render.query.QueryCb = .{ .ctx = null, .feature = &QueryClasses.onFeature };
+    QueryClasses.n = 0;
+    try chart.queryPoint(-76.48, 38.97, 15, &cb);
+    try testing.expect(QueryClasses.has("LIGHTS"));
+    // On the long leg, 1 km from the light
+    QueryClasses.n = 0;
+    try chart.queryPoint(-76.48, 38.961, 15, &cb);
+    try testing.expect(QueryClasses.has("DEPARE"));
+    try testing.expect(!QueryClasses.has("LIGHTS"));
+}
+
 test "Chart.queryFeatures gives the index of each feature, also with equal attributes" {
     const a = testing.allocator;
     var arena_state = std.heap.ArenaAllocator.init(a);
