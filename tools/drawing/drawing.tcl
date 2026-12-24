@@ -65,6 +65,7 @@ proc drawing::show {c d {name day}} {
     lassign [part $d RUNS] runs b
     set state($c,palette) $p
     set state($c,turned) {}
+    set state($c,figures) {}
     set state($c,limits) {}
     set state($c,colored) {}
     $c configure -background [string range [color $c 0] 0 6]
@@ -75,19 +76,34 @@ proc drawing::show {c d {name day}} {
         lassign $count n from
         set ids [run$kind $c $data $from $n $flags $a $size $on $off $texts]
         binary scan $data @${from}nu$n limits
+        # A figure, such as the arc of a light, keeps its size around its place.
+        if {$kind < 2 && $flags & 2} {
+            foreach id $ids {x y} [places $data $from $n] {
+                $c dtag $id chart
+                $c move $id $x $y
+                lappend state($c,figures) $id $x $y
+            }
+        }
         foreach id $ids s $limits {if {$s} {lappend state($c,limits) $id $s}}
         if {$kind in {0 1 4}} {lappend state($c,colored) $kind $a $ids}
     }
     limits $c
 }
 
+# The places of a run of figures.
+proc drawing::places {data from n} {
+    binary scan $data @[expr {$from + 4 * $n}]nu$n rings
+    binary scan $data @[expr {$from + 8 * $n + 4 * [::tcl::mathop::+ {*}$rings]}]r[expr {2 * $n}] places
+    return $places
+}
+
 # The path data of each item of a run of shapes.
-proc drawing::shapes {data from n close} {
+proc drawing::shapes {data from n close flags} {
     binary scan $data @[expr {$from + 4 * $n}]nu$n rings
     set total [::tcl::mathop::+ {*}$rings]
     set at [expr {$from + 8 * $n}]
     binary scan $data @${at}nu$total counts
-    incr at [expr {4 * $total}]
+    incr at [expr {4 * $total + ($flags & 2 ? 8 * $n : 0)}]
     binary scan $data @${at}r[expr {2 * [::tcl::mathop::+ {*}$counts]}] pts
     set r 0
     set k 0
@@ -112,13 +128,13 @@ proc drawing::color {c row} {
 proc drawing::run0 {c data from n flags a args} {
     set rule [expr {$flags & 1 ? "evenodd" : "nonzero"}]
     set color [color $c $a]
-    lmap p [shapes $data $from $n Z] {$c create path $p -fill $color -outline "" -fillrule $rule -tags chart}
+    lmap p [shapes $data $from $n Z $flags] {$c create path $p -fill $color -outline "" -fillrule $rule -tags chart}
 }
 
 proc drawing::run1 {c data from n flags a size on off args} {
     set color [color $c $a]
     set dash [expr {$on > 0 ? [list [expr {max(1, round($on))}] [expr {max(1, round($off))}]] : ""}]
-    lmap p [shapes $data $from $n ""] {$c create path $p -fill "" -outline $color -width $size -dash $dash -strokescale 0 -tags chart}
+    lmap p [shapes $data $from $n "" $flags] {$c create path $p -fill "" -outline $color -width $size -dash $dash -strokescale 0 -tags chart}
 }
 
 proc drawing::run2 {c data from n flags a args} {
@@ -130,7 +146,7 @@ proc drawing::run2 {c data from n flags a args} {
         $state($c,tile,$a) copy $state($c,pattern) -from $x $y [expr {$x + $w}] [expr {$y + $h}]
         $c paint create $paint -type pattern -image $state($c,tile,$a) -units canvas
     }
-    lmap p [shapes $data $from $n Z] {$c create path $p -fill "" -outline "" -fills [list [list paint $paint]] -fillrule evenodd -tags chart}
+    lmap p [shapes $data $from $n Z $flags] {$c create path $p -fill "" -outline "" -fills [list [list paint $paint]] -fillrule evenodd -tags chart}
 }
 
 proc drawing::run3 {c data from n args} {
@@ -205,13 +221,21 @@ proc drawing::palette {c name} {
     }
 }
 
-# Zooms by the factor F around the canvas point X, Y. Signs, texts, and lines
-# keep their size: only their places move apart.
+# Zooms by the factor F around the canvas point X, Y. Signs, texts, figures, and
+# the widths of lines keep their size: only their places move apart.
 proc drawing::zoom {c f x y} {
     variable state
     set state($c,zoom) [expr {$state($c,zoom) * $f}]
     foreach {id r} $state($c,turned) {$c itemconfigure $id -transform ""}
     $c scale chart $x $y $f $f
+    set figures {}
+    foreach {id px py} $state($c,figures) {
+        set nx [expr {$x + ($px - $x) * $f}]
+        set ny [expr {$y + ($py - $y) * $f}]
+        $c move $id [expr {$nx - $px}] [expr {$ny - $py}]
+        lappend figures $id $nx $ny
+    }
+    set state($c,figures) $figures
     turn $c
     limits $c
 }

@@ -13,7 +13,7 @@ tile57 bake US5MD1MC.000 -o out
 tile57 drawing out --view -76.4767,38.9763,14 --size 1600x960 -o annapolis.t57
 ```
 
-The size is the ground that the file covers. A view larger than the screen gives room to move. The harbor of Annapolis at zoom 14, 1600 by 960 pixels, is 6,100 items with 30,000 points in 554 KB.
+The size is the ground that the file covers. A view larger than the screen gives room to move. The harbor of Annapolis at zoom 14, 1600 by 960 pixels, is 6,100 items with 30,000 points in 761 KB. 207 KB of it are the triangles.
 
 ## Show one
 
@@ -46,16 +46,17 @@ Then comes one row of 16 bytes for each part: its name (4 bytes), a count, the o
 | `PATT`, `PAT0`, `PAT1`, `PAT2` | | The same for the pictures of the patterns. |
 | `RUNS` | Runs | The order of the paint, 32 bytes for each run. |
 | `DATA` | Items | The items of the runs. |
+| `TRIA` | Triangles | The areas and the patterns as triangles, for a graphics chip. |
 
 A run is a number of items that share a look. Draw the runs in the order of the file, and the items of a run in their order.
 
 | Offset | Type | Value |
 |---|---|---|
 | 0 | `u8` | The kind: 0 area, 1 line, 2 pattern, 3 sign, 4 text |
-| 1 | `u8` | An area: 1 for the even-odd rule, 0 for the nonzero rule. A text: 0 regular, 1 bold, 2 italic |
+| 1 | `u8` | An area or a line: 1 for the even-odd rule, 0 for the nonzero rule, and 2 more for a figure. A text: 0 regular, 1 bold, 2 italic |
 | 2 | `u16` | 0 |
 | 4 | `u32` | The color. A pattern: its picture |
-| 8 | `u32` | A text: the color of its halo. Alpha 0 is no halo |
+| 8 | `u32` | A text: the color of its halo. Alpha 0 is no halo. An area or a pattern: the offset of its triangles in `TRIA` |
 | 12 | `f32` | The width of a line, or the size of a text, in pixels |
 | 16 | 2 `f32` | The dash and the gap of a line. 0 is a solid line |
 | 24 | `u32` | The number of items, N |
@@ -66,7 +67,10 @@ The items are lists, one after the other. An area, a line, and a pattern have:
 1. N `u32`: the scale limit of each item. The item shows when the scale 1:S of the screen has an S of at most this number. 0 is always.
 2. N `u32`: the number of rings or lines of each item.
 3. One `u32` for each of these rings: the number of its points. A ring of an area does not repeat its first point.
-4. The points.
+4. A figure only, N places.
+5. The points. Those of a figure are from its place.
+
+A figure is the arc or the sector of a light. It keeps its size when the chart zooms: only its place moves. A pattern has the even-odd rule.
 
 A sign and a text have:
 
@@ -77,11 +81,19 @@ A sign and a text have:
 5. A text only, N times two `f32`: the way from the place to the left end of the baseline, before the turn.
 6. N places. The middle of the picture of a sign is at its place.
 
-The sizes of signs and texts, and the widths of lines, are sizes on the screen. They stay the same when the chart zooms.
+The triangles of a run of areas or patterns have:
+
+1. N `u32`: the number of triangles of each item.
+2. One `u32`: the number of places of the run, at most 65,535.
+3. These places.
+4. Three `u16` for each triangle: its places, counted from the first place of the run.
+
+The triangles and the points give the same shape. A program needs only one of the two.
+
+The sizes of signs, texts, and figures, and the widths of lines, are sizes on the screen. They stay the same when the chart zooms.
 
 ## Limits
 
 - A file has the detail of its zoom. At a zoom two steps deeper, the lines show their corners, and the scale limits bring more signs.
-- The sectors and the arcs of a light are areas and lines on the ground of the view. So they grow with the zoom, where tile57 keeps their size.
 - The texts of a view are chosen so that none covers another at the zoom of the file. At a smaller zoom they can meet.
 - `drawing.tcl` does not draw the halo of a text, and does not turn the chart.

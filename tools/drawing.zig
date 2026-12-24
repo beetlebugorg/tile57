@@ -25,7 +25,9 @@ const Kind = enum(u8) { area, line, pattern, sign, text };
 /// colors, or for a pattern its cell. `b` is the color of the halo.
 const Style = struct {
     kind: Kind,
-    flags: u8 = 0, // bit 0: an area with the even-odd rule. A text: its face.
+    /// An area or a line: bit 0 the even-odd rule, bit 1 a figure, which keeps
+    /// its size at a zoom. A text: its face.
+    flags: u8 = 0,
     a: u32 = 0,
     b: u32 = 0,
     size: f32 = 0, // the width of a line, or the size of a text
@@ -36,8 +38,10 @@ const Style = struct {
 const Item = struct {
     style: Style,
     scamin: u32,
-    /// The points in pixels from the center of the view, y down.
+    /// The points in pixels from the center of the view, y down. Those of a
+    /// figure are from its place.
     pts: []const [2]f32,
+    place: [2]f32 = .{ 0, 0 }, // of a figure
     /// The number of points of each ring or line.
     rings: []const u32 = &.{},
     ref: u32 = 0, // the cell of a sign, or the string of a text
@@ -173,17 +177,20 @@ const Recorder = struct {
     }
 
     /// Only a figure (the sectors of a light) comes as an outline: a line or an
-    /// area around a place, with a constant size on the screen.
-    fn drawSymbol(ctx: ?*anyopaque, f: *const vector.CFeature, at: vector.CWorldPt, rings: *const vector.CLocalRings, color: vector.CColor, even_odd: c_int, width: f32, al: vector.CRotAlign) callconv(.c) void {
-        _ = al;
+    /// area of a fixed size on the screen, around its place.
+    fn drawSymbol(ctx: ?*anyopaque, f: *const vector.CFeature, at: vector.CWorldPt, rings: *const vector.CLocalRings, color: vector.CColor, even_odd: c_int, width: f32, _: vector.CRotAlign) callconv(.c) void {
         const r = of(ctx);
         const pts = r.a.alloc(vector.CWorldPt, rings.n) catch |e| {
             r.failed = e;
             return;
         };
-        for (pts, rings.pts[0..rings.n]) |*w, p| w.* = .{ .x = at.x + p.x / r.px, .y = at.y + p.y / r.px };
+        // The recorder counts from the center of the view: so a point of the
+        // figure is as far from there as from its place.
+        for (rings.pts[0..rings.n], pts) |p, *q| q.* = .{ .x = r.center[0] + p.x / r.px, .y = r.center[1] + p.y / r.px };
         const wr: vector.CWorldRings = .{ .pts = pts.ptr, .n = rings.n, .ring_starts = rings.ring_starts, .ring_count = rings.ring_count };
-        if (width > 0) r.shape(f, .{ .kind = .line, .a = color, .size = width }, &wr, false) else r.shape(f, .{ .kind = .area, .a = color, .flags = @intFromBool(even_odd != 0) }, &wr, true);
+        const before = r.items.items.len;
+        if (width > 0) r.shape(f, .{ .kind = .line, .flags = 2, .a = color, .size = width }, &wr, false) else r.shape(f, .{ .kind = .area, .a = color, .flags = 2 + @as(u8, @intFromBool(even_odd != 0)) }, &wr, true);
+        for (r.items.items[before..]) |*it| it.place = r.place(at);
     }
     fn drawText(_: ?*anyopaque, _: *const vector.CFeature, _: vector.CWorldPt, _: *const vector.CLocalRings, _: vector.CColor, _: vector.CColor, _: f32, _: vector.CRotAlign, _: i32) callconv(.c) void {}
 
@@ -368,6 +375,37 @@ fn put(w: *std.Io.Writer, v: anytype) !void {
 
 const magic = "T57DRAW1";
 
+/// The triangles of an area: places, and three corners each.
+const Triangles = struct { verts: []const [2]f32 = &.{}, corners: []const u32 = &.{} };
+
+/// The triangles of each area and pattern, so that a program with a graphics
+/// chip computes nothing.
+fn triangles(a: Allocator, items: []const Item) ![]Triangles {
+    var tess = try render.tess.Tessellator.init(a);
+    defer tess.deinit();
+    const out = try a.alloc(Triangles, items.len);
+    for (items, out) |it, *t| {
+        t.* = .{};
+        if (it.style.kind != .area and it.style.kind != .pattern) continue;
+        const rings = try a.alloc([]const [2]f32, it.rings.len);
+        var at: usize = 0;
+        for (it.rings, rings) |n, *r| {
+            r.* = it.pts[at..][0..n];
+            at += n;
+        }
+        const nonzero = it.style.kind == .area and it.style.flags & 1 == 0;
+        const got = try tess.run(rings, if (nonzero) .nonzero else .even_odd) orelse continue;
+        const verts = try a.alloc([2]f32, got.verts.len / 2);
+        for (verts, 0..) |*v, i| v.* = got.verts[2 * i ..][0..2].*;
+        if (verts.len > max_corner) return error.AreaTooLarge;
+        t.* = .{ .verts = verts, .corners = try a.dupe(u32, got.indices) };
+    }
+    return out;
+}
+
+/// A corner is a u16, so a run ends before it has more places than this.
+const max_corner = 65535;
+
 /// Writes the file: the head, the table of the parts, and the parts, each at a
 /// multiple of 4 bytes.
 fn write(a: Allocator, w: *std.Io.Writer, view: View, items: []const Item, colors: []const [3]u32, texts: []const []const u8, signs: Sheet, patterns: Sheet) !void {
@@ -394,19 +432,26 @@ fn write(a: Allocator, w: *std.Io.Writer, view: View, items: []const Item, color
     }
     var runs: std.Io.Writer.Allocating = .init(a);
     var data: std.Io.Writer.Allocating = .init(a);
+    var tria: std.Io.Writer.Allocating = .init(a);
+    const tris = try triangles(a, items);
+    var n_tris: u32 = 0;
     var n_runs: u32 = 0;
     var i: usize = 0;
     while (i < items.len) : (n_runs += 1) {
         const s = items[i].style;
         var end = i + 1;
-        while (end < items.len and std.meta.eql(items[end].style, s)) end += 1;
+        var verts = tris[i].verts.len;
+        while (end < items.len and std.meta.eql(items[end].style, s)) : (end += 1) {
+            verts += tris[end].verts.len;
+            if (verts > max_corner) break;
+        }
         const run_items = items[i..end];
         const r = &runs.writer;
         try put(r, @as(u8, @backingInt(s.kind)));
         try put(r, s.flags);
         try put(r, @as(u16, 0));
         try put(r, s.a);
-        try put(r, s.b);
+        try put(r, if (s.kind == .area or s.kind == .pattern) @as(u32, @intCast(tria.written().len)) else s.b);
         try put(r, s.size);
         try put(r, s.on);
         try put(r, s.off);
@@ -418,6 +463,7 @@ fn write(a: Allocator, w: *std.Io.Writer, view: View, items: []const Item, color
             .area, .line, .pattern => {
                 for (run_items) |it| try put(d, @as(u32, @intCast(it.rings.len)));
                 for (run_items) |it| for (it.rings) |n| try put(d, n);
+                if (s.flags & 2 != 0) for (run_items) |it| for (it.place) |v| try put(d, v);
             },
             .sign, .text => {
                 for (run_items) |it| try put(d, it.ref);
@@ -427,10 +473,28 @@ fn write(a: Allocator, w: *std.Io.Writer, view: View, items: []const Item, color
             },
         }
         for (run_items) |it| for (it.pts) |p| for (p) |v| try put(d, v);
+        if (s.kind == .area or s.kind == .pattern) {
+            const t = &tria.writer;
+            var places: u32 = 0;
+            for (tris[i..end]) |x| {
+                try put(t, @as(u32, @intCast(x.corners.len / 3)));
+                n_tris += @intCast(x.corners.len / 3);
+                places += @intCast(x.verts.len);
+            }
+            try put(t, places);
+            for (tris[i..end]) |x| for (x.verts) |p| for (p) |v| try put(t, v);
+            var first: u32 = 0;
+            for (tris[i..end]) |x| {
+                for (x.corners) |c| try put(t, @as(u16, @intCast(first + c)));
+                first += @intCast(x.verts.len);
+            }
+            try t.splatByteAll(0, std.mem.alignForward(usize, tria.written().len, 4) - tria.written().len);
+        }
         i = end;
     }
     try parts.append(a, .{ .name = "RUNS", .n = n_runs, .bytes = runs.written() });
     try parts.append(a, .{ .name = "DATA", .n = @intCast(items.len), .bytes = data.written() });
+    if (n_tris > 0) try parts.append(a, .{ .name = "TRIA", .n = n_tris, .bytes = tria.written() });
 
     try w.writeAll(magic);
     try put(w, view.lon);
@@ -650,4 +714,43 @@ test "the file: the head, the parts, and a run of two lines" {
     try std.testing.expectEqual(@as(usize, 4 * (2 + 2 + 2 + 10)), part[3].len);
     try std.testing.expectEqual(@as(u32, 9), word(part[3], 4));
     try std.testing.expectEqual(@as(u32, 3), word(part[3], 20));
+}
+
+test "the triangles of a run count the places of the items before" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const style: Style = .{ .kind = .area, .a = 1 };
+    const square = [_][2]f32{ .{ 0, 0 }, .{ 4, 0 }, .{ 4, 4 }, .{ 0, 4 } };
+    // The second one has a hole, by its other direction.
+    const holed = square ++ [_][2]f32{ .{ 1, 1 }, .{ 1, 3 }, .{ 3, 3 }, .{ 3, 1 } };
+    const items = [_]Item{
+        .{ .style = style, .scamin = 0, .pts = &square, .rings = &.{4} },
+        .{ .style = style, .scamin = 0, .pts = &holed, .rings = &.{ 4, 4 } },
+    };
+    const no_sheet: Sheet = .{ .cells = &.{}, .png = .{ "", "", "" } };
+    var w: std.Io.Writer.Allocating = .init(a);
+    try write(a, &w.writer, .{ .lon = 1, .lat = 2, .zoom = 3, .w = 4, .h = 5 }, &items, &.{.{ 1, 2, 3 }}, &.{}, no_sheet, no_sheet);
+    const b = w.written();
+    const row = b[48 + 16 * 4 ..][0..16];
+    try std.testing.expectEqualStrings("TRIA", row[0..4]);
+    const t = b[std.mem.readInt(u32, row[8..12], .little)..][0..std.mem.readInt(u32, row[12..16], .little)];
+    var head: [3]u32 = undefined;
+    for (&head, 0..) |*h, i| h.* = std.mem.readInt(u32, t[4 * i ..][0..4], .little);
+    try std.testing.expectEqualSlices(u32, &.{ 2, 8, 12 }, &head);
+    // The area of the triangles of each item: 16, and 16 less the hole of 4.
+    const at = struct {
+        fn at(x: []const u8, c: usize) [2]f32 {
+            const v = std.mem.readInt(u16, x[12 + 8 * 12 + 2 * c ..][0..2], .little);
+            var p: [2]f32 = undefined;
+            for (&p, 0..) |*q, k| q.* = @bitCast(std.mem.readInt(u32, x[12 + 8 * @as(usize, v) + 4 * k ..][0..4], .little));
+            return p;
+        }
+    }.at;
+    var sums: [2]f32 = .{ 0, 0 };
+    for (0..10) |i| {
+        const p = [3][2]f32{ at(t, 3 * i), at(t, 3 * i + 1), at(t, 3 * i + 2) };
+        sums[@intFromBool(i >= 2)] += @abs((p[1][0] - p[0][0]) * (p[2][1] - p[0][1]) - (p[2][0] - p[0][0]) * (p[1][1] - p[0][1])) / 2;
+    }
+    try std.testing.expectEqual([2]f32{ 16, 12 }, sums);
 }
