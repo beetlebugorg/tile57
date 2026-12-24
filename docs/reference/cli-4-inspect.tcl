@@ -80,6 +80,44 @@ command {tile57 query} {
     see {{tile57 explore} {tile57 drawing}}
 }
 
+command {tile57 water} {
+    group cli:Inspect
+    synopsis {tile57 water SOURCE --at LON,LAT,ZOOM ?--distance PX? ?--bearing DEG? ?--count N? ?-o FILE?}
+    summary {Prints how far the water of a baked chart goes from a place, in pixels.}
+    description {
+        SOURCE is a baked archive (`.pmtiles`), or the output folder of `tile57 bake`.
+
+        The answer is one line with a distance for each direction, in the pixels of a view at ZOOM. The first direction is the bearing, and the others follow clockwise around the whole circle. The water is that of the depth areas and the dredged areas, less the land. A point on land, or with no chart, has only zeros.
+
+        It is for a picture, such as the ripple of a touch, and not for navigation: an area that falls dry counts as water, and rocks, wrecks, and depths do not count.
+    }
+    argument SOURCE { summary {A baked archive (`.pmtiles`), or a folder of baked archives.} }
+    option --at {
+        synopsis {--at LON,LAT,ZOOM}
+        summary {The place and the zoom of the view. It is necessary.}
+    }
+    option --distance {
+        synopsis {--distance PX}
+        summary {The longest distance. The default is 64, and that is also the most.}
+    }
+    option --bearing {
+        synopsis {--bearing DEG}
+        summary {The first direction, in degrees from north. The default is 0.}
+    }
+    option --count {
+        synopsis {--count N}
+        summary {The number of directions. The default is 48.}
+    }
+    option -o {
+        synopsis {-o FILE}
+        summary {Writes the answer to a file, not to the standard output.}
+    }
+    example {tile57 water US5MD1MC.pmtiles --at -76.4767,38.9763,14 --count 4} {
+        64.0 64.0 37.0 64.0
+    }
+    see {{tile57 query}}
+}
+
 command {tile57 cells} {
     group cli:Inspect
     synopsis {tile57 cells SOURCE}

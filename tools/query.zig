@@ -38,6 +38,31 @@ const Answer = struct {
     }
 };
 
+/// The three numbers of `--at`
+pub fn place(text: []const u8) ?[3]f64 {
+    var it = std.mem.splitScalar(u8, text, ',');
+    var v: [3]f64 = undefined;
+    for (&v) |*p| p.* = std.fmt.parseFloat(f64, it.next() orelse "") catch return null;
+    return if (it.next() == null) v else null;
+}
+
+pub const Source = union(enum) { chart: *chart.Chart, library: *compose.ComposeSource };
+
+/// Opens a baked chart or a folder of them, or prints why not.
+pub fn open(io: std.Io, a: Allocator, src: []const u8) !?Source {
+    if (std.mem.endsWith(u8, src, ".pmtiles")) return .{ .chart = chart.openPmtilesPath(io, src) catch |e| common.fail(src, e) };
+    const paths = try common.archivePaths(io, a, src);
+    const l = compose.ComposeSource.openFiles(io, a, paths, null) catch |e| common.fail(src, e);
+    if (l == null) usageErr("no baked chart in the folder");
+    return if (l) |x| .{ .library = x } else null;
+}
+
+/// Writes the answer to the file OUT, or to the standard output.
+pub fn give(io: std.Io, out: ?[]const u8, text: []const u8) !void {
+    if (out) |o| return std.Io.Dir.cwd().writeFile(io, .{ .sub_path = o, .data = text });
+    try std.Io.File.stdout().writeStreamingAll(io, text);
+}
+
 pub fn run(io: std.Io, a: Allocator, args: []const [:0]const u8) !void {
     var path: ?[]const u8 = null;
     var out: ?[]const u8 = null;
@@ -47,11 +72,7 @@ pub fn run(io: std.Io, a: Allocator, args: []const [:0]const u8) !void {
         if (std.mem.eql(u8, arg, "-o")) {
             out = f.val(arg) orelse return;
         } else if (std.mem.eql(u8, arg, "--at")) {
-            var it = std.mem.splitScalar(u8, f.val(arg) orelse return, ',');
-            var v: [3]f64 = undefined;
-            for (&v) |*p| p.* = std.fmt.parseFloat(f64, it.next() orelse "") catch return usageErr("--at needs lon,lat,zoom");
-            if (it.next() != null) return usageErr("--at needs lon,lat,zoom");
-            at = v;
+            at = place(f.val(arg) orelse return) orelse return usageErr("--at needs lon,lat,zoom");
         } else if (arg.len > 0 and arg[0] == '-') {
             return usageErr("unknown flag");
         } else path = arg;
@@ -62,19 +83,13 @@ pub fn run(io: std.Io, a: Allocator, args: []const [:0]const u8) !void {
     var answer: Answer = .{ .out = .init(a) };
     try answer.out.writer.writeAll("[");
     const cb: QueryCb = .{ .ctx = &answer, .feature = Answer.feature };
-    if (std.mem.endsWith(u8, src, ".pmtiles")) {
-        const c = chart.openPmtilesPath(io, src) catch |e| common.fail(src, e);
-        c.queryPoint(p[0], p[1], p[2], &cb) catch |e| common.fail(src, e);
-    } else {
-        const paths = try common.archivePaths(io, a, src);
-        const l = (compose.ComposeSource.openFiles(io, a, paths, null) catch |e| common.fail(src, e)) orelse return usageErr("no baked chart in the folder");
-        chart.composeQueryPoint(l, p[0], p[1], p[2], &cb) catch |e| common.fail(src, e);
+    switch (try open(io, a, src) orelse return) {
+        .chart => |c| c.queryPoint(p[0], p[1], p[2], &cb) catch |e| common.fail(src, e),
+        .library => |l| chart.composeQueryPoint(l, p[0], p[1], p[2], &cb) catch |e| common.fail(src, e),
     }
     if (answer.failed) return error.OutOfMemory;
     try answer.out.writer.writeAll(if (answer.n == 0) "]\n" else "\n]\n");
-    if (out) |o| {
-        try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = o, .data = answer.out.written() });
-    } else try std.Io.File.stdout().writeStreamingAll(io, answer.out.written());
+    try give(io, out, answer.out.written());
 }
 
 test "an answer is a JSON array, with a name that has a quote" {

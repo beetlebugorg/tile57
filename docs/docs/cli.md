@@ -48,6 +48,7 @@ These commands take an optional CATALOG argument: the folder of an S-101 Portray
 | Command | Description |
 |---|---|
 | `tile57 query SOURCE --at LON,LAT,ZOOM` | Prints the objects of a baked chart at a place as JSON, with their S-57 attributes. |
+| `tile57 water SOURCE --at LON,LAT,ZOOM` | Prints how far the water goes from a place in 48 directions, in pixels, for a picture such as the ripple of a touch. Not for navigation. |
 | `tile57 explore CHART` | Prints the S-57 attributes, the S-101 portrayal instructions, and the draw calls of each feature. `--class`, `--object`, and `--view` select the features. `--json` prints JSON, and `--tui` opens an explorer. |
 | `tile57 cells SOURCE` | Prints the metadata of each chart as JSON: name, scale, edition, update, issue date, agency, and bounding box. |
 | `tile57 cell CHART` | Prints a summary of one chart. |
