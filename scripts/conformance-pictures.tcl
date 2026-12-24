@@ -366,8 +366,8 @@ set none "No NOAA chart in our set of 2,855 has this case."
 set setup "The fault is in the test program, so there is no wrong chart to show."
 bare line-mark "The sign of a danger on a line is not in its middle" \
     {"the sign of a danger on a line is at a corner or at the end of the line. It must be at the middle."} "The sign stands at a corner or at the end of the line. The line itself is right."
-bare scale-switch "A danger stays hidden with the smallest scale off" \
-    {"an object stays hidden at small scales when the mariner turns off the smallest scale of the objects. It can be a danger."} "The mariner asks for each object and does not get it."
+bare scale-switch "Buoys and depth numbers stay hidden with the smallest scale off" \
+    {"an object that is no danger stays hidden at small scales when the mariner turns off the smallest scale of the objects. Wrecks, rocks, and obstructions show."} "The tiles far below the scale of a chart have no buoy and no depth number that its smallest scale hides there. The dangers are in each tile."
 bare native-empty "A program in Tcl gets an empty chart" \
     {"the Tcl package opens a chart of the new specification as an empty chart, with no message. The program tile57 draws it."} "The program shows no chart and no message, and only for charts of the new specification."
 bare no-updates "A program in Tcl gets a chart without its updates" \
@@ -402,6 +402,10 @@ bare mooring-wall "A mooring wall shows as piles" \
     {"a wall for the mooring of ships shows as a row of piles."} "The check shows it. There is no picture of it yet."
 bare shared-edge "Two lines show on a shared edge" \
     {"where two objects share an edge, both lines show. Only the line of the higher priority must show."} "The check shows it. There is no picture of it yet."
+bare area-sign "The sign of an area shows where it does not fit" \
+    {"the sign of an area shows also at a scale where the area is too small for it. It must show only where it fits."} "The check shows it. There is no picture of it yet."
+bare radar-depths "Depth numbers lie below a radar picture" \
+    {"with a radar picture on, the depth numbers lie below it. They must be over it."} "The pictures on this page have no radar picture."
 bare area-pick "The data answer leaves out an area" \
     {"the data answer at a position leaves out an area that draws nothing at that position."} "The check shows it. There is no picture of it yet."
 

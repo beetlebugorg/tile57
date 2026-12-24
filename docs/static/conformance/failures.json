@@ -440,9 +440,9 @@
     }, 
     {
       "id": "scale-switch",
-      "title": "A danger stays hidden with the smallest scale off",
-      "reasons": ["Fault of tile57: an object stays hidden at small scales when the mariner turns off the smallest scale of the objects. It can be a danger."],
-      "why": "The mariner asks for each object and does not get it."
+      "title": "Buoys and depth numbers stay hidden with the smallest scale off",
+      "reasons": ["Fault of tile57: an object that is no danger stays hidden at small scales when the mariner turns off the smallest scale of the objects. Wrecks, rocks, and obstructions show."],
+      "why": "The tiles far below the scale of a chart have no buoy and no depth number that its smallest scale hides there. The dangers are in each tile."
     }, 
     {
       "id": "native-empty",
@@ -545,6 +545,18 @@
       "title": "Two lines show on a shared edge",
       "reasons": ["Fault of tile57: where two objects share an edge, both lines show. Only the line of the higher priority must show."],
       "why": "The check shows it. There is no picture of it yet."
+    }, 
+    {
+      "id": "area-sign",
+      "title": "The sign of an area shows where it does not fit",
+      "reasons": ["Fault of tile57: the sign of an area shows also at a scale where the area is too small for it. It must show only where it fits."],
+      "why": "The check shows it. There is no picture of it yet."
+    }, 
+    {
+      "id": "radar-depths",
+      "title": "Depth numbers lie below a radar picture",
+      "reasons": ["Fault of tile57: with a radar picture on, the depth numbers lie below it. They must be over it."],
+      "why": "The pictures on this page have no radar picture."
     }, 
     {
       "id": "area-pick",

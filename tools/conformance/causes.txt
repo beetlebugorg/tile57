@@ -13,7 +13,7 @@ safety no-updates | A program that uses the Tcl package does not show a wreck th
 safety native-empty | A program that uses the Tcl package shows no chart, and does not say why.
 safety lost-update | A wreck that an update reports is not on the chart, and nothing tells the mariner.
 safety new-object | A virtual mark, for example of a new wreck, has no symbol on the chart.
-safety scale-switch | A rock that the chart hides at small scales stays hidden when the mariner asks for all objects.
+safety scale-switch | A buoy or a depth number that the chart hides at small scales stays hidden when the mariner asks for all objects.
 safety start-dangers | The mariner of a boat with a small draft does not see the sign on rocks in shallow water before a setting is changed.
 safety hole |
 safety missing |
