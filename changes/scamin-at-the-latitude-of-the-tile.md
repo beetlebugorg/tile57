@@ -1,0 +1,2 @@
+<!-- area: Safety -->
+- **Depths, dangers, and other objects with a smallest scale (SCAMIN) show at the right zoom in a program that draws the tiles of `tile57_compose_tile`** (#136). They showed too late when a person zoomed in: by 1.29 times at 39° N, and by 2 times at 60° N. The tile that the compositor makes had these limits for the equator. Now it has them for its own latitude, as a baked tile does. Baked charts stay as they are.

@@ -544,6 +544,11 @@ pub fn parseResults(gpa: Allocator, base: []const u8, updates: []const []const u
             result = .other_edition;
             continue;
         }
+        const data = hasData(u);
+        // The chart is withdrawn whatever the files before this one say, so
+        // this comes before the check that the file follows them. Only a
+        // cancellation has edition 0, and it has no record.
+        if (cancels and !data) cancelled = true;
         if (updateNumber(t.dsnm)) |n| {
             // `at` is below `n` here, so the add cannot overflow.
             if (n != at + 1) {
@@ -556,9 +561,7 @@ pub fn parseResults(gpa: Allocator, base: []const u8, updates: []const []const u
             result = .gap;
             continue;
         }
-        const data = hasData(u);
         if (cancels and data) {
-            // Only a cancellation has edition 0, and it has no record.
             if (base_edition != null and base_edition.? != 0) {
                 result = .other_edition;
                 continue;
@@ -569,7 +572,6 @@ pub fn parseResults(gpa: Allocator, base: []const u8, updates: []const []const u
             m = before;
             continue;
         };
-        if (cancels and !data) cancelled = true;
         at = number;
         applied += 1;
         result = .applied;

@@ -135,23 +135,30 @@ pub fn coverageContains(polys: []const []const []const LonLat, lon: f64, lat: f6
 /// Area centroid (centre of gravity) of a single ring via the shoelace formula;
 /// null for a degenerate (zero-area) ring. Raw lon/lat — the cos(lat) skew is
 /// immaterial for a centring point over a chart-sized area. Edges wrap, so the
-/// ring may be open or closed.
+/// ring may be open or closed. The sums are relative to the first vertex: with
+/// full positions each product is near 2000 and the area of a 30 m box near
+/// 1e-7, so the rounding of the products moves the centroid by a part of the box.
 pub fn ringCentroid(ring: []const LonLat) ?LonLat {
     if (ring.len < 3) return null;
+    const ox = ring[0].lon();
+    const oy = ring[0].lat();
     var area2: f64 = 0;
     var cx: f64 = 0;
     var cy: f64 = 0;
-    var i: usize = 0;
-    while (i < ring.len) : (i += 1) {
-        const j = (i + 1) % ring.len;
-        const cross = ring[i].lon() * ring[j].lat() - ring[j].lon() * ring[i].lat();
+    for (ring, 0..) |p, i| {
+        const q = ring[(i + 1) % ring.len];
+        const px = p.lon() - ox;
+        const py = p.lat() - oy;
+        const qx = q.lon() - ox;
+        const qy = q.lat() - oy;
+        const cross = px * qy - qx * py;
         area2 += cross;
-        cx += (ring[i].lon() + ring[j].lon()) * cross;
-        cy += (ring[i].lat() + ring[j].lat()) * cross;
+        cx += (px + qx) * cross;
+        cy += (py + qy) * cross;
     }
     if (@abs(area2) < 1e-12) return null;
     const a6 = 3.0 * area2; // 6 * (signed area = area2 / 2)
-    return LonLat.init(cx / a6, cy / a6);
+    return LonLat.init(ox + cx / a6, oy + cy / a6);
 }
 
 /// Even-odd point-in-polygon over the union of rings (exterior boundary + holes):

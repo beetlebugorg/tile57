@@ -31,7 +31,7 @@ tile57 style --scheme day \
 
 The style has a vector source `chart` with the tile URL, the zooms 9 to 16 (`--minzoom` and `--maxzoom` change them). The sprite adds the symbol and pattern layers, and the glyphs add the text layers.
 
-The first layer, `background`, fills the map with the gray for no data (the color token `NODTA`). You see it where no chart gives a depth or land. The background is opaque. To show another source where no chart is, such as satellite pictures, add its layer directly above `background`. The area fills of the chart cover it.
+The first layer, `background`, fills the map with the gray for no data (the color token `NODTA`). You see it where no chart gives a depth or land. The background is opaque. With a sprite, a second background layer, `background-pattern`, lays the dashes of the pattern NODATA03 on the gray, as S-52 asks. To show another source where no chart is, such as satellite pictures, add its layer directly above `background-pattern`. The area fills of the chart cover it.
 
 ## Write the tile server
 

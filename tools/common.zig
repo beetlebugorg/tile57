@@ -6,6 +6,7 @@
 const std = @import("std");
 const source = @import("engine").s101.source; // the open of a source chart
 const errors = @import("errors");
+pub const errorText = errors.describe;
 const bundle = @import("bundle"); // chart-bundle pipeline (asset emitters etc.) — the lib owns it
 
 pub const VERSION = "tile57 " ++ @import("buildinfo").version;

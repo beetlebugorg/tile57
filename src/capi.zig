@@ -1612,7 +1612,7 @@ export fn tile57_compose_open(
         // as nonsense, because its tiles are PNGs and this path decodes MLT.
         error.MixedChartKinds => failWith(err, .unsupported, mixed_kinds),
         else => fail(err, e),
-    }) orelse return failWith(err, .unsupported, "no chart carries per-cell coverage, or its producer withdrew each one");
+    }) orelse return failWith(err, .unsupported, "no chart carries per-cell coverage");
     // What the open kept, subtracted from what it was handed. Counting the
     // charts with no decoded coverage missed the ones openBorrowed drops later
     // for an empty coverage ring, so charts + skipped came to less than n.
@@ -1673,7 +1673,7 @@ export fn tile57_compose_tree(
     // openFiles mmaps + opens each path and the compositor OWNS them (deinit closes
     // them), so tile57_compose_close alone releases the whole set.
     const src = (compose.ComposeSource.openFiles(io, gpa, paths.items, owned) catch |e| return failCtx(err, e, d)) orelse
-        return failWith(err, .unsupported, "no archive carries per-cell coverage, or its producer withdrew each one");
+        return failWith(err, .unsupported, "no archive carries per-cell coverage");
     sidecar.refresh(io, src);
     o.* = src;
     if (out_chart_count) |p| p.* = @intCast(src.readers.len);
@@ -1783,7 +1783,7 @@ fn composeWalked(
         .bytes => |b| mlt_dec.decode(ta, b) catch |e| return fail(err, e),
         .none => return OK,
     };
-    const bytes = scene.walkTile(ta, gpa, layers, .mlt, z, px) catch |e| return fail(err, e);
+    const bytes = scene.walkTile(ta, gpa, layers, .mlt, z, x, y, px) catch |e| return fail(err, e);
     if (out_owned) |p| p.* = true;
     return exportOut(err, o, n, bytes);
 }
