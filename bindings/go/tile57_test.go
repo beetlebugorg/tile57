@@ -55,6 +55,9 @@ func TestOpenBytesInfoCoverage(t *testing.T) {
 	if info.MaxZoom < info.MinZoom || !info.HasBounds {
 		t.Fatalf("chart info looks unset: %+v", info)
 	}
+	if info.Outdated {
+		t.Fatal("Outdated = true for a chart of this engine")
+	}
 	if info.NativeScale != 12000 {
 		t.Fatalf("NativeScale = %d, want 12000 (embedded by the bake)", info.NativeScale)
 	}

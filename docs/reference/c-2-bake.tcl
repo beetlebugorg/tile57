@@ -35,7 +35,7 @@ command tile57_inventory_rows {
     synopsis {const tile57_inventory_row *tile57_inventory_rows(tile57_inventory *inv, size_t *out_n);}
     summary {Gives the rows of an inventory, in the order of the paths.}
     description {
-        Each `tile57_inventory_row` has the path, the size in bytes, the kind (`tile57_file_kind`), the standard (`tile57_standard`), and, for a dataset, the cell name, the edition, the update, the issue date, the agency, the compilation scale, and the bounds. A field that the file does not state is an empty string or 0. The field `reason` gives the cause when a selected file does not open.
+        Each `tile57_inventory_row` has the path, the size in bytes, the kind (`tile57_file_kind`), the standard (`tile57_standard`), and, for a dataset, the cell name, the edition, the update, the issue date, the agency, the compilation scale, and the bounds. A field that the file does not state is an empty string or 0. The field `reason` gives the cause when a selected file does not open. The field `outdated` is true for a baked archive of an older engine that can miss a danger. Bake its source again.
 
         The rows and their strings stay valid until `tile57_inventory_close`.
     }

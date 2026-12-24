@@ -184,6 +184,9 @@ type ChartInfo struct {
 	// NativeScale is the compilation scale (1:N) embedded by the per-chart bake;
 	// 0 = unknown (a composed/foreign archive — derive from the zoom band).
 	NativeScale int32
+	// Outdated is true for an archive of an older engine that can miss a danger,
+	// or have another depth than a bake of today. Bake its source again.
+	Outdated bool
 }
 
 // Info returns the chart's fixed metadata in one call.
@@ -204,6 +207,7 @@ func (s *Source) Info() ChartInfo {
 		AnchorLat: float64(ci.anchor_lat), AnchorLon: float64(ci.anchor_lon), AnchorZoom: float64(ci.anchor_zoom),
 		TileType:    TileFormat(ci.tile_type),
 		NativeScale: int32(ci.native_scale),
+		Outdated:    bool(ci.outdated),
 	}
 }
 

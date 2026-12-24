@@ -125,6 +125,7 @@ command tile57_chart_get_info {
         | `native_scale` | The compilation scale (1:N) of the bake, or 0 when the archive does not state it. |
         | `is_raster` | True when the tiles are pictures (a baked RNC or imagery). A vector compositor must skip such an archive. |
         | `skipped_cells` | The count of cells that gave no chart. It is 0 for an archive. |
+        | `outdated` | True for an archive of an older engine that can miss a danger, or have another depth than a bake of today. It still draws. Bake its source again, and tell the mariner until then. |
     }
     see {tile57_chart_scamin tile57_chart_coverage}
     zig {
