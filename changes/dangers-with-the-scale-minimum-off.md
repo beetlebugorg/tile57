@@ -1,0 +1,2 @@
+<!-- area: Safety -->
+- **With the scale minimum off, each wreck, rock, and obstruction shows at each scale of its chart.** `ignore_scamin` could show only what the tiles have, and the tiles far below the scale of a chart had none of the objects that their smallest scale hides there. The dangers are in each tile now. Bake your charts again to get them: an archive grows by less than 1 %. Other objects, such as buoys and soundings, still end at up to twice their smallest scale.

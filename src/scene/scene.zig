@@ -2282,10 +2282,17 @@ fn variantDiffers(base: []const u8, variant: ?[]const u8) bool {
     return !std.mem.eql(u8, base, v);
 }
 
+fn isDangerClass(objl: u16) bool {
+    return switch (objl) {
+        86, 153, 159 => true, // OBSTRN, UWTROC, WRECKS
+        else => false,
+    };
+}
+
 /// The entry of a danger in CellOpts.dangers. Null for an object of another
 /// class, and for a portrayal that ran with the settings of the mariner.
 fn dangerEntry(f: s57.Feature, fi: usize, dangers: ?[]const s57.danger.Entry) ?s57.danger.Entry {
-    if (f.objl != 86 and f.objl != 153 and f.objl != 159) return null; // OBSTRN, UWTROC, WRECKS
+    if (!isDangerClass(f.objl)) return null;
     const list = dangers orelse return null;
     return if (fi < list.len) list[fi] else .unknown;
 }
@@ -3784,7 +3791,9 @@ fn appendCellFeatures(
     // cell carries land/coast/majors, not every sounding. The threshold is the
     // tile's most permissive display denominator (its highest-|lat| edge) with
     // one zoom of slack, so the cull stays strictly looser than any client
-    // gate-latitude choice; SCAMIN-less features always pass.
+    // gate-latitude choice; SCAMIN-less features always pass. So does each danger:
+    // with the scale minimum off the mariner looks for the dangers, and an object
+    // that is not in the tile is hidden with no word about it.
     const subband_floor = subBandFloor(cell.params.cscl);
     // Sub-band generalization: the same fill-up tiles the SCAMIN cull thins also
     // carry their surviving geometry at the source's resolution rather than the
@@ -3828,7 +3837,7 @@ fn appendCellFeatures(
             else
                 false;
             if (effScamin(f, opts)) |sc| {
-                if (@as(f64, @floatFromInt(sc)) < subband_min_denom) {
+                if (@as(f64, @floatFromInt(sc)) < subband_min_denom and !isDangerClass(f.objl)) {
                     if (!always) continue;
                     no_scamin_only = true;
                 }
