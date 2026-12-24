@@ -3037,8 +3037,12 @@ pub fn encodeTile(scratch: Allocator, out: Allocator, cells: []const CellRef, z:
 /// the period in the consumer's: 256 for the native path, 512 for a MapLibre
 /// style-spec renderer. It moves the rhythm only, never the stroke width or
 /// the symbol size.
-pub fn walkTile(scratch: Allocator, out: Allocator, layers: []const mvt.DecodedLayer, format: TileFormat, z: u8, px_per_tile: f64) ![]u8 {
+pub fn walkTile(scratch: Allocator, out: Allocator, layers: []const mvt.DecodedLayer, format: TileFormat, z: u8, x: u32, y: u32, px_per_tile: f64) ![]u8 {
+    const tb = tile.tileBoundsLonLat(z, x, y);
     var ts = TileSurface.init(scratch, format);
+    // The gates of the display zoom (vz, oz) are written again here. With no
+    // latitude each object shows too late, by 1 / cos(latitude).
+    ts.gate_lat = (tb[1] + tb[3]) * 0.5;
     ts.walk_linestyles = true;
     ts.linestyle_scale = if (px_per_tile > 0) 256.0 / px_per_tile else 1.0;
     const surf = ts.asSurface();
@@ -4261,6 +4265,42 @@ test "endScene v3: ls_style lines split into per-style source-layers" {
         if (std.mem.eql(u8, l.name, "lines-ls-ACHARE51")) have_ach = true;
     }
     try std.testing.expect(have_lines and have_cbl and have_ach);
+}
+
+test "walkTile keeps the display zoom of SCAMIN at the latitude of the tile" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+
+    var props = [_]mvt.Prop{
+        .{ .key = "class", .value = .{ .string = "BOYLAT" } },
+        .{ .key = "symbol_name", .value = .{ .string = "BOYLAT13" } },
+        .{ .key = "scamin", .value = .{ .int = 45000 } },
+    };
+    var place = [_]mvt.Point{.{ .x = 2000, .y = 2000 }};
+    var parts = [_][]mvt.Point{&place};
+    var points = [_]mvt.DecodedFeature{.{ .geom_type = .point, .parts = &parts, .properties = &props }};
+    const layers = [_]mvt.DecodedLayer{.{ .name = "point_symbols", .extent = tile.EXTENT, .features = &points }};
+
+    // Row 4757 of zoom 14 is at 60° N, and row 11626 is at 60° S. There a tile
+    // shows the ground at twice the scale of the equator, so the object shows
+    // one zoom earlier.
+    const z: u8 = 14;
+    for ([_]struct { y: u32, lat: f64 }{ .{ .y = 4757, .lat = 60 }, .{ .y = 11626, .lat = -60 } }) |c| {
+        const tb = tile.tileBoundsLonLat(z, 8192, c.y);
+        const lat = (tb[1] + tb[3]) * 0.5;
+        try std.testing.expectApproxEqAbs(c.lat, lat, 0.05);
+
+        const bytes = try walkTile(a, a, &layers, .mlt, z, 8192, c.y, 512);
+        var seen = false;
+        for (try @import("tiles").mlt.decode(a, bytes)) |l| for (l.features) |f| {
+            const vz = propNum(f.properties, "vz") orelse continue;
+            try std.testing.expectApproxEqAbs(style.scaminDisplayZoom(45000, lat), vz, 1e-4);
+            try std.testing.expectApproxEqAbs(style.scaminDisplayZoom(45000, 0) - 1, vz, 0.01);
+            seen = true;
+        };
+        try std.testing.expect(seen);
+    }
 }
 
 test "augmentV3: vz/ep/lt/mq/lsk precomputes" {
