@@ -212,18 +212,57 @@ check "text: the way" [pathOf land/d-text] text
 check "text: its checks, with no compile" [rowsOf land/d-text] {fmt repo changes pictures check-pages}
 lassign [land -publish $h] rc out
 check "text: it lands" [list [onMain docs/a.md] [string match "*as text, with its own checks*" $out]] {1 0}
-# A branch on main: the compile check only.
+# A branch on main: the compile and the test steps of the areas it
+# changes. An engine change (src/) runs test and the symbology tests,
+# since the view draws what the engine makes (#136).
 set h [file join $tmp h7]
 branch land/e-fast [list src/e.zig "// e\n"]
 lassign [land -watch -once -handoff $h] rc out
 check "fast: the way" [pathOf land/e-fast] fast
-check "fast: its checks" [rowsOf land/e-fast] {fmt repo changes build}
+check "fast: its checks" [rowsOf land/e-fast] {fmt repo changes build test symbology-unit symbology}
 lassign [land -publish $h] rc out
 check "fast: it lands" [onMain src/e.zig] 1
+# A fast branch that changes symbology runs its test steps too, so a
+# change that compiles but breaks a test does not land unseen (#136).
+set h [file join $tmp h7b]
+branch land/f-sym [list tools/symbology/draw.zig "// sym\n"]
+lassign [land -watch -once -handoff $h] rc out
+check "fast symbology: the way" [pathOf land/f-sym] fast
+check "fast symbology: it runs the test steps" [rowsOf land/f-sym] {fmt repo changes build symbology-unit symbology}
+lassign [land -publish $h] rc out
+check "fast symbology: it lands" [onMain tools/symbology/draw.zig] 1
+# A test step that fails on the fast path keeps the branch off main.
+set h [file join $tmp h7c]
+branch land/f-badsym [list tools/symbology/bad.zig "// bad\n"]
+set env(TILE57_LAND_FAKE_FAIL) symbology
+lassign [land -watch -once -handoff $h] rc out
+unset env(TILE57_LAND_FAKE_FAIL)
+lassign [land -publish $h] rc out
+check "fast symbology: a failed test keeps it off main" [onMain tools/symbology/bad.zig] 0
+g push -q origin --delete land/f-badsym
+# A docs page with a changelog file is text now, not every area: a
+# changelog file is quiet, so it selects no area and the always check
+# changes covers it (#136 follow-up).
+set h [file join $tmp h7d]
+branch land/d-chg [list docs/c.md "# c\n" changes/x.md "x\n"]
+lassign [land -watch -once -handoff $h] rc out
+check "docs with a changelog file: the way is text" [pathOf land/d-chg] text
+check "docs with a changelog file: text checks" [rowsOf land/d-chg] {fmt repo changes pictures check-pages}
+lassign [land -publish $h] rc out
+check "docs with a changelog file: it lands" [onMain docs/c.md] 1
+# A fast branch that changes the js bindings runs the js smoke, a quick
+# node call, so a break is caught without the full wasm build.
+set h [file join $tmp h7e]
+branch land/j-fast [list bindings/js/x.mjs "// j\n"]
+lassign [land -watch -once -handoff $h] rc out
+check "fast js: the way" [pathOf land/j-fast] fast
+check "fast js: it runs the js smoke" [rowsOf land/j-fast] {fmt repo changes build js}
+lassign [land -publish $h] rc out
+check "fast js: it lands" [onMain bindings/js/x.mjs] 1
 # A deep file (build.zig) selects every area, so it takes the full path,
-# even on the newest main (a branch on main is fast otherwise, since the
-# session that pushed it ran the tests). -only fast skips it, -only full
-# takes it.
+# even on the newest main (a branch on main is fast otherwise, and the
+# fast path runs the compile and the test steps of its areas). -only fast
+# skips it, -only full takes it.
 branch land/g-deep [list build.zig "// build\n"]
 set h [file join $tmp h9]
 lassign [land -watch -once -handoff $h -only fast] rc out

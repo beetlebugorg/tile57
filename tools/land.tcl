@@ -87,15 +87,15 @@
 # branch, and records the commit in GITDIR/tile57-land/failed, so -watch
 # does not land the same commit again.
 #
-# Each branch has one of three ways (land::pathOf), so that a change
-# whose session ran the tests does not wait for a full run:
+# Each branch has one of three ways (land::pathOf), so that a change does
+# not wait for the checks its areas do not need:
 #
 # - text: its files select only the checks of text (textChecks below),
 #   such as docs, conformance pages, and changes. These checks run.
 # - fast: a branch land/NAME whose base is main, or whose files main did
-#   not change since its base, and with no deep file. The session that
-#   pushed it ran the tests, so it lands after the compile check (build)
-#   and the checks that run always.
+#   not change since its base, and with no deep file. It lands after the
+#   compile check (build), the checks that run always, and the quick test
+#   steps of the areas it changes.
 # - full: each other branch, with the checks of its areas.
 #
 # The branches that wait land one at a time, in the order of their
@@ -132,13 +132,13 @@ namespace eval land {
     variable root [file dirname [file dirname [file normalize [info script]]]]
     variable deep {build.zig build.zig.zon .github/workflows/** tools/land.tcl}
     variable quietGlobs {
-        *.md docs/dev/** LICENSE .gitignore .github/ISSUE_TEMPLATE/**
+        *.md docs/dev/** changes/** LICENSE .gitignore .github/ISSUE_TEMPLATE/**
     }
     # area -> {globs checks}
     variable areas {
         engine {
             {src/** include/** shaders/** vendor/** tools/*.zig tools/*.json}
-            {test wasm go}
+            {test wasm go symbology-unit symbology}
         }
         go {
             {bindings/go/**}
@@ -265,13 +265,18 @@ proc land::checksOf {path files all} {
     variable checks
     variable always
     if {$path ne "fast"} {return [plan $files $all]}
-    lmap n [dict keys $checks] {if {$n ni [concat $always build]} continue; set n}
+    # The fast path also runs the quick test steps of the areas the branch
+    # changes, so a change that compiles but breaks a test does not land
+    # unseen (#136). The cross-build (wasm, go) waits for a full run.
+    set want [concat $always build]
+    foreach n [plan $files 0] {if {$n in {test symbology-unit symbology js}} {lappend want $n}}
+    lmap n [dict keys $checks] {if {$n ni $want} continue; set n}
 }
 
 # The words of a comment for the way PATH.
 proc land::pathWords {path} {
     switch $path {
-        fast {return " by the fast path: a compile check, because the session that pushed it ran the tests"}
+        fast {return " by the fast path: the compile and the quick test steps of the areas it changes"}
         text {return " as text, with its own checks"}
         default {return ""}
     }
