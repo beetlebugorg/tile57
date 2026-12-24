@@ -293,6 +293,9 @@ pub const FeatureMeta = struct {
     /// for a zone with no range.
     zone: ?ZoneRange = null,
     scamin: ?i64 = null, // SCAMIN 1:N denominator (null = no display limit)
+    /// The view zoom from which an offset sign lies in its area (scene
+    /// sign_fit.zig). 0 = no limit. It is off with SCAMIN (ignore_scamin).
+    fit_zoom: f64 = 0,
     oscl: i64 = 0, // the source cell's X2 overscale gate denominator
     // (cscl/OVERSCALE_FACTOR, 0 = unknown): tagged on area fills +
     // patterns so the style can order/gate by overscale state;

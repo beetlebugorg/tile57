@@ -1,0 +1,2 @@
+<!-- area: Charts -->
+- **The sign of an area no longer lies outside of its area.** Far out, a sign such as "no anchoring" could stand over the area beside its own, and say the wrong thing about it. Now a sign shows only from the scale where it lies in its own area (S-52 PresLib 8.5.1). The pictures, the GPU view, the C API, and the MapLibre style all follow it. The tiles have the new field `fit_zoom`, so bake the charts again.

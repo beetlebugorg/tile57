@@ -943,6 +943,68 @@ test "a direction of buoyage has its arrow and its limit" {
     }
 }
 
+test "a tile says from which zoom an offset sign lies in its area" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const Attr = tile57.enc.Attr;
+    var b = try tile57.enc.Builder.init(a, .{ .dsnm = "SIGN01.000", .params = .{ .cscl = 12000 } });
+    const box = struct {
+        fn at(x: f64, y: f64, w: f64, h: f64) [5]tile57.enc.Point {
+            const l = 10.002 + x * 0.001;
+            const s = 50.009 + y * 0.001;
+            return .{ .{ .lon = l, .lat = s }, .{ .lon = l + w * 0.001, .lat = s }, .{ .lon = l + w * 0.001, .lat = s + h * 0.001 }, .{ .lon = l, .lat = s + h * 0.001 }, .{ .lon = l, .lat = s } };
+        }
+    }.at;
+    const no_anchor = [_]Attr{.{ .code = try b.attributeCode("RESTRN"), .value = "1" }};
+    const low_box = box(0, 0, 8, 1);
+    const high_box = box(0, 3, 24, 6);
+    const cover = box(-1, -1, 28, 12);
+    _ = try b.area(try b.objectCode("RESARE"), &.{&low_box}, &no_anchor);
+    _ = try b.area(try b.objectCode("RESARE"), &.{&high_box}, &no_anchor);
+    _ = try b.area(try b.objectCode("M_COVR"), &.{&cover}, &.{.{ .code = try b.attributeCode("CATCOV"), .value = "1" }});
+    const io = testIo();
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try std.fs.path.join(a, &.{ try tmpPath(a, &tmp), "SIGN01.000" });
+    try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = path, .data = try b.write(a, null) });
+    const pm = (try tile57.bake.chartBytes(path, null)) orelse return error.NoArchive;
+    defer tile57.freeBytes(pm);
+    var r = try tile57.pmtiles.Reader.init(a, pm);
+    const z = 13;
+    const at = tile57.tile.lonLatToWorld(10.006, 50.013);
+    const n: f64 = 1 << z;
+    const tile = (try r.getTile(a, z, @intFromFloat(at[0] * n), @intFromFloat(at[1] * n))) orelse return error.NoTile;
+    var first: f64 = std.math.inf(f64);
+    var last: f64 = 0;
+    var signs: usize = 0;
+    for (try tile57.mlt.decode(a, tile)) |layer| {
+        if (!std.mem.eql(u8, layer.name, "point_symbols")) continue;
+        for (layer.features) |f| {
+            var name: []const u8 = "";
+            var fit: f64 = 0;
+            var vz: f64 = 0;
+            for (f.properties) |p| {
+                if (std.mem.eql(u8, p.key, "symbol_name")) name = p.value.string;
+                if (std.mem.eql(u8, p.key, "fit_zoom")) fit = p.value.float;
+                if (std.mem.eql(u8, p.key, "vz")) vz = p.value.float;
+            }
+            if (!std.mem.eql(u8, name, "ACHRES51")) continue;
+            signs += 1;
+            first = @min(first, fit);
+            last = @max(last, fit);
+            // The zoom of MapLibre is 1 less than that of the view.
+            try testing.expectApproxEqAbs(fit - 1, vz, 1e-4);
+        }
+    }
+    // Each area has a sign for each style of its boundary.
+    try testing.expectEqual(@as(usize, 4), signs);
+    // The lower edge is the near one. The second area is 6 times as high, so its
+    // sign fits 2.58 zooms before.
+    try testing.expectApproxEqAbs(16.28, last, 0.02);
+    try testing.expectApproxEqAbs(std.math.log2(6.0), last - first, 0.02);
+}
+
 test "a virtual aid has the S-101 symbol of its type, and not the drawing of the chart" {
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();

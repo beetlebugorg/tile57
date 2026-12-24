@@ -45,6 +45,7 @@ const replay = @import("replay.zig");
 pub const replayTile = replay.replayTile;
 
 /// Output tile encoding: classic Mapbox Vector Tile, or MapLibre Tile.
+pub const sign_fit = @import("sign_fit.zig"); // the zoom from which an offset sign is in its area
 pub const TileFormat = enum { mvt, mlt };
 const instructions = @import("s101").instructions;
 const catalogue = @import("s101").catalogue;
@@ -648,6 +649,7 @@ pub const TileSurface = struct {
             .vg2 = meta.vg2,
             .zone = meta.zone,
             .scamin = meta.scamin,
+            .fit_zoom = meta.fit_zoom,
             .oscl = meta.oscl,
             .class = meta.class,
             .s57 = meta.s57_json,
@@ -966,7 +968,8 @@ const AugmentKind = enum { area, line, point, text };
 /// there runs |features| × |layers| times. Everything here is a pure function
 /// of properties the feature already carries, folded once at bake:
 ///  - vz (f32): the fractional display zoom at which the feature's SCAMIN
-///    admits it — `["<=",["get","vz"],["zoom"]]` replaces the
+///    admits it, or the later zoom from which its offset sign fits
+///    (fit_zoom) — `["<=",["get","vz"],["zoom"]]` replaces the
 ///    coalesce/divide/pow clause. Latitude-corrected with the TILE's centre
 ///    latitude (finer than the style's one archive-centre latitude).
 ///  - oz (f32): the display zoom above which the cell is overscaled — the
@@ -984,10 +987,11 @@ const AugmentKind = enum { area, line, point, text };
 fn augmentV3(a: Allocator, feats: []mvt.Feature, kind: AugmentKind, gate_lat: f64) !void {
     for (feats) |*f| {
         var extra = std.ArrayList(mvt.Prop).empty;
-        if (propNum(f.properties, "scamin")) |sc| if (sc > 0) {
-            const vz: f32 = @floatCast(style.scaminDisplayZoom(sc, gate_lat));
-            try extra.append(a, .{ .key = "vz", .value = .{ .float = vz } });
-        };
+        const scamin = propNum(f.properties, "scamin") orelse 0;
+        const own = if (scamin > 0) style.scaminDisplayZoom(scamin, gate_lat) else 0;
+        // The world of MapLibre is 512 px wide at zoom 0, so its zoom is 1 less.
+        const vz = @max(own, (propNum(f.properties, "fit_zoom") orelse 0) - 1);
+        if (vz > 0) try extra.append(a, .{ .key = "vz", .value = .{ .float = @floatCast(vz) } });
         if (propNum(f.properties, "oscl")) |osc| if (osc > 0) {
             const oz: f32 = @floatCast(style.scaminDisplayZoom(osc, gate_lat));
             try extra.append(a, .{ .key = "oz", .value = .{ .float = oz } });
@@ -1192,6 +1196,7 @@ const Meta = struct {
     display_category: i64 = 1, // display-category rank (0 base, 1 standard, 2 other)
     vg: i64 = 0, // raw S-101 viewing-group number of the feature's primary draw (0 = none)
     scamin: ?i64 = null,
+    fit_zoom: f64 = 0,
     // The source cell's compilation scale quantized up the scamin ladder (0 =
     // unknown/omitted). Emitted on area fills + patterns only (fillArea /
     // fillPattern), NOT via appendMeta — points/lines/text don't need it.
@@ -1557,6 +1562,7 @@ fn appendMeta(a: Allocator, props: *std.ArrayList(mvt.Prop), m: Meta) !void {
     if (m.lnam.len > 0) try props.append(a, .{ .key = "LNAM", .value = .{ .string = m.lnam } });
     if (m.lnam_refs.len > 0) try props.append(a, .{ .key = "LNAM_REFS", .value = .{ .string = m.lnam_refs } });
     if (m.scamin) |sc| try props.append(a, .{ .key = "scamin", .value = .{ .int = sc } });
+    if (m.fit_zoom > 0) try props.append(a, .{ .key = "fit_zoom", .value = .{ .float = @floatCast(m.fit_zoom) } });
     // bnd/pts are emitted only for the style-variant passes (0/1); the common case
     // (2) is left off so the client coalesces to 2 (always shown) — keeping every
     // unvarying feature's tile footprint unchanged.
@@ -2506,7 +2512,8 @@ fn processFeatureParsed(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize,
                     const is_d12 = std.mem.eql(u8, sym.symbol, "DANGER01") or std.mem.eql(u8, sym.symbol, "DANGER02");
                     const danger_class = f.objl == 86 or f.objl == 153 or f.objl == 159;
                     const danger_depth: ?f64 = if (is_d12 and danger_class) f.attrFloat(s57.ATTR_VALSOU) else null;
-                    const meta = symbolMeta(painted(fmeta, sym.paint), sym);
+                    var meta = symbolMeta(painted(fmeta, sym.paint), sym);
+                    if (f.prim == 3) meta.fit_zoom = sign_fit.zoomFrom(geo_parts, rp, sym.symbol, sym.rotation);
                     try surf.beginFeature(&meta);
                     try surf.drawSymbol(sym.symbol, cpt, sym.rotation, SYMBOL_SCALE, sym.rot_north, .point, danger_depth);
                     try surf.endFeature();
@@ -4153,6 +4160,7 @@ test {
     _ = lightreach;
     _ = linestyle;
     _ = replay;
+    _ = sign_fit;
 }
 
 test "endScene v3: ls_style lines split into per-style source-layers" {
@@ -4224,6 +4232,17 @@ test "augmentV3: vz/ep/lt/mq/lsk precomputes" {
     try augmentV3(a, &dgr, .point, 0);
     try std.testing.expectEqual(@as(i64, 19), findP(dgr[0].properties, "ep").?.int);
     try std.testing.expectEqual(@as(?mvt.Value, null), findP(dgr[0].properties, "lt"));
+
+    // The later one of the SCAMIN and the fit of the sign counts, and a SCAMIN
+    // of 0 is no limit.
+    for ([_]struct { i64, f32, ?f32 }{ .{ 45000, 5, want_vz }, .{ 45000, 20, 19 }, .{ 0, 14, 13 }, .{ 0, 0, null } }) |c| {
+        const props = try a.alloc(mvt.Prop, 2);
+        props[0] = .{ .key = "scamin", .value = .{ .int = c[0] } };
+        props[1] = .{ .key = "fit_zoom", .value = .{ .float = c[1] } };
+        var signs = [_]mvt.Feature{.{ .geom_type = .point, .parts = &.{}, .properties = props }};
+        try augmentV3(a, &signs, .point, 0);
+        try std.testing.expectEqual(c[2], if (findP(signs[0].properties, "vz")) |v| v.float else null);
+    }
 
     // A line: lsk = priority*1000 - width; M_QUAL carries mq.
     var lns = [_]mvt.Feature{.{ .geom_type = .linestring, .parts = &.{}, .properties = &.{

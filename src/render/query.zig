@@ -134,8 +134,13 @@ pub const QuerySurface = struct {
         self.parts = .{};
         // Only report what the view actually shows: apply the same SCAMIN cull the
         // renderer does, so a zoomed-out click doesn't return finer-scale features.
-        self.visible = !meta.cancelled and (self.ignore_scamin or self.scaminShows(meta.scamin)) and
+        self.visible = !meta.cancelled and (self.ignore_scamin or (self.scaminShows(meta.scamin) and self.signFits(meta.fit_zoom))) and
             !(meta.masked and self.safety_contour != null);
+    }
+    fn signFits(self: *const QuerySurface, fit_zoom: f64) bool {
+        // A map has tiles of 512 px, so at the same zoom it is twice as large.
+        const map_step: f64 = if (self.denom != null) 1 else 0;
+        return resolve.signFits(fit_zoom, self.view_zoom + map_step, 1);
     }
     fn scaminShows(self: *const QuerySurface, scamin: ?i64) bool {
         const d = self.denom orelse return resolve.scaminVisible(scamin, self.view_zoom);
@@ -496,5 +501,20 @@ test "an area hit tells an edge with no line" {
         try std.testing.expectEqual(c.edge, Got.parts.edge);
         try std.testing.expectEqual(c.line, Got.parts.line);
         try std.testing.expectEqual(c.bare, Got.parts.bareEdge());
+    }
+}
+
+test "a map shows an offset sign one zoom before a view" {
+    // The sign fits from zoom 13, where the world is 256 px wide at zoom 0.
+    const meta = rs.FeatureMeta{ .fit_zoom = 13 };
+    for ([_]struct { zoom: f64, denom: ?f64, shows: bool }{
+        .{ .zoom = 12.9, .denom = null, .shows = false },
+        .{ .zoom = 13, .denom = null, .shows = true },
+        .{ .zoom = 11.9, .denom = 50000, .shows = false },
+        .{ .zoom = 12, .denom = 50000, .shows = true },
+    }) |c| {
+        var qs = QuerySurface{ .qx = 0, .qy = 0, .radius = 1, .view_zoom = c.zoom, .denom = c.denom };
+        try qs.asSurface().beginFeature(&meta);
+        try std.testing.expectEqual(c.shows, qs.visible);
     }
 }

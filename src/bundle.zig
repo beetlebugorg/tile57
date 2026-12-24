@@ -571,3 +571,24 @@ fn note(comptime fmt: []const u8, args: anytype) void {
     if (builtin.is_test) return;
     std.debug.print(fmt, args);
 }
+
+test "the offsets of the signs are those of the catalogue" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const srcs = try embeddedSymbols(a);
+    for (engine.scene.sign_fit.offsets) |o| {
+        const svg = for (srcs) |s| {
+            if (std.mem.eql(u8, s.id, o.name)) break s.svg;
+        } else return error.NoSymbol;
+        const at = std.mem.indexOf(u8, svg, "class=\"symbolBox") orelse return error.NoBox;
+        const rect = svg[at..][0..std.mem.indexOfScalar(u8, svg[at..], '>').?];
+        var box: [4]f64 = undefined;
+        for ([_][]const u8{ " x=\"", " y=\"", " width=\"", " height=\"" }, &box) |key, *v| {
+            const from = std.mem.indexOf(u8, rect, key).? + key.len;
+            v.* = try std.fmt.parseFloat(f64, rect[from..][0..std.mem.indexOfScalar(u8, rect[from..], '"').?]);
+        }
+        try std.testing.expectApproxEqAbs(box[0] + box[2] / 2, o.x, 0.006);
+        try std.testing.expectApproxEqAbs(box[1] + box[3] / 2, o.y, 0.006);
+    }
+}

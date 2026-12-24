@@ -72,6 +72,7 @@ fn metaFromProps(props: []const mvt.Prop) rs.FeatureMeta {
         .vg = propInt(props, "vg", 0),
         .vg2 = propInt(props, "vg2", 0),
         .scamin = if (propOf(props, "scamin")) |_| propInt(props, "scamin", 0) else null,
+        .fit_zoom = propF64(props, "fit_zoom") orelse 0,
         .class = propStr(props, "class"),
         .s57_json = propStr(props, "s57"), // cursor-pick attribute blob (baked)
         .cell_name = propStr(props, "cell"), // source cell badge (baked)

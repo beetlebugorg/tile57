@@ -195,6 +195,20 @@ pub fn scaminVisible(scamin: ?i64, zoom: f64) bool {
     return zoom >= std.math.log2(DENOM_Z0 / @as(f64, @floatFromInt(s)));
 }
 
+/// True when an offset sign lies in its area at the view zoom `zoom`.
+pub fn signFits(fit_zoom: f64, zoom: f64, size_scale: f64) bool {
+    return fit_zoom <= 0 or zoom >= fit_zoom + std.math.log2(size_scale);
+}
+
+/// The scale limit of a feature for a host that culls by one number: its SCAMIN,
+/// or the scale from which its offset sign fits, the larger scale of the two.
+pub fn scaleLimit(meta: *const rs.FeatureMeta, size_scale: f64) ?i64 {
+    if (meta.fit_zoom <= 0) return meta.scamin;
+    const fit = std.math.lossyCast(i64, @floor(DENOM_Z0 / std.math.exp2(meta.fit_zoom) / size_scale));
+    const own = meta.scamin orelse 0;
+    return @max(1, if (own > 0) @min(own, fit) else fit);
+}
+
 /// Overscale gate (S-52 §10.1.10.2) — the AP(OVERSC01) hatch over a cell's M_COVR
 /// coverage shows only while the display is grossly overscale: denom(zoom) < oscl,
 /// i.e. zoom > log2(DENOM_Z0 / oscl). `oscl` is the baked X2 gate denominator
@@ -293,6 +307,9 @@ pub fn visible(meta: *const rs.FeatureMeta, symbol_name: ?[]const u8, zoom: f64,
     if (meta.safety) |e| if (!e.shows(m.safety_contour)) return false;
     if (meta.zone) |r| if (!r.shows(m.safety_contour)) return false;
     if (!m.ignore_scamin and !scaminVisible(meta.scamin, zoom)) return false;
+    // S-52 PresLib 8.5.1: an offset sign shows only when it lies in its area.
+    // A larger sign has a larger offset, so it fits later.
+    if (!m.ignore_scamin and !signFits(meta.fit_zoom, zoom, m.size_scale)) return false;
     // The AP(OVERSC01) overscale hatch (S-52 §10.1.10): the mariner toggle, plus
     // the oscl scale gate. Hidden under ignore_scamin (the debug toggle drops all
     // scale gating — an always-on hatch would bury the debug view), mirroring the
@@ -777,6 +794,28 @@ test "the shallow water pattern follows its switch, its group, and the safety co
     try std.testing.expect(mariner.shallowPatternOn(&m));
     m.viewing_groups_off = &.{ 13030, 90000 };
     try std.testing.expect(!mariner.shallowPatternOn(&m));
+}
+
+test "an offset sign shows from its zoom, and later when it is larger" {
+    const t = std.testing;
+    const meta = rs.FeatureMeta{ .class = "RESARE", .fit_zoom = 13 };
+    const s = Settings{};
+    try t.expect(!visible(&meta, "ACHRES51", 12.9, &s));
+    try t.expect(visible(&meta, "ACHRES51", 13, &s));
+    const large = Settings{ .size_scale = 2 };
+    try t.expect(!visible(&meta, "ACHRES51", 13.9, &large));
+    try t.expect(visible(&meta, "ACHRES51", 14, &large));
+    // The one number for a host that culls by scale says the same.
+    for ([_]f64{ 1, 2 }) |size| {
+        const limit = scaleLimit(&meta, size);
+        const from = 13 + std.math.log2(size);
+        try t.expect(!scaminVisible(limit, from - 0.01));
+        try t.expect(scaminVisible(limit, from + 0.01));
+    }
+    // A SCAMIN that hides it for longer stays.
+    const both = rs.FeatureMeta{ .fit_zoom = 13, .scamin = 5000 };
+    try t.expectEqual(@as(?i64, 5000), scaleLimit(&both, 1));
+    try t.expectEqual(@as(?i64, 5000), scaleLimit(&.{ .scamin = 5000 }, 1));
 }
 
 test "scaminVisible mirrors the style SCAMIN_GATE" {
