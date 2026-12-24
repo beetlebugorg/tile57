@@ -388,6 +388,10 @@ fn geomBounds(g: []const s57.LonLat) [4]f64 {
 /// Per-cell generation options: the CellRef band / coverage-suppression / pick
 /// flags, threaded through the engine path beside the Surface.
 pub const CellOpts = struct {
+    /// The memory for the lines of one object on their way to the tile: projected,
+    /// clipped, simplified. Each object uses it again, and the surface copies what
+    /// it keeps (TileSurface.copies_lines). Null: they stay in the memory of the tile.
+    lines: ?*std.heap.ArenaAllocator = null,
     /// NOAA navigational band of the cell being appended (0=berthing/finest …
     /// 5=overview/coarsest). Emitted as the `band` property so the style's
     /// fill-sort-key draws finer-band area fills over coarser ones at band overlaps
@@ -549,6 +553,9 @@ pub const TileSurface = struct {
     /// gates then err late by the cos(lat) factor, exactly like the old
     /// equator-only DENOM_Z0 did.
     gate_lat: f64 = 0,
+    /// The lines of a feature are in memory that the caller uses again, so the
+    /// surface keeps a copy.
+    copies_lines: bool = false,
     /// Walk complex linestyles into plain geometry instead of storing the run
     /// un-tessellated. See `walk_vtable`; set by walkTile, never by the bake.
     walk_linestyles: bool = false,
@@ -640,6 +647,15 @@ pub const TileSurface = struct {
         return if (s.cur.scamin != null) &s.texts_scamin else &s.texts;
     }
 
+    /// The lines of a tile feature. A caller that uses its memory again
+    /// (CellOpts.lines) sets copies_lines.
+    fn keep(s: *TileSurface, parts: []const []const mvt.Point) ![]const []const mvt.Point {
+        if (!s.copies_lines) return parts;
+        const out = try s.a.alloc([]const mvt.Point, parts.len);
+        for (parts, out) |part, *o| o.* = try s.a.dupe(mvt.Point, part);
+        return out;
+    }
+
     fn beginScene(_: *anyopaque, _: u8) rs.Error!void {}
 
     fn beginFeature(ctx: *anyopaque, meta: *const rs.FeatureMeta) rs.Error!void {
@@ -686,7 +702,7 @@ pub const TileSurface = struct {
         // occludes a coarser cell's OVERSC01 hatch.
         if (s.cur.oscl > 0) try props.append(s.a, .{ .key = "oscl", .value = .{ .int = s.cur.oscl } });
         try appendMeta(s.a, &props, s.cur);
-        try s.areasL().append(s.a, .{ .geom_type = .polygon, .parts = rings, .properties = props.items });
+        try s.areasL().append(s.a, .{ .geom_type = .polygon, .parts = try s.keep(rings), .properties = props.items });
     }
 
     fn pickArea(ctx: *anyopaque, rings: []const []const rs.TilePoint) rs.Error!void {
@@ -727,7 +743,7 @@ pub const TileSurface = struct {
         // the style's show gate (denom < oscl); other patterns just carry the tag.
         if (s.cur.oscl > 0) try props.append(s.a, .{ .key = "oscl", .value = .{ .int = s.cur.oscl } });
         try appendMeta(s.a, &props, s.cur);
-        try s.apatL().append(s.a, .{ .geom_type = .polygon, .parts = rings, .properties = props.items });
+        try s.apatL().append(s.a, .{ .geom_type = .polygon, .parts = try s.keep(rings), .properties = props.items });
     }
 
     fn strokeLine(ctx: *anyopaque, token: rs.ColorToken, width_px: f64, dash: rs.Dash, lines: []const []const rs.TilePoint, valdco: ?f64) rs.Error!void {
@@ -743,11 +759,11 @@ pub const TileSurface = struct {
             try props.append(s.a, .{ .key = "safety_hi", .value = .{ .double = e.hi } });
             if (e.valdco) |v| try props.append(s.a, .{ .key = "valdco", .value = .{ .double = v } });
             try appendMeta(s.a, &props, s.cur);
-            try s.safety.append(s.a, .{ .geom_type = .linestring, .parts = lines, .properties = props.items });
+            try s.safety.append(s.a, .{ .geom_type = .linestring, .parts = try s.keep(lines), .properties = props.items });
             return;
         }
         try appendMeta(s.a, &props, s.cur);
-        try s.linesL().append(s.a, .{ .geom_type = .linestring, .parts = lines, .properties = props.items });
+        try s.linesL().append(s.a, .{ .geom_type = .linestring, .parts = try s.keep(lines), .properties = props.items });
     }
 
     fn drawSymbol(ctx: *anyopaque, name: rs.SymbolName, at: rs.TilePoint, rot_deg: f64, scale: f64, rot_north: bool, placement: rs.SymbolPlacement, danger_depth: ?f64) rs.Error!void {
@@ -801,7 +817,7 @@ pub const TileSurface = struct {
         try props.append(s.a, .{ .key = "width_px", .value = .{ .double = width_px } });
         try appendMeta(s.a, &props, s.cur);
         const parts = try s.a.alloc([]const mvt.Point, 1);
-        parts[0] = run;
+        parts[0] = if (s.copies_lines) try s.a.dupe(mvt.Point, run) else run;
         try s.linesL().append(s.a, .{ .geom_type = .linestring, .parts = parts, .properties = props.items });
     }
 
@@ -2491,6 +2507,10 @@ fn processFeatureParsed(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize,
     // ── Line / area features ────────────────────────────────────────────────────
     const geo_parts = featureParts(a, cell, geo, fi, f) catch return;
     if (geo_parts.len == 0) return;
+    const la = if (opts.lines) |arena| la: {
+        _ = arena.reset(.retain_capacity);
+        break :la arena.allocator();
+    } else a;
 
     var projected = std.ArrayList([]mvt.Point).empty;
     var any_overlap = false;
@@ -2499,12 +2519,12 @@ fn processFeatureParsed(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize,
         if (worldPart(geo_world, fi, pi, gp)) |w| {
             if (overlaps(w.bbox, tb)) any_overlap = true;
             if (misses(w, z, x, y, box)) continue;
-            try projected.append(a, try projectPart(a, w, z, x, y, box, opts.cover_clip != null));
+            try projected.append(la, try projectPart(la, w, z, x, y, box, opts.cover_clip != null));
         } else {
             if (overlaps(geomBounds(gp), tb)) any_overlap = true;
-            const proj = try a.alloc(mvt.Point, gp.len);
+            const proj = try la.alloc(mvt.Point, gp.len);
             for (gp, 0..) |p2, i| proj[i] = tile.project(p2.lon(), p2.lat(), z, x, y, tile.EXTENT);
-            try projected.append(a, proj);
+            try projected.append(la, proj);
         }
     }
     if (!any_overlap or projected.items.len == 0) return;
@@ -2512,13 +2532,13 @@ fn processFeatureParsed(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize,
     if (f.prim == 3) {
         var rings = std.ArrayList([]const mvt.Point).empty;
         for (projected.items) |proj| {
-            const ring = try clipSimplifyPoly(a, proj, box, opts.detail);
-            if (ring.len >= 3) try rings.append(a, ring);
+            const ring = try clipSimplifyPoly(la, proj, box, opts.detail);
+            if (ring.len >= 3) try rings.append(la, ring);
         }
         // Best-available: cut this cell's fill where a finer cell covers the ground.
-        const arings = if (opts.cover_clip) |cc| subtractCoverage(a, rings.items, cc) else rings.items;
+        const arings = if (opts.cover_clip) |cc| subtractCoverage(la, rings.items, cc) else rings.items;
         if (arings.len > 0) {
-            const rparts = try mvt.orientAreaRings(a, arings);
+            const rparts = try mvt.orientAreaRings(la, arings);
             // A tile that is inside a hole has rings, and no area. A line of the
             // feature can still be in it.
             const has_area = rparts.len > 0;
@@ -2550,18 +2570,18 @@ fn processFeatureParsed(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize,
         // boundary is tile-invariant. Live path (no cache / single tile) reconstructs and
         // projects directly; byte-identical, since project == worldToTile ∘ lonLatToWorld.
         const cached: ?s57.DrawnBoundary = if (cell.drawn_boundary) |db| (if (fi < db.len) db[fi] else null) else null;
-        const dparts: []const []s57.LonLat = if (cached) |c| c.parts else (cell.drawableLineParts(a, f) catch &[_][]s57.LonLat{});
+        const dparts: []const []s57.LonLat = if (cached) |c| c.parts else (cell.drawableLineParts(la, f) catch &[_][]s57.LonLat{});
         stroke_geo = dparts;
         for (dparts, 0..) |dp, pi| {
             if (dp.len < 2) continue;
             const world: ?WPart = if (cached) |c| c.world[pi] else null;
             if (!overlaps(if (world) |w| w.bbox else geomBounds(dp), tb)) continue;
-            const proj = if (world) |w| try projectPart(a, w, z, x, y, box, opts.cover_clip != null) else w: {
-                const pts2 = try a.alloc(mvt.Point, dp.len);
+            const proj = if (world) |w| try projectPart(la, w, z, x, y, box, opts.cover_clip != null) else w: {
+                const pts2 = try la.alloc(mvt.Point, dp.len);
                 for (dp, pts2) |p2, *q| q.* = tile.project(p2.lon(), p2.lat(), z, x, y, tile.EXTENT);
                 break :w pts2;
             };
-            try stroke_storage.append(a, proj);
+            try stroke_storage.append(la, proj);
         }
         stroke_proj = stroke_storage.items;
     }
@@ -2580,8 +2600,8 @@ fn processFeatureParsed(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize,
             if (ln.edges.len > 0) continue; // clipped with its own edges below
             if (!std.mem.eql(u8, ln.style, "solid") and linestyle.lookup(ln.style) != null) want_geo = true else want_proj = true;
         };
-        if (want_geo) stroke_geo = clipGeoPartsOutsideCover(a, stroke_geo, cc, z, x, y);
-        if (want_proj) stroke_proj = clipRunsOutsideCover(a, stroke_proj, cc);
+        if (want_geo) stroke_geo = clipGeoPartsOutsideCover(la, stroke_geo, cc, z, x, y);
+        if (want_proj) stroke_proj = clipRunsOutsideCover(la, stroke_proj, cc);
     }
 
     const force_dash = if (cell.low_accuracy) |l| l[fi] else lowAccuracyLine(cell, f);
@@ -2589,22 +2609,22 @@ fn processFeatureParsed(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize,
     if (!opts.suppress_lines) for (p.lines) |ln| {
         const lmeta = painted(fmeta, ln.paint);
         if (ln.edges.len > 0) {
-            try emitEdgeLine(a, cell, f, ln, lmeta, valdco, z, x, y, tb, box, opts, surf);
+            try emitEdgeLine(la, cell, f, ln, lmeta, valdco, z, x, y, tb, box, opts, surf);
             continue;
         }
         if (!std.mem.eql(u8, ln.style, "solid")) {
             if (linestyle.lookup(ln.style)) |info| {
                 // Complex linestyle: tessellated dash runs + tangent-rotated symbols.
-                try linestyle.drawComplexLine(a, stroke_geo, info, ln.style, ln.color, !opts.suppress_points, z, x, y, box, &lmeta, surf);
+                try linestyle.drawComplexLine(la, stroke_geo, info, ln.style, ln.color, !opts.suppress_points, z, x, y, box, &lmeta, surf);
                 continue;
             }
         }
         var dash = rs.Dash.named(ln.style);
         if (dash == .solid and force_dash) dash = .dashed;
-        try linestyle.drawPlainLine(a, stroke_proj, ln.color, ln.width, dash, box, opts.detail, &lmeta, valdco, surf);
+        try linestyle.drawPlainLine(la, stroke_proj, ln.color, ln.width, dash, box, opts.detail, &lmeta, valdco, surf);
     };
     // Once for the feature: the edges are the same in the two boundary passes.
-    if (!opts.suppress_lines and bnd != 0) try emitSafetyEdges(a, cell, fi, fmeta, z, x, y, tb, box, opts, surf);
+    if (!opts.suppress_lines and bnd != 0) try emitSafetyEdges(la, cell, fi, fmeta, z, x, y, tb, box, opts, surf);
 
     if (!opts.suppress_points and p.texts.len > 0) {
         if (featureAnchor(a, cell, f, fi, geo_parts)) |rp| {
@@ -3101,17 +3121,25 @@ pub const CellRef = struct {
 /// between tiles; `out` owns only the returned encoded bytes (pass `scratch` too
 /// when the result is consumed before the next reset, e.g. gzipped immediately).
 pub fn encodeTile(scratch: Allocator, out: Allocator, cells: []const CellRef, z: u8, x: u32, y: u32, format: TileFormat, pick_attrs: bool) ![]u8 {
+    return encodeTileWith(null, scratch, out, cells, z, x, y, format, pick_attrs);
+}
+
+/// encodeTile with an arena for the lines of one object at a time
+/// (CellOpts.lines). A baker keeps the arena from tile to tile.
+pub fn encodeTileWith(lines: ?*std.heap.ArenaAllocator, scratch: Allocator, out: Allocator, cells: []const CellRef, z: u8, x: u32, y: u32, format: TileFormat, pick_attrs: bool) ![]u8 {
     const a = scratch;
     const tb = tile.tileBoundsLonLat(z, x, y);
     const box = tile.Box.default(tile.EXTENT, tile.BUFFER);
 
     var mvt_surf = TileSurface.init(a, format);
     mvt_surf.gate_lat = (tb[1] + tb[3]) * 0.5;
+    mvt_surf.copies_lines = lines != null;
     const surf = mvt_surf.asSurface();
     try surf.beginScene(z);
 
     for (cells) |cr| {
         const opts = CellOpts{
+            .lines = lines,
             .band = cr.band,
             .suppress_fills = cr.suppress_fills,
             .suppress_patterns = cr.suppress_patterns,
@@ -4252,6 +4280,51 @@ test "fill-down drops a sub-pixel ring; the band window keeps it, byte for byte"
     const overview_z6 = try encodeTile(a, a, &one, 6, 32, 31, .mvt, true);
     try std.testing.expectEqual(@as(usize, 2), try areaCount(a, overview_z6));
     try std.testing.expect(overview_z6.len != filled.len);
+}
+
+test "a tile is the same when each object uses the memory of the one before it" {
+    const gpa = std.testing.allocator;
+    var arena = std.heap.ArenaAllocator.init(gpa);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var cell = s57.Cell{
+        .params = .{ .cscl = 12_000 },
+        .vectors = &.{},
+        .features = &.{},
+        .nodes = .init(gpa),
+        .edges = .init(gpa),
+        .sounding_vecs = .init(gpa),
+        .arena = .init(gpa),
+    };
+    defer cell.deinit();
+
+    // Areas and lines on different ground, so that a line that the surface did not
+    // copy has the points of a later object.
+    var feats: [12]s57.Feature = undefined;
+    var streams: [12]?[]const u8 = undefined;
+    const geo = try a.alloc(?[][]s57.LonLat, feats.len);
+    for (&feats, &streams, geo, 0..) |*f, *stream, *g, i| {
+        const area = i % 3 != 2;
+        f.* = .{ .rcnm = 100, .rcid = @intCast(i + 1), .prim = if (area) 3 else 2, .objl = 42 };
+        stream.* = switch (i % 3) {
+            0 => "ColorFill:DEPVS;LineStyle:_simple_,,0.32,DEPSC;LineInstruction:_simple_",
+            1 => "ColorFill:DEPMD;AreaFillReference:MARSHES1",
+            else => "LineStyle:_simple_,,0.64,CHBLK;LineInstruction:_simple_",
+        };
+        const at = 0.02 + 0.05 * @as(f64, @floatFromInt(i));
+        const part = try a.dupe(s57.LonLat, &.{ .init(at, at), .init(at + 0.04, at), .init(at + 0.04, at + 0.03), .init(at, at + 0.03), .init(at, at) });
+        g.* = try a.dupe([]s57.LonLat, &.{part});
+    }
+    cell.features = &feats;
+    const one = [_]CellRef{.{ .cell = &cell, .portrayal = &streams, .geo = geo }};
+    const want = try encodeTile(a, a, &one, 8, 128, 127, .mvt, true);
+    var layers: usize = 0;
+    for (try mvt.decode(a, want)) |layer| layers += @intFromBool(layer.features.len >= 4);
+    try std.testing.expectEqual(3, layers); // areas, patterns, and lines
+
+    var lines = std.heap.ArenaAllocator.init(gpa);
+    defer lines.deinit();
+    for (0..2) |_| try std.testing.expectEqualSlices(u8, want, try encodeTileWith(&lines, a, a, &one, 8, 128, 127, .mvt, true));
 }
 
 test "generate a tile from a cell is well-formed MVT" {

@@ -683,14 +683,18 @@ pub fn parallelFor(gpa: std.mem.Allocator, n: usize, user: *anyopaque, func: *co
     for (threads[0..spawned]) |t| t.join();
 }
 
-// Worker context for parallel per-tile MVT generation. Each index is an
-// independent tile; encodeTile only reads the cells, so this is race-free.
+// The context of the tiles of one band. gen makes the tile of one index and writes
+// it, so only one thread may run it (serialFor).
 const TileGenCtx = struct {
     keys: []const u64,
     idx_lists: []const []const u32,
-    results: []?[]u8,
+    baker: *Baker,
+    /// The first error of `write`. No tile is made after it.
+    failed: anyerror!void = {},
     backends: []Backend,
     gpa: std.mem.Allocator,
+    /// scene.CellOpts.lines
+    lines: std.heap.ArenaAllocator,
     format: scene.TileFormat = .mvt,
     pick_attrs: bool = true, // emit the per-feature pick-report attrs (s57/cell); off = lean tiles
     feature_links: bool = false, // write LNAM / LNAM_REFS (the S-57 feature links)
@@ -711,8 +715,21 @@ const TileGenCtx = struct {
     band_name: ?[*:0]const u8 = null, // the band's navigational-purpose name
     done: ?*std.atomic.Value(usize) = null,
 
+    /// Writes a finished tile at once, so that the bake does not hold all tiles of
+    /// a band beside the archive. The tiles come one after the other (serialFor).
+    /// A tile that does not compress is left out; the sink's error ends the bake.
+    fn write(c: *TileGenCtx, key: u64, bytes: []const u8) !void {
+        const b = c.baker;
+        const comp = pmtiles.StreamWriter.gzipTile(c.gpa, bytes) catch return;
+        defer c.gpa.free(comp);
+        try b.sink.func(b.sink.ctx, @intCast(key >> 48), @intCast((key >> 24) & 0xFFFFFF), @intCast(key & 0xFFFFFF), comp);
+        try b.emitted.put(key, {});
+        b.count += 1;
+    }
+
     fn gen(uptr: *anyopaque, i: usize, scratch: std.mem.Allocator) void {
         const c: *TileGenCtx = @ptrCast(@alignCast(uptr));
+        c.failed catch return;
         const key = c.keys[i];
         const z: u8 = @intCast(key >> 48);
         const x: u32 = @intCast((key >> 24) & 0xFFFFFF);
@@ -845,11 +862,8 @@ const TileGenCtx = struct {
             refs[nrefs] = .{ .cell = &be.cell, .feature_links = c.feature_links, .portrayal = be.portrayal, .portrayal_plain = be.portrayal_plain, .portrayal_simplified = be.portrayal_simplified, .portrayal_lights = be.portrayal_lights, .dangers = be.dangers, .portrayal_national = be.portrayal_national, .geo = be.geo, .geo_world = be.geo_world, .feat_bbox = be.feat_bbox, .parsed = be.parsed, .band = @backingInt(bandOf(be.cscl)), .suppress_fills = false, .suppress_patterns = false, .cover_clip = cover_clip, .suppress_lines = false, .suppress_points = false, .oscl = oscl, .overscale_hatch = !reach_only[j] and !holefill[j] and be.cscl > 0 and gf_tile < be.cscl and wins_somewhere, .eff_scamin_floor = effScaminFloor(be.cscl), .sounding_scamin = scene.soundingScamin(be.cscl), .light_range_m = be.light_range_m };
             nrefs += 1;
         }
-        const mvt_bytes = scene.encodeTile(scratch, scratch, refs[0..nrefs], z, x, y, c.format, c.pick_attrs) catch return;
-        // Gzip here, in the worker — the expensive step done in parallel; the serial
-        // collection then only dedups + writes the already-compressed tile. The
-        // gzipped result must outlive the scratch reset, so it comes from `c.gpa`.
-        if (mvt_bytes.len > 0) c.results[i] = pmtiles.StreamWriter.gzipTile(c.gpa, mvt_bytes) catch null;
+        const mvt_bytes = scene.encodeTileWith(&c.lines, scratch, scratch, refs[0..nrefs], z, x, y, c.format, c.pick_attrs) catch return;
+        if (mvt_bytes.len > 0) c.failed = c.write(key, mvt_bytes);
         if (c.done) |d| {
             const n = d.fetchAdd(1, .monotonic) + 1;
             // Per-band tile bar: done = tiles done in this band so far, total = the
@@ -1142,8 +1156,7 @@ pub const Baker = struct {
             tilemap.deinit();
         }
 
-        // Generate this band's tiles in parallel (each tile independent, cells read
-        // read-only), then collect serially into the shared archive state.
+        // Generate this band's tiles, and write each one when it is done.
         const n = tilemap.count();
         const keys = try self.gpa.alloc(u64, n);
         defer self.gpa.free(keys);
@@ -1157,27 +1170,16 @@ pub const Baker = struct {
                 idx_lists[j] = e.value_ptr.items;
             }
         }
-        const results = try self.gpa.alloc(?[]u8, n);
-        defer self.gpa.free(results);
-        @memset(results, null);
 
         // The band's navigational-purpose name for the progress label (static,
         // NUL-terminated — @tagName is a comptime string literal, safe across the ABI).
         const bname: [*:0]const u8 = @tagName(band).ptr;
         var done = std.atomic.Value(usize).init(0);
-        var tg = TileGenCtx{ .keys = keys, .idx_lists = idx_lists, .results = results, .backends = backends, .gpa = self.gpa, .format = self.format, .pick_attrs = self.pick_attrs, .feature_links = self.feature_links, .context = self.context, .progress = progress, .pctx = ctx, .base = self.count, .band_base = self.band_base, .band_total = self.band_total, .band_index = self.band_index, .band_count = self.band_count, .band_name = bname, .done = &done };
+        var tg = TileGenCtx{ .keys = keys, .idx_lists = idx_lists, .baker = self, .backends = backends, .gpa = self.gpa, .lines = .init(self.gpa), .format = self.format, .pick_attrs = self.pick_attrs, .feature_links = self.feature_links, .context = self.context, .progress = progress, .pctx = ctx, .base = self.count, .band_base = self.band_base, .band_total = self.band_total, .band_index = self.band_index, .band_count = self.band_count, .band_name = bname, .done = &done };
+        defer tg.lines.deinit();
         serialFor(self.gpa, n, &tg, TileGenCtx.gen);
+        try tg.failed;
 
-        for (keys, results) |key, mvt_opt| {
-            const mvt_bytes = mvt_opt orelse continue;
-            defer self.gpa.free(mvt_bytes); // streamed: the sink copies what it keeps
-            try self.sink.func(self.sink.ctx, @intCast(key >> 48), @intCast((key >> 24) & 0xFFFFFF), @intCast(key & 0xFFFFFF), mvt_bytes);
-            try self.emitted.put(key, {});
-            self.count += 1;
-            // Per-band tile bar (host §3): done = tiles done in this band, total = the
-            // band's planned count the caller set (0 = unknown -> total 0, as before).
-            if (progress) |cb| if (self.count % 256 == 0) cb(ctx, 1, self.count - self.band_base, self.band_total, self.band_index, self.band_count, bname);
-        }
         if (progress) |cb| cb(ctx, 1, self.count - self.band_base, self.band_total, self.band_index, self.band_count, bname);
     }
 
@@ -1240,22 +1242,14 @@ pub const Baker = struct {
                 idx_lists[j] = e.value_ptr.items;
             }
         }
-        const results = try self.gpa.alloc(?[]u8, n);
-        defer self.gpa.free(results);
-        @memset(results, null);
 
         const bname: [*:0]const u8 = @tagName(band).ptr;
         var done = std.atomic.Value(usize).init(0);
-        var tg = TileGenCtx{ .keys = keys, .idx_lists = idx_lists, .results = results, .backends = backends, .gpa = self.gpa, .format = self.format, .pick_attrs = self.pick_attrs, .feature_links = self.feature_links, .context = self.context, .progress = progress, .pctx = ctx, .base = self.count, .band_base = self.band_base, .band_total = self.band_total, .band_index = self.band_index, .band_count = self.band_count, .band_name = bname, .done = &done };
+        var tg = TileGenCtx{ .keys = keys, .idx_lists = idx_lists, .baker = self, .backends = backends, .gpa = self.gpa, .lines = .init(self.gpa), .format = self.format, .pick_attrs = self.pick_attrs, .feature_links = self.feature_links, .context = self.context, .progress = progress, .pctx = ctx, .base = self.count, .band_base = self.band_base, .band_total = self.band_total, .band_index = self.band_index, .band_count = self.band_count, .band_name = bname, .done = &done };
+        defer tg.lines.deinit();
         serialFor(self.gpa, n, &tg, TileGenCtx.gen);
+        try tg.failed;
 
-        for (keys, results) |key, mvt_opt| {
-            const mvt_bytes = mvt_opt orelse continue;
-            defer self.gpa.free(mvt_bytes);
-            try self.sink.func(self.sink.ctx, @intCast(key >> 48), @intCast((key >> 24) & 0xFFFFFF), @intCast(key & 0xFFFFFF), mvt_bytes);
-            try self.emitted.put(key, {});
-            self.count += 1;
-        }
         if (progress) |cb| cb(ctx, 1, self.count - self.band_base, self.band_total, self.band_index, self.band_count, bname);
     }
 
