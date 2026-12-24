@@ -46,6 +46,13 @@ proc drawing::parse {b} {
         lassign $row n from length
         dict set d part $name [list $n [string range $b $from [expr {$from + $length - 1}]]]
     }
+    dict set d texts [split [encoding convertfrom utf-8 [lindex [part $d TEXT] 1]] \n]
+    # The runs of each layer.
+    lassign [part $d RUNS] runs b
+    for {set i 0} {$i < $runs} {incr i} {
+        binary scan $b @[expr {32 * $i}]cucu kind flags
+        dict lappend d [expr {$kind == 4 ? "names" : $kind == 3 || $flags & 2 ? "signs" : $kind == 2 ? "patterns" : "ground"}] $i
+    }
     return $d
 }
 
@@ -106,17 +113,22 @@ proc drawing::show {c d {name day} {layers {ground patterns signs names}}} {
 # cut at its edge, then the signs and the figures of each, and then the names of each.
 # F is the size of the block, 1 at its own zoom, and each item gets the TAGS.
 proc drawing::add {c d {dx 0} {dy 0} {layers {ground patterns signs names}} {f 1} {tags {}}} {
+    set runs {}
+    foreach layer $layers {if {[dict exists $d $layer]} {lappend runs {*}[dict get $d $layer]}}
+    addruns $c $d $dx $dy [lsort -integer $runs] $f $tags
+}
+
+# Adds the RUNS of the drawing D, by their numbers.
+proc drawing::addruns {c d dx dy runs f tags} {
     variable state
     set state($c,tags) [list chart new {*}$tags]
     set turned [llength $state($c,turned)]
     set limited [llength $state($c,limits)]
-    set texts [split [encoding convertfrom utf-8 [lindex [part $d TEXT] 1]] \n]
+    set texts [dict get $d texts]
     set data [lindex [part $d DATA] 1]
-    lassign [part $d RUNS] runs b
-    for {set i 0} {$i < $runs} {incr i} {
+    set b [lindex [part $d RUNS] 1]
+    foreach i $runs {
         binary scan $b @[expr {32 * $i}]cucux2nu2r3nu2 kind flags ab w count
-        set layer [expr {$kind == 4 ? "names" : $kind == 3 || $flags & 2 ? "signs" : $kind == 2 ? "patterns" : "ground"}]
-        if {$layer ni $layers} continue
         lassign $ab a halo
         lassign $w size on off
         lassign $count n from

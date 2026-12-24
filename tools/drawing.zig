@@ -412,6 +412,9 @@ fn triangles(a: Allocator, items: []const Item) ![]Triangles {
 
 /// A corner is a u16, so a run ends before it has more places than this.
 const max_corner = 65535;
+/// A run of signs ends after this number, so that a small board loads a block in
+/// short steps.
+const max_signs = 100;
 
 const Part = struct { name: *const [4]u8, n: u32, bytes: []const u8 };
 
@@ -453,6 +456,7 @@ fn write(a: Allocator, w: *std.Io.Writer, name8: *const [8]u8, view: View, items
         while (end < items.len and std.meta.eql(items[end].style, s)) : (end += 1) {
             verts += tris[end].verts.len;
             if (verts > max_corner) break;
+            if (s.kind == .sign and end - i == max_signs) break;
         }
         const run_items = items[i..end];
         const r = &runs.writer;

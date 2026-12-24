@@ -54,7 +54,7 @@ Then comes one row of 16 bytes for each part: its name (4 bytes), a count, the o
 | `DATA` | Items | The items of the runs. |
 | `TRIA` | Triangles | The areas and the patterns as triangles, for a graphics chip. |
 
-A run is a number of items that share a look. Draw the runs in the order of the file, and the items of a run in their order.
+A run is a number of items that share a look, and at most 100 signs. Draw the runs in the order of the file, and the items of a run in their order.
 
 | Offset | Type | Value |
 |---|---|---|
