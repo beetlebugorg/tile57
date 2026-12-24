@@ -1692,6 +1692,47 @@ test "the pivot of a centered sign is at the center of its area in the finished 
     };
 }
 
+test "a traffic separation zone lets the depth through in a picture and in a PDF (#118)" {
+    tile57.portray.setQuiet(true);
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const json =
+        \\{"description":1,"name":"TS5ZONE1","scale":50000,"features":[
+        \\{"id":"c1","class":"M_COVR","prim":"area","geometry":[[[9.9,49.9],[10.1,49.9],[10.1,50.1],[9.9,50.1],[9.9,49.9]]],"attrs":{"CATCOV":"1"}},
+        \\{"id":"d1","class":"DEPARE","prim":"area","geometry":[[[9.9,49.9],[10.1,49.9],[10.1,50.1],[9.9,50.1],[9.9,49.9]]],"attrs":{"DRVAL1":"0","DRVAL2":"1.8"}},
+        \\{"id":"z1","class":"TSEZNE","prim":"area","geometry":[[[10.0,49.9],[10.1,49.9],[10.1,50.1],[10.0,50.1],[10.0,49.9]]],"attrs":{}}]}
+    ;
+    const path = try std.fs.path.join(a, &.{ try tmpPath(a, &tmp), "TS5ZONE1.000" });
+    try std.Io.Dir.cwd().writeFile(testIo(), .{ .sub_path = path, .data = try (try tile57.enc.Description.parse(a, json, null)).write(a, null) });
+    const pm = (try tile57.bake.chartBytes(path, null)) orelse return error.NoArchive;
+    defer tile57.freeBytes(pm);
+    const chart = try tile57.Chart.openBytes(pm, .pmtiles, null);
+    defer chart.deinit();
+
+    const settings: tile57.render.resolve.Settings = .{};
+    const size = 400;
+    const png = try chart.renderView(10, 50, 13, size, size, .day, &settings, .png, null);
+    defer tile57.freeBytes(png);
+    const img = try tile57.render.png.decodeRgba(a, png);
+    // The zone is the right half. TRFCF by day is #cba9f9.
+    const zone = [3]f64{ 0xcb, 0xa9, 0xf9 };
+    const depth = img.rgba[(100 * size + 100) * 4 ..][0..3];
+    const mixed = img.rgba[(100 * size + 300) * 4 ..][0..3];
+    for (zone, depth, mixed) |z, d, m| {
+        const want = @as(f64, @floatFromInt(d)) * 0.75 + z * 0.25;
+        try testing.expectApproxEqAbs(want, @as(f64, @floatFromInt(m)), 1.5);
+    }
+
+    const pdf = try chart.renderView(10, 50, 13, size, size, .day, &settings, .pdf, null);
+    defer tile57.freeBytes(pdf);
+    // 63 of 255 is the opacity of a transparency of 0.75.
+    try testing.expect(std.mem.indexOf(u8, pdf, "/A63 << /ca 0.2471") != null);
+    try testing.expect(std.mem.indexOf(u8, pdf, "/A63 gs\n0.80 0.66 0.98 rg\n") != null);
+}
+
 test "a buoy of two charts stays in the picture where the finer chart takes over (#136)" {
     const a = testing.allocator;
     var arena_state = std.heap.ArenaAllocator.init(a);
