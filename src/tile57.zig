@@ -113,6 +113,8 @@ pub const compose = struct {
     pub const renderLabels = chart.renderComposeLabels;
     /// The composed cursor pick (S-52 §10.8, across chart boundaries).
     pub const queryPoint = chart.composeQueryPoint;
+    /// The composed form of `Chart.waterAround`.
+    pub const waterAround = chart.composeWaterAround;
 };
 /// The ownership partition and its `.tpart` sidecar (serialize / deserialize).
 pub const partition = @import("geometry").partition;
