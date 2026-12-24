@@ -14,6 +14,9 @@
 //! with it, and a pattern does not. The own grid begins with 0.7 of the step, so
 //! its signs are 0.7 to 1.4 steps apart. The last level of a chart has no end to
 //! its scales, so its grid begins with half a step.
+//!
+//! The places come from the whole area. When a chart of a larger scale covers a
+//! part of it, the signs in that part go, and the rest can end with no sign.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
