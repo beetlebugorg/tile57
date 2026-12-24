@@ -62,7 +62,17 @@ fn propStr(props: []const mvt.Prop, key: []const u8) []const u8 {
 }
 
 fn metaFromProps(props: []const mvt.Prop) rs.FeatureMeta {
+    // The overscale pattern shows from its gate `oscl` to each finer scale, which
+    // is what SCAMIN does. So it has the gate as its SCAMIN too, and a host that
+    // culls a scene by SCAMIN needs no second rule.
+    const overscale = std.mem.eql(u8, propStr(props, "pattern_name"), "OVERSC01");
+    const oscl = propInt(props, "oscl", 0);
     return .{
+        .oscl = oscl,
+        .overscale = overscale,
+        // `oz` is a zoom of a map with tiles of 512 px. A view has tiles of 256 px,
+        // so the same scale is one zoom higher.
+        .oscl_zoom = if (overscale) (if (propF64(props, "oz")) |oz| oz + 1 else null) else null,
         .display_priority = propInt(props, "display_priority", 0),
         // Emitted only for OverRadar (see scene.appendMeta), so absent => 0
         // UnderRadar. The baked-tile path must read it, or every feature
@@ -71,7 +81,7 @@ fn metaFromProps(props: []const mvt.Prop) rs.FeatureMeta {
         .display_category = propInt(props, "display_category", 1),
         .vg = propInt(props, "vg", 0),
         .vg2 = propInt(props, "vg2", 0),
-        .scamin = if (propOf(props, "scamin")) |_| propInt(props, "scamin", 0) else null,
+        .scamin = if (overscale) oscl else if (propOf(props, "scamin")) |_| propInt(props, "scamin", 0) else null,
         .class = propStr(props, "class"),
         .s57_json = propStr(props, "s57"), // cursor-pick attribute blob (baked)
         .cell_name = propStr(props, "cell"), // source cell badge (baked)
@@ -351,6 +361,23 @@ test "nationalTexts pairs each language with its official text" {
     try std.testing.expectEqualStrings("by Sechs", got[0].official);
     try std.testing.expectEqualStrings("fra", got[1].lang);
     try std.testing.expectEqualStrings("", got[1].official);
+}
+
+test "the overscale pattern of a tile keeps its gate" {
+    const m = metaFromProps(&.{
+        .{ .key = "pattern_name", .value = .{ .string = "OVERSC01" } },
+        .{ .key = "oscl", .value = .{ .int = 22_500 } },
+        .{ .key = "oz", .value = .{ .float = 13.5 } },
+    });
+    try std.testing.expect(m.overscale);
+    try std.testing.expectEqual(@as(?i64, 22_500), m.scamin);
+    try std.testing.expectEqual(@as(?f64, 14.5), m.oscl_zoom);
+    // Another pattern has the scale of its chart, and no gate.
+    const other = metaFromProps(&.{
+        .{ .key = "pattern_name", .value = .{ .string = "DIAMOND1" } },
+        .{ .key = "oscl", .value = .{ .int = 22_500 } },
+    });
+    try std.testing.expect(!other.overscale and other.scamin == null and other.oscl_zoom == null);
 }
 
 test "a NaN, infinite, or huge tile property does not reach an integer" {

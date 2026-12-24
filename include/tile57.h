@@ -748,10 +748,10 @@ typedef struct tile57_mariner {
                          * per-value bucket layers — one *_scamin layer per render-type
                          * (no minzoom buckets); the client rewrites the SCAMIN clause on
                          * boundary crossings. NOT an S-52 setting. Default false. */
-    bool show_overscale; /* S-52 §10.1.10 overscale indication: the AP(OVERSC01)
-                         * vertical-line hatch over regions displayed finer than their
-                         * compilation scale (drives the `overscale` layer's
-                         * visibility). Default true. */
+    bool show_overscale; /* S-52 §10.1.10.2: the pattern AP(OVERSC01) of vertical
+                         * lines on the ground of a chart that is shown at 2 times
+                         * its compilation scale or more, beside a finer chart. A
+                         * compositor adds it, viewing group 21030. Default true. */
     double text_size_scale;    /* extra size multiplier for TEXT labels, on top of
                          * size_scale. The engine scales the glyph and its collision
                          * box together, so enlarged labels still declutter correctly.

@@ -1,0 +1,2 @@
+<!-- area: Safety -->
+- **A chart that is shown at two times its scale or more has the warning lines of S-52 beside a finer chart.** Where a harbor chart and a coast chart met, the coast chart was enlarged with no sign of it, so it looked as exact as the harbor. The setting `show_overscale` had no effect. Now the compositor adds the pattern of vertical lines, in tiles, pictures, and the scene for the GPU. Baked charts stay as they are. The pattern is in the standard display, with the viewing group 21030.
