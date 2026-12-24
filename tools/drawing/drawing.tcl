@@ -9,6 +9,11 @@
 #   drawing::palette .c night
 #   drawing::zoom .c 1.5 $x $y
 #
+# A region is a file of blocks, each 512 pixels wide and high:
+#
+#   set r [drawing::read bay.t57]
+#   foreach {z x y} [drawing::blocks $r] {set d [drawing::block $r $z $x $y]; …}
+#
 # It does not draw the halo of a text, and does not turn the chart.
 # Not for navigation.
 
@@ -21,9 +26,20 @@ proc drawing::read {path} {
     set f [open $path rb]
     set b [::read $f]
     close $f
-    if {[binary scan $b a8q3n2rn magic at size ratio parts] < 5 || $magic ne "T57DRAW1"} {
+    if {![string match T57DRAW1* $b] && ![string match T57AREA1* $b]} {
         error "\"$path\" is no drawing of tile57"
     }
+    set d [parse $b]
+    if {[dict exists $d part LIST]} {
+        lassign [part $d LIST] n b
+        binary scan $b n* rows
+        foreach {z x y from length} $rows {dict set d block [list $z $x $y] [list $from $length]}
+    }
+    return $d
+}
+
+proc drawing::parse {b} {
+    binary scan $b x8q3n2rn at size ratio parts
     set d [dict create lon [lindex $at 0] lat [lindex $at 1] zoom [lindex $at 2] size $size ratio $ratio]
     for {set i 0} {$i < $parts} {incr i} {
         binary scan $b @[expr {48 + 16 * $i}]a4n3 name row
@@ -33,12 +49,28 @@ proc drawing::read {path} {
     return $d
 }
 
+# The zoom, the column, and the row of each block of the region R.
+proc drawing::blocks {r} {
+    concat {*}[dict keys [dict get $r block]]
+}
+
+# One block as a drawing, with the colors, the signs, and the patterns of the region.
+proc drawing::block {r z x y} {
+    lassign [dict get $r block [list $z $x $y]] from length
+    set d [parse [string range [lindex [part $r BLOK] 1] $from [expr {$from + $length - 1}]]]
+    dict for {name value} [dict get $r part] {
+        if {$name ni {LIST BLOK}} {dict set d part $name $value}
+    }
+    return $d
+}
+
 proc drawing::part {d name} {
     if {[dict exists $d part $name]} {dict get $d part $name} else {list 0 {}}
 }
 
-# Shows the drawing D on the canvas C in the palette NAME.
-proc drawing::show {c d {name day}} {
+# Shows the drawing D on the canvas C in the palette NAME, or only the
+# LAYERS of it.
+proc drawing::show {c d {name day} {layers {ground patterns signs names}}} {
     variable state
     variable palettes
     set p [dict get $palettes $name]
@@ -60,17 +92,31 @@ proc drawing::show {c d {name day}} {
         foreach k {0 1 2} {set state($c,$key,png,$k) [lindex [part $d $png$k] 1]}
         if {$n} {$state($c,$key) configure -data $state($c,$key,png,$p)}
     }
-    set texts [split [encoding convertfrom utf-8 [lindex [part $d TEXT] 1]] \n]
-    set data [lindex [part $d DATA] 1]
-    lassign [part $d RUNS] runs b
     set state($c,palette) $p
     set state($c,turned) {}
     set state($c,figures) {}
     set state($c,limits) {}
     set state($c,colored) {}
     $c configure -background [string range [color $c 0] 0 6]
+    add $c $d 0 0 $layers
+}
+
+# Adds the drawing D to what the canvas shows, with its center at DX, DY. Blocks
+# side by side go on layer by layer: the ground and the patterns of each block,
+# cut at its edge, then the signs and the figures of each, and then the names of each.
+# F is the size of the block, 1 at its own zoom, and each item gets the TAGS.
+proc drawing::add {c d {dx 0} {dy 0} {layers {ground patterns signs names}} {f 1} {tags {}}} {
+    variable state
+    set state($c,tags) [list chart new {*}$tags]
+    set turned [llength $state($c,turned)]
+    set limited [llength $state($c,limits)]
+    set texts [split [encoding convertfrom utf-8 [lindex [part $d TEXT] 1]] \n]
+    set data [lindex [part $d DATA] 1]
+    lassign [part $d RUNS] runs b
     for {set i 0} {$i < $runs} {incr i} {
         binary scan $b @[expr {32 * $i}]cucux2nu2r3nu2 kind flags ab w count
+        set layer [expr {$kind == 4 ? "names" : $kind == 3 || $flags & 2 ? "signs" : $kind == 2 ? "patterns" : "ground"}]
+        if {$layer ni $layers} continue
         lassign $ab a halo
         lassign $w size on off
         lassign $count n from
@@ -80,6 +126,9 @@ proc drawing::show {c d {name day}} {
         if {$kind < 2 && $flags & 2} {
             foreach id $ids {x y} [places $data $from $n] {
                 $c dtag $id chart
+                $c dtag $id new
+                set x [expr {$x * $f + $dx}]
+                set y [expr {$y * $f + $dy}]
                 $c move $id $x $y
                 lappend state($c,figures) $id $x $y
             }
@@ -87,7 +136,11 @@ proc drawing::show {c d {name day}} {
         foreach id $ids s $limits {if {$s} {lappend state($c,limits) $id $s}}
         if {$kind in {0 1 4}} {lappend state($c,colored) $kind $a $ids}
     }
-    limits $c
+    if {$f != 1} {$c scale new 0 0 $f $f}
+    if {$dx || $dy} {$c move new $dx $dy}
+    $c dtag new
+    turn $c $turned
+    limits $c $limited
 }
 
 # The places of a run of figures.
@@ -126,15 +179,17 @@ proc drawing::color {c row} {
 }
 
 proc drawing::run0 {c data from n flags a args} {
+    variable state
     set rule [expr {$flags & 1 ? "evenodd" : "nonzero"}]
     set color [color $c $a]
-    lmap p [shapes $data $from $n Z $flags] {$c create path $p -fill $color -outline "" -fillrule $rule -tags chart}
+    lmap p [shapes $data $from $n Z $flags] {$c create path $p -fill $color -outline "" -fillrule $rule -tags $state($c,tags)}
 }
 
 proc drawing::run1 {c data from n flags a size on off args} {
+    variable state
     set color [color $c $a]
     set dash [expr {$on > 0 ? [list [expr {max(1, round($on))}] [expr {max(1, round($off))}]] : ""}]
-    lmap p [shapes $data $from $n "" $flags] {$c create path $p -fill "" -outline $color -width $size -dash $dash -strokescale 0 -tags chart}
+    lmap p [shapes $data $from $n "" $flags] {$c create path $p -fill "" -outline $color -width $size -dash $dash -strokescale 0 -tags $state($c,tags)}
 }
 
 proc drawing::run2 {c data from n flags a args} {
@@ -146,7 +201,7 @@ proc drawing::run2 {c data from n flags a args} {
         $state($c,tile,$a) copy $state($c,pattern) -from $x $y [expr {$x + $w}] [expr {$y + $h}]
         $c paint create $paint -type pattern -image $state($c,tile,$a) -units canvas
     }
-    lmap p [shapes $data $from $n Z $flags] {$c create path $p -fill "" -outline "" -fills [list [list paint $paint]] -fillrule evenodd -tags chart}
+    lmap p [shapes $data $from $n Z $flags] {$c create path $p -fill "" -outline "" -fills [list [list paint $paint]] -fillrule evenodd -tags $state($c,tags)}
 }
 
 proc drawing::run3 {c data from n args} {
@@ -156,16 +211,16 @@ proc drawing::run3 {c data from n args} {
         lassign [lrange $state($c,sign,cells) [expr {4 * $k}] [expr {4 * $k + 3}]] x y w h
         list $x $y $w $h
     }]
-    lassign [$c bulk create image $pts -stride 2 -image $state($c,sign) -tags chart] first last
+    lassign [$c bulk create image $pts -stride 2 -image $state($c,sign) -tags $state($c,tags)] first last
     set ids {}
     for {set i $first} {$i <= $last} {incr i} {lappend ids $i}
     $c bulk configure $ids -crop $crops
     foreach id $ids r $rot {if {$r != 0} {lappend state($c,turned) $id $r}}
-    turn $c
     return $ids
 }
 
 proc drawing::run4 {c data from n flags a size on off texts} {
+    variable state
     set font [list {Noto Sans} [expr {-round($size)}] {*}[lindex {{} bold italic} $flags]]
     set up [font metrics $font -ascent]
     binary scan $data @[expr {$from + 4 * $n}]nu${n}nu${n}r${n}r[expr {2 * $n}]r[expr {2 * $n}] refs map rot offsets pts
@@ -174,14 +229,15 @@ proc drawing::run4 {c data from n flags a size on off texts} {
         set u [expr {$r * acos(-1) / 180}]
         set oy [expr {$oy - $up}]
         $c create text [expr {$x + $ox * cos($u) - $oy * sin($u)}] [expr {$y + $ox * sin($u) + $oy * cos($u)}] \
-            -text [lindex $texts $t] -font $font -fill $color -anchor nw -angle [expr {-$r}] -tags chart
+            -text [lindex $texts $t] -font $font -fill $color -anchor nw -angle [expr {-$r}] -tags $state($c,tags)
     }
 }
 
-# Turns each sign that has an angle around its own place.
-proc drawing::turn {c} {
+# Turns each sign that has an angle around its own place, from the one at FIRST
+# of the list.
+proc drawing::turn {c {first 0}} {
     variable state
-    foreach {id r} $state($c,turned) {
+    foreach {id r} [lrange $state($c,turned) $first end] {
         lassign [$c coords $id] x y
         set u [expr {$r * acos(-1) / 180}]
         set s [expr {sin($u)}]
@@ -190,11 +246,11 @@ proc drawing::turn {c} {
     }
 }
 
-# Hides what is below its scale limit.
-proc drawing::limits {c} {
+# Hides what is below its scale limit, from the item at FIRST of the list.
+proc drawing::limits {c {first 0}} {
     variable state
     set scale [expr {$state($c,scale) / $state($c,zoom)}]
-    foreach {id s} $state($c,limits) {
+    foreach {id s} [lrange $state($c,limits) $first end] {
         $c itemconfigure $id -state [expr {$scale <= $s ? "normal" : "hidden"}]
     }
 }

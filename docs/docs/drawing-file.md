@@ -15,9 +15,15 @@ tile57 drawing out --view -76.4767,38.9763,14 --size 1600x960 -o annapolis.t57
 
 The size is the ground that the file covers. A view larger than the screen gives room to move. The harbor of Annapolis at zoom 14, 1600 by 960 pixels, is 6,100 items with 30,000 points in 761 KB. 207 KB of it are the triangles.
 
+`--area` writes a region in place of a view: a file of blocks for each zoom, so that a program moves over a whole bay with only a few blocks in memory.
+
+```sh
+tile57 drawing out --area -76.60,38.85,-76.35,39.05 --zooms 11-16 -o bay.t57
+```
+
 ## Show one
 
-`tools/drawing/view.tcl` shows a file in a window of [ztk](https://beetlebug.org/ztk/). A drag moves the chart, the wheel zooms, and the key n goes through the palettes. `tools/drawing/drawing.tcl` reads the file and makes the items of a canvas, in 250 lines.
+`tools/drawing/view.tcl` shows a file in a window of [ztk](https://beetlebug.org/ztk/), a view or a region. A drag moves the chart, the wheel zooms, and the key n goes through the palettes. `tools/drawing/drawing.tcl` reads the file and makes the items of a canvas, in 300 lines. `tools/drawing/region.tcl` moves over a region: it loads the blocks near the screen, and forgets those that are far away.
 
 ## The form
 
@@ -91,6 +97,27 @@ The triangles of a run of areas or patterns have:
 The triangles and the points give the same shape. A program needs only one of the two.
 
 The sizes of signs, texts, and figures, and the widths of lines, are sizes on the screen. They stay the same when the chart zooms.
+
+## A region
+
+The file of a region starts with `T57AREA1`. The head, the table of the parts, and `PALE`, `SIGN`, `PATT`, and their pictures are the same. The place in the head is the middle of the region, and the zoom is the largest one. In place of the items it has two parts:
+
+| Part | Count | Content |
+|---|---|---|
+| `LIST` | Blocks | For each block five `u32`: the zoom, the column, the row, and its offset and length in `BLOK`. The rows are in this order, so a program can search by halves. |
+| `BLOK` | Blocks | The blocks, one after the other. |
+
+A block is a drawing file for a square of 512 by 512 pixels. It has its own head, and the parts `TEXT`, `RUNS`, `DATA`, and `TRIA`. Its colors, signs, and patterns are those of the region. A program reads the head, the shared parts, and the list one time, and each block when it comes near.
+
+At the zoom Z the world has 2 to the power of Z - 1 columns and rows. Column 0 starts at the longitude 180 W, and row 0 at the latitude 85.05 N of the web map. A square with no chart has no block.
+
+Draw blocks side by side in three layers:
+
+1. **The ground** of each block: its areas, lines, and patterns, but no figures. A shape goes a few pixels over the edge of its block, so cut the ground at the square, on whole pixels.
+2. **The signs and the figures** of each block. Do not cut them: an item is in one block only, and it can reach into the next one.
+3. **The texts** of each block, with no cut.
+
+Between two zooms, show the blocks of the nearer one, larger or smaller by up to 1.4.
 
 ## Limits
 

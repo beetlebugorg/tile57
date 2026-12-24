@@ -129,11 +129,14 @@ command {tile57 pdf} {
 command {tile57 drawing} {
     group cli:Render
     synopsis {tile57 drawing SOURCE --view LON,LAT,ZOOM --size WxH -o FILE ?--tolerance PX? ?--ratio R? ?OPTION ...?}
-    summary {Writes a view of a chart as one file of shapes, signs, and texts, for a program with no chart engine.}
+    synopsis {tile57 drawing SOURCE --area WEST,SOUTH,EAST,NORTH --zooms A-B -o FILE ?OPTION ...?}
+    summary {Writes a view or a region of a chart as one file of shapes, signs, and texts, for a program with no chart engine.}
     description {
         SOURCE is a baked archive (`.pmtiles`), or the output folder of `tile57 bake`.
 
         The file has the areas, lines, signs, and texts of the view in the order of the paint, and the colors of the palettes day, dusk, and night. A program that draws them needs no chart engine and no portrayal rules. The page [The drawing file](https://beetlebug.org/tile57/drawing-file/) gives the form of the file.
+
+        With `--area`, the file has blocks of 512 by 512 pixels for each zoom from A to B. A program loads the few blocks that its screen needs, and can move over the whole region.
 
         The command also takes the mariner options of `tile57 png`, such as `--safety` and `--feet`. It has no `--palette`, as the file has all three palettes.
     }
@@ -144,11 +147,19 @@ command {tile57 drawing} {
     }
     option --view {
         synopsis {--view LON,LAT,ZOOM}
-        summary {The center and the zoom of the view. It is necessary.}
+        summary {The center and the zoom of the view. It is necessary without `--area`.}
     }
     option --size {
         synopsis {--size WxH}
-        summary {The size of the view in pixels. It is necessary. A view larger than the screen gives room to move.}
+        summary {The size of the view in pixels. It is necessary with `--view`. A view larger than the screen gives room to move.}
+    }
+    option --area {
+        synopsis {--area WEST,SOUTH,EAST,NORTH}
+        summary {Writes this region, in degrees, in place of a view.}
+    }
+    option --zooms {
+        synopsis {--zooms A-B}
+        summary {The whole zooms of the region, such as `11-16`. It is necessary with `--area`.}
     }
     option --tolerance {
         synopsis {--tolerance PX}
@@ -160,6 +171,9 @@ command {tile57 drawing} {
     }
     example {tile57 drawing out --view -76.47,38.97,14 --size 1600x960 -o annapolis.t57} {
         annapolis.t57
+    }
+    example {tile57 drawing out --area -76.60,38.85,-76.35,39.05 --zooms 11-16 -o bay.t57} {
+        bay.t57
     }
     see {{tile57 png} {tile57 bake}}
 }

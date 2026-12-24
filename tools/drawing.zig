@@ -62,7 +62,9 @@ const Names = struct {
 };
 
 const Recorder = struct {
+    /// The items and their points. `names` keeps what more than one view uses.
     a: Allocator,
+    names: Allocator,
     center: [2]f64,
     px: f64,
     tolerance: f64,
@@ -72,6 +74,7 @@ const Recorder = struct {
     texts: Names = .{},
     points_in: u64 = 0,
     failed: ?anyerror = null,
+    what: What = .all,
 
     fn of(ctx: ?*anyopaque) *Recorder {
         return @ptrCast(@alignCast(ctx.?));
@@ -126,7 +129,7 @@ const Recorder = struct {
     }
     fn drawPattern(ctx: ?*anyopaque, f: *const vector.CFeature, name: [*]const u8, len: usize, rings: *const vector.CWorldRings) callconv(.c) void {
         const r = of(ctx);
-        const cell = r.patterns.index(r.a, name[0..len]) catch |e| {
+        const cell = r.patterns.index(r.names, name[0..len]) catch |e| {
             r.failed = e;
             return;
         };
@@ -142,6 +145,7 @@ const Recorder = struct {
     }
     fn drawTextStr(ctx: ?*anyopaque, f: *const vector.CFeature, at: vector.CWorldPt, ox: f32, oy: f32, text: [*]const u8, len: usize, size: f32, rot: f32, al: vector.CRotAlign, color: vector.CColor, halo: vector.CColor, _: i32, face: i32) callconv(.c) void {
         const r = of(ctx);
+        if (r.what == .shapes) return;
         const style: Style = .{ .kind = .text, .a = color, .b = halo, .size = size, .flags = @intCast(std.math.clamp(face, 0, 2)) };
         r.point(f, .{ .style = style, .scamin = 0, .pts = &.{}, .rot = rot, .map = al == .map, .offset = .{ ox, oy } }, &r.texts, text[0..len], at);
     }
@@ -157,12 +161,12 @@ const Recorder = struct {
         // Two soundings at one place are two signs: a digit comes once in one.
         var it = std.mem.splitScalar(u8, before, ',');
         while (it.next()) |b| if (std.mem.eql(u8, b, name)) return false;
-        last.ref = try r.signs.index(r.a, try std.fmt.allocPrint(r.a, "{s},{s}", .{ key, name }));
+        last.ref = try r.signs.index(r.names, try std.fmt.allocPrint(r.a, "{s},{s}", .{ key, name }));
         return true;
     }
     fn point(r: *Recorder, f: *const vector.CFeature, item: Item, names: *Names, name: []const u8, at: vector.CWorldPt) void {
         var it = item;
-        it.ref = names.index(r.a, name) catch |e| {
+        it.ref = names.index(r.names, name) catch |e| {
             r.failed = e;
             return;
         };
@@ -374,6 +378,9 @@ fn put(w: *std.Io.Writer, v: anytype) !void {
 }
 
 const magic = "T57DRAW1";
+/// A region: blocks that share their colors, signs, and patterns.
+const region_magic = "T57AREA1";
+const no_sheet: Sheet = .{ .cells = &.{}, .png = .{ "", "", "" } };
 
 /// The triangles of an area: places, and three corners each.
 const Triangles = struct { verts: []const [2]f32 = &.{}, corners: []const u32 = &.{} };
@@ -406,16 +413,18 @@ fn triangles(a: Allocator, items: []const Item) ![]Triangles {
 /// A corner is a u16, so a run ends before it has more places than this.
 const max_corner = 65535;
 
+const Part = struct { name: *const [4]u8, n: u32, bytes: []const u8 };
+
 /// Writes the file: the head, the table of the parts, and the parts, each at a
-/// multiple of 4 bytes.
-fn write(a: Allocator, w: *std.Io.Writer, view: View, items: []const Item, colors: []const [3]u32, texts: []const []const u8, signs: Sheet, patterns: Sheet) !void {
-    var parts: std.ArrayList(struct { name: *const [4]u8, n: u32, bytes: []const u8 }) = .empty;
-    {
+/// multiple of 4 bytes. Gives the number of triangles.
+fn write(a: Allocator, w: *std.Io.Writer, name8: *const [8]u8, view: View, items: []const Item, colors: []const [3]u32, texts: []const []const u8, signs: Sheet, patterns: Sheet, more: []const Part) !u32 {
+    var parts: std.ArrayList(Part) = .empty;
+    if (colors.len > 0) {
         var b: std.Io.Writer.Allocating = .init(a);
         for (colors) |c| for (c) |v| try b.writer.writeInt(u32, v, .big); // the bytes R G B A
         try parts.append(a, .{ .name = "PALE", .n = @intCast(colors.len), .bytes = b.written() });
     }
-    {
+    if (texts.len > 0) {
         var b: std.Io.Writer.Allocating = .init(a);
         for (texts) |t| {
             for (t) |ch| try b.writer.writeByte(if (ch == '\n') ' ' else ch);
@@ -492,11 +501,14 @@ fn write(a: Allocator, w: *std.Io.Writer, view: View, items: []const Item, color
         }
         i = end;
     }
-    try parts.append(a, .{ .name = "RUNS", .n = n_runs, .bytes = runs.written() });
-    try parts.append(a, .{ .name = "DATA", .n = @intCast(items.len), .bytes = data.written() });
+    if (n_runs > 0) {
+        try parts.append(a, .{ .name = "RUNS", .n = n_runs, .bytes = runs.written() });
+        try parts.append(a, .{ .name = "DATA", .n = @intCast(items.len), .bytes = data.written() });
+    }
     if (n_tris > 0) try parts.append(a, .{ .name = "TRIA", .n = n_tris, .bytes = tria.written() });
+    try parts.appendSlice(a, more);
 
-    try w.writeAll(magic);
+    try w.writeAll(name8);
     try put(w, view.lon);
     try put(w, view.lat);
     try put(w, view.zoom);
@@ -516,6 +528,7 @@ fn write(a: Allocator, w: *std.Io.Writer, view: View, items: []const Item, color
         try w.writeAll(p.bytes);
         try w.splatByteAll(0, std.mem.alignForward(usize, p.bytes.len, 4) - p.bytes.len);
     }
+    return n_tris;
 }
 
 const View = struct { lon: f64, lat: f64, zoom: f64, w: u32, h: u32, ratio: f64 = 1 };
@@ -525,7 +538,11 @@ const Source = union(enum) {
     chart: *chart.Chart,
     library: *compose.ComposeSource,
 
-    fn draw(s: Source, v: View, palette: render.resolve.PaletteId, m: *const render.resolve.Settings, cb: *const vector.CSurface) !void {
+    fn draw(s: Source, v: View, palette: render.resolve.PaletteId, m: *const render.resolve.Settings, cb: *const vector.CSurface, what: What) !void {
+        if (what == .texts) return switch (s) {
+            .chart => |c| c.renderSurfaceLabels(v.lon, v.lat, v.zoom, 0, v.w, v.h, palette, m, cb),
+            .library => |l| chart.renderComposeLabels(l, v.lon, v.lat, v.zoom, 0, v.w, v.h, palette, m, cb),
+        };
         switch (s) {
             .chart => |c| try c.renderSurfaceView(v.lon, v.lat, v.zoom, 0, v.w, v.h, palette, m, cb),
             .library => |l| try chart.renderComposeSurfaceView(l, v.lon, v.lat, v.zoom, 0, v.w, v.h, palette, m, cb),
@@ -533,13 +550,15 @@ const Source = union(enum) {
     }
 };
 
-const usage = "drawing <chart.pmtiles | baked-dir> --view <lon,lat,zoom> --size WxH -o <out> [--tolerance PX] [--ratio R] [mariner flags]";
+const usage = "drawing <chart.pmtiles | baked-dir> --view <lon,lat,zoom> --size WxH -o <out> [--tolerance PX] [--ratio R] [mariner flags]\n       tile57 drawing <chart.pmtiles | baked-dir> --area <west,south,east,north> --zooms <A-B> -o <out> [flags]";
 
 pub fn run(io: std.Io, a: Allocator, args: []const [:0]const u8) !void {
     var path: ?[]const u8 = null;
     var out: ?[]const u8 = null;
     var view: ?[3]f64 = null;
     var size: ?[2]u32 = null;
+    var area: ?[4]f64 = null;
+    var zooms: [2]u8 = .{ 0, 0 };
     var tolerance: f64 = 0.25;
     var ratio: f64 = 1;
     var palette_name: ?[]const u8 = null;
@@ -554,6 +573,16 @@ pub fn run(io: std.Io, a: Allocator, args: []const [:0]const u8) !void {
             var v: [3]f64 = undefined;
             for (&v) |*p| p.* = std.fmt.parseFloat(f64, it.next() orelse "") catch return usageErr("--view needs lon,lat,zoom");
             view = v;
+        } else if (eql(u8, arg, "--area")) {
+            var it = std.mem.splitScalar(u8, f.val(arg) orelse return, ',');
+            var v: [4]f64 = undefined;
+            for (&v) |*p| p.* = std.fmt.parseFloat(f64, it.next() orelse "") catch return usageErr("--area needs west,south,east,north");
+            if (!(v[0] < v[2] and v[1] < v[3] and v[0] >= -180 and v[2] <= 180 and v[1] >= -85 and v[3] <= 85)) return usageErr("--area needs west,south,east,north");
+            area = v;
+        } else if (eql(u8, arg, "--zooms")) {
+            var it = std.mem.splitScalar(u8, f.val(arg) orelse return, '-');
+            for (&zooms) |*z| z.* = std.fmt.parseInt(u8, it.next() orelse "", 10) catch return usageErr("--zooms needs two zooms, such as 11-16");
+            if (zooms[0] < 1 or zooms[0] > zooms[1] or zooms[1] > 22) return usageErr("--zooms needs two zooms, such as 11-16");
         } else if (eql(u8, arg, "--size")) {
             var it = std.mem.splitScalar(u8, f.val(arg) orelse return, 'x');
             var v: [2]u32 = undefined;
@@ -577,6 +606,11 @@ pub fn run(io: std.Io, a: Allocator, args: []const [:0]const u8) !void {
     if (palette_name != null) return usageErr("the file has the three palettes: --palette has no effect");
     const src_path = path orelse return usageErr(usage);
     const out_path = out orelse return usageErr(usage);
+    if (area != null) {
+        if (zooms[1] == 0 or view != null or size != null) return usageErr("--area needs --zooms, and no --view or --size");
+        view = .{ 0, 0, 0 };
+        size = .{ block_px, block_px };
+    }
     const vw = view orelse return usageErr(usage);
     const sz = size orelse return usageErr(usage);
     const v: View = .{ .lon = vw[0], .lat = vw[1], .zoom = vw[2], .w = sz[0], .h = sz[1], .ratio = ratio };
@@ -586,41 +620,15 @@ pub fn run(io: std.Io, a: Allocator, args: []const [:0]const u8) !void {
     else
         .{ .library = (compose.ComposeSource.openFiles(io, a, try common.archivePaths(io, a, src_path), null) catch |e| common.fail(src_path, e)) orelse return usageErr("no baked chart in the folder") };
 
-    const c = world(v.lon, v.lat);
-    var recs: [3]Recorder = undefined;
-    for (&recs, palettes) |*r, p| {
-        r.* = .{ .a = a, .center = c, .px = 256 * std.math.exp2(v.zoom), .tolerance = tolerance };
-        const cb = r.surface();
-        try source.draw(v, p, &m, &cb);
-        if (r.failed) |e| return e;
-    }
-    // The same calls came three times, and only their colors differ.
-    const items = recs[0].items.items;
-    var colors: Colors = .{};
-    // Row 0 is the ground under the chart: no data.
-    const profile = try render.resolve.Colors.init(a, try bundle.readColorProfile(io, a, ""));
-    var ground: [3]u32 = undefined;
-    for (palettes, &ground) |p, *g| {
-        const rgb = profile.get(p, "NODTA") orelse return error.MissingColorProfile;
-        g.* = vector.packColor(.{ .r = rgb.r, .g = rgb.g, .b = rgb.b, .a = 255 });
-    }
-    _ = try colors.row(a, ground);
-    for (items, 0..) |*it, i| {
-        var ca: [3]u32 = undefined;
-        var cb: [3]u32 = undefined;
-        for (&recs, 0..) |*r, k| {
-            const o = if (i < r.items.items.len and r.items.items.len == items.len) r.items.items[i] else return error.PalettesDiffer;
-            if (o.style.kind != it.style.kind or o.ref != it.ref or o.pts.len != it.pts.len) return error.PalettesDiffer;
-            ca[k] = if (k == 0) it.style.a else o.style.a;
-            cb[k] = if (k == 0) it.style.b else o.style.b;
-        }
-        if (it.style.kind == .area or it.style.kind == .line or it.style.kind == .text) it.style.a = try colors.row(a, ca);
-        if (it.style.kind == .text) it.style.b = try colors.row(a, cb);
-    }
+    var pen = try Pen.init(io, a, source, m, tolerance);
+    if (area) |box| return region(io, a, &pen, box, zooms, ratio, out_path);
+    const items = try pen.items(a, v, .all);
+    const recs = &pen.recs;
+    const colors = &pen.colors;
     const signs = try signSheet(io, a, recs[0].signs.map.keys(), ratio);
     const patterns = try patternSheet(io, a, recs[0].patterns.map.keys(), ratio);
     var file: std.Io.Writer.Allocating = .init(a);
-    try write(a, &file.writer, v, items, colors.rows.keys(), recs[0].texts.map.keys(), signs, patterns);
+    _ = try write(a, &file.writer, magic, v, items, colors.rows.keys(), recs[0].texts.map.keys(), signs, patterns, &.{});
     try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = out_path, .data = file.written() });
 
     var counts = @as([5]u32, @splat(0));
@@ -633,6 +641,186 @@ pub fn run(io: std.Io, a: Allocator, args: []const [:0]const u8) !void {
         if (it.rot != 0) turned += 1;
     }
     std.debug.print("{s}: {d} bytes, {d} points of {d}\n  {d} areas ({d} points), {d} lines ({d}), {d} patterns ({d}), {d} signs of {d} pictures ({d} turned), {d} texts, {d} colors\n", .{ out_path, file.written().len, points[0] + points[1] + points[2] + points[3] + points[4], recs[0].points_in, counts[0], points[0], counts[1], points[1], counts[2], points[2], counts[3], signs.cells.len, turned, counts[4], colors.rows.count() });
+}
+
+/// Records views of a source. Its signs, patterns, texts, and colors have one
+/// number in all of the views.
+const Pen = struct {
+    source: Source,
+    m: render.resolve.Settings,
+    recs: [3]Recorder,
+    colors: Colors = .{},
+    a: Allocator,
+
+    fn init(io: std.Io, a: Allocator, source: Source, m: render.resolve.Settings, tolerance: f64) !Pen {
+        var pen: Pen = .{ .source = source, .m = m, .recs = undefined, .a = a };
+        for (&pen.recs) |*r| r.* = .{ .a = a, .names = a, .center = .{ 0, 0 }, .px = 1, .tolerance = tolerance };
+        // Row 0 is the ground under the chart: no data.
+        const profile = try render.resolve.Colors.init(a, try bundle.readColorProfile(io, a, ""));
+        var ground: [3]u32 = undefined;
+        for (palettes, &ground) |p, *g| {
+            const rgb = profile.get(p, "NODTA") orelse return error.MissingColorProfile;
+            g.* = vector.packColor(.{ .r = rgb.r, .g = rgb.g, .b = rgb.b, .a = 255 });
+        }
+        _ = try pen.colors.row(a, ground);
+        return pen;
+    }
+
+    /// The items of a view, with their colors as rows. With `.shapes` the texts of
+    /// the view are not in it, and with `.texts` nothing else is.
+    fn items(pen: *Pen, a: Allocator, v: View, what: What) ![]Item {
+        for (&pen.recs, palettes) |*r, p| {
+            r.a = a;
+            r.items = .empty;
+            r.center = world(v.lon, v.lat);
+            r.px = 256 * std.math.exp2(v.zoom);
+            r.what = what;
+            const cb = r.surface();
+            try pen.source.draw(v, p, &pen.m, &cb, what);
+            if (r.failed) |e| return e;
+        }
+        // The same calls came three times, and only their colors differ.
+        const out = pen.recs[0].items.items;
+        for (out, 0..) |*it, i| {
+            var ca: [3]u32 = undefined;
+            var cb: [3]u32 = undefined;
+            for (&pen.recs, 0..) |*r, k| {
+                const o = if (i < r.items.items.len and r.items.items.len == out.len) r.items.items[i] else return error.PalettesDiffer;
+                if (o.style.kind != it.style.kind or o.ref != it.ref or o.pts.len != it.pts.len) return error.PalettesDiffer;
+                ca[k] = if (k == 0) it.style.a else o.style.a;
+                cb[k] = if (k == 0) it.style.b else o.style.b;
+            }
+            if (it.style.kind == .area or it.style.kind == .line or it.style.kind == .text) it.style.a = try pen.colors.row(pen.a, ca);
+            if (it.style.kind == .text) it.style.b = try pen.colors.row(pen.a, cb);
+        }
+        return out;
+    }
+};
+
+const What = enum { all, shapes, texts };
+
+/// The side of a block in pixels: two tiles of tile57 at its zoom.
+const block_px = 512;
+/// The blocks that come from one view. The texts of a view do not cover one
+/// another, so the views are large, with a margin for the texts of the next one.
+const view_blocks = 8;
+const margin_px = 256;
+
+/// The block of a shape, a sign, or a text, from the corner of the view. Each shape
+/// is from one tile and goes a few pixels over its edge, so its middle is in the tile.
+fn blockOf(it: Item, side: f64) ?[2]usize {
+    var lo: [2]f32 = @splat(std.math.inf(f32));
+    var hi: [2]f32 = @splat(-std.math.inf(f32));
+    const figure = [_][2]f32{it.place};
+    const pts: []const [2]f32 = if (it.style.flags & 2 != 0 and it.style.kind != .text) &figure else it.pts;
+    for (pts) |p| for (0..2) |k| {
+        lo[k] = @min(lo[k], p[k]);
+        hi[k] = @max(hi[k], p[k]);
+    };
+    var at: [2]usize = undefined;
+    for (&at, lo, hi) |*q, l, h| {
+        const x = (@as(f64, l) + h) / 2 + side / 2;
+        if (!(x >= 0 and x < side)) return null;
+        q.* = @intFromFloat(x / block_px);
+    }
+    return at;
+}
+
+/// Writes a region as one file: the colors, signs, and patterns one time, and a
+/// block for each square of the ground at each zoom.
+fn region(io: std.Io, a: Allocator, pen: *Pen, box: [4]f64, zooms: [2]u8, ratio: f64, out_path: []const u8) !void {
+    const Row = struct { z: u32, x: u32, y: u32, at: u32, len: u32 };
+    var rows: std.ArrayList(Row) = .empty;
+    var blocks: std.Io.Writer.Allocating = .init(a);
+    var arena = std.heap.ArenaAllocator.init(std.heap.smp_allocator);
+    defer arena.deinit();
+    const nw = world(box[0], box[3]);
+    const se = world(box[2], box[1]);
+    var most: usize = 0;
+    var most_tris: u32 = 0;
+    var z: u8 = zooms[0];
+    while (z <= zooms[1]) : (z += 1) {
+        const n = 256 * std.math.exp2(@as(f64, @floatFromInt(z))) / block_px; // blocks around the world
+        const x0: u32 = @intFromFloat(@floor(nw[0] * n));
+        const y0: u32 = @intFromFloat(@floor(nw[1] * n));
+        const x1: u32 = @intFromFloat(@floor(se[0] * n));
+        const y1: u32 = @intFromFloat(@floor(se[1] * n));
+        var y = y0;
+        while (y <= y1) : (y += view_blocks) {
+            var x = x0;
+            while (x <= x1) : (x += view_blocks) {
+                _ = arena.reset(.retain_capacity);
+                const t = arena.allocator();
+                const c = lonLat((@as(f64, @floatFromInt(x)) + view_blocks / 2) / n, (@as(f64, @floatFromInt(y)) + view_blocks / 2) / n);
+                const side = view_blocks * block_px;
+                var v: View = .{ .lon = c[0], .lat = c[1], .zoom = @floatFromInt(z), .w = side, .h = side, .ratio = ratio };
+                var lists: [view_blocks][view_blocks]std.ArrayList(Item) = @splat(@splat(.empty));
+                for ([_]What{ .shapes, .texts }) |what| {
+                    if (what == .texts) {
+                        v.w += 2 * margin_px;
+                        v.h += 2 * margin_px;
+                    }
+                    for (try pen.items(t, v, what)) |it| {
+                        const at = blockOf(it, side) orelse continue;
+                        if (x + at[0] > x1 or y + at[1] > y1) continue;
+                        try lists[at[1]][at[0]].append(t, it);
+                    }
+                }
+                for (&lists, 0..) |*line, j| for (line, 0..) |*list, i| {
+                    if (list.items.len == 0) continue;
+                    // The points count from the middle of the block.
+                    const mid = [2]f32{ @floatFromInt(block_px / 2 * (2 * @as(i32, @intCast(i)) + 1 - view_blocks)), @floatFromInt(block_px / 2 * (2 * @as(i32, @intCast(j)) + 1 - view_blocks)) };
+                    var texts: Names = .{};
+                    const all = pen.recs[0].texts.map.keys();
+                    for (list.items) |*it| {
+                        const figure = it.style.flags & 2 != 0 and it.style.kind != .text;
+                        if (figure) {
+                            it.place = .{ it.place[0] - mid[0], it.place[1] - mid[1] };
+                        } else {
+                            const pts = try t.alloc([2]f32, it.pts.len);
+                            for (it.pts, pts) |p, *q| q.* = .{ p[0] - mid[0], p[1] - mid[1] };
+                            it.pts = pts;
+                        }
+                        if (it.style.kind == .text) it.ref = try texts.index(t, all[it.ref]);
+                    }
+                    const bx: u32 = x + @as(u32, @intCast(i));
+                    const by: u32 = y + @as(u32, @intCast(j));
+                    const bc = lonLat((@as(f64, @floatFromInt(bx)) + 0.5) / n, (@as(f64, @floatFromInt(by)) + 0.5) / n);
+                    var b: std.Io.Writer.Allocating = .init(t);
+                    const tris = try write(t, &b.writer, magic, .{ .lon = bc[0], .lat = bc[1], .zoom = @floatFromInt(z), .w = block_px, .h = block_px, .ratio = ratio }, list.items, &.{}, texts.map.keys(), no_sheet, no_sheet, &.{});
+                    try rows.append(a, .{ .z = z, .x = bx, .y = by, .at = std.math.cast(u32, blocks.written().len) orelse return error.FileTooLarge, .len = @intCast(b.written().len) });
+                    try blocks.writer.writeAll(b.written());
+                    most = @max(most, b.written().len);
+                    most_tris = @max(most_tris, tris);
+                };
+            }
+        }
+    }
+    if (rows.items.len == 0) return usageErr("no chart in the area at these zooms");
+    std.mem.sort(Row, rows.items, {}, struct {
+        fn less(_: void, l: Row, r: Row) bool {
+            if (l.z != r.z) return l.z < r.z;
+            return if (l.y != r.y) l.y < r.y else l.x < r.x;
+        }
+    }.less);
+    var list: std.Io.Writer.Allocating = .init(a);
+    for (rows.items) |r| for ([_]u32{ r.z, r.x, r.y, r.at, r.len }) |q| try put(&list.writer, q);
+    const signs = try signSheet(io, a, pen.recs[0].signs.map.keys(), ratio);
+    const patterns = try patternSheet(io, a, pen.recs[0].patterns.map.keys(), ratio);
+    var file: std.Io.Writer.Allocating = .init(a);
+    const mid = lonLat((nw[0] + se[0]) / 2, (nw[1] + se[1]) / 2);
+    _ = try write(a, &file.writer, region_magic, .{ .lon = mid[0], .lat = mid[1], .zoom = @floatFromInt(zooms[1]), .w = block_px, .h = block_px, .ratio = ratio }, &.{}, pen.colors.rows.keys(), &.{}, signs, patterns, &.{
+        .{ .name = "LIST", .n = @intCast(rows.items.len), .bytes = list.written() },
+        .{ .name = "BLOK", .n = @intCast(rows.items.len), .bytes = blocks.written() },
+    });
+    try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = out_path, .data = file.written() });
+    std.debug.print("{s}: {d} bytes, {d} blocks, {d} signs, {d} patterns, {d} colors\n  the largest block has {d} bytes, and the most triangles are {d}\n", .{ out_path, file.written().len, rows.items.len, signs.cells.len, patterns.cells.len, pen.colors.rows.count(), most, most_tris });
+}
+
+/// The longitude and the latitude of a place of the world, 0 to 1 from the
+/// north-west corner.
+fn lonLat(x: f64, y: f64) [2]f64 {
+    return .{ (x - 0.5) * 360, std.math.atan(std.math.sinh(std.math.pi * (1 - 2 * y))) * std.math.deg_per_rad };
 }
 
 fn world(lon: f64, lat: f64) [2]f64 {
@@ -670,7 +858,7 @@ test "two rings of one area with another start or end keep the same points" {
 test "the digits of a sounding are one sign, and two soundings are two" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
-    var r: Recorder = .{ .a = arena.allocator(), .center = .{ 0, 0 }, .px = 100, .tolerance = 0 };
+    var r: Recorder = .{ .a = arena.allocator(), .names = arena.allocator(), .center = .{ 0, 0 }, .px = 100, .tolerance = 0 };
     const cb = r.surface();
     const f: vector.CFeature = .{ .cls = "SOUNDG", .scamin = 5000, .display_priority = 0, .display_plane = .under_radar, .display_category = .other, .paint_key = 0 };
     for ([_][]const u8{ "SOUNDS12", "SOUNDS54", "SOUNDS12", "BOYLAT13" }) |n| cb.draw_sprite.?(cb.ctx, &f, n.ptr, n.len, .{ .x = 0.5, .y = 0.25 }, 0, .viewport, 6.614, 1);
@@ -689,9 +877,8 @@ test "the file: the head, the parts, and a run of two lines" {
         .{ .style = style, .scamin = 0, .pts = &.{ .{ 0, 0 }, .{ 1, 1 } }, .rings = &.{2} },
         .{ .style = style, .scamin = 9, .pts = &.{ .{ 2, 2 }, .{ 3, 3 }, .{ 4, 4 } }, .rings = &.{3} },
     };
-    const no_sheet: Sheet = .{ .cells = &.{}, .png = .{ "", "", "" } };
     var w: std.Io.Writer.Allocating = .init(a);
-    try write(a, &w.writer, .{ .lon = 1, .lat = 2, .zoom = 3, .w = 4, .h = 5 }, &items, &.{ .{ 0x112233ff, 0, 0 }, .{ 0, 0, 0 } }, &.{"a\nb"}, no_sheet, no_sheet);
+    _ = try write(a, &w.writer, magic, .{ .lon = 1, .lat = 2, .zoom = 3, .w = 4, .h = 5 }, &items, &.{ .{ 0x112233ff, 0, 0 }, .{ 0, 0, 0 } }, &.{"a\nb"}, no_sheet, no_sheet, &.{});
     const b = w.written();
     try std.testing.expectEqualStrings(magic, b[0..8]);
     const word = struct {
@@ -728,11 +915,10 @@ test "the triangles of a run count the places of the items before" {
         .{ .style = style, .scamin = 0, .pts = &square, .rings = &.{4} },
         .{ .style = style, .scamin = 0, .pts = &holed, .rings = &.{ 4, 4 } },
     };
-    const no_sheet: Sheet = .{ .cells = &.{}, .png = .{ "", "", "" } };
     var w: std.Io.Writer.Allocating = .init(a);
-    try write(a, &w.writer, .{ .lon = 1, .lat = 2, .zoom = 3, .w = 4, .h = 5 }, &items, &.{.{ 1, 2, 3 }}, &.{}, no_sheet, no_sheet);
+    try std.testing.expectEqual(@as(u32, 10), try write(a, &w.writer, magic, .{ .lon = 1, .lat = 2, .zoom = 3, .w = 4, .h = 5 }, &items, &.{.{ 1, 2, 3 }}, &.{}, no_sheet, no_sheet, &.{}));
     const b = w.written();
-    const row = b[48 + 16 * 4 ..][0..16];
+    const row = b[48 + 16 * 3 ..][0..16]; // after PALE, RUNS, and DATA
     try std.testing.expectEqualStrings("TRIA", row[0..4]);
     const t = b[std.mem.readInt(u32, row[8..12], .little)..][0..std.mem.readInt(u32, row[12..16], .little)];
     var head: [3]u32 = undefined;
@@ -753,4 +939,25 @@ test "the triangles of a run count the places of the items before" {
         sums[@intFromBool(i >= 2)] += @abs((p[1][0] - p[0][0]) * (p[2][1] - p[0][1]) - (p[2][0] - p[0][0]) * (p[1][1] - p[0][1])) / 2;
     }
     try std.testing.expectEqual([2]f32{ 16, 12 }, sums);
+}
+
+test "a shape is in the block of its middle, and a figure in the block of its place" {
+    const side = 4 * block_px;
+    const over = [_][2]f32{ .{ -1030, -1030 }, .{ -500, -500 } }; // a few pixels over each edge
+    try std.testing.expectEqual([2]usize{ 0, 0 }, blockOf(.{ .style = .{ .kind = .area }, .scamin = 0, .pts = &over }, side).?);
+    try std.testing.expectEqual([2]usize{ 2, 1 }, blockOf(.{ .style = .{ .kind = .line, .flags = 2 }, .scamin = 0, .pts = &over, .place = .{ 0, -1 } }, side).?);
+    // An italic text has the same bit as a figure.
+    const at = [_][2]f32{.{ 1023, -1024 }};
+    try std.testing.expectEqual([2]usize{ 3, 0 }, blockOf(.{ .style = .{ .kind = .text, .flags = 2 }, .scamin = 0, .pts = &at }, side).?);
+    // The next view has it.
+    const next = [_][2]f32{.{ 1024, 0 }};
+    try std.testing.expect(blockOf(.{ .style = .{ .kind = .sign }, .scamin = 0, .pts = &next }, side) == null);
+}
+
+test "lonLat gives back the place that world took" {
+    for ([_][2]f64{ .{ -76.4767, 38.9763 }, .{ 179.5, -60 }, .{ 0, 0 } }) |p| {
+        const w = world(p[0], p[1]);
+        const q = lonLat(w[0], w[1]);
+        for (p, q) |x, y| try std.testing.expectApproxEqAbs(x, y, 1e-9);
+    }
 }
