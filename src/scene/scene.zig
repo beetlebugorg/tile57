@@ -651,7 +651,9 @@ pub const TileSurface = struct {
             .vg = meta.vg,
             .vg2 = meta.vg2,
             .zone = meta.zone,
-            .scamin = meta.scamin,
+            // The warning lines have their limit in `oscl` alone. Only a scene for
+            // a host has it as a SCAMIN too (replay.metaFromProps).
+            .scamin = if (meta.overscale) null else meta.scamin,
             .oscl = meta.oscl,
             .class = meta.class,
             .s57 = meta.s57_json,
@@ -4412,7 +4414,7 @@ test "endScene v3: ls_style lines split into per-style source-layers" {
     try std.testing.expect(have_lines and have_cbl and have_ach);
 }
 
-test "walkTile keeps the display zoom of SCAMIN at the latitude of the tile" {
+test "walkTile keeps the display zooms of SCAMIN and of the warning lines at the latitude of the tile" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
@@ -4425,11 +4427,23 @@ test "walkTile keeps the display zoom of SCAMIN at the latitude of the tile" {
     var place = [_]mvt.Point{.{ .x = 2000, .y = 2000 }};
     var parts = [_][]mvt.Point{&place};
     var points = [_]mvt.DecodedFeature{.{ .geom_type = .point, .parts = &parts, .properties = &props }};
-    const layers = [_]mvt.DecodedLayer{.{ .name = "point_symbols", .extent = tile.EXTENT, .features = &points }};
+    // The warning lines of a chart of 1:45,000 begin at two times its scale.
+    var warning = [_]mvt.Prop{
+        .{ .key = "class", .value = .{ .string = "M_COVR" } },
+        .{ .key = "pattern_name", .value = .{ .string = "OVERSC01" } },
+        .{ .key = "oscl", .value = .{ .int = 22500 } },
+    };
+    var square = [_]mvt.Point{ .{ .x = 0, .y = 0 }, .{ .x = 4096, .y = 0 }, .{ .x = 4096, .y = 4096 }, .{ .x = 0, .y = 4096 } };
+    var rings = [_][]mvt.Point{&square};
+    var areas = [_]mvt.DecodedFeature{.{ .geom_type = .polygon, .parts = &rings, .properties = &warning }};
+    const layers = [_]mvt.DecodedLayer{
+        .{ .name = "point_symbols", .extent = tile.EXTENT, .features = &points },
+        .{ .name = "area_patterns", .extent = tile.EXTENT, .features = &areas },
+    };
 
     // Row 4757 of zoom 14 is at 60° N, and row 11626 is at 60° S. There a tile
-    // shows the ground at twice the scale of the equator, so the object shows
-    // one zoom earlier.
+    // shows the ground at twice the scale of the equator, so the object and
+    // the lines show one zoom earlier.
     const z: u8 = 14;
     for ([_]struct { y: u32, lat: f64 }{ .{ .y = 4757, .lat = 60 }, .{ .y = 11626, .lat = -60 } }) |c| {
         const tb = tile.tileBoundsLonLat(z, 8192, c.y);
@@ -4437,14 +4451,20 @@ test "walkTile keeps the display zoom of SCAMIN at the latitude of the tile" {
         try std.testing.expectApproxEqAbs(c.lat, lat, 0.05);
 
         const bytes = try walkTile(a, a, &layers, .mlt, z, 8192, c.y, 512);
-        var seen = false;
+        var seen: struct { vz: bool = false, oz: bool = false } = .{};
         for (try @import("tiles").mlt.decode(a, bytes)) |l| for (l.features) |f| {
+            if (propNum(f.properties, "oz")) |oz| {
+                try std.testing.expectApproxEqAbs(style.scaminDisplayZoom(22500, lat), oz, 1e-4);
+                try std.testing.expectApproxEqAbs(style.scaminDisplayZoom(22500, 0) - 1, oz, 0.01);
+                try std.testing.expect(propNum(f.properties, "vz") == null and propNum(f.properties, "scamin") == null);
+                seen.oz = true;
+            }
             const vz = propNum(f.properties, "vz") orelse continue;
             try std.testing.expectApproxEqAbs(style.scaminDisplayZoom(45000, lat), vz, 1e-4);
             try std.testing.expectApproxEqAbs(style.scaminDisplayZoom(45000, 0) - 1, vz, 0.01);
-            seen = true;
+            seen.vz = true;
         };
-        try std.testing.expect(seen);
+        try std.testing.expect(seen.vz and seen.oz);
     }
 }
 
