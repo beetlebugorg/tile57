@@ -62,6 +62,10 @@ command {tile57 png} {
     option --two-shades { summary {Fills the water with two shades in place of four.} }
     option --shallow-pattern { summary {Draws the pattern `DIAMOND1` on water that is not deeper than the safety contour.} }
     option --feet { summary {Shows depths in feet.} }
+    option --date {
+        synopsis {--date YYYYMMDD}
+        summary {The day of the display. The objects outside their dates hide, such as a buoy of the summer in January. Without it each object shows.}
+    }
     option --language {
         synopsis {--language CODE}
         summary {The preferred language of names, as an ISO 639-2 code.}
@@ -152,6 +156,10 @@ command {tile57 ascii} {
     option --ansi { summary {Adds the 256 colors of xterm.} }
     option --tui { summary {Opens an interactive view: pan and zoom with the keys.} }
     option --kitty { summary {Draws the S-52 pixels with the graphics protocol of kitty, on a terminal that has it, such as Ghostty or Kitty.} }
+    option --date {
+        synopsis {--date YYYYMMDD}
+        summary {The day of the display. The objects outside their dates hide, such as a buoy of the summer in January. Without it each object shows.}
+    }
     option --language {
         synopsis {--language CODE}
         summary {The preferred language of names, as an ISO 639-2 code.}

@@ -28,6 +28,7 @@ const Recorder = struct {
     a: std.mem.Allocator,
     m: *const Settings,
     zoom: f64,
+    lat: f64 = 0,
     rules: bool,
     cur: rs.FeatureMeta = .{},
     safety: ?f64 = null, // the depth contour that stands for the safety contour
@@ -51,7 +52,7 @@ const Recorder = struct {
         return @ptrCast(@alignCast(ctx));
     }
     fn mark(self: *Recorder, symbol: ?[]const u8, comptime fmt: []const u8, args: anytype) rs.Error!void {
-        if (!render.resolve.visible(&self.cur, symbol, .at(self.zoom, 0), self.m)) return;
+        if (!render.resolve.visible(&self.cur, symbol, .at(self.zoom, self.lat), self.m)) return;
         try self.marks.append(self.a, try std.fmt.allocPrint(self.a, "{s} " ++ fmt, .{self.cur.class} ++ args));
     }
 
@@ -257,6 +258,44 @@ test "a baked tile has each mark of the rules, for settings near the depths of t
         std.debug.print("{s}: {d} marks, no difference\n", .{ path, marks });
     }
     try std.testing.expect(!failed);
+}
+
+test "a picture and a composed tile show the same objects in each season" {
+    portray.setQuiet(true);
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var cell = try s57.parseCell(std.testing.allocator, @embedFile("sample_chart"));
+    defer cell.deinit();
+    const bake = try portray.portrayCellVariants(a, &cell, "");
+    const streams = try portray.portrayCellWith(a, &cell, "", .{});
+    // The seasonal buoys south of the harbor of Annapolis
+    const z = 14;
+    const x = 4711;
+    const y = 6263;
+    const lat = 38.95; // the buoys show from 1:29,999, and not at this zoom on the equator
+    const bytes = try scene.encodeTile(a, a, &.{.{
+        .cell = &cell,
+        .portrayal = bake.base,
+        .portrayal_plain = bake.plain,
+        .portrayal_simplified = bake.simplified,
+        .portrayal_lights = bake.lights,
+        .dangers = bake.dangers,
+    }}, z, x, y, .mlt, false);
+    const composed = try tiles.mlt.decode(a, try scene.walkTile(a, a, try tiles.mlt.decode(a, bytes), .mlt, z, x, y, 512));
+    var counts: [3]usize = undefined;
+    for ([_][]const u8{ "", "20260715", "20260115" }, &counts) |day, *count| {
+        const m = Settings{ .date_view = day };
+        var rules = Recorder{ .a = a, .m = &m, .zoom = z, .lat = lat, .rules = true };
+        try scene.appendTile(rules.surface(), a, &.{.{ .cell = &cell, .portrayal = streams }}, z, x, y, false);
+        var tile = Recorder{ .a = a, .m = &m, .zoom = z, .lat = lat, .rules = false };
+        try scene.replayTile(a, tile.surface(), composed);
+        try std.testing.expectEqual(0, differences(rules.sorted(), tile.sorted()));
+        count.* = rules.marks.items.len;
+    }
+    // Control: the buoys show in summer and with no date, and not in winter.
+    try std.testing.expectEqual(counts[0], counts[1]);
+    try std.testing.expect(counts[2] + 5 <= counts[1]);
 }
 
 /// The properties of a feature as one text. The display zooms are not in it: the

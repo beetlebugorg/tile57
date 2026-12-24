@@ -50,6 +50,7 @@ pub const diff = @import("maplibre.zig").diff;
 /// that encode those settings as MapLibre expressions. maplibre.zig calls these
 /// for the mariner-driven parts of the style.
 pub const mariner = @import("mariner.zig");
+pub const dates = @import("dates.zig");
 
 // ---- colortables.json ----------------------------------------------------
 
@@ -485,5 +486,6 @@ test "linestylesJson: dash pattern + placed symbols, sorted ids, skips no-interv
 
 test {
     _ = mariner;
+    _ = dates;
     _ = @import("maplibre.zig"); // run the style.json builder tests too
 }

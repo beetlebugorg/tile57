@@ -2532,6 +2532,7 @@ fn marinerFromC(cm: *const CMariner) mariner.Settings {
         .date_dependent = cm.date_dependent,
         .highlight_date_dependent = cm.highlight_date_dependent,
         .date_view = dateViewSlice(&cm.date_view),
+        .today = if (std.mem.eql(u8, dateViewSlice(&cm.date_view), "today")) style.dates.dayOf(@intCast(time(null))) else 0,
         .ignore_scamin = cm.ignore_scamin,
         .scamin_filter_gate = cm.scamin_filter_gate,
         .show_soundings = soundingsOf(cm.soundings),

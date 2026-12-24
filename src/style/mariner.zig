@@ -15,6 +15,7 @@
 //! order so the output is byte-stable across builds.
 
 const std = @import("std");
+const dates = @import("dates.zig");
 
 const Value = std.json.Value;
 const Array = std.json.Array;
@@ -137,6 +138,9 @@ pub const Settings = struct {
     // stays, so the mark is on by default.
     highlight_date_dependent: bool = true,
     date_view: []const u8 = "", // "YYYYMMDD", "today" (the clock of the host), or "" (no viewing date)
+    /// The day of the host as YYYYMMDD, for a picture with a date_view of "today".
+    /// A style takes the clock itself. 0 is not known, and hides nothing.
+    today: u32 = 0,
 
     // -- SCAMIN gating override (host ?ignoreScamin debug toggle) — NOT an S-52
     // display setting; a render-time transport flag the C ABI carries through to
@@ -810,7 +814,8 @@ fn groupOn(b: B, prop: []const u8, off: []const i32) !Value {
     });
 }
 
-// Date-dependent display (S-52 §10.4.1.1). `today` is "YYYYMMDD".
+// Date-dependent display (S-52 §10.4.1.1): dates.Range.holds as an expression.
+// `today` is "YYYYMMDD".
 pub fn dateFilter(b: B, today_str: []const u8) !Value {
     const mmdd = if (today_str.len >= 8) today_str[4..] else today_str;
     const T = try b.arr(&.{
@@ -859,24 +864,15 @@ pub fn dateFilter(b: B, today_str: []const u8) !Value {
     });
 }
 
-// The viewing date "YYYYMMDD" of the mariner, or null with none set. "today" is
-// `now_unix` (Unix epoch seconds, supplied by the host) as a UTC calendar date.
-// A text that is no date is no viewing date: it must not hide an object.
-pub fn viewingDate(b: B, m: *const Settings, now_unix: i64) !?[]const u8 {
-    if (m.date_view.len == 8) {
-        var digits = true;
-        for (m.date_view) |c| digits = digits and (c >= '0' and c <= '9');
-        if (digits) return m.date_view;
-    }
-    if (!std.mem.eql(u8, m.date_view, "today")) return null;
-    // C++ uses localtime; Zig keeps wall-clock behind Io and this module is
-    // pure, so the host injects the epoch seconds and this renders them as UTC. A
-    // date-boundary day off at worst, only when the mariner hasn't pinned a date.
-    const secs: u64 = @intCast(@max(now_unix, 0));
-    const eday = (std.time.epoch.EpochSeconds{ .secs = secs }).getEpochDay();
-    const yd = eday.calculateYearDay();
-    const md = yd.calculateMonthDay();
-    return try std.fmt.allocPrint(b.a, "{d:0>4}{d:0>2}{d:0>2}", .{ yd.year, md.month.numeric(), @as(u32, md.day_index) + 1 });
+/// The viewing date of the mariner as YYYYMMDD, or null when no object hides by
+/// its dates. `today` is the day of the host, for a date_view of "today". A text
+/// that is no date is no viewing date: it must not hide an object.
+pub fn viewingDay(m: *const Settings, today: u32) ?u32 {
+    if (!m.date_dependent) return null;
+    if (std.mem.eql(u8, m.date_view, "today")) return if (today > 0) today else null;
+    if (m.date_view.len != 8) return null;
+    for (m.date_view) |c| if (!std.ascii.isDigit(c)) return null;
+    return std.fmt.parseInt(u32, m.date_view, 10) catch null;
 }
 
 // The S-52 display filters AND-ed onto EVERY source:"chart" layer (category +
@@ -909,8 +905,8 @@ pub fn commonChartFilters(a: std.mem.Allocator, m: *const Settings, enabled_band
         try clauses.append(try b.arr(&.{ b.s("!="), try b.coalesce(try b.get("symbol_name"), b.s("")), b.s("INFORM01") }));
     if (!m.highlight_date_dependent)
         try clauses.append(try b.arr(&.{ b.s("!="), try b.coalesce(try b.get("symbol_name"), b.s("")), b.s("CHDATD01") }));
-    if (m.date_dependent)
-        if (try viewingDate(b, m, now_unix)) |date| try clauses.append(try dateFilter(b, date));
+    if (viewingDay(m, dates.dayOf(now_unix))) |day|
+        try clauses.append(try dateFilter(b, try std.fmt.allocPrint(a, "{d:0>8}", .{day})));
     // The engine twin is resolve.metaObjectVisible.
     if (!m.show_meta_bounds)
         try clauses.append(try b.arr(&.{

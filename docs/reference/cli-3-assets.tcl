@@ -38,7 +38,7 @@ command {tile57 style} {
 
         The background layer has the color for no data (`NODTA`), so ground with no depth area and no land shows gray.
 
-        The mariner flags are the flags of `tile57 render`: `--palette`, `--safety`, `--safety-depth`, `--shallow`, `--deep`, `--two-shades`, `--shallow-pattern`, `--feet`, `--language`, `--no-names`, `--no-light-text`, `--no-other-text`, `--no-other`, `--soundings`, `--no-soundings`, `--plain`, `--simplified`, `--shallow-dangers`, `--full-sectors`, and `--official-text`. With one or more of them, the style shows the display of those settings, and the other settings take their defaults. With none, the style is the template, and a client sets the display. `--palette` is the same as `--scheme`.
+        The mariner flags are the flags of `tile57 render`: `--palette`, `--safety`, `--safety-depth`, `--shallow`, `--deep`, `--two-shades`, `--shallow-pattern`, `--feet`, `--date`, `--language`, `--no-names`, `--no-light-text`, `--no-other-text`, `--no-other`, `--soundings`, `--no-soundings`, `--plain`, `--simplified`, `--shallow-dangers`, `--full-sectors`, and `--official-text`. With one or more of them, the style shows the display of those settings, and the other settings take their defaults. With none, the style is the template, and a client sets the display. `--palette` is the same as `--scheme`.
     }
     argument CATALOG { summary {A folder of an S-101 Portrayal Catalogue.} }
     option -o {
@@ -100,6 +100,10 @@ command {tile57 style} {
     option --two-shades { summary {Fills the water with two shades in place of four.} }
     option --shallow-pattern { summary {Draws the pattern `DIAMOND1` on water that is not deeper than the safety contour.} }
     option --feet { summary {Shows depths in feet.} }
+    option --date {
+        synopsis {--date YYYYMMDD}
+        summary {The day of the display. The objects outside their dates hide, such as a buoy of the summer in January. Without it each object shows.}
+    }
     option --language {
         synopsis {--language CODE}
         summary {The preferred language of names, as an ISO 639-2 code.}
