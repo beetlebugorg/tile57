@@ -453,6 +453,15 @@ pub fn peekMeta(bytes: []const u8) ?s57.CellMeta {
     return s57.peekMeta(gpa, bytes);
 }
 
+/// peekMeta of an S-101 chart that is parsed already. Null when the peek must
+/// read the bytes: it reads the base alone, and not the updates. The peek of an
+/// S-57 chart is cheap.
+fn openedMeta(kept: ?*?source.Opened, in: ChartInput) ?s57.CellMeta {
+    const o = (kept orelse return null).* orelse return null;
+    if (o.adapted == null or in.updates.len > 0) return null;
+    return .{ .cscl = o.cell.params.cscl, .bounds = o.cell.bounds() };
+}
+
 /// The inventory row for one cell, whichever format it is in.
 ///
 /// s57.peekCellInfo reads an S-57 DSID. An S-101 DSID holds different subfields
@@ -779,7 +788,8 @@ fn bakeCellFilesOpts(cf: *const CellFiles, cell_name: []const u8, rules_dir: ?[]
     // has already warmed up before spawning workers, so this is a no-op there (and race-free).
     warmup();
 
-    // Capture coverage for the embedded sidecar (one cheap parse). The stem is the
+    // Capture coverage for the embedded sidecar. The bake below goes on with the
+    // same parsed cell (Sidecar.opened). The stem is the
     // ownership tie-break name — matches the coverage loader.
     var cov_arena = std.heap.ArenaAllocator.init(gpa);
     defer cov_arena.deinit();
@@ -790,8 +800,9 @@ fn bakeCellFilesOpts(cf: *const CellFiles, cell_name: []const u8, rules_dir: ?[]
     // "source cell" badge — pass it into the tile bake below (bakeArchive borrows
     // it for cell.name), or every feature's `cell` prop bakes empty.
     const stem = std.fs.path.stem(std.fs.path.basename(cell_name));
-    var opened = try source.open(gpa, cf.*);
-    defer opened.cell.deinit();
+    var kept: ?source.Opened = try source.open(gpa, cf.*);
+    defer if (kept) |*o| o.cell.deinit();
+    const opened = &kept.?;
     noteReport(opened.report, stem);
     const cscl = opened.cell.params.cscl;
     const band: u8 = @backingInt(bake_enc.bandOf(cscl));
@@ -800,6 +811,7 @@ fn bakeCellFilesOpts(cf: *const CellFiles, cell_name: []const u8, rules_dir: ?[]
         .coverage = scene.coverage.encodeJson(cov_arena.allocator(), cc) catch null,
         .source = try opened.report.json(cov_arena.allocator()),
         .cancelled = opened.cell.cancelled,
+        .opened = &kept,
     };
 
     // The cell's band window, plus the extend_min fill DOWN to z0: sub-band tiles
@@ -4393,7 +4405,13 @@ fn scanLanguageArray(json: []const u8, out: *std.ArrayList([]const u8)) void {
 
 // ---- ENC_ROOT bake -------------------------------------------------------
 
-const BakeSource = struct { base: []const u8, updates: []const []const u8, name: []const u8 = "" };
+const BakeSource = struct {
+    base: []const u8,
+    updates: []const []const u8,
+    name: []const u8 = "",
+    /// Sidecar.opened
+    opened: ?*?source.Opened = null,
+};
 
 const BakeWork = struct {
     sources: []const BakeSource,
@@ -4402,13 +4420,22 @@ const BakeWork = struct {
     rules_dir: []const u8,
     build_geo: bool,
 
+    /// The parsed cell, which the caller owns.
+    fn open(src: BakeSource) !source.Opened {
+        if (src.opened) |kept| if (kept.*) |o| {
+            kept.* = null;
+            return o;
+        };
+        const files = try source.Files.fromBytes(gpa, src.name, src.base, src.updates);
+        defer gpa.free(files.updates);
+        return source.open(gpa, files);
+    }
+
     fn run(uptr: *anyopaque, i: usize, scratch: std.mem.Allocator) void {
         _ = scratch; // owns persistent backends via its own arenas / `gpa`
         const c: *BakeWork = @ptrCast(@alignCast(uptr));
         const src = c.sources[i];
-        const files = source.Files.fromBytes(gpa, src.name, src.base, src.updates) catch return;
-        defer gpa.free(files.updates);
-        const loaded = source.open(gpa, files) catch return;
+        const loaded = open(src) catch return;
         var cell = loaded.cell;
         cell.name = src.name; // pick-report badge (borrowed for the bake call)
         const b = cell.bounds() orelse {
@@ -4508,6 +4535,8 @@ const Sidecar = struct {
     /// The producer withdrew the chart. Its archive is written also when it has no
     /// tile, so that it takes the place of the archive of an earlier bake.
     cancelled: bool = false,
+    /// The one chart, parsed already. The bake takes it and leaves null.
+    opened: ?*?source.Opened = null,
 };
 
 // bakeArchive with the feature links (BakeOptions.feature_links).
@@ -4539,7 +4568,7 @@ fn bakeArchiveOpts(
     const cbboxes = gpa.alloc([4]f64, cells_in.len) catch return error.BakeFailed;
     defer gpa.free(cbboxes);
     for (cells_in, 0..) |in, i| {
-        const m = peekMeta(in.base);
+        const m = openedMeta(side.opened, in) orelse peekMeta(in.base);
         const band = bake_enc.bandOf(if (m) |mm| mm.cscl else 0);
         cbands[i] = band;
         cbboxes[i] = if (m) |mm| (mm.bounds orelse .{ 1e9, 1e9, -1e9, -1e9 }) else .{ 1e9, 1e9, -1e9, -1e9 };
@@ -4650,7 +4679,7 @@ fn bakeArchiveOpts(
         for (idxs) |i| {
             const in = cells_in[i];
             const ups = gpa.dupe([]const u8, in.updates) catch &.{};
-            sources.appendAssumeCapacity(.{ .base = in.base, .updates = ups, .name = in.name });
+            sources.appendAssumeCapacity(.{ .base = in.base, .updates = ups, .name = in.name, .opened = side.opened });
         }
 
         const outs = gpa.alloc(?bake_enc.Backend, sources.items.len) catch continue;
