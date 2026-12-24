@@ -96,7 +96,7 @@ fn bakeOne(io: std.Io, job: *Job, i: usize) void {
     defer a.free(kap);
     const baked = raster.bakebsb.bakeBytes(a, kap, stem) catch return;
     defer a.free(baked.bytes);
-    std.Io.Dir.cwd().writeFile(io, .{ .sub_path = job.out[i], .data = baked.bytes }) catch return;
+    zipsrc.writeWhole(io, job.out[i], baked.bytes) catch return;
     job.ok[i] = true;
 }
 
