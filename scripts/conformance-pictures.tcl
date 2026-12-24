@@ -367,7 +367,7 @@ set setup "The fault is in the test program, so there is no wrong chart to show.
 bare line-mark "The sign of a danger on a line is not in its middle" \
     {"the sign of a danger on a line is at a corner or at the end of the line. It must be at the middle."} "The sign stands at a corner or at the end of the line. The line itself is right."
 bare scale-switch "Buoys and depth numbers stay hidden with the smallest scale off" \
-    {"an object that is no danger stays hidden at small scales when the mariner turns off the smallest scale of the objects. Wrecks, rocks, and obstructions show."} "The tiles far below the scale of a chart have no buoy and no depth number that its smallest scale hides there. The dangers are in each tile."
+    {"an object such as a buoy stays hidden at small scales when the mariner turns off the smallest scale of the objects. Wrecks, rocks, and obstructions show."} "The tiles far below the scale of a chart have no buoy and no depth number that its smallest scale hides there. The dangers are in each tile."
 bare native-empty "A program in Tcl gets an empty chart" \
     {"the Tcl package opens a chart of the new specification as an empty chart, with no message. The program tile57 draws it."} "The program shows no chart and no message, and only for charts of the new specification."
 bare no-updates "A program in Tcl gets a chart without its updates" \

@@ -634,7 +634,7 @@ proc page::pages {dir} {
     set k [Get $t apart 0]
     dict set p apart [expr {$k ? "<p>[num $k] more tests of the IHO are for the full display system of a ship: its routes, its radar, or the buttons of its screen. No chart engine can run them, so <a href=\"[query result apart]\">they stand apart</a> and are not in the count.</p>" : ""}]
     set w [Get $run waiting]
-    dict set p waiting [expr {$w eq "" ? "" : "<p><b>[many [dict get $w checks] {newer check is} {newer checks are}] not on these pages yet, and [num [dict get $w fail]] of them [expr {[dict get $w fail] == 1 ? "fails" : "fail"}].</b> The next run adds them, each failure with its reason.</p>"}]
+    dict set p waiting [expr {$w eq "" ? "" : "<p><b>[many [dict get $w checks] {newer check is} {newer checks are}] not on these pages yet, and [num [dict get $w fail]] of them [expr {[dict get $w fail] == 1 ? "fails" : "fail"}].</b></p>"}]
     dict set p run "Run of [day [dict get $run date]] with tile57 commit <a href=\"https://github.com/beetlebugorg/tile57/commit/$sha\"><code>[string range $sha 0 9]</code></a> and the test suite at commit <code>[string range [dict get $run suite commit] 0 9]</code>."
     dict set p totalbar [bar $t]
     dict set p totals [counts $t]
