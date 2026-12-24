@@ -69,8 +69,10 @@ pub const Dash = enum {
 /// `.point`: at a feature anchor (node / centroid); rotation is the rule's.
 /// `.line`: tessellated along a complex-linestyle curve; rotation follows the
 /// line tangent and is inherently chart-relative (rot_north is always true).
-/// Surfaces may treat the two differently (collision/declutter, serialization).
-pub const SymbolPlacement = enum { point, line };
+/// `.area`: one of the signs of an area pattern; it keeps the priority of the
+/// area, also in a danger, so that it never covers a depth number.
+/// Surfaces may treat them differently (collision/declutter, serialization).
+pub const SymbolPlacement = enum { point, line, area };
 
 /// Depth range (metres) for fillArea on DEPARE / DRGARE features.
 /// Null when the area is not a depth area.
