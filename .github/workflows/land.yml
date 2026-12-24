@@ -20,7 +20,7 @@ name: Land
 #   that passes. It pushes no commit and writes no comment: it writes the
 #   result of each branch for the next job.
 # - publish, with rights: tools/land.tcl -publish believes only the
-#   states of the checks. It fetches the tip itself, makes the rebase
+#   states of the checks. It fetches the tip itself, makes the merge
 #   itself, and pushes only when the tip is the tip of land/NAME and not
 #   in tools/land-hold.txt, main is still the base, and the tree is the
 #   checked tree. It writes the comments, and records a failure in the

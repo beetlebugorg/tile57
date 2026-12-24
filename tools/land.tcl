@@ -48,9 +48,10 @@
 #    than the limit, and only when no other run (real or dry) is live. A dry run waits while the lock prune.lock is held. It works in its own worktree tile57-dry-NAME,
 #    where NAME is the branch. A second dry run of the same branch waits
 #    for the lock GITDIR/tile57-land/dry-NAME.lock.
-# 2. Fetch main (and the branch land/NAME), and rebase the commits on
-#    origin/main in the temp worktree tile57-land. A conflict or a merge
-#    commit stops the land. The submodules of vendor/ come from the
+# 2. Fetch main (and the branch land/NAME), and merge the branch into
+#    origin/main in the temp worktree tile57-land. A conflict stops the
+#    land. No commit of the branch changes, so each keeps the signature of
+#    its author (Jeremy, 2026-12-23). The submodules of vendor/ come from the
 #    common git folder.
 # 3. Find the areas of the changed files (the table areas below), and
 #    run the checks of each area, in the order of the table checks. fmt
@@ -71,7 +72,10 @@
 #    state infra, and infra never counts as "fails on main too", on the
 #    branch and on main.
 # 5. Fetch main again. When main moved during the checks, go back to
-#    step 2 (at most -tries times). Then push to main with a fast-forward.
+#    step 2 (at most -tries times). Then GitHub makes the same merge and
+#    signs it, on a branch lander/N of its own (land::merged). It comes to
+#    main with a fast-forward only when its tree is the tree of the checks,
+#    and when each commit of the branch has a valid signature.
 # 6. For each issue that a commit names ("Closes #N", "Fixes #N",
 #    "Resolves #N", "Refs #N", "Part of #N"), comment "Landed in SHA"
 #    with the checks and their times. "Closes #N" closes the issue.
@@ -488,7 +492,7 @@ proc land::resolve {ref} {
     dict create ref $ref branch $branch commit $commit
 }
 
-# Makes the worktree at the commit of the item, rebased on origin/main.
+# Makes the worktree at origin/main with the items merged into it.
 # Gives the commit of main. A failure gives an error with the code LAND.
 proc land::prepare {wt items {submodules 1}} {
     git fetch -q origin +refs/heads/main:refs/remotes/origin/main
@@ -496,27 +500,83 @@ proc land::prepare {wt items {submodules 1}} {
     if {[file exists $wt]} {catch {git worktree remove --force $wt}; file delete -force $wt}
     git worktree prune
     git worktree add -q --detach $wt $main
-    # The items in order, each rebased on the one before: a stack. An
+    # The items in order, each merged on the one before: a stack. These
+    # merges are only for the checks, and no main ever gets them. An
     # error has the code {LAND INDEX}, the index of the item.
     set i 0
     foreach item $items {
         set commit [dict get $item commit]
-        set base [git merge-base $commit $main]
-        if {[git rev-list --merges $base..$commit] ne ""} {
-            return -code error -errorcode [list LAND $i] "the branch has a merge commit: rebase it"
-        }
         if {[git rev-list $main..$commit] eq ""} {
             return -code error -errorcode [list LAND $i] "the branch has no commit that main does not have"
         }
-        if {[catch {exec -ignorestderr git -C $wt -c rerere.enabled=false rebase -q --onto HEAD $base $commit}]} {
+        if {[catch {exec -ignorestderr git -C $wt -c rerere.enabled=false -c commit.gpgsign=false -c core.hooksPath=/dev/null merge -q --no-ff -m [mergeWords $item] $commit >@ stderr}]} {
             set left [exec git -C $wt diff --name-only --diff-filter=U]
-            catch {exec git -C $wt rebase --abort}
-            return -code error -errorcode [list LAND $i] "the branch does not rebase on main: a conflict in [join [split $left \n] {, }]"
+            catch {exec git -C $wt merge --abort}
+            return -code error -errorcode [list LAND $i] "the branch does not merge with main: a conflict in [join [split $left \n] {, }]. Merge main into the branch, sign that merge, and push it again"
         }
         incr i
     }
     if {$submodules && [fake] eq ""} {exec -ignorestderr git -C $wt submodule update -q --init --recursive}
     return $main
+}
+
+# The message of the merge of an item: its branch and its last subject.
+proc land::mergeWords {item} {
+    set commit [dict get $item commit]
+    set name [regsub {^land/} [expr {[dict get $item branch] eq "" ? [dict get $item ref] : [dict get $item branch]}] ""]
+    return "Merge $name: [git log -1 --format=%s $commit]"
+}
+
+# The commits base..commit with no valid signature, as {SHA WHY}. GitHub checks
+# the signature. The committer must be the account of the owner, as each agent
+# signs with a key of that account: the author is free text. No answer of
+# GitHub counts as no signature.
+proc land::unsigned {base commit} {
+    variable repo
+    if {[fake] ne ""} {
+        if {![info exists ::env(TILE57_LAND_FAKE_UNSIGNED)]} return
+        return [lmap c [split [git rev-list $base..$commit] \n] {if {[git log -1 --format=%s $c] ni $::env(TILE57_LAND_FAKE_UNSIGNED)} continue; list $c unsigned}]
+    }
+    set out {}
+    foreach c [split [git rev-list $base..$commit] \n] {
+        if {[catch {exec gh api repos/$repo/commits/$c --jq {[.commit.verification.verified, .commit.verification.reason, (.committer.login // "")] | @tsv}} got]} {
+            lappend out [list $c "GitHub gives no answer"]; continue
+        }
+        lassign [split $got \t] good why who
+        if {$good ne "true"} {lappend out [list $c $why]} elseif {$who ni {beetlebugorg web-flow}} {lappend out [list $c "signed by $who"]}
+    }
+    return $out
+}
+proc land::unsignedWords {list} {
+    return "a commit has no valid signature: [join [lmap u $list {string cat [string range [lindex $u 0] 0 9] " (" [lindex $u 1] ")"}] {, }]. Its author signs it (./sign setup NAME FOLDER in agent-identity, then git commit --amend or git rebase --exec), and pushes the branch again"
+}
+
+# Lets GitHub merge the ITEMS into BASE, one after the other, and gives the
+# last merge. GitHub signs it, so the lander has no key. WT has the merges
+# that the checks saw. An error says what is wrong, and main does not change.
+proc land::merged {wt items base} {
+    variable repo
+    if {[fake] ne ""} {return [exec git -C $wt rev-parse HEAD]}
+    set q lander/[clock milliseconds]-[pid]
+    exec gh api -X POST repos/$repo/git/refs -f ref=refs/heads/$q -f sha=$base --jq .object.sha
+    try {
+        set at $base
+        foreach item $items {
+            set commit [dict get $item commit]
+            set sha [exec gh api -X POST repos/$repo/merges -f base=$q -f head=$commit -f commit_message=[mergeWords $item] --jq .sha]
+            if {![regexp {^[0-9a-f]{40}$} $sha]} {error "GitHub made no merge of [string range $commit 0 9]"}
+            git fetch -q origin $sha
+            # Only a merge of these two, in this order: the first parents are
+            # the list of the lands.
+            if {[git log -1 --format=%P $sha] ne "$at $commit"} {error "the merge [string range $sha 0 9] has other parents"}
+            if {[exec gh api repos/$repo/commits/$sha --jq .commit.verification.verified] ne "true"} {error "the merge [string range $sha 0 9] has no valid signature"}
+            set at $sha
+        }
+        if {[git rev-parse $at^{tree}] ne [exec git -C $wt rev-parse HEAD^{tree}]} {error "the merge of GitHub has another tree than the checks saw"}
+        return $at
+    } finally {
+        catch {exec gh api -X DELETE repos/$repo/git/refs/heads/$q}
+    }
 }
 
 # The seconds with no CPU time that stop a check (TILE57_LAND_IDLE,
@@ -892,8 +952,9 @@ proc land::repair {name} {string match land/fix-* $name}
 # The publish job of the workflow Land: it has the rights, and runs no
 # code of a branch. For each result of the check job in DIR it believes
 # only the states of the checks: it fetches the tip itself, makes the
-# rebase itself, and pushes only when the tip is the tip of land/NAME and
-# not held, main is still the base, and the tree is the checked tree. A
+# merge itself, and pushes only when the tip is the tip of land/NAME and
+# not held, main is still the base, each commit has a valid signature, and
+# the tree is the checked tree. A
 # failure gets its comment and goes into the file failed.
 proc land::publish {dir} {
     variable checks
@@ -961,14 +1022,26 @@ proc land::publish {dir} {
             set bad [lmap r $rows {if {[lindex $r 1] ne "fail" || [lindex $r 0] in $onMain} continue; lindex $r 0}]
             if {[llength $bad] || ![llength $rows]} {puts "land: $name: the rows do not pass"; continue}
             set wt [file join [workRoot] tile57-publish]
-            if {[catch {prepare $wt $items 0} at] || $at ne $base} {puts "land: $name: the rebase failed"; continue}
-            set sha [exec git -C $wt rev-parse HEAD]
+            if {[catch {prepare $wt $items 0} at] || $at ne $base} {puts "land: $name: the merge failed"; continue}
             if {[exec git -C $wt rev-parse HEAD^{tree}] ne $tree} {
                 puts "land: $name: the tree differs from the checked tree"
                 catch {git worktree remove --force $wt}
                 continue
             }
-            if {[catch {exec -ignorestderr git -C $wt push -q origin HEAD:refs/heads/main} err]} {
+            set odd [concat {*}[lmap it $items {unsigned $base [dict get $it commit]}]]
+            if {[llength $odd]} {
+                catch {git worktree remove --force $wt}
+                set why [unsignedWords $odd]
+                foreach it $items {
+                    set c [dict get $it commit]
+                    if {![llength [unsigned $base $c]]} continue
+                    tell $state [issues $base $c] "The land of `[dict get $it branch]` ([string range $c 0 9]) failed: $why." 0
+                    set ch [open [file join $state failed] a]; puts $ch $c; close $ch
+                }
+                puts "land: $name: $why"
+                continue
+            }
+            if {[catch {set sha [merged $wt $items $base]; exec -ignorestderr git -C $wt push -q origin $sha:refs/heads/main} err]} {
                 puts "land: the push failed: $err"
                 catch {git worktree remove --force $wt}
                 continue
@@ -985,7 +1058,7 @@ proc land::publish {dir} {
             foreach it $items {
                 set c [dict get $it commit]
                 set n [dict get $it branch]
-                tell $state [issues [git merge-base $c $sha] $c] $text 1
+                tell $state [issues $base $c] $text 1
                 catch {git push -q --force-with-lease=refs/heads/$n:$c origin --delete $n}
             }
             puts "land: [join [lmap it $items {dict get $it branch}] {, }] landed in [string range $sha 0 9]"
@@ -994,7 +1067,7 @@ proc land::publish {dir} {
         set why [switch $result {
             failed {string cat "the checks failed ([join [lmap r $rows {if {[lindex $r 1] ne "fail" || [lindex $r 0] in $onMain} continue; lindex $r 0}] {, }])"}
             infra {string cat "infra: [join [lmap r $rows {if {[lindex $r 1] ne "infra"} continue; lindex $r 0}] {, }] did not run to the end (a fault of the host, not of the code)"}
-            conflict {string cat "the branch does not rebase on main, or has a merge commit"}
+            conflict {string cat "the branch does not merge with main. Merge main into it, sign that merge, and push it again"}
             moved {string cat "main moved in each run"}
         }]
         set text "The land of `$name` ([string range $commit 0 9]) failed: $why. The branch stays. Fix it and push it again."
@@ -1069,10 +1142,12 @@ proc land::one {refs o} {
             puts "land: main moved during the checks: run again"
             continue
         }
+        set odd [concat {*}[lmap it $items {unsigned $base [dict get $it commit]}]]
+        if {[llength $odd]} {set result unsigned; break}
         set sha [exec git -C $wt rev-parse HEAD]
         if {[fake] ne ""} {
             puts "land: fake: no push"
-        } elseif {[catch {exec -ignorestderr git -C $wt push -q origin HEAD:refs/heads/main} err]} {
+        } elseif {[catch {set sha [merged $wt $items $base]; exec -ignorestderr git -C $wt push -q origin $sha:refs/heads/main} err]} {
             puts "land: the push failed: $err"
             continue
         }
@@ -1112,7 +1187,7 @@ proc land::one {refs o} {
             append text "\n\n[table $rows]"
             foreach it $items {
                 set c [dict get $it commit]
-                tell $dir [issues [git merge-base $c $sha] $c] $text 1
+                tell $dir [issues $base $c] $text 1
                 if {[dict get $it branch] ne "" && [fake] eq ""} {
                     catch {git push -q --force-with-lease=refs/heads/[dict get $it branch]:$c origin --delete [dict get $it branch]}
                 }
@@ -1132,6 +1207,8 @@ proc land::one {refs o} {
                 set why "infra: [join $bad {, }] did not run to the end (a fault of the host, not of the code; logs: $logs)"
             } elseif {$result eq "moved"} {
                 set why "main moved in each of $tries runs"
+            } elseif {$result eq "unsigned"} {
+                set why [unsignedWords $odd]
             }
             set text "The land of `$ref` ($short) failed: $why. The branch stays. Fix it and push it again."
             if {[llength $rows]} {append text "\n\n[table $rows]"}

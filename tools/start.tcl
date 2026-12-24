@@ -19,7 +19,7 @@
 # the older park/N-*, and each branch land/*, wip/*, or wrapup/* with a
 # commit that names #N. Then it prints the last 3 comments of the issue.
 # When a branch KIND/N-* or park/N-* exists, it makes the worktree from
-# the newest one, rebased on origin/main, and the branch keeps its name.
+# the newest one, as it is: a rebase takes the signatures of its commits away.
 # Else it makes the worktree of a new branch from origin/main (default folder: tile57-N in
 # $DEV_WORKTREES, else beside the main checkout). The .zig-cache of the worktree is a link to
 # the shared cache of the repo, ~/Projects/.cache/tile57-zig
@@ -101,10 +101,6 @@ if {![llength $park]} {
 if {[llength $park]} {
     set branch [lindex $park 0]
     git worktree add -q -B $branch $dir refs/remotes/origin/$branch
-    if {[catch {exec git -C $dir rebase -q origin/main} err]} {
-        catch {exec git -C $dir rebase --abort}
-        puts "start: $branch does not rebase on main: rebase it by hand ($err)"
-    }
     puts "start: $dir on $branch, from the work of origin"
 } else {
     set branch $kind/$n-$name
