@@ -25,20 +25,18 @@
 <main class="wrap" id="main">
 <article class="check">
 <a class="back" href="../checks.html?rule={{rule}}">Back to the list</a>
-<p class="head">{{result}} <a href="../checks.html?rule={{rule}}">{{clause}}</a></p>
-<h1>{{title}}</h1>
+<p class="head">{{verdict}}</p>
+<h1>{{head}}</h1>
 {{asks}}
-{{why}}
-<div class="look">
-{{left}}
-<div>
 {{right}}
-</div>
-</div>
+<div class="look">{{left}}</div>
+{{why}}
+{{cases}}
 {{places}}
 {{real}}
 {{others}}
-<details class="about"><summary>The run and the address of this check</summary><dl class="facts">
+{{list}}
+<details class="about"><summary>For specialists: the standard, the settings, and the run</summary><dl class="facts">
 {{facts}}
 </dl></details>
 </article>

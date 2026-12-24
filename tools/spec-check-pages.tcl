@@ -25,8 +25,12 @@
 # check. Each key can be absent:
 #   says    the title in plain words, when the title of the suite has the
 #           name of a sign or of a color
+#   sign    the sign of the catalogue that stands in the title in place of
+#           the character U+2297, a circle with a cross
+#   none    why this check can have no picture: "An alarm is a sound."
 #   chart   what the chart of the picture has. It is also the text for a
 #           reader who does not see the picture
+#   why     for a check that fails: what the test expects, and what it got
 #   must    what must be there, a list of objects:
 #             name    the thing, in words
 #             sign    its name in the catalogue, such as ISODGR01
@@ -38,6 +42,25 @@
 #   read    who read the words of `must` and `not` beside the picture, and
 #           when: "Faye, 2026-12-23". Without it the page leaves them out
 #   ship    what the ship has set: [["Safety contour", "10 m"], ...]
+#   rule    the rule in one or two sentences, for a sailor who never read a
+#           text of the IHO. Without it the page has the words of rules.txt
+#   needs   what must be in this chart: "9 of the 24 dangers must have the
+#           sign."
+#   case    what is different in this case of a table, such as "9 m", and
+#   cases   the title above the list of all cases
+#
+#   when    the result for which a person wrote the next four: pass, fail,
+#           or purpose. With another result the page leaves them out, so no
+#           page says "All are right" beside a failure
+#   draws   what tile57 draws: "All 24 dangers are right."
+#   picture a picture that shows more than the one of the run: {"src":
+#           "img/NAME.webp", "size": [1440, 620], "note": "..."}
+#   rings   a ring for each thing: [[x, y, width, "right"], ...], in percent
+#           of the picture, with "right" or "wrong", and then a text for a
+#           label. With a fifth number the ring has this height
+#   list    each thing in a table: {"title": "...", "rows": [[...], ...]}.
+#           The first row has the heads
+#
 #   order   for a check of the order: [["With the radar on", "over the
 #           radar picture"], ...]
 #
@@ -52,7 +75,7 @@
 namespace eval page {
     variable signs
     variable signdir [file join $root vendor S-101_Portrayal-Catalogue PortrayalCatalog Symbols]
-    variable lookKeys {says chart must not ship order read}
+    variable lookKeys {says sign none chart why must not ship order read rule needs case cases when draws picture rings list}
     variable wantKeys {name sign line note wrong}
     variable shotSize {width="960" height="720"}
 }
@@ -73,7 +96,7 @@ proc page::loadLooks {known} {
         if {![dict exists $known $id]} {lappend staleLooks $id}
         dict for {k v} $look {
             if {$k ni $lookKeys} {error "looks.json: $id has the key \"$k\": must be [join $lookKeys {, }]"}
-            if {$k in {says chart read}} {clean $v}
+            if {$k in {says sign none chart why read rule needs case cases draws}} {clean $v}
             if {$k in {ship order}} {
                 foreach row $v {
                     if {[llength $row] != 2} {error "looks.json: $id: a row of $k needs two texts"}
@@ -81,6 +104,7 @@ proc page::loadLooks {known} {
                 }
             }
         }
+        loadShown $id $look
         foreach w [concat [Get $look must] [Get $look not]] {
             dict for {k v} $w {
                 if {$k ni $wantKeys} {error "looks.json: $id: a thing has the key \"$k\": must be [join $wantKeys {, }]"}
@@ -91,6 +115,32 @@ proc page::loadLooks {known} {
         }
     }
     return $out
+}
+
+# The words that belong to one result: `when` and its four keys.
+proc page::loadShown {id look} {
+    variable home
+    set some [lmap k {draws picture rings list} {if {![dict exists $look $k]} continue; set k}]
+    if {[llength $some] && [Get $look when] ni {pass fail purpose}} {error "looks.json: $id: \"when\" must be pass, fail, or purpose, because the check has [join $some {, }]"}
+    if {[dict exists $look picture]} {
+        set p [dict get $look picture]
+        if {![regexp {^img/[a-z0-9-]+\.webp$} [Get $p src]] || [llength [Get $p size]] != 2} {error "looks.json: $id: a picture needs \"src\", such as img/NAME.webp, and \"size\""}
+        clean [Get $p note]
+    }
+    foreach ring [Get $look rings] {
+        lassign $ring x y w is label h
+        foreach n [list $x $y $w {*}[expr {$h eq "" ? {} : [list $h]}]] {if {![string is double -strict $n]} {error "looks.json: $id: a ring needs numbers: $ring"}}
+        if {$is ni {right wrong}} {error "looks.json: $id: a ring must be right or wrong, not \"$is\""}
+        clean $label
+    }
+    if {[dict exists $look list]} {
+        set rows [Get [dict get $look list] rows]
+        clean [dict get $look list title]
+        foreach row $rows {
+            if {[llength $row] != [llength [lindex $rows 0]]} {error "looks.json: $id: each row of the list needs [llength [lindex $rows 0]] texts"}
+            foreach t $row {clean $t}
+        }
+    }
 }
 
 # A number and its unit stay on one line.
@@ -180,9 +230,49 @@ proc page::Said {result text} {
 }
 proc page::Rows {rows} {return [join [lmap r $rows {lassign $r a b; string cat "<dt>[t $a]</dt><dd>[t $b]</dd>"}] ""]}
 proc page::Facts {args} {return [join [lmap {a b} $args {string cat "<dt>$a</dt><dd>$b</dd>"}] \n]}
-proc page::Shot {id result alt} {
+proc page::Shot {id result alt level} {
     variable shotSize
-    return "<span class=\"pic $result\"><img src=\"../shots/$id.webp\" alt=\"[t $alt]\" $shotSize loading=\"lazy\"><span class=\"ring\" style=\"left:50%;top:50%;width:16%\"></span></span>"
+    set ring [expr {$level eq "data" ? "" : {<span class="ring" style="left:50%;top:50%;width:16%"></span>}}]
+    return "<span class=\"pic $result\"><img src=\"../shots/$id.webp\" alt=\"[t $alt]\" $shotSize loading=\"lazy\">$ring</span>"
+}
+# The large picture of the page. With no rings from a person, one ring shows
+# the middle, where the test looks. It is green for a pass. It is red only
+# for a fault of tile57: a red ring says that the drawing is wrong. A STATE
+# of "none" gives no ring, for a check that does not look at the drawing.
+proc page::Large {src size alt rings state} {
+    lassign $size w h
+    set out ""
+    set wrong 0
+    foreach ring $rings {
+        lassign $ring x y width is label high
+        set shape [expr {$high eq "" ? "" : ";height:$high%;aspect-ratio:auto"}]
+        append out "<span class=\"ring $is\" style=\"left:$x%;top:$y%;width:$width%$shape\"></span>"
+        if {$label ne ""} {append out "<span class=\"tag\" style=\"left:$x%;top:$y%\">[t $label]</span>"}
+        if {$is eq "wrong"} {set wrong 1}
+    }
+    if {![llength $rings] && $state ne "none"} {set out "<span class=\"ring $state\" style=\"left:50%;top:50%;width:16%\"></span>"}
+    # A wide picture with many things moves to the side on a phone.
+    set wide [expr {$w > 1.5 * $h ? " wide" : ""}]
+    set key ""
+    if {[llength $rings]} {
+        set key "<ul class=\"key\"><li><span class=\"ring right\"></span>Right</li>[expr {$wrong ? "<li><span class=\"ring wrong\"></span>Wrong</li>" : ""}]</ul>"
+    }
+    return "<div class=\"map$wide\"[expr {$wide eq "" ? "" : " tabindex=\"0\" role=\"group\" aria-label=\"The chart\""}]><span class=\"pic\"><img src=\"../$src\" alt=\"[t $alt]\" width=\"$w\" height=\"$h\">$out</span></div>$key"
+}
+# The first words of the page: right or wrong, and who is wrong.
+proc page::Verdict {c cause} {
+    variable words
+    set result [dict get $c result]
+    set text [string trim [lindex [dict get $words $result] 0] \"]
+    switch -- $result {
+        pass {set text [expr {[Get $c partly 0] ? "Right, but not each value was checked" : "Right"}]}
+        fail {
+            set text [dict get {
+                "" "Wrong, and the cause is not known yet" fault "tile57 is wrong" setup "Our test is wrong, and not the chart"
+                open "It is not decided who is wrong"} [expr {$cause eq "" ? "" : [dict get $cause kind]}]]
+        }
+    }
+    return "<span class=\"st $result\"><span aria-hidden=\"true\">[lindex [dict get $words $result] 1]</span> $text</span>"
 }
 proc page::fullTitle {c} {
     return [dict get $c title][expr {[dict exists $c rows] ? ", case [dict get $c row] of [dict get $c rows]" : ""}]
@@ -207,6 +297,7 @@ proc page::NoPicture {c look} {
     if {[dict get $c result] eq "apart"} {
         return {"No chart engine can run this check" "It asks for a part of the display system of a ship, such as a route, the radar, or a button of the screen."}
     }
+    if {[dict exists $look none]} {return [list "This check has no picture" [t [dict get $look none]]]}
     if {[dict exists $look order]} {
         return {"This check has no picture" "It asks tile57 in which order it draws, and does not look at a finished chart."}
     }
@@ -261,13 +352,31 @@ proc page::checkPage {sv index} {
     set cause ""
     if {[dict exists $c cause]} {set cause [lindex $s(causes) [dict get $c cause]]}
     set title [says $c $s(looks)]
+    set heading [t $title]
+    if {[dict exists $look sign]} {set heading [string map [list \u2297 "<span class=\"sign\" role=\"img\" aria-label=\"[h [dict get $look sign]]\">[sign [dict get $look sign]]</span>"] $heading]}
     set shot [dict exists $s(shots) $id]
     set peers [dict get $s(byRule) [dict get $c rule]]
 
+    # What a person wrote for another result is not true for this one.
+    if {[Get $look when $result] ne $result} {
+        foreach k {draws picture rings list} {dict unset look $k}
+    }
+    set kind [expr {$cause eq "" ? "" : [dict get $cause kind]}]
+
     # The picture, or why there is none.
-    if {$shot} {
-        set chart [Get $look chart "The chart of this check."]
-        set left "<figure>[Shot $id $result $chart]<figcaption><p>[t $chart]</p><small>Test chart of tile57, drawn by tile57. The ring shows where the test looks.</small></figcaption></figure>"
+    set chart [Get $look chart "The chart of this check."]
+    if {[dict exists $look picture]} {
+        set p [dict get $look picture]
+        set left "<figure>[Large [dict get $p src] [dict get $p size] $chart [Get $look rings] ""]<figcaption><p>[t $chart]</p>[expr {[Get $p note] eq "" ? "" : "<small>[t [dict get $p note]]</small>"}]</figcaption></figure>"
+    } elseif {$shot} {
+        set state [expr {$result eq "pass" ? "right" : $kind eq "fault" ? "wrong" : ""}]
+        set tell [expr {[llength [Get $look rings]] ? "" : " The ring shows where the test looks."}]
+        if {[Get $c level] eq "data"} {
+            # The drawing can be wrong in a check of the data that passes.
+            set state none
+            set tell " This check reads the data. It does not look at this picture."
+        }
+        set left "<figure>[Large shots/$id.webp {960 720} $chart [Get $look rings] $state]<figcaption><p>[t $chart]</p><small>Test chart of tile57, drawn by tile57.$tell</small></figcaption></figure>"
     } else {
         lassign [NoPicture $c $look] head text
         set left "<div class=\"none\"><h2>$head</h2><p>$text</p>"
@@ -276,7 +385,7 @@ proc page::checkPage {sv index} {
         append left "</div>"
     }
 
-    # What the check asks, and what the ship has set.
+    # What must be here, and what tile57 draws.
     set seen [expr {[Get $c partly 0] ? "weak" : $result}]
     set right ""
     # A program made these words from the test, and some name the wrong thing.
@@ -287,19 +396,29 @@ proc page::checkPage {sv index} {
         set must [Get $look must]
         set not [Get $look not]
     }
-    if {[llength $must] || [llength $not]} {
+    if {[dict exists $look needs]} {
+        append right "<section class=\"two\"><div><h2>What must be here</h2><p>[t [dict get $look needs]]</p></div>"
+        if {[dict exists $look draws]} {append right "<div><h2>What tile57 [expr {$shot || [dict exists $look picture] ? "draws" : "does"}]</h2><p class=\"$result\">[t [dict get $look draws]]</p></div>"}
+        append right "</section>"
+    } elseif {[llength $must] || [llength $not]} {
         set some [expr {[Wrong $must] || [Wrong $not]}]
         set parts {}
         if {[llength $must]} {lappend parts [Wants "This must be there" $must 1 $seen $some]}
         if {[llength $not]} {lappend parts [Wants "This must <em>not</em> be there" $not 0 $seen $some]}
         # What is wrong stands first, also when it is only in the second part.
         if {[Wrong $not] && ![Wrong $must]} {set parts [lreverse $parts]}
-        append right "<section class=\"answer $result\">[join $parts ""]"
-        append right "</section>"
-    } else {
-        append right "<section class=\"answer $result\"><h2>What the rule asks</h2><p>[t [dict get $r asks]]</p></section>"
+        append right "<section class=\"two\">[join [lmap p $parts {string cat "<div>$p</div>"}] ""]</section>"
     }
-    if {[dict exists $look ship]} {append right "\n<section class=\"ship\"><h2>What the ship has set</h2><dl>[Rows [dict get $look ship]]</dl></section>"}
+
+    # Each thing of the picture in a table.
+    set list ""
+    if {[dict exists $look list]} {
+        set rows [dict get $look list rows]
+        set head [join [lmap x [lindex $rows 0] {string cat "<th scope=\"col\">[t $x]</th>"}] ""]
+        set list "<details class=\"about\"><summary>[t [dict get $look list title]]</summary><div class=\"each\"><table><tr>$head</tr>[join [lmap row [lrange $rows 1 end] {
+            string cat "<tr>[join [lmap x $row {string cat "<td>[t $x]</td>"}] ""]</tr>"
+        }] ""]</table></div></details>"
+    }
 
     # Why it fails. The words are the ones of the cause.
     set why ""
@@ -307,15 +426,29 @@ proc page::checkPage {sv index} {
         if {$cause eq ""} {
             set why "<p>The cause of this failure is not written yet.</p>"
         } else {
-            set kind [dict get $cause kind]
             set why "<p><b>[dict get {purpose "What tile57 does." setup "The chart is right here. Our test is wrong." fault "What goes wrong." open "What goes wrong."} $kind]</b> [t [dict get $cause text]] [dict get {
                 fault "This is a fault of tile57." setup ""
                 open "It is not decided if tile57 is wrong." purpose ""} $kind]</p>"
             if {[dict get $cause risk] ne ""} {append why "<p><b>Why it matters.</b> [t [dict get $cause risk]]</p>"}
         }
+        if {[Get $look why] ne ""} {append why "<p><b>What the test saw.</b> [t [dict get $look why]]</p>"}
         set why "<div class=\"why $result\">$why</div>"
     } elseif {[Get $c partly 0]} {
         set why "<div class=\"why untested\"><p>The test program could not check each value, so this pass is weak.</p></div>"
+    }
+
+    # The cases of one table: a short list with what is different in each.
+    set cases ""
+    set row {}
+    if {[dict exists $look case]} {
+        foreach i $peers {
+            set p [lindex $s(checks) $i]
+            if {[dict get $p title] ne [dict get $c title] || ![dict exists $s(looks) [dict get $p id] case]} continue
+            lappend row $i
+            append cases "<li><a href=\"[dict get $p id].html\"[expr {$i == $index ? { aria-current="page"} : ""}]>[t [dict get $s(looks) [dict get $p id] case]] <b class=\"st [dict get $p result]\">[dict get {pass right fail wrong purpose different untested "not tested" apart "not tested"} [dict get $p result]]</b></a></li>"
+        }
+        set cases "<h2>[t [Get $look cases "The other cases"]]</h2>\n<ul class=\"cases\">$cases</ul>"
+        set peers [lmap i $peers {if {$i in $row && $i != $index} continue; set i}]
     }
 
     # The other checks of the rule: the nearest three with a
@@ -327,12 +460,12 @@ proc page::checkPage {sv index} {
     set shown [lmap p [lrange $near 0 2] {lindex $p 0}]
     set places ""
     if {[llength $shown]} {
-        if {$shot} {lappend shown $index}
+        if {$shot && ![dict exists $look picture]} {lappend shown $index}
         foreach i [lsort -integer $shown] {
             set p [lindex $s(checks) $i]
             set pid [dict get $p id]
             set here [expr {$i == $index}]
-            append places "<li[expr {$here ? { aria-current="true"} : ""}]><a href=\"$pid.html\">[Shot $pid [dict get $p result] ""][mark [dict get $p result]]<b>[t [says $p $s(looks)]]</b>[expr {$here ? "<small>This check</small>" : ""}]</a></li>\n"
+            append places "<li[expr {$here ? { aria-current="true"} : ""}]><a href=\"$pid.html\">[Shot $pid [dict get $p result] "" [Get $p level]][mark [dict get $p result]]<b>[t [says $p $s(looks)]]</b>[expr {$here ? "<small>This check</small>" : ""}]</a></li>\n"
         }
         set places "<h2>The same rule in other places</h2>\n<ul class=\"places\">\n$places</ul>"
     }
@@ -351,7 +484,7 @@ proc page::checkPage {sv index} {
             append others "<li><span>[mark [dict get $p result]]</span><a href=\"[dict get $p id].html\">[t [says $p $s(looks)]]</a></li>\n"
         }
         set others "<h2>Other checks of this rule</h2>\n<ul class=\"rows\">\n$others</ul>"
-        if {[llength $rest] > 12} {append others "\n<p><a href=\"$all\">All [many [llength $peers] check] of this rule</a></p>"}
+        if {[llength $rest] > 12} {append others "\n<p><a href=\"$all\">All [many [llength [dict get $s(byRule) [dict get $c rule]]] check] of this rule</a></p>"}
     }
 
     # The details.
@@ -369,6 +502,7 @@ proc page::checkPage {sv index} {
     if {$cause ne "" && [dict get $s(byCause) [dict get $c cause]] > 1} {
         lappend facts "Same cause" "<a href=\"../checks.html?cause=[dict get $cause id]\">[many [dict get $s(byCause) [dict get $c cause]] check]</a>"
     }
+    if {[dict exists $look ship]} {lappend facts "What the ship has set" "<ul class=\"past\">[join [lmap e [dict get $look ship] {string cat "<li>[t [lindex $e 0]]: [t [lindex $e 1]]</li>"}] ""]</ul>"}
     lappend facts "Looks at" [dict get {pixels "The finished picture" data "The data that tile57 keeps" portrayal "The symbols, lines, colors, and texts that tile57 selects"} [Get $c level portrayal]]
     lappend facts History "<ul class=\"past\">$past</ul>"
     lappend facts Run "[day [dict get $run date]], tile57 <a href=\"https://github.com/beetlebugorg/tile57/commit/$sha\"><code>[string range $sha 0 9]</code></a>, test suite <code>[string range [dict get $run suite commit] 0 9]</code>"
@@ -378,9 +512,9 @@ proc page::checkPage {sv index} {
     if {$shot} {set social "<meta property=\"og:image\" content=\"https://beetlebug.org/tile57/conformance/shots/$id.webp\">"}
     lassign [dict get $s(words) $result] word
     return [string map [list \
-        "{{top}}" $s(top) "{{title}}" [t $title] "{{word}}" [string trim $word \"] "{{social}}" $social "{{result}}" [mark $result] \
-        "{{clause}}" [h [clauseOf $r]] "{{rule}}" [h [dict get $r id]] "{{asks}}" [expr {[llength $must] || [llength $not] ? "<p class=\"lead\">[t [dict get $r asks]]</p>" : ""}] \
-        "{{left}}" $left "{{right}}" $right "{{why}}" $why "{{places}}" $places "{{real}}" [Real $c $r $cause $s(fails) $s(good)] \
+        "{{top}}" $s(top) "{{head}}" $heading "{{title}}" [t $title] "{{word}}" [string trim $word \"] "{{social}}" $social "{{verdict}}" [Verdict $c $cause] \
+        "{{clause}}" [h [clauseOf $r]] "{{rule}}" [h [dict get $r id]] "{{asks}}" "<p class=\"lead\">[t [Get $look rule [dict get $r asks]]]</p>" \
+        "{{left}}" $left "{{right}}" $right "{{list}}" $list "{{cases}}" $cases "{{why}}" $why "{{places}}" $places "{{real}}" [Real $c $r $cause $s(fails) $s(good)] \
         "{{others}}" $others "{{facts}}" [Facts {*}$facts]] $s(template)]
 }
 

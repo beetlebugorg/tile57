@@ -10,3 +10,9 @@ if (from && from.origin === location.origin && from.pathname.endsWith("/checks.h
     history.back();
   });
 }
+// On a phone, a wide picture starts at the thing that is wrong.
+const tag = document.querySelector(".map.wide .tag");
+if (tag) {
+  const map = tag.closest(".map");
+  map.scrollLeft = tag.offsetLeft - map.clientWidth / 2;
+}
