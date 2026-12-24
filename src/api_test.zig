@@ -610,6 +610,33 @@ test "symbology.png draws a line style at its length, whatever the box" {
     try std.testing.expectEqualSlices(u8, chord, long);
 }
 
+/// The box of the pixels that differ from the first one, as width and height.
+fn drawnBox(a: std.mem.Allocator, bytes: []const u8) ![2]f64 {
+    const img = try tile57.render.png.decodeRgba(a, bytes);
+    const px = std.mem.bytesAsSlice(u32, img.rgba);
+    var lo = [2]u32{ img.w, img.h };
+    var hi = [2]u32{ 0, 0 };
+    for (0..img.h) |y| for (0..img.w) |x| if (px[y * img.w + x] != px[0]) {
+        lo = .{ @min(lo[0], @as(u32, @intCast(x))), @min(lo[1], @as(u32, @intCast(y))) };
+        hi = .{ @max(hi[0], @as(u32, @intCast(x)) + 1), @max(hi[1], @as(u32, @intCast(y)) + 1) };
+    };
+    return .{ @as(f64, @floatFromInt(hi[0])) - @as(f64, @floatFromInt(lo[0])), @as(f64, @floatFromInt(hi[1])) - @as(f64, @floatFromInt(lo[1])) };
+}
+
+test "symbology.png draws the pen of a line at its width in mm" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // SCLBDY51 is a solid line with a pen of 0.96 mm.
+    const pen = 0.96 * (1.0 / 0.264583);
+    for ([_]f64{ 1, 2, 4 }) |ratio| for ([_]f64{ 1, 3 }) |scale| {
+        const png = (try tile57.symbology.png(a, .{ .kind = .linestyle, .id = "SCLBDY51" }, .{ .px_w = 340, .px_h = 100, .length_px = 300, .pixel_ratio = ratio, .scale = scale, .ground = "DEPDW" })).?;
+        const box = try drawnBox(a, png);
+        try testing.expectApproxEqAbs(pen * ratio * scale, box[1], 1.5);
+        try testing.expectApproxEqAbs(300 * ratio, box[0], pen * ratio * scale + 2);
+    };
+}
+
 test "symbology.png draws each line style in a box smaller than its margins" {
     const gpa = std.testing.allocator;
     const json = try tile57.symbology.list(gpa);
@@ -760,6 +787,31 @@ test "portray.png draws a light, and a changed colour or sector changes the pict
     far.zoom = 5;
     none.zoom = 5;
     try testing.expect(!std.mem.eql(u8, try tile57.portray.png(a, b.cell(), far), try tile57.portray.png(a, b.cell(), none)));
+}
+
+test "portray.png draws the ground at the scale of its zoom, and a mark at its size" {
+    tile57.portray.setQuiet(true);
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const west = -76.49;
+    const east = -76.485;
+    var b = try (try tile57.enc.Description.parse(a, std.fmt.comptimePrint(
+        \\{{"description":1,"name":"TS5SCALE","scale":12000,"features":[
+        \\{{"id":"a1","class":"LNDARE","prim":"area","geometry":[[[{d},38.9],[{d},38.9],[{d},38.901],[{d},38.901],[{d},38.9]]]}},
+        \\{{"id":"b1","class":"BOYLAT","prim":"point","geometry":[[{d},38.9]],"attrs":{{"BOYSHP":"2","CATLAM":"1","COLOUR":"4"}}}}]}}
+    , .{ west, east, east, west, west, west }), null)).builder(testing.allocator, null);
+    defer b.deinit();
+    const buoy = try drawnBox(a, (try tile57.symbology.png(a, .{ .kind = .symbol, .id = "BOYCAN01" }, .{ .ground = "DEPDW" })).?);
+    for ([_]f64{ 1, 2 }) |ratio| for ([_]f64{ 13, 13.4, 13.5, 14, 14.9 }) |zoom| {
+        var p: tile57.portray.PngParams = .{ .px_w = 700, .px_h = 300, .pixel_ratio = ratio, .zoom = zoom, .ground = "DEPDW", .draw = &.{0} };
+        const land = try drawnBox(a, try tile57.portray.png(a, b.cell(), p));
+        // The world is 256 px wide at zoom 0.
+        try testing.expectApproxEqAbs((east - west) / 360.0 * 256 * @exp2(zoom) * ratio, land[0], 3 * ratio);
+        p.draw = &.{1};
+        const mark = try drawnBox(a, try tile57.portray.png(a, b.cell(), p));
+        for (0..2) |i| try testing.expectApproxEqAbs(buoy[i] * ratio, mark[i], 2 * ratio);
+    };
 }
 
 test "portray.png names the field of a bad parameter" {

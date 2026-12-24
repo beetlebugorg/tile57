@@ -262,13 +262,20 @@ pub const PixelSurface = struct {
     /// from — buffered ops live until endScene, exactly like the tile
     /// surface's feature lists.
     pub fn init(a: Allocator, colors: *const resolve.Colors, palette: resolve.PaletteId, settings: *const resolve.Settings, zoom: f64, lat: f64, size_px: u32, tile_extent: u32) PixelSurface {
-        var self = initView(a, colors, palette, settings, zoom, lat, size_px, size_px, @floatFromInt(size_px), tile_extent);
-        self.zoom_stretch = 1; // one tile alone, at its own zoom
+        return initCanvas(a, colors, palette, settings, zoom, lat, size_px, size_px, @floatFromInt(size_px), tile_extent);
+    }
+
+    /// A canvas that is no view of a chart, such as a page or the picture of one
+    /// symbol. The marks have their own size where px_per_tile is 256.
+    pub fn initCanvas(a: Allocator, colors: *const resolve.Colors, palette: resolve.PaletteId, settings: *const resolve.Settings, zoom: f64, lat: f64, w_px: u32, h_px: u32, px_per_tile: f32, tile_extent: u32) PixelSurface {
+        var self = initView(a, colors, palette, settings, zoom, lat, w_px, h_px, px_per_tile, tile_extent);
+        self.zoom_stretch = 1;
         return self;
     }
 
     /// A multi-tile view scene: w x h output px, each source tile occupying
-    /// px_per_tile px (fractional zoom = a non-power-of-two px_per_tile).
+    /// px_per_tile px. That is tile.viewTilePx(zoom), times the device px in one CSS
+    /// px: the size of the marks counts from it.
     pub fn initView(a: Allocator, colors: *const resolve.Colors, palette: resolve.PaletteId, settings: *const resolve.Settings, zoom: f64, lat: f64, w_px: u32, h_px: u32, px_per_tile: f32, tile_extent: u32) PixelSurface {
         return .{
             .a = a,

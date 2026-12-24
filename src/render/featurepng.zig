@@ -142,7 +142,7 @@ pub fn png(alloc: std.mem.Allocator, cell: s57.write.Cell, p: Params) ![]u8 {
         @intFromFloat(@round(@as(f64, @floatFromInt(p.px_w)) * p.pixel_ratio)),
         @intFromFloat(@round(@as(f64, @floatFromInt(p.px_h)) * p.pixel_ratio)),
     };
-    const per_tile = 256.0 * std.math.pow(f64, 2.0, p.zoom - @round(p.zoom)) * p.pixel_ratio;
+    const per_tile = tile.viewTilePx(p.zoom) * p.pixel_ratio;
     var ps = render.pixel.PixelSurface.initView(a, try chart.sharedColors(), p.palette, &settings, p.zoom, centre[1], px[0], px[1], @floatCast(per_tile), tile.EXTENT);
     ps.store = (try chart.sharedStore(p.palette)).asStore();
     ps.bg_token = p.ground;
