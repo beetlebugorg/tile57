@@ -141,6 +141,8 @@ pub const QuerySurface = struct {
     fn endFeature(ctx: *anyopaque) rs.Error!void {
         const self = sp(ctx);
         if (!self.hit or !self.visible) return;
+        // The overscale pattern is a warning about the chart, and no object of it.
+        if (self.cur.overscale) return;
         const m = self.cur;
         if (self.hits) |h| h.feature(h.ctx, &self.cur, self.parts);
         if (self.cb) |cb| cb.feature(cb.ctx, m.class.ptr, m.class.len, m.s57_json.ptr, m.s57_json.len, m.cell_name.ptr, m.cell_name.len);
@@ -419,6 +421,14 @@ test "a note area answers a pick inside it, and only inside it" {
         try surf.endFeature();
         try std.testing.expectEqual(want, Seen.n);
     }
+    // The overscale pattern covers the point too, and is no object of the chart.
+    Seen.n = 0;
+    var qs = QuerySurface{ .qx = 500, .qy = 500, .radius = 96, .scale = .{ .denom = 60000 }, .cb = &cb };
+    const surf = qs.asSurface();
+    try surf.beginFeature(&.{ .overscale = true });
+    try surf.pickArea(&rings);
+    try surf.endFeature();
+    try std.testing.expectEqual(0, Seen.n);
 }
 
 test "a hit has the lines at the point, for the safety contour and the scale of the view" {

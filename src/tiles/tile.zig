@@ -207,14 +207,16 @@ inline fn sideBeyond(wb: [4]f64, to: *const Projector, b: Box) ?Edge {
 /// clipLine with the box `b`. A run of points that is beyond one side of the box
 /// gives only its first and its last point: the clip drops the others, and its
 /// result is the same as with each point. `boxes` is worldBoxes(pts).
-pub fn worldToTiles(a: Allocator, pts: []const [2]f64, boxes: []const [4]f64, z: u8, tx: u32, ty: u32, extent: i32, b: Box) ![]mvt.Point {
+pub fn worldToTiles(a: Allocator, pts: []const [2]f64, boxes: []const [4]f64, keep: ?Keep, z: u8, tx: u32, ty: u32, extent: i32, b: Box) ![]mvt.Point {
     const to = Projector.init(z, tx, ty, extent);
     var out = try std.ArrayList(mvt.Point).initCapacity(a, pts.len);
     // The last point of a run that is not in `out` yet, and the side of the run.
     var last: ?[2]f64 = null;
     var side: ?Edge = null;
     for (boxes, 0..) |wb, i| {
-        const run = pts[i * BOX_POINTS .. @min(pts.len, (i + 1) * BOX_POINTS)];
+        var kept: [BOX_POINTS][2]f64 = undefined;
+        const run = if (keep) |k| k.of(pts, i, &kept) else pts[i * BOX_POINTS .. @min(pts.len, (i + 1) * BOX_POINTS)];
+        if (run.len == 0) continue;
         // At a deeper zoom, a segment from one end of a run to the other can be
         // too long for the i32 math of the clip.
         const s = if (z <= 18) sideBeyond(wb, &to, b) else null;
@@ -702,6 +704,15 @@ pub const Detail = struct {
     /// Smallest |shoelace| (twice the signed area) a polygon ring may have and
     /// still be emitted. 0 keeps every ring, however small.
     min_area2: i64,
+    /// The zooms by which the tolerance is coarser than that of `native`, for
+    /// lines that have ranks (Keep).
+    coarser: u8 = 0,
+
+    /// The detail for a line that a rank made simple already: a second pass on
+    /// the part in one tile would again drop other points on each side.
+    pub fn ranked(d: Detail) Detail {
+        return .{ .eps2 = 0, .min_area2 = d.min_area2, .coarser = d.coarser };
+    }
 
     /// A tile inside its chart's own band window: Go's simplifyTolerance = 4.0
     /// (~½ display px at extent 4096), every ring kept whatever its size. What
@@ -715,7 +726,7 @@ pub const Detail = struct {
     /// under that a ring is a triangle pair covering a pixel and a half, costing
     /// a decode, a tessellation and a GPU upload to draw nothing. On a Great
     /// Lakes z4 tile the floor takes 90% of the depth-area rings.
-    pub const fill_down: Detail = .{ .eps2 = 4 * 16, .min_area2 = 2 * 2 * PX2 };
+    pub const fill_down: Detail = .{ .eps2 = 4 * 16, .min_area2 = 2 * 2 * PX2, .coarser = 1 };
 };
 
 /// Twice the signed area of a ring (shoelace). Sign follows winding; y is down,
@@ -836,15 +847,99 @@ fn douglasPeucker(a: Allocator, pts: []const mvt.Point, eps2: i128) ![]mvt.Point
     return out.items;
 }
 
+// ---- the rank of a point ----------------------------------------------------
+//
+// Douglas-Peucker keeps the first and the last point of its input. Two areas that
+// share a line start their rings at different points of it, and each tile cuts
+// them at another place. So a pass for each ring in each tile keeps other points
+// on each side of the line, with thin gaps and overlaps between the two areas.
+//
+// So the pass runs one time, on each edge of the chart from node to node, and
+// gives each point the first zoom that keeps it: its rank. All areas and lines on
+// the edge, in all tiles, then keep the same points.
+
+/// The rank of a point that each tile keeps, such as a node.
+pub const RANK_ALWAYS: u8 = 0;
+
+/// Gives the rank of each point of an edge in world coords. A tile of zoom z
+/// keeps a point with a rank of at most z + 1 minus Detail.coarser. The tolerance
+/// is that of Detail.native.
+pub fn edgeRanks(a: Allocator, pts: []const [2]f64, ranks: []u8) !void {
+    std.debug.assert(pts.len == ranks.len);
+    if (pts.len == 0) return;
+    ranks[0] = RANK_ALWAYS;
+    ranks[pts.len - 1] = RANK_ALWAYS;
+    const Part = struct { s: usize, e: usize, rank: u8 };
+    var stack = std.ArrayList(Part).empty;
+    defer stack.deinit(a);
+    try stack.append(a, .{ .s = 0, .e = pts.len - 1, .rank = 1 });
+    while (stack.pop()) |part| {
+        if (part.e <= part.s + 1) continue;
+        const p0 = pts[part.s];
+        const dx = pts[part.e][0] - p0[0];
+        const dy = pts[part.e][1] - p0[1];
+        const len2 = dx * dx + dy * dy;
+        var best: f64 = -1;
+        var at = part.s + 1;
+        for (pts[part.s + 1 .. part.e], part.s + 1..) |p, i| {
+            const ex = p[0] - p0[0];
+            const ey = p[1] - p0[1];
+            const n = ex * dy - ey * dx;
+            const d2 = if (len2 == 0) ex * ex + ey * ey else n * n / len2;
+            if (d2 > best) {
+                best = d2;
+                at = i;
+            }
+        }
+        // A point never outlives the one that split its line, so each tile has a
+        // result that Douglas-Peucker gives.
+        const rank = @max(part.rank, rankOf(best));
+        ranks[at] = rank;
+        try stack.append(a, .{ .s = part.s, .e = at, .rank = rank });
+        try stack.append(a, .{ .s = at, .e = part.e, .rank = rank });
+    }
+}
+
+/// The rank for a distance (squared, in world coords) from the simpler line: 1
+/// plus the first zoom where it is above the tolerance.
+fn rankOf(d2: f64) u8 {
+    const units = @sqrt(d2) * EXTENT; // at zoom 0
+    const tolerance = @sqrt(@as(f64, @floatFromInt(Detail.native.eps2)));
+    if (!(units > 0)) return 255;
+    const zoom = @floor(@log2(tolerance / units)) + 1;
+    return @intFromFloat(std.math.clamp(zoom + 1, 1, 255));
+}
+
+/// The points of a line that a tile keeps, by their rank.
+pub const Keep = struct {
+    ranks: []const u8,
+    /// The largest rank that stays.
+    most: u8,
+
+    pub fn init(ranks: []const u8, z: u8, detail: Detail) ?Keep {
+        return if (ranks.len == 0) null else .{ .ranks = ranks, .most = z + 1 -| detail.coarser };
+    }
+
+    /// The kept points of the run `i` of BOX_POINTS points, in `out`.
+    fn of(k: Keep, pts: []const [2]f64, i: usize, out: *[BOX_POINTS][2]f64) []const [2]f64 {
+        const end = @min(pts.len, (i + 1) * BOX_POINTS);
+        var n: usize = 0;
+        for (pts[i * BOX_POINTS .. end], k.ranks[i * BOX_POINTS .. end]) |p, r| {
+            out[n] = p;
+            n += @intFromBool(r <= k.most);
+        }
+        return out[0..n];
+    }
+};
+
 /// Simplify a clipped ring/line (Go quantizeRing): Douglas-Peucker at `detail`'s
 /// tolerance then collinear/duplicate removal. Caller falls back to dedupCollinear
 /// (quantizeRingExact) when this collapses a ring below its minimum vertex count.
 ///
-/// Simplification runs AFTER the clip, so a run lying on a tile edge stays on it:
-/// adjacent charts digitize a shared seam to the same integers and this algorithm
-/// is deterministic, so both sides of a boundary simplify identically and the seam
-/// stays crack-free at any tolerance.
+/// The ends of the input stay, so the result depends on where the clip cut the
+/// line. A line that two areas share needs ranks instead (edgeRanks).
 pub fn simplifyRing(a: Allocator, pts: []const mvt.Point, detail: Detail) ![]mvt.Point {
+    if (detail.eps2 == 0) return dedupCollinear(a, pts);
     return dedupCollinear(a, try douglasPeucker(a, pts, detail.eps2));
 }
 
@@ -1127,7 +1222,7 @@ test "worldToTiles: the clip gives the same as with each point" {
         const at: [2]u32 = .{ @intFromFloat(0.3 / size), @intFromFloat(0.4 / size) };
         const full = try a.alloc(mvt.Point, pts.len);
         for (pts, full) |w, *q| q.* = worldToTile(w, z, at[0], at[1], EXTENT);
-        const few = try worldToTiles(a, pts, try worldBoxes(a, pts), z, at[0], at[1], EXTENT, box);
+        const few = try worldToTiles(a, pts, try worldBoxes(a, pts), null, z, at[0], at[1], EXTENT, box);
         dropped += full.len - few.len;
         try std.testing.expectEqualSlices(mvt.Point, try clipPolygon(a, full, box), try clipPolygon(a, few, box));
         const want = try clipLine(a, full, box);

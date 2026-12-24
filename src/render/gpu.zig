@@ -677,8 +677,10 @@ pub const GpuSurface = struct {
         const self = sp(ctx);
         const store = self.store orelse return;
         if (!resolve.visible(&self.cur, name, self.finest, self.settings)) return;
-        // The host has no limit for this hatch, so the tile decides.
-        if (self.cur.overscale and !resolve.osclVisible(self.cur.oscl, self.middle)) return;
+        // The host hides the overscale hatch by its SCAMIN. Where it does not, the
+        // tile decides.
+        const by_host = self.cur.scamin != null and !self.settings.ignore_scamin;
+        if (self.cur.overscale and !by_host and !resolve.osclVisible(self.cur.oscl, self.middle)) return;
         // Same density the pixel path rasterizes at, so a pattern repeats at the
         // same on-screen period on every surface.
         const ppm: f32 = @floatCast(sndfrm.SYMBOL_SCALE * 100.0 * self.refDev());
@@ -2876,6 +2878,18 @@ test "a tile keeps each object that a view of it can show, and no hatch before i
             try surf.fillPattern("OVERSC01", &.{&ring});
             try surf.endFeature();
             try testing.expectEqual(@as(usize, @intFromBool(c.hatch)), gs.ops.items.len - @intFromBool(c.object));
+            // With a SCAMIN the host hides the hatch, and the tile keeps it as an object.
+            // Under ignore_scamin the host hides nothing, and the tile decides again.
+            for ([_]bool{ false, true }) |ignore| {
+                const live = resolve.Settings{ .ignore_scamin = ignore };
+                gs.settings = &live;
+                const before = gs.ops.items.len;
+                try surf.beginFeature(&.{ .display_category = 0, .overscale = true, .oscl = limit, .scamin = limit });
+                try surf.fillPattern("OVERSC01", &.{&ring});
+                try surf.endFeature();
+                try testing.expectEqual(@as(usize, @intFromBool(if (ignore) c.hatch else c.object)), gs.ops.items.len - before);
+            }
+            gs.settings = &settings;
         }
     }
 }

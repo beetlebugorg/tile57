@@ -70,6 +70,9 @@ pub const WorldPart = struct {
     bbox: [4]f64,
     wbbox: [4]f64,
     boxes: [][4]f64,
+    /// The rank of each point (tile.edgeRanks), or empty when each tile keeps
+    /// each point.
+    ranks: []const u8 = &.{},
 };
 pub const Sounding = struct {
     lon_e7: i32,
@@ -700,6 +703,10 @@ pub const Cell = struct {
     /// report's "source cell" badge. Set by the loader from the filename stem after
     /// parse (the parser sees only bytes); "" when unknown (the `cell` prop is omitted).
     name: []const u8 = "",
+    /// The attribute values of a native S-101 chart that end as a file name does,
+    /// also those of its information records, which are no features. Empty for an
+    /// S-57 chart, whose features have all of them.
+    file_names: []const []const u8 = &.{},
     /// Update files applied whole. Short of the chain supplied when one failed
     /// to merge, which stops the chain and keeps the cell.
     updates_applied: usize = 0,

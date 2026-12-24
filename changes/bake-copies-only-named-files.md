@@ -1,0 +1,2 @@
+<!-- area: Charts -->
+- **The bake copies only the files that a chart names.** It copied each text and picture of the folder or the zip into the library, so a chart baked in a folder for downloads took private pictures with it, and `index.json` listed them. The notes and pictures of a chart are still there. If you have baked a chart in such a folder, look into its library and delete what does not belong to it.

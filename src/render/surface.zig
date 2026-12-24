@@ -299,7 +299,7 @@ pub const FeatureMeta = struct {
     // on the OVERSC01 hatch (overscale=true) it is the show gate
     overscale: bool = false, // this feature IS the S-52 §10.1.10.2 overscale hatch
     // (AP(OVERSC01) over the cell's M_COVR coverage), shown only
-    // while grossly overscale (denom < oscl, i.e. X2+)
+    // while grossly overscale (denom <= oscl, i.e. X2+)
     class: []const u8 = "", // S-57 object-class acronym (e.g. "LIGHTS")
     s57_json: []const u8 = "", // cursor-pick blob: acronym->value JSON or ""
     cell_name: []const u8 = "", // source ENC cell name or ""
