@@ -90,7 +90,7 @@ test "ascii view: water shades left, land '#' right, coastline between" {
     // tile: the whole grid sits inside the fixture, split down the middle.
     const cols: u32 = 64;
     const rows: u32 = 32;
-    var as = render.ascii.AsciiSurface.initView(a, &colors, .day, &settings, 8.0, cols, rows, 256.0, tile.EXTENT);
+    var as = render.ascii.AsciiSurface.initView(a, &colors, .day, &settings, 8.0, 0, cols, rows, 256.0, tile.EXTENT);
 
     const cells = [_]scene.CellRef{.{ .cell = &cell, .portrayal = streams, .geo = geo }};
     const text = try scene.generateView(&as, a, a, &cells, (tb[0] + tb[2]) / 2, (tb[1] + tb[3]) / 2, 8.0, false);
@@ -181,7 +181,7 @@ test "ascii view: the national name replaces the portrayed one when asked" {
 
     const draw = struct {
         fn run(al: std.mem.Allocator, c: *s57.Cell, st: portray.CellPortrayal, g: []?[][]s57.LonLat, col: *render.resolve.Colors, m: *const render.resolve.Settings, b: [4]f64) ![]const u8 {
-            var as = render.ascii.AsciiSurface.initView(al, col, .day, m, 8.0, 64, 32, 256.0, tile.EXTENT);
+            var as = render.ascii.AsciiSurface.initView(al, col, .day, m, 8.0, 0, 64, 32, 256.0, tile.EXTENT);
             const nat = try al.alloc(scene.LangStreams, st.national.len);
             for (st.national, nat) |p, *o| o.* = .{ .lang = p.lang, .streams = p.streams };
             const cells = [_]scene.CellRef{.{ .cell = c, .portrayal = st.base, .portrayal_national = nat, .geo = g }};

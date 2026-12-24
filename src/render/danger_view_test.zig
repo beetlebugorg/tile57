@@ -42,7 +42,7 @@ const Recorder = struct {
     fn mark(ctx: *anyopaque, name: ?[]const u8, comptime fmt: []const u8, args: anytype) rs.Error!void {
         const self: *Recorder = @ptrCast(@alignCast(ctx));
         if (!rs.Danger.isClass(self.cur.class)) return;
-        if (!render.resolve.visible(&self.cur, name, self.zoom, self.m)) return;
+        if (!render.resolve.visible(&self.cur, name, .at(self.zoom, 0), self.m)) return;
         try self.marks.append(self.a, try std.fmt.allocPrint(self.a, fmt, args));
     }
     fn beginScene(_: *anyopaque, _: u8) rs.Error!void {}

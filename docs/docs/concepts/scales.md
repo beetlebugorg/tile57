@@ -43,7 +43,7 @@ A display at a larger scale than the compilation scale of a chart is overscale. 
 
 ## SCAMIN
 
-A feature can have the S-57 attribute SCAMIN: the smallest display scale for the feature. The tiles keep it in the field `scamin`. The renderers and the style hide the feature when the display is coarser than 1:`scamin`. On the sample chart, the buoy `Lake Ogleton Buoy 7` has `SCAMIN = 29999`: it shows at 1:29,999 and finer.
+A feature can have the S-57 attribute SCAMIN: the smallest display scale for the feature. The tiles keep it in the field `scamin`. The renderers and the style hide the feature when the display is coarser than 1:`scamin`. The scale of the display is the one at the latitude of the view (S-52 PresLib 10.4.2): the same zoom shows an object at a finer scale in the north than at the equator. On the sample chart, the buoy `Lake Ogleton Buoy 7` has `SCAMIN = 29999`: it shows at 1:29,999 and finer.
 
 `tile57_chart_scamin` gives the SCAMIN values of an archive. `tile57_style_build` uses them to make one style layer for each value. The mariner setting `ignore_scamin` shows each feature at each scale.
 

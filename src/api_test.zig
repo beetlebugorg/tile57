@@ -457,7 +457,7 @@ test "Chart.queryFeaturesWith gives the soundings of a feature, and finds one pa
     const chart = try tile57.Chart.openBytes(bytes, .auto, null);
     defer chart.deinit();
 
-    const hits = try chart.queryFeatures(arena, 10.005, 50.005, 15);
+    const hits = try chart.queryFeatures(arena, 10.005, 50.005, 16);
     try testing.expectEqual(1, hits.len);
     try testing.expectEqual(18, hits[0].display_priority);
     var at_point: usize = 0;
@@ -993,4 +993,47 @@ test "each symbol of a SYMINS is over the water" {
         try testing.expect(i > water);
     }
     try testing.expect(rec.find("NEWOBJ", .text, "V-AIS") != null);
+}
+
+test "a picture and a query hide an object at the scale of its latitude (#136)" {
+    const a = testing.allocator;
+    // The far north, where the old limit of one scale for the world came too late,
+    // and the south.
+    for ([_]f64{ 60.005, 70.005, -60.005 }) |lat| {
+        var b = try tile57.enc.Builder.init(a, .{ .dsnm = "NORTH1.000", .params = .{ .cscl = 12000 } });
+        defer b.deinit();
+        _ = try b.point(try b.objectCode("BOYSPP"), .{ .lon = 10.005, .lat = lat }, &.{
+            .{ .code = try b.attributeCode("BOYSHP"), .value = "4" },
+            .{ .code = try b.attributeCode("SCAMIN"), .value = "22000" },
+        });
+        const bytes = try b.write(a, null);
+        defer a.free(bytes);
+        const chart = try tile57.Chart.openBytes(bytes, .auto, null);
+        defer chart.deinit();
+
+        const Case = struct { denom: f64, shows: bool };
+        for ([_]Case{ .{ .denom = 21900, .shows = true }, .{ .denom = 22000, .shows = true }, .{ .denom = 22100, .shows = false } }) |c| {
+            errdefer std.debug.print("at {d}, 1:{d}\n", .{ lat, c.denom });
+            // The zoom of a view is one more than that of a map with the style.
+            const zoom = tile57.style.scaminDisplayZoom(c.denom, lat) + 1;
+            QueryClasses.n = 0;
+            const cb = tile57.render.query.QueryCb{ .ctx = null, .feature = QueryClasses.onFeature };
+            try chart.queryPoint(10.005, lat, zoom, &cb);
+            try testing.expectEqual(@as(usize, @intFromBool(c.shows)), QueryClasses.n);
+
+            const live = try chart.renderView(10.005, lat, zoom, 64, 64, .day, &.{}, .png, null);
+            defer tile57.freeBytes(live);
+            const all = try chart.renderView(10.005, lat, zoom, 64, 64, .day, &.{ .ignore_scamin = true }, .png, null);
+            defer tile57.freeBytes(all);
+            try testing.expectEqual(c.shows, std.mem.eql(u8, live, all));
+
+            // A scene for the GPU chooses its symbols for the view.
+            const gpu = try chart.renderGpuScene(10.005, lat, zoom, 64, 64, .day, &.{}, 1);
+            defer gpu.deinit();
+            var found = false;
+            for (gpu.scene.vertices) |v| found = found or v.scamin == 22000;
+            for (gpu.scene.quads) |q| found = found or q.scamin == 22000;
+            try testing.expectEqual(c.shows, found);
+        }
+    }
 }

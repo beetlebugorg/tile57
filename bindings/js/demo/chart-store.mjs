@@ -120,7 +120,7 @@ export class ChartStore {
 
   selectCharts() {
     const vb = this.viewBounds();
-    const denom = scaleDenom(cam.zoom);
+    const denom = scaleDenom(cam.zoom, cam.lat);
     const hits = this.catalog.filter(({ info }) => info?.hasBounds
       && info.west < vb.east && info.east > vb.west
       && info.south < vb.north && info.north > vb.south);

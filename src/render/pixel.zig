@@ -174,7 +174,8 @@ pub const PixelSurface = struct {
     palette: resolve.PaletteId,
     settings: *const resolve.Settings,
     /// Fractional display zoom the gates evaluate at.
-    zoom: f64,
+    /// The scale of the view, for the limits of the objects.
+    view_scale: resolve.Scale,
     /// Output size in pixels; a tile render is square (w == h == px_per_tile),
     /// a view spans several tiles. `scale` maps tile-extent units into px;
     /// `origin` is the CURRENT tile's top-left in canvas px (the view driver
@@ -261,19 +262,19 @@ pub const PixelSurface = struct {
     /// `a` should be the same scratch arena the engine allocates geometry
     /// from — buffered ops live until endScene, exactly like the tile
     /// surface's feature lists.
-    pub fn init(a: Allocator, colors: *const resolve.Colors, palette: resolve.PaletteId, settings: *const resolve.Settings, zoom: f64, size_px: u32, tile_extent: u32) PixelSurface {
-        return initView(a, colors, palette, settings, zoom, size_px, size_px, @floatFromInt(size_px), tile_extent);
+    pub fn init(a: Allocator, colors: *const resolve.Colors, palette: resolve.PaletteId, settings: *const resolve.Settings, zoom: f64, lat: f64, size_px: u32, tile_extent: u32) PixelSurface {
+        return initView(a, colors, palette, settings, zoom, lat, size_px, size_px, @floatFromInt(size_px), tile_extent);
     }
 
     /// A multi-tile view scene: w x h output px, each source tile occupying
     /// px_per_tile px (fractional zoom = a non-power-of-two px_per_tile).
-    pub fn initView(a: Allocator, colors: *const resolve.Colors, palette: resolve.PaletteId, settings: *const resolve.Settings, zoom: f64, w_px: u32, h_px: u32, px_per_tile: f32, tile_extent: u32) PixelSurface {
+    pub fn initView(a: Allocator, colors: *const resolve.Colors, palette: resolve.PaletteId, settings: *const resolve.Settings, zoom: f64, lat: f64, w_px: u32, h_px: u32, px_per_tile: f32, tile_extent: u32) PixelSurface {
         return .{
             .a = a,
             .colors = colors,
             .palette = palette,
             .settings = settings,
-            .zoom = zoom,
+            .view_scale = .at(zoom, lat),
             .w_px = w_px,
             .h_px = h_px,
             .px_per_tile = px_per_tile,
@@ -363,7 +364,7 @@ pub const PixelSurface = struct {
         // Category / viewing-group / SCAMIN gates apply per feature; the
         // symbol-specific ISODGR01 case re-evaluates at drawSymbol (P3).
         // A view of a cancelled chart draws its own stripes: see drawCancelled.
-        self.cur_visible = resolve.visible(meta, null, self.zoom, self.settings) and
+        self.cur_visible = resolve.visible(meta, null, self.view_scale, self.settings) and
             !(meta.cancelled and self.cancelled_chart != null);
     }
 
@@ -481,7 +482,7 @@ pub const PixelSurface = struct {
         const self = sp(ctx);
         const store = self.store orelse return;
         // Re-gate with the symbol name: ISODGR01 rides its own toggle.
-        if (!resolve.visible(&self.cur, name, self.zoom, self.settings)) return;
+        if (!resolve.visible(&self.cur, name, self.view_scale, self.settings)) return;
         if (!resolve.markVisible(name, self.settings)) return;
         // Live danger swap (mirrors mariner.pointSymbolImage): a danger
         // below the mariner's safety depth draws the subdued DANGER02
@@ -499,7 +500,7 @@ pub const PixelSurface = struct {
     fn drawSounding(ctx: *anyopaque, depth_m: f64, swept: bool, low_acc: bool, at: rs.TilePoint) rs.Error!void {
         const self = sp(ctx);
         const store = self.store orelse return;
-        if (!resolve.visible(&self.cur, null, self.zoom, self.settings)) return;
+        if (!resolve.visible(&self.cur, null, self.view_scale, self.settings)) return;
         // Bold/faint split at the mariner's LIVE safety depth (metres), display
         // value in the mariner's unit — the same composition the tile path
         // bakes as sym_s/sym_g(+_ft) and picks via soundingsIconImage.
@@ -527,7 +528,7 @@ pub const PixelSurface = struct {
     fn drawContourLabel(ctx: *anyopaque, valdco_m: f64, at: rs.TilePoint) rs.Error!void {
         const self = sp(ctx);
         const store = self.store orelse return;
-        if (!resolve.visible(&self.cur, null, self.zoom, self.settings)) return;
+        if (!resolve.visible(&self.cur, null, self.view_scale, self.settings)) return;
         const feet = self.settings.depth_unit == .feet;
         const shown = if (feet) valdco_m * sndfrm.M_TO_FT else valdco_m;
         const list = try sndfrm.safconSyms(self.a, shown, feet);
@@ -975,7 +976,7 @@ test "PixelSurface: a depth area shades from the MARINER's contours, not the bak
     // bands put every depth under 30 m in the middle shade). The mariner decides.
     const fillOnce = struct {
         fn go(al: Allocator, cols: *const resolve.Colors, m: *const resolve.Settings, rr: []const []const rs.TilePoint, depth: ?rs.DepthRange) !cv.Color {
-            var ps = PixelSurface.init(al, cols, .day, m, 14.0, 64, 64);
+            var ps = PixelSurface.init(al, cols, .day, m, 14.0, 0, 64, 64);
             const surf = ps.asSurface();
             try surf.beginScene(14);
             const meta = rs.FeatureMeta{ .class = "DEPARE", .display_category = 0 };
@@ -1015,7 +1016,7 @@ test "PixelSurface: resolves tokens, gates SCAMIN, sorts by display_priority" {
 
     var colors = try resolve.Colors.init(a, test_profile);
     const settings = resolve.Settings{};
-    var ps = PixelSurface.init(a, &colors, .day, &settings, 14.0, 64, 64);
+    var ps = PixelSurface.init(a, &colors, .day, &settings, 14.0, 0, 64, 64);
     const surf = ps.asSurface();
 
     try surf.beginScene(14);
@@ -1036,8 +1037,8 @@ test "PixelSurface: resolves tokens, gates SCAMIN, sorts by display_priority" {
     try surf.fillArea("CHBLK", &rings, null);
     try surf.endFeature();
 
-    // A SCAMIN 1:30000 feature at zoom 10 (gate ~13.19): dropped entirely.
-    var ps_low = PixelSurface.init(a, &colors, .day, &settings, 10.0, 64, 64);
+    // A SCAMIN 1:30000 feature at zoom 10 (it shows from 14.27): dropped entirely.
+    var ps_low = PixelSurface.init(a, &colors, .day, &settings, 10.0, 0, 64, 64);
     const surf_low = ps_low.asSurface();
     const gated = rs.FeatureMeta{ .display_priority = 9, .scamin = 30000 };
     try surf_low.beginFeature(&gated);
@@ -1072,7 +1073,7 @@ test "PixelSurface: a see-through fill has one color at the borders of the tiles
         const f: f32 = if (i % 6 == 0) 0.5 else prng.random().float(f32);
         const size: f32 = if (i % 5 == 0) 64 else 45.3 + 45 * prng.random().float(f32);
         for ([_][]const u8{ "CHBLK,0.75", "CHBLK,0.5", "CHBLK" }) |token| {
-            var ps = PixelSurface.initView(a, &colors, .day, &settings, 12, 60, 60, size, tile.EXTENT);
+            var ps = PixelSurface.initView(a, &colors, .day, &settings, 12, 0, 60, 60, size, tile.EXTENT);
             const surf = ps.asSurface();
             for (0..2) |ty| for (0..2) |tx| {
                 ps.setOrigin(30 + f - size + size * @as(f32, @floatFromInt(tx)), 30 + f - size + size * @as(f32, @floatFromInt(ty)));
@@ -1119,7 +1120,7 @@ test "PixelSurface: unknown token falls back magenta, the dashes keep their leng
 
     var colors = try resolve.Colors.init(a, test_profile);
     const settings = resolve.Settings{};
-    var ps = PixelSurface.init(a, &colors, .day, &settings, 14.0, 64, 4096);
+    var ps = PixelSurface.init(a, &colors, .day, &settings, 14.0, 0, 64, 4096);
     const surf = ps.asSurface();
 
     const line = [_]rs.TilePoint{ .{ .x = 0, .y = 2048 }, .{ .x = 4096, .y = 2048 } };
@@ -1184,7 +1185,7 @@ test "drawSymbol: pivot/scale/rotate transform, even-odd fill, danger swap, soun
 
     var colors = try resolve.Colors.init(a, test_profile);
     const settings = resolve.Settings{ .display_other = true };
-    var ps = PixelSurface.init(a, &colors, .day, &settings, 14.0, 256, 256);
+    var ps = PixelSurface.init(a, &colors, .day, &settings, 14.0, 0, 256, 256);
     ps.store = .{ .ptr = &fake, .vtable = &Fake.vt };
     const surf = ps.asSurface();
 
@@ -1233,7 +1234,7 @@ test "PixelSurface: the size of a mark does not follow the zoom" {
         for ([_]f64{ 1, 2 }) |dpr| {
             // The size of a tile in a view (scene.generateView).
             const per_tile = 256.0 * std.math.pow(f64, 2.0, zoom - @round(zoom)) * dpr;
-            var ps = PixelSurface.initView(a, &colors, .day, &settings, zoom, 512, 512, @floatCast(per_tile), 4096);
+            var ps = PixelSurface.initView(a, &colors, .day, &settings, zoom, 0, 512, 512, @floatCast(per_tile), 4096);
             try std.testing.expectApproxEqRel(dpr, ps.devScale(), 1e-6);
             // The period of a complex line style is in tile units: on the canvas
             // it is as long as on a 256 px tile at a whole zoom.
@@ -1251,7 +1252,7 @@ test "drawText: shaping, group gate, halo, and collision declutter" {
 
     var colors = try resolve.Colors.init(a, test_profile);
     const settings = resolve.Settings{};
-    var ps = PixelSurface.init(a, &colors, .day, &settings, 14.0, 256, 256);
+    var ps = PixelSurface.init(a, &colors, .day, &settings, 14.0, 0, 256, 256);
     const surf = ps.asSurface();
 
     // A named label (group 26, text_names on) at prio 9.
@@ -1277,7 +1278,7 @@ test "drawText: shaping, group gate, halo, and collision declutter" {
     try surf.endFeature();
     // A light description with the toggle OFF: gated before buffering.
     const no_lights = resolve.Settings{ .show_light_descriptions = false };
-    var ps2 = PixelSurface.init(a, &colors, .day, &no_lights, 14.0, 256, 256);
+    var ps2 = PixelSurface.init(a, &colors, .day, &no_lights, 14.0, 0, 256, 256);
     const lstyle = rs.TextStyle{ .color = "CHBLK", .font_size = 11, .halign = "left", .valign = "bottom", .offset_x = 0, .offset_y = 0, .group = 23 };
     try ps2.asSurface().beginFeature(&hi);
     try ps2.asSurface().drawText("Fl R 4s", &lstyle, .{ .x = 10, .y = 10 });
@@ -1322,7 +1323,7 @@ test "drawHighlight: reticle straddles the anchor, bbox adds a dashed box, hi-vi
 
     var colors = try resolve.Colors.init(a, test_profile);
     const settings = resolve.Settings{};
-    var ps = PixelSurface.init(a, &colors, .day, &settings, 14.0, 400, 400);
+    var ps = PixelSurface.init(a, &colors, .day, &settings, 14.0, 0, 400, 400);
 
     // POINT: reticle only (no dashed box). Both halo + core passes straddle the
     // anchor at (200,200).
@@ -1363,7 +1364,7 @@ test "paintPdfPage: paints in priority order onto pages of one document" {
     const rings = [_][]const rs.TilePoint{&sq};
     var pc = pdf.PdfCanvas.init(a, 64, 64);
     for ([_][]const u8{ "DEPVS", "CHBLK" }, 0..) |tok, i| {
-        var ps = PixelSurface.init(a, &colors, .day, &settings, 14.0, 64, 64);
+        var ps = PixelSurface.init(a, &colors, .day, &settings, 14.0, 0, 64, 64);
         const surf = ps.asSurface();
         try surf.beginScene(14);
         const hi = rs.FeatureMeta{ .display_priority = 8 };

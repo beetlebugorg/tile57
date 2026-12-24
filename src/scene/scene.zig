@@ -547,7 +547,7 @@ pub const TileSurface = struct {
     /// Latitude (degrees) the v3 gate-zoom precomputes correct for — the
     /// tile's centre. 0 (the equator) when the producer doesn't set it; the
     /// gates then err late by the cos(lat) factor, exactly like the old
-    /// equator-only DENOM_Z0 did.
+    /// equator alone did.
     gate_lat: f64 = 0,
     /// Walk complex linestyles into plain geometry instead of storing the run
     /// un-tessellated. See `walk_vtable`; set by walkTile, never by the bake.

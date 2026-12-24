@@ -241,13 +241,17 @@ pub fn run(io: std.Io, a: std.mem.Allocator, args: []const [:0]const u8, output:
     const settings = m;
 
     const zoom: f64 = if (view) |v| v.zoom else @floatFromInt(z);
+    const lat: f64 = if (view) |v| v.lat else blk: {
+        const b = engine.tile.tileBoundsLonLat(z, x, y);
+        break :blk (b[1] + b[3]) / 2;
+    };
     var ps = if (view != null) blk: {
         // A tile is 256 px wide at a whole zoom, as in the views of
         // src/chart.zig. So the ground of a pixel depends only on the zoom:
         // not on the size of the picture, and not on the kind of the source.
         const pt = 256.0 * std.math.pow(f64, 2.0, zoom - @round(zoom));
-        break :blk render.pixel.PixelSurface.initView(a, &colors, palette, &settings, zoom, size_w, size_h, @floatCast(pt), engine.tile.EXTENT);
-    } else render.pixel.PixelSurface.init(a, &colors, palette, &settings, zoom, size_w, engine.tile.EXTENT);
+        break :blk render.pixel.PixelSurface.initView(a, &colors, palette, &settings, zoom, lat, size_w, size_h, @floatCast(pt), engine.tile.EXTENT);
+    } else render.pixel.PixelSurface.init(a, &colors, palette, &settings, zoom, lat, size_w, engine.tile.EXTENT);
 
     // Vector symbol store over the embedded catalogue, palette-matched CSS.
     const css_name = switch (palette) {

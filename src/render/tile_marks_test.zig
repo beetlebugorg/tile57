@@ -51,7 +51,7 @@ const Recorder = struct {
         return @ptrCast(@alignCast(ctx));
     }
     fn mark(self: *Recorder, symbol: ?[]const u8, comptime fmt: []const u8, args: anytype) rs.Error!void {
-        if (!render.resolve.visible(&self.cur, symbol, self.zoom, self.m)) return;
+        if (!render.resolve.visible(&self.cur, symbol, .at(self.zoom, 0), self.m)) return;
         try self.marks.append(self.a, try std.fmt.allocPrint(self.a, "{s} " ++ fmt, .{self.cur.class} ++ args));
     }
 

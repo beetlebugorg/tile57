@@ -55,7 +55,7 @@ typedef struct {
 The engine fills no field of this struct. Each field is a value of the host for a frame. Three fields change for each draw, and the batcher gives their values: `cat_mask` (soundings), `color` (label halos), and `cell_px` (patterns). Set the other fields one time for each frame, from the camera.
 
 - `px_to_clip` and `size_scale` drive the second channel of each vertex (`ox` and `oy`), in screen space. The geometry moves with the chart. This channel keeps a symbol at a constant size on the screen while its anchor moves. For this reason, a zoom needs no new tessellation.
-- `current_scale` and `cat_mask` are the visibility gates. The vertex shader tests them against the `scamin` and the `disp_cat` of each vertex. A scene with these values in it needs a new build for each zoom and for each change of a category.
+- `current_scale` and `cat_mask` are the visibility gates. The vertex shader tests them against the `scamin` and the `disp_cat` of each vertex. Calculate `current_scale` with the latitude of the view: 591,845,119 × cos φ / 2^zoom, for a zoom of tile57 and a pixel of 0.2645 mm. Without the latitude, each object shows at the wrong scale. A scene with these values in it needs a new build for each zoom and for each change of a category.
 
 ### The shaders
 
