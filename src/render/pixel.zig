@@ -846,6 +846,20 @@ pub const PixelSurface = struct {
         try self.paintOps(pc.asCanvas(), &kept);
     }
 
+    /// The pattern for no data over the whole page, under the chart: grey alone
+    /// does not say that nobody knows what is here (S-52 PresLib 10.1.8). A
+    /// picture with a ground of its own is no view of a chart, and has none.
+    fn drawNoData(self: *PixelSurface, canvas: cv.Canvas) !void {
+        if (self.bg_token != null) return;
+        const store = self.store orelse return;
+        const ppm: f32 = @floatCast(sndfrm.SYMBOL_SCALE * 100.0 * self.devScale());
+        const cell = store.getPattern("NODATA03", ppm) orelse return;
+        const w: f32 = @floatFromInt(self.w_px);
+        const h: f32 = @floatFromInt(self.h_px);
+        const page = [_]cv.Point{ .{ .x = 0, .y = 0 }, .{ .x = w, .y = 0 }, .{ .x = w, .y = h }, .{ .x = 0, .y = h } };
+        try canvas.fillPattern(&.{&page}, cell);
+    }
+
     fn endScene(ctx: *anyopaque, out: Allocator) rs.Error![]u8 {
         const self = sp(ctx);
         // Label declutter, through the shared pool (render/declutter.zig owns the
@@ -875,6 +889,7 @@ pub const PixelSurface = struct {
                 // NODTA under everything (S-52 no-data); the palette picks the shade.
                 // The isolated-feature thumbnail overrides this via bg_token.
                 rc.clear(self.resolveColor(self.bg_token orelse "NODTA"));
+                try self.drawNoData(rc.asCanvas());
                 try self.paintOps(rc.asCanvas(), &kept);
                 try self.drawCancelled(rc.asCanvas());
                 try self.drawHighlight(rc.asCanvas());
@@ -894,6 +909,7 @@ pub const PixelSurface = struct {
                 };
                 const bg_rings = [_][]const cv.Point{&bg};
                 try canvas.fillPath(&bg_rings, self.resolveColor(self.bg_token orelse "NODTA"), .nonzero);
+                try self.drawNoData(canvas);
                 try self.paintOps(canvas, &kept);
                 try self.drawCancelled(canvas);
                 try self.drawHighlight(canvas);
@@ -913,6 +929,7 @@ pub const PixelSurface = struct {
                 };
                 const bg_rings = [_][]const cv.Point{&bg};
                 try canvas.fillPath(&bg_rings, self.resolveColor(self.bg_token orelse "NODTA"), .nonzero);
+                try self.drawNoData(canvas);
                 try self.paintOps(canvas, &kept);
                 try self.drawCancelled(canvas);
                 return out.alloc(u8, 0);
