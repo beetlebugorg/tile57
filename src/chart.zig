@@ -769,7 +769,7 @@ fn bakeChartBytesOpts(cell_path: []const u8, rules_dir: ?[]const u8, opts: BakeO
     defer threaded.deinit();
     var cf = try source.read(threaded.io(), gpa, std.Io.Dir.cwd(), cell_path, null);
     defer cf.deinit(gpa);
-    return bakeCellFilesOpts(&cf, cell_path, rules_dir, opts, names);
+    return bakeCellFilesOpts(&cf, &cf, cell_path, rules_dir, opts, names);
 }
 
 /// `bakeChartBytes` for a cell ALREADY IN MEMORY. `cell_name` is the cell's
@@ -778,11 +778,13 @@ fn bakeChartBytesOpts(cell_path: []const u8, rules_dir: ?[]const u8, opts: BakeO
 /// disk, so this is the entry point for a cell inflated straight out of an
 /// archive.
 pub fn bakeCellFiles(cf: *const CellFiles, cell_name: []const u8, rules_dir: ?[]const u8) !?[]u8 {
-    return bakeCellFilesOpts(cf, cell_name, rules_dir, .{}, null);
+    return bakeCellFilesOpts(cf, null, cell_name, rules_dir, .{}, null);
 }
 
+/// `own` is `cf` when the bake can free the files: the parsed chart has a copy
+/// of all that it needs, so the tiles are made without the bytes of the files.
 /// `names` gets the files that the cell names after its updates (gpa-owned).
-fn bakeCellFilesOpts(cf: *const CellFiles, cell_name: []const u8, rules_dir: ?[]const u8, opts: BakeOptions, names: ?*auxfiles.Names) !?[]u8 {
+fn bakeCellFilesOpts(cf: *const CellFiles, own: ?*CellFiles, cell_name: []const u8, rules_dir: ?[]const u8, opts: BakeOptions, names: ?*auxfiles.Names) !?[]u8 {
     // Populate the read-only portrayal globals (feature catalogue + complex-linestyle table)
     // before portraying: without them, complex lines fall back to plain geometry and their S-52
     // linestyle is dropped from the tile. Idempotent; in the parallel batch path bakeChartsParallel
@@ -812,22 +814,30 @@ fn bakeCellFilesOpts(cf: *const CellFiles, cell_name: []const u8, rules_dir: ?[]
     const cscl = opened.cell.params.cscl;
     const band: u8 = @backingInt(bake_enc.bandOf(cscl));
     const cc = scene.coverage.fromCell(cov_arena.allocator(), &opened.cell, stem, band);
+    // As source.open: a file that did not read keeps its place.
+    const updates = try cov_arena.allocator().alloc([]const u8, cf.updates.len);
+    for (updates, cf.updates) |*b, u| b.* = u.bytes orelse "";
+    var cell_in = [_]ChartInput{.{ .base = cf.base, .updates = updates, .name = stem }};
     const side: Sidecar = .{
         .coverage = scene.coverage.encodeJson(cov_arena.allocator(), cc) catch null,
         .source = try opened.report.json(cov_arena.allocator()),
         .cancelled = opened.cell.cancelled,
         .opened = &kept,
+        .meta = openedMeta(&kept, cell_in[0]) orelse peekMeta(cf.base),
     };
+
+    if (own) |files| {
+        files.deinit(gpa);
+        files.* = .{ .base = &.{} };
+        cell_in[0].base = &.{};
+        cell_in[0].updates = &.{};
+    }
 
     // The cell's band window, plus the extend_min fill DOWN to z0: sub-band tiles
     // (scamin-thinned by the scene cull) let the compositor pull this cell up into
     // coarser zooms where nothing coarser covers — a harbor-only region still
     // shows land and coast at z4. No overscale above the window.
     const zr = bake_enc.bandZooms(bake_enc.bandOf(cscl));
-    // As source.open: a file that did not read keeps its place.
-    const updates = try cov_arena.allocator().alloc([]const u8, cf.updates.len);
-    for (updates, cf.updates) |*b, u| b.* = u.bytes orelse "";
-    const cell_in = [_]ChartInput{.{ .base = cf.base, .updates = updates, .name = stem }};
     return bakeArchiveOpts(&cell_in, resolveRulesDir(rules_dir), 0, zr.max, .mlt, true, opts.feature_links, null, null, side);
 }
 
@@ -953,7 +963,7 @@ fn bakeOneToFile(ctx: *BakeFileCtx, i: usize) void {
             zip_idx = idx;
             var cf = readCellFromZip(ctx.io, z, idx) catch |e| return noteLost(ctx.in_paths[i], e);
             defer cf.deinit(gpa);
-            break :blk (bakeCellFilesOpts(&cf, ctx.in_paths[i], ctx.rules_dir, ctx.opts, &names) catch |e| return noteLost(ctx.in_paths[i], e)) orelse return;
+            break :blk (bakeCellFilesOpts(&cf, &cf, ctx.in_paths[i], ctx.rules_dir, ctx.opts, &names) catch |e| return noteLost(ctx.in_paths[i], e)) orelse return;
         }
         break :blk (bakeChartBytesOpts(ctx.in_paths[i], ctx.rules_dir, ctx.opts, &names) catch |e| return noteLost(ctx.in_paths[i], e)) orelse return;
     };
@@ -4512,8 +4522,8 @@ const BakeWork = struct {
             // the per-tile stroke reprojects with a linear map instead of the transcendental
             // projection on every tile the area spans — the last per-tile projection hotspot
             // on Inland-ENC river cells (long shared coast boundaries).
-            cell.drawn_boundary = scene.buildDrawnBoundary(p.allocator(), gpa, &cell) catch null;
-            cell.safety_runs = scene.buildSafetyRuns(p.allocator(), &cell) catch null;
+            cell.drawn_boundary = scene.buildDrawnBoundary(p.allocator(), gpa, &cell, geo, geo_world) catch null;
+            cell.safety_runs = scene.buildSafetyRuns(p.allocator(), gpa, &cell, geo, geo_world) catch null;
             parsed = scene.buildParsed(p.allocator(), &cell, portrayal, portrayal_plain, portrayal_simplified, portrayal_lights, portrayal_national, dangers) catch null;
             cell.low_accuracy = scene.buildLowAccuracy(p.allocator(), &cell) catch null;
         }
@@ -4568,6 +4578,9 @@ const Sidecar = struct {
     cancelled: bool = false,
     /// The one chart, parsed already. The bake takes it and leaves null.
     opened: ?*?source.Opened = null,
+    /// The scale and the bounds of the one chart. Null when the bake must read
+    /// them from the bytes.
+    meta: ?s57.CellMeta = null,
 };
 
 // bakeArchive with the feature links (BakeOptions.feature_links).
@@ -4599,7 +4612,7 @@ fn bakeArchiveOpts(
     const cbboxes = gpa.alloc([4]f64, cells_in.len) catch return error.BakeFailed;
     defer gpa.free(cbboxes);
     for (cells_in, 0..) |in, i| {
-        const m = openedMeta(side.opened, in) orelse peekMeta(in.base);
+        const m = side.meta orelse peekMeta(in.base);
         const band = bake_enc.bandOf(if (m) |mm| mm.cscl else 0);
         cbands[i] = band;
         cbboxes[i] = if (m) |mm| (mm.bounds orelse .{ 1e9, 1e9, -1e9, -1e9 }) else .{ 1e9, 1e9, -1e9, -1e9 };

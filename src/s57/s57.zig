@@ -2127,8 +2127,11 @@ const MergeFields = struct {
 // Merge one ISO 8211 file (base or update) into the record lists, keyed by FOID
 // (features) / (RCNM,RCID) (vectors). Insertion order is preserved (deterministic
 // output); deletes tombstone the slot (null). For the base, every record inserts.
+// The data of a record goes to `a`. The two lists are only for the merge, and grow
+// with `la`.
 fn mergeFile(
     a: Allocator,
+    la: Allocator,
     feats: *std.ArrayList(?Feature),
     fidx: *std.AutoHashMap(u64, usize),
     vecs: *std.ArrayList(?VectorRecord),
@@ -2231,7 +2234,7 @@ fn mergeFile(
             if (gop.found_existing) {
                 vecs.items[gop.value_ptr.*] = v;
             } else {
-                try vecs.append(a, v);
+                try vecs.append(la, v);
                 gop.value_ptr.* = vecs.items.len - 1;
             }
         } else if (flds.frid) |frid| {
@@ -2305,14 +2308,14 @@ fn mergeFile(
             // `featuresByID` indexes the last for updates. UPDATE INSERT upserts
             // (replace the indexed record in place, else append — updates.go:170).
             if (!is_update) {
-                try feats.append(a, f);
+                try feats.append(la, f);
                 try fidx.put(key, feats.items.len - 1);
             } else {
                 const gop = try fidx.getOrPut(key);
                 if (gop.found_existing) {
                     feats.items[gop.value_ptr.*] = f;
                 } else {
-                    try feats.append(a, f);
+                    try feats.append(la, f);
                     gop.value_ptr.* = feats.items.len - 1;
                 }
             }
@@ -2488,22 +2491,24 @@ pub fn parseCellResults(gpa: Allocator, base_bytes: []const u8, updates: []const
     // Record lists (insertion order) + FOID/(RCNM,RCID) indices for the merge,
     // pre-sized from the DSSI counts so the base pass never growth-rehashes.
     var feats = std.ArrayList(?Feature).empty;
+    defer feats.deinit(gpa);
     var vecs = std.ArrayList(?VectorRecord).empty;
+    defer vecs.deinit(gpa);
     var fidx = std.AutoHashMap(u64, usize).init(gpa);
     defer fidx.deinit();
     var vidx = std.AutoHashMap(u64, usize).init(gpa);
     defer vidx.deinit();
     if (nfeat_hint > 0) {
         try fidx.ensureTotalCapacity(@intCast(nfeat_hint));
-        try feats.ensureTotalCapacity(a, nfeat_hint);
+        try feats.ensureTotalCapacity(gpa, nfeat_hint);
     }
     if (nvec_hint > 0) {
         try vidx.ensureTotalCapacity(@intCast(nvec_hint));
-        try vecs.ensureTotalCapacity(a, nvec_hint);
+        try vecs.ensureTotalCapacity(gpa, nvec_hint);
     }
 
     if (dsid.prof == 2) return error.UpdateAsBase;
-    try mergeFile(a, &feats, &fidx, &vecs, &vidx, base_bytes, comf, somf, false);
+    try mergeFile(a, gpa, &feats, &fidx, &vecs, &vidx, base_bytes, comf, somf, false);
     var cancelled = editionZero(dsid.edtn) and feats.items.len == 0 and vecs.items.len == 0;
     if (feats.items.len == 0 and !cancelled) return error.NoFeatures;
     const missing_records = std.math.lossyCast(u32, stated -| (feats.items.len + vecs.items.len));
@@ -2604,14 +2609,14 @@ pub fn parseCellResults(gpa: Allocator, base_bytes: []const u8, updates: []const
         var fidx_snap = try fidx.clone();
         var vidx_snap = try vidx.clone();
 
-        if (mergeFile(a, &feats, &fidx, &vecs, &vidx, u, comf, somf, true)) |_| {
+        if (mergeFile(a, gpa, &feats, &fidx, &vecs, &vidx, u, comf, somf, true)) |_| {
             fidx_snap.deinit();
             vidx_snap.deinit();
         } else |_| {
             feats.clearRetainingCapacity();
-            try feats.appendSlice(a, feats_snap);
+            try feats.appendSlice(gpa, feats_snap);
             vecs.clearRetainingCapacity();
-            try vecs.appendSlice(a, vecs_snap);
+            try vecs.appendSlice(gpa, vecs_snap);
             fidx.deinit();
             fidx = fidx_snap;
             vidx.deinit();
@@ -2993,11 +2998,11 @@ test "update DELETE by bare FRID (no FOID) removes the base feature" {
     var vidx = std.AutoHashMap(u64, usize).init(gpa);
     defer vidx.deinit();
 
-    try mergeFile(a, &feats, &fidx, &vecs, &vidx, base.items, 1, 1, false);
+    try mergeFile(a, a, &feats, &fidx, &vecs, &vidx, base.items, 1, 1, false);
     try std.testing.expectEqual(@as(usize, 1), feats.items.len);
     try std.testing.expect(feats.items[0] != null);
 
-    try mergeFile(a, &feats, &fidx, &vecs, &vidx, upd.items, 1, 1, true);
+    try mergeFile(a, a, &feats, &fidx, &vecs, &vidx, upd.items, 1, 1, true);
     try std.testing.expect(feats.items[0] == null); // deleted — must not survive
 }
 
@@ -3042,8 +3047,8 @@ test "update MODIFY merges the attribute delta onto the base set" {
     var vidx = std.AutoHashMap(u64, usize).init(gpa);
     defer vidx.deinit();
 
-    try mergeFile(a, &feats, &fidx, &vecs, &vidx, base.items, 1, 1, false);
-    try mergeFile(a, &feats, &fidx, &vecs, &vidx, upd.items, 1, 1, true);
+    try mergeFile(a, a, &feats, &fidx, &vecs, &vidx, base.items, 1, 1, false);
+    try mergeFile(a, a, &feats, &fidx, &vecs, &vidx, upd.items, 1, 1, true);
 
     const f = feats.items[0].?;
     try std.testing.expectEqualStrings("1", f.attr(4).?); // BOYSHP survives the update
@@ -3512,10 +3517,10 @@ test "a spatial MODIFY carrying ATTV updates QUAPOS" {
     var vidx = std.AutoHashMap(u64, usize).init(gpa);
     defer vidx.deinit();
 
-    try mergeFile(a, &feats, &fidx, &vecs, &vidx, base.items, 1, 1, false);
+    try mergeFile(a, a, &feats, &fidx, &vecs, &vidx, base.items, 1, 1, false);
     try std.testing.expectEqual(@as(i32, 1), vecs.items[0].?.quapos);
 
-    try mergeFile(a, &feats, &fidx, &vecs, &vidx, upd.items, 1, 1, true);
+    try mergeFile(a, a, &feats, &fidx, &vecs, &vidx, upd.items, 1, 1, true);
     try std.testing.expectEqual(@as(i32, 4), vecs.items[0].?.quapos);
 
     // An update with no ATTV leaves the value alone.
@@ -3524,7 +3529,7 @@ test "a spatial MODIFY carrying ATTV updates QUAPOS" {
     const vrid_mod2 = [_]u8{ 130, 0x77, 0x11, 0, 0, 3, 0, 3 };
     try iso.writeRecord(gpa, &upd2, 'L', &.{.{ .tag = "0000", .data = "0000;&   " }});
     try iso.writeRecord(gpa, &upd2, 'D', &.{.{ .tag = "VRID", .data = &vrid_mod2 }});
-    try mergeFile(a, &feats, &fidx, &vecs, &vidx, upd2.items, 1, 1, true);
+    try mergeFile(a, a, &feats, &fidx, &vecs, &vidx, upd2.items, 1, 1, true);
     try std.testing.expectEqual(@as(i32, 4), vecs.items[0].?.quapos);
 
     // An ATTV holding only POSACC(401) revises positional accuracy and omits
@@ -3535,7 +3540,7 @@ test "a spatial MODIFY carrying ATTV updates QUAPOS" {
     const attv_posacc = [_]u8{ 145, 1 } ++ "10".* ++ [_]u8{iso.UT};
     try iso.writeRecord(gpa, &upd3, 'L', &.{.{ .tag = "0000", .data = "0000;&   " }});
     try iso.writeRecord(gpa, &upd3, 'D', &.{ .{ .tag = "VRID", .data = &vrid_mod3 }, .{ .tag = "ATTV", .data = &attv_posacc } });
-    try mergeFile(a, &feats, &fidx, &vecs, &vidx, upd3.items, 1, 1, true);
+    try mergeFile(a, a, &feats, &fidx, &vecs, &vidx, upd3.items, 1, 1, true);
     try std.testing.expectEqual(@as(i32, 4), vecs.items[0].?.quapos);
 
     // QUAPOS with the DEL tombstone removes the attribute. An absent QUAPOS
@@ -3546,7 +3551,7 @@ test "a spatial MODIFY carrying ATTV updates QUAPOS" {
     const attv_del = [_]u8{ 146, 1, 0x7f, iso.UT };
     try iso.writeRecord(gpa, &upd4, 'L', &.{.{ .tag = "0000", .data = "0000;&   " }});
     try iso.writeRecord(gpa, &upd4, 'D', &.{ .{ .tag = "VRID", .data = &vrid_mod4 }, .{ .tag = "ATTV", .data = &attv_del } });
-    try mergeFile(a, &feats, &fidx, &vecs, &vidx, upd4.items, 1, 1, true);
+    try mergeFile(a, a, &feats, &fidx, &vecs, &vidx, upd4.items, 1, 1, true);
     try std.testing.expectEqual(@as(i32, 0), vecs.items[0].?.quapos);
 }
 
