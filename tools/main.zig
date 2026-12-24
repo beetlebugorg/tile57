@@ -30,6 +30,7 @@ const bake = @import("bake.zig");
 const compose_tile = @import("compose_tile.zig");
 const assets = @import("assets.zig");
 const drawing = @import("drawing.zig");
+const query = @import("query.zig");
 const sprite = @import("sprite.zig");
 const pattern = @import("pattern.zig");
 const sheet = @import("sheet.zig");
@@ -86,6 +87,10 @@ pub fn main(init: std.process.Init) !void {
 
     if (std.mem.eql(u8, sub, "drawing")) {
         return drawing.run(io, arena, args);
+    }
+
+    if (std.mem.eql(u8, sub, "query")) {
+        return query.run(io, arena, args);
     }
 
     if (std.mem.eql(u8, sub, "sprite")) {
@@ -212,5 +217,6 @@ test {
 test {
     _ = common;
     _ = drawing;
+    _ = query;
     _ = sheet;
 }

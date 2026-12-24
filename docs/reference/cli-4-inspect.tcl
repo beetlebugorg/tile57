@@ -56,6 +56,30 @@ command {tile57 explore} {
     see {{tile57 features} {tile57 ascii}}
 }
 
+command {tile57 query} {
+    group cli:Inspect
+    synopsis {tile57 query SOURCE --at LON,LAT,ZOOM ?-o FILE?}
+    summary {Prints the objects of a baked chart at a place as JSON.}
+    description {
+        SOURCE is a baked archive (`.pmtiles`), or the output folder of `tile57 bake`.
+
+        The answer is a JSON array with one object for each chart object that a view at ZOOM shows within 17 pixels of the place: `class` is the S-57 class, `chart` is the name of the chart, and `attributes` has the S-57 attributes as strings. A place with no object gives an empty array.
+    }
+    argument SOURCE { summary {A baked archive (`.pmtiles`), or a folder of baked archives.} }
+    option --at {
+        synopsis {--at LON,LAT,ZOOM}
+        summary {The place and the zoom of the view. It is necessary.}
+    }
+    option -o {
+        synopsis {-o FILE}
+        summary {Writes the answer to a file, not to the standard output.}
+    }
+    example {tile57 query US5MD1MC.pmtiles --at -76.46,38.97,14} {
+        {"class":"DEPARE","chart":"US5MD1MC","attributes":{"DRVAL1":"5.4","DRVAL2":"9.1"}}
+    }
+    see {{tile57 explore} {tile57 drawing}}
+}
+
 command {tile57 cells} {
     group cli:Inspect
     synopsis {tile57 cells SOURCE}
