@@ -474,9 +474,13 @@ export class Tile57 {
   /** The cursor pick at (lon, lat): the features under the point, as
    * [{cls, s57, chart}] - s57 is the attribute object. Pass a compose handle
    * OR a chart handle (compose wins when both). `zoom` is the view's zoom, so
-   * the pick reads what is actually displayed. */
-  pick({ compose = 0, chart = 0, lon, lat, zoom }) {
-    const st = this.e.tile57_wasm_query(compose, chart, lon, lat, zoom, this.outPtr, this.outLen);
+   * the pick reads what is actually displayed. `mariner` is as for chartPng: the
+   * pick then gives only what a view with these settings shows. Absent -> each
+   * object at the scale. */
+  pick({ compose = 0, chart = 0, lon, lat, zoom, mariner }) {
+    const mp = mariner ? this.encodeMariner(mariner) : 0;
+    const st = this.e.tile57_wasm_query(compose, chart, lon, lat, zoom, mp, this.outPtr, this.outLen);
+    if (mp) this.wasmFree(mp);
     if (st !== 0) throw new Error(`wasm_query: status ${st}`);
     const d = this.view();
     const ptr = d.getUint32(this.outPtr, true), len = d.getUint32(this.outLen, true);

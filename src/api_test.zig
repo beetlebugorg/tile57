@@ -421,7 +421,7 @@ test "enc.Builder writes a cell that bakes, and the archive holds its features" 
     defer chart.deinit();
     const cb: tile57.render.query.QueryCb = .{ .ctx = null, .feature = &QueryClasses.onFeature };
     QueryClasses.n = 0;
-    try chart.queryPoint(-76.48, 38.97, 15, &cb);
+    try chart.queryPoint(-76.48, 38.97, 15, null, &cb);
     try testing.expect(QueryClasses.has("LIGHTS"));
     try testing.expect(QueryClasses.has("DEPARE"));
     // The same place has water around it, and a point outside the cell has none.
@@ -433,8 +433,58 @@ test "enc.Builder writes a cell that bakes, and the archive holds its features" 
     try testing.expectError(error.InvalidView, chart.waterAround(-76.48, 38.97, 15, std.math.nan(f64), 0, &far));
     // The control: a point outside the cell has no feature.
     QueryClasses.n = 0;
-    try chart.queryPoint(-70.0, 30.0, 15, &cb);
+    try chart.queryPoint(-70.0, 30.0, 15, null, &cb);
     try testing.expect(!QueryClasses.has("LIGHTS"));
+}
+
+// S-52 PresLib 10.8, rule 7: a pick reports only what the display shows.
+test "a pick with the settings of the view names only what the view shows" {
+    tile57.portray.setQuiet(true);
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try std.fs.path.join(a, &.{ try tmpPath(a, &tmp), "TS5PICK0.000" });
+    try std.Io.Dir.cwd().writeFile(testIo(), .{ .sub_path = path, .data = try (try tile57.enc.Description.parse(a,
+        \\{"description":1,"name":"TS5PICK0","scale":12000,"features":[
+        \\{"id":"c1","class":"M_COVR","prim":"area","geometry":[[[-76.5,38.9],[-76.4,38.9],[-76.4,39.0],[-76.5,39.0],[-76.5,38.9]]],"attrs":{"CATCOV":"1"}},
+        \\{"id":"d1","class":"DEPARE","prim":"area","geometry":[[[-76.5,38.9],[-76.4,38.9],[-76.4,39.0],[-76.5,39.0],[-76.5,38.9]]],"attrs":{"DRVAL1":"5","DRVAL2":"10"}},
+        \\{"id":"n1","class":"M_NPUB","prim":"area","geometry":[[[-76.5,38.9],[-76.4,38.9],[-76.4,39.0],[-76.5,39.0],[-76.5,38.9]]],"attrs":{"INFORM":"A note"}},
+        \\{"id":"b1","class":"BOYLAT","prim":"point","geometry":[[-76.48,38.97]],"attrs":{"BOYSHP":"2","CATLAM":"1","COLOUR":"4","OBJNAM":"Seven","PERSTA":"--0301","PEREND":"--1201"}},
+        \\{"id":"s1","class":"SBDARE","prim":"point","geometry":[[-76.46,38.97]],"attrs":{"NATSUR":"4"}}]}
+    , null)).write(a, null) });
+    const pm = (try tile57.bake.chartBytes(path, null)) orelse return error.NoArchive;
+    defer tile57.freeBytes(pm);
+    const chart = try tile57.Chart.openBytes(pm, .pmtiles, null);
+    defer chart.deinit();
+    const cb: tile57.render.query.QueryCb = .{ .ctx = null, .feature = &QueryClasses.onFeature };
+    const Settings = tile57.render.resolve.Settings;
+    const buoy = -76.48;
+    const seabed = -76.46;
+    const summer: Settings = .{ .date_view = "20260715" };
+    for ([_]struct { lon: f64, m: ?Settings, class: []const u8, there: bool }{
+        .{ .lon = buoy, .m = null, .class = "BOYLAT", .there = true },
+        .{ .lon = buoy, .m = summer, .class = "BOYLAT", .there = true },
+        .{ .lon = buoy, .m = .{ .date_view = "20260115" }, .class = "BOYLAT", .there = false },
+        // With its name off, the buoy itself still shows.
+        .{ .lon = buoy, .m = .{ .text_names = false }, .class = "BOYLAT", .there = true },
+        .{ .lon = buoy, .m = .{ .display_standard = false }, .class = "BOYLAT", .there = false },
+        // The area has no line and no sign, and its color shows.
+        .{ .lon = buoy, .m = .{ .display_standard = false }, .class = "DEPARE", .there = true },
+        .{ .lon = seabed, .m = null, .class = "SBDARE", .there = true },
+        .{ .lon = seabed, .m = .{ .display_other = true }, .class = "SBDARE", .there = true },
+        .{ .lon = seabed, .m = .{ .display_other = false }, .class = "SBDARE", .there = false },
+        // The note of an area answers, also with the limits of such areas off.
+        .{ .lon = seabed, .m = .{ .display_other = true }, .class = "M_NPUB", .there = true },
+    }, 0..) |row, i| {
+        QueryClasses.n = 0;
+        try chart.queryPoint(row.lon, 38.97, 15, if (row.m) |*m| m else null, &cb);
+        testing.expectEqual(row.there, QueryClasses.has(row.class)) catch |e| {
+            std.debug.print("row {d}: {s}\n", .{ i, row.class });
+            return e;
+        };
+    }
 }
 
 test "a pick far from a light with sectors does not name it" {
@@ -472,11 +522,11 @@ test "a pick far from a light with sectors does not name it" {
     defer chart.deinit();
     const cb: tile57.render.query.QueryCb = .{ .ctx = null, .feature = &QueryClasses.onFeature };
     QueryClasses.n = 0;
-    try chart.queryPoint(-76.48, 38.97, 15, &cb);
+    try chart.queryPoint(-76.48, 38.97, 15, null, &cb);
     try testing.expect(QueryClasses.has("LIGHTS"));
     // On the long leg, 1 km from the light
     QueryClasses.n = 0;
-    try chart.queryPoint(-76.48, 38.961, 15, &cb);
+    try chart.queryPoint(-76.48, 38.961, 15, null, &cb);
     try testing.expect(QueryClasses.has("DEPARE"));
     try testing.expect(!QueryClasses.has("LIGHTS"));
 }
@@ -1210,7 +1260,7 @@ test "a picture and a query hide an object at the scale of its latitude (#136)" 
             const zoom = tile57.style.scaminDisplayZoom(c.denom, lat) + 1;
             QueryClasses.n = 0;
             const cb = tile57.render.query.QueryCb{ .ctx = null, .feature = QueryClasses.onFeature };
-            try chart.queryPoint(10.005, lat, zoom, &cb);
+            try chart.queryPoint(10.005, lat, zoom, null, &cb);
             try testing.expectEqual(@as(usize, @intFromBool(c.shows)), QueryClasses.n);
 
             const live = try chart.renderView(10.005, lat, zoom, 64, 64, .day, &.{}, .png, null);
@@ -1360,7 +1410,7 @@ test "a buoy of two charts stays in the picture where the finer chart takes over
             errdefer std.debug.print("at {d}, zoom {d}, 1:{d}\n", .{ lat, zoom, tile57.style.displayDenom(zoom - 1, lat) });
             QueryClasses.n = 0;
             const cb = tile57.render.query.QueryCb{ .ctx = null, .feature = QueryClasses.onFeature };
-            try tile57.compose.queryPoint(src, 10.005, lat, zoom, &cb);
+            try tile57.compose.queryPoint(src, 10.005, lat, zoom, null, &cb);
             try testing.expect(QueryClasses.has("BOYSPP"));
             // The picture has the buoy, so it is the one with no limits.
             const live = try tile57.compose.renderView(src, 10.005, lat, zoom, 64, 64, .day, &.{}, .png, null);
@@ -1372,7 +1422,7 @@ test "a buoy of two charts stays in the picture where the finer chart takes over
         // The control: just before the limit of the coast chart there is no buoy.
         QueryClasses.n = 0;
         const cb = tile57.render.query.QueryCb{ .ctx = null, .feature = QueryClasses.onFeature };
-        try tile57.compose.queryPoint(src, 10.005, lat, first - 0.01, &cb);
+        try tile57.compose.queryPoint(src, 10.005, lat, first - 0.01, null, &cb);
         try testing.expect(!QueryClasses.has("BOYSPP"));
     }
 }
