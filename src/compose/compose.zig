@@ -287,7 +287,81 @@ fn dupeProps(a: std.mem.Allocator, props: []const mvt.Prop) ![]const mvt.Prop {
 /// (the ground the finer bands left bare within one tile), served with deep
 /// overscale. Regions are exact-integer boolean results, so the fill can never
 /// double-draw over finer-band ground.
-const ExtraFill = struct { ci: u32, region: []const []const geometry.plane.Pt, deep: bool };
+/// `oscl` is the display scale from which the region has the overscale pattern
+/// (overscaleGate), 0 for none.
+const ExtraFill = struct { ci: u32, region: []const []const geometry.plane.Pt, deep: bool, oscl: i64 = 0 };
+
+/// How far away a finer chart may be, in tiles, to be on the same display. A view
+/// draws a tile at least 181 pixels wide, so this is a display of 4,000 pixels.
+/// More is the safe side: too few lines end in open water, on one chart.
+const DISPLAY_TILES: f64 = 24;
+
+/// The X2 gate denominator (band.overscaleGateDenom) of the overscale pattern on
+/// the ground of cell `ci` in this tile, or 0 when the tile needs no pattern.
+///
+/// S-52 PresLib e4.0.0 Part I §10.1.10.2: the pattern AP(OVERSC01) marks the data
+/// of the smaller scale where charts of two scales are on one display. A bake
+/// sees one chart alone and cannot know this, so the compositor adds the pattern.
+/// The rule looks past the tile, at each finer face within one display: a rule
+/// for the tile alone ends the pattern at the edge of a tile, in open water. The
+/// pattern of a view with no finer chart in it is §10.1.10.1, a number that the
+/// host shows.
+fn overscaleGate(part: *const geometry.partition.Partition, map: *const geometry.partition.BandMap, ci: usize, z: u8, tx: u32, ty: u32) i64 {
+    const cscl = part.cells[ci].cscl;
+    const oscl = band.overscaleGateDenom(cscl);
+    if (oscl == 0) return 0;
+    const scale: f64 = @floatFromInt(@as(u64, 1) << @intCast(z));
+    // The finest display of this tile is one zoom past it, just before the next
+    // tiles take over: twice its scale, so the X2 gate opens there when the scale
+    // of the tile itself is finer than the chart. 10 % is for the pixel size, on
+    // which the renderers and the style differ.
+    if (worldDenom(z, tx, ty) / scale > @as(f64, @floatFromInt(cscl)) * 1.1) return 0;
+    // The display around the tile as lon/lat, so each face costs four comparisons.
+    const px = DISPLAY_TILES * @as(f64, @floatFromInt(tile.EXTENT));
+    const nw = tile.tileToLonLat(-px, -px, z, tx, ty, tile.EXTENT);
+    const se = tile.tileToLonLat(px + tile.EXTENT, px + tile.EXTENT, z, tx, ty, tile.EXTENT);
+    for (map.faces, map.bbox) |face, bb| {
+        if (face.owned.len == 0) continue;
+        const other = part.cells[face.index].cscl;
+        if (other <= 0 or other >= cscl) continue;
+        // Charts of one navigational purpose with a small difference in scale
+        // count as one scale (S-52 Ed 6.1.1 §3.1.7). The clause gives no number:
+        // here the difference is small below 2 times.
+        if (band.bandOf(other) == band.bandOf(cscl) and @as(i64, other) * 2 > cscl) continue;
+        if (bb[1] >= nw[1] or bb[3] <= se[1]) continue;
+        // A display over 180 degrees goes past the end of the map, on each side.
+        for ([_]f64{ -360, 0, 360 }) |turn| if (bb[0] + turn < se[0] and bb[2] + turn > nw[0]) return oscl;
+    }
+    return 0;
+}
+
+/// The display denominator of zoom 0 at the latitude of a tile: the number of
+/// the style (scaminGateK), for a pixel of 0.2645 mm on a tile of 512 pixels.
+fn worldDenom(z: u8, tx: u32, ty: u32) f64 {
+    const tb = tile.tileBoundsLonLat(z, tx, ty);
+    return 78271.516964020485 / 0.0002645 * @cos(std.math.degreesToRadians((tb[1] + tb[3]) / 2));
+}
+
+/// The overscale pattern over `face_px`, with the properties that the bake gives
+/// to it (scene.emitOverscaleHatch, scene.augmentV3). `oz` is the display zoom of
+/// the gate, which the style compares.
+fn overscalePattern(a: std.mem.Allocator, face_px: []const []const geometry.boolean.Pt, cscl: i32, oscl: i64, world_denom: f64) !mvt.Feature {
+    const parts = try a.alloc([]const mvt.Point, face_px.len);
+    for (face_px, parts) |ring, *part| {
+        const pts = try a.alloc(mvt.Point, ring.len);
+        for (ring, pts) |p, *q| q.* = .{ .x = @intCast(p.x), .y = @intCast(p.y) };
+        part.* = pts;
+    }
+    return .{ .geom_type = .polygon, .parts = parts, .properties = try a.dupe(mvt.Prop, &.{
+        .{ .key = "pattern_name", .value = .{ .string = "OVERSC01" } },
+        .{ .key = "oscl", .value = .{ .int = oscl } },
+        .{ .key = "oz", .value = .{ .float = @floatCast(@log2(world_denom / @as(f64, @floatFromInt(oscl)))) } },
+        .{ .key = "display_priority", .value = .{ .int = 3 } },
+        .{ .key = "display_category", .value = .{ .int = 1 } },
+        .{ .key = "vg", .value = .{ .int = band.OVERSCALE_VIEWING_GROUP } },
+        .{ .key = "band", .value = .{ .int = @backingInt(band.bandOf(cscl)) } },
+    }) };
+}
 
 /// The point of a feature of the layer `light_figures`: the light.
 fn figureLight(feat: mvt.DecodedFeature) ?mvt.Point {
@@ -375,6 +449,7 @@ fn composeLayers(ra: std.mem.Allocator, part: *const geometry.partition.Partitio
             }
             for (tmpb.items) |f| try bucket.append(ra, try dupeFeature(ra, f));
         }
+        if (ex.oscl > 0) try buckets[layerIndex("area_patterns").?].append(ra, try overscalePattern(ra, face_px, part.cells[ex.ci].cscl, ex.oscl, worldDenom(z, tx, ty)));
     }
     // Reach-ring cells: no owned ground in this tile, but their light sector
     // figures sweep in (the bake addressed the tile for exactly that reach).
@@ -526,7 +601,8 @@ fn composeTileContent(a: std.mem.Allocator, part: *const geometry.partition.Part
 
     // Verbatim fast path: only when no reach cell contributes (else the figures
     // must merge, so the tile seam-composes; content-identical for the owner).
-    if (reach.items.len == 0) if (verbatim) |ci| {
+    // A tile that gets the overscale pattern is not the tile of the archive.
+    if (reach.items.len == 0) if (verbatim) |ci| if (overscaleGate(part, map, ci, z, tx, ty) == 0) {
         if (mode == .gzip_bytes) {
             if (try readers[ci].getCompressed(z, tx, ty)) |blob| return .{ .content = .{ .bytes = try a.dupe(u8, blob) }, .owned = true };
         } else if (try readers[ci].getTile(ta, z, tx, ty)) |raw| return .{ .content = .{ .bytes = try a.dupe(u8, raw) }, .owned = true };
@@ -652,6 +728,7 @@ fn composeTileContent(a: std.mem.Allocator, part: *const geometry.partition.Part
     // result); byte modes compose into the tile arena, encode, and only the
     // bytes leave. Same features, same order, either way.
     const ra = if (mode == .layers) a else ta;
+    for (contribs.items) |*c| c.oscl = overscaleGate(part, map, c.ci, z, tx, ty);
     const layers = (try composeLayers(ra, part, readers, contribs.items, reach.items, z, tx, ty)) orelse return .{ .content = .none, .owned = owned };
     if (mode == .layers) return .{ .content = .{ .layers = try decodedView(a, layers) }, .owned = true };
     const enc = try mlt.encode(ta, .{ .layers = layers });
@@ -1620,6 +1697,99 @@ test "composeTile carries per-feature SCAMIN through the seam clip + re-encode" 
     }
     try std.testing.expect(seen_west);
     try std.testing.expect(seen_east);
+}
+
+test "a composed tile has the overscale pattern on the coarser ground near a finer chart" {
+    const gpa = std.testing.allocator;
+    var arena = std.heap.ArenaAllocator.init(gpa);
+    defer arena.deinit();
+    const a = arena.allocator();
+
+    // The west half of tile (2355, 3131) is a harbor chart of 1:12,000. A chart of
+    // 1:45,000 has the ground from there to 50 tiles east. At zoom 13 a display
+    // goes to 1:13,000 here, so the coarse chart gets to more than twice its scale.
+    const z: u8 = 13;
+    const ty: u32 = 3131;
+
+    const pt = [_]mvt.Point{.{ .x = 3000, .y = 2000 }};
+    const west_pt = [_]mvt.Point{.{ .x = 1000, .y = 2000 }};
+    const props = [_]mvt.Prop{.{ .key = "class", .value = .{ .string = "BOYLAT" } }};
+    const coarse_feat = [_]mvt.Feature{.{ .geom_type = .point, .parts = &.{&pt}, .properties = &props }};
+    const fine_feat = [_]mvt.Feature{.{ .geom_type = .point, .parts = &.{&west_pt}, .properties = &props }};
+
+    const Case = struct { tx: u32 = 2355, dx: u32, scales: [2]i32, pattern: bool };
+    for ([_]Case{
+        // The tile with both charts, and a tile of the coarse chart 3 tiles away:
+        // both are on one display.
+        .{ .dx = 0, .scales = .{ 12_000, 45_000 }, .pattern = true },
+        .{ .dx = 3, .scales = .{ 12_000, 45_000 }, .pattern = true },
+        // A display of 3,840 pixels, with tiles of 181 pixels.
+        .{ .dx = 21, .scales = .{ 12_000, 45_000 }, .pattern = true },
+        // The harbor is at the east end of the map, and the coarse chart goes on
+        // past 180 degrees, at the west end.
+        .{ .tx = 8191, .dx = 2, .scales = .{ 12_000, 45_000 }, .pattern = true },
+        // Too far away for one display.
+        .{ .dx = 40, .scales = .{ 12_000, 45_000 }, .pattern = false },
+        // No chart is coarser than the other one.
+        .{ .dx = 0, .scales = .{ 45_000, 45_000 }, .pattern = false },
+        // One purpose, and a small difference in scale.
+        .{ .dx = 0, .scales = .{ 40_000, 45_000 }, .pattern = false },
+    }) |c| {
+        const tx = c.tx;
+        const cx = (tx + c.dx) % 8192;
+        const tb = tile.tileBoundsLonLat(z, tx, ty);
+        const mid_lon = (tb[0] + tb[2]) / 2;
+        const pad = (tb[3] - tb[1]) * 0.25;
+        const west_lon = if (cx < tx) -180 else mid_lon;
+        const east_lon = tile.tileBoundsLonLat(z, if (cx < tx) 10 else tx + 50, ty)[2];
+        const arc_f = try testArchiveBytes(gpa, z, tx, ty, &fine_feat);
+        defer gpa.free(arc_f);
+        const arc_c = try testArchiveBytes(gpa, z, cx, ty, &coarse_feat);
+        defer gpa.free(arc_c);
+        var rd_f = try pmtiles.Reader.init(gpa, arc_f);
+        defer rd_f.deinit();
+        var rd_c = try pmtiles.Reader.init(gpa, arc_c);
+        defer rd_c.deinit();
+        const readers = [_]*pmtiles.Reader{ &rd_f, &rd_c };
+        const loaded = [_]LoadedCov{
+            .{
+                .name = "FINE",
+                .date = "20240101",
+                .cscl = c.scales[0],
+                .coverage = try testCovRect(a, tb[0], tb[1] - pad, mid_lon, tb[3] + pad),
+                .bounds = .{ tb[0], tb[1] - pad, mid_lon, tb[3] + pad },
+            },
+            .{
+                .name = "COARSE",
+                .date = "20240101",
+                .cscl = c.scales[1],
+                .coverage = try testCovRect(a, west_lon, tb[1] - pad, east_lon, tb[3] + pad),
+                .bounds = .{ west_lon, tb[1] - pad, east_lon, tb[3] + pad },
+            },
+        };
+        const cells = try toPlaneCells(a, &loaded);
+        for (cells, loaded) |*cell, l| cell.reach = bandReach(l.cscl);
+        var part = try geometry.partition.build(gpa, cells);
+        defer part.deinit();
+
+        const res = try composeTile(gpa, &part, &readers, z, cx, ty, false);
+        const bytes = res.tile orelse return error.NothingComposed;
+        defer gpa.free(bytes);
+        var found: usize = 0;
+        for (try mlt.decode(a, bytes)) |layer| {
+            if (!std.mem.eql(u8, layer.name, "area_patterns")) continue;
+            for (layer.features) |f| {
+                found += 1;
+                try std.testing.expectEqual(@as(?i64, 22_500), propInt(f.properties, "oscl"));
+                try std.testing.expectEqual(@as(?i64, 21030), propInt(f.properties, "vg"));
+                // Only the ground of the coarse chart: x starts at the middle of
+                // the first tile, and at the edge of each other one.
+                const west: i32 = if (c.dx == 0) tile.EXTENT / 2 - 1 else -@as(i32, tile.BUFFER);
+                for (f.parts) |ring| for (ring) |p| try std.testing.expect(p.x >= west);
+            }
+        }
+        try std.testing.expectEqual(@as(usize, @intFromBool(c.pattern)), found);
+    }
 }
 
 test "a light figure follows its light through a compose" {

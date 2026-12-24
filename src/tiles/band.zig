@@ -55,6 +55,37 @@ pub fn bandZooms(band: Band) ZoomRange {
     };
 }
 
+/// IHO S-52 PresLib e4.0.0 Part I §10.1.10.2: '"grossly enlarged" and "grossly
+/// overscale" must be taken to mean that the display scale is enlarged/overscale
+/// by X2 or more with respect to the compilation scale.' (Confirmed by S-52 Ed
+/// 6.1.1 §3.2.3(8b): the "overscale area" symbol identifies "any part of the
+/// chart display shown at two or more times the compilation scale".)
+///
+/// This is the SCALE-BOUNDARY pattern, distinct from the §10.1.10.1 "overscale
+/// indication" readout (the HUD "X n"), which fires from 1x (any overscale) for
+/// the mariner's own deliberate zoom and must NOT draw the pattern. So the gate
+/// is X2, not X1 — set to 1 for the looser IMO-PS-readout threshold.
+pub const OVERSCALE_FACTOR = 2;
+
+/// The viewing group of the overscale pattern and of a chart scale boundary, in
+/// the standard display (S-52 PresLib e4.0.0 Part I §10.1.10.2).
+pub const OVERSCALE_VIEWING_GROUP = 21030;
+
+/// The display-scale denominator at/below which a cell of compilation scale
+/// `cscl` (1:cscl) is "grossly overscale" per §10.1.10.2 — i.e. cscl /
+/// OVERSCALE_FACTOR. Baked as the `oscl` gate tag: the AP(OVERSC01) hatch shows
+/// while the live display denominator is finer (smaller) than this value
+/// (style clause `oscl > DENOM`; resolve.osclVisible `denom < oscl`).
+///
+/// Baking the halved value (rather than the raw cscl quantized UP the SCAMIN
+/// ladder) keeps the gate from firing early: the zoom-derived
+/// clause `oscl > K/2^zoom` flips EXACTLY at 2x and never before 1x.
+/// Returns 0 when the compilation scale is unknown.
+pub fn overscaleGateDenom(cscl: i32) i64 {
+    if (cscl <= 0) return 0;
+    return @divTrunc(cscl, OVERSCALE_FACTOR);
+}
+
 test "bandOf maps compilation scale to band" {
     const std = @import("std");
     try std.testing.expectEqual(Band.harbor, bandOf(20_000));

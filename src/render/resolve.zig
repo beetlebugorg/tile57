@@ -196,14 +196,14 @@ pub fn scaminVisible(scamin: ?i64, zoom: f64) bool {
 }
 
 /// Overscale gate (S-52 §10.1.10.2) — the AP(OVERSC01) hatch over a cell's M_COVR
-/// coverage shows only while the display is grossly overscale: denom(zoom) < oscl,
-/// i.e. zoom > log2(DENOM_Z0 / oscl). `oscl` is the baked X2 gate denominator
+/// coverage shows only while the display is grossly overscale: denom(zoom) <= oscl,
+/// i.e. zoom >= log2(DENOM_Z0 / oscl). `oscl` is the baked X2 gate denominator
 /// (bake_enc.overscaleGateDenom = cscl/OVERSCALE_FACTOR), so this fires from X2 and
 /// NEVER before 1x compilation scale. The style clause is a strict `>` (oscl >
 /// DENOM); oscl 0 (unknown) never shows. Mirrors style/maplibre.zig writeOsclClause.
 pub fn osclVisible(oscl: i64, zoom: f64) bool {
     if (oscl <= 0) return false;
-    return zoom > std.math.log2(DENOM_Z0 / @as(f64, @floatFromInt(oscl)));
+    return zoom >= std.math.log2(DENOM_Z0 / @as(f64, @floatFromInt(oscl)));
 }
 
 /// Viewing-group gate (S-52 §14.5) — the deny-list model of
@@ -292,15 +292,14 @@ pub fn visible(meta: *const rs.FeatureMeta, symbol_name: ?[]const u8, zoom: f64,
     if (!viewingGroupVisible(meta.vg2, m.viewing_groups_off)) return false;
     if (meta.safety) |e| if (!e.shows(m.safety_contour)) return false;
     if (meta.zone) |r| if (!r.shows(m.safety_contour)) return false;
-    if (!m.ignore_scamin and !scaminVisible(meta.scamin, zoom)) return false;
-    // The AP(OVERSC01) overscale hatch (S-52 §10.1.10): the mariner toggle, plus
-    // the oscl scale gate. Hidden under ignore_scamin (the debug toggle drops all
-    // scale gating — an always-on hatch would bury the debug view), mirroring the
-    // style builder, which omits the overscale layer entirely there.
+    // The AP(OVERSC01) overscale hatch (S-52 §10.1.10): the mariner toggle, and one
+    // scale gate, the exact zoom of its tile where it has one. Its SCAMIN is for a
+    // host that culls a scene, and has no latitude here, so it decides nothing. The
+    // hatch is a warning: ignore_scamin does not touch it, as in the style builder.
     if (meta.overscale) {
-        if (!m.show_overscale or m.ignore_scamin) return false;
-        if (!osclVisible(meta.oscl, zoom)) return false;
-    }
+        if (!m.show_overscale) return false;
+        if (if (meta.oscl_zoom) |z| zoom < z else !osclVisible(meta.oscl, zoom)) return false;
+    } else if (!m.ignore_scamin and !scaminVisible(meta.scamin, zoom)) return false;
     // S-52 display-variant passes (mirrors mariner.boundaryFilter /
     // pointStyleFilter): a feature portrayed twice carries bnd 1/0 (symbolized/
     // plain boundary) or pts 0/1 (paper/simplified points); show the common
@@ -801,8 +800,8 @@ test "osclVisible: the X2 hatch never fires at/below 1x, fires past 2x" {
     try std.testing.expect(!osclVisible(oscl, z_1x));
     // Between 1x and 2x: still no hatch (not yet grossly overscale, §10.1.10.2).
     try std.testing.expect(!osclVisible(oscl, (z_1x + z_2x) / 2.0));
-    // Exactly at 2x: strict `>` -> off; just past 2x: on.
-    try std.testing.expect(!osclVisible(oscl, z_2x));
+    // Exactly at 2x and past it: on ("by X2 or more").
+    try std.testing.expect(osclVisible(oscl, z_2x));
     try std.testing.expect(osclVisible(oscl, z_2x + 0.5));
     // Unknown scale never hatches.
     try std.testing.expect(!osclVisible(0, 16.0));
@@ -815,10 +814,24 @@ test "visible: the overscale hatch honours show_overscale + the oscl gate" {
     const hatch = rs.FeatureMeta{ .display_category = 0, .oscl = 130000, .overscale = true };
     try std.testing.expect(!visible(&hatch, null, 10.5, &m)); // < 2x: no hatch
     try std.testing.expect(visible(&hatch, null, 12.0, &m)); // grossly overscale: hatch shows
+    // The exact zoom of a tile comes before the gate of the scale.
+    var exact = hatch;
+    exact.oscl_zoom = 12.5;
+    try std.testing.expect(!visible(&exact, null, 12.0, &m));
+    try std.testing.expect(visible(&exact, null, 12.5, &m));
+    // In the far north the zoom of the tile is below the one of its scale, and
+    // the SCAMIN of the hatch, which has no latitude, must not hold it back.
+    var north = hatch;
+    north.scamin = 130000;
+    north.oscl_zoom = 10.0;
+    try std.testing.expect(!visible(&north, null, 9.9, &m));
+    try std.testing.expect(visible(&north, null, 10.1, &m));
     const off = Settings{ .show_overscale = false };
     try std.testing.expect(!visible(&hatch, null, 12.0, &off));
+    // The debug toggle for SCAMIN leaves the warning and its gate as they are.
     const ign = Settings{ .ignore_scamin = true };
-    try std.testing.expect(!visible(&hatch, null, 12.0, &ign)); // debug view: no hatch
+    try std.testing.expect(!visible(&hatch, null, 10.5, &ign));
+    try std.testing.expect(visible(&hatch, null, 12.0, &ign));
     // An ordinary fill carrying the oscl TAG (not the hatch) is never oscl-gated.
     const fill = rs.FeatureMeta{ .display_category = 0, .oscl = 130000 };
     try std.testing.expect(visible(&fill, null, 10.5, &m));
