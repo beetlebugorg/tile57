@@ -325,6 +325,8 @@ pub const VectorSurface = struct {
     view_zoom: f64 = 0,
     /// The scale of the view, for the labels (setView). They all show without it.
     view_scale: resolve.Scale = .all,
+    /// The width in px at which the view draws a tile.
+    tile_px: f64 = 256,
     // Label-pass diagnostics (TILE57_LABEL_DEBUG=1): where candidates go.
     dbg_seen: usize = 0,
     dbg_scamin: usize = 0,
@@ -472,7 +474,9 @@ pub const VectorSurface = struct {
     /// The engine reads it to walk complex-linestyle periods display-scaled so a
     /// HiDPI display gets both wider spacing AND bigger bricks (baked tiles native).
     fn sizeScale(ctx: *anyopaque) f64 {
-        return sp(ctx).refDev();
+        // A length along a line is in tile units, true for a tile of 256 px.
+        const self = sp(ctx);
+        return self.refDev() * 256.0 / self.tile_px;
     }
 
     /// Tile-space point -> web-mercator world [0,1] (y down). Per-vertex hot

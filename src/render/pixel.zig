@@ -173,7 +173,6 @@ pub const PixelSurface = struct {
     colors: *const resolve.Colors,
     palette: resolve.PaletteId,
     settings: *const resolve.Settings,
-    /// Fractional display zoom the gates evaluate at.
     /// The scale of the view, for the limits of the objects.
     view_scale: resolve.Scale,
     /// Output size in pixels; a tile render is square (w == h == px_per_tile),
@@ -187,8 +186,8 @@ pub const PixelSurface = struct {
     /// How many times wider than px_per_tile the view draws each tile
     /// (setStretch).
     stretch: f32 = 1,
-    /// How many times wider than at its own zoom the view draws each tile: the
-    /// fraction of the zoom, from 0.71 to 1.41. It is in px_per_tile.
+    /// How many times wider than 256 px the view draws each tile: from 2 to 4
+    /// (tile.viewTilePx). It is in px_per_tile.
     zoom_stretch: f64 = 1,
     origin: cv.Point = .{ .x = 0, .y = 0 },
     /// The first origin of the scene. The borders of the tiles count from it.
@@ -263,7 +262,9 @@ pub const PixelSurface = struct {
     /// from — buffered ops live until endScene, exactly like the tile
     /// surface's feature lists.
     pub fn init(a: Allocator, colors: *const resolve.Colors, palette: resolve.PaletteId, settings: *const resolve.Settings, zoom: f64, lat: f64, size_px: u32, tile_extent: u32) PixelSurface {
-        return initView(a, colors, palette, settings, zoom, lat, size_px, size_px, @floatFromInt(size_px), tile_extent);
+        var self = initView(a, colors, palette, settings, zoom, lat, size_px, size_px, @floatFromInt(size_px), tile_extent);
+        self.zoom_stretch = 1; // one tile alone, at its own zoom
+        return self;
     }
 
     /// A multi-tile view scene: w x h output px, each source tile occupying
@@ -279,7 +280,7 @@ pub const PixelSurface = struct {
             .h_px = h_px,
             .px_per_tile = px_per_tile,
             .scale = px_per_tile / @as(f32, @floatFromInt(tile_extent)),
-            .zoom_stretch = @exp2(zoom - @round(zoom)),
+            .zoom_stretch = @floatCast(tile.viewTilePx(zoom) / 256.0),
             .fnt = fontmod.Font.init(fontmod.notosans) catch null,
             .fnt_bold = fontmod.Font.init(fontmod.notosans_bold) catch null,
             .fnt_italic = fontmod.Font.init(fontmod.notosans_italic) catch null,
@@ -1301,7 +1302,7 @@ test "PixelSurface: the size of a mark does not follow the zoom" {
     for ([_]f64{ 14.0, 14.4, 14.49, 14.5, 14.75, 13.9 }) |zoom| {
         for ([_]f64{ 1, 2 }) |dpr| {
             // The size of a tile in a view (scene.generateView).
-            const per_tile = 256.0 * std.math.pow(f64, 2.0, zoom - @round(zoom)) * dpr;
+            const per_tile = tile.viewTilePx(zoom) * dpr;
             var ps = PixelSurface.initView(a, &colors, .day, &settings, zoom, 0, 512, 512, @floatCast(per_tile), 4096);
             try std.testing.expectApproxEqRel(dpr, ps.devScale(), 1e-6);
             // The period of a complex line style is in tile units: on the canvas

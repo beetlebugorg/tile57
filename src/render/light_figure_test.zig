@@ -135,6 +135,7 @@ test "a tile has the figures of a light up to one tile away" {
         var chart = try Chart.init(a, case[0] * tiles.tile.EXTENT, 2048);
         const settings = render.resolve.Settings{ .size_scale = 2.5, .display_other = true };
         var ps = render.pixel.PixelSurface.initView(a, &colors, .day, &settings, Z, 0, 256, 256, 256, tiles.tile.EXTENT);
+        ps.zoom_stretch = 1;
         const surf = ps.asSurface();
         try surf.beginScene(Z);
         try chart.draw(a, surf, live, X, Y);

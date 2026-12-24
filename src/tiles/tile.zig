@@ -15,6 +15,26 @@ pub const BUFFER: i32 = 64;
 
 /// The deepest zoom of the tile id scheme.
 pub const MAX_ZOOM: u8 = 30;
+/// The deepest level that a view takes.
+const MAX_VIEW_LEVEL = 22;
+
+/// The level of the tiles for a view at `zoom`, whose px is 1/256 of a tile of that
+/// zoom. It is the level that a map with tiles of 512 px takes at the same scale:
+/// the whole part of its zoom, which is one less. The bake raises a small SCAMIN to
+/// the scale at which that level begins (bake_enc.effScaminFloor). With a deeper
+/// level a finer chart would take the ground from a coarser one before its own
+/// buoys show, and a picture would have none of either.
+pub fn viewLevel(zoom: f64) u8 {
+    // The margin is for the round trip of a scale through its zoom.
+    return @intFromFloat(std.math.clamp(@floor(zoom - 1 + 1e-9), 0, MAX_VIEW_LEVEL));
+}
+
+/// The width in px of a tile of `viewLevel`: from 512 to 1024 px, but for a zoom
+/// past the first or the last level.
+pub fn viewTilePx(zoom: f64) f64 {
+    return 256 * @exp2(zoom - @as(f64, @floatFromInt(viewLevel(zoom))));
+}
+
 /// The largest |lon| a view or query accepts, in degrees: many turns of a
 /// continuous pan, and far inside the exact range of f64 tile math.
 pub const MAX_ABS_LON = 36000.0;
@@ -1022,6 +1042,22 @@ test "line clip exit-split: retrace out and back yields two runs (Go ClipLine pa
     for (parts) |part| for (part) |p| {
         try std.testing.expect(p.x >= b.min and p.x <= b.max);
     };
+}
+
+test "a view takes the tile that a map takes at the same scale" {
+    // A map with tiles of 512 px takes the whole part of its zoom, and its zoom is
+    // one less than that of a view.
+    for ([_]struct { zoom: f64, z: u8, px: f64 }{
+        .{ .zoom = 14, .z = 13, .px = 512 },
+        .{ .zoom = 13.99, .z = 12, .px = 1016.93 },
+        .{ .zoom = 14.5, .z = 13, .px = 724.08 },
+        .{ .zoom = 0.5, .z = 0, .px = 362.04 },
+        .{ .zoom = -3, .z = 0, .px = 32 },
+        .{ .zoom = 23.5, .z = 22, .px = 724.08 },
+    }) |c| {
+        try std.testing.expectEqual(c.z, viewLevel(c.zoom));
+        try std.testing.expectApproxEqAbs(c.px, viewTilePx(c.zoom), 0.01);
+    }
 }
 
 test "checkView rejects non-finite, huge and empty views" {

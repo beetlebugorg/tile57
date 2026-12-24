@@ -156,7 +156,7 @@ pub const AsciiSurface = struct {
 
     /// `a` should be a scratch arena, like PixelSurface: buffered ops live
     /// until endScene. `px_per_tile` is the view driver's usual
-    /// 256 * 2^(zoom - round(zoom)) — one character column plays one CSS px.
+    /// tile.viewTilePx(zoom) — one character column plays one CSS px.
     pub fn initView(a: Allocator, colors: *const resolve.Colors, palette: resolve.PaletteId, settings: *const resolve.Settings, zoom: f64, lat: f64, cols: u32, rows: u32, px_per_tile: f32, tile_extent: u32) AsciiSurface {
         return .{
             .a = a,

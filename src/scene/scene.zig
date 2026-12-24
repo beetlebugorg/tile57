@@ -3244,7 +3244,7 @@ pub fn generateTile(surf: rs.Surface, scratch: Allocator, out: Allocator, cells:
 /// *render.ascii.AsciiSurface): it carries w_px/h_px/px_per_tile and is
 /// repositioned per covering tile via setOrigin. It must have been initView'd
 /// with the same output size and a px_per_tile of
-/// 256 * 2^(zoom - round(zoom)) * supersample.
+/// tile.viewTilePx(zoom) * supersample.
 pub fn generateView(ps: anytype, scratch: Allocator, out: Allocator, cells: []const CellRef, center_lon: f64, center_lat: f64, zoom: f64, pick_attrs: bool) ![]u8 {
     var vt = ViewTiles.init(center_lon, center_lat, zoom, ps.w_px, ps.h_px, ps.px_per_tile);
     const surf = ps.asSurface();
@@ -3279,8 +3279,7 @@ pub const ViewTiles = struct {
     /// inputs before this.
     pub fn init(center_lon: f64, center_lat: f64, zoom_in: f64, w_px: u32, h_px: u32, px_per_tile: f32) ViewTiles {
         const zoom = if (std.math.isFinite(zoom_in)) zoom_in else 0;
-        const z: u8 = @intFromFloat(std.math.clamp(@round(zoom), 0, 22));
-        return initAt(center_lon, center_lat, z, w_px, h_px, px_per_tile);
+        return initAt(center_lon, center_lat, tile.viewLevel(zoom), w_px, h_px, px_per_tile);
     }
 
     /// The tiles of level `z` covering a view that draws a tile

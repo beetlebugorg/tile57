@@ -411,6 +411,10 @@ const Geom = union(enum) {
 /// UVs, wound 0,1,2,0,2,3.
 const SpriteQuad = struct { corners: [4][2]f32, uv: [4][2]f32 };
 
+/// The stretch of a tile in a view: tile.viewTilePx goes from 512 to 1024 px, and
+/// one scene of a tile serves all of it, so this is the middle.
+pub const VIEW_STRETCH: f64 = 2 * @sqrt(2.0);
+
 pub const GpuSurface = struct {
     a: Allocator,
     colors: *const resolve.Colors,
@@ -423,7 +427,10 @@ pub const GpuSurface = struct {
     tile_scale: f64 = 1.0,
     tile_ox: f64 = 0,
     tile_oy: f64 = 0,
-    /// The scale at the zoom and the middle of the tile (setTile).
+    /// How many times wider than 256 px a view draws the tile. The lengths along a
+    /// line, and the space between labels, are true at this width.
+    stretch: f64 = 1,
+    /// The scale of that width at the middle of the tile (setTile).
     middle: resolve.Scale = .all,
     /// The finest scale at which a view can use the tile: half a zoom for the tile,
     /// and half a zoom while a host keeps the scene. The objects past it stay out.
@@ -532,8 +539,9 @@ pub const GpuSurface = struct {
     /// view — a per-tile pool would let a name collide with itself across a seam.
     pub fn setTile(self: *GpuSurface, z: u8, x: u32, y: u32) void {
         const b = tile.tileBoundsLonLat(z, x, y);
-        self.middle = .at(@floatFromInt(z), (b[1] + b[3]) / 2);
-        self.finest = .at(@as(f64, @floatFromInt(z)) + 1, @max(@abs(b[1]), @abs(b[3])));
+        const zoom = @as(f64, @floatFromInt(z)) + @log2(self.stretch);
+        self.middle = .at(zoom, (b[1] + b[3]) / 2);
+        self.finest = .at(zoom + 1, @max(@abs(b[1]), @abs(b[3])));
         const n = std.math.exp2(@as(f64, @floatFromInt(z)));
         self.tile_scale = 1.0 / (n * @as(f64, @floatFromInt(tile.EXTENT)));
         self.tile_ox = @as(f64, @floatFromInt(x)) / n;
@@ -577,7 +585,8 @@ pub const GpuSurface = struct {
     /// complex-linestyle periods display-scaled and a HiDPI host gets both wider
     /// spacing and bigger bricks.
     fn sizeScale(ctx: *anyopaque) f64 {
-        return sp(ctx).refDev();
+        const self = sp(ctx);
+        return self.refDev() / self.stretch;
     }
 
     fn rgba(self: *const GpuSurface, token: rs.ColorToken) [4]u8 {
@@ -736,10 +745,10 @@ pub const GpuSurface = struct {
 
     /// The marks of a dashed line as lines of their own: the host draws plain
     /// triangles, so the scene has the gaps. The lengths are true at the zoom of
-    /// the tile, where the host draws it 256 px wide, as for the complex line
+    /// the tile, where a view draws it `stretch` times 256 px wide, as for the complex line
     /// styles (scene/linestyle.zig).
     fn dashRuns(self: *GpuSurface, lines: []const []const rs.TilePoint, pattern: [2]f64) ![]const []const rs.TilePoint {
-        const units = sndfrm.PX_PER_MM * self.refDev() * @as(f64, @floatFromInt(tile.EXTENT)) / 256.0;
+        const units = sndfrm.PX_PER_MM * self.refDev() * @as(f64, @floatFromInt(tile.EXTENT)) / (256.0 * self.stretch);
         const on = pattern[0] * units;
         const period = on + pattern[1] * units;
         if (!(on >= 1) or !(period < std.math.inf(f64))) return lines;
@@ -1354,7 +1363,7 @@ pub const GpuSurface = struct {
     /// measures collisions and repeat distances in.
     fn screenPx(self: *const GpuSurface, at: rs.TilePoint) [2]f64 {
         const w = self.worldOf(at);
-        const s = 256.0 * std.math.exp2(self.zoom);
+        const s = 256.0 * self.stretch * std.math.exp2(self.zoom);
         return .{ @as(f64, w[0]) * s, @as(f64, w[1]) * s };
     }
 

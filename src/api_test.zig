@@ -468,8 +468,8 @@ test "Chart.queryFeaturesWith gives the soundings of a feature, and finds one pa
     };
     try testing.expectEqual(1, at_point);
     // At a small scale the SCAMIN hides the soundings, and the option finds them.
-    try testing.expectEqual(0, (try chart.queryFeatures(arena, 10.005, 50.005, 13)).len);
-    try testing.expectEqual(1, (try chart.queryFeaturesWith(arena, 10.005, 50.005, 13, .{ .ignore_scamin = true })).len);
+    try testing.expectEqual(0, (try chart.queryFeatures(arena, 10.005, 50.005, 14)).len);
+    try testing.expectEqual(1, (try chart.queryFeaturesWith(arena, 10.005, 50.005, 14, .{ .ignore_scamin = true })).len);
 }
 
 test "Chart.queryFeaturesWith at the zoom of a map hides a feature at the scale of its latitude" {
@@ -1122,4 +1122,65 @@ test "the pivot of a centered sign is at the center of its area in the finished 
             return e;
         };
     };
+}
+
+test "a buoy of two charts stays in the picture where the finer chart takes over (#136)" {
+    const a = testing.allocator;
+    var arena_state = std.heap.ArenaAllocator.init(a);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const io = testIo();
+    // A coast chart of 1:80,000 and a harbor chart of 1:12,000 have the same buoy.
+    // The one of the harbor shows at a larger scale only.
+    for ([_]f64{ 39.005, 60.005, -60.005 }) |lat| {
+        var charts: [2]*tile57.Chart = undefined;
+        var archives: [2]tile57.compose.ChartArchive = undefined;
+        for ([_]i32{ 80_000, 12_000 }, [_][]const u8{ "179999", "21999" }, [_]f64{ 0.5, 0.1 }, 0..) |cscl, scamin, half, i| {
+            const name = if (i == 0) "COAST1.000" else "HARBR1.000";
+            var b = try tile57.enc.Builder.init(a, .{ .dsnm = name, .isdt = "20261221", .params = .{ .cscl = cscl } });
+            defer b.deinit();
+            _ = try b.point(try b.objectCode("BOYSPP"), .{ .lon = 10.005, .lat = lat }, &.{
+                .{ .code = try b.attributeCode("BOYSHP"), .value = "4" },
+                .{ .code = try b.attributeCode("SCAMIN"), .value = scamin },
+            });
+            _ = try b.area(try b.objectCode("M_COVR"), &.{&.{
+                .{ .lon = 10 - half, .lat = lat - half }, .{ .lon = 10 + half, .lat = lat - half },
+                .{ .lon = 10 + half, .lat = lat + half }, .{ .lon = 10 - half, .lat = lat + half },
+                .{ .lon = 10 - half, .lat = lat - half },
+            }}, &.{.{ .code = try b.attributeCode("CATCOV"), .value = "1" }});
+            const bytes = try b.write(arena, null);
+            var tmp = testing.tmpDir(.{});
+            defer tmp.cleanup();
+            const path = try std.fs.path.join(arena, &.{ try tmpPath(arena, &tmp), name });
+            try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = path, .data = bytes });
+            const pm = (try tile57.bake.chartBytes(path, null)) orelse return error.NoArchive;
+            defer tile57.freeBytes(pm);
+            charts[i] = try tile57.Chart.openBytes(try arena.dupe(u8, pm), .pmtiles, null);
+            archives[i] = .{ .reader = charts[i].pmtilesReader().?, .cov = charts[i].decodedCoverage().? };
+        }
+        defer for (charts) |c| c.deinit();
+        const src = (try tile57.compose.ComposeSource.open(a, &archives, null)) orelse return error.NoCoverage;
+        defer src.deinit();
+
+        const first = tile57.style.scaminDisplayZoom(179_999, lat) + 1;
+        var zoom = first + 0.01;
+        while (zoom < 17) : (zoom += 0.13) {
+            errdefer std.debug.print("at {d}, zoom {d}, 1:{d}\n", .{ lat, zoom, tile57.style.displayDenom(zoom - 1, lat) });
+            QueryClasses.n = 0;
+            const cb = tile57.render.query.QueryCb{ .ctx = null, .feature = QueryClasses.onFeature };
+            try tile57.compose.queryPoint(src, 10.005, lat, zoom, &cb);
+            try testing.expect(QueryClasses.has("BOYSPP"));
+            // The picture has the buoy, so it is the one with no limits.
+            const live = try tile57.compose.renderView(src, 10.005, lat, zoom, 64, 64, .day, &.{}, .png, null);
+            defer tile57.freeBytes(live);
+            const all = try tile57.compose.renderView(src, 10.005, lat, zoom, 64, 64, .day, &.{ .ignore_scamin = true }, .png, null);
+            defer tile57.freeBytes(all);
+            try testing.expectEqualSlices(u8, all, live);
+        }
+        // The control: just before the limit of the coast chart there is no buoy.
+        QueryClasses.n = 0;
+        const cb = tile57.render.query.QueryCb{ .ctx = null, .feature = QueryClasses.onFeature };
+        try tile57.compose.queryPoint(src, 10.005, lat, first - 0.01, &cb);
+        try testing.expect(!QueryClasses.has("BOYSPP"));
+    }
 }
