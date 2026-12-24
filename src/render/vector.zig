@@ -524,7 +524,7 @@ pub const VectorSurface = struct {
         const cls = self.a.dupeSentinel(u8, self.cur.class, 0) catch @as([:0]u8, @constCast(""));
         return .{
             .cls = cls.ptr,
-            .scamin = self.cur.scamin orelse 0,
+            .scamin = resolve.scaleLimit(&self.cur, self.settings) orelse 0,
             .display_priority = @intCast(self.cur.display_priority),
             // Standard is the default for an unbanded feature (the baker's `cat < 0`
             // fallback, and the style's coalesce) — any other value is already
@@ -995,7 +995,7 @@ pub const VectorSurface = struct {
             // cur.class is a slice into the decoded tile, which a cache eviction
             // can free out from under a memoized candidate — dupe it.
             .cls = a.dupeSentinel(u8, self.cur.class, 0) catch @as([:0]u8, @constCast("")),
-            .scamin = self.cur.scamin orelse 0,
+            .scamin = resolve.scaleLimit(&self.cur, self.settings) orelse 0,
             .display_priority = @intCast(self.cur.display_priority),
             // Standard is the default for an unbanded feature (see cur_feature).
             .display_plane = if (self.cur.display_plane != 0) .over_radar else .under_radar,

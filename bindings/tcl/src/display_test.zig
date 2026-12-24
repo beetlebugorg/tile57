@@ -56,6 +56,11 @@ fn start(it: *Interp) !void {
     };
     _ = try b.area(newobj, &.{&field}, &.{.{ .code = symins, .value = "AC(DEPVS);AP(MARSHES1);LS(DASH,2,CHMGD)" }});
     _ = try b.point(newobj, .{ .lon = 10.030, .lat = 50.004 }, &.{});
+    const zone = [_]tile57.enc.Point{
+        .{ .lon = 10.040, .lat = 50.002 }, .{ .lon = 10.046, .lat = 50.002 }, .{ .lon = 10.046, .lat = 50.006 },
+        .{ .lon = 10.040, .lat = 50.006 }, .{ .lon = 10.040, .lat = 50.002 },
+    };
+    _ = try b.area(try b.objectCode("PRCARE"), &.{&zone}, &.{});
     const bytes = try b.write(a, null);
     defer a.free(bytes);
     const open = try std.fmt.allocPrint(a, "set c [tile57::chart open -bytes [binary decode hex {x}]]", .{bytes});
@@ -161,6 +166,21 @@ test "display: a feature past its SCAMIN needs ignore_scale_minimum" {
     // The zoom of a map with tiles of 512 px: 1:10,000 at this latitude is 14.21.
     try expect(&it, "1 0", "list [llength [ids BOYSPP 10.03 50.01 14.22 1]] [llength [ids BOYSPP 10.03 50.01 14.2 1]]");
     try expect(&it, "1", "$c settings {ignore_scale_minimum 1}; llength [ids BOYSPP 10.03 50.01 14]");
+}
+
+test "display: an area whose sign lies outside of it has no sign" {
+    var it: Interp = undefined;
+    try start(&it);
+    defer stop(&it);
+    // The sign is 15.3 mm from the middle of the area, and the nearest edge is at
+    // 215 m: 58 px fit from zoom 14.8. The pattern and the limit stay.
+    _ = try evalOk(&it, "proc zone {args} { set o {}; foreach i [$::c display 10.041 50.0025 {*}$args] { if {[dict get $i class] eq {PRCARE}} { lappend o [dict get $i kind] [dict get $i id] } }; set o }");
+    try expect(&it, "pattern TSSJCT02 line PRCARE51 symbol PRCARE51", "zone 15");
+    try expect(&it, "pattern TSSJCT02 line PRCARE51", "zone 14.4");
+    // The zoom of a map is 1 less for the same scale.
+    try expect(&it, "pattern TSSJCT02 line PRCARE51 symbol PRCARE51", "zone 14 1");
+    try expect(&it, "pattern TSSJCT02 line PRCARE51", "zone 13.4 1");
+    try expect(&it, "pattern TSSJCT02 line PRCARE51 symbol PRCARE51", "$c settings {ignore_scale_minimum 1}; zone 13");
 }
 
 test "settings: preferred_language is a language code" {

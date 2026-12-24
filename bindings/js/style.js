@@ -32,6 +32,7 @@
  * @property {boolean} show_meta_bounds       Meta coverage/scale bounds.
  * @property {boolean} show_isolated_dangers_shallow  ISODGR01 in shallow water.
  * @property {boolean} shallow_pattern        DIAMOND1 on water not deeper than the safety contour.
+ * @property {boolean} north_up               The map has north up and does not turn: the sign of an area needs less room to show.
  * @property {BoundaryStyle} boundary_style   S-52 §8.6.1 area boundary style.
  * @property {boolean} simplified_points      Simplified vs paper-chart point symbols.
  * @property {boolean} show_full_sector_lines Full light-sector legs.
@@ -67,6 +68,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
   show_meta_bounds: false,
   show_isolated_dangers_shallow: true,
   shallow_pattern: false,
+  north_up: false,
   boundary_style: 'symbolized',
   simplified_points: false,
   show_full_sector_lines: false,

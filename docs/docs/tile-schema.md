@@ -52,6 +52,7 @@ Each feature has these fields, in each layer. The style and the pick report read
 | `cat` | int | The display category: base, standard, or other. |
 | `band` | int | The rank of the navigational band. |
 | `scamin` | int | The SCAMIN denominator N of 1:N. Only a feature with a SCAMIN has it. An isolated danger in safe water has none. |
+| `fit_scale`, `fit_scale_turned` | int | The N of 1:N from which a sign beside the middle of its area lies in the area (S-52 PresLib 8.5.1): with north up, and in a view with any turn. A renderer hides the sign at a smaller scale. For signs of two times the normal size, use N/2. Only a point symbol of an area has them. |
 
 The engine writes the gate fields `bnd`, `pts`, `plane`, `vg`, `vg2`, and the `date_*` keys only on the features that use them. `vg` is the viewing group of the feature. A symbol with a second viewing group has it in `vg2`: a topmark has 27050 there, a mark of low accuracy has 90011, and a mark of dates has 90022. A renderer must draw such a symbol only when both groups are on. The fields of each layer follow.
 

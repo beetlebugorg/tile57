@@ -269,6 +269,7 @@ const SCtx = struct {
     common: []const std.json.Value, // filters AND-ed onto every chart layer
     danger_must_show: std.json.Value, // true for a danger that no gate may hide
     text_group: ?std.json.Value, // extra filter for text layers
+    sign_fits: ?std.json.Value, // extra filter for point symbols, null with ignore_scamin
     size_scale: f64, // §4 physical-scale multiplier for icon/line/text sizes (1.0 = verbatim)
     text_scale: f64, // size_scale times the mariner's extra factor for text
     sounding_scale: f64, // size_scale times the mariner's extra factor for soundings
@@ -596,9 +597,9 @@ fn applyPointBucket(js: *Stringify, s: *const SCtx, bkt: Bucket, comptime rot_no
     const not_light = .{ "!=", .{ "get", "lt" }, 1 };
     switch (mode) {
         // UNDER soundings: effective-prio < 18 (dangers carry 19), not a light.
-        .base => try applyBucket(js, .{ "all", rot, .{ "<", EP, SOUNDINGS_PRIO }, not_light }, true, bkt, s, null),
+        .base => try applyBucket(js, .{ "all", rot, .{ "<", EP, SOUNDINGS_PRIO }, not_light }, true, bkt, s, s.sign_fits),
         // OVER soundings: effective-prio >= 18 (dangers included via ep 19), not a light.
-        .dangers_only => try applyBucket(js, .{ "all", rot, .{ ">=", EP, SOUNDINGS_PRIO }, not_light }, true, bkt, s, null),
+        .dangers_only => try applyBucket(js, .{ "all", rot, .{ ">=", EP, SOUNDINGS_PRIO }, not_light }, true, bkt, s, s.sign_fits),
         // LIGHTS on top (kept a dedicated pass for legibility order).
         .lights_only => try applyBucket(js, .{ "all", rot, .{ "==", .{ "get", "lt" }, 1 } }, true, bkt, s, null),
     }
@@ -1093,6 +1094,7 @@ pub fn json(alloc: std.mem.Allocator, opts: Options) ![]u8 {
         .common = try mariner.commonChartFilters(ba, &m, opts.enabled_bands, opts.now_unix),
         .danger_must_show = try mariner.dangerMustShow(b, &m),
         .text_group = try mariner.textGroupFilter(b, &m),
+        .sign_fits = if (opts.ignore_scamin) null else try mariner.signFits(b, &m, opts.size_scale),
         .size_scale = opts.size_scale,
         .text_scale = opts.size_scale * m.text_size_scale,
         .sounding_scale = opts.size_scale * m.sounding_size_scale,
@@ -1695,6 +1697,44 @@ test "json: a color table with no usable NODTA gets the no-data color of the sch
         defer a.free(out);
         try expectBackground(out, case[1]);
     };
+}
+
+test "json: a sign beside the middle of its area waits until it lies in the area" {
+    const a = std.testing.allocator;
+    const turned = "[\"<=\",[\"coalesce\",[\"get\",\"fzt\"],-99],[\"zoom\"]]";
+    const north_up = "[\"<=\",[\"coalesce\",[\"get\",\"fz\"],-99],[\"zoom\"]]";
+    const larger = "[\"<=\",[\"+\",[\"coalesce\",[\"get\",\"fzt\"],-99],1.0],[\"zoom\"]]";
+    const m = mariner.Settings{ .date_dependent = false };
+    const up = mariner.Settings{ .date_dependent = false, .north_up = true };
+    for ([_]struct { m: mariner.Settings, size: f64 = 1, live: bool = false, ignore: bool = false, want: ?[]const u8 }{
+        .{ .m = m, .want = turned },
+        .{ .m = up, .want = north_up },
+        .{ .m = m, .size = 2, .want = larger },
+        .{ .m = m, .live = true, .want = turned },
+        .{ .m = up, .ignore = true, .want = null },
+    }) |c| {
+        const opts = Options{
+            .scheme = "day",
+            .colortables_json =
+            \\{"day":{"DEPDW":"#c9edff"},"dusk":{},"night":{}}
+            ,
+            .sprite = "sprite",
+            .glyphs = "glyphs/{fontstack}/{range}.pbf",
+            .mariner = c.m,
+            .size_scale = c.size,
+            .scamin_filter_gate = c.live,
+            .ignore_scamin = c.ignore,
+        };
+        const out = try json(a, opts);
+        defer a.free(out);
+        errdefer std.debug.print("want {s}\n", .{c.want orelse "-"});
+        for ([_][]const u8{ turned, north_up, larger }) |clause| {
+            const want = if (c.want) |w| std.mem.eql(u8, w, clause) else false;
+            // The two passes of the point symbols that are no lights, each with its
+            // true-north layer.
+            try std.testing.expectEqual(@as(usize, if (want) 4 else 0), std.mem.count(u8, out, clause));
+        }
+    }
 }
 
 test "json: ignore_scamin drops SCAMIN gating (no buckets, no zoom-gate)" {

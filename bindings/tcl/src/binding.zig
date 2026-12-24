@@ -724,7 +724,11 @@ fn cmdChart(it: *Interp, argv: []const Value, _: ?*Cmd) Error!Value {
             .view = .{ .streams = streams, .safety_contour = h.ctx.safety_contour },
         }) catch |e|
             return it.failCode("TILE57 RENDER", "the query failed: {s}", .{@errorName(e)});
-        if (op[0] == 'd') return display.items(it, cell, streams, hits, h.ctx, official);
+        if (op[0] == 'd') {
+            // The tiles of a map with the generated style have 512 px.
+            const scale = tile57.render.resolve.Scale.at(if (map) zoom + 1 else zoom, lat);
+            return display.items(it, cell, streams, hits, h.ctx, official, if (h.ctx.ignore_scale_minimum) null else scale);
+        }
         var items = std.ArrayList(Value).empty;
         for (hits) |hit| {
             const fi = hit.feature orelse continue;

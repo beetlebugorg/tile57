@@ -140,7 +140,7 @@ pub const QuerySurface = struct {
         // it takes the short ones. A long leg that no view draws would name a light
         // far away.
         const far_legs = self.cb != null and meta.sect == 1;
-        self.visible = !meta.cancelled and !far_legs and (self.ignore_scamin or self.scale.shows(meta.scamin)) and
+        self.visible = !meta.cancelled and !far_legs and (self.ignore_scamin or (self.scale.shows(meta.scamin) and resolve.signFits(meta.fit_scale, self.scale, 1))) and
             !(meta.masked and self.safety_contour != null);
     }
     fn endFeature(ctx: *anyopaque) rs.Error!void {
@@ -540,5 +540,18 @@ test "an area hit tells an edge with no line" {
         try std.testing.expectEqual(c.edge, Got.parts.edge);
         try std.testing.expectEqual(c.line, Got.parts.line);
         try std.testing.expectEqual(c.bare, Got.parts.bareEdge());
+    }
+}
+
+test "a query leaves out an offset sign that lies outside of its area" {
+    const meta = rs.FeatureMeta{ .fit_scale = 30000 };
+    for ([_]struct { denom: f64, ignore: bool = false, shows: bool }{
+        .{ .denom = 30001, .shows = false },
+        .{ .denom = 30000, .shows = true },
+        .{ .denom = 90000, .ignore = true, .shows = true },
+    }) |c| {
+        var qs = QuerySurface{ .qx = 0, .qy = 0, .radius = 1, .scale = .{ .denom = c.denom }, .ignore_scamin = c.ignore };
+        try qs.asSurface().beginFeature(&meta);
+        try std.testing.expectEqual(c.shows, qs.visible);
     }
 }

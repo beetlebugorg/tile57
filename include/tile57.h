@@ -842,6 +842,15 @@ typedef struct tile57_mariner {
                          * safety contour apart at night. Default false. The
                          * viewing group is 90000. Appended for ABI-append-safety;
                          * a zeroed struct is off. */
+    bool north_up;      /* The view has north up now. NOT an S-52 setting. The sign of
+                         * an area, such as "no anchoring", shows only where it lies in
+                         * its area. It stays upright, so in a turned view it can lie
+                         * over another edge. With false, the scale limit of the sign is
+                         * right for each turn, and the sign shows later. Set true while
+                         * the view has north up, and make the scene or the style again
+                         * when that changes. A picture (_png, _pdf) has north up and
+                         * ignores this. Appended for ABI-append-safety; a zeroed struct
+                         * is false. */
 } tile57_mariner;
 
 /* Fill *m with the canonical default mariner settings (so a host needn't
@@ -992,6 +1001,11 @@ typedef enum {
  * TILE57_DISPLAY_BASE.
  * The scale 1:N of a view is 591845119 * cos(latitude) / 2^zoom, for a pixel of
  * 0.2645 mm, and a feature shows while N <= scamin.
+ * The sign of an area that stands beside the middle of it, such as "no anchoring",
+ * can have a lower number than the SCAMIN of its chart: at a smaller scale, it would
+ * lie outside of its area. The number is for the size_scale and the north_up of the
+ * mariner settings. A host that enlarges the signs by itself must give that factor to
+ * the engine as size_scale, or a sign shows too early.
  *
  * `display_plane` and `display_priority` are the two paint-order axes, in that
  * order of precedence (see the draw table below). `display_priority` is the
@@ -1145,7 +1159,8 @@ tile57_status tile57_chart_surface(tile57_chart *chart, double lon, double lat, 
 typedef struct {
     float x, y;      /* world position, [0,1] */
     float ox, oy;    /* screen-space offset, reference px */
-    float scamin;    /* SCAMIN 1:N denominator; 0 = always visible */
+    float scamin;    /* SCAMIN 1:N denominator, or the scale from which the sign of
+                      * an area lies in it (see tile57_feature); 0 = always visible */
     uint8_t disp_cat;  /* S-52 display category: 0 base, 1 standard, 2 other */
     uint8_t map_align; /* nonzero = chart-relative: a rotated view must turn it */
     uint8_t _pad[2];

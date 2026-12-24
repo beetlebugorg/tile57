@@ -42,6 +42,7 @@ export interface MarinerSettings {
   /** ISODGR01 isolated dangers in shallow water. */
   show_isolated_dangers_shallow: boolean;
   shallow_pattern: boolean;
+  north_up: boolean;
   /** S-52 §8.6.1 area boundary style. */
   boundary_style: BoundaryStyle;
   /** Simplified vs paper-chart point symbols. */
