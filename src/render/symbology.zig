@@ -313,7 +313,7 @@ fn drawPng(alloc: std.mem.Allocator, item: Item, p: Params) !?[]u8 {
     settings.data_quality = true;
     settings.size_scale = dev * 256.0 / ppt;
 
-    var ps = render.pixel.PixelSurface.initView(a, colors, p.palette, &settings, 14.0, 0, w_px, h_px, @floatCast(ppt), @intCast(tile.EXTENT));
+    var ps = render.pixel.PixelSurface.initCanvas(a, colors, p.palette, &settings, 14.0, 0, w_px, h_px, @floatCast(ppt), @intCast(tile.EXTENT));
     ps.store = store;
     ps.bg_token = p.ground;
     const sf = ps.asSurface();
