@@ -88,6 +88,55 @@ pub fn isSafeEntryName(name: []const u8) bool {
     return true;
 }
 
+/// A file that gets its name when all of it is on the disk. A prepared chart
+/// counts as ready because its file is there, so half of one would stay for
+/// good: the program that wrote it may have been stopped, or the power went.
+///
+/// The bytes go to `PATH.part` beside it. That name stays the same, so the next
+/// run writes over what a stopped one left. Two writers of one path at the same
+/// time are not supported.
+pub const WholeFile = struct {
+    file: std.Io.File,
+    path: []const u8,
+    part: []const u8,
+    done: bool = false,
+
+    /// `name` holds the name of the part until `deinit`. `path` is borrowed.
+    pub fn create(io: std.Io, path: []const u8, name: *[std.fs.max_path_bytes]u8) !WholeFile {
+        const part = std.fmt.bufPrint(name, "{s}.part", .{path}) catch return error.NameTooLong;
+        return .{ .file = try std.Io.Dir.cwd().createFile(io, part, .{ .truncate = true }), .path = path, .part = part };
+    }
+
+    /// Give the file its name. The rename could reach the disk before the bytes,
+    /// so they go first.
+    pub fn finish(self: *WholeFile, io: std.Io) !void {
+        try self.file.sync(io);
+        self.file.close(io);
+        self.done = true;
+        const cwd = std.Io.Dir.cwd();
+        cwd.rename(self.part, cwd, self.path, io) catch |e| {
+            cwd.deleteFile(io, self.part) catch {};
+            return e;
+        };
+    }
+
+    /// Delete the part of a file that did not get to `finish`.
+    pub fn deinit(self: *WholeFile, io: std.Io) void {
+        if (self.done) return;
+        self.file.close(io);
+        std.Io.Dir.cwd().deleteFile(io, self.part) catch {};
+    }
+};
+
+/// Write `bytes` to `path` as a WholeFile.
+pub fn writeWhole(io: std.Io, path: []const u8, bytes: []const u8) !void {
+    var name: [std.fs.max_path_bytes]u8 = undefined;
+    var out = try WholeFile.create(io, path, &name);
+    defer out.deinit(io);
+    try out.file.writeStreamingAll(io, bytes);
+    try out.finish(io);
+}
+
 /// A zip opened for reading charts. Read-only once opened, so any number of
 /// threads may `readAlloc`/`extractTo` from one `Archive` at the same time.
 pub const Archive = struct {
@@ -271,19 +320,17 @@ pub const Archive = struct {
     /// second copy of it existing anywhere. `out_path` is the CALLER's name
     /// for the file, never the archive's, so a hostile entry name cannot
     /// choose where this writes. `max` bounds the size the entry may claim.
-    /// The CRC32 is checked while the bytes stream; on a mismatch or any other
-    /// failure the partial file is deleted.
+    /// The CRC32 is checked while the bytes stream. The file gets its name after
+    /// that, so a mismatch, any other failure, or a program that ends leaves the
+    /// file that was there before.
     pub fn extractTo(self: *const Archive, io: std.Io, i: usize, out_path: []const u8, max: u64) !void {
         const e = self.entries[i];
         if (e.uncompressed_size > max) return Error.EntryTooLarge;
-        const out = try std.Io.Dir.cwd().createFile(io, out_path, .{ .truncate = true });
-        var ok = false;
-        defer {
-            out.close(io);
-            if (!ok) std.Io.Dir.cwd().deleteFile(io, out_path) catch {};
-        }
+        var name: [std.fs.max_path_bytes]u8 = undefined;
+        var out = try WholeFile.create(io, out_path, &name);
+        defer out.deinit(io);
         var wbuf: [256 * 1024]u8 = undefined;
-        var fw = out.writer(io, &wbuf);
+        var fw = out.file.writer(io, &wbuf);
         var hbuf: [64 * 1024]u8 = undefined;
         var hw: std.Io.Writer.Hashed(std.hash.Crc32) = .initHasher(&fw.interface, std.hash.Crc32.init(), &hbuf);
         try self.streamEntry(io, i, &hw.writer);
@@ -291,7 +338,7 @@ pub const Archive = struct {
         try fw.interface.flush();
         const want = e.raw.crc32;
         if (want != 0 and hw.hasher.final() != want) return Error.ChecksumMismatch;
-        ok = true;
+        try out.finish(io);
     }
 
     /// The numbered update files belonging to the `.000` cell at `i`, ascending:
@@ -1091,8 +1138,13 @@ test "extractTo checks the CRC32 and the size cap" {
     var arc = try Archive.open(gpa, io, fx.zpath);
     defer arc.deinit();
     try testing.expectError(Error.ChecksumMismatch, arc.extractTo(io, 0, out, 1 << 20));
-    // The partial file is gone.
-    try testing.expectError(error.FileNotFound, std.Io.Dir.cwd().access(io, out, .{}));
+    // The part is gone, and the good file of before stays.
+    const part = try std.fmt.allocPrint(gpa, "{s}.part", .{out});
+    defer gpa.free(part);
+    try testing.expectError(error.FileNotFound, std.Io.Dir.cwd().access(io, part, .{}));
+    const kept = try std.Io.Dir.cwd().readFileAlloc(io, out, gpa, .limited(1 << 20));
+    defer gpa.free(kept);
+    try testing.expectEqualStrings(body, kept);
 }
 
 /// Open `bytes` as a zip and read every entry. Any error is fine; a crash or
@@ -1137,4 +1189,28 @@ test "a truncated or corrupted zip fails without a crash" {
         for (0..1 + rnd.uintLessThan(usize, 4)) |_| buf[rnd.uintLessThan(usize, buf.len)] = rnd.int(u8);
         try openAndReadAll(gpa, io, &fx, buf);
     }
+}
+
+test "a file gets its name when it is whole, and the old one stays until then" {
+    const io = std.testing.io;
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try std.fmt.allocPrint(testing.allocator, ".zig-cache/tmp/{s}/US5MD1MC.pmtiles", .{tmp.sub_path});
+    defer testing.allocator.free(path);
+    var buf: [16]u8 = undefined;
+
+    try writeWhole(io, path, "edition 27");
+    // A run that was stopped left a part that is longer than the next file.
+    try tmp.dir.writeFile(io, .{ .sub_path = "US5MD1MC.pmtiles.part", .data = "the part of a run that was stopped" });
+    {
+        var name: [std.fs.max_path_bytes]u8 = undefined;
+        var out = try WholeFile.create(io, path, &name);
+        defer out.deinit(io);
+        try out.file.writeStreamingAll(io, "edi");
+        try testing.expectEqualStrings("edition 27", try tmp.dir.readFile(io, "US5MD1MC.pmtiles", &buf));
+    }
+    try testing.expectEqualStrings("edition 27", try tmp.dir.readFile(io, "US5MD1MC.pmtiles", &buf));
+    try writeWhole(io, path, "edition 28");
+    try testing.expectEqualStrings("edition 28", try tmp.dir.readFile(io, "US5MD1MC.pmtiles", &buf));
+    try testing.expectError(error.FileNotFound, tmp.dir.access(io, "US5MD1MC.pmtiles.part", .{}));
 }
