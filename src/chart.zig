@@ -2445,6 +2445,7 @@ pub fn composeQueryPoint(src: *compose_mod.ComposeSource, lon: f64, lat: f64, zo
         .qy = @floatFromInt(local.y),
         .radius = PICK_RADIUS_PX * upp, // whatever the tile is stretched to
         .view_zoom = zoom, // raw view zoom for the SCAMIN cull
+        .lat = lat,
         .cb = &inner_cb,
         .store = if (store) |st| st.asStore() else null,
         .units_per_px = upp,
@@ -3526,6 +3527,7 @@ pub const Chart = struct {
             .qy = @floatFromInt(local.y),
             .radius = PICK_RADIUS_PX * upp, // whatever the tile is stretched to
             .view_zoom = zoom, // raw view zoom for the SCAMIN cull
+            .lat = lat,
             .cb = &inner_cb,
             .store = if (store) |st| st.asStore() else null,
             .units_per_px = upp,

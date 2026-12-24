@@ -7,7 +7,7 @@
 //! S-57 decode is needed here.
 const std = @import("std");
 const rs = @import("surface.zig");
-const resolve = @import("resolve.zig");
+const style = @import("style");
 const sym = @import("symbols.zig");
 
 /// C callback: one call per feature the query point falls in. Pointers are valid
@@ -35,6 +35,8 @@ pub const QuerySurface = struct {
     qy: f64,
     radius: f64, // near-hit radius for line/point features (tile units)
     view_zoom: f64, // the view zoom, for the SCAMIN visibility cull
+    /// The latitude of the pick, in degrees. The scale of a zoom depends on it.
+    lat: f64,
     cb: *const QueryCb,
     /// Catalogue symbol geometry, so a pick answers on the mark that is DRAWN.
     /// Null falls back to the anchor radius alone.
@@ -77,7 +79,14 @@ pub const QuerySurface = struct {
         self.hit = false;
         // Only report what the view actually shows: apply the same SCAMIN cull the
         // renderer does, so a zoomed-out click doesn't return finer-scale features.
-        self.visible = resolve.scaminVisible(meta.scamin, self.view_zoom);
+        self.visible = self.scaminShows(meta.scamin);
+    }
+    /// The object shows from 1:`scamin` on, at the latitude of the pick. A view has
+    /// tiles of 256 px, so its zoom is one more than that of `scaminDisplayZoom`.
+    fn scaminShows(self: *const QuerySurface, scamin: ?i64) bool {
+        const s = scamin orelse return true;
+        // The margin is for the round trip of a scale through its zoom.
+        return s <= 0 or self.view_zoom - 1 >= style.scaminDisplayZoom(@floatFromInt(s), self.lat) - 1e-9;
     }
     fn endFeature(ctx: *anyopaque) anyerror!void {
         const self = sp(ctx);
@@ -270,6 +279,7 @@ test "a symbol answers a pick on the mark it draws, above the anchor" {
             .qy = @as(f64, @floatFromInt(anchor.y)) + c.dy,
             .radius = 96,
             .view_zoom = 16,
+            .lat = 0,
             .cb = &cb,
             .store = if (c.store) store else null,
             .units_per_px = 16,
@@ -300,11 +310,34 @@ test "a note area answers a pick inside it, and only inside it" {
 
     for ([_][2]f64{ .{ 500, 500 }, .{ 2000, 500 } }, [_]usize{ 1, 0 }) |at, want| {
         Seen.n = 0;
-        var qs = QuerySurface{ .qx = at[0], .qy = at[1], .radius = 96, .view_zoom = 12, .cb = &cb };
+        var qs = QuerySurface{ .qx = at[0], .qy = at[1], .radius = 96, .view_zoom = 12, .lat = 0, .cb = &cb };
         const surf = qs.asSurface();
         try surf.beginFeature(&meta);
         try surf.pickArea(&rings);
         try surf.endFeature();
         try std.testing.expectEqual(want, Seen.n);
+    }
+}
+
+test "a pick hides an object by the scale at its latitude" {
+    const Count = struct {
+        var n: usize = 0;
+        fn feature(_: ?*anyopaque, _: [*]const u8, _: usize, _: [*]const u8, _: usize, _: [*]const u8, _: usize) callconv(.c) void {
+            n += 1;
+        }
+    };
+    const cb = QueryCb{ .ctx = null, .feature = Count.feature };
+    for ([_]f64{ 0, 39, 60, 70, -60 }) |lat| {
+        // The zoom of a view that is 1:22,000 there.
+        const at = style.scaminDisplayZoom(22000, lat) + 1;
+        for ([_]f64{ at, at + 0.01, at - 0.01 }) |zoom| {
+            Count.n = 0;
+            var qs = QuerySurface{ .qx = 0, .qy = 0, .radius = 96, .view_zoom = zoom, .lat = lat, .cb = &cb };
+            const surf = qs.asSurface();
+            try surf.beginFeature(&.{ .class = "BOYSPP", .scamin = 22000 });
+            try surf.strokeLine("CHBLK", 1, .solid, &.{&.{ .{ .x = 0, .y = 0 }, .{ .x = 9, .y = 0 } }}, null);
+            try surf.endFeature();
+            try std.testing.expectEqual(@as(usize, @intFromBool(zoom >= at)), Count.n);
+        }
     }
 }
