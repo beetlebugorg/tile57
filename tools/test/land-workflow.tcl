@@ -390,6 +390,125 @@ lassign [land -watch -once -handoff $h] rc out
 lassign [land -publish $h] rc out
 check "hold: with no full run, a code branch lands by the fast lane" [list [onMain src/r.zig] [pathOf land/r-code]] {1 fast}
 
+# 12. A text move of main does not throw a full result away: the publish
+# queues a re-check, the check job re-runs the text checks on the new tree
+# and hands a passed full result, and the publish lands it.
+proc reqNames {} {lsort [lmap f [glob -nocomplain -directory $::state/recheck *.req] {file tail $f}]}
+foreach b [heads] {g push -q origin --delete land/$b}
+g fetch -q --prune origin
+file delete -force $state/deferred $state/recheck
+branch land/s-full [list build.zig "// s\n"]
+set h [file join $tmp h50]
+lassign [land -watch -once -handoff $h] rc out
+check "text: a full result" [pathOf land/s-full] full
+g checkout -q -B mv origin/main
+wfile $wc/docs/moved.md "# moved\n"
+g add -A; g commit -q -m "A doc on main"; g push -q origin mv:main; g fetch -q origin
+lassign [land -publish $h] rc out
+check "text: a text move does not land yet" [onMain build.zig] 0
+check "text: a text move does not fail the branch" [expr {"s-full" in [heads]}] 1
+check "text: a re-check is queued" [reqNames] land-s-full.req
+set h [file join $tmp h51]
+lassign [land -watch -once -handoff $h -only fast] rc out
+check "text: the re-check hands a full result" [list [pathOf land/s-full] [onMain build.zig]] {full 0}
+lassign [land -publish $h] rc out
+check "text: after the re-check it lands" [onMain build.zig] 1
+check "text: the request is gone once it lands" [reqNames] {}
+
+# 13. The hole Chase found: code that lands between the publish and the
+# re-check must stop the hand-over, because no full check saw the two.
+foreach b [heads] {g push -q origin --delete land/$b}
+g fetch -q --prune origin
+file delete -force $state/recheck
+branch land/w-full [list build.zig "// w\n" src/w-full.zig "// w\n"]
+set h [file join $tmp h52]
+lassign [land -watch -once -handoff $h] rc out
+g checkout -q -B mv2 origin/main
+wfile $wc/docs/doc2.md "# two\n"
+g add -A; g commit -q -m "A doc on main"; g push -q origin mv2:main; g fetch -q origin
+lassign [land -publish $h] rc out
+check "race: a re-check is queued" [reqNames] land-w-full.req
+# A stack of CODE lands on main between the publish and the re-check.
+g checkout -q -B code origin/main
+wfile $wc/src/between.zig "// between\n"
+g add -A; g commit -q -m "Code between"; g push -q origin code:main; g fetch -q origin
+set h [file join $tmp h53]
+lassign [land -watch -once -handoff $h -only fast] rc out
+check "race: the stack is not handed over" [glob -nocomplain -directory $h *.land] {}
+check "race: the request is dropped" [reqNames] {}
+check "race: the stack did not land" [onMain src/w-full.zig] 0
+
+# 14. A red text re-check only begins again: it never fails the branch.
+foreach b [heads] {g push -q origin --delete land/$b}
+g fetch -q --prune origin
+file delete -force $state/recheck $state/failed
+branch land/x-full [list build.zig "// x\n"]
+set h [file join $tmp h54]
+lassign [land -watch -once -handoff $h] rc out
+g checkout -q -B mv3 origin/main
+wfile $wc/docs/doc3.md "# three\n"
+g add -A; g commit -q -m "A doc on main"; g push -q origin mv3:main; g fetch -q origin
+lassign [land -publish $h] rc out
+set h [file join $tmp h55]
+set env(TILE57_LAND_FAKE_FAIL) fmt=fail
+lassign [land -watch -once -handoff $h -only fast] rc out
+unset env(TILE57_LAND_FAKE_FAIL)
+check "red: no result is handed over" [glob -nocomplain -directory $h *.land] {}
+check "red: nothing is written to failed" [expr {![file exists $state/failed] || [string trim [readFile $state/failed]] eq ""}] 1
+check "red: the branch stays" [expr {"x-full" in [heads]}] 1
+check "red: the request waits, to begin again" [reqNames] land-x-full.req
+
+# 15. A code move at the publish queues no re-check, and does not land.
+foreach b [heads] {g push -q origin --delete land/$b}
+g fetch -q --prune origin
+file delete -force $state/recheck
+branch land/t-full [list build.zig "// t\n" src/t-full.zig "// t\n"]
+set h [file join $tmp h56]
+lassign [land -watch -once -handoff $h] rc out
+g checkout -q -B mv4 origin/main
+wfile $wc/src/zzz.zig "// zzz\n"
+g add -A; g commit -q -m "Code on main"; g push -q origin mv4:main; g fetch -q origin
+lassign [land -publish $h] rc out
+check "code: a code move queues no re-check" [reqNames] {}
+check "code: a code move does not land" [onMain src/t-full.zig] 0
+
+# 16. A text check that only the moved files select, red on the new main,
+# must not be lost. The full run of a code stack has no pictures; a file in
+# tools/conformance/ moves on main and selects pictures; pictures is red on
+# the new main. The re-check must begin again, not hand a red result over.
+foreach b [heads] {g push -q origin --delete land/$b}
+g fetch -q --prune origin
+file delete -force $state/recheck $state/failed $state/deferred
+branch land/n-full [list src/n-full.zig "// n\n"]
+set cd [open $state/deferred w]; puts $cd land/n-full; close $cd
+set h [file join $tmp h60]
+lassign [land -watch -once -handoff $h -only full] rc out
+check "lost: the full run has no pictures" [expr {"pictures" ni [rowsOf land/n-full]}] 1
+g checkout -q -B mv6 origin/main
+wfile $wc/tools/conformance/x.txt "x\n"
+g add -A; g commit -q -m "A conformance list on main"; g push -q origin mv6:main; g fetch -q origin
+lassign [land -publish $h] rc out
+check "lost: a re-check is queued" [reqNames] land-n-full.req
+set h [file join $tmp h61]
+set env(TILE57_LAND_FAKE_FAIL) pictures=fail
+lassign [land -watch -once -handoff $h -only fast] rc out
+unset env(TILE57_LAND_FAKE_FAIL)
+check "lost: a red new check is not handed over" [glob -nocomplain -directory $h *.land] {}
+check "lost: so it does not land" [onMain src/n-full.zig] 0
+
+# 17. The publish drops a re-check request whose branch has landed or gone
+# (the check job saves no state, so its own deletes need not stick).
+foreach b [heads] {g push -q origin --delete land/$b}
+g fetch -q --prune origin
+file delete -force $state/recheck
+file mkdir $state/recheck
+set rq [open $state/recheck/land-ghost.req w]
+puts $rq [dict create stack {{land/ghost deadbeefdeadbeef}} base x tree y rows {} tries 3]
+close $rq
+set h [file join $tmp h62]; file mkdir $h
+lassign [land -publish $h] rc out
+check "gone: the publish drops a request whose branch is gone" [reqNames] {}
+
 if {!$fails} {file delete -force $tmp}
 puts [expr {$fails ? "land-workflow: $fails failed" : "land-workflow: all passed"}]
 exit [expr {$fails > 0}]
