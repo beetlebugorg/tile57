@@ -1086,6 +1086,9 @@ fn effScamin(f: s57.Feature, opts: CellOpts) ?i64 {
 /// scale-gated away by the rule above.)
 const OBJL_SOUNDG: u16 = 129;
 
+/// S-57 object class: NEWOBJ, whose drawing is its own (newObjectDrawing).
+const OBJL_NEWOBJ: u16 = 163;
+
 /// How far past its compilation scale a cell's soundings stay readable when the
 /// producer set no SCAMIN at all. The band windows already sit ~1.7x underzoomed
 /// at a band's floor zoom, so 2x keeps such a sounding across the zoom window its
@@ -1623,12 +1626,27 @@ fn appendMeta(a: Allocator, props: *std.ArrayList(mvt.Prop), m: Meta) !void {
 pub const GeoParts = []const ?[][]s57.LonLat;
 
 /// Assemble every line/area feature's geometry once into `a`. Used by the baker.
-pub fn buildGeoCache(a: Allocator, cell: *const s57.Cell) !GeoParts {
+pub fn buildGeoCache(a: Allocator, scratch: Allocator, cell: *const s57.Cell) !GeoParts {
     const parts = try a.alloc(?[][]s57.LonLat, cell.features.len);
+    var tmp = std.heap.ArenaAllocator.init(scratch);
+    defer tmp.deinit();
     for (cell.features, 0..) |f, i| {
-        parts[i] = if (f.prim == 2 or f.prim == 3) (cell.geometryParts(a, f) catch null) else null;
+        parts[i] = null;
+        if (f.prim != 2 and f.prim != 3) continue;
+        const g = cell.geometryParts(tmp.allocator(), f) catch continue;
+        parts[i] = copyParts(a, g) catch null;
+        _ = tmp.reset(.retain_capacity);
     }
     return parts;
+}
+
+/// A copy of `parts` in `a`, with no more memory than the points need. The lists
+/// that assemble a line grow, and an arena keeps each smaller copy of them. So the
+/// builders of the caches assemble in an arena on `scratch`, and copy.
+fn copyParts(a: Allocator, parts: []const []const s57.LonLat) ![][]s57.LonLat {
+    const out = try a.alloc([]s57.LonLat, parts.len);
+    for (parts, out) |p, *o| o.* = try a.dupe(s57.LonLat, p);
+    return out;
 }
 
 /// Per-feature lon/lat bbox [w,s,e,n] (point/line/area), computed once per cell so
@@ -1636,9 +1654,9 @@ pub fn buildGeoCache(a: Allocator, cell: *const s57.Cell) !GeoParts {
 /// retained in `a`; line/area geometry is taken from the geo cache when present,
 /// else assembled into a transient arena reused per feature (so coarse bands that
 /// skip the geo cache don't hold assembled geometry just for bboxes).
-pub fn buildFeatBBox(a: Allocator, cell: *const s57.Cell, geo: ?GeoParts) ![]?[4]f64 {
+pub fn buildFeatBBox(a: Allocator, scratch: Allocator, cell: *const s57.Cell, geo: ?GeoParts) ![]?[4]f64 {
     const out = try a.alloc(?[4]f64, cell.features.len);
-    var tmp = std.heap.ArenaAllocator.init(a);
+    var tmp = std.heap.ArenaAllocator.init(scratch);
     defer tmp.deinit();
     for (cell.features, 0..) |f, i| {
         out[i] = null;
@@ -1699,11 +1717,11 @@ pub fn buildFeatBBox(a: Allocator, cell: *const s57.Cell, geo: ?GeoParts) ![]?[4
 /// unlabelled one, or `streams==null`) makes labelPoint fall back to a live search, so the
 /// cached point is byte-identical either way. `streams` is the per-feature base instruction
 /// stream (parallel to cell.features); null = cache nothing.
-pub fn buildLabelCache(a: Allocator, cell: *const s57.Cell, geo: ?GeoParts, streams: ?[]const ?[]const u8) ![]?s57.LonLat {
+pub fn buildLabelCache(a: Allocator, scratch: Allocator, cell: *const s57.Cell, geo: ?GeoParts, streams: ?[]const ?[]const u8) ![]?s57.LonLat {
     const out = try a.alloc(?s57.LonLat, cell.features.len);
     @memset(out, null);
     const ss = streams orelse return out;
-    var tmp = std.heap.ArenaAllocator.init(a);
+    var tmp = std.heap.ArenaAllocator.init(scratch);
     defer tmp.deinit();
     for (cell.features, 0..) |f, i| {
         if (f.prim != 2 and f.prim != 3) continue;
@@ -1745,18 +1763,17 @@ pub fn buildLabelCache(a: Allocator, cell: *const s57.Cell, geo: ?GeoParts, stre
 /// routes through drawableLineParts — ANY prim whose `needsDrawableBoundary` holds, not
 /// areas only: a LINE (prim 2) with MASK/USAG edge flags takes the same drawn-subset path
 /// and was the bulk of the uncached per-tile projection on Inland-ENC cells.
-pub fn buildDrawnBoundary(a: Allocator, cell: *const s57.Cell) ![]?s57.DrawnBoundary {
+pub fn buildDrawnBoundary(a: Allocator, scratch: Allocator, cell: *const s57.Cell) ![]?s57.DrawnBoundary {
     const out = try a.alloc(?s57.DrawnBoundary, cell.features.len);
     @memset(out, null);
+    var tmp = std.heap.ArenaAllocator.init(scratch);
+    defer tmp.deinit();
     for (cell.features, 0..) |f, i| {
         if (!cell.needsDrawableBoundary(f)) continue;
-        const parts = cell.drawableLineParts(a, f) catch continue;
-        const world = a.alloc([][2]f64, parts.len) catch continue;
-        for (parts, 0..) |part, pi| {
-            const wp = try a.alloc([2]f64, part.len);
-            for (part, 0..) |pt, j| wp[j] = tile.lonLatToWorld(pt.lon(), pt.lat());
-            world[pi] = wp;
-        }
+        defer _ = tmp.reset(.retain_capacity);
+        const parts = copyParts(a, cell.drawableLineParts(tmp.allocator(), f) catch continue) catch continue;
+        const world = a.alloc(WPart, parts.len) catch continue;
+        for (parts, world) |part, *w| w.* = try makeWorldPart(a, part);
         out[i] = .{ .parts = parts, .world = world };
     }
     return out;
@@ -1770,7 +1787,47 @@ pub fn buildDrawnBoundary(a: Allocator, cell: *const s57.Cell) ![]?s57.DrawnBoun
 /// monotonic, so projecting the world bbox corners yields the part's exact
 /// tile-coord bbox — letting processFeatureParsed skip a part that misses the clip box
 /// without projecting its points (byte-identical to clipping it to empty).
-pub const WPart = struct { pts: [][2]f64, bbox: [4]f64, wbbox: [4]f64 };
+/// `boxes` has the world bbox of each short run of the points (tile.worldBoxes),
+/// so that a tile projects only the runs that can be in it.
+pub const WPart = s57.WorldPart;
+
+/// True when no point of the part, and no line between two of them, can be in
+/// the clip box of the tile.
+fn misses(w: WPart, z: u8, x: u32, y: u32, box: tile.Box) bool {
+    const lo = tile.worldToTile(.{ w.wbbox[0], w.wbbox[1] }, z, x, y, tile.EXTENT);
+    const hi = tile.worldToTile(.{ w.wbbox[2], w.wbbox[3] }, z, x, y, tile.EXTENT);
+    return hi.x < box.min or lo.x > box.max or hi.y < box.min or lo.y > box.max;
+}
+
+fn makeWorldPart(a: Allocator, part: []const s57.LonLat) !WPart {
+    const wp = try a.alloc([2]f64, part.len);
+    var wbb = [4]f64{ 1e9, 1e9, -1e9, -1e9 };
+    for (part, wp) |pt, *w| {
+        w.* = tile.lonLatToWorld(pt.lon(), pt.lat());
+        wbb[0] = @min(wbb[0], w[0]);
+        wbb[1] = @min(wbb[1], w[1]);
+        wbb[2] = @max(wbb[2], w[0]);
+        wbb[3] = @max(wbb[3], w[1]);
+    }
+    return .{ .pts = wp, .bbox = geomBounds(part), .wbbox = wbb, .boxes = try tile.worldBoxes(a, wp) };
+}
+
+/// The points of a part for the clip at the box of a tile. With a cut at a
+/// finer chart before the clip (clipRunsOutsideCover), it has each point.
+fn projectPart(a: Allocator, w: WPart, z: u8, x: u32, y: u32, box: tile.Box, each_point: bool) ![]mvt.Point {
+    if (!each_point) return tile.worldToTiles(a, w.pts, w.boxes, z, x, y, tile.EXTENT, box);
+    const proj = try a.alloc(mvt.Point, w.pts.len);
+    tile.Projector.init(z, x, y, tile.EXTENT).all(w.pts, proj);
+    return proj;
+}
+
+/// The cached world coords of part `pi` of feature `fi`, whose lon/lat points
+/// are `gp`. Null when the cell has no cache, as on the live path.
+fn worldPart(geo_world: ?GeoWorld, fi: usize, pi: usize, gp: []const s57.LonLat) ?WPart {
+    const gw = geo_world orelse return null;
+    const parts = (if (fi < gw.len) gw[fi] else null) orelse return null;
+    return if (pi < parts.len and parts[pi].pts.len == gp.len) parts[pi] else null;
+}
 
 /// World coords (web-mercator [0,1]) parallel to a geo cache: each line/area
 /// point's tile-independent projection, computed ONCE per cell so the baker
@@ -1786,23 +1843,7 @@ pub fn buildGeoWorld(a: Allocator, geo: GeoParts) !GeoWorld {
         const parts = maybe_parts orelse continue;
         const wparts = a.alloc(WPart, parts.len) catch continue;
         for (parts, 0..) |part, pi| {
-            const wp = try a.alloc([2]f64, part.len);
-            var bb = [4]f64{ 1e9, 1e9, -1e9, -1e9 };
-            var wbb = [4]f64{ 1e9, 1e9, -1e9, -1e9 };
-            for (part, 0..) |pt, j| {
-                const lo = pt.lon();
-                const la = pt.lat();
-                wp[j] = tile.lonLatToWorld(lo, la);
-                bb[0] = @min(bb[0], lo);
-                bb[1] = @min(bb[1], la);
-                bb[2] = @max(bb[2], lo);
-                bb[3] = @max(bb[3], la);
-                wbb[0] = @min(wbb[0], wp[j][0]);
-                wbb[1] = @min(wbb[1], wp[j][1]);
-                wbb[2] = @max(wbb[2], wp[j][0]);
-                wbb[3] = @max(wbb[3], wp[j][1]);
-            }
-            wparts[pi] = .{ .pts = wp, .bbox = bb, .wbbox = wbb };
+            wparts[pi] = try makeWorldPart(a, part);
         }
         out[i] = wparts;
     }
@@ -1952,15 +1993,15 @@ fn variantDiffers(base: []const u8, variant: ?[]const u8) bool {
 
 /// The entry of a danger in CellOpts.dangers. Null for an object of another
 /// class, and for a portrayal that ran with the settings of the mariner.
-fn dangerEntry(f: s57.Feature, fi: usize, opts: CellOpts) ?s57.danger.Entry {
+fn dangerEntry(f: s57.Feature, fi: usize, dangers: ?[]const s57.danger.Entry) ?s57.danger.Entry {
     if (f.objl != 86 and f.objl != 153 and f.objl != 159) return null; // OBSTRN, UWTROC, WRECKS
-    const list = opts.dangers orelse return null;
+    const list = dangers orelse return null;
     return if (fi < list.len) list[fi] else .unknown;
 }
 
 /// The FeatureMeta.danger of the marks of `f` that are the same for each setting.
 fn dangerMeta(f: s57.Feature, fi: usize, opts: CellOpts) ?rs.Danger {
-    return switch (dangerEntry(f, fi, opts) orelse return null) {
+    return switch (dangerEntry(f, fi, opts.dangers) orelse return null) {
         .unknown => .{ .kind = .unknown },
         .fixed, .choice => .{ .kind = .fixed },
     };
@@ -2007,53 +2048,117 @@ const DangerMarks = struct {
     }
 };
 
-/// Drive one feature's S-101 instruction stream (plus its optional plain/simplified
-/// display variants) through the Surface: parse each pass and hand it to
-/// processFeatureParsed, splitting into two passes only when a variant differs
-/// (S-52 boundary §8.6.1 / point-symbol §11.2.2 axes -> the bnd/pts tags).
-fn processFeatureInstr(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize, geo: ?GeoParts, geo_world: ?GeoWorld, instr: []const u8, plain: ?[]const u8, simplified: ?[]const u8, lights: ?[]const u8, national: []const LangStream, z: u8, x: u32, y: u32, tb: [4]f64, box: tile.Box, opts: CellOpts, surf: rs.Surface) !void {
-    const base = try instructions.parse(a, instr);
-    // A national pass differs from the base only in the label text, so each
-    // one goes in as an alternative text list rather than a second drawn pass.
+/// What the rules of one feature say, read from its instruction streams
+/// (instructions.parse). It is the same for each tile, so a bake reads it once.
+pub const ParsedFeature = struct {
+    base: instructions.Portrayal,
+    /// The display variant that differs from the base (S-52 boundary §8.6.1 /
+    /// point-symbol §11.2.2 / sector-leg axes), which needs a second pass.
+    second: ?*const instructions.Portrayal = null,
+    axis: enum { none, plain, simplified, lights } = .none,
+    /// The marks of a danger for each setting of the mariner, in place of the base.
+    marks: ?[]const Mark = null,
+    /// A national pass differs from the base only in the label text, so each
+    /// one goes in as an alternative text list rather than a second drawn pass.
+    nat_texts: []const ParsedLang = &.{},
+
+    const Mark = struct { drawing: instructions.Portrayal, danger: rs.Danger };
+};
+
+/// The ParsedFeature of each feature of a cell. Null where the rules gave no
+/// drawing, or an error.
+pub const ParsedFeatures = []const ?*const ParsedFeature;
+
+/// The instruction streams of one feature: each display variant has the default
+/// stream when the feature looks the same in it.
+const Streams = struct {
+    base: []const u8,
+    plain: ?[]const u8,
+    simplified: ?[]const u8,
+    lights: ?[]const u8,
+};
+
+fn parseKept(a: Allocator, stream: []const u8) !*const instructions.Portrayal {
+    const p = try a.create(instructions.Portrayal);
+    p.* = try instructions.parse(a, stream);
+    return p;
+}
+
+fn parseFeature(a: Allocator, f: s57.Feature, fi: usize, st: Streams, national: []const LangStreams, danger: ?s57.danger.Entry) !ParsedFeature {
+    var out = ParsedFeature{ .base = try instructions.parse(a, st.base) };
     var nat_list = std.ArrayList(ParsedLang).empty;
     for (national) |p| {
-        if (!variantDiffers(instr, p.stream)) continue;
-        try nat_list.append(a, .{ .lang = p.lang, .texts = (try instructions.parse(a, p.stream.?)).texts });
+        if (fi >= p.streams.len or !variantDiffers(st.base, p.streams[fi])) continue;
+        try nat_list.append(a, .{ .lang = p.lang, .texts = (try instructions.parse(a, p.streams[fi].?)).texts });
     }
-    const nat_texts: []const ParsedLang = nat_list.items;
-    if (dangerEntry(f, fi, opts)) |e| if (e == .choice) {
+    out.nat_texts = nat_list.items;
+    if (danger) |e| if (e == .choice) {
+        var marks = std.ArrayList(ParsedFeature.Mark).empty;
         var it = DangerMarks{ .choice = e.choice };
-        while (try it.next(a)) |m| {
+        while (try it.next(a)) |m| try marks.append(a, .{ .drawing = try instructions.parse(a, m.stream), .danger = m.danger });
+        out.marks = marks.items;
+        return out;
+    };
+    // The sector-leg axis first: only LightSectored features carry a lights
+    // variant, and none of those carries a simplified one, so the two point axes
+    // never need a four-way split.
+    if (f.prim == 1 and variantDiffers(st.base, st.lights)) {
+        out.axis = .lights;
+        out.second = try parseKept(a, st.lights.?);
+    } else if (f.prim == 1 and variantDiffers(st.base, st.simplified)) {
+        out.axis = .simplified;
+        out.second = try parseKept(a, st.simplified.?);
+    } else if (f.prim == 3 and variantDiffers(st.base, st.plain)) {
+        out.axis = .plain;
+        out.second = try parseKept(a, st.plain.?);
+    }
+    return out;
+}
+
+/// Read the rules of each feature once for all tiles of a bake.
+pub fn buildParsed(a: Allocator, cell: *const s57.Cell, portrayal: ?[]const ?[]const u8, plain: ?[]const ?[]const u8, simplified: ?[]const ?[]const u8, lights: ?[]const ?[]const u8, national: []const LangStreams, dangers: ?[]const s57.danger.Entry) !ParsedFeatures {
+    const out = try a.alloc(?*const ParsedFeature, cell.features.len);
+    for (cell.features, out, 0..) |f, *o, fi| {
+        o.* = null;
+        // These draw without the rules (appendCellFeatures).
+        if (f.objl == OBJL_SOUNDG or f.objl == OBJL_NEWOBJ) continue;
+        const base = streamAt(portrayal, fi) orelse continue;
+        if (std.mem.startsWith(u8, base, "ERROR:")) continue;
+        const parsed = try a.create(ParsedFeature);
+        parsed.* = try parseFeature(a, f, fi, .{ .base = base, .plain = streamAt(plain, fi), .simplified = streamAt(simplified, fi), .lights = streamAt(lights, fi) }, national, dangerEntry(f, fi, dangers));
+        o.* = parsed;
+    }
+    return out;
+}
+
+/// The stream of feature `fi`, or null when the pass has none.
+fn streamAt(streams: ?[]const ?[]const u8, fi: usize) ?[]const u8 {
+    const list = streams orelse return null;
+    return if (fi < list.len) list[fi] else null;
+}
+
+/// Drive one feature's S-101 drawing through the Surface: hand each pass to
+/// processFeatureParsed, in two passes only when a display variant differs (->
+/// the bnd/pts/sect tags).
+fn drawFeature(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize, geo: ?GeoParts, geo_world: ?GeoWorld, p: *const ParsedFeature, z: u8, x: u32, y: u32, tb: [4]f64, box: tile.Box, opts: CellOpts, surf: rs.Surface) !void {
+    if (p.marks) |marks| {
+        for (marks) |m| {
             var mopts = opts;
             mopts.danger = m.danger;
-            try processFeatureParsed(a, cell, f, fi, geo, geo_world, try instructions.parse(a, m.stream), nat_texts, 2, 2, 2, z, x, y, tb, box, mopts, surf);
+            try processFeatureParsed(a, cell, f, fi, geo, geo_world, m.drawing, p.nat_texts, 2, 2, 2, z, x, y, tb, box, mopts, surf);
         }
         return;
+    }
+    // The bnd, pts, and sect tag of the base pass and of the second pass.
+    const tags: [2][3]i64 = switch (p.axis) {
+        .none => .{ .{ 2, 2, 2 }, .{ 2, 2, 2 } },
+        .lights => .{ .{ 2, 2, 0 }, .{ 2, 2, 1 } },
+        .simplified => .{ .{ 2, 0, 2 }, .{ 2, 1, 2 } },
+        .plain => .{ .{ 1, 2, 2 }, .{ 0, 2, 2 } },
     };
-    if (f.prim == 1) {
-        // The sector-leg axis first: only LightSectored features carry a
-        // lights variant, and none of those carries a simplified one, so the
-        // two point axes never need a four-way split.
-        if (variantDiffers(instr, lights)) {
-            try processFeatureParsed(a, cell, f, fi, geo, geo_world, base, nat_texts, 2, 2, 0, z, x, y, tb, box, opts, surf);
-            const lp = try instructions.parse(a, lights.?);
-            try processFeatureParsed(a, cell, f, fi, geo, geo_world, lp, nat_texts, 2, 2, 1, z, x, y, tb, box, opts, surf);
-        } else if (variantDiffers(instr, simplified)) {
-            try processFeatureParsed(a, cell, f, fi, geo, geo_world, base, nat_texts, 2, 0, 2, z, x, y, tb, box, opts, surf);
-            const sp2 = try instructions.parse(a, simplified.?);
-            try processFeatureParsed(a, cell, f, fi, geo, geo_world, sp2, nat_texts, 2, 1, 2, z, x, y, tb, box, opts, surf);
-        } else {
-            try processFeatureParsed(a, cell, f, fi, geo, geo_world, base, nat_texts, 2, 2, 2, z, x, y, tb, box, opts, surf);
-        }
-        return;
-    }
-    if (f.prim == 3 and variantDiffers(instr, plain)) {
-        try processFeatureParsed(a, cell, f, fi, geo, geo_world, base, nat_texts, 1, 2, 2, z, x, y, tb, box, opts, surf);
-        const pl = try instructions.parse(a, plain.?);
-        try processFeatureParsed(a, cell, f, fi, geo, geo_world, pl, nat_texts, 0, 2, 2, z, x, y, tb, box, opts, surf);
-        return;
-    }
-    try processFeatureParsed(a, cell, f, fi, geo, geo_world, base, nat_texts, 2, 2, 2, z, x, y, tb, box, opts, surf);
+    try processFeatureParsed(a, cell, f, fi, geo, geo_world, p.base, p.nat_texts, tags[0][0], tags[0][1], tags[0][2], z, x, y, tb, box, opts, surf);
+    if (p.second) |second|
+        try processFeatureParsed(a, cell, f, fi, geo, geo_world, second.*, p.nat_texts, tags[1][0], tags[1][1], tags[1][2], z, x, y, tb, box, opts, surf);
 }
 
 // Web-mercator equatorial circumference (m): converts a ground-distance sector leg
@@ -2387,20 +2492,14 @@ fn processFeatureParsed(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize,
     const geo_parts = featureParts(a, cell, geo, fi, f) catch return;
     if (geo_parts.len == 0) return;
 
-    const wparts: ?[]const WPart = if (geo_world) |gw| (if (fi < gw.len) gw[fi] else null) else null;
     var projected = std.ArrayList([]mvt.Point).empty;
     var any_overlap = false;
     for (geo_parts, 0..) |gp, pi| {
         if (gp.len < 2) continue;
-        const wp: ?WPart = if (wparts) |wps| (if (pi < wps.len and wps[pi].pts.len == gp.len) wps[pi] else null) else null;
-        if (wp) |w| {
+        if (worldPart(geo_world, fi, pi, gp)) |w| {
             if (overlaps(w.bbox, tb)) any_overlap = true;
-            const lo = tile.worldToTile(.{ w.wbbox[0], w.wbbox[1] }, z, x, y, tile.EXTENT);
-            const hi = tile.worldToTile(.{ w.wbbox[2], w.wbbox[3] }, z, x, y, tile.EXTENT);
-            if (hi.x < box.min or lo.x > box.max or hi.y < box.min or lo.y > box.max) continue;
-            const proj = try a.alloc(mvt.Point, gp.len);
-            for (w.pts, 0..) |ww, i| proj[i] = tile.worldToTile(ww, z, x, y, tile.EXTENT);
-            try projected.append(a, proj);
+            if (misses(w, z, x, y, box)) continue;
+            try projected.append(a, try projectPart(a, w, z, x, y, box, opts.cover_clip != null));
         } else {
             if (overlaps(geomBounds(gp), tb)) any_overlap = true;
             const proj = try a.alloc(mvt.Point, gp.len);
@@ -2455,13 +2554,13 @@ fn processFeatureParsed(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize,
         stroke_geo = dparts;
         for (dparts, 0..) |dp, pi| {
             if (dp.len < 2) continue;
-            if (!overlaps(geomBounds(dp), tb)) continue;
-            const proj = try a.alloc(mvt.Point, dp.len);
-            if (cached) |c| {
-                for (c.world[pi], 0..) |ww, i| proj[i] = tile.worldToTile(ww, z, x, y, tile.EXTENT);
-            } else {
-                for (dp, 0..) |p2, i| proj[i] = tile.project(p2.lon(), p2.lat(), z, x, y, tile.EXTENT);
-            }
+            const world: ?WPart = if (cached) |c| c.world[pi] else null;
+            if (!overlaps(if (world) |w| w.bbox else geomBounds(dp), tb)) continue;
+            const proj = if (world) |w| try projectPart(a, w, z, x, y, box, opts.cover_clip != null) else w: {
+                const pts2 = try a.alloc(mvt.Point, dp.len);
+                for (dp, pts2) |p2, *q| q.* = tile.project(p2.lon(), p2.lat(), z, x, y, tile.EXTENT);
+                break :w pts2;
+            };
             try stroke_storage.append(a, proj);
         }
         stroke_proj = stroke_storage.items;
@@ -2485,7 +2584,7 @@ fn processFeatureParsed(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize,
         if (want_proj) stroke_proj = clipRunsOutsideCover(a, stroke_proj, cc);
     }
 
-    const force_dash = !quaposSolidClass(f.objl) and s57.isLowAccuracyQuapos(cell.featureQuapos(f));
+    const force_dash = if (cell.low_accuracy) |l| l[fi] else lowAccuracyLine(cell, f);
 
     if (!opts.suppress_lines) for (p.lines) |ln| {
         const lmeta = painted(fmeta, ln.paint);
@@ -2625,9 +2724,12 @@ fn emitSafetyEdges(a: Allocator, cell: s57.Cell, fi: usize, base: rs.FeatureMeta
     if (cell.safety_edges.size == 0 or cell.features[fi].prim != 3) return;
     const cached: ?[]const []const s57.safety.Run = cell.safety_runs;
     for (if (cached) |c| c[fi] else try s57.safety.runs(a, cell, fi)) |run| {
-        if (!overlaps(geomBounds(run.points), tb)) continue;
-        const proj = try a.alloc(mvt.Point, run.points.len);
-        for (run.points, proj) |p, *q| q.* = tile.project(p.lon(), p.lat(), z, x, y, tile.EXTENT);
+        if (!overlaps(if (run.world) |w| w.bbox else geomBounds(run.points), tb)) continue;
+        const proj = if (run.world) |w| try projectPart(a, w, z, x, y, box, opts.cover_clip != null) else w: {
+            const pts = try a.alloc(mvt.Point, run.points.len);
+            for (run.points, pts) |p, *q| q.* = tile.project(p.lon(), p.lat(), z, x, y, tile.EXTENT);
+            break :w pts;
+        };
         var parts: []const []const mvt.Point = &.{proj};
         if (opts.cover_clip) |cc| parts = clipRunsOutsideCover(a, parts, cc);
         var meta = base;
@@ -2644,11 +2746,30 @@ fn emitSafetyEdges(a: Allocator, cell: s57.Cell, fi: usize, base: rs.FeatureMeta
     }
 }
 
+/// Whether a solid line of the feature has dashes, for a position of low accuracy.
+fn lowAccuracyLine(cell: s57.Cell, f: s57.Feature) bool {
+    return !quaposSolidClass(f.objl) and s57.isLowAccuracyQuapos(cell.featureQuapos(f));
+}
+
+/// lowAccuracyLine of each feature (Cell.low_accuracy), looked up once for all
+/// tiles of a bake.
+pub fn buildLowAccuracy(a: Allocator, cell: *const s57.Cell) ![]const bool {
+    const out = try a.alloc(bool, cell.features.len);
+    for (cell.features, out) |f, *o| o.* = f.prim != 1 and lowAccuracyLine(cell.*, f);
+    return out;
+}
+
 /// The runs of each feature (Cell.safety_runs), assembled once for all tiles
-/// of a bake.
+/// of a bake, with their world coords.
 pub fn buildSafetyRuns(a: Allocator, cell: *const s57.Cell) ![]const []const s57.safety.Run {
     const out = try a.alloc([]const s57.safety.Run, cell.features.len);
-    for (out, 0..) |*o, fi| o.* = if (cell.features[fi].prim == 3) try s57.safety.runs(a, cell.*, fi) else &.{};
+    for (out, 0..) |*o, fi| {
+        o.* = &.{};
+        if (cell.features[fi].prim != 3) continue;
+        const runs = try s57.safety.runs(a, cell.*, fi);
+        for (runs) |*run| run.world = try makeWorldPart(a, run.points);
+        o.* = runs;
+    }
     return out;
 }
 
@@ -2896,22 +3017,16 @@ fn emitOverscaleHatch(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize, g
     try surf.endFeature();
 }
 
-/// One cell plus its optional per-feature S-101 instruction streams. `portrayal`
-/// is the default pass; `portrayal_plain` / `portrayal_simplified` are the
-/// boundary-style (area) and point-style (point) display variants (null when not
-/// computed) — see portray.CellPortrayal.
 /// A portrayal pass and the language it was run for.
-/// One language's stream for a single feature.
-pub const LangStream = struct {
-    lang: []const u8,
-    stream: ?[]const u8,
-};
-
 pub const LangStreams = struct {
     lang: []const u8,
     streams: []const ?[]const u8,
 };
 
+/// One cell plus its optional per-feature S-101 instruction streams. `portrayal`
+/// is the default pass; `portrayal_plain` / `portrayal_simplified` are the
+/// boundary-style (area) and point-style (point) display variants (null when not
+/// computed) — see portray.CellPortrayal.
 pub const CellRef = struct {
     cell: *s57.Cell,
     /// Write the S-57 feature-to-feature links (LNAM, LNAM_REFS) into the
@@ -2933,6 +3048,9 @@ pub const CellRef = struct {
     /// once per cell so a tile can SKIP features it doesn't overlap instead of
     /// projecting + clipping every feature of every cell (the baker's spatial cull).
     feat_bbox: ?[]const ?[4]f64 = null,
+    /// The rules of each feature, read once for all tiles (buildParsed). null:
+    /// read from the streams for each tile.
+    parsed: ?ParsedFeatures = null,
     band: u8 = 0,
     /// Drop this coarser band cell's AREA fills / patterns / line strokes / point
     /// symbols+text where a finer band's M_COVR data-coverage is present. See the
@@ -3010,7 +3128,7 @@ pub fn encodeTile(scratch: Allocator, out: Allocator, cells: []const CellRef, z:
             .dangers = cr.dangers,
             .only_fi = cr.only_fi,
         };
-        try appendCellFeatures(a, surf, &mvt_surf, opts, cr.cell, cr.portrayal, cr.portrayal_plain, cr.portrayal_simplified, cr.portrayal_lights, cr.portrayal_national, cr.geo, cr.geo_world, cr.feat_bbox, z, x, y, tb, box);
+        try appendCellFeatures(a, surf, &mvt_surf, opts, cr.cell, cr.portrayal, cr.portrayal_plain, cr.portrayal_simplified, cr.portrayal_lights, cr.portrayal_national, cr.parsed, cr.geo, cr.geo_world, cr.feat_bbox, z, x, y, tb, box);
     }
 
     return surf.endScene(out);
@@ -3073,7 +3191,7 @@ pub fn appendTile(surf: rs.Surface, scratch: Allocator, cells: []const CellRef, 
             .dangers = cr.dangers,
             .only_fi = cr.only_fi,
         };
-        try appendCellFeatures(scratch, surf, null, opts, cr.cell, cr.portrayal, cr.portrayal_plain, cr.portrayal_simplified, cr.portrayal_lights, cr.portrayal_national, cr.geo, cr.geo_world, cr.feat_bbox, z, x, y, tb, box);
+        try appendCellFeatures(scratch, surf, null, opts, cr.cell, cr.portrayal, cr.portrayal_plain, cr.portrayal_simplified, cr.portrayal_lights, cr.portrayal_national, cr.parsed, cr.geo, cr.geo_world, cr.feat_bbox, z, x, y, tb, box);
     }
 }
 
@@ -3254,13 +3372,19 @@ fn emitCentredSymbol(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize, ge
 /// reports the water under it. Emit the clipped rings for EVERY tile the area
 /// spans (the marker rides one tile only), so the note answers across its own
 /// ground. Only the bake encoder and the query surface take the call.
-fn emitPickArea(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize, geo: ?GeoParts, z: u8, x: u32, y: u32, box: tile.Box, opts: CellOpts, surf: rs.Surface) !void {
+fn emitPickArea(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize, geo: ?GeoParts, geo_world: ?GeoWorld, z: u8, x: u32, y: u32, box: tile.Box, opts: CellOpts, surf: rs.Surface) !void {
     const parts = featureParts(a, cell, geo, fi, f) catch return;
     var rings = std.ArrayList([]const mvt.Point).empty;
-    for (parts) |gp| {
+    for (parts, 0..) |gp, pi| {
         if (gp.len < 3) continue;
-        const proj = try a.alloc(mvt.Point, gp.len);
-        for (gp, 0..) |p, i| proj[i] = tile.project(p.lon(), p.lat(), z, x, y, tile.EXTENT);
+        const proj = if (worldPart(geo_world, fi, pi, gp)) |w| w: {
+            if (misses(w, z, x, y, box)) continue;
+            break :w try projectPart(a, w, z, x, y, box, false);
+        } else w: {
+            const pts = try a.alloc(mvt.Point, gp.len);
+            for (gp, pts) |p, *q| q.* = tile.project(p.lon(), p.lat(), z, x, y, tile.EXTENT);
+            break :w pts;
+        };
         const ring = try clipSimplifyPoly(a, proj, box, opts.detail);
         if (ring.len >= 3) try rings.append(a, ring);
     }
@@ -3307,7 +3431,7 @@ fn emitCancelledStripes(a: Allocator, surf: rs.Surface) !void {
 }
 
 /// Append one cell's features for tile (z,x,y), driving the Surface interface:
-/// the S-101 portrayal path through processFeatureInstr, native S-52 fallbacks
+/// the S-101 portrayal path through drawFeature, native S-52 fallbacks
 /// (SWPARE / NEWOBJ / M_NSYS / INFORM01 / QUESMRK1 / SOUNDG) through their emit*
 /// helpers. The only direct-list writer left is the legacy classify() mode for
 /// features with NO portrayal at all — a tile-only schema that predates the
@@ -3324,6 +3448,7 @@ fn appendCellFeatures(
     portrayal_simplified: ?[]const ?[]const u8,
     portrayal_lights: ?[]const ?[]const u8,
     portrayal_national: []const LangStreams,
+    parsed: ?ParsedFeatures,
     geo: ?GeoParts,
     geo_world: ?GeoWorld,
     feat_bbox: ?[]const ?[4]f64,
@@ -3361,17 +3486,31 @@ fn appendCellFeatures(
         break :blk k / @as(f64, @floatFromInt(@as(u64, 1) << @intCast(z))) / 2.0;
     } else 0;
     if (cell.cancelled and opts.only_fi == null) try emitCancelledStripes(a, surf);
-    for (cell.features, 0..) |f, fi| {
+    // The box of a feature must touch this one, or that of the lights.
+    const near: tile.LonLatBox = .{ tb[0] - mlon, tb[1] - mlat, tb[2] + mlon, tb[3] + mlat };
+    const light_lon = @max(mlon, (tb[2] - tb[0]) * light_reach);
+    const light_lat = @max(mlat, (tb[3] - tb[1]) * light_reach);
+    const near_light: tile.LonLatBox = .{ tb[0] - light_lon, tb[1] - light_lat, tb[2] + light_lon, tb[3] + light_lat };
+    for (cell.features, 0..) |*fp, fi| {
         // Isolated single-feature render (explore --kitty thumbnail): draw only
         // the requested feature, skip the rest of the cell.
         if (opts.only_fi) |only| if (fi != only) continue;
+        // The cheapest test is the first, because most features of a cell are
+        // far from the tile: it reads only the boxes, and not the features.
+        if (feat_bbox) |fbb| if (fi < fbb.len) if (fbb[fi]) |b| {
+            if (!tile.touches(b, near) and (!tile.touches(b, near_light) or fp.objl != 75)) continue;
+        };
+        const f = fp.*;
+        const ready = if (parsed) |list| list[fi] else null;
         var no_scamin_only = false;
         if (subband_min_denom > 0) {
             // A danger in safe water has no SCAMIN (S-52 PresLib 13.2.19).
-            const always = if (dangerEntry(f, fi, opts)) |e|
+            const always = if (dangerEntry(f, fi, opts.dangers)) |e|
                 e != .fixed
-            else if (portrayal) |pp|
-                fi < pp.len and pp[fi] != null and instructions.noScaleMinimum(pp[fi].?)
+            else if (ready) |p|
+                p.base.no_scale_minimum
+            else if (streamAt(portrayal, fi)) |stream|
+                instructions.noScaleMinimum(stream)
             else
                 false;
             if (effScamin(f, opts)) |sc| {
@@ -3392,15 +3531,6 @@ fn appendCellFeatures(
                 continue;
             }
         }
-        var ml = mlon;
-        var mt = mlat;
-        if (f.objl == 75) {
-            ml = @max(ml, (tb[2] - tb[0]) * light_reach);
-            mt = @max(mt, (tb[3] - tb[1]) * light_reach);
-        }
-        if (feat_bbox) |fbb| if (fi < fbb.len) if (fbb[fi]) |b| {
-            if (b[2] < tb[0] - ml or b[0] > tb[2] + ml or b[3] < tb[1] - mt or b[1] > tb[3] + mt) continue;
-        };
         var fopts = opts;
         fopts.detail = detail;
         fopts.no_scamin_only = no_scamin_only;
@@ -3432,7 +3562,7 @@ fn appendCellFeatures(
         if (!fopts.suppress_points and hasAdditionalInfo(f)) {
             try emitCentredSymbol(a, cell.*, f, fi, geo, "INFORM01", 8, 2, z, x, y, tb, fopts, surf);
             if (f.prim == 3 and surf.wantsPickArea())
-                try emitPickArea(a, cell.*, f, fi, geo, z, x, y, box, fopts, surf);
+                try emitPickArea(a, cell.*, f, fi, geo, geo_world, z, x, y, box, fopts, surf);
         }
         // S-52 §10.1.10.2 overscale area at a chart scale boundary:
         // a cell's M_COVR (CATCOV=1) coverage polygon rides
@@ -3472,22 +3602,19 @@ fn appendCellFeatures(
             continue;
         }
         const stream: ?[]const u8 = if (portrayal) |pp| (if (fi < pp.len) pp[fi] else null) else null;
-        const errored = stream != null and std.mem.startsWith(u8, stream.?, "ERROR:");
+        const errored = ready == null and stream != null and std.mem.startsWith(u8, stream.?, "ERROR:");
         if (stream) |s| {
             if (!errored) {
-                const plain: ?[]const u8 = if (portrayal_plain) |pp| (if (fi < pp.len) pp[fi] else null) else null;
-                const simplified: ?[]const u8 = if (portrayal_simplified) |pp| (if (fi < pp.len) pp[fi] else null) else null;
-                const lights: ?[]const u8 = if (portrayal_lights) |pp| (if (fi < pp.len) pp[fi] else null) else null;
-                var nat_streams = std.ArrayList(LangStream).empty;
-                for (portrayal_national) |p| {
-                    if (fi < p.streams.len) try nat_streams.append(a, .{ .lang = p.lang, .stream = p.streams[fi] });
-                }
-                const national: []const LangStream = nat_streams.items;
                 // The limit of the cell on a direction of buoyage, for the
                 // meta-bounds view alone: it has no viewing group.
                 if (f.objl == 306 and !fopts.suppress_lines and cell.needsDrawableBoundary(f))
                     try emitMaskedBoundary(a, cell.*, f, fallbackMeta(a, cell.*, f, fi, 12, fopts), z, x, y, tb, box, fopts.detail, surf);
-                try processFeatureInstr(a, cell.*, f, fi, geo, geo_world, s, plain, simplified, lights, national, z, x, y, tb, box, fopts, surf);
+                const p: *const ParsedFeature = ready orelse p: {
+                    const now = try a.create(ParsedFeature);
+                    now.* = try parseFeature(a, f, fi, .{ .base = s, .plain = streamAt(portrayal_plain, fi), .simplified = streamAt(portrayal_simplified, fi), .lights = streamAt(portrayal_lights, fi) }, portrayal_national, dangerEntry(f, fi, opts.dangers));
+                    break :p now;
+                };
+                try drawFeature(a, cell.*, f, fi, geo, geo_world, p, z, x, y, tb, box, fopts, surf);
                 continue;
             }
         }
@@ -3715,6 +3842,23 @@ test "the size of a name does not change when a bake raises its scale minimum" {
     const from_bake = textStyleFor(rule, f, .{ .class = "SEAARE", .scamin = 90000 });
     try std.testing.expectEqual(@as(f64, 12), from_chart.font_size);
     try std.testing.expectEqual(from_chart.font_size, from_bake.font_size);
+}
+
+/// For the tests: draw one feature from its instruction streams, as a tile does.
+const LangStream = struct {
+    lang: []const u8,
+    stream: ?[]const u8,
+};
+
+fn processFeatureInstr(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize, geo: ?GeoParts, geo_world: ?GeoWorld, instr: []const u8, plain: ?[]const u8, simplified: ?[]const u8, lights: ?[]const u8, national: []const LangStream, z: u8, x: u32, y: u32, tb: [4]f64, box: tile.Box, opts: CellOpts, surf: rs.Surface) !void {
+    const passes = try a.alloc(LangStreams, national.len);
+    for (national, passes) |n, *p| {
+        const streams = try a.alloc(?[]const u8, fi + 1);
+        @memset(streams, n.stream);
+        p.* = .{ .lang = n.lang, .streams = streams };
+    }
+    const parsed = try parseFeature(a, f, fi, .{ .base = instr, .plain = plain, .simplified = simplified, .lights = lights }, passes, dangerEntry(f, fi, opts.dangers));
+    try drawFeature(a, cell, f, fi, geo, geo_world, &parsed, z, x, y, tb, box, opts, surf);
 }
 
 test "processFeatureInstr routes SCAMIN point to the bucket + carries display_priority/scamin" {

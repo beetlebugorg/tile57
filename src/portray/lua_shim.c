@@ -1313,16 +1313,111 @@ static const char *tg_reset_chunk =
     "require 'S100Scripting'; require 'PortrayalModel'; require 'PortrayalAPI';\n"
     "require 'Default'; require 'main'\n";
 
+/* The memory of one run of the rules. A run makes many small objects and frees
+ * them, and then ends. Blocks of up to 512 bytes come from chunks, with a list of
+ * free blocks for each size. When the run ends, each chunk goes back to the
+ * system: in the common heap, the free blocks would stay with the process while
+ * the tiles are made. Lua gives the size of a block when it frees it, so a block
+ * has no header. */
+#define TG_POOL_STEP 16
+#define TG_POOL_MAX 512
+#define TG_POOL_CHUNK (256 * 1024)
+
+typedef struct tg_pool_chunk {
+    struct tg_pool_chunk *next;
+    size_t pad; /* the blocks start at a multiple of 16 */
+} tg_pool_chunk;
+
+typedef struct {
+    tg_pool_chunk *chunks;
+    char *at, *end; /* the rest of the first chunk */
+    void *free[TG_POOL_MAX / TG_POOL_STEP];
+} tg_pool;
+
+static void *tg_pool_take(tg_pool *p, size_t size) {
+    size_t c = (size - 1) / TG_POOL_STEP;
+    void *b = p->free[c];
+    if (b) {
+        memcpy(&p->free[c], b, sizeof(void *));
+        return b;
+    }
+    size_t n = (c + 1) * TG_POOL_STEP;
+    if ((size_t)(p->end - p->at) < n) {
+        tg_pool_chunk *k = malloc(TG_POOL_CHUNK);
+        if (!k) return NULL;
+        k->next = p->chunks;
+        p->chunks = k;
+        p->at = (char *)(k + 1);
+        p->end = (char *)k + TG_POOL_CHUNK;
+    }
+    b = p->at;
+    p->at += n;
+    return b;
+}
+
+static void tg_pool_give(tg_pool *p, void *b, size_t size) {
+    size_t c = (size - 1) / TG_POOL_STEP;
+    memcpy(b, &p->free[c], sizeof(void *));
+    p->free[c] = b;
+}
+
+/* lua_Alloc */
+static void *tg_pool_alloc(void *ud, void *ptr, size_t osize, size_t nsize) {
+    tg_pool *p = ud;
+    if (!ptr) { /* osize is the kind of the object */
+        if (nsize == 0) return NULL;
+        return nsize <= TG_POOL_MAX ? tg_pool_take(p, nsize) : malloc(nsize);
+    }
+    if (nsize == 0) {
+        if (osize <= TG_POOL_MAX) tg_pool_give(p, ptr, osize);
+        else free(ptr);
+        return NULL;
+    }
+    if (osize > TG_POOL_MAX && nsize > TG_POOL_MAX) return realloc(ptr, nsize);
+    if (osize <= TG_POOL_MAX && nsize <= TG_POOL_MAX &&
+        (osize - 1) / TG_POOL_STEP == (nsize - 1) / TG_POOL_STEP)
+        return ptr;
+    void *b = nsize <= TG_POOL_MAX ? tg_pool_take(p, nsize) : malloc(nsize);
+    if (!b) return NULL;
+    memcpy(b, ptr, osize < nsize ? osize : nsize);
+    if (osize <= TG_POOL_MAX) tg_pool_give(p, ptr, osize);
+    else free(ptr);
+    return b;
+}
+
+/* An error outside of a protected call. Lua ends the program after it. */
+static int tg_panic(lua_State *L) {
+    const char *msg = lua_tostring(L, -1);
+    fprintf(stderr, "PANIC: unprotected error in call to Lua API (%s)\n", msg ? msg : "no message");
+    return 0;
+}
+
+static int tg_portray_state(lua_State *L, const char *dir, size_t dir_len, const tg_portray_ctx *ctx);
+
 int tg_portray_run(const char *dir, size_t dir_len, const tg_portray_ctx *ctx) {
-    lua_State *L = luaL_newstate();
-    if (!L) return -100;
+    tg_pool pool = {0};
+    int rc = -100;
+    lua_State *L = lua_newstate(tg_pool_alloc, &pool);
+    if (L) {
+        lua_atpanic(L, tg_panic);
+        rc = tg_portray_state(L, dir, dir_len, ctx);
+        lua_close(L);
+    }
+    for (tg_pool_chunk *k = pool.chunks; k;) {
+        tg_pool_chunk *next = k->next;
+        free(k);
+        k = next;
+    }
+    return rc;
+}
+
+static int tg_portray_state(lua_State *L, const char *dir, size_t dir_len, const tg_portray_ctx *ctx) {
     tg_open_libs(L);
     /* Embedded rules are always available (searcher fallback). An explicit rules
      * dir (dir_len > 0) is added to package.path so it takes precedence; with no
      * dir, the rules load straight from the binary — no on-disk catalogue. */
     install_embedded_searcher(L);
     if (dir_len > 0 && set_rules_path_report(L, dir, dir_len) != 0) {
-        lua_close(L);
         return -1;
     }
 
@@ -1370,7 +1465,6 @@ int tg_portray_run(const char *dir, size_t dir_len, const tg_portray_ctx *ctx) {
             "require 'S100Scripting'; require 'PortrayalModel'; "
             "require 'PortrayalAPI'; require 'Default'; require 'main'") != LUA_OK) {
         fprintf(stderr, "[s101] framework load: %s\n", lua_tostring(L, -1));
-        lua_close(L);
         return -2;
     }
     // Spatial glue (installed after the framework loads so it can use the
@@ -1450,7 +1544,6 @@ int tg_portray_run(const char *dir, size_t dir_len, const tg_portray_ctx *ctx) {
         "  return {}\nend\n";
     if (luaL_dostring(L, glue) != LUA_OK) {
         fprintf(stderr, "[s101] glue: %s\n", lua_tostring(L, -1));
-        lua_close(L);
         return -3;
     }
     static const char *driver =
@@ -1519,7 +1612,6 @@ int tg_portray_run(const char *dir, size_t dir_len, const tg_portray_ctx *ctx) {
         rc = -4;
     }
     tg_trace_active = 0; /* a dispatch error can leave the window open */
-    lua_close(L);
     return rc;
 }
 
