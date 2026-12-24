@@ -69,8 +69,8 @@ pub const Dash = enum {
 /// `.point`: at a feature anchor (node / centroid); rotation is the rule's.
 /// `.line`: tessellated along a complex-linestyle curve; rotation follows the
 /// line tangent and is inherently chart-relative (rot_north is always true).
-/// `.area`: one of the signs of an area pattern; it keeps the priority of the
-/// area, also in a danger, so that it never covers a depth number.
+/// `.area`: one of the signs of an area pattern. It is a part of the pattern, so it
+/// stays under the depth numbers, also when the area counts as a danger.
 /// Surfaces may treat them differently (collision/declutter, serialization).
 pub const SymbolPlacement = enum { point, line, area };
 
