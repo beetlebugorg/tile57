@@ -1,22 +1,34 @@
 # Scales and zoom levels
 
-A paper chart has one scale. A digital chart has a compilation scale, and a display can show it at other scales. This page tells how tile57 maps the scale of a chart to the zoom levels of a web map.
+A paper chart has one scale, and you cannot stretch it. On a screen, two fingers make a chart as large as you want, and it looks sharp at each size. That is a danger: a rock does not get closer to its true place when you draw it larger. This page tells you how tile57 keeps the scale of a chart, when it shows which chart, and how it warns when a chart is stretched too far.
 
-## The compilation scale
+## Each chart was made for one scale
 
-Each chart has a compilation scale: the field `CSCL` of S-57, the denominator N of 1:N. The sample chart `US5MD1MC` has a scale of 1:12,000. The producer compiled its data for a display at that scale.
+The office that makes a chart decides how exact it is, and writes that into the file. This is the compilation scale, the field `CSCL` of S-57. The sample chart of the harbor of Annapolis, `US5MD1MC`, has 1:12,000: one centimeter on the screen is 120 meters on the water.
 
-## Zoom levels
+`tile57 cells` tells you the scale of your own chart:
 
-A web map uses the zoom levels of Web Mercator. At zoom Z, the world is 2^Z × 2^Z tiles. Each step of zoom halves the ground size of a pixel. The renderers of tile57 accept a fractional zoom for a view (`--view LON,LAT,ZOOM`) and a whole zoom for a tile (`Z X Y`).
+```console
+$ tile57 cells US5MD1MC.000
+[{"name":"US5MD1MC","scale":12000,"edition":"4","update":"0","issueDate":"20240327","agency":550,"bbox":[-76.5,38.925,-76.425,39]}]
+```
+
+## A map thinks in zoom levels
+
+A web map has no scale. It has zoom levels: at zoom 0 the world is one tile, and with each step the tiles are half as large on the ground. So zoom 15 shows a quarter of the width that zoom 13 shows:
 
 | Zoom 13 | Zoom 15 |
 |---|---|
 | ![The sample chart at zoom 13](../img/gen/annapolis-z13.png) | ![The sample chart at zoom 15](../img/gen/annapolis-day.png) |
 
-## Bands
+To get from a zoom to a scale, divide 559,082,264 by 2 for each step of the zoom, and multiply with the cosine of the latitude. This is for pixels of 0.28 mm. At Annapolis, zoom 15 is about 1:13,260.
 
-The engine puts each chart in a navigational band from its compilation scale. Each band has a range of zooms (`src/tiles/band.zig`):
+> [!NOTE]
+> The zoom of `--view` counts with tiles of 256 pixels. MapLibre counts with tiles of 512 pixels, so the same picture has a zoom there that is one less: `--view` 15 is zoom 14 in MapLibre.
+
+## Which chart you see at which zoom
+
+A chart of the whole coast is useless in a harbor, and a harbor chart is a dot on the coast. So tile57 puts each chart into one of six bands by its scale, and each band has its zooms:
 
 | Band | Compilation scale (1:N) | Zooms |
 | --- | --- | --- |
@@ -27,28 +39,35 @@ The engine puts each chart in a navigational band from its compilation scale. Ea
 | General | 500,000 < N ≤ 2,300,000 | 7 to 9 |
 | Overview | N > 2,300,000 | 0 to 7 |
 
-The sample chart is in the harbor band, with the zooms 13 to 16. Its archive also has the coarser zooms down to 0, so that the chart shows when a client zooms out:
+The sample chart is in the harbor band, with the zooms 13 to 16. A bake also writes the smaller zooms, down to 0. So your chart does not disappear when you zoom out and have no chart of the coast:
 
 ```console
 $ tile57 inspect out/US5MD1MC/US5MD1MC.pmtiles
 out/US5MD1MC/US5MD1MC.pmtiles
-  zoom 0..16  addressed=420 entries=413 contents=406  tile_comp=gzip internal=none
+  zoom 0..16  addressed=440 entries=433 contents=426  tile_comp=gzip internal=none
 ```
 
-## Overzoom and overscale
+Where no finer chart has data, a bake adds one zoom at the other end too, up to zoom 15. This closes the gap between a coarse chart and the next finer one. The numbers are in `src/tiles/band.zig`.
 
-A client can zoom in past the last zoom of a bake. A vector tile scales with no loss, so the client magnifies the last level. Where no finer chart has data, the bake adds one zoom past the band of a chart, up to zoom 15 (`FILLUP_DZ` and `FILLUP_CEIL` in `src/tiles/band.zig`). This fills the gap between a coarse chart and the next finer chart.
+## The warning for a chart that is stretched too far
 
-A display at a larger scale than the compilation scale of a chart is overscale. S-52 clause 10.1.10 asks for an indication. The bake writes the coverage of each chart as an `OVERSC01` pattern of vertical lines, with the field `oscl`. The style shows it when the display is finer than 1:`oscl`. The mariner setting `show_overscale` turns it on and off.
+You can zoom in past the last tiles of a chart. The lines stay sharp, and nothing in the picture tells you that the chart was never this exact. It is worst where a harbor chart ends and a coast chart goes on beside it: both look the same, and only one of them is good enough for the harbor.
 
-## SCAMIN
+S-52, the standard for how a chart looks, asks for vertical lines on the stretched part. tile57 draws them when two things are true:
 
-A feature can have the S-57 attribute SCAMIN: the smallest display scale for the feature. The tiles keep it in the field `scamin`. The renderers and the style hide the feature when the display is coarser than 1:`scamin`. On the sample chart, the buoy `Lake Ogleton Buoy 7` has `SCAMIN = 29999`: it shows at 1:29,999 and finer.
+- The chart is shown at two times its scale or more. A chart of 1:45,000 gets the lines from 1:22,500 on.
+- A finer chart is near, within 8 tiles.
 
-`tile57_chart_scamin` gives the SCAMIN values of an archive. `tile57_style_build` uses them to make one style layer for each value. The mariner setting `ignore_scamin` shows each feature at each scale.
+A chart with no finer one beside it gets no lines, as S-52 asks for a number there, such as "x 2.5". A tile cannot show that number, so your app does. `tile57_compose_max_zoom_at` gives you the deepest zoom with data at a point, to count from or to stop the zoom there.
 
-An isolated danger in safe water shows at each scale. The S-101 rules remove its SCAMIN, so the tiles have no `scamin` for it.
+The lines are the pattern `OVERSC01` in the tiles, with the limit in the field `oscl`. The setting `show_overscale` turns them off.
 
-## The scale of a view
+## Why a small buoy is gone when you zoom out
 
-`tile57_compose_max_zoom_at` gives the deepest zoom with data at a point. A chartplotter can use it to stop the zoom of the camera. The scale of a view at zoom Z and latitude φ is about 559,082,264 × cos φ / 2^Z for a display with pixels of 0.28 mm.
+With each buoy on it, a chart of the whole bay would be one red and green spot. So the office gives many things a smallest scale, the attribute SCAMIN. The buoy `Lake Ogleton Buoy 7` of the sample chart has `SCAMIN = 29999`: it does not need to show when the chart is smaller than 1:29,999.
+
+tile57 hides it a little later. A harbor chart takes over from the coast chart at zoom 13, and its buoys show from that zoom on, whatever their SCAMIN is. If not, the buoys of the coast chart would go at zoom 13, and the ones of the harbor chart would come later, with a stretch of empty water between.
+
+An isolated danger in safe water shows at each scale. It has no field `scamin` in the tiles.
+
+To see everything at each scale, turn on the setting `ignore_scamin`. In a style for MapLibre, `tile57_style_build` makes one layer for each value of SCAMIN, and `tile57_chart_scamin` gives you the values of an archive.

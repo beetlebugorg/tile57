@@ -89,4 +89,4 @@ These faults give no error text:
 - **A MapLibre map shows no chart, and its `error` event gives `Unable to parse the tile ... Unimplemented type`.** The tiles are MLT, and the source of the style has no `encoding` option. Add `"encoding": "mlt"` to the source, and use MapLibre GL JS 5.12 or later ([Serve tiles to a web map](web-map.md)).
 - **A tile request gives no data.** No chart owns the ground of the tile. Compare the tile with the bounds of `tile57 cells`. The flag `owned` of `tile57_compose_tile` is false for such a tile.
 - **The view shows no soundings.** The soundings are in the display category Other. Turn on `display_other`, or set `soundings` to 1 ([Portrayal and display settings](../concepts/portrayal.md)).
-- **A feature shows only when you zoom in.** The feature has a SCAMIN value ([Scales and zoom levels](../concepts/scales.md#scamin)).
+- **A feature shows only when you zoom in.** The feature has a SCAMIN value ([Scales and zoom levels](../concepts/scales.md#why-a-small-buoy-is-gone-when-you-zoom-out)).
