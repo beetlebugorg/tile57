@@ -942,7 +942,9 @@ typedef struct {
     /* Stroke polylines width_px wide; dash on/off in px (0,0 = solid). */
     void (*stroke_path) (void *ctx, const tile57_rings *rings, float width_px,
                          float dash_on, float dash_off, tile57_color color);
-    /* Fill rings with a repeating RGBA8 pattern cell (pw*ph*4 bytes). */
+    /* Fill rings with a repeating RGBA8 pattern cell (pw*ph*4 bytes). The cell
+     * repeats from the corner of the canvas. Its pixels hold the start of the
+     * pattern, which is a place of the chart, so they change in a pan. */
     void (*fill_pattern)(void *ctx, const tile57_rings *rings, uint32_t pw, uint32_t ph,
                          const uint8_t *rgba);
     /* Draw a shaped label as flattened outline rings (px), optional halo

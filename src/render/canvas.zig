@@ -34,11 +34,10 @@ pub const Point = struct { x: f32, y: f32 };
 pub const FillRule = enum { nonzero, even_odd };
 
 /// A seamless repeat cell (straight-alpha RGBA8) for pattern fills — one
-/// S-101 AreaFill tiled at the canvas's pixel density. Tiling phase is
-/// anchored to the canvas origin so adjacent polygons pattern seamlessly.
+/// S-101 AreaFill tiled at the canvas's pixel density. Each polygon of a canvas
+/// has the same start, so adjacent polygons pattern seamlessly.
 ///
-/// `ox`, `oy` move the phase: the cell repeats from that canvas point. A
-/// canvas without phase support (the callback canvas) ignores them.
+/// `ox`, `oy` are the start: the cell repeats from that canvas point.
 pub const Pattern = struct { w: u32, h: u32, rgba: []const u8, ox: i32 = 0, oy: i32 = 0 };
 
 /// One positioned glyph of a shaped label. `x` is the pen offset from the

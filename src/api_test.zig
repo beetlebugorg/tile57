@@ -1203,6 +1203,69 @@ const SignBox = struct {
     fn glyphs(_: ?*anyopaque, _: *const cb.CRings, _: cb.CColor, _: cb.CColor, _: f32) callconv(.c) void {}
 };
 
+// S-52 PresLib 8.5.4: the start of a pattern is a place of the chart, so a pan
+// moves the pattern with the coast. A pattern that starts at the corner of the
+// picture stays at the same pixels, and the chart slides below it.
+test "a pattern moves with the chart in a pan" {
+    tile57.portray.setQuiet(true);
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const io = testIo();
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try std.fs.path.join(a, &.{ try tmpPath(a, &tmp), "TS5WAVES.000" });
+    // Sand waves with a corner in the view, so that the picture has a coast of
+    // its own to compare the pattern with.
+    const json =
+        \\{"description":1,"name":"TS5WAVES","scale":20000,"features":[
+        \\{"id":"c1","class":"M_COVR","prim":"area","geometry":[[[61.3,-32.7],[61.5,-32.7],[61.5,-32.5],[61.3,-32.5],[61.3,-32.7]]],"attrs":{"CATCOV":"1"}},
+        \\{"id":"d1","class":"DEPARE","prim":"area","geometry":[[[61.3,-32.7],[61.5,-32.7],[61.5,-32.5],[61.3,-32.5],[61.3,-32.7]]],"attrs":{"DRVAL1":"10","DRVAL2":"20"}},
+        \\{"id":"w1","class":"SNDWAV","prim":"area","geometry":[[[61.4,-32.6],[61.45,-32.6],[61.45,-32.55],[61.4,-32.55],[61.4,-32.6]]],"attrs":{}}]}
+    ;
+    try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = path, .data = try (try tile57.enc.Description.parse(a, json, null)).write(a, null) });
+    const pm = (try tile57.bake.chartBytes(path, null)) orelse return error.NoArchive;
+    defer tile57.freeBytes(pm);
+    const chart = try tile57.Chart.openBytes(pm, .pmtiles, null);
+    defer chart.deinit();
+    const settings: tile57.render.resolve.Settings = .{ .display_other = true };
+    const size = 600;
+    const Shot = struct {
+        /// The picture at `zoom`, its center (`dx`, `dy`) px from the corner of the area.
+        fn of(alloc: std.mem.Allocator, c: anytype, s: *const tile57.render.resolve.Settings, zoom: f64, dx: f64, dy: f64) ![]const u8 {
+            const world = tile57.tile.lonLatToWorld(61.4, -32.55);
+            const px = 256 * @exp2(zoom);
+            const lon = (world[0] + dx / px) * 360 - 180;
+            const lat = std.math.radiansToDegrees(std.math.atan(std.math.sinh(std.math.pi * (1 - 2 * (world[1] + dy / px)))));
+            const out = try c.renderView(lon, lat, zoom, size, size, .day, s, .ppm, null);
+            defer tile57.freeBytes(out);
+            return alloc.dupe(u8, out[out.len - size * size * 3 ..]);
+        }
+        /// The px of `x`, `y` in the picture.
+        fn at(p: []const u8, x: usize, y: usize) [3]u8 {
+            return p[(y * size + x) * 3 ..][0..3].*;
+        }
+    };
+    // Past the deepest tiles, and between two zooms, as well.
+    for ([_]f64{ 13, 14.4, 17 }) |zoom| {
+        const first = try Shot.of(a, chart, &settings, zoom, 200, 180);
+        const second = try Shot.of(a, chart, &settings, zoom, 207, 193);
+        // Each px of the second picture is one of the first, 7 px to the right and
+        // 13 px down. The line of the area can round to another shade.
+        var other: usize = 0;
+        var marks: usize = 0;
+        for (150..size - 20) |y| for (150..size - 20) |x| {
+            const p = Shot.at(first, x + 7, y + 13);
+            if (!std.meta.eql(p, Shot.at(second, x, y))) other += 1;
+            if (!std.meta.eql(p, Shot.at(first, 400, 400))) marks += 1;
+        };
+        testing.expect(other == 0 and marks > 100) catch |e| {
+            std.debug.print("zoom {d}: {d} px differ, {d} px of marks\n", .{ zoom, other, marks });
+            return e;
+        };
+    }
+}
+
 // The finished place, not the instruction. The drawing of a sign is beside its
 // pivot by the offset of its file, so that some signs at one place do not cover
 // each other. The pivot is the middle of the drawing less this offset, and it
