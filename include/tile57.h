@@ -729,7 +729,10 @@ typedef struct tile57_mariner {
     bool text_names, show_light_descriptions, text_other;
     bool date_dependent, highlight_date_dependent;
     char date_view[9]; /* "YYYYMMDD", "today", or "" (no viewing date: no
-                        * object is hidden by its dates). */
+                        * object is hidden by its dates). "today" is the day in
+                        * UTC when the picture, the scene, or the style is built,
+                        * and a scene or a style keeps that day. A display that
+                        * stays open past midnight gives the day itself. */
     bool ignore_scamin; /* host debug toggle: drop SCAMIN scale-gating so every
                          * feature shows in-band (the *_scamin layers become a
                          * single ungated layer). NOT an S-52 setting. Default false. */
