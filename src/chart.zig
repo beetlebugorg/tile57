@@ -2195,6 +2195,39 @@ fn viewTiles(lon: f64, lat: f64, zoom: f64, w: u32, h: u32) scene.ViewTiles {
 /// smaller tolerance misses objects the circle plainly covers.
 pub const PICK_RADIUS_PX = 17.0;
 
+/// Replays composed tiles through `surf`. `q` is its state, with the point in the
+/// units of each tile.
+fn composeReplay(src: *compose_mod.ComposeSource, a: std.mem.Allocator, z: u8, tiles: []const Chart.QueryTile, surf: render.surface.Surface, q: anytype) void {
+    for (tiles) |qt| {
+        q.qx = qt.qx;
+        q.qy = qt.qy;
+        const res = src.tileContent(a, z, qt.tx, qt.ty) catch continue;
+        switch (res.content) {
+            .layers => |layers| scene.replayTile(a, surf, layers) catch continue,
+            .bytes => |bytes| {
+                const layers = mlt.decode(a, bytes) catch continue;
+                scene.replayTile(a, surf, layers) catch continue;
+            },
+            .none => continue,
+        }
+    }
+}
+
+/// `Chart.waterAround` over a runtime compositor, across the borders of the charts.
+pub fn composeWaterAround(src: *compose_mod.ComposeSource, lon: f64, lat: f64, zoom: f64, max_px: f64, bearing: f64, out: []f32) !void {
+    try tile.checkView(lon, lat, zoom, 1, 1);
+    if (!std.math.isFinite(max_px) or !std.math.isFinite(bearing)) return error.InvalidView;
+    var arena = std.heap.ArenaAllocator.init(gpa);
+    defer arena.deinit();
+    // The water ends where the shore of the tile on the screen is.
+    const z = @max(@min(tile.viewLevel(zoom), src.loop_max), src.minz);
+    const upp = render.query.unitsPerPx(tile.EXTENT, @floatFromInt(z), zoom);
+    var ws: render.water.WaterSurface = .{ .scale = .at(zoom, lat), .units_per_px = upp };
+    var slots: [4]Chart.QueryTile = undefined;
+    composeReplay(src, arena.allocator(), z, Chart.waterTiles(lon, lat, z, upp, &slots), ws.asSurface(), &ws);
+    ws.reach(max_px, bearing, out);
+}
+
 /// Cursor object-query over a runtime compositor (the S-52 §10.8 pick across the
 /// whole composed set — seams included): replay the composed tile covering
 /// (lon,lat) at the view zoom through a QuerySurface and report each feature the
@@ -2233,20 +2266,7 @@ pub fn composeQueryPoint(src: *compose_mod.ComposeSource, lon: f64, lat: f64, zo
     const surf = qs.asSurface();
     try surf.beginScene(z);
     var slots: [4]Chart.QueryTile = undefined;
-    const tiles = Chart.pickQueryTiles(@floatFromInt(local.x), @floatFromInt(local.y), tx, ty, z, Chart.pickReach(upp), &slots);
-    for (tiles) |qt| {
-        qs.qx = qt.qx;
-        qs.qy = qt.qy;
-        const res = src.tileContent(a, z, qt.tx, qt.ty) catch continue;
-        switch (res.content) {
-            .layers => |layers| scene.replayTile(a, surf, layers) catch continue,
-            .bytes => |bytes| {
-                const layers = mlt.decode(a, bytes) catch continue;
-                scene.replayTile(a, surf, layers) catch continue;
-            },
-            .none => continue,
-        }
-    }
+    composeReplay(src, a, z, Chart.pickQueryTiles(@floatFromInt(local.x), @floatFromInt(local.y), tx, ty, z, Chart.pickReach(upp), &slots), surf, &qs);
     _ = surf.endScene(a) catch {};
 }
 
@@ -3654,10 +3674,16 @@ pub const Chart = struct {
         const surf = qs.asSurface();
         try surf.beginScene(z);
         var slots: [4]QueryTile = undefined;
-        const tiles = pickQueryTiles(@floatFromInt(local.x), @floatFromInt(local.y), tx, ty, z, pickReach(upp), &slots);
+        self.replayTiles(a, z, pickQueryTiles(@floatFromInt(local.x), @floatFromInt(local.y), tx, ty, z, pickReach(upp), &slots), opts, surf, qs);
+        _ = surf.endScene(a) catch {};
+    }
+
+    /// Replays tiles through `surf`. `q` is its state, with the point in the units
+    /// of each tile.
+    fn replayTiles(self: *Chart, a: std.mem.Allocator, z: u8, tiles: []const QueryTile, opts: QueryOptions, surf: render.surface.Surface, q: anytype) void {
         for (tiles) |qt| {
-            qs.qx = qt.qx;
-            qs.qy = qt.qy;
+            q.qx = qt.qx;
+            q.qy = qt.qy;
             switch (self.backend) {
                 .reader => |*rd| {
                     const is_mlt = rd.header.tile_type == .mlt;
@@ -3682,7 +3708,33 @@ pub const Chart = struct {
                 .cells => return,
             }
         }
-        _ = surf.endScene(a) catch {};
+    }
+
+    /// The tiles that `water.MAX_PX` pixels around (lon,lat) need.
+    fn waterTiles(lon: f64, lat: f64, z: u8, units_per_px: f64, slots: *[4]QueryTile) []QueryTile {
+        const at = tile.tileAt(lon, lat, z);
+        const local = tile.project(at.lon, lat, z, at.x, at.y, tile.EXTENT);
+        return pickQueryTiles(@floatFromInt(local.x), @floatFromInt(local.y), at.x, at.y, z, render.water.MAX_PX * units_per_px, slots);
+    }
+
+    /// Fills `out` with the distance that the water of the chart goes from
+    /// (lon,lat), in pixels of a view at `zoom`. The directions go clockwise
+    /// around the point from `bearing`, in degrees. The water is that of the
+    /// depth areas and the dredged areas, less the land. 0 is a point on land.
+    /// `max_px` is at most `render.water.MAX_PX`.
+    pub fn waterAround(self: *Chart, lon: f64, lat: f64, zoom: f64, max_px: f64, bearing: f64, out: []f32) !void {
+        try tile.checkView(lon, lat, zoom, 1, 1);
+        var arena = std.heap.ArenaAllocator.init(gpa);
+        defer arena.deinit();
+        if (!std.math.isFinite(max_px) or !std.math.isFinite(bearing)) return error.InvalidView;
+        const zr = self.zoomRange();
+        // The water ends where the shore of the tile on the screen is.
+        const z = @min(@max(@min(tile.viewLevel(zoom), zr.max), zr.min), tile.MAX_ZOOM);
+        const upp = render.query.unitsPerPx(tile.EXTENT, @floatFromInt(z), zoom);
+        var ws: render.water.WaterSurface = .{ .scale = .at(zoom, lat), .units_per_px = upp };
+        var slots: [4]QueryTile = undefined;
+        self.replayTiles(arena.allocator(), z, waterTiles(lon, lat, z, upp, &slots), .{}, ws.asSurface(), &ws);
+        ws.reach(max_px, bearing, out);
     }
 
     /// Render a VIEW as ASCII art — renderView's shape on the text surface:

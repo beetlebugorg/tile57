@@ -338,6 +338,31 @@ command tile57_compose_query {
     }
 }
 
+command tile57_compose_water {
+    group c:Compose
+    synopsis {tile57_status tile57_compose_water(tile57_compose *c, double lon, double lat, double zoom, double max_px, double bearing, float *out, size_t count, tile57_error *err);}
+    summary {Gives how far the water goes from a point across the composed set, in each direction.}
+    description {
+        The rules are those of `tile57_chart_water`, across the boundaries of the charts.
+    }
+    status TILE57_ERR_BADARG {An argument is NULL, or a number is not finite.}
+    status TILE57_ERR_UNSUPPORTED {The compositor holds raster charts.}
+    see {tile57_chart_water tile57_compose_query}
+    zig {
+        function {tile57.compose.waterAround}
+        errors tile57.compose.waterAround {BadBufferSize ImageTooLarge InvalidView NoSpaceLeft NoTessellator OutOfMemory TessellationFailed UseBuildInstead WriteFailed}
+        synopsis {pub fn compose.waterAround(src: *ComposeSource, lon: f64, lat: f64, zoom: f64, max_px: f64, bearing: f64, out: []f32) !void}
+        description {The composed form of `Chart.waterAround`: the water across the borders of the charts.}
+        code {
+            fn openWaterAcross(src: *tile57.compose.ComposeSource) !bool {
+                var far: [48]f32 = undefined;
+                try tile57.compose.waterAround(src, -76.4725278, 38.9471111, 16, 52, 0, &far);
+                return std.mem.min(f32, &far) == 52;
+            }
+        }
+    }
+}
+
 command tile57_compose_get_meta {
     group c:Compose
     synopsis {void tile57_compose_get_meta(tile57_compose *c, tile57_compose_meta *out);}

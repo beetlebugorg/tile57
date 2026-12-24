@@ -992,6 +992,14 @@ export fn tile57_chart_query(handle: ?*Chart, lon: f64, lat: f64, zoom: f64, cb:
     return OK;
 }
 
+/// How far the water goes from a point in each direction. See tile57.h.
+export fn tile57_chart_water(handle: ?*Chart, lon: f64, lat: f64, zoom: f64, max_px: f64, bearing: f64, out: ?[*]f32, count: usize, err: ?*CError) callconv(.c) c_int {
+    const self = handle orelse return failWith(err, .badarg, "chart must not be null");
+    const o = out orelse return failWith(err, .badarg, "out must not be null");
+    self.waterAround(lon, lat, zoom, max_px, bearing, o[0..count]) catch |e| return fail(err, e);
+    return OK;
+}
+
 const RenderPalette = @import("render").resolve.PaletteId;
 
 fn paletteOf(settings: *const mariner.Settings) RenderPalette {
@@ -1930,6 +1938,15 @@ export fn tile57_compose_query(handle: ?*compose.ComposeSource, lon: f64, lat: f
     const cbp = cb orelse return failWith(err, .badarg, "cb must not be null");
     src.explainPoint(gpa, lon, lat, zoom); // every tap logs the serving story of that spot
     chart.composeQueryPoint(src, lon, lat, zoom, cbp) catch |e| return fail(err, e);
+    return OK;
+}
+
+/// How far the water goes from a point in each direction. See tile57.h.
+export fn tile57_compose_water(handle: ?*compose.ComposeSource, lon: f64, lat: f64, zoom: f64, max_px: f64, bearing: f64, out: ?[*]f32, count: usize, err: ?*CError) callconv(.c) c_int {
+    const src = handle orelse return failWith(err, .badarg, "compose handle must not be null");
+    if (src.kind == .raster) return failWith(err, .unsupported, raster_tiles_only);
+    const o = out orelse return failWith(err, .badarg, "out must not be null");
+    chart.composeWaterAround(src, lon, lat, zoom, max_px, bearing, o[0..count]) catch |e| return fail(err, e);
     return OK;
 }
 
