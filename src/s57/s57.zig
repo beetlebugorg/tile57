@@ -874,6 +874,22 @@ pub const Cell = struct {
         return polys.items;
     }
 
+    /// The box of each M_COVR of the cell, with data (CATCOV 1) and without (2):
+    /// the limit of the chart. Its min is above its max when there is none.
+    pub fn coverageBounds(self: Cell, a: Allocator) [4]f64 {
+        var b = [4]f64{ 1e9, 1e9, -1e9, -1e9 };
+        for (self.features) |f| {
+            if (f.objl != 302) continue; // M_COVR
+            for (self.lineGeometryParts(a, f) catch continue) |ring| for (ring) |p| {
+                b[0] = @min(b[0], p.lon());
+                b[1] = @min(b[1], p.lat());
+                b[2] = @max(b[2], p.lon());
+                b[3] = @max(b[3], p.lat());
+            };
+        }
+        return b;
+    }
+
     /// Legacy single-chain assembly (concatenate all FSPT edges). Prefer
     /// lineGeometryParts; kept for callers/tests that want one flat chain.
     pub fn lineGeometry(self: Cell, a: Allocator, f: Feature) ![]LonLat {

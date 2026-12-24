@@ -80,6 +80,7 @@ fn metaFromProps(props: []const mvt.Prop) rs.FeatureMeta {
         .pts = propInt(props, "pts", 2),
         .sect = propInt(props, "sect", 2),
         .masked = propInt(props, "masked", 0) != 0,
+        .figure = propInt(props, "figure", 0) != 0,
         .cancelled = propInt(props, "cancelled", 0) != 0,
         .date_start = propStr(props, "date_start"),
         .date_end = propStr(props, "date_end"),
@@ -111,6 +112,24 @@ fn dangerFromProps(props: []const mvt.Prop) ?rs.Danger {
         .depth = propF64(props, "danger_lo") orelse -std.math.inf(f64),
         .water = propF64(props, "danger_hi") orelse std.math.inf(f64),
         .deep = if (propOf(props, "danger_deep") != null) propInt(props, "danger_deep", 0) != 0 else null,
+    };
+}
+
+/// The figure of a feature of the layer `light_figures`, or null when a number
+/// of its shape is missing.
+fn figureFromProps(props: []const mvt.Prop) ?rs.Figure {
+    return .{
+        .color = propStr(props, "color_token"),
+        .width_mm = propF64(props, "width_mm") orelse return null,
+        .dash = rs.Dash.named(propStr(props, "dash")),
+        .shape = if (propF64(props, "radius_mm")) |r| .{ .arc = .{
+            .radius_mm = r,
+            .start_deg = propF64(props, "start_deg") orelse return null,
+            .sweep_deg = propF64(props, "sweep_deg") orelse return null,
+        } } else .{ .ray = .{
+            .bearing_deg = propF64(props, "bearing_deg") orelse return null,
+            .length_mm = propF64(props, "length_mm") orelse return null,
+        } },
     };
 }
 
@@ -184,13 +203,19 @@ pub fn replayTile(a: Allocator, surf: rs.Surface, layers: []const mvt.DecodedLay
         // surface has nothing to do with them.
         const is_pick = std.mem.eql(u8, layer.name, "pick_areas");
         if (is_pick and !surf.wantsPickArea()) continue;
+        const is_figures = std.mem.eql(u8, layer.name, "light_figures");
+        if (is_figures and !surf.wantsFigure()) continue;
         for (layer.features) |f| {
             const meta = metaFromProps(f.properties);
+            if (meta.figure and is_lines and !surf.wantsFigureLine()) continue;
             const range = if (is_areas and !is_patterns) depthRange(f.properties) else null;
             try surf.shallowPattern(&meta, range, f.parts);
             try surf.beginFeature(&meta);
             defer surf.endFeature() catch {};
-            if (is_pick) {
+            if (is_figures) {
+                const fig = figureFromProps(f.properties) orelse continue;
+                for (f.parts) |part| for (part) |p| try surf.drawFigure(&fig, p);
+            } else if (is_pick) {
                 try surf.pickArea(f.parts);
             } else if (is_patterns) {
                 try surf.fillPattern(propStr(f.properties, "pattern_name"), f.parts);

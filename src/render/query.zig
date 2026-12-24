@@ -9,6 +9,8 @@ const std = @import("std");
 const rs = @import("surface.zig");
 const resolve = @import("resolve.zig");
 const sym = @import("symbols.zig");
+const figure = @import("figure.zig");
+const PX_PER_MM = @import("sndfrm.zig").PX_PER_MM;
 const EXTENT = @import("tiles").tile.EXTENT;
 
 /// C callback: one call per feature the query point falls in. Pointers are valid
@@ -117,6 +119,7 @@ pub const QuerySurface = struct {
         .endScene = endScene,
         .pick_area = pickArea,
         .store_complex_run = complexRun,
+        .draw_figure = drawFigure,
     };
 
     pub fn asSurface(self: *QuerySurface) rs.Surface {
@@ -278,6 +281,17 @@ pub const QuerySurface = struct {
     fn complexRun(ctx: *anyopaque, _: []const u8, _: rs.ColorToken, _: f64, _: f64, run: []const rs.TilePoint) rs.Error!void {
         const self = sp(ctx);
         if (!self.nearLines(&.{run})) return;
+        self.hit = true;
+        self.parts.line = true;
+    }
+    /// A figure of a light answers along its line, at the size that the view
+    /// draws. A gap of a dashed leg counts, as for a dashed line.
+    fn drawFigure(ctx: *anyopaque, fig: *const rs.Figure, at: rs.TilePoint) rs.Error!void {
+        const self = sp(ctx);
+        const units_per_mm = PX_PER_MM * self.units_per_px;
+        const x = (self.qx - @as(f64, @floatFromInt(at.x))) / units_per_mm;
+        const y = (self.qy - @as(f64, @floatFromInt(at.y))) / units_per_mm;
+        if (!(figure.distance(fig, x, y) * units_per_mm <= self.radius)) return;
         self.hit = true;
         self.parts.line = true;
     }

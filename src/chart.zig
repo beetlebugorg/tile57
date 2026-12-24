@@ -4419,6 +4419,19 @@ const BakeWork = struct {
     arenas: []?*std.heap.ArenaAllocator,
     rules_dir: []const u8,
     build_geo: bool,
+    minzoom: u8,
+    maxzoom: u8,
+
+    /// False for a damaged chart whose bake would not end, after a line that
+    /// names the chart.
+    fn canEnd(c: *const BakeWork, name: []const u8, cscl: i32, b: [4]f64, cover: [4]f64, light: scene.LightReach) bool {
+        switch (bake_enc.Span.of(b, cover, light.bbox, light.range_m, cscl, c.minzoom, c.maxzoom)) {
+            .good => return true,
+            .far_data => note("CHART LOST {s}: it has a point far from its coverage. Its data is in the box {d:.4} {d:.4} {d:.4} {d:.4}\n", .{ name, b[0], b[1], b[2], b[3] }),
+            .too_large => note("CHART LOST {s}: it is too large for its scale. Its coverage or the range of a light is wrong\n", .{name}),
+        }
+        return false;
+    }
 
     /// The parsed cell, which the caller owns.
     fn open(src: BakeSource) !source.Opened {
@@ -4442,6 +4455,8 @@ const BakeWork = struct {
             cell.deinit();
             return;
         };
+        const cover = cell.coverageBounds(cell.arena.allocator());
+        if (!c.canEnd(src.name, cell.params.cscl, b, cover, .{})) return cell.deinit();
         var portrayal: ?[]const ?[]const u8 = null;
         var portrayal_plain: ?[]const ?[]const u8 = null;
         var portrayal_simplified: ?[]const ?[]const u8 = null;
@@ -4503,6 +4518,13 @@ const BakeWork = struct {
         // Sector-figure reach (exact, from the portrayal streams): buildTileMap
         // addresses the neighbouring tiles the cell's light legs/arcs cross.
         const lr = scene.collectLightReach(&cell, portrayal);
+        if (!c.canEnd(src.name, cscl, b, cover, lr)) {
+            if (pa) |p| {
+                p.deinit();
+                gpa.destroy(p);
+            }
+            return cell.deinit();
+        }
         c.outs[i] = .{ .cell = cell, .portrayal = portrayal, .portrayal_plain = portrayal_plain, .portrayal_simplified = portrayal_simplified, .portrayal_lights = portrayal_lights, .dangers = dangers, .portrayal_national = portrayal_national, .geo = geo, .geo_world = geo_world, .feat_bbox = feat_bbox, .parsed = parsed, .bounds = b, .cscl = cscl, .coverage = coverage, .scamins = scamins, .light_bbox = lr.bbox, .light_range_m = lr.range_m };
         c.arenas[i] = pa;
     }
@@ -4690,7 +4712,7 @@ fn bakeArchiveOpts(
         const pas = gpa.alloc(?*std.heap.ArenaAllocator, sources.items.len) catch continue;
         defer gpa.free(pas);
         @memset(pas, null);
-        var bw = BakeWork{ .sources = sources.items, .outs = outs, .arenas = pas, .rules_dir = dir, .build_geo = bake_enc.cacheGeoForBand(band) };
+        var bw = BakeWork{ .sources = sources.items, .outs = outs, .arenas = pas, .rules_dir = dir, .build_geo = bake_enc.cacheGeoForBand(band), .minzoom = minzoom, .maxzoom = maxzoom };
         bake_enc.parallelFor(gpa, sources.items.len, &bw, BakeWork.run);
         // Count the cells that produced a backend. `idxs.len` counted the ones
         // attempted, so progress reached the total whether they loaded or not.

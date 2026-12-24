@@ -1,4 +1,5 @@
 const std = @import("std");
+const common = @import("common.zig");
 
 // Emit src/s57/catalog_s101.zig from the vendored S-101 Feature Catalogue
 // XML: every simple attribute's label, its unit of measure, and, for
@@ -136,6 +137,14 @@ pub fn run(io: std.Io, a: std.mem.Allocator, args: []const [:0]const u8) !void {
     std.debug.print("fcattrs: {d} class names\n", .{n_classes});
 
     std.debug.print("fcattrs: {d} attribute names, {d} enum values\n", .{ n_attrs, n_vals });
+    // A Feature Catalogue has attributes and classes, and it ends with the
+    // end tag of its root. For another file, or for a file that ends
+    // early, the command writes no list and ends with the exit code 1. A
+    // list with no names compiles, and each S-101 code then stays
+    // undecoded.
+    const complete = n_attrs != 0 and n_classes != 0 and
+        std.mem.indexOf(u8, xml, "</S100FC:S100_FC_FeatureCatalogue>") != null;
+    if (!complete) common.failMsg(args[2], "not a complete S-101 Feature Catalogue");
     std.Io.File.stdout().writeStreamingAll(io, out.items) catch {};
 }
 

@@ -606,8 +606,12 @@ test "zigzag" {
 /// `pick_areas` carries no style: it holds the rings of an area that the chart
 /// does not fill (a note area), so the cursor pick can find it anywhere inside
 /// it. A renderer never reads that layer.
+///
+/// `light_figures` carries no style too: it holds the ring, the arcs, and the
+/// legs of a light as a point with a size in millimetres, for a renderer that
+/// draws them at that size. `lines` has the same figures for a style.
 pub const VECTOR_LAYERS = [_][]const u8{
-    "areas", "area_patterns", "lines", "safety_contour", "point_symbols", "soundings", "text", "pick_areas",
+    "areas", "area_patterns", "lines", "safety_contour", "point_symbols", "soundings", "text", "pick_areas", "light_figures",
 };
 
 /// Shoelace signed area (x2) of a ring in tile space; only its sign is used.

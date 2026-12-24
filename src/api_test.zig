@@ -94,6 +94,35 @@ test "bake.zip and bake.zipCharts bake a chart out of a zip" {
     try testing.expect(exists(io, one));
 }
 
+test "a chart with one point on the other side of the earth does not stop a bake (#134)" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const io = testIo();
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const dir = try tmpPath(a, &tmp);
+    const cell = try std.Io.Dir.cwd().readFileAlloc(io, sample, a, .unlimited);
+    // One point of the sample, 38.9337814 N 76.4600946 W, at the date line. S-57
+    // writes the latitude and then the longitude, as whole numbers.
+    var point: [8]u8 = undefined;
+    std.mem.writeInt(i32, point[0..4], 389337814, .little);
+    std.mem.writeInt(i32, point[4..8], -764600946, .little);
+    const at = std.mem.indexOf(u8, cell, &point) orelse return error.TestUnexpectedResult;
+    const damaged = try a.dupe(u8, cell);
+    std.mem.writeInt(i32, damaged[at + 4 ..][0..4], 1800000000, .little);
+
+    const bad = try std.fs.path.join(a, &.{ dir, "DAMAGED.000" });
+    try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = bad, .data = damaged });
+    const o1 = try std.fs.path.join(a, &.{ dir, "bad.pmtiles" });
+    const o2 = try std.fs.path.join(a, &.{ dir, "good.pmtiles" });
+    // The next chart of the folder comes out.
+    const baked = tile57.bake.chartsToFiles(io, &.{ bad, sample }, &.{ o1, o2 }, null, 1, null, null, null, .{ .aux = false });
+    try testing.expectEqual(@as(usize, 1), baked);
+    try testing.expect(!exists(io, o1));
+    try testing.expect(exists(io, o2));
+}
+
 test "bake.sheetsToFiles and bake.zipSheets bake a sheet and leave out a bad one" {
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
