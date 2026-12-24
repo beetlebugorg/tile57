@@ -80,6 +80,16 @@ fn metaFromProps(props: []const mvt.Prop) rs.FeatureMeta {
     };
 }
 
+/// A tile holds a date of each year as its month and day, with `date_recurring`
+/// beside it. The dates of a feature have a "--" before them for that. Without it,
+/// a tile that is written again compares "0301" with a full date, and a buoy of the
+/// summer is never in its season.
+fn yearlyDates(a: Allocator, props: []const mvt.Prop, meta: *rs.FeatureMeta) !void {
+    if (propInt(props, "date_recurring", 0) != 1) return;
+    if (meta.date_start.len > 0) meta.date_start = try std.mem.concat(a, u8, &.{ "--", meta.date_start });
+    if (meta.date_end.len > 0) meta.date_end = try std.mem.concat(a, u8, &.{ "--", meta.date_end });
+}
+
 /// Replay one decoded tile's layers as Surface calls (between the caller's
 /// begin/endScene). Layer names route exactly as TileSurface emitted them.
 /// The `text_<lang>` properties a tile holds for one label. The key after
@@ -139,7 +149,8 @@ pub fn replayTile(a: Allocator, surf: rs.Surface, layers: []const mvt.DecodedLay
         const is_pick = std.mem.eql(u8, layer.name, "pick_areas");
         if (is_pick and !surf.wantsPickArea()) continue;
         for (layer.features) |f| {
-            const meta = metaFromProps(f.properties);
+            var meta = metaFromProps(f.properties);
+            try yearlyDates(a, f.properties, &meta);
             try surf.beginFeature(&meta);
             defer surf.endFeature() catch {};
             if (is_pick) {
