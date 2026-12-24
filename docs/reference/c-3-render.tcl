@@ -292,6 +292,8 @@ command tile57_chart_water {
         For an effect that must stay on the water, such as the ripple of a touch. It fills `out[0..count]` with one distance for each direction, in the pixels of a view at `zoom`, as the pick counts them. The first direction is `bearing`, in degrees from north. The others follow clockwise around the whole circle.
 
         A distance is at most `max_px`, and at most 64. The water is that of the depth areas (`DEPARE`) and the dredged areas (`DRGARE`), less the land (`LNDARE`). 0 is a point on land, or a point with no chart. An end can lie on a pier or an island, with water again behind it.
+
+        It is for a picture, and not for navigation: an area that falls dry counts as water, and rocks, wrecks, and depths do not count.
     }
     status TILE57_ERR_BADARG {An argument is NULL, or a number is not finite.}
     see {tile57_compose_water tile57_chart_query}
