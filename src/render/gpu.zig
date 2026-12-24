@@ -1167,7 +1167,7 @@ pub const GpuSurface = struct {
         // halo so it reads over busy backgrounds; functional annotations (seabed,
         // light descriptions, clearances) stay solid. Robust across every naming
         // class — land or water — where a per-class list kept missing some.
-        const halo: f32 = if (isNameGroup(style.group)) HALO_WEIGHT else 0;
+        const halo: f32 = if (dc.isName(style.group)) HALO_WEIGHT else 0;
         // The run becomes SDF glyph quads (crisp at any zoom) against the selected
         // atlas; or, when no glyph atlas is loaded, filled outline triangles.
         const geom = if (has_atlas)
@@ -1260,14 +1260,6 @@ pub const GpuSurface = struct {
             return .{ .face = reg, .atlas = self.glyphs, .atlas_id = .glyph };
         }
         return .{ .face = reg, .atlas = self.glyphs, .atlas_id = .glyph };
-    }
-
-    /// S-52 text groups that name a place (land OR water) and so carry the halo:
-    /// 26 geographic names (BUAARE/LNDRGN/SEAARE/LNDARE/LNDMRK/…), 32 watercourse
-    /// names (RIVERS). Functional annotation groups — seabed (25), light
-    /// descriptions (23), clearances (11) — stay solid.
-    fn isNameGroup(group: i64) bool {
-        return group == 26 or group == 32;
     }
 
     /// Lay a shaped run out as SDF glyph quads against `atlas`, tagged with
