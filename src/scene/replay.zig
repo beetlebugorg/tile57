@@ -70,6 +70,9 @@ fn metaFromProps(props: []const mvt.Prop) rs.FeatureMeta {
     return .{
         .oscl = oscl,
         .overscale = overscale,
+        // `oz` is a zoom of a map with tiles of 512 px. A view has tiles of 256 px,
+        // so the same scale is one zoom higher.
+        .oscl_zoom = if (overscale) (if (propF64(props, "oz")) |oz| oz + 1 else null) else null,
         .display_priority = propInt(props, "display_priority", 0),
         // Emitted only for OverRadar (see scene.appendMeta), so absent => 0
         // UnderRadar. The baked-tile path must read it, or every feature
@@ -358,6 +361,23 @@ test "nationalTexts pairs each language with its official text" {
     try std.testing.expectEqualStrings("by Sechs", got[0].official);
     try std.testing.expectEqualStrings("fra", got[1].lang);
     try std.testing.expectEqualStrings("", got[1].official);
+}
+
+test "the overscale pattern of a tile keeps its gate" {
+    const m = metaFromProps(&.{
+        .{ .key = "pattern_name", .value = .{ .string = "OVERSC01" } },
+        .{ .key = "oscl", .value = .{ .int = 22_500 } },
+        .{ .key = "oz", .value = .{ .float = 13.5 } },
+    });
+    try std.testing.expect(m.overscale);
+    try std.testing.expectEqual(@as(?i64, 22_500), m.scamin);
+    try std.testing.expectEqual(@as(?f64, 14.5), m.oscl_zoom);
+    // Another pattern has the scale of its chart, and no gate.
+    const other = metaFromProps(&.{
+        .{ .key = "pattern_name", .value = .{ .string = "DIAMOND1" } },
+        .{ .key = "oscl", .value = .{ .int = 22_500 } },
+    });
+    try std.testing.expect(!other.overscale and other.scamin == null and other.oscl_zoom == null);
 }
 
 test "a NaN, infinite, or huge tile property does not reach an integer" {
