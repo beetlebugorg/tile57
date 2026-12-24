@@ -472,6 +472,43 @@ lassign [land -publish $h] rc out
 check "code: a code move queues no re-check" [reqNames] {}
 check "code: a code move does not land" [onMain src/t-full.zig] 0
 
+# 16. A text check that only the moved files select, red on the new main,
+# must not be lost. The full run of a code stack has no pictures; a file in
+# tools/conformance/ moves on main and selects pictures; pictures is red on
+# the new main. The re-check must begin again, not hand a red result over.
+foreach b [heads] {g push -q origin --delete land/$b}
+g fetch -q --prune origin
+file delete -force $state/recheck $state/failed $state/deferred
+branch land/n-full [list src/n-full.zig "// n\n"]
+set cd [open $state/deferred w]; puts $cd land/n-full; close $cd
+set h [file join $tmp h60]
+lassign [land -watch -once -handoff $h -only full] rc out
+check "lost: the full run has no pictures" [expr {"pictures" ni [rowsOf land/n-full]}] 1
+g checkout -q -B mv6 origin/main
+wfile $wc/tools/conformance/x.txt "x\n"
+g add -A; g commit -q -m "A conformance list on main"; g push -q origin mv6:main; g fetch -q origin
+lassign [land -publish $h] rc out
+check "lost: a re-check is queued" [reqNames] land-n-full.req
+set h [file join $tmp h61]
+set env(TILE57_LAND_FAKE_FAIL) pictures=fail
+lassign [land -watch -once -handoff $h -only fast] rc out
+unset env(TILE57_LAND_FAKE_FAIL)
+check "lost: a red new check is not handed over" [glob -nocomplain -directory $h *.land] {}
+check "lost: so it does not land" [onMain src/n-full.zig] 0
+
+# 17. The publish drops a re-check request whose branch has landed or gone
+# (the check job saves no state, so its own deletes need not stick).
+foreach b [heads] {g push -q origin --delete land/$b}
+g fetch -q --prune origin
+file delete -force $state/recheck
+file mkdir $state/recheck
+set rq [open $state/recheck/land-ghost.req w]
+puts $rq [dict create stack {{land/ghost deadbeefdeadbeef}} base x tree y rows {} tries 3]
+close $rq
+set h [file join $tmp h62]; file mkdir $h
+lassign [land -publish $h] rc out
+check "gone: the publish drops a request whose branch is gone" [reqNames] {}
+
 if {!$fails} {file delete -force $tmp}
 puts [expr {$fails ? "land-workflow: $fails failed" : "land-workflow: all passed"}]
 exit [expr {$fails > 0}]

@@ -1010,31 +1010,34 @@ proc land::deferred {dir} {
     return [lsort -unique [lmap n $names {if {$n eq ""} continue; set n}]]
 }
 
-# The files that main moved under a full check, when ITEMS are merged on the
-# checked base BASE (whose merge must give the tree TREE) and on the current
-# main. It returns the list of moved files, or "code" when the merge or the
-# check of the tree fails, or when a file that moved selects a check that is
-# not a text check. The caller reads "code" as "do not take this result".
-# It runs only git (merge, diff): no code of a branch, so the publish job
-# may call it. The merge on BASE reproduces the checked tree in this clone
-# (the check made it on another machine), so the diff has the object.
+# What main moved under a full check: a two-element list {FILES TREE}, where
+# FILES are the files that differ and TREE is the merged tree they were read
+# from, or {code {}} when the result must not be taken. It merges ITEMS on
+# the checked base BASE (whose merge must reproduce the tree TREE) and on the
+# current main, and compares. It returns code when a merge or the tree check
+# fails, when nothing moved, or when a moved file selects a check that is not
+# a text check. It runs only git (merge, diff): no code of a branch, so the
+# publish job may call it. The merge on BASE reproduces the checked tree in
+# this clone (the check made it on another machine), so the diff has the
+# object. The caller re-checks on the very TREE this compared, since main can
+# move again between this merge and the caller's.
 proc land::moved {items base tree} {
     variable textChecks
-    if {$base eq "" || $tree eq "" || ![llength $items]} {return code}
+    if {$base eq "" || $tree eq "" || ![llength $items]} {return {code {}}}
     set wtb [file join [workRoot] tile57-base]
     set ok [expr {![catch {prepare $wtb $items 0 $base}] && ![catch {exec git -C $wtb rev-parse HEAD^{tree}} rt] && $rt eq $tree}]
     catch {git worktree remove --force $wtb}
-    if {!$ok} {return code}
+    if {!$ok} {return {code {}}}
     set wtm [file join [workRoot] tile57-textmove]
     if {[catch {prepare $wtm $items 0}] || [catch {exec git -C $wtm rev-parse HEAD^{tree}} mt] ||
             [catch {split [exec git -C $wtm diff --name-only $tree $mt] \n} files]} {
         catch {git worktree remove --force $wtm}
-        return code
+        return {code {}}
     }
     catch {git worktree remove --force $wtm}
     set files [lmap f $files {if {$f eq ""} continue; set f}]
-    if {[llength [lmap n [plan $files 0] {if {$n in $textChecks} continue; set n}]]} {return code}
-    return $files
+    if {![llength $files] || [llength [lmap n [plan $files 0] {if {$n in $textChecks} continue; set n}]]} {return {code {}}}
+    return [list $files $mt]
 }
 
 # Half 1, the publish job. A passed full result whose publish found main
@@ -1048,8 +1051,7 @@ proc land::moved {items base tree} {
 # publish still fetches the tips, remakes the merge, and checks the tree and
 # the signatures itself.
 proc land::textMove {dir items base tree rows onmain secs tries} {
-    set files [moved $items $base $tree]
-    if {$files eq "code" || ![llength $files]} {return 0}
+    if {[lindex [moved $items $base $tree] 0] eq "code"} {return 0}
     file mkdir [file join $dir recheck]
     set f [file join $dir recheck [regsub -all {[^A-Za-z0-9._-]} [dict get [lindex $items 0] branch] -].req]
     if {[file exists $f]} {return 1}
@@ -1078,6 +1080,12 @@ proc land::recheck {dir o} {
                 ![dict exists $req tree] || ![dict exists $req rows]} {file delete -force $f; continue}
         set tries [expr {[dict exists $req tries] && [string is integer -strict [dict get $req tries]] ? [dict get $req tries] : 0}]
         if {$tries <= 0} {file delete -force $f; continue}
+        # Every attempt costs one try, whatever its outcome, so a run of
+        # moves cannot loop for ever. The decrement is written now; a terminal
+        # path below removes the whole request instead.
+        dict set req tries [expr {$tries - 1}]
+        set ch [open $f w]; puts $ch $req; close $ch
+        set left [expr {$tries - 1}]
         set items {}
         set stale 0
         foreach p [dict get $req stack] {
@@ -1086,33 +1094,47 @@ proc land::recheck {dir o} {
             lappend items $it
         }
         if {$stale || ![llength $items]} {file delete -force $f; continue}
-        set files [moved $items [dict get $req base] [dict get $req tree]]
+        lassign [moved $items [dict get $req base] [dict get $req tree]] files mt
         if {$files eq "code"} {file delete -force $f; continue}
         set wt [file join [workRoot] tile57-recheck]
         if {[catch {prepare $wt $items 0} base]} {catch {git worktree remove --force $wt}; continue}
+        set tree [exec git -C $wt rev-parse HEAD^{tree}]
+        # The seconds-wide race: main can move again between the merge that
+        # `moved` compared and this one. Go on only on that very tree; else
+        # begin again, so no untested code rides in.
+        if {$tree ne $mt} {
+            catch {git worktree remove --force $wt}
+            puts "land: [dict get [lindex $items 0] branch]: main moved again during the re-check: begin again ($left left)"
+            continue
+        }
         set rows [dict get $req rows]
+        set onmain [expr {[dict exists $req onMain] ? [dict get $req onMain] : {}}]
         set toRun [lsort -unique [concat \
             [lmap r $rows {if {[lindex $r 0] ni $textChecks} continue; lindex $r 0}] \
             [lmap n [plan $files 0] {if {$n ni $textChecks} continue; set n}]]]
         set fresh [runChecks $wt $toRun [file join $dir logs-recheck]]
-        set tree [exec git -C $wt rev-parse HEAD^{tree}]
         catch {git worktree remove --force $wt}
-        set bad 0
-        set newRows [lmap r $rows {
+        # Keep the full run's rows, replace each with its fresh result, and add
+        # the fresh checks the full run did not have, so no verdict is lost.
+        set newRows {}
+        set seen {}
+        foreach r $rows {
             set hit [lsearch -index 0 -inline $fresh [lindex $r 0]]
             if {$hit ne ""} {set r $hit}
-            if {[lindex $r 1] in {fail infra}} {set bad 1}
-            set r
-        }]
-        # A red re-check only begins again, bounded by tries; it never fails
-        # the branch. Write the request back with one try less.
-        dict set req tries [expr {$tries - 1}]
-        set ch [open $f w]; puts $ch $req; close $ch
-        if {$bad} {puts "land: [dict get [lindex $items 0] branch]: a text check is red on the new main: begin again ([expr {$tries - 1}] left)"; continue}
+            lappend newRows $r; lappend seen [lindex $r 0]
+        }
+        foreach r $fresh {if {[lindex $r 0] ni $seen} {lappend newRows $r}}
+        # A fail that main carries too (onMain) is not the branch's fault, as
+        # in the publish; any other fail or infra only begins again.
+        set bad 0
+        foreach r $newRows {
+            set st [lindex $r 1]
+            if {$st eq "infra" || ($st eq "fail" && [lindex $r 0] ni $onmain)} {set bad 1}
+        }
+        if {$bad} {puts "land: [dict get [lindex $items 0] branch]: a text check is red on the new main: begin again ($left left)"; continue}
         set lead [lindex $items 0]
         set h [dict create name [dict get $lead branch] commit [dict get $lead commit] base $base \
-            tree $tree result passed rows $newRows \
-            onMain [expr {[dict exists $req onMain] ? [dict get $req onMain] : {}}] \
+            tree $tree result passed rows $newRows onMain $onmain \
             secs [expr {[dict exists $req secs] ? [dict get $req secs] : 0}] path full]
         if {[llength $items] > 1} {dict set h stack [lmap it $items {list [dict get $it branch] [dict get $it commit]}]}
         file mkdir $::land::handoff
@@ -1140,6 +1162,17 @@ proc land::publish {dir} {
     variable checks
     set state [file join [gitdir] tile57-land]
     file mkdir $state
+    # The publish saves state, the check job does not, so a re-check request
+    # whose branch has landed or gone can come back in the check job and never
+    # die there. Drop it here, where the delete sticks. (Harmless even if one
+    # lingers: the full lane lands the branch and dropReq ends it.)
+    if {![catch {exec git ls-remote --heads origin refs/heads/land/*} ls]} {
+        set live [lmap l [split $ls \n] {if {$l eq ""} continue; regsub {^.*refs/heads/} $l {}}]
+        foreach rf [glob -nocomplain -directory [file join $state recheck] *.req] {
+            if {[catch {set c [open $rf]; set rq [read $c]; close $c}] || [catch {dict get $rq stack} st] ||
+                    [lindex [lindex $st 0] 0] ni $live} {file delete -force $rf}
+        }
+    }
     foreach f [lsort [glob -nocomplain -directory $dir *.land]] {
         set ch [open $f]; set h [read $ch]; close $ch
         if {[catch {dict size $h}] || ![dict exists $h name] || ![dict exists $h commit] || ![dict exists $h base] || \
