@@ -10,6 +10,7 @@
 # scripts and a chart, with this one as main.tcl, is an app for a small board.
 
 foreach f {drawing region} {source [file join [file dirname [info script]] $f.tcl]}
+if {![info exists argv]} {set argv {}} ;# a board with no operating system has none
 lassign $argv file size
 if {$file eq ""} {set file [file join [file dirname [info script]] chart.t57]}
 wm title . "tile57 drawing"

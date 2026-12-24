@@ -156,61 +156,72 @@ proc region::look {c} {
 
 proc region::next {c} {
     variable s
+    variable step
     set s($c,wait) ""
     if {![winfo exists $c]} return
-    variable began [clock microseconds]
+    set began [clock microseconds]
     if {[info exists s($c,job)]} {
-        ::region::job$c
+        # The chart can move and zoom between two steps of a load.
+        while {[llength $s($c,todo)]} {
+            set s($c,todo) [lassign $s($c,todo) do]
+            {*}$do
+            if {[clock microseconds] - $began > $step} break
+        }
+        if {![llength $s($c,todo)]} {unset s($c,job) s($c,data)}
     } elseif {$s($c,want) ne ""} {
         set key [lindex $s($c,want) 0 1]
         set s($c,want) [lrange $s($c,want) 1 end]
-        set s($c,job) $key
-        coroutine ::region::job$c ::region::load $c $key
+        load $c $key
     } else {
         # The blocks of the level before stay until the new ones are there.
         foreach key $s($c,blocks) {if {[lindex $key 0] != $s($c,level)} {forget $c $key}}
         return
     }
-    if {[info commands ::region::job$c] eq ""} {unset -nocomplain s($c,job)}
     set s($c,wait) [after 1 [list region::next $c]]
 }
 
-# Gives the time back to the screen when a step of a load is long enough.
-proc region::pause {} {
-    variable began
-    variable step
-    if {[info coroutine] ne "" && [clock microseconds] - $began > $step} yield
-}
-
-# Loads a block. In a coroutine it does so in steps, and the chart can move and
-# zoom between two of them.
+# Begins with a block. The rest of the work is a list of short commands.
 proc region::load {c key} {
     variable s
     variable side
     set d [::drawing::block $s($c,r) {*}$key]
     lappend s($c,blocks) $key
+    set s($c,job) $key
+    set s($c,data) $d
     set tag b[join $key ,]
-    # The ground, cut at the block.
     set picture $c,$tag
+    # The ground, cut at the block.
     ztk::draw create $picture
     ztk::draw push $picture -clip [list [expr {-$side / 2}] [expr {-$side / 2}] $side $side]
-    ground $c $picture $d
+    set todo {}
+    if {[dict exists $d ground]} {
+        set ground [dict get $d ground]
+        for {set i 0} {$i < [llength $ground]} {incr i 8} {
+            lappend todo [list region::ground $c $picture [lrange $ground $i [expr {$i + 7}]]]
+        }
+    }
+    lappend todo [list region::grounded $c $key $picture $tag]
+    foreach layer {patterns signs names} {
+        if {![dict exists $d $layer]} continue
+        foreach runs [bundles $d $layer] {lappend todo [list region::items $c $key $layer $runs]}
+    }
+    set s($c,todo) $todo
+}
+
+proc region::grounded {c key picture tag} {
     ztk::draw pop $picture
     $c create picture 0 0 -picture $picture -tags [list ground $tag]
     place $c $key
     $c lower ground
-    pause
-    # The signs of each block are under the names of each.
-    foreach layer {patterns signs names} {
-        if {![dict exists $d $layer]} continue
-        foreach runs [bundles $d $layer] {
-            lassign [where $c $key] x y f
-            ::drawing::addruns $c $d $x $y $runs $f [list $layer $tag]
-            pause
-        }
-        if {$layer eq "patterns"} {$c lower patterns; $c lower ground}
-        if {$layer eq "signs" && [$c find withtag names] ne ""} {$c raise names}
-    }
+}
+
+# The signs of each block are under the names of each.
+proc region::items {c key layer runs} {
+    variable s
+    lassign [where $c $key] x y f
+    ::drawing::addruns $c $s($c,data) $x $y $runs $f [list $layer b[join $key ,]]
+    if {$layer eq "patterns"} {$c lower patterns; $c lower ground}
+    if {$layer eq "signs" && [$c find withtag names] ne ""} {$c raise names}
 }
 
 # The runs of a layer in lists of some 60 items: the work of one step.
@@ -232,14 +243,14 @@ proc region::bundles {d layer} {
     lappend out $runs
 }
 
-# The areas and the lines of the block D that show at its zoom.
-proc region::ground {c picture d} {
+# The areas and the lines of the runs RUNS of the block that loads, when they show at its zoom.
+proc region::ground {c picture runs} {
+    variable s
+    set d $s($c,data)
     set scale [scale $c [dict get $d zoom]]
     set data [lindex [::drawing::part $d DATA] 1]
     set b [lindex [::drawing::part $d RUNS] 1]
-    if {![dict exists $d ground]} return
-    foreach i [dict get $d ground] {
-        pause
+    foreach i $runs {
         binary scan $b @[expr {32 * $i}]cucux2nu2r3nu2 kind flags ab w count
         lassign $w size on off
         lassign $count n from
@@ -267,8 +278,8 @@ proc region::forget {c key} {
     variable s
     set tag b[join $key ,]
     if {[info exists s($c,job)] && $s($c,job) eq $key} {
-        catch {rename ::region::job$c ""}
         unset s($c,job)
+        set s($c,todo) {}
     }
     foreach id [$c find withtag $tag] {set gone($id) 1}
     $c delete $tag
