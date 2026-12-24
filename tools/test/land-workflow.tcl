@@ -345,6 +345,90 @@ lassign [land -watch -once -handoff $h] rc out
 lassign [land -publish $h] rc out
 check "a branch with a merge of main lands" [onMain src/side.zig] 1
 
+# 11. Half 2: while a full run is in flight (TILE57_LAND_FULL=1) the fast
+# path hands off only text. A code branch waits and goes to the next full
+# run with the full checks; a text branch lands all the same.
+proc deferredNames {} {expr {[file exists $::state/deferred] ? [lmap n [split [readFile $::state/deferred] \n] {if {$n eq ""} continue; set n}] : {}}}
+foreach b [heads] {g push -q origin --delete land/$b}
+g fetch -q --prune origin
+file delete -force $state/deferred
+# A fast code branch, a full run in flight: the publish defers it.
+branch land/p-code [list src/p.zig "// p\n"]
+set h [file join $tmp h40]
+lassign [land -watch -once -handoff $h] rc out
+check "half2: a code branch on the fast path" [pathOf land/p-code] fast
+set env(TILE57_LAND_FULL) 1
+lassign [land -publish $h] rc out
+check "half2: a full run in flight defers the fast code land" [onMain src/p.zig] 0
+check "half2: the branch stays" [expr {"p-code" in [heads]}] 1
+check "half2: it is written as deferred" [deferredNames] land/p-code
+# The watch gives a deferred branch to a full run, not the fast one.
+set h [file join $tmp h41]
+lassign [land -watch -once -handoff $h -only fast] rc out
+check "half2: -only fast skips a deferred branch" [glob -nocomplain -directory $h *.land] {}
+lassign [land -watch -once -handoff $h -only full] rc out
+check "half2: -only full takes a deferred branch, with full checks" [list [pathOf land/p-code] [rowsOf land/p-code]] {full {fmt repo changes test wasm go}}
+# The full run lands it even while a full run is in flight: its result is
+# full, so the publish does not defer it a second time.
+lassign [land -publish $h] rc out
+check "half2: the full run lands the deferred branch" [onMain src/p.zig] 1
+# A landed branch leaves the deferred list.
+set h [file join $tmp h42]
+lassign [land -watch -once -handoff $h -only full] rc out
+check "half2: a landed branch leaves the deferred list" [deferredNames] {}
+# Text lands even while a full run is in flight.
+branch land/q-text [list docs/q.md "# q\n"]
+set h [file join $tmp h43]
+lassign [land -watch -once -handoff $h] rc out
+lassign [land -publish $h] rc out
+check "half2: text lands while a full run is in flight" [onMain docs/q.md] 1
+# With no full run in flight, the same kind of code branch lands fast.
+unset env(TILE57_LAND_FULL)
+branch land/r-code [list src/r.zig "// r\n"]
+set h [file join $tmp h44]
+lassign [land -watch -once -handoff $h] rc out
+lassign [land -publish $h] rc out
+check "half2: with no full run, a code branch lands by the fast path" [list [onMain src/r.zig] [pathOf land/r-code]] {1 fast}
+
+# 12. Half 1: a text move of main does not throw a full result away. The
+# publish queues a text re-check; the check job re-runs the text checks on
+# the new tree and hands a passed full result; the publish lands it.
+foreach b [heads] {g push -q origin --delete land/$b}
+g fetch -q --prune origin
+file delete -force $state/deferred $state/recheck
+branch land/s-full [list build.zig "// s\n"]
+set h [file join $tmp h50]
+lassign [land -watch -once -handoff $h] rc out
+check "half1: a full result" [pathOf land/s-full] full
+# Main moves by text between the check and the publish.
+g checkout -q -B mv origin/main
+wfile $wc/docs/moved.md "# moved\n"
+g add -A; g commit -q -m "A doc on main"; g push -q origin mv:main; g fetch -q origin
+lassign [land -publish $h] rc out
+check "half1: a text move does not land yet" [onMain build.zig] 0
+check "half1: a text move does not fail the branch" [expr {"s-full" in [heads]}] 1
+check "half1: a text re-check is queued" [llength [glob -nocomplain -directory $state/recheck *.req]] 1
+# The check job re-runs the text checks and hands a passed full result.
+set h [file join $tmp h51]
+lassign [land -watch -once -handoff $h -only fast] rc out
+check "half1: the re-check hands a full result" [list [pathOf land/s-full] [onMain build.zig]] {full 0}
+lassign [land -publish $h] rc out
+check "half1: after the re-check it lands" [onMain build.zig] 1
+check "half1: the re-check request is gone" [glob -nocomplain -directory $state/recheck *.req] {}
+# A code move of main throws the result away: no re-check, no land.
+foreach b [heads] {g push -q origin --delete land/$b}
+g fetch -q --prune origin
+file delete -force $state/recheck
+branch land/t-full [list build.zig "// t\n" src/t-full.zig "// t\n"]
+set h [file join $tmp h52]
+lassign [land -watch -once -handoff $h] rc out
+g checkout -q -B mv2 origin/main
+wfile $wc/src/zzz.zig "// zzz\n"
+g add -A; g commit -q -m "Code on main"; g push -q origin mv2:main; g fetch -q origin
+lassign [land -publish $h] rc out
+check "half1: a code move queues no re-check" [glob -nocomplain -directory $state/recheck *.req] {}
+check "half1: a code move does not land" [onMain src/t-full.zig] 0
+
 if {!$fails} {file delete -force $tmp}
 puts [expr {$fails ? "land-workflow: $fails failed" : "land-workflow: all passed"}]
 exit [expr {$fails > 0}]

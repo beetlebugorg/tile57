@@ -957,6 +957,126 @@ proc land::frozen {} {
 # 1 when the branch NAME lands in a freeze.
 proc land::repair {name} {string match land/fix-* $name}
 
+# 1 when a full check of the workflow Land is running now, in a run other
+# than this one. The publish job (it has the rights) asks GitHub before it
+# lands a code branch of the fast path: while a full run checks a stack, a
+# code land would move main under it, and the stack would be thrown away.
+# A test sets TILE57_LAND_FULL. Off GitHub, or with no gh, the answer is 0,
+# so a hand run lands as before. An error, or a token with no right to read
+# the runs, counts as "a full run is in flight": a code branch then waits
+# and goes with the next full run, which is slower but never a lost stack.
+proc land::fullInFlight {} {
+    variable repo
+    if {[info exists ::env(TILE57_LAND_FULL)]} {return [expr {$::env(TILE57_LAND_FULL) ne "0" ? 1 : 0}]}
+    if {![info exists ::env(GITHUB_ACTIONS)] || [auto_execok gh] eq ""} {return 0}
+    set me [expr {[info exists ::env(GITHUB_RUN_ID)] ? $::env(GITHUB_RUN_ID) : ""}]
+    if {[catch {
+        set ids [exec gh api "repos/$repo/actions/runs?status=in_progress&per_page=100" \
+            --jq {.workflow_runs[] | select(.name=="Land") | .id}]
+        set n 0
+        foreach id [split $ids \n] {
+            if {$id eq "" || $id eq $me} continue
+            set names [exec gh api "repos/$repo/actions/runs/$id/jobs" \
+                --jq {.jobs[] | select(.status=="in_progress") | .name}]
+            foreach name [split $names \n] {if {[string match {*(full runs)} $name]} {incr n}}
+        }
+        set n
+    } res]} {
+        puts "land: cannot tell if a full run is in flight ($res): treat it as in flight"
+        return 1
+    }
+    return [expr {$res > 0 ? 1 : 0}]
+}
+
+# The branches that a full run made wait, one name a line, in the state
+# folder DIR. The publish job of a fast run appends a code branch here when
+# a full run is in flight; the watch of the check job gives each to the
+# next full run (land::main), and drops the ones that have landed.
+proc land::deferred {dir} {
+    set path [file join $dir deferred]
+    if {![file exists $path]} {return {}}
+    set ch [open $path]; set names [split [read $ch] \n]; close $ch
+    return [lsort -unique [lmap n $names {if {$n eq ""} continue; set n}]]
+}
+
+# Half 1. A passed full result whose publish found main moved. It merges
+# the stack on the new main and compares that tree with the tree the checks
+# saw. When the only files that differ select text checks, the long checks
+# of the full run still hold for the code: the result is not thrown away.
+# It writes a request in DIR/recheck for the check job to re-run just the
+# text checks on the new tree and land (land::recheck), and returns 1. When
+# code moved (or the merge fails) it returns 0, and the result is stale as
+# before. The safety never rests on this: the publish still fetches the
+# tips, makes the merge, and checks the tree and the signatures itself.
+proc land::textMove {dir items tree rows onmain secs} {
+    variable textChecks
+    if {$tree eq "" || ![llength $items]} {return 0}
+    set wt [file join [workRoot] tile57-textmove]
+    if {[catch {prepare $wt $items 0} base]} {catch {git worktree remove --force $wt}; return 0}
+    set merged [exec git -C $wt rev-parse HEAD^{tree}]
+    set moved [lmap f [split [exec git -C $wt diff --name-only $tree $merged] \n] {if {$f eq ""} continue; set f}]
+    catch {git worktree remove --force $wt}
+    if {![llength $moved]} {return 0}
+    if {[llength [lmap n [plan $moved 0] {if {$n in $textChecks} continue; set n}]]} {return 0}
+    file mkdir [file join $dir recheck]
+    set req [dict create stack [lmap it $items {list [dict get $it branch] [dict get $it commit]}] \
+        rows $rows onMain $onmain secs $secs]
+    set f [file join $dir recheck [regsub -all {[^A-Za-z0-9._-]} [dict get [lindex $items 0] branch] -].req]
+    set ch [open $f w]; puts $ch $req; close $ch
+    return 1
+}
+
+# Half 1, the check job (no rights). It serves the requests that a text
+# move of main left in DIR/recheck (land::textMove): for each it merges the
+# stack on the new main, re-runs only the text checks on that tree, keeps
+# the other states of the full result, and hands a passed result to the
+# publish job. A tip that moved, or a merge that now conflicts, drops the
+# request: the branch runs again on its own. It stops at the first result
+# that passes, as the watch does, since that land moves main.
+proc land::recheck {dir o} {
+    variable textChecks
+    foreach f [lsort [glob -nocomplain -directory [file join $dir recheck] *.req]] {
+        if {$::land::handed} return
+        set ch [open $f]; set req [read $ch]; close $ch
+        file delete -force $f
+        if {[catch {dict size $req}] || ![dict exists $req stack] || ![dict exists $req rows]} continue
+        set items {}
+        set stale 0
+        foreach p [dict get $req stack] {
+            lassign $p n c
+            if {[catch {resolve $n} it] || [dict get $it commit] ne $c} {set stale 1; break}
+            lappend items $it
+        }
+        if {$stale || ![llength $items]} continue
+        set wt [file join [workRoot] tile57-recheck]
+        if {[catch {prepare $wt $items 0} base]} {catch {git worktree remove --force $wt}; continue}
+        set rows [dict get $req rows]
+        set toRun [lmap r $rows {if {[lindex $r 0] ni $textChecks} continue; lindex $r 0}]
+        set fresh [runChecks $wt $toRun [file join $dir logs-recheck]]
+        set bad 0
+        set newRows [lmap r $rows {
+            set hit [lsearch -index 0 -inline $fresh [lindex $r 0]]
+            if {$hit ne ""} {set r $hit}
+            if {[lindex $r 1] in {fail infra}} {set bad 1}
+            set r
+        }]
+        set tree [exec git -C $wt rev-parse HEAD^{tree}]
+        catch {git worktree remove --force $wt}
+        set lead [lindex $items 0]
+        set result [expr {$bad ? "failed" : "passed"}]
+        set h [dict create name [dict get $lead branch] commit [dict get $lead commit] base $base \
+            tree [expr {$result eq "passed" ? $tree : ""}] result $result rows $newRows \
+            onMain [expr {[dict exists $req onMain] ? [dict get $req onMain] : {}}] \
+            secs [expr {[dict exists $req secs] ? [dict get $req secs] : 0}] path full]
+        if {[llength $items] > 1} {dict set h stack [lmap it $items {list [dict get $it branch] [dict get $it commit]}]}
+        file mkdir $::land::handoff
+        set out [open [file join $::land::handoff [regsub -all {[^A-Za-z0-9._-]} [dict get $lead branch] -].land] w]
+        puts $out $h; close $out
+        if {$result eq "passed"} {set ::land::handed 1}
+        puts "land: [dict get $lead branch]: the text re-check on the new main is $result (handed to the publish job)"
+    }
+}
+
 # The publish job of the workflow Land: it has the rights, and runs no
 # code of a branch. For each result of the check job in DIR it believes
 # only the states of the checks: it fetches the tip itself, makes the
@@ -1026,7 +1146,27 @@ proc land::publish {dir} {
         set nums [issues [git merge-base $commit [git rev-parse origin/main]] $commit]
         set ::land::quiet 0
         if {$result eq "passed"} {
-            if {[git rev-parse origin/main] ne $base} {puts "land: $name: main moved since the check"; continue}
+            # A full run checks a stack against its base. A code land of the
+            # fast path now would move main under it, and throw its stack
+            # away. So while a full run is in flight the fast path hands off
+            # only text: a code branch waits, and goes with the next full
+            # run (land::deferred, picked up in land::main). Text is safe:
+            # a full result that finds only text moved lands all the same.
+            if {[dict exists $h path] && [dict get $h path] eq "fast" && [fullInFlight]} {
+                puts "land: $name: a full run is in flight: the fast code land waits for the next full run"
+                set ch [open [file join $state deferred] a]
+                foreach it $items {puts $ch [dict get $it branch]}
+                close $ch
+                continue
+            }
+            if {[git rev-parse origin/main] ne $base} {
+                # Half 1: a text move of main does not throw the result away.
+                if {[dict exists $h path] && [dict get $h path] eq "full" && [textMove $state $items $tree $rows $onMain [expr {[dict exists $h secs] ? [dict get $h secs] : 0}]]} {
+                    puts "land: $name: main moved by text since the check: a text re-check is queued"
+                    continue
+                }
+                puts "land: $name: main moved since the check"; continue
+            }
             set bad [lmap r $rows {if {[lindex $r 1] ne "fail" || [lindex $r 0] in $onMain} continue; lindex $r 0}]
             if {[llength $bad] || ![llength $rows]} {puts "land: $name: the rows do not pass"; continue}
             set wt [file join [workRoot] tile57-publish]
@@ -1140,7 +1280,7 @@ proc land::one {refs o} {
             break
         }
         set files [split [exec git -C $wt diff --name-only $base HEAD] \n]
-        set path [expr {$all ? "full" : [pathOfAll $items $base]}]
+        set path [expr {$all || $fullpath ? "full" : [pathOfAll $items $base]}]
         set names [checksOf $path $files $all]
         puts "land: $ref ($short) on main [string range $base 0 9], run $try ($path): [join $names {, }]"
         set rows [runChecks $wt $names $logs]
@@ -1312,7 +1452,7 @@ proc land::main {argv} {
         if {[catch {publish [lindex $argv 1]} err]} {puts stderr "land: $err"; exit 1}
         return
     }
-    set o [dict create dry 0 keep 0 all 0 tries 3 watch 0 once 0 every 60 tag land handoff "" only ""]
+    set o [dict create dry 0 keep 0 all 0 tries 3 watch 0 once 0 every 60 tag land handoff "" only "" fullpath 0]
     set refs {}
     for {set i 0} {$i < [llength $argv]} {incr i} {
         set a [lindex $argv $i]
@@ -1344,6 +1484,11 @@ proc land::main {argv} {
         return
     }
     set failedFile [file join [gitdir] tile57-land failed]
+    # A full run checks every branch it takes with the full checks of its
+    # area, the deferred ones (fast by nature, held back by an earlier full
+    # run) included: they go with the full run now, so their result is full
+    # and the publish does not defer them again.
+    if {[dict get $o only] eq "full"} {dict set o fullpath 1}
     puts "land: watch origin for branches land/NAME, each [dict get $o every] s"
     while 1 {
         if {[catch {git fetch -q --prune origin +refs/heads/land/*:refs/remotes/origin/land/*} err]} {
@@ -1352,6 +1497,25 @@ proc land::main {argv} {
         set failed [held]
         if {[file exists $failedFile]} {set ch [open $failedFile]; lappend failed {*}[split [read $ch] \n]; close $ch}
         set lines [git for-each-ref --sort=committerdate {--format=%(refname:lstrip=3) %(objectname)} refs/remotes/origin/land]
+        # Branches a full run made wait (land::fullInFlight). They go with a
+        # full run, never the fast one, so a code land that could not take
+        # the fast path still lands. Drop the ones that have since landed.
+        set dir [file join [gitdir] tile57-land]
+        set defer [deferred $dir]
+        if {[llength $defer]} {
+            set live [lmap {n s} [split $lines " \n"] {if {$n eq ""} continue; set n}]
+            set keep [lmap n $defer {if {$n ni $live} continue; set n}]
+            if {$keep ne $defer} {
+                set ch [open [file join $dir deferred] w]; foreach n $keep {puts $ch $n}; close $ch
+                set defer $keep
+            }
+        }
+        # Half 1: the text re-checks of results that a text move left
+        # waiting. The fast check job serves them (they are cheap, no
+        # compile); a result that passes stops the run, as a land does.
+        if {$::land::handoff ne "" && [dict get $o only] ne "full"} {
+            if {[catch {recheck $dir $o} err]} {puts "land: recheck: $err"}
+        }
         set todo {}
         set ice [frozen]
         if {$ice ne ""} {puts "land: main is frozen at [string range $ice 0 9] (the branch land-freeze): only land/fix-* lands"}
@@ -1359,14 +1523,15 @@ proc land::main {argv} {
             if {$name eq "" || $sha in $failed} continue
             if {$ice ne "" && ![repair $name]} continue
             # -only: the branches of one way. An error of git counts as full.
+            # A deferred branch counts as full, so a full run picks it up.
             if {[dict get $o only] ne ""} {
-                if {[catch {pathOf [resolve $name] [git rev-parse origin/main]} p]} {set p full}
+                if {$name in $defer} {set p full} elseif {[catch {pathOf [resolve $name] [git rev-parse origin/main]} p]} {set p full}
                 if {($p eq "full") != ([dict get $o only] eq "full")} continue
             }
             lappend todo $name
         }
         set ::land::bad 0
-        if {[llength $todo] && [catch {many $todo $o} err]} {puts "land: [join $todo {, }]: $err"}
+        if {[llength $todo] && !$::land::handed && [catch {many $todo $o} err]} {puts "land: [join $todo {, }]: $err"}
         if {[dict get $o once]} break
         after [expr {[dict get $o every] * 1000}]
     }
