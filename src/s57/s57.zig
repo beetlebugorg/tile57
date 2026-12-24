@@ -53,14 +53,23 @@ pub const LonLat = struct {
 /// One area feature's DRAWN boundary: the parts left after §8.6.2 masking drops the
 /// masked / data-limit / coast-coincident edges (`Cell.drawableLineParts`), together
 /// with each vertex's precomputed normalised web-mercator world coordinate parallel to
-/// `parts` (`world[i].len == parts[i].len`). The baker fills `world` once per cell
+/// `parts` (`world[i].pts.len == parts[i].len`). The baker fills `world` once per cell
 /// (scene.buildDrawnBoundary via `tile.lonLatToWorld`) so the per-tile stroke path
 /// reprojects with a linear `worldToTile` instead of the transcendental projection. The
 /// coords are opaque f64 pairs to the Cell — only the renderer interprets them; the pair
 /// is exactly what `tile.project` would recompute inline, so the cache stays byte-identical.
 pub const DrawnBoundary = struct {
     parts: [][]LonLat,
-    world: [][][2]f64,
+    world: []WorldPart,
+};
+/// The points of one line or ring in normalised web-mercator (scene.WPart): the
+/// bbox in degrees, the bbox in world coords, and the world bbox of each short
+/// run of points. Only the renderer makes and reads one.
+pub const WorldPart = struct {
+    pts: [][2]f64,
+    bbox: [4]f64,
+    wbbox: [4]f64,
+    boxes: [][4]f64,
 };
 pub const Sounding = struct {
     lon_e7: i32,
@@ -123,23 +132,30 @@ pub fn coverageContains(polys: []const []const []const LonLat, lon: f64, lat: f6
 /// Area centroid (centre of gravity) of a single ring via the shoelace formula;
 /// null for a degenerate (zero-area) ring. Raw lon/lat — the cos(lat) skew is
 /// immaterial for a centring point over a chart-sized area. Edges wrap, so the
-/// ring may be open or closed.
+/// ring may be open or closed. The sums are relative to the first vertex: with
+/// full positions each product is near 2000 and the area of a 30 m box near
+/// 1e-7, so the rounding of the products moves the centroid by a part of the box.
 pub fn ringCentroid(ring: []const LonLat) ?LonLat {
     if (ring.len < 3) return null;
+    const ox = ring[0].lon();
+    const oy = ring[0].lat();
     var area2: f64 = 0;
     var cx: f64 = 0;
     var cy: f64 = 0;
-    var i: usize = 0;
-    while (i < ring.len) : (i += 1) {
-        const j = (i + 1) % ring.len;
-        const cross = ring[i].lon() * ring[j].lat() - ring[j].lon() * ring[i].lat();
+    for (ring, 0..) |p, i| {
+        const q = ring[(i + 1) % ring.len];
+        const px = p.lon() - ox;
+        const py = p.lat() - oy;
+        const qx = q.lon() - ox;
+        const qy = q.lat() - oy;
+        const cross = px * qy - qx * py;
         area2 += cross;
-        cx += (ring[i].lon() + ring[j].lon()) * cross;
-        cy += (ring[i].lat() + ring[j].lat()) * cross;
+        cx += (px + qx) * cross;
+        cy += (py + qy) * cross;
     }
     if (@abs(area2) < 1e-12) return null;
     const a6 = 3.0 * area2; // 6 * (signed area = area2 / 2)
-    return LonLat.init(cx / a6, cy / a6);
+    return LonLat.init(ox + cx / a6, oy + cy / a6);
 }
 
 /// Even-odd point-in-polygon over the union of rings (exterior boundary + holes):
@@ -737,6 +753,9 @@ pub const Cell = struct {
     /// not the cell arena; null = not built (the live single-tile path reconstructs +
     /// projects on demand, byte-identical).
     drawn_boundary: ?[]const ?DrawnBoundary = null,
+    /// Per feature: a solid line of it has dashes, for a position of low accuracy
+    /// (scene.buildLowAccuracy). null: looked up for each tile.
+    low_accuracy: ?[]const bool = null,
     /// True when this cell was assembled from a NATIVE S-101 dataset (s101.native)
     /// rather than parsed from an S-57 source. It carries the S-57 geometry model
     /// but its features draw their portrayal from S-101-native `adapter.Adapted`

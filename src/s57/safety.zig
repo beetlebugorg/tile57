@@ -125,6 +125,8 @@ pub const Run = struct {
     /// The position of the edges is approximate (QUAPOS), so the line is dashed.
     low_accuracy: bool,
     points: []s57.LonLat,
+    /// The points in world coords, when a bake has made them for all tiles.
+    world: ?s57.WorldPart = null,
 };
 
 /// The runs that depth area `fi` draws, in the order of its edges.

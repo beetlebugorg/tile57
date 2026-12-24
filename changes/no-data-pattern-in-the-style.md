@@ -1,0 +1,2 @@
+<!-- area: Pictures -->
+- **A place with no chart shows the "no data" pattern in the MapLibre style.** A style with a sprite has a second layer now, `background-pattern`, directly above `background`. It lays small dashes on the grey, as S-52 asks (Presentation Library, 10.1.8). If you put a layer of your own directly above `background`, such as satellite pictures, put it above `background-pattern` now. If not, the dashes lie on it.

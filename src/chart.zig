@@ -453,6 +453,15 @@ pub fn peekMeta(bytes: []const u8) ?s57.CellMeta {
     return s57.peekMeta(gpa, bytes);
 }
 
+/// peekMeta of an S-101 chart that is parsed already. Null when the peek must
+/// read the bytes: it reads the base alone, and not the updates. The peek of an
+/// S-57 chart is cheap.
+fn openedMeta(kept: ?*?source.Opened, in: ChartInput) ?s57.CellMeta {
+    const o = (kept orelse return null).* orelse return null;
+    if (o.adapted == null or in.updates.len > 0) return null;
+    return .{ .cscl = o.cell.params.cscl, .bounds = o.cell.bounds() };
+}
+
 /// The inventory row for one cell, whichever format it is in.
 ///
 /// s57.peekCellInfo reads an S-57 DSID. An S-101 DSID holds different subfields
@@ -603,10 +612,10 @@ fn buildCellBackend(files: source.Files, dir: []const u8) !CellBackend {
     // Assemble geometry + its projection + per-feature bboxes ONCE (the baker's
     // per-cell caches) so live per-view rendering reuses them across the view's tiles
     // instead of re-assembling + re-projecting + re-processing every feature per tile.
-    if (scene.buildGeoCache(pa.allocator(), &cb.cell)) |g| {
+    if (scene.buildGeoCache(pa.allocator(), gpa, &cb.cell)) |g| {
         cb.geo = g;
         cb.geo_world = scene.buildGeoWorld(pa.allocator(), g) catch null;
-        cb.feat_bbox = scene.buildFeatBBox(pa.allocator(), &cb.cell, g) catch null;
+        cb.feat_bbox = scene.buildFeatBBox(pa.allocator(), gpa, &cb.cell, g) catch null;
     } else |_| {}
     return cb;
 }
@@ -779,7 +788,8 @@ fn bakeCellFilesOpts(cf: *const CellFiles, cell_name: []const u8, rules_dir: ?[]
     // has already warmed up before spawning workers, so this is a no-op there (and race-free).
     warmup();
 
-    // Capture coverage for the embedded sidecar (one cheap parse). The stem is the
+    // Capture coverage for the embedded sidecar. The bake below goes on with the
+    // same parsed cell (Sidecar.opened). The stem is the
     // ownership tie-break name — matches the coverage loader.
     var cov_arena = std.heap.ArenaAllocator.init(gpa);
     defer cov_arena.deinit();
@@ -790,8 +800,9 @@ fn bakeCellFilesOpts(cf: *const CellFiles, cell_name: []const u8, rules_dir: ?[]
     // "source cell" badge — pass it into the tile bake below (bakeArchive borrows
     // it for cell.name), or every feature's `cell` prop bakes empty.
     const stem = std.fs.path.stem(std.fs.path.basename(cell_name));
-    var opened = try source.open(gpa, cf.*);
-    defer opened.cell.deinit();
+    var kept: ?source.Opened = try source.open(gpa, cf.*);
+    defer if (kept) |*o| o.cell.deinit();
+    const opened = &kept.?;
     noteReport(opened.report, stem);
     const cscl = opened.cell.params.cscl;
     const band: u8 = @backingInt(bake_enc.bandOf(cscl));
@@ -800,6 +811,7 @@ fn bakeCellFilesOpts(cf: *const CellFiles, cell_name: []const u8, rules_dir: ?[]
         .coverage = scene.coverage.encodeJson(cov_arena.allocator(), cc) catch null,
         .source = try opened.report.json(cov_arena.allocator()),
         .cancelled = opened.cell.cancelled,
+        .opened = &kept,
     };
 
     // The cell's band window, plus the extend_min fill DOWN to z0: sub-band tiles
@@ -4392,7 +4404,13 @@ fn scanLanguageArray(json: []const u8, out: *std.ArrayList([]const u8)) void {
 
 // ---- ENC_ROOT bake -------------------------------------------------------
 
-const BakeSource = struct { base: []const u8, updates: []const []const u8, name: []const u8 = "" };
+const BakeSource = struct {
+    base: []const u8,
+    updates: []const []const u8,
+    name: []const u8 = "",
+    /// Sidecar.opened
+    opened: ?*?source.Opened = null,
+};
 
 const BakeWork = struct {
     sources: []const BakeSource,
@@ -4414,13 +4432,22 @@ const BakeWork = struct {
         return false;
     }
 
+    /// The parsed cell, which the caller owns.
+    fn open(src: BakeSource) !source.Opened {
+        if (src.opened) |kept| if (kept.*) |o| {
+            kept.* = null;
+            return o;
+        };
+        const files = try source.Files.fromBytes(gpa, src.name, src.base, src.updates);
+        defer gpa.free(files.updates);
+        return source.open(gpa, files);
+    }
+
     fn run(uptr: *anyopaque, i: usize, scratch: std.mem.Allocator) void {
         _ = scratch; // owns persistent backends via its own arenas / `gpa`
         const c: *BakeWork = @ptrCast(@alignCast(uptr));
         const src = c.sources[i];
-        const files = source.Files.fromBytes(gpa, src.name, src.base, src.updates) catch return;
-        defer gpa.free(files.updates);
-        const loaded = source.open(gpa, files) catch return;
+        const loaded = open(src) catch return;
         var cell = loaded.cell;
         cell.name = src.name; // pick-report badge (borrowed for the bake call)
         const b = cell.bounds() orelse {
@@ -4438,6 +4465,7 @@ const BakeWork = struct {
         var geo: ?scene.GeoParts = null;
         var geo_world: ?scene.GeoWorld = null;
         var feat_bbox: ?[]const ?[4]f64 = null;
+        var parsed: ?scene.ParsedFeatures = null;
         const pa: ?*std.heap.ArenaAllocator = gpa.create(std.heap.ArenaAllocator) catch null;
         if (pa) |p| {
             p.* = std.heap.ArenaAllocator.init(gpa);
@@ -4455,7 +4483,7 @@ const BakeWork = struct {
             // reprojection AND lets buildLabelCache assemble each feature's parts to populate
             // the label-point cache. Skipping it left the pole-of-inaccessibility (polylabel)
             // search running per tile on huge coarse cells (US1GC09M: minutes).
-            geo = scene.buildGeoCache(p.allocator(), &cell) catch null;
+            geo = scene.buildGeoCache(p.allocator(), gpa, &cell) catch null;
             // The world-coordinate cache is what actually cheapens the reprojection above:
             // lon/lat -> web-mercator costs a tan + cos + log per point, and a feature's
             // points are re-projected into every tile at every zoom it touches. World
@@ -4466,18 +4494,20 @@ const BakeWork = struct {
             // Per-feature lon/lat bbox — the per-tile spatial cull in appendCellFeatures.
             // Without it every feature in the cell is walked (and its portrayal parsed)
             // for every tile, even the ones it lies nowhere near.
-            feat_bbox = scene.buildFeatBBox(p.allocator(), &cell, geo) catch null;
+            feat_bbox = scene.buildFeatBBox(p.allocator(), gpa, &cell, geo) catch null;
             // Per-feature label-point (polylabel) cache — tile-invariant, so compute it ONCE
             // per cell (only for Text/centred-symbol features) instead of re-running the search
             // for every tile a feature touches; the arena outlives the call via c.arenas.
-            cell.label_cache = scene.buildLabelCache(p.allocator(), &cell, geo, portrayal) catch null;
+            cell.label_cache = scene.buildLabelCache(p.allocator(), gpa, &cell, geo, portrayal) catch null;
             // Per-feature drawn-boundary cache (masked/coast-clipped area boundaries):
             // assemble the drawableLineParts subset + precompute its world coords ONCE, so
             // the per-tile stroke reprojects with a linear map instead of the transcendental
             // projection on every tile the area spans — the last per-tile projection hotspot
             // on Inland-ENC river cells (long shared coast boundaries).
-            cell.drawn_boundary = scene.buildDrawnBoundary(p.allocator(), &cell) catch null;
+            cell.drawn_boundary = scene.buildDrawnBoundary(p.allocator(), gpa, &cell) catch null;
             cell.safety_runs = scene.buildSafetyRuns(p.allocator(), &cell) catch null;
+            parsed = scene.buildParsed(p.allocator(), &cell, portrayal, portrayal_plain, portrayal_simplified, portrayal_lights, portrayal_national, dangers) catch null;
+            cell.low_accuracy = scene.buildLowAccuracy(p.allocator(), &cell) catch null;
         }
         // M_COVR coverage + scale for per-cell quilting (allocate into the cell's own
         // arena before the move, so it outlives with the backend).
@@ -4494,7 +4524,7 @@ const BakeWork = struct {
             }
             return cell.deinit();
         }
-        c.outs[i] = .{ .cell = cell, .portrayal = portrayal, .portrayal_plain = portrayal_plain, .portrayal_simplified = portrayal_simplified, .portrayal_lights = portrayal_lights, .dangers = dangers, .portrayal_national = portrayal_national, .geo = geo, .geo_world = geo_world, .feat_bbox = feat_bbox, .bounds = b, .cscl = cscl, .coverage = coverage, .scamins = scamins, .light_bbox = lr.bbox, .light_range_m = lr.range_m };
+        c.outs[i] = .{ .cell = cell, .portrayal = portrayal, .portrayal_plain = portrayal_plain, .portrayal_simplified = portrayal_simplified, .portrayal_lights = portrayal_lights, .dangers = dangers, .portrayal_national = portrayal_national, .geo = geo, .geo_world = geo_world, .feat_bbox = feat_bbox, .parsed = parsed, .bounds = b, .cscl = cscl, .coverage = coverage, .scamins = scamins, .light_bbox = lr.bbox, .light_range_m = lr.range_m };
         c.arenas[i] = pa;
     }
 };
@@ -4528,6 +4558,8 @@ const Sidecar = struct {
     /// The producer withdrew the chart. Its archive is written also when it has no
     /// tile, so that it takes the place of the archive of an earlier bake.
     cancelled: bool = false,
+    /// The one chart, parsed already. The bake takes it and leaves null.
+    opened: ?*?source.Opened = null,
 };
 
 // bakeArchive with the feature links (BakeOptions.feature_links).
@@ -4559,7 +4591,7 @@ fn bakeArchiveOpts(
     const cbboxes = gpa.alloc([4]f64, cells_in.len) catch return error.BakeFailed;
     defer gpa.free(cbboxes);
     for (cells_in, 0..) |in, i| {
-        const m = peekMeta(in.base);
+        const m = openedMeta(side.opened, in) orelse peekMeta(in.base);
         const band = bake_enc.bandOf(if (m) |mm| mm.cscl else 0);
         cbands[i] = band;
         cbboxes[i] = if (m) |mm| (mm.bounds orelse .{ 1e9, 1e9, -1e9, -1e9 }) else .{ 1e9, 1e9, -1e9, -1e9 };
@@ -4670,7 +4702,7 @@ fn bakeArchiveOpts(
         for (idxs) |i| {
             const in = cells_in[i];
             const ups = gpa.dupe([]const u8, in.updates) catch &.{};
-            sources.appendAssumeCapacity(.{ .base = in.base, .updates = ups, .name = in.name });
+            sources.appendAssumeCapacity(.{ .base = in.base, .updates = ups, .name = in.name, .opened = side.opened });
         }
 
         const outs = gpa.alloc(?bake_enc.Backend, sources.items.len) catch continue;

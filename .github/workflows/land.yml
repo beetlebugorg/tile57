@@ -106,9 +106,12 @@ jobs:
         env:
           DEV_WORKTREES: ${{ runner.temp }}/wt
           TILE57_ZIG_CACHE: ${{ runner.temp }}/zig-cache
-          # GitHub keeps 10 GB for a repository. Above this size the lander
-          # empties the cache, and the next run is a slow one.
-          TILE57_LAND_PRUNE_GB: 4
+          # GitHub keeps 10 GB for a repository, shared by the fast and full
+          # build caches. The lander empties its cache whole above this size,
+          # so it must sit above the warm working set or the cache never warms
+          # (at 4 a ~6 GB full run wiped it every pass). Measure one warm run
+          # of each path and set each so fast + full stay under the 10 GB.
+          TILE57_LAND_PRUNE_GB: 9
         run: |
           git config user.name "Jeremy Collins"
           git config user.email jeremy.collins@beetlebug.org
@@ -236,9 +239,12 @@ jobs:
         env:
           DEV_WORKTREES: ${{ runner.temp }}/wt
           TILE57_ZIG_CACHE: ${{ runner.temp }}/zig-cache
-          # GitHub keeps 10 GB for a repository. Above this size the lander
-          # empties the cache, and the next run is a slow one.
-          TILE57_LAND_PRUNE_GB: 4
+          # GitHub keeps 10 GB for a repository, shared by the fast and full
+          # build caches. The lander empties its cache whole above this size,
+          # so it must sit above the warm working set or the cache never warms
+          # (at 4 a ~6 GB full run wiped it every pass). Measure one warm run
+          # of each path and set each so fast + full stay under the 10 GB.
+          TILE57_LAND_PRUNE_GB: 9
         run: |
           git config user.name "Jeremy Collins"
           git config user.email jeremy.collins@beetlebug.org
