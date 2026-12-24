@@ -56,7 +56,9 @@ Charts of different compilation scales can overlap. For each tile, the composito
 
 ### Overscale indication (`oscl`)
 
-S-52 clause 10.1.10 defines the overscale indication. The bake writes the coverage polygon of each chart as an `OVERSC01` hatch of vertical lines, with the field `oscl` set to the denominator of the compilation scale of the chart. The hatch shows only when the display is finer than 1:`oscl`. The style puts it between the fills of the overscaled charts and the fills at scale, so that the opaque data of a finer chart hides the hatch of a coarser chart. The mariner setting `show_overscale` (default on) shows or hides it.
+S-52 clause 10.1.10.2 asks for a pattern of vertical lines (`OVERSC01`) on the data of the smaller scale, when charts of two scales are on one display and the coarser one is shown at two times its compilation scale or more. A bake sees one chart alone, so the compositor adds the pattern. It covers the ground of the coarser chart in each tile that has a finer chart within 8 tiles, which is about one display. Its field `oscl` is half of the denominator of the compilation scale, and the pattern shows from 1:`oscl` on.
+
+Two charts of one band count as one scale when their scales are less than two times apart. A chart that is alone on the display has no pattern: there S-52 asks for a number, which the program that draws the chart shows (`tile57_compose_max_zoom_at` helps to find it). The mariner setting `show_overscale` (default on) shows or hides the pattern, and so does the viewing group 21030.
 
 ## The Zig modules
 

@@ -2882,11 +2882,12 @@ fn emitOverscaleHatch(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize, g
     const parts = try mvt.orientAreaRings(a, rings.items);
     if (parts.len == 0) return; // the tile is inside a hole
     const fmeta = rs.FeatureMeta{
-        // S-52 §10.1.10.2: the overscale pattern draws at display priority 3 in
-        // DISPLAY BASE (the indication is never optional content). No class/pick
-        // payload — the hatch is an indication, not a chartable feature.
+        // S-52 §10.1.10.2: the overscale pattern draws at display priority 3, in
+        // the standard display. No class/pick payload — the hatch is an
+        // indication, not a chartable feature.
         .display_priority = 3,
-        .display_category = 0,
+        .display_category = 1,
+        .vg = @import("tiles").band.OVERSCALE_VIEWING_GROUP,
         .band = opts.band,
         .oscl = opts.oscl,
         .overscale = true,

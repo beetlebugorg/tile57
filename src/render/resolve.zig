@@ -196,14 +196,14 @@ pub fn scaminVisible(scamin: ?i64, zoom: f64) bool {
 }
 
 /// Overscale gate (S-52 §10.1.10.2) — the AP(OVERSC01) hatch over a cell's M_COVR
-/// coverage shows only while the display is grossly overscale: denom(zoom) < oscl,
-/// i.e. zoom > log2(DENOM_Z0 / oscl). `oscl` is the baked X2 gate denominator
+/// coverage shows only while the display is grossly overscale: denom(zoom) <= oscl,
+/// i.e. zoom >= log2(DENOM_Z0 / oscl). `oscl` is the baked X2 gate denominator
 /// (bake_enc.overscaleGateDenom = cscl/OVERSCALE_FACTOR), so this fires from X2 and
 /// NEVER before 1x compilation scale. The style clause is a strict `>` (oscl >
 /// DENOM); oscl 0 (unknown) never shows. Mirrors style/maplibre.zig writeOsclClause.
 pub fn osclVisible(oscl: i64, zoom: f64) bool {
     if (oscl <= 0) return false;
-    return zoom > std.math.log2(DENOM_Z0 / @as(f64, @floatFromInt(oscl)));
+    return zoom >= std.math.log2(DENOM_Z0 / @as(f64, @floatFromInt(oscl)));
 }
 
 /// Viewing-group gate (S-52 §14.5) — the deny-list model of
@@ -801,8 +801,8 @@ test "osclVisible: the X2 hatch never fires at/below 1x, fires past 2x" {
     try std.testing.expect(!osclVisible(oscl, z_1x));
     // Between 1x and 2x: still no hatch (not yet grossly overscale, §10.1.10.2).
     try std.testing.expect(!osclVisible(oscl, (z_1x + z_2x) / 2.0));
-    // Exactly at 2x: strict `>` -> off; just past 2x: on.
-    try std.testing.expect(!osclVisible(oscl, z_2x));
+    // Exactly at 2x and past it: on ("by X2 or more").
+    try std.testing.expect(osclVisible(oscl, z_2x));
     try std.testing.expect(osclVisible(oscl, z_2x + 0.5));
     // Unknown scale never hatches.
     try std.testing.expect(!osclVisible(0, 16.0));

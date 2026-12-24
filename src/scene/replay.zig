@@ -62,7 +62,14 @@ fn propStr(props: []const mvt.Prop, key: []const u8) []const u8 {
 }
 
 fn metaFromProps(props: []const mvt.Prop) rs.FeatureMeta {
+    // The overscale pattern shows from its gate `oscl` to each finer scale, which
+    // is what SCAMIN does. So it has the gate as its SCAMIN too, and a host that
+    // culls a scene by SCAMIN needs no second rule.
+    const overscale = std.mem.eql(u8, propStr(props, "pattern_name"), "OVERSC01");
+    const oscl = propInt(props, "oscl", 0);
     return .{
+        .oscl = oscl,
+        .overscale = overscale,
         .display_priority = propInt(props, "display_priority", 0),
         // Emitted only for OverRadar (see scene.appendMeta), so absent => 0
         // UnderRadar. The baked-tile path must read it, or every feature
@@ -71,7 +78,7 @@ fn metaFromProps(props: []const mvt.Prop) rs.FeatureMeta {
         .display_category = propInt(props, "display_category", 1),
         .vg = propInt(props, "vg", 0),
         .vg2 = propInt(props, "vg2", 0),
-        .scamin = if (propOf(props, "scamin")) |_| propInt(props, "scamin", 0) else null,
+        .scamin = if (overscale) oscl else if (propOf(props, "scamin")) |_| propInt(props, "scamin", 0) else null,
         .class = propStr(props, "class"),
         .s57_json = propStr(props, "s57"), // cursor-pick attribute blob (baked)
         .cell_name = propStr(props, "cell"), // source cell badge (baked)
