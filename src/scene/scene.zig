@@ -795,8 +795,11 @@ pub const TileSurface = struct {
             // rotation, and it precedes scale (the historical tile prop order).
             .point => if (rot_north) try props.append(s.a, .{ .key = "rot_north", .value = .{ .int = 1 } }),
             .line => {},
-            // The sign is a part of the area, and not the mark of a danger.
-            .area => try props.append(s.a, .{ .key = "ep", .value = .{ .int = s.cur.display_priority } }),
+            // The sign is a part of the pattern, and not the mark of a danger. The
+            // pattern of a large area is under all signs, also when the rule gives
+            // it the priority of a danger (24). So the sign stays under the depth
+            // numbers (18).
+            .area => try props.append(s.a, .{ .key = "ep", .value = .{ .int = @min(s.cur.display_priority, 17) } }),
         }
         try props.append(s.a, .{ .key = "scale", .value = .{ .double = scale } });
         // Linestyle-embedded: tangent rotation turns with the chart, so rot_north is

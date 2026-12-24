@@ -1416,7 +1416,7 @@ test "the signs of a small foul area stay under the depth numbers" {
         \\{"description":1,"name":"TS5FOUL0","scale":20000,"features":[
         \\{"id":"c1","class":"M_COVR","prim":"area","geometry":[[[61.3,-32.7],[61.5,-32.7],[61.5,-32.5],[61.3,-32.5],[61.3,-32.7]]],"attrs":{"CATCOV":"1"}},
         \\{"id":"d1","class":"DEPARE","prim":"area","geometry":[[[61.3,-32.7],[61.5,-32.7],[61.5,-32.5],[61.3,-32.5],[61.3,-32.7]]],"attrs":{"DRVAL1":"10","DRVAL2":"20"}},
-        \\{"id":"f1","class":"OBSTRN","prim":"area","geometry":[[[61.4,-32.6],[61.403,-32.6],[61.403,-32.598],[61.4,-32.598],[61.4,-32.6]]],"attrs":{"CATOBS":"7","WATLEV":"3"}},
+        \\{"id":"f1","class":"OBSTRN","prim":"area","geometry":[[[61.4,-32.6],[61.403,-32.6],[61.403,-32.598],[61.4,-32.598],[61.4,-32.6]]],"attrs":{"CATOBS":"6","WATLEV":"3"}},
         \\{"id":"o1","class":"OBSTRN","prim":"point","geometry":[[61.41,-32.6]],"attrs":{"CATOBS":"1","WATLEV":"3","VALSOU":"4"}}]}
     , null)).write(a, null) });
     const pm = (try tile57.bake.chartBytes(path, null)) orelse return error.NoArchive;
@@ -1441,9 +1441,10 @@ test "the signs of a small foul area stay under the depth numbers" {
                     if (std.mem.eql(u8, p.key, "ep")) rank = p.value.int;
                 }
                 if (!std.mem.eql(u8, class, "OBSTRN")) continue;
-                if (std.mem.startsWith(u8, name, "FOUL")) {
+                if (std.mem.eql(u8, name, "FOULAR01P")) {
                     signs += 1;
-                    try testing.expectEqual(12, rank);
+                    // 12, and 17 where the area counts as a danger. A number has 18.
+                    try testing.expect(rank == 12 or rank == 17);
                 } else {
                     dangers += 1;
                     try testing.expectEqual(19, rank);
