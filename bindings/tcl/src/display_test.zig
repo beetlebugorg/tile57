@@ -134,8 +134,9 @@ test "display: a new object has the drawing of its own symbol instruction" {
     try expect(&it, "{line CHCRID01 {} 21020 18}", "new 10.012 50.004 kind id color viewing_groups priority");
     // A fill has the priority of the fills, so it covers no mark of the chart.
     try expect(&it, "{fill {} DEPVS 21020 3} {pattern MARSHES1 {} 21020 18} {line simple CHMGD 21020 18}", "new 10.021 50.004 kind id color viewing_groups priority");
-    // With no instruction of its own, the S-101 rule draws it.
-    try expect(&it, "1", "expr {[lsearch [new 10.030 50.004 id] VATON*] >= 0}");
+    // With no instruction of its own, it has the mark of an unknown object, and it is
+    // no virtual AIS aid.
+    try expect(&it, "QUESMRK1", "new 10.030 50.004 id");
 }
 
 test "display: a label has the text of the view, and text is last" {
