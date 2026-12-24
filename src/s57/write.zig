@@ -535,7 +535,8 @@ pub const Builder = struct {
         return .{ .lon_e7 = s57.degToE7(p.lon), .lat_e7 = s57.degToE7(p.lat) };
     }
 
-    fn node(self: *Builder, rcnm: u8, p: Point) !u32 {
+    /// A node, for a chart whose objects share their edges (`edge`, `feature`).
+    pub fn node(self: *Builder, rcnm: u8, p: Point) !u32 {
         const a = self.arena.allocator();
         const id = self.next_vector;
         self.next_vector += 1;
@@ -545,7 +546,8 @@ pub const Builder = struct {
         return id;
     }
 
-    fn edge(self: *Builder, begin: u32, end: u32, inner: []const Point) !u32 {
+    /// An edge between two nodes, with its other points in `inner`.
+    pub fn edge(self: *Builder, begin: u32, end: u32, inner: []const Point) !u32 {
         const a = self.arena.allocator();
         const id = self.next_vector;
         self.next_vector += 1;
@@ -556,7 +558,9 @@ pub const Builder = struct {
         return id;
     }
 
-    fn feature(self: *Builder, objl: u16, prim: u8, refs: []const s57.SpatialRef, attrs: []const Attr) !u32 {
+    /// A feature on edges or nodes that are there already. `prim` is 1 for a
+    /// point, 2 for a line, 3 for an area.
+    pub fn feature(self: *Builder, objl: u16, prim: u8, refs: []const s57.SpatialRef, attrs: []const Attr) !u32 {
         if (!self.codes.objects.contains(objl)) return error.UnknownObjectClass;
         for (attrs) |at| if (!self.codes.attributes.contains(at.code)) return error.UnknownAttribute;
         const a = self.arena.allocator();

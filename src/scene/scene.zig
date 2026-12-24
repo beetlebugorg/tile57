@@ -1897,16 +1897,14 @@ fn placeKey(p: s57.LonLat) u64 {
     return @as(u64, @as(u32, @bitCast(p.lon_e7))) << 32 | @as(u32, @bitCast(p.lat_e7));
 }
 
+/// `part` in world coords, with the rank of each point. A closed line with ranks
+/// begins at the point that stays longest: its first and its last point are one
+/// place, and a tile without it would open the line.
 fn makeWorldPart(a: Allocator, part: []const s57.LonLat, ranks: ?*const PointRanks) !WPart {
     const kept: []u8 = if (ranks != null) try a.alloc(u8, part.len) else &.{};
     if (ranks) |r| for (part, kept) |p, *k| {
         k.* = r.get(placeKey(p)) orelse tile.RANK_ALWAYS;
     };
-    // A line can begin in the middle of one with ranks, and keeps its ends.
-    if (ranks != null and part.len > 0 and placeKey(part[0]) != placeKey(part[part.len - 1])) {
-        kept[0] = tile.RANK_ALWAYS;
-        kept[part.len - 1] = tile.RANK_ALWAYS;
-    }
     const wp = try a.alloc([2]f64, part.len);
     var wbb = [4]f64{ 1e9, 1e9, -1e9, -1e9 };
     for (part, wp) |pt, *w| {
@@ -1915,6 +1913,22 @@ fn makeWorldPart(a: Allocator, part: []const s57.LonLat, ranks: ?*const PointRan
         wbb[1] = @min(wbb[1], w[1]);
         wbb[2] = @max(wbb[2], w[0]);
         wbb[3] = @max(wbb[3], w[1]);
+    }
+    if (kept.len > 1) {
+        const end = part.len - 1;
+        if (placeKey(part[0]) != placeKey(part[end])) {
+            // A line can begin in the middle of one with ranks, and keeps its ends.
+            kept[0] = tile.RANK_ALWAYS;
+            kept[end] = tile.RANK_ALWAYS;
+        } else {
+            const first = std.mem.indexOfMin(u8, kept[0..end]);
+            if (kept[first] < kept[0]) {
+                std.mem.rotate([2]f64, wp[0..end], first);
+                std.mem.rotate(u8, kept[0..end], first);
+                wp[end] = wp[0];
+                kept[end] = kept[0];
+            }
+        }
     }
     return .{ .pts = wp, .bbox = geomBounds(part), .wbbox = wbb, .boxes = try tile.worldBoxes(a, wp), .ranks = kept };
 }
@@ -2122,6 +2136,50 @@ test "two areas on one line keep the same points of it in each tile" {
         };
     }
     try std.testing.expect(tiles_seen > 20 and fewer);
+}
+
+test "a closed line in two edges stays closed" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // An island with a wavy coast. The coast begins at the start of the first edge,
+    // and the ranks at its end.
+    const n = 300;
+    var pts: [n + 1]s57.write.Point = undefined;
+    for (&pts, 0..) |*p, i| {
+        const t = -@as(f64, @floatFromInt(i % n)) / n * 2 * std.math.pi;
+        const r = 0.02 + 0.0015 * @sin(t * 7) + 0.0004 * @sin(t * 31);
+        p.* = .{ .lon = -76.4 + r * @cos(t + 0.35), .lat = 38.9 + r * @sin(t + 0.35) };
+    }
+    var b = try s57.write.Builder.init(std.testing.allocator, .{ .dsnm = "TEST01.000", .params = .{ .cscl = 12000 } });
+    defer b.deinit();
+    const v0 = try b.node(s57.RCNM_VC, pts[0]);
+    const v1 = try b.node(s57.RCNM_VC, pts[140]);
+    const e0 = try b.edge(v0, v1, pts[1..140]);
+    const e1 = try b.edge(v1, v0, pts[141..n]);
+    _ = try b.feature(try b.objectCode("LNDARE"), 3, &.{
+        .{ .name = .{ .rcnm = s57.RCNM_VE, .rcid = e0 }, .ornt = 1, .usag = 1, .mask = 255 },
+        .{ .name = .{ .rcnm = s57.RCNM_VE, .rcid = e1 }, .ornt = 1, .usag = 1, .mask = 255 },
+    }, &.{});
+    var cell = try s57.parseCell(std.testing.allocator, try s57.write.writeCell(a, b.cell(), null));
+    defer cell.deinit();
+    const ranks = try buildPointRanks(a, std.testing.allocator, &cell);
+    const parts = try cell.areaGeometryParts(a, cell.features[0]);
+    try std.testing.expectEqual(1, parts.len);
+    // The case has its point: the place where the coast begins does not stay.
+    try std.testing.expect(ranks.get(placeKey(parts[0][0])).? > tile.RANK_ALWAYS);
+    const coast = try makeWorldPart(a, parts[0], &ranks);
+    try std.testing.expectEqual(parts[0].len, coast.pts.len);
+    for (0..17) |zoom| {
+        const z: u8 = @intCast(zoom);
+        const t = tile.tileAt(-76.4, 38.9, z);
+        for ([_]tile.Detail{ .native, .fill_down }) |detail| for ([_]bool{ false, true }) |each_point| {
+            const proj = try projectPart(a, coast, z, t.x, t.y, tile.Box.default(tile.EXTENT, 64), detail, each_point);
+            errdefer std.debug.print("z{d}: {d} points\n", .{ z, proj.len });
+            try std.testing.expect(proj.len >= 2);
+            try std.testing.expectEqual(proj[0], proj[proj.len - 1]);
+        };
+    }
 }
 
 test "a line in two edges has the ranks of the whole line" {
