@@ -180,8 +180,6 @@ pub fn run(io: std.Io, a: std.mem.Allocator, args: []const [:0]const u8) !void {
         // bakes once) into <out-dir>/<STEM>/<STEM>.pmtiles. From an archive:
         // mirror the entry's path, so what comes out is laid out like what
         // went in.
-        try std.Io.Dir.cwd().createDirPath(io, out_dir);
-
         var cell_paths = std.ArrayList([]const u8).empty;
         // A .zip is baked where it lies: the cells are named, not extracted,
         // and each one is inflated as its turn comes. Nothing is unzipped, so
@@ -190,7 +188,7 @@ pub fn run(io: std.Io, a: std.mem.Allocator, args: []const [:0]const u8) !void {
         var zip_arc: ?*zipsrc.Archive = null;
         if (std.mem.endsWith(u8, base_path, ".zip")) {
             const arc = a.create(zipsrc.Archive) catch return usageErr("out of memory");
-            arc.* = zipsrc.Archive.open(a, io, base_path) catch return usageErr("cannot read archive");
+            arc.* = zipsrc.Archive.open(a, io, base_path) catch |e| common.fail(base_path, e);
             zip_arc = arc;
             for (arc.entries) |e| {
                 if (std.mem.endsWith(u8, e.name, ".000")) cell_paths.append(a, e.name) catch {};
@@ -199,10 +197,13 @@ pub fn run(io: std.Io, a: std.mem.Allocator, args: []const [:0]const u8) !void {
         } else if (std.mem.endsWith(u8, base_path, ".000")) {
             try cell_paths.append(a, base_path);
         } else {
-            var dir = std.Io.Dir.cwd().openDir(io, base_path, .{ .iterate = true }) catch return usageErr("cannot open ENC_ROOT");
+            var dir = std.Io.Dir.cwd().openDir(io, base_path, .{ .iterate = true }) catch |e| switch (e) {
+                error.NotDir => common.failMsg(base_path, "not a folder, and the name does not end in .000, .KAP, or .zip"),
+                else => common.fail(base_path, e),
+            };
             defer dir.close(io);
             var seen = std.StringHashMap(void).init(a);
-            var walker = dir.walk(a) catch return usageErr("cannot walk ENC_ROOT");
+            var walker = dir.walk(a) catch |e| common.fail(base_path, e);
             defer walker.deinit();
             var scan = Scan{ .tty = std.Io.File.stderr().isTty(io) catch false };
             defer scan.finish();
@@ -224,6 +225,9 @@ pub fn run(io: std.Io, a: std.mem.Allocator, args: []const [:0]const u8) !void {
             }
         }
         if (cell_paths.items.len == 0) return usageErr("no .000 cells found");
+        // The input opened and has a chart, so the output folder is made
+        // here. A bake that fails before this line leaves no empty folder.
+        try std.Io.Dir.cwd().createDirPath(io, out_dir);
 
         // Name every output up front, then hand the whole batch to the engine's
         // parallel bake. It writes and frees each archive as it finishes, so peak
@@ -305,9 +309,10 @@ pub fn run(io: std.Io, a: std.mem.Allocator, args: []const [:0]const u8) !void {
     // Open the resident compositor over the per-chart archives (mmap'd) and serialize its ownership
     // partition to <out-dir>/partition.tpart — the sidecar a runtime open loads to skip the build.
     const src = (compose.ComposeSource.openFiles(io, a, archive_paths.items, null) catch |err| {
+        if (err == error.EachChartCancelled) nothingBaked(common.errorText(err));
         std.debug.print("error: open compose source failed ({s})\n", .{@errorName(err)});
         std.process.exit(1);
-    }) orelse nothingBaked("no archive to compose: none has coverage, or its producer withdrew each chart");
+    }) orelse nothingBaked("no archive to compose: none has coverage");
     defer src.deinit();
 
     const part_bytes = src.serializePartition(a) catch |err| {

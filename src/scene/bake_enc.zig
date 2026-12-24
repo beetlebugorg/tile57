@@ -40,6 +40,7 @@ pub const Backend = struct {
     geo: ?scene.GeoParts = null, // line/area geometry assembled once (buildGeoCache)
     geo_world: ?scene.GeoWorld = null, // world coords parallel to geo (cheap reprojection)
     feat_bbox: ?[]const ?[4]f64 = null, // per-feature bbox for the per-tile spatial cull
+    parsed: ?scene.ParsedFeatures = null, // the rules of each feature (scene.buildParsed)
     bounds: [4]f64,
     cscl: i32 = 0, // compilation-scale denominator (1:N); 0 = unknown
     // M_COVR(CATCOV=1) coverage polygons (cell.mcovrCoverage), for per-scale cell
@@ -501,6 +502,87 @@ pub fn passHasWork(band: Band, minzoom: u8, maxzoom: u8, own_n: usize, carry_n: 
     return carry_n > 0 and zr.max >= minzoom and zr.max <= maxzoom;
 }
 
+/// Whether a chart is damaged so that its bake would not end: one wrong point
+/// can be on the other side of the earth, and the bake goes through each tile of
+/// the box of the data. `cover` is the box of the coverage (M_COVR), whose min is
+/// above its max when there is none.
+pub const Span = enum {
+    good,
+    /// The data goes far from the coverage, over very many tiles.
+    far_data,
+    /// More tiles than any real chart has. The coverage, or the range of a
+    /// light, is wrong too.
+    too_large,
+
+    /// The scale of a chart sets its zooms, so a real chart stays far below.
+    const max_tiles: u64 = 1 << 20;
+    /// With data far from the coverage. A damaged chart below the limits can take
+    /// more than a minute, but it ends.
+    const max_far_tiles: u64 = 1 << 16;
+
+    pub fn of(b: [4]f64, cover: [4]f64, light_bbox: ?[4]f64, light_range_m: f64, cscl: i32, minzoom: u8, maxzoom: u8) Span {
+        const n = chartTiles(b, light_bbox, light_range_m, cscl, minzoom, maxzoom);
+        if (n > max_far_tiles and isFar(b, cover)) return .far_data;
+        return if (n > max_tiles) .too_large else .good;
+    }
+
+    /// The data is further from the coverage than the size of the coverage.
+    fn isFar(b: [4]f64, cover: [4]f64) bool {
+        if (cover[0] > cover[2] or cover[1] > cover[3]) return false;
+        const lon = @max(cover[2] - cover[0], 0.05);
+        const lat = @max(cover[3] - cover[1], 0.05);
+        return b[0] < cover[0] - lon or b[1] < cover[1] - lat or b[2] > cover[2] + lon or b[3] > cover[3] + lat;
+    }
+};
+
+/// The tiles that buildTileMap goes through for one chart, from zoom `minzoom`
+/// to the deepest zoom of its band: those of the box, and those that the figures
+/// of its lights reach.
+fn chartTiles(b: [4]f64, light_bbox: ?[4]f64, light_range_m: f64, cscl: i32, minzoom: u8, maxzoom: u8) u64 {
+    const deepest = bandZooms(bandOf(cscl)).max;
+    var n: u64 = 0;
+    var z = minzoom;
+    while (z <= @min(maxzoom, deepest)) : (z += 1) {
+        n +|= tilesOf(b, z, 0);
+        if (light_bbox) |lb| n +|= tilesOf(lb, z, @ceil(scene.lightReachTiles(light_range_m, z, (lb[1] + lb[3]) * 0.5)));
+    }
+    return n;
+}
+
+fn tilesOf(b: [4]f64, z: u8, reach: f64) u64 {
+    const nw = lonLatToTile(b[0], b[3], z);
+    const se = lonLatToTile(b[2], b[1], z);
+    const side: u64 = @as(u64, 1) << @intCast(z);
+    const m = numcast.satInt(u32, reach);
+    const w = @min(@as(u64, se[0] -| nw[0]) + 1 + 2 * @as(u64, m), side);
+    const h = @min(@as(u64, se[1] -| nw[1]) + 1 + 2 * @as(u64, m), side);
+    return w * h;
+}
+
+test "Span: a wrong point, a wrong coverage, and a wrong light" {
+    const cover = [4]f64{ -76.5, 38.9, -76.4, 39.0 };
+    const none = [4]f64{ 1e9, 1e9, -1e9, -1e9 };
+    const of = struct {
+        fn of(b: [4]f64, c: [4]f64, range_m: f64) Span {
+            return .of(b, c, b, range_m, 12_000, 0, 18);
+        }
+    }.of;
+    try std.testing.expectEqual(.good, of(cover, cover, 0));
+    try std.testing.expectEqual(.good, of(cover, none, 0));
+    // A real chart can have data outside its coverage.
+    try std.testing.expectEqual(.good, of(.{ -76.7, 38.9, -76.4, 39.2 }, cover, 0));
+    // One point at the date line, and one at the pole.
+    const far = [4]f64{ -76.5, 38.9, 180, 39.0 };
+    try std.testing.expectEqual(.far_data, of(far, cover, 0));
+    try std.testing.expectEqual(.far_data, of(.{ -76.5, 38.9, 180, 90 }, cover, 0));
+    try std.testing.expectEqual(.too_large, of(.{ -76.5, 38.9, 180, 90 }, none, 0));
+    try std.testing.expectEqual(.too_large, of(.{ -76.5, 38.9, 180, 90 }, .{ -76.5, 38.9, 180, 90 }, 0));
+    try std.testing.expectEqual(.too_large, of(cover, cover, 1e30));
+    // An overview of the whole earth is a real chart.
+    const earth = [4]f64{ -180, -85, 180, 85 };
+    try std.testing.expectEqual(.good, Span.of(earth, cover, null, 0, 10_000_000, 0, 18));
+}
+
 /// Whether to cache assembled geometry for a band. The fine bands have many small
 /// cells that each span several tiles (big reuse, modest memory); the coarse bands
 /// (general/overview) have few but huge cells (little reuse, large memory), so skip
@@ -601,14 +683,18 @@ pub fn parallelFor(gpa: std.mem.Allocator, n: usize, user: *anyopaque, func: *co
     for (threads[0..spawned]) |t| t.join();
 }
 
-// Worker context for parallel per-tile MVT generation. Each index is an
-// independent tile; encodeTile only reads the cells, so this is race-free.
+// The context of the tiles of one band. gen makes the tile of one index and writes
+// it, so only one thread may run it (serialFor).
 const TileGenCtx = struct {
     keys: []const u64,
     idx_lists: []const []const u32,
-    results: []?[]u8,
+    baker: *Baker,
+    /// The first error of `write`. No tile is made after it.
+    failed: anyerror!void = {},
     backends: []Backend,
     gpa: std.mem.Allocator,
+    /// scene.CellOpts.lines
+    lines: std.heap.ArenaAllocator,
     format: scene.TileFormat = .mvt,
     pick_attrs: bool = true, // emit the per-feature pick-report attrs (s57/cell); off = lean tiles
     feature_links: bool = false, // write LNAM / LNAM_REFS (the S-57 feature links)
@@ -629,8 +715,21 @@ const TileGenCtx = struct {
     band_name: ?[*:0]const u8 = null, // the band's navigational-purpose name
     done: ?*std.atomic.Value(usize) = null,
 
+    /// Writes a finished tile at once, so that the bake does not hold all tiles of
+    /// a band beside the archive. The tiles come one after the other (serialFor).
+    /// A tile that does not compress is left out; the sink's error ends the bake.
+    fn write(c: *TileGenCtx, key: u64, bytes: []const u8) !void {
+        const b = c.baker;
+        const comp = pmtiles.StreamWriter.gzipTile(c.gpa, bytes) catch return;
+        defer c.gpa.free(comp);
+        try b.sink.func(b.sink.ctx, @intCast(key >> 48), @intCast((key >> 24) & 0xFFFFFF), @intCast(key & 0xFFFFFF), comp);
+        try b.emitted.put(key, {});
+        b.count += 1;
+    }
+
     fn gen(uptr: *anyopaque, i: usize, scratch: std.mem.Allocator) void {
         const c: *TileGenCtx = @ptrCast(@alignCast(uptr));
+        c.failed catch return;
         const key = c.keys[i];
         const z: u8 = @intCast(key >> 48);
         const x: u32 = @intCast((key >> 24) & 0xFFFFFF);
@@ -760,14 +859,11 @@ const TileGenCtx = struct {
             // property — the renderer gates symbol declutter on it (render/gpu.zig
             // belowBandWindow). A cell with no compilation scale gets bandOf's 1:50k
             // default, the same default effScaminFloor uses above.
-            refs[nrefs] = .{ .cell = &be.cell, .feature_links = c.feature_links, .portrayal = be.portrayal, .portrayal_plain = be.portrayal_plain, .portrayal_simplified = be.portrayal_simplified, .portrayal_lights = be.portrayal_lights, .dangers = be.dangers, .portrayal_national = be.portrayal_national, .geo = be.geo, .geo_world = be.geo_world, .feat_bbox = be.feat_bbox, .band = @backingInt(bandOf(be.cscl)), .suppress_fills = false, .suppress_patterns = false, .cover_clip = cover_clip, .suppress_lines = false, .suppress_points = false, .oscl = oscl, .overscale_hatch = !reach_only[j] and !holefill[j] and be.cscl > 0 and gf_tile < be.cscl and wins_somewhere, .eff_scamin_floor = effScaminFloor(be.cscl), .sounding_scamin = scene.soundingScamin(be.cscl), .light_range_m = be.light_range_m };
+            refs[nrefs] = .{ .cell = &be.cell, .feature_links = c.feature_links, .portrayal = be.portrayal, .portrayal_plain = be.portrayal_plain, .portrayal_simplified = be.portrayal_simplified, .portrayal_lights = be.portrayal_lights, .dangers = be.dangers, .portrayal_national = be.portrayal_national, .geo = be.geo, .geo_world = be.geo_world, .feat_bbox = be.feat_bbox, .parsed = be.parsed, .band = @backingInt(bandOf(be.cscl)), .suppress_fills = false, .suppress_patterns = false, .cover_clip = cover_clip, .suppress_lines = false, .suppress_points = false, .oscl = oscl, .overscale_hatch = !reach_only[j] and !holefill[j] and be.cscl > 0 and gf_tile < be.cscl and wins_somewhere, .eff_scamin_floor = effScaminFloor(be.cscl), .sounding_scamin = scene.soundingScamin(be.cscl), .light_range_m = be.light_range_m };
             nrefs += 1;
         }
-        const mvt_bytes = scene.encodeTile(scratch, scratch, refs[0..nrefs], z, x, y, c.format, c.pick_attrs) catch return;
-        // Gzip here, in the worker — the expensive step done in parallel; the serial
-        // collection then only dedups + writes the already-compressed tile. The
-        // gzipped result must outlive the scratch reset, so it comes from `c.gpa`.
-        if (mvt_bytes.len > 0) c.results[i] = pmtiles.StreamWriter.gzipTile(c.gpa, mvt_bytes) catch null;
+        const mvt_bytes = scene.encodeTileWith(&c.lines, scratch, scratch, refs[0..nrefs], z, x, y, c.format, c.pick_attrs) catch return;
+        if (mvt_bytes.len > 0) c.failed = c.write(key, mvt_bytes);
         if (c.done) |d| {
             const n = d.fetchAdd(1, .monotonic) + 1;
             // Per-band tile bar: done = tiles done in this band so far, total = the
@@ -1060,8 +1156,7 @@ pub const Baker = struct {
             tilemap.deinit();
         }
 
-        // Generate this band's tiles in parallel (each tile independent, cells read
-        // read-only), then collect serially into the shared archive state.
+        // Generate this band's tiles, and write each one when it is done.
         const n = tilemap.count();
         const keys = try self.gpa.alloc(u64, n);
         defer self.gpa.free(keys);
@@ -1075,27 +1170,16 @@ pub const Baker = struct {
                 idx_lists[j] = e.value_ptr.items;
             }
         }
-        const results = try self.gpa.alloc(?[]u8, n);
-        defer self.gpa.free(results);
-        @memset(results, null);
 
         // The band's navigational-purpose name for the progress label (static,
         // NUL-terminated — @tagName is a comptime string literal, safe across the ABI).
         const bname: [*:0]const u8 = @tagName(band).ptr;
         var done = std.atomic.Value(usize).init(0);
-        var tg = TileGenCtx{ .keys = keys, .idx_lists = idx_lists, .results = results, .backends = backends, .gpa = self.gpa, .format = self.format, .pick_attrs = self.pick_attrs, .feature_links = self.feature_links, .context = self.context, .progress = progress, .pctx = ctx, .base = self.count, .band_base = self.band_base, .band_total = self.band_total, .band_index = self.band_index, .band_count = self.band_count, .band_name = bname, .done = &done };
+        var tg = TileGenCtx{ .keys = keys, .idx_lists = idx_lists, .baker = self, .backends = backends, .gpa = self.gpa, .lines = .init(self.gpa), .format = self.format, .pick_attrs = self.pick_attrs, .feature_links = self.feature_links, .context = self.context, .progress = progress, .pctx = ctx, .base = self.count, .band_base = self.band_base, .band_total = self.band_total, .band_index = self.band_index, .band_count = self.band_count, .band_name = bname, .done = &done };
+        defer tg.lines.deinit();
         serialFor(self.gpa, n, &tg, TileGenCtx.gen);
+        try tg.failed;
 
-        for (keys, results) |key, mvt_opt| {
-            const mvt_bytes = mvt_opt orelse continue;
-            defer self.gpa.free(mvt_bytes); // streamed: the sink copies what it keeps
-            try self.sink.func(self.sink.ctx, @intCast(key >> 48), @intCast((key >> 24) & 0xFFFFFF), @intCast(key & 0xFFFFFF), mvt_bytes);
-            try self.emitted.put(key, {});
-            self.count += 1;
-            // Per-band tile bar (host §3): done = tiles done in this band, total = the
-            // band's planned count the caller set (0 = unknown -> total 0, as before).
-            if (progress) |cb| if (self.count % 256 == 0) cb(ctx, 1, self.count - self.band_base, self.band_total, self.band_index, self.band_count, bname);
-        }
         if (progress) |cb| cb(ctx, 1, self.count - self.band_base, self.band_total, self.band_index, self.band_count, bname);
     }
 
@@ -1158,22 +1242,14 @@ pub const Baker = struct {
                 idx_lists[j] = e.value_ptr.items;
             }
         }
-        const results = try self.gpa.alloc(?[]u8, n);
-        defer self.gpa.free(results);
-        @memset(results, null);
 
         const bname: [*:0]const u8 = @tagName(band).ptr;
         var done = std.atomic.Value(usize).init(0);
-        var tg = TileGenCtx{ .keys = keys, .idx_lists = idx_lists, .results = results, .backends = backends, .gpa = self.gpa, .format = self.format, .pick_attrs = self.pick_attrs, .feature_links = self.feature_links, .context = self.context, .progress = progress, .pctx = ctx, .base = self.count, .band_base = self.band_base, .band_total = self.band_total, .band_index = self.band_index, .band_count = self.band_count, .band_name = bname, .done = &done };
+        var tg = TileGenCtx{ .keys = keys, .idx_lists = idx_lists, .baker = self, .backends = backends, .gpa = self.gpa, .lines = .init(self.gpa), .format = self.format, .pick_attrs = self.pick_attrs, .feature_links = self.feature_links, .context = self.context, .progress = progress, .pctx = ctx, .base = self.count, .band_base = self.band_base, .band_total = self.band_total, .band_index = self.band_index, .band_count = self.band_count, .band_name = bname, .done = &done };
+        defer tg.lines.deinit();
         serialFor(self.gpa, n, &tg, TileGenCtx.gen);
+        try tg.failed;
 
-        for (keys, results) |key, mvt_opt| {
-            const mvt_bytes = mvt_opt orelse continue;
-            defer self.gpa.free(mvt_bytes);
-            try self.sink.func(self.sink.ctx, @intCast(key >> 48), @intCast((key >> 24) & 0xFFFFFF), @intCast(key & 0xFFFFFF), mvt_bytes);
-            try self.emitted.put(key, {});
-            self.count += 1;
-        }
         if (progress) |cb| cb(ctx, 1, self.count - self.band_base, self.band_total, self.band_index, self.band_count, bname);
     }
 

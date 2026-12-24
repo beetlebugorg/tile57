@@ -1,0 +1,134 @@
+name: Main check
+
+# The long checks of main after each land, side by side. The lander
+# (tools/land.tcl) lands a branch after its short checks, so these
+# checks run on main: the test with wasm and go, test-safe, the symbology
+# app with its test files, the web build of the symbology app, and the
+# cross builds of the four systems (ci.yml, as a called workflow). It is
+# the one place that says if main is red or green.
+#
+# When a check fails, the job verdict makes the branch land-freeze at the
+# commit, and comments on each issue of the lands of the push (or on the
+# commit when they name none). While land-freeze is there, the lander
+# lands only a branch land/fix-*: the repair. When main passes again at a
+# later commit, verdict deletes land-freeze. A first freeze stays: a
+# second red commit does not move it.
+on:
+  push:
+    branches: [main]
+  # The workflow Land starts it after its push: a push of the token of a
+  # job starts no workflow.
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Each push is checked: a newer push does not cancel an older run, so
+# each failure names its own commit.
+concurrency:
+  group: tile57-main-check-${{ github.sha }}
+
+jobs:
+  check:
+    name: ${{ matrix.check }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - check: test
+            run: zig fmt --check src/ tools/ build.zig && zig build install test && zig build wasm-engine && (cd bindings/go && go test ./...)
+          # The safe mode keeps the safety checks with optimization on, so the
+          # fuzz loops of the parsers run with bounds and overflow checks at speed.
+          - check: test-safe
+            run: zig build test -Doptimize=safe
+          - check: symbology-test
+            run: zig build symbology-test
+          - check: symbology-web
+            run: zig build symbology-web && node tools/symbology/test/web-smoke.mjs zig-out/symbology-web
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.1
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: bindings/go/go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26
+      - name: Install tclsh
+        run: command -v tclsh > /dev/null || { sudo apt-get update -qq; sudo apt-get install -y -qq tcl > /dev/null; }
+      - name: ${{ matrix.check }}
+        run: |
+          start=$(date +%s)
+          ${{ matrix.run }}
+          echo "${{ matrix.check }}: $(( $(date +%s) - start )) s" >> "$GITHUB_STEP_SUMMARY"
+
+  systems:
+    name: The four systems
+    uses: ./.github/workflows/ci.yml
+
+  verdict:
+    name: Freeze or thaw the lander
+    needs: [check, systems]
+    if: always() && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      issues: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Freeze or thaw
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RESULT: ${{ needs.check.result == 'success' && needs.systems.result == 'success' && 'success' || (needs.check.result == 'failure' || needs.systems.result == 'failure') && 'failure' || 'other' }}
+          SHA: ${{ github.sha }}
+          BEFORE: ${{ github.event.before }}
+          REPO: ${{ github.repository }}
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          freeze=$(git ls-remote origin refs/heads/land-freeze | cut -f1)
+          short=${SHA:0:10}
+          if [ "$RESULT" = success ]; then
+            # Main passes: a freeze at this commit or before it ends.
+            if [ -n "$freeze" ] && git merge-base --is-ancestor "$freeze" "$SHA"; then
+              git push -q --force-with-lease=refs/heads/land-freeze:"$freeze" origin :refs/heads/land-freeze
+              gh api "repos/$REPO/commits/$freeze/comments" -f body="Main check passes at $short: the freeze of the lander at ${freeze:0:10} ends. Log: $RUN" > /dev/null || true
+              echo "main passes at $short: the freeze ends" >> "$GITHUB_STEP_SUMMARY"
+            fi
+            exit 0
+          fi
+          [ "$RESULT" = failure ] || { echo "the checks ended as $RESULT: no verdict"; exit 0; }
+          bad=$(gh api "repos/$REPO/actions/runs/${{ github.run_id }}/jobs" --jq '[.jobs[] | select(.conclusion == "failure") | .name] | join(", ")')
+          # The commits of the push: the lands that came with it.
+          range="$SHA^..$SHA"
+          if [ -n "$BEFORE" ] && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then range="$BEFORE..$SHA"; fi
+          # Who has it: the agent of each commit of the push (its line
+          # Agent:), else its author.
+          who=$(for c in $(git log --format=%H "$range"); do
+            a=$(git log -1 --format=%B "$c" | sed -n 's/^Agent: *//p' | head -1)
+            [ -n "$a" ] && echo "$a" || git log -1 --format=%an "$c"
+          done | sort -u | awk 'NR > 1 {printf ", "} {printf "%s", $0}')
+          lands=$(git log --format=%h "$range" | head -20 | paste -sd' ' -)
+          if [ -z "$freeze" ]; then
+            git push -q origin "$SHA:refs/heads/land-freeze"
+            text="**The lander is frozen: $bad red since the land of $lands, and $who has it.**
+
+          Main check fails at $short. Only a branch land/fix-* lands until main check passes; then the freeze ends by itself. Log: $RUN"
+          else
+            text="Main check fails at $short too ($bad), after the land of $lands ($who). The lander is frozen since ${freeze:0:10}. Log: $RUN"
+          fi
+          echo "$text" >> "$GITHUB_STEP_SUMMARY"
+          nums=$(git log --format=%B "$range" | grep -ioE '(close[sd]?|fix(e[sd])?|resolve[sd]?|refs?|part of) +#[0-9]+' | grep -oE '[0-9]+$' | sort -un)
+          for n in $nums; do gh issue comment "$n" -R "$REPO" --body "$text" || true; done
+          [ -n "$nums" ] || gh api "repos/$REPO/commits/$SHA/comments" -f body="$text" > /dev/null || true
+          exit 1

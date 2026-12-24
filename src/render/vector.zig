@@ -32,7 +32,9 @@ const rs = @import("surface.zig");
 const paint = @import("paint.zig");
 const resolve = @import("resolve.zig");
 const cv = @import("canvas.zig");
+const seethrough = @import("seethrough.zig");
 const sym = @import("symbols.zig");
+const figure = @import("figure.zig");
 const sndfrm = @import("sndfrm.zig");
 const dc = @import("declutter.zig");
 const fontmod = @import("font.zig");
@@ -319,6 +321,8 @@ pub const VectorSurface = struct {
     inv_ne: f64 = 1.0,
 
     cur: rs.FeatureMeta = .{},
+    /// The light figures of the scene: a view gets one from more than one tile.
+    figures: figure.Seen = .{},
     cur_visible: bool = true,
 
     /// Portray zoom (set by the driver) — the scale at which labels/symbols are
@@ -372,6 +376,7 @@ pub const VectorSurface = struct {
         .set_contour_ladder = setContourLadder,
         .draw_contour_label = drawContourLabel,
         .shallow_pattern = shallowPattern,
+        .draw_figure = drawFigure,
         .draw_depth_text = drawDepthText,
     };
 
@@ -654,9 +659,10 @@ pub const VectorSurface = struct {
         if (!self.cur_visible) return;
         // Chart over picture: see gpu.zig fillArea.
         if (self.settings.fillSuppressed(self.cur.class)) return;
-        const wr = try self.worldRings(rings);
         // ColorFill "NAME[,transparency]": apply the S-101 fill transparency (alpha).
         const ft = rs.fillToken(token);
+        const wr = try self.worldRings(if (ft.alpha < 255) try seethrough.cut(self.a, rings) else rings);
+        if (wr.ring_count == 0) return;
         // A depth area re-shades LIVE against the mariner's contours (SEABED01) — the
         // baked token carries the bake context's contours, not this mariner's. Keep the
         // baked transparency: the swap is of the colour, not of the fill's opacity.
@@ -677,10 +683,12 @@ pub const VectorSurface = struct {
         const self = sp(ctx);
         if (self.labels_only) return; // no label; skip the pattern fill
         if (!self.cur_visible) return;
-        const wr = try self.worldRings(rings);
+        const tint = self.cb.draw_pattern == null;
+        const wr = try self.worldRings(if (tint) try seethrough.cut(self.a, rings) else rings);
+        if (wr.ring_count == 0) return;
         // Tile the real S-101 pattern cell when the host supports it; else fall
         // back to a flat translucent tint.
-        if (self.cb.draw_pattern != null) {
+        if (!tint) {
             // The name is a slice into the decoded tile, which a cache eviction can
             // free before endScene emits this op — dupe it into the render arena.
             try self.push(.pattern, .{ .pattern = .{ .name = try self.a.dupe(u8, name), .rings = wr } });
@@ -779,6 +787,17 @@ pub const VectorSurface = struct {
         // → chart-relative; the rest stay upright under a rotated view.
         const rot_align = alignOf(rot_north);
         if (self.cb.draw_sprite != null) try self.emitSprite(.symbol, eff, s, at, rot_deg, scale, dev, rot_align) else try self.emitSymbol(.symbol, s, at, rot_deg, scale, dev, rot_align);
+    }
+
+    /// A figure of a light: an outline of a fixed size at the light, which turns
+    /// with the chart, on the layer of the lines.
+    fn drawFigure(ctx: *anyopaque, fig: *const rs.Figure, at: rs.TilePoint) rs.Error!void {
+        const self = sp(ctx);
+        if (!self.cur_visible or self.labels_only) return;
+        const w = self.worldOf(at);
+        if (!try self.figures.first(self.a, fig, &self.cur, w.x / self.inv_ne, w.y / self.inv_ne)) return;
+        const s = (try figure.symbol(self.a, fig, self.resolveColor(fig.color))) orelse return;
+        try self.emitSymbol(.line, &s, at, 0, sndfrm.SYMBOL_SCALE, self.refDev(), .map);
     }
 
     /// Emit a symbol as an atlas sprite: pass its un-rotated pivot-relative
@@ -1193,6 +1212,49 @@ test "VectorSurface: depth-contour value is emitted along the contour, MAP-align
     try testing.expectEqualStrings("20", t.text); // metres, rounded
     try testing.expectEqual(CRotAlign.map, t.rot_align); // follows the chart
     try testing.expect(@abs(t.rot_deg - 90) < 0.5); // vertical tangent, upright at north-up
+}
+
+test "VectorSurface: the see-through fills of two tiles meet at the border and do not overlap" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var colors = try resolve.Colors.init(a, "");
+    const settings = resolve.Settings{};
+    const Ends = struct {
+        x: std.ArrayList([2]f64) = .empty,
+        fn onFill(ctx: ?*anyopaque, _: *const CFeature, rings: *const CWorldRings, _: CColor, _: c_int) callconv(.c) void {
+            const self: *@This() = @ptrCast(@alignCast(ctx.?));
+            var ends = [2]f64{ 2, -2 };
+            for (rings.pts[0..rings.n]) |p| ends = .{ @min(ends[0], p.x), @max(ends[1], p.x) };
+            self.x.append(testing.allocator, ends) catch {};
+        }
+    };
+    const lo = -tile.BUFFER;
+    const hi = tile.EXTENT + tile.BUFFER;
+    const ring = [_]rs.TilePoint{ .{ .x = lo, .y = lo }, .{ .x = hi, .y = lo }, .{ .x = hi, .y = hi }, .{ .x = lo, .y = hi } };
+    for ([_][]const u8{ "TRFCF,0.75", "DEPVS" }, 0..) |token, opaque_fill| {
+        var ends = Ends{};
+        defer ends.x.deinit(testing.allocator);
+        var rec = RecordCb{ .a = a };
+        var cb = rec.surface();
+        cb.ctx = &ends;
+        cb.fill_area = Ends.onFill;
+        var vs = VectorSurface.init(a, &colors, .day, &settings, &cb);
+        vs.view_zoom = 12;
+        const surf = vs.asSurface();
+        for (0..2) |i| {
+            vs.setTile(12, @intCast(1237 + i), 1533);
+            try surf.beginFeature(&.{ .class = "TSEZNE" });
+            try surf.fillArea(token, &.{&ring}, null);
+            try surf.endFeature();
+        }
+        _ = try surf.endScene(a);
+        try testing.expectEqual(@as(usize, 2), ends.x.items.len);
+        // An opaque fill overlaps. A see-through fill ends where the next starts.
+        if (opaque_fill == 1) {
+            try testing.expect(ends.x.items[0][1] > ends.x.items[1][0]);
+        } else try testing.expectEqual(ends.x.items[0][1], ends.x.items[1][0]);
+    }
 }
 
 test "VectorSurface: depth in feet floors (a depth errs shallow)" {

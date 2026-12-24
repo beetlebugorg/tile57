@@ -39,14 +39,15 @@ proc adapter::contract {} {
 }
 
 # levels: the levels that this adapter answers, and the extra questions
-# "ids" (the features by ID) and "s101" (the features in the terms of S-101).
+# "ids" (the features by ID), "s101" (the features in the terms of S-101), and
+# "shapes" (the geometry of the features in a file).
 proc adapter::levels {} {
-    return {data portrayal pixels ids s101}
+    return {data portrayal pixels ids s101 shapes}
 }
 
 # fields: the fields of a display item that this adapter fills: all.
 proc adapter::fields {} {
-    return {kind id color viewingGroup priority plane class order}
+    return {kind id color viewingGroup viewingGroups priority plane class order}
 }
 
 # reset: forget the cell of the last case.
@@ -171,8 +172,9 @@ proc adapter::display {lon lat scale} {
     foreach item [[Chart] display $lon $lat [Zoom $scale $lat] 1 1] {
         dict with item {
             lappend out [dict create kind $kind id $id color $color \
-                viewingGroup $viewing_group priority $priority plane $plane \
-                class $class order $n]
+                viewingGroup $viewing_group \
+                viewingGroups [split $viewing_groups ,] priority $priority \
+                plane $plane class $class order $n]
         }
         incr n
     }
@@ -229,4 +231,20 @@ proc adapter::features {} {
 # pairs (the question by ID).
 proc adapter::portray {id} {
     [Chart] portray -feature $id
+}
+
+# shapes PATH CLASSES: the features of the file at PATH that have a class of
+# the list CLASSES, with their geometry: {type TYPE coordinates LIST
+# attrs DICT}. It reads the file, so the chart of the case can be closed.
+proc adapter::shapes {path classes} {
+    set all [tile57::enc features $path [join $classes ,]]
+    set out {}
+    if {![dict exists $all features]} { return $out }
+    foreach f [dict get $all features] {
+        set geometry [dict get $f geometry]
+        if {$geometry in {{} null}} continue
+        lappend out [dict create type [dict get $geometry type] coordinates [dict get $geometry coordinates] \
+            attrs [dict get $f properties]]
+    }
+    return $out
 }

@@ -270,6 +270,8 @@ const SCtx = struct {
     danger_must_show: std.json.Value, // true for a danger that no gate may hide
     text_group: ?std.json.Value, // extra filter for text layers
     size_scale: f64, // §4 physical-scale multiplier for icon/line/text sizes (1.0 = verbatim)
+    text_scale: f64, // size_scale times the mariner's extra factor for text
+    sounding_scale: f64, // size_scale times the mariner's extra factor for soundings
     // The overscale (oscl) clauses' gate value (writeOsclClause): the injected
     // DENOM literal under the live filter-gate, else the per-archive K/2^zoom.
     oscl_gate: DenomGate,
@@ -662,7 +664,7 @@ fn textLayer(js: *Stringify, s: *const SCtx, sl: []const u8, bkt: Bucket, id: []
     try js.objectField("text-font");
     try js.write(TEXT_FONT);
     try js.objectField("text-size");
-    try writeScaled(js, .{ "case", IS_LIGHT, .{ "coalesce", .{ "get", "font_size_px" }, 10 }, .{ "coalesce", .{ "get", "font_size_px" }, 11 } }, s.size_scale);
+    try writeScaled(js, .{ "case", IS_LIGHT, .{ "coalesce", .{ "get", "font_size_px" }, 10 }, .{ "coalesce", .{ "get", "font_size_px" }, 11 } }, s.text_scale);
     try js.objectField("text-anchor");
     try js.write(TEXT_ANCHOR);
     try js.objectField("text-offset");
@@ -672,7 +674,7 @@ fn textLayer(js: *Stringify, s: *const SCtx, sl: []const u8, bkt: Bucket, id: []
     try js.objectField("text-optional");
     try js.write(true);
     try js.endObject();
-    try textPaint(js, s.text_color, s.halo, s.size_scale); // white halo on the bold place-name tier
+    try textPaint(js, s.text_color, s.halo, s.text_scale); // white halo on the bold place-name tier
     try js.endObject();
 }
 
@@ -935,7 +937,7 @@ fn contourLabelLayer(js: *Stringify, s: *const SCtx, sl: []const u8, bkt: Bucket
     try js.objectField("text-font");
     try js.write(FONT);
     try js.objectField("text-size");
-    try writeScaled(js, 10, s.size_scale);
+    try writeScaled(js, 10, s.text_scale);
     try js.objectField("text-max-angle");
     try js.write(30);
     try js.objectField("text-allow-overlap");
@@ -971,8 +973,8 @@ fn contourLabelLayer(js: *Stringify, s: *const SCtx, sl: []const u8, bkt: Bucket
 // on top — and DANGER01/02 have an OPAQUE interior, so those digits must be
 // emitted ABOVE the danger markers or the oval hides them. Spot soundings sit
 // below the markers, where they belong.
-const FILT_SPOT_SND = .{ "==", .{ "coalesce", .{ "get", "class" }, "SOUNDG" }, "SOUNDG" };
-const FILT_DANGER_SND = .{ "!=", .{ "coalesce", .{ "get", "class" }, "SOUNDG" }, "SOUNDG" };
+const FILT_SPOT_SND = .{ "in", .{ "coalesce", .{ "get", "class" }, "SOUNDG" }, .{ "literal", mariner.SOUNDING_CLASSES } };
+const FILT_DANGER_SND = .{ "!", FILT_SPOT_SND };
 
 fn soundingsLayer(js: *Stringify, s: *const SCtx, bkt: Bucket, id: []const u8, filt: anytype) !void {
     try js.beginObject();
@@ -985,7 +987,7 @@ fn soundingsLayer(js: *Stringify, s: *const SCtx, bkt: Bucket, id: []const u8, f
     try js.objectField("icon-image");
     try js.write(s.sound_img);
     try js.objectField("icon-size");
-    try writeScaled(js, ICON_SIZE, s.size_scale);
+    try writeScaled(js, ICON_SIZE, s.sounding_scale);
     try js.objectField("icon-allow-overlap");
     try js.write(true);
     try js.objectField("icon-ignore-placement");
@@ -1092,6 +1094,8 @@ pub fn json(alloc: std.mem.Allocator, opts: Options) ![]u8 {
         .danger_must_show = try mariner.dangerMustShow(b, &m),
         .text_group = try mariner.textGroupFilter(b, &m),
         .size_scale = opts.size_scale,
+        .text_scale = opts.size_scale * m.text_size_scale,
+        .sounding_scale = opts.size_scale * m.sounding_size_scale,
         // Overscale gate mode follows the SCAMIN gating mode: the filter-gate
         // literal when the live client drives it (same injected DENOM), else the
         // per-archive K/2^zoom denominator (physical at the archive latitude,
@@ -1165,6 +1169,27 @@ pub fn json(alloc: std.mem.Allocator, opts: Options) ![]u8 {
     try js.write(no_data);
     try js.endObject();
     try js.endObject();
+
+    // The pattern for no data on that color (S-52 PresLib 10.1.8): grey alone
+    // does not say that nobody knows what is here. A layer with a pattern
+    // draws no color, so the pattern has a layer of its own. It repeats the
+    // color for a renderer with no `background-pattern`: there the last
+    // background wins, and its default is black.
+    if (sprite_on) {
+        try js.beginObject();
+        try js.objectField("id");
+        try js.write("background-pattern");
+        try js.objectField("type");
+        try js.write("background");
+        try js.objectField("paint");
+        try js.beginObject();
+        try js.objectField("background-color");
+        try js.write(no_data);
+        try js.objectField("background-pattern");
+        try js.write("pat:NODATA03");
+        try js.endObject();
+        try js.endObject();
+    }
 
     // 2. area fills over the merged `areas` layer (base + folded SCAMIN fills), ONE
     // gated layer per SCAMIN bucket. With scale gating active (and a sprite to draw
@@ -1593,6 +1618,11 @@ test "json: valid JSON, expected layers, palette-resolved colour" {
     try std.testing.expect(layers.items.len > 15);
     try std.testing.expectEqualStrings("background", layers.items[0].object.get("id").?.string);
     try std.testing.expectEqualStrings("#93aebb", layers.items[0].object.get("paint").?.object.get("background-color").?.string);
+    // The pattern for no data lies on the color, and under each layer of the chart.
+    const ground = layers.items[1].object;
+    try std.testing.expectEqualStrings("background", ground.get("type").?.string);
+    try std.testing.expectEqualStrings("pat:NODATA03", ground.get("paint").?.object.get("background-pattern").?.string);
+    try std.testing.expectEqualStrings("#93aebb", ground.get("paint").?.object.get("background-color").?.string);
     try std.testing.expect(parsed.value.object.get("sprite") != null);
     try std.testing.expect(std.mem.indexOf(u8, out, "\"fill-areas\"") != null);
     try std.testing.expect(std.mem.indexOf(u8, out, "#c9edff") != null);
@@ -1845,6 +1875,27 @@ test "json: a dash and a dot keep their length in mm for each pen" {
     }
 }
 
+test "json: a sounding of a native S-101 chart is in the layer of the spot soundings" {
+    // A tile of a native chart has the S-101 class name on the feature. The
+    // danger layer draws above the danger symbols, so a spot sounding there
+    // hides them.
+    const a = std.testing.allocator;
+    const m = mariner.Settings{ .show_soundings = true, .display_other = false };
+    const out = try json(a, .{
+        .scheme = "day",
+        .colortables_json =
+        \\{"day":{"DEPDW":"#c9edff"},"dusk":{},"night":{}}
+        ,
+        .sprite = "sprite",
+        .mariner = m,
+    });
+    defer a.free(out);
+    const spot = "[\"in\",[\"coalesce\",[\"get\",\"class\"],\"SOUNDG\"],[\"literal\",[\"SOUNDG\",\"Sounding\"]]]";
+    const layer = "\"type\":\"symbol\",\"source\":\"chart\",\"source-layer\":\"soundings\",\"filter\":[\"all\",";
+    try std.testing.expect(std.mem.indexOf(u8, out, "\"id\":\"soundings\"," ++ layer ++ spot) != null);
+    try std.testing.expect(std.mem.indexOf(u8, out, "\"id\":\"danger_soundings\"," ++ layer ++ "[\"!\"," ++ spot ++ "]") != null);
+}
+
 test "json: size_scale wraps icon/line/text sizes in a multiplier" {
     const a = std.testing.allocator;
     const ct =
@@ -1873,6 +1924,61 @@ test "json: size_scale wraps icon/line/text sizes in a multiplier" {
     try std.testing.expect(std.mem.indexOf(u8, sc, "\"text-size\":[\"*\"") != null);
     // The unscaled line-width form is gone.
     try std.testing.expect(std.mem.indexOf(u8, sc, "\"line-width\":[\"coalesce\"") == null);
+}
+
+test "json: the text and sounding factors change only their own sizes" {
+    const a = std.testing.allocator;
+    var opts = Options{
+        .scheme = "day",
+        .colortables_json =
+        \\{"day":{"DEPDW":"#c9edff"},"dusk":{},"night":{}}
+        ,
+        .sprite = "sprite",
+        .glyphs = "glyphs/{fontstack}/{range}.pbf",
+        .size_scale = 2.0,
+        .mariner = .{ .date_dependent = false, .text_size_scale = 1.5, .sounding_size_scale = 0.5 },
+    };
+    const out = try json(a, opts);
+    defer a.free(out);
+    const parsed = try std.json.parseFromSlice(std.json.Value, a, out, .{});
+    defer parsed.deinit();
+    var texts: usize = 0;
+    var soundings: usize = 0;
+    var symbols: usize = 0;
+    for (parsed.value.object.get("layers").?.array.items) |layer| {
+        const layout = (layer.object.get("layout") orelse continue).object;
+        const own = layer.object.get("source-layer") orelse continue;
+        if (layout.get("text-size")) |size| {
+            try std.testing.expectEqual(@as(f64, 3), try factor(size));
+            texts += 1;
+        }
+        if (layout.get("icon-size")) |size| {
+            const sounding = std.mem.eql(u8, own.string, "soundings");
+            try std.testing.expectEqual(@as(f64, if (sounding) 1 else 2), try factor(size));
+            if (sounding) soundings += 1 else symbols += 1;
+        }
+    }
+    try std.testing.expect(texts > 0 and soundings > 0 and symbols > 0);
+
+    // With the factors of 1, the style is the one of before.
+    opts.mariner = .{ .date_dependent = false };
+    const plain = try json(a, opts);
+    defer a.free(plain);
+    opts.mariner = null;
+    const default = try json(a, opts);
+    defer a.free(default);
+    try std.testing.expectEqualStrings(default, plain);
+}
+
+/// The factor of a size of the style: N in ["*", N, size], else 1.
+fn factor(size: std.json.Value) !f64 {
+    if (size != .array or size.array.items[0] != .string) return 1;
+    if (!std.mem.eql(u8, size.array.items[0].string, "*")) return 1;
+    return switch (size.array.items[1]) {
+        .float => |f| f,
+        .integer => |i| @floatFromInt(i),
+        else => error.UnexpectedFactor,
+    };
 }
 
 // ---- single-builder (buildFromTemplate) tests — ported from the retired

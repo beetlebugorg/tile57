@@ -49,7 +49,7 @@ The portrayal rules are S-101 rules. An S-57 chart goes through a converter (`sr
 
 - **S-101 content with no S-57 source stays absent.** The converter adds no S-101 attribute or feature that S-57 does not have. A rule that tests such an attribute takes its fallback branch.
 - **A national name has no language.** S-57 stores one `NOBJNM` for each feature. It records only the lexical level of the text (S-57 Part 3, clause 2.4), which is a set of characters and not a language. The converter writes it as a second `featureName` with the ISO 639-2 code `und` (undetermined). The language setting of the mariner then gets this name for any code. S-101 permits several `featureName` entries in different languages. An S-57 source gives at most one.
-- **An object with no S-101 class falls back or goes out.** An S-57 object class with no S-101 equivalent portrays as the S-52 question mark (`QUESMRK1`), with the line of question marks on a line or an area. When the S-65 guidance says that S-101 does not keep the object, the converter drops it. An example is a recommended track with area geometry.
+- **An object with no S-101 class falls back or goes out.** Seven S-57 object classes with no S-101 equivalent have the symbol that S-52 gives them: `ICNARE`, `T_HMON`, `T_NHMN`, `T_TIMS`, `TS_PNH`, `TS_PRH`, and `TS_TIS`. Each other one has the S-52 question mark (`QUESMRK1`), on its point, its line, or its edge. When the S-65 guidance says that S-101 does not keep the object, the converter drops it. An example is a recommended track with area geometry.
 
 ## Gaps of the portrayal
 

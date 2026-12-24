@@ -289,6 +289,33 @@ fn dupeProps(a: std.mem.Allocator, props: []const mvt.Prop) ![]const mvt.Prop {
 /// double-draw over finer-band ground.
 const ExtraFill = struct { ci: u32, region: []const []const geometry.plane.Pt, deep: bool };
 
+/// The point of a feature of the layer `light_figures`: the light.
+fn figureLight(feat: mvt.DecodedFeature) ?mvt.Point {
+    return if (feat.parts.len > 0 and feat.parts[0].len > 0) feat.parts[0][0] else null;
+}
+
+/// True for a figure whose light is in the tile of a neighbor.
+fn figureFromNeighbor(feat: mvt.DecodedFeature) bool {
+    const p = figureLight(feat) orelse return false;
+    return p.x < 0 or p.y < 0 or p.x >= tile.EXTENT or p.y >= tile.EXTENT;
+}
+
+/// True when cell `ci` shows the ground of the light of a figure. A figure
+/// follows its light: a light that a finer cell hides has no figure, and a light
+/// in the tile of a neighbor keeps its figure in this tile.
+fn showsLight(part: *const geometry.partition.Partition, ci: usize, feat: mvt.DecodedFeature, z: u8, tx: u32, ty: u32) bool {
+    const p = figureLight(feat) orelse return false;
+    // A tile that is scaled up from an ancestor has lights that are far away.
+    const near = tile.EXTENT / 2;
+    if (p.x < -near or p.y < -near or p.x > tile.EXTENT + near or p.y > tile.EXTENT + near) return false;
+    const ll = tile.tileToLonLat(@floatFromInt(p.x), @floatFromInt(p.y), z, tx, ty, tile.EXTENT);
+    return part.shownAt(z, @intFromFloat(@round(ll[0] * 1e7)), @intFromFloat(@round(ll[1] * 1e7))) == ci;
+}
+
+fn passFigure(a: std.mem.Allocator, out: *std.ArrayList(mvt.Feature), feat: mvt.DecodedFeature) !void {
+    try out.append(a, .{ .geom_type = .point, .parts = feat.parts, .properties = feat.properties });
+}
+
 fn composeLayers(ra: std.mem.Allocator, part: *const geometry.partition.Partition, readers: []const *pmtiles.Reader, contribs: []const ExtraFill, reach_cells: []const u32, z: u8, tx: u32, ty: u32) !?[]const mvt.Layer {
     const compose = clip;
     var buckets: [N_COMPOSE_LAYERS]std.ArrayList(mvt.Feature) = undefined;
@@ -340,7 +367,12 @@ fn composeLayers(ra: std.mem.Allocator, part: *const geometry.partition.Partitio
                 break :blk g.value_ptr;
             } else continue;
             var tmpb = std.ArrayList(mvt.Feature).empty;
-            for (layer.features) |feat| try compose.clipFeatureToFace(sa2, &tmpb, feat, face_px, &fgrid);
+            const figures = std.mem.eql(u8, layer.name, "light_figures");
+            for (layer.features) |feat| {
+                if (figures and figureFromNeighbor(feat)) {
+                    if (showsLight(part, ex.ci, feat, z, tx, ty)) try passFigure(sa2, &tmpb, feat);
+                } else try compose.clipFeatureToFace(sa2, &tmpb, feat, face_px, &fgrid);
+            }
             for (tmpb.items) |f| try bucket.append(ra, try dupeFeature(ra, f));
         }
     }
@@ -354,7 +386,15 @@ fn composeLayers(ra: std.mem.Allocator, part: *const geometry.partition.Partitio
         const layers = (try ownerTile(sub.allocator(), readers[ci], part.cells[ci].cscl, z, tx, ty, false)) orelse continue;
         for (layers) |layer| {
             const li = layerIndex(layer.name) orelse continue;
+            const figures = std.mem.eql(u8, layer.name, "light_figures");
             for (layer.features) |feat| {
+                if (figures) {
+                    if (!showsLight(part, ci, feat, z, tx, ty)) continue;
+                    var kept = std.ArrayList(mvt.Feature).empty;
+                    try passFigure(sub.allocator(), &kept, feat);
+                    for (kept.items) |f| try buckets[li].append(ra, try dupeFeature(ra, f));
+                    continue;
+                }
                 if (feat.geom_type != .linestring or !compose.isLightFigure(feat)) continue;
                 const parts = try ra.alloc([]const mvt.Point, feat.parts.len);
                 for (feat.parts, 0..) |p, i| parts[i] = try ra.dupe(mvt.Point, p);
@@ -904,7 +944,8 @@ pub fn kindOf(r: *const pmtiles.Reader) Kind {
 
 /// Open a resident ComposeSource over per-cell PMTiles at `paths` (mmap'd, so the cell set is never
 /// fully resident). If `load_partition` is non-null and valid for this cell set the partition is
-/// loaded (no build); else it is built. Returns null if no archive carries coverage. Free with
+/// loaded (no build); else it is built. Returns null if no archive carries coverage, and
+/// `error.EachChartCancelled` if the producer withdrew each chart that is left. Free with
 /// `ComposeSource.deinit`.
 fn openSourceFiles(io: std.Io, gpa: std.mem.Allocator, paths: []const []const u8, load_partition: ?[]const u8) !?*ComposeSource {
     const src = try gpa.create(ComposeSource);
@@ -1002,6 +1043,8 @@ fn openSourceFiles(io: std.Io, gpa: std.mem.Allocator, paths: []const []const u8
     maps.shrinkRetainingCapacity(kept);
     shims.shrinkRetainingCapacity(kept);
     noteWithdrawn(withdrawn.items);
+    // Not an empty library: a caller must say that the charts are withdrawn.
+    if (readers.items.len == 0 and withdrawn.items.len > 0) return error.EachChartCancelled;
     if (readers.items.len == 0) {
         src.arena.deinit();
         gpa.destroy(src);
@@ -1038,7 +1081,8 @@ pub const ChartArchive = struct {
 /// Open a resident ComposeSource over already-open charts' archives. Nothing is
 /// opened or mmap'd here and deinit closes none of it: every archive is borrowed,
 /// so the charts must OUTLIVE this source. Archives without coverage rings are
-/// skipped (they can own no ground); returns null if none carries coverage.
+/// skipped (they can own no ground); returns null if none carries coverage, and
+/// `error.EachChartCancelled` if the producer withdrew each chart that is left.
 /// `load_partition` as in `openFiles`.
 fn openSourceCharts(gpa: std.mem.Allocator, archives: []const ChartArchive, load_partition: ?[]const u8) !?*ComposeSource {
     return openBorrowed(gpa, archives, load_partition, .vector);
@@ -1081,6 +1125,8 @@ fn openBorrowed(gpa: std.mem.Allocator, archives: []const ChartArchive, load_par
         try readers.append(a, ar.reader);
         try shims.append(a, .{ .name = ar.cov.name, .date = ar.cov.date, .cscl = ar.cov.cscl, .coverage = ar.cov.cov1, .bounds = covDegBounds(ar.cov), .light_reach = ar.cov.light_reach });
     }
+    // Not an empty library: a caller must say that the charts are withdrawn.
+    if (readers.items.len == 0 and withdrawn.items.len > 0) return error.EachChartCancelled;
     if (readers.items.len == 0) {
         src.arena.deinit();
         gpa.destroy(src);
@@ -1574,6 +1620,61 @@ test "composeTile carries per-feature SCAMIN through the seam clip + re-encode" 
     }
     try std.testing.expect(seen_west);
     try std.testing.expect(seen_east);
+}
+
+test "a light figure follows its light through a compose" {
+    const gpa = std.testing.allocator;
+    var arena = std.heap.ArenaAllocator.init(gpa);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const z: u8 = 13;
+    const tx: u32 = 2355;
+    const ty: u32 = 3131;
+    const cscl: i32 = 20_000;
+    const tb = tile.tileBoundsLonLat(z, tx, ty);
+    const w = tb[2] - tb[0];
+    const h = tb[3] - tb[1];
+    const mid = tb[0] + w / 2;
+
+    // Each chart says that it has a light at each of these places. The west
+    // chart has the ground up to the middle of the tile, and the east chart
+    // has the rest of it and the next tile.
+    const places = [_]mvt.Point{ .{ .x = 1000, .y = 2000 }, .{ .x = 3000, .y = 2000 }, .{ .x = -300, .y = 2000 }, .{ .x = 4400, .y = 2000 }, .{ .x = 9000, .y = 2000 } };
+    var arcs: [2][]u8 = undefined;
+    for (&arcs, [_]i64{ 1, 2 }) |*arc, id| {
+        const props = try a.dupe(mvt.Prop, &.{ .{ .key = "class", .value = .{ .string = "LIGHTS" } }, .{ .key = "id", .value = .{ .int = id } } });
+        const feats = try a.alloc(mvt.Feature, places.len);
+        for (feats, places) |*f, p| f.* = .{ .geom_type = .point, .parts = try a.dupe([]const mvt.Point, &.{try a.dupe(mvt.Point, &.{p})}), .properties = props };
+        const enc = try mlt.encode(a, .{ .layers = &.{.{ .name = "light_figures", .features = feats }} });
+        var sw = pmtiles.StreamWriter.init(a);
+        try sw.add(z, tx, ty, enc);
+        arc.* = try sw.finishBytes(.{ .tile_type = .mlt });
+    }
+    var rd_w = try pmtiles.Reader.init(gpa, arcs[0]);
+    defer rd_w.deinit();
+    var rd_e = try pmtiles.Reader.init(gpa, arcs[1]);
+    defer rd_e.deinit();
+    const loaded = [_]LoadedCov{
+        .{ .name = "TESTW", .date = "20240101", .cscl = cscl, .coverage = try testCovRect(a, tb[0] - w, tb[1] - h, mid, tb[3] + h), .bounds = .{ tb[0] - w, tb[1] - h, mid, tb[3] + h } },
+        .{ .name = "TESTE", .date = "20240101", .cscl = cscl, .coverage = try testCovRect(a, mid, tb[1] - h, tb[2] + 2 * w, tb[3] + h), .bounds = .{ mid, tb[1] - h, tb[2] + 2 * w, tb[3] + h } },
+    };
+    const cells = try toPlaneCells(a, &loaded);
+    for (cells) |*c| c.reach = bandReach(cscl);
+    var part = try geometry.partition.build(gpa, cells);
+    defer part.deinit();
+
+    const res = try composeTile(gpa, &part, &.{ &rd_w, &rd_e }, z, tx, ty, false);
+    const bytes = res.tile orelse return error.NothingComposed;
+    defer gpa.free(bytes);
+    // One figure for each light, from the chart that shows its ground. The
+    // light that is two tiles away has none here.
+    var got = std.AutoArrayHashMapUnmanaged(i32, i64).empty;
+    for (try mlt.decode(a, bytes)) |layer| for (layer.features) |f| {
+        try std.testing.expectEqualStrings("light_figures", layer.name);
+        try got.putNoClobber(a, f.parts[0][0].x, propInt(f.properties, "id").?);
+    };
+    try std.testing.expectEqual(@as(usize, 4), got.count());
+    for ([_]i32{ 1000, 3000, -300, 4400 }, [_]i64{ 1, 2, 1, 2 }) |x, id| try std.testing.expectEqual(id, got.get(x));
 }
 
 test "maxZoomAt: indexed walk matches the exhaustive one" {

@@ -1163,6 +1163,24 @@ pub fn build(b: *std.Build) void {
         b.step("symbology", "Run the symbology view: zig build symbology -- [--headless] [ARGS]").dependOn(&sym.step);
     }
 
+    // The tests of the symbology view: one program, and one process for each
+    // test file, side by side (tools/symbology/test/all.tcl). The program
+    // reads the Tcl files from the disk, so only a change of Zig builds it.
+    {
+        const make = b.addSystemCommand(&.{ b.graph.zig_exe, "build", "install", "--release=safe", "-Ddev=true", "-Dheadless=true" });
+        make.setCwd(b.path("tools/symbology"));
+        make.setEnvironmentVariable("ZIG_LOCAL_PKG_DIR", "../../zig-pkg");
+        make.addArg("--cache-dir");
+        make.addDirectoryArg(std.Build.LazyPath.cache_root);
+        make.addArgs(&.{ "--prefix", "../../zig-out/symbology-test" });
+        make.has_side_effects = true;
+        const all = b.addSystemCommand(&.{ "tclsh", "tools/symbology/test/all.tcl", "zig-out/symbology-test/bin/tile57-symbology" });
+        all.setCwd(b.path("."));
+        all.step.dependOn(&make.step);
+        all.has_side_effects = true;
+        b.step("symbology-test", "Run each test file of the symbology view, side by side").dependOn(&all.step);
+    }
+
     // The symbology view for a browser, from the same package: the web
     // build of ztk with the tile57:: commands inside. Only this step and
     // `symbology` fetch ztk.
@@ -1188,19 +1206,26 @@ pub fn build(b: *std.Build) void {
     // executable does not collect tests, so this step runs them.
     test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = bake_mod })).step);
     // A wrong command line ends with the status 2, so that a script sees
-    // it, and help ends with 0.
+    // it, and its message is on stderr. Help and the version end with 0
+    // and are on stdout, with no line on stderr, so that a pipe gets them.
     for ([_]struct { []const []const u8, u8, []const u8 }{
         .{ &.{"nosuch"}, 2, "error: unknown command" },
         .{ &.{"bake"}, 2, "error: missing" },
         .{ &.{ "bake", "x.000", "-j" }, 2, "error: missing value for -j" },
         .{ &.{"png"}, 2, "usage: tile57 png" },
+        // An input that does not open is named, and the status is 1.
+        .{ &.{ "bake", "no-such-folder", "-o", "no-such-out" }, 1, "error: no-such-folder: file not found" },
         .{ &.{"help"}, 0, "usage:" },
         .{ &.{}, 0, "usage:" },
+        .{ &.{"version"}, 0, "tile57 " },
     }) |c| {
         const run = b.addRunArtifact(bake);
         run.addArgs(c[0]);
         run.expectExitCode(c[1]);
-        run.expectStdErrMatch(c[2]);
+        if (c[1] == 0) {
+            run.expectStdOutMatch(c[2]);
+            run.expectStdErrEqual("");
+        } else run.expectStdErrMatch(c[2]);
         test_step.dependOn(&run.step);
     }
     // The sprite module (SDF glyph atlas lives here): needs the C glue
@@ -1337,7 +1362,12 @@ pub fn build(b: *std.Build) void {
         abi_mod.addAnonymousImport("template_json", .{ .root_source_file = b.path("bindings/js/assets/template.json") });
         abi_mod.addAnonymousImport("colortables_json", .{ .root_source_file = b.path("bindings/js/assets/colortables.json") });
         abi_mod.linkLibrary(lib);
-        test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = abi_mod })).step);
+        // The library names a chart with a missing update on stderr, and
+        // these tests make such charts. TILE57_QUIET keeps the run of a
+        // passing test silent.
+        const abi_run = b.addRunArtifact(b.addTest(.{ .root_module = abi_mod }));
+        abi_run.setEnvironmentVariable("TILE57_QUIET", "1");
+        test_step.dependOn(&abi_run.step);
     }
     // The public Zig API as a Zig host calls it (src/api_test.zig).
     {
@@ -1447,6 +1477,14 @@ pub fn build(b: *std.Build) void {
         .{ .name = "tiles", .module = tiles_mod },
     });
     danger_view.addAnonymousImport("sample_chart", .{ .root_source_file = b.path("bindings/go/testdata/US5MD1MC.000") });
+    // The size of the ring, the arcs, and the legs of a light, in each drawing.
+    const light_figure = addPkgTest(b, test_step, "src/render/light_figure_test.zig", target, optimize, &.{
+        .{ .name = "s57", .module = s57_mod },
+        .{ .name = "scene", .module = scene_mod },
+        .{ .name = "render", .module = render_mod },
+        .{ .name = "tiles", .module = tiles_mod },
+    });
+    light_figure.addImport("colorprofile_registry", colorprofile_registry);
     // The shades of the depth areas of a baked tile against the rules, for each contour.
     _ = addPkgTest(b, test_step, "src/render/depth_shade_test.zig", target, optimize, &.{
         .{ .name = "portray", .module = portray_mod },

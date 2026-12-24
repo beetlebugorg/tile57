@@ -454,6 +454,7 @@ pub const portray = struct {
 pub const render = struct {
     const mod = @import("render");
     pub const surface = mod.surface;
+    pub const figure = mod.figure;
     pub const noop = mod.noop;
     pub const inspect = mod.inspect;
     pub const query = mod.query;

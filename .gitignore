@@ -71,3 +71,6 @@ docs/static/conformance/shots/
 
 # The spec suite, a repository of its own (docs/docs/guides/spec-tests.md)
 /spec-suite
+
+# The parts of the site that scripts/docs-parts.sh keeps
+/.parts/

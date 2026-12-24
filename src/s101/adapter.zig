@@ -75,7 +75,7 @@ const NodeBuilder = struct {
     children: std.ArrayList(ChildEntry) = .empty,
 
     fn addSimple(self: *NodeBuilder, code: []const u8, value: []const u8) !void {
-        const v = std.mem.trim(u8, value, " ");
+        const v = trimValue(value);
         if (v.len == 0) return;
         try self.simple.append(self.a, .{ .name = code, .value = v });
     }
@@ -604,9 +604,15 @@ fn primitiveName(prim: u8) []const u8 {
 // sectorLimit/directionalCharacter tree, and every light reads rhythmOfLight for its
 // characteristic text. We synthesize both from the S-57 LIGHTS simple attributes.
 
+/// The value of an attribute without the space around it. A producer can end a
+/// text with a line break, and the font has no sign for one.
+pub fn trimValue(value: []const u8) []const u8 {
+    return std.mem.trim(u8, value, " \t\r\n");
+}
+
 /// Trimmed value of S-57 attribute `code` on `f`, or "" if absent.
 fn attrTrim(f: s57.Feature, code: u16) []const u8 {
-    return std.mem.trim(u8, f.attr(code) orelse "", " ");
+    return trimValue(f.attr(code) orelse "");
 }
 
 /// Whether the S-57 comma-separated list value `csv` contains the integer `want`.
@@ -933,6 +939,49 @@ fn isEmergencyWreckBuoy(f: s57.Feature) bool {
     return std.mem.eql(u8, attrTrim(f, s57.ATTR_COLOUR), "5,6");
 }
 
+const OBJL_NEWOBJ: u16 = 163;
+const ATTR_CLSNAM: u16 = 191;
+const ATTR_SYMINS: u16 = 192;
+
+/// The names of the virtual aids of S-57 (UOC table 12.6), and the value of
+/// virtualAISAidToNavigationType for each. A lateral aid has the same name in
+/// the two IALA regions, and other colours. The mark in its drawing (SYMINS)
+/// says which region it is. The symbols of the values 7 and 8 are the lateral
+/// marks of region B, and the feature catalogue names these values "preferred
+/// channel".
+const virtual_aids = [_]struct { name: []const u8, mark: []const u8 = "", type: []const u8 }{
+    .{ .name = "North Cardinal", .type = "1" },
+    .{ .name = "East Cardinal", .type = "2" },
+    .{ .name = "South Cardinal", .type = "3" },
+    .{ .name = "West Cardinal", .type = "4" },
+    .{ .name = "Port Lateral", .mark = "SY(BOYLAT24)", .type = "5" },
+    .{ .name = "Starboard Lateral", .mark = "SY(BOYLAT13)", .type = "6" },
+    .{ .name = "Port Lateral", .mark = "SY(BOYLAT23)", .type = "7" },
+    .{ .name = "Starboard Lateral", .mark = "SY(BOYLAT14)", .type = "8" },
+    .{ .name = "Isolated Danger", .type = "9" },
+    .{ .name = "Safe Water", .type = "10" },
+    .{ .name = "Special Purpose", .type = "11" },
+    .{ .name = "Wreck Marking", .type = "12" },
+};
+
+/// The S-101 type of the virtual AIS aid `f`, from the class name of the new
+/// object. Null for each other object, for a name that is not in the table,
+/// and for a lateral aid of an unknown region: a guess can give it the wrong
+/// colour. S-65 §12.14.1.1. Upper and lower case count the same, and so do
+/// spaces around the parts of the name.
+pub fn virtualAidType(f: s57.Feature) ?[]const u8 {
+    if (f.objl != OBJL_NEWOBJ or f.prim != 1) return null;
+    const class = attrTrim(f, ATTR_CLSNAM);
+    const comma = std.mem.indexOfScalar(u8, class, ',') orelse return null;
+    if (!std.ascii.eqlIgnoreCase(std.mem.trim(u8, class[0..comma], " "), "Virtual AtoN")) return null;
+    const name = std.mem.trim(u8, class[comma + 1 ..], " ");
+    const drawing = attrTrim(f, ATTR_SYMINS);
+    for (virtual_aids) |aid| {
+        if (std.ascii.eqlIgnoreCase(name, aid.name) and std.mem.indexOf(u8, drawing, aid.mark) != null) return aid.type;
+    }
+    return null;
+}
+
 /// True when the anchorage or anchor berth `f` is a mooring area for small craft
 /// (CATACH 8). S-101 has the class MooringArea for it, and no value 8 in
 /// categoryOfAnchorage. S-65 §9.2.1 and §9.2.2.
@@ -1204,6 +1253,9 @@ fn buildInformation(a: std.mem.Allocator, children: *std.ArrayList(ChildEntry), 
     for (sources) |src| {
         const v = attrTrim(f, src.attr);
         if (v.len == 0) continue;
+        // The note of a virtual aid repeats its class name for old displays.
+        // S-65 §12.14.1.1 does not convert it.
+        if (src.attr == s57.ATTR_INFORM and virtualAidType(f) != null) continue;
         const subs = try a.alloc(NameVal, 2);
         subs[0] = .{ .name = "language", .value = src.language };
         subs[1] = .{ .name = src.part, .value = v };
@@ -1388,7 +1440,7 @@ pub fn adaptCell(a: std.mem.Allocator, cell: *const s57.Cell) ![]Adapted {
             // malformed ScaledDecimal{Value=nil} for a 'real' attr (tonumber("")
             // == nil), which crashes the danger depth comparison. Skip it, and
             // serve the trimmed value so numeric strings parse cleanly.
-            const v = std.mem.trim(u8, at.value, " ");
+            const v = trimValue(at.value);
             if (v.len == 0) continue;
             // First match, matching s57.Feature.attr, which scene.zig reads to
             // build the label twin. S-57 types both as single valued, and
@@ -1485,7 +1537,7 @@ pub fn adaptCell(a: std.mem.Allocator, cell: *const s57.Cell) ![]Adapted {
             // RDOSTA drops ORIENT), so don't synthesize their complex either.
             if (isDroppedAttr(f.objl, m.code)) continue;
             const raw = f.attr(m.code) orelse continue;
-            const v = std.mem.trim(u8, raw, " ");
+            const v = trimValue(raw);
             if (v.len == 0) continue;
             const subs = try a.alloc(NameVal, 1);
             subs[0] = .{ .name = m.sub, .value = v };
@@ -1579,6 +1631,8 @@ pub fn adaptCell(a: std.mem.Allocator, cell: *const s57.Cell) ![]Adapted {
             const date = try sourceDate(a, attrTrim(f, ATTR_SORDAT));
             if (date.len > 0) try attrs.append(a, .{ .name = "dredgedDate", .value = date });
         }
+
+        if (virtualAidType(f)) |t| try attrs.append(a, .{ .name = "virtualAISAidToNavigationType", .value = t });
 
         // MooringArea from CATACH 8 is the category "small craft" of S-101.
         if (std.mem.eql(u8, code, "MooringArea"))
@@ -2118,6 +2172,54 @@ test "the minutes of VALLMA are degrees in valueOfLocalMagneticAnomaly" {
     try std.testing.expectEqualStrings("1.6667", root.resolve("valueOfLocalMagneticAnomaly:1").?.simpleValue("magneticAnomalyValue").?);
     // The minutes are not in the model under the name of the degrees.
     try std.testing.expectEqual(@as(?[]const u8, null), root.simpleValue("magneticAnomalyValue"));
+}
+
+test "a virtual AIS aid has the type of its class name, and not its note" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const cases = [_]struct { name: []const u8, drawing: []const u8 = "", type: ?[]const u8 }{
+        .{ .name = "Virtual AtoN, North Cardinal", .type = "1" },
+        .{ .name = "Virtual AtoN, East Cardinal", .type = "2" },
+        .{ .name = "Virtual AtoN, South Cardinal", .type = "3" },
+        .{ .name = "Virtual AtoN, West Cardinal", .type = "4" },
+        .{ .name = "Virtual AtoN, Port Lateral", .drawing = "SY(BRTHNO01);SY(BOYLAT24)", .type = "5" },
+        .{ .name = "Virtual AtoN, Starboard Lateral", .drawing = "SY(BRTHNO01);SY(BOYLAT13)", .type = "6" },
+        .{ .name = "Virtual AtoN, Port Lateral", .drawing = "SY(BRTHNO01);SY(BOYLAT23)", .type = "7" },
+        .{ .name = "Virtual AtoN, Starboard Lateral", .drawing = "SY(BRTHNO01);SY(BOYLAT14)", .type = "8" },
+        .{ .name = "Virtual AtoN, Port Lateral", .type = null },
+        .{ .name = "Virtual AtoN, Starboard Lateral", .drawing = "SY(BRTHNO01)", .type = null },
+        .{ .name = "Virtual AtoN, Isolated Danger", .type = "9" },
+        .{ .name = "Virtual AtoN, Safe Water", .type = "10" },
+        .{ .name = "Virtual AtoN, Special Purpose", .type = "11" },
+        .{ .name = "Virtual AtoN, Wreck Marking", .type = "12" },
+        .{ .name = " virtual aton,WRECK MARKING ", .type = "12" },
+        .{ .name = "Virtual AtoN, Lighthouse", .type = null },
+        .{ .name = "North Cardinal", .type = null },
+        .{ .name = "", .type = null },
+    };
+    const node_ref = [_]s57.SpatialRef{.{ .name = .{ .rcnm = s57.RCNM_VI, .rcid = 1 }, .ornt = 255 }};
+    for (cases) |c| {
+        const attrs = [_]s57.Attr{ .{ .code = ATTR_CLSNAM, .value = c.name }, .{ .code = ATTR_SYMINS, .value = c.drawing }, .{ .code = s57.ATTR_INFORM, .value = "A note" } };
+        const feats = [_]s57.Feature{.{ .rcnm = 100, .rcid = 1, .prim = 1, .objl = OBJL_NEWOBJ, .refs = &node_ref, .attrs = &attrs }};
+        var cell = s57.Cell{
+            .params = .{},
+            .vectors = &.{},
+            .features = &feats,
+            .nodes = std.AutoHashMap(u64, s57.LonLat).init(a),
+            .edges = std.AutoHashMap(u32, usize).init(a),
+            .sounding_vecs = std.AutoHashMap(u64, usize).init(a),
+            .arena = std.heap.ArenaAllocator.init(std.testing.allocator),
+        };
+        defer cell.arena.deinit();
+        try cell.nodes.put((@as(u64, s57.RCNM_VI) << 32) | 1, s57.LonLat.init(-76.5, 39.0));
+        const adapted = try adaptCell(a, &cell);
+        try std.testing.expectEqual(@as(usize, 1), adapted.len);
+        try std.testing.expectEqualStrings("VirtualAISAidToNavigation", adapted[0].code);
+        const got = adapted[0].root.simpleValue("virtualAISAidToNavigationType");
+        if (c.type) |want| try std.testing.expectEqualStrings(want, got orelse return error.NoType) else try std.testing.expectEqual(null, got);
+        try std.testing.expectEqual(@as(usize, if (c.type == null) 1 else 0), adapted[0].root.childCount("information"));
+    }
 }
 
 test "CTRPNT routes to Landmark with categoryOfLandmark synthesized from CATCTR (S-65 §4.3)" {
@@ -3140,6 +3242,38 @@ test "a repeated name attribute reads the same way the surface reads it" {
     try std.testing.expectEqualStrings("Eerste", adapted[0].root.resolve("featureName:2").?.simpleValue("name").?);
     try std.testing.expectEqualStrings("First", feats[0].attr(s57.ATTR_OBJNAM).?);
     try std.testing.expectEqualStrings("Eerste", feats[0].attr(s57.ATTR_NOBJNM).?);
+}
+
+test "a name that ends with a line break has none on the chart" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+
+    // The calling-in line and the berth of S-64 3.6.5a end their names so.
+    const names = [_]s57.Attr{
+        .{ .code = s57.ATTR_OBJNAM, .value = "Pier 6\r\n" },
+        .{ .code = s57.ATTR_NOBJNM, .value = "\tKai 6 \n" },
+    };
+    const blank = [_]s57.Attr{.{ .code = s57.ATTR_OBJNAM, .value = "\r\n" }};
+    const feats = [_]s57.Feature{
+        .{ .rcnm = 100, .rcid = 1, .prim = 3, .objl = 13, .attrs = &names },
+        .{ .rcnm = 100, .rcid = 2, .prim = 3, .objl = 13, .attrs = &blank },
+    };
+    var cell = s57.Cell{
+        .params = .{},
+        .vectors = &.{},
+        .features = &feats,
+        .nodes = std.AutoHashMap(u64, s57.LonLat).init(a),
+        .edges = std.AutoHashMap(u32, usize).init(a),
+        .sounding_vecs = std.AutoHashMap(u64, usize).init(a),
+        .arena = std.heap.ArenaAllocator.init(std.testing.allocator),
+    };
+    defer cell.arena.deinit();
+
+    const adapted = try adaptCell(a, &cell);
+    try std.testing.expectEqualStrings("Pier 6", adapted[0].root.resolve("featureName:1").?.simpleValue("name").?);
+    try std.testing.expectEqualStrings("Kai 6", adapted[0].root.resolve("featureName:2").?.simpleValue("name").?);
+    try std.testing.expect(adapted[1].root.resolve("featureName:1") == null);
 }
 
 test "truncatedDate gives the 8 places of an S-101 date" {

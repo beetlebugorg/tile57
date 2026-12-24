@@ -24,6 +24,7 @@
 //! the contract, never back-channel.
 
 pub const surface = @import("surface.zig");
+pub const figure = @import("figure.zig"); // the shape of a light figure
 pub const noop = @import("noop.zig");
 pub const inspect = @import("inspect.zig"); // recording surface (the `tile57 explore` learning tool)
 pub const query = @import("query.zig"); // point-query surface (cursor object-query / pick)
@@ -33,6 +34,7 @@ pub const raster = @import("raster.zig");
 pub const png = @import("tiles").png;
 pub const pixel = @import("pixel.zig");
 pub const ascii = @import("ascii.zig");
+const seethrough = @import("seethrough.zig"); // see-through fills at the borders of the tiles
 pub const tess = @import("tess.zig");
 pub const paint = @import("paint.zig");
 pub const gpu = @import("gpu.zig");
@@ -55,6 +57,7 @@ test {
     _ = gpu;
     _ = batch;
     _ = surface;
+    _ = seethrough;
     _ = tess;
     _ = vector;
     _ = declutter;

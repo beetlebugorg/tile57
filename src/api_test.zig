@@ -94,6 +94,35 @@ test "bake.zip and bake.zipCharts bake a chart out of a zip" {
     try testing.expect(exists(io, one));
 }
 
+test "a chart with one point on the other side of the earth does not stop a bake (#134)" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const io = testIo();
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const dir = try tmpPath(a, &tmp);
+    const cell = try std.Io.Dir.cwd().readFileAlloc(io, sample, a, .unlimited);
+    // One point of the sample, 38.9337814 N 76.4600946 W, at the date line. S-57
+    // writes the latitude and then the longitude, as whole numbers.
+    var point: [8]u8 = undefined;
+    std.mem.writeInt(i32, point[0..4], 389337814, .little);
+    std.mem.writeInt(i32, point[4..8], -764600946, .little);
+    const at = std.mem.indexOf(u8, cell, &point) orelse return error.TestUnexpectedResult;
+    const damaged = try a.dupe(u8, cell);
+    std.mem.writeInt(i32, damaged[at + 4 ..][0..4], 1800000000, .little);
+
+    const bad = try std.fs.path.join(a, &.{ dir, "DAMAGED.000" });
+    try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = bad, .data = damaged });
+    const o1 = try std.fs.path.join(a, &.{ dir, "bad.pmtiles" });
+    const o2 = try std.fs.path.join(a, &.{ dir, "good.pmtiles" });
+    // The next chart of the folder comes out.
+    const baked = tile57.bake.chartsToFiles(io, &.{ bad, sample }, &.{ o1, o2 }, null, 1, null, null, null, .{ .aux = false });
+    try testing.expectEqual(@as(usize, 1), baked);
+    try testing.expect(!exists(io, o1));
+    try testing.expect(exists(io, o2));
+}
+
 test "bake.sheetsToFiles and bake.zipSheets bake a sheet and leave out a bad one" {
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
@@ -848,6 +877,12 @@ fn drawnOnShallowWater(arena: std.mem.Allocator, mariner: tile57.render.resolve.
     _ = try b.point(try b.objectCode("NEWOBJ"), .{ .lon = 10.0082, .lat = 50.0055 }, &.{
         Attr{ .code = try b.attributeCode("SYMINS"), .value = "SY(BRTHNO01);SY(BCNCAR01);TX('V-AIS',3,2,2,'15110',2,0,CHMGD,11)" },
     });
+    // A virtual aid has the same drawing, and a class name of S-57 UOC table 12.6.
+    _ = try b.point(try b.objectCode("NEWOBJ"), .{ .lon = 10.0072, .lat = 50.0055 }, &.{
+        Attr{ .code = try b.attributeCode("CLSNAM"), .value = "Virtual AtoN, East Cardinal" },
+        Attr{ .code = try b.attributeCode("SYMINS"), .value = "SY(BRTHNO01);SY(BCNCAR02);TX('V-AIS',3,2,2,'15110',2,0,CHMGD,11)" },
+        Attr{ .code = try b.attributeCode("INFORM"), .value = "Virtual AIS AtoN, East Cardinal" },
+    });
     for ([_][]const u8{ "DEPARE", "M_COVR" }) |class| _ = try b.area(try b.objectCode(class), &.{&box(-1, -1, 6)}, if (class[0] == 'D') &.{
         Attr{ .code = try b.attributeCode("DRVAL1"), .value = "0" },
         Attr{ .code = try b.attributeCode("DRVAL2"), .value = "5" },
@@ -937,6 +972,17 @@ test "a direction of buoyage has its arrow and its limit" {
     }
 }
 
+test "a virtual aid has the S-101 symbol of its type, and not the drawing of the chart" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const rec = try drawnOnShallowWater(arena.allocator(), .{});
+    const water = rec.find("DEPARE", .fill, "") orelse return error.NoFill;
+    const aid = rec.find("NEWOBJ", .symbol, "VATON02") orelse return error.NoAid;
+    try testing.expect(aid > water);
+    for ([_][]const u8{ "BCNCAR02", "VATON00", "INFORM01" }) |name|
+        try testing.expectEqual(null, rec.find("NEWOBJ", .symbol, name));
+}
+
 test "each symbol of a SYMINS is over the water" {
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
@@ -947,4 +993,90 @@ test "each symbol of a SYMINS is over the water" {
         try testing.expect(i > water);
     }
     try testing.expect(rec.find("NEWOBJ", .text, "V-AIS") != null);
+}
+
+/// The box of the strokes with the color of a centered sign, in the px of a
+/// finished picture. The edge of the area has another color.
+const SignBox = struct {
+    x0: f32 = std.math.inf(f32),
+    y0: f32 = std.math.inf(f32),
+    x1: f32 = -std.math.inf(f32),
+    y1: f32 = -std.math.inf(f32),
+
+    const cb = tile57.render.cb_canvas;
+    /// CHMGF and TRFCF by day, as 0xRRGGBBAA.
+    const color: cb.CColor = 0xcba9f9ff;
+
+    fn stroke(ctx: ?*anyopaque, rings: *const cb.CRings, _: f32, _: f32, _: f32, c: cb.CColor) callconv(.c) void {
+        const self: *SignBox = @ptrCast(@alignCast(ctx));
+        if (c != color) return;
+        for (rings.pts[0..rings.n]) |p| {
+            self.x0 = @min(self.x0, p.x);
+            self.y0 = @min(self.y0, p.y);
+            self.x1 = @max(self.x1, p.x);
+            self.y1 = @max(self.y1, p.y);
+        }
+    }
+    fn fill(_: ?*anyopaque, _: *const cb.CRings, _: cb.CColor, _: c_int) callconv(.c) void {}
+    fn pattern(_: ?*anyopaque, _: *const cb.CRings, _: u32, _: u32, _: [*]const u8) callconv(.c) void {}
+    fn glyphs(_: ?*anyopaque, _: *const cb.CRings, _: cb.CColor, _: cb.CColor, _: f32) callconv(.c) void {}
+};
+
+// The finished place, not the instruction. The drawing of a sign is beside its
+// pivot by the offset of its file, so that some signs at one place do not cover
+// each other. The pivot is the middle of the drawing less this offset, and it
+// must be the center of gravity of the area, also for an area of 20 m.
+test "the pivot of a centered sign is at the center of its area in the finished picture" {
+    tile57.portray.setQuiet(true);
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const io = testIo();
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const dir = try tmpPath(a, &tmp);
+
+    // RESTRN, and the middle of the symbolBox of the sign in mm (x right, y down).
+    const signs = [_]struct { restrn: []const u8, x: f64, y: f64 }{
+        .{ .restrn = "1", .x = 12.545, .y = 11.65 }, // ACHRES51
+        .{ .restrn = "3", .x = 15.585, .y = -7.14 }, // FSHRES51
+        .{ .restrn = "7", .x = -14.92, .y = -3.78 }, // ENTRES51
+    };
+    // The side of the area in degrees: 11 m, 22 m, 44 m, and 890 m.
+    const sides = [_]f64{ 0.0001, 0.0002, 0.0004, 0.008 };
+    const West = 61.35;
+    const South = -32.62;
+    for (signs, 0..) |sign, i| for (sides, 0..) |side, j| {
+        const w = West + 0.0123457 * @as(f64, @floatFromInt(i + 1));
+        const s = South + 0.0112343 * @as(f64, @floatFromInt(j + 1));
+        const json = try std.fmt.allocPrint(a,
+            \\{{"description":1,"name":"TS5SIGN1","scale":5000,"features":[
+            \\{{"id":"c1","class":"M_COVR","prim":"area","geometry":[[[61.3,-32.7],[61.5,-32.7],[61.5,-32.5],[61.3,-32.5],[61.3,-32.7]]],"attrs":{{"CATCOV":"1"}}}},
+            \\{{"id":"d1","class":"DEPARE","prim":"area","geometry":[[[61.3,-32.7],[61.5,-32.7],[61.5,-32.5],[61.3,-32.5],[61.3,-32.7]]],"attrs":{{"DRVAL1":"10","DRVAL2":"20"}}}},
+            \\{{"id":"r1","class":"RESARE","prim":"area","geometry":[[[{d:.7},{d:.7}],[{d:.7},{d:.7}],[{d:.7},{d:.7}],[{d:.7},{d:.7}],[{d:.7},{d:.7}]]],"attrs":{{"RESTRN":"{s}"}}}}]}}
+        , .{ w, s, w + side, s, w + side, s + side, w, s + side, w, s, sign.restrn });
+        const path = try std.fs.path.join(a, &.{ dir, "TS5SIGN1.000" });
+        try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = path, .data = try (try tile57.enc.Description.parse(a, json, null)).write(a, null) });
+        const pm = (try tile57.bake.chartBytes(path, null)) orelse return error.NoArchive;
+        defer tile57.freeBytes(pm);
+        const chart = try tile57.Chart.openBytes(pm, .pmtiles, null);
+        defer chart.deinit();
+
+        var box: SignBox = .{};
+        const table: SignBox.cb.CCanvas = .{ .ctx = &box, .fill_path = SignBox.fill, .stroke_path = SignBox.stroke, .fill_pattern = SignBox.pattern, .draw_glyphs = SignBox.glyphs };
+        const settings: tile57.render.resolve.Settings = .{};
+        const size = 800;
+        const zoom = 18;
+        const out = try chart.renderView(w + side / 2, s + side / 2, zoom, size, size, .day, &settings, .callback, &table);
+        tile57.freeBytes(out);
+        const mm = tile57.render.sndfrm.PX_PER_MM;
+        const dx = (box.x0 + box.x1) / 2 - sign.x * mm - size / 2;
+        const dy = (box.y0 + box.y1) / 2 - sign.y * mm - size / 2;
+        // One px is 0.5 m here. The position in a tile and the line of the
+        // drawing round to less than 2 px.
+        testing.expect(@abs(dx) < 2 and @abs(dy) < 2) catch |e| {
+            std.debug.print("RESTRN {s}, side {d} degrees: the pivot is {d:.1}, {d:.1} px from the center\n", .{ sign.restrn, side, dx, dy });
+            return e;
+        };
+    };
 }

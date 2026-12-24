@@ -11,7 +11,11 @@ const testing = std.testing;
 const evalOk = binding.evalOk;
 
 /// The features by index: 0 a depth area, 1 three soundings, 2 a sea area
-/// name and 3 a buoy at one position, 4 a buoy with a SCAMIN of 1:10,000.
+/// name and 3 a buoy at one position, 4 a buoy with a SCAMIN of 1:10,000,
+/// 5 a buoy and 6 its topmark, 7 a point, 8 a line, and 9 an area of a class
+/// that S-101 does not know, and 10 a meta object with no S-101 class.
+/// 11 a point, 12 a line, and 13 an area of the class NEWOBJ with its own symbol
+/// instruction, and 14 a NEWOBJ point with none.
 fn start(it: *Interp) !void {
     const a = testing.allocator;
     var b = try tile57.enc.Builder.init(a, .{ .dsnm = "SHOW01.000", .params = .{ .cscl = 12000 } });
@@ -31,6 +35,27 @@ fn start(it: *Interp) !void {
     const shape = tile57.enc.Attr{ .code = try b.attributeCode("BOYSHP"), .value = "4" };
     _ = try b.point(boyspp, .{ .lon = 10.02, .lat = 50.01 }, &.{ shape, .{ .code = name, .value = "Six" } });
     _ = try b.point(boyspp, .{ .lon = 10.03, .lat = 50.01 }, &.{ shape, .{ .code = try b.attributeCode("SCAMIN"), .value = "10000" } });
+    _ = try b.point(boyspp, .{ .lon = 10.04, .lat = 50.01 }, &.{shape});
+    _ = try b.point(try b.objectCode("TOPMAR"), .{ .lon = 10.04, .lat = 50.01 }, &.{.{ .code = try b.attributeCode("TOPSHP"), .value = "7" }});
+    const SQUARE: u16 = 131;
+    _ = try b.point(SQUARE, .{ .lon = 10.006, .lat = 50.016 }, &.{});
+    _ = try b.line(SQUARE, &.{ .{ .lon = 10.010, .lat = 50.016 }, .{ .lon = 10.014, .lat = 50.016 } }, &.{});
+    const square = [_]tile57.enc.Point{
+        .{ .lon = 10.018, .lat = 50.014 }, .{ .lon = 10.024, .lat = 50.014 }, .{ .lon = 10.024, .lat = 50.018 },
+        .{ .lon = 10.018, .lat = 50.018 }, .{ .lon = 10.018, .lat = 50.014 },
+    };
+    _ = try b.area(SQUARE, &.{&square}, &.{});
+    _ = try b.point(try b.objectCode("M_HOPA"), .{ .lon = 10.030, .lat = 50.016 }, &.{});
+    const newobj = try b.objectCode("NEWOBJ");
+    const symins = try b.attributeCode("SYMINS");
+    _ = try b.point(newobj, .{ .lon = 10.006, .lat = 50.004 }, &.{.{ .code = symins, .value = "SY(BOYCAN10);TX('Look',1,2,2,'15110',1,0,CHBLK,26)" }});
+    _ = try b.line(newobj, &.{ .{ .lon = 10.010, .lat = 50.004 }, .{ .lon = 10.014, .lat = 50.004 } }, &.{.{ .code = symins, .value = "LC(CHCRID01)" }});
+    const field = [_]tile57.enc.Point{
+        .{ .lon = 10.018, .lat = 50.002 }, .{ .lon = 10.024, .lat = 50.002 }, .{ .lon = 10.024, .lat = 50.006 },
+        .{ .lon = 10.018, .lat = 50.006 }, .{ .lon = 10.018, .lat = 50.002 },
+    };
+    _ = try b.area(newobj, &.{&field}, &.{.{ .code = symins, .value = "AC(DEPVS);AP(MARSHES1);LS(DASH,2,CHMGD)" }});
+    _ = try b.point(newobj, .{ .lon = 10.030, .lat = 50.004 }, &.{});
     const bytes = try b.write(a, null);
     defer a.free(bytes);
     const open = try std.fmt.allocPrint(a, "set c [tile57::chart open -bytes [binary decode hex {x}]]", .{bytes});
@@ -69,6 +94,48 @@ test "display: a sounding gives the digits that the view draws, at the point onl
     try expect(&it, "symbol 18 UnderRadar", "set i [lindex [$c display 10.005 50.01 15] end]; list [dict get $i kind] [dict get $i priority] [dict get $i plane]");
     // The group of the soundings, by which a mariner turns them off.
     try expect(&it, "33010", "dict get [lindex [$c display 10.005 50.01 15] end] viewing_group");
+    try expect(&it, "33010", "dict get [lindex [$c display 10.005 50.01 15] end] viewing_groups");
+}
+
+test "display: a topmark is in the group of its buoy and in the group of topmarks" {
+    var it: Interp = undefined;
+    try start(&it);
+    defer stop(&it);
+    _ = try evalOk(&it, "foreach i [$c display 10.04 50.01 15] { set g([string range [dict get $i id] 0 2]) [list [dict get $i viewing_group] [dict get $i viewing_groups]] }");
+    try expect(&it, "27010 27010", "set g(BOY)");
+    try expect(&it, "27010 27010,27050", "set g(TOP)");
+}
+
+test "display: an object of an unknown class has the mark that the view draws" {
+    var it: Interp = undefined;
+    try start(&it);
+    defer stop(&it);
+    // The kinds, the names, the groups, and the priorities at a point.
+    _ = try evalOk(&it, "proc marks {lon lat} { set o {}; foreach i [$::c display $lon $lat 15] { if {[dict get $i class] eq {SQUARE}} { lappend o [list [dict get $i kind] [dict get $i id] [dict get $i viewing_group] [dict get $i priority]] } }; set o }");
+    try expect(&it, "{symbol QUESMRK1 21010 15}", "marks 10.006 50.016");
+    try expect(&it, "{line QUESMRK1 21010 15}", "marks 10.012 50.016");
+    // The middle of an area has the mark, and its edge has the line.
+    try expect(&it, "1", "expr {{symbol QUESMRK1 21010 15} in [marks 10.021 50.016]}");
+    try expect(&it, "1", "expr {{line QUESMRK1 21010 15} in [marks 10.021 50.014]}");
+    // With plain boundaries, the edge is a simple line.
+    try expect(&it, "1", "$c settings {plain_boundaries 1}; expr {{line simple 21010 15} in [marks 10.021 50.014]}");
+    // A place beside them has none, and a meta object has none.
+    try expect(&it, "", "marks 10.008 50.016");
+    try expect(&it, "", "ids M_HOPA 10.030 50.016 15");
+}
+
+test "display: a new object has the drawing of its own symbol instruction" {
+    var it: Interp = undefined;
+    try start(&it);
+    defer stop(&it);
+    _ = try evalOk(&it, "proc new {lon lat args} { set o {}; foreach i [$::c display $lon $lat 15] { if {[dict get $i class] eq {NEWOBJ}} { lappend o [lmap k $args { dict get $i $k }] } }; set o }");
+    // The symbol and the text, and not the mark of the S-101 rule.
+    try expect(&it, "{symbol BOYCAN10 {} 21020 18} {text Look CHBLK 26,21020 18}", "new 10.006 50.004 kind id color viewing_groups priority");
+    try expect(&it, "{line CHCRID01 {} 21020 18}", "new 10.012 50.004 kind id color viewing_groups priority");
+    // A fill has the priority of the fills, so it covers no mark of the chart.
+    try expect(&it, "{fill {} DEPVS 21020 3} {pattern MARSHES1 {} 21020 18} {line simple CHMGD 21020 18}", "new 10.021 50.004 kind id color viewing_groups priority");
+    // With no instruction of its own, the S-101 rule draws it.
+    try expect(&it, "1", "expr {[lsearch [new 10.030 50.004 id] VATON*] >= 0}");
 }
 
 test "display: a label has the text of the view, and text is last" {

@@ -22,7 +22,10 @@ const resolve = @import("resolve.zig");
 const cv = @import("canvas.zig");
 const raster = @import("raster.zig");
 const png = @import("tiles").png;
+const tile = @import("tiles").tile;
+const seethrough = @import("seethrough.zig");
 const sym = @import("symbols.zig");
+const figure = @import("figure.zig");
 const sndfrm = @import("sndfrm.zig");
 const dc = @import("declutter.zig");
 const fontmod = @import("font.zig");
@@ -187,6 +190,9 @@ pub const PixelSurface = struct {
     /// fraction of the zoom, from 0.71 to 1.41. It is in px_per_tile.
     zoom_stretch: f64 = 1,
     origin: cv.Point = .{ .x = 0, .y = 0 },
+    /// The first origin of the scene. The borders of the tiles count from it.
+    first_origin: cv.Point = .{ .x = 0, .y = 0 },
+    has_origin: bool = false,
     /// Catalogue symbol geometry (null = symbols/soundings are skipped —
     /// fills/lines-only render). Wired from the sprite module's nanosvg-backed
     /// store, or a test fake.
@@ -215,6 +221,8 @@ pub const PixelSurface = struct {
     glyph_cache: std.AutoHashMapUnmanaged(u32, []const []const cv.Point) = .empty,
     ops: std.ArrayList(Op) = .empty,
     cur: rs.FeatureMeta = .{},
+    /// The light figures of the scene: a view gets one from more than one tile.
+    figures: figure.Seen = .{},
     cur_visible: bool = true,
 
     eff_safety: ?f64 = null,
@@ -234,6 +242,7 @@ pub const PixelSurface = struct {
         .set_contour_ladder = setContourLadder,
         .draw_contour_label = drawContourLabel,
         .shallow_pattern = shallowPattern,
+        .draw_figure = drawFigure,
         .draw_depth_text = drawDepthText,
     };
 
@@ -287,6 +296,8 @@ pub const PixelSurface = struct {
     /// Position the NEXT tile's geometry: its top-left corner in canvas px.
     pub fn setOrigin(self: *PixelSurface, x: f32, y: f32) void {
         self.origin = .{ .x = x, .y = y };
+        if (!self.has_origin) self.first_origin = self.origin;
+        self.has_origin = true;
     }
 
     pub fn asSurface(self: *PixelSurface) rs.Surface {
@@ -313,6 +324,29 @@ pub const PixelSurface = struct {
             out[i] = pts;
         }
         return out;
+    }
+
+    /// The canvas rings of a see-through fill, cut at the borders of the tile
+    /// (seethrough.zig). A border that is inside of a pixel gives that pixel a
+    /// part of each fill, which is less than one full fill. So the border goes
+    /// to the nearest whole pixel.
+    fn cutToTile(self: *PixelSurface, rings: []const []const rs.TilePoint) ![]const []const cv.Point {
+        const parts = try seethrough.cut(self.a, rings);
+        const out = try self.toCanvas(parts);
+        for (parts, out) |part, pts| for (part, @constCast(pts)) |p, *q| {
+            if (p.x == 0 or p.x == tile.EXTENT) q.x = self.border(self.origin.x, self.first_origin.x, p.x != 0);
+            if (p.y == 0 or p.y == tile.EXTENT) q.y = self.border(self.origin.y, self.first_origin.y, p.y != 0);
+        };
+        return out;
+    }
+
+    /// The whole pixel of the border of a tile: its near side, or its `far`
+    /// side. Each border is a count of tiles from the first tile of the view,
+    /// so the two tiles of a border get one result.
+    fn border(self: *const PixelSurface, at: f32, first: f32, far: bool) f32 {
+        const width = @as(f64, self.scale) * @as(f64, @floatFromInt(tile.EXTENT));
+        const n = @round((@as(f64, at) - first) / width) + @as(f64, if (far) 1 else 0);
+        return @floatCast(@round(first + n * width));
     }
 
     fn push(self: *PixelSurface, layer: OpLayer, kind: OpKind) !void {
@@ -346,7 +380,12 @@ pub const PixelSurface = struct {
         const name = if (depth) |d| resolve.seabedToken(d, &effm) else ft.name;
         var col = self.resolveColor(name);
         col.a = ft.alpha;
-        try self.push(.area, .{ .fill = .{ .rings = try self.toCanvas(rings), .color = col } });
+        // The canvas ends at the border of a scene of one tile. The PDF canvas
+        // draws each color opaque, so its tiles overlap.
+        const cut = col.a < 255 and self.has_origin and self.output != .pdf;
+        const drawn = if (cut) try self.cutToTile(rings) else try self.toCanvas(rings);
+        if (drawn.len == 0) return;
+        try self.push(.area, .{ .fill = .{ .rings = drawn, .color = col } });
     }
 
     /// Device px per CSS px: the supersample factor (a 512px tile is the @2x
@@ -497,6 +536,17 @@ pub const PixelSurface = struct {
             if (glyph.len == 0) continue;
             if (store.get(glyph)) |s| try self.pushSymbol(.symbol, s, at, 0, sndfrm.SYMBOL_SCALE);
         }
+    }
+
+    /// A figure of a light, on the layer of the lines, below the symbols.
+    fn drawFigure(ctx: *anyopaque, fig: *const rs.Figure, at: rs.TilePoint) rs.Error!void {
+        const self = sp(ctx);
+        if (!self.cur_visible) return;
+        const x = self.origin.x + @as(f32, @floatFromInt(at.x)) * self.scale;
+        const y = self.origin.y + @as(f32, @floatFromInt(at.y)) * self.scale;
+        if (!try self.figures.first(self.a, fig, &self.cur, x, y)) return;
+        const s = (try figure.symbol(self.a, fig, self.resolveColor(fig.color))) orelse return;
+        try self.pushSymbol(.line, &s, at, 0, sndfrm.SYMBOL_SCALE);
     }
 
     /// Buffer one symbol's styled paths, transformed into canvas space:
@@ -811,6 +861,20 @@ pub const PixelSurface = struct {
         try self.paintOps(pc.asCanvas(), &kept);
     }
 
+    /// The pattern for no data over the whole page, under the chart: grey alone
+    /// does not say that nobody knows what is here (S-52 PresLib 10.1.8). A
+    /// picture with a ground of its own is no view of a chart, and has none.
+    fn drawNoData(self: *PixelSurface, canvas: cv.Canvas) !void {
+        if (self.bg_token != null) return;
+        const store = self.store orelse return;
+        const ppm: f32 = @floatCast(sndfrm.SYMBOL_SCALE * 100.0 * self.devScale());
+        const cell = store.getPattern("NODATA03", ppm) orelse return;
+        const w: f32 = @floatFromInt(self.w_px);
+        const h: f32 = @floatFromInt(self.h_px);
+        const page = [_]cv.Point{ .{ .x = 0, .y = 0 }, .{ .x = w, .y = 0 }, .{ .x = w, .y = h }, .{ .x = 0, .y = h } };
+        try canvas.fillPattern(&.{&page}, cell);
+    }
+
     fn endScene(ctx: *anyopaque, out: Allocator) rs.Error![]u8 {
         const self = sp(ctx);
         // Label declutter, through the shared pool (render/declutter.zig owns the
@@ -840,6 +904,7 @@ pub const PixelSurface = struct {
                 // NODTA under everything (S-52 no-data); the palette picks the shade.
                 // The isolated-feature thumbnail overrides this via bg_token.
                 rc.clear(self.resolveColor(self.bg_token orelse "NODTA"));
+                try self.drawNoData(rc.asCanvas());
                 try self.paintOps(rc.asCanvas(), &kept);
                 try self.drawCancelled(rc.asCanvas());
                 try self.drawHighlight(rc.asCanvas());
@@ -859,6 +924,7 @@ pub const PixelSurface = struct {
                 };
                 const bg_rings = [_][]const cv.Point{&bg};
                 try canvas.fillPath(&bg_rings, self.resolveColor(self.bg_token orelse "NODTA"), .nonzero);
+                try self.drawNoData(canvas);
                 try self.paintOps(canvas, &kept);
                 try self.drawCancelled(canvas);
                 try self.drawHighlight(canvas);
@@ -878,6 +944,7 @@ pub const PixelSurface = struct {
                 };
                 const bg_rings = [_][]const cv.Point{&bg};
                 try canvas.fillPath(&bg_rings, self.resolveColor(self.bg_token orelse "NODTA"), .nonzero);
+                try self.drawNoData(canvas);
                 try self.paintOps(canvas, &kept);
                 try self.drawCancelled(canvas);
                 return out.alloc(u8, 0);
@@ -1002,6 +1069,65 @@ test "PixelSurface: resolves tokens, gates SCAMIN, sorts by display_priority" {
     try std.testing.expectEqual(@as(i64, 8), ps.ops.items[1].prio);
 }
 
+test "PixelSurface: a see-through fill has one color at the borders of the tiles" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var colors = try resolve.Colors.init(a, test_profile);
+    defer colors.deinit(a);
+    const settings = resolve.Settings{};
+    const none = dc.Kept{};
+    // An area over four tiles, with a hole over the corner that they share. The
+    // fill of a tile goes 64 units past its border.
+    const lo = -tile.BUFFER;
+    const hi = tile.EXTENT + tile.BUFFER;
+    const full = [_]rs.TilePoint{ .{ .x = lo, .y = lo }, .{ .x = hi, .y = lo }, .{ .x = hi, .y = hi }, .{ .x = lo, .y = hi } };
+    var prng = std.Random.DefaultPrng.init(100);
+    for (0..60) |i| {
+        // The borders at each part of a pixel, half pixels too, and tiles of
+        // each size that a view has.
+        const f: f32 = if (i % 6 == 0) 0.5 else prng.random().float(f32);
+        const size: f32 = if (i % 5 == 0) 64 else 45.3 + 45 * prng.random().float(f32);
+        for ([_][]const u8{ "CHBLK,0.75", "CHBLK,0.5", "CHBLK" }) |token| {
+            var ps = PixelSurface.initView(a, &colors, .day, &settings, 12, 60, 60, size, tile.EXTENT);
+            const surf = ps.asSurface();
+            for (0..2) |ty| for (0..2) |tx| {
+                ps.setOrigin(30 + f - size + size * @as(f32, @floatFromInt(tx)), 30 + f - size + size * @as(f32, @floatFromInt(ty)));
+                // The hole has the other winding. It is 256 units to each side.
+                const hx: i32 = if (tx == 0) tile.EXTENT else 0;
+                const hy: i32 = if (ty == 0) tile.EXTENT else 0;
+                const hole = [_]rs.TilePoint{
+                    .{ .x = @max(hx - 256, lo), .y = @max(hy - 256, lo) }, .{ .x = @max(hx - 256, lo), .y = @min(hy + 256, hi) },
+                    .{ .x = @min(hx + 256, hi), .y = @min(hy + 256, hi) }, .{ .x = @min(hx + 256, hi), .y = @max(hy - 256, lo) },
+                };
+                try surf.beginFeature(&.{ .class = "TSEZNE" });
+                try surf.fillArea(token, &.{ &full, &hole }, null);
+            };
+            var rc = try raster.RasterCanvas.init(a, 60, 60);
+            rc.clear(ps.resolveColor("NODTA"));
+            try ps.paintOps(rc.asCanvas(), &none);
+            const at = struct {
+                fn px(c: *const raster.RasterCanvas, x: usize, y: usize) [3]u8 {
+                    return c.px[(y * 60 + x) * 4 ..][0..3].*;
+                }
+            }.px;
+            errdefer std.debug.print("{s}: border at {d}, tile {d}\n", .{ token, 30 + f, size });
+            const want = at(&rc, 2, 2);
+            try std.testing.expect(!std.meta.eql(want, [3]u8{ 160, 160, 160 }));
+            for (0..60) |y| for (0..60) |x| {
+                // Outside of the hole and its edge.
+                const m = size / 16 + 2;
+                const fx = @abs(@as(f32, @floatFromInt(x)) + 0.5 - 30 - f);
+                const fy = @abs(@as(f32, @floatFromInt(y)) + 0.5 - 30 - f);
+                if (fx < m and fy < m) continue;
+                try std.testing.expectEqual(want, at(&rc, x, y));
+            };
+            // The hole shows the ground.
+            try std.testing.expectEqual([3]u8{ 160, 160, 160 }, at(&rc, 30, 30));
+        }
+    }
+}
+
 test "PixelSurface: unknown token falls back magenta, the dashes keep their length for each pen" {
     const gpa = std.testing.allocator;
     var arena = std.heap.ArenaAllocator.init(gpa);
@@ -1038,6 +1164,57 @@ test "PixelSurface: unknown token falls back magenta, the dashes keep their leng
     // 4096-extent geometry landed in 64px space.
     try std.testing.expectEqual(@as(f32, 32), op.lines[0][1].y);
     try std.testing.expectEqual(@as(f32, 64), op.lines[0][1].x);
+}
+
+test "PixelSurface: a place with no chart has the pattern for no data, under the chart" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+
+    const Fake = struct {
+        cell: cv.Pattern,
+        asked: usize = 0,
+        const vt = sym.SymbolStore.VTable{ .get = get, .getPattern = getPattern };
+        fn get(_: *anyopaque, _: []const u8) ?*const sym.Symbol {
+            return null;
+        }
+        fn getPattern(ctx: *anyopaque, name: []const u8, _: f32) ?*const cv.Pattern {
+            const self: *@This() = @ptrCast(@alignCast(ctx));
+            if (!std.mem.eql(u8, name, "NODATA03")) return null;
+            self.asked += 1;
+            return &self.cell;
+        }
+    };
+    // A row of dashes, two pixels wide and two apart.
+    var fake = Fake{ .cell = .{ .w = 4, .h = 1, .rgba = &.{ 1, 2, 3, 255, 1, 2, 3, 255, 0, 0, 0, 0, 0, 0, 0, 0 } } };
+    var colors = try resolve.Colors.init(a, test_profile);
+    const settings = resolve.Settings{};
+    for ([_]?[]const u8{ null, "DEPVS" }) |ground| {
+        var ps = PixelSurface.init(a, &colors, .day, &settings, 14.0, 256, tile.EXTENT);
+        ps.store = .{ .ptr = &fake, .vtable = &Fake.vt };
+        ps.output = .ppm;
+        ps.bg_token = ground;
+        const surf = ps.asSurface();
+        try surf.beginFeature(&.{ .class = "LNDARE" });
+        const half = tile.EXTENT / 2;
+        const left = [_]rs.TilePoint{ .{ .x = 0, .y = 0 }, .{ .x = half, .y = 0 }, .{ .x = half, .y = tile.EXTENT }, .{ .x = 0, .y = tile.EXTENT } };
+        try surf.fillArea("CHBLK", &.{&left}, null);
+        try surf.endFeature();
+        const ppm = try surf.endScene(a);
+        const px = ppm[ppm.len - 256 * 256 * 3 ..];
+        var dashes = [2]usize{ 0, 0 };
+        var grey: usize = 0;
+        for (0..256 * 256) |i| {
+            const c = px[i * 3 ..][0..3].*;
+            if (std.meta.eql(c, [3]u8{ 1, 2, 3 })) dashes[(i % 256) / 128] += 1;
+            if (std.meta.eql(c, [3]u8{ 160, 160, 160 })) grey += 1;
+        }
+        // A picture of one object has a ground of its own, and no pattern.
+        const want: usize = if (ground == null) 256 * 64 else 0;
+        try std.testing.expectEqual([2]usize{ 0, want }, dashes);
+        try std.testing.expectEqual(want, grey);
+    }
+    try std.testing.expectEqual(@as(usize, 1), fake.asked);
 }
 
 test "drawSymbol: pivot/scale/rotate transform, even-odd fill, danger swap, sounding digits" {

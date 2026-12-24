@@ -1,0 +1,2 @@
+<!-- area: Pictures -->
+- **The ring of a major light, the sector arcs, and the short legs have their true size** (#132). They were lines on the ground: at `tile57 png` a ring of 26 mm had 9 to 18 mm, it changed with the zoom, and `--scale` did not change it. Now they keep the size of the S-101 catalogue at each zoom, as a symbol does, in the PNG, the PDF, the drawing for a host, and the answer for a point. Bake a chart again to get this. A map that draws from the style still has the lines.

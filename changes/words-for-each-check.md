@@ -1,2 +1,2 @@
 <!-- area: Docs -->
-- **4,705 of the 4,850 conformance checks say in plain words what they look at:** the chart, what must be there, what must not be there, and the settings of the ship. Before, only 20 did.
+- **The page of each conformance check says what the rule asks, and what the ship has set.** What exactly must be there stands on a page only when a person has read it beside the picture. The rest follows, rule by rule.

@@ -72,6 +72,8 @@
 # The tool removes them and numbers the rows. A name of a chart file, a
 # path, a script name, or a position in a text stops the tool (exit 1).
 
+source -encoding utf-8 [file join [file dirname [file normalize [info script]]] site-header.tcl]
+
 namespace eval page {
     variable home [file dirname [file normalize [info script]]]
     variable root [file dirname $home]
@@ -760,7 +762,7 @@ proc page::pages {dir} {
     set out {}
     foreach name {index pictures checks tests} {
         set text [read [file join $home conformance $name.html]]
-        set top [read [file join $home conformance top.html]]
+        set top [Top]
         set text [string map [list "{{top}}" $top] $text]
         set map {}
         dict for {k v} $p {lappend map "{{$k}}" $v}
@@ -770,6 +772,13 @@ proc page::pages {dir} {
         lappend out $name.html [string trimright $text]
     }
     return $out
+}
+# The top of each page: the header of the site, and the links of the pages.
+proc page::Top {} {
+    variable home
+    variable root
+    set end {<div class="bb-end"><button class="theme" type="button" hidden>Theme</button></div>}
+    return [string map [list "{{site-header}}" [siteHeader $root ../ $end]] [read [file join $home conformance top.html]]]
 }
 proc page::Figure {class caption src alt size rings} {
     lassign $size w h
