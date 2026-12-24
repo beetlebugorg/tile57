@@ -1741,7 +1741,28 @@ pub fn buildDrawnBoundary(a: Allocator, cell: *const s57.Cell) ![]?s57.DrawnBoun
 /// without projecting its points (byte-identical to clipping it to empty).
 /// `boxes` has the world bbox of each short run of the points (tile.worldBoxes),
 /// so that a tile projects only the runs that can be in it.
-pub const WPart = struct { pts: [][2]f64, bbox: [4]f64, wbbox: [4]f64, boxes: [][4]f64 };
+pub const WPart = struct {
+    pts: [][2]f64,
+    bbox: [4]f64,
+    wbbox: [4]f64,
+    boxes: [][4]f64,
+
+    /// True when no point of the part, and no line between two of them, can be
+    /// in the clip box of the tile.
+    fn misses(self: WPart, z: u8, x: u32, y: u32, box: tile.Box) bool {
+        const lo = tile.worldToTile(.{ self.wbbox[0], self.wbbox[1] }, z, x, y, tile.EXTENT);
+        const hi = tile.worldToTile(.{ self.wbbox[2], self.wbbox[3] }, z, x, y, tile.EXTENT);
+        return hi.x < box.min or lo.x > box.max or hi.y < box.min or lo.y > box.max;
+    }
+};
+
+/// The cached world coords of part `pi` of feature `fi`, whose lon/lat points
+/// are `gp`. Null when the cell has no cache, as on the live path.
+fn worldPart(geo_world: ?GeoWorld, fi: usize, pi: usize, gp: []const s57.LonLat) ?WPart {
+    const gw = geo_world orelse return null;
+    const parts = (if (fi < gw.len) gw[fi] else null) orelse return null;
+    return if (pi < parts.len and parts[pi].pts.len == gp.len) parts[pi] else null;
+}
 
 /// World coords (web-mercator [0,1]) parallel to a geo cache: each line/area
 /// point's tile-independent projection, computed ONCE per cell so the baker
@@ -2318,17 +2339,13 @@ fn processFeatureParsed(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize,
     const geo_parts = featureParts(a, cell, geo, fi, f) catch return;
     if (geo_parts.len == 0) return;
 
-    const wparts: ?[]const WPart = if (geo_world) |gw| (if (fi < gw.len) gw[fi] else null) else null;
     var projected = std.ArrayList([]mvt.Point).empty;
     var any_overlap = false;
     for (geo_parts, 0..) |gp, pi| {
         if (gp.len < 2) continue;
-        const wp: ?WPart = if (wparts) |wps| (if (pi < wps.len and wps[pi].pts.len == gp.len) wps[pi] else null) else null;
-        if (wp) |w| {
+        if (worldPart(geo_world, fi, pi, gp)) |w| {
             if (overlaps(w.bbox, tb)) any_overlap = true;
-            const lo = tile.worldToTile(.{ w.wbbox[0], w.wbbox[1] }, z, x, y, tile.EXTENT);
-            const hi = tile.worldToTile(.{ w.wbbox[2], w.wbbox[3] }, z, x, y, tile.EXTENT);
-            if (hi.x < box.min or lo.x > box.max or hi.y < box.min or lo.y > box.max) continue;
+            if (w.misses(z, x, y, box)) continue;
             if (opts.cover_clip == null) {
                 try projected.append(a, try tile.worldToTiles(a, w.pts, w.boxes, z, x, y, tile.EXTENT, box));
                 continue;
@@ -3191,13 +3208,19 @@ fn emitCentredSymbol(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize, ge
 /// reports the water under it. Emit the clipped rings for EVERY tile the area
 /// spans (the marker rides one tile only), so the note answers across its own
 /// ground. Only the bake encoder and the query surface take the call.
-fn emitPickArea(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize, geo: ?GeoParts, z: u8, x: u32, y: u32, box: tile.Box, opts: CellOpts, surf: rs.Surface) !void {
+fn emitPickArea(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize, geo: ?GeoParts, geo_world: ?GeoWorld, z: u8, x: u32, y: u32, box: tile.Box, opts: CellOpts, surf: rs.Surface) !void {
     const parts = featureParts(a, cell, geo, fi, f) catch return;
     var rings = std.ArrayList([]const mvt.Point).empty;
-    for (parts) |gp| {
+    for (parts, 0..) |gp, pi| {
         if (gp.len < 3) continue;
-        const proj = try a.alloc(mvt.Point, gp.len);
-        for (gp, 0..) |p, i| proj[i] = tile.project(p.lon(), p.lat(), z, x, y, tile.EXTENT);
+        const proj = if (worldPart(geo_world, fi, pi, gp)) |w| w: {
+            if (w.misses(z, x, y, box)) continue;
+            break :w try tile.worldToTiles(a, w.pts, w.boxes, z, x, y, tile.EXTENT, box);
+        } else w: {
+            const pts = try a.alloc(mvt.Point, gp.len);
+            for (gp, pts) |p, *q| q.* = tile.project(p.lon(), p.lat(), z, x, y, tile.EXTENT);
+            break :w pts;
+        };
         const ring = try clipSimplifyPoly(a, proj, box, opts.detail);
         if (ring.len >= 3) try rings.append(a, ring);
     }
@@ -3371,7 +3394,7 @@ fn appendCellFeatures(
         if (!fopts.suppress_points and hasAdditionalInfo(f)) {
             try emitCentredSymbol(a, cell.*, f, fi, geo, "INFORM01", 8, 2, z, x, y, tb, fopts, surf);
             if (f.prim == 3 and surf.wantsPickArea())
-                try emitPickArea(a, cell.*, f, fi, geo, z, x, y, box, fopts, surf);
+                try emitPickArea(a, cell.*, f, fi, geo, geo_world, z, x, y, box, fopts, surf);
         }
         // S-52 §10.1.10.2 overscale area at a chart scale boundary:
         // a cell's M_COVR (CATCOV=1) coverage polygon rides
