@@ -607,6 +607,17 @@ typedef struct {
 tile57_status tile57_chart_query(tile57_chart *chart, double lon, double lat, double zoom,
                            const tile57_query_cb *cb, tile57_error *err);
 
+/* How far the water of the chart goes from (lon,lat), for an effect that must
+ * stay on the water, such as the ripple of a touch. It fills out[0..count] with
+ * a distance for each direction, in the pixels of a view at `zoom`, as the pick
+ * counts them. The first direction is `bearing`, in degrees from north, and the
+ * others follow clockwise around the whole circle. A distance is at most max_px,
+ * and at most 64. The water is that of the depth areas and the dredged areas,
+ * less the land. 0 is a point on land, or with no chart. */
+tile57_status tile57_chart_water(tile57_chart *chart, double lon, double lat, double zoom,
+                                 double max_px, double bearing, float *out, size_t count,
+                                 tile57_error *err);
+
 /* The decoded pick report for one queried feature. Compose it from the class,
  * the cell name, and the attribute JSON of a query callback. *out is JSON
  * (free with tile57_free):
@@ -1658,6 +1669,11 @@ void tile57_aux_close(tile57_aux *a);
  * the whole composed set. */
 tile57_status tile57_compose_query(tile57_compose *c, double lon, double lat, double zoom,
                                    const tile57_query_cb *cb, tile57_error *err);
+
+/* tile57_chart_water across the whole composed set. */
+tile57_status tile57_compose_water(tile57_compose *c, double lon, double lat, double zoom,
+                                   double max_px, double bearing, float *out, size_t count,
+                                   tile57_error *err);
 
 /* Fill *out with the compositor's zoom range + union coverage bounds. */
 void tile57_compose_get_meta(tile57_compose *c, tile57_compose_meta *out);
