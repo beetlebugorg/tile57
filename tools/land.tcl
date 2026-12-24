@@ -188,6 +188,10 @@ namespace eval land {
     variable always {fmt repo changes}
     # The checks of a branch of text (land::pathOf): no compile.
     variable textChecks {fmt repo changes pictures check-pages}
+    # The checks that only compile, with no run of tests. A crash of the
+    # Zig compiler in one of these earns a second try (land::zigDied). A
+    # test run never does: a crash there is the test itself.
+    variable compileChecks {build wasm}
 }
 
 # The regular expression of a glob: * and ? stay in one folder, ** goes
@@ -398,7 +402,7 @@ proc land::fakeFail {name} {
     if {[fake] eq "" || ![info exists ::env(TILE57_LAND_FAKE_FAIL)]} {return ""}
     foreach w $::env(TILE57_LAND_FAKE_FAIL) {
         lassign [split $w =] n kind
-        if {$n eq $name} {return [expr {$kind in {infra stop nostart} ? $kind : "fail"}]}
+        if {$n eq $name} {return [expr {$kind in {infra stop nostart zigdie} ? $kind : "fail"}]}
     }
     return ""
 }
@@ -419,6 +423,28 @@ proc land::infraFault {log} {
         {(terminated|stopped) with signal (KILL|TERM|HUP|INT|XCPU|STOP)\M[^\n]*}
         {Failed to connect to bus[^\n]*}
         {Failed to start transient [^\n]*}
+    } {
+        if {[regexp -nocase -- $re $text m]} {return [string range $m 0 119]}
+    }
+    return ""
+}
+
+# Gives the reason a compile check met a crash of the Zig compiler, or
+# "". Zig reports a sub-command that died with "terminated unexpectedly",
+# and a crash of the compiler itself leaves an LLVM error or a panic in
+# the log. A plain compile error is none of these and fails at once. The
+# caller runs the check one more time only for a compile check
+# (land::compileChecks), never for a run of tests, where a crash is the
+# test and not Zig.
+proc land::zigDied {log} {
+    if {[catch {open $log} ch]} {return ""}
+    set text [read $ch]
+    close $ch
+    foreach re {
+        {the following command terminated unexpectedly[^\n]*}
+        {LLVM ERROR[^\n]*}
+        {\mthread \d+ panic[^\n]*}
+        {(Segmentation fault|Bus error|Illegal instruction|Aborted)[^\n]*}
     } {
         if {[regexp -nocase -- $re $text m]} {return [string range $m 0 119]}
     }
@@ -760,16 +786,24 @@ proc land::runChecks {wt names logs} {
             infra {set command "sleep [fake]; echo 'error: failed to spawn configure script'; exit 1"}
             stop {set command "sleep [fake]; kill -TERM \$\$"}
             nostart {set command "tile57-no-such-program"}
+            zigdie {set command "printf x >> \"\$TILE57_ZIGDIE_LOG\"; sleep [fake]; echo 'error: the following command terminated unexpectedly'; exit 1"}
         }
         set log [file join $logs $n.log]
         set t0 [clock seconds]
-        set code [watched "cd [shq $wt] && env $env $wrap sh -c [shq $command] > [shq $log] 2>&1" $log]
+        # ulimit -c 0: a crash leaves its trace in the log and writes no
+        # core file (land::zigDied).
+        set runcmd "cd [shq $wt] && env $env $wrap sh -c [shq "ulimit -c 0; $command"] > [shq $log] 2>&1"
+        set code [watched $runcmd $log]
         set infra [expr {$code ? [Fault $log] : ""}]
-        # A second run of a check with no CPU time takes the whole limit again.
-        if {$infra ne "" && ![string match "used no CPU time*" $infra]} {
-            puts [format "infra %-6s %s: run again" $n $infra]
+        # A host fault, or a crash of the Zig compiler in a compile check,
+        # runs the check one more time. A check that used no CPU time does
+        # not run again, to avoid spending the whole limit twice.
+        set retry $infra
+        if {$retry eq "" && $code && $n in $::land::compileChecks} {set retry [zigDied $log]}
+        if {$retry ne "" && ![string match "used no CPU time*" $retry]} {
+            puts [format "%-5s %-6s %s: run again" [expr {$infra ne "" ? "infra" : "zig"}] $n $retry]
             flush stdout
-            set code [watched "cd [shq $wt] && env $env $wrap sh -c [shq $command] > [shq $log] 2>&1" $log]
+            set code [watched $runcmd $log]
             set infra [expr {$code ? [Fault $log] : ""}]
         }
         set secs [expr {[clock seconds] - $t0}]

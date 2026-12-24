@@ -509,6 +509,45 @@ set h [file join $tmp h62]; file mkdir $h
 lassign [land -publish $h] rc out
 check "gone: the publish drops a request whose branch is gone" [reqNames] {}
 
+# Zig second try (#135 follow-up): a crash of the Zig compiler in a
+# compile check runs it one more time; the same crash in a run of tests
+# does not. The count file holds one x for each run of the faked check.
+proc zigRan {ck} {
+    set f [file join $::tmp zig-$ck.count]
+    expr {[file exists $f] ? [string length [string trim [readFile $f]]] : 0}
+}
+proc zigDieLand {ck path} {
+    # The state of the check on main is cached, so onMain does not run the
+    # faked check again and the count stays the runs on the branch.
+    wfile $::state/states-[g rev-parse origin/main].tsv "$ck fail\n"
+    set ::env(TILE57_ZIGDIE_LOG) [file join $::tmp zig-$ck.count]
+    catch {file delete $::env(TILE57_ZIGDIE_LOG)}
+    set ::env(TILE57_LAND_FAKE_FAIL) $ck=zigdie
+    land -watch -once -handoff [file join $::tmp h-z-$ck] -only $path
+    unset ::env(TILE57_LAND_FAKE_FAIL) ::env(TILE57_ZIGDIE_LOG)
+}
+# build is the compile of the fast path: a crash runs it again.
+branch land/z-build [list src/z-build.zig "// z-build\n"]
+zigDieLand build fast
+check "zig: a crash in the compile build runs it again" [zigRan build] 2
+# A long file on main, so a branch that edits its end is a full run with
+# no conflict on the rebase. The full run has wasm (a compile) and test (a
+# run of tests): wasm runs again after a crash, test does not.
+set zlines ""; for {set i 0} {$i < 30} {incr i} {append zlines "// l$i\n"}
+g checkout -q -B zpre origin/main
+wfile $wc/src/zfull.zig $zlines
+g add -A; g commit -q -m "Add zfull on main"; g push -q origin zpre:main; g fetch -q origin
+set zbase [g rev-parse origin/main]
+g checkout -q -B zup $zbase
+regsub "// l0\n" $zlines "// TOP\n" ztop
+wfile $wc/src/zfull.zig $ztop
+g add -A; g commit -q -m "Change the top of zfull on main"; g push -q origin zup:main; g fetch -q origin
+foreach {ck runs what} {wasm 2 {the compile wasm runs it again} test 1 {a test run does not retry}} {
+    branchOn $zbase land/z-$ck [list src/zfull.zig "$zlines// END of $ck\n"]
+    zigDieLand $ck full
+    check "zig: a crash in $what" [zigRan $ck] $runs
+}
+
 if {!$fails} {file delete -force $tmp}
 puts [expr {$fails ? "land-workflow: $fails failed" : "land-workflow: all passed"}]
 exit [expr {$fails > 0}]
