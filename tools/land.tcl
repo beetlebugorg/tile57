@@ -467,11 +467,23 @@ proc land::cacheFault {log} {
 # sees all of the old manifests or none of them.
 proc land::emptyManifests {cache} {
     set h [file join $cache h]
+    dropOld $h
     if {![file isdirectory $h]} return
     set old $h.old-[pid]
     file rename $h $old
     file mkdir $h
     file delete -force $old
+}
+
+# Deletes PATH.old-PID, which a rename of PATH left behind when its process
+# stopped before the delete: du of the cache never counts it, and nobody
+# else deletes it. The folder of a process that still runs stays.
+proc land::dropOld {path} {
+    foreach old [glob -nocomplain -directory [file dirname $path] -- "[file tail $path].old-*"] {
+        if {[regexp {\.old-(\d+)$} $old - pid] && ($pid == [pid] || ![alive $pid])} {
+            catch {file delete -force $old}
+        }
+    }
 }
 
 proc land::zig {} {
@@ -914,9 +926,14 @@ proc land::others {dir} {
 # the time of its last use. So the prune deletes all of the cache, only
 # when no other run is live, under the lock prune.lock.
 proc land::prune {dir cache limit} {
+    set lock [file join $dir prune.lock]
+    # A prune that stopped between its rename and its delete left the old
+    # cache beside the new one.
+    if {[llength [glob -nocomplain -directory [file dirname $cache] -- "[file tail $cache].old-*"]] && [tryLock $lock prune]} {
+        try {dropOld $cache} finally {file delete -force $lock}
+    }
     if {[catch {exec du -sm $cache/} du] || [lindex $du 0] <= $limit * 1024} return
     set total [lindex $du 0]
-    set lock [file join $dir prune.lock]
     if {![tryLock $lock prune]} {puts "land: another prune runs: no prune"; return}
     try {
         # A dry run that started before the lock is in the list now.

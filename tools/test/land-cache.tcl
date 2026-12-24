@@ -66,6 +66,17 @@ rename land::realFile file
 check "prune: no delete of the cache in place" $deletedInPlace {}
 check "prune: an empty cache, and no old one" [list [glob -nocomplain -directory $pc *] [glob -nocomplain -directory $tmp pc.old-*]] {{} {}}
 
+# A prune or an emptying of h/ that stopped between the rename and the
+# delete left an old folder of a process that is gone. The next prune and
+# the next emptying delete it, also when the cache is under the limit.
+set gone 999999
+while {[land::alive $gone]} {incr gone}
+file mkdir [file join $tmp pc.old-$gone x] [file join $pc h.old-$gone x] [file join $pc h]
+land::prune $dir $pc 100
+check "prune: the old cache of a prune that stopped goes" [glob -nocomplain -directory $tmp pc.old-*] {}
+land::emptyManifests $pc
+check "emptyManifests: the old h/ of one that stopped goes" [lsort [glob -nocomplain -tails -directory $pc *]] {h}
+
 file delete -force $tmp
 puts [expr {$fails ? "land-cache: $fails failed" : "land-cache: all passed"}]
 exit [expr {$fails > 0}]
