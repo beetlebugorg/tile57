@@ -390,8 +390,6 @@ bare survey-break "The break between two surveys is not a line" \
     {"the break between two surveys shows as an area with no survey, and not as a line."} "The check shows it. There is no picture of it yet."
 bare unknown-line "The line of an unknown object is missing" \
     {"a line or an area of an unknown class shows one question mark, and not its line of question marks."} "The check shows it. There is no picture of it yet."
-bare new-object "A new object shows only its text" \
-    {"the symbol of a new object lies below the water, so only its text shows."} "A virtual aid to navigation is such an object: its name is on the chart, and its symbol is not."
 bare buoyage "The direction of buoyage does not show" \
     {"the arrow and the limit of a local direction of buoyage do not show."} "The check shows it. There is no picture of it yet."
 bare no-speed "A tidal stream with no speed shows a question mark" \
