@@ -13,8 +13,8 @@ pub const Range = struct {
     end: ?u32 = null,
 
     /// The range of two S-101 truncated dates. Null for an object that shows on
-    /// each day: with no date, with a date that is no date, or with a yearly and a
-    /// full date, as such a range has no order.
+    /// each day: with no date, with a date that is no date, with a yearly and a
+    /// full date, as such a range has no order, or with a full start after its end.
     pub fn of(start: []const u8, end: []const u8) ?Range {
         if (start.len == 0 and end.len == 0) return null;
         const yearly = isYearly(if (start.len > 0) start else end);
@@ -22,6 +22,7 @@ pub const Range = struct {
         var r = Range{ .yearly = yearly };
         if (start.len > 0) r.start = dateNumber(start, false) orelse return null;
         if (end.len > 0) r.end = dateNumber(end, true) orelse return null;
+        if (!yearly and r.start != null and r.end != null and r.start.? > r.end.?) return null;
         return r;
     }
 
@@ -53,12 +54,16 @@ fn dateNumber(date: []const u8, last: bool) ?u32 {
     for (digits) |c| if (!std.ascii.isDigit(c)) return null;
     const full: usize = if (isYearly(date)) 4 else 8;
     const rest: u32 = if (last) 1231 else 101;
-    const n = std.fmt.parseInt(u32, digits, 10) catch return null;
-    if (digits.len == full) return n;
+    var n = std.fmt.parseInt(u32, digits, 10) catch return null;
     // The month alone, a full year and its month, or a full year.
-    if (digits.len + 2 == full) return n * 100 + rest % 100;
-    if (full == 8 and digits.len == 4) return n * 10000 + rest;
-    return null;
+    if (digits.len + 2 == full) {
+        n = n * 100 + rest % 100;
+    } else if (full == 8 and digits.len == 4) {
+        n = n * 10000 + rest;
+    } else if (digits.len != full) return null;
+    const month = n / 100 % 100;
+    const day = n % 100;
+    return if (month >= 1 and month <= 12 and day >= 1 and day <= 31) n else null;
 }
 
 /// The day of a Unix time in seconds, in UTC, as YYYYMMDD.
@@ -88,6 +93,8 @@ test "Range.of gives no range to a text that is no date, and to a range with no 
     for ([_][2][]const u8{
         .{ "", "" },         .{ "summer", "" },    .{ "--0401", "autumn" }, .{ "--0401", "20271031" },
         .{ "2027", "--10" }, .{ "202704011", "" }, .{ "-------", "" },      .{ "--99999999999", "" },
+        // A day with no month, a month or a day that is none, and an end before its start.
+        .{ "---15", "" },    .{ "20271301", "" },  .{ "--0100", "--1032" }, .{ "20271031", "20260401" },
     }) |r| try testing.expectEqual(null, Range.of(r[0], r[1]));
 }
 
