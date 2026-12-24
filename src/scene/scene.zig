@@ -800,6 +800,8 @@ pub const TileSurface = struct {
             // rotation, and it precedes scale (the historical tile prop order).
             .point => if (rot_north) try props.append(s.a, .{ .key = "rot_north", .value = .{ .int = 1 } }),
             .line => {},
+            // The sign is a part of the area, and not the mark of a danger.
+            .area => try props.append(s.a, .{ .key = "ep", .value = .{ .int = s.cur.display_priority } }),
         }
         try props.append(s.a, .{ .key = "scale", .value = .{ .double = scale } });
         // Linestyle-embedded: tangent rotation turns with the chart, so rot_north is
@@ -1064,11 +1066,14 @@ fn augmentV3(a: Allocator, feats: []mvt.Feature, kind: AugmentKind, gate_lat: f6
             .point => {
                 if (std.mem.eql(u8, class, "LIGHTS"))
                     try extra.append(a, .{ .key = "lt", .value = .{ .int = 1 } });
-                const danger = std.mem.eql(u8, class, "OBSTRN") or
-                    std.mem.eql(u8, class, "WRECKS") or std.mem.eql(u8, class, "UWTROC");
-                // Saturating: the properties come from the tile.
-                const ep: i64 = if (danger) 19 else propInt(f.properties, "display_priority") orelse 0;
-                try extra.append(a, .{ .key = "ep", .value = .{ .int = ep } });
+                // A sign of an area pattern has its rank already (drawSymbol).
+                if (propValue(f.properties, "ep") == null) {
+                    const danger = std.mem.eql(u8, class, "OBSTRN") or
+                        std.mem.eql(u8, class, "WRECKS") or std.mem.eql(u8, class, "UWTROC");
+                    // Saturating: the properties come from the tile.
+                    const ep: i64 = if (danger) 19 else propInt(f.properties, "display_priority") orelse 0;
+                    try extra.append(a, .{ .key = "ep", .value = .{ .int = ep } });
+                }
             },
             .line => {
                 const w = propNum(f.properties, "width_px") orelse 1;
@@ -3771,7 +3776,7 @@ fn emitAreaSigns(a: Allocator, last: bool, fi: usize, geo_parts: [][]s57.LonLat,
         if (pt.x < 0 or pt.x >= tile.EXTENT or pt.y < 0 or pt.y >= tile.EXTENT) continue;
         if (opts.cover_clip) |cc| if (pointInMvtRings(cc, pt.x, pt.y)) continue;
         try surf.beginFeature(meta);
-        try surf.drawSymbol(info.symbol, pt, 0, SYMBOL_SCALE, false, .point, null);
+        try surf.drawSymbol(info.symbol, pt, 0, SYMBOL_SCALE, false, .area, null);
         try surf.endFeature();
     }
     return true;

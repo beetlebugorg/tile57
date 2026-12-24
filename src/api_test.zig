@@ -1388,10 +1388,6 @@ test "a pattern moves with the chart in a pan" {
     }
 }
 
-// The finished place, not the instruction. The drawing of a sign is beside its
-// pivot by the offset of its file, so that some signs at one place do not cover
-// each other. The pivot is the middle of the drawing less this offset, and it
-// must be the center of gravity of the area, also for an area of 20 m.
 // S-52 PresLib 8.5.4: a small area shows a sign of its pattern. The signs of sand
 // waves stand 32 mm by 22 mm apart, so an area of 60 px by 24 px has room for one
 // sign, and the pattern shows none in most places.
@@ -1472,6 +1468,64 @@ test "a small area shows a whole sign of its pattern in each place" {
     };
 }
 
+// S-101 draws the pattern of an obstruction (12) under the depth numbers (18), and
+// the one sign of a danger is above them (19). A sign of the pattern in a small foul
+// area is a part of the area, so it never covers a depth number.
+test "the signs of a small foul area stay under the depth numbers" {
+    tile57.portray.setQuiet(true);
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const io = testIo();
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try std.fs.path.join(a, &.{ try tmpPath(a, &tmp), "TS5FOUL0.000" });
+    try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = path, .data = try (try tile57.enc.Description.parse(a,
+        \\{"description":1,"name":"TS5FOUL0","scale":20000,"features":[
+        \\{"id":"c1","class":"M_COVR","prim":"area","geometry":[[[61.3,-32.7],[61.5,-32.7],[61.5,-32.5],[61.3,-32.5],[61.3,-32.7]]],"attrs":{"CATCOV":"1"}},
+        \\{"id":"d1","class":"DEPARE","prim":"area","geometry":[[[61.3,-32.7],[61.5,-32.7],[61.5,-32.5],[61.3,-32.5],[61.3,-32.7]]],"attrs":{"DRVAL1":"10","DRVAL2":"20"}},
+        \\{"id":"f1","class":"OBSTRN","prim":"area","geometry":[[[61.4,-32.6],[61.403,-32.6],[61.403,-32.598],[61.4,-32.598],[61.4,-32.6]]],"attrs":{"CATOBS":"7","WATLEV":"3"}},
+        \\{"id":"o1","class":"OBSTRN","prim":"point","geometry":[[61.41,-32.6]],"attrs":{"CATOBS":"1","WATLEV":"3","VALSOU":"4"}}]}
+    , null)).write(a, null) });
+    const pm = (try tile57.bake.chartBytes(path, null)) orelse return error.NoArchive;
+    defer tile57.freeBytes(pm);
+    var r = try tile57.pmtiles.Reader.init(a, pm);
+    var signs: usize = 0;
+    var dangers: usize = 0;
+    _ = try r.getCompressed(0, 0, 0); // reads the root directory
+    for (r.root) |entry| {
+        if (entry.run_length == 0) continue;
+        const at = tile57.pmtiles.tileIdToZxy(entry.tile_id).?;
+        const bytes = (try r.getTile(a, at.z, at.x, at.y)) orelse continue;
+        for (try tile57.mlt.decode(a, bytes)) |layer| {
+            if (!std.mem.startsWith(u8, layer.name, "point_symbols")) continue;
+            for (layer.features) |f| {
+                var name: []const u8 = "";
+                var class: []const u8 = "";
+                var rank: i64 = -1;
+                for (f.properties) |p| {
+                    if (std.mem.eql(u8, p.key, "symbol_name")) name = p.value.string;
+                    if (std.mem.eql(u8, p.key, "class")) class = p.value.string;
+                    if (std.mem.eql(u8, p.key, "ep")) rank = p.value.int;
+                }
+                if (!std.mem.eql(u8, class, "OBSTRN")) continue;
+                if (std.mem.startsWith(u8, name, "FOUL")) {
+                    signs += 1;
+                    try testing.expectEqual(12, rank);
+                } else {
+                    dangers += 1;
+                    try testing.expectEqual(19, rank);
+                }
+            }
+        }
+    }
+    try testing.expect(signs > 0 and dangers > 0);
+}
+
+// The finished place, not the instruction. The drawing of a sign is beside its
+// pivot by the offset of its file, so that some signs at one place do not cover
+// each other. The pivot is the middle of the drawing less this offset, and it
+// must be the center of gravity of the area, also for an area of 20 m.
 test "the pivot of a centered sign is at the center of its area in the finished picture" {
     tile57.portray.setQuiet(true);
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
