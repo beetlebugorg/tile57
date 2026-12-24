@@ -187,6 +187,12 @@ pub const Settings = struct {
     // double-count. 1.0 = a 1x framebuffer (byte-identical output).
     device_scale: f64 = 1.0,
 
+    // -- the view has north up, and it does not turn (NOT an S-52 setting). A sign beside
+    // the middle of its area then needs room only on its own side of the area. Without it,
+    // the sign must fit in each turn of the view, so it shows later. Pictures of this
+    // library have north up and do not read it.
+    north_up: bool = false,
+
     /// Is an image present beneath the chart? S-52 §10.3.4.2 gives the OVERRADAR
     /// flag precedence over display priority "when the RADAR overlay is present
     /// on the ECDIS chart display" — and ONLY then. A raster chart underneath is
@@ -268,6 +274,18 @@ pub const B = struct {
         return b.arr(&.{ b.s("coalesce"), expr, fallback });
     }
 };
+
+/// A sign beside the middle of its area shows only where it lies in the area
+/// (scene/sign_fit.zig). `fz` is the zoom from which a sign of the normal size does
+/// with north up, and `fzt` with any turn of the map: a filter cannot ask for the turn.
+/// A sign of two times the size has two times the offset, so it shows a zoom later.
+pub fn signFits(b: B, m: *const Settings, size_scale: f64) !Value {
+    const from = try b.coalesce(try b.get(if (m.north_up) "fz" else "fzt"), b.int(-99));
+    const zoom = try b.arr(&.{b.s("zoom")});
+    if (size_scale == 1) return b.arr(&.{ b.s("<="), from, zoom });
+    const later = try b.flt(std.math.log2(size_scale));
+    return b.arr(&.{ b.s("<="), try b.arr(&.{ b.s("+"), from, later }), zoom });
+}
 
 // ---- colour resolution ------------------------------------------------------
 

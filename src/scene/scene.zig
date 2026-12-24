@@ -44,6 +44,9 @@ pub const linestyle = @import("linestyle.zig");
 const replay = @import("replay.zig");
 pub const replayTile = replay.replayTile;
 
+/// The scale from which an offset sign is in its area.
+pub const sign_fit = @import("sign_fit.zig");
+
 /// Output tile encoding: classic Mapbox Vector Tile, or MapLibre Tile.
 pub const TileFormat = enum { mvt, mlt };
 const instructions = @import("s101").instructions;
@@ -670,6 +673,8 @@ pub const TileSurface = struct {
             // The warning lines have their limit in `oscl` alone. Only a scene for
             // a host has it as a SCAMIN too (replay.metaFromProps).
             .scamin = if (meta.overscale) null else meta.scamin,
+            .fit_scale = meta.fit_scale,
+            .fit_scale_turned = meta.fit_scale_turned,
             .oscl = meta.oscl,
             .class = meta.class,
             .s57 = meta.s57_json,
@@ -1016,6 +1021,9 @@ const AugmentKind = enum { area, line, point, text };
 ///    admits it — `["<=",["get","vz"],["zoom"]]` replaces the
 ///    coalesce/divide/pow clause. Latitude-corrected with the TILE's centre
 ///    latitude (finer than the style's one archive-centre latitude).
+///  - fz, fzt (f32): the same fold of `fit_scale` and `fit_scale_turned`, for a sign
+///    of the normal size. They are not in vz, as a larger sign fits later, and the
+///    style knows the size.
 ///  - oz (f32): the display zoom above which the cell is overscaled — the
 ///    same fold of the oscl denominator gate.
 ///  - mq (int 1): present on the data-quality meta feature, under either
@@ -1031,10 +1039,12 @@ const AugmentKind = enum { area, line, point, text };
 fn augmentV3(a: Allocator, feats: []mvt.Feature, kind: AugmentKind, gate_lat: f64) !void {
     for (feats) |*f| {
         var extra = std.ArrayList(mvt.Prop).empty;
-        if (propNum(f.properties, "scamin")) |sc| if (sc > 0) {
-            const vz: f32 = @floatCast(style.scaminDisplayZoom(sc, gate_lat));
-            try extra.append(a, .{ .key = "vz", .value = .{ .float = vz } });
-        };
+        for ([_][2][]const u8{ .{ "scamin", "vz" }, .{ "fit_scale", "fz" }, .{ "fit_scale_turned", "fzt" } }) |gate| {
+            const n = propNum(f.properties, gate[0]) orelse continue;
+            if (n <= 0) continue;
+            const z: f32 = @floatCast(style.scaminDisplayZoom(n, gate_lat));
+            try extra.append(a, .{ .key = gate[1], .value = .{ .float = z } });
+        }
         if (propNum(f.properties, "oscl")) |osc| if (osc > 0) {
             const oz: f32 = @floatCast(style.scaminDisplayZoom(osc, gate_lat));
             try extra.append(a, .{ .key = "oz", .value = .{ .float = oz } });
@@ -1281,6 +1291,8 @@ const Meta = struct {
     display_category: i64 = 1, // display-category rank (0 base, 1 standard, 2 other)
     vg: i64 = 0, // raw S-101 viewing-group number of the feature's primary draw (0 = none)
     scamin: ?i64 = null,
+    fit_scale: ?i64 = null,
+    fit_scale_turned: ?i64 = null,
     // The source cell's compilation scale quantized up the scamin ladder (0 =
     // unknown/omitted). Emitted on area fills + patterns only (fillArea /
     // fillPattern), NOT via appendMeta — points/lines/text don't need it.
@@ -1618,6 +1630,8 @@ fn appendMeta(a: Allocator, props: *std.ArrayList(mvt.Prop), m: Meta) !void {
     if (m.lnam.len > 0) try props.append(a, .{ .key = "LNAM", .value = .{ .string = m.lnam } });
     if (m.lnam_refs.len > 0) try props.append(a, .{ .key = "LNAM_REFS", .value = .{ .string = m.lnam_refs } });
     if (m.scamin) |sc| try props.append(a, .{ .key = "scamin", .value = .{ .int = sc } });
+    if (m.fit_scale) |n| try props.append(a, .{ .key = "fit_scale", .value = .{ .int = n } });
+    if (m.fit_scale_turned) |n| try props.append(a, .{ .key = "fit_scale_turned", .value = .{ .int = n } });
     // bnd/pts are emitted only for the style-variant passes (0/1); the common case
     // (2) is left off so the client coalesces to 2 (always shown) — keeping every
     // unvarying feature's tile footprint unchanged.
@@ -2986,7 +3000,12 @@ fn processFeatureParsed(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize,
                     const is_d12 = std.mem.eql(u8, sym.symbol, "DANGER01") or std.mem.eql(u8, sym.symbol, "DANGER02");
                     const danger_class = f.objl == 86 or f.objl == 153 or f.objl == 159;
                     const danger_depth: ?f64 = if (is_d12 and danger_class) f.attrFloat(s57.ATTR_VALSOU) else null;
-                    const meta = symbolMeta(painted(fmeta, sym.paint), sym);
+                    var meta = symbolMeta(painted(fmeta, sym.paint), sym);
+                    if (f.prim == 3) {
+                        const fit = sign_fit.fitOf(geo_parts, rp, sym.symbol, sym.rotation, sym.rot_north);
+                        meta.fit_scale = fit.north_up;
+                        meta.fit_scale_turned = fit.turned;
+                    }
                     try surf.beginFeature(&meta);
                     try surf.drawSymbol(sym.symbol, cpt, sym.rotation, SYMBOL_SCALE, sym.rot_north, .point, danger_depth);
                     try surf.endFeature();
@@ -3631,6 +3650,20 @@ pub const ViewTiles = struct {
         return null;
     }
 };
+
+/// True when a view with north up at `scale` draws the sign `name` of the feature `fi` as far
+/// as its place goes: a sign beside the middle of its area shows only when it
+/// lies in the area (sign_fit.zig). `points` has the symbols of the feature.
+pub fn signShows(a: Allocator, cell: s57.Cell, fi: usize, points: []const instructions.Point, name: []const u8, scale: render.resolve.Scale) !bool {
+    const f = cell.features[fi];
+    if (f.prim != 3 or !sign_fit.isOffset(name)) return true;
+    const sym = for (points) |p| {
+        if (std.mem.eql(u8, p.symbol, name)) break p;
+    } else return true;
+    const parts = try featureParts(a, cell, null, fi, f);
+    const pivot = featureAnchor(a, cell, f, fi, parts) orelse return true;
+    return render.resolve.signFits(sign_fit.fitOf(parts, pivot, name, sym.rotation, sym.rot_north).north_up, scale, 1);
+}
 
 /// The drawing of a new object (NEWOBJ) from its own symbol instruction (SYMINS),
 /// or null when it has none. It takes the place of the S-101 rule. The view and
@@ -4739,6 +4772,7 @@ test {
     _ = lightreach;
     _ = linestyle;
     _ = replay;
+    _ = sign_fit;
 }
 
 test "endScene v3: ls_style lines split into per-style source-layers" {
@@ -4910,6 +4944,16 @@ test "augmentV3: vz/ep/lt/mq/lsk precomputes" {
     try augmentV3(a, &dgr, .point, 0);
     try std.testing.expectEqual(@as(i64, 19), findP(dgr[0].properties, "ep").?.int);
     try std.testing.expectEqual(@as(?mvt.Value, null), findP(dgr[0].properties, "lt"));
+
+    // A sign that fits from a scale has its zoom by itself.
+    var signs = [_]mvt.Feature{.{ .geom_type = .point, .parts = &.{}, .properties = &.{
+        .{ .key = "fit_scale", .value = .{ .int = 45000 } },
+        .{ .key = "fit_scale_turned", .value = .{ .int = 22500 } },
+    } }};
+    try augmentV3(a, &signs, .point, 0);
+    try std.testing.expectEqual(want_vz, findP(signs[0].properties, "fz").?.float);
+    try std.testing.expectApproxEqAbs(want_vz + 1, findP(signs[0].properties, "fzt").?.float, 1e-4);
+    try std.testing.expectEqual(@as(?mvt.Value, null), findP(signs[0].properties, "vz"));
 
     // A line: lsk = priority*1000 - width; M_QUAL carries mq.
     var lns = [_]mvt.Feature{.{ .geom_type = .linestring, .parts = &.{}, .properties = &.{

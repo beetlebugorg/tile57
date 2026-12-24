@@ -1164,6 +1164,74 @@ test "a direction of buoyage has its arrow and its limit" {
     }
 }
 
+test "a tile says from which scale an offset sign lies in its area" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const Attr = tile57.enc.Attr;
+    var b = try tile57.enc.Builder.init(a, .{ .dsnm = "SIGN01.000", .params = .{ .cscl = 12000 } });
+    const box = struct {
+        fn at(x: f64, y: f64, w: f64, h: f64) [5]tile57.enc.Point {
+            const l = 10.002 + x * 0.001;
+            const s = 50.009 + y * 0.001;
+            return .{ .{ .lon = l, .lat = s }, .{ .lon = l + w * 0.001, .lat = s }, .{ .lon = l + w * 0.001, .lat = s + h * 0.001 }, .{ .lon = l, .lat = s + h * 0.001 }, .{ .lon = l, .lat = s } };
+        }
+    }.at;
+    const no_anchor = [_]Attr{.{ .code = try b.attributeCode("RESTRN"), .value = "1" }};
+    const low_box = box(0, 0, 8, 1);
+    const high_box = box(0, 3, 24, 6);
+    const cover = box(-1, -1, 28, 12);
+    _ = try b.area(try b.objectCode("RESARE"), &.{&low_box}, &no_anchor);
+    _ = try b.area(try b.objectCode("RESARE"), &.{&high_box}, &no_anchor);
+    _ = try b.area(try b.objectCode("M_COVR"), &.{&cover}, &.{.{ .code = try b.attributeCode("CATCOV"), .value = "1" }});
+    const io = testIo();
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try std.fs.path.join(a, &.{ try tmpPath(a, &tmp), "SIGN01.000" });
+    try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = path, .data = try b.write(a, null) });
+    const pm = (try tile57.bake.chartBytes(path, null)) orelse return error.NoArchive;
+    defer tile57.freeBytes(pm);
+    var r = try tile57.pmtiles.Reader.init(a, pm);
+    const z = 13;
+    const at = tile57.tile.lonLatToWorld(10.006, 50.013);
+    const n: f64 = 1 << z;
+    const tile = (try r.getTile(a, z, @intFromFloat(at[0] * n), @intFromFloat(at[1] * n))) orelse return error.NoTile;
+    var first: i64 = 0;
+    var last: i64 = std.math.maxInt(i64);
+    var signs: usize = 0;
+    for (try tile57.mlt.decode(a, tile)) |layer| {
+        if (!std.mem.eql(u8, layer.name, "point_symbols")) continue;
+        for (layer.features) |f| {
+            var name: []const u8 = "";
+            var fit: i64 = 0;
+            var turned: f64 = 0;
+            var fz = [2]f64{ 0, 0 };
+            for (f.properties) |p| {
+                if (std.mem.eql(u8, p.key, "symbol_name")) name = p.value.string;
+                if (std.mem.eql(u8, p.key, "fit_scale")) fit = p.value.int;
+                if (std.mem.eql(u8, p.key, "fit_scale_turned")) turned = @floatFromInt(p.value.int);
+                if (std.mem.eql(u8, p.key, "fz")) fz[0] = p.value.float;
+                if (std.mem.eql(u8, p.key, "fzt")) fz[1] = p.value.float;
+            }
+            if (!std.mem.eql(u8, name, "ACHRES51")) continue;
+            signs += 1;
+            first = @max(first, fit);
+            last = @min(last, fit);
+            // The style has the same scales as a zoom of MapLibre.
+            for (fz, [2]f64{ @floatFromInt(fit), turned }) |zoom, scale|
+                try testing.expectApproxEqRel(scale, tile57.render.resolve.Scale.at(zoom + 1, 50.013).denom, 1e-3);
+            // The sign is 11.65 mm below its pivot, and 17.12 mm from it.
+            try testing.expectApproxEqRel(11.65 / 17.12, turned / @as(f64, @floatFromInt(fit)), 0.01);
+        }
+    }
+    // Each area has a sign for each style of its boundary.
+    try testing.expectEqual(@as(usize, 4), signs);
+    // The low area is 111 m high, so its lower edge is at 55.6 m. The other one is 6
+    // times as high.
+    try testing.expectApproxEqRel(@as(f64, 55_600.0 / 11.65), @as(f64, @floatFromInt(last)), 0.03);
+    try testing.expectApproxEqRel(@as(f64, 6), @as(f64, @floatFromInt(first)) / @as(f64, @floatFromInt(last)), 0.01);
+}
+
 test "a virtual aid has the S-101 symbol of its type, and not the drawing of the chart" {
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
@@ -1299,7 +1367,9 @@ test "the pivot of a centered sign is at the center of its area in the finished 
 
         var box: SignBox = .{};
         const table: SignBox.cb.CCanvas = .{ .ctx = &box, .fill_path = SignBox.fill, .stroke_path = SignBox.stroke, .fill_pattern = SignBox.pattern, .draw_glyphs = SignBox.glyphs };
-        const settings: tile57.render.resolve.Settings = .{};
+        // In the small areas the sign has no room, so only a view with no limit of the
+        // scale draws it.
+        const settings: tile57.render.resolve.Settings = .{ .ignore_scamin = true };
         const size = 800;
         const zoom = 18;
         const out = try chart.renderView(w + side / 2, s + side / 2, zoom, size, size, .day, &settings, .callback, &table);

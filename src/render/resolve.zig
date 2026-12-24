@@ -208,6 +208,23 @@ pub const Scale = struct {
     }
 };
 
+/// True when an offset sign that lies in its area from 1:`fit_scale` on lies in it
+/// at `scale`. A sign of two times the size has two times the offset, so it fits later.
+pub fn signFits(fit_scale: ?i64, scale: Scale, size_scale: f64) bool {
+    return (Scale{ .denom = scale.denom * size_scale }).shows(fit_scale);
+}
+
+/// The scale limit of a feature for a host that culls by one number: its SCAMIN,
+/// or the scale from which its offset sign fits, the larger scale of the two. The host
+/// can turn its view with no new scene, so the sign must fit in each turn, unless the
+/// settings say that the view has north up.
+pub fn scaleLimit(meta: *const rs.FeatureMeta, m: *const Settings) ?i64 {
+    const fit_scale = (if (m.north_up) meta.fit_scale else meta.fit_scale_turned) orelse return meta.scamin;
+    const fit = @max(1, std.math.lossyCast(i64, @floor(@as(f64, @floatFromInt(fit_scale)) / m.size_scale)));
+    const own = meta.scamin orelse 0;
+    return if (own > 0) @min(own, fit) else fit;
+}
+
 /// Overscale gate (S-52 §10.1.10.2) — the AP(OVERSC01) hatch over a cell's M_COVR
 /// coverage shows only while the display is grossly overscale: denom <= oscl.
 /// `oscl` is the baked X2 gate denominator
@@ -339,6 +356,9 @@ pub fn visible(meta: *const rs.FeatureMeta, symbol_name: ?[]const u8, scale: Sca
     if (meta.overscale) {
         if (!m.show_overscale or !osclVisible(meta.oscl, scale)) return false;
     } else if (!m.ignore_scamin and !scale.shows(meta.scamin)) return false;
+    // S-52 PresLib 8.5.1: an offset sign shows only when it lies in its area. A picture
+    // of this library has north up. A host that turns its view uses scaleLimit.
+    if (!m.ignore_scamin and !signFits(meta.fit_scale, scale, m.size_scale)) return false;
     // S-52 display-variant passes (mirrors mariner.boundaryFilter /
     // pointStyleFilter): a feature portrayed twice carries bnd 1/0 (symbolized/
     // plain boundary) or pts 0/1 (paper/simplified points); show the common
@@ -850,6 +870,27 @@ test "a direction of buoyage shows, and the limits of the meta objects do not" {
             try std.testing.expectEqual(c.shows or bounds, shows);
         }
     }
+}
+
+test "an offset sign shows from its scale, and later when it is larger" {
+    const t = std.testing;
+    const meta = rs.FeatureMeta{ .class = "RESARE", .fit_scale = 30000, .fit_scale_turned = 20000 };
+    for ([_]f64{ 1, 2 }) |size| {
+        const s = Settings{ .size_scale = size, .north_up = true };
+        for ([_]f64{ 30000, 30001, 15000, 15001 }) |denom| {
+            const scale = Scale{ .denom = denom };
+            try t.expectEqual(denom * size <= 30000, visible(&meta, "ACHRES51", scale, &s));
+            // The one number for a host that culls by scale says the same.
+            try t.expectEqual(denom * size <= 30000, scale.shows(scaleLimit(&meta, &s)));
+        }
+        try t.expect(visible(&meta, "ACHRES51", .{ .denom = 90000 }, &.{ .size_scale = size, .ignore_scamin = true }));
+        // A host that can turn its view has the limit for each turn.
+        try t.expectEqual(@as(?i64, if (size == 1) 20000 else 10000), scaleLimit(&meta, &.{ .size_scale = size }));
+    }
+    // The later one of the SCAMIN and the sign counts. A SCAMIN of 0 is no limit.
+    for ([_][2]i64{ .{ 5000, 5000 }, .{ 90000, 20000 }, .{ 0, 20000 } }) |c|
+        try t.expectEqual(@as(?i64, c[1]), scaleLimit(&.{ .fit_scale = 30000, .fit_scale_turned = 20000, .scamin = c[0] }, &.{}));
+    try t.expectEqual(@as(?i64, 5000), scaleLimit(&.{ .scamin = 5000 }, &.{ .size_scale = 2 }));
 }
 
 test "the shallow water pattern follows its switch, its group, and the safety contour" {
