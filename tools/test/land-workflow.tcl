@@ -15,8 +15,8 @@
 # - a forged result, a result of an older tip, a held tip, and a tree
 #   that is not the checked tree do not land;
 # - a branch of text runs only the checks of text, a branch on main (or
-#   on an older main that did not change its files) the compile check,
-#   and the others a full run; -only picks the branches of one way;
+#   on an older main that did not change its files) the compile check and
+#   the tests of its areas, and the others a full run; -only picks the branches of one way;
 # - the branches that wait land one at a time, in order; a branch behind
 #   the newest main does not land, and its author brings it onto main;
 # - in a freeze (the branch land-freeze) only land/fix-* lands.
@@ -206,19 +206,20 @@ proc pathOf {name} {dict get [readFile $::h/[string map {/ -} $name].land] path}
 foreach b [heads] {g push -q origin --delete land/$b}
 g fetch -q --prune origin
 set h [file join $tmp h6]
-branch land/d-text [list docs/a.md "# a\n" docs/dev/b.txt "b\n"]
+branch land/d-text [list docs/a.md "# a\n" docs/dev/b.txt "b\n" changes/1-a.md "- a\n"]
 lassign [land -watch -once -handoff $h] rc out
 check "text: the way" [pathOf land/d-text] text
 check "text: its checks, with no compile" [rowsOf land/d-text] {fmt repo changes pictures check-pages}
 lassign [land -publish $h] rc out
 check "text: it lands" [list [onMain docs/a.md] [string match "*as text, with its own checks*" $out]] {1 0}
-# A branch on main: the compile and the test steps of the areas it
-# changes. An engine change (src/) runs test.
+# A branch on main: the compile and the tests of the areas it changes. The
+# symbology view draws what the engine makes, so a change in src/ runs its
+# tests too (#136).
 set h [file join $tmp h7]
 branch land/e-fast [list src/e.zig "// e\n"]
 lassign [land -watch -once -handoff $h] rc out
 check "fast: the way" [pathOf land/e-fast] fast
-check "fast: its checks" [rowsOf land/e-fast] {fmt repo changes build test}
+check "fast: its checks" [rowsOf land/e-fast] {fmt repo changes build test symbology-unit symbology}
 lassign [land -publish $h] rc out
 check "fast: it lands" [onMain src/e.zig] 1
 # A fast branch that changes symbology runs its test steps too, so a
@@ -230,6 +231,11 @@ check "fast symbology: the way" [pathOf land/f-sym] fast
 check "fast symbology: it runs the test steps" [rowsOf land/f-sym] {fmt repo changes build symbology-unit symbology}
 lassign [land -publish $h] rc out
 check "fast symbology: it lands" [onMain tools/symbology/draw.zig] 1
+set h [file join $tmp h7d]
+branch land/f-js [list bindings/js/a.mjs "// js\n"]
+lassign [land -watch -once -handoff $h] rc out
+check "fast js: its checks" [rowsOf land/f-js] {fmt repo changes build js}
+g push -q origin --delete land/f-js
 # A test step that fails on the fast path keeps the branch off main.
 set h [file join $tmp h7c]
 branch land/f-badsym [list tools/symbology/bad.zig "// bad\n"]

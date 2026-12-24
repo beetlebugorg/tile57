@@ -87,15 +87,16 @@
 # branch, and records the commit in GITDIR/tile57-land/failed, so -watch
 # does not land the same commit again.
 #
-# Each branch has one of three ways (land::pathOf), so that a change
-# whose session ran the tests does not wait for a full run:
+# Each branch has one of three ways (land::pathOf), so that a small change
+# does not wait for a full run:
 #
 # - text: its files select only the checks of text (textChecks below),
 #   such as docs, conformance pages, and changes. These checks run.
 # - fast: a branch land/NAME whose base is main, or whose files main did
-#   not change since its base, and with no deep file. The session that
-#   pushed it ran the tests, so it lands after the compile check (build)
-#   and the checks that run always.
+#   not change since its base, and with no deep file. The checks that run
+#   always run, then the compile check (build) and the tests of its areas
+#   (fastTests below). The cross builds and the web run on main after the
+#   land (Main check).
 # - full: each other branch, with the checks of its areas.
 #
 # The branches that wait land one at a time, in the order of their
@@ -132,13 +133,14 @@ namespace eval land {
     variable root [file dirname [file dirname [file normalize [info script]]]]
     variable deep {build.zig build.zig.zon .github/workflows/** tools/land.tcl}
     variable quietGlobs {
-        *.md docs/dev/** LICENSE .gitignore .github/ISSUE_TEMPLATE/**
+        *.md docs/dev/** changes/** LICENSE .gitignore .github/ISSUE_TEMPLATE/**
     }
-    # area -> {globs checks}
+    # area -> {globs checks}. The symbology view draws what the engine makes,
+    # so a change of the engine runs its tests too (#136).
     variable areas {
         engine {
             {src/** include/** shaders/** vendor/** tools/*.zig tools/*.json}
-            {test wasm go}
+            {test wasm go symbology-unit symbology}
         }
         go {
             {bindings/go/**}
@@ -191,6 +193,8 @@ namespace eval land {
     variable always {fmt repo changes}
     # The checks of a branch of text (land::pathOf): no compile.
     variable textChecks {fmt repo changes pictures check-pages}
+    # The tests that a fast branch runs, when one of its areas has them.
+    variable fastTests {test js symbology-unit symbology}
 }
 
 # The regular expression of a glob: * and ? stay in one folder, ** goes
@@ -264,19 +268,18 @@ proc land::pathOf {item main} {
 proc land::checksOf {path files all} {
     variable checks
     variable always
+    variable fastTests
     if {$path ne "fast"} {return [plan $files $all]}
-    # The fast path also runs the test steps of the areas the branch
-    # changes, so a change that compiles but breaks a test does not land
-    # unseen (#136). The cross-build and web checks wait for a full run.
+    # A change that compiles and breaks a test must not reach main (#136).
     set want [concat $always build]
-    foreach n [plan $files 0] {if {$n in {test symbology-unit symbology}} {lappend want $n}}
+    foreach n [plan $files 0] {if {$n in $fastTests} {lappend want $n}}
     lmap n [dict keys $checks] {if {$n ni $want} continue; set n}
 }
 
 # The words of a comment for the way PATH.
 proc land::pathWords {path} {
     switch $path {
-        fast {return " by the fast path: a compile check, because the session that pushed it ran the tests"}
+        fast {return " by the fast path: a compile check and the tests of its areas"}
         text {return " as text, with its own checks"}
         default {return ""}
     }
