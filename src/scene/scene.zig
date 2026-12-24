@@ -1720,12 +1720,8 @@ pub fn buildDrawnBoundary(a: Allocator, cell: *const s57.Cell) ![]?s57.DrawnBoun
     for (cell.features, 0..) |f, i| {
         if (!cell.needsDrawableBoundary(f)) continue;
         const parts = cell.drawableLineParts(a, f) catch continue;
-        const world = a.alloc([][2]f64, parts.len) catch continue;
-        for (parts, 0..) |part, pi| {
-            const wp = try a.alloc([2]f64, part.len);
-            for (part, 0..) |pt, j| wp[j] = tile.lonLatToWorld(pt.lon(), pt.lat());
-            world[pi] = wp;
-        }
+        const world = a.alloc(WPart, parts.len) catch continue;
+        for (parts, world) |part, *w| w.* = try makeWorldPart(a, part);
         out[i] = .{ .parts = parts, .world = world };
     }
     return out;
@@ -1741,20 +1737,37 @@ pub fn buildDrawnBoundary(a: Allocator, cell: *const s57.Cell) ![]?s57.DrawnBoun
 /// without projecting its points (byte-identical to clipping it to empty).
 /// `boxes` has the world bbox of each short run of the points (tile.worldBoxes),
 /// so that a tile projects only the runs that can be in it.
-pub const WPart = struct {
-    pts: [][2]f64,
-    bbox: [4]f64,
-    wbbox: [4]f64,
-    boxes: [][4]f64,
+pub const WPart = s57.WorldPart;
 
-    /// True when no point of the part, and no line between two of them, can be
-    /// in the clip box of the tile.
-    fn misses(self: WPart, z: u8, x: u32, y: u32, box: tile.Box) bool {
-        const lo = tile.worldToTile(.{ self.wbbox[0], self.wbbox[1] }, z, x, y, tile.EXTENT);
-        const hi = tile.worldToTile(.{ self.wbbox[2], self.wbbox[3] }, z, x, y, tile.EXTENT);
-        return hi.x < box.min or lo.x > box.max or hi.y < box.min or lo.y > box.max;
+/// True when no point of the part, and no line between two of them, can be in
+/// the clip box of the tile.
+fn misses(w: WPart, z: u8, x: u32, y: u32, box: tile.Box) bool {
+    const lo = tile.worldToTile(.{ w.wbbox[0], w.wbbox[1] }, z, x, y, tile.EXTENT);
+    const hi = tile.worldToTile(.{ w.wbbox[2], w.wbbox[3] }, z, x, y, tile.EXTENT);
+    return hi.x < box.min or lo.x > box.max or hi.y < box.min or lo.y > box.max;
+}
+
+fn makeWorldPart(a: Allocator, part: []const s57.LonLat) !WPart {
+    const wp = try a.alloc([2]f64, part.len);
+    var wbb = [4]f64{ 1e9, 1e9, -1e9, -1e9 };
+    for (part, wp) |pt, *w| {
+        w.* = tile.lonLatToWorld(pt.lon(), pt.lat());
+        wbb[0] = @min(wbb[0], w[0]);
+        wbb[1] = @min(wbb[1], w[1]);
+        wbb[2] = @max(wbb[2], w[0]);
+        wbb[3] = @max(wbb[3], w[1]);
     }
-};
+    return .{ .pts = wp, .bbox = geomBounds(part), .wbbox = wbb, .boxes = try tile.worldBoxes(a, wp) };
+}
+
+/// The points of a part for the clip at the box of a tile. With a cut at a
+/// finer chart before the clip (clipRunsOutsideCover), it has each point.
+fn projectPart(a: Allocator, w: WPart, z: u8, x: u32, y: u32, box: tile.Box, each_point: bool) ![]mvt.Point {
+    if (!each_point) return tile.worldToTiles(a, w.pts, w.boxes, z, x, y, tile.EXTENT, box);
+    const proj = try a.alloc(mvt.Point, w.pts.len);
+    for (w.pts, proj) |p, *q| q.* = tile.worldToTile(p, z, x, y, tile.EXTENT);
+    return proj;
+}
 
 /// The cached world coords of part `pi` of feature `fi`, whose lon/lat points
 /// are `gp`. Null when the cell has no cache, as on the live path.
@@ -1778,23 +1791,7 @@ pub fn buildGeoWorld(a: Allocator, geo: GeoParts) !GeoWorld {
         const parts = maybe_parts orelse continue;
         const wparts = a.alloc(WPart, parts.len) catch continue;
         for (parts, 0..) |part, pi| {
-            const wp = try a.alloc([2]f64, part.len);
-            var bb = [4]f64{ 1e9, 1e9, -1e9, -1e9 };
-            var wbb = [4]f64{ 1e9, 1e9, -1e9, -1e9 };
-            for (part, 0..) |pt, j| {
-                const lo = pt.lon();
-                const la = pt.lat();
-                wp[j] = tile.lonLatToWorld(lo, la);
-                bb[0] = @min(bb[0], lo);
-                bb[1] = @min(bb[1], la);
-                bb[2] = @max(bb[2], lo);
-                bb[3] = @max(bb[3], la);
-                wbb[0] = @min(wbb[0], wp[j][0]);
-                wbb[1] = @min(wbb[1], wp[j][1]);
-                wbb[2] = @max(wbb[2], wp[j][0]);
-                wbb[3] = @max(wbb[3], wp[j][1]);
-            }
-            wparts[pi] = .{ .pts = wp, .bbox = bb, .wbbox = wbb, .boxes = try tile.worldBoxes(a, wp) };
+            wparts[pi] = try makeWorldPart(a, part);
         }
         out[i] = wparts;
     }
@@ -2345,16 +2342,8 @@ fn processFeatureParsed(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize,
         if (gp.len < 2) continue;
         if (worldPart(geo_world, fi, pi, gp)) |w| {
             if (overlaps(w.bbox, tb)) any_overlap = true;
-            if (w.misses(z, x, y, box)) continue;
-            if (opts.cover_clip == null) {
-                try projected.append(a, try tile.worldToTiles(a, w.pts, w.boxes, z, x, y, tile.EXTENT, box));
-                continue;
-            }
-            // The cut at a finer chart (clipRunsOutsideCover) comes before the
-            // clip at the box, so it gets each point.
-            const proj = try a.alloc(mvt.Point, gp.len);
-            for (w.pts, 0..) |ww, i| proj[i] = tile.worldToTile(ww, z, x, y, tile.EXTENT);
-            try projected.append(a, proj);
+            if (misses(w, z, x, y, box)) continue;
+            try projected.append(a, try projectPart(a, w, z, x, y, box, opts.cover_clip != null));
         } else {
             if (overlaps(geomBounds(gp), tb)) any_overlap = true;
             const proj = try a.alloc(mvt.Point, gp.len);
@@ -2409,13 +2398,13 @@ fn processFeatureParsed(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize,
         stroke_geo = dparts;
         for (dparts, 0..) |dp, pi| {
             if (dp.len < 2) continue;
-            if (!overlaps(geomBounds(dp), tb)) continue;
-            const proj = try a.alloc(mvt.Point, dp.len);
-            if (cached) |c| {
-                for (c.world[pi], 0..) |ww, i| proj[i] = tile.worldToTile(ww, z, x, y, tile.EXTENT);
-            } else {
-                for (dp, 0..) |p2, i| proj[i] = tile.project(p2.lon(), p2.lat(), z, x, y, tile.EXTENT);
-            }
+            const world: ?WPart = if (cached) |c| c.world[pi] else null;
+            if (!overlaps(if (world) |w| w.bbox else geomBounds(dp), tb)) continue;
+            const proj = if (world) |w| try projectPart(a, w, z, x, y, box, opts.cover_clip != null) else w: {
+                const pts2 = try a.alloc(mvt.Point, dp.len);
+                for (dp, pts2) |p2, *q| q.* = tile.project(p2.lon(), p2.lat(), z, x, y, tile.EXTENT);
+                break :w pts2;
+            };
             try stroke_storage.append(a, proj);
         }
         stroke_proj = stroke_storage.items;
@@ -2579,9 +2568,12 @@ fn emitSafetyEdges(a: Allocator, cell: s57.Cell, fi: usize, base: rs.FeatureMeta
     if (cell.safety_edges.size == 0 or cell.features[fi].prim != 3) return;
     const cached: ?[]const []const s57.safety.Run = cell.safety_runs;
     for (if (cached) |c| c[fi] else try s57.safety.runs(a, cell, fi)) |run| {
-        if (!overlaps(geomBounds(run.points), tb)) continue;
-        const proj = try a.alloc(mvt.Point, run.points.len);
-        for (run.points, proj) |p, *q| q.* = tile.project(p.lon(), p.lat(), z, x, y, tile.EXTENT);
+        if (!overlaps(if (run.world) |w| w.bbox else geomBounds(run.points), tb)) continue;
+        const proj = if (run.world) |w| try projectPart(a, w, z, x, y, box, opts.cover_clip != null) else w: {
+            const pts = try a.alloc(mvt.Point, run.points.len);
+            for (run.points, pts) |p, *q| q.* = tile.project(p.lon(), p.lat(), z, x, y, tile.EXTENT);
+            break :w pts;
+        };
         var parts: []const []const mvt.Point = &.{proj};
         if (opts.cover_clip) |cc| parts = clipRunsOutsideCover(a, parts, cc);
         var meta = base;
@@ -2599,10 +2591,16 @@ fn emitSafetyEdges(a: Allocator, cell: s57.Cell, fi: usize, base: rs.FeatureMeta
 }
 
 /// The runs of each feature (Cell.safety_runs), assembled once for all tiles
-/// of a bake.
+/// of a bake, with their world coords.
 pub fn buildSafetyRuns(a: Allocator, cell: *const s57.Cell) ![]const []const s57.safety.Run {
     const out = try a.alloc([]const s57.safety.Run, cell.features.len);
-    for (out, 0..) |*o, fi| o.* = if (cell.features[fi].prim == 3) try s57.safety.runs(a, cell.*, fi) else &.{};
+    for (out, 0..) |*o, fi| {
+        o.* = &.{};
+        if (cell.features[fi].prim != 3) continue;
+        const runs = try s57.safety.runs(a, cell.*, fi);
+        for (runs) |*run| run.world = try makeWorldPart(a, run.points);
+        o.* = runs;
+    }
     return out;
 }
 
@@ -3214,8 +3212,8 @@ fn emitPickArea(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize, geo: ?G
     for (parts, 0..) |gp, pi| {
         if (gp.len < 3) continue;
         const proj = if (worldPart(geo_world, fi, pi, gp)) |w| w: {
-            if (w.misses(z, x, y, box)) continue;
-            break :w try tile.worldToTiles(a, w.pts, w.boxes, z, x, y, tile.EXTENT, box);
+            if (misses(w, z, x, y, box)) continue;
+            break :w try projectPart(a, w, z, x, y, box, false);
         } else w: {
             const pts = try a.alloc(mvt.Point, gp.len);
             for (gp, pts) |p, *q| q.* = tile.project(p.lon(), p.lat(), z, x, y, tile.EXTENT);

@@ -53,14 +53,23 @@ pub const LonLat = struct {
 /// One area feature's DRAWN boundary: the parts left after §8.6.2 masking drops the
 /// masked / data-limit / coast-coincident edges (`Cell.drawableLineParts`), together
 /// with each vertex's precomputed normalised web-mercator world coordinate parallel to
-/// `parts` (`world[i].len == parts[i].len`). The baker fills `world` once per cell
+/// `parts` (`world[i].pts.len == parts[i].len`). The baker fills `world` once per cell
 /// (scene.buildDrawnBoundary via `tile.lonLatToWorld`) so the per-tile stroke path
 /// reprojects with a linear `worldToTile` instead of the transcendental projection. The
 /// coords are opaque f64 pairs to the Cell — only the renderer interprets them; the pair
 /// is exactly what `tile.project` would recompute inline, so the cache stays byte-identical.
 pub const DrawnBoundary = struct {
     parts: [][]LonLat,
-    world: [][][2]f64,
+    world: []WorldPart,
+};
+/// The points of one line or ring in normalised web-mercator (scene.WPart): the
+/// bbox in degrees, the bbox in world coords, and the world bbox of each short
+/// run of points. Only the renderer makes and reads one.
+pub const WorldPart = struct {
+    pts: [][2]f64,
+    bbox: [4]f64,
+    wbbox: [4]f64,
+    boxes: [][4]f64,
 };
 pub const Sounding = struct {
     lon_e7: i32,
