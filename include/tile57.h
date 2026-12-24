@@ -695,7 +695,10 @@ tile57_status tile57_chart_query(tile57_chart *chart, double lon, double lat, do
  * counts them. The first direction is `bearing`, in degrees from north, and the
  * others follow clockwise around the whole circle. A distance is at most max_px,
  * and at most 64. The water is that of the depth areas and the dredged areas,
- * less the land. 0 is a point on land, or with no chart. */
+ * less the land. 0 is a point on land, or with no chart.
+ *
+ * It is for a picture, and not for navigation: an area that falls dry counts as
+ * water, and rocks, wrecks, and depths do not count. */
 tile57_status tile57_chart_water(tile57_chart *chart, double lon, double lat, double zoom,
                                  double max_px, double bearing, float *out, size_t count,
                                  tile57_error *err);
