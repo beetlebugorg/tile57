@@ -87,6 +87,74 @@ pub fn worldToTile(w: [2]f64, z: u8, tx: u32, ty: u32, extent: i32) mvt.Point {
     return .{ .x = roundI32(px), .y = roundI32(py) };
 }
 
+/// The points in one box of WorldBoxes.
+pub const BOX_POINTS = 32;
+
+/// The box [min_x, min_y, max_x, max_y] of each BOX_POINTS points of `pts`, the
+/// last box of the rest. `worldToTiles` uses them.
+pub fn worldBoxes(a: Allocator, pts: []const [2]f64) ![][4]f64 {
+    const out = try a.alloc([4]f64, std.math.divCeil(usize, pts.len, BOX_POINTS) catch unreachable);
+    for (out, 0..) |*b, i| {
+        const run = pts[i * BOX_POINTS .. @min(pts.len, (i + 1) * BOX_POINTS)];
+        b.* = .{ run[0][0], run[0][1], run[0][0], run[0][1] };
+        for (run[1..]) |p| {
+            b[0] = @min(b[0], p[0]);
+            b[1] = @min(b[1], p[1]);
+            b[2] = @max(b[2], p[0]);
+            b[3] = @max(b[3], p[1]);
+        }
+    }
+    return out;
+}
+
+/// The side of the clip box that all of a world box is beyond, or null. `above`
+/// and `below` also need the world box to be between the left and the right
+/// side: clipPolygon clips left and right first, and a run that crosses one of
+/// these sides above the box leaves a corner in the clipped ring.
+fn sideBeyond(wb: [4]f64, z: u8, tx: u32, ty: u32, extent: i32, b: Box) ?Edge {
+    // worldToTile is monotonic, so these are the exact bounds of the points.
+    const lo = worldToTile(.{ wb[0], wb[1] }, z, tx, ty, extent);
+    const hi = worldToTile(.{ wb[2], wb[3] }, z, tx, ty, extent);
+    if (hi.x < b.min) return .left;
+    if (lo.x > b.max) return .right;
+    if (lo.x < b.min or hi.x > b.max) return null;
+    if (hi.y < b.min) return .top;
+    if (lo.y > b.max) return .bottom;
+    return null;
+}
+
+/// Project the points of a line or a ring to the tile, for clipPolygon or
+/// clipLine with the box `b`. A run of points that is beyond one side of the box
+/// gives only its first and its last point: the clip drops the others, and its
+/// result is the same as with each point. `boxes` is worldBoxes(pts).
+pub fn worldToTiles(a: Allocator, pts: []const [2]f64, boxes: []const [4]f64, z: u8, tx: u32, ty: u32, extent: i32, b: Box) ![]mvt.Point {
+    var out = try std.ArrayList(mvt.Point).initCapacity(a, pts.len);
+    // The last point of a run that is not in `out` yet, and the side of the run.
+    var last: ?[2]f64 = null;
+    var side: ?Edge = null;
+    for (boxes, 0..) |wb, i| {
+        const run = pts[i * BOX_POINTS .. @min(pts.len, (i + 1) * BOX_POINTS)];
+        // At a deeper zoom, a segment from one end of a run to the other can be
+        // too long for the i32 math of the clip.
+        const s = if (z <= 18) sideBeyond(wb, z, tx, ty, extent, b) else null;
+        if (s == null or s != side) {
+            if (last) |p| out.appendAssumeCapacity(worldToTile(p, z, tx, ty, extent));
+            last = null;
+        }
+        if (s == null) {
+            for (run) |p| out.appendAssumeCapacity(worldToTile(p, z, tx, ty, extent));
+        } else if (s != side) {
+            out.appendAssumeCapacity(worldToTile(run[0], z, tx, ty, extent));
+            if (run.len > 1) last = run[run.len - 1];
+        } else {
+            last = run[run.len - 1];
+        }
+        side = s;
+    }
+    if (last) |p| out.appendAssumeCapacity(worldToTile(p, z, tx, ty, extent));
+    return out.items;
+}
+
 // Round to nearest, ties away from zero == Go math.Round (Quantize, tile.go:116).
 // A value outside i32 saturates, and NaN gives 0. The range check is one
 // predictable branch: a projected coordinate is always in range.
@@ -921,4 +989,44 @@ test "roundI32 saturates and maps NaN to 0" {
     try std.testing.expectEqual(std.math.minInt(i32), roundI32(-1e12));
     try std.testing.expectEqual(std.math.maxInt(i32), roundI32(std.math.inf(f64)));
     try std.testing.expectEqual(@as(i32, 0), roundI32(std.math.nan(f64)));
+}
+
+test "worldToTiles: the clip gives the same as with each point" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    var prng = std.Random.DefaultPrng.init(57);
+    const rnd = prng.random();
+    const box = Box.default(EXTENT, BUFFER);
+    var dropped: usize = 0;
+    var kept: usize = 0;
+    for (0..3000) |round| {
+        _ = arena.reset(.retain_capacity);
+        const a = arena.allocator();
+        // A walk in steps of a part of a tile, that crosses the tile, its
+        // corners, and its sides from each direction.
+        const pts = try a.alloc([2]f64, rnd.intRangeAtMost(usize, 1, 600));
+        const z: u8 = 14;
+        const size = 1.0 / @as(f64, 1 << 14);
+        const step = size * ([_]f64{ 0.01, 0.1, 0.5, 2.0 })[round % 4];
+        var p = [2]f64{ 0.3 + size * (rnd.float(f64) * 4 - 2), 0.4 + size * (rnd.float(f64) * 4 - 2) };
+        var dir = rnd.float(f64) * std.math.tau;
+        for (pts) |*q| {
+            q.* = p;
+            dir += rnd.float(f64) - 0.5;
+            p[0] += step * @cos(dir);
+            p[1] += step * @sin(dir);
+        }
+        const at: [2]u32 = .{ @intFromFloat(0.3 / size), @intFromFloat(0.4 / size) };
+        const full = try a.alloc(mvt.Point, pts.len);
+        for (pts, full) |w, *q| q.* = worldToTile(w, z, at[0], at[1], EXTENT);
+        const few = try worldToTiles(a, pts, try worldBoxes(a, pts), z, at[0], at[1], EXTENT, box);
+        dropped += full.len - few.len;
+        try std.testing.expectEqualSlices(mvt.Point, try clipPolygon(a, full, box), try clipPolygon(a, few, box));
+        const want = try clipLine(a, full, box);
+        const got = try clipLine(a, few, box);
+        kept += want.len;
+        try std.testing.expectEqual(want.len, got.len);
+        for (want, got) |w, g| try std.testing.expectEqualSlices(mvt.Point, w, g);
+    }
+    try std.testing.expect(dropped > 100_000 and kept > 500);
 }

@@ -1739,7 +1739,9 @@ pub fn buildDrawnBoundary(a: Allocator, cell: *const s57.Cell) ![]?s57.DrawnBoun
 /// monotonic, so projecting the world bbox corners yields the part's exact
 /// tile-coord bbox — letting processFeatureParsed skip a part that misses the clip box
 /// without projecting its points (byte-identical to clipping it to empty).
-pub const WPart = struct { pts: [][2]f64, bbox: [4]f64, wbbox: [4]f64 };
+/// `boxes` has the world bbox of each short run of the points (tile.worldBoxes),
+/// so that a tile projects only the runs that can be in it.
+pub const WPart = struct { pts: [][2]f64, bbox: [4]f64, wbbox: [4]f64, boxes: [][4]f64 };
 
 /// World coords (web-mercator [0,1]) parallel to a geo cache: each line/area
 /// point's tile-independent projection, computed ONCE per cell so the baker
@@ -1771,7 +1773,7 @@ pub fn buildGeoWorld(a: Allocator, geo: GeoParts) !GeoWorld {
                 wbb[2] = @max(wbb[2], wp[j][0]);
                 wbb[3] = @max(wbb[3], wp[j][1]);
             }
-            wparts[pi] = .{ .pts = wp, .bbox = bb, .wbbox = wbb };
+            wparts[pi] = .{ .pts = wp, .bbox = bb, .wbbox = wbb, .boxes = try tile.worldBoxes(a, wp) };
         }
         out[i] = wparts;
     }
@@ -2327,6 +2329,12 @@ fn processFeatureParsed(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize,
             const lo = tile.worldToTile(.{ w.wbbox[0], w.wbbox[1] }, z, x, y, tile.EXTENT);
             const hi = tile.worldToTile(.{ w.wbbox[2], w.wbbox[3] }, z, x, y, tile.EXTENT);
             if (hi.x < box.min or lo.x > box.max or hi.y < box.min or lo.y > box.max) continue;
+            if (opts.cover_clip == null) {
+                try projected.append(a, try tile.worldToTiles(a, w.pts, w.boxes, z, x, y, tile.EXTENT, box));
+                continue;
+            }
+            // The cut at a finer chart (clipRunsOutsideCover) comes before the
+            // clip at the box, so it gets each point.
             const proj = try a.alloc(mvt.Point, gp.len);
             for (w.pts, 0..) |ww, i| proj[i] = tile.worldToTile(ww, z, x, y, tile.EXTENT);
             try projected.append(a, proj);
