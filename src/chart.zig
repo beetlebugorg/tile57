@@ -612,10 +612,10 @@ fn buildCellBackend(files: source.Files, dir: []const u8) !CellBackend {
     // Assemble geometry + its projection + per-feature bboxes ONCE (the baker's
     // per-cell caches) so live per-view rendering reuses them across the view's tiles
     // instead of re-assembling + re-projecting + re-processing every feature per tile.
-    if (scene.buildGeoCache(pa.allocator(), &cb.cell)) |g| {
+    if (scene.buildGeoCache(pa.allocator(), gpa, &cb.cell)) |g| {
         cb.geo = g;
         cb.geo_world = scene.buildGeoWorld(pa.allocator(), g) catch null;
-        cb.feat_bbox = scene.buildFeatBBox(pa.allocator(), &cb.cell, g) catch null;
+        cb.feat_bbox = scene.buildFeatBBox(pa.allocator(), gpa, &cb.cell, g) catch null;
     } else |_| {}
     return cb;
 }
@@ -4469,7 +4469,7 @@ const BakeWork = struct {
             // reprojection AND lets buildLabelCache assemble each feature's parts to populate
             // the label-point cache. Skipping it left the pole-of-inaccessibility (polylabel)
             // search running per tile on huge coarse cells (US1GC09M: minutes).
-            geo = scene.buildGeoCache(p.allocator(), &cell) catch null;
+            geo = scene.buildGeoCache(p.allocator(), gpa, &cell) catch null;
             // The world-coordinate cache is what actually cheapens the reprojection above:
             // lon/lat -> web-mercator costs a tan + cos + log per point, and a feature's
             // points are re-projected into every tile at every zoom it touches. World
@@ -4480,17 +4480,17 @@ const BakeWork = struct {
             // Per-feature lon/lat bbox — the per-tile spatial cull in appendCellFeatures.
             // Without it every feature in the cell is walked (and its portrayal parsed)
             // for every tile, even the ones it lies nowhere near.
-            feat_bbox = scene.buildFeatBBox(p.allocator(), &cell, geo) catch null;
+            feat_bbox = scene.buildFeatBBox(p.allocator(), gpa, &cell, geo) catch null;
             // Per-feature label-point (polylabel) cache — tile-invariant, so compute it ONCE
             // per cell (only for Text/centred-symbol features) instead of re-running the search
             // for every tile a feature touches; the arena outlives the call via c.arenas.
-            cell.label_cache = scene.buildLabelCache(p.allocator(), &cell, geo, portrayal) catch null;
+            cell.label_cache = scene.buildLabelCache(p.allocator(), gpa, &cell, geo, portrayal) catch null;
             // Per-feature drawn-boundary cache (masked/coast-clipped area boundaries):
             // assemble the drawableLineParts subset + precompute its world coords ONCE, so
             // the per-tile stroke reprojects with a linear map instead of the transcendental
             // projection on every tile the area spans — the last per-tile projection hotspot
             // on Inland-ENC river cells (long shared coast boundaries).
-            cell.drawn_boundary = scene.buildDrawnBoundary(p.allocator(), &cell) catch null;
+            cell.drawn_boundary = scene.buildDrawnBoundary(p.allocator(), gpa, &cell) catch null;
             cell.safety_runs = scene.buildSafetyRuns(p.allocator(), &cell) catch null;
             parsed = scene.buildParsed(p.allocator(), &cell, portrayal, portrayal_plain, portrayal_simplified, portrayal_lights, portrayal_national, dangers) catch null;
             cell.low_accuracy = scene.buildLowAccuracy(p.allocator(), &cell) catch null;

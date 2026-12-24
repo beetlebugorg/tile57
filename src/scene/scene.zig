@@ -1595,12 +1595,27 @@ fn appendMeta(a: Allocator, props: *std.ArrayList(mvt.Prop), m: Meta) !void {
 pub const GeoParts = []const ?[][]s57.LonLat;
 
 /// Assemble every line/area feature's geometry once into `a`. Used by the baker.
-pub fn buildGeoCache(a: Allocator, cell: *const s57.Cell) !GeoParts {
+pub fn buildGeoCache(a: Allocator, scratch: Allocator, cell: *const s57.Cell) !GeoParts {
     const parts = try a.alloc(?[][]s57.LonLat, cell.features.len);
+    var tmp = std.heap.ArenaAllocator.init(scratch);
+    defer tmp.deinit();
     for (cell.features, 0..) |f, i| {
-        parts[i] = if (f.prim == 2 or f.prim == 3) (cell.geometryParts(a, f) catch null) else null;
+        parts[i] = null;
+        if (f.prim != 2 and f.prim != 3) continue;
+        const g = cell.geometryParts(tmp.allocator(), f) catch continue;
+        parts[i] = copyParts(a, g) catch null;
+        _ = tmp.reset(.retain_capacity);
     }
     return parts;
+}
+
+/// A copy of `parts` in `a`, with no more memory than the points need. The lists
+/// that assemble a line grow, and an arena keeps each smaller copy of them. So the
+/// builders of the caches assemble in an arena on `scratch`, and copy.
+fn copyParts(a: Allocator, parts: []const []const s57.LonLat) ![][]s57.LonLat {
+    const out = try a.alloc([]s57.LonLat, parts.len);
+    for (parts, out) |p, *o| o.* = try a.dupe(s57.LonLat, p);
+    return out;
 }
 
 /// Per-feature lon/lat bbox [w,s,e,n] (point/line/area), computed once per cell so
@@ -1608,9 +1623,9 @@ pub fn buildGeoCache(a: Allocator, cell: *const s57.Cell) !GeoParts {
 /// retained in `a`; line/area geometry is taken from the geo cache when present,
 /// else assembled into a transient arena reused per feature (so coarse bands that
 /// skip the geo cache don't hold assembled geometry just for bboxes).
-pub fn buildFeatBBox(a: Allocator, cell: *const s57.Cell, geo: ?GeoParts) ![]?[4]f64 {
+pub fn buildFeatBBox(a: Allocator, scratch: Allocator, cell: *const s57.Cell, geo: ?GeoParts) ![]?[4]f64 {
     const out = try a.alloc(?[4]f64, cell.features.len);
-    var tmp = std.heap.ArenaAllocator.init(a);
+    var tmp = std.heap.ArenaAllocator.init(scratch);
     defer tmp.deinit();
     for (cell.features, 0..) |f, i| {
         out[i] = null;
@@ -1671,11 +1686,11 @@ pub fn buildFeatBBox(a: Allocator, cell: *const s57.Cell, geo: ?GeoParts) ![]?[4
 /// unlabelled one, or `streams==null`) makes labelPoint fall back to a live search, so the
 /// cached point is byte-identical either way. `streams` is the per-feature base instruction
 /// stream (parallel to cell.features); null = cache nothing.
-pub fn buildLabelCache(a: Allocator, cell: *const s57.Cell, geo: ?GeoParts, streams: ?[]const ?[]const u8) ![]?s57.LonLat {
+pub fn buildLabelCache(a: Allocator, scratch: Allocator, cell: *const s57.Cell, geo: ?GeoParts, streams: ?[]const ?[]const u8) ![]?s57.LonLat {
     const out = try a.alloc(?s57.LonLat, cell.features.len);
     @memset(out, null);
     const ss = streams orelse return out;
-    var tmp = std.heap.ArenaAllocator.init(a);
+    var tmp = std.heap.ArenaAllocator.init(scratch);
     defer tmp.deinit();
     for (cell.features, 0..) |f, i| {
         if (f.prim != 2 and f.prim != 3) continue;
@@ -1717,12 +1732,15 @@ pub fn buildLabelCache(a: Allocator, cell: *const s57.Cell, geo: ?GeoParts, stre
 /// routes through drawableLineParts — ANY prim whose `needsDrawableBoundary` holds, not
 /// areas only: a LINE (prim 2) with MASK/USAG edge flags takes the same drawn-subset path
 /// and was the bulk of the uncached per-tile projection on Inland-ENC cells.
-pub fn buildDrawnBoundary(a: Allocator, cell: *const s57.Cell) ![]?s57.DrawnBoundary {
+pub fn buildDrawnBoundary(a: Allocator, scratch: Allocator, cell: *const s57.Cell) ![]?s57.DrawnBoundary {
     const out = try a.alloc(?s57.DrawnBoundary, cell.features.len);
     @memset(out, null);
+    var tmp = std.heap.ArenaAllocator.init(scratch);
+    defer tmp.deinit();
     for (cell.features, 0..) |f, i| {
         if (!cell.needsDrawableBoundary(f)) continue;
-        const parts = cell.drawableLineParts(a, f) catch continue;
+        defer _ = tmp.reset(.retain_capacity);
+        const parts = copyParts(a, cell.drawableLineParts(tmp.allocator(), f) catch continue) catch continue;
         const world = a.alloc(WPart, parts.len) catch continue;
         for (parts, world) |part, *w| w.* = try makeWorldPart(a, part);
         out[i] = .{ .parts = parts, .world = world };
