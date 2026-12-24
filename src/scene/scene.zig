@@ -39,6 +39,8 @@ pub const LIGHT_AUG_REACH_TILES = lightreach.LIGHT_AUG_REACH_TILES;
 // Complex-linestyle tessellation + registry (scene/linestyle.zig). Exposed so
 // chart + bundle register and look up styles through `scene.linestyle`.
 pub const linestyle = @import("linestyle.zig");
+/// The signs of an area that is too small for its pattern, and their registry.
+pub const areasigns = @import("areasigns.zig");
 
 // Baked-tile replay (scene/replay.zig): a decoded tile -> Surface draw calls.
 const replay = @import("replay.zig");
@@ -500,6 +502,12 @@ pub fn subBandFloor(cscl: i32) u8 {
     return band.bandZooms(band.bandOf(cscl)).min;
 }
 
+/// The deepest zoom of the band of a cell. A view past it makes its tiles larger.
+fn bandCeil(cscl: i32) u8 {
+    const band = @import("tiles").band;
+    return band.bandZooms(band.bandOf(cscl)).max;
+}
+
 /// The generalization a cell of compilation scale `cscl` gets at zoom `z`.
 /// Inside the cell's band window nothing changes — those tiles stay byte-for-byte
 /// what the baker has always produced. Below it the geometry is being stretched
@@ -711,7 +719,7 @@ pub const TileSurface = struct {
         const s = sp(ctx);
         var props = std.ArrayList(mvt.Prop).empty;
         try appendMeta(s.a, &props, s.cur);
-        try s.pick_areas.append(s.a, .{ .geom_type = .polygon, .parts = rings, .properties = props.items });
+        try s.pick_areas.append(s.a, .{ .geom_type = .polygon, .parts = try s.keep(rings), .properties = props.items });
     }
 
     fn drawFigure(ctx: *anyopaque, fig: *const rs.Figure, at: rs.TilePoint) rs.Error!void {
@@ -2829,7 +2837,15 @@ fn processFeatureParsed(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize,
             };
             if (has_area and !opts.suppress_patterns) try surf.shallowPattern(&fmeta, dr, rparts);
             if (has_area and !opts.suppress_patterns) for (p.patterns, 0..) |pat, i| {
-                try surf.beginFeature(&painted(fmeta, if (i < p.pattern_paints.len) p.pattern_paints[i] else null));
+                const pmeta = painted(fmeta, if (i < p.pattern_paints.len) p.pattern_paints[i] else null);
+                if (try emitAreaSigns(la, z >= bandCeil(cell.params.cscl), fi, geo_parts, geo_world, pat, &pmeta, z, x, y, opts, surf)) {
+                    // A tap answers in the whole area, as it does for a pattern.
+                    try surf.beginFeature(&pmeta);
+                    try surf.pickArea(rparts);
+                    try surf.endFeature();
+                    continue;
+                }
+                try surf.beginFeature(&pmeta);
                 try surf.fillPattern(pat, rparts);
                 try surf.endFeature();
             };
@@ -3677,6 +3693,40 @@ fn emitCentredSymbol(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize, ge
     try surf.beginFeature(&fmeta);
     try surf.drawSymbol(symbol, pt, 0, SYMBOL_SCALE, false, .point, null);
     try surf.endFeature();
+}
+
+/// Draws the signs of an area that is too small for its pattern (areasigns.zig).
+/// Each sign is in the tile that has its place. False when the area takes the
+/// pattern, and then it draws nothing.
+fn emitAreaSigns(a: Allocator, last: bool, fi: usize, geo_parts: [][]s57.LonLat, geo_world: ?GeoWorld, pattern: []const u8, meta: *const rs.FeatureMeta, z: u8, x: u32, y: u32, opts: CellOpts, surf: rs.Surface) !bool {
+    const info = areasigns.lookup(pattern) orelse return false;
+    const px = areasigns.TILE_PX * @exp2(@as(f64, @floatFromInt(z)));
+    // The box of a part is in the cache, so a large area costs nothing.
+    for (geo_parts, 0..) |gp, pi| if (worldPart(geo_world, fi, pi, gp)) |w| {
+        const b = w.wbbox;
+        if (@max(b[2] - b[0], b[3] - b[1]) * px > areasigns.MAX_PX) return false;
+    };
+    var rings: std.ArrayList([]const areasigns.Point) = .empty;
+    for (geo_parts, 0..) |gp, pi| {
+        if (gp.len < 3) continue;
+        const ring = try a.alloc(areasigns.Point, gp.len);
+        const world = worldPart(geo_world, fi, pi, gp);
+        for (gp, ring, 0..) |p, *q, i| {
+            const w = if (world) |wp| wp.pts[i] else tile.lonLatToWorld(p.lon(), p.lat());
+            q.* = .{ .x = w[0] * px, .y = w[1] * px };
+        }
+        try rings.append(a, ring);
+    }
+    const signs = try areasigns.place(a, rings.items, info, last) orelse return false;
+    for (signs) |p| {
+        const pt = tile.quantizeF(tile.worldToTileF(.{ p.x / px, p.y / px }, z, x, y, tile.EXTENT));
+        if (pt.x < 0 or pt.x >= tile.EXTENT or pt.y < 0 or pt.y >= tile.EXTENT) continue;
+        if (opts.cover_clip) |cc| if (pointInMvtRings(cc, pt.x, pt.y)) continue;
+        try surf.beginFeature(meta);
+        try surf.drawSymbol(info.symbol, pt, 0, SYMBOL_SCALE, false, .point, null);
+        try surf.endFeature();
+    }
+    return true;
 }
 
 /// The rings a cursor pick needs from an area the chart does not fill. The pick
@@ -4726,6 +4776,7 @@ test {
     _ = symins;
     _ = lightreach;
     _ = linestyle;
+    _ = areasigns;
     _ = replay;
 }
 
