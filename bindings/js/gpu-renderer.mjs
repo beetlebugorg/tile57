@@ -203,9 +203,11 @@ export const worldToLonLat = (x, y) => [
   (180 / Math.PI) * Math.atan(Math.sinh(Math.PI * (1 - 2 * y))),
 ];
 
-// The engine's zoom -> 1:N convention (render/resolve.zig DENOM_Z0), the value
-// the shaders test against per-vertex SCAMIN.
-export const scaleDenom = (zoom) => 279541132 / 2 ** zoom;
+// The scale 1:N of a view at a zoom and a latitude, as in render/resolve.zig
+// (Scale.at): a tile of 256 px, and a pixel of 0.2645 mm. The shaders test it
+// against the SCAMIN of each vertex.
+export const scaleDenom = (zoom, lat) =>
+  (2 * 78271.516964020485 * Math.cos((lat * Math.PI) / 180)) / 0.0002645 / 2 ** zoom;
 
 async function texFromPng(device, png) {
   const bmp = await createImageBitmap(new Blob([png], { type: "image/png" }));
@@ -438,7 +440,7 @@ export class GpuRenderer {
       ]);
       f[16] = 2 / w; f[17] = -2 / h;         // px_to_clip
       f[18] = this.pixelRatio;               // size_scale
-      f[19] = scaleDenom(cam.zoom);          // current_scale
+      f[19] = scaleDenom(cam.zoom, cam.lat);          // current_scale
       u[20] = 7 | d.catMaskOr;               // cat_mask
       f[21] = wrapX;                         // wrap_x
       f[22] = rs; f[23] = rc;                // rot_sin, rot_cos

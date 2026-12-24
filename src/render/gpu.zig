@@ -411,6 +411,10 @@ const Geom = union(enum) {
 /// UVs, wound 0,1,2,0,2,3.
 const SpriteQuad = struct { corners: [4][2]f32, uv: [4][2]f32 };
 
+/// The stretch of a tile in a view: tile.viewTilePx goes from 512 to 1024 px, and
+/// one scene of a tile serves all of it, so this is the middle.
+pub const VIEW_STRETCH: f64 = 2 * @sqrt(2.0);
+
 pub const GpuSurface = struct {
     a: Allocator,
     colors: *const resolve.Colors,
@@ -423,6 +427,15 @@ pub const GpuSurface = struct {
     tile_scale: f64 = 1.0,
     tile_ox: f64 = 0,
     tile_oy: f64 = 0,
+    /// How many times wider than 256 px a view draws the tile. The lengths along a
+    /// line, and the space between labels, are true at this width.
+    stretch: f64 = 1,
+    /// The scale of that width at the middle of the tile (setTile).
+    middle: resolve.Scale = .all,
+    /// The finest scale at which a view can use the tile: half a zoom for the tile,
+    /// and half a zoom while a host keeps the scene. The objects past it stay out.
+    /// The host hides the others by the `scamin` of each vertex.
+    finest: resolve.Scale = .all,
 
     ops: std.ArrayList(Op) = .empty,
     cur: rs.FeatureMeta = .{},
@@ -525,6 +538,10 @@ pub const GpuSurface = struct {
     /// paint order, range packing and above all the label pool span the whole
     /// view — a per-tile pool would let a name collide with itself across a seam.
     pub fn setTile(self: *GpuSurface, z: u8, x: u32, y: u32) void {
+        const b = tile.tileBoundsLonLat(z, x, y);
+        const zoom = @as(f64, @floatFromInt(z)) + @log2(self.stretch);
+        self.middle = .at(zoom, (b[1] + b[3]) / 2);
+        self.finest = .at(zoom + 1, @max(@abs(b[1]), @abs(b[3])));
         const n = std.math.exp2(@as(f64, @floatFromInt(z)));
         self.tile_scale = 1.0 / (n * @as(f64, @floatFromInt(tile.EXTENT)));
         self.tile_ox = @as(f64, @floatFromInt(x)) / n;
@@ -568,7 +585,8 @@ pub const GpuSurface = struct {
     /// complex-linestyle periods display-scaled and a HiDPI host gets both wider
     /// spacing and bigger bricks.
     fn sizeScale(ctx: *anyopaque) f64 {
-        return sp(ctx).refDev();
+        const self = sp(ctx);
+        return self.refDev() / self.stretch;
     }
 
     fn rgba(self: *const GpuSurface, token: rs.ColorToken) [4]u8 {
@@ -621,7 +639,7 @@ pub const GpuSurface = struct {
 
     fn fillArea(ctx: *anyopaque, token: rs.ColorToken, rings: []const []const rs.TilePoint, depth: ?rs.DepthRange) rs.Error!void {
         const self = sp(ctx);
-        if (!resolve.visible(&self.cur, "", self.zoom, self.settings)) return;
+        if (!resolve.visible(&self.cur, "", self.finest, self.settings)) return;
         // Chart over picture: the water and land fills are what hide the raster
         // chart beneath, so they drop out. Everything else this feature draws —
         // its contours, symbols, soundings, text — arrives through the other
@@ -658,7 +676,11 @@ pub const GpuSurface = struct {
     fn fillPattern(ctx: *anyopaque, name: rs.SymbolName, rings: []const []const rs.TilePoint) rs.Error!void {
         const self = sp(ctx);
         const store = self.store orelse return;
-        if (!resolve.visible(&self.cur, name, self.zoom, self.settings)) return;
+        if (!resolve.visible(&self.cur, name, self.finest, self.settings)) return;
+        // The host hides the overscale hatch by its SCAMIN. Where it does not, the
+        // tile decides.
+        const by_host = self.cur.scamin != null and !self.settings.ignore_scamin;
+        if (self.cur.overscale and !by_host and !resolve.osclVisible(self.cur.oscl, self.middle)) return;
         // Same density the pixel path rasterizes at, so a pattern repeats at the
         // same on-screen period on every surface.
         const ppm: f32 = @floatCast(sndfrm.SYMBOL_SCALE * 100.0 * self.refDev());
@@ -686,7 +708,7 @@ pub const GpuSurface = struct {
 
     fn strokeLine(ctx: *anyopaque, token: rs.ColorToken, width_px: f64, dash: rs.Dash, lines: []const []const rs.TilePoint, valdco: ?f64) rs.Error!void {
         const self = sp(ctx);
-        if (!resolve.visible(&self.cur, "", self.zoom, self.settings)) return;
+        if (!resolve.visible(&self.cur, "", self.finest, self.settings)) return;
         // THE safety contour (S-52 §10.5.5): the depth contour matching the
         // effective safety value draws bold and solid — the boundary between
         // safe and unsafe water must be unmistakable, and it must be the SAME
@@ -714,7 +736,7 @@ pub const GpuSurface = struct {
     /// with the chart, on the layer of the lines.
     fn drawFigure(ctx: *anyopaque, fig: *const rs.Figure, at: rs.TilePoint) rs.Error!void {
         const self = sp(ctx);
-        if (!resolve.visible(&self.cur, "", self.zoom, self.settings)) return;
+        if (!resolve.visible(&self.cur, "", self.finest, self.settings)) return;
         const x = self.tile_ox / self.tile_scale + @as(f64, @floatFromInt(at.x));
         const y = self.tile_oy / self.tile_scale + @as(f64, @floatFromInt(at.y));
         if (!try self.figures.first(self.a, fig, &self.cur, x, y)) return;
@@ -725,10 +747,10 @@ pub const GpuSurface = struct {
 
     /// The marks of a dashed line as lines of their own: the host draws plain
     /// triangles, so the scene has the gaps. The lengths are true at the zoom of
-    /// the tile, where the host draws it 256 px wide, as for the complex line
+    /// the tile, where a view draws it `stretch` times 256 px wide, as for the complex line
     /// styles (scene/linestyle.zig).
     fn dashRuns(self: *GpuSurface, lines: []const []const rs.TilePoint, pattern: [2]f64) ![]const []const rs.TilePoint {
-        const units = sndfrm.PX_PER_MM * self.refDev() * @as(f64, @floatFromInt(tile.EXTENT)) / 256.0;
+        const units = sndfrm.PX_PER_MM * self.refDev() * @as(f64, @floatFromInt(tile.EXTENT)) / (256.0 * self.stretch);
         const on = pattern[0] * units;
         const period = on + pattern[1] * units;
         if (!(on >= 1) or !(period < std.math.inf(f64))) return lines;
@@ -931,7 +953,7 @@ pub const GpuSurface = struct {
     fn drawSymbol(ctx: *anyopaque, name: rs.SymbolName, at: rs.TilePoint, rot_deg: f64, scale: f64, rot_north: bool, _: rs.SymbolPlacement, danger_depth: ?f64) rs.Error!void {
         const self = sp(ctx);
         const store = self.store orelse return;
-        if (!resolve.visible(&self.cur, name, self.zoom, self.settings)) return;
+        if (!resolve.visible(&self.cur, name, self.finest, self.settings)) return;
         if (!resolve.markVisible(name, self.settings)) return;
         var eff = name;
         if (danger_depth) |dd| {
@@ -944,7 +966,7 @@ pub const GpuSurface = struct {
     fn drawSounding(ctx: *anyopaque, depth_m: f64, swept: bool, low_acc: bool, at: rs.TilePoint) rs.Error!void {
         const self = sp(ctx);
         const store = self.store orelse return;
-        if (!resolve.visible(&self.cur, null, self.zoom, self.settings)) return;
+        if (!resolve.visible(&self.cur, null, self.finest, self.settings)) return;
         // Bold/faint split at the mariner's LIVE safety depth (metres), value in
         // the mariner's unit — the same composition the pixel and vector paths
         // run, from the one shared SNDFRM routine.
@@ -981,7 +1003,7 @@ pub const GpuSurface = struct {
     fn drawContourLabel(ctx: *anyopaque, valdco_m: f64, at: rs.TilePoint) rs.Error!void {
         const self = sp(ctx);
         const store = self.store orelse return;
-        if (!resolve.visible(&self.cur, null, self.zoom, self.settings)) return;
+        if (!resolve.visible(&self.cur, null, self.finest, self.settings)) return;
         const feet = self.settings.depth_unit == .feet;
         const shown = if (feet) valdco_m * sndfrm.M_TO_FT else valdco_m;
         const list = try sndfrm.safconSyms(self.a, shown, feet);
@@ -1113,7 +1135,7 @@ pub const GpuSurface = struct {
     fn drawText(ctx: *anyopaque, readable: []const u8, style: *const rs.TextStyle, at: rs.TilePoint) rs.Error!void {
         const self = sp(ctx);
         const text = rs.labelText(readable, style, "", self.settings.official_text);
-        if (!resolve.visible(&self.cur, null, self.zoom, self.settings)) return;
+        if (!resolve.visible(&self.cur, null, self.finest, self.settings)) return;
         if (!resolve.textGroupVisible(style.group, self.settings)) return;
         if (self.fnt == null) return;
         // Pick the per-face SDF atlas + its matching face: bold place names sample
@@ -1343,7 +1365,7 @@ pub const GpuSurface = struct {
     /// measures collisions and repeat distances in.
     fn screenPx(self: *const GpuSurface, at: rs.TilePoint) [2]f64 {
         const w = self.worldOf(at);
-        const s = 256.0 * std.math.exp2(self.zoom);
+        const s = 256.0 * self.stretch * std.math.exp2(self.zoom);
         return .{ @as(f64, w[0]) * s, @as(f64, w[1]) * s };
     }
 
@@ -1766,7 +1788,7 @@ pub fn assemble(arena: Allocator, scratch: Allocator, scenes: []const Scene) !Sc
 /// live view zoom (its geometry is already shaped), rank the pool, emit. No
 /// re-shaping — that happened once, per tile, and was cached. `scratch` holds the
 /// pool; the result lives in `arena`.
-pub fn assembleLabels(arena: Allocator, scratch: Allocator, cands: []const LabelCandidate, view_zoom: f64, ignore_scamin: bool) !Scene {
+pub fn assembleLabels(arena: Allocator, scratch: Allocator, cands: []const LabelCandidate, view_zoom: f64, view_lat: f64, ignore_scamin: bool) !Scene {
     var pool = dc.Pool{};
     defer pool.deinit(scratch);
     // Fill-down symbols pool separately: symbols compete only with symbols
@@ -1774,16 +1796,17 @@ pub fn assembleLabels(arena: Allocator, scratch: Allocator, cands: []const Label
     var spool = dc.Pool{};
     defer spool.deinit(scratch);
     const s: f64 = 256.0 * std.math.exp2(view_zoom);
+    const scale = resolve.Scale.at(view_zoom, view_lat);
 
     var ids = std.ArrayList(usize).empty;
     defer ids.deinit(scratch);
     var sids = std.ArrayList(usize).empty;
     defer sids.deinit(scratch);
     for (cands, 0..) |c, i| {
-        // SCAMIN at the view zoom — base category (0) is never hidden (S-52).
+        // SCAMIN at the scale of the view — base category (0) is never hidden (S-52).
         if (!ignore_scamin and c.disp_cat != 0 and c.scamin > 0 and
             // Saturating: the SCAMIN comes from the tile.
-            !resolve.scaminVisible(numcast.satInt(i64, c.scamin), view_zoom)) continue;
+            !scale.shows(numcast.satInt(i64, c.scamin))) continue;
         // A contour value whose visible piece is too short to carry a legible run
         // at this zoom drops before the pool ranks it (mirrors the vector path).
         if (c.gate_world_len > 0 and @as(f64, c.gate_world_len) * s < LEGIBLE_PX) continue;
@@ -1880,7 +1903,7 @@ test "assembleLabels: fill-down symbols pool by priority; isolated and text unto
         mk.sym(0.9, 2),
         .{ .quads = &mk.q, .ax = 0.5, .ay = 0.5, .bx0 = -8, .by0 = -8, .bx1 = 8, .by1 = 8, .scamin = 0, .disp_cat = 1, .color = .{ 255, 255, 255, 255 }, .group = 10, .paint_key = 2, .cls = "T", .text = "name" },
     };
-    const scene = try assembleLabels(a, a, &cands, 4.0, false);
+    const scene = try assembleLabels(a, a, &cands, 4.0, 0, false);
     // priority-8 symbol + isolated symbol + the text label = 3 quads; the
     // priority-2 twin lost its space.
     try testing.expectEqual(@as(usize, 3), scene.quads.len);
@@ -2558,7 +2581,7 @@ const TextFixture = struct {
     /// The decluttered label scene at the fixture's zoom (the labels-only path).
     fn labelScene(self: *TextFixture, a: Allocator) !Scene {
         const cands = try self.gs.takeCandidates(a);
-        return assembleLabels(a, a, cands, 4.0, false);
+        return assembleLabels(a, a, cands, 4.0, 0, false);
     }
     /// Geometry + decluttered labels assembled, as renderGpuScene does per view.
     fn full(self: *TextFixture, a: Allocator) !Scene {
@@ -2818,4 +2841,55 @@ test "gpu: the C scene structs match their tile57.h layout" {
     try testing.expectEqual(@as(u8, 4), @backingInt(Kind.sounding));
     try testing.expectEqual(@as(u8, 5), @backingInt(Kind.text));
     try testing.expectEqual(@as(u32, 0xFFFF_FFFF), NO_PATTERN);
+}
+
+test "a tile keeps each object that a view of it can show, and no hatch before its scale (#136)" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var colors = try resolve.Colors.init(a, "");
+    const settings = resolve.Settings{};
+    const ring = [_]rs.TilePoint{ .{ .x = 0, .y = 0 }, .{ .x = 900, .y = 0 }, .{ .x = 900, .y = 900 } };
+    // Rows of zoom 12 at 60 and 70 degrees north, and at 60 degrees south.
+    for ([_]struct { y: u32, lat: f64 }{ .{ .y = 1189, .lat = 60 }, .{ .y = 916, .lat = 70 }, .{ .y = 2906, .lat = -60 } }) |row| {
+        const scale = resolve.Scale.at(12, row.lat).denom;
+        // The limit as a part of the scale of the tile. A view of the tile goes to
+        // half its scale number, so a SCAMIN below that is for deeper tiles.
+        const Case = struct { part: f64, object: bool, hatch: bool };
+        for ([_]Case{
+            .{ .part = 1.05, .object = true, .hatch = true },
+            .{ .part = 0.95, .object = true, .hatch = false },
+            .{ .part = 0.55, .object = true, .hatch = false },
+            .{ .part = 0.45, .object = false, .hatch = false },
+        }) |c| {
+            errdefer std.debug.print("at {d}, part {d}\n", .{ row.lat, c.part });
+            const limit: i64 = @intFromFloat(scale * c.part);
+            var fake = FakeStore.make();
+            var gs = try testSurface(a, &colors, &settings);
+            defer gs.deinit();
+            gs.store = .{ .ptr = &fake, .vtable = &FakeStore.vt };
+            gs.setTile(12, 2000, row.y);
+            const surf = gs.asSurface();
+            try surf.beginFeature(&.{ .class = "LNDARE", .scamin = limit });
+            try surf.fillArea("LANDA", &.{&ring}, null);
+            try surf.endFeature();
+            try testing.expectEqual(@as(usize, @intFromBool(c.object)), gs.ops.items.len);
+            try surf.beginFeature(&.{ .display_category = 0, .overscale = true, .oscl = limit });
+            try surf.fillPattern("OVERSC01", &.{&ring});
+            try surf.endFeature();
+            try testing.expectEqual(@as(usize, @intFromBool(c.hatch)), gs.ops.items.len - @intFromBool(c.object));
+            // With a SCAMIN the host hides the hatch, and the tile keeps it as an object.
+            // Under ignore_scamin the host hides nothing, and the tile decides again.
+            for ([_]bool{ false, true }) |ignore| {
+                const live = resolve.Settings{ .ignore_scamin = ignore };
+                gs.settings = &live;
+                const before = gs.ops.items.len;
+                try surf.beginFeature(&.{ .display_category = 0, .overscale = true, .oscl = limit, .scamin = limit });
+                try surf.fillPattern("OVERSC01", &.{&ring});
+                try surf.endFeature();
+                try testing.expectEqual(@as(usize, @intFromBool(if (ignore) c.hatch else c.object)), gs.ops.items.len - before);
+            }
+            gs.settings = &settings;
+        }
+    }
 }

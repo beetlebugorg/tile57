@@ -95,7 +95,7 @@ test "a picture draws a light figure at its size, at each zoom and symbol size" 
             const settings = render.resolve.Settings{ .size_scale = size, .display_other = true };
             // A view between two zooms, and one past the deepest tiles of a chart.
             const px: f32 = @floatCast(256 * @exp2(view[0] - Z));
-            var ps = render.pixel.PixelSurface.initView(a, &colors, .day, &settings, view[0], 512, 512, px, tiles.tile.EXTENT);
+            var ps = render.pixel.PixelSurface.initView(a, &colors, .day, &settings, view[0], 0, 512, 512, px, tiles.tile.EXTENT);
             ps.zoom_stretch = @exp2(view[0] - Z);
             ps.setStretch(@floatCast(view[1]));
             const px_per_tile = px * @as(f32, @floatCast(view[1]));
@@ -134,7 +134,8 @@ test "a tile has the figures of a light up to one tile away" {
     for ([_]struct { f64, usize }{ .{ -0.9, 3 }, .{ 1.9, 3 }, .{ -1.1, 0 } }) |case| for ([_]bool{ true, false }) |live| {
         var chart = try Chart.init(a, case[0] * tiles.tile.EXTENT, 2048);
         const settings = render.resolve.Settings{ .size_scale = 2.5, .display_other = true };
-        var ps = render.pixel.PixelSurface.initView(a, &colors, .day, &settings, Z, 256, 256, 256, tiles.tile.EXTENT);
+        var ps = render.pixel.PixelSurface.initView(a, &colors, .day, &settings, Z, 0, 256, 256, 256, tiles.tile.EXTENT);
+        ps.zoom_stretch = 1;
         const surf = ps.asSurface();
         try surf.beginScene(Z);
         try chart.draw(a, surf, live, X, Y);
@@ -212,7 +213,7 @@ test "the query answers on a light figure at the size of the view" {
             .qx = 100 + mm * units * part,
             .qy = 2048 - mm * units * part,
             .radius = 4 * units,
-            .view_zoom = zoom,
+            .scale = .all,
             .units_per_px = units,
             .hits = .{ .ctx = &chart, .feature = Hits.feature },
         };

@@ -75,7 +75,7 @@ pub const OVERSCALE_VIEWING_GROUP = 21030;
 /// `cscl` (1:cscl) is "grossly overscale" per §10.1.10.2 — i.e. cscl /
 /// OVERSCALE_FACTOR. Baked as the `oscl` gate tag: the AP(OVERSC01) hatch shows
 /// while the live display denominator is finer (smaller) than this value
-/// (style clause `oscl > DENOM`; resolve.osclVisible `denom < oscl`).
+/// (style clause `oscl > DENOM`; resolve.osclVisible `denom <= oscl`).
 ///
 /// Baking the halved value (rather than the raw cscl quantized UP the SCAMIN
 /// ladder) keeps the gate from firing early: the zoom-derived

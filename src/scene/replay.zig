@@ -70,9 +70,6 @@ fn metaFromProps(props: []const mvt.Prop) rs.FeatureMeta {
     return .{
         .oscl = oscl,
         .overscale = overscale,
-        // `oz` is a zoom of a map with tiles of 512 px. A view has tiles of 256 px,
-        // so the same scale is one zoom higher.
-        .oscl_zoom = if (overscale) (if (propF64(props, "oz")) |oz| oz + 1 else null) else null,
         .display_priority = propInt(props, "display_priority", 0),
         // Emitted only for OverRadar (see scene.appendMeta), so absent => 0
         // UnderRadar. The baked-tile path must read it, or every feature
@@ -105,6 +102,16 @@ fn metaFromProps(props: []const mvt.Prop) rs.FeatureMeta {
         } else null,
         .danger = dangerFromProps(props),
     };
+}
+
+/// A tile holds a date of each year as its month and day, with `date_recurring`
+/// beside it. The dates of a feature have a "--" before them for that. Without it,
+/// a tile that is written again compares "0301" with a full date, and a buoy of the
+/// summer is never in its season.
+fn yearlyDates(a: Allocator, props: []const mvt.Prop, meta: *rs.FeatureMeta) !void {
+    if (propInt(props, "date_recurring", 0) != 1) return;
+    if (meta.date_start.len > 0) meta.date_start = try std.mem.concat(a, u8, &.{ "--", meta.date_start });
+    if (meta.date_end.len > 0) meta.date_end = try std.mem.concat(a, u8, &.{ "--", meta.date_end });
 }
 
 /// The data of a danger, or null for each other feature. A tile that is older
@@ -216,7 +223,8 @@ pub fn replayTile(a: Allocator, surf: rs.Surface, layers: []const mvt.DecodedLay
         const is_figures = std.mem.eql(u8, layer.name, "light_figures");
         if (is_figures and !surf.wantsFigure()) continue;
         for (layer.features) |f| {
-            const meta = metaFromProps(f.properties);
+            var meta = metaFromProps(f.properties);
+            try yearlyDates(a, f.properties, &meta);
             if (meta.figure and is_lines and !surf.wantsFigureLine()) continue;
             const range = if (is_areas and !is_patterns) depthRange(f.properties) else null;
             try surf.shallowPattern(&meta, range, f.parts);
@@ -367,17 +375,15 @@ test "the overscale pattern of a tile keeps its gate" {
     const m = metaFromProps(&.{
         .{ .key = "pattern_name", .value = .{ .string = "OVERSC01" } },
         .{ .key = "oscl", .value = .{ .int = 22_500 } },
-        .{ .key = "oz", .value = .{ .float = 13.5 } },
     });
     try std.testing.expect(m.overscale);
     try std.testing.expectEqual(@as(?i64, 22_500), m.scamin);
-    try std.testing.expectEqual(@as(?f64, 14.5), m.oscl_zoom);
     // Another pattern has the scale of its chart, and no gate.
     const other = metaFromProps(&.{
         .{ .key = "pattern_name", .value = .{ .string = "DIAMOND1" } },
         .{ .key = "oscl", .value = .{ .int = 22_500 } },
     });
-    try std.testing.expect(!other.overscale and other.scamin == null and other.oscl_zoom == null);
+    try std.testing.expect(!other.overscale and other.scamin == null);
 }
 
 test "a NaN, infinite, or huge tile property does not reach an integer" {

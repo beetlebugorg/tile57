@@ -865,8 +865,7 @@ pub const ComposeSource = struct {
     pub fn explainPoint(self: *ComposeSource, gpa_: std.mem.Allocator, lon: f64, lat: f64, zoom: f64) void {
         // The point comes from the caller. Out of range, there is no story.
         if (!(lon >= -180 and lon <= 180 and lat >= -90 and lat <= 90 and std.math.isFinite(zoom))) return;
-        const zc = std.math.clamp(zoom, 0, 22);
-        const z: u8 = @intFromFloat(@round(zc));
+        const z = @import("tiles").tile.viewLevel(zoom);
         const w = @import("tiles").tile.lonLatToWorld(lon, lat);
         const scale: f64 = @floatFromInt(@as(u64, 1) << @intCast(z));
         const tx = worldAxisToTile(w[0], scale);

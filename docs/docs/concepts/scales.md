@@ -43,7 +43,7 @@ A display at a larger scale than the compilation scale of a chart is overscale. 
 
 ## SCAMIN
 
-A feature can have the S-57 attribute SCAMIN: the smallest display scale for the feature. The tiles keep it in the field `scamin`. The renderers and the style hide the feature when the display is coarser than 1:`scamin`. On the sample chart, the buoy `Lake Ogleton Buoy 7` has `SCAMIN = 29999`: it shows at 1:29,999 and finer.
+A feature can have the S-57 attribute SCAMIN: the smallest display scale for the feature. The tiles keep it in the field `scamin`. The renderers and the style hide the feature when the display is coarser than 1:`scamin`. The scale of the display is the one at the latitude of the view (S-52 PresLib 10.4.2): the same zoom shows an object at a finer scale in the north than at the equator. On the sample chart, the buoy `Lake Ogleton Buoy 7` has `SCAMIN = 29999`: it shows at 1:29,999 and finer.
 
 `tile57_chart_scamin` gives the SCAMIN values of an archive. `tile57_style_build` uses them to make one style layer for each value. The mariner setting `ignore_scamin` shows each feature at each scale.
 
@@ -51,4 +51,6 @@ An isolated danger in safe water shows at each scale. The S-101 rules remove its
 
 ## The scale of a view
 
-`tile57_compose_max_zoom_at` gives the deepest zoom with data at a point. A chartplotter can use it to stop the zoom of the camera. The scale of a view at zoom Z and latitude φ is about 559,082,264 × cos φ / 2^Z for a display with pixels of 0.28 mm.
+A view of the library takes the tiles that a web map takes at the same scale: the tiles of zoom Z − 1 from zoom Z on. The SCAMIN values of a bake count on this. Where a finer chart takes the ground from a coarser one, its own objects show from the same scale on, so no gap opens between the two charts.
+
+`tile57_compose_max_zoom_at` gives the deepest zoom with data at a point. A chartplotter can use it to stop the zoom of the camera. The scale of a view at zoom Z and latitude φ is 591,845,119 × cos φ / 2^Z, for a pixel of 0.2645 mm. The limits of the objects use the same pixel, so a chartplotter that shows this number shows each object at its SCAMIN.

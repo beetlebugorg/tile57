@@ -1,0 +1,4 @@
+<!-- area: Safety -->
+- **Pictures, PDF files, labels, and a query hide an object by the scale at its latitude** (#136). The limit SCAMIN was compared with one scale for the whole world. North of 62° N and south of 62° S an object showed too late, at 70° by 1.4 times, and nearer to the equator it showed too early, by up to 2.1 times. A host that draws a GPU scene must calculate its `current_scale` with the latitude too: `tile57.h` has the formula. A host that queries with the zoom of a map with tiles of 512 px must add 1 to it: `tile57.h` says so now.
+- **A picture of a library keeps its buoys where a finer chart takes over** (#136). Each view and each query now takes the tile that a web map takes at the same scale. They took a deeper one, in which a harbor chart had the ground before its own buoys may show.
+- **A text outside of a picture no longer hides the same text inside** (#136).

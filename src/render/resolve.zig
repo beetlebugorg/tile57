@@ -1,7 +1,7 @@
 //! Render-engine resolver: turns the S-52 semantics carried by Surface calls
 //! into drawable facts for pixel surfaces — color token -> RGB at the scene
 //! palette, and the mariner display gates (display category, viewing groups,
-//! SCAMIN) evaluated at the scene zoom.
+//! SCAMIN) evaluated at the scale of the view.
 //!
 //! Tile surfaces (MVT/MLT) never resolve: they serialize tokens/names verbatim
 //! and the MapLibre client resolves live (the color tables + the
@@ -13,6 +13,7 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const rs = @import("surface.zig");
 const mariner = @import("style").mariner;
+const displayDenom = @import("style").displayDenom;
 
 pub const Settings = mariner.Settings;
 
@@ -182,28 +183,38 @@ pub fn metaObjectVisible(class: []const u8, vg: i64, m: *const Settings) bool {
     return true;
 }
 
-/// 1:N scale denominator of the whole world in one 256px tile at z0 — the
-/// constant the style's SCAMIN gate divides by (style/maplibre.zig SCAMIN_GATE).
-pub const DENOM_Z0 = 279541132.0;
+/// The scale of a display, 1:denom. It is a type of its own, and not a number, so
+/// that a zoom cannot take its place: a zoom has no scale without a latitude. At
+/// 60 degrees the same zoom shows the ground two times larger than at the equator.
+pub const Scale = struct {
+    denom: f64,
 
-/// SCAMIN gate at a (fractional) display zoom — mirrors the style expression
-/// `zoom >= log2(DENOM_Z0 / scamin)` (style/maplibre.zig SCAMIN_GATE). A feature
-/// without SCAMIN (null) always shows.
-pub fn scaminVisible(scamin: ?i64, zoom: f64) bool {
-    const s = scamin orelse return true;
-    if (s <= 0) return true;
-    return zoom >= std.math.log2(DENOM_Z0 / @as(f64, @floatFromInt(s)));
-}
+    /// Each object shows, for a host that hides the objects of a scene itself.
+    pub const all = Scale{ .denom = 0 };
+
+    /// The scale of a view of this library at `lat`, in degrees. Its tiles have
+    /// 256 px, so its zoom is one more than that of a map with the style.
+    pub fn at(zoom: f64, lat: f64) Scale {
+        return .{ .denom = displayDenom(zoom - 1, lat) };
+    }
+
+    /// The object shows from 1:`scamin` on, and at that number too: "greater than
+    /// or equal to 1/SCAMIN" (S-52 PresLib 4.0 Part I, the flowchart, and §10.4.2).
+    pub fn shows(self: Scale, scamin: ?i64) bool {
+        const s = scamin orelse return true;
+        // The margin is for the round trip of a scale through its zoom.
+        return s <= 0 or self.denom <= @as(f64, @floatFromInt(s)) * (1.0 + 1e-9);
+    }
+};
 
 /// Overscale gate (S-52 §10.1.10.2) — the AP(OVERSC01) hatch over a cell's M_COVR
-/// coverage shows only while the display is grossly overscale: denom(zoom) <= oscl,
-/// i.e. zoom >= log2(DENOM_Z0 / oscl). `oscl` is the baked X2 gate denominator
+/// coverage shows only while the display is grossly overscale: denom <= oscl.
+/// `oscl` is the baked X2 gate denominator
 /// (bake_enc.overscaleGateDenom = cscl/OVERSCALE_FACTOR), so this fires from X2 and
-/// NEVER before 1x compilation scale. The style clause is a strict `>` (oscl >
-/// DENOM); oscl 0 (unknown) never shows. Mirrors style/maplibre.zig writeOsclClause.
-pub fn osclVisible(oscl: i64, zoom: f64) bool {
-    if (oscl <= 0) return false;
-    return zoom >= std.math.log2(DENOM_Z0 / @as(f64, @floatFromInt(oscl)));
+/// NEVER before 1x compilation scale; oscl 0 (unknown) never shows. Mirrors
+/// style/maplibre.zig writeOsclClause.
+pub fn osclVisible(oscl: i64, scale: Scale) bool {
+    return oscl > 0 and scale.shows(oscl);
 }
 
 /// Viewing-group gate (S-52 §14.5) — the deny-list model of
@@ -278,13 +289,13 @@ pub fn liveMeta(meta: *const rs.FeatureMeta, m: *const Settings) rs.FeatureMeta 
 }
 
 /// Combined per-feature gate for pixel surfaces: display category + viewing
-/// group + SCAMIN at the scene zoom. `symbol_name` is the symbol about to be
+/// group + SCAMIN at the scale of the view. `symbol_name` is the symbol about to be
 /// drawn (null for fills/lines/text). No gate reads it.
-pub fn visible(meta: *const rs.FeatureMeta, symbol_name: ?[]const u8, zoom: f64, m: *const Settings) bool {
+pub fn visible(meta: *const rs.FeatureMeta, symbol_name: ?[]const u8, scale: Scale, m: *const Settings) bool {
     if (meta.cancelled) return true;
     if (meta.danger) |d| {
         if (!d.shows(m.safety_contour, m.safety_depth, m.show_isolated_dangers_shallow)) return false;
-        if (d.mustShow(m.safety_contour)) return visible(&liveMeta(meta, m), symbol_name, zoom, m);
+        if (d.mustShow(m.safety_contour)) return visible(&liveMeta(meta, m), symbol_name, scale, m);
     }
     if (!categoryVisible(liveCategory(meta, m), meta.class, m)) return false;
     if (!metaObjectVisible(meta.class, meta.vg, m)) return false;
@@ -293,13 +304,11 @@ pub fn visible(meta: *const rs.FeatureMeta, symbol_name: ?[]const u8, zoom: f64,
     if (meta.safety) |e| if (!e.shows(m.safety_contour)) return false;
     if (meta.zone) |r| if (!r.shows(m.safety_contour)) return false;
     // The AP(OVERSC01) overscale hatch (S-52 §10.1.10): the mariner toggle, and one
-    // scale gate, the exact zoom of its tile where it has one. Its SCAMIN is for a
-    // host that culls a scene, and has no latitude here, so it decides nothing. The
+    // scale gate. Its SCAMIN is the same number, for a host that culls a scene. The
     // hatch is a warning: ignore_scamin does not touch it, as in the style builder.
     if (meta.overscale) {
-        if (!m.show_overscale) return false;
-        if (if (meta.oscl_zoom) |z| zoom < z else !osclVisible(meta.oscl, zoom)) return false;
-    } else if (!m.ignore_scamin and !scaminVisible(meta.scamin, zoom)) return false;
+        if (!m.show_overscale or !osclVisible(meta.oscl, scale)) return false;
+    } else if (!m.ignore_scamin and !scale.shows(meta.scamin)) return false;
     // S-52 display-variant passes (mirrors mariner.boundaryFilter /
     // pointStyleFilter): a feature portrayed twice carries bnd 1/0 (symbolized/
     // plain boundary) or pts 0/1 (paper/simplified points); show the common
@@ -579,7 +588,7 @@ test "the switch of the dangers in unsafe water shows them in the Base display" 
         const m = Settings{ .display_standard = standard, .show_isolated_dangers_shallow = on };
         const meta = rs.FeatureMeta{ .class = "OBSTRN", .display_category = 1, .vg = vg };
         const want = standard or (on and vg != 24010);
-        try std.testing.expectEqual(want, visible(&meta, null, 15, &m));
+        try std.testing.expectEqual(want, visible(&meta, null, .at(15, 0), &m));
         try std.testing.expectEqual(want, categoryVisible(liveMeta(&meta, &m).display_category, meta.class, &m));
         var props: std.json.ObjectMap = .empty;
         try props.put(a, "vg", .{ .integer = vg });
@@ -652,7 +661,7 @@ test "the filters of the dangers give the results of Danger" {
             try std.testing.expectEqual(d.mustShow(contour), (try evalFilter(must, &props)).bool);
             const base = Settings{ .safety_contour = contour, .display_standard = false };
             const meta = rs.FeatureMeta{ .class = "UWTROC", .display_category = 2, .vg = 34050, .scamin = 10000, .danger = d };
-            try std.testing.expectEqual(d.mustShow(contour), visible(&meta, "DANGER01", 5, &base));
+            try std.testing.expectEqual(d.mustShow(contour), visible(&meta, "DANGER01", .at(5, 0), &base));
             // The callout beside the danger keeps its gates.
             try props.put(a, "symbol_name", .{ .string = "INFORM01" });
             try std.testing.expect(!(try evalFilter(must, &props)).bool);
@@ -687,12 +696,12 @@ test "zoneFilter gives the result of ZoneRange.shows for each safety contour" {
             try std.testing.expectEqual(row[ci], (try evalFilter(filter, &props)).bool);
             const inf = std.math.inf(f64);
             const meta = rs.FeatureMeta{ .class = "M_QUAL", .display_category = 2, .zone = .{ .lo = z.lo orelse -inf, .hi = z.hi orelse inf } };
-            try std.testing.expectEqual(row[ci], visible(&meta, null, 15, &m));
+            try std.testing.expectEqual(row[ci], visible(&meta, null, .at(15, 0), &m));
         }
         // A feature with no range always passes.
         const none: std.json.ObjectMap = .empty;
         try std.testing.expect((try evalFilter(filter, &none)).bool);
-        try std.testing.expect(visible(&.{ .class = "M_QUAL", .display_category = 2 }, null, 15, &m));
+        try std.testing.expect(visible(&.{ .class = "M_QUAL", .display_category = 2 }, null, .at(15, 0), &m));
     }
 }
 
@@ -733,7 +742,7 @@ test "the mariner turns off topmarks, marks, and names alone" {
             if (c.tgrp) |g| try props.put(a, "tgrp", .{ .integer = g });
             errdefer std.debug.print("off={d} vg={d} vg2={d} tgrp={?d}\n", .{ off, c.vg, c.vg2, c.tgrp });
             const meta = rs.FeatureMeta{ .vg = c.vg, .vg2 = c.vg2 };
-            const engine = visible(&meta, null, 15, &m) and (if (c.tgrp) |g| textGroupVisible(g, &m) else true);
+            const engine = visible(&meta, null, .at(15, 0), &m) and (if (c.tgrp) |g| textGroupVisible(g, &m) else true);
             try std.testing.expectEqual(shows, engine);
             const by_style = (try evalFilter(groups, &props)).bool and (c.tgrp == null or (try evalFilter(texts, &props)).bool);
             try std.testing.expectEqual(shows, by_style);
@@ -756,7 +765,7 @@ test "a direction of buoyage shows, and the limits of the meta objects do not" {
         const filters = try mariner.commonChartFilters(a, &m, null, 0);
         for (cases) |c| {
             const meta = rs.FeatureMeta{ .class = c.class, .vg = c.vg };
-            try std.testing.expectEqual(c.shows or bounds, visible(&meta, null, 12, &m));
+            try std.testing.expectEqual(c.shows or bounds, visible(&meta, null, .at(12, 0), &m));
             var props: std.json.ObjectMap = .empty;
             try props.put(a, "class", .{ .string = c.class });
             if (c.vg != 0) try props.put(a, "vg", .{ .integer = c.vg });
@@ -778,64 +787,55 @@ test "the shallow water pattern follows its switch, its group, and the safety co
     try std.testing.expect(!mariner.shallowPatternOn(&m));
 }
 
-test "scaminVisible mirrors the style SCAMIN_GATE" {
-    // 1:30000 gates at log2(279541132/30000) ~= 13.186.
-    try std.testing.expect(!scaminVisible(30000, 13.0));
-    try std.testing.expect(scaminVisible(30000, 13.2));
-    try std.testing.expect(scaminVisible(null, 0)); // no SCAMIN -> always
-    try std.testing.expect(scaminVisible(0, 0)); // degenerate 0 -> always
+test "an object shows from its SCAMIN on, at the latitude of the view" {
+    // The same zoom is a finer scale away from the equator, north and south alike.
+    for ([_]f64{ 0, 39, 60, 70, -60 }) |lat| {
+        // The zoom at which a view of this library is 1:30,000 there.
+        const zoom = @import("style").scaminDisplayZoom(30_000, lat) + 1;
+        try std.testing.expectApproxEqRel(@as(f64, 30_000), Scale.at(zoom, lat).denom, 1e-9);
+        try std.testing.expect(Scale.at(zoom, lat).shows(30_000)); // at the number too
+        try std.testing.expect(Scale.at(zoom + 0.01, lat).shows(30_000));
+        try std.testing.expect(!Scale.at(zoom - 0.01, lat).shows(30_000));
+    }
+    try std.testing.expectApproxEqRel(Scale.at(12, 0).denom, 2 * Scale.at(12, 60).denom, 1e-9);
+    try std.testing.expectApproxEqRel(Scale.at(12, 60).denom, Scale.at(12, -60).denom, 1e-12);
+    const far = Scale.at(0, 0);
+    try std.testing.expect(far.shows(null)); // no SCAMIN -> always
+    try std.testing.expect(far.shows(0)); // degenerate 0 -> always
+    try std.testing.expect(Scale.all.shows(1));
 }
 
-test "osclVisible: the X2 hatch never fires at/below 1x, fires past 2x" {
+test "osclVisible: the X2 hatch never fires at/below 1x, fires from 2x" {
     // A 1:260000 cell bakes oscl = cscl / OVERSCALE_FACTOR (X2) = 130000 (see
-    // bake_enc.overscaleGateDenom). The hatch (denom < oscl) must:
-    //   - stay OFF at & below 1x compilation scale (denom >= 260000), and
-    //   - turn ON only once grossly overscale (denom < 130000, i.e. X2+).
-    const cscl: i64 = 260000;
-    const oscl: i64 = @divTrunc(cscl, 2); // 130000
-    const z_1x = std.math.log2(DENOM_Z0 / @as(f64, @floatFromInt(cscl))); // denom == cscl
-    const z_2x = std.math.log2(DENOM_Z0 / @as(f64, @floatFromInt(oscl))); // denom == cscl/2
-    // At and below 1x: no hatch (the "no hatch at/below 1x cscl" pin).
-    try std.testing.expect(!osclVisible(oscl, z_1x - 0.5));
-    try std.testing.expect(!osclVisible(oscl, z_1x));
+    // bake_enc.overscaleGateDenom).
+    const oscl: i64 = 130_000;
+    try std.testing.expect(!osclVisible(oscl, .{ .denom = 400_000 }));
+    try std.testing.expect(!osclVisible(oscl, .{ .denom = 260_000 }));
     // Between 1x and 2x: still no hatch (not yet grossly overscale, §10.1.10.2).
-    try std.testing.expect(!osclVisible(oscl, (z_1x + z_2x) / 2.0));
+    try std.testing.expect(!osclVisible(oscl, .{ .denom = 190_000 }));
     // Exactly at 2x and past it: on ("by X2 or more").
-    try std.testing.expect(osclVisible(oscl, z_2x));
-    try std.testing.expect(osclVisible(oscl, z_2x + 0.5));
+    try std.testing.expect(osclVisible(oscl, .{ .denom = 130_000 }));
+    try std.testing.expect(osclVisible(oscl, .{ .denom = 129_000 }));
     // Unknown scale never hatches.
-    try std.testing.expect(!osclVisible(0, 16.0));
+    try std.testing.expect(!osclVisible(0, .{ .denom = 4000 }));
 }
 
 test "visible: the overscale hatch honours show_overscale + the oscl gate" {
     const m = Settings{};
     // Baked X2 gate denom for a 1:260000 cell (cscl/OVERSCALE_FACTOR = 130000).
-    // z_2x ~= log2(279541132/130000) ~= 11.07 — grossly overscale past there.
     const hatch = rs.FeatureMeta{ .display_category = 0, .oscl = 130000, .overscale = true };
-    try std.testing.expect(!visible(&hatch, null, 10.5, &m)); // < 2x: no hatch
-    try std.testing.expect(visible(&hatch, null, 12.0, &m)); // grossly overscale: hatch shows
-    // The exact zoom of a tile comes before the gate of the scale.
-    var exact = hatch;
-    exact.oscl_zoom = 12.5;
-    try std.testing.expect(!visible(&exact, null, 12.0, &m));
-    try std.testing.expect(visible(&exact, null, 12.5, &m));
-    // In the far north the zoom of the tile is below the one of its scale, and
-    // the SCAMIN of the hatch, which has no latitude, must not hold it back.
-    var north = hatch;
-    north.scamin = 130000;
-    north.oscl_zoom = 10.0;
-    try std.testing.expect(!visible(&north, null, 9.9, &m));
-    try std.testing.expect(visible(&north, null, 10.1, &m));
+    try std.testing.expect(!visible(&hatch, null, .{ .denom = 200_000 }, &m)); // < 2x: no hatch
+    try std.testing.expect(visible(&hatch, null, .{ .denom = 100_000 }, &m)); // grossly overscale: hatch shows
     const off = Settings{ .show_overscale = false };
-    try std.testing.expect(!visible(&hatch, null, 12.0, &off));
+    try std.testing.expect(!visible(&hatch, null, .{ .denom = 100_000 }, &off));
     // The debug toggle for SCAMIN leaves the warning and its gate as they are.
     const ign = Settings{ .ignore_scamin = true };
-    try std.testing.expect(!visible(&hatch, null, 10.5, &ign));
-    try std.testing.expect(visible(&hatch, null, 12.0, &ign));
+    try std.testing.expect(!visible(&hatch, null, .{ .denom = 200_000 }, &ign));
+    try std.testing.expect(visible(&hatch, null, .{ .denom = 100_000 }, &ign));
     // An ordinary fill carrying the oscl TAG (not the hatch) is never oscl-gated.
     const fill = rs.FeatureMeta{ .display_category = 0, .oscl = 130000 };
-    try std.testing.expect(visible(&fill, null, 10.5, &m));
-    try std.testing.expect(visible(&fill, null, 12.0, &m));
+    try std.testing.expect(visible(&fill, null, .{ .denom = 200_000 }, &m));
+    try std.testing.expect(visible(&fill, null, .{ .denom = 100_000 }, &m));
 }
 
 test "viewingGroupVisible: deny-list, vg 0 always shows" {
@@ -849,8 +849,8 @@ test "viewingGroupVisible: deny-list, vg 0 always shows" {
 test "visible combines gates + honours ignore_scamin" {
     const m = Settings{};
     const meta = rs.FeatureMeta{ .display_category = 1, .vg = 0, .scamin = 30000, .class = "BOYLAT" };
-    try std.testing.expect(!visible(&meta, "BOYLAT01", 12.0, &m)); // SCAMIN gates it
-    try std.testing.expect(visible(&meta, "BOYLAT01", 14.0, &m));
+    try std.testing.expect(!visible(&meta, "BOYLAT01", .{ .denom = 40_000 }, &m)); // SCAMIN gates it
+    try std.testing.expect(visible(&meta, "BOYLAT01", .{ .denom = 20_000 }, &m));
     const ig = Settings{ .ignore_scamin = true };
-    try std.testing.expect(visible(&meta, "BOYLAT01", 12.0, &ig));
+    try std.testing.expect(visible(&meta, "BOYLAT01", .{ .denom = 40_000 }, &ig));
 }

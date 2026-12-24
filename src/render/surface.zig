@@ -297,12 +297,9 @@ pub const FeatureMeta = struct {
     // (cscl/OVERSCALE_FACTOR, 0 = unknown): tagged on area fills +
     // patterns so the style can order/gate by overscale state;
     // on the OVERSC01 hatch (overscale=true) it is the show gate
-    /// The view zoom from which the overscale hatch shows, at the latitude of its
-    /// tile. Null: the view takes the gate from `oscl`, with one scale for each zoom.
-    oscl_zoom: ?f64 = null,
     overscale: bool = false, // this feature IS the S-52 §10.1.10.2 overscale hatch
     // (AP(OVERSC01) over the cell's M_COVR coverage), shown only
-    // while grossly overscale (denom < oscl, i.e. X2+)
+    // while grossly overscale (denom <= oscl, i.e. X2+)
     class: []const u8 = "", // S-57 object-class acronym (e.g. "LIGHTS")
     s57_json: []const u8 = "", // cursor-pick blob: acronym->value JSON or ""
     cell_name: []const u8 = "", // source ENC cell name or ""

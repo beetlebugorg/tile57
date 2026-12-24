@@ -398,7 +398,7 @@ test draw-3.1 {a line of 300 px is 300 px long at each angle} -body {
         set rad [expr {$angle * acos(-1) / 180}]
         set w [expr {abs(cos($rad)) * 300 + 4}]
         set h [expr {abs(sin($rad)) * 300 + 4}]
-        if {abs($x1 - $x0 + 1 - $w) > 2 || abs($y1 - $y0 + 1 - $h) > 2} {
+        if {abs($x1 - $x0 + 1 - $w) > 1.5 || abs($y1 - $y0 + 1 - $h) > 1.5} {
             lappend out "$angle: [expr {$x1 - $x0 + 1}] x [expr {$y1 - $y0 + 1}]"
         }
     }

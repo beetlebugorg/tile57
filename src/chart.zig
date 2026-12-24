@@ -149,7 +149,7 @@ pub fn renderMltTileSurface(bytes: []const u8, z: u8, x: u32, y: u32, palette: r
 
     var vs = render.vector.VectorSurface.init(a, colors, palette, settings, cb);
     vs.store = store.asStore();
-    vs.view_zoom = @floatFromInt(z); // declutter at the tile's native zoom
+    vs.setTileView(z, x, y);
     const surf = vs.asSurface();
 
     try surf.beginScene(z);
@@ -614,7 +614,13 @@ fn buildCellBackend(files: source.Files, dir: []const u8) !CellBackend {
     // instead of re-assembling + re-projecting + re-processing every feature per tile.
     if (scene.buildGeoCache(pa.allocator(), gpa, &cb.cell)) |g| {
         cb.geo = g;
-        cb.geo_world = scene.buildGeoWorld(pa.allocator(), g) catch null;
+        var ranks: ?scene.PointRanks = scene.buildPointRanks(gpa, gpa, &cb.cell) catch null;
+        defer if (ranks) |*r| r.deinit(gpa);
+        const point_ranks: ?*const scene.PointRanks = if (ranks) |*r| r else null;
+        cb.geo_world = scene.buildGeoWorld(pa.allocator(), g, point_ranks) catch null;
+        // The drawn lines keep the same points as the areas, as in a bake.
+        cb.cell.drawn_boundary = scene.buildDrawnBoundary(pa.allocator(), gpa, &cb.cell, point_ranks) catch null;
+        cb.cell.safety_runs = scene.buildSafetyRuns(pa.allocator(), &cb.cell, point_ranks) catch null;
         cb.feat_bbox = scene.buildFeatBBox(pa.allocator(), gpa, &cb.cell, g) catch null;
     } else |_| {}
     return cb;
@@ -958,7 +964,6 @@ fn bakeOneToFile(ctx: *BakeFileCtx, i: usize) void {
         break :blk (bakeChartBytesOpts(ctx.in_paths[i], ctx.rules_dir, ctx.opts, &names) catch |e| return noteLost(ctx.in_paths[i], e)) orelse return;
     };
     defer freeBytes(arc);
-    std.Io.Dir.cwd().writeFile(ctx.io, .{ .sub_path = ctx.out_paths[i], .data = arc }) catch return;
     // The files this cell references, beside it — a pick report resolves
     // TXTDSC by name, so a chart without them answers "see US1EEZ3A.TXT" and
     // cannot show it.
@@ -969,6 +974,9 @@ fn bakeOneToFile(ctx: *BakeFileCtx, i: usize) void {
             writeAuxFromDir(ctx.io, ctx.in_paths[i], ctx.out_paths[i], &names);
         }
     }
+    // The archive comes last: with it the chart counts as ready, and a run that
+    // was stopped before has to do this chart again.
+    zipsrc.writeWhole(ctx.io, ctx.out_paths[i], arc) catch |e| return noteLost(ctx.out_paths[i], e);
     var digest: [32]u8 = undefined;
     std.crypto.hash.sha2.Sha256.hash(arc, &digest, .{});
     const hex = std.fmt.bytesToHex(digest, .lower);
@@ -1741,8 +1749,8 @@ pub fn renderComposeView(src: *compose_mod.ComposeSource, lon: f64, lat: f64, zo
     const store = try viewSymbolStore(a, palette);
     defer store.deinit();
 
-    const pt: f32 = @floatCast(256.0 * std.math.pow(f64, 2.0, zoom - @round(zoom)));
-    var ps = render.pixel.PixelSurface.initView(a, colors, palette, settings, zoom, w, h, pt, tile.EXTENT);
+    const pt: f32 = @floatCast(tile.viewTilePx(zoom));
+    var ps = render.pixel.PixelSurface.initView(a, colors, palette, settings, zoom, lat, w, h, pt, tile.EXTENT);
     ps.store = store.asStore();
     ps.output = output;
     ps.cb = cb_table;
@@ -1787,7 +1795,7 @@ pub fn renderComposeLabels(src: *compose_mod.ComposeSource, lon: f64, lat: f64, 
 
     const colors = try sharedColors();
     var vs = render.vector.VectorSurface.init(a, colors, palette, settings, cb);
-    vs.view_zoom = zoom; // scale at which labels declutter
+    vs.setView(zoom, lat); // scale at which labels declutter
     vs.view_rotation = rotation_rad; // contour-label uprightness + screen-frame declutter
     vs.labels_only = true; // the view-level text pass draws no geometry
     const surf = vs.asSurface();
@@ -1824,8 +1832,7 @@ pub fn renderComposeLabels(src: *compose_mod.ComposeSource, lon: f64, lat: f64, 
     };
     const ctx = Portray{ .src = src, .a = a, .surf = surf, .vs = &vs, .store = &store, .palette = palette };
 
-    const pt: f32 = @floatCast(256.0 * std.math.pow(f64, 2.0, zoom - @round(zoom)));
-    var vt = scene.ViewTiles.init(lon, lat, zoom, w, h, pt);
+    var vt = viewTiles(lon, lat, zoom, w, h);
     try surf.beginScene(vt.z);
     while (vt.next()) |t| {
         for (tileCandidates(cache, &vs, t.z, t.x, t.y, &ctx)) |c| try vs.pushCandidate(c);
@@ -1879,15 +1886,15 @@ pub fn renderComposeSurfaceView(src: *compose_mod.ComposeSource, lon: f64, lat: 
     const store = try viewSymbolStore(a, palette);
     defer store.deinit();
 
-    const pt: f32 = @floatCast(256.0 * std.math.pow(f64, 2.0, zoom - @round(zoom)));
     var vs = render.vector.VectorSurface.init(a, colors, palette, settings, cb);
     vs.store = store.asStore();
-    vs.view_zoom = zoom; // scale at which labels/symbols declutter
+    vs.setView(zoom, lat); // scale at which labels/symbols declutter
     vs.view_rotation = rotation_rad; // contour-label uprightness + screen-frame declutter
 
-    var vt = scene.ViewTiles.init(lon, lat, zoom, w, h, pt);
+    var vt = viewTiles(lon, lat, zoom, w, h);
     const surf = vs.asSurface();
     try surf.beginScene(vt.z);
+    vs.tile_px = vt.pt;
     while (vt.next()) |t| {
         const res = src.tile(a, t.z, t.x, t.y) catch continue;
         const bytes = res.tile orelse continue;
@@ -2010,8 +2017,7 @@ fn renderComposeGpuSceneInner(src: *compose_mod.ComposeSource, lon: f64, lat: f6
     var parts = std.ArrayList(render.gpu.Scene).empty;
     var cands = std.ArrayList(render.gpu.LabelCandidate).empty;
 
-    const pt: f32 = @floatCast(256.0 * std.math.pow(f64, 2.0, zoom - @round(zoom)));
-    var vt = scene.ViewTiles.init(lon, lat, zoom, w, h, pt);
+    var vt = viewTiles(lon, lat, zoom, w, h);
     // A tile that fails to build or store leaves a tile-shaped NODATA hole in
     // the scene, so it must never be silent: count and name the failures. (A
     // healthy build prints nothing.)
@@ -2101,7 +2107,7 @@ fn renderComposeGpuSceneInner(src: *compose_mod.ComposeSource, lon: f64, lat: f6
     // first thing to read when tile-shaped holes appear over charted ground.
     if (empty > 0) note("gpu scene z{d}: {d}/{d} tiles empty ({d} fresh)\n", .{ vt.z, empty, total, fresh });
 
-    parts.append(sa, try render.gpu.assembleLabels(sa, sa, cands.items, zoom, settings.ignore_scamin)) catch {};
+    parts.append(sa, try render.gpu.assembleLabels(sa, sa, cands.items, zoom, lat, settings.ignore_scamin)) catch {};
 
     out.scene = try render.gpu.assemble(out.arena.allocator(), sa, parts.items);
     return out;
@@ -2137,6 +2143,7 @@ fn composeTileGpuScene(src: *compose_mod.ComposeSource, z: u8, x: u32, y: u32, p
     gs.glyphs = atl.glyphs;
     gs.glyphs_bold = atl.glyphs_bold;
     gs.glyphs_italic = atl.glyphs_italic;
+    gs.stretch = render.gpu.VIEW_STRETCH;
     gs.setTile(z, x, y);
     const surf = gs.asSurface();
     try surf.beginScene(z);
@@ -2176,6 +2183,11 @@ fn composeTileGpuScene(src: *compose_mod.ComposeSource, z: u8, x: u32, y: u32, p
     return out;
 }
 
+/// The tiles for a view at `zoom`.
+fn viewTiles(lon: f64, lat: f64, zoom: f64, w: u32, h: u32) scene.ViewTiles {
+    return scene.ViewTiles.init(lon, lat, zoom, w, h, @floatCast(tile.viewTilePx(zoom)));
+}
+
 /// The pick's tolerance in px, and the contract a shell's mark makes.
 ///
 /// A shell marks the pick with a circle 34 px across. Everything under that
@@ -2195,8 +2207,8 @@ pub fn composeQueryPoint(src: *compose_mod.ComposeSource, lon: f64, lat: f64, zo
     // Query the tile at the VIEW zoom, clamped into the served range: its features
     // are already SCAMIN-bucketed to what's displayed and the pick radius (tile
     // units) maps to a constant on-screen distance.
-    const zc = std.math.clamp(@round(zoom), @as(f64, @floatFromInt(src.minz)), @as(f64, @floatFromInt(@min(src.loop_max, tile.MAX_ZOOM))));
-    const z: u8 = @intFromFloat(zc);
+    const z = @max(@min(tile.viewLevel(zoom), src.loop_max), src.minz);
+    const zc: f64 = @floatFromInt(z);
     const at = tile.tileAt(lon, lat, z);
     const tx = at.x;
     const ty = at.y;
@@ -2213,7 +2225,7 @@ pub fn composeQueryPoint(src: *compose_mod.ComposeSource, lon: f64, lat: f64, zo
         .qx = @floatFromInt(local.x),
         .qy = @floatFromInt(local.y),
         .radius = PICK_RADIUS_PX * upp, // whatever the tile is stretched to
-        .view_zoom = zoom, // raw view zoom for the SCAMIN cull
+        .scale = .at(zoom, lat),
         .cb = &inner_cb,
         .store = if (store) |st| st.asStore() else null,
         .units_per_px = upp,
@@ -3026,10 +3038,10 @@ pub const Chart = struct {
 
         /// The most levels between the view and its tiles: a tile of the
         /// widest view stays below the limit of scene.ViewTiles.
-        const max_levels = 7;
+        const max_levels = 6;
 
         pub fn of(zoom: f64, max_zoom: u8) ViewLevel {
-            const want: u8 = @intFromFloat(std.math.clamp(@round(zoom), 0, 22));
+            const want = tile.viewLevel(zoom);
             const over = @min(want -| max_zoom, max_levels);
             return .{ .z = want - over, .stretch = @floatFromInt(@as(u32, 1) << @intCast(over)) };
         }
@@ -3053,8 +3065,8 @@ pub const Chart = struct {
 
         // Continuous scaling between integer zooms; the host applies physical
         // calibration / @2x via settings.size_scale.
-        const pt: f32 = @floatCast(256.0 * std.math.pow(f64, 2.0, zoom - @round(zoom)));
-        var ps = render.pixel.PixelSurface.initView(a, colors, palette, settings, zoom, w, h, pt, @import("tiles").tile.EXTENT);
+        const pt: f32 = @floatCast(tile.viewTilePx(zoom));
+        var ps = render.pixel.PixelSurface.initView(a, colors, palette, settings, zoom, lat, w, h, pt, @import("tiles").tile.EXTENT);
         ps.store = store.asStore();
         ps.output = output;
         ps.cb = cb_table;
@@ -3102,15 +3114,15 @@ pub const Chart = struct {
         const colors = try self.viewColorsRef();
         const store = try self.viewStoreFor(palette);
 
-        const pt: f32 = @floatCast(256.0 * std.math.pow(f64, 2.0, zoom - @round(zoom)));
         var vs = render.vector.VectorSurface.init(a, colors, palette, settings, cb);
         vs.store = store.asStore();
-        vs.view_zoom = zoom; // scale at which labels/symbols declutter
+        vs.setView(zoom, lat); // scale at which labels/symbols declutter
         vs.view_rotation = rotation_rad; // contour-label uprightness + screen-frame declutter
         const surf = vs.asSurface();
 
-        var vt = scene.ViewTiles.init(lon, lat, zoom, w, h, pt);
+        var vt = viewTiles(lon, lat, zoom, w, h);
         try surf.beginScene(vt.z);
+        vs.tile_px = vt.pt;
         switch (self.backend) {
             .reader => |*rd| {
                 while (vt.next()) |t| {
@@ -3169,8 +3181,7 @@ pub const Chart = struct {
         var parts = std.ArrayList(render.gpu.Scene).empty;
         var cands = std.ArrayList(render.gpu.LabelCandidate).empty;
 
-        const pt: f32 = @floatCast(256.0 * std.math.pow(f64, 2.0, zoom - @round(zoom)));
-        var vt = scene.ViewTiles.init(lon, lat, zoom, w, h, pt);
+        var vt = viewTiles(lon, lat, zoom, w, h);
         var failed: usize = 0;
         var total: usize = 0;
         var last_err: []const u8 = "";
@@ -3195,7 +3206,7 @@ pub const Chart = struct {
         // Labels: box every candidate at the view zoom and declutter across the
         // WHOLE view at once, so a name never repeats across a seam. Cheap — no
         // re-shaping (that was cached per tile).
-        parts.append(sa, try render.gpu.assembleLabels(sa, sa, cands.items, zoom, settings.ignore_scamin)) catch {};
+        parts.append(sa, try render.gpu.assembleLabels(sa, sa, cands.items, zoom, lat, settings.ignore_scamin)) catch {};
 
         out.scene = try render.gpu.assemble(out.arena.allocator(), sa, parts.items);
         return out;
@@ -3228,6 +3239,7 @@ pub const Chart = struct {
         gs.glyphs = atl.glyphs;
         gs.glyphs_bold = atl.glyphs_bold;
         gs.glyphs_italic = atl.glyphs_italic;
+        gs.stretch = render.gpu.VIEW_STRETCH;
         gs.setTile(z, x, y);
         const surf = gs.asSurface();
         try surf.beginScene(z);
@@ -3269,7 +3281,7 @@ pub const Chart = struct {
 
         const colors = try self.viewColorsRef();
         var vs = render.vector.VectorSurface.init(a, colors, palette, settings, cb);
-        vs.view_zoom = zoom; // scale at which labels declutter
+        vs.setView(zoom, lat); // scale at which labels declutter
         vs.view_rotation = rotation_rad; // contour-label uprightness + screen-frame declutter
         vs.labels_only = true; // the view-level text pass draws no geometry
         const surf = vs.asSurface();
@@ -3280,8 +3292,7 @@ pub const Chart = struct {
 
         self.label_cache.retarget(gpa, render.labelcache.epochOf(palette, settings));
 
-        const pt: f32 = @floatCast(256.0 * std.math.pow(f64, 2.0, zoom - @round(zoom)));
-        var vt = scene.ViewTiles.init(lon, lat, zoom, w, h, pt);
+        var vt = viewTiles(lon, lat, zoom, w, h);
         try surf.beginScene(vt.z);
         switch (self.backend) {
             .reader => |*rd| {
@@ -3337,7 +3348,7 @@ pub const Chart = struct {
 
         var vs = render.vector.VectorSurface.init(a, colors, palette, settings, cb);
         vs.store = store.asStore();
-        vs.view_zoom = @floatFromInt(z); // declutter at the tile's native zoom
+        vs.setTileView(z, x, y);
         const surf = vs.asSurface();
 
         try surf.beginScene(z);
@@ -3468,7 +3479,7 @@ pub const Chart = struct {
         const a = arena.allocator();
         var dedupe = PickDedupe{ .inner = cb, .alloc = a };
         const inner_cb = dedupe.cb();
-        var qs = render.query.QuerySurface{ .qx = 0, .qy = 0, .radius = 0, .view_zoom = zoom, .cb = &inner_cb };
+        var qs = render.query.QuerySurface{ .qx = 0, .qy = 0, .radius = 0, .scale = .at(zoom, lat), .cb = &inner_cb };
         try self.replayPick(a, lon, lat, zoom, .{}, &qs);
     }
 
@@ -3501,7 +3512,7 @@ pub const Chart = struct {
         /// The view is a map with the generated style, in which a tile has
         /// 512 px. The style hides a feature by the scale at its latitude
         /// (`style.displayDenom`). The views of this library have tiles of
-        /// 256 px, and one scale for each zoom.
+        /// 256 px, so their zoom is one more for the same scale.
         map: bool = false,
         /// Report what a view draws with these settings. Null reports each
         /// variant of a feature for the settings of the bake.
@@ -3536,9 +3547,9 @@ pub const Chart = struct {
             .qx = 0,
             .qy = 0,
             .radius = 0,
-            .view_zoom = zoom,
             .ignore_scamin = opts.ignore_scamin,
-            .denom = if (opts.map) style.displayDenom(zoom, lat) else null,
+            // The zoom of a map with tiles of 512 px is one less than that of a view.
+            .scale = .at(if (opts.map) zoom + 1 else zoom, lat),
             .safety_contour = if (opts.view) |v| v.safety_contour else null,
             .hits = .{ .ctx = &list, .feature = HitList.feature, .sounding = HitList.sounding },
         };
@@ -3619,10 +3630,10 @@ pub const Chart = struct {
         // SCAMIN-bucketed to what's displayed, the tile exists (it's what's drawn),
         // and the pick radius (tile units) maps to a constant on-screen distance.
         const zr = self.zoomRange();
-        // A map with tiles of 512 px shows the tile of the whole zoom below.
-        const zw = if (opts.map) @floor(zoom) else @round(zoom);
-        const zc = std.math.clamp(zw, @as(f64, @floatFromInt(@min(zr.min, t.MAX_ZOOM))), @as(f64, @floatFromInt(@min(zr.max, t.MAX_ZOOM))));
-        const z: u8 = @intFromFloat(zc);
+        // The zoom of a map with tiles of 512 px is one less than that of a view.
+        const view_zoom = if (opts.map) zoom + 1 else zoom;
+        const z = @min(@max(@min(t.viewLevel(view_zoom), zr.max), zr.min), t.MAX_ZOOM);
+        const zc: f64 = @floatFromInt(z);
         const at = t.tileAt(lon, lat, z);
         const tx = at.x;
         const ty = at.y;
@@ -3632,9 +3643,8 @@ pub const Chart = struct {
         // supplies only fill and stroke colours — so the day store serves every
         // pick. A store failure degrades to the anchor radius.
         const store: ?*sprite.CatalogStore = self.viewStoreFor(.day) catch null;
-        const upp = render.query.unitsPerPx(t.EXTENT, zc, zoom) * @as(f64, if (opts.map) 0.5 else 1);
+        const upp = render.query.unitsPerPx(t.EXTENT, zc, view_zoom);
         qs.radius = PICK_RADIUS_PX * upp; // whatever the tile is stretched to
-        qs.view_zoom = zoom; // raw view zoom for the SCAMIN cull
         qs.store = if (store) |st| st.asStore() else null;
         qs.units_per_px = upp;
         const surf = qs.asSurface();
@@ -3687,14 +3697,14 @@ pub const Chart = struct {
         // NAMES to glyphs itself, and complex linestyles degrading to the
         // generic dashed stroke is exactly the fidelity a text grid carries.
         const colors = try sharedColors();
-        const pt: f32 = @floatCast(256.0 * std.math.pow(f64, 2.0, zoom - @round(zoom)));
-        var as = render.ascii.AsciiSurface.initView(a, colors, palette, settings, zoom, cols, rows, pt, @import("tiles").tile.EXTENT);
+        const pt: f32 = @floatCast(tile.viewTilePx(zoom));
+        var as = render.ascii.AsciiSurface.initView(a, colors, palette, settings, zoom, lat, cols, rows, pt, @import("tiles").tile.EXTENT);
         as.ansi = ansi;
 
         switch (self.backend) {
             .reader => |*rd| {
                 // Bundle-sourced replay, exactly like renderView.
-                var vt = scene.ViewTiles.init(lon, lat, zoom, as.w_px, as.h_px, as.px_per_tile);
+                var vt = viewTiles(lon, lat, zoom, as.w_px, as.h_px);
                 const surf = as.asSurface();
                 try surf.beginScene(vt.z);
                 const is_mlt = rd.header.tile_type == .mlt;
@@ -3990,8 +4000,8 @@ pub fn renderFeature(
     var s = settings.*;
     s.ignore_scamin = true;
 
-    const pt: f32 = @floatCast(256.0 * std.math.pow(f64, 2.0, zoom - @round(zoom)));
-    var ps = render.pixel.PixelSurface.initView(a, colors, palette, &s, zoom, w, h, pt, tile.EXTENT);
+    const pt: f32 = @floatCast(tile.viewTilePx(zoom));
+    var ps = render.pixel.PixelSurface.initView(a, colors, palette, &s, zoom, lat, w, h, pt, tile.EXTENT);
     ps.store = store.asStore();
     ps.output = output;
     ps.bg_token = bg;
@@ -4063,8 +4073,8 @@ pub fn renderCellView(
     for (embedded_assets.linestyles) |e| ls_srcs.append(gpa, .{ .id = e.name, .xml = e.bytes }) catch {};
     scene.linestyle.registerLinestylesXml(gpa, ls_srcs.items);
 
-    const pt: f32 = @floatCast(256.0 * std.math.pow(f64, 2.0, zoom - @round(zoom)));
-    var ps = render.pixel.PixelSurface.initView(a, colors, palette, settings, zoom, w, h, pt, tile.EXTENT);
+    const pt: f32 = @floatCast(tile.viewTilePx(zoom));
+    var ps = render.pixel.PixelSurface.initView(a, colors, palette, settings, zoom, lat, w, h, pt, tile.EXTENT);
     ps.store = store.asStore();
     ps.output = output;
     if (cell.cancelled) ps.cancelled_chart = std.fs.path.stem(cell.dsid.dsnm);
@@ -4498,7 +4508,10 @@ const BakeWork = struct {
             // coords are tile-invariant, so compute them ONCE per cell here and let the
             // per-tile path reduce to worldToTile (multiply + round). Without this the
             // per-tile loop falls back to the full transcendental projection.
-            if (geo) |g| geo_world = scene.buildGeoWorld(p.allocator(), g) catch null;
+            var ranks: ?scene.PointRanks = scene.buildPointRanks(gpa, gpa, &cell) catch null;
+            defer if (ranks) |*r| r.deinit(gpa);
+            const point_ranks: ?*const scene.PointRanks = if (ranks) |*r| r else null;
+            if (geo) |g| geo_world = scene.buildGeoWorld(p.allocator(), g, point_ranks) catch null;
             // Per-feature lon/lat bbox — the per-tile spatial cull in appendCellFeatures.
             // Without it every feature in the cell is walked (and its portrayal parsed)
             // for every tile, even the ones it lies nowhere near.
@@ -4512,8 +4525,8 @@ const BakeWork = struct {
             // the per-tile stroke reprojects with a linear map instead of the transcendental
             // projection on every tile the area spans — the last per-tile projection hotspot
             // on Inland-ENC river cells (long shared coast boundaries).
-            cell.drawn_boundary = scene.buildDrawnBoundary(p.allocator(), gpa, &cell) catch null;
-            cell.safety_runs = scene.buildSafetyRuns(p.allocator(), &cell) catch null;
+            cell.drawn_boundary = scene.buildDrawnBoundary(p.allocator(), gpa, &cell, point_ranks) catch null;
+            cell.safety_runs = scene.buildSafetyRuns(p.allocator(), &cell, point_ranks) catch null;
             parsed = scene.buildParsed(p.allocator(), &cell, portrayal, portrayal_plain, portrayal_simplified, portrayal_lights, portrayal_national, dangers) catch null;
             cell.low_accuracy = scene.buildLowAccuracy(p.allocator(), &cell) catch null;
         }
@@ -5289,9 +5302,9 @@ test "a view past the deepest zoom of a library draws the deepest tiles larger" 
     // The edge of the land is on the middle meridian of the tile.
     const lon = (tb[0] + tb[2]) / 2;
     const lat = (tb[1] + tb[3]) / 2;
-    const at_max = try renderComposeView(src, lon, lat, 16, 64, 64, .day, &.{}, .png, null);
+    const at_max = try renderComposeView(src, lon, lat, 17, 64, 64, .day, &.{}, .png, null);
     defer freeBytes(at_max);
-    const east = try renderComposeView(src, lon + dx / 4.0, lat, 16, 64, 64, .day, &.{}, .png, null);
+    const east = try renderComposeView(src, lon + dx / 4.0, lat, 17, 64, 64, .day, &.{}, .png, null);
     defer freeBytes(east);
     // The two views are different: the control.
     try std.testing.expect(!std.mem.eql(u8, at_max, east));
@@ -5306,11 +5319,11 @@ test "a view past the deepest zoom of a library draws the deepest tiles larger" 
 
 test "ViewLevel: the level and the stretch of a view" {
     const L = Chart.ViewLevel;
-    try std.testing.expectEqual(L{ .z = 12, .stretch = 1 }, L.of(12.4, 16));
-    try std.testing.expectEqual(L{ .z = 16, .stretch = 1 }, L.of(16.4, 16));
-    try std.testing.expectEqual(L{ .z = 16, .stretch = 2 }, L.of(17, 16));
-    try std.testing.expectEqual(L{ .z = 16, .stretch = 8 }, L.of(19.2, 16));
-    try std.testing.expectEqual(L{ .z = 15, .stretch = 128 }, L.of(22, 7));
+    try std.testing.expectEqual(L{ .z = 12, .stretch = 1 }, L.of(13.4, 16));
+    try std.testing.expectEqual(L{ .z = 16, .stretch = 1 }, L.of(17.9, 16));
+    try std.testing.expectEqual(L{ .z = 16, .stretch = 2 }, L.of(18, 16));
+    try std.testing.expectEqual(L{ .z = 16, .stretch = 8 }, L.of(20.2, 16));
+    try std.testing.expectEqual(L{ .z = 15, .stretch = 64 }, L.of(22, 7));
 }
 
 /// Says that a chart is not in the result, and why.

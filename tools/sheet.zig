@@ -143,7 +143,7 @@ const Sheet = struct {
     fn newPage(s: *Sheet, heading: []const u8) !void {
         try s.flush();
         const ps = try s.a.create(render.pixel.PixelSurface);
-        ps.* = render.pixel.PixelSurface.initView(s.a, s.colors, s.palette, s.settings, 14.0, PAGE_W, PAGE_H, 256, @intCast(tile.EXTENT));
+        ps.* = render.pixel.PixelSurface.initCanvas(s.a, s.colors, s.palette, s.settings, 14.0, 0, PAGE_W, PAGE_H, 256, @intCast(tile.EXTENT));
         ps.store = s.store;
         s.ps = ps;
         s.page_no += 1;

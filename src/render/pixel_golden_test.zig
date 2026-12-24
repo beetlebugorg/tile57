@@ -79,7 +79,7 @@ test "golden PNG: depth-area fill + coastline stroke through the pixel path" {
 
     var colors = try render.resolve.Colors.init(a, colorprofile_registry.entries[0].bytes);
     const settings = render.resolve.Settings{};
-    var ps = render.pixel.PixelSurface.init(a, &colors, .day, &settings, @floatFromInt(z), 256, tile.EXTENT);
+    var ps = render.pixel.PixelSurface.init(a, &colors, .day, &settings, @floatFromInt(z), (tb[1] + tb[3]) / 2, 256, tile.EXTENT);
 
     const cells = [_]scene.CellRef{.{ .cell = &cell, .portrayal = streams, .geo = geo }};
     const bytes = try scene.generateTile(ps.asSurface(), a, a, &cells, z, x, y, false);

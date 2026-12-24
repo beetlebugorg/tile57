@@ -157,10 +157,10 @@ test "display: a feature past its SCAMIN needs ignore_scale_minimum" {
     var it: Interp = undefined;
     try start(&it);
     defer stop(&it);
-    try expect(&it, "1 0", "list [llength [ids BOYSPP 10.03 50.01 15]] [llength [ids BOYSPP 10.03 50.01 13]]");
+    try expect(&it, "1 0", "list [llength [ids BOYSPP 10.03 50.01 16]] [llength [ids BOYSPP 10.03 50.01 14]]");
     // The zoom of a map with tiles of 512 px: 1:10,000 at this latitude is 14.21.
     try expect(&it, "1 0", "list [llength [ids BOYSPP 10.03 50.01 14.22 1]] [llength [ids BOYSPP 10.03 50.01 14.2 1]]");
-    try expect(&it, "1", "$c settings {ignore_scale_minimum 1}; llength [ids BOYSPP 10.03 50.01 13]");
+    try expect(&it, "1", "$c settings {ignore_scale_minimum 1}; llength [ids BOYSPP 10.03 50.01 14]");
 }
 
 test "settings: preferred_language is a language code" {

@@ -41,11 +41,6 @@ const fontmod = @import("font.zig");
 const tile = @import("tiles").tile;
 
 const FALLBACK = cv.Color{ .r = 255, .g = 0, .b = 255 };
-/// The zoom the display gates evaluate at — high enough that SCAMIN never gates
-/// (log2(DENOM_Z0/scamin) < 28 for any scamin >= 1), so every feature is emitted
-/// and the host culls by the per-feature scamin we pass through.
-const GATE_ZOOM = 30.0;
-
 /// Print per-pass label accounting (candidates seen, what each gate dropped,
 /// what the pool dropped, what survived). A plain flag, NOT an env read: this
 /// module is compiled without libc by the package tests, so it cannot call
@@ -328,6 +323,10 @@ pub const VectorSurface = struct {
     /// Portray zoom (set by the driver) — the scale at which labels/symbols are
     /// decluttered, and the shared occupancy grid.
     view_zoom: f64 = 0,
+    /// The scale of the view, for the labels (setView). They all show without it.
+    view_scale: resolve.Scale = .all,
+    /// The width in px at which the view draws a tile.
+    tile_px: f64 = 256,
     // Label-pass diagnostics (TILE57_LABEL_DEBUG=1): where candidates go.
     dbg_seen: usize = 0,
     dbg_scamin: usize = 0,
@@ -409,6 +408,21 @@ pub const VectorSurface = struct {
         return .{ .ptr = self, .vtable = &vtable };
     }
 
+    /// The view that this pass is for: its zoom, and the latitude of its middle.
+    pub fn setView(self: *VectorSurface, zoom: f64, lat: f64) void {
+        self.view_zoom = zoom;
+        self.view_scale = .at(zoom, lat);
+    }
+
+    /// The pass is for one tile, and not for a view. The labels have the size of
+    /// the zoom of the tile. The limits are those of the finest view that shows the
+    /// tile, half a zoom deeper: the host hides the rest by the scamin that it gets.
+    pub fn setTileView(self: *VectorSurface, z: u8, x: u32, y: u32) void {
+        const b = tile.tileBoundsLonLat(z, x, y);
+        self.setView(@floatFromInt(z), (b[1] + b[3]) / 2);
+        self.view_scale.denom /= @sqrt(2.0);
+    }
+
     pub fn setTile(self: *VectorSurface, z: u8, x: u32, y: u32) void {
         self.tz = z;
         self.tx = x;
@@ -460,7 +474,9 @@ pub const VectorSurface = struct {
     /// The engine reads it to walk complex-linestyle periods display-scaled so a
     /// HiDPI display gets both wider spacing AND bigger bricks (baked tiles native).
     fn sizeScale(ctx: *anyopaque) f64 {
-        return sp(ctx).refDev();
+        // A length along a line is in tile units, true for a tile of 256 px.
+        const self = sp(ctx);
+        return self.refDev() * 256.0 / self.tile_px;
     }
 
     /// Tile-space point -> web-mercator world [0,1] (y down). Per-vertex hot
@@ -649,8 +665,8 @@ pub const VectorSurface = struct {
     fn beginFeature(ctx: *anyopaque, meta: *const rs.FeatureMeta) rs.Error!void {
         const self = sp(ctx);
         self.cur = resolve.liveMeta(meta, self.settings);
-        // Everything but SCAMIN: evaluate at GATE_ZOOM so SCAMIN always passes.
-        self.cur_visible = resolve.visible(meta, null, GATE_ZOOM, self.settings);
+        // Everything but SCAMIN: the host hides by the scamin that it gets.
+        self.cur_visible = resolve.visible(meta, null, .all, self.settings);
     }
 
     fn fillArea(ctx: *anyopaque, token: rs.ColorToken, rings: []const []const rs.TilePoint, depth: ?rs.DepthRange) rs.Error!void {
@@ -769,7 +785,7 @@ pub const VectorSurface = struct {
         const self = sp(ctx);
         if (self.labels_only) return; // a symbol is not text and never enters the pool
         const store = self.store orelse return;
-        if (!resolve.visible(&self.cur, name, GATE_ZOOM, self.settings)) return;
+        if (!resolve.visible(&self.cur, name, .all, self.settings)) return;
         if (!resolve.markVisible(name, self.settings)) return;
         var eff = name;
         if (danger_depth) |dd| {
@@ -828,7 +844,7 @@ pub const VectorSurface = struct {
         const self = sp(ctx);
         if (self.labels_only) return; // a sounding is a symbol, not text — never in the pool
         const store = self.store orelse return;
-        if (!resolve.visible(&self.cur, null, GATE_ZOOM, self.settings)) return;
+        if (!resolve.visible(&self.cur, null, .all, self.settings)) return;
         const feet = self.settings.depth_unit == .feet;
         const shown = if (feet) depth_m * sndfrm.M_TO_FT else depth_m;
         const prefix: []const u8 = if (depth_m <= self.settings.safety_depth) "SOUNDS" else "SOUNDG";
@@ -858,7 +874,7 @@ pub const VectorSurface = struct {
         const self = sp(ctx);
         if (self.labels_only) return; // glyphs, not text — never in the pool
         const store = self.store orelse return;
-        if (!resolve.visible(&self.cur, null, GATE_ZOOM, self.settings)) return;
+        if (!resolve.visible(&self.cur, null, .all, self.settings)) return;
         const feet = self.settings.depth_unit == .feet;
         const shown = if (feet) valdco_m * sndfrm.M_TO_FT else valdco_m;
         const list = try sndfrm.safconSyms(self.a, shown, feet);
@@ -1016,15 +1032,15 @@ pub const VectorSurface = struct {
     /// the same result either way, because none of the three inputs it applies were
     /// ever baked into the candidate.
     pub fn pushCandidate(self: *VectorSurface, c: Candidate) !void {
-        // SCAMIN, at the zoom this pass is FOR. Geometry deliberately reaches the
-        // host ungated (beginFeature evaluates at GATE_ZOOM) so it can gate live
+        // SCAMIN, at the scale this pass is FOR. Geometry deliberately reaches the
+        // host ungated (beginFeature takes Scale.all) so it can gate live
         // per frame without a rebuild — but a label cannot be left to that. The
         // pool ranks candidates AGAINST EACH OTHER, so a set that still holds
         // every over-zoom detail label declutters as though the view were far
         // deeper than it is: the survivors pack the screen, and zooming out never
         // thins them. Gate before the pool sees it, not after.
         self.dbg_seen += 1;
-        if (!self.settings.ignore_scamin and !resolve.scaminVisible(c.scamin, self.view_zoom)) {
+        if (!self.settings.ignore_scamin and !self.view_scale.shows(c.scamin)) {
             self.dbg_scamin += 1;
             return;
         }
@@ -1194,7 +1210,7 @@ test "VectorSurface: depth-contour value is emitted along the contour, MAP-align
     const cb = rec.surface();
 
     var vs = VectorSurface.init(a, &colors, .dusk, &settings, &cb);
-    vs.view_zoom = 12;
+    vs.setView(12, 0);
     vs.setTile(12, 0, 0);
     const surf = vs.asSurface();
 
@@ -1240,7 +1256,7 @@ test "VectorSurface: the see-through fills of two tiles meet at the border and d
         cb.ctx = &ends;
         cb.fill_area = Ends.onFill;
         var vs = VectorSurface.init(a, &colors, .day, &settings, &cb);
-        vs.view_zoom = 12;
+        vs.setView(12, 0);
         const surf = vs.asSurface();
         for (0..2) |i| {
             vs.setTile(12, @intCast(1237 + i), 1533);
@@ -1269,7 +1285,7 @@ test "VectorSurface: depth in feet floors (a depth errs shallow)" {
     const cb = rec.surface();
 
     var vs = VectorSurface.init(a, &colors, .day, &settings, &cb);
-    vs.view_zoom = 12;
+    vs.setView(12, 0);
     vs.setTile(12, 0, 0);
     const surf = vs.asSurface();
 
@@ -1296,7 +1312,7 @@ test "VectorSurface: an ordinary label stays upright and viewport-aligned" {
     const cb = rec.surface();
 
     var vs = VectorSurface.init(a, &colors, .day, &settings, &cb);
-    vs.view_zoom = 12;
+    vs.setView(12, 0);
     vs.setTile(12, 0, 0);
     const surf = vs.asSurface();
 
@@ -1325,7 +1341,7 @@ test "VectorSurface: a sounding claims no space — a label on top of it survive
     const cb = rec.surface();
 
     var vs = VectorSurface.init(a, &colors, .day, &settings, &cb);
-    vs.view_zoom = 12;
+    vs.setView(12, 0);
     vs.setTile(12, 0, 0);
     const surf = vs.asSurface();
 
@@ -1360,7 +1376,7 @@ test "VectorSurface: important text outranks a name it overlaps, whatever the wa
     const cb = rec.surface();
 
     var vs = VectorSurface.init(a, &colors, .day, &settings, &cb);
-    vs.view_zoom = 12;
+    vs.setView(12, 0);
     vs.setTile(12, 0, 0);
     const surf = vs.asSurface();
 
@@ -1395,7 +1411,7 @@ test "VectorSurface: each label carries its OWN S-52 text group to the callback"
     const cb = rec.surface();
 
     var vs = VectorSurface.init(a, &colors, .day, &settings, &cb);
-    vs.view_zoom = 12;
+    vs.setView(12, 0);
     vs.setTile(12, 0, 0);
     const surf = vs.asSurface();
 
@@ -1463,7 +1479,7 @@ test "VectorSurface: labels_only emits decluttered text but no area/line/symbol 
     };
 
     var vs = VectorSurface.init(a, &colors, .day, &settings, &cb);
-    vs.view_zoom = 12;
+    vs.setView(12, 0);
     vs.labels_only = true;
     vs.setTile(12, 0, 0);
     const surf = vs.asSurface();
@@ -1599,7 +1615,7 @@ fn labelsPortrayed(a: Allocator, colors: *const resolve.Colors, settings: *const
     cb.* = rec.surface();
 
     var vs = VectorSurface.init(a, colors, .day, settings, cb);
-    vs.view_zoom = zoom;
+    vs.setView(zoom, 0);
     vs.view_rotation = rot;
     vs.labels_only = true;
     const surf = vs.asSurface();
@@ -1618,7 +1634,7 @@ fn labelsFromCandidates(a: Allocator, colors: *const resolve.Colors, settings: *
     cb.* = rec.surface();
 
     var vs = VectorSurface.init(a, colors, .day, settings, cb);
-    vs.view_zoom = zoom;
+    vs.setView(zoom, 0);
     vs.view_rotation = rot;
     vs.labels_only = true;
     const surf = vs.asSurface();
@@ -1637,7 +1653,7 @@ fn captureCandidates(a: Allocator, colors: *const resolve.Colors, settings: *con
     cb.* = throwaway.surface();
 
     var vs = VectorSurface.init(a, colors, palette, settings, cb);
-    vs.view_zoom = 12; // the capture-time view must not reach the candidates
+    vs.setView(12, 0); // the capture-time view must not reach the candidates
     vs.view_rotation = 0;
     vs.labels_only = true;
     const surf = vs.asSurface();
@@ -1805,7 +1821,7 @@ test "VectorSurface: every draw call carries its feature's display category" {
     const cb = rec.surface();
 
     var vs = VectorSurface.init(a, &colors, .day, &settings, &cb);
-    vs.view_zoom = 12;
+    vs.setView(12, 0);
     vs.setTile(12, 0, 0);
     const surf = vs.asSurface();
 
@@ -1877,7 +1893,7 @@ test "VectorSurface: draws are emitted in paint order, not walk order" {
     const cb = rec.surface();
 
     var vs = VectorSurface.init(a, &colors, .day, &settings, &cb);
-    vs.view_zoom = 12;
+    vs.setView(12, 0);
     vs.setTile(12, 0, 0);
     const surf = vs.asSurface();
 
@@ -1956,7 +1972,7 @@ test "surface: a light sector arc paints over a wreck symbol (display_priority, 
     var vs = VectorSurface.init(a, &colors, .day, &settings, &cb);
     var fake = FakeStore.make();
     vs.store = .{ .ptr = &fake, .vtable = &FakeStore.vt };
-    vs.view_zoom = 12;
+    vs.setView(12, 0);
     vs.setTile(12, 0, 0);
     const surf = vs.asSurface();
 
@@ -1999,7 +2015,7 @@ test "surface: paint_key is non-decreasing and matches the emitted order" {
     var vs = VectorSurface.init(a, &colors, .day, &settings, &cb);
     var fake = FakeStore.make();
     vs.store = .{ .ptr = &fake, .vtable = &FakeStore.vt };
-    vs.view_zoom = 12;
+    vs.setView(12, 0);
     vs.setTile(12, 0, 0);
     const surf = vs.asSurface();
 
@@ -2058,7 +2074,7 @@ test "surface: DisplayPlane orders only when a radar overlay is present" {
         var rec = OrderCb{ .a = a };
         const cb = rec.surface();
         var vs = VectorSurface.init(a, &colors, .day, &settings, &cb);
-        vs.view_zoom = 12;
+        vs.setView(12, 0);
         vs.setTile(12, 0, 0);
         const surf = vs.asSurface();
 
@@ -2098,7 +2114,7 @@ test "surface: geometry class breaks ties ONLY at equal display priority" {
     var vs = VectorSurface.init(a, &colors, .day, &settings, &cb);
     var fake = FakeStore.make();
     vs.store = .{ .ptr = &fake, .vtable = &FakeStore.vt };
-    vs.view_zoom = 12;
+    vs.setView(12, 0);
     vs.setTile(12, 0, 0);
     const surf = vs.asSurface();
 
@@ -2141,7 +2157,7 @@ fn survivingLabels(a: Allocator, device_scale: f64) !usize {
     const cb = rec.surface();
 
     var vs = VectorSurface.init(a, &colors, .day, &settings, &cb);
-    vs.view_zoom = 12;
+    vs.setView(12, 0);
     vs.setTile(12, 0, 0);
     const surf = vs.asSurface();
 

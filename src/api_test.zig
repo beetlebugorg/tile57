@@ -401,6 +401,50 @@ test "enc.Builder writes a cell that bakes, and the archive holds its features" 
     try testing.expect(!QueryClasses.has("LIGHTS"));
 }
 
+test "a pick far from a light with sectors does not name it" {
+    const a = testing.allocator;
+    var b = try tile57.enc.Builder.init(a, .{ .dsnm = "TEST01.000", .isdt = "20261221", .params = .{ .cscl = 12000 } });
+    defer b.deinit();
+    // The leg at 0 degrees from the sea goes south from the light.
+    _ = try b.point(try b.objectCode("LIGHTS"), .{ .lon = -76.48, .lat = 38.97 }, &.{
+        .{ .code = try b.attributeCode("COLOUR"), .value = "3" },
+        .{ .code = try b.attributeCode("VALNMR"), .value = "3" },
+        .{ .code = try b.attributeCode("SECTR1"), .value = "0" },
+        .{ .code = try b.attributeCode("SECTR2"), .value = "90" },
+    });
+    const ring = [_]tile57.enc.Point{
+        .{ .lon = -76.5, .lat = 38.9 }, .{ .lon = -76.4, .lat = 38.9 }, .{ .lon = -76.4, .lat = 39.0 },
+        .{ .lon = -76.5, .lat = 39.0 }, .{ .lon = -76.5, .lat = 38.9 },
+    };
+    _ = try b.area(try b.objectCode("DEPARE"), &.{&ring}, &.{ .{ .code = try b.attributeCode("DRVAL1"), .value = "5" }, .{ .code = try b.attributeCode("DRVAL2"), .value = "10" } });
+    _ = try b.area(try b.objectCode("M_COVR"), &.{&ring}, &.{.{ .code = try b.attributeCode("CATCOV"), .value = "1" }});
+    const bytes = try b.write(a, null);
+    defer a.free(bytes);
+
+    const io = testIo();
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const dir = try tmpPath(a, &tmp);
+    defer a.free(dir);
+    const path = try std.fs.path.join(a, &.{ dir, "TEST01.000" });
+    defer a.free(path);
+    try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = path, .data = bytes });
+
+    const pm = (try tile57.bake.chartBytes(path, null)) orelse return error.NoArchive;
+    defer tile57.freeBytes(pm);
+    const chart = try tile57.Chart.openBytes(pm, .pmtiles, null);
+    defer chart.deinit();
+    const cb: tile57.render.query.QueryCb = .{ .ctx = null, .feature = &QueryClasses.onFeature };
+    QueryClasses.n = 0;
+    try chart.queryPoint(-76.48, 38.97, 15, &cb);
+    try testing.expect(QueryClasses.has("LIGHTS"));
+    // On the long leg, 1 km from the light
+    QueryClasses.n = 0;
+    try chart.queryPoint(-76.48, 38.961, 15, &cb);
+    try testing.expect(QueryClasses.has("DEPARE"));
+    try testing.expect(!QueryClasses.has("LIGHTS"));
+}
+
 test "Chart.queryFeatures gives the index of each feature, also with equal attributes" {
     const a = testing.allocator;
     var arena_state = std.heap.ArenaAllocator.init(a);
@@ -457,7 +501,7 @@ test "Chart.queryFeaturesWith gives the soundings of a feature, and finds one pa
     const chart = try tile57.Chart.openBytes(bytes, .auto, null);
     defer chart.deinit();
 
-    const hits = try chart.queryFeatures(arena, 10.005, 50.005, 15);
+    const hits = try chart.queryFeatures(arena, 10.005, 50.005, 16);
     try testing.expectEqual(1, hits.len);
     try testing.expectEqual(18, hits[0].display_priority);
     var at_point: usize = 0;
@@ -468,8 +512,8 @@ test "Chart.queryFeaturesWith gives the soundings of a feature, and finds one pa
     };
     try testing.expectEqual(1, at_point);
     // At a small scale the SCAMIN hides the soundings, and the option finds them.
-    try testing.expectEqual(0, (try chart.queryFeatures(arena, 10.005, 50.005, 13)).len);
-    try testing.expectEqual(1, (try chart.queryFeaturesWith(arena, 10.005, 50.005, 13, .{ .ignore_scamin = true })).len);
+    try testing.expectEqual(0, (try chart.queryFeatures(arena, 10.005, 50.005, 14)).len);
+    try testing.expectEqual(1, (try chart.queryFeaturesWith(arena, 10.005, 50.005, 14, .{ .ignore_scamin = true })).len);
 }
 
 test "Chart.queryFeaturesWith at the zoom of a map hides a feature at the scale of its latitude" {
@@ -608,6 +652,33 @@ test "symbology.png draws a line style at its length, whatever the box" {
     const long = (try tile57.symbology.png(gpa, line, .{ .px_w = 324, .px_h = 100, .length_px = 900 })).?;
     defer gpa.free(long);
     try std.testing.expectEqualSlices(u8, chord, long);
+}
+
+/// The box of the pixels that differ from the first one, as width and height.
+fn drawnBox(a: std.mem.Allocator, bytes: []const u8) ![2]f64 {
+    const img = try tile57.render.png.decodeRgba(a, bytes);
+    const px = std.mem.bytesAsSlice(u32, img.rgba);
+    var lo = [2]u32{ img.w, img.h };
+    var hi = [2]u32{ 0, 0 };
+    for (0..img.h) |y| for (0..img.w) |x| if (px[y * img.w + x] != px[0]) {
+        lo = .{ @min(lo[0], @as(u32, @intCast(x))), @min(lo[1], @as(u32, @intCast(y))) };
+        hi = .{ @max(hi[0], @as(u32, @intCast(x)) + 1), @max(hi[1], @as(u32, @intCast(y)) + 1) };
+    };
+    return .{ @as(f64, @floatFromInt(hi[0])) - @as(f64, @floatFromInt(lo[0])), @as(f64, @floatFromInt(hi[1])) - @as(f64, @floatFromInt(lo[1])) };
+}
+
+test "symbology.png draws the pen of a line at its width in mm" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // SCLBDY51 is a solid line with a pen of 0.96 mm.
+    const pen = 0.96 * (1.0 / 0.264583);
+    for ([_]f64{ 1, 2, 4 }) |ratio| for ([_]f64{ 1, 3 }) |scale| {
+        const png = (try tile57.symbology.png(a, .{ .kind = .linestyle, .id = "SCLBDY51" }, .{ .px_w = 340, .px_h = 100, .length_px = 300, .pixel_ratio = ratio, .scale = scale, .ground = "DEPDW" })).?;
+        const box = try drawnBox(a, png);
+        try testing.expectApproxEqAbs(pen * ratio * scale, box[1], 1.5);
+        try testing.expectApproxEqAbs(300 * ratio, box[0], pen * ratio * scale + 2);
+    };
 }
 
 test "symbology.png draws each line style in a box smaller than its margins" {
@@ -760,6 +831,31 @@ test "portray.png draws a light, and a changed colour or sector changes the pict
     far.zoom = 5;
     none.zoom = 5;
     try testing.expect(!std.mem.eql(u8, try tile57.portray.png(a, b.cell(), far), try tile57.portray.png(a, b.cell(), none)));
+}
+
+test "portray.png draws the ground at the scale of its zoom, and a mark at its size" {
+    tile57.portray.setQuiet(true);
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const west = -76.49;
+    const east = -76.485;
+    var b = try (try tile57.enc.Description.parse(a, std.fmt.comptimePrint(
+        \\{{"description":1,"name":"TS5SCALE","scale":12000,"features":[
+        \\{{"id":"a1","class":"LNDARE","prim":"area","geometry":[[[{d},38.9],[{d},38.9],[{d},38.901],[{d},38.901],[{d},38.9]]]}},
+        \\{{"id":"b1","class":"BOYLAT","prim":"point","geometry":[[{d},38.9]],"attrs":{{"BOYSHP":"2","CATLAM":"1","COLOUR":"4"}}}}]}}
+    , .{ west, east, east, west, west, west }), null)).builder(testing.allocator, null);
+    defer b.deinit();
+    const buoy = try drawnBox(a, (try tile57.symbology.png(a, .{ .kind = .symbol, .id = "BOYCAN01" }, .{ .ground = "DEPDW" })).?);
+    for ([_]f64{ 1, 2 }) |ratio| for ([_]f64{ 13, 13.4, 13.5, 14, 14.9 }) |zoom| {
+        var p: tile57.portray.PngParams = .{ .px_w = 700, .px_h = 300, .pixel_ratio = ratio, .zoom = zoom, .ground = "DEPDW", .draw = &.{0} };
+        const land = try drawnBox(a, try tile57.portray.png(a, b.cell(), p));
+        // The world is 256 px wide at zoom 0.
+        try testing.expectApproxEqAbs((east - west) / 360.0 * 256 * @exp2(zoom) * ratio, land[0], 3 * ratio);
+        p.draw = &.{1};
+        const mark = try drawnBox(a, try tile57.portray.png(a, b.cell(), p));
+        for (0..2) |i| try testing.expectApproxEqAbs(buoy[i] * ratio, mark[i], 2 * ratio);
+    };
 }
 
 test "portray.png names the field of a bad parameter" {
@@ -995,6 +1091,49 @@ test "each symbol of a SYMINS is over the water" {
     try testing.expect(rec.find("NEWOBJ", .text, "V-AIS") != null);
 }
 
+test "a picture and a query hide an object at the scale of its latitude (#136)" {
+    const a = testing.allocator;
+    // The far north, where the old limit of one scale for the world came too late,
+    // and the south.
+    for ([_]f64{ 60.005, 70.005, -60.005 }) |lat| {
+        var b = try tile57.enc.Builder.init(a, .{ .dsnm = "NORTH1.000", .params = .{ .cscl = 12000 } });
+        defer b.deinit();
+        _ = try b.point(try b.objectCode("BOYSPP"), .{ .lon = 10.005, .lat = lat }, &.{
+            .{ .code = try b.attributeCode("BOYSHP"), .value = "4" },
+            .{ .code = try b.attributeCode("SCAMIN"), .value = "22000" },
+        });
+        const bytes = try b.write(a, null);
+        defer a.free(bytes);
+        const chart = try tile57.Chart.openBytes(bytes, .auto, null);
+        defer chart.deinit();
+
+        const Case = struct { denom: f64, shows: bool };
+        for ([_]Case{ .{ .denom = 21900, .shows = true }, .{ .denom = 22000, .shows = true }, .{ .denom = 22100, .shows = false } }) |c| {
+            errdefer std.debug.print("at {d}, 1:{d}\n", .{ lat, c.denom });
+            // The zoom of a view is one more than that of a map with the style.
+            const zoom = tile57.style.scaminDisplayZoom(c.denom, lat) + 1;
+            QueryClasses.n = 0;
+            const cb = tile57.render.query.QueryCb{ .ctx = null, .feature = QueryClasses.onFeature };
+            try chart.queryPoint(10.005, lat, zoom, &cb);
+            try testing.expectEqual(@as(usize, @intFromBool(c.shows)), QueryClasses.n);
+
+            const live = try chart.renderView(10.005, lat, zoom, 64, 64, .day, &.{}, .png, null);
+            defer tile57.freeBytes(live);
+            const all = try chart.renderView(10.005, lat, zoom, 64, 64, .day, &.{ .ignore_scamin = true }, .png, null);
+            defer tile57.freeBytes(all);
+            try testing.expectEqual(c.shows, std.mem.eql(u8, live, all));
+
+            // A scene for the GPU chooses its symbols for the view.
+            const gpu = try chart.renderGpuScene(10.005, lat, zoom, 64, 64, .day, &.{}, 1);
+            defer gpu.deinit();
+            var found = false;
+            for (gpu.scene.vertices) |v| found = found or v.scamin == 22000;
+            for (gpu.scene.quads) |q| found = found or q.scamin == 22000;
+            try testing.expectEqual(c.shows, found);
+        }
+    }
+}
+
 /// The box of the strokes with the color of a centered sign, in the px of a
 /// finished picture. The edge of the area has another color.
 const SignBox = struct {
@@ -1079,4 +1218,65 @@ test "the pivot of a centered sign is at the center of its area in the finished 
             return e;
         };
     };
+}
+
+test "a buoy of two charts stays in the picture where the finer chart takes over (#136)" {
+    const a = testing.allocator;
+    var arena_state = std.heap.ArenaAllocator.init(a);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const io = testIo();
+    // A coast chart of 1:80,000 and a harbor chart of 1:12,000 have the same buoy.
+    // The one of the harbor shows at a larger scale only.
+    for ([_]f64{ 39.005, 60.005, -60.005 }) |lat| {
+        var charts: [2]*tile57.Chart = undefined;
+        var archives: [2]tile57.compose.ChartArchive = undefined;
+        for ([_]i32{ 80_000, 12_000 }, [_][]const u8{ "179999", "21999" }, [_]f64{ 0.5, 0.1 }, 0..) |cscl, scamin, half, i| {
+            const name = if (i == 0) "COAST1.000" else "HARBR1.000";
+            var b = try tile57.enc.Builder.init(a, .{ .dsnm = name, .isdt = "20261221", .params = .{ .cscl = cscl } });
+            defer b.deinit();
+            _ = try b.point(try b.objectCode("BOYSPP"), .{ .lon = 10.005, .lat = lat }, &.{
+                .{ .code = try b.attributeCode("BOYSHP"), .value = "4" },
+                .{ .code = try b.attributeCode("SCAMIN"), .value = scamin },
+            });
+            _ = try b.area(try b.objectCode("M_COVR"), &.{&.{
+                .{ .lon = 10 - half, .lat = lat - half }, .{ .lon = 10 + half, .lat = lat - half },
+                .{ .lon = 10 + half, .lat = lat + half }, .{ .lon = 10 - half, .lat = lat + half },
+                .{ .lon = 10 - half, .lat = lat - half },
+            }}, &.{.{ .code = try b.attributeCode("CATCOV"), .value = "1" }});
+            const bytes = try b.write(arena, null);
+            var tmp = testing.tmpDir(.{});
+            defer tmp.cleanup();
+            const path = try std.fs.path.join(arena, &.{ try tmpPath(arena, &tmp), name });
+            try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = path, .data = bytes });
+            const pm = (try tile57.bake.chartBytes(path, null)) orelse return error.NoArchive;
+            defer tile57.freeBytes(pm);
+            charts[i] = try tile57.Chart.openBytes(try arena.dupe(u8, pm), .pmtiles, null);
+            archives[i] = .{ .reader = charts[i].pmtilesReader().?, .cov = charts[i].decodedCoverage().? };
+        }
+        defer for (charts) |c| c.deinit();
+        const src = (try tile57.compose.ComposeSource.open(a, &archives, null)) orelse return error.NoCoverage;
+        defer src.deinit();
+
+        const first = tile57.style.scaminDisplayZoom(179_999, lat) + 1;
+        var zoom = first + 0.01;
+        while (zoom < 17) : (zoom += 0.13) {
+            errdefer std.debug.print("at {d}, zoom {d}, 1:{d}\n", .{ lat, zoom, tile57.style.displayDenom(zoom - 1, lat) });
+            QueryClasses.n = 0;
+            const cb = tile57.render.query.QueryCb{ .ctx = null, .feature = QueryClasses.onFeature };
+            try tile57.compose.queryPoint(src, 10.005, lat, zoom, &cb);
+            try testing.expect(QueryClasses.has("BOYSPP"));
+            // The picture has the buoy, so it is the one with no limits.
+            const live = try tile57.compose.renderView(src, 10.005, lat, zoom, 64, 64, .day, &.{}, .png, null);
+            defer tile57.freeBytes(live);
+            const all = try tile57.compose.renderView(src, 10.005, lat, zoom, 64, 64, .day, &.{ .ignore_scamin = true }, .png, null);
+            defer tile57.freeBytes(all);
+            try testing.expectEqualSlices(u8, all, live);
+        }
+        // The control: just before the limit of the coast chart there is no buoy.
+        QueryClasses.n = 0;
+        const cb = tile57.render.query.QueryCb{ .ctx = null, .feature = QueryClasses.onFeature };
+        try tile57.compose.queryPoint(src, 10.005, lat, first - 0.01, &cb);
+        try testing.expect(!QueryClasses.has("BOYSPP"));
+    }
 }

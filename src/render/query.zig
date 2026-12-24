@@ -79,12 +79,10 @@ pub const QuerySurface = struct {
     qx: f64,
     qy: f64,
     radius: f64, // near-hit radius for line/point features (tile units)
-    view_zoom: f64, // the view zoom, for the SCAMIN visibility cull
+    /// The scale of the view, for the objects that it hides by SCAMIN.
+    scale: resolve.Scale,
     /// Report a feature at each scale, as the mariner setting of a view.
     ignore_scamin: bool = false,
-    /// The scale 1:N of the display, for a view that hides a feature by the
-    /// scale at its latitude. Null: the gate of the zoom, `resolve.scaminVisible`.
-    denom: ?f64 = null,
     /// The safety contour in metres, for the answer for one view: its lines
     /// count, and a line that the view does not draw counts as an edge. Null
     /// is the pick, where the depth area answers for its lines.
@@ -104,7 +102,7 @@ pub const QuerySurface = struct {
     cur: rs.FeatureMeta = .{},
     hit: bool = false,
     parts: Parts = .{},
-    visible: bool = false, // current feature passes SCAMIN at view_zoom
+    visible: bool = false, // current feature shows at the scale of the view
 
     const vtable = rs.Surface.VTable{
         .beginScene = beginScene,
@@ -137,14 +135,13 @@ pub const QuerySurface = struct {
         self.parts = .{};
         // Only report what the view actually shows: apply the same SCAMIN cull the
         // renderer does, so a zoomed-out click doesn't return finer-scale features.
-        self.visible = !meta.cancelled and (self.ignore_scamin or self.scaminShows(meta.scamin)) and
+        // A light with sectors is there two times: with short legs, and with legs as
+        // long as its range (`sect` 1). The pick knows no setting of the mariner, so
+        // it takes the short ones. A long leg that no view draws would name a light
+        // far away.
+        const far_legs = self.cb != null and meta.sect == 1;
+        self.visible = !meta.cancelled and !far_legs and (self.ignore_scamin or self.scale.shows(meta.scamin)) and
             !(meta.masked and self.safety_contour != null);
-    }
-    fn scaminShows(self: *const QuerySurface, scamin: ?i64) bool {
-        const d = self.denom orelse return resolve.scaminVisible(scamin, self.view_zoom);
-        const s = scamin orelse return true;
-        // The margin is for the round trip of a scale through its zoom.
-        return s <= 0 or d <= @as(f64, @floatFromInt(s)) * (1.0 + 1e-9);
     }
     fn endFeature(ctx: *anyopaque) rs.Error!void {
         const self = sp(ctx);
@@ -391,7 +388,7 @@ test "a symbol answers a pick on the mark it draws, above the anchor" {
             .qx = @as(f64, @floatFromInt(anchor.x)) + c.dx,
             .qy = @as(f64, @floatFromInt(anchor.y)) + c.dy,
             .radius = 96,
-            .view_zoom = 16,
+            .scale = .all,
             .cb = &cb,
             .store = if (c.store) store else null,
             .units_per_px = 16,
@@ -399,6 +396,30 @@ test "a symbol answers a pick on the mark it draws, above the anchor" {
         const surf = qs.asSurface();
         try surf.beginFeature(&meta);
         try surf.drawSymbol("BCNGEN03", anchor, c.rot, 0.01, false, .point, null);
+        try surf.endFeature();
+        try std.testing.expectEqual(c.want, Seen.n);
+    }
+}
+
+test "a pick answers on the short legs of a light, and not on its long ones" {
+    const Seen = struct {
+        var n: usize = 0;
+        fn feature(_: ?*anyopaque, _: [*]const u8, _: usize, _: [*]const u8, _: usize, _: [*]const u8, _: usize) callconv(.c) void {
+            n += 1;
+        }
+    };
+    const cb = QueryCb{ .ctx = null, .feature = Seen.feature };
+    const legs = [_][]const rs.TilePoint{&.{ .{ .x = 0, .y = 2048 }, .{ .x = 4096, .y = 2048 } }};
+    for ([_]struct { sect: i64, want: usize }{
+        .{ .sect = 0, .want = 1 },
+        .{ .sect = 1, .want = 0 },
+        .{ .sect = 2, .want = 1 }, // a chart with one variant only
+    }) |c| {
+        Seen.n = 0;
+        var qs = QuerySurface{ .qx = 3000, .qy = 2050, .radius = 96, .scale = .all, .cb = &cb };
+        const surf = qs.asSurface();
+        try surf.beginFeature(&.{ .class = "LIGHTS", .sect = c.sect });
+        try surf.strokeLine("CHBLK", 1, .solid, &legs, null);
         try surf.endFeature();
         try std.testing.expectEqual(c.want, Seen.n);
     }
@@ -422,7 +443,7 @@ test "a note area answers a pick inside it, and only inside it" {
 
     for ([_][2]f64{ .{ 500, 500 }, .{ 2000, 500 } }, [_]usize{ 1, 0 }) |at, want| {
         Seen.n = 0;
-        var qs = QuerySurface{ .qx = at[0], .qy = at[1], .radius = 96, .view_zoom = 12, .cb = &cb };
+        var qs = QuerySurface{ .qx = at[0], .qy = at[1], .radius = 96, .scale = .all, .cb = &cb };
         const surf = qs.asSurface();
         try surf.beginFeature(&meta);
         try surf.pickArea(&rings);
@@ -431,7 +452,7 @@ test "a note area answers a pick inside it, and only inside it" {
     }
     // The overscale pattern covers the point too, and is no object of the chart.
     Seen.n = 0;
-    var qs = QuerySurface{ .qx = 500, .qy = 500, .radius = 96, .view_zoom = 12, .cb = &cb };
+    var qs = QuerySurface{ .qx = 500, .qy = 500, .radius = 96, .scale = .{ .denom = 60000 }, .cb = &cb };
     const surf = qs.asSurface();
     try surf.beginFeature(&.{ .overscale = true });
     try surf.pickArea(&rings);
@@ -467,8 +488,7 @@ test "a hit has the lines at the point, for the safety contour and the scale of 
             .qx = 500,
             .qy = 110,
             .radius = 96,
-            .view_zoom = 0,
-            .denom = 50000,
+            .scale = .{ .denom = 50000 },
             .safety_contour = 10,
             .hits = .{ .ctx = &ctx, .feature = Got.feature },
         };
@@ -505,7 +525,7 @@ test "an area hit tells an edge with no line" {
             .qx = c.qx,
             .qy = c.qy,
             .radius = 50,
-            .view_zoom = 0,
+            .scale = .all,
             .safety_contour = 10,
             .hits = .{ .ctx = &ctx, .feature = Got.feature },
         };

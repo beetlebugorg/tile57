@@ -685,7 +685,9 @@ typedef struct {
 } tile57_query_cb;
 /* `zoom` is the current view's web-mercator zoom: the query reads the tile at
  * that zoom, so it reports the features actually DISPLAYED there
- * (SCAMIN-bucketed) and the pick tolerance tracks on-screen distance. */
+ * (SCAMIN-bucketed) and the pick tolerance tracks on-screen distance. It is the
+ * zoom of the views below, with tiles of 256 px: a host whose map has tiles of
+ * 512 px (MapLibre) gives its own zoom + 1. */
 tile57_status tile57_chart_query(tile57_chart *chart, double lon, double lat, double zoom,
                            const tile57_query_cb *cb, tile57_error *err);
 
@@ -988,6 +990,8 @@ typedef enum {
  * (<= 0 => always visible); `display_category` is the feature's display category
  * — a host that applies SCAMIN itself must skip it when display_category ==
  * TILE57_DISPLAY_BASE.
+ * The scale 1:N of a view is 591845119 * cos(latitude) / 2^zoom, for a pixel of
+ * 0.2645 mm, and a feature shows while N <= scamin.
  *
  * `display_plane` and `display_priority` are the two paint-order axes, in that
  * order of precedence (see the draw table below). `display_priority` is the
