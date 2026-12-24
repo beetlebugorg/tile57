@@ -307,6 +307,10 @@ fn assemble(gpa: Allocator, ds: *dataset.Dataset) !Loaded {
         if (f.foid != 0) try foid_index.put(a, f.foid, i);
     }
 
+    var file_names = std.ArrayList([]const u8).empty;
+    for (ds.features) |r| try appendFileNames(a, &file_names, r.attrs);
+    for (ds.infos) |r| try appendFileNames(a, &file_names, r.attrs);
+
     const own = try a.create([]adapter.Adapted);
     own.* = adapted.items;
     const cell = s57.Cell{
@@ -323,9 +327,19 @@ fn assemble(gpa: Allocator, ds: *dataset.Dataset) !Loaded {
         .native = true,
         .pick_class = pick_classes.items,
         .pick_json = pick_jsons.items,
+        .file_names = file_names.items,
         .arena = arena,
     };
     return .{ .cell = cell, .adapted = adapted.items };
+}
+
+/// Adds each value with a dot before its last 3 or 4 characters.
+fn appendFileNames(a: Allocator, out: *std.ArrayList([]const u8), attrs: []const dataset.Attr) !void {
+    for (attrs) |at| {
+        const v = std.mem.trim(u8, at.val, " ");
+        const ext = std.fs.path.extension(v);
+        if (ext.len == 4 or ext.len == 5) try out.append(a, try a.dupe(u8, v));
+    }
 }
 
 /// Serialize a `CNode` attribute tree to a JSON object for the pick report: simple

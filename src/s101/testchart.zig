@@ -26,6 +26,9 @@ pub const Id = struct {
     update: u32 = 0,
     /// The issue date of an update, YYYYMMDD. A base has 20261221.
     date: []const u8 = "20261222",
+    /// The text file that an update names: TXTDSC of its obstruction, or
+    /// fileReference of an information record in S-101.
+    note: []const u8 = "",
 };
 
 fn le(comptime T: type, v: T) [@sizeOf(T)]u8 {
@@ -107,6 +110,10 @@ pub fn s57Update(a: Allocator, id: Id, body: Body) ![]u8 {
     defer attf.deinit(a);
     try attf.appendSlice(a, &le(u16, s57.ATTR_VALSOU));
     try attf.print(a, "{d}\x1f", .{id.update});
+    if (id.note.len > 0) {
+        try attf.appendSlice(a, &le(u16, s57.ATTR_TXTDSC));
+        try attf.print(a, "{s}\x1f", .{id.note});
+    }
     try attf.appendSlice(a, &(le(u16, 187) ++ "3\x1f".*)); // WATLEV
     try iso.writeRecord(a, &out, 'D', &.{
         .{ .tag = "FRID", .data = &frid },      .{ .tag = "FOID", .data = &foid },
@@ -133,7 +140,8 @@ fn table(comptime names: []const []const u8) []const u8 {
 }
 
 const classes = table(&.{ "DataCoverage", "DepthArea", "Obstruction" });
-const attributes = table(&.{ "optimumDisplayScale", "depthRangeMinimumValue", "depthRangeMaximumValue", "valueOfSounding", "waterLevelEffect" });
+const attributes = table(&.{ "optimumDisplayScale", "depthRangeMinimumValue", "depthRangeMaximumValue", "valueOfSounding", "waterLevelEffect", "fileReference" });
+const informations = table(&.{"NauticalInformation"});
 
 fn s101Dsid(a: Allocator, out: *std.ArrayList(u8), id: Id, n: u32, counts: [7]u32) !void {
     var d = std.ArrayList(u8).empty;
@@ -145,8 +153,9 @@ fn s101Dsid(a: Allocator, out: *std.ArrayList(u8), id: Id, n: u32, counts: [7]u3
     for ([3]u32{ 10_000_000, 10_000_000, if (n > 0) 100 else 10 }, 0..) |v, i| s[24 + 4 * i ..][0..4].* = le(u32, v);
     for (counts, 0..) |v, i| s[36 + 4 * i ..][0..4].* = le(u32, v);
     try iso.writeRecord(a, out, 'D', &.{
-        .{ .tag = "DSID", .data = d.items },    .{ .tag = "DSSI", .data = &s },
-        .{ .tag = "ATCS", .data = attributes }, .{ .tag = "FTCS", .data = classes },
+        .{ .tag = "DSID", .data = d.items },      .{ .tag = "DSSI", .data = &s },
+        .{ .tag = "ATCS", .data = attributes },   .{ .tag = "FTCS", .data = classes },
+        .{ .tag = "ITCS", .data = informations },
     });
 }
 
@@ -203,6 +212,12 @@ pub fn s101Update(a: Allocator, id: Id, body: Body) ![]u8 {
         // A record with a length past the end of the file.
         try out.appendSlice(a, "09999 D     00035   3404FRID0040000\x1e");
         return out.toOwnedSlice(a);
+    }
+    if (id.note.len > 0) {
+        const irid = [_]u8{150} ++ le(u32, 9000 + id.update) ++ .{ 1, 0, 1, 0, 1 };
+        const attr = try std.mem.concat(a, u8, &.{ &.{ 6, 0, 1, 0, 0, 0, 1 }, id.note, "\x1f" });
+        defer a.free(attr);
+        try iso.writeRecord(a, &out, 'D', &.{ .{ .tag = "IRID", .data = &irid }, .{ .tag = "ATTR", .data = attr } });
     }
     const at = obstruction(id.update);
     const place = e7(at.lat) ++ e7(at.lon);

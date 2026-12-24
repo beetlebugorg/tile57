@@ -97,6 +97,37 @@ pub fn isContent(name: []const u8) bool {
     return false;
 }
 
+/// The files that a chart names. The bake copies these and no other file of the
+/// folder of the chart, which can hold private texts and pictures.
+pub const Names = struct {
+    keys: std.StringHashMapUnmanaged(void) = .empty,
+
+    /// Adds an attribute value of the chart when it is the name of a text or a picture.
+    pub fn add(self: *Names, alloc: std.mem.Allocator, value: []const u8) !void {
+        const name = std.mem.trim(u8, value, " ");
+        if (!isContent(baseName(name))) return;
+        const k = try key(alloc, name);
+        const got = self.keys.getOrPut(alloc, k) catch |e| {
+            alloc.free(k);
+            return e;
+        };
+        if (got.found_existing) alloc.free(k);
+    }
+
+    /// True when the chart names the file `name`, with any case and any folder.
+    pub fn has(self: *const Names, alloc: std.mem.Allocator, name: []const u8) !bool {
+        const k = try key(alloc, name);
+        defer alloc.free(k);
+        return self.keys.contains(k);
+    }
+
+    pub fn deinit(self: *Names, alloc: std.mem.Allocator) void {
+        var it = self.keys.keyIterator();
+        while (it.next()) |k| alloc.free(k.*);
+        self.keys.deinit(alloc);
+    }
+};
+
 /// One file to write.
 pub const File = struct {
     owner: []const u8 = "", // the chart that references it (its ENC_ROOT directory)
@@ -289,6 +320,17 @@ fn shallowJson(bytes: []const u8, limit: usize) bool {
         }
     }
     return true;
+}
+
+test "Names has the files that a value names, and no other value" {
+    const a = std.testing.allocator;
+    var names = Names{};
+    defer names.deinit(a);
+    for ([_][]const u8{ "US5MD12M\\US348MDE.TXT", "us348mde.txt ", "PIER.tif", "Depths from 2.5 m.", "" }) |v| try names.add(a, v);
+    try std.testing.expectEqual(@as(u32, 2), names.keys.count());
+    try std.testing.expect(try names.has(a, "ENC_ROOT/US5MD12M/US348MDE.txt"));
+    try std.testing.expect(try names.has(a, "pier.TIF"));
+    try std.testing.expect(!try names.has(a, "holiday.jpg"));
 }
 
 test "key upper-cases the basename" {

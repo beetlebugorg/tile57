@@ -695,7 +695,7 @@ fn auxDirFor(out_path: []const u8, stem: []const u8) ?[]const u8 {
 /// Write the text and pictures a cell references beside its baked archive, out
 /// of the cell's own directory in the archive. Best-effort: a chart still
 /// draws without its caution notes, so a failure here is not a bake failure.
-fn writeAuxFromZip(io: std.Io, arc: *const zipsrc.Archive, idx: usize, out_path: []const u8) void {
+fn writeAuxFromZip(io: std.Io, arc: *const zipsrc.Archive, idx: usize, out_path: []const u8, names: *const auxfiles.Names) void {
     const stem = std.fs.path.stem(std.fs.path.basename(arc.entries[idx].name));
     const dst = auxDirFor(out_path, stem) orelse return;
 
@@ -705,7 +705,7 @@ fn writeAuxFromZip(io: std.Io, arc: *const zipsrc.Archive, idx: usize, out_path:
     var files = std.ArrayList(auxfiles.File).empty;
     for (arc.siblingsOf(idx)) |si| {
         const name = arc.entries[si].name;
-        if (!auxfiles.isContent(name)) continue;
+        if (!auxfiles.isContent(name) or !(names.has(a, name) catch continue)) continue;
         const bytes = arc.readAlloc(a, io, si, auxfiles.max_file_bytes) catch continue;
         files.append(a, .{ .owner = stem, .name = name, .bytes = bytes }) catch continue;
     }
@@ -713,9 +713,9 @@ fn writeAuxFromZip(io: std.Io, arc: *const zipsrc.Archive, idx: usize, out_path:
         std.debug.print("AUX LOST {s}: write FAILED ({s})\n", .{ dst, @errorName(err) });
 }
 
-/// The same, for a cell read from a directory: its referenced files are the
-/// aux content sitting beside it.
-fn writeAuxFromDir(io: std.Io, cell_path: []const u8, out_path: []const u8) void {
+/// The same, for a cell read from a directory. The directory can be any folder
+/// of a person, so a file that the cell does not name stays there.
+fn writeAuxFromDir(io: std.Io, cell_path: []const u8, out_path: []const u8, names: *const auxfiles.Names) void {
     const stem = std.fs.path.stem(std.fs.path.basename(cell_path));
     const dst = auxDirFor(out_path, stem) orelse return;
 
@@ -729,7 +729,7 @@ fn writeAuxFromDir(io: std.Io, cell_path: []const u8, out_path: []const u8) void
     var files = std.ArrayList(auxfiles.File).empty;
     var it = dir.iterate();
     while (it.next(io) catch null) |ent| {
-        if (ent.kind != .file or !auxfiles.isContent(ent.name)) continue;
+        if (ent.kind != .file or !auxfiles.isContent(ent.name) or !(names.has(a, ent.name) catch continue)) continue;
         // The iterator reuses its name buffer, so both the name and the bytes
         // must be copied before the next step.
         const name = a.dupe(u8, ent.name) catch continue;
@@ -750,7 +750,7 @@ fn writeAuxFromDir(io: std.Io, cell_path: []const u8, out_path: []const u8) void
 /// so the composite stitcher rebuilds the ownership partition from the baked archives
 /// without re-parsing the .000. Read it back with `decodedCoverageFromArchive`.
 pub fn bakeChartBytes(cell_path: []const u8, rules_dir: ?[]const u8) !?[]u8 {
-    return bakeChartBytesOpts(cell_path, rules_dir, .{});
+    return bakeChartBytesOpts(cell_path, rules_dir, .{}, null);
 }
 
 /// The options of a bake to files.
@@ -764,12 +764,12 @@ pub const BakeOptions = struct {
     feature_links: bool = false,
 };
 
-fn bakeChartBytesOpts(cell_path: []const u8, rules_dir: ?[]const u8, opts: BakeOptions) !?[]u8 {
+fn bakeChartBytesOpts(cell_path: []const u8, rules_dir: ?[]const u8, opts: BakeOptions, names: ?*auxfiles.Names) !?[]u8 {
     var threaded: std.Io.Threaded = .init(gpa, .{});
     defer threaded.deinit();
     var cf = try source.read(threaded.io(), gpa, std.Io.Dir.cwd(), cell_path, null);
     defer cf.deinit(gpa);
-    return bakeCellFilesOpts(&cf, cell_path, rules_dir, opts);
+    return bakeCellFilesOpts(&cf, cell_path, rules_dir, opts, names);
 }
 
 /// `bakeChartBytes` for a cell ALREADY IN MEMORY. `cell_name` is the cell's
@@ -778,10 +778,11 @@ fn bakeChartBytesOpts(cell_path: []const u8, rules_dir: ?[]const u8, opts: BakeO
 /// disk, so this is the entry point for a cell inflated straight out of an
 /// archive.
 pub fn bakeCellFiles(cf: *const CellFiles, cell_name: []const u8, rules_dir: ?[]const u8) !?[]u8 {
-    return bakeCellFilesOpts(cf, cell_name, rules_dir, .{});
+    return bakeCellFilesOpts(cf, cell_name, rules_dir, .{}, null);
 }
 
-fn bakeCellFilesOpts(cf: *const CellFiles, cell_name: []const u8, rules_dir: ?[]const u8, opts: BakeOptions) !?[]u8 {
+/// `names` gets the files that the cell names after its updates (gpa-owned).
+fn bakeCellFilesOpts(cf: *const CellFiles, cell_name: []const u8, rules_dir: ?[]const u8, opts: BakeOptions, names: ?*auxfiles.Names) !?[]u8 {
     // Populate the read-only portrayal globals (feature catalogue + complex-linestyle table)
     // before portraying: without them, complex lines fall back to plain geometry and their S-52
     // linestyle is dropped from the tile. Idempotent; in the parallel batch path bakeChartsParallel
@@ -804,6 +805,10 @@ fn bakeCellFilesOpts(cf: *const CellFiles, cell_name: []const u8, rules_dir: ?[]
     defer if (kept) |*o| o.cell.deinit();
     const opened = &kept.?;
     noteReport(opened.report, stem);
+    if (names) |n| {
+        for (opened.cell.features) |f| for (f.attrs) |at| try n.add(gpa, at.value);
+        for (opened.cell.file_names) |v| try n.add(gpa, v);
+    }
     const cscl = opened.cell.params.cscl;
     const band: u8 = @backingInt(bake_enc.bandOf(cscl));
     const cc = scene.coverage.fromCell(cov_arena.allocator(), &opened.cell, stem, band);
@@ -940,15 +945,17 @@ fn bakeOneToFile(ctx: *BakeFileCtx, i: usize) void {
     }
     // From the archive or from disk — the bake below cannot tell which.
     var zip_idx: ?usize = null;
+    var names = auxfiles.Names{};
+    defer names.deinit(gpa);
     const arc = blk: {
         if (ctx.zip) |z| {
             const idx = z.find(ctx.in_paths[i]) orelse return;
             zip_idx = idx;
             var cf = readCellFromZip(ctx.io, z, idx) catch |e| return noteLost(ctx.in_paths[i], e);
             defer cf.deinit(gpa);
-            break :blk (bakeCellFilesOpts(&cf, ctx.in_paths[i], ctx.rules_dir, ctx.opts) catch |e| return noteLost(ctx.in_paths[i], e)) orelse return;
+            break :blk (bakeCellFilesOpts(&cf, ctx.in_paths[i], ctx.rules_dir, ctx.opts, &names) catch |e| return noteLost(ctx.in_paths[i], e)) orelse return;
         }
-        break :blk (bakeChartBytesOpts(ctx.in_paths[i], ctx.rules_dir, ctx.opts) catch |e| return noteLost(ctx.in_paths[i], e)) orelse return;
+        break :blk (bakeChartBytesOpts(ctx.in_paths[i], ctx.rules_dir, ctx.opts, &names) catch |e| return noteLost(ctx.in_paths[i], e)) orelse return;
     };
     defer freeBytes(arc);
     std.Io.Dir.cwd().writeFile(ctx.io, .{ .sub_path = ctx.out_paths[i], .data = arc }) catch return;
@@ -957,9 +964,9 @@ fn bakeOneToFile(ctx: *BakeFileCtx, i: usize) void {
     // cannot show it.
     if (ctx.opts.aux) {
         if (zip_idx) |idx| {
-            writeAuxFromZip(ctx.io, ctx.zip.?, idx, ctx.out_paths[i]);
+            writeAuxFromZip(ctx.io, ctx.zip.?, idx, ctx.out_paths[i], &names);
         } else {
-            writeAuxFromDir(ctx.io, ctx.in_paths[i], ctx.out_paths[i]);
+            writeAuxFromDir(ctx.io, ctx.in_paths[i], ctx.out_paths[i], &names);
         }
     }
     var digest: [32]u8 = undefined;
