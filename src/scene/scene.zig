@@ -2428,7 +2428,7 @@ fn processFeatureParsed(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize,
         if (want_proj) stroke_proj = clipRunsOutsideCover(a, stroke_proj, cc);
     }
 
-    const force_dash = !quaposSolidClass(f.objl) and s57.isLowAccuracyQuapos(cell.featureQuapos(f));
+    const force_dash = if (cell.low_accuracy) |l| l[fi] else lowAccuracyLine(cell, f);
 
     if (!opts.suppress_lines) for (p.lines) |ln| {
         const lmeta = painted(fmeta, ln.paint);
@@ -2588,6 +2588,19 @@ fn emitSafetyEdges(a: Allocator, cell: s57.Cell, fi: usize, base: rs.FeatureMeta
         meta.safety = .{ .lo = run.lo, .hi = run.hi, .valdco = run.valdco };
         try linestyle.drawPlainLine(a, parts, "DEPSC", 0.64 * instructions.PX_PER_MM, if (run.low_accuracy) .dashed else .solid, box, opts.detail, &meta, null, surf);
     }
+}
+
+/// Whether a solid line of the feature has dashes, for a position of low accuracy.
+fn lowAccuracyLine(cell: s57.Cell, f: s57.Feature) bool {
+    return !quaposSolidClass(f.objl) and s57.isLowAccuracyQuapos(cell.featureQuapos(f));
+}
+
+/// lowAccuracyLine of each feature (Cell.low_accuracy), looked up once for all
+/// tiles of a bake.
+pub fn buildLowAccuracy(a: Allocator, cell: *const s57.Cell) ![]const bool {
+    const out = try a.alloc(bool, cell.features.len);
+    for (cell.features, out) |f, *o| o.* = f.prim != 1 and lowAccuracyLine(cell.*, f);
+    return out;
 }
 
 /// The runs of each feature (Cell.safety_runs), assembled once for all tiles

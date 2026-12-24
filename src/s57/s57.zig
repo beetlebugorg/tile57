@@ -746,6 +746,9 @@ pub const Cell = struct {
     /// not the cell arena; null = not built (the live single-tile path reconstructs +
     /// projects on demand, byte-identical).
     drawn_boundary: ?[]const ?DrawnBoundary = null,
+    /// Per feature: a solid line of it has dashes, for a position of low accuracy
+    /// (scene.buildLowAccuracy). null: looked up for each tile.
+    low_accuracy: ?[]const bool = null,
     /// True when this cell was assembled from a NATIVE S-101 dataset (s101.native)
     /// rather than parsed from an S-57 source. It carries the S-57 geometry model
     /// but its features draw their portrayal from S-101-native `adapter.Adapted`
