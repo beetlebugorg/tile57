@@ -123,6 +123,14 @@ fn assemble(gpa: Allocator, ds: *dataset.Dataset) !Loaded {
     var arena = std.heap.ArenaAllocator.init(gpa);
     errdefer arena.deinit();
     const a = arena.allocator();
+    // The working memory of one object, used again for the next one. The arena
+    // above gets a copy of the result with its exact length: a list that grows
+    // there would leave its unused end and its earlier copies in the chart.
+    var scratch = std.heap.ArenaAllocator.init(gpa);
+    defer scratch.deinit();
+    const t = scratch.allocator();
+    var names: Names = .{ .a = a, .map = .init(gpa) };
+    defer names.map.deinit();
 
     // --- Geometry: spatial records -> S-57 vector model -------------------
     // nodes/edges/sounding_vecs use the gpa (Cell.deinit frees them); the record
@@ -142,7 +150,7 @@ fn assemble(gpa: Allocator, ds: *dataset.Dataset) !Loaded {
         try nodes.put((@as(u64, VC) << 32) | p.rcid, s57.LonLat.init(p.lon, p.lat));
     }
 
-    var vectors = std.ArrayList(s57.VectorRecord).empty;
+    var vectors = try std.ArrayList(s57.VectorRecord).initCapacity(a, ds.curves.len + ds.multis.len);
     // Curves -> edges (begin/end nodes + interior vertices).
     for (ds.curves) |c| {
         const idx = vectors.items.len;
@@ -177,8 +185,15 @@ fn assemble(gpa: Allocator, ds: *dataset.Dataset) !Loaded {
     for (ds.surfaces) |s| try surf_index.put(s.rcid, s);
 
     // --- Features -> shell features + native Adapted ----------------------
-    var features = std.ArrayList(s57.Feature).empty;
-    var adapted = std.ArrayList(adapter.Adapted).empty;
+    var n_features: usize = 0;
+    var n_adapted: usize = 0;
+    for (ds.features) |fr| {
+        const class = ds.featureName(fr) orelse continue;
+        n_features += 1;
+        n_adapted += @intFromBool(isPortrayed(surrogateObjl(class), primOf(fr)));
+    }
+    var features = try std.ArrayList(s57.Feature).initCapacity(a, n_features);
+    var adapted = try std.ArrayList(adapter.Adapted).initCapacity(a, n_adapted);
     // The chart's compilation-scale denominator (S-57 CSCL analog), read from the
     // DataCoverage feature's display-scale metadata — WITHOUT it every native cell
     // defaults to the approach band [z11,13], so a small-scale overview chart with
@@ -188,32 +203,28 @@ fn assemble(gpa: Allocator, ds: *dataset.Dataset) !Loaded {
     var chart_cscl: i32 = 0;
     // Per-feature pick-report data (parallel to `features`): S-101 class + a JSON of
     // the S-101 attribute tree, so the cursor-pick report serves real S-101 data.
-    var pick_classes = std.ArrayList([]const u8).empty;
-    var pick_jsons = std.ArrayList([]const u8).empty;
+    var pick_classes = try std.ArrayList([]const u8).initCapacity(a, n_features);
+    var pick_jsons = try std.ArrayList([]const u8).initCapacity(a, n_features);
 
     for (ds.features) |fr| {
-        const class = ds.featureName(fr) orelse continue; // unresolved code: skip
-        const prim: u8 = if (fr.spas.len == 0) 255 else switch (fr.spas[0].rrnm) {
-            dataset.RCNM_POINT, dataset.RCNM_MULTIPOINT => 1,
-            dataset.RCNM_CURVE, dataset.RCNM_COMPOSITE => 2,
-            dataset.RCNM_SURFACE => 3,
-            else => 255,
-        };
+        _ = scratch.reset(.retain_capacity);
+        const class = try names.of(ds.featureName(fr) orelse continue); // unresolved code: skip
+        const prim = primOf(fr);
 
         // Resolve SPAS -> S-57 spatial refs (VC node / VI sounding / VE edges).
         var refs = std.ArrayList(s57.SpatialRef).empty;
         for (fr.spas) |sp| {
             switch (sp.rrnm) {
-                dataset.RCNM_POINT => try refs.append(a, .{ .name = .{ .rcnm = VC, .rcid = sp.rrid }, .ornt = 1 }),
-                dataset.RCNM_MULTIPOINT => try refs.append(a, .{ .name = .{ .rcnm = VI, .rcid = sp.rrid }, .ornt = 1 }),
-                dataset.RCNM_CURVE => try refs.append(a, .{ .name = .{ .rcnm = VE, .rcid = sp.rrid }, .ornt = sp.ornt, .mask = maskFor(fr, sp.rrid) }),
-                dataset.RCNM_COMPOSITE => try appendComposite(a, &refs, &comp_index, sp.rrid, sp.ornt, 0, fr),
+                dataset.RCNM_POINT => try refs.append(t, .{ .name = .{ .rcnm = VC, .rcid = sp.rrid }, .ornt = 1 }),
+                dataset.RCNM_MULTIPOINT => try refs.append(t, .{ .name = .{ .rcnm = VI, .rcid = sp.rrid }, .ornt = 1 }),
+                dataset.RCNM_CURVE => try refs.append(t, .{ .name = .{ .rcnm = VE, .rcid = sp.rrid }, .ornt = sp.ornt, .mask = maskFor(fr, sp.rrid) }),
+                dataset.RCNM_COMPOSITE => try appendComposite(t, &refs, &comp_index, sp.rrid, sp.ornt, 0, fr),
                 dataset.RCNM_SURFACE => {
                     if (surf_index.get(sp.rrid)) |surf| {
                         for (surf.rings) |ring| {
                             switch (ring.rrnm) {
-                                dataset.RCNM_CURVE => try refs.append(a, .{ .name = .{ .rcnm = VE, .rcid = ring.rrid }, .ornt = ring.ornt, .usag = ring.usag, .mask = maskFor(fr, ring.rrid) }),
-                                dataset.RCNM_COMPOSITE => try appendComposite(a, &refs, &comp_index, ring.rrid, ring.ornt, ring.usag, fr),
+                                dataset.RCNM_CURVE => try refs.append(t, .{ .name = .{ .rcnm = VE, .rcid = ring.rrid }, .ornt = ring.ornt, .usag = ring.usag, .mask = maskFor(fr, ring.rrid) }),
+                                dataset.RCNM_COMPOSITE => try appendComposite(t, &refs, &comp_index, ring.rrid, ring.ornt, ring.usag, fr),
                                 else => {},
                             }
                         }
@@ -231,10 +242,10 @@ fn assemble(gpa: Allocator, ds: *dataset.Dataset) !Loaded {
             const nm = ds.attrName(at) orelse continue;
             if (surrogateAttr(nm)) |code| {
                 const v = adapter.trimValue(at.val);
-                if (v.len > 0) try s57attrs.append(a, .{ .code = code, .value = try a.dupe(u8, v) });
+                if (v.len > 0) try s57attrs.append(t, .{ .code = code, .value = try a.dupe(u8, v) });
             }
         }
-        if (objl == 302) try s57attrs.append(a, .{ .code = 18, .value = "1" }); // CATCOV=1 (coverage)
+        if (objl == 302) try s57attrs.append(t, .{ .code = 18, .value = "1" }); // CATCOV=1 (coverage)
 
         const fi = features.items.len;
         try features.append(a, .{
@@ -243,17 +254,17 @@ fn assemble(gpa: Allocator, ds: *dataset.Dataset) !Loaded {
             .prim = prim,
             .objl = objl,
             .foid = (@as(u64, fr.foid.agen) << 48) | (@as(u64, fr.foid.fidn) << 16) | fr.foid.fids,
-            .refs = refs.items,
-            .attrs = s57attrs.items,
+            .refs = try a.dupe(s57.SpatialRef, refs.items),
+            .attrs = try a.dupe(s57.Attr, s57attrs.items),
         });
 
         // The S-101 attribute tree, reused for the pick report (all features) and the
         // portrayal Adapted (non-SOUNDG). Class + attribute JSON feed the cursor pick.
-        const root = try buildNode(a, ds.*, fr.attrs, 0);
+        const root = try buildNode(&names, t, ds.*, fr.attrs, 0);
         var jbuf = std.ArrayList(u8).empty;
-        try cnodeJson(a, &jbuf, root);
-        try pick_classes.append(a, try a.dupe(u8, class));
-        try pick_jsons.append(a, jbuf.items);
+        try cnodeJson(t, &jbuf, root);
+        try pick_classes.append(a, class);
+        try pick_jsons.append(a, try a.dupe(u8, jbuf.items));
 
         // The chart's band scale, from a DataCoverage's display-scale metadata.
         if (std.mem.eql(u8, class, "DataCoverage")) {
@@ -271,8 +282,7 @@ fn assemble(gpa: Allocator, ds: *dataset.Dataset) !Loaded {
         // (objl 129) is emitted directly as a multipoint by scene, and a feature with
         // no spatial primitive can't portray — neither goes through the rules (the
         // Sounding rule would error on the multipoint the rule path doesn't model).
-        const primitive = primitiveName(prim);
-        if (objl != 129 and primitive.len > 0) {
+        if (isPortrayed(objl, prim)) {
             var points: []const [3]f64 = &.{};
             if (prim == 1 and fr.spas.len > 0 and fr.spas[0].rrnm == dataset.RCNM_POINT) {
                 if (nodes.get((@as(u64, VC) << 32) | fr.spas[0].rrid)) |pt| {
@@ -283,8 +293,8 @@ fn assemble(gpa: Allocator, ds: *dataset.Dataset) !Loaded {
             }
             try adapted.append(a, .{
                 .feature_index = fi,
-                .code = try a.dupe(u8, class),
-                .primitive = primitive,
+                .code = class,
+                .primitive = primitiveName(prim),
                 .root = root,
                 .points = points,
             });
@@ -302,7 +312,10 @@ fn assemble(gpa: Allocator, ds: *dataset.Dataset) !Loaded {
     for (safety_codes, pick_classes.items, features.items) |*c, class, f| c.* = safetyObjl(class, f.objl);
 
     // FOID -> feature index (feature-to-feature association resolution).
+    var n_foids: u32 = 0;
+    for (features.items) |f| n_foids += @intFromBool(f.foid != 0);
     var foid_index: std.AutoHashMapUnmanaged(u64, usize) = .{};
+    try foid_index.ensureTotalCapacity(a, n_foids);
     for (features.items, 0..) |f, i| {
         if (f.foid != 0) try foid_index.put(a, f.foid, i);
     }
@@ -404,6 +417,36 @@ fn appendComposite(
     }
 }
 
+/// The geometry primitive of an object: 1 point, 2 curve, 3 surface, 255 none.
+fn primOf(fr: dataset.FeatureRec) u8 {
+    if (fr.spas.len == 0) return 255;
+    return switch (fr.spas[0].rrnm) {
+        dataset.RCNM_POINT, dataset.RCNM_MULTIPOINT => 1,
+        dataset.RCNM_CURVE, dataset.RCNM_COMPOSITE => 2,
+        dataset.RCNM_SURFACE => 3,
+        else => 255,
+    };
+}
+
+/// True when the object goes through the portrayal rules.
+fn isPortrayed(objl: u16, prim: u8) bool {
+    return objl != 129 and primitiveName(prim).len > 0;
+}
+
+/// The names of classes and attributes. A chart repeats a few hundred names
+/// for each of its objects, so it keeps each one time.
+const Names = struct {
+    a: Allocator,
+    map: std.StringHashMap(void),
+
+    fn of(self: *Names, name: []const u8) ![]const u8 {
+        if (self.map.getKey(name)) |k| return k;
+        const k = try self.a.dupe(u8, name);
+        try self.map.put(k, {});
+        return k;
+    }
+};
+
 fn primitiveName(prim: u8) []const u8 {
     return switch (prim) {
         1 => "Point",
@@ -425,9 +468,12 @@ fn primitiveName(prim: u8) []const u8 {
 /// root. `depth` bounds the recursion: a chain deeper than max_attr_depth
 /// gives error.AttrTooDeep. dataset.parseAttrs caps the attribute count, so a
 /// position always fits in u16.
-fn buildNode(a: Allocator, ds: dataset.Dataset, attrs: []const dataset.Attr, parent_pos: u16) !CNode {
+///
+/// The node is in the arena of `names`, with exact lengths. `t` is the working
+/// memory, which the caller frees.
+fn buildNode(names: *Names, t: Allocator, ds: dataset.Dataset, attrs: []const dataset.Attr, parent_pos: u16) !CNode {
     if (attrs.len > dataset.max_attrs) return error.TooManyAttributes;
-    return buildNodeAt(a, ds, attrs, parent_pos, 0);
+    return buildNodeAt(names, t, ds, attrs, parent_pos, 0);
 }
 
 /// The deepest nesting of complex attributes. Real S-101 data nests a few
@@ -438,7 +484,8 @@ pub const max_attr_depth = 32;
 /// values, in one buffer that grows.
 const SimpleBuf = struct { name: []const u8, value: std.ArrayList(u8) };
 
-fn buildNodeAt(a: Allocator, ds: dataset.Dataset, attrs: []const dataset.Attr, parent_pos: u16, depth: usize) !CNode {
+fn buildNodeAt(names: *Names, t: Allocator, ds: dataset.Dataset, attrs: []const dataset.Attr, parent_pos: u16, depth: usize) !CNode {
+    const a = names.a;
     if (depth > max_attr_depth) return error.AttrTooDeep;
     var simple = std.ArrayList(SimpleBuf).empty;
     // Parallel insertion-ordered lists: a complex-attribute NAME and its instances.
@@ -452,32 +499,32 @@ fn buildNodeAt(a: Allocator, ds: dataset.Dataset, attrs: []const dataset.Attr, p
         const pos = std.math.cast(u16, i + 1) orelse return error.TooManyAttributes;
         const name = ds.attrName(at) orelse continue;
         if (isParent(attrs, pos)) {
-            const node = try buildNodeAt(a, ds, attrs, pos, depth + 1);
+            const node = try buildNodeAt(names, t, ds, attrs, pos, depth + 1);
             var slot: ?usize = null;
             for (child_names.items, 0..) |nm, k| if (std.mem.eql(u8, nm, name)) {
                 slot = k;
             };
             if (slot) |k| {
-                try child_lists.items[k].append(a, node);
+                try child_lists.items[k].append(t, node);
             } else {
-                try child_names.append(a, name);
+                try child_names.append(t, name);
                 var list = std.ArrayList(CNode).empty;
-                try list.append(a, node);
-                try child_lists.append(a, list);
+                try list.append(t, node);
+                try child_lists.append(t, list);
             }
         } else {
             const v = adapter.trimValue(at.val);
             if (v.len == 0) continue; // a blank simple attr means "absent"
-            try appendSimple(a, &simple, name, v);
+            try appendSimple(t, &simple, name, v);
         }
     }
 
-    var children = try a.alloc(ChildEntry, child_names.items.len);
+    const children = try a.alloc(ChildEntry, child_names.items.len);
     for (child_names.items, child_lists.items, 0..) |nm, list, k| {
-        children[k] = .{ .code = try a.dupe(u8, nm), .nodes = list.items };
+        children[k] = .{ .code = try names.of(nm), .nodes = try a.dupe(CNode, list.items) };
     }
     const simple_out = try a.alloc(NameVal, simple.items.len);
-    for (simple.items, simple_out) |sb, *nv| nv.* = .{ .name = sb.name, .value = sb.value.items };
+    for (simple.items, simple_out) |sb, *nv| nv.* = .{ .name = try names.of(sb.name), .value = try a.dupe(u8, sb.value.items) };
     return .{ .simple = simple_out, .children = children };
 }
 
@@ -499,10 +546,16 @@ fn appendSimple(a: Allocator, simple: *std.ArrayList(SimpleBuf), name: []const u
     };
     var value = std.ArrayList(u8).empty;
     try value.appendSlice(a, v);
-    try simple.append(a, .{ .name = try a.dupe(u8, name), .value = value });
+    try simple.append(a, .{ .name = name, .value = value });
 }
 
 // -------------------------------------------------------------------------
+/// `buildNode` with all its memory from the arena `ar`.
+fn testNode(ar: Allocator, ds: dataset.Dataset, attrs: []const dataset.Attr, parent_pos: u16) !CNode {
+    var names: Names = .{ .a = ar, .map = .init(ar) };
+    return buildNode(&names, ar, ds, attrs, parent_pos);
+}
+
 test "buildNode reconstructs the complex-attribute tree from PAIX links" {
     // A minimal dataset with an attribute code table and a nested tree:
     //   pos1 simpleTop = "5"            (paix 0)
@@ -525,7 +578,7 @@ test "buildNode reconstructs the complex-attribute tree from PAIX links" {
         .{ .natc = 3, .atix = 1, .paix = 2, .atin = 1, .val = "1" },
         .{ .natc = 4, .atix = 1, .paix = 2, .atin = 1, .val = "2" },
     };
-    const root = try buildNode(ar, ds, &attrs, 0);
+    const root = try testNode(ar, ds, &attrs, 0);
     try std.testing.expectEqualStrings("5", root.simpleValue("simpleTop").?);
     try std.testing.expectEqual(@as(usize, 1), root.childCount("container"));
     const c = root.resolve("container:1").?;
@@ -554,7 +607,7 @@ test "buildNode skips parent cycles and self-parents that the root cannot reach"
         .{ .natc = 3, .atix = 1, .paix = 3, .atin = 1, .val = "z" },
         .{ .natc = 4, .atix = 1, .paix = 0, .atin = 1, .val = "ok" },
     };
-    const root = try buildNode(ar, ds, &attrs, 0);
+    const root = try testNode(ar, ds, &attrs, 0);
     try std.testing.expectEqualStrings("ok", root.simpleValue("a4").?);
     try std.testing.expectEqual(@as(usize, 1), root.simple.len);
     try std.testing.expectEqual(@as(usize, 0), root.children.len);
@@ -569,10 +622,10 @@ test "buildNode stops a chain deeper than max_attr_depth" {
     const n = max_attr_depth + 3;
     var attrs: [n]dataset.Attr = undefined;
     for (&attrs, 0..) |*at, k| at.* = .{ .natc = 1, .atix = 1, .paix = @intCast(k), .atin = 1, .val = "v" };
-    try std.testing.expectError(error.AttrTooDeep, buildNode(ar, ds, &attrs, 0));
+    try std.testing.expectError(error.AttrTooDeep, testNode(ar, ds, &attrs, 0));
     // A chain at the limit is good.
     const at_limit = attrs[0 .. max_attr_depth + 1];
-    const root = try buildNode(ar, ds, at_limit, 0);
+    const root = try testNode(ar, ds, at_limit, 0);
     try std.testing.expectEqual(@as(usize, 1), root.childCount("a1"));
 }
 
@@ -583,7 +636,7 @@ test "repeated simple values join in one buffer" {
     const ds = try testDataset(ar);
     var attrs: [1000]dataset.Attr = undefined;
     for (&attrs) |*at| at.* = .{ .natc = 1, .atix = 1, .paix = 0, .atin = 1, .val = "7" };
-    const root = try buildNode(ar, ds, &attrs, 0);
+    const root = try testNode(ar, ds, &attrs, 0);
     const v = root.simpleValue("a1").?;
     try std.testing.expectEqual(@as(usize, 1999), v.len);
     try std.testing.expectEqualStrings("7,7", v[0..3]);
@@ -617,12 +670,12 @@ test "parseAttrs and buildNode survive truncated and changed ATTR fields" {
     const run = struct {
         fn f(w: Allocator, d: dataset.Dataset, bytes: []const u8) void {
             const attrs = dataset.parseAttrsForTest(w, bytes, d.attr_codes) catch return;
-            _ = buildNode(w, d, attrs, 0) catch {};
+            _ = testNode(w, d, attrs, 0) catch {};
         }
     }.f;
     {
         const attrs = try dataset.parseAttrsForTest(work.allocator(), good.items, ds.attr_codes);
-        const root = try buildNode(work.allocator(), ds, attrs, 0);
+        const root = try testNode(work.allocator(), ds, attrs, 0);
         try std.testing.expectEqualStrings("x", root.resolve("a2:1;a5:1").?.simpleValue("a6").?);
     }
     for (0..good.items.len) |n| {
@@ -638,4 +691,37 @@ test "parseAttrs and buildNode survive truncated and changed ATTR fields" {
         _ = work.reset(.retain_capacity);
         run(work.allocator(), ds, copy);
     }
+}
+
+test "a node stays whole when the working memory goes, and has each name one time" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    const ds = try testDataset(ar);
+    // a1 = "x,y" (two records), a2 = { a1 = "z" }, twice.
+    const attrs = [_]dataset.Attr{
+        .{ .natc = 1, .atix = 1, .paix = 0, .atin = 1, .val = "x" },
+        .{ .natc = 1, .atix = 2, .paix = 0, .atin = 1, .val = "y" },
+        .{ .natc = 2, .atix = 1, .paix = 0, .atin = 1, .val = "" },
+        .{ .natc = 1, .atix = 1, .paix = 3, .atin = 1, .val = "z" },
+        .{ .natc = 2, .atix = 2, .paix = 0, .atin = 1, .val = "" },
+        .{ .natc = 1, .atix = 1, .paix = 5, .atin = 1, .val = "w" },
+    };
+    var names: Names = .{ .a = ar, .map = .init(std.testing.allocator) };
+    defer names.map.deinit();
+    const root = blk: {
+        // The testing allocator writes over memory that is given back.
+        var scratch = std.heap.ArenaAllocator.init(std.testing.allocator);
+        defer scratch.deinit();
+        break :blk try buildNode(&names, scratch.allocator(), ds, &attrs, 0);
+    };
+    try std.testing.expectEqualStrings("x,y", root.simpleValue("a1").?);
+    try std.testing.expectEqual(@as(usize, 2), root.childCount("a2"));
+    const one = root.resolve("a2:1").?;
+    const two = root.resolve("a2:2").?;
+    try std.testing.expectEqualStrings("z", one.simpleValue("a1").?);
+    try std.testing.expectEqualStrings("w", two.simpleValue("a1").?);
+    try std.testing.expectEqual(root.simple[0].name.ptr, one.simple[0].name.ptr);
+    try std.testing.expectEqual(one.simple[0].name.ptr, two.simple[0].name.ptr);
+    try std.testing.expectEqual(@as(u32, 2), names.map.count());
 }
