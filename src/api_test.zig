@@ -1270,6 +1270,86 @@ test "a pattern moves with the chart in a pan" {
 // pivot by the offset of its file, so that some signs at one place do not cover
 // each other. The pivot is the middle of the drawing less this offset, and it
 // must be the center of gravity of the area, also for an area of 20 m.
+// S-52 PresLib 8.5.4: a small area shows a sign of its pattern. The signs of sand
+// waves stand 32 mm by 22 mm apart, so an area of 60 px by 24 px has room for one
+// sign, and the pattern shows none in most places.
+test "a small area shows a whole sign of its pattern in each place" {
+    tile57.portray.setQuiet(true);
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const io = testIo();
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try std.fs.path.join(a, &.{ try tmpPath(a, &tmp), "TS5SMALL.000" });
+    const zoom = 14;
+    const px = 256 * @exp2(@as(f64, zoom));
+    const corner = tile57.tile.lonLatToWorld(61.4, -32.55);
+    const Area = struct { x: f64, y: f64, w: f64, h: f64 };
+    var areas: [12]Area = undefined;
+    for (&areas, 0..) |*area, i| {
+        const n: f64 = @floatFromInt(i);
+        area.* = .{ .x = 30 + @mod(n, 4) * 137, .y = 30 + @floor(n / 4) * 101, .w = 60, .h = 24 };
+    }
+    var json: std.ArrayList(u8) = .empty;
+    try json.appendSlice(a,
+        \\{"description":1,"name":"TS5SMALL","scale":20000,"features":[
+        \\{"id":"c1","class":"M_COVR","prim":"area","geometry":[[[61.3,-32.7],[61.5,-32.7],[61.5,-32.5],[61.3,-32.5],[61.3,-32.7]]],"attrs":{"CATCOV":"1"}},
+        \\{"id":"d1","class":"DEPARE","prim":"area","geometry":[[[61.3,-32.7],[61.5,-32.7],[61.5,-32.5],[61.3,-32.5],[61.3,-32.7]]],"attrs":{"DRVAL1":"10","DRVAL2":"20"}}
+    );
+    const Place = struct {
+        /// The longitude and the latitude `x`, `y` px from the corner.
+        fn of(c: [2]f64, x: f64, y: f64) [2]f64 {
+            return .{ (c[0] + x / px) * 360 - 180, std.math.radiansToDegrees(std.math.atan(std.math.sinh(std.math.pi * (1 - 2 * (c[1] + y / px))))) };
+        }
+    };
+    for (areas, 0..) |r, i| {
+        const p = Place.of(corner, r.x, r.y);
+        const q = Place.of(corner, r.x + r.w, r.y + r.h);
+        try json.print(a, ",{{\"id\":\"w{d}\",\"class\":\"SNDWAV\",\"prim\":\"area\",\"geometry\":[[[{d},{d}],[{d},{d}],[{d},{d}],[{d},{d}],[{d},{d}]]],\"attrs\":{{}}}}", .{ i, p[0], q[1], q[0], q[1], q[0], p[1], p[0], p[1], p[0], q[1] });
+    }
+    try json.appendSlice(a, "]}");
+    try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = path, .data = try (try tile57.enc.Description.parse(a, json.items, null)).write(a, null) });
+    const pm = (try tile57.bake.chartBytes(path, null)) orelse return error.NoArchive;
+    defer tile57.freeBytes(pm);
+    const chart = try tile57.Chart.openBytes(pm, .pmtiles, null);
+    defer chart.deinit();
+    const settings: tile57.render.resolve.Settings = .{ .display_other = true };
+    const size = 600;
+    const at = Place.of(corner, size / 2, size / 2);
+    const out = try chart.renderView(at[0], at[1], zoom, size, size, .day, &settings, .ppm, null);
+    defer tile57.freeBytes(out);
+    const picture = out[out.len - size * size * 3 ..];
+    var least: usize = std.math.maxInt(usize);
+    var most: usize = 0;
+    for (areas) |r| {
+        // Inside the line of the area.
+        var marks: usize = 0;
+        const x0: usize = @intFromFloat(r.x + 4);
+        const y0: usize = @intFromFloat(r.y + 4);
+        const water = picture[(y0 * size + x0) * 3 ..][0..3];
+        for (y0..y0 + 16) |y| for (x0..x0 + 52) |x| {
+            if (!std.mem.eql(u8, picture[(y * size + x) * 3 ..][0..3], water)) marks += 1;
+        };
+        least = @min(least, marks);
+        most = @max(most, marks);
+        // A tap beside the sign names the area too, and one time only.
+        for ([_][2]f64{ .{ 3, 3 }, .{ r.w / 2, r.h / 2 } }) |d| {
+            const p = Place.of(corner, r.x + d[0], r.y + d[1]);
+            var waves: usize = 0;
+            for (try chart.queryFeaturesWith(a, p[0], p[1], zoom, .{})) |hit| {
+                if (std.mem.eql(u8, hit.class, "SNDWAV")) waves += 1;
+            }
+            try testing.expectEqual(1, waves);
+        }
+    }
+    // One sign in each area. Its edges take other shades on another px.
+    testing.expect(least > 40 and most < 2 * least) catch |e| {
+        std.debug.print("the areas have {d} to {d} px of marks\n", .{ least, most });
+        return e;
+    };
+}
+
 test "the pivot of a centered sign is at the center of its area in the finished picture" {
     tile57.portray.setQuiet(true);
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
