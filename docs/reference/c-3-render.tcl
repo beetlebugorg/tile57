@@ -284,6 +284,32 @@ command tile57_chart_query {
     }
 }
 
+command tile57_chart_water {
+    group c:Render
+    synopsis {tile57_status tile57_chart_water(tile57_chart *chart, double lon, double lat, double zoom, double max_px, double bearing, float *out, size_t count, tile57_error *err);}
+    summary {Gives how far the water of the chart goes from a point, in each direction.}
+    description {
+        For an effect that must stay on the water, such as the ripple of a touch. It fills `out[0..count]` with one distance for each direction, in the pixels of a view at `zoom`, as the pick counts them. The first direction is `bearing`, in degrees from north. The others follow clockwise around the whole circle.
+
+        A distance is at most `max_px`, and at most 64. The water is that of the depth areas (`DEPARE`) and the dredged areas (`DRGARE`), less the land (`LNDARE`). 0 is a point on land, or a point with no chart. An end can lie on a pier or an island, with water again behind it.
+    }
+    status TILE57_ERR_BADARG {An argument is NULL, or a number is not finite.}
+    see {tile57_compose_water tile57_chart_query}
+    zig {
+        function {tile57.Chart.waterAround}
+        errors tile57.Chart.waterAround {BadBufferSize ImageTooLarge InvalidView NoSpaceLeft NoTessellator OutOfMemory TessellationFailed UseBuildInstead WriteFailed}
+        synopsis {pub fn Chart.waterAround(self: *Chart, lon: f64, lat: f64, zoom: f64, max_px: f64, bearing: f64, out: []f32) !void}
+        description {Fills `out` with the distance that the water goes in each direction.}
+        code {
+            fn openWater(chart: *tile57.Chart) !bool {
+                var far: [48]f32 = undefined;
+                try chart.waterAround(-76.4725278, 38.9471111, 16, 52, 0, &far);
+                return std.mem.min(f32, &far) == 52;
+            }
+        }
+    }
+}
+
 command tile57_s57_report {
     group c:Render
     synopsis {tile57_status tile57_s57_report(const char *cls, size_t cls_len, const char *cell, size_t cell_len, const char *attrs, size_t attrs_len, uint8_t **out, size_t *out_len, tile57_error *err);}
