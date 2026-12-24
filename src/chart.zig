@@ -2414,6 +2414,21 @@ fn composeTileGpuScene(src: *compose_mod.ComposeSource, z: u8, x: u32, y: u32, p
 /// smaller tolerance misses objects the circle plainly covers.
 pub const PICK_RADIUS_PX = 17.0;
 
+/// The level of the tile that a map with tiles of 512 px draws for a view at `zoom`:
+/// the whole part of its own zoom, which is one less. A pick reads that tile. A deeper
+/// one has other objects where a finer chart takes the ground from a coarser one.
+fn mapLevel(zoom: f64) f64 {
+    // The margin is for the round trip of a zoom through its scale.
+    return @floor(zoom - 1 + 1e-9);
+}
+
+test "a pick reads the tile that the map draws" {
+    try std.testing.expectEqual(@as(f64, 12), mapLevel(13));
+    try std.testing.expectEqual(@as(f64, 12), mapLevel(13.7));
+    try std.testing.expectEqual(@as(f64, 12), mapLevel(13.99));
+    try std.testing.expectEqual(@as(f64, 13), mapLevel(14));
+}
+
 /// Cursor object-query over a runtime compositor (the S-52 §10.8 pick across the
 /// whole composed set — seams included): replay the composed tile covering
 /// (lon,lat) at the view zoom through a QuerySurface and report each feature the
@@ -2425,7 +2440,7 @@ pub fn composeQueryPoint(src: *compose_mod.ComposeSource, lon: f64, lat: f64, zo
     // Query the tile at the VIEW zoom, clamped into the served range: its features
     // are already SCAMIN-bucketed to what's displayed and the pick radius (tile
     // units) maps to a constant on-screen distance.
-    const zc = std.math.clamp(@round(zoom), @as(f64, @floatFromInt(src.minz)), @as(f64, @floatFromInt(src.loop_max)));
+    const zc = std.math.clamp(mapLevel(zoom), @as(f64, @floatFromInt(src.minz)), @as(f64, @floatFromInt(src.loop_max)));
     const z: u8 = @intFromFloat(zc);
     const world = tile.lonLatToWorld(lon, lat);
     const n = std.math.exp2(@as(f64, @floatFromInt(z)));
@@ -3507,7 +3522,7 @@ pub const Chart = struct {
         // SCAMIN-bucketed to what's displayed, the tile exists (it's what's drawn),
         // and the pick radius (tile units) maps to a constant on-screen distance.
         const zr = self.zoomRange();
-        const zc = std.math.clamp(@round(zoom), @as(f64, @floatFromInt(zr.min)), @as(f64, @floatFromInt(zr.max)));
+        const zc = std.math.clamp(mapLevel(zoom), @as(f64, @floatFromInt(zr.min)), @as(f64, @floatFromInt(zr.max)));
         const z: u8 = @intFromFloat(zc);
         const world = t.lonLatToWorld(lon, lat);
         const n = std.math.exp2(@as(f64, @floatFromInt(z)));
