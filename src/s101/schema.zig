@@ -465,10 +465,15 @@ test "the types agree with the S-57 attribute list" {
     // s57attributes.csv ships with the spec, outside this repo, so the path
     // comes from the environment and the test skips without it.
     //   TILE57_S57_ATTRIBUTES=<path>/s57attributes.csv zig build test
-    const path = testing.environ.getPosix("TILE57_S57_ATTRIBUTES") orelse return error.SkipZigTest;
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
+    // getAlloc reads the environment on each system: getPosix does not
+    // build on Windows.
+    const path = testing.environ.getAlloc(a, "TILE57_S57_ATTRIBUTES") catch |e| switch (e) {
+        error.EnvironmentVariableMissing => return error.SkipZigTest,
+        else => return e,
+    };
     const bytes = try std.Io.Dir.cwd().readFileAlloc(testing.io, path, a, .limited(4 << 20));
     var n: usize = 0;
     var lines = std.mem.splitScalar(u8, bytes, '\n');

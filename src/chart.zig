@@ -5266,8 +5266,11 @@ fn noteReport(r: source.Report, name: []const u8) void {
 }
 
 /// Prints a progress or diagnostic line to stderr. A test binary prints
-/// nothing, so a test run that passes has no stderr output.
+/// nothing, so a test run that passes has no stderr output. A test that
+/// links the library is no test binary for the library: it sets
+/// TILE57_QUIET (build.zig).
 fn note(comptime fmt: []const u8, args: anytype) void {
     if (builtin.is_test) return;
+    if (builtin.link_libc and std.c.getenv("TILE57_QUIET") != null) return;
     std.debug.print(fmt, args);
 }

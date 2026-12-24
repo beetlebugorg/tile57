@@ -1355,7 +1355,12 @@ pub fn build(b: *std.Build) void {
         abi_mod.addAnonymousImport("template_json", .{ .root_source_file = b.path("bindings/js/assets/template.json") });
         abi_mod.addAnonymousImport("colortables_json", .{ .root_source_file = b.path("bindings/js/assets/colortables.json") });
         abi_mod.linkLibrary(lib);
-        test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = abi_mod })).step);
+        // The library names a chart with a missing update on stderr, and
+        // these tests make such charts. TILE57_QUIET keeps the run of a
+        // passing test silent.
+        const abi_run = b.addRunArtifact(b.addTest(.{ .root_module = abi_mod }));
+        abi_run.setEnvironmentVariable("TILE57_QUIET", "1");
+        test_step.dependOn(&abi_run.step);
     }
     // The public Zig API as a Zig host calls it (src/api_test.zig).
     {
