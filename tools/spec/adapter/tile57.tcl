@@ -10,6 +10,10 @@
 namespace eval adapter {
     variable chart ""
     variable cache {}
+    # The charts of a case with two or more charts: `joined` is the display of
+    # all of them, and `parts` has the prepared chart of each cell.
+    variable joined ""
+    variable parts {}
     # The mariner settings and the selections of the display of the case,
     # for the finished picture.
     variable settings {}
@@ -39,10 +43,11 @@ proc adapter::contract {} {
 }
 
 # levels: the levels that this adapter answers, and the extra questions
-# "ids" (the features by ID), "s101" (the features in the terms of S-101), and
-# "shapes" (the geometry of the features in a file).
+# "ids" (the features by ID), "s101" (the features in the terms of S-101),
+# "shapes" (the geometry of the features in a file), and "cells" (two or more
+# cells in one display, which answers with the finished picture).
 proc adapter::levels {} {
-    return {data portrayal pixels ids s101 shapes}
+    return {data portrayal pixels ids s101 shapes cells}
 }
 
 # fields: the fields of a display item that this adapter fills: all.
@@ -56,6 +61,13 @@ proc adapter::reset {} {
     variable cache
     variable settings
     variable selections
+    variable joined
+    variable parts
+    # The display holds its charts, so it closes before them.
+    if {$joined ne ""} { $joined close }
+    foreach c $parts { $c close }
+    set joined ""
+    set parts {}
     if {$chart ne ""} { $chart close }
     set chart ""
     set cache {}
@@ -65,6 +77,10 @@ proc adapter::reset {} {
 
 proc adapter::Chart {} {
     variable chart
+    variable joined
+    if {$joined ne ""} {
+        return -code error -errorcode {SPEC NA} "the display of two or more cells answers only with its picture"
+    }
     if {$chart eq ""} { error "no cell: use \"cell NAME\" first" }
     return $chart
 }
@@ -77,18 +93,32 @@ proc adapter::build {path} {
     set chart [tile57::chart open $path]
 }
 
+# build-cells PATHS: one display of all the cells, as a program shows a folder
+# of charts: each cell is prepared alone, and the compositor joins them.
+proc adapter::build-cells {paths} {
+    variable joined
+    variable parts
+    reset
+    foreach path $paths {
+        lappend parts [tile57::chart open -bytes [tile57::bake chart $path]]
+    }
+    set joined [tile57::compose open {*}$parts]
+}
+
 # mariner DICT: set the mariner settings (S-101 context parameter names).
 proc adapter::mariner {dict} {
     variable names
     variable cache
     variable settings
+    variable joined
     set out {}
     dict for {k v} $dict {
         if {![dict exists $names $k]} { error "unknown mariner setting \"$k\"" }
         if {$v eq "true"} { set v 1 } elseif {$v eq "false"} { set v 0 }
         lappend out [dict get $names $k] $v
     }
-    [Chart] settings $out
+    # The picture of a joined display takes the settings of the case itself.
+    if {$joined eq ""} { [Chart] settings $out }
     set settings [dict merge $settings $out]
     set cache {}
     return
@@ -120,6 +150,8 @@ proc adapter::view {dict} {
 proc adapter::picture {lon lat scale w h} {
     variable settings
     variable selections
+    variable joined
+    set shown [expr {$joined ne "" ? $joined : [Chart]}]
     set m [dict merge {
         safety_depth 30 safety_contour 30 shallow_contour 2 deep_contour 30
         four_shades 0 shallow_water_dangers 1 plain_boundaries 1
@@ -129,7 +161,7 @@ proc adapter::picture {lon lat scale w h} {
     set v [dict merge {Palette day DisplayMode other} $selections]
     set mode [dict get $v DisplayMode]
     dict with m {}
-    set png [[Chart] png -at [list $lon $lat] -zoom [expr {[Zoom $scale $lat] + 1}] \
+    set png [$shown png -at [list $lon $lat] -zoom [expr {[Zoom $scale $lat] + 1}] \
         -size [list $w $h] -mariner [dict create \
         scheme [dict get $v Palette] \
         display_base 1 display_standard [expr {$mode ne "base"}] display_other [expr {$mode eq "other"}] \
