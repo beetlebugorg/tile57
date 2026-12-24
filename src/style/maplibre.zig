@@ -1166,6 +1166,27 @@ pub fn json(alloc: std.mem.Allocator, opts: Options) ![]u8 {
     try js.endObject();
     try js.endObject();
 
+    // The pattern for no data on that color (S-52 PresLib 10.1.8): grey alone
+    // does not say that nobody knows what is here. A layer with a pattern
+    // draws no color, so the pattern has a layer of its own. It repeats the
+    // color for a renderer with no `background-pattern`: there the last
+    // background wins, and its default is black.
+    if (sprite_on) {
+        try js.beginObject();
+        try js.objectField("id");
+        try js.write("background-pattern");
+        try js.objectField("type");
+        try js.write("background");
+        try js.objectField("paint");
+        try js.beginObject();
+        try js.objectField("background-color");
+        try js.write(no_data);
+        try js.objectField("background-pattern");
+        try js.write("pat:NODATA03");
+        try js.endObject();
+        try js.endObject();
+    }
+
     // 2. area fills over the merged `areas` layer (base + folded SCAMIN fills), ONE
     // gated layer per SCAMIN bucket. With scale gating active (and a sprite to draw
     // the hatch) each bucket's fill splits around the AP(OVERSC01) overscale layer:
@@ -1593,6 +1614,11 @@ test "json: valid JSON, expected layers, palette-resolved colour" {
     try std.testing.expect(layers.items.len > 15);
     try std.testing.expectEqualStrings("background", layers.items[0].object.get("id").?.string);
     try std.testing.expectEqualStrings("#93aebb", layers.items[0].object.get("paint").?.object.get("background-color").?.string);
+    // The pattern for no data lies on the color, and under each layer of the chart.
+    const ground = layers.items[1].object;
+    try std.testing.expectEqualStrings("background", ground.get("type").?.string);
+    try std.testing.expectEqualStrings("pat:NODATA03", ground.get("paint").?.object.get("background-pattern").?.string);
+    try std.testing.expectEqualStrings("#93aebb", ground.get("paint").?.object.get("background-color").?.string);
     try std.testing.expect(parsed.value.object.get("sprite") != null);
     try std.testing.expect(std.mem.indexOf(u8, out, "\"fill-areas\"") != null);
     try std.testing.expect(std.mem.indexOf(u8, out, "#c9edff") != null);
