@@ -443,6 +443,37 @@ proc land::cacheDir {} {
     file join $::env(HOME) Projects .cache tile57-zig
 }
 
+# Gives the line of the log `log` that says that the Zig cache names an
+# output that is gone, or "": an output of o/ went, and its manifest in
+# h/ stayed. Zig trusts the manifest, so each build that needs it fails
+# until the manifest goes. A file that the code imports and that is
+# missing gives the first form too: then the check runs twice, and fails
+# twice.
+proc land::cacheFault {log} {
+    if {[catch {open $log} ch]} {return ""}
+    set text [read $ch]
+    close $ch
+    foreach re {
+        {unable to load [^\n]*: FileNotFound[^\n]*}
+        {FileNotFound[^\n]*[/\\]o[/\\][0-9a-f]{32}[^\n]*}
+        {checking cache failed[^\n]*}
+    } {
+        if {[regexp $re $text line]} {return [string range $line 0 119]}
+    }
+    return ""
+}
+
+# Empties h/ of the Zig cache `cache`. The rename is one step, so a build
+# sees all of the old manifests or none of them.
+proc land::emptyManifests {cache} {
+    set h [file join $cache h]
+    if {![file isdirectory $h]} return
+    set old $h.old-[pid]
+    file rename $h $old
+    file mkdir $h
+    file delete -force $old
+}
+
 proc land::zig {} {
     if {[info exists ::env(ZIG)] && $::env(ZIG) ne ""} {return $::env(ZIG)}
     return zig
@@ -764,6 +795,15 @@ proc land::runChecks {wt names logs} {
         set log [file join $logs $n.log]
         set t0 [clock seconds]
         set code [watched "cd [shq $wt] && env $env $wrap sh -c [shq $command] > [shq $log] 2>&1" $log]
+        # A cache with a manifest of an output that went fails each build
+        # until the manifest goes, whatever took the output: the lander
+        # empties the manifests once and runs the check again.
+        if {$code && [set fault [cacheFault $log]] ne ""} {
+            puts [format "cache %-6s %s: empty the manifests of the Zig cache, and run it again" $n $fault]
+            flush stdout
+            emptyManifests $cache
+            set code [watched "cd [shq $wt] && env $env $wrap sh -c [shq $command] > [shq $log] 2>&1" $log]
+        }
         set infra [expr {$code ? [Fault $log] : ""}]
         # A second run of a check with no CPU time takes the whole limit again.
         if {$infra ne "" && ![string match "used no CPU time*" $infra]} {
@@ -885,8 +925,13 @@ proc land::prune {dir cache limit} {
             puts "land: the Zig cache has $total MB, but [llength $live] other runs are live: no prune"
             return
         }
-        file delete -force $cache
+        # The rename is one step. A build of an agent that shares the cache
+        # and runs now keeps the folders it opened, and its manifests go
+        # with them: none of them names an output of the new cache.
+        set old $cache.old-[pid]
+        file rename $cache $old
         file mkdir $cache
+        file delete -force $old
         puts "land: deleted the Zig cache $cache ($total MB, limit $limit GB)"
     } finally {
         file delete -force $lock
