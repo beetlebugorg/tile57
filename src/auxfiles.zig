@@ -193,7 +193,24 @@ pub fn writeDir(io: std.Io, alloc: std.mem.Allocator, dir: []const u8, files: []
     const index_path = try std.fs.path.join(alloc, &.{ dir, index_name });
     defer alloc.free(index_path);
     try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = index_path, .data = manifest.items });
+    try flush(io, alloc, dir, files);
     return written;
+}
+
+/// Bring the files of `writeDir` to the disk. The archive of the chart gets its
+/// name after this, so a chart that is there has its texts after a power cut too.
+/// All of them were written before the first wait for the disk, which then takes
+/// them together.
+fn flush(io: std.Io, alloc: std.mem.Allocator, dir: []const u8, files: []const File) !void {
+    for (0..files.len + 1) |i| {
+        const name = if (i < files.len) baseName(files[i].name) else index_name;
+        if (i < files.len and !safeName(name)) continue;
+        const path = try std.fs.path.join(alloc, &.{ dir, name });
+        defer alloc.free(path);
+        const file = try std.Io.Dir.cwd().openFile(io, path, .{ .mode = .read_write });
+        defer file.close(io);
+        try file.sync(io);
+    }
 }
 
 /// A read handle over an aux directory: the manifest in memory, the files read

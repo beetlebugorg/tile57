@@ -976,7 +976,7 @@ fn bakeOneToFile(ctx: *BakeFileCtx, i: usize) void {
     }
     // The archive comes last: with it the chart counts as ready, and a run that
     // was stopped before has to do this chart again.
-    zipsrc.writeWhole(ctx.io, ctx.out_paths[i], arc) catch return;
+    zipsrc.writeWhole(ctx.io, ctx.out_paths[i], arc) catch |e| return noteLost(ctx.out_paths[i], e);
     var digest: [32]u8 = undefined;
     std.crypto.hash.sha2.Sha256.hash(arc, &digest, .{});
     const hex = std.fmt.bytesToHex(digest, .lower);
