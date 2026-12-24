@@ -1835,7 +1835,7 @@ fn composeWalked(
         .bytes => |b| mlt_dec.decode(ta, b) catch |e| return fail(err, e),
         .none => return OK,
     };
-    const bytes = scene.walkTile(ta, gpa, layers, .mlt, z, px) catch |e| return fail(err, e);
+    const bytes = scene.walkTile(ta, gpa, layers, .mlt, z, x, y, px) catch |e| return fail(err, e);
     if (out_owned) |p| p.* = true;
     return exportOut(err, o, n, bytes);
 }
