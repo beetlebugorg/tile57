@@ -1451,10 +1451,7 @@ fn viewSymbolStore(a: std.mem.Allocator, palette: render.resolve.PaletteId) !*sp
     for (embedded_assets.areafills, 0..) |e, i| fill_srcs[i] = .{ .id = e.name, .xml = e.bytes };
     const store = try sprite.CatalogStore.init(a, sym_srcs, fill_srcs, css_data);
 
-    var ls_srcs = std.ArrayList(style.LineStyleSrc).empty;
-    defer ls_srcs.deinit(gpa);
-    for (embedded_assets.linestyles) |e| ls_srcs.append(gpa, .{ .id = e.name, .xml = e.bytes }) catch {};
-    scene.linestyle.registerLinestylesXml(gpa, ls_srcs.items);
+    registerLinestyles();
     return store;
 }
 
@@ -2316,13 +2313,25 @@ pub fn warmup() void {
     registerLinestyles();
 }
 
-/// Register the complex line styles of the embedded catalogue. The second call
-/// and each later one change nothing.
+/// Register the complex line styles and the patterns of the embedded catalogue.
+/// The second call and each later one change nothing.
 pub fn registerLinestyles() void {
     var ls_srcs = std.ArrayList(style.LineStyleSrc).empty;
     defer ls_srcs.deinit(gpa);
     for (embedded_assets.linestyles) |e| ls_srcs.append(gpa, .{ .id = e.name, .xml = e.bytes }) catch {};
     scene.linestyle.registerLinestylesXml(gpa, ls_srcs.items);
+    registerPatterns();
+}
+
+/// The grid of each pattern and the drawing of its sign, in px.
+fn registerPatterns() void {
+    if (scene.areasigns.count() > 0) return;
+    for (embedded_assets.areafills) |fill| {
+        const symbol = scene.areasigns.symbolOf(fill.bytes) orelse continue;
+        for (embedded_assets.symbols) |s| {
+            if (std.mem.eql(u8, s.name, symbol)) scene.areasigns.registerXml(gpa, fill.name, fill.bytes, s.bytes);
+        }
+    }
 }
 
 // Parallel open worker: peek each cell's band + bbox and copy its bytes.
@@ -4068,10 +4077,7 @@ pub fn renderFeature(
     defer store.deinit();
 
     // Complex-linestyle table (idempotent), same as renderView.
-    var ls_srcs = std.ArrayList(@import("style").LineStyleSrc).empty;
-    defer ls_srcs.deinit(gpa);
-    for (embedded_assets.linestyles) |e| ls_srcs.append(gpa, .{ .id = e.name, .xml = e.bytes }) catch {};
-    scene.linestyle.registerLinestylesXml(gpa, ls_srcs.items);
+    registerLinestyles();
 
     // Always show the previewed feature regardless of its SCAMIN at the framing zoom.
     var s = settings.*;
@@ -4145,10 +4151,7 @@ pub fn renderCellView(
     defer store.deinit();
 
     // Complex-linestyle table (idempotent), same as renderView / renderFeature.
-    var ls_srcs = std.ArrayList(@import("style").LineStyleSrc).empty;
-    defer ls_srcs.deinit(gpa);
-    for (embedded_assets.linestyles) |e| ls_srcs.append(gpa, .{ .id = e.name, .xml = e.bytes }) catch {};
-    scene.linestyle.registerLinestylesXml(gpa, ls_srcs.items);
+    registerLinestyles();
 
     const pt: f32 = @floatCast(tile.viewTilePx(zoom));
     var ps = render.pixel.PixelSurface.initView(a, colors, palette, settings, zoom, lat, w, h, pt, tile.EXTENT);
