@@ -3298,10 +3298,21 @@ fn appendCellFeatures(
         break :blk k / @as(f64, @floatFromInt(@as(u64, 1) << @intCast(z))) / 2.0;
     } else 0;
     if (cell.cancelled and opts.only_fi == null) try emitCancelledStripes(a, surf);
-    for (cell.features, 0..) |f, fi| {
+    // The box of a feature must touch this one, or that of the lights.
+    const near: tile.LonLatBox = .{ tb[0] - mlon, tb[1] - mlat, tb[2] + mlon, tb[3] + mlat };
+    const light_lon = @max(mlon, (tb[2] - tb[0]) * light_reach);
+    const light_lat = @max(mlat, (tb[3] - tb[1]) * light_reach);
+    const near_light: tile.LonLatBox = .{ tb[0] - light_lon, tb[1] - light_lat, tb[2] + light_lon, tb[3] + light_lat };
+    for (cell.features, 0..) |*fp, fi| {
         // Isolated single-feature render (explore --kitty thumbnail): draw only
         // the requested feature, skip the rest of the cell.
         if (opts.only_fi) |only| if (fi != only) continue;
+        // The cheapest test is the first, because most features of a cell are
+        // far from the tile: it reads only the boxes, and not the features.
+        if (feat_bbox) |fbb| if (fi < fbb.len) if (fbb[fi]) |b| {
+            if (!tile.touches(b, near) and (!tile.touches(b, near_light) or fp.objl != 75)) continue;
+        };
+        const f = fp.*;
         var no_scamin_only = false;
         if (subband_min_denom > 0) {
             // A danger in safe water has no SCAMIN (S-52 PresLib 13.2.19).
@@ -3329,15 +3340,6 @@ fn appendCellFeatures(
                 continue;
             }
         }
-        var ml = mlon;
-        var mt = mlat;
-        if (f.objl == 75) {
-            ml = @max(ml, (tb[2] - tb[0]) * light_reach);
-            mt = @max(mt, (tb[3] - tb[1]) * light_reach);
-        }
-        if (feat_bbox) |fbb| if (fi < fbb.len) if (fbb[fi]) |b| {
-            if (b[2] < tb[0] - ml or b[0] > tb[2] + ml or b[3] < tb[1] - mt or b[1] > tb[3] + mt) continue;
-        };
         var fopts = opts;
         fopts.detail = detail;
         fopts.no_scamin_only = no_scamin_only;

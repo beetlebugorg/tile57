@@ -235,6 +235,17 @@ pub fn lightReachTiles(range_m: f64, z: u8, lat: f64) f64 {
     return @max(LIGHT_AUG_REACH_TILES, range_m * scale / (cos_lat * EARTH_CIRCUM_M));
 }
 
+/// A box in degrees: min_lon, min_lat, max_lon, max_lat.
+pub const LonLatBox = [4]f64;
+
+/// True when two boxes have a point in common. One branch for the four sides,
+/// as the loop over all features of a cell asks this for each tile.
+pub inline fn touches(a: LonLatBox, b: LonLatBox) bool {
+    const lo: @Vector(4, f64) = .{ a[0], a[1], b[0], b[1] };
+    const hi: @Vector(4, f64) = .{ b[2], b[3], a[2], a[3] };
+    return !@reduce(.Or, lo > hi);
+}
+
 /// Inclusive tile box used for clipping (extent +/- buffer).
 pub const Box = struct {
     min: i32,
