@@ -299,7 +299,7 @@ pub fn visible(meta: *const rs.FeatureMeta, symbol_name: ?[]const u8, zoom: f64,
     // style builder, which omits the overscale layer entirely there.
     if (meta.overscale) {
         if (!m.show_overscale or m.ignore_scamin) return false;
-        if (!osclVisible(meta.oscl, zoom)) return false;
+        if (if (meta.oscl_zoom) |z| zoom < z else !osclVisible(meta.oscl, zoom)) return false;
     }
     // S-52 display-variant passes (mirrors mariner.boundaryFilter /
     // pointStyleFilter): a feature portrayed twice carries bnd 1/0 (symbolized/
@@ -815,6 +815,11 @@ test "visible: the overscale hatch honours show_overscale + the oscl gate" {
     const hatch = rs.FeatureMeta{ .display_category = 0, .oscl = 130000, .overscale = true };
     try std.testing.expect(!visible(&hatch, null, 10.5, &m)); // < 2x: no hatch
     try std.testing.expect(visible(&hatch, null, 12.0, &m)); // grossly overscale: hatch shows
+    // The exact zoom of a tile comes before the gate of the scale.
+    var exact = hatch;
+    exact.oscl_zoom = 12.5;
+    try std.testing.expect(!visible(&exact, null, 12.0, &m));
+    try std.testing.expect(visible(&exact, null, 12.5, &m));
     const off = Settings{ .show_overscale = false };
     try std.testing.expect(!visible(&hatch, null, 12.0, &off));
     const ign = Settings{ .ignore_scamin = true };
