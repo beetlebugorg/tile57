@@ -70,6 +70,9 @@ pub const WorldPart = struct {
     bbox: [4]f64,
     wbbox: [4]f64,
     boxes: [][4]f64,
+    /// The rank of each point (tile.edgeRanks), or empty when each tile keeps
+    /// each point.
+    ranks: []const u8 = &.{},
 };
 pub const Sounding = struct {
     lon_e7: i32,

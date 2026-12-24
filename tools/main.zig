@@ -47,6 +47,7 @@ const zoomsizes = @import("zoomsizes.zig");
 const audit_holes = @import("audit_holes.zig");
 const realcheck = @import("realcheck.zig");
 const audit_pairs = @import("audit_pairs.zig");
+const audit_gaps = @import("audit_gaps.zig");
 const objlcount = @import("objlcount.zig");
 const cell = @import("cell.zig");
 const s101dump = @import("s101dump.zig");
@@ -156,6 +157,9 @@ pub fn main(init: std.process.Init) !void {
         return audit_holes.run(io, arena, args);
     }
 
+    if (std.mem.eql(u8, sub, "audit-gaps")) {
+        return audit_gaps.run(io, arena, args);
+    }
     if (std.mem.eql(u8, sub, "audit-pairs")) {
         return audit_pairs.run(io, arena, args);
     }

@@ -35,6 +35,8 @@ A chart also bakes the zooms below its band. A region that only harbor charts co
 - The simplification of each tile uses one display pixel, not half a pixel.
 - The bake drops each polygon ring with an area of less than two display pixels squared. A coastline that is compiled for 1:20,000 has thousands of such rings in a tile at 1:35,000,000.
 
+The bake decides one time for each line of the chart which of its points a zoom keeps. All areas and lines on it then have the same points, so two areas that meet in the chart also meet in each tile.
+
 The zooms in the band of a chart keep the full resolution of the source.
 
 ## The fields of all layers

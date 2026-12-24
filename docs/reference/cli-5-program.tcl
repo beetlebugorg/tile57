@@ -45,6 +45,14 @@ command {tile57 audit-holes} {
     error {tile57 audit-holes} {usage: tile57 audit-holes}
 }
 
+command {tile57 audit-gaps} {
+    group cli:Diagnostics
+    synopsis {tile57 audit-gaps ARCHIVE...}
+    summary {Counts the thin gaps and overlaps between the depth, land, dredged, and unsurveyed areas of archives.}
+    description {A diagnostic of the development of the engine. The command cuts these areas with a line for each display pixel, and measures each place where two of them meet. For each zoom it prints the tiles, the points of all shapes, the places, the gaps and the overlaps, and their mean width in pixels. It can change with no notice.}
+    error {tile57 audit-gaps} {usage: tile57 audit-gaps}
+}
+
 command {tile57 realcheck} {
     group cli:Diagnostics
     synopsis {tile57 realcheck archives PATH...}
