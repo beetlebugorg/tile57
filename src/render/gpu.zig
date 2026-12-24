@@ -25,6 +25,7 @@ const rs = @import("surface.zig");
 const resolve = @import("resolve.zig");
 const tess = @import("tess.zig");
 const sym = @import("symbols.zig");
+const figure = @import("figure.zig");
 const sndfrm = @import("sndfrm.zig");
 const cv = @import("canvas.zig");
 const paint = @import("paint.zig");
@@ -456,6 +457,8 @@ pub const GpuSurface = struct {
     /// the tile's ladder — see Surface.set_contour_ladder). Drives live water
     /// shading, the danger-symbol swap, and the bold safety-contour line.
     eff_safety: ?f64 = null,
+    /// The light figures of the scene: a view gets one from more than one tile.
+    figures: figure.Seen = .{},
 
     const vtable = rs.Surface.VTable{
         .beginScene = beginScene,
@@ -472,6 +475,7 @@ pub const GpuSurface = struct {
         .set_contour_ladder = setContourLadder,
         .draw_contour_label = drawContourLabel,
         .shallow_pattern = shallowPattern,
+        .draw_figure = drawFigure,
         .draw_depth_text = drawDepthText,
     };
 
@@ -700,6 +704,19 @@ pub const GpuSurface = struct {
         // A depth-contour value rides the line as a MAP-aligned, tangent-rotated
         // label candidate — the same placement the vector path emits.
         if (valdco) |v| try self.emitContourLabel(v, lines);
+    }
+
+    /// A figure of a light: an outline of a fixed size at the light, which turns
+    /// with the chart, on the layer of the lines.
+    fn drawFigure(ctx: *anyopaque, fig: *const rs.Figure, at: rs.TilePoint) rs.Error!void {
+        const self = sp(ctx);
+        if (!resolve.visible(&self.cur, "", self.zoom, self.settings)) return;
+        const x = self.tile_ox / self.tile_scale + @as(f64, @floatFromInt(at.x));
+        const y = self.tile_oy / self.tile_scale + @as(f64, @floatFromInt(at.y));
+        if (!try self.figures.first(self.a, fig, &self.cur, x, y)) return;
+        const c = self.rgba(fig.color);
+        const s = (try figure.symbol(self.a, fig, .{ .r = c[0], .g = c[1], .b = c[2] })) orelse return;
+        try self.emitMark(.line, &s, at, 0, sndfrm.SYMBOL_SCALE, self.refDev(), true);
     }
 
     /// The marks of a dashed line as lines of their own: the host draws plain

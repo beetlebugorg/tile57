@@ -1465,6 +1465,14 @@ pub fn build(b: *std.Build) void {
         .{ .name = "tiles", .module = tiles_mod },
     });
     danger_view.addAnonymousImport("sample_chart", .{ .root_source_file = b.path("bindings/go/testdata/US5MD1MC.000") });
+    // The size of the ring, the arcs, and the legs of a light, in each drawing.
+    const light_figure = addPkgTest(b, test_step, "src/render/light_figure_test.zig", target, optimize, &.{
+        .{ .name = "s57", .module = s57_mod },
+        .{ .name = "scene", .module = scene_mod },
+        .{ .name = "render", .module = render_mod },
+        .{ .name = "tiles", .module = tiles_mod },
+    });
+    light_figure.addImport("colorprofile_registry", colorprofile_registry);
     // The shades of the depth areas of a baked tile against the rules, for each contour.
     _ = addPkgTest(b, test_step, "src/render/depth_shade_test.zig", target, optimize, &.{
         .{ .name = "portray", .module = portray_mod },

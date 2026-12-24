@@ -7,7 +7,7 @@ The version of the schema is `tile57/4`. The tiles and the portrayal assets come
 Each tile has an extent of 4096 and a buffer of 64.
 
 > [!NOTE]
-> A tile has the same schema when it comes from a baked PMTiles archive and when the engine makes it live from a raw S-57 chart. The live path (`src/scene/`) writes the layers `areas`, `area_patterns`, `lines`, `safety_contour`, `point_symbols`, `soundings`, and `text`. A feature with SCAMIN (attribute 133) keeps it in the field `scamin`. Each feature has a `display_priority` for the S-52 order of fills. A DEPCNT line has `valdco`, the value of the contour, for the labels at the center of the line. This includes the drying line at 0 m. The same schema encodes as MLT or as MVT ([Architecture](architecture.md)).
+> A tile has the same schema when it comes from a baked PMTiles archive and when the engine makes it live from a raw S-57 chart. The live path (`src/scene/`) writes the layers `areas`, `area_patterns`, `lines`, `safety_contour`, `point_symbols`, `soundings`, `text`, and `light_figures`. A feature with SCAMIN (attribute 133) keeps it in the field `scamin`. Each feature has a `display_priority` for the S-52 order of fills. A DEPCNT line has `valdco`, the value of the contour, for the labels at the center of the line. This includes the drying line at 0 m. The same schema encodes as MLT or as MVT ([Architecture](architecture.md)).
 
 ## A color is a name
 
@@ -108,6 +108,7 @@ Stroked lines, such as depth contours and the coastline. This layer also has the
 | `width_px` | number | The width of the stroke in pixels. |
 | `dash` | string | The dash pattern. Empty is a solid line. |
 | `valdco` | number | The value of a DEPCNT contour, with the drying line at 0 m, for the labels at the center of the line. |
+| `figure` | int | `1` on a ring, an arc, or a leg of a light that has a size on the screen. Its line has the right size only where the tile is 512 pixels wide. A renderer that draws the layer `light_figures` must leave the line out. |
 | `ls_style` | string | The name of the complex line style of a symbolized line. |
 | `ls_arc0` | number | The start bearing of the arc of a sector light leg. |
 
@@ -167,3 +168,19 @@ Text labels. The name usually comes from `OBJNAM` through the attribute `feature
 | `halign`, `valign` | string | The horizontal and the vertical alignment. |
 | `loff` | string | The offset `"ux,uy"` from the anchor in pixels. It is present only when it is not zero. |
 | `tgrp` | int | The S-52 text viewing group. |
+
+### light_figures
+
+The figures of a light with a size on the screen: the ring of a major light, the arcs of the sectors, and the short legs. Each one is a point at the light. A renderer draws it around that point at its size in millimeters, times the size of the symbols, and so it does not grow with the zoom. The angles are from true north and clockwise, and the figure turns with the chart. A leg with a length on the ground is only in `lines`.
+
+The point can be outside the tile, up to half a tile away: a view then has the arc of a light that is just past its edge. A view of several tiles gets such a figure more than one time.
+
+The generated style does not read this layer. It draws the lines with `figure` of the layer `lines`.
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `color_token` | string | The name of the stroke color. |
+| `width_mm` | number | The width of the stroke in millimeters. |
+| `dash` | string | `solid` or `dashed`. |
+| `radius_mm`, `start_deg`, `sweep_deg` | number | An arc: its radius, the bearing of its start, and its sweep. A sweep of `0` is a full ring. |
+| `bearing_deg`, `length_mm` | number | A leg: its bearing and its length. |

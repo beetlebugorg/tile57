@@ -99,6 +99,23 @@ pub const Partition = struct {
         return null;
     }
 
+    /// The cell that shows the ground at (x,y) at zoom `z`: its owner in the band
+    /// of the zoom, or in the next coarser band that has the ground. Null where
+    /// no cell has it.
+    pub fn shownAt(self: *const Partition, z: u8, x: i64, y: i64) ?usize {
+        const governing = self.mapForZoom(z) orelse return null;
+        const lon = @as(f64, @floatFromInt(x)) / 1e7;
+        const lat = @as(f64, @floatFromInt(y)) / 1e7;
+        for (self.maps) |*m| {
+            if (m.tier > governing.tier) continue;
+            for (m.faces, m.bbox) |f, bb| {
+                if (lon < bb[0] or lon > bb[2] or lat < bb[1] or lat > bb[3]) continue;
+                if (boolean.pointInEvenOdd(f.owned, x, y)) return f.index;
+            }
+        }
+        return null;
+    }
+
     /// Cell `ci`'s owned face at the band governing zoom `z` — the rings (integer
     /// lon/lat, degrees × 10⁷) of the ground it renders there, or null if it owns
     /// nothing at that band. This is the region the compositor clips cell `ci`'s
