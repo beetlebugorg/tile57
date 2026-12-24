@@ -265,7 +265,12 @@ proc land::checksOf {path files all} {
     variable checks
     variable always
     if {$path ne "fast"} {return [plan $files $all]}
-    lmap n [dict keys $checks] {if {$n ni [concat $always build]} continue; set n}
+    # The fast path also runs the test steps of the areas the branch
+    # changes, so a change that compiles but breaks a test does not land
+    # unseen (#136). The cross-build and web checks wait for a full run.
+    set want [concat $always build]
+    foreach n [plan $files 0] {if {$n in {test symbology-unit symbology}} {lappend want $n}}
+    lmap n [dict keys $checks] {if {$n ni $want} continue; set n}
 }
 
 # The words of a comment for the way PATH.
