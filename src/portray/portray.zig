@@ -63,6 +63,34 @@ const Ctx = struct {
     /// The settings of each feature of a danger pass, per adapted index. Empty
     /// in a pass with one context.
     settings: []const DangerSettings = &.{},
+    /// The points of this pass that wait for the result of an equal one.
+    waiting: []const Waiting = &.{},
+    /// Per adapted index: the rules do not get the ID of the feature, so its
+    /// rule does not run. Such a feature still has its number, because an ID
+    /// is in some streams, and the tiles compare the streams of two passes.
+    hidden: []const bool = &.{},
+    /// Per adapted index: the rule read the place of the feature, so no other
+    /// point can use its result. Empty when no point waits.
+    read_place: []bool = &.{},
+
+    /// True when the results that `w` waits for hold nothing of the place or of
+    /// the ID of their point. The ID is in a spatial ID ("<id>#P").
+    fn canShare(c: *const Ctx, w: Waiting) bool {
+        for (c.read_place[w.first..][0..w.n], c.results[w.first..][0..w.n]) |read, stream| {
+            if (read or std.mem.indexOfScalar(u8, stream, '#') != null) return false;
+        }
+        return true;
+    }
+};
+
+/// A point with the class and the attributes of one before it. It uses the
+/// results of that one, or gets its own runs when the rule read the place.
+const Waiting = struct {
+    /// The adapted index of its own first run, and that of the point before it.
+    at: usize,
+    first: usize,
+    /// The number of runs.
+    n: usize = 1,
 };
 
 /// The settings that the danger rules read, for one feature of a danger pass.
@@ -197,6 +225,33 @@ export fn tgp_points_count(i: usize) callconv(.c) usize {
     const c = g_ctx orelse return 0;
     if (i >= c.adapted.len) return 0;
     return c.adapted[i].points.len;
+}
+
+/// The rule of feature i read the place of the feature.
+export fn tgp_place_read(i: usize) callconv(.c) void {
+    const c = g_ctx orelse return;
+    if (i < c.read_place.len) c.read_place[i] = true;
+}
+
+/// True when HostGetFeatureIDs leaves out feature i.
+export fn tgp_hidden(i: usize) callconv(.c) c_int {
+    const c = g_ctx orelse return 0;
+    return @intFromBool(i < c.hidden.len and c.hidden[i]);
+}
+
+/// True when feature i waited for the result of an equal point, and cannot use
+/// it. The rules ask for it after the run of all other features.
+export fn tgp_late(i: usize) callconv(.c) c_int {
+    const c = g_ctx orelse return 0;
+    if (i >= c.adapted.len) return 0;
+    // `waiting` is in the order of the adapted indexes.
+    const k = std.sort.partitionPoint(Waiting, c.waiting, i, struct {
+        fn before(index: usize, w: Waiting) bool {
+            return w.at + w.n <= index;
+        }
+    }.before);
+    if (k == c.waiting.len or i < c.waiting[k].at) return 0;
+    return @intFromBool(!c.canShare(c.waiting[k]));
 }
 
 /// Vertex j (lon, lat, z) of feature i's point geometry. Gives (0, 0, 0) when
@@ -525,12 +580,11 @@ fn appendNode(arena: std.mem.Allocator, kb: *std.ArrayList(u8), node: adapter.CN
 /// spatial derivations — inTheWater, surroundingDepth — so two features agreeing on it
 /// truly portray alike). The host serves such features NO geometry (tgp_points_count is
 /// 0, so tgp_colocated finds nothing and GetSpatial is never consulted) and NO
-/// associations (tgp_assoc_features is empty without FFPT). Point features are excluded
-/// — they carry geometry the rules query (co-located aids, sector construction) — as are
-/// FFPT sources and targets, whose portrayal folds in a related feature. Returns "" (do
-/// not dedupe) for any of those.
+/// associations (tgp_assoc_features is empty without FFPT). A point can have a key only when
+/// it is alone at its place (alonePoints), and its result is shared only when the rule did
+/// not read the place (Waiting). FFPT sources and targets have no key, because their
+/// portrayal folds in a related feature. Returns "" (do not dedupe) for those.
 fn dedupKey(arena: std.mem.Allocator, ad: adapter.Adapted, f: s57.Feature, referenced: *const std.AutoHashMap(u64, void)) []const u8 {
-    if (std.mem.eql(u8, ad.primitive, "Point")) return "";
     if (f.frefs.len > 0) return "";
     if (f.foid != 0 and referenced.contains(f.foid)) return "";
     var kb = std.ArrayList(u8).empty;
@@ -539,6 +593,46 @@ fn dedupKey(arena: std.mem.Allocator, ad: adapter.Adapted, f: s57.Feature, refer
     kb.appendSlice(arena, ad.primitive) catch return "";
     appendNode(arena, &kb, ad.root) catch return "";
     return kb.items;
+}
+
+/// Per feature of `adapted`: a point with no other point at its place. A rule
+/// asks for the features there, and counts the texts that they have. `colocated`
+/// compares two places; here a place is the square around it, so a point near to
+/// another one can count as not alone.
+fn alonePoints(arena: std.mem.Allocator, adapted: []const adapter.Adapted) ![]const bool {
+    const alone = try arena.alloc(bool, adapted.len);
+    const Square = [2]i64;
+    const none = std.math.maxInt(usize);
+    // The only feature with a point in the square, or `none` for more than one.
+    var owner = std.AutoHashMap(Square, usize).init(arena);
+    defer owner.deinit();
+    for (adapted, alone, 0..) |ad, *one, i| {
+        one.* = std.mem.eql(u8, ad.primitive, "Point") and ad.points.len > 0;
+        if (ad.points.len == 0) continue;
+        const e = try owner.getOrPut(squareOf(ad.points[0], 0, 0) orelse {
+            // A place that is no number has no square: no point is known to be alone.
+            @memset(alone, false);
+            return alone;
+        });
+        e.value_ptr.* = if (e.found_existing) none else i;
+    }
+    for (adapted, alone, 0..) |ad, *one, i| {
+        if (!one.*) continue;
+        for ([_]f64{ -near, near }) |dx| for ([_]f64{ -near, near }) |dy| {
+            if (owner.get(squareOf(ad.points[0], dx, dy).?)) |o| {
+                if (o != i) one.* = false;
+            }
+        };
+    }
+    return alone;
+}
+
+/// More than the distance of `colocated`, and less than the half of a square.
+const near = 2e-7;
+
+fn squareOf(p: [3]f64, dx: f64, dy: f64) ?[2]i64 {
+    if (!(@abs(p[0]) < 1e6 and @abs(p[1]) < 1e6)) return null;
+    return .{ @floor((p[0] + dx) * 1e6), @floor((p[1] + dy) * 1e6) };
 }
 
 fn runAdapted(arena: std.mem.Allocator, cell: *const s57.Cell, adapted: []const adapter.Adapted, rules_dir: []const u8, pctx: Context) ![]?[]const u8 {
@@ -550,8 +644,8 @@ fn runPass(arena: std.mem.Allocator, cell: *const s57.Cell, adapted: []const ada
     // pure function of (class, primitive, attributes) — see dedupKey. Run the S-101
     // rules ONCE per distinct key and fan the instruction stream out to the rest, so a
     // cell with hundreds of same-depth areas/contours evaluates the (expensive) Lua
-    // rules a few dozen times instead of thousands. Point / FFPT-related features carry
-    // per-instance context (co-located aids, related equipment) and always run.
+    // rules a few dozen times instead of thousands. A point alone at its place does the
+    // same (Waiting). FFPT-related features carry per-instance context and always run.
     var referenced = std.AutoHashMap(u64, void).init(arena);
     for (cell.features) |cf| for (cf.frefs) |fr| try referenced.put(fr.lnam, {});
 
@@ -561,14 +655,27 @@ fn runPass(arena: std.mem.Allocator, cell: *const s57.Cell, adapted: []const ada
     var by_edge = std.ArrayList(bool).empty; // per reduced feature: readsQuality
     const src = try arena.alloc(usize, adapted.len);
     var groups = std.StringHashMap(usize).init(arena); // dedupKey -> representative's reduced index
+    const alone = try alonePoints(arena, adapted);
+    var waiting = std.ArrayList(Waiting).empty;
+    var hidden = std.ArrayList(bool).empty; // per reduced feature
     for (adapted, 0..) |ad, i| {
         // The stream of a depth area depends on its neighbours when the rules
         // read the edges, and the stream of a feature of mixed quality names
         // its own edges.
         const own_edges = readsQuality(cell, ad);
-        const key = if (own_edges or (pctx.shared_edges and readsEdges(ad.code))) "" else dedupKey(arena, ad, cell.features[ad.feature_index], &referenced);
+        const is_point = std.mem.eql(u8, ad.primitive, "Point");
+        const own_run = own_edges or (pctx.shared_edges and readsEdges(ad.code)) or (is_point and (!alone[i] or sink != null));
+        const key = if (own_run) "" else dedupKey(arena, ad, cell.features[ad.feature_index], &referenced);
         if (key.len > 0) {
             if (groups.get(key)) |ri| {
+                if (is_point) {
+                    src[i] = reduced.items.len;
+                    try waiting.append(arena, .{ .at = src[i], .first = ri });
+                    try reduced.append(arena, ad);
+                    try by_edge.append(arena, own_edges);
+                    try hidden.append(arena, true);
+                    continue;
+                }
                 src[i] = ri; // a later duplicate reuses the representative's result
                 // A traced feature runs its own rule, so its trace holds its own
                 // events: it replaces an untraced representative. The
@@ -583,6 +690,7 @@ fn runPass(arena: std.mem.Allocator, cell: *const s57.Cell, adapted: []const ada
         src[i] = reduced.items.len;
         try reduced.append(arena, ad);
         try by_edge.append(arena, own_edges);
+        try hidden.append(arena, false);
     }
 
     const results = try arena.alloc([]const u8, reduced.items.len);
@@ -594,6 +702,8 @@ fn runPass(arena: std.mem.Allocator, cell: *const s57.Cell, adapted: []const ada
     // features are absent, but dedupKey never dedupes a referenced FOID, so nothing
     // resolves to them. Only features present in THIS pass are mapped, so a subset
     // (variant) pass resolves associations among its own features.
+    const read_place = try arena.alloc(bool, reduced.items.len);
+    @memset(read_place, false);
     const feat_to_adapted = try arena.alloc(?usize, cell.features.len);
     for (feat_to_adapted) |*x| x.* = null;
     for (reduced.items, 0..) |ad, i| {
@@ -615,7 +725,7 @@ fn runPass(arena: std.mem.Allocator, cell: *const s57.Cell, adapted: []const ada
         try t.bind(fis, codes);
     }
 
-    var ctx = Ctx{ .adapted = reduced.items, .results = results, .arena = arena, .cell = cell, .feat_to_adapted = feat_to_adapted, .trace = sink, .by_edge = by_edge.items };
+    var ctx = Ctx{ .adapted = reduced.items, .results = results, .arena = arena, .cell = cell, .feat_to_adapted = feat_to_adapted, .trace = sink, .by_edge = by_edge.items, .waiting = waiting.items, .hidden = hidden.items, .read_place = read_place };
     for (reduced.items, 0..) |ad, i| {
         if (feat_to_adapted[ad.feature_index] != i) continue; // one entry for each structure
         for (cell.features[ad.feature_index].frefs) |fr| {
@@ -647,6 +757,9 @@ fn runPass(arena: std.mem.Allocator, cell: *const s57.Cell, adapted: []const ada
 
     const cctx = pctx.toC();
     _ = tg_portray_run(rules_dir.ptr, rules_dir.len, &cctx);
+    for (waiting.items) |w| {
+        if (ctx.canShare(w)) results[w.at] = results[w.first];
+    }
 
     // Re-key results to cell feature index: each original feature takes its
     // representative's (or, undeduped, its own) instruction stream.
@@ -830,7 +943,15 @@ fn runDangers(arena: std.mem.Allocator, cell: *const s57.Cell, adapted: []const 
     var runs = std.ArrayList(adapter.Adapted).empty;
     var settings = std.ArrayList(DangerSettings).empty;
     var by_edge = std.ArrayList(bool).empty; // per run: readsQuality, as in runPass
-    for (adapted) |ad| {
+    // Equal dangers share their runs, as in runPass. A run has no neighbor here
+    // but the other dangers, which are in `adapted`.
+    var referenced = std.AutoHashMap(u64, void).init(arena);
+    for (cell.features) |cf| for (cf.frefs) |fr| try referenced.put(fr.lnam, {});
+    const alone = try alonePoints(arena, adapted);
+    var groups = std.StringHashMap(usize).init(arena); // dedupKey -> the first run
+    var waiting = std.ArrayList(Waiting).empty;
+    var hidden = std.ArrayList(bool).empty; // per run
+    for (adapted, 0..) |ad, k| {
         if (!isDanger(ad.code)) continue;
         out[ad.feature_index] = .unknown;
         const sounding = depthAttr(ad, "valueOfSounding");
@@ -838,12 +959,21 @@ fn runDangers(arena: std.mem.Allocator, cell: *const s57.Cell, adapted: []const 
         const water = depthAttr(ad, "surroundingDepth");
         const own_edges = readsQuality(cell, ad);
         out[ad.feature_index] = .{ .choice = .{ .depth = depth, .water = water, .sounding = sounding, .shoal = @splat(null), .deep = @splat(null) } };
+        const first = runs.items.len;
+        const key = if (own_edges or !alone[k]) "" else dedupKey(arena, ad, cell.features[ad.feature_index], &referenced);
+        const equal: ?usize = if (key.len == 0) null else blk: {
+            const e = try groups.getOrPut(key);
+            if (e.found_existing) break :blk e.value_ptr.*;
+            e.value_ptr.* = first;
+            break :blk null;
+        };
         for (std.enums.values(Outcome)) |o| {
             const contour = contourFor(o, depth, water) orelse continue;
             for ([_]bool{ false, true }) |below| {
                 if (below and sounding == null) continue;
                 try runs.append(arena, ad);
                 try by_edge.append(arena, own_edges);
+                try hidden.append(arena, equal != null);
                 try settings.append(arena, .{
                     .safety_contour = contour,
                     .safety_depth = if (below) depth - 1 else depth,
@@ -851,6 +981,7 @@ fn runDangers(arena: std.mem.Allocator, cell: *const s57.Cell, adapted: []const 
                 });
             }
         }
+        if (equal) |e| try waiting.append(arena, .{ .at = first, .first = e, .n = runs.items.len - first });
     }
     if (runs.items.len == 0) return out;
 
@@ -859,11 +990,16 @@ fn runDangers(arena: std.mem.Allocator, cell: *const s57.Cell, adapted: []const 
     const feat_to_adapted = try arena.alloc(?usize, cell.features.len);
     @memset(feat_to_adapted, null);
     for (runs.items, 0..) |ad, i| feat_to_adapted[ad.feature_index] = i;
-    var ctx = Ctx{ .adapted = runs.items, .results = results, .arena = arena, .cell = cell, .feat_to_adapted = feat_to_adapted, .settings = settings.items, .by_edge = by_edge.items };
+    const read_place = try arena.alloc(bool, runs.items.len);
+    @memset(read_place, false);
+    var ctx = Ctx{ .adapted = runs.items, .results = results, .arena = arena, .cell = cell, .feat_to_adapted = feat_to_adapted, .settings = settings.items, .by_edge = by_edge.items, .waiting = waiting.items, .hidden = hidden.items, .read_place = read_place };
     g_ctx = &ctx;
     defer g_ctx = null;
     const cctx = Context.bake.toC();
     _ = tg_portray_run(rules_dir.ptr, rules_dir.len, &cctx);
+    for (waiting.items) |w| {
+        if (ctx.canShare(w)) @memcpy(results[w.at..][0..w.n], results[w.first..][0..w.n]);
+    }
 
     // The runs of a feature follow each other in the order of the loops above.
     var i: usize = 0;

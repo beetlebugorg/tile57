@@ -24,6 +24,9 @@ extern size_t tgp_complex_count(size_t i, const char *path, size_t plen,
                                 const char *code, size_t clen);
 extern void tgp_emit(size_t i, const char *instr, size_t len);
 extern size_t tgp_points_count(size_t i);
+extern void tgp_place_read(size_t i);
+extern int tgp_hidden(size_t i);
+extern int tgp_late(size_t i);
 extern void tgp_point(size_t i, size_t j, double *x, double *y, double *z);
 extern size_t tgp_colocated(size_t i, size_t *out, size_t max);
 extern unsigned int tgp_edge(size_t i, size_t *next, int *forward);
@@ -940,16 +943,22 @@ static size_t check_fid(lua_State *L, int arg) {
     return fid_parse(L, s, len);
 }
 
-static int lp_feature_ids(lua_State *L) {
+/* The list of the IDs of the features for which `test` gives `want`. */
+static int push_ids(lua_State *L, int (*test)(size_t), int want) {
     lua_newtable(L);
     size_t n = tgp_count();
+    lua_Integer k = 0;
     for (size_t i = 0; i < n; i++) {
+        if (test(i) != want) continue;
         char id[24];
         snprintf(id, sizeof id, "%zu", i);
         lua_pushstring(L, id);
-        lua_rawseti(L, -2, (lua_Integer)(i + 1));
+        lua_rawseti(L, -2, ++k);
     }
     return 1;
+}
+static int lp_feature_ids(lua_State *L) {
+    return push_ids(L, tgp_hidden, 0);
 }
 static int lp_feature_code(lua_State *L) {
     size_t i = check_fid(L, 1);
@@ -990,6 +999,16 @@ static int lp_feature_points(lua_State *L) {
         lua_rawseti(L, -2, (lua_Integer)(j + 1));
     }
     return 1;
+}
+/* _HostPlaceRead(fid): the rule of the feature read a coordinate of its point. */
+static int lp_place_read(lua_State *L) {
+    tgp_place_read(check_fid(L, 1));
+    return 0;
+}
+/* _HostLateIDs() -> the IDs of the points that need their own run. The list of
+ * HostGetFeatureIDs did not have them. */
+static int lp_late_ids(lua_State *L) {
+    return push_ids(L, tgp_late, 1);
 }
 /* The RCID of an edge spatial ID ("<rcid>#E"), or 0 for another spatial. */
 static unsigned int edge_rcid(const char *sid, size_t slen) {
@@ -1267,6 +1286,8 @@ int tg_bridge_probe(const char *chunk, size_t len) {
     lua_register(L, "HostFeatureGetCode", lp_feature_code);
     lua_register(L, "_HostFeaturePrimitive", lp_feature_primitive);
     lua_register(L, "_HostFeaturePoints", lp_feature_points);
+    lua_register(L, "_HostPlaceRead", lp_place_read);
+    lua_register(L, "_HostLateIDs", lp_late_ids);
     lua_register(L, "HostFeatureGetSimpleAttribute", lp_feature_simple_attr);
     lua_register(L, "HostFeatureGetComplexAttributeCount", lp_feature_complex_count);
     lua_register(L, "HostFeatureGetAssociatedFeatureIDs", lp_feature_assoc_features);
@@ -1429,6 +1450,8 @@ static int tg_portray_state(lua_State *L, const char *dir, size_t dir_len, const
     lua_register(L, "HostFeatureGetCode", lp_feature_code);
     lua_register(L, "_HostFeaturePrimitive", lp_feature_primitive);
     lua_register(L, "_HostFeaturePoints", lp_feature_points);
+    lua_register(L, "_HostPlaceRead", lp_place_read);
+    lua_register(L, "_HostLateIDs", lp_late_ids);
     lua_register(L, "HostFeatureGetSimpleAttribute", lp_feature_simple_attr);
     lua_register(L, "HostFeatureGetComplexAttributeCount", lp_feature_complex_count);
     lua_register(L, "_HostFeatureEdges", lp_feature_edges);
@@ -1486,6 +1509,17 @@ static int tg_portray_state(lua_State *L, const char *dir, size_t dir_len, const
         "  local arr={Type='array:SpatialAssociation'}\n"
         "  arr[1]=CreateSpatialAssociation(pt, fid..'#'..string.sub(pt,1,1), Orientation.Forward)\n"
         "  return arr\nend\n"
+        /* The point of a feature tells the host when a rule reads a coordinate.
+         * Until then, an equal point elsewhere has the same result. */
+        "local function tellsRead(p, fid)\n"
+        "  for _,t in ipairs({p, p.Spatial}) do\n"
+        "    local place={}\n"
+        "    for _,k in ipairs({'X','Y','Z','ScaledX','ScaledY','ScaledZ'}) do place[k]=t[k]; t[k]=nil end\n"
+        "    setmetatable(t, {__index=function(_,k)\n"
+        "      if place[k]~=nil then _HostPlaceRead(fid) end\n"
+        "      return place[k]\n    end})\n"
+        "  end\n"
+        "  return p\nend\n"
         "function HostGetSpatial(sid)\n"
         "  local suf=string.sub(sid,-2)\n"
         "  if suf=='#S' then\n"
@@ -1510,7 +1544,7 @@ static int tg_portray_state(lua_State *L, const char *dir, size_t dir_len, const
         "  if suf=='#P' then\n"
         "    local fid=string.sub(sid,1,-3)\n"
         "    local pts=_HostFeaturePoints(fid)\n"
-        "    if pts[1] then return CreatePoint(pts[1][1],pts[1][2],pts[1][3]) end\n"
+        "    if pts[1] then return tellsRead(CreatePoint(pts[1][1],pts[1][2],pts[1][3]), fid) end\n"
         "    return CreatePoint('0','0',nil)\n  end\n"
         "  return nil\nend\n"
         /* Spatial Quality on geometry (S-65 §2.2.3, Gap D): S-57 QUAPOS lives on the
@@ -1579,6 +1613,7 @@ static int tg_portray_state(lua_State *L, const char *dir, size_t dir_len, const
         /* A traced pass runs the same features in the same order, through
          * PortrayalMain(featureIDs): each traced feature alone, inside its trace
          * window, and the runs of untraced features between them. */
+        "local runAll\n"
         "local tids = tg_trace_ids()\n"
         "if tids then\n"
         "  local run = {}\n"
@@ -1591,16 +1626,24 @@ static int tg_portray_state(lua_State *L, const char *dir, size_t dir_len, const
         "  if #run > 0 then PortrayalMain(run) end\n"
         /* A danger pass gives each feature its own settings. */
         "elseif _HostDangerSettings() then\n"
-        "  for _, id in ipairs(HostGetFeatureIDs()) do\n"
+        "  runAll = function(ids) for _, id in ipairs(ids) do\n"
         "    local contour, depth, shallow = _HostDangerSettings(id)\n"
         "    PortrayalSetContextParameter('SafetyContour', contour)\n"
         "    PortrayalSetContextParameter('SafetyDepth', depth)\n"
         "    PortrayalSetContextParameter('ShallowWaterDangers', shallow)\n"
         "    PortrayalMain({id})\n"
-        "  end\n"
+        "  end end\n"
+        "  runAll(HostGetFeatureIDs())\n"
         "else\n"
+        "  runAll = PortrayalMain\n"
         "  PortrayalMain()\n"
-        "end\n";
+        "end\n"
+        /* The points that could not use the result of an equal one. */
+        "local late = _HostLateIDs()\n"
+        "for _, id in ipairs(late) do\n"
+        "  portrayalContext.FeaturePortrayalItems:AddFeature(CreateFeature(id, HostFeatureGetCode(id)))\n"
+        "end\n"
+        "if #late > 0 then runAll(late) end\n";
     lua_pushboolean(L, g_portray_quiet);
     lua_setglobal(L, "QUIET");
     /* The pass's S-101 context parameters, read by the driver's cp() lines.
