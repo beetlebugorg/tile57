@@ -4767,6 +4767,52 @@ test "endScene v3: ls_style lines split into per-style source-layers" {
     try std.testing.expect(have_lines and have_cbl and have_ach);
 }
 
+test "a tile that is composed two times keeps the dates of each object" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const Dates = struct { start: []const u8 = "", end: []const u8 = "", yearly: i64 };
+    const cases = [_]Dates{
+        .{ .start = "0301", .end = "1201", .yearly = 1 },
+        // A season over New Year
+        .{ .start = "1101", .end = "0301", .yearly = 1 },
+        .{ .start = "0401", .yearly = 1 },
+        .{ .end = "1031", .yearly = 1 },
+        .{ .start = "20270401", .end = "20271031", .yearly = 0 },
+        .{ .start = "20270401", .yearly = 0 },
+        .{ .end = "20271031", .yearly = 0 },
+    };
+    var points: [cases.len]mvt.DecodedFeature = undefined;
+    var place = [_]mvt.Point{.{ .x = 2000, .y = 2000 }};
+    var parts = [_][]mvt.Point{&place};
+    for (cases, &points) |c, *f| {
+        var props = std.ArrayList(mvt.Prop).empty;
+        try props.append(a, .{ .key = "class", .value = .{ .string = "BOYLAT" } });
+        try props.append(a, .{ .key = "symbol_name", .value = .{ .string = "BOYLAT13" } });
+        try props.append(a, .{ .key = "date_recurring", .value = .{ .int = c.yearly } });
+        if (c.start.len > 0) try props.append(a, .{ .key = "date_start", .value = .{ .string = c.start } });
+        if (c.end.len > 0) try props.append(a, .{ .key = "date_end", .value = .{ .string = c.end } });
+        f.* = .{ .geom_type = .point, .parts = &parts, .properties = props.items };
+    }
+    var layers: []const mvt.DecodedLayer = &.{.{ .name = "point_symbols", .extent = tile.EXTENT, .features = &points }};
+    for (0..2) |_| {
+        layers = try @import("tiles").mlt.decode(a, try walkTile(a, a, layers, .mlt, 14, 4711, 6263, 512));
+        try std.testing.expectEqual(1, layers.len);
+        try std.testing.expectEqual(cases.len, layers[0].features.len);
+        for (cases, layers[0].features) |c, f| {
+            var got = Dates{ .yearly = -1 };
+            for (f.properties) |p| {
+                if (std.mem.eql(u8, p.key, "date_recurring")) got.yearly = p.value.int;
+                if (std.mem.eql(u8, p.key, "date_start")) got.start = p.value.string;
+                if (std.mem.eql(u8, p.key, "date_end")) got.end = p.value.string;
+            }
+            try std.testing.expectEqual(c.yearly, got.yearly);
+            try std.testing.expectEqualStrings(c.start, got.start);
+            try std.testing.expectEqualStrings(c.end, got.end);
+        }
+    }
+}
+
 test "walkTile keeps the display zooms of SCAMIN and of the warning lines at the latitude of the tile" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();

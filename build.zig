@@ -1169,18 +1169,23 @@ pub fn build(b: *std.Build) void {
     // The tests of the symbology view: one program, and one process for each
     // test file, side by side (tools/symbology/test/all.tcl). The program
     // reads the Tcl files from the disk, so only a change of Zig builds it.
+    // tools/zig-retry.tcl builds one more time when the compiler crashes.
     {
-        const make = b.addSystemCommand(&.{ b.graph.zig_exe, "build", "install", "--release=safe", "-Ddev=true", "-Dheadless=true" });
+        const make = b.addSystemCommand(&.{ "tclsh", "../zig-retry.tcl", b.graph.zig_exe, "build", "install", "--release=safe", "-Ddev=true", "-Dheadless=true" });
         make.setCwd(b.path("tools/symbology"));
         make.setEnvironmentVariable("ZIG_LOCAL_PKG_DIR", "../../zig-pkg");
         make.addArg("--cache-dir");
         make.addDirectoryArg(std.Build.LazyPath.cache_root);
         make.addArgs(&.{ "--prefix", "../../zig-out/symbology-test" });
         make.has_side_effects = true;
+        const retry = b.addSystemCommand(&.{ "tclsh", "tools/test/zig-retry.tcl" });
+        retry.setCwd(b.path("."));
+        retry.expectExitCode(0);
         const all = b.addSystemCommand(&.{ "tclsh", "tools/symbology/test/all.tcl", "zig-out/symbology-test/bin/tile57-symbology" });
         all.setCwd(b.path("."));
         all.step.dependOn(&make.step);
         all.has_side_effects = true;
+        all.step.dependOn(&retry.step);
         b.step("symbology-test", "Run each test file of the symbology view, side by side").dependOn(&all.step);
     }
 
@@ -1188,7 +1193,7 @@ pub fn build(b: *std.Build) void {
     // build of ztk with the tile57:: commands inside. Only this step and
     // `symbology` fetch ztk.
     {
-        const web = b.addSystemCommand(&.{ b.graph.zig_exe, "build", "web", "--release=safe" });
+        const web = b.addSystemCommand(&.{ "tclsh", "../zig-retry.tcl", b.graph.zig_exe, "build", "web", "--release=safe" });
         web.setCwd(b.path("tools/symbology"));
         web.setEnvironmentVariable("ZIG_LOCAL_PKG_DIR", "../../zig-pkg");
         web.addArg("--cache-dir");

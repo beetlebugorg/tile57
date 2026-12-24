@@ -107,6 +107,16 @@ fn metaFromProps(props: []const mvt.Prop) rs.FeatureMeta {
     };
 }
 
+/// A tile holds a date of each year as its month and day, with `date_recurring`
+/// beside it. The dates of a feature have a "--" before them for that. Without it,
+/// a tile that is written again compares "0301" with a full date, and a buoy of the
+/// summer is never in its season.
+fn yearlyDates(a: Allocator, props: []const mvt.Prop, meta: *rs.FeatureMeta) !void {
+    if (propInt(props, "date_recurring", 0) != 1) return;
+    if (meta.date_start.len > 0) meta.date_start = try std.mem.concat(a, u8, &.{ "--", meta.date_start });
+    if (meta.date_end.len > 0) meta.date_end = try std.mem.concat(a, u8, &.{ "--", meta.date_end });
+}
+
 /// The data of a danger, or null for each other feature. A tile that is older
 /// than tile57/4 has no `danger`: its label and its callouts keep the gates of the
 /// tile, and each other mark is of an unknown result.
@@ -216,7 +226,8 @@ pub fn replayTile(a: Allocator, surf: rs.Surface, layers: []const mvt.DecodedLay
         const is_figures = std.mem.eql(u8, layer.name, "light_figures");
         if (is_figures and !surf.wantsFigure()) continue;
         for (layer.features) |f| {
-            const meta = metaFromProps(f.properties);
+            var meta = metaFromProps(f.properties);
+            try yearlyDates(a, f.properties, &meta);
             if (meta.figure and is_lines and !surf.wantsFigureLine()) continue;
             const range = if (is_areas and !is_patterns) depthRange(f.properties) else null;
             try surf.shallowPattern(&meta, range, f.parts);

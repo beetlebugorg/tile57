@@ -258,3 +258,73 @@ test "a baked tile has each mark of the rules, for settings near the depths of t
     }
     try std.testing.expect(!failed);
 }
+
+/// The properties of a feature as one text. The display zooms are not in it: the
+/// composer writes them again for the latitude of the tile.
+fn propertiesOf(a: std.mem.Allocator, layer: []const u8, f: anytype) ![]const u8 {
+    var parts = std.ArrayList([]const u8).empty;
+    for (f.properties) |p| {
+        if (std.mem.eql(u8, p.key, "vz") or std.mem.eql(u8, p.key, "oz")) continue;
+        try parts.append(a, switch (p.value) {
+            .string => |v| try std.fmt.allocPrint(a, "{s}={s}", .{ p.key, v }),
+            .boolean => |v| try std.fmt.allocPrint(a, "{s}={}", .{ p.key, v }),
+            .int => |v| try std.fmt.allocPrint(a, "{s}={d}", .{ p.key, v }),
+            .uint => |v| try std.fmt.allocPrint(a, "{s}={d}", .{ p.key, v }),
+            inline .float, .double => |v| try std.fmt.allocPrint(a, "{s}={d:.4}", .{ p.key, v }),
+        });
+    }
+    std.mem.sort([]const u8, parts.items, {}, struct {
+        fn less(_: void, l: []const u8, r: []const u8) bool {
+            return std.mem.lessThan(u8, l, r);
+        }
+    }.less);
+    return std.fmt.allocPrint(a, "{s}: {s}", .{ layer, try std.mem.join(a, " ", parts.items) });
+}
+
+test "a composed tile keeps each property of each object of a chart" {
+    portray.setQuiet(true);
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var cell = try s57.parseCell(std.testing.allocator, @embedFile("sample_chart"));
+    defer cell.deinit();
+    const bake = try portray.portrayCellVariants(a, &cell, "");
+    // The harbor of Annapolis, the seasonal buoys south of it, and the whole chart
+    var dated: usize = 0;
+    for ([_][3]u32{ .{ 14, 4711, 6262 }, .{ 14, 4711, 6263 }, .{ 12, 1177, 1565 } }) |t| {
+        const z: u8 = @intCast(t[0]);
+        const bytes = try scene.encodeTile(a, a, &.{.{
+            .cell = &cell,
+            .portrayal = bake.base,
+            .portrayal_plain = bake.plain,
+            .portrayal_simplified = bake.simplified,
+            .portrayal_lights = bake.lights,
+            .dangers = bake.dangers,
+        }}, z, t[1], t[2], .mlt, false);
+        const baked = try tiles.mlt.decode(a, bytes);
+        const composed = try tiles.mlt.decode(a, try scene.walkTile(a, a, baked, .mlt, z, t[1], t[2], 512));
+        var left = std.StringHashMapUnmanaged(usize).empty;
+        for (composed) |l| for (l.features) |f| {
+            const e = try left.getOrPutValue(a, try propertiesOf(a, l.name, f), 0);
+            e.value_ptr.* += 1;
+        };
+        var lost: usize = 0;
+        for (baked) |l| {
+            // The composer draws the lines with symbols in them as other objects.
+            if (std.mem.startsWith(u8, l.name, "lines-ls-")) continue;
+            for (l.features) |f| {
+                const text = try propertiesOf(a, l.name, f);
+                if (std.mem.indexOf(u8, text, "date_recurring=1") != null) dated += 1;
+                if (left.getPtr(text)) |n| if (n.* > 0) {
+                    n.* -= 1;
+                    continue;
+                };
+                if (lost < 5) std.debug.print("{d}/{d}/{d} lost {s}\n", .{ z, t[1], t[2], text });
+                lost += 1;
+            }
+        }
+        try std.testing.expectEqual(0, lost);
+    }
+    // Control: the chart has buoys that are there only in a part of each year.
+    try std.testing.expect(dated > 10);
+}
