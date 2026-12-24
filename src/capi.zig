@@ -1928,7 +1928,8 @@ export fn tile57_compose_query(handle: ?*compose.ComposeSource, lon: f64, lat: f
     const src = handle orelse return failWith(err, .badarg, "compose handle must not be null");
     if (src.kind == .raster) return failWith(err, .unsupported, raster_tiles_only);
     const cbp = cb orelse return failWith(err, .badarg, "cb must not be null");
-    src.explainPoint(gpa, lon, lat, zoom); // every tap logs the serving story of that spot
+    // It makes the whole tile one more time, and a host asks at each move.
+    if (std.c.getenv("TILE57_COMPOSE_DEBUG") != null) src.explainPoint(gpa, lon, lat, zoom);
     chart.composeQueryPoint(src, lon, lat, zoom, cbp) catch |e| return fail(err, e);
     return OK;
 }
