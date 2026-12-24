@@ -36,17 +36,18 @@
 //!     criterion" to settle the arbitrary decision: the earlier-emitted label
 //!     wins, the engine's emission order being that sequence.
 //!
-//! The pool also settles REPETITION, which collision alone cannot. The engine
-//! walks a scene tile by tile and clips each feature to the tile it is drawn in,
-//! so one island, one depth contour, one sea area spanning several tiles is
-//! labelled once PER TILE — each copy anchored to its own clipped piece, so the
-//! copies never overlap and a collision test happily keeps them all. That is the
-//! "Rhode Island" printed six times, the 9 m contour printed forty-eight. S-52
-//! wants text kept to what the mariner needs to read: a feature is labelled, not
-//! labelled repeatedly because of how we cut the tiles. So a label also loses if
-//! the SAME text is already placed within `repeat_px` of it — the spacing below
-//! which a repeat is redundant rather than informative. A long contour still
-//! carries its value again further along, which is what a chart wants.
+//! The pool also settles REPETITION, which collision alone cannot. A chart can
+//! have one island, one sea area, or one depth contour as several features, and
+//! each of them carries the same text. Their labels stand apart, so a collision
+//! test keeps them all: "Rhode Island" six times, the 9 m contour forty-eight
+//! times. So a NAME or the value of a CONTOUR also loses if the SAME text is
+//! already placed within `repeat_px` of it. A long contour still carries its
+//! value again further along, which is what a chart wants.
+//!
+//! Each other text says something about its own object: the clearance of a cable,
+//! the rhythm of a light, the number of a berth, the nature of the seabed. Two
+//! objects can say the same, and each of them keeps its text. S-52 lets a text go
+//! for want of space, and has no rule that lets it go because of another object.
 //!
 //! THE LINES OF ONE LABEL do not compete. A rule sets the texts of a feature
 //! below each other at one anchor, one line height apart: the two heights and
@@ -81,10 +82,8 @@ pub const Box = struct {
 };
 
 /// The default repeat spacing for a pixel surface, in reference px: below this,
-/// a second copy of the same label is a tiling artefact or noise rather than a
-/// second thing worth reading. A long contour still re-states its value beyond
-/// it. Chosen at roughly one tile-and-a-half at the reference 256 px tile, so a
-/// feature cut across adjacent tiles is deduped whichever seam it straddles.
+/// a second copy of the same name tells the mariner nothing. A long contour still
+/// states its value again beyond it. It is one and a half tiles of 256 px.
 pub const REPEAT_PX: f64 = 384.0;
 
 /// IMPORTANT text (groups 10-19) outranks Other text. Group 0 (a label the
@@ -92,6 +91,12 @@ pub const REPEAT_PX: f64 = 384.0;
 /// gets the higher tier.
 pub fn tier(group: i64) u8 {
     return if (group >= 10 and group <= 19) 0 else 1;
+}
+
+/// Whether a text of this group loses to the same text near it: the names (26
+/// and 32), and the texts with no group, which are the values of the contours.
+fn isRepeat(group: i64) bool {
+    return group == 0 or group == 26 or group == 32;
 }
 
 /// Where a rule puts a text: the anchor in the units of the box, and how far
@@ -125,10 +130,9 @@ const Candidate = struct {
     tier: u8,
     seq: usize,
     box: Box,
-    /// What the label SAYS, hashed (class + text): two candidates with the same
-    /// key are the same label — the same feature cut across tiles, or a name so
-    /// close by that repeating it tells the mariner nothing.
-    key: u64,
+    /// What the label SAYS, hashed (class + text): of two candidates with the same
+    /// key near each other, the later one goes. Null: the text always stays.
+    key: ?u64,
     /// The label that this text is a line of (class + anchor + column), and its offset.
     /// 0 = a text of its own.
     label: u64 = 0,
@@ -192,7 +196,7 @@ pub const Pool = struct {
             .tier = tier(group),
             .seq = self.cands.items.len,
             .box = box,
-            .key = h.final(),
+            .key = if (isRepeat(group)) h.final() else null,
             .label = label,
             .dy_mm = if (line) |l| l.dy_mm else 0,
         });
@@ -200,7 +204,7 @@ pub const Pool = struct {
 
     /// A fill-down symbol (see the header): competes only inside a symbol
     /// pool, ranked by S-52 display priority — higher claims space first —
-    /// then emission order. `key` stays 0 and the caller resolves with
+    /// then emission order. It has no `key`, and the caller resolves with
     /// repeat 0, so only true overlap ever suppresses; an isolated symbol is
     /// uncontested by construction and always survives.
     pub fn addSymbol(self: *Pool, a: Allocator, id: usize, display_priority: i64, box: Box) !void {
@@ -209,7 +213,7 @@ pub const Pool = struct {
             .tier = @intCast(9 - std.math.clamp(display_priority, 0, 9)),
             .seq = self.cands.items.len,
             .box = box,
-            .key = 0,
+            .key = null,
         });
     }
 
@@ -236,24 +240,23 @@ pub const Pool = struct {
             if (grid.hits(c)) continue;
             const cx = (c.box.x0 + c.box.x1) * 0.5;
             const cy = (c.box.y0 + c.box.y1) * 0.5;
-            if (repeat_px > 0) {
-                if (placed.get(c.key)) |spots| {
-                    var repeats = false;
-                    for (spots.items) |s| {
-                        const dx = s[0] - cx;
-                        const dy = s[1] - cy;
-                        if (dx * dx + dy * dy < repeat_px * repeat_px) {
-                            repeats = true;
-                            break;
-                        }
+            const key = if (repeat_px > 0) c.key else null;
+            if (key) |k| if (placed.get(k)) |spots| {
+                var repeats = false;
+                for (spots.items) |s| {
+                    const dx = s[0] - cx;
+                    const dy = s[1] - cy;
+                    if (dx * dx + dy * dy < repeat_px * repeat_px) {
+                        repeats = true;
+                        break;
                     }
-                    if (repeats) continue;
                 }
-            }
+                if (repeats) continue;
+            };
             try grid.claim(a, c);
             try kept.ids.put(a, c.id, {});
-            if (repeat_px > 0) {
-                const gop = try placed.getOrPut(a, c.key);
+            if (key) |k| {
+                const gop = try placed.getOrPut(a, k);
                 if (!gop.found_existing) gop.value_ptr.* = .empty;
                 try gop.value_ptr.append(a, .{ cx, cy });
             }
@@ -422,12 +425,11 @@ test "tier: only the spec's important groups outrank other text" {
     try t.expectEqual(@as(u8, 1), tier(0)); // ungrouped
 }
 
-test "the same label repeated by tiling is placed once; a genuine repeat further off survives" {
+test "the same name near by is placed once, and a repeat further off survives" {
     var p = Pool{};
     defer p.deinit(t.allocator);
-    // One island cut across three tiles: three copies of the same name, each
-    // anchored to its own clipped piece, none of them overlapping. Collision
-    // cannot see the problem — the repeat rule must.
+    // One island as three features: three copies of the same name, and none of
+    // them overlap. Collision cannot see the problem, so the repeat rule must.
     try p.add(t.allocator, 1, 26, "LNDARE", "Rhode Island", bx(0, 0, 80, 12));
     try p.add(t.allocator, 2, 26, "LNDARE", "Rhode Island", bx(200, 0, 280, 12));
     try p.add(t.allocator, 3, 26, "LNDARE", "Rhode Island", bx(0, 200, 80, 212));
@@ -439,10 +441,34 @@ test "the same label repeated by tiling is placed once; a genuine repeat further
     var kept = try p.resolve(t.allocator, REPEAT_PX);
     defer kept.deinit(t.allocator);
     try t.expect(kept.has(1)); // the first copy wins the name
-    try t.expect(!kept.has(2)); // the tiling artefacts do not
+    try t.expect(!kept.has(2)); // the other two do not
     try t.expect(!kept.has(3));
     try t.expect(kept.has(4)); // a different label is untouched
     try t.expect(kept.has(5)); // beyond the spacing, a repeat is informative again
+}
+
+test "two objects near each other that say the same keep their texts" {
+    var p = Pool{};
+    defer p.deinit(t.allocator);
+    const texts = [_]struct { i64, []const u8, []const u8 }{
+        .{ 11, "CBLOHD", "sf clr 38.5" },
+        .{ 23, "LIGHTS", "Fl R 4s" },
+        .{ 25, "SBDARE", "rock" },
+        .{ 29, "BERTHS", "Nr 4" },
+    };
+    for (texts, 0..) |x, i| {
+        const y: f64 = @floatFromInt(i * 40);
+        try p.add(t.allocator, i * 3, x[0], x[1], x[2], bx(0, y, 60, y + 12));
+        try p.add(t.allocator, i * 3 + 1, x[0], x[1], x[2], bx(100, y, 160, y + 12));
+        // A text with no space goes, whatever it says.
+        try p.add(t.allocator, i * 3 + 2, x[0], x[1], x[2], bx(120, y, 180, y + 12));
+    }
+    var kept = try p.resolve(t.allocator, REPEAT_PX);
+    defer kept.deinit(t.allocator);
+    for (0..texts.len) |i| {
+        try t.expect(kept.has(i * 3) and kept.has(i * 3 + 1));
+        try t.expect(!kept.has(i * 3 + 2));
+    }
 }
 
 test "repeat_px 0 keeps every repeat (the rule is opt-in)" {
