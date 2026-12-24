@@ -19,6 +19,18 @@ A title, a message, an issue, or a page must make sense to a person who has not 
 | Give the handle of a gone widget to the next one | Reuse the handles of deleted widgets, so that long runs do not stop |
 | Show the press of a tap between two steps | Fix quick taps that a game missed |
 
+## Open with who does what
+
+The first words of a sentence name the person or the thing, and what it does. A time, a number, or a promise comes after that, as a plain fact. A sentence that begins with the promise makes the reader wait for what happens. This rule is for all text: docs, messages, issues, and what we say to each other.
+
+| Not | But |
+|---|---|
+| In five minutes, you run a script. | Here you run your first script. It takes about five minutes. |
+| With one command, you have a chart. | `tile57 bake` makes the chart. |
+| After three rounds and 40 tests, it is done. | The repair is done. It took three rounds. |
+
+A condition may stand first, because the reader needs it first: "If the build stops, read the last line." A true story may set its scene one time: "One evening, all buoys were gone."
+
 ## Avoid these constructions
 
 - Reversals: "Pinned, not changed." State the thing and drop the contrast.
@@ -70,6 +82,23 @@ Do not name an AI model or an AI vendor in the repository.
 
 - Describe the design in the comment. Do not refer to a file of `specs/`: that folder is not in git.
 - Do not write a path of one machine.
+
+## The voice of a guide
+
+A guide is a page that somebody reads from top to bottom: a quick start, a lesson, a how-to, or the first part of a module page. Write it as you would explain it to a colleague who sits beside you.
+
+- **Begin with the reader and the reason.** One or two sentences say what the reader can do after this page, or what goes wrong without it. The command comes after that.
+- **Say "you".** The reader does things, and the page helps.
+- **One idea in a paragraph, two to four sentences.** Then a blank line, an example, or a new heading. White space is a part of the page.
+- **A heading says what the reader gets.** "Stop a script that runs forever" says more than "Set limits".
+- **Explain why, one time.** A rule with its reason stays in the memory. A rule without one gets forgotten, or broken.
+- **Tell what really happened, when it helps.** One true, short story explains a rule better than three paragraphs. Never make one up.
+- **Say what does not work, in the same calm voice.** A limit that stands in the text costs a minute. One that the reader finds alone costs an evening.
+- **Stop when it is said.** No summary at the end, no "happy coding", and no praise of the product.
+
+A guide may use a picture in words when it makes something clear, at most one on a page. It may end a part with a short sentence that the reader will remember, if the sentence is true and says something new. "Avoid these constructions" holds for the rest.
+
+**What this does not change:** a reference page, a table, an error text, and a commit message stay plain and exact. A person who looks up an option wants the option. Each fact, number, and example of a page stays correct when its voice changes, and the checks of the examples run again.
 
 ## Commit messages
 
