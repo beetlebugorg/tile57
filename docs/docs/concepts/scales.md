@@ -23,10 +23,10 @@ A web map has no scale. It has zoom levels: at zoom 0 the world is one tile, and
 
 Both pictures have the same center. The gray around the left one is where the sample chart ends.
 
-The zoom and the latitude give you the scale, for pixels of 0.28 mm. This is zoom 15 at Annapolis:
+The zoom and the latitude give you the scale. tile57 counts with pixels of 0.2645 mm, as a screen with 96 pixels to the inch has them. This is zoom 15 at Annapolis:
 
 ```text
-559,082,264 / 2^15 × cos(38.97°) = 13,260      so the scale is 1:13,260
+591,845,000 / 2^15 × cos(38.97°) = 14,040      so the scale is 1:14,040
 ```
 
 > [!NOTE]
