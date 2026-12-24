@@ -77,24 +77,8 @@
 <h3 class="group">Faults with no picture</h3>
 <p>These causes are faults of tile57 too. A real chart cannot show them, or the picture does not change.</p>
 <ul class="bare">
-<li id="line-mark"><b>The sign of a danger on a line is not in its middle</b> The sign stands at a corner or at the end of the line. The line itself is right.</li>
 <li id="scale-switch"><b>Buoys and depth numbers stay hidden with the smallest scale off</b> The tiles far below the scale of a chart have no buoy and no depth number that its smallest scale hides there. The dangers are in each tile. <a href="checks.html?cause=scale-switch">3 checks</a></li>
-<li id="native-empty"><b>A program in Tcl gets an empty chart</b> The program shows no chart and no message, and only for charts of the new specification.</li>
-<li id="no-updates"><b>A program in Tcl gets a chart without its updates</b> An update can have a new wreck. A program that uses the Tcl package does not show it.</li>
-<li id="lost-update"><b>An update of a new chart is left out</b> The update can have a new danger.</li>
-<li id="start-dangers"><b>Dangers in shallow water have no sign at the start</b> The check shows it. There is no picture of it yet.</li>
-<li id="mangroves"><b>Mangroves are not an obstruction</b> The check shows it. There is no picture of it yet.</li>
-<li id="weir"><b>A weir under water does not show as a dam</b> The check shows it. There is no picture of it yet.</li>
-<li id="volcano"><b>A volcano under water has no symbol of its own</b> The check shows it. There is no picture of it yet.</li>
-<li id="discolored"><b>Discolored water has a general sign</b> The check shows it. There is no picture of it yet.</li>
-<li id="dredged-date"><b>A dredged area does not show its date</b> The check shows it. There is no picture of it yet.</li>
 <li id="survey-break"><b>The break between two surveys is not a line</b> The check shows it. There is no picture of it yet. <a href="checks.html?cause=survey-break">1 check</a></li>
-<li id="unknown-line"><b>The line of an unknown object is missing</b> The check shows it. There is no picture of it yet.</li>
-<li id="new-object"><b>A new object shows only its text</b> A virtual aid to navigation is such an object: its name is on the chart, and its symbol is not.</li>
-<li id="buoyage"><b>The direction of buoyage does not show</b> The check shows it. There is no picture of it yet.</li>
-<li id="no-speed"><b>A tidal stream with no speed shows a question mark</b> The check shows it. There is no picture of it yet.</li>
-<li id="chain"><b>The chain of a mooring shows a question mark</b> The check shows it. There is no picture of it yet.</li>
-<li id="mooring-wall"><b>A mooring wall shows as piles</b> The check shows it. There is no picture of it yet.</li>
 <li id="shared-edge"><b>Two lines show on a shared edge</b> The check shows it. There is no picture of it yet. <a href="checks.html?cause=shared-edge">14 checks</a></li>
 <li id="area-sign"><b>The sign of an area shows where it does not fit</b> The check shows it. There is no picture of it yet. <a href="checks.html?cause=area-sign">14 checks</a></li>
 <li id="radar-depths"><b>Depth numbers lie below a radar picture</b> The pictures on this page have no radar picture. <a href="checks.html?cause=radar-depths">3 checks</a></li>
@@ -103,14 +87,9 @@
 <h3 class="group">Failures that are not faults of the chart</h3>
 <p>These checks fail because of the test program, or the cause is not decided.</p>
 <ul class="bare">
-<li id="setup-soundings"><b>The test program gets no soundings</b> The fault is in the test program, so there is no wrong chart to show. The pictures on this page show soundings.</li>
-<li id="setup-lights"><b>The test program finds a wrong size of a light figure</b> The fault is in the test program, so there is no wrong chart to show.</li>
 <li id="open-order"><b>The answer has the objects in another order</b> It is not decided if the chart is wrong, so a picture can mislead. <a href="checks.html?cause=open-order">4 checks</a></li>
 <li id="open-settings"><b>The start settings are not those of the S-101 catalogue</b> Each setting draws correctly. The open question is which one to start with. <a href="checks.html?cause=open-settings">4 checks</a></li>
-<li id="unknown-class"><b>The test program gets no unknown object</b> </li>
 <li id="old-name"><b>A test chart has an older name</b>  <a href="checks.html?cause=old-name">3 checks</a></li>
-<li id="topmark-group"><b>The answer gives one group of a topmark</b> </li>
-<li id="known-partly"><b>A danger of known depth partly in water with no survey</b> </li>
 </ul>
 </main>
 <footer><div class="wrap">Not for navigation. tile57 · <a href="../">Documentation</a> · <a href="https://github.com/beetlebugorg/tile57">Source code</a></div></footer>

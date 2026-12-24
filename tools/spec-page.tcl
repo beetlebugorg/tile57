@@ -735,9 +735,10 @@ proc page::pages {dir} {
     foreach {key name} {bare bare other other} {
         set $name {}
         foreach c [dict get $fails $key] {
+            # With no check that fails, it is repaired.
             set k [Get $byCause [dict get $c id] 0]
-            set link [expr {$k ? " <a href=\"[query cause [dict get $c id]]\">[many $k check]</a>" : ""}]
-            append $name "<li id=\"[dict get $c id]\"><b>[h [dict get $c title]]</b> [h [dict get $c why]]$link</li>\n"
+            if {!$k} continue
+            append $name "<li id=\"[dict get $c id]\"><b>[h [dict get $c title]]</b> [h [dict get $c why]] <a href=\"[query cause [dict get $c id]]\">[many $k check]</a></li>\n"
         }
     }
     dict set p goodnav [join $goodnav {}]
