@@ -64,9 +64,13 @@ pub const Cache = struct {
     epoch: u64 = 0,
     epoch_set: bool = false,
     max: usize = MAX_TILES,
+    /// `gen` when the present walk began. The walk holds the candidates of each
+    /// entry that it touched, so an entry with a later `gen` stays.
+    walk: u64 = 0,
 
     /// The resident tile bound. One 2560x2560 view covers ~121 tiles, so this holds
-    /// a whole view plus a generous pan/zoom history and can never evict mid-render.
+    /// a whole view plus a generous pan/zoom history. A larger view goes over it, and
+    /// the next walk removes what is too much.
     ///
     /// Candidates are small: a shaped label is ~150 bytes including its text and
     /// class. Measured full at this bound over a NOAA Chesapeake set — panned across
@@ -84,7 +88,10 @@ pub const Cache = struct {
     /// setting, or the palette) means every resident candidate was shaped under
     /// rules that no longer hold — drop the lot rather than try to reason about
     /// which settings touch which label.
+    ///
+    /// Each walk calls it before its first tile.
     pub fn retarget(self: *Cache, a: Allocator, epoch: u64) void {
+        self.walk = self.gen;
         if (self.epoch_set and self.epoch == epoch) return;
         self.clear(a);
         self.epoch = epoch;
@@ -121,7 +128,7 @@ pub const Cache = struct {
     /// dangling slice.
     pub fn store(self: *Cache, a: Allocator, z: u8, x: u32, y: u32, e: *Entry, cands: []const Candidate) ?[]const Candidate {
         e.cands = cands;
-        if (self.entries.count() >= self.max) self.evictOldest(a);
+        while (self.entries.count() >= self.max and self.evictOldest(a)) {}
         self.entries.put(a, key(z, x, y), e) catch {
             release(a, e);
             return null;
@@ -130,8 +137,8 @@ pub const Cache = struct {
     }
 
     /// Evict the least-recently-touched entry (linear scan; the map is small and
-    /// bounded by `max`).
-    fn evictOldest(self: *Cache, a: Allocator) void {
+    /// bounded by `max`). False when the present walk uses each of them.
+    fn evictOldest(self: *Cache, a: Allocator) bool {
         var oldest_key: u64 = 0;
         var oldest_gen: u64 = std.math.maxInt(u64);
         var it = self.entries.iterator();
@@ -141,7 +148,10 @@ pub const Cache = struct {
                 oldest_key = kv.key_ptr.*;
             }
         }
-        if (self.entries.fetchRemove(oldest_key)) |kv| release(a, kv.value);
+        if (oldest_gen > self.walk) return false;
+        const kv = self.entries.fetchRemove(oldest_key) orelse return false;
+        release(a, kv.value);
+        return true;
     }
 
     fn release(a: Allocator, e: *Entry) void {
@@ -312,6 +322,7 @@ test "Cache: the tile bound holds, evicting least-recently-touched" {
     const a = t.allocator;
     var c = Cache{ .max = 4 };
     defer c.deinit(a);
+    c.retarget(a, 7);
 
     for (0..4) |i| {
         const e = c.newEntry(a).?;
@@ -322,12 +333,25 @@ test "Cache: the tile bound holds, evicting least-recently-touched" {
     _ = c.get(5, 0, 0);
     _ = c.get(5, 2, 0);
     _ = c.get(5, 3, 0);
+    c.retarget(a, 7);
     const e = c.newEntry(a).?;
     _ = c.store(a, 5, 4, 0, e, &.{}).?;
     try t.expectEqual(@as(usize, 4), c.entries.count()); // bounded
     try t.expectEqual(@as(?[]const Candidate, null), c.get(5, 1, 0));
     try t.expect(c.get(5, 0, 0) != null);
     try t.expect(c.get(5, 4, 0) != null);
+}
+
+test "Cache: a walk of more tiles than the bound keeps each of them until the next walk" {
+    const a = t.allocator;
+    var c = Cache{ .max = 4 };
+    defer c.deinit(a);
+    c.retarget(a, 7);
+    for (0..9) |i| _ = c.store(a, 5, @intCast(i), 0, c.newEntry(a).?, &.{}).?;
+    for (0..9) |i| try t.expect(c.get(5, @intCast(i), 0) != null);
+    c.retarget(a, 7);
+    _ = c.store(a, 5, 9, 0, c.newEntry(a).?, &.{}).?;
+    try t.expectEqual(@as(usize, 4), c.entries.count());
 }
 
 test "Cache: key packs (z,x,y) without collision" {
