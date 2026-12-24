@@ -91,11 +91,13 @@ command tile57_compose_tree {
         function {tile57.compose.ComposeSource.openFiles}
         errors tile57.compose.ComposeSource.openFiles {BadMagic OutOfMemory TooLarge Truncated UnsupportedVersion}
         synopsis {pub fn ComposeSource.openFiles(io: std.Io, gpa: std.mem.Allocator, paths: []const []const u8, load_partition: ?[]const u8) !?*ComposeSource}
-        description {The call opens the archives at PATHS with mmap, and owns them. LOAD_PARTITION names a `partition.tpart` file to load, or null. It gives null when no archive has coverage. The C function also finds the archives of a folder; in Zig, give the paths.}
+        description {The call opens the archives at PATHS with mmap, and owns them. LOAD_PARTITION is the content of `partition.tpart`, or null. With null, or with the file of another set of charts, the call finds out again which chart has which part of the ground. It gives null when no archive has coverage. The C function also finds the archives of a folder; in Zig, give the paths.}
         code {
             fn composeFiles() !void {
                 const paths = [_][]const u8{"out/US5MD1MC/US5MD1MC.pmtiles"};
-                const src = (try tile57.compose.ComposeSource.openFiles(io, gpa, &paths, "out/partition.tpart")) orelse return;
+                const partition = try std.Io.Dir.cwd().readFileAlloc(io, "out/partition.tpart", gpa, .unlimited);
+                defer gpa.free(partition);
+                const src = (try tile57.compose.ComposeSource.openFiles(io, gpa, &paths, partition)) orelse return;
                 defer src.deinit();
             }
         }
