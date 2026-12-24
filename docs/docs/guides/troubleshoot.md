@@ -56,7 +56,7 @@ The library writes these lines to standard error. A C host gets the same lines. 
 | Line | Cause | Fix |
 |---|---|---|
 | `UPDATE NOT USED FILE: REASON` | The update is not in the chart. The chart stays at the last update before it. The reason names the cause, such as `the update is missing` or `the update is for another edition of the chart`. | Get the file that is missing, or the new edition of the chart. |
-| `CHART CANCELLED NAME: the producer withdrew the chart` | An update with edition 0 cancels the chart. The features are the last ones that it had. A library leaves the chart out. | Remove the chart, and get the charts that replace it. |
+| `CHART CANCELLED NAME: the producer withdrew the chart` | An update with edition 0 cancels the chart. The features are the last ones that it had. A library leaves the chart out, and a library with no other chart does not open: `each chart is cancelled`. | Remove the chart, and get the charts that replace it. |
 | `CHART CUT NAME: N records are missing` | The file ends before its last record. | Download the chart again. |
 | `CHART LOST NAME: it has a point far from its coverage` | A point of the chart is wrong, such as a point of a harbor in Maryland at the date line. The line gives the box of the data: west, south, east, north. | Download the chart again. If the line comes again, tell the producer. |
 | `CHART LOST NAME: it is too large for its scale` | The chart would need more than 1,048,576 tiles. No real chart does. | Download the chart again. If the line comes again, tell the producer. |

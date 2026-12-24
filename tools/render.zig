@@ -165,9 +165,13 @@ pub fn run(io: std.Io, a: std.mem.Allocator, args: []const [:0]const u8, output:
             std.debug.print("no *.pmtiles under {s} — bake first:\n  tile57 bake {s} -o <out>\n  tile57 {s} <out> --view {d},{d},{d} -o {s}\n", .{ path, path, @tagName(output), v.lon, v.lat, v.zoom, out });
             std.process.exit(1);
         }
-        const src = (compose.ComposeSource.openFiles(io, a, paths, null) catch return usageErr("cannot open the baked library")) orelse
+        const src = (compose.ComposeSource.openFiles(io, a, paths, null) catch |err| {
+            if (err != error.EachChartCancelled) return usageErr("cannot open the baked library");
+            std.debug.print("error: {s}\n", .{common.errorText(err)});
+            std.process.exit(1);
+        }) orelse
             {
-                std.debug.print("error: no chart in the library carries coverage, or its producer withdrew each one\n", .{});
+                std.debug.print("error: no chart in the library carries coverage\n", .{});
                 std.process.exit(1);
             };
         defer src.deinit();
