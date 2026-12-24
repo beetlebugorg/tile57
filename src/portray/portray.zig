@@ -72,6 +72,9 @@ const Ctx = struct {
     /// Per adapted index: the rule read the place of the feature, so no other
     /// point can use its result. Empty when no point waits.
     read_place: []bool = &.{},
+    /// Per adapted index: the settings that the rule read. Empty when the pass
+    /// has no use for them.
+    read: []Read = &.{},
 
     /// True when the results that `w` waits for hold nothing of the place or of
     /// the ID of their point. The ID is in a spatial ID ("<id>#P").
@@ -80,6 +83,28 @@ const Ctx = struct {
             if (read or std.mem.indexOfScalar(u8, stream, '#') != null) return false;
         }
         return true;
+    }
+};
+
+/// The settings of the variant passes that a rule read, as the framework reports
+/// them (HostPortrayalEmit). All of them until the rule reports.
+const Read = packed struct(u4) {
+    PlainBoundaries: bool = true,
+    SimplifiedSymbols: bool = true,
+    FullLightLines: bool = true,
+    PreferredLanguage: bool = true,
+
+    /// `observed` is "Name:value;Name:value".
+    fn parse(observed: []const u8) Read {
+        var out: Read = .{ .PlainBoundaries = false, .SimplifiedSymbols = false, .FullLightLines = false, .PreferredLanguage = false };
+        var it = std.mem.splitScalar(u8, observed, ';');
+        while (it.next()) |item| {
+            const name = item[0 .. std.mem.indexOfScalar(u8, item, ':') orelse item.len];
+            inline for (@typeInfo(Read).@"struct".field_names) |f| {
+                if (std.mem.eql(u8, name, f)) @field(out, f) = true;
+            }
+        }
+        return out;
     }
 };
 
@@ -225,6 +250,12 @@ export fn tgp_points_count(i: usize) callconv(.c) usize {
     const c = g_ctx orelse return 0;
     if (i >= c.adapted.len) return 0;
     return c.adapted[i].points.len;
+}
+
+/// The settings that the rule of feature i read. It comes after `tgp_emit`.
+export fn tgp_observed(i: usize, ptr: [*]const u8, len: usize) callconv(.c) void {
+    const c = g_ctx orelse return;
+    if (i < c.read.len) c.read[i] = .parse(ptr[0..len]);
 }
 
 /// The rule of feature i read the place of the feature.
@@ -636,10 +667,49 @@ fn squareOf(p: [3]f64, dx: f64, dy: f64) ?[2]i64 {
 }
 
 fn runAdapted(arena: std.mem.Allocator, cell: *const s57.Cell, adapted: []const adapter.Adapted, rules_dir: []const u8, pctx: Context) ![]?[]const u8 {
-    return runPass(arena, cell, adapted, rules_dir, pctx, null);
+    return (try runPass(arena, cell, adapted, rules_dir, pctx, null, null)).byFeature(arena, cell);
 }
 
-fn runPass(arena: std.mem.Allocator, cell: *const s57.Cell, adapted: []const adapter.Adapted, rules_dir: []const u8, pctx: Context, sink: ?*trace.Sink) ![]?[]const u8 {
+/// The result of a pass, per index of `adapted`.
+const Pass = struct {
+    adapted: []const adapter.Adapted,
+    streams: []const []const u8,
+    read: []const Read,
+    /// The result of the rule comes from this feature only: it has no related
+    /// feature, and no other point is at its place.
+    independent: []const bool,
+
+    /// The streams by index in cell.features. A feature with none has null.
+    fn byFeature(p: Pass, arena: std.mem.Allocator, cell: *const s57.Cell) ![]?[]const u8 {
+        const out = try arena.alloc(?[]const u8, cell.features.len);
+        @memset(out, null);
+        for (p.adapted, p.streams) |ad, r| {
+            if (r.len == 0) continue;
+            const prev = out[ad.feature_index] orelse "";
+            out[ad.feature_index] = if (prev.len == 0) r else try joinStreams(arena, prev, r);
+        }
+        return out;
+    }
+
+    /// The streams of the features `which` (indexes of `adapted`) with another
+    /// value of `setting`. A rule runs again only when it read the setting, or
+    /// when its result can change with another feature. A stream with the ID of
+    /// its feature is made again too, because it has the number of the pass.
+    fn variant(p: Pass, arena: std.mem.Allocator, cell: *const s57.Cell, which: []const usize, rules_dir: []const u8, pctx: Context, comptime setting: std.meta.FieldEnum(Read)) ![]?[]const u8 {
+        const adapted = try arena.alloc(adapter.Adapted, which.len);
+        const known = try arena.alloc(?[]const u8, which.len);
+        for (which, adapted, known) |i, *ad, *k| {
+            ad.* = p.adapted[i];
+            const same = p.independent[i] and !@field(p.read[i], @tagName(setting)) and std.mem.indexOfScalar(u8, p.streams[i], '#') == null;
+            k.* = if (same) p.streams[i] else null;
+        }
+        return (try runPass(arena, cell, adapted, rules_dir, pctx, null, known)).byFeature(arena, cell);
+    }
+};
+
+/// One pass of the rules over `adapted`. `known` has the result of each feature
+/// whose rule does not need to run, or null.
+fn runPass(arena: std.mem.Allocator, cell: *const s57.Cell, adapted: []const adapter.Adapted, rules_dir: []const u8, pctx: Context, sink: ?*trace.Sink, known: ?[]const ?[]const u8) !Pass {
     // Portrayal dedup: a Curve/Surface feature with no FFPT relationship portrays as a
     // pure function of (class, primitive, attributes) — see dedupKey. Run the S-101
     // rules ONCE per distinct key and fan the instruction stream out to the rest, so a
@@ -664,7 +734,9 @@ fn runPass(arena: std.mem.Allocator, cell: *const s57.Cell, adapted: []const ada
         // its own edges.
         const own_edges = readsQuality(cell, ad);
         const is_point = std.mem.eql(u8, ad.primitive, "Point");
-        const own_run = own_edges or (pctx.shared_edges and readsEdges(ad.code)) or (is_point and (!alone[i] or sink != null));
+        // A point with a known result has its own place in it, so it shares with none.
+        const is_known = if (known) |list| list[i] != null else false;
+        const own_run = own_edges or (pctx.shared_edges and readsEdges(ad.code)) or (is_point and (!alone[i] or sink != null or is_known));
         const key = if (own_run) "" else dedupKey(arena, ad, cell.features[ad.feature_index], &referenced);
         if (key.len > 0) {
             if (groups.get(key)) |ri| {
@@ -695,6 +767,13 @@ fn runPass(arena: std.mem.Allocator, cell: *const s57.Cell, adapted: []const ada
 
     const results = try arena.alloc([]const u8, reduced.items.len);
     for (results) |*r| r.* = "";
+    if (known) |list| {
+        for (list, src) |k, ri| {
+            const stream = k orelse continue;
+            results[ri] = stream;
+            hidden.items[ri] = true;
+        }
+    }
 
     // Reverse index cell.features index -> reduced index, so an FFPT pointer (resolved
     // to a feature index via Cell.featureIndexByFoid) maps back to the opaque Lua
@@ -702,6 +781,8 @@ fn runPass(arena: std.mem.Allocator, cell: *const s57.Cell, adapted: []const ada
     // features are absent, but dedupKey never dedupes a referenced FOID, so nothing
     // resolves to them. Only features present in THIS pass are mapped, so a subset
     // (variant) pass resolves associations among its own features.
+    const read = try arena.alloc(Read, reduced.items.len);
+    @memset(read, .{});
     const read_place = try arena.alloc(bool, reduced.items.len);
     @memset(read_place, false);
     const feat_to_adapted = try arena.alloc(?usize, cell.features.len);
@@ -725,7 +806,7 @@ fn runPass(arena: std.mem.Allocator, cell: *const s57.Cell, adapted: []const ada
         try t.bind(fis, codes);
     }
 
-    var ctx = Ctx{ .adapted = reduced.items, .results = results, .arena = arena, .cell = cell, .feat_to_adapted = feat_to_adapted, .trace = sink, .by_edge = by_edge.items, .waiting = waiting.items, .hidden = hidden.items, .read_place = read_place };
+    var ctx = Ctx{ .adapted = reduced.items, .results = results, .arena = arena, .cell = cell, .feat_to_adapted = feat_to_adapted, .trace = sink, .by_edge = by_edge.items, .waiting = waiting.items, .hidden = hidden.items, .read_place = read_place, .read = read };
     for (reduced.items, 0..) |ad, i| {
         if (feat_to_adapted[ad.feature_index] != i) continue; // one entry for each structure
         for (cell.features[ad.feature_index].frefs) |fr| {
@@ -756,22 +837,26 @@ fn runPass(arena: std.mem.Allocator, cell: *const s57.Cell, adapted: []const ada
     defer g_ctx = null;
 
     const cctx = pctx.toC();
-    _ = tg_portray_run(rules_dir.ptr, rules_dir.len, &cctx);
+    // The start of the rules costs a millisecond or two, also with nothing to run.
+    if (std.mem.indexOfScalar(bool, hidden.items, false) != null) _ = tg_portray_run(rules_dir.ptr, rules_dir.len, &cctx);
     for (waiting.items) |w| {
-        if (ctx.canShare(w)) results[w.at] = results[w.first];
+        if (!ctx.canShare(w)) continue;
+        results[w.at] = results[w.first];
+        read[w.at] = read[w.first];
     }
 
-    // Re-key results to cell feature index: each original feature takes its
-    // representative's (or, undeduped, its own) instruction stream.
-    const by_feature = try arena.alloc(?[]const u8, cell.features.len);
-    for (by_feature) |*b| b.* = null;
-    for (adapted, 0..) |ad, i| {
-        const r = results[src[i]];
-        if (r.len == 0) continue;
-        const prev = by_feature[ad.feature_index] orelse "";
-        by_feature[ad.feature_index] = if (prev.len == 0) r else try joinStreams(arena, prev, r);
+    // Each feature takes the result of its representative or, undeduped, its own.
+    const streams = try arena.alloc([]const u8, adapted.len);
+    const read_all = try arena.alloc(Read, adapted.len);
+    const independent = try arena.alloc(bool, adapted.len);
+    for (adapted, src, streams, read_all, independent, alone) |ad, ri, *st, *rd, *ind, one| {
+        st.* = results[ri];
+        rd.* = read[ri];
+        const f = cell.features[ad.feature_index];
+        ind.* = (one or !std.mem.eql(u8, ad.primitive, "Point")) and f.frefs.len == 0 and
+            (f.foid == 0 or !referenced.contains(f.foid)) and !(pctx.shared_edges and readsEdges(ad.code));
     }
-    return by_feature;
+    return .{ .adapted = adapted, .streams = streams, .read = read_all, .independent = independent };
 }
 
 /// Join the streams of the two S-101 features of one S-57 bridge, the Bridge and
@@ -849,7 +934,7 @@ pub fn tracedStreams(arena: std.mem.Allocator, cell: *const s57.Cell, rules_dir:
 /// of `sink` in it (see `traced`). The instruction text of every feature is
 /// the same as an untraced pass gives.
 pub fn portrayCellTracedAdapted(arena: std.mem.Allocator, cell: *const s57.Cell, adapted: []const adapter.Adapted, rules_dir: []const u8, ctx: Context, sink: *trace.Sink) ![]?[]const u8 {
-    const by_feature = try runPass(arena, cell, adapted, rules_dir, ctx, sink);
+    const by_feature = try (try runPass(arena, cell, adapted, rules_dir, ctx, sink, null)).byFeature(arena, cell);
     if (sink.failed) return error.OutOfMemory;
     return drawUnmapped(arena, cell, by_feature, ctx, .all);
 }
@@ -1080,61 +1165,67 @@ fn zonesForEachContour(arena: std.mem.Allocator, adapted: []const adapter.Adapte
 /// dedup / three-variant machinery is identical, only the adaptation source differs.
 pub fn portrayCellVariantsAdapted(arena: std.mem.Allocator, cell: *const s57.Cell, all: []const adapter.Adapted, rules_dir: []const u8) !CellPortrayal {
     const adapted = try zonesForEachContour(arena, all);
-    const base = try portrayCellWithAdapted(arena, cell, adapted, rules_dir, Context.bake);
+    const pass = try runPass(arena, cell, adapted, rules_dir, Context.bake, null, null);
+    const base = try drawUnmapped(arena, cell, try pass.byFeature(arena, cell), Context.bake, .all);
 
     // Partition the adapted features by the variant they can contribute. "Surface"
     // → the plain-boundary variant; "Point" → the simplified-symbol variant
     // (SOUNDG is already excluded from `adapted`, and "Curve" varies under neither).
-    var areas = std.ArrayList(adapter.Adapted).empty;
-    var points = std.ArrayList(adapter.Adapted).empty;
+    // Each list has the indexes of `adapted`.
+    var areas = std.ArrayList(usize).empty;
+    var points = std.ArrayList(usize).empty;
     // The sectored lights alone: LightSectored is the one rule that reads
     // FullLightLines, so the variant pass is bounded to the features whose
     // legs it lengthens.
-    var lights = std.ArrayList(adapter.Adapted).empty;
-    for (adapted) |ad| {
+    var lights = std.ArrayList(usize).empty;
+    for (adapted, 0..) |ad, i| {
         if (std.mem.eql(u8, ad.primitive, "Surface")) {
-            try areas.append(arena, ad);
+            try areas.append(arena, i);
         } else if (std.mem.eql(u8, ad.primitive, "Point")) {
-            try points.append(arena, ad);
-            if (std.mem.eql(u8, ad.code, "LightSectored")) try lights.append(arena, ad);
+            try points.append(arena, i);
+            if (std.mem.eql(u8, ad.code, "LightSectored")) try lights.append(arena, i);
         }
     }
 
     // DistanceMark asks for its structure, which can be a line or an area. That
     // structure is in the point pass too, and its stream is removed after it.
     const points_len = points.items.len;
-    for (adapted) |ad| {
-        if (!std.mem.eql(u8, ad.primitive, "Point") and hasDistanceMark(cell, ad)) try points.append(arena, ad);
+    for (adapted, 0..) |ad, i| {
+        if (!std.mem.eql(u8, ad.primitive, "Point") and hasDistanceMark(cell, ad)) try points.append(arena, i);
     }
 
     var cp = CellPortrayal{ .base = base, .dangers = try runDangers(arena, cell, adapted, rules_dir) };
     if (areas.items.len > 0 or hasUnmappedArea(cell)) {
         const ctx = Context.bake.with(.{ .plain_boundaries = true });
-        if (runAdapted(arena, cell, areas.items, rules_dir, ctx)) |streams| {
+        if (pass.variant(arena, cell, areas.items, rules_dir, ctx, .PlainBoundaries)) |streams| {
             cp.plain = try drawUnmapped(arena, cell, streams, ctx, .areas);
         } else |_| {}
     }
     if (points_len > 0) {
-        if (runAdapted(arena, cell, points.items, rules_dir, Context.bake.with(.{ .simplified_symbols = true }))) |streams| {
-            for (points.items[points_len..]) |ad| streams[ad.feature_index] = null;
+        if (pass.variant(arena, cell, points.items, rules_dir, Context.bake.with(.{ .simplified_symbols = true }), .SimplifiedSymbols)) |streams| {
+            for (points.items[points_len..]) |i| streams[adapted[i].feature_index] = null;
             cp.simplified = streams;
         } else |_| {}
     }
     if (lights.items.len > 0)
-        cp.lights = runAdapted(arena, cell, lights.items, rules_dir, Context.bake.with(.{ .full_light_lines = true })) catch null;
+        cp.lights = pass.variant(arena, cell, lights.items, rules_dir, Context.bake.with(.{ .full_light_lines = true }), .FullLightLines) catch null;
     // One pass per language the chart states. The catalogue compares
     // featureName.language against PreferredLanguage, so each pass picks that
     // language's name and leaves every other instruction as it was.
     const langs = try adapter.languages(arena, adapted);
     if (langs.len > 0) {
         var passes = std.ArrayList(LangStreams).empty;
+        const each = try arena.alloc(usize, adapted.len);
+        for (each, 0..) |*v, i| v.* = i;
         for (langs) |lang| {
             var buf: [16]u8 = undefined;
             if (lang.len >= buf.len) continue;
             @memcpy(buf[0..lang.len], lang);
             buf[lang.len] = 0;
             const z: [:0]const u8 = buf[0..lang.len :0];
-            const st = portrayCellWithAdapted(arena, cell, adapted, rules_dir, Context.bake.with(.{ .preferred_language = z })) catch continue;
+            const ctx = Context.bake.with(.{ .preferred_language = z });
+            const streams = pass.variant(arena, cell, each, rules_dir, ctx, .PreferredLanguage) catch continue;
+            const st = try drawUnmapped(arena, cell, streams, ctx, .all);
             try passes.append(arena, .{ .lang = lang, .streams = st });
         }
         cp.national = passes.items;

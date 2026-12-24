@@ -1429,10 +1429,13 @@ pub fn build(b: *std.Build) void {
         .{ .name = "portray", .module = portray_mod },
         .{ .name = "s57", .module = s57_mod },
     });
-    _ = addPkgTest(b, test_step, "src/portray/portray_share_test.zig", target, optimize, &.{
+    // Which objects share a run of their rule, also with the real rules over the
+    // sample chart.
+    const portray_share = addPkgTest(b, test_step, "src/portray/portray_share_test.zig", target, optimize, &.{
         .{ .name = "portray", .module = portray_mod },
         .{ .name = "s57", .module = s57_mod },
     });
+    portray_share.addAnonymousImport("sample_chart", .{ .root_source_file = b.path("bindings/go/testdata/US5MD1MC.000") });
     // The rule trace: the record types alone, then the trace of real rules
     // over the sample chart (read from the build root).
     _ = addPkgTest(b, test_step, "src/portray/trace.zig", target, optimize, &.{});

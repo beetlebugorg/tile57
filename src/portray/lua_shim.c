@@ -25,6 +25,7 @@ extern size_t tgp_complex_count(size_t i, const char *path, size_t plen,
 extern void tgp_emit(size_t i, const char *instr, size_t len);
 extern size_t tgp_points_count(size_t i);
 extern void tgp_place_read(size_t i);
+extern void tgp_observed(size_t i, const char *observed, size_t len);
 extern int tgp_hidden(size_t i);
 extern int tgp_late(size_t i);
 extern void tgp_point(size_t i, size_t j, double *x, double *y, double *z);
@@ -1201,13 +1202,16 @@ static int lp_feature_complex_count(lua_State *L) { /* (id, path, code) -> count
     lua_pushinteger(L, (lua_Integer)c);
     return 1;
 }
-static int lp_store(lua_State *L) { /* tg_store(index, instr) */
+/* tg_store(index, instr, observed): the settings are "Name:value;Name:value". */
+static int lp_store(lua_State *L) {
     lua_Integer k = luaL_checkinteger(L, 1);
     if (k < 0 || (lua_Unsigned)k >= (lua_Unsigned)tgp_count()) return luaL_error(L, "feature index out of range");
     size_t i = (size_t)k;
     size_t len = 0;
     const char *s = lua_tolstring(L, 2, &len);
     tgp_emit(i, s ? s : "", len);
+    const char *o = lua_tolstring(L, 3, &len);
+    if (o) tgp_observed(i, o, len);
     return 0;
 }
 
@@ -1608,7 +1612,7 @@ static int tg_portray_state(lua_State *L, const char *dir, size_t dir_len, const
         // AddDateDependentSymbol, deferred TextPlacement, and Default()-on-error — that
         // our old hand-rolled loop skipped.
         "function HostPortrayalEmit(ref, instr, observed)\n"
-        "  tg_store(tonumber(ref), instr or '')\n"
+        "  tg_store(tonumber(ref), instr or '', observed)\n"
         "  return true\nend\n"
         /* A traced pass runs the same features in the same order, through
          * PortrayalMain(featureIDs): each traced feature alone, inside its trace

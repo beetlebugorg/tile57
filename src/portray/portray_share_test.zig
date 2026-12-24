@@ -153,3 +153,77 @@ test "equal dangers have the same results for each safety contour" {
         try has(d.choice.deep[@backingInt(s57.danger.Outcome.isolated)], "/7.5");
     }
 }
+
+/// `stream` without the number before "#exterior" and the like: each pass counts
+/// its features anew, and no reader uses the number.
+fn withoutIds(a: std.mem.Allocator, stream: []const u8) ![]const u8 {
+    var out = std.ArrayList(u8).empty;
+    for (stream, 0..) |c, i| {
+        if (c == '#' and !std.mem.startsWith(u8, stream[i..], "#E")) {
+            while (out.items.len > 0 and std.ascii.isDigit(out.items[out.items.len - 1])) _ = out.pop();
+        }
+        try out.append(a, c);
+    }
+    return out.items;
+}
+
+test "a pass with another setting gives the same as a run of all rules with it" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    portray.setQuiet(true);
+    const bake = portray.Context.bake;
+    var cell = try s57.parseCell(std.testing.allocator, @embedFile("sample_chart"));
+    defer cell.deinit();
+    const cp = try portray.portrayCellVariants(a, &cell, "");
+    const simplified = try portray.portrayCellWith(a, &cell, "", bake.with(.{ .simplified_symbols = true }));
+    const plain = try portray.portrayCellWith(a, &cell, "", bake.with(.{ .plain_boundaries = true }));
+    var changed: usize = 0;
+    for (cell.features, 0..) |f, i| {
+        const got, const want = switch (f.prim) {
+            1 => .{ cp.simplified.?[i], simplified[i] },
+            // M_QUAL: the bake draws a zone of data quality for each safety contour.
+            3 => if (f.objl == 308) continue else .{ cp.plain.?[i], plain[i] },
+            else => continue,
+        };
+        if (want) |w| try std.testing.expectEqualStrings(try withoutIds(a, w), try withoutIds(a, got orelse return error.NoStream)) else try std.testing.expectEqual(null, got);
+        if (want != null and !std.mem.eql(u8, want.?, cp.base[i] orelse "")) changed += 1;
+    }
+    try std.testing.expect(changed > 100);
+}
+
+test "a light follows the text of a neighbor that changes with the setting" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var b = try chart(a);
+    _ = try b.point(try b.objectCode("BOYLAT"), places[0], &.{.{ .code = try b.attributeCode("CATLAM"), .value = "2" }});
+    _ = try b.point(try b.objectCode("LIGHTS"), places[0], &.{
+        .{ .code = try b.attributeCode("COLOUR"), .value = "3" },
+        .{ .code = try b.attributeCode("LITCHR"), .value = "2" },
+    });
+    // This buoy has a text only with simplified symbols.
+    const cp = try portrayWith(a, &b, "LateralBuoy", buoy_head ++
+        \\  featurePortrayal:AddInstructions('NullInstruction')
+        \\  if contextParameters.SimplifiedSymbols then featurePortrayal:AddInstructions('TextInstruction:x') end
+        \\
+    ++ buoy_tail);
+    try std.testing.expect(std.mem.indexOf(u8, cp.base[1].?, "TextVerticalOffset") == null);
+    try has(cp.simplified.?[1], "TextVerticalOffset");
+}
+
+test "each language of a name has its own streams" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var b = try chart(a);
+    const buoy = try b.objectCode("BOYLAT");
+    const catlam: s57.Attr = .{ .code = try b.attributeCode("CATLAM"), .value = "2" };
+    _ = try b.point(buoy, places[0], &.{ catlam, .{ .code = try b.attributeCode("OBJNAM"), .value = "Seal" }, .{ .code = try b.attributeCode("NOBJNM"), .value = "Phoque" } });
+    _ = try b.point(buoy, places[1], &.{catlam});
+    const cp = try portrayWith(a, &b, "", "");
+    try std.testing.expectEqual(1, cp.national.len);
+    try has(cp.base[0], "Seal");
+    try has(cp.national[0].streams[0], "Phoque");
+    try std.testing.expectEqualStrings(cp.base[1].?, cp.national[0].streams[1].?);
+}
