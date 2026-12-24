@@ -40,6 +40,7 @@ pub const Backend = struct {
     geo: ?scene.GeoParts = null, // line/area geometry assembled once (buildGeoCache)
     geo_world: ?scene.GeoWorld = null, // world coords parallel to geo (cheap reprojection)
     feat_bbox: ?[]const ?[4]f64 = null, // per-feature bbox for the per-tile spatial cull
+    parsed: ?scene.ParsedFeatures = null, // the rules of each feature (scene.buildParsed)
     bounds: [4]f64,
     cscl: i32 = 0, // compilation-scale denominator (1:N); 0 = unknown
     // M_COVR(CATCOV=1) coverage polygons (cell.mcovrCoverage), for per-scale cell
@@ -477,6 +478,87 @@ pub fn passHasWork(band: Band, minzoom: u8, maxzoom: u8, own_n: usize, carry_n: 
     return carry_n > 0 and zr.max >= minzoom and zr.max <= maxzoom;
 }
 
+/// Whether a chart is damaged so that its bake would not end: one wrong point
+/// can be on the other side of the earth, and the bake goes through each tile of
+/// the box of the data. `cover` is the box of the coverage (M_COVR), whose min is
+/// above its max when there is none.
+pub const Span = enum {
+    good,
+    /// The data goes far from the coverage, over very many tiles.
+    far_data,
+    /// More tiles than any real chart has. The coverage, or the range of a
+    /// light, is wrong too.
+    too_large,
+
+    /// The scale of a chart sets its zooms, so a real chart stays far below.
+    const max_tiles: u64 = 1 << 20;
+    /// With data far from the coverage. A damaged chart below the limits can take
+    /// more than a minute, but it ends.
+    const max_far_tiles: u64 = 1 << 16;
+
+    pub fn of(b: [4]f64, cover: [4]f64, light_bbox: ?[4]f64, light_range_m: f64, cscl: i32, minzoom: u8, maxzoom: u8) Span {
+        const n = chartTiles(b, light_bbox, light_range_m, cscl, minzoom, maxzoom);
+        if (n > max_far_tiles and isFar(b, cover)) return .far_data;
+        return if (n > max_tiles) .too_large else .good;
+    }
+
+    /// The data is further from the coverage than the size of the coverage.
+    fn isFar(b: [4]f64, cover: [4]f64) bool {
+        if (cover[0] > cover[2] or cover[1] > cover[3]) return false;
+        const lon = @max(cover[2] - cover[0], 0.05);
+        const lat = @max(cover[3] - cover[1], 0.05);
+        return b[0] < cover[0] - lon or b[1] < cover[1] - lat or b[2] > cover[2] + lon or b[3] > cover[3] + lat;
+    }
+};
+
+/// The tiles that buildTileMap goes through for one chart, from zoom `minzoom`
+/// to the deepest zoom of its band: those of the box, and those that the figures
+/// of its lights reach.
+fn chartTiles(b: [4]f64, light_bbox: ?[4]f64, light_range_m: f64, cscl: i32, minzoom: u8, maxzoom: u8) u64 {
+    const deepest = bandZooms(bandOf(cscl)).max;
+    var n: u64 = 0;
+    var z = minzoom;
+    while (z <= @min(maxzoom, deepest)) : (z += 1) {
+        n +|= tilesOf(b, z, 0);
+        if (light_bbox) |lb| n +|= tilesOf(lb, z, @ceil(scene.lightReachTiles(light_range_m, z, (lb[1] + lb[3]) * 0.5)));
+    }
+    return n;
+}
+
+fn tilesOf(b: [4]f64, z: u8, reach: f64) u64 {
+    const nw = lonLatToTile(b[0], b[3], z);
+    const se = lonLatToTile(b[2], b[1], z);
+    const side: u64 = @as(u64, 1) << @intCast(z);
+    const m = numcast.satInt(u32, reach);
+    const w = @min(@as(u64, se[0] -| nw[0]) + 1 + 2 * @as(u64, m), side);
+    const h = @min(@as(u64, se[1] -| nw[1]) + 1 + 2 * @as(u64, m), side);
+    return w * h;
+}
+
+test "Span: a wrong point, a wrong coverage, and a wrong light" {
+    const cover = [4]f64{ -76.5, 38.9, -76.4, 39.0 };
+    const none = [4]f64{ 1e9, 1e9, -1e9, -1e9 };
+    const of = struct {
+        fn of(b: [4]f64, c: [4]f64, range_m: f64) Span {
+            return .of(b, c, b, range_m, 12_000, 0, 18);
+        }
+    }.of;
+    try std.testing.expectEqual(.good, of(cover, cover, 0));
+    try std.testing.expectEqual(.good, of(cover, none, 0));
+    // A real chart can have data outside its coverage.
+    try std.testing.expectEqual(.good, of(.{ -76.7, 38.9, -76.4, 39.2 }, cover, 0));
+    // One point at the date line, and one at the pole.
+    const far = [4]f64{ -76.5, 38.9, 180, 39.0 };
+    try std.testing.expectEqual(.far_data, of(far, cover, 0));
+    try std.testing.expectEqual(.far_data, of(.{ -76.5, 38.9, 180, 90 }, cover, 0));
+    try std.testing.expectEqual(.too_large, of(.{ -76.5, 38.9, 180, 90 }, none, 0));
+    try std.testing.expectEqual(.too_large, of(.{ -76.5, 38.9, 180, 90 }, .{ -76.5, 38.9, 180, 90 }, 0));
+    try std.testing.expectEqual(.too_large, of(cover, cover, 1e30));
+    // An overview of the whole earth is a real chart.
+    const earth = [4]f64{ -180, -85, 180, 85 };
+    try std.testing.expectEqual(.good, Span.of(earth, cover, null, 0, 10_000_000, 0, 18));
+}
+
 /// Whether to cache assembled geometry for a band. The fine bands have many small
 /// cells that each span several tiles (big reuse, modest memory); the coarse bands
 /// (general/overview) have few but huge cells (little reuse, large memory), so skip
@@ -736,7 +818,7 @@ const TileGenCtx = struct {
             // property — the renderer gates symbol declutter on it (render/gpu.zig
             // belowBandWindow). A cell with no compilation scale gets bandOf's 1:50k
             // default, the same default effScaminFloor uses above.
-            refs[nrefs] = .{ .cell = &be.cell, .feature_links = c.feature_links, .portrayal = be.portrayal, .portrayal_plain = be.portrayal_plain, .portrayal_simplified = be.portrayal_simplified, .portrayal_lights = be.portrayal_lights, .dangers = be.dangers, .portrayal_national = be.portrayal_national, .geo = be.geo, .geo_world = be.geo_world, .feat_bbox = be.feat_bbox, .band = @backingInt(bandOf(be.cscl)), .suppress_fills = false, .suppress_patterns = false, .cover_clip = cover_clip, .suppress_lines = false, .suppress_points = false, .oscl = oscl, .overscale_hatch = !reach_only[j] and !holefill[j] and be.cscl > 0 and gf_tile < be.cscl and wins_somewhere, .eff_scamin_floor = effScaminFloor(be.cscl), .sounding_scamin = scene.soundingScamin(be.cscl), .light_range_m = be.light_range_m };
+            refs[nrefs] = .{ .cell = &be.cell, .feature_links = c.feature_links, .portrayal = be.portrayal, .portrayal_plain = be.portrayal_plain, .portrayal_simplified = be.portrayal_simplified, .portrayal_lights = be.portrayal_lights, .dangers = be.dangers, .portrayal_national = be.portrayal_national, .geo = be.geo, .geo_world = be.geo_world, .feat_bbox = be.feat_bbox, .parsed = be.parsed, .band = @backingInt(bandOf(be.cscl)), .suppress_fills = false, .suppress_patterns = false, .cover_clip = cover_clip, .suppress_lines = false, .suppress_points = false, .oscl = oscl, .overscale_hatch = !reach_only[j] and !holefill[j] and be.cscl > 0 and gf_tile < be.cscl and wins_somewhere, .eff_scamin_floor = effScaminFloor(be.cscl), .sounding_scamin = scene.soundingScamin(be.cscl), .light_range_m = be.light_range_m };
             nrefs += 1;
         }
         const mvt_bytes = scene.encodeTile(scratch, scratch, refs[0..nrefs], z, x, y, c.format, c.pick_attrs) catch return;
