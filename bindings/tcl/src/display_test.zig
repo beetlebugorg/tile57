@@ -95,6 +95,9 @@ test "display: a sounding gives the digits that the view draws, at the point onl
     // The group of the soundings, by which a mariner turns them off.
     try expect(&it, "33010", "dict get [lindex [$c display 10.005 50.01 15] end] viewing_group");
     try expect(&it, "33010", "dict get [lindex [$c display 10.005 50.01 15] end] viewing_groups");
+    // A depth number is over the radar picture only when there is one, as in
+    // the rule Sounding.lua.
+    try expect(&it, "OverRadar", "$c settings {radar_overlay 1}; dict get [lindex [$c display 10.005 50.01 15] end] plane");
 }
 
 test "display: a topmark is in the group of its buoy and in the group of topmarks" {

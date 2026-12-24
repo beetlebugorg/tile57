@@ -1122,6 +1122,31 @@ test "the preferred language can be a list, and the first language with a name w
     }
 }
 
+test "the radar setting changes only the display plane of the marks" {
+    portray.setQuiet(true);
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // The tiles have the planes with the radar on, and serve a view with no radar too.
+    // So no rule may give another symbol, priority, or group for the radar.
+    var cell = try s57.parseCell(std.testing.allocator, @embedFile("sample_chart"));
+    defer cell.deinit();
+    const on = try portray.portrayCellWith(a, &cell, "", .{ .radar_overlay = true });
+    const off = try portray.portrayCellWith(a, &cell, "", .{});
+    var over: usize = 0;
+    for (on, off) |x, y| {
+        const stream = x orelse {
+            try std.testing.expectEqual(null, y);
+            continue;
+        };
+        over += @intFromBool(has(stream, "DisplayPlane:OverRadar"));
+        const under = try std.mem.replaceOwned(u8, a, stream, "DisplayPlane:OverRadar", "DisplayPlane:UnderRadar");
+        try std.testing.expectEqualStrings(y orelse return error.NoStream, under);
+        try std.testing.expect(!has(y, "DisplayPlane:OverRadar"));
+    }
+    try std.testing.expect(over > 100);
+}
+
 test "the top of a slope that is in the water is in Display Other" {
     portray.setQuiet(true);
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
@@ -1338,22 +1363,28 @@ fn expectStreams(objl: u16, prim: u8, base: []const u8, plain: ?[]const u8) !voi
     var object = parsed.features[0];
     object.objl = objl;
     parsed.features = &.{object};
-    const one = try portray.cellFeatures(a, &parsed, &.{0}, .{}, .{});
+    // The tiles have the planes with the radar on. With it off, all is under.
+    const one = try portray.cellFeatures(a, &parsed, &.{0}, .{ .radar_overlay = true }, .{});
     try std.testing.expectEqualStrings(base, one.features[0].instructions.?);
+    const off = try portray.cellFeatures(a, &parsed, &.{0}, .{}, .{});
+    const under = try std.mem.replaceOwned(u8, a, base, "DisplayPlane:OverRadar", "DisplayPlane:UnderRadar");
+    try std.testing.expectEqualStrings(under, off.features[0].instructions.?);
     const all = try portray.portrayCellVariants(a, &parsed, "");
     try std.testing.expectEqualStrings(base, all.base[0].?);
     if (plain) |want| {
         try std.testing.expectEqualStrings(want, all.plain.?[0].?);
-        const p = try portray.cellFeatures(a, &parsed, &.{0}, .{ .plain_boundaries = true }, .{});
+        const p = try portray.cellFeatures(a, &parsed, &.{0}, .{ .plain_boundaries = true, .radar_overlay = true }, .{});
         try std.testing.expectEqualStrings(want, p.features[0].instructions.?);
     } else try std.testing.expect(all.plain == null);
 }
 
 test "an object of an unknown class has the question mark, its line, and its edge" {
-    // The class 999 is in no catalogue. Default.lua has these instructions.
+    // The class 999 is in no catalogue. Default.lua has these instructions: a point
+    // and a line are over the radar, and an area is under it.
+    const over = "ViewingGroup:21010;DrawingPriority:15;DisplayPlane:OverRadar;";
     const head = "ViewingGroup:21010;DrawingPriority:15;DisplayPlane:UnderRadar;";
-    try expectStreams(999, 1, head ++ "PointInstruction:QUESMRK1", null);
-    try expectStreams(999, 2, head ++ "LineInstruction:QUESMRK1", null);
+    try expectStreams(999, 1, over ++ "PointInstruction:QUESMRK1", null);
+    try expectStreams(999, 2, over ++ "LineInstruction:QUESMRK1", null);
     try expectStreams(999, 3, head ++ "PointInstruction:QUESMRK1;LineInstruction:QUESMRK1", head ++ "PointInstruction:QUESMRK1;Dash:0,3.6;LineStyle:_simple_,5.4,0.32,CHMGD;LineInstruction:_simple_");
 }
 
@@ -1368,7 +1399,7 @@ test "a tide table, a tidal stream table, and an incineration area have their sy
         .{ 141, "33050", "6", "TIDEHT01", "TIDEHT01", "TIDINF51", "CHGRD" },
         .{ 142, "33050", "6", "TIDEHT01", "TIDEHT01", "TIDINF51", "CHGRD" },
     }) |c| {
-        try expectStreams(c[0], 1, "ViewingGroup:" ++ c[1] ++ ";DrawingPriority:12;DisplayPlane:UnderRadar;PointInstruction:" ++ c[3], null);
+        try expectStreams(c[0], 1, "ViewingGroup:" ++ c[1] ++ ";DrawingPriority:12;DisplayPlane:OverRadar;PointInstruction:" ++ c[3], null);
         const head = "ViewingGroup:" ++ c[1] ++ ";DrawingPriority:" ++ c[2] ++ ";DisplayPlane:UnderRadar;PointInstruction:" ++ c[4];
         try expectStreams(c[0], 3, head ++ ";LineInstruction:" ++ c[5], head ++ ";Dash:0,3.6;LineStyle:_simple_,5.4,0.32," ++ c[6] ++ ";LineInstruction:_simple_");
     }

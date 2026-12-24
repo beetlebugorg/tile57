@@ -997,9 +997,10 @@ typedef enum {
     TILE57_DISPLAY_BASE = 0, TILE57_DISPLAY_STANDARD = 1, TILE57_DISPLAY_OTHER = 2
 } tile57_display_category;
 
-/* S-101 DisplayPlane. Outranks display_priority in paint order — S-52 PresLib
- * §10.3.4.2: "the OVERRADAR flag takes precedence over the objects display
- * priority". */
+/* S-101 DisplayPlane: whether the feature is over or under a radar picture. With a
+ * radar picture on the display, and only then, it outranks display_priority in paint
+ * order (S-52 PresLib §10.3.4.2). The value does not depend on the setting
+ * radar_overlay. The paint_key has the condition in it. */
 typedef enum {
     TILE57_PLANE_UNDER_RADAR = 0, TILE57_PLANE_OVER_RADAR = 1
 } tile57_display_plane;

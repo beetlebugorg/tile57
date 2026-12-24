@@ -481,6 +481,54 @@ test "a pick far from a light with sectors does not name it" {
     try testing.expect(!QueryClasses.has("LIGHTS"));
 }
 
+test "a line over the radar covers the limit of an area only with a radar picture" {
+    var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    // S-52 PresLib 10.3.4.2. The fence has the priority 9 and is over the radar. The
+    // limit of the practice area has 12 and is under it.
+    for ([_]bool{ true, false }) |fence| {
+        var b = try tile57.enc.Builder.init(a, .{ .dsnm = "RADAR001.000", .isdt = "20261223", .params = .{ .cscl = 12000 } });
+        const sea = [_]tile57.enc.Point{
+            .{ .lon = 10.0, .lat = 50.0 },  .{ .lon = 10.02, .lat = 50.0 }, .{ .lon = 10.02, .lat = 50.01 },
+            .{ .lon = 10.0, .lat = 50.01 }, .{ .lon = 10.0, .lat = 50.0 },
+        };
+        const limit = [_]tile57.enc.Point{
+            .{ .lon = 10.005, .lat = 50.002 }, .{ .lon = 10.015, .lat = 50.002 }, .{ .lon = 10.015, .lat = 50.008 },
+            .{ .lon = 10.005, .lat = 50.008 }, .{ .lon = 10.005, .lat = 50.002 },
+        };
+        _ = try b.area(try b.objectCode("M_COVR"), &.{&sea}, &.{.{ .code = try b.attributeCode("CATCOV"), .value = "1" }});
+        _ = try b.area(try b.objectCode("DEPARE"), &.{&sea}, &.{ .{ .code = try b.attributeCode("DRVAL1"), .value = "5" }, .{ .code = try b.attributeCode("DRVAL2"), .value = "10" } });
+        _ = try b.area(try b.objectCode("MIPARE"), &.{&limit}, &.{});
+        // Each fence crosses the limit at a small angle, so it meets dashes and gaps.
+        if (fence) for (0..8) |i| {
+            const lon = 10.0055 + 0.001 * @as(f64, @floatFromInt(i));
+            _ = try b.line(try b.objectCode("FNCLNE"), &.{ .{ .lon = lon, .lat = 50.0019 }, .{ .lon = lon + 0.001, .lat = 50.0021 } }, &.{.{ .code = try b.attributeCode("CONVIS"), .value = "1" }});
+        };
+        const bytes = try b.write(a, null);
+        const live = try tile57.Chart.openBytes(bytes, .auto, null);
+        defer live.deinit();
+        const path = try std.fs.path.join(a, &.{ try tmpPath(a, &tmp), "RADAR001.000" });
+        try std.Io.Dir.cwd().writeFile(testIo(), .{ .sub_path = path, .data = bytes });
+        const archive = (try tile57.bake.chartBytes(path, null)) orelse return error.NoArchive;
+        defer tile57.freeBytes(archive);
+        const baked = try tile57.Chart.openBytes(archive, .pmtiles, null);
+        defer baked.deinit();
+        for ([_]*tile57.Chart{ live, baked }) |c| {
+            var views: [2][]const u8 = undefined;
+            for (&views, [_]bool{ false, true }) |*v, radar| {
+                const settings: tile57.Mariner = .{ .radar_overlay = radar };
+                const p = try c.renderView(10.01, 50.005, 15, 512, 512, .day, &settings, .png, null);
+                defer tile57.freeBytes(p);
+                v.* = try a.dupe(u8, p);
+            }
+            try testing.expectEqual(fence, !std.mem.eql(u8, views[0], views[1]));
+        }
+    }
+}
+
 test "Chart.queryFeatures gives the index of each feature, also with equal attributes" {
     const a = testing.allocator;
     var arena_state = std.heap.ArenaAllocator.init(a);
@@ -944,6 +992,7 @@ const Drawn = struct {
     name: []const u8,
     priority: i32,
     dashed: bool = false,
+    over_radar: bool = false,
 };
 
 const Recorder = struct {
@@ -956,6 +1005,7 @@ const Recorder = struct {
         out.class = self.a.dupe(u8, std.mem.span(f.cls)) catch unreachable;
         out.name = self.a.dupe(u8, d.name) catch unreachable;
         out.priority = f.display_priority;
+        out.over_radar = f.display_plane == .over_radar;
         self.list.append(self.a, out) catch unreachable;
     }
     fn fill(ctx: ?*anyopaque, f: *const V.CFeature, _: *const V.CWorldRings, _: V.CColor, _: c_int) callconv(.c) void {
@@ -1081,13 +1131,17 @@ test "a line and an area of an unknown class have their line" {
         // S-101 Default: priority 15, and the question mark on the area alone.
         var lines: usize = 0;
         var marks: usize = 0;
+        // The line of the line is over a radar picture, the line of the area is under it.
+        var over = [2]usize{ 0, 0 };
         for (rec.list.items) |d| {
             if (!std.mem.eql(u8, d.class, "SQUARE")) continue;
             if (d.kind == .line) lines += 1;
+            if (d.kind == .line) over[@intFromBool(d.over_radar)] += 1;
+            if (d.kind == .symbol) try testing.expect(!d.over_radar);
             if (d.kind == .symbol and std.mem.eql(u8, d.name, "QUESMRK1")) marks += 1;
             try testing.expectEqual(@as(i32, 15), d.priority);
         }
-        try testing.expect(lines >= 2);
+        try testing.expect(lines >= 2 and over[0] > 0 and over[1] > 0);
         try testing.expectEqual(@as(usize, 1), marks);
         // A meta object with no S-101 class has no mark.
         for (rec.list.items) |d| try testing.expect(!std.mem.eql(u8, d.class, "M_HOPA"));
