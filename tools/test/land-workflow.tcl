@@ -345,6 +345,51 @@ lassign [land -watch -once -handoff $h] rc out
 lassign [land -publish $h] rc out
 check "a branch with a merge of main lands" [onMain src/side.zig] 1
 
+# 11. While a full run is in flight (TILE57_LAND_FULL=1) the fast lane hands
+# off only text. A code branch waits and goes to the next full run with the
+# full checks; a text branch lands all the same.
+proc deferredNames {} {expr {[file exists $::state/deferred] ? [lmap n [split [readFile $::state/deferred] \n] {if {$n eq ""} continue; set n}] : {}}}
+foreach b [heads] {g push -q origin --delete land/$b}
+g fetch -q --prune origin
+file delete -force $state/deferred
+# A fast code branch, a full run in flight: the publish defers it.
+branch land/p-code [list src/p.zig "// p\n"]
+set h [file join $tmp h40]
+lassign [land -watch -once -handoff $h] rc out
+check "hold: a code branch on the fast lane" [pathOf land/p-code] fast
+set env(TILE57_LAND_FULL) 1
+lassign [land -publish $h] rc out
+check "hold: a full run in flight defers the fast code land" [onMain src/p.zig] 0
+check "hold: the branch stays" [expr {"p-code" in [heads]}] 1
+check "hold: it is written as deferred" [deferredNames] land/p-code
+# The watch gives a deferred branch to a full run, not the fast one.
+set h [file join $tmp h41]
+lassign [land -watch -once -handoff $h -only fast] rc out
+check "hold: -only fast skips a deferred branch" [glob -nocomplain -directory $h *.land] {}
+lassign [land -watch -once -handoff $h -only full] rc out
+check "hold: -only full takes a deferred branch, with full checks" [list [pathOf land/p-code] [rowsOf land/p-code]] {full {fmt repo changes test wasm go}}
+# The full run lands it even while a full run is in flight: its result is
+# full, so the publish does not defer it a second time.
+lassign [land -publish $h] rc out
+check "hold: the full run lands the deferred branch" [onMain src/p.zig] 1
+# A landed branch leaves the deferred list.
+set h [file join $tmp h42]
+lassign [land -watch -once -handoff $h -only full] rc out
+check "hold: a landed branch leaves the deferred list" [deferredNames] {}
+# Text lands even while a full run is in flight.
+branch land/q-text [list docs/q.md "# q\n"]
+set h [file join $tmp h43]
+lassign [land -watch -once -handoff $h] rc out
+lassign [land -publish $h] rc out
+check "hold: text lands while a full run is in flight" [onMain docs/q.md] 1
+# With no full run in flight, the same kind of code branch lands fast.
+unset env(TILE57_LAND_FULL)
+branch land/r-code [list src/r.zig "// r\n"]
+set h [file join $tmp h44]
+lassign [land -watch -once -handoff $h] rc out
+lassign [land -publish $h] rc out
+check "hold: with no full run, a code branch lands by the fast lane" [list [onMain src/r.zig] [pathOf land/r-code]] {1 fast}
+
 if {!$fails} {file delete -force $tmp}
 puts [expr {$fails ? "land-workflow: $fails failed" : "land-workflow: all passed"}]
 exit [expr {$fails > 0}]
