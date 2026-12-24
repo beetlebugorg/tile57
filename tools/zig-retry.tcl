@@ -13,16 +13,21 @@
 
 proc isCrash {name} {expr {$name in {ABRT SEGV BUS SIGABRT SIGSEGV SIGBUS}}}
 
-# The signal of a compiler of the build that crashed, or "". Zig says how the
-# process ended, and on a line after it which command that was.
-proc compilerCrash {lines} {
+# The signal of a compiler of the build that crashed, or "". Zig says on one line
+# how the process ended, and on the next one which command that was. The command
+# has to begin with the path of `zig`: a program of the build can have any name,
+# and can print any text.
+proc compilerCrash {zig lines} {
     set signal ""
     foreach line $lines {
-        if {[regexp {terminated with signal (\w+)} $line -> name]} {
-            set signal [expr {[isCrash $name] ? $name : ""}]
-        } elseif {$signal ne "" && [regexp {^failed command: (.*)} $line -> command]} {
-            if {[regexp {(^|[/\\\s])zig(\.exe)? build-(exe|lib|obj) } $command]} {return $signal}
-            set signal ""
+        if {$signal ne "" && [regexp {^failed command: (?:cd .* && )?(.*)} $line -> command]
+            && [regexp {^ build-(exe|lib|obj) } [string range $command [string length $zig] end]]
+            && [string equal -length [string length $zig] $zig $command]} {
+            return $signal
+        }
+        set signal ""
+        if {[regexp {^error: process terminated with signal (\w+)$} $line -> name] && [isCrash $name]} {
+            set signal $name
         }
     }
     return ""
@@ -46,7 +51,7 @@ proc run {argv} {
     if {![catch {close $in} message options]} {return {0 ""}}
     set why [dict get $options -errorcode]
     switch [lindex $why 0] {
-        CHILDSTATUS {return [list [lindex $why 2] [compilerCrash $last]]}
+        CHILDSTATUS {return [list [lindex $why 2] [compilerCrash [lindex $argv 0] $last]]}
         CHILDKILLED {
             set name [lindex $why 2]
             return [list 1 [expr {[isCrash $name] ? [string range $name 3 end] : ""}]]

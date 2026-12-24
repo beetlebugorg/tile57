@@ -49,7 +49,8 @@ foreach signal {ABRT SEGV BUS} {
 check "the summary names the signal" [string match "*crashed (signal BUS)*" [readFile $tmp/summary]] 1
 check "two crashes" [try {kill -ABRT $$} {kill -ABRT $$}] {1 2 1}
 check "a crash, then a compile error" [try {kill -ABRT $$} {exit 1}] {1 2 1}
-check "a crash of a compiler that zig started" [try [says SEGV "/opt/zig-0.17.1/zig build-exe -OReleaseSafe main.zig"] {exit 0}] {0 2 1}
+check "a crash of a compiler that zig started" [try [says SEGV "$tmp/zig build-exe -OReleaseSafe main.zig"] {exit 0}] {0 2 1}
+check "the same in another folder" [try [says ABRT "cd /a && $tmp/zig build-lib main.zig"] {exit 0}] {0 2 1}
 
 check "a good build" [try {echo built} {exit 9}] {0 1 0}
 check "its output" [string match *built* $out] 1
@@ -58,6 +59,10 @@ check "its text" [string match "*main.zig:1:1: error*" $out] 1
 check "the exit code stays" [try {exit 7} {exit 0}] {7 1 0}
 check "a program of the build that crashes" [try [says SEGV ".zig-cache/o/1/make-table out.bin"] {exit 0}] {1 1 0}
 check "a program with build-exe in its arguments" [try [says SEGV "./zigzag build-exe x"] {exit 0}] {1 1 0}
+check "a program with the name zig" [try [says ABRT "./.zig-cache/o/1/zig build-exe x"] {exit 0}] {1 1 0}
+check "a program with the compiler in its arguments" [try [says ABRT ".zig-cache/o/1/make $tmp/zig build-exe x"] {exit 0}] {1 1 0}
+check "a compile error after a program that talks about a signal" \
+    [try "echo 'child process terminated with signal SEGV'; echo 'failed command: $tmp/zig build-exe main.zig'; exit 1" {exit 0}] {1 1 0}
 check "a test that ends with a signal" [try {echo "test process unexpectedly terminated with signal SEGV"; echo "failed command: .zig-cache/o/1/test"; exit 1} {exit 0}] {1 1 0}
 foreach signal {TERM KILL INT} {
     check "a build that is stopped with $signal" [try "kill -$signal \$\$" "exit 0"] {1 1 0}
