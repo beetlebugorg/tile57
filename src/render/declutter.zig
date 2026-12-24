@@ -25,6 +25,10 @@
 //!     S-52 draws, and the split the mariner's own "Important Text" / "Other
 //!     Text" selection rides on. Important text claims its space first.
 //!
+//!     Inside of Other text S-52 gives no order. The nature of the seabed (25)
+//!     comes last of all, which is a choice of ours: the name of a buoy helps to
+//!     find a position, and there is much seabed text on a chart.
+//!
 //!     That is the WHOLE ladder. There is no second axis to rank text by:
 //!     every label carries display priority 8 — text is drawn last, at a fixed
 //!     priority, "independent of the object it applies to" — so a label's
@@ -88,15 +92,25 @@ pub const REPEAT_PX: f64 = 384.0;
 
 /// IMPORTANT text (groups 10-19) outranks Other text. Group 0 (a label the
 /// portrayal gave no group) is Other: only a group the spec lists as important
-/// gets the higher tier.
+/// gets the higher tier. The nature of the seabed is below each other text.
 pub fn tier(group: i64) u8 {
+    if (group == SEABED) return 2;
     return if (group >= 10 and group <= 19) 0 else 1;
 }
 
-/// Whether a text of this group loses to the same text near it: the names (26
-/// and 32), and the texts with no group, which are the values of the contours.
+/// The text group of the nature of the seabed (S-52 14.5).
+pub const SEABED: i64 = 25;
+
+/// Whether a text of this group is the name of a place: 26 for land and water,
+/// 32 for rivers.
+pub fn isName(group: i64) bool {
+    return group == 26 or group == 32;
+}
+
+/// Whether a text of this group loses to the same text near it: the names, and
+/// the texts with no group, which are the values of the contours.
 fn isRepeat(group: i64) bool {
-    return group == 0 or group == 26 or group == 32;
+    return group == 0 or isName(group);
 }
 
 /// Where a rule puts a text: the anchor in the units of the box, and how far
@@ -417,12 +431,27 @@ test "non-overlapping labels all survive, and boxes are exact (bucket-independen
     try t.expectEqual(@as(usize, 4), kept.ids.count());
 }
 
+test "the name of a buoy keeps its place against a text of the seabed" {
+    var p = Pool{};
+    defer p.deinit(t.allocator);
+    // Off Jamestown the seabed comes first in the chart.
+    try p.add(t.allocator, 1, 25, "SBDARE", "S", bx(0, 0, 10, 10));
+    try p.add(t.allocator, 2, 21, "BOYLAT", "Jamestown Harbor Channel Buoy 1", bx(5, 0, 95, 10));
+    try p.add(t.allocator, 3, 25, "SBDARE", "S", bx(200, 0, 210, 10));
+
+    var kept = try p.resolve(t.allocator, 0);
+    defer kept.deinit(t.allocator);
+    try t.expect(kept.has(2) and kept.has(3));
+    try t.expect(!kept.has(1));
+}
+
 test "tier: only the spec's important groups outrank other text" {
     try t.expectEqual(@as(u8, 0), tier(11)); // vertical clearance of bridges
     try t.expectEqual(@as(u8, 1), tier(21)); // buoy/beacon names
     try t.expectEqual(@as(u8, 1), tier(23)); // light description
     try t.expectEqual(@as(u8, 1), tier(26)); // geographic names
     try t.expectEqual(@as(u8, 1), tier(0)); // ungrouped
+    try t.expectEqual(@as(u8, 2), tier(25)); // nature of the seabed
 }
 
 test "the same name near by is placed once, and a repeat further off survives" {

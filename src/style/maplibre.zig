@@ -641,8 +641,9 @@ const LIGHT_TEXT_OFFSET = .{ "match", .{ "coalesce", .{ "get", "loff" }, "0,0" }
 
 /// One text layer for a tier. The tiers are separate LAYERS because MapLibre
 /// resolves collisions layer by layer, top down — that is how the important tier
-/// gets first claim on the space. Inside a layer there is deliberately NO
-/// symbol-sort-key: peers are settled by feature order, the SENC sequence.
+/// gets first claim on the space. Inside a layer only the nature of the seabed has a
+/// symbol-sort-key, so that it comes last. The others are peers, and the order of the
+/// features settles them, the SENC sequence.
 fn textLayer(js: *Stringify, s: *const SCtx, sl: []const u8, bkt: Bucket, id: []const u8, filt: anytype, minzoom: ?u32) !void {
     try js.beginObject();
     try layerHead(js, id, "symbol", sl);
@@ -659,6 +660,8 @@ fn textLayer(js: *Stringify, s: *const SCtx, sl: []const u8, bkt: Bucket, id: []
     try applyBucket(js, filt, true, bkt, s, s.text_group); // SCAMIN text band-independent
     try js.objectField("layout");
     try js.beginObject();
+    try js.objectField("symbol-sort-key");
+    try js.write(.{ "case", .{ "==", .{ "coalesce", .{ "get", "tgrp" }, 0 }, 25 }, 1, 0 });
     try js.objectField("text-field");
     try js.write(s.text_field);
     try js.objectField("text-font");
