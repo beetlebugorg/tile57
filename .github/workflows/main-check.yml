@@ -96,19 +96,40 @@ jobs:
           REPO: ${{ github.repository }}
           RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
-          freeze=$(git ls-remote origin refs/heads/land-freeze | cut -f1)
+          try3() { for i in 1 2 3; do "$@" && return 0; sleep $((i * i)); done; return 1; }
           short=${SHA:0:10}
+          # Read whether a freeze is up. Three tries, because an open lander
+          # that nobody hears is the worst outcome of this step.
+          freeze=""
+          got=""
+          for i in 1 2 3; do
+            if out=$(git ls-remote origin refs/heads/land-freeze); then got=yes; freeze=$(printf '%s' "$out" | cut -f1); break; fi
+            sleep $((i * i))
+          done
+          if [ -z "$got" ]; then
+            if [ "$RESULT" = success ]; then
+              echo "main passes at $short, but git ls-remote did not answer after three tries, so the freeze could not be read or removed. The next passing run clears it. Log: $RUN" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            # Main is red and ls-remote did not answer: go on as if no freeze
+            # is there. A push onto an existing freeze is refused, which the
+            # freeze step below reports.
+          fi
           if [ "$RESULT" = success ]; then
             # Main passes: a freeze at this commit or before it ends.
             if [ -n "$freeze" ] && git merge-base --is-ancestor "$freeze" "$SHA"; then
-              git push -q --force-with-lease=refs/heads/land-freeze:"$freeze" origin :refs/heads/land-freeze
-              gh api "repos/$REPO/commits/$freeze/comments" -f body="Main check passes at $short: the freeze of the lander at ${freeze:0:10} ends. Log: $RUN" > /dev/null || true
-              echo "main passes at $short: the freeze ends" >> "$GITHUB_STEP_SUMMARY"
+              if try3 git push -q --force-with-lease=refs/heads/land-freeze:"$freeze" origin :refs/heads/land-freeze; then
+                gh api "repos/$REPO/commits/$freeze/comments" -f body="Main check passes at $short: the freeze of the lander at ${freeze:0:10} ends. Log: $RUN" > /dev/null || true
+                echo "main passes at $short: the freeze ends" >> "$GITHUB_STEP_SUMMARY"
+              else
+                echo "main passes at $short, but land-freeze at ${freeze:0:10} could not be removed after three tries: the lander stays frozen until a later passing run clears it or someone removes land-freeze by hand. Log: $RUN" >> "$GITHUB_STEP_SUMMARY"
+              fi
             fi
             exit 0
           fi
           [ "$RESULT" = failure ] || { echo "the checks ended as $RESULT: no verdict"; exit 0; }
-          bad=$(gh api "repos/$REPO/actions/runs/${{ github.run_id }}/jobs" --jq '[.jobs[] | select(.conclusion == "failure") | .name] | join(", ")')
+          bad=$(gh api "repos/$REPO/actions/runs/${{ github.run_id }}/jobs" --jq '[.jobs[] | select(.conclusion == "failure") | .name] | join(", ")') || bad=""
+          [ -n "$bad" ] || bad="a check"
           # The commits of the push: the lands that came with it.
           range="$SHA^..$SHA"
           if [ -n "$BEFORE" ] && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then range="$BEFORE..$SHA"; fi
@@ -120,7 +141,10 @@ jobs:
           done | sort -u | awk 'NR > 1 {printf ", "} {printf "%s", $0}')
           lands=$(git log --format=%h "$range" | head -20 | paste -sd' ' -)
           if [ -z "$freeze" ]; then
-            git push -q origin "$SHA:refs/heads/land-freeze"
+            if ! try3 git push -q origin "$SHA:refs/heads/land-freeze"; then
+              echo "Main check fails at $short and the lander could not be frozen after three tries: land-freeze is not pushed, so nothing stops a land. Freeze it by hand with: git push origin $SHA:refs/heads/land-freeze. Log: $RUN" | tee -a "$GITHUB_STEP_SUMMARY"
+              exit 1
+            fi
             text="**The lander is frozen: $bad red since the land of $lands, and $who has it.**
 
           Main check fails at $short. Only a branch land/fix-* lands until main check passes; then the freeze ends by itself. Log: $RUN"
@@ -128,7 +152,7 @@ jobs:
             text="Main check fails at $short too ($bad), after the land of $lands ($who). The lander is frozen since ${freeze:0:10}. Log: $RUN"
           fi
           echo "$text" >> "$GITHUB_STEP_SUMMARY"
-          nums=$(git log --format=%B "$range" | grep -ioE '(close[sd]?|fix(e[sd])?|resolve[sd]?|refs?|part of) +#[0-9]+' | grep -oE '[0-9]+$' | sort -un)
+          nums=$(git log --format=%B "$range" | grep -ioE '(close[sd]?|fix(e[sd])?|resolve[sd]?|refs?|part of) +#[0-9]+' | grep -oE '[0-9]+$' | sort -un || true)
           for n in $nums; do gh issue comment "$n" -R "$REPO" --body "$text" || true; done
           [ -n "$nums" ] || gh api "repos/$REPO/commits/$SHA/comments" -f body="$text" > /dev/null || true
           exit 1
