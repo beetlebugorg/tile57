@@ -193,6 +193,14 @@ pub const PixelSurface = struct {
     /// The first origin of the scene. The borders of the tiles count from it.
     first_origin: cv.Point = .{ .x = 0, .y = 0 },
     has_origin: bool = false,
+    /// The corner of the world, at 180 degrees west in the north, in canvas px.
+    /// The patterns start there, so a pattern moves with the chart (S-52 PresLib
+    /// 8.5.4). Null for a scene that is no view: its patterns start at the
+    /// corner of the canvas.
+    world_origin: ?[2]f64 = null,
+    /// The pattern cells of the scene with their start. The PDF counts a cell
+    /// by its address, so each cell has one.
+    anchored: std.AutoHashMapUnmanaged(*const cv.Pattern, *const cv.Pattern) = .empty,
     /// Catalogue symbol geometry (null = symbols/soundings are skipped —
     /// fills/lines-only render). Wired from the sprite module's nanosvg-backed
     /// store, or a test fake.
@@ -421,6 +429,22 @@ pub const PixelSurface = struct {
         return resolve.shallowPattern(depth, &eff);
     }
 
+    /// `cell` with its start at the corner of the world.
+    fn onChart(self: *PixelSurface, cell: *const cv.Pattern) !*const cv.Pattern {
+        const o = self.world_origin orelse return cell;
+        if (cell.w == 0 or cell.h == 0) return cell;
+        const got = try self.anchored.getOrPut(self.a, cell);
+        if (!got.found_existing) {
+            errdefer _ = self.anchored.remove(cell);
+            const own = try self.a.create(cv.Pattern);
+            own.* = cell.*;
+            own.ox = @intFromFloat(@mod(@round(o[0]), @as(f64, @floatFromInt(cell.w))));
+            own.oy = @intFromFloat(@mod(@round(o[1]), @as(f64, @floatFromInt(cell.h))));
+            got.value_ptr.* = own;
+        }
+        return got.value_ptr.*;
+    }
+
     fn fillPattern(ctx: *anyopaque, name: rs.SymbolName, rings: []const []const rs.TilePoint) rs.Error!void {
         const self = sp(ctx);
         const store = self.store orelse return;
@@ -429,7 +453,7 @@ pub const PixelSurface = struct {
         // repeats at the same on-screen period as the MapLibre fill-pattern.
         const ppm: f32 = @floatCast(sndfrm.SYMBOL_SCALE * 100.0 * self.devScale());
         const cell = store.getPattern(name, ppm) orelse return;
-        try self.push(.pattern, .{ .pattern = .{ .rings = try self.toCanvas(rings), .cell = cell } });
+        try self.push(.pattern, .{ .pattern = .{ .rings = try self.toCanvas(rings), .cell = try self.onChart(cell) } });
     }
 
     fn strokeLine(ctx: *anyopaque, token: rs.ColorToken, width_px: f64, dash: rs.Dash, lines: []const []const rs.TilePoint, valdco: ?f64) rs.Error!void {
@@ -872,7 +896,7 @@ pub const PixelSurface = struct {
         const w: f32 = @floatFromInt(self.w_px);
         const h: f32 = @floatFromInt(self.h_px);
         const page = [_]cv.Point{ .{ .x = 0, .y = 0 }, .{ .x = w, .y = 0 }, .{ .x = w, .y = h }, .{ .x = 0, .y = h } };
-        try canvas.fillPattern(&.{&page}, cell);
+        try canvas.fillPattern(&.{&page}, try self.onChart(cell));
     }
 
     fn endScene(ctx: *anyopaque, out: Allocator) rs.Error![]u8 {

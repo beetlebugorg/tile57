@@ -1758,6 +1758,7 @@ pub fn renderComposeView(src: *compose_mod.ComposeSource, lon: f64, lat: f64, zo
     const level = Chart.ViewLevel.of(zoom, src.loop_max);
     ps.setStretch(level.stretch);
     var vt = scene.ViewTiles.initAt(lon, lat, level.z, w, h, pt * level.stretch);
+    ps.world_origin = vt.worldOrigin();
     const surf = ps.asSurface();
     try surf.beginScene(vt.z);
     while (vt.next()) |t| {
@@ -3075,6 +3076,7 @@ pub const Chart = struct {
                 const level = ViewLevel.of(zoom, rd.header.max_zoom);
                 ps.setStretch(level.stretch);
                 var vt = scene.ViewTiles.initAt(lon, lat, level.z, w, h, pt * level.stretch);
+                ps.world_origin = vt.worldOrigin();
                 const surf = ps.asSurface();
                 try surf.beginScene(vt.z);
                 while (vt.next()) |t| {
@@ -5217,6 +5219,24 @@ test "a view or query with bad coordinates gives InvalidView" {
     freeBytes(png);
 }
 
+/// True when pixel `i` of a view of 64 x 64 px has the color of the land by day. The
+/// ground has the pattern for no data, which moves with the chart, so two views
+/// have the same land and not the same picture.
+fn isLand(ppm: []const u8, i: usize) bool {
+    const c = (sharedColors() catch return false).get(.day, "LANDA") orelse return false;
+    return std.mem.eql(u8, ppm[ppm.len - 64 * 64 * 3 ..][i * 3 ..][0..3], &.{ c.r, c.g, c.b });
+}
+
+fn landPixels(ppm: []const u8) usize {
+    var n: usize = 0;
+    for (0..64 * 64) |i| n += @intFromBool(isLand(ppm, i));
+    return n;
+}
+
+fn expectSameLand(want: []const u8, got: []const u8) !void {
+    for (0..64 * 64) |i| try std.testing.expectEqual(isLand(want, i), isLand(got, i));
+}
+
 test "a view past the deepest zoom of an archive draws the deepest tiles larger" {
     // One tile at z0: land in the west half, and nothing in the east half.
     const west = [_]tiles_mvt.Point{ .{ .x = 0, .y = 0 }, .{ .x = 2048, .y = 0 }, .{ .x = 2048, .y = 4096 }, .{ .x = 0, .y = 4096 }, .{ .x = 0, .y = 0 } };
@@ -5235,22 +5255,23 @@ test "a view past the deepest zoom of an archive draws the deepest tiles larger"
     const c = try Chart.openBytes(archive, .pmtiles, null);
     defer c.deinit();
 
-    const at_max = try c.renderView(0, 0, 0, 64, 64, .day, &.{}, .png, null);
+    const at_max = try c.renderView(0, 0, 0, 64, 64, .day, &.{}, .ppm, null);
     defer freeBytes(at_max);
-    const east = try c.renderView(90, 0, 0, 64, 64, .day, &.{}, .png, null);
+    const east = try c.renderView(90, 0, 0, 64, 64, .day, &.{}, .ppm, null);
     defer freeBytes(east);
     // The two views are different: the control.
-    try std.testing.expect(!std.mem.eql(u8, at_max, east));
+    try std.testing.expectEqual(@as(usize, 32 * 64), landPixels(at_max));
+    try std.testing.expectEqual(@as(usize, 0), landPixels(east));
     // The edge of the land is at longitude 0 at each zoom, so the view keeps
     // its picture. A view with no tile has the picture of the east half.
     for ([_]f64{ 1, 3, 7 }) |z| {
-        const png = try c.renderView(0, 0, z, 64, 64, .day, &.{}, .png, null);
+        const png = try c.renderView(0, 0, z, 64, 64, .day, &.{}, .ppm, null);
         defer freeBytes(png);
-        try std.testing.expectEqualSlices(u8, at_max, png);
+        try expectSameLand(at_max, png);
     }
-    const past = try c.renderView(0, 0, 9, 64, 64, .day, &.{}, .png, null);
+    const past = try c.renderView(0, 0, 9, 64, 64, .day, &.{}, .ppm, null);
     defer freeBytes(past);
-    try std.testing.expectEqualSlices(u8, east, past);
+    try expectSameLand(east, past);
 }
 
 test "a view past the deepest zoom of a library draws the deepest tiles larger" {
@@ -5298,18 +5319,19 @@ test "a view past the deepest zoom of a library draws the deepest tiles larger" 
     // The edge of the land is on the middle meridian of the tile.
     const lon = (tb[0] + tb[2]) / 2;
     const lat = (tb[1] + tb[3]) / 2;
-    const at_max = try renderComposeView(src, lon, lat, 16, 64, 64, .day, &.{}, .png, null);
+    const at_max = try renderComposeView(src, lon, lat, 16, 64, 64, .day, &.{}, .ppm, null);
     defer freeBytes(at_max);
-    const east = try renderComposeView(src, lon + dx / 4.0, lat, 16, 64, 64, .day, &.{}, .png, null);
+    const east = try renderComposeView(src, lon + dx / 4.0, lat, 16, 64, 64, .day, &.{}, .ppm, null);
     defer freeBytes(east);
     // The two views are different: the control.
-    try std.testing.expect(!std.mem.eql(u8, at_max, east));
+    try std.testing.expectEqual(@as(usize, 32 * 64), landPixels(at_max));
+    try std.testing.expectEqual(@as(usize, 0), landPixels(east));
     // The edge stays in the middle of the view at each zoom, so the view
     // keeps its picture. A view with no tile has the picture of the east half.
     for ([_]f64{ 17, 19, 22 }) |zoom| {
-        const png = try renderComposeView(src, lon, lat, zoom, 64, 64, .day, &.{}, .png, null);
+        const png = try renderComposeView(src, lon, lat, zoom, 64, 64, .day, &.{}, .ppm, null);
         defer freeBytes(png);
-        try std.testing.expectEqualSlices(u8, at_max, png);
+        try expectSameLand(at_max, png);
     }
 }
 

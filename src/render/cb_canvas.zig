@@ -45,6 +45,8 @@ pub const CCanvas = extern struct {
 pub const CbCanvas = struct {
     c: *const CCanvas,
     a: std.mem.Allocator,
+    /// The pixels of each pattern cell with its start in them (turned).
+    cells: std.AutoHashMapUnmanaged(*const cv.Pattern, []const u8) = .empty,
 
     pub fn init(a: std.mem.Allocator, c: *const CCanvas) CbCanvas {
         return .{ .c = c, .a = a };
@@ -103,11 +105,31 @@ pub const CbCanvas = struct {
         self.c.stroke_path(self.c.ctx, &cr, width_px, on, off, color(col));
     }
 
+    /// The pixels of `p` for a cell that starts at the corner of the canvas. The
+    /// callback gets no start, so the start of `p` goes into the cell itself.
+    fn turned(self: *CbCanvas, p: *const cv.Pattern) ![]const u8 {
+        if (p.ox == 0 and p.oy == 0) return p.rgba;
+        const got = try self.cells.getOrPut(self.a, p);
+        if (!got.found_existing) {
+            errdefer _ = self.cells.remove(p);
+            const out = try self.a.alloc(u8, @as(usize, p.w) * p.h * 4);
+            const row = @as(usize, p.w) * 4;
+            const cut = @as(usize, @intCast(@mod(-@as(i64, p.ox), @as(i64, p.w)))) * 4;
+            for (0..p.h) |y| {
+                const from = p.rgba[@as(usize, @intCast(@mod(@as(i64, @intCast(y)) - p.oy, @as(i64, p.h)))) * row ..][0..row];
+                @memcpy(out[y * row ..][0 .. row - cut], from[cut..]);
+                @memcpy(out[y * row ..][row - cut .. row], from[0..cut]);
+            }
+            got.value_ptr.* = out;
+        }
+        return got.value_ptr.*;
+    }
+
     fn fillPattern(ptr: *anyopaque, rings: []const []const cv.Point, pattern: *const cv.Pattern) cv.Error!void {
         const self: *CbCanvas = @ptrCast(@alignCast(ptr));
         const built = try self.build(rings);
         var cr = built[0];
-        self.c.fill_pattern(self.c.ctx, &cr, pattern.w, pattern.h, pattern.rgba.ptr);
+        self.c.fill_pattern(self.c.ctx, &cr, pattern.w, pattern.h, (try self.turned(pattern)).ptr);
     }
 
     fn drawGlyphRun(ptr: *anyopaque, run: *const cv.GlyphRun) cv.Error!void {
@@ -118,3 +140,34 @@ pub const CbCanvas = struct {
         self.c.draw_glyphs(self.c.ctx, &cr, color(run.color), halo, run.halo_w);
     }
 };
+
+test "fillPattern: the start of a pattern goes into its cell" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const Rec = struct {
+        var cell: [6]u8 = undefined;
+        fn fill(_: ?*anyopaque, _: *const CRings, _: CColor, _: c_int) callconv(.c) void {}
+        fn stroke(_: ?*anyopaque, _: *const CRings, _: f32, _: f32, _: f32, _: CColor) callconv(.c) void {}
+        fn pattern(_: ?*anyopaque, _: *const CRings, w: u32, h: u32, rgba: [*]const u8) callconv(.c) void {
+            for (0..w * h) |i| cell[i] = rgba[i * 4];
+        }
+        fn glyphs(_: ?*anyopaque, _: *const CRings, _: CColor, _: CColor, _: f32) callconv(.c) void {}
+    };
+    const table = CCanvas{ .ctx = null, .fill_path = Rec.fill, .stroke_path = Rec.stroke, .fill_pattern = Rec.pattern, .draw_glyphs = Rec.glyphs };
+    var cc = CbCanvas.init(arena.allocator(), &table);
+    // Three px wide and two high, with the number of each px in its red.
+    var px: [24]u8 = @splat(0);
+    for (0..6) |i| px[i * 4] = @intCast(i);
+    const ring = [_]cv.Point{ .{ .x = 0, .y = 0 }, .{ .x = 9, .y = 0 }, .{ .x = 9, .y = 9 } };
+    for ([_]struct { i32, i32, [6]u8 }{
+        .{ 0, 0, .{ 0, 1, 2, 3, 4, 5 } },
+        .{ 1, 0, .{ 2, 0, 1, 5, 3, 4 } },
+        .{ 2, 1, .{ 4, 5, 3, 1, 2, 0 } },
+        .{ -1, -1, .{ 4, 5, 3, 1, 2, 0 } },
+    }) |c| {
+        const p = cv.Pattern{ .w = 3, .h = 2, .rgba = &px, .ox = c[0], .oy = c[1] };
+        cc.cells = .empty;
+        try cc.asCanvas().fillPattern(&.{&ring}, &p);
+        try std.testing.expectEqualSlices(u8, &c[2], &Rec.cell);
+    }
+}
