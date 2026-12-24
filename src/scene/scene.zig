@@ -1057,6 +1057,9 @@ fn effScamin(f: s57.Feature, opts: CellOpts) ?i64 {
 /// scale-gated away by the rule above.)
 const OBJL_SOUNDG: u16 = 129;
 
+/// S-57 object class: NEWOBJ, whose drawing is its own (newObjectDrawing).
+const OBJL_NEWOBJ: u16 = 163;
+
 /// How far past its compilation scale a cell's soundings stay readable when the
 /// producer set no SCAMIN at all. The band windows already sit ~1.7x underzoomed
 /// at a band's floor zoom, so 2x keeps such a sounding across the zoom window its
@@ -1941,15 +1944,15 @@ fn variantDiffers(base: []const u8, variant: ?[]const u8) bool {
 
 /// The entry of a danger in CellOpts.dangers. Null for an object of another
 /// class, and for a portrayal that ran with the settings of the mariner.
-fn dangerEntry(f: s57.Feature, fi: usize, opts: CellOpts) ?s57.danger.Entry {
+fn dangerEntry(f: s57.Feature, fi: usize, dangers: ?[]const s57.danger.Entry) ?s57.danger.Entry {
     if (f.objl != 86 and f.objl != 153 and f.objl != 159) return null; // OBSTRN, UWTROC, WRECKS
-    const list = opts.dangers orelse return null;
+    const list = dangers orelse return null;
     return if (fi < list.len) list[fi] else .unknown;
 }
 
 /// The FeatureMeta.danger of the marks of `f` that are the same for each setting.
 fn dangerMeta(f: s57.Feature, fi: usize, opts: CellOpts) ?rs.Danger {
-    return switch (dangerEntry(f, fi, opts) orelse return null) {
+    return switch (dangerEntry(f, fi, opts.dangers) orelse return null) {
         .unknown => .{ .kind = .unknown },
         .fixed, .choice => .{ .kind = .fixed },
     };
@@ -1996,53 +1999,117 @@ const DangerMarks = struct {
     }
 };
 
-/// Drive one feature's S-101 instruction stream (plus its optional plain/simplified
-/// display variants) through the Surface: parse each pass and hand it to
-/// processFeatureParsed, splitting into two passes only when a variant differs
-/// (S-52 boundary §8.6.1 / point-symbol §11.2.2 axes -> the bnd/pts tags).
-fn processFeatureInstr(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize, geo: ?GeoParts, geo_world: ?GeoWorld, instr: []const u8, plain: ?[]const u8, simplified: ?[]const u8, lights: ?[]const u8, national: []const LangStream, z: u8, x: u32, y: u32, tb: [4]f64, box: tile.Box, opts: CellOpts, surf: rs.Surface) !void {
-    const base = try instructions.parse(a, instr);
-    // A national pass differs from the base only in the label text, so each
-    // one goes in as an alternative text list rather than a second drawn pass.
+/// What the rules of one feature say, read from its instruction streams
+/// (instructions.parse). It is the same for each tile, so a bake reads it once.
+pub const ParsedFeature = struct {
+    base: instructions.Portrayal,
+    /// The display variant that differs from the base (S-52 boundary §8.6.1 /
+    /// point-symbol §11.2.2 / sector-leg axes), which needs a second pass.
+    second: ?*const instructions.Portrayal = null,
+    axis: enum { none, plain, simplified, lights } = .none,
+    /// The marks of a danger for each setting of the mariner, in place of the base.
+    marks: ?[]const Mark = null,
+    /// A national pass differs from the base only in the label text, so each
+    /// one goes in as an alternative text list rather than a second drawn pass.
+    nat_texts: []const ParsedLang = &.{},
+
+    const Mark = struct { drawing: instructions.Portrayal, danger: rs.Danger };
+};
+
+/// The ParsedFeature of each feature of a cell. Null where the rules gave no
+/// drawing, or an error.
+pub const ParsedFeatures = []const ?*const ParsedFeature;
+
+/// The instruction streams of one feature: each display variant has the default
+/// stream when the feature looks the same in it.
+const Streams = struct {
+    base: []const u8,
+    plain: ?[]const u8,
+    simplified: ?[]const u8,
+    lights: ?[]const u8,
+};
+
+fn parseKept(a: Allocator, stream: []const u8) !*const instructions.Portrayal {
+    const p = try a.create(instructions.Portrayal);
+    p.* = try instructions.parse(a, stream);
+    return p;
+}
+
+fn parseFeature(a: Allocator, f: s57.Feature, fi: usize, st: Streams, national: []const LangStreams, danger: ?s57.danger.Entry) !ParsedFeature {
+    var out = ParsedFeature{ .base = try instructions.parse(a, st.base) };
     var nat_list = std.ArrayList(ParsedLang).empty;
     for (national) |p| {
-        if (!variantDiffers(instr, p.stream)) continue;
-        try nat_list.append(a, .{ .lang = p.lang, .texts = (try instructions.parse(a, p.stream.?)).texts });
+        if (fi >= p.streams.len or !variantDiffers(st.base, p.streams[fi])) continue;
+        try nat_list.append(a, .{ .lang = p.lang, .texts = (try instructions.parse(a, p.streams[fi].?)).texts });
     }
-    const nat_texts: []const ParsedLang = nat_list.items;
-    if (dangerEntry(f, fi, opts)) |e| if (e == .choice) {
+    out.nat_texts = nat_list.items;
+    if (danger) |e| if (e == .choice) {
+        var marks = std.ArrayList(ParsedFeature.Mark).empty;
         var it = DangerMarks{ .choice = e.choice };
-        while (try it.next(a)) |m| {
+        while (try it.next(a)) |m| try marks.append(a, .{ .drawing = try instructions.parse(a, m.stream), .danger = m.danger });
+        out.marks = marks.items;
+        return out;
+    };
+    // The sector-leg axis first: only LightSectored features carry a lights
+    // variant, and none of those carries a simplified one, so the two point axes
+    // never need a four-way split.
+    if (f.prim == 1 and variantDiffers(st.base, st.lights)) {
+        out.axis = .lights;
+        out.second = try parseKept(a, st.lights.?);
+    } else if (f.prim == 1 and variantDiffers(st.base, st.simplified)) {
+        out.axis = .simplified;
+        out.second = try parseKept(a, st.simplified.?);
+    } else if (f.prim == 3 and variantDiffers(st.base, st.plain)) {
+        out.axis = .plain;
+        out.second = try parseKept(a, st.plain.?);
+    }
+    return out;
+}
+
+/// Read the rules of each feature once for all tiles of a bake.
+pub fn buildParsed(a: Allocator, cell: *const s57.Cell, portrayal: ?[]const ?[]const u8, plain: ?[]const ?[]const u8, simplified: ?[]const ?[]const u8, lights: ?[]const ?[]const u8, national: []const LangStreams, dangers: ?[]const s57.danger.Entry) !ParsedFeatures {
+    const out = try a.alloc(?*const ParsedFeature, cell.features.len);
+    for (cell.features, out, 0..) |f, *o, fi| {
+        o.* = null;
+        // These draw without the rules (appendCellFeatures).
+        if (f.objl == OBJL_SOUNDG or f.objl == OBJL_NEWOBJ) continue;
+        const base = streamAt(portrayal, fi) orelse continue;
+        if (std.mem.startsWith(u8, base, "ERROR:")) continue;
+        const parsed = try a.create(ParsedFeature);
+        parsed.* = try parseFeature(a, f, fi, .{ .base = base, .plain = streamAt(plain, fi), .simplified = streamAt(simplified, fi), .lights = streamAt(lights, fi) }, national, dangerEntry(f, fi, dangers));
+        o.* = parsed;
+    }
+    return out;
+}
+
+/// The stream of feature `fi`, or null when the pass has none.
+fn streamAt(streams: ?[]const ?[]const u8, fi: usize) ?[]const u8 {
+    const list = streams orelse return null;
+    return if (fi < list.len) list[fi] else null;
+}
+
+/// Drive one feature's S-101 drawing through the Surface: hand each pass to
+/// processFeatureParsed, in two passes only when a display variant differs (->
+/// the bnd/pts/sect tags).
+fn drawFeature(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize, geo: ?GeoParts, geo_world: ?GeoWorld, p: *const ParsedFeature, z: u8, x: u32, y: u32, tb: [4]f64, box: tile.Box, opts: CellOpts, surf: rs.Surface) !void {
+    if (p.marks) |marks| {
+        for (marks) |m| {
             var mopts = opts;
             mopts.danger = m.danger;
-            try processFeatureParsed(a, cell, f, fi, geo, geo_world, try instructions.parse(a, m.stream), nat_texts, 2, 2, 2, z, x, y, tb, box, mopts, surf);
+            try processFeatureParsed(a, cell, f, fi, geo, geo_world, m.drawing, p.nat_texts, 2, 2, 2, z, x, y, tb, box, mopts, surf);
         }
         return;
+    }
+    // The bnd, pts, and sect tag of the base pass and of the second pass.
+    const tags: [2][3]i64 = switch (p.axis) {
+        .none => .{ .{ 2, 2, 2 }, .{ 2, 2, 2 } },
+        .lights => .{ .{ 2, 2, 0 }, .{ 2, 2, 1 } },
+        .simplified => .{ .{ 2, 0, 2 }, .{ 2, 1, 2 } },
+        .plain => .{ .{ 1, 2, 2 }, .{ 0, 2, 2 } },
     };
-    if (f.prim == 1) {
-        // The sector-leg axis first: only LightSectored features carry a
-        // lights variant, and none of those carries a simplified one, so the
-        // two point axes never need a four-way split.
-        if (variantDiffers(instr, lights)) {
-            try processFeatureParsed(a, cell, f, fi, geo, geo_world, base, nat_texts, 2, 2, 0, z, x, y, tb, box, opts, surf);
-            const lp = try instructions.parse(a, lights.?);
-            try processFeatureParsed(a, cell, f, fi, geo, geo_world, lp, nat_texts, 2, 2, 1, z, x, y, tb, box, opts, surf);
-        } else if (variantDiffers(instr, simplified)) {
-            try processFeatureParsed(a, cell, f, fi, geo, geo_world, base, nat_texts, 2, 0, 2, z, x, y, tb, box, opts, surf);
-            const sp2 = try instructions.parse(a, simplified.?);
-            try processFeatureParsed(a, cell, f, fi, geo, geo_world, sp2, nat_texts, 2, 1, 2, z, x, y, tb, box, opts, surf);
-        } else {
-            try processFeatureParsed(a, cell, f, fi, geo, geo_world, base, nat_texts, 2, 2, 2, z, x, y, tb, box, opts, surf);
-        }
-        return;
-    }
-    if (f.prim == 3 and variantDiffers(instr, plain)) {
-        try processFeatureParsed(a, cell, f, fi, geo, geo_world, base, nat_texts, 1, 2, 2, z, x, y, tb, box, opts, surf);
-        const pl = try instructions.parse(a, plain.?);
-        try processFeatureParsed(a, cell, f, fi, geo, geo_world, pl, nat_texts, 0, 2, 2, z, x, y, tb, box, opts, surf);
-        return;
-    }
-    try processFeatureParsed(a, cell, f, fi, geo, geo_world, base, nat_texts, 2, 2, 2, z, x, y, tb, box, opts, surf);
+    try processFeatureParsed(a, cell, f, fi, geo, geo_world, p.base, p.nat_texts, tags[0][0], tags[0][1], tags[0][2], z, x, y, tb, box, opts, surf);
+    if (p.second) |second|
+        try processFeatureParsed(a, cell, f, fi, geo, geo_world, second.*, p.nat_texts, tags[1][0], tags[1][1], tags[1][2], z, x, y, tb, box, opts, surf);
 }
 
 // Web-mercator equatorial circumference (m): converts a ground-distance sector leg
@@ -2861,22 +2928,16 @@ fn emitOverscaleHatch(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize, g
     try surf.endFeature();
 }
 
-/// One cell plus its optional per-feature S-101 instruction streams. `portrayal`
-/// is the default pass; `portrayal_plain` / `portrayal_simplified` are the
-/// boundary-style (area) and point-style (point) display variants (null when not
-/// computed) — see portray.CellPortrayal.
 /// A portrayal pass and the language it was run for.
-/// One language's stream for a single feature.
-pub const LangStream = struct {
-    lang: []const u8,
-    stream: ?[]const u8,
-};
-
 pub const LangStreams = struct {
     lang: []const u8,
     streams: []const ?[]const u8,
 };
 
+/// One cell plus its optional per-feature S-101 instruction streams. `portrayal`
+/// is the default pass; `portrayal_plain` / `portrayal_simplified` are the
+/// boundary-style (area) and point-style (point) display variants (null when not
+/// computed) — see portray.CellPortrayal.
 pub const CellRef = struct {
     cell: *s57.Cell,
     /// Write the S-57 feature-to-feature links (LNAM, LNAM_REFS) into the
@@ -2898,6 +2959,9 @@ pub const CellRef = struct {
     /// once per cell so a tile can SKIP features it doesn't overlap instead of
     /// projecting + clipping every feature of every cell (the baker's spatial cull).
     feat_bbox: ?[]const ?[4]f64 = null,
+    /// The rules of each feature, read once for all tiles (buildParsed). null:
+    /// read from the streams for each tile.
+    parsed: ?ParsedFeatures = null,
     band: u8 = 0,
     /// Drop this coarser band cell's AREA fills / patterns / line strokes / point
     /// symbols+text where a finer band's M_COVR data-coverage is present. See the
@@ -2975,7 +3039,7 @@ pub fn encodeTile(scratch: Allocator, out: Allocator, cells: []const CellRef, z:
             .dangers = cr.dangers,
             .only_fi = cr.only_fi,
         };
-        try appendCellFeatures(a, surf, &mvt_surf, opts, cr.cell, cr.portrayal, cr.portrayal_plain, cr.portrayal_simplified, cr.portrayal_lights, cr.portrayal_national, cr.geo, cr.geo_world, cr.feat_bbox, z, x, y, tb, box);
+        try appendCellFeatures(a, surf, &mvt_surf, opts, cr.cell, cr.portrayal, cr.portrayal_plain, cr.portrayal_simplified, cr.portrayal_lights, cr.portrayal_national, cr.parsed, cr.geo, cr.geo_world, cr.feat_bbox, z, x, y, tb, box);
     }
 
     return surf.endScene(out);
@@ -3038,7 +3102,7 @@ pub fn appendTile(surf: rs.Surface, scratch: Allocator, cells: []const CellRef, 
             .dangers = cr.dangers,
             .only_fi = cr.only_fi,
         };
-        try appendCellFeatures(scratch, surf, null, opts, cr.cell, cr.portrayal, cr.portrayal_plain, cr.portrayal_simplified, cr.portrayal_lights, cr.portrayal_national, cr.geo, cr.geo_world, cr.feat_bbox, z, x, y, tb, box);
+        try appendCellFeatures(scratch, surf, null, opts, cr.cell, cr.portrayal, cr.portrayal_plain, cr.portrayal_simplified, cr.portrayal_lights, cr.portrayal_national, cr.parsed, cr.geo, cr.geo_world, cr.feat_bbox, z, x, y, tb, box);
     }
 }
 
@@ -3278,7 +3342,7 @@ fn emitCancelledStripes(a: Allocator, surf: rs.Surface) !void {
 }
 
 /// Append one cell's features for tile (z,x,y), driving the Surface interface:
-/// the S-101 portrayal path through processFeatureInstr, native S-52 fallbacks
+/// the S-101 portrayal path through drawFeature, native S-52 fallbacks
 /// (SWPARE / NEWOBJ / M_NSYS / INFORM01 / QUESMRK1 / SOUNDG) through their emit*
 /// helpers. The only direct-list writer left is the legacy classify() mode for
 /// features with NO portrayal at all — a tile-only schema that predates the
@@ -3295,6 +3359,7 @@ fn appendCellFeatures(
     portrayal_simplified: ?[]const ?[]const u8,
     portrayal_lights: ?[]const ?[]const u8,
     portrayal_national: []const LangStreams,
+    parsed: ?ParsedFeatures,
     geo: ?GeoParts,
     geo_world: ?GeoWorld,
     feat_bbox: ?[]const ?[4]f64,
@@ -3347,13 +3412,16 @@ fn appendCellFeatures(
             if (!tile.touches(b, near) and (!tile.touches(b, near_light) or fp.objl != 75)) continue;
         };
         const f = fp.*;
+        const ready = if (parsed) |list| list[fi] else null;
         var no_scamin_only = false;
         if (subband_min_denom > 0) {
             // A danger in safe water has no SCAMIN (S-52 PresLib 13.2.19).
-            const always = if (dangerEntry(f, fi, opts)) |e|
+            const always = if (dangerEntry(f, fi, opts.dangers)) |e|
                 e != .fixed
-            else if (portrayal) |pp|
-                fi < pp.len and pp[fi] != null and instructions.noScaleMinimum(pp[fi].?)
+            else if (ready) |p|
+                p.base.no_scale_minimum
+            else if (streamAt(portrayal, fi)) |stream|
+                instructions.noScaleMinimum(stream)
             else
                 false;
             if (effScamin(f, opts)) |sc| {
@@ -3445,22 +3513,19 @@ fn appendCellFeatures(
             continue;
         }
         const stream: ?[]const u8 = if (portrayal) |pp| (if (fi < pp.len) pp[fi] else null) else null;
-        const errored = stream != null and std.mem.startsWith(u8, stream.?, "ERROR:");
+        const errored = ready == null and stream != null and std.mem.startsWith(u8, stream.?, "ERROR:");
         if (stream) |s| {
             if (!errored) {
-                const plain: ?[]const u8 = if (portrayal_plain) |pp| (if (fi < pp.len) pp[fi] else null) else null;
-                const simplified: ?[]const u8 = if (portrayal_simplified) |pp| (if (fi < pp.len) pp[fi] else null) else null;
-                const lights: ?[]const u8 = if (portrayal_lights) |pp| (if (fi < pp.len) pp[fi] else null) else null;
-                var nat_streams = std.ArrayList(LangStream).empty;
-                for (portrayal_national) |p| {
-                    if (fi < p.streams.len) try nat_streams.append(a, .{ .lang = p.lang, .stream = p.streams[fi] });
-                }
-                const national: []const LangStream = nat_streams.items;
                 // The limit of the cell on a direction of buoyage, for the
                 // meta-bounds view alone: it has no viewing group.
                 if (f.objl == 306 and !fopts.suppress_lines and cell.needsDrawableBoundary(f))
                     try emitMaskedBoundary(a, cell.*, f, fallbackMeta(a, cell.*, f, fi, 12, fopts), z, x, y, tb, box, fopts.detail, surf);
-                try processFeatureInstr(a, cell.*, f, fi, geo, geo_world, s, plain, simplified, lights, national, z, x, y, tb, box, fopts, surf);
+                const p: *const ParsedFeature = ready orelse p: {
+                    const now = try a.create(ParsedFeature);
+                    now.* = try parseFeature(a, f, fi, .{ .base = s, .plain = streamAt(portrayal_plain, fi), .simplified = streamAt(portrayal_simplified, fi), .lights = streamAt(portrayal_lights, fi) }, portrayal_national, dangerEntry(f, fi, opts.dangers));
+                    break :p now;
+                };
+                try drawFeature(a, cell.*, f, fi, geo, geo_world, p, z, x, y, tb, box, fopts, surf);
                 continue;
             }
         }
@@ -3688,6 +3753,23 @@ test "the size of a name does not change when a bake raises its scale minimum" {
     const from_bake = textStyleFor(rule, f, .{ .class = "SEAARE", .scamin = 90000 });
     try std.testing.expectEqual(@as(f64, 12), from_chart.font_size);
     try std.testing.expectEqual(from_chart.font_size, from_bake.font_size);
+}
+
+/// For the tests: draw one feature from its instruction streams, as a tile does.
+const LangStream = struct {
+    lang: []const u8,
+    stream: ?[]const u8,
+};
+
+fn processFeatureInstr(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize, geo: ?GeoParts, geo_world: ?GeoWorld, instr: []const u8, plain: ?[]const u8, simplified: ?[]const u8, lights: ?[]const u8, national: []const LangStream, z: u8, x: u32, y: u32, tb: [4]f64, box: tile.Box, opts: CellOpts, surf: rs.Surface) !void {
+    const passes = try a.alloc(LangStreams, national.len);
+    for (national, passes) |n, *p| {
+        const streams = try a.alloc(?[]const u8, fi + 1);
+        @memset(streams, n.stream);
+        p.* = .{ .lang = n.lang, .streams = streams };
+    }
+    const parsed = try parseFeature(a, f, fi, .{ .base = instr, .plain = plain, .simplified = simplified, .lights = lights }, passes, dangerEntry(f, fi, opts.dangers));
+    try drawFeature(a, cell, f, fi, geo, geo_world, &parsed, z, x, y, tb, box, opts, surf);
 }
 
 test "processFeatureInstr routes SCAMIN point to the bucket + carries display_priority/scamin" {
