@@ -501,6 +501,87 @@ pub fn passHasWork(band: Band, minzoom: u8, maxzoom: u8, own_n: usize, carry_n: 
     return carry_n > 0 and zr.max >= minzoom and zr.max <= maxzoom;
 }
 
+/// Whether a chart is damaged so that its bake would not end: one wrong point
+/// can be on the other side of the earth, and the bake goes through each tile of
+/// the box of the data. `cover` is the box of the coverage (M_COVR), whose min is
+/// above its max when there is none.
+pub const Span = enum {
+    good,
+    /// The data goes far from the coverage, over very many tiles.
+    far_data,
+    /// More tiles than any real chart has. The coverage, or the range of a
+    /// light, is wrong too.
+    too_large,
+
+    /// The scale of a chart sets its zooms, so a real chart stays far below.
+    const max_tiles: u64 = 1 << 20;
+    /// With data far from the coverage. A damaged chart below the limits can take
+    /// more than a minute, but it ends.
+    const max_far_tiles: u64 = 1 << 16;
+
+    pub fn of(b: [4]f64, cover: [4]f64, light_bbox: ?[4]f64, light_range_m: f64, cscl: i32, minzoom: u8, maxzoom: u8) Span {
+        const n = chartTiles(b, light_bbox, light_range_m, cscl, minzoom, maxzoom);
+        if (n > max_far_tiles and isFar(b, cover)) return .far_data;
+        return if (n > max_tiles) .too_large else .good;
+    }
+
+    /// The data is further from the coverage than the size of the coverage.
+    fn isFar(b: [4]f64, cover: [4]f64) bool {
+        if (cover[0] > cover[2] or cover[1] > cover[3]) return false;
+        const lon = @max(cover[2] - cover[0], 0.05);
+        const lat = @max(cover[3] - cover[1], 0.05);
+        return b[0] < cover[0] - lon or b[1] < cover[1] - lat or b[2] > cover[2] + lon or b[3] > cover[3] + lat;
+    }
+};
+
+/// The tiles that buildTileMap goes through for one chart, from zoom `minzoom`
+/// to the deepest zoom of its band: those of the box, and those that the figures
+/// of its lights reach.
+fn chartTiles(b: [4]f64, light_bbox: ?[4]f64, light_range_m: f64, cscl: i32, minzoom: u8, maxzoom: u8) u64 {
+    const deepest = bandZooms(bandOf(cscl)).max;
+    var n: u64 = 0;
+    var z = minzoom;
+    while (z <= @min(maxzoom, deepest)) : (z += 1) {
+        n +|= tilesOf(b, z, 0);
+        if (light_bbox) |lb| n +|= tilesOf(lb, z, @ceil(scene.lightReachTiles(light_range_m, z, (lb[1] + lb[3]) * 0.5)));
+    }
+    return n;
+}
+
+fn tilesOf(b: [4]f64, z: u8, reach: f64) u64 {
+    const nw = lonLatToTile(b[0], b[3], z);
+    const se = lonLatToTile(b[2], b[1], z);
+    const side: u64 = @as(u64, 1) << @intCast(z);
+    const m = numcast.satInt(u32, reach);
+    const w = @min(@as(u64, se[0] -| nw[0]) + 1 + 2 * @as(u64, m), side);
+    const h = @min(@as(u64, se[1] -| nw[1]) + 1 + 2 * @as(u64, m), side);
+    return w * h;
+}
+
+test "Span: a wrong point, a wrong coverage, and a wrong light" {
+    const cover = [4]f64{ -76.5, 38.9, -76.4, 39.0 };
+    const none = [4]f64{ 1e9, 1e9, -1e9, -1e9 };
+    const of = struct {
+        fn of(b: [4]f64, c: [4]f64, range_m: f64) Span {
+            return .of(b, c, b, range_m, 12_000, 0, 18);
+        }
+    }.of;
+    try std.testing.expectEqual(.good, of(cover, cover, 0));
+    try std.testing.expectEqual(.good, of(cover, none, 0));
+    // A real chart can have data outside its coverage.
+    try std.testing.expectEqual(.good, of(.{ -76.7, 38.9, -76.4, 39.2 }, cover, 0));
+    // One point at the date line, and one at the pole.
+    const far = [4]f64{ -76.5, 38.9, 180, 39.0 };
+    try std.testing.expectEqual(.far_data, of(far, cover, 0));
+    try std.testing.expectEqual(.far_data, of(.{ -76.5, 38.9, 180, 90 }, cover, 0));
+    try std.testing.expectEqual(.too_large, of(.{ -76.5, 38.9, 180, 90 }, none, 0));
+    try std.testing.expectEqual(.too_large, of(.{ -76.5, 38.9, 180, 90 }, .{ -76.5, 38.9, 180, 90 }, 0));
+    try std.testing.expectEqual(.too_large, of(cover, cover, 1e30));
+    // An overview of the whole earth is a real chart.
+    const earth = [4]f64{ -180, -85, 180, 85 };
+    try std.testing.expectEqual(.good, Span.of(earth, cover, null, 0, 10_000_000, 0, 18));
+}
+
 /// Whether to cache assembled geometry for a band. The fine bands have many small
 /// cells that each span several tiles (big reuse, modest memory); the coarse bands
 /// (general/overview) have few but huge cells (little reuse, large memory), so skip
