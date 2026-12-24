@@ -964,7 +964,6 @@ fn bakeOneToFile(ctx: *BakeFileCtx, i: usize) void {
         break :blk (bakeChartBytesOpts(ctx.in_paths[i], ctx.rules_dir, ctx.opts, &names) catch |e| return noteLost(ctx.in_paths[i], e)) orelse return;
     };
     defer freeBytes(arc);
-    std.Io.Dir.cwd().writeFile(ctx.io, .{ .sub_path = ctx.out_paths[i], .data = arc }) catch return;
     // The files this cell references, beside it — a pick report resolves
     // TXTDSC by name, so a chart without them answers "see US1EEZ3A.TXT" and
     // cannot show it.
@@ -975,6 +974,9 @@ fn bakeOneToFile(ctx: *BakeFileCtx, i: usize) void {
             writeAuxFromDir(ctx.io, ctx.in_paths[i], ctx.out_paths[i], &names);
         }
     }
+    // The archive comes last: with it the chart counts as ready, and a run that
+    // was stopped before has to do this chart again.
+    zipsrc.writeWhole(ctx.io, ctx.out_paths[i], arc) catch |e| return noteLost(ctx.out_paths[i], e);
     var digest: [32]u8 = undefined;
     std.crypto.hash.sha2.Sha256.hash(arc, &digest, .{});
     const hex = std.fmt.bytesToHex(digest, .lower);

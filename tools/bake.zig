@@ -535,7 +535,7 @@ fn sheetWorker(ctx: *SheetCtx) void {
         const name = std.fmt.allocPrint(gpa, "{s}.pmtiles", .{stem}) catch continue;
         defer gpa.free(name);
         const arc_path = std.fs.path.join(gpa, &.{ chart_dir, name }) catch continue;
-        std.Io.Dir.cwd().writeFile(io, .{ .sub_path = arc_path, .data = baked.bytes }) catch |e| {
+        zipsrc.writeWhole(io, arc_path, baked.bytes) catch |e| {
             gpa.free(arc_path);
             ctx.warn("{s} not written ({s})", .{ arc_path, @errorName(e) });
             continue;
