@@ -3,12 +3,14 @@
 
 command tile57_compose_open {
     group c:Compose
-    synopsis {tile57_status tile57_compose_open(tile57_chart *const *charts, size_t n, tile57_compose **out, tile57_error *err);}
+    synopsis {tile57_status tile57_compose_open(tile57_chart *const *charts, size_t n, const char *partition_path, tile57_compose **out, tile57_error *err);}
     summary {Opens a compositor over N open charts: many charts in, one chart out.}
     description {
         The compositor builds the ownership partition from the coverage of the charts, or loads it. At each place, the chart with the largest scale that covers the ground owns it. The compositor then gives the outputs of a chart for the whole set.
 
-        The call skips a chart whose archive has no coverage. The partition file `partition.tpart` is found beside the archives. The call uses it when it matches the set of charts, and builds it again and writes it when it does not match.
+        The call skips a chart whose archive has no coverage. For a large library, the partition takes seconds to build, so a file can keep it. `partition_path` names this file, in a folder of your program. The call reads the file, and writes it when it is missing or does not match the charts. After a change of some charts, the call builds only their ground again. Give each set of charts its own path. When the call cannot read or write the file, it only takes longer.
+
+        With NULL, the call looks for a file `partition.tpart` beside the archives, which `tile57_bake_tree` leaves there. It writes that file again when it does not match, and makes no new file.
 
         The compositor borrows the charts. Each chart must stay open until `tile57_compose_close`. While the compositor serves, do not call the charts from other threads.
     }
@@ -19,7 +21,7 @@ command tile57_compose_open {
         tile57_chart *charts[1] = {NULL};
         if (tile57_chart_open("out/US5MD1MC/US5MD1MC.pmtiles", &charts[0], &err) != TILE57_OK) return 1;
         tile57_compose *c = NULL;
-        if (tile57_compose_open(charts, 1, &c, &err) == TILE57_OK) {
+        if (tile57_compose_open(charts, 1, "out/library.tpart", &c, &err) == TILE57_OK) {
             uint8_t *tile = NULL;
             size_t len = 0;
             bool owned = false;
@@ -49,10 +51,10 @@ command tile57_compose_open {
 
 command tile57_compose_rasters {
     group c:Compose
-    synopsis {tile57_status tile57_compose_rasters(tile57_raster_chart *const *charts, size_t n, tile57_compose **out, tile57_error *err);}
+    synopsis {tile57_status tile57_compose_rasters(tile57_raster_chart *const *charts, size_t n, const char *partition_path, tile57_compose **out, tile57_error *err);}
     summary {Opens a compositor over N open raster charts.}
     description {
-        The ownership is the same as for vector charts: the same scale bands, the same tie-break by date, and the same partition. The call skips a chart with a scale of 0 or with no coverage.
+        The ownership is the same as for vector charts: the same scale bands, the same tie-break by date, and the same partition. The call skips a chart with a scale of 0 or with no coverage. `partition_path` is the same as for `tile57_compose_open`, with a path of its own. With NULL, the call reads no file.
 
         The compositor gives `tile57_compose_tile` as an encoded picture, with the owning sheets on top. Each other output gives `TILE57_ERR_UNSUPPORTED`. One compositor holds one kind of chart. The compositor borrows the charts: close it before them.
     }

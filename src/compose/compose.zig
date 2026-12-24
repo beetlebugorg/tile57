@@ -1943,5 +1943,7 @@ test "worldAxisToTile keeps NaN and infinity on the grid" {
 /// nothing, so a test run that passes has no stderr output.
 fn note(comptime fmt: []const u8, args: anytype) void {
     if (builtin.is_test) return;
+    // The tests of the C API run the library as it is (build.zig).
+    if (builtin.link_libc and std.c.getenv("TILE57_QUIET") != null) return;
     std.debug.print(fmt, args);
 }

@@ -27,7 +27,7 @@ func TestComposeSingleCell(t *testing.T) {
 	}
 	defer chart.Close()
 
-	src, err := OpenComposeCharts([]*Source{chart})
+	src, err := OpenComposeCharts([]*Source{chart}, "")
 	if err != nil {
 		t.Fatalf("OpenComposeCharts: %v", err)
 	}
