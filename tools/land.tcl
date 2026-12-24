@@ -732,8 +732,28 @@ proc land::Fault {log} {
     infraFault $log
 }
 
+# The output above the failed command of a log: up to the ten lines above
+# the first "failed command:", with blank edges dropped. The test check
+# fails the land when the tests pass but a test writes on stderr, since
+# the build runner reports that as a failed command. These lines carry
+# what the test wrote, so the comment shows the finding and not only that
+# a test wrote on stderr.
+proc land::stderrNote {log} {
+    if {![file exists $log]} {return ""}
+    set f [open $log]
+    set lines [split [string trimright [read $f]] \n]
+    close $f
+    set at [lsearch -regexp $lines {^failed command: }]
+    if {$at < 0} {return ""}
+    set from [expr {$at - 10 < 0 ? 0 : $at - 10}]
+    set out [lrange $lines $from $at-1]
+    while {[llength $out] && [string trim [lindex $out 0]] eq ""} {set out [lrange $out 1 end]}
+    while {[llength $out] && [string trim [lindex $out end]] eq ""} {set out [lrange $out 0 end-1]}
+    join $out \n
+}
+
 # Runs the checks in the worktree, one line for each. Gives a list of
-# {name state seconds note}.
+# {name state seconds note detail}.
 proc land::runChecks {wt names logs} {
     variable checks
     file mkdir $logs
@@ -770,6 +790,7 @@ proc land::runChecks {wt names logs} {
         set secs [expr {[clock seconds] - $t0}]
         set state [expr {$code ? ($infra ne "" ? "infra" : "fail") : "ok"}]
         set note ""
+        set detail ""
         if {$infra ne ""} {
             set note $infra
         } elseif {$code} {
@@ -778,10 +799,14 @@ proc land::runChecks {wt names logs} {
             set lines [split [string trimright [read $f]] \n]
             close $f
             set note [string range [lindex $lines end] 0 119]
+            # The lines above the failed command go in the comment, so the
+            # author reads what a test wrote on stderr and not only that it
+            # wrote.
+            set detail [stderrNote $log]
         }
         puts [format "%-5s %-6s %4d s  %s" $state $n $secs $note]
         flush stdout
-        lappend out [list $n $state $secs $note]
+        lappend out [list $n $state $secs $note $detail]
     }
     return $out
 }
@@ -831,10 +856,15 @@ proc land::onMain {dir base names tag} {
 
 proc land::table {rows} {
     set t "| Check | State | Time |\n|---|---|---|\n"
+    set details ""
     foreach r $rows {
-        lassign $r n state secs note
+        lassign $r n state secs note detail
         append t "| $n | $state[expr {$note eq "" ? "" : ": $note"}] | $secs s |\n"
+        if {$detail ne ""} {
+            append details "\n<details><summary>$n: the lines above the failed command</summary>\n\n```\n$detail\n```\n\n</details>\n"
+        }
     }
+    append t $details
     return $t
 }
 

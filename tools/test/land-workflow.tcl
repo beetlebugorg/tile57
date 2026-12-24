@@ -24,6 +24,10 @@
 #   tclsh tools/test/land-workflow.tcl
 
 set top [file dirname [file dirname [file dirname [file normalize [info script]]]]]
+# Source the lander too, to unit-test its pure helpers; the subprocess
+# `land` below drives the workflow. -why with no file is a safe no-op.
+set argv {-why}
+source [file join $top tools land.tcl]
 set tmp [file join [expr {[info exists env(TMPDIR)] ? $env(TMPDIR) : [info exists env(TEMP)] ? $env(TEMP) : "/tmp"}] land-wf-[pid]]
 file delete -force $tmp
 file mkdir $tmp
@@ -34,6 +38,29 @@ proc check {name got want} {
 proc readFile {path} {set f [open $path]; set t [read $f]; close $f; return $t}
 proc wfile {path text} {file mkdir [file dirname $path]; set f [open $path w]; puts -nonewline $f $text; close $f}
 proc g {args} {exec git -C $::wc {*}$args 2>@1}
+
+# Unit: the lines above a failed command carry what a test wrote on
+# stderr, so the comment shows the finding (the test check fails the land
+# when the tests pass but a test writes on stderr).
+file mkdir $tmp
+wfile $tmp/u-stderr.log "note: the atlas cache missed\n\nerror: the following build command failed:\nfailed command: zig build install test\nland: the tests passed, and a test wrote on stderr\n"
+check "stderr lines above the failed command" [land::stderrNote $tmp/u-stderr.log] "note: the atlas cache missed\n\nerror: the following build command failed:"
+wfile $tmp/u-clean.log "ok\nall passed\n"
+check "no failed command: no lines" [land::stderrNote $tmp/u-clean.log] {}
+check "the table shows the stderr lines" [string match "*<details>*the lines above the failed command*note: the atlas cache missed*</details>*" [land::table [list [list test fail 9 "a test wrote on stderr" "note: the atlas cache missed"]]]] 1
+check "a four-field row is still a row" [string match "*| test | fail: why | 9 s |*" [land::table [list [list test fail 9 why]]]] 1
+# The real merged, not a stub, refuses a tip one commit behind main, with
+# the sentence that tells the author what to do.
+set ur [file join $tmp unit-repo]
+exec git init -q -b main $ur
+exec git -C $ur config user.email t@e.org
+exec git -C $ur config user.name T
+exec git -C $ur commit -q --allow-empty -m c0
+set c0 [exec git -C $ur rev-parse HEAD]
+exec git -C $ur commit -q --allow-empty -m c1
+set c1 [exec git -C $ur rev-parse HEAD]
+set land::root $ur
+check "behind main: merged refuses with the sentence" [list [catch {land::merged $ur [list [dict create ref land/behind branch land/behind commit $c0]] $c1} e] $e] [list 1 "`land/behind` is not on the newest main: put your own commits on top of it, by a rebase or a signed merge of origin/main into the branch, and push it again"]
 
 set origin [file join $tmp origin.git]
 set wc [file join $tmp wc]
