@@ -530,27 +530,70 @@ fn isDangerCode(code: []const u8) bool {
 /// own copy of the rule (DEPVAL02.lua), which runs only for a danger with no
 /// defaultClearanceDepth. An S-57 chart has no such danger. The copy differs in two
 /// points, and each makes a danger less visible: it takes the deepest depth area below
-/// the danger as its depth, and it gives no depth to a danger that is always dry
-/// (WATLEV 1 or 2), which then has no alert and leaves the display base.
+/// the danger as its depth, and it gives no depth to some dangers (see
+/// `missingClearanceDepth`).
 fn defaultClearanceDepth(code: []const u8, f: s57.Feature, least_depth: ?f64) f64 {
-    const watlev = firstListVal(attrTrim(f, s57.ATTR_WATLEV));
-    const expsou = firstListVal(attrTrim(f, s57.ATTR_EXPSOU));
+    const category = attrTrim(f, if (std.mem.eql(u8, code, "Wreck")) s57.ATTR_CATWRK else s57.ATTR_CATOBS);
+    return carefulDepth(code, .{
+        .water_level = firstListVal(attrTrim(f, s57.ATTR_WATLEV)),
+        .exposition = firstListVal(attrTrim(f, s57.ATTR_EXPSOU)),
+        .category = if (category.len == 0) null else firstListVal(category),
+    }, least_depth);
+}
+
+/// What a chart says about a danger with no depth. The numbers of the values are the
+/// same in S-57 and in S-101.
+const DangerFacts = struct {
+    /// 0 when the chart does not say it, as `exposition`
+    water_level: i64,
+    exposition: i64,
+    category: ?i64,
+};
+
+fn carefulDepth(code: []const u8, facts: DangerFacts, least_depth: ?f64) f64 {
+    const watlev = facts.water_level;
     if (least_depth) |d| {
-        if (watlev == 3 and (expsou == 1 or expsou == 3)) return d;
+        if (watlev == 3 and (facts.exposition == 1 or facts.exposition == 3)) return d;
     }
 
     if (std.mem.eql(u8, code, "Wreck")) {
-        const catwrk = attrTrim(f, s57.ATTR_CATWRK);
-        if (catwrk.len == 0) return if (watlev == 3 or watlev == 5) 0 else -15;
-        if (firstListVal(catwrk) != 1) return -15;
+        const category = facts.category orelse return if (watlev == 3 or watlev == 5) 0 else -15;
+        if (category != 1) return -15;
         // The wreck is not dangerous. In deep water it can rise 66 m from the seabed.
         const over_wreck = (least_depth orelse 0) - 66;
         return @max(20.1, @round(over_wreck * 100) / 100);
     }
 
-    const foul_area = std.mem.eql(u8, code, "Obstruction") and firstListVal(attrTrim(f, s57.ATTR_CATOBS)) == 6;
+    const foul_area = std.mem.eql(u8, code, "Obstruction") and facts.category == 6;
     if (foul_area or watlev == 3) return 0.1;
     return if (watlev == 5) 0 else -15;
+}
+
+/// The careful depth of a danger of a native S-101 chart for which the rules find none,
+/// or null when the chart or the rules have one.
+///
+/// S-101 DCEG 30.1 asks for valueOfSounding or defaultClearanceDepth. For a danger with
+/// neither, WRECKS05.lua looks for a depth only with the water level 3, 4, or 5, and
+/// OBSTRN07.lua also with none. Each other one has no depth, so it gets no isolated
+/// danger symbol and no alert, and it leaves the display base. That would hide a wreck of
+/// which the chart knows least.
+pub fn missingClearanceDepth(code: []const u8, root: CNode) ?f64 {
+    if (!isDangerCode(code)) return null;
+    if (root.simpleValue("valueOfSounding") != null or root.simpleValue("defaultClearanceDepth") != null) return null;
+    const wreck = std.mem.eql(u8, code, "Wreck");
+    if (root.simpleValue("waterLevelEffect")) |level| {
+        switch (firstListVal(level)) {
+            3, 4, 5 => return null,
+            else => {},
+        }
+    } else if (!wreck) return null;
+    const category = root.simpleValue(if (wreck) "categoryOfWreck" else "categoryOfObstruction");
+    const water = std.fmt.parseFloat(f64, root.simpleValue("surroundingDepth") orelse "") catch null;
+    return carefulDepth(code, .{
+        .water_level = firstListVal(root.simpleValue("waterLevelEffect") orelse ""),
+        .exposition = firstListVal(root.simpleValue("expositionOfSounding") orelse ""),
+        .category = if (category) |c| firstListVal(c) else null,
+    }, water);
 }
 
 // S-101 structure classes whose rule branches on feature.inTheWater (a producer-
@@ -568,7 +611,7 @@ fn listHasStr(list: []const []const u8, want: []const u8) bool {
     return false;
 }
 
-fn fmtFloat(a: std.mem.Allocator, v: f64) ![]const u8 {
+pub fn fmtFloat(a: std.mem.Allocator, v: f64) ![]const u8 {
     return std.fmt.allocPrint(a, "{d}", .{v});
 }
 

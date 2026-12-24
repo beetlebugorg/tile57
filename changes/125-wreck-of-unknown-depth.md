@@ -1,0 +1,2 @@
+<!-- area: Safety -->
+- **A wreck of which an S-101 chart knows nothing has its danger sign** (#125). When a native chart gave a wreck no depth and no water level, the rules of the IHO found no depth for it. So the wreck looked like a harmless one, and the display category Base did not show it. Now it has the careful depth that a wreck of an S-57 chart has. An obstruction or a rock above the water with no depth is in the category Base again. Bake your S-101 charts again. Charts from S-57, such as those of NOAA, did not have the fault.
