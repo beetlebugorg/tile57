@@ -52,17 +52,25 @@ pub const WaterSurface = struct {
     /// Fills `out` with the pixels of water from the point to the first cell that
     /// is no water, at most `max_px`. The first direction is `bearing`, in degrees
     /// from north, and the others follow clockwise around the whole circle.
+    ///
+    /// Two areas with one border can leave a cell between them, as the tile rounds
+    /// each area by itself. So one empty cell does not end the water. Land does.
     pub fn reach(self: *const WaterSurface, max_px: f64, bearing: f64, out: []f32) void {
         const most = std.math.clamp(max_px, 0, MAX_PX);
         for (out, 0..) |*o, i| {
             const a = std.math.degreesToRadians(bearing + 360 * @as(f64, @floatFromInt(i)) / @as(f64, @floatFromInt(out.len)));
             var r: f64 = 0;
+            var empty = false; // the cell before
             while (r < most) : (r += 1) {
                 const col: usize = @intFromFloat(@round(MAX_PX + r * @sin(a)));
                 const row: usize = @intFromFloat(@round(MAX_PX - r * @cos(a)));
                 const cell = row * SIDE + col;
-                if (!self.water.isSet(cell) or self.land.isSet(cell)) break;
+                if (self.land.isSet(cell)) break;
+                const water = self.water.isSet(cell);
+                if (empty and !water) break;
+                empty = !water;
             }
+            if (empty) r -= 1;
             o.* = @floatCast(@min(r, most));
         }
     }
@@ -166,4 +174,22 @@ test "the water ends at the land, at a hole, and at the edge of the chart" {
     s.paint(&s.land, &.{&land});
     s.reach(50, 0, &out);
     try std.testing.expectEqualSlices(f32, &.{ 0, 0, 0, 0 }, &out);
+}
+
+test "a cell between two areas with one border does not end the water" {
+    var s: WaterSurface = .{ .qx = 0, .qy = 0, .view_zoom = 14, .units_per_px = 16 };
+    const far = 100 * 16;
+    // Water to the south of 20 px north, and again from 21 px north.
+    const south = [_]rs.TilePoint{ .{ .x = -far, .y = -20 * 16 + 4 }, .{ .x = far, .y = -20 * 16 + 4 }, .{ .x = far, .y = 30 * 16 }, .{ .x = -far, .y = 30 * 16 } };
+    const north = [_]rs.TilePoint{ .{ .x = -far, .y = -far }, .{ .x = far, .y = -far }, .{ .x = far, .y = -20 * 16 - 4 }, .{ .x = -far, .y = -20 * 16 - 4 } };
+    s.paint(&s.water, &.{&south});
+    s.paint(&s.water, &.{&north});
+    var out: [2]f32 = undefined;
+    s.reach(50, 0, &out);
+    try std.testing.expectEqualSlices(f32, &.{ 50, 30 }, &out);
+    // The same cell as land is a shore.
+    const land = [_]rs.TilePoint{ .{ .x = -far, .y = -20 * 16 - 4 }, .{ .x = far, .y = -20 * 16 - 4 }, .{ .x = far, .y = -20 * 16 + 4 }, .{ .x = -far, .y = -20 * 16 + 4 } };
+    s.paint(&s.land, &.{&land});
+    s.reach(50, 0, &out);
+    try std.testing.expectEqualSlices(f32, &.{ 20, 30 }, &out);
 }
