@@ -3128,6 +3128,21 @@ pub const ViewTiles = struct {
     }
 };
 
+/// True when a view at `zoom` draws the sign `name` of the feature `fi` as far
+/// as its place goes: a sign beside the middle of its area shows only when it
+/// lies in the area (sign_fit.zig). The world is 256 px wide at zoom 0. `points`
+/// has the symbols of the feature.
+pub fn signShows(a: Allocator, cell: s57.Cell, fi: usize, points: []const instructions.Point, name: []const u8, zoom: f64) !bool {
+    const f = cell.features[fi];
+    if (f.prim != 3 or !sign_fit.isOffset(name)) return true;
+    const sym = for (points) |p| {
+        if (std.mem.eql(u8, p.symbol, name)) break p;
+    } else return true;
+    const parts = try featureParts(a, cell, null, fi, f);
+    const pivot = featureAnchor(a, cell, f, fi, parts) orelse return true;
+    return render.resolve.signFits(sign_fit.zoomFrom(parts, pivot, name, sym.rotation), zoom, 1);
+}
+
 /// The drawing of a new object (NEWOBJ) from its own symbol instruction (SYMINS),
 /// or null when it has none. It takes the place of the S-101 rule. The view and
 /// the question for the display items at a point both ask here, so they agree.

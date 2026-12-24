@@ -108,6 +108,19 @@ fn isDigit(symbol: []const u8) bool {
     return std.mem.startsWith(u8, symbol, "SOUNDS") or std.mem.startsWith(u8, symbol, "SOUNDG");
 }
 
+/// `list` with no sign that the view leaves out because it lies outside of its
+/// area at the zoom.
+fn shownSigns(a: std.mem.Allocator, cell: *const s57.Cell, fi: u32, raw: []const u8, list: []const Item, zoom: ?f64) ![]const Item {
+    const z = zoom orelse return list;
+    const points = (try tile57.formats.s101.instructions.parse(a, raw)).points;
+    var out = std.ArrayList(Item).empty;
+    for (list) |item| {
+        if (item.kind == .symbol and !try tile57.scene.signShows(a, cell.*, fi, points, item.id, z)) continue;
+        try out.append(a, item);
+    }
+    return out.items;
+}
+
 /// The items of a new object that has its own symbol instruction.
 fn newObject(a: std.mem.Allocator, p: tile57.formats.s101.instructions.Portrayal) ![]const Item {
     const vg = try std.fmt.allocPrint(a, "{d}", .{p.vg});
@@ -167,8 +180,9 @@ fn newObject(a: std.mem.Allocator, p: tile57.formats.s101.instructions.Portrayal
 
 /// The items of `hits` in drawing order. `streams` has the instruction stream
 /// of each feature of `cell`, for the settings `ctx`. `official` is the setting
-/// official_text of the mariner.
-pub fn items(it: *Interp, cell: *const s57.Cell, streams: []const ?[]const u8, hits: []const Hit, ctx: Context, official: bool) Error!Value {
+/// official_text of the mariner. `zoom` is that of the view with tiles of 256 px,
+/// or null for the signs of each scale.
+pub fn items(it: *Interp, cell: *const s57.Cell, streams: []const ?[]const u8, hits: []const Hit, ctx: Context, official: bool, zoom: ?f64) Error!Value {
     var l = List{ .a = it.alloc(), .ctx = ctx, .official = official };
     for (hits) |hit| {
         const fi = hit.feature orelse continue;
@@ -197,7 +211,9 @@ pub fn items(it: *Interp, cell: *const s57.Cell, streams: []const ?[]const u8, h
             continue;
         }
         const raw = (if (fi < streams.len) streams[fi] else null) orelse continue;
-        l.drawn(tile57.portray.items(l.a, raw) catch return error.OutOfMemory, hit, class, fi) catch return error.OutOfMemory;
+        const all = tile57.portray.items(l.a, raw) catch return error.OutOfMemory;
+        const shown = shownSigns(l.a, cell, fi, raw, all, zoom) catch return error.OutOfMemory;
+        l.drawn(shown, hit, class, fi) catch return error.OutOfMemory;
     }
     // The sort is stable: equal keys keep the order of the features.
     std.mem.sort(Row, l.rows.items, {}, Row.before);

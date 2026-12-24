@@ -45,6 +45,12 @@ pub const offsets = [_]Offset{
     .{ .name = "TSSCRS51", .x = -13.04, .y = 10.99 },
 };
 
+/// True for a sign that stands beside its pivot.
+pub fn isOffset(name: []const u8) bool {
+    for (offsets) |o| if (std.mem.eql(u8, o.name, name)) return true;
+    return false;
+}
+
 /// The view zoom from which the sign `name` lies in the area `rings` when its
 /// pivot is at `pivot`, with north up and signs of the normal size. The world is
 /// 256 px wide at zoom 0. 0 when the sign has no offset, or no edge is in its way.
