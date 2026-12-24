@@ -291,9 +291,10 @@ fn dupeProps(a: std.mem.Allocator, props: []const mvt.Prop) ![]const mvt.Prop {
 /// (overscaleGate), 0 for none.
 const ExtraFill = struct { ci: u32, region: []const []const geometry.plane.Pt, deep: bool, oscl: i64 = 0 };
 
-/// How far away a finer chart may be, in tiles, to be on the same display. A tile
-/// is at least 256 pixels wide on a display.
-const DISPLAY_TILES: f64 = 8;
+/// How far away a finer chart may be, in tiles, to be on the same display. A view
+/// draws a tile at least 181 pixels wide, so this is a display of 4,000 pixels.
+/// More is the safe side: too few lines end in open water, on one chart.
+const DISPLAY_TILES: f64 = 24;
 
 /// The X2 gate denominator (band.overscaleGateDenom) of the overscale pattern on
 /// the ground of cell `ci` in this tile, or 0 when the tile needs no pattern.
@@ -327,7 +328,9 @@ fn overscaleGate(part: *const geometry.partition.Partition, map: *const geometry
         // count as one scale (S-52 Ed 6.1.1 §3.1.7). The clause gives no number:
         // here the difference is small below 2 times.
         if (band.bandOf(other) == band.bandOf(cscl) and @as(i64, other) * 2 > cscl) continue;
-        if (bb[0] < se[0] and bb[2] > nw[0] and bb[1] < nw[1] and bb[3] > se[1]) return oscl;
+        if (bb[1] >= nw[1] or bb[3] <= se[1]) continue;
+        // A display over 180 degrees goes past the end of the map, on each side.
+        for ([_]f64{ -360, 0, 360 }) |turn| if (bb[0] + turn < se[0] and bb[2] + turn > nw[0]) return oscl;
     }
     return 0;
 }
@@ -1697,15 +1700,10 @@ test "a composed tile has the overscale pattern on the coarser ground near a fin
     const a = arena.allocator();
 
     // The west half of tile (2355, 3131) is a harbor chart of 1:12,000. A chart of
-    // 1:45,000 has the ground from there to 30 tiles east. At zoom 13 a display
+    // 1:45,000 has the ground from there to 50 tiles east. At zoom 13 a display
     // goes to 1:13,000 here, so the coarse chart gets to more than twice its scale.
     const z: u8 = 13;
-    const tx: u32 = 2355;
     const ty: u32 = 3131;
-    const tb = tile.tileBoundsLonLat(z, tx, ty);
-    const far = tile.tileBoundsLonLat(z, tx + 30, ty);
-    const mid_lon = (tb[0] + tb[2]) / 2;
-    const pad = (tb[3] - tb[1]) * 0.25;
 
     const pt = [_]mvt.Point{.{ .x = 3000, .y = 2000 }};
     const west_pt = [_]mvt.Point{.{ .x = 1000, .y = 2000 }};
@@ -1713,22 +1711,34 @@ test "a composed tile has the overscale pattern on the coarser ground near a fin
     const coarse_feat = [_]mvt.Feature{.{ .geom_type = .point, .parts = &.{&pt}, .properties = &props }};
     const fine_feat = [_]mvt.Feature{.{ .geom_type = .point, .parts = &.{&west_pt}, .properties = &props }};
 
-    const Case = struct { dx: u32, scales: [2]i32, pattern: bool };
+    const Case = struct { tx: u32 = 2355, dx: u32, scales: [2]i32, pattern: bool };
     for ([_]Case{
         // The tile with both charts, and a tile of the coarse chart 3 tiles away:
         // both are on one display.
         .{ .dx = 0, .scales = .{ 12_000, 45_000 }, .pattern = true },
         .{ .dx = 3, .scales = .{ 12_000, 45_000 }, .pattern = true },
+        // A display of 3,840 pixels, with tiles of 181 pixels.
+        .{ .dx = 21, .scales = .{ 12_000, 45_000 }, .pattern = true },
+        // The harbor is at the east end of the map, and the coarse chart goes on
+        // past 180 degrees, at the west end.
+        .{ .tx = 8191, .dx = 2, .scales = .{ 12_000, 45_000 }, .pattern = true },
         // Too far away for one display.
-        .{ .dx = 20, .scales = .{ 12_000, 45_000 }, .pattern = false },
+        .{ .dx = 40, .scales = .{ 12_000, 45_000 }, .pattern = false },
         // No chart is coarser than the other one.
         .{ .dx = 0, .scales = .{ 45_000, 45_000 }, .pattern = false },
         // One purpose, and a small difference in scale.
         .{ .dx = 0, .scales = .{ 40_000, 45_000 }, .pattern = false },
     }) |c| {
+        const tx = c.tx;
+        const cx = (tx + c.dx) % 8192;
+        const tb = tile.tileBoundsLonLat(z, tx, ty);
+        const mid_lon = (tb[0] + tb[2]) / 2;
+        const pad = (tb[3] - tb[1]) * 0.25;
+        const west_lon = if (cx < tx) -180 else mid_lon;
+        const east_lon = tile.tileBoundsLonLat(z, if (cx < tx) 10 else tx + 50, ty)[2];
         const arc_f = try testArchiveBytes(gpa, z, tx, ty, &fine_feat);
         defer gpa.free(arc_f);
-        const arc_c = try testArchiveBytes(gpa, z, tx + c.dx, ty, &coarse_feat);
+        const arc_c = try testArchiveBytes(gpa, z, cx, ty, &coarse_feat);
         defer gpa.free(arc_c);
         var rd_f = try pmtiles.Reader.init(gpa, arc_f);
         defer rd_f.deinit();
@@ -1747,8 +1757,8 @@ test "a composed tile has the overscale pattern on the coarser ground near a fin
                 .name = "COARSE",
                 .date = "20240101",
                 .cscl = c.scales[1],
-                .coverage = try testCovRect(a, mid_lon, tb[1] - pad, far[2], tb[3] + pad),
-                .bounds = .{ mid_lon, tb[1] - pad, far[2], tb[3] + pad },
+                .coverage = try testCovRect(a, west_lon, tb[1] - pad, east_lon, tb[3] + pad),
+                .bounds = .{ west_lon, tb[1] - pad, east_lon, tb[3] + pad },
             },
         };
         const cells = try toPlaneCells(a, &loaded);
@@ -1756,7 +1766,7 @@ test "a composed tile has the overscale pattern on the coarser ground near a fin
         var part = try geometry.partition.build(gpa, cells);
         defer part.deinit();
 
-        const res = try composeTile(gpa, &part, &readers, z, tx + c.dx, ty, false);
+        const res = try composeTile(gpa, &part, &readers, z, cx, ty, false);
         const bytes = res.tile orelse return error.NothingComposed;
         defer gpa.free(bytes);
         var found: usize = 0;
