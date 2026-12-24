@@ -614,7 +614,13 @@ fn buildCellBackend(files: source.Files, dir: []const u8) !CellBackend {
     // instead of re-assembling + re-projecting + re-processing every feature per tile.
     if (scene.buildGeoCache(pa.allocator(), gpa, &cb.cell)) |g| {
         cb.geo = g;
-        cb.geo_world = scene.buildGeoWorld(pa.allocator(), g) catch null;
+        var ranks: ?scene.PointRanks = scene.buildPointRanks(gpa, gpa, &cb.cell) catch null;
+        defer if (ranks) |*r| r.deinit(gpa);
+        const point_ranks: ?*const scene.PointRanks = if (ranks) |*r| r else null;
+        cb.geo_world = scene.buildGeoWorld(pa.allocator(), g, point_ranks) catch null;
+        // The drawn lines keep the same points as the areas, as in a bake.
+        cb.cell.drawn_boundary = scene.buildDrawnBoundary(pa.allocator(), gpa, &cb.cell, point_ranks) catch null;
+        cb.cell.safety_runs = scene.buildSafetyRuns(pa.allocator(), &cb.cell, point_ranks) catch null;
         cb.feat_bbox = scene.buildFeatBBox(pa.allocator(), gpa, &cb.cell, g) catch null;
     } else |_| {}
     return cb;
@@ -4498,7 +4504,10 @@ const BakeWork = struct {
             // coords are tile-invariant, so compute them ONCE per cell here and let the
             // per-tile path reduce to worldToTile (multiply + round). Without this the
             // per-tile loop falls back to the full transcendental projection.
-            if (geo) |g| geo_world = scene.buildGeoWorld(p.allocator(), g) catch null;
+            var ranks: ?scene.PointRanks = scene.buildPointRanks(gpa, gpa, &cell) catch null;
+            defer if (ranks) |*r| r.deinit(gpa);
+            const point_ranks: ?*const scene.PointRanks = if (ranks) |*r| r else null;
+            if (geo) |g| geo_world = scene.buildGeoWorld(p.allocator(), g, point_ranks) catch null;
             // Per-feature lon/lat bbox — the per-tile spatial cull in appendCellFeatures.
             // Without it every feature in the cell is walked (and its portrayal parsed)
             // for every tile, even the ones it lies nowhere near.
@@ -4512,8 +4521,8 @@ const BakeWork = struct {
             // the per-tile stroke reprojects with a linear map instead of the transcendental
             // projection on every tile the area spans — the last per-tile projection hotspot
             // on Inland-ENC river cells (long shared coast boundaries).
-            cell.drawn_boundary = scene.buildDrawnBoundary(p.allocator(), gpa, &cell) catch null;
-            cell.safety_runs = scene.buildSafetyRuns(p.allocator(), &cell) catch null;
+            cell.drawn_boundary = scene.buildDrawnBoundary(p.allocator(), gpa, &cell, point_ranks) catch null;
+            cell.safety_runs = scene.buildSafetyRuns(p.allocator(), &cell, point_ranks) catch null;
             parsed = scene.buildParsed(p.allocator(), &cell, portrayal, portrayal_plain, portrayal_simplified, portrayal_lights, portrayal_national, dangers) catch null;
             cell.low_accuracy = scene.buildLowAccuracy(p.allocator(), &cell) catch null;
         }

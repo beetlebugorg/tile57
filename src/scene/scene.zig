@@ -1781,7 +1781,7 @@ pub fn buildLabelCache(a: Allocator, scratch: Allocator, cell: *const s57.Cell, 
 /// routes through drawableLineParts — ANY prim whose `needsDrawableBoundary` holds, not
 /// areas only: a LINE (prim 2) with MASK/USAG edge flags takes the same drawn-subset path
 /// and was the bulk of the uncached per-tile projection on Inland-ENC cells.
-pub fn buildDrawnBoundary(a: Allocator, scratch: Allocator, cell: *const s57.Cell) ![]?s57.DrawnBoundary {
+pub fn buildDrawnBoundary(a: Allocator, scratch: Allocator, cell: *const s57.Cell, ranks: ?*const PointRanks) ![]?s57.DrawnBoundary {
     const out = try a.alloc(?s57.DrawnBoundary, cell.features.len);
     @memset(out, null);
     var tmp = std.heap.ArenaAllocator.init(scratch);
@@ -1791,7 +1791,7 @@ pub fn buildDrawnBoundary(a: Allocator, scratch: Allocator, cell: *const s57.Cel
         defer _ = tmp.reset(.retain_capacity);
         const parts = copyParts(a, cell.drawableLineParts(tmp.allocator(), f) catch continue) catch continue;
         const world = a.alloc(WPart, parts.len) catch continue;
-        for (parts, world) |part, *w| w.* = try makeWorldPart(a, part);
+        for (parts, world) |part, *w| w.* = try makeWorldPart(a, part, ranks);
         out[i] = .{ .parts = parts, .world = world };
     }
     return out;
@@ -1817,7 +1817,96 @@ fn misses(w: WPart, z: u8, x: u32, y: u32, box: tile.Box) bool {
     return hi.x < box.min or lo.x > box.max or hi.y < box.min or lo.y > box.max;
 }
 
-fn makeWorldPart(a: Allocator, part: []const s57.LonLat) !WPart {
+/// The rank of each point on an edge of a chart (tile.edgeRanks), by its place.
+pub const PointRanks = std.AutoHashMapUnmanaged(u64, u8);
+
+/// The ranks for all edges of the cell. Edges that go on from one to the next, with
+/// no third edge at the node between them, are one line: each area on one of them
+/// has the other one too. A place in two lines has the rank that keeps it longer.
+pub fn buildPointRanks(a: Allocator, scratch: Allocator, cell: *const s57.Cell) !PointRanks {
+    var out: PointRanks = .empty;
+    errdefer out.deinit(a);
+    var arena = std.heap.ArenaAllocator.init(scratch);
+    defer arena.deinit();
+    const s = arena.allocator();
+
+    // The edges at each node. A third one makes it the end of a line.
+    const Node = struct { edges: [2]u32, count: u32 };
+    var nodes = std.AutoHashMap(u64, Node).init(s);
+    var tmp = std.heap.ArenaAllocator.init(scratch);
+    defer tmp.deinit();
+    const EdgeEnds = struct { id: u32, ends: [2]u64, done: bool = false };
+    var edges = std.ArrayList(EdgeEnds).empty;
+    for (cell.vectors) |v| {
+        if (v.rcnm != s57.RCNM_VE or cell.edges.get(v.rcid) == null) continue;
+        defer _ = tmp.reset(.retain_capacity);
+        const pts = try cell.edgeCoordsRaw(tmp.allocator(), v.rcid, 1);
+        if (pts.len < 2) continue;
+        const ends = [2]u64{ placeKey(pts[0]), placeKey(pts[pts.len - 1]) };
+        const n: u32 = @intCast(edges.items.len);
+        try edges.append(s, .{ .id = v.rcid, .ends = ends });
+        for (ends) |e| {
+            const slot = try nodes.getOrPut(e);
+            if (!slot.found_existing) slot.value_ptr.* = .{ .edges = .{ n, n }, .count = 0 };
+            if (slot.value_ptr.count < 2) slot.value_ptr.edges[slot.value_ptr.count] = n;
+            slot.value_ptr.count += 1;
+        }
+    }
+
+    for (edges.items, 0..) |*first, n| {
+        if (first.done) continue;
+        defer _ = tmp.reset(.retain_capacity);
+        const t = tmp.allocator();
+        // Go back to where the line begins, or around a closed one.
+        var at: u32 = @intCast(n);
+        var from = first.ends[0];
+        while (nodes.get(from)) |node| {
+            if (node.count != 2) break;
+            const next = if (node.edges[0] == at) node.edges[1] else node.edges[0];
+            if (next == at or next == n) break;
+            const e = edges.items[next];
+            if (e.done) break;
+            from = if (e.ends[1] == from) e.ends[0] else e.ends[1];
+            at = next;
+        }
+        var line = std.ArrayList(s57.LonLat).empty;
+        while (true) {
+            const e = &edges.items[at];
+            e.done = true;
+            const forward = e.ends[0] == from;
+            const pts = try cell.edgeCoordsRaw(t, e.id, if (forward) 1 else 2);
+            try line.appendSlice(t, if (line.items.len == 0) pts else pts[1..]);
+            from = if (forward) e.ends[1] else e.ends[0];
+            const node = nodes.get(from) orelse break;
+            if (node.count != 2) break;
+            const next = if (node.edges[0] == at) node.edges[1] else node.edges[0];
+            if (edges.items[next].done) break;
+            at = next;
+        }
+        const world = try t.alloc([2]f64, line.items.len);
+        for (line.items, world) |p, *w| w.* = tile.lonLatToWorld(p.lon(), p.lat());
+        const ranks = try t.alloc(u8, world.len);
+        try tile.edgeRanks(t, world, ranks);
+        for (line.items, ranks) |p, rank| {
+            const slot = try out.getOrPut(a, placeKey(p));
+            slot.value_ptr.* = if (slot.found_existing) @min(slot.value_ptr.*, rank) else rank;
+        }
+    }
+    return out;
+}
+
+fn placeKey(p: s57.LonLat) u64 {
+    return @as(u64, @as(u32, @bitCast(p.lon_e7))) << 32 | @as(u32, @bitCast(p.lat_e7));
+}
+
+/// `part` in world coords, with the rank of each point. A closed line with ranks
+/// begins at the point that stays longest: its first and its last point are one
+/// place, and a tile without it would open the line.
+fn makeWorldPart(a: Allocator, part: []const s57.LonLat, ranks: ?*const PointRanks) !WPart {
+    const kept: []u8 = if (ranks != null) try a.alloc(u8, part.len) else &.{};
+    if (ranks) |r| for (part, kept) |p, *k| {
+        k.* = r.get(placeKey(p)) orelse tile.RANK_ALWAYS;
+    };
     const wp = try a.alloc([2]f64, part.len);
     var wbb = [4]f64{ 1e9, 1e9, -1e9, -1e9 };
     for (part, wp) |pt, *w| {
@@ -1827,16 +1916,55 @@ fn makeWorldPart(a: Allocator, part: []const s57.LonLat) !WPart {
         wbb[2] = @max(wbb[2], w[0]);
         wbb[3] = @max(wbb[3], w[1]);
     }
-    return .{ .pts = wp, .bbox = geomBounds(part), .wbbox = wbb, .boxes = try tile.worldBoxes(a, wp) };
+    if (kept.len > 1) {
+        const end = part.len - 1;
+        if (placeKey(part[0]) != placeKey(part[end])) {
+            // A line can begin in the middle of one with ranks, and keeps its ends.
+            kept[0] = tile.RANK_ALWAYS;
+            kept[end] = tile.RANK_ALWAYS;
+        } else {
+            const first = std.mem.indexOfMin(u8, kept[0..end]);
+            if (kept[first] < kept[0]) {
+                std.mem.rotate([2]f64, wp[0..end], first);
+                std.mem.rotate(u8, kept[0..end], first);
+                wp[end] = wp[0];
+                kept[end] = kept[0];
+            }
+        }
+    }
+    return .{ .pts = wp, .bbox = geomBounds(part), .wbbox = wbb, .boxes = try tile.worldBoxes(a, wp), .ranks = kept };
 }
 
 /// The points of a part for the clip at the box of a tile. With a cut at a
-/// finer chart before the clip (clipRunsOutsideCover), it has each point.
-fn projectPart(a: Allocator, w: WPart, z: u8, x: u32, y: u32, box: tile.Box, each_point: bool) ![]mvt.Point {
-    if (!each_point) return tile.worldToTiles(a, w.pts, w.boxes, z, x, y, tile.EXTENT, box);
+/// finer chart before the clip (clipRunsOutsideCover), it has each point that the
+/// detail keeps, also outside the box.
+fn projectPart(a: Allocator, w: WPart, z: u8, x: u32, y: u32, box: tile.Box, detail: tile.Detail, each_point: bool) ![]mvt.Point {
+    const keep: ?tile.Keep = .init(w.ranks, z, detail);
+    if (!each_point) return tile.worldToTiles(a, w.pts, w.boxes, keep, z, x, y, tile.EXTENT, box);
     const proj = try a.alloc(mvt.Point, w.pts.len);
-    tile.Projector.init(z, x, y, tile.EXTENT).all(w.pts, proj);
-    return proj;
+    const to = tile.Projector.init(z, x, y, tile.EXTENT);
+    const k = keep orelse {
+        to.all(w.pts, proj);
+        return proj;
+    };
+    var n: usize = 0;
+    for (w.pts, k.ranks) |p, rank| if (rank <= k.most) {
+        proj[n] = to.one(p);
+        n += 1;
+    };
+    return proj[0..n];
+}
+
+/// The ring of one part of an area in a tile, for a part with ranks. A ring that
+/// the ranks make too small for an area comes with each of its points.
+fn clipWorldPoly(a: Allocator, w: WPart, proj: []const mvt.Point, z: u8, x: u32, y: u32, box: tile.Box, detail: tile.Detail) ![]const mvt.Point {
+    var ring = try tile.dedupCollinear(a, try tile.clipPolygon(a, proj, box));
+    if (ring.len < 3) ring = try tile.dedupCollinear(a, try tile.clipPolygon(a, try tile.worldToTiles(a, w.pts, w.boxes, null, z, x, y, tile.EXTENT, box), box));
+    return if (ring.len >= 3 and tile.ringVisible(ring, detail)) ring else &.{};
+}
+
+fn hasRanks(w: ?WPart) bool {
+    return if (w) |p| p.ranks.len > 0 else false;
 }
 
 /// The cached world coords of part `pi` of feature `fi`, whose lon/lat points
@@ -1854,14 +1982,14 @@ fn worldPart(geo_world: ?GeoWorld, fi: usize, pi: usize, gp: []const s57.LonLat)
 /// assembled geo cache, so [fi][part] lines up with GeoParts.
 pub const GeoWorld = []const ?[]WPart;
 
-pub fn buildGeoWorld(a: Allocator, geo: GeoParts) !GeoWorld {
+pub fn buildGeoWorld(a: Allocator, geo: GeoParts, ranks: ?*const PointRanks) !GeoWorld {
     const out = try a.alloc(?[]WPart, geo.len);
     for (geo, 0..) |maybe_parts, i| {
         out[i] = null;
         const parts = maybe_parts orelse continue;
         const wparts = a.alloc(WPart, parts.len) catch continue;
         for (parts, 0..) |part, pi| {
-            wparts[pi] = try makeWorldPart(a, part);
+            wparts[pi] = try makeWorldPart(a, part, ranks);
         }
         out[i] = wparts;
     }
@@ -1939,6 +2067,151 @@ fn worldLen(a: s57.LonLat, b: s57.LonLat) f64 {
     const wa = tile.lonLatToWorld(a.lon(), a.lat());
     const wb = tile.lonLatToWorld(b.lon(), b.lat());
     return std.math.hypot(wb[0] - wa[0], wb[1] - wa[1]);
+}
+
+/// A winding line from south to north, for the tests of the ranks.
+fn windingLine(comptime n: usize) [n]s57.write.Point {
+    var out: [n]s57.write.Point = undefined;
+    for (&out, 0..) |*p, i| {
+        const t: f64 = @floatFromInt(i);
+        p.* = .{ .lon = -76.47 + 0.004 * @sin(t * 0.05) + 0.0006 * @sin(t * 0.9) + 0.0001 * @sin(t * 2.3), .lat = 38.90 + 0.0002 * t };
+    }
+    return out;
+}
+
+fn lonLat(p: s57.write.Point) s57.LonLat {
+    return .{ .lon_e7 = @intFromFloat(@round(p.lon * 1e7)), .lat_e7 = @intFromFloat(@round(p.lat * 1e7)) };
+}
+
+test "two areas on one line keep the same points of it in each tile" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const n = 400;
+    const shared = windingLine(n);
+    var b = try s57.write.Builder.init(std.testing.allocator, .{ .dsnm = "TEST01.000", .params = .{ .cscl = 12000 } });
+    defer b.deinit();
+    // One area is west of the line, and the other one is east. Their rings begin
+    // at the two ends of the line.
+    var west: [n + 3]s57.write.Point = undefined;
+    @memcpy(west[0..n], &shared);
+    west[n] = .{ .lon = -76.55, .lat = shared[n - 1].lat };
+    west[n + 1] = .{ .lon = -76.55, .lat = shared[0].lat };
+    west[n + 2] = shared[0];
+    var east: [n + 3]s57.write.Point = undefined;
+    @memcpy(east[0..n], &shared);
+    std.mem.reverse(s57.write.Point, east[0..n]);
+    east[n] = .{ .lon = -76.40, .lat = shared[0].lat };
+    east[n + 1] = .{ .lon = -76.40, .lat = shared[n - 1].lat };
+    east[n + 2] = east[0];
+    for ([_][]const s57.write.Point{ &west, &east }) |ring| _ = try b.area(try b.objectCode("DEPARE"), &.{ring}, &.{});
+    var cell = try s57.parseCell(std.testing.allocator, try s57.write.writeCell(a, b.cell(), null));
+    defer cell.deinit();
+
+    const ranks = try buildPointRanks(a, std.testing.allocator, &cell);
+    const box = tile.Box.default(tile.EXTENT, 64);
+    var tiles_seen: usize = 0;
+    var fewer = false;
+    for (9..17) |zoom| {
+        const z: u8 = @intCast(zoom);
+        const first = tile.tileAt(-76.4751, shared[n - 1].lat, z);
+        const last = tile.tileAt(-76.4649, shared[0].lat, z);
+        for ([_]tile.Detail{ .native, .fill_down }) |detail| for (first.x..last.x + 1) |x| for (first.y..last.y + 1) |y| {
+            var on_line: [2]std.AutoHashMapUnmanaged(mvt.Point, void) = .{ .empty, .empty };
+            var all: std.AutoHashMapUnmanaged(mvt.Point, void) = .empty;
+            const to = tile.Projector.init(z, @intCast(x), @intCast(y), tile.EXTENT);
+            for (shared) |p| try all.put(a, to.one(tile.lonLatToWorld(lonLat(p).lon(), lonLat(p).lat())), {});
+            for (cell.features, &on_line) |f, *set| {
+                const parts = try cell.areaGeometryParts(a, f);
+                const w = try makeWorldPart(a, parts[0], &ranks);
+                const proj = try projectPart(a, w, z, @intCast(x), @intCast(y), box, detail, false);
+                for (try clipWorldPoly(a, w, proj, z, @intCast(x), @intCast(y), box, detail)) |q| {
+                    if (q.x > box.min and q.y > box.min and q.x < box.max and q.y < box.max and all.contains(q)) try set.put(a, q, {});
+                }
+            }
+            errdefer std.debug.print("z{d}/{d}/{d}: {d} and {d} points of {d}\n", .{ z, x, y, on_line[0].count(), on_line[1].count(), all.count() });
+            try std.testing.expectEqual(on_line[0].count(), on_line[1].count());
+            var it = on_line[0].keyIterator();
+            while (it.next()) |q| try std.testing.expect(on_line[1].contains(q.*));
+            if (on_line[0].count() > 2) tiles_seen += 1;
+            if (z == 12 and on_line[0].count() > 2 and on_line[0].count() < n / 4) fewer = true;
+        };
+    }
+    try std.testing.expect(tiles_seen > 20 and fewer);
+}
+
+test "a closed line in two edges stays closed" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // An island with a wavy coast. The coast begins at the start of the first edge,
+    // and the ranks at its end.
+    const n = 300;
+    var pts: [n + 1]s57.write.Point = undefined;
+    for (&pts, 0..) |*p, i| {
+        const t = -@as(f64, @floatFromInt(i % n)) / n * 2 * std.math.pi;
+        const r = 0.02 + 0.0015 * @sin(t * 7) + 0.0004 * @sin(t * 31);
+        p.* = .{ .lon = -76.4 + r * @cos(t + 0.35), .lat = 38.9 + r * @sin(t + 0.35) };
+    }
+    var b = try s57.write.Builder.init(std.testing.allocator, .{ .dsnm = "TEST01.000", .params = .{ .cscl = 12000 } });
+    defer b.deinit();
+    const v0 = try b.node(s57.RCNM_VC, pts[0]);
+    const v1 = try b.node(s57.RCNM_VC, pts[140]);
+    const e0 = try b.edge(v0, v1, pts[1..140]);
+    const e1 = try b.edge(v1, v0, pts[141..n]);
+    _ = try b.feature(try b.objectCode("LNDARE"), 3, &.{
+        .{ .name = .{ .rcnm = s57.RCNM_VE, .rcid = e0 }, .ornt = 1, .usag = 1, .mask = 255 },
+        .{ .name = .{ .rcnm = s57.RCNM_VE, .rcid = e1 }, .ornt = 1, .usag = 1, .mask = 255 },
+    }, &.{});
+    var cell = try s57.parseCell(std.testing.allocator, try s57.write.writeCell(a, b.cell(), null));
+    defer cell.deinit();
+    const ranks = try buildPointRanks(a, std.testing.allocator, &cell);
+    const parts = try cell.areaGeometryParts(a, cell.features[0]);
+    try std.testing.expectEqual(1, parts.len);
+    // The case has its point: the place where the coast begins does not stay.
+    try std.testing.expect(ranks.get(placeKey(parts[0][0])).? > tile.RANK_ALWAYS);
+    const coast = try makeWorldPart(a, parts[0], &ranks);
+    try std.testing.expectEqual(parts[0].len, coast.pts.len);
+    for (0..17) |zoom| {
+        const z: u8 = @intCast(zoom);
+        const t = tile.tileAt(-76.4, 38.9, z);
+        for ([_]tile.Detail{ .native, .fill_down }) |detail| for ([_]bool{ false, true }) |each_point| {
+            const proj = try projectPart(a, coast, z, t.x, t.y, tile.Box.default(tile.EXTENT, 64), detail, each_point);
+            errdefer std.debug.print("z{d}: {d} points\n", .{ z, proj.len });
+            try std.testing.expect(proj.len >= 2);
+            try std.testing.expectEqual(proj[0], proj[proj.len - 1]);
+        };
+    }
+}
+
+test "a line in two edges has the ranks of the whole line" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const line = windingLine(200);
+    var of: [3]PointRanks = undefined;
+    // Whole, in two edges, and in two edges with a third one at the place between.
+    for (&of, 0..) |*o, i| {
+        var b = try s57.write.Builder.init(std.testing.allocator, .{ .dsnm = "TEST01.000", .params = .{ .cscl = 12000 } });
+        defer b.deinit();
+        const coast = try b.objectCode("COALNE");
+        if (i == 0) {
+            _ = try b.line(coast, &line, &.{});
+        } else {
+            _ = try b.line(coast, line[70..], &.{});
+            _ = try b.line(coast, line[0..71], &.{});
+        }
+        if (i == 2) _ = try b.line(coast, &.{ line[70], .{ .lon = -76.6, .lat = 38.9 } }, &.{});
+        var cell = try s57.parseCell(std.testing.allocator, try s57.write.writeCell(a, b.cell(), null));
+        defer cell.deinit();
+        o.* = try buildPointRanks(a, std.testing.allocator, &cell);
+    }
+    try std.testing.expectEqual(line.len, of[0].count());
+    var it = of[0].iterator();
+    while (it.next()) |e| try std.testing.expectEqual(e.value_ptr.*, of[1].get(e.key_ptr.*).?);
+    const middle = placeKey(lonLat(line[70]));
+    try std.testing.expect(of[0].get(middle).? > tile.RANK_ALWAYS);
+    try std.testing.expectEqual(tile.RANK_ALWAYS, of[2].get(middle).?);
 }
 
 test "lineMiddle: half the length of the line, not its middle vertex" {
@@ -2515,26 +2788,29 @@ fn processFeatureParsed(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize,
     } else a;
 
     var projected = std.ArrayList([]mvt.Point).empty;
+    var worlds = std.ArrayList(?WPart).empty; // of each line in `projected`
     var any_overlap = false;
     for (geo_parts, 0..) |gp, pi| {
         if (gp.len < 2) continue;
         if (worldPart(geo_world, fi, pi, gp)) |w| {
             if (overlaps(w.bbox, tb)) any_overlap = true;
             if (misses(w, z, x, y, box)) continue;
-            try projected.append(la, try projectPart(la, w, z, x, y, box, opts.cover_clip != null));
+            try projected.append(la, try projectPart(la, w, z, x, y, box, opts.detail, opts.cover_clip != null));
+            try worlds.append(la, w);
         } else {
             if (overlaps(geomBounds(gp), tb)) any_overlap = true;
             const proj = try la.alloc(mvt.Point, gp.len);
             for (gp, 0..) |p2, i| proj[i] = tile.project(p2.lon(), p2.lat(), z, x, y, tile.EXTENT);
             try projected.append(la, proj);
+            try worlds.append(la, null);
         }
     }
     if (!any_overlap or projected.items.len == 0) return;
 
     if (f.prim == 3) {
         var rings = std.ArrayList([]const mvt.Point).empty;
-        for (projected.items) |proj| {
-            const ring = try clipSimplifyPoly(la, proj, box, opts.detail);
+        for (projected.items, worlds.items) |proj, world| {
+            const ring = if (hasRanks(world)) try clipWorldPoly(la, world.?, proj, z, x, y, box, opts.detail) else try clipSimplifyPoly(la, proj, box, opts.detail);
             if (ring.len >= 3) try rings.append(la, ring);
         }
         // Best-available: cut this cell's fill where a finer cell covers the ground.
@@ -2564,6 +2840,7 @@ fn processFeatureParsed(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize,
 
     var stroke_geo: []const []s57.LonLat = geo_parts;
     var stroke_proj: []const []const mvt.Point = projected.items;
+    var stroke_detail = if (hasRanks(worlds.items[0])) opts.detail.ranked() else opts.detail;
     if (!opts.suppress_lines and p.lines.len > 0 and cell.needsDrawableBoundary(f)) {
         var stroke_storage = std.ArrayList([]mvt.Point).empty;
         // The baker's per-cell drawn-boundary cache: the drawableLineParts subset plus each
@@ -2574,11 +2851,13 @@ fn processFeatureParsed(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize,
         const cached: ?s57.DrawnBoundary = if (cell.drawn_boundary) |db| (if (fi < db.len) db[fi] else null) else null;
         const dparts: []const []s57.LonLat = if (cached) |c| c.parts else (cell.drawableLineParts(la, f) catch &[_][]s57.LonLat{});
         stroke_geo = dparts;
+        stroke_detail = opts.detail;
         for (dparts, 0..) |dp, pi| {
             if (dp.len < 2) continue;
             const world: ?WPart = if (cached) |c| c.world[pi] else null;
             if (!overlaps(if (world) |w| w.bbox else geomBounds(dp), tb)) continue;
-            const proj = if (world) |w| try projectPart(la, w, z, x, y, box, opts.cover_clip != null) else w: {
+            if (hasRanks(world)) stroke_detail = opts.detail.ranked();
+            const proj = if (world) |w| try projectPart(la, w, z, x, y, box, opts.detail, opts.cover_clip != null) else w: {
                 const pts2 = try la.alloc(mvt.Point, dp.len);
                 for (dp, pts2) |p2, *q| q.* = tile.project(p2.lon(), p2.lat(), z, x, y, tile.EXTENT);
                 break :w pts2;
@@ -2623,7 +2902,7 @@ fn processFeatureParsed(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize,
         }
         var dash = rs.Dash.named(ln.style);
         if (dash == .solid and force_dash) dash = .dashed;
-        try linestyle.drawPlainLine(la, stroke_proj, ln.color, ln.width, dash, box, opts.detail, &lmeta, valdco, surf);
+        try linestyle.drawPlainLine(la, stroke_proj, ln.color, ln.width, dash, box, stroke_detail, &lmeta, valdco, surf);
     };
     // Once for the feature: the edges are the same in the two boundary passes.
     if (!opts.suppress_lines and bnd != 0) try emitSafetyEdges(la, cell, fi, fmeta, z, x, y, tb, box, opts, surf);
@@ -2747,7 +3026,7 @@ fn emitSafetyEdges(a: Allocator, cell: s57.Cell, fi: usize, base: rs.FeatureMeta
     const cached: ?[]const []const s57.safety.Run = cell.safety_runs;
     for (if (cached) |c| c[fi] else try s57.safety.runs(a, cell, fi)) |run| {
         if (!overlaps(if (run.world) |w| w.bbox else geomBounds(run.points), tb)) continue;
-        const proj = if (run.world) |w| try projectPart(a, w, z, x, y, box, opts.cover_clip != null) else w: {
+        const proj = if (run.world) |w| try projectPart(a, w, z, x, y, box, opts.detail, opts.cover_clip != null) else w: {
             const pts = try a.alloc(mvt.Point, run.points.len);
             for (run.points, pts) |p, *q| q.* = tile.project(p.lon(), p.lat(), z, x, y, tile.EXTENT);
             break :w pts;
@@ -2764,7 +3043,7 @@ fn emitSafetyEdges(a: Allocator, cell: s57.Cell, fi: usize, base: rs.FeatureMeta
         meta.lnam = "";
         meta.lnam_refs = "";
         meta.safety = .{ .lo = run.lo, .hi = run.hi, .valdco = run.valdco };
-        try linestyle.drawPlainLine(a, parts, "DEPSC", 0.64 * instructions.PX_PER_MM, if (run.low_accuracy) .dashed else .solid, box, opts.detail, &meta, null, surf);
+        try linestyle.drawPlainLine(a, parts, "DEPSC", 0.64 * instructions.PX_PER_MM, if (run.low_accuracy) .dashed else .solid, box, if (hasRanks(run.world)) opts.detail.ranked() else opts.detail, &meta, null, surf);
     }
 }
 
@@ -2783,13 +3062,13 @@ pub fn buildLowAccuracy(a: Allocator, cell: *const s57.Cell) ![]const bool {
 
 /// The runs of each feature (Cell.safety_runs), assembled once for all tiles
 /// of a bake, with their world coords.
-pub fn buildSafetyRuns(a: Allocator, cell: *const s57.Cell) ![]const []const s57.safety.Run {
+pub fn buildSafetyRuns(a: Allocator, cell: *const s57.Cell, ranks: ?*const PointRanks) ![]const []const s57.safety.Run {
     const out = try a.alloc([]const s57.safety.Run, cell.features.len);
     for (out, 0..) |*o, fi| {
         o.* = &.{};
         if (cell.features[fi].prim != 3) continue;
         const runs = try s57.safety.runs(a, cell.*, fi);
-        for (runs) |*run| run.world = try makeWorldPart(a, run.points);
+        for (runs) |*run| run.world = try makeWorldPart(a, run.points, ranks);
         o.* = runs;
     }
     return out;
@@ -3412,15 +3691,16 @@ fn emitPickArea(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize, geo: ?G
     var rings = std.ArrayList([]const mvt.Point).empty;
     for (parts, 0..) |gp, pi| {
         if (gp.len < 3) continue;
-        const proj = if (worldPart(geo_world, fi, pi, gp)) |w| w: {
+        const world = worldPart(geo_world, fi, pi, gp);
+        const proj = if (world) |w| w: {
             if (misses(w, z, x, y, box)) continue;
-            break :w try projectPart(a, w, z, x, y, box, false);
+            break :w try projectPart(a, w, z, x, y, box, opts.detail, false);
         } else w: {
             const pts = try a.alloc(mvt.Point, gp.len);
             for (gp, pts) |p, *q| q.* = tile.project(p.lon(), p.lat(), z, x, y, tile.EXTENT);
             break :w pts;
         };
-        const ring = try clipSimplifyPoly(a, proj, box, opts.detail);
+        const ring = if (hasRanks(world)) try clipWorldPoly(a, world.?, proj, z, x, y, box, opts.detail) else try clipSimplifyPoly(a, proj, box, opts.detail);
         if (ring.len >= 3) try rings.append(a, ring);
     }
     const oriented = try mvt.orientAreaRings(a, rings.items);
