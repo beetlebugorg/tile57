@@ -95,6 +95,9 @@ set text [page::read [file join $dir index.html]]
 foreach s {"<b>4 of 9</b> checks pass. 1 fail, 1 are different on purpose, and 3 did not run." "checks.html?result=apart" "checks.html?subject=dangers&amp;result=fail" "pictures.html#rock" "1 check looks at the finished picture"} {
     is "the summary has $s" [expr {[string first $s $text] >= 0}] 1
 }
+foreach f {index.html pictures.html checks.html tests.html} {
+    is "$f says the day and the commit of the run" [string match "*Checked on January  2, 2026, with tile57 commit <a href=\"https://*" [page::read [file join $dir $f]]] 1
+}
 is "a title is text" [expr {[string first "A &lt;rock&gt;" [page::read [file join $dir pictures.html]]] >= 0}] 1
 page::write [file join $dir index.html] [string map {"4 of 9" "9 of 9"} [string trimright $text \n]]
 is "check finds a number that a person typed" [catch {page::check $dir}] 1
@@ -149,7 +152,7 @@ proc has {what text yes no} {
     foreach s $yes {is "$what has $s" [expr {[string first $s $text] >= 0}] 1}
     foreach s $no {is "$what has no $s" [expr {[string first $s $text] >= 0}] 0}
 }
-foreach f [glob -directory [file join $dir check] *.html] {has $f [page::read $f] {} {SECRET 76.123 98765 \{\{ META svgBox}}
+foreach f [glob -directory [file join $dir check] *.html] {has $f [page::read $f] {"Checked on January  4, 2026"} {SECRET 76.123 98765 \{\{ META svgBox}}
 has "the failure" [html "A table1"] [list "<h1>In plain words</h1>" "The &lt;rock&gt; at 5\u00a0m" "It is missing" "A rock is missing." "<b>What the test saw.</b> The test expects a rock. It got none." "Danger." \
     "The same fault on a real chart" "This check has no picture yet" {class="sCHBLK"} "../shots/$passes.webp" "$passes.html"] {"It is there<" "It is not there"}
 has "the pass" [html "A table2"] {"<h1>A table, case 2 of 2</h1>" "It is there</span>" "It is not there</span>" {aria-current="true"><a} og:image} {"It is missing" "What goes wrong" "An old sentence"}

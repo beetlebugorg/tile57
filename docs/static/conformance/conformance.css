@@ -43,6 +43,7 @@ code { font: .92em ui-monospace, Menlo, Consolas, monospace; }
 .bb-top .bb-wrap { max-width: none; padding: 0 16px; }
 .parts { display: flex; gap: 28px; border-bottom: 1px solid var(--line); overflow-x: auto; }
 .parts a { padding: 12px 0 9px; white-space: nowrap; text-decoration: none; border-bottom: 3px solid transparent; }
+.checked.wrap { max-width: none; margin-top: 10px; font-size: 15px; color: var(--text-3); }
 .parts a[aria-current] { border-color: var(--accent); font-weight: 700; }
 button, input, select { font: inherit; color: inherit; border-radius: 0; }
 .theme { padding: 5px 10px; border: 1px solid var(--line-strong); background: var(--surface); cursor: pointer; }

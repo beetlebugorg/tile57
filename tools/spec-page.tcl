@@ -762,7 +762,7 @@ proc page::pages {dir} {
     set out {}
     foreach name {index pictures checks tests} {
         set text [read [file join $home conformance $name.html]]
-        set top [Top]
+        set top [Top $run]
         set text [string map [list "{{top}}" $top] $text]
         set map {}
         dict for {k v} $p {lappend map "{{$k}}" $v}
@@ -773,12 +773,16 @@ proc page::pages {dir} {
     }
     return $out
 }
-# The top of each page: the header of the site, and the links of the pages.
-proc page::Top {} {
+# The top of each page: the header of the site, the links of the pages, and the
+# day and the commit of the run. So a reader sees when the results are older than
+# a repair.
+proc page::Top {run} {
     variable home
     variable root
     set end {<div class="bb-end"><button class="theme" type="button" hidden>Theme</button></div>}
-    return [string map [list "{{site-header}}" [siteHeader $root ../ $end]] [read [file join $home conformance top.html]]]
+    set sha [dict get $run tile57 commit]
+    set checked "Checked on [day [dict get $run date]], with tile57 commit <a href=\"https://github.com/beetlebugorg/tile57/commit/$sha\"><code>[string range $sha 0 9]</code></a>. A later repair is not in these results yet."
+    return [string map [list "{{checked}}" $checked "{{site-header}}" [siteHeader $root ../ $end]] [read [file join $home conformance top.html]]]
 }
 proc page::Figure {class caption src alt size rings} {
     lassign $size w h
