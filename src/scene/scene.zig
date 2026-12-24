@@ -1140,6 +1140,17 @@ fn hasAdditionalInfo(f: s57.Feature) bool {
     return false;
 }
 
+test "the metadata has the number of the bake" {
+    const meta = try metadataJson(std.testing.allocator, &.{}, &.{}, null, null, null);
+    defer std.testing.allocator.free(meta);
+    try std.testing.expectEqual(BAKE_REVISION, bakeRevision(meta).?);
+    // The text of 0.3.0, of a later engine, and of other programs.
+    try std.testing.expectEqual(0, bakeRevision("{\"name\":\"chartplotter\",\"format\":\"pbf\"}").?);
+    try std.testing.expectEqual(207, bakeRevision("{\"name\":\"chartplotter\",\"bake\":207,\"format\":\"pbf\"}").?);
+    try std.testing.expectEqual(null, bakeRevision("{\"name\":\"tippecanoe\",\"bake\":0}"));
+    try std.testing.expectEqual(null, bakeRevision(""));
+}
+
 test "hasAdditionalInfo: INFORM/TXTDSC trigger; blank/absent/other don't" {
     // Resolve the S-57 ATTL code for an acronym via the catalogue (no reverse map),
     // so the test stays correct regardless of the numeric code assignment.
@@ -1173,6 +1184,35 @@ test "hasAdditionalInfo: INFORM/TXTDSC trigger; blank/absent/other don't" {
 /// keep the layer appends in endScene in sync with it.
 pub const VECTOR_LAYERS = mvt.VECTOR_LAYERS;
 
+/// The name in the metadata of each vector archive that this engine writes.
+pub const ARCHIVE_NAME = "chartplotter";
+
+/// The number of the bake in the metadata of an archive.
+///
+/// Raise it when a change of the bake shows or hides something that a vessel
+/// can run onto, or gives it another depth. An archive with a lower number, or
+/// with none, is then outdated, and an app bakes the chart again. A change of
+/// the looks or of the speed leaves the number: a new bake of a large library
+/// takes hours on a small computer.
+///
+/// - none: up to 0.3.0. An isolated danger in shallow water had no mark.
+/// - 1: the first number.
+pub const BAKE_REVISION: u32 = 1;
+
+/// What the text of the metadata says of the bake: null for an archive of
+/// another program, and 0 for a bake from before the first number. The two
+/// fields are at the start of the text, so nothing else of it is read.
+pub fn bakeRevision(metadata: []const u8) ?u32 {
+    const name = "{\"name\":\"" ++ ARCHIVE_NAME ++ "\",";
+    if (!std.mem.startsWith(u8, metadata, name)) return null;
+    const key = "\"bake\":";
+    const rest = metadata[name.len..];
+    if (!std.mem.startsWith(u8, rest, key)) return 0;
+    const digits = rest[key.len..];
+    const end = std.mem.indexOfNone(u8, digits, "0123456789") orelse digits.len;
+    return std.fmt.parseInt(u32, digits[0..end], 10) catch 0;
+}
+
 /// PMTiles archive metadata JSON: the static vector_layers list MapLibre reads from
 /// the TileJSON, plus a "scamin" array of the distinct SCAMIN denominators present
 /// (ascending) so the client builds one native-minzoom bucket layer per value at
@@ -1191,7 +1231,7 @@ pub const VECTOR_LAYERS = mvt.VECTOR_LAYERS;
 /// Caller owns the returned bytes (allocated in `a`).
 pub fn metadataJson(a: Allocator, scamin: []const u32, languages: []const []const u8, coverage_json: ?[]const u8, light_reach_json: ?[]const u8, source_json: ?[]const u8) ![]const u8 {
     var b = std.ArrayList(u8).empty;
-    try b.appendSlice(a, "{\"name\":\"chartplotter\",\"format\":\"pbf\",\"vector_layers\":[");
+    try b.appendSlice(a, std.fmt.comptimePrint("{{\"name\":\"{s}\",\"bake\":{d},\"format\":\"pbf\",\"vector_layers\":[", .{ ARCHIVE_NAME, BAKE_REVISION }));
     for (VECTOR_LAYERS, 0..) |name, i| {
         if (i > 0) try b.append(a, ',');
         try b.appendSlice(a, "{\"id\":\"");

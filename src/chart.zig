@@ -543,6 +543,7 @@ fn attachEmbeddedCoverage(src: *Chart) void {
     const meta = (rd.metadataJson(gpa) catch return) orelse return;
     defer meta.deinit(gpa);
     const json = meta.text;
+    if (scene.bakeRevision(json)) |n| src.outdated = n < scene.BAKE_REVISION;
     const cov_arena = gpa.create(std.heap.ArenaAllocator) catch return;
     cov_arena.* = std.heap.ArenaAllocator.init(gpa);
     const a = cov_arena.allocator();
@@ -2428,6 +2429,8 @@ pub const Chart = struct {
     lost: std.ArrayList(Lost) = .empty,
     /// The length of `lost`.
     skipped_cells: u32 = 0,
+    // See `isOutdated`.
+    outdated: bool = false,
     cache: std.AutoHashMap(u64, []u8), // tile key -> MVT bytes (owned)
     cache_max: usize = 8192,
     // Emit the per-feature pick-report attrs (s57/cell) on live-generated tiles.
@@ -2889,6 +2892,13 @@ pub const Chart = struct {
             .cell => |*c| c.cscl,
             else => 0,
         };
+    }
+
+    /// True for a baked archive of an older engine that can miss a danger, or
+    /// have another depth than a bake of today. Bake its source again. False for
+    /// a source chart, a picture, and an archive of another program.
+    pub fn isOutdated(self: *const Chart) bool {
+        return self.outdated;
     }
 
     /// The chart's PMTiles reader, for a compositor to borrow (null unless this is an
@@ -4921,6 +4931,8 @@ pub const InventoryRow = struct {
     scale: i32 = 0,
     bounds: ?[4]f64 = null,
     reason: [:0]const u8 = "",
+    /// See `Chart.isOutdated`.
+    outdated: bool = false,
 };
 
 pub const Inventory = struct {
@@ -5016,6 +5028,7 @@ fn inventoryRow(a: std.mem.Allocator, io: std.Io, path: []const u8) InventoryRow
             else => .baked,
         };
         row.scale = c.nativeScale();
+        row.outdated = c.isOutdated();
         row.bounds = c.bounds();
         return row;
     }

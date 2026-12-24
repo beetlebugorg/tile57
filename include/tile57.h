@@ -179,6 +179,10 @@ typedef struct {
     bool has_bounds; double west, south, east, north;
     /* Why a shortlisted file will not open. Empty when it read cleanly. */
     const char *reason;
+    /* A baked archive of an older engine that can miss a danger, or have
+     * another depth than a bake of today. It still draws. Bake its source
+     * again, and tell the mariner until then. */
+    bool outdated;
 } tile57_inventory_row;
 
 /* Opaque inventory handle: what one path holds. */
@@ -627,6 +631,7 @@ typedef struct {
                          * stays 0; the engine names each dropped cell on
                          * stderr as it goes. Appended for ABI-append-safety; a
                          * zeroed struct reads 0. */
+    bool     outdated;                                   /* as in tile57_inventory_row */
 } tile57_info;
 void tile57_chart_get_info(tile57_chart *chart, tile57_info *out);
 

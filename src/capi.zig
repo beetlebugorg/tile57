@@ -827,6 +827,7 @@ const CInfo = extern struct {
     // one parses, so this is what tells a host the set has a gap. Appended for
     // ABI-append-safety; a zeroed struct reads 0.
     skipped_cells: u32,
+    outdated: bool, // an older engine baked it, and it can miss a danger
 };
 
 // tile57_tile_type values (keep in sync with tile57.h).
@@ -853,6 +854,7 @@ export fn tile57_chart_get_info(src: ?*Chart, out: ?*CInfo) callconv(.c) void {
     // tile_type cannot carry this: TILE57_TILE_TYPE_MLT is 2, and 2 is PNG in
     // the PMTiles header.
     o.skipped_cells = s.skipped_cells;
+    o.outdated = s.isOutdated();
     o.is_raster = switch (s.tileType()) {
         .png, .jpeg, .webp, .avif => true,
         else => false,
@@ -2839,6 +2841,7 @@ const CInventoryRow = extern struct {
     east: f64,
     north: f64,
     reason: [*:0]const u8,
+    outdated: bool,
 };
 
 /// What one path holds: the rows, and the arena their strings live in.
@@ -2875,6 +2878,7 @@ export fn tile57_inventory_open(path: ?[*:0]const u8, out: ?*?*Inventory, err: ?
             .east = if (src.bounds) |b| b[2] else 0,
             .north = if (src.bounds) |b| b[3] else 0,
             .reason = src.reason.ptr,
+            .outdated = src.outdated,
         };
     }
     const handle = gpa.create(Inventory) catch |e| return fail(err, e);

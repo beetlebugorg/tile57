@@ -216,6 +216,35 @@ test "inventory.open lists a chart, and a missing path fails" {
     } else |_| {}
 }
 
+test "a chart of an older bake is outdated, and a chart of today is not" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const io = testIo();
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const dir = try tmpPath(a, &tmp);
+    const today = try std.fs.path.join(a, &.{ dir, "a.pmtiles" });
+    const older = try std.fs.path.join(a, &.{ dir, "b.pmtiles" });
+    const baked = try a.dupe(u8, (try tile57.bake.chartBytes(sample, null)) orelse return error.NoArchive);
+    try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = today, .data = baked });
+    // An older bake wrote no number. The other key keeps the length of the text.
+    const at = std.mem.indexOf(u8, baked, "\"bake\":").?;
+    @memcpy(baked[at..][0..6], "\"none\"");
+    try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = older, .data = baked });
+
+    const inv = try tile57.inventory.open(io, dir);
+    defer inv.deinit();
+    try testing.expectEqual(@as(usize, 2), inv.rows.len);
+    for ([_][]const u8{ today, older }, inv.rows, [_]bool{ false, true }) |path, row, outdated| {
+        try testing.expectEqual(tile57.inventory.FileKind.baked, row.kind);
+        try testing.expectEqual(outdated, row.outdated);
+        const c = try tile57.Chart.openFile(io, path, null);
+        defer c.deinit();
+        try testing.expectEqual(outdated, c.isOutdated());
+    }
+}
+
 test "aux.Reader gives a referenced file, and null for a name it does not hold" {
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
