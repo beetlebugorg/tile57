@@ -163,8 +163,9 @@ namespace eval land {
     # needs are not on the PATH skips, and the comment names it. The memory
     # cap is 6 GB, or the number of gigabytes here. The build of the symbology
     # app with ztk needs 7.8 GB (one compiler, --release=safe).
-    # The check test is red when the tests pass and write on stderr: Zig
-    # names such a test with "failed command", and it looks like a failure.
+    # The check test is red when the tests pass and a test writes on
+    # stderr: Zig names such a test with "failed command:", and the run looks
+    # red. Other lines of zig build, such as "info: fetching", stay.
     variable checks {
         fmt   {{} {"$ZIG" fmt --check src/ tools/ build.zig}}
         repo  {{} {tclsh tools/check-repo.tcl}}
@@ -172,7 +173,7 @@ namespace eval land {
         pictures {{curl} {tclsh tools/spec/test/check-pictures-test.tcl && tclsh tools/check-pictures.tcl check -base origin/main}}
         check-pages {{} {tclsh tools/spec/test/spec-page-test.tcl && tclsh tools/spec-page.tcl check docs/static/conformance && tclsh tools/spec-page.tcl checks docs/static/conformance}}
         build {{} {"$ZIG" build}}
-        test  {{} {e=$(mktemp); "$ZIG" build install test 2>"$e"; r=$?; cat "$e" >&2; if [ $r = 0 ] && [ -s "$e" ]; then echo "land: the tests passed and wrote on stderr"; r=1; fi; rm -f "$e"; exit $r}}
+        test  {{} {e=$(mktemp); "$ZIG" build install test 2>"$e"; r=$?; cat "$e" >&2; if [ $r = 0 ] && grep -q "^failed command: " "$e"; then echo "land: the tests passed, and a test wrote on stderr"; r=1; fi; rm -f "$e"; exit $r}}
         wasm  {{} {"$ZIG" build wasm-engine}}
         js    {{node} {node bindings/js/demo/report-test.mjs}}
         go    {{go} {cd bindings/go && go test ./...}}
