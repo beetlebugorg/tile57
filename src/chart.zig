@@ -709,8 +709,16 @@ fn writeAuxFromZip(io: std.Io, arc: *const zipsrc.Archive, idx: usize, out_path:
         const bytes = arc.readAlloc(a, io, si, auxfiles.max_file_bytes) catch continue;
         files.append(a, .{ .owner = stem, .name = name, .bytes = bytes }) catch continue;
     }
+    noteMissing(a, stem, names, files.items);
     _ = auxfiles.writeDir(io, a, dst, files.items) catch |err|
         std.debug.print("AUX LOST {s}: write FAILED ({s})\n", .{ dst, @errorName(err) });
+}
+
+/// Names the texts and pictures that the chart names and that are not beside it. A
+/// host then has no text for the caution that points at one.
+fn noteMissing(a: std.mem.Allocator, chart: []const u8, names: *const auxfiles.Names, files: []const auxfiles.File) void {
+    const line = (names.missing(a, files) catch return) orelse return;
+    note("FILES MISSING {s}: {s}\n", .{ chart, line });
 }
 
 /// The same, for a cell read from a directory. The directory can be any folder
@@ -736,6 +744,7 @@ fn writeAuxFromDir(io: std.Io, cell_path: []const u8, out_path: []const u8, name
         const bytes = dir.readFileAlloc(io, name, a, .limited(auxfiles.max_file_bytes)) catch continue;
         files.append(a, .{ .owner = stem, .name = name, .bytes = bytes }) catch continue;
     }
+    noteMissing(a, stem, names, files.items);
     _ = auxfiles.writeDir(io, a, dst, files.items) catch |err|
         std.debug.print("AUX LOST {s}: write FAILED ({s})\n", .{ dst, @errorName(err) });
 }
