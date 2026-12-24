@@ -72,10 +72,12 @@
 #    state infra, and infra never counts as "fails on main too", on the
 #    branch and on main.
 # 5. Fetch main again. When main moved during the checks, go back to
-#    step 2 (at most -tries times). Then GitHub makes the same merge and
-#    signs it, on a branch lander/N of its own (land::merged). It comes to
-#    main with a fast-forward only when its tree is the tree of the checks,
-#    and when each commit of the branch has a valid signature.
+#    step 2 (at most -tries times). Then fast-forward main to the tip of
+#    the branch (land::merged). The lander makes no commit: each commit
+#    stays as its author signed it. A tip that is not on the newest main
+#    cannot fast-forward, so its author brings the commits onto main. A
+#    land goes on only when each commit has a valid signature and the tip
+#    is the tree the checks saw.
 # 6. For each issue that a commit names ("Closes #N", "Fixes #N",
 #    "Resolves #N", "Refs #N", "Part of #N"), comment "Landed in SHA"
 #    with the checks and their times. "Closes #N" closes the issue.
@@ -96,19 +98,20 @@
 #   and the checks that run always.
 # - full: each other branch, with the checks of its areas.
 #
-# The branches that wait land as one stack, in the order of their
-# pushes: one run of the checks for all, with the way of the slowest
-# (land::stack). A stack that fails splits in two halves, down to one
-# branch, which gets the comment of its failure. A branch with a conflict
-# in the stack leaves it, and lands alone later.
+# The branches that wait land one at a time, in the order of their
+# pushes: a pass lands the first that passes and fast-forwards main to
+# it, and the pass after it checks the next on the new main. A branch
+# behind the newest main does not land, and its author brings the commits
+# onto main.
 #
 # The workflow Main check runs the long checks on main after each land,
 # side by side. A red one makes the branch land-freeze at that commit,
 # and while it is there only a branch land/fix-* lands (land::frozen).
 #
-# The workflow Land runs text and fast branches in one job and the full
-# ones in another (-only), each in a concurrency group of its own, so a
-# full run holds no branch of the fast path.
+# The workflow Land runs one pass at a time in a single concurrency
+# group: a check job runs the checks of the next branch, and a publish
+# job fast-forwards main to it and starts one more pass while branches
+# wait.
 #
 # The rules of the areas, in this order:
 #
@@ -561,32 +564,24 @@ proc land::unsignedWords {list} {
     return "a commit has no valid signature: [join [lmap u $list {string cat [string range [lindex $u 0] 0 9] " (" [lindex $u 1] ")"}] {, }]. Its author signs it (./sign setup NAME FOLDER in agent-identity, then git commit --amend or git rebase --exec), and pushes the branch again"
 }
 
-# Lets GitHub merge the ITEMS into BASE, one after the other, and gives the
-# last merge. GitHub signs it, so the lander has no key. WT has the merges
-# that the checks saw. An error says what is wrong, and main does not change.
+# Gives the tip of the one branch, so main fast-forwards to it. The lander
+# makes no commit, and has no key: each commit stays as its author signed
+# it. The branch must sit on the newest main, and its tip must be the tree
+# the checks saw. An error says what is wrong, and main does not change
+# (Part of beetlebugorg/ztk#2568).
 proc land::merged {wt items base} {
-    variable repo
-    if {[standIn]} {return [exec git -C $wt rev-parse HEAD]}
-    set q lander/[clock milliseconds]-[pid]
-    exec gh api -X POST repos/$repo/git/refs -f ref=refs/heads/$q -f sha=$base --jq .object.sha
-    try {
-        set at $base
-        foreach item $items {
-            set commit [dict get $item commit]
-            set sha [exec gh api -X POST repos/$repo/merges -f base=$q -f head=$commit -f commit_message=[mergeWords $item] --jq .sha]
-            if {![regexp {^[0-9a-f]{40}$} $sha]} {return -code error -errorcode {LAND MERGE} "GitHub made no merge of [string range $commit 0 9]"}
-            git fetch -q origin $sha
-            # Only a merge of these two, in this order: the first parents are
-            # the list of the lands.
-            if {[git log -1 --format=%P $sha] ne "$at $commit"} {return -code error -errorcode {LAND MERGE} "the merge [string range $sha 0 9] has other parents"}
-            if {[exec gh api repos/$repo/commits/$sha --jq .commit.verification.verified] ne "true"} {return -code error -errorcode {LAND MERGE} "the merge [string range $sha 0 9] of GitHub has no valid signature"}
-            set at $sha
-        }
-        if {[git rev-parse $at^{tree}] ne [exec git -C $wt rev-parse HEAD^{tree}]} {return -code error -errorcode {LAND MERGE} "the merge of GitHub has another tree than the checks saw"}
-        return $at
-    } finally {
-        catch {exec gh api -X DELETE repos/$repo/git/refs/heads/$q}
+    if {[llength $items] != 1} {
+        return -code error -errorcode {LAND MERGE} "the lander lands one branch at a time: land one land/ branch, and the next in the pass after it"
     }
+    set item [lindex $items 0]
+    set commit [dict get $item commit]
+    if {[catch {git merge-base --is-ancestor $base $commit}]} {
+        return -code error -errorcode {LAND MERGE} "`[dict get $item ref]` is not on the newest main: put your own commits on top of it, by a rebase or a signed merge of origin/main into the branch, and push it again"
+    }
+    if {[git rev-parse $commit^{tree}] ne [exec git -C $wt rev-parse HEAD^{tree}]} {
+        return -code error -errorcode {LAND MERGE} "`[dict get $item ref]` does not fast-forward to the tree the checks saw: put your own commits on the newest main, and push the branch again"
+    }
+    return $commit
 }
 
 # The seconds with no CPU time that stop a check (TILE57_LAND_IDLE,
@@ -1198,7 +1193,7 @@ proc land::publish {dir} {
             if {![regexp {^land/[A-Za-z0-9._/-]+$} $n] || [string match */../* /$n/] || ![regexp {^[0-9a-f]{40}$} $c]} {set form 0}
         }
         if {!$form || ($base ne "" && ![regexp {^[0-9a-f]{40}$} $base]) || ($tree ne "" && ![regexp {^[0-9a-f]{40}$} $tree]) ||
-                $result ni {passed failed infra conflict moved}} {
+                $result ni {passed failed infra conflict moved behind}} {
             puts "land: [file tail $f]: not a result"; continue
         }
         # The rows, with the names of the checks and the states only.
@@ -1330,6 +1325,7 @@ proc land::publish {dir} {
             infra {string cat "infra: [join [lmap r $rows {if {[lindex $r 1] ne "infra"} continue; lindex $r 0}] {, }] did not run to the end (a fault of the host, not of the code)"}
             conflict {string cat "the branch does not merge with main. Merge main into it, sign that merge, and push it again"}
             moved {string cat "main moved in each run"}
+            behind {string cat "the branch is not on the newest main: put your own commits on top of it, by a rebase or a signed merge of origin/main into the branch, and push it again"}
         }]
         set text "The land of `$name` ([string range $commit 0 9]) failed: $why. The branch stays. Fix it and push it again."
         if {[llength $rows]} {append text "\n\n[table $rows]"}
@@ -1340,10 +1336,9 @@ proc land::publish {dir} {
     }
 }
 
-# Lands one ref with the options `o`.
-# Lands the refs REFS as one stack. A stack of more than one ref that
-# does not pass writes no result and no comment: it gives
-# {result RESULT index INDEX} to land::stack, which splits it.
+# Lands the one branch in REFS with the options `o`: it checks the branch
+# on the newest main and fast-forwards main to its tip. It gives
+# {result RESULT index INDEX}, which land::each does not need.
 proc land::one {refs o} {
     dict with o {}
     set dir [file join [gitdir] tile57-land]
@@ -1373,6 +1368,16 @@ proc land::one {refs o} {
             set result conflict
             set index [lindex [dict get $opts -errorcode] 1]
             set why $base
+            break
+        }
+        # The lander fast-forwards main to the tip, so the tip must sit on
+        # the newest main. A branch that only merges is still behind, and
+        # its author brings its commits onto main. Refuse it up front, so
+        # it does not take the one land of the pass (ztk#2568).
+        set behind [lmap it $items {if {![catch {git merge-base --is-ancestor $base [dict get $it commit]}]} continue; dict get $it ref}]
+        if {[llength $behind]} {
+            set result behind
+            set why "`[join $behind {, }]` is not on the newest main: put your own commits on top of it, by a rebase or a signed merge of origin/main into the branch, and push it again"
             break
         }
         set files [split [exec git -C $wt diff --name-only $base HEAD] \n]
@@ -1486,26 +1491,16 @@ proc land::one {refs o} {
     return [dict create result $result index 0]
 }
 
-# Lands the refs as one stack. A stack that fails splits in two halves,
-# and each half lands alone (a bisection); a conflict puts its branch
-# out, and that branch lands alone, which records its conflict. With
-# -handoff the pass stops at the first stack that passes.
-proc land::stack {refs o} {
-    if {![llength $refs] || $::land::handed} return
-    set r [one $refs $o]
-    if {[llength $refs] < 2} return
-    switch [dict get $r result] {
-        conflict {
-            set i [dict get $r index]
-            stack [lreplace $refs $i $i] $o
-            stack [list [lindex $refs $i]] $o
-        }
-        failed - infra - moved {
-            set half [expr {[llength $refs] / 2}]
-            puts "land: the stack failed: split it"
-            stack [lrange $refs 0 $half-1] $o
-            stack [lrange $refs $half end] $o
-        }
+# Lands the refs one at a time, in the order of the list: each on the
+# newest main, with a fast-forward of main to its tip. With -handoff the
+# pass stops at the first branch that passes, since its land moves main
+# and the rest need a check on the new main. A branch behind the newest
+# main does not land, and its author brings the commits onto main
+# (Part of beetlebugorg/ztk#2568).
+proc land::each {refs o} {
+    foreach ref $refs {
+        if {$::land::handed} return
+        one [list $ref] $o
     }
 }
 
@@ -1526,9 +1521,9 @@ proc land::many {refs o} {
         prune $dir $cache [pruneLimit]
     }
     try {
-        # The check job stops at the first stack that passes: its push
+        # The check job stops at the first branch that passes: its land
         # moves main, and the next branches need a check on the new main.
-        stack $refs $o
+        each $refs $o
     } finally {
         foreach f [lreverse $held] {file delete -force $f}
     }
