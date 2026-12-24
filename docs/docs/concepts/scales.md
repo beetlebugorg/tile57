@@ -56,7 +56,7 @@ You can zoom in past the last tiles of a chart. The lines stay sharp, and nothin
 S-52, the standard for how a chart looks, asks for vertical lines on the stretched part. tile57 draws them when two things are true:
 
 - The chart is shown at two times its scale or more. A chart of 1:45,000 gets the lines from 1:22,500 on.
-- A finer chart is near, within 8 tiles.
+- A finer chart is near, within 24 tiles. That covers a screen of 4,000 pixels.
 
 A chart with no finer one beside it gets no lines, as S-52 asks for a number there, such as "x 2.5". A tile cannot show that number, so your app does. `tile57_compose_max_zoom_at` gives you the deepest zoom with data at a point, to count from or to stop the zoom there.
 
