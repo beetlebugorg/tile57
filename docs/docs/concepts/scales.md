@@ -53,4 +53,4 @@ An isolated danger in safe water shows at each scale. The S-101 rules remove its
 
 A view of the library takes the tiles that a web map takes at the same scale: the tiles of zoom Z − 1 from zoom Z on. The SCAMIN values of a bake count on this. Where a finer chart takes the ground from a coarser one, its own objects show from the same scale on, so no gap opens between the two charts.
 
-`tile57_compose_max_zoom_at` gives the deepest zoom with data at a point. A chartplotter can use it to stop the zoom of the camera. The scale of a view at zoom Z and latitude φ is about 559,082,264 × cos φ / 2^Z for a display with pixels of 0.28 mm.
+`tile57_compose_max_zoom_at` gives the deepest zoom with data at a point. A chartplotter can use it to stop the zoom of the camera. The scale of a view at zoom Z and latitude φ is 591,845,119 × cos φ / 2^Z, for a pixel of 0.2645 mm. The limits of the objects use the same pixel, so a chartplotter that shows this number shows each object at its SCAMIN.

@@ -888,6 +888,8 @@ pub const PixelSurface = struct {
         for (self.ops.items) |op| {
             if (op.kind != .text) continue;
             const b = op.kind.text.bbox;
+            // A label outside of the picture takes no space from one inside.
+            if (b[2] <= 0 or b[3] <= 0 or b[0] >= @as(f32, @floatFromInt(self.w_px)) or b[1] >= @as(f32, @floatFromInt(self.h_px))) continue;
             try pool.addLine(self.a, op.seq, op.kind.text.group, op.kind.text.class, op.kind.text.run.text, .{ .x0 = b[0], .y0 = b[1], .x1 = b[2], .y1 = b[3] }, op.kind.text.line);
         }
         // Canvas px include the device scale (supersample x physical), so the
@@ -1359,6 +1361,31 @@ test "drawText: shaping, group gate, halo, and collision declutter" {
     // paints only the survivor — "Reef 12", the earlier peer). declutter.zig's
     // own tests pin the ranking; here we pin that text still buffers and paints.
     try std.testing.expectEqual(@as(usize, 2), ps.ops.items.len);
+}
+
+test "a label outside of the picture does not hide the same text inside" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var colors = try resolve.Colors.init(a, test_profile);
+    const style = rs.TextStyle{ .color = "CHBLK", .font_size = 12, .halign = "left", .valign = "bottom", .offset_x = 0, .offset_y = 0, .group = 26 };
+    const picture = struct {
+        fn of(al: Allocator, cols: *const resolve.Colors, st: *const rs.TextStyle, xs: []const i32) ![]u8 {
+            const settings = resolve.Settings{};
+            var ps = PixelSurface.init(al, cols, .day, &settings, 14.0, 0, 256, 256);
+            const surf = ps.asSurface();
+            for (xs) |x| {
+                try surf.beginFeature(&.{});
+                try surf.drawText("090 deg", st, .{ .x = x, .y = 100 });
+                try surf.endFeature();
+            }
+            return surf.endScene(al);
+        }
+    }.of;
+    const alone = try picture(a, &colors, &style, &.{20});
+    try std.testing.expectEqualSlices(u8, alone, try picture(a, &colors, &style, &.{ -90, 20 }));
+    // The control: a label in the picture hides the second one of the same text.
+    try std.testing.expect(!std.mem.eql(u8, alone, try picture(a, &colors, &style, &.{ 100, 20 })));
 }
 
 test "drawHighlight: reticle straddles the anchor, bbox adds a dashed box, hi-vis colours" {
