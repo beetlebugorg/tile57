@@ -21,14 +21,20 @@ A web map has no scale. It has zoom levels: at zoom 0 the world is one tile, and
 |---|---|
 | ![The sample chart at zoom 13](../img/gen/annapolis-z13.png) | ![The sample chart at zoom 15](../img/gen/annapolis-day.png) |
 
-To get from a zoom to a scale, divide 559,082,264 by 2 for each step of the zoom, and multiply with the cosine of the latitude. This is for pixels of 0.28 mm. At Annapolis, zoom 15 is about 1:13,260.
+Both pictures have the same center. The gray around the left one is where the sample chart ends.
+
+The zoom and the latitude give you the scale, for pixels of 0.28 mm. This is zoom 15 at Annapolis:
+
+```text
+559,082,264 / 2^15 × cos(38.97°) = 13,260      so the scale is 1:13,260
+```
 
 > [!NOTE]
-> The zoom of `--view` counts with tiles of 256 pixels. MapLibre counts with tiles of 512 pixels, so the same picture has a zoom there that is one less: `--view` 15 is zoom 14 in MapLibre.
+> The zoom of `--view` counts with tiles of 256 pixels. MapLibre draws the same tiles with 512 pixels, two times as large. So the same picture has a zoom there that is one less: `--view` 15 is zoom 14 in MapLibre.
 
 ## Which chart you see at which zoom
 
-A chart of the whole coast is useless in a harbor, and a harbor chart is a dot on the coast. So tile57 puts each chart into one of six bands by its scale, and each band has its zooms:
+A chart of the whole coast is useless in a harbor, and a harbor chart is a dot on the coast. So tile57 puts each chart into one of six bands by its scale, and each band has its zooms. They are the zooms of the tiles: `--view` 13 and zoom 13 in MapLibre both draw the tiles of zoom 13.
 
 | Band | Compilation scale (1:N) | Zooms |
 | --- | --- | --- |
@@ -39,7 +45,7 @@ A chart of the whole coast is useless in a harbor, and a harbor chart is a dot o
 | General | 500,000 < N ≤ 2,300,000 | 7 to 9 |
 | Overview | N > 2,300,000 | 0 to 7 |
 
-The sample chart is in the harbor band, with the zooms 13 to 16. A bake also writes the smaller zooms, down to 0. So your chart does not disappear when you zoom out and have no chart of the coast:
+The sample chart is in the harbor band, with the zooms 13 to 16. A bake also writes the smaller zooms, down to 0. So your chart does not disappear when you zoom out and have no chart of the coast. After the bake of [Getting started](../getting-started.md), look at the zooms of your own:
 
 ```console
 $ tile57 inspect out/US5MD1MC/US5MD1MC.pmtiles
@@ -56,18 +62,18 @@ You can zoom in past the last tiles of a chart. The lines stay sharp, and nothin
 S-52, the standard for how a chart looks, asks for vertical lines on the stretched part. tile57 draws them when two things are true:
 
 - The chart is shown at two times its scale or more. A chart of 1:45,000 gets the lines from 1:22,500 on.
-- A finer chart is near, within 24 tiles. That covers a screen of 4,000 pixels.
+- A finer chart is so near that a screen of 4,000 pixels can show both.
 
 A chart with no finer one beside it gets no lines, as S-52 asks for a number there, such as "x 2.5". A tile cannot show that number, so your app does. `tile57_compose_max_zoom_at` gives you the deepest zoom with data at a point, to count from or to stop the zoom there.
 
-The lines are the pattern `OVERSC01` in the tiles, with the limit in the field `oscl`. The setting `show_overscale` turns them off.
+The lines are the pattern `OVERSC01` in the tiles, with the limit in the field `oscl`. The field `show_overscale` of [`tile57_mariner`](../api/style.md) turns them off.
 
 ## Why a small buoy is gone when you zoom out
 
 With each buoy on it, a chart of the whole bay would be one red and green spot. So the office gives many things a smallest scale, the attribute SCAMIN. The buoy `Lake Ogleton Buoy 7` of the sample chart has `SCAMIN = 29999`: it does not need to show when the chart is smaller than 1:29,999.
 
-tile57 hides it a little later. A harbor chart takes over from the coast chart at zoom 13, and its buoys show from that zoom on, whatever their SCAMIN is. If not, the buoys of the coast chart would go at zoom 13, and the ones of the harbor chart would come later, with a stretch of empty water between.
+In a bake it goes later than that. A harbor chart takes over from the coast chart at zoom 13, and its buoys show from that zoom on, whatever their SCAMIN is. Without this rule, the buoys of the coast chart would go at zoom 13, and the ones of the harbor chart would come later, with a stretch of empty water between.
 
 An isolated danger in safe water shows at each scale. It has no field `scamin` in the tiles.
 
-To see everything at each scale, turn on the setting `ignore_scamin`. In a style for MapLibre, `tile57_style_build` makes one layer for each value of SCAMIN, and `tile57_chart_scamin` gives you the values of an archive.
+To see everything at each scale, turn on the field `ignore_scamin` of `tile57_mariner`. In a style for MapLibre, `tile57_style_build` makes one layer for each value of SCAMIN, and `tile57_chart_scamin` gives you the values of an archive.

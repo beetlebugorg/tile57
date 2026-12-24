@@ -31,6 +31,6 @@ done
 "$tile57" png US5MD1MC.000 --view "$view" --size 800x600 --no-other --no-soundings -o "$out/annapolis-standard.png" 2>/dev/null
 "$tile57" png US5MD1MC.000 --view "$view" --size 800x600 --soundings -o "$out/annapolis-soundings.png" 2>/dev/null
 "$tile57" png US5MD1MC.000 --view "$view" --size 800x600 --dq -o "$out/annapolis-dq.png" 2>/dev/null
-"$tile57" png US5MD1MC.000 --view -76.46,38.96,13 --size 800x600 -o "$out/annapolis-z13.png" 2>/dev/null
+"$tile57" png out --view -76.48,38.974,13 --size 800x600 -o "$out/annapolis-z13.png" 2>/dev/null
 "$tile57" png US5MD1MC.000 14 4711 6263 --size 512 -o "$out/tile-14-4711-6263.png" 2>/dev/null
 ls "$out"
