@@ -674,6 +674,9 @@ tile57_status tile57_chart_tile(tile57_chart *chart, uint8_t z, uint32_t x, uint
  * the point (lon,lat) falls in — an area you are inside, a line within a small
  * radius, or a symbol whose drawn mark covers the point. A buoy's or beacon's
  * mark stands above its charted position, and the pick follows what is drawn.
+ * The calls come in the order of a pick report (S-52 PresLib 10.8.4): the
+ * highest drawing priority first, so a buoy before a depth contour, and then
+ * points, lines, and areas. After that, the nearest comes first.
  * Each call carries the S-57 object-class acronym, the attribute JSON
  * (acronym -> value), and the source chart name. Pointers are valid only for
  * the duration of the call. */

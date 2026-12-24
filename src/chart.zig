@@ -2167,7 +2167,8 @@ pub const PICK_RADIUS_PX = 17.0;
 /// Cursor object-query over a runtime compositor (the S-52 §10.8 pick across the
 /// whole composed set — seams included): replay the composed tile covering
 /// (lon,lat) at the view zoom through a QuerySurface and report each feature the
-/// point falls in via `cb`.
+/// point falls in via `cb`, in the order of a pick report
+/// (`render.query.Report`).
 pub fn composeQueryPoint(src: *compose_mod.ComposeSource, lon: f64, lat: f64, zoom: f64, cb: *const render.query.QueryCb) !void {
     try tile.checkView(lon, lat, zoom, 1, 1);
     var arena = std.heap.ArenaAllocator.init(gpa);
@@ -2188,17 +2189,16 @@ pub fn composeQueryPoint(src: *compose_mod.ComposeSource, lon: f64, lat: f64, zo
     // every pick. A store failure degrades to the anchor radius.
     const store: ?*sprite.CatalogStore = sharedStore(.day) catch null;
     const upp = render.query.unitsPerPx(tile.EXTENT, zc, zoom);
-    var dedupe = Chart.PickDedupe{ .inner = cb, .alloc = a };
-    const inner_cb = dedupe.cb();
     var qs = render.query.QuerySurface{
         .qx = @floatFromInt(local.x),
         .qy = @floatFromInt(local.y),
         .radius = PICK_RADIUS_PX * upp, // whatever the tile is stretched to
         .view_zoom = zoom, // raw view zoom for the SCAMIN cull
-        .cb = &inner_cb,
         .store = if (store) |st| st.asStore() else null,
         .units_per_px = upp,
     };
+    var report = render.query.Report{ .alloc = a, .query = &qs };
+    qs.hits = report.hits();
     const surf = qs.asSurface();
     try surf.beginScene(z);
     var slots: [4]Chart.QueryTile = undefined;
@@ -2217,6 +2217,7 @@ pub fn composeQueryPoint(src: *compose_mod.ComposeSource, lon: f64, lat: f64, zo
         }
     }
     _ = surf.endScene(a) catch {};
+    try report.send(cb);
 }
 
 /// The metadata JSON blob of a PMTiles archive (decompressed), duped into `a`, or null
@@ -3409,48 +3410,20 @@ pub const Chart = struct {
         return 64.0 * units_per_px;
     }
 
-    /// A query across several tiles answers once per feature, as the single-tile
-    /// query did: a feature near an edge is baked into both tiles' buffers and
-    /// would answer twice. Emit first, then record — a full table must not eat
-    /// a hit.
-    const PickDedupe = struct {
-        inner: *const render.query.QueryCb,
-        alloc: std.mem.Allocator,
-        seen: std.ArrayList([3][]const u8) = .empty,
-
-        fn feature(ctx: ?*anyopaque, cls: [*]const u8, cls_len: usize, attrs: [*]const u8, attrs_len: usize, cell: [*]const u8, cell_len: usize) callconv(.c) void {
-            const self: *PickDedupe = @ptrCast(@alignCast(ctx orelse return));
-            const c = cls[0..cls_len];
-            const s = attrs[0..attrs_len];
-            const ch = cell[0..cell_len];
-            for (self.seen.items) |e| {
-                if (std.mem.eql(u8, e[0], c) and std.mem.eql(u8, e[1], s) and
-                    std.mem.eql(u8, e[2], ch)) return;
-            }
-            self.inner.feature(self.inner.ctx, cls, cls_len, attrs, attrs_len, cell, cell_len);
-            const dc = self.alloc.dupe(u8, c) catch return;
-            const ds = self.alloc.dupe(u8, s) catch return;
-            const dch = self.alloc.dupe(u8, ch) catch return;
-            self.seen.append(self.alloc, .{ dc, ds, dch }) catch {};
-        }
-
-        fn cb(self: *PickDedupe) render.query.QueryCb {
-            return .{ .ctx = self, .feature = feature };
-        }
-    };
-
     /// Cursor object-query: replay the finest tile covering (lon,lat) through a
     /// QuerySurface and report each feature the point falls in (class + S-57
-    /// attribute JSON + source cell) via `cb`. Used for the S-52 §10.8 pick.
+    /// attribute JSON + source cell) via `cb`, in the order of a pick report
+    /// (`render.query.Report`). Used for the S-52 §10.8 pick.
     pub fn queryPoint(self: *Chart, lon: f64, lat: f64, zoom: f64, cb: *const render.query.QueryCb) !void {
         try tile.checkView(lon, lat, zoom, 1, 1);
         var arena = std.heap.ArenaAllocator.init(gpa);
         defer arena.deinit();
         const a = arena.allocator();
-        var dedupe = PickDedupe{ .inner = cb, .alloc = a };
-        const inner_cb = dedupe.cb();
-        var qs = render.query.QuerySurface{ .qx = 0, .qy = 0, .radius = 0, .view_zoom = zoom, .cb = &inner_cb };
+        var qs = render.query.QuerySurface{ .qx = 0, .qy = 0, .radius = 0, .view_zoom = zoom };
+        var found = render.query.Report{ .alloc = a, .query = &qs };
+        qs.hits = found.hits();
         try self.replayPick(a, lon, lat, zoom, .{}, &qs);
+        try found.send(cb);
     }
 
     /// One feature that the display shows at a point.

@@ -261,6 +261,8 @@ command tile57_chart_query {
     description {
         The callback `feature` runs once for each feature at (LON, LAT): an area that holds the point, a line near the point, or a symbol whose mark covers the point. The pick follows the drawn mark of a buoy or a beacon. Each call gets the S-57 object class acronym, the attributes as JSON (acronym to value), and the name of the source chart. The pointers are valid only during the call.
 
+        The calls come in the order of a pick report (S-52 PresLib 10.8.4). The highest drawing priority is first, so a buoy comes before a depth contour. With the same priority, points come before lines, and lines before areas. After that, the nearest comes first, and a light comes before the buoy that carries it.
+
         ZOOM is the zoom of the view. The call reads the tile at that zoom, so it gives the features that show at that zoom, and the tolerance follows the distance on the screen.
     }
     status TILE57_ERR_BADARG {An argument is NULL.}
