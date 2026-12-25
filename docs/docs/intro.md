@@ -5,7 +5,7 @@
 
 ## Draw your first chart
 
-NOAA gives its charts away, and one of them is in our repository: the harbor of Annapolis. These three commands install tile57, get that chart, and draw it.
+NOAA gives its charts away, and one of them is in our repository: the harbor of Annapolis. These three commands install tile57, get that chart, and draw it. You need no account and no map server.
 
 ```sh
 brew install beetlebugorg/tap/tile57
@@ -18,7 +18,7 @@ tile57 png US5MD1MC.000 --view -76.48,38.974,15 --size 800x600 -o chart.png
 
 ![Annapolis Harbor: depths, buoys, and the docks of the town](img/gen/annapolis-day.png)
 
-The numbers are depths in meters, and the dark blue water is shallow. Red and green marks are the buoys of the channel. For Linux and Windows, see [Installation](installation.md). [Getting started](getting-started.md) goes on from here.
+The numbers are depths in meters, and the dark blue water is shallow. Red and green marks are the buoys of the channel. With no Homebrew, take one of the other ways in [Installation](installation.md). [Getting started](getting-started.md) goes on from here.
 
 ## What you can build
 
@@ -28,7 +28,7 @@ The numbers are depths in meters, and the dark blue water is shallow. Red and gr
 | A chartplotter in your app | One C library with no dependencies, and a scene that is ready for the GPU | [Embed tile57 in an app](guides/embed.md) |
 | A chart with no server | The full engine as WebAssembly | [WebAssembly](wasm.md) |
 | A picture or a printed page | PNG, and PDF with sharp lines at each size | [Render PNG and PDF](guides/render-images.md) |
-| Answers from the chart | What is at a position: the depth, the light, the note of the chart | [Getting started](getting-started.md) |
+| Answers from the chart | What is at a position: the depth, the light, the note of the chart | [Ask the chart a question](getting-started.md#ask-the-chart-a-question) |
 
 You can call tile57 from [Zig](zig-api.md), [C](c-api.md), [Go, JavaScript, and Tcl](guides/bindings.md), or from the [command line](cli.md).
 

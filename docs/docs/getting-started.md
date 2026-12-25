@@ -1,12 +1,48 @@
 # Getting started
 
-This page bakes a chart with the `tile57` program. Then it gets a composed tile from the CLI, from C, and from Zig. Do the steps of [Installation](installation.md) first.
+You draw a chart, ask it a question, and bake it into tiles for your map or your app. Each step takes some seconds. First [install tile57](installation.md).
 
-The examples use the sample chart of the repository, `bindings/go/testdata/US5MD1MC.000`: the harbor of Annapolis at 1:12,000, from NOAA. Copy it to an empty folder, and run the commands in that folder. A native S-101 chart or an S-57 chart works the same way: the engine finds the format from the file.
+## Get a chart
+
+Make an empty folder, and get the sample chart into it. It is the harbor of Annapolis at 1:12,000, from NOAA:
+
+```sh
+mkdir annapolis && cd annapolis
+curl -LO https://raw.githubusercontent.com/beetlebugorg/tile57/main/bindings/go/testdata/US5MD1MC.000
+```
+
+Run all commands of this page in this folder. Your own S-57 or S-101 chart works the same way, as tile57 finds the format from the file.
+
+## Draw the chart
+
+```sh
+tile57 png US5MD1MC.000 --view -76.48,38.974,15 --size 1600x1200 -o chart.png
+tile57 pdf US5MD1MC.000 --view -76.48,38.974,15 --size 1600x1200 -o chart.pdf
+```
+
+`--view` is the longitude, the latitude, and the zoom of the middle. The PDF has sharp lines at each size, for paper.
+
+## Ask the chart a question
+
+A chart is data, so it can answer. This command gives each light of the harbor, with its position, its color, and its period, as GeoJSON:
+
+```sh
+tile57 features US5MD1MC.000 LIGHTS
+```
+
+`LIGHTS` is the name of the class in S-57. `BOYLAT` is a buoy at the side of a channel, and `WRECKS` is a wreck.
+
+This one shows how a light becomes a symbol: what the file says, what the rules of the IHO answer, and what tile57 draws:
+
+```sh
+tile57 explore US5MD1MC.000 --class LIGHTS
+```
+
+An app asks what is at a position with `tile57_compose_query`, for a click on the map. See the [C API](c-api.md).
 
 ## Bake a chart
 
-Bake the chart to the folder `out`:
+A bake prepares the chart one time, so that each tile after it comes in milliseconds. Bake the chart to the folder `out`:
 
 ```console
 $ tile57 bake US5MD1MC.000 -o out
@@ -26,9 +62,9 @@ out/
 
 The metadata of each archive has the M_COVR coverage of its chart. There is no merged archive: the compositor makes each `(z, x, y)` tile from the charts that overlap, on demand. A new bake of one chart does not write the full ENC_ROOT again. To bake a full ENC_ROOT, give its folder in place of the chart.
 
-## Use the CLI
+## Get a tile and a style
 
-Get one composed tile:
+Get one tile of the baked charts:
 
 ```console
 $ tile57 compose-tile out 14 4711 6263 -o tile.mlt
@@ -44,29 +80,25 @@ tile57 sprite-mln -o assets      # the MapLibre sprite sheet
 tile57 style --scheme day -o style.json
 ```
 
-Render the chart, with no browser and no GPU:
+Draw all charts of `out` as one picture:
 
 ```sh
-tile57 png US5MD1MC.000 --view -76.48,38.974,15 --size 1600x1200 -o chart.png
-tile57 pdf US5MD1MC.000 --view -76.48,38.974,15 --size 1600x1200 -o chart.pdf
 tile57 png out --view -76.48,38.974,15 --size 1600x1200 -o library.png
 ```
 
-The last command renders the composed view of all archives in `out`.
+Look at the chart in the terminal. `--tui` opens a view that you pan and zoom with the keys:
 
-Inspect the chart and the archive:
+```sh
+tile57 ascii out/US5MD1MC/US5MD1MC.pmtiles --view -76.48,38.974,14 --ansi --tui
+```
+
+Look into the chart and the archive:
 
 ```sh
 tile57 cells US5MD1MC.000                    # name, scale, edition, bounds
 tile57 cell US5MD1MC.000                     # a summary of an S-57 chart
 tile57 inspect out/US5MD1MC/US5MD1MC.pmtiles # zoom range and tile counts
 tile57 version
-```
-
-Show the chart in the terminal. `--tui` opens a view that you can pan and zoom with the keys:
-
-```sh
-tile57 ascii out/US5MD1MC/US5MD1MC.pmtiles --view -76.48,38.974,14 --ansi --tui
 ```
 
 [The CLI](cli.md) lists the commands, and the [reference](https://beetlebug.org/tile57/reference/) gives each option.
@@ -78,7 +110,7 @@ The tiles have S-52 color tokens, not RGB values. The portrayal assets resolve t
 
 ## Get a tile from C
 
-The C API is in [`include/tile57.h`](https://github.com/beetlebugorg/tile57/blob/main/include/tile57.h). Link the program with `libtile57.a`. This program opens the output folder of the bake as a compositor, and gets one tile:
+The header `tile57.h` and the library `libtile57.a` are in the archive of the release. This program opens the folder of the bake, and gets one tile. Save it as `tile.c`:
 
 ```c
 #include <stdio.h>
@@ -109,13 +141,22 @@ int main(void) {
 }
 ```
 
+Build it, with `TILE57` as the folder of the unpacked archive, and run it beside `out`:
+
+```sh
+cc tile.c -I$TILE57/include $TILE57/lib/libtile57.a -lm -lpthread -o tile
+./tile
+```
+
+It prints a size, such as `97154 bytes of MLT`. With the `.deb`, both files are where the compiler looks already: `cc tile.c -ltile57 -lm -lpthread -o tile`.
+
 `tile57_compose_tree` opens each archive below the folder, and the compositor owns them. To open the charts one at a time, use `tile57_chart_open` on each archive and `tile57_compose_open` on the charts. That compositor borrows the charts, so close it before the charts.
 
 The chart and the compositor give the same outputs. `tile57_chart_png` renders one chart alone, and `tile57_compose_png` renders the composed set. `tile57_chart_tile` gives the stored tiles of one chart with no change, for a host that has its own compositor. The functions `tile57_enc_*` read raw S-57 data with no handle: the list of charts, and the features. [C API](c-api.md) gives the full API.
 
 ## Get a tile from Zig
 
-Add tile57 as a dependency ([Installation](installation.md#use-the-zig-package)), and import the module `tile57`:
+Add tile57 to your project ([Installation](installation.md#use-the-zig-package)). This program gets the same tile, and writes a picture of the harbor. Run it beside `out`:
 
 ```zig
 const std = @import("std");
@@ -133,12 +174,16 @@ pub fn main() !void {
     var src = (try tile57.compose.ComposeSource.openFiles(io, gpa, &paths, "out/partition.tpart")).?;
     defer src.deinit();
     const result = try src.tile(gpa, 14, 4711, 6263);
-    _ = result;
+    if (result.tile) |bytes| {
+        defer gpa.free(bytes);
+        std.debug.print("{d} bytes of MLT\n", .{bytes.len});
+    }
 
     // One composed view as a PNG, with the S-52 display defaults.
     var settings = tile57.render.resolve.Settings{};
     const png = try tile57.compose.renderView(src, -76.48, 38.974, 13.5, 1600, 1200, .day, &settings, .png, null);
     defer tile57.freeBytes(png);
+    try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = "zig.png", .data = png });
 }
 ```
 
