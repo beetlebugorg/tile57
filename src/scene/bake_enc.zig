@@ -18,6 +18,7 @@
 //! reference cell memory.
 
 const std = @import("std");
+const rank = @import("rank");
 const s57 = @import("s57");
 const numcast = s57.numcast;
 const scene = @import("scene.zig");
@@ -672,7 +673,7 @@ pub fn parallelFor(gpa: std.mem.Allocator, n: usize, user: *anyopaque, func: *co
     var threads: [64]std.Thread = undefined;
     var spawned: usize = 0;
     while (spawned < nthreads - 1) : (spawned += 1) {
-        threads[spawned] = std.Thread.spawn(.{}, parWorker, .{&pc}) catch break;
+        threads[spawned] = rank.spawn(.{}, parWorker, .{&pc}) catch break;
     }
     parWorker(&pc); // this thread participates too
     for (threads[0..spawned]) |t| t.join();
