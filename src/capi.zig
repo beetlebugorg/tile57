@@ -2931,6 +2931,7 @@ const CInventoryRow = extern struct {
     north: f64,
     reason: [*:0]const u8,
     outdated: bool,
+    incomplete: bool,
 };
 
 /// What one path holds: the rows, and the arena their strings live in.
@@ -2968,6 +2969,7 @@ export fn tile57_inventory_open(path: ?[*:0]const u8, out: ?*?*Inventory, err: ?
             .north = if (src.bounds) |b| b[3] else 0,
             .reason = src.reason.ptr,
             .outdated = src.outdated,
+            .incomplete = src.incomplete,
         };
     }
     const handle = gpa.create(Inventory) catch |e| return fail(err, e);

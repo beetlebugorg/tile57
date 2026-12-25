@@ -186,6 +186,11 @@ typedef struct {
      * another depth than a bake of today. It still draws. Bake its source
      * again, and tell the mariner until then. */
     bool outdated;
+    /* A baked archive of a chart that lacks an update that is there or that must be
+     * there, or whose file was cut. It draws as a complete one does, so tell the
+     * mariner. tile57_chart_report gives the reason. False for a dataset: the
+     * inventory does not apply its updates. */
+    bool incomplete;
 } tile57_inventory_row;
 
 /* Opaque inventory handle: what one path holds. */

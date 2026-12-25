@@ -41,6 +41,9 @@ pub const ChartCoverage = struct {
     /// The producer withdrew the chart (the report in the metadata, `source.cancelled`).
     /// decodeFromMetadata fills it, and a compositor leaves such a chart out.
     cancelled: bool = false,
+    /// An update of the chart is missing or did not apply, or its file lacks records
+    /// (the same report). decodeFromMetadata fills it, for the inventory of a host.
+    incomplete: bool = false,
 };
 
 /// Sector-figure reach summary carried beside "coverage" in the per-cell archive
@@ -116,7 +119,13 @@ const Dto = struct {
 const Envelope = struct {
     coverage: ?Dto = null,
     light_reach: ?LightReach = null,
-    source: ?struct { cancelled: bool = false } = null,
+    source: ?struct {
+        cancelled: bool = false,
+        looked: bool = false,
+        /// False too when nothing looked for updates: that is no fault of the chart.
+        complete: bool = true,
+        missingRecords: u32 = 0,
+    } = null,
 };
 
 /// Serialize `cov` to the JSON object embedded under the metadata's "coverage" key.
@@ -158,6 +167,7 @@ pub fn decodeFromMetadata(a: std.mem.Allocator, scratch: std.mem.Allocator, meta
         .cov2 = try fromWire(a, dto.cov2),
         .light_reach = parsed.value.light_reach, // POD — safe past parsed.deinit()
         .cancelled = if (parsed.value.source) |s| s.cancelled else false,
+        .incomplete = if (parsed.value.source) |s| (s.looked and !s.complete) or s.missingRecords > 0 else false,
     };
 }
 
