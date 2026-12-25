@@ -1632,6 +1632,9 @@ export fn tile57_compose_open(
     const sidecar = openSidecar(io, partition_path, cs[0].?.source_path);
     defer sidecar.deinit();
 
+    // A tile of this handle has its complex line styles walked. With an empty
+    // table, each of them becomes a plain dashed line.
+    chart.registerLinestyles();
     const src = (compose.ComposeSource.open(gpa, archives[0..na], sidecar.bytes) catch |e| return switch (e) {
         // A picture archive (a baked RNC) opened as a vector chart would pass
         // every check above — it carries coverage and a scale — and then compose
@@ -1698,6 +1701,9 @@ export fn tile57_compose_tree(
 
     // openFiles mmaps + opens each path and the compositor OWNS them (deinit closes
     // them), so tile57_compose_close alone releases the whole set.
+    // A tile of this handle has its complex line styles walked. With an empty
+    // table, each of them becomes a plain dashed line.
+    chart.registerLinestyles();
     const src = (compose.ComposeSource.openFiles(io, gpa, paths.items, owned) catch |e| return failCtx(err, e, d)) orelse
         return failWith(err, .unsupported, "no archive carries per-cell coverage");
     sidecar.refresh(io, src);
