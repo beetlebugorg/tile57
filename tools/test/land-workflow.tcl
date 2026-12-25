@@ -531,6 +531,45 @@ check "check: a wrong name stops and names the checks" [list $rc [string match "
 lassign [land -watch -dry -check fmt] rc out
 check "check: -check with -watch stops" [list $rc [lindex [split $out \n] 0]] {1 {land: -check goes only with -dry}}
 
+# 14. Who read it: -read pushes the branch and read/NAME, and a land says who
+# read which commit, and the commits after it that nobody read.
+lassign [land -read Drew] rc out
+check "read: -read with too few words" $rc 1
+set r1 [branch land/s-read [list src/s1.zig "// s1\n"]]
+wfile $wc/src/s2.zig "// s2\n"
+g add -A
+g commit -q -m "Change s-read after the read"
+set r2 [g rev-parse HEAD]
+lassign [land -read Drew $r1 $r2 s-read] rc out
+check "read: -read pushes both branches" [list $rc [llength [split [string trim [g ls-remote --heads origin land/s-read read/s-read]] \n]]] {0 2}
+set h [file join $tmp h90]; file delete -force $h
+land -watch -once -handoff $h
+lassign [land -publish $h] rc out
+check "read: it lands" [onMain src/s2.zig] 1
+check "read: the reader, who says so, and the unread commit" [string match "*land/s-read: Read was [string range $r1 0 9] by Drew, says Test; unread: * Change s-read after the read.*" $out] 1
+check "read: read/NAME goes with land/NAME" [g ls-remote --heads origin read/s-read] {}
+set t1 [branch land/t-noread [list src/t1.zig "// t1\n"]]
+set h [file join $tmp h91]; file delete -force $h
+land -watch -once -handoff $h
+lassign [land -publish $h] rc out
+check "read: a land with no read says so" [string match "*land/t-noread: No read is named (no branch `read/t-noread`).*" $out] 1
+set u1 [branch land/u-anew [list src/u1.zig "// u1\n"]]
+g commit -q --amend -m "Change u-anew, written anew"
+set u2 [g rev-parse HEAD]
+g push -q origin --delete land/u-anew
+lassign [land -read Drew $u1 $u2 u-anew] rc out
+check "read: -read warns of a tip with no READ in it" [string match "*written anew after the read*" $out] 1
+set h [file join $tmp h92]; file delete -force $h
+land -watch -once -handoff $h
+lassign [land -publish $h] rc out
+check "read: a branch written anew after the read" [string match "*land/u-anew: Read was [string range $u1 0 9] by Drew, says Test; the branch was written anew after the read.*" $out] 1
+set v1 [branch land/v-all [list src/v1.zig "// v1\n"]]
+land -read Reed $v1 $v1 v-all
+set h [file join $tmp h93]; file delete -force $h
+land -watch -once -handoff $h
+lassign [land -publish $h] rc out
+check "read: each commit read" [string match "*land/v-all: Read was [string range $v1 0 9] by Reed, says Test, and the branch has no commit after it.*" $out] 1
+
 if {!$fails} {file delete -force $tmp}
 puts [expr {$fails ? "land-workflow: $fails failed" : "land-workflow: all passed"}]
 exit [expr {$fails > 0}]

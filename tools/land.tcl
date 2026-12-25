@@ -11,6 +11,10 @@
 #                                        only these checks, as the lander
 #                                        runs them (-dry only)
 #   tclsh tools/land.tcl -why FILE       the areas of a file, and the checks
+#   tclsh tools/land.tcl -read READER READ TIP NAME
+#                                        push TIP as land/NAME, and read/NAME:
+#                                        READER said yes to READ. A land says
+#                                        who read it, and the commits after READ
 #
 #   tclsh tools/land.tcl -watch -once -handoff DIR
 #                                        the check job of the workflow Land
@@ -340,6 +344,52 @@ proc land::pathWords {path} {
 proc land::stackWords {items} {
     if {[llength $items] < 2} {return ""}
     return ", in a stack of [llength $items] branches: [join [lmap it $items {string cat `[dict get $it ref]` " (" [string range [dict get $it commit] 0 9] ")"}] {, }]"
+}
+
+# Who read the branch land/NAME, by the branch read/NAME: a commit whose
+# parent Y is the commit that the reader said yes to, whose author is the
+# one who says so, and whose message has a line "Read-by: READER". It is the
+# word of that author, and no proof. Gives one sentence for the tip TIP of
+# the branch, landed on the main BASE: who read Y, and the commits of the
+# branch after Y that nobody read. A merge counts as read: it brings main.
+proc land::readWords {name tip base} {
+    if {![string match land/* $name]} {return ""}
+    set r read/[string range $name 5 end]
+    if {[catch {git fetch -q origin +refs/heads/$r:refs/remotes/origin/$r}]} {
+        return "No read is named (no branch `$r`)."
+    }
+    set c [git rev-parse refs/remotes/origin/$r]
+    set y [string range [git rev-parse $c^] 0 9]
+    set reader [string trim [git log -1 --format=%(trailers:key=Read-by,valueonly,separator=%x2C%x20) $c]]
+    if {$reader eq ""} {set reader "nobody named"}
+    set read "Read was $y by $reader, says [git log -1 --format=%an $c]"
+    if {[catch {git merge-base --is-ancestor $y $tip}]} {
+        return "$read; the branch was written anew after the read."
+    }
+    set unread [split [string trim [git log --no-merges --format=%h\ %s $tip ^$y ^$base]] \n]
+    if {![llength $unread]} {return "$read, and the branch has no commit after it."}
+    return "$read; unread: [join $unread {, }]."
+}
+
+# Pushes the commit TIP as land/NAME, and beside it read/NAME: a commit on
+# READ, the commit that READER said yes to, with the line "Read-by: READER"
+# and the author of this clone. One push, so the two come together.
+proc land::pushRead {reader read tip name} {
+    if {![regexp {^[A-Za-z0-9._-]+$} $name]} {error "the name $name has a character that a branch cannot have"}
+    set read [git rev-parse --verify $read^{commit}]
+    set tip [git rev-parse --verify $tip^{commit}]
+    if {[catch {git merge-base --is-ancestor $read $tip}]} {
+        puts "land: the tip has no $read in it: the lander says that the branch was written anew after the read"
+    }
+    set c [git commit-tree $read^{tree} -p $read -m "Read by $reader\n\nRead-by: $reader"]
+    git push -q --atomic origin $tip:refs/heads/land/$name $c:refs/heads/read/$name
+    puts "land: land/$name at [string range $tip 0 9], read/$name: [string range $read 0 9] read by $reader"
+}
+
+# Deletes the branch read/NAME of the branch land/NAME that landed.
+proc land::dropRead {name} {
+    if {![string match land/* $name]} return
+    catch {git push -q origin --delete read/[string range $name 5 end]}
 }
 
 # The way of a stack: the slowest way of its items.
@@ -1314,14 +1364,17 @@ proc land::dropReq {state name} {
 # top brought the commits of each one below it to main, with the comments
 # on their issues. A tip that this clone does not have is not in SHA, and
 # its branch stays. The lease deletes a branch only at the tip that was
-# compared.
-proc land::below {sha} {
+# compared. BASE is main before the land, for the words of the read.
+proc land::below {sha base} {
     if {[catch {git ls-remote --heads origin refs/heads/land/*} ls]} return
     foreach l [split $ls \n] {
         if {![regexp {^([0-9a-f]{40})\s+refs/heads/(land/[A-Za-z0-9._/-]+)$} $l - tip n]} continue
         if {[catch {git merge-base --is-ancestor $tip $sha}]} continue
+        set rw [readWords $n $tip $base]
         if {![catch {git push -q --force-with-lease=refs/heads/$n:$tip origin --delete $n}]} {
             puts "land: $n landed with it: main has its tip [string range $tip 0 9]"
+            if {$rw ne ""} {puts "land: $n: $rw"}
+            dropRead $n
         }
     }
 }
@@ -1560,11 +1613,14 @@ proc land::publish {dir} {
             foreach it $items {
                 set c [dict get $it commit]
                 set n [dict get $it branch]
-                tell $state [issues $base $c] $text 1
+                set rw [readWords $n $c $base]
+                tell $state [issues $base $c] [expr {$rw eq "" ? $text : "$text\n\n$rw"}] 1
                 catch {git push -q --force-with-lease=refs/heads/$n:$c origin --delete $n}
+                dropRead $n
+                if {$rw ne ""} {puts "land: $n: $rw"}
             }
             puts "land: [join [lmap it $items {dict get $it branch}] {, }] landed in [string range $sha 0 9]"
-            below $sha
+            below $sha $base
             dropReq $state $name
             continue
         }
@@ -1706,13 +1762,17 @@ proc land::one {refs o} {
             append text "\n\n[table $rows]"
             foreach it $items {
                 set c [dict get $it commit]
-                tell $dir [issues $base $c] $text 1
-                if {[dict get $it branch] ne "" && [fake] eq ""} {
-                    catch {git push -q --force-with-lease=refs/heads/[dict get $it branch]:$c origin --delete [dict get $it branch]}
+                set n [dict get $it branch]
+                set rw [expr {$n eq "" ? "" : [readWords $n $c $base]}]
+                tell $dir [issues $base $c] [expr {$rw eq "" ? $text : "$text\n\n$rw"}] 1
+                if {$n ne "" && [fake] eq ""} {
+                    catch {git push -q --force-with-lease=refs/heads/$n:$c origin --delete $n}
+                    dropRead $n
                 }
+                if {$rw ne ""} {puts "land: $n: $rw"}
             }
             puts "land: $ref landed in [string range $sha 0 9]"
-            if {[fake] eq ""} {below $sha}
+            if {[fake] eq ""} {below $sha $base}
         }
         dry {
             set also [expr {[llength $onMain] ? " ([join $onMain {, }] fails on main too)" : ""}]
@@ -1791,6 +1851,14 @@ proc land::main {argv} {
             puts "checks: [plan [list $file] 0]"
         }
         return
+    }
+    if {[lindex $argv 0] eq "-read"} {
+        if {[llength $argv] != 5} {
+            puts stderr "use: tclsh tools/land.tcl -read READER READ TIP NAME"
+            exit 2
+        }
+        if {[catch {pushRead {*}[lrange $argv 1 end]} err]} {puts stderr "land: $err"; exit 1}
+        exit 0
     }
     if {[lindex $argv 0] eq "-publish"} {
         if {[catch {publish [lindex $argv 1]} err]} {puts stderr "land: $err"; exit 1}
