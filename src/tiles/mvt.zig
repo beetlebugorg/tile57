@@ -39,6 +39,18 @@ pub const Value = union(enum) {
 
 pub const Prop = struct { key: []const u8, value: Value };
 
+/// The value of the first property with the name `key`. The portrayal asks for
+/// some 30 names of each feature, and nearly each compare is of two different
+/// ones, so the length and the first letter come before the call.
+pub fn valueOf(props: []const Prop, key: []const u8) ?Value {
+    for (props) |p| {
+        if (p.key.len != key.len) continue;
+        if (key.len > 0 and p.key[0] != key[0]) continue;
+        if (std.mem.eql(u8, p.key, key)) return p.value;
+    }
+    return null;
+}
+
 pub const Feature = struct {
     id: ?u64 = null,
     geom_type: GeomType,

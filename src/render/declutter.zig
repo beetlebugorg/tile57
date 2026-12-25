@@ -210,7 +210,8 @@ pub const Pool = struct {
     pub fn addSymbol(self: *Pool, a: Allocator, id: usize, display_priority: i64, box: Box) !void {
         try self.cands.append(a, .{
             .id = id,
-            .tier = @intCast(9 - std.math.clamp(display_priority, 0, 9)),
+            // S-52 has the priorities 0 to 9, and S-101 goes up to 30 and more.
+            .tier = @intCast(255 - std.math.clamp(display_priority, 0, 255)),
             .seq = self.cands.items.len,
             .box = box,
             .key = null,

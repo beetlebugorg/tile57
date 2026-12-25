@@ -34,7 +34,7 @@ command tile57_compose_open {
     see {tile57_compose_tree tile57_compose_rasters tile57_compose_tile tile57_compose_close}
     zig {
         function {tile57.compose.ComposeSource.open}
-        errors tile57.compose.ComposeSource.open {BadMagic MixedChartKinds OutOfMemory TooLarge Truncated UnsupportedVersion}
+        errors tile57.compose.ComposeSource.open {BadChecksum BadMagic MixedChartKinds OutOfMemory TooLarge Truncated UnsupportedVersion}
         synopsis {pub fn ComposeSource.open(gpa: std.mem.Allocator, archives: []const ChartArchive, load_partition: ?[]const u8) !?*ComposeSource}
         description {The call composes charts that are open. Make each `tile57.compose.ChartArchive` from `pmtilesReader()` and `decodedCoverage()` of a chart. The compositor borrows the charts: call `deinit` on the compositor before the charts. It gives null when no chart has coverage.}
         code {
@@ -63,7 +63,7 @@ command tile57_compose_rasters {
     see {tile57_raster_chart_open tile57_compose_open}
     zig {
         function {tile57.compose.ComposeSource.openRasters}
-        errors tile57.compose.ComposeSource.openRasters {BadMagic MixedChartKinds OutOfMemory TooLarge Truncated UnsupportedVersion}
+        errors tile57.compose.ComposeSource.openRasters {BadChecksum BadMagic MixedChartKinds OutOfMemory TooLarge Truncated UnsupportedVersion}
         synopsis {pub fn ComposeSource.openRasters(gpa: std.mem.Allocator, archives: []const ChartArchive, load_partition: ?[]const u8) !?*ComposeSource}
         description {The raster form of `ComposeSource.open`. The tiles of the compositor are pictures.}
         code {
@@ -91,7 +91,7 @@ command tile57_compose_tree {
     see {tile57_compose_open tile57_bake_tree}
     zig {
         function {tile57.compose.ComposeSource.openFiles}
-        errors tile57.compose.ComposeSource.openFiles {BadMagic OutOfMemory TooLarge Truncated UnsupportedVersion}
+        errors tile57.compose.ComposeSource.openFiles {BadChecksum BadMagic OutOfMemory TooLarge Truncated UnsupportedVersion}
         synopsis {pub fn ComposeSource.openFiles(io: std.Io, gpa: std.mem.Allocator, paths: []const []const u8, load_partition: ?[]const u8) !?*ComposeSource}
         description {The call opens the archives at PATHS with mmap, and owns them. LOAD_PARTITION names a `partition.tpart` file to load, or null. It gives null when no archive has coverage. The C function also finds the archives of a folder; in Zig, give the paths.}
         code {
@@ -421,6 +421,32 @@ command tile57_compose_max_zoom_at {
         code {
             fn cap(src: *tile57.compose.ComposeSource) u8 {
                 return src.maxZoomAt(-76.48, 38.974);
+            }
+        }
+    }
+}
+
+command tile57_compose_coarsest_scale {
+    group c:Compose
+    synopsis {int32_t tile57_compose_coarsest_scale(tile57_compose *c, double west, double south,
+                                      double east, double north, uint8_t zoom);}
+    summary {Gives the coarsest compilation scale of the charts in a view.}
+    description {
+        S-52 asks for the number of the enlargement on the screen. Divide this value by the scale of the view. A result above 1 is the enlargement of the chart in view that is enlarged the most. `zoom` is the zoom of the tiles on the screen. A view over the 180th meridian has an `east` that is less than its `west`.
+
+        The call looks at 16 by 16 places of the view, so it can miss a chart that has only a narrow strip of it. Call it when the view has moved, and not for each frame.
+    }
+    returns {The denominator of the scale, or 0 where no chart shows any ground.}
+    see {tile57_compose_max_zoom_at}
+    zig {
+        function {tile57.compose.ComposeSource.coarsestScale}
+        errors tile57.compose.ComposeSource.coarsestScale {}
+        synopsis {pub fn ComposeSource.coarsestScale(self: *const ComposeSource, west: f64, south: f64, east: f64, north: f64, z: u8) i32}
+        description {The method gives the denominator of the coarsest scale in a view.}
+        code {
+            fn enlargement(src: *tile57.compose.ComposeSource, view_scale: f64) f64 {
+                const scale = src.coarsestScale(-76.5, 38.95, -76.4, 39.0, 14);
+                return @max(1, @as(f64, @floatFromInt(scale)) / view_scale);
             }
         }
     }

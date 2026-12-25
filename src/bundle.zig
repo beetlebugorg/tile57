@@ -60,30 +60,9 @@ pub fn embeddedLinestyles(a: std.mem.Allocator) ![]style.LineStyleSrc {
 // real dash runs + embedded symbols instead of a generic dashed stroke. Mirrors Go
 // lsInfoFromCatalog; mm geometry is converted at the PresLib feature scale. Best
 // effort — a malformed/short style is simply skipped. `gpa` outlives the bake.
+// The first caller in a process wins, also over the styles of another catalogue.
 pub fn registerLinestyles(gpa: std.mem.Allocator, srcs: []const style.LineStyleSrc) void {
-    const px = engine.scene.linestyle.LINESTYLE_PX_PER_MM;
-    for (srcs) |s| {
-        const parsed = style.parseLineStyle(gpa, s.xml) catch continue;
-        const period = parsed.interval_length * px;
-        if (period < 0.5) continue; // no interval to tile (pure-symbol style)
-        var runs = std.ArrayList([2]f64).empty;
-        for (parsed.dashes) |d| {
-            const lo = d.start * px;
-            const hi = (d.start + d.length) * px;
-            if (hi - lo > 1e-6) runs.append(gpa, .{ lo, hi }) catch {};
-        }
-        var syms = std.ArrayList(engine.scene.linestyle.Symbol).empty;
-        for (parsed.symbols) |sym| syms.append(gpa, .{ .name = sym.reference, .offset_px = sym.position * px }) catch {};
-        var width = parsed.pen_width * px;
-        if (width < 0.6) width = 0.9; // S-52 minimum pen
-        engine.scene.linestyle.registerLinestyle(gpa, s.id, .{
-            .period_px = period,
-            .on_runs = runs.items,
-            .symbols = syms.items,
-            .color_token = parsed.pen_color,
-            .width_px = width,
-        });
-    }
+    engine.scene.linestyle.registerLinestylesXml(gpa, srcs);
 }
 
 // Embedded palette stylesheet bytes by file name (e.g. "daySvgStyle.css"); the
@@ -265,25 +244,28 @@ pub fn symbolRunImage(io: std.Io, a: std.mem.Allocator, catalog_dir: []const u8,
 }
 
 // Emit sprite-mln.{json,png} and its pattern sheet sprite-mln-pat.{json,png},
-// each + identical @2x copies (MapLibre requests @2x on
+// each at 1x and at 2x (MapLibre requests @2x on
 // HiDPI; a missing @2x sheet fails the whole sprite load).
 pub fn emitSpriteMln(io: std.Io, a: std.mem.Allocator, catalog_dir: []const u8, css_name: []const u8, out_dir: []const u8, base: []const u8, soundings: []const []const u8) !sprite.Atlas {
-    // The MapLibre style pipeline bakes the base (1x) sheet; @2x is a separate
-    // (currently identical) copy the loader requires.
+    // The symbols at 2x have two pixels where the ones at 1x have one, and say so in
+    // `pixelRatio`: they draw at the same size, and sharper. The area fills have one
+    // density for each display.
     // The pattern sheet goes beside it as BASE-pat: the style names it so
     // (maplibre.zig, the sheet "pat" of the sprite array).
     const atlas = try spriteMlnBytes(io, a, catalog_dir, css_name, soundings, 1.0);
+    const sharp = try spriteMlnBytes(io, a, catalog_dir, css_name, soundings, 2.0);
     const pat = try spritePatternsBytes(io, a, catalog_dir, css_name, 1.0);
-    const sheets = [_]struct { base: []const u8, atlas: sprite.Atlas }{
-        .{ .base = base, .atlas = atlas },
-        .{ .base = try std.fmt.allocPrint(a, "{s}-pat", .{base}), .atlas = pat },
+    const sheets = [_]struct { name: []const u8, atlas: sprite.Atlas }{
+        .{ .name = "", .atlas = atlas },
+        .{ .name = "@2x", .atlas = sharp },
+        .{ .name = "-pat", .atlas = pat },
+        .{ .name = "-pat@2x", .atlas = pat },
     };
-    for (sheets) |sh| for ([_][]const u8{ "", "@2x" }) |suffix| {
-        const jn = try std.fmt.allocPrint(a, "{s}{s}.json", .{ sh.base, suffix });
-        const pn = try std.fmt.allocPrint(a, "{s}{s}.png", .{ sh.base, suffix });
-        try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = try std.fs.path.join(a, &.{ out_dir, jn }), .data = sh.atlas.json });
-        try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = try std.fs.path.join(a, &.{ out_dir, pn }), .data = sh.atlas.png });
-    };
+    for (sheets) |sh| {
+        const path = try std.fs.path.join(a, &.{ out_dir, try std.fmt.allocPrint(a, "{s}{s}", .{ base, sh.name }) });
+        try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = try std.fmt.allocPrint(a, "{s}.json", .{path}), .data = sh.atlas.json });
+        try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = try std.fmt.allocPrint(a, "{s}.png", .{path}), .data = sh.atlas.png });
+    }
     return atlas;
 }
 
@@ -590,5 +572,33 @@ test "the offsets of the signs are those of the catalogue" {
         }
         try std.testing.expectApproxEqAbs(box[0] + box[2] / 2, o.x, 0.006);
         try std.testing.expectApproxEqAbs(box[1] + box[3] / 2, o.y, 0.006);
+    }
+}
+
+test "the sprite sheet for a sharp screen has twice the pixels at the same size" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const dir = try std.fs.path.join(a, &.{ ".zig-cache", "tmp", &tmp.sub_path });
+    _ = try emitSpriteMln(io, a, "", DEFAULT_CSS, dir, "s", &.{});
+
+    const Sign = struct { x: u32, y: u32, width: u32, height: u32, pixelRatio: f64 };
+    const Sheet = std.json.ArrayHashMap(Sign);
+    var sheets: [2]Sheet = undefined;
+    for ([_][]const u8{ "s.json", "s@2x.json" }, &sheets) |name, *sheet| {
+        const text = try tmp.dir.readFileAlloc(io, name, a, .unlimited);
+        sheet.* = try std.json.parseFromSliceLeaky(Sheet, a, text, .{});
+    }
+    try std.testing.expectEqual(sheets[0].map.count(), sheets[1].map.count());
+    for (sheets[0].map.keys(), sheets[0].map.values()) |id, one| {
+        const two = sheets[1].map.get(id).?;
+        try std.testing.expectEqual(1, one.pixelRatio);
+        try std.testing.expectEqual(2, two.pixelRatio);
+        // A side rounds up to a whole pixel, so twice the small one can be a bit more.
+        try std.testing.expect(two.width <= 2 * one.width and two.width + 4 > 2 * one.width);
+        try std.testing.expect(two.height <= 2 * one.height and two.height + 4 > 2 * one.height);
     }
 }

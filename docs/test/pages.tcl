@@ -11,6 +11,8 @@
 #           function get one around them, and a name that the reader has to
 #           bring, such as draw(), can be missing. A type or a function that a
 #           page shows is the one of the header, word for word but the comments.
+#           A listing with charttable.h needs the folder of that header in the
+#           variable CHARTTABLE_INCLUDE. Without it, a line names the listing.
 #   sh      Each command and option of tile57 has its entry in docs/reference,
 #           and each `zig build STEP` and -D option is in build.zig.
 #   names   Each tile57_NAME and TILE57_NAME, and each path of the repository,
@@ -238,16 +240,21 @@ proc check_c {page line text} {
         }
         set text "$::given$before\nint listing(void) \{\n$text\nreturn 0;\n\}\n"
     }
+    if {[string match "*#include <charttable.h>*" $text] && ![info exists ::env(CHARTTABLE_INCLUDE)]} {
+        puts "$page:$line: not compiled, as CHARTTABLE_INCLUDE names no folder with charttable.h"
+        return
+    }
     lappend ::listings [list $page $line $text]
 }
 proc compile_listings {} {
     if {![llength $::listings]} return
     file mkdir $::work
     set script "cd '$::root'\n"; set n 0
+    set more [expr {[info exists ::env(CHARTTABLE_INCLUDE)] ? "-I\"\$CHARTTABLE_INCLUDE\"" : ""}]
     foreach one $::listings {
         incr n
         write_file $::work/$n.c [lindex $one 2]
-        append script "zig cc -std=c11 -c -o '$::work/$n.o' -Wno-everything -Werror=incompatible-pointer-types -Werror=int-conversion -fno-caret-diagnostics -ferror-limit=0 -Iinclude '$::work/$n.c' > '$::work/$n.out' 2>&1; echo \$? > '$::work/$n.code' &\n"
+        append script "zig cc -std=c11 -c -o '$::work/$n.o' -Wno-everything -Werror=incompatible-pointer-types -Werror=int-conversion -fno-caret-diagnostics -ferror-limit=0 -Iinclude $more '$::work/$n.c' > '$::work/$n.out' 2>&1; echo \$? > '$::work/$n.code' &\n"
         if {$n % 4 == 0} { append script "wait\n" }
     }
     write_file $::work/all.sh "${script}wait\n"
@@ -261,7 +268,7 @@ proc compile_listings {} {
         foreach row [split [read_file $::work/$n.out] \n] {
             if {![regexp {error: (.*)$} $row -> what]} continue
             # A name of the reader, such as draw() or my_buffer.
-            if {[regexp {undeclared (?:identifier|function|library function) '([^']+)'} $what -> name] && ![string match -nocase tile57* $name]} { incr strange; continue }
+            if {[regexp {undeclared (?:identifier|function|library function) '([^']+)'} $what -> name] && ![regexp -nocase {^(tile57|charttable)} $name]} { incr strange; continue }
             incr real
             fault $page $line "the listing does not compile: $what"
         }

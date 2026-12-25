@@ -21,6 +21,22 @@ export class Tile57 {
     this.outLen = this.scratch + 4;
     this.outFlag = this.scratch + 8;
     this.errPtr = this.scratch + 16;
+    // The open handles. A handle is an address of the engine, and the engine
+    // cannot tell a closed one, so each call looks here first.
+    this.charts = new Set();
+    // Each open compositor with its charts, which it only borrows.
+    this.composes = new Map();
+  }
+
+  /** The chart handle, or an error when the chart is not open. */
+  openChart(name, chart) {
+    if (!this.charts.has(chart)) throw new Error(`${name}: the chart is closed or was never open: open it with chartOpenBytes`);
+    return chart;
+  }
+  /** The compositor handle, or an error when it is not open. */
+  openCompose(name, compose) {
+    if (!this.composes.has(compose)) throw new Error(`${name}: the compositor is closed or was never open: open it with composeOpen`);
+    return compose;
   }
 
   // memory.buffer detaches on growth - always re-view.
@@ -80,7 +96,34 @@ export class Tile57 {
   // auto | on | off. Viewing groups, size scales, and the host debug valves
   // stay at the engine defaults.
 
+
   static SCHEMES = ["day", "dusk", "night"];
+  /** The settings that a chart takes, and the values of each one. */
+  static MARINER = {
+    scheme: Tile57.SCHEMES,
+    shallowContour: "number", safetyContour: "number", deepContour: "number", safetyDepth: "number",
+    fourShadeWater: "boolean", depthUnit: ["m", "ft"], detailLevel: ["base", "standard", "other"],
+    dataQuality: "boolean", showInformCallouts: "boolean", showMetaBounds: "boolean",
+    showIsolatedDangersShallow: "boolean", boundaryStyle: ["symbolized", "plain"],
+    simplifiedPoints: "boolean", showFullSectorLines: "boolean", textNames: "boolean",
+    showLightDescriptions: "boolean", textOther: "boolean", dateDependent: "boolean",
+    highlightDateDependent: "boolean", dateView: "string", officialText: "boolean",
+    showOverscale: "boolean", soundings: ["auto", "on", "off"], shallowPattern: "boolean",
+  };
+
+  /** Throws when `settings` has a name or a value that MARINER does not have. In
+   * silence it would be the default: with a safety contour that is no number, the
+   * chart would show shallow water as safe. */
+  static checkMariner(settings) {
+    for (const [name, value] of Object.entries(settings)) {
+      if (value === undefined) continue;
+      const rule = Object.hasOwn(Tile57.MARINER, name) ? Tile57.MARINER[name] : null;
+      if (!rule) throw new Error(`no setting "${name}": the settings are ${Object.keys(Tile57.MARINER).join(", ")}`);
+      const good = Array.isArray(rule) ? rule.includes(value) : rule === "number" ? Number.isFinite(value) : typeof value === rule;
+      const said = typeof value === "string" ? `"${value}"` : String(value);
+      if (!good) throw new Error(`bad ${name} ${said}: must be ${Array.isArray(rule) ? rule.join(", ") : `a ${rule}`}`);
+    }
+  }
 
   decodeMariner(p) {
     const d = this.view(), m = this.bytes();
@@ -134,12 +177,13 @@ export class Tile57 {
    * (the calls treat NULL as canonical defaults). */
   encodeMariner(s) {
     if (!s) return 0;
+    Tile57.checkMariner(s);
     const p = this.walloc(144);
     this.bytes().fill(0, p, p + 144);
     this.e.tile57_mariner_defaults(p);
     const d = this.view(), m = this.bytes();
     const has = (k) => s[k] !== undefined;
-    if (has("scheme")) d.setUint32(p, Math.max(0, Tile57.SCHEMES.indexOf(s.scheme)), true);
+    if (has("scheme")) d.setUint32(p, Tile57.SCHEMES.indexOf(s.scheme), true);
     if (has("shallowContour")) d.setFloat64(p + 8, s.shallowContour, true);
     if (has("safetyContour")) d.setFloat64(p + 16, s.safetyContour, true);
     if (has("deepContour")) d.setFloat64(p + 24, s.deepContour, true);
@@ -165,13 +209,13 @@ export class Tile57 {
     if (has("highlightDateDependent")) m[p + 66] = s.highlightDateDependent ? 1 : 0;
     if (has("dateView")) {
       m.fill(0, p + 67, p + 76);
-      const v = String(s.dateView || "").slice(0, 8);
+      const v = s.dateView.slice(0, 8);
       for (let i = 0; i < v.length; i++) m[p + 67 + i] = v.charCodeAt(i);
     }
     if (has("showOverscale")) m[p + 97] = s.showOverscale ? 1 : 0;
     if (has("officialText")) m[p + 141] = s.officialText ? 1 : 0;
     if (has("shallowPattern")) m[p + 142] = s.shallowPattern ? 1 : 0;
-    if (has("soundings")) m[p + 120] = { auto: 0, on: 1, off: 2 }[s.soundings] ?? 0;
+    if (has("soundings")) m[p + 120] = { auto: 0, on: 1, off: 2 }[s.soundings];
     return p;
   }
 
@@ -226,12 +270,15 @@ export class Tile57 {
     const p = this.alloc(archive);
     this.check("chart_open_bytes", this.e.tile57_chart_open_bytes(p, archive.length, this.outPtr, this.errPtr));
     this.wasmFree(p);
-    return this.view().getUint32(this.outPtr, true);
+    const chart = this.view().getUint32(this.outPtr, true);
+    this.charts.add(chart);
+    return chart;
   }
   /** What is in an open chart: {complete, charts: [{name, source}], lost}. The
    * source object has the update that the chart is at, and `unused`, each update
    * that is not in it with the reason (tile57_chart_report). */
   chartReport(chart) {
+    this.openChart("chart_report", chart);
     this.check("chart_report", this.e.tile57_chart_report(chart, this.outPtr, this.outLen, this.errPtr));
     return JSON.parse(new TextDecoder().decode(this.takeOut()));
   }
@@ -244,10 +291,17 @@ export class Tile57 {
     return JSON.parse(new TextDecoder().decode(this.takeOut()));
   }
 
-  chartClose(chart) { this.e.tile57_chart_close(chart); }
+  /** Close a chart. A second close does nothing. A chart of an open compositor
+   * is an error, as the compositor still reads it. */
+  chartClose(chart) {
+    for (const charts of this.composes.values())
+      if (charts.has(chart)) throw new Error("chart_close: a compositor has the chart open: close the compositor first");
+    if (this.charts.delete(chart)) this.e.tile57_chart_close(chart);
+  }
 
   /** Decode tile57_info for a chart. */
   chartGetInfo(chart) {
+    this.openChart("chart_get_info", chart);
     const info = this.walloc(96);
     this.e.tile57_chart_get_info(chart, info);
     const d = this.view();
@@ -270,12 +324,14 @@ export class Tile57 {
 
   /** One vector tile from an open chart, or null where the archive has none. */
   chartTile(chart, z, x, y) {
+    this.openChart("chart_tile", chart);
     this.check("chart_tile", this.e.tile57_chart_tile(chart, z, x, y, this.outPtr, this.outLen, this.errPtr));
     return this.takeOut();
   }
   /** A PNG view render from an open chart. `mariner` (optional) is the JS
    * settings object encodeMariner takes; absent -> canonical defaults. */
   chartPng(chart, lon, lat, zoom, width, height, mariner) {
+    this.openChart("chart_png", chart);
     const mp = this.encodeMariner(mariner);
     this.check("chart_png", this.e.tile57_chart_png(chart, lon, lat, zoom, width, height, mp, this.outPtr, this.outLen, this.errPtr));
     if (mp) this.wasmFree(mp);
@@ -326,16 +382,18 @@ export class Tile57 {
   /** Portray a chart view into draw-ready GPU buffers. Call .free() on the
    * result once uploaded. `mariner` as chartPng. */
   chartGpuScene(chart, lon, lat, zoom, width, height, pixelRatio, mariner) {
-    const sp = this.walloc(44);
+    this.openChart("chart_gpu_scene", chart);
     const mp = this.encodeMariner(mariner);
+    const sp = this.walloc(44);
     this.check("chart_gpu_scene", this.e.tile57_chart_gpu_scene(chart, lon, lat, zoom, width, height, mp, pixelRatio, sp, this.errPtr));
     if (mp) this.wasmFree(mp);
     return this.sceneView(sp);
   }
   /** The composed twin of chartGpuScene. */
   composeGpuScene(compose, lon, lat, zoom, width, height, pixelRatio, mariner) {
-    const sp = this.walloc(44);
+    this.openCompose("compose_gpu_scene", compose);
     const mp = this.encodeMariner(mariner);
+    const sp = this.walloc(44);
     this.check("compose_gpu_scene", this.e.tile57_compose_gpu_scene(compose, lon, lat, zoom, width, height, mp, pixelRatio, sp, this.errPtr));
     if (mp) this.wasmFree(mp);
     return this.sceneView(sp);
@@ -441,6 +499,8 @@ export class Tile57 {
   symbologyPng(kind, id, p = {}) {
     const k = Tile57.SYMBOLOGY_KINDS.indexOf(kind);
     if (k < 0) throw new Error(`symbologyPng: unknown kind ${kind}`);
+    const scheme = p.scheme ?? "day";
+    Tile57.checkMariner({ scheme });
     const pp = this.walloc(80);
     const idp = this.allocCString(id);
     const gp = p.ground ? this.allocCString(p.ground) : 0;
@@ -449,7 +509,7 @@ export class Tile57 {
       this.e.tile57_symbology_params_defaults(pp);
       const d = this.view(), m = this.bytes();
       const has = (key) => p[key] !== undefined && p[key] !== null;
-      if (has("scheme")) d.setUint32(pp, Math.max(0, Tile57.SCHEMES.indexOf(p.scheme)), true);
+      d.setUint32(pp, Tile57.SCHEMES.indexOf(scheme), true);
       if (has("width")) d.setUint32(pp + 4, p.width, true);
       if (has("height")) d.setUint32(pp + 8, p.height, true);
       if (has("pivot")) m[pp + 12] = p.pivot ? 1 : 0;
@@ -478,6 +538,8 @@ export class Tile57 {
    * pick then gives only what a view with these settings shows. Absent -> each
    * object at the scale. */
   pick({ compose = 0, chart = 0, lon, lat, zoom, mariner }) {
+    if (compose) this.openCompose("pick", compose);
+    else this.openChart("pick", chart);
     const mp = mariner ? this.encodeMariner(mariner) : 0;
     const st = this.e.tile57_wasm_query(compose, chart, lon, lat, zoom, mp, this.outPtr, this.outLen);
     if (mp) this.wasmFree(mp);
@@ -507,22 +569,38 @@ export class Tile57 {
 
   /** Compose open charts (BORROWED: close the compositor before them). */
   composeOpen(charts) {
+    for (const c of charts) this.openChart("compose_open", c);
     const list = this.walloc(4 * charts.length);
     const d = this.view();
     charts.forEach((c, i) => d.setUint32(list + 4 * i, c, true));
     this.check("compose_open", this.e.tile57_compose_open(list, charts.length, 0, this.outPtr, this.errPtr));
     this.wasmFree(list);
-    return this.view().getUint32(this.outPtr, true);
+    const compose = this.view().getUint32(this.outPtr, true);
+    this.composes.set(compose, new Set(charts));
+    return compose;
   }
-  composeClose(compose) { this.e.tile57_compose_close(compose); }
+  /** Close a compositor. A second close does nothing. */
+  composeClose(compose) {
+    if (this.composes.delete(compose)) this.e.tile57_compose_close(compose);
+  }
+
+  /** How wide the map draws a tile: 256 (the default), or 512 for a MapLibre
+   * source with its default tileSize. composeTile puts the symbols along a line
+   * at the right distance for that width. */
+  composeSetPxPerTile(compose, px) {
+    this.openCompose("compose_set_px_per_tile", compose);
+    this.e.tile57_compose_set_px_per_tile(compose, px);
+  }
 
   /** One composed vector tile, or null where no chart owns ground. */
   composeTile(compose, z, x, y) {
+    this.openCompose("compose_tile", compose);
     this.check("compose_tile", this.e.tile57_compose_tile(compose, z, x, y, this.outPtr, this.outLen, this.outFlag, this.errPtr));
     return this.takeOut();
   }
   /** A PNG view render from the composite. `mariner` as chartPng. */
   composePng(compose, lon, lat, zoom, width, height, mariner) {
+    this.openCompose("compose_png", compose);
     const mp = this.encodeMariner(mariner);
     this.check("compose_png", this.e.tile57_compose_png(compose, lon, lat, zoom, width, height, mp, this.outPtr, this.outLen, this.errPtr));
     if (mp) this.wasmFree(mp);

@@ -17,6 +17,8 @@ the same change (see the polylabel entry as the worked example).
 | SQLite | 3.50.4 | `vendor/sqlite/` | public domain |
 | nanosvg | 2013–14 (Mikko Mononen) | `vendor/nanosvg/` | zlib |
 | stb_image_write | v1.16 (Sean Barrett) | `vendor/stb/` | public domain (MIT alternative) |
+| stb_truetype | v1.26 (Sean Barrett) | `vendor/stb/` | public domain (MIT alternative) |
+| libtess2 | 1.0.3 (Mikko Mononen, from the GLU tesselator of SGI) | `vendor/libtess2/` | SGI Free Software License B 2.0 |
 | Noto Sans Regular | 2026.05.01 (Google) | `vendor/fonts/NotoSans-Regular.ttf` | SIL Open Font License 1.1 |
 | Noto Sans Bold | 2.000 (Google) | `vendor/fonts/NotoSans-Bold.ttf` | SIL Open Font License 1.1 |
 | Noto Sans Italic | 2.000 (Google) | `vendor/fonts/NotoSans-Italic.ttf` | SIL Open Font License 1.1 |
@@ -32,6 +34,9 @@ the same change (see the polylabel entry as the worked example).
   are parsed by `src/render/font.zig`, a from-scratch TrueType outline reader — no
   font library is vendored.
 - **stb_image_write** writes the PNG sprite atlases.
+- **stb_truetype** makes the glyph PBFs and the glyph atlas (`src/sprite/`).
+- **libtess2** cuts the areas of the GPU scene into triangles
+  (`src/render/tess.zig`).
 - **SQLite** reads MBTiles raster charts (`src/raster/mbtiles.zig`) where the
   mariner left them. Built read-only from the amalgamation; see `addSqlite` in
   build.zig for the trimmed feature set. The authors have dedicated it to the
@@ -44,7 +49,8 @@ the same change (see the polylabel entry as the worked example).
   states why it must be vendored). wasi-libc is dual-licensed Apache-2.0 /
   MIT; the license texts ship with Zig under `lib/libc/wasi/`.
 
-`vendor/lua/LICENSE.html` carries Lua's full notice; the nanosvg, stb and SQLite
+`vendor/lua/LICENSE.html` carries Lua's full notice, and
+`vendor/libtess2/LICENSE.txt` the one of libtess2; the nanosvg, stb and SQLite
 licenses are in the headers themselves.
 
 ## Ported algorithms

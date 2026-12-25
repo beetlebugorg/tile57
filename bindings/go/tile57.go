@@ -41,6 +41,11 @@ import (
 // Version returns the libtile57 version string (e.g. "0.3.0").
 func Version() string { return C.GoString(C.tile57_version()) }
 
+// Warmup loads the tables that all charts share: the feature catalogue and the
+// symbolised lines. Call it once at the start of a program that bakes or opens
+// charts from more than one goroutine. A second call does nothing.
+func Warmup() { C.tile57_warmup() }
+
 // statusError turns a non-OK tile57_status (with the optional tile57_error the
 // call filled) into a Go error that wraps the matching category sentinel, so a
 // host can branch with errors.Is while the message stays specific (often
