@@ -144,8 +144,7 @@ pub const Settings = struct {
 
     // -- The scale minimum (SCAMIN) off: S-52 PresLib 10.4.2 asks for this switch.
     // When true, no feature is hidden by its smallest scale. Below the band of its
-    // chart a tile has only the dangers (wrecks, rocks, and obstructions) of the
-    // features that their scale hides there.
+    // chart a tile has the hidden features in layers of their own (mvt.FAR).
     ignore_scamin: bool = false,
 
     // -- gate SCAMIN with a live client-driven filter instead of per-value bucket

@@ -275,7 +275,7 @@ pub fn run(io: std.Io, a: std.mem.Allocator, args: []const [:0]const u8, output:
         while (vt.next()) |t| {
             const tb = (rd.getTile(a, t.z, t.x, t.y) catch continue) orelse continue;
             const layers = if (is_mlt)
-                engine.mlt.decode(a, tb) catch continue
+                engine.mlt.decodeFor(a, tb, surf.wantsFar()) catch continue
             else
                 engine.mvt.decode(a, tb) catch continue;
             ps.setOrigin(t.origin_x, t.origin_y);

@@ -456,6 +456,20 @@ fn figureFromNeighbor(feat: mvt.DecodedFeature) bool {
     return p.x < 0 or p.y < 0 or p.x >= tile.EXTENT or p.y >= tile.EXTENT;
 }
 
+/// The places within one unit of a light: the light, the corners, and those between.
+const AROUND = blk: {
+    var out: [25][2]f64 = undefined;
+    out[0..5].* = .{ .{ 0, 0 }, .{ -1, -1 }, .{ 1, -1 }, .{ 1, 1 }, .{ -1, 1 } };
+    var n: usize = 5;
+    for (0..5) |i| for (0..5) |j| {
+        const at = [2]f64{ @as(f64, i) / 2 - 1, @as(f64, j) / 2 - 1 };
+        if (@abs(at[0]) == 1 and @abs(at[1]) == 1 or at[0] == 0 and at[1] == 0) continue;
+        out[n] = at;
+        n += 1;
+    };
+    break :blk out;
+};
+
 /// True when cell `ci` shows the ground of the light of a figure. A figure
 /// follows its light: a light that a finer cell hides has no figure, and a light
 /// in the tile of a neighbor keeps its figure in this tile.
@@ -466,7 +480,9 @@ fn showsLight(part: *const geometry.partition.Partition, ci: usize, feat: mvt.De
     if (p.x < -near or p.y < -near or p.x > tile.EXTENT + near or p.y > tile.EXTENT + near) return false;
     // A light exactly on the line between two charts is in one of them, and the line is
     // on one side. So the places around the light count too, as for its symbol (clip.zig).
-    for ([_][2]f64{ .{ 0, 0 }, .{ -1, -1 }, .{ 1, -1 }, .{ 1, 1 }, .{ -1, 1 } }) |d| {
+    // Far out a harbor chart is only a few units wide, and its edge is no box. So the
+    // places are half a unit apart.
+    for (AROUND) |d| {
         const ll = tile.tileToLonLat(@as(f64, @floatFromInt(p.x)) + d[0], @as(f64, @floatFromInt(p.y)) + d[1], z, tx, ty, tile.EXTENT);
         const lon = ll[0] - 360 * @round(ll[0] / 360); // the light can be past 180 degrees
         if (part.shownAt(z, @intFromFloat(@round(lon * 1e7)), @intFromFloat(@round(ll[1] * 1e7))) == ci) return true;
@@ -509,7 +525,7 @@ fn signMoves(a: std.mem.Allocator, signs: ?*movesigns.Signs, contribs: []const E
     return out.items;
 }
 
-fn composeLayers(ra: std.mem.Allocator, part: *const geometry.partition.Partition, readers: []const *pmtiles.Reader, contribs: []const ExtraFill, reach_cells: []const u32, moves: []const SignMove, z: u8, tx: u32, ty: u32) !?[]const mvt.Layer {
+fn composeLayers(ra: std.mem.Allocator, part: *const geometry.partition.Partition, readers: []const *pmtiles.Reader, contribs: []const ExtraFill, reach_cells: []const u32, moves: []const SignMove, z: u8, tx: u32, ty: u32, far: bool) !?[]const mvt.Layer {
     const compose = clip;
     var buckets: [N_COMPOSE_LAYERS]std.ArrayList(mvt.Feature) = undefined;
     for (&buckets) |*b| b.* = std.ArrayList(mvt.Feature).empty;
@@ -552,7 +568,7 @@ fn composeLayers(ra: std.mem.Allocator, part: *const geometry.partition.Partitio
         _ = sub.reset(.retain_capacity);
         const sa2 = sub.allocator();
         var copies: Copies = .{ .a = ra };
-        const layers = (try ownerTile(sa2, readers[ex.ci], part.cells[ex.ci].cscl, z, tx, ty, ex.deep)) orelse continue;
+        const layers = (try ownerTile(sa2, readers[ex.ci], part.cells[ex.ci].cscl, z, tx, ty, ex.deep, far)) orelse continue;
         const slack = signSlack(part.cells[ex.ci].cscl, z);
         const face_px = try compose.projectFace(sa2, ex.region, z, tx, ty);
         if (face_px.len == 0) continue;
@@ -568,7 +584,7 @@ fn composeLayers(ra: std.mem.Allocator, part: *const geometry.partition.Partitio
         for (layers) |layer| {
             const bucket: *std.ArrayList(mvt.Feature) = if (layerIndex(layer.name)) |li|
                 &buckets[li]
-            else if (std.mem.startsWith(u8, layer.name, "lines-ls-")) blk: {
+            else if (std.mem.startsWith(u8, mvt.baseName(layer.name), "lines-ls-")) blk: {
                 const g = try ls_buckets.getOrPut(ra, layer.name);
                 if (!g.found_existing) {
                     g.key_ptr.* = try ra.dupe(u8, layer.name);
@@ -577,7 +593,7 @@ fn composeLayers(ra: std.mem.Allocator, part: *const geometry.partition.Partitio
                 break :blk g.value_ptr;
             } else continue;
             var tmpb = std.ArrayList(mvt.Feature).empty;
-            const figures = std.mem.eql(u8, layer.name, "light_figures");
+            const figures = std.mem.eql(u8, mvt.baseName(layer.name), "light_figures");
             for (layer.features) |feat| {
                 if (figures and figureFromNeighbor(feat)) {
                     if (showsLight(part, ex.ci, feat, z, tx, ty)) try passFigure(sa2, &tmpb, feat);
@@ -605,10 +621,10 @@ fn composeLayers(ra: std.mem.Allocator, part: *const geometry.partition.Partitio
     for (reach_cells) |ci| {
         _ = sub.reset(.retain_capacity);
         var copies: Copies = .{ .a = ra };
-        const layers = (try ownerTile(sub.allocator(), readers[ci], part.cells[ci].cscl, z, tx, ty, false)) orelse continue;
+        const layers = (try ownerTile(sub.allocator(), readers[ci], part.cells[ci].cscl, z, tx, ty, false, far)) orelse continue;
         for (layers) |layer| {
             const li = layerIndex(layer.name) orelse continue;
-            const figures = std.mem.eql(u8, layer.name, "light_figures");
+            const figures = std.mem.eql(u8, mvt.baseName(layer.name), "light_figures");
             for (layer.features) |feat| {
                 if (figures) {
                     if (!showsLight(part, ci, feat, z, tx, ty)) continue;
@@ -631,11 +647,11 @@ fn composeLayers(ra: std.mem.Allocator, part: *const geometry.partition.Partitio
         const cscl = part.cells[m.ci].cscl;
         const from = m.move.source(z);
         var copies: Copies = .{ .a = ra };
-        const layers = (try ownerTile(sa, readers[m.ci], cscl, z, from[0], from[1], true)) orelse continue;
+        const layers = (try ownerTile(sa, readers[m.ci], cscl, z, from[0], from[1], true, far)) orelse continue;
         const slack = signSlack(cscl, z);
         for (layers) |layer| {
             const li = layerIndex(layer.name) orelse continue;
-            if (std.mem.eql(u8, layer.name, "light_figures")) continue;
+            if (std.mem.eql(u8, mvt.baseName(layer.name), "light_figures")) continue;
             for (layer.features) |feat| {
                 if (m.move.has(feat, z, from, slack)) try buckets[li].append(ra, try dupeFeature(&copies, try m.move.moved(sa, feat, z, gate_lat)));
             }
@@ -683,14 +699,14 @@ pub fn composeTile(gpa: std.mem.Allocator, part: *const geometry.partition.Parti
 
 /// The same, with a sign in each part of an area that is seen (movesigns.zig).
 pub fn composeTileMoved(gpa: std.mem.Allocator, part: *const geometry.partition.Partition, readers: []const *pmtiles.Reader, signs: ?*movesigns.Signs, z: u8, tx: u32, ty: u32, want_gzip: bool) !TileResult {
-    const res = try composeTileContent(gpa, part, readers, signs, z, tx, ty, if (want_gzip) .gzip_bytes else .raw_bytes);
+    const res = try composeTileContent(gpa, part, readers, signs, z, tx, ty, if (want_gzip) .gzip_bytes else .raw_bytes, true);
     return .{ .tile = switch (res.content) {
         .bytes => |b| b,
         else => null,
     }, .owned = res.owned };
 }
 
-fn composeTileContent(a: std.mem.Allocator, part: *const geometry.partition.Partition, readers: []const *pmtiles.Reader, signs: ?*movesigns.Signs, z: u8, tx: u32, ty: u32, mode: ContentMode) !TileContentResult {
+fn composeTileContent(a: std.mem.Allocator, part: *const geometry.partition.Partition, readers: []const *pmtiles.Reader, signs: ?*movesigns.Signs, z: u8, tx: u32, ty: u32, mode: ContentMode, far: bool) !TileContentResult {
     const map = part.mapForZoom(z) orelse return .{ .content = .none, .owned = false };
     const scale: f64 = @floatFromInt(@as(u64, 1) << @intCast(z));
 
@@ -904,7 +920,7 @@ fn composeTileContent(a: std.mem.Allocator, part: *const geometry.partition.Part
     // bytes leave. Same features, same order, either way.
     const ra = if (mode == .layers) a else ta;
     for (contribs.items) |*c| c.oscl = overscaleGate(part, map, c.ci, z, tx, ty);
-    const layers = (try composeLayers(ra, part, readers, contribs.items, reach.items, moves, z, tx, ty)) orelse return .{ .content = .none, .owned = owned };
+    const layers = (try composeLayers(ra, part, readers, contribs.items, reach.items, moves, z, tx, ty, far)) orelse return .{ .content = .none, .owned = owned };
     if (mode == .layers) return .{ .content = .{ .layers = try decodedView(a, layers) }, .owned = true };
     const enc = try mlt.encode(ta, .{ .layers = layers });
     // gzip_bytes → match the archive's stored (gzipped) bytes; raw_bytes → the raw MLT.
@@ -1031,9 +1047,10 @@ pub const ComposeSource = struct {
 
     /// The same tile as decoded content (see TileContent): what a renderer or
     /// query wants — layers to portray directly, or a verbatim blob to decode.
-    /// Everything in the result is allocated in `a`.
-    pub fn tileContent(self: *ComposeSource, a: std.mem.Allocator, z: u8, tx: u32, ty: u32) !TileContentResult {
-        return composeTileContent(a, &self.part, self.readers, if (self.signs) |*sg| sg else null, z, tx, ty, .layers);
+    /// Everything in the result is allocated in `a`. With `far` false it leaves out the
+    /// layers of mvt.FAR when it can, and a verbatim blob still has them.
+    pub fn tileContent(self: *ComposeSource, a: std.mem.Allocator, z: u8, tx: u32, ty: u32, far: bool) !TileContentResult {
+        return composeTileContent(a, &self.part, self.readers, if (self.signs) |*sg| sg else null, z, tx, ty, .layers, far);
     }
 
     /// The complete serving story of ONE point at ONE zoom — printed on every
@@ -1659,9 +1676,9 @@ fn layerIndex(name: []const u8) ?usize {
 }
 
 // Decode a per-cell tile by its stored type (.mlt for our bakes, .mvt otherwise).
-fn decodeTile(a: std.mem.Allocator, tt: pmtiles.TileType, raw: []const u8) ![]mvt.DecodedLayer {
+fn decodeTile(a: std.mem.Allocator, tt: pmtiles.TileType, raw: []const u8, far: bool) ![]mvt.DecodedLayer {
     return switch (tt) {
-        .mlt => mlt.decode(a, raw),
+        .mlt => mlt.decodeFor(a, raw, far),
         else => mvt.decode(a, raw),
     };
 }
@@ -1677,16 +1694,16 @@ fn decodeTile(a: std.mem.Allocator, tt: pmtiles.TileType, raw: []const u8) ![]mv
 /// paper-chart / ECDIS overscale behaviour) instead of a void.
 const DEEP_OVERSCALE_DZ: u8 = 8;
 
-fn ownerTile(a: std.mem.Allocator, r: *pmtiles.Reader, cscl: i32, z: u8, tx: u32, ty: u32, deep_overscale: bool) !?[]mvt.DecodedLayer {
+fn ownerTile(a: std.mem.Allocator, r: *pmtiles.Reader, cscl: i32, z: u8, tx: u32, ty: u32, deep_overscale: bool, far: bool) !?[]mvt.DecodedLayer {
     const tt = r.header.tile_type;
-    if (try r.getTile(a, z, tx, ty)) |raw| return try decodeTile(a, tt, raw);
+    if (try r.getTile(a, z, tx, ty)) |raw| return try decodeTile(a, tt, raw, far);
 
     const nmax = band.bandZooms(band.bandOf(cscl)).max;
     const max_serve: u8 = if (deep_overscale) nmax +| DEEP_OVERSCALE_DZ else @min(nmax + band.FILLUP_DZ, band.FILLUP_CEIL);
     if (z <= nmax or z > max_serve) return null;
     const shift: u5 = @intCast(z - nmax);
     const anc = (try r.getTile(a, nmax, tx >> shift, ty >> shift)) orelse return null;
-    const layers = try decodeTile(a, tt, anc);
+    const layers = try decodeTile(a, tt, anc, far);
     scaleUpTile(layers, shift, tx, ty);
     return layers;
 }

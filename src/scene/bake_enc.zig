@@ -1640,9 +1640,9 @@ test "fill-down bake: a coastal-only bay gets low-zoom tiles the overview extend
     // band the extend_min fill rides), but it does not cover the bay. Without
     // fill-down the bay has no tiles below coastal's window (z<9): the reported
     // district-pack z6–z8 hole.
-    // Two features: a SCAMIN-gated buoy (hidden below its display scale — the
-    // sub-band cull drops it from fill-down tiles, where the client gate would
-    // hide it anyway) and a SCAMIN-less one (land/coast in real cells) that
+    // Two features: a SCAMIN-gated buoy (hidden below its display scale: the
+    // fill-down tiles have it in a layer of its own that a display with the
+    // scale minimum on does not read) and a SCAMIN-less one (land/coast in real cells) that
     // keeps the low-zoom tiles populated.
     const scamin_attr = [_]s57.Attr{.{ .code = 133, .value = "260000" }};
     const feats = [_]s57.Feature{ .{

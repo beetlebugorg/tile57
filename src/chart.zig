@@ -153,7 +153,7 @@ pub fn renderMltTileSurface(bytes: []const u8, z: u8, x: u32, y: u32, palette: r
     const surf = vs.asSurface();
 
     try surf.beginScene(z);
-    if (mlt.decode(a, bytes)) |layers| {
+    if (mlt.decodeFor(a, bytes, surf.wantsFar())) |layers| {
         vs.setTile(z, x, y);
         scene.replayTile(a, surf, layers) catch |err| reportTileLost(z, x, y, err);
     } else |_| {} // an undecodable tile paints nothing, not an error
@@ -1860,7 +1860,7 @@ pub fn renderComposeView(src: *compose_mod.ComposeSource, lon: f64, lat: f64, zo
     while (vt.next()) |t| {
         const res = src.tile(a, t.z, t.x, t.y) catch continue;
         const bytes = res.tile orelse continue;
-        const layers = mlt.decode(a, bytes) catch continue; // the compositor serves raw MLT
+        const layers = mlt.decodeFor(a, bytes, surf.wantsFar()) catch continue; // the compositor serves raw MLT
         ps.setOrigin(t.origin_x, t.origin_y);
         scene.replayTile(a, surf, layers) catch return error.TileGen;
     }
@@ -1922,7 +1922,7 @@ pub fn renderComposeLabels(src: *compose_mod.ComposeSource, lon: f64, lat: f64, 
             }
             const res = try self.src.tile(self.a, z, x, y);
             const bytes = res.tile orelse return;
-            const layers = try mlt.decode(self.a, bytes);
+            const layers = try mlt.decodeFor(self.a, bytes, self.surf.wantsFar());
             try scene.replayTile(self.a, self.surf, layers);
         }
     };
@@ -1995,7 +1995,7 @@ pub fn renderComposeSurfaceView(src: *compose_mod.ComposeSource, lon: f64, lat: 
     while (vt.next()) |t| {
         const res = src.tile(a, t.z, t.x, t.y) catch continue;
         const bytes = res.tile orelse continue;
-        const layers = mlt.decode(a, bytes) catch continue;
+        const layers = mlt.decodeFor(a, bytes, surf.wantsFar()) catch continue;
         vs.setTile(t.z, t.x, t.y);
         scene.replayTile(a, surf, layers) catch continue;
     }
@@ -2248,10 +2248,10 @@ fn composeTileGpuScene(src: *compose_mod.ComposeSource, z: u8, x: u32, y: u32, p
     // A per-tile OutOfMemory reclaims the biggest pool and retries once —
     // without this, coarse tiles vanished one by one on a memory-limited
     // device while every counter upstream read healthy.
-    const tile_res = src.tileContent(sa, z, x, y) catch |err| blk: {
+    const tile_res = src.tileContent(sa, z, x, y, surf.wantsFar()) catch |err| blk: {
         if (err == error.OutOfMemory and may_reclaim) {
             geomDropCold(); // NOT geomDropAll: the walk's own tiles are still referenced
-            break :blk src.tileContent(sa, z, x, y);
+            break :blk src.tileContent(sa, z, x, y, surf.wantsFar());
         }
         break :blk err;
     };
@@ -2262,7 +2262,7 @@ fn composeTileGpuScene(src: *compose_mod.ComposeSource, z: u8, x: u32, y: u32, p
         },
         // Verbatim single-owner blob: decode the stored MLT, then portray.
         .bytes => |bytes| {
-            if (mlt.decode(sa, bytes)) |layers| {
+            if (mlt.decodeFor(sa, bytes, surf.wantsFar())) |layers| {
                 scene.replayTile(sa, surf, layers) catch |err| {
                     note("TILE LOST z{d}/{d}/{d}: replay FAILED ({s}) after {d} served bytes\n", .{ z, x, y, @errorName(err), bytes.len });
                 };
@@ -2299,11 +2299,11 @@ fn composeReplay(src: *compose_mod.ComposeSource, a: std.mem.Allocator, z: u8, t
     for (tiles) |qt| {
         q.qx = qt.qx;
         q.qy = qt.qy;
-        const res = src.tileContent(a, z, qt.tx, qt.ty) catch continue;
+        const res = src.tileContent(a, z, qt.tx, qt.ty, surf.wantsFar()) catch continue;
         switch (res.content) {
             .layers => |layers| scene.replayTile(a, surf, layers) catch continue,
             .bytes => |bytes| {
-                const layers = mlt.decode(a, bytes) catch continue;
+                const layers = mlt.decodeFor(a, bytes, surf.wantsFar()) catch continue;
                 scene.replayTile(a, surf, layers) catch continue;
             },
             .none => continue,
@@ -2859,8 +2859,10 @@ pub const Chart = struct {
         gen: u64,
     };
 
-    fn viewTileKey(z: u8, x: u32, y: u32) u64 {
-        return (@as(u64, z) << 58) | (@as(u64, x) << 29) | @as(u64, y);
+    /// With `far` the tile has the layers of mvt.FAR too. The highest bit is free: no
+    /// archive has a zoom of 32.
+    fn viewTileKey(z: u8, x: u32, y: u32, far: bool) u64 {
+        return (@as(u64, @intFromBool(far)) << 63) | (@as(u64, z) << 58) | (@as(u64, x) << 29) | @as(u64, y);
     }
 
     /// The decoded layers of stored tile (z,x,y) through the handle's decoded-tile
@@ -2868,8 +2870,8 @@ pub const Chart = struct {
     /// directory binary-search, no decompression). Entries stay valid until this
     /// handle either evicts them (never within one render; see view_tiles_max) or
     /// closes.
-    fn viewTileLayers(self: *Chart, rd: *pmtiles.Reader, z: u8, x: u32, y: u32) ?[]tiles_mvt.DecodedLayer {
-        const key = viewTileKey(z, x, y);
+    fn viewTileLayers(self: *Chart, rd: *pmtiles.Reader, z: u8, x: u32, y: u32, far: bool) ?[]tiles_mvt.DecodedLayer {
+        const key = viewTileKey(z, x, y, far);
         self.view_gen += 1;
         if (self.view_tiles.getPtr(key)) |ep| {
             ep.*.gen = self.view_gen;
@@ -2881,7 +2883,7 @@ pub const Chart = struct {
         const is_mlt = rd.header.tile_type == .mlt;
         const ok = blk: {
             const bytes = (rd.getTile(ea, z, x, y) catch break :blk false) orelse break :blk false;
-            e.layers = (if (is_mlt) mlt.decode(ea, bytes) else tiles_mvt.decode(ea, bytes)) catch break :blk false;
+            e.layers = (if (is_mlt) mlt.decodeFor(ea, bytes, far) else tiles_mvt.decode(ea, bytes)) catch break :blk false;
             break :blk true;
         };
         if (!ok) {
@@ -3234,7 +3236,7 @@ pub const Chart = struct {
                 const surf = ps.asSurface();
                 try surf.beginScene(vt.z);
                 while (vt.next()) |t| {
-                    const layers = self.viewTileLayers(rd, t.z, t.x, t.y) orelse continue;
+                    const layers = self.viewTileLayers(rd, t.z, t.x, t.y, surf.wantsFar()) orelse continue;
                     ps.setOrigin(t.origin_x, t.origin_y);
                     scene.replayTile(a, surf, layers) catch return error.TileGen;
                 }
@@ -3277,7 +3279,7 @@ pub const Chart = struct {
         switch (self.backend) {
             .reader => |*rd| {
                 while (vt.next()) |t| {
-                    const layers = self.viewTileLayers(rd, t.z, t.x, t.y) orelse continue;
+                    const layers = self.viewTileLayers(rd, t.z, t.x, t.y, surf.wantsFar()) orelse continue;
                     vs.setTile(t.z, t.x, t.y);
                     scene.replayTile(a, surf, layers) catch continue;
                 }
@@ -3397,7 +3399,7 @@ pub const Chart = struct {
         try surf.beginScene(z);
         switch (self.backend) {
             .reader => |*rd| {
-                if (self.viewTileLayers(rd, z, x, y)) |layers| scene.replayTile(sa, surf, layers) catch |err| reportTileLost(z, x, y, err);
+                if (self.viewTileLayers(rd, z, x, y, surf.wantsFar())) |layers| scene.replayTile(sa, surf, layers) catch |err| reportTileLost(z, x, y, err);
             },
             .cell => |*cb2| {
                 const one = [_]scene.CellRef{cellRef(cb2)};
@@ -3455,7 +3457,7 @@ pub const Chart = struct {
                     a: std.mem.Allocator,
                     surf: render.surface.Surface,
                     fn portray(p: *const @This(), z: u8, x: u32, y: u32) !void {
-                        const layers = p.self.viewTileLayers(p.rd, z, x, y) orelse return;
+                        const layers = p.self.viewTileLayers(p.rd, z, x, y, p.surf.wantsFar()) orelse return;
                         try scene.replayTile(p.a, p.surf, layers);
                     }
                 };
@@ -3507,7 +3509,7 @@ pub const Chart = struct {
         try surf.beginScene(z);
         switch (self.backend) {
             .reader => |*rd| {
-                if (self.viewTileLayers(rd, z, x, y)) |layers| {
+                if (self.viewTileLayers(rd, z, x, y, surf.wantsFar())) |layers| {
                     vs.setTile(z, x, y);
                     scene.replayTile(a, surf, layers) catch |err| reportTileLost(z, x, y, err);
                 }
@@ -3829,7 +3831,7 @@ pub const Chart = struct {
                     const bytes = (rd.getTile(a, z, qt.tx, qt.ty) catch continue) orelse continue;
                     if (bytes.len == 0) continue;
                     const layers = if (is_mlt)
-                        @import("tiles").mlt.decode(a, bytes) catch continue
+                        @import("tiles").mlt.decodeFor(a, bytes, surf.wantsFar()) catch continue
                     else
                         @import("tiles").mvt.decode(a, bytes) catch continue;
                     scene.replayTile(a, surf, layers) catch continue;
@@ -3907,7 +3909,7 @@ pub const Chart = struct {
                 while (vt.next()) |t| {
                     const bytes = (rd.getTile(a, t.z, t.x, t.y) catch continue) orelse continue;
                     const layers = if (is_mlt)
-                        @import("tiles").mlt.decode(a, bytes) catch continue
+                        @import("tiles").mlt.decodeFor(a, bytes, surf.wantsFar()) catch continue
                     else
                         @import("tiles").mvt.decode(a, bytes) catch continue;
                     as.setOrigin(t.origin_x, t.origin_y);

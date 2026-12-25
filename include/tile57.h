@@ -764,9 +764,7 @@ struct tile57_mariner {
     char date_view[9]; /* "YYYYMMDD", "today", or "" (no viewing date: no
                         * object is hidden by its dates). */
     bool ignore_scamin; /* no feature is hidden by its smallest scale (SCAMIN),
-                         * the switch of S-52 PresLib 10.4.2. Far below the
-                         * scales of its chart a tile has only the wrecks,
-                         * rocks, and obstructions of these features. */
+                         * the switch of S-52 PresLib 10.4.2. */
     double size_scale;  /* physical-scale multiplier applied to icon-size /
                          * line-width / text-size (@2x, physical calibration).
                          * NOT an S-52 setting. 1.0 = catalogue sizes verbatim. */

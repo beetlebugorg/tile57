@@ -1798,11 +1798,9 @@ test "a buoy of two charts stays in the picture where the finer chart takes over
     }
 }
 
-test "on a shared edge a tile has only the line of the higher priority" {
-    const a = testing.allocator;
-    var arena_state = std.heap.ArenaAllocator.init(a);
-    defer arena_state.deinit();
-    const arena = arena_state.allocator();
+/// An archive with two lines on one edge. `scamin` has the smallest scale of the lower
+/// line and of the upper one.
+fn sharedEdge(a: std.mem.Allocator, arena: std.mem.Allocator, scamin: ?[2][]const u8) ![]const u8 {
     // An anchorage whose north side is the boundary of a traffic scheme. No coastline:
     // there S-57 leaves out the line of the area itself.
     var b = try tile57.enc.Builder.init(a, .{ .dsnm = "EDGE001.000", .isdt = "20261225", .params = .{ .cscl = 12000 } });
@@ -1821,8 +1819,8 @@ test "on a shared edge a tile has only the line of the higher priority" {
     const e = try b.node(s57.RCNM_VC, .{ .lon = 10.015, .lat = 50.005 });
     const shared: s57.SpatialRef = .{ .name = .{ .rcnm = s57.RCNM_VE, .rcid = try b.edge(w, e, &.{}) }, .ornt = 1, .usag = 1, .mask = 255 };
     const south: s57.SpatialRef = .{ .name = .{ .rcnm = s57.RCNM_VE, .rcid = try b.edge(e, w, &.{ .{ .lon = 10.015, .lat = 50.002 }, .{ .lon = 10.005, .lat = 50.002 } }) }, .ornt = 1, .usag = 1, .mask = 255 };
-    _ = try b.feature(try b.objectCode("ACHARE"), 3, &.{ shared, south }, &.{});
-    _ = try b.feature(try b.objectCode("TSSBND"), 2, &.{shared}, &.{});
+    _ = try b.feature(try b.objectCode("ACHARE"), 3, &.{ shared, south }, if (scamin) |sc| &.{.{ .code = try b.attributeCode("SCAMIN"), .value = sc[0] }} else &.{});
+    _ = try b.feature(try b.objectCode("TSSBND"), 2, &.{shared}, if (scamin) |sc| &.{.{ .code = try b.attributeCode("SCAMIN"), .value = sc[1] }} else &.{});
     const bytes = try b.write(arena, null);
     var tmp = testing.tmpDir(.{});
     defer tmp.cleanup();
@@ -1830,7 +1828,16 @@ test "on a shared edge a tile has only the line of the higher priority" {
     try std.Io.Dir.cwd().writeFile(testIo(), .{ .sub_path = path, .data = bytes });
     const pm = (try tile57.bake.chartBytes(path, null)) orelse return error.NoArchive;
     defer tile57.freeBytes(pm);
-    const chart = try tile57.Chart.openBytes(try arena.dupe(u8, pm), .pmtiles, null);
+    return arena.dupe(u8, pm);
+}
+
+test "on a shared edge a tile has only the line of the higher priority" {
+    const a = testing.allocator;
+    var arena_state = std.heap.ArenaAllocator.init(a);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const pm = try sharedEdge(a, arena, null);
+    const chart = try tile57.Chart.openBytes(pm, .pmtiles, null);
     defer chart.deinit();
     const archives = [_]tile57.compose.ChartArchive{.{ .reader = chart.pmtilesReader().?, .cov = chart.decodedCoverage().? }};
     const src = (try tile57.compose.ComposeSource.open(a, &archives, null)) orelse return error.NoCoverage;
@@ -1876,6 +1883,133 @@ test "on a shared edge a tile has only the line of the higher priority" {
     try testing.expect(limit_south > 0);
     try testing.expectEqual(0, limit_north);
     try testing.expect(below > 0);
+}
+
+test "below the band of its chart each object is in a layer of its own, and shows with the scale minimum off (#109, #110)" {
+    const a = testing.allocator;
+    var arena_state = std.heap.ArenaAllocator.init(a);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    // A coast chart from 9.5 to 10.5 east, and a harbor chart over its middle. Each has
+    // the same objects at one place on the ground of the harbor chart, and the coast
+    // chart has a landmark there too.
+    var charts: [2]*tile57.Chart = undefined;
+    var archives: [2]tile57.compose.ChartArchive = undefined;
+    const lat = 50.05;
+    for ([_]i32{ 200_000, 12_000 }, [_]f64{ 0.5, 0.05 }, [_][]const u8{ "COAST1.000", "HARBR1.000" }, 0..) |cscl, half, name, i| {
+        var b = try tile57.enc.Builder.init(a, .{ .dsnm = name, .isdt = "20261225", .params = .{ .cscl = cscl } });
+        defer b.deinit();
+        const ring = [_]tile57.enc.Point{
+            .{ .lon = 10 - half, .lat = lat - half }, .{ .lon = 10 - half, .lat = lat + half },
+            .{ .lon = 10 + half, .lat = lat + half }, .{ .lon = 10 + half, .lat = lat - half },
+            .{ .lon = 10 - half, .lat = lat - half },
+        };
+        _ = try b.area(try b.objectCode("M_COVR"), &.{&ring}, &.{.{ .code = try b.attributeCode("CATCOV"), .value = "1" }});
+        _ = try b.area(try b.objectCode("DEPARE"), &.{&ring}, &.{
+            .{ .code = try b.attributeCode("DRVAL1"), .value = "5" }, .{ .code = try b.attributeCode("DRVAL2"), .value = "10" },
+        });
+        if (i == 0) {
+            _ = try b.point(try b.objectCode("LNDMRK"), .{ .lon = 10, .lat = lat }, &.{.{ .code = try b.attributeCode("CATLMK"), .value = "17" }});
+        } else {
+            const scamin: tile57.enc.Attr = .{ .code = try b.attributeCode("SCAMIN"), .value = "21999" };
+            _ = try b.point(try b.objectCode("BOYSPP"), .{ .lon = 10, .lat = lat }, &.{ .{ .code = try b.attributeCode("BOYSHP"), .value = "4" }, scamin });
+            _ = try b.point(try b.objectCode("LIGHTS"), .{ .lon = 10, .lat = lat }, &.{.{ .code = try b.attributeCode("COLOUR"), .value = "3" }});
+            // One sounding with a SCAMIN, and one with none.
+            _ = try b.soundings(&.{.{ 10, lat, 7.1 }}, &.{scamin});
+            _ = try b.soundings(&.{.{ 10, lat, 7.2 }}, &.{});
+        }
+        const bytes = try b.write(arena, null);
+        var tmp = testing.tmpDir(.{});
+        defer tmp.cleanup();
+        const path = try std.fs.path.join(arena, &.{ try tmpPath(arena, &tmp), name });
+        try std.Io.Dir.cwd().writeFile(testIo(), .{ .sub_path = path, .data = bytes });
+        const pm = (try tile57.bake.chartBytes(path, null)) orelse return error.NoArchive;
+        defer tile57.freeBytes(pm);
+        charts[i] = try tile57.Chart.openBytes(pm, .pmtiles, null);
+        archives[i] = .{ .reader = charts[i].pmtilesReader().?, .cov = charts[i].decodedCoverage().? };
+    }
+    defer for (charts) |c| c.deinit();
+
+    const tile = tile57.tile;
+    for ([_]bool{ false, true }) |both| {
+        // Alone the harbor chart shows from the first zoom on. Beside the coast chart it
+        // shows from its own band on, and the coast chart is in the picture before.
+        const src = (try tile57.compose.ComposeSource.open(a, if (both) &archives else archives[1..], null)) orelse return error.NoCoverage;
+        defer src.deinit();
+        for ([_]u8{ 8, 11 }) |z| {
+            errdefer std.debug.print("zoom {d}, both charts {}\n", .{ z, both });
+            const n: f64 = @floatFromInt(@as(u32, 1) << @intCast(z));
+            const w = tile.lonLatToWorld(10, lat);
+            const raw = (try src.tile(arena, z, @intFromFloat(w[0] * n), @intFromFloat(w[1] * n))).tile orelse return error.NoTile;
+            var near: usize = 0;
+            var far = std.mem.zeroes([3]usize);
+            var landmark = false;
+            for (try tile57.mlt.decode(arena, raw)) |layer| for (layer.features) |f| {
+                const class = for (f.properties) |p| {
+                    if (std.mem.eql(u8, p.key, "class")) break p.value.string;
+                } else continue;
+                landmark = landmark or std.mem.eql(u8, class, "LNDMRK");
+                for ([_][]const u8{ "BOYSPP", "LIGHTS", "SOUNDG" }, &far) |name, *count| if (std.mem.eql(u8, class, name)) {
+                    if (tile57.mvt.isFar(layer.name)) count.* += 1 else near += 1;
+                };
+            };
+            try testing.expectEqual(0, near);
+            try testing.expectEqual(both, landmark);
+            if (both) {
+                try testing.expectEqualSlices(usize, &.{ 0, 0, 0 }, &far);
+            } else {
+                try testing.expect(far[0] > 0 and far[1] > 0);
+                try testing.expect(far[2] >= 2);
+            }
+            // The switch of the mariner decides what the picture and the scene have.
+            const zoom = @as(f64, @floatFromInt(z)) + 0.5;
+            const off = try tile57.compose.renderView(src, 10, lat, zoom, 128, 128, .day, &.{ .display_other = true }, .png, null);
+            defer tile57.freeBytes(off);
+            const on = try tile57.compose.renderView(src, 10, lat, zoom, 128, 128, .day, &.{ .display_other = true, .ignore_scamin = true }, .png, null);
+            defer tile57.freeBytes(on);
+            try testing.expectEqual(both, std.mem.eql(u8, off, on));
+            const alone = try charts[1].renderView(10, lat, zoom, 128, 128, .day, &.{ .display_other = true, .ignore_scamin = true }, .png, null);
+            defer tile57.freeBytes(alone);
+            if (!both) try testing.expectEqualSlices(u8, alone, on);
+        }
+    }
+}
+
+test "below the band of a chart a hidden line has the line above it in the same tile" {
+    const a = testing.allocator;
+    var arena_state = std.heap.ArenaAllocator.init(a);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    // The smallest scale of a line decides whether it is in a far layer. The upper line
+    // shows at least as far out as the one that it hides, or it hides nothing.
+    for ([_]struct { scamin: [2][]const u8, hides: bool }{
+        .{ .scamin = .{ "20000", "20000" }, .hides = true },
+        .{ .scamin = .{ "20000", "9000000" }, .hides = true },
+        .{ .scamin = .{ "9000000", "20000" }, .hides = false },
+    }) |c| {
+        const chart = try tile57.Chart.openBytes(try sharedEdge(a, arena, c.scamin), .pmtiles, null);
+        defer chart.deinit();
+        var hidden: usize = 0;
+        for ([_]u8{ 8, 10, 14 }) |z| {
+            const at = tile57.tile.lonLatToWorld(10.01, 50.005);
+            const n: f64 = @floatFromInt(@as(u32, 1) << @intCast(z));
+            const raw = (try chart.pmtilesReader().?.getTile(arena, z, @intFromFloat(at[0] * n), @intFromFloat(at[1] * n))) orelse return error.NoTile;
+            // The lines in the layers that each display reads, and in all of them.
+            var upper = [2]usize{ 0, 0 };
+            var lower = [2]usize{ 0, 0 };
+            for (try tile57.mlt.decode(arena, raw)) |layer| for (layer.features) |f| {
+                if (f.geom_type != .linestring) continue;
+                const far = @intFromBool(tile57.mvt.isFar(layer.name));
+                const class = (tile57.mvt.valueOf(f.properties, "class") orelse continue).string;
+                if (std.mem.eql(u8, class, "TSSBND")) upper[far] += 1;
+                if (std.mem.eql(u8, class, "ACHARE") and tile57.mvt.valueOf(f.properties, "vg_over") != null) lower[far] += 1;
+            };
+            hidden += lower[0] + lower[1];
+            if (lower[0] > 0) try testing.expect(upper[0] > 0);
+            if (lower[1] > 0) try testing.expect(upper[0] + upper[1] > 0);
+        }
+        try testing.expectEqual(c.hides, hidden > 0);
+    }
 }
 
 test "each part of an area beside a finer chart keeps its sign and its name" {

@@ -298,6 +298,9 @@ pub const FeatureMeta = struct {
     /// for a zone with no range.
     zone: ?ZoneRange = null,
     scamin: ?i64 = null, // SCAMIN 1:N denominator (null = no display limit)
+    /// The SCAMIN hides the object at each scale of the tile, so it goes into the
+    /// layers of mvt.FAR.
+    far: bool = false,
     /// The N of 1:N from which an offset sign of the normal size lies in its area, with
     /// north up and in a view with any turn (scene sign_fit.zig). Null for no limit.
     /// They are off with SCAMIN (ignore_scamin).
@@ -499,7 +502,14 @@ pub const Surface = struct {
         /// True on the bake encoder: it keeps the line of a figure too, for a
         /// renderer that draws from the style.
         keeps_figure_lines: bool = false,
+        /// True when the surface shows the objects that their SCAMIN hides far out
+        /// (FeatureMeta.far). Null for no.
+        wants_far: ?*const fn (*anyopaque) bool = null,
     };
+
+    pub fn wantsFar(self: Surface) bool {
+        return if (self.vtable.wants_far) |f| f(self.ptr) else false;
+    }
 
     pub fn wantsFigure(self: Surface) bool {
         return self.vtable.draw_figure != null;

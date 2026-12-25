@@ -11,7 +11,8 @@ const std = @import("std");
 const tile57 = @import("tile57");
 
 const PAGE = "docs/docs/tile-schema.md";
-/// The layers `lines-ls-NAME` are one layer on the page.
+/// The layers `lines-ls-NAME` are one layer on the page, and each layer `far-NAME`
+/// has the fields of `NAME`.
 const COMPLEX = "lines-ls-";
 
 const Fields = std.StringHashMapUnmanaged([]const u8);
@@ -140,7 +141,8 @@ test "the page of the tile schema tells each layer and each field of a baked cha
             const raw = (try reader.getTile(a, z, @intCast(x), @intCast(y))) orelse continue;
             tiles += 1;
             for (try tile57.mlt.decode(a, raw)) |layer| {
-                const name = if (std.mem.startsWith(u8, layer.name, COMPLEX)) COMPLEX ++ "NAME" else layer.name;
+                const base = tile57.mvt.baseName(layer.name);
+                const name = if (std.mem.startsWith(u8, base, COMPLEX)) COMPLEX ++ "NAME" else base;
                 const geometry = page.layers.get(name) orelse {
                     try faults.say("no layer {s}", .{layer.name});
                     continue;
