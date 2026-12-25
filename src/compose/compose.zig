@@ -1596,27 +1596,46 @@ fn covDegBounds(cc: coverage.ChartCoverage) [4]f64 {
 /// composeTile), so all three are permuted together. maps is empty when the
 /// archives are borrowed from open charts.
 fn canonicalizeCellOrder(
+    gpa: std.mem.Allocator,
     readers: []const *pmtiles.Reader,
     maps: []const []align(std.heap.page_size_min) const u8,
     shims: []const LoadedCov,
-) void {
+) !void {
     const n = shims.len;
     if (n < 2) return;
-    // Insertion sort: the arrays are index-aligned and small (a library is
-    // hundreds of cells), and it is stable, so equal (name, date) keeps arrival
+    // Sort the numbers of the charts, and then move each chart one time. The work
+    // must stay near n log n: a folder gives its files in any order, and the world
+    // has 50,000 charts. The sort is stable, so equal (name, date) keeps arrival
     // order rather than shuffling.
-    var i: usize = 1;
-    while (i < n) : (i += 1) {
-        var j = i;
-        while (j > 0 and cellOrderLt(shims[j], shims[j - 1])) : (j -= 1) {
-            std.mem.swap(LoadedCov, @constCast(&shims[j]), @constCast(&shims[j - 1]));
-            std.mem.swap(*pmtiles.Reader, @constCast(&readers[j]), @constCast(&readers[j - 1]));
-            if (maps.len == n) std.mem.swap([]align(std.heap.page_size_min) const u8, @constCast(&maps[j]), @constCast(&maps[j - 1]));
+    const order = try gpa.alloc(u32, n);
+    defer gpa.free(order);
+    for (order, 0..) |*o, i| o.* = @intCast(i);
+    std.mem.sort(u32, order, shims, struct {
+        fn lt(ss: []const LoadedCov, x: u32, y: u32) bool {
+            return cellOrderLt(ss[x], ss[y]);
         }
+    }.lt);
+    // Each copy is made before the first chart moves, so a failed allocation
+    // leaves the three arrays as they were.
+    const rs = try gpa.dupe(*pmtiles.Reader, readers);
+    defer gpa.free(rs);
+    const ms = try gpa.dupe([]align(std.heap.page_size_min) const u8, if (maps.len == n) maps else &.{});
+    defer gpa.free(ms);
+    const ss = try gpa.dupe(LoadedCov, shims);
+    defer gpa.free(ss);
+    for (order, 0..) |from, to| {
+        @constCast(&shims[to]).* = ss[from];
+        @constCast(&readers[to]).* = rs[from];
+        if (ms.len == n) @constCast(&maps[to]).* = ms[from];
     }
 }
 
+/// The comparisons of cellOrderLt, for the test that counts them. Only a test
+/// build counts.
+var cell_order_compares: usize = 0;
+
 fn cellOrderLt(x: LoadedCov, y: LoadedCov) bool {
+    if (builtin.is_test) cell_order_compares += 1;
     return switch (std.mem.order(u8, x.name, y.name)) {
         .lt => true,
         .gt => false,
@@ -1692,7 +1711,7 @@ fn finishOpen(
     owns_archives: bool,
 ) !*ComposeSource {
     const a = src.arena.allocator();
-    canonicalizeCellOrder(readers_in, maps_in, shims_in);
+    try canonicalizeCellOrder(gpa, readers_in, maps_in, shims_in);
     const kept = dedupTwinArchives(readers_in, maps_in, shims_in, owns_archives);
     const readers = readers_in[0..kept];
     const maps = if (maps_in.len == shims_in.len) maps_in[0..kept] else maps_in;
@@ -2346,6 +2365,61 @@ fn propInt(props: []const mvt.Prop, key: []const u8) ?i64 {
         else => null,
     };
     return null;
+}
+
+test "canonicalizeCellOrder: the work stays near n log n, and the charts stay aligned" {
+    const gpa = std.testing.allocator;
+    const n = 4096;
+    const Order = enum { sorted, reversed, mixed };
+    const page = try gpa.alignedAlloc(u8, .fromByteUnits(std.heap.page_size_min), n);
+    defer gpa.free(page);
+    const names = try gpa.alloc([8]u8, n);
+    defer gpa.free(names);
+    const readers = try gpa.alloc(pmtiles.Reader, n);
+    defer gpa.free(readers);
+    const rs = try gpa.alloc(*pmtiles.Reader, n);
+    defer gpa.free(rs);
+    const ms = try gpa.alloc([]align(std.heap.page_size_min) const u8, n);
+    defer gpa.free(ms);
+    const ss = try gpa.alloc(LoadedCov, n);
+    defer gpa.free(ss);
+
+    for ([_]Order{ .sorted, .reversed, .mixed }) |arrival| for ([_]bool{ true, false }) |owned| {
+        for (0..n) |i| {
+            const id = switch (arrival) {
+                .sorted => i,
+                .reversed => n - 1 - i,
+                .mixed => i * 1021 % n,
+            };
+            // Four charts have one name: two dates, and two copies of each date.
+            _ = try std.fmt.bufPrint(&names[i], "US5{d:0>5}", .{id / 4});
+            ss[i] = .{
+                .name = &names[i],
+                .date = if (id % 2 == 0) "20250101" else "20240101",
+                .cscl = @intCast(i), // the number at arrival
+                .coverage = &.{},
+                .bounds = .{ 0, 0, 0, 0 },
+            };
+            rs[i] = &readers[i];
+            ms[i] = page[0..i];
+        }
+        cell_order_compares = 0;
+        try canonicalizeCellOrder(gpa, rs, if (owned) ms else &.{}, ss);
+        // n log2 n is 49,152 here. A sort that compares each chart with each
+        // earlier one takes up to 8,386,560.
+        try std.testing.expect(cell_order_compares <= 2 * n * @as(usize, std.math.log2_int(usize, n)));
+
+        for (ss, rs, ms, 0..) |s, r, m, i| {
+            const at: usize = @intCast(s.cscl);
+            try std.testing.expectEqual(&readers[at], r);
+            try std.testing.expectEqual(if (owned) at else i, m.len);
+            if (i == 0) continue;
+            const p = ss[i - 1];
+            try std.testing.expect(!cellOrderLt(s, p));
+            // Two copies of one chart keep the order of their arrival.
+            if (!cellOrderLt(p, s)) try std.testing.expect(p.cscl < s.cscl);
+        }
+    };
 }
 
 test "worldAxisToTile keeps NaN and infinity on the grid" {
