@@ -23,7 +23,7 @@ The second command gets the portrayal catalogue, which the build needs. A chart 
 
 Stay in this folder. Each command below starts here, and finds the checkout in `tile57/`. Go to the part for your language.
 
-The three programs do the same. They print the name and the scale of the chart, draw it by day and by night, and ask what is at a buoy. Each one writes `day.png` and `night.png`, and the pictures of the three have the same bytes.
+The three programs do the same. They print the name and the scale of the chart, draw it by day and by night, and ask what is at a buoy. Each one writes `day.png` and `night.png`, and the pictures of the three have the same bytes. The pictures have no soundings: [the last section](#see-the-depths-and-compare-with-the-command-line) turns them on.
 
 ## Go
 
@@ -226,6 +226,8 @@ The Tcl binding is Zig code for the ztcl interpreter, so `tclsh` cannot load it.
 ```
 
 This took 54 seconds on a machine with 4 cores (Xeon, 2.1 GHz, 2026-12-25). The first build also gets ztcl. It is a Debug build, which is quick to make and slow to run: the script below took 5 seconds. Add `--release=safe` to the build for a program that you use often.
+
+Zig gets the source of ztcl from GitHub with its own Git client. Behind a proxy that client can fail with "unable to discover remote git server capabilities": build it one time on a network with no proxy.
 
 ### Draw the chart
 
