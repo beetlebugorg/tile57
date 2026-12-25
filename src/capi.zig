@@ -1632,6 +1632,9 @@ export fn tile57_compose_open(
     const sidecar = openSidecar(io, partition_path, cs[0].?.source_path);
     defer sidecar.deinit();
 
+    // A tile of this handle has its complex line styles walked. With an empty
+    // table, each of them becomes a plain dashed line.
+    chart.registerLinestyles();
     const src = (compose.ComposeSource.open(gpa, archives[0..na], sidecar.bytes) catch |e| return switch (e) {
         // A picture archive (a baked RNC) opened as a vector chart would pass
         // every check above — it carries coverage and a scale — and then compose
@@ -1698,6 +1701,9 @@ export fn tile57_compose_tree(
 
     // openFiles mmaps + opens each path and the compositor OWNS them (deinit closes
     // them), so tile57_compose_close alone releases the whole set.
+    // A tile of this handle has its complex line styles walked. With an empty
+    // table, each of them becomes a plain dashed line.
+    chart.registerLinestyles();
     const src = (compose.ComposeSource.openFiles(io, gpa, paths.items, owned) catch |e| return failCtx(err, e, d)) orelse
         return failWith(err, .unsupported, "no archive carries per-cell coverage");
     sidecar.refresh(io, src);
@@ -2004,6 +2010,13 @@ export fn tile57_compose_skipped(handle: ?*compose.ComposeSource) callconv(.c) u
 export fn tile57_compose_max_zoom_at(handle: ?*compose.ComposeSource, lon: f64, lat: f64) callconv(.c) u8 {
     const src = handle orelse return 0;
     return src.maxZoomAt(lon, lat);
+}
+
+/// The coarsest compilation scale of the charts that show ground in a view. See
+/// tile57.h.
+export fn tile57_compose_coarsest_scale(handle: ?*compose.ComposeSource, west: f64, south: f64, east: f64, north: f64, zoom: u8) callconv(.c) i32 {
+    const src = handle orelse return 0;
+    return src.coarsestScale(west, south, east, north, zoom);
 }
 
 /// Release a compositor. Its charts stay open (and stay the caller's to close).

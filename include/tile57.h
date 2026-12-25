@@ -1861,6 +1861,23 @@ uint32_t tile57_compose_skipped(tile57_compose *c);
  * the point covers no cell. */
 uint8_t tile57_compose_max_zoom_at(tile57_compose *c, double lon, double lat);
 
+/* The coarsest compilation scale among the charts that show ground in a view, as
+ * its denominator: 45000 for 1:45,000. 0 where no chart shows any, for a view
+ * that is not one, and for a NULL handle.
+ *
+ * S-52 PresLib e4.0.0 Part I 10.1.10.1 asks for the number of the enlargement on
+ * the screen. That is this value divided by the scale of the view, when it is
+ * above 1: the chart in view that is enlarged the most. A chart at the center of
+ * the view says nothing about the chart beside it.
+ *
+ * zoom is the zoom of the tiles on the screen, as it says which chart shows. A
+ * view over the 180th meridian has an east less than its west. The call looks at
+ * 16 by 16 places of the view, so a chart with only a narrow strip of it can be
+ * missed. It is cheap, but not free: ask when the view has moved, and not for
+ * each frame. */
+int32_t tile57_compose_coarsest_scale(tile57_compose *c, double west, double south,
+                                      double east, double north, uint8_t zoom);
+
 
 /* Release a compositor. Its charts stay open (and stay yours to close). */
 void tile57_compose_close(tile57_compose *c);
@@ -2135,12 +2152,6 @@ tile57_status tile57_symbology_png(tile57_symbology_kind kind, const char *id,
  * 7. Util
  * ======================================================================== */
 
-/* Populate the process-global read-only registries (the S-100 feature catalogue and
- * the complex-linestyle table) on the calling thread. Both are idempotent lazy-init
- * and thereafter read-only. Call this ONCE on your main thread before opening or
- * baking charts from worker threads, so those globals are fully populated first and
- * concurrent bake/render is race-free (the allocator is thread-safe and the portrayal
- * context is thread-local). Cheap and safe to call more than once. */
 /* Drop the engine's reclaimable caches (per-tile GPU geometry pool). For a
  * host answering an OS memory warning. Call with NO scene build in flight. */
 void tile57_trim_caches(void);
@@ -2152,6 +2163,12 @@ void tile57_trim_caches(void);
  * stream, or a uniform block the shaders read past), not an error. */
 uint32_t tile57_abi_gpu_layout(void);
 
+/* Populate the process-global read-only registries (the S-100 feature catalogue and
+ * the complex-linestyle table) on the calling thread. Both are idempotent lazy-init
+ * and thereafter read-only. Call this ONCE on your main thread before opening or
+ * baking charts from worker threads, so those globals are fully populated first and
+ * concurrent bake/render is race-free (the allocator is thread-safe and the portrayal
+ * context is thread-local). Cheap and safe to call more than once. */
 void tile57_warmup(void);
 
 /* Free ANY buffer the engine returned (tiles, style JSON, the scamin array,

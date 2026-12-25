@@ -8,8 +8,11 @@
 
 const std = @import("std");
 const s57 = @import("s57");
-const render = @import("render");
-const PX_PER_MM = render.sndfrm.PX_PER_MM;
+
+/// The pixels of a mm and the N of 1:N of the whole world in 512 px at the equator, as
+/// `render` has them. This module is under it, so a test of scene.zig compares them.
+pub const PX_PER_MM: f64 = @as(f64, @as(f32, 0.01 / 0.26458)) * 100.0;
+pub const WORLD: f64 = 78271.516964020485 / 0.0002645;
 
 /// The middle of the box of a sign from its pivot, in mm, y down.
 pub const Offset = struct { name: []const u8, x: f64, y: f64 };
@@ -100,7 +103,13 @@ fn scaleOf(room: f64, mm: f64, lat: f64) ?i64 {
     if (!std.math.isFinite(room)) return null;
     // The world of a view is 256 px wide at zoom 0.
     const zoom = std.math.clamp(std.math.log2(mm * PX_PER_MM / (256 * room)), 0, 24);
-    return @max(1, std.math.lossyCast(i64, @floor(render.resolve.Scale.at(zoom, lat).denom)));
+    return @max(1, std.math.lossyCast(i64, @floor(2 * WORLD * @cos(lat * std.math.pi / 180) / std.math.exp2(zoom))));
+}
+
+/// The zoom of the map at which the scale is 1:`n`, as the style compares it.
+pub fn zoomOf(n: i64, lat: f64) f32 {
+    const z = std.math.log2(WORLD * @cos(lat * std.math.pi / 180) / @as(f64, @floatFromInt(@max(1, n))));
+    return @floatCast(std.math.clamp(z, 0, 24));
 }
 
 /// The distance from the origin to the edge from `a` to `b`.
@@ -127,7 +136,7 @@ fn crossing(a: [2]f64, b: [2]f64, u: [2]f64) f64 {
 /// The distance in mm of a display at 1:`n` between two places on the equator that
 /// are `deg` degrees apart.
 fn mmAt(deg: f64, n: ?i64) f64 {
-    const world_px = 256 * render.resolve.Scale.at(0, 0).denom / @as(f64, @floatFromInt(n.?));
+    const world_px = 256 * 2 * WORLD / @as(f64, @floatFromInt(n.?));
     return deg / 360 * world_px / PX_PER_MM;
 }
 
