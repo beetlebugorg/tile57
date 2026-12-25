@@ -1281,6 +1281,7 @@ pub fn build(b: *std.Build) void {
         .{ .name = "render", .module = render_mod },
         .{ .name = "style", .module = style_mod },
         .{ .name = "geometry", .module = geometry_mod },
+        .{ .name = "coverage", .module = coverage_mod },
     });
     _ = addPkgTest(b, test_step, "src/style/style.zig", target, optimize, &.{
         .{ .name = "jsonlimit", .module = jsonlimit_mod },

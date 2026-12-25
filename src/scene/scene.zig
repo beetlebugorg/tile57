@@ -45,7 +45,7 @@ const replay = @import("replay.zig");
 pub const replayTile = replay.replayTile;
 
 /// The scale from which an offset sign is in its area.
-pub const sign_fit = @import("sign_fit.zig");
+pub const sign_fit = coverage.sign_fit;
 
 /// Output tile encoding: classic Mapbox Vector Tile, or MapLibre Tile.
 pub const TileFormat = enum { mvt, mlt };
@@ -1150,7 +1150,7 @@ fn hasAdditionalInfo(f: s57.Feature) bool {
 }
 
 test "the metadata has the number of the bake" {
-    const meta = try metadataJson(std.testing.allocator, &.{}, &.{}, null, null, null);
+    const meta = try metadataJson(std.testing.allocator, &.{}, &.{}, null, null, null, null);
     defer std.testing.allocator.free(meta);
     try std.testing.expectEqual(BAKE_REVISION, bakeRevision(meta).?);
     // The text of 0.3.0, of a later engine, and of other programs.
@@ -1206,7 +1206,9 @@ pub const ARCHIVE_NAME = "chartplotter";
 ///
 /// - none: up to 0.3.0. An isolated danger in shallow water had no mark.
 /// - 1: the first number.
-pub const BAKE_REVISION: u32 = 1;
+/// - 2: the list of the areas with a sign. Before it, a restricted area had no
+///   sign and no name where a finer chart covered its middle.
+pub const BAKE_REVISION: u32 = 2;
 
 /// What the text of the metadata says of the bake: null for an archive of
 /// another program, and 0 for a bake from before the first number. The two
@@ -1235,10 +1237,12 @@ pub fn bakeRevision(metadata: []const u8) ?u32 {
 /// `light_reach_json` (see `coverage.encodeLightReachJson`), when non-null, is the
 /// cell's sector-figure reach summary spliced under a "light_reach" key so the
 /// compositor can widen its tile addressing without re-portraying the cell.
+/// `signs`, when non-null, is the place of the list of the areas with a sign
+/// (coverage.signs) in the data section, under a "signs" key.
 /// `source_json` (see `s101.source.Report.json`), when non-null, says which
 /// updates are in the chart, under a "source" key.
 /// Caller owns the returned bytes (allocated in `a`).
-pub fn metadataJson(a: Allocator, scamin: []const u32, languages: []const []const u8, coverage_json: ?[]const u8, light_reach_json: ?[]const u8, source_json: ?[]const u8) ![]const u8 {
+pub fn metadataJson(a: Allocator, scamin: []const u32, languages: []const []const u8, coverage_json: ?[]const u8, light_reach_json: ?[]const u8, signs: ?[2]u64, source_json: ?[]const u8) ![]const u8 {
     var b = std.ArrayList(u8).empty;
     try b.appendSlice(a, std.fmt.comptimePrint("{{\"name\":\"{s}\",\"bake\":{d},\"format\":\"pbf\",\"vector_layers\":[", .{ ARCHIVE_NAME, BAKE_REVISION }));
     for (VECTOR_LAYERS, 0..) |name, i| {
@@ -1275,6 +1279,7 @@ pub fn metadataJson(a: Allocator, scamin: []const u32, languages: []const []cons
         try b.appendSlice(a, ",\"light_reach\":");
         try b.appendSlice(a, lj);
     }
+    if (signs) |at| try b.print(a, ",\"signs\":[{d},{d}]", .{ at[0], at[1] });
     if (source_json) |sj| {
         try b.appendSlice(a, ",\"source\":");
         try b.appendSlice(a, sj);
@@ -1781,6 +1786,30 @@ pub fn buildLabelCache(a: Allocator, scratch: Allocator, cell: *const s57.Cell, 
         _ = tmp.reset(.retain_capacity);
     }
     return out;
+}
+
+/// The areas of a chart that have a sign or a text at their middle, for the
+/// metadata of the archive (coverage.signs). `streams` is the instruction stream
+/// of each feature. The label cache must be there: it has the points.
+pub fn collectSigns(a: Allocator, scratch: Allocator, cell: *const s57.Cell, geo: ?GeoParts, streams: ?[]const ?[]const u8) ![]const coverage.signs.AreaSign {
+    const ss = streams orelse return &.{};
+    var tmp = std.heap.ArenaAllocator.init(scratch);
+    defer tmp.deinit();
+    var out = std.ArrayList(coverage.signs.AreaSign).empty;
+    for (cell.features, 0..) |f, i| {
+        if (f.prim != 3 or i >= ss.len) continue;
+        const stream = ss[i] orelse continue;
+        if (std.mem.indexOf(u8, stream, "TextInstruction:") == null and
+            std.mem.indexOf(u8, stream, "PointInstruction:") == null) continue;
+        defer _ = tmp.reset(.retain_capacity);
+        const parts = featureParts(tmp.allocator(), cell.*, geo, i, f) catch continue;
+        const at = labelPoint(tmp.allocator(), cell.*, i, parts) orelse continue;
+        const rings = (try coverage.signs.shape(tmp.allocator(), parts, cell.params.cscl)) orelse continue;
+        const kept = try a.alloc([]const [2]i32, rings.len);
+        for (rings, kept) |r, *k| k.* = try a.dupe([2]i32, r);
+        try out.append(a, .{ .class = try a.dupe(u8, pickClass(cell.*, f, i)), .at = .{ at.lon_e7, at.lat_e7 }, .rings = kept });
+    }
+    return out.items;
 }
 
 /// Per-feature DRAWN-boundary cache (cell.drawn_boundary), indexed by feature index.
@@ -4772,7 +4801,15 @@ test {
     _ = lightreach;
     _ = linestyle;
     _ = replay;
-    _ = sign_fit;
+}
+
+test "the numbers of sign_fit are those of the pictures and of the style" {
+    try std.testing.expectEqual(render.sndfrm.PX_PER_MM, sign_fit.PX_PER_MM);
+    try std.testing.expectApproxEqRel(render.resolve.Scale.at(0, 0).denom, 2 * sign_fit.WORLD, 1e-12);
+    for ([_]i64{ 1, 22500, 90000, 1 << 40 }) |n| {
+        const z: f32 = @floatCast(style.scaminDisplayZoom(@floatFromInt(n), 48));
+        try std.testing.expectApproxEqAbs(z, sign_fit.zoomOf(n, 48), 1e-6);
+    }
 }
 
 test "endScene v3: ls_style lines split into per-style source-layers" {
@@ -5050,13 +5087,13 @@ test "nationalFor prefers the mariner's language and falls back to und" {
 
 test "metadataJson states the chart's languages" {
     const a = std.testing.allocator;
-    const with = try metadataJson(a, &.{}, &.{ "und", "zho" }, null, null, null);
+    const with = try metadataJson(a, &.{}, &.{ "und", "zho" }, null, null, null, null);
     defer a.free(with);
     try std.testing.expect(std.mem.indexOf(u8, with, "\"languages\":[\"und\",\"zho\"]") != null);
 
     // A chart naming every feature in English states none, and the key is left
     // out rather than written empty.
-    const without = try metadataJson(a, &.{}, &.{}, null, null, null);
+    const without = try metadataJson(a, &.{}, &.{}, null, null, null, null);
     defer a.free(without);
     try std.testing.expect(std.mem.indexOf(u8, without, "languages") == null);
 }

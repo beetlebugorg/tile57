@@ -17,6 +17,11 @@
 const std = @import("std");
 const s57 = @import("s57");
 
+/// The areas with a sign at their middle, beside the coverage in the metadata.
+pub const signs = @import("signs.zig");
+/// The scale from which an offset sign is in its area.
+pub const sign_fit = @import("sign_fit.zig");
+
 /// One cell's coverage + identity — everything the ownership partition needs to place
 /// this cell without re-parsing. Ring geometry is `[feature][ring][point]`, matching
 /// `s57.Cell.mcovrCoverage`, so a decoded value plugs straight into the partition
@@ -267,4 +272,9 @@ test "metadata nested too deep decodes to null" {
     try testing.expect((try decodeFromMetadata(a, testing.allocator, meta.items)) == null);
     // Good control: the same key with a shallow value parses and has no coverage.
     try testing.expect((try decodeFromMetadata(a, testing.allocator, "{\"x\":[[1]]}")) == null);
+}
+
+test {
+    _ = signs;
+    _ = sign_fit;
 }
