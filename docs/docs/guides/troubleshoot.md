@@ -93,6 +93,6 @@ These faults give no error text:
 - **A tile request gives no data.** No chart owns the ground of the tile. Compare the tile with the bounds of `tile57 cells`. The flag `owned` of `tile57_compose_tile` is false for such a tile.
 - **MapLibre prints `Image "SOUNDS13,SOUNDS53" could not be loaded`, and the depth numbers are missing.** The name lists one image for each digit, and the page must put them together in its `styleimagemissing` event ([Serve tiles to a web map](web-map.md#write-the-page)).
 - **The symbols are too bright at dusk and at night.** The sprite has the day colors. Write one for each palette: `tile57 sprite-mln --css nightSvgStyle.css`.
-- **Anchorages and cables are plain dashed lines in a composed tile.** Call `tile57_warmup` before the first `tile57_compose_tile`. The Go binding has no function for it ([the tile server](web-map.md#write-the-tile-server) shows the call).
+- **The symbols along an anchorage or a cable stand too far apart on a MapLibre map.** MapLibre draws a tile 512 pixels wide, and tile57 counts with 256. Call `tile57_compose_set_px_per_tile` with 512, or `SetPxPerTile` in Go.
 - **The view shows no soundings.** The soundings are in the display category Other. Turn on `display_other`, or set `soundings` to 1 ([Portrayal and display settings](../concepts/portrayal.md)).
 - **A feature shows only when you zoom in.** The feature has a SCAMIN value ([Scales and zoom levels](../concepts/scales.md#scamin)).

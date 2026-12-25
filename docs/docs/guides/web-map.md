@@ -63,9 +63,6 @@ The first layer, `background`, fills the map with the gray for no data (the colo
 ```go
 package main
 
-// void tile57_warmup(void);
-import "C"
-
 import (
 	"bytes"
 	"compress/gzip"
@@ -80,13 +77,15 @@ import (
 )
 
 func main() {
-	// Without this call, anchorages, cables, and other special lines lose their symbols.
-	C.tile57_warmup()
+	tile57.Warmup()
 	c, err := tile57.OpenComposeTree("out")
 	if err != nil {
 		log.Fatal(err)
 	}
 	defer c.Close()
+	// MapLibre draws each tile 512 pixels wide. This sets the distance of the
+	// symbols along a line, such as the anchors of an anchorage.
+	c.SetPxPerTile(512)
 
 	// GET /tiles/Z/X/Y gives one composed MLT tile.
 	http.HandleFunc("GET /tiles/{z}/{x}/{y}", func(w http.ResponseWriter, r *http.Request) {
