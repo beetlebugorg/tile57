@@ -257,20 +257,22 @@ command tile57_chart_tile {
 
 command tile57_chart_query {
     group c:Render
-    synopsis {tile57_status tile57_chart_query(tile57_chart *chart, double lon, double lat, double zoom, const tile57_query_cb *cb, tile57_error *err);}
+    synopsis {tile57_status tile57_chart_query(tile57_chart *chart, double lon, double lat, double zoom, const tile57_mariner *m, const tile57_query_cb *cb, tile57_error *err);}
     summary {Finds the features at a point, for the cursor pick of S-52 (section 10.8).}
     description {
         The callback `feature` runs once for each feature at (LON, LAT): an area that holds the point, a line near the point, or a symbol whose mark covers the point. The pick follows the drawn mark of a buoy or a beacon. Each call gets the S-57 object class acronym, the attributes as JSON (acronym to value), and the name of the source chart. The pointers are valid only during the call.
 
         ZOOM is the zoom of the view. The call reads the tile at that zoom, so it gives the features that show at that zoom, and the tolerance follows the distance on the screen.
+
+        M has the settings of the view. The call then gives only what the view shows: no feature that a setting hides, and no feature outside its dates. A feature counts when one part of it shows. With NULL, the call gives each feature at the scale of the view.
     }
-    status TILE57_ERR_BADARG {An argument is NULL.}
+    status TILE57_ERR_BADARG {CHART or CB is NULL, or M has a value out of range.}
     see {tile57_s57_report tile57_compose_query}
     zig {
         function {tile57.Chart.queryPoint}
         errors tile57.Chart.queryPoint {BadBufferSize ImageTooLarge InvalidView NoSpaceLeft NoTessellator OutOfMemory TessellationFailed UseBuildInstead WriteFailed}
-        synopsis {pub fn Chart.queryPoint(self: *Chart, lon: f64, lat: f64, zoom: f64, cb: *const render.query.QueryCb) !void}
-        description {The S-52 cursor pick. `cb.feature` runs for each feature at the point, with the class, the S-57 attributes as JSON, and the name of the chart.}
+        synopsis {pub fn Chart.queryPoint(self: *Chart, lon: f64, lat: f64, zoom: f64, settings: ?*const render.resolve.Settings, cb: *const render.query.QueryCb) !void}
+        description {The S-52 cursor pick. `cb.feature` runs for each feature at the point, with the class, the S-57 attributes as JSON, and the name of the chart. With `settings`, only what a view with them shows.}
         code {
             fn onFeature(ctx: ?*anyopaque, cls: [*]const u8, cls_len: usize, s57: [*]const u8, s57_len: usize, cell: [*]const u8, cell_len: usize) callconv(.c) void {
                 _ = ctx;
@@ -279,7 +281,7 @@ command tile57_chart_query {
 
             fn pick(chart: *tile57.Chart) !void {
                 const cb: tile57.render.query.QueryCb = .{ .ctx = null, .feature = &onFeature };
-                try chart.queryPoint(-76.4725278, 38.9471111, 16, &cb);
+                try chart.queryPoint(-76.4725278, 38.9471111, 16, null, &cb);
             }
         }
     }

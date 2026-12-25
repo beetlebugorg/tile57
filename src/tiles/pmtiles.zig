@@ -402,20 +402,20 @@ pub const MetadataJson = struct {
     }
 };
 
-const Lock = switch (@import("builtin").os.tag) {
+pub const Lock = switch (@import("builtin").os.tag) {
     .wasi, .freestanding => struct {
-        fn lock(_: *@This()) void {}
-        fn unlock(_: *@This()) void {}
+        pub fn lock(_: *@This()) void {}
+        pub fn unlock(_: *@This()) void {}
     },
     .macos, .ios, .tvos, .watchos, .visionos => struct {
         const Handle = extern struct { v: u32 = 0 };
         extern "c" fn os_unfair_lock_lock(l: *Handle) void;
         extern "c" fn os_unfair_lock_unlock(l: *Handle) void;
         h: Handle = .{},
-        fn lock(self: *@This()) void {
+        pub fn lock(self: *@This()) void {
             os_unfair_lock_lock(&self.h);
         }
-        fn unlock(self: *@This()) void {
+        pub fn unlock(self: *@This()) void {
             os_unfair_lock_unlock(&self.h);
         }
     },
@@ -424,10 +424,10 @@ const Lock = switch (@import("builtin").os.tag) {
         extern "kernel32" fn AcquireSRWLockExclusive(l: *SRWLOCK) callconv(.winapi) void;
         extern "kernel32" fn ReleaseSRWLockExclusive(l: *SRWLOCK) callconv(.winapi) void;
         l: SRWLOCK = .{},
-        fn lock(self: *@This()) void {
+        pub fn lock(self: *@This()) void {
             AcquireSRWLockExclusive(&self.l);
         }
-        fn unlock(self: *@This()) void {
+        pub fn unlock(self: *@This()) void {
             ReleaseSRWLockExclusive(&self.l);
         }
     },
@@ -435,10 +435,10 @@ const Lock = switch (@import("builtin").os.tag) {
         extern "c" fn pthread_mutex_lock(m: *std.c.pthread_mutex_t) c_int;
         extern "c" fn pthread_mutex_unlock(m: *std.c.pthread_mutex_t) c_int;
         m: std.c.pthread_mutex_t = std.mem.zeroes(std.c.pthread_mutex_t),
-        fn lock(self: *@This()) void {
+        pub fn lock(self: *@This()) void {
             _ = pthread_mutex_lock(&self.m);
         }
-        fn unlock(self: *@This()) void {
+        pub fn unlock(self: *@This()) void {
             _ = pthread_mutex_unlock(&self.m);
         }
     },
@@ -519,6 +519,15 @@ pub const Reader = struct {
             r.root_done = true;
         }
         return r.root;
+    }
+
+    /// The bytes that `StreamWriter.addBlock` put at `place`, in `a`. The bytes of the
+    /// archive do not change, so any thread can ask.
+    pub fn block(r: *const Reader, a: Allocator, place: [2]u64) ![]u8 {
+        const h = r.header;
+        if (place[0] > h.tile_data_length or place[1] > h.tile_data_length - place[0]) return error.BadBlock;
+        const off: usize = @intCast(h.tile_data_offset + place[0]);
+        return gzip.decompress(a, r.bytes[off..][0..@intCast(place[1])], gzip.max_metadata);
     }
 
     pub fn deinit(r: *Reader) void {
@@ -701,6 +710,18 @@ pub const StreamWriter = struct {
         }
         try self.entries.append(self.gpa, .{ .tile_id = zxyToTileId(z, x, y), .offset = off, .length = len, .run_length = 1 });
         self.num_addressed += 1;
+    }
+
+    /// Adds bytes that are no tile to the data section, gzipped, and gives their
+    /// place and length for `Reader.block`. Other readers of the archive do not see
+    /// them.
+    pub fn addBlock(self: *StreamWriter, bytes: []const u8) ![2]u64 {
+        const comp = try gzip.compress(self.gpa, bytes);
+        defer self.gpa.free(comp);
+        const at = self.data_len;
+        if (self.sink) |s| try s.file.writeStreamingAll(s.io, comp) else try self.data.appendSlice(self.gpa, comp);
+        self.data_len += comp.len;
+        return .{ at, comp.len };
     }
 
     /// The archive prefix (header + root directory + metadata), allocator-owned.

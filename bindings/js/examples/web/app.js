@@ -39,7 +39,8 @@ async function detectEncoding() {
 // engine's canonical defaults).
 function readSettings() {
   const el = (id) => document.getElementById(id);
-  const num = (id) => Number(el(id).value);
+  // A page that comes back can start with an empty field. It is left out, not 0 m.
+  const num = (id) => (el(id).value === '' ? undefined : Number(el(id).value));
   const chk = (id) => el(id).checked;
   return {
     scheme: el('scheme').value,
@@ -111,8 +112,13 @@ async function main() {
 
   // Regenerate + apply the style whenever a control changes — the whole point of
   // the demo: live, client-side restyle with no round-trip.
-  for (const c of document.querySelectorAll('#panel select, #panel input'))
-    c.addEventListener('change', () => map.setStyle(buildStyle()));
+  // An empty depth field reads as 0 m, and all water would look safe. So the chart
+  // keeps its last style until each field has a depth.
+  const controls = [...document.querySelectorAll('#panel select, #panel input')];
+  for (const c of controls)
+    c.addEventListener('change', () => {
+      if (controls.every((x) => x.reportValidity())) map.setStyle(buildStyle());
+    });
 }
 
 main().catch(err);

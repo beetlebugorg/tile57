@@ -716,8 +716,16 @@ fn writeAuxFromZip(io: std.Io, arc: *const zipsrc.Archive, idx: usize, out_path:
         const bytes = arc.readAlloc(a, io, si, auxfiles.max_file_bytes) catch continue;
         files.append(a, .{ .owner = stem, .name = name, .bytes = bytes }) catch continue;
     }
+    noteMissing(a, stem, names, files.items);
     _ = auxfiles.writeDir(io, a, dst, files.items) catch |err|
         std.debug.print("AUX LOST {s}: write FAILED ({s})\n", .{ dst, @errorName(err) });
+}
+
+/// Names the texts and pictures that the chart names and that are not beside it. A
+/// host then has no text for the caution that points at one.
+fn noteMissing(a: std.mem.Allocator, chart: []const u8, names: *const auxfiles.Names, files: []const auxfiles.File) void {
+    const line = (names.missing(a, files) catch return) orelse return;
+    note("FILES MISSING {s}: {s}\n", .{ chart, line });
 }
 
 /// The same, for a cell read from a directory. The directory can be any folder
@@ -743,6 +751,7 @@ fn writeAuxFromDir(io: std.Io, cell_path: []const u8, out_path: []const u8, name
         const bytes = dir.readFileAlloc(io, name, a, .limited(auxfiles.max_file_bytes)) catch continue;
         files.append(a, .{ .owner = stem, .name = name, .bytes = bytes }) catch continue;
     }
+    noteMissing(a, stem, names, files.items);
     _ = auxfiles.writeDir(io, a, dst, files.items) catch |err|
         std.debug.print("AUX LOST {s}: write FAILED ({s})\n", .{ dst, @errorName(err) });
 }
@@ -1221,8 +1230,8 @@ pub fn bakeTree(io: std.Io, in_dir: []const u8, out_dir: []const u8, rules_dir: 
             continue;
         }
         const st = dir.statFile(io, path, .{}) catch continue;
-        const slot = try newest_update.getOrPutValue(a, path[0 .. path.len - ".000".len], st.mtime.nanoseconds);
-        slot.value_ptr.* = @max(slot.value_ptr.*, st.mtime.nanoseconds);
+        const slot = try newest_update.getOrPutValue(a, path[0 .. path.len - ".000".len], arrivedNs(st));
+        slot.value_ptr.* = @max(slot.value_ptr.*, arrivedNs(st));
     }
     for (cells.items) |cell| {
         const in_path = std.fs.path.join(a, &.{ in_dir, cell }) catch continue;
@@ -1234,7 +1243,7 @@ pub fn bakeTree(io: std.Io, in_dir: []const u8, out_dir: []const u8, rules_dir: 
         // its whole input — the .000 AND each of its updates — so re-baking a provider (adding a
         // district, or dropping in a new update) only re-bakes what actually changed.
         if (fileModNs(io, out_path)) |out_ns| {
-            if (fileModNs(io, in_path)) |in_ns| {
+            if (inputNs(io, in_path)) |in_ns| {
                 if (out_ns >= @max(in_ns, newest_update.get(rel_noext) orelse in_ns)) continue;
             }
         }
@@ -1313,7 +1322,7 @@ pub fn bakeZip(io: std.Io, zip_path: []const u8, out_dir: []const u8, rules_dir:
         // goes, the mariner stops it to sail — and without this every resume
         // starts from the first cell again and never finishes.
         if (fileModNs(io, out_path)) |out_ns| {
-            if (fileModNs(io, zip_path)) |zip_ns| {
+            if (inputNs(io, zip_path)) |zip_ns| {
                 if (out_ns >= zip_ns) continue;
             }
         }
@@ -1423,6 +1432,18 @@ fn fileModNs(io: std.Io, path: []const u8) ?i96 {
     return st.mtime.nanoseconds;
 }
 
+/// When a source file changed or came onto this disk, or null as `fileModNs`.
+fn inputNs(io: std.Io, path: []const u8) ?i96 {
+    return arrivedNs(std.Io.Dir.cwd().statFile(io, path, .{}) catch return null);
+}
+
+/// The later one of the two times of a file. An unzip gives an update the time at
+/// which its producer packed it, and that can be before the last bake. The system
+/// alone sets `ctime`, so it says when the file came here.
+fn arrivedNs(st: std.Io.File.Stat) i96 {
+    return @max(st.mtime.nanoseconds, st.ctime.nanoseconds);
+}
+
 // Build the embedded-catalogue symbol + area-fill store for a view render (in `a`;
 // deinit when done) and register the complex-linestyle table (idempotent,
 // gpa-backed — the registry outlives the render, shared with any later bake).
@@ -1442,10 +1463,7 @@ fn viewSymbolStore(a: std.mem.Allocator, palette: render.resolve.PaletteId) !*sp
     for (embedded_assets.areafills, 0..) |e, i| fill_srcs[i] = .{ .id = e.name, .xml = e.bytes };
     const store = try sprite.CatalogStore.init(a, sym_srcs, fill_srcs, css_data);
 
-    var ls_srcs = std.ArrayList(style.LineStyleSrc).empty;
-    defer ls_srcs.deinit(gpa);
-    for (embedded_assets.linestyles) |e| ls_srcs.append(gpa, .{ .id = e.name, .xml = e.bytes }) catch {};
-    scene.linestyle.registerLinestylesXml(gpa, ls_srcs.items);
+    registerLinestyles();
     return store;
 }
 
@@ -1761,6 +1779,7 @@ pub fn renderComposeView(src: *compose_mod.ComposeSource, lon: f64, lat: f64, zo
     const level = Chart.ViewLevel.of(zoom, src.loop_max);
     ps.setStretch(level.stretch);
     var vt = scene.ViewTiles.initAt(lon, lat, level.z, w, h, pt * level.stretch);
+    ps.world_origin = vt.worldOrigin();
     const surf = ps.asSurface();
     try surf.beginScene(vt.z);
     while (vt.next()) |t| {
@@ -1797,6 +1816,7 @@ pub fn renderComposeLabels(src: *compose_mod.ComposeSource, lon: f64, lat: f64, 
     const colors = try sharedColors();
     var vs = render.vector.VectorSurface.init(a, colors, palette, settings, cb);
     vs.setView(zoom, lat); // scale at which labels declutter
+    vs.view_x = tile.lonLatToWorld(lon, lat)[0];
     vs.view_rotation = rotation_rad; // contour-label uprightness + screen-frame declutter
     vs.labels_only = true; // the view-level text pass draws no geometry
     const surf = vs.asSurface();
@@ -1890,6 +1910,7 @@ pub fn renderComposeSurfaceView(src: *compose_mod.ComposeSource, lon: f64, lat: 
     var vs = render.vector.VectorSurface.init(a, colors, palette, settings, cb);
     vs.store = store.asStore();
     vs.setView(zoom, lat); // scale at which labels/symbols declutter
+    vs.view_x = tile.lonLatToWorld(lon, lat)[0];
     vs.view_rotation = rotation_rad; // contour-label uprightness + screen-frame declutter
 
     var vt = viewTiles(lon, lat, zoom, w, h);
@@ -2108,6 +2129,7 @@ fn renderComposeGpuSceneInner(src: *compose_mod.ComposeSource, lon: f64, lat: f6
     // first thing to read when tile-shaped holes appear over charted ground.
     if (empty > 0) note("gpu scene z{d}: {d}/{d} tiles empty ({d} fresh)\n", .{ vt.z, empty, total, fresh });
 
+    turnLabels(cands.items, lon);
     parts.append(sa, try render.gpu.assembleLabels(sa, sa, cands.items, zoom, lat, settings.ignore_scamin)) catch {};
 
     out.scene = try render.gpu.assemble(out.arena.allocator(), sa, parts.items);
@@ -2229,11 +2251,18 @@ pub fn composeWaterAround(src: *compose_mod.ComposeSource, lon: f64, lat: f64, z
     ws.reach(max_px, bearing, out);
 }
 
+/// Puts each label on the side of the world that is nearest to the middle of the
+/// view, so that two labels beside the 180th meridian are beside each other.
+fn turnLabels(cands: []render.gpu.LabelCandidate, lon: f64) void {
+    const middle = lon / 360 + 0.5;
+    for (cands) |*c| c.ax += @floatCast(@round(middle - c.ax));
+}
+
 /// Cursor object-query over a runtime compositor (the S-52 §10.8 pick across the
 /// whole composed set — seams included): replay the composed tile covering
 /// (lon,lat) at the view zoom through a QuerySurface and report each feature the
 /// point falls in via `cb`.
-pub fn composeQueryPoint(src: *compose_mod.ComposeSource, lon: f64, lat: f64, zoom: f64, cb: *const render.query.QueryCb) !void {
+pub fn composeQueryPoint(src: *compose_mod.ComposeSource, lon: f64, lat: f64, zoom: f64, settings: ?*const render.resolve.Settings, cb: *const render.query.QueryCb) !void {
     try tile.checkView(lon, lat, zoom, 1, 1);
     var arena = std.heap.ArenaAllocator.init(gpa);
     defer arena.deinit();
@@ -2260,6 +2289,7 @@ pub fn composeQueryPoint(src: *compose_mod.ComposeSource, lon: f64, lat: f64, zo
         .qy = @floatFromInt(local.y),
         .radius = PICK_RADIUS_PX * upp, // whatever the tile is stretched to
         .scale = .at(zoom, lat),
+        .settings = settings,
         .cb = &inner_cb,
         .store = if (store) |st| st.asStore() else null,
         .units_per_px = upp,
@@ -2267,7 +2297,7 @@ pub fn composeQueryPoint(src: *compose_mod.ComposeSource, lon: f64, lat: f64, zo
     const surf = qs.asSurface();
     try surf.beginScene(z);
     var slots: [4]Chart.QueryTile = undefined;
-    composeReplay(src, a, z, Chart.pickQueryTiles(@floatFromInt(local.x), @floatFromInt(local.y), tx, ty, z, Chart.pickReach(upp), &slots), surf, &qs);
+    composeReplay(src, a, z, Chart.pickQueryTiles(@floatFromInt(local.x), @floatFromInt(local.y), tx, ty, z, Chart.pickReach(upp * @max(1, qs.size())), &slots), surf, &qs);
     _ = surf.endScene(a) catch {};
 }
 
@@ -2292,27 +2322,36 @@ pub fn decodedCoverageFromArchive(a: std.mem.Allocator, archive: []const u8) !?s
 }
 
 /// Populate the process-global READ-ONLY registries (the S-100 feature catalogue and
-/// the complex-linestyle table) on the CALLING thread. Both are idempotent lazy-init
-/// and thereafter read-only. A host that renders or bakes cells from multiple threads
-/// MUST call this once on its main thread before spawning them: then concurrent
-/// bake/render is race-free (the allocator is thread-safe, the portrayal context is
-/// thread-local, and these two globals are already populated so nobody writes them).
-/// `pixel_ratio` is the host's display ratio (1 standard, 2 Retina/HiDPI). The
-/// GPU sprite cell-map is (re)built at it so its normalized UVs index a texture
-/// the host baked at the SAME ratio (tile57_bake_sprite_mln). Call before the
-/// first GPU-scene build; calling again with a new ratio rebuilds the atlas.
+/// the tables of line styles and patterns) on the CALLING thread. The first chart does
+/// it too, and a second thread waits for it, so a host calls this only to have the
+/// wait at its start.
 pub fn warmup() void {
     catalogue.warmUp();
     registerLinestyles();
 }
 
-/// Register the complex line styles of the embedded catalogue. The second call
-/// and each later one change nothing.
+/// Register the complex line styles and the patterns of the embedded catalogue.
+/// The second call and each later one change nothing.
 pub fn registerLinestyles() void {
     var ls_srcs = std.ArrayList(style.LineStyleSrc).empty;
     defer ls_srcs.deinit(gpa);
     for (embedded_assets.linestyles) |e| ls_srcs.append(gpa, .{ .id = e.name, .xml = e.bytes }) catch {};
     scene.linestyle.registerLinestylesXml(gpa, ls_srcs.items);
+    registerPatterns();
+}
+
+var patterns_once: s101.Once = .{};
+
+/// The grid of each pattern and the drawing of its sign, in px.
+fn registerPatterns() void {
+    if (!patterns_once.begin()) return;
+    defer patterns_once.end(scene.areasigns.count() > 0);
+    for (embedded_assets.areafills) |fill| {
+        const symbol = scene.areasigns.symbolOf(fill.bytes) orelse continue;
+        for (embedded_assets.symbols) |s| {
+            if (std.mem.eql(u8, s.name, symbol)) scene.areasigns.registerXml(gpa, fill.name, fill.bytes, s.bytes);
+        }
+    }
 }
 
 // Parallel open worker: peek each cell's band + bbox and copy its bytes.
@@ -2976,6 +3015,8 @@ pub const Chart = struct {
 
     /// Geographic bounds [west, south, east, north] degrees, or null if unknown /
     /// degenerate / near-global. PMTiles -> archive bounds; cell -> data extent.
+    /// West is less than east, and in -180 to 180. A chart over the 180th meridian has
+    /// an east above 180, such as 179.95 to 180.05.
     pub fn bounds(self: *Chart) ?[4]f64 {
         var b: [4]f64 = undefined;
         switch (self.backend) {
@@ -3002,6 +3043,9 @@ pub const Chart = struct {
                 b = u;
             },
         }
+        if (b[0] >= 180) for ([_]usize{ 0, 2 }) |i| {
+            b[i] -= 360;
+        };
         if (b[2] - b[0] <= 1e-9 or b[3] - b[1] <= 1e-9) return null;
         if (b[2] - b[0] >= 359.0 or b[3] - b[1] >= 179.0) return null;
         return b;
@@ -3111,6 +3155,7 @@ pub const Chart = struct {
                 const level = ViewLevel.of(zoom, rd.header.max_zoom);
                 ps.setStretch(level.stretch);
                 var vt = scene.ViewTiles.initAt(lon, lat, level.z, w, h, pt * level.stretch);
+                ps.world_origin = vt.worldOrigin();
                 const surf = ps.asSurface();
                 try surf.beginScene(vt.z);
                 while (vt.next()) |t| {
@@ -3147,6 +3192,7 @@ pub const Chart = struct {
         var vs = render.vector.VectorSurface.init(a, colors, palette, settings, cb);
         vs.store = store.asStore();
         vs.setView(zoom, lat); // scale at which labels/symbols declutter
+        vs.view_x = tile.lonLatToWorld(lon, lat)[0];
         vs.view_rotation = rotation_rad; // contour-label uprightness + screen-frame declutter
         const surf = vs.asSurface();
 
@@ -3236,6 +3282,7 @@ pub const Chart = struct {
         // Labels: box every candidate at the view zoom and declutter across the
         // WHOLE view at once, so a name never repeats across a seam. Cheap — no
         // re-shaping (that was cached per tile).
+        turnLabels(cands.items, lon);
         parts.append(sa, try render.gpu.assembleLabels(sa, sa, cands.items, zoom, lat, settings.ignore_scamin)) catch {};
 
         out.scene = try render.gpu.assemble(out.arena.allocator(), sa, parts.items);
@@ -3312,6 +3359,7 @@ pub const Chart = struct {
         const colors = try self.viewColorsRef();
         var vs = render.vector.VectorSurface.init(a, colors, palette, settings, cb);
         vs.setView(zoom, lat); // scale at which labels declutter
+        vs.view_x = tile.lonLatToWorld(lon, lat)[0];
         vs.view_rotation = rotation_rad; // contour-label uprightness + screen-frame declutter
         vs.labels_only = true; // the view-level text pass draws no geometry
         const surf = vs.asSurface();
@@ -3428,16 +3476,19 @@ pub const Chart = struct {
         var count: usize = 0;
         out[count] = .{ .tx = tx, .ty = ty, .qx = local_x, .qy = local_y };
         count += 1;
-        const west = local_x < reach and tx > 0;
-        const east = ext - local_x < reach and tx + 1 < n;
+        // The columns go around the world: west of the first one is the last one.
+        const west = local_x < reach and n > 1;
+        const east = ext - local_x < reach and n > 1;
+        const tw = (tx + n - 1) % n;
+        const te = (tx + 1) % n;
         const north = local_y < reach and ty > 0;
         const south = ext - local_y < reach and ty + 1 < n;
         if (west) {
-            out[count] = .{ .tx = tx - 1, .ty = ty, .qx = local_x + ext, .qy = local_y };
+            out[count] = .{ .tx = tw, .ty = ty, .qx = local_x + ext, .qy = local_y };
             count += 1;
         }
         if (east) {
-            out[count] = .{ .tx = tx + 1, .ty = ty, .qx = local_x - ext, .qy = local_y };
+            out[count] = .{ .tx = te, .ty = ty, .qx = local_x - ext, .qy = local_y };
             count += 1;
         }
         if (north) {
@@ -3452,16 +3503,16 @@ pub const Chart = struct {
         // can reach the point too. At most one diagonal joins, and the four slots
         // hold.
         if (west and north) {
-            out[count] = .{ .tx = tx - 1, .ty = ty - 1, .qx = local_x + ext, .qy = local_y + ext };
+            out[count] = .{ .tx = tw, .ty = ty - 1, .qx = local_x + ext, .qy = local_y + ext };
             count += 1;
         } else if (west and south) {
-            out[count] = .{ .tx = tx - 1, .ty = ty + 1, .qx = local_x + ext, .qy = local_y - ext };
+            out[count] = .{ .tx = tw, .ty = ty + 1, .qx = local_x + ext, .qy = local_y - ext };
             count += 1;
         } else if (east and north) {
-            out[count] = .{ .tx = tx + 1, .ty = ty - 1, .qx = local_x - ext, .qy = local_y + ext };
+            out[count] = .{ .tx = te, .ty = ty - 1, .qx = local_x - ext, .qy = local_y + ext };
             count += 1;
         } else if (east and south) {
-            out[count] = .{ .tx = tx + 1, .ty = ty + 1, .qx = local_x - ext, .qy = local_y - ext };
+            out[count] = .{ .tx = te, .ty = ty + 1, .qx = local_x - ext, .qy = local_y - ext };
             count += 1;
         }
         return out[0..count];
@@ -3506,14 +3557,14 @@ pub const Chart = struct {
     /// Cursor object-query: replay the finest tile covering (lon,lat) through a
     /// QuerySurface and report each feature the point falls in (class + S-57
     /// attribute JSON + source cell) via `cb`. Used for the S-52 §10.8 pick.
-    pub fn queryPoint(self: *Chart, lon: f64, lat: f64, zoom: f64, cb: *const render.query.QueryCb) !void {
+    pub fn queryPoint(self: *Chart, lon: f64, lat: f64, zoom: f64, settings: ?*const render.resolve.Settings, cb: *const render.query.QueryCb) !void {
         try tile.checkView(lon, lat, zoom, 1, 1);
         var arena = std.heap.ArenaAllocator.init(gpa);
         defer arena.deinit();
         const a = arena.allocator();
         var dedupe = PickDedupe{ .inner = cb, .alloc = a };
         const inner_cb = dedupe.cb();
-        var qs = render.query.QuerySurface{ .qx = 0, .qy = 0, .radius = 0, .scale = .at(zoom, lat), .cb = &inner_cb };
+        var qs = render.query.QuerySurface{ .qx = 0, .qy = 0, .radius = 0, .scale = .at(zoom, lat), .settings = settings, .cb = &inner_cb };
         try self.replayPick(a, lon, lat, zoom, .{}, &qs);
     }
 
@@ -3684,7 +3735,7 @@ pub const Chart = struct {
         const surf = qs.asSurface();
         try surf.beginScene(z);
         var slots: [4]QueryTile = undefined;
-        self.replayTiles(a, z, pickQueryTiles(@floatFromInt(local.x), @floatFromInt(local.y), tx, ty, z, pickReach(upp), &slots), opts, surf, qs);
+        self.replayTiles(a, z, pickQueryTiles(@floatFromInt(local.x), @floatFromInt(local.y), tx, ty, z, pickReach(upp * @max(1, qs.size())), &slots), opts, surf, qs);
         _ = surf.endScene(a) catch {};
     }
 
@@ -4057,10 +4108,7 @@ pub fn renderFeature(
     defer store.deinit();
 
     // Complex-linestyle table (idempotent), same as renderView.
-    var ls_srcs = std.ArrayList(@import("style").LineStyleSrc).empty;
-    defer ls_srcs.deinit(gpa);
-    for (embedded_assets.linestyles) |e| ls_srcs.append(gpa, .{ .id = e.name, .xml = e.bytes }) catch {};
-    scene.linestyle.registerLinestylesXml(gpa, ls_srcs.items);
+    registerLinestyles();
 
     // Always show the previewed feature regardless of its SCAMIN at the framing zoom.
     var s = settings.*;
@@ -4134,10 +4182,7 @@ pub fn renderCellView(
     defer store.deinit();
 
     // Complex-linestyle table (idempotent), same as renderView / renderFeature.
-    var ls_srcs = std.ArrayList(@import("style").LineStyleSrc).empty;
-    defer ls_srcs.deinit(gpa);
-    for (embedded_assets.linestyles) |e| ls_srcs.append(gpa, .{ .id = e.name, .xml = e.bytes }) catch {};
-    scene.linestyle.registerLinestylesXml(gpa, ls_srcs.items);
+    registerLinestyles();
 
     const pt: f32 = @floatCast(tile.viewTilePx(zoom));
     var ps = render.pixel.PixelSurface.initView(a, colors, palette, settings, zoom, lat, w, h, pt, tile.EXTENT);
@@ -4534,6 +4579,9 @@ const BakeWork = struct {
         const loaded = open(src) catch return;
         var cell = loaded.cell;
         cell.name = src.name; // pick-report badge (borrowed for the bake call)
+        // A chart just east of the 180th meridian has figures of lights in the tiles
+        // west of it.
+        cell.unfold(bake_enc.NEAR_MERIDIAN);
         const b = cell.bounds() orelse {
             cell.deinit();
             return;
@@ -4604,6 +4652,7 @@ const BakeWork = struct {
         // Sector-figure reach (exact, from the portrayal streams): buildTileMap
         // addresses the neighbouring tiles the cell's light legs/arcs cross.
         const lr = scene.collectLightReach(&cell, portrayal);
+        const signs = scene.collectSigns(cell.arena.allocator(), gpa, &cell, geo, portrayal) catch &.{};
         if (!c.canEnd(src.name, cscl, b, cover, lr)) {
             if (pa) |p| {
                 p.deinit();
@@ -4611,7 +4660,7 @@ const BakeWork = struct {
             }
             return cell.deinit();
         }
-        c.outs[i] = .{ .cell = cell, .portrayal = portrayal, .portrayal_plain = portrayal_plain, .portrayal_simplified = portrayal_simplified, .portrayal_lights = portrayal_lights, .dangers = dangers, .portrayal_national = portrayal_national, .geo = geo, .geo_world = geo_world, .feat_bbox = feat_bbox, .parsed = parsed, .bounds = b, .cscl = cscl, .coverage = coverage, .scamins = scamins, .light_bbox = lr.bbox, .light_range_m = lr.range_m };
+        c.outs[i] = .{ .cell = cell, .portrayal = portrayal, .portrayal_plain = portrayal_plain, .portrayal_simplified = portrayal_simplified, .portrayal_lights = portrayal_lights, .dangers = dangers, .portrayal_national = portrayal_national, .geo = geo, .geo_world = geo_world, .feat_bbox = feat_bbox, .parsed = parsed, .bounds = b, .cscl = cscl, .coverage = coverage, .scamins = scamins, .light_bbox = lr.bbox, .light_range_m = lr.range_m, .signs = signs };
         c.arenas[i] = pa;
     }
 };
@@ -4755,6 +4804,10 @@ fn bakeArchiveOpts(
     // addressing by the same ring the baker did (null = no figures anywhere).
     var lr_union: ?[4]f64 = null;
     var lr_range_m: f64 = 0;
+    // The areas with a sign, of each baked cell.
+    var signs_arena = std.heap.ArenaAllocator.init(gpa);
+    defer signs_arena.deinit();
+    var signs = std.ArrayList(cell_coverage.signs.AreaSign).empty;
     for (bake_enc.bands_fine_to_coarse) |band| {
         const idxs = band_idx[@backingInt(band)].items;
         const floor: bake_enc.FloorMode = if (coarsest_pop == band) .extend_min else .defer_down;
@@ -4843,6 +4896,13 @@ fn bakeArchiveOpts(
                 const owned = gpa.dupe(u8, p.lang) catch continue;
                 langs.append(gpa, owned) catch gpa.free(owned);
             }
+            // The memory of a cell goes with its band, so the list takes copies.
+            for (be.signs) |s| {
+                const sa = signs_arena.allocator();
+                const rings = try sa.alloc([]const [2]i32, s.rings.len);
+                for (s.rings, rings) |r, *q| q.* = try sa.dupe([2]i32, r);
+                try signs.append(sa, .{ .object = s.object, .at = s.at, .rings = rings, .line = s.line });
+            }
             // Fold the sector-figure reach for the archive's "light_reach" key
             // (union bbox, max ground leg) while the backends are alive.
             if (be.light_bbox) |lb| {
@@ -4921,7 +4981,10 @@ fn bakeArchiveOpts(
     }
 
     if (sw.num_addressed == 0 and !side.cancelled) return null;
-    const ub = if (sw.num_addressed == 0) [4]f64{ 0, 0, 0, 0 } else baker.unionBounds();
+    var ub = if (sw.num_addressed == 0) [4]f64{ 0, 0, 0, 0 } else baker.unionBounds();
+    if (ub[0] >= 180) for ([_]usize{ 0, 2 }) |i| {
+        ub[i] -= 360; // a chart just east of the 180th meridian (BakeWork.run)
+    };
     var scamin_vals = std.ArrayList(u32).empty;
     defer scamin_vals.deinit(gpa);
     {
@@ -4937,7 +5000,13 @@ fn bakeArchiveOpts(
     var light_reach_json: ?[]const u8 = null;
     defer if (light_reach_json) |lj| gpa.free(lj);
     if (lr_union) |u| light_reach_json = scene.coverage.encodeLightReachJson(gpa, .{ .bbox = u, .range_m = lr_range_m }) catch null;
-    const meta = try scene.metadataJson(gpa, scamin_vals.items, langs.items, side.coverage, light_reach_json, side.source);
+    var signs_at: ?[2]u64 = null;
+    if (signs.items.len > 0) {
+        const bytes = try cell_coverage.signs.encode(gpa, signs.items);
+        defer gpa.free(bytes);
+        signs_at = try sw.addBlock(bytes);
+    }
+    const meta = try scene.metadataJson(gpa, scamin_vals.items, langs.items, side.coverage, light_reach_json, signs_at, side.source);
     defer gpa.free(meta);
     return try sw.finishBytes(.{
         .metadata_json = meta,
@@ -5368,17 +5437,35 @@ test "a view or query with bad coordinates gives InvalidView" {
     const nan = std.math.nan(f64);
     const inf = std.math.inf(f64);
     for ([_][3]f64{ .{ nan, 0, 0 }, .{ 0, nan, 0 }, .{ 0, 0, nan }, .{ inf, 0, 0 }, .{ 1e300, 0, 0 }, .{ 0, 0, -inf } }) |v| {
-        try std.testing.expectError(error.InvalidView, c.queryPoint(v[0], v[1], v[2], &cb));
+        try std.testing.expectError(error.InvalidView, c.queryPoint(v[0], v[1], v[2], null, &cb));
         try std.testing.expectError(error.InvalidView, c.renderView(v[0], v[1], v[2], 64, 64, .day, &.{}, .png, null));
     }
     try std.testing.expectError(error.InvalidView, c.renderView(0, 0, 0, 0, 64, .day, &.{}, .png, null));
     try std.testing.expectError(error.InvalidView, c.renderView(0, 0, 0, 64, 1 << 20, .day, &.{}, .png, null));
     // Edge coordinates are good: lon 180, the poles, and a huge zoom clamp.
-    try c.queryPoint(180, 0, 0, &cb);
-    try c.queryPoint(-180, 90, 99, &cb);
-    try c.queryPoint(540, -90, -5, &cb);
+    try c.queryPoint(180, 0, 0, null, &cb);
+    try c.queryPoint(-180, 90, 99, null, &cb);
+    try c.queryPoint(540, -90, -5, null, &cb);
     const png = try c.renderView(180, 85, 0, 64, 64, .day, &.{}, .png, null);
     freeBytes(png);
+}
+
+/// True when pixel `i` of a view of 64 x 64 px has the color of the land by day. The
+/// ground has the pattern for no data, which moves with the chart, so two views
+/// have the same land and not the same picture.
+fn isLand(ppm: []const u8, i: usize) bool {
+    const c = (sharedColors() catch return false).get(.day, "LANDA") orelse return false;
+    return std.mem.eql(u8, ppm[ppm.len - 64 * 64 * 3 ..][i * 3 ..][0..3], &.{ c.r, c.g, c.b });
+}
+
+fn landPixels(ppm: []const u8) usize {
+    var n: usize = 0;
+    for (0..64 * 64) |i| n += @intFromBool(isLand(ppm, i));
+    return n;
+}
+
+fn expectSameLand(want: []const u8, got: []const u8) !void {
+    for (0..64 * 64) |i| try std.testing.expectEqual(isLand(want, i), isLand(got, i));
 }
 
 test "a view past the deepest zoom of an archive draws the deepest tiles larger" {
@@ -5399,22 +5486,23 @@ test "a view past the deepest zoom of an archive draws the deepest tiles larger"
     const c = try Chart.openBytes(archive, .pmtiles, null);
     defer c.deinit();
 
-    const at_max = try c.renderView(0, 0, 0, 64, 64, .day, &.{}, .png, null);
+    const at_max = try c.renderView(0, 0, 0, 64, 64, .day, &.{}, .ppm, null);
     defer freeBytes(at_max);
-    const east = try c.renderView(90, 0, 0, 64, 64, .day, &.{}, .png, null);
+    const east = try c.renderView(90, 0, 0, 64, 64, .day, &.{}, .ppm, null);
     defer freeBytes(east);
     // The two views are different: the control.
-    try std.testing.expect(!std.mem.eql(u8, at_max, east));
+    try std.testing.expectEqual(@as(usize, 32 * 64), landPixels(at_max));
+    try std.testing.expectEqual(@as(usize, 0), landPixels(east));
     // The edge of the land is at longitude 0 at each zoom, so the view keeps
     // its picture. A view with no tile has the picture of the east half.
     for ([_]f64{ 1, 3, 7 }) |z| {
-        const png = try c.renderView(0, 0, z, 64, 64, .day, &.{}, .png, null);
+        const png = try c.renderView(0, 0, z, 64, 64, .day, &.{}, .ppm, null);
         defer freeBytes(png);
-        try std.testing.expectEqualSlices(u8, at_max, png);
+        try expectSameLand(at_max, png);
     }
-    const past = try c.renderView(0, 0, 9, 64, 64, .day, &.{}, .png, null);
+    const past = try c.renderView(0, 0, 9, 64, 64, .day, &.{}, .ppm, null);
     defer freeBytes(past);
-    try std.testing.expectEqualSlices(u8, east, past);
+    try expectSameLand(east, past);
 }
 
 test "a view past the deepest zoom of a library draws the deepest tiles larger" {
@@ -5462,18 +5550,19 @@ test "a view past the deepest zoom of a library draws the deepest tiles larger" 
     // The edge of the land is on the middle meridian of the tile.
     const lon = (tb[0] + tb[2]) / 2;
     const lat = (tb[1] + tb[3]) / 2;
-    const at_max = try renderComposeView(src, lon, lat, 17, 64, 64, .day, &.{}, .png, null);
+    const at_max = try renderComposeView(src, lon, lat, 17, 64, 64, .day, &.{}, .ppm, null);
     defer freeBytes(at_max);
-    const east = try renderComposeView(src, lon + dx / 4.0, lat, 17, 64, 64, .day, &.{}, .png, null);
+    const east = try renderComposeView(src, lon + dx / 4.0, lat, 17, 64, 64, .day, &.{}, .ppm, null);
     defer freeBytes(east);
     // The two views are different: the control.
-    try std.testing.expect(!std.mem.eql(u8, at_max, east));
+    try std.testing.expectEqual(@as(usize, 32 * 64), landPixels(at_max));
+    try std.testing.expectEqual(@as(usize, 0), landPixels(east));
     // The edge stays in the middle of the view at each zoom, so the view
     // keeps its picture. A view with no tile has the picture of the east half.
     for ([_]f64{ 17, 19, 22 }) |zoom| {
-        const png = try renderComposeView(src, lon, lat, zoom, 64, 64, .day, &.{}, .png, null);
+        const png = try renderComposeView(src, lon, lat, zoom, 64, 64, .day, &.{}, .ppm, null);
         defer freeBytes(png);
-        try std.testing.expectEqualSlices(u8, at_max, png);
+        try expectSameLand(at_max, png);
     }
 }
 
@@ -5503,7 +5592,7 @@ fn noteReport(r: source.Report, name: []const u8) void {
 /// nothing, so a test run that passes has no stderr output. A test that
 /// links the library is no test binary for the library: it sets
 /// TILE57_QUIET (build.zig).
-fn note(comptime fmt: []const u8, args: anytype) void {
+pub fn note(comptime fmt: []const u8, args: anytype) void {
     if (builtin.is_test) return;
     if (builtin.link_libc and std.c.getenv("TILE57_QUIET") != null) return;
     std.debug.print(fmt, args);

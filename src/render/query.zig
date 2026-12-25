@@ -87,6 +87,10 @@ pub const QuerySurface = struct {
     /// count, and a line that the view does not draw counts as an edge. Null
     /// is the pick, where the depth area answers for its lines.
     safety_contour: ?f64 = null,
+    /// The settings of the mariner. The pick answers only for what a view with
+    /// them shows (S-52 PresLib 10.8, rule 7). Null answers for each object at
+    /// the scale.
+    settings: ?*const resolve.Settings = null,
     cb: ?*const QueryCb = null,
     /// The callback that also gets the identity of the feature.
     hits: ?HitCb = null,
@@ -127,12 +131,21 @@ pub const QuerySurface = struct {
         return @ptrCast(@alignCast(ctx));
     }
 
+    /// The size of a sign, as the mariner set it.
+    pub fn size(self: *const QuerySurface) f64 {
+        return if (self.settings) |m| m.size_scale else 1;
+    }
+
     fn beginScene(_: *anyopaque, _: u8) rs.Error!void {}
     fn beginFeature(ctx: *anyopaque, meta: *const rs.FeatureMeta) rs.Error!void {
         const self = sp(ctx);
         self.cur = meta.*;
         self.hit = false;
         self.parts = .{};
+        if (self.settings) |m| {
+            self.visible = !meta.cancelled and resolve.visible(meta, null, self.scale, m);
+            return;
+        }
         // Only report what the view actually shows: apply the same SCAMIN cull the
         // renderer does, so a zoomed-out click doesn't return finer-scale features.
         // A light with sectors is there two times: with short legs, and with legs as
@@ -146,8 +159,9 @@ pub const QuerySurface = struct {
     fn endFeature(ctx: *anyopaque) rs.Error!void {
         const self = sp(ctx);
         if (!self.hit or !self.visible) return;
-        // The overscale pattern is a warning about the chart, and no object of it.
-        if (self.cur.overscale) return;
+        // The overscale pattern and the line between two charts are about the charts,
+        // and no objects of them.
+        if (self.cur.overscale or self.cur.vg == @import("tiles").band.OVERSCALE_VIEWING_GROUP) return;
         const m = self.cur;
         if (self.hits) |h| h.feature(h.ctx, &self.cur, self.parts);
         if (self.cb) |cb| cb.feature(cb.ctx, m.class.ptr, m.class.len, m.s57_json.ptr, m.s57_json.len, m.cell_name.ptr, m.cell_name.len);
@@ -227,16 +241,16 @@ pub const QuerySurface = struct {
     /// The transform is pixel.zig pushSymbol's: local = (c - pivot) * scale*100
     /// in reference px, then a rotation by rot_deg. Here it runs in tile units
     /// (units_per_px carries the conversion) and inverted, so the query point is
-    /// compared in the symbol's own upright frame. The device scale is 1: the
-    /// query API takes no Settings, so a mariner's physical-size multiplier is
-    /// not visible here and the box only ever under-covers.
+    /// compared in the symbol's own upright frame. The size of the mariner
+    /// (size_scale) makes the box larger, as it makes the sign. With no settings the
+    /// size is 1.
     ///
     /// False when the store is absent, the name is a catalogue gap, or the
     /// symbol has no geometry — the caller still has the anchor radius.
     fn inSymbolExtent(self: *QuerySurface, name: rs.SymbolName, at: rs.TilePoint, rot_deg: f64, scale: f64) bool {
         const store = self.store orelse return false;
         const s = store.get(name) orelse return false;
-        const b = sym.bounds(s, scale * 100.0 * self.units_per_px) orelse return false;
+        const b = sym.bounds(s, scale * 100.0 * self.units_per_px * self.size()) orelse return false;
         const dx = self.qx - @as(f64, @floatFromInt(at.x));
         const dy = self.qy - @as(f64, @floatFromInt(at.y));
         const rad = -rot_deg * std.math.pi / 180.0; // into the symbol's frame
@@ -259,6 +273,13 @@ pub const QuerySurface = struct {
     /// inside it, not only under its INFORM01 marker.
     fn pickArea(ctx: *anyopaque, rings: []const []const rs.TilePoint) rs.Error!void {
         const self = sp(ctx);
+        // The area of M_NPUB has its note and no mark of its own. So the switch of
+        // the limits of such areas does not take the note away.
+        if (self.settings) |m| {
+            var s = m.*;
+            s.show_meta_bounds = true;
+            self.visible = !self.cur.cancelled and resolve.visible(&self.cur, null, self.scale, &s);
+        }
         self.testRings(rings);
     }
     fn strokeLine(ctx: *anyopaque, _: rs.ColorToken, _: f64, _: rs.Dash, lines: []const []const rs.TilePoint, _: ?f64) rs.Error!void {
@@ -287,7 +308,7 @@ pub const QuerySurface = struct {
     /// draws. A gap of a dashed leg counts, as for a dashed line.
     fn drawFigure(ctx: *anyopaque, fig: *const rs.Figure, at: rs.TilePoint) rs.Error!void {
         const self = sp(ctx);
-        const units_per_mm = PX_PER_MM * self.units_per_px;
+        const units_per_mm = PX_PER_MM * self.units_per_px * self.size();
         const x = (self.qx - @as(f64, @floatFromInt(at.x))) / units_per_mm;
         const y = (self.qy - @as(f64, @floatFromInt(at.y))) / units_per_mm;
         if (!(figure.distance(fig, x, y) * units_per_mm <= self.radius)) return;
@@ -300,6 +321,7 @@ pub const QuerySurface = struct {
     /// pushSymbol: the scene is north-up.
     fn drawSymbol(ctx: *anyopaque, name: rs.SymbolName, at: rs.TilePoint, rot_deg: f64, scale: f64, _: bool, placement: rs.SymbolPlacement, _: ?f64) rs.Error!void {
         const self = sp(ctx);
+        if (self.settings) |m| if (!resolve.markVisible(name, m)) return;
         if (!self.nearPoint(at) and !self.inSymbolExtent(name, at, rot_deg, scale)) return;
         self.hit = true;
         if (placement == .line) self.parts.line = true;
@@ -318,8 +340,9 @@ pub const QuerySurface = struct {
         const f = hits.sounding orelse return;
         f(hits.ctx, &self.cur, .{ .depth_m = depth_m, .swept = swept, .low_acc = low_acc, .hit = near });
     }
-    fn drawText(ctx: *anyopaque, _: []const u8, _: *const rs.TextStyle, at: rs.TilePoint) rs.Error!void {
+    fn drawText(ctx: *anyopaque, _: []const u8, style: *const rs.TextStyle, at: rs.TilePoint) rs.Error!void {
         const self = sp(ctx);
+        if (self.settings) |m| if (!resolve.textGroupVisible(style.group, m)) return;
         if (self.nearPoint(at)) self.hit = true;
     }
 };
@@ -454,9 +477,12 @@ test "a note area answers a pick inside it, and only inside it" {
     Seen.n = 0;
     var qs = QuerySurface{ .qx = 500, .qy = 500, .radius = 96, .scale = .{ .denom = 60000 }, .cb = &cb };
     const surf = qs.asSurface();
-    try surf.beginFeature(&.{ .overscale = true });
-    try surf.pickArea(&rings);
-    try surf.endFeature();
+    // So does the line between two charts.
+    for ([_]rs.FeatureMeta{ .{ .overscale = true }, .{ .vg = 21030 } }) |m| {
+        try surf.beginFeature(&m);
+        try surf.pickArea(&rings);
+        try surf.endFeature();
+    }
     try std.testing.expectEqual(0, Seen.n);
 }
 

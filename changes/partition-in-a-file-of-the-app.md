@@ -1,0 +1,2 @@
+<!-- area: Speed -->
+- **A program can keep the partition of its charts, so a large library opens faster.** The partition says which chart owns which ground. A program that baked its charts with `tile57_bake_files` had to work it out again at each start. **Breaking:** `tile57_compose_open` and `tile57_compose_rasters` take a new argument `partition_path`, the file that keeps it. Give NULL for the behavior of before. In Go, `OpenComposeCharts` takes the path too, and `""` is NULL.

@@ -1247,6 +1247,53 @@ test "a danger of an S-101 chart with no depth attribute gets its depth from the
     }
 }
 
+test "a danger of a native chart with no depth and no water level is a danger" {
+    portray.setQuiet(true);
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const s101 = @import("s101");
+    const Case = struct { danger: s101.testchart.Danger, sign: bool, base: bool };
+    // The water is 20 m deep, and the safety contour is 10 m.
+    const rows = [_]Case{
+        .{ .danger = .{ .class = .wreck }, .sign = true, .base = true },
+        .{ .danger = .{ .class = .wreck, .category = "2" }, .sign = true, .base = true },
+        .{ .danger = .{ .class = .wreck, .surrounding = "" }, .sign = true, .base = true },
+        // A wreck that is not dangerous has 20.1 m of water over it.
+        .{ .danger = .{ .class = .wreck, .category = "1" }, .sign = false, .base = false },
+        // The same with a depth of the water that is no number.
+        .{ .danger = .{ .class = .wreck, .category = "1", .surrounding = "1e999" }, .sign = false, .base = false },
+        // In water that is not safe, the switch for shallow dangers gives the sign.
+        .{ .danger = .{ .class = .wreck, .surrounding = "5" }, .sign = true, .base = false },
+        // A danger that shows above the water keeps its symbol, in the display base.
+        .{ .danger = .{ .class = .wreck, .water_level = "2" }, .sign = false, .base = true },
+        .{ .danger = .{ .class = .obstruction, .water_level = "1" }, .sign = false, .base = true },
+        .{ .danger = .{ .class = .obstruction, .water_level = "6" }, .sign = true, .base = true },
+        .{ .danger = .{ .class = .rock, .water_level = "2" }, .sign = false, .base = true },
+        // The rules find the depth of these.
+        .{ .danger = .{ .class = .wreck, .water_level = "3" }, .sign = true, .base = true },
+        .{ .danger = .{ .class = .obstruction }, .sign = true, .base = true },
+        .{ .danger = .{ .class = .rock }, .sign = true, .base = true },
+    };
+    var dangers: [rows.len]s101.testchart.Danger = undefined;
+    for (rows, &dangers) |row, *d| d.* = row.danger;
+    var loaded = try s101.native.parseDataset(std.testing.allocator, try s101.testchart.s101Dangers(a, &dangers), &.{});
+    defer loaded.cell.deinit();
+    const streams = try portray.portrayCellWithAdapted(a, &loaded.cell, loaded.adapted, "", .{ .safety_contour = 10 });
+    const baked = try portray.portrayCellVariantsAdapted(a, &loaded.cell, loaded.adapted, "");
+    try std.testing.expectEqual(rows.len + 2, streams.len);
+    for (rows, streams[2..], baked.dangers.?[2..], loaded.cell.pick_json.?[2..], 0..) |row, stream, entry, json, i| {
+        errdefer std.debug.print("row {d}: {s}\n", .{ i, stream orelse "-" });
+        try std.testing.expectEqual(row.sign, has(stream, "PointInstruction:ISODGR01"));
+        try std.testing.expectEqual(row.base, has(stream, "ViewingGroup:140"));
+        // The answer of a query has only what the chart says.
+        try std.testing.expect(std.mem.indexOf(u8, json, "defaultClearanceDepth") == null);
+        try std.testing.expect(!has(stream, "QUESMRK1"));
+        // The bake knows the depth of each one that has no depth in the rules.
+        if (i < 10) try std.testing.expect(entry == .choice);
+    }
+}
+
 test "the top of a slope that bends around water is on land" {
     portray.setQuiet(true);
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);

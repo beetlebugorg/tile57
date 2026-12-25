@@ -18,15 +18,17 @@ static void tile57_go_query_thunk(void *ctx, const char *cls, size_t cls_len,
 }
 
 static tile57_status tile57_go_compose_query(tile57_compose *c, double lon, double lat,
-                                             double zoom, void *ctx, tile57_error *err) {
+                                             double zoom, const tile57_mariner *m, void *ctx,
+                                             tile57_error *err) {
 	tile57_query_cb cb = { ctx, tile57_go_query_thunk };
-	return tile57_compose_query(c, lon, lat, zoom, &cb, err);
+	return tile57_compose_query(c, lon, lat, zoom, m, &cb, err);
 }
 
 static tile57_status tile57_go_chart_query(tile57_chart *ch, double lon, double lat,
-                                           double zoom, void *ctx, tile57_error *err) {
+                                           double zoom, const tile57_mariner *m, void *ctx,
+                                           tile57_error *err) {
 	tile57_query_cb cb = { ctx, tile57_go_query_thunk };
-	return tile57_chart_query(ch, lon, lat, zoom, &cb, err);
+	return tile57_chart_query(ch, lon, lat, zoom, m, &cb, err);
 }
 */
 import "C"
@@ -66,7 +68,7 @@ func (s *Source) PNG(lon, lat, zoom float64, width, height uint32, m Mariner) ([
 
 // Query runs this chart's cursor pick at (lon, lat) for a view at `zoom`. See
 // [ComposeSource.Query] for the composed form.
-func (s *Source) Query(lon, lat, zoom float64) ([]PickedFeature, error) {
+func (s *Source) Query(lon, lat, zoom float64, m *Mariner) ([]PickedFeature, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.ptr == nil {
@@ -75,8 +77,15 @@ func (s *Source) Query(lon, lat, zoom float64) ([]PickedFeature, error) {
 	var feats []PickedFeature
 	h := cgo.NewHandle(&feats)
 	defer h.Delete()
+	var ar cArena
+	defer ar.free()
+	var cm *C.tile57_mariner
+	if m != nil {
+		set := m.toC(&ar)
+		cm = &set
+	}
 	var cerr C.tile57_error
-	if st := C.tile57_go_chart_query(s.ptr, C.double(lon), C.double(lat), C.double(zoom),
+	if st := C.tile57_go_chart_query(s.ptr, C.double(lon), C.double(lat), C.double(zoom), cm,
 		unsafe.Pointer(&h), &cerr); st != C.TILE57_OK {
 		return nil, statusError(st, &cerr)
 	}
@@ -134,8 +143,9 @@ func tile57GoQueryFeature(ctx unsafe.Pointer, cls *C.char, clsLen C.size_t,
 
 // Query runs the composed cursor pick at (lon, lat) for a view at `zoom`: every
 // feature under the point (areas by point-in-polygon, lines/points within an
-// on-screen tolerance) as displayed at that zoom (SCAMIN-gated).
-func (c *ComposeSource) Query(lon, lat, zoom float64) ([]PickedFeature, error) {
+// on-screen tolerance) as displayed at that zoom (SCAMIN-gated). With m, only what
+// a view with these settings shows. A nil m gives each feature at the scale.
+func (c *ComposeSource) Query(lon, lat, zoom float64, m *Mariner) ([]PickedFeature, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.ptr == nil {
@@ -144,8 +154,15 @@ func (c *ComposeSource) Query(lon, lat, zoom float64) ([]PickedFeature, error) {
 	var feats []PickedFeature
 	h := cgo.NewHandle(&feats)
 	defer h.Delete()
+	var ar cArena
+	defer ar.free()
+	var cm *C.tile57_mariner
+	if m != nil {
+		set := m.toC(&ar)
+		cm = &set
+	}
 	var cerr C.tile57_error
-	if st := C.tile57_go_compose_query(c.ptr, C.double(lon), C.double(lat), C.double(zoom),
+	if st := C.tile57_go_compose_query(c.ptr, C.double(lon), C.double(lat), C.double(zoom), cm,
 		unsafe.Pointer(&h), &cerr); st != C.TILE57_OK {
 		return nil, statusError(st, &cerr)
 	}

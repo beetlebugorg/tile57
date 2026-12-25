@@ -60,30 +60,9 @@ pub fn embeddedLinestyles(a: std.mem.Allocator) ![]style.LineStyleSrc {
 // real dash runs + embedded symbols instead of a generic dashed stroke. Mirrors Go
 // lsInfoFromCatalog; mm geometry is converted at the PresLib feature scale. Best
 // effort — a malformed/short style is simply skipped. `gpa` outlives the bake.
+// The first caller in a process wins, also over the styles of another catalogue.
 pub fn registerLinestyles(gpa: std.mem.Allocator, srcs: []const style.LineStyleSrc) void {
-    const px = engine.scene.linestyle.LINESTYLE_PX_PER_MM;
-    for (srcs) |s| {
-        const parsed = style.parseLineStyle(gpa, s.xml) catch continue;
-        const period = parsed.interval_length * px;
-        if (period < 0.5) continue; // no interval to tile (pure-symbol style)
-        var runs = std.ArrayList([2]f64).empty;
-        for (parsed.dashes) |d| {
-            const lo = d.start * px;
-            const hi = (d.start + d.length) * px;
-            if (hi - lo > 1e-6) runs.append(gpa, .{ lo, hi }) catch {};
-        }
-        var syms = std.ArrayList(engine.scene.linestyle.Symbol).empty;
-        for (parsed.symbols) |sym| syms.append(gpa, .{ .name = sym.reference, .offset_px = sym.position * px }) catch {};
-        var width = parsed.pen_width * px;
-        if (width < 0.6) width = 0.9; // S-52 minimum pen
-        engine.scene.linestyle.registerLinestyle(gpa, s.id, .{
-            .period_px = period,
-            .on_runs = runs.items,
-            .symbols = syms.items,
-            .color_token = parsed.pen_color,
-            .width_px = width,
-        });
-    }
+    engine.scene.linestyle.registerLinestylesXml(gpa, srcs);
 }
 
 // Embedded palette stylesheet bytes by file name (e.g. "daySvgStyle.css"); the

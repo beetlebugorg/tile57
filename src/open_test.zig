@@ -64,7 +64,7 @@ fn hasObstruction(c: *Chart, n: u32) !bool {
     picked_n = 0;
     const at = tc.obstruction(n);
     const cb: tile57.render.query.QueryCb = .{ .ctx = null, .feature = &onPick };
-    try c.queryPoint(at.lon, at.lat, 15, &cb);
+    try c.queryPoint(at.lon, at.lat, 15, null, &cb);
     for (picked[0..picked_n]) |s| {
         const name = std.mem.sliceTo(&s, 0);
         if (std.mem.eql(u8, name, "OBSTRN") or std.mem.eql(u8, name, "Obstruction")) return true;
@@ -323,6 +323,23 @@ test "bake.tree bakes a chart again for a new update, also after a gap" {
     const c = try Chart.openFile(io, try f.path("out/A/TS5TEST1.pmtiles"), null);
     defer c.deinit();
     try testing.expect(!(try one(f.arena.allocator(), c)).complete());
+}
+
+test "bake.tree bakes a chart again for an update that its producer packed before the last bake" {
+    const io = testIo();
+    var f = Folder.init(false);
+    defer f.deinit();
+    try f.write("in/A", &.{});
+    const in = try f.path("in");
+    const out = try f.path("out");
+    try testing.expectEqual(@as(usize, 1), try tile57.bake.tree(io, in, out, null, 1, null, null, null));
+    try std.Io.sleep(io, .fromMilliseconds(50), .awake);
+    // An unzip writes the file now and gives it the time in the archive.
+    const old = std.Io.Timestamp.fromNanoseconds(1_700_000_000 * std.time.ns_per_s);
+    try tc.write(io, f.tmp.dir, &.{.{ .name = "in/A/TS5TEST1.001", .data = try f.update(1) }});
+    try f.tmp.dir.setTimestamps(io, "in/A/TS5TEST1.001", .{ .modify_timestamp = .{ .new = old } });
+    try testing.expectEqual(@as(usize, 1), try tile57.bake.tree(io, in, out, null, 1, null, null, null));
+    try testing.expectEqual(@as(usize, 0), try tile57.bake.tree(io, in, out, null, 1, null, null, null));
 }
 
 test "the bake copies the files that a chart names, and no other file beside it" {

@@ -69,8 +69,10 @@ pub const Dash = enum {
 /// `.point`: at a feature anchor (node / centroid); rotation is the rule's.
 /// `.line`: tessellated along a complex-linestyle curve; rotation follows the
 /// line tangent and is inherently chart-relative (rot_north is always true).
-/// Surfaces may treat the two differently (collision/declutter, serialization).
-pub const SymbolPlacement = enum { point, line };
+/// `.area`: one of the signs of an area pattern. It is a part of the pattern, so it
+/// stays under the depth numbers, also when the area counts as a danger.
+/// Surfaces may treat them differently (collision/declutter, serialization).
+pub const SymbolPlacement = enum { point, line, area };
 
 /// Depth range (metres) for fillArea on DEPARE / DRGARE features.
 /// Null when the area is not a depth area.
@@ -311,6 +313,9 @@ pub const FeatureMeta = struct {
     /// The index of the feature in the records of its source cell. A replayed
     /// tile has no index, and leaves null.
     feature: ?u32 = null,
+    /// The same index for an area or a line: its signs and texts at the middle carry
+    /// it, so that a compositor finds those of one object.
+    object: ?u32 = null,
     lnam: []const u8 = "", // the feature's LNAM (feature links on) or ""
     lnam_refs: []const u8 = "", // its FFPT LNAMs, comma-joined, or ""
     /// Usage band (tiles.band.Band ordinal) of the SOURCE cell, or BAND_UNKNOWN

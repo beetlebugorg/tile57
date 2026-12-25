@@ -5,6 +5,7 @@
 //! S-101 codes for the adaptation.
 
 const std = @import("std");
+const Once = @import("once.zig").Once;
 
 // Provided via build.zig addAnonymousImport (the file lives under vendor/,
 // outside the module's src/ root, so it can't be embedded by relative path).
@@ -44,6 +45,7 @@ const Catalogue = struct {
 };
 
 var g_cat: ?Catalogue = null;
+var g_once: Once = .{};
 
 fn upper(a: std.mem.Allocator, s: []const u8) []const u8 {
     const out = a.alloc(u8, s.len) catch return s;
@@ -80,15 +82,15 @@ fn parseBindings(a: std.mem.Allocator, v: std.json.Value) []Binding {
     return list.items;
 }
 
-/// Parse + cache the embedded catalogue now (idempotent). Call once before using
-/// the tgc_*/resolve* accessors from multiple threads: the lazy load itself isn't
-/// thread-safe, but once warmed the cached tables are read-only.
+/// Parse + cache the embedded catalogue now (idempotent). Any thread can call it,
+/// and each accessor does. A host calls it early to have the wait at its start.
 pub fn warmUp() void {
     ensureLoaded();
 }
 
 fn ensureLoaded() void {
-    if (g_cat != null) return;
+    if (!g_once.begin()) return;
+    defer g_once.end(g_cat != null);
     const a = std.heap.page_allocator; // process-lifetime
     const parsed = std.json.parseFromSlice(std.json.Value, a, json_bytes, .{}) catch return;
     const root = switch (parsed.value) {
@@ -258,10 +260,10 @@ pub fn acronymByObjl(objl: u16) ?[]const u8 {
     if (g_cat) |*c| if (c.obj_acronym.get(objl)) |acr| return acr;
     return switch (objl) {
         300 => "M_ACCY",
-        301 => "M_HOPA",
+        301 => "M_CSCL",
         302 => "M_COVR",
-        303 => "M_CSCL",
-        304 => "M_HDAT",
+        303 => "M_HDAT",
+        304 => "M_HOPA",
         305 => "M_NPUB",
         306 => "M_NSYS",
         307 => "M_PROD",

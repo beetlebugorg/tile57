@@ -176,6 +176,9 @@ typedef struct {
     const char *edition, *update, *issue_date;
     uint16_t agency;
     int32_t scale;         /* compilation scale denominator */
+    /* West < east, always, and west is in -180..180. A chart over the 180th
+     * meridian has an east above 180, such as 179.95 to 180.05. A longitude is
+     * inside when it, or it plus 360, is between west and east. */
     bool has_bounds; double west, south, east, north;
     /* Why a shortlisted file will not open. Empty when it read cleanly. */
     const char *reason;
@@ -341,7 +344,8 @@ typedef bool (*tile57_bake_progress)(void *ctx, uint32_t done, uint32_t total);
  * content-hash sidecar; output subdirs are created as needed. The engine
  * writes and frees each archive as it goes, so the host never holds N archives
  * in memory (peak ~ workers). INCREMENTAL: a chart whose mirrored archive is
- * already at least as new as its whole input (.000 + update chain) is skipped,
+ * already at least as new as its whole input (.000 + update chain), by the time of each
+ * file and by the time at which it came onto this disk, is skipped,
  * so a re-run over an unchanged tree bakes nothing — *out_baked (NULL to
  * ignore) counts the charts baked THIS run, and 0 over a warm cache is success,
  * not failure. `in_dir` is the source ENC data; `out_dir` is the caller's OWN
@@ -618,7 +622,7 @@ tile57_status tile57_chart_report(tile57_chart *chart, uint8_t **out, size_t *ou
 typedef struct {
     uint8_t  min_zoom, max_zoom;
     uint32_t bands;                                       /* bitmask of navigational bands present */
-    bool     has_bounds; double west, south, east, north;
+    bool     has_bounds; double west, south, east, north; /* as in tile57_inventory_row: east can be above 180 */
     bool     has_anchor; double anchor_lat, anchor_lon, anchor_zoom;
     uint8_t  tile_type;                                   /* tile57_tile_type */
     int32_t  native_scale;
@@ -675,6 +679,9 @@ tile57_status tile57_chart_coverage(tile57_chart *chart, const tile57_coverage_c
 tile57_status tile57_chart_tile(tile57_chart *chart, uint8_t z, uint32_t x, uint32_t y,
                           uint8_t **out, size_t *out_len, tile57_error *err);
 
+/* The display settings of the mariner, defined below. */
+typedef struct tile57_mariner tile57_mariner;
+
 /* Cursor object-query (S-52 §10.8 pick): feature() is invoked once per feature
  * the point (lon,lat) falls in — an area you are inside, a line within a small
  * radius, or a symbol whose drawn mark covers the point. A buoy's or beacon's
@@ -692,9 +699,16 @@ typedef struct {
  * that zoom, so it reports the features actually DISPLAYED there
  * (SCAMIN-bucketed) and the pick tolerance tracks on-screen distance. It is the
  * zoom of the views below, with tiles of 256 px: a host whose map has tiles of
- * 512 px (MapLibre) gives its own zoom + 1. */
+ * 512 px (MapLibre) gives its own zoom + 1.
+ *
+ * `m` has the settings of the view. The query then reports only what the view
+ * shows (S-52 PresLib 10.8, rule 7): no object of a display category or a viewing
+ * group that is off, or outside its dates. An object counts when one part of it
+ * shows, so a buoy whose text is off is there. NULL reports each object at this
+ * scale, for a tool that looks at the data of a chart. */
 tile57_status tile57_chart_query(tile57_chart *chart, double lon, double lat, double zoom,
-                           const tile57_query_cb *cb, tile57_error *err);
+                                 const tile57_mariner *m, const tile57_query_cb *cb,
+                                 tile57_error *err);
 
 /* How far the water of the chart goes from (lon,lat), for an effect that must
  * stay on the water, such as the ripple of a touch. It fills out[0..count] with
@@ -736,7 +750,7 @@ typedef enum { TILE57_SCHEME_DAY=0, TILE57_SCHEME_DUSK=1, TILE57_SCHEME_NIGHT=2 
 typedef enum { TILE57_DEPTH_METERS=0, TILE57_DEPTH_FEET=1 } tile57_depth_unit;
 typedef enum { TILE57_BOUNDARY_SYMBOLIZED=0, TILE57_BOUNDARY_PLAIN=1 } tile57_boundary_style;
 
-typedef struct tile57_mariner {
+struct tile57_mariner {
     tile57_scheme scheme;
     double shallow_contour, safety_contour, deep_contour, safety_depth;
     bool four_shade_water;
@@ -870,7 +884,7 @@ typedef struct tile57_mariner {
                          * when that changes. A picture (_png, _pdf) has north up and
                          * ignores this. Appended for ABI-append-safety; a zeroed struct
                          * is false. */
-} tile57_mariner;
+};
 
 /* Fill *m with the canonical default mariner settings (so a host needn't
  * hardcode them). date_view is set to "" (no viewing date).
@@ -951,7 +965,9 @@ typedef struct {
     /* Stroke polylines width_px wide; dash on/off in px (0,0 = solid). */
     void (*stroke_path) (void *ctx, const tile57_rings *rings, float width_px,
                          float dash_on, float dash_off, tile57_color color);
-    /* Fill rings with a repeating RGBA8 pattern cell (pw*ph*4 bytes). */
+    /* Fill rings with a repeating RGBA8 pattern cell (pw*ph*4 bytes). The cell
+     * repeats from the corner of the canvas. Its pixels hold the start of the
+     * pattern, which is a place of the chart, so they change in a pan. */
     void (*fill_pattern)(void *ctx, const tile57_rings *rings, uint32_t pw, uint32_t ph,
                          const uint8_t *rgba);
     /* Draw a shaped label as flattened outline rings (px), optional halo
@@ -1641,7 +1657,7 @@ typedef struct {
     uint8_t min_zoom;
     uint8_t max_zoom;   /* deepest zoom served (native windows + one fill-up overscale zoom) */
     uint32_t charts;    /* coverage-carrying charts held */
-    double west, south, east, north; /* union coverage bounds, degrees */
+    double west, south, east, north; /* union coverage bounds, degrees; east can be above 180, as in tile57_inventory_row */
 } tile57_compose_meta;
 
 /* Open a compositor over `n` open charts (each a per-chart archive from the
@@ -1649,13 +1665,24 @@ typedef struct {
  * skipped — they can own no ground. A chart that its producer withdrew is
  * skipped too, with each copy of it that is not newer. If no chart is left the
  * open is TILE57_ERR_UNSUPPORTED, and the message of the error says when the
- * producer withdrew them. The ownership partition is an internal detail:
- * it is found beside the archives, reused when it still matches the cell set, and
- * rebuilt (and refreshed on disk) when it does not. Nothing to pass, nothing to
- * manage. TILE57_OK with *out set (close with tile57_compose_close — BEFORE
+ * producer withdrew them.
+ *
+ * The compositor works out which chart owns which ground, the partition. For a
+ * large library that takes seconds, so it can stay in a file. `partition_path`
+ * names this file, in a folder of your program: the open reads it, and writes it
+ * when it is missing or does not fit the charts any more. After a change of some
+ * charts, only their ground is worked out again. Each set of charts that you open
+ * needs a path of its own, and only one open can use a path at a time. The folder
+ * must be there. A file that cannot be read or written is no error: the open only
+ * takes longer. With NULL, the open looks for a `partition.tpart` beside the
+ * archives, as tile57_bake_tree leaves one, keeps that one fresh, and makes no
+ * new file.
+ *
+ * TILE57_OK with *out set (close with tile57_compose_close — BEFORE
  * closing the charts). A chart whose archive holds PICTURES (a baked RNC) is
  * TILE57_ERR_UNSUPPORTED here: open those with tile57_compose_rasters. */
 tile57_status tile57_compose_open(tile57_chart *const *charts, size_t n,
+                                  const char *partition_path,
                                   tile57_compose **out, tile57_error *err);
 
 /* Open a compositor over `n` open RASTER charts. Ownership resolves exactly as it
@@ -1663,7 +1690,8 @@ tile57_status tile57_compose_open(tile57_chart *const *charts, size_t n,
  * same seam — because the partition sees only coverage and scale. Charts
  * declaring scale 0 or embedding no coverage are skipped: they can own no ground,
  * which is the rule tile57_compose_open already applies. None at all is
- * TILE57_ERR_UNSUPPORTED.
+ * TILE57_ERR_UNSUPPORTED. `partition_path` is as in tile57_compose_open, with a path
+ * of its own beside the one of the vector charts. With NULL, no file is read.
  *
  * The result serves tile57_compose_tile — an encoded PICTURE for (z,x,y), the
  * owning sheets stacked best-on-top — and returns TILE57_ERR_UNSUPPORTED from
@@ -1671,6 +1699,7 @@ tile57_status tile57_compose_open(tile57_chart *const *charts, size_t n,
  * pictures portrays nothing. The compositor BORROWS the charts; close it before
  * them. */
 tile57_status tile57_compose_rasters(tile57_raster_chart *const *charts, size_t n,
+                                     const char *partition_path,
                                      tile57_compose **out, tile57_error *err);
 
 /* Open a WHOLE baked tree in one call: recursively walk `dir` for the *.pmtiles
@@ -1678,10 +1707,8 @@ tile57_status tile57_compose_rasters(tile57_raster_chart *const *charts, size_t 
  * resident), and compose them — the one-call form of enumerating the directory,
  * tile57_chart_open on each, then tile57_compose_open. Unlike tile57_compose_open,
  * the returned compositor OWNS the archives it opened: the caller holds no chart
- * handles and tile57_compose_close alone releases the whole set. `partition_path`
- * (NULL to skip) behaves exactly as in tile57_compose_open — a partition sidecar
- * (tile57_compose_save_partition; the `tile57 bake` CLI emits partition.tpart) to
- * load and skip the build, with a missing/stale one falling back to building.
+ * handles and tile57_compose_close alone releases the whole set. The partition is found
+ * beside the archives, as in tile57_compose_open with a NULL `partition_path`.
  * *out_chart_count (NULL to ignore) receives the number of archives composed. No
  * *.pmtiles under `dir`, or none carrying coverage, is TILE57_ERR_UNSUPPORTED with
  * *out = NULL; an unreadable `dir` errors. TILE57_OK with *out set (close with
@@ -1808,9 +1835,10 @@ tile57_status tile57_aux_get(tile57_aux *a, const char *name,
 void tile57_aux_close(tile57_aux *a);
 
 /* The composed cursor pick (S-52 §10.8, across chart boundaries): tile57_chart_query across
- * the whole composed set. */
+ * the whole composed set, with the same rule for `m`. */
 tile57_status tile57_compose_query(tile57_compose *c, double lon, double lat, double zoom,
-                                   const tile57_query_cb *cb, tile57_error *err);
+                                   const tile57_mariner *m, const tile57_query_cb *cb,
+                                   tile57_error *err);
 
 /* tile57_chart_water across the whole composed set. */
 tile57_status tile57_compose_water(tile57_compose *c, double lon, double lat, double zoom,
@@ -1836,6 +1864,23 @@ uint32_t tile57_compose_skipped(tile57_compose *c);
  * library-wide max a distant deep chart inflates. Returns that library max where
  * the point covers no cell. */
 uint8_t tile57_compose_max_zoom_at(tile57_compose *c, double lon, double lat);
+
+/* The coarsest compilation scale among the charts that show ground in a view, as
+ * its denominator: 45000 for 1:45,000. 0 where no chart shows any, for a view
+ * that is not one, and for a NULL handle.
+ *
+ * S-52 PresLib e4.0.0 Part I 10.1.10.1 asks for the number of the enlargement on
+ * the screen. That is this value divided by the scale of the view, when it is
+ * above 1: the chart in view that is enlarged the most. A chart at the center of
+ * the view says nothing about the chart beside it.
+ *
+ * zoom is the zoom of the tiles on the screen, as it says which chart shows. A
+ * view over the 180th meridian has an east less than its west. The call looks at
+ * 16 by 16 places of the view, so a chart with only a narrow strip of it can be
+ * missed. It is cheap, but not free: ask when the view has moved, and not for
+ * each frame. */
+int32_t tile57_compose_coarsest_scale(tile57_compose *c, double west, double south,
+                                      double east, double north, uint8_t zoom);
 
 
 /* Release a compositor. Its charts stay open (and stay yours to close). */
@@ -2111,12 +2156,6 @@ tile57_status tile57_symbology_png(tile57_symbology_kind kind, const char *id,
  * 7. Util
  * ======================================================================== */
 
-/* Populate the process-global read-only registries (the S-100 feature catalogue and
- * the complex-linestyle table) on the calling thread. Both are idempotent lazy-init
- * and thereafter read-only. Call this ONCE on your main thread before opening or
- * baking charts from worker threads, so those globals are fully populated first and
- * concurrent bake/render is race-free (the allocator is thread-safe and the portrayal
- * context is thread-local). Cheap and safe to call more than once. */
 /* Drop the engine's reclaimable caches (per-tile GPU geometry pool). For a
  * host answering an OS memory warning. Call with NO scene build in flight. */
 void tile57_trim_caches(void);
@@ -2128,6 +2167,10 @@ void tile57_trim_caches(void);
  * stream, or a uniform block the shaders read past), not an error. */
 uint32_t tile57_abi_gpu_layout(void);
 
+/* Populate the process-global read-only registries (the S-100 feature catalogue and
+ * the complex-linestyle table) on the calling thread. The first open or bake does it
+ * too, and a second thread waits for it, so call this only to have the wait at the
+ * start of the program. More calls change nothing. */
 void tile57_warmup(void);
 
 /* Free ANY buffer the engine returned (tiles, style JSON, the scamin array,

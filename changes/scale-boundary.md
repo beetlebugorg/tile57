@@ -1,0 +1,2 @@
+<!-- area: Pictures -->
+- **A gray line shows where a chart of another purpose begins**, for example where a harbor chart meets the approach chart. S-52 clause 10.1.9.1 asks for it, and tile57 drew none. The compositor adds it, so charts need no new bake for it. The limit of a part with its own compilation scale (`M_CSCL`) has the line too, after a new bake. The viewing group 21030 hides the lines.

@@ -281,11 +281,18 @@ fn assemble(gpa: Allocator, ds: *dataset.Dataset) !Loaded {
                     points = one;
                 }
             }
+            // Only the rules see the careful depth. The query gives what the chart has.
+            var portrayed = root;
+            if (adapter.missingClearanceDepth(class, root)) |depth| {
+                portrayed.simple = try std.mem.concat(a, NameVal, &.{ root.simple, &.{
+                    .{ .name = "defaultClearanceDepth", .value = try adapter.fmtFloat(a, depth) },
+                } });
+            }
             try adapted.append(a, .{
                 .feature_index = fi,
                 .code = try a.dupe(u8, class),
                 .primitive = primitive,
-                .root = root,
+                .root = portrayed,
                 .points = points,
             });
         }

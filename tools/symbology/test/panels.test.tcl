@@ -447,7 +447,8 @@ test dbg-4.6 {"All defaults" empties the settings} -body {
 } -cleanup dbgtest::end -result {2 {} same}
 
 # The picture of the engine is the reference: with a hidden symbol, it is the
-# picture of the ground.
+# picture of the ground. Both pictures show one place, as the pattern of the
+# ground moves with the chart.
 test dbg-4.9 {an isolated danger is hidden in the panel when the engine draws none} -body {
     set out {}
     foreach mariner {
@@ -457,8 +458,8 @@ test dbg-4.9 {an isolated danger is hidden in the panel when the engine draws no
         {show_isolated_dangers_shallow 0 display_base 0 display_other 0}
     } {
         set spec $dbgtest::danger
-        set drawn [expr {[tile57::portray png -spec $spec -draw o1 -mariner $mariner]
-            ne [tile57::portray png -spec $spec -draw {} -mariner $mariner]}]
+        set at [list -spec $spec -at {-76.49 38.91} -mariner $mariner]
+        set drawn [expr {[tile57::portray png {*}$at -draw o1] ne [tile57::portray png {*}$at -draw {}]}]
         set f [lindex [dict get [engine::dbgPortray $spec $mariner 0] features] 1]
         foreach row [dbg::model rows $f [dict merge [engine::dbgMariner] $mariner]] {
             if {[dict get $row item] eq "ISODGR01"} {

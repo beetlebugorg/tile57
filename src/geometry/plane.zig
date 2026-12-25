@@ -57,6 +57,9 @@ pub const Cell = struct {
     /// there). Must be a true upper bound on the cell's emit zoom; the default (255)
     /// never excludes — pure-geometry callers keep the full pool per tier.
     reach: u8 = 255,
+    /// The navigational purpose, as compose.boundary.Purpose has it. It rides the
+    /// live cells beside the partition inputs, and no face depends on it.
+    purpose: u8 = 0,
     /// CATCOV=1 coverage features.
     cov1: []const Poly,
     /// CATCOV=2 explicit no-data features (subtracted, so a coarser band can fill).

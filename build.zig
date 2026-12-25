@@ -25,6 +25,20 @@ fn pathFromRoot(b: *std.Build, rel: []const u8) []const u8 {
     return b.root.joinString(b.allocator, rel) catch @panic("OOM");
 }
 
+/// The commit of a checkout of tile57, or the name and hash of the package in a
+/// build that depends on it. git is asked only about this folder: a package
+/// lies in the checkout of another project, whose commit says nothing about
+/// tile57 and builds the whole library again after each change there.
+fn ownCommit(b: *std.Build) []const u8 {
+    std.Io.Dir.cwd().access(b.graph.io, pathFromRoot(b, ".git"), .{}) catch {
+        const package = std.fs.path.basename(pathFromRoot(b, ""));
+        return if (package.len > 1) package else "unknown";
+    };
+    var code: u8 = 0;
+    const raw = b.runAllowFail(&.{ "git", "-C", pathFromRoot(b, ""), "describe", "--always", "--dirty" }, &code, .ignore) catch return "unknown";
+    return std.mem.trim(u8, raw, " \n\r\t");
+}
+
 const Catalog = struct { b: *std.Build, root: []const u8 };
 fn resolveCatalog(b: *std.Build) ?Catalog {
     // Probe a directory only an *initialized* submodule has (a plain clone
@@ -191,6 +205,7 @@ fn addSvgRaster(b: *std.Build, mod: *std.Build.Module) void {
     mod.addIncludePath(b.path("vendor/nanosvg"));
     mod.addIncludePath(b.path("vendor/stb"));
     mod.addCSourceFile(.{ .file = b.path("src/sprite/svgraster.c"), .flags = &.{ "-std=gnu99", "-O2", "-fno-sanitize=undefined" } });
+    mod.addCSourceFile(.{ .file = b.path("src/sprite/png.c"), .flags = &.{ "-std=gnu99", "-O2", "-fno-sanitize=undefined" } });
 }
 
 // Attach the vendored SQLite amalgamation to a module. Used by the `raster`
@@ -736,9 +751,7 @@ pub fn build(b: *std.Build) void {
     _ = std.SemanticVersion.parse(version) catch @panic("-Dversion is not a semantic version");
     const buildinfo_mod = blk: {
         const buildinfo = b.addOptions();
-        var code: u8 = 0;
-        const raw = b.runAllowFail(&.{ "git", "describe", "--always", "--dirty" }, &code, .ignore) catch "unknown";
-        buildinfo.addOption([]const u8, "commit", std.mem.trim(u8, raw, " \n\r\t"));
+        buildinfo.addOption([]const u8, "commit", ownCommit(b));
         // NUL-terminated, so tile57_version() returns the pointer straight to C.
         buildinfo.addOption([:0]const u8, "version", b.allocator.dupeSentinel(u8, version, 0) catch @panic("OOM"));
         break :blk buildinfo.createModule();
@@ -1251,6 +1264,13 @@ pub fn build(b: *std.Build) void {
     sprite_test.link_libc = true;
     addSvgRaster(b, sprite_test);
 
+    // The PNG encoder against stb_image_write, which only this test compiles.
+    const png_test = addPkgTest(b, test_step, "src/sprite/png_test.zig", target, optimize, &.{});
+    png_test.link_libc = true;
+    addSysrootIncludes(b, png_test);
+    png_test.addIncludePath(b.path("vendor/stb"));
+    png_test.addCSourceFile(.{ .file = b.path("src/sprite/png_test.c"), .flags = &.{ "-std=gnu99", "-O2", "-fno-sanitize=undefined" } });
+
     _ = addPkgTest(b, test_step, "src/iso8211/iso8211.zig", target, optimize, &.{});
     // catalog.zig's cross-check against the spec's attribute list reads the
     // path from the environment through libc's getenv, as every other
@@ -1291,6 +1311,7 @@ pub fn build(b: *std.Build) void {
         .{ .name = "render", .module = render_mod },
         .{ .name = "style", .module = style_mod },
         .{ .name = "geometry", .module = geometry_mod },
+        .{ .name = "coverage", .module = coverage_mod },
     });
     _ = addPkgTest(b, test_step, "src/style/style.zig", target, optimize, &.{
         .{ .name = "jsonlimit", .module = jsonlimit_mod },
@@ -1384,6 +1405,37 @@ pub fn build(b: *std.Build) void {
         abi_run.setEnvironmentVariable("TILE57_QUIET", "1");
         test_step.dependOn(&abi_run.step);
     }
+    // A process whose first call opens a compositor. The other tests bake a
+    // chart first, and a bake fills the tables of the process. So the command
+    // line bakes the chart of this test, and the test has a process of its own.
+    {
+        const baked = b.addRunArtifact(bake);
+        baked.addArg("bake");
+        baked.addFileArg(b.path("bindings/go/testdata/US5MD1MC.000"));
+        baked.addArg("-o");
+        const charts = baked.addOutputDirectoryArg("compose-first");
+        // The bake says what it does, and the lander refuses a test step that writes.
+        _ = baked.captureStdErr(.{});
+        const first_mod = b.createModule(.{
+            .root_source_file = b.path("src/compose_first_test.zig"),
+            .target = target,
+            .optimize = optimize,
+            .link_libc = true,
+        });
+        const first_c = b.addTranslateC(.{
+            .root_source_file = b.path("include/tile57.h"),
+            .target = target,
+            .optimize = optimize,
+        });
+        first_mod.addImport("c", first_c.createModule());
+        first_mod.linkLibrary(lib);
+        const first_run = b.addRunArtifact(b.addTest(.{ .root_module = first_mod }));
+        first_run.setEnvironmentVariable("TILE57_QUIET", "1");
+        first_run.setCwd(charts); // the test opens the tree of its folder
+        const first_step = b.step("compose-first-test", "Test a process whose first call opens a compositor");
+        first_step.dependOn(&first_run.step);
+        test_step.dependOn(&first_run.step);
+    }
     // The public Zig API as a Zig host calls it (src/api_test.zig).
     {
         const api_mod = b.createModule(.{
@@ -1431,6 +1483,7 @@ pub fn build(b: *std.Build) void {
     // The portrayal of a described chart: writer, reader, adapter, and rules.
     const portray_feature = addPkgTest(b, test_step, "src/portray/portray_feature_test.zig", target, optimize, &.{
         .{ .name = "portray", .module = portray_mod },
+        .{ .name = "s101", .module = s101_mod },
         .{ .name = "s57", .module = s57_mod },
     });
     portray_feature.addAnonymousImport("sample_chart", .{ .root_source_file = b.path("bindings/go/testdata/US5MD1MC.000") });
@@ -1525,4 +1578,41 @@ pub fn build(b: *std.Build) void {
     // The public root (src/tile57.zig) is compile-checked via lib_root.zig in the
     // libtile57.a build — it imports source.zig (Lua/libc), so it can't be a pure
     // pkg test here.
+
+    // The step test in parts, for check jobs that run side by side
+    // (tools/land.tcl): -Dtest-part=1/2 and -Dtest-part=2/2 together run
+    // what the step runs without the option. The test programs go to the
+    // parts in turn, by their place in the list, so a new test is in a part
+    // with no new line here. Each other step, such as a run of the CLI, is
+    // in part 1, so that only one part builds the CLI for them.
+    if (b.option([]const u8, "test-part", "Run one part of the step test: K/N is part K of N")) |text| {
+        var words = std.mem.splitScalar(u8, text, '/');
+        const k = std.fmt.parseInt(usize, words.next() orelse "", 10) catch 0;
+        const n = std.fmt.parseInt(usize, words.next() orelse "", 10) catch 0;
+        if (k < 1 or k > n or words.next() != null) std.debug.panic("-Dtest-part={s}: write K/N, with K from 1 to N", .{text});
+        const all = test_step.dependencies.items;
+        var kept: usize = 0;
+        var nth: usize = 0;
+        for (all) |dep| {
+            var part: usize = 1;
+            if (isTestRun(dep)) {
+                part = nth % n + 1;
+                nth += 1;
+            }
+            if (part != k) continue;
+            all[kept] = dep;
+            kept += 1;
+        }
+        test_step.dependencies.shrinkRetainingCapacity(kept);
+    }
+}
+
+/// True when the step runs a test program.
+fn isTestRun(step: *std.Build.Step) bool {
+    const run = step.cast(std.Build.Step.Run) orelse return false;
+    if (run.argv.items.len == 0) return false;
+    return switch (run.argv.items[0]) {
+        .artifact => |a| a.artifact.kind == .@"test",
+        else => false,
+    };
 }

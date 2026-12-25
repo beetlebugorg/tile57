@@ -54,8 +54,8 @@ pub const Cell = struct {
 /// The meta object classes (300 to 312) and the collection classes (400 to
 /// 402). The code table of the catalogue has only the geographic classes.
 pub const extra_objects = [_]struct { u16, []const u8 }{
-    .{ 300, "M_ACCY" }, .{ 301, "M_HOPA" }, .{ 302, "M_COVR" }, .{ 303, "M_CSCL" },
-    .{ 304, "M_HDAT" }, .{ 305, "M_NPUB" }, .{ 306, "M_NSYS" }, .{ 307, "M_PROD" },
+    .{ 300, "M_ACCY" }, .{ 301, "M_CSCL" }, .{ 302, "M_COVR" }, .{ 303, "M_HDAT" },
+    .{ 304, "M_HOPA" }, .{ 305, "M_NPUB" }, .{ 306, "M_NSYS" }, .{ 307, "M_PROD" },
     .{ 308, "M_QUAL" }, .{ 309, "M_SDAT" }, .{ 310, "M_SREL" }, .{ 311, "M_UNIT" },
     .{ 312, "M_VDAT" }, .{ 400, "C_AGGR" }, .{ 401, "C_ASSO" }, .{ 402, "C_STAC" },
 };
