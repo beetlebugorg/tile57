@@ -491,7 +491,10 @@ pub fn build(b: *std.Build) void {
     // Integer computational geometry (src/geometry/): the Martinez polygon boolean +
     // the coverage-clipped best-available partition. Pure (std-only); the scene
     // engine + baker use it for the cross-band composite.
+    // A worker thread with the rank of the thread that starts it.
+    const rank_mod = b.addModule("rank", .{ .root_source_file = b.path("src/rank.zig") });
     const geometry_mod = b.addModule("geometry", .{ .root_source_file = b.path("src/geometry/geometry.zig") });
+    geometry_mod.addImport("rank", rank_mod);
 
     // Per-cell M_COVR coverage sidecar (src/coverage/): CellCoverage plus the
     // fromCell / encodeJson / decodeFromMetadata round-trip carried in PMTiles
@@ -572,6 +575,7 @@ pub fn build(b: *std.Build) void {
     render_mod.addImport("style", style_mod);
     // The scene module's complex-linestyle XML analysis (also declared above).
     scene_mod.addImport("style", style_mod);
+    scene_mod.addImport("rank", rank_mod);
 
     // S-101 sprite/pattern atlas builder (nanosvg + stb PNG). libc (the C libs),
     // target-less so it inherits the consumer's target (only the bake tool, which
@@ -620,6 +624,7 @@ pub fn build(b: *std.Build) void {
 
     const pure_pkgs = [_]std.Build.Module.Import{
         .{ .name = "zipsrc", .module = zipsrc_mod },
+        .{ .name = "rank", .module = rank_mod },
         .{ .name = "auxfiles", .module = auxfiles_mod },
         .{ .name = "s57", .module = s57_mod },
         .{ .name = "s101", .module = s101_mod },
@@ -837,6 +842,7 @@ pub fn build(b: *std.Build) void {
             .{ .name = "sprite", .module = sprite_mod },
             .{ .name = "catalog", .module = catalog_embed },
             .{ .name = "zipsrc", .module = zipsrc_mod },
+            .{ .name = "rank", .module = rank_mod },
             .{ .name = "auxfiles", .module = auxfiles_mod },
         },
     });
@@ -1005,6 +1011,7 @@ pub fn build(b: *std.Build) void {
             .{ .name = "style", .module = style_mod },
         },
     });
+    scene_wasm.addImport("rank", rank_mod);
 
     const sprite_wasm = b.createModule(.{
         .root_source_file = b.path("src/sprite/sprite.zig"),
@@ -1016,6 +1023,7 @@ pub fn build(b: *std.Build) void {
     // pure_pkgs with the render/scene edges swapped to the wasm instances.
     const pure_pkgs_wasm = [_]std.Build.Module.Import{
         .{ .name = "zipsrc", .module = zipsrc_mod },
+        .{ .name = "rank", .module = rank_mod },
         .{ .name = "auxfiles", .module = auxfiles_mod },
         .{ .name = "s57", .module = s57_mod },
         .{ .name = "s101", .module = s101_mod },
@@ -1309,6 +1317,7 @@ pub fn build(b: *std.Build) void {
     raster_test.link_libc = true;
     addSqlite(b, raster_test, false);
     _ = addPkgTest(b, test_step, "src/scene/scene.zig", target, optimize, &.{
+        .{ .name = "rank", .module = rank_mod },
         .{ .name = "s57", .module = s57_mod },
         .{ .name = "s101", .module = s101_mod },
         .{ .name = "tiles", .module = tiles_mod },
@@ -1340,6 +1349,7 @@ pub fn build(b: *std.Build) void {
         .{ .name = "sprite", .module = sprite_mod },
         .{ .name = "catalog", .module = catalog_embed },
         .{ .name = "zipsrc", .module = zipsrc_mod },
+        .{ .name = "rank", .module = rank_mod },
         .{ .name = "auxfiles", .module = auxfiles_mod },
         .{ .name = "style", .module = style_mod },
         .{ .name = "coverage", .module = coverage_mod },
@@ -1352,7 +1362,9 @@ pub fn build(b: *std.Build) void {
     // Geometry core for the cross-band composition. No longer std-only: plane.zig
     // reads its partition tuning/stats valves via std.c.getenv, so the test binary
     // needs libc for the same reason compose's does, below.
-    addPkgTest(b, test_step, "src/geometry/geometry.zig", target, optimize, &.{}).link_libc = true;
+    // The rank of a worker thread.
+    addPkgTest(b, test_step, "src/rank.zig", target, optimize, &.{}).link_libc = true;
+    addPkgTest(b, test_step, "src/geometry/geometry.zig", target, optimize, &.{.{ .name = "rank", .module = rank_mod }}).link_libc = true;
     // The runtime compositor + its clip core: pure over tiles + geometry + coverage.
     // Its own step for fast iteration, and part of the main suite.
     const compose_deps = [_]std.Build.Module.Import{
@@ -1450,6 +1462,7 @@ pub fn build(b: *std.Build) void {
         });
         api_mod.addImport("tile57", tile57_mod);
         api_mod.addImport("zipsrc", zipsrc_mod);
+        api_mod.addImport("rank", rank_mod);
         api_mod.addImport("auxfiles", auxfiles_mod);
         // An import, so that a change of the page runs the test again.
         api_mod.addAnonymousImport("tile_schema_md", .{ .root_source_file = b.path("docs/docs/tile-schema.md") });
