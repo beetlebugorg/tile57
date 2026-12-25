@@ -19,8 +19,9 @@
 
 namespace eval drawing {
     variable palettes {day 0 dusk 1 night 2}
-    # Where the copies of a text in the color of its halo stand, for a halo of 1 pixel
-    variable halo {-1 0 1 0 0 -1 0 1 -0.7 -0.7 0.7 -0.7 -0.7 0.7 0.7 0.7}
+    # Where the copies of a text in the color of its halo stand, for a halo of 1 pixel.
+    # Four are enough for the eye, and eight cost a small board two times as much.
+    variable halo {-0.7 -0.7 0.7 -0.7 -0.7 0.7 0.7 0.7}
 }
 
 # The head and the parts of the file, as a dict.

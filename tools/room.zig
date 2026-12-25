@@ -163,12 +163,18 @@ const Grid = struct {
         for (box) |v| g.reach = @max(g.reach, @abs(v));
     }
     /// The things that BOX at AT can meet at the size `least` or a larger one.
+    /// The way to them is the longest at `least`. A box that is all on one side
+    /// of its place comes nearer to the place with each larger size, so the
+    /// search begins at the place itself.
     fn near(g: *const Grid, a: Allocator, at: [2]f64, box: Box, least: f64, out: *std.ArrayList(u32)) !void {
         out.clearRetainingCapacity();
-        var y = cell(at[1] + (box[1] - g.reach) / least);
-        while (y <= cell(at[1] + (box[3] + g.reach) / least)) : (y += 1) {
-            var x = cell(at[0] + (box[0] - g.reach) / least);
-            while (x <= cell(at[0] + (box[2] + g.reach) / least)) : (x += 1) {
+        const x0 = cell(at[0] + @min(0, box[0] - g.reach) / least);
+        const x1 = cell(at[0] + @max(0, box[2] + g.reach) / least);
+        var y = cell(at[1] + @min(0, box[1] - g.reach) / least);
+        const y1 = cell(at[1] + @max(0, box[3] + g.reach) / least);
+        while (y <= y1) : (y += 1) {
+            var x = x0;
+            while (x <= x1) : (x += 1) {
                 if (g.cells.get(.{ x, y })) |l| try out.appendSlice(a, l.items);
             }
         }
@@ -229,7 +235,8 @@ pub fn resolve(a: Allocator, texts: []Text, signs: []const Sign, range: [2]f64) 
                 const o = texts[i];
                 if (oneLabel(t.*, way, o)) continue;
                 const m = meet(way.at, box, o.at, grow(shift(o.box, o.move), pad)) orelse continue;
-                if (@max(m[0], o.from) < range[1]) from = @max(from, m[1]);
+                // A neighbor that shows only after the two have parted is no reason to wait.
+                if (@max(m[0], o.from) < range[1] and m[1] > o.from) from = @max(from, m[1]);
             }
             var over: ?[2]f64 = null;
             try sign_grid.near(a, way.at, box, range[0], &hits);
@@ -240,7 +247,7 @@ pub fn resolve(a: Allocator, texts: []Text, signs: []const Sign, range: [2]f64) 
                 // The rule of the catalogue puts a text beside its own sign.
                 if (s.kind != .danger and same(s.at, t.at)) continue;
                 const m = meet(way.at, box, s.at, s.box) orelse continue;
-                if (@max(m[0], s.from) >= range[1] or m[1] <= from) continue;
+                if (@max(m[0], s.from) >= range[1] or m[1] <= @max(from, s.from)) continue;
                 if (blocks) from = m[1] else if (over == null) over = s.at;
             };
             if (from < best.from or (from == best.from and best.over != null and over == null)) best = .{ .from = from, .over = over, .way = way };
@@ -302,6 +309,64 @@ test "a name shows from the scale where it has room" {
     try run(&texts, &.{}, .{ 0.7, 1.4 });
     try std.testing.expect(texts[1].fits);
     try std.testing.expectApproxEqAbs((40 + 2 * pad) / 40.0, texts[1].from, 1e-9);
+}
+
+test "a text far beside its place still sees a danger at a larger size" {
+    // At the size 1.4 the danger is at 156.8 and the text begins at 160.
+    const signs = [_]Sign{.{ .at = .{ 112, 0 }, .box = .{ -4, -4, 4, 4 }, .kind = .danger }};
+    for ([_]f64{ 1, -1 }) |side| {
+        var flipped = signs;
+        flipped[0].at[0] *= side;
+        var texts = [_]Text{.{ .at = .{ 50 * side, 0 }, .box = if (side > 0) .{ 90, -5, 130, 5 } else .{ -130, -5, -90, 5 }, .rank = .light }};
+        try run(&texts, &flipped, .{ 0.7, 1.4 });
+        try std.testing.expect(!texts[0].fits);
+    }
+}
+
+test "no text lies on a danger, at any size, in 300 random views" {
+    var prng = std.Random.DefaultPrng.init(57);
+    const r = prng.random();
+    const range = [2]f64{ 0.7, 1.4 };
+    var shown: usize = 0;
+    for (0..300) |_| {
+        var signs: [40]Sign = undefined;
+        for (&signs) |*s| s.* = .{ .at = .{ r.float(f64) * 800, r.float(f64) * 450 }, .box = .{ -4, -4, 4, 4 }, .kind = .danger, .from = r.float(f64) * 1.4 };
+        var texts: [40]Text = undefined;
+        for (&texts) |*t| {
+            // Some stand far beside their place, as the second line of a bridge.
+            const x = r.float(f64) * 260 - 130;
+            const y = r.float(f64) * 120 - 60;
+            t.* = .{ .at = .{ r.float(f64) * 800, r.float(f64) * 450 }, .box = .{ x, y, x + 20 + r.float(f64) * 60, y + 10 }, .rank = r.enumValue(Rank), .moves = r.boolean() };
+        }
+        try run(&texts, &signs, range);
+        for (texts) |t| {
+            if (!t.fits) continue;
+            shown += 1;
+            const box = shift(t.box, t.move);
+            for (0..9) |k| {
+                const size = t.from + (range[1] - t.from) * @as(f64, @floatFromInt(k)) / 8 * 0.999;
+                for (signs) |s| {
+                    if (size < s.from) continue;
+                    const d = [2]f64{ (s.at[0] - t.at[0]) * size, (s.at[1] - t.at[1]) * size };
+                    const apart = d[0] + s.box[2] <= box[0] or d[0] + s.box[0] >= box[2] or d[1] + s.box[3] <= box[1] or d[1] + s.box[1] >= box[3];
+                    try std.testing.expect(apart);
+                }
+            }
+        }
+    }
+    try std.testing.expect(shown > 3000);
+}
+
+test "a text does not wait for a neighbor that shows only after the two have parted" {
+    const box: Box = .{ 0, 0, 40, 10 };
+    var signs = [_]Sign{.{ .at = .{ 45, 5 }, .box = .{ -4, -4, 4, 4 }, .kind = .danger }};
+    var texts = [_]Text{.{ .at = .{ 0, 0 }, .box = box, .rank = .water }};
+    try run(&texts, &signs, .{ 0.7, 1.4 });
+    try std.testing.expect(texts[0].fits and texts[0].from > 0.9);
+    signs[0].from = 1.3;
+    texts = .{.{ .at = .{ 0, 0 }, .box = box, .rank = .water }};
+    try run(&texts, &signs, .{ 0.7, 1.4 });
+    try std.testing.expect(texts[0].fits and texts[0].from <= 0.7);
 }
 
 test "a name goes for a sounding, a light stays on it, and nothing stays on a danger" {

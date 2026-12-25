@@ -889,12 +889,15 @@ const Told = struct {
     later: u32 = 0,
     moved: u32 = 0,
     on_sign: u32 = 0,
+    /// The dredged depths whose new place is outside the region.
+    outside: u32 = 0,
     /// The clearances, dredged depths, and lights of `left_out`.
     left_out_first: u32 = 0,
 
     fn print(t: Told) void {
         std.debug.print("  {d} texts: {d} have no room, {d} have it only from a larger scale, {d} went to another place, {d} lie on a sounding or an aid and have a thin edge\n", .{ t.texts, t.left_out, t.later, t.moved, t.on_sign });
         if (t.left_out_first > 0) std.debug.print("  {d} of those with no room are a clearance, a dredged depth, or a light: a danger or another such text is there\n", .{t.left_out_first});
+        if (t.outside > 0) std.debug.print("  {d} dredged depths went to a place outside the region, so they do not show\n", .{t.outside});
     }
 };
 
@@ -1012,6 +1015,8 @@ fn makeRoom(io: std.Io, a: Allocator, pen: *Pen, items: []const Item, labels: []
             const place = try a.create([1][2]f32);
             place[0] = .{ @floatCast(t.at[0]), @floatCast(t.at[1]) };
             it.pts = place;
+            const edge = [2]f64{ @floatFromInt(v.w), @floatFromInt(v.h) };
+            if (blockOf(it, edge) == null and blockOf(label, edge) != null) told.outside += 1;
         }
         it.style.on = halo_px;
         if (t.over) |at| {
