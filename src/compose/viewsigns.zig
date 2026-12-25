@@ -59,6 +59,10 @@ pub const View = struct {
     px: f64,
     /// The size of a mm of a sign.
     mm: f64,
+    /// A place that new signs keep clear of, such as the own ship.
+    clear: ?Clear = null,
+
+    pub const Clear = struct { at: [2]f64, room: f64 };
 
     /// `level` is the zoom of the tiles, and `tile_px` the size at which they are
     /// drawn. `scale` is the size of the signs, 1 for that of S-52.
@@ -326,6 +330,7 @@ fn isGood(view: View, rings: anytype, marks: []const Mark, p: [2]f64, ground: an
     if (!view.has(p, 0)) return false;
     for (marks) |m| {
         const middle = view.middle(p, m);
+        if (view.clear) |c| if (std.math.hypot(near(middle[0] - c.at[0]), middle[1] - c.at[1]) < c.room) return false;
         if (!view.has(middle, room) or !isApart(middle, taken, apart)) return false;
     }
     const e7 = lonLat(p);

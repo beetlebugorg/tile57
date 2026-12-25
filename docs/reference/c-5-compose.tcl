@@ -34,7 +34,7 @@ command tile57_compose_open {
     see {tile57_compose_tree tile57_compose_rasters tile57_compose_tile tile57_compose_close}
     zig {
         function {tile57.compose.ComposeSource.open}
-        errors tile57.compose.ComposeSource.open {BadChecksum BadMagic MixedChartKinds OutOfMemory TooLarge Truncated UnsupportedVersion}
+        errors tile57.compose.ComposeSource.open {BadChecksum BadMagic EachChartCancelled MixedChartKinds OutOfMemory TooLarge Truncated UnsupportedVersion}
         synopsis {pub fn ComposeSource.open(gpa: std.mem.Allocator, archives: []const ChartArchive, load_partition: ?[]const u8) !?*ComposeSource}
         description {The call composes charts that are open. Make each `tile57.compose.ChartArchive` from `pmtilesReader()` and `decodedCoverage()` of a chart. The compositor borrows the charts: call `deinit` on the compositor before the charts. It gives null when no chart has coverage.}
         code {
@@ -63,7 +63,7 @@ command tile57_compose_rasters {
     see {tile57_raster_chart_open tile57_compose_open}
     zig {
         function {tile57.compose.ComposeSource.openRasters}
-        errors tile57.compose.ComposeSource.openRasters {BadChecksum BadMagic MixedChartKinds OutOfMemory TooLarge Truncated UnsupportedVersion}
+        errors tile57.compose.ComposeSource.openRasters {BadChecksum BadMagic EachChartCancelled MixedChartKinds OutOfMemory TooLarge Truncated UnsupportedVersion}
         synopsis {pub fn ComposeSource.openRasters(gpa: std.mem.Allocator, archives: []const ChartArchive, load_partition: ?[]const u8) !?*ComposeSource}
         description {The raster form of `ComposeSource.open`. The tiles of the compositor are pictures.}
         code {
@@ -91,7 +91,7 @@ command tile57_compose_tree {
     see {tile57_compose_open tile57_bake_tree}
     zig {
         function {tile57.compose.ComposeSource.openFiles}
-        errors tile57.compose.ComposeSource.openFiles {BadChecksum BadMagic OutOfMemory TooLarge Truncated UnsupportedVersion}
+        errors tile57.compose.ComposeSource.openFiles {BadChecksum BadMagic EachChartCancelled OutOfMemory TooLarge Truncated UnsupportedVersion}
         synopsis {pub fn ComposeSource.openFiles(io: std.Io, gpa: std.mem.Allocator, paths: []const []const u8, load_partition: ?[]const u8) !?*ComposeSource}
         description {The call opens the archives at PATHS with mmap, and owns them. LOAD_PARTITION names a `partition.tpart` file to load, or null. It gives null when no archive has coverage. The C function also finds the archives of a folder; in Zig, give the paths.}
         code {
@@ -123,7 +123,7 @@ command tile57_compose_tile {
     see {tile57_chart_tile tile57_compose_set_px_per_tile {tile57 compose-tile}}
     zig {
         function {tile57.compose.ComposeSource.tile}
-        errors tile57.compose.ComposeSource.tile {BadBufferSize BadDirectory BadGzip BadRange BadTile ImageTooLarge OutOfMemory TooLarge UnsupportedCompression WriteFailed}
+        errors tile57.compose.ComposeSource.tile {BadBlock BadBufferSize BadDirectory BadGzip BadList BadRange BadTile ImageTooLarge OutOfMemory TooLarge UnsupportedCompression WriteFailed}
         synopsis {pub fn ComposeSource.tile(self: *ComposeSource, gpa: std.mem.Allocator, z: u8, tx: u32, ty: u32) !TileResult}
         description {`TileResult` is `{ tile: ?[]u8, owned: bool }`. A null tile with `owned` false is ground that no chart owns. GPA gives the memory of the tile.}
         code {
@@ -238,6 +238,55 @@ command tile57_compose_canvas {
     }
 }
 
+command tile57_compose_signs {
+    group c:Compose
+    synopsis {tile57_status tile57_compose_signs(tile57_compose *c, double lon, double lat, double zoom, double rotation_rad, uint32_t width, uint32_t height, const tile57_mariner *m, const tile57_clear *clear, uint8_t **out, size_t *out_len, tile57_error *err);}
+    summary {Gives the signs and the names that a view of the chart tiles lacks, as one tile.}
+    description {
+        A tile of `tile57_compose_tile` has the sign of an area at one point, near its middle. In a view of another part of the area there is only a border. This call gives the signs and the names of these areas, each at a place in the part that the view shows. The views that tile57 draws have them already.
+
+        The result is an MLT tile for the whole world, 0/0/0, with an extent of 2^30 units. It has the layers and the properties of the chart tiles. Show it as a source with the name `signs`, and put this source into the template of `tile57_style_build`. All signs are in one tile, so they change in one frame.
+
+        The tile is for charttable. Do not show it with MapLibre GL JS: version 5.24 draws a sign of such a tile in a wrong place at a high zoom, hundreds of pixels away at zoom 14.
+
+        LON, LAT, ZOOM, WIDTH, and HEIGHT are those of the views of tile57. charttable has tiles of 512 px, so its host adds 1 to the zoom. ROTATION_RAD turns the view clockwise.
+
+        Call it when the view comes to rest. A sign stays on its place from call to call until the place leaves the view. Between two calls, an area can show two signs: its own point comes into the view, and the last tile still has the other one.
+
+        CLEAR is a place on the ground and a distance in mm on the screen. A sign of the tile stays out of this circle. Use it for the own ship. A `size_scale` of the mariner other than 1 makes the distance larger too. NULL means no such place.
+
+        The call can run beside other calls on the same compositor. The compositor keeps the places of one view. For two views at a time, open two compositors.
+    }
+    code c {
+        /* The map rests at zoom 14.5 of its own, and the own ship is in the middle. */
+        uint8_t *tile = NULL;
+        size_t len = 0;
+        tile57_mariner m;
+        tile57_mariner_defaults(&m);
+        tile57_clear ship = {.lon = -76.45, .lat = 38.985, .mm = 20};
+        tile57_compose_signs(charts, -76.45, 38.985, 14.5 + 1, 0, 800, 600, &m, &ship,
+                             &tile, &len, NULL);
+        tile57_free(tile);
+    }
+    returns {The tile in `*out` and `*out_len`. Free it with `tile57_free`. NULL and 0 mean that the view lacks no sign.}
+    status TILE57_ERR_BADARG {An argument is not valid, or WIDTH or HEIGHT is 0 or more than 16,384.}
+    status TILE57_ERR_UNSUPPORTED {The compositor holds raster charts.}
+    see {tile57_compose_tile tile57_style_build}
+    zig {
+        function {tile57.compose.signTile}
+        errors tile57.compose.signTile {BadBlock BadGzip BadList InvalidView OutOfMemory TooLarge}
+        synopsis {pub fn compose.signTile(src: *ComposeSource, lon: f64, lat: f64, zoom: f64, rotation_rad: f64, w: u32, h: u32, settings: *const render.resolve.Settings, clear: ?[3]f64) !?[]u8}
+        description {CLEAR has the longitude, the latitude, and the distance in mm. The result is null when the view lacks no sign. Free it with `freeBytes`.}
+        code {
+            fn composeSigns(src: *tile57.compose.ComposeSource) !void {
+                const m: tile57.Mariner = .{};
+                const bytes = try tile57.compose.signTile(src, -76.45, 38.985, 15.5, 0, 800, 600, &m, .{ -76.45, 38.985, 20 }) orelse return;
+                tile57.freeBytes(bytes);
+            }
+        }
+    }
+}
+
 command tile57_compose_surface {
     group c:Compose
     synopsis {tile57_status tile57_compose_surface(tile57_compose *c, double lon, double lat, double zoom, double rotation_rad, uint32_t width, uint32_t height, const tile57_mariner *m, const tile57_surface_cb *surface, tile57_error *err);}
@@ -250,7 +299,7 @@ command tile57_compose_surface {
     see {tile57_chart_surface tile57_compose_gpu_scene}
     zig {
         function {tile57.compose.renderSurfaceView}
-        errors tile57.compose.renderSurfaceView {BadBufferSize ImageTooLarge InvalidView NoSpaceLeft NoTessellator OutOfMemory TessellationFailed UseBuildInstead WriteFailed}
+        errors tile57.compose.renderSurfaceView {BadBlock BadBufferSize BadGzip BadList ImageTooLarge InvalidView NoSpaceLeft NoTessellator OutOfMemory TessellationFailed TooLarge UseBuildInstead WriteFailed}
         synopsis {pub fn compose.renderSurfaceView(src: *ComposeSource, lon: f64, lat: f64, zoom: f64, rotation_rad: f64, w: u32, h: u32, palette: render.resolve.PaletteId, settings: *const render.resolve.Settings, cb: *const render.vector.CSurface) !void}
         description {The composed form of `Chart.renderSurfaceView`.}
         code {
@@ -274,7 +323,7 @@ command tile57_compose_gpu_scene {
     see {tile57_chart_gpu_scene tile57_gpu_scene_free}
     zig {
         function {tile57.compose.renderGpuScene}
-        errors tile57.compose.renderGpuScene {InvalidView OutOfMemory}
+        errors tile57.compose.renderGpuScene {BadBlock BadBufferSize BadGzip BadList ImageTooLarge InvalidView NoSpaceLeft NoTessellator OutOfMemory TessellationFailed TooLarge UseBuildInstead WriteFailed}
         synopsis {pub fn compose.renderGpuScene(src: *ComposeSource, lon: f64, lat: f64, zoom: f64, w: u32, h: u32, palette: render.resolve.PaletteId, settings: *const render.resolve.Settings, pixel_ratio: f64) !*GpuScene}
         description {The composed form of `Chart.renderGpuScene`. Call `deinit` on the scene after the upload.}
         code {
@@ -352,7 +401,7 @@ command tile57_compose_water {
     see {tile57_chart_water tile57_compose_query}
     zig {
         function {tile57.compose.waterAround}
-        errors tile57.compose.waterAround {BadBufferSize ImageTooLarge InvalidView NoSpaceLeft NoTessellator OutOfMemory TessellationFailed UseBuildInstead WriteFailed}
+        errors tile57.compose.waterAround {InvalidView}
         synopsis {pub fn compose.waterAround(src: *ComposeSource, lon: f64, lat: f64, zoom: f64, max_px: f64, bearing: f64, out: []f32) !void}
         description {The composed form of `Chart.waterAround`: the water across the borders of the charts.}
         code {

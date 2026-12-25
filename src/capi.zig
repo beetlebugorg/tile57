@@ -1929,6 +1929,36 @@ export fn tile57_compose_surface(
     return OK;
 }
 
+/// The signs that a view of the chart tiles lacks, as one tile. See tile57.h.
+export fn tile57_compose_signs(
+    handle: ?*compose.ComposeSource,
+    lon: f64,
+    lat: f64,
+    zoom: f64,
+    rotation_rad: f64,
+    width: u32,
+    height: u32,
+    m: ?*const CMariner,
+    clear: ?*const CClear,
+    out: ?*?[*]u8,
+    out_len: ?*usize,
+    err: ?*CError,
+) callconv(.c) c_int {
+    const o, const n = bytesOut(out, out_len) catch return failWith(err, .badarg, bad_out);
+    const src = handle orelse return failWith(err, .badarg, "compose handle must not be null");
+    if (src.kind == .raster) return failWith(err, .unsupported, raster_tiles_only);
+    if (width == 0 or height == 0 or width > MAX_RENDER_PX or height > MAX_RENDER_PX)
+        return failWith(err, .badarg, bad_size);
+    const settings: mariner.Settings = if (m) |p| (marinerChecked(p) orelse return failWith(err, .badarg, bad_mariner)) else .{};
+    const keep: ?[3]f64 = if (clear) |c| .{ c.lon, c.lat, c.mm } else null;
+    const bytes = chart.composeSignTile(src, lon, lat, zoom, rotation_rad, width, height, &settings, keep) catch |e| return fail(err, e);
+    if (bytes) |b| return exportOut(err, o, n, b);
+    return OK;
+}
+
+/// tile57_clear.
+const CClear = extern struct { lon: f64, lat: f64, mm: f64 };
+
 /// The composed VIEW-level, globally-decluttered TEXT pass — emits ONLY labels
 /// (through the surface's draw_text_str / draw_text), decluttered across the whole
 /// composed view, and no geometry. For a tile-renderer host that draws geometry +

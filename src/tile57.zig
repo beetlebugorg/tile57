@@ -245,6 +245,8 @@ pub const compose = struct {
     pub const renderView = chart.renderComposeView;
     /// The composed world-space surface stream (the GPU vector twin).
     pub const renderSurfaceView = chart.renderComposeSurfaceView;
+    /// The signs that a view of the chart tiles lacks, as one tile.
+    pub const signTile = chart.composeSignTile;
     /// The composed draw-ready GPU scene (the GPU twin of `renderSurfaceView`): a
     /// whole chart library into one `GpuScene`, seams stitched across cells. The
     /// Zig side of the C ABI's `tile57_compose_gpu_scene`.

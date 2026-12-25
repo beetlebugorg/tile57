@@ -312,6 +312,24 @@ test "a compositor keeps its partition in the file that the host names" {
             try eq(c.TILE57_OK, c.tile57_compose_tile(comp, 13, 2356, 3131, &tile, &len, null, &err));
             defer c.tile57_free(tile);
             try testing.expect(len > 0);
+
+            // The signs of a view, with the own ship in its middle and with no ship.
+            const ship = c.tile57_clear{ .lon = -76.442, .lat = 38.984, .mm = 20 };
+            for ([_]?*const c.tile57_clear{ null, &ship }) |clear| {
+                var signs: [*c]u8 = null;
+                try eq(c.TILE57_OK, c.tile57_compose_signs(comp, -76.442, 38.984, 18.5, 0, 500, 350, null, clear, &signs, &len, &err));
+                try testing.expect(signs != null and len > 0);
+                c.tile57_free(signs);
+            }
+            var none: [*c]u8 = null;
+            for ([_]f64{ std.math.nan(f64), -1, std.math.inf(f64) }) |mm| {
+                const bad = c.tile57_clear{ .lon = 0, .lat = 0, .mm = mm };
+                try eq(c.TILE57_ERR_BADARG, c.tile57_compose_signs(comp, -76.442, 38.984, 18.5, 0, 500, 350, null, &bad, &none, &len, &err));
+            }
+            try eq(c.TILE57_ERR_BADARG, c.tile57_compose_signs(comp, -76.442, 38.984, 18.5, 0, 0, 350, null, null, &none, &len, &err));
+            // On the other side of the world there is no chart and no sign.
+            try eq(c.TILE57_OK, c.tile57_compose_signs(comp, 100, 0, 18.5, 0, 500, 350, null, null, &none, &len, &err));
+            try testing.expect(none == null and len == 0);
         }
     };
 

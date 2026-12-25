@@ -1113,8 +1113,11 @@ pub fn build(b: *std.Build) void {
         // LLD: the linker of Zig does not take the .sframe of a host crt1.o.
         // LLD cannot link Mach-O, so macOS keeps the default linker.
         const ref_test = b.addTest(.{ .root_module = ref_mod, .use_llvm = true, .use_lld = if (target.result.os.tag == .macos) null else true });
+        const ref_run = b.addRunArtifact(ref_test);
+        // A run from the cache prints nothing, and the tool needs the sets.
+        ref_run.has_side_effects = true;
         b.step("ref-zig", "Compile the Zig examples of the reference, and print the error sets")
-            .dependOn(&b.addRunArtifact(ref_test).step);
+            .dependOn(&ref_run.step);
     }
 
     // The spec cases on tile57, in the ztcl interpreter. The cases are in the
