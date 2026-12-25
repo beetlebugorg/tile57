@@ -9,7 +9,8 @@
 #   passes;
 # - the publish job fast-forwards main to that branch, with no commit of
 #   the lander, writes the states of the new main, and deletes the branch;
-# - a failed check goes into the file failed, and its branch stays;
+# - a failed check goes into the file failed, and its branch stays and
+#   waits for its author (-waiting);
 # - a check that was stopped or did not start stops the land, on the
 #   branch and on main, and leaves no state of main;
 # - a forged result, a result of an older tip, a held tip, and a tree
@@ -116,6 +117,10 @@ check "failed: exit code" $rc 0
 check "failed: in the file failed" [string trim [readFile $state/failed]] $badTip
 check "failed: the branch stays" [heads] {a-bad}
 check "failed: main stays" [onMain src/b.zig] 0
+# The failed branch waits for its author: -waiting names it with the
+# reason, and exits with 1, so the last job of the workflow goes red.
+lassign [land -waiting] rc out
+check "failed: -waiting names it" [list $rc [string match "land/a-bad [string range $badTip 0 9]: the checks failed (fmt)*" $out]] {1 1}
 
 # 1b. A check that ends with a signal or does not start is no failure of the
 # code. The states of main say that it fails there, and the land still stops.
