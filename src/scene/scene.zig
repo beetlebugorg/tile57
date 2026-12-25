@@ -1647,6 +1647,15 @@ pub fn encodeS57Attrs(a: Allocator, f: s57.Feature) ![]const u8 {
     return buf.items;
 }
 
+test "withQuapos: the quality of the position follows the attributes" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    try std.testing.expectEqualStrings("", try withQuapos(a, "", 0));
+    try std.testing.expectEqualStrings("{\"QUAPOS\":\"4\"}", try withQuapos(a, "", 4));
+    try std.testing.expectEqualStrings("{\"VALSOU\":\"5\",\"QUAPOS\":\"8\"}", try withQuapos(a, "{\"VALSOU\":\"5\"}", 8));
+}
+
 test "encodeS57Attrs: acronym->value JSON; skips blank + unknown; escapes" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
@@ -2796,7 +2805,30 @@ pub fn pickClass(cell: s57.Cell, f: s57.Feature, fi: usize) []const u8 {
 fn pickJson(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize, pick: bool) []const u8 {
     if (!pick) return "";
     if (cell.native) return if (cell.pick_json) |pj| (if (fi < pj.len) pj[fi] else "") else "";
-    return encodeS57Attrs(a, f) catch "";
+    const json = encodeS57Attrs(a, f) catch return "";
+    return withQuapos(a, json, pickQuapos(cell, f)) catch json;
+}
+
+/// The low-accuracy QUAPOS of a feature for the pick report, or 0. The records of the
+/// geometry hold it, so the attributes of the feature do not name it. A point has the
+/// value of its node. Of lines and areas only a danger has it: a long coast with some
+/// approximate edges is not an approximate object.
+fn pickQuapos(cell: s57.Cell, f: s57.Feature) i32 {
+    const q = switch (f.prim) {
+        1 => cell.pointQuapos(f),
+        else => switch (f.objl) {
+            s57.OBJL_OBSTRN, 153, 159 => cell.featureQuapos(f), // OBSTRN, UWTROC, WRECKS
+            else => 0,
+        },
+    };
+    return if (s57.isLowAccuracyQuapos(q)) q else 0;
+}
+
+/// The attribute JSON with QUAPOS as the last attribute, or as it is for 0.
+fn withQuapos(a: Allocator, json: []const u8, q: i32) ![]const u8 {
+    if (q == 0) return json;
+    const head = if (json.len > 0) json[0 .. json.len - 1] else "{";
+    return std.fmt.allocPrint(a, "{s}{s}\"QUAPOS\":\"{d}\"}}", .{ head, if (json.len > 0) "," else "", q });
 }
 
 // The feature's LNAM for the tile properties (GDAL's form), when the bake
