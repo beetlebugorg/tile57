@@ -124,18 +124,22 @@ fn folderOf(path: []const u8) []const u8 {
 /// Most exchange sets have the updates beside the base. Some chart offices give each
 /// update a folder of its own, with its number for a name: CHART/EDITION/0/CHART.000,
 /// then CHART/EDITION/1/CHART.001. So for a base in such a folder, the numbered
-/// folders beside that one count too, in the order of their numbers.
+/// folders beside that one count too, in the order of their numbers. One that has a
+/// base of the same chart is not one of them: it is another edition, CHART/1 beside
+/// CHART/2, and its cancellation must not take the new edition away.
 pub fn folders(io: std.Io, a: Allocator, dir: std.Io.Dir, path: []const u8) ![]const []const u8 {
     var out = std.ArrayList([]const u8).empty;
     const own = try a.dupe(u8, folderOf(path));
     try out.append(a, own);
     if (own.len > 0 and isNumbered(std.fs.path.basename(own))) {
         const up = folderOf(own[0 .. own.len - 1]);
-        var parent = try dir.openDir(io, if (up.len > 0) up else ".", .{ .iterate = true });
+        var parent = dir.openDir(io, if (up.len > 0) up else ".", .{ .iterate = true }) catch return out.items;
         defer parent.close(io);
         var it = parent.iterate();
         while (it.next(io) catch return error.ReadFailed) |ent| {
             if (ent.kind == .file or !isNumbered(ent.name) or std.mem.eql(u8, ent.name, std.fs.path.basename(own))) continue;
+            const base = try std.fs.path.join(a, &.{ ent.name, std.fs.path.basename(path) });
+            if (parent.access(io, base, .{})) |_| continue else |_| {}
             try out.append(a, try std.mem.concat(a, u8, &.{ up, ent.name, own[own.len - 1 ..] }));
         }
         std.mem.sort([]const u8, out.items[1..], {}, struct {
@@ -198,8 +202,10 @@ pub fn updateFiles(io: std.Io, a: Allocator, dir: std.Io.Dir, path: []const u8) 
     var out = std.ArrayList(UpdateFile).empty;
     var seen: std.StaticBitSet(1000) = .empty;
     seen.set(0); // the base
-    for (try folders(io, a, dir, path)) |at| {
-        var folder = try dir.openDir(io, if (at.len > 0) at else ".", .{ .iterate = true });
+    for (try folders(io, a, dir, path), 0..) |at, i| {
+        // A number can also be the name of a dead link: that takes no update away.
+        var folder = dir.openDir(io, if (at.len > 0) at else ".", .{ .iterate = true }) catch |e|
+            if (i == 0) return e else continue;
         defer folder.close(io);
         var it = folder.iterate();
         while (it.next(io) catch return error.ReadFailed) |ent| {

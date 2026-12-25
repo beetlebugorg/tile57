@@ -383,7 +383,12 @@ pub const Archive = struct {
         var it = self.by_dir.keyIterator();
         while (it.next()) |dir| {
             if (std.mem.eql(u8, dir.*, own) or !std.mem.eql(u8, dirNameOf(dir.*), up)) continue;
-            if (isNumbered(std.fs.path.basenamePosix(dir.*))) try found.append(gpa, dir.*);
+            if (!isNumbered(std.fs.path.basenamePosix(dir.*))) continue;
+            // A folder with a base of the same chart is another edition.
+            const other = for (self.by_dir.get(dir.*).?) |k| {
+                if (std.mem.eql(u8, std.fs.path.basenamePosix(self.entries[k].name), std.fs.path.basenamePosix(self.entries[i].name))) break true;
+            } else false;
+            if (!other) try found.append(gpa, dir.*);
         }
         std.mem.sort([]const u8, found.items, {}, struct {
             fn number(dir: []const u8) u32 {
@@ -764,6 +769,8 @@ test "an update in a numbered folder of its own belongs to the chart" {
         .{ .name = "ENC_ROOT/GB/GB5X/1/2/GB5X.002", .data = "u2", .deflate = false },
         .{ .name = "ENC_ROOT/GB/GB5X/1/2/GB5X.TXT", .data = "note", .deflate = false },
         .{ .name = "ENC_ROOT/GB/GB5X/2/0/GB5X.003", .data = "another edition", .deflate = false },
+        .{ .name = "ENC_ROOT/GB/GB5X/1/3/GB5X.000", .data = "another base", .deflate = false },
+        .{ .name = "ENC_ROOT/GB/GB5X/1/3/GB5X.004", .data = "an update of it", .deflate = false },
     });
     var arc = try Archive.open(gpa, io, zpath);
     defer arc.deinit();

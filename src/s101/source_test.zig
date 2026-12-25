@@ -414,3 +414,52 @@ test "a cancellation of an earlier edition does not cancel the new one" {
         try testing.expectEqual(@as(usize, 1), obstructions(o));
     }
 }
+
+test "a folder with a base of its own is another edition, and gives no update" {
+    var f = Fixture.init(false);
+    defer f.deinit();
+    const io = testing.io;
+    var tmp = testing.tmpDir(.{ .iterate = true });
+    defer tmp.cleanup();
+    for ([_][]const u8{ "A/1", "A/2", "B/1", "B/2" }) |d| try tmp.dir.createDirPath(io, d);
+    const first = try tc.s57Base(f.arena.allocator(), .{ .edition = "1" }, true);
+    try tc.write(io, tmp.dir, &.{
+        .{ .name = "A/1/TS5TEST1.000", .data = first },
+        .{ .name = "A/1/TS5TEST1.001", .data = try f.update(1, "1", .adds) },
+        .{ .name = "A/1/TS5TEST1.002", .data = try f.update(2, "1", .adds) },
+        .{ .name = "A/2/TS5TEST1.000", .data = try f.base(0) },
+        .{ .name = "A/2/TS5TEST1.001", .data = try f.update(1, "2", .adds) },
+        // This first edition ended with a cancellation.
+        .{ .name = "B/1/TS5TEST1.000", .data = first },
+        .{ .name = "B/1/TS5TEST1.001", .data = try f.update(1, "0", .none) },
+        .{ .name = "B/2/TS5TEST1.000", .data = try f.base(0) },
+    });
+    for ([_]struct { []const u8, usize }{ .{ "A/2/TS5TEST1.000", 1 }, .{ "B/2/TS5TEST1.000", 0 } }) |c| {
+        var files = try source.read(io, testing.allocator, tmp.dir, c[0], null);
+        defer files.deinit(testing.allocator);
+        try testing.expectEqual(c[1], files.updates.len);
+        var o = try source.open(testing.allocator, files);
+        defer o.cell.deinit();
+        try testing.expect(o.report.complete());
+        try testing.expect(!o.report.cancelled);
+    }
+}
+
+test "a dead link with a number for its name takes no update away" {
+    if (@import("builtin").os.tag == .windows) return error.SkipZigTest;
+    var f = Fixture.init(false);
+    defer f.deinit();
+    const io = testing.io;
+    var tmp = testing.tmpDir(.{ .iterate = true });
+    defer tmp.cleanup();
+    try tmp.dir.createDirPath(io, "1");
+    try tc.write(io, tmp.dir, &.{
+        .{ .name = "1/TS5TEST1.000", .data = try f.base(0) },
+        .{ .name = "1/TS5TEST1.001", .data = try f.update(1, "2", .adds) },
+    });
+    try tmp.dir.symLink(io, "nowhere", "7", .{});
+    var files = try source.read(io, testing.allocator, tmp.dir, "1/TS5TEST1.000", null);
+    defer files.deinit(testing.allocator);
+    try testing.expect(files.looked);
+    try testing.expectEqual(1, files.updates.len);
+}
