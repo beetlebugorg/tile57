@@ -56,7 +56,7 @@ For a tile, the compositor reads the tile of each chart that owns ground in it, 
 ```console
 $ tile57 compose-tile out 14 4711 6263 -o tile.mlt
 ...
-served z14/4711/6263: 101882 bytes (raw MLT, owned=true) in 7.338 ms
+served z14/4711/6263: 122385 bytes (raw MLT, owned=true) in 7.338 ms
 ```
 
 A tile with no data is a usual result. `tile57_compose_tile` gives NULL, and the flag `owned` tells the two cases apart:

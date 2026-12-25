@@ -69,7 +69,7 @@ Get one tile of the baked charts:
 ```console run
 $ tile57 compose-tile out 14 4711 6263 -o tile.mlt
 ...
-served z14/4711/6263: 101882 bytes (raw MLT, owned=true) in 7.404 ms
+served z14/4711/6263: 122385 bytes (raw MLT, owned=true) in 7.404 ms
 ```
 
 Write the portrayal assets and a MapLibre style. The commands use the catalogue in the program:
@@ -148,7 +148,7 @@ cc tile.c -I$TILE57/include $TILE57/lib/libtile57.a -lm -lpthread -o tile
 ./tile
 ```
 
-It prints a size, such as `97154 bytes of MLT`. With the `.deb`, both files are where the compiler looks already: `cc tile.c -ltile57 -lm -lpthread -o tile`.
+It prints a size, such as `122179 bytes of MLT`. That is not the size of the tile of `compose-tile`: the library places the symbols along each complex line, and the command gives the tile as it is stored. With the `.deb`, both files are where the compiler looks already: `cc tile.c -ltile57 -lm -lpthread -o tile`.
 
 `tile57_compose_tree` opens each archive below the folder, and the compositor owns them. To open the charts one at a time, use `tile57_chart_open` on each archive and `tile57_compose_open` on the charts. That compositor borrows the charts, so close it before the charts.
 
