@@ -87,6 +87,7 @@ pub fn kindOf(e: anyerror) Kind {
         error.NotKap,
         error.BadRaster,
         error.Truncated,
+        error.BadChecksum,
         => .parse,
         error.UnsupportedCompression,
         error.UnsupportedCompressionMethod,
@@ -172,6 +173,7 @@ pub fn describe(e: anyerror) []const u8 {
         error.StreamTooLong, error.TooLarge => "data is larger than the limit",
         error.UnsupportedCompression, error.UnsupportedCompressionMethod => "unsupported compression",
         error.UnsupportedVersion => "unsupported format version",
+        error.BadChecksum => "the bytes do not match their checksum",
         // PNG, KAP raster, and partition data.
         error.NotPng => "malformed PNG image",
         error.ImageTooLarge => "image size is zero or larger than the limit",

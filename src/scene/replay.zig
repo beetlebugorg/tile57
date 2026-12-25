@@ -24,10 +24,7 @@ const SYMBOL_SCALE: f64 = sndfrm.SYMBOL_SCALE;
 // mariner's dangers, sounding bold/faint split, and display unit still
 // evaluate LIVE.
 
-fn propOf(props: []const mvt.Prop, key: []const u8) ?mvt.Value {
-    for (props) |p| if (std.mem.eql(u8, p.key, key)) return p.value;
-    return null;
-}
+const propOf = mvt.valueOf;
 
 fn propInt(props: []const mvt.Prop, key: []const u8, default: i64) i64 {
     const v = propOf(props, key) orelse return default;
@@ -81,6 +78,7 @@ fn metaFromProps(props: []const mvt.Prop) rs.FeatureMeta {
         .scamin = if (overscale) oscl else if (propOf(props, "scamin")) |_| propInt(props, "scamin", 0) else null,
         .fit_scale = if (propOf(props, "fit_scale")) |_| propInt(props, "fit_scale", 0) else null,
         .fit_scale_turned = if (propOf(props, "fit_scale_turned")) |_| propInt(props, "fit_scale_turned", 0) else null,
+        .object = if (propOf(props, "object")) |_| std.math.cast(u32, propInt(props, "object", -1)) else null,
         .class = propStr(props, "class"),
         .s57_json = propStr(props, "s57"), // cursor-pick attribute blob (baked)
         .cell_name = propStr(props, "cell"), // source cell badge (baked)

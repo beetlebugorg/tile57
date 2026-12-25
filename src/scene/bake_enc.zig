@@ -58,6 +58,8 @@ pub const Backend = struct {
     // they cross (else legs/arcs clip exactly at the cell-bbox tile boundary).
     light_bbox: ?[4]f64 = null,
     light_range_m: f64 = 0,
+    // The areas with a sign at their middle, for the metadata (scene.collectSigns).
+    signs: []const scene.coverage.signs.AreaSign = &.{},
 };
 
 /// One cell's tile-addressing span for a bake pass: its raw bounds plus the
@@ -586,7 +588,9 @@ fn lonLatToTile(lon: f64, lat: f64, z: u8) [2]u32 {
     const w = tile.lonLatToWorld(lon, lat); // normalised [0,1], y down
     const scale: f64 = @floatFromInt(@as(u64, 1) << @intCast(z));
     const max_idx: f64 = scale - 1.0;
-    const fx = std.math.clamp(@floor(w[0] * scale), 0.0, max_idx);
+    // A chart over the 180th meridian goes on past the end of the grid
+    // (s57.Cell.unfold). Tile 2^z there is tile 0 (tileKey).
+    const fx = std.math.clamp(@floor(w[0] * scale), 0.0, scale + max_idx);
     const fy = std.math.clamp(@floor(w[1] * scale), 0.0, max_idx);
     return .{ @intFromFloat(fx), @intFromFloat(fy) };
 }
@@ -595,9 +599,23 @@ fn toE7(v: f64) i32 {
     return @intFromFloat(@round(v * 1e7));
 }
 
-fn tileKey(z: u8, x: u32, y: u32) u64 {
-    return (@as(u64, z) << 48) | (@as(u64, x) << 24) | @as(u64, y);
+/// Adds chart `i` to a tile. At zoom 0 both sides of the 180th meridian are in one
+/// tile, and the chart is in it one time.
+fn addOnce(gpa: std.mem.Allocator, list: *std.ArrayList(u32), i: u32, tag: u32) !void {
+    if (list.getLastOrNull()) |v| if (v & ~(REACH_FLAG | HOLEFILL_FLAG) == i) return;
+    try list.append(gpa, i | tag);
 }
+
+/// `x` can be one turn past the end of the grid.
+fn tileKey(z: u8, x: u32, y: u32) u64 {
+    const side = @as(u32, 1) << @intCast(z);
+    return (@as(u64, z) << 48) | (@as(u64, x & (side - 1)) << 24) | @as(u64, y);
+}
+
+/// How near the 180th meridian a chart has to be, in degrees, to have figures of
+/// lights on its other side. The leg of a light is as long as its range: 3 degrees are
+/// 90 NM at 60 N. They are more than one tile too, from zoom 7, where the arcs end.
+pub const NEAR_MERIDIAN: f64 = 3;
 
 const ParCtx = struct {
     next: std.atomic.Value(usize),
@@ -1017,7 +1035,7 @@ pub const Baker = struct {
                         if (self.emitted.contains(key)) continue; // a finer band has it
                         const gop = try tilemap.getOrPut(key);
                         if (!gop.found_existing) gop.value_ptr.* = std.ArrayList(u32).empty;
-                        try gop.value_ptr.append(self.gpa, @as(u32, @intCast(i)) | tag);
+                        try addOnce(self.gpa, gop.value_ptr, @intCast(i), tag);
                     }
                 }
                 // Sector-figure reach ring: the tiles within ceil(reach) of the
@@ -1032,7 +1050,7 @@ pub const Baker = struct {
                 // Saturating: the range comes from a light's attributes, and
                 // the box below clamps to the tile grid.
                 const m: u32 = numcast.satInt(u32, @ceil(reach));
-                const max_idx: u32 = @intCast((@as(u64, 1) << @intCast(z)) - 1);
+                const max_idx: u32 = @intCast((@as(u64, 2) << @intCast(z)) - 1);
                 const lnw = lonLatToTile(lb[0], lb[3], z);
                 const lse = lonLatToTile(lb[2], lb[1], z);
                 var rxlo = lnw[0] -| m;
@@ -1055,7 +1073,7 @@ pub const Baker = struct {
                         if (self.emitted.contains(key)) continue; // a finer band has it
                         const gop = try tilemap.getOrPut(key);
                         if (!gop.found_existing) gop.value_ptr.* = std.ArrayList(u32).empty;
-                        try gop.value_ptr.append(self.gpa, @as(u32, @intCast(i)) | REACH_FLAG);
+                        try addOnce(self.gpa, gop.value_ptr, @intCast(i), REACH_FLAG);
                     }
                 }
             }
@@ -1263,7 +1281,7 @@ pub const Baker = struct {
                         if (gated) continue; // the coarser band owns this tile
                         const gop = try tilemap.getOrPut(key);
                         if (!gop.found_existing) gop.value_ptr.* = std.ArrayList(u32).empty;
-                        try gop.value_ptr.append(self.gpa, @intCast(i));
+                        try addOnce(self.gpa, gop.value_ptr, @intCast(i), 0);
                     }
                 }
             }

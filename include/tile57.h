@@ -176,6 +176,9 @@ typedef struct {
     const char *edition, *update, *issue_date;
     uint16_t agency;
     int32_t scale;         /* compilation scale denominator */
+    /* West < east, always, and west is in -180..180. A chart over the 180th
+     * meridian has an east above 180, such as 179.95 to 180.05. A longitude is
+     * inside when it, or it plus 360, is between west and east. */
     bool has_bounds; double west, south, east, north;
     /* Why a shortlisted file will not open. Empty when it read cleanly. */
     const char *reason;
@@ -341,7 +344,8 @@ typedef bool (*tile57_bake_progress)(void *ctx, uint32_t done, uint32_t total);
  * content-hash sidecar; output subdirs are created as needed. The engine
  * writes and frees each archive as it goes, so the host never holds N archives
  * in memory (peak ~ workers). INCREMENTAL: a chart whose mirrored archive is
- * already at least as new as its whole input (.000 + update chain) is skipped,
+ * already at least as new as its whole input (.000 + update chain), by the time of each
+ * file and by the time at which it came onto this disk, is skipped,
  * so a re-run over an unchanged tree bakes nothing — *out_baked (NULL to
  * ignore) counts the charts baked THIS run, and 0 over a warm cache is success,
  * not failure. `in_dir` is the source ENC data; `out_dir` is the caller's OWN
@@ -618,7 +622,7 @@ tile57_status tile57_chart_report(tile57_chart *chart, uint8_t **out, size_t *ou
 typedef struct {
     uint8_t  min_zoom, max_zoom;
     uint32_t bands;                                       /* bitmask of navigational bands present */
-    bool     has_bounds; double west, south, east, north;
+    bool     has_bounds; double west, south, east, north; /* as in tile57_inventory_row: east can be above 180 */
     bool     has_anchor; double anchor_lat, anchor_lon, anchor_zoom;
     uint8_t  tile_type;                                   /* tile57_tile_type */
     int32_t  native_scale;
@@ -1653,7 +1657,7 @@ typedef struct {
     uint8_t min_zoom;
     uint8_t max_zoom;   /* deepest zoom served (native windows + one fill-up overscale zoom) */
     uint32_t charts;    /* coverage-carrying charts held */
-    double west, south, east, north; /* union coverage bounds, degrees */
+    double west, south, east, north; /* union coverage bounds, degrees; east can be above 180, as in tile57_inventory_row */
 } tile57_compose_meta;
 
 /* Open a compositor over `n` open charts (each a per-chart archive from the
@@ -1860,6 +1864,23 @@ uint32_t tile57_compose_skipped(tile57_compose *c);
  * library-wide max a distant deep chart inflates. Returns that library max where
  * the point covers no cell. */
 uint8_t tile57_compose_max_zoom_at(tile57_compose *c, double lon, double lat);
+
+/* The coarsest compilation scale among the charts that show ground in a view, as
+ * its denominator: 45000 for 1:45,000. 0 where no chart shows any, for a view
+ * that is not one, and for a NULL handle.
+ *
+ * S-52 PresLib e4.0.0 Part I 10.1.10.1 asks for the number of the enlargement on
+ * the screen. That is this value divided by the scale of the view, when it is
+ * above 1: the chart in view that is enlarged the most. A chart at the center of
+ * the view says nothing about the chart beside it.
+ *
+ * zoom is the zoom of the tiles on the screen, as it says which chart shows. A
+ * view over the 180th meridian has an east less than its west. The call looks at
+ * 16 by 16 places of the view, so a chart with only a narrow strip of it can be
+ * missed. It is cheap, but not free: ask when the view has moved, and not for
+ * each frame. */
+int32_t tile57_compose_coarsest_scale(tile57_compose *c, double west, double south,
+                                      double east, double north, uint8_t zoom);
 
 
 /* Release a compositor. Its charts stay open (and stay yours to close). */
@@ -2135,12 +2156,6 @@ tile57_status tile57_symbology_png(tile57_symbology_kind kind, const char *id,
  * 7. Util
  * ======================================================================== */
 
-/* Populate the process-global read-only registries (the S-100 feature catalogue and
- * the complex-linestyle table) on the calling thread. Both are idempotent lazy-init
- * and thereafter read-only. Call this ONCE on your main thread before opening or
- * baking charts from worker threads, so those globals are fully populated first and
- * concurrent bake/render is race-free (the allocator is thread-safe and the portrayal
- * context is thread-local). Cheap and safe to call more than once. */
 /* Drop the engine's reclaimable caches (per-tile GPU geometry pool). For a
  * host answering an OS memory warning. Call with NO scene build in flight. */
 void tile57_trim_caches(void);
@@ -2152,6 +2167,10 @@ void tile57_trim_caches(void);
  * stream, or a uniform block the shaders read past), not an error. */
 uint32_t tile57_abi_gpu_layout(void);
 
+/* Populate the process-global read-only registries (the S-100 feature catalogue and
+ * the complex-linestyle table) on the calling thread. The first open or bake does it
+ * too, and a second thread waits for it, so call this only to have the wait at the
+ * start of the program. More calls change nothing. */
 void tile57_warmup(void);
 
 /* Free ANY buffer the engine returned (tiles, style JSON, the scamin array,

@@ -338,6 +338,9 @@ pub const VectorSurface = struct {
     /// the host actually draws them in. The per-tile path leaves it 0 (a tile is
     /// tessellated once, north-up, and re-transformed on the GPU every frame).
     view_rotation: f64 = 0,
+    /// The middle of the view, in turns of the world. A label past the 180th meridian
+    /// is at the other end of the world, and its box is beside those of this end.
+    view_x: ?f64 = null,
     /// Labels-only mode (the view-level text pass): shape and declutter TEXT, but
     /// emit no area/line/symbol/sounding geometry — a host draws those from its own
     /// per-tile cache and takes only the globally-decluttered text from this walk.
@@ -503,7 +506,8 @@ pub const VectorSurface = struct {
     /// is a rigid transform that puts them in that frame (north-up => identity).
     fn screenPx(self: *const VectorSurface, anchor: CWorldPt) [2]f64 {
         const scale_px = 256.0 * std.math.exp2(self.view_zoom);
-        const wx = anchor.x * scale_px;
+        const turn = if (self.view_x) |x| @round(x - anchor.x) else 0;
+        const wx = (anchor.x + turn) * scale_px;
         const wy = anchor.y * scale_px;
         if (self.view_rotation == 0) return .{ wx, wy };
         const c = @cos(self.view_rotation);
@@ -737,9 +741,9 @@ pub const VectorSurface = struct {
     /// unit, placed at the midpoint of the longest segment (v1), rotated to that
     /// segment's tangent and MAP-aligned so it follows the contour when the chart
     /// turns — kept upright on screen. Mirrors pixel.zig's placement, mariner's
-    /// contourLabelField formatting (metres round, feet floor — a depth errs
-    /// shallow), and contourLabelColor (resolve.contourNumber). The collision pool
-    /// culls the duplicates a contour spanning many tiles produces.
+    /// contourLabelField formatting (sndfrm.contourText: a depth errs shallow), and
+    /// contourLabelColor (resolve.contourNumber). The collision pool culls the
+    /// duplicates a contour spanning many tiles produces.
     fn emitContourLabel(self: *VectorSurface, v: f64, lines: []const []const rs.TilePoint) !void {
         var best2: f64 = 0;
         var mid: rs.TilePoint = .{ .x = 0, .y = 0 };
@@ -762,10 +766,8 @@ pub const VectorSurface = struct {
         const gate_world_len = @sqrt(best2) * self.inv_ne;
 
         var buf: [24]u8 = undefined;
-        const label = if (self.settings.depth_unit == .feet)
-            std.fmt.bufPrint(&buf, "{d}", .{@floor(v * sndfrm.M_TO_FT)}) catch return
-        else
-            std.fmt.bufPrint(&buf, "{d}", .{@round(v)}) catch return;
+        const label = sndfrm.contourText(&buf, v, self.settings.depth_unit == .feet);
+        if (label.len == 0) return;
 
         const color = self.resolveColor(resolve.contourNumber(self.palette));
         // Follow the contour (MAP), flipped as needed so it never reads upside
@@ -1219,7 +1221,7 @@ test "VectorSurface: depth-contour value is emitted along the contour, MAP-align
 
     try testing.expectEqual(@as(usize, 1), rec.texts.items.len);
     const t = rec.texts.items[0];
-    try testing.expectEqualStrings("20", t.text); // metres, rounded
+    try testing.expectEqualStrings("20", t.text); // metres
     try testing.expectEqual(CRotAlign.map, t.rot_align); // follows the chart
     try testing.expect(@abs(t.rot_deg - 90) < 0.5); // vertical tangent, upright at north-up
 }

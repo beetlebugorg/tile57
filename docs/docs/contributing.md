@@ -6,7 +6,9 @@ A chart engine needs the correct reading of the specs: IHO S-101, S-57, the S-10
 
 ## Report a bug
 
-Open a [GitHub issue](https://github.com/beetlebugorg/tile57/issues). Give these facts:
+Open a [GitHub issue](https://github.com/beetlebugorg/tile57/issues). For a problem of security, such as a chart file that crashes the reader, write no issue: [SECURITY.md](https://github.com/beetlebugorg/tile57/blob/main/SECURITY.md) gives the private way.
+
+Give these facts:
 
 - **The expected result.** If you can, name the S-52 or S-101 rule, or attach a reference image of the correct portrayal.
 - **The actual result.** Attach a screenshot, the PNG, PDF, or ASCII output, or the console output.
@@ -31,7 +33,8 @@ A pull request is welcome:
 
 1. Keep the change small, and give its intent. Link the issue or the requirement.
 2. Build and test it: `zig build` and `zig build test` ([Installation](installation.md)).
-3. Expect a review for correctness and safety.
+3. Write the message of the commit and the text of the docs by the rules in [WRITING.md](https://github.com/beetlebugorg/tile57/blob/main/WRITING.md).
+4. Expect a review for correctness and safety.
 
 Each change that a user can see brings its entry of the [changelog](../../CHANGELOG.md) as a file in `changes/` ([changes/README.md](https://github.com/beetlebugorg/tile57/blob/main/changes/README.md)).
 
@@ -39,20 +42,22 @@ When a change adds or renames a command of the `tile57` program or a function of
 
 ## Make a release
 
-The version is in three files. It must be the same in each file and in the tag. The release build checks the three files, and stops when they differ:
+The tag is the version. The release build gives it to the library and to the program, so no file has to change for it. A tag must be a semantic version with a `v` before it.
 
-- `build.zig.zon`: `.version`
-- `src/tile57.zig`: `pub const version`
-- `tools/common.zig`: `pub const VERSION`
+1. Make the section of the version in `CHANGELOG.md` from the entries, and commit it. The release takes its notes from there:
 
-Change the three files. `tclsh tools/changelog.tcl --release 0.5.0 2027-01-15` makes the section of the version in `CHANGELOG.md` from the entries, and the release takes its notes from there. Commit, then tag and push:
+   ```sh
+   tclsh tools/changelog.tcl --release 0.5.0 2027-01-15
+   ```
 
-```sh
-git tag v0.4.0
-git push origin v0.4.0
-```
+2. Tag the commit, and push the tag:
 
-The workflow `.github/workflows/release.yml` builds for macOS, Linux, and Windows, on x86-64 and arm64. It attaches the archives, the `.deb` files, and `SHA256SUMS` to a GitHub release, and updates the Homebrew tap. A tag with a suffix, such as `v0.4.0-rc1`, makes a prerelease and does not change the tap. Use such a tag to test the build matrix before the real tag. `scripts/package-release.sh VERSION TARGET` makes the same archive on your machine after `zig build`.
+   ```sh
+   git tag v0.5.0
+   git push origin v0.5.0
+   ```
+
+The workflow `.github/workflows/release.yml` builds for macOS, Linux, and Windows, on x86-64 and arm64. It attaches the archives, the `.deb` files, and `SHA256SUMS` to a GitHub release, and updates the Homebrew tap. A tag with a suffix, such as `v0.5.0-rc1`, makes a prerelease and does not change the tap. Use such a tag to test the build matrix before the real tag. `scripts/package-release.sh VERSION TARGET` makes the same archive on your machine after `zig build`.
 
 The tap is [beetlebugorg/homebrew-tap](https://github.com/beetlebugorg/homebrew-tap). The release workflow writes its formula. The workflow needs the secret `HOMEBREW_TAP_TOKEN` with write access to the tap.
 

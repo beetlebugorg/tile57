@@ -12,6 +12,9 @@
 //!   * source       — the open of a .000 chart in either format, with its updates
 //!   * testchart    — small made-up charts with updates, for the tests
 
+/// A table of the process that the first caller fills.
+pub const Once = @import("once.zig").Once;
+
 pub const catalogue = @import("catalogue.zig");
 pub const adapter = @import("adapter.zig");
 pub const schema = @import("schema.zig");
@@ -22,6 +25,7 @@ pub const source = @import("source.zig");
 pub const testchart = @import("testchart.zig");
 
 test {
+    _ = @import("once.zig");
     _ = catalogue;
     _ = adapter;
     _ = schema;

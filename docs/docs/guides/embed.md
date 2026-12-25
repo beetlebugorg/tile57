@@ -8,14 +8,14 @@ The engine gives the chart in four forms. Choose one for the app:
 
 | Form | Calls | Use it when |
 |---|---|---|
-| Vector tiles and a MapLibre style | `tile57_compose_tile`, `tile57_style_template`, `tile57_style_build` | The app already uses MapLibre. |
+| Vector tiles and a MapLibre style | `tile57_compose_tile`, `tile57_style_template`, `tile57_style_build` | The app uses MapLibre, or draws with [charttable](charttable.md) and no browser. |
 | A GPU scene | `tile57_compose_gpu_scene` | The app draws with Metal, Vulkan, WebGPU, or OpenGL ([GPU rendering](../gpu-rendering.md)). |
 | A stream of draw calls | `tile57_compose_canvas`, `tile57_compose_surface` | The app has its own 2D canvas ([Rendering](../rendering.md)). |
 | A picture | `tile57_compose_png`, `tile57_compose_pdf` | The app shows or prints a fixed view. |
 
 ## Start the engine
 
-Call `tile57_warmup` one time, on the main thread, before a bake or an open on another thread. It fills the read-only tables of the portrayal catalogue. After it, threads can bake and render at the same time.
+The engine needs no start. Its first open or bake fills the read-only tables of the portrayal catalogue. Call `tile57_warmup` on a worker thread at the start of the app, so that the first chart does not wait for them. Threads can open and bake at the same time.
 
 Check the version and the GPU layout of the library against the header of the build of your app: `tile57_version`, and `tile57_abi_gpu_layout` if the app uses the GPU scenes.
 
@@ -44,6 +44,7 @@ if (tile57_compose_tree(chart_dir, &c, &charts, &err) != TILE57_OK) { /* show er
 - The compositor maps the archives into memory. Do not move or delete an archive while it is open.
 - `tile57_compose_skipped` gives the count of charts with no coverage. Tell the user when it is not 0.
 - `tile57_compose_get_meta` gives the zoom range and the bounds of the library. Use the bounds for the first view.
+- For vector tiles in MapLibre or charttable, call `tile57_compose_set_px_per_tile` with 512: these draw a tile 512 points wide. It sets the distance of the marks along a line, such as the anchors of an anchorage.
 - After a new bake, open a new compositor, change to it, and close the old one.
 
 ## Draw and move

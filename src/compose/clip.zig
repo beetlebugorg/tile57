@@ -111,6 +111,31 @@ fn faceSide(feat: mvt.DecodedFeature, face: []const []const Pt, grid: ?*const pl
     return if (boolean.pointInEvenOdd(face, p0.x, p0.y)) .inside else .outside;
 }
 
+/// True for a point inside of the face, or on its edge.
+///
+/// Where two charts meet, a producer puts a buoy that lies on the line into one of
+/// them, and an even-odd test gives each line to one side only. So the buoy was lost
+/// when it was in the other chart. A buoy that is in both is there two times, at one
+/// place, and that hides nothing. The point and the edge are rounded to whole units, so
+/// one unit beside the edge is on it.
+fn onFace(face: []const []const Pt, p: mvt.Point) bool {
+    if (boolean.pointInEvenOdd(face, p.x, p.y)) return true;
+    for (face) |ring| {
+        if (ring.len < 3) continue;
+        var a = ring[ring.len - 1];
+        for (ring) |b| {
+            defer a = b;
+            if (p.x < @min(a.x, b.x) - 1 or p.x > @max(a.x, b.x) + 1 or p.y < @min(a.y, b.y) - 1 or p.y > @max(a.y, b.y) + 1) continue;
+            // The distance from the line, times its length.
+            const dx: f64 = @floatFromInt(b.x - a.x);
+            const dy: f64 = @floatFromInt(b.y - a.y);
+            const off = dx * @as(f64, @floatFromInt(p.y - a.y)) - dy * @as(f64, @floatFromInt(p.x - a.x));
+            if (@abs(off) <= std.math.hypot(dx, dy)) return true;
+        }
+    }
+    return false;
+}
+
 /// Pass a wholly-inside feature through the clip untouched: geometry duped into
 /// `a` (properties stay borrowed, as with every clipped survivor). Parts below
 /// the geometry's minimum arity are dropped, exactly as the real clip would.
@@ -207,7 +232,7 @@ pub fn clipFeatureToFace(a: std.mem.Allocator, out: *std.ArrayList(mvt.Feature),
             var parts = std.ArrayList([]const mvt.Point).empty;
             for (feat.parts) |part| {
                 if (part.len == 0) continue;
-                if (boolean.pointInEvenOdd(face, part[0].x, part[0].y)) {
+                if (onFace(face, part[0])) {
                     try parts.append(a, try a.dupe(mvt.Point, part));
                 }
             }
@@ -318,6 +343,28 @@ test "clipFeatureToFace: point kept iff inside the face" {
     try testing.expectEqual(@as(usize, 1), out.items.len); // the feature survives
     try testing.expectEqual(@as(usize, 1), out.items[0].parts.len); // only the inside point
     try testing.expectEqual(@as(i32, 2000), out.items[0].parts[0][0].x);
+}
+
+test "clipFeatureToFace: a point on each edge and in each corner of the face is kept" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const box = try boxFace(a, 1000, 1000, 3000, 3000);
+    const slope: []const []const Pt = &.{&.{ .{ .x = 0, .y = 0 }, .{ .x = 4000, .y = 1000 }, .{ .x = 0, .y = 4000 } }};
+    const Case = struct { []const []const Pt, i32, i32, bool };
+    for ([_]Case{
+        .{ box, 1000, 2000, true },  .{ box, 3000, 2000, true },   .{ box, 2000, 1000, true },    .{ box, 2000, 3000, true },
+        .{ box, 1000, 1000, true },  .{ box, 3000, 1000, true },   .{ box, 3000, 3000, true },    .{ box, 1000, 3000, true },
+        .{ box, 3002, 2000, false }, .{ box, 2000, 998, false },   .{ box, 3000, 3010, false },   .{ slope, 2000, 500, true },
+        .{ slope, 2002, 500, true }, .{ slope, 2000, 497, false }, .{ slope, 4100, 1025, false },
+    }) |c| {
+        const p = try a.alloc(mvt.Point, 1);
+        p[0] = .{ .x = c[1], .y = c[2] };
+        var out = std.ArrayList(mvt.Feature).empty;
+        errdefer std.debug.print("{d} {d}\n", .{ c[1], c[2] });
+        try clipFeatureToFace(a, &out, try decoded(a, .point, &.{p}), c[0], null);
+        try testing.expectEqual(c[3], out.items.len == 1);
+    }
 }
 
 test "clipFeatureToFace: line clipped to the part inside the face" {
