@@ -626,7 +626,7 @@ pub fn pointSymbolImage(b: B, m: *const Settings) !Value {
 // always errs shallow (toward the surface), the safe direction.
 pub fn contourLabelField(b: B, m: *const Settings) !Value {
     const v = if (m.depth_unit == .feet)
-        try b.arr(&.{ b.s("floor"), try b.arr(&.{ b.s("*"), try b.get("valdco"), try b.flt(M_TO_FT) }) })
+        try b.arr(&.{ b.s("floor"), try b.arr(&.{ b.s("+"), try b.arr(&.{ b.s("*"), try b.get("valdco"), try b.flt(M_TO_FT) }), try b.flt(1e-6) }) })
     else
         try b.arr(&.{
             b.s("case"),
