@@ -29,7 +29,7 @@ for (const [unit, n] of [["m", 0], ["ft", 1]]) assert.equal(word(engine.encodeMa
 // The settings that the engine gives go back as they are.
 assert.deepEqual(Object.keys(Tile57.MARINER).sort(), Object.keys(engine.marinerDefaults()).sort());
 engine.encodeMariner(engine.marinerDefaults());
-for (const dateView of ["", "today", "20261225"])
+for (const dateView of ["", "today", "20261225", "20240229", "20000229"])
   assert.equal(engine.decodeMariner(engine.encodeMariner({ dateView })).dateView, dateView);
 
 // What the engine does not take is an error, before it takes any memory.
@@ -44,9 +44,10 @@ for (const [settings, error] of [
   [{ safetyContour: NaN }, /bad safetyContour NaN: must be a number/],
   [{ safety_contour: 20 }, /no setting "safety_contour": the settings are scheme, /],
   [{ textNames: "false" }, /bad textNames "false": must be a boolean/],
-  [{ dateView: "2026-12-25" }, /bad dateView "2026-12-25": must be YYYYMMDD, today, or empty/],
+  [{ dateView: "2026-12-25" }, /bad dateView "2026-12-25": must be a day of the calendar as YYYYMMDD, today, or empty/],
   [{ dateView: "202612259" }, /bad dateView "202612259"/],
   [{ dateView: 20261225 }, /bad dateView 20261225/],
+  ...["20260229", "19000229", "20261301", "20260431", "20261200", "00000000"].map((dateView) => [{ dateView }, /bad dateView/]),
   [{ constructor: 1 }, /no setting "constructor"/],
 ]) assert.throws(() => engine.encodeMariner(settings), error);
 assert.throws(() => engine.symbologyPng("symbol", "BOYCAN01", { scheme: "nigth" }), /bad scheme "nigth"/);

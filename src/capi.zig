@@ -2542,9 +2542,13 @@ fn dateViewSlice(buf: *const [9]u8) []const u8 {
 
 fn isViewingDate(text: []const u8) bool {
     if (text.len == 0 or std.mem.eql(u8, text, "today")) return true;
-    return text.len == 8 and for (text) |c| {
-        if (!std.ascii.isDigit(c)) break false;
-    } else true;
+    if (text.len != 8) return false;
+    for (text) |c| if (!std.ascii.isDigit(c)) return false;
+    // Eight digits, so no sign and no "_" that parseInt takes.
+    const year = std.fmt.parseInt(u16, text[0..4], 10) catch return false;
+    const month = std.fmt.parseInt(u4, text[4..6], 10) catch return false;
+    const day = std.fmt.parseInt(u8, text[6..8], 10) catch return false;
+    return month >= 1 and month <= 12 and day >= 1 and day <= std.time.epoch.getDaysInMonth(year, @fromBackingInt(month));
 }
 
 // Translate the extern CMariner into the internal mariner.Settings the

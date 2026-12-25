@@ -134,11 +134,11 @@ test "a viewing date that is not one gives BADARG" {
     var m: c.tile57_mariner = undefined;
     c.tile57_mariner_defaults(&m);
     // The last two fill the field, with no NUL.
-    for ([_][]const u8{ "", "today", "20261225", "tomorrow", "2026", "2026-12-", "2026-12-2", "202612259" }, 0..) |date, i| {
+    for ([_][]const u8{ "", "today", "20261225", "20240229", "20260229", "20261301", "20260431", "00000000", "tomorrow", "2026", "2026-12-", "2026-12-2", "202612259" }, 0..) |date, i| {
         errdefer std.debug.print("date_view \"{s}\"\n", .{date});
         m.date_view = @splat(0);
         for (date, m.date_view[0..date.len]) |b, *to| to.* = @bitCast(b);
-        try eq(if (i < 3) c.TILE57_OK else c.TILE57_ERR_BADARG, styleBuild(&m));
+        try eq(if (i < 4) c.TILE57_OK else c.TILE57_ERR_BADARG, styleBuild(&m));
     }
 }
 
