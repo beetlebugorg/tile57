@@ -25,6 +25,20 @@ fn pathFromRoot(b: *std.Build, rel: []const u8) []const u8 {
     return b.root.joinString(b.allocator, rel) catch @panic("OOM");
 }
 
+/// The commit of a checkout of tile57, or the name and hash of the package in a
+/// build that depends on it. git is asked only about this folder: a package
+/// lies in the checkout of another project, whose commit says nothing about
+/// tile57 and builds the whole library again after each change there.
+fn ownCommit(b: *std.Build) []const u8 {
+    std.Io.Dir.cwd().access(b.graph.io, pathFromRoot(b, ".git"), .{}) catch {
+        const package = std.fs.path.basename(pathFromRoot(b, ""));
+        return if (package.len > 1) package else "unknown";
+    };
+    var code: u8 = 0;
+    const raw = b.runAllowFail(&.{ "git", "-C", pathFromRoot(b, ""), "describe", "--always", "--dirty" }, &code, .ignore) catch return "unknown";
+    return std.mem.trim(u8, raw, " \n\r\t");
+}
+
 const Catalog = struct { b: *std.Build, root: []const u8 };
 fn resolveCatalog(b: *std.Build) ?Catalog {
     // Probe a directory only an *initialized* submodule has (a plain clone
@@ -736,9 +750,7 @@ pub fn build(b: *std.Build) void {
     _ = std.SemanticVersion.parse(version) catch @panic("-Dversion is not a semantic version");
     const buildinfo_mod = blk: {
         const buildinfo = b.addOptions();
-        var code: u8 = 0;
-        const raw = b.runAllowFail(&.{ "git", "describe", "--always", "--dirty" }, &code, .ignore) catch "unknown";
-        buildinfo.addOption([]const u8, "commit", std.mem.trim(u8, raw, " \n\r\t"));
+        buildinfo.addOption([]const u8, "commit", ownCommit(b));
         // NUL-terminated, so tile57_version() returns the pointer straight to C.
         buildinfo.addOption([:0]const u8, "version", b.allocator.dupeSentinel(u8, version, 0) catch @panic("OOM"));
         break :blk buildinfo.createModule();
