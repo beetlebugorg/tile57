@@ -54,6 +54,10 @@ A bake encodes MLT ([MapLibre Tile](https://github.com/maplibre/maplibre-tile-sp
 
 Charts of different compilation scales can overlap. For each tile, the compositor uses the best band. It clips each chart to the ownership partition. In each tile, the M_COVR coverage of the finer chart owns its ground, and a coarser chart draws only where no finer chart has coverage. The bands meet with no holes and no double draws, and the style needs no handoff field on the features.
 
+### The signs of an area
+
+A bake puts the sign, the number, and the name of an area at the middle of the area in its chart. A finer chart can cover that middle, or cut the area into parts. The compositor then gives each part that stays in view a sign of its own, at the middle of the part. The number of a depth contour and the name of a line follow the same rule. An area with no part covered keeps the sign of the bake, and a part that is less than 1 mm wide on the paper chart gets no sign. The archive of each chart has a list of its areas with a sign for this, and `src/compose/movesigns.zig` has the rules.
+
 ### Overscale indication (`oscl`)
 
 S-52 clause 10.1.10.2 asks for a pattern of vertical lines (`OVERSC01`) on the data of the smaller scale, when charts of two scales are on one display and the coarser one is shown at two times its compilation scale or more. A bake sees one chart alone, so the compositor adds the pattern. It covers the ground of the coarser chart in each tile that has a finer chart within 24 tiles, which is a display of 4,000 pixels. Its field `oscl` is half of the denominator of the compilation scale, and the pattern shows from 1:`oscl` on.
