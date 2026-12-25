@@ -2135,12 +2135,6 @@ tile57_status tile57_symbology_png(tile57_symbology_kind kind, const char *id,
  * 7. Util
  * ======================================================================== */
 
-/* Populate the process-global read-only registries (the S-100 feature catalogue and
- * the complex-linestyle table) on the calling thread. Both are idempotent lazy-init
- * and thereafter read-only. Call this ONCE on your main thread before opening or
- * baking charts from worker threads, so those globals are fully populated first and
- * concurrent bake/render is race-free (the allocator is thread-safe and the portrayal
- * context is thread-local). Cheap and safe to call more than once. */
 /* Drop the engine's reclaimable caches (per-tile GPU geometry pool). For a
  * host answering an OS memory warning. Call with NO scene build in flight. */
 void tile57_trim_caches(void);
@@ -2152,6 +2146,12 @@ void tile57_trim_caches(void);
  * stream, or a uniform block the shaders read past), not an error. */
 uint32_t tile57_abi_gpu_layout(void);
 
+/* Populate the process-global read-only registries (the S-100 feature catalogue and
+ * the complex-linestyle table) on the calling thread. Both are idempotent lazy-init
+ * and thereafter read-only. Call this ONCE on your main thread before opening or
+ * baking charts from worker threads, so those globals are fully populated first and
+ * concurrent bake/render is race-free (the allocator is thread-safe and the portrayal
+ * context is thread-local). Cheap and safe to call more than once. */
 void tile57_warmup(void);
 
 /* Free ANY buffer the engine returned (tiles, style JSON, the scamin array,

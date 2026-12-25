@@ -584,6 +584,14 @@ export class Tile57 {
     if (this.composes.delete(compose)) this.e.tile57_compose_close(compose);
   }
 
+  /** How wide the map draws a tile: 256 (the default), or 512 for a MapLibre
+   * source with its default tileSize. composeTile puts the symbols along a line
+   * at the right distance for that width. */
+  composeSetPxPerTile(compose, px) {
+    this.openCompose("compose_set_px_per_tile", compose);
+    this.e.tile57_compose_set_px_per_tile(compose, px);
+  }
+
   /** One composed vector tile, or null where no chart owns ground. */
   composeTile(compose, z, x, y) {
     this.openCompose("compose_tile", compose);

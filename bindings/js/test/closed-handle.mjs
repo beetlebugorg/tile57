@@ -42,6 +42,7 @@ const uses = {
   compositor: [
     () => engine.composePng(compose, 0, 0, 1, 8, 8),
     () => engine.composeTile(compose, 0, 0, 0),
+    () => engine.composeSetPxPerTile(compose, 512),
     () => engine.composeGpuScene(compose, 0, 0, 1, 8, 8, 1),
     () => engine.pick({ compose, lon: 0, lat: 0, zoom: 1 }),
   ],
