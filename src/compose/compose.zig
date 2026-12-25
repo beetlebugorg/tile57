@@ -991,7 +991,9 @@ pub const ComposeSource = struct {
     minz: u8,
     maxz: u8,
     loop_max: u8, // deepest zoom the sources can serve (native windows + one fill-up overscale zoom)
-    bounds: [4]f64, // union coverage [west, south, east, north] in degrees
+    /// The box of the coverage, [west, south, east, north] in degrees. West is less than
+    /// east, and in -180 to 180. Charts over the 180th meridian give an east above 180.
+    bounds: [4]f64,
 
     // A RENDER-layer cache hung off this source for its lifetime — today the per-tile
     // label-candidate memo the view label pass resolves from (render/labelcache.zig).
@@ -1142,11 +1144,12 @@ pub const ComposeSource = struct {
     /// cell, and a host calling this per frame measured 48% of render-thread CPU
     /// during a pinch on Android. Cells at reach 0 never win (a coarser cell's
     /// fill-up covers them), and descending order means the first is the last.
-    /// A point that is not finite, or outside lon ±180 / lat ±90, covers no
-    /// chart and gives loop_max.
+    /// A longitude is good in each turn of the world: 180.02 is -179.98. A point that
+    /// is not finite, or outside of tile.MAX_ABS_LON or lat ±90, covers no chart and
+    /// gives loop_max.
     pub fn maxZoomAt(self: *const ComposeSource, lon: f64, lat: f64) u8 {
-        if (!(lon >= -180 and lon <= 180 and lat >= -90 and lat <= 90)) return self.loop_max;
-        const px: i64 = @intFromFloat(lon * 1e7);
+        if (!(@abs(lon) <= @import("tiles").tile.MAX_ABS_LON and lat >= -90 and lat <= 90)) return self.loop_max;
+        const px: i64 = @intFromFloat((lon - 360 * @floor((lon + 180) / 360)) * 1e7);
         const py: i64 = @intFromFloat(lat * 1e7);
         for (self.mz_order) |ci| {
             const c = self.part.cells[ci];
@@ -1535,6 +1538,7 @@ fn finishOpen(
     var minz: u8 = 255;
     var maxz: u8 = 0;
     var ubox = [4]f64{ 1e9, 1e9, -1e9, -1e9 }; // union coverage [w, s, e, n]
+    var run: s57.LonRun = .{};
     // The floor is what the archives actually carry (a fill-up bake starts at z0;
     // an archive baked before fill-up starts at its band floor), not the band model.
     for (readers) |rp| minz = @min(minz, rp.header.min_zoom);
@@ -1542,10 +1546,14 @@ fn finishOpen(
         const bz = band.bandZooms(band.bandOf(sh.cscl));
         minz = @min(minz, bz.min);
         maxz = @max(maxz, bz.max);
-        ubox[0] = @min(ubox[0], sh.bounds[0]);
+        run.addBox(sh.bounds[0], sh.bounds[2]);
         ubox[1] = @min(ubox[1], sh.bounds[1]);
-        ubox[2] = @max(ubox[2], sh.bounds[2]);
         ubox[3] = @max(ubox[3], sh.bounds[3]);
+    }
+
+    if (run.ends()) |e| {
+        ubox[0] = e[0];
+        ubox[2] = e[1];
     }
 
     // The composition-set facts, printed so a field report never has to be
