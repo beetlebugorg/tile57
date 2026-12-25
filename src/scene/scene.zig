@@ -3578,6 +3578,18 @@ pub fn encodeTile(scratch: Allocator, out: Allocator, cells: []const CellRef, z:
     return encodeTileWith(null, scratch, out, cells, z, x, y, format, pick_attrs);
 }
 
+/// Where tile column `x` is on the longitudes of a chart: a chart over the 180th
+/// meridian has its east part past the end of the grid (s57.Cell.unfold). It is the
+/// copy of the column that is nearest to the chart. At zoom 0 the one tile has both
+/// ends of the map.
+fn columns(cell: *const s57.Cell, z: u8, x: u32, out: *[2]u32) []const u32 {
+    const side = @as(u32, 1) << @intCast(z);
+    out.* = .{ x, x + side };
+    if (z == 0 and cell.span[0] < 180 and cell.span[1] > 180) return out;
+    const middle = (@as(f64, @floatFromInt(x)) + 0.5) / @as(f64, @floatFromInt(side)) * 360 - 180;
+    return if ((cell.span[0] + cell.span[1]) / 2 - middle > 180) out[1..] else out[0..1];
+}
+
 /// encodeTile with an arena for the lines of one object at a time
 /// (CellOpts.lines). A baker keeps the arena from tile to tile.
 pub fn encodeTileWith(lines: ?*std.heap.ArenaAllocator, scratch: Allocator, out: Allocator, cells: []const CellRef, z: u8, x: u32, y: u32, format: TileFormat, pick_attrs: bool) ![]u8 {
@@ -3591,6 +3603,7 @@ pub fn encodeTileWith(lines: ?*std.heap.ArenaAllocator, scratch: Allocator, out:
     const surf = mvt_surf.asSurface();
     try surf.beginScene(z);
 
+    var cols: [2]u32 = undefined;
     for (cells) |cr| {
         const opts = CellOpts{
             .lines = lines,
@@ -3611,7 +3624,7 @@ pub fn encodeTileWith(lines: ?*std.heap.ArenaAllocator, scratch: Allocator, out:
             .dangers = cr.dangers,
             .only_fi = cr.only_fi,
         };
-        try appendCellFeatures(a, surf, &mvt_surf, opts, cr.cell, cr.portrayal, cr.portrayal_plain, cr.portrayal_simplified, cr.portrayal_lights, cr.portrayal_national, cr.parsed, cr.geo, cr.geo_world, cr.feat_bbox, z, x, y, tb, box);
+        for (columns(cr.cell, z, x, &cols)) |tx| try appendCellFeatures(a, surf, &mvt_surf, opts, cr.cell, cr.portrayal, cr.portrayal_plain, cr.portrayal_simplified, cr.portrayal_lights, cr.portrayal_national, cr.parsed, cr.geo, cr.geo_world, cr.feat_bbox, z, tx, y, tile.tileBoundsLonLat(z, tx, y), box);
     }
 
     return surf.endScene(out);
@@ -3658,8 +3671,8 @@ pub fn walkTile(scratch: Allocator, out: Allocator, layers: []const mvt.DecodedL
 /// legacy mode (features with NO portrayal) is tile-schema-only and skipped:
 /// a pixel render always portrays.
 pub fn appendTile(surf: rs.Surface, scratch: Allocator, cells: []const CellRef, z: u8, x: u32, y: u32, pick_attrs: bool) !void {
-    const tb = tile.tileBoundsLonLat(z, x, y);
     const box = tile.Box.default(tile.EXTENT, tile.BUFFER);
+    var cols: [2]u32 = undefined;
     for (cells) |cr| {
         const opts = CellOpts{
             .band = cr.band,
@@ -3679,7 +3692,7 @@ pub fn appendTile(surf: rs.Surface, scratch: Allocator, cells: []const CellRef, 
             .dangers = cr.dangers,
             .only_fi = cr.only_fi,
         };
-        try appendCellFeatures(scratch, surf, null, opts, cr.cell, cr.portrayal, cr.portrayal_plain, cr.portrayal_simplified, cr.portrayal_lights, cr.portrayal_national, cr.parsed, cr.geo, cr.geo_world, cr.feat_bbox, z, x, y, tb, box);
+        for (columns(cr.cell, z, x, &cols)) |tx| try appendCellFeatures(scratch, surf, null, opts, cr.cell, cr.portrayal, cr.portrayal_plain, cr.portrayal_simplified, cr.portrayal_lights, cr.portrayal_national, cr.parsed, cr.geo, cr.geo_world, cr.feat_bbox, z, tx, y, tile.tileBoundsLonLat(z, tx, y), box);
     }
 }
 

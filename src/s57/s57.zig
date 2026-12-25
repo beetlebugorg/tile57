@@ -101,6 +101,46 @@ pub inline fn degToE7(deg: f64) i32 {
     return @intFromFloat(v);
 }
 
+/// The least run of longitudes with some points or boxes in it. It goes over the 180th
+/// meridian when that is shorter. The west end is less than the east end and in -180 to
+/// 180, so a run over the meridian is 179.95 to 180.05, for example.
+pub const LonRun = struct {
+    /// The least and the greatest longitude below 0, and from 0.
+    west: [2]f64 = .{ std.math.inf(f64), -std.math.inf(f64) },
+    east: [2]f64 = .{ std.math.inf(f64), -std.math.inf(f64) },
+    /// A box has 0, or 180, inside of it.
+    over_0: bool = false,
+    over_180: bool = false,
+
+    pub fn add(r: *LonRun, lon: f64) void {
+        const side = if (lon < 0) &r.west else &r.east;
+        side.* = .{ @min(side[0], lon), @max(side[1], lon) };
+    }
+
+    pub fn addBox(r: *LonRun, west: f64, east: f64) void {
+        const turn: f64 = if (west >= 180) 360 else 0;
+        r.over_0 = r.over_0 or (west < 0 and east > 0);
+        r.over_180 = r.over_180 or (west < 180 and east > 180);
+        r.add(west - turn);
+        r.add(if (east > 180) east - 360 else east);
+    }
+
+    /// True when the run goes over the 180th meridian.
+    pub fn turns(r: LonRun) bool {
+        if (r.over_0 or r.west[0] > r.west[1] or r.east[0] > r.east[1]) return false;
+        const width = r.west[1] + 360 - r.east[0];
+        return width < 180 and width < r.east[1] - r.west[0];
+    }
+
+    /// The west and the east end, or null with no point.
+    pub fn ends(r: LonRun) ?[2]f64 {
+        if (r.turns()) return .{ r.east[0], r.west[1] + 360 };
+        if (r.over_180) return .{ -180, 180 };
+        const all = [2]f64{ @min(r.west[0], r.east[0]), @max(r.west[1], r.east[1]) };
+        return if (all[0] > all[1]) null else all;
+    }
+};
+
 /// Even-odd ray-cast: is (lon,lat) inside the polygon defined by `rings` (one
 /// outer ring plus any holes, all in lon/lat)? A point inside a hole counts as
 /// outside (the rings share one even-odd accumulator). Used for M_COVR
@@ -749,6 +789,8 @@ pub const Cell = struct {
     /// single-tile path falls back to an on-demand search). Allocated in the baker's
     /// geometry arena, not the cell arena.
     label_cache: ?[]const ?LonLat = null,
+    /// The least and the greatest longitude of the points, in degrees (`unfold`).
+    span: [2]f64 = .{ 0, 0 },
     /// Per-feature DRAWN-boundary cache (area features whose stroked boundary differs
     /// from the full fill ring — `needsDrawableBoundary`), built once per cell by the
     /// baker (scene.buildDrawnBoundary). A null slot means "stroke the full ring" (no
@@ -1203,6 +1245,34 @@ pub const Cell = struct {
             if (low and other) return true;
         }
         return false;
+    }
+
+    /// Puts a chart that goes over the 180th meridian on one run of longitudes, for
+    /// example 179.95 to 180.05: its points east of the meridian get 360 degrees more.
+    /// Without this each of its lines goes the long way around the world. With `near`,
+    /// in degrees, it also moves a chart that lies wholly east of the meridian and at
+    /// most `near` from it. A chart that goes on past 145.3 W stays as it is, as its
+    /// longitudes have no place in an i32.
+    pub fn unfold(self: *Cell, near: ?f64) void {
+        var run: LonRun = .{};
+        for (self.vectors) |v| {
+            for (v.points) |p| run.add(p.lon());
+            for (v.soundings) |p| run.add(p.lon());
+        }
+        const beside = run.east[0] > run.east[1] and run.west[0] + 180 <= near orelse -1;
+        if ((run.turns() or beside) and (run.west[1] + 360) * E7 <= std.math.maxInt(i32)) {
+            for (self.vectors) |v| {
+                for (v.points) |*p| p.lon_e7 = turned(p.lon_e7);
+                for (v.soundings) |*p| p.lon_e7 = turned(p.lon_e7);
+            }
+            var nodes = self.nodes.valueIterator();
+            while (nodes.next()) |p| p.lon_e7 = turned(p.lon_e7);
+        }
+        if (self.bounds()) |b| self.span = .{ b[0], b[2] };
+    }
+
+    fn turned(lon_e7: i32) i32 {
+        return if (lon_e7 < 0) @intCast(@as(i64, lon_e7) + 3_600_000_000) else lon_e7;
     }
 
     /// Bounding box of all vector coordinates (lon/lat). Returns null if empty.
@@ -1724,7 +1794,7 @@ pub fn peekScale(_: Allocator, bytes: []const u8) ?i32 {
 pub const CellMeta = struct { cscl: i32 = 0, bounds: ?[4]f64 = null };
 
 /// Cheaply read a cell's compilation scale + coordinate bounding box
-/// ([west, south, east, north]) WITHOUT assembling topology — just the ISO-8211
+/// ([west, south, east, north], see LonRun) WITHOUT assembling topology — just the ISO-8211
 /// records, DSPM, and the raw SG2D coordinates. For the lazy ENC_ROOT index
 /// (band + bbox per cell), so the source can decide which cells a tile needs
 /// before paying for a full parse + portrayal. Returns null if unparseable.
@@ -1743,9 +1813,8 @@ pub fn peekMeta(_: Allocator, bytes: []const u8) ?CellMeta {
             break;
         }
     }
-    var w: f64 = 1e18;
+    var run: LonRun = .{};
     var s: f64 = 1e18;
-    var e: f64 = -1e18;
     var n: f64 = -1e18;
     var have = false;
     var it2 = iso.iterate(bytes);
@@ -1757,8 +1826,7 @@ pub fn peekMeta(_: Allocator, bytes: []const u8) ?CellMeta {
             while (i < cnt) : (i += 1) {
                 const lat = @as(f64, @floatFromInt(i32le(sg, i * 8))) / comf;
                 const lon = @as(f64, @floatFromInt(i32le(sg, i * 8 + 4))) / comf;
-                w = @min(w, lon);
-                e = @max(e, lon);
+                run.add(lon);
                 s = @min(s, lat);
                 n = @max(n, lat);
                 have = true;
@@ -1773,15 +1841,17 @@ pub fn peekMeta(_: Allocator, bytes: []const u8) ?CellMeta {
             while (i < cnt) : (i += 1) {
                 const lat = @as(f64, @floatFromInt(i32le(sg, i * 12))) / comf;
                 const lon = @as(f64, @floatFromInt(i32le(sg, i * 12 + 4))) / comf;
-                w = @min(w, lon);
-                e = @max(e, lon);
+                run.add(lon);
                 s = @min(s, lat);
                 n = @max(n, lat);
                 have = true;
             }
         }
     }
-    if (have) m.bounds = .{ w, s, e, n };
+    if (have) {
+        const lon = run.ends().?;
+        m.bounds = .{ lon[0], s, lon[1], n };
+    }
     return m;
 }
 
