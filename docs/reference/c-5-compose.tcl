@@ -258,15 +258,18 @@ command tile57_compose_signs {
         The call can run beside other calls on the same compositor. The compositor keeps the places of one view. For two views at a time, open two compositors.
     }
     code c {
+        tile57_compose *c = NULL;
+        if (tile57_compose_tree("out", &c, NULL, NULL) != TILE57_OK) return 1;
         /* The map rests at zoom 14.5 of its own, and the own ship is in the middle. */
         uint8_t *tile = NULL;
         size_t len = 0;
         tile57_mariner m;
         tile57_mariner_defaults(&m);
         tile57_clear ship = {.lon = -76.45, .lat = 38.985, .mm = 20};
-        tile57_compose_signs(charts, -76.45, 38.985, 14.5 + 1, 0, 800, 600, &m, &ship,
+        tile57_compose_signs(c, -76.45, 38.985, 14.5 + 1, 0, 800, 600, &m, &ship,
                              &tile, &len, NULL);
         tile57_free(tile);
+        tile57_compose_close(c);
     }
     returns {The tile in `*out` and `*out_len`. Free it with `tile57_free`. NULL and 0 mean that the view lacks no sign.}
     status TILE57_ERR_BADARG {An argument is not valid, or WIDTH or HEIGHT is 0 or more than 16,384.}
