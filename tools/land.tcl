@@ -1267,7 +1267,7 @@ proc land::publish {dir} {
     # whose branch has landed or gone can come back in the check job and never
     # die there. Drop it here, where the delete sticks. (Harmless even if one
     # lingers: the full lane lands the branch and dropReq ends it.)
-    if {![catch {exec git ls-remote --heads origin refs/heads/land/*} ls]} {
+    if {![catch {git ls-remote --heads origin refs/heads/land/*} ls]} {
         set live [lmap l [split $ls \n] {if {$l eq ""} continue; regsub {^.*refs/heads/} $l {}}]
         foreach rf [glob -nocomplain -directory [file join $state recheck] *.req] {
             if {[catch {set c [open $rf]; set rq [read $c]; close $c}] || [catch {dict get $rq stack} st] ||
