@@ -1,7 +1,7 @@
 //! The one way to open a source chart (.000), for each caller: the bake, the
 //! readers of raw charts, the program, and the bindings.
 //!
-//! `read` takes the base and each update beside it from a folder. `open` finds
+//! `read` takes the base and its updates from their folders. `open` finds
 //! the format from the bytes (S-57, or native S-101), applies the updates in
 //! their sequence, and gives the chart with a `Report`: the update that the
 //! chart is at, and each file that is not in it, with the reason. A chart that
@@ -105,7 +105,163 @@ pub fn fileNumber(name: []const u8) ?u32 {
     return std.fmt.parseInt(u32, name[name.len - 3 ..], 10) catch null;
 }
 
-/// Reads the base at `path` below `dir`, and each update beside it.
+/// True for a folder that has the number of an edition or an update for its name.
+pub fn isNumbered(folder: []const u8) bool {
+    if (folder.len == 0 or folder.len > 3) return false;
+    for (folder) |c| if (!std.ascii.isDigit(c)) return false;
+    return true;
+}
+
+/// The folder of a path with its last separator, or "".
+fn folderOf(path: []const u8) []const u8 {
+    return path[0 .. path.len - std.fs.path.basename(path).len];
+}
+
+/// The folders that hold the updates of the base at `path` and the files that it
+/// names. Each one ends with its separator, and "" is `dir` itself. The folder of
+/// the base is the first.
+///
+/// Most exchange sets have the updates beside the base. Some chart offices give each
+/// update a folder of its own, with its number for a name: CHART/EDITION/0/CHART.000,
+/// then CHART/EDITION/1/CHART.001. So for a base in such a folder, the numbered
+/// folders beside that one count too, in the order of their numbers.
+///
+/// Other offices give a folder to each edition only: CHART/1/CHART.000 beside
+/// CHART/2/CHART.000. So a folder with a base of another edition does not count:
+/// the cancellation of an old edition must not take the new one away. A base that
+/// does not read, or states no edition, is such a base too.
+pub fn folders(io: std.Io, a: Allocator, dir: std.Io.Dir, path: []const u8) ![]const []const u8 {
+    var out = std.ArrayList([]const u8).empty;
+    const own = try a.dupe(u8, folderOf(path));
+    try out.append(a, own);
+    if (own.len > 0 and isNumbered(std.fs.path.basename(own))) {
+        const up = folderOf(own[0 .. own.len - 1]);
+        // The base opens also when nobody may list the folder over it.
+        var parent = dir.openDir(io, if (up.len > 0) up else ".", .{ .iterate = true }) catch return out.items;
+        defer parent.close(io);
+        var it = parent.iterate();
+        while (it.next(io) catch return error.ReadFailed) |ent| {
+            if (ent.kind == .file or !isNumbered(ent.name) or std.mem.eql(u8, ent.name, std.fs.path.basename(own))) continue;
+            try out.append(a, try std.mem.concat(a, u8, &.{ up, ent.name, own[own.len - 1 ..] }));
+        }
+        const base = try head(io, a, dir, path) orelse "";
+        var kept: usize = 1;
+        for (out.items[1..]) |at| {
+            const other = try std.mem.concat(a, u8, &.{ at, std.fs.path.basename(path) });
+            if (try head(io, a, dir, other)) |bytes| {
+                if (!sameEdition(base, bytes)) continue;
+            }
+            out.items[kept] = at;
+            kept += 1;
+        }
+        out.shrinkRetainingCapacity(kept);
+        std.mem.sort([]const u8, out.items[1..], {}, struct {
+            fn number(folder: []const u8) u32 {
+                return std.fmt.parseInt(u32, std.fs.path.basename(folder), 10) catch 0;
+            }
+            fn lt(_: void, x: []const u8, y: []const u8) bool {
+                return number(x) < number(y);
+            }
+        }.lt);
+    }
+    return out.items;
+}
+
+/// The first bytes of a chart, with its edition in them. Null when no such file is
+/// there, and empty when it does not read.
+fn head(io: std.Io, a: Allocator, dir: std.Io.Dir, path: []const u8) !?[]const u8 {
+    const file = dir.openFile(io, path, .{}) catch |e| return if (e == error.FileNotFound) null else "";
+    defer file.close(io);
+    const buf = try a.alloc(u8, 64 << 10);
+    return buf[0 .. file.readPositionalAll(io, buf, 0) catch 0];
+}
+
+/// True when two charts state one edition.
+pub fn sameEdition(x: []const u8, y: []const u8) bool {
+    return (statedEdition(x) orelse return false) == (statedEdition(y) orelse return false);
+}
+fn statedEdition(bytes: []const u8) ?u32 {
+    if (!dataset.detect(bytes)) return s57.peekEdition(bytes);
+    return std.fmt.parseInt(u32, (dataset.peekIdentity(bytes) orelse return null).editionText(), 10) catch null;
+}
+
+/// The updates of `paths` with no base of their chart in one of the folders that
+/// `folders` gives for it. Nothing reads such an update, so a caller must name it: the
+/// chart that it belongs to does not know of it.
+pub fn withoutBase(a: Allocator, paths: []const []const u8) ![]const []const u8 {
+    var bases: std.StringHashMapUnmanaged(void) = .empty;
+    for (paths) |p| if (fileNumber(p) == 0) try bases.put(a, try chartKey(a, p), {});
+    var out = std.ArrayList([]const u8).empty;
+    for (paths) |p| {
+        if ((fileNumber(p) orelse 0) == 0 or bases.contains(try chartKey(a, p))) continue;
+        try out.append(a, p);
+    }
+    return out.items;
+}
+
+/// The same text for a base and each update that `updateFiles` can give for it.
+fn chartKey(a: Allocator, path: []const u8) ![]const u8 {
+    const name = std.fs.path.basename(path);
+    const own = folderOf(path);
+    const numbered = own.len > 0 and isNumbered(std.fs.path.basename(own));
+    const at = if (numbered) folderOf(own[0 .. own.len - 1]) else own;
+    return std.mem.concat(a, u8, &.{ at, if (numbered) "#/" else "", name[0 .. name.len - 4] });
+}
+
+/// True when the base at `path` is a later one than the base at `other`, by the
+/// numbers of their folders: CHART/2/0 after CHART/1/0, and CHART/2 after CHART/1.
+pub fn isLater(path: []const u8, other: []const u8) bool {
+    const x = numbersOf(path);
+    const y = numbersOf(other);
+    if (!std.mem.eql(u8, x.chart, y.chart) or x.n != y.n) return false;
+    return std.mem.order(u32, x.numbers[0..x.n], y.numbers[0..y.n]) == .gt;
+}
+
+/// The numbered folders just above a base, two at most, and the folder over them.
+fn numbersOf(path: []const u8) struct { chart: []const u8, numbers: [2]u32, n: usize } {
+    var at = folderOf(path);
+    var numbers: [2]u32 = undefined;
+    var n: usize = 0;
+    while (n < 2 and at.len > 0 and isNumbered(std.fs.path.basename(at))) : (n += 1) {
+        numbers[1] = numbers[0];
+        numbers[0] = std.fmt.parseInt(u32, std.fs.path.basename(at), 10) catch 0;
+        at = folderOf(at[0 .. at.len - 1]);
+    }
+    return .{ .chart = at, .numbers = numbers, .n = n };
+}
+
+pub const UpdateFile = struct { path: []const u8, number: u32 };
+
+/// The update files of the base at `path` below `dir`, by number. The first folder
+/// that has a number gives it.
+pub fn updateFiles(io: std.Io, a: Allocator, dir: std.Io.Dir, path: []const u8) ![]const UpdateFile {
+    const name = std.fs.path.basename(path);
+    var out = std.ArrayList(UpdateFile).empty;
+    var seen: std.StaticBitSet(1000) = .empty;
+    seen.set(0); // the base
+    for (try folders(io, a, dir, path), 0..) |at, i| {
+        // A number can also be the name of a dead link: that takes no update away.
+        var folder = dir.openDir(io, if (at.len > 0) at else ".", .{ .iterate = true }) catch |e|
+            if (i == 0) return e else continue;
+        defer folder.close(io);
+        var it = folder.iterate();
+        while (it.next(io) catch return error.ReadFailed) |ent| {
+            const n = fileNumber(ent.name) orelse continue;
+            if (ent.name.len != name.len or !std.mem.eql(u8, ent.name[0 .. name.len - 4], name[0 .. name.len - 4])) continue;
+            if (seen.isSet(n)) continue;
+            seen.set(n);
+            try out.append(a, .{ .path = try std.mem.concat(a, u8, &.{ at, ent.name }), .number = n });
+        }
+    }
+    std.mem.sort(UpdateFile, out.items, {}, struct {
+        fn lt(_: void, x: UpdateFile, y: UpdateFile) bool {
+            return x.number < y.number;
+        }
+    }.lt);
+    return out.items;
+}
+
+/// Reads the base at `path` below `dir`, and its updates (`folders`).
 ///
 /// The numbers can start above .001 and can have a gap: a re-issued base has
 /// its earlier updates in it, and comes with only the ones after them. `open`
@@ -118,48 +274,39 @@ pub fn read(io: std.Io, gpa: Allocator, dir: std.Io.Dir, path: []const u8, crcs:
     errdefer gpa.free(name);
     var out: Files = .{ .name = name, .base = base };
     if (fileNumber(name) != 0) return out;
-    const stem = name[0 .. name.len - 4];
 
-    var folder = dir.openDir(io, std.fs.path.dirname(path) orelse ".", .{ .iterate = true }) catch return out;
-    defer folder.close(io);
-    var list = std.ArrayList(Update).empty;
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const found = updateFiles(io, a, dir, path) catch |e| switch (e) {
+        error.OutOfMemory => return error.OutOfMemory,
+        error.ReadFailed => return error.ReadFailed,
+        else => return out,
+    };
+    const updates = try gpa.alloc(Update, found.len);
+    var n: usize = 0;
     errdefer {
-        for (list.items) |u| {
+        for (updates[0..n]) |u| {
             gpa.free(u.name);
             if (u.bytes) |b| gpa.free(b);
         }
-        list.deinit(gpa);
+        gpa.free(updates);
     }
-    var it = folder.iterate();
-    while (it.next(io) catch return error.ReadFailed) |ent| {
-        if (ent.name.len != name.len or !std.mem.startsWith(u8, ent.name, stem)) continue;
-        const n = fileNumber(ent.name) orelse continue;
-        if (n == 0) continue; // the base
-        try list.ensureUnusedCapacity(gpa, 1);
-        list.appendAssumeCapacity(.{ .name = try gpa.dupe(u8, ent.name), .number = n, .bytes = null });
-    }
-    std.mem.sort(Update, list.items, {}, struct {
-        fn lt(_: void, a: Update, b: Update) bool {
-            return a.number < b.number;
-        }
-    }.lt);
-    for (list.items) |*u| {
-        const bytes = folder.readFileAlloc(io, u.name, gpa, .limited(max_file_bytes)) catch |e| {
+    for (found, updates) |f, *u| {
+        u.* = .{ .name = try gpa.dupe(u8, std.fs.path.basename(f.path)), .number = f.number, .bytes = null };
+        n += 1;
+        const bytes = dir.readFileAlloc(io, f.path, gpa, .limited(max_file_bytes)) catch |e| {
             if (e == error.OutOfMemory) return error.OutOfMemory;
             continue;
         };
-        if (crcs) |m| {
-            const full = try std.fmt.allocPrint(gpa, "{s}{s}", .{ path[0 .. path.len - name.len], u.name });
-            defer gpa.free(full);
-            if (m.get(full)) |want| if (std.hash.Crc32.hash(bytes) != want) {
-                gpa.free(bytes);
-                u.fault = .wrong_crc;
-                continue;
-            };
-        }
+        if (crcs) |m| if (m.get(f.path)) |want| if (std.hash.Crc32.hash(bytes) != want) {
+            gpa.free(bytes);
+            u.fault = .wrong_crc;
+            continue;
+        };
         u.bytes = bytes;
     }
-    out.updates = try list.toOwnedSlice(gpa);
+    out.updates = updates;
     out.looked = true;
     return out;
 }
