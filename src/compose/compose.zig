@@ -269,25 +269,73 @@ fn tileClassifyBox(z: u8, tx: u32, ty: u32) geometry.plane.Box {
 // the batch pass 2 and the on-demand composeTile, so both emit byte-identical tiles.
 /// Deep-copy a clipped feature out of the per-contributor scratch arena: parts,
 /// points and properties all move into `a` before the scratch resets.
-fn dupeFeature(a: std.mem.Allocator, f: mvt.Feature) !mvt.Feature {
-    const parts = try a.alloc([]const mvt.Point, f.parts.len);
-    for (f.parts, 0..) |p, i| parts[i] = try a.dupe(mvt.Point, p);
-    return .{ .id = f.id, .geom_type = f.geom_type, .parts = parts, .properties = try dupeProps(a, f.properties) };
+fn dupeFeature(c: *Copies, f: mvt.Feature) !mvt.Feature {
+    const parts = try c.a.alloc([]const mvt.Point, f.parts.len);
+    for (f.parts, 0..) |p, i| parts[i] = try c.a.dupe(mvt.Point, p);
+    return .{ .id = f.id, .geom_type = f.geom_type, .parts = parts, .properties = try c.props(f.properties) };
 }
 
-/// Deep-dupe feature properties into `a`: clip borrows them from the decoded
-/// tile, and the per-contributor decode arena is reset immediately after the
-/// clip — anything still borrowed would dangle.
-fn dupeProps(a: std.mem.Allocator, props: []const mvt.Prop) ![]const mvt.Prop {
-    const out = try a.alloc(mvt.Prop, props.len);
-    for (props, 0..) |p, i| out[i] = .{
-        .key = try a.dupe(u8, p.key),
-        .value = switch (p.value) {
-            .string => |sv| .{ .string = try a.dupe(u8, sv) },
-            else => p.value,
-        },
+/// Copies of the features of one decoded tile into `a`. Clip borrows the words
+/// from that tile, and its arena is reset right after, so each one needs a copy.
+/// The names of the properties, and most words, are the same in the feature
+/// after. The decoder gives them the same address, so one copy serves for all.
+/// A new decoded tile needs new `Copies`, as an address can come back.
+const Copies = struct {
+    a: std.mem.Allocator,
+    keys: [places]Word = @splat(.{}),
+    words: [places]Word = @splat(.{}),
+
+    const places = 32;
+    const Word = struct { from: []const u8 = "", to: []const u8 = "" };
+
+    fn props(c: *Copies, from: []const mvt.Prop) ![]const mvt.Prop {
+        const out = try c.a.alloc(mvt.Prop, from.len);
+        for (from, out, 0..) |p, *o, i| o.* = .{
+            .key = try c.word(&c.keys, i, p.key),
+            .value = switch (p.value) {
+                .string => |s| .{ .string = try c.word(&c.words, i, s) },
+                else => p.value,
+            },
+        };
+        return out;
+    }
+
+    fn word(c: *Copies, last: *[places]Word, i: usize, s: []const u8) ![]const u8 {
+        if (s.len == 0) return "";
+        const w = &last[i % places];
+        if (w.from.ptr != s.ptr or w.from.len != s.len) w.* = .{ .from = s, .to = try c.a.dupe(u8, s) };
+        return w.to;
+    }
+};
+
+test "copies outlive the tile that they come from, and share the words with one address" {
+    var source = std.heap.ArenaAllocator.init(std.testing.allocator);
+    var out = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer out.deinit();
+    const from = source.allocator();
+    const key = try from.dupe(u8, "class");
+    const one = try from.dupe(u8, "DEPARE");
+    const two = try from.dupe(u8, "LNDARE");
+    const rows = [_][]const mvt.Prop{
+        &.{ .{ .key = key, .value = .{ .string = one } }, .{ .key = "vg", .value = .{ .int = 3 } } },
+        &.{.{ .key = key, .value = .{ .string = one } }},
+        // A shorter word at the same address, another word, and an empty one
+        &.{.{ .key = key, .value = .{ .string = one[0..3] } }},
+        &.{.{ .key = key, .value = .{ .string = two } }},
+        &.{.{ .key = key, .value = .{ .string = "" } }},
     };
-    return out;
+    var c: Copies = .{ .a = out.allocator() };
+    var got: [rows.len][]const mvt.Prop = undefined;
+    for (rows, &got) |r, *g| g.* = try c.props(r);
+    @memset(one, '?');
+    @memset(key, '?');
+    source.deinit();
+    for (got, [_][]const u8{ "DEPARE", "DEPARE", "DEP", "LNDARE", "" }) |g, w| {
+        try std.testing.expectEqualStrings("class", g[0].key);
+        try std.testing.expectEqualStrings(w, g[0].value.string);
+    }
+    try std.testing.expectEqual(3, got[0][1].value.int);
+    try std.testing.expectEqual(got[0][0].value.string.ptr, got[1][0].value.string.ptr);
 }
 
 /// One cross-band fill contribution: cell `ci`'s features, clipped to `region`
@@ -470,6 +518,7 @@ fn composeLayers(ra: std.mem.Allocator, part: *const geometry.partition.Partitio
         // a memory-limited device.
         _ = sub.reset(.retain_capacity);
         const sa2 = sub.allocator();
+        var copies: Copies = .{ .a = ra };
         const layers = (try ownerTile(sa2, readers[ex.ci], part.cells[ex.ci].cscl, z, tx, ty, ex.deep)) orelse continue;
         const slack = signSlack(part.cells[ex.ci].cscl, z);
         const face_px = try compose.projectFace(sa2, ex.region, z, tx, ty);
@@ -510,7 +559,7 @@ fn composeLayers(ra: std.mem.Allocator, part: *const geometry.partition.Partitio
                     try compose.clipFeatureToFace(sa2, &tmpb, f, face_px, &fgrid);
                 }
             }
-            for (tmpb.items) |f| try bucket.append(ra, try dupeFeature(ra, f));
+            for (tmpb.items) |f| try bucket.append(ra, try dupeFeature(&copies, f));
         }
         if (ex.oscl > 0) try buckets[layerIndex("area_patterns").?].append(ra, try overscalePattern(ra, face_px, part.cells[ex.ci].cscl, ex.oscl, worldDenom(z, tx, ty)));
     }
@@ -522,6 +571,7 @@ fn composeLayers(ra: std.mem.Allocator, part: *const geometry.partition.Partitio
     // (ground the cell doesn't own here) stays with its owners.
     for (reach_cells) |ci| {
         _ = sub.reset(.retain_capacity);
+        var copies: Copies = .{ .a = ra };
         const layers = (try ownerTile(sub.allocator(), readers[ci], part.cells[ci].cscl, z, tx, ty, false)) orelse continue;
         for (layers) |layer| {
             const li = layerIndex(layer.name) orelse continue;
@@ -531,13 +581,13 @@ fn composeLayers(ra: std.mem.Allocator, part: *const geometry.partition.Partitio
                     if (!showsLight(part, ci, feat, z, tx, ty)) continue;
                     var kept = std.ArrayList(mvt.Feature).empty;
                     try passFigure(sub.allocator(), &kept, feat);
-                    for (kept.items) |f| try buckets[li].append(ra, try dupeFeature(ra, f));
+                    for (kept.items) |f| try buckets[li].append(ra, try dupeFeature(&copies, f));
                     continue;
                 }
                 if (feat.geom_type != .linestring or !compose.isLightFigure(feat)) continue;
                 const parts = try ra.alloc([]const mvt.Point, feat.parts.len);
                 for (feat.parts, 0..) |p, i| parts[i] = try ra.dupe(mvt.Point, p);
-                try buckets[li].append(ra, .{ .geom_type = .linestring, .parts = parts, .properties = try dupeProps(ra, feat.properties) });
+                try buckets[li].append(ra, .{ .geom_type = .linestring, .parts = parts, .properties = try copies.props(feat.properties) });
             }
         }
     }
@@ -547,13 +597,14 @@ fn composeLayers(ra: std.mem.Allocator, part: *const geometry.partition.Partitio
         const sa = sub.allocator();
         const cscl = part.cells[m.ci].cscl;
         const from = m.move.source(z);
+        var copies: Copies = .{ .a = ra };
         const layers = (try ownerTile(sa, readers[m.ci], cscl, z, from[0], from[1], true)) orelse continue;
         const slack = signSlack(cscl, z);
         for (layers) |layer| {
             const li = layerIndex(layer.name) orelse continue;
             if (std.mem.eql(u8, layer.name, "light_figures")) continue;
             for (layer.features) |feat| {
-                if (m.move.has(feat, z, from, slack)) try buckets[li].append(ra, try dupeFeature(ra, try m.move.moved(sa, feat, z, gate_lat)));
+                if (m.move.has(feat, z, from, slack)) try buckets[li].append(ra, try dupeFeature(&copies, try m.move.moved(sa, feat, z, gate_lat)));
             }
         }
     }
