@@ -242,6 +242,32 @@ fn faceTileBBox(fb: [4]f64, scale: f64) TileBBox {
     };
 }
 
+/// True when a face with the cover `bb` can be in tile (tx,ty) or in its buffer. The
+/// first and the last column are neighbors, at 180 degrees.
+fn inCover(bb: TileBBox, scale: f64, tx: u32, ty: u32) bool {
+    if (ty < bb.ty0 or ty > bb.ty1) return false;
+    const last: u32 = @intFromFloat(scale - 1);
+    return (tx >= bb.tx0 and tx <= bb.tx1) or (tx == 0 and bb.tx1 == last) or (tx == last and bb.tx0 == 0);
+}
+
+/// The part of `face` in `box`, the box of a tile with its buffer. The buffer of a tile
+/// at 180 degrees goes on at the other end of the map, and its ground is joined here.
+fn faceInBox(a: std.mem.Allocator, face: []const []const geometry.plane.Pt, box: geometry.plane.Box) ![]const []const geometry.plane.Pt {
+    const half = 1_800_000_000;
+    var out: []const []const geometry.plane.Pt = try geometry.plane.rectClipRings(a, face, box);
+    if (box.min_x >= -half and box.max_x <= half) return out;
+    for ([_]i64{ -2 * half, 2 * half }) |turn| {
+        if (if (turn > 0) box.min_x >= -half else box.max_x <= half) continue;
+        const more = try geometry.plane.rectClipRings(a, face, .{ .min_x = box.min_x + turn, .min_y = box.min_y, .max_x = box.max_x + turn, .max_y = box.max_y });
+        if (more.len == 0) continue;
+        for (more) |ring| for (ring) |*p| {
+            p.x -= turn;
+        };
+        out = if (out.len == 0) more else try geometry.boolean.compute(a, out, more, .unite);
+    }
+    return out;
+}
+
 // The classifier's owned-face grid cell width at zoom z, in integer lon/lat (deg × 1e7).
 fn tileWidthE7(z: u8) i64 {
     return @max(1, @divFloor(@as(i64, 3_600_000_000), @as(i64, 1) << @intCast(z)));
@@ -390,7 +416,8 @@ fn showsLight(part: *const geometry.partition.Partition, ci: usize, feat: mvt.De
     const near = tile.EXTENT / 2;
     if (p.x < -near or p.y < -near or p.x > tile.EXTENT + near or p.y > tile.EXTENT + near) return false;
     const ll = tile.tileToLonLat(@floatFromInt(p.x), @floatFromInt(p.y), z, tx, ty, tile.EXTENT);
-    return part.shownAt(z, @intFromFloat(@round(ll[0] * 1e7)), @intFromFloat(@round(ll[1] * 1e7))) == ci;
+    const lon = ll[0] - 360 * @round(ll[0] / 360); // the light can be past 180 degrees
+    return part.shownAt(z, @intFromFloat(@round(lon * 1e7)), @intFromFloat(@round(ll[1] * 1e7))) == ci;
 }
 
 fn passFigure(a: std.mem.Allocator, out: *std.ArrayList(mvt.Feature), feat: mvt.DecodedFeature) !void {
@@ -632,13 +659,13 @@ fn composeTileContent(a: std.mem.Allocator, part: *const geometry.partition.Part
         const ci = face.index;
         const cscl = part.cells[ci].cscl;
         const bb = faceTileBBox(map.bbox[fslot], scale);
-        if (tx < bb.tx0 or tx > bb.tx1 or ty < bb.ty0 or ty > bb.ty1) continue;
+        if (!inCover(bb, scale, tx, ty)) continue;
 
         // Rect-clip the face to the tile FIRST: everything downstream —
         // classify, projection, booleans, memory — is bounded by the tile,
         // never by the face (whole-cell faces at coarse tiers OOM'd a
         // memory-limited device tile by tile).
-        const clipped = geometry.plane.rectClipRings(ta, face.owned, cb0) catch continue;
+        const clipped = faceInBox(ta, face.owned, cb0) catch continue;
         if (dbg) note("cmp z{d}/{d}/{d} tier{d} ci{d} cscl{d} clippedRings={d} hasTile={}\n", .{ z, tx, ty, map.tier, ci, cscl, clipped.len, ownerHasTile(readers[ci], cscl, z, tx, ty) catch false });
         if (clipped.len == 0) continue; // owns none of this tile
         owned = true;
@@ -677,8 +704,11 @@ fn composeTileContent(a: std.mem.Allocator, part: *const geometry.partition.Part
             const w_br = tile.lonLatToWorld(lb[2], lb[1]);
             const fx: f64 = @floatFromInt(tx);
             const fy: f64 = @floatFromInt(ty);
-            if (fx + 1.0 <= w_tl[0] * scale - r or fx >= w_br[0] * scale + r or
-                fy + 1.0 <= w_tl[1] * scale - r or fy >= w_br[1] * scale + r) continue;
+            // The figures go on past 180 degrees, at the other end of the map.
+            const near = for ([_]f64{ -scale, 0, scale }) |turn| {
+                if (fx + turn + 1.0 > w_tl[0] * scale - r and fx + turn < w_br[0] * scale + r) break true;
+            } else false;
+            if (!near or fy + 1.0 <= w_tl[1] * scale - r or fy >= w_br[1] * scale + r) continue;
             if (!(try ownerHasTile(readers[ci], c.cscl, z, tx, ty))) continue;
             try reach.append(ta, @intCast(ci));
         }
@@ -725,7 +755,7 @@ fn composeTileContent(a: std.mem.Allocator, part: *const geometry.partition.Part
                 for (part.maps[cm].faces, 0..) |face, fslot| {
                     if (face.owned.len == 0) continue;
                     const bb = faceTileBBox(part.maps[cm].bbox[fslot], scale);
-                    if (tx < bb.tx0 or tx > bb.tx1 or ty < bb.ty0 or ty > bb.ty1) continue;
+                    if (!inCover(bb, scale, tx, ty)) continue;
                     if (!(try ownerHasTileDeep(readers[face.index], part.cells[face.index].cscl, z, tx, ty, true))) continue;
                     any = true;
                     break :outer;
@@ -781,9 +811,9 @@ fn composeTileContent(a: std.mem.Allocator, part: *const geometry.partition.Part
                 if (face.owned.len == 0) continue;
                 const ci = face.index;
                 const bb = faceTileBBox(part.maps[ci_map].bbox[fslot], scale);
-                if (tx < bb.tx0 or tx > bb.tx1 or ty < bb.ty0 or ty > bb.ty1) continue;
+                if (!inCover(bb, scale, tx, ty)) continue;
                 if (!(try ownerHasTileDeep(readers[ci], part.cells[ci].cscl, z, tx, ty, true))) continue;
-                const clipped = geometry.plane.rectClipRings(wa, face.owned, cb) catch continue;
+                const clipped = faceInBox(wa, face.owned, cb) catch continue;
                 if (clipped.len == 0) continue;
                 const region = geometry.boolean.compute(wa, clipped, residual, .intersect) catch continue;
                 if (region.len == 0) continue;
