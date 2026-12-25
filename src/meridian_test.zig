@@ -466,6 +466,46 @@ fn turned(lon_e7: i64) i32 {
     return @intCast(if (lon_e7 > 1_800_000_000) lon_e7 - 3_600_000_000 else lon_e7);
 }
 
+test "the box of charts at the 180th meridian has west below east, and a place in it is found" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    for ([_]Scene{ .one_chart, .two_charts }) |kind| {
+        const l = try both(a, kind, 12_000);
+        defer for (l) |x| x.deinit();
+        try testing.expectApproxEqAbs(179.95, l[0].src.bounds[0], 1e-6);
+        try testing.expectApproxEqAbs(180.05, l[0].src.bounds[2], 1e-6);
+        try testing.expectApproxEqAbs(89.95, l[1].src.bounds[0], 1e-6);
+        try testing.expectApproxEqAbs(90.05, l[1].src.bounds[2], 1e-6);
+        // Each way to write a longitude finds the chart: a harbor chart goes to
+        // zoom 16, and the water around the library has the maximum of the library.
+        l[0].src.loop_max = 30;
+        for ([_]f64{ -179.98, 179.98, 180.02, -180.02, -180 }) |lon| {
+            try testing.expectEqual(16, l[0].src.maxZoomAt(lon, LAT));
+            var t = Taps{ .a = a };
+            const cb = tile57.render.query.QueryCb{ .ctx = &t, .feature = Taps.hit };
+            l[0].src.loop_max = 16;
+            defer l[0].src.loop_max = 30;
+            try tile57.compose.queryPoint(l[0].src, lon, LAT, 14, &.{}, &cb);
+            try testing.expect(std.mem.indexOf(u8, t.text.items, "DEPARE") != null);
+        }
+        for ([_]f64{ -179.9, 179.9, 180.1, 0 }) |lon| try testing.expectEqual(30, l[0].src.maxZoomAt(lon, LAT));
+    }
+    // A chart on one side keeps its own longitudes.
+    const l = try both(a, .two_charts, 12_000);
+    defer for (l) |x| x.deinit();
+    for ([_][2]f64{ .{ 179.95, 180 }, .{ -180, -179.95 } }, l[0].charts) |want, c| {
+        const b = c.bounds() orelse return error.NoBounds;
+        try testing.expectApproxEqAbs(want[0], b[0], 1e-6);
+        try testing.expectApproxEqAbs(want[1], b[2], 1e-6);
+    }
+    // The box from the file alone, as an inventory reads it.
+    const drafts = try scene(a, .meridian, .one_chart, 12_000);
+    const b = tile57.formats.s57.peekMeta(a, try drafts[0].b.write(a, null)).?.bounds.?;
+    try testing.expectApproxEqAbs(179.95, b[0], 1e-6);
+    try testing.expectApproxEqAbs(180.05, b[2], 1e-6);
+}
+
 test "the run of longitudes of some boxes" {
     const Run = tile57.formats.s57.LonRun;
     const none = std.math.nan(f64);

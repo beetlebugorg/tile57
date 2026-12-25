@@ -205,11 +205,14 @@ pub fn bakeBytes(gpa: Allocator, kap: []const u8, name: []const u8) Error!Baked 
     const cov_json = try coverage.encodeJson(a, cov);
     const meta = try metadataJson(a, name, h.name, cov_json);
 
+    // The east end of a sheet over the 180th meridian is above 180.
+    const west = lonE7(bbox[0]);
+    const width: i64 = @intFromFloat(@round(std.math.clamp(bbox[2] - bbox[0], 0, 360) * 1e7));
     const bytes = try sw.finishBytes(.{
         .metadata_json = meta,
-        .min_lon_e7 = lonE7(bbox[0]),
+        .min_lon_e7 = west,
         .min_lat_e7 = latE7(bbox[1]),
-        .max_lon_e7 = lonE7(bbox[2]),
+        .max_lon_e7 = @intCast(@min(west + width, std.math.maxInt(i32))),
         .max_lat_e7 = latE7(bbox[3]),
         .tile_type = .png,
     });
@@ -739,6 +742,20 @@ test "a baked sheet carries its neat line, scale and edition as chart coverage" 
     try testing.expectEqual(@as(usize, 4), cov.cov1[0][0].len);
     try testing.expectEqual(@as(i32, -700_000_000), cov.bbox[0]);
     try testing.expectEqual(@as(i32, 410_000_000), cov.bbox[1]);
+}
+
+test "a sheet over the 180th meridian has a box with west below east" {
+    const gpa = testing.allocator;
+    var arena = std.heap.ArenaAllocator.init(gpa);
+    defer arena.deinit();
+    // The datum shift moves the sheet from 70 to 69.9 W to there.
+    const kap = try synthKap(arena.allocator(), 0, -110.05 * 3600.0);
+    const baked = try bakeBytes(gpa, kap, "TEST01");
+    defer gpa.free(baked.bytes);
+    var rd = try pmtiles.Reader.init(gpa, baked.bytes);
+    defer rd.deinit();
+    try testing.expectApproxEqAbs(1_799_500_000, @as(f64, @floatFromInt(rd.header.min_lon_e7)), 20);
+    try testing.expectApproxEqAbs(1_800_500_000, @as(f64, @floatFromInt(rd.header.max_lon_e7)), 20);
 }
 
 test "the datum shift moves the sheet, in the direction the sheet declares" {

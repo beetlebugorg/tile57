@@ -1656,7 +1656,7 @@ typedef struct {
     uint8_t min_zoom;
     uint8_t max_zoom;   /* deepest zoom served (native windows + one fill-up overscale zoom) */
     uint32_t charts;    /* coverage-carrying charts held */
-    double west, south, east, north; /* union coverage bounds, degrees */
+    double west, south, east, north; /* union coverage bounds, degrees; east can be above 180, as in tile57_inventory_row */
 } tile57_compose_meta;
 
 /* Open a compositor over `n` open charts (each a per-chart archive from the
