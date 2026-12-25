@@ -53,6 +53,7 @@ if [ -n "$deb_arch" ]; then
   install -m644 "$stage/lib/libtile57.a" "$pkg/usr/lib/"
   install -m644 "$stage/include/tile57.h" "$pkg/usr/include/"
   install -m644 "$root/LICENSE" "$pkg/usr/share/doc/tile57/copyright"
+  install -m644 "$root/THIRD_PARTY_LICENSES.md" "$pkg/usr/share/doc/tile57/"
   cat > "$pkg/DEBIAN/control" <<EOF
 Package: tile57
 Version: $deb_version

@@ -224,7 +224,7 @@ set h [file join $tmp h7]
 branch land/e-fast [list src/e.zig "// e\n"]
 lassign [land -watch -once -handoff $h] rc out
 check "fast: the way" [pathOf land/e-fast] fast
-check "fast: its checks" [rowsOf land/e-fast] {fmt repo changes build test symbology-unit symbology}
+check "fast: its checks" [rowsOf land/e-fast] {fmt repo changes build test-1 test-2 symbology-unit symbology}
 lassign [land -publish $h] rc out
 check "fast: it lands" [onMain src/e.zig] 1
 # A fast branch that changes symbology runs its test steps too, so a
@@ -274,7 +274,7 @@ lassign [land -watch -once -handoff $h -only fast] rc out
 check "deep: -only fast skips it" [glob -nocomplain -directory $h *.land] {}
 lassign [land -watch -once -handoff $h -only full] rc out
 check "deep: the full path" [pathOf land/g-deep] full
-check "deep: the full run has the area checks, more than the fast path" [expr {"test" in [rowsOf land/g-deep] && [llength [rowsOf land/g-deep]] > 4}] 1
+check "deep: the full run has the area checks, more than the fast path" [expr {"test-1" in [rowsOf land/g-deep] && "test-2" in [rowsOf land/g-deep] && [llength [rowsOf land/g-deep]] > 4}] 1
 g push -q origin --delete land/g-deep
 g fetch -q --prune origin
 branch land/i-fast [list src/i.zig "// i\n"]
@@ -397,6 +397,139 @@ close $rq
 set h [file join $tmp h62]; file mkdir $h
 lassign [land -publish $h] rc out
 check "gone: the publish drops a request whose branch is gone" [reqNames] {}
+
+# 12. Check jobs side by side (-part): each job runs the checks of its part
+# and writes its own file. The publish job lands only when each part passed
+# for the same tip, main, and tree.
+proc parts {h args} {
+    file delete -force $h; file mkdir $h
+    foreach p {main test-1 test-2 symbology} {
+        if {[dict exists $args $p]} {set ::env(TILE57_LAND_FAKE_FAIL) [dict get $args $p]}
+        lassign [land -watch -once -handoff $h -part $p] rc out
+        catch {unset ::env(TILE57_LAND_FAKE_FAIL)}
+        if {$rc} {puts $out}
+    }
+}
+proc rowsOf {file} {lmap r [dict get [readFile $file] rows] {lindex $r 0}}
+proc failedTips {} {expr {[file exists $::state/failed] ? [split [string trim [readFile $::state/failed]] \n] : {}}}
+foreach b [heads] {g push -q origin --delete land/$b}
+g fetch -q --prune origin
+check "-part: a wrong name" [lindex [land -watch -once -handoff $tmp/hx -part nosuch] 0] 1
+check "-part: it needs -handoff" [lindex [land -watch -once -part test-1] 0] 1
+set tip [branch land/p-one [list src/p1.zig "// p1\n"]]
+set h [file join $tmp h70]
+parts $h
+check "parts: three files" [lmap f [lsort [glob -directory $h *.land]] {file tail $f}] {land-p-one.main.land land-p-one.symbology.land land-p-one.test-1.land land-p-one.test-2.land}
+check "parts: the checks of main" [rowsOf $h/land-p-one.main.land] {fmt repo changes build symbology-unit}
+check "parts: the checks of test-1 and test-2" [list [rowsOf $h/land-p-one.test-1.land] [rowsOf $h/land-p-one.test-2.land]] {test-1 test-2}
+check "parts: the checks of symbology" [rowsOf $h/land-p-one.symbology.land] {symbology}
+# One part is missing: nothing lands, and nothing is recorded.
+foreach miss {main test-1 test-2 symbology} {
+    set h2 [file join $tmp h71-$miss]; file delete -force $h2; file mkdir $h2
+    foreach f [glob -directory $h *.land] {if {![string match *.$miss.land $f]} {file copy $f $h2}}
+    lassign [land -publish $h2] rc out
+    check "parts: no $miss, nothing lands" [onMain src/p1.zig] 0
+    check "parts: no $miss, the line" [string match "*no result of the part $miss*" $out] 1
+    check "parts: no $miss, not in the file failed" [expr {$tip in [failedTips]}] 0
+}
+# A part with another tree, and two results of one part.
+set h2 [file join $tmp h72]; file delete -force $h2; file copy $h $h2
+set odd [readFile $h2/land-p-one.test-2.land]
+dict set odd tree [string repeat 1 40]
+wfile $h2/land-p-one.test-2.land $odd
+lassign [land -publish $h2] rc out
+check "parts: another tree, nothing lands" [list [onMain src/p1.zig] [string match "*different trees*" $out]] {0 1}
+set h2 [file join $tmp h73]; file delete -force $h2; file copy $h $h2
+file copy $h2/land-p-one.test-1.land $h2/again.land
+lassign [land -publish $h2] rc out
+check "parts: two results of one part, nothing lands" [list [onMain src/p1.zig] [string match "*two results of one part*" $out]] {0 1}
+# The three parts together land.
+lassign [land -publish $h] rc out
+check "parts: three parts land" [onMain src/p1.zig] 1
+check "parts: the branch is gone" [heads] {}
+check "parts: the states of the new main" [lsort [lmap l [split [string trim [readFile $state/states-$tip.tsv]] \n] {lindex $l 0}]] \
+    {build changes fmt repo symbology symbology-unit test-1 test-2}
+# One part fails: the branch fails, also when the other parts are missing.
+set tip [branch land/p-two [list src/p2.zig "// p2\n"]]
+wfile $state/states-[g rev-parse origin/main].tsv "test-2 ok\n"
+set h [file join $tmp h74]
+parts $h test-2 test-2=fail
+check "parts: the failed part" [dict get [readFile $h/land-p-two.test-2.land] result] failed
+check "parts: the other parts passed" [lmap p {main test-1 symbology} {dict get [readFile $h/land-p-two.$p.land] result}] {passed passed passed}
+set h2 [file join $tmp h75]; file delete -force $h2; file mkdir $h2
+file copy $h/land-p-two.test-2.land $h2
+lassign [land -publish $h2] rc out
+check "parts: one failed part fails the branch" [list [onMain src/p2.zig] [expr {$tip in [failedTips]}]] {0 1}
+g push -q origin --delete land/p-two
+g fetch -q --prune origin
+# A branch of text: the parts test and symbology have no check, and pass.
+set tip [branch land/p-text [list docs/p.md "p\n"]]
+set h [file join $tmp h76]
+parts $h
+check "parts: text, no check in test-1" [rowsOf $h/land-p-text.test-1.land] {}
+check "parts: text, the result of test-1" [dict get [readFile $h/land-p-text.test-1.land] result] passed
+lassign [land -publish $h] rc out
+check "parts: text lands" [onMain docs/p.md] 1
+
+# 13. A chain: a branch on a branch on a branch, and all three wait. Only
+# the top runs the checks, and its land brings all three to main.
+proc onto {name below files} {
+    g fetch -q origin
+    g checkout -q -B work origin/$below
+    foreach {p t} $files {wfile $::wc/$p $t}
+    g add -A
+    g commit -q -m "Change $name"
+    g push -q -f origin work:refs/heads/$name
+    g fetch -q origin
+    g rev-parse origin/$name
+}
+foreach b [heads] {g push -q origin --delete land/$b}
+g fetch -q --prune origin
+set t1 [branch land/q-one [list src/q1.zig "// q1\n"]]
+after 1100
+set t2 [onto land/q-two land/q-one [list src/q2.zig "// q2\n"]]
+after 1100
+set t3 [onto land/q-three land/q-two [list src/q3.zig "// q3\n"]]
+after 1100
+set alone [branch land/q-alone [list src/q4.zig "// q4\n"]]
+set h [file join $tmp h80]; file delete -force $h
+lassign [land -watch -once -handoff $h] rc out
+check "chain: only the top runs the checks" [lmap f [lsort [glob -directory $h *.land]] {file tail $f}] {land-q-three.land}
+check "chain: the line" [string match "*land/q-one is in land/q-*only*" $out] 1
+lassign [land -publish $h] rc out
+check "chain: all three are on main" [list [onMain src/q1.zig] [onMain src/q2.zig] [onMain src/q3.zig]] {1 1 1}
+check "chain: main is the top" [g rev-parse origin/main] $t3
+check "chain: the three branches are gone, the other stays" [heads] {q-alone}
+g push -q origin --delete land/q-alone
+g fetch -q --prune origin
+# The top fails: its tip goes into the file failed, and the pass after it
+# takes the one below, which lands with the one below it.
+set t1 [branch land/r-one [list src/r1.zig "// r1\n"]]
+after 1100
+set t2 [onto land/r-two land/r-one [list src/r2.zig "// r2\n"]]
+after 1100
+set t3 [onto land/r-three land/r-two [list src/r3.zig "// r3\n"]]
+wfile $state/states-[g rev-parse origin/main].tsv "fmt ok\n"
+set env(TILE57_LAND_FAKE_FAIL) fmt=fail
+set h [file join $tmp h81]; file delete -force $h
+land -watch -once -handoff $h
+unset env(TILE57_LAND_FAKE_FAIL)
+check "chain: a red top is the only result" [lmap f [lsort [glob -directory $h *.land]] {file tail $f}] {land-r-three.land}
+land -publish $h
+check "chain: the red top is in the file failed, and nothing landed" [list [expr {$t3 in [failedTips]}] [onMain src/r1.zig]] {1 0}
+set h [file join $tmp h82]; file delete -force $h
+land -watch -once -handoff $h
+check "chain: the pass after it takes the one below" [lmap f [lsort [glob -directory $h *.land]] {file tail $f}] {land-r-two.land}
+land -publish $h
+check "chain: the two below land, the red top stays" [list [onMain src/r1.zig] [onMain src/r2.zig] [onMain src/r3.zig] [heads]] {1 1 0 r-three}
+
+# -check: only with -dry, and only names of checks.
+lassign [land HEAD -check fmt] rc out
+check "check: -check without -dry stops" [list $rc [lindex [split $out \n] 0]] {1 {land: -check goes only with -dry}}
+lassign [land -dry -check fmt,nope] rc out
+check "check: a wrong name stops and names the checks" [list $rc [string match "land: no check nope: the checks are fmt, repo, *" $out]] {1 1}
+lassign [land -watch -dry -check fmt] rc out
+check "check: -check with -watch stops" [list $rc [lindex [split $out \n] 0]] {1 {land: -check goes only with -dry}}
 
 if {!$fails} {file delete -force $tmp}
 puts [expr {$fails ? "land-workflow: $fails failed" : "land-workflow: all passed"}]
