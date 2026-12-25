@@ -74,7 +74,7 @@ png, err := chart.PNG(-76.48, 38.974, 15, 800, 600, m)
 found, err := chart.Query(-76.4725278, 38.9471111, 16, nil)
 ```
 
-`Open` and `OpenBytes` take a baked archive. A source chart (`.000`) gives the error `malformed PMTiles archive` there: bake it first.
+`Open` and `OpenBytes` take a baked archive. A source chart (`.000`) is an error there, and the text says to bake it first.
 
 ### Compose a folder of charts
 
@@ -203,7 +203,7 @@ writeFileSync("dusk.png", engine.chartPng(chart, -76.48, 38.974, 15, 800, 600, m
 engine.chartClose(chart);
 ```
 
-A chart is a number here, and not an object. After `chartClose`, do not use the number again.
+A chart is a number here, and not an object. A call with a chart after its `chartClose` is an error.
 
 The class `Tile57` (`bindings/js/tile57.mjs`) has the methods. It does not have each call of the C API: there is no PDF and no list of the features of a source chart, for example. The other modules of the package are for a browser application:
 

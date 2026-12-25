@@ -14,7 +14,7 @@
 # 5. build.zig.zon names the commit of the S-101 catalogue that the
 #    submodule has. A checkout builds with the submodule, and a program
 #    that uses the Zig package builds with build.zig.zon.
-
+# 6. The first chart in Tcl builds with the ztcl of the Tcl binding.
 set root [file dirname [file dirname [file normalize [info script]]]]
 proc git {args} {exec git -C $::root {*}$args}
 
@@ -69,6 +69,16 @@ if {![regexp {S-101_Portrayal-Catalogue/archive/([0-9a-f]+)\.tar\.gz} $zon -> pi
     fail "build.zig.zon: no archive of the S-101 catalogue"
 } elseif {$pinned ne $commit} {
     fail "build.zig.zon: the S-101 catalogue is at $pinned, and $catalogue is at $commit. Change the url, then the hash (zig fetch URL)"
+}
+
+foreach f {bindings/tcl/build.zig.zon bindings/tcl/examples/first-chart/build.zig.zon} {
+    set ch [open [file join $root $f]]
+    if {![regexp {beetlebugorg/ztcl#([0-9a-f]+)",\s*\.hash = "([^"]+)"} [read $ch] -> commit hash]} {fail "$f: no pin of ztcl"}
+    close $ch
+    lappend pins [list $commit $hash]
+}
+if {[lindex $pins 0] ne [lindex $pins 1]} {
+    fail "$f: ztcl is at [lindex $pins 1 0], and bindings/tcl/build.zig.zon has [lindex $pins 0 0]. Copy its url and its hash"
 }
 
 puts "check-repo: [llength $code] files of code, $bad faults"
