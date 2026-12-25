@@ -33,6 +33,41 @@ proc harness::restore {} {
     update
 }
 
+# Stops the system time for the code of a NAMESPACE, until harness::release.
+# A type-ahead starts a new text after a pause in [clock milliseconds], and
+# the virtual clock of the timers does not move that time. With the stopped
+# time, a slow or busy computer makes no pause between two letters, and a
+# test makes a pause with harness::pause. The time never goes back, so a
+# second hold in a file starts after the first one.
+namespace eval harness {
+    variable now 0
+    variable held {}
+}
+proc harness::hold {args} {
+    variable now
+    variable held
+    set now [expr {max($now, [::clock milliseconds])}]
+    foreach ns $args {
+        proc ::${ns}::clock {what args} {
+            switch -- $what {
+                milliseconds {return $::harness::now}
+                microseconds {return [expr {$::harness::now * 1000}]}
+                default {return [::clock $what {*}$args]}
+            }
+        }
+        lappend held $ns
+    }
+}
+proc harness::pause {ms} {
+    variable now
+    incr now $ms
+}
+proc harness::release {} {
+    variable held
+    foreach ns $held {rename ::${ns}::clock {}}
+    set held {}
+}
+
 # The folder of the test files.
 proc harness::dir {} {
     return [regsub {/[^/]*$} [info script] {}]

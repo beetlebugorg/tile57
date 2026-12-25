@@ -70,6 +70,16 @@ pub fn s57Base(a: Allocator, id: Id, water: bool) ![]u8 {
     return b.write(a, null);
 }
 
+/// A CATALOG.031 that gives the CRC of one file.
+pub fn catalog(a: Allocator, path: []const u8, crc: u32) ![]u8 {
+    var out: std.ArrayList(u8) = .empty;
+    try ddr(a, &out, "CATD");
+    const field = try std.fmt.allocPrint(a, "CD00001{s}\x1f\x1f\x1fBIN\x1f\x1f\x1f\x1f{X:0>8}\x1f", .{ path, crc });
+    defer a.free(field);
+    try iso.writeRecord(a, &out, 'D', &.{.{ .tag = "CATD", .data = field }});
+    return out.toOwnedSlice(a);
+}
+
 pub const Body = enum {
     /// One new obstruction.
     adds,
