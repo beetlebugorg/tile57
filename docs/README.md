@@ -27,6 +27,23 @@ flight-manual build -strict _site
 
 The first command makes the folder of the live demo, which `site.fm` needs. The next two commands render the pictures of the pages ([The pictures](#the-pictures)). `flight-manual serve` builds the site in memory, serves it, and builds it again after each change.
 
+## Check the examples
+
+Run this check before you commit a page. It takes some seconds:
+
+```sh
+tclsh docs/test/pages.tcl
+```
+
+The check compiles each listing in C, and looks up each command, option, name, and path in the source. With `-run`, it also walks a page as a reader does: it runs the commands in an empty folder, and compares what they print. Build the program first:
+
+```sh
+zig build
+tclsh docs/test/pages.tcl -run docs/docs/getting-started.md
+```
+
+A listing with the word `run` after its language takes part in the walk. The text at the top of `docs/test/pages.tcl` gives all the words.
+
 ## Check the reference
 
 Build the program, then run the check with the [ztcl](https://beetlebug.org/ztcl/) program:

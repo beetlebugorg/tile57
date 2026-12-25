@@ -6,7 +6,7 @@ You draw a chart, ask it a question, and bake it into tiles for your map or your
 
 Make an empty folder, and get the sample chart into it. It is the harbor of Annapolis at 1:12,000, from NOAA:
 
-```sh
+```sh have=bindings/go/testdata/US5MD1MC.000
 mkdir annapolis && cd annapolis
 curl -LO https://raw.githubusercontent.com/beetlebugorg/tile57/main/bindings/go/testdata/US5MD1MC.000
 ```
@@ -15,7 +15,7 @@ Run all commands of this page in this folder. Your own S-57 or S-101 chart works
 
 ## Draw the chart
 
-```sh
+```sh run
 tile57 png US5MD1MC.000 --view -76.48,38.974,15 --size 1600x1200 -o chart.png
 tile57 pdf US5MD1MC.000 --view -76.48,38.974,15 --size 1600x1200 -o chart.pdf
 ```
@@ -26,7 +26,7 @@ tile57 pdf US5MD1MC.000 --view -76.48,38.974,15 --size 1600x1200 -o chart.pdf
 
 A chart is data, so it can answer. This command gives each light of the harbor, with its position, its color, and its period, as GeoJSON:
 
-```sh
+```sh run
 tile57 features US5MD1MC.000 LIGHTS
 ```
 
@@ -34,7 +34,7 @@ tile57 features US5MD1MC.000 LIGHTS
 
 This one shows how a light becomes a symbol: what the file says, what the rules of the IHO answer, and what tile57 draws:
 
-```sh
+```sh run
 tile57 explore US5MD1MC.000 --class LIGHTS
 ```
 
@@ -44,7 +44,7 @@ An app asks what is at a position with `tile57_compose_query`, for a click on th
 
 A bake prepares the chart one time, so that each tile after it comes in milliseconds. Bake the chart to the folder `out`:
 
-```console
+```console run
 $ tile57 bake US5MD1MC.000 -o out
 ...
 live structure -> out/
@@ -66,7 +66,7 @@ The metadata of each archive has the M_COVR coverage of its chart. There is no m
 
 Get one tile of the baked charts:
 
-```console
+```console run
 $ tile57 compose-tile out 14 4711 6263 -o tile.mlt
 ...
 served z14/4711/6263: 101882 bytes (raw MLT, owned=true) in 7.404 ms
@@ -74,7 +74,7 @@ served z14/4711/6263: 101882 bytes (raw MLT, owned=true) in 7.404 ms
 
 Write the portrayal assets and a MapLibre style. The commands use the catalogue in the program:
 
-```sh
+```sh run
 tile57 assets -o assets          # color tables, line styles, sprite, patterns
 tile57 sprite-mln -o assets      # the MapLibre sprite sheet
 tile57 style --scheme day -o style.json
@@ -82,7 +82,7 @@ tile57 style --scheme day -o style.json
 
 Draw all charts of `out` as one picture:
 
-```sh
+```sh run
 tile57 png out --view -76.48,38.974,15 --size 1600x1200 -o library.png
 ```
 
@@ -94,7 +94,7 @@ tile57 ascii out/US5MD1MC/US5MD1MC.pmtiles --view -76.48,38.974,14 --ansi --tui
 
 Look into the chart and the archive:
 
-```sh
+```sh run
 tile57 cells US5MD1MC.000                    # name, scale, edition, bounds
 tile57 cell US5MD1MC.000                     # a summary of an S-57 chart
 tile57 inspect out/US5MD1MC/US5MD1MC.pmtiles # zoom range and tile counts
@@ -112,7 +112,7 @@ The tiles have S-52 color tokens, not RGB values. The portrayal assets resolve t
 
 The header `tile57.h` and the library `libtile57.a` are in the archive of the release. This program opens the folder of the bake, and gets one tile. Save it as `tile.c`:
 
-```c
+```c title="tile.c"
 #include <stdio.h>
 #include "tile57.h"
 
@@ -143,7 +143,7 @@ int main(void) {
 
 Build it, with `TILE57` as the folder of the unpacked archive, and run it beside `out`:
 
-```sh
+```sh run
 cc tile.c -I$TILE57/include $TILE57/lib/libtile57.a -lm -lpthread -o tile
 ./tile
 ```
