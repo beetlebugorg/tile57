@@ -353,7 +353,7 @@ fn linePaint(js: *Stringify, line_color: std.json.Value, dash: ?[2]f64, scale: f
     try js.endObject();
 }
 
-fn layerHead(js: *Stringify, id: []const u8, kind: []const u8, source_layer: []const u8) !void {
+fn layerHead(js: *Stringify, id: []const u8, kind: []const u8, source_layer: []const u8, far: bool) !void {
     try js.objectField("id");
     try js.write(id);
     try js.objectField("type");
@@ -361,7 +361,7 @@ fn layerHead(js: *Stringify, id: []const u8, kind: []const u8, source_layer: []c
     try js.objectField("source");
     try js.write("chart");
     try js.objectField("source-layer");
-    try js.write(source_layer);
+    if (far) try js.print("\"{s}{s}\"", .{ FAR, source_layer }) else try js.write(source_layer);
 }
 
 // One SCAMIN gate layer's gating (one per render family in the v2 merged schema). A
@@ -377,7 +377,11 @@ const Bucket = struct {
     suffix: []const u8 = "", // id suffix: "#oscl" (overscaled fill pass) / "" (plain)
     // Overscale (oscl) clause role (S-52 §10.1.10) — see OverscaleRole.
     oscl: OverscaleRole = .none,
+    /// The layer reads the source-layer with FAR before its name (tiles mvt.FAR).
+    far: bool = false,
 };
+
+const FAR = "far-";
 
 // Overscale (oscl) clause role a fill/pattern layer plays in the AP(OVERSC01)
 // occlusion sandwich (S-52 §10.1.10):
@@ -479,7 +483,7 @@ fn lineLayer(js: *Stringify, s: *const SCtx, sl: []const u8, name: []const u8, f
     var buf: [96]u8 = undefined;
     const id = try std.fmt.bufPrint(&buf, "{s}-{s}{s}", .{ sl, name, bkt.suffix });
     try js.beginObject();
-    try layerHead(js, id, "line", sl);
+    try layerHead(js, id, "line", sl, bkt.far);
     try applyBucket(js, filt, true, bkt, s, null); // line: scamin line variants band-independent
     try js.objectField("layout");
     try js.beginObject();
@@ -624,7 +628,7 @@ fn pointSymbolLayers(js: *Stringify, s: *const SCtx, sl: []const u8, bkt: Bucket
     // viewport-aligned (screen-up)
     const vid = try std.fmt.bufPrint(&buf, "{s}{s}{s}", .{ sl, tag, bkt.suffix });
     try js.beginObject();
-    try layerHead(js, vid, "symbol", sl);
+    try layerHead(js, vid, "symbol", sl, bkt.far);
     try applyPointBucket(js, s, bkt, false, mode);
     try js.objectField("layout");
     try pointLayout(js, s, "viewport");
@@ -633,7 +637,7 @@ fn pointSymbolLayers(js: *Stringify, s: *const SCtx, sl: []const u8, bkt: Bucket
     var nbuf: [96]u8 = undefined;
     const nid = try std.fmt.bufPrint(&nbuf, "{s}{s}-north{s}", .{ sl, tag, bkt.suffix });
     try js.beginObject();
-    try layerHead(js, nid, "symbol", sl);
+    try layerHead(js, nid, "symbol", sl, bkt.far);
     try applyPointBucket(js, s, bkt, true, mode);
     try js.objectField("layout");
     try pointLayout(js, s, "map");
@@ -654,7 +658,7 @@ const LIGHT_TEXT_OFFSET = .{ "match", .{ "coalesce", .{ "get", "loff" }, "0,0" }
 /// symbol-sort-key: peers are settled by feature order, the SENC sequence.
 fn textLayer(js: *Stringify, s: *const SCtx, sl: []const u8, bkt: Bucket, id: []const u8, filt: anytype, minzoom: ?u32) !void {
     try js.beginObject();
-    try layerHead(js, id, "symbol", sl);
+    try layerHead(js, id, "symbol", sl, bkt.far);
     // Live symbol placement is the one per-frame cost that scales with the
     // CANDIDATE pool, not the drawn count — at coastal zoom every minor
     // label on half a seaboard entered collision and the pass blocked the
@@ -724,7 +728,7 @@ fn textPaint(js: *Stringify, text_color: std.json.Value, halo: std.json.Value, s
 fn fillLayer(js: *Stringify, s: *const SCtx, sl: []const u8, bkt: Bucket) !void {
     var buf: [96]u8 = undefined;
     try js.beginObject();
-    try layerHead(js, try std.fmt.bufPrint(&buf, "fill-{s}{s}", .{ sl, bkt.suffix }), "fill", sl);
+    try layerHead(js, try std.fmt.bufPrint(&buf, "fill-{s}{s}", .{ sl, bkt.suffix }), "fill", sl, bkt.far);
     try js.objectField("layout");
     try js.beginObject();
     try js.objectField("fill-sort-key");
@@ -751,7 +755,7 @@ const FILT_NOT_OVERSC = .{ "!=", .{ "get", "pattern_name" }, "OVERSC01" };
 fn patternLayer(js: *Stringify, s: *const SCtx, sl: []const u8, bkt: Bucket) !void {
     var buf: [96]u8 = undefined;
     try js.beginObject();
-    try layerHead(js, try std.fmt.bufPrint(&buf, "fillpat-{s}{s}", .{ sl, bkt.suffix }), "fill", sl);
+    try layerHead(js, try std.fmt.bufPrint(&buf, "fillpat-{s}{s}", .{ sl, bkt.suffix }), "fill", sl, bkt.far);
     try js.objectField("paint");
     try js.beginObject();
     try js.objectField("fill-pattern");
@@ -770,7 +774,7 @@ fn patternLayer(js: *Stringify, s: *const SCtx, sl: []const u8, bkt: Bucket) !vo
 fn shallowPatternLayer(js: *Stringify, s: *const SCtx, bkt: Bucket) !void {
     var buf: [96]u8 = undefined;
     try js.beginObject();
-    try layerHead(js, try std.fmt.bufPrint(&buf, "depth-shallow-pattern{s}", .{bkt.suffix}), "fill", "areas");
+    try layerHead(js, try std.fmt.bufPrint(&buf, "depth-shallow-pattern{s}", .{bkt.suffix}), "fill", "areas", bkt.far);
     try js.objectField("layout");
     try js.beginObject();
     try js.objectField("visibility");
@@ -795,7 +799,7 @@ fn shallowPatternLayer(js: *Stringify, s: *const SCtx, bkt: Bucket) !void {
 // alone (layer set unchanged -> a one-op style diff).
 fn overscaleLayer(js: *Stringify, s: *const SCtx) !void {
     try js.beginObject();
-    try layerHead(js, "overscale", "fill", "area_patterns");
+    try layerHead(js, "overscale", "fill", "area_patterns", false);
     try js.objectField("layout");
     try js.beginObject();
     try js.objectField("visibility");
@@ -844,7 +848,7 @@ fn linestyleLayers(js: *Stringify, s: *const SCtx, ls: std.json.Value, bkt: Buck
         var slbuf: [80]u8 = undefined;
         const sl = try std.fmt.bufPrint(&slbuf, "lines-ls-{s}", .{id});
         try js.beginObject();
-        try layerHead(js, try std.fmt.bufPrint(&buf, "lines-ls-{s}{s}", .{ id, bkt.suffix }), "line", sl);
+        try layerHead(js, try std.fmt.bufPrint(&buf, "lines-ls-{s}{s}", .{ id, bkt.suffix }), "line", sl, bkt.far);
         try applyBucket(js, .{}, false, bkt, s, null);
         try js.objectField("layout");
         try js.beginObject();
@@ -890,7 +894,7 @@ fn linestyleLayers(js: *Stringify, s: *const SCtx, ls: std.json.Value, bkt: Buck
             }
             if (dup) continue;
             try js.beginObject();
-            try layerHead(js, try std.fmt.bufPrint(&buf, "lines-ls-{s}-sym{d}{s}", .{ id, slot, bkt.suffix }), "symbol", sl);
+            try layerHead(js, try std.fmt.bufPrint(&buf, "lines-ls-{s}-sym{d}{s}", .{ id, slot, bkt.suffix }), "symbol", sl, bkt.far);
             try applyBucket(js, .{}, false, bkt, s, null);
             try js.objectField("layout");
             try js.beginObject();
@@ -931,7 +935,7 @@ fn jsonNumV(v: std.json.Value) ?f64 {
 fn contourLabelLayer(js: *Stringify, s: *const SCtx, sl: []const u8, bkt: Bucket) !void {
     var buf: [96]u8 = undefined;
     try js.beginObject();
-    try layerHead(js, try std.fmt.bufPrint(&buf, "contour-labels-{s}{s}", .{ sl, bkt.suffix }), "symbol", sl);
+    try layerHead(js, try std.fmt.bufPrint(&buf, "contour-labels-{s}{s}", .{ sl, bkt.suffix }), "symbol", sl, bkt.far);
     // Same placement-pool argument as the minor text tier: a contour value
     // is unreadable coarser than ~1:112k anyway.
     try js.objectField("minzoom");
@@ -987,7 +991,7 @@ const FILT_DANGER_SND = .{ "!", FILT_SPOT_SND };
 
 fn soundingsLayer(js: *Stringify, s: *const SCtx, bkt: Bucket, id: []const u8, filt: anytype) !void {
     try js.beginObject();
-    try layerHead(js, id, "symbol", "soundings");
+    try layerHead(js, id, "symbol", "soundings", bkt.far);
     try applyBucket(js, filt, true, bkt, s, null); // soundings (band-quilted)
     try js.objectField("layout");
     try js.beginObject();
@@ -1067,7 +1071,9 @@ pub fn json(alloc: std.mem.Allocator, opts: Options) ![]u8 {
         .{ .filter_gate = true, .cur_denom = opts.scamin_cur_denom }
     else
         .{ .zoom_gate = true, .zoom_k = scaminGateK(opts.scamin_lat) };
-    const scamin_buckets: []const Bucket = &.{gate};
+    // With the scale minimum off a tile below the band of its chart has more objects, in
+    // source-layers of their own. They are over the others of the same kind.
+    const scamin_buckets: []const Bucket = if (opts.ignore_scamin) &.{ gate, .{ .far = true, .suffix = "#far" } } else &.{gate};
 
     // The single style builder: resolve every mariner-aware colour / icon / display
     // filter ONCE through the mariner builders
@@ -1232,7 +1238,7 @@ pub fn json(alloc: std.mem.Allocator, opts: Options) ![]u8 {
     // The stripes over a chart that its producer withdrew. The layer has no gate, so
     // no setting of the mariner hides it.
     try js.beginObject();
-    try layerHead(js, "cancelled-chart", "line", "lines");
+    try layerHead(js, "cancelled-chart", "line", "lines", false);
     try js.objectField("filter");
     try js.write(.{ "has", "cancelled" });
     try js.objectField("paint");

@@ -379,8 +379,13 @@ pub const VectorSurface = struct {
         .draw_contour_label = drawContourLabel,
         .shallow_pattern = shallowPattern,
         .draw_figure = drawFigure,
+        .wants_far = wantsFar,
         .draw_depth_text = drawDepthText,
     };
+
+    fn wantsFar(ctx: *anyopaque) bool {
+        return sp(ctx).settings.ignore_scamin;
+    }
 
     fn setContourLadder(ctx: *anyopaque, ladder: []const f64) void {
         const self = sp(ctx);

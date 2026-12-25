@@ -66,6 +66,7 @@ namespace eval symbology::cases {
         INFORM01 {show_inform_callouts 1}
         DQUAL* {data_quality 1}
         NODATA03 {data_quality 1}
+        LOWACC01 {data_quality 1}
     }
 }
 

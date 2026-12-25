@@ -829,23 +829,6 @@ pub fn s65RemapQuapos(q: i32) ?i64 {
     };
 }
 
-fn nodeKey(rcnm: u8, rcid: u32) u64 {
-    return (@as(u64, rcnm) << 32) | rcid;
-}
-
-/// QUAPOS of the node that gives point feature `f` its position (Cell.pointGeometry), or
-/// 0 when the node has none.
-fn nodeQuapos(cell: *const s57.Cell, quapos: *const std.AutoHashMap(u64, i32), f: s57.Feature) i32 {
-    if (quapos.count() == 0) return 0;
-    for (f.refs) |ref| {
-        for ([_]u8{ ref.name.rcnm, s57.RCNM_VI, s57.RCNM_VC }) |rcnm| {
-            const key = nodeKey(rcnm, ref.name.rcid);
-            if (cell.nodes.contains(key)) return quapos.get(key) orelse 0;
-        }
-    }
-    return 0;
-}
-
 /// Drop enumerate values not on the S-101 per-class permitted list (FeatureCatalogue
 /// attributeBinding <permittedValues>; S-65 Table A-2 "restricted allowable values").
 /// List-valued attributes filter element-wise; a fully-emptied list returns "" and the
@@ -1475,12 +1458,6 @@ pub fn adaptCell(a: std.mem.Allocator, cell: *const s57.Cell) ![]Adapted {
     // Land areas, for the inTheWater test: a structure is "in the water" when its
     // representative point is over the water AND over no LNDARE (S-65 §4.8.15).
     const land_index = DepthIndex{ .areas = try buildAreaIndex(a, cell, &.{s57.OBJL_LNDARE}) };
-    // The QUAPOS of each node that has one.
-    var node_quapos = std.AutoHashMap(u64, i32).init(a);
-    for (cell.vectors) |v| {
-        if (v.quapos == 0 or (v.rcnm != s57.RCNM_VI and v.rcnm != s57.RCNM_VC)) continue;
-        try node_quapos.put(nodeKey(v.rcnm, v.rcid), v.quapos);
-    }
     // TOPMAR features (built from the FULL feature set) fold into co-located
     // buoys/beacons below; the standalone features are then skipped.
     var topmark_index = try buildTopmarkIndex(a, cell);
@@ -1842,7 +1819,7 @@ pub fn adaptCell(a: std.mem.Allocator, cell: *const s57.Cell) ![]Adapted {
         // which reads the raw aggregate directly (scene cell.featureQuapos), so it
         // is unaffected by this remap. The per-class permitted list still applies —
         // Quality of Survey allows only 4 (§2.2.3.2), so a doubtful-position 5 drops.
-        const quapos = if (f.prim == 1) nodeQuapos(cell, &node_quapos, f) else cell.featureQuapos(f);
+        const quapos = if (f.prim == 1) cell.pointQuapos(f) else cell.featureQuapos(f);
         if (s65RemapQuapos(quapos)) |m| {
             const qv = try std.fmt.allocPrint(a, "{d}", .{m});
             const pv = try filterPermitted(a, code, "qualityOfHorizontalMeasurement", qv);
@@ -2943,8 +2920,9 @@ test "a point has the position quality of its node" {
         .{ .quapos = 0, .want = null },
     }) |c| {
         errdefer std.debug.print("QUAPOS {d}\n", .{c.quapos});
-        const cell = try squaresCell(a, &.{.{ .objl = 86, .x = 5, .y = 5 }});
+        var cell = try squaresCell(a, &.{.{ .objl = 86, .x = 5, .y = 5 }});
         cell.vectors[0].quapos = c.quapos;
+        cell.node_quapos = try s57.nodeQuapos(a, cell.vectors);
         const got = (try adaptCell(a, &cell))[0].root.resolve("").?.simpleValue("qualityOfHorizontalMeasurement");
         if (c.want) |w| try t.expectEqualStrings(w, got.?) else try t.expect(got == null);
     }

@@ -24,6 +24,12 @@ Each tile has an extent of 4096 and a buffer of 64.
 
 A tile has only the layers with a feature in it. The member `vector_layers` in the metadata of an archive has each layer but the layers `lines-ls-NAME`.
 
+## The layers of hidden objects
+
+Each layer of the table also has one with `far-` before its name, for example `far-soundings` and `far-lines-ls-NAME`. It has the same fields.
+
+A tile below the band of its chart has such layers. They hold the objects that their `scamin` hides at each scale of the tile. With the scale minimum on, do not read them: a tile of a harbor chart at zoom 8 has most of its objects there. With `ignore_scamin` on, draw each one with the layer of the same kind.
+
 ## A color is a name
 
 The fields `color_token` and `halo_color_token` have S-101 color names, not RGB values. The style finds each name in `colortables.json` and gets the Day, Dusk, or Night color. A renderer changes the palette with no new tiles.

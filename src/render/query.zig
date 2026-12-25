@@ -122,7 +122,13 @@ pub const QuerySurface = struct {
         .pick_area = pickArea,
         .store_complex_run = complexRun,
         .draw_figure = drawFigure,
+        .wants_far = wantsFar,
     };
+
+    fn wantsFar(ctx: *anyopaque) bool {
+        const q = sp(ctx);
+        return if (q.settings) |m| m.ignore_scamin else q.ignore_scamin;
+    }
 
     pub fn asSurface(self: *QuerySurface) rs.Surface {
         return .{ .ptr = self, .vtable = &vtable };

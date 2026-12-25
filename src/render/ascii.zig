@@ -152,7 +152,12 @@ pub const AsciiSurface = struct {
         .drawText = drawText,
         .endFeature = endFeature,
         .endScene = endScene,
+        .wants_far = wantsFar,
     };
+
+    fn wantsFar(ctx: *anyopaque) bool {
+        return sp(ctx).settings.ignore_scamin;
+    }
 
     /// `a` should be a scratch arena, like PixelSurface: buffered ops live
     /// until endScene. `px_per_tile` is the view driver's usual

@@ -144,8 +144,7 @@ pub const Settings = struct {
 
     // -- The scale minimum (SCAMIN) off: S-52 PresLib 10.4.2 asks for this switch.
     // When true, no feature is hidden by its smallest scale. Below the band of its
-    // chart a tile has only the dangers (wrecks, rocks, and obstructions) of the
-    // features that their scale hides there.
+    // chart a tile has the hidden features in layers of their own (mvt.FAR).
     ignore_scamin: bool = false,
 
     // -- gate SCAMIN with a live client-driven filter instead of per-value bucket
@@ -932,6 +931,8 @@ pub fn commonChartFilters(a: std.mem.Allocator, m: *const Settings, enabled_band
         try clauses.append(try b.arr(&.{ b.s("!="), try b.coalesce(try b.get("symbol_name"), b.s("")), b.s("INFORM01") }));
     if (!m.highlight_date_dependent)
         try clauses.append(try b.arr(&.{ b.s("!="), try b.coalesce(try b.get("symbol_name"), b.s("")), b.s("CHDATD01") }));
+    if (!m.data_quality)
+        try clauses.append(try b.arr(&.{ b.s("!="), try b.coalesce(try b.get("symbol_name"), b.s("")), b.s("LOWACC01") }));
     if (viewingDay(m, dates.dayOf(now_unix))) |day|
         try clauses.append(try dateFilter(b, try std.fmt.allocPrint(a, "{d:0>8}", .{day})));
     // The engine twin is resolve.metaObjectVisible.
