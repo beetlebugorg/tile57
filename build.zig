@@ -1374,6 +1374,35 @@ pub fn build(b: *std.Build) void {
         abi_run.setEnvironmentVariable("TILE57_QUIET", "1");
         test_step.dependOn(&abi_run.step);
     }
+    // A process whose first call opens a compositor. The other tests bake a
+    // chart first, and a bake fills the tables of the process. So the command
+    // line bakes the chart of this test, and the test has a process of its own.
+    {
+        const baked = b.addRunArtifact(bake);
+        baked.addArg("bake");
+        baked.addFileArg(b.path("bindings/go/testdata/US5MD1MC.000"));
+        baked.addArg("-o");
+        const charts = baked.addOutputDirectoryArg("compose-first");
+        const first_mod = b.createModule(.{
+            .root_source_file = b.path("src/compose_first_test.zig"),
+            .target = target,
+            .optimize = optimize,
+            .link_libc = true,
+        });
+        const first_c = b.addTranslateC(.{
+            .root_source_file = b.path("include/tile57.h"),
+            .target = target,
+            .optimize = optimize,
+        });
+        first_mod.addImport("c", first_c.createModule());
+        first_mod.linkLibrary(lib);
+        const first_run = b.addRunArtifact(b.addTest(.{ .root_module = first_mod }));
+        first_run.setEnvironmentVariable("TILE57_QUIET", "1");
+        first_run.setCwd(charts); // the test opens the tree of its folder
+        const first_step = b.step("compose-first-test", "Test a process whose first call opens a compositor");
+        first_step.dependOn(&first_run.step);
+        test_step.dependOn(&first_run.step);
+    }
     // The public Zig API as a Zig host calls it (src/api_test.zig).
     {
         const api_mod = b.createModule(.{
