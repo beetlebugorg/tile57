@@ -6,6 +6,10 @@ tracks the C ABI in [`include/tile57.h`](../../include/tile57.h) as that ABI evo
 a host imports it and works in **Go only**, never touching cgo, the header, or the
 Zig build.
 
+**Your first chart:** [Use the bindings](../../docs/docs/guides/bindings.md) goes
+from an empty folder to a picture, with the program in
+[`examples/first-chart`](examples/first-chart/main.go).
+
 ## Requirements
 
 - `CGO_ENABLED=1` and a C toolchain.
@@ -28,23 +32,22 @@ inside the module cache):
 ```go
 // go.mod
 require github.com/beetlebugorg/tile57/bindings/go v0.0.0
-replace github.com/beetlebugorg/tile57/bindings/go => /path/to/chartplotter-native/bindings/go
+replace github.com/beetlebugorg/tile57/bindings/go => /path/to/tile57/bindings/go
 ```
 
 ```go
 import tile57 "github.com/beetlebugorg/tile57/bindings/go"
 
-// Bake an ENC_ROOT: each cell becomes its own PMTiles under <out>/tiles/, plus
-// an ownership partition at <out>/partition.tpart.
+// Bake an ENC_ROOT: each chart becomes one archive, at its own path under /out.
 n, err := tile57.BakeTree("/enc/ENC_ROOT", "/out", 4, nil)
 
-// Open the compositor over the baked archives + partition, and serve tiles.
-src, _ := tile57.OpenCompose([]string{"/out/tiles/US5MD1MC.pmtiles"}, "/out/partition.tpart")
+// Open the compositor over each archive under /out, and get a tile.
+src, _ := tile57.OpenComposeTree("/out")
 defer src.Close()
 body, owned, _ := src.Tile(13, 2359, 3139) // owned=false, body=nil => open ocean
 
 // Or open one baked archive as a chart (bounds, scale, coverage, SCAMIN).
-chart, _ := tile57.Open("/out/tiles/US5MD1MC.pmtiles")
+chart, _ := tile57.Open("/out/US5MD1MC/US5MD1MC.pmtiles")
 defer chart.Close()
 info := chart.Info()     // zoom range, bounds, embedded 1:N scale
 scamin := chart.Scamin() // []uint32, ascending
@@ -66,9 +69,10 @@ report, _ := tile57.SourceReports("/enc/ENC_ROOT")
   (CATALOG.031 decode).
 - **Bake** — `BakeChart` (one chart → PMTiles bytes), `BakeTree` (an ENC_ROOT → per-chart
   archives), `BakeAssets` (portrayal assets in memory).
-- **Compose** — `OpenCompose` (paths; owns its charts) / `OpenComposeCharts`
-  (borrows yours); `ComposeSource.Serve` (a tile, with an ownership flag), `Meta`,
-  `SavePartition`, `Close`.
+- **Render** — `PNG`, `Query`, and `Surface`, on `Source` and on `ComposeSource`.
+- **Compose** — `OpenComposeTree` (a folder) / `OpenCompose` (paths), which own their
+  charts, and `OpenComposeCharts` (borrows yours); `ComposeSource.Tile` (a tile, with
+  an ownership flag), `Meta`, `Skipped`, `Close`.
 - **Style** — `ColortablesDefault`, `Style`, `BuildStyle`, `StyleDiff`,
   `MarinerDefaults`.
 

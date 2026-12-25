@@ -24,7 +24,10 @@ export function loadStored(defaults) {
   try {
     stored = JSON.parse(localStorage.getItem(KEY)) || {};
   } catch { /* first visit */ }
-  return { ...defaults, ...RECREATIONAL, ...stored };
+  // Only what this engine has: a name or a kind of value from an older page
+  // would be an error at each view.
+  const good = Object.entries(stored).filter(([k, v]) => Object.hasOwn(defaults, k) && typeof v === typeof defaults[k]);
+  return { ...defaults, ...RECREATIONAL, ...Object.fromEntries(good) };
 }
 export function saveStored(m) {
   try {

@@ -19,7 +19,7 @@ const registry = @import("rules_registry");
 /// A linear scan over comptime-constant tables — no global state — so it's safe to
 /// call concurrently from the parallel baker's worker threads, and each distinct
 /// module is only resolved once per Lua state (require caches it).
-export fn tg_embedded_lua(name_ptr: [*]const u8, name_len: usize, out_len: *usize) callconv(.c) ?[*]const u8 {
+fn tg_embedded_lua(name_ptr: [*]const u8, name_len: usize, out_len: *usize) callconv(.c) ?[*]const u8 {
     const name = name_ptr[0..name_len];
     for (registry.entries) |e| {
         if (std.mem.eql(u8, e.name, name)) {
@@ -31,6 +31,15 @@ export fn tg_embedded_lua(name_ptr: [*]const u8, name_len: usize, out_len: *usiz
 }
 
 /// Count of embedded rule modules (diagnostics / sanity checks).
-export fn tg_embedded_lua_count() callconv(.c) usize {
+fn tg_embedded_lua_count() callconv(.c) usize {
     return registry.entries.len;
+}
+
+// The C of the embedded Lua (lua_shim.c) calls these. They are hidden, so a
+// shared library exports only the API of include/tile57.h (tile57#94).
+comptime {
+    for ([_][]const u8{
+        "tg_embedded_lua",
+        "tg_embedded_lua_count",
+    }) |name| @export(&@field(@This(), name), .{ .name = name, .visibility = .hidden });
 }

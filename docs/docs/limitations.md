@@ -85,4 +85,4 @@ The open of an ENC_ROOT (`Chart.openPath` or `openChartsStreaming`) makes a smal
 
 - **The bake is the import step.** A bake of the full NOAA catalogue takes minutes, one time (`tile57 bake` or `tile57_bake_tree`). A bake of a region takes less time. A second run of `tile57_bake_tree` is incremental: only the charts with a changed source bake again. A second run of `tile57 bake` bakes each chart again.
 - **The scan of the index takes time.** A streaming open of the full catalogue reads the header of each chart one time. This takes a few seconds.
-- **The style sets the lowest zoom.** The `minzoom` of the vector source of the generated style is the lowest zoom of the bake (default 8). MapLibre asks for no tile below the `minzoom` of a source, so nothing draws below it.
+- **The style sets the lowest zoom.** The `minzoom` of the vector source of the generated style is the lowest zoom of the bake (`--minzoom`, default 9). MapLibre asks for no tile below the `minzoom` of a source, so nothing draws below it.
