@@ -368,11 +368,12 @@ fn androidLibcFile(b: *std.Build, ndk: []const u8, triple: []const u8, api: u32)
         \\include_dir={s}/usr/include
         \\sys_include_dir={s}/usr/include/{s}
         \\crt_dir={s}/usr/lib/{s}/{d}
+        \\cc_dir={s}/usr/lib/{s}/{d}
         \\msvc_lib_dir=
         \\kernel32_lib_dir=
-        \\gcc_dir=
+        \\darwin_sdk_dir=
         \\
-    , .{ sysroot, sysroot, triple, sysroot, triple, api });
+    , .{ sysroot, sysroot, triple, sysroot, triple, api, sysroot, triple, api });
     return b.addWriteFiles().add(b.fmt("android-libc-{s}.txt", .{triple}), content);
 }
 
