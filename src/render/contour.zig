@@ -44,21 +44,41 @@ pub const ContourSurface = struct {
         const d = depth orelse return;
         if (!(d.d1 < self.want and d.d2 > self.want)) return;
         if (self.drawn) |now| if (d.d2 <= now) return;
-        if (rings.len == 0 or !self.inView(rings[0])) return;
+        if (!self.inView(rings)) return;
         self.drawn = d.d2;
     }
 
-    /// If the box of a ring touches the view.
-    fn inView(self: *const ContourSurface, ring: []const rs.TilePoint) bool {
-        const inf = std.math.inf(f64);
-        var lo: [2]f64 = .{ inf, inf };
-        var hi: [2]f64 = .{ -inf, -inf };
-        for (ring) |p| for ([_]f64{ @floatFromInt(p.x), @floatFromInt(p.y) }, 0..) |v, i| {
-            lo[i] = @min(lo[i], v);
-            hi[i] = @max(hi[i], v);
+    /// If a part of an area is in the view. An edge in the view has the area on one of
+    /// its sides. With no edge there, the view is in the area or out of it as a whole.
+    fn inView(self: *const ContourSurface, rings: []const []const rs.TilePoint) bool {
+        const mid = [2]f64{ self.qx, self.qy };
+        var inside = false;
+        for (rings) |ring| for (ring, 0..) |p, i| {
+            const q = ring[(i + 1) % ring.len];
+            const a = [2]f64{ @as(f64, @floatFromInt(p.x)) - mid[0], @as(f64, @floatFromInt(p.y)) - mid[1] };
+            const b = [2]f64{ @as(f64, @floatFromInt(q.x)) - mid[0], @as(f64, @floatFromInt(q.y)) - mid[1] };
+            if (crosses(a, b, self.half)) return true;
+            if ((a[1] > 0) != (b[1] > 0) and a[0] + (b[0] - a[0]) * a[1] / (a[1] - b[1]) > 0) inside = !inside;
         };
-        for ([_]f64{ self.qx, self.qy }, 0..) |mid, i| if (hi[i] < mid - self.half[i] or lo[i] > mid + self.half[i]) return false;
-        return true;
+        return inside;
+    }
+
+    /// If a part of the line from `a` to `b` is in the box around 0 with these half sides.
+    fn crosses(a: [2]f64, b: [2]f64, half: [2]f64) bool {
+        var from: f64 = 0;
+        var to: f64 = 1;
+        for (a, b, half) |u, v, h| {
+            const d = v - u;
+            if (d == 0) {
+                if (@abs(u) >= h) return false;
+                continue;
+            }
+            const t0 = (-h - u) / d;
+            const t1 = (h - u) / d;
+            from = @max(from, @min(t0, t1));
+            to = @min(to, @max(t0, t1));
+        }
+        return from < to;
     }
 
     fn beginScene(_: *anyopaque, _: u8) rs.Error!void {}
@@ -96,5 +116,29 @@ test "the deep end of the area around the contour is the line of the chart" {
         try surf.fillArea("DEPMS", &.{&far}, .{ .d1 = 0, .d2 = 50 });
         try surf.fillArea("LANDA", &.{&box}, null);
         try std.testing.expectEqual(c.drawn, s.drawn);
+    }
+}
+
+test "an area counts only when a part of it is in the view" {
+    const R = []const rs.TilePoint;
+    const big: R = &.{ .{ .x = 0, .y = 0 }, .{ .x = 200, .y = 0 }, .{ .x = 200, .y = 200 }, .{ .x = 0, .y = 200 } };
+    const Case = struct { rings: []const R, seen: bool };
+    for ([_]Case{
+        // Its box is around the view, and it goes past a corner.
+        .{ .rings = &.{&.{ .{ .x = 0, .y = 0 }, .{ .x = 100, .y = 0 }, .{ .x = 0, .y = 100 } }}, .seen = false },
+        .{ .rings = &.{&.{ .{ .x = 0, .y = 0 }, .{ .x = 160, .y = 0 }, .{ .x = 0, .y = 160 } }}, .seen = true },
+        .{ .rings = &.{big}, .seen = true },
+        // The view is in a hole.
+        .{ .rings = &.{ big, &.{ .{ .x = 70, .y = 70 }, .{ .x = 90, .y = 70 }, .{ .x = 90, .y = 90 }, .{ .x = 70, .y = 90 } } }, .seen = false },
+        // The hole is in the view, or it ends in the view.
+        .{ .rings = &.{ big, &.{ .{ .x = 79, .y = 79 }, .{ .x = 81, .y = 79 }, .{ .x = 81, .y = 81 }, .{ .x = 79, .y = 81 } } }, .seen = true },
+        .{ .rings = &.{ big, &.{ .{ .x = 70, .y = 70 }, .{ .x = 81, .y = 70 }, .{ .x = 81, .y = 90 }, .{ .x = 70, .y = 90 } } }, .seen = true },
+        // It ends at the side of the view.
+        .{ .rings = &.{&.{ .{ .x = 0, .y = 0 }, .{ .x = 78, .y = 0 }, .{ .x = 78, .y = 200 }, .{ .x = 0, .y = 200 } }}, .seen = false },
+        .{ .rings = &.{}, .seen = false },
+    }) |c| {
+        var s: ContourSurface = .{ .want = 5, .half = .{ 2, 2 }, .qx = 80, .qy = 80 };
+        try s.asSurface().fillArea("DEPMS", c.rings, .{ .d1 = 3, .d2 = 10 });
+        try std.testing.expectEqual(c.seen, s.drawn != null);
     }
 }
