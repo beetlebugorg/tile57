@@ -64,7 +64,7 @@ fn hasObstruction(c: *Chart, n: u32) !bool {
     picked_n = 0;
     const at = tc.obstruction(n);
     const cb: tile57.render.query.QueryCb = .{ .ctx = null, .feature = &onPick };
-    try c.queryPoint(at.lon, at.lat, 15, &cb);
+    try c.queryPoint(at.lon, at.lat, 15, null, &cb);
     for (picked[0..picked_n]) |s| {
         const name = std.mem.sliceTo(&s, 0);
         if (std.mem.eql(u8, name, "OBSTRN") or std.mem.eql(u8, name, "Obstruction")) return true;

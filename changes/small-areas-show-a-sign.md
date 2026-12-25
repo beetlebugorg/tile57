@@ -1,0 +1,2 @@
+<!-- area: Charts -->
+- **A small area shows the sign of its pattern.** The signs of a pattern stand up to 40 mm apart, so a small or thin area, such as sand waves or a marsh, could lie between them and show none, or a cut one. Such an area has whole signs of its own now, 0.7 to 1.4 times as far apart (S-52 PresLib 8.5.4). A tap in the area still names it, and the signs of a small foul area stay under the depth numbers. Bake your charts again to get them: an archive grows by less than 1 %.

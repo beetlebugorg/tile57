@@ -121,6 +121,32 @@ pub const Names = struct {
         return self.keys.contains(k);
     }
 
+    /// One line for the log that says which named files are not in `files`, such
+    /// as "2 of 9 texts and pictures: PIER.TIF, US348MDE.TXT". It names the first
+    /// four. Null when each file is there. The caller owns the bytes.
+    pub fn missing(self: *const Names, alloc: std.mem.Allocator, files: []const File) !?[]u8 {
+        var arena = std.heap.ArenaAllocator.init(alloc);
+        defer arena.deinit();
+        const a = arena.allocator();
+        var there: std.StringHashMapUnmanaged(void) = .empty;
+        for (files) |f| try there.put(a, try key(a, f.name), {});
+        var gone = std.ArrayList([]const u8).empty;
+        var it = self.keys.keyIterator();
+        while (it.next()) |k| {
+            if (!there.contains(k.*)) try gone.append(a, k.*);
+        }
+        if (gone.items.len == 0) return null;
+        std.mem.sort([]const u8, gone.items, {}, struct {
+            fn less(_: void, x: []const u8, y: []const u8) bool {
+                return std.mem.lessThan(u8, x, y);
+            }
+        }.less);
+        const shown = gone.items[0..@min(gone.items.len, 4)];
+        return try std.fmt.allocPrint(alloc, "{d} of {d} texts and pictures: {s}{s}", .{
+            gone.items.len, self.keys.count(), try std.mem.join(a, ", ", shown), if (shown.len < gone.items.len) ", ..." else "",
+        });
+    }
+
     pub fn deinit(self: *Names, alloc: std.mem.Allocator) void {
         var it = self.keys.keyIterator();
         while (it.next()) |k| alloc.free(k.*);
@@ -337,6 +363,27 @@ fn shallowJson(bytes: []const u8, limit: usize) bool {
         }
     }
     return true;
+}
+
+test "Names says which named files are missing, in one line" {
+    const a = std.testing.allocator;
+    var names = Names{};
+    defer names.deinit(a);
+    for ([_][]const u8{ "F.TXT", "A.TXT", "D.TIF", "B.TXT", "E.TXT", "C.JPG" }) |v| try names.add(a, v);
+    const all = [_]File{
+        .{ .owner = "X", .name = "ENC_ROOT/X/a.txt", .bytes = "" }, .{ .owner = "X", .name = "B.TXT", .bytes = "" },
+        .{ .owner = "X", .name = "C.JPG", .bytes = "" },            .{ .owner = "X", .name = "D.TIF", .bytes = "" },
+        .{ .owner = "X", .name = "E.TXT", .bytes = "" },            .{ .owner = "X", .name = "F.TXT", .bytes = "" },
+    };
+    try std.testing.expectEqual(null, try names.missing(a, &all));
+    for ([_]struct { []const File, []const u8 }{
+        .{ all[0..4], "2 of 6 texts and pictures: E.TXT, F.TXT" },
+        .{ all[0..0], "6 of 6 texts and pictures: A.TXT, B.TXT, C.JPG, D.TIF, ..." },
+    }) |c| {
+        const line = (try names.missing(a, c[0])).?;
+        defer a.free(line);
+        try std.testing.expectEqualStrings(c[1], line);
+    }
 }
 
 test "Names has the files that a value names, and no other value" {

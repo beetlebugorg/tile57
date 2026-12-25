@@ -68,15 +68,17 @@ static void on_feature(void *ctx, const char *cls, size_t cls_len,
 }
 
 tile57_query_cb cb = { .ctx = NULL, .feature = on_feature };
-tile57_compose_query(c, -76.4725278, 38.9471111, 16, &cb, &err);
+tile57_compose_query(c, -76.4725278, 38.9471111, 16, NULL, &cb, &err);
 ```
 
-On the sample chart, at the buoy Lake Ogleton Buoy 7, the query gives nine features. Two of them:
+On the sample chart, at the buoy Lake Ogleton Buoy 7, this query gives nine features. Two of them:
 
 ```text
 DEPARE in US5MD1MC: {"DRVAL1":"0","DRVAL2":"1.8"}
 BOYLAT in US5MD1MC: {"BOYSHP":"2","CATLAM":"1","COLOUR":"4","OBJNAM":"Lake Ogleton Buoy 7",...}
 ```
+
+Pass the `tile57_mariner` of the view in place of `NULL`, and the query gives only what the view shows: no feature that a setting hides, and no feature outside its dates.
 
 `tile57_s57_report` turns one result into the rows of a pick report, with the names of the attributes and their values in words.
 

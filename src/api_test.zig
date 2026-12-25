@@ -421,7 +421,7 @@ test "enc.Builder writes a cell that bakes, and the archive holds its features" 
     defer chart.deinit();
     const cb: tile57.render.query.QueryCb = .{ .ctx = null, .feature = &QueryClasses.onFeature };
     QueryClasses.n = 0;
-    try chart.queryPoint(-76.48, 38.97, 15, &cb);
+    try chart.queryPoint(-76.48, 38.97, 15, null, &cb);
     try testing.expect(QueryClasses.has("LIGHTS"));
     try testing.expect(QueryClasses.has("DEPARE"));
     // The same place has water around it, and a point outside the cell has none.
@@ -433,8 +433,58 @@ test "enc.Builder writes a cell that bakes, and the archive holds its features" 
     try testing.expectError(error.InvalidView, chart.waterAround(-76.48, 38.97, 15, std.math.nan(f64), 0, &far));
     // The control: a point outside the cell has no feature.
     QueryClasses.n = 0;
-    try chart.queryPoint(-70.0, 30.0, 15, &cb);
+    try chart.queryPoint(-70.0, 30.0, 15, null, &cb);
     try testing.expect(!QueryClasses.has("LIGHTS"));
+}
+
+// S-52 PresLib 10.8, rule 7: a pick reports only what the display shows.
+test "a pick with the settings of the view names only what the view shows" {
+    tile57.portray.setQuiet(true);
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try std.fs.path.join(a, &.{ try tmpPath(a, &tmp), "TS5PICK0.000" });
+    try std.Io.Dir.cwd().writeFile(testIo(), .{ .sub_path = path, .data = try (try tile57.enc.Description.parse(a,
+        \\{"description":1,"name":"TS5PICK0","scale":12000,"features":[
+        \\{"id":"c1","class":"M_COVR","prim":"area","geometry":[[[-76.5,38.9],[-76.4,38.9],[-76.4,39.0],[-76.5,39.0],[-76.5,38.9]]],"attrs":{"CATCOV":"1"}},
+        \\{"id":"d1","class":"DEPARE","prim":"area","geometry":[[[-76.5,38.9],[-76.4,38.9],[-76.4,39.0],[-76.5,39.0],[-76.5,38.9]]],"attrs":{"DRVAL1":"5","DRVAL2":"10"}},
+        \\{"id":"n1","class":"M_NPUB","prim":"area","geometry":[[[-76.5,38.9],[-76.4,38.9],[-76.4,39.0],[-76.5,39.0],[-76.5,38.9]]],"attrs":{"INFORM":"A note"}},
+        \\{"id":"b1","class":"BOYLAT","prim":"point","geometry":[[-76.48,38.97]],"attrs":{"BOYSHP":"2","CATLAM":"1","COLOUR":"4","OBJNAM":"Seven","PERSTA":"--0301","PEREND":"--1201"}},
+        \\{"id":"s1","class":"SBDARE","prim":"point","geometry":[[-76.46,38.97]],"attrs":{"NATSUR":"4"}}]}
+    , null)).write(a, null) });
+    const pm = (try tile57.bake.chartBytes(path, null)) orelse return error.NoArchive;
+    defer tile57.freeBytes(pm);
+    const chart = try tile57.Chart.openBytes(pm, .pmtiles, null);
+    defer chart.deinit();
+    const cb: tile57.render.query.QueryCb = .{ .ctx = null, .feature = &QueryClasses.onFeature };
+    const Settings = tile57.render.resolve.Settings;
+    const buoy = -76.48;
+    const seabed = -76.46;
+    const summer: Settings = .{ .date_view = "20260715" };
+    for ([_]struct { lon: f64, m: ?Settings, class: []const u8, there: bool }{
+        .{ .lon = buoy, .m = null, .class = "BOYLAT", .there = true },
+        .{ .lon = buoy, .m = summer, .class = "BOYLAT", .there = true },
+        .{ .lon = buoy, .m = .{ .date_view = "20260115" }, .class = "BOYLAT", .there = false },
+        // With its name off, the buoy itself still shows.
+        .{ .lon = buoy, .m = .{ .text_names = false }, .class = "BOYLAT", .there = true },
+        .{ .lon = buoy, .m = .{ .display_standard = false }, .class = "BOYLAT", .there = false },
+        // The area has no line and no sign, and its color shows.
+        .{ .lon = buoy, .m = .{ .display_standard = false }, .class = "DEPARE", .there = true },
+        .{ .lon = seabed, .m = null, .class = "SBDARE", .there = true },
+        .{ .lon = seabed, .m = .{ .display_other = true }, .class = "SBDARE", .there = true },
+        .{ .lon = seabed, .m = .{ .display_other = false }, .class = "SBDARE", .there = false },
+        // The note of an area answers, also with the limits of such areas off.
+        .{ .lon = seabed, .m = .{ .display_other = true }, .class = "M_NPUB", .there = true },
+    }, 0..) |row, i| {
+        QueryClasses.n = 0;
+        try chart.queryPoint(row.lon, 38.97, 15, if (row.m) |*m| m else null, &cb);
+        testing.expectEqual(row.there, QueryClasses.has(row.class)) catch |e| {
+            std.debug.print("row {d}: {s}\n", .{ i, row.class });
+            return e;
+        };
+    }
 }
 
 test "a pick far from a light with sectors does not name it" {
@@ -472,11 +522,11 @@ test "a pick far from a light with sectors does not name it" {
     defer chart.deinit();
     const cb: tile57.render.query.QueryCb = .{ .ctx = null, .feature = &QueryClasses.onFeature };
     QueryClasses.n = 0;
-    try chart.queryPoint(-76.48, 38.97, 15, &cb);
+    try chart.queryPoint(-76.48, 38.97, 15, null, &cb);
     try testing.expect(QueryClasses.has("LIGHTS"));
     // On the long leg, 1 km from the light
     QueryClasses.n = 0;
-    try chart.queryPoint(-76.48, 38.961, 15, &cb);
+    try chart.queryPoint(-76.48, 38.961, 15, null, &cb);
     try testing.expect(QueryClasses.has("DEPARE"));
     try testing.expect(!QueryClasses.has("LIGHTS"));
 }
@@ -1284,7 +1334,7 @@ test "a picture and a query hide an object at the scale of its latitude (#136)" 
             const zoom = tile57.style.scaminDisplayZoom(c.denom, lat) + 1;
             QueryClasses.n = 0;
             const cb = tile57.render.query.QueryCb{ .ctx = null, .feature = QueryClasses.onFeature };
-            try chart.queryPoint(10.005, lat, zoom, &cb);
+            try chart.queryPoint(10.005, lat, zoom, null, &cb);
             try testing.expectEqual(@as(usize, @intFromBool(c.shows)), QueryClasses.n);
 
             const live = try chart.renderView(10.005, lat, zoom, 64, 64, .day, &.{}, .png, null);
@@ -1330,6 +1380,204 @@ const SignBox = struct {
     fn pattern(_: ?*anyopaque, _: *const cb.CRings, _: u32, _: u32, _: [*]const u8) callconv(.c) void {}
     fn glyphs(_: ?*anyopaque, _: *const cb.CRings, _: cb.CColor, _: cb.CColor, _: f32) callconv(.c) void {}
 };
+
+// S-52 PresLib 8.5.4: the start of a pattern is a place of the chart, so a pan
+// moves the pattern with the coast. A pattern that starts at the corner of the
+// picture stays at the same pixels, and the chart slides below it.
+test "a pattern moves with the chart in a pan" {
+    tile57.portray.setQuiet(true);
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const io = testIo();
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try std.fs.path.join(a, &.{ try tmpPath(a, &tmp), "TS5WAVES.000" });
+    // Sand waves with a corner in the view, so that the picture has a coast of
+    // its own to compare the pattern with.
+    const json =
+        \\{"description":1,"name":"TS5WAVES","scale":20000,"features":[
+        \\{"id":"c1","class":"M_COVR","prim":"area","geometry":[[[61.3,-32.7],[61.5,-32.7],[61.5,-32.5],[61.3,-32.5],[61.3,-32.7]]],"attrs":{"CATCOV":"1"}},
+        \\{"id":"d1","class":"DEPARE","prim":"area","geometry":[[[61.3,-32.7],[61.5,-32.7],[61.5,-32.5],[61.3,-32.5],[61.3,-32.7]]],"attrs":{"DRVAL1":"10","DRVAL2":"20"}},
+        \\{"id":"w1","class":"SNDWAV","prim":"area","geometry":[[[61.4,-32.6],[61.45,-32.6],[61.45,-32.55],[61.4,-32.55],[61.4,-32.6]]],"attrs":{}}]}
+    ;
+    try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = path, .data = try (try tile57.enc.Description.parse(a, json, null)).write(a, null) });
+    const pm = (try tile57.bake.chartBytes(path, null)) orelse return error.NoArchive;
+    defer tile57.freeBytes(pm);
+    const chart = try tile57.Chart.openBytes(pm, .pmtiles, null);
+    defer chart.deinit();
+    const settings: tile57.render.resolve.Settings = .{ .display_other = true };
+    const size = 600;
+    const Shot = struct {
+        /// The picture at `zoom`, its center (`dx`, `dy`) px from the corner of the area.
+        fn of(alloc: std.mem.Allocator, c: anytype, s: *const tile57.render.resolve.Settings, zoom: f64, dx: f64, dy: f64) ![]const u8 {
+            const world = tile57.tile.lonLatToWorld(61.4, -32.55);
+            const px = 256 * @exp2(zoom);
+            const lon = (world[0] + dx / px) * 360 - 180;
+            const lat = std.math.radiansToDegrees(std.math.atan(std.math.sinh(std.math.pi * (1 - 2 * (world[1] + dy / px)))));
+            const out = try c.renderView(lon, lat, zoom, size, size, .day, s, .ppm, null);
+            defer tile57.freeBytes(out);
+            return alloc.dupe(u8, out[out.len - size * size * 3 ..]);
+        }
+        /// The px of `x`, `y` in the picture.
+        fn at(p: []const u8, x: usize, y: usize) [3]u8 {
+            return p[(y * size + x) * 3 ..][0..3].*;
+        }
+    };
+    // Past the deepest tiles, and between two zooms, as well.
+    for ([_]f64{ 13, 14.4, 17 }) |zoom| {
+        const first = try Shot.of(a, chart, &settings, zoom, 200, 180);
+        const second = try Shot.of(a, chart, &settings, zoom, 207, 193);
+        // Each px of the second picture is one of the first, 7 px to the right and
+        // 13 px down. The line of the area can round to another shade.
+        var other: usize = 0;
+        var marks: usize = 0;
+        for (150..size - 20) |y| for (150..size - 20) |x| {
+            const p = Shot.at(first, x + 7, y + 13);
+            if (!std.meta.eql(p, Shot.at(second, x, y))) other += 1;
+            if (!std.meta.eql(p, Shot.at(first, 400, 400))) marks += 1;
+        };
+        testing.expect(other == 0 and marks > 100) catch |e| {
+            std.debug.print("zoom {d}: {d} px differ, {d} px of marks\n", .{ zoom, other, marks });
+            return e;
+        };
+    }
+}
+
+// S-52 PresLib 8.5.4: a small area shows a sign of its pattern. The signs of sand
+// waves stand 32 mm by 22 mm apart, so an area of 60 px by 24 px has room for one
+// sign, and the pattern shows none in most places.
+test "a small area shows a whole sign of its pattern in each place" {
+    tile57.portray.setQuiet(true);
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const io = testIo();
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try std.fs.path.join(a, &.{ try tmpPath(a, &tmp), "TS5SMALL.000" });
+    const zoom = 14;
+    const px = 256 * @exp2(@as(f64, zoom));
+    const corner = tile57.tile.lonLatToWorld(61.4, -32.55);
+    const Area = struct { x: f64, y: f64, w: f64, h: f64 };
+    var areas: [12]Area = undefined;
+    for (&areas, 0..) |*area, i| {
+        const n: f64 = @floatFromInt(i);
+        area.* = .{ .x = 30 + @mod(n, 4) * 137, .y = 30 + @floor(n / 4) * 101, .w = 60, .h = 24 };
+    }
+    var json: std.ArrayList(u8) = .empty;
+    try json.appendSlice(a,
+        \\{"description":1,"name":"TS5SMALL","scale":20000,"features":[
+        \\{"id":"c1","class":"M_COVR","prim":"area","geometry":[[[61.3,-32.7],[61.5,-32.7],[61.5,-32.5],[61.3,-32.5],[61.3,-32.7]]],"attrs":{"CATCOV":"1"}},
+        \\{"id":"d1","class":"DEPARE","prim":"area","geometry":[[[61.3,-32.7],[61.5,-32.7],[61.5,-32.5],[61.3,-32.5],[61.3,-32.7]]],"attrs":{"DRVAL1":"10","DRVAL2":"20"}}
+    );
+    const Place = struct {
+        /// The longitude and the latitude `x`, `y` px from the corner.
+        fn of(c: [2]f64, x: f64, y: f64) [2]f64 {
+            return .{ (c[0] + x / px) * 360 - 180, std.math.radiansToDegrees(std.math.atan(std.math.sinh(std.math.pi * (1 - 2 * (c[1] + y / px))))) };
+        }
+    };
+    for (areas, 0..) |r, i| {
+        const p = Place.of(corner, r.x, r.y);
+        const q = Place.of(corner, r.x + r.w, r.y + r.h);
+        try json.print(a, ",{{\"id\":\"w{d}\",\"class\":\"SNDWAV\",\"prim\":\"area\",\"geometry\":[[[{d},{d}],[{d},{d}],[{d},{d}],[{d},{d}],[{d},{d}]]],\"attrs\":{{}}}}", .{ i, p[0], q[1], q[0], q[1], q[0], p[1], p[0], p[1], p[0], q[1] });
+    }
+    try json.appendSlice(a, "]}");
+    try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = path, .data = try (try tile57.enc.Description.parse(a, json.items, null)).write(a, null) });
+    const pm = (try tile57.bake.chartBytes(path, null)) orelse return error.NoArchive;
+    defer tile57.freeBytes(pm);
+    const chart = try tile57.Chart.openBytes(pm, .pmtiles, null);
+    defer chart.deinit();
+    const settings: tile57.render.resolve.Settings = .{ .display_other = true };
+    const size = 600;
+    const at = Place.of(corner, size / 2, size / 2);
+    const out = try chart.renderView(at[0], at[1], zoom, size, size, .day, &settings, .ppm, null);
+    defer tile57.freeBytes(out);
+    const picture = out[out.len - size * size * 3 ..];
+    var least: usize = std.math.maxInt(usize);
+    var most: usize = 0;
+    for (areas) |r| {
+        // Inside the line of the area.
+        var marks: usize = 0;
+        const x0: usize = @intFromFloat(r.x + 4);
+        const y0: usize = @intFromFloat(r.y + 4);
+        const water = picture[(y0 * size + x0) * 3 ..][0..3];
+        for (y0..y0 + 16) |y| for (x0..x0 + 52) |x| {
+            if (!std.mem.eql(u8, picture[(y * size + x) * 3 ..][0..3], water)) marks += 1;
+        };
+        least = @min(least, marks);
+        most = @max(most, marks);
+        // A tap beside the sign names the area too, and one time only.
+        for ([_][2]f64{ .{ 3, 3 }, .{ r.w / 2, r.h / 2 } }) |d| {
+            const p = Place.of(corner, r.x + d[0], r.y + d[1]);
+            var waves: usize = 0;
+            for (try chart.queryFeaturesWith(a, p[0], p[1], zoom, .{})) |hit| {
+                if (std.mem.eql(u8, hit.class, "SNDWAV")) waves += 1;
+            }
+            try testing.expectEqual(1, waves);
+        }
+    }
+    // One sign in each area. Its edges take other shades on another px.
+    testing.expect(least > 40 and most < 2 * least) catch |e| {
+        std.debug.print("the areas have {d} to {d} px of marks\n", .{ least, most });
+        return e;
+    };
+}
+
+// S-101 draws the pattern of an obstruction (12) under the depth numbers (18), and
+// the one sign of a danger is above them (19). A sign of the pattern in a small foul
+// area is a part of the area, so it never covers a depth number.
+test "the signs of a small foul area stay under the depth numbers" {
+    tile57.portray.setQuiet(true);
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const io = testIo();
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try std.fs.path.join(a, &.{ try tmpPath(a, &tmp), "TS5FOUL0.000" });
+    try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = path, .data = try (try tile57.enc.Description.parse(a,
+        \\{"description":1,"name":"TS5FOUL0","scale":20000,"features":[
+        \\{"id":"c1","class":"M_COVR","prim":"area","geometry":[[[61.3,-32.7],[61.5,-32.7],[61.5,-32.5],[61.3,-32.5],[61.3,-32.7]]],"attrs":{"CATCOV":"1"}},
+        \\{"id":"d1","class":"DEPARE","prim":"area","geometry":[[[61.3,-32.7],[61.5,-32.7],[61.5,-32.5],[61.3,-32.5],[61.3,-32.7]]],"attrs":{"DRVAL1":"10","DRVAL2":"20"}},
+        \\{"id":"f1","class":"OBSTRN","prim":"area","geometry":[[[61.4,-32.6],[61.403,-32.6],[61.403,-32.598],[61.4,-32.598],[61.4,-32.6]]],"attrs":{"CATOBS":"6","WATLEV":"3"}},
+        \\{"id":"o1","class":"OBSTRN","prim":"point","geometry":[[61.41,-32.6]],"attrs":{"CATOBS":"1","WATLEV":"3","VALSOU":"4"}}]}
+    , null)).write(a, null) });
+    const pm = (try tile57.bake.chartBytes(path, null)) orelse return error.NoArchive;
+    defer tile57.freeBytes(pm);
+    var r = try tile57.pmtiles.Reader.init(a, pm);
+    var signs: usize = 0;
+    var dangers: usize = 0;
+    _ = try r.getCompressed(0, 0, 0); // reads the root directory
+    for (r.root) |entry| {
+        if (entry.run_length == 0) continue;
+        const at = tile57.pmtiles.tileIdToZxy(entry.tile_id).?;
+        const bytes = (try r.getTile(a, at.z, at.x, at.y)) orelse continue;
+        for (try tile57.mlt.decode(a, bytes)) |layer| {
+            if (!std.mem.startsWith(u8, layer.name, "point_symbols")) continue;
+            for (layer.features) |f| {
+                var name: []const u8 = "";
+                var class: []const u8 = "";
+                var rank: i64 = -1;
+                for (f.properties) |p| {
+                    if (std.mem.eql(u8, p.key, "symbol_name")) name = p.value.string;
+                    if (std.mem.eql(u8, p.key, "class")) class = p.value.string;
+                    if (std.mem.eql(u8, p.key, "ep")) rank = p.value.int;
+                }
+                if (!std.mem.eql(u8, class, "OBSTRN")) continue;
+                if (std.mem.eql(u8, name, "FOULAR01P")) {
+                    signs += 1;
+                    // 12, and 17 where the area counts as a danger. A number has 18.
+                    try testing.expect(rank == 12 or rank == 17);
+                } else {
+                    dangers += 1;
+                    try testing.expectEqual(19, rank);
+                }
+            }
+        }
+    }
+    try testing.expect(signs > 0 and dangers > 0);
+}
 
 // The finished place, not the instruction. The drawing of a sign is beside its
 // pivot by the offset of its file, so that some signs at one place do not cover
@@ -1436,7 +1684,7 @@ test "a buoy of two charts stays in the picture where the finer chart takes over
             errdefer std.debug.print("at {d}, zoom {d}, 1:{d}\n", .{ lat, zoom, tile57.style.displayDenom(zoom - 1, lat) });
             QueryClasses.n = 0;
             const cb = tile57.render.query.QueryCb{ .ctx = null, .feature = QueryClasses.onFeature };
-            try tile57.compose.queryPoint(src, 10.005, lat, zoom, &cb);
+            try tile57.compose.queryPoint(src, 10.005, lat, zoom, null, &cb);
             try testing.expect(QueryClasses.has("BOYSPP"));
             // The picture has the buoy, so it is the one with no limits.
             const live = try tile57.compose.renderView(src, 10.005, lat, zoom, 64, 64, .day, &.{}, .png, null);
@@ -1448,7 +1696,7 @@ test "a buoy of two charts stays in the picture where the finer chart takes over
         // The control: just before the limit of the coast chart there is no buoy.
         QueryClasses.n = 0;
         const cb = tile57.render.query.QueryCb{ .ctx = null, .feature = QueryClasses.onFeature };
-        try tile57.compose.queryPoint(src, 10.005, lat, first - 0.01, &cb);
+        try tile57.compose.queryPoint(src, 10.005, lat, first - 0.01, null, &cb);
         try testing.expect(!QueryClasses.has("BOYSPP"));
     }
 }

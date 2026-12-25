@@ -716,8 +716,16 @@ fn writeAuxFromZip(io: std.Io, arc: *const zipsrc.Archive, idx: usize, out_path:
         const bytes = arc.readAlloc(a, io, si, auxfiles.max_file_bytes) catch continue;
         files.append(a, .{ .owner = stem, .name = name, .bytes = bytes }) catch continue;
     }
+    noteMissing(a, stem, names, files.items);
     _ = auxfiles.writeDir(io, a, dst, files.items) catch |err|
         std.debug.print("AUX LOST {s}: write FAILED ({s})\n", .{ dst, @errorName(err) });
+}
+
+/// Names the texts and pictures that the chart names and that are not beside it. A
+/// host then has no text for the caution that points at one.
+fn noteMissing(a: std.mem.Allocator, chart: []const u8, names: *const auxfiles.Names, files: []const auxfiles.File) void {
+    const line = (names.missing(a, files) catch return) orelse return;
+    note("FILES MISSING {s}: {s}\n", .{ chart, line });
 }
 
 /// The same, for a cell read from a directory. The directory can be any folder
@@ -743,6 +751,7 @@ fn writeAuxFromDir(io: std.Io, cell_path: []const u8, out_path: []const u8, name
         const bytes = dir.readFileAlloc(io, name, a, .limited(auxfiles.max_file_bytes)) catch continue;
         files.append(a, .{ .owner = stem, .name = name, .bytes = bytes }) catch continue;
     }
+    noteMissing(a, stem, names, files.items);
     _ = auxfiles.writeDir(io, a, dst, files.items) catch |err|
         std.debug.print("AUX LOST {s}: write FAILED ({s})\n", .{ dst, @errorName(err) });
 }
@@ -1442,10 +1451,7 @@ fn viewSymbolStore(a: std.mem.Allocator, palette: render.resolve.PaletteId) !*sp
     for (embedded_assets.areafills, 0..) |e, i| fill_srcs[i] = .{ .id = e.name, .xml = e.bytes };
     const store = try sprite.CatalogStore.init(a, sym_srcs, fill_srcs, css_data);
 
-    var ls_srcs = std.ArrayList(style.LineStyleSrc).empty;
-    defer ls_srcs.deinit(gpa);
-    for (embedded_assets.linestyles) |e| ls_srcs.append(gpa, .{ .id = e.name, .xml = e.bytes }) catch {};
-    scene.linestyle.registerLinestylesXml(gpa, ls_srcs.items);
+    registerLinestyles();
     return store;
 }
 
@@ -1761,6 +1767,7 @@ pub fn renderComposeView(src: *compose_mod.ComposeSource, lon: f64, lat: f64, zo
     const level = Chart.ViewLevel.of(zoom, src.loop_max);
     ps.setStretch(level.stretch);
     var vt = scene.ViewTiles.initAt(lon, lat, level.z, w, h, pt * level.stretch);
+    ps.world_origin = vt.worldOrigin();
     const surf = ps.asSurface();
     try surf.beginScene(vt.z);
     while (vt.next()) |t| {
@@ -2233,7 +2240,7 @@ pub fn composeWaterAround(src: *compose_mod.ComposeSource, lon: f64, lat: f64, z
 /// whole composed set — seams included): replay the composed tile covering
 /// (lon,lat) at the view zoom through a QuerySurface and report each feature the
 /// point falls in via `cb`.
-pub fn composeQueryPoint(src: *compose_mod.ComposeSource, lon: f64, lat: f64, zoom: f64, cb: *const render.query.QueryCb) !void {
+pub fn composeQueryPoint(src: *compose_mod.ComposeSource, lon: f64, lat: f64, zoom: f64, settings: ?*const render.resolve.Settings, cb: *const render.query.QueryCb) !void {
     try tile.checkView(lon, lat, zoom, 1, 1);
     var arena = std.heap.ArenaAllocator.init(gpa);
     defer arena.deinit();
@@ -2260,6 +2267,7 @@ pub fn composeQueryPoint(src: *compose_mod.ComposeSource, lon: f64, lat: f64, zo
         .qy = @floatFromInt(local.y),
         .radius = PICK_RADIUS_PX * upp, // whatever the tile is stretched to
         .scale = .at(zoom, lat),
+        .settings = settings,
         .cb = &inner_cb,
         .store = if (store) |st| st.asStore() else null,
         .units_per_px = upp,
@@ -2267,7 +2275,7 @@ pub fn composeQueryPoint(src: *compose_mod.ComposeSource, lon: f64, lat: f64, zo
     const surf = qs.asSurface();
     try surf.beginScene(z);
     var slots: [4]Chart.QueryTile = undefined;
-    composeReplay(src, a, z, Chart.pickQueryTiles(@floatFromInt(local.x), @floatFromInt(local.y), tx, ty, z, Chart.pickReach(upp), &slots), surf, &qs);
+    composeReplay(src, a, z, Chart.pickQueryTiles(@floatFromInt(local.x), @floatFromInt(local.y), tx, ty, z, Chart.pickReach(upp * @max(1, qs.size())), &slots), surf, &qs);
     _ = surf.endScene(a) catch {};
 }
 
@@ -2306,13 +2314,25 @@ pub fn warmup() void {
     registerLinestyles();
 }
 
-/// Register the complex line styles of the embedded catalogue. The second call
-/// and each later one change nothing.
+/// Register the complex line styles and the patterns of the embedded catalogue.
+/// The second call and each later one change nothing.
 pub fn registerLinestyles() void {
     var ls_srcs = std.ArrayList(style.LineStyleSrc).empty;
     defer ls_srcs.deinit(gpa);
     for (embedded_assets.linestyles) |e| ls_srcs.append(gpa, .{ .id = e.name, .xml = e.bytes }) catch {};
     scene.linestyle.registerLinestylesXml(gpa, ls_srcs.items);
+    registerPatterns();
+}
+
+/// The grid of each pattern and the drawing of its sign, in px.
+fn registerPatterns() void {
+    if (scene.areasigns.count() > 0) return;
+    for (embedded_assets.areafills) |fill| {
+        const symbol = scene.areasigns.symbolOf(fill.bytes) orelse continue;
+        for (embedded_assets.symbols) |s| {
+            if (std.mem.eql(u8, s.name, symbol)) scene.areasigns.registerXml(gpa, fill.name, fill.bytes, s.bytes);
+        }
+    }
 }
 
 // Parallel open worker: peek each cell's band + bbox and copy its bytes.
@@ -3111,6 +3131,7 @@ pub const Chart = struct {
                 const level = ViewLevel.of(zoom, rd.header.max_zoom);
                 ps.setStretch(level.stretch);
                 var vt = scene.ViewTiles.initAt(lon, lat, level.z, w, h, pt * level.stretch);
+                ps.world_origin = vt.worldOrigin();
                 const surf = ps.asSurface();
                 try surf.beginScene(vt.z);
                 while (vt.next()) |t| {
@@ -3506,14 +3527,14 @@ pub const Chart = struct {
     /// Cursor object-query: replay the finest tile covering (lon,lat) through a
     /// QuerySurface and report each feature the point falls in (class + S-57
     /// attribute JSON + source cell) via `cb`. Used for the S-52 §10.8 pick.
-    pub fn queryPoint(self: *Chart, lon: f64, lat: f64, zoom: f64, cb: *const render.query.QueryCb) !void {
+    pub fn queryPoint(self: *Chart, lon: f64, lat: f64, zoom: f64, settings: ?*const render.resolve.Settings, cb: *const render.query.QueryCb) !void {
         try tile.checkView(lon, lat, zoom, 1, 1);
         var arena = std.heap.ArenaAllocator.init(gpa);
         defer arena.deinit();
         const a = arena.allocator();
         var dedupe = PickDedupe{ .inner = cb, .alloc = a };
         const inner_cb = dedupe.cb();
-        var qs = render.query.QuerySurface{ .qx = 0, .qy = 0, .radius = 0, .scale = .at(zoom, lat), .cb = &inner_cb };
+        var qs = render.query.QuerySurface{ .qx = 0, .qy = 0, .radius = 0, .scale = .at(zoom, lat), .settings = settings, .cb = &inner_cb };
         try self.replayPick(a, lon, lat, zoom, .{}, &qs);
     }
 
@@ -3684,7 +3705,7 @@ pub const Chart = struct {
         const surf = qs.asSurface();
         try surf.beginScene(z);
         var slots: [4]QueryTile = undefined;
-        self.replayTiles(a, z, pickQueryTiles(@floatFromInt(local.x), @floatFromInt(local.y), tx, ty, z, pickReach(upp), &slots), opts, surf, qs);
+        self.replayTiles(a, z, pickQueryTiles(@floatFromInt(local.x), @floatFromInt(local.y), tx, ty, z, pickReach(upp * @max(1, qs.size())), &slots), opts, surf, qs);
         _ = surf.endScene(a) catch {};
     }
 
@@ -4057,10 +4078,7 @@ pub fn renderFeature(
     defer store.deinit();
 
     // Complex-linestyle table (idempotent), same as renderView.
-    var ls_srcs = std.ArrayList(@import("style").LineStyleSrc).empty;
-    defer ls_srcs.deinit(gpa);
-    for (embedded_assets.linestyles) |e| ls_srcs.append(gpa, .{ .id = e.name, .xml = e.bytes }) catch {};
-    scene.linestyle.registerLinestylesXml(gpa, ls_srcs.items);
+    registerLinestyles();
 
     // Always show the previewed feature regardless of its SCAMIN at the framing zoom.
     var s = settings.*;
@@ -4134,10 +4152,7 @@ pub fn renderCellView(
     defer store.deinit();
 
     // Complex-linestyle table (idempotent), same as renderView / renderFeature.
-    var ls_srcs = std.ArrayList(@import("style").LineStyleSrc).empty;
-    defer ls_srcs.deinit(gpa);
-    for (embedded_assets.linestyles) |e| ls_srcs.append(gpa, .{ .id = e.name, .xml = e.bytes }) catch {};
-    scene.linestyle.registerLinestylesXml(gpa, ls_srcs.items);
+    registerLinestyles();
 
     const pt: f32 = @floatCast(tile.viewTilePx(zoom));
     var ps = render.pixel.PixelSurface.initView(a, colors, palette, settings, zoom, lat, w, h, pt, tile.EXTENT);
@@ -5368,17 +5383,35 @@ test "a view or query with bad coordinates gives InvalidView" {
     const nan = std.math.nan(f64);
     const inf = std.math.inf(f64);
     for ([_][3]f64{ .{ nan, 0, 0 }, .{ 0, nan, 0 }, .{ 0, 0, nan }, .{ inf, 0, 0 }, .{ 1e300, 0, 0 }, .{ 0, 0, -inf } }) |v| {
-        try std.testing.expectError(error.InvalidView, c.queryPoint(v[0], v[1], v[2], &cb));
+        try std.testing.expectError(error.InvalidView, c.queryPoint(v[0], v[1], v[2], null, &cb));
         try std.testing.expectError(error.InvalidView, c.renderView(v[0], v[1], v[2], 64, 64, .day, &.{}, .png, null));
     }
     try std.testing.expectError(error.InvalidView, c.renderView(0, 0, 0, 0, 64, .day, &.{}, .png, null));
     try std.testing.expectError(error.InvalidView, c.renderView(0, 0, 0, 64, 1 << 20, .day, &.{}, .png, null));
     // Edge coordinates are good: lon 180, the poles, and a huge zoom clamp.
-    try c.queryPoint(180, 0, 0, &cb);
-    try c.queryPoint(-180, 90, 99, &cb);
-    try c.queryPoint(540, -90, -5, &cb);
+    try c.queryPoint(180, 0, 0, null, &cb);
+    try c.queryPoint(-180, 90, 99, null, &cb);
+    try c.queryPoint(540, -90, -5, null, &cb);
     const png = try c.renderView(180, 85, 0, 64, 64, .day, &.{}, .png, null);
     freeBytes(png);
+}
+
+/// True when pixel `i` of a view of 64 x 64 px has the color of the land by day. The
+/// ground has the pattern for no data, which moves with the chart, so two views
+/// have the same land and not the same picture.
+fn isLand(ppm: []const u8, i: usize) bool {
+    const c = (sharedColors() catch return false).get(.day, "LANDA") orelse return false;
+    return std.mem.eql(u8, ppm[ppm.len - 64 * 64 * 3 ..][i * 3 ..][0..3], &.{ c.r, c.g, c.b });
+}
+
+fn landPixels(ppm: []const u8) usize {
+    var n: usize = 0;
+    for (0..64 * 64) |i| n += @intFromBool(isLand(ppm, i));
+    return n;
+}
+
+fn expectSameLand(want: []const u8, got: []const u8) !void {
+    for (0..64 * 64) |i| try std.testing.expectEqual(isLand(want, i), isLand(got, i));
 }
 
 test "a view past the deepest zoom of an archive draws the deepest tiles larger" {
@@ -5399,22 +5432,23 @@ test "a view past the deepest zoom of an archive draws the deepest tiles larger"
     const c = try Chart.openBytes(archive, .pmtiles, null);
     defer c.deinit();
 
-    const at_max = try c.renderView(0, 0, 0, 64, 64, .day, &.{}, .png, null);
+    const at_max = try c.renderView(0, 0, 0, 64, 64, .day, &.{}, .ppm, null);
     defer freeBytes(at_max);
-    const east = try c.renderView(90, 0, 0, 64, 64, .day, &.{}, .png, null);
+    const east = try c.renderView(90, 0, 0, 64, 64, .day, &.{}, .ppm, null);
     defer freeBytes(east);
     // The two views are different: the control.
-    try std.testing.expect(!std.mem.eql(u8, at_max, east));
+    try std.testing.expectEqual(@as(usize, 32 * 64), landPixels(at_max));
+    try std.testing.expectEqual(@as(usize, 0), landPixels(east));
     // The edge of the land is at longitude 0 at each zoom, so the view keeps
     // its picture. A view with no tile has the picture of the east half.
     for ([_]f64{ 1, 3, 7 }) |z| {
-        const png = try c.renderView(0, 0, z, 64, 64, .day, &.{}, .png, null);
+        const png = try c.renderView(0, 0, z, 64, 64, .day, &.{}, .ppm, null);
         defer freeBytes(png);
-        try std.testing.expectEqualSlices(u8, at_max, png);
+        try expectSameLand(at_max, png);
     }
-    const past = try c.renderView(0, 0, 9, 64, 64, .day, &.{}, .png, null);
+    const past = try c.renderView(0, 0, 9, 64, 64, .day, &.{}, .ppm, null);
     defer freeBytes(past);
-    try std.testing.expectEqualSlices(u8, east, past);
+    try expectSameLand(east, past);
 }
 
 test "a view past the deepest zoom of a library draws the deepest tiles larger" {
@@ -5462,18 +5496,19 @@ test "a view past the deepest zoom of a library draws the deepest tiles larger" 
     // The edge of the land is on the middle meridian of the tile.
     const lon = (tb[0] + tb[2]) / 2;
     const lat = (tb[1] + tb[3]) / 2;
-    const at_max = try renderComposeView(src, lon, lat, 17, 64, 64, .day, &.{}, .png, null);
+    const at_max = try renderComposeView(src, lon, lat, 17, 64, 64, .day, &.{}, .ppm, null);
     defer freeBytes(at_max);
-    const east = try renderComposeView(src, lon + dx / 4.0, lat, 17, 64, 64, .day, &.{}, .png, null);
+    const east = try renderComposeView(src, lon + dx / 4.0, lat, 17, 64, 64, .day, &.{}, .ppm, null);
     defer freeBytes(east);
     // The two views are different: the control.
-    try std.testing.expect(!std.mem.eql(u8, at_max, east));
+    try std.testing.expectEqual(@as(usize, 32 * 64), landPixels(at_max));
+    try std.testing.expectEqual(@as(usize, 0), landPixels(east));
     // The edge stays in the middle of the view at each zoom, so the view
     // keeps its picture. A view with no tile has the picture of the east half.
     for ([_]f64{ 17, 19, 22 }) |zoom| {
-        const png = try renderComposeView(src, lon, lat, zoom, 64, 64, .day, &.{}, .png, null);
+        const png = try renderComposeView(src, lon, lat, zoom, 64, 64, .day, &.{}, .ppm, null);
         defer freeBytes(png);
-        try std.testing.expectEqualSlices(u8, at_max, png);
+        try expectSameLand(at_max, png);
     }
 }
 

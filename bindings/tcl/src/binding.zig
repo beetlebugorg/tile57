@@ -17,7 +17,8 @@
 //!   $c png -at {LON LAT} -zoom Z -size {W H} ?-mariner DICT?
 //!   $c ppm -at {LON LAT} -zoom Z -size {W H} ?-mariner DICT?
 //!                                    ;# the same picture as raw pixels
-//!   $c query -at {LON LAT} ?-zoom Z? ;# pick records: {class C attrs DICT}
+//!   $c query -at {LON LAT} ?-zoom Z? ?-mariner DICT?
+//!                                   ;# pick records: {class C attrs DICT}
 //!   $c close
 //!
 //! A chart from an S-57 cell also has the methods of its features:
@@ -623,14 +624,16 @@ fn cmdChart(it: *Interp, argv: []const Value, _: ?*Cmd) Error!Value {
         return bytesVal(it, png);
     }
     if (std.mem.eql(u8, op, "query")) {
-        if (argv.len != 6) return it.wrongArgs("tile57::_chart query id lon lat zoom");
+        if (argv.len != 6 and argv.len != 7) return it.wrongArgs("tile57::_chart query id lon lat zoom ?mariner?");
+        var settings: Mariner = .{};
+        if (argv.len == 7) try applyDict(it, Mariner, &settings, argv[6]);
         const lon = try it.real(argv[3]);
         const lat = try it.real(argv[4]);
         const zoom = try it.real(argv[5]);
         const c = try renderChart(it, h);
         var acc = QueryAcc{ .it = it };
         const cb = tile57.render.query.QueryCb{ .ctx = &acc, .feature = QueryAcc.feature };
-        c.queryPoint(lon, lat, zoom, &cb) catch |e| return it.failCode("TILE57 RENDER", "the query failed: {s}", .{@errorName(e)});
+        c.queryPoint(lon, lat, zoom, if (argv.len == 7) &settings else null, &cb) catch |e| return it.failCode("TILE57 RENDER", "the query failed: {s}", .{@errorName(e)});
         if (acc.failed) return error.OutOfMemory;
         return listVal(it, acc.items.items);
     }
@@ -1202,10 +1205,12 @@ fn cmdCompose(it: *Interp, argv: []const Value, _: ?*Cmd) Error!Value {
         return bytesVal(it, png);
     }
     if (std.mem.eql(u8, op, "query")) {
-        if (argv.len != 6) return it.wrongArgs("tile57::_compose query id lon lat zoom");
+        if (argv.len != 6 and argv.len != 7) return it.wrongArgs("tile57::_compose query id lon lat zoom ?mariner?");
+        var settings: Mariner = .{};
+        if (argv.len == 7) try applyDict(it, Mariner, &settings, argv[6]);
         var acc = QueryAcc{ .it = it };
         const cb = tile57.render.query.QueryCb{ .ctx = &acc, .feature = QueryAcc.feature };
-        tile57.compose.queryPoint(h.src, try it.real(argv[3]), try it.real(argv[4]), try it.real(argv[5]), &cb) catch |e|
+        tile57.compose.queryPoint(h.src, try it.real(argv[3]), try it.real(argv[4]), try it.real(argv[5]), if (argv.len == 7) &settings else null, &cb) catch |e|
             return it.failCode("TILE57 RENDER", "the query failed: {s}", .{@errorName(e)});
         if (acc.failed) return error.OutOfMemory;
         return listVal(it, acc.items.items);

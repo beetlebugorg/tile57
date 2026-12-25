@@ -311,18 +311,18 @@ command tile57_compose_labels {
 
 command tile57_compose_query {
     group c:Compose
-    synopsis {tile57_status tile57_compose_query(tile57_compose *c, double lon, double lat, double zoom, const tile57_query_cb *cb, tile57_error *err);}
+    synopsis {tile57_status tile57_compose_query(tile57_compose *c, double lon, double lat, double zoom, const tile57_mariner *m, const tile57_query_cb *cb, tile57_error *err);}
     summary {Finds the features at a point across the composed set, for the cursor pick.}
     description {
         The rules are those of `tile57_chart_query`, across the boundaries of the charts.
     }
-    status TILE57_ERR_BADARG {An argument is NULL.}
+    status TILE57_ERR_BADARG {C or CB is NULL, or M has a value out of range.}
     status TILE57_ERR_UNSUPPORTED {The compositor holds raster charts.}
     see {tile57_chart_query tile57_s57_report}
     zig {
         function {tile57.compose.queryPoint}
         errors tile57.compose.queryPoint {BadBufferSize ImageTooLarge InvalidView NoSpaceLeft NoTessellator OutOfMemory TessellationFailed UseBuildInstead WriteFailed}
-        synopsis {pub fn compose.queryPoint(src: *ComposeSource, lon: f64, lat: f64, zoom: f64, cb: *const render.query.QueryCb) !void}
+        synopsis {pub fn compose.queryPoint(src: *ComposeSource, lon: f64, lat: f64, zoom: f64, settings: ?*const render.resolve.Settings, cb: *const render.query.QueryCb) !void}
         description {The composed form of `Chart.queryPoint`: the pick across the borders of the charts.}
         code {
             fn onFeature(ctx: ?*anyopaque, cls: [*]const u8, cls_len: usize, s57: [*]const u8, s57_len: usize, cell: [*]const u8, cell_len: usize) callconv(.c) void {
@@ -332,7 +332,7 @@ command tile57_compose_query {
 
             fn composePick(src: *tile57.compose.ComposeSource) !void {
                 const cb: tile57.render.query.QueryCb = .{ .ctx = null, .feature = &onFeature };
-                try tile57.compose.queryPoint(src, -76.4725278, 38.9471111, 16, &cb);
+                try tile57.compose.queryPoint(src, -76.4725278, 38.9471111, 16, null, &cb);
             }
         }
     }

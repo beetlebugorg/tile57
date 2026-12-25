@@ -276,10 +276,7 @@ pub fn run(io: std.Io, a: std.mem.Allocator, args: []const [:0]const u8, output:
         break :blk if (cov.cancelled) cov.name else null;
     } else if (cell.cancelled) std.fs.path.stem(path) else null;
 
-    // Complex-linestyle table (idempotent; arena-backed — this run only).
-    const ls_srcs = try a.alloc(style.LineStyleSrc, catalog_embed.linestyles.len);
-    for (catalog_embed.linestyles, 0..) |e, li| ls_srcs[li] = .{ .id = e.name, .xml = e.bytes };
-    engine.scene.linestyle.registerLinestylesXml(a, ls_srcs);
+    chart.registerLinestyles();
 
     const bytes = if (from_bundle) blk: {
         // Bundle-sourced replay: decode each covering baked tile and re-emit
@@ -292,6 +289,7 @@ pub fn run(io: std.Io, a: std.mem.Allocator, args: []const [:0]const u8, output:
         const level = chart.Chart.ViewLevel.of(v.zoom, rd.header.max_zoom);
         ps.setStretch(level.stretch);
         var vt = engine.scene.ViewTiles.initAt(v.lon, v.lat, level.z, size_w, size_h, ps.px_per_tile * level.stretch);
+        ps.world_origin = vt.worldOrigin();
         const surf = ps.asSurface();
         try surf.beginScene(vt.z);
         const is_mlt = rd.header.tile_type == .mlt;
