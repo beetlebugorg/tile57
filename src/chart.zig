@@ -514,8 +514,6 @@ fn resolveRulesDir(rules_dir: ?[]const u8) []const u8 {
     return "";
 }
 
-// Open a PMTiles archive from owned bytes (takes ownership on success, frees on
-// failure). Returns null if the bytes are not a valid PMTiles archive.
 /// Why `bytes` are no archive. A source chart has a reason of its own: its first
 /// record begins with five digits, and the leader has an L at place 6 (ISO 8211).
 fn notArchive(bytes: []const u8) error{ SourceChart, InvalidArchive } {
@@ -524,6 +522,8 @@ fn notArchive(bytes: []const u8) error{ SourceChart, InvalidArchive } {
     return error.SourceChart;
 }
 
+// Open a PMTiles archive from owned bytes (takes ownership on success, frees on
+// failure). Returns null if the bytes are not a valid PMTiles archive.
 fn openPmtiles(copy: []u8) ?*Chart {
     const reader = pmtiles.Reader.init(gpa, copy) catch {
         gpa.free(copy);

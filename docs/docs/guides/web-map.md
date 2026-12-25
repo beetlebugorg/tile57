@@ -187,8 +187,11 @@ A tile with no data gives the status 204.
     map.addControl(new maplibregl.NavigationControl());
     // "diff: false" drops the images of the old palette, so no day number stays on a night chart.
     document.getElementById("scheme").onchange = async (e) => {
-      document.body.className = e.target.value;
-      map.setStyle(await loadStyle(e.target.value), { diff: false });
+      const scheme = e.target.value;
+      document.body.className = scheme;
+      const style = await loadStyle(scheme);
+      // A second choice can come while the file loads: then the later one counts.
+      if (scheme === e.target.value) map.setStyle(style, { diff: false });
     };
 
     // A depth number is one image for each digit, with a name such as "SOUNDS13,SOUNDS53".
