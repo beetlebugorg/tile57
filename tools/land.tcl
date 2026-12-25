@@ -86,7 +86,8 @@
 #    there, and its failure on a branch fails the land.
 #    A check that was stopped (a signal, the memory cap, no CPU time) or
 #    did not start says nothing about the code. The same is true for a
-#    log that shows a fault of the host (the cache, a spawn, memory). Such
+#    log that shows a fault of the host (the cache, a spawn, memory), and for
+#    a check that uses Zig when $ZIG does not give its version. Such
 #    a check runs again one time. A second fault stops the land with the
 #    state infra, and infra never counts as "fails on main too", on the
 #    branch and on main.
@@ -545,6 +546,13 @@ proc land::zig {} {
     return zig
 }
 
+# The fault of a Zig that does not give its version, or "". With a broken Zig each
+# check fails at once, on main too, and a branch would land with no test.
+proc land::zigFault {} {
+    if {![catch {exec [zig] version 2>@1} text] && [regexp {^\d+\.\d+\.} $text]} {return ""}
+    return "[zig] gives no version ([string range [lindex [split $text \n] 0] 0 79])"
+}
+
 # The wrapper of a check: a memory cap of GB gigabytes with no swap. A host can
 # have systemd-run and no user bus, as in a container: each check would fail
 # at once there. So a trial comes first, one time for each run of this tool.
@@ -845,6 +853,7 @@ proc land::runChecks {wt names logs} {
     foreach n $names {
         lassign [dict get $checks $n] needs command gb
         set wrap [wrap [expr {$gb eq "" ? 6 : $gb}]]
+        set usesZig [string match {*$ZIG*} $command]
         if {[fake] ne ""} {set needs {}; set command "sleep [fake]"}
         set miss [lmap p $needs {if {[auto_execok $p] ne ""} continue; set p}]
         if {[llength $miss]} {
@@ -878,6 +887,7 @@ proc land::runChecks {wt names logs} {
             set code [watched "cd [shq $wt] && env $env $wrap sh -c [shq $command] > [shq $log] 2>&1" $log]
             set infra [expr {$code ? [Fault $log] : ""}]
         }
+        if {$code && $infra eq "" && $usesZig} {set infra [zigFault]}
         set secs [expr {[clock seconds] - $t0}]
         set state [expr {$code ? ($infra ne "" ? "infra" : "fail") : "ok"}]
         set note ""

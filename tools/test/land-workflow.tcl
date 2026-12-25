@@ -98,6 +98,11 @@ proc drain {h} {
     }
 }
 
+# The checks are fakes, and the lander asks this Zig only for its version.
+wfile [file join $tmp zig] "#!/bin/sh\necho 0.17.1\n"
+wfile [file join $tmp broken-zig] "#!/bin/sh\necho 'cannot load the library'\nexit 1\n"
+foreach f {zig broken-zig} {file attributes [file join $tmp $f] -permissions 0755}
+set env(ZIG) [file join $tmp zig]
 set env(TILE57_LAND_FAKE) 0
 set env(DEV_WORKTREES) $tmp
 set state [file join $wc .git tile57-land]
@@ -124,13 +129,16 @@ check "failed: -waiting names it" [list $rc [string match "land/a-bad [string ra
 
 # 1b. A check that ends with a signal or does not start is no failure of the
 # code. The states of main say that it fails there, and the land still stops.
-foreach {kind reason} {stop "stopped by the signal TERM" nostart "did not start"} {
+# With a Zig that does not work, each check fails in the same way on main.
+foreach {kind reason} {stop "stopped by the signal TERM" nostart "did not start" zig "gives no version (cannot load the library)"} {
     set tip [branch land/a-$kind [list src/$kind.zig "// $kind\n"]]
     set base [g rev-parse origin/main]
     wfile $state/states-$base.tsv "fmt fail\n"
-    set env(TILE57_LAND_FAKE_FAIL) fmt=$kind
+    set env(TILE57_LAND_FAKE_FAIL) fmt=[expr {$kind eq "zig" ? "fail" : $kind}]
+    if {$kind eq "zig"} {set env(ZIG) [file join $tmp broken-zig]}
     set h [file join $tmp h-$kind]
     lassign [land -watch -once -handoff $h] rc out
+    set env(ZIG) [file join $tmp zig]
     unset env(TILE57_LAND_FAKE_FAIL)
     set r [readFile $h/land-a-$kind.land]
     check "$kind: the result" [dict get $r result] infra
