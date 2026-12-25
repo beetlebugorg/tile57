@@ -18,6 +18,7 @@
 //! internally over cores.
 
 const std = @import("std");
+const rank = @import("rank");
 const builtin = @import("builtin");
 const pmtiles = @import("tiles").pmtiles;
 const filemap = @import("tiles").filemap;
@@ -950,7 +951,7 @@ pub fn bakeChartsParallel(paths: []const []const u8, rules_dir: ?[]const u8, wor
     var threads: [MAX_BAKE_WORKERS]std.Thread = undefined;
     var spawned: usize = 0;
     while (spawned < n - 1) : (spawned += 1) {
-        threads[spawned] = std.Thread.spawn(.{}, bakeCellWorker, .{&ctx}) catch break;
+        threads[spawned] = rank.spawn(.{}, bakeCellWorker, .{&ctx}) catch break;
     }
     bakeCellWorker(&ctx); // this thread participates too
     for (threads[0..spawned]) |t| t.join();
@@ -1131,7 +1132,7 @@ fn bakeToFiles(io: std.Io, zip: ?*const zipsrc.Archive, in_paths: []const []cons
     } else {
         var threads: [MAX_BAKE_WORKERS]std.Thread = undefined;
         var spawned: usize = 0;
-        while (spawned < n - 1) : (spawned += 1) threads[spawned] = std.Thread.spawn(.{}, bakeFileWorker, .{&ctx}) catch break;
+        while (spawned < n - 1) : (spawned += 1) threads[spawned] = rank.spawn(.{}, bakeFileWorker, .{&ctx}) catch break;
         bakeFileWorker(&ctx);
         for (threads[0..spawned]) |t| t.join();
     }
@@ -2114,7 +2115,7 @@ fn runComposeTileWorkers(ctx: *ComposeTileCtx, n: usize) void {
     var threads: [MAX_COMPOSE_WORKERS]std.Thread = undefined;
     var spawned: usize = 0;
     while (spawned < n - 1) : (spawned += 1) {
-        threads[spawned] = std.Thread.spawn(.{}, composeTileWorker, .{ctx}) catch break;
+        threads[spawned] = rank.spawn(.{}, composeTileWorker, .{ctx}) catch break;
     }
     composeTileWorker(ctx); // this thread portrays too
     for (threads[0..spawned]) |t| t.join();
@@ -5466,7 +5467,7 @@ fn readRows(a: std.mem.Allocator, io: std.Io, paths: []const []const u8, rows: [
         const cpus = std.Thread.getCpuCount() catch 1;
         const want = @min(cpus, paths.len, MAX_INVENTORY_WORKERS);
         while (spawned + 1 < want) : (spawned += 1) {
-            threads[spawned] = std.Thread.spawn(.{}, InventoryCtx.run, .{&ctx}) catch break;
+            threads[spawned] = rank.spawn(.{}, InventoryCtx.run, .{&ctx}) catch break;
         }
     }
     ctx.run();

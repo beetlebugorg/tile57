@@ -4,6 +4,7 @@
 //! partition goes beside the archives when at least one sheet bakes.
 
 const std = @import("std");
+const rank = @import("rank");
 const builtin = @import("builtin");
 const chart = @import("chart.zig");
 const raster = @import("raster");
@@ -65,7 +66,7 @@ fn run(io: std.Io, arc: ?*const zipsrc.Archive, in: []const []const u8, out: []c
     if (!builtin.single_threaded) {
         const want = @min(@max(workers, 1), @min(threads.len, n));
         while (spawned < want) : (spawned += 1) {
-            threads[spawned] = std.Thread.spawn(.{ .stack_size = stack }, worker, .{&job}) catch break;
+            threads[spawned] = rank.spawn(.{ .stack_size = stack }, worker, .{&job}) catch break;
         }
     }
     if (spawned == 0) worker(&job);
