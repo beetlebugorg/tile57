@@ -1,64 +1,41 @@
 # Charts and cells
 
-tile57 reads three kinds of charts: S-57 charts, S-101 charts, and raster charts. This page tells how the engine finds the kind of a chart, and what it reads from each file.
+You give tile57 a file, and it finds out by itself what kind of chart that is. This page tells you which files it reads, and what is in them.
+
+| Kind | Files | What you can do with it |
+|---|---|---|
+| S-57 chart | `.000` and its updates | See it, change its look, and ask what is at a place |
+| S-101 chart | `.000` and its updates | The same |
+| Raster chart | `.KAP`, `.mbtiles` | See it |
 
 ## S-57 charts
 
-S-57 is the transfer standard of the IHO for digital hydrographic data. An S-57 ENC is a set of files:
+Hydrographic offices such as NOAA give out their electronic charts (ENC) in the format S-57 of the International Hydrographic Organization (IHO). One chart is a set of files:
 
-| File | Description |
+| File | What is in it |
 |---|---|
-| `NAME.000` | The base file of a chart. |
-| `NAME.001`, `NAME.002`, ... | The sequential updates of the chart. |
-| `CATALOG.031` | The catalogue of an exchange set: the list of its files. |
-| `.TXT`, `.TIF` | Text and pictures that features name (attributes TXTDSC, NTXTDS, and PICREP). |
+| `NAME.000` | The chart itself |
+| `NAME.001`, `NAME.002`, ... | Its updates, in order |
+| `CATALOG.031` | A list of the files that came together |
+| `.TXT`, `.TIF` | Texts and pictures that the chart names, for example a caution |
 
-The S-57 standard calls one chart at one compilation scale a *cell*. These docs say *chart*. The CLI uses *cell* in its usage lines and in the commands `tile57 cell` and `tile57 cells`.
+A chart file has no picture in it. It has a list of things: here is a buoy, it is green, and this is its place. tile57 reads the list, applies the updates in order, and puts the shapes together.
 
-A file of S-57 has records in the ISO/IEC 8211 format. The engine reads the records, applies the updates in order, and builds the features and their geometry from the vector topology.
+The sample chart of our repository is `US5MD1MC`, the harbor of Annapolis:
 
 ```console
 $ tile57 cells US5MD1MC.000
 [{"name":"US5MD1MC","scale":12000,"edition":"4","update":"0","issueDate":"20240327","agency":550,"bbox":[-76.5,38.925,-76.425,39]}]
 ```
 
-The sample chart of the repository is `US5MD1MC`: the harbor of Annapolis, at 1:12,000, edition 4, from NOAA (agency 550).
+`scale` is the scale for which the office made the chart, 1:12,000. `agency` is the number of the office, and 550 is NOAA. An `update` of 0 says that this is the chart with no update.
 
-## S-101 charts
+> [!NOTE]
+> The S-57 standard calls one chart at one scale a *cell*. These docs say *chart*. You meet the word *cell* in the commands `tile57 cell` and `tile57 cells`, and in their usage lines.
 
-S-101 is the ENC product specification of the S-100 framework of the IHO. A native S-101 dataset also uses ISO/IEC 8211, with the encoding of S-100 Part 10a. The engine finds the format from the record schema of the file, so each command and function reads both formats. `tile57 s101` tells whether a file is a native S-101 dataset:
+### See what is in a chart
 
-```console
-$ tile57 s101 US5MD1MC.000
-US5MD1MC.000
-  detected S-101: false
-  (not a native S-101 dataset)
-```
-
-The S-101 Portrayal Catalogue draws S-101 features. For an S-57 chart, the engine converts each feature to the S-101 model first, with the guidance of IHO S-65. [Known limitations](../limitations.md#the-conversion-from-s-57-to-s-101) gives the gaps of this conversion.
-
-## Raster charts
-
-A raster chart is a chart of pictures. The engine reads two kinds:
-
-- MBTiles files, such as satellite images.
-- BSB/KAP sheets, the raster navigational charts (RNC) of NOAA.
-
-A raster chart has no features, so it has no portrayal and no pick. [Raster charts](../raster-charts.md) gives the details.
-
-## An ENC_ROOT
-
-An ENC_ROOT is a folder of charts, at any depth. NOAA publishes the charts of a region as a `.zip` file of such a folder. The engine reads an ENC_ROOT in place, and also reads a `.zip` file with no extraction:
-
-```sh
-tile57 cells ENC_ROOT          # the metadata of each chart
-tile57 bake ENC_ROOT -o out    # one archive for each chart
-tile57 bake All_ENCs.zip -o out
-```
-
-## The features
-
-Each S-57 feature has an object class, such as `BOYLAT` (lateral buoy) or `DEPARE` (depth area), a primitive (point, line, or area), and attributes. `tile57 explore` shows the S-57 data, the S-101 class, and the portrayal of each feature:
+`tile57 explore` prints the things of a chart. This asks for the buoys at the side of a channel, which S-57 calls `BOYLAT`:
 
 ```console
 $ tile57 explore US5MD1MC.000 --class BOYLAT --no-resolve
@@ -73,4 +50,39 @@ $ tile57 explore US5MD1MC.000 --class BOYLAT --no-resolve
 ...
 ```
 
-`tile57 features` writes the features of a set of classes as GeoJSON, and `tile57_enc_features` does the same in C.
+Each thing in a chart is a *feature*. It has a class, such as `BOYLAT` for a buoy or `DEPARE` for an area of one depth. It is a point, a line, or an area. Its attributes say the rest: `COLOUR = 4` is green. Without `--class` you get all features, and without `--no-resolve` you also see how tile57 draws each of them.
+
+To use the features in another program, write them as GeoJSON with `tile57 features`. `tile57_enc_features` does the same in C.
+
+## S-101 charts
+
+S-101 is the newer format of the IHO for the same purpose. Its files end with `.000` too. tile57 looks into the file, so you use the same commands for both. `tile57 s101` tells you which one you have:
+
+```console
+$ tile57 s101 US5MD1MC.000
+US5MD1MC.000
+  detected S-101: false
+  (not a native S-101 dataset)
+```
+
+tile57 draws both kinds with the rules of S-101. An S-57 chart becomes an S-101 chart in memory first, as the IHO describes in S-65. A few things have no exact partner in S-101, and [Known limitations](../limitations.md#the-conversion-from-s-57-to-s-101) lists them.
+
+## Raster charts
+
+A raster chart is a picture of a chart, such as a scan of a paper chart. tile57 reads two kinds:
+
+- BSB/KAP sheets, the format of the old raster charts of NOAA
+- MBTiles files, for example satellite images
+
+A picture has no buoys to ask for, only pixels. So you cannot tap it for an answer, and the depth of your boat changes nothing in it. [Raster charts](../raster-charts.md) has the details.
+
+## Many charts
+
+An office gives out many charts as one folder, usually with the name `ENC_ROOT`, or as a `.zip` file of such a folder. Each bake takes both:
+
+```sh
+tile57 bake ENC_ROOT -o charts
+tile57 bake MD_ENCs.zip -o charts
+```
+
+[Bake a whole coast and keep it up to date](../guides/enc-root.md) does this with all charts of Maryland.

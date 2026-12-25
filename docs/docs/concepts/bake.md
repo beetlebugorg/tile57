@@ -1,10 +1,10 @@
 # The bake and the compositor
 
-The rule of tile57 is "bake, then compose". A bake turns each source chart into an archive one time. The compositor joins the archives into one chart for each request. This page explains the two steps and the file between them: the ownership partition.
+A chart file says what is there, and not how it looks. To draw it, tile57 applies thousands of lines of rules. A map that moves under your finger cannot wait for that.
+
+So tile57 does the slow part one time. This is the **bake**: it reads a chart, applies the rules, and saves the result as tiles in one file, the *archive*. The fast part comes when you ask for a place on the map. This is the **compositor**: it takes the archives of all charts that touch this place and makes one tile.
 
 ## The bake
-
-A bake reads one chart, runs the portrayal, and writes the tiles of the chart to a PMTiles archive. Each bake thread does one chart, at the band of its compilation scale ([Scales and zoom levels](scales.md)).
 
 ```console
 $ tile57 bake US5MD1MC.000 -o out
@@ -13,59 +13,78 @@ live structure -> out/
   1 per-chart directory(s) + partition.tpart (serve z 0..16)
 ```
 
-The output folder has this structure:
-
-| Path | Description |
+| Path | What it is |
 |---|---|
-| `out/US5MD1MC/US5MD1MC.pmtiles` | The archive: the tiles of the chart, and metadata with its coverage (M_COVR), its compilation scale, and its identity. |
-| `out/US5MD1MC/US5MD1MC.pmtiles.sha` | The hash of the content of the archive. |
-| `out/partition.tpart` | The ownership partition of the charts of the folder. |
+| `out/US5MD1MC/US5MD1MC.pmtiles` | The archive: the tiles of this chart, the ground that it covers, its scale, and its edition |
+| `out/US5MD1MC/US5MD1MC.pmtiles.sha` | A hash of the archive, to see whether it changed |
+| `out/partition.tpart` | Which chart has which part of the ground |
 
-The archive of the sample chart (1.4 MB) is smaller than its source file (1.5 MB). The tiles have the S-52 color tokens and the names of symbols, not pixels, so a client can change the palette and most of the mariner settings with no new bake.
+The texts and pictures that a chart names are in its folder too.
 
-The C API has these bake functions:
+**Each chart has its own archive.** An office changes one chart, and you bake that one. The others stay ([Bake a whole coast and keep it up to date](../guides/enc-root.md)).
 
-- `tile57_bake_tree` bakes an ENC_ROOT. It is incremental: it skips a chart whose archive is at least as new as its source files.
-- `tile57_bake_zip` bakes the charts of a `.zip` file, with no extraction.
-- `tile57_bake_chart_bytes` bakes one chart to archive bytes in memory.
-- `tile57_bake_charts` and `tile57_bake_files` bake a list of charts in parallel.
+**An archive is about as large as its chart.** The sample chart has 1.6 MB, and so has its archive.
 
-## The ownership partition
+**One bake is enough for day and for night.** A tile has the name of a color and the name of a symbol, and no pixels. So you change the palette or the depth of your boat, and the map follows with no new bake.
 
-Charts overlap. A harbor chart lies inside an approach chart, and two charts of the same scale can meet along a border. For each part of the ground in each band, the partition names the one chart that draws it:
+A chart is not baked for every zoom, but for those at which it is of use. [Scales and zoom levels](scales.md) explains which these are.
 
-1. A finer chart owns the ground of its M_COVR coverage. A coarser chart owns only the ground where no finer chart has coverage.
-2. Between two charts of the same scale, the newer edition (the issue date of DSID) owns the overlap. The name of the chart decides between charts of the same date.
+From C, take the call that fits what you have:
 
-The compositor builds the partition from the coverage in the metadata of the archives. It saves the partition in `partition.tpart` beside the archives, and reads it again when the set of charts is the same. A host does not manage the file.
+| You have | Call |
+|---|---|
+| A folder with charts | `tile57_bake_tree`. It leaves out what is done already |
+| A `.zip` file with charts | `tile57_bake_zip`. You unpack nothing |
+| A list of files | `tile57_bake_files` |
+| One chart in memory | `tile57_bake_chart_bytes` |
+| Many charts in memory | `tile57_bake_charts` |
+
+## Which chart shows at a place
+
+Charts overlap. A harbor chart lies in the middle of a coastal chart, and both have the pier, one with more detail. Only one of them may draw it, or you see each buoy twice. Two rules decide:
+
+1. **The chart with the most detail wins.** The coastal chart draws only what is around the harbor chart.
+2. **Between two charts of the same scale, the newer one wins.** If both have the same date, their names decide, so the result is always the same.
+
+A chart draws only where its office says that it has data. The gaps in a chart belong to the next one.
+
+A withdrawn chart is not on the map at all. Its archive can still be in the folder, and the compositor leaves it out.
+
+tile57 works this out for all charts together, and calls the result the *partition*. For a large library that takes a moment, so it is saved in `partition.tpart`. When you add, change, or delete a chart, the compositor sees that the file does not fit any more, and makes it again. You never have to touch this file.
 
 ## The compositor
 
-The compositor (`tile57_compose`) holds many open archives and gives the outputs of one chart:
+The compositor (`tile57_compose`) opens many archives and behaves like one chart:
 
-| Output | C function |
+| You want | Call |
 |---|---|
-| A composed tile | `tile57_compose_tile` |
-| A PNG or a PDF of a view | `tile57_compose_png`, `tile57_compose_pdf` |
-| A canvas or surface stream | `tile57_compose_canvas`, `tile57_compose_surface` |
-| A GPU scene | `tile57_compose_gpu_scene` |
-| The features under a point | `tile57_compose_query` |
+| A tile | `tile57_compose_tile` |
+| A picture or a page to print | `tile57_compose_png`, `tile57_compose_pdf` |
+| To draw it with your own code | `tile57_compose_canvas`, `tile57_compose_surface` |
+| Data for a graphics card | `tile57_compose_gpu_scene` |
+| To know what is at a point | `tile57_compose_query` |
 
-For a tile, the compositor reads the tile of each chart that owns ground in it, clips each tile to the ground of its chart, and joins the results. The figures of light sectors stay whole: a chart adds them to a tile even where it owns no ground in that tile.
+For a tile, it reads the tile of each chart that has ground there, cuts each one at its border, and joins them:
 
 ```console
 $ tile57 compose-tile out 14 4711 6263 -o tile.mlt
 ...
-served z14/4711/6263: 101882 bytes (raw MLT, owned=true) in 7.338 ms
+served z14/4711/6263: 122094 bytes (raw MLT, owned=true) in 8.402 ms
 ```
 
-A tile with no data is a usual result. `tile57_compose_tile` gives NULL, and the flag `owned` tells the two cases apart:
+One thing is not cut at the border: the colored arcs that show from where you see a light. They stay whole.
 
-- `owned` is false: no chart owns the ground. The tile is open sea or land outside the library, and a host can cache it as empty.
-- `owned` is true: a chart owns the ground and gave no data. This happens while a bake of that chart runs.
+### A place with no tile
 
-The compositor borrows the charts of `tile57_compose_open`: close the compositor before the charts. `tile57_compose_tree` opens the archives of a folder itself, and the compositor owns them.
+Often there is no tile, and that is no error. `tile57_compose_tile` then gives NULL, and the flag `owned` says why:
+
+- **`owned` is false:** none of your charts has this place. You can remember it as empty.
+- **`owned` is true:** a chart has this place, and its data is not there yet, for example while its bake runs. Ask again later, and do not remember it as empty.
+
+### Who closes what
+
+`tile57_compose_open` uses the charts that you opened, so close the compositor first and then the charts. `tile57_compose_tree` opens the archives of a folder by itself, and closing the compositor closes them too.
 
 ## One chart alone
 
-`tile57_chart` opens one archive with no composition. It gives the same outputs as the compositor, for one chart: `tile57_chart_tile`, `tile57_chart_png`, `tile57_chart_query`, and others. `tile57_chart_tile` gives the stored tiles of the archive with no change. A host with its own compositor uses it.
+Do you want to see one chart as its office made it, with nothing around it? Open its archive with `tile57_chart_open`. It has the same calls as the compositor, such as `tile57_chart_tile`, `tile57_chart_png`, and `tile57_chart_query`.

@@ -1,0 +1,2 @@
+<!-- area: Docs -->
+- **The guide to many charts begins with one file for a whole state.** `tile57 bake` reads `MD_ENCs.zip` of NOAA as it is, and one small `.zip` file brings one chart up to date. The guide used eight single charts before, and NOAA has withdrawn three of them. The pages about charts and about the bake say what a withdrawn chart is, and each of their commands ran with the output that you see there.

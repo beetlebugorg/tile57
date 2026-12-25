@@ -1,90 +1,107 @@
-# Bake an ENC_ROOT and update a chart
+# Bake a whole coast and keep it up to date
 
-This guide bakes a full set of charts, then brings one chart up to date when its producer publishes an update. The examples use eight NOAA charts of the area of Annapolis.
+Here you turn all charts of the state of Maryland into one map, and then bring one chart up to date. The download is 31 MB, and the bake takes about 20 seconds.
+
+![The Chesapeake Bay Bridge between Annapolis and Kent Island. Many charts meet here, and the picture shows one map](../img/chesapeake-bay-bridge.webp)
 
 ## Get the charts
 
-NOAA publishes each chart as a `.zip` file of an ENC_ROOT. Download the charts and unzip them into one folder:
+NOAA gives out the charts of each state in one `.zip` file, and tile57 reads that file as it is. You unpack nothing:
 
 ```sh
-for c in US5MD1MB US5MD1MC US5MD1MD US5MD1LC US5MD13M US5MD12M US4MD1DD US3EC08M; do
-    curl -fsSL -o "$c.zip" "https://charts.noaa.gov/ENCs/$c.zip"
-    unzip -q -o "$c.zip" -d enc
-done
+curl -LO https://charts.noaa.gov/ENCs/MD_ENCs.zip
+tile57 bake MD_ENCs.zip -o charts
 ```
 
-The result is `enc/ENC_ROOT/` with a folder for each chart. A folder has the base file `.000` and the update files `.001`, `.002`, and so on.
+For another state, put its two letters in place of `MD`. The file `All_ENCs.zip` in the same folder has every chart of NOAA.
+
+The end of the output looks like this:
+
+```console
+CHART CANCELLED US5MD21M: the producer withdrew the chart, and the library leaves it out
+...
+live structure -> charts/
+  119 per-chart directory(s) + partition.tpart (serve z 0..16)
+```
+
+**A withdrawn chart is no error.** An office can withdraw a chart, for example when new charts take its place. Its last update says so, and tile57 leaves it out of the map. So you can count more charts in the `.zip` file than in the last line.
+
+Now look at the bridge over the bay:
+
+```sh
+tile57 png charts --view -76.43,38.965,12.6 --scale 1.3 --size 1600x1000 --no-other --no-soundings -o bay.png
+```
+
+You see one map. Behind it are harbor charts, approach charts, and coastal charts. At each place tile57 takes the most detailed one ([The bake and the compositor](../concepts/bake.md)).
+
+## Bake a folder
+
+Some offices give out a folder, and not a `.zip` file. The usual name of such a folder is `ENC_ROOT`. Give it to the same command:
+
+```sh
+tile57 bake ENC_ROOT -o charts
+```
+
+The bake looks for charts at any depth. A chart is a base file, `NAME.000`, with its updates beside it: `NAME.001`, `NAME.002`, and so on. The bake applies the updates in order.
 
 > [!NOTE]
-> Each `.zip` file has its own `CATALOG.031`. The unzip of the next file replaces it, so the folder has the catalogue of the last chart only. `tile57 bake` finds the charts by a walk of the folder, so the bake is correct. `tile57 cells` and `tile57_enc_charts` use the list of the catalogue when it is present, and see only the charts that it lists. Delete `CATALOG.031` from a merged folder.
+> Did you unzip many single charts into one folder? Then the file `CATALOG.031` in it comes from the last one, and it lists only that chart. `tile57 bake` is right all the same, as it looks at the files. `tile57 cells` and `tile57_enc_charts` believe the list, and write `CHART LOST` for each other chart. Delete `CATALOG.031` from such a folder.
 
-## Bake the ENC_ROOT
+## Bring one chart up to date
 
-```console
-$ tile57 bake enc/ENC_ROOT -o out
-  scanned 8 chart(s), 41 file(s)
-  [1/8] US5MD1MD
-  ...
-live structure -> out/
-  8 per-chart directory(s) + partition.tpart (serve z 0..16)
+NOAA changes charts each week. A change comes as an update file or as a new edition, and in both cases the `.zip` file of that one chart has everything. Bake it into the folder that you have:
+
+```sh
+curl -LO https://charts.noaa.gov/ENCs/US5MD1MC.zip
+tile57 bake US5MD1MC.zip -o charts
 ```
 
-The bake applies the updates of each chart in order. It writes one folder for each chart and the partition ([The bake and the compositor](../concepts/bake.md)). The CLI also bakes a `.zip` file with no extraction: `tile57 bake All_ENCs.zip -o out`.
+That takes less than a second. The bake replaces `charts/US5MD1MC/`, and the other charts stay as they are.
 
-Set the count of bake threads with `-j N`. Each thread holds the data of one chart, so the memory of the host sets the limit. The default is half the count of CPUs, at most 8. [Memory and speed](../concepts/performance.md) gives the time and the memory of this bake.
+> [!NOTE]
+> The last lines say `1 per-chart directory(s)`, as this run had one chart. Your other charts are still there. The file `partition.tpart` says which chart has which part of the ground. The next program that opens the folder sees that it does not fit any more, and works it out again.
 
-## Check the result
+Which charts have an update? NOAA lists the edition, the update number, and the date of each chart in [ENCProdCat.xml](https://charts.noaa.gov/ENCs/ENCProdCat.xml). `tile57 cells` prints the same three for a chart of yours. It reads a `.000` file or a folder, so unzip the chart first:
 
 ```console
-$ tile57 cells enc/ENC_ROOT/US5MD1MC/US5MD1MC.000
-[{"name":"US5MD1MC","scale":12000,"edition":"4","update":"6","issueDate":"20260820",...}]
-$ tile57 compose-tile out 12 1177 1565 -o tile.mlt
-...
-opened 8 cell(s), partition built, in 11.7 ms (serve z 0..16)
-served z12/1177/1565: 30677 bytes (raw MLT, owned=true) in 10.930 ms
+$ unzip -q US5MD1MC.zip -d one
+$ tile57 cells one/ENC_ROOT
+[{"name":"US5MD1MC","scale":12000,"edition":"4","update":"6","issueDate":"20260820","agency":550,"bbox":[-76.5,38.925,-76.425,39]}]
 ```
 
-## Update one chart
+### When an update is missing
 
-When NOAA publishes an update, the `.zip` file of the chart has the new update files, or a new edition with a new `.000`.
+Each update builds on the one before it. When one is missing, tile57 cannot use those after it, and says so on standard error:
 
-1. Unzip the new `.zip` file of the chart over the folder: `unzip -o US5MD1MC.zip -d enc`.
-2. Bake that one chart into the same output folder:
+```console
+UPDATE NOT USED US5MD1MC.003: the update is missing
+UPDATE NOT USED US5MD1MC.004: an update before it is missing or did not apply
+```
 
-   ```sh
-   tile57 bake enc/ENC_ROOT/US5MD1MC/US5MD1MC.000 -o out
-   ```
+> [!WARNING]
+> The bake goes on, and the chart shows, but it lacks these changes. A new wreck can be one of them. Look for `UPDATE NOT USED` in the output, get the whole `.zip` file of that chart, and bake it again.
 
-   The bake finds the update files next to the `.000` file. It replaces `out/US5MD1MC/` and leaves the other charts as they are. A line `UPDATE NOT USED` on standard error names an update that is missing or that does not apply: the chart then lacks its changes, and all that come after them.
+### Show the new chart in a running program
 
-3. Open the output folder again in your application. The compositor finds that `partition.tpart` does not match the set of charts. It builds the partition again and writes a new `partition.tpart`.
+A program that has the folder open keeps the old charts. Open the folder a second time, change to the new compositor, and then close the old one.
 
-A server that holds a compositor must open a new compositor to see the new archive. Open the new compositor, change to it, then close the old one.
+## Take a chart away
 
-## Bake again with the C API
+Delete its folder, for example `charts/US5MD1MC/`. The compositor reads each archive that is in the folder, so a chart that is gone from the folder is gone from the map. A bake deletes nothing.
 
-`tile57 bake` bakes each chart on each run. `tile57_bake_tree` of the C API is incremental: it skips a chart whose archive is at least as new as its `.000` file and its updates. A host can call it on each start, or when a download completes:
+## Do it from your own program
+
+`tile57 bake` bakes every chart that you give it. `tile57_bake_tree` of the C API bakes only what is new, so an app can call it at each start:
 
 ```c
 uint32_t baked = 0;
-tile57_bake_tree("enc", "baked", 2, NULL, NULL, &baked, &err);
+tile57_bake_tree("ENC_ROOT", "charts", 2, NULL, NULL, &baked, &err);
 ```
 
-The program of [Use the C API in a C program](c-program.md) shows this:
+The first run bakes everything, and a second run bakes nothing. When a new update is in the folder of a chart, the next run bakes that chart. `tile57_bake_zip` does the same for a `.zip` file, but a newer file bakes all of its charts again.
 
-```console
-$ cp US5MD1MC.000 enc/US5MD1MC/          # the base file only
-$ ./chart enc baked 2>/dev/null | sed -n 2p
-baked 1 chart(s)
-$ cp US5MD1MC.00[1-6] enc/US5MD1MC/      # the six updates arrive
-$ ./chart enc baked 2>/dev/null | sed -n 2p
-baked 1 chart(s)
-$ ./chart enc baked 2>/dev/null | sed -n 2p
-baked 0 chart(s)
-```
+- **One folder in, the same folders out.** `ENC_ROOT/US5MD1MC/US5MD1MC.000` becomes `charts/US5MD1MC/US5MD1MC.pmtiles`.
+- **You can stop it.** The call `progress` runs after each chart. When it gives false, the bake ends. The charts that are done stay, and the next run does the others.
+- **The number 2 is the number of charts at one time.** Each one needs memory. `tile57 bake` has the option `-j N` for it, and takes half of your CPUs if you say nothing, but never more than 8. [Memory and speed](../concepts/performance.md) has the numbers.
 
-`tile57_bake_tree` writes each archive at the relative path of its `.000` file: `enc/US5MD1MC/US5MD1MC.000` gives `baked/US5MD1MC/US5MD1MC.pmtiles`. The callback `progress` can stop a bake: return false. The charts that are done stay valid, and the next run continues with the rest.
-
-## Remove a chart
-
-Delete the folder of the chart from the output folder, for example `out/US5MD1MC/`. A bake does not delete an archive whose source is gone, and the compositor reads each archive of the folder.
+[Use the C API in a C program](c-program.md) has a whole program around this call.
