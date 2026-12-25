@@ -74,9 +74,9 @@ func Charts(path string) ([]ChartRecord, error) {
 type UnusedUpdate struct {
 	File   string `json:"file"`   // e.g. "US5MD1MC.002"; "" for bytes with no name
 	Update int    `json:"update"` // the update number, 0 when the file states none
-	// Reason is missing, gap, in_base, other_edition, other_chart, other_factors,
-	// damaged, unreadable, or wrong_crc. in_base is no fault: a re-issued base has
-	// its earlier updates in it.
+	// Reason is missing, gap, in_base, earlier_edition, other_edition, other_chart,
+	// other_factors, damaged, unreadable, or wrong_crc. in_base and earlier_edition
+	// are no fault: the base has all that such an update says.
 	Reason string `json:"reason"`
 	Text   string `json:"text"` // the reason for a person
 }

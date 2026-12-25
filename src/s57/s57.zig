@@ -2503,6 +2503,13 @@ fn edtnDiffers(base_edtn: []const u8, upd_edtn: []const u8) bool {
     return bn != un;
 }
 
+/// True when both name an edition and `edtn` is the earlier one.
+fn editionBefore(edtn: []const u8, than: []const u8) bool {
+    const x = std.fmt.parseInt(u32, std.mem.trim(u8, edtn, " "), 10) catch return false;
+    const y = std.fmt.parseInt(u32, std.mem.trim(u8, than, " "), 10) catch return false;
+    return x < y;
+}
+
 /// What the reader did with one update file.
 pub const UpdateResult = enum {
     applied,
@@ -2511,7 +2518,10 @@ pub const UpdateResult = enum {
     in_base,
     /// An update before it is missing or did not apply.
     gap,
-    /// The update is of another edition than the base.
+    /// The update is of an edition before the base: a file that the new edition
+    /// left in the folder. The base has all that it says.
+    earlier_edition,
+    /// The update is of a later edition than the base, or nobody can say of which.
     other_edition,
     /// The update is of a chart with another name.
     other_chart,
@@ -2642,6 +2652,11 @@ pub fn parseCellResults(gpa: Allocator, base_bytes: []const u8, updates: []const
         // last update that applied. `last_updn` stays too, so the next file
         // applies only when it is the one that follows.
         const uh = peekUpdateHeader(a, u);
+        if (edtnDiffers(base_edtn, uh.edtn)) {
+            result = if (editionBefore(uh.edtn, base_edtn)) .earlier_edition else .other_edition;
+            stopped = true;
+            continue;
+        }
         if (uh.params) |up| {
             // Decoding this file's coordinates with the base factors scales
             // them wrong, and degToE7 clamps the extreme case rather than
@@ -2651,11 +2666,6 @@ pub fn parseCellResults(gpa: Allocator, base_bytes: []const u8, updates: []const
                 stopped = true;
                 continue;
             }
-        }
-        if (edtnDiffers(base_edtn, uh.edtn)) {
-            result = .other_edition;
-            stopped = true;
-            continue;
         }
         var number = last_updn;
         const updn = std.mem.trim(u8, uh.updn, " ");
@@ -2673,7 +2683,7 @@ pub fn parseCellResults(gpa: Allocator, base_bytes: []const u8, updates: []const
         // only its date tells whose it is. One of an earlier edition can stay
         // in the folder of a new base, which then has the later date.
         if (editionZero(uh.edtn) and dateBefore(uh.isdt, base_isdt)) {
-            result = .other_edition;
+            result = .earlier_edition;
             stopped = true;
             continue;
         }

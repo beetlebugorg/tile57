@@ -248,10 +248,11 @@ tile57_status tile57_enc_charts(const char *path, uint8_t **out, size_t *out_len
  * chart: its features are the last ones it had. tile57_chart_png and its peers
  * draw a band and stripes over it. The tiles have only the stripes, so a host that
  * draws them shows its own message. `missingRecords` counts the records that a
- * cut file lacks. `reason` is one of missing, gap, in_base,
+ * cut file lacks. `reason` is one of missing, gap, in_base, earlier_edition,
  * other_edition, other_chart, other_factors, damaged, unreadable, and wrong_crc,
- * and `text` is the same for a person. in_base is no fault: a re-issued base has
- * its earlier updates in it. `complete` is true when no chart is in `lost`, each
+ * and `text` is the same for a person. in_base and earlier_edition are no fault:
+ * a re-issued base has its earlier updates in it, and a new edition has all of the
+ * one before. `complete` is true when no chart is in `lost`, each
  * chart has each update that is there, and none lacks records.
  * The call parses each chart. TILE57_OK with the JSON in *out / *out_len (free
  * with tile57_free). */

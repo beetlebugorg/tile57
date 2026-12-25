@@ -152,7 +152,8 @@ command tile57_enc_report {
         | `missing` | The file is not there, and a later one is. |
         | `gap` | An update before it is missing or did not apply. |
         | `in_base` | The base has this update already. This is no fault, and the chart is complete. |
-        | `other_edition` | The update is for another edition of the chart. |
+        | `earlier_edition` | The update is for an edition before this chart, such as a file that stayed in the folder. This is no fault, and the chart is complete. |
+        | `other_edition` | The update is for a later edition of the chart. |
         | `other_chart` | The update is for a chart with another name. |
         | `other_factors` | The update has other coordinate factors than the base. |
         | `damaged` | The file does not read as an update of this chart. |

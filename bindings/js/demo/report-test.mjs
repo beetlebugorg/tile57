@@ -8,6 +8,8 @@ const good = { looked: true, complete: true, cancelled: false, missingRecords: 0
 assert.equal(lacking(report(good)), "");
 // An earlier update in a re-issued base is no fault.
 assert.equal(lacking(report({ ...good, unused: [{ file: "US5X.001", reason: "in_base", text: "in the base" }] })), "");
+// Nor is an update of the edition before, which stayed in the folder.
+assert.equal(lacking(report({ ...good, unused: [{ file: "US5X.001", reason: "earlier_edition", text: "old" }] })), "");
 assert.equal(lacking(report({ ...good, complete: false, unused: [
   { file: "US5X.001", reason: "in_base", text: "in the base" },
   { file: "US5X.002", reason: "missing", text: "the update is missing" }] })), "US5X.002: the update is missing");

@@ -522,7 +522,7 @@ pub fn parseResults(gpa: Allocator, base: []const u8, updates: []const []const u
         if (base_edition) |be| {
             if (editionOf(t.dsed)) |ue| {
                 if (ue != be and !cancels) {
-                    result = .other_edition;
+                    result = if (ue < be) .earlier_edition else .other_edition;
                     continue;
                 }
             }
@@ -541,7 +541,7 @@ pub fn parseResults(gpa: Allocator, base: []const u8, updates: []const []const u
         // The edition 0 does not say which edition it ends. A date before the
         // one of the base says that it ended an earlier one, as on the S-57 path.
         if (cancels and s57.dateBefore(t.date, base_tables.date)) {
-            result = .other_edition;
+            result = .earlier_edition;
             continue;
         }
         const data = hasData(u);

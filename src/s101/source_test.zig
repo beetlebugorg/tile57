@@ -88,16 +88,37 @@ test "a gap keeps the updates before it, and names the missing one" {
     }
 }
 
-test "an update of another edition is not used, and is no gap" {
+test "an update of an earlier edition lacks nothing, and one of a later edition does" {
     for ([_]bool{ false, true }) |native| {
         var f = Fixture.init(native);
         defer f.deinit();
         // .003 is a file of edition 1 that a new edition left in the folder.
-        var o = try f.open(0, &.{ try f.file(1, "2", .adds), try f.file(3, "1", .adds) });
+        {
+            var o = try f.open(0, &.{ try f.file(1, "2", .adds), try f.file(3, "1", .adds) });
+            defer o.cell.deinit();
+            try testing.expectEqual(@as(usize, 1), obstructions(o));
+            try testing.expect(o.report.complete());
+            try expectUnused(&.{.{ "TS5TEST1.003", .earlier_edition }}, o.report);
+        }
+        // The new edition came, and nobody has its update 1 yet.
+        {
+            var o = try f.open(0, &.{try f.file(1, "1", .adds)});
+            defer o.cell.deinit();
+            try testing.expectEqual(@as(usize, 0), obstructions(o));
+            try testing.expect(o.report.complete());
+        }
+        // The old one takes no fault away from the updates of the new edition.
+        {
+            var o = try f.open(0, &.{ try f.file(1, "1", .adds), try f.file(2, "2", .adds) });
+            defer o.cell.deinit();
+            try testing.expectEqual(@as(usize, 0), obstructions(o));
+            try testing.expect(!o.report.complete());
+        }
+        // The chart is the old one, and the update is of the next edition.
+        var o = try f.open(0, &.{ try f.file(1, "2", .adds), try f.file(2, "3", .adds) });
         defer o.cell.deinit();
-        try testing.expectEqual(@as(usize, 1), obstructions(o));
         try testing.expect(!o.report.complete());
-        try expectUnused(&.{.{ "TS5TEST1.003", .other_edition }}, o.report);
+        try expectUnused(&.{.{ "TS5TEST1.002", .other_edition }}, o.report);
     }
 }
 
@@ -435,7 +456,8 @@ test "a cancellation of an earlier edition does not cancel the new one" {
                 try testing.expectEqual(@as(usize, 0), obstructions(o));
                 if (old) {
                     try testing.expect(!o.report.cancelled);
-                    try expectUnused(&.{.{ name, .other_edition }}, o.report);
+                    try expectUnused(&.{.{ name, .earlier_edition }}, o.report);
+                    try testing.expect(o.report.complete());
                 } else if (!native or body == .none) try testing.expect(o.report.cancelled);
             }
         }

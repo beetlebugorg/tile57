@@ -6,7 +6,7 @@ export function lacking(report) {
   const src = report?.charts?.[0]?.source;
   if (!src) return "the archive does not say which updates are in it";
   if (src.cancelled) return "the producer withdrew the chart";
-  const u = src.unused.find((x) => x.reason !== "in_base");
+  const u = src.unused.find((x) => !["in_base", "earlier_edition"].includes(x.reason));
   if (u) return `${u.file}: ${u.text}`;
   if (src.missingRecords) return `the file is cut: ${src.missingRecords} records are missing`;
   if (!src.looked) return "nothing looked for its updates";

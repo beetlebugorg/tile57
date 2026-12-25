@@ -31,6 +31,7 @@ pub const Reason = enum {
     /// An update before it is missing or did not apply.
     gap,
     in_base,
+    earlier_edition,
     other_edition,
     other_chart,
     other_factors,
@@ -38,11 +39,17 @@ pub const Reason = enum {
     unreadable,
     wrong_crc,
 
+    /// True when the base has all that the update says, so the chart lacks nothing.
+    pub fn harmless(self: Reason) bool {
+        return self == .in_base or self == .earlier_edition;
+    }
+
     pub fn text(self: Reason) []const u8 {
         return switch (self) {
             .missing => "the update is missing",
             .gap => "an update before it is missing or did not apply",
             .in_base => "the base chart has this update already",
+            .earlier_edition => "the update is for an edition before this chart",
             .other_edition => "the update is for another edition of the chart",
             .other_chart => "the update is for another chart",
             .other_factors => "the update has other coordinate factors than the base chart",
@@ -364,7 +371,7 @@ pub const Report = struct {
     /// looked for updates. A cancelled chart can be complete.
     pub fn complete(self: Report) bool {
         if (!self.looked or self.missing_records > 0) return false;
-        for (self.unused) |u| if (u.reason != .in_base) return false;
+        for (self.unused) |u| if (!u.reason.harmless()) return false;
         return true;
     }
 
@@ -406,7 +413,7 @@ pub const Report = struct {
         if (self.cancelled) try w.print("CHART CANCELLED {s}: the producer withdrew the chart\n", .{chart});
         if (self.missing_records > 0) try w.print("CHART CUT {s}: {d} records are missing\n", .{ chart, self.missing_records });
         for (self.unused) |u| {
-            if (u.reason == .in_base) continue;
+            if (u.reason.harmless()) continue;
             if (u.file.len > 0) {
                 try w.print("UPDATE NOT USED {s}: {s}\n", .{ u.file, u.reason.text() });
             } else {
