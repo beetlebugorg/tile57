@@ -1908,8 +1908,12 @@ tile57_status tile57_compose_water(tile57_compose *c, double lon, double lat, do
  * contour, and the height. An area with a rule counts at its limit, and one that the
  * chart fills counts inside too.
  *
- * It is not for each frame. 2 miles take some milliseconds, and an ocean seconds, so
- * ask for a long route on a thread of its own. */
+ * It is not for each frame. 2 miles take some milliseconds, and an ocean seconds. Ask for
+ * a long route on another thread with a compositor of its own, as two calls on one
+ * compositor must not run at a time.
+ *
+ * A hole in the charts, or in the water that somebody surveyed, has a smallest size: a
+ * sixtieth of the width of the strip, and at least 5 m. A smaller one is no find. */
 
 typedef struct {
     double lon, lat;
@@ -1959,7 +1963,8 @@ typedef struct {
 
 /* Calls cb->find for each find, in the order of the way. The parts of one object are one
  * find, and so are the parts of one stretch of shallow or unknown water: `cls` and `cell`
- * are then those of its first place. 2 to 4096 points. A leg goes the shorter way around
+ * are then those of its first place. Two like objects side by side, such as two piles, can
+ * be one find too: `near_m` is that of the nearer one. 2 to 4096 points. A leg goes the shorter way around
  * the world, on one course. A tile that does not read is an error, and no find is given:
  * with less, the way would look clear. */
 tile57_status tile57_compose_way(tile57_compose *c, const tile57_way_point *points, size_t count,

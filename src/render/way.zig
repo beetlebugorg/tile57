@@ -459,8 +459,9 @@ pub const WaySurface = struct {
     // ---- what counts --------------------------------------------------------
 
     /// The kind of an object by its class, with no look at its depth. Null for each other
-    /// object. The table of S-52 PresLib 10.5.9, 10.5.10, and 10.5.12, and SLCONS of the
-    /// S-101 portrayal: a pier can be only a line in the water.
+    /// object. The table of S-52 PresLib 10.5.9, 10.5.10, and 10.5.12, and what can
+    /// be only a line in the water: a pier, a dam, a gate, and a causeway.
+    /// Breakers and overfalls (WATTUR) count as an area: they can turn over a small boat.
     pub fn kindOf(class: []const u8) ?Kind {
         const map = std.StaticStringMap(Kind).initComptime(.{
             .{ "DEPARE", .shoal },    .{ "DRGARE", .shoal },    .{ "UNSARE", .no_survey },
@@ -479,7 +480,8 @@ pub const WaySurface = struct {
             .{ "TSEZNE", .area },     .{ "ISTZNE", .area },     .{ "RESARE", .area },
             .{ "CTNARE", .area },     .{ "OSPARE", .area },     .{ "MIPARE", .area },
             .{ "SPLARE", .area },     .{ "SUBTLN", .area },     .{ "ACHARE", .area },
-            .{ "MARCUL", .area },
+            .{ "MARCUL", .area },     .{ "DAMCON", .land },     .{ "GATCON", .land },
+            .{ "CAUSWY", .land },     .{ "WATTUR", .area },
         });
         return map.get(class);
     }
@@ -495,14 +497,14 @@ pub const WaySurface = struct {
             .shoal => {
                 // With no depth the ground is not known, and the mask says it.
                 const d = depth orelse return null;
-                return if (d < self.vessel.safety_contour) .{ .kind = kind, .value = d } else null;
+                return if (self.shallower(d)) .{ .kind = kind, .value = depthOf(d) } else null;
             },
             .danger => {
                 if (std.mem.eql(u8, m.class, "SOUNDG")) {
                     // A sounding that is less deep than the water around it.
                     const d = depth orelse return null;
-                    if (self.number("EXPSOU") != 2 or d >= self.vessel.safety_contour) return null;
-                    return .{ .kind = kind, .value = d };
+                    if (self.number("EXPSOU") != 2 or !self.shallower(d)) return null;
+                    return .{ .kind = kind, .value = depthOf(d) };
                 }
                 // With no depth in the tile the object counts, as nobody knows better.
                 const d = if (m.danger) |x| x.depth else -std.math.inf(f64);
@@ -526,6 +528,18 @@ pub const WaySurface = struct {
             },
             else => return .{ .kind = kind },
         }
+    }
+
+    /// If a depth of the tile is less than the safety contour. The tile has it with 32
+    /// bits, and 1.8 m is then 1.79999995: with 64 bits, all water that begins at the
+    /// contour would be less deep than it.
+    fn shallower(self: *const WaySurface, d: f64) bool {
+        return @as(f32, @floatCast(d)) < @as(f32, @floatCast(self.vessel.safety_contour));
+    }
+
+    /// A depth of 32 bits as the chart has it: in centimeters.
+    fn depthOf(d: f64) f64 {
+        return @round(d * 100) / 100;
     }
 
     /// A number of the S-57 attributes, which are texts in a JSON object: `"VERCLR":"12.5"`.

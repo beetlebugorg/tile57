@@ -2335,8 +2335,11 @@ test "what lies in the way: the best chart of each place, and what a view hides"
             _ = try b.point(try b.objectCode("UWTROC"), .{ .lon = 10.005, .lat = 50.0101 }, &.{ try attr(b, "VALSOU", "1.5"), try attr(b, "WATLEV", "3"), try attr(b, "SCAMIN", "4999") });
             _ = try b.point(try b.objectCode("UWTROC"), .{ .lon = 10.007, .lat = 50.01 }, &.{ try attr(b, "VALSOU", "18"), try attr(b, "WATLEV", "3") });
             // A restricted area, whose fill no view shows.
+            // A tower in the open sea stands on a land area that is only a point.
+            _ = try b.point(try b.objectCode("LNDARE"), .{ .lon = 10.0085, .lat = 50.0095 }, &.{});
             _ = try b.area(try b.objectCode("RESARE"), &.{&wayBox(10.010, 50.005, 10.012, 50.015)}, &.{try attr(b, "RESTRN", "1")});
         }
+        fn nothing(_: *tile57.enc.Builder) anyerror!void {}
         fn coarse(b: *tile57.enc.Builder) anyerror!void {
             // Shoals: one below the better chart, which does not have it, and one beside.
             for ([_]f64{ 10.015, 10.030 }) |west| _ = try b.area(try b.objectCode("DEPARE"), &.{&wayBox(west, 50.008, west + 0.002, 50.012)}, &.{ try attr(b, "DRVAL1", "0"), try attr(b, "DRVAL2", "2") });
@@ -2359,7 +2362,7 @@ test "what lies in the way: the best chart of each place, and what a view hides"
     var f = try tile57.compose.way(src, arena, &points, .{ .safety_contour = 5 });
     const Kind = tile57.render.way.Kind;
     // One degree of longitude here is 71,700 m.
-    const want = [_]struct { Kind, f64, []const u8 }{ .{ .danger, 287, "UWTROC" }, .{ .area, 645, "RESARE" }, .{ .shoal, 2079, "DEPARE" }, .{ .no_chart, 2796, "" } };
+    const want = [_]struct { Kind, f64, []const u8 }{ .{ .danger, 287, "UWTROC" }, .{ .land, 537, "LNDARE" }, .{ .area, 645, "RESARE" }, .{ .shoal, 2079, "DEPARE" }, .{ .no_chart, 2796, "" } };
     for (f) |x| if (f.len != want.len) std.debug.print("{t} {d:.0} {s} {s}\n", .{ x.kind, x.along, x.class, x.cell });
     try testing.expectEqual(want.len, f.len);
     for (want, f) |w, x| {
@@ -2375,9 +2378,9 @@ test "what lies in the way: the best chart of each place, and what a view hides"
     // The same way back has the same finds in the other order, and the rock to starboard.
     points = .{ .{ .lon = 10.045, .lat = 50.01, .port_m = 100, .starboard_m = 100 }, .{ .lon = 10.001, .lat = 50.01, .port_m = 0, .starboard_m = 0 } };
     f = try tile57.compose.way(src, arena, &points, .{ .safety_contour = 5 });
-    try testing.expectEqual(4, f.len);
-    try testing.expectEqual(Kind.danger, f[3].kind);
-    try testing.expectApproxEqAbs(11, f[3].beside, 1);
+    try testing.expectEqual(want.len, f.len);
+    try testing.expectEqual(Kind.danger, f[want.len - 1].kind);
+    try testing.expectApproxEqAbs(11, f[want.len - 1].beside, 1);
 
     // In a strip of 10 m the coarse chart says nothing about the place of a shoal.
     points[0].port_m = 10;
@@ -2386,6 +2389,20 @@ test "what lies in the way: the best chart of each place, and what a view hides"
         if (x.kind == .coarse) break x;
     } else return error.NoCoarse;
     try testing.expectEqual(90000, has.value);
+
+    // Water that begins at the contour is not less deep than it. A tile has 32 bits.
+    for ([_][]const u8{ "1.8", "3.6", "10.9" }) |depth| {
+        const edge = try wayChart(a, arena, "EDGE001.000", 12000, 10.02, depth, &Has.nothing);
+        defer edge.deinit();
+        const alone = (try tile57.compose.ComposeSource.open(a, &.{.{ .reader = edge.pmtilesReader().?, .cov = edge.decodedCoverage().? }}, null)) orelse return error.NoCoverage;
+        defer alone.deinit();
+        const line = [_]Point{ .{ .lon = 10.001, .lat = 50.01, .port_m = 50, .starboard_m = 50 }, .{ .lon = 10.019, .lat = 50.01, .port_m = 0, .starboard_m = 0 } };
+        const contour = try std.fmt.parseFloat(f64, depth);
+        try testing.expectEqual(0, (try tile57.compose.way(alone, arena, &line, .{ .safety_contour = contour })).len);
+        const shallow = try tile57.compose.way(alone, arena, &line, .{ .safety_contour = contour + 0.1 });
+        try testing.expectEqual(1, shallow.len);
+        try testing.expectEqual(contour, shallow[0].value);
+    }
     try testing.expectError(error.InvalidView, tile57.compose.way(src, arena, points[0..1], .{ .safety_contour = 5 }));
     try testing.expectError(error.InvalidView, tile57.compose.way(src, arena, &points, .{ .safety_contour = std.math.nan(f64) }));
 }
