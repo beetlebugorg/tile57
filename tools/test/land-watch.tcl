@@ -81,6 +81,16 @@ set left [string trim [readFile $pf]]
 check "tree: the exit code" $code 0
 check "tree: the process left behind ends" [alive $left] 0
 
+# The busy checks need a part of a core. On a computer with other work they
+# get less of it, and the 3 s of the limit can pass with too little CPU time.
+# So the seconds of the watch are here the CPU seconds of a process that
+# always works: they go as slowly as the check itself. On a free core they
+# are the seconds of the clock.
+set reference [open |[list perl -e {setpgrp(0, 0); $| = 1; print "\n"; 1 while 1}] r]
+gets $reference
+proc land::clock {what} {expr {int([land::groupCpu $::referencePid])}}
+set referencePid [pid $reference]
+
 set code [land::watched {i=0; end=$(($(date +%s) + 6)); while [ $(date +%s) -lt $end ]; do i=$((i+1)); done; exit 0} $log]
 check "busy: runs to its end" $code 0
 
@@ -94,6 +104,10 @@ check "busy: after a process with much CPU time ended" $code 0
 # Linux and leaves out the processes that ended, so it looked idle there.
 set code [land::watched {end=$(($(date +%s) + 8)); while [ $(date +%s) -lt $end ]; do perl -e '1 for 1 .. 200000'; done; exit 0} $log]
 check "busy: many short processes" $code 0
+check "busy: the reference worked" [expr {[land::groupCpu $referencePid] > 0}] 1
+rename land::clock {}
+exec kill -KILL $referencePid
+catch {close $reference}
 
 # A sleeping loop with a little CPU time is idle. Only Linux counts
 # exactly enough to tell it from work.
