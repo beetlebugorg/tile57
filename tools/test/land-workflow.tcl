@@ -422,6 +422,27 @@ lassign [land -watch -once -handoff $h] rc out
 lassign [land -publish $h] rc out
 check "a branch with a merge of main lands" [onMain src/side.zig] 1
 
+# A branch that conflicts with main fails once, and the next pass takes the
+# branch behind it. When the publish job dropped its result, each pass took
+# this branch again, and no other one landed.
+foreach b [heads] {g push -q origin --delete land/$b}
+g fetch -q --prune origin
+branch same-file [list src/a.zig "// main\n"]
+set tip [branch land/c-conflict [list src/a.zig "// branch\n"]]
+g push -q origin origin/same-file:refs/heads/main
+g push -q origin --delete same-file
+after 1100
+branch land/d-behind-it [list src/d.zig "// d\n"]
+set h [file join $tmp h32]
+foreach pass {1 2} {
+    file delete -force $h
+    land -watch -once -handoff $h
+    lassign [land -publish $h] rc out
+    if {$pass == 1} {check "a conflict: the reason" [string match "*land/c-conflict failed: the branch does not merge with main*" $out] 1}
+}
+check "a conflict: in the file failed" [expr {$tip in [split [readFile $state/failed] \n]}] 1
+check "a conflict: the branch behind it lands" [list [onMain src/d.zig] [heads]] {1 c-conflict}
+
 # 11. The publish drops a re-check request whose branch has landed or gone
 # (the check job saves no state, so its own deletes need not stick). The
 # re-check path is inert in the one-at-a-time lander, but the publish
