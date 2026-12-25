@@ -2086,6 +2086,15 @@ test "buildFromTemplate: feet depth unit -> contour label uses M_TO_FT" {
     try std.testing.expect(std.mem.indexOf(u8, out, "3.280839895") != null);
 }
 
+test "buildFromTemplate: the label of a contour is cut to its tenth, and not rounded up" {
+    const a = std.testing.allocator;
+    const out = try buildFromTemplate(a, cs_template, &.{}, cs_ct, null, 1700000000);
+    defer a.free(out);
+    // A contour of 3.6 m must not read 4.
+    try std.testing.expect(std.mem.indexOf(u8, out, "[\"round\",[\"get\",\"valdco\"]]") == null);
+    try std.testing.expect(std.mem.indexOf(u8, out, "[\"floor\",[\"+\",[\"*\",[\"get\",\"valdco\"],10],0.000001]]") != null);
+}
+
 test "buildFromTemplate: feet picks the sounding feet glyph variant; metres doesn't" {
     const a = std.testing.allocator;
     const feet = try buildFromTemplate(a, cs_template, &.{ .depth_unit = .feet }, cs_ct, null, 1700000000);
