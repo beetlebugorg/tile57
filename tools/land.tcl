@@ -79,7 +79,9 @@
 #    6 GB, or the number of the check in the table checks.
 # 4. A check that fails runs on main too, at the same commit. When each
 #    failed check fails on main too, the land goes on, and the output and
-#    the comment name those checks. GITDIR/tile57-land/states-SHA.tsv keeps
+#    the comment name those checks. The build and the tests (land::must) stop
+#    the land also then: only a branch that makes them pass can land, whatever
+#    main says. GITDIR/tile57-land/states-SHA.tsv keeps
 #    the states of main, so a check runs at most once for each commit. A
 #    land writes the states of its checks to states-SHA.tsv of the commit it
 #    pushes, so a check that passed in the land of a main commit is ok
@@ -222,6 +224,8 @@ namespace eval land {
         symbology-web {{node} {"$ZIG" build symbology-web && node tools/symbology/test/web-smoke.mjs zig-out/symbology-web}}
     }
     variable always {fmt repo changes}
+    # These stop a land also when they fail on main.
+    variable must {build test-1 test-2}
     # part -> checks, for check jobs side by side (-part). A check that no
     # part names is in the part main. The publish job asks for a result of
     # each part by these names, so a new part needs a new job in the
@@ -948,6 +952,25 @@ proc land::onMain {dir base names tag} {
     dict filter $known key {*}$names
 }
 
+# The checks in `rows` that stop a land. `onMain` has the ones that fail on main too.
+proc land::stoppers {rows onMain} {
+    variable must
+    lmap r $rows {
+        lassign $r n state
+        if {$state ne "fail" || ($n in $onMain && $n ni $must)} continue
+        set n
+    }
+}
+
+# Why the land failed, with what helps
+proc land::failedWords {rows onMain {logs ""}} {
+    set bad [stoppers $rows $onMain]
+    set both [lmap n $bad {if {$n ni $onMain} continue; set n}]
+    set text "the checks failed ([join $bad {, }][expr {$logs eq "" ? "" : "; logs: $logs"}])"
+    if {[llength $both]} {append text ". [join $both {, }] fails on main too: only a branch that makes it pass can land"}
+    return $text
+}
+
 proc land::table {rows} {
     set t "| Check | State | Time |\n|---|---|---|\n"
     foreach r $rows {
@@ -1287,11 +1310,8 @@ proc land::recheck {dir o} {
         # A fail that main carries too (onMain) is not the branch's fault, as
         # in the publish; any other fail or infra only begins again.
         set bad 0
-        foreach r $newRows {
-            set st [lindex $r 1]
-            if {$st eq "infra" || ($st eq "fail" && [lindex $r 0] ni $onmain)} {set bad 1}
-        }
-        if {$bad} {puts "land: [dict get [lindex $items 0] branch]: a text check is red on the new main: begin again ($left left)"; continue}
+        foreach r $newRows {if {[lindex $r 1] eq "infra"} {set bad 1}}
+        if {$bad || [llength [stoppers $newRows $onmain]]} {puts "land: [dict get [lindex $items 0] branch]: a text check is red on the new main: begin again ($left left)"; continue}
         set lead [lindex $items 0]
         set h [dict create name [dict get $lead branch] commit [dict get $lead commit] base $base \
             tree $tree result passed rows $newRows onMain $onmain \
@@ -1511,8 +1531,7 @@ proc land::publish {dir} {
                 }
                 puts "land: $name: main moved since the check"; continue
             }
-            set bad [lmap r $rows {if {[lindex $r 1] ne "fail" || [lindex $r 0] in $onMain} continue; lindex $r 0}]
-            if {[llength $bad] || ![llength $rows]} {puts "land: $name: the rows do not pass"; continue}
+            if {[llength [stoppers $rows $onMain]] || ![llength $rows]} {puts "land: $name: the rows do not pass"; continue}
             set wt [file join [workRoot] tile57-publish]
             if {[catch {prepare $wt $items 0} at] || $at ne $base} {puts "land: $name: the merge failed"; continue}
             if {[exec git -C $wt rev-parse HEAD^{tree}] ne $tree} {
@@ -1579,7 +1598,7 @@ proc land::publish {dir} {
             continue
         }
         set why [switch $result {
-            failed {string cat "the checks failed ([join [lmap r $rows {if {[lindex $r 1] ne "fail" || [lindex $r 0] in $onMain} continue; lindex $r 0}] {, }])"}
+            failed {failedWords $rows $onMain}
             infra {string cat "infra: [join [lmap r $rows {if {[lindex $r 1] ne "infra"} continue; lindex $r 0}] {, }] did not run to the end (a fault of the host, not of the code)"}
             conflict {string cat "the branch does not merge with main. Merge main into it, sign that merge, and push it again"}
             moved {string cat "main moved in each run"}
@@ -1659,7 +1678,7 @@ proc land::one {refs o} {
             foreach n $failed {
                 if {[dict exists $m $n] && [dict get $m $n] eq "ok"} {puts "land: $n is ok on main [string range $base 0 9]: the branch breaks it"}
             }
-            if {[llength $onMain] < [llength $failed]} {set result failed; break}
+            if {[llength [stoppers $rows $onMain]]} {set result failed; break}
             puts "land: [join $onMain {, }] fails on main too: go on"
         }
         if {$dry} {set result dry; break}
@@ -1730,8 +1749,7 @@ proc land::one {refs o} {
         }
         default {
             if {$result eq "failed"} {
-                set bad [lmap r $rows {if {[lindex $r 1] ne "fail" || [lindex $r 0] in $onMain} continue; lindex $r 0}]
-                set why "the checks failed ([join $bad {, }]; logs: $logs)"
+                set why [failedWords $rows $onMain $logs]
             } elseif {$result eq "infra"} {
                 set bad [lmap r $rows {if {[lindex $r 1] ne "infra"} continue; lindex $r 0}]
                 set why "infra: [join $bad {, }] did not run to the end (a fault of the host, not of the code; logs: $logs)"
