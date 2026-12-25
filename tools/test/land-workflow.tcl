@@ -99,10 +99,18 @@ proc drain {h} {
 }
 
 # The checks are fakes, and the lander asks this Zig only for its version.
-wfile [file join $tmp zig] "#!/bin/sh\necho 0.17.1\n"
-wfile [file join $tmp broken-zig] "#!/bin/sh\necho 'cannot load the library'\nexit 1\n"
-foreach f {zig broken-zig} {file attributes [file join $tmp $f] -permissions 0755}
-set env(ZIG) [file join $tmp zig]
+# On Windows a script runs by its extension: a .bat.
+if {$tcl_platform(platform) eq "windows"} {
+    set zigs [list [file join $tmp zig.bat] [file join $tmp broken-zig.bat]]
+    wfile [lindex $zigs 0] "@echo 0.17.1\r\n"
+    wfile [lindex $zigs 1] "@echo cannot load the library\r\n@exit /b 1\r\n"
+} else {
+    set zigs [list [file join $tmp zig] [file join $tmp broken-zig]]
+    wfile [lindex $zigs 0] "#!/bin/sh\necho 0.17.1\n"
+    wfile [lindex $zigs 1] "#!/bin/sh\necho 'cannot load the library'\nexit 1\n"
+    foreach f $zigs {file attributes $f -permissions 0755}
+}
+set env(ZIG) [lindex $zigs 0]
 set env(TILE57_LAND_FAKE) 0
 set env(DEV_WORKTREES) $tmp
 set state [file join $wc .git tile57-land]
@@ -135,10 +143,10 @@ foreach {kind reason} {stop "stopped by the signal TERM" nostart "did not start"
     set base [g rev-parse origin/main]
     wfile $state/states-$base.tsv "fmt fail\n"
     set env(TILE57_LAND_FAKE_FAIL) fmt=[expr {$kind eq "zig" ? "fail" : $kind}]
-    if {$kind eq "zig"} {set env(ZIG) [file join $tmp broken-zig]}
+    if {$kind eq "zig"} {set env(ZIG) [lindex $zigs 1]}
     set h [file join $tmp h-$kind]
     lassign [land -watch -once -handoff $h] rc out
-    set env(ZIG) [file join $tmp zig]
+    set env(ZIG) [lindex $zigs 0]
     unset env(TILE57_LAND_FAKE_FAIL)
     set r [readFile $h/land-a-$kind.land]
     check "$kind: the result" [dict get $r result] infra
