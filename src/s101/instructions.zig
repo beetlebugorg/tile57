@@ -42,6 +42,9 @@ pub const Line = struct {
     /// a line on the whole geometry of the feature.
     edges: []const u32 = &.{},
     paint: ?Paint = null,
+    /// True for LineInstructionUnsuppressed: a line of higher priority on the
+    /// same edge does not hide this one.
+    unsuppressed: bool = false,
 };
 pub const Point = struct {
     symbol: []const u8,
@@ -280,7 +283,7 @@ fn addLine(a: Allocator, lines: *std.ArrayList(Line), line_edges: *std.ArrayList
             if (std.mem.eql(u8, line.style, n)) break true;
         } else false;
         if (plain and (l.width != line.width or !std.mem.eql(u8, l.color, line.color))) continue;
-        if (!std.meta.eql(l.paint, line.paint)) continue;
+        if (!std.meta.eql(l.paint, line.paint) or l.unsuppressed != line.unsuppressed) continue;
         try e.appendSlice(a, on);
         l.edges = e.items;
         return;
@@ -413,10 +416,11 @@ pub fn parse(a: Allocator, stream: []const u8) !Portrayal {
             cur_color = nthCsv(val, 3);
         } else if (std.mem.eql(u8, key, "LineInstruction") or std.mem.eql(u8, key, "LineInstructionUnsuppressed")) {
             // LineInstructionUnsuppressed (UpdateInformation chart-revision overlay,
-            // CHRVID02/CHRVDEL2) emits the same stroke as LineInstruction — the
-            // "Unsuppressed" suffix is a PresLib suppression flag, not a different draw.
+            // CHRVID02/CHRVDEL2) emits the same stroke as LineInstruction, and a line
+            // of higher priority on its edge does not hide it.
             // Go Reduce folds both into one case (instructions.go:301), and so does
             // this one branch.
+            const unsuppressed = std.mem.eql(u8, key, "LineInstructionUnsuppressed");
             if (cur_aug) |kind| {
                 // A figure (sector leg/arc) is current: this strokes THAT screen-space
                 // geometry with the current LineStyle, not the feature's own geometry.
@@ -442,10 +446,10 @@ pub fn parse(a: Allocator, stream: []const u8) !Portrayal {
                 // The interval of the LineStyle tells a dotted line (1.8 mm) from a
                 // dashed one (5.4 mm). render.surface.Dash.named reads the name.
                 const simple_style = simpleStyle(cur_dash_len);
-                try addLine(a, &lines, &line_edges, .{ .paint = own, .style = simple_style, .width = cur_width * PX_PER_MM, .color = cur_color }, cur_edges.items);
+                try addLine(a, &lines, &line_edges, .{ .paint = own, .style = simple_style, .width = cur_width * PX_PER_MM, .color = cur_color, .unsuppressed = unsuppressed }, cur_edges.items);
             } else {
                 // named complex line pattern
-                try addLine(a, &lines, &line_edges, .{ .paint = own, .style = val, .width = cur_width, .color = cur_color }, cur_edges.items);
+                try addLine(a, &lines, &line_edges, .{ .paint = own, .style = val, .width = cur_width, .color = cur_color, .unsuppressed = unsuppressed }, cur_edges.items);
             }
         } else if (std.mem.eql(u8, key, "AugmentedRay")) {
             // "AugmentedRay:<bearingCRS>,<bearing>,<lenCRS>,<len>" — a leg from the

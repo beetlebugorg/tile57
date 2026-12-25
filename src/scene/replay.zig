@@ -75,6 +75,7 @@ fn metaFromProps(props: []const mvt.Prop) rs.FeatureMeta {
         .display_category = propInt(props, "display_category", 1),
         .vg = propInt(props, "vg", 0),
         .vg2 = propInt(props, "vg2", 0),
+        .vg_over = propInt(props, "vg_over", 0),
         .scamin = if (overscale) oscl else if (propOf(props, "scamin")) |_| propInt(props, "scamin", 0) else null,
         .fit_scale = if (propOf(props, "fit_scale")) |_| propInt(props, "fit_scale", 0) else null,
         .fit_scale_turned = if (propOf(props, "fit_scale_turned")) |_| propInt(props, "fit_scale_turned", 0) else null,

@@ -1798,6 +1798,79 @@ test "a buoy of two charts stays in the picture where the finer chart takes over
     }
 }
 
+test "on a shared edge a tile has only the line of the higher priority" {
+    const a = testing.allocator;
+    var arena_state = std.heap.ArenaAllocator.init(a);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    // Land in the north, and an anchorage whose north side is a part of the coastline.
+    var b = try tile57.enc.Builder.init(a, .{ .dsnm = "EDGE001.000", .isdt = "20261225", .params = .{ .cscl = 12000 } });
+    defer b.deinit();
+    const box = struct {
+        fn box(w: f64, s: f64, e: f64, n: f64) [5]tile57.enc.Point {
+            return .{ .{ .lon = w, .lat = s }, .{ .lon = w, .lat = n }, .{ .lon = e, .lat = n }, .{ .lon = e, .lat = s }, .{ .lon = w, .lat = s } };
+        }
+    }.box;
+    _ = try b.area(try b.objectCode("M_COVR"), &.{&box(10, 50, 10.02, 50.01)}, &.{.{ .code = try b.attributeCode("CATCOV"), .value = "1" }});
+    _ = try b.area(try b.objectCode("DEPARE"), &.{&box(10, 50, 10.02, 50.005)}, &.{
+        .{ .code = try b.attributeCode("DRVAL1"), .value = "5" }, .{ .code = try b.attributeCode("DRVAL2"), .value = "10" },
+    });
+    _ = try b.area(try b.objectCode("LNDARE"), &.{&box(10, 50.005, 10.02, 50.01)}, &.{});
+    const s57 = tile57.s57;
+    const w = try b.node(s57.RCNM_VC, .{ .lon = 10.005, .lat = 50.005 });
+    const e = try b.node(s57.RCNM_VC, .{ .lon = 10.015, .lat = 50.005 });
+    const shared: s57.SpatialRef = .{ .name = .{ .rcnm = s57.RCNM_VE, .rcid = try b.edge(w, e, &.{}) }, .ornt = 1, .usag = 1, .mask = 255 };
+    const south: s57.SpatialRef = .{ .name = .{ .rcnm = s57.RCNM_VE, .rcid = try b.edge(e, w, &.{ .{ .lon = 10.015, .lat = 50.002 }, .{ .lon = 10.005, .lat = 50.002 } }) }, .ornt = 1, .usag = 1, .mask = 255 };
+    _ = try b.feature(try b.objectCode("ACHARE"), 3, &.{ shared, south }, &.{});
+    _ = try b.feature(try b.objectCode("COALNE"), 2, &.{shared}, &.{});
+    const bytes = try b.write(arena, null);
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try std.fs.path.join(arena, &.{ try tmpPath(arena, &tmp), "EDGE001.000" });
+    try std.Io.Dir.cwd().writeFile(testIo(), .{ .sub_path = path, .data = bytes });
+    const pm = (try tile57.bake.chartBytes(path, null)) orelse return error.NoArchive;
+    defer tile57.freeBytes(pm);
+    const chart = try tile57.Chart.openBytes(try arena.dupe(u8, pm), .pmtiles, null);
+    defer chart.deinit();
+    const archives = [_]tile57.compose.ChartArchive{.{ .reader = chart.pmtilesReader().?, .cov = chart.decodedCoverage().? }};
+    const src = (try tile57.compose.ComposeSource.open(a, &archives, null)) orelse return error.NoCoverage;
+    defer src.deinit();
+
+    const tile = tile57.tile;
+    const z = 14;
+    const n: f64 = 1 << z;
+    // How many lines of a class cross the meridian 10.01 at the coast, and at the south side.
+    var coast: usize = 0;
+    var limit_north: usize = 0;
+    var limit_south: usize = 0;
+    const at = tile.lonLatToWorld(10.01, 50.0035);
+    const tx: u32 = @intFromFloat(at[0] * n);
+    for ([_]f64{ 50.005, 50.002 }) |lat| {
+        const ty: u32 = @intFromFloat(tile.lonLatToWorld(10.01, lat)[1] * n);
+        const raw = (try src.tile(arena, z, tx, ty)).tile orelse return error.NoTile;
+        for (try tile57.mlt.decode(arena, raw)) |layer| for (layer.features) |f| {
+            if (f.geom_type != .linestring) continue;
+            const class = for (f.properties) |p| {
+                if (std.mem.eql(u8, p.key, "class")) break p.value.string;
+            } else continue;
+            for (f.parts) |part| for (part[0 .. part.len - 1], part[1..]) |p, q| {
+                const from = tile.tileToLonLat(@floatFromInt(p.x), @floatFromInt(p.y), z, tx, ty, tile.EXTENT);
+                const to = tile.tileToLonLat(@floatFromInt(q.x), @floatFromInt(q.y), z, tx, ty, tile.EXTENT);
+                if (@abs(from[1] - lat) > 0.0001 or @abs(to[1] - lat) > 0.0001 or from[0] == to[0]) continue;
+                if (std.mem.eql(u8, class, "COALNE")) coast += 1;
+                if (std.mem.eql(u8, class, "ACHARE")) if (lat == 50.005) {
+                    limit_north += 1;
+                } else {
+                    limit_south += 1;
+                };
+            };
+        };
+    }
+    try testing.expect(coast > 0);
+    try testing.expect(limit_south > 0);
+    try testing.expectEqual(0, limit_north);
+}
+
 test "each part of an area beside a finer chart keeps its sign and its name" {
     const a = testing.allocator;
     var arena_state = std.heap.ArenaAllocator.init(a);

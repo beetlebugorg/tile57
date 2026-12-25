@@ -291,6 +291,9 @@ pub const FeatureMeta = struct {
     /// marks of accuracy (90011), and the marks of dates (90022). 0 = none. The
     /// symbol shows only when both groups are on.
     vg2: i64 = 0,
+    /// The viewing group of a line of higher priority on the same edge (S-52 PresLib
+    /// 10.3.4.1). This part of the line shows only while that group is off. 0 = none.
+    vg_over: i64 = 0,
     /// The depth range of a data-quality zone. Null for each other feature and
     /// for a zone with no range.
     zone: ?ZoneRange = null,

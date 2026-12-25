@@ -347,6 +347,7 @@ pub fn visible(meta: *const rs.FeatureMeta, symbol_name: ?[]const u8, scale: Sca
     if (!metaObjectVisible(meta.class, meta.vg, m)) return false;
     if (!viewingGroupVisible(meta.vg, m.viewing_groups_off)) return false;
     if (!viewingGroupVisible(meta.vg2, m.viewing_groups_off)) return false;
+    if (meta.vg_over != 0 and viewingGroupVisible(meta.vg_over, m.viewing_groups_off)) return false;
     if (meta.safety) |e| if (!e.shows(m.safety_contour)) return false;
     if (meta.zone) |r| if (!r.shows(m.safety_contour)) return false;
     if (!dateVisible(meta, m)) return false;
@@ -843,6 +844,31 @@ test "the mariner turns off topmarks, marks, and names alone" {
             const by_style = (try evalFilter(groups, &props)).bool and (c.tgrp == null or (try evalFilter(texts, &props)).bool);
             try std.testing.expectEqual(shows, by_style);
         }
+    }
+}
+
+test "a part of a line below another one shows only while the viewing group of that one is off" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const meta = rs.FeatureMeta{ .class = "ACHARE", .vg = 26220, .vg_over = 25010 };
+    var props: std.json.ObjectMap = .empty;
+    try props.put(a, "class", .{ .string = "ACHARE" });
+    try props.put(a, "vg", .{ .integer = 26220 });
+    try props.put(a, "vg_over", .{ .integer = 25010 });
+    const Row = struct { off: ?[]const i32, shows: bool };
+    for ([_]Row{
+        .{ .off = null, .shows = false },
+        .{ .off = &.{27010}, .shows = false },
+        .{ .off = &.{ 27010, 25010 }, .shows = true },
+        .{ .off = &.{ 25010, 26220 }, .shows = false },
+    }) |row| {
+        errdefer std.debug.print("off={any}\n", .{row.off});
+        const m = Settings{ .date_dependent = false, .viewing_groups_off = row.off };
+        try std.testing.expectEqual(row.shows, visible(&meta, null, .at(15, 0), &m));
+        var shows = true;
+        for (try mariner.commonChartFilters(a, &m, null, 0)) |f| shows = shows and (try evalFilter(f, &props)).bool;
+        try std.testing.expectEqual(row.shows, shows);
     }
 }
 

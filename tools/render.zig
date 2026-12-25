@@ -283,7 +283,8 @@ pub fn run(io: std.Io, a: std.mem.Allocator, args: []const [:0]const u8, output:
         }
         break :blk try surf.endScene(a);
     } else blk: {
-        const cells = [_]engine.scene.CellRef{.{ .cell = &cell, .portrayal = streams }};
+        const line_cuts = try engine.scene.shared_edges.build(a, &cell, .{ .base = streams });
+        const cells = [_]engine.scene.CellRef{.{ .cell = &cell, .portrayal = streams, .line_cuts = &line_cuts }};
         break :blk if (view) |v|
             try engine.scene.generateView(&ps, a, a, &cells, v.lon, v.lat, v.zoom, false)
         else

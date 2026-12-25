@@ -255,6 +255,7 @@ const CellBackend = struct {
     portrayal_simplified: ?[]const ?[]const u8 = null, // SimplifiedSymbols variant (points)
     portrayal_lights: ?[]const ?[]const u8 = null, // FullLightLines variant (sectored lights)
     dangers: ?[]const s57.danger.Entry = null, // the results of the danger rules
+    line_cuts: ?scene.shared_edges.Cuts = null, // lines under another line on a shared edge
     portrayal_national: []const scene.LangStreams = &.{}, // one pass per national language
     portray_arena: ?*std.heap.ArenaAllocator = null,
     coverage: []const []const []const s57.LonLat = &.{}, // M_COVR (in portray_arena)
@@ -294,6 +295,7 @@ fn cellRef(cb: *CellBackend) scene.CellRef {
         .portrayal_simplified = cb.portrayal_simplified,
         .portrayal_lights = cb.portrayal_lights,
         .dangers = cb.dangers,
+        .line_cuts = if (cb.line_cuts) |*lc| lc else null,
         .portrayal_national = cb.portrayal_national,
         .geo = cb.geo,
         .geo_world = cb.geo_world,
@@ -623,6 +625,7 @@ fn buildCellBackend(files: source.Files, dir: []const u8) !CellBackend {
         cb.cell.drawn_boundary = scene.buildDrawnBoundary(pa.allocator(), gpa, &cb.cell, point_ranks) catch null;
         cb.cell.safety_runs = scene.buildSafetyRuns(pa.allocator(), &cb.cell, point_ranks) catch null;
         cb.feat_bbox = scene.buildFeatBBox(pa.allocator(), gpa, &cb.cell, g) catch null;
+        if (cb.portrayal) |base| cb.line_cuts = scene.shared_edges.build(pa.allocator(), &cb.cell, .{ .base = base, .plain = cb.portrayal_plain, .dangers = cb.dangers, .geo = g, .ranks = point_ranks }) catch null;
     } else |_| {}
     return cb;
 }
@@ -3517,6 +3520,7 @@ pub const Chart = struct {
                     .portrayal_simplified = cb2.portrayal_simplified,
                     .portrayal_lights = cb2.portrayal_lights,
                     .dangers = cb2.dangers,
+                    .line_cuts = if (cb2.line_cuts) |*lc| lc else null,
                     .portrayal_national = cb2.portrayal_national,
                     .geo = cb2.geo,
                     .geo_world = cb2.geo_world,
@@ -3683,6 +3687,8 @@ pub const Chart = struct {
         streams: []const ?[]const u8,
         /// The safety contour in metres. The hits have its lines too.
         safety_contour: f64,
+        /// The lines that another line hides in part, from `streams`.
+        line_cuts: ?*const scene.shared_edges.Cuts = null,
     };
 
     /// The features at (lon,lat), as `queryPoint` finds them, with the
@@ -3832,6 +3838,7 @@ pub const Chart = struct {
                     const one = [_]scene.CellRef{if (opts.view) |v| .{
                         .cell = &cb2.cell,
                         .portrayal = v.streams,
+                        .line_cuts = v.line_cuts,
                         .geo = cb2.geo,
                         .geo_world = cb2.geo_world,
                         .feat_bbox = cb2.feat_bbox,
@@ -4287,7 +4294,8 @@ pub fn renderCellView(
         ps.highlight = sh;
     }
 
-    const one = [_]scene.CellRef{.{ .cell = cell, .portrayal = portrayal }};
+    const line_cuts: ?scene.shared_edges.Cuts = if (portrayal) |base| scene.shared_edges.build(a, cell, .{ .base = base }) catch null else null;
+    const one = [_]scene.CellRef{.{ .cell = cell, .portrayal = portrayal, .line_cuts = if (line_cuts) |*lc| lc else null }};
     return scene.generateView(&ps, a, gpa, &one, lon, lat, zoom, false) catch error.TileGen;
 }
 
@@ -4665,6 +4673,7 @@ const BakeWork = struct {
         var portrayal_simplified: ?[]const ?[]const u8 = null;
         var portrayal_lights: ?[]const ?[]const u8 = null;
         var dangers: ?[]const s57.danger.Entry = null;
+        var line_cuts: ?scene.shared_edges.Cuts = null;
         var portrayal_national: []const scene.LangStreams = &.{};
         var geo: ?scene.GeoParts = null;
         var geo_world: ?scene.GeoWorld = null;
@@ -4715,6 +4724,7 @@ const BakeWork = struct {
             cell.safety_runs = scene.buildSafetyRuns(p.allocator(), &cell, point_ranks) catch null;
             parsed = scene.buildParsed(p.allocator(), &cell, portrayal, portrayal_plain, portrayal_simplified, portrayal_lights, portrayal_national, dangers) catch null;
             cell.low_accuracy = scene.buildLowAccuracy(p.allocator(), &cell) catch null;
+            if (portrayal) |base| line_cuts = scene.shared_edges.build(p.allocator(), &cell, .{ .base = base, .plain = portrayal_plain, .dangers = dangers, .geo = geo, .ranks = point_ranks }) catch null;
         }
         // M_COVR coverage + scale for per-cell quilting (allocate into the cell's own
         // arena before the move, so it outlives with the backend).
@@ -4732,7 +4742,7 @@ const BakeWork = struct {
             }
             return cell.deinit();
         }
-        c.outs[i] = .{ .cell = cell, .portrayal = portrayal, .portrayal_plain = portrayal_plain, .portrayal_simplified = portrayal_simplified, .portrayal_lights = portrayal_lights, .dangers = dangers, .portrayal_national = portrayal_national, .geo = geo, .geo_world = geo_world, .feat_bbox = feat_bbox, .parsed = parsed, .bounds = b, .cscl = cscl, .coverage = coverage, .scamins = scamins, .light_bbox = lr.bbox, .light_range_m = lr.range_m, .signs = signs };
+        c.outs[i] = .{ .cell = cell, .portrayal = portrayal, .portrayal_plain = portrayal_plain, .portrayal_simplified = portrayal_simplified, .portrayal_lights = portrayal_lights, .dangers = dangers, .line_cuts = line_cuts, .portrayal_national = portrayal_national, .geo = geo, .geo_world = geo_world, .feat_bbox = feat_bbox, .parsed = parsed, .bounds = b, .cscl = cscl, .coverage = coverage, .scamins = scamins, .light_bbox = lr.bbox, .light_range_m = lr.range_m, .signs = signs };
         c.arenas[i] = pa;
     }
 };

@@ -154,7 +154,7 @@ pub const QuerySurface = struct {
         // far away.
         const far_legs = self.cb != null and meta.sect == 1;
         self.visible = !meta.cancelled and !far_legs and (self.ignore_scamin or (self.scale.shows(meta.scamin) and resolve.signFits(meta.fit_scale, self.scale, 1))) and
-            !(meta.masked and self.safety_contour != null);
+            !(meta.masked and self.safety_contour != null) and meta.vg_over == 0;
     }
     fn endFeature(ctx: *anyopaque) rs.Error!void {
         const self = sp(ctx);
