@@ -461,6 +461,8 @@ pub const CellOpts = struct {
     /// justify: its own compilation scale. Only spot soundings (SOUNDG); a wreck,
     /// rock or obstruction is a DANGER and is never scale-gated away.
     sounding_scamin: i64 = 0,
+    /// The compilation scale of the cell, 0 when it is unknown.
+    cscl: i32 = 0,
     /// Emit the per-feature pick-report attributes (the `s57` blob + `cell` name) for
     /// the S-52 §10.8 cursor pick + dev inspector. Defaults ON (host wants a working
     /// pick report in the local-first deployment); a lean bake can turn it off via the
@@ -3347,6 +3349,48 @@ fn emitOverscaleHatch(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize, g
     try surf.endFeature();
 }
 
+/// S-57 object class: M_CSCL, a part of the cell with a compilation scale of its own.
+const OBJL_M_CSCL: u16 = 301;
+/// S-57 attribute: CSCALE, that scale.
+const ATTR_CSCALE: u16 = 80;
+
+/// The chart scale boundary inside of one cell: the limit of an M_CSCL area with
+/// another scale than that of the cell. The text of S-52 PresLib e4.0.0 Part I
+/// §10.1.9.1 has only the change of the purpose, and leaves out small changes of the
+/// scale. But S-64 Ed 3.0.3 test 3.7.3 asks for the line where one cell goes from
+/// 1:52,000 to 1:45,000, so each such limit has its line. The compositor draws the
+/// one between two charts (compose.boundary).
+fn emitScaleBoundary(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize, geo: ?GeoParts, z: u8, x: u32, y: u32, tb: [4]f64, box: tile.Box, opts: CellOpts, surf: rs.Surface) !void {
+    if (opts.suppress_lines or opts.cscl <= 0) return;
+    const scale = f.attrFloat(ATTR_CSCALE) orelse return;
+    if (scale <= 0 or scale == @as(f64, @floatFromInt(opts.cscl))) return;
+    // The part of the limit that is the limit of the cell has USAG 3.
+    const parts = if (cell.needsDrawableBoundary(f))
+        cell.drawableLineParts(a, f) catch return
+    else
+        featureParts(a, cell, geo, fi, f) catch return;
+    var lines = std.ArrayList([]const mvt.Point).empty;
+    for (parts) |gp| {
+        if (gp.len < 2 or !overlaps(geomBounds(gp), tb)) continue;
+        const proj = try a.alloc(mvt.Point, gp.len);
+        for (gp, 0..) |pt, i| proj[i] = tile.project(pt.lon(), pt.lat(), z, x, y, tile.EXTENT);
+        var sub = try tile.clipSimplifyLine(a, proj, box, opts.detail);
+        if (opts.cover_clip) |cc| sub = clipRunsOutsideCover(a, sub, cc);
+        for (sub) |s| try lines.append(a, s);
+    }
+    if (lines.items.len == 0) return;
+    // It tells about the chart, so it has no class and no report.
+    try surf.beginFeature(&.{
+        .display_priority = 3,
+        .display_plane = 1,
+        .display_category = 1,
+        .vg = @import("tiles").band.OVERSCALE_VIEWING_GROUP,
+        .band = opts.band,
+    });
+    try surf.strokeLine("CHGRD", 1, .solid, lines.items, null);
+    try surf.endFeature();
+}
+
 /// A portrayal pass and the language it was run for.
 pub const LangStreams = struct {
     lang: []const u8,
@@ -3407,6 +3451,9 @@ pub const CellRef = struct {
     /// us has no DSPM params), so it passes the value in; the live paths, which
     /// parse the cell whole, let the fallback read it off the cell.
     sounding_scamin: i64 = 0,
+    /// The compilation scale of this cell, for the same reason. 0 = the scale of
+    /// the parsed cell.
+    cscl: i32 = 0,
     /// Max ground-distance sector-leg length (metres) among the cell's lights
     /// (see CellOpts.light_range_m) — the honest LIGHTS cull margin.
     light_range_m: f64 = 0,
@@ -3460,6 +3507,7 @@ pub fn encodeTileWith(lines: ?*std.heap.ArenaAllocator, scratch: Allocator, out:
             .overscale_hatch = cr.overscale_hatch,
             .eff_scamin_floor = cr.eff_scamin_floor,
             .sounding_scamin = if (cr.sounding_scamin != 0) cr.sounding_scamin else soundingScamin(cr.cell.params.cscl),
+            .cscl = if (cr.cscl != 0) cr.cscl else cr.cell.params.cscl,
             .pick_attrs = pick_attrs,
             .feature_links = cr.feature_links,
             .light_range_m = cr.light_range_m,
@@ -3527,6 +3575,7 @@ pub fn appendTile(surf: rs.Surface, scratch: Allocator, cells: []const CellRef, 
             .overscale_hatch = cr.overscale_hatch,
             .eff_scamin_floor = cr.eff_scamin_floor,
             .sounding_scamin = if (cr.sounding_scamin != 0) cr.sounding_scamin else soundingScamin(cr.cell.params.cscl),
+            .cscl = if (cr.cscl != 0) cr.cscl else cr.cell.params.cscl,
             .pick_attrs = pick_attrs,
             .feature_links = cr.feature_links,
             .light_range_m = cr.light_range_m,
@@ -3936,6 +3985,8 @@ fn appendCellFeatures(
         if (fopts.oscl > 0 and fopts.overscale_hatch and !fopts.suppress_fills and isCoverageFeature(f)) {
             try emitOverscaleHatch(a, cell.*, f, fi, geo, z, x, y, tb, box, fopts, surf);
         }
+        if (f.objl == OBJL_M_CSCL and f.prim == 3)
+            try emitScaleBoundary(a, cell.*, f, fi, geo, z, x, y, tb, box, fopts, surf);
         if (f.objl == 129) {
             const smeta = rs.FeatureMeta{
                 .display_priority = 18,

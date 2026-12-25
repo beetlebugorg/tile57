@@ -146,8 +146,9 @@ pub const QuerySurface = struct {
     fn endFeature(ctx: *anyopaque) rs.Error!void {
         const self = sp(ctx);
         if (!self.hit or !self.visible) return;
-        // The overscale pattern is a warning about the chart, and no object of it.
-        if (self.cur.overscale) return;
+        // The overscale pattern and the line between two charts are about the charts,
+        // and no objects of them.
+        if (self.cur.overscale or self.cur.vg == @import("tiles").band.OVERSCALE_VIEWING_GROUP) return;
         const m = self.cur;
         if (self.hits) |h| h.feature(h.ctx, &self.cur, self.parts);
         if (self.cb) |cb| cb.feature(cb.ctx, m.class.ptr, m.class.len, m.s57_json.ptr, m.s57_json.len, m.cell_name.ptr, m.cell_name.len);
@@ -454,9 +455,12 @@ test "a note area answers a pick inside it, and only inside it" {
     Seen.n = 0;
     var qs = QuerySurface{ .qx = 500, .qy = 500, .radius = 96, .scale = .{ .denom = 60000 }, .cb = &cb };
     const surf = qs.asSurface();
-    try surf.beginFeature(&.{ .overscale = true });
-    try surf.pickArea(&rings);
-    try surf.endFeature();
+    // So does the line between two charts.
+    for ([_]rs.FeatureMeta{ .{ .overscale = true }, .{ .vg = 21030 } }) |m| {
+        try surf.beginFeature(&m);
+        try surf.pickArea(&rings);
+        try surf.endFeature();
+    }
     try std.testing.expectEqual(0, Seen.n);
 }
 
