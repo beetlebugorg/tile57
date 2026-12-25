@@ -41,6 +41,40 @@ const fontmod = @import("font.zig");
 const tile = @import("tiles").tile;
 
 const FALLBACK = cv.Color{ .r = 255, .g = 0, .b = 255 };
+
+/// An area with a pattern, for a host that draws no patterns
+const no_pattern = cv.Color{ .r = 0xa0, .g = 0xa0, .b = 0xaa, .a = 0x8c };
+
+/// The colors of one draw for all palettes. With `VectorSurface.marks`, a call
+/// has the index of its row here in place of the color, as 0xRRGGBB. The alpha
+/// is the one of the call. The host must draw the signs itself (`draw_sprite`):
+/// an outline of the catalogue has the colors of one palette. A halo is 0, and
+/// no mark.
+pub const Marks = struct {
+    a: Allocator,
+    /// Each different day, dusk, and night color
+    rows: std.AutoArrayHashMapUnmanaged([3]cv.Color, void) = .empty,
+    failed: bool = false,
+
+    fn mark(m: *Marks, colors: [3]cv.Color) cv.Color {
+        const e = m.rows.getOrPut(m.a, colors) catch {
+            m.failed = true;
+            return FALLBACK;
+        };
+        const v: u24 = @intCast(e.index);
+        return .{ .r = @truncate(v >> 16), .g = @truncate(v >> 8), .b = @truncate(v), .a = colors[0].a };
+    }
+    /// The day, dusk, and night color of a color of a call.
+    pub fn of(m: *const Marks, c: CColor) [3]CColor {
+        var out: [3]CColor = undefined;
+        for (m.rows.keys()[c >> 8], &out) |k, *o| {
+            var with = k;
+            with.a = @truncate(c);
+            o.* = packColor(with);
+        }
+        return out;
+    }
+};
 /// The zoom the display gates evaluate at — high enough that SCAMIN never gates
 /// (log2(DENOM_Z0/scamin) < 28 for any scamin >= 1), so every feature is emitted
 /// and the host culls by the per-feature scamin we pass through.
@@ -301,6 +335,8 @@ pub const VectorSurface = struct {
     a: Allocator,
     colors: *const resolve.Colors,
     palette: resolve.PaletteId,
+    /// Set for one draw with the colors of all palettes
+    marks: ?*Marks = null,
     settings: *const resolve.Settings,
     cb: *const CSurface,
     store: ?sym.SymbolStore = null,
@@ -426,7 +462,11 @@ pub const VectorSurface = struct {
     }
 
     fn resolveColor(self: *const VectorSurface, token: []const u8) cv.Color {
-        const rgb = self.colors.get(self.palette, token) orelse return FALLBACK;
+        if (self.marks) |m| return m.mark(.{ self.colorIn(.day, token), self.colorIn(.dusk, token), self.colorIn(.night, token) });
+        return self.colorIn(self.palette, token);
+    }
+    fn colorIn(self: *const VectorSurface, palette: resolve.PaletteId, token: []const u8) cv.Color {
+        const rgb = self.colors.get(palette, token) orelse return FALLBACK;
         return .{ .r = rgb.r, .g = rgb.g, .b = rgb.b };
     }
 
@@ -693,7 +733,7 @@ pub const VectorSurface = struct {
             // free before endScene emits this op — dupe it into the render arena.
             try self.push(.pattern, .{ .pattern = .{ .name = try self.a.dupe(u8, name), .rings = wr } });
         } else {
-            try self.push(.pattern, .{ .fill = .{ .rings = wr, .color = 0xA0A0AA8C, .even_odd = 0 } });
+            try self.push(.pattern, .{ .fill = .{ .rings = wr, .color = if (self.marks) |m| ccolor(m.mark(@splat(no_pattern))) else ccolor(no_pattern), .even_odd = 0 } });
         }
     }
 
@@ -753,11 +793,8 @@ pub const VectorSurface = struct {
             std.fmt.bufPrint(&buf, "{d}", .{@round(v)}) catch return;
 
         // CHGRD by day, bright neutral at dusk/night (mariner.contourLabelColor).
-        const color = switch (self.palette) {
-            .day => self.resolveColor("CHGRD"),
-            .dusk => cv.Color{ .r = 0xdd, .g = 0xe7, .b = 0xec },
-            .night => cv.Color{ .r = 0xaa, .g = 0xb7, .b = 0xbf },
-        };
+        const three = [3]cv.Color{ self.colorIn(.day, "CHGRD"), .{ .r = 0xdd, .g = 0xe7, .b = 0xec }, .{ .r = 0xaa, .g = 0xb7, .b = 0xbf } };
+        const color = if (self.marks) |m| m.mark(three) else three[@backingInt(self.palette)];
         // Follow the contour (MAP), flipped as needed so it never reads upside
         // down — the flip depends on the view rotation, so it is deferred too.
         // A contour value is not one of the spec's IMPORTANT text groups (group 0).

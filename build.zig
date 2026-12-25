@@ -1493,6 +1493,16 @@ pub fn build(b: *std.Build) void {
         .{ .name = "tiles", .module = tiles_mod },
     });
     danger_view.addAnonymousImport("sample_chart", .{ .root_source_file = b.path("bindings/go/testdata/US5MD1MC.000") });
+    // One draw with the colors of all palettes against a draw for each.
+    const marks_test = addPkgTest(b, test_step, "src/render/marks_test.zig", target, optimize, &.{
+        .{ .name = "portray", .module = portray_mod },
+        .{ .name = "s57", .module = s57_mod },
+        .{ .name = "scene", .module = scene_mod },
+        .{ .name = "render", .module = render_mod },
+        .{ .name = "tiles", .module = tiles_mod },
+    });
+    marks_test.addAnonymousImport("sample_chart", .{ .root_source_file = b.path("bindings/go/testdata/US5MD1MC.000") });
+    marks_test.addImport("colorprofile_registry", colorprofile_registry);
     // The size of the ring, the arcs, and the legs of a light, in each drawing.
     const light_figure = addPkgTest(b, test_step, "src/render/light_figure_test.zig", target, optimize, &.{
         .{ .name = "s57", .module = s57_mod },

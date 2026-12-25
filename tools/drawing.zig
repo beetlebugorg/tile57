@@ -500,10 +500,10 @@ const Source = union(enum) {
     chart: *chart.Chart,
     library: *compose.ComposeSource,
 
-    fn draw(s: Source, v: View, palette: render.resolve.PaletteId, m: *const render.resolve.Settings, cb: *const vector.CSurface) !void {
+    fn draw(s: Source, v: View, m: *const render.resolve.Settings, cb: *const vector.CSurface, marks: *vector.Marks) !void {
         switch (s) {
-            .chart => |c| try c.renderSurfaceView(v.lon, v.lat, v.zoom, 0, v.w, v.h, palette, m, cb),
-            .library => |l| try chart.renderComposeSurfaceView(l, v.lon, v.lat, v.zoom, 0, v.w, v.h, palette, m, cb),
+            .chart => |c| try c.renderSurfaceViewMarks(v.lon, v.lat, v.zoom, 0, v.w, v.h, .day, m, cb, marks),
+            .library => |l| try chart.renderComposeSurfaceViewMarks(l, v.lon, v.lat, v.zoom, 0, v.w, v.h, .day, m, cb, marks),
         }
     }
 
@@ -570,20 +570,17 @@ pub fn run(io: std.Io, a: Allocator, args: []const [:0]const u8) !void {
 
     const c = world(v.lon, v.lat);
     const gpa = std.heap.c_allocator;
-    var others = std.heap.ArenaAllocator.init(gpa);
-    defer others.deinit();
-    var recs: [3]Recorder = undefined;
-    for (&recs, palettes, 0..) |*r, p, k| {
-        // Only the colors of the second and the third draw stay.
-        r.* = .{ .a = if (k == 0) a else others.allocator(), .center = c, .px = 256 * std.math.exp2(v.zoom), .tolerance = tolerance };
-        const cb = r.surface();
-        try source.draw(v, p, &m, &cb);
-        if (r.failed) |e| return e;
+    var rec: Recorder = .{ .a = a, .center = c, .px = 256 * std.math.exp2(v.zoom), .tolerance = tolerance };
+    var marks: vector.Marks = .{ .a = a };
+    {
+        const cb = rec.surface();
+        try source.draw(v, &m, &cb, &marks);
+        if (rec.failed) |e| return e;
+        if (marks.failed) return error.OutOfMemory;
     }
     // The pictures need the memory of the chart.
     source.close();
-    // The same calls came three times, and only their colors differ.
-    const items = recs[0].items.items;
+    const items = rec.items.items;
     var colors: Colors = .{};
     // Row 0 is the ground under the chart: no data.
     const profile = try render.resolve.Colors.init(a, try bundle.readColorProfile(io, a, ""));
@@ -593,23 +590,15 @@ pub fn run(io: std.Io, a: Allocator, args: []const [:0]const u8) !void {
         g.* = vector.packColor(.{ .r = rgb.r, .g = rgb.g, .b = rgb.b, .a = 255 });
     }
     _ = try colors.row(a, ground);
-    for (items, 0..) |*it, i| {
-        var ca: [3]u32 = undefined;
-        var cb: [3]u32 = undefined;
-        for (&recs, 0..) |*r, k| {
-            const o = if (i < r.items.items.len and r.items.items.len == items.len) r.items.items[i] else return error.PalettesDiffer;
-            if (o.style.kind != it.style.kind or o.ref != it.ref or o.pts.len != it.pts.len) return error.PalettesDiffer;
-            ca[k] = if (k == 0) it.style.a else o.style.a;
-            cb[k] = if (k == 0) it.style.b else o.style.b;
-        }
-        if (it.style.kind == .area or it.style.kind == .line or it.style.kind == .text) it.style.a = try colors.row(a, ca);
-        if (it.style.kind == .text) it.style.b = try colors.row(a, cb);
+    for (items) |*it| {
+        if (it.style.kind == .area or it.style.kind == .line or it.style.kind == .text) it.style.a = try colors.row(a, marks.of(it.style.a));
+        // No text has a halo here: its color is 0 in each palette.
+        if (it.style.kind == .text) it.style.b = try colors.row(a, @splat(it.style.b));
     }
-    _ = others.reset(.free_all);
-    const signs = try signSheet(io, a, gpa, recs[0].signs.map.keys(), ratio);
-    const patterns = try patternSheet(io, a, gpa, recs[0].patterns.map.keys(), ratio);
+    const signs = try signSheet(io, a, gpa, rec.signs.map.keys(), ratio);
+    const patterns = try patternSheet(io, a, gpa, rec.patterns.map.keys(), ratio);
     var file: std.Io.Writer.Allocating = .init(a);
-    try write(a, &file.writer, v, items, colors.rows.keys(), recs[0].texts.map.keys(), signs, patterns);
+    try write(a, &file.writer, v, items, colors.rows.keys(), rec.texts.map.keys(), signs, patterns);
     try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = out_path, .data = file.written() });
 
     var counts = @as([5]u32, @splat(0));
@@ -621,7 +610,7 @@ pub fn run(io: std.Io, a: Allocator, args: []const [:0]const u8) !void {
         points[k] += it.pts.len;
         if (it.rot != 0) turned += 1;
     }
-    std.debug.print("{s}: {d} bytes, {d} points of {d}\n  {d} areas ({d} points), {d} lines ({d}), {d} patterns ({d}), {d} signs of {d} pictures ({d} turned), {d} texts, {d} colors\n", .{ out_path, file.written().len, points[0] + points[1] + points[2] + points[3] + points[4], recs[0].points_in, counts[0], points[0], counts[1], points[1], counts[2], points[2], counts[3], signs.cells.len, turned, counts[4], colors.rows.count() });
+    std.debug.print("{s}: {d} bytes, {d} points of {d}\n  {d} areas ({d} points), {d} lines ({d}), {d} patterns ({d}), {d} signs of {d} pictures ({d} turned), {d} texts, {d} colors\n", .{ out_path, file.written().len, points[0] + points[1] + points[2] + points[3] + points[4], rec.points_in, counts[0], points[0], counts[1], points[1], counts[2], points[2], counts[3], signs.cells.len, turned, counts[4], colors.rows.count() });
 }
 
 fn world(lon: f64, lat: f64) [2]f64 {

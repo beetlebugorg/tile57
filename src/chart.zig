@@ -1875,7 +1875,13 @@ fn tileCandidates(cache: *render.labelcache.Cache, vs: *render.vector.VectorSurf
 /// renderComposeView's GPU-vector twin: the SAME composed view emitted as a
 /// WORLD-SPACE tagged stream to the C surface callback (see render/vector.zig).
 pub fn renderComposeSurfaceView(src: *compose_mod.ComposeSource, lon: f64, lat: f64, zoom: f64, rotation_rad: f64, w: u32, h: u32, palette: render.resolve.PaletteId, settings: *const render.resolve.Settings, cb: *const render.vector.CSurface) !void {
+    return renderComposeSurfaceViewMarks(src, lon, lat, zoom, rotation_rad, w, h, palette, settings, cb, null);
+}
+
+/// The composed form of Chart.renderSurfaceViewMarks.
+pub fn renderComposeSurfaceViewMarks(src: *compose_mod.ComposeSource, lon: f64, lat: f64, zoom: f64, rotation_rad: f64, w: u32, h: u32, palette: render.resolve.PaletteId, settings: *const render.resolve.Settings, cb: *const render.vector.CSurface, marks: ?*render.vector.Marks) !void {
     try tile.checkView(lon, lat, zoom, w, h);
+    if (marks != null and cb.draw_sprite == null) return error.Unsupported;
     if (!std.math.isFinite(rotation_rad)) return error.InvalidView;
     var arena = std.heap.ArenaAllocator.init(gpa);
     defer arena.deinit();
@@ -1887,6 +1893,7 @@ pub fn renderComposeSurfaceView(src: *compose_mod.ComposeSource, lon: f64, lat: 
 
     const pt: f32 = @floatCast(256.0 * std.math.pow(f64, 2.0, zoom - @round(zoom)));
     var vs = render.vector.VectorSurface.init(a, colors, palette, settings, cb);
+    vs.marks = marks;
     vs.store = store.asStore();
     vs.view_zoom = zoom; // scale at which labels/symbols declutter
     vs.view_rotation = rotation_rad; // contour-label uprightness + screen-frame declutter
@@ -3119,7 +3126,14 @@ pub const Chart = struct {
     /// (see render/vector.zig). Live for both a baked bundle (.reader tile
     /// replay) and a live cell (.cell portrayal). No bytes are produced.
     pub fn renderSurfaceView(self: *Chart, lon: f64, lat: f64, zoom: f64, rotation_rad: f64, w: u32, h: u32, palette: render.resolve.PaletteId, settings: *const render.resolve.Settings, cb: *const render.vector.CSurface) !void {
+        return self.renderSurfaceViewMarks(lon, lat, zoom, rotation_rad, w, h, palette, settings, cb, null);
+    }
+
+    /// renderSurfaceView with the colors of all palettes in one draw, when
+    /// `marks` is not null (render.vector.Marks).
+    pub fn renderSurfaceViewMarks(self: *Chart, lon: f64, lat: f64, zoom: f64, rotation_rad: f64, w: u32, h: u32, palette: render.resolve.PaletteId, settings: *const render.resolve.Settings, cb: *const render.vector.CSurface, marks: ?*render.vector.Marks) !void {
         try tile.checkView(lon, lat, zoom, w, h);
+        if (marks != null and cb.draw_sprite == null) return error.Unsupported;
         if (!std.math.isFinite(rotation_rad)) return error.InvalidView;
         var arena = std.heap.ArenaAllocator.init(gpa);
         defer arena.deinit();
@@ -3130,6 +3144,7 @@ pub const Chart = struct {
 
         const pt: f32 = @floatCast(256.0 * std.math.pow(f64, 2.0, zoom - @round(zoom)));
         var vs = render.vector.VectorSurface.init(a, colors, palette, settings, cb);
+        vs.marks = marks;
         vs.store = store.asStore();
         vs.view_zoom = zoom; // scale at which labels/symbols declutter
         vs.view_rotation = rotation_rad; // contour-label uprightness + screen-frame declutter
