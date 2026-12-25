@@ -1971,6 +1971,17 @@ test "below the band of its chart each object is in a layer of its own, and show
             const alone = try charts[1].renderView(10, lat, zoom, 128, 128, .day, &.{ .display_other = true, .ignore_scamin = true }, .png, null);
             defer tile57.freeBytes(alone);
             if (!both) try testing.expectEqualSlices(u8, alone, on);
+            // A tap names an object when the picture has it.
+            for ([_]bool{ false, true }) |ignore| {
+                const m = tile57.render.resolve.Settings{ .display_other = true, .ignore_scamin = ignore };
+                const picked: tile57.render.query.QueryCb = .{ .ctx = null, .feature = &QueryClasses.onFeature };
+                QueryClasses.n = 0;
+                try tile57.compose.queryPoint(src, 10, lat, zoom, &m, &picked);
+                try testing.expectEqual(ignore and !both, QueryClasses.has("BOYSPP"));
+                QueryClasses.n = 0;
+                try charts[1].queryPoint(10, lat, zoom, &m, &picked);
+                try testing.expectEqual(ignore, QueryClasses.has("BOYSPP"));
+            }
         }
     }
 }

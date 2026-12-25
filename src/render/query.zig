@@ -126,7 +126,8 @@ pub const QuerySurface = struct {
     };
 
     fn wantsFar(ctx: *anyopaque) bool {
-        return sp(ctx).ignore_scamin;
+        const q = sp(ctx);
+        return if (q.settings) |m| m.ignore_scamin else q.ignore_scamin;
     }
 
     pub fn asSurface(self: *QuerySurface) rs.Surface {
