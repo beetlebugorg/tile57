@@ -2070,6 +2070,25 @@ test "below the band of a chart a hidden line has the line above it in the same 
     }
 }
 
+const SignTile = struct {
+    /// The places of the restricted zone in the tile of a view, in the world from 0 to 1.
+    fn of(a: std.mem.Allocator, src: *tile57.compose.ComposeSource, lon: f64, lat: f64, zoom: f64, turn: f64, settings: *const tile57.render.resolve.Settings, clear: ?[3]f64) ![]const [2]f64 {
+        const bytes = try tile57.compose.signTile(src, lon, lat, zoom, turn, 400, 300, settings, clear) orelse return &.{};
+        defer tile57.freeBytes(bytes);
+        var out = std.ArrayList([2]f64).empty;
+        for (try tile57.mlt.decode(a, bytes)) |layer| {
+            try testing.expectEqual(1 << 30, layer.extent);
+            for (layer.features) |f| {
+                const class = tile57.mvt.valueOf(f.properties, "class") orelse continue;
+                if (!std.mem.eql(u8, layer.name, "point_symbols") or !std.mem.eql(u8, class.string, "RESARE")) continue;
+                const p = f.parts[0][0];
+                try out.append(a, .{ @as(f64, @floatFromInt(p.x)) / (1 << 30), @as(f64, @floatFromInt(p.y)) / (1 << 30) });
+            }
+        }
+        return out.items;
+    }
+};
+
 test "each part of an area beside a finer chart keeps its sign and its name" {
     const a = testing.allocator;
     var arena_state = std.heap.ArenaAllocator.init(a);
@@ -2237,6 +2256,9 @@ test "each part of an area beside a finer chart keeps its sign and its name" {
             var with = cb;
             with.ctx = &rec;
             if (quilt) try tile57.compose.renderSurfaceView(src, c.lon, lat, c.zoom, c.turn, 400, 300, .day, &settings, &with) else try charts[0].renderSurfaceView(c.lon, lat, c.zoom, c.turn, 400, 300, .day, &settings, &with);
+            // The same signs as a tile, for a map that draws the tiles by itself.
+            const signs = if (quilt) try SignTile.of(arena, src, c.lon, lat, c.zoom, c.turn, &settings, null) else &.{};
+            if (c.quilt == null) try testing.expectEqual(0, signs.len);
             var n: usize = 0;
             for (rec.list.items) |d| {
                 // A mark of the border is no sign of the area.
@@ -2248,6 +2270,11 @@ test "each part of an area beside a finer chart keeps its sign and its name" {
                 const lon = d.at[0] * 360 - 180;
                 const in: [2]f64 = if (quilt) c.quilt orelse .{ 0, 0 } else .{ 10.0065, 10.02 };
                 try testing.expect(lon >= in[0] and lon <= in[1]);
+                if (quilt) {
+                    for (signs) |p| {
+                        if (@abs(p[0] - d.at[0]) < 1e-8 and @abs(p[1] - d.at[1]) < 1e-8) break;
+                    } else return error.NoSignInTheTile;
+                }
                 // The scene for a graphics card has it too, at the same place.
                 if (c.turn != 0) continue;
                 const s = if (quilt) try tile57.compose.renderGpuScene(src, c.lon, lat, c.zoom, 400, 300, .day, &settings, 1) else try charts[0].renderGpuScene(c.lon, lat, c.zoom, 400, 300, .day, &settings, 1);
@@ -2257,6 +2284,15 @@ test "each part of an area beside a finer chart keeps its sign and its name" {
                 } else return error.NoSignInTheScene;
             }
             try testing.expectEqual(if (quilt) @intFromBool(c.quilt != null) else c.alone, n);
+            // The own ship comes to the sign, and the sign goes 20 mm away.
+            for (signs) |old| {
+                const ship = [3]f64{ old[0] * 360 - 180, 90 - 360.0 / std.math.pi * std.math.atan(@exp((old[1] - 0.5) * 2 * std.math.pi)), 20 };
+                for (try SignTile.of(arena, src, c.lon, lat, c.zoom, c.turn, &settings, ship)) |p| {
+                    // The middle of a sign is up to 68 px from its pivot.
+                    try testing.expect(std.math.hypot(p[0] - old[0], p[1] - old[1]) * 256 * @exp2(c.zoom) > 20 * tile57.coverage.sign_fit.PX_PER_MM - 69);
+                    try testing.expect(p[0] != old[0] or p[1] != old[1]);
+                }
+            }
         }
     }
 }

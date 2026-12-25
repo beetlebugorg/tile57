@@ -1790,6 +1790,42 @@ tile57_status tile57_compose_surface(tile57_compose *c, double lon, double lat, 
                                      const tile57_mariner *m,
                                      const tile57_surface_cb *surface, tile57_error *err);
 
+/* A place on the ground, and how far from it a new sign must be, in mm on the screen.
+ * S-52 PresLib 8.5.2 asks for 20 mm around the own ship when the ship is in the middle
+ * of the display. */
+typedef struct tile57_clear {
+    double lon, lat;
+    double mm;
+} tile57_clear;
+
+/* The signs that a view of the chart tiles lacks, as one tile.
+ *
+ * A tile of tile57_compose_tile has the sign of an area at one point, near its middle.
+ * In a view of another part of the area there is only a border. This call gives the
+ * signs and the names of these areas, each at a place in the part that the view shows
+ * (S-52 PresLib 6.2.2). A view that tile57 draws has them already.
+ *
+ * *out is a tile in MLT for the whole world, 0/0/0, with an extent of 2^30 units. It has
+ * the layers and the properties of the chart tiles. Show it as a source of its own with the
+ * name `signs`: see tile57_style_build. All signs are in one tile, so they change in one
+ * frame. NULL/0 with TILE57_OK means that the view lacks none.
+ * Free *out with tile57_free.
+ *
+ * lon, lat, zoom, width, and height are those of the views of tile57. A map with tiles of
+ * 512 px, such as charttable or MapLibre, adds 1 to its zoom.
+ *
+ * Call it when the view comes to rest. A sign stays on its place from call to call until
+ * the place leaves the view, or until `clear` comes to it. Between two calls the picture
+ * can show the sign of an area two times, when the point of the chart tile comes into the
+ * view. `m` gives the size of the signs and ignore_scamin. `clear` is NULL for no such
+ * place. The call can run beside other calls on the same compositor.
+ * TILE57_ERR_UNSUPPORTED on a raster compositor. */
+tile57_status tile57_compose_signs(tile57_compose *c, double lon, double lat, double zoom,
+                                   double rotation_rad, /* view rotation, radians CW; 0 = north-up */
+                                   uint32_t width, uint32_t height,
+                                   const tile57_mariner *m, const tile57_clear *clear,
+                                   uint8_t **out, size_t *out_len, tile57_error *err);
+
 /* The composed VIEW-level, globally-decluttered TEXT pass — tile57_chart_labels
  * across the WHOLE composed set. Emits ONLY the surviving labels (through the
  * surface's draw_text_str / draw_text) resolved against one collision pool spanning
@@ -2022,6 +2058,11 @@ void tile57_assets_free(tile57_assets *out);
  * date validity, text groups, …) onto every source:"chart" layer. The template +
  * colortables are produced by the engine's asset generator; the host fills
  * tile57_mariner (section 4) from its UI.
+ *
+ * A host can put a second source with the name `signs` into the `sources` of the
+ * template, for the tile of tile57_compose_signs. Then the style has each layer of signs
+ * and of texts a second time, for this source, with "#signs" at the end of its id:
+ *   "signs":{"type":"vector","tiles":["signs://{z}/{x}/{y}"],"maxzoom":0,"encoding":"mlt"}
  *
  * The S-52 colortables and base style template are baked into the library, so a
  * host can generate a complete style with no on-disk catalogue or template file:

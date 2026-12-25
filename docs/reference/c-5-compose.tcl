@@ -238,6 +238,53 @@ command tile57_compose_canvas {
     }
 }
 
+command tile57_compose_signs {
+    group c:Compose
+    synopsis {tile57_status tile57_compose_signs(tile57_compose *c, double lon, double lat, double zoom, double rotation_rad, uint32_t width, uint32_t height, const tile57_mariner *m, const tile57_clear *clear, uint8_t **out, size_t *out_len, tile57_error *err);}
+    summary {Gives the signs and the names that a view of the chart tiles lacks, as one tile.}
+    description {
+        A tile of `tile57_compose_tile` has the sign of an area at one point, near its middle. In a view of another part of the area there is only a border. This call gives the signs and the names of these areas, each at a place in the part that the view shows. The views that tile57 draws have them already.
+
+        The result is an MLT tile for the whole world, 0/0/0, with an extent of 2^30 units. It has the layers and the properties of the chart tiles. Show it as a source with the name `signs`, and put this source into the template of `tile57_style_build`. All signs are in one tile, so they change in one frame.
+
+        LON, LAT, ZOOM, WIDTH, and HEIGHT are those of the views of tile57. A map with tiles of 512 px, such as charttable or MapLibre, adds 1 to its zoom. ROTATION_RAD turns the view clockwise.
+
+        Call it when the view comes to rest. A sign stays on its place from call to call until the place leaves the view. Between two calls, an area can show two signs: its own point comes into the view, and the last tile still has the other one.
+
+        CLEAR is a place on the ground and a distance in mm on the screen. A sign of the tile stays out of this circle. Use it for the own ship. NULL means no such place.
+
+        The call can run beside other calls on the same compositor.
+    }
+    code c {
+        /* The map rests at zoom 14.5 of its own, and the own ship is in the middle. */
+        uint8_t *tile = NULL;
+        size_t len = 0;
+        tile57_mariner m;
+        tile57_mariner_defaults(&m);
+        tile57_clear ship = {.lon = -76.45, .lat = 38.985, .mm = 20};
+        tile57_compose_signs(charts, -76.45, 38.985, 14.5 + 1, 0, 800, 600, &m, &ship,
+                             &tile, &len, NULL);
+        tile57_free(tile);
+    }
+    returns {The tile in `*out` and `*out_len`. Free it with `tile57_free`. NULL and 0 mean that the view lacks no sign.}
+    status TILE57_ERR_BADARG {An argument is not valid, or WIDTH or HEIGHT is 0 or more than 16,384.}
+    status TILE57_ERR_UNSUPPORTED {The compositor holds raster charts.}
+    see {tile57_compose_tile tile57_style_build}
+    zig {
+        function {tile57.compose.signTile}
+        errors tile57.compose.signTile {InvalidView OutOfMemory}
+        synopsis {pub fn compose.signTile(src: *ComposeSource, lon: f64, lat: f64, zoom: f64, rotation_rad: f64, w: u32, h: u32, settings: *const render.resolve.Settings, clear: ?[3]f64) !?[]u8}
+        description {CLEAR has the longitude, the latitude, and the distance in mm. The result is null when the view lacks no sign. Free it with `freeBytes`.}
+        code {
+            fn composeSigns(src: *tile57.compose.ComposeSource) !void {
+                const m: tile57.Mariner = .{};
+                const bytes = try tile57.compose.signTile(src, -76.45, 38.985, 15.5, 0, 800, 600, &m, .{ -76.45, 38.985, 20 }) orelse return;
+                tile57.freeBytes(bytes);
+            }
+        }
+    }
+}
+
 command tile57_compose_surface {
     group c:Compose
     synopsis {tile57_status tile57_compose_surface(tile57_compose *c, double lon, double lat, double zoom, double rotation_rad, uint32_t width, uint32_t height, const tile57_mariner *m, const tile57_surface_cb *surface, tile57_error *err);}
