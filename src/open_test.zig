@@ -232,6 +232,10 @@ test "a chart with no features fails in each open, and a file that is no chart t
         try testing.expect(tile57.errorText(c[2]).ptr != @errorName(c[2]).ptr);
     }
     try testing.expectError(error.FileNotFound, Chart.openPath(try f.path("none.000"), null, false));
+    // A source chart where an archive must be has a reason of its own, and a page has not.
+    try testing.expectError(error.SourceChart, Chart.openBytes(base, .pmtiles, null));
+    try testing.expectError(error.InvalidArchive, Chart.openBytes(page, .pmtiles, null));
+    try testing.expectError(error.InvalidArchive, Chart.openBytes(base[0..23], .pmtiles, null));
     // Bytes that say they are an archive fail as one.
     try testing.expectError(error.InvalidArchive, Chart.openBytes("PMTiles\x03 and no header", .auto, null));
 
