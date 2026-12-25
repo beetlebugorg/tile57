@@ -95,7 +95,7 @@ $ go run . 2>/dev/null
 0.0.0-dev
 US5MD1MC 12000
 baked 1 charts
-tile 14/4711/6263: 102137 bytes, owned true
+tile 14/4711/6263: 121882 bytes, owned true
 wrote view.png
 ```
 
@@ -165,8 +165,8 @@ engine.chartClose(chart);
 $ cp /path/to/tile57/zig-out/bin/tile57-engine.wasm .
 $ node bake.mjs 2>/dev/null
 tile57 0.0.0-dev
-archive: 1407491 bytes
-dusk.png: 169624 bytes
+archive: 1657492 bytes
+dusk.png: 180770 bytes
 BOYLAT Lake Ogleton Buoy 7
 ```
 
