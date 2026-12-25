@@ -1893,6 +1893,85 @@ tile57_status tile57_compose_water(tile57_compose *c, double lon, double lat, do
                                    double max_px, double bearing, float *out, size_t count,
                                    tile57_error *err);
 
+/* ---- the way of a vessel ------------------------------------------------------
+ *
+ * What lies in the way of a vessel: along a line, in a strip with a width on each
+ * side. The look ahead of an app asks it for the next minutes, and a route for each of
+ * its legs.
+ *
+ * It reads the best chart of each place, and what the chart has: no setting of the
+ * mariner and no scale hides an object. What counts is the list of S-52 PresLib 10.5.9,
+ * 10.5.10, and 10.5.12.
+ *
+ * No find does not say that the way is safe. It says that the charts have nothing of
+ * this list. The strip has no margin for the error of the position, for the tide, or for
+ * the depth that a vessel gains at speed: the host puts them into the width, the
+ * contour, and the height. An area with a rule counts at its limit, and one that the
+ * chart fills counts inside too.
+ *
+ * It is not for each frame. 2 miles take some milliseconds, and an ocean seconds. Ask for
+ * a long route on another thread with a compositor of its own, as two calls on one
+ * compositor must not run at a time.
+ *
+ * A hole in the charts, or in the water that somebody surveyed, has a smallest size: a
+ * sixtieth of the width of the strip, and at least 5 m. A smaller one is no find. */
+
+typedef struct {
+    double lon, lat;
+    double port_m;      /* the strip of the leg that begins here, more than 0 and  */
+    double starboard_m; /* at most 20000 m. The last point has no leg and no width */
+} tile57_way_point;
+
+typedef struct {
+    double safety_contour_m; /* less deep water is not safe                        */
+    double height_m;         /* over the water. 0 or NaN is not known: then each
+                              * bridge and each cable is a find                     */
+} tile57_vessel;
+
+typedef enum {
+    TILE57_WAY_SHOAL = 1,     /* water that can be less deep than the safety contour */
+    TILE57_WAY_LAND = 2,      /* land, a pier, a pontoon                            */
+    TILE57_WAY_DANGER = 3,    /* a rock, a wreck, or another danger that is not deeper
+                               * than the safety contour, or of no known depth      */
+    TILE57_WAY_OBJECT = 4,    /* a platform, a pile, a fish trap                    */
+    TILE57_WAY_OVERHEAD = 5,  /* a bridge or a cable that is too low                */
+    TILE57_WAY_AID = 6,       /* a buoy, a beacon, or another aid to navigation     */
+    TILE57_WAY_AREA = 7,      /* an area with a rule or a caution                   */
+    TILE57_WAY_NO_SURVEY = 8, /* nobody surveyed the water                          */
+    TILE57_WAY_NO_CHART = 9,  /* no chart says what is there                        */
+    TILE57_WAY_COARSE = 10,   /* only a chart whose scale is too small for the strip:
+                               * half a millimeter on it is wider than one side     */
+} tile57_way_kind;
+
+typedef struct {
+    int kind;         /* tile57_way_kind */
+    double along_m;   /* the first place in the strip, from the start of the way    */
+    double until_m;   /* the last place */
+    double beside_m;  /* the first place from the line, more than 0 to starboard     */
+    double near_m;    /* the smallest distance from the line, 0 when it goes over    */
+    double lon, lat;  /* the first place */
+    double value;     /* the least depth or the clearance in meters, or for
+                       * TILE57_WAY_COARSE the N of the scale 1:N. NaN is not known */
+    const char *cls;      size_t cls_len;  /* as for tile57_query_cb. "" with no object */
+    const char *s57_json; size_t s57_len;
+    const char *cell;     size_t cell_len;
+} tile57_way_find;
+
+typedef struct {
+    void *ctx;
+    void (*find)(void *ctx, const tile57_way_find *f); /* good for the call only */
+} tile57_way_cb;
+
+/* Calls cb->find for each find, in the order of the way. The parts of one object are one
+ * find, and so are the parts of one stretch of shallow or unknown water: `cls` and `cell`
+ * are then those of its first place. Two like objects side by side, such as two piles, can
+ * be one find too: `near_m` is that of the nearer one. 2 to 4096 points. A leg goes the shorter way around
+ * the world, on one course. A tile that does not read is an error, and no find is given:
+ * with less, the way would look clear. */
+tile57_status tile57_compose_way(tile57_compose *c, const tile57_way_point *points, size_t count,
+                                 const tile57_vessel *vessel, const tile57_way_cb *cb,
+                                 tile57_error *err);
+
 /* Fill *out with the compositor's zoom range + union coverage bounds. */
 void tile57_compose_get_meta(tile57_compose *c, tile57_compose_meta *out);
 

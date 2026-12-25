@@ -258,15 +258,18 @@ command tile57_compose_signs {
         The call can run beside other calls on the same compositor. The compositor keeps the places of one view. For two views at a time, open two compositors.
     }
     code c {
+        tile57_compose *c = NULL;
+        if (tile57_compose_tree("out", &c, NULL, NULL) != TILE57_OK) return 1;
         /* The map rests at zoom 14.5 of its own, and the own ship is in the middle. */
         uint8_t *tile = NULL;
         size_t len = 0;
         tile57_mariner m;
         tile57_mariner_defaults(&m);
         tile57_clear ship = {.lon = -76.45, .lat = 38.985, .mm = 20};
-        tile57_compose_signs(charts, -76.45, 38.985, 14.5 + 1, 0, 800, 600, &m, &ship,
+        tile57_compose_signs(c, -76.45, 38.985, 14.5 + 1, 0, 800, 600, &m, &ship,
                              &tile, &len, NULL);
         tile57_free(tile);
+        tile57_compose_close(c);
     }
     returns {The tile in `*out` and `*out_len`. Free it with `tile57_free`. NULL and 0 mean that the view lacks no sign.}
     status TILE57_ERR_BADARG {An argument is not valid, or WIDTH or HEIGHT is 0 or more than 16,384.}
@@ -409,6 +412,38 @@ command tile57_compose_water {
                 var far: [48]f32 = undefined;
                 try tile57.compose.waterAround(src, -76.4725278, 38.9471111, 16, 52, 0, &far);
                 return std.mem.min(f32, &far) == 52;
+            }
+        }
+    }
+}
+
+command tile57_compose_way {
+    group c:Compose
+    synopsis {tile57_status tile57_compose_way(tile57_compose *c, const tile57_way_point *points, size_t count, const tile57_vessel *vessel, const tile57_way_cb *cb, tile57_error *err);}
+    summary {Gives what lies in the way of a vessel, along a line with a width on each side.}
+    description {
+        The look ahead of an app asks it for the next minutes, and a route for each of its legs. `cb->find` gets each find in the order of the way: shallow water, land, a danger, an object, a low bridge, an aid to navigation, an area with a rule, and also each stretch that no chart, no survey, or only a coarse chart covers.
+
+        It reads the best chart of each place. No setting of the mariner and no scale hides an object. What counts is the list of S-52 PresLib 10.5.9, 10.5.10, and 10.5.12.
+
+        No find does not say that the way is safe. It says that the charts have nothing of this list. Put the error of the position and the tide into the width of the strip, the safety contour, and the height.
+    }
+    status TILE57_ERR_BADARG {An argument is NULL, a number is not finite, a leg has no width, or the way has fewer than 2 or more than 4096 points.}
+    status TILE57_ERR_UNSUPPORTED {The compositor holds raster charts.}
+    see {tile57_compose_query tile57_compose_water}
+    zig {
+        function {tile57.compose.way}
+        errors tile57.compose.way {BadBlock BadBufferSize BadDirectory BadGzip BadList BadRange BadTile ImageTooLarge InvalidView NoSpaceLeft NoTessellator OutOfMemory TessellationFailed TooLarge UnsupportedCompression UseBuildInstead WriteFailed}
+        synopsis {pub fn compose.way(src: *ComposeSource, a: std.mem.Allocator, points: []const render.way.Point, vessel: render.way.Vessel) ![]const render.way.Find}
+        description {Gives the finds in the order of the way. The slice and its texts are in `a`, so give it an arena. An error of a tile is an error of the call.}
+        code {
+            fn firstShoal(src: *tile57.compose.ComposeSource, arena: std.mem.Allocator) !?f64 {
+                const finds = try tile57.compose.way(src, arena, &.{
+                    .{ .lon = -76.4600, .lat = 38.9560, .port_m = 50, .starboard_m = 50 },
+                    .{ .lon = -76.4450, .lat = 38.9450, .port_m = 0, .starboard_m = 0 },
+                }, .{ .safety_contour = 2 });
+                for (finds) |f| if (f.kind == .shoal) return f.along;
+                return null;
             }
         }
     }

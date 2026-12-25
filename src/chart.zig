@@ -2437,6 +2437,61 @@ pub fn composeWaterAround(src: *compose_mod.ComposeSource, lon: f64, lat: f64, z
     ws.reach(max_px, bearing, out);
 }
 
+/// The deepest tiles that a way reads. At this zoom one unit is less than 0.2 m.
+const WAY_ZOOM = 16;
+
+/// What lies in the way of a vessel, across the borders of the charts, in the order of
+/// the way. The finds and their texts are in `a`. See `render.way`.
+///
+/// It reads the deepest tiles, so what a view hides counts too. A coarser chart
+/// serves where no finer one is. Where even that has nothing, the find is `no_chart`.
+/// A tile that does not read is an error: with less, the way would look clear.
+pub fn composeWay(src: *compose_mod.ComposeSource, a: std.mem.Allocator, points: []const render.way.Point, vessel: render.way.Vessel) ![]const render.way.Find {
+    var legs = render.way.Legs.init(points) orelse return error.InvalidView;
+    if (!std.math.isFinite(vessel.safety_contour)) return error.InvalidView;
+    if (vessel.height) |h| if (!std.math.isFinite(h)) return error.InvalidView;
+    const z = @max(@min(WAY_ZOOM, src.loop_max), src.minz);
+    const n: f64 = @floatFromInt(@as(u64, 1) << @intCast(z));
+    var finds: std.ArrayList(render.way.Find) = .empty;
+    var arena = std.heap.ArenaAllocator.init(gpa);
+    defer arena.deinit();
+    var tiles = std.heap.ArenaAllocator.init(gpa);
+    defer tiles.deinit();
+    var start: f64 = 0;
+    while (legs.next()) |leg| : (start += leg.length) {
+        _ = arena.reset(.retain_capacity);
+        var ws: render.way.WaySurface = try .init(arena.allocator(), a, &finds, leg, vessel, start);
+        const surf = ws.asSurface();
+        const b = leg.bounds();
+        var y: i64 = @max(0, tileAxis(b[1], n));
+        while (y <= @min(tileAxis(b[3], n), @as(i64, @intFromFloat(n)) - 1)) : (y += 1) {
+            var x = tileAxis(b[0], n);
+            while (x <= tileAxis(b[2], n)) : (x += 1) {
+                if (!leg.meets(@as(f64, @floatFromInt(x)) / n, @as(f64, @floatFromInt(y)) / n, 1 / n)) continue;
+                _ = tiles.reset(.retain_capacity);
+                const ta = tiles.allocator();
+                const ty: u32 = @intCast(y);
+                // The columns go around the world.
+                const res = try src.tileContent(ta, z, @intCast(@mod(x, @as(i64, @intFromFloat(n)))), ty, true);
+                const layers = switch (res.content) {
+                    .layers => |l| l,
+                    .bytes => |bytes| try mlt.decodeFor(ta, bytes, true),
+                    .none => continue,
+                };
+                ws.at(z, x, ty);
+                try scene.replayTile(ta, surf, layers);
+            }
+        }
+        try ws.finish();
+    }
+    std.mem.sort(render.way.Find, finds.items, {}, render.way.before);
+    return finds.items;
+}
+
+fn tileAxis(world: f64, n: f64) i64 {
+    return @intFromFloat(@floor(world * n));
+}
+
 /// Puts each label on the side of the world that is nearest to the middle of the
 /// view, so that two labels beside the 180th meridian are beside each other.
 fn turnLabels(cands: []render.gpu.LabelCandidate, lon: f64) void {

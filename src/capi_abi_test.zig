@@ -327,9 +327,42 @@ test "a compositor keeps its partition in the file that the host names" {
                 try eq(c.TILE57_ERR_BADARG, c.tile57_compose_signs(comp, -76.442, 38.984, 18.5, 0, 500, 350, null, &bad, &none, &len, &err));
             }
             try eq(c.TILE57_ERR_BADARG, c.tile57_compose_signs(comp, -76.442, 38.984, 18.5, 0, 0, 350, null, null, &none, &len, &err));
+            try way(comp);
             // On the other side of the world there is no chart and no sign.
             try eq(c.TILE57_OK, c.tile57_compose_signs(comp, 100, 0, 18.5, 0, 500, 350, null, null, &none, &len, &err));
             try testing.expect(none == null and len == 0);
+        }
+
+        /// To the north past the Severn: a danger 36 m to port, before the shore.
+        fn way(comp: ?*c.tile57_compose) !void {
+            const Finds = struct {
+                danger: ?c.tile57_way_find = null,
+                last: f64 = 0,
+                fn find(ctx: ?*anyopaque, f: [*c]const c.tile57_way_find) callconv(.c) void {
+                    const self: *@This() = @ptrCast(@alignCast(ctx));
+                    std.debug.assert(f.*.along_m >= self.last); // in the order of the way
+                    self.last = f.*.along_m;
+                    if (f.*.kind == c.TILE57_WAY_DANGER and std.mem.eql(u8, f.*.cls[0..f.*.cls_len], "OBSTRN")) self.danger = f.*;
+                }
+            };
+            var e2 = noErr();
+            var finds: Finds = .{};
+            const cb = c.tile57_way_cb{ .ctx = &finds, .find = &Finds.find };
+            const points = [_]c.tile57_way_point{
+                .{ .lon = -76.455, .lat = 38.965, .port_m = 50, .starboard_m = 50 },
+                .{ .lon = -76.455, .lat = 38.990, .port_m = 0, .starboard_m = 0 },
+            };
+            const boat = c.tile57_vessel{ .safety_contour_m = 2, .height_m = 0 };
+            try eq(c.TILE57_OK, c.tile57_compose_way(comp, &points, points.len, &boat, &cb, &e2));
+            const f = finds.danger orelse return error.NoDanger;
+            try testing.expectApproxEqAbs(978, f.along_m, 2);
+            try testing.expectApproxEqAbs(-36, f.beside_m, 1);
+            try testing.expectApproxEqAbs(0.1, f.value, 0.01);
+            for ([_]usize{ 0, 1 }) |count| try eq(c.TILE57_ERR_BADARG, c.tile57_compose_way(comp, &points, count, &boat, &cb, &e2));
+            try eq(c.TILE57_ERR_BADARG, c.tile57_compose_way(comp, null, 2, &boat, &cb, &e2));
+            try eq(c.TILE57_ERR_BADARG, c.tile57_compose_way(comp, &points, 2, null, &cb, &e2));
+            try eq(c.TILE57_ERR_BADARG, c.tile57_compose_way(comp, &points, 2, &boat, null, &e2));
+            try eq(c.TILE57_ERR_BADARG, c.tile57_compose_way(null, &points, 2, &boat, &cb, &e2));
         }
     };
 

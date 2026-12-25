@@ -2399,3 +2399,113 @@ fn expectAt(chart: *tile57.Chart, class: []const u8, lon: f64, lat: f64, denom: 
     try chart.queryPoint(lon, lat, tile57.style.scaminDisplayZoom(denom, lat) + 1, m, &cb);
     try testing.expectEqual(shows, find.found);
 }
+
+/// A chart with one depth area, and what `add` puts into it, as an archive.
+fn wayChart(a: std.mem.Allocator, arena: std.mem.Allocator, name: []const u8, cscl: i32, east: f64, depth: []const u8, add: *const fn (*tile57.enc.Builder) anyerror!void) !*tile57.Chart {
+    var b = try tile57.enc.Builder.init(a, .{ .dsnm = name, .isdt = "20261225", .params = .{ .cscl = cscl } });
+    defer b.deinit();
+    const sea = wayBox(10, 50, east, 50.02);
+    _ = try b.area(try b.objectCode("M_COVR"), &.{&sea}, &.{.{ .code = try b.attributeCode("CATCOV"), .value = "1" }});
+    _ = try b.area(try b.objectCode("DEPARE"), &.{&sea}, &.{
+        .{ .code = try b.attributeCode("DRVAL1"), .value = depth }, .{ .code = try b.attributeCode("DRVAL2"), .value = "50" },
+    });
+    try add(&b);
+    const bytes = try b.write(arena, null);
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try std.fs.path.join(arena, &.{ try tmpPath(arena, &tmp), name });
+    try std.Io.Dir.cwd().writeFile(testIo(), .{ .sub_path = path, .data = bytes });
+    const pm = (try tile57.bake.chartBytes(path, null)) orelse return error.NoArchive;
+    defer tile57.freeBytes(pm);
+    return tile57.Chart.openBytes(try arena.dupe(u8, pm), .pmtiles, null);
+}
+
+fn wayBox(w: f64, s: f64, e: f64, n: f64) [5]tile57.enc.Point {
+    return .{ .{ .lon = w, .lat = s }, .{ .lon = w, .lat = n }, .{ .lon = e, .lat = n }, .{ .lon = e, .lat = s }, .{ .lon = w, .lat = s } };
+}
+
+test "what lies in the way: the best chart of each place, and what a view hides" {
+    const a = testing.allocator;
+    var arena_state = std.heap.ArenaAllocator.init(a);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const Has = struct {
+        fn attr(b: *tile57.enc.Builder, name: []const u8, value: []const u8) !tile57.formats.s57.Attr {
+            return .{ .code = try b.attributeCode(name), .value = value };
+        }
+        fn fine(b: *tile57.enc.Builder) anyerror!void {
+            // A rock that a view hides from 1:5,000 on, and a deep one.
+            _ = try b.point(try b.objectCode("UWTROC"), .{ .lon = 10.005, .lat = 50.0101 }, &.{ try attr(b, "VALSOU", "1.5"), try attr(b, "WATLEV", "3"), try attr(b, "SCAMIN", "4999") });
+            _ = try b.point(try b.objectCode("UWTROC"), .{ .lon = 10.007, .lat = 50.01 }, &.{ try attr(b, "VALSOU", "18"), try attr(b, "WATLEV", "3") });
+            // A restricted area, whose fill no view shows.
+            // A tower in the open sea stands on a land area that is only a point.
+            _ = try b.point(try b.objectCode("LNDARE"), .{ .lon = 10.0085, .lat = 50.0095 }, &.{});
+            _ = try b.area(try b.objectCode("RESARE"), &.{&wayBox(10.010, 50.005, 10.012, 50.015)}, &.{try attr(b, "RESTRN", "1")});
+        }
+        fn nothing(_: *tile57.enc.Builder) anyerror!void {}
+        fn coarse(b: *tile57.enc.Builder) anyerror!void {
+            // Shoals: one below the better chart, which does not have it, and one beside.
+            for ([_]f64{ 10.015, 10.030 }) |west| _ = try b.area(try b.objectCode("DEPARE"), &.{&wayBox(west, 50.008, west + 0.002, 50.012)}, &.{ try attr(b, "DRVAL1", "0"), try attr(b, "DRVAL2", "2") });
+        }
+    };
+    const fine = try wayChart(a, arena, "FINE001.000", 12000, 10.02, "20", &Has.fine);
+    defer fine.deinit();
+    const coarse = try wayChart(a, arena, "COARSE1.000", 90000, 10.04, "20", &Has.coarse);
+    defer coarse.deinit();
+    const archives = [_]tile57.compose.ChartArchive{
+        .{ .reader = fine.pmtilesReader().?, .cov = fine.decodedCoverage().? },
+        .{ .reader = coarse.pmtilesReader().?, .cov = coarse.decodedCoverage().? },
+    };
+    const src = (try tile57.compose.ComposeSource.open(a, &archives, null)) orelse return error.NoCoverage;
+    defer src.deinit();
+
+    const Point = tile57.render.way.Point;
+    // To the east, and out of all charts. 1:90,000 is good enough for 100 m.
+    var points = [_]Point{ .{ .lon = 10.001, .lat = 50.01, .port_m = 100, .starboard_m = 100 }, .{ .lon = 10.045, .lat = 50.01, .port_m = 0, .starboard_m = 0 } };
+    var f = try tile57.compose.way(src, arena, &points, .{ .safety_contour = 5 });
+    const Kind = tile57.render.way.Kind;
+    // One degree of longitude here is 71,700 m.
+    const want = [_]struct { Kind, f64, []const u8 }{ .{ .danger, 287, "UWTROC" }, .{ .land, 537, "LNDARE" }, .{ .area, 645, "RESARE" }, .{ .shoal, 2079, "DEPARE" }, .{ .no_chart, 2796, "" } };
+    for (f) |x| if (f.len != want.len) std.debug.print("{t} {d:.0} {s} {s}\n", .{ x.kind, x.along, x.class, x.cell });
+    try testing.expectEqual(want.len, f.len);
+    for (want, f) |w, x| {
+        try testing.expectEqual(w[0], x.kind);
+        try testing.expectApproxEqAbs(w[1], x.along, 12);
+        try testing.expectEqualStrings(w[2], x.class);
+    }
+    try testing.expectEqual(1.5, f[0].value);
+    // The rock is 11 m to the north, so to port.
+    try testing.expectApproxEqAbs(-11, f[0].beside, 1);
+    try testing.expectApproxEqAbs(10.005, f[0].lon, 1e-5);
+
+    // The same way back has the same finds in the other order, and the rock to starboard.
+    points = .{ .{ .lon = 10.045, .lat = 50.01, .port_m = 100, .starboard_m = 100 }, .{ .lon = 10.001, .lat = 50.01, .port_m = 0, .starboard_m = 0 } };
+    f = try tile57.compose.way(src, arena, &points, .{ .safety_contour = 5 });
+    try testing.expectEqual(want.len, f.len);
+    try testing.expectEqual(Kind.danger, f[want.len - 1].kind);
+    try testing.expectApproxEqAbs(11, f[want.len - 1].beside, 1);
+
+    // In a strip of 10 m the coarse chart says nothing about the place of a shoal.
+    points[0].port_m = 10;
+    f = try tile57.compose.way(src, arena, &points, .{ .safety_contour = 5 });
+    const has = for (f) |x| {
+        if (x.kind == .coarse) break x;
+    } else return error.NoCoarse;
+    try testing.expectEqual(90000, has.value);
+
+    // Water that begins at the contour is not less deep than it. A tile has 32 bits.
+    for ([_][]const u8{ "1.8", "3.6", "10.9" }) |depth| {
+        const edge = try wayChart(a, arena, "EDGE001.000", 12000, 10.02, depth, &Has.nothing);
+        defer edge.deinit();
+        const alone = (try tile57.compose.ComposeSource.open(a, &.{.{ .reader = edge.pmtilesReader().?, .cov = edge.decodedCoverage().? }}, null)) orelse return error.NoCoverage;
+        defer alone.deinit();
+        const line = [_]Point{ .{ .lon = 10.001, .lat = 50.01, .port_m = 50, .starboard_m = 50 }, .{ .lon = 10.019, .lat = 50.01, .port_m = 0, .starboard_m = 0 } };
+        const contour = try std.fmt.parseFloat(f64, depth);
+        try testing.expectEqual(0, (try tile57.compose.way(alone, arena, &line, .{ .safety_contour = contour })).len);
+        const shallow = try tile57.compose.way(alone, arena, &line, .{ .safety_contour = contour + 0.1 });
+        try testing.expectEqual(1, shallow.len);
+        try testing.expectEqual(contour, shallow[0].value);
+    }
+    try testing.expectError(error.InvalidView, tile57.compose.way(src, arena, points[0..1], .{ .safety_contour = 5 }));
+    try testing.expectError(error.InvalidView, tile57.compose.way(src, arena, &points, .{ .safety_contour = std.math.nan(f64) }));
+}
