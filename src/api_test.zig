@@ -678,6 +678,109 @@ test "Chart.queryFeaturesWith at the zoom of a map hides a feature at the scale 
     }
 }
 
+test "a danger shows at the scale of its chart, and where its chart takes the ground" {
+    const a = testing.allocator;
+    var b = try tile57.enc.Builder.init(a, .{ .dsnm = "US3TEST1.000", .params = .{ .cscl = 200_000 } });
+    defer b.deinit();
+    const Mark = struct { class: []const u8, at: tile57.enc.Point };
+    const marks = [_]Mark{
+        .{ .class = "OBSTRN", .at = .{ .lon = -75.4, .lat = 39.2 } },
+        .{ .class = "UWTROC", .at = .{ .lon = -75.6, .lat = 39.2 } },
+        .{ .class = "WRECKS", .at = .{ .lon = -75.8, .lat = 39.2 } },
+    };
+    // Dangers in shallow water, so their SCAMIN counts (UDWHAZ05).
+    for (marks) |m| _ = try b.point(try b.objectCode(m.class), m.at, &.{
+        .{ .code = try b.attributeCode("SCAMIN"), .value = "259999" },
+        .{ .code = try b.attributeCode("VALSOU"), .value = "2" },
+        .{ .code = try b.attributeCode("WATLEV"), .value = "3" },
+    });
+    const box = [_]tile57.enc.Point{
+        .{ .lon = -76, .lat = 39 },   .{ .lon = -75, .lat = 39 }, .{ .lon = -75, .lat = 39.5 },
+        .{ .lon = -76, .lat = 39.5 }, .{ .lon = -76, .lat = 39 },
+    };
+    _ = try b.area(try b.objectCode("M_COVR"), &.{&box}, &.{.{ .code = try b.attributeCode("CATCOV"), .value = "1" }});
+    _ = try b.area(try b.objectCode("DEPARE"), &.{&box}, &.{
+        .{ .code = try b.attributeCode("DRVAL1"), .value = "5" },
+        .{ .code = try b.attributeCode("DRVAL2"), .value = "9" },
+    });
+    const bytes = try b.write(a, null);
+    defer a.free(bytes);
+    const baked = try bakedChart("US3TEST1.000", bytes);
+    defer baked.deinit();
+
+    // The chart takes the ground from a coarser one at about 1:450,000 here. The
+    // dangers of that chart are hidden from there on, so these must show.
+    const settings = tile57.render.resolve.Settings{};
+    for ([_]struct { f64, bool }{ .{ 200_000, true }, .{ 262_000, true }, .{ 440_000, true }, .{ 700_000, false } }) |c| {
+        for (marks) |m| try expectAt(baked.chart, m.class, m.at.lon, m.at.lat, c[0], &settings, c[1]);
+    }
+}
+
+test "each danger of the sample chart shows at the scale of the chart" {
+    const a = testing.allocator;
+    const bytes = try std.Io.Dir.cwd().readFileAlloc(testIo(), sample, a, .unlimited);
+    defer a.free(bytes);
+    var cell = try tile57.formats.s57.parseCell(a, bytes);
+    defer cell.deinit();
+    const baked = try bakedChart("US5MD1MC.000", bytes);
+    defer baked.deinit();
+    var n: usize = 0;
+    for (cell.features) |f| {
+        const class = switch (f.objl) {
+            86 => "OBSTRN",
+            153 => "UWTROC",
+            159 => "WRECKS",
+            else => continue,
+        };
+        if (f.prim != 1) continue;
+        const at = cell.pointGeometry(f) orelse return error.NoPlace;
+        try expectAt(baked.chart, class, at.lon(), at.lat(), 12_000, &.{}, true);
+        n += 1;
+    }
+    try testing.expectEqual(50, n);
+}
+
+/// An open archive with its bytes, which the chart reads from.
+const Baked = struct {
+    pm: []u8,
+    chart: *tile57.Chart,
+    fn deinit(self: Baked) void {
+        self.chart.deinit();
+        tile57.freeBytes(self.pm);
+    }
+};
+
+/// The chart of `bytes`, baked and opened as an archive.
+fn bakedChart(name: []const u8, bytes: []const u8) !Baked {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try std.fs.path.join(arena.allocator(), &.{ try tmpPath(arena.allocator(), &tmp), name });
+    try std.Io.Dir.cwd().writeFile(testIo(), .{ .sub_path = path, .data = bytes });
+    const pm = (try tile57.bake.chartBytes(path, null)) orelse return error.NoArchive;
+    errdefer tile57.freeBytes(pm);
+    return .{ .pm = pm, .chart = try tile57.Chart.openBytes(pm, .pmtiles, null) };
+}
+
+fn expectAt(chart: *tile57.Chart, class: []const u8, lon: f64, lat: f64, denom: f64, m: *const tile57.render.resolve.Settings, shows: bool) !void {
+    errdefer std.debug.print("{s} at {d}, {d}, 1:{d}\n", .{ class, lon, lat, denom });
+    // QueryClasses keeps 8 objects, and a harbor has more at one point.
+    const Find = struct {
+        class: []const u8,
+        found: bool = false,
+        fn onFeature(ctx: ?*anyopaque, cls: [*]const u8, cls_len: usize, _: [*]const u8, _: usize, _: [*]const u8, _: usize) callconv(.c) void {
+            const self: *@This() = @ptrCast(@alignCast(ctx.?));
+            if (std.mem.eql(u8, cls[0..cls_len], self.class)) self.found = true;
+        }
+    };
+    var find = Find{ .class = class };
+    const cb: tile57.render.query.QueryCb = .{ .ctx = &find, .feature = &Find.onFeature };
+    // A view of the library has one zoom more than a map with the style.
+    try chart.queryPoint(lon, lat, tile57.style.scaminDisplayZoom(denom, lat) + 1, m, &cb);
+    try testing.expectEqual(shows, find.found);
+}
+
 test "Chart.queryFeaturesWith follows the safety contour: a danger in safe water has no SCAMIN" {
     const a = testing.allocator;
     var arena_state = std.heap.ArenaAllocator.init(a);
