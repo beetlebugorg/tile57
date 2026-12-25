@@ -129,10 +129,11 @@ pub fn marinerFlag(f: *Flags, arg: []const u8, m: anytype, palette: *?[]const u8
 
 fn metres(f: *Flags, flag: []const u8) ?f64 {
     const v = f.val(flag) orelse return null;
-    return std.fmt.parseFloat(f64, v) catch {
-        usageErrFmt("{s} needs metres", .{flag});
-        return null;
-    };
+    // parseFloat takes "nan" and "inf" too, and with one of them the picture is empty.
+    const m = std.fmt.parseFloat(f64, v) catch std.math.nan(f64);
+    if (std.math.isFinite(m)) return m;
+    usageErrFmt("{s} needs metres", .{flag});
+    return null;
 }
 
 // ---- assets / bundle ----------------------------------------------------

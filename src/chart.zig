@@ -516,6 +516,14 @@ fn resolveRulesDir(rules_dir: ?[]const u8) []const u8 {
     return "";
 }
 
+/// Why `bytes` are no archive. A source chart has a reason of its own: its first
+/// record begins with five digits, and the leader has an L at place 6 (ISO 8211).
+fn notArchive(bytes: []const u8) error{ SourceChart, InvalidArchive } {
+    if (bytes.len < 24 or bytes[6] != 'L') return error.InvalidArchive;
+    for (bytes[0..5]) |c| if (!std.ascii.isDigit(c)) return error.InvalidArchive;
+    return error.SourceChart;
+}
+
 // Open a PMTiles archive from owned bytes (takes ownership on success, frees on
 // failure). Returns null if the bytes are not a valid PMTiles archive.
 fn openPmtiles(copy: []u8) ?*Chart {
@@ -573,7 +581,7 @@ pub fn openPmtilesPath(io: std.Io, path: []const u8) !*Chart {
     if (len == 0) return error.InvalidArchive;
     const map = filemap.mapReadonly(f.handle, len) catch return error.IoFailed;
     errdefer filemap.unmap(map);
-    var reader = pmtiles.Reader.init(gpa, map) catch return error.InvalidArchive;
+    var reader = pmtiles.Reader.init(gpa, map) catch return notArchive(map);
     const src = gpa.create(Chart) catch {
         reader.deinit();
         return error.OutOfMemory;
@@ -2615,7 +2623,7 @@ pub const Chart = struct {
     pub fn openBytes(bytes: []const u8, fmt: Format, rules_dir: ?[]const u8) !*Chart {
         if (fmt == .pmtiles or (fmt == .auto and std.mem.startsWith(u8, bytes, "PMTiles"))) {
             const copy = try gpa.dupe(u8, bytes);
-            return openPmtiles(copy) orelse error.InvalidArchive; // it freed `copy`
+            return openPmtiles(copy) orelse notArchive(bytes); // it freed `copy`
         }
         return openFiles(.{ .base = bytes }, rules_dir);
     }

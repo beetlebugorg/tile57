@@ -132,13 +132,13 @@ pub fn setQuiet(quiet: bool) void {
 
 // ---- accessors the C Host* callbacks read --------------------------------
 
-export fn tgp_count() callconv(.c) usize {
+fn tgp_count() callconv(.c) usize {
     return if (g_ctx) |c| c.adapted.len else 0;
 }
 
 // The C shim checks each feature ID from Lua before the call. These checks
 // repeat that, so an unchecked caller gets an empty value, not a bad read.
-export fn tgp_code(i: usize, out_len: *usize) callconv(.c) [*]const u8 {
+fn tgp_code(i: usize, out_len: *usize) callconv(.c) [*]const u8 {
     const c = g_ctx orelse return emptyOut(out_len);
     if (i >= c.adapted.len) return emptyOut(out_len);
     const s = c.adapted[i].code;
@@ -146,7 +146,7 @@ export fn tgp_code(i: usize, out_len: *usize) callconv(.c) [*]const u8 {
     return s.ptr;
 }
 
-export fn tgp_primitive(i: usize, out_len: *usize) callconv(.c) [*]const u8 {
+fn tgp_primitive(i: usize, out_len: *usize) callconv(.c) [*]const u8 {
     const c = g_ctx orelse return emptyOut(out_len);
     if (i >= c.adapted.len) return emptyOut(out_len);
     const s = c.adapted[i].primitive;
@@ -164,7 +164,7 @@ fn emptyOut(out_len: *usize) [*]const u8 {
 /// when the node or the sub-attribute is absent. The caller (lua_shim) splits S-57
 /// list values by the catalogue value type. Backs HostFeatureGetSimpleAttribute;
 /// resolves the FULL path through the tree, not only the leading complex name.
-export fn tgp_simple(i: usize, path_ptr: [*]const u8, path_len: usize, code_ptr: [*]const u8, code_len: usize, out_len: *usize) callconv(.c) ?[*]const u8 {
+fn tgp_simple(i: usize, path_ptr: [*]const u8, path_len: usize, code_ptr: [*]const u8, code_len: usize, out_len: *usize) callconv(.c) ?[*]const u8 {
     const c = g_ctx orelse return null;
     if (i >= c.adapted.len) return null;
     const path = path_ptr[0..path_len];
@@ -180,7 +180,7 @@ export fn tgp_simple(i: usize, path_ptr: [*]const u8, path_len: usize, code_ptr:
 /// addressed by the framework attributePath `path` (the root when empty), on
 /// feature i. Backs HostFeatureGetComplexAttributeCount; resolves the full path
 /// through the tree, not only the root-level complexes.
-export fn tgp_complex_count(i: usize, path_ptr: [*]const u8, path_len: usize, code_ptr: [*]const u8, code_len: usize) callconv(.c) usize {
+fn tgp_complex_count(i: usize, path_ptr: [*]const u8, path_len: usize, code_ptr: [*]const u8, code_len: usize) callconv(.c) usize {
     const c = g_ctx orelse return 0;
     if (i >= c.adapted.len) return 0;
     const path = path_ptr[0..path_len];
@@ -193,7 +193,7 @@ export fn tgp_complex_count(i: usize, path_ptr: [*]const u8, path_len: usize, co
 /// Number of point-geometry vertices for feature i (1 for a point feature, 0
 /// otherwise). Backs `_HostFeaturePoints` so HostGetSpatial can build a real
 /// Point/MultiPoint for `#P`/`#M` spatials.
-export fn tgp_points_count(i: usize) callconv(.c) usize {
+fn tgp_points_count(i: usize) callconv(.c) usize {
     const c = g_ctx orelse return 0;
     if (i >= c.adapted.len) return 0;
     return c.adapted[i].points.len;
@@ -201,7 +201,7 @@ export fn tgp_points_count(i: usize) callconv(.c) usize {
 
 /// Vertex j (lon, lat, z) of feature i's point geometry. Gives (0, 0, 0) when
 /// i or j is out of range.
-export fn tgp_point(i: usize, j: usize, x: *f64, y: *f64, z: *f64) callconv(.c) void {
+fn tgp_point(i: usize, j: usize, x: *f64, y: *f64, z: *f64) callconv(.c) void {
     x.* = 0;
     y.* = 0;
     z.* = 0;
@@ -222,7 +222,7 @@ export fn tgp_point(i: usize, j: usize, x: *f64, y: *f64, z: *f64) callconv(.c) 
 /// per call, invoked only for the few white/yellow/orange all-round lights whose rule
 /// reads AssociatedFeatures. NOAA co-located aids share the exact S-57 node, so a
 /// tight position epsilon reconstructs the S-101 shared-spatial association.
-export fn tgp_colocated(i: usize, out: [*]usize, max: usize) callconv(.c) usize {
+fn tgp_colocated(i: usize, out: [*]usize, max: usize) callconv(.c) usize {
     const c = g_ctx orelse return 0;
     if (i >= c.adapted.len) return 0;
     const n = colocated(c, i, out, max);
@@ -252,7 +252,7 @@ fn colocated(c: *const Ctx, i: usize, out: [*]usize, max: usize) usize {
 /// gives the RCID and the direction, and moves the cursor `next`, which starts
 /// at 0. Gives 0 past the last edge. A feature whose rule does not read edges
 /// has none.
-export fn tgp_edge(i: usize, next: *usize, forward: *c_int) callconv(.c) u32 {
+fn tgp_edge(i: usize, next: *usize, forward: *c_int) callconv(.c) u32 {
     const c = g_ctx orelse return 0;
     if (i >= c.adapted.len) return 0;
     const own_edges = i < c.by_edge.len and c.by_edge[i];
@@ -270,7 +270,7 @@ export fn tgp_edge(i: usize, next: *usize, forward: *c_int) callconv(.c) u32 {
 
 /// The features on edge `rcid`. Writes up to `max` indices into `out`, and
 /// returns the count.
-export fn tgp_edge_features(rcid: u32, out: [*]usize, max: usize) callconv(.c) usize {
+fn tgp_edge_features(rcid: u32, out: [*]usize, max: usize) callconv(.c) usize {
     const c = g_ctx orelse return 0;
     const list = c.edge_features.get(rcid) orelse return 0;
     const n = @min(list.items.len, max);
@@ -281,7 +281,7 @@ export fn tgp_edge_features(rcid: u32, out: [*]usize, max: usize) callconv(.c) u
 /// qualityOfHorizontalMeasurement of edge `rcid`, or 0 when it has none. Each
 /// QUAPOS of low accuracy gives a value, also 2 (unsurveyed), which S-101 does
 /// not list: the line stays an approximate one.
-export fn tgp_edge_quality(rcid: u32) callconv(.c) c_int {
+fn tgp_edge_quality(rcid: u32) callconv(.c) c_int {
     const c = g_ctx orelse return 0;
     const v = c.cell.edges.get(rcid) orelse return 0;
     const q = c.cell.vectors[v].quapos;
@@ -290,7 +290,7 @@ export fn tgp_edge_quality(rcid: u32) callconv(.c) c_int {
 }
 
 /// The settings of feature i in a danger pass. Gives 0 in each other pass.
-export fn tgp_danger_settings(i: usize, contour: *f64, depth: *f64, shallow: *c_int) callconv(.c) c_int {
+fn tgp_danger_settings(i: usize, contour: *f64, depth: *f64, shallow: *c_int) callconv(.c) c_int {
     const c = g_ctx orelse return 0;
     if (i >= c.settings.len) return 0;
     contour.* = c.settings[i].safety_contour;
@@ -336,7 +336,7 @@ fn roleMatchesRind(role: []const u8, rind: u8) bool {
 /// TextPlacement-only attribute `.textType` on a beacon ("Invalid attribute code textType")
 /// -> the rule errored -> Default() painted QUESMRK1 on every FFPT-bearing aid. So any code
 /// other than StructureEquipment returns empty. O(frefs), non-empty only for FFPT-bearers.
-export fn tgp_assoc_features(i: usize, assoc_ptr: [*]const u8, assoc_len: usize, role_ptr: [*]const u8, role_len: usize, out: [*]usize, max: usize) callconv(.c) usize {
+fn tgp_assoc_features(i: usize, assoc_ptr: [*]const u8, assoc_len: usize, role_ptr: [*]const u8, role_len: usize, out: [*]usize, max: usize) callconv(.c) usize {
     const c = g_ctx orelse return 0;
     if (i >= c.adapted.len) return 0;
     const n = assocFeatures(c, i, assoc_ptr[0..assoc_len], role_ptr[0..role_len], out, max);
@@ -375,7 +375,7 @@ fn assocFeatures(c: *const Ctx, i: usize, assoc: []const u8, role: []const u8, o
 }
 
 /// C calls this with each feature's joined instruction stream.
-export fn tgp_emit(i: usize, instr_ptr: [*]const u8, instr_len: usize) callconv(.c) void {
+fn tgp_emit(i: usize, instr_ptr: [*]const u8, instr_len: usize) callconv(.c) void {
     const c = g_ctx orelse return;
     if (i >= c.results.len) return;
     const instr = instr_ptr[0..instr_len];
@@ -402,7 +402,7 @@ export fn tgp_emit(i: usize, instr_ptr: [*]const u8, instr_len: usize) callconv(
 
 /// For the driver of lua_shim.c: -1 when the pass has no trace, else 1 when
 /// pass index `i` is traced and 0 when it is not.
-export fn tgp_traced(i: usize) callconv(.c) c_int {
+fn tgp_traced(i: usize) callconv(.c) c_int {
     const c = g_ctx orelse return -1;
     const t = c.trace orelse return -1;
     return @intFromBool(t.tracesPass(i));
@@ -415,7 +415,7 @@ const TraceKind = enum(c_int) { begin = 0, end = 1, call = 2, err = 3 };
 /// `end` mark the dispatch window of a traced feature; `call` gives a rule
 /// function (`a` the name, `b` the chunk source, `line`); `err` gives a rule
 /// error message in `a`.
-export fn tgp_trace(kind: c_int, i: usize, a_ptr: ?[*]const u8, a_len: usize, b_ptr: ?[*]const u8, b_len: usize, line: c_int) callconv(.c) void {
+fn tgp_trace(kind: c_int, i: usize, a_ptr: ?[*]const u8, a_len: usize, b_ptr: ?[*]const u8, b_len: usize, line: c_int) callconv(.c) void {
     const c = g_ctx orelse return;
     const t = c.trace orelse return;
     const a: []const u8 = if (a_ptr) |p| p[0..a_len] else "";
@@ -1011,4 +1011,27 @@ pub fn portrayCellVariantsAdapted(arena: std.mem.Allocator, cell: *const s57.Cel
         cp.national = passes.items;
     }
     return cp;
+}
+
+// The C of the embedded Lua (lua_shim.c) calls these. They are hidden, so a
+// shared library exports only the API of include/tile57.h (tile57#94).
+comptime {
+    for ([_][]const u8{
+        "tgp_count",
+        "tgp_code",
+        "tgp_primitive",
+        "tgp_simple",
+        "tgp_complex_count",
+        "tgp_points_count",
+        "tgp_point",
+        "tgp_colocated",
+        "tgp_edge",
+        "tgp_edge_features",
+        "tgp_edge_quality",
+        "tgp_danger_settings",
+        "tgp_assoc_features",
+        "tgp_emit",
+        "tgp_traced",
+        "tgp_trace",
+    }) |name| @export(&@field(@This(), name), .{ .name = name, .visibility = .hidden });
 }
