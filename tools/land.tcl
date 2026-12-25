@@ -18,6 +18,13 @@
 #                                        (fast and text), or only the others
 #   ... -part main|test-1|test-2|symbology  only the checks of one part, for
 #                                        check jobs that run side by side
+#   ... -take land/NAME@SHA              only the branch land/NAME, and only
+#                                        while its tip is SHA; -take - for
+#                                        no branch
+#   tclsh tools/land.tcl -watch -once -first
+#                                        the branch that a pass chooses first,
+#                                        in the line "first: NAME@SHA", or
+#                                        no such line; it checks no branch
 #   tclsh tools/land.tcl -publish DIR    the publish job of the workflow Land
 #   tclsh tools/land.tcl -waiting        the branches land/NAME that wait
 #                                        for their authors; exit code 1
@@ -1835,17 +1842,19 @@ proc land::main {argv} {
         }
         exit [expr {[llength $w] > 0}]
     }
-    set o [dict create dry 0 keep 0 all 0 tries 3 watch 0 once 0 every 60 tag land handoff "" only "" part "" fullpath 0 check ""]
+    set o [dict create dry 0 keep 0 all 0 tries 3 watch 0 once 0 every 60 tag land handoff "" only "" part "" fullpath 0 check "" first 0 take ""]
     set refs {}
     for {set i 0} {$i < [llength $argv]} {incr i} {
         set a [lindex $argv $i]
         if {[string index $a 0] ne "-"} {lappend refs $a; continue}
         set a [string range $a 1 end]
-        if {$a in {dry keep all watch once}} {dict set o $a 1
-        } elseif {$a in {tries every handoff only part check}} {dict set o $a [lindex $argv [incr i]]
+        if {$a in {dry keep all watch once first}} {dict set o $a 1
+        } elseif {$a in {tries every handoff only part check take}} {dict set o $a [lindex $argv [incr i]]
         } else {puts stderr "land: no option -$a"; exit 2}
     }
     if {[dict get $o only] ni {"" fast full}} {puts stderr "land: -only fast or -only full"; exit 2}
+    if {([dict get $o first] || [dict get $o take] ne "") && ![dict get $o watch]} {puts stderr "land: -first and -take go with -watch"; exit 2}
+    if {[dict get $o take] ni {"" -} && ![regexp {^\S+@[0-9a-f]{40}$} [dict get $o take]]} {puts stderr "land: -take NAME@SHA, with the full hash, or -take -"; exit 2}
     if {[dict get $o check] ne ""} {
         if {![dict get $o dry] || [dict get $o watch]} {puts stderr "land: -check goes only with -dry"; exit 2}
         set ::land::pick [lmap n [split [dict get $o check] ,] {if {$n eq ""} continue; set n}]
@@ -1909,7 +1918,7 @@ proc land::main {argv} {
         # waiting. The fast lane serves them (they are cheap, no compile); a
         # result that passes stops the run, as a land does.
         # Its result is a whole one, so of the parts only main serves them.
-        if {$::land::handoff ne "" && [dict get $o only] ne "full" && $::land::part in {"" main}} {
+        if {$::land::handoff ne "" && [dict get $o only] ne "full" && $::land::part in {"" main} && ![dict get $o first]} {
             if {[catch {recheck $dir $o} err]} {puts "land: recheck: $err"}
         }
         set todo {}
@@ -1940,6 +1949,24 @@ proc land::main {argv} {
             }
             if {$top eq ""} {set n} else {puts "land: $n is in $top: only $top runs the checks, and its land brings both to main"; continue}
         }]
+        # The parts of the workflow Land check one branch, which one short job
+        # chose before them (-first): each part choosing for itself saw a
+        # freeze end between two of them, and no part was like the other
+        # (Chase, 2026-12-25). A part checks no branch that no longer waits
+        # at that tip, so the publish lands no branch then.
+        if {[dict get $o first]} {
+            set first [lindex $todo 0]
+            if {$first ne ""} {puts "first: $first@[dict get $tips $first]"}
+            break
+        }
+        if {[dict get $o take] eq "-"} {
+            if {[llength $todo]} {puts "land: -take -: no branch in this pass"}
+            set todo {}
+        } elseif {[dict get $o take] ne ""} {
+            regexp {^(.+)@([0-9a-f]{40})$} [dict get $o take] -> want at
+            set todo [lmap n $todo {if {$n ne $want || [dict get $tips $n] ne $at} continue; set n}]
+            if {![llength $todo]} {puts "land: $want at [string range $at 0 9] waits no longer here: no check"}
+        }
         set ::land::bad 0
         if {[llength $todo] && !$::land::handed && [catch {many $todo $o} err]} {puts "land: [join $todo {, }]: $err"}
         if {[dict get $o once]} break
