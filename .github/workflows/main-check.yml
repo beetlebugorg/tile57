@@ -132,19 +132,23 @@ jobs:
           [ "$RESULT" = failure ] || { echo "the checks ended as $RESULT: no verdict"; exit 0; }
           bad=$(gh api "repos/$REPO/actions/runs/${{ github.run_id }}/jobs" --jq '[.jobs[] | select(.conclusion == "failure") | .name] | join(", ")') || bad=""
           [ -n "$bad" ] || bad="a check"
-          # A failed job with the last line of tools/zig-retry.tcl in its log
+          # A failed job with a line of its log that is only the token of
+          # tools/zig-retry.tcl, after the time that GitHub puts in front,
           # failed because the Zig compiler crashed three times. When each
           # failed job is such a one, the run is no verdict on the code: no
           # freeze, and this job fails, so the run stays red until somebody
           # starts the failed jobs again, which runs this job again too.
           ids=$(gh api "repos/$REPO/actions/runs/${{ github.run_id }}/jobs" --paginate --jq '.jobs[] | select(.conclusion == "failure") | .id') || ids=""
+          token=$(sed -n 's/^set token //p' tools/zig-retry.tcl)
           crashed=""
+          [ -n "$token" ] || ids=""
           for id in $ids; do
             log=$(gh api "repos/$REPO/actions/jobs/$id/logs") || log=""
-            case "$log" in
-              *"zig-retry: The Zig compiler crashed three times"*) crashed=yes ;;
-              *) crashed=no; break ;;
-            esac
+            if printf '%s\n' "$log" | tr -d '\r' | grep -qxE "([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+Z )?$token"; then
+              crashed=yes
+            else
+              crashed=no; break
+            fi
           done
           if [ "$crashed" = yes ]; then
             echo "The Zig compiler crashed three times in $bad at $short: no verdict on the code, and no freeze. Start the failed jobs again. Log: $RUN" >> "$GITHUB_STEP_SUMMARY"

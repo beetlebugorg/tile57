@@ -21,6 +21,8 @@ proc readFile {path} {
     if {![file exists $path]} {return ""}
     set f [open $path]; set t [read $f]; close $f; return $t
 }
+# The token of a third crash, read as Freeze or thaw reads it.
+regexp -line {^set token (\S+)$} [readFile [file join $top tools zig-retry.tcl]] -> token
 
 # A false zig runs `first` on its first call, `then` on its second, and
 # `third` on each later one, `then` when it is "". Each call writes a line of
@@ -43,7 +45,9 @@ proc try {first then {third ""}} {
     list $code [regexp -all call [readFile $tmp/calls]] [regexp -all {\n} [readFile $tmp/summary]]
 }
 proc check {name got want} {
-    if {$got ne $want} {puts "FAIL $name: got {$got}, want {$want}\n$::out"; incr ::fails} else {puts "ok   $name"}
+    # The output of the tool, with the token broken, so a failure of this
+    # test puts no line of the token into the log of its job.
+    if {$got ne $want} {puts "FAIL $name: got {$got}, want {$want}\n[string map [list $::token "$::token (in a test)"] $::out]"; incr ::fails} else {puts "ok   $name"}
 }
 proc says {signal command} {
     return "echo 'error: process terminated with signal $signal'; echo 'failed command: $command'; exit 1"
@@ -61,9 +65,10 @@ check "the third has an empty cache of its own" [list [string match */zig-retry-
 check "and it is gone after" [file exists [lindex $calls 2 1]] 0
 check "two crashes, then a compile error" [try {kill -ABRT $$} {kill -ABRT $$} {exit 1}] {1 3 2}
 check "three crashes" [try {kill -ABRT $$} {kill -ABRT $$}] {1 3 3}
-check "its last line is the one that Freeze or thaw looks for" \
-    [list [string match "*\nzig-retry: The Zig compiler crashed three times, the last time with an empty cache. It is a fault of the compiler, and no verdict on the code: run the job again.*" $out] \
-        [string match "The Zig compiler crashed three times, *" [lindex [split [string trim [readFile $tmp/summary]] \n] end]]] {1 1}
+check "its last line is the token, alone" [lindex [split [string trim $out] \n] end] $token
+check "the summary still ends with the sentence" [string match "The Zig compiler crashed three times, *" [lindex [split [string trim [readFile $tmp/summary]] \n] end]] 1
+check "no other output has the token" [list [try {kill -ABRT $$} {kill -ABRT $$} {exit 0}] [string first $token $out]] {{0 3 2} -1}
+check "Freeze or thaw reads the token from this tool" [string match "*s/^set token //p' tools/zig-retry.tcl*" [readFile [file join $top .github workflows main-check.yml]]] 1
 set env(ZIG_LOCAL_CACHE_DIR) $tmp/own
 check "a cache of the caller" [try {kill -ABRT $$} {kill -ABRT $$} {exit 0}] {0 3 2}
 check "is the cache of the first two" [lmap c [lrange [split [string trim [readFile $tmp/calls]] \n] 0 1] {lindex $c 1}] [list $tmp/own $tmp/own]

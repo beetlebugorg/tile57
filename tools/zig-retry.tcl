@@ -12,9 +12,12 @@
 # faults of the code. In a workflow, one line of the summary says that another
 # try ran.
 #
-# After a third crash the last line is the line of `thrice` below. The job
-# Freeze or thaw of main-check.yml looks for it: a crash of the compiler is no
-# verdict on the code, so it freezes no branch for it.
+# After a third crash the last line of the output is `token` below, alone on
+# its line. The job Freeze or thaw of main-check.yml reads `token` from this
+# file and looks for a line of a log that is only it: a crash of the compiler
+# is no verdict on the code, so it freezes no branch for it. No sentence of a
+# person is the token, so a test that prints what it expected can not hold
+# back a freeze.
 
 proc isCrash {name} {expr {$name in {ABRT SEGV BUS SIGABRT SIGSEGV SIGBUS}}}
 
@@ -80,6 +83,7 @@ proc note {text} {
         close $f
     }
 }
+set token ZIG-RETRY-TRIPLE-CRASH
 set thrice "The Zig compiler crashed three times, the last time with an empty cache. It is a fault of the compiler, and no verdict on the code: run the job again."
 
 lassign [run $argv] code signal
@@ -103,6 +107,8 @@ if {$signal ne ""} {
     file delete -force $cache
     if {$signal ne ""} {
         note $thrice
+        puts stdout $token
+        flush stdout
         set code 1
     }
 }
