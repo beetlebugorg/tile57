@@ -265,47 +265,63 @@ const css_names = [_][]const u8{ "daySvgStyle", "duskSvgStyle", "nightSvgStyle" 
 const Sheet = struct { cells: []const [4]u16, png: [3][]const u8 };
 const Picture = struct { w: u32, h: u32, rgba: []const u8 };
 
-/// Packs the pictures of each palette, `pics[palette][cell]`, into rows.
-fn pack(a: Allocator, pics: [3][]const Picture) !Sheet {
-    const n = pics[0].len;
-    const order = try a.alloc(usize, n);
-    for (order, 0..) |*o, i| o.* = i;
-    var widest: u32 = 1;
-    for (pics[0]) |p| widest = @max(widest, p.w + 1);
-    std.mem.sort(usize, order, pics[0], struct {
-        fn taller(ps: []const Picture, x: usize, y: usize) bool {
-            return ps[x].h > ps[y].h or (ps[x].h == ps[y].h and x < y);
-        }
-    }.taller);
-    const width = @max(widest, 512);
-    const cells = try a.alloc([4]u16, n);
-    var x: u32 = 0;
-    var y: u32 = 0;
-    var row: u32 = 0;
-    for (order) |i| {
-        const p = pics[0][i];
-        if (x + p.w + 1 > width) {
-            x = 0;
-            y += row;
-            row = 0;
-        }
-        cells[i] = .{ @intCast(x), std.math.cast(u16, y) orelse return error.TooManySigns, @intCast(p.w), @intCast(p.h) };
-        x += p.w + 1;
-        row = @max(row, p.h + 1);
+/// The sheets of one kind. The first palette gives the places of the cells. The
+/// pictures of a palette go into the one buffer of pixels, and only the PNG
+/// stays, so there is no more than one palette in memory.
+const Packer = struct {
+    a: Allocator,
+    /// Holds the buffer
+    big: Allocator,
+    rgba: []u8 = &.{},
+    width: u32 = 0,
+    height: u32 = 0,
+    out: Sheet = .{ .cells = &.{}, .png = undefined },
+
+    fn deinit(p: *Packer) void {
+        p.big.free(p.rgba);
     }
-    const height = @max(y + row, 1);
-    var out: Sheet = .{ .cells = cells, .png = undefined };
-    for (pics, &out.png) |ps, *png| {
-        const rgba = try a.alloc(u8, @as(usize, width) * height * 4);
-        @memset(rgba, 0);
-        for (ps, cells) |p, c| {
-            if (p.w != c[2] or p.h != c[3]) return error.PalettesDiffer;
-            for (0..p.h) |r| @memcpy(rgba[((c[1] + r) * width + c[0]) * 4 ..][0 .. p.w * 4], p.rgba[r * p.w * 4 ..][0 .. p.w * 4]);
+    /// Packs the cells into rows.
+    fn layout(p: *Packer, tmp: Allocator, pics: []const Picture) !void {
+        const order = try tmp.alloc(usize, pics.len);
+        for (order, 0..) |*o, i| o.* = i;
+        var widest: u32 = 1;
+        for (pics) |q| widest = @max(widest, q.w + 1);
+        std.mem.sort(usize, order, pics, struct {
+            fn taller(ps: []const Picture, x: usize, y: usize) bool {
+                return ps[x].h > ps[y].h or (ps[x].h == ps[y].h and x < y);
+            }
+        }.taller);
+        p.width = @max(widest, 512);
+        const cells = try p.a.alloc([4]u16, pics.len);
+        var x: u32 = 0;
+        var y: u32 = 0;
+        var row: u32 = 0;
+        for (order) |i| {
+            const q = pics[i];
+            if (x + q.w + 1 > p.width) {
+                x = 0;
+                y += row;
+                row = 0;
+            }
+            cells[i] = .{ @intCast(x), std.math.cast(u16, y) orelse return error.TooManySigns, @intCast(q.w), @intCast(q.h) };
+            x += q.w + 1;
+            row = @max(row, q.h + 1);
         }
-        png.* = try sprite.encodePng(a, rgba, width, height);
+        p.height = @max(y + row, 1);
+        p.out.cells = cells;
+        p.rgba = try p.big.alloc(u8, @as(usize, p.width) * p.height * 4);
     }
-    return out;
-}
+    fn add(p: *Packer, tmp: Allocator, palette: usize, pics: []const Picture) !void {
+        if (palette == 0) try p.layout(tmp, pics);
+        @memset(p.rgba, 0);
+        const line = @as(usize, p.width) * 4;
+        for (pics, p.out.cells) |q, c| {
+            if (q.w != c[2] or q.h != c[3]) return error.PalettesDiffer;
+            for (0..q.h) |r| @memcpy(p.rgba[(c[1] + r) * line + @as(usize, c[0]) * 4 ..][0 .. q.w * 4], q.rgba[r * q.w * 4 ..][0 .. q.w * 4]);
+        }
+        p.out.png[palette] = try sprite.encodePng(p.a, p.rgba, p.width, p.height);
+    }
+};
 
 /// Where the catalogue has no picture: one clear pixel, so that a reader needs
 /// no special case.
@@ -313,42 +329,64 @@ const no_picture: Picture = .{ .w = 1, .h = 1, .rgba = &.{ 0, 0, 0, 0 } };
 
 /// `keys` are half the longer side of the outline on the screen, and the name. The
 /// scale of a sign is in the baked chart, so its size comes from the call.
-fn signSheet(io: std.Io, a: Allocator, keys: []const []const u8, ratio: f64) !Sheet {
-    const symbols = try bundle.readSymbols(io, a, "");
-    const outlines = try sprite.CatalogStore.init(a, symbols, &.{}, try bundle.readCss(io, a, "", css_names[0]));
-    var pics: [3][]const Picture = undefined;
-    for (css_names, &pics) |css_name, *out| {
-        var runs = try sprite.RunRenderer.init(a, symbols, try bundle.readCss(io, a, "", css_name));
-        defer runs.deinit();
-        const ps = try a.alloc(Picture, keys.len);
-        for (keys, ps) |key, *p| {
-            p.* = no_picture;
+fn signSheet(io: std.Io, a: Allocator, gpa: Allocator, keys: []const []const u8, ratio: f64) !Sheet {
+    var arena = std.heap.ArenaAllocator.init(gpa);
+    defer arena.deinit();
+    const symbols = try bundle.readSymbols(io, arena.allocator(), "");
+    const ratios = try arena.allocator().alloc(?f64, keys.len);
+    {
+        const outlines = try sprite.CatalogStore.init(gpa, symbols, &.{}, try bundle.readCss(io, arena.allocator(), "", css_names[0]));
+        defer outlines.deinit();
+        for (keys, ratios) |key, *r| {
             const space = std.mem.findScalar(u8, key, ' ').?;
-            const glyphs = key[space + 1 ..];
-            const first = glyphs[0 .. std.mem.findScalar(u8, glyphs, ',') orelse glyphs.len];
-            const outline = outlines.asStore().get(first) orelse continue;
+            const outline = outlines.asStore().get(firstGlyph(key[space + 1 ..])) orelse {
+                r.* = null;
+                continue;
+            };
             const half = render.symbols.halfExtent(outline, 1);
             const px_per_mm = try std.fmt.parseFloat(f64, key[0..space]) / @max(half[0], half[1]);
-            const i = try runs.render(a, glyphs, ratio * px_per_mm / render.sndfrm.PX_PER_MM) orelse continue;
-            p.* = .{ .w = i.w, .h = i.h, .rgba = i.rgba };
+            r.* = ratio * px_per_mm / render.sndfrm.PX_PER_MM;
         }
-        out.* = ps;
     }
-    return pack(a, pics);
+    var packer: Packer = .{ .a = a, .big = gpa };
+    defer packer.deinit();
+    var one = std.heap.ArenaAllocator.init(gpa);
+    defer one.deinit();
+    for (css_names, 0..) |css_name, k| {
+        defer _ = one.reset(.retain_capacity);
+        const tmp = one.allocator();
+        var runs = try sprite.RunRenderer.init(gpa, symbols, try bundle.readCss(io, tmp, "", css_name));
+        defer runs.deinit();
+        const ps = try tmp.alloc(Picture, keys.len);
+        for (keys, ratios, ps) |key, r, *p| {
+            const i = if (r) |x| try runs.render(tmp, key[std.mem.findScalar(u8, key, ' ').? + 1 ..], x) else null;
+            p.* = if (i) |x| .{ .w = x.w, .h = x.h, .rgba = x.rgba } else no_picture;
+        }
+        try packer.add(tmp, k, ps);
+    }
+    return packer.out;
 }
 
-fn patternSheet(io: std.Io, a: Allocator, names: []const []const u8, ratio: f64) !Sheet {
-    const symbols = try bundle.readSymbols(io, a, "");
-    const fills = try bundle.readFills(io, a, "");
-    var pics: [3][]const Picture = undefined;
-    for (css_names, &pics) |css_name, *out| {
-        const store = try sprite.CatalogStore.init(a, symbols, fills, try bundle.readCss(io, a, "", css_name));
-        const ps = try a.alloc(Picture, names.len);
+fn firstGlyph(glyphs: []const u8) []const u8 {
+    return glyphs[0 .. std.mem.findScalar(u8, glyphs, ',') orelse glyphs.len];
+}
+
+fn patternSheet(io: std.Io, a: Allocator, gpa: Allocator, names: []const []const u8, ratio: f64) !Sheet {
+    var arena = std.heap.ArenaAllocator.init(gpa);
+    defer arena.deinit();
+    const symbols = try bundle.readSymbols(io, arena.allocator(), "");
+    const fills = try bundle.readFills(io, arena.allocator(), "");
+    var packer: Packer = .{ .a = a, .big = gpa };
+    defer packer.deinit();
+    for (css_names, 0..) |css_name, k| {
+        const store = try sprite.CatalogStore.init(gpa, symbols, fills, try bundle.readCss(io, arena.allocator(), "", css_name));
+        defer store.deinit();
+        const ps = try arena.allocator().alloc(Picture, names.len);
         // The scale is the one of a view of tile57 at this ratio.
         for (names, ps) |name, *p| p.* = if (store.asStore().getPattern(name, @floatCast(ratio * render.sndfrm.SYMBOL_SCALE))) |c| .{ .w = c.w, .h = c.h, .rgba = c.rgba } else no_picture;
-        out.* = ps;
+        try packer.add(arena.allocator(), k, ps);
     }
-    return pack(a, pics);
+    return packer.out;
 }
 
 /// The rows of the colors: each different day, dusk, and night of one call.
@@ -468,6 +506,13 @@ const Source = union(enum) {
             .library => |l| try chart.renderComposeSurfaceView(l, v.lon, v.lat, v.zoom, 0, v.w, v.h, palette, m, cb),
         }
     }
+
+    fn close(s: Source) void {
+        switch (s) {
+            .chart => |c| c.deinit(),
+            .library => |l| l.deinit(),
+        }
+    }
 };
 
 const usage = "drawing <chart.pmtiles | baked-dir> --view <lon,lat,zoom> --size WxH -o <out> [--tolerance PX] [--ratio R] [mariner flags]";
@@ -524,13 +569,19 @@ pub fn run(io: std.Io, a: Allocator, args: []const [:0]const u8) !void {
         .{ .library = (compose.ComposeSource.openFiles(io, a, try common.archivePaths(io, a, src_path), null) catch |e| common.fail(src_path, e)) orelse return usageErr("no baked chart in the folder") };
 
     const c = world(v.lon, v.lat);
+    const gpa = std.heap.c_allocator;
+    var others = std.heap.ArenaAllocator.init(gpa);
+    defer others.deinit();
     var recs: [3]Recorder = undefined;
-    for (&recs, palettes) |*r, p| {
-        r.* = .{ .a = a, .center = c, .px = 256 * std.math.exp2(v.zoom), .tolerance = tolerance };
+    for (&recs, palettes, 0..) |*r, p, k| {
+        // Only the colors of the second and the third draw stay.
+        r.* = .{ .a = if (k == 0) a else others.allocator(), .center = c, .px = 256 * std.math.exp2(v.zoom), .tolerance = tolerance };
         const cb = r.surface();
         try source.draw(v, p, &m, &cb);
         if (r.failed) |e| return e;
     }
+    // The pictures need the memory of the chart.
+    source.close();
     // The same calls came three times, and only their colors differ.
     const items = recs[0].items.items;
     var colors: Colors = .{};
@@ -554,8 +605,9 @@ pub fn run(io: std.Io, a: Allocator, args: []const [:0]const u8) !void {
         if (it.style.kind == .area or it.style.kind == .line or it.style.kind == .text) it.style.a = try colors.row(a, ca);
         if (it.style.kind == .text) it.style.b = try colors.row(a, cb);
     }
-    const signs = try signSheet(io, a, recs[0].signs.map.keys(), ratio);
-    const patterns = try patternSheet(io, a, recs[0].patterns.map.keys(), ratio);
+    _ = others.reset(.free_all);
+    const signs = try signSheet(io, a, gpa, recs[0].signs.map.keys(), ratio);
+    const patterns = try patternSheet(io, a, gpa, recs[0].patterns.map.keys(), ratio);
     var file: std.Io.Writer.Allocating = .init(a);
     try write(a, &file.writer, v, items, colors.rows.keys(), recs[0].texts.map.keys(), signs, patterns);
     try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = out_path, .data = file.written() });
@@ -615,6 +667,25 @@ test "the digits of a sounding are one sign, and two soundings are two" {
     try std.testing.expectEqualStrings("6.61 SOUNDS12,SOUNDS54", r.signs.map.keys()[r.items.items[0].ref]);
     try std.testing.expectEqual(@as(u32, 5000), r.items.items[0].scamin);
     try std.testing.expectEqual([2]f32{ 50, 25 }, r.items.items[0].pts[0]);
+}
+
+test "the three sheets of a packer have one layout, and the pixels of their palette" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var p: Packer = .{ .a = a, .big = std.testing.allocator };
+    defer p.deinit();
+    var px: [3][3 * 4]u8 = undefined;
+    for (&px, 0..) |*b, k| {
+        @memset(b, @intCast(k + 1));
+        try p.add(a, k, &.{ no_picture, .{ .w = 3, .h = 1, .rgba = b } });
+        const sheet = try a.alloc(u8, 512 * 2 * 4);
+        @memset(sheet, 0);
+        @memcpy(sheet[2 * 4 ..][0..12], b);
+        try std.testing.expectEqualSlices(u8, try sprite.encodePng(a, sheet, 512, 2), p.out.png[k]);
+    }
+    try std.testing.expectEqualSlices([4]u16, &.{ .{ 0, 0, 1, 1 }, .{ 2, 0, 3, 1 } }, p.out.cells);
+    try std.testing.expectError(error.PalettesDiffer, p.add(a, 1, &.{ no_picture, no_picture }));
 }
 
 test "the file: the head, the parts, and a run of two lines" {
