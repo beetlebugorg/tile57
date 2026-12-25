@@ -484,3 +484,17 @@ test "the run of longitudes of some boxes" {
     }
     try testing.expectEqual(null, (Run{}).ends());
 }
+
+test "a hole in the coverage stays a hole when it is past the 180th meridian" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const ll = tile57.formats.s57.LonLat.init;
+    const ground = [_]tile57.formats.s57.LonLat{ ll(179, -17), ll(179, -16), ll(-179, -16), ll(-179, -17), ll(179, -17) };
+    const hole = [_]tile57.formats.s57.LonLat{ ll(-179.6, -16.6), ll(-179.4, -16.6), ll(-179.4, -16.4), ll(-179.6, -16.4), ll(-179.6, -16.6) };
+    const cells = try tile57.compose.toPlaneCells(a, &.{.{ .name = "A", .date = "", .cscl = 12_000, .coverage = &.{&.{ &ground, &hole }}, .bounds = .{ -180, -17, 180, -16 } }});
+    var part = try tile57.partition.build(testing.allocator, cells);
+    defer part.deinit();
+    for ([_]f64{ 179.5, -179.5, -179.8, -179.2, 0 }, [_]f64{ -16.2, -16.5, -16.5, -16.5, -16.5 }, [_]?usize{ 0, null, 0, 0, null }) |lon, lat, owner|
+        try testing.expectEqual(owner, part.ownerAt(16, @intFromFloat(lon * 1e7), @intFromFloat(lat * 1e7)));
+}
