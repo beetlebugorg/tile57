@@ -212,5 +212,6 @@ test {
 test {
     _ = common;
     _ = drawing;
+    _ = @import("room.zig");
     _ = sheet;
 }

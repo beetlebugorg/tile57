@@ -15,6 +15,7 @@ const compose = @import("compose");
 const sprite = @import("sprite");
 const bundle = @import("bundle");
 const common = @import("common.zig");
+const room = @import("room.zig");
 const vector = render.vector;
 const Allocator = std.mem.Allocator;
 const usageErr = common.usageErr;
@@ -48,6 +49,9 @@ const Item = struct {
     rot: f32 = 0,
     map: bool = false, // turns with the chart
     offset: [2]f32 = .{ 0, 0 },
+    sign: room.Sign.Kind = .other,
+    dredged: bool = false, // an area that can show its depth anywhere inside
+    rank: room.Rank = .land, // of a text
 };
 
 /// Gives each different name an index, in the order of the first use.
@@ -74,7 +78,7 @@ const Recorder = struct {
     texts: Names = .{},
     points_in: u64 = 0,
     failed: ?anyerror = null,
-    what: What = .all,
+    what: What = .shapes,
 
     fn of(ctx: ?*anyopaque) *Recorder {
         return @ptrCast(@alignCast(ctx.?));
@@ -99,7 +103,7 @@ const Recorder = struct {
             r.failed = e;
             return;
         };
-        if (s.rings.len > 0) r.add(f, .{ .style = style, .scamin = 0, .pts = s.pts, .rings = s.rings });
+        if (s.rings.len > 0) r.add(f, .{ .style = style, .scamin = 0, .pts = s.pts, .rings = s.rings, .dredged = isDredged(std.mem.span(f.cls)) });
     }
 
     fn simple(r: *Recorder, rings: *const vector.CWorldRings, closed: bool) !struct { pts: []const [2]f32, rings: []const u32 } {
@@ -141,13 +145,17 @@ const Recorder = struct {
             r.failed = e;
             return;
         }) return;
-        r.point(f, .{ .style = .{ .kind = .sign }, .scamin = 0, .pts = &.{}, .rot = rot, .map = al == .map }, &r.signs, std.fmt.allocPrint(r.a, "{d:.2} {s}", .{ @max(half_w, half_h), name[0..len] }) catch return, at);
+        r.point(f, .{ .style = .{ .kind = .sign }, .scamin = 0, .pts = &.{}, .rot = rot, .map = al == .map, .sign = .of(std.mem.span(f.cls)) }, &r.signs, std.fmt.allocPrint(r.a, "{d:.2} {s}", .{ @max(half_w, half_h), name[0..len] }) catch return, at);
     }
-    fn drawTextStr(ctx: ?*anyopaque, f: *const vector.CFeature, at: vector.CWorldPt, ox: f32, oy: f32, text: [*]const u8, len: usize, size: f32, rot: f32, al: vector.CRotAlign, color: vector.CColor, halo: vector.CColor, _: i32, face: i32) callconv(.c) void {
+    fn drawTextStr(ctx: ?*anyopaque, f: *const vector.CFeature, at: vector.CWorldPt, ox: f32, oy: f32, text: [*]const u8, len: usize, size: f32, rot: f32, al: vector.CRotAlign, color: vector.CColor, halo: vector.CColor, group: i32, face: i32) callconv(.c) void {
         const r = of(ctx);
-        if (r.what == .shapes) return;
+        const pass = switch (r.what) {
+            .shapes => return,
+            .texts => |t| t,
+        };
+        if (!pass.has(group)) return;
         const style: Style = .{ .kind = .text, .a = color, .b = halo, .size = size, .flags = @intCast(std.math.clamp(face, 0, 2)) };
-        r.point(f, .{ .style = style, .scamin = 0, .pts = &.{}, .rot = rot, .map = al == .map, .offset = .{ ox, oy } }, &r.texts, text[0..len], at);
+        r.point(f, .{ .style = style, .scamin = 0, .pts = &.{}, .rot = rot, .map = al == .map, .offset = .{ ox, oy }, .rank = .of(std.mem.span(f.cls), group), .dredged = isDredged(std.mem.span(f.cls)) }, &r.texts, text[0..len], at);
     }
     /// The digits of a sounding come one by one at the same place. They become
     /// one sign, with the names in one string ("6.61 SOUNDS12,SOUNDS54").
@@ -202,6 +210,10 @@ const Recorder = struct {
         return .{ .ctx = r, .fill_area = fillArea, .stroke_line = strokeLine, .draw_symbol = drawSymbol, .draw_text = drawText, .draw_sprite = drawSprite, .draw_pattern = drawPattern, .draw_text_str = drawTextStr };
     }
 };
+
+fn isDredged(class: []const u8) bool {
+    return std.mem.eql(u8, class, "DRGARE") or std.mem.eql(u8, class, "DredgedArea");
+}
 
 /// Appends `ring` to `out` with no point that is nearer than `tolerance` to
 /// the line without it (Douglas and Peucker). A closed ring starts at its
@@ -328,24 +340,103 @@ fn signSheet(io: std.Io, a: Allocator, keys: []const []const u8, ratio: f64) !Sh
     const symbols = try bundle.readSymbols(io, a, "");
     const outlines = try sprite.CatalogStore.init(a, symbols, &.{}, try bundle.readCss(io, a, "", css_names[0]));
     var pics: [3][]const Picture = undefined;
-    for (css_names, &pics) |css_name, *out| {
-        const css = try bundle.readCss(io, a, "", css_name);
-        const ps = try a.alloc(Picture, keys.len);
-        for (keys, ps) |key, *p| {
-            p.* = no_picture;
-            const space = std.mem.findScalar(u8, key, ' ').?;
-            const glyphs = key[space + 1 ..];
-            const first = glyphs[0 .. std.mem.findScalar(u8, glyphs, ',') orelse glyphs.len];
-            const outline = outlines.asStore().get(first) orelse continue;
-            const half = render.symbols.halfExtent(outline, 1);
-            const px_per_mm = try std.fmt.parseFloat(f64, key[0..space]) / @max(half[0], half[1]);
-            const i = try sprite.renderSymbolRun(a, symbols, css, glyphs, ratio * px_per_mm / render.sndfrm.PX_PER_MM) orelse continue;
-            p.* = .{ .w = i.w, .h = i.h, .rgba = i.rgba };
-        }
-        out.* = ps;
-    }
+    for (css_names, &pics) |css_name, *out| out.* = try signPictures(a, keys, symbols, outlines, try bundle.readCss(io, a, "", css_name), ratio);
     return pack(a, pics);
 }
+
+fn signPictures(a: Allocator, keys: []const []const u8, symbols: []const sprite.SvgSrc, outlines: anytype, css: []const u8, ratio: f64) ![]const Picture {
+    const ps = try a.alloc(Picture, keys.len);
+    for (keys, ps) |key, *p| {
+        p.* = no_picture;
+        const space = std.mem.findScalar(u8, key, ' ').?;
+        const glyphs = key[space + 1 ..];
+        const first = glyphs[0 .. std.mem.findScalar(u8, glyphs, ',') orelse glyphs.len];
+        const outline = outlines.asStore().get(first) orelse continue;
+        const half = render.symbols.halfExtent(outline, 1);
+        const px_per_mm = try std.fmt.parseFloat(f64, key[0..space]) / @max(half[0], half[1]);
+        const i = try sprite.renderSymbolRun(a, symbols, css, glyphs, ratio * px_per_mm / render.sndfrm.PX_PER_MM) orelse continue;
+        p.* = .{ .w = i.w, .h = i.h, .rgba = i.rgba };
+    }
+    return ps;
+}
+
+/// The box of the ink of each sign, from its place and in pixels of the screen.
+fn signBoxes(io: std.Io, a: Allocator, keys: []const []const u8) ![]const room.Box {
+    const symbols = try bundle.readSymbols(io, a, "");
+    const css = try bundle.readCss(io, a, "", css_names[0]);
+    const ps = try signPictures(a, keys, symbols, try sprite.CatalogStore.init(a, symbols, &.{}, css), css, 2);
+    const out = try a.alloc(room.Box, keys.len);
+    for (ps, out) |p, *b| b.* = ink(p, 2);
+    return out;
+}
+
+/// The box of what a picture shows, from its middle and in pixels of the screen.
+fn ink(p: Picture, ratio: f64) room.Box {
+    var lo: [2]u32 = .{ p.w, p.h };
+    var hi: [2]u32 = .{ 0, 0 };
+    for (0..p.h) |y| for (0..p.w) |x| {
+        if (p.rgba[(y * p.w + x) * 4 + 3] < 64) continue;
+        for ([_]u32{ @intCast(x), @intCast(y) }, 0..) |v, k| {
+            lo[k] = @min(lo[k], v);
+            hi[k] = @max(hi[k], v + 1);
+        }
+    };
+    if (lo[0] >= hi[0]) return @splat(0);
+    const mid = [2]f64{ @as(f64, @floatFromInt(p.w)) / 2, @as(f64, @floatFromInt(p.h)) / 2 };
+    return .{ (@as(f64, @floatFromInt(lo[0])) - mid[0]) / ratio, (@as(f64, @floatFromInt(lo[1])) - mid[1]) / ratio, (@as(f64, @floatFromInt(hi[0])) - mid[0]) / ratio, (@as(f64, @floatFromInt(hi[1])) - mid[1]) / ratio };
+}
+
+/// The box around the box B after a turn by DEG degrees clockwise around 0, 0.
+fn around(b: room.Box, deg: f64) room.Box {
+    if (deg == 0) return b;
+    const s = @sin(deg * std.math.rad_per_deg);
+    const c = @cos(deg * std.math.rad_per_deg);
+    var out: room.Box = .{ std.math.inf(f64), std.math.inf(f64), -std.math.inf(f64), -std.math.inf(f64) };
+    for ([_][2]f64{ .{ b[0], b[1] }, .{ b[2], b[1] }, .{ b[2], b[3] }, .{ b[0], b[3] } }) |p| {
+        for ([_]f64{ p[0] * c - p[1] * s, p[0] * s + p[1] * c }, 0..) |v, k| {
+            out[k] = @min(out[k], v);
+            out[k + 2] = @max(out[k + 2], v);
+        }
+    }
+    return out;
+}
+
+/// Measures texts with the font of the reader, Noto Sans.
+const Ruler = struct {
+    a: Allocator,
+    faces: [3]render.font.Font,
+    /// The top and the bottom of a glyph in ems, y down.
+    ends: std.AutoHashMapUnmanaged([2]u16, [2]f32) = .empty,
+
+    fn init(a: Allocator) !Ruler {
+        return .{ .a = a, .faces = .{ try .init(render.font.notosans), try .init(render.font.notosans_bold), try .init(render.font.notosans_italic) } };
+    }
+
+    /// The ink of a text from the left end of its baseline.
+    fn box(r: *Ruler, text: []const u8, face: u8, size: f32) !room.Box {
+        // A reader takes whole sizes.
+        const em = @round(size);
+        const f = &r.faces[face];
+        var pen: f32 = 0;
+        var top: f32 = 0;
+        var bottom: f32 = 0;
+        var it = (try std.unicode.Utf8View.init(text)).iterator();
+        while (it.nextCodepoint()) |cp| {
+            const glyph = f.glyphIndex(cp);
+            pen += f.advance(glyph);
+            const e = try r.ends.getOrPut(r.a, .{ face, glyph });
+            if (!e.found_existing) {
+                e.value_ptr.* = .{ 0, 0 };
+                for (try f.outline(r.a, glyph)) |ring| for (ring) |p| {
+                    e.value_ptr.* = .{ @min(e.value_ptr[0], -p.y), @max(e.value_ptr[1], -p.y) };
+                };
+            }
+            top = @min(top, e.value_ptr[0]);
+            bottom = @max(bottom, e.value_ptr[1]);
+        }
+        return .{ 0, top * em, pen * em, bottom * em };
+    }
+};
 
 fn patternSheet(io: std.Io, a: Allocator, names: []const []const u8, ratio: f64) !Sheet {
     const symbols = try bundle.readSymbols(io, a, "");
@@ -543,7 +634,7 @@ const Source = union(enum) {
     library: *compose.ComposeSource,
 
     fn draw(s: Source, v: View, palette: render.resolve.PaletteId, m: *const render.resolve.Settings, cb: *const vector.CSurface, what: What) !void {
-        if (what == .texts) return switch (s) {
+        if (what != .shapes) return switch (s) {
             .chart => |c| c.renderSurfaceLabels(v.lon, v.lat, v.zoom, 0, v.w, v.h, palette, m, cb),
             .library => |l| chart.renderComposeLabels(l, v.lon, v.lat, v.zoom, 0, v.w, v.h, palette, m, cb),
         };
@@ -626,7 +717,13 @@ pub fn run(io: std.Io, a: Allocator, args: []const [:0]const u8) !void {
 
     var pen = try Pen.init(io, a, source, m, tolerance);
     if (area) |box| return region(io, a, &pen, box, zooms, ratio, out_path);
-    const items = try pen.items(a, v, .all);
+    var views: std.ArrayList(Item) = .empty;
+    try views.appendSlice(a, try pen.items(a, v, .shapes));
+    var labels: std.ArrayList(Item) = .empty;
+    for (std.enums.values(Pass)) |pass| try labels.appendSlice(a, try pen.items(a, v, .{ .texts = pass }));
+    var told: Told = .{};
+    try views.appendSlice(a, try makeRoom(io, a, &pen, views.items, labels.items, v, .{ between, 1 / between }, &told));
+    const items = views.items;
     const recs = &pen.recs;
     const colors = &pen.colors;
     const signs = try signSheet(io, a, recs[0].signs.map.keys(), ratio);
@@ -645,6 +742,7 @@ pub fn run(io: std.Io, a: Allocator, args: []const [:0]const u8) !void {
         if (it.rot != 0) turned += 1;
     }
     std.debug.print("{s}: {d} bytes, {d} points of {d}\n  {d} areas ({d} points), {d} lines ({d}), {d} patterns ({d}), {d} signs of {d} pictures ({d} turned), {d} texts, {d} colors\n", .{ out_path, file.written().len, points[0] + points[1] + points[2] + points[3] + points[4], recs[0].points_in, counts[0], points[0], counts[1], points[1], counts[2], points[2], counts[3], signs.cells.len, turned, counts[4], colors.rows.count() });
+    told.print();
 }
 
 /// Records views of a source. Its signs, patterns, texts, and colors have one
@@ -654,10 +752,13 @@ const Pen = struct {
     m: render.resolve.Settings,
     recs: [3]Recorder,
     colors: Colors = .{},
+    /// The row of the halo of each text: the ground of the chart.
+    halo: u32 = 0,
+    ruler: Ruler,
     a: Allocator,
 
     fn init(io: std.Io, a: Allocator, source: Source, m: render.resolve.Settings, tolerance: f64) !Pen {
-        var pen: Pen = .{ .source = source, .m = m, .recs = undefined, .a = a };
+        var pen: Pen = .{ .source = source, .m = m, .recs = undefined, .ruler = try .init(a), .a = a };
         for (&pen.recs) |*r| r.* = .{ .a = a, .names = a, .center = .{ 0, 0 }, .px = 1, .tolerance = tolerance };
         // Row 0 is the ground under the chart: no data.
         const profile = try render.resolve.Colors.init(a, try bundle.readColorProfile(io, a, ""));
@@ -667,12 +768,18 @@ const Pen = struct {
             g.* = vector.packColor(.{ .r = rgb.r, .g = rgb.g, .b = rgb.b, .a = 255 });
         }
         _ = try pen.colors.row(a, ground);
+        // White by day and black at dusk and at night, as the style of tile57 has it.
+        pen.halo = try pen.colors.row(a, .{ 0xffffffff, 0x000000ff, 0x000000ff });
         return pen;
     }
 
-    /// The items of a view, with their colors as rows. With `.shapes` the texts of
-    /// the view are not in it, and with `.texts` nothing else is.
+    /// The items of a view, with their colors as rows: all but the texts, or the
+    /// texts of one pass.
     fn items(pen: *Pen, a: Allocator, v: View, what: What) ![]Item {
+        const m = switch (what) {
+            .shapes => pen.m,
+            .texts => |pass| try pass.settings(a, &pen.m),
+        };
         for (&pen.recs, palettes) |*r, p| {
             r.a = a;
             r.items = .empty;
@@ -680,28 +787,57 @@ const Pen = struct {
             r.px = 256 * std.math.exp2(v.zoom);
             r.what = what;
             const cb = r.surface();
-            try pen.source.draw(v, p, &pen.m, &cb, what);
+            try pen.source.draw(v, p, &m, &cb, what);
             if (r.failed) |e| return e;
         }
         // The same calls came three times, and only their colors differ.
         const out = pen.recs[0].items.items;
         for (out, 0..) |*it, i| {
             var ca: [3]u32 = undefined;
-            var cb: [3]u32 = undefined;
             for (&pen.recs, 0..) |*r, k| {
                 const o = if (i < r.items.items.len and r.items.items.len == out.len) r.items.items[i] else return error.PalettesDiffer;
                 if (o.style.kind != it.style.kind or o.ref != it.ref or o.pts.len != it.pts.len) return error.PalettesDiffer;
                 ca[k] = if (k == 0) it.style.a else o.style.a;
-                cb[k] = if (k == 0) it.style.b else o.style.b;
             }
             if (it.style.kind == .area or it.style.kind == .line or it.style.kind == .text) it.style.a = try pen.colors.row(pen.a, ca);
-            if (it.style.kind == .text) it.style.b = try pen.colors.row(pen.a, cb);
+            if (it.style.kind == .text) it.style.b = pen.halo;
         }
         return out;
     }
 };
 
-const What = enum { all, shapes, texts };
+const What = union(enum) { shapes, texts: Pass };
+
+/// The texts of a view come in four passes. tile57 drops a text that covers
+/// another one, and only group 10 to 19 goes before the rest there. With a pass
+/// for each kind, no name takes the place of a light before `room` sees both.
+const Pass = enum {
+    depths,
+    lights,
+    aids,
+    names,
+
+    fn has(p: Pass, group: i32) bool {
+        return p == @as(Pass, switch (group) {
+            0...19 => .depths, // 0 is the number of a contour
+            23 => .lights,
+            21 => .aids,
+            else => .names,
+        });
+    }
+
+    /// The settings of the mariner with only the texts of this pass. Group 11 and
+    /// the numbers of the contours are in each pass.
+    fn settings(p: Pass, a: Allocator, m: *const render.resolve.Settings) !render.resolve.Settings {
+        var off: std.ArrayList(i32) = .empty;
+        if (m.viewing_groups_off) |l| try off.appendSlice(a, l);
+        var group: i32 = 10;
+        while (group < 100) : (group += 1) if (!p.has(group)) try off.append(a, group);
+        var s = m.*;
+        s.viewing_groups_off = off.items;
+        return s;
+    }
+};
 
 /// The side of a block in pixels: two tiles of tile57 at its zoom.
 const block_px = 512;
@@ -712,7 +848,7 @@ const margin_px = 256;
 
 /// The block of a shape, a sign, or a text, from the corner of the view. Each shape
 /// is from one tile and goes a few pixels over its edge, so its middle is in the tile.
-fn blockOf(it: Item, side: f64) ?[2]usize {
+fn blockOf(it: Item, side: [2]f64) ?[2]usize {
     var lo: [2]f32 = @splat(std.math.inf(f32));
     var hi: [2]f32 = @splat(-std.math.inf(f32));
     const figure = [_][2]f32{it.place};
@@ -722,12 +858,182 @@ fn blockOf(it: Item, side: f64) ?[2]usize {
         hi[k] = @max(hi[k], p[k]);
     };
     var at: [2]usize = undefined;
-    for (&at, lo, hi) |*q, l, h| {
-        const x = (@as(f64, l) + h) / 2 + side / 2;
-        if (!(x >= 0 and x < side)) return null;
+    for (&at, lo, hi, side) |*q, l, h, s| {
+        const x = (@as(f64, l) + h) / 2 + s / 2;
+        if (!(x >= 0 and x < s)) return null;
         q.* = @intFromFloat(x / block_px);
     }
     return at;
+}
+
+/// An item with its place, or its points, moved by BY.
+fn moved(a: Allocator, item: Item, by: [2]f32) !Item {
+    var it = item;
+    if (it.style.flags & 2 != 0 and it.style.kind != .text) {
+        it.place = .{ it.place[0] + by[0], it.place[1] + by[1] };
+        return it;
+    }
+    const pts = try a.alloc([2]f32, it.pts.len);
+    for (it.pts, pts) |p, *q| q.* = .{ p[0] + by[0], p[1] + by[1] };
+    it.pts = pts;
+    return it;
+}
+
+/// The smallest size of a level: half a zoom out, a reader takes the level before.
+const between: f64 = @sqrt(0.5);
+
+/// What `makeRoom` did with the texts.
+const Told = struct {
+    texts: u32 = 0,
+    left_out: u32 = 0,
+    later: u32 = 0,
+    moved: u32 = 0,
+    on_sign: u32 = 0,
+    /// The clearances, dredged depths, and lights of `left_out`.
+    left_out_first: u32 = 0,
+
+    fn print(t: Told) void {
+        std.debug.print("  {d} texts: {d} have no room, {d} have it only from a larger scale, {d} went to another place, {d} lie on a sounding or an aid and have a thin edge\n", .{ t.texts, t.left_out, t.later, t.moved, t.on_sign });
+        if (t.left_out_first > 0) std.debug.print("  {d} of those with no room are a clearance, a dredged depth, or a light: a danger or another such text is there\n", .{t.left_out_first});
+    }
+};
+
+/// The width of a halo in pixels, as in the style of tile57, and of the edge of a
+/// text on a sounding.
+const halo_px = 1.25;
+const edge_px = 0.75;
+
+/// True when the area IT has the point P, by the even-odd rule.
+fn has(it: Item, p: [2]f64) bool {
+    var in = false;
+    var at: usize = 0;
+    for (it.rings) |n| {
+        const ring = it.pts[at..][0..n];
+        at += n;
+        for (ring, 0..) |q, i| {
+            const o = ring[(i + n - 1) % n];
+            if ((q[1] > p[1]) != (o[1] > p[1]) and p[0] < q[0] + (p[1] - q[1]) * (@as(f64, o[0]) - q[0]) / (@as(f64, o[1]) - q[1])) in = !in;
+        }
+    }
+    return in;
+}
+
+/// The color of the last area that has the point P: what the ground shows there.
+fn groundAt(items: []const Item, p: [2]f64) u32 {
+    var i = items.len;
+    while (i > 0) {
+        i -= 1;
+        const it = items[i];
+        if (it.style.kind == .area and it.style.flags & 2 == 0 and has(it, p)) return it.style.a;
+    }
+    return 0;
+}
+
+/// Places in the dredged area around the point P, the nearest first. Each piece
+/// of the area is from one tile, and only the piece with P is of this area for sure.
+fn placesIn(a: Allocator, items: []const Item, p: [2]f64) ![]const [2]f64 {
+    const step = 12;
+    const most = 20; // steps from P
+    var out: std.ArrayList([2]f64) = .empty;
+    for (items) |it| {
+        if (!it.dredged or it.style.kind != .area or !has(it, p)) continue;
+        var y: i32 = -most;
+        while (y <= most) : (y += 1) {
+            var x: i32 = -most;
+            while (x <= most) : (x += 1) {
+                const q = [2]f64{ p[0] + @as(f64, @floatFromInt(x * step)), p[1] + @as(f64, @floatFromInt(y * step)) };
+                if ((x != 0 or y != 0) and has(it, q)) try out.append(a, q);
+            }
+        }
+        break;
+    }
+    std.mem.sort([2]f64, out.items, p, struct {
+        fn less(c: [2]f64, l: [2]f64, r: [2]f64) bool {
+            return std.math.hypot(l[0] - c[0], l[1] - c[1]) < std.math.hypot(r[0] - c[0], r[1] - c[1]);
+        }
+    }.less);
+    return out.items;
+}
+
+/// The texts of `labels` that have room between one another and the signs of
+/// `items`, with the scale limit from where they have it. The points of both
+/// count from the middle of the view V, and `range` has the sizes that a reader
+/// shows this view at.
+fn makeRoom(io: std.Io, a: Allocator, pen: *Pen, items: []const Item, labels: []Item, v: View, range: [2]f64, told: *Told) ![]Item {
+    const boxes = try signBoxes(io, a, pen.recs[0].signs.map.keys());
+    // 1:S at the size 1, for the latitude of an item. A reader takes the latitude
+    // of its middle, so `slack` keeps the limits apart.
+    const slack = 1.005;
+    const center = world(v.lon, v.lat);
+    const px = 256 * std.math.exp2(v.zoom);
+    const scaleAt = struct {
+        fn f(c: [2]f64, p: f64, zoom: f64, y: f64) f64 {
+            return 559082264.029 * @cos(lonLat(c[0], c[1] + y / p)[1] * std.math.rad_per_deg) / std.math.exp2(zoom);
+        }
+    }.f;
+
+    var signs: std.ArrayList(room.Sign) = .empty;
+    for (items) |it| {
+        if (it.style.kind != .sign) continue;
+        const at = [2]f64{ it.pts[0][0], it.pts[0][1] };
+        const from = if (it.scamin == 0) 0 else scaleAt(center, px, v.zoom, at[1]) / @as(f64, @floatFromInt(it.scamin)) / slack;
+        try signs.append(a, .{ .at = at, .box = around(boxes[it.ref], it.rot), .from = from, .kind = it.sign });
+    }
+    const texts = try a.alloc(room.Text, labels.len);
+    const strings = pen.recs[0].texts.map.keys();
+    for (labels, texts) |it, *t| {
+        const at = [2]f64{ it.pts[0][0], it.pts[0][1] };
+        const b = try pen.ruler.box(strings[it.ref], it.style.flags, it.style.size);
+        t.* = .{
+            .at = at,
+            .box = around(.{ b[0] + it.offset[0], b[1] + it.offset[1], b[2] + it.offset[0], b[3] + it.offset[1] }, it.rot),
+            .rank = it.rank,
+            .from = if (it.scamin == 0) 0 else scaleAt(center, px, v.zoom, at[1]) / @as(f64, @floatFromInt(it.scamin)) / slack,
+            .size = it.style.size,
+            // The number of a contour is on its line.
+            .moves = it.rank != .contour and it.rot == 0,
+            .places = if (it.dredged and it.rot == 0) try placesIn(a, items, at) else &.{},
+        };
+    }
+    try room.resolve(a, texts, signs.items, range);
+
+    var out: std.ArrayList(Item) = .empty;
+    told.texts += @intCast(texts.len);
+    for (labels, texts) |label, t| {
+        if (!t.fits) {
+            told.left_out += 1;
+            if (t.rank.stays()) told.left_out_first += 1;
+            continue;
+        }
+        var it = label;
+        it.offset = .{ it.offset[0] + @as(f32, @floatCast(t.move[0])), it.offset[1] + @as(f32, @floatCast(t.move[1])) };
+        if (t.move[0] != 0 or t.move[1] != 0) told.moved += 1;
+        if (t.at[0] != it.pts[0][0] or t.at[1] != it.pts[0][1]) {
+            const place = try a.create([1][2]f32);
+            place[0] = .{ @floatCast(t.at[0]), @floatCast(t.at[1]) };
+            it.pts = place;
+        }
+        it.style.on = halo_px;
+        if (t.over) |at| {
+            // A thin edge in the color of the water there, so that both show.
+            it.style.b = groundAt(items, at);
+            it.style.on = edge_px;
+            told.on_sign += 1;
+        }
+        const own = if (it.scamin == 0) 0 else scaleAt(center, px, v.zoom, label.pts[0][1]) / @as(f64, @floatFromInt(it.scamin)) / slack;
+        if (t.from > @max(own, range[0]) + 1e-9) {
+            it.scamin = @intFromFloat(@max(1, @floor(scaleAt(center, px, v.zoom, t.at[1]) / t.from / slack)));
+            told.later += 1;
+        }
+        try out.append(a, it);
+    }
+    // A run has one style. The first ranks come last, over the others.
+    std.mem.sort(Item, out.items, {}, struct {
+        fn less(_: void, x: Item, y: Item) bool {
+            return @backingInt(x.rank) > @backingInt(y.rank);
+        }
+    }.less);
+    return out.items;
 }
 
 /// Writes a region as one file: the colors, signs, and patterns one time, and a
@@ -736,68 +1042,77 @@ fn region(io: std.Io, a: Allocator, pen: *Pen, box: [4]f64, zooms: [2]u8, ratio:
     const Row = struct { z: u32, x: u32, y: u32, at: u32, len: u32 };
     var rows: std.ArrayList(Row) = .empty;
     var blocks: std.Io.Writer.Allocating = .init(a);
+    // The texts of a zoom are chosen for the whole region, so one zoom is in memory.
     var arena = std.heap.ArenaAllocator.init(std.heap.smp_allocator);
     defer arena.deinit();
     const nw = world(box[0], box[3]);
     const se = world(box[2], box[1]);
     var most: usize = 0;
     var most_tris: u32 = 0;
+    var told: Told = .{};
     var z: u8 = zooms[0];
     while (z <= zooms[1]) : (z += 1) {
+        _ = arena.reset(.retain_capacity);
+        const t = arena.allocator();
         const n = 256 * std.math.exp2(@as(f64, @floatFromInt(z))) / block_px; // blocks around the world
         const x0: u32 = @intFromFloat(@floor(nw[0] * n));
         const y0: u32 = @intFromFloat(@floor(nw[1] * n));
         const x1: u32 = @intFromFloat(@floor(se[0] * n));
         const y1: u32 = @intFromFloat(@floor(se[1] * n));
+        // The points of a zoom count from the middle of its blocks.
+        const wide = x1 - x0 + 1;
+        const high = y1 - y0 + 1;
+        const c = lonLat((@as(f64, @floatFromInt(x0)) + @as(f64, @floatFromInt(wide)) / 2) / n, (@as(f64, @floatFromInt(y0)) + @as(f64, @floatFromInt(high)) / 2) / n);
+        const level: View = .{ .lon = c[0], .lat = c[1], .zoom = @floatFromInt(z), .w = wide * block_px, .h = high * block_px, .ratio = ratio };
+        var shapes: std.ArrayList(Item) = .empty;
+        var labels: std.ArrayList(Item) = .empty;
         var y = y0;
         while (y <= y1) : (y += view_blocks) {
             var x = x0;
             while (x <= x1) : (x += view_blocks) {
-                _ = arena.reset(.retain_capacity);
-                const t = arena.allocator();
-                const c = lonLat((@as(f64, @floatFromInt(x)) + view_blocks / 2) / n, (@as(f64, @floatFromInt(y)) + view_blocks / 2) / n);
+                const vc = lonLat((@as(f64, @floatFromInt(x)) + view_blocks / 2) / n, (@as(f64, @floatFromInt(y)) + view_blocks / 2) / n);
                 const side = view_blocks * block_px;
-                var v: View = .{ .lon = c[0], .lat = c[1], .zoom = @floatFromInt(z), .w = side, .h = side, .ratio = ratio };
-                var lists: [view_blocks][view_blocks]std.ArrayList(Item) = @splat(@splat(.empty));
-                for ([_]What{ .shapes, .texts }) |what| {
-                    if (what == .texts) {
-                        v.w += 2 * margin_px;
-                        v.h += 2 * margin_px;
-                    }
-                    for (try pen.items(t, v, what)) |it| {
-                        const at = blockOf(it, side) orelse continue;
-                        if (x + at[0] > x1 or y + at[1] > y1) continue;
-                        try lists[at[1]][at[0]].append(t, it);
-                    }
+                var v: View = .{ .lon = vc[0], .lat = vc[1], .zoom = @floatFromInt(z), .w = side, .h = side, .ratio = ratio };
+                // From the middle of the view to the middle of the zoom.
+                const by = [2]f32{ @as(f32, @floatFromInt(x - x0)) * block_px + side / 2 - @as(f32, @floatFromInt(level.w)) / 2, @as(f32, @floatFromInt(y - y0)) * block_px + side / 2 - @as(f32, @floatFromInt(level.h)) / 2 };
+                for (try pen.items(t, v, .shapes)) |it| {
+                    if (blockOf(it, .{ side, side }) != null) try shapes.append(t, try moved(t, it, by));
                 }
-                for (&lists, 0..) |*line, j| for (line, 0..) |*list, i| {
-                    if (list.items.len == 0) continue;
-                    // The points count from the middle of the block.
-                    const mid = [2]f32{ @floatFromInt(block_px / 2 * (2 * @as(i32, @intCast(i)) + 1 - view_blocks)), @floatFromInt(block_px / 2 * (2 * @as(i32, @intCast(j)) + 1 - view_blocks)) };
-                    var texts: Names = .{};
-                    const all = pen.recs[0].texts.map.keys();
-                    for (list.items) |*it| {
-                        const figure = it.style.flags & 2 != 0 and it.style.kind != .text;
-                        if (figure) {
-                            it.place = .{ it.place[0] - mid[0], it.place[1] - mid[1] };
-                        } else {
-                            const pts = try t.alloc([2]f32, it.pts.len);
-                            for (it.pts, pts) |p, *q| q.* = .{ p[0] - mid[0], p[1] - mid[1] };
-                            it.pts = pts;
-                        }
-                        if (it.style.kind == .text) it.ref = try texts.index(t, all[it.ref]);
-                    }
-                    const bx: u32 = x + @as(u32, @intCast(i));
-                    const by: u32 = y + @as(u32, @intCast(j));
-                    const bc = lonLat((@as(f64, @floatFromInt(bx)) + 0.5) / n, (@as(f64, @floatFromInt(by)) + 0.5) / n);
-                    var b: std.Io.Writer.Allocating = .init(t);
-                    const tris = try write(t, &b.writer, magic, .{ .lon = bc[0], .lat = bc[1], .zoom = @floatFromInt(z), .w = block_px, .h = block_px, .ratio = ratio }, list.items, &.{}, texts.map.keys(), no_sheet, no_sheet, &.{});
-                    try rows.append(a, .{ .z = z, .x = bx, .y = by, .at = std.math.cast(u32, blocks.written().len) orelse return error.FileTooLarge, .len = @intCast(b.written().len) });
-                    try blocks.writer.writeAll(b.written());
-                    most = @max(most, b.written().len);
-                    most_tris = @max(most_tris, tris);
+                v.w += 2 * margin_px;
+                v.h += 2 * margin_px;
+                for (std.enums.values(Pass)) |pass| for (try pen.items(t, v, .{ .texts = pass })) |it| {
+                    if (blockOf(it, .{ side, side }) != null) try labels.append(t, try moved(t, it, by));
                 };
             }
+        }
+        const last: f64 = if (z == zooms[1]) 2 else 1 / between;
+        const lists = try t.alloc(std.ArrayList(Item), wide * high);
+        @memset(lists, .empty);
+        for ([_][]const Item{ shapes.items, try makeRoom(io, t, pen, shapes.items, labels.items, level, .{ between, last }, &told) }) |list| for (list) |it| {
+            const at = blockOf(it, .{ @floatFromInt(level.w), @floatFromInt(level.h) }) orelse continue;
+            try lists[at[1] * wide + at[0]].append(t, it);
+        };
+        for (lists, 0..) |*list, k| {
+            if (list.items.len == 0) continue;
+            const i: u32 = @intCast(k % wide);
+            const j: u32 = @intCast(k / wide);
+            // The points count from the middle of the block.
+            const by = [2]f32{ (@as(f32, @floatFromInt(wide)) / 2 - @as(f32, @floatFromInt(i)) - 0.5) * block_px, (@as(f32, @floatFromInt(high)) / 2 - @as(f32, @floatFromInt(j)) - 0.5) * block_px };
+            var texts: Names = .{};
+            const all = pen.recs[0].texts.map.keys();
+            for (list.items) |*it| {
+                it.* = try moved(t, it.*, by);
+                if (it.style.kind == .text) it.ref = try texts.index(t, all[it.ref]);
+            }
+            const bx = x0 + i;
+            const by_row = y0 + j;
+            const bc = lonLat((@as(f64, @floatFromInt(bx)) + 0.5) / n, (@as(f64, @floatFromInt(by_row)) + 0.5) / n);
+            var b: std.Io.Writer.Allocating = .init(t);
+            const tris = try write(t, &b.writer, magic, .{ .lon = bc[0], .lat = bc[1], .zoom = @floatFromInt(z), .w = block_px, .h = block_px, .ratio = ratio }, list.items, &.{}, texts.map.keys(), no_sheet, no_sheet, &.{});
+            try rows.append(a, .{ .z = z, .x = bx, .y = by_row, .at = std.math.cast(u32, blocks.written().len) orelse return error.FileTooLarge, .len = @intCast(b.written().len) });
+            try blocks.writer.writeAll(b.written());
+            most = @max(most, b.written().len);
+            most_tris = @max(most_tris, tris);
         }
     }
     if (rows.items.len == 0) return usageErr("no chart in the area at these zooms");
@@ -819,6 +1134,7 @@ fn region(io: std.Io, a: Allocator, pen: *Pen, box: [4]f64, zooms: [2]u8, ratio:
     });
     try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = out_path, .data = file.written() });
     std.debug.print("{s}: {d} bytes, {d} blocks, {d} signs, {d} patterns, {d} colors\n  the largest block has {d} bytes, and the most triangles are {d}\n", .{ out_path, file.written().len, rows.items.len, signs.cells.len, patterns.cells.len, pen.colors.rows.count(), most, most_tris });
+    told.print();
 }
 
 /// The longitude and the latitude of a place of the world, 0 to 1 from the
@@ -946,7 +1262,7 @@ test "the triangles of a run count the places of the items before" {
 }
 
 test "a shape is in the block of its middle, and a figure in the block of its place" {
-    const side = 4 * block_px;
+    const side: [2]f64 = @splat(4 * block_px);
     const over = [_][2]f32{ .{ -1030, -1030 }, .{ -500, -500 } }; // a few pixels over each edge
     try std.testing.expectEqual([2]usize{ 0, 0 }, blockOf(.{ .style = .{ .kind = .area }, .scamin = 0, .pts = &over }, side).?);
     try std.testing.expectEqual([2]usize{ 2, 1 }, blockOf(.{ .style = .{ .kind = .line, .flags = 2 }, .scamin = 0, .pts = &over, .place = .{ 0, -1 } }, side).?);

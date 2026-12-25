@@ -14,11 +14,13 @@
 #   set r [drawing::read bay.t57]
 #   foreach {z x y} [drawing::blocks $r] {set d [drawing::block $r $z $x $y]; …}
 #
-# It does not draw the halo of a text, and does not turn the chart.
+# It does not turn the chart.
 # Not for navigation.
 
 namespace eval drawing {
     variable palettes {day 0 dusk 1 night 2}
+    # Where the copies of a text in the color of its halo stand, for a halo of 1 pixel
+    variable halo {-1 0 1 0 0 -1 0 1 -0.7 -0.7 0.7 -0.7 -0.7 0.7 0.7 0.7}
 }
 
 # The head and the parts of the file, as a dict.
@@ -104,6 +106,7 @@ proc drawing::show {c d {name day} {layers {ground patterns signs names}}} {
     set state($c,figures) {}
     set state($c,limits) {}
     set state($c,colored) {}
+    forget $c
     $c configure -background [string range [color $c 0] 0 6]
     add $c $d 0 0 $layers
 }
@@ -132,7 +135,7 @@ proc drawing::addruns {c d dx dy runs f tags} {
         lassign $ab a halo
         lassign $w size on off
         lassign $count n from
-        set ids [run$kind $c $data $from $n $flags $a $size $on $off $texts]
+        set ids [run$kind $c $data $from $n $flags $a $size $on $off $texts $halo]
         binary scan $data @${from}nu$n limits
         # A figure, such as the arc of a light, keeps its size around its place.
         if {$kind < 2 && $flags & 2} {
@@ -146,7 +149,7 @@ proc drawing::addruns {c d dx dy runs f tags} {
             }
         }
         foreach id $ids s $limits {if {$s} {lappend state($c,limits) $id $s}}
-        if {$kind in {0 1 4}} {lappend state($c,colored) $kind $a $ids}
+        if {$kind < 2} {lappend state($c,colored) $kind $a $ids}
     }
     if {$f != 1} {$c scale new 0 0 $f $f}
     if {$dx || $dy} {$c move new $dx $dy}
@@ -231,17 +234,45 @@ proc drawing::run3 {c data from n args} {
     return $ids
 }
 
-proc drawing::run4 {c data from n flags a size on off texts} {
+# Each text is a picture at its place. So the way from the place to the text
+# keeps its size when the chart zooms, and the halo moves with the text.
+proc drawing::run4 {c data from n flags a size on off texts halo} {
     variable state
     set font [list {Noto Sans} [expr {-round($size)}] {*}[lindex {{} bold italic} $flags]]
-    set up [font metrics $font -ascent]
     binary scan $data @[expr {$from + 4 * $n}]nu${n}nu${n}r${n}r[expr {2 * $n}]r[expr {2 * $n}] refs map rot offsets pts
-    set color [color $c $a]
     lmap t $refs r $rot {ox oy} $offsets {x y} $pts {
-        set u [expr {$r * acos(-1) / 180}]
-        set oy [expr {$oy - $up}]
-        $c create text [expr {$x + $ox * cos($u) - $oy * sin($u)}] [expr {$y + $ox * sin($u) + $oy * cos($u)}] \
-            -text [lindex $texts $t] -font $font -fill $color -anchor nw -angle [expr {-$r}] -tags $state($c,tags)
+        set name $c,text[incr state($c,count)]
+        ztk::draw create $name
+        set id [$c create picture $x $y -picture $name -tags $state($c,tags)]
+        set state($c,word,$id) [list $name [lindex $texts $t] $font $ox $oy $a $halo [expr {$on > 0 ? $on : 1.25}]]
+        word $c $id
+        if {$r != 0} {lappend state($c,turned) $id $r}
+        set id
+    }
+}
+
+# Draws the text of the item ID in the colors of the palette, on its halo.
+proc drawing::word {c id} {
+    variable state
+    variable halo
+    lassign $state($c,word,$id) name text font x y a b wide
+    ztk::draw clear $name
+    set color [color $c $b]
+    if {[string range $color 7 8] ne "00"} {
+        foreach {dx dy} $halo {
+            ztk::draw text $name [expr {$x + $dx * $wide}] [expr {$y + $dy * $wide}] $text -font $font -color $color
+        }
+    }
+    ztk::draw text $name $x $y $text -font $font -color [color $c $a]
+}
+
+# Deletes the pictures of the texts IDS, or of each text.
+proc drawing::forget {c args} {
+    variable state
+    foreach key [expr {[llength $args] ? [lmap id [lindex $args 0] {set key $c,word,$id}] : [array names state $c,word,*]}] {
+        if {![info exists state($key)]} continue
+        ztk::draw delete [lindex $state($key) 0]
+        unset state($key)
     }
 }
 
@@ -287,6 +318,7 @@ proc drawing::palette {c name} {
         set option [expr {$kind == 1 ? "-outline" : "-fill"}]
         foreach id $ids {$c itemconfigure $id $option $color}
     }
+    foreach key [array names state $c,word,*] {word $c [lindex [split $key ,] end]}
 }
 
 # Zooms by the factor F around the canvas point X, Y. Signs, texts, figures, and

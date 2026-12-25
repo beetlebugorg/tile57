@@ -54,6 +54,7 @@ proc region::start {c} {
     set s($c,ox) $s($c,x)
     set s($c,oy) $s($c,y)
     foreach k {turned figures limits colored} {set ::drawing::state($c,$k) {}}
+    ::drawing::forget $c
     set ::drawing::state($c,scale) [scale $c $s($c,zoom)]
     set ::drawing::state($c,zoom) 1.0
     $c configure -scrollregion {}
@@ -284,6 +285,7 @@ proc region::forget {c key} {
     foreach id [$c find withtag $tag] {set gone($id) 1}
     $c delete $tag
     ztk::draw delete $c,$tag
+    ::drawing::forget $c [array names gone]
     foreach {k step} {turned 2 figures 3 limits 2} {
         set out {}
         set list $::drawing::state($c,$k)

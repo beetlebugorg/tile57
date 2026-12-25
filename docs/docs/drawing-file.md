@@ -64,7 +64,7 @@ A run is a number of items that share a look, and at most 100 signs. Draw the ru
 | 4 | `u32` | The color. A pattern: its picture |
 | 8 | `u32` | A text: the color of its halo. Alpha 0 is no halo. An area or a pattern: the offset of its triangles in `TRIA` |
 | 12 | `f32` | The width of a line, or the size of a text, in pixels |
-| 16 | 2 `f32` | The dash and the gap of a line. 0 is a solid line |
+| 16 | 2 `f32` | The dash and the gap of a line. 0 is a solid line. A text: the width of its halo in pixels, and 0 |
 | 24 | `u32` | The number of items, N |
 | 28 | `u32` | The offset of the items in `DATA` |
 
@@ -98,6 +98,25 @@ The triangles and the points give the same shape. A program needs only one of th
 
 The sizes of signs, texts, and figures, and the widths of lines, are sizes on the screen. They stay the same when the chart zooms.
 
+## The room of a text
+
+No text of the file covers another one. A text that has no room at a zoom has a scale limit from which it has room, and a text with no room at any zoom of its block is not in the file. So a reader needs only the scale limits. When two texts meet, the first of this list stays:
+
+1. The clearance of a bridge or a cable, the bearing of a leading line, the name and the channel of a pilot station, and the depth of a dredged area.
+2. The description of a light.
+3. The number of a contour.
+4. The name of a light, a buoy, a beacon, or a wreck.
+5. The name of a water area, and the kind of the seabed.
+6. A name on land.
+
+Each sign stays, and a sounding is a sign. No text covers the sign of a danger. A text of 3 to 6 covers no sounding, no light, no buoy, and no beacon.
+
+A text with a sign at its place first tries the right, the left, the top, and the bottom of that sign. The depth of a dredged area tries other places in its area. When none is free, a text of 1 or 2 stays over the sounding. It has a thin edge in the color of the water there, so that both show.
+
+S-52 draws each number of a contour. This file leaves one out when it has no room.
+
+The halo of each other text is white by day and black at dusk and at night.
+
 ## A region
 
 The file of a region starts with `T57AREA1`. The head, the table of the parts, and `PALE`, `SIGN`, `PATT`, and their pictures are the same. The place in the head is the middle of the region, and the zoom is the largest one. In place of the items it has two parts:
@@ -122,5 +141,5 @@ Between two zooms, show the blocks of the nearer one, larger or smaller by up to
 ## Limits
 
 - A file has the detail of its zoom. At a zoom two steps deeper, the lines show their corners, and the scale limits bring more signs.
-- The texts of a view are chosen so that none covers another at the zoom of the file. At a smaller zoom they can meet.
-- `drawing.tcl` does not draw the halo of a text, and does not turn the chart.
+- The room of a text is right from half a zoom below the zoom of the file to half a zoom above it, and to one zoom above the largest zoom of a region. Further away, texts can meet.
+- `drawing.tcl` does not turn the chart.
