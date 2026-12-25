@@ -9,7 +9,7 @@ command {tile57::compose open} {
 
         BYTES are the contents of the file `partition.tpart` that a bake of a folder writes. With them, the open of many charts is faster. A partition of another set of charts is no error: the command makes the partition again.
 
-        A chart that states no coverage is left out, and the command says nothing about it. Compare `charts` of [`$compose meta`](../compose-meta/) with the count of your charts.
+        A chart with no coverage is left out, with no error. Compare `charts` of [`$compose meta`](../compose-meta/) with the count of your charts.
 
         The compositor borrows the charts: close it before them.
     }

@@ -195,7 +195,7 @@ command {tile57::symbology png} {
         synopsis {-phase {X Y}}
         summary {A pattern: the place where the pattern starts, in pixels from the corner.}
     }
-    status {TILE57 BADARG} {KIND is unknown, or a number is out of range. The message says which one.}
+    status {TILE57 BADARG} {KIND is unknown, or a number is out of range. The message has the name of it.}
     status {TILE57 SETTING} {A value has the wrong type.}
     status {TILE57 RENDER} {The engine cannot draw the item.}
     example {

@@ -6,7 +6,7 @@ command {tile57::bake chart} {
     synopsis {tile57::bake chart PATH}
     summary {Bakes one source chart, and gives the bytes of its archive.}
     description {
-        PATH is a chart file (`.000`) of S-57 or of S-101. The bake applies the updates of the chart. It says nothing when one of them does not fit: open the archive, and ask [`$chart report`](../chart-report/). Write the bytes to a file in binary mode, or give them to [`tile57::chart open -bytes`](../tile57-chart-open/).
+        PATH is a chart file (`.000`) of S-57 or of S-101. The bake applies the updates of the chart. An update that does not fit gives no error. To find one, open the archive and use [`$chart report`](../chart-report/). Write the bytes to a file in binary mode, or give them to [`tile57::chart open -bytes`](../tile57-chart-open/).
 
         A folder of charts needs the program: [`tile57 bake`](../tile57-bake/).
     }
@@ -98,7 +98,7 @@ command {$chart report} {
         | `missingRecords` | The count of the records that the base states and does not have. |
         | `unused` | A list of dicts, one for each update that is not in the chart: `file`, `update`, `reason`, and `text`. [`tile57_enc_report`](../tile57_enc_report/) has the reasons. |
 
-        The result is empty for an archive that does not say, such as one of another program.
+        The result is empty for an archive with no report, such as one of another program.
     }
     example {
         set chart [tile57::chart open US5MD1MC.000]
