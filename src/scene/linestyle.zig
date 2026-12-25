@@ -7,6 +7,7 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const s57 = @import("s57");
+const Once = @import("s101").Once;
 const tile = @import("tiles").tile;
 const mvt = @import("tiles").mvt;
 const style = @import("style");
@@ -43,10 +44,11 @@ pub const Info = struct {
     }
 };
 
-// Set once by the baker before tile generation; read-only during the parallel bake
-// (encodeTile only reads), so it needs no lock. Absent => named lines fall
+// The first caller of registerLinestylesXml fills it, and after that it is only
+// read, so encodeTile needs no lock. Absent => named lines fall
 // back to the generic dashed stroke (live/host path, no regression).
 var g_linestyles: std.StringHashMapUnmanaged(Info) = .{};
+var g_once: Once = .{};
 
 /// Register one analysed complex linestyle (id = LineStyles file stem). `id` and the
 /// Info slices must outlive the bake (embedded XML / the bake's long-lived alloc).
@@ -61,14 +63,16 @@ pub fn lookup(id: []const u8) ?Info {
 }
 
 /// Populate the complex-linestyle table from S-101 LineStyles XML sources
-/// (id = file stem). IDEMPOTENT — a populated table is left untouched, so
+/// (id = file stem). IDEMPOTENT — a populated table is left untouched, and a
+/// second thread waits until the first one has filled it, so
 /// every scene entry point (bake, lib renderView, CLI render) can call it
 /// unconditionally; forgetting it silently degrades named linestyles
 /// (MARSYS51, cables, pipelines, …) to generic dashed strokes. Mirrors the
 /// Go lsInfoFromCatalog: mm geometry at the PresLib feature scale, S-52
 /// minimum pen width. `gpa` + `srcs` must outlive all tile generation.
 pub fn registerLinestylesXml(gpa: Allocator, srcs: []const style.LineStyleSrc) void {
-    if (g_linestyles.count() > 0) return;
+    if (!g_once.begin()) return;
+    defer g_once.end(g_linestyles.count() > 0);
     const px = LINESTYLE_PX_PER_MM;
     for (srcs) |s| {
         const parsed = style.parseLineStyle(gpa, s.xml) catch continue;
