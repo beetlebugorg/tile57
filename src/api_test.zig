@@ -678,6 +678,51 @@ test "Chart.queryFeaturesWith at the zoom of a map hides a feature at the scale 
     }
 }
 
+test "a pick names the low accuracy of the position of a danger, with its mark on or off" {
+    const a = testing.allocator;
+    const bytes = try std.Io.Dir.cwd().readFileAlloc(testIo(), sample, a, .unlimited);
+    defer a.free(bytes);
+    var cell = try tile57.formats.s57.parseCell(a, bytes);
+    defer cell.deinit();
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var arena = std.heap.ArenaAllocator.init(a);
+    defer arena.deinit();
+    const path = try std.fs.path.join(arena.allocator(), &.{ try tmpPath(arena.allocator(), &tmp), "US5MD1MC.000" });
+    try std.Io.Dir.cwd().writeFile(testIo(), .{ .sub_path = path, .data = bytes });
+    const pm = (try tile57.bake.chartBytes(path, null)) orelse return error.NoArchive;
+    defer tile57.freeBytes(pm);
+    const chart = try tile57.Chart.openBytes(pm, .pmtiles, null);
+    defer chart.deinit();
+
+    const Find = struct {
+        want: []const u8,
+        found: bool = false,
+        fn onFeature(ctx: ?*anyopaque, _: [*]const u8, _: usize, json: [*]const u8, json_len: usize, _: [*]const u8, _: usize) callconv(.c) void {
+            const self: *@This() = @ptrCast(@alignCast(ctx.?));
+            if (std.mem.indexOf(u8, json[0..json_len], self.want) != null) self.found = true;
+        }
+    };
+    var n: usize = 0;
+    for (cell.features) |f| {
+        if (f.prim != 1 or (f.objl != 86 and f.objl != 153 and f.objl != 159)) continue;
+        const q = cell.pointQuapos(f);
+        if (!tile57.formats.s57.isLowAccuracyQuapos(q)) continue;
+        const at = cell.pointGeometry(f) orelse return error.NoPlace;
+        var find = Find{ .want = try std.fmt.allocPrint(arena.allocator(), "\"QUAPOS\":\"{d}\"", .{q}) };
+        const cb: tile57.render.query.QueryCb = .{ .ctx = &find, .feature = &Find.onFeature };
+        for ([_]bool{ false, true }) |on| {
+            find.found = false;
+            const m = tile57.render.resolve.Settings{ .data_quality = on };
+            try chart.queryPoint(at.lon(), at.lat(), tile57.style.scaminDisplayZoom(12_000, at.lat()) + 1, &m, &cb);
+            errdefer std.debug.print("{d}, {d}, data_quality {}\n", .{ at.lon(), at.lat(), on });
+            try testing.expect(find.found);
+        }
+        n += 1;
+    }
+    try testing.expect(n > 0);
+}
+
 test "Chart.queryFeaturesWith follows the safety contour: a danger in safe water has no SCAMIN" {
     const a = testing.allocator;
     var arena_state = std.heap.ArenaAllocator.init(a);
