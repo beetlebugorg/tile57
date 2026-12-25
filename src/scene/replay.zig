@@ -24,10 +24,7 @@ const SYMBOL_SCALE: f64 = sndfrm.SYMBOL_SCALE;
 // mariner's dangers, sounding bold/faint split, and display unit still
 // evaluate LIVE.
 
-fn propOf(props: []const mvt.Prop, key: []const u8) ?mvt.Value {
-    for (props) |p| if (std.mem.eql(u8, p.key, key)) return p.value;
-    return null;
-}
+const propOf = mvt.valueOf;
 
 fn propInt(props: []const mvt.Prop, key: []const u8, default: i64) i64 {
     const v = propOf(props, key) orelse return default;
