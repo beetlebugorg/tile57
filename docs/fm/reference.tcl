@@ -93,7 +93,8 @@ proc block {lang text} {
 
 # The HTML of the page of one entry: NAME and the commands of its BODY.
 proc entry {name body} {
-    set cli [string match {tile57 *} $name]
+    set kind [kindOf $body]
+    set cli [expr {$kind eq "cli"}]
     set syn {}
     set desc ""
     set args {}
@@ -101,6 +102,7 @@ proc entry {name body} {
     set errs {}
     set stats {}
     set exs ""
+    set fails ""
     set returns ""
     set see {}
     foreach c [commands $body] {
@@ -117,8 +119,22 @@ proc entry {name body} {
             }
             returns { set returns [md [lindex $c 1]] }
             status { lappend stats [list "<code>[esc [lindex $c 1]]</code>" [md [lindex $c 2]]] }
-            error { lappend errs [list "<code>[esc [lindex $c 1]]</code>" "<code>[esc [lindex $c 2]]</code>"] }
-            example {
+            example - error {
+                if {$kind eq "tcl"} {
+                    # An error is a script and its message, and an example is a
+                    # script and what it prints.
+                    if {$k eq "error"} {
+                        append fails [block tcl [lindex $c 1]] [block console [lindex $c 2]]
+                    } else {
+                        append exs [block tcl [lindex $c 1]]
+                        if {[string trim [lindex $c 2]] ne ""} { append exs "<p>It prints:</p>\n" [block console [lindex $c 2]] }
+                    }
+                    continue
+                }
+                if {$k eq "error"} {
+                    lappend errs [list "<code>[esc [lindex $c 1]]</code>" "<code>[esc [lindex $c 2]]</code>"]
+                    continue
+                }
                 set out "\$ [lindex $c 1]"
                 if {[string trim [lindex $c 2]] ne ""} { append out \n [dedent [lindex $c 2]] }
                 append exs [block console $out]
@@ -129,19 +145,20 @@ proc entry {name body} {
     }
     set h ""
     append h "<h2 id=\"synopsis\">Synopsis</h2>\n"
-    append h [block [expr {$cli ? "sh" : "c"}] [join $syn \n]]
+    append h [block [dict get {cli sh c c tcl tcl} $kind] [join $syn \n]]
     if {$desc ne ""} { append h "<h2 id=\"description\">Description</h2>\n$desc" }
     if {[llength $args]} { append h "<h2 id=\"arguments\">Arguments</h2>\n" [table {Argument Description} $args] }
     if {[llength $opts]} { append h "<h2 id=\"options\">Options</h2>\n" [table {Option Description} $opts] }
     if {$returns ne ""} { append h "<h2 id=\"returns\">Returns</h2>\n$returns" }
-    if {[llength $stats]} { append h "<h2 id=\"errors\">Errors</h2>\n" [table {Status Description} $stats] }
+    if {[llength $stats]} { append h "<h2 id=\"errors\">Errors</h2>\n" [table [list [expr {$kind eq "tcl" ? "errorCode" : "Status"}] Description] $stats] }
     if {[llength $errs]} { append h "<h2 id=\"errors\">Errors</h2>\n" [table {Command Message} $errs] }
     if {$exs ne ""} { append h "<h2 id=\"examples\">Examples</h2>\n$exs" }
+    if {$fails ne ""} { append h "<h2 id=\"failures\">Examples of an error</h2>\n$fails" }
     set top "<h1 id=\"top\"><code>[esc $name]</code></h1>\n[md [field $body summary]]"
     # An entry of the C API shows its Zig form and its C form in two tabs
     # of the tab group of Flight Manual. The tab Zig comes first and is
     # open. The ids of the headings of the tab Zig start with "zig-".
-    if {!$cli} {
+    if {$kind eq "c"} {
         set zig [lindex [lsearch -inline -index 0 [commands $body] zig] 1]
         set id "lang-[slug $name]"
         # The title shows the name of the code language of the reader
@@ -213,9 +230,12 @@ proc zigName {body} {
     return [string map {tile57. ""} $f]
 }
 
+# The kind of an entry: cli, c, or tcl, the first part of its group.
+proc kindOf {body} { lindex [split [field $body group] :] 0 }
+
 # The rail group of a kind of entry.
 proc railGroup {kind} {
-    return [expr {$kind eq "cli" ? "CLI reference" : "API reference"}]
+    dict get {cli "CLI reference" c "API reference" tcl "Tcl reference"} $kind
 }
 
 proc pages {list} {
@@ -240,12 +260,13 @@ proc pages {list} {
     # One page for each section, in the rail: the CLI sections first, then
     # the C sections. The index of all entries comes first.
     set h "<h1 id=\"reference\">Reference</h1>\n"
-    append h "<p>This reference has one entry for each command of the <code>tile57</code> program and for each function of the C API (<code>include/tile57.h</code>). The format of an entry is in <a href=\"https://github.com/beetlebugorg/tile57/blob/main/docs/reference/README.md\">docs/reference/README.md</a>.</p>\n"
+    append h "<p>This reference has one entry for each command of the <code>tile57</code> program, for each function of the C API (<code>include/tile57.h</code>), and for each command of the Tcl binding. The format of an entry is in <a href=\"https://github.com/beetlebugorg/tile57/blob/main/docs/reference/README.md\">docs/reference/README.md</a>.</p>\n"
     set secs {}
-    foreach kind {cli c} {
+    foreach kind {cli c tcl} {
         foreach g $order {
             lassign [split $g :] k title
             if {$k ne $kind} { continue }
+            set short [dict get {cli CLI c API tcl Tcl} $kind]
             set rows {}
             set zrows {}
             foreach e [dict get $groups $g] {
@@ -254,10 +275,13 @@ proc pages {list} {
                 set zl [expr {$zname eq "" ? "<span class=\"ref-none\">No Zig form</span>" : "<a href=\"../[slug $name]/\"><code>[esc $zname]</code></a>"}]
                 lappend zrows [list $zl [md $sum]]
             }
-            set head [list [expr {$kind eq "cli" ? "Command" : "Function"}] Description]
+            set head [list [expr {$kind eq "c" ? "Function" : "Command"}] Description]
             set sh "<h1 id=\"[slug $g]\">[esc $title]</h1>\n"
             if {$kind eq "cli"} {
                 append sh "<p>The commands of the <code>tile57</code> program for [esc [string tolower $title]].</p>\n"
+                append sh [table $head $rows]
+            } elseif {$kind eq "tcl"} {
+                append sh "<p>The commands of the Tcl binding for [esc [string tolower $title]].</p>\n"
                 append sh [table $head $rows]
             } else {
                 # The tab Zig lists the Zig form of each entry, and the tab C
@@ -268,14 +292,14 @@ proc pages {list} {
                 append sh "<input type=\"radio\" name=\"$id\" id=\"$id-c\" data-tab=\"C\"><label for=\"$id-c\">C</label><div class=\"tab\">[table $head $rows]</div></div>\n"
             }
             lappend secs [dict create src "" page reference/[string tolower [slug $g]]/ group [railGroup $kind] label $title \
-                title "$title ([expr {$kind eq "cli" ? "CLI" : "API"}])" body $sh \
-                description "[expr {$kind eq "cli" ? "The tile57 commands" : "The Zig and C functions"}] for [string tolower $title]."]
-            append h "<h2 id=\"[slug $g]\"><a href=\"[string tolower [slug $g]]/\">[esc $title]</a> ([expr {$kind eq "cli" ? "CLI" : "API"}])</h2>\n"
+                title "$title ($short)" body $sh \
+                description "[dict get {cli "The tile57 commands" c "The Zig and C functions" tcl "The Tcl commands"} $kind] for [string tolower $title]."]
+            append h "<h2 id=\"[slug $g]\"><a href=\"[string tolower [slug $g]]/\">[esc $title]</a> ($short)</h2>\n"
             append h [table $head [lmap r $rows { lreplace $r 0 0 [string map {{href="../} {href="}} [lindex $r 0]] }]]
         }
     }
     set idx [dict create src "" page reference/ group "CLI reference" label "All entries" body $h \
-        description "The commands of the tile57 program and the functions of the C API."]
+        description "The commands of the tile57 program, the functions of the C API, and the commands of the Tcl binding."]
     # The reference goes after the guides: before the first page of the
     # group More, else at the end of the menu.
     set at [lsearch -exact [lmap p $list { dict get $p group }] More]
