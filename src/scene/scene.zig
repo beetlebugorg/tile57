@@ -1206,6 +1206,8 @@ pub const ARCHIVE_NAME = "chartplotter";
 ///
 /// - none: up to 0.3.0. An isolated danger in shallow water had no mark.
 /// - 1: the first number.
+/// - 2: a wreck of a native S-101 chart with no depth and no water level had no
+///   danger sign.
 pub const BAKE_REVISION: u32 = 2;
 
 /// What the text of the metadata says of the bake: null for an archive of

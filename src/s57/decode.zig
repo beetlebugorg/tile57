@@ -322,6 +322,8 @@ const class_leftovers = [_]catalog.AttrName{
     .{ .acronym = "CTNARE", .name = "Caution area" },
     .{ .acronym = "LIGHTS", .name = "Light" },
     .{ .acronym = "RESARE", .name = "Restricted area" },
+    // The table of S-101 calls each one a virtual AIS aid, and only some are.
+    .{ .acronym = "NEWOBJ", .name = "New object" },
     .{ .acronym = "M_NPUB", .name = "Nautical publication note" },
     .{ .acronym = "M_COVR", .name = "Chart coverage" },
     .{ .acronym = "M_QUAL", .name = "Data quality" },
@@ -709,6 +711,15 @@ test "report composes the page" {
     try std.testing.expect(std.mem.indexOf(u8, out, "Quick-flashing") != null);
     try std.testing.expect(std.mem.indexOf(u8, out, "1:30,000 and larger") != null);
     try std.testing.expect(std.mem.indexOf(u8, out, "Chart 12283 (US)") != null);
+}
+
+test "an object of a class of its own is no virtual AIS aid in the report" {
+    const a = std.testing.allocator;
+    const out = try report(a, "NEWOBJ", "C", "{\"CLSNAM\":\"Wave energy device\"}");
+    defer a.free(out);
+    try std.testing.expect(std.mem.indexOf(u8, out, "New object") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out, "Wave energy device") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out, "Virtual AIS") == null);
 }
 
 test "report marks an empty body" {
