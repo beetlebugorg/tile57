@@ -46,7 +46,7 @@ const day = check('defaults (day/meters)', {}, (s) => {
 // 2. Night + feet — the headline example from the task.
 const night = check('night + feet', { scheme: 'night', depth_unit: 'feet' }, (s) => {
   const styleStr = JSON.stringify(s);
-  assert.ok(styleStr.includes('#aab7bf'), 'night neutral text ink present');
+  assert.ok(styleStr.includes('#364147'), 'the contour numbers have SNDG2 of the night');
   assert.ok(styleStr.includes('rgba(0,0,0,0.85)'), 'night dark halo present');
   assert.ok(styleStr.includes('3.280839895'), 'feet: M->ft factor present');
   // night no-data background differs from day

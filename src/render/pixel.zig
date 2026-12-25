@@ -496,12 +496,7 @@ pub const PixelSurface = struct {
                 std.fmt.bufPrint(&buf, "{d}", .{@floor(v * sndfrm.M_TO_FT)}) catch return
             else
                 std.fmt.bufPrint(&buf, "{d}", .{@round(v)}) catch return;
-            // CHGRD by day, bright neutral at dusk/night (contourLabelColor).
-            const color = switch (self.palette) {
-                .day => self.resolveColor("CHGRD"),
-                .dusk => cv.Color{ .r = 0xdd, .g = 0xe7, .b = 0xec },
-                .night => cv.Color{ .r = 0xaa, .g = 0xb7, .b = 0xbf },
-            };
+            const color = self.resolveColor(resolve.contourNumber(self.palette));
             // A contour value is not one of the spec's IMPORTANT text groups.
             if (self.fnt) |*rf| try self.pushText(rf, 0, label, 10, "center", "middle", 0, 0, color, false, 0, mid);
         }
@@ -780,7 +775,8 @@ pub const PixelSurface = struct {
         const h: f32 = @floatFromInt(self.h_px);
         const px: f32 = @floatCast(self.textDev());
         const color = self.resolveColor("CHMGD");
-        // White is dim at dusk and at night, so the text has the color of the contour labels.
+        // White is dim at dusk and at night, and this warning must be read. So the text
+        // has a color that is brighter than each color of these two palettes.
         const ink = switch (self.palette) {
             .day => self.resolveColor("CHWHT"),
             .dusk => cv.Color{ .r = 0xdd, .g = 0xe7, .b = 0xec },
@@ -1391,6 +1387,23 @@ test "drawText: shaping, group gate, halo, and collision declutter" {
     // paints only the survivor — "Reef 12", the earlier peer). declutter.zig's
     // own tests pin the ranking; here we pin that text still buffers and paints.
     try std.testing.expectEqual(@as(usize, 2), ps.ops.items.len);
+}
+
+test "PixelSurface: the number on a contour has a color of the palette" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const profile = "<palette name=\"Night\"><item token=\"SNDG2\"><srgb><red>54</red><green>65</green><blue>71</blue></srgb></item></palette>";
+    var colors = try resolve.Colors.init(a, profile);
+    const settings = resolve.Settings{};
+    var ps = PixelSurface.init(a, &colors, .night, &settings, 14.0, 0, 256, 256);
+    const surf = ps.asSurface();
+    try surf.beginFeature(&.{});
+    const line = [_]rs.TilePoint{ .{ .x = 0, .y = 2048 }, .{ .x = 4096, .y = 2048 } };
+    try surf.strokeLine("DEPCN", 1, .solid, &.{&line}, 5);
+    try surf.endFeature();
+    const text = ps.ops.items[ps.ops.items.len - 1].kind.text;
+    try std.testing.expectEqual(cv.Color{ .r = 54, .g = 65, .b = 71 }, text.run.color);
 }
 
 test "a label outside of the picture does not hide the same text inside" {

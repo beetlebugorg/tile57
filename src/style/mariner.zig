@@ -353,21 +353,20 @@ pub fn lineColor(b: B, palette: *const ObjectMap) !Value {
     return colorMatch(b, try b.coalesce(try b.get("color_token"), b.s("")), palette, FALLBACK);
 }
 
-// Text ink. Day uses the per-feature S-52 ink; dusk/night use a bright neutral.
-pub fn textColor(b: B, scheme: Scheme, palette: *const ObjectMap) !Value {
-    if (scheme == .day)
-        return colorMatch(b, try b.coalesce(try b.get("color_token"), b.s("")), palette, "#000000");
-    return b.s(if (scheme == .night) "#aab7bf" else "#dde7ec");
+// The color of a text: the token of its feature in the palette of the hour, or else
+// the black of that palette, which is a gray at dusk and at night.
+pub fn textColor(b: B, palette: *const ObjectMap) !Value {
+    return colorMatch(b, try b.coalesce(try b.get("color_token"), b.s("")), palette, token(palette, "CHBLK", "#000000"));
 }
 
 pub fn textHaloColor(b: B, scheme: Scheme) Value {
     return b.s(if (scheme == .day) "rgba(255,255,255,0.9)" else "rgba(0,0,0,0.85)");
 }
 
-// Contour (depth) labels: CHGRD by day, bright neutral at dusk/night.
-pub fn contourLabelColor(b: B, scheme: Scheme, palette: *const ObjectMap) !Value {
-    if (scheme == .day) return b.s(token(palette, "CHGRD", "#5a5a44"));
-    return b.s(if (scheme == .night) "#aab7bf" else "#dde7ec");
+// The number on a depth contour, as render/resolve.zig contourNumber: the catalogue
+// draws it in SNDG2, and by day tile57 uses the gray of the contour itself.
+pub fn contourLabelColor(b: B, scheme: Scheme, palette: *const ObjectMap) Value {
+    return b.s(if (scheme == .day) token(palette, "CHGRD", "#5a5a44") else token(palette, "SNDG2", "#5a5a44"));
 }
 
 // ---- depth shading (SEABED01) ----------------------------------------------

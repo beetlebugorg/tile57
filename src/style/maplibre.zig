@@ -1092,9 +1092,9 @@ pub fn json(alloc: std.mem.Allocator, opts: Options) ![]u8 {
         .shallow_on = mariner.shallowPatternOn(&m),
         .safety = try mariner.safetyEdgeFilter(b, &m),
         .line_color = try mariner.lineColor(b, &palette),
-        .text_color = try mariner.textColor(b, m.scheme, &palette),
+        .text_color = try mariner.textColor(b, &palette),
         .halo = mariner.textHaloColor(b, m.scheme),
-        .contour_color = try mariner.contourLabelColor(b, m.scheme, &palette),
+        .contour_color = mariner.contourLabelColor(b, m.scheme, &palette),
         .sound_img = try mariner.soundingsIconImage(b, &m),
         .point_img = try mariner.pointSymbolImage(b, &m),
         .contour_field = try mariner.contourLabelField(b, &m),
@@ -2053,7 +2053,7 @@ const cs_template =
     \\{"version":8,"sources":{"chart":{"type":"vector","url":"pmtiles://x"}},"sprite":"x","glyphs":"x","layers":[]}
 ;
 const cs_ct =
-    \\{"day":{"DEPDW":"#c9edff","DEPMD":"#9bc4e0","DEPMS":"#6aa5cf","DEPVS":"#3a86bf","DEPIT":"#bfe6ff","CHGRD":"#5a5a44","CHBLK":"#000000"},"dusk":{"DEPDW":"#0a141e"},"night":{"DEPDW":"#050a0f"}}
+    \\{"day":{"DEPDW":"#c9edff","DEPMD":"#9bc4e0","DEPMS":"#6aa5cf","DEPVS":"#3a86bf","DEPIT":"#bfe6ff","CHGRD":"#5a5a44","CHBLK":"#000000"},"dusk":{"DEPDW":"#0a141e","CHBLK":"#6b7f89","SNDG2":"#8ca6b3"},"night":{"DEPDW":"#050a0f","CHBLK":"#252d31","SNDG2":"#364147"}}
 ;
 
 test "buildFromTemplate: defaults bake SEABED fill + category/M_QUAL filter (single-pass)" {
@@ -2069,13 +2069,52 @@ test "buildFromTemplate: defaults bake SEABED fill + category/M_QUAL filter (sin
     try std.testing.expect(std.mem.indexOf(u8, out, "30.0") != null);
 }
 
-test "buildFromTemplate: night scheme -> neutral ink + dark halo" {
+test "buildFromTemplate: night scheme -> dark halo" {
     const a = std.testing.allocator;
     const m = mariner.Settings{ .scheme = .night };
     const out = try buildFromTemplate(a, cs_template, &m, cs_ct, null, 1700000000);
     defer a.free(out);
-    try std.testing.expect(std.mem.indexOf(u8, out, "#aab7bf") != null);
     try std.testing.expect(std.mem.indexOf(u8, out, "rgba(0,0,0,0.85)") != null);
+}
+
+// A brighter color than the palette of the night has takes the sight in the dark away.
+test "each text has a color of the palette of the hour" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const tables = try std.json.parseFromSliceLeaky(std.json.Value, a, cs_ct, .{});
+    const want = [_]struct { scheme: mariner.Scheme, number: []const u8 }{
+        .{ .scheme = .day, .number = "#5a5a44" },
+        .{ .scheme = .dusk, .number = "#8ca6b3" },
+        .{ .scheme = .night, .number = "#364147" },
+    };
+    for (want) |w| {
+        const m = mariner.Settings{ .scheme = w.scheme };
+        const out = try json(a, .{ .scheme = @tagName(w.scheme), .colortables_json = cs_ct, .sprite = "s", .glyphs = "g/{fontstack}/{range}.pbf", .mariner = m });
+        const style = try std.json.parseFromSliceLeaky(std.json.Value, a, out, .{});
+        const palette = tables.object.get(@tagName(w.scheme)).?.object;
+        var texts: usize = 0;
+        for (style.object.get("layers").?.array.items) |layer| {
+            const paint = layer.object.get("paint") orelse continue;
+            const color = paint.object.get("text-color") orelse continue;
+            texts += 1;
+            if (color == .string) {
+                try std.testing.expectEqualStrings(w.number, color.string);
+                continue;
+            }
+            const written = try std.json.Stringify.valueAlloc(a, color, .{});
+            var rest: []const u8 = written;
+            while (std.mem.indexOfScalar(u8, rest, '#')) |i| : (rest = rest[i + 7 ..]) {
+                const hex = rest[i..][0..7];
+                const known = for (palette.values()) |v| {
+                    if (std.mem.eql(u8, v.string, hex)) break true;
+                } else false;
+                errdefer std.debug.print("{s}: {s} is in no palette\n", .{ @tagName(w.scheme), hex });
+                try std.testing.expect(known);
+            }
+        }
+        try std.testing.expect(texts >= 2); // the names, and the numbers on the contours
+    }
 }
 
 test "buildFromTemplate: feet depth unit -> contour label uses M_TO_FT" {

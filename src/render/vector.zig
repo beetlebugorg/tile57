@@ -738,9 +738,8 @@ pub const VectorSurface = struct {
     /// segment's tangent and MAP-aligned so it follows the contour when the chart
     /// turns — kept upright on screen. Mirrors pixel.zig's placement, mariner's
     /// contourLabelField formatting (metres round, feet floor — a depth errs
-    /// shallow), and contourLabelColor (CHGRD by day, brighter neutrals at
-    /// dusk/night). The collision pool culls the duplicates a contour spanning many
-    /// tiles produces.
+    /// shallow), and contourLabelColor (resolve.contourNumber). The collision pool
+    /// culls the duplicates a contour spanning many tiles produces.
     fn emitContourLabel(self: *VectorSurface, v: f64, lines: []const []const rs.TilePoint) !void {
         var best2: f64 = 0;
         var mid: rs.TilePoint = .{ .x = 0, .y = 0 };
@@ -768,12 +767,7 @@ pub const VectorSurface = struct {
         else
             std.fmt.bufPrint(&buf, "{d}", .{@round(v)}) catch return;
 
-        // CHGRD by day, bright neutral at dusk/night (mariner.contourLabelColor).
-        const color = switch (self.palette) {
-            .day => self.resolveColor("CHGRD"),
-            .dusk => cv.Color{ .r = 0xdd, .g = 0xe7, .b = 0xec },
-            .night => cv.Color{ .r = 0xaa, .g = 0xb7, .b = 0xbf },
-        };
+        const color = self.resolveColor(resolve.contourNumber(self.palette));
         // Follow the contour (MAP), flipped as needed so it never reads upside
         // down — the flip depends on the view rotation, so it is deferred too.
         // A contour value is not one of the spec's IMPORTANT text groups (group 0).
@@ -1746,7 +1740,7 @@ test "label memo: a mariner text-group switch changes the candidates it must be 
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    var colors = try resolve.Colors.init(a, "");
+    var colors = try resolve.Colors.init(a, "<palette name=\"Dusk\"><item token=\"SNDG2\"><srgb><red>140</red><green>166</green><blue>179</blue></srgb></item></palette>");
 
     // Default: the name (group 26), the light description (group 23) and the
     // contour value all place.
