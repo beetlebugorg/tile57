@@ -1820,7 +1820,13 @@ proc land::main {argv} {
     if {[dict get $o only] ni {"" fast full}} {puts stderr "land: -only fast or -only full"; exit 2}
     if {[dict get $o check] ne ""} {
         if {![dict get $o dry] || [dict get $o watch]} {puts stderr "land: -check goes only with -dry"; exit 2}
-        set ::land::pick [lmap n [split [dict get $o check] ,] {if {$n eq ""} continue; set n}]
+        # A name with parts, such as test for test-1 and test-2, means each part.
+        set ::land::pick {}
+        foreach n [split [dict get $o check] ,] {
+            if {$n eq ""} continue
+            set parts [lsort [lsearch -all -inline -glob [dict keys $::land::checks] $n-\[0-9\]]]
+            lappend ::land::pick {*}[expr {![dict exists $::land::checks $n] && [llength $parts] ? $parts : [list $n]}]
+        }
         set bad [lmap n $::land::pick {if {[dict exists $::land::checks $n]} continue; set n}]
         if {[llength $bad] || ![llength $::land::pick]} {
             puts stderr "land: no check [join $bad {, }]: the checks are [join [dict keys $::land::checks] {, }]"

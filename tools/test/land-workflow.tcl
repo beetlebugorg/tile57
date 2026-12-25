@@ -530,6 +530,8 @@ lassign [land -dry -check fmt,nope] rc out
 check "check: a wrong name stops and names the checks" [list $rc [string match "land: no check nope: the checks are fmt, repo, *" $out]] {1 1}
 lassign [land -watch -dry -check fmt] rc out
 check "check: -check with -watch stops" [list $rc [lindex [split $out \n] 0]] {1 {land: -check goes only with -dry}}
+lassign [land -dry -check test,nope] rc out
+check "check: test means its parts" [string match "land: no check nope: *" $out] 1
 
 if {!$fails} {file delete -force $tmp}
 puts [expr {$fails ? "land-workflow: $fails failed" : "land-workflow: all passed"}]
