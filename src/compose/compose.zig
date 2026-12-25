@@ -76,8 +76,9 @@ pub fn toPlaneCells(a: std.mem.Allocator, loaded: []const LoadedCov) ![]geometry
                 // neighbours; make longitudes continuous so the polygon is a
                 // polygon, not a world-spanning accident.
                 if (pts.len > 1) {
-                    var prev = pts[0].x;
-                    for (pts[1..]) |*q| {
+                    // A hole starts on the side of the exterior ring.
+                    var prev = if (ri == 0) pts[0].x else rings[0][0].x;
+                    for (pts) |*q| {
                         var x = q.x;
                         while (x - prev > 1_800_000_000) x -= 3_600_000_000;
                         while (prev - x > 1_800_000_000) x += 3_600_000_000;
