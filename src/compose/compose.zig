@@ -437,8 +437,13 @@ fn showsLight(part: *const geometry.partition.Partition, ci: usize, feat: mvt.De
     // A tile that is scaled up from an ancestor has lights that are far away.
     const near = tile.EXTENT / 2;
     if (p.x < -near or p.y < -near or p.x > tile.EXTENT + near or p.y > tile.EXTENT + near) return false;
-    const ll = tile.tileToLonLat(@floatFromInt(p.x), @floatFromInt(p.y), z, tx, ty, tile.EXTENT);
-    return part.shownAt(z, @intFromFloat(@round(ll[0] * 1e7)), @intFromFloat(@round(ll[1] * 1e7))) == ci;
+    // A light exactly on the line between two charts is in one of them, and the line is
+    // on one side. So the places around the light count too, as for its symbol (clip.zig).
+    for ([_][2]f64{ .{ 0, 0 }, .{ -1, -1 }, .{ 1, -1 }, .{ 1, 1 }, .{ -1, 1 } }) |d| {
+        const ll = tile.tileToLonLat(@as(f64, @floatFromInt(p.x)) + d[0], @as(f64, @floatFromInt(p.y)) + d[1], z, tx, ty, tile.EXTENT);
+        if (part.shownAt(z, @intFromFloat(@round(ll[0] * 1e7)), @intFromFloat(@round(ll[1] * 1e7))) == ci) return true;
+    }
+    return false;
 }
 
 fn passFigure(a: std.mem.Allocator, out: *std.ArrayList(mvt.Feature), feat: mvt.DecodedFeature) !void {
