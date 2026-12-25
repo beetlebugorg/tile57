@@ -2016,6 +2016,22 @@ pub fn renderComposeSurfaceView(src: *compose_mod.ComposeSource, lon: f64, lat: 
     _ = try surf.endScene(a);
 }
 
+/// The signs that a view of the chart tiles lacks, as one tile. See
+/// `ComposeSource.signTile`. `clear` has the longitude and the latitude of a place that
+/// new signs keep clear of, and the distance in mm.
+pub fn composeSignTile(src: *compose_mod.ComposeSource, lon: f64, lat: f64, zoom: f64, rotation_rad: f64, w: u32, h: u32, settings: *const render.resolve.Settings, clear: ?[3]f64) !?[]u8 {
+    try tile.checkView(lon, lat, zoom, w, h);
+    if (!std.math.isFinite(rotation_rad)) return error.InvalidView;
+    const vt = viewTiles(lon, lat, zoom, w, h);
+    var view = groundOf(vt, lon, lat, w, h, rotation_rad, settings);
+    if (clear) |c| {
+        try tile.checkView(c[0], c[1], zoom, 1, 1);
+        if (!(c[2] >= 0 and c[2] <= 1000)) return error.InvalidView;
+        view.clear = .{ .at = tile.lonLatToWorld(c[0], c[1]), .room = c[2] * view.mm };
+    }
+    return src.signTile(gpa, view, vt.z, settings.ignore_scamin);
+}
+
 /// The composed DRAW-READY twin: geometry cached per tile, labels decluttered
 /// across the whole view — see Chart.renderGpuScene, with the compositor as the
 /// tile source so a host draws a chart LIBRARY without owning a scene. Result

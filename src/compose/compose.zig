@@ -509,6 +509,9 @@ fn signSlack(cscl: i32, z: u8) f64 {
 /// The sign of an area of chart `ci`, for a tile.
 const SignMove = struct { ci: u32, move: movesigns.Move };
 
+/// The units of the tile of `signTile`: 4 cm of ground at the equator.
+const SIGN_EXTENT = 1 << 30;
+
 /// Signs for one tile of a view: the features at places in it.
 pub const TileSigns = struct { x: u32, y: u32, layers: []const mvt.DecodedLayer };
 
@@ -1151,6 +1154,41 @@ pub const ComposeSource = struct {
             try out.appendSlice(a, try source.tiles(a, moves));
         }
         return out.items;
+    }
+
+    /// The signs of `viewSigns` as one tile for the whole world (0/0/0), in MLT, or null
+    /// when the view needs none. A map that draws the tiles by itself shows it as a second
+    /// source. It is one tile, so all signs change in one frame. The caller frees it with
+    /// `gpa_`.
+    pub fn signTile(self: *ComposeSource, gpa_: std.mem.Allocator, view: viewsigns.View, z: u8, far: bool) !?[]u8 {
+        var arena = std.heap.ArenaAllocator.init(gpa_);
+        defer arena.deinit();
+        const a = arena.allocator();
+        var layers: std.StringArrayHashMapUnmanaged(std.ArrayList(mvt.Feature)) = .empty;
+        for (try self.viewSigns(a, view, z, far, true)) |t| {
+            const at = [2]f64{ @floatFromInt(t.x), @floatFromInt(t.y) };
+            const unit = SIGN_EXTENT / @as(f64, @floatFromInt(@as(u64, 1) << @intCast(z)));
+            for (t.layers) |l| {
+                const got = try layers.getOrPutValue(a, l.name, .empty);
+                const step = unit / @as(f64, @floatFromInt(l.extent));
+                for (l.features) |f| {
+                    const parts = try a.alloc([]const mvt.Point, f.parts.len);
+                    for (f.parts, parts) |part, *q| {
+                        const points = try a.alloc(mvt.Point, part.len);
+                        for (part, points) |p, *n| n.* = .{
+                            .x = @intFromFloat(@round(at[0] * unit + @as(f64, @floatFromInt(p.x)) * step)),
+                            .y = @intFromFloat(@round(at[1] * unit + @as(f64, @floatFromInt(p.y)) * step)),
+                        };
+                        q.* = points;
+                    }
+                    try got.value_ptr.append(a, .{ .geom_type = f.geom_type, .parts = parts, .properties = f.properties });
+                }
+            }
+        }
+        if (layers.count() == 0) return null;
+        const out = try a.alloc(mvt.Layer, layers.count());
+        for (layers.keys(), layers.values(), out) |name, feats, *l| l.* = .{ .name = name, .extent = SIGN_EXTENT, .features = feats.items };
+        return try mlt.encode(gpa_, .{ .layers = out });
     }
 
     /// Everything in the result is allocated in `a`. With `far` false it leaves out the

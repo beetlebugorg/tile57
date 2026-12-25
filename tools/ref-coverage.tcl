@@ -358,6 +358,10 @@ if {$ZIG ne ""} {
     foreach line [split $out \n] {
         if {[regexp {^ERRSET ([^:]+):(.*)$} $line -> fn set]} { dict set got $fn [lsort [string trim $set]] }
     }
+    if {![dict size $got] && [dict size $want]} {
+        puts "the test of the Zig forms printed no error set:\n$out"
+        exit 1
+    }
     set zf 0
     dict for {fn set} $got {
         if {![dict exists $want $fn]} {
