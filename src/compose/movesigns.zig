@@ -11,6 +11,9 @@
 //! the sign there. It takes the finished features from the tile of the old place:
 //! the color, the text, the scale minimum, and the data of a tap are the same.
 //!
+//! The number of a depth contour, and the name of another line, are the same: each
+//! stretch that is seen has one.
+//!
 //! The search runs for one chart and one map of the partition, when they are first
 //! in a tile. A library has thousands of charts, and a session shows a few of them.
 
@@ -39,7 +42,7 @@ pub const Move = struct {
     /// The old and the new place, in the world of web-mercator from 0 to 1.
     from: [2]f64,
     to: [2]f64,
-    /// The part of the area that has the sign.
+    /// The part of the area that has the sign. Empty for a line.
     part: []const []const s57.LonLat,
     at: s57.LonLat,
     /// True for the old place of a sign that is still seen, but is no longer the
@@ -122,7 +125,7 @@ pub const Move = struct {
             if (std.mem.eql(u8, p.key, "rotation_deg")) rotation = number(p.value);
             if (std.mem.eql(u8, p.key, "rot_north")) turns = number(p.value) != 0;
         }
-        if (!sign_fit.isOffset(name)) return props;
+        if (m.part.len == 0 or !sign_fit.isOffset(name)) return props;
         const fit = sign_fit.fitOf(m.part, m.at, name, rotation, turns);
         var next = std.ArrayList(mvt.Prop).empty;
         for (props) |p| {
@@ -267,11 +270,11 @@ pub const Signs = struct {
             } else false;
             if (twin) continue;
             const others = try self.near(sa, ci, b);
-            const places = try newPlaces(sa, part, others, ci, first, area, cscl);
+            const places = if (area.line) try linePlaces(sa, part, others, ci, first, area) else try newPlaces(sa, part, others, ci, first, area, cscl);
             const old = s57.LonLat{ .lon_e7 = area.at[0], .lat_e7 = area.at[1] };
             // An offset sign would lie on the finer chart when its place is beside
             // the edge, so a part that is cut has its sign in its own middle.
-            if (places.len > 0 and shows(part, others, ci, first, .{ .x = old.lon_e7, .y = old.lat_e7 })) {
+            if (!area.line and places.len > 0 and shows(part, others, ci, first, .{ .x = old.lon_e7, .y = old.lat_e7 })) {
                 const kept = for (places) |p| {
                     if (std.meta.eql(p.at, old)) break true;
                 } else false;
@@ -346,6 +349,24 @@ fn newPlaces(a: std.mem.Allocator, part: *const Partition, others: []const u32, 
         for (piece.items, parts) |ring, *q| q.* = try lonLats(a, ring);
         const p = middle(a, parts, cscl) orelse if (in) at else continue;
         try out.append(a, .{ .part = parts, .at = p });
+    }
+    return out.items;
+}
+
+/// The places of the number of a line: one in the middle of each stretch that chart
+/// `ci` shows. The stretch with the number of the bake keeps it.
+fn linePlaces(a: std.mem.Allocator, part: *const Partition, others: []const u32, ci: usize, first: usize, line: coverage.signs.AreaSign) ![]const Place {
+    var out = std.ArrayList(Place).empty;
+    const all = line.rings[0];
+    var from: usize = 0;
+    for (0..all.len + 1) |i| {
+        if (i < all.len and shows(part, others, ci, first, .{ .x = all[i][0], .y = all[i][1] })) continue;
+        // The middle of the list is the place of the bake.
+        const stretch = [2]usize{ from, i };
+        from = i + 1;
+        if (stretch[0] == i or (stretch[0] <= all.len / 2 and all.len / 2 < i)) continue;
+        const p = all[(stretch[0] + i) / 2];
+        try out.append(a, .{ .part = &.{}, .at = .{ .lon_e7 = p[0], .lat_e7 = p[1] } });
     }
     return out.items;
 }

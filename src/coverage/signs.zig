@@ -28,8 +28,10 @@ pub const AreaSign = struct {
     class: []const u8,
     /// The point of the sign in the tiles.
     at: [2]i32,
-    /// The exterior ring and the holes, each closed.
+    /// The exterior ring and the holes, each closed. For a line, one list of places
+    /// along the line where its number or name can be.
     rings: []const []const [2]i32,
+    line: bool = false,
 };
 
 /// The metres of one unit of latitude.
@@ -148,10 +150,10 @@ pub fn encode(a: std.mem.Allocator, list: []const AreaSign) ![]u8 {
         try out.appendSlice(a, s.class);
         for (0..2) |k| try put(a, &out, @as(i64, s.at[k]) - last[k]);
         last = s.at;
-        try put(a, &out, @intCast(s.rings.len));
+        try put(a, &out, if (s.line) -1 else @intCast(s.rings.len));
         var p = [2]i64{ @divFloor(s.at[0], STEP), @divFloor(s.at[1], STEP) };
         for (s.rings) |ring| {
-            const n = ring.len -| 1;
+            const n = if (s.line) ring.len else ring.len -| 1;
             try put(a, &out, @intCast(n));
             for (ring[0..n]) |q| for (0..2) |k| {
                 const v = @divFloor(@as(i64, q[k]) + STEP / 2, STEP);
@@ -203,20 +205,22 @@ pub fn decode(a: std.mem.Allocator, bytes: []const u8) error{ BadList, OutOfMemo
         t.at += n;
         for (&last) |*v| v.* = std.math.add(i64, v.*, try t.number()) catch return error.BadList;
         const at = [2]i32{ try coordinate(last[0]), try coordinate(last[1]) };
-        const rings = try a.alloc([]const [2]i32, try t.count(1));
+        const line = t.at < bytes.len and bytes[t.at] == 1; // -1
+        if (line) t.at += 1;
+        const rings = try a.alloc([]const [2]i32, if (line) 1 else try t.count(1));
         var p = [2]i64{ @divFloor(last[0], STEP), @divFloor(last[1], STEP) };
         for (rings) |*r| {
             const m = try t.count(2);
-            const ring = try a.alloc([2]i32, m + 1);
+            if (m == 0) return error.BadList;
+            const ring = try a.alloc([2]i32, if (line) m else m + 1);
             for (ring[0..m]) |*q| for (0..2) |k| {
                 p[k] = std.math.add(i64, p[k], try t.number()) catch return error.BadList;
                 q[k] = try coordinate(std.math.mul(i64, p[k], STEP) catch return error.BadList);
             };
-            if (m == 0) return error.BadList;
-            ring[m] = ring[0];
+            if (!line) ring[m] = ring[0];
             r.* = ring;
         }
-        s.* = .{ .class = class, .at = at, .rings = rings };
+        s.* = .{ .class = class, .at = at, .rings = rings, .line = line };
     }
     return list;
 }
@@ -259,6 +263,7 @@ test "a list of areas comes back, and bytes of any origin give no fault" {
     const list = [_]AreaSign{
         .{ .class = "RESARE", .at = .{ -1_799_999_993, 899_999_999 }, .rings = &.{&.{ .{ -1_800_000_000, 0 }, .{ -20, 10 }, .{ 0, -900_000_000 }, .{ -1_800_000_000, 0 } }} },
         .{ .class = "", .at = .{ 5, -7 }, .rings = &.{ &.{ .{ 0, 0 }, .{ 10, 0 }, .{ 0, 10 }, .{ 0, 0 } }, &.{ .{ 20, 0 }, .{ 30, 0 }, .{ 30, 40 }, .{ 20, 0 } } } },
+        .{ .class = "DEPCNT", .at = .{ 11, 12 }, .rings = &.{&.{ .{ 0, 0 }, .{ 10, 10 }, .{ 20, 30 } }}, .line = true },
     };
     const bytes = try encode(a, &list);
     try std.testing.expectEqualDeep(@as([]const AreaSign, &list), try decode(a, bytes));

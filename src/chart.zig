@@ -4853,7 +4853,7 @@ fn bakeArchiveOpts(
                 const sa = signs_arena.allocator();
                 const rings = try sa.alloc([]const [2]i32, s.rings.len);
                 for (s.rings, rings) |r, *q| q.* = try sa.dupe([2]i32, r);
-                try signs.append(sa, .{ .class = try sa.dupe(u8, s.class), .at = s.at, .rings = rings });
+                try signs.append(sa, .{ .class = try sa.dupe(u8, s.class), .at = s.at, .rings = rings, .line = s.line });
             }
             // Fold the sector-figure reach for the archive's "light_reach" key
             // (union bbox, max ground leg) while the backends are alive.

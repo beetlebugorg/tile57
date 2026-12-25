@@ -1797,19 +1797,43 @@ pub fn collectSigns(a: Allocator, scratch: Allocator, cell: *const s57.Cell, geo
     defer tmp.deinit();
     var out = std.ArrayList(coverage.signs.AreaSign).empty;
     for (cell.features, 0..) |f, i| {
-        if (f.prim != 3 or i >= ss.len) continue;
+        if (f.prim < 2 or i >= ss.len) continue;
         const stream = ss[i] orelse continue;
+        // A sign that turns with its line is right at its own place only.
+        if (f.prim == 2 and std.mem.indexOf(u8, stream, "Rotation:") != null) continue;
         if (std.mem.indexOf(u8, stream, "TextInstruction:") == null and
             std.mem.indexOf(u8, stream, "PointInstruction:") == null) continue;
         defer _ = tmp.reset(.retain_capacity);
         const parts = featureParts(tmp.allocator(), cell.*, geo, i, f) catch continue;
-        const at = labelPoint(tmp.allocator(), cell.*, i, parts) orelse continue;
-        const rings = (try coverage.signs.shape(tmp.allocator(), parts, cell.params.cscl)) orelse continue;
+        const at = featureAnchor(tmp.allocator(), cell.*, f, i, parts) orelse continue;
+        const rings = (if (f.prim == 2)
+            try linePlaces(tmp.allocator(), parts, at, cell.params.cscl)
+        else
+            try coverage.signs.shape(tmp.allocator(), parts, cell.params.cscl)) orelse continue;
         const kept = try a.alloc([]const [2]i32, rings.len);
         for (rings, kept) |r, *k| k.* = try a.dupe([2]i32, r);
-        try out.append(a, .{ .class = try a.dupe(u8, pickClass(cell.*, f, i)), .at = .{ at.lon_e7, at.lat_e7 }, .rings = kept });
+        try out.append(a, .{ .class = try a.dupe(u8, pickClass(cell.*, f, i)), .at = .{ at.lon_e7, at.lat_e7 }, .rings = kept, .line = f.prim == 2 });
     }
     return out.items;
+}
+
+/// The distance of the places of a number along a line, in metres on the paper chart.
+const LINE_PLACE_M: f64 = 0.01;
+
+/// The places along a line where its number can be, from its middle to both sides.
+/// Null for a line that has room for the one in its middle only.
+fn linePlaces(a: Allocator, parts: []const []s57.LonLat, middle: s57.LonLat, cscl: i32) !?[]const []const [2]i32 {
+    const total = lineLength(parts);
+    const metres = 2 * std.math.pi * 6378137.0 * @cos(std.math.degreesToRadians(middle.lat()));
+    const step = @max(LINE_PLACE_M * @as(f64, @floatFromInt(@max(cscl, 1))) / metres, total / 64);
+    const half: usize = @intFromFloat(@floor(total / 2 / step - 0.25) * @as(f64, if (total > step) 1 else 0));
+    if (half == 0) return null;
+    const out = try a.alloc([2]i32, 2 * half + 1);
+    for (out, 0..) |*p, i| {
+        const q = if (i == half) middle else lineAt(parts, total / 2 + (@as(f64, @floatFromInt(i)) - @as(f64, @floatFromInt(half))) * step) orelse return null;
+        p.* = .{ q.lon_e7, q.lat_e7 };
+    }
+    return try a.dupe([]const [2]i32, &.{out});
 }
 
 /// Per-feature DRAWN-boundary cache (cell.drawn_boundary), indexed by feature index.
@@ -2079,14 +2103,24 @@ fn featureAnchor(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize, geo_pa
 /// drawing, in web-mercator. The gap between two parts has no length, so the
 /// point is always on the line. A line with no length gives its first point.
 fn lineMiddle(geo_parts: []const []s57.LonLat) ?s57.LonLat {
+    return lineAt(geo_parts, lineLength(geo_parts) / 2);
+}
+
+fn lineLength(geo_parts: []const []s57.LonLat) f64 {
     var total: f64 = 0;
-    var first: ?s57.LonLat = null;
     for (geo_parts) |p| {
-        if (first == null and p.len > 0) first = p[0];
         for (0..p.len -| 1) |i| total += worldLen(p[i], p[i + 1]);
     }
-    if (!(total > 0)) return first;
-    var left = total / 2;
+    return total;
+}
+
+/// The point of a line at the length `along` from its start.
+fn lineAt(geo_parts: []const []s57.LonLat, along: f64) ?s57.LonLat {
+    const first: ?s57.LonLat = for (geo_parts) |p| {
+        if (p.len > 0) break p[0];
+    } else null;
+    if (!(along > 0)) return first;
+    var left = along;
     var last = first;
     for (geo_parts) |p| {
         for (0..p.len -| 1) |i| {

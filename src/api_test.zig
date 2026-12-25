@@ -1467,6 +1467,8 @@ test "each part of an area beside a finer chart keeps its sign and its name" {
         // The middle is seen, but the east is covered. The sign goes to the middle of the
         // west, as an offset sign at its old place could lie on the harbor chart.
         .{ .class = "CTNARE", .key = "INFORM", .value = "Care", .w = 10.0025, .e = 10.0145, .s = 50.0002 },
+        // A contour along the areas: its number is in the middle, 0.001 over .s.
+        .{ .class = "DEPCNT", .key = "VALDCO", .value = "5", .w = 10.0005, .e = 10.0198, .s = 50.0035 },
     };
     var charts: [2]*tile57.Chart = undefined;
     var archives: [2]tile57.compose.ChartArchive = undefined;
@@ -1484,6 +1486,10 @@ test "each part of an area beside a finer chart keeps its sign and its name" {
             .{ .code = try b.attributeCode("DRVAL1"), .value = "5" }, .{ .code = try b.attributeCode("DRVAL2"), .value = "10" },
         });
         if (i == 0) for (areas) |ar| {
+            if (std.mem.eql(u8, ar.class, "DEPCNT")) {
+                _ = try b.line(try b.objectCode(ar.class), &.{ .{ .lon = ar.w, .lat = ar.s + 0.001 }, .{ .lon = ar.e, .lat = ar.s + 0.001 } }, &.{.{ .code = try b.attributeCode(ar.key), .value = ar.value }});
+                continue;
+            }
             _ = try b.area(try b.objectCode(ar.class), &.{&box(ar.w, ar.s, ar.e, ar.s + 0.002)}, &.{.{ .code = try b.attributeCode(ar.key), .value = ar.value }});
         };
         const bytes = try b.write(arena, null);
@@ -1508,9 +1514,9 @@ test "each part of an area beside a finer chart keeps its sign and its name" {
         // At zoom 10 the harbor chart does not show, so the middle is not covered.
         const covered = z > 10;
         const wants: [areas.len][]const f64 = if (covered)
-            .{ &.{ 10.00825, 10.0175 }, &.{ 10.00825, 10.0175 }, &.{10.0025}, &.{}, &.{10.00625} }
+            .{ &.{ 10.00825, 10.0175 }, &.{ 10.00825, 10.0175 }, &.{10.0025}, &.{}, &.{10.00625}, &.{ 10.00316, 10.01714 } }
         else
-            .{ &.{10.01325}, &.{10.01325}, &.{10.0025}, &.{10.0125}, &.{10.0085} };
+            .{ &.{10.01325}, &.{10.01325}, &.{10.0025}, &.{10.0125}, &.{10.0085}, &.{10.01015} };
         var seen: [areas.len][2]u32 = @splat(.{ 0, 0 });
         const nw = tile.lonLatToWorld(10, 50.01);
         const se = tile.lonLatToWorld(10.02, 50);
@@ -1561,7 +1567,7 @@ test "each part of an area beside a finer chart keeps its sign and its name" {
             for (0..want.len) |k| try testing.expect(count[k] > 0);
         };
         // One name for each part, and not one for each tile.
-        if (z == 14) try testing.expectEqual([2]u32{ 1, 1 }, seen[1]);
+        if (z == 14) for ([_]usize{ 1, 5 }) |k| try testing.expectEqual([2]u32{ 1, 1 }, seen[k]);
     }
     try testing.expect(offset_signs > 0);
     try testing.expectEqual(2 * offset_signs, fits);
