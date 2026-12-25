@@ -343,6 +343,7 @@ pub const sprite = struct {
     pub const RunImage = mod.RunImage;
     pub const encodePng = mod.encodePng;
     pub const renderSymbolRun = mod.renderSymbolRun;
+    pub const RunRenderer = mod.RunRenderer;
     pub const parseSymbol = mod.parseSymbol;
     pub const CatalogStore = mod.CatalogStore;
     /// Render one comma-joined symbol run (such as "SOUNDG11,SOUNDG53") to a

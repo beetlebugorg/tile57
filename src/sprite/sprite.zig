@@ -618,26 +618,79 @@ pub fn spriteMlnOpts(a: std.mem.Allocator, symbols: []const SvgSrc, css_data: []
 /// the host renders each one the map actually asks for. Caller owns rgba.
 pub const RunImage = struct { w: u32, h: u32, rgba: []u8 };
 pub fn renderSymbolRun(a: std.mem.Allocator, symbols: []const SvgSrc, css_data: []const u8, run: []const u8, ratio: f64) !?RunImage {
-    var arena_state = std.heap.ArenaAllocator.init(a);
-    defer arena_state.deinit();
-    const ar = arena_state.allocator();
-    var css = try loadCss(ar, css_data);
-    const ppm = px_per_mm * ratio;
-
-    var rendered = std.StringHashMap(RenderedSym).init(ar);
-    var it = std.mem.tokenizeScalar(u8, run, ',');
-    while (it.next()) |name| {
-        if (rendered.contains(name)) continue;
-        for (symbols) |s| {
-            if (!std.mem.eql(u8, s.id, name)) continue;
-            const sym = renderSymAt(ar, s.svg, &css, ppm * mln_drawn_scale) orelse break;
-            try rendered.put(s.id, sym);
-            break;
-        }
-    }
-    const t = compositeSounding(ar, &rendered, run) orelse return null;
-    return .{ .w = t.w, .h = t.h, .rgba = try a.dupe(u8, t.rgba) };
+    var r = try RunRenderer.init(a, symbols, css_data);
+    defer r.deinit();
+    return r.render(a, run, ratio);
 }
+
+/// renderSymbolRun for many runs of one palette: the CSS, the index of the
+/// symbols, and the rendered glyphs stay from one run to the next.
+pub const RunRenderer = struct {
+    arena: std.heap.ArenaAllocator,
+    scratch: std.heap.ArenaAllocator,
+    css: std.StringHashMapUnmanaged([]const u8),
+    by_name: std.StringHashMapUnmanaged([]const u8),
+    /// Each glyph so far, by name and density
+    glyphs: std.HashMapUnmanaged(Key, ?RenderedSym, Key.Context, 80) = .empty,
+
+    const Key = struct {
+        name: []const u8,
+        ppm: u64,
+        const Context = struct {
+            pub fn hash(_: Context, k: Key) u64 {
+                return std.hash.Wyhash.hash(k.ppm, k.name);
+            }
+            pub fn eql(_: Context, x: Key, y: Key) bool {
+                return x.ppm == y.ppm and std.mem.eql(u8, x.name, y.name);
+            }
+        };
+    };
+
+    pub fn init(gpa: std.mem.Allocator, symbols: []const SvgSrc, css_data: []const u8) !RunRenderer {
+        var arena = std.heap.ArenaAllocator.init(gpa);
+        errdefer arena.deinit();
+        const ar = arena.allocator();
+        const css = try loadCss(ar, css_data);
+        var by_name: std.StringHashMapUnmanaged([]const u8) = .empty;
+        try by_name.ensureTotalCapacity(ar, @intCast(symbols.len));
+        // The first symbol of a name wins, as in a search from the start.
+        for (symbols) |s| {
+            const e = by_name.getOrPutAssumeCapacity(s.id);
+            if (!e.found_existing) e.value_ptr.* = s.svg;
+        }
+        return .{ .arena = arena, .scratch = .init(gpa), .css = css.unmanaged, .by_name = by_name };
+    }
+    pub fn deinit(self: *RunRenderer) void {
+        self.scratch.deinit();
+        self.arena.deinit();
+    }
+    pub fn render(self: *RunRenderer, a: std.mem.Allocator, run: []const u8, ratio: f64) !?RunImage {
+        const ar = self.arena.allocator();
+        defer _ = self.scratch.reset(.retain_capacity);
+        const tmp = self.scratch.allocator();
+        const ppm = px_per_mm * ratio * mln_drawn_scale;
+        var css = self.css.promote(tmp);
+        var rendered = std.StringHashMap(RenderedSym).init(tmp);
+        var it = std.mem.tokenizeScalar(u8, run, ',');
+        while (it.next()) |name| {
+            if (rendered.contains(name)) continue;
+            const e = try self.glyphs.getOrPut(ar, .{ .name = name, .ppm = @bitCast(ppm) });
+            if (!e.found_existing) {
+                errdefer self.glyphs.removeByPtr(e.key_ptr);
+                e.value_ptr.* = null;
+                e.key_ptr.name = try ar.dupe(u8, name);
+                if (self.by_name.get(name)) |svg| if (renderSymAt(tmp, svg, &css, ppm)) |s| {
+                    var kept = s;
+                    kept.rgba = try ar.dupe(u8, s.rgba);
+                    e.value_ptr.* = kept;
+                };
+            }
+            if (e.value_ptr.*) |s| try rendered.put(name, s);
+        }
+        const t = compositeSounding(tmp, &rendered, run) orelse return null;
+        return .{ .w = t.w, .h = t.h, .rgba = try a.dupe(u8, t.rgba) };
+    }
+};
 
 test "renderSymbolRun composites a two-glyph run pivot-centred" {
     const a = std.testing.allocator;
@@ -660,6 +713,44 @@ test "renderSymbolRun composites a two-glyph run pivot-centred" {
     // A run of unknown glyphs renders nothing rather than failing.
     const none = try renderSymbolRun(a, &syms, css, "NOPE1,NOPE2", 1.0);
     try std.testing.expect(none == null);
+}
+
+test "RunRenderer gives the pixels of renderSymbolRun" {
+    const a = std.testing.allocator;
+    const syms = [_]SvgSrc{
+        .{ .id = "GA", .svg =
+        \\<svg width="4mm" height="4mm" viewBox="0 0 4 4"><rect x="0" y="0" width="4" height="4" class="sl"/></svg>
+        },
+        .{ .id = "GB", .svg =
+        \\<svg width="4mm" height="3mm" viewBox="-1 -1 4 3"><rect x="0" y="0" width="2" height="1" class="sm"/></svg>
+        },
+        .{ .id = "GC", .svg =
+        \\<svg width="2mm" height="6mm" viewBox="-1 -3 2 6"><path d="M-1,-3 L1,0 L-1,3 Z" class="sl"/></svg>
+        },
+        // The first symbol of a name wins.
+        .{ .id = "GA", .svg =
+        \\<svg width="1mm" height="1mm" viewBox="0 0 1 1"><rect x="0" y="0" width="1" height="1" class="sm"/></svg>
+        },
+    };
+    const css = ".sl{fill:#112233}.sm{fill:#ddaa00}";
+    var many = try RunRenderer.init(a, &syms, css);
+    defer many.deinit();
+    // Glyphs come again, in another order, at another density, and as a name
+    // that has no symbol.
+    const runs = [_]struct { []const u8, f64 }{
+        .{ "GA", 1 },       .{ "GA,GB", 1 }, .{ "GB,GA", 1 }, .{ "GC", 0.5 },    .{ "GC,GA", 1 },
+        .{ "GA,GB,GC", 2 }, .{ "GA", 1 },    .{ "NONE", 1 },  .{ "NONE,GB", 1 }, .{ "GA,GA", 2 },
+    };
+    for (runs) |r| {
+        const want = try renderSymbolRun(a, &syms, css, r[0], r[1]);
+        defer if (want) |w| a.free(w.rgba);
+        const got = try many.render(a, r[0], r[1]);
+        defer if (got) |g| a.free(g.rgba);
+        try std.testing.expectEqual(want == null, got == null);
+        const w = want orelse continue;
+        try std.testing.expectEqual([2]u32{ w.w, w.h }, [2]u32{ got.?.w, got.?.h });
+        try std.testing.expectEqualSlices(u8, w.rgba, got.?.rgba);
+    }
 }
 
 test "renderSymbolRun keeps a digit a later glyph's raster covers" {

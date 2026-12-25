@@ -318,7 +318,8 @@ fn signSheet(io: std.Io, a: Allocator, keys: []const []const u8, ratio: f64) !Sh
     const outlines = try sprite.CatalogStore.init(a, symbols, &.{}, try bundle.readCss(io, a, "", css_names[0]));
     var pics: [3][]const Picture = undefined;
     for (css_names, &pics) |css_name, *out| {
-        const css = try bundle.readCss(io, a, "", css_name);
+        var runs = try sprite.RunRenderer.init(a, symbols, try bundle.readCss(io, a, "", css_name));
+        defer runs.deinit();
         const ps = try a.alloc(Picture, keys.len);
         for (keys, ps) |key, *p| {
             p.* = no_picture;
@@ -328,7 +329,7 @@ fn signSheet(io: std.Io, a: Allocator, keys: []const []const u8, ratio: f64) !Sh
             const outline = outlines.asStore().get(first) orelse continue;
             const half = render.symbols.halfExtent(outline, 1);
             const px_per_mm = try std.fmt.parseFloat(f64, key[0..space]) / @max(half[0], half[1]);
-            const i = try sprite.renderSymbolRun(a, symbols, css, glyphs, ratio * px_per_mm / render.sndfrm.PX_PER_MM) orelse continue;
+            const i = try runs.render(a, glyphs, ratio * px_per_mm / render.sndfrm.PX_PER_MM) orelse continue;
             p.* = .{ .w = i.w, .h = i.h, .rgba = i.rgba };
         }
         out.* = ps;
