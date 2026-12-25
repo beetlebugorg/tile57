@@ -1437,6 +1437,8 @@ pub fn build(b: *std.Build) void {
         api_mod.addImport("tile57", tile57_mod);
         api_mod.addImport("zipsrc", zipsrc_mod);
         api_mod.addImport("auxfiles", auxfiles_mod);
+        // An import, so that a change of the page runs the test again.
+        api_mod.addAnonymousImport("tile_schema_md", .{ .root_source_file = b.path("docs/docs/tile-schema.md") });
         // LLD: the linker of Zig does not take the .sframe of a host crt1.o.
         // LLD cannot link Mach-O, so macOS keeps the default linker.
         test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = api_mod, .use_llvm = true, .use_lld = if (target.result.os.tag == .macos) null else true })).step);

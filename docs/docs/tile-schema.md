@@ -88,7 +88,7 @@ A chart has a drawing for each value of some settings. A tile has all of them, a
 
 ### The values for a style
 
-These fields repeat a value of the feature in the form that a filter or a sort key of MapLibre needs. A renderer can calculate each of them from the other fields and the latitude of the middle of the tile.
+These fields repeat a value of the feature in the form that a filter or a sort key of MapLibre needs. A renderer can calculate each of them from the other fields and a latitude: the mean of the latitudes of the north edge and the south edge of the tile.
 
 A zoom in these fields is one of MapLibre: the world is 512 pixels wide at zoom 0, and a pixel is 0.2645 mm. The scale of a zoom changes with the latitude, so the same `scamin` gives another `vz` in a tile farther north.
 
