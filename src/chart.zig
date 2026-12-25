@@ -4627,6 +4627,7 @@ const BakeWork = struct {
         // Sector-figure reach (exact, from the portrayal streams): buildTileMap
         // addresses the neighbouring tiles the cell's light legs/arcs cross.
         const lr = scene.collectLightReach(&cell, portrayal);
+        const signs = scene.collectSigns(cell.arena.allocator(), gpa, &cell, geo, portrayal) catch &.{};
         if (!c.canEnd(src.name, cscl, b, cover, lr)) {
             if (pa) |p| {
                 p.deinit();
@@ -4634,7 +4635,7 @@ const BakeWork = struct {
             }
             return cell.deinit();
         }
-        c.outs[i] = .{ .cell = cell, .portrayal = portrayal, .portrayal_plain = portrayal_plain, .portrayal_simplified = portrayal_simplified, .portrayal_lights = portrayal_lights, .dangers = dangers, .portrayal_national = portrayal_national, .geo = geo, .geo_world = geo_world, .feat_bbox = feat_bbox, .parsed = parsed, .bounds = b, .cscl = cscl, .coverage = coverage, .scamins = scamins, .light_bbox = lr.bbox, .light_range_m = lr.range_m };
+        c.outs[i] = .{ .cell = cell, .portrayal = portrayal, .portrayal_plain = portrayal_plain, .portrayal_simplified = portrayal_simplified, .portrayal_lights = portrayal_lights, .dangers = dangers, .portrayal_national = portrayal_national, .geo = geo, .geo_world = geo_world, .feat_bbox = feat_bbox, .parsed = parsed, .bounds = b, .cscl = cscl, .coverage = coverage, .scamins = scamins, .light_bbox = lr.bbox, .light_range_m = lr.range_m, .signs = signs };
         c.arenas[i] = pa;
     }
 };
@@ -4778,6 +4779,10 @@ fn bakeArchiveOpts(
     // addressing by the same ring the baker did (null = no figures anywhere).
     var lr_union: ?[4]f64 = null;
     var lr_range_m: f64 = 0;
+    // The areas with a sign, of each baked cell.
+    var signs_arena = std.heap.ArenaAllocator.init(gpa);
+    defer signs_arena.deinit();
+    var signs = std.ArrayList(cell_coverage.signs.AreaSign).empty;
     for (bake_enc.bands_fine_to_coarse) |band| {
         const idxs = band_idx[@backingInt(band)].items;
         const floor: bake_enc.FloorMode = if (coarsest_pop == band) .extend_min else .defer_down;
@@ -4865,6 +4870,13 @@ fn bakeArchiveOpts(
                 if (seen) continue;
                 const owned = gpa.dupe(u8, p.lang) catch continue;
                 langs.append(gpa, owned) catch gpa.free(owned);
+            }
+            // The memory of a cell goes with its band, so the list takes copies.
+            for (be.signs) |s| {
+                const sa = signs_arena.allocator();
+                const rings = try sa.alloc([]const [2]i32, s.rings.len);
+                for (s.rings, rings) |r, *q| q.* = try sa.dupe([2]i32, r);
+                try signs.append(sa, .{ .object = s.object, .at = s.at, .rings = rings, .line = s.line });
             }
             // Fold the sector-figure reach for the archive's "light_reach" key
             // (union bbox, max ground leg) while the backends are alive.
@@ -4960,7 +4972,13 @@ fn bakeArchiveOpts(
     var light_reach_json: ?[]const u8 = null;
     defer if (light_reach_json) |lj| gpa.free(lj);
     if (lr_union) |u| light_reach_json = scene.coverage.encodeLightReachJson(gpa, .{ .bbox = u, .range_m = lr_range_m }) catch null;
-    const meta = try scene.metadataJson(gpa, scamin_vals.items, langs.items, side.coverage, light_reach_json, side.source);
+    var signs_at: ?[2]u64 = null;
+    if (signs.items.len > 0) {
+        const bytes = try cell_coverage.signs.encode(gpa, signs.items);
+        defer gpa.free(bytes);
+        signs_at = try sw.addBlock(bytes);
+    }
+    const meta = try scene.metadataJson(gpa, scamin_vals.items, langs.items, side.coverage, light_reach_json, signs_at, side.source);
     defer gpa.free(meta);
     return try sw.finishBytes(.{
         .metadata_json = meta,

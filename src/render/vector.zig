@@ -737,8 +737,8 @@ pub const VectorSurface = struct {
     /// unit, placed at the midpoint of the longest segment (v1), rotated to that
     /// segment's tangent and MAP-aligned so it follows the contour when the chart
     /// turns — kept upright on screen. Mirrors pixel.zig's placement, mariner's
-    /// contourLabelField formatting (metres round, feet floor — a depth errs
-    /// shallow), and contourLabelColor (CHGRD by day, brighter neutrals at
+    /// contourLabelField formatting (sndfrm.contourText: a depth errs shallow), and
+    /// contourLabelColor (CHGRD by day, brighter neutrals at
     /// dusk/night). The collision pool culls the duplicates a contour spanning many
     /// tiles produces.
     fn emitContourLabel(self: *VectorSurface, v: f64, lines: []const []const rs.TilePoint) !void {
@@ -763,10 +763,8 @@ pub const VectorSurface = struct {
         const gate_world_len = @sqrt(best2) * self.inv_ne;
 
         var buf: [24]u8 = undefined;
-        const label = if (self.settings.depth_unit == .feet)
-            std.fmt.bufPrint(&buf, "{d}", .{@floor(v * sndfrm.M_TO_FT)}) catch return
-        else
-            std.fmt.bufPrint(&buf, "{d}", .{@round(v)}) catch return;
+        const label = sndfrm.contourText(&buf, v, self.settings.depth_unit == .feet);
+        if (label.len == 0) return;
 
         // CHGRD by day, bright neutral at dusk/night (mariner.contourLabelColor).
         const color = switch (self.palette) {
@@ -1225,7 +1223,7 @@ test "VectorSurface: depth-contour value is emitted along the contour, MAP-align
 
     try testing.expectEqual(@as(usize, 1), rec.texts.items.len);
     const t = rec.texts.items[0];
-    try testing.expectEqualStrings("20", t.text); // metres, rounded
+    try testing.expectEqualStrings("20", t.text); // metres
     try testing.expectEqual(CRotAlign.map, t.rot_align); // follows the chart
     try testing.expect(@abs(t.rot_deg - 90) < 0.5); // vertical tangent, upright at north-up
 }

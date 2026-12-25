@@ -110,6 +110,35 @@ pub fn syms(a: Allocator, prefix: []const u8, depth: f64, swept: bool, low_acc: 
     return std.mem.join(a, ",", toks.items);
 }
 
+/// The value of a depth contour as text, for the small label on its line. It says the
+/// same as the figures of `safconSyms`: metres with the tenth below 31 m, whole metres
+/// from there on, and whole feet. A part that has no room is cut off, so the label is
+/// never deeper than the contour: 3.6 m reads 3.6, and not 4. A contour above the water
+/// has a minus.
+pub fn contourText(buf: []u8, metres: f64, feet: bool) []const u8 {
+    if (!(metres >= -99999 and metres <= 99999)) return "";
+    const shown = if (feet)
+        @floor(metres * M_TO_FT + 1e-6)
+    else if (metres < 31)
+        @floor(metres * 10 + 1e-6) / 10
+    else
+        @floor(metres);
+    return std.fmt.bufPrint(buf, "{d}", .{shown}) catch "";
+}
+
+test "the label of a contour is never deeper than the contour" {
+    var buf: [24]u8 = undefined;
+    for ([_]struct { f64, []const u8, []const u8 }{
+        .{ 0, "0", "0" },        .{ 1.8, "1.8", "5" },   .{ 2, "2", "6" },
+        .{ 3.6, "3.6", "11" },   .{ 5.4, "5.4", "17" },  .{ 9.1, "9.1", "29" },
+        .{ 30, "30", "98" },     .{ 36.5, "36", "119" }, .{ 182.8, "182", "599" },
+        .{ -1.2, "-1.2", "-4" }, .{ -0.0, "0", "0" },    .{ std.math.nan(f64), "", "" },
+    }) |c| {
+        try std.testing.expectEqualStrings(c[1], contourText(&buf, c[0], false));
+        try std.testing.expectEqualStrings(c[2], contourText(&buf, c[0], true));
+    }
+}
+
 /// Port of SAFCON01's depth-contour glyph composition: the comma-joined
 /// glyph-name string for a contour value.
 ///

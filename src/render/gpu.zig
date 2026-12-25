@@ -831,10 +831,8 @@ pub const GpuSurface = struct {
         const gate_world_len: f32 = @floatCast(@sqrt(best2) * self.tile_scale);
 
         var buf: [24]u8 = undefined;
-        const label_src = if (self.settings.depth_unit == .feet)
-            std.fmt.bufPrint(&buf, "{d}", .{@floor(v * sndfrm.M_TO_FT)}) catch return
-        else
-            std.fmt.bufPrint(&buf, "{d}", .{@round(v)}) catch return;
+        const label_src = sndfrm.contourText(&buf, v, self.settings.depth_unit == .feet);
+        if (label_src.len == 0) return;
         const label = try self.a.dupe(u8, label_src);
 
         // CHGRD by day, a bright neutral at dusk/night (mariner.contourLabelColor).
