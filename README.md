@@ -83,4 +83,4 @@ This project is built with AI assistance. You can use AI tools for your work. Th
 
 ## License
 
-The code of tile57 is [MIT](LICENSE), © Jeremy Collins. It embeds the IHO S-101 Portrayal Catalogue (© IHO). It vendors nanosvg (zlib) and stb_image_write (public domain). NOAA ENC charts are U.S. public domain and are not for navigation.
+The code of tile57 is [MIT](LICENSE), © Jeremy Collins. It embeds the IHO S-101 Portrayal Catalogue (© IHO). [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md) lists the libraries and the fonts in it, each with its license. NOAA ENC charts are U.S. public domain and are not for navigation.
