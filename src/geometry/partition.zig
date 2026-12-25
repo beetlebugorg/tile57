@@ -212,6 +212,7 @@ fn buildWith(gpa: std.mem.Allocator, cells: []const plane.Cell, adopt: ?*plane.A
 //     per empty: id_ref u32 | fdig u64
 //   (an "empty" is a dropped gap-filler face — recorded so a clean reload
 //    adopts the emptiness instead of re-running the diff chain that proved it)
+//   checksum u64, of all the bytes before it
 
 pub const MAGIC = [4]u8{ 'T', '5', '7', 'P' };
 // The version is the ALGORITHM generation, not just the byte layout: a sidecar
@@ -220,11 +221,15 @@ pub const MAGIC = [4]u8{ 'T', '5', '7', 'P' };
 // otherwise outlive every fix (a field device rendered a Great Lakes cell
 // owning Gulf-of-Mexico ground from exactly such a sidecar). Bump on ANY
 // change to the owned-face computation.
-pub const FORMAT_VERSION: u32 = 4; // 4: per-face input digests + (name,date) identity — incremental adoption
+// 4: per-face input digests + (name,date) identity — incremental adoption
+// 5: the checksum at the end
+pub const FORMAT_VERSION: u32 = 5;
 
 pub const LoadError = error{
     BadMagic,
-    UnsupportedVersion, // v3 and earlier: no per-face digests; rebuild fresh
+    UnsupportedVersion, // v4 and earlier: no checksum; rebuild fresh
+    /// The bytes are not the ones that `serialize` wrote.
+    BadChecksum,
     Truncated,
     /// A count over the caps below.
     TooLarge,
@@ -244,6 +249,12 @@ const FACE_MIN = 4 + 8 + 4;
 const EMPTY_MIN = 4 + 8;
 const RING_MIN = 4;
 const PT_SIZE = 8 + 8;
+/// The checksum at the end.
+const CHECKSUM_SIZE = 8;
+
+fn checksum(bytes: []const u8) u64 {
+    return std.hash.Wyhash.hash(0x5457_3537_5355_4d35, bytes); // "TW57SUM5"
+}
 
 /// The identity a face reference survives cell-set changes through. Borrowed;
 /// the compositor's shims own the strings.
@@ -357,7 +368,23 @@ pub fn serialize(gpa: std.mem.Allocator, part: *const Partition, ids: []const Ce
             try putInt(gpa, &buf, u64, fdig[k]);
         }
     }
+    try putInt(gpa, &buf, u64, checksum(buf.items));
     return buf.toOwnedSlice(gpa);
+}
+
+/// The bytes of a sidecar without its checksum, when that one is right. The
+/// digests say only that a face fits the charts of now. They say nothing about its
+/// points, and one damaged byte there gives the ground of a harbor chart to a
+/// coarser one with no word. A sidecar stays on one card for years, so its bytes
+/// are looked at before the first face is taken.
+fn checked(bytes: []const u8) LoadError![]const u8 {
+    if (bytes.len > MAX_SIDECAR_BYTES) return error.TooLarge;
+    if (bytes.len < MAGIC.len or !std.mem.eql(u8, bytes[0..MAGIC.len], &MAGIC)) return error.BadMagic;
+    if (bytes.len < MAGIC.len + 4 + CHECKSUM_SIZE) return error.Truncated;
+    if (std.mem.readInt(u32, bytes[MAGIC.len..][0..4], .little) != FORMAT_VERSION) return error.UnsupportedVersion;
+    const body = bytes[0 .. bytes.len - CHECKSUM_SIZE];
+    if (std.mem.readInt(u64, bytes[body.len..][0..CHECKSUM_SIZE], .little) != checksum(body)) return error.BadChecksum;
+    return body;
 }
 
 const Cursor = struct {
@@ -385,7 +412,7 @@ const Cursor = struct {
     }
 };
 
-/// Parse a v4 sidecar into an adoption pool: every stored face whose cell
+/// Parse the bytes that `checked` gives into an adoption pool: every stored face whose cell
 /// resolves by (name, date, digest) lands under (current index, face digest).
 /// Unresolvable faces are skipped — their ground's owner changed, so the build
 /// recomputes them. Geometry is decoded into `pa` (an arena the caller frees
@@ -469,10 +496,10 @@ pub const IncrementalResult = struct {
     swept: u64,
 };
 
-/// Build over `cells`, adopting from a v4 sidecar every face whose input
+/// Build over `cells`, adopting from a sidecar every face whose input
 /// digest still matches — same result bytes as `build`, only the changed
 /// neighborhood is recomputed. `sidecar == null` builds fresh. A malformed or
-/// pre-v4 sidecar errors; the caller falls back to `buildIncremental(.., null)`.
+/// damaged or older sidecar errors; the caller falls back to `buildIncremental(.., null)`.
 pub fn buildIncremental(
     gpa: std.mem.Allocator,
     cells: []const plane.Cell,
@@ -487,7 +514,7 @@ pub fn buildIncremental(
         .digests = try contentDigests(pa, cells, ids),
         .pool = std.AutoHashMap(plane.AdoptCtx.PoolKey, plane.Poly).init(pa),
     };
-    if (sidecar) |bytes| try fillAdoptPool(pa, bytes, ids, adopt.digests, &adopt.pool);
+    if (sidecar) |bytes| try fillAdoptPool(pa, try checked(bytes), ids, adopt.digests, &adopt.pool);
 
     const part = try buildWith(gpa, cells, &adopt);
     return .{ .part = part, .adopted = adopt.adopted, .swept = adopt.swept };
@@ -683,14 +710,45 @@ test "v4 sidecar: a changed cell recomputes only its neighborhood; corrupt blobs
     try testing.expect(res.adopted > 0); // the far cell's slots adopted
     try testing.expect(res.swept > 0); // the changed neighborhood recomputed
 
-    // A truncated blob, a bad magic, and a pre-v4 version are caught, not UB.
-    try testing.expectError(error.Truncated, buildIncremental(testing.allocator, &cells, &ids, bytes[0 .. bytes.len - 4]));
+    // A truncated blob, a bad magic, and an older version are caught, not UB.
+    try testing.expectError(error.BadChecksum, buildIncremental(testing.allocator, &cells, &ids, bytes[0 .. bytes.len - 4]));
+    try testing.expectError(error.Truncated, buildIncremental(testing.allocator, &cells, &ids, bytes[0..12]));
     const bad: [8]u8 = @splat(0);
     try testing.expectError(error.BadMagic, buildIncremental(testing.allocator, &cells, &ids, &bad));
     const old = try testing.allocator.dupe(u8, bytes);
     defer testing.allocator.free(old);
-    std.mem.writeInt(u32, old[4..8], 3, .little);
+    std.mem.writeInt(u32, old[4..8], FORMAT_VERSION - 1, .little);
     try testing.expectError(error.UnsupportedVersion, buildIncremental(testing.allocator, &cells, &ids, old));
+}
+
+test "sidecar: each damaged byte is an error, and never another border" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const cells = [_]plane.Cell{
+        .{ .cscl = 100_000, .band_floor = 9, .order = 0, .cov1 = &.{try boxPoly(a, 0, 0, 100_000, 100_000)} },
+        .{ .cscl = 20_000, .band_floor = 13, .order = 1, .cov1 = &.{try boxPoly(a, 40_000, 40_000, 60_000, 60_000)} },
+    };
+    const ids = [_]CellId{ .{ .name = "US4COARSE", .date = "1" }, .{ .name = "US5HARBR", .date = "1" } };
+    var part = try build(testing.allocator, &cells);
+    defer part.deinit();
+    const good = try serialize(testing.allocator, &part, &ids);
+    defer testing.allocator.free(good);
+
+    var res = try buildIncremental(testing.allocator, &cells, &ids, good);
+    defer res.part.deinit();
+    try testing.expectEqual(0, res.swept); // the good control
+    try testing.expectEqual(1, res.part.ownerAt(14, 50_000, 50_000));
+
+    const bad = try a.dupe(u8, good);
+    for (bad, 0..) |*b, i| {
+        for ([_]u8{ 0x01, 0x40 }) |bit| {
+            b.* ^= bit;
+            defer b.* ^= bit;
+            const want: LoadError = if (i < 4) error.BadMagic else if (i < 8) error.UnsupportedVersion else error.BadChecksum;
+            try testing.expectError(want, buildIncremental(testing.allocator, &cells, &ids, bad));
+        }
+    }
 }
 
 /// A sidecar of one cell ("A", "1") with one box, for the tests of the reader.
