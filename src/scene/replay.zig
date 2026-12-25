@@ -81,6 +81,7 @@ fn metaFromProps(props: []const mvt.Prop) rs.FeatureMeta {
         .scamin = if (overscale) oscl else if (propOf(props, "scamin")) |_| propInt(props, "scamin", 0) else null,
         .fit_scale = if (propOf(props, "fit_scale")) |_| propInt(props, "fit_scale", 0) else null,
         .fit_scale_turned = if (propOf(props, "fit_scale_turned")) |_| propInt(props, "fit_scale_turned", 0) else null,
+        .object = if (propOf(props, "object")) |_| std.math.cast(u32, propInt(props, "object", -1)) else null,
         .class = propStr(props, "class"),
         .s57_json = propStr(props, "s57"), // cursor-pick attribute blob (baked)
         .cell_name = propStr(props, "cell"), // source cell badge (baked)

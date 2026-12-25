@@ -58,6 +58,8 @@ pub const Backend = struct {
     // they cross (else legs/arcs clip exactly at the cell-bbox tile boundary).
     light_bbox: ?[4]f64 = null,
     light_range_m: f64 = 0,
+    // The areas with a sign at their middle, for the metadata (scene.collectSigns).
+    signs: []const scene.coverage.signs.AreaSign = &.{},
 };
 
 /// One cell's tile-addressing span for a bake pass: its raw bounds plus the
