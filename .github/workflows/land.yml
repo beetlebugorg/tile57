@@ -198,7 +198,7 @@ jobs:
 
   publish:
     name: Push and comment
-    needs: check
+    needs: [waits, check]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -230,6 +230,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           DEV_WORKTREES: ${{ runner.temp }}/wt
+          TOOK: ${{ needs.waits.outputs.take }}
         run: |
           git config user.name "Jeremy Collins"
           git config user.email jeremy.collins@beetlebug.org
@@ -242,6 +243,15 @@ jobs:
             gh workflow run main-check.yml --ref main || true
             n=$(gh api "repos/${{ github.repository }}/git/matching-refs/heads/land/" --jq length)
             if [ "$n" != 0 ]; then gh workflow run land.yml --ref main; fi
+          else
+            # Main stayed, as the branch of this pass failed. The others
+            # wait then for the clock of GitHub, which can be 20 minutes
+            # late. So one more pass starts when the lander chooses another
+            # branch now. It is never the same branch again, so a branch
+            # whose failure is not written down starts no run after run.
+            next=$(tclsh tools/land.tcl -watch -once -first | sed -n 's/^first: //p' | head -1)
+            echo "the next branch: ${next:-none}"
+            if [ -n "$next" ] && [ "$next" != "$TOOK" ]; then gh workflow run land.yml --ref main; fi
           fi
       - name: Save the state of the lander
         if: always()
