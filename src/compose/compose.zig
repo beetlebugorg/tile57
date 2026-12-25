@@ -512,38 +512,68 @@ const SignMove = struct { ci: u32, move: movesigns.Move };
 /// Signs for one tile of a view: the features at places in it.
 pub const TileSigns = struct { x: u32, y: u32, layers: []const mvt.DecodedLayer };
 
-/// The features of `moves` from the archive of one chart, for the tiles of their new
-/// places at zoom `z`.
-pub fn signTiles(a: std.mem.Allocator, r: *pmtiles.Reader, cscl: i32, moves: []const movesigns.Move, z: u8, far: bool) ![]const TileSigns {
-    var out = std.ArrayList(TileSigns).empty;
-    var seen: std.AutoHashMapUnmanaged([2]u32, []const mvt.DecodedLayer) = .empty;
-    const slack = signSlack(cscl, z);
-    for (moves) |m| {
-        const from = m.source(z);
-        const got = try seen.getOrPut(a, from);
-        if (!got.found_existing) got.value_ptr.* = (ownerTile(a, r, cscl, z, from[0], from[1], true, far) catch null) orelse &.{};
-        const to = m.target(z);
-        const tb = tile.tileBoundsLonLat(z, to[0], to[1]);
-        var layers = std.ArrayList(mvt.DecodedLayer).empty;
-        for (got.value_ptr.*) |layer| {
-            if (std.mem.eql(u8, mvt.baseName(layer.name), "light_figures")) continue;
-            var feats = std.ArrayList(mvt.DecodedFeature).empty;
-            for (layer.features) |feat| {
-                if (!m.has(feat, z, from, slack)) continue;
-                const f = try m.moved(a, feat, z, @max(@abs(tb[1]), @abs(tb[3])));
-                const parts = try a.alloc([]mvt.Point, f.parts.len);
-                for (f.parts, parts) |p, *q| q.* = try a.dupe(mvt.Point, p);
-                try feats.append(a, .{ .geom_type = f.geom_type, .parts = parts, .properties = try a.dupe(mvt.Prop, f.properties) });
-            }
-            if (feats.items.len == 0) continue;
-            var l = layer;
-            l.features = feats.items;
-            try layers.append(a, l);
-        }
-        if (layers.items.len > 0) try out.append(a, .{ .x = to[0], .y = to[1], .layers = layers.items });
+/// The signs in the tiles of one chart, for a view at zoom `z`.
+pub const SignSource = struct {
+    a: std.mem.Allocator,
+    reader: *pmtiles.Reader,
+    cscl: i32,
+    z: u8,
+    far: bool,
+    seen: std.AutoHashMapUnmanaged([2]u32, []const mvt.DecodedLayer) = .empty,
+
+    fn tileOf(s: *SignSource, m: movesigns.Move) ![]const mvt.DecodedLayer {
+        const at = m.source(s.z);
+        const got = try s.seen.getOrPut(s.a, at);
+        if (!got.found_existing) got.value_ptr.* = (ownerTile(s.a, s.reader, s.cscl, s.z, at[0], at[1], true, s.far) catch null) orelse &.{};
+        return got.value_ptr.*;
     }
-    return out.items;
-}
+
+    /// The signs and the texts of `object` at `from`, for viewsigns.find.
+    pub fn marks(s: *SignSource, a: std.mem.Allocator, object: u32, from: [2]f64) ![]const viewsigns.Mark {
+        const m = movesigns.Move{ .object = object, .from = from, .to = from, .part = &.{}, .at = .init(0, 0) };
+        var out = std.ArrayList(viewsigns.Mark).empty;
+        for (try s.tileOf(m)) |layer| {
+            if (std.mem.eql(u8, mvt.baseName(layer.name), "light_figures")) continue;
+            for (layer.features) |feat| {
+                if (!m.has(feat, s.z, m.source(s.z), signSlack(s.cscl, s.z))) continue;
+                const name = mvt.valueOf(feat.properties, "symbol_name");
+                const turns = mvt.valueOf(feat.properties, "rot_north");
+                try out.append(a, .{
+                    .offset = if (name) |n| coverage.sign_fit.middleOf(if (n == .string) n.string else "", if (mvt.valueOf(feat.properties, "rotation_deg")) |r| movesigns.Move.number(r) else 0) else .{ 0, 0 },
+                    .turns = if (turns) |t| movesigns.Move.number(t) != 0 else false,
+                });
+            }
+        }
+        return out.items;
+    }
+
+    /// The features of `moves` for the tiles of their new places.
+    pub fn tiles(s: *SignSource, a: std.mem.Allocator, moves: []const movesigns.Move) ![]const TileSigns {
+        var out = std.ArrayList(TileSigns).empty;
+        for (moves) |m| {
+            const to = m.target(s.z);
+            const tb = tile.tileBoundsLonLat(s.z, to[0], to[1]);
+            var layers = std.ArrayList(mvt.DecodedLayer).empty;
+            for (try s.tileOf(m)) |layer| {
+                if (std.mem.eql(u8, mvt.baseName(layer.name), "light_figures")) continue;
+                var feats = std.ArrayList(mvt.DecodedFeature).empty;
+                for (layer.features) |feat| {
+                    if (!m.has(feat, s.z, m.source(s.z), signSlack(s.cscl, s.z))) continue;
+                    const f = try m.moved(a, feat, s.z, @max(@abs(tb[1]), @abs(tb[3])));
+                    const parts = try a.alloc([]mvt.Point, f.parts.len);
+                    for (f.parts, parts) |p, *q| q.* = try a.dupe(mvt.Point, p);
+                    try feats.append(a, .{ .geom_type = f.geom_type, .parts = parts, .properties = try a.dupe(mvt.Prop, f.properties) });
+                }
+                if (feats.items.len == 0) continue;
+                var l = layer;
+                l.features = feats.items;
+                try layers.append(a, l);
+            }
+            if (layers.items.len > 0) try out.append(a, .{ .x = to[0], .y = to[1], .layers = layers.items });
+        }
+        return out.items;
+    }
+};
 
 /// The signs that the charts of `contribs` have in this tile and not in the tiles
 /// of their archives.
@@ -1114,9 +1144,11 @@ pub const ComposeSource = struct {
             }
         };
         var out = std.ArrayList(TileSigns).empty;
+        var taken = viewsigns.Taken.empty;
         for (shown.keys()) |ci| {
-            const moves = try viewsigns.find(a, view, try signs.areasOf(ci), try signs.of(ci, z), Ground{ .part = &self.part, .z = z, .ci = ci }, last, ci);
-            try out.appendSlice(a, try signTiles(a, self.readers[ci], self.part.cells[ci].cscl, moves, z, far));
+            var source = SignSource{ .a = a, .reader = self.readers[ci], .cscl = self.part.cells[ci].cscl, .z = z, .far = far };
+            const moves = try viewsigns.find(a, view, try signs.areasOf(ci), try signs.of(ci, z), Ground{ .part = &self.part, .z = z, .ci = ci }, &source, last, ci, &taken);
+            try out.appendSlice(a, try source.tiles(a, moves));
         }
         return out.items;
     }

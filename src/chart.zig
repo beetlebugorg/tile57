@@ -1873,7 +1873,7 @@ pub fn renderComposeView(src: *compose_mod.ComposeSource, lon: f64, lat: f64, zo
         ps.setOrigin(t.origin_x, t.origin_y);
         scene.replayTile(a, surf, layers) catch return error.TileGen;
     }
-    drawSigns(a, &ps, all, src.viewSigns(a, groundOf(all, lon, lat, w, h, 0), all.z, surf.wantsFar(), false) catch return error.TileGen) catch return error.TileGen;
+    drawSigns(a, &ps, all, src.viewSigns(a, groundOf(all, lon, lat, w, h, 0, settings), all.z, surf.wantsFar(), false) catch return error.TileGen) catch return error.TileGen;
     return surf.endScene(gpa) catch error.TileGen;
 }
 
@@ -2009,7 +2009,7 @@ pub fn renderComposeSurfaceView(src: *compose_mod.ComposeSource, lon: f64, lat: 
         vs.setTile(t.z, t.x, t.y);
         scene.replayTile(a, surf, layers) catch continue;
     }
-    for (try src.viewSigns(a, groundOf(vt, lon, lat, w, h, rotation_rad), vt.z, surf.wantsFar(), true)) |s| {
+    for (try src.viewSigns(a, groundOf(vt, lon, lat, w, h, rotation_rad, settings), vt.z, surf.wantsFar(), true)) |s| {
         vs.setTile(vt.z, s.x, s.y);
         try scene.replayTile(a, surf, s.layers);
     }
@@ -2218,7 +2218,7 @@ fn renderComposeGpuSceneInner(src: *compose_mod.ComposeSource, lon: f64, lat: f6
     // first thing to read when tile-shaped holes appear over charted ground.
     if (empty > 0) note("gpu scene z{d}: {d}/{d} tiles empty ({d} fresh)\n", .{ vt.z, empty, total, fresh });
 
-    const signs = try src.viewSigns(sa, groundOf(vt, lon, lat, w, h, 0), vt.z, settings.ignore_scamin, true);
+    const signs = try src.viewSigns(sa, groundOf(vt, lon, lat, w, h, 0, settings), vt.z, settings.ignore_scamin, true);
     try signScene(sa, signs, vt.z, palette, settings, pixel_ratio, &parts, &cands);
     turnLabels(cands.items, lon);
     parts.append(sa, try render.gpu.assembleLabels(sa, sa, cands.items, zoom, lat, settings.ignore_scamin)) catch {};
@@ -2310,8 +2310,8 @@ fn viewTiles(lon: f64, lat: f64, zoom: f64, w: u32, h: u32) scene.ViewTiles {
 pub const PICK_RADIUS_PX = 17.0;
 
 /// The ground of a view, for the signs of areas that it cuts.
-fn groundOf(vt: scene.ViewTiles, lon: f64, lat: f64, w: u32, h: u32, turn: f64) compose_mod.viewsigns.View {
-    return .of(lon, lat, w, h, turn, vt.z, vt.pt);
+fn groundOf(vt: scene.ViewTiles, lon: f64, lat: f64, w: u32, h: u32, turn: f64, settings: *const render.resolve.Settings) compose_mod.viewsigns.View {
+    return .of(lon, lat, w, h, turn, vt.z, vt.pt, settings.size_scale);
 }
 
 /// The symbols for the signs of cut areas, for each palette. A view draws a few signs,
@@ -2359,8 +2359,11 @@ fn signAreas(keep: std.mem.Allocator, a: std.mem.Allocator, rd: *pmtiles.Reader)
 /// The signs of the areas that one picture of an archive cuts, drawn over its tiles.
 /// `scale` is the compilation scale of the chart, or 0.
 pub fn drawArchiveSigns(a: std.mem.Allocator, ps: *render.pixel.PixelSurface, rd: *pmtiles.Reader, scale: i32, vt: scene.ViewTiles, lon: f64, lat: f64, w: u32, h: u32) !void {
-    const moves = try compose_mod.viewsigns.find(a, groundOf(vt, lon, lat, w, h, 0), try signAreas(a, a, rd), &.{}, compose_mod.viewsigns.everywhere, null, 0);
-    try drawSigns(a, ps, vt, try compose_mod.signTiles(a, rd, scale, moves, vt.z, ps.asSurface().wantsFar()));
+    var taken = compose_mod.viewsigns.Taken.empty;
+    var signs = compose_mod.SignSource{ .a = a, .reader = rd, .cscl = scale, .z = vt.z, .far = ps.asSurface().wantsFar() };
+    const view = groundOf(vt, lon, lat, w, h, 0, ps.settings);
+    const moves = try compose_mod.viewsigns.find(a, view, try signAreas(a, a, rd), &.{}, compose_mod.viewsigns.everywhere, &signs, null, 0, &taken);
+    try drawSigns(a, ps, vt, try signs.tiles(a, moves));
 }
 
 /// Draws the signs of areas that a picture cuts, over the tiles of `vt`.
@@ -2960,8 +2963,9 @@ pub const Chart = struct {
         if (live and self.last_signs == null) self.last_signs = .{ .gpa = gpa };
         const last: ?*viewsigns.Last = if (live) &self.last_signs.? else null;
         defer if (last) |l| l.end();
-        const moves = try viewsigns.find(a, view, areas, &.{}, viewsigns.everywhere, last, 0);
-        return compose_mod.signTiles(a, rd, self.nativeScale(), moves, z, far);
+        var taken = viewsigns.Taken.empty;
+        var signs = compose_mod.SignSource{ .a = a, .reader = rd, .cscl = self.nativeScale(), .z = z, .far = far };
+        return signs.tiles(a, try viewsigns.find(a, view, areas, &.{}, viewsigns.everywhere, &signs, last, 0, &taken));
     }
 
     /// The decoded layers of stored tile (z,x,y) through the handle's decoded-tile
@@ -3341,7 +3345,7 @@ pub const Chart = struct {
                     ps.setOrigin(t.origin_x, t.origin_y);
                     scene.replayTile(a, surf, layers) catch return error.TileGen;
                 }
-                const signs = self.viewSigns(a, rd, groundOf(all, lon, lat, w, h, 0), all.z, surf.wantsFar(), false) catch return error.TileGen;
+                const signs = self.viewSigns(a, rd, groundOf(all, lon, lat, w, h, 0, settings), all.z, surf.wantsFar(), false) catch return error.TileGen;
                 drawSigns(a, &ps, all, signs) catch return error.TileGen;
                 return surf.endScene(gpa) catch error.TileGen;
             },
@@ -3386,7 +3390,7 @@ pub const Chart = struct {
                     vs.setTile(t.z, t.x, t.y);
                     scene.replayTile(a, surf, layers) catch continue;
                 }
-                for (try self.viewSigns(a, rd, groundOf(vt, lon, lat, w, h, rotation_rad), vt.z, surf.wantsFar(), true)) |s| {
+                for (try self.viewSigns(a, rd, groundOf(vt, lon, lat, w, h, rotation_rad, settings), vt.z, surf.wantsFar(), true)) |s| {
                     vs.setTile(vt.z, s.x, s.y);
                     try scene.replayTile(a, surf, s.layers);
                 }
@@ -3467,7 +3471,7 @@ pub const Chart = struct {
         // WHOLE view at once, so a name never repeats across a seam. Cheap — no
         // re-shaping (that was cached per tile).
         if (self.backend == .reader) {
-            const signs = try self.viewSigns(sa, &self.backend.reader, groundOf(vt, lon, lat, w, h, 0), vt.z, settings.ignore_scamin, true);
+            const signs = try self.viewSigns(sa, &self.backend.reader, groundOf(vt, lon, lat, w, h, 0, settings), vt.z, settings.ignore_scamin, true);
             try signScene(sa, signs, vt.z, palette, settings, pixel_ratio, &parts, &cands);
         }
         turnLabels(cands.items, lon);

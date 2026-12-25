@@ -54,6 +54,9 @@ pub const Move = struct {
     /// True for the old place of a sign that is still seen, but is no longer the
     /// middle of its part. The sign there goes.
     gone: bool = false,
+    /// True when the sign lies in its part at the scale of the view, so it needs no
+    /// scale from which it does (viewsigns.zig).
+    fits: bool = false,
 
     fn tileOf(p: [2]f64, z: u8) [2]u32 {
         const n: f64 = @floatFromInt(@as(u64, 1) << @intCast(z));
@@ -138,7 +141,7 @@ pub const Move = struct {
             if (std.mem.eql(u8, p.key, "rot_north")) turns = number(p.value) != 0;
         }
         if (m.part.len == 0 or !sign_fit.isOffset(name)) return props;
-        const fit = sign_fit.fitOf(m.part, m.at, name, rotation, turns);
+        const fit: sign_fit.Fit = if (m.fits) .{} else sign_fit.fitOf(m.part, m.at, name, rotation, turns);
         var next = std.ArrayList(mvt.Prop).empty;
         for (props) |p| {
             const old = for ([_][]const u8{ "fit_scale", "fit_scale_turned", "fz", "fzt" }) |k| {
@@ -157,7 +160,7 @@ pub const Move = struct {
         return next.items;
     }
 
-    fn number(v: mvt.Value) f64 {
+    pub fn number(v: mvt.Value) f64 {
         return switch (v) {
             .int => |n| @floatFromInt(n),
             .uint => |n| @floatFromInt(n),
