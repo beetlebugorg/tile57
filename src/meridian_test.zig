@@ -362,6 +362,19 @@ test "the leg of a light goes on for miles past the 180th meridian" {
     try testing.expectEqual(0, try differentTiles(a, l[0], l[1], false));
 }
 
+test "the composed tiles and pictures go on over the 180th meridian" {
+    for ([_]Scene{ .one_chart, .two_charts }) |kind| {
+        var arena = std.heap.ArenaAllocator.init(testing.allocator);
+        defer arena.deinit();
+        const l = try both(arena.allocator(), kind, 12_000);
+        defer for (l) |x| x.deinit();
+        try testing.expectEqual(0, try differentTiles(arena.allocator(), l[0], l[1], true));
+        // The ground of the charts fills these views. The pattern for no data starts at
+        // the corner of the world, so it is another one beside the charts.
+        for ([_]f64{ 14, 14.6, 16 }) |zoom| try testing.expectEqual(0, try differentBytes(l[0].src, l[1].src, zoom));
+    }
+}
+
 test "a chart with no bake is the same over the 180th meridian" {
     tile57.portray.setQuiet(true);
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
