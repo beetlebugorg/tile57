@@ -1139,6 +1139,16 @@ pub fn build(b: *std.Build) void {
         tcl.addDirectoryArg(std.Build.LazyPath.cache_root);
         tcl.has_side_effects = true;
         b.step("test-tcl", "Run the tests of the Tcl binding (bindings/tcl)").dependOn(&tcl.step);
+
+        const run = b.addSystemCommand(&.{ b.graph.zig_exe, "build", "run", "--release=safe" });
+        run.setCwd(b.path("bindings/tcl"));
+        run.setEnvironmentVariable("ZIG_LOCAL_PKG_DIR", "../../zig-pkg");
+        run.addArg("--cache-dir");
+        run.addDirectoryArg(std.Build.LazyPath.cache_root);
+        run.addArg("--");
+        run.addPassthruArgs();
+        run.has_side_effects = true;
+        b.step("tcl", "Run a Tcl script with the tile57:: commands: zig build tcl -- SCRIPT.tcl [ARGUMENT]...").dependOn(&run.step);
     }
 
     // The symbology view (tools/symbology/), a ztk app. It is a package of
