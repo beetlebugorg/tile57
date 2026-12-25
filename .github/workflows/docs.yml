@@ -50,6 +50,13 @@ jobs:
         with:
           version: 0.17.1
 
+      # The examples: each listing in C compiles, and each command, option,
+      # and name is in the source.
+      - name: Check the examples
+        run: |
+          command -v tclsh > /dev/null || { sudo apt-get update -qq; sudo apt-get install -y -qq tcl > /dev/null; }
+          tclsh docs/test/pages.tcl
+
       # Four parts take minutes to build: the wasm engine, the symbology
       # app, the pictures of the docs, and the cases of the catalogue. Each
       # has a cache with a key from all the files that go into it
