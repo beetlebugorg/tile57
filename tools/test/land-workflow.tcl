@@ -466,6 +466,58 @@ check "parts: text, the result of test-1" [dict get [readFile $h/land-p-text.tes
 lassign [land -publish $h] rc out
 check "parts: text lands" [onMain docs/p.md] 1
 
+# 13. A chain: a branch on a branch on a branch, and all three wait. Only
+# the top runs the checks, and its land brings all three to main.
+proc onto {name below files} {
+    g fetch -q origin
+    g checkout -q -B work origin/$below
+    foreach {p t} $files {wfile $::wc/$p $t}
+    g add -A
+    g commit -q -m "Change $name"
+    g push -q -f origin work:refs/heads/$name
+    g fetch -q origin
+    g rev-parse origin/$name
+}
+foreach b [heads] {g push -q origin --delete land/$b}
+g fetch -q --prune origin
+set t1 [branch land/q-one [list src/q1.zig "// q1\n"]]
+after 1100
+set t2 [onto land/q-two land/q-one [list src/q2.zig "// q2\n"]]
+after 1100
+set t3 [onto land/q-three land/q-two [list src/q3.zig "// q3\n"]]
+after 1100
+set alone [branch land/q-alone [list src/q4.zig "// q4\n"]]
+set h [file join $tmp h80]; file delete -force $h
+lassign [land -watch -once -handoff $h] rc out
+check "chain: only the top runs the checks" [lmap f [lsort [glob -directory $h *.land]] {file tail $f}] {land-q-three.land}
+check "chain: the line" [string match "*land/q-one is in land/q-*only*" $out] 1
+lassign [land -publish $h] rc out
+check "chain: all three are on main" [list [onMain src/q1.zig] [onMain src/q2.zig] [onMain src/q3.zig]] {1 1 1}
+check "chain: main is the top" [g rev-parse origin/main] $t3
+check "chain: the three branches are gone, the other stays" [heads] {q-alone}
+g push -q origin --delete land/q-alone
+g fetch -q --prune origin
+# The top fails: its tip goes into the file failed, and the pass after it
+# takes the one below, which lands with the one below it.
+set t1 [branch land/r-one [list src/r1.zig "// r1\n"]]
+after 1100
+set t2 [onto land/r-two land/r-one [list src/r2.zig "// r2\n"]]
+after 1100
+set t3 [onto land/r-three land/r-two [list src/r3.zig "// r3\n"]]
+wfile $state/states-[g rev-parse origin/main].tsv "fmt ok\n"
+set env(TILE57_LAND_FAKE_FAIL) fmt=fail
+set h [file join $tmp h81]; file delete -force $h
+land -watch -once -handoff $h
+unset env(TILE57_LAND_FAKE_FAIL)
+check "chain: a red top is the only result" [lmap f [lsort [glob -directory $h *.land]] {file tail $f}] {land-r-three.land}
+land -publish $h
+check "chain: the red top is in the file failed, and nothing landed" [list [expr {$t3 in [failedTips]}] [onMain src/r1.zig]] {1 0}
+set h [file join $tmp h82]; file delete -force $h
+land -watch -once -handoff $h
+check "chain: the pass after it takes the one below" [lmap f [lsort [glob -directory $h *.land]] {file tail $f}] {land-r-two.land}
+land -publish $h
+check "chain: the two below land, the red top stays" [list [onMain src/r1.zig] [onMain src/r2.zig] [onMain src/r3.zig] [heads]] {1 1 0 r-three}
+
 if {!$fails} {file delete -force $tmp}
 puts [expr {$fails ? "land-workflow: $fails failed" : "land-workflow: all passed"}]
 exit [expr {$fails > 0}]

@@ -115,7 +115,9 @@
 # pushes: a pass lands the first that passes and fast-forwards main to
 # it, and the pass after it checks the next on the new main. A branch
 # behind the newest main does not land, and its author brings the commits
-# onto main.
+# onto main. A branch that sits on another branch that waits has the
+# commits of that one: only the top of such a chain runs the checks, and
+# its land brings each branch below it to main.
 #
 # The workflow Main check runs the long checks on main after each land,
 # side by side. A red one makes the branch land-freeze at that commit,
@@ -1261,6 +1263,24 @@ proc land::dropReq {state name} {
 # not held, main is still the base, each commit has a valid signature, and
 # the tree is the checked tree. A
 # failure gets its comment and goes into the file failed.
+# Deletes each branch land/NAME of origin whose tip the commit SHA of main
+# has in it. Such a branch was below the branch that landed: the watch
+# checks only the top of a chain (land::main), and the fast-forward to the
+# top brought the commits of each one below it to main, with the comments
+# on their issues. A tip that this clone does not have is not in SHA, and
+# its branch stays. The lease deletes a branch only at the tip that was
+# compared.
+proc land::below {sha} {
+    if {[catch {git ls-remote --heads origin refs/heads/land/*} ls]} return
+    foreach l [split $ls \n] {
+        if {![regexp {^([0-9a-f]{40})\s+refs/heads/(land/[A-Za-z0-9._/-]+)$} $l - tip n]} continue
+        if {[catch {git merge-base --is-ancestor $tip $sha}]} continue
+        if {![catch {git push -q --force-with-lease=refs/heads/$n:$tip origin --delete $n}]} {
+            puts "land: $n landed with it: main has its tip [string range $tip 0 9]"
+        }
+    }
+}
+
 # The results in the folder DIR of the publish job, as a list of
 # {LABEL RESULT}. A file with no key part is a whole result, as a check
 # job with no -part writes it. The files of the parts of one branch become
@@ -1499,6 +1519,7 @@ proc land::publish {dir} {
                 catch {git push -q --force-with-lease=refs/heads/$n:$c origin --delete $n}
             }
             puts "land: [join [lmap it $items {dict get $it branch}] {, }] landed in [string range $sha 0 9]"
+            below $sha
             dropReq $state $name
             continue
         }
@@ -1645,6 +1666,7 @@ proc land::one {refs o} {
                 }
             }
             puts "land: $ref landed in [string range $sha 0 9]"
+            if {[fake] eq ""} {below $sha}
         }
         dry {
             set also [expr {[llength $onMain] ? " ([join $onMain {, }] fails on main too)" : ""}]
@@ -1797,6 +1819,7 @@ proc land::main {argv} {
             if {[catch {recheck $dir $o} err]} {puts "land: recheck: $err"}
         }
         set todo {}
+        set tips [dict create]
         set ice [frozen]
         if {$ice ne ""} {puts "land: main is frozen at [string range $ice 0 9] (the branch land-freeze): only land/fix-* lands"}
         foreach {name sha} [split $lines " \n"] {
@@ -1809,7 +1832,20 @@ proc land::main {argv} {
                 if {($p eq "full") != ([dict get $o only] eq "full")} continue
             }
             lappend todo $name
+            dict set tips $name $sha
         }
+        # A branch that another waiting branch has in it waits for that one:
+        # the top of such a chain has the commits of each branch below it,
+        # so one run of the checks is enough for all of them, and its land
+        # brings them all to main (land::below). When the top fails, its tip
+        # goes into the file failed, and the next pass takes the one below.
+        set todo [lmap n $todo {
+            set top ""
+            foreach m $todo {
+                if {[dict get $tips $m] ne [dict get $tips $n] && ![catch {git merge-base --is-ancestor [dict get $tips $n] [dict get $tips $m]}]} {set top $m; break}
+            }
+            if {$top eq ""} {set n} else {puts "land: $n is in $top: only $top runs the checks, and its land brings both to main"; continue}
+        }]
         set ::land::bad 0
         if {[llength $todo] && !$::land::handed && [catch {many $todo $o} err]} {puts "land: [join $todo {, }]: $err"}
         if {[dict get $o once]} break
