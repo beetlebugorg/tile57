@@ -2903,8 +2903,9 @@ test "a point has the position quality of its node" {
         .{ .quapos = 0, .want = null },
     }) |c| {
         errdefer std.debug.print("QUAPOS {d}\n", .{c.quapos});
-        const cell = try squaresCell(a, &.{.{ .objl = 86, .x = 5, .y = 5 }});
+        var cell = try squaresCell(a, &.{.{ .objl = 86, .x = 5, .y = 5 }});
         cell.vectors[0].quapos = c.quapos;
+        cell.node_quapos = try s57.nodeQuapos(a, cell.vectors);
         const got = (try adaptCell(a, &cell))[0].root.resolve("").?.simpleValue("qualityOfHorizontalMeasurement");
         if (c.want) |w| try t.expectEqualStrings(w, got.?) else try t.expect(got == null);
     }
