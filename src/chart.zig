@@ -1199,6 +1199,7 @@ fn catalogCrcsFor(io: std.Io, in_paths: []const []const u8) source.Crcs {
         for (entries) |e| {
             const want = s57.catalogCrc(e.crcs) orelse continue;
             const key = std.fs.path.join(gpa, &.{ root, e.path }) catch continue;
+            catalogKey(key, builtin.os.tag == .windows);
             const slot = out.getOrPut(gpa, key) catch {
                 gpa.free(key);
                 continue;
@@ -1207,6 +1208,47 @@ fn catalogCrcsFor(io: std.Io, in_paths: []const []const u8) source.Crcs {
         }
     }
     return out;
+}
+
+/// Makes `path` a key of the CRCs of `catalogCrcsFor`, in place. The catalogue gives
+/// its paths with '/', and a program on Windows can give a path with '\\', with '/',
+/// or with both. So on Windows each key, and each path that asks, has '/' alone:
+/// else no chart below its catalogue found its CRC, and the bake checked none of
+/// them, with no word (#145). Elsewhere '\\' can be a part of a name, and stays.
+fn catalogKey(path: []u8, windows: bool) void {
+    if (windows) std.mem.replaceScalar(u8, path, '\\', '/');
+}
+
+/// The CRC that `m` of `catalogCrcsFor` gives for the chart at `path`.
+fn catalogCrcOf(m: *const std.StringHashMapUnmanaged(u32), path: []const u8) ?u32 {
+    return catalogCrcIn(m, path, builtin.os.tag == .windows);
+}
+
+fn catalogCrcIn(m: *const std.StringHashMapUnmanaged(u32), path: []const u8, windows: bool) ?u32 {
+    if (!windows) return m.get(path);
+    var sf = std.heap.stackFallback(1024, gpa);
+    const a = sf.get();
+    const key = a.dupe(u8, path) catch return null;
+    defer a.free(key);
+    catalogKey(key, true);
+    return m.get(key);
+}
+
+test "a key of the catalogue is the same from both sides, with each sign of a path" {
+    var m: std.StringHashMapUnmanaged(u32) = .empty;
+    defer m.deinit(std.testing.allocator);
+    // The key as catalogCrcsFor makes it on Windows: the folder of the bake with
+    // '\\', and the path of the catalogue with '/'.
+    var key = "C:\\charts\\ENC_ROOT\\GB/X/1/1/X.001".*;
+    catalogKey(&key, true);
+    try m.put(std.testing.allocator, &key, 7);
+    for ([_][]const u8{
+        "C:\\charts\\ENC_ROOT\\GB\\X\\1\\1\\X.001",
+        "C:/charts/ENC_ROOT/GB/X/1/1/X.001",
+        "C:/charts\\ENC_ROOT/GB\\X/1\\1/X.001",
+    }) |p| try std.testing.expectEqual(@as(?u32, 7), catalogCrcIn(&m, p, true));
+    // Elsewhere a '\\' is a part of a name.
+    try std.testing.expectEqual(@as(?u32, null), catalogCrcIn(&m, "C:\\charts\\ENC_ROOT\\GB\\X\\1\\1\\X.001", false));
 }
 
 fn freeCrcMap(m: *std.StringHashMapUnmanaged(u32)) void {
@@ -1227,7 +1269,7 @@ fn freeCrcMap(m: *std.StringHashMapUnmanaged(u32)) void {
 fn catalogVerified(io: std.Io, path: []const u8, crcs: *const std.StringHashMapUnmanaged(u32)) bool {
     const check = struct {
         fn one(io_: std.Io, p: []const u8, m: *const std.StringHashMapUnmanaged(u32)) bool {
-            const want = m.get(p) orelse return true;
+            const want = catalogCrcOf(m, p) orelse return true;
             const bytes = std.Io.Dir.cwd().readFileAlloc(io_, p, gpa, .limited(MAX_CELL_BYTES)) catch {
                 note("CHART LOST {s}: did not read\n", .{p});
                 return false;
@@ -5672,12 +5714,22 @@ test "the nearest catalogue counts, in each order of the charts" {
     });
     const root = try std.fs.path.join(a, &.{ ".zig-cache", "tmp", &tmp.sub_path });
     // The first is too deep to reach the upper catalogue by itself.
-    const deep = try std.fs.path.join(a, &.{ root, "set/GB/X/1/0/X.000" });
-    const flat = try std.fs.path.join(a, &.{ root, "set/Y.000" });
-    const update = try std.fs.path.join(a, &.{ root, "set/GB/X/1/1/X.001" });
+    // The paths of a bake, with the separator of the system.
+    const deep = try std.fs.path.join(a, &.{ root, "set", "GB", "X", "1", "0", "X.000" });
+    const flat = try std.fs.path.join(a, &.{ root, "set", "Y.000" });
+    const update = try std.fs.path.join(a, &.{ root, "set", "GB", "X", "1", "1", "X.001" });
     for ([_][2][]const u8{ .{ deep, flat }, .{ flat, deep } }) |paths| {
         var crcs = catalogCrcsFor(io, &paths);
         defer freeCrcMap(&crcs);
-        try std.testing.expectEqual(@as(?u32, 2), crcs.get(update));
+        try std.testing.expectEqual(@as(?u32, 2), catalogCrcOf(&crcs, update));
+        // On Windows a path can have '\\', '/', or both, and each finds its CRC.
+        if (builtin.os.tag == .windows) {
+            const slashes = try a.dupe(u8, update);
+            std.mem.replaceScalar(u8, slashes, '\\', '/');
+            const backslashes = try a.dupe(u8, update);
+            std.mem.replaceScalar(u8, backslashes, '/', '\\');
+            const both = try std.mem.concat(a, u8, &.{ root, "/set\\GB/X\\1/1\\X.001" });
+            for ([_][]const u8{ slashes, backslashes, both }) |p| try std.testing.expectEqual(@as(?u32, 2), catalogCrcOf(&crcs, p));
+        }
     }
 }

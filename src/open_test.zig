@@ -337,7 +337,11 @@ test "bake.tree bakes a chart again for an update that its producer packed befor
     // An unzip writes the file now and gives it the time in the archive.
     const old = std.Io.Timestamp.fromNanoseconds(1_700_000_000 * std.time.ns_per_s);
     try tc.write(io, f.tmp.dir, &.{.{ .name = "in/A/TS5TEST1.001", .data = try f.update(1) }});
-    try f.tmp.dir.setTimestamps(io, "in/A/TS5TEST1.001", .{ .modify_timestamp = .{ .new = old } });
+    // The time goes through the file: on Windows, Zig 0.17 cannot set it
+    // by the path yet.
+    const upd = try f.tmp.dir.openFile(io, "in/A/TS5TEST1.001", .{ .mode = .read_write });
+    defer upd.close(io);
+    try upd.setTimestamps(io, .{ .modify_timestamp = .{ .new = old } });
     try testing.expectEqual(@as(usize, 1), try tile57.bake.tree(io, in, out, null, 1, null, null, null));
     try testing.expectEqual(@as(usize, 0), try tile57.bake.tree(io, in, out, null, 1, null, null, null));
 }
