@@ -47,7 +47,7 @@ const replay = @import("replay.zig");
 pub const replayTile = replay.replayTile;
 
 /// The scale from which an offset sign is in its area.
-pub const sign_fit = @import("sign_fit.zig");
+pub const sign_fit = coverage.sign_fit;
 
 /// Output tile encoding: classic Mapbox Vector Tile, or MapLibre Tile.
 pub const TileFormat = enum { mvt, mlt };
@@ -689,6 +689,7 @@ pub const TileSurface = struct {
             .class = meta.class,
             .s57 = meta.s57_json,
             .cell = meta.cell_name,
+            .object = meta.object,
             .lnam = meta.lnam,
             .lnam_refs = meta.lnam_refs,
             .band = meta.band,
@@ -812,6 +813,7 @@ pub const TileSurface = struct {
         // Linestyle-embedded: tangent rotation turns with the chart, so rot_north is
         // inherent — and historically serialized AFTER scale. Keep that order.
         if (placement == .line) try props.append(s.a, .{ .key = "rot_north", .value = .{ .int = 1 } });
+        if (placement == .point) try appendObject(s.a, &props, s.cur);
         try appendMeta(s.a, &props, s.cur);
         const parts = try s.a.alloc([]const mvt.Point, 1);
         const single = try s.a.alloc(mvt.Point, 1);
@@ -876,6 +878,7 @@ pub const TileSurface = struct {
         } });
         try props.append(s.a, .{ .key = "valdco", .value = .{ .double = valdco_m } });
         try props.append(s.a, .{ .key = "scale", .value = .{ .double = SYMBOL_SCALE } });
+        try appendObject(s.a, &props, s.cur);
         try appendMeta(s.a, &props, s.cur);
         const parts = try s.a.alloc([]const mvt.Point, 1);
         const single = try s.a.alloc(mvt.Point, 1);
@@ -898,6 +901,7 @@ pub const TileSurface = struct {
             try props.append(s.a, .{ .key = rule, .value = .{ .string = alt.official } });
         }
         if (text_style.official.len > 0) try props.append(s.a, .{ .key = "text_official", .value = .{ .string = text_style.official } });
+        try appendObject(s.a, &props, s.cur);
         try appendMeta(s.a, &props, s.cur);
         const parts = try s.a.alloc([]const mvt.Point, 1);
         const single = try s.a.alloc(mvt.Point, 1);
@@ -1168,7 +1172,7 @@ fn hasAdditionalInfo(f: s57.Feature) bool {
 }
 
 test "the metadata has the number of the bake" {
-    const meta = try metadataJson(std.testing.allocator, &.{}, &.{}, null, null, null);
+    const meta = try metadataJson(std.testing.allocator, &.{}, &.{}, null, null, null, null);
     defer std.testing.allocator.free(meta);
     try std.testing.expectEqual(BAKE_REVISION, bakeRevision(meta).?);
     // The text of 0.3.0, of a later engine, and of other programs.
@@ -1226,7 +1230,9 @@ pub const ARCHIVE_NAME = "chartplotter";
 /// - 1: the first number.
 /// - 2: a wreck of a native S-101 chart with no depth and no water level had no
 ///   danger sign.
-pub const BAKE_REVISION: u32 = 2;
+/// - 3: the list of the areas with a sign. Before it, a restricted area had no
+///   sign and no name where a finer chart covered its middle.
+pub const BAKE_REVISION: u32 = 3;
 
 /// What the text of the metadata says of the bake: null for an archive of
 /// another program, and 0 for a bake from before the first number. The two
@@ -1255,10 +1261,12 @@ pub fn bakeRevision(metadata: []const u8) ?u32 {
 /// `light_reach_json` (see `coverage.encodeLightReachJson`), when non-null, is the
 /// cell's sector-figure reach summary spliced under a "light_reach" key so the
 /// compositor can widen its tile addressing without re-portraying the cell.
+/// `signs`, when non-null, is the place of the list of the areas with a sign
+/// (coverage.signs) in the data section, under a "signs" key.
 /// `source_json` (see `s101.source.Report.json`), when non-null, says which
 /// updates are in the chart, under a "source" key.
 /// Caller owns the returned bytes (allocated in `a`).
-pub fn metadataJson(a: Allocator, scamin: []const u32, languages: []const []const u8, coverage_json: ?[]const u8, light_reach_json: ?[]const u8, source_json: ?[]const u8) ![]const u8 {
+pub fn metadataJson(a: Allocator, scamin: []const u32, languages: []const []const u8, coverage_json: ?[]const u8, light_reach_json: ?[]const u8, signs: ?[2]u64, source_json: ?[]const u8) ![]const u8 {
     var b = std.ArrayList(u8).empty;
     try b.appendSlice(a, std.fmt.comptimePrint("{{\"name\":\"{s}\",\"bake\":{d},\"format\":\"pbf\",\"vector_layers\":[", .{ ARCHIVE_NAME, BAKE_REVISION }));
     for (VECTOR_LAYERS, 0..) |name, i| {
@@ -1295,6 +1303,7 @@ pub fn metadataJson(a: Allocator, scamin: []const u32, languages: []const []cons
         try b.appendSlice(a, ",\"light_reach\":");
         try b.appendSlice(a, lj);
     }
+    if (signs) |at| try b.print(a, ",\"signs\":[{d},{d}]", .{ at[0], at[1] });
     if (source_json) |sj| {
         try b.appendSlice(a, ",\"source\":");
         try b.appendSlice(a, sj);
@@ -1325,6 +1334,8 @@ const Meta = struct {
     // Source ENC cell name (the pick report's "source cell" badge). "" = omitted
     // (unknown cell name, or pick attributes disabled). From s57.Cell.name.
     cell: []const u8 = "",
+    // The index of an area or a line in its chart, for its signs and texts.
+    object: ?u32 = null,
     // The S-57 feature-to-feature links (CellOpts.feature_links): the LNAM and
     // the comma-joined LNAM_REFS. "" = omitted.
     lnam: []const u8 = "",
@@ -1619,6 +1630,10 @@ test "encodeS57Attrs: acronym->value JSON; skips blank + unknown; escapes" {
     }
 }
 
+fn appendObject(a: Allocator, props: *std.ArrayList(mvt.Prop), m: Meta) !void {
+    if (m.object) |n| try props.append(a, .{ .key = "object", .value = .{ .int = n } });
+}
+
 fn appendMeta(a: Allocator, props: *std.ArrayList(mvt.Prop), m: Meta) !void {
     try props.append(a, .{ .key = "display_priority", .value = .{ .int = m.display_priority } });
     // S-101 DisplayPlane: emitted only for OverRadar (plane=1); the style's sort-key
@@ -1801,6 +1816,54 @@ pub fn buildLabelCache(a: Allocator, scratch: Allocator, cell: *const s57.Cell, 
         _ = tmp.reset(.retain_capacity);
     }
     return out;
+}
+
+/// The areas of a chart that have a sign or a text at their middle, for the
+/// metadata of the archive (coverage.signs). `streams` is the instruction stream
+/// of each feature. The label cache must be there: it has the points.
+pub fn collectSigns(a: Allocator, scratch: Allocator, cell: *const s57.Cell, geo: ?GeoParts, streams: ?[]const ?[]const u8) ![]const coverage.signs.AreaSign {
+    const ss = streams orelse return &.{};
+    var tmp = std.heap.ArenaAllocator.init(scratch);
+    defer tmp.deinit();
+    var out = std.ArrayList(coverage.signs.AreaSign).empty;
+    for (cell.features, 0..) |f, i| {
+        if (f.prim < 2 or i >= ss.len) continue;
+        const stream = ss[i] orelse continue;
+        // A sign that turns with its line is right at its own place only.
+        if (f.prim == 2 and std.mem.indexOf(u8, stream, "Rotation:") != null) continue;
+        if (std.mem.indexOf(u8, stream, "TextInstruction:") == null and
+            std.mem.indexOf(u8, stream, "PointInstruction:") == null) continue;
+        defer _ = tmp.reset(.retain_capacity);
+        const parts = featureParts(tmp.allocator(), cell.*, geo, i, f) catch continue;
+        const at = featureAnchor(tmp.allocator(), cell.*, f, i, parts) orelse continue;
+        const rings = (if (f.prim == 2)
+            try linePlaces(tmp.allocator(), parts, at, cell.params.cscl)
+        else
+            try coverage.signs.shape(tmp.allocator(), parts, cell.params.cscl)) orelse continue;
+        const kept = try a.alloc([]const [2]i32, rings.len);
+        for (rings, kept) |r, *k| k.* = try a.dupe([2]i32, r);
+        try out.append(a, .{ .object = @intCast(i), .at = .{ at.lon_e7, at.lat_e7 }, .rings = kept, .line = f.prim == 2 });
+    }
+    return out.items;
+}
+
+/// The distance of the places of a number along a line, in metres on the paper chart.
+const LINE_PLACE_M: f64 = 0.01;
+
+/// The places along a line where its number can be, from its middle to both sides.
+/// Null for a line that has room for the one in its middle only.
+fn linePlaces(a: Allocator, parts: []const []s57.LonLat, middle: s57.LonLat, cscl: i32) !?[]const []const [2]i32 {
+    const total = lineLength(parts);
+    const metres = 2 * std.math.pi * 6378137.0 * @cos(std.math.degreesToRadians(middle.lat()));
+    const step = @max(LINE_PLACE_M * @as(f64, @floatFromInt(@max(cscl, 1))) / metres, total / 64);
+    const half: usize = @intFromFloat(@floor(total / 2 / step - 0.25) * @as(f64, if (total > step) 1 else 0));
+    if (half == 0) return null;
+    const out = try a.alloc([2]i32, 2 * half + 1);
+    for (out, 0..) |*p, i| {
+        const q = if (i == half) middle else lineAt(parts, total / 2 + (@as(f64, @floatFromInt(i)) - @as(f64, @floatFromInt(half))) * step) orelse return null;
+        p.* = .{ q.lon_e7, q.lat_e7 };
+    }
+    return try a.dupe([]const [2]i32, &.{out});
 }
 
 /// Per-feature DRAWN-boundary cache (cell.drawn_boundary), indexed by feature index.
@@ -2070,14 +2133,24 @@ fn featureAnchor(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize, geo_pa
 /// drawing, in web-mercator. The gap between two parts has no length, so the
 /// point is always on the line. A line with no length gives its first point.
 fn lineMiddle(geo_parts: []const []s57.LonLat) ?s57.LonLat {
+    return lineAt(geo_parts, lineLength(geo_parts) / 2);
+}
+
+fn lineLength(geo_parts: []const []s57.LonLat) f64 {
     var total: f64 = 0;
-    var first: ?s57.LonLat = null;
     for (geo_parts) |p| {
-        if (first == null and p.len > 0) first = p[0];
         for (0..p.len -| 1) |i| total += worldLen(p[i], p[i + 1]);
     }
-    if (!(total > 0)) return first;
-    var left = total / 2;
+    return total;
+}
+
+/// The point of a line at the length `along` from its start.
+fn lineAt(geo_parts: []const []s57.LonLat, along: f64) ?s57.LonLat {
+    const first: ?s57.LonLat = for (geo_parts) |p| {
+        if (p.len > 0) break p[0];
+    } else null;
+    if (!(along > 0)) return first;
+    var left = along;
     var last = first;
     for (geo_parts) |p| {
         for (0..p.len -| 1) |i| {
@@ -2754,6 +2827,7 @@ fn processFeatureParsed(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize,
         .oscl = opts.oscl,
         .class = pickClass(cell, f, fi),
         .feature = @intCast(fi),
+        .object = if (f.prim == 1) null else @intCast(fi),
         .s57_json = pickJson(a, cell, f, fi, opts.pick_attrs),
         .lnam = lnamProp(a, f, opts.feature_links),
         .lnam_refs = lnamRefsProp(a, f, opts.feature_links),
@@ -4890,7 +4964,15 @@ test {
     _ = linestyle;
     _ = areasigns;
     _ = replay;
-    _ = sign_fit;
+}
+
+test "the numbers of sign_fit are those of the pictures and of the style" {
+    try std.testing.expectEqual(render.sndfrm.PX_PER_MM, sign_fit.PX_PER_MM);
+    try std.testing.expectApproxEqRel(render.resolve.Scale.at(0, 0).denom, 2 * sign_fit.WORLD, 1e-12);
+    for ([_]i64{ 1, 22500, 90000, 1 << 40 }) |n| {
+        const z: f32 = @floatCast(style.scaminDisplayZoom(@floatFromInt(n), 48));
+        try std.testing.expectApproxEqAbs(z, sign_fit.zoomOf(n, 48), 1e-6);
+    }
 }
 
 test "endScene v3: ls_style lines split into per-style source-layers" {
@@ -5168,13 +5250,13 @@ test "nationalFor prefers the mariner's language and falls back to und" {
 
 test "metadataJson states the chart's languages" {
     const a = std.testing.allocator;
-    const with = try metadataJson(a, &.{}, &.{ "und", "zho" }, null, null, null);
+    const with = try metadataJson(a, &.{}, &.{ "und", "zho" }, null, null, null, null);
     defer a.free(with);
     try std.testing.expect(std.mem.indexOf(u8, with, "\"languages\":[\"und\",\"zho\"]") != null);
 
     // A chart naming every feature in English states none, and the key is left
     // out rather than written empty.
-    const without = try metadataJson(a, &.{}, &.{}, null, null, null);
+    const without = try metadataJson(a, &.{}, &.{}, null, null, null, null);
     defer a.free(without);
     try std.testing.expect(std.mem.indexOf(u8, without, "languages") == null);
 }

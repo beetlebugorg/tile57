@@ -397,9 +397,8 @@ pub const PixelSurface = struct {
         const name = if (depth) |d| resolve.seabedToken(d, &effm) else ft.name;
         var col = self.resolveColor(name);
         col.a = ft.alpha;
-        // The canvas ends at the border of a scene of one tile. The PDF canvas
-        // draws each color opaque, so its tiles overlap.
-        const cut = col.a < 255 and self.has_origin and self.output != .pdf;
+        // The canvas ends at the border of a scene of one tile.
+        const cut = col.a < 255 and self.has_origin;
         const drawn = if (cut) try self.cutToTile(rings) else try self.toCanvas(rings);
         if (drawn.len == 0) return;
         try self.push(.area, .{ .fill = .{ .rings = drawn, .color = col } });
