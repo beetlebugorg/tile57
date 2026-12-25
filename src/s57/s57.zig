@@ -680,6 +680,18 @@ pub fn isLowAccuracyQuapos(q: i32) bool {
     return q != 0 and q != 1 and q != 10 and q != 11;
 }
 
+pub const NodeQuapos = std.AutoHashMapUnmanaged(u64, i32);
+
+/// The QUAPOS of each node of `vectors` that has one, for Cell.node_quapos.
+pub fn nodeQuapos(a: Allocator, vectors: []const VectorRecord) !NodeQuapos {
+    var out: NodeQuapos = .empty;
+    for (vectors) |v| {
+        if (v.quapos == 0 or (v.rcnm != RCNM_VI and v.rcnm != RCNM_VC)) continue;
+        try out.put(a, vkey.of(v.rcnm, v.rcid), v.quapos);
+    }
+    return out;
+}
+
 /// True when any FSPT edge ref carries MASK/USAG masking info (S-52 §8.6.2). When
 /// false the drawn geometry equals the full geometry, so callers keep the fast path
 /// (the precomputed/full parts) instead of re-assembling a drawable subset.
@@ -762,6 +774,8 @@ pub const Cell = struct {
     features: []const Feature,
     nodes: std.AutoHashMap(u64, LonLat), // (rcnm<<32|rcid) -> point (VI/VC)
     edges: std.AutoHashMap(u32, usize), // edge rcid -> index into vectors
+    /// The QUAPOS of each node that has one, by the key of `nodes`. Arena-backed.
+    node_quapos: NodeQuapos = .empty,
     sounding_vecs: std.AutoHashMap(u64, usize), // (rcnm<<32|rcid) -> vector idx (SG3D nodes)
     /// Edge RCIDs referenced by any coast-definer (COALNE/LNDARE/SLCONS). A non-coast-
     /// definer area's boundary edge that's in here IS the coastline, so it's dropped
@@ -1202,6 +1216,19 @@ pub const Cell = struct {
             if (self.nodes.get(key_vc)) |p| return p;
         }
         return null;
+    }
+
+    /// QUAPOS of the node that gives point feature `f` its position (pointGeometry),
+    /// or 0 when the node has none.
+    pub fn pointQuapos(self: Cell, f: Feature) i32 {
+        if (self.node_quapos.count() == 0) return 0;
+        for (f.refs) |ref| {
+            for ([_]u8{ ref.name.rcnm, RCNM_VI, RCNM_VC }) |rcnm| {
+                const key = vkey.of(rcnm, ref.name.rcid);
+                if (self.nodes.contains(key)) return self.node_quapos.get(key) orelse 0;
+            }
+        }
+        return 0;
     }
 
     /// Effective QUAPOS (quality of position) over a feature's DRAWN edges: the
@@ -2779,7 +2806,8 @@ pub fn parseCellResults(gpa: Allocator, base_bytes: []const u8, updates: []const
         if (f.foid != 0) try foid_index.put(a, f.foid, i);
     }
 
-    return .{ .params = params, .dsid = dsid, .updates_applied = applied, .cancelled = cancelled, .missing_records = missing_records, .vectors = vectors.items, .features = features.items, .nodes = nodes, .edges = edges, .sounding_vecs = sounding_vecs, .coast_edges = coast_edges, .safety_edges = try safety.edges(a, gpa, features.items, null), .foid_index = foid_index, .arena = arena };
+    const node_quapos = try nodeQuapos(a, vectors.items);
+    return .{ .params = params, .dsid = dsid, .updates_applied = applied, .cancelled = cancelled, .missing_records = missing_records, .vectors = vectors.items, .features = features.items, .nodes = nodes, .edges = edges, .node_quapos = node_quapos, .sounding_vecs = sounding_vecs, .coast_edges = coast_edges, .safety_edges = try safety.edges(a, gpa, features.items, null), .foid_index = foid_index, .arena = arena };
 }
 
 // ---- tests --------------------------------------------------------------

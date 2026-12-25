@@ -368,11 +368,12 @@ fn androidLibcFile(b: *std.Build, ndk: []const u8, triple: []const u8, api: u32)
         \\include_dir={s}/usr/include
         \\sys_include_dir={s}/usr/include/{s}
         \\crt_dir={s}/usr/lib/{s}/{d}
+        \\cc_dir={s}/usr/lib/{s}/{d}
         \\msvc_lib_dir=
         \\kernel32_lib_dir=
-        \\gcc_dir=
+        \\darwin_sdk_dir=
         \\
-    , .{ sysroot, sysroot, triple, sysroot, triple, api });
+    , .{ sysroot, sysroot, triple, sysroot, triple, api, sysroot, triple, api });
     return b.addWriteFiles().add(b.fmt("android-libc-{s}.txt", .{triple}), content);
 }
 
@@ -1318,7 +1319,7 @@ pub fn build(b: *std.Build) void {
     });
     _ = addPkgTest(b, test_step, "src/jsonlimit.zig", target, optimize, &.{});
     // The view of `tile57 png` with no --view: a file of tools/ with tests.
-    _ = addPkgTest(b, test_step, "tools/fitview.zig", target, optimize, &.{});
+    _ = addPkgTest(b, test_step, "tools/fitview.zig", target, optimize, &.{.{ .name = "buildinfo", .module = buildinfo_mod }});
     _ = addPkgTest(b, test_step, "src/errors.zig", target, optimize, &.{});
     // Charts read straight out of a .zip, and the aux files that travel with
     // them: pure over std, so each tests alone.
@@ -1451,7 +1452,16 @@ pub fn build(b: *std.Build) void {
         api_mod.addAnonymousImport("tile_schema_md", .{ .root_source_file = b.path("docs/docs/tile-schema.md") });
         // LLD: the linker of Zig does not take the .sframe of a host crt1.o.
         // LLD cannot link Mach-O, so macOS keeps the default linker.
-        test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = api_mod, .use_llvm = true, .use_lld = if (target.result.os.tag == .macos) null else true })).step);
+        // One test takes two minutes this way, and the whole suite takes ten.
+        const filter = b.option([]const u8, "test-filter", "Run only the tests of test-api whose name has this text");
+        const api_test = b.addRunArtifact(b.addTest(.{
+            .root_module = api_mod,
+            .use_llvm = true,
+            .use_lld = if (target.result.os.tag == .macos) null else true,
+            .filters = if (filter) |f| b.dupeStrings(&.{f}) else &.{},
+        }));
+        test_step.dependOn(&api_test.step);
+        b.step("test-api", "Run the tests of the public Zig API (src/api_test.zig)").dependOn(&api_test.step);
     }
     const bundle_test_step = b.step("bundle-test", "Run the bundle / per-cell composite tests");
     bundle_test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = bundle_test_mod })).step);

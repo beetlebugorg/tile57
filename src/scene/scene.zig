@@ -30,6 +30,7 @@ const symins = @import("symins.zig"); // SYMINS02 native fallback (NEWOBJ produc
 
 // Light-sector reach (scene/lightreach.zig), re-exported so chart + bake_enc keep
 // reaching it through the scene module.
+pub const shared_edges = @import("shared_edges.zig"); // S-52 10.3.4.1: one line on a shared edge
 const lightreach = @import("lightreach.zig");
 pub const LightReach = lightreach.LightReach;
 pub const collectLightReach = lightreach.collectLightReach;
@@ -480,12 +481,17 @@ pub const CellOpts = struct {
     light_range_m: f64 = 0,
     /// The results of the danger rules (see CellRef.dangers).
     dangers: ?[]const s57.danger.Entry = null,
+    /// The lines that a line of higher priority hides in part (see CellRef.line_cuts).
+    line_cuts: ?*const shared_edges.Cuts = null,
     /// The result that the marks of this pass belong to. Null when the feature
     /// has one pass for each setting.
     danger: ?rs.Danger = null,
-    /// Draw only the marks that have no SCAMIN: the SCAMIN of the feature hides
-    /// the others in this tile.
-    no_scamin_only: bool = false,
+    /// The SCAMIN of a light that has none, in a tile below the band of its chart.
+    /// 0 = none (see appendCellFeatures).
+    light_scamin: i64 = 0,
+    /// Below the band of the chart: an object with a SCAMIN under this one shows at no
+    /// scale of the tile. 0 = none.
+    far_below: f64 = 0,
     /// Isolated single-feature render (the `explore --kitty` thumbnail): portray
     /// ONLY the feature at this index, skipping every other feature in the cell.
     /// null = the normal whole-cell pass. See CellRef.only_fi.
@@ -500,8 +506,7 @@ pub const CellOpts = struct {
 /// The zoom at which a cell of compilation scale `cscl` enters its own band's
 /// native window. At or above it the cell is being displayed at roughly the
 /// scale it was drawn for; below it the baker is filling down far past that
-/// scale, which is what both the sub-band SCAMIN cull and the fill-down
-/// generalization key on.
+/// scale, which is what the fill-down generalization keys on.
 pub fn subBandFloor(cscl: i32) u8 {
     const band = @import("tiles").band;
     return band.bandZooms(band.bandOf(cscl)).min;
@@ -561,6 +566,10 @@ pub const TileSurface = struct {
     safety: std.ArrayList(mvt.Feature) = .empty,
     /// Current feature meta, set by beginFeature; the draw methods read it.
     cur: Meta = .{ .display_priority = 0 },
+    /// The features of the layers mvt.FAR. Null until the first one.
+    far: ?*TileSurface = null,
+    /// True while the current feature goes to `far`.
+    cur_far: bool = false,
     /// Latitude (degrees) the v3 gate-zoom precomputes correct for — the
     /// tile's centre. 0 (the equator) when the producer doesn't set it; the
     /// gates then err late by the cos(lat) factor, exactly like the old
@@ -603,6 +612,7 @@ pub const TileSurface = struct {
         .pick_area = pickArea,
         .draw_figure = drawFigure,
         .keeps_figure_lines = true,
+        .wants_far = wantsFar,
         .draw_contour_label = drawContourLabel,
         .draw_depth_text = drawDepthText,
     };
@@ -641,7 +651,8 @@ pub const TileSurface = struct {
     }
 
     fn sp(ctx: *anyopaque) *TileSurface {
-        return @ptrCast(@alignCast(ctx));
+        const s: *TileSurface = @ptrCast(@alignCast(ctx));
+        return if (s.cur_far) s.far.? else s;
     }
 
     fn areasL(s: *TileSurface) *std.ArrayList(mvt.Feature) {
@@ -671,7 +682,18 @@ pub const TileSurface = struct {
 
     fn beginScene(_: *anyopaque, _: u8) rs.Error!void {}
 
+    fn wantsFar(_: *anyopaque) bool {
+        return true;
+    }
+
     fn beginFeature(ctx: *anyopaque, meta: *const rs.FeatureMeta) rs.Error!void {
+        const own: *TileSurface = @ptrCast(@alignCast(ctx));
+        own.cur_far = meta.far;
+        if (meta.far and own.far == null) {
+            const far = try own.a.create(TileSurface);
+            far.* = .{ .a = own.a, .format = own.format, .gate_lat = own.gate_lat, .copies_lines = own.copies_lines, .walk_linestyles = own.walk_linestyles, .linestyle_scale = own.linestyle_scale };
+            own.far = far;
+        }
         const s = sp(ctx);
         s.cur = .{
             .display_priority = meta.display_priority,
@@ -679,6 +701,7 @@ pub const TileSurface = struct {
             .display_category = meta.display_category,
             .vg = meta.vg,
             .vg2 = meta.vg2,
+            .vg_over = meta.vg_over,
             .zone = meta.zone,
             // The warning lines have their limit in `oscl` alone. Only a scene for
             // a host has it as a SCAMIN too (replay.metaFromProps).
@@ -933,7 +956,22 @@ pub const TileSurface = struct {
     fn endFeature(_: *anyopaque) rs.Error!void {}
 
     fn endScene(ctx: *anyopaque, out: Allocator) rs.Error![]u8 {
-        const s = sp(ctx);
+        const s: *TileSurface = @ptrCast(@alignCast(ctx));
+        var layers = std.ArrayList(mvt.Layer).empty;
+        try s.appendLayers(&layers);
+        if (s.far) |far| {
+            const first = layers.items.len;
+            try far.appendLayers(&layers);
+            for (layers.items[first..]) |*l| l.name = try std.mem.concat(s.a, u8, &.{ mvt.FAR, l.name });
+        }
+        if (layers.items.len == 0) return out.alloc(u8, 0);
+        return switch (s.format) {
+            .mvt => mvt.encode(out, .{ .layers = layers.items }),
+            .mlt => mlt.encode(out, .{ .layers = layers.items }),
+        };
+    }
+
+    fn appendLayers(s: *TileSurface, layers: *std.ArrayList(mvt.Layer)) rs.Error!void {
         // v2 tile schema (tile57/2): fold each SCAMIN twin into its BASE source-layer,
         // so the archive carries 6 vector layers (areas, area_patterns, lines,
         // point_symbols, soundings, text) instead of 11. SCAMIN band-independence is
@@ -956,7 +994,6 @@ pub const TileSurface = struct {
         try augmentV3(s.a, s.points.items, .point, s.gate_lat);
         try augmentV3(s.a, s.soundings.items, .point, s.gate_lat);
         try augmentV3(s.a, s.texts.items, .text, s.gate_lat);
-        var layers = std.ArrayList(mvt.Layer).empty;
         if (s.areas.items.len > 0) try layers.append(s.a, .{ .name = "areas", .features = s.areas.items });
         if (s.area_patterns.items.len > 0) try layers.append(s.a, .{ .name = "area_patterns", .features = s.area_patterns.items });
         // v3: linestyle-decorated lines split out of `lines` into one
@@ -989,11 +1026,6 @@ pub const TileSurface = struct {
         if (s.texts.items.len > 0) try layers.append(s.a, .{ .name = "text", .features = s.texts.items });
         if (s.pick_areas.items.len > 0) try layers.append(s.a, .{ .name = "pick_areas", .features = s.pick_areas.items });
         if (s.figures.items.len > 0) try layers.append(s.a, .{ .name = "light_figures", .features = s.figures.items });
-        if (layers.items.len == 0) return out.alloc(u8, 0);
-        return switch (s.format) {
-            .mvt => mvt.encode(out, .{ .layers = layers.items }),
-            .mlt => mlt.encode(out, .{ .layers = layers.items }),
-        };
     }
 };
 
@@ -1123,8 +1155,14 @@ fn effScamin(f: s57.Feature, opts: CellOpts) ?i64 {
     // unreadable carpet at the coarse end. Honour what the producer asked for.
     if (f.objl == OBJL_SOUNDG) return featureScamin(f) orelse
         (if (opts.sounding_scamin > 0) opts.sounding_scamin else null);
-    const sc = featureScamin(f) orelse return null;
+    const sc = featureScamin(f) orelse return if (f.objl == 75 and opts.light_scamin > 0) opts.light_scamin else null;
     return @max(sc, opts.eff_scamin_floor);
+}
+
+/// True when `scamin` hides an object at each scale of a tile below the band of its
+/// chart (CellOpts.far_below).
+fn hidesFar(scamin: ?i64, opts: CellOpts) bool {
+    return opts.far_below > 0 and scamin != null and @as(f64, @floatFromInt(scamin.?)) < opts.far_below;
 }
 
 /// S-57 object class: SOUNDG, the spot-sounding multipoint. (A wreck, rock or
@@ -1237,7 +1275,9 @@ pub const ARCHIVE_NAME = "chartplotter";
 ///   an update, with no word about it, and its archive is newer than the update.
 /// - 6: a damaged chart in a folder below its catalogue, on Windows. Before it, the
 ///   bake did not compare its CRC, so a chart could have a wrong depth.
-pub const BAKE_REVISION: u32 = 6;
+/// - 7: each object below the band of its chart, in the layers of mvt.FAR. Before it,
+///   a display with `ignore_scamin` lacked objects far out, with no word about it.
+pub const BAKE_REVISION: u32 = 7;
 
 /// What the text of the metadata says of the bake: null for an archive of
 /// another program, and 0 for a bake from before the first number. The two
@@ -1363,6 +1403,7 @@ const Meta = struct {
     danger: ?rs.Danger = null, // the result of the danger rules that the marks belong to
     zone: ?rs.ZoneRange = null, // the depth range of a data-quality zone
     vg2: i64 = 0, // the second viewing group of a symbol (0 = none)
+    vg_over: i64 = 0, // the viewing group of the line that hides this part (0 = none)
     figure: bool = false, // a line that is a light figure (rs.FeatureMeta.figure)
 };
 
@@ -1606,6 +1647,15 @@ pub fn encodeS57Attrs(a: Allocator, f: s57.Feature) ![]const u8 {
     return buf.items;
 }
 
+test "withQuapos: the quality of the position follows the attributes" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    try std.testing.expectEqualStrings("", try withQuapos(a, "", 0));
+    try std.testing.expectEqualStrings("{\"QUAPOS\":\"4\"}", try withQuapos(a, "", 4));
+    try std.testing.expectEqualStrings("{\"VALSOU\":\"5\",\"QUAPOS\":\"8\"}", try withQuapos(a, "{\"VALSOU\":\"5\"}", 8));
+}
+
 test "encodeS57Attrs: acronym->value JSON; skips blank + unknown; escapes" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
@@ -1658,6 +1708,7 @@ fn appendMeta(a: Allocator, props: *std.ArrayList(mvt.Prop), m: Meta) !void {
         }
     };
     if (m.vg2 != 0) try props.append(a, .{ .key = "vg2", .value = .{ .int = m.vg2 } });
+    if (m.vg_over != 0) try props.append(a, .{ .key = "vg_over", .value = .{ .int = m.vg_over } });
     // A side with no limit has no property.
     if (m.zone) |r| {
         if (std.math.isFinite(r.lo)) try props.append(a, .{ .key = "zone_lo", .value = .{ .double = r.lo } });
@@ -1797,6 +1848,9 @@ pub fn buildLabelCache(a: Allocator, scratch: Allocator, cell: *const s57.Cell, 
     const ss = streams orelse return out;
     var tmp = std.heap.ArenaAllocator.init(scratch);
     defer tmp.deinit();
+    var ground = std.heap.ArenaAllocator.init(scratch);
+    defer ground.deinit();
+    const covered = cell.mcovrCoverage(ground.allocator());
     for (cell.features, 0..) |f, i| {
         if (f.prim != 2 and f.prim != 3) continue;
         const stream: ?[]const u8 = if (i < ss.len) ss[i] else null;
@@ -1817,7 +1871,7 @@ pub fn buildLabelCache(a: Allocator, scratch: Allocator, cell: *const s57.Cell, 
             false;
         if (!hasAdditionalInfo(f) and !places_symbol) continue;
         const parts = featureParts(tmp.allocator(), cell.*, geo, i, f) catch continue;
-        out[i] = if (f.prim == 2) lineMiddle(parts) else s57.areaRepresentativePoint(tmp.allocator(), parts);
+        out[i] = if (f.prim == 2) lineMiddle(parts) else coveredMiddle(tmp.allocator(), parts, covered);
         _ = tmp.reset(.retain_capacity);
     }
     return out;
@@ -2006,7 +2060,7 @@ fn placeKey(p: s57.LonLat) u64 {
 /// `part` in world coords, with the rank of each point. A closed line with ranks
 /// begins at the point that stays longest: its first and its last point are one
 /// place, and a tile without it would open the line.
-fn makeWorldPart(a: Allocator, part: []const s57.LonLat, ranks: ?*const PointRanks) !WPart {
+pub fn makeWorldPart(a: Allocator, part: []const s57.LonLat, ranks: ?*const PointRanks) !WPart {
     const kept: []u8 = if (ranks != null) try a.alloc(u8, part.len) else &.{};
     if (ranks) |r| for (part, kept) |p, *k| {
         k.* = r.get(placeKey(p)) orelse tile.RANK_ALWAYS;
@@ -2115,7 +2169,121 @@ fn labelPoint(a: Allocator, cell: s57.Cell, fi: usize, geo_parts: [][]s57.LonLat
     // "not cached" (an unlabelled feature, or one the cache skipped) and falls back to
     // a live search — so the cached path is always byte-identical to the live one.
     if (cell.label_cache) |lc| if (fi < lc.len) if (lc[fi]) |p| return p;
-    return s57.areaRepresentativePoint(a, geo_parts);
+    return coveredMiddle(a, geo_parts, cell.mcovrCoverage(a));
+}
+
+/// The middle of the part of an area that the chart covers (M_COVR). An area can go on
+/// past the coverage, and a sign there seems to be data of this chart. `covered` has the
+/// rings of each M_COVR.
+fn coveredMiddle(a: Allocator, area: []const []s57.LonLat, covered: []const []const []const s57.LonLat) ?s57.LonLat {
+    const middle = s57.areaRepresentativePoint(a, area) orelse return null;
+    if (covered.len == 0) return middle;
+    for (covered) |rings| {
+        if (geometry.boolean.pointInEvenOdd(pointRings(a, rings) catch return middle, middle.lon_e7, middle.lat_e7)) return middle;
+    }
+    return largestMiddle(a, area, covered) catch null orelse middle;
+}
+
+/// The middle of the largest part of `area` in one of `covered`, or null.
+fn largestMiddle(a: Allocator, area: []const []s57.LonLat, covered: []const []const []const s57.LonLat) !?s57.LonLat {
+    const inEvenOdd = geometry.boolean.pointInEvenOdd;
+    var most: f64 = 0;
+    var best: ?s57.LonLat = null;
+    for (covered) |ground| {
+        const rings = try geometry.boolean.compute(a, try pointRings(a, area), try pointRings(a, ground), .intersect);
+        for (rings, 0..) |outer, i| {
+            // The size of a part with holes is the one of its outer ring.
+            const size = @abs(ringSize(outer));
+            const hole = for (rings, 0..) |ring, j| {
+                if (i != j and @abs(ringSize(ring)) > size and inEvenOdd(&.{ring}, outer[0].x, outer[0].y)) break true;
+            } else false;
+            if (hole or size <= most) continue;
+            var part = std.ArrayList([]s57.LonLat).empty;
+            for (rings, 0..) |ring, j| {
+                if (i != j and !inEvenOdd(&.{outer}, ring[0].x, ring[0].y)) continue;
+                const points = try a.alloc(s57.LonLat, ring.len + 1);
+                for (ring, points[0..ring.len]) |p, *q| q.* = .{ .lon_e7 = @intCast(p.x), .lat_e7 = @intCast(p.y) };
+                points[ring.len] = points[0];
+                try part.insert(a, if (i == j) 0 else part.items.len, points);
+            }
+            best = s57.areaRepresentativePoint(a, part.items) orelse continue;
+            most = size;
+        }
+    }
+    return best;
+}
+
+/// The rings in which a sign beside its pivot must lie: those of the area, without the
+/// ground that the chart does not cover.
+fn signGround(a: Allocator, cell: s57.Cell, sign: []const u8, pivot: s57.LonLat, area: []const []s57.LonLat) ![]const []const s57.LonLat {
+    if (!sign_fit.isOffset(sign)) return area;
+    const all = try pointRings(a, area);
+    for (cell.mcovrCoverage(a)) |rings| {
+        const ground = try pointRings(a, rings);
+        if (!geometry.boolean.pointInEvenOdd(ground, pivot.lon_e7, pivot.lat_e7)) continue;
+        const past = try geometry.boolean.compute(a, all, ground, .diff);
+        if (past.len == 0) return area;
+        const part = try geometry.boolean.compute(a, all, ground, .intersect);
+        const out = try a.alloc([]const s57.LonLat, part.len);
+        for (part, out) |ring, *q| {
+            const points = try a.alloc(s57.LonLat, ring.len);
+            for (ring, points) |p, *t| t.* = .{ .lon_e7 = @intCast(p.x), .lat_e7 = @intCast(p.y) };
+            q.* = points;
+        }
+        return out;
+    }
+    return area;
+}
+
+fn pointRings(a: Allocator, rings: anytype) ![]const []const geometry.boolean.Pt {
+    const out = try a.alloc([]const geometry.boolean.Pt, rings.len);
+    for (rings, out) |ring, *q| {
+        const points = try a.alloc(geometry.boolean.Pt, ring.len);
+        for (ring, points) |p, *t| t.* = .{ .x = p.lon_e7, .y = p.lat_e7 };
+        q.* = points;
+    }
+    return out;
+}
+
+/// Two times the signed size of a ring, in square units.
+fn ringSize(ring: []const geometry.boolean.Pt) f64 {
+    var sum: f64 = 0;
+    var last = ring[ring.len - 1];
+    for (ring) |p| {
+        sum += @as(f64, @floatFromInt(last.x - ring[0].x)) * @as(f64, @floatFromInt(p.y - ring[0].y)) - @as(f64, @floatFromInt(p.x - ring[0].x)) * @as(f64, @floatFromInt(last.y - ring[0].y));
+        last = p;
+    }
+    return sum;
+}
+
+test "the sign of an area that goes on past the coverage is in the covered part" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const P = s57.LonLat;
+    const box = struct {
+        fn box(al: Allocator, w: f64, s: f64, e: f64, n: f64) []P {
+            return al.dupe(P, &.{ P.init(w, s), P.init(e, s), P.init(e, n), P.init(w, n), P.init(w, s) }) catch unreachable;
+        }
+    }.box;
+    const area: []const []P = &.{box(a, 10, 50, 10.4, 50.1)};
+    const at = struct {
+        fn at(p: ?P) [2]f64 {
+            return .{ @round(p.?.lon() * 1e4) / 1e4, @round(p.?.lat() * 1e4) / 1e4 };
+        }
+    }.at;
+    // All covered, and with no M_COVR: the middle of the area.
+    try std.testing.expectEqual([2]f64{ 10.2, 50.05 }, at(coveredMiddle(a, area, &.{})));
+    try std.testing.expectEqual([2]f64{ 10.2, 50.05 }, at(coveredMiddle(a, area, &.{&.{box(a, 9, 49, 11, 51)}})));
+    // The west fifth is covered.
+    const west = box(a, 9, 49, 10.08, 51);
+    try std.testing.expectEqual([2]f64{ 10.04, 50.05 }, at(coveredMiddle(a, area, &.{&.{west}})));
+    // Of two parts the larger one has the sign, and not a hole of the coverage in it.
+    try std.testing.expectEqual([2]f64{ 10.35, 50.05 }, at(coveredMiddle(a, area, &.{ &.{west}, &.{box(a, 10.3, 49, 11, 51)} })));
+    const p = coveredMiddle(a, area, &.{&.{ box(a, 10.25, 49, 11, 51), box(a, 10.3, 50.03, 10.35, 50.07) }}).?;
+    try std.testing.expect(p.lon() > 10.25 and !(p.lon() > 10.3 and p.lon() < 10.35 and p.lat() > 50.03 and p.lat() < 50.07));
+    // An area on ground with no data keeps its middle.
+    try std.testing.expectEqual([2]f64{ 10.2, 50.05 }, at(coveredMiddle(a, area, &.{&.{box(a, 9, 49, 9.5, 51)}})));
 }
 
 /// Anchor for a centred label / point symbol / info marker on a line or area
@@ -2744,7 +2912,7 @@ fn appendDepthVals(a: Allocator, props: *std.ArrayList(mvt.Prop), f: s57.Feature
 /// clipping/simplification, anchoring — so surfaces only ever see draw calls.
 /// The cursor-pick report's class name for a feature. A native S-101 cell serves
 /// its S-101 class; an S-57 cell serves the S-57 acronym.
-fn pickClass(cell: s57.Cell, f: s57.Feature, fi: usize) []const u8 {
+pub fn pickClass(cell: s57.Cell, f: s57.Feature, fi: usize) []const u8 {
     if (cell.native) return if (cell.pick_class) |pc| (if (fi < pc.len) pc[fi] else "") else "";
     return catalogue.acronymByObjl(f.objl) orelse "";
 }
@@ -2754,7 +2922,30 @@ fn pickClass(cell: s57.Cell, f: s57.Feature, fi: usize) []const u8 {
 fn pickJson(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize, pick: bool) []const u8 {
     if (!pick) return "";
     if (cell.native) return if (cell.pick_json) |pj| (if (fi < pj.len) pj[fi] else "") else "";
-    return encodeS57Attrs(a, f) catch "";
+    const json = encodeS57Attrs(a, f) catch return "";
+    return withQuapos(a, json, pickQuapos(cell, f)) catch json;
+}
+
+/// The low-accuracy QUAPOS of a feature for the pick report, or 0. The records of the
+/// geometry hold it, so the attributes of the feature do not name it. A point has the
+/// value of its node. Of lines and areas only a danger has it: a long coast with some
+/// approximate edges is not an approximate object.
+fn pickQuapos(cell: s57.Cell, f: s57.Feature) i32 {
+    const q = switch (f.prim) {
+        1 => cell.pointQuapos(f),
+        else => switch (f.objl) {
+            s57.OBJL_OBSTRN, 153, 159 => cell.featureQuapos(f), // OBSTRN, UWTROC, WRECKS
+            else => 0,
+        },
+    };
+    return if (s57.isLowAccuracyQuapos(q)) q else 0;
+}
+
+/// The attribute JSON with QUAPOS as the last attribute, or as it is for 0.
+fn withQuapos(a: Allocator, json: []const u8, q: i32) ![]const u8 {
+    if (q == 0) return json;
+    const head = if (json.len > 0) json[0 .. json.len - 1] else "{";
+    return std.fmt.allocPrint(a, "{s}{s}\"QUAPOS\":\"{d}\"}}", .{ head, if (json.len > 0) "," else "", q });
 }
 
 // The feature's LNAM for the tile properties (GDAL's form), when the bake
@@ -2820,9 +3011,9 @@ fn processFeatureParsed(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize,
     const danger = opts.danger orelse dangerMeta(f, fi, opts);
     const unknown = if (danger) |d| d.kind == .unknown else false;
     const scamin = if (p.no_scale_minimum or unknown) null else effScamin(f, opts);
-    if (opts.no_scamin_only and scamin != null) return;
     const cell_name = if (opts.pick_attrs) cell.name else "";
     const fmeta = rs.FeatureMeta{
+        .far = hidesFar(scamin, opts),
         .display_priority = p.display_priority,
         .display_plane = p.plane,
         .display_category = p.cat,
@@ -3017,8 +3208,18 @@ fn processFeatureParsed(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize,
 
     const force_dash = if (cell.low_accuracy) |l| l[fi] else lowAccuracyLine(cell, f);
 
-    if (!opts.suppress_lines) for (p.lines) |ln| {
+    if (!opts.suppress_lines) for (p.lines, 0..) |ln, li| {
         const lmeta = painted(fmeta, ln.paint);
+        if (opts.line_cuts) |cuts| if (cuts.get(.{ .feature = @intCast(fi), .line = @intCast(li), .plain = bnd == 0 })) |cut| {
+            const solid = std.mem.eql(u8, ln.style, "solid") and (ln.edges.len > 0 or !force_dash);
+            try emitCutLine(la, cut.kept, ln, solid, lmeta, valdco, z, x, y, tb, box, opts, surf);
+            for (cut.under) |u| {
+                var umeta = lmeta;
+                umeta.vg_over = u.vg;
+                try emitCutLine(la, u.parts, ln, solid, umeta, valdco, z, x, y, tb, box, opts, surf);
+            }
+            continue;
+        };
         if (ln.edges.len > 0) {
             try emitEdgeLine(la, cell, f, ln, lmeta, valdco, z, x, y, tb, box, opts, surf);
             continue;
@@ -3109,7 +3310,7 @@ fn processFeatureParsed(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize,
                     const danger_depth: ?f64 = if (is_d12 and danger_class) f.attrFloat(s57.ATTR_VALSOU) else null;
                     var meta = symbolMeta(painted(fmeta, sym.paint), sym);
                     if (f.prim == 3) {
-                        const fit = sign_fit.fitOf(geo_parts, rp, sym.symbol, sym.rotation, sym.rot_north);
+                        const fit = sign_fit.fitOf(try signGround(a, cell, sym.symbol, rp, geo_parts), rp, sym.symbol, sym.rotation, sym.rot_north);
                         meta.fit_scale = fit.north_up;
                         meta.fit_scale_turned = fit.turned;
                     }
@@ -3150,6 +3351,31 @@ fn emitEdgeLine(a: Allocator, cell: s57.Cell, f: s57.Feature, ln: instructions.L
     const parts = if (opts.cover_clip) |cc| clipRunsOutsideCover(a, proj.items, cc) else proj.items;
     const dash: rs.Dash = if (std.mem.eql(u8, ln.style, "solid")) .solid else .dashed;
     try linestyle.drawPlainLine(a, parts, ln.color, ln.width, dash, box, opts.detail, &fmeta, valdco, surf);
+}
+
+/// The parts of a line that no line of higher priority hides (shared_edges.zig).
+fn emitCutLine(a: Allocator, kept: s57.DrawnBoundary, ln: instructions.Line, solid: bool, fmeta: rs.FeatureMeta, valdco: ?f64, z: u8, x: u32, y: u32, tb: [4]f64, box: tile.Box, opts: CellOpts, surf: rs.Surface) !void {
+    const complex = if (std.mem.eql(u8, ln.style, "solid")) null else linestyle.lookup(ln.style);
+    var geo = std.ArrayList([]s57.LonLat).empty;
+    var proj = std.ArrayList([]const mvt.Point).empty;
+    var detail = opts.detail;
+    for (kept.parts, kept.world) |part, world| {
+        if (!overlaps(world.bbox, tb)) continue;
+        if (complex != null) {
+            try geo.append(a, part);
+            continue;
+        }
+        if (hasRanks(world)) detail = opts.detail.ranked();
+        try proj.append(a, try projectPart(a, world, z, x, y, box, opts.detail, opts.cover_clip != null));
+    }
+    if (complex) |info| {
+        const parts = if (opts.cover_clip) |cc| clipGeoPartsOutsideCover(a, geo.items, cc, z, x, y) else geo.items;
+        return linestyle.drawComplexLine(a, parts, info, ln.style, ln.color, !opts.suppress_points, z, x, y, box, &fmeta, surf);
+    }
+    const parts = if (opts.cover_clip) |cc| clipRunsOutsideCover(a, proj.items, cc) else proj.items;
+    // As emitEdgeLine for a line on edges, and as the plain stroke for the others.
+    const dash: rs.Dash = if (solid) .solid else if (ln.edges.len > 0 or std.mem.eql(u8, ln.style, "solid")) .dashed else rs.Dash.named(ln.style);
+    try linestyle.drawPlainLine(a, parts, ln.color, ln.width, dash, box, detail, &fmeta, valdco, surf);
 }
 
 /// The safety contour on the edges that depth area `fi` draws: a DEPSC line of
@@ -3221,6 +3447,7 @@ fn emitSweptAreaFallback(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize
     const fmeta = rs.FeatureMeta{
         .display_priority = 6,
         .scamin = effScamin(f, opts),
+        .far = hidesFar(effScamin(f, opts), opts),
         .class = pickClass(cell, f, fi),
         .feature = @intCast(fi),
         .s57_json = pickJson(a, cell, f, fi, opts.pick_attrs),
@@ -3286,6 +3513,7 @@ fn emitNavSystemFallback(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize
     const fmeta = rs.FeatureMeta{
         .display_priority = 12,
         .scamin = effScamin(f, opts),
+        .far = hidesFar(effScamin(f, opts), opts),
         .class = pickClass(cell, f, fi),
         .feature = @intCast(fi),
         .s57_json = pickJson(a, cell, f, fi, opts.pick_attrs),
@@ -3382,6 +3610,7 @@ fn emitDashedBoundary(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize, g
     const fmeta = rs.FeatureMeta{
         .display_priority = 6,
         .scamin = effScamin(f, opts),
+        .far = hidesFar(effScamin(f, opts), opts),
         .class = pickClass(cell, f, fi),
         .feature = @intCast(fi),
         .s57_json = pickJson(a, cell, f, fi, opts.pick_attrs),
@@ -3565,6 +3794,10 @@ pub const CellRef = struct {
     /// The results of the danger rules by feature index (s57.danger). Null when
     /// `portrayal` is for the settings of the mariner.
     dangers: ?[]const s57.danger.Entry = null,
+    /// The parts that stay of each line with a shared edge under a line of
+    /// higher priority, from `portrayal` and `portrayal_plain`
+    /// (shared_edges.build). Null draws each line in full.
+    line_cuts: ?*const shared_edges.Cuts = null,
     /// Isolated single-feature render (see CellOpts.only_fi): portray ONLY the
     /// feature at this index. null = the normal whole-cell pass.
     only_fi: ?usize = null,
@@ -3630,6 +3863,7 @@ pub fn encodeTileWith(lines: ?*std.heap.ArenaAllocator, scratch: Allocator, out:
             .feature_links = cr.feature_links,
             .light_range_m = cr.light_range_m,
             .dangers = cr.dangers,
+            .line_cuts = cr.line_cuts,
             .only_fi = cr.only_fi,
         };
         for (columns(cr.cell, z, x, &cols)) |tx| try appendCellFeatures(a, surf, &mvt_surf, opts, cr.cell, cr.portrayal, cr.portrayal_plain, cr.portrayal_simplified, cr.portrayal_lights, cr.portrayal_national, cr.parsed, cr.geo, cr.geo_world, cr.feat_bbox, z, tx, y, tile.tileBoundsLonLat(z, tx, y), box);
@@ -3698,6 +3932,7 @@ pub fn appendTile(surf: rs.Surface, scratch: Allocator, cells: []const CellRef, 
             .feature_links = cr.feature_links,
             .light_range_m = cr.light_range_m,
             .dangers = cr.dangers,
+            .line_cuts = cr.line_cuts,
             .only_fi = cr.only_fi,
         };
         for (columns(cr.cell, z, x, &cols)) |tx| try appendCellFeatures(scratch, surf, null, opts, cr.cell, cr.portrayal, cr.portrayal_plain, cr.portrayal_simplified, cr.portrayal_lights, cr.portrayal_national, cr.parsed, cr.geo, cr.geo_world, cr.feat_bbox, z, tx, y, tile.tileBoundsLonLat(z, tx, y), box);
@@ -3835,7 +4070,7 @@ pub fn signShows(a: Allocator, cell: s57.Cell, fi: usize, points: []const instru
     } else return true;
     const parts = try featureParts(a, cell, null, fi, f);
     const pivot = featureAnchor(a, cell, f, fi, parts) orelse return true;
-    return render.resolve.signFits(sign_fit.fitOf(parts, pivot, name, sym.rotation, sym.rot_north).north_up, scale, 1);
+    return render.resolve.signFits(sign_fit.fitOf(try signGround(a, cell, name, pivot, parts), pivot, name, sym.rotation, sym.rot_north).north_up, scale, 1);
 }
 
 /// The drawing of a new object (NEWOBJ) from its own symbol instruction (SYMINS),
@@ -3881,6 +4116,7 @@ fn emitCentredSymbol(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize, ge
         .display_category = cat,
         .danger = dangerMeta(f, fi, opts),
         .scamin = effScamin(f, opts),
+        .far = hidesFar(effScamin(f, opts), opts),
         .class = pickClass(cell, f, fi),
         .feature = @intCast(fi),
         .s57_json = pickJson(a, cell, f, fi, opts.pick_attrs),
@@ -3958,6 +4194,7 @@ fn emitPickArea(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize, geo: ?G
         .display_category = 2,
         .danger = dangerMeta(f, fi, opts),
         .scamin = effScamin(f, opts),
+        .far = hidesFar(effScamin(f, opts), opts),
         .class = pickClass(cell, f, fi),
         .feature = @intCast(fi),
         .s57_json = pickJson(a, cell, f, fi, opts.pick_attrs),
@@ -4026,29 +4263,31 @@ fn appendCellFeatures(
     // LIGHTS cull margin: display-mm sector figures reach ~1 tile at every zoom;
     // ground-length legs (directional lights) reach their honest per-zoom span.
     const light_reach = lightReachTiles(opts.light_range_m, z, (tb[1] + tb[3]) * 0.5);
-    // Sub-band SCAMIN cull: below the cell's native band floor this is a fill-up
-    // tile (the compositor pulls finer data into coarser zooms where nothing
-    // coarser covers), and a feature whose (floored) SCAMIN cannot display
-    // anywhere in this tile is dead weight — cull it so the z4 copy of a harbor
-    // cell carries land/coast/majors, not every sounding. The threshold is the
-    // tile's most permissive display denominator (its highest-|lat| edge) with
-    // one zoom of slack, so the cull stays strictly looser than any client
-    // gate-latitude choice; SCAMIN-less features always pass. So does each danger:
-    // with the scale minimum off the mariner looks for the dangers, and an object
-    // that is not in the tile is hidden with no word about it.
+    // A tile below the band of the chart has each object too, with its SCAMIN. With the
+    // scale minimum off the mariner wants to see all of them (S-52 PresLib 10.4.2), and
+    // an object that is not in the tile is hidden with no word about it.
     const subband_floor = subBandFloor(cell.params.cscl);
-    // Sub-band generalization: the same fill-up tiles the SCAMIN cull thins also
-    // carry their surviving geometry at the source's resolution rather than the
-    // display's — a coastline digitized for 1:20,000 keeps every half-pixel wiggle
-    // when it is drawn at 1:35,000,000, and thousands of islands, obstructions and
+    // Sub-band generalization: such a tile would carry its geometry at the source's
+    // resolution rather than the display's — a coastline digitized for 1:20,000 keeps
+    // every half-pixel wiggle when it is drawn at 1:35,000,000, and thousands of islands, obstructions and
     // depth-area slivers tessellate to triangles under a pixel. Below the band
     // window the geometry is generalized to what the display can resolve; inside
     // it nothing changes (see detailAt).
     const detail = detailAt(z, cell.params.cscl);
-    const subband_min_denom: f64 = if (z < subband_floor) blk: {
-        const max_abs_lat = @max(@abs(tb[1]), @abs(tb[3]));
-        const k = @import("style").scaminGateK(max_abs_lat);
-        break :blk k / @as(f64, @floatFromInt(@as(u64, 1) << @intCast(z))) / 2.0;
+    // The scale of the tile at the zoom after it, so no display with the scale minimum on
+    // shows an object that is limited to less.
+    const far_below: f64 = if (z < subband_floor)
+        @import("style").scaminGateK(@max(@abs(tb[1]), @abs(tb[3]))) / @as(f64, @floatFromInt(@as(u64, 1) << @intCast(z))) / 2.0
+    else
+        0;
+    // Below the band the lights with no SCAMIN of their own have one: the scale of the
+    // first zoom of the band. Producers leave SCAMIN off most lights of a harbor chart,
+    // and the choice of the chart is the limit. A light is a flare, a text, and legs and
+    // arcs of a fixed size on the display, so far out it covers the coast. The latitude
+    // is the highest one of the tile, so that no light shows before that zoom.
+    const light_scamin: i64 = if (z < subband_floor) blk: {
+        const k = @import("style").scaminGateK(@max(@abs(tb[1]), @abs(tb[3])));
+        break :blk @intFromFloat(@floor(k / @as(f64, @floatFromInt(@as(u64, 1) << @intCast(subband_floor)))));
     } else 0;
     if (cell.cancelled and opts.only_fi == null) try emitCancelledStripes(a, surf);
     // The box of a feature must touch this one, or that of the lights.
@@ -4067,38 +4306,10 @@ fn appendCellFeatures(
         };
         const f = fp.*;
         const ready = if (parsed) |list| list[fi] else null;
-        var no_scamin_only = false;
-        if (subband_min_denom > 0) {
-            // A danger in safe water has no SCAMIN (S-52 PresLib 13.2.19).
-            const always = if (dangerEntry(f, fi, opts.dangers)) |e|
-                e != .fixed
-            else if (ready) |p|
-                p.base.no_scale_minimum
-            else if (streamAt(portrayal, fi)) |stream|
-                instructions.noScaleMinimum(stream)
-            else
-                false;
-            if (effScamin(f, opts)) |sc| {
-                if (@as(f64, @floatFromInt(sc)) < subband_min_denom and !isDangerClass(f.objl)) {
-                    if (!always) continue;
-                    no_scamin_only = true;
-                }
-            } else if (f.objl == 75) {
-                // LIGHTS is the one class whose SCAMIN-less features do NOT ride
-                // sub-band: producers leave SCAMIN off most fine-band lights (cell
-                // selection is the intended gate — an ECDIS at this scale would
-                // never load the cell), and a light's portrayal is all fixed
-                // display-size construction — flare, characteristic text, 20/25 mm
-                // sector legs and arcs — which reads as a continent-sized doodle
-                // on a fill-up tile. The true small-scale lights arrive from the
-                // overview/general cells, SCAMIN-carrying. Ground features
-                // (land/coast/depth) keep riding.
-                continue;
-            }
-        }
         var fopts = opts;
         fopts.detail = detail;
-        fopts.no_scamin_only = no_scamin_only;
+        fopts.light_scamin = light_scamin;
+        fopts.far_below = far_below;
         // Coverage-clipped best-available composite (point half): where a finer
         // cell's M_COVR contains this feature's position, drop its symbols/text.
         // A POINT tests its own node geometry — exact, and independent of the
@@ -4159,7 +4370,8 @@ fn appendCellFeatures(
                 .lnam = lnamProp(a, f, fopts.feature_links),
                 .lnam_refs = lnamRefsProp(a, f, fopts.feature_links),
                 .cell_name = if (fopts.pick_attrs) cell.name else "",
-                .scamin = effScamin(f, opts),
+                .scamin = effScamin(f, fopts),
+                .far = hidesFar(effScamin(f, fopts), fopts),
                 .band = fopts.band,
             };
             try emitSoundings(a, cell.*, f, smeta, z, x, y, tb, surf);

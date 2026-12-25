@@ -1110,12 +1110,14 @@ test "the preferred language can be a list, and the first language with a name w
     const a = arena.allocator();
     var b = try write.Builder.init(a, .{ .dsnm = "TEST07.000", .isdt = "20261222", .params = .{ .cscl = 12000 } });
     // OBJNAM is the name in English, and NOBJNM has the language "und".
+    // One language that the chart does not state gives the national name, as on the
+    // chart. A list has only the languages that it names.
     _ = try b.point(try b.objectCode("BOYSPP"), .{ .lon = -76.47, .lat = 38.95 }, &.{
         .{ .code = try b.attributeCode("BOYSHP"), .value = "4" },
         .{ .code = try b.attributeCode("OBJNAM"), .value = "South" },
         .{ .code = try b.attributeCode("NOBJNM"), .value = "Zuid" },
     });
-    for ([_][:0]const u8{ "eng", "und", "nld,und,eng", "nld, eng,und", "nld" }, [_][]const u8{ "South", "Zuid", "Zuid", "South", "South" }) |languages, name| {
+    for ([_][:0]const u8{ "eng", "und", "nld,und,eng", "nld, eng,und", "nld" }, [_][]const u8{ "South", "Zuid", "Zuid", "South", "Zuid" }) |languages, name| {
         const r = try portray.feature(a, b.cell(), .{ .preferred_language = languages }, .{});
         errdefer std.debug.print("{s}: {s}\n", .{ languages, r.features[0].instructions orelse "-" });
         try std.testing.expect(std.mem.endsWith(u8, (try only(r.features[0].items, .text)).id, name));

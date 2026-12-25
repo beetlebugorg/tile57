@@ -278,11 +278,13 @@ test "visible: an object shows only in its season, and always with no viewing da
 
 /// The switches of the marks that an object has beside its own symbol. Mirrors
 /// the symbol clauses of mariner.commonChartFilters, so the style and each
-/// surface agree: INFORM01 (S-52 §10.6.1.1) rides show_inform_callouts, and
-/// CHDATD01 (S-52 §10.4.1.1) rides highlight_date_dependent.
+/// surface agree: INFORM01 (S-52 §10.6.1.1) rides show_inform_callouts, CHDATD01
+/// (S-52 §10.4.1.1) rides highlight_date_dependent, and LOWACC01, the mark of a
+/// position of low accuracy (S-52 §10.3.4.4, "Accuracy"), rides data_quality.
 pub fn markVisible(symbol_name: []const u8, m: *const Settings) bool {
     if (std.mem.eql(u8, symbol_name, "INFORM01")) return m.show_inform_callouts;
     if (std.mem.eql(u8, symbol_name, "CHDATD01")) return m.highlight_date_dependent;
+    if (std.mem.eql(u8, symbol_name, "LOWACC01")) return m.data_quality;
     return true;
 }
 
@@ -291,6 +293,9 @@ test "markVisible: each mark has its switch, and the date mark is on by default"
     try std.testing.expect(!markVisible("CHDATD01", &.{ .highlight_date_dependent = false }));
     try std.testing.expect(!markVisible("INFORM01", &.{}));
     try std.testing.expect(markVisible("INFORM01", &.{ .show_inform_callouts = true }));
+    try std.testing.expect(!markVisible("LOWACC01", &.{ .display_other = true }));
+    try std.testing.expect(markVisible("LOWACC01", &.{ .data_quality = true }));
+    try std.testing.expect(markVisible("LOWACC21", &.{}));
     try std.testing.expect(markVisible("BOYCAN11", &.{ .highlight_date_dependent = false }));
 }
 
@@ -347,6 +352,7 @@ pub fn visible(meta: *const rs.FeatureMeta, symbol_name: ?[]const u8, scale: Sca
     if (!metaObjectVisible(meta.class, meta.vg, m)) return false;
     if (!viewingGroupVisible(meta.vg, m.viewing_groups_off)) return false;
     if (!viewingGroupVisible(meta.vg2, m.viewing_groups_off)) return false;
+    if (meta.vg_over != 0 and viewingGroupVisible(meta.vg_over, m.viewing_groups_off)) return false;
     if (meta.safety) |e| if (!e.shows(m.safety_contour)) return false;
     if (meta.zone) |r| if (!r.shows(m.safety_contour)) return false;
     if (!dateVisible(meta, m)) return false;
@@ -843,6 +849,31 @@ test "the mariner turns off topmarks, marks, and names alone" {
             const by_style = (try evalFilter(groups, &props)).bool and (c.tgrp == null or (try evalFilter(texts, &props)).bool);
             try std.testing.expectEqual(shows, by_style);
         }
+    }
+}
+
+test "a part of a line below another one shows only while the viewing group of that one is off" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const meta = rs.FeatureMeta{ .class = "ACHARE", .vg = 26220, .vg_over = 25010 };
+    var props: std.json.ObjectMap = .empty;
+    try props.put(a, "class", .{ .string = "ACHARE" });
+    try props.put(a, "vg", .{ .integer = 26220 });
+    try props.put(a, "vg_over", .{ .integer = 25010 });
+    const Row = struct { off: ?[]const i32, shows: bool };
+    for ([_]Row{
+        .{ .off = null, .shows = false },
+        .{ .off = &.{27010}, .shows = false },
+        .{ .off = &.{ 27010, 25010 }, .shows = true },
+        .{ .off = &.{ 25010, 26220 }, .shows = false },
+    }) |row| {
+        errdefer std.debug.print("off={any}\n", .{row.off});
+        const m = Settings{ .date_dependent = false, .viewing_groups_off = row.off };
+        try std.testing.expectEqual(row.shows, visible(&meta, null, .at(15, 0), &m));
+        var shows = true;
+        for (try mariner.commonChartFilters(a, &m, null, 0)) |f| shows = shows and (try evalFilter(f, &props)).bool;
+        try std.testing.expectEqual(row.shows, shows);
     }
 }
 

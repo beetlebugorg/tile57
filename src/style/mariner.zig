@@ -144,8 +144,7 @@ pub const Settings = struct {
 
     // -- The scale minimum (SCAMIN) off: S-52 PresLib 10.4.2 asks for this switch.
     // When true, no feature is hidden by its smallest scale. Below the band of its
-    // chart a tile has only the dangers (wrecks, rocks, and obstructions) of the
-    // features that their scale hides there.
+    // chart a tile has the hidden features in layers of their own (mvt.FAR).
     ignore_scamin: bool = false,
 
     // -- gate SCAMIN with a live client-driven filter instead of per-value bucket
@@ -924,10 +923,16 @@ pub fn commonChartFilters(a: std.mem.Allocator, m: *const Settings, enabled_band
         const hidden = std.mem.indexOfScalar(i32, m.viewing_groups_off.?, VG_ISOLATED_DANGER) != null;
         try clauses.append(if (hidden) vgf else try b.arr(&.{ b.s("any"), vgf, try dangerMustShow(b, m) }));
     }
+    // A part of a line below a line of higher priority shows only while that one is off.
+    const covered = try b.arr(&.{ b.s("!"), try b.arr(&.{ b.s("has"), b.s("vg_over") }) });
+    const off = m.viewing_groups_off orelse &.{};
+    try clauses.append(if (off.len == 0) covered else try b.arr(&.{ b.s("any"), covered, try b.arr(&.{ b.s("!"), try groupOn(b, "vg_over", off) }) }));
     if (!m.show_inform_callouts)
         try clauses.append(try b.arr(&.{ b.s("!="), try b.coalesce(try b.get("symbol_name"), b.s("")), b.s("INFORM01") }));
     if (!m.highlight_date_dependent)
         try clauses.append(try b.arr(&.{ b.s("!="), try b.coalesce(try b.get("symbol_name"), b.s("")), b.s("CHDATD01") }));
+    if (!m.data_quality)
+        try clauses.append(try b.arr(&.{ b.s("!="), try b.coalesce(try b.get("symbol_name"), b.s("")), b.s("LOWACC01") }));
     if (viewingDay(m, dates.dayOf(now_unix))) |day|
         try clauses.append(try dateFilter(b, try std.fmt.allocPrint(a, "{d:0>8}", .{day})));
     // The engine twin is resolve.metaObjectVisible.

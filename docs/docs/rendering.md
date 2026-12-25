@@ -138,6 +138,12 @@ The two text callbacks also give the S-52 text group of the label. A host can dr
 
 A tile renderer can keep the geometry of each tile in a cache, with `tile57_chart_tile_surface` for each tile. For such a host, `tile57_chart_labels` (`tile57_compose_labels` on the compositor) sends only the text of the view. It resolves the labels against one collision pool for all tiles of the view, so labels do not collide or repeat at the edges of tiles. It uses the text callbacks and the world anchors of `tile57_surface_cb`, and draws no geometry. The host paints the tiles from its cache, then draws this text last. The chart (or the compositor) keeps the label candidates of each tile in a cache. Only the first view of a region runs the portrayal. A pan, a zoom, or a rotation over tiles in the cache resolves the candidates in the cache against the new view.
 
+## The sign of an area in a view
+
+An area has its sign and its name at one point in the tiles, near the middle of the area. A view of another part of a large zone does not have this point. The mariner then sees a border, but not what the zone forbids. S-52 PresLib 6.2.2 asks for the sign in the part that the view shows.
+
+Each call that draws a view puts the sign there: the PNG, the PDF, the canvas, the surface, and the GPU scene. In a pan the sign stays at its place on the ground until this place leaves the view. The tiles do not change. A host that draws the tiles by itself, or with a style, has the sign only at the one point.
+
 ## Gaps
 
 - Contour labels are horizontal. They do not turn along the line.

@@ -122,7 +122,13 @@ pub const QuerySurface = struct {
         .pick_area = pickArea,
         .store_complex_run = complexRun,
         .draw_figure = drawFigure,
+        .wants_far = wantsFar,
     };
+
+    fn wantsFar(ctx: *anyopaque) bool {
+        const q = sp(ctx);
+        return if (q.settings) |m| m.ignore_scamin else q.ignore_scamin;
+    }
 
     pub fn asSurface(self: *QuerySurface) rs.Surface {
         return .{ .ptr = self, .vtable = &vtable };
@@ -143,7 +149,11 @@ pub const QuerySurface = struct {
         self.hit = false;
         self.parts = .{};
         if (self.settings) |m| {
-            self.visible = !meta.cancelled and resolve.visible(meta, null, self.scale, m);
+            // The picture has one line on a shared edge, and the pick names the objects
+            // of both.
+            var alone = meta.*;
+            alone.vg_over = 0;
+            self.visible = !meta.cancelled and resolve.visible(&alone, null, self.scale, m);
             return;
         }
         // Only report what the view actually shows: apply the same SCAMIN cull the
@@ -154,7 +164,7 @@ pub const QuerySurface = struct {
         // far away.
         const far_legs = self.cb != null and meta.sect == 1;
         self.visible = !meta.cancelled and !far_legs and (self.ignore_scamin or (self.scale.shows(meta.scamin) and resolve.signFits(meta.fit_scale, self.scale, 1))) and
-            !(meta.masked and self.safety_contour != null);
+            !(self.safety_contour != null and (meta.masked or meta.vg_over != 0));
     }
     fn endFeature(ctx: *anyopaque) rs.Error!void {
         const self = sp(ctx);
@@ -508,6 +518,8 @@ test "a hit has the lines at the point, for the safety contour and the scale of 
         // The scale of the view is 1:50,000.
         .{ .meta = .{ .scamin = 50000 }, .want = .{ .line = true } },
         .{ .meta = .{ .scamin = 49999 }, .want = null },
+        // The view draws no line below one of higher priority.
+        .{ .meta = .{ .vg = 26220, .vg_over = 12410 }, .want = null },
     }) |c| {
         Got.parts = null;
         var qs = QuerySurface{
@@ -523,6 +535,27 @@ test "a hit has the lines at the point, for the safety contour and the scale of 
         try surf.strokeLine("CHBLK", 1, .solid, &.{c.line}, null);
         try surf.endFeature();
         try std.testing.expectEqual(c.want, Got.parts);
+    }
+}
+
+test "a pick finds a line below another one, which the view does not draw" {
+    const Got = struct {
+        var n: usize = 0;
+        fn feature(_: *anyopaque, _: *const rs.FeatureMeta, _: Parts) void {
+            n += 1;
+        }
+    };
+    const meta = rs.FeatureMeta{ .class = "NAVLNE", .vg = 26220, .vg_over = 12410 };
+    const settings = resolve.Settings{};
+    var ctx: u8 = 0;
+    for ([_]?*const resolve.Settings{ null, &settings }) |m| {
+        Got.n = 0;
+        var qs = QuerySurface{ .qx = 500, .qy = 110, .radius = 96, .scale = .{ .denom = 50000 }, .settings = m, .hits = .{ .ctx = &ctx, .feature = Got.feature } };
+        const surf = qs.asSurface();
+        try surf.beginFeature(&meta);
+        try surf.strokeLine("CHBLK", 1, .solid, &.{&.{ .{ .x = 0, .y = 100 }, .{ .x = 1000, .y = 100 } }}, null);
+        try surf.endFeature();
+        try std.testing.expectEqual(1, Got.n);
     }
 }
 

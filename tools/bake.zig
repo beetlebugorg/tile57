@@ -238,7 +238,7 @@ pub fn run(io: std.Io, a: std.mem.Allocator, args: []const [:0]const u8) !void {
         if (cell_paths.items.len == 0) return usageErr("no .000 cells found");
         // The input opened and has a chart, so the output folder is made
         // here. A bake that fails before this line leaves no empty folder.
-        try std.Io.Dir.cwd().createDirPath(io, out_dir);
+        common.makeFolder(io, out_dir);
 
         // Name every output up front, then hand the whole batch to the engine's
         // parallel bake. It writes and frees each archive as it finishes, so peak
@@ -331,7 +331,7 @@ pub fn run(io: std.Io, a: std.mem.Allocator, args: []const [:0]const u8) !void {
         std.process.exit(1);
     };
     const part_path = try std.fs.path.join(a, &.{ out_dir, "partition.tpart" });
-    try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = part_path, .data = part_bytes });
+    common.writeFile(io, part_path, part_bytes);
 
     std.debug.print(
         "live structure -> {s}/\n  {d} per-chart directory(s) + partition.tpart (serve z {d}..{d})\n",
@@ -390,7 +390,7 @@ fn holdsCells(io: std.Io, base: []const u8) !bool {
 /// which is the whole point: a folder of RNCs composes the way a folder of cells
 /// does, through `tile57_compose_rasters`.
 fn bakeSheets(io: std.Io, a: std.mem.Allocator, sheets: []const []const u8, out_dir: []const u8, workers: usize) !void {
-    try std.Io.Dir.cwd().createDirPath(io, out_dir);
+    common.makeFolder(io, out_dir);
     // A sheet bake holds a whole decoded raster (a large ocean sheet is ~180 Mpx)
     // plus the pyramid it warps into, so the CLI's process arena is the wrong
     // home for it — and a worker thread must not share it anyway. Everything
@@ -461,7 +461,7 @@ fn bakeSheets(io: std.Io, a: std.mem.Allocator, sheets: []const []const u8, out_
         std.process.exit(1);
     };
     const part_path = try std.fs.path.join(a, &.{ out_dir, "partition.tpart" });
-    try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = part_path, .data = part_bytes });
+    common.writeFile(io, part_path, part_bytes);
 
     std.debug.print(
         "live structure -> {s}/\n  {d} raster chart(s) + partition.tpart (serve z {d}..{d})\n",

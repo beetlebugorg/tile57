@@ -153,7 +153,7 @@ pub fn renderMltTileSurface(bytes: []const u8, z: u8, x: u32, y: u32, palette: r
     const surf = vs.asSurface();
 
     try surf.beginScene(z);
-    if (mlt.decode(a, bytes)) |layers| {
+    if (mlt.decodeFor(a, bytes, surf.wantsFar())) |layers| {
         vs.setTile(z, x, y);
         scene.replayTile(a, surf, layers) catch |err| reportTileLost(z, x, y, err);
     } else |_| {} // an undecodable tile paints nothing, not an error
@@ -255,6 +255,7 @@ const CellBackend = struct {
     portrayal_simplified: ?[]const ?[]const u8 = null, // SimplifiedSymbols variant (points)
     portrayal_lights: ?[]const ?[]const u8 = null, // FullLightLines variant (sectored lights)
     dangers: ?[]const s57.danger.Entry = null, // the results of the danger rules
+    line_cuts: ?scene.shared_edges.Cuts = null, // lines under another line on a shared edge
     portrayal_national: []const scene.LangStreams = &.{}, // one pass per national language
     portray_arena: ?*std.heap.ArenaAllocator = null,
     coverage: []const []const []const s57.LonLat = &.{}, // M_COVR (in portray_arena)
@@ -294,6 +295,7 @@ fn cellRef(cb: *CellBackend) scene.CellRef {
         .portrayal_simplified = cb.portrayal_simplified,
         .portrayal_lights = cb.portrayal_lights,
         .dangers = cb.dangers,
+        .line_cuts = if (cb.line_cuts) |*lc| lc else null,
         .portrayal_national = cb.portrayal_national,
         .geo = cb.geo,
         .geo_world = cb.geo_world,
@@ -631,6 +633,7 @@ fn buildCellBackend(files: source.Files, dir: []const u8) !CellBackend {
         cb.cell.drawn_boundary = scene.buildDrawnBoundary(pa.allocator(), gpa, &cb.cell, point_ranks) catch null;
         cb.cell.safety_runs = scene.buildSafetyRuns(pa.allocator(), &cb.cell, point_ranks) catch null;
         cb.feat_bbox = scene.buildFeatBBox(pa.allocator(), gpa, &cb.cell, g) catch null;
+        if (cb.portrayal) |base| cb.line_cuts = scene.shared_edges.build(pa.allocator(), &cb.cell, .{ .base = base, .plain = cb.portrayal_plain, .dangers = cb.dangers, .geo = g, .ranks = point_ranks }) catch null;
     } else |_| {}
     return cb;
 }
@@ -1860,15 +1863,17 @@ pub fn renderComposeView(src: *compose_mod.ComposeSource, lon: f64, lat: f64, zo
     ps.setStretch(level.stretch);
     var vt = scene.ViewTiles.initAt(lon, lat, level.z, w, h, pt * level.stretch);
     ps.world_origin = vt.worldOrigin();
+    const all = vt;
     const surf = ps.asSurface();
     try surf.beginScene(vt.z);
     while (vt.next()) |t| {
         const res = src.tile(a, t.z, t.x, t.y) catch continue;
         const bytes = res.tile orelse continue;
-        const layers = mlt.decode(a, bytes) catch continue; // the compositor serves raw MLT
+        const layers = mlt.decodeFor(a, bytes, surf.wantsFar()) catch continue; // the compositor serves raw MLT
         ps.setOrigin(t.origin_x, t.origin_y);
         scene.replayTile(a, surf, layers) catch return error.TileGen;
     }
+    drawSigns(a, &ps, all, src.viewSigns(a, groundOf(all, lon, lat, w, h, 0, settings), all.z, surf.wantsFar(), false) catch return error.TileGen) catch return error.TileGen;
     return surf.endScene(gpa) catch error.TileGen;
 }
 
@@ -1927,7 +1932,7 @@ pub fn renderComposeLabels(src: *compose_mod.ComposeSource, lon: f64, lat: f64, 
             }
             const res = try self.src.tile(self.a, z, x, y);
             const bytes = res.tile orelse return;
-            const layers = try mlt.decode(self.a, bytes);
+            const layers = try mlt.decodeFor(self.a, bytes, self.surf.wantsFar());
             try scene.replayTile(self.a, self.surf, layers);
         }
     };
@@ -2000,9 +2005,13 @@ pub fn renderComposeSurfaceView(src: *compose_mod.ComposeSource, lon: f64, lat: 
     while (vt.next()) |t| {
         const res = src.tile(a, t.z, t.x, t.y) catch continue;
         const bytes = res.tile orelse continue;
-        const layers = mlt.decode(a, bytes) catch continue;
+        const layers = mlt.decodeFor(a, bytes, surf.wantsFar()) catch continue;
         vs.setTile(t.z, t.x, t.y);
         scene.replayTile(a, surf, layers) catch continue;
+    }
+    for (try src.viewSigns(a, groundOf(vt, lon, lat, w, h, rotation_rad, settings), vt.z, surf.wantsFar(), true)) |s| {
+        vs.setTile(vt.z, s.x, s.y);
+        try scene.replayTile(a, surf, s.layers);
     }
     _ = try surf.endScene(a);
 }
@@ -2209,6 +2218,8 @@ fn renderComposeGpuSceneInner(src: *compose_mod.ComposeSource, lon: f64, lat: f6
     // first thing to read when tile-shaped holes appear over charted ground.
     if (empty > 0) note("gpu scene z{d}: {d}/{d} tiles empty ({d} fresh)\n", .{ vt.z, empty, total, fresh });
 
+    const signs = try src.viewSigns(sa, groundOf(vt, lon, lat, w, h, 0, settings), vt.z, settings.ignore_scamin, true);
+    try signScene(sa, signs, vt.z, palette, settings, pixel_ratio, &parts, &cands);
     turnLabels(cands.items, lon);
     parts.append(sa, try render.gpu.assembleLabels(sa, sa, cands.items, zoom, lat, settings.ignore_scamin)) catch {};
 
@@ -2253,10 +2264,10 @@ fn composeTileGpuScene(src: *compose_mod.ComposeSource, z: u8, x: u32, y: u32, p
     // A per-tile OutOfMemory reclaims the biggest pool and retries once —
     // without this, coarse tiles vanished one by one on a memory-limited
     // device while every counter upstream read healthy.
-    const tile_res = src.tileContent(sa, z, x, y) catch |err| blk: {
+    const tile_res = src.tileContent(sa, z, x, y, surf.wantsFar()) catch |err| blk: {
         if (err == error.OutOfMemory and may_reclaim) {
             geomDropCold(); // NOT geomDropAll: the walk's own tiles are still referenced
-            break :blk src.tileContent(sa, z, x, y);
+            break :blk src.tileContent(sa, z, x, y, surf.wantsFar());
         }
         break :blk err;
     };
@@ -2267,7 +2278,7 @@ fn composeTileGpuScene(src: *compose_mod.ComposeSource, z: u8, x: u32, y: u32, p
         },
         // Verbatim single-owner blob: decode the stored MLT, then portray.
         .bytes => |bytes| {
-            if (mlt.decode(sa, bytes)) |layers| {
+            if (mlt.decodeFor(sa, bytes, surf.wantsFar())) |layers| {
                 scene.replayTile(sa, surf, layers) catch |err| {
                     note("TILE LOST z{d}/{d}/{d}: replay FAILED ({s}) after {d} served bytes\n", .{ z, x, y, @errorName(err), bytes.len });
                 };
@@ -2298,17 +2309,95 @@ fn viewTiles(lon: f64, lat: f64, zoom: f64, w: u32, h: u32) scene.ViewTiles {
 /// smaller tolerance misses objects the circle plainly covers.
 pub const PICK_RADIUS_PX = 17.0;
 
+/// The ground of a view, for the signs of areas that it cuts.
+fn groundOf(vt: scene.ViewTiles, lon: f64, lat: f64, w: u32, h: u32, turn: f64, settings: *const render.resolve.Settings) compose_mod.viewsigns.View {
+    return .of(lon, lat, w, h, turn, vt.z, vt.pt, settings.size_scale);
+}
+
+/// The symbols for the signs of cut areas, for each palette. A view draws a few signs,
+/// and a new store reads the whole catalogue. Only under `sign_lock`.
+var sign_stores: [3]?*sprite.CatalogStore = .{ null, null, null };
+var sign_lock: pmtiles.Lock = .{};
+
+/// A scene with the signs of areas that the view cuts, in the memory of `a`.
+fn signScene(a: std.mem.Allocator, signs: []const compose_mod.TileSigns, z: u8, palette: render.resolve.PaletteId, settings: *const render.resolve.Settings, pixel_ratio: f64, parts: *std.ArrayList(render.gpu.Scene), cands: *std.ArrayList(render.gpu.LabelCandidate)) !void {
+    if (signs.len == 0) return;
+    sign_lock.lock();
+    defer sign_lock.unlock();
+    const kept = &sign_stores[@backingInt(palette)];
+    if (kept.* == null) kept.* = try viewSymbolStore(gpa, palette);
+    const atl = sharedGpuAtlases(pixel_ratio);
+    for (signs) |s| {
+        var gs = try render.gpu.GpuSurface.init(a, try sharedColors(), palette, settings, @floatFromInt(z));
+        gs.store = kept.*.?.asStore();
+        gs.sprites = atl.sprites;
+        gs.glyphs = atl.glyphs;
+        gs.glyphs_bold = atl.glyphs_bold;
+        gs.glyphs_italic = atl.glyphs_italic;
+        gs.stretch = render.gpu.VIEW_STRETCH;
+        gs.setTile(z, s.x, s.y);
+        const surf = gs.asSurface();
+        try surf.beginScene(z);
+        try scene.replayTile(a, surf, s.layers);
+        try parts.append(a, try gs.build(a));
+        try cands.appendSlice(a, try gs.takeCandidates(a));
+    }
+}
+
+/// The areas of an archive that have a sign, in `keep`. An archive of an older bake
+/// has no list, and then there are none.
+fn signAreas(keep: std.mem.Allocator, a: std.mem.Allocator, rd: *pmtiles.Reader) ![]const compose_mod.viewsigns.Area {
+    const meta = (rd.metadataJson(a) catch return &.{}) orelse return &.{};
+    const place = cell_coverage.signs.placeFromMetadata(a, meta.text) orelse return &.{};
+    const signs = cell_coverage.signs.decode(keep, rd.block(a, place) catch return &.{}) catch |err| switch (err) {
+        error.OutOfMemory => return error.OutOfMemory,
+        error.BadList => return &.{},
+    };
+    return compose_mod.viewsigns.Area.list(keep, signs);
+}
+
+/// The ground of one chart (M_COVR). A chart with none has all of it.
+const Covered = struct {
+    rings: []const []const []const s57.LonLat,
+
+    pub fn shows(c: Covered, lon_e7: i64, lat_e7: i64) bool {
+        for (c.rings) |rings| if (compose_mod.viewsigns.contains(rings, .{ lon_e7, lat_e7 })) return true;
+        return c.rings.len == 0;
+    }
+};
+
+/// The signs of the areas that one picture of an archive cuts, drawn over its tiles.
+/// `cov` is the coverage of the chart, and `scale` its compilation scale, or 0.
+pub fn drawArchiveSigns(a: std.mem.Allocator, ps: *render.pixel.PixelSurface, rd: *pmtiles.Reader, cov: []const []const []const s57.LonLat, scale: i32, vt: scene.ViewTiles, lon: f64, lat: f64, w: u32, h: u32) !void {
+    var taken = compose_mod.viewsigns.Taken.empty;
+    var signs = compose_mod.SignSource{ .a = a, .reader = rd, .cscl = scale, .z = vt.z, .far = ps.asSurface().wantsFar() };
+    const view = groundOf(vt, lon, lat, w, h, 0, ps.settings);
+    const moves = try compose_mod.viewsigns.find(a, view, try signAreas(a, a, rd), &.{}, Covered{ .rings = cov }, &signs, null, 0, &taken);
+    try drawSigns(a, ps, vt, try signs.tiles(a, moves));
+}
+
+/// Draws the signs of areas that a picture cuts, over the tiles of `vt`.
+fn drawSigns(a: std.mem.Allocator, ps: *render.pixel.PixelSurface, vt: scene.ViewTiles, signs: []const compose_mod.TileSigns) !void {
+    if (signs.len == 0) return;
+    var tiles = vt;
+    while (tiles.next()) |t| for (signs) |s| {
+        if (s.x != t.x or s.y != t.y) continue;
+        ps.setOrigin(t.origin_x, t.origin_y);
+        try scene.replayTile(a, ps.asSurface(), s.layers);
+    };
+}
+
 /// Replays composed tiles through `surf`. `q` is its state, with the point in the
 /// units of each tile.
 fn composeReplay(src: *compose_mod.ComposeSource, a: std.mem.Allocator, z: u8, tiles: []const Chart.QueryTile, surf: render.surface.Surface, q: anytype) void {
     for (tiles) |qt| {
         q.qx = qt.qx;
         q.qy = qt.qy;
-        const res = src.tileContent(a, z, qt.tx, qt.ty) catch continue;
+        const res = src.tileContent(a, z, qt.tx, qt.ty, surf.wantsFar()) catch continue;
         switch (res.content) {
             .layers => |layers| scene.replayTile(a, surf, layers) catch continue,
             .bytes => |bytes| {
-                const layers = mlt.decode(a, bytes) catch continue;
+                const layers = mlt.decodeFor(a, bytes, surf.wantsFar()) catch continue;
                 scene.replayTile(a, surf, layers) catch continue;
             },
             .none => continue,
@@ -2603,6 +2692,10 @@ pub const Chart = struct {
     view_gen: u64 = 0,
     view_tiles_max: usize = 192, // > the ~96 tiles of one 2560px view: never evicts mid-render
     view_arena: ?*std.heap.ArenaAllocator = null,
+    /// The areas with a sign, for a view of a part of one, in `view_arena`.
+    sign_areas: ?[]const compose_mod.viewsigns.Area = null,
+    /// The places of the signs in the last view that a host drew.
+    last_signs: ?compose_mod.viewsigns.Last = null,
     view_stores: [3]?*sprite.CatalogStore = .{ null, null, null },
     // The view label pass's per-tile candidate memo (render/labelcache.zig): what
     // lets renderSurfaceLabels run on every view-settle instead of re-portraying
@@ -2864,8 +2957,25 @@ pub const Chart = struct {
         gen: u64,
     };
 
-    fn viewTileKey(z: u8, x: u32, y: u32) u64 {
-        return (@as(u64, z) << 58) | (@as(u64, x) << 29) | @as(u64, y);
+    /// With `far` the tile has the layers of mvt.FAR too. The highest bit is free: no
+    /// archive has a zoom of 32.
+    fn viewTileKey(z: u8, x: u32, y: u32, far: bool) u64 {
+        return (@as(u64, @intFromBool(far)) << 63) | (@as(u64, z) << 58) | (@as(u64, x) << 29) | @as(u64, y);
+    }
+
+    /// The signs for the areas of which the view shows only a part, and not their sign.
+    fn viewSigns(self: *Chart, a: std.mem.Allocator, rd: *pmtiles.Reader, view: compose_mod.viewsigns.View, z: u8, far: bool, live: bool) ![]const compose_mod.TileSigns {
+        const viewsigns = compose_mod.viewsigns;
+        const areas = self.sign_areas orelse blk: {
+            self.sign_areas = try signAreas(try self.viewArena(), a, rd);
+            break :blk self.sign_areas.?;
+        };
+        if (live and self.last_signs == null) self.last_signs = .{ .gpa = gpa };
+        const last: ?*viewsigns.Last = if (live) &self.last_signs.? else null;
+        defer if (last) |l| l.end();
+        var taken = viewsigns.Taken.empty;
+        var signs = compose_mod.SignSource{ .a = a, .reader = rd, .cscl = self.nativeScale(), .z = z, .far = far };
+        return signs.tiles(a, try viewsigns.find(a, view, areas, &.{}, Covered{ .rings = if (self.cell_cov) |c| c.cov1 else &.{} }, &signs, last, 0, &taken));
     }
 
     /// The decoded layers of stored tile (z,x,y) through the handle's decoded-tile
@@ -2873,8 +2983,8 @@ pub const Chart = struct {
     /// directory binary-search, no decompression). Entries stay valid until this
     /// handle either evicts them (never within one render; see view_tiles_max) or
     /// closes.
-    fn viewTileLayers(self: *Chart, rd: *pmtiles.Reader, z: u8, x: u32, y: u32) ?[]tiles_mvt.DecodedLayer {
-        const key = viewTileKey(z, x, y);
+    fn viewTileLayers(self: *Chart, rd: *pmtiles.Reader, z: u8, x: u32, y: u32, far: bool) ?[]tiles_mvt.DecodedLayer {
+        const key = viewTileKey(z, x, y, far);
         self.view_gen += 1;
         if (self.view_tiles.getPtr(key)) |ep| {
             ep.*.gen = self.view_gen;
@@ -2886,7 +2996,7 @@ pub const Chart = struct {
         const is_mlt = rd.header.tile_type == .mlt;
         const ok = blk: {
             const bytes = (rd.getTile(ea, z, x, y) catch break :blk false) orelse break :blk false;
-            e.layers = (if (is_mlt) mlt.decode(ea, bytes) else tiles_mvt.decode(ea, bytes)) catch break :blk false;
+            e.layers = (if (is_mlt) mlt.decodeFor(ea, bytes, far) else tiles_mvt.decode(ea, bytes)) catch break :blk false;
             break :blk true;
         };
         if (!ok) {
@@ -2980,6 +3090,7 @@ pub const Chart = struct {
             self.view_tiles.deinit(gpa);
         }
         self.label_cache.deinit(gpa);
+        if (self.last_signs) |*l| l.deinit();
         if (self.view_arena) |va| {
             va.deinit();
             gpa.destroy(va);
@@ -3236,13 +3347,16 @@ pub const Chart = struct {
                 ps.setStretch(level.stretch);
                 var vt = scene.ViewTiles.initAt(lon, lat, level.z, w, h, pt * level.stretch);
                 ps.world_origin = vt.worldOrigin();
+                const all = vt;
                 const surf = ps.asSurface();
                 try surf.beginScene(vt.z);
                 while (vt.next()) |t| {
-                    const layers = self.viewTileLayers(rd, t.z, t.x, t.y) orelse continue;
+                    const layers = self.viewTileLayers(rd, t.z, t.x, t.y, surf.wantsFar()) orelse continue;
                     ps.setOrigin(t.origin_x, t.origin_y);
                     scene.replayTile(a, surf, layers) catch return error.TileGen;
                 }
+                const signs = self.viewSigns(a, rd, groundOf(all, lon, lat, w, h, 0, settings), all.z, surf.wantsFar(), false) catch return error.TileGen;
+                drawSigns(a, &ps, all, signs) catch return error.TileGen;
                 return surf.endScene(gpa) catch error.TileGen;
             },
             .cell => |*cb| {
@@ -3282,9 +3396,13 @@ pub const Chart = struct {
         switch (self.backend) {
             .reader => |*rd| {
                 while (vt.next()) |t| {
-                    const layers = self.viewTileLayers(rd, t.z, t.x, t.y) orelse continue;
+                    const layers = self.viewTileLayers(rd, t.z, t.x, t.y, surf.wantsFar()) orelse continue;
                     vs.setTile(t.z, t.x, t.y);
                     scene.replayTile(a, surf, layers) catch continue;
+                }
+                for (try self.viewSigns(a, rd, groundOf(vt, lon, lat, w, h, rotation_rad, settings), vt.z, surf.wantsFar(), true)) |s| {
+                    vs.setTile(vt.z, s.x, s.y);
+                    try scene.replayTile(a, surf, s.layers);
                 }
             },
             .cell => |*cb2| {
@@ -3362,6 +3480,10 @@ pub const Chart = struct {
         // Labels: box every candidate at the view zoom and declutter across the
         // WHOLE view at once, so a name never repeats across a seam. Cheap — no
         // re-shaping (that was cached per tile).
+        if (self.backend == .reader) {
+            const signs = try self.viewSigns(sa, &self.backend.reader, groundOf(vt, lon, lat, w, h, 0, settings), vt.z, settings.ignore_scamin, true);
+            try signScene(sa, signs, vt.z, palette, settings, pixel_ratio, &parts, &cands);
+        }
         turnLabels(cands.items, lon);
         parts.append(sa, try render.gpu.assembleLabels(sa, sa, cands.items, zoom, lat, settings.ignore_scamin)) catch {};
 
@@ -3402,7 +3524,7 @@ pub const Chart = struct {
         try surf.beginScene(z);
         switch (self.backend) {
             .reader => |*rd| {
-                if (self.viewTileLayers(rd, z, x, y)) |layers| scene.replayTile(sa, surf, layers) catch |err| reportTileLost(z, x, y, err);
+                if (self.viewTileLayers(rd, z, x, y, surf.wantsFar())) |layers| scene.replayTile(sa, surf, layers) catch |err| reportTileLost(z, x, y, err);
             },
             .cell => |*cb2| {
                 const one = [_]scene.CellRef{cellRef(cb2)};
@@ -3460,7 +3582,7 @@ pub const Chart = struct {
                     a: std.mem.Allocator,
                     surf: render.surface.Surface,
                     fn portray(p: *const @This(), z: u8, x: u32, y: u32) !void {
-                        const layers = p.self.viewTileLayers(p.rd, z, x, y) orelse return;
+                        const layers = p.self.viewTileLayers(p.rd, z, x, y, p.surf.wantsFar()) orelse return;
                         try scene.replayTile(p.a, p.surf, layers);
                     }
                 };
@@ -3512,7 +3634,7 @@ pub const Chart = struct {
         try surf.beginScene(z);
         switch (self.backend) {
             .reader => |*rd| {
-                if (self.viewTileLayers(rd, z, x, y)) |layers| {
+                if (self.viewTileLayers(rd, z, x, y, surf.wantsFar())) |layers| {
                     vs.setTile(z, x, y);
                     scene.replayTile(a, surf, layers) catch |err| reportTileLost(z, x, y, err);
                 }
@@ -3525,6 +3647,7 @@ pub const Chart = struct {
                     .portrayal_simplified = cb2.portrayal_simplified,
                     .portrayal_lights = cb2.portrayal_lights,
                     .dangers = cb2.dangers,
+                    .line_cuts = if (cb2.line_cuts) |*lc| lc else null,
                     .portrayal_national = cb2.portrayal_national,
                     .geo = cb2.geo,
                     .geo_world = cb2.geo_world,
@@ -3691,6 +3814,8 @@ pub const Chart = struct {
         streams: []const ?[]const u8,
         /// The safety contour in metres. The hits have its lines too.
         safety_contour: f64,
+        /// The lines that another line hides in part, from `streams`.
+        line_cuts: ?*const scene.shared_edges.Cuts = null,
     };
 
     /// The features at (lon,lat), as `queryPoint` finds them, with the
@@ -3831,7 +3956,7 @@ pub const Chart = struct {
                     const bytes = (rd.getTile(a, z, qt.tx, qt.ty) catch continue) orelse continue;
                     if (bytes.len == 0) continue;
                     const layers = if (is_mlt)
-                        @import("tiles").mlt.decode(a, bytes) catch continue
+                        @import("tiles").mlt.decodeFor(a, bytes, surf.wantsFar()) catch continue
                     else
                         @import("tiles").mvt.decode(a, bytes) catch continue;
                     scene.replayTile(a, surf, layers) catch continue;
@@ -3840,6 +3965,7 @@ pub const Chart = struct {
                     const one = [_]scene.CellRef{if (opts.view) |v| .{
                         .cell = &cb2.cell,
                         .portrayal = v.streams,
+                        .line_cuts = v.line_cuts,
                         .geo = cb2.geo,
                         .geo_world = cb2.geo_world,
                         .feat_bbox = cb2.feat_bbox,
@@ -3908,7 +4034,7 @@ pub const Chart = struct {
                 while (vt.next()) |t| {
                     const bytes = (rd.getTile(a, t.z, t.x, t.y) catch continue) orelse continue;
                     const layers = if (is_mlt)
-                        @import("tiles").mlt.decode(a, bytes) catch continue
+                        @import("tiles").mlt.decodeFor(a, bytes, surf.wantsFar()) catch continue
                     else
                         @import("tiles").mvt.decode(a, bytes) catch continue;
                     as.setOrigin(t.origin_x, t.origin_y);
@@ -4295,7 +4421,8 @@ pub fn renderCellView(
         ps.highlight = sh;
     }
 
-    const one = [_]scene.CellRef{.{ .cell = cell, .portrayal = portrayal }};
+    const line_cuts: ?scene.shared_edges.Cuts = if (portrayal) |base| scene.shared_edges.build(a, cell, .{ .base = base }) catch null else null;
+    const one = [_]scene.CellRef{.{ .cell = cell, .portrayal = portrayal, .line_cuts = if (line_cuts) |*lc| lc else null }};
     return scene.generateView(&ps, a, gpa, &one, lon, lat, zoom, false) catch error.TileGen;
 }
 
@@ -4673,6 +4800,7 @@ const BakeWork = struct {
         var portrayal_simplified: ?[]const ?[]const u8 = null;
         var portrayal_lights: ?[]const ?[]const u8 = null;
         var dangers: ?[]const s57.danger.Entry = null;
+        var line_cuts: ?scene.shared_edges.Cuts = null;
         var portrayal_national: []const scene.LangStreams = &.{};
         var geo: ?scene.GeoParts = null;
         var geo_world: ?scene.GeoWorld = null;
@@ -4723,6 +4851,7 @@ const BakeWork = struct {
             cell.safety_runs = scene.buildSafetyRuns(p.allocator(), &cell, point_ranks) catch null;
             parsed = scene.buildParsed(p.allocator(), &cell, portrayal, portrayal_plain, portrayal_simplified, portrayal_lights, portrayal_national, dangers) catch null;
             cell.low_accuracy = scene.buildLowAccuracy(p.allocator(), &cell) catch null;
+            if (portrayal) |base| line_cuts = scene.shared_edges.build(p.allocator(), &cell, .{ .base = base, .plain = portrayal_plain, .dangers = dangers, .geo = geo, .ranks = point_ranks }) catch null;
         }
         // M_COVR coverage + scale for per-cell quilting (allocate into the cell's own
         // arena before the move, so it outlives with the backend).
@@ -4740,7 +4869,7 @@ const BakeWork = struct {
             }
             return cell.deinit();
         }
-        c.outs[i] = .{ .cell = cell, .portrayal = portrayal, .portrayal_plain = portrayal_plain, .portrayal_simplified = portrayal_simplified, .portrayal_lights = portrayal_lights, .dangers = dangers, .portrayal_national = portrayal_national, .geo = geo, .geo_world = geo_world, .feat_bbox = feat_bbox, .parsed = parsed, .bounds = b, .cscl = cscl, .coverage = coverage, .scamins = scamins, .light_bbox = lr.bbox, .light_range_m = lr.range_m, .signs = signs };
+        c.outs[i] = .{ .cell = cell, .portrayal = portrayal, .portrayal_plain = portrayal_plain, .portrayal_simplified = portrayal_simplified, .portrayal_lights = portrayal_lights, .dangers = dangers, .line_cuts = line_cuts, .portrayal_national = portrayal_national, .geo = geo, .geo_world = geo_world, .feat_bbox = feat_bbox, .parsed = parsed, .bounds = b, .cscl = cscl, .coverage = coverage, .scamins = scamins, .light_bbox = lr.bbox, .light_range_m = lr.range_m, .signs = signs };
         c.arenas[i] = pa;
     }
 };

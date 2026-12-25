@@ -58,6 +58,14 @@ const partdbg_png = @import("partdbg_png.zig");
 const raster = @import("raster.zig");
 
 pub fn main(init: std.process.Init) !void {
+    run(init) catch |e| {
+        if (@import("builtin").mode == .debug) return e; // with the trace
+        std.debug.print("error: {s}\n", .{common.errorText(e)});
+        std.process.exit(1);
+    };
+}
+
+fn run(init: std.process.Init) !void {
     const arena = init.arena.allocator();
     const io = init.io;
     const args = try init.minimal.args.toSlice(arena);

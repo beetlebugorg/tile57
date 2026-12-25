@@ -5,17 +5,18 @@ package tile57
 /*
 #include <stdlib.h>
 #include "tile57.h"
+#include "goexport.h"
 
-extern void tile57GoSurfFill(void *ctx, tile57_feature *f, tile57_world_rings *rings,
-                             tile57_color color, int even_odd);
-extern void tile57GoSurfLine(void *ctx, tile57_feature *f, tile57_world_rings *lines,
-                             float width_px, float dash_on, float dash_off, tile57_color color);
-extern void tile57GoSurfSymbol(void *ctx, tile57_feature *f, tile57_world_point anchor,
-                               tile57_local_rings *rings, tile57_color color, int even_odd,
-                               float stroke_w, int align);
-extern void tile57GoSurfText(void *ctx, tile57_feature *f, tile57_world_point anchor,
-                             tile57_local_rings *glyphs, tile57_color color, tile57_color halo,
-                             float halo_px, int align, int32_t text_group);
+TILE57_GO_EXPORT void tile57GoSurfFill(void *ctx, tile57_feature *f, tile57_world_rings *rings,
+                                       tile57_color color, int even_odd);
+TILE57_GO_EXPORT void tile57GoSurfLine(void *ctx, tile57_feature *f, tile57_world_rings *lines,
+                                       float width_px, float dash_on, float dash_off, tile57_color color);
+TILE57_GO_EXPORT void tile57GoSurfSymbol(void *ctx, tile57_feature *f, tile57_world_point anchor,
+                                         tile57_local_rings *rings, tile57_color color, int even_odd,
+                                         float stroke_w, int align);
+TILE57_GO_EXPORT void tile57GoSurfText(void *ctx, tile57_feature *f, tile57_world_point anchor,
+                                       tile57_local_rings *glyphs, tile57_color color, tile57_color halo,
+                                       float halo_px, int align, int32_t text_group);
 
 static void surf_fill_thunk(void *ctx, const tile57_feature *f, const tile57_world_rings *r,
                             tile57_color c, int eo) {
