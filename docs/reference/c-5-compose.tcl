@@ -414,6 +414,34 @@ command tile57_compose_water {
     }
 }
 
+command tile57_compose_deeper_contour {
+    group c:Compose
+    synopsis {tile57_status tile57_compose_deeper_contour(tile57_compose *c, double lon, double lat, double zoom, uint32_t width, uint32_t height, double safety_contour, double *out, tile57_error *err);}
+    summary {Gives the safety contour that a view draws in place of the one of the mariner.}
+    description {
+        A chart has some depth contours only, such as 3.6, 5.4, and 9.1 m. When it lacks `safety_contour`, it draws the next deeper one, and water that is deep enough shows as unsafe. S-52 asks a display to say so, so show both numbers.
+
+        `*out` is in meters. It is NaN when the charts of the view have the contour, or when they need none, because all of the water is deeper or all of it is less deep. Where two charts take two contours, `*out` is the deeper one.
+
+        `width` and `height` are in px. For a turned view, pass the size of the box around it. The call reads the tiles of the view, so make it when the view rests, and not for each frame.
+    }
+    status TILE57_ERR_BADARG {An argument is NULL, a number is not finite, or the width or the height is 0 or more than 16,384.}
+    status TILE57_ERR_UNSUPPORTED {The compositor holds raster charts.}
+    see {tile57_compose_water}
+    zig {
+        function {tile57.compose.deeperContour}
+        errors tile57.compose.deeperContour {InvalidView}
+        synopsis {pub fn compose.deeperContour(src: *ComposeSource, lon: f64, lat: f64, zoom: f64, w: u32, h: u32, safety: f64) !?f64}
+        description {It gives null where the C function gives NaN.}
+        code {
+            fn drawn(src: *tile57.compose.ComposeSource) !void {
+                if (try tile57.compose.deeperContour(src, -76.45, 38.96, 15, 800, 600, 5)) |m|
+                    std.debug.print("5 m is not in the chart: it draws {d} m\n", .{m});
+            }
+        }
+    }
+}
+
 command tile57_compose_get_meta {
     group c:Compose
     synopsis {void tile57_compose_get_meta(tile57_compose *c, tile57_compose_meta *out);}

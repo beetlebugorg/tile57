@@ -2011,6 +2011,16 @@ export fn tile57_compose_water(handle: ?*compose.ComposeSource, lon: f64, lat: f
     return OK;
 }
 
+/// The deeper safety contour of a view, or NaN. See tile57.h.
+export fn tile57_compose_deeper_contour(handle: ?*compose.ComposeSource, lon: f64, lat: f64, zoom: f64, width: u32, height: u32, safety_contour: f64, out: ?*f64, err: ?*CError) callconv(.c) c_int {
+    const o = out orelse return failWith(err, .badarg, "out must not be null");
+    o.* = std.math.nan(f64);
+    const src = handle orelse return failWith(err, .badarg, "compose handle must not be null");
+    if (src.kind == .raster) return failWith(err, .unsupported, raster_tiles_only);
+    if (chart.composeDeeperContour(src, lon, lat, zoom, width, height, safety_contour) catch |e| return fail(err, e)) |m| o.* = m;
+    return OK;
+}
+
 /// Fill *out with the compositor's zoom range + union coverage bounds (zeroed when
 /// the handle is NULL). See tile57.h.
 export fn tile57_compose_get_meta(handle: ?*compose.ComposeSource, out: ?*CComposeMeta) callconv(.c) void {

@@ -258,6 +258,8 @@ pub const compose = struct {
     pub const queryPoint = chart.composeQueryPoint;
     /// The composed form of `Chart.waterAround`.
     pub const waterAround = chart.composeWaterAround;
+    /// The deeper safety contour that a view has in place of the one of the mariner.
+    pub const deeperContour = chart.composeDeeperContour;
 };
 /// The auxiliary files of a chart directory: the text and pictures that
 /// features name. `aux.Reader.open`, then `get`, then `deinit`.
@@ -466,6 +468,7 @@ pub const render = struct {
     pub const inspect = mod.inspect;
     pub const query = mod.query;
     pub const water = mod.water;
+    pub const contour = mod.contour;
     pub const resolve = mod.resolve;
     pub const canvas = mod.canvas;
     pub const raster = mod.raster;
