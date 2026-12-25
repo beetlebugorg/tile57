@@ -342,27 +342,58 @@ pub const Archive = struct {
     }
 
     /// The numbered update files belonging to the `.000` cell at `i`, ascending:
-    /// the same set the on-disk reader gathers from a cell's directory, read
+    /// the same set the on-disk reader gathers from the folders of a cell, read
     /// from the archive's names instead. A gap does not end the walk. A
     /// re-issued base includes its earlier updates and is delivered with only
     /// the ones that follow, so a chain may start above `.001`, and the update
     /// gate selects which of these apply. Empty when `i` is not a base cell.
     /// Caller frees.
     pub fn updatesFor(self: *const Archive, gpa: Allocator, i: usize) ![]usize {
+        const name = std.fs.path.basenamePosix(self.entries[i].name);
+        if (!std.mem.endsWith(u8, name, ".000")) return &.{};
+        var at: [1000]?usize = @splat(null);
+        const files = try self.filesOf(gpa, i);
+        defer gpa.free(files);
+        for (files) |k| {
+            const other = std.fs.path.basenamePosix(self.entries[k].name);
+            if (other.len != name.len or !std.mem.startsWith(u8, other, name[0 .. name.len - 3])) continue;
+            const digits = other[name.len - 3 ..];
+            if (!isNumbered(digits)) continue;
+            const n = std.fmt.parseInt(usize, digits, 10) catch continue;
+            if (at[n] == null) at[n] = k;
+        }
         var out: std.ArrayList(usize) = .empty;
         errdefer out.deinit(gpa);
-        const name = self.entries[i].name;
-        if (name.len < 4 or !std.mem.eql(u8, name[name.len - 4 ..], ".000")) {
-            return out.toOwnedSlice(gpa);
+        for (at[1..]) |k| if (k) |update| try out.append(gpa, update);
+        return out.toOwnedSlice(gpa);
+    }
+
+    /// The entries in the folder of `i`, and then those of the numbered folders
+    /// beside it when the name of the folder is a number too, by number. Some chart
+    /// offices give each update a folder of its own (s101 source.folders). Caller frees.
+    pub fn filesOf(self: *const Archive, gpa: Allocator, i: usize) ![]usize {
+        const own = dirNameOf(self.entries[i].name);
+        var out: std.ArrayList(usize) = .empty;
+        errdefer out.deinit(gpa);
+        try out.appendSlice(gpa, self.siblingsOf(i));
+        if (!isNumbered(std.fs.path.basenamePosix(own))) return out.toOwnedSlice(gpa);
+        const up = dirNameOf(own);
+        var found: std.ArrayList([]const u8) = .empty;
+        defer found.deinit(gpa);
+        var it = self.by_dir.keyIterator();
+        while (it.next()) |dir| {
+            if (std.mem.eql(u8, dir.*, own) or !std.mem.eql(u8, dirNameOf(dir.*), up)) continue;
+            if (isNumbered(std.fs.path.basenamePosix(dir.*))) try found.append(gpa, dir.*);
         }
-        const stem = name[0 .. name.len - 4];
-        var buf: [4096]u8 = undefined;
-        var u: u32 = 1;
-        while (u <= 999) : (u += 1) {
-            const up = std.fmt.bufPrint(&buf, "{s}.{d:0>3}", .{ stem, u }) catch break;
-            const idx = self.find(up) orelse continue;
-            try out.append(gpa, idx);
-        }
+        std.mem.sort([]const u8, found.items, {}, struct {
+            fn number(dir: []const u8) u32 {
+                return std.fmt.parseInt(u32, std.fs.path.basenamePosix(dir), 10) catch 0;
+            }
+            fn lt(_: void, x: []const u8, y: []const u8) bool {
+                return number(x) < number(y);
+            }
+        }.lt);
+        for (found.items) |dir| try out.appendSlice(gpa, self.by_dir.get(dir).?);
         return out.toOwnedSlice(gpa);
     }
 
@@ -448,6 +479,13 @@ pub const Archive = struct {
 fn dirNameOf(name: []const u8) []const u8 {
     const slash = std.mem.lastIndexOfScalar(u8, name, '/') orelse return "";
     return name[0..slash];
+}
+
+/// True for the number of an edition or an update: one to three digits.
+fn isNumbered(name: []const u8) bool {
+    if (name.len == 0 or name.len > 3) return false;
+    for (name) |c| if (!std.ascii.isDigit(c)) return false;
+    return true;
 }
 
 fn appendJsonString(gpa: Allocator, buf: *std.ArrayList(u8), s: []const u8) !void {
@@ -709,6 +747,35 @@ test "the update chain follows the cell across a gap" {
     const none = try arc.updatesFor(gpa, txt);
     defer gpa.free(none);
     try testing.expectEqual(@as(usize, 0), none.len);
+}
+
+test "an update in a numbered folder of its own belongs to the chart" {
+    const gpa = testing.allocator;
+    const io = testIo();
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const dir = try tmpPath(gpa, &tmp);
+    defer gpa.free(dir);
+    const zpath = try std.fs.path.join(gpa, &.{ dir, "set.zip" });
+    defer gpa.free(zpath);
+    try writeTestZip(gpa, io, zpath, &.{
+        .{ .name = "ENC_ROOT/GB/GB5X/1/10/GB5X.010", .data = "u10", .deflate = false },
+        .{ .name = "ENC_ROOT/GB/GB5X/1/0/GB5X.000", .data = "base", .deflate = false },
+        .{ .name = "ENC_ROOT/GB/GB5X/1/2/GB5X.002", .data = "u2", .deflate = false },
+        .{ .name = "ENC_ROOT/GB/GB5X/1/2/GB5X.TXT", .data = "note", .deflate = false },
+        .{ .name = "ENC_ROOT/GB/GB5X/2/0/GB5X.003", .data = "another edition", .deflate = false },
+    });
+    var arc = try Archive.open(gpa, io, zpath);
+    defer arc.deinit();
+    const base = arc.find("ENC_ROOT/GB/GB5X/1/0/GB5X.000").?;
+    const ups = try arc.updatesFor(gpa, base);
+    defer gpa.free(ups);
+    try testing.expectEqual(@as(usize, 2), ups.len);
+    try testing.expectEqualStrings("ENC_ROOT/GB/GB5X/1/2/GB5X.002", arc.entries[ups[0]].name);
+    try testing.expectEqualStrings("ENC_ROOT/GB/GB5X/1/10/GB5X.010", arc.entries[ups[1]].name);
+    const files = try arc.filesOf(gpa, base);
+    defer gpa.free(files);
+    try testing.expectEqual(@as(usize, 4), files.len);
 }
 
 test "a cell's directory names the files it references" {

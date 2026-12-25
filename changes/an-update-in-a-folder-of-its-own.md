@@ -1,0 +1,4 @@
+<!-- area: Safety -->
+- **An update in a folder of its own is in the chart.** Some chart offices give each update a folder with its number for a name: `GB5X01SW/1/0/GB5X01SW.000`, then `GB5X01SW/1/1/GB5X01SW.001`. tile57 looked only beside the `.000` file. It drew the old chart, and the report said that the chart was complete. The bake, the readers, and a `.zip` file find these updates now, and `tile57_bake_tree` bakes a chart again when one arrives. The number of the bake is 5 now, so an app knows that its older archives are outdated.
+- **The bake names an update whose base chart is not in its folder.** Before, nothing said that the update was not used.
+- **`tile57 bake` takes the later edition** when a folder has two editions of a chart, `GB5X01SW/1/` and `GB5X01SW/2/`. It took the one that the disk gave first.

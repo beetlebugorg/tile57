@@ -342,6 +342,24 @@ test "bake.tree bakes a chart again for an update that its producer packed befor
     try testing.expectEqual(@as(usize, 0), try tile57.bake.tree(io, in, out, null, 1, null, null, null));
 }
 
+test "bake.tree bakes a chart again for an update that comes in a folder of its own" {
+    const io = testIo();
+    var f = Folder.init(false);
+    defer f.deinit();
+    try f.write("in/A/2/0", &.{});
+    const in = try f.path("in");
+    const out = try f.path("out");
+    try testing.expectEqual(@as(usize, 1), try tile57.bake.tree(io, in, out, null, 1, null, null, null));
+    try std.Io.sleep(io, .fromMilliseconds(50), .awake);
+    try f.tmp.dir.createDirPath(io, "in/A/2/1");
+    try tc.write(io, f.tmp.dir, &.{.{ .name = "in/A/2/1/TS5TEST1.001", .data = try f.update(1) }});
+    try testing.expectEqual(@as(usize, 1), try tile57.bake.tree(io, in, out, null, 1, null, null, null));
+    try testing.expectEqual(@as(usize, 0), try tile57.bake.tree(io, in, out, null, 1, null, null, null));
+    const c = try Chart.openFile(io, try f.path("out/A/2/0/TS5TEST1.pmtiles"), null);
+    defer c.deinit();
+    try testing.expectEqual(@as(u32, 1), (try one(f.arena.allocator(), c)).applied);
+}
+
 test "the bake copies the files that a chart names, and no other file beside it" {
     const io = testIo();
     for ([_]bool{ false, true }) |native| {

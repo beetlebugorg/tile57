@@ -256,6 +256,56 @@ test "read finds the updates beside the base, and only those" {
     try testing.expectError(error.FileNotFound, source.read(io, testing.allocator, tmp.dir, "none.000", null));
 }
 
+test "read finds the updates that have a folder of their own" {
+    var f = Fixture.init(false);
+    defer f.deinit();
+    const io = testing.io;
+    var tmp = testing.tmpDir(.{ .iterate = true });
+    defer tmp.cleanup();
+    for ([_][]const u8{ "TS5TEST1/2/0", "TS5TEST1/2/1", "TS5TEST1/2/2", "TS5TEST1/2/10", "TS5TEST1/2/notes", "TS5TEST1/3/0", "5", "6" }) |d| try tmp.dir.createDirPath(io, d);
+    try tc.write(io, tmp.dir, &.{
+        .{ .name = "TS5TEST1/2/0/TS5TEST1.000", .data = try f.base(0) },
+        .{ .name = "TS5TEST1/2/1/TS5TEST1.001", .data = try f.update(1, "2", .adds) },
+        // A folder can have the earlier updates too. One of each number counts.
+        .{ .name = "TS5TEST1/2/2/TS5TEST1.001", .data = try f.update(1, "2", .adds) },
+        .{ .name = "TS5TEST1/2/2/TS5TEST1.002", .data = try f.update(2, "2", .adds) },
+        .{ .name = "TS5TEST1/2/2/TS5TEST2.003", .data = "another chart" },
+        .{ .name = "TS5TEST1/2/10/TS5TEST1.003", .data = try f.update(3, "2", .adds) },
+        .{ .name = "TS5TEST1/2/notes/TS5TEST1.004", .data = "not in a folder with a number" },
+        .{ .name = "TS5TEST1/3/0/TS5TEST1.005", .data = "another edition" },
+        .{ .name = "5/TS5TEST1.000", .data = try f.base(0) },
+        .{ .name = "6/TS5TEST1.001", .data = try f.update(1, "2", .adds) },
+    });
+    for ([_]struct { []const u8, usize }{ .{ "TS5TEST1/2/0/TS5TEST1.000", 3 }, .{ "5/TS5TEST1.000", 1 } }) |c| {
+        var files = try source.read(io, testing.allocator, tmp.dir, c[0], null);
+        defer files.deinit(testing.allocator);
+        try testing.expectEqual(c[1], files.updates.len);
+        var o = try source.open(testing.allocator, files);
+        defer o.cell.deinit();
+        try testing.expect(o.report.complete());
+        try testing.expectEqual(c[1], obstructions(o));
+    }
+}
+
+test "an update with no base of its chart in its folders has a name" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const got = try source.withoutBase(arena.allocator(), &.{
+        "A/A.000", "A/A.001", "A/B.001", "A.001", "C/1/0/C.000", "C/1/1/C.001", "C/2/1/C.001", "C/C.002", "0/D.000", "1/D.001",
+    });
+    const want = [_][]const u8{ "A/B.001", "A.001", "C/2/1/C.001", "C/C.002" };
+    try testing.expectEqual(want.len, got.len);
+    for (want, got) |w, g| try testing.expectEqualStrings(w, g);
+}
+
+test "the number of a folder says which edition is the later one" {
+    try testing.expect(source.isLaterEdition("X/10/0/X.000", "X/9/0/X.000"));
+    try testing.expect(!source.isLaterEdition("X/1/0/X.000", "X/2/0/X.000"));
+    // Two folders of charts, or no edition: nothing tells.
+    try testing.expect(!source.isLaterEdition("N/X/2/0/X.000", "M/X/1/0/X.000"));
+    try testing.expect(!source.isLaterEdition("X/X.000", "X/1/0/X.000"));
+}
+
 test "the report as JSON and as text" {
     var f = Fixture.init(false);
     defer f.deinit();

@@ -55,11 +55,31 @@ When NOAA publishes an update, the `.zip` file of the chart has the new update f
    tile57 bake enc/ENC_ROOT/US5MD1MC/US5MD1MC.000 -o out
    ```
 
-   The bake finds the update files next to the `.000` file. It replaces `out/US5MD1MC/` and leaves the other charts as they are. A line `UPDATE NOT USED` on standard error names an update that is missing or that does not apply: the chart then lacks its changes, and all that come after them.
+   The bake finds the updates of the chart. It replaces `out/US5MD1MC/` and leaves the other charts as they are. A line `UPDATE NOT USED` on standard error names an update that is missing or that does not apply: the chart then lacks its changes, and all that come after them.
 
 3. Open the output folder again in your application. The compositor finds that `partition.tpart` does not match the set of charts. It builds the partition again and writes a new `partition.tpart`.
 
 A server that holds a compositor must open a new compositor to see the new archive. Open the new compositor, change to it, then close the old one.
+
+## Updates in folders of their own
+
+Some chart offices give each edition a folder, and in it each update a folder, with the numbers for names:
+
+```text
+ENC_ROOT/GB/GB5X01SW/1/0/GB5X01SW.000    edition 1, the base file
+ENC_ROOT/GB/GB5X01SW/1/1/GB5X01SW.001    its first update
+ENC_ROOT/GB/GB5X01SW/1/2/GB5X01SW.002    its second update
+```
+
+tile57 finds these updates too, in a folder and in a `.zip` file. The rule: when the folder of the `.000` file has a number of one to three digits for its name, the numbered folders beside it count. Keep the folders as the chart office made them.
+
+An update in any other place is not in the chart. The bake then writes a line for it:
+
+```text
+UPDATE NOT USED week-52/GB/GB5X01SW/1/3/GB5X01SW.003: the base chart (.000) is not in its folder
+```
+
+This happens when you unzip a set of updates into a new folder. Unzip it over the folder that has the `.000` files.
 
 ## Bake again with the C API
 
