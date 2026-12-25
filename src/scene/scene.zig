@@ -991,10 +991,7 @@ pub const TileSurface = struct {
     }
 };
 
-fn propValue(props: []const mvt.Prop, key: []const u8) ?mvt.Value {
-    for (props) |p| if (std.mem.eql(u8, p.key, key)) return p.value;
-    return null;
-}
+const propValue = mvt.valueOf;
 
 fn propString(props: []const mvt.Prop, key: []const u8) ?[]const u8 {
     return switch (propValue(props, key) orelse return null) {
