@@ -1098,7 +1098,7 @@ pub const GpuSurface = struct {
                 .text = "",
                 .atlas = .sprite,
                 .is_symbol = true,
-                .sym_priority = @intCast(std.math.clamp(self.cur.display_priority, 0, 9)),
+                .sym_priority = @intCast(std.math.clamp(self.cur.display_priority, 0, 255)),
             });
             return;
         }
@@ -1887,26 +1887,31 @@ test "assembleLabels: fill-down symbols pool by priority; isolated and text unto
     defer arena.deinit();
     const a = arena.allocator();
 
-    // Two symbols on the SAME anchor (boxes collide): priority 8 must win over
-    // priority 2. A third symbol far away is uncontested and must survive with
+    // Two symbols on the SAME anchor (boxes collide): a light (priority 24) must
+    // win over a rock (12), which comes first. A third symbol far away is uncontested and must survive with
     // them. A text label overlapping the symbols is a different pool entirely
     // and must also survive.
     const mk = struct {
         const q = [_]Quad{std.mem.zeroes(Quad)};
+        const light = blk: {
+            var l = q;
+            l[0].color[0] = 24;
+            break :blk l;
+        };
         fn sym(ax: f32, prio: u8) LabelCandidate {
-            return .{ .quads = &q, .ax = ax, .ay = 0.5, .bx0 = -8, .by0 = -8, .bx1 = 8, .by1 = 8, .scamin = 0, .disp_cat = 1, .color = .{ 255, 255, 255, 255 }, .group = 0, .paint_key = 1, .cls = "X", .text = "", .is_symbol = true, .sym_priority = prio };
+            return .{ .quads = if (prio == 24) &light else &q, .ax = ax, .ay = 0.5, .bx0 = -8, .by0 = -8, .bx1 = 8, .by1 = 8, .scamin = 0, .disp_cat = 1, .color = .{ 255, 255, 255, 255 }, .group = 0, .paint_key = 1, .cls = "X", .text = "", .is_symbol = true, .sym_priority = prio };
         }
     };
     const cands = [_]LabelCandidate{
-        mk.sym(0.5, 2),
-        mk.sym(0.5, 8),
+        mk.sym(0.5, 12),
+        mk.sym(0.5, 24),
         mk.sym(0.9, 2),
         .{ .quads = &mk.q, .ax = 0.5, .ay = 0.5, .bx0 = -8, .by0 = -8, .bx1 = 8, .by1 = 8, .scamin = 0, .disp_cat = 1, .color = .{ 255, 255, 255, 255 }, .group = 10, .paint_key = 2, .cls = "T", .text = "name" },
     };
     const scene = try assembleLabels(a, a, &cands, 4.0, 0, false);
-    // priority-8 symbol + isolated symbol + the text label = 3 quads; the
-    // priority-2 twin lost its space.
+    // The light + isolated symbol + the text label = 3 quads; the rock lost its space.
     try testing.expectEqual(@as(usize, 3), scene.quads.len);
+    try testing.expectEqual(24, scene.quads[0].color[0]);
     var sym_ranges: usize = 0;
     var text_ranges: usize = 0;
     for (scene.ranges) |r| switch (r.kind) {
