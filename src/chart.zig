@@ -4914,6 +4914,7 @@ const BakeWork = struct {
             // per cell (only for Text/centred-symbol features) instead of re-running the search
             // for every tile a feature touches; the arena outlives the call via c.arenas.
             cell.label_cache = scene.buildLabelCache(p.allocator(), gpa, &cell, geo, portrayal) catch null;
+            cell.sign_ground = scene.buildSignGround(p.allocator(), gpa, &cell, geo, portrayal) catch null;
             // Per-feature drawn-boundary cache (masked/coast-clipped area boundaries):
             // assemble the drawableLineParts subset + precompute its world coords ONCE, so
             // the per-tile stroke reprojects with a linear map instead of the transcendental

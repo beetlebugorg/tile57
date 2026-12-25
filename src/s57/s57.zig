@@ -803,6 +803,10 @@ pub const Cell = struct {
     /// single-tile path falls back to an on-demand search). Allocated in the baker's
     /// geometry arena, not the cell arena.
     label_cache: ?[]const ?LonLat = null,
+    /// Per-feature rings in which a sign beside its pivot must lie, indexed by feature
+    /// index (scene.buildSignGround). No rings: all of the area. A null slot is not
+    /// worked out, and the emit does it itself.
+    sign_ground: ?[]const ?[]const []const LonLat = null,
     /// The least and the greatest longitude of the points, in degrees (`unfold`).
     span: [2]f64 = .{ 0, 0 },
     /// Per-feature DRAWN-boundary cache (area features whose stroked boundary differs

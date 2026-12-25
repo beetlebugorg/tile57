@@ -1877,6 +1877,44 @@ pub fn buildLabelCache(a: Allocator, scratch: Allocator, cell: *const s57.Cell, 
     return out;
 }
 
+/// The ground of each area that has a sign beside its pivot (`signGround`), for the
+/// cell (cell.sign_ground). To cut an area takes long, and the result is the same in each
+/// tile. The label cache must be there: it has the pivots.
+pub fn buildSignGround(a: Allocator, scratch: Allocator, cell: *const s57.Cell, geo: ?GeoParts, streams: ?[]const ?[]const u8) ![]?[]const []const s57.LonLat {
+    const out = try a.alloc(?[]const []const s57.LonLat, cell.features.len);
+    @memset(out, null);
+    const ss = streams orelse return out;
+    var tmp = std.heap.ArenaAllocator.init(scratch);
+    defer tmp.deinit();
+    var ground = std.heap.ArenaAllocator.init(scratch);
+    defer ground.deinit();
+    const covered = cell.mcovrCoverage(ground.allocator());
+    for (cell.features, 0..) |f, i| {
+        if (f.prim != 3 or i >= ss.len) continue;
+        if (!placesOffset(ss[i] orelse continue)) continue;
+        const ta = tmp.allocator();
+        defer _ = tmp.reset(.retain_capacity);
+        const parts = featureParts(ta, cell.*, geo, i, f) catch continue;
+        const pivot = featureAnchor(ta, cell.*, f, i, parts) orelse continue;
+        const rings = (try coveredPart(ta, covered, pivot, parts)) orelse &.{};
+        const kept = try a.alloc([]const s57.LonLat, rings.len);
+        for (rings, kept) |ring, *k| k.* = try a.dupe(s57.LonLat, ring);
+        out[i] = kept;
+    }
+    return out;
+}
+
+/// True when a stream of instructions places a sign beside its pivot.
+fn placesOffset(stream: []const u8) bool {
+    const key = "PointInstruction:";
+    var rest = stream;
+    while (std.mem.indexOf(u8, rest, key)) |at| {
+        rest = rest[at + key.len ..];
+        if (sign_fit.isOffset(rest[0 .. std.mem.indexOfAny(u8, rest, ";,") orelse rest.len])) return true;
+    }
+    return false;
+}
+
 /// The areas of a chart that have a sign or a text at their middle, for the
 /// metadata of the archive (coverage.signs). `streams` is the instruction stream
 /// of each feature. The label cache must be there: it has the points.
@@ -2215,14 +2253,20 @@ fn largestMiddle(a: Allocator, area: []const []s57.LonLat, covered: []const []co
 
 /// The rings in which a sign beside its pivot must lie: those of the area, without the
 /// ground that the chart does not cover.
-fn signGround(a: Allocator, cell: s57.Cell, sign: []const u8, pivot: s57.LonLat, area: []const []s57.LonLat) ![]const []const s57.LonLat {
+fn signGround(a: Allocator, cell: s57.Cell, fi: usize, sign: []const u8, pivot: s57.LonLat, area: []const []s57.LonLat) ![]const []const s57.LonLat {
     if (!sign_fit.isOffset(sign)) return area;
-    const all = try pointRings(a, area);
-    for (cell.mcovrCoverage(a)) |rings| {
+    if (cell.sign_ground) |c| if (fi < c.len) if (c[fi]) |rings| return if (rings.len == 0) area else rings;
+    return (try coveredPart(a, cell.mcovrCoverage(a), pivot, area)) orelse area;
+}
+
+/// The part of `area` in the coverage that has the pivot, or null when it is all of it.
+fn coveredPart(a: Allocator, covered: []const []const []const s57.LonLat, pivot: s57.LonLat, area: []const []s57.LonLat) !?[]const []const s57.LonLat {
+    for (covered) |rings| {
         const ground = try pointRings(a, rings);
         if (!geometry.boolean.pointInEvenOdd(ground, pivot.lon_e7, pivot.lat_e7)) continue;
+        const all = try pointRings(a, area);
         const past = try geometry.boolean.compute(a, all, ground, .diff);
-        if (past.len == 0) return area;
+        if (past.len == 0) return null;
         const part = try geometry.boolean.compute(a, all, ground, .intersect);
         const out = try a.alloc([]const s57.LonLat, part.len);
         for (part, out) |ring, *q| {
@@ -2232,7 +2276,31 @@ fn signGround(a: Allocator, cell: s57.Cell, sign: []const u8, pivot: s57.LonLat,
         }
         return out;
     }
-    return area;
+    return null;
+}
+
+test "the ground of a sign beside its pivot is the covered part, or all of the area" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const P = s57.LonLat;
+    const box = struct {
+        fn box(al: Allocator, w: f64, e: f64) []P {
+            return al.dupe(P, &.{ P.init(w, 50), P.init(e, 50), P.init(e, 51), P.init(w, 51), P.init(w, 50) }) catch unreachable;
+        }
+    }.box;
+    const area: []const []P = &.{box(a, 10, 12)};
+    try std.testing.expectEqual(null, try coveredPart(a, &.{}, P.init(10.5, 50.5), area));
+    try std.testing.expectEqual(null, try coveredPart(a, &.{&.{box(a, 9, 13)}}, P.init(10.5, 50.5), area));
+    const part = (try coveredPart(a, &.{&.{box(a, 9, 11)}}, P.init(10.5, 50.5), area)).?;
+    var east: f64 = 0;
+    for (part) |ring| for (ring) |q| {
+        east = @max(east, q.lon());
+    };
+    try std.testing.expectEqual(11, east);
+    // Only these streams have a place in the cache.
+    try std.testing.expect(placesOffset("ViewingGroup:26010;PointInstruction:EMGMAR01;PointInstruction:INFARE51;"));
+    try std.testing.expect(!placesOffset("ColorFill:DEPVS;TextInstruction:INFARE51;PointInstruction:EMGMAR01"));
 }
 
 fn pointRings(a: Allocator, rings: anytype) ![]const []const geometry.boolean.Pt {
@@ -3310,7 +3378,7 @@ fn processFeatureParsed(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize,
                     const danger_depth: ?f64 = if (is_d12 and danger_class) f.attrFloat(s57.ATTR_VALSOU) else null;
                     var meta = symbolMeta(painted(fmeta, sym.paint), sym);
                     if (f.prim == 3) {
-                        const fit = sign_fit.fitOf(try signGround(a, cell, sym.symbol, rp, geo_parts), rp, sym.symbol, sym.rotation, sym.rot_north);
+                        const fit = sign_fit.fitOf(try signGround(a, cell, fi, sym.symbol, rp, geo_parts), rp, sym.symbol, sym.rotation, sym.rot_north);
                         meta.fit_scale = fit.north_up;
                         meta.fit_scale_turned = fit.turned;
                     }
@@ -4070,7 +4138,7 @@ pub fn signShows(a: Allocator, cell: s57.Cell, fi: usize, points: []const instru
     } else return true;
     const parts = try featureParts(a, cell, null, fi, f);
     const pivot = featureAnchor(a, cell, f, fi, parts) orelse return true;
-    return render.resolve.signFits(sign_fit.fitOf(try signGround(a, cell, name, pivot, parts), pivot, name, sym.rotation, sym.rot_north).north_up, scale, 1);
+    return render.resolve.signFits(sign_fit.fitOf(try signGround(a, cell, fi, name, pivot, parts), pivot, name, sym.rotation, sym.rot_north).north_up, scale, 1);
 }
 
 /// The drawing of a new object (NEWOBJ) from its own symbol instruction (SYMINS),
