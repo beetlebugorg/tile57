@@ -54,7 +54,9 @@ A thin gray line shows where the ground of a chart for one purpose ends and that
 
 ## SCAMIN
 
-A feature can have the S-57 attribute SCAMIN: the smallest display scale for the feature. The tiles keep it in the field `scamin`. The renderers and the style hide the feature when the display is coarser than 1:`scamin`. **So a view that is far out can miss dangers.** Zoom in along the whole route to see them. The scale of the display is the one at the latitude of the view (S-52 PresLib 10.4.2): the same zoom shows an object at a finer scale in the north than at the equator. On the sample chart, the buoy `Lake Ogleton Buoy 7` has `SCAMIN = 29999`: it shows at 1:29,999 and finer.
+A feature can have the S-57 attribute SCAMIN: the smallest display scale for the feature. The tiles keep it in the field `scamin`. The renderers and the style hide the feature when the display is coarser than 1:`scamin`. **So a view that is far out can miss dangers.** Zoom in along the whole route to see them. The scale of the display is the one at the latitude of the view (S-52 PresLib 10.4.2): the same zoom shows an object at a finer scale in the north than at the equator.
+
+**An object shows where its chart begins, also when its SCAMIN says later.** The coarser chart ends there, so the object would be in neither of the two. The bake raises such a SCAMIN to the scale where the band begins. For a harbor chart that is 1:36,000. On the sample chart, an anchorage with `SCAMIN = 21999` has its sign from 1:36,000 on, and an ECDIS shows it from 1:21,999 on. So a harbor can look fuller than on an ECDIS there. A sounding keeps its SCAMIN as written.
 
 `tile57_chart_scamin` gives the SCAMIN values of an archive. `tile57_style_build` uses them to make one style layer for each value. The mariner setting `ignore_scamin` shows each feature that the tiles have. The tiles of the zooms below the band of a chart have only the dangers of the features that SCAMIN hides there ([Known limitations](../limitations.md#gaps-of-the-display-and-the-style)).
 
