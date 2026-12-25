@@ -11,6 +11,14 @@
 
 const std = @import("std");
 
+/// The features of ztcl that the app leaves out: commands that no script of
+/// the app, of its tests, or of ztk calls here. A script that calls one gets
+/// an error with the name of the feature. `exec` and `socket` stay, so
+/// that the test host-7.1 still proves that the app gives neither.
+const dropped_ztcl = "launch,thread,vm,meter,linux,screen,notify,device,location,motion,audio,mic,tui,sysinfo,signal,watch,appdata,filesync,registry,credential,folder,keychain,defaults,hello,vt,probe,disasm,tls";
+/// The same for ztk, which gives the names of ztcl on to its ztcl.
+const dropped = "terminal,webview," ++ dropped_ztcl;
+
 pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{ .preferred_optimize_mode = .ReleaseSafe });
@@ -23,12 +31,27 @@ pub fn build(b: *std.Build) void {
     const web_step = b.step("web", "Build the symbology view for a browser into zig-out/symbology-web");
 
     const ztk_dep = (if (headless)
-        b.lazyDependency("ztk", .{ .target = target, .optimize = optimize, .backends = @as([]const u8, "headless"), .vulkan = false })
+        b.lazyDependency("ztk", .{ .target = target, .optimize = optimize, .drop = dropped, .backends = @as([]const u8, "headless"), .vulkan = false })
     else
-        b.lazyDependency("ztk", .{ .target = target, .optimize = optimize })) orelse return;
-    // The ztcl of ztk, with the options that ztk gives it, so that the
-    // host and ztk share one ztcl module.
-    const ztcl_mod = ztk_dep.builder.dependency("ztcl", .{ .target = target, .optimize = optimize, .drop = @as([]const u8, "") }).module("ztcl");
+        b.lazyDependency("ztk", .{ .target = target, .optimize = optimize, .drop = dropped })) orelse return;
+    // One ztcl for the app, ztk, and the tile57:: commands. ztk has no
+    // option for the modules, so its import of ztcl changes here.
+    const ztk_mod = ztk_dep.module("ztk");
+    const ztcl_mod = smallZtcl(b, ztk_dep, target, optimize);
+    ztk_mod.addImport("ztcl", ztcl_mod);
+    // prim-gen writes the pixel loops of ztk. ztk builds it with the full
+    // ztcl, so this is the same program with the small one.
+    const gen = b.addExecutable(.{ .name = "prim-gen", .root_module = b.createModule(.{
+        .root_source_file = ztk_dep.path("tools/prim-gen/main.zig"),
+        .target = b.graph.host,
+        .optimize = .debug,
+        .imports = &.{.{ .name = "ztcl", .module = smallZtcl(b, ztk_dep, b.graph.host, .debug) }},
+    }) });
+    const gen_run = b.addRunArtifact(gen);
+    const prim_lanes = gen_run.addOutputFileArg("prim_lanes.zig");
+    gen_run.addDirectoryArg(ztk_dep.path("src/render/raster/shaders"));
+    ztk_mod.import_table.get("raster").?.addImport("prim_lanes", b.createModule(.{ .root_source_file = prim_lanes, .target = target, .optimize = optimize }));
+
     // The tile57:: commands, on the same ztcl.
     const tcl_mod = b.dependency("tile57_tcl", .{ .target = target, .optimize = optimize }).module("tile57_tcl");
     tcl_mod.addImport("ztcl", ztcl_mod);
@@ -47,7 +70,7 @@ pub fn build(b: *std.Build) void {
             .link_libc = true,
             .imports = &.{
                 .{ .name = "tile57_tcl", .module = tcl_mod },
-                .{ .name = "ztk", .module = ztk_dep.module("ztk") },
+                .{ .name = "ztk", .module = ztk_mod },
                 .{ .name = "ztcl", .module = ztcl_mod },
                 .{ .name = "symbology_options", .module = opts.createModule() },
             },
@@ -65,6 +88,17 @@ pub fn build(b: *std.Build) void {
     run_step.dependOn(&run.step);
 
     web(b, web_step, ztk_dep, opts);
+}
+
+/// The ztcl of ztk with no feature of `dropped_ztcl` and with the module json
+/// only.
+fn smallZtcl(b: *std.Build, ztk_dep: *std.Build.Dependency, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode) *std.Build.Module {
+    const mod = ztk_dep.builder.dependency("ztcl", .{ .target = target, .optimize = optimize, .drop = dropped_ztcl, .batteries = .core, .@"mod-json" = true }).module("ztcl");
+    // ztcl adds the terminal of ghostty to each build, and only the feature vt
+    // reads it. An empty module in its place saves the tools of ghostty, more
+    // than a minute before the compile of the app can start.
+    mod.addImport("ghostty-vt", b.createModule(.{ .root_source_file = b.addWriteFiles().add("no-ghostty.zig", "") }));
+    return mod;
 }
 
 /// The build for a browser. The engine needs a libc (Lua, libtess2,
