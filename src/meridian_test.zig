@@ -113,7 +113,7 @@ const Library = struct {
     }
 };
 
-const Scene = enum { two_charts, one_chart };
+const Scene = enum { two_charts, one_chart, finer_on_top };
 
 /// Water with an island, a contour, a cable, a closed area, and sand waves over the
 /// middle, and two lights with sectors beside it. A bay with no data is in the
@@ -152,11 +152,36 @@ fn scene(a: Allocator, p: Place, kind: Scene, cscl: i32) ![]Draft {
     return out;
 }
 
+/// A coarse chart over the middle, and a finer one on the middle of its areas and of
+/// its contour. So the signs and the numbers of the coarse one move (movesigns.zig).
+/// The areas lie over the middle, wholly east of it, and wholly west of it.
+fn finer(a: Allocator, p: Place) ![]Draft {
+    const out = try a.dupe(Draft, &.{
+        try .init(a, p, "TS4MERID.000", 50_000, .{ -0.2, 0.2 }),
+        try .init(a, p, "TS5MERID.000", 12_000, .{ -0.02, 0.03 }),
+        try .init(a, p, "TS5MERIE.000", 12_000, .{ 0.09, 0.11 }),
+        try .init(a, p, "TS5MERIW.000", 12_000, .{ -0.12, -0.1 }),
+    });
+    for (out, 0..) |*d, i| {
+        const h: f64 = if (i == 0) 0.2 else 0.05;
+        const ground = (try d.box(-1, -h, 1, h)).?;
+        try d.area("M_COVR", &.{ground}, &.{.{ "CATCOV", "1" }});
+        try d.area("DEPARE", &.{ground}, &.{ .{ "DRVAL1", "5" }, .{ "DRVAL2", "10" } });
+        if (i > 0) continue;
+        try d.area("RESARE", &.{(try d.box(-0.07, -0.03, 0.08, -0.01)).?}, &.{.{ "RESTRN", "1" }});
+        try d.area("SEAARE", &.{(try d.box(-0.08, 0.01, 0.07, 0.03)).?}, &.{.{ "OBJNAM", "Middle Ground" }});
+        try d.area("RESARE", &.{(try d.box(0.085, 0.01, 0.13, 0.03)).?}, &.{.{ "RESTRN", "1" }});
+        try d.area("RESARE", &.{(try d.box(-0.16, 0.01, -0.09, 0.03)).?}, &.{.{ "RESTRN", "7" }});
+        try d.line("DEPCNT", &.{ .{ -0.15, 0.001 }, .{ -0.05, 0.002 }, .{ 0.05, 0.001 }, .{ 0.18, 0.002 } }, &.{.{ "VALDCO", "10" }});
+    }
+    return out;
+}
+
 /// The library of a scene in `a`.
 fn library(a: Allocator, p: Place, kind: Scene, cscl: i32) !Library {
-    var cells: [2][]const u8 = undefined;
-    var names: [2][]const u8 = undefined;
-    const drafts = try scene(a, p, kind, cscl);
+    var cells: [4][]const u8 = undefined;
+    var names: [4][]const u8 = undefined;
+    const drafts = if (kind == .finer_on_top) try finer(a, p) else try scene(a, p, kind, cscl);
     for (drafts, 0..) |*d, i| {
         cells[i] = try d.b.write(a, null);
         names[i] = d.name;
@@ -537,4 +562,55 @@ test "a hole in the coverage stays a hole when it is past the 180th meridian" {
     defer part.deinit();
     for ([_]f64{ 179.5, -179.5, -179.8, -179.2, 0 }, [_]f64{ -16.2, -16.5, -16.5, -16.5, -16.5 }, [_]?usize{ 0, null, 0, 0, null }) |lon, lat, owner|
         try testing.expectEqual(owner, part.ownerAt(16, @intFromFloat(lon * 1e7), @intFromFloat(lat * 1e7)));
+}
+
+test "a sign that a finer chart moves is right over the 180th meridian" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const l = try both(a, .finer_on_top, 0);
+    defer for (l) |x| x.deinit();
+    // Without a move the test proves nothing.
+    var moves: [2]usize = @splat(0);
+    for (l, &moves) |x, *n| for (0..x.charts.len) |i| {
+        for (try x.src.signs.?.of(i, 14)) |m| n.* += @intFromBool(!m.stays());
+    };
+    try testing.expectEqual(12, moves[1]);
+    try testing.expectEqual(moves[1], moves[0]);
+    // The ground of a chart is cut at the meridian, so the edge of a pattern has a
+    // point more there. The signs, the numbers, and the names are all points.
+    var seen: usize = 0;
+    var z: u8 = 9;
+    while (z <= l[0].src.loop_max) : (z += 1) {
+        const row: i64 = tile.tileAt(0, LAT, z).y;
+        const n = @as(i64, 1) << @intCast(z);
+        // The areas go 0.16 degrees to each side, and the finer charts 0.05 up and down.
+        const wide = @divFloor(n * 16, 36_000) + 1;
+        const high = @divFloor(n * 6, 36_000) + 1;
+        var dx = -wide - 1;
+        while (dx <= wide) : (dx += 1) {
+            var y = row - high;
+            while (y <= row + high) : (y += 1) {
+                var got: [2][]mvt.DecodedLayer = undefined;
+                for (l, [_]Place{ .meridian, .control }, &got) |x, p, *out| {
+                    out.* = try plain(a, (try x.src.tile(a, z, p.column(z, dx), @intCast(y))).tile);
+                    for (out.*) |*layer| {
+                        var points = std.ArrayList(mvt.DecodedFeature).empty;
+                        for (layer.features) |f| if (f.geom_type == .point) {
+                            try points.append(a, f);
+                        } else if (f.geom_type == .linestring) for (f.parts) |part| for (part[1..], part[0 .. part.len - 1]) |q, o| {
+                            // No line goes along the meridian.
+                            const edge: i32 = if (dx == -1) tile.EXTENT else if (dx == 0) 0 else continue;
+                            try testing.expect(o.y == q.y or @abs(q.x - edge) > 1 or @abs(o.x - edge) > 1);
+                        };
+                        layer.features = points.items;
+                        seen += points.items.len;
+                    }
+                }
+                errdefer std.debug.print("tile {d}, {d} columns from the middle, row {d}\n", .{ z, dx, y });
+                try testing.expectEqual(0, missing(got[0], got[1]) + missing(got[1], got[0]));
+            }
+        }
+    }
+    try testing.expect(seen > 100);
 }

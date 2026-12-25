@@ -1229,7 +1229,9 @@ pub const ARCHIVE_NAME = "chartplotter";
 ///   danger sign.
 /// - 3: the list of the areas with a sign. Before it, a restricted area had no
 ///   sign and no name where a finer chart covered its middle.
-pub const BAKE_REVISION: u32 = 3;
+/// - 4: a chart over the 180th meridian. Before it, the tiles on one side of the
+///   meridian had only a part of the chart, with no word about it.
+pub const BAKE_REVISION: u32 = 4;
 
 /// What the text of the metadata says of the bake: null for an archive of
 /// another program, and 0 for a bake from before the first number. The two
