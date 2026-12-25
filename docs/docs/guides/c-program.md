@@ -4,7 +4,7 @@ This guide builds a C program from the start. The program bakes an ENC_ROOT, ope
 
 ## Build the library
 
-You need Zig 0.17.0 and a C compiler. In a checkout of tile57, with its submodules:
+You need Zig 0.17.1 and a C compiler. In a checkout of tile57, with its submodules:
 
 ```sh
 git submodule update --init --recursive
@@ -121,9 +121,11 @@ $ ./chart enc baked 2>/dev/null
 tile57 0.0.0-dev
 baked 1 chart(s)
 1 chart(s), zoom 0 to 16
-tile 14/4711/6263: 121882 bytes, owned 1
+tile 14/4711/6263: 122179 bytes, owned 1
 night.png: 151203 bytes
 ```
+
+The two sizes are those of one version of the engine. Another version can give other sizes for the same chart.
 
 The library writes progress lines to standard error, such as `bake profile:` and `compose:` lines. The `2>/dev/null` above hides them, and also hides the lines of the callback `progress`.
 

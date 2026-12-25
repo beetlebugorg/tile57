@@ -588,7 +588,11 @@ pub fn missingClearanceDepth(code: []const u8, root: CNode) ?f64 {
         }
     } else if (!wreck) return null;
     const category = root.simpleValue(if (wreck) "categoryOfWreck" else "categoryOfObstruction");
-    const water = std.fmt.parseFloat(f64, root.simpleValue("surroundingDepth") orelse "") catch null;
+    // A number such as 1e999 is no depth of the water, and the rules cannot read it.
+    const water: ?f64 = if (std.fmt.parseFloat(f64, root.simpleValue("surroundingDepth") orelse "")) |w|
+        (if (std.math.isFinite(w)) w else null)
+    else |_|
+        null;
     return carefulDepth(code, .{
         .water_level = firstListVal(root.simpleValue("waterLevelEffect") orelse ""),
         .exposition = firstListVal(root.simpleValue("expositionOfSounding") orelse ""),

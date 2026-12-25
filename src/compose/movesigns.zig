@@ -37,6 +37,10 @@ const NARROW_M: f64 = 0.001;
 /// The metres of one unit of latitude (1e-7 degrees).
 const METRES: f64 = 1e-7 * 60 * 1852;
 
+/// One turn of the world, in units of longitude. An area over the 180th meridian goes
+/// on past 180 degrees, and the partition does not: it has such ground at both ends.
+const TURN: i64 = 3_600_000_000;
+
 pub const Move = struct {
     /// The index of the object in its chart.
     object: u32,
@@ -57,7 +61,10 @@ pub const Move = struct {
 
     fn pixel(p: [2]f64, z: u8, t: [2]u32) [2]f64 {
         const n: f64 = @floatFromInt(@as(u64, 1) << @intCast(z));
-        return .{ (p[0] * n - @as(f64, @floatFromInt(t[0]))) * tile.EXTENT, (p[1] * n - @as(f64, @floatFromInt(t[1]))) * tile.EXTENT };
+        var x = p[0] * n - @as(f64, @floatFromInt(t[0]));
+        // The first and the last column of tiles are neighbors.
+        if (x < -0.5) x += n else if (x > 1.5) x -= n;
+        return .{ x * tile.EXTENT, (p[1] * n - @as(f64, @floatFromInt(t[1]))) * tile.EXTENT };
     }
 
     /// The tile that has the sign in the archive of the chart.
@@ -236,13 +243,18 @@ pub const Signs = struct {
     fn near(self: *const Signs, a: std.mem.Allocator, ci: usize, b: [4]i64) ![]const u32 {
         var out = std.ArrayList(u32).empty;
         if (b[0] > b[2]) return out.items;
-        for (column(b[0])..column(b[2]) + 1) |x| for (self.columns[x]) |cj| {
-            const o = self.boxes[cj];
-            if (cj == ci or self.part.cells[cj].cscl > self.part.cells[ci].cscl or !(b[0] < o[2] and o[0] < b[2] and b[1] < o[3] and o[1] < b[3])) continue;
-            // A wide chart is in more columns: take it in the first common one.
-            if (x != @max(column(b[0]), column(o[0]))) continue;
-            try out.append(a, cj);
-        };
+        for (turnsOf(b[2])) |turn| {
+            const c = [4]i64{ b[0] - turn, b[1], b[2] - turn, b[3] };
+            for (column(c[0])..column(c[2]) + 1) |x| for (self.columns[x]) |cj| {
+                const o = self.boxes[cj];
+                if (cj == ci or self.part.cells[cj].cscl > self.part.cells[ci].cscl or !(c[0] < o[2] and o[0] < c[2] and c[1] < o[3] and o[1] < c[3])) continue;
+                // A wide chart is in more columns: take it in the first common one.
+                if (x != @max(column(c[0]), column(o[0]))) continue;
+                // A chart over the 180th meridian is there in both turns.
+                if (turn != 0 and std.mem.indexOfScalar(u32, out.items, cj) != null) continue;
+                try out.append(a, cj);
+            };
+        }
         return out.items;
     }
 
@@ -313,7 +325,7 @@ fn whole(a: std.mem.Allocator, part: *const Partition, ci: usize, first: usize, 
     // The box of a line that runs exactly along a meridian or a parallel has no size.
     const box = geometry.plane.Box{ .min_x = b[0], .min_y = b[1], .max_x = @max(b[2], b[0] + 1), .max_y = @max(b[3], b[1] + 1) };
     const all = @as(f64, @floatFromInt(box.max_x - box.min_x)) * @as(f64, @floatFromInt(box.max_y - box.min_y));
-    const own = try geometry.plane.rectClipRings(a, faceOf(part.maps[first], ci) orelse return false, box);
+    const own = try faceIn(a, part.maps[first], ci, box);
     return own.len == 1 and @abs(ringArea(own[0])) >= all * (1 - 1e-9);
 }
 
@@ -393,8 +405,29 @@ fn depth(rings: []const []const Pt, i: usize) usize {
     return n;
 }
 
+/// A place in the world from 0 to 1, also for a longitude past 180 degrees.
 fn world(p: [2]i32) [2]f64 {
-    return tile.lonLatToWorld(@as(f64, @floatFromInt(p[0])) / 1e7, @as(f64, @floatFromInt(p[1])) / 1e7);
+    const w = tile.lonLatToWorld(@as(f64, @floatFromInt(p[0])) / 1e7, @as(f64, @floatFromInt(p[1])) / 1e7);
+    return .{ if (w[0] >= 1) w[0] - 1 else w[0], w[1] };
+}
+
+/// The turns of the world in which ground with this east end lies.
+fn turnsOf(east: i64) []const i64 {
+    return if (east > TURN / 2) &.{ 0, TURN } else &.{0};
+}
+
+/// The part of the ground of chart `ci` in `rect`, which can go on past 180 degrees.
+fn faceIn(a: std.mem.Allocator, map: geometry.partition.BandMap, ci: usize, rect: geometry.plane.Box) ![]const []const Pt {
+    const face = faceOf(map, ci) orelse return &.{};
+    var out: []const []const Pt = &.{};
+    for (turnsOf(rect.max_x)) |turn| {
+        const rings = try geometry.plane.rectClipRings(a, face, .{ .min_x = rect.min_x - turn, .min_y = rect.min_y, .max_x = rect.max_x - turn, .max_y = rect.max_y });
+        if (turn != 0) for (rings) |ring| for (ring) |*p| {
+            p.x += turn;
+        };
+        if (rings.len > 0) out = if (out.len == 0) rings else try geometry.boolean.compute(a, out, rings, .unite);
+    }
+    return out;
 }
 
 fn faceOf(map: geometry.partition.BandMap, ci: usize) ?[]const []const Pt {
@@ -404,7 +437,8 @@ fn faceOf(map: geometry.partition.BandMap, ci: usize) ?[]const []const Pt {
 
 /// True when chart `ci` shows the ground at `p`, as `Partition.shownAt` says it,
 /// with only the charts that can be there.
-fn shows(part: *const Partition, near: []const u32, ci: usize, first: usize, p: Pt) bool {
+fn shows(part: *const Partition, near: []const u32, ci: usize, first: usize, place: Pt) bool {
+    const p = Pt{ .x = if (place.x > TURN / 2) place.x - TURN else place.x, .y = place.y };
     for (part.maps[first..]) |map| {
         if (faceOf(map, ci)) |f| if (geometry.boolean.pointInEvenOdd(f, p.x, p.y)) return true;
         for (near) |cj| if (faceOf(map, cj)) |f| if (geometry.boolean.pointInEvenOdd(f, p.x, p.y)) return false;
@@ -425,15 +459,13 @@ fn visible(a: std.mem.Allocator, part: *const Partition, near: []const u32, ci: 
         if (rest.len == 0) break;
         // The faces of one map do not overlap, so their rings are one even-odd area.
         var others = std.ArrayList([]const Pt).empty;
-        for (near) |cj| if (faceOf(map, cj)) |f| try others.appendSlice(a, try geometry.plane.rectClipRings(a, f, rect));
-        if (faceOf(map, ci)) |f| {
-            const own = try geometry.plane.rectClipRings(a, f, rect);
-            if (own.len > 0) {
-                const more = try geometry.boolean.compute(a, rest, own, .intersect);
-                // One part can have its ground from two maps.
-                seen = if (seen.len == 0) more else if (more.len == 0) seen else try geometry.boolean.compute(a, seen, more, .unite);
-                try others.appendSlice(a, own);
-            }
+        for (near) |cj| try others.appendSlice(a, try faceIn(a, map, cj, rect));
+        const own = try faceIn(a, map, ci, rect);
+        if (own.len > 0) {
+            const more = try geometry.boolean.compute(a, rest, own, .intersect);
+            // One part can have its ground from two maps.
+            seen = if (seen.len == 0) more else if (more.len == 0) seen else try geometry.boolean.compute(a, seen, more, .unite);
+            try others.appendSlice(a, own);
         }
         if (others.items.len > 0) rest = try geometry.boolean.compute(a, rest, others.items, .diff);
     }
