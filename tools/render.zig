@@ -43,27 +43,6 @@ fn archivePaths(io: std.Io, a: std.mem.Allocator, dir: []const u8) ![]const []co
 // PNG, or the same op stream -> PdfCanvas -> a deterministic vector PDF with
 // real text objects. A view renders ONE whole scene across every covering
 // tile (labels + declutter over the full canvas, no seams).
-/// The language a live render portrays in. The mariner's code wins when the
-/// chart states it. Failing that an S-57 national name answers, because S-57
-/// records no language for NOBJNM and the adapter tags it `und`. Written into
-/// `buf` because the portrayal context takes a NUL-terminated string.
-fn chartLanguage(a: std.mem.Allocator, adapted: []const engine.s101.adapter.Adapted, pref: []const u8, buf: *[16]u8) [:0]const u8 {
-    const langs = engine.s101.adapter.languages(a, adapted) catch return "eng";
-    var pick: []const u8 = "";
-    for (langs) |l| {
-        if (std.mem.eql(u8, l, pref)) pick = l;
-    }
-    if (pick.len == 0) {
-        for (langs) |l| {
-            if (std.mem.eql(u8, l, "und")) pick = l;
-        }
-    }
-    if (pick.len == 0 or pick.len >= buf.len) return "eng";
-    @memcpy(buf[0..pick.len], pick);
-    buf[pick.len] = 0;
-    return buf[0..pick.len :0];
-}
-
 /// Install a fallback face for scripts the bundled Noto Sans has no glyphs for,
 /// from the path in TILE57_FONT_FALLBACK. The bytes are leaked deliberately:
 /// render.font borrows them for the life of the process.
@@ -221,10 +200,9 @@ pub fn run(io: std.Io, a: std.mem.Allocator, args: []const [:0]const u8, output:
         // label. Passing the language the cell states leaves a cell whose names
         // are all English portraying as it did.
         var lctx = pctx;
-        var lang_buf: [16]u8 = undefined;
         cell = (common.openChart(io, a, std.Io.Dir.cwd(), path, true) catch |e| common.fail(path, e)).cell;
         const ad = try engine.s101.adapter.adaptCell(a, &cell);
-        if (m.preferred_language.len > 0) lctx.preferred_language = chartLanguage(a, ad, m.preferred_language, &lang_buf);
+        lctx.preferred_language = try engine.s101.adapter.chartLanguage(a, ad, m.preferred_language);
         streams = try engine.portray.portrayCellWithAdapted(a, &cell, ad, resolveRulesDir(rules), lctx);
     }
     defer if (!from_bundle) cell.deinit();

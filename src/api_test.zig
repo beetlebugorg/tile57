@@ -1819,6 +1819,8 @@ test "each part of an area beside a finer chart keeps its sign and its name" {
         // west, as an offset sign at its old place could lie on the harbor chart. A small
         // area in it has the same middle and is not cut, so its sign stays there.
         .{ .class = "CTNARE", .key = "INFORM", .value = "Care", .w = 10.0025, .e = 10.0145, .s = 50.0002 },
+        // The area goes on past the chart (M_COVR). Its middle is on the ground with no data.
+        .{ .class = "DMPGRD", .key = "INFORM", .value = "Past", .w = 10.0175, .e = 10.06, .s = 50.0055 },
         // A contour along the areas: its number is in the middle, 0.001 over .s.
         .{ .class = "DEPCNT", .key = "VALDCO", .value = "5", .w = 10.0005, .e = 10.0198, .s = 50.0035 },
     };
@@ -1868,9 +1870,9 @@ test "each part of an area beside a finer chart keeps its sign and its name" {
         // At zoom 10 the harbor chart does not show, so the middle is not covered.
         const covered = z > 10;
         const wants: [areas.len][]const f64 = if (covered)
-            .{ &.{ 10.00825, 10.0175 }, &.{ 10.00825, 10.0175 }, &.{10.0025}, &.{}, &.{ 10.00625, 10.0085 }, &.{ 10.00316, 10.01714 } }
+            .{ &.{ 10.00825, 10.0175 }, &.{ 10.00825, 10.0175 }, &.{10.0025}, &.{}, &.{ 10.00625, 10.0085 }, &.{10.01875}, &.{ 10.00316, 10.01714 } }
         else
-            .{ &.{10.01325}, &.{10.01325}, &.{10.0025}, &.{10.0125}, &.{10.0085}, &.{10.01015} };
+            .{ &.{10.01325}, &.{10.01325}, &.{10.0025}, &.{10.0125}, &.{10.0085}, &.{10.01875}, &.{10.01015} };
         var seen: [areas.len][2]u32 = @splat(.{ 0, 0 });
         const nw = tile.lonLatToWorld(10, 50.01);
         const se = tile.lonLatToWorld(10.02, 50);
@@ -1921,7 +1923,7 @@ test "each part of an area beside a finer chart keeps its sign and its name" {
             for (0..want.len) |k| try testing.expect(count[k] > 0);
         };
         // One name for each part, and not one for each tile.
-        if (z == 14) for ([_]usize{ 1, 5 }) |k| try testing.expectEqual([2]u32{ 1, 1 }, seen[k]);
+        if (z == 14) for ([_]usize{ 1, areas.len - 1 }) |k| try testing.expectEqual([2]u32{ 1, 1 }, seen[k]);
     }
     try testing.expect(offset_signs > 0);
     try testing.expectEqual(2 * offset_signs, fits);

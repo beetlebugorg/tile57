@@ -1448,6 +1448,23 @@ pub fn languages(a: std.mem.Allocator, adapted: []const Adapted) ![]const []cons
     return out.items;
 }
 
+/// The language for the rules, so that the names of a chart show in the language
+/// `pref` of the mariner. S-57 does not say the language of a national name, and
+/// `adaptCell` marks it `und`. So `und` answers for each language that the chart
+/// does not state, and "eng" answers when the chart has neither. A list of
+/// languages, such as "nld,eng,und", stays as it is: the rules take the first
+/// one that has a name.
+pub fn chartLanguage(a: std.mem.Allocator, adapted: []const Adapted, pref: []const u8) ![:0]const u8 {
+    if (pref.len == 0 or std.mem.eql(u8, pref, "eng")) return "eng";
+    if (std.mem.indexOfScalar(u8, pref, ',') != null) return a.dupeSentinel(u8, pref, 0);
+    var und = false;
+    for (try languages(a, adapted)) |l| {
+        if (std.mem.eql(u8, l, pref)) return a.dupeSentinel(u8, l, 0);
+        if (std.mem.eql(u8, l, "und")) und = true;
+    }
+    return if (und) "und" else "eng";
+}
+
 /// Adapt all mappable features of a cell. Allocates into `a` (use an arena). A
 /// native S-101 chart has its records already, and gives those.
 pub fn adaptCell(a: std.mem.Allocator, cell: *const s57.Cell) ![]Adapted {

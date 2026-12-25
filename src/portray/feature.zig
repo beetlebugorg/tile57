@@ -130,12 +130,13 @@ pub fn cellFeatures(arena: std.mem.Allocator, cell: *const s57.Cell, indexes: []
     for (indexes) |fi| if (fi >= cell.features.len) return error.NoFeature;
     const t0 = now();
     const adapted = try adapter.adaptCell(arena, cell);
+    const own = ctx.with(.{ .preferred_language = try adapter.chartLanguage(arena, adapted, ctx.preferred_language) });
     const t1 = now();
     var sink: ?trace.Sink = null;
     const streams = if (opts.trace) blk: {
         sink = try trace.Sink.init(arena, cell.features.len, indexes);
-        break :blk try portray.portrayCellTracedAdapted(arena, cell, adapted, opts.rules_dir, ctx, &sink.?);
-    } else try portray.portrayCellWithAdapted(arena, cell, adapted, opts.rules_dir, ctx);
+        break :blk try portray.portrayCellTracedAdapted(arena, cell, adapted, opts.rules_dir, own, &sink.?);
+    } else try portray.portrayCellWithAdapted(arena, cell, adapted, opts.rules_dir, own);
     const t2 = now();
 
     const adapted_of = try arena.alloc(?usize, cell.features.len);

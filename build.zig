@@ -1318,7 +1318,7 @@ pub fn build(b: *std.Build) void {
     });
     _ = addPkgTest(b, test_step, "src/jsonlimit.zig", target, optimize, &.{});
     // The view of `tile57 png` with no --view: a file of tools/ with tests.
-    _ = addPkgTest(b, test_step, "tools/fitview.zig", target, optimize, &.{});
+    _ = addPkgTest(b, test_step, "tools/fitview.zig", target, optimize, &.{.{ .name = "buildinfo", .module = buildinfo_mod }});
     _ = addPkgTest(b, test_step, "src/errors.zig", target, optimize, &.{});
     // Charts read straight out of a .zip, and the aux files that travel with
     // them: pure over std, so each tests alone.

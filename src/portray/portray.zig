@@ -453,6 +453,8 @@ pub const Context = struct {
     /// ISO 639-2 code the rules match featureName.language against. The
     /// catalogue's GetFeatureName returns the entry whose language equals this
     /// and falls back to the nameUsage 1 entry when none does.
+    /// `portrayCellWith` and `portray.cellFeatures` take the code of a mariner:
+    /// they map it to the language of the chart (adapter.chartLanguage).
     preferred_language: [:0]const u8 = "eng",
     /// Give DEPARE03 the features on each edge of a depth area, so that it adds
     /// the safety contour of this context to the stream. The bake turns it
@@ -773,7 +775,9 @@ pub fn portrayCell(arena: std.mem.Allocator, cell: *const s57.Cell, rules_dir: [
 /// boundary + point styles evaluate inside the rules, so the output needs none
 /// of the tile path's live-swap props. One pass, one context.
 pub fn portrayCellWith(arena: std.mem.Allocator, cell: *const s57.Cell, rules_dir: []const u8, ctx: Context) ![]?[]const u8 {
-    return portrayCellWithAdapted(arena, cell, try adapter.adaptCell(arena, cell), rules_dir, ctx);
+    const adapted = try adapter.adaptCell(arena, cell);
+    const own = ctx.with(.{ .preferred_language = try adapter.chartLanguage(arena, adapted, ctx.preferred_language) });
+    return portrayCellWithAdapted(arena, cell, adapted, rules_dir, own);
 }
 
 /// Like `portrayCellWith` but over a PRE-BUILT adapted set — the native-S-101 entry
