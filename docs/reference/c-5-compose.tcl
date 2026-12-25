@@ -34,7 +34,7 @@ command tile57_compose_open {
     see {tile57_compose_tree tile57_compose_rasters tile57_compose_tile tile57_compose_close}
     zig {
         function {tile57.compose.ComposeSource.open}
-        errors tile57.compose.ComposeSource.open {BadMagic MixedChartKinds OutOfMemory TooLarge Truncated UnsupportedVersion}
+        errors tile57.compose.ComposeSource.open {BadChecksum BadMagic MixedChartKinds OutOfMemory TooLarge Truncated UnsupportedVersion}
         synopsis {pub fn ComposeSource.open(gpa: std.mem.Allocator, archives: []const ChartArchive, load_partition: ?[]const u8) !?*ComposeSource}
         description {The call composes charts that are open. Make each `tile57.compose.ChartArchive` from `pmtilesReader()` and `decodedCoverage()` of a chart. The compositor borrows the charts: call `deinit` on the compositor before the charts. It gives null when no chart has coverage.}
         code {
@@ -63,7 +63,7 @@ command tile57_compose_rasters {
     see {tile57_raster_chart_open tile57_compose_open}
     zig {
         function {tile57.compose.ComposeSource.openRasters}
-        errors tile57.compose.ComposeSource.openRasters {BadMagic MixedChartKinds OutOfMemory TooLarge Truncated UnsupportedVersion}
+        errors tile57.compose.ComposeSource.openRasters {BadChecksum BadMagic MixedChartKinds OutOfMemory TooLarge Truncated UnsupportedVersion}
         synopsis {pub fn ComposeSource.openRasters(gpa: std.mem.Allocator, archives: []const ChartArchive, load_partition: ?[]const u8) !?*ComposeSource}
         description {The raster form of `ComposeSource.open`. The tiles of the compositor are pictures.}
         code {
@@ -91,7 +91,7 @@ command tile57_compose_tree {
     see {tile57_compose_open tile57_bake_tree}
     zig {
         function {tile57.compose.ComposeSource.openFiles}
-        errors tile57.compose.ComposeSource.openFiles {BadMagic OutOfMemory TooLarge Truncated UnsupportedVersion}
+        errors tile57.compose.ComposeSource.openFiles {BadChecksum BadMagic OutOfMemory TooLarge Truncated UnsupportedVersion}
         synopsis {pub fn ComposeSource.openFiles(io: std.Io, gpa: std.mem.Allocator, paths: []const []const u8, load_partition: ?[]const u8) !?*ComposeSource}
         description {The call opens the archives at PATHS with mmap, and owns them. LOAD_PARTITION names a `partition.tpart` file to load, or null. It gives null when no archive has coverage. The C function also finds the archives of a folder; in Zig, give the paths.}
         code {
