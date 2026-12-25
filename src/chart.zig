@@ -1816,6 +1816,7 @@ pub fn renderComposeLabels(src: *compose_mod.ComposeSource, lon: f64, lat: f64, 
     const colors = try sharedColors();
     var vs = render.vector.VectorSurface.init(a, colors, palette, settings, cb);
     vs.setView(zoom, lat); // scale at which labels declutter
+    vs.view_x = tile.lonLatToWorld(lon, lat)[0];
     vs.view_rotation = rotation_rad; // contour-label uprightness + screen-frame declutter
     vs.labels_only = true; // the view-level text pass draws no geometry
     const surf = vs.asSurface();
@@ -1909,6 +1910,7 @@ pub fn renderComposeSurfaceView(src: *compose_mod.ComposeSource, lon: f64, lat: 
     var vs = render.vector.VectorSurface.init(a, colors, palette, settings, cb);
     vs.store = store.asStore();
     vs.setView(zoom, lat); // scale at which labels/symbols declutter
+    vs.view_x = tile.lonLatToWorld(lon, lat)[0];
     vs.view_rotation = rotation_rad; // contour-label uprightness + screen-frame declutter
 
     var vt = viewTiles(lon, lat, zoom, w, h);
@@ -2127,6 +2129,7 @@ fn renderComposeGpuSceneInner(src: *compose_mod.ComposeSource, lon: f64, lat: f6
     // first thing to read when tile-shaped holes appear over charted ground.
     if (empty > 0) note("gpu scene z{d}: {d}/{d} tiles empty ({d} fresh)\n", .{ vt.z, empty, total, fresh });
 
+    turnLabels(cands.items, lon);
     parts.append(sa, try render.gpu.assembleLabels(sa, sa, cands.items, zoom, lat, settings.ignore_scamin)) catch {};
 
     out.scene = try render.gpu.assemble(out.arena.allocator(), sa, parts.items);
@@ -2248,6 +2251,13 @@ pub fn composeWaterAround(src: *compose_mod.ComposeSource, lon: f64, lat: f64, z
     ws.reach(max_px, bearing, out);
 }
 
+/// Puts each label on the side of the world that is nearest to the middle of the
+/// view, so that two labels beside the 180th meridian are beside each other.
+fn turnLabels(cands: []render.gpu.LabelCandidate, lon: f64) void {
+    const middle = lon / 360 + 0.5;
+    for (cands) |*c| c.ax += @floatCast(@round(middle - c.ax));
+}
+
 /// Cursor object-query over a runtime compositor (the S-52 §10.8 pick across the
 /// whole composed set — seams included): replay the composed tile covering
 /// (lon,lat) at the view zoom through a QuerySurface and report each feature the
@@ -2312,15 +2322,9 @@ pub fn decodedCoverageFromArchive(a: std.mem.Allocator, archive: []const u8) !?s
 }
 
 /// Populate the process-global READ-ONLY registries (the S-100 feature catalogue and
-/// the complex-linestyle table) on the CALLING thread. Both are idempotent lazy-init
-/// and thereafter read-only. A host that renders or bakes cells from multiple threads
-/// MUST call this once on its main thread before spawning them: then concurrent
-/// bake/render is race-free (the allocator is thread-safe, the portrayal context is
-/// thread-local, and these two globals are already populated so nobody writes them).
-/// `pixel_ratio` is the host's display ratio (1 standard, 2 Retina/HiDPI). The
-/// GPU sprite cell-map is (re)built at it so its normalized UVs index a texture
-/// the host baked at the SAME ratio (tile57_bake_sprite_mln). Call before the
-/// first GPU-scene build; calling again with a new ratio rebuilds the atlas.
+/// the tables of line styles and patterns) on the CALLING thread. The first chart does
+/// it too, and a second thread waits for it, so a host calls this only to have the
+/// wait at its start.
 pub fn warmup() void {
     catalogue.warmUp();
     registerLinestyles();
@@ -2336,9 +2340,12 @@ pub fn registerLinestyles() void {
     registerPatterns();
 }
 
+var patterns_once: s101.Once = .{};
+
 /// The grid of each pattern and the drawing of its sign, in px.
 fn registerPatterns() void {
-    if (scene.areasigns.count() > 0) return;
+    if (!patterns_once.begin()) return;
+    defer patterns_once.end(scene.areasigns.count() > 0);
     for (embedded_assets.areafills) |fill| {
         const symbol = scene.areasigns.symbolOf(fill.bytes) orelse continue;
         for (embedded_assets.symbols) |s| {
@@ -3008,6 +3015,8 @@ pub const Chart = struct {
 
     /// Geographic bounds [west, south, east, north] degrees, or null if unknown /
     /// degenerate / near-global. PMTiles -> archive bounds; cell -> data extent.
+    /// West is less than east, and in -180 to 180. A chart over the 180th meridian has
+    /// an east above 180, such as 179.95 to 180.05.
     pub fn bounds(self: *Chart) ?[4]f64 {
         var b: [4]f64 = undefined;
         switch (self.backend) {
@@ -3034,6 +3043,9 @@ pub const Chart = struct {
                 b = u;
             },
         }
+        if (b[0] >= 180) for ([_]usize{ 0, 2 }) |i| {
+            b[i] -= 360;
+        };
         if (b[2] - b[0] <= 1e-9 or b[3] - b[1] <= 1e-9) return null;
         if (b[2] - b[0] >= 359.0 or b[3] - b[1] >= 179.0) return null;
         return b;
@@ -3180,6 +3192,7 @@ pub const Chart = struct {
         var vs = render.vector.VectorSurface.init(a, colors, palette, settings, cb);
         vs.store = store.asStore();
         vs.setView(zoom, lat); // scale at which labels/symbols declutter
+        vs.view_x = tile.lonLatToWorld(lon, lat)[0];
         vs.view_rotation = rotation_rad; // contour-label uprightness + screen-frame declutter
         const surf = vs.asSurface();
 
@@ -3269,6 +3282,7 @@ pub const Chart = struct {
         // Labels: box every candidate at the view zoom and declutter across the
         // WHOLE view at once, so a name never repeats across a seam. Cheap — no
         // re-shaping (that was cached per tile).
+        turnLabels(cands.items, lon);
         parts.append(sa, try render.gpu.assembleLabels(sa, sa, cands.items, zoom, lat, settings.ignore_scamin)) catch {};
 
         out.scene = try render.gpu.assemble(out.arena.allocator(), sa, parts.items);
@@ -3345,6 +3359,7 @@ pub const Chart = struct {
         const colors = try self.viewColorsRef();
         var vs = render.vector.VectorSurface.init(a, colors, palette, settings, cb);
         vs.setView(zoom, lat); // scale at which labels declutter
+        vs.view_x = tile.lonLatToWorld(lon, lat)[0];
         vs.view_rotation = rotation_rad; // contour-label uprightness + screen-frame declutter
         vs.labels_only = true; // the view-level text pass draws no geometry
         const surf = vs.asSurface();
@@ -3461,16 +3476,19 @@ pub const Chart = struct {
         var count: usize = 0;
         out[count] = .{ .tx = tx, .ty = ty, .qx = local_x, .qy = local_y };
         count += 1;
-        const west = local_x < reach and tx > 0;
-        const east = ext - local_x < reach and tx + 1 < n;
+        // The columns go around the world: west of the first one is the last one.
+        const west = local_x < reach and n > 1;
+        const east = ext - local_x < reach and n > 1;
+        const tw = (tx + n - 1) % n;
+        const te = (tx + 1) % n;
         const north = local_y < reach and ty > 0;
         const south = ext - local_y < reach and ty + 1 < n;
         if (west) {
-            out[count] = .{ .tx = tx - 1, .ty = ty, .qx = local_x + ext, .qy = local_y };
+            out[count] = .{ .tx = tw, .ty = ty, .qx = local_x + ext, .qy = local_y };
             count += 1;
         }
         if (east) {
-            out[count] = .{ .tx = tx + 1, .ty = ty, .qx = local_x - ext, .qy = local_y };
+            out[count] = .{ .tx = te, .ty = ty, .qx = local_x - ext, .qy = local_y };
             count += 1;
         }
         if (north) {
@@ -3485,16 +3503,16 @@ pub const Chart = struct {
         // can reach the point too. At most one diagonal joins, and the four slots
         // hold.
         if (west and north) {
-            out[count] = .{ .tx = tx - 1, .ty = ty - 1, .qx = local_x + ext, .qy = local_y + ext };
+            out[count] = .{ .tx = tw, .ty = ty - 1, .qx = local_x + ext, .qy = local_y + ext };
             count += 1;
         } else if (west and south) {
-            out[count] = .{ .tx = tx - 1, .ty = ty + 1, .qx = local_x + ext, .qy = local_y - ext };
+            out[count] = .{ .tx = tw, .ty = ty + 1, .qx = local_x + ext, .qy = local_y - ext };
             count += 1;
         } else if (east and north) {
-            out[count] = .{ .tx = tx + 1, .ty = ty - 1, .qx = local_x - ext, .qy = local_y + ext };
+            out[count] = .{ .tx = te, .ty = ty - 1, .qx = local_x - ext, .qy = local_y + ext };
             count += 1;
         } else if (east and south) {
-            out[count] = .{ .tx = tx + 1, .ty = ty + 1, .qx = local_x - ext, .qy = local_y - ext };
+            out[count] = .{ .tx = te, .ty = ty + 1, .qx = local_x - ext, .qy = local_y - ext };
             count += 1;
         }
         return out[0..count];
@@ -4561,6 +4579,9 @@ const BakeWork = struct {
         const loaded = open(src) catch return;
         var cell = loaded.cell;
         cell.name = src.name; // pick-report badge (borrowed for the bake call)
+        // A chart just east of the 180th meridian has figures of lights in the tiles
+        // west of it.
+        cell.unfold(bake_enc.NEAR_MERIDIAN);
         const b = cell.bounds() orelse {
             cell.deinit();
             return;
@@ -4960,7 +4981,10 @@ fn bakeArchiveOpts(
     }
 
     if (sw.num_addressed == 0 and !side.cancelled) return null;
-    const ub = if (sw.num_addressed == 0) [4]f64{ 0, 0, 0, 0 } else baker.unionBounds();
+    var ub = if (sw.num_addressed == 0) [4]f64{ 0, 0, 0, 0 } else baker.unionBounds();
+    if (ub[0] >= 180) for ([_]usize{ 0, 2 }) |i| {
+        ub[i] -= 360; // a chart just east of the 180th meridian (BakeWork.run)
+    };
     var scamin_vals = std.ArrayList(u32).empty;
     defer scamin_vals.deinit(gpa);
     {

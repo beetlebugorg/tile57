@@ -176,6 +176,9 @@ typedef struct {
     const char *edition, *update, *issue_date;
     uint16_t agency;
     int32_t scale;         /* compilation scale denominator */
+    /* West < east, always, and west is in -180..180. A chart over the 180th
+     * meridian has an east above 180, such as 179.95 to 180.05. A longitude is
+     * inside when it, or it plus 360, is between west and east. */
     bool has_bounds; double west, south, east, north;
     /* Why a shortlisted file will not open. Empty when it read cleanly. */
     const char *reason;
@@ -619,7 +622,7 @@ tile57_status tile57_chart_report(tile57_chart *chart, uint8_t **out, size_t *ou
 typedef struct {
     uint8_t  min_zoom, max_zoom;
     uint32_t bands;                                       /* bitmask of navigational bands present */
-    bool     has_bounds; double west, south, east, north;
+    bool     has_bounds; double west, south, east, north; /* as in tile57_inventory_row: east can be above 180 */
     bool     has_anchor; double anchor_lat, anchor_lon, anchor_zoom;
     uint8_t  tile_type;                                   /* tile57_tile_type */
     int32_t  native_scale;
@@ -1654,7 +1657,7 @@ typedef struct {
     uint8_t min_zoom;
     uint8_t max_zoom;   /* deepest zoom served (native windows + one fill-up overscale zoom) */
     uint32_t charts;    /* coverage-carrying charts held */
-    double west, south, east, north; /* union coverage bounds, degrees */
+    double west, south, east, north; /* union coverage bounds, degrees; east can be above 180, as in tile57_inventory_row */
 } tile57_compose_meta;
 
 /* Open a compositor over `n` open charts (each a per-chart archive from the
