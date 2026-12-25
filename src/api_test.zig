@@ -2200,6 +2200,19 @@ test "each part of an area beside a finer chart keeps its sign and its name" {
     try testing.expect(offset_signs > 0);
     try testing.expectEqual(2 * offset_signs, fits);
 
+    // Alone the coast chart has the sign of the area that goes on past it on its own ground.
+    const own = tile.lonLatToWorld(10.01875, 50.0065);
+    const own_tile = [2]u32{ @intFromFloat(own[0] * (1 << 12)), @intFromFloat(own[1] * (1 << 12)) };
+    var on_ground: usize = 0;
+    for (try tile57.mlt.decode(arena, (try charts[0].pmtilesReader().?.getTile(arena, 12, own_tile[0], own_tile[1])).?)) |layer| for (layer.features) |f| {
+        const class = tile57.mvt.valueOf(f.properties, "class") orelse continue;
+        if (f.geom_type != .point or !std.mem.eql(u8, class.string, "DMPGRD")) continue;
+        const at = tile.tileToLonLat(@floatFromInt(f.parts[0][0].x), @floatFromInt(f.parts[0][0].y), 12, own_tile[0], own_tile[1], tile.EXTENT);
+        try testing.expectApproxEqAbs(10.01875, at[0], 0.0001);
+        on_ground += 1;
+    };
+    try testing.expect(on_ground > 0);
+
     // A view of a part of the zone, with no sign of the tiles in it. The parts that
     // are seen go to 10.01, and from 10.015. In the coast chart alone all is seen.
     const settings = tile57.render.resolve.Settings{ .display_other = true };

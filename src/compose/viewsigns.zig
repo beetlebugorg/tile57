@@ -357,11 +357,12 @@ fn inside(rings: anytype, p: [2]f64, room: f64) bool {
 
 /// Even-odd, with the holes. An area can go on past 180 degrees, and the point can be
 /// in another turn of the world.
-fn contains(rings: anytype, p: [2]i64) bool {
+pub fn contains(rings: anytype, p: [2]i64) bool {
     const TURN = 3_600_000_000;
     for ([_]i64{ 0, TURN, -TURN }) |turn| {
         var in = false;
         for (rings) |ring| {
+            if (ring.len < 3) continue;
             var last = ring[ring.len - 1];
             for (ring) |next| {
                 defer last = next;
@@ -382,15 +383,15 @@ fn xy(p: anytype) [2]i64 {
     return if (@TypeOf(p) == s57.LonLat) .{ p.lon_e7, p.lat_e7 } else .{ p[0], p[1] };
 }
 
+const testing = std.testing;
+
 const Everywhere = struct {
     pub fn shows(_: @This(), _: i64, _: i64) bool {
         return true;
     }
 };
 /// The ground of a chart that is alone in the picture.
-pub const everywhere = Everywhere{};
-
-const testing = std.testing;
+const everywhere = Everywhere{};
 
 /// Each area has these signs.
 const Marks = struct {

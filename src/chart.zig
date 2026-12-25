@@ -2356,13 +2356,23 @@ fn signAreas(keep: std.mem.Allocator, a: std.mem.Allocator, rd: *pmtiles.Reader)
     return compose_mod.viewsigns.Area.list(keep, signs);
 }
 
+/// The ground of one chart (M_COVR). A chart with none has all of it.
+const Covered = struct {
+    rings: []const []const []const s57.LonLat,
+
+    pub fn shows(c: Covered, lon_e7: i64, lat_e7: i64) bool {
+        for (c.rings) |rings| if (compose_mod.viewsigns.contains(rings, .{ lon_e7, lat_e7 })) return true;
+        return c.rings.len == 0;
+    }
+};
+
 /// The signs of the areas that one picture of an archive cuts, drawn over its tiles.
-/// `scale` is the compilation scale of the chart, or 0.
-pub fn drawArchiveSigns(a: std.mem.Allocator, ps: *render.pixel.PixelSurface, rd: *pmtiles.Reader, scale: i32, vt: scene.ViewTiles, lon: f64, lat: f64, w: u32, h: u32) !void {
+/// `cov` is the coverage of the chart, and `scale` its compilation scale, or 0.
+pub fn drawArchiveSigns(a: std.mem.Allocator, ps: *render.pixel.PixelSurface, rd: *pmtiles.Reader, cov: []const []const []const s57.LonLat, scale: i32, vt: scene.ViewTiles, lon: f64, lat: f64, w: u32, h: u32) !void {
     var taken = compose_mod.viewsigns.Taken.empty;
     var signs = compose_mod.SignSource{ .a = a, .reader = rd, .cscl = scale, .z = vt.z, .far = ps.asSurface().wantsFar() };
     const view = groundOf(vt, lon, lat, w, h, 0, ps.settings);
-    const moves = try compose_mod.viewsigns.find(a, view, try signAreas(a, a, rd), &.{}, compose_mod.viewsigns.everywhere, &signs, null, 0, &taken);
+    const moves = try compose_mod.viewsigns.find(a, view, try signAreas(a, a, rd), &.{}, Covered{ .rings = cov }, &signs, null, 0, &taken);
     try drawSigns(a, ps, vt, try signs.tiles(a, moves));
 }
 
@@ -2965,7 +2975,7 @@ pub const Chart = struct {
         defer if (last) |l| l.end();
         var taken = viewsigns.Taken.empty;
         var signs = compose_mod.SignSource{ .a = a, .reader = rd, .cscl = self.nativeScale(), .z = z, .far = far };
-        return signs.tiles(a, try viewsigns.find(a, view, areas, &.{}, viewsigns.everywhere, &signs, last, 0, &taken));
+        return signs.tiles(a, try viewsigns.find(a, view, areas, &.{}, Covered{ .rings = if (self.cell_cov) |c| c.cov1 else &.{} }, &signs, last, 0, &taken));
     }
 
     /// The decoded layers of stored tile (z,x,y) through the handle's decoded-tile

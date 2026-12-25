@@ -1848,6 +1848,9 @@ pub fn buildLabelCache(a: Allocator, scratch: Allocator, cell: *const s57.Cell, 
     const ss = streams orelse return out;
     var tmp = std.heap.ArenaAllocator.init(scratch);
     defer tmp.deinit();
+    var ground = std.heap.ArenaAllocator.init(scratch);
+    defer ground.deinit();
+    const covered = cell.mcovrCoverage(ground.allocator());
     for (cell.features, 0..) |f, i| {
         if (f.prim != 2 and f.prim != 3) continue;
         const stream: ?[]const u8 = if (i < ss.len) ss[i] else null;
@@ -1868,7 +1871,7 @@ pub fn buildLabelCache(a: Allocator, scratch: Allocator, cell: *const s57.Cell, 
             false;
         if (!hasAdditionalInfo(f) and !places_symbol) continue;
         const parts = featureParts(tmp.allocator(), cell.*, geo, i, f) catch continue;
-        out[i] = if (f.prim == 2) lineMiddle(parts) else s57.areaRepresentativePoint(tmp.allocator(), parts);
+        out[i] = if (f.prim == 2) lineMiddle(parts) else coveredMiddle(tmp.allocator(), parts, covered);
         _ = tmp.reset(.retain_capacity);
     }
     return out;
@@ -2166,7 +2169,121 @@ fn labelPoint(a: Allocator, cell: s57.Cell, fi: usize, geo_parts: [][]s57.LonLat
     // "not cached" (an unlabelled feature, or one the cache skipped) and falls back to
     // a live search — so the cached path is always byte-identical to the live one.
     if (cell.label_cache) |lc| if (fi < lc.len) if (lc[fi]) |p| return p;
-    return s57.areaRepresentativePoint(a, geo_parts);
+    return coveredMiddle(a, geo_parts, cell.mcovrCoverage(a));
+}
+
+/// The middle of the part of an area that the chart covers (M_COVR). An area can go on
+/// past the coverage, and a sign there seems to be data of this chart. `covered` has the
+/// rings of each M_COVR.
+fn coveredMiddle(a: Allocator, area: []const []s57.LonLat, covered: []const []const []const s57.LonLat) ?s57.LonLat {
+    const middle = s57.areaRepresentativePoint(a, area) orelse return null;
+    if (covered.len == 0) return middle;
+    for (covered) |rings| {
+        if (geometry.boolean.pointInEvenOdd(pointRings(a, rings) catch return middle, middle.lon_e7, middle.lat_e7)) return middle;
+    }
+    return largestMiddle(a, area, covered) catch null orelse middle;
+}
+
+/// The middle of the largest part of `area` in one of `covered`, or null.
+fn largestMiddle(a: Allocator, area: []const []s57.LonLat, covered: []const []const []const s57.LonLat) !?s57.LonLat {
+    const inEvenOdd = geometry.boolean.pointInEvenOdd;
+    var most: f64 = 0;
+    var best: ?s57.LonLat = null;
+    for (covered) |ground| {
+        const rings = try geometry.boolean.compute(a, try pointRings(a, area), try pointRings(a, ground), .intersect);
+        for (rings, 0..) |outer, i| {
+            // The size of a part with holes is the one of its outer ring.
+            const size = @abs(ringSize(outer));
+            const hole = for (rings, 0..) |ring, j| {
+                if (i != j and @abs(ringSize(ring)) > size and inEvenOdd(&.{ring}, outer[0].x, outer[0].y)) break true;
+            } else false;
+            if (hole or size <= most) continue;
+            var part = std.ArrayList([]s57.LonLat).empty;
+            for (rings, 0..) |ring, j| {
+                if (i != j and !inEvenOdd(&.{outer}, ring[0].x, ring[0].y)) continue;
+                const points = try a.alloc(s57.LonLat, ring.len + 1);
+                for (ring, points[0..ring.len]) |p, *q| q.* = .{ .lon_e7 = @intCast(p.x), .lat_e7 = @intCast(p.y) };
+                points[ring.len] = points[0];
+                try part.insert(a, if (i == j) 0 else part.items.len, points);
+            }
+            best = s57.areaRepresentativePoint(a, part.items) orelse continue;
+            most = size;
+        }
+    }
+    return best;
+}
+
+/// The rings in which a sign beside its pivot must lie: those of the area, without the
+/// ground that the chart does not cover.
+fn signGround(a: Allocator, cell: s57.Cell, sign: []const u8, pivot: s57.LonLat, area: []const []s57.LonLat) ![]const []const s57.LonLat {
+    if (!sign_fit.isOffset(sign)) return area;
+    const all = try pointRings(a, area);
+    for (cell.mcovrCoverage(a)) |rings| {
+        const ground = try pointRings(a, rings);
+        if (!geometry.boolean.pointInEvenOdd(ground, pivot.lon_e7, pivot.lat_e7)) continue;
+        const past = try geometry.boolean.compute(a, all, ground, .diff);
+        if (past.len == 0) return area;
+        const part = try geometry.boolean.compute(a, all, ground, .intersect);
+        const out = try a.alloc([]const s57.LonLat, part.len);
+        for (part, out) |ring, *q| {
+            const points = try a.alloc(s57.LonLat, ring.len);
+            for (ring, points) |p, *t| t.* = .{ .lon_e7 = @intCast(p.x), .lat_e7 = @intCast(p.y) };
+            q.* = points;
+        }
+        return out;
+    }
+    return area;
+}
+
+fn pointRings(a: Allocator, rings: anytype) ![]const []const geometry.boolean.Pt {
+    const out = try a.alloc([]const geometry.boolean.Pt, rings.len);
+    for (rings, out) |ring, *q| {
+        const points = try a.alloc(geometry.boolean.Pt, ring.len);
+        for (ring, points) |p, *t| t.* = .{ .x = p.lon_e7, .y = p.lat_e7 };
+        q.* = points;
+    }
+    return out;
+}
+
+/// Two times the signed size of a ring, in square units.
+fn ringSize(ring: []const geometry.boolean.Pt) f64 {
+    var sum: f64 = 0;
+    var last = ring[ring.len - 1];
+    for (ring) |p| {
+        sum += @as(f64, @floatFromInt(last.x - ring[0].x)) * @as(f64, @floatFromInt(p.y - ring[0].y)) - @as(f64, @floatFromInt(p.x - ring[0].x)) * @as(f64, @floatFromInt(last.y - ring[0].y));
+        last = p;
+    }
+    return sum;
+}
+
+test "the sign of an area that goes on past the coverage is in the covered part" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const P = s57.LonLat;
+    const box = struct {
+        fn box(al: Allocator, w: f64, s: f64, e: f64, n: f64) []P {
+            return al.dupe(P, &.{ P.init(w, s), P.init(e, s), P.init(e, n), P.init(w, n), P.init(w, s) }) catch unreachable;
+        }
+    }.box;
+    const area: []const []P = &.{box(a, 10, 50, 10.4, 50.1)};
+    const at = struct {
+        fn at(p: ?P) [2]f64 {
+            return .{ @round(p.?.lon() * 1e4) / 1e4, @round(p.?.lat() * 1e4) / 1e4 };
+        }
+    }.at;
+    // All covered, and with no M_COVR: the middle of the area.
+    try std.testing.expectEqual([2]f64{ 10.2, 50.05 }, at(coveredMiddle(a, area, &.{})));
+    try std.testing.expectEqual([2]f64{ 10.2, 50.05 }, at(coveredMiddle(a, area, &.{&.{box(a, 9, 49, 11, 51)}})));
+    // The west fifth is covered.
+    const west = box(a, 9, 49, 10.08, 51);
+    try std.testing.expectEqual([2]f64{ 10.04, 50.05 }, at(coveredMiddle(a, area, &.{&.{west}})));
+    // Of two parts the larger one has the sign, and not a hole of the coverage in it.
+    try std.testing.expectEqual([2]f64{ 10.35, 50.05 }, at(coveredMiddle(a, area, &.{ &.{west}, &.{box(a, 10.3, 49, 11, 51)} })));
+    const p = coveredMiddle(a, area, &.{&.{ box(a, 10.25, 49, 11, 51), box(a, 10.3, 50.03, 10.35, 50.07) }}).?;
+    try std.testing.expect(p.lon() > 10.25 and !(p.lon() > 10.3 and p.lon() < 10.35 and p.lat() > 50.03 and p.lat() < 50.07));
+    // An area on ground with no data keeps its middle.
+    try std.testing.expectEqual([2]f64{ 10.2, 50.05 }, at(coveredMiddle(a, area, &.{&.{box(a, 9, 49, 9.5, 51)}})));
 }
 
 /// Anchor for a centred label / point symbol / info marker on a line or area
@@ -3193,7 +3310,7 @@ fn processFeatureParsed(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize,
                     const danger_depth: ?f64 = if (is_d12 and danger_class) f.attrFloat(s57.ATTR_VALSOU) else null;
                     var meta = symbolMeta(painted(fmeta, sym.paint), sym);
                     if (f.prim == 3) {
-                        const fit = sign_fit.fitOf(geo_parts, rp, sym.symbol, sym.rotation, sym.rot_north);
+                        const fit = sign_fit.fitOf(try signGround(a, cell, sym.symbol, rp, geo_parts), rp, sym.symbol, sym.rotation, sym.rot_north);
                         meta.fit_scale = fit.north_up;
                         meta.fit_scale_turned = fit.turned;
                     }
@@ -3953,7 +4070,7 @@ pub fn signShows(a: Allocator, cell: s57.Cell, fi: usize, points: []const instru
     } else return true;
     const parts = try featureParts(a, cell, null, fi, f);
     const pivot = featureAnchor(a, cell, f, fi, parts) orelse return true;
-    return render.resolve.signFits(sign_fit.fitOf(parts, pivot, name, sym.rotation, sym.rot_north).north_up, scale, 1);
+    return render.resolve.signFits(sign_fit.fitOf(try signGround(a, cell, name, pivot, parts), pivot, name, sym.rotation, sym.rot_north).north_up, scale, 1);
 }
 
 /// The drawing of a new object (NEWOBJ) from its own symbol instruction (SYMINS),

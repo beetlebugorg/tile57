@@ -283,7 +283,7 @@ pub fn run(io: std.Io, a: std.mem.Allocator, args: []const [:0]const u8, output:
             try engine.scene.replayTile(a, surf, layers);
         }
         const cov = chart.decodedCoverageFromArchive(a, data) catch null;
-        try chart.drawArchiveSigns(a, &ps, &rd, if (cov) |c| c.cscl else 0, all, v.lon, v.lat, size_w, size_h);
+        try chart.drawArchiveSigns(a, &ps, &rd, if (cov) |c| c.cov1 else &.{}, if (cov) |c| c.cscl else 0, all, v.lon, v.lat, size_w, size_h);
         break :blk try surf.endScene(a);
     } else blk: {
         const line_cuts = try engine.scene.shared_edges.build(a, &cell, .{ .base = streams });
