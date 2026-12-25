@@ -59,7 +59,7 @@ These commands take an optional CATALOG argument: the folder of an S-101 Portray
 | `tile57 cases ground --index FILE CHART...` | Prints the typical ground of each catalogue item as JSON: land, or a depth band. The catalogue page draws each item on its ground. |
 | `tile57 raster info CHART` | Prints what a raster chart declares, beside what its file name says. |
 
-Each command that reads a `.000` file applies the updates beside it, in either format. Standard error gets the line `UPDATE NOT USED` for each update that is not in the chart, with the reason, and `CHART CANCELLED` for a chart that its producer withdrew. The output of `features` has the same facts in its member `report`. A chart that does not open, or that has no features, is an error with the exit code 1.
+Each command that reads a `.000` file applies its updates, in either format. An update lies beside the `.000` file, or in a [folder of its own](guides/enc-root.md#updates-in-folders-of-their-own). Standard error gets the line `UPDATE NOT USED` for each update that is not in the chart, with the reason, and `CHART CANCELLED` for a chart that its producer withdrew. The output of `features` has the same facts in its member `report`. A chart that does not open, or that has no features, is an error with the exit code 1.
 
 The commands `cells`, `features`, and `catalog` give the same data as the C functions `tile57_enc_charts`, `tile57_enc_features`, and `tile57_enc_catalog`.
 

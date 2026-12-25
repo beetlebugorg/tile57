@@ -13,6 +13,7 @@ test {
     _ = @import("limit_test.zig"); // objects on the line between two charts
     _ = @import("meridian_test.zig"); // charts at the 180th meridian
     _ = @import("bake_revision_test.zig"); // the number of a bake
+    _ = @import("tile_schema_test.zig"); // the tiles are as the docs say
 }
 
 fn testIo() std.Io {

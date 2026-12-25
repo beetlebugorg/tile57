@@ -249,10 +249,12 @@ Open `http://localhost:8080/`, and click a green or a red buoy. To check the ser
 
 ```console
 $ curl -s -o /dev/null -w "%{http_code} %{size_download}\n" localhost:8080/tiles/14/4711/6263
-200 121882
+200 126066
 $ curl -s -o /dev/null -w "%{http_code}\n" localhost:8080/tiles/14/0/0
 204
 ```
+
+The size changes a little with each version of tile57.
 
 ## Show many charts as one map
 

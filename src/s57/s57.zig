@@ -2452,6 +2452,14 @@ pub fn peekUpdateNumber(bytes: []const u8) u32 {
     return std.fmt.parseInt(u32, std.mem.trim(u8, h.updn, " "), 10) catch 0;
 }
 
+/// The edition that a base or an update states in EDTN, or null.
+pub fn peekEdition(bytes: []const u8) ?u32 {
+    var buf: [256]u8 = undefined;
+    var fixed = std.heap.FixedBufferAllocator.init(&buf);
+    const h = peekUpdateHeader(fixed.allocator(), bytes);
+    return std.fmt.parseInt(u32, std.mem.trim(u8, h.edtn, " "), 10) catch null;
+}
+
 /// True when a base and an update name different editions, so the update was
 /// written against other data.
 ///

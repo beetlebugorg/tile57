@@ -141,9 +141,11 @@ $ go run . 2>/dev/null
 0.0.0-dev
 US5MD1MC 12000
 baked 1 charts
-tile 14/4711/6263: 121882 bytes, owned true
+tile 14/4711/6263: 122179 bytes, owned true
 wrote view.png
 ```
+
+The size of the tile changes a little with each version of tile57.
 
 The package has these groups of functions:
 

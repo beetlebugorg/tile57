@@ -372,7 +372,7 @@ const PathCtx = struct {
     /// The base cells are verified once at open. The update files are read
     /// later, on demand, so their CRCs travel here to be checked at that point
     /// rather than costing a second pass over the whole set.
-    crcs: std.StringHashMapUnmanaged(u32) = .empty,
+    crcs: source.Crcs = .empty,
 
     fn deinit(self: *PathCtx) void {
         for (self.paths) |p| gpa.free(p);
@@ -654,7 +654,7 @@ pub const CellFiles = source.Files;
 /// after. The zip reads and the on-disk reads share it.
 pub const MAX_CELL_BYTES: u64 = source.max_file_bytes;
 
-/// `source.read` out of a zip: the base entry plus the updates beside it, each
+/// `source.read` out of a zip: the base entry plus its updates, each
 /// inflated on its own. Nothing is written to disk and nothing larger than one
 /// cell is held.
 pub fn readCellFromZip(io: std.Io, arc: *const zipsrc.Archive, idx: usize) !CellFiles {
@@ -663,7 +663,9 @@ pub fn readCellFromZip(io: std.Io, arc: *const zipsrc.Archive, idx: usize) !Cell
     const name = try gpa.dupe(u8, std.fs.path.basename(arc.entries[idx].name));
     errdefer gpa.free(name);
 
-    const up_idx = try arc.updatesFor(gpa, idx);
+    const files = try filesInZip(io, arc, idx, base);
+    defer gpa.free(files);
+    const up_idx = try arc.updatesFor(gpa, idx, files);
     defer gpa.free(up_idx);
     const updates = try gpa.alloc(source.Update, up_idx.len);
     var n: usize = 0;
@@ -692,6 +694,31 @@ pub fn readCellFromZip(io: std.Io, arc: *const zipsrc.Archive, idx: usize) !Cell
     return .{ .name = name, .base = base, .updates = updates, .looked = source.fileNumber(name) == 0 };
 }
 
+/// The twin of `source.folders` for a zip: the entries in the folders of a chart,
+/// with none from a folder that has a base of another edition. Free with `gpa`.
+fn filesInZip(io: std.Io, arc: *const zipsrc.Archive, idx: usize, base: []const u8) ![]usize {
+    const path = std.fs.path;
+    const files = try arc.filesOf(gpa, idx);
+    errdefer gpa.free(files);
+    const name = path.basename(arc.entries[idx].name);
+    var others: std.StringHashMapUnmanaged(void) = .empty; // the folders to leave out
+    defer others.deinit(gpa);
+    for (files) |k| {
+        const at = arc.entries[k].name;
+        if (k == idx or !std.mem.eql(u8, path.basename(at), name)) continue;
+        const bytes = arc.readAlloc(gpa, io, k, MAX_CELL_BYTES) catch "";
+        defer gpa.free(bytes);
+        if (!source.sameEdition(base, bytes)) try others.put(gpa, path.dirname(at) orelse "", {});
+    }
+    var n: usize = 0;
+    for (files) |k| {
+        if (others.contains(path.dirname(arc.entries[k].name) orelse "")) continue;
+        files[n] = k;
+        n += 1;
+    }
+    return gpa.realloc(files, n);
+}
+
 /// The directory to write a chart's referenced files into, or null when the
 /// caller did not give this chart a directory of its own.
 ///
@@ -718,11 +745,14 @@ fn writeAuxFromZip(io: std.Io, arc: *const zipsrc.Archive, idx: usize, out_path:
     defer arena.deinit();
     const a = arena.allocator();
     var files = std.ArrayList(auxfiles.File).empty;
-    for (arc.siblingsOf(idx)) |si| {
+    const base = arc.readAlloc(a, io, idx, MAX_CELL_BYTES) catch return;
+    const at = filesInZip(io, arc, idx, base) catch return;
+    defer gpa.free(at);
+    for (at) |si| {
         const name = arc.entries[si].name;
         if (!auxfiles.isContent(name) or !(names.has(a, name) catch continue)) continue;
         const bytes = arc.readAlloc(a, io, si, auxfiles.max_file_bytes) catch continue;
-        files.append(a, .{ .owner = stem, .name = name, .bytes = bytes }) catch continue;
+        putAux(a, &files, .{ .owner = stem, .name = name, .bytes = bytes }) catch continue;
     }
     noteMissing(a, stem, names, files.items);
     _ = auxfiles.writeDir(io, a, dst, files.items) catch |err|
@@ -736,6 +766,19 @@ fn noteMissing(a: std.mem.Allocator, chart: []const u8, names: *const auxfiles.N
     note("FILES MISSING {s}: {s}\n", .{ chart, line });
 }
 
+/// Adds a file. The text that comes with a later update takes the place of the one
+/// before it.
+fn putAux(a: std.mem.Allocator, files: *std.ArrayList(auxfiles.File), file: auxfiles.File) !void {
+    const name = std.fs.path.basename(file.name);
+    for (files.items) |*f| {
+        if (std.mem.eql(u8, std.fs.path.basename(f.name), name)) {
+            f.* = file;
+            return;
+        }
+    }
+    try files.append(a, file);
+}
+
 /// The same, for a cell read from a directory. The directory can be any folder
 /// of a person, so a file that the cell does not name stays there.
 fn writeAuxFromDir(io: std.Io, cell_path: []const u8, out_path: []const u8, names: *const auxfiles.Names) void {
@@ -745,19 +788,19 @@ fn writeAuxFromDir(io: std.Io, cell_path: []const u8, out_path: []const u8, name
     var arena = std.heap.ArenaAllocator.init(gpa);
     defer arena.deinit();
     const a = arena.allocator();
-    const src_dir = std.fs.path.dirname(cell_path) orelse ".";
-    var dir = std.Io.Dir.cwd().openDir(io, src_dir, .{ .iterate = true }) catch return;
-    defer dir.close(io);
-
     var files = std.ArrayList(auxfiles.File).empty;
-    var it = dir.iterate();
-    while (it.next(io) catch null) |ent| {
-        if (ent.kind != .file or !auxfiles.isContent(ent.name) or !(names.has(a, ent.name) catch continue)) continue;
-        // The iterator reuses its name buffer, so both the name and the bytes
-        // must be copied before the next step.
-        const name = a.dupe(u8, ent.name) catch continue;
-        const bytes = dir.readFileAlloc(io, name, a, .limited(auxfiles.max_file_bytes)) catch continue;
-        files.append(a, .{ .owner = stem, .name = name, .bytes = bytes }) catch continue;
+    for (source.folders(io, a, std.Io.Dir.cwd(), cell_path) catch return) |at| {
+        var dir = std.Io.Dir.cwd().openDir(io, if (at.len > 0) at else ".", .{ .iterate = true }) catch continue;
+        defer dir.close(io);
+        var it = dir.iterate();
+        while (it.next(io) catch null) |ent| {
+            if (ent.kind != .file or !auxfiles.isContent(ent.name) or !(names.has(a, ent.name) catch continue)) continue;
+            // The iterator reuses its name buffer, so both the name and the bytes
+            // must be copied before the next step.
+            const name = a.dupe(u8, ent.name) catch continue;
+            const bytes = dir.readFileAlloc(io, name, a, .limited(auxfiles.max_file_bytes)) catch continue;
+            putAux(a, &files, .{ .owner = stem, .name = name, .bytes = bytes }) catch continue;
+        }
     }
     noteMissing(a, stem, names, files.items);
     _ = auxfiles.writeDir(io, a, dst, files.items) catch |err|
@@ -957,7 +1000,7 @@ const BakeFileCtx = struct {
     /// names them. Empty when the set published none, or when reading from an
     /// archive, where every entry is checked against its own CRC as it
     /// inflates. Read-only once the workers start.
-    crcs: std.StringHashMapUnmanaged(u32) = .empty,
+    crcs: source.Crcs = .empty,
     opts: BakeOptions = .{},
 };
 
@@ -1070,8 +1113,12 @@ fn bakeToFiles(io: std.Io, zip: ?*const zipsrc.Archive, in_paths: []const []cons
     @memset(cell_ms, 0);
     // A zip entry is checked against its own CRC as it inflates, so the
     // catalogue lookup is for the on-disk bake only.
-    var crcs = if (zip == null) catalogCrcsFor(io, in_paths) else std.StringHashMapUnmanaged(u32).empty;
+    var crcs = if (zip == null) catalogCrcsFor(io, in_paths) else source.Crcs.empty;
     defer freeCrcMap(&crcs);
+    // A producer can leave out the CRC of a chart. But a chart with no check looks
+    // like one that passed it, so the bake says how many there are.
+    const unchecked = countWithoutCrc(in_paths, &crcs);
+    if (unchecked > 0) note("CRC NOT CHECKED: the catalogue gives no CRC for {d} of {d} charts\n", .{ unchecked, in_paths.len });
     var ctx = BakeFileCtx{ .next = std.atomic.Value(usize).init(0), .in_paths = in_paths, .out_paths = out_paths, .rules_dir = rules_dir, .zip = zip, .io = io, .ok = ok, .ms = cell_ms, .progress = progress, .progress_ctx = progress_ctx, .label = label, .done = std.atomic.Value(u32).init(0), .cancel = std.atomic.Value(bool).init(false), .opts = opts, .crcs = crcs };
     var n = @min(@max(workers, 1), in_paths.len);
     if (n > MAX_BAKE_WORKERS) n = MAX_BAKE_WORKERS;
@@ -1129,45 +1176,67 @@ fn bakeToFiles(io: std.Io, zip: ?*const zipsrc.Archive, in_paths: []const []cons
 /// the set publishes for it.
 ///
 /// S-57 Part 3 puts CATALOG.031 at the exchange set's root, with the cells
-/// either beside it or one directory below, so a cell's own directory and its
-/// parent are the two places to look. Each catalogue found is parsed once,
+/// beside it or in folders below: ENC_ROOT/CHART, or ENC_ROOT/OFFICE/CHART/EDITION/
+/// UPDATE. So a cell's own directory and the four above it are the places to look, and
+/// the nearest catalogue counts. Each catalogue found is parsed once,
 /// however many cells it covers. An empty result means the set published no
 /// catalogue, which S-57 allows, and the bake proceeds unchecked as before.
 fn catalogCrcsFor(io: std.Io, in_paths: []const []const u8) source.Crcs {
-    var out: std.StringHashMapUnmanaged(u32) = .empty;
-    var seen: std.StringHashMapUnmanaged(void) = .empty;
-    defer seen.deinit(gpa);
+    var out: source.Crcs = .empty;
+    var roots: std.StringArrayHashMapUnmanaged(void) = .empty;
+    defer roots.deinit(gpa);
 
     for (in_paths) |p| {
-        const d1 = std.fs.path.dirname(p) orelse continue;
-        const roots = [_][]const u8{ d1, std.fs.path.dirname(d1) orelse d1 };
-        for (roots) |root| {
-            if (seen.contains(root)) continue;
-            seen.put(gpa, root, {}) catch continue;
-            const cat = std.fs.path.join(gpa, &.{ root, "CATALOG.031" }) catch continue;
-            defer gpa.free(cat);
-            const bytes = std.Io.Dir.cwd().readFileAlloc(io, cat, gpa, .limited(MAX_CELL_BYTES)) catch continue;
-            defer gpa.free(bytes);
-            var carena = std.heap.ArenaAllocator.init(gpa);
-            defer carena.deinit();
-            const entries = s57.parseCatalog(carena.allocator(), bytes) orelse continue;
-            for (entries) |e| {
-                const want = s57.catalogCrc(e.crcs) orelse continue;
-                const key = std.fs.path.join(gpa, &.{ root, e.path }) catch continue;
-                out.put(gpa, key, want) catch gpa.free(key);
-            }
+        var next = std.fs.path.dirname(p);
+        for (0..5) |_| {
+            const root = next orelse break;
+            next = std.fs.path.dirname(root);
+            roots.put(gpa, root, {}) catch continue;
+        }
+    }
+    // The longest path first: of two catalogues above a chart, that is the nearest.
+    std.mem.sort([]const u8, roots.keys(), {}, struct {
+        fn lt(_: void, x: []const u8, y: []const u8) bool {
+            return x.len > y.len;
+        }
+    }.lt);
+    for (roots.keys()) |root| {
+        const cat = std.fs.path.join(gpa, &.{ root, "CATALOG.031" }) catch continue;
+        defer gpa.free(cat);
+        const bytes = std.Io.Dir.cwd().readFileAlloc(io, cat, gpa, .limited(MAX_CELL_BYTES)) catch continue;
+        defer gpa.free(bytes);
+        var carena = std.heap.ArenaAllocator.init(gpa);
+        defer carena.deinit();
+        const entries = s57.parseCatalog(carena.allocator(), bytes) orelse continue;
+        for (entries) |e| {
+            const want = s57.catalogCrc(e.crcs) orelse continue;
+            const key = std.fs.path.join(gpa, &.{ root, e.path }) catch continue;
+            const slot = out.getOrPut(gpa, key) catch {
+                gpa.free(key);
+                continue;
+            };
+            if (slot.found_existing) gpa.free(key) else slot.value_ptr.* = want;
         }
     }
     return out;
 }
 
-fn freeCrcMap(m: *std.StringHashMapUnmanaged(u32)) void {
+fn freeCrcMap(m: *source.Crcs) void {
     var it = m.keyIterator();
     while (it.next()) |k| gpa.free(k.*);
     m.deinit(gpa);
 }
 
-/// True when the cell at `path` and every update beside it match the CRC the
+/// The number of the charts that a bake cannot check, while the catalogue has CRCs for
+/// other files. 0 when no catalogue gives a CRC: then there is nothing to check.
+fn countWithoutCrc(in_paths: []const []const u8, crcs: *const source.Crcs) usize {
+    if (crcs.count() == 0) return 0;
+    var n: usize = 0;
+    for (in_paths) |p| n += @intFromBool(!crcs.contains(p));
+    return n;
+}
+
+/// True when the cell at `path` and each of its updates match the CRC the
 /// catalogue gives. A file the catalogue gives no CRC for passes, the case
 /// S-57 lets a producer leave out.
 ///
@@ -1176,9 +1245,9 @@ fn freeCrcMap(m: *std.StringHashMapUnmanaged(u32)) void {
 /// than the set names cannot be told apart from a complete one afterwards. The
 /// serve path keeps the cell and stops the chain instead, because a mariner
 /// underway needs the chart already in hand.
-fn catalogVerified(io: std.Io, path: []const u8, crcs: *const std.StringHashMapUnmanaged(u32)) bool {
+fn catalogVerified(io: std.Io, path: []const u8, crcs: *const source.Crcs) bool {
     const check = struct {
-        fn one(io_: std.Io, p: []const u8, m: *const std.StringHashMapUnmanaged(u32)) bool {
+        fn one(io_: std.Io, p: []const u8, m: *const source.Crcs) bool {
             const want = m.get(p) orelse return true;
             const bytes = std.Io.Dir.cwd().readFileAlloc(io_, p, gpa, .limited(MAX_CELL_BYTES)) catch {
                 note("CHART LOST {s}: did not read\n", .{p});
@@ -1196,19 +1265,17 @@ fn catalogVerified(io: std.Io, path: []const u8, crcs: *const std.StringHashMapU
 
     if (!check(io, path, crcs)) return false;
     if (!std.mem.endsWith(u8, path, ".000")) return true;
-    const dir_path = std.fs.path.dirname(path) orelse ".";
-    var dir = std.Io.Dir.cwd().openDir(io, dir_path, .{ .iterate = true }) catch return true;
-    defer dir.close(io);
-    const bn = std.fs.path.basename(path);
-    var it = dir.iterate();
-    while (it.next(io) catch null) |ent| {
-        if (ent.name.len != bn.len or !std.mem.startsWith(u8, ent.name, bn[0 .. bn.len - 4])) continue;
-        if ((source.fileNumber(ent.name) orelse 0) == 0) continue;
-        const upn = std.fmt.allocPrint(gpa, "{s}{s}", .{ path[0 .. path.len - bn.len], ent.name }) catch return true;
-        defer gpa.free(upn);
-        if (!check(io, upn, crcs)) return false;
-    }
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    defer arena.deinit();
+    const updates = source.updateFiles(io, arena.allocator(), std.Io.Dir.cwd(), path) catch return true;
+    for (updates) |u| if (!check(io, u.path, crcs)) return false;
     return true;
+}
+
+/// Names each update that no chart of `paths` gets.
+pub fn noteWithoutBase(a: std.mem.Allocator, paths: []const []const u8) void {
+    for (source.withoutBase(a, paths) catch return) |p|
+        note("UPDATE NOT USED {s}: the base chart (.000) is not in its folder\n", .{p});
 }
 
 pub fn bakeTree(io: std.Io, in_dir: []const u8, out_dir: []const u8, rules_dir: ?[]const u8, workers: usize, progress: BakeProgress, progress_ctx: ?*anyopaque, label: BakeLabel) !usize {
@@ -1222,25 +1289,18 @@ pub fn bakeTree(io: std.Io, in_dir: []const u8, out_dir: []const u8, rules_dir: 
     var dir = try std.Io.Dir.cwd().openDir(io, in_dir, .{ .iterate = true });
     defer dir.close(io);
 
-    // The cells, and the newest update beside each. The numbers can start above
-    // .001 and can have a gap, so the walk takes each update that is there: a
-    // chart with a new update of any number is older than its input.
     var cells = std.ArrayList([]const u8).empty;
-    var newest_update = std.StringHashMapUnmanaged(i96).empty; // by path, no extension
+    var files = std.ArrayList([]const u8).empty; // the cells and the updates
     var walker = try dir.walk(a);
     defer walker.deinit();
     while (walker.next(io) catch null) |entry| {
         if (entry.kind != .file) continue;
         const n = source.fileNumber(entry.path) orelse continue;
         const path = try a.dupe(u8, entry.path);
-        if (n == 0) {
-            try cells.append(a, path);
-            continue;
-        }
-        const st = dir.statFile(io, path, .{}) catch continue;
-        const slot = try newest_update.getOrPutValue(a, path[0 .. path.len - ".000".len], arrivedNs(st));
-        slot.value_ptr.* = @max(slot.value_ptr.*, arrivedNs(st));
+        try files.append(a, path);
+        if (n == 0) try cells.append(a, path);
     }
+    noteWithoutBase(a, files.items);
     for (cells.items) |cell| {
         const in_path = std.fs.path.join(a, &.{ in_dir, cell }) catch continue;
         // Mirror the relative path, swapping .000 -> .pmtiles.
@@ -1251,8 +1311,8 @@ pub fn bakeTree(io: std.Io, in_dir: []const u8, out_dir: []const u8, rules_dir: 
         // its whole input — the .000 AND each of its updates — so re-baking a provider (adding a
         // district, or dropping in a new update) only re-bakes what actually changed.
         if (fileModNs(io, out_path)) |out_ns| {
-            if (inputNs(io, in_path)) |in_ns| {
-                if (out_ns >= @max(in_ns, newest_update.get(rel_noext) orelse in_ns)) continue;
+            if (newestNs(io, a, in_path)) |in_ns| {
+                if (out_ns >= in_ns) continue;
             }
         }
         if (std.fs.path.dirname(out_path)) |d| std.Io.Dir.cwd().createDirPath(io, d) catch {};
@@ -1291,9 +1351,12 @@ pub fn bakeZip(io: std.Io, zip_path: []const u8, out_dir: []const u8, rules_dir:
     defer arc.deinit();
 
     var names = std.ArrayList([]const u8).empty;
+    var files = std.ArrayList([]const u8).empty;
     for (arc.entries) |e| {
         if (std.mem.endsWith(u8, e.name, ".000")) names.append(a, e.name) catch continue;
+        if (source.fileNumber(e.name) != null) try files.append(a, e.name);
     }
+    noteWithoutBase(a, files.items);
     if (names.items.len == 0) return 0;
 
     // Say the count the moment it is known, before the pass below decides what
@@ -1443,6 +1506,15 @@ fn fileModNs(io: std.Io, path: []const u8) ?i96 {
 /// When a source file changed or came onto this disk, or null as `fileModNs`.
 fn inputNs(io: std.Io, path: []const u8) ?i96 {
     return arrivedNs(std.Io.Dir.cwd().statFile(io, path, .{}) catch return null);
+}
+
+/// The latest `inputNs` of a chart and its updates. The numbers of the updates can
+/// start above .001 and can have a gap, so each update that is there counts.
+fn newestNs(io: std.Io, a: std.mem.Allocator, in_path: []const u8) ?i96 {
+    var newest = inputNs(io, in_path) orelse return null;
+    for (source.updateFiles(io, a, std.Io.Dir.cwd(), in_path) catch return null) |u|
+        newest = @max(newest, inputNs(io, u.path) orelse return null);
+    return newest;
 }
 
 /// The later one of the two times of a file. An unzip gives an update the time at
@@ -5604,4 +5676,48 @@ pub fn note(comptime fmt: []const u8, args: anytype) void {
     if (builtin.is_test) return;
     if (builtin.link_libc and std.c.getenv("TILE57_QUIET") != null) return;
     std.debug.print(fmt, args);
+}
+
+test "the nearest catalogue counts, in each order of the charts" {
+    const io = std.Io.Threaded.global_single_threaded.io();
+    const tc = @import("s101").testchart;
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.createDirPath(io, "set/GB");
+    try tc.write(io, tmp.dir, &.{
+        .{ .name = "CATALOG.031", .data = try tc.catalog(a, "set/GB/X/1/1/X.001", 1) },
+        .{ .name = "set/CATALOG.031", .data = try tc.catalog(a, "GB/X/1/1/X.001", 2) },
+    });
+    const root = try std.fs.path.join(a, &.{ ".zig-cache", "tmp", &tmp.sub_path });
+    // The first is too deep to reach the upper catalogue by itself.
+    const deep = try std.fs.path.join(a, &.{ root, "set/GB/X/1/0/X.000" });
+    const flat = try std.fs.path.join(a, &.{ root, "set/Y.000" });
+    const update = try std.fs.path.join(a, &.{ root, "set/GB/X/1/1/X.001" });
+    for ([_][2][]const u8{ .{ deep, flat }, .{ flat, deep } }) |paths| {
+        var crcs = catalogCrcsFor(io, &paths);
+        defer freeCrcMap(&crcs);
+        try std.testing.expectEqual(@as(?u32, 2), crcs.get(update));
+    }
+}
+
+test "a damaged chart fails the CRC with each kind of slash in its path" {
+    const io = std.Io.Threaded.global_single_threaded.io();
+    var crcs: source.Crcs = .empty;
+    defer crcs.deinit(std.testing.allocator);
+    // The catalogue has '/', and the folder before it is from the caller.
+    try crcs.put(std.testing.allocator, "C:\\charts/GB/X/1/0/X.000", 1);
+    for ([_][]const u8{ "C:\\charts\\GB\\X\\1\\0\\X.000", "C:/charts/GB/X/1/0/X.000", "C:\\charts/GB\\X/1/0\\X.000" }) |path| {
+        try std.testing.expectEqual(@as(?u32, 1), crcs.get(path));
+        // It is not there to read, so only a chart with no CRC would pass.
+        try std.testing.expect(!catalogVerified(io, path, &crcs));
+    }
+    try std.testing.expectEqual(@as(?u32, null), crcs.get("C:/charts/GB/X/1/00/X.000"));
+    try std.testing.expectEqual(@as(?u32, null), crcs.get("C:/charts/GB/X1/0/X.000"));
+
+    const paths = [_][]const u8{ "C:\\charts\\GB\\X\\1\\0\\X.000", "C:\\charts\\Y.000" };
+    try std.testing.expectEqual(@as(usize, 1), countWithoutCrc(&paths, &crcs));
+    try std.testing.expectEqual(@as(usize, 0), countWithoutCrc(&paths, &.empty));
 }
