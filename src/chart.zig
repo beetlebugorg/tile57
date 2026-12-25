@@ -3454,16 +3454,19 @@ pub const Chart = struct {
         var count: usize = 0;
         out[count] = .{ .tx = tx, .ty = ty, .qx = local_x, .qy = local_y };
         count += 1;
-        const west = local_x < reach and tx > 0;
-        const east = ext - local_x < reach and tx + 1 < n;
+        // The columns go around the world: west of the first one is the last one.
+        const west = local_x < reach and n > 1;
+        const east = ext - local_x < reach and n > 1;
+        const tw = (tx + n - 1) % n;
+        const te = (tx + 1) % n;
         const north = local_y < reach and ty > 0;
         const south = ext - local_y < reach and ty + 1 < n;
         if (west) {
-            out[count] = .{ .tx = tx - 1, .ty = ty, .qx = local_x + ext, .qy = local_y };
+            out[count] = .{ .tx = tw, .ty = ty, .qx = local_x + ext, .qy = local_y };
             count += 1;
         }
         if (east) {
-            out[count] = .{ .tx = tx + 1, .ty = ty, .qx = local_x - ext, .qy = local_y };
+            out[count] = .{ .tx = te, .ty = ty, .qx = local_x - ext, .qy = local_y };
             count += 1;
         }
         if (north) {
@@ -3478,16 +3481,16 @@ pub const Chart = struct {
         // can reach the point too. At most one diagonal joins, and the four slots
         // hold.
         if (west and north) {
-            out[count] = .{ .tx = tx - 1, .ty = ty - 1, .qx = local_x + ext, .qy = local_y + ext };
+            out[count] = .{ .tx = tw, .ty = ty - 1, .qx = local_x + ext, .qy = local_y + ext };
             count += 1;
         } else if (west and south) {
-            out[count] = .{ .tx = tx - 1, .ty = ty + 1, .qx = local_x + ext, .qy = local_y - ext };
+            out[count] = .{ .tx = tw, .ty = ty + 1, .qx = local_x + ext, .qy = local_y - ext };
             count += 1;
         } else if (east and north) {
-            out[count] = .{ .tx = tx + 1, .ty = ty - 1, .qx = local_x - ext, .qy = local_y + ext };
+            out[count] = .{ .tx = te, .ty = ty - 1, .qx = local_x - ext, .qy = local_y + ext };
             count += 1;
         } else if (east and south) {
-            out[count] = .{ .tx = tx + 1, .ty = ty + 1, .qx = local_x - ext, .qy = local_y - ext };
+            out[count] = .{ .tx = te, .ty = ty + 1, .qx = local_x - ext, .qy = local_y - ext };
             count += 1;
         }
         return out[0..count];

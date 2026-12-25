@@ -375,6 +375,16 @@ test "the composed tiles and pictures go on over the 180th meridian" {
     }
 }
 
+test "a tap beside the 180th meridian names the objects on both sides" {
+    for ([_]Scene{ .one_chart, .two_charts }) |kind| {
+        var arena = std.heap.ArenaAllocator.init(testing.allocator);
+        defer arena.deinit();
+        const l = try both(arena.allocator(), kind, 12_000);
+        defer for (l) |x| x.deinit();
+        for ([_]f64{ 9, 14 }) |zoom| try testing.expectEqual(0, try differentTaps(arena.allocator(), l[0], l[1], zoom));
+    }
+}
+
 test "a chart with no bake is the same over the 180th meridian" {
     tile57.portray.setQuiet(true);
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
@@ -387,6 +397,39 @@ test "a chart with no bake is the same over the 180th meridian" {
     }
     defer for (charts) |c| c.deinit();
     try testing.expectEqual(0, try differentBytes(charts[0], charts[1], 14));
+}
+
+test "a real chart that is moved to the 180th meridian has the same tiles and pictures" {
+    tile57.portray.setQuiet(true);
+    const s57 = tile57.formats.s57;
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const io = std.Io.Threaded.global_single_threaded.io();
+    const bytes = try std.Io.Dir.cwd().readFileAlloc(io, "bindings/go/testdata/US5MD1MC.000", a, .unlimited);
+    var l: [2]Library = undefined;
+    for ([_]Place{ .control, .meridian }) |p| {
+        var cell = try s57.parseCell(testing.allocator, bytes);
+        defer cell.deinit();
+        const b = cell.bounds().?;
+        // A whole number of units, and the same latitudes in both places.
+        const east: i64 = @intFromFloat(@round((p.middle() - (b[0] + b[2]) / 2) * 1e7));
+        const south: i64 = @intFromFloat(@round((LAT - (b[1] + b[3]) / 2) * 1e7));
+        for (cell.vectors) |v| {
+            for (v.points) |*q| q.* = .{ .lon_e7 = turned(q.lon_e7 + east), .lat_e7 = @intCast(q.lat_e7 + south) };
+            for (v.soundings) |*q| q.* = .{ .lon_e7 = turned(q.lon_e7 + east), .lat_e7 = @intCast(q.lat_e7 + south), .depth = q.depth };
+        }
+        const moved = try enc.writeCell(a, enc.fromReader(&cell), null);
+        l[if (p == .meridian) 0 else 1] = try .open(a, &.{moved}, &.{"US5MD1MC.000"});
+    }
+    defer for (l) |x| x.deinit();
+    try testing.expectEqual(0, try differentTiles(a, l[0], l[1], false));
+    try testing.expectEqual(0, try differentTiles(a, l[0], l[1], true));
+    try testing.expectEqual(0, try differentTaps(a, l[0], l[1], 14));
+}
+
+fn turned(lon_e7: i64) i32 {
+    return @intCast(if (lon_e7 > 1_800_000_000) lon_e7 - 3_600_000_000 else lon_e7);
 }
 
 test "the run of longitudes of some boxes" {
