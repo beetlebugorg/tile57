@@ -191,6 +191,7 @@ fn addSvgRaster(b: *std.Build, mod: *std.Build.Module) void {
     mod.addIncludePath(b.path("vendor/nanosvg"));
     mod.addIncludePath(b.path("vendor/stb"));
     mod.addCSourceFile(.{ .file = b.path("src/sprite/svgraster.c"), .flags = &.{ "-std=gnu99", "-O2", "-fno-sanitize=undefined" } });
+    mod.addCSourceFile(.{ .file = b.path("src/sprite/png.c"), .flags = &.{ "-std=gnu99", "-O2", "-fno-sanitize=undefined" } });
 }
 
 // Attach the vendored SQLite amalgamation to a module. Used by the `raster`
@@ -1243,6 +1244,13 @@ pub fn build(b: *std.Build) void {
     });
     sprite_test.link_libc = true;
     addSvgRaster(b, sprite_test);
+
+    // The PNG encoder against stb_image_write, which only this test compiles.
+    const png_test = addPkgTest(b, test_step, "src/sprite/png_test.zig", target, optimize, &.{});
+    png_test.link_libc = true;
+    addSysrootIncludes(b, png_test);
+    png_test.addIncludePath(b.path("vendor/stb"));
+    png_test.addCSourceFile(.{ .file = b.path("src/sprite/png_test.c"), .flags = &.{ "-std=gnu99", "-O2", "-fno-sanitize=undefined" } });
 
     _ = addPkgTest(b, test_step, "src/iso8211/iso8211.zig", target, optimize, &.{});
     // catalog.zig's cross-check against the spec's attribute list reads the
