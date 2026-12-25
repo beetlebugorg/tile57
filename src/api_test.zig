@@ -10,6 +10,7 @@ const sample = "bindings/go/testdata/US5MD1MC.000";
 
 test {
     _ = @import("open_test.zig"); // each way to open a chart
+    _ = @import("bake_revision_test.zig"); // the number of a bake
 }
 
 fn testIo() std.Io {

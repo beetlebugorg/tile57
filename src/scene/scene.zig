@@ -1225,6 +1225,8 @@ pub const ARCHIVE_NAME = "chartplotter";
 /// with none, is then outdated, and an app bakes the chart again. A change of
 /// the looks or of the speed leaves the number: a new bake of a large library
 /// takes hours on a small computer.
+/// src/bake_revision_test.zig fails when the depths or the dangers of a real chart
+/// change and this number does not.
 ///
 /// - none: up to 0.3.0. An isolated danger in shallow water had no mark.
 /// - 1: the first number.
