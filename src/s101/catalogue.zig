@@ -258,10 +258,10 @@ pub fn acronymByObjl(objl: u16) ?[]const u8 {
     if (g_cat) |*c| if (c.obj_acronym.get(objl)) |acr| return acr;
     return switch (objl) {
         300 => "M_ACCY",
-        301 => "M_HOPA",
+        301 => "M_CSCL",
         302 => "M_COVR",
-        303 => "M_CSCL",
-        304 => "M_HDAT",
+        303 => "M_HDAT",
+        304 => "M_HOPA",
         305 => "M_NPUB",
         306 => "M_NSYS",
         307 => "M_PROD",

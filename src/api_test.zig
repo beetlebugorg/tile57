@@ -1153,6 +1153,58 @@ fn drawnOnShallowWater(arena: std.mem.Allocator, mariner: tile57.render.resolve.
     return rec;
 }
 
+test "the limit of a part with another compilation scale has a line" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // S-57 Appendix A numbers this class 301. S-64 test 3.7.3 has these scales.
+    const M_CSCL = 301;
+    for ([_]struct { scale: ?[]const u8, off: []const i32 = &.{}, line: bool }{
+        .{ .scale = "45000", .line = true },
+        .{ .scale = "52000", .line = false },
+        .{ .scale = null, .line = false },
+        .{ .scale = "45000", .off = &.{21030}, .line = false },
+    }) |c| {
+        var b = try tile57.enc.Builder.init(a, .{ .dsnm = "SCALES.000", .params = .{ .cscl = 52000 } });
+        try testing.expectEqual(M_CSCL, try b.objectCode("M_CSCL"));
+        const box = struct {
+            fn at(w: f64, e: f64) [5]tile57.enc.Point {
+                return .{ .{ .lon = w, .lat = 50 }, .{ .lon = e, .lat = 50 }, .{ .lon = e, .lat = 50.03 }, .{ .lon = w, .lat = 50.03 }, .{ .lon = w, .lat = 50 } };
+            }
+        }.at;
+        _ = try b.area(try b.objectCode("M_COVR"), &.{&box(10, 10.04)}, &.{.{ .code = try b.attributeCode("CATCOV"), .value = "1" }});
+        // Water, as a chart with nothing to draw has no archive.
+        _ = try b.area(try b.objectCode("DEPARE"), &.{&box(10, 10.04)}, &.{
+            .{ .code = try b.attributeCode("DRVAL1"), .value = "20" },
+            .{ .code = try b.attributeCode("DRVAL2"), .value = "30" },
+        });
+        _ = try b.area(M_CSCL, &.{&box(10.02, 10.03)}, if (c.scale) |s| &.{.{ .code = try b.attributeCode("CSCALE"), .value = s }} else &.{});
+        const io = testIo();
+        var tmp = testing.tmpDir(.{});
+        defer tmp.cleanup();
+        const path = try std.fs.path.join(a, &.{ try tmpPath(a, &tmp), "SCALES.000" });
+        try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = path, .data = try b.write(a, null) });
+        const pm = (try tile57.bake.chartBytes(path, null)) orelse return error.NoArchive;
+        defer tile57.freeBytes(pm);
+        var r = try tile57.pmtiles.Reader.init(a, pm);
+        const at = tile57.tile.lonLatToWorld(10.025, 50.015);
+        const z = 13;
+        const x: u32 = @intFromFloat(at[0] * (1 << z));
+        const y: u32 = @intFromFloat(at[1] * (1 << z));
+        const tile = (try r.getTile(a, z, x, y)) orelse return error.NoTile;
+        var rec = Recorder{ .a = a };
+        const settings = tile57.render.resolve.Settings{ .viewing_groups_off = c.off };
+        const cb = V.CSurface{ .ctx = &rec, .fill_area = Recorder.fill, .stroke_line = Recorder.stroke, .draw_symbol = Recorder.outline, .draw_text = Recorder.glyphs, .draw_sprite = Recorder.sprite, .draw_pattern = Recorder.pattern, .draw_text_str = Recorder.string };
+        try tile57.render.mltTile(tile, z, x, y, .day, &settings, &cb);
+        const line = rec.find("", .line, "");
+        try testing.expectEqual(c.line, line != null);
+        if (line) |i| {
+            try testing.expectEqual(@as(i32, 3), rec.list.items[i].priority);
+            try testing.expect(rec.list.items[i].over_radar and !rec.list.items[i].dashed);
+        }
+    }
+}
+
 test "the fill of shallow water is under a zone" {
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();

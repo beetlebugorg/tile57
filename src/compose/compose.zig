@@ -33,6 +33,9 @@ const s57 = @import("s57");
 /// and clip each feature to it. Pure over tiles + geometry.
 pub const clip = @import("clip.zig");
 
+/// The line where two charts of a different purpose meet. Pure over tiles + geometry.
+pub const boundary = @import("boundary.zig");
+
 /// The picture-tile seam: the same ownership partition, resolved by stacking
 /// tiles instead of clipping features. Pure over tiles + geometry.
 pub const raster = @import("raster.zig");
@@ -122,6 +125,7 @@ pub fn toPlaneCells(a: std.mem.Allocator, loaded: []const LoadedCov) ![]geometry
             .band_floor = band.bandZooms(band.bandOf(lc.cscl)).min,
             .order = order[i],
             .cov1 = try out.toOwnedSlice(a),
+            .purpose = @backingInt(boundary.Purpose.ofName(lc.name)),
             .light_bbox = if (lc.light_reach) |lr| lr.bbox else null,
             .light_range_m = if (lc.light_reach) |lr| lr.range_m else 0,
         };
@@ -390,6 +394,10 @@ fn passFigure(a: std.mem.Allocator, out: *std.ArrayList(mvt.Feature), feat: mvt.
     try out.append(a, .{ .geom_type = .point, .parts = feat.parts, .properties = feat.properties });
 }
 
+fn sideOf(cell: geometry.plane.Cell) boundary.Side {
+    return .{ .purpose = @fromBackingInt(cell.purpose), .cscl = cell.cscl };
+}
+
 fn composeLayers(ra: std.mem.Allocator, part: *const geometry.partition.Partition, readers: []const *pmtiles.Reader, contribs: []const ExtraFill, reach_cells: []const u32, z: u8, tx: u32, ty: u32) !?[]const mvt.Layer {
     const compose = clip;
     var buckets: [N_COMPOSE_LAYERS]std.ArrayList(mvt.Feature) = undefined;
@@ -412,6 +420,14 @@ fn composeLayers(ra: std.mem.Allocator, part: *const geometry.partition.Partitio
     // those tiles.
     var sub = std.heap.ArenaAllocator.init(std.heap.c_allocator);
     defer sub.deinit();
+    // The ground of each chart in the tile, for the line between them. Only a tile
+    // with two purposes needs it, so the others copy nothing.
+    var grounds = std.ArrayList(boundary.Ground).empty;
+    const lines = for (contribs, 0..) |x, i| {
+        if (for (contribs[i + 1 ..]) |y| {
+            if (boundary.between(sideOf(part.cells[x.ci]), sideOf(part.cells[y.ci]))) break true;
+        } else false) break true;
+    } else false;
     for (contribs) |ex| {
         // EVERYTHING transient for this contributor — its decoded tile, the
         // face projection, and every feature clip's boolean intermediates —
@@ -425,6 +441,11 @@ fn composeLayers(ra: std.mem.Allocator, part: *const geometry.partition.Partitio
         const layers = (try ownerTile(sa2, readers[ex.ci], part.cells[ex.ci].cscl, z, tx, ty, ex.deep)) orelse continue;
         const face_px = try compose.projectFace(sa2, ex.region, z, tx, ty);
         if (face_px.len == 0) continue;
+        if (lines) {
+            const rings = try ra.alloc([]const geometry.boolean.Pt, face_px.len);
+            for (face_px, rings) |ring, *r| r.* = try ra.dupe(geometry.boolean.Pt, ring);
+            try grounds.append(ra, .init(rings, sideOf(part.cells[ex.ci])));
+        }
         // One edge index over the face per contributor: clipFeatureToFace
         // consults it to spare every boundary-far feature the full-face scan.
         var fgrid = try geometry.plane.EdgeGrid.init(sa2, face_px, 512);
@@ -451,6 +472,7 @@ fn composeLayers(ra: std.mem.Allocator, part: *const geometry.partition.Partitio
         }
         if (ex.oscl > 0) try buckets[layerIndex("area_patterns").?].append(ra, try overscalePattern(ra, face_px, part.cells[ex.ci].cscl, ex.oscl, worldDenom(z, tx, ty)));
     }
+    if (try boundary.feature(ra, grounds.items)) |line| try buckets[layerIndex("lines").?].append(ra, line);
     // Reach-ring cells: no owned ground in this tile, but their light sector
     // figures sweep in (the bake addressed the tile for exactly that reach).
     // Contribute ONLY the constructed LIGHTS figures, whole — the same
@@ -1600,6 +1622,7 @@ fn testCovRect(a: std.mem.Allocator, w: f64, s: f64, e: f64, n: f64) ![]const []
 // stops working, with no error anywhere. Two cells split this tile, so the
 // VERBATIM byte-copy fast path cannot fire and the real seam path runs.
 test {
+    _ = boundary;
     _ = clip;
     _ = raster;
 }
@@ -1789,6 +1812,66 @@ test "a composed tile has the overscale pattern on the coarser ground near a fin
             }
         }
         try std.testing.expectEqual(@as(usize, @intFromBool(c.pattern)), found);
+    }
+}
+
+test "a line shows where the purpose of the charts changes, and not over a better chart" {
+    const gpa = std.testing.allocator;
+    var arena = std.heap.ArenaAllocator.init(gpa);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const z: u8 = 13;
+    const tx: u32 = 2355;
+    const ty: u32 = 3131;
+    const tb = tile.tileBoundsLonLat(z, tx, ty);
+    const w = tb[2] - tb[0];
+    const h = tb[3] - tb[1];
+    const mid = tb[0] + w / 2;
+    const pt = [_]mvt.Point{.{ .x = 2048, .y = 2000 }};
+    const feat = [_]mvt.Feature{.{ .geom_type = .point, .parts = &.{&pt}, .properties = &.{.{ .key = "class", .value = .{ .string = "BOYLAT" } }} }};
+    const arc = try testArchiveBytes(gpa, z, tx, ty, &feat);
+    defer gpa.free(arc);
+    var rds: [2]pmtiles.Reader = undefined;
+    for (&rds) |*r| r.* = try pmtiles.Reader.init(gpa, arc);
+    defer for (&rds) |*r| r.deinit();
+
+    const Case = struct { names: [2][]const u8, scales: [2]i32 = .{ 12_000, 45_000 }, line: bool };
+    for ([_]Case{
+        .{ .names = .{ "US5AAAAA", "US4AAAAA" }, .line = true },
+        // A large step of the scale, and the same purpose.
+        .{ .names = .{ "US5AAAAA", "US5BBBBB" }, .line = false },
+        // Two steps of S-98, for two charts of S-101, and then four.
+        .{ .names = .{ "101AA005AAAAA", "101AA004AAAAA" }, .line = false },
+        .{ .names = .{ "101AA005AAAAA", "101AA004AAAAA" }, .scales = .{ 4_000, 45_000 }, .line = true },
+    }) |c| {
+        // The fine chart has the ground west of the middle. The coarse one covers all,
+        // so its own limit in the west lies under the fine one.
+        const loaded = [_]LoadedCov{
+            .{ .name = c.names[0], .date = "20240101", .cscl = c.scales[0], .coverage = try testCovRect(a, tb[0] - w, tb[1] - h, mid, tb[3] + h), .bounds = .{ tb[0] - w, tb[1] - h, mid, tb[3] + h } },
+            .{ .name = c.names[1], .date = "20240101", .cscl = c.scales[1], .coverage = try testCovRect(a, tb[0] + w / 4, tb[1] - h, tb[2] + w, tb[3] + h), .bounds = .{ tb[0] + w / 4, tb[1] - h, tb[2] + w, tb[3] + h } },
+        };
+        const cells = try toPlaneCells(a, &loaded);
+        // Both charts have a tile here, whatever their band is.
+        for (cells) |*cell| cell.band_floor = 0;
+        var part = try geometry.partition.build(gpa, cells);
+        defer part.deinit();
+        const res = try composeTile(gpa, &part, &.{ &rds[0], &rds[1] }, z, tx, ty, false);
+        const bytes = res.tile orelse return error.NothingComposed;
+        defer gpa.free(bytes);
+        var found: usize = 0;
+        for (try mlt.decode(a, bytes)) |layer| {
+            if (!std.mem.eql(u8, layer.name, "lines")) continue;
+            for (layer.features) |f| {
+                found += 1;
+                try std.testing.expectEqual(@as(?i64, 21030), propInt(f.properties, "vg"));
+                try std.testing.expectEqual(1, f.parts.len);
+                // From one end of the tile to the other, at its middle alone.
+                for (f.parts[0]) |p| try std.testing.expect(@abs(p.x - 2048) <= 1);
+                const ys = [_]i32{ f.parts[0][0].y, f.parts[0][f.parts[0].len - 1].y };
+                try std.testing.expect(@min(ys[0], ys[1]) <= 0 and @max(ys[0], ys[1]) >= tile.EXTENT);
+            }
+        }
+        try std.testing.expectEqual(@as(usize, @intFromBool(c.line)), found);
     }
 }
 

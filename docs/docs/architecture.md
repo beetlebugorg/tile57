@@ -60,6 +60,12 @@ S-52 clause 10.1.10.2 asks for a pattern of vertical lines (`OVERSC01`) on the d
 
 Two charts of one band count as one scale when their scales are less than two times apart. A chart that is alone on the display has no pattern: there S-52 asks for a number, which the program that draws the chart shows (`tile57_compose_max_zoom_at` helps to find it). The mariner setting `show_overscale` (default on) shows or hides the pattern, and so does the viewing group 21030.
 
+### The line between two charts
+
+S-52 clause 10.1.9.1 asks for a gray line where the navigational purpose of the charts changes, for example from an approach to a harbor. The compositor draws it on the edge where the ground of the two charts meets, so it is never on top of a better chart. The purpose is the third character of the name of an ENC. Two charts of one purpose have no line, even when their scales differ. For two S-101 charts, S-98 clause 11.3.1 counts: a line where the scales are more than three steps apart. For one chart of each kind, no document gives a rule. There the scale stands for the purpose, and either rule is enough.
+
+A bake adds the same line inside a chart, at the limit of an `M_CSCL` area with another compilation scale. The viewing group 21030 shows or hides all of these lines, and a tap finds no object there.
+
 ## The Zig modules
 
 Each stage is a Zig module of `build.zig`. Most modules use no libc and build for each target.
