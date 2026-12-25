@@ -98,6 +98,19 @@ proc drain {h} {
     }
 }
 
+# The checks are fakes, and the lander asks this Zig only for its version.
+# On Windows a script runs by its extension: a .bat.
+if {$tcl_platform(platform) eq "windows"} {
+    set zigs [list [file join $tmp zig.bat] [file join $tmp broken-zig.bat]]
+    wfile [lindex $zigs 0] "@echo 0.17.1\r\n"
+    wfile [lindex $zigs 1] "@echo cannot load the library\r\n@exit /b 1\r\n"
+} else {
+    set zigs [list [file join $tmp zig] [file join $tmp broken-zig]]
+    wfile [lindex $zigs 0] "#!/bin/sh\necho 0.17.1\n"
+    wfile [lindex $zigs 1] "#!/bin/sh\necho 'cannot load the library'\nexit 1\n"
+    foreach f $zigs {file attributes $f -permissions 0755}
+}
+set env(ZIG) [lindex $zigs 0]
 set env(TILE57_LAND_FAKE) 0
 set env(DEV_WORKTREES) $tmp
 set state [file join $wc .git tile57-land]
@@ -124,13 +137,16 @@ check "failed: -waiting names it" [list $rc [string match "land/a-bad [string ra
 
 # 1b. A check that ends with a signal or does not start is no failure of the
 # code. The states of main say that it fails there, and the land still stops.
-foreach {kind reason} {stop "stopped by the signal TERM" nostart "did not start"} {
+# With a Zig that does not work, each check fails in the same way on main.
+foreach {kind reason} {stop "stopped by the signal TERM" nostart "did not start" zig "gives no version (cannot load the library)"} {
     set tip [branch land/a-$kind [list src/$kind.zig "// $kind\n"]]
     set base [g rev-parse origin/main]
     wfile $state/states-$base.tsv "fmt fail\n"
-    set env(TILE57_LAND_FAKE_FAIL) fmt=$kind
+    set env(TILE57_LAND_FAKE_FAIL) fmt=[expr {$kind eq "zig" ? "fail" : $kind}]
+    if {$kind eq "zig"} {set env(ZIG) [lindex $zigs 1]}
     set h [file join $tmp h-$kind]
     lassign [land -watch -once -handoff $h] rc out
+    set env(ZIG) [lindex $zigs 0]
     unset env(TILE57_LAND_FAKE_FAIL)
     set r [readFile $h/land-a-$kind.land]
     check "$kind: the result" [dict get $r result] infra
@@ -142,6 +158,29 @@ foreach {kind reason} {stop "stopped by the signal TERM" nostart "did not start"
     check "$kind: main stays" [onMain src/$kind.zig] 0
     check "$kind: in the file failed" [expr {$tip in [split [readFile $state/failed] \n]}] 1
     g push -q origin --delete land/a-$kind
+    g fetch -q --prune origin
+}
+
+# 1c. main is red. A check that fails there too does not stop a land, but the build
+# and the tests do. A forged result does not get around that. The branch that makes
+# them pass lands.
+foreach {name red result} {both fmt passed build build failed forged build failed repair {} passed} {
+    branch land/a-$name [list src/$name.zig "// $name\n"]
+    set base [g rev-parse origin/main]
+    wfile $state/states-$base.tsv "fmt fail\nbuild fail\n"
+    set env(TILE57_LAND_FAKE_FAIL) $red
+    set h [file join $tmp h-$name]
+    lassign [land -watch -once -handoff $h] rc out
+    unset env(TILE57_LAND_FAKE_FAIL)
+    set f $h/land-a-$name.land
+    check "main red, $name: the result" [dict get [readFile $f] result] $result
+    if {$name eq "forged"} {wfile $f "[dict replace [readFile $f] result passed tree [g rev-parse origin/land/a-forged^{tree}]]\n"}
+    lassign [land -publish $h] rc out
+    check "main red, $name: main" [onMain src/$name.zig] [expr {$result eq "passed"}]
+    if {$name eq "build"} {
+        check "main red: what helps" [string match "*the checks failed (build). build fails on main too: only a branch that makes it pass can land*" $out] 1
+    }
+    catch {g push -q origin --delete land/a-$name}
     g fetch -q --prune origin
 }
 
