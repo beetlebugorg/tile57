@@ -22,6 +22,7 @@ for (const [settings, error] of [
   [{ depth_unit: "ft" }, 'bad depth_unit "ft": must be meters, feet'],
   [{ boundary_style: "simple" }, 'bad boundary_style "simple": must be symbolized, plain'],
   [{ display_other: "false" }, 'bad display_other "false": must be true or false'],
+  [{ date_view: 20240115 }, "bad date_view 20240115: must be YYYYMMDD, today, or empty"],
   [{ date_view: "2024-01-15" }, 'bad date_view "2024-01-15": must be YYYYMMDD, today, or empty'],
 ]) assert.throws(() => style(settings), { name: "TypeError", message: error });
 console.log("style-settings: ok");

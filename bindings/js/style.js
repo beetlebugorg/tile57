@@ -108,7 +108,7 @@ function checkSettings(settings) {
       if (!Number.isFinite(value)) throw wrong('a number');
     } else if (type === 'boolean') {
       if (typeof value !== 'boolean') throw wrong('true or false');
-    } else if (!/^(today|\d{8})?$/.test(value)) throw wrong('YYYYMMDD, today, or empty');
+    } else if (typeof value !== 'string' || !/^(today|\d{8})?$/.test(value)) throw wrong('YYYYMMDD, today, or empty');
   }
 }
 
