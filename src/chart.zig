@@ -2310,15 +2310,9 @@ pub fn decodedCoverageFromArchive(a: std.mem.Allocator, archive: []const u8) !?s
 }
 
 /// Populate the process-global READ-ONLY registries (the S-100 feature catalogue and
-/// the complex-linestyle table) on the CALLING thread. Both are idempotent lazy-init
-/// and thereafter read-only. A host that renders or bakes cells from multiple threads
-/// MUST call this once on its main thread before spawning them: then concurrent
-/// bake/render is race-free (the allocator is thread-safe, the portrayal context is
-/// thread-local, and these two globals are already populated so nobody writes them).
-/// `pixel_ratio` is the host's display ratio (1 standard, 2 Retina/HiDPI). The
-/// GPU sprite cell-map is (re)built at it so its normalized UVs index a texture
-/// the host baked at the SAME ratio (tile57_bake_sprite_mln). Call before the
-/// first GPU-scene build; calling again with a new ratio rebuilds the atlas.
+/// the tables of line styles and patterns) on the CALLING thread. The first chart does
+/// it too, and a second thread waits for it, so a host calls this only to have the
+/// wait at its start.
 pub fn warmup() void {
     catalogue.warmUp();
     registerLinestyles();
@@ -2334,9 +2328,12 @@ pub fn registerLinestyles() void {
     registerPatterns();
 }
 
+var patterns_once: s101.Once = .{};
+
 /// The grid of each pattern and the drawing of its sign, in px.
 fn registerPatterns() void {
-    if (scene.areasigns.count() > 0) return;
+    if (!patterns_once.begin()) return;
+    defer patterns_once.end(scene.areasigns.count() > 0);
     for (embedded_assets.areafills) |fill| {
         const symbol = scene.areasigns.symbolOf(fill.bytes) orelse continue;
         for (embedded_assets.symbols) |s| {
