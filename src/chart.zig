@@ -1863,6 +1863,7 @@ pub fn renderComposeView(src: *compose_mod.ComposeSource, lon: f64, lat: f64, zo
     ps.setStretch(level.stretch);
     var vt = scene.ViewTiles.initAt(lon, lat, level.z, w, h, pt * level.stretch);
     ps.world_origin = vt.worldOrigin();
+    const all = vt;
     const surf = ps.asSurface();
     try surf.beginScene(vt.z);
     while (vt.next()) |t| {
@@ -1872,6 +1873,7 @@ pub fn renderComposeView(src: *compose_mod.ComposeSource, lon: f64, lat: f64, zo
         ps.setOrigin(t.origin_x, t.origin_y);
         scene.replayTile(a, surf, layers) catch return error.TileGen;
     }
+    drawSigns(a, &ps, all, src.viewSigns(a, groundOf(all, lon, lat, w, h, 0), all.z, surf.wantsFar(), false) catch return error.TileGen) catch return error.TileGen;
     return surf.endScene(gpa) catch error.TileGen;
 }
 
@@ -2006,6 +2008,10 @@ pub fn renderComposeSurfaceView(src: *compose_mod.ComposeSource, lon: f64, lat: 
         const layers = mlt.decodeFor(a, bytes, surf.wantsFar()) catch continue;
         vs.setTile(t.z, t.x, t.y);
         scene.replayTile(a, surf, layers) catch continue;
+    }
+    for (try src.viewSigns(a, groundOf(vt, lon, lat, w, h, rotation_rad), vt.z, surf.wantsFar(), true)) |s| {
+        vs.setTile(vt.z, s.x, s.y);
+        try scene.replayTile(a, surf, s.layers);
     }
     _ = try surf.endScene(a);
 }
@@ -2212,6 +2218,8 @@ fn renderComposeGpuSceneInner(src: *compose_mod.ComposeSource, lon: f64, lat: f6
     // first thing to read when tile-shaped holes appear over charted ground.
     if (empty > 0) note("gpu scene z{d}: {d}/{d} tiles empty ({d} fresh)\n", .{ vt.z, empty, total, fresh });
 
+    const signs = try src.viewSigns(sa, groundOf(vt, lon, lat, w, h, 0), vt.z, settings.ignore_scamin, true);
+    try signScene(sa, signs, vt.z, palette, settings, pixel_ratio, &parts, &cands);
     turnLabels(cands.items, lon);
     parts.append(sa, try render.gpu.assembleLabels(sa, sa, cands.items, zoom, lat, settings.ignore_scamin)) catch {};
 
@@ -2300,6 +2308,71 @@ fn viewTiles(lon: f64, lat: f64, zoom: f64, w: u32, h: u32) scene.ViewTiles {
 /// circle must be in the report, so the tolerance is the mark's radius. A
 /// smaller tolerance misses objects the circle plainly covers.
 pub const PICK_RADIUS_PX = 17.0;
+
+/// The ground of a view, for the signs of areas that it cuts.
+fn groundOf(vt: scene.ViewTiles, lon: f64, lat: f64, w: u32, h: u32, turn: f64) compose_mod.viewsigns.View {
+    return .of(lon, lat, w, h, turn, vt.z, vt.pt);
+}
+
+/// The symbols for the signs of cut areas, for each palette. A view draws a few signs,
+/// and a new store reads the whole catalogue. Only under `sign_lock`.
+var sign_stores: [3]?*sprite.CatalogStore = .{ null, null, null };
+var sign_lock: pmtiles.Lock = .{};
+
+/// A scene with the signs of areas that the view cuts, in the memory of `a`.
+fn signScene(a: std.mem.Allocator, signs: []const compose_mod.TileSigns, z: u8, palette: render.resolve.PaletteId, settings: *const render.resolve.Settings, pixel_ratio: f64, parts: *std.ArrayList(render.gpu.Scene), cands: *std.ArrayList(render.gpu.LabelCandidate)) !void {
+    if (signs.len == 0) return;
+    sign_lock.lock();
+    defer sign_lock.unlock();
+    const kept = &sign_stores[@backingInt(palette)];
+    if (kept.* == null) kept.* = try viewSymbolStore(gpa, palette);
+    const atl = sharedGpuAtlases(pixel_ratio);
+    for (signs) |s| {
+        var gs = try render.gpu.GpuSurface.init(a, try sharedColors(), palette, settings, @floatFromInt(z));
+        gs.store = kept.*.?.asStore();
+        gs.sprites = atl.sprites;
+        gs.glyphs = atl.glyphs;
+        gs.glyphs_bold = atl.glyphs_bold;
+        gs.glyphs_italic = atl.glyphs_italic;
+        gs.stretch = render.gpu.VIEW_STRETCH;
+        gs.setTile(z, s.x, s.y);
+        const surf = gs.asSurface();
+        try surf.beginScene(z);
+        try scene.replayTile(a, surf, s.layers);
+        try parts.append(a, try gs.build(a));
+        try cands.appendSlice(a, try gs.takeCandidates(a));
+    }
+}
+
+/// The areas of an archive that have a sign, in `keep`. An archive of an older bake
+/// has no list, and then there are none.
+fn signAreas(keep: std.mem.Allocator, a: std.mem.Allocator, rd: *pmtiles.Reader) ![]const compose_mod.viewsigns.Area {
+    const meta = (rd.metadataJson(a) catch return &.{}) orelse return &.{};
+    const place = cell_coverage.signs.placeFromMetadata(a, meta.text) orelse return &.{};
+    const signs = cell_coverage.signs.decode(keep, rd.block(a, place) catch return &.{}) catch |err| switch (err) {
+        error.OutOfMemory => return error.OutOfMemory,
+        error.BadList => return &.{},
+    };
+    return compose_mod.viewsigns.Area.list(keep, signs);
+}
+
+/// The signs of the areas that one picture of an archive cuts, drawn over its tiles.
+/// `scale` is the compilation scale of the chart, or 0.
+pub fn drawArchiveSigns(a: std.mem.Allocator, ps: *render.pixel.PixelSurface, rd: *pmtiles.Reader, scale: i32, vt: scene.ViewTiles, lon: f64, lat: f64, w: u32, h: u32) !void {
+    const moves = try compose_mod.viewsigns.find(a, groundOf(vt, lon, lat, w, h, 0), try signAreas(a, a, rd), &.{}, compose_mod.viewsigns.everywhere, null, 0);
+    try drawSigns(a, ps, vt, try compose_mod.signTiles(a, rd, scale, moves, vt.z, ps.asSurface().wantsFar()));
+}
+
+/// Draws the signs of areas that a picture cuts, over the tiles of `vt`.
+fn drawSigns(a: std.mem.Allocator, ps: *render.pixel.PixelSurface, vt: scene.ViewTiles, signs: []const compose_mod.TileSigns) !void {
+    if (signs.len == 0) return;
+    var tiles = vt;
+    while (tiles.next()) |t| for (signs) |s| {
+        if (s.x != t.x or s.y != t.y) continue;
+        ps.setOrigin(t.origin_x, t.origin_y);
+        try scene.replayTile(a, ps.asSurface(), s.layers);
+    };
+}
 
 /// Replays composed tiles through `surf`. `q` is its state, with the point in the
 /// units of each tile.
@@ -2606,6 +2679,10 @@ pub const Chart = struct {
     view_gen: u64 = 0,
     view_tiles_max: usize = 192, // > the ~96 tiles of one 2560px view: never evicts mid-render
     view_arena: ?*std.heap.ArenaAllocator = null,
+    /// The areas with a sign, for a view of a part of one, in `view_arena`.
+    sign_areas: ?[]const compose_mod.viewsigns.Area = null,
+    /// The places of the signs in the last view that a host drew.
+    last_signs: ?compose_mod.viewsigns.Last = null,
     view_stores: [3]?*sprite.CatalogStore = .{ null, null, null },
     // The view label pass's per-tile candidate memo (render/labelcache.zig): what
     // lets renderSurfaceLabels run on every view-settle instead of re-portraying
@@ -2873,6 +2950,20 @@ pub const Chart = struct {
         return (@as(u64, @intFromBool(far)) << 63) | (@as(u64, z) << 58) | (@as(u64, x) << 29) | @as(u64, y);
     }
 
+    /// The signs for the areas of which the view shows only a part, and not their sign.
+    fn viewSigns(self: *Chart, a: std.mem.Allocator, rd: *pmtiles.Reader, view: compose_mod.viewsigns.View, z: u8, far: bool, live: bool) ![]const compose_mod.TileSigns {
+        const viewsigns = compose_mod.viewsigns;
+        const areas = self.sign_areas orelse blk: {
+            self.sign_areas = try signAreas(try self.viewArena(), a, rd);
+            break :blk self.sign_areas.?;
+        };
+        if (live and self.last_signs == null) self.last_signs = .{ .gpa = gpa };
+        const last: ?*viewsigns.Last = if (live) &self.last_signs.? else null;
+        defer if (last) |l| l.end();
+        const moves = try viewsigns.find(a, view, areas, &.{}, viewsigns.everywhere, last, 0);
+        return compose_mod.signTiles(a, rd, self.nativeScale(), moves, z, far);
+    }
+
     /// The decoded layers of stored tile (z,x,y) through the handle's decoded-tile
     /// cache. Null when the archive has no tile there (not cached — the miss is a
     /// directory binary-search, no decompression). Entries stay valid until this
@@ -2985,6 +3076,7 @@ pub const Chart = struct {
             self.view_tiles.deinit(gpa);
         }
         self.label_cache.deinit(gpa);
+        if (self.last_signs) |*l| l.deinit();
         if (self.view_arena) |va| {
             va.deinit();
             gpa.destroy(va);
@@ -3241,6 +3333,7 @@ pub const Chart = struct {
                 ps.setStretch(level.stretch);
                 var vt = scene.ViewTiles.initAt(lon, lat, level.z, w, h, pt * level.stretch);
                 ps.world_origin = vt.worldOrigin();
+                const all = vt;
                 const surf = ps.asSurface();
                 try surf.beginScene(vt.z);
                 while (vt.next()) |t| {
@@ -3248,6 +3341,8 @@ pub const Chart = struct {
                     ps.setOrigin(t.origin_x, t.origin_y);
                     scene.replayTile(a, surf, layers) catch return error.TileGen;
                 }
+                const signs = self.viewSigns(a, rd, groundOf(all, lon, lat, w, h, 0), all.z, surf.wantsFar(), false) catch return error.TileGen;
+                drawSigns(a, &ps, all, signs) catch return error.TileGen;
                 return surf.endScene(gpa) catch error.TileGen;
             },
             .cell => |*cb| {
@@ -3290,6 +3385,10 @@ pub const Chart = struct {
                     const layers = self.viewTileLayers(rd, t.z, t.x, t.y, surf.wantsFar()) orelse continue;
                     vs.setTile(t.z, t.x, t.y);
                     scene.replayTile(a, surf, layers) catch continue;
+                }
+                for (try self.viewSigns(a, rd, groundOf(vt, lon, lat, w, h, rotation_rad), vt.z, surf.wantsFar(), true)) |s| {
+                    vs.setTile(vt.z, s.x, s.y);
+                    try scene.replayTile(a, surf, s.layers);
                 }
             },
             .cell => |*cb2| {
@@ -3367,6 +3466,10 @@ pub const Chart = struct {
         // Labels: box every candidate at the view zoom and declutter across the
         // WHOLE view at once, so a name never repeats across a seam. Cheap — no
         // re-shaping (that was cached per tile).
+        if (self.backend == .reader) {
+            const signs = try self.viewSigns(sa, &self.backend.reader, groundOf(vt, lon, lat, w, h, 0), vt.z, settings.ignore_scamin, true);
+            try signScene(sa, signs, vt.z, palette, settings, pixel_ratio, &parts, &cands);
+        }
         turnLabels(cands.items, lon);
         parts.append(sa, try render.gpu.assembleLabels(sa, sa, cands.items, zoom, lat, settings.ignore_scamin)) catch {};
 

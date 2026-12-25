@@ -1091,6 +1091,8 @@ const Drawn = struct {
     name: []const u8,
     priority: i32,
     dashed: bool = false,
+    /// The place of a symbol, in the world from 0 to 1.
+    at: [2]f64 = .{ 0, 0 },
     over_radar: bool = false,
 };
 
@@ -1115,8 +1117,8 @@ const Recorder = struct {
     }
     fn outline(_: ?*anyopaque, _: *const V.CFeature, _: V.CWorldPt, _: *const V.CLocalRings, _: V.CColor, _: c_int, _: f32, _: V.CRotAlign) callconv(.c) void {}
     fn glyphs(_: ?*anyopaque, _: *const V.CFeature, _: V.CWorldPt, _: *const V.CLocalRings, _: V.CColor, _: V.CColor, _: f32, _: V.CRotAlign, _: i32) callconv(.c) void {}
-    fn sprite(ctx: ?*anyopaque, f: *const V.CFeature, name: [*]const u8, len: usize, _: V.CWorldPt, _: f32, _: V.CRotAlign, _: f32, _: f32) callconv(.c) void {
-        add(ctx, f, .{ .kind = .symbol, .class = "", .name = name[0..len], .priority = 0 });
+    fn sprite(ctx: ?*anyopaque, f: *const V.CFeature, name: [*]const u8, len: usize, at: V.CWorldPt, _: f32, _: V.CRotAlign, _: f32, _: f32) callconv(.c) void {
+        add(ctx, f, .{ .kind = .symbol, .class = "", .name = name[0..len], .priority = 0, .at = .{ at.x, at.y } });
     }
     fn pattern(ctx: ?*anyopaque, f: *const V.CFeature, name: [*]const u8, len: usize, _: *const V.CWorldRings) callconv(.c) void {
         add(ctx, f, .{ .kind = .pattern, .class = "", .name = name[0..len], .priority = 0 });
@@ -2197,4 +2199,51 @@ test "each part of an area beside a finer chart keeps its sign and its name" {
     }
     try testing.expect(offset_signs > 0);
     try testing.expectEqual(2 * offset_signs, fits);
+
+    // A view of a part of the zone, with no sign of the tiles in it. The parts that
+    // are seen go to 10.01, and from 10.015. In the coast chart alone all is seen.
+    const settings = tile57.render.resolve.Settings{ .display_other = true };
+    const cb = V.CSurface{ .ctx = null, .fill_area = Recorder.fill, .stroke_line = Recorder.stroke, .draw_symbol = Recorder.outline, .draw_text = Recorder.glyphs, .draw_sprite = Recorder.sprite, .draw_pattern = Recorder.pattern, .draw_text_str = Recorder.string };
+    for ([_]struct { lon: f64, zoom: f64 = 18.5, turn: f64 = 0, quilt: ?[2]f64, alone: usize = 1 }{
+        .{ .lon = 10.0068, .quilt = .{ 10.0065, 10.01 } },
+        .{ .lon = 10.0068, .turn = 0.8, .quilt = .{ 10.0065, 10.01 } },
+        // Larger than the deepest tile.
+        .{ .lon = 10.0068, .zoom = 20, .quilt = .{ 10.0065, 10.01 } },
+        // The edge of the finer chart goes through the view.
+        .{ .lon = 10.0099, .quilt = .{ 10.0065, 10.01 } },
+        .{ .lon = 10.0154, .quilt = .{ 10.015, 10.02 } },
+        // The finer chart, with no zone.
+        .{ .lon = 10.0125, .quilt = null },
+        .{ .lon = 10.004, .quilt = null, .alone = 0 },
+    }) |c| {
+        errdefer std.debug.print("the view at {d}, zoom {d}\n", .{ c.lon, c.zoom });
+        const lat = 50.0026;
+        const center = tile.lonLatToWorld(c.lon, lat);
+        for ([_]bool{ true, false }) |quilt| {
+            var rec = Recorder{ .a = arena };
+            var with = cb;
+            with.ctx = &rec;
+            if (quilt) try tile57.compose.renderSurfaceView(src, c.lon, lat, c.zoom, c.turn, 400, 300, .day, &settings, &with) else try charts[0].renderSurfaceView(c.lon, lat, c.zoom, c.turn, 400, 300, .day, &settings, &with);
+            var n: usize = 0;
+            for (rec.list.items) |d| {
+                // A mark of the border is no sign of the area.
+                if (d.kind != .symbol or !std.mem.eql(u8, d.class, "RESARE") or std.mem.startsWith(u8, d.name, "EM")) continue;
+                const x = (d.at[0] - center[0]) * 256 * @exp2(c.zoom);
+                const y = (d.at[1] - center[1]) * 256 * @exp2(c.zoom);
+                if (@abs(x * @cos(c.turn) - y * @sin(c.turn)) > 200 or @abs(x * @sin(c.turn) + y * @cos(c.turn)) > 150) continue;
+                n += 1;
+                const lon = d.at[0] * 360 - 180;
+                const in: [2]f64 = if (quilt) c.quilt orelse .{ 0, 0 } else .{ 10.0065, 10.02 };
+                try testing.expect(lon >= in[0] and lon <= in[1]);
+                // The scene for a graphics card has it too, at the same place.
+                if (c.turn != 0) continue;
+                const s = if (quilt) try tile57.compose.renderGpuScene(src, c.lon, lat, c.zoom, 400, 300, .day, &settings, 1) else try charts[0].renderGpuScene(c.lon, lat, c.zoom, 400, 300, .day, &settings, 1);
+                defer s.deinit();
+                for (s.scene.quads) |q| {
+                    if (@abs(q.x - d.at[0]) < 2e-7 and @abs(q.y - d.at[1]) < 2e-7) break;
+                } else return error.NoSignInTheScene;
+            }
+            try testing.expectEqual(if (quilt) @intFromBool(c.quilt != null) else c.alone, n);
+        }
+    }
 }

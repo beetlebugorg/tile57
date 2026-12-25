@@ -42,6 +42,7 @@ pub const raster = @import("raster.zig");
 
 /// A sign in each part of an area that is seen.
 pub const movesigns = @import("movesigns.zig");
+pub const viewsigns = @import("viewsigns.zig");
 
 pub const LoadedCov = struct {
     name: []const u8, // DSNM stem
@@ -507,6 +508,42 @@ fn signSlack(cscl: i32, z: u8) f64 {
 
 /// The sign of an area of chart `ci`, for a tile.
 const SignMove = struct { ci: u32, move: movesigns.Move };
+
+/// Signs for one tile of a view: the features at places in it.
+pub const TileSigns = struct { x: u32, y: u32, layers: []const mvt.DecodedLayer };
+
+/// The features of `moves` from the archive of one chart, for the tiles of their new
+/// places at zoom `z`.
+pub fn signTiles(a: std.mem.Allocator, r: *pmtiles.Reader, cscl: i32, moves: []const movesigns.Move, z: u8, far: bool) ![]const TileSigns {
+    var out = std.ArrayList(TileSigns).empty;
+    var seen: std.AutoHashMapUnmanaged([2]u32, []const mvt.DecodedLayer) = .empty;
+    const slack = signSlack(cscl, z);
+    for (moves) |m| {
+        const from = m.source(z);
+        const got = try seen.getOrPut(a, from);
+        if (!got.found_existing) got.value_ptr.* = (ownerTile(a, r, cscl, z, from[0], from[1], true, far) catch null) orelse &.{};
+        const to = m.target(z);
+        const tb = tile.tileBoundsLonLat(z, to[0], to[1]);
+        var layers = std.ArrayList(mvt.DecodedLayer).empty;
+        for (got.value_ptr.*) |layer| {
+            if (std.mem.eql(u8, mvt.baseName(layer.name), "light_figures")) continue;
+            var feats = std.ArrayList(mvt.DecodedFeature).empty;
+            for (layer.features) |feat| {
+                if (!m.has(feat, z, from, slack)) continue;
+                const f = try m.moved(a, feat, z, @max(@abs(tb[1]), @abs(tb[3])));
+                const parts = try a.alloc([]mvt.Point, f.parts.len);
+                for (f.parts, parts) |p, *q| q.* = try a.dupe(mvt.Point, p);
+                try feats.append(a, .{ .geom_type = f.geom_type, .parts = parts, .properties = try a.dupe(mvt.Prop, f.properties) });
+            }
+            if (feats.items.len == 0) continue;
+            var l = layer;
+            l.features = feats.items;
+            try layers.append(a, l);
+        }
+        if (layers.items.len > 0) try out.append(a, .{ .x = to[0], .y = to[1], .layers = layers.items });
+    }
+    return out.items;
+}
 
 /// The signs that the charts of `contribs` have in this tile and not in the tiles
 /// of their archives.
@@ -995,6 +1032,9 @@ pub const ComposeSource = struct {
     mz_bbox: []const [4]i64 = &.{},
     /// A sign for each part of an area that is seen. Null for pictures.
     signs: ?movesigns.Signs = null,
+    /// The places of the signs in the last view that a host drew. Under `last_lock`.
+    last_signs: ?viewsigns.Last = null,
+    last_lock: pmtiles.Lock = .{},
     /// Cell names aligned with `readers` — diagnostics + partition identity.
     names: []const []const u8 = &.{},
     /// DSID dates aligned with `names` — the other half of the identity the v4
@@ -1047,6 +1087,40 @@ pub const ComposeSource = struct {
 
     /// The same tile as decoded content (see TileContent): what a renderer or
     /// query wants — layers to portray directly, or a verbatim blob to decode.
+    /// The signs for the areas of which the view shows only a part, and not their sign
+    /// (viewsigns.zig). `z` is the zoom of the tiles of the view. `live` is for a host
+    /// that draws again and again: a sign then stays while its place is in the view.
+    pub fn viewSigns(self: *ComposeSource, a: std.mem.Allocator, view: viewsigns.View, z: u8, far: bool, live: bool) ![]const TileSigns {
+        const signs = if (self.signs) |*s| s else return &.{};
+        if (live) self.last_lock.lock();
+        defer if (live) self.last_lock.unlock();
+        if (live and self.last_signs == null) self.last_signs = .{ .gpa = self.gpa };
+        const last: ?*viewsigns.Last = if (live) &self.last_signs.? else null;
+        defer if (last) |l| l.end();
+        // The charts that the view shows. A strip that is thinner than a step of these
+        // places has no room for a sign.
+        const n = 24;
+        var shown: std.AutoArrayHashMapUnmanaged(u32, void) = .empty;
+        for (0..n) |i| for (0..n) |j| {
+            const p = view.at((@as(f64, @floatFromInt(i)) + 0.5) / n, (@as(f64, @floatFromInt(j)) + 0.5) / n);
+            if (self.part.shownAt(z, p[0], p[1])) |ci| try shown.put(a, @intCast(ci), {});
+        };
+        const Ground = struct {
+            part: *const geometry.partition.Partition,
+            z: u8,
+            ci: usize,
+            pub fn shows(g: @This(), x: i64, y: i64) bool {
+                return g.part.shownAt(g.z, @intCast(viewsigns.inWorld(x)), y) == g.ci;
+            }
+        };
+        var out = std.ArrayList(TileSigns).empty;
+        for (shown.keys()) |ci| {
+            const moves = try viewsigns.find(a, view, try signs.areasOf(ci), try signs.of(ci, z), Ground{ .part = &self.part, .z = z, .ci = ci }, last, ci);
+            try out.appendSlice(a, try signTiles(a, self.readers[ci], self.part.cells[ci].cscl, moves, z, far));
+        }
+        return out.items;
+    }
+
     /// Everything in the result is allocated in `a`. With `far` false it leaves out the
     /// layers of mvt.FAR when it can, and a verbatim blob still has them.
     pub fn tileContent(self: *ComposeSource, a: std.mem.Allocator, z: u8, tx: u32, ty: u32, far: bool) !TileContentResult {
@@ -1190,6 +1264,7 @@ pub const ComposeSource = struct {
             if (self.render_cache_free) |f| f(p);
         }
         if (self.signs) |*sg| sg.deinit();
+        if (self.last_signs) |*l| l.deinit();
         self.part.deinit();
         if (self.owns_archives) {
             for (self.readers) |rp| rp.deinit();
@@ -1814,6 +1889,7 @@ test {
     _ = boundary;
     _ = clip;
     _ = movesigns;
+    _ = viewsigns;
     _ = raster;
 }
 

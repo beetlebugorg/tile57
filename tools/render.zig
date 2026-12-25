@@ -269,6 +269,7 @@ pub fn run(io: std.Io, a: std.mem.Allocator, args: []const [:0]const u8, output:
         ps.setStretch(level.stretch);
         var vt = engine.scene.ViewTiles.initAt(v.lon, v.lat, level.z, size_w, size_h, ps.px_per_tile * level.stretch);
         ps.world_origin = vt.worldOrigin();
+        const all = vt;
         const surf = ps.asSurface();
         try surf.beginScene(vt.z);
         const is_mlt = rd.header.tile_type == .mlt;
@@ -281,6 +282,8 @@ pub fn run(io: std.Io, a: std.mem.Allocator, args: []const [:0]const u8, output:
             ps.setOrigin(t.origin_x, t.origin_y);
             try engine.scene.replayTile(a, surf, layers);
         }
+        const cov = chart.decodedCoverageFromArchive(a, data) catch null;
+        try chart.drawArchiveSigns(a, &ps, &rd, if (cov) |c| c.cscl else 0, all, v.lon, v.lat, size_w, size_h);
         break :blk try surf.endScene(a);
     } else blk: {
         const line_cuts = try engine.scene.shared_edges.build(a, &cell, .{ .base = streams });

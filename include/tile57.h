@@ -1440,6 +1440,10 @@ typedef struct {
  * the chart's frame — each line edge, and each mark that must turn with the
  * chart — and the host turns those, and only those, by the view rotation.
  *
+ * An area whose own sign is outside of width x height has a sign in the part
+ * that is inside. For a turned view this is the ground of the view north-up, so
+ * a sign can be outside of a corner of the turned screen.
+ *
  * pixel_ratio is the host's display density (1 standard, 2 Retina/HiDPI, ...).
  * The sprite quads' texture UVs are for a sprite atlas baked at this ratio, so
  * pass the SAME pixel_ratio to tile57_bake_sprite_mln for the texture you upload
@@ -1476,6 +1480,11 @@ void tile57_gpu_scene_free(tile57_gpu_scene *scene);
  * tags are identical to tile57_chart_surface, so the same callbacks/shaders apply.
  * Decluttering is PER-TILE (labels resolve within the tile); a host wanting
  * cross-tile label suppression keeps a separate view-level text pass.
+ *
+ * A tile has the sign of an area at one point, near the middle of the area. A
+ * view of another part of a large zone has no sign in the tiles.
+ * tile57_chart_surface and tile57_chart_gpu_scene put a sign in the part that
+ * the view shows (S-52 PresLib 6.2.2), and this call can not.
  *
  * There is deliberately NO rotation parameter: a tile is tessellated ONCE and
  * re-transformed on the GPU every frame, so its geometry must stay north-up in

@@ -22,6 +22,7 @@ const geometry = @import("geometry");
 const tiles = @import("tiles");
 const coverage = @import("coverage");
 const s57 = @import("s57");
+const viewsigns = @import("viewsigns.zig");
 const mvt = tiles.mvt;
 const tile = tiles.tile;
 const pmtiles = tiles.pmtiles;
@@ -70,6 +71,11 @@ pub const Move = struct {
     /// The tile that has the sign in the archive of the chart.
     pub fn source(m: Move, z: u8) [2]u32 {
         return tileOf(m.from, z);
+    }
+
+    /// The tile of the new place.
+    pub fn target(m: Move, z: u8) [2]u32 {
+        return tileOf(m.to, z);
     }
 
     /// True when the tile has the sign. A sign that stays can be on the edge of two
@@ -182,6 +188,8 @@ pub const Signs = struct {
         ready: std.atomic.Value(u32) = .init(0),
         /// The moves for each map, in the order of the partition.
         moves: [][]const Move = &.{},
+        /// Each area with a sign, for a view of a part of it (viewsigns.zig).
+        areas: ?[]const viewsigns.Area = null,
         /// One thread searches a chart, and others search their own.
         lock: pmtiles.Lock = .{},
     };
@@ -236,6 +244,23 @@ pub const Signs = struct {
             }
         }
         return chart.moves[first];
+    }
+
+    /// The areas of chart `ci` that have a sign.
+    pub fn areasOf(self: *Signs, ci: usize) ![]const viewsigns.Area {
+        const chart = &self.charts[ci];
+        chart.lock.lock();
+        defer chart.lock.unlock();
+        if (chart.areas) |l| return l;
+        self.lock.lock();
+        defer self.lock.unlock();
+        const a = self.arena.allocator();
+        const signs: []const coverage.signs.AreaSign = self.list(a, ci) catch |e| switch (e) {
+            error.OutOfMemory => return e,
+            else => &.{},
+        };
+        chart.areas = try viewsigns.Area.list(a, signs);
+        return chart.areas.?;
     }
 
     /// The charts that can cover chart `ci` and whose box overlaps `b`. A chart of a
