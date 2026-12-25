@@ -426,6 +426,32 @@ command tile57_compose_max_zoom_at {
     }
 }
 
+command tile57_compose_coarsest_scale {
+    group c:Compose
+    synopsis {int32_t tile57_compose_coarsest_scale(tile57_compose *c, double west, double south,
+                                      double east, double north, uint8_t zoom);}
+    summary {Gives the coarsest compilation scale of the charts in a view.}
+    description {
+        S-52 asks for the number of the enlargement on the screen. Divide this value by the scale of the view. A result above 1 is the enlargement of the chart in view that is enlarged the most. `zoom` is the zoom of the tiles on the screen. A view over the 180th meridian has an `east` that is less than its `west`.
+
+        The call looks at 16 by 16 places of the view, so it can miss a chart that has only a narrow strip of it. Call it when the view has moved, and not for each frame.
+    }
+    returns {The denominator of the scale, or 0 where no chart shows any ground.}
+    see {tile57_compose_max_zoom_at}
+    zig {
+        function {tile57.compose.ComposeSource.coarsestScale}
+        errors tile57.compose.ComposeSource.coarsestScale {}
+        synopsis {pub fn ComposeSource.coarsestScale(self: *const ComposeSource, west: f64, south: f64, east: f64, north: f64, z: u8) i32}
+        description {The method gives the denominator of the coarsest scale in a view.}
+        code {
+            fn enlargement(src: *tile57.compose.ComposeSource, view_scale: f64) f64 {
+                const scale = src.coarsestScale(-76.5, 38.95, -76.4, 39.0, 14);
+                return @max(1, @as(f64, @floatFromInt(scale)) / view_scale);
+            }
+        }
+    }
+}
+
 command tile57_compose_close {
     group c:Compose
     synopsis {void tile57_compose_close(tile57_compose *c);}

@@ -980,6 +980,13 @@ pub const ComposeSource = struct {
         }
         return self.loop_max;
     }
+    /// The coarsest compilation scale among the charts that show ground in a view
+    /// at zoom `z`, as the denominator, or 0 where no chart shows any. S-52 PresLib
+    /// e4.0.0 Part I §10.1.10.1 asks a host for the number of the enlargement, and
+    /// this one belongs to the chart in view that is enlarged the most.
+    pub fn coarsestScale(self: *const ComposeSource, west: f64, south: f64, east: f64, north: f64, z: u8) i32 {
+        return self.part.coarsestScale(west, south, east, north, z);
+    }
     pub fn deinit(self: *ComposeSource) void {
         const gpa = self.gpa;
         if (self.render_cache) |p| {
