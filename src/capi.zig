@@ -987,10 +987,11 @@ const CQueryCb = @import("render").query.QueryCb;
 /// Cursor object-query at (lon,lat) for the view `zoom` (web-mercator): invokes
 /// cb->feature once per displayed feature the point falls in, with its S-57 class,
 /// attribute JSON, and source cell. See tile57.h.
-export fn tile57_chart_query(handle: ?*Chart, lon: f64, lat: f64, zoom: f64, cb: ?*const CQueryCb, err: ?*CError) callconv(.c) c_int {
+export fn tile57_chart_query(handle: ?*Chart, lon: f64, lat: f64, zoom: f64, m: ?*const CMariner, cb: ?*const CQueryCb, err: ?*CError) callconv(.c) c_int {
     const self = handle orelse return failWith(err, .badarg, "chart must not be null");
     const cbp = cb orelse return failWith(err, .badarg, "cb must not be null");
-    self.queryPoint(lon, lat, zoom, cbp) catch |e| return fail(err, e);
+    const settings: ?mariner.Settings = if (m) |p| (marinerChecked(p) orelse return failWith(err, .badarg, bad_mariner)) else null;
+    self.queryPoint(lon, lat, zoom, if (settings) |*s| s else null, cbp) catch |e| return fail(err, e);
     return OK;
 }
 
@@ -1520,9 +1521,10 @@ fn readSidecar(io: std.Io, path: []const u8) ![]u8 {
 /// Open a compositor over `n` open charts, BORROWING their archives + embedded
 /// coverage (the charts must outlive it; close the compositor first). Charts whose
 /// archives embed no coverage are skipped; none at all is TILE57_ERR_UNSUPPORTED.
-/// The ownership partition is found automatically: a bake leaves partition.tpart
-/// beside the archives it wrote, and it is loaded if it matches this cell set.
-/// A missing or stale one just means the compositor builds it. See tile57.h.
+/// The ownership partition comes from `partition_path`, which is written when it is
+/// missing or stale. With NULL it is found automatically: a bake can leave
+/// partition.tpart beside the archives it wrote. A missing or stale one just means
+/// the compositor builds it. See tile57.h.
 /// Find the ownership partition a bake left beside these archives. `chart_path` is
 /// any one chart's source path; a bake writes `<out>/partition.tpart` with the
 /// archives under `<out>/tiles/`, and a host that mirrors subdirectories nests them
@@ -1536,12 +1538,12 @@ fn discoverSidecar(io: std.Io, chart_path: []const u8) Sidecar {
         if (up > 3) break; // <archive>/../../.. is as far as any sane layout nests
         const p = std.fs.path.join(gpa, &.{ d, "partition.tpart" }) catch return .{};
         if (readSidecar(io, p)) |b| {
-            std.debug.print("compose: sidecar {s} ({d} bytes)\n", .{ p, b.len });
+            chart.note("compose: sidecar {s} ({d} bytes)\n", .{ p, b.len });
             return .{ .bytes = b, .path = p };
         } else |e| if (e != error.FileNotFound) {
             // A sidecar that EXISTS but cannot be read is a field fact worth a
             // line — a silent miss here costs a full rebuild every open.
-            std.debug.print("compose: sidecar {s} unreadable ({s})\n", .{ p, @errorName(e) });
+            chart.note("compose: sidecar {s} unreadable ({s})\n", .{ p, @errorName(e) });
         }
         gpa.free(p);
         dir = std.fs.path.dirname(d);
@@ -1549,8 +1551,24 @@ fn discoverSidecar(io: std.Io, chart_path: []const u8) Sidecar {
     return .{};
 }
 
-/// A partition sidecar found on disk: its bytes, and where it lives so a stale one
-/// can be rewritten in place. Both owned by gpa.
+/// The partition file at the path that the host gave, or with NULL the one beside
+/// the charts. A file that the host names and that is not there yet is made by
+/// `Sidecar.refresh`.
+fn openSidecar(io: std.Io, partition_path: ?[*:0]const u8, chart_path: ?[]const u8) Sidecar {
+    const p = std.mem.span(partition_path orelse
+        return if (chart_path) |c| discoverSidecar(io, c) else .{});
+    const path = gpa.dupe(u8, p) catch return .{};
+    const bytes = readSidecar(io, path) catch |e| {
+        if (e != error.FileNotFound)
+            chart.note("compose: sidecar {s} unreadable ({s})\n", .{ path, @errorName(e) });
+        return .{ .path = path };
+    };
+    chart.note("compose: sidecar {s} ({d} bytes)\n", .{ path, bytes.len });
+    return .{ .bytes = bytes, .path = path };
+}
+
+/// A partition sidecar on disk: its bytes, null when it is not there yet, and where
+/// it lives. Both owned by gpa.
 const Sidecar = struct {
     bytes: ?[]u8 = null,
     path: ?[]u8 = null,
@@ -1560,19 +1578,19 @@ const Sidecar = struct {
         if (self.path) |p| gpa.free(p);
     }
 
-    /// Rewrite the sidecar when the compositor had to build the partition itself.
-    /// Only refreshes a file that already existed — creating one is the bake's job,
-    /// and guessing a location for a library we merely read would be worse than
-    /// leaving it alone.
+    /// Write the sidecar when the compositor had to build the partition itself, or a
+    /// part of it. Without a path from the host, only a file that is there is written:
+    /// the folder of the charts can belong to a person. A failed write costs only the
+    /// next open its time.
     fn refresh(self: Sidecar, io: std.Io, src: *compose.ComposeSource) void {
         if (src.part_loaded) return;
         const p = self.path orelse return;
         const bytes = src.serializePartition(gpa) catch return;
         defer gpa.free(bytes);
-        if (std.Io.Dir.cwd().writeFile(io, .{ .sub_path = p, .data = bytes })) |_| {
-            std.debug.print("compose: sidecar refreshed {s}\n", .{p});
+        if (zipsrc.writeWhole(io, p, bytes)) |_| {
+            chart.note("compose: sidecar refreshed {s}\n", .{p});
         } else |e| {
-            std.debug.print("compose: sidecar refresh failed {s} ({s})\n", .{ p, @errorName(e) });
+            chart.note("compose: sidecar refresh failed {s} ({s})\n", .{ p, @errorName(e) });
         }
     }
 };
@@ -1587,6 +1605,7 @@ const raster_tiles_only = "a raster compositor serves tile57_compose_tile only: 
 export fn tile57_compose_open(
     charts: ?[*]const ?*Chart,
     n: usize,
+    partition_path: ?[*:0]const u8,
     out: ?*?*compose.ComposeSource,
     err: ?*CError,
 ) callconv(.c) c_int {
@@ -1607,15 +1626,15 @@ export fn tile57_compose_open(
         na += 1;
     }
 
-    // Find the partition beside the archives. The lib has no std.process.Init, so
-    // stand up a threaded std.Io for the read (nothing else here does file I/O).
+    // The lib has no std.process.Init, so stand up a threaded std.Io for the
+    // partition (nothing else here does file I/O).
     const io = sharedIo();
-    var sidecar: Sidecar = .{};
+    const sidecar = openSidecar(io, partition_path, cs[0].?.source_path);
     defer sidecar.deinit();
-    if (cs[0]) |c0| {
-        if (c0.source_path) |sp| sidecar = discoverSidecar(io, sp);
-    }
 
+    // A tile of this handle has its complex line styles walked. With an empty
+    // table, each of them becomes a plain dashed line.
+    chart.registerLinestyles();
     const src = (compose.ComposeSource.open(gpa, archives[0..na], sidecar.bytes) catch |e| return switch (e) {
         // A picture archive (a baked RNC) opened as a vector chart would pass
         // every check above — it carries coverage and a scale — and then compose
@@ -1682,6 +1701,9 @@ export fn tile57_compose_tree(
 
     // openFiles mmaps + opens each path and the compositor OWNS them (deinit closes
     // them), so tile57_compose_close alone releases the whole set.
+    // A tile of this handle has its complex line styles walked. With an empty
+    // table, each of them becomes a plain dashed line.
+    chart.registerLinestyles();
     const src = (compose.ComposeSource.openFiles(io, gpa, paths.items, owned) catch |e| return failCtx(err, e, d)) orelse
         return failWith(err, .unsupported, "no archive carries per-cell coverage");
     sidecar.refresh(io, src);
@@ -1698,6 +1720,7 @@ export fn tile57_compose_tree(
 export fn tile57_compose_rasters(
     charts: ?[*]const ?*RasterChart,
     n: usize,
+    partition_path: ?[*:0]const u8,
     out: ?*?*compose.ComposeSource,
     err: ?*CError,
 ) callconv(.c) c_int {
@@ -1722,11 +1745,15 @@ export fn tile57_compose_rasters(
     }
     if (na == 0) return failWith(err, .unsupported, "no raster chart carries a compilation scale and coverage");
 
-    const src = (compose.ComposeSource.openRasters(gpa, archives[0..na], null) catch |e| return switch (e) {
+    const io = sharedIo();
+    const sidecar = openSidecar(io, partition_path, null);
+    defer sidecar.deinit();
+    const src = (compose.ComposeSource.openRasters(gpa, archives[0..na], sidecar.bytes) catch |e| return switch (e) {
         error.MixedChartKinds => failWith(err, .unsupported, mixed_kinds),
         else => fail(err, e),
     }) orelse return failWith(err, .unsupported, "no raster chart carries a compilation scale and coverage");
     src.skipped = @intCast(n - src.readers.len);
+    sidecar.refresh(io, src);
     o.* = src;
     return OK;
 }
@@ -1934,12 +1961,14 @@ export fn tile57_compose_labels(
 /// Cursor object-query over the composed set (the S-52 pick, seams included):
 /// invokes cb->feature once per displayed feature the point falls in. See
 /// tile57.h.
-export fn tile57_compose_query(handle: ?*compose.ComposeSource, lon: f64, lat: f64, zoom: f64, cb: ?*const CQueryCb, err: ?*CError) callconv(.c) c_int {
+export fn tile57_compose_query(handle: ?*compose.ComposeSource, lon: f64, lat: f64, zoom: f64, m: ?*const CMariner, cb: ?*const CQueryCb, err: ?*CError) callconv(.c) c_int {
     const src = handle orelse return failWith(err, .badarg, "compose handle must not be null");
     if (src.kind == .raster) return failWith(err, .unsupported, raster_tiles_only);
     const cbp = cb orelse return failWith(err, .badarg, "cb must not be null");
-    src.explainPoint(gpa, lon, lat, zoom); // every tap logs the serving story of that spot
-    chart.composeQueryPoint(src, lon, lat, zoom, cbp) catch |e| return fail(err, e);
+    // It makes the whole tile one more time, and a host asks at each move.
+    if (std.c.getenv("TILE57_COMPOSE_DEBUG") != null) src.explainPoint(gpa, lon, lat, zoom);
+    const settings: ?mariner.Settings = if (m) |p| (marinerChecked(p) orelse return failWith(err, .badarg, bad_mariner)) else null;
+    chart.composeQueryPoint(src, lon, lat, zoom, if (settings) |*s| s else null, cbp) catch |e| return fail(err, e);
     return OK;
 }
 
@@ -1981,6 +2010,13 @@ export fn tile57_compose_skipped(handle: ?*compose.ComposeSource) callconv(.c) u
 export fn tile57_compose_max_zoom_at(handle: ?*compose.ComposeSource, lon: f64, lat: f64) callconv(.c) u8 {
     const src = handle orelse return 0;
     return src.maxZoomAt(lon, lat);
+}
+
+/// The coarsest compilation scale of the charts that show ground in a view. See
+/// tile57.h.
+export fn tile57_compose_coarsest_scale(handle: ?*compose.ComposeSource, west: f64, south: f64, east: f64, north: f64, zoom: u8) callconv(.c) i32 {
+    const src = handle orelse return 0;
+    return src.coarsestScale(west, south, east, north, zoom);
 }
 
 /// Release a compositor. Its charts stay open (and stay the caller's to close).
@@ -2484,6 +2520,9 @@ const CMariner = extern struct {
     // The shallow water pattern DIAMOND1 (S-52 PresLib 10.5.7). Appended for
     // ABI-append-safety; a zeroed struct is off.
     shallow_pattern: bool,
+    // The view has north up, so the sign of an area needs room only on its own side.
+    // Appended for ABI-append-safety; a zeroed struct is false: right for each turn.
+    north_up: bool,
 };
 
 /// The tri-state `soundings` field as the engine's optional bool.
@@ -2567,6 +2606,7 @@ fn marinerFromC(cm: *const CMariner) mariner.Settings {
         .preferred_language = std.mem.sliceTo(&cm.preferred_language, 0),
         .official_text = cm.official_text,
         .shallow_pattern = cm.shallow_pattern,
+        .north_up = cm.north_up,
         .viewing_groups_off = if (cm.viewing_groups_off != null and cm.viewing_groups_off_len > 0)
             cm.viewing_groups_off[0..cm.viewing_groups_off_len]
         else
@@ -2756,6 +2796,7 @@ export fn tile57_mariner_defaults(cm: ?*CMariner) callconv(.c) void {
         .preferred_language = langCode(d.preferred_language),
         .official_text = d.official_text,
         .shallow_pattern = d.shallow_pattern,
+        .north_up = d.north_up,
     };
 }
 

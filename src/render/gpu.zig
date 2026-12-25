@@ -607,7 +607,7 @@ pub const GpuSurface = struct {
             .seq = self.ops.items.len,
             .kind = kind,
             .color = color,
-            .scamin = if (self.cur.scamin) |s| @floatFromInt(s) else 0,
+            .scamin = if (resolve.scaleLimit(&self.cur, self.settings)) |s| @floatFromInt(s) else 0,
             .disp_cat = @intCast(std.math.clamp(self.cur.display_category, 0, 2)),
             .map_align = 0,
             .pattern = pattern,
@@ -831,10 +831,8 @@ pub const GpuSurface = struct {
         const gate_world_len: f32 = @floatCast(@sqrt(best2) * self.tile_scale);
 
         var buf: [24]u8 = undefined;
-        const label_src = if (self.settings.depth_unit == .feet)
-            std.fmt.bufPrint(&buf, "{d}", .{@floor(v * sndfrm.M_TO_FT)}) catch return
-        else
-            std.fmt.bufPrint(&buf, "{d}", .{@round(v)}) catch return;
+        const label_src = sndfrm.contourText(&buf, v, self.settings.depth_unit == .feet);
+        if (label_src.len == 0) return;
         const label = try self.a.dupe(u8, label_src);
 
         // CHGRD by day, a bright neutral at dusk/night (mariner.contourLabelColor).
@@ -880,7 +878,7 @@ pub const GpuSurface = struct {
             .seq = 0,
             .kind = .text,
             .color = color,
-            .scamin = if (self.cur.scamin) |s| @floatFromInt(s) else 0,
+            .scamin = if (resolve.scaleLimit(&self.cur, self.settings)) |s| @floatFromInt(s) else 0,
             .disp_cat = @intCast(std.math.clamp(self.cur.display_category, 0, 2)),
             .map_align = 1,
             .flip = 1,
@@ -1060,7 +1058,7 @@ pub const GpuSurface = struct {
                 .seq = 0,
                 .kind = kind,
                 .color = .{ 255, 255, 255, 255 },
-                .scamin = if (self.cur.scamin) |sc| @floatFromInt(sc) else 0,
+                .scamin = if (resolve.scaleLimit(&self.cur, self.settings)) |sc| @floatFromInt(sc) else 0,
                 .disp_cat = @intCast(std.math.clamp(self.cur.display_category, 0, 2)),
                 .map_align = if (rot_north) 1 else 0,
                 .tox = self.tile_ox,
@@ -1098,7 +1096,7 @@ pub const GpuSurface = struct {
                 .text = "",
                 .atlas = .sprite,
                 .is_symbol = true,
-                .sym_priority = @intCast(std.math.clamp(self.cur.display_priority, 0, 9)),
+                .sym_priority = @intCast(std.math.clamp(self.cur.display_priority, 0, 255)),
             });
             return;
         }
@@ -1209,7 +1207,7 @@ pub const GpuSurface = struct {
             .seq = 0,
             .kind = .text,
             .color = self.rgba(style.color),
-            .scamin = if (self.cur.scamin) |s| @floatFromInt(s) else 0,
+            .scamin = if (resolve.scaleLimit(&self.cur, self.settings)) |s| @floatFromInt(s) else 0,
             .disp_cat = @intCast(std.math.clamp(self.cur.display_category, 0, 2)),
             .map_align = 0,
             .tox = self.tile_ox,
@@ -1887,26 +1885,31 @@ test "assembleLabels: fill-down symbols pool by priority; isolated and text unto
     defer arena.deinit();
     const a = arena.allocator();
 
-    // Two symbols on the SAME anchor (boxes collide): priority 8 must win over
-    // priority 2. A third symbol far away is uncontested and must survive with
+    // Two symbols on the SAME anchor (boxes collide): a light (priority 24) must
+    // win over a rock (12), which comes first. A third symbol far away is uncontested and must survive with
     // them. A text label overlapping the symbols is a different pool entirely
     // and must also survive.
     const mk = struct {
         const q = [_]Quad{std.mem.zeroes(Quad)};
+        const light = blk: {
+            var l = q;
+            l[0].color[0] = 24;
+            break :blk l;
+        };
         fn sym(ax: f32, prio: u8) LabelCandidate {
-            return .{ .quads = &q, .ax = ax, .ay = 0.5, .bx0 = -8, .by0 = -8, .bx1 = 8, .by1 = 8, .scamin = 0, .disp_cat = 1, .color = .{ 255, 255, 255, 255 }, .group = 0, .paint_key = 1, .cls = "X", .text = "", .is_symbol = true, .sym_priority = prio };
+            return .{ .quads = if (prio == 24) &light else &q, .ax = ax, .ay = 0.5, .bx0 = -8, .by0 = -8, .bx1 = 8, .by1 = 8, .scamin = 0, .disp_cat = 1, .color = .{ 255, 255, 255, 255 }, .group = 0, .paint_key = 1, .cls = "X", .text = "", .is_symbol = true, .sym_priority = prio };
         }
     };
     const cands = [_]LabelCandidate{
-        mk.sym(0.5, 2),
-        mk.sym(0.5, 8),
+        mk.sym(0.5, 12),
+        mk.sym(0.5, 24),
         mk.sym(0.9, 2),
         .{ .quads = &mk.q, .ax = 0.5, .ay = 0.5, .bx0 = -8, .by0 = -8, .bx1 = 8, .by1 = 8, .scamin = 0, .disp_cat = 1, .color = .{ 255, 255, 255, 255 }, .group = 10, .paint_key = 2, .cls = "T", .text = "name" },
     };
     const scene = try assembleLabels(a, a, &cands, 4.0, 0, false);
-    // priority-8 symbol + isolated symbol + the text label = 3 quads; the
-    // priority-2 twin lost its space.
+    // The light + isolated symbol + the text label = 3 quads; the rock lost its space.
     try testing.expectEqual(@as(usize, 3), scene.quads.len);
+    try testing.expectEqual(24, scene.quads[0].color[0]);
     var sym_ranges: usize = 0;
     var text_ranges: usize = 0;
     for (scene.ranges) |r| switch (r.kind) {

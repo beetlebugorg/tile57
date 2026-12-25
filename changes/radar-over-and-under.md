@@ -1,0 +1,3 @@
+<!-- area: Safety -->
+- **With the radar setting on, the marks that belong over the radar are on top** (S-52 PresLib 10.3.4.2). The picture was the same with the setting on and off. Now a fence, a cable, or a buoy covers a limit under the radar, also when the limit has the higher priority. A chart over a raster image gets the same order. In each other picture, nothing changes with the setting off. **Bake your charts again** to get it from the tiles.
+- **Breaking:** a feature now has the display plane `OVER_RADAR` also with no radar picture. A program that sorts the marks itself must look at the plane only with a radar picture on. A program that sorts by `paint_key` needs no change.

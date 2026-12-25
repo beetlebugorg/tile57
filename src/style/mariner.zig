@@ -187,6 +187,12 @@ pub const Settings = struct {
     // double-count. 1.0 = a 1x framebuffer (byte-identical output).
     device_scale: f64 = 1.0,
 
+    // -- the view has north up, and it does not turn (NOT an S-52 setting). A sign beside
+    // the middle of its area then needs room only on its own side of the area. Without it,
+    // the sign must fit in each turn of the view, so it shows later. Pictures of this
+    // library have north up and do not read it.
+    north_up: bool = false,
+
     /// Is an image present beneath the chart? S-52 §10.3.4.2 gives the OVERRADAR
     /// flag precedence over display priority "when the RADAR overlay is present
     /// on the ECDIS chart display" — and ONLY then. A raster chart underneath is
@@ -269,6 +275,18 @@ pub const B = struct {
     }
 };
 
+/// A sign beside the middle of its area shows only where it lies in the area
+/// (scene/sign_fit.zig). `fz` is the zoom from which a sign of the normal size does
+/// with north up, and `fzt` with any turn of the map: a filter cannot ask for the turn.
+/// A sign of two times the size has two times the offset, so it shows a zoom later.
+pub fn signFits(b: B, m: *const Settings, size_scale: f64) !Value {
+    const from = try b.coalesce(try b.get(if (m.north_up) "fz" else "fzt"), b.int(-99));
+    const zoom = try b.arr(&.{b.s("zoom")});
+    if (size_scale == 1) return b.arr(&.{ b.s("<="), from, zoom });
+    const later = try b.flt(std.math.log2(size_scale));
+    return b.arr(&.{ b.s("<="), try b.arr(&.{ b.s("+"), from, later }), zoom });
+}
+
 // ---- colour resolution ------------------------------------------------------
 
 fn lessStr(_: void, l: []const u8, r: []const u8) bool {
@@ -292,12 +310,11 @@ pub fn colorMatch(b: B, tokenExpr: Value, palette: *const ObjectMap, fallback: [
     return .{ .array = list };
 }
 
-// Fill colour for a colour token that may carry a ",<alpha>" suffix — S-101 ColorFill
-// emits "TOKEN,alpha" (e.g. TRFCF,0.75 traffic-separation zones; CHGRF,0.5; NODTA,0.5).
+// Fill colour for a colour token that may carry a ",<transparency>" suffix — S-101
+// ColorFill emits "TOKEN,transparency", where 0 is opaque and 1 is clear (e.g. TRFCF,0.75 traffic-separation zones; CHGRF,0.5; NODTA,0.5).
 // Match the palette on the BASE token (else "TRFCF,0.75" != "TRFCF" -> opaque fallback)
-// and fold the alpha into an rgba fill-colour (fill-opacity isn't data-driven in
+// and fold 1 - transparency into an rgba fill-colour (fill-opacity isn't data-driven in
 // MapLibre; fill-color is). A token with no comma is matched whole (no regression).
-// Mirrors the web colorTokenFill (s52-style.mjs).
 pub fn colorTokenFill(b: B, prop: []const u8, palette: *const ObjectMap) !Value {
     const ct = try b.coalesce(try b.get(prop), b.s(""));
     const var_ct = try b.arr(&.{ b.s("var"), b.s("ct") });
@@ -313,7 +330,8 @@ pub fn colorTokenFill(b: B, prop: []const u8, palette: *const ObjectMap) !Value 
     const g = try b.arr(&.{ b.s("at"), b.int(1), try b.arr(&.{ b.s("to-rgba"), var_c }) });
     const bl = try b.arr(&.{ b.s("at"), b.int(2), try b.arr(&.{ b.s("to-rgba"), var_c }) });
     const ci1 = try b.arr(&.{ b.s("+"), var_ci, b.int(1) });
-    const alpha = try b.arr(&.{ b.s("to-number"), try b.arr(&.{ b.s("slice"), var_ct, ci1 }) });
+    const transparency = try b.arr(&.{ b.s("to-number"), try b.arr(&.{ b.s("slice"), var_ct, ci1 }) });
+    const alpha = try b.arr(&.{ b.s("-"), b.int(1), transparency });
     const rgba = try b.arr(&.{ b.s("rgba"), r, g, bl, alpha });
     const alpha_branch = try b.arr(&.{ b.s("let"), b.s("c"), c_color, rgba });
     const lt0 = try b.arr(&.{ b.s("<"), var_ci, b.int(0) });
@@ -601,16 +619,21 @@ pub fn pointSymbolImage(b: B, m: *const Settings) !Value {
     });
 }
 
-// SAFCON01: the depth-contour value label. Metres are whole (valdco is whole metres);
-// feet is a CONVERSION shown as WHOLE feet, TRUNCATED down (floor(x)) — never rounded
-// up. A 2 m contour reads "6" ft (6.56 truncated), not "6.5" or "7": a depth always
-// errs shallow (toward the surface), the safe direction, matching SNDFRM04's whole-feet
-// truncation.
+// SAFCON01: the depth-contour value label, as sndfrm.contourText writes it. Metres have
+// their tenth below 31 m (a contour of 2 fathoms is 3.6 m) and are whole from there on.
+// Feet is a CONVERSION shown as WHOLE feet. Both are TRUNCATED, never rounded up: a 2 m
+// contour reads "6" ft (6.56), not "7", and a 3.6 m contour never reads "4". A depth
+// always errs shallow (toward the surface), the safe direction.
 pub fn contourLabelField(b: B, m: *const Settings) !Value {
     const v = if (m.depth_unit == .feet)
-        try b.arr(&.{ b.s("floor"), try b.arr(&.{ b.s("*"), try b.get("valdco"), try b.flt(M_TO_FT) }) })
+        try b.arr(&.{ b.s("floor"), try b.arr(&.{ b.s("+"), try b.arr(&.{ b.s("*"), try b.get("valdco"), try b.flt(M_TO_FT) }), try b.flt(1e-6) }) })
     else
-        try b.arr(&.{ b.s("round"), try b.get("valdco") });
+        try b.arr(&.{
+            b.s("case"),
+            try b.arr(&.{ b.s("<"), try b.get("valdco"), b.int(31) }),
+            try b.arr(&.{ b.s("/"), try b.arr(&.{ b.s("floor"), try b.arr(&.{ b.s("+"), try b.arr(&.{ b.s("*"), try b.get("valdco"), b.int(10) }), try b.flt(1e-6) }) }), b.int(10) }),
+            try b.arr(&.{ b.s("floor"), try b.get("valdco") }),
+        });
     return b.arr(&.{
         b.s("case"),
         try b.arr(&.{ b.s("has"), b.s("valdco") }),
@@ -922,4 +945,18 @@ pub fn commonChartFilters(a: std.mem.Allocator, m: *const Settings, enabled_band
             try b.arr(&.{ b.s("=="), try b.get("vg"), b.int(VG_BUOYAGE_DIRECTION) }),
         }));
     return clauses.items;
+}
+
+// The number after the comma is the transparency, as in render/surface.zig
+// fillToken. The renderers and a style must draw the same color.
+test "colorTokenFill: the opacity of a see-through color is 1 less its transparency" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const b = B{ .a = arena.allocator() };
+    var palette: ObjectMap = .empty;
+    try palette.put(b.a, "TRFCF", b.s("#d3a6e9"));
+    const out = try std.json.Stringify.valueAlloc(b.a, try colorTokenFill(b, "color_token", &palette), .{});
+    try std.testing.expect(std.mem.indexOf(u8, out,
+        \\["-",1,["to-number",["slice",["var","ct"],["+",["var","ci"],1]]]]]
+    ) != null);
 }

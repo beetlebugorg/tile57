@@ -462,7 +462,10 @@ pub const Context = struct {
 
     /// The context of the tiles. The runs of a danger for the other settings
     /// (dangerRuns) and the style depend on these values.
-    pub const bake: Context = .{ .shallow_water_dangers = false, .safety_contour = 30, .safety_depth = 30, .shared_edges = false };
+    /// The rules use the radar setting only for the display plane, so the
+    /// tiles get the plane of each mark with the radar on, and a renderer
+    /// orders the marks by it only with a radar picture (render.paint.key).
+    pub const bake: Context = .{ .radar_overlay = true, .shallow_water_dangers = false, .safety_contour = 30, .safety_depth = 30, .shared_edges = false };
 
     /// This context with the fields of `change`, such as
     /// `Context.bake.with(.{ .plain_boundaries = true })`. Each pass of the

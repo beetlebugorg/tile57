@@ -1,0 +1,2 @@
+<!-- area: Safety -->
+- **Far out, a light no longer goes in favor of a lesser sign.** Where a chart shows at a smaller scale than it is made for, two signs that cover each other share one place in the drawing of an app. tile57 knew priorities up to 9 there, and the S-101 rules go to 24, so nearly all signs were equal and the first one stayed. Now the sign with the higher priority stays, such as the light and not the rock beside it.

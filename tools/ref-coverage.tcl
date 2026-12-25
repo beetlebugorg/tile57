@@ -3,7 +3,7 @@
 #
 # Checks the reference of docs/reference/ against the code.
 #
-# The check reads three lists:
+# The check reads four lists:
 #
 # - The commands of the tile57 program: each name that tools/main.zig
 #   compares with the first argument, and `help`. A line with two names,
@@ -11,6 +11,12 @@
 #   alias needs no entry.
 # - The functions of the C API: each `export fn tile57_*` of src/, and
 #   each function that include/tile57.h or include/tile57_diag.h declares.
+# - The commands of the Tcl binding: each `proc tile57::NAME` of
+#   bindings/tcl/src/tile57.tcl, with the words that its message
+#   "must be ..." gives, and the same for the command of a chart (`$chart`)
+#   and of a compositor (`$compose`). The list `inner` has those that are
+#   for our own tools, and they need no entry. Each option that a command
+#   takes stands in its entry.
 # - The entries of the reference: each `command NAME` of a file
 #   docs/reference/*.tcl.
 #
@@ -22,21 +28,25 @@
 # one test (`zig build ref-zig`; ZIG can be a command with arguments, such
 # as a lock), and compares the error set of each Zig
 # function with the key errors of its entry. With -cc CC, it compiles and
-# links each C example against zig-out/lib/libtile57.a. It exits with 1
+# links each C example against zig-out/lib/libtile57.a. With -tcl PROGRAM,
+# it runs the examples and the errors of the Tcl entries with that program
+# (a command with arguments, such as {zig build tcl --}). It exits with 1
 # at the first kind of fault.
 #
-#   ztcl --allow file,channels,exec --tclsh tools/ref-coverage.tcl ?-run zig-out/bin/tile57? ?-zig zig? ?-cc gcc?
+#   ztcl --allow file,channels,exec --tclsh tools/ref-coverage.tcl ?-run zig-out/bin/tile57? ?-zig zig? ?-cc gcc? ?-tcl {zig build tcl --}?
 
 set ROOT [file dirname [file dirname [file normalize [info script]]]]
 set PROG ""
 set ZIG ""
 set CC ""
+set TCL ""
 foreach {opt val} $argv {
     switch -- $opt {
         -run { set PROG [file normalize $val] }
         -zig { set ZIG $val }
         -cc { set CC $val }
-        default { puts "usage: ref-coverage.tcl ?-run PROGRAM? ?-zig ZIG? ?-cc CC?"; exit 2 }
+        -tcl { set TCL $val }
+        default { puts "usage: ref-coverage.tcl ?-run PROGRAM? ?-zig ZIG? ?-cc CC? ?-tcl PROGRAM?"; exit 2 }
     }
 }
 
@@ -117,6 +127,52 @@ foreach h {tile57.h tile57_diag.h} {
 }
 set fns [lsort [dict keys $fns]]
 
+# The words of the message "bad op ...: must be A, B, or C" of a Tcl proc or
+# of a function of the binding.
+proc ops {text} {
+    if {![regexp {bad op [^:]*: must be ([^"]+)"} [string map {\\\" '} $text] -> list]} { return {} }
+    split [regsub -all {,? or |, } $list ,] ,
+}
+
+# The commands of the Tcl binding. The command of a chart gives each word that
+# it does not know to the binding, so its words are in two places: in the
+# switch of the proc, and in the message of cmdChart.
+set inner {
+    tile57::portray tile57::stats {$chart settings} {$chart portray} {$chart portrayal}
+    {$chart at} {$chart display} {$chart id}
+}
+# The page of `tile57 version` has the Tcl command too: both names give the
+# same address of a page.
+lappend inner tile57::version
+set tcl {}
+set src [slurp [file join $ROOT bindings tcl src tile57.tcl]]
+foreach body [lrange [split [string map [list "\nproc tile57::" \x01] $src] \x01] 1 end] {
+    regexp {^\w+} $body name
+    if {![string is lower [string index $name 0]]} { continue }
+    # A proc that makes a command has the switch of that command.
+    set at [string first "\n    proc \$cmd " $body]
+    if {$at >= 0} {
+        foreach line [split [string range $body $at end] \n] {
+            if {[regexp {^ {12}([a-z]+(?: - [a-z]+)*) \{} $line -> words]} {
+                foreach w [split [string map {{ - } ,} $words] ,] { if {$w ne "default"} { lappend tcl "\$$name $w" } }
+            }
+        }
+        set body [string range $body 0 $at]
+    }
+    set words [ops $body]
+    if {[llength $words]} {
+        foreach w $words { lappend tcl "tile57::$name $w" }
+    } else {
+        lappend tcl tile57::$name
+    }
+}
+set zig [slurp [file join $ROOT bindings tcl src binding.zig]]
+set at [string first "\nfn cmdChart" $zig]
+foreach w [ops [string range $zig $at [string first "\n}\n" $zig $at]]] {
+    if {$w ni {open openbytes}} { lappend tcl "\$chart $w" }
+}
+set tcl [lsort -unique [lmap c $tcl { expr {$c in $inner || [lindex $c 0] in $inner ? [continue] : $c} }]]
+
 # The entries of the reference.
 set entries {}
 foreach f [lsort [glob -directory [file join $ROOT docs reference] *.tcl]] {
@@ -145,14 +201,14 @@ foreach f [lsort [glob -directory [file join $ROOT docs reference] *.tcl]] {
 set noZig {tile57_status_str tile57_abi_gpu_layout}
 
 set faults 0
-foreach n [concat $cli $fns] {
+foreach n [concat $cli $fns $tcl] {
     if {![dict exists $entries $n]} {
         puts "no entry: $n"
         incr faults
     }
 }
 foreach n [dict keys $entries] {
-    if {$n ni $cli && $n ni $fns} {
+    if {$n ni $cli && $n ni $fns && $n ni $tcl} {
         puts "an entry with no command or function: $n"
         incr faults
     }
@@ -166,11 +222,38 @@ dict for {n body} $entries {
             incr faults
         }
     }
+    foreach c [commands $body] {
+        if {[lindex $c 0] in {option argument} && [field [lindex $c 2] summary] eq ""} {
+            puts "$n: no `summary` of [lindex $c 1]"
+            incr faults
+        }
+    }
+}
+# Each option that a Tcl command takes stands in the synopsis of its entry, or
+# has an `option` there. The lists are the calls of tile57::Options.
+foreach {- cmd opts} [regexp -all -inline {\[tile57::Options "([^"]+)"\s*\\?\s*\{([^\}]*)\}} $src] {
+    set op [lindex $cmd end]
+    set names [switch -- $op {
+        {$form} { list {$chart png} {$chart ppm} {$compose png} {$compose ppm} }
+        query { list {$chart query} {$compose query} }
+        default { list $cmd }
+    }]
+    foreach n $names {
+        if {![dict exists $entries $n]} { continue }
+        set body [commands [dict get $entries $n]]
+        set said [lmap c $body { expr {[lindex $c 0] in {synopsis option} ? [lindex $c 1] : [continue]} }]
+        foreach o $opts {
+            if {![regexp -- "$o\\M" $said]} {
+                puts "$n: no option $o"
+                incr faults
+            }
+        }
+    }
 }
 # Each entry of a C function has a Zig form: the key zig, with a key
 # none, or with a synopsis and an example.
 dict for {n body} $entries {
-    if {[string match {tile57 *} $n]} { continue }
+    if {$n ni $fns} { continue }
     set zig [lsearch -inline -index 0 [commands $body] zig]
     if {$zig eq ""} {
         puts "$n: no `zig`"
@@ -195,12 +278,12 @@ dict for {n body} $entries {
         }
     }
 }
-set total [expr {[llength $cli] + [llength $fns]}]
+set total [expr {[llength $cli] + [llength $fns] + [llength $tcl]}]
 if {$faults} {
     puts "$faults faults: see docs/reference/README.md"
     exit 1
 }
-puts "ok: $total entries: [llength $cli] commands and [llength $fns] functions"
+puts "ok: $total entries: [llength $cli] commands, [llength $fns] functions, and [llength $tcl] Tcl commands"
 
 # The Zig form of an entry: the body of its key zig, or "".
 proc zigOf {body} {
@@ -298,7 +381,7 @@ if {$CC ne ""} {
     set k 0
     set cf 0
     dict for {n body} $entries {
-        if {[string match {tile57 *} $n]} { continue }
+        if {$n ni $fns} { continue }
         foreach c [commands $body] {
             if {[lindex $c 0] ne "code" || [lindex $c 1] ne "c"} { continue }
             set src [file join $dir ex$k.c]
@@ -315,6 +398,62 @@ if {$CC ne ""} {
     }
     if {$cf} { puts "$cf C examples fail"; exit 1 }
     puts "ok: $k C examples compile and link"
+}
+
+# True when each line of WANT is in the text GOT, in order. A line `...`
+# matches any text. Else the variable LINE has the line that is not there.
+proc agrees {want got line} {
+    upvar 1 $line l
+    set at 0
+    foreach l [split [dedent $want] \n] {
+        set l [string trim $l]
+        if {$l eq "" || $l eq "..."} { continue }
+        set i [string first $l $got $at]
+        if {$i < 0} { return 0 }
+        set at [expr {$i + [string length $l]}]
+    }
+    return 1
+}
+
+if {$TCL ne ""} {
+    # One script runs them all, each in a proc of its own, in a folder with a
+    # copy of the sample chart. A line with a mark comes before the output of
+    # each, and the message of an error is a part of the output.
+    set dir [file join $ROOT zig-out ref-tcl]
+    file delete -force $dir
+    file mkdir $dir
+    file copy [file join $ROOT bindings go testdata US5MD1MC.000] [file join $dir US5MD1MC.000]
+    set script "cd [list $dir]\n"
+    set runs {}
+    dict for {n body} $entries {
+        if {$n ni $tcl} { continue }
+        foreach c [commands $body] {
+            if {[lindex $c 0] ni {example error}} { continue }
+            append script "puts \"@@ [llength $runs]\"\n"
+            append script "if {\[catch {apply {{} {\n[dedent [lindex $c 1]]\n}}} m\]} { puts \"ERROR \$m\" }\n"
+            lappend runs [list $n {*}$c]
+        }
+    }
+    set sf [file join $dir examples.tcl]
+    set f [open $sf w]; puts -nonewline $f $script; close $f
+    lassign [runIn $ROOT {*}$TCL $sf] code out
+    if {$code} { puts "the Tcl examples do not run:\n$out"; exit 1 }
+    set tf 0
+    set k 0
+    foreach run $runs {
+        lassign $run n kind text want
+        set from [string first "@@ $k\n" $out]
+        incr k
+        set to [string first "@@ $k\n" $out]
+        set got [string range $out $from [expr {$to < 0 ? "end" : $to - 1}]]
+        set failed [string match "*\nERROR *" $got]
+        if {$from < 0 || $failed != ($kind eq "error") || ![agrees $want $got line]} {
+            puts "$n: this $kind has not the result of its entry:\n[dedent $text]\n$got"
+            incr tf
+        }
+    }
+    if {$tf} { puts "$tf Tcl examples fail"; exit 1 }
+    puts "ok: $k Tcl examples and errors"
 }
 
 if {$PROG eq ""} { exit 0 }
@@ -359,18 +498,9 @@ dict for {name body} $entries {
                 incr faults
                 continue
             }
-            # Each line of the result is in the output, in order.
-            set at 0
-            foreach line [split [dedent [lindex $c 2]] \n] {
-                set line [string trim $line]
-                if {$line eq "" || $line eq "..."} { continue }
-                set i [string first $line $out $at]
-                if {$i < 0} {
-                    puts "$name: the output of `$cmd` has no line `$line`:\n$out"
-                    incr faults
-                    break
-                }
-                set at [expr {$i + [string length $line]}]
+            if {![agrees [lindex $c 2] $out line]} {
+                puts "$name: the output of `$cmd` has no line `$line`:\n$out"
+                incr faults
             }
         } else {
             set msg [string trim [lindex $c 2]]

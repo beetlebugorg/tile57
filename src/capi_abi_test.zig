@@ -66,7 +66,7 @@ test "a count past the limit gives BADARG" {
     try eq(c.TILE57_ERR_BADARG, c.tile57_bake_files(&paths, &paths, huge, 1, null, null, null, &baked, &e));
     var comp: ?*c.tile57_compose = null;
     const charts = [_]?*c.tile57_chart{null};
-    try eq(c.TILE57_ERR_BADARG, c.tile57_compose_open(&charts, huge, &comp, &e));
+    try eq(c.TILE57_ERR_BADARG, c.tile57_compose_open(&charts, huge, null, &comp, &e));
     try testing.expect(comp == null);
     var assets = std.mem.zeroes(c.tile57_assets);
     const cps = [_]u32{'A'};
@@ -264,4 +264,69 @@ test "tile57_enc_report and tile57_chart_report name an update that is not used"
     try eq(c.TILE57_ERR_BADARG, c.tile57_enc_report(null, &out, &n, &e));
     try eq(c.TILE57_ERR_BADARG, c.tile57_enc_report_bytes(null, 1, &out, &n, &e));
     try eq(c.TILE57_ERR_BADARG, c.tile57_chart_report(null, &out, &n, &e));
+}
+
+test "a compositor keeps its partition in the file that the host names" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const io = std.Io.Threaded.global_single_threaded.io();
+    var tmp = testing.tmpDir(.{ .iterate = true });
+    defer tmp.cleanup();
+    const dir = try std.fs.path.join(a, &.{ ".zig-cache", "tmp", &tmp.sub_path });
+    try tmp.dir.createDirPath(io, "charts/ONE");
+    const archive = try std.fmt.allocPrintSentinel(a, "{s}/charts/ONE/ONE.pmtiles", .{dir}, 0);
+    const part = try std.fmt.allocPrintSentinel(a, "{s}/library.tpart", .{dir}, 0);
+    const nowhere = try std.fmt.allocPrintSentinel(a, "{s}/no-folder/library.tpart", .{dir}, 0);
+
+    var e = noErr();
+    var out: [*c]u8 = null;
+    var n: usize = 0;
+    try eq(c.TILE57_OK, c.tile57_bake_chart_bytes("bindings/go/testdata/US5MD1MC.000", &out, &n, &e));
+    try tmp.dir.writeFile(io, .{ .sub_path = "charts/ONE/ONE.pmtiles", .data = out[0..n] });
+    c.tile57_free(out);
+    var chart: ?*c.tile57_chart = null;
+    try eq(c.TILE57_OK, c.tile57_chart_open(archive, &chart, &e));
+    defer c.tile57_chart_close(chart);
+    const Open = struct {
+        fn once(ch: ?*c.tile57_chart, path: ?[*:0]const u8) !void {
+            var err = noErr();
+            var comp: ?*c.tile57_compose = null;
+            const charts = [_]?*c.tile57_chart{ch};
+            try eq(c.TILE57_OK, c.tile57_compose_open(&charts, 1, path, &comp, &err));
+            defer c.tile57_compose_close(comp);
+            var tile: [*c]u8 = null;
+            var len: usize = 0;
+            try eq(c.TILE57_OK, c.tile57_compose_tile(comp, 13, 2356, 3131, &tile, &len, null, &err));
+            defer c.tile57_free(tile);
+            try testing.expect(len > 0);
+        }
+    };
+
+    // With no name, no file comes beside the charts of a person.
+    try Open.once(chart, null);
+    var walk = try tmp.dir.walk(a);
+    defer walk.deinit();
+    var files: usize = 0;
+    while (try walk.next(io)) |f| files += @intFromBool(f.kind == .file);
+    try testing.expectEqual(@as(usize, 1), files);
+
+    // The first open makes the file, and the next one leaves it as it is.
+    try Open.once(chart, part);
+    const whole = try tmp.dir.readFileAlloc(io, "library.tpart", a, .unlimited);
+    try testing.expect(whole.len > 100);
+    const made = try tmp.dir.statFile(io, "library.tpart", .{});
+    try Open.once(chart, part);
+    const kept = try tmp.dir.statFile(io, "library.tpart", .{});
+    try testing.expectEqual(made.inode, kept.inode);
+
+    // Half a file, and an empty one, are written again.
+    for ([_]usize{ whole.len / 2, 0 }) |len| {
+        try tmp.dir.writeFile(io, .{ .sub_path = "library.tpart", .data = whole[0..len] });
+        try Open.once(chart, part);
+        try testing.expectEqualSlices(u8, whole, try tmp.dir.readFileAlloc(io, "library.tpart", a, .unlimited));
+    }
+
+    // A folder that is not there is no error.
+    try Open.once(chart, nowhere);
 }

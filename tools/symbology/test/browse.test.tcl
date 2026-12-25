@@ -86,7 +86,9 @@ test browse-1.2 {Up goes through the list back to its first item} -body {
         [symbology::state::get item]
 } -cleanup browse::start -result {1 65 ACHARE51}
 
-test browse-1.3 {type-ahead in each list: letters and digits stay in the list} -body {
+test browse-1.3 {type-ahead in each list: letters and digits stay in the list} -setup {
+    harness::hold symbology::grid symbology::colours
+} -body {
     set out {}
     foreach {tab text} {symbols BOYCAN3 lines NAVARE patterns DIA colours DEPDW} {
         symbology::shell::tab $tab
@@ -94,14 +96,16 @@ test browse-1.3 {type-ahead in each list: letters and digits stay in the list} -
         update
         browse::settle
         # The buffer starts again after a pause of 700 ms.
-        after 800 {set ::browse::done 1}
-        vwait ::browse::done
+        harness::pause 701
         foreach c [split $text {}] {browse::key $c}
         browse::settle
         lappend out [symbology::state::get tab] [symbology::state::get item]
     }
     set out
-} -cleanup browse::start -match glob -result {symbols BOYCAN30 lines NAVARE* patterns DIA* colours DEPDW}
+} -cleanup {
+    harness::release
+    browse::start
+} -match glob -result {symbols BOYCAN30 lines NAVARE* patterns DIA* colours DEPDW}
 
 test browse-1.4 {Enter goes to the detail, and Escape goes back to the same item} -body {
     set out {}

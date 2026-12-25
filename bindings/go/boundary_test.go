@@ -18,7 +18,7 @@ func TestSourceCloseTwiceAndUseAfterClose(t *testing.T) {
 		t.Fatalf("OpenBytes: %v", err)
 	}
 	// Good control: an open source renders.
-	if _, err := src.Query(-76.4, 38.9, 14); err != nil {
+	if _, err := src.Query(-76.4, 38.9, 14, nil); err != nil {
 		t.Fatalf("Query on an open source: %v", err)
 	}
 	if err := src.Close(); err != nil {
@@ -30,7 +30,7 @@ func TestSourceCloseTwiceAndUseAfterClose(t *testing.T) {
 	if _, err := src.PNG(-76.4, 38.9, 14, 64, 64, MarinerDefaults()); !errors.Is(err, ErrSourceClosed) {
 		t.Fatalf("PNG after Close: %v, want ErrSourceClosed", err)
 	}
-	if _, err := src.Query(-76.4, 38.9, 14); !errors.Is(err, ErrSourceClosed) {
+	if _, err := src.Query(-76.4, 38.9, 14, nil); !errors.Is(err, ErrSourceClosed) {
 		t.Fatalf("Query after Close: %v, want ErrSourceClosed", err)
 	}
 	if _, err := src.Coverage(); !errors.Is(err, ErrSourceClosed) {
@@ -52,7 +52,7 @@ func TestComposeCloseTwiceAndUseAfterClose(t *testing.T) {
 		t.Fatalf("OpenBytes: %v", err)
 	}
 	defer src.Close()
-	c, err := OpenComposeCharts([]*Source{src})
+	c, err := OpenComposeCharts([]*Source{src}, "")
 	if err != nil {
 		t.Fatalf("OpenComposeCharts: %v", err)
 	}
@@ -110,7 +110,7 @@ func TestSurfaceCallbacksAndBadArgs(t *testing.T) {
 	}
 	// A zoom must be finite; a huge finite zoom clamps to the served range.
 	for _, v := range []float64{math.NaN(), math.Inf(1), math.Inf(-1)} {
-		if _, err := src.Query(-76.4, 38.9, v); !errors.Is(err, ErrBadArg) {
+		if _, err := src.Query(-76.4, 38.9, v, nil); !errors.Is(err, ErrBadArg) {
 			t.Fatalf("Query zoom=%v: %v, want ErrBadArg", v, err)
 		}
 	}

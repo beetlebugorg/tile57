@@ -1,0 +1,2 @@
+<!-- area: API -->
+- **A tap names only what the chart shows.** `tile57_chart_query` and `tile57_compose_query` have a new argument `m`, the `tile57_mariner` of the view, before the callback. The query then leaves out each object that a setting hides, and each object outside its dates, such as a summer buoy in January (S-52 PresLib 10.8). `NULL` gives each object at the scale, as before. In Zig it is the argument `settings` of `queryPoint`, in Go `m *Mariner` of `Query`, in Tcl `-mariner` of `query`, and in JavaScript `mariner` of `pick`.

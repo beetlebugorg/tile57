@@ -870,7 +870,10 @@ test lab-6.21 {the selection of a light puts its text on the picture, and the re
 
 # ---- the keys ------------------------------------------------------------------------------------
 
-test lab-7.1 {keys only: pick the class, change its colour and its light, and undo} -body {
+test lab-7.1 {keys only: pick the class, change its colour and its light, and undo} -setup {
+    harness::hold symbology::lab
+    harness::pause 1001
+} -body {
     labtest::open wreck-dangerous
     focus $paths::lablist
     update
@@ -900,7 +903,7 @@ test lab-7.1 {keys only: pick the class, change its colour and its light, and un
     labtest::key z $harness::primary
     lappend out [labtest::value COLOUR]
     set out
-} -result {BCNLAT 1 1 4,1 1,4 4,1}
+} -cleanup harness::release -result {BCNLAT 1 1 4,1 1,4 4,1}
 
 # A key in the list, and a wait that is longer than the delay of the list:
 # {SELECTION FOCUS PRESET}.
@@ -932,7 +935,10 @@ test lab-7.7 {keys only: Up goes from a preset to its class and on, and the edit
     lappend out [expr {[lindex [labtest::listkey Up] 0] ni [list $above c:BOYLAT p:buoy-lateral-port-a]}]
 } -result {1 {c:BOYLAT c:BOYLAT buoy-lateral-port-a} Edited 1 {c:BOYLAT c:BOYLAT buoy-lateral-port-a} 0 {c:BOYLAT c:BOYLAT buoy-lateral-port-a} 1 {p:buoy-lateral-port-a p:buoy-lateral-port-a} Edited 1 1 1 1}
 
-test lab-7.8 {Enter right after a pick goes to the form of the picked class} -body {
+test lab-7.8 {Enter right after a pick goes to the form of the picked class} -setup {
+    harness::hold symbology::lab
+    harness::pause 1001
+} -body {
     labtest::open light-all-around
     focus $paths::lablist
     update
@@ -941,7 +947,7 @@ test lab-7.8 {Enter right after a pick goes to the form of the picked class} -bo
     set a [list [symbology::labmodel::get class] [string match $paths::labrows.* [focus]]]
     labtest::wait 250
     lappend a [symbology::labmodel::get class] [string match $paths::labrows.* [focus]]
-} -result {BCNLAT 1 BCNLAT 1}
+} -cleanup harness::release -result {BCNLAT 1 BCNLAT 1}
 
 # The stops of Tab from the first row, until the focus leaves the form.
 test lab-7.5 {Tab goes through each row of the form, also the rows out of the view} -body {

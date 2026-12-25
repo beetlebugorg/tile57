@@ -256,6 +256,91 @@ test "read finds the updates beside the base, and only those" {
     try testing.expectError(error.FileNotFound, source.read(io, testing.allocator, tmp.dir, "none.000", null));
 }
 
+test "read finds the updates that have a folder of their own" {
+    var f = Fixture.init(false);
+    defer f.deinit();
+    const io = testing.io;
+    var tmp = testing.tmpDir(.{ .iterate = true });
+    defer tmp.cleanup();
+    for ([_][]const u8{ "TS5TEST1/2/0", "TS5TEST1/2/1", "TS5TEST1/2/2", "TS5TEST1/2/10", "TS5TEST1/2/notes", "TS5TEST1/3/0", "5", "6" }) |d| try tmp.dir.createDirPath(io, d);
+    try tc.write(io, tmp.dir, &.{
+        .{ .name = "TS5TEST1/2/0/TS5TEST1.000", .data = try f.base(0) },
+        .{ .name = "TS5TEST1/2/1/TS5TEST1.001", .data = try f.update(1, "2", .adds) },
+        // A folder can have the earlier updates too. One of each number counts.
+        .{ .name = "TS5TEST1/2/2/TS5TEST1.001", .data = try f.update(1, "2", .adds) },
+        .{ .name = "TS5TEST1/2/2/TS5TEST1.002", .data = try f.update(2, "2", .adds) },
+        .{ .name = "TS5TEST1/2/2/TS5TEST2.003", .data = "another chart" },
+        .{ .name = "TS5TEST1/2/10/TS5TEST1.003", .data = try f.update(3, "2", .adds) },
+        .{ .name = "TS5TEST1/2/notes/TS5TEST1.004", .data = "not in a folder with a number" },
+        .{ .name = "TS5TEST1/3/0/TS5TEST1.005", .data = "another edition" },
+        .{ .name = "5/TS5TEST1.000", .data = try f.base(0) },
+        .{ .name = "6/TS5TEST1.001", .data = try f.update(1, "2", .adds) },
+    });
+    for ([_]struct { []const u8, usize }{ .{ "TS5TEST1/2/0/TS5TEST1.000", 3 }, .{ "5/TS5TEST1.000", 1 } }) |c| {
+        var files = try source.read(io, testing.allocator, tmp.dir, c[0], null);
+        defer files.deinit(testing.allocator);
+        try testing.expectEqual(c[1], files.updates.len);
+        var o = try source.open(testing.allocator, files);
+        defer o.cell.deinit();
+        try testing.expect(o.report.complete());
+        try testing.expectEqual(c[1], obstructions(o));
+    }
+}
+
+test "an update with no base of its chart in its folders has a name" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const got = try source.withoutBase(arena.allocator(), &.{
+        "A/A.000", "A/A.001", "A/B.001", "A.001", "C/1/0/C.000", "C/1/1/C.001", "C/2/1/C.001", "C/C.002", "0/D.000", "1/D.001",
+    });
+    const want = [_][]const u8{ "A/B.001", "A.001", "C/2/1/C.001", "C/C.002" };
+    try testing.expectEqual(want.len, got.len);
+    for (want, got) |w, g| try testing.expectEqualStrings(w, g);
+}
+
+test "the numbers of the folders say which base is the later one" {
+    try testing.expect(source.isLater("X/10/0/X.000", "X/9/0/X.000"));
+    try testing.expect(source.isLater("X/10/0/X.000", "X/9/4/X.000"));
+    try testing.expect(source.isLater("X/1/4/X.000", "X/1/0/X.000"));
+    try testing.expect(source.isLater("X/2/X.000", "X/1/X.000"));
+    try testing.expect(!source.isLater("X/1/0/X.000", "X/2/0/X.000"));
+    // Two folders of charts, or no number: nothing tells.
+    try testing.expect(!source.isLater("N/X/2/0/X.000", "M/X/1/0/X.000"));
+    try testing.expect(!source.isLater("X/X.000", "X/1/0/X.000"));
+    try testing.expect(!source.isLater("X.000", "X.000"));
+}
+
+test "a folder for each edition: an update of one edition is not in the other" {
+    for ([_]bool{ false, true }) |native| {
+        var f = Fixture.init(native);
+        defer f.deinit();
+        const io = testing.io;
+        const a = f.arena.allocator();
+        var tmp = testing.tmpDir(.{ .iterate = true });
+        defer tmp.cleanup();
+        for ([_][]const u8{ "X/2", "X/3" }) |d| try tmp.dir.createDirPath(io, d);
+        const third = if (native) try tc.s101Base(a, .{ .edition = "3.0" }) else try tc.s57Base(a, .{ .edition = "3" }, true);
+        try tc.write(io, tmp.dir, &.{
+            .{ .name = "X/2/TS5TEST1.000", .data = try f.base(0) },
+            .{ .name = "X/2/TS5TEST1.001", .data = try f.update(1, "2", .adds) },
+            .{ .name = "X/2/TS5TEST1.002", .data = try f.update(2, "2", .adds) },
+            .{ .name = "X/3/TS5TEST1.000", .data = third },
+        });
+        for ([_]usize{ 0, 1 }) |own| {
+            if (own == 1) try tc.write(io, tmp.dir, &.{.{ .name = "X/3/TS5TEST1.001", .data = try f.update(1, "3", .adds) }});
+            for ([_]struct { []const u8, usize }{ .{ "X/2/TS5TEST1.000", 2 }, .{ "X/3/TS5TEST1.000", own } }) |c| {
+                var files = try source.read(io, testing.allocator, tmp.dir, c[0], null);
+                defer files.deinit(testing.allocator);
+                var o = try source.open(testing.allocator, files);
+                defer o.cell.deinit();
+                try testing.expect(o.report.complete());
+                try testing.expectEqual(@as(usize, 0), o.report.unused.len);
+                try testing.expectEqual(c[1], obstructions(o));
+            }
+        }
+    }
+}
+
 test "the report as JSON and as text" {
     var f = Fixture.init(false);
     defer f.deinit();
@@ -362,5 +447,35 @@ test "a cancellation of an earlier edition does not cancel the new one" {
         try testing.expect(!o.report.cancelled);
         try testing.expectEqual(@as(u32, 1), o.report.update);
         try testing.expectEqual(@as(usize, 1), obstructions(o));
+    }
+}
+
+test "a re-issue in a folder beside the base still counts, and a dead link takes nothing away" {
+    for ([_]bool{ false, true }) |native| {
+        var f = Fixture.init(native);
+        defer f.deinit();
+        const io = testing.io;
+        var tmp = testing.tmpDir(.{ .iterate = true });
+        defer tmp.cleanup();
+        for ([_][]const u8{ "X/1/0", "X/1/1", "X/1/2" }) |d| try tmp.dir.createDirPath(io, d);
+        try tc.write(io, tmp.dir, &.{
+            .{ .name = "X/1/0/TS5TEST1.000", .data = try f.base(0) },
+            .{ .name = "X/1/1/TS5TEST1.001", .data = try f.update(1, "2", .adds) },
+            .{ .name = "X/1/2/TS5TEST1.000", .data = try f.base(2) },
+            .{ .name = "X/1/2/TS5TEST1.002", .data = try f.update(2, "2", .adds) },
+        });
+        if (@import("builtin").os.tag != .windows) try tmp.dir.symLink(io, "nowhere", "X/1/7", .{});
+        var files = try source.read(io, testing.allocator, tmp.dir, "X/1/0/TS5TEST1.000", null);
+        defer files.deinit(testing.allocator);
+        var o = try source.open(testing.allocator, files);
+        defer o.cell.deinit();
+        try testing.expect(o.report.complete());
+        try testing.expectEqual(@as(usize, 2), obstructions(o));
+
+        // A base that does not read says nothing about the folder, so it does not count.
+        try tc.write(io, tmp.dir, &.{.{ .name = "X/1/2/TS5TEST1.000", .data = "no chart" }});
+        var fewer = try source.read(io, testing.allocator, tmp.dir, "X/1/0/TS5TEST1.000", null);
+        defer fewer.deinit(testing.allocator);
+        try testing.expectEqual(@as(usize, 1), fewer.updates.len);
     }
 }

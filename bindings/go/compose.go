@@ -37,10 +37,13 @@ type ComposeMeta struct {
 // BORROWING them: every chart must outlive the compositor (Close the compositor
 // first), and while it serves, don't call those charts' own methods from other
 // goroutines. Charts whose archives embed no coverage are skipped; if none
-// carries coverage the open fails with ErrNoCoverage. The ownership partition is
-// handled by the engine — found beside the archives, reused when it matches, and
-// rebuilt when it does not.
-func OpenComposeCharts(charts []*Source) (*ComposeSource, error) {
+// carries coverage the open fails with ErrNoCoverage.
+//
+// For a large set the ownership partition takes seconds to build, so a file can
+// keep it. partitionPath names this file, in a folder of your program: the open
+// reads it, and writes it when it is missing or does not fit the charts. With "",
+// the engine looks for a partition.tpart beside the archives and makes no new file.
+func OpenComposeCharts(charts []*Source, partitionPath string) (*ComposeSource, error) {
 	if len(charts) == 0 {
 		return nil, fmt.Errorf("tile57: OpenComposeCharts needs at least one chart: %w", ErrEmptyInput)
 	}
@@ -55,9 +58,13 @@ func OpenComposeCharts(charts []*Source) (*ComposeSource, error) {
 		}
 		cv[i] = s.ptr
 	}
+	var cpath *C.char
+	if partitionPath != "" {
+		cpath = ar.str(partitionPath)
+	}
 	var ptr *C.tile57_compose
 	var cerr C.tile57_error
-	if st := C.tile57_compose_open(cc, C.size_t(len(charts)), &ptr, &cerr); st != C.TILE57_OK {
+	if st := C.tile57_compose_open(cc, C.size_t(len(charts)), cpath, &ptr, &cerr); st != C.TILE57_OK {
 		// "No coverage-carrying chart" is TILE57_ERR_UNSUPPORTED; surface it as
 		// ErrNoCoverage so a host can branch, keeping the specific message.
 		if st == C.TILE57_ERR_UNSUPPORTED {
@@ -91,7 +98,7 @@ func OpenCompose(paths []string) (*ComposeSource, error) {
 		}
 		charts = append(charts, s)
 	}
-	cs, err := OpenComposeCharts(charts)
+	cs, err := OpenComposeCharts(charts, "")
 	if err != nil {
 		closeAll()
 		return nil, err

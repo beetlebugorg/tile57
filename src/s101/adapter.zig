@@ -530,27 +530,74 @@ fn isDangerCode(code: []const u8) bool {
 /// own copy of the rule (DEPVAL02.lua), which runs only for a danger with no
 /// defaultClearanceDepth. An S-57 chart has no such danger. The copy differs in two
 /// points, and each makes a danger less visible: it takes the deepest depth area below
-/// the danger as its depth, and it gives no depth to a danger that is always dry
-/// (WATLEV 1 or 2), which then has no alert and leaves the display base.
+/// the danger as its depth, and it gives no depth to some dangers (see
+/// `missingClearanceDepth`).
 fn defaultClearanceDepth(code: []const u8, f: s57.Feature, least_depth: ?f64) f64 {
-    const watlev = firstListVal(attrTrim(f, s57.ATTR_WATLEV));
-    const expsou = firstListVal(attrTrim(f, s57.ATTR_EXPSOU));
+    const category = attrTrim(f, if (std.mem.eql(u8, code, "Wreck")) s57.ATTR_CATWRK else s57.ATTR_CATOBS);
+    return carefulDepth(code, .{
+        .water_level = firstListVal(attrTrim(f, s57.ATTR_WATLEV)),
+        .exposition = firstListVal(attrTrim(f, s57.ATTR_EXPSOU)),
+        .category = if (category.len == 0) null else firstListVal(category),
+    }, least_depth);
+}
+
+/// What a chart says about a danger with no depth. The numbers of the values are the
+/// same in S-57 and in S-101.
+const DangerFacts = struct {
+    /// 0 when the chart does not say it, as `exposition`
+    water_level: i64,
+    exposition: i64,
+    category: ?i64,
+};
+
+fn carefulDepth(code: []const u8, facts: DangerFacts, least_depth: ?f64) f64 {
+    const watlev = facts.water_level;
     if (least_depth) |d| {
-        if (watlev == 3 and (expsou == 1 or expsou == 3)) return d;
+        if (watlev == 3 and (facts.exposition == 1 or facts.exposition == 3)) return d;
     }
 
     if (std.mem.eql(u8, code, "Wreck")) {
-        const catwrk = attrTrim(f, s57.ATTR_CATWRK);
-        if (catwrk.len == 0) return if (watlev == 3 or watlev == 5) 0 else -15;
-        if (firstListVal(catwrk) != 1) return -15;
+        const category = facts.category orelse return if (watlev == 3 or watlev == 5) 0 else -15;
+        if (category != 1) return -15;
         // The wreck is not dangerous. In deep water it can rise 66 m from the seabed.
         const over_wreck = (least_depth orelse 0) - 66;
         return @max(20.1, @round(over_wreck * 100) / 100);
     }
 
-    const foul_area = std.mem.eql(u8, code, "Obstruction") and firstListVal(attrTrim(f, s57.ATTR_CATOBS)) == 6;
+    const foul_area = std.mem.eql(u8, code, "Obstruction") and facts.category == 6;
     if (foul_area or watlev == 3) return 0.1;
     return if (watlev == 5) 0 else -15;
+}
+
+/// The careful depth of a danger of a native S-101 chart for which the rules find none,
+/// or null when the chart or the rules have one.
+///
+/// S-101 DCEG 30.1 asks for valueOfSounding or defaultClearanceDepth. For a danger with
+/// neither, WRECKS05.lua looks for a depth only with the water level 3, 4, or 5, and
+/// OBSTRN07.lua also with none. Each other one has no depth, so it gets no isolated
+/// danger symbol and no alert, and it leaves the display base. That would hide a wreck of
+/// which the chart knows least.
+pub fn missingClearanceDepth(code: []const u8, root: CNode) ?f64 {
+    if (!isDangerCode(code)) return null;
+    if (root.simpleValue("valueOfSounding") != null or root.simpleValue("defaultClearanceDepth") != null) return null;
+    const wreck = std.mem.eql(u8, code, "Wreck");
+    if (root.simpleValue("waterLevelEffect")) |level| {
+        switch (firstListVal(level)) {
+            3, 4, 5 => return null,
+            else => {},
+        }
+    } else if (!wreck) return null;
+    const category = root.simpleValue(if (wreck) "categoryOfWreck" else "categoryOfObstruction");
+    // A number such as 1e999 is no depth of the water, and the rules cannot read it.
+    const water: ?f64 = if (std.fmt.parseFloat(f64, root.simpleValue("surroundingDepth") orelse "")) |w|
+        (if (std.math.isFinite(w)) w else null)
+    else |_|
+        null;
+    return carefulDepth(code, .{
+        .water_level = firstListVal(root.simpleValue("waterLevelEffect") orelse ""),
+        .exposition = firstListVal(root.simpleValue("expositionOfSounding") orelse ""),
+        .category = if (category) |c| firstListVal(c) else null,
+    }, water);
 }
 
 // S-101 structure classes whose rule branches on feature.inTheWater (a producer-
@@ -568,7 +615,7 @@ fn listHasStr(list: []const []const u8, want: []const u8) bool {
     return false;
 }
 
-fn fmtFloat(a: std.mem.Allocator, v: f64) ![]const u8 {
+pub fn fmtFloat(a: std.mem.Allocator, v: f64) ![]const u8 {
     return std.fmt.allocPrint(a, "{d}", .{v});
 }
 
@@ -982,6 +1029,19 @@ pub fn virtualAidType(f: s57.Feature) ?[]const u8 {
     return null;
 }
 
+/// True when the new object `f` says that it is a virtual AIS aid: in its class name or
+/// its note, or with the text "V-AIS" of its drawing. S-65 §12.14.1.1. Its type can be
+/// unknown (see `virtualAidType`). Each other new object has no class of S-101.
+fn isVirtualAid(f: s57.Feature) bool {
+    for ([_]u16{ ATTR_CLSNAM, s57.ATTR_INFORM, ATTR_SYMINS }) |code| {
+        const text = attrTrim(f, code);
+        for ([_][]const u8{ "virtual", "v-ais" }) |word| {
+            if (std.ascii.findIgnoreCase(text, word) != null) return true;
+        }
+    }
+    return false;
+}
+
 /// True when the anchorage or anchor berth `f` is a mooring area for small craft
 /// (CATACH 8). S-101 has the class MooringArea for it, and no value 8 in
 /// categoryOfAnchorage. S-65 §9.2.1 and §9.2.2.
@@ -1052,6 +1112,9 @@ pub fn resolveClass(f: s57.Feature) ?[]const u8 {
         s57.OBJL_LIGHTS => return resolveLightClass(f),
         s57.OBJL_ADMARE => if (catalogue.hasFeature("AdministrationArea")) return "AdministrationArea",
         s57.OBJL_MORFAC => if (resolveMooringClass(f)) |code| return code,
+        // Any object that S-57 has no class for. The class table has the virtual aid for
+        // it, and a mariner would look for that one on the AIS.
+        OBJL_NEWOBJ => if (f.prim == 1 and !isVirtualAid(f)) return null,
         s57.OBJL_TSELNE, s57.OBJL_TSEZNE => if (catalogue.hasFeature("SeparationZoneOrLine")) return "SeparationZoneOrLine",
 
         // One S-57 class, two S-101 classes: a value of the category gives the
@@ -2178,7 +2241,7 @@ test "a virtual AIS aid has the type of its class name, and not its note" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    const cases = [_]struct { name: []const u8, drawing: []const u8 = "", type: ?[]const u8 }{
+    const cases = [_]struct { name: []const u8, drawing: []const u8 = "", type: ?[]const u8, virtual: bool = true }{
         .{ .name = "Virtual AtoN, North Cardinal", .type = "1" },
         .{ .name = "Virtual AtoN, East Cardinal", .type = "2" },
         .{ .name = "Virtual AtoN, South Cardinal", .type = "3" },
@@ -2195,8 +2258,10 @@ test "a virtual AIS aid has the type of its class name, and not its note" {
         .{ .name = "Virtual AtoN, Wreck Marking", .type = "12" },
         .{ .name = " virtual aton,WRECK MARKING ", .type = "12" },
         .{ .name = "Virtual AtoN, Lighthouse", .type = null },
-        .{ .name = "North Cardinal", .type = null },
-        .{ .name = "", .type = null },
+        .{ .name = "North Cardinal", .drawing = "SY(BRTHNO01);TX('V-AIS',3,2,2,'15110',2,0,CHMGD,11)", .type = null },
+        .{ .name = "North Cardinal", .type = null, .virtual = false },
+        .{ .name = "", .type = null, .virtual = false },
+        .{ .name = "Wave buoy", .drawing = "SY(BOYSPP11)", .type = null, .virtual = false },
     };
     const node_ref = [_]s57.SpatialRef{.{ .name = .{ .rcnm = s57.RCNM_VI, .rcid = 1 }, .ornt = 255 }};
     for (cases) |c| {
@@ -2214,7 +2279,8 @@ test "a virtual AIS aid has the type of its class name, and not its note" {
         defer cell.arena.deinit();
         try cell.nodes.put((@as(u64, s57.RCNM_VI) << 32) | 1, s57.LonLat.init(-76.5, 39.0));
         const adapted = try adaptCell(a, &cell);
-        try std.testing.expectEqual(@as(usize, 1), adapted.len);
+        try std.testing.expectEqual(@as(usize, if (c.virtual) 1 else 0), adapted.len);
+        if (!c.virtual) continue;
         try std.testing.expectEqualStrings("VirtualAISAidToNavigation", adapted[0].code);
         const got = adapted[0].root.simpleValue("virtualAISAidToNavigationType");
         if (c.type) |want| try std.testing.expectEqualStrings(want, got orelse return error.NoType) else try std.testing.expectEqual(null, got);

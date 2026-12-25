@@ -27,6 +27,9 @@ pub const PdfCanvas = struct {
     /// Pattern cells used by fillPattern, deduped by pointer; each becomes an
     /// RGB image XObject (+ gray SMask) named /P0, /P1, …
     images: std.ArrayList(*const cv.Pattern) = .empty,
+    /// The opacities below 255 of the document. Each becomes a graphics state
+    /// named /A0 to /A254.
+    opacities: std.StaticBitSet(255) = .empty,
     /// The raw TrueType to embed for REAL text objects (selectable/searchable).
     /// null falls back to glyph-outline fills (visually identical, not text).
     font_data: ?[]const u8 = null,
@@ -76,7 +79,13 @@ pub const PdfCanvas = struct {
         }
     }
 
+    /// Sets the color and the opacity of the next op. Give the same color to
+    /// `endColor` after the op.
     fn setColor(self: *PdfCanvas, color: cv.Color, stroke: bool) !void {
+        if (color.a < 255) {
+            self.opacities.set(color.a);
+            try self.content.print(self.a, "q\n/A{d} gs\n", .{color.a});
+        }
         const r = @as(f32, @floatFromInt(color.r)) / 255.0;
         const g = @as(f32, @floatFromInt(color.g)) / 255.0;
         const b = @as(f32, @floatFromInt(color.b)) / 255.0;
@@ -86,8 +95,11 @@ pub const PdfCanvas = struct {
         try self.content.appendSlice(self.a, " ");
         try self.num(b);
         try self.content.appendSlice(self.a, if (stroke) " RG\n" else " rg\n");
-        // Alpha below 255 uses an ExtGState; charts paint opaque, and the few
-        // translucent ops degrade to opaque in print (acceptable v1).
+    }
+
+    /// Ends the opacity that `setColor` set, so that the next op is opaque.
+    fn endColor(self: *PdfCanvas, color: cv.Color) !void {
+        if (color.a < 255) try self.content.appendSlice(self.a, "Q\n");
     }
 
     // ---- Canvas impl --------------------------------------------------------
@@ -98,6 +110,7 @@ pub const PdfCanvas = struct {
         try self.setColor(color, false);
         try self.emitPathGeometry(rings, true);
         try self.content.appendSlice(self.a, if (rule == .even_odd) "f*\n" else "f\n");
+        try self.endColor(color);
     }
 
     fn strokePathImpl(ctx: *anyopaque, lines: []const []const cv.Point, width_px: f32, dash: ?[2]f32, color: cv.Color) cv.Error!void {
@@ -117,6 +130,7 @@ pub const PdfCanvas = struct {
         }
         try self.emitPathGeometry(lines, false);
         try self.content.appendSlice(self.a, "S\n");
+        try self.endColor(color);
     }
 
     fn fillPatternImpl(ctx: *anyopaque, rings: []const []const cv.Point, pattern: *const cv.Pattern) cv.Error!void {
@@ -213,9 +227,11 @@ pub const PdfCanvas = struct {
             try self.num(run.halo_w * 2);
             try self.content.appendSlice(self.a, " w\n1 J\n1 j\n[] 0 d\n");
             try self.emitTextBlock(run, 1); // stroke-only pass = the halo
+            try self.endColor(hc);
         }
         try self.setColor(run.color, false);
         try self.emitTextBlock(run, 0); // fill pass
+        try self.endColor(run.color);
     }
 
     // ---- document assembly ----------------------------------------------------
@@ -266,10 +282,22 @@ pub const PdfCanvas = struct {
         for (pages.items, 0..) |page, k| {
             // 3+2k: Page
             try offsets.append(self.a, doc.items.len);
-            try doc.print(out, "{d} 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {d} {d}] /Contents {d} 0 R /Resources << /XObject <<", .{ 3 + 2 * k, self.w, self.h, 4 + 2 * k });
+            try doc.print(out, "{d} 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {d} {d}] /Contents {d} 0 R", .{ 3 + 2 * k, self.w, self.h, 4 + 2 * k });
+            // Without the group a reader can mix the colors in the space of its printer.
+            if (self.opacities.count() > 0) try doc.appendSlice(out, " /Group << /S /Transparency /CS /DeviceRGB >>");
+            try doc.appendSlice(out, " /Resources << /XObject <<");
             for (0..n_imgs) |i| try doc.print(out, " /P{d} {d} 0 R", .{ i, img0 + 2 * i });
             try doc.appendSlice(out, " >>");
             if (has_font) try doc.print(out, " /Font << /F1 {d} 0 R >>", .{font_obj});
+            if (self.opacities.count() > 0) {
+                try doc.appendSlice(out, " /ExtGState <<");
+                var it = self.opacities.iterator(.{});
+                while (it.next()) |alpha| {
+                    const part = @as(f32, @floatFromInt(alpha)) / 255.0;
+                    try doc.print(out, " /A{d} << /ca {d:.4} /CA {d:.4} >>", .{ alpha, part, part });
+                }
+                try doc.appendSlice(out, " >>");
+            }
             try doc.appendSlice(out, " >> >>\nendobj\n");
             // 4+2k: Contents — the global y-flip, then the recorded ops.
             try offsets.append(self.a, doc.items.len);
@@ -379,6 +407,28 @@ test "PdfCanvas: valid skeleton, paths + strokes + pattern, deterministic" {
     try std.testing.expect(std.mem.indexOf(u8, doc, "%%EOF\n") != null);
     // Gate 6: two runs byte-identical.
     try std.testing.expectEqualSlices(u8, docs[0], docs[1]);
+}
+
+test "PdfCanvas: a see-through fill has its opacity, and the next fill is opaque" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const ring = [_]cv.Point{ .{ .x = 10, .y = 10 }, .{ .x = 90, .y = 10 }, .{ .x = 90, .y = 60 } };
+    const rings = [_][]const cv.Point{&ring};
+    var pdf = PdfCanvas.init(a, 100, 100);
+    try pdf.asCanvas().fillPath(&rings, .{ .r = 255, .g = 0, .b = 0, .a = 63 }, .nonzero);
+    try pdf.asCanvas().fillPath(&rings, .{ .r = 0, .g = 0, .b = 0 }, .nonzero);
+    const doc = try pdf.finish(a);
+    try std.testing.expect(std.mem.indexOf(u8, doc, "/ExtGState << /A63 << /ca 0.2471 /CA 0.2471 >> >>") != null);
+    try std.testing.expect(std.mem.indexOf(u8, doc, "q\n/A63 gs\n1.00 0.00 0.00 rg\n") != null);
+    try std.testing.expect(std.mem.indexOf(u8, doc, "f\nQ\n0.00 0.00 0.00 rg\n") != null);
+
+    // A document with no such fill needs no graphics state.
+    var solid = PdfCanvas.init(a, 100, 100);
+    try solid.asCanvas().fillPath(&rings, .{ .r = 0, .g = 0, .b = 0 }, .nonzero);
+    const plain = try solid.finish(a);
+    try std.testing.expect(std.mem.indexOf(u8, plain, "/ExtGState") == null);
+    try std.testing.expect(std.mem.indexOf(u8, plain, "/Group") == null);
 }
 
 test "PdfCanvas: newPage gives one page object per page, deterministic" {

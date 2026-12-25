@@ -1,5 +1,5 @@
 // C glue for the S-101 sprite/pattern atlas: nanosvg (parse + AA rasterize) and
-// stb_image_write (PNG encode), behind a tiny C ABI the Zig side calls. The Zig
+// the PNG encoder of png.c, behind a tiny C ABI the Zig side calls. The Zig
 // side does the CSS flatten / viewBox normalization (sprite.zig) and hands us a
 // self-contained, viewBox-"0 0 W H" SVG; we only rasterize + PNG-encode.
 //
@@ -18,8 +18,6 @@
 #include "nanosvg.h"
 #define NANOSVGRAST_IMPLEMENTATION
 #include "nanosvgrast.h"
-#define STB_IMAGE_WRITE_IMPLEMENTATION
-#include "stb_image_write.h"
 #define STB_TRUETYPE_IMPLEMENTATION
 #include "stb_truetype.h"
 
@@ -122,43 +120,17 @@ unsigned char *tg_svg_rasterize(char *svg, float scale, int *out_w, int *out_h) 
     return dst;
 }
 
-struct png_buf { unsigned char *data; size_t len; size_t cap; int failed; };
-
-/* stb calls this callback and has no way to learn of a failure. On a failure
- * the callback keeps the old buffer, sets `failed`, and ignores later data.
- * tg_png_encode then frees the buffer and returns NULL. */
-static void png_cb(void *ctx, void *data, int size) {
-    struct png_buf *b = (struct png_buf *)ctx;
-    if (b->failed) return;
-    if (size < 0) { b->failed = 1; return; }
-    size_t n = (size_t)size;
-    if (n > SIZE_MAX - b->len) { b->failed = 1; return; }
-    size_t need = b->len + n;
-    if (need > b->cap) {
-        size_t nc = b->cap <= SIZE_MAX / 2 ? b->cap * 2 : SIZE_MAX;
-        if (nc < need) nc = need;
-        unsigned char *p = (unsigned char *)realloc(b->data, nc);
-        if (!p) { b->failed = 1; return; }
-        b->data = p;
-        b->cap = nc;
-    }
-    if (n) memcpy(b->data + b->len, data, n);
-    b->len = need;
-}
-
 // Encode straight-alpha RGBA8 (w*h*4) as a PNG. Returns malloc'd bytes and sets
-// *out_len; NULL on error. Free with tg_svg_free.
+// *out_len; NULL on error. Free with tg_svg_free. The encoder is in png.c.
+unsigned char *tg_png_write(const unsigned char *rgba, int w, int h, size_t *out_len);
 unsigned char *tg_png_encode(const unsigned char *rgba, int w, int h, int *out_len) {
     *out_len = 0;
-    size_t bytes;
-    if (!rgba || !tg_image_bytes(w, h, &bytes)) return NULL;
-    struct png_buf b = {NULL, 0, 0, 0};
-    if (!stbi_write_png_to_func(png_cb, &b, w, h, 4, rgba, w * 4) || b.failed || b.len > INT_MAX) {
-        free(b.data);
-        return NULL;
-    }
-    *out_len = (int)b.len;
-    return b.data;
+    size_t bytes, len = 0;
+    if (!rgba || !tg_image_bytes(w, h, &bytes) || bytes > INT_MAX - (size_t)h) return NULL;
+    unsigned char *png = tg_png_write(rgba, w, h, &len);
+    if (png && len > INT_MAX) { free(png); png = NULL; }
+    if (png) *out_len = (int)len;
+    return png;
 }
 
 // Parse a flattened SVG (viewBox-normalized, like tg_svg_rasterize's input) and

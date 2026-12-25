@@ -17,7 +17,8 @@
 //!   $c png -at {LON LAT} -zoom Z -size {W H} ?-mariner DICT?
 //!   $c ppm -at {LON LAT} -zoom Z -size {W H} ?-mariner DICT?
 //!                                    ;# the same picture as raw pixels
-//!   $c query -at {LON LAT} ?-zoom Z? ;# pick records: {class C attrs DICT}
+//!   $c query -at {LON LAT} ?-zoom Z? ?-mariner DICT?
+//!                                   ;# pick records: {class C attrs DICT}
 //!   $c close
 //!
 //! A chart from an S-57 cell also has the methods of its features:
@@ -327,8 +328,11 @@ fn cmdMariner(it: *Interp, argv: []const Value, _: ?*Cmd) Error!Value {
 
 /// The real path of `path`, when the program allows a read of it.
 fn readablePath(it: *Interp, b: *Binding, path: []const u8) Error![]const u8 {
-    const real = std.Io.Dir.cwd().realPathFileAlloc(b.opts.io, path, it.alloc()) catch
-        return it.failCode("TILE57 OPEN", "cannot open \"{s}\"", .{path});
+    // In a program with the files of the host, `cd` moves the folder of the
+    // interpreter, and not that of the process.
+    const full = if (it.fs.host) (try ztcl.fsroot.normal(it, path)) orelse path else path;
+    const real = std.Io.Dir.cwd().realPathFileAlloc(b.opts.io, full, it.alloc()) catch |e|
+        return it.failCode("TILE57 OPEN", "cannot open \"{s}\": {s}", .{ path, tile57.errorText(e) });
     if (b.opts.read) |ok| if (!ok(b.opts.read_ctx, real)) return it.failCode("TILE57 DENIED", "the program does not allow a read of \"{s}\"", .{path});
     return real;
 }
@@ -623,14 +627,16 @@ fn cmdChart(it: *Interp, argv: []const Value, _: ?*Cmd) Error!Value {
         return bytesVal(it, png);
     }
     if (std.mem.eql(u8, op, "query")) {
-        if (argv.len != 6) return it.wrongArgs("tile57::_chart query id lon lat zoom");
+        if (argv.len != 6 and argv.len != 7) return it.wrongArgs("tile57::_chart query id lon lat zoom ?mariner?");
+        var settings: Mariner = .{};
+        if (argv.len == 7) try applyDict(it, Mariner, &settings, argv[6]);
         const lon = try it.real(argv[3]);
         const lat = try it.real(argv[4]);
         const zoom = try it.real(argv[5]);
         const c = try renderChart(it, h);
         var acc = QueryAcc{ .it = it };
         const cb = tile57.render.query.QueryCb{ .ctx = &acc, .feature = QueryAcc.feature };
-        c.queryPoint(lon, lat, zoom, &cb) catch |e| return it.failCode("TILE57 RENDER", "the query failed: {s}", .{@errorName(e)});
+        c.queryPoint(lon, lat, zoom, if (argv.len == 7) &settings else null, &cb) catch |e| return it.failCode("TILE57 RENDER", "the query failed: {s}", .{@errorName(e)});
         if (acc.failed) return error.OutOfMemory;
         return listVal(it, acc.items.items);
     }
@@ -724,7 +730,11 @@ fn cmdChart(it: *Interp, argv: []const Value, _: ?*Cmd) Error!Value {
             .view = .{ .streams = streams, .safety_contour = h.ctx.safety_contour },
         }) catch |e|
             return it.failCode("TILE57 RENDER", "the query failed: {s}", .{@errorName(e)});
-        if (op[0] == 'd') return display.items(it, cell, streams, hits, h.ctx, official);
+        if (op[0] == 'd') {
+            // The tiles of a map with the generated style have 512 px.
+            const scale = tile57.render.resolve.Scale.at(if (map) zoom + 1 else zoom, lat);
+            return display.items(it, cell, streams, hits, h.ctx, official, if (h.ctx.ignore_scale_minimum) null else scale);
+        }
         var items = std.ArrayList(Value).empty;
         for (hits) |hit| {
             const fi = hit.feature orelse continue;
@@ -770,6 +780,19 @@ test "a cell: info, features, a feature, and its portrayal" {
     try std.testing.expect((try evalOk(&it, "dict get [$c feature 0] class")).len > 0);
     _ = try evalOk(&it, "$c portray -feature 0");
     _ = try evalOk(&it, "$c close");
+}
+
+test "a path counts from the folder of cd" {
+    var it: Interp = undefined;
+    try it.init(std.testing.allocator);
+    defer it.deinit();
+    try it.allow(ztcl.interp.Capability.parse("file").?);
+    try ztcl.fsroot.setHost(&it);
+    try register(&it, .{ .io = std.testing.io, .gpa = std.testing.allocator });
+    defer unregister(&it);
+    _ = try evalOk(&it, "cd [file dirname " ++ SAMPLE ++ "]");
+    try std.testing.expectEqualStrings("US5MD1MC", try evalOk(&it, "dict get [lindex [tile57::enc charts US5MD1MC.000] 0] name"));
+    try std.testing.expectEqualStrings("1", try evalOk(&it, "catch {tile57::enc charts " ++ SAMPLE ++ "}"));
 }
 
 test "a picture is PNG bytes" {
@@ -1198,10 +1221,12 @@ fn cmdCompose(it: *Interp, argv: []const Value, _: ?*Cmd) Error!Value {
         return bytesVal(it, png);
     }
     if (std.mem.eql(u8, op, "query")) {
-        if (argv.len != 6) return it.wrongArgs("tile57::_compose query id lon lat zoom");
+        if (argv.len != 6 and argv.len != 7) return it.wrongArgs("tile57::_compose query id lon lat zoom ?mariner?");
+        var settings: Mariner = .{};
+        if (argv.len == 7) try applyDict(it, Mariner, &settings, argv[6]);
         var acc = QueryAcc{ .it = it };
         const cb = tile57.render.query.QueryCb{ .ctx = &acc, .feature = QueryAcc.feature };
-        tile57.compose.queryPoint(h.src, try it.real(argv[3]), try it.real(argv[4]), try it.real(argv[5]), &cb) catch |e|
+        tile57.compose.queryPoint(h.src, try it.real(argv[3]), try it.real(argv[4]), try it.real(argv[5]), if (argv.len == 7) &settings else null, &cb) catch |e|
             return it.failCode("TILE57 RENDER", "the query failed: {s}", .{@errorName(e)});
         if (acc.failed) return error.OutOfMemory;
         return listVal(it, acc.items.items);

@@ -646,7 +646,7 @@ pub const CellFiles = source.Files;
 /// after. The zip reads and the on-disk reads share it.
 pub const MAX_CELL_BYTES: u64 = source.max_file_bytes;
 
-/// `source.read` out of a zip: the base entry plus the updates beside it, each
+/// `source.read` out of a zip: the base entry plus its updates, each
 /// inflated on its own. Nothing is written to disk and nothing larger than one
 /// cell is held.
 pub fn readCellFromZip(io: std.Io, arc: *const zipsrc.Archive, idx: usize) !CellFiles {
@@ -655,7 +655,9 @@ pub fn readCellFromZip(io: std.Io, arc: *const zipsrc.Archive, idx: usize) !Cell
     const name = try gpa.dupe(u8, std.fs.path.basename(arc.entries[idx].name));
     errdefer gpa.free(name);
 
-    const up_idx = try arc.updatesFor(gpa, idx);
+    const files = try filesInZip(io, arc, idx, base);
+    defer gpa.free(files);
+    const up_idx = try arc.updatesFor(gpa, idx, files);
     defer gpa.free(up_idx);
     const updates = try gpa.alloc(source.Update, up_idx.len);
     var n: usize = 0;
@@ -684,6 +686,31 @@ pub fn readCellFromZip(io: std.Io, arc: *const zipsrc.Archive, idx: usize) !Cell
     return .{ .name = name, .base = base, .updates = updates, .looked = source.fileNumber(name) == 0 };
 }
 
+/// The twin of `source.folders` for a zip: the entries in the folders of a chart,
+/// with none from a folder that has a base of another edition. Free with `gpa`.
+fn filesInZip(io: std.Io, arc: *const zipsrc.Archive, idx: usize, base: []const u8) ![]usize {
+    const path = std.fs.path;
+    const files = try arc.filesOf(gpa, idx);
+    errdefer gpa.free(files);
+    const name = path.basename(arc.entries[idx].name);
+    var others: std.StringHashMapUnmanaged(void) = .empty; // the folders to leave out
+    defer others.deinit(gpa);
+    for (files) |k| {
+        const at = arc.entries[k].name;
+        if (k == idx or !std.mem.eql(u8, path.basename(at), name)) continue;
+        const bytes = arc.readAlloc(gpa, io, k, MAX_CELL_BYTES) catch "";
+        defer gpa.free(bytes);
+        if (!source.sameEdition(base, bytes)) try others.put(gpa, path.dirname(at) orelse "", {});
+    }
+    var n: usize = 0;
+    for (files) |k| {
+        if (others.contains(path.dirname(arc.entries[k].name) orelse "")) continue;
+        files[n] = k;
+        n += 1;
+    }
+    return gpa.realloc(files, n);
+}
+
 /// The directory to write a chart's referenced files into, or null when the
 /// caller did not give this chart a directory of its own.
 ///
@@ -710,14 +737,38 @@ fn writeAuxFromZip(io: std.Io, arc: *const zipsrc.Archive, idx: usize, out_path:
     defer arena.deinit();
     const a = arena.allocator();
     var files = std.ArrayList(auxfiles.File).empty;
-    for (arc.siblingsOf(idx)) |si| {
+    const base = arc.readAlloc(a, io, idx, MAX_CELL_BYTES) catch return;
+    const at = filesInZip(io, arc, idx, base) catch return;
+    defer gpa.free(at);
+    for (at) |si| {
         const name = arc.entries[si].name;
         if (!auxfiles.isContent(name) or !(names.has(a, name) catch continue)) continue;
         const bytes = arc.readAlloc(a, io, si, auxfiles.max_file_bytes) catch continue;
-        files.append(a, .{ .owner = stem, .name = name, .bytes = bytes }) catch continue;
+        putAux(a, &files, .{ .owner = stem, .name = name, .bytes = bytes }) catch continue;
     }
+    noteMissing(a, stem, names, files.items);
     _ = auxfiles.writeDir(io, a, dst, files.items) catch |err|
         std.debug.print("AUX LOST {s}: write FAILED ({s})\n", .{ dst, @errorName(err) });
+}
+
+/// Names the texts and pictures that the chart names and that are not beside it. A
+/// host then has no text for the caution that points at one.
+fn noteMissing(a: std.mem.Allocator, chart: []const u8, names: *const auxfiles.Names, files: []const auxfiles.File) void {
+    const line = (names.missing(a, files) catch return) orelse return;
+    note("FILES MISSING {s}: {s}\n", .{ chart, line });
+}
+
+/// Adds a file. The text that comes with a later update takes the place of the one
+/// before it.
+fn putAux(a: std.mem.Allocator, files: *std.ArrayList(auxfiles.File), file: auxfiles.File) !void {
+    const name = std.fs.path.basename(file.name);
+    for (files.items) |*f| {
+        if (std.mem.eql(u8, std.fs.path.basename(f.name), name)) {
+            f.* = file;
+            return;
+        }
+    }
+    try files.append(a, file);
 }
 
 /// The same, for a cell read from a directory. The directory can be any folder
@@ -729,20 +780,21 @@ fn writeAuxFromDir(io: std.Io, cell_path: []const u8, out_path: []const u8, name
     var arena = std.heap.ArenaAllocator.init(gpa);
     defer arena.deinit();
     const a = arena.allocator();
-    const src_dir = std.fs.path.dirname(cell_path) orelse ".";
-    var dir = std.Io.Dir.cwd().openDir(io, src_dir, .{ .iterate = true }) catch return;
-    defer dir.close(io);
-
     var files = std.ArrayList(auxfiles.File).empty;
-    var it = dir.iterate();
-    while (it.next(io) catch null) |ent| {
-        if (ent.kind != .file or !auxfiles.isContent(ent.name) or !(names.has(a, ent.name) catch continue)) continue;
-        // The iterator reuses its name buffer, so both the name and the bytes
-        // must be copied before the next step.
-        const name = a.dupe(u8, ent.name) catch continue;
-        const bytes = dir.readFileAlloc(io, name, a, .limited(auxfiles.max_file_bytes)) catch continue;
-        files.append(a, .{ .owner = stem, .name = name, .bytes = bytes }) catch continue;
+    for (source.folders(io, a, std.Io.Dir.cwd(), cell_path) catch return) |at| {
+        var dir = std.Io.Dir.cwd().openDir(io, if (at.len > 0) at else ".", .{ .iterate = true }) catch continue;
+        defer dir.close(io);
+        var it = dir.iterate();
+        while (it.next(io) catch null) |ent| {
+            if (ent.kind != .file or !auxfiles.isContent(ent.name) or !(names.has(a, ent.name) catch continue)) continue;
+            // The iterator reuses its name buffer, so both the name and the bytes
+            // must be copied before the next step.
+            const name = a.dupe(u8, ent.name) catch continue;
+            const bytes = dir.readFileAlloc(io, name, a, .limited(auxfiles.max_file_bytes)) catch continue;
+            putAux(a, &files, .{ .owner = stem, .name = name, .bytes = bytes }) catch continue;
+        }
     }
+    noteMissing(a, stem, names, files.items);
     _ = auxfiles.writeDir(io, a, dst, files.items) catch |err|
         std.debug.print("AUX LOST {s}: write FAILED ({s})\n", .{ dst, @errorName(err) });
 }
@@ -1112,33 +1164,46 @@ fn bakeToFiles(io: std.Io, zip: ?*const zipsrc.Archive, in_paths: []const []cons
 /// the set publishes for it.
 ///
 /// S-57 Part 3 puts CATALOG.031 at the exchange set's root, with the cells
-/// either beside it or one directory below, so a cell's own directory and its
-/// parent are the two places to look. Each catalogue found is parsed once,
+/// beside it or in folders below: ENC_ROOT/CHART, or ENC_ROOT/OFFICE/CHART/EDITION/
+/// UPDATE. So a cell's own directory and the four above it are the places to look, and
+/// the nearest catalogue counts. Each catalogue found is parsed once,
 /// however many cells it covers. An empty result means the set published no
 /// catalogue, which S-57 allows, and the bake proceeds unchecked as before.
 fn catalogCrcsFor(io: std.Io, in_paths: []const []const u8) source.Crcs {
     var out: std.StringHashMapUnmanaged(u32) = .empty;
-    var seen: std.StringHashMapUnmanaged(void) = .empty;
-    defer seen.deinit(gpa);
+    var roots: std.StringArrayHashMapUnmanaged(void) = .empty;
+    defer roots.deinit(gpa);
 
     for (in_paths) |p| {
-        const d1 = std.fs.path.dirname(p) orelse continue;
-        const roots = [_][]const u8{ d1, std.fs.path.dirname(d1) orelse d1 };
-        for (roots) |root| {
-            if (seen.contains(root)) continue;
-            seen.put(gpa, root, {}) catch continue;
-            const cat = std.fs.path.join(gpa, &.{ root, "CATALOG.031" }) catch continue;
-            defer gpa.free(cat);
-            const bytes = std.Io.Dir.cwd().readFileAlloc(io, cat, gpa, .limited(MAX_CELL_BYTES)) catch continue;
-            defer gpa.free(bytes);
-            var carena = std.heap.ArenaAllocator.init(gpa);
-            defer carena.deinit();
-            const entries = s57.parseCatalog(carena.allocator(), bytes) orelse continue;
-            for (entries) |e| {
-                const want = s57.catalogCrc(e.crcs) orelse continue;
-                const key = std.fs.path.join(gpa, &.{ root, e.path }) catch continue;
-                out.put(gpa, key, want) catch gpa.free(key);
-            }
+        var next = std.fs.path.dirname(p);
+        for (0..5) |_| {
+            const root = next orelse break;
+            next = std.fs.path.dirname(root);
+            roots.put(gpa, root, {}) catch continue;
+        }
+    }
+    // The longest path first: of two catalogues above a chart, that is the nearest.
+    std.mem.sort([]const u8, roots.keys(), {}, struct {
+        fn lt(_: void, x: []const u8, y: []const u8) bool {
+            return x.len > y.len;
+        }
+    }.lt);
+    for (roots.keys()) |root| {
+        const cat = std.fs.path.join(gpa, &.{ root, "CATALOG.031" }) catch continue;
+        defer gpa.free(cat);
+        const bytes = std.Io.Dir.cwd().readFileAlloc(io, cat, gpa, .limited(MAX_CELL_BYTES)) catch continue;
+        defer gpa.free(bytes);
+        var carena = std.heap.ArenaAllocator.init(gpa);
+        defer carena.deinit();
+        const entries = s57.parseCatalog(carena.allocator(), bytes) orelse continue;
+        for (entries) |e| {
+            const want = s57.catalogCrc(e.crcs) orelse continue;
+            const key = std.fs.path.join(gpa, &.{ root, e.path }) catch continue;
+            const slot = out.getOrPut(gpa, key) catch {
+                gpa.free(key);
+                continue;
+            };
+            if (slot.found_existing) gpa.free(key) else slot.value_ptr.* = want;
         }
     }
     return out;
@@ -1150,7 +1215,7 @@ fn freeCrcMap(m: *std.StringHashMapUnmanaged(u32)) void {
     m.deinit(gpa);
 }
 
-/// True when the cell at `path` and every update beside it match the CRC the
+/// True when the cell at `path` and each of its updates match the CRC the
 /// catalogue gives. A file the catalogue gives no CRC for passes, the case
 /// S-57 lets a producer leave out.
 ///
@@ -1179,19 +1244,17 @@ fn catalogVerified(io: std.Io, path: []const u8, crcs: *const std.StringHashMapU
 
     if (!check(io, path, crcs)) return false;
     if (!std.mem.endsWith(u8, path, ".000")) return true;
-    const dir_path = std.fs.path.dirname(path) orelse ".";
-    var dir = std.Io.Dir.cwd().openDir(io, dir_path, .{ .iterate = true }) catch return true;
-    defer dir.close(io);
-    const bn = std.fs.path.basename(path);
-    var it = dir.iterate();
-    while (it.next(io) catch null) |ent| {
-        if (ent.name.len != bn.len or !std.mem.startsWith(u8, ent.name, bn[0 .. bn.len - 4])) continue;
-        if ((source.fileNumber(ent.name) orelse 0) == 0) continue;
-        const upn = std.fmt.allocPrint(gpa, "{s}{s}", .{ path[0 .. path.len - bn.len], ent.name }) catch return true;
-        defer gpa.free(upn);
-        if (!check(io, upn, crcs)) return false;
-    }
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    defer arena.deinit();
+    const updates = source.updateFiles(io, arena.allocator(), std.Io.Dir.cwd(), path) catch return true;
+    for (updates) |u| if (!check(io, u.path, crcs)) return false;
     return true;
+}
+
+/// Names each update that no chart of `paths` gets.
+pub fn noteWithoutBase(a: std.mem.Allocator, paths: []const []const u8) void {
+    for (source.withoutBase(a, paths) catch return) |p|
+        note("UPDATE NOT USED {s}: the base chart (.000) is not in its folder\n", .{p});
 }
 
 pub fn bakeTree(io: std.Io, in_dir: []const u8, out_dir: []const u8, rules_dir: ?[]const u8, workers: usize, progress: BakeProgress, progress_ctx: ?*anyopaque, label: BakeLabel) !usize {
@@ -1205,25 +1268,18 @@ pub fn bakeTree(io: std.Io, in_dir: []const u8, out_dir: []const u8, rules_dir: 
     var dir = try std.Io.Dir.cwd().openDir(io, in_dir, .{ .iterate = true });
     defer dir.close(io);
 
-    // The cells, and the newest update beside each. The numbers can start above
-    // .001 and can have a gap, so the walk takes each update that is there: a
-    // chart with a new update of any number is older than its input.
     var cells = std.ArrayList([]const u8).empty;
-    var newest_update = std.StringHashMapUnmanaged(i96).empty; // by path, no extension
+    var files = std.ArrayList([]const u8).empty; // the cells and the updates
     var walker = try dir.walk(a);
     defer walker.deinit();
     while (walker.next(io) catch null) |entry| {
         if (entry.kind != .file) continue;
         const n = source.fileNumber(entry.path) orelse continue;
         const path = try a.dupe(u8, entry.path);
-        if (n == 0) {
-            try cells.append(a, path);
-            continue;
-        }
-        const st = dir.statFile(io, path, .{}) catch continue;
-        const slot = try newest_update.getOrPutValue(a, path[0 .. path.len - ".000".len], st.mtime.nanoseconds);
-        slot.value_ptr.* = @max(slot.value_ptr.*, st.mtime.nanoseconds);
+        try files.append(a, path);
+        if (n == 0) try cells.append(a, path);
     }
+    noteWithoutBase(a, files.items);
     for (cells.items) |cell| {
         const in_path = std.fs.path.join(a, &.{ in_dir, cell }) catch continue;
         // Mirror the relative path, swapping .000 -> .pmtiles.
@@ -1234,8 +1290,8 @@ pub fn bakeTree(io: std.Io, in_dir: []const u8, out_dir: []const u8, rules_dir: 
         // its whole input — the .000 AND each of its updates — so re-baking a provider (adding a
         // district, or dropping in a new update) only re-bakes what actually changed.
         if (fileModNs(io, out_path)) |out_ns| {
-            if (fileModNs(io, in_path)) |in_ns| {
-                if (out_ns >= @max(in_ns, newest_update.get(rel_noext) orelse in_ns)) continue;
+            if (newestNs(io, a, in_path)) |in_ns| {
+                if (out_ns >= in_ns) continue;
             }
         }
         if (std.fs.path.dirname(out_path)) |d| std.Io.Dir.cwd().createDirPath(io, d) catch {};
@@ -1274,9 +1330,12 @@ pub fn bakeZip(io: std.Io, zip_path: []const u8, out_dir: []const u8, rules_dir:
     defer arc.deinit();
 
     var names = std.ArrayList([]const u8).empty;
+    var files = std.ArrayList([]const u8).empty;
     for (arc.entries) |e| {
         if (std.mem.endsWith(u8, e.name, ".000")) names.append(a, e.name) catch continue;
+        if (source.fileNumber(e.name) != null) try files.append(a, e.name);
     }
+    noteWithoutBase(a, files.items);
     if (names.items.len == 0) return 0;
 
     // Say the count the moment it is known, before the pass below decides what
@@ -1313,7 +1372,7 @@ pub fn bakeZip(io: std.Io, zip_path: []const u8, out_dir: []const u8, rules_dir:
         // goes, the mariner stops it to sail — and without this every resume
         // starts from the first cell again and never finishes.
         if (fileModNs(io, out_path)) |out_ns| {
-            if (fileModNs(io, zip_path)) |zip_ns| {
+            if (inputNs(io, zip_path)) |zip_ns| {
                 if (out_ns >= zip_ns) continue;
             }
         }
@@ -1423,6 +1482,27 @@ fn fileModNs(io: std.Io, path: []const u8) ?i96 {
     return st.mtime.nanoseconds;
 }
 
+/// When a source file changed or came onto this disk, or null as `fileModNs`.
+fn inputNs(io: std.Io, path: []const u8) ?i96 {
+    return arrivedNs(std.Io.Dir.cwd().statFile(io, path, .{}) catch return null);
+}
+
+/// The latest `inputNs` of a chart and its updates. The numbers of the updates can
+/// start above .001 and can have a gap, so each update that is there counts.
+fn newestNs(io: std.Io, a: std.mem.Allocator, in_path: []const u8) ?i96 {
+    var newest = inputNs(io, in_path) orelse return null;
+    for (source.updateFiles(io, a, std.Io.Dir.cwd(), in_path) catch return null) |u|
+        newest = @max(newest, inputNs(io, u.path) orelse return null);
+    return newest;
+}
+
+/// The later one of the two times of a file. An unzip gives an update the time at
+/// which its producer packed it, and that can be before the last bake. The system
+/// alone sets `ctime`, so it says when the file came here.
+fn arrivedNs(st: std.Io.File.Stat) i96 {
+    return @max(st.mtime.nanoseconds, st.ctime.nanoseconds);
+}
+
 // Build the embedded-catalogue symbol + area-fill store for a view render (in `a`;
 // deinit when done) and register the complex-linestyle table (idempotent,
 // gpa-backed — the registry outlives the render, shared with any later bake).
@@ -1442,10 +1522,7 @@ fn viewSymbolStore(a: std.mem.Allocator, palette: render.resolve.PaletteId) !*sp
     for (embedded_assets.areafills, 0..) |e, i| fill_srcs[i] = .{ .id = e.name, .xml = e.bytes };
     const store = try sprite.CatalogStore.init(a, sym_srcs, fill_srcs, css_data);
 
-    var ls_srcs = std.ArrayList(style.LineStyleSrc).empty;
-    defer ls_srcs.deinit(gpa);
-    for (embedded_assets.linestyles) |e| ls_srcs.append(gpa, .{ .id = e.name, .xml = e.bytes }) catch {};
-    scene.linestyle.registerLinestylesXml(gpa, ls_srcs.items);
+    registerLinestyles();
     return store;
 }
 
@@ -1761,6 +1838,7 @@ pub fn renderComposeView(src: *compose_mod.ComposeSource, lon: f64, lat: f64, zo
     const level = Chart.ViewLevel.of(zoom, src.loop_max);
     ps.setStretch(level.stretch);
     var vt = scene.ViewTiles.initAt(lon, lat, level.z, w, h, pt * level.stretch);
+    ps.world_origin = vt.worldOrigin();
     const surf = ps.asSurface();
     try surf.beginScene(vt.z);
     while (vt.next()) |t| {
@@ -1797,6 +1875,7 @@ pub fn renderComposeLabels(src: *compose_mod.ComposeSource, lon: f64, lat: f64, 
     const colors = try sharedColors();
     var vs = render.vector.VectorSurface.init(a, colors, palette, settings, cb);
     vs.setView(zoom, lat); // scale at which labels declutter
+    vs.view_x = tile.lonLatToWorld(lon, lat)[0];
     vs.view_rotation = rotation_rad; // contour-label uprightness + screen-frame declutter
     vs.labels_only = true; // the view-level text pass draws no geometry
     const surf = vs.asSurface();
@@ -1890,6 +1969,7 @@ pub fn renderComposeSurfaceView(src: *compose_mod.ComposeSource, lon: f64, lat: 
     var vs = render.vector.VectorSurface.init(a, colors, palette, settings, cb);
     vs.store = store.asStore();
     vs.setView(zoom, lat); // scale at which labels/symbols declutter
+    vs.view_x = tile.lonLatToWorld(lon, lat)[0];
     vs.view_rotation = rotation_rad; // contour-label uprightness + screen-frame declutter
 
     var vt = viewTiles(lon, lat, zoom, w, h);
@@ -2108,6 +2188,7 @@ fn renderComposeGpuSceneInner(src: *compose_mod.ComposeSource, lon: f64, lat: f6
     // first thing to read when tile-shaped holes appear over charted ground.
     if (empty > 0) note("gpu scene z{d}: {d}/{d} tiles empty ({d} fresh)\n", .{ vt.z, empty, total, fresh });
 
+    turnLabels(cands.items, lon);
     parts.append(sa, try render.gpu.assembleLabels(sa, sa, cands.items, zoom, lat, settings.ignore_scamin)) catch {};
 
     out.scene = try render.gpu.assemble(out.arena.allocator(), sa, parts.items);
@@ -2229,11 +2310,18 @@ pub fn composeWaterAround(src: *compose_mod.ComposeSource, lon: f64, lat: f64, z
     ws.reach(max_px, bearing, out);
 }
 
+/// Puts each label on the side of the world that is nearest to the middle of the
+/// view, so that two labels beside the 180th meridian are beside each other.
+fn turnLabels(cands: []render.gpu.LabelCandidate, lon: f64) void {
+    const middle = lon / 360 + 0.5;
+    for (cands) |*c| c.ax += @floatCast(@round(middle - c.ax));
+}
+
 /// Cursor object-query over a runtime compositor (the S-52 §10.8 pick across the
 /// whole composed set — seams included): replay the composed tile covering
 /// (lon,lat) at the view zoom through a QuerySurface and report each feature the
 /// point falls in via `cb`.
-pub fn composeQueryPoint(src: *compose_mod.ComposeSource, lon: f64, lat: f64, zoom: f64, cb: *const render.query.QueryCb) !void {
+pub fn composeQueryPoint(src: *compose_mod.ComposeSource, lon: f64, lat: f64, zoom: f64, settings: ?*const render.resolve.Settings, cb: *const render.query.QueryCb) !void {
     try tile.checkView(lon, lat, zoom, 1, 1);
     var arena = std.heap.ArenaAllocator.init(gpa);
     defer arena.deinit();
@@ -2260,6 +2348,7 @@ pub fn composeQueryPoint(src: *compose_mod.ComposeSource, lon: f64, lat: f64, zo
         .qy = @floatFromInt(local.y),
         .radius = PICK_RADIUS_PX * upp, // whatever the tile is stretched to
         .scale = .at(zoom, lat),
+        .settings = settings,
         .cb = &inner_cb,
         .store = if (store) |st| st.asStore() else null,
         .units_per_px = upp,
@@ -2267,7 +2356,7 @@ pub fn composeQueryPoint(src: *compose_mod.ComposeSource, lon: f64, lat: f64, zo
     const surf = qs.asSurface();
     try surf.beginScene(z);
     var slots: [4]Chart.QueryTile = undefined;
-    composeReplay(src, a, z, Chart.pickQueryTiles(@floatFromInt(local.x), @floatFromInt(local.y), tx, ty, z, Chart.pickReach(upp), &slots), surf, &qs);
+    composeReplay(src, a, z, Chart.pickQueryTiles(@floatFromInt(local.x), @floatFromInt(local.y), tx, ty, z, Chart.pickReach(upp * @max(1, qs.size())), &slots), surf, &qs);
     _ = surf.endScene(a) catch {};
 }
 
@@ -2292,27 +2381,36 @@ pub fn decodedCoverageFromArchive(a: std.mem.Allocator, archive: []const u8) !?s
 }
 
 /// Populate the process-global READ-ONLY registries (the S-100 feature catalogue and
-/// the complex-linestyle table) on the CALLING thread. Both are idempotent lazy-init
-/// and thereafter read-only. A host that renders or bakes cells from multiple threads
-/// MUST call this once on its main thread before spawning them: then concurrent
-/// bake/render is race-free (the allocator is thread-safe, the portrayal context is
-/// thread-local, and these two globals are already populated so nobody writes them).
-/// `pixel_ratio` is the host's display ratio (1 standard, 2 Retina/HiDPI). The
-/// GPU sprite cell-map is (re)built at it so its normalized UVs index a texture
-/// the host baked at the SAME ratio (tile57_bake_sprite_mln). Call before the
-/// first GPU-scene build; calling again with a new ratio rebuilds the atlas.
+/// the tables of line styles and patterns) on the CALLING thread. The first chart does
+/// it too, and a second thread waits for it, so a host calls this only to have the
+/// wait at its start.
 pub fn warmup() void {
     catalogue.warmUp();
     registerLinestyles();
 }
 
-/// Register the complex line styles of the embedded catalogue. The second call
-/// and each later one change nothing.
+/// Register the complex line styles and the patterns of the embedded catalogue.
+/// The second call and each later one change nothing.
 pub fn registerLinestyles() void {
     var ls_srcs = std.ArrayList(style.LineStyleSrc).empty;
     defer ls_srcs.deinit(gpa);
     for (embedded_assets.linestyles) |e| ls_srcs.append(gpa, .{ .id = e.name, .xml = e.bytes }) catch {};
     scene.linestyle.registerLinestylesXml(gpa, ls_srcs.items);
+    registerPatterns();
+}
+
+var patterns_once: s101.Once = .{};
+
+/// The grid of each pattern and the drawing of its sign, in px.
+fn registerPatterns() void {
+    if (!patterns_once.begin()) return;
+    defer patterns_once.end(scene.areasigns.count() > 0);
+    for (embedded_assets.areafills) |fill| {
+        const symbol = scene.areasigns.symbolOf(fill.bytes) orelse continue;
+        for (embedded_assets.symbols) |s| {
+            if (std.mem.eql(u8, s.name, symbol)) scene.areasigns.registerXml(gpa, fill.name, fill.bytes, s.bytes);
+        }
+    }
 }
 
 // Parallel open worker: peek each cell's band + bbox and copy its bytes.
@@ -2976,6 +3074,8 @@ pub const Chart = struct {
 
     /// Geographic bounds [west, south, east, north] degrees, or null if unknown /
     /// degenerate / near-global. PMTiles -> archive bounds; cell -> data extent.
+    /// West is less than east, and in -180 to 180. A chart over the 180th meridian has
+    /// an east above 180, such as 179.95 to 180.05.
     pub fn bounds(self: *Chart) ?[4]f64 {
         var b: [4]f64 = undefined;
         switch (self.backend) {
@@ -3002,6 +3102,9 @@ pub const Chart = struct {
                 b = u;
             },
         }
+        if (b[0] >= 180) for ([_]usize{ 0, 2 }) |i| {
+            b[i] -= 360;
+        };
         if (b[2] - b[0] <= 1e-9 or b[3] - b[1] <= 1e-9) return null;
         if (b[2] - b[0] >= 359.0 or b[3] - b[1] >= 179.0) return null;
         return b;
@@ -3111,6 +3214,7 @@ pub const Chart = struct {
                 const level = ViewLevel.of(zoom, rd.header.max_zoom);
                 ps.setStretch(level.stretch);
                 var vt = scene.ViewTiles.initAt(lon, lat, level.z, w, h, pt * level.stretch);
+                ps.world_origin = vt.worldOrigin();
                 const surf = ps.asSurface();
                 try surf.beginScene(vt.z);
                 while (vt.next()) |t| {
@@ -3147,6 +3251,7 @@ pub const Chart = struct {
         var vs = render.vector.VectorSurface.init(a, colors, palette, settings, cb);
         vs.store = store.asStore();
         vs.setView(zoom, lat); // scale at which labels/symbols declutter
+        vs.view_x = tile.lonLatToWorld(lon, lat)[0];
         vs.view_rotation = rotation_rad; // contour-label uprightness + screen-frame declutter
         const surf = vs.asSurface();
 
@@ -3236,6 +3341,7 @@ pub const Chart = struct {
         // Labels: box every candidate at the view zoom and declutter across the
         // WHOLE view at once, so a name never repeats across a seam. Cheap — no
         // re-shaping (that was cached per tile).
+        turnLabels(cands.items, lon);
         parts.append(sa, try render.gpu.assembleLabels(sa, sa, cands.items, zoom, lat, settings.ignore_scamin)) catch {};
 
         out.scene = try render.gpu.assemble(out.arena.allocator(), sa, parts.items);
@@ -3312,6 +3418,7 @@ pub const Chart = struct {
         const colors = try self.viewColorsRef();
         var vs = render.vector.VectorSurface.init(a, colors, palette, settings, cb);
         vs.setView(zoom, lat); // scale at which labels declutter
+        vs.view_x = tile.lonLatToWorld(lon, lat)[0];
         vs.view_rotation = rotation_rad; // contour-label uprightness + screen-frame declutter
         vs.labels_only = true; // the view-level text pass draws no geometry
         const surf = vs.asSurface();
@@ -3428,16 +3535,19 @@ pub const Chart = struct {
         var count: usize = 0;
         out[count] = .{ .tx = tx, .ty = ty, .qx = local_x, .qy = local_y };
         count += 1;
-        const west = local_x < reach and tx > 0;
-        const east = ext - local_x < reach and tx + 1 < n;
+        // The columns go around the world: west of the first one is the last one.
+        const west = local_x < reach and n > 1;
+        const east = ext - local_x < reach and n > 1;
+        const tw = (tx + n - 1) % n;
+        const te = (tx + 1) % n;
         const north = local_y < reach and ty > 0;
         const south = ext - local_y < reach and ty + 1 < n;
         if (west) {
-            out[count] = .{ .tx = tx - 1, .ty = ty, .qx = local_x + ext, .qy = local_y };
+            out[count] = .{ .tx = tw, .ty = ty, .qx = local_x + ext, .qy = local_y };
             count += 1;
         }
         if (east) {
-            out[count] = .{ .tx = tx + 1, .ty = ty, .qx = local_x - ext, .qy = local_y };
+            out[count] = .{ .tx = te, .ty = ty, .qx = local_x - ext, .qy = local_y };
             count += 1;
         }
         if (north) {
@@ -3452,16 +3562,16 @@ pub const Chart = struct {
         // can reach the point too. At most one diagonal joins, and the four slots
         // hold.
         if (west and north) {
-            out[count] = .{ .tx = tx - 1, .ty = ty - 1, .qx = local_x + ext, .qy = local_y + ext };
+            out[count] = .{ .tx = tw, .ty = ty - 1, .qx = local_x + ext, .qy = local_y + ext };
             count += 1;
         } else if (west and south) {
-            out[count] = .{ .tx = tx - 1, .ty = ty + 1, .qx = local_x + ext, .qy = local_y - ext };
+            out[count] = .{ .tx = tw, .ty = ty + 1, .qx = local_x + ext, .qy = local_y - ext };
             count += 1;
         } else if (east and north) {
-            out[count] = .{ .tx = tx + 1, .ty = ty - 1, .qx = local_x - ext, .qy = local_y + ext };
+            out[count] = .{ .tx = te, .ty = ty - 1, .qx = local_x - ext, .qy = local_y + ext };
             count += 1;
         } else if (east and south) {
-            out[count] = .{ .tx = tx + 1, .ty = ty + 1, .qx = local_x - ext, .qy = local_y - ext };
+            out[count] = .{ .tx = te, .ty = ty + 1, .qx = local_x - ext, .qy = local_y - ext };
             count += 1;
         }
         return out[0..count];
@@ -3506,14 +3616,14 @@ pub const Chart = struct {
     /// Cursor object-query: replay the finest tile covering (lon,lat) through a
     /// QuerySurface and report each feature the point falls in (class + S-57
     /// attribute JSON + source cell) via `cb`. Used for the S-52 §10.8 pick.
-    pub fn queryPoint(self: *Chart, lon: f64, lat: f64, zoom: f64, cb: *const render.query.QueryCb) !void {
+    pub fn queryPoint(self: *Chart, lon: f64, lat: f64, zoom: f64, settings: ?*const render.resolve.Settings, cb: *const render.query.QueryCb) !void {
         try tile.checkView(lon, lat, zoom, 1, 1);
         var arena = std.heap.ArenaAllocator.init(gpa);
         defer arena.deinit();
         const a = arena.allocator();
         var dedupe = PickDedupe{ .inner = cb, .alloc = a };
         const inner_cb = dedupe.cb();
-        var qs = render.query.QuerySurface{ .qx = 0, .qy = 0, .radius = 0, .scale = .at(zoom, lat), .cb = &inner_cb };
+        var qs = render.query.QuerySurface{ .qx = 0, .qy = 0, .radius = 0, .scale = .at(zoom, lat), .settings = settings, .cb = &inner_cb };
         try self.replayPick(a, lon, lat, zoom, .{}, &qs);
     }
 
@@ -3684,7 +3794,7 @@ pub const Chart = struct {
         const surf = qs.asSurface();
         try surf.beginScene(z);
         var slots: [4]QueryTile = undefined;
-        self.replayTiles(a, z, pickQueryTiles(@floatFromInt(local.x), @floatFromInt(local.y), tx, ty, z, pickReach(upp), &slots), opts, surf, qs);
+        self.replayTiles(a, z, pickQueryTiles(@floatFromInt(local.x), @floatFromInt(local.y), tx, ty, z, pickReach(upp * @max(1, qs.size())), &slots), opts, surf, qs);
         _ = surf.endScene(a) catch {};
     }
 
@@ -4057,10 +4167,7 @@ pub fn renderFeature(
     defer store.deinit();
 
     // Complex-linestyle table (idempotent), same as renderView.
-    var ls_srcs = std.ArrayList(@import("style").LineStyleSrc).empty;
-    defer ls_srcs.deinit(gpa);
-    for (embedded_assets.linestyles) |e| ls_srcs.append(gpa, .{ .id = e.name, .xml = e.bytes }) catch {};
-    scene.linestyle.registerLinestylesXml(gpa, ls_srcs.items);
+    registerLinestyles();
 
     // Always show the previewed feature regardless of its SCAMIN at the framing zoom.
     var s = settings.*;
@@ -4134,10 +4241,7 @@ pub fn renderCellView(
     defer store.deinit();
 
     // Complex-linestyle table (idempotent), same as renderView / renderFeature.
-    var ls_srcs = std.ArrayList(@import("style").LineStyleSrc).empty;
-    defer ls_srcs.deinit(gpa);
-    for (embedded_assets.linestyles) |e| ls_srcs.append(gpa, .{ .id = e.name, .xml = e.bytes }) catch {};
-    scene.linestyle.registerLinestylesXml(gpa, ls_srcs.items);
+    registerLinestyles();
 
     const pt: f32 = @floatCast(tile.viewTilePx(zoom));
     var ps = render.pixel.PixelSurface.initView(a, colors, palette, settings, zoom, lat, w, h, pt, tile.EXTENT);
@@ -4534,6 +4638,9 @@ const BakeWork = struct {
         const loaded = open(src) catch return;
         var cell = loaded.cell;
         cell.name = src.name; // pick-report badge (borrowed for the bake call)
+        // A chart just east of the 180th meridian has figures of lights in the tiles
+        // west of it.
+        cell.unfold(bake_enc.NEAR_MERIDIAN);
         const b = cell.bounds() orelse {
             cell.deinit();
             return;
@@ -4604,6 +4711,7 @@ const BakeWork = struct {
         // Sector-figure reach (exact, from the portrayal streams): buildTileMap
         // addresses the neighbouring tiles the cell's light legs/arcs cross.
         const lr = scene.collectLightReach(&cell, portrayal);
+        const signs = scene.collectSigns(cell.arena.allocator(), gpa, &cell, geo, portrayal) catch &.{};
         if (!c.canEnd(src.name, cscl, b, cover, lr)) {
             if (pa) |p| {
                 p.deinit();
@@ -4611,7 +4719,7 @@ const BakeWork = struct {
             }
             return cell.deinit();
         }
-        c.outs[i] = .{ .cell = cell, .portrayal = portrayal, .portrayal_plain = portrayal_plain, .portrayal_simplified = portrayal_simplified, .portrayal_lights = portrayal_lights, .dangers = dangers, .portrayal_national = portrayal_national, .geo = geo, .geo_world = geo_world, .feat_bbox = feat_bbox, .parsed = parsed, .bounds = b, .cscl = cscl, .coverage = coverage, .scamins = scamins, .light_bbox = lr.bbox, .light_range_m = lr.range_m };
+        c.outs[i] = .{ .cell = cell, .portrayal = portrayal, .portrayal_plain = portrayal_plain, .portrayal_simplified = portrayal_simplified, .portrayal_lights = portrayal_lights, .dangers = dangers, .portrayal_national = portrayal_national, .geo = geo, .geo_world = geo_world, .feat_bbox = feat_bbox, .parsed = parsed, .bounds = b, .cscl = cscl, .coverage = coverage, .scamins = scamins, .light_bbox = lr.bbox, .light_range_m = lr.range_m, .signs = signs };
         c.arenas[i] = pa;
     }
 };
@@ -4755,6 +4863,10 @@ fn bakeArchiveOpts(
     // addressing by the same ring the baker did (null = no figures anywhere).
     var lr_union: ?[4]f64 = null;
     var lr_range_m: f64 = 0;
+    // The areas with a sign, of each baked cell.
+    var signs_arena = std.heap.ArenaAllocator.init(gpa);
+    defer signs_arena.deinit();
+    var signs = std.ArrayList(cell_coverage.signs.AreaSign).empty;
     for (bake_enc.bands_fine_to_coarse) |band| {
         const idxs = band_idx[@backingInt(band)].items;
         const floor: bake_enc.FloorMode = if (coarsest_pop == band) .extend_min else .defer_down;
@@ -4843,6 +4955,13 @@ fn bakeArchiveOpts(
                 const owned = gpa.dupe(u8, p.lang) catch continue;
                 langs.append(gpa, owned) catch gpa.free(owned);
             }
+            // The memory of a cell goes with its band, so the list takes copies.
+            for (be.signs) |s| {
+                const sa = signs_arena.allocator();
+                const rings = try sa.alloc([]const [2]i32, s.rings.len);
+                for (s.rings, rings) |r, *q| q.* = try sa.dupe([2]i32, r);
+                try signs.append(sa, .{ .object = s.object, .at = s.at, .rings = rings, .line = s.line });
+            }
             // Fold the sector-figure reach for the archive's "light_reach" key
             // (union bbox, max ground leg) while the backends are alive.
             if (be.light_bbox) |lb| {
@@ -4921,7 +5040,10 @@ fn bakeArchiveOpts(
     }
 
     if (sw.num_addressed == 0 and !side.cancelled) return null;
-    const ub = if (sw.num_addressed == 0) [4]f64{ 0, 0, 0, 0 } else baker.unionBounds();
+    var ub = if (sw.num_addressed == 0) [4]f64{ 0, 0, 0, 0 } else baker.unionBounds();
+    if (ub[0] >= 180) for ([_]usize{ 0, 2 }) |i| {
+        ub[i] -= 360; // a chart just east of the 180th meridian (BakeWork.run)
+    };
     var scamin_vals = std.ArrayList(u32).empty;
     defer scamin_vals.deinit(gpa);
     {
@@ -4937,7 +5059,13 @@ fn bakeArchiveOpts(
     var light_reach_json: ?[]const u8 = null;
     defer if (light_reach_json) |lj| gpa.free(lj);
     if (lr_union) |u| light_reach_json = scene.coverage.encodeLightReachJson(gpa, .{ .bbox = u, .range_m = lr_range_m }) catch null;
-    const meta = try scene.metadataJson(gpa, scamin_vals.items, langs.items, side.coverage, light_reach_json, side.source);
+    var signs_at: ?[2]u64 = null;
+    if (signs.items.len > 0) {
+        const bytes = try cell_coverage.signs.encode(gpa, signs.items);
+        defer gpa.free(bytes);
+        signs_at = try sw.addBlock(bytes);
+    }
+    const meta = try scene.metadataJson(gpa, scamin_vals.items, langs.items, side.coverage, light_reach_json, signs_at, side.source);
     defer gpa.free(meta);
     return try sw.finishBytes(.{
         .metadata_json = meta,
@@ -5368,17 +5496,35 @@ test "a view or query with bad coordinates gives InvalidView" {
     const nan = std.math.nan(f64);
     const inf = std.math.inf(f64);
     for ([_][3]f64{ .{ nan, 0, 0 }, .{ 0, nan, 0 }, .{ 0, 0, nan }, .{ inf, 0, 0 }, .{ 1e300, 0, 0 }, .{ 0, 0, -inf } }) |v| {
-        try std.testing.expectError(error.InvalidView, c.queryPoint(v[0], v[1], v[2], &cb));
+        try std.testing.expectError(error.InvalidView, c.queryPoint(v[0], v[1], v[2], null, &cb));
         try std.testing.expectError(error.InvalidView, c.renderView(v[0], v[1], v[2], 64, 64, .day, &.{}, .png, null));
     }
     try std.testing.expectError(error.InvalidView, c.renderView(0, 0, 0, 0, 64, .day, &.{}, .png, null));
     try std.testing.expectError(error.InvalidView, c.renderView(0, 0, 0, 64, 1 << 20, .day, &.{}, .png, null));
     // Edge coordinates are good: lon 180, the poles, and a huge zoom clamp.
-    try c.queryPoint(180, 0, 0, &cb);
-    try c.queryPoint(-180, 90, 99, &cb);
-    try c.queryPoint(540, -90, -5, &cb);
+    try c.queryPoint(180, 0, 0, null, &cb);
+    try c.queryPoint(-180, 90, 99, null, &cb);
+    try c.queryPoint(540, -90, -5, null, &cb);
     const png = try c.renderView(180, 85, 0, 64, 64, .day, &.{}, .png, null);
     freeBytes(png);
+}
+
+/// True when pixel `i` of a view of 64 x 64 px has the color of the land by day. The
+/// ground has the pattern for no data, which moves with the chart, so two views
+/// have the same land and not the same picture.
+fn isLand(ppm: []const u8, i: usize) bool {
+    const c = (sharedColors() catch return false).get(.day, "LANDA") orelse return false;
+    return std.mem.eql(u8, ppm[ppm.len - 64 * 64 * 3 ..][i * 3 ..][0..3], &.{ c.r, c.g, c.b });
+}
+
+fn landPixels(ppm: []const u8) usize {
+    var n: usize = 0;
+    for (0..64 * 64) |i| n += @intFromBool(isLand(ppm, i));
+    return n;
+}
+
+fn expectSameLand(want: []const u8, got: []const u8) !void {
+    for (0..64 * 64) |i| try std.testing.expectEqual(isLand(want, i), isLand(got, i));
 }
 
 test "a view past the deepest zoom of an archive draws the deepest tiles larger" {
@@ -5399,22 +5545,23 @@ test "a view past the deepest zoom of an archive draws the deepest tiles larger"
     const c = try Chart.openBytes(archive, .pmtiles, null);
     defer c.deinit();
 
-    const at_max = try c.renderView(0, 0, 0, 64, 64, .day, &.{}, .png, null);
+    const at_max = try c.renderView(0, 0, 0, 64, 64, .day, &.{}, .ppm, null);
     defer freeBytes(at_max);
-    const east = try c.renderView(90, 0, 0, 64, 64, .day, &.{}, .png, null);
+    const east = try c.renderView(90, 0, 0, 64, 64, .day, &.{}, .ppm, null);
     defer freeBytes(east);
     // The two views are different: the control.
-    try std.testing.expect(!std.mem.eql(u8, at_max, east));
+    try std.testing.expectEqual(@as(usize, 32 * 64), landPixels(at_max));
+    try std.testing.expectEqual(@as(usize, 0), landPixels(east));
     // The edge of the land is at longitude 0 at each zoom, so the view keeps
     // its picture. A view with no tile has the picture of the east half.
     for ([_]f64{ 1, 3, 7 }) |z| {
-        const png = try c.renderView(0, 0, z, 64, 64, .day, &.{}, .png, null);
+        const png = try c.renderView(0, 0, z, 64, 64, .day, &.{}, .ppm, null);
         defer freeBytes(png);
-        try std.testing.expectEqualSlices(u8, at_max, png);
+        try expectSameLand(at_max, png);
     }
-    const past = try c.renderView(0, 0, 9, 64, 64, .day, &.{}, .png, null);
+    const past = try c.renderView(0, 0, 9, 64, 64, .day, &.{}, .ppm, null);
     defer freeBytes(past);
-    try std.testing.expectEqualSlices(u8, east, past);
+    try expectSameLand(east, past);
 }
 
 test "a view past the deepest zoom of a library draws the deepest tiles larger" {
@@ -5462,18 +5609,19 @@ test "a view past the deepest zoom of a library draws the deepest tiles larger" 
     // The edge of the land is on the middle meridian of the tile.
     const lon = (tb[0] + tb[2]) / 2;
     const lat = (tb[1] + tb[3]) / 2;
-    const at_max = try renderComposeView(src, lon, lat, 17, 64, 64, .day, &.{}, .png, null);
+    const at_max = try renderComposeView(src, lon, lat, 17, 64, 64, .day, &.{}, .ppm, null);
     defer freeBytes(at_max);
-    const east = try renderComposeView(src, lon + dx / 4.0, lat, 17, 64, 64, .day, &.{}, .png, null);
+    const east = try renderComposeView(src, lon + dx / 4.0, lat, 17, 64, 64, .day, &.{}, .ppm, null);
     defer freeBytes(east);
     // The two views are different: the control.
-    try std.testing.expect(!std.mem.eql(u8, at_max, east));
+    try std.testing.expectEqual(@as(usize, 32 * 64), landPixels(at_max));
+    try std.testing.expectEqual(@as(usize, 0), landPixels(east));
     // The edge stays in the middle of the view at each zoom, so the view
     // keeps its picture. A view with no tile has the picture of the east half.
     for ([_]f64{ 17, 19, 22 }) |zoom| {
-        const png = try renderComposeView(src, lon, lat, zoom, 64, 64, .day, &.{}, .png, null);
+        const png = try renderComposeView(src, lon, lat, zoom, 64, 64, .day, &.{}, .ppm, null);
         defer freeBytes(png);
-        try std.testing.expectEqualSlices(u8, at_max, png);
+        try expectSameLand(at_max, png);
     }
 }
 
@@ -5503,8 +5651,33 @@ fn noteReport(r: source.Report, name: []const u8) void {
 /// nothing, so a test run that passes has no stderr output. A test that
 /// links the library is no test binary for the library: it sets
 /// TILE57_QUIET (build.zig).
-fn note(comptime fmt: []const u8, args: anytype) void {
+pub fn note(comptime fmt: []const u8, args: anytype) void {
     if (builtin.is_test) return;
     if (builtin.link_libc and std.c.getenv("TILE57_QUIET") != null) return;
     std.debug.print(fmt, args);
+}
+
+test "the nearest catalogue counts, in each order of the charts" {
+    const io = std.Io.Threaded.global_single_threaded.io();
+    const tc = @import("s101").testchart;
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.createDirPath(io, "set/GB");
+    try tc.write(io, tmp.dir, &.{
+        .{ .name = "CATALOG.031", .data = try tc.catalog(a, "set/GB/X/1/1/X.001", 1) },
+        .{ .name = "set/CATALOG.031", .data = try tc.catalog(a, "GB/X/1/1/X.001", 2) },
+    });
+    const root = try std.fs.path.join(a, &.{ ".zig-cache", "tmp", &tmp.sub_path });
+    // The first is too deep to reach the upper catalogue by itself.
+    const deep = try std.fs.path.join(a, &.{ root, "set/GB/X/1/0/X.000" });
+    const flat = try std.fs.path.join(a, &.{ root, "set/Y.000" });
+    const update = try std.fs.path.join(a, &.{ root, "set/GB/X/1/1/X.001" });
+    for ([_][2][]const u8{ .{ deep, flat }, .{ flat, deep } }) |paths| {
+        var crcs = catalogCrcsFor(io, &paths);
+        defer freeCrcMap(&crcs);
+        try std.testing.expectEqual(@as(?u32, 2), crcs.get(update));
+    }
 }

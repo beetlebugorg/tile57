@@ -67,7 +67,8 @@ const ST_STRING: u8 = 9;
 // type. `nullable` when not every feature has it (a boolean-RLE present stream +
 // null-skipped data are emitted). boolean / mixed-type keys are still skipped.
 const PropKind = enum { string, int32, uint32, double, float };
-const PropCol = struct { key: []const u8, kind: PropKind, nullable: bool };
+/// `slot` is the place of the key in a row of `Places`.
+const PropCol = struct { key: []const u8, kind: PropKind, slot: u8, nullable: bool };
 
 fn scalarOrdinal(kind: PropKind) u8 {
     return switch (kind) {
@@ -90,10 +91,33 @@ fn valueKind(v: mvt.Value) ?PropKind {
     };
 }
 
-fn featureValue(f: mvt.Feature, key: []const u8) ?mvt.Value {
-    for (f.properties) |p| if (std.mem.eql(u8, p.key, key)) return p.value;
-    return null;
-}
+/// Where each feature has its value of each key: one row for a feature with
+/// MAX_PROP_KEYS places, `none` where it has no such key.
+const Places = struct {
+    at: []u16,
+
+    const none = std.math.maxInt(u16);
+
+    fn init(a: std.mem.Allocator, features: usize) !Places {
+        const at = try a.alloc(u16, features * MAX_PROP_KEYS);
+        @memset(at, none);
+        return .{ .at = at };
+    }
+
+    /// A key that stands two times in a feature has the value of the first one.
+    /// False for the second one, so it does not count as another feature.
+    fn note(p: Places, feature: usize, key: usize, prop: usize) bool {
+        const v = &p.at[feature * MAX_PROP_KEYS + key];
+        if (v.* != none) return false;
+        v.* = std.math.cast(u16, prop) orelse return false;
+        return true;
+    }
+
+    fn value(p: Places, features: []const mvt.Feature, i: usize, col: PropCol) ?mvt.Value {
+        const at = p.at[i * MAX_PROP_KEYS + col.slot];
+        return if (at == none) null else features[i].properties[at].value;
+    }
+};
 
 const Buf = std.ArrayList(u8);
 
@@ -143,7 +167,8 @@ pub fn encode(gpa: std.mem.Allocator, tile: mvt.Tile) ![]u8 {
 
     var colbuf: [MAX_PROP_KEYS]PropCol = undefined;
     for (tile.layers) |layer| {
-        const propcols = colbuf[0..collectPropCols(layer.features, &colbuf)];
+        const places = try Places.init(a, layer.features.len);
+        const propcols = colbuf[0..collectPropCols(layer.features, places, &colbuf)];
 
         var body = Buf.empty; // arena-backed
 
@@ -163,7 +188,7 @@ pub fn encode(gpa: std.mem.Allocator, tile: mvt.Tile) ![]u8 {
 
         // ---- column data (same order as metadata) -----------------------------
         try encodeGeometryColumn(&body, a, layer.features);
-        for (propcols) |c| try encodePropertyColumn(&body, a, layer.features, c);
+        for (propcols) |c| try encodePropertyColumn(&body, a, layer.features, places, c);
 
         // ---- block framing: varint(blockLength) varint(tag=1) body -----------
         var head = Buf.empty; // arena-backed
@@ -323,25 +348,34 @@ const MAX_PROP_KEYS = 64;
 // per tile per layer for the whole bake, so a per-tile StringHashMap was a real
 // hot spot. A key on a subset of features is emitted nullable; mixed-type and
 // boolean keys are skipped; keys past MAX_PROP_KEYS are ignored.
-fn collectPropCols(features: []const mvt.Feature, out: []PropCol) usize {
+fn collectPropCols(features: []const mvt.Feature, places: Places, out: []PropCol) usize {
     var keys: [MAX_PROP_KEYS][]const u8 = undefined;
     var kinds: [MAX_PROP_KEYS]PropKind = undefined;
     var counts: [MAX_PROP_KEYS]usize = undefined;
     var oks: [MAX_PROP_KEYS]bool = undefined;
     var nk: usize = 0;
-    for (features) |f| {
-        for (f.properties) |p| {
+    // The features of a layer mostly have the same keys in the same order, so
+    // the key that stood at this place in the feature before is tried first.
+    var before: [MAX_PROP_KEYS]u8 = @splat(0);
+    for (features, 0..) |f, fi| {
+        for (f.properties, 0..) |p, at| {
             const k = valueKind(p.value);
-            var found = false;
-            for (keys[0..nk], 0..) |kk, i| {
-                if (std.mem.eql(u8, kk, p.key)) {
-                    counts[i] += 1;
-                    if (k == null or (oks[i] and kinds[i] != k.?)) oks[i] = false;
-                    found = true;
-                    break;
-                }
+            if (at < MAX_PROP_KEYS and before[at] < nk and std.mem.eql(u8, keys[before[at]], p.key)) {
+                const i = before[at];
+                if (places.note(fi, i, at)) counts[i] += 1;
+                if (k == null or (oks[i] and kinds[i] != k.?)) oks[i] = false;
+                continue;
             }
-            if (!found and nk < MAX_PROP_KEYS) {
+            const i = for (keys[0..nk], 0..) |kk, i| {
+                if (std.mem.eql(u8, kk, p.key)) break i;
+            } else nk;
+            if (i == MAX_PROP_KEYS) continue;
+            if (at < MAX_PROP_KEYS) before[at] = @intCast(i);
+            const first = places.note(fi, i, at);
+            if (i < nk) {
+                if (first) counts[i] += 1;
+                if (k == null or (oks[i] and kinds[i] != k.?)) oks[i] = false;
+            } else {
                 keys[nk] = p.key;
                 kinds[nk] = k orelse .string;
                 counts[nk] = 1;
@@ -353,7 +387,7 @@ fn collectPropCols(features: []const mvt.Feature, out: []PropCol) usize {
     var n: usize = 0;
     for (0..nk) |i| {
         if (oks[i] and counts[i] > 0 and n < out.len) {
-            out[n] = .{ .key = keys[i], .kind = kinds[i], .nullable = counts[i] < features.len };
+            out[n] = .{ .key = keys[i], .kind = kinds[i], .slot = @intCast(i), .nullable = counts[i] < features.len };
             n += 1;
         }
     }
@@ -386,29 +420,30 @@ fn writePresentStream(body: *Buf, a: std.mem.Allocator, present: []const bool) !
 // like class / color_token / dash — and falls back to plain (length+data) when
 // they don't (all-distinct, e.g. labels) or there are too many distinct values to
 // dedup cheaply. All scratch is arena-backed (freed on the per-layer reset).
-fn encodeStringColumn(body: *Buf, a: std.mem.Allocator, features: []const mvt.Feature, col: PropCol) !void {
-    const DICT_CAP = 256; // keep the linear dedup O(features); past this -> plain
+fn encodeStringColumn(body: *Buf, a: std.mem.Allocator, features: []const mvt.Feature, places: Places, col: PropCol) !void {
+    const DICT_CAP = 256; // more distinct values than this -> plain
     var npresent: usize = 0;
-    for (features) |f| if (featureValue(f, col.key) != null) {
+    for (0..features.len) |i| if (places.value(features, i, col) != null) {
         npresent += 1;
     };
     // Build dict + per-PRESENT-feature index over the features that have the key.
     var dict = std.ArrayList([]const u8).empty;
     var idxs = std.ArrayList(u32).empty;
+    var words = std.StringHashMapUnmanaged(u32).empty;
     var dict_ok = true;
-    for (features) |f| {
-        const s = (featureValue(f, col.key) orelse continue).string;
-        var found: ?u32 = null;
-        for (dict.items, 0..) |d, di| {
-            if (std.mem.eql(u8, d, s)) {
-                found = @intCast(di);
-                break;
-            }
-        }
-        if (found) |ix| {
-            try idxs.append(a, ix);
+    for (0..features.len) |i| {
+        const s = (places.value(features, i, col) orelse continue).string;
+        // Features that follow each other often have the same word.
+        if (idxs.getLastOrNull()) |last| if (std.mem.eql(u8, dict.items[last], s)) {
+            try idxs.append(a, last);
+            continue;
+        };
+        const word = try words.getOrPut(a, s);
+        if (word.found_existing) {
+            try idxs.append(a, word.value_ptr.*);
         } else if (dict.items.len < DICT_CAP) {
-            try idxs.append(a, @intCast(dict.items.len));
+            word.value_ptr.* = @intCast(dict.items.len);
+            try idxs.append(a, word.value_ptr.*);
             try dict.append(a, s);
         } else {
             dict_ok = false;
@@ -423,7 +458,7 @@ fn encodeStringColumn(body: *Buf, a: std.mem.Allocator, features: []const mvt.Fe
     try putVarint(body, a, (if (col.nullable) @as(u64, 1) else 0) + (if (use_dict) @as(u64, 3) else 2));
     if (col.nullable) {
         const pr = try a.alloc(bool, features.len);
-        for (features, 0..) |f, i| pr[i] = featureValue(f, col.key) != null;
+        for (pr, 0..) |*v, i| v.* = places.value(features, i, col) != null;
         try writePresentStream(body, a, pr);
     }
 
@@ -445,8 +480,8 @@ fn encodeStringColumn(body: *Buf, a: std.mem.Allocator, features: []const mvt.Fe
     } else {
         var lens = Buf.empty;
         var data = Buf.empty;
-        for (features) |f| {
-            const s = (featureValue(f, col.key) orelse continue).string;
+        for (0..features.len) |i| {
+            const s = (places.value(features, i, col) orelse continue).string;
             try putVarint(&lens, a, s.len);
             try data.appendSlice(a, s);
         }
@@ -457,19 +492,19 @@ fn encodeStringColumn(body: *Buf, a: std.mem.Allocator, features: []const mvt.Fe
     }
 }
 
-fn encodePropertyColumn(body: *Buf, a: std.mem.Allocator, features: []const mvt.Feature, col: PropCol) !void {
-    if (col.kind == .string) return encodeStringColumn(body, a, features, col);
+fn encodePropertyColumn(body: *Buf, a: std.mem.Allocator, features: []const mvt.Feature, places: Places, col: PropCol) !void {
+    if (col.kind == .string) return encodeStringColumn(body, a, features, places, col);
     // Numeric: a nullable column emits a PRESENT stream (no stream-count prefix —
     // hasStreamCount is false for scalars), then a DATA stream over present features.
     if (col.nullable) {
         const pr = try a.alloc(bool, features.len);
-        for (features, 0..) |f, i| pr[i] = featureValue(f, col.key) != null;
+        for (pr, 0..) |*v, i| v.* = places.value(features, i, col) != null;
         try writePresentStream(body, a, pr);
     }
     var data = Buf.empty;
     var nvals: u64 = 0;
-    for (features) |f| {
-        const v = featureValue(f, col.key) orelse continue;
+    for (0..features.len) |i| {
+        const v = places.value(features, i, col) orelse continue;
         nvals += 1;
         switch (col.kind) {
             .int32 => try putVarint(&data, a, zigzag32(@intCast(v.int))),
@@ -527,7 +562,44 @@ test "encode point features with string/double/int properties (verified)" {
     defer a.free(bytes);
     // 3 property columns emitted (class/drval1/band) — all present on both features.
     var cb: [MAX_PROP_KEYS]PropCol = undefined;
-    try std.testing.expectEqual(@as(usize, 3), collectPropCols(&feats, &cb));
+    try std.testing.expectEqual(@as(usize, 3), collectPropCols(&feats, try testPlaces(&feats), &cb));
+}
+
+var test_places: [16 * MAX_PROP_KEYS]u16 = undefined;
+fn testPlaces(features: []const mvt.Feature) !Places {
+    var fixed = std.heap.FixedBufferAllocator.init(std.mem.sliceAsBytes(&test_places));
+    return .init(fixed.allocator(), features.len);
+}
+
+test "the first of two values with one key counts, and the order of the keys does not" {
+    const a = std.testing.allocator;
+    const p = [_]mvt.Point{.{ .x = 1, .y = 1 }};
+    const pp = [_][]const mvt.Point{&p};
+    const x = mvt.Prop{ .key = "x", .value = .{ .string = "one" } };
+    const x2 = mvt.Prop{ .key = "x", .value = .{ .string = "two" } };
+    const y = mvt.Prop{ .key = "y", .value = .{ .int = 7 } };
+    const rows = [_][]const mvt.Prop{ &.{ x, y }, &.{ y, x }, &.{ x, x2 }, &.{y}, &.{ x2, y } };
+    var feats: [rows.len]mvt.Feature = undefined;
+    for (rows, &feats) |r, *f| f.* = .{ .geom_type = .point, .parts = &pp, .properties = r };
+    const layers = [_]mvt.Layer{.{ .name = "l", .extent = 4096, .features = &feats }};
+    const bytes = try encode(a, .{ .layers = &layers });
+    defer a.free(bytes);
+    var arena = std.heap.ArenaAllocator.init(a);
+    defer arena.deinit();
+    const back = try decode(arena.allocator(), bytes);
+    const words = [_]?[]const u8{ "one", "one", "one", null, "two" };
+    const nums = [_]?i64{ 7, 7, null, 7, 7 };
+    for (back[0].features, words, nums) |f, w, n| {
+        var got_w: ?[]const u8 = null;
+        var got_n: ?i64 = null;
+        for (f.properties) |q| {
+            if (std.mem.eql(u8, q.key, "x")) got_w = q.value.string;
+            if (std.mem.eql(u8, q.key, "y")) got_n = q.value.int;
+        }
+        try std.testing.expectEqual(n, got_n);
+        try std.testing.expectEqual(w == null, got_w == null);
+        if (w) |ww| try std.testing.expectEqualStrings(ww, got_w.?);
+    }
 }
 
 test "partial key -> nullable column; boolean/mixed-type keys skipped" {
@@ -538,7 +610,7 @@ test "partial key -> nullable column; boolean/mixed-type keys skipped" {
     const feats = [_]mvt.Feature{ .{ .geom_type = .point, .parts = &pp, .properties = &props0 }, .{ .geom_type = .point, .parts = &pp, .properties = &props1 } };
     // only0 present on 1/2 features -> emitted as a nullable column; flag is boolean -> skipped.
     var cb: [MAX_PROP_KEYS]PropCol = undefined;
-    const ncols = collectPropCols(&feats, &cb);
+    const ncols = collectPropCols(&feats, try testPlaces(&feats), &cb);
     try std.testing.expectEqual(@as(usize, 1), ncols);
     try std.testing.expectEqualStrings("only0", cb[0].key);
     try std.testing.expect(cb[0].nullable);
@@ -559,7 +631,7 @@ test "nullable property column (key on a subset of features) — verified" {
     const bytes = try encode(a, .{ .layers = &layers });
     defer a.free(bytes);
     var cb: [MAX_PROP_KEYS]PropCol = undefined;
-    const cols = collectPropCols(&feats, &cb);
+    const cols = collectPropCols(&feats, try testPlaces(&feats), &cb);
     try std.testing.expectEqual(@as(usize, 2), cols); // class (non-null) + drval1 (nullable)
 }
 

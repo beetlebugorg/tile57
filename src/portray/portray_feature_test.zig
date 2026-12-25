@@ -1122,6 +1122,31 @@ test "the preferred language can be a list, and the first language with a name w
     }
 }
 
+test "the radar setting changes only the display plane of the marks" {
+    portray.setQuiet(true);
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // The tiles have the planes with the radar on, and serve a view with no radar too.
+    // So no rule may give another symbol, priority, or group for the radar.
+    var cell = try s57.parseCell(std.testing.allocator, @embedFile("sample_chart"));
+    defer cell.deinit();
+    const on = try portray.portrayCellWith(a, &cell, "", .{ .radar_overlay = true });
+    const off = try portray.portrayCellWith(a, &cell, "", .{});
+    var over: usize = 0;
+    for (on, off) |x, y| {
+        const stream = x orelse {
+            try std.testing.expectEqual(null, y);
+            continue;
+        };
+        over += @intFromBool(has(stream, "DisplayPlane:OverRadar"));
+        const under = try std.mem.replaceOwned(u8, a, stream, "DisplayPlane:OverRadar", "DisplayPlane:UnderRadar");
+        try std.testing.expectEqualStrings(y orelse return error.NoStream, under);
+        try std.testing.expect(!has(y, "DisplayPlane:OverRadar"));
+    }
+    try std.testing.expect(over > 100);
+}
+
 test "the top of a slope that is in the water is in Display Other" {
     portray.setQuiet(true);
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
@@ -1219,6 +1244,53 @@ test "a danger of an S-101 chart with no depth attribute gets its depth from the
         // The bake has no depth to compare, so no setting of the mariner hides the danger.
         const baked = try portray.portrayCellVariantsAdapted(a, &cell, &adapted, "");
         try std.testing.expect(baked.dangers.?[0] == .unknown);
+    }
+}
+
+test "a danger of a native chart with no depth and no water level is a danger" {
+    portray.setQuiet(true);
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const s101 = @import("s101");
+    const Case = struct { danger: s101.testchart.Danger, sign: bool, base: bool };
+    // The water is 20 m deep, and the safety contour is 10 m.
+    const rows = [_]Case{
+        .{ .danger = .{ .class = .wreck }, .sign = true, .base = true },
+        .{ .danger = .{ .class = .wreck, .category = "2" }, .sign = true, .base = true },
+        .{ .danger = .{ .class = .wreck, .surrounding = "" }, .sign = true, .base = true },
+        // A wreck that is not dangerous has 20.1 m of water over it.
+        .{ .danger = .{ .class = .wreck, .category = "1" }, .sign = false, .base = false },
+        // The same with a depth of the water that is no number.
+        .{ .danger = .{ .class = .wreck, .category = "1", .surrounding = "1e999" }, .sign = false, .base = false },
+        // In water that is not safe, the switch for shallow dangers gives the sign.
+        .{ .danger = .{ .class = .wreck, .surrounding = "5" }, .sign = true, .base = false },
+        // A danger that shows above the water keeps its symbol, in the display base.
+        .{ .danger = .{ .class = .wreck, .water_level = "2" }, .sign = false, .base = true },
+        .{ .danger = .{ .class = .obstruction, .water_level = "1" }, .sign = false, .base = true },
+        .{ .danger = .{ .class = .obstruction, .water_level = "6" }, .sign = true, .base = true },
+        .{ .danger = .{ .class = .rock, .water_level = "2" }, .sign = false, .base = true },
+        // The rules find the depth of these.
+        .{ .danger = .{ .class = .wreck, .water_level = "3" }, .sign = true, .base = true },
+        .{ .danger = .{ .class = .obstruction }, .sign = true, .base = true },
+        .{ .danger = .{ .class = .rock }, .sign = true, .base = true },
+    };
+    var dangers: [rows.len]s101.testchart.Danger = undefined;
+    for (rows, &dangers) |row, *d| d.* = row.danger;
+    var loaded = try s101.native.parseDataset(std.testing.allocator, try s101.testchart.s101Dangers(a, &dangers), &.{});
+    defer loaded.cell.deinit();
+    const streams = try portray.portrayCellWithAdapted(a, &loaded.cell, loaded.adapted, "", .{ .safety_contour = 10 });
+    const baked = try portray.portrayCellVariantsAdapted(a, &loaded.cell, loaded.adapted, "");
+    try std.testing.expectEqual(rows.len + 2, streams.len);
+    for (rows, streams[2..], baked.dangers.?[2..], loaded.cell.pick_json.?[2..], 0..) |row, stream, entry, json, i| {
+        errdefer std.debug.print("row {d}: {s}\n", .{ i, stream orelse "-" });
+        try std.testing.expectEqual(row.sign, has(stream, "PointInstruction:ISODGR01"));
+        try std.testing.expectEqual(row.base, has(stream, "ViewingGroup:140"));
+        // The answer of a query has only what the chart says.
+        try std.testing.expect(std.mem.indexOf(u8, json, "defaultClearanceDepth") == null);
+        try std.testing.expect(!has(stream, "QUESMRK1"));
+        // The bake knows the depth of each one that has no depth in the rules.
+        if (i < 10) try std.testing.expect(entry == .choice);
     }
 }
 
@@ -1338,22 +1410,28 @@ fn expectStreams(objl: u16, prim: u8, base: []const u8, plain: ?[]const u8) !voi
     var object = parsed.features[0];
     object.objl = objl;
     parsed.features = &.{object};
-    const one = try portray.cellFeatures(a, &parsed, &.{0}, .{}, .{});
+    // The tiles have the planes with the radar on. With it off, all is under.
+    const one = try portray.cellFeatures(a, &parsed, &.{0}, .{ .radar_overlay = true }, .{});
     try std.testing.expectEqualStrings(base, one.features[0].instructions.?);
+    const off = try portray.cellFeatures(a, &parsed, &.{0}, .{}, .{});
+    const under = try std.mem.replaceOwned(u8, a, base, "DisplayPlane:OverRadar", "DisplayPlane:UnderRadar");
+    try std.testing.expectEqualStrings(under, off.features[0].instructions.?);
     const all = try portray.portrayCellVariants(a, &parsed, "");
     try std.testing.expectEqualStrings(base, all.base[0].?);
     if (plain) |want| {
         try std.testing.expectEqualStrings(want, all.plain.?[0].?);
-        const p = try portray.cellFeatures(a, &parsed, &.{0}, .{ .plain_boundaries = true }, .{});
+        const p = try portray.cellFeatures(a, &parsed, &.{0}, .{ .plain_boundaries = true, .radar_overlay = true }, .{});
         try std.testing.expectEqualStrings(want, p.features[0].instructions.?);
     } else try std.testing.expect(all.plain == null);
 }
 
 test "an object of an unknown class has the question mark, its line, and its edge" {
-    // The class 999 is in no catalogue. Default.lua has these instructions.
+    // The class 999 is in no catalogue. Default.lua has these instructions: a point
+    // and a line are over the radar, and an area is under it.
+    const over = "ViewingGroup:21010;DrawingPriority:15;DisplayPlane:OverRadar;";
     const head = "ViewingGroup:21010;DrawingPriority:15;DisplayPlane:UnderRadar;";
-    try expectStreams(999, 1, head ++ "PointInstruction:QUESMRK1", null);
-    try expectStreams(999, 2, head ++ "LineInstruction:QUESMRK1", null);
+    try expectStreams(999, 1, over ++ "PointInstruction:QUESMRK1", null);
+    try expectStreams(999, 2, over ++ "LineInstruction:QUESMRK1", null);
     try expectStreams(999, 3, head ++ "PointInstruction:QUESMRK1;LineInstruction:QUESMRK1", head ++ "PointInstruction:QUESMRK1;Dash:0,3.6;LineStyle:_simple_,5.4,0.32,CHMGD;LineInstruction:_simple_");
 }
 
@@ -1368,7 +1446,7 @@ test "a tide table, a tidal stream table, and an incineration area have their sy
         .{ 141, "33050", "6", "TIDEHT01", "TIDEHT01", "TIDINF51", "CHGRD" },
         .{ 142, "33050", "6", "TIDEHT01", "TIDEHT01", "TIDINF51", "CHGRD" },
     }) |c| {
-        try expectStreams(c[0], 1, "ViewingGroup:" ++ c[1] ++ ";DrawingPriority:12;DisplayPlane:UnderRadar;PointInstruction:" ++ c[3], null);
+        try expectStreams(c[0], 1, "ViewingGroup:" ++ c[1] ++ ";DrawingPriority:12;DisplayPlane:OverRadar;PointInstruction:" ++ c[3], null);
         const head = "ViewingGroup:" ++ c[1] ++ ";DrawingPriority:" ++ c[2] ++ ";DisplayPlane:UnderRadar;PointInstruction:" ++ c[4];
         try expectStreams(c[0], 3, head ++ ";LineInstruction:" ++ c[5], head ++ ";Dash:0,3.6;LineStyle:_simple_,5.4,0.32," ++ c[6] ++ ";LineInstruction:_simple_");
     }

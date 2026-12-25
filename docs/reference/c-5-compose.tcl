@@ -3,12 +3,14 @@
 
 command tile57_compose_open {
     group c:Compose
-    synopsis {tile57_status tile57_compose_open(tile57_chart *const *charts, size_t n, tile57_compose **out, tile57_error *err);}
+    synopsis {tile57_status tile57_compose_open(tile57_chart *const *charts, size_t n, const char *partition_path, tile57_compose **out, tile57_error *err);}
     summary {Opens a compositor over N open charts: many charts in, one chart out.}
     description {
         The compositor builds the ownership partition from the coverage of the charts, or loads it. At each place, the chart with the largest scale that covers the ground owns it. The compositor then gives the outputs of a chart for the whole set.
 
-        The call skips a chart whose archive has no coverage. The partition file `partition.tpart` is found beside the archives. The call uses it when it matches the set of charts, and builds it again and writes it when it does not match.
+        The call skips a chart whose archive has no coverage. For a large library, the partition takes seconds to build, so a file can keep it. `partition_path` names this file, in a folder of your program. The call reads the file, and writes it when it is missing or does not match the charts. After a change of some charts, the call builds only their ground again. Give each set of charts its own path. When the call cannot read or write the file, it only takes longer.
+
+        With NULL, the call looks for a file `partition.tpart` beside the archives, which `tile57_bake_tree` leaves there. It writes that file again when it does not match, and makes no new file.
 
         The compositor borrows the charts. Each chart must stay open until `tile57_compose_close`. While the compositor serves, do not call the charts from other threads.
     }
@@ -19,7 +21,7 @@ command tile57_compose_open {
         tile57_chart *charts[1] = {NULL};
         if (tile57_chart_open("out/US5MD1MC/US5MD1MC.pmtiles", &charts[0], &err) != TILE57_OK) return 1;
         tile57_compose *c = NULL;
-        if (tile57_compose_open(charts, 1, &c, &err) == TILE57_OK) {
+        if (tile57_compose_open(charts, 1, "out/library.tpart", &c, &err) == TILE57_OK) {
             uint8_t *tile = NULL;
             size_t len = 0;
             bool owned = false;
@@ -32,7 +34,7 @@ command tile57_compose_open {
     see {tile57_compose_tree tile57_compose_rasters tile57_compose_tile tile57_compose_close}
     zig {
         function {tile57.compose.ComposeSource.open}
-        errors tile57.compose.ComposeSource.open {BadMagic MixedChartKinds OutOfMemory TooLarge Truncated UnsupportedVersion}
+        errors tile57.compose.ComposeSource.open {BadChecksum BadMagic MixedChartKinds OutOfMemory TooLarge Truncated UnsupportedVersion}
         synopsis {pub fn ComposeSource.open(gpa: std.mem.Allocator, archives: []const ChartArchive, load_partition: ?[]const u8) !?*ComposeSource}
         description {The call composes charts that are open. Make each `tile57.compose.ChartArchive` from `pmtilesReader()` and `decodedCoverage()` of a chart. The compositor borrows the charts: call `deinit` on the compositor before the charts. It gives null when no chart has coverage.}
         code {
@@ -49,10 +51,10 @@ command tile57_compose_open {
 
 command tile57_compose_rasters {
     group c:Compose
-    synopsis {tile57_status tile57_compose_rasters(tile57_raster_chart *const *charts, size_t n, tile57_compose **out, tile57_error *err);}
+    synopsis {tile57_status tile57_compose_rasters(tile57_raster_chart *const *charts, size_t n, const char *partition_path, tile57_compose **out, tile57_error *err);}
     summary {Opens a compositor over N open raster charts.}
     description {
-        The ownership is the same as for vector charts: the same scale bands, the same tie-break by date, and the same partition. The call skips a chart with a scale of 0 or with no coverage.
+        The ownership is the same as for vector charts: the same scale bands, the same tie-break by date, and the same partition. The call skips a chart with a scale of 0 or with no coverage. `partition_path` is the same as for `tile57_compose_open`, with a path of its own. With NULL, the call reads no file.
 
         The compositor gives `tile57_compose_tile` as an encoded picture, with the owning sheets on top. Each other output gives `TILE57_ERR_UNSUPPORTED`. One compositor holds one kind of chart. The compositor borrows the charts: close it before them.
     }
@@ -61,7 +63,7 @@ command tile57_compose_rasters {
     see {tile57_raster_chart_open tile57_compose_open}
     zig {
         function {tile57.compose.ComposeSource.openRasters}
-        errors tile57.compose.ComposeSource.openRasters {BadMagic MixedChartKinds OutOfMemory TooLarge Truncated UnsupportedVersion}
+        errors tile57.compose.ComposeSource.openRasters {BadChecksum BadMagic MixedChartKinds OutOfMemory TooLarge Truncated UnsupportedVersion}
         synopsis {pub fn ComposeSource.openRasters(gpa: std.mem.Allocator, archives: []const ChartArchive, load_partition: ?[]const u8) !?*ComposeSource}
         description {The raster form of `ComposeSource.open`. The tiles of the compositor are pictures.}
         code {
@@ -89,7 +91,7 @@ command tile57_compose_tree {
     see {tile57_compose_open tile57_bake_tree}
     zig {
         function {tile57.compose.ComposeSource.openFiles}
-        errors tile57.compose.ComposeSource.openFiles {BadMagic OutOfMemory TooLarge Truncated UnsupportedVersion}
+        errors tile57.compose.ComposeSource.openFiles {BadChecksum BadMagic OutOfMemory TooLarge Truncated UnsupportedVersion}
         synopsis {pub fn ComposeSource.openFiles(io: std.Io, gpa: std.mem.Allocator, paths: []const []const u8, load_partition: ?[]const u8) !?*ComposeSource}
         description {The call opens the archives at PATHS with mmap, and owns them. LOAD_PARTITION names a `partition.tpart` file to load, or null. It gives null when no archive has coverage. The C function also finds the archives of a folder; in Zig, give the paths.}
         code {
@@ -311,18 +313,18 @@ command tile57_compose_labels {
 
 command tile57_compose_query {
     group c:Compose
-    synopsis {tile57_status tile57_compose_query(tile57_compose *c, double lon, double lat, double zoom, const tile57_query_cb *cb, tile57_error *err);}
+    synopsis {tile57_status tile57_compose_query(tile57_compose *c, double lon, double lat, double zoom, const tile57_mariner *m, const tile57_query_cb *cb, tile57_error *err);}
     summary {Finds the features at a point across the composed set, for the cursor pick.}
     description {
         The rules are those of `tile57_chart_query`, across the boundaries of the charts.
     }
-    status TILE57_ERR_BADARG {An argument is NULL.}
+    status TILE57_ERR_BADARG {C or CB is NULL, or M has a value out of range.}
     status TILE57_ERR_UNSUPPORTED {The compositor holds raster charts.}
     see {tile57_chart_query tile57_s57_report}
     zig {
         function {tile57.compose.queryPoint}
         errors tile57.compose.queryPoint {BadBufferSize ImageTooLarge InvalidView NoSpaceLeft NoTessellator OutOfMemory TessellationFailed UseBuildInstead WriteFailed}
-        synopsis {pub fn compose.queryPoint(src: *ComposeSource, lon: f64, lat: f64, zoom: f64, cb: *const render.query.QueryCb) !void}
+        synopsis {pub fn compose.queryPoint(src: *ComposeSource, lon: f64, lat: f64, zoom: f64, settings: ?*const render.resolve.Settings, cb: *const render.query.QueryCb) !void}
         description {The composed form of `Chart.queryPoint`: the pick across the borders of the charts.}
         code {
             fn onFeature(ctx: ?*anyopaque, cls: [*]const u8, cls_len: usize, s57: [*]const u8, s57_len: usize, cell: [*]const u8, cell_len: usize) callconv(.c) void {
@@ -332,7 +334,7 @@ command tile57_compose_query {
 
             fn composePick(src: *tile57.compose.ComposeSource) !void {
                 const cb: tile57.render.query.QueryCb = .{ .ctx = null, .feature = &onFeature };
-                try tile57.compose.queryPoint(src, -76.4725278, 38.9471111, 16, &cb);
+                try tile57.compose.queryPoint(src, -76.4725278, 38.9471111, 16, null, &cb);
             }
         }
     }
@@ -419,6 +421,32 @@ command tile57_compose_max_zoom_at {
         code {
             fn cap(src: *tile57.compose.ComposeSource) u8 {
                 return src.maxZoomAt(-76.48, 38.974);
+            }
+        }
+    }
+}
+
+command tile57_compose_coarsest_scale {
+    group c:Compose
+    synopsis {int32_t tile57_compose_coarsest_scale(tile57_compose *c, double west, double south,
+                                      double east, double north, uint8_t zoom);}
+    summary {Gives the coarsest compilation scale of the charts in a view.}
+    description {
+        S-52 asks for the number of the enlargement on the screen. Divide this value by the scale of the view. A result above 1 is the enlargement of the chart in view that is enlarged the most. `zoom` is the zoom of the tiles on the screen. A view over the 180th meridian has an `east` that is less than its `west`.
+
+        The call looks at 16 by 16 places of the view, so it can miss a chart that has only a narrow strip of it. Call it when the view has moved, and not for each frame.
+    }
+    returns {The denominator of the scale, or 0 where no chart shows any ground.}
+    see {tile57_compose_max_zoom_at}
+    zig {
+        function {tile57.compose.ComposeSource.coarsestScale}
+        errors tile57.compose.ComposeSource.coarsestScale {}
+        synopsis {pub fn ComposeSource.coarsestScale(self: *const ComposeSource, west: f64, south: f64, east: f64, north: f64, z: u8) i32}
+        description {The method gives the denominator of the coarsest scale in a view.}
+        code {
+            fn enlargement(src: *tile57.compose.ComposeSource, view_scale: f64) f64 {
+                const scale = src.coarsestScale(-76.5, 38.95, -76.4, 39.0, 14);
+                return @max(1, @as(f64, @floatFromInt(scale)) / view_scale);
             }
         }
     }

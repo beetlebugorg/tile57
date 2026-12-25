@@ -56,6 +56,11 @@ fn start(it: *Interp) !void {
     };
     _ = try b.area(newobj, &.{&field}, &.{.{ .code = symins, .value = "AC(DEPVS);AP(MARSHES1);LS(DASH,2,CHMGD)" }});
     _ = try b.point(newobj, .{ .lon = 10.030, .lat = 50.004 }, &.{});
+    const zone = [_]tile57.enc.Point{
+        .{ .lon = 10.040, .lat = 50.002 }, .{ .lon = 10.046, .lat = 50.002 }, .{ .lon = 10.046, .lat = 50.006 },
+        .{ .lon = 10.040, .lat = 50.006 }, .{ .lon = 10.040, .lat = 50.002 },
+    };
+    _ = try b.area(try b.objectCode("PRCARE"), &.{&zone}, &.{});
     const bytes = try b.write(a, null);
     defer a.free(bytes);
     const open = try std.fmt.allocPrint(a, "set c [tile57::chart open -bytes [binary decode hex {x}]]", .{bytes});
@@ -95,6 +100,9 @@ test "display: a sounding gives the digits that the view draws, at the point onl
     // The group of the soundings, by which a mariner turns them off.
     try expect(&it, "33010", "dict get [lindex [$c display 10.005 50.01 15] end] viewing_group");
     try expect(&it, "33010", "dict get [lindex [$c display 10.005 50.01 15] end] viewing_groups");
+    // A depth number is over the radar picture only when there is one, as in
+    // the rule Sounding.lua.
+    try expect(&it, "OverRadar", "$c settings {radar_overlay 1}; dict get [lindex [$c display 10.005 50.01 15] end] plane");
 }
 
 test "display: a topmark is in the group of its buoy and in the group of topmarks" {
@@ -134,8 +142,9 @@ test "display: a new object has the drawing of its own symbol instruction" {
     try expect(&it, "{line CHCRID01 {} 21020 18}", "new 10.012 50.004 kind id color viewing_groups priority");
     // A fill has the priority of the fills, so it covers no mark of the chart.
     try expect(&it, "{fill {} DEPVS 21020 3} {pattern MARSHES1 {} 21020 18} {line simple CHMGD 21020 18}", "new 10.021 50.004 kind id color viewing_groups priority");
-    // With no instruction of its own, the S-101 rule draws it.
-    try expect(&it, "1", "expr {[lsearch [new 10.030 50.004 id] VATON*] >= 0}");
+    // With no instruction of its own, it has the mark of an unknown object, and it is
+    // no virtual AIS aid.
+    try expect(&it, "QUESMRK1", "new 10.030 50.004 id");
 }
 
 test "display: a label has the text of the view, and text is last" {
@@ -161,6 +170,21 @@ test "display: a feature past its SCAMIN needs ignore_scale_minimum" {
     // The zoom of a map with tiles of 512 px: 1:10,000 at this latitude is 14.21.
     try expect(&it, "1 0", "list [llength [ids BOYSPP 10.03 50.01 14.22 1]] [llength [ids BOYSPP 10.03 50.01 14.2 1]]");
     try expect(&it, "1", "$c settings {ignore_scale_minimum 1}; llength [ids BOYSPP 10.03 50.01 14]");
+}
+
+test "display: an area whose sign lies outside of it has no sign" {
+    var it: Interp = undefined;
+    try start(&it);
+    defer stop(&it);
+    // The sign is 15.3 mm from the middle of the area, and the nearest edge is at
+    // 215 m: 58 px fit from zoom 14.8. The pattern and the limit stay.
+    _ = try evalOk(&it, "proc zone {args} { set o {}; foreach i [$::c display 10.041 50.0025 {*}$args] { if {[dict get $i class] eq {PRCARE}} { lappend o [dict get $i kind] [dict get $i id] } }; set o }");
+    try expect(&it, "pattern TSSJCT02 line PRCARE51 symbol PRCARE51", "zone 15");
+    try expect(&it, "pattern TSSJCT02 line PRCARE51", "zone 14.4");
+    // The zoom of a map is 1 less for the same scale.
+    try expect(&it, "pattern TSSJCT02 line PRCARE51 symbol PRCARE51", "zone 14 1");
+    try expect(&it, "pattern TSSJCT02 line PRCARE51", "zone 13.4 1");
+    try expect(&it, "pattern TSSJCT02 line PRCARE51 symbol PRCARE51", "$c settings {ignore_scale_minimum 1}; zone 13");
 }
 
 test "settings: preferred_language is a language code" {

@@ -51,8 +51,8 @@ const ops = {
   marinerDefaults() { return t.marinerDefaults(); },
 
   // The cursor pick + the decoded report for each feature, in one round trip.
-  pick({ compose, chart, lon, lat, zoom }) {
-    return t.pick({ compose, chart, lon, lat, zoom }).map((f) => ({
+  pick({ compose, chart, lon, lat, zoom, mariner }) {
+    return t.pick({ compose, chart, lon, lat, zoom, mariner }).map((f) => ({
       ...f,
       report: (() => {
         try { return t.s57Report(f.cls, f.chart, f.s57); } catch { return null; }

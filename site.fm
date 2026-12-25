@@ -57,6 +57,7 @@ pages {
     docs/docs/guides/bindings.md     guides/bindings/       "Use the bindings"
     docs/docs/guides/enc-root.md     guides/enc-root/       "Bake an ENC_ROOT"
     docs/docs/guides/embed.md        guides/embed/          "Embed tile57 in an app"
+    docs/docs/guides/charttable.md   guides/charttable/     "Draw the charts with charttable"
     docs/docs/rendering.md           rendering/             "Draw with your own renderer"
     docs/docs/gpu-rendering.md       gpu-rendering/         "GPU rendering"
     docs/docs/api/render.md          c-api/render/          "Render surfaces"

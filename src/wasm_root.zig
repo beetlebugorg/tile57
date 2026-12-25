@@ -47,8 +47,8 @@ const QueryCb = extern struct {
     ctx: ?*anyopaque,
     feature: ?*const fn (?*anyopaque, [*c]const u8, usize, [*c]const u8, usize, [*c]const u8, usize) callconv(.c) void,
 };
-extern fn tile57_chart_query(chart: ?*anyopaque, lon: f64, lat: f64, zoom: f64, cb: *const QueryCb, err: ?*anyopaque) c_int;
-extern fn tile57_compose_query(c: ?*anyopaque, lon: f64, lat: f64, zoom: f64, cb: *const QueryCb, err: ?*anyopaque) c_int;
+extern fn tile57_chart_query(chart: ?*anyopaque, lon: f64, lat: f64, zoom: f64, m: ?*const anyopaque, cb: *const QueryCb, err: ?*anyopaque) c_int;
+extern fn tile57_compose_query(c: ?*anyopaque, lon: f64, lat: f64, zoom: f64, m: ?*const anyopaque, cb: *const QueryCb, err: ?*anyopaque) c_int;
 
 const QueryAcc = struct {
     list: std.ArrayList(u8) = .empty,
@@ -93,8 +93,9 @@ fn onQueryFeature(ctx: ?*anyopaque, cls: [*c]const u8, cls_len: usize, s57: [*c]
     accAppend(acc, "}");
 }
 
-/// The pick at (lon, lat) as JSON. `compose` when nonzero, else `chart`.
-export fn tile57_wasm_query(compose: ?*anyopaque, chart: ?*anyopaque, lon: f64, lat: f64, zoom: f64, out: ?*?[*]u8, out_len: ?*usize) i32 {
+/// The pick at (lon, lat) as JSON. `compose` when nonzero, else `chart`. `m` is
+/// a tile57_mariner, or null for each object at the scale.
+export fn tile57_wasm_query(compose: ?*anyopaque, chart: ?*anyopaque, lon: f64, lat: f64, zoom: f64, m: ?*const anyopaque, out: ?*?[*]u8, out_len: ?*usize) i32 {
     const o = out orelse return 1;
     const ol = out_len orelse return 1;
     o.* = null;
@@ -103,9 +104,9 @@ export fn tile57_wasm_query(compose: ?*anyopaque, chart: ?*anyopaque, lon: f64, 
     accAppend(&acc, "[");
     const cb = QueryCb{ .ctx = &acc, .feature = &onQueryFeature };
     const status = if (compose != null)
-        tile57_compose_query(compose, lon, lat, zoom, &cb, null)
+        tile57_compose_query(compose, lon, lat, zoom, m, &cb, null)
     else
-        tile57_chart_query(chart, lon, lat, zoom, &cb, null);
+        tile57_chart_query(chart, lon, lat, zoom, m, &cb, null);
     accAppend(&acc, "]");
     if (status != 0 or acc.failed) {
         acc.list.deinit(std.heap.c_allocator);

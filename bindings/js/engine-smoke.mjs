@@ -108,7 +108,7 @@ if (composed) {
   const list = E.tile57_wasm_alloc(4 * charts.length);
   charts.forEach((c, i) => dv().setUint32(list + 4 * i, c, true));
   const t0 = performance.now();
-  check("compose_open", E.tile57_compose_open(list, charts.length, outPtr, errPtr));
+  check("compose_open", E.tile57_compose_open(list, charts.length, 0, outPtr, errPtr));
   compose = dv().getUint32(outPtr, true);
   console.log(`composed ${charts.length} charts in ${(performance.now() - t0).toFixed(0)} ms`);
 }

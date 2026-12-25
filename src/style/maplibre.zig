@@ -269,6 +269,8 @@ const SCtx = struct {
     common: []const std.json.Value, // filters AND-ed onto every chart layer
     danger_must_show: std.json.Value, // true for a danger that no gate may hide
     text_group: ?std.json.Value, // extra filter for text layers
+    image_beneath: bool, // a radar picture or an image is under the chart (writeSort)
+    sign_fits: ?std.json.Value, // extra filter for point symbols, null with ignore_scamin
     size_scale: f64, // §4 physical-scale multiplier for icon/line/text sizes (1.0 = verbatim)
     text_scale: f64, // size_scale times the mariner's extra factor for text
     sounding_scale: f64, // size_scale times the mariner's extra factor for soundings
@@ -465,6 +467,14 @@ fn applyBucket(js: *Stringify, base: anytype, has_base: bool, bkt: Bucket, s: *c
     }
 }
 
+/// The sort key of a layer. With a radar picture, a mark over the radar comes after
+/// each mark under it, whatever the priority (S-52 PresLib §10.3.4.2): `step` is more
+/// than each value of `key`. It orders the marks of one layer, not the layers.
+fn writeSort(js: *Stringify, s: *const SCtx, key: anytype, comptime step: comptime_int) !void {
+    if (!s.image_beneath) return js.write(key);
+    try js.write(.{ "+", .{ "*", .{ "coalesce", .{ "get", "display_plane" }, 0 }, step }, key });
+}
+
 fn lineLayer(js: *Stringify, s: *const SCtx, sl: []const u8, name: []const u8, filt: anytype, dash: ?[2]f64, bkt: Bucket) !void {
     var buf: [96]u8 = undefined;
     const id = try std.fmt.bufPrint(&buf, "{s}-{s}{s}", .{ sl, name, bkt.suffix });
@@ -482,7 +492,7 @@ fn lineLayer(js: *Stringify, s: *const SCtx, sl: []const u8, name: []const u8, f
     // this tiebreak the outline could land on top and every sector read
     // black.
     try js.objectField("line-sort-key");
-    try js.write(.{ "coalesce", .{ "get", "lsk" }, 0 });
+    try writeSort(js, s, .{ "coalesce", .{ "get", "lsk" }, 0 }, 64000);
     try js.endObject();
     try js.objectField("paint");
     try linePaint(js, s.line_color, dash, s.size_scale);
@@ -520,12 +530,12 @@ fn round3(v: f64) f64 {
     return @round(v * 1000) / 1000;
 }
 
-fn pointLayout(js: *Stringify, alignment: []const u8, icon: std.json.Value, scale: f64) !void {
+fn pointLayout(js: *Stringify, s: *const SCtx, alignment: []const u8) !void {
     try js.beginObject();
     try js.objectField("icon-image");
-    try js.write(icon);
+    try js.write(s.point_img);
     try js.objectField("icon-size");
-    try writeScaled(js, ICON_SIZE, scale);
+    try writeScaled(js, ICON_SIZE, s.size_scale);
     try js.objectField("icon-rotate");
     try js.write(.{ "coalesce", .{ "get", "rotation_deg" }, 0 });
     try js.objectField("icon-allow-overlap");
@@ -540,7 +550,7 @@ fn pointLayout(js: *Stringify, alignment: []const u8, icon: std.json.Value, scal
     // the sort-key take effect. Mirrors fill-sort-key on the fill layers. NOTE: this
     // orders WITHIN one layer only; LIGHTS get their own top layer set (see json).
     try js.objectField("symbol-sort-key");
-    try js.write(SYMBOL_SORT);
+    try writeSort(js, s, SYMBOL_SORT, 64);
     try js.objectField("symbol-z-order");
     try js.write("auto");
     try js.objectField("icon-rotation-alignment");
@@ -559,8 +569,7 @@ const DANGER_CLASSES = .{ "OBSTRN", "WRECKS", "UWTROC" };
 const SOUNDINGS_PRIO = 18;
 
 // Effective DrawingPriority, baked per feature as `ep` (scene.augmentV3):
-// display_plane*64 + display_priority, with a danger class (DANGER_CLASSES)
-// folded to 19. The SOLE point z-order axis — the partition threshold and,
+// display_priority, with a danger class (DANGER_CLASSES) folded to 19. The SOLE point z-order axis — the partition threshold and,
 // via SYMBOL_SORT, the intra-layer sort key.
 const EP = .{ "coalesce", .{ "get", "ep" }, 0 };
 
@@ -596,9 +605,9 @@ fn applyPointBucket(js: *Stringify, s: *const SCtx, bkt: Bucket, comptime rot_no
     const not_light = .{ "!=", .{ "get", "lt" }, 1 };
     switch (mode) {
         // UNDER soundings: effective-prio < 18 (dangers carry 19), not a light.
-        .base => try applyBucket(js, .{ "all", rot, .{ "<", EP, SOUNDINGS_PRIO }, not_light }, true, bkt, s, null),
+        .base => try applyBucket(js, .{ "all", rot, .{ "<", EP, SOUNDINGS_PRIO }, not_light }, true, bkt, s, s.sign_fits),
         // OVER soundings: effective-prio >= 18 (dangers included via ep 19), not a light.
-        .dangers_only => try applyBucket(js, .{ "all", rot, .{ ">=", EP, SOUNDINGS_PRIO }, not_light }, true, bkt, s, null),
+        .dangers_only => try applyBucket(js, .{ "all", rot, .{ ">=", EP, SOUNDINGS_PRIO }, not_light }, true, bkt, s, s.sign_fits),
         // LIGHTS on top (kept a dedicated pass for legibility order).
         .lights_only => try applyBucket(js, .{ "all", rot, .{ "==", .{ "get", "lt" }, 1 } }, true, bkt, s, null),
     }
@@ -618,7 +627,7 @@ fn pointSymbolLayers(js: *Stringify, s: *const SCtx, sl: []const u8, bkt: Bucket
     try layerHead(js, vid, "symbol", sl);
     try applyPointBucket(js, s, bkt, false, mode);
     try js.objectField("layout");
-    try pointLayout(js, "viewport", s.point_img, s.size_scale);
+    try pointLayout(js, s, "viewport");
     try js.endObject();
     // map-aligned (true-north)
     var nbuf: [96]u8 = undefined;
@@ -627,7 +636,7 @@ fn pointSymbolLayers(js: *Stringify, s: *const SCtx, sl: []const u8, bkt: Bucket
     try layerHead(js, nid, "symbol", sl);
     try applyPointBucket(js, s, bkt, true, mode);
     try js.objectField("layout");
-    try pointLayout(js, "map", s.point_img, s.size_scale);
+    try pointLayout(js, s, "map");
     try js.endObject();
 }
 
@@ -719,7 +728,7 @@ fn fillLayer(js: *Stringify, s: *const SCtx, sl: []const u8, bkt: Bucket) !void 
     try js.objectField("layout");
     try js.beginObject();
     try js.objectField("fill-sort-key");
-    try js.write(FILL_SORT);
+    try writeSort(js, s, FILL_SORT, 64000);
     try js.endObject();
     try js.objectField("paint");
     try js.beginObject();
@@ -840,7 +849,7 @@ fn linestyleLayers(js: *Stringify, s: *const SCtx, ls: std.json.Value, bkt: Buck
         try js.objectField("layout");
         try js.beginObject();
         try js.objectField("line-sort-key");
-        try js.write(.{ "coalesce", .{ "get", "lsk" }, 0 });
+        try writeSort(js, s, .{ "coalesce", .{ "get", "lsk" }, 0 }, 64000);
         try js.endObject();
         try js.objectField("paint");
         try js.beginObject();
@@ -1093,6 +1102,8 @@ pub fn json(alloc: std.mem.Allocator, opts: Options) ![]u8 {
         .common = try mariner.commonChartFilters(ba, &m, opts.enabled_bands, opts.now_unix),
         .danger_must_show = try mariner.dangerMustShow(b, &m),
         .text_group = try mariner.textGroupFilter(b, &m),
+        .image_beneath = m.imageBeneath(),
+        .sign_fits = if (opts.ignore_scamin) null else try mariner.signFits(b, &m, opts.size_scale),
         .size_scale = opts.size_scale,
         .text_scale = opts.size_scale * m.text_size_scale,
         .sounding_scale = opts.size_scale * m.sounding_size_scale,
@@ -1697,6 +1708,44 @@ test "json: a color table with no usable NODTA gets the no-data color of the sch
     };
 }
 
+test "json: a sign beside the middle of its area waits until it lies in the area" {
+    const a = std.testing.allocator;
+    const turned = "[\"<=\",[\"coalesce\",[\"get\",\"fzt\"],-99],[\"zoom\"]]";
+    const north_up = "[\"<=\",[\"coalesce\",[\"get\",\"fz\"],-99],[\"zoom\"]]";
+    const larger = "[\"<=\",[\"+\",[\"coalesce\",[\"get\",\"fzt\"],-99],1.0],[\"zoom\"]]";
+    const m = mariner.Settings{ .date_dependent = false };
+    const up = mariner.Settings{ .date_dependent = false, .north_up = true };
+    for ([_]struct { m: mariner.Settings, size: f64 = 1, live: bool = false, ignore: bool = false, want: ?[]const u8 }{
+        .{ .m = m, .want = turned },
+        .{ .m = up, .want = north_up },
+        .{ .m = m, .size = 2, .want = larger },
+        .{ .m = m, .live = true, .want = turned },
+        .{ .m = up, .ignore = true, .want = null },
+    }) |c| {
+        const opts = Options{
+            .scheme = "day",
+            .colortables_json =
+            \\{"day":{"DEPDW":"#c9edff"},"dusk":{},"night":{}}
+            ,
+            .sprite = "sprite",
+            .glyphs = "glyphs/{fontstack}/{range}.pbf",
+            .mariner = c.m,
+            .size_scale = c.size,
+            .scamin_filter_gate = c.live,
+            .ignore_scamin = c.ignore,
+        };
+        const out = try json(a, opts);
+        defer a.free(out);
+        errdefer std.debug.print("want {s}\n", .{c.want orelse "-"});
+        for ([_][]const u8{ turned, north_up, larger }) |clause| {
+            const want = if (c.want) |w| std.mem.eql(u8, w, clause) else false;
+            // The two passes of the point symbols that are no lights, each with its
+            // true-north layer.
+            try std.testing.expectEqual(@as(usize, if (want) 4 else 0), std.mem.count(u8, out, clause));
+        }
+    }
+}
+
 test "json: ignore_scamin drops SCAMIN gating (no buckets, no zoom-gate)" {
     const a = std.testing.allocator;
     const ct =
@@ -1763,7 +1812,7 @@ test "json: point z-order = display_priority alone (threshold partition + danger
     });
     defer a.free(out);
 
-    // symbol-sort-key = the baked ep (plane*64 + display_priority, dangers
+    // symbol-sort-key = the baked ep (display_priority, dangers
     // folded to an effective 19 at bake — scene.augmentV3).
     try std.testing.expect(std.mem.indexOf(u8, out, "\"symbol-sort-key\":[\"coalesce\",[\"get\",\"ep\"],0]") != null);
     // The under-soundings pass filters on effective-prio < 18 (the threshold).
@@ -1788,6 +1837,23 @@ test "json: point z-order = display_priority alone (threshold partition + danger
     try std.testing.expect(i_under < i_snd);
     try std.testing.expect(i_snd < i_over);
     try std.testing.expect(i_over < i_lt);
+}
+
+test "json: the marks over the radar are on top with a radar picture, and not without" {
+    const a = std.testing.allocator;
+    const plane = "\"display_plane\"";
+    var m = mariner.Settings{};
+    for ([_]bool{ false, true }) |radar| {
+        m.radar_overlay = radar;
+        const out = try json(a, .{ .scheme = "day", .colortables_json = cs_ct, .sprite = "sprite", .glyphs = "g/{fontstack}/{range}.pbf", .mariner = m });
+        defer a.free(out);
+        for ([_][]const u8{ "fill", "line", "symbol" }) |kind| {
+            const key = try std.fmt.allocPrint(a, "\"{s}-sort-key\":[\"+\",[\"*\",[\"coalesce\",[\"get\",{s}],0],", .{ kind, plane });
+            defer a.free(key);
+            try std.testing.expectEqual(radar, std.mem.indexOf(u8, out, key) != null);
+        }
+        try std.testing.expectEqual(radar, std.mem.indexOf(u8, out, plane) != null);
+    }
 }
 
 test "json: the soundings switch drives the soundings layers' visibility" {
@@ -2018,6 +2084,15 @@ test "buildFromTemplate: feet depth unit -> contour label uses M_TO_FT" {
     const out = try buildFromTemplate(a, cs_template, &m, cs_ct, null, 1700000000);
     defer a.free(out);
     try std.testing.expect(std.mem.indexOf(u8, out, "3.280839895") != null);
+}
+
+test "buildFromTemplate: the label of a contour is cut to its tenth, and not rounded up" {
+    const a = std.testing.allocator;
+    const out = try buildFromTemplate(a, cs_template, &.{}, cs_ct, null, 1700000000);
+    defer a.free(out);
+    // A contour of 3.6 m must not read 4.
+    try std.testing.expect(std.mem.indexOf(u8, out, "[\"round\",[\"get\",\"valdco\"]]") == null);
+    try std.testing.expect(std.mem.indexOf(u8, out, "[\"floor\",[\"+\",[\"*\",[\"get\",\"valdco\"],10],0.000001]]") != null);
 }
 
 test "buildFromTemplate: feet picks the sounding feet glyph variant; metres doesn't" {
