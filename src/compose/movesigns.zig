@@ -170,8 +170,9 @@ pub const Signs = struct {
     lock: pmtiles.Lock = .{},
 
     const Chart = struct {
-        /// A bit for each map of the partition whose moves are there.
-        ready: std.atomic.Value(u64) = .init(0),
+        /// A bit for each map of the partition whose moves are there. A map is one
+        /// zoom level at least, so 32 bits are enough, and wasm32 has no wider atomic.
+        ready: std.atomic.Value(u32) = .init(0),
         /// The moves for each map, in the order of the partition.
         moves: [][]const Move = &.{},
         /// One thread searches a chart, and others search their own.
@@ -210,8 +211,8 @@ pub const Signs = struct {
         const first = for (self.part.maps, 0..) |*m, i| {
             if (m == map) break i;
         } else return &.{};
-        if (first >= 64) return &.{};
-        const bit = @as(u64, 1) << @intCast(first);
+        if (first >= 32) return &.{};
+        const bit = @as(u32, 1) << @intCast(first);
         const chart = &self.charts[ci];
         if (chart.ready.load(.acquire) & bit == 0) {
             chart.lock.lock();
