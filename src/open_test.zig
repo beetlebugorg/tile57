@@ -360,6 +360,45 @@ test "bake.tree bakes a chart again for an update that comes in a folder of its 
     try testing.expectEqual(@as(u32, 1), (try one(f.arena.allocator(), c)).applied);
 }
 
+test "a folder for each edition: each one is complete, from a folder and from a zip" {
+    const io = testIo();
+    for ([_]bool{ false, true }) |native| {
+        var f = Folder.init(native);
+        defer f.deinit();
+        const a = f.arena.allocator();
+        try f.write("in/A/2", &.{ 1, 2, 3 });
+        try f.tmp.dir.createDirPath(io, "in/A/3");
+        const id: tc.Id = .{ .edition = if (native) "3.0" else "3" };
+        const third = if (native) try tc.s101Base(a, id) else try tc.s57Base(a, id, true);
+        const first: tc.Id = .{ .edition = "3", .update = 1 };
+        try tc.write(io, f.tmp.dir, &.{
+            .{ .name = "in/A/3/TS5TEST1.000", .data = third },
+            .{ .name = "in/A/3/TS5TEST1.001", .data = if (native) try tc.s101Update(a, first, .adds) else try tc.s57Update(a, first, .adds) },
+        });
+        // Edition 2 ended with a cancellation, and edition 3 lives.
+        const end: tc.Id = .{ .edition = "0", .update = 4 };
+        try tc.write(io, f.tmp.dir, &.{.{ .name = "in/A/2/TS5TEST1.004", .data = if (native) try tc.s101Update(a, end, .none) else try tc.s57Update(a, end, .none) }});
+        var entries: [7]zipsrc.TestFile = undefined;
+        for (&entries, [_][]const u8{ "2/TS5TEST1.000", "2/TS5TEST1.001", "2/TS5TEST1.002", "2/TS5TEST1.003", "2/TS5TEST1.004", "3/TS5TEST1.000", "3/TS5TEST1.001" }) |*e, n| {
+            const name = try std.fmt.allocPrint(a, "in/A/{s}", .{n});
+            e.* = .{ .name = name["in/".len..], .data = try f.tmp.dir.readFileAlloc(io, name, a, .unlimited), .deflate = true };
+        }
+        const zp = try f.path("set.zip");
+        try zipsrc.writeTestZip(a, io, zp, &entries);
+        try testing.expectEqual(@as(usize, 2), try tile57.bake.tree(io, try f.path("in"), try f.path("out"), null, 1, null, null, null));
+        try testing.expectEqual(@as(usize, 2), try tile57.bake.zip(io, zp, try f.path("zout"), null, 1, null, null, null));
+        for ([_]struct { []const u8, u32 }{ .{ "out/A/2", 4 }, .{ "out/A/3", 1 }, .{ "zout/2", 4 }, .{ "zout/3", 1 } }) |want| {
+            const c = try Chart.openFile(io, try f.path(try std.fmt.allocPrint(a, "{s}/TS5TEST1.pmtiles", .{want[0]})), null);
+            defer c.deinit();
+            const r = try one(a, c);
+            try testing.expectEqual(want[1], r.applied);
+            try testing.expect(r.complete());
+            try testing.expectEqual(@as(usize, 0), r.unused.len);
+            try testing.expectEqual(want[1] == 4, r.cancelled);
+        }
+    }
+}
+
 test "the bake copies the files that a chart names, and no other file beside it" {
     const io = testIo();
     for ([_]bool{ false, true }) |native| {

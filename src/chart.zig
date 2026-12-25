@@ -655,7 +655,9 @@ pub fn readCellFromZip(io: std.Io, arc: *const zipsrc.Archive, idx: usize) !Cell
     const name = try gpa.dupe(u8, std.fs.path.basename(arc.entries[idx].name));
     errdefer gpa.free(name);
 
-    const up_idx = try arc.updatesFor(gpa, idx);
+    const files = try filesInZip(io, arc, idx, base);
+    defer gpa.free(files);
+    const up_idx = try arc.updatesFor(gpa, idx, files);
     defer gpa.free(up_idx);
     const updates = try gpa.alloc(source.Update, up_idx.len);
     var n: usize = 0;
@@ -684,6 +686,31 @@ pub fn readCellFromZip(io: std.Io, arc: *const zipsrc.Archive, idx: usize) !Cell
     return .{ .name = name, .base = base, .updates = updates, .looked = source.fileNumber(name) == 0 };
 }
 
+/// The twin of `source.folders` for a zip: the entries in the folders of a chart,
+/// with none from a folder that has a base of another edition. Free with `gpa`.
+fn filesInZip(io: std.Io, arc: *const zipsrc.Archive, idx: usize, base: []const u8) ![]usize {
+    const path = std.fs.path;
+    const files = try arc.filesOf(gpa, idx);
+    errdefer gpa.free(files);
+    const name = path.basename(arc.entries[idx].name);
+    var others: std.StringHashMapUnmanaged(void) = .empty; // the folders to leave out
+    defer others.deinit(gpa);
+    for (files) |k| {
+        const at = arc.entries[k].name;
+        if (k == idx or !std.mem.eql(u8, path.basename(at), name)) continue;
+        const bytes = arc.readAlloc(gpa, io, k, MAX_CELL_BYTES) catch "";
+        defer gpa.free(bytes);
+        if (!source.sameEdition(base, bytes)) try others.put(gpa, path.dirname(at) orelse "", {});
+    }
+    var n: usize = 0;
+    for (files) |k| {
+        if (others.contains(path.dirname(arc.entries[k].name) orelse "")) continue;
+        files[n] = k;
+        n += 1;
+    }
+    return gpa.realloc(files, n);
+}
+
 /// The directory to write a chart's referenced files into, or null when the
 /// caller did not give this chart a directory of its own.
 ///
@@ -710,7 +737,10 @@ fn writeAuxFromZip(io: std.Io, arc: *const zipsrc.Archive, idx: usize, out_path:
     defer arena.deinit();
     const a = arena.allocator();
     var files = std.ArrayList(auxfiles.File).empty;
-    for (arc.filesOf(a, idx) catch return) |si| {
+    const base = arc.readAlloc(a, io, idx, MAX_CELL_BYTES) catch return;
+    const at = filesInZip(io, arc, idx, base) catch return;
+    defer gpa.free(at);
+    for (at) |si| {
         const name = arc.entries[si].name;
         if (!auxfiles.isContent(name) or !(names.has(a, name) catch continue)) continue;
         const bytes = arc.readAlloc(a, io, si, auxfiles.max_file_bytes) catch continue;

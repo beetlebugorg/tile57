@@ -347,13 +347,11 @@ pub const Archive = struct {
     /// re-issued base includes its earlier updates and is delivered with only
     /// the ones that follow, so a chain may start above `.001`, and the update
     /// gate selects which of these apply. Empty when `i` is not a base cell.
-    /// Caller frees.
-    pub fn updatesFor(self: *const Archive, gpa: Allocator, i: usize) ![]usize {
+    /// `files` has the files of the chart (`filesOf`). Caller frees.
+    pub fn updatesFor(self: *const Archive, gpa: Allocator, i: usize, files: []const usize) ![]usize {
         const name = std.fs.path.basenamePosix(self.entries[i].name);
         if (!std.mem.endsWith(u8, name, ".000")) return &.{};
         var at: [1000]?usize = @splat(null);
-        const files = try self.filesOf(gpa, i);
-        defer gpa.free(files);
         for (files) |k| {
             const other = std.fs.path.basenamePosix(self.entries[k].name);
             if (other.len != name.len or !std.mem.startsWith(u8, other, name[0 .. name.len - 3])) continue;
@@ -735,7 +733,7 @@ test "the update chain follows the cell across a gap" {
     defer arc.deinit();
 
     const base = arc.find("ENC_ROOT/US5MD12M/US5MD12M.000").?;
-    const ups = try arc.updatesFor(gpa, base);
+    const ups = try arc.updatesFor(gpa, base, arc.siblingsOf(base));
     defer gpa.free(ups);
     try testing.expectEqual(@as(usize, 3), ups.len);
     try testing.expectEqualStrings("ENC_ROOT/US5MD12M/US5MD12M.001", arc.entries[ups[0]].name);
@@ -744,7 +742,7 @@ test "the update chain follows the cell across a gap" {
 
     // A .TXT is not a base cell, so it has no chain.
     const txt = arc.find("ENC_ROOT/US5MD12M/US5MD12M.TXT").?;
-    const none = try arc.updatesFor(gpa, txt);
+    const none = try arc.updatesFor(gpa, txt, arc.siblingsOf(txt));
     defer gpa.free(none);
     try testing.expectEqual(@as(usize, 0), none.len);
 }
@@ -768,14 +766,14 @@ test "an update in a numbered folder of its own belongs to the chart" {
     var arc = try Archive.open(gpa, io, zpath);
     defer arc.deinit();
     const base = arc.find("ENC_ROOT/GB/GB5X/1/0/GB5X.000").?;
-    const ups = try arc.updatesFor(gpa, base);
+    const files = try arc.filesOf(gpa, base);
+    defer gpa.free(files);
+    try testing.expectEqual(@as(usize, 4), files.len);
+    const ups = try arc.updatesFor(gpa, base, files);
     defer gpa.free(ups);
     try testing.expectEqual(@as(usize, 2), ups.len);
     try testing.expectEqualStrings("ENC_ROOT/GB/GB5X/1/2/GB5X.002", arc.entries[ups[0]].name);
     try testing.expectEqualStrings("ENC_ROOT/GB/GB5X/1/10/GB5X.010", arc.entries[ups[1]].name);
-    const files = try arc.filesOf(gpa, base);
-    defer gpa.free(files);
-    try testing.expectEqual(@as(usize, 4), files.len);
 }
 
 test "a cell's directory names the files it references" {

@@ -71,7 +71,7 @@ ENC_ROOT/GB/GB5X01SW/1/1/GB5X01SW.001    its first update
 ENC_ROOT/GB/GB5X01SW/1/2/GB5X01SW.002    its second update
 ```
 
-tile57 finds these updates too, in a folder and in a `.zip` file. The rule: when the folder of the `.000` file has a number of one to three digits for its name, the numbered folders beside it count. Keep the folders as the chart office made them.
+tile57 finds these updates too, in a folder and in a `.zip` file. The rule: when the folder of the `.000` file has a number of one to three digits for its name, the numbered folders beside it count. A folder with a `.000` file of another edition does not count: it belongs to that edition. Keep the folders as the chart office made them.
 
 An update in any other place is not in the chart. The bake then writes a line for it:
 

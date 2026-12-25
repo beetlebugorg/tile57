@@ -226,7 +226,7 @@ pub fn run(io: std.Io, a: std.mem.Allocator, args: []const [:0]const u8) !void {
                 const stem = std.fs.path.stem(std.fs.path.basename(entry.path));
                 const path = try std.fs.path.join(a, &.{ base_path, entry.path });
                 if (seen.get(stem)) |k| {
-                    if (source.isLaterEdition(path, cell_paths.items[k])) cell_paths.items[k] = path;
+                    if (source.isLater(path, cell_paths.items[k])) cell_paths.items[k] = path;
                     continue;
                 }
                 try seen.put(try a.dupe(u8, stem), cell_paths.items.len);
