@@ -1071,6 +1071,10 @@ fn drawnOnShallowWater(arena: std.mem.Allocator, mariner: tile57.render.resolve.
         Attr{ .code = try b.attributeCode("SYMINS"), .value = "SY(BRTHNO01);SY(BCNCAR02);TX('V-AIS',3,2,2,'15110',2,0,CHMGD,11)" },
         Attr{ .code = try b.attributeCode("INFORM"), .value = "Virtual AIS AtoN, East Cardinal" },
     });
+    // A new object with no drawing of its own.
+    _ = try b.point(try b.objectCode("NEWOBJ"), .{ .lon = 10.0062, .lat = 50.0055 }, &.{
+        Attr{ .code = try b.attributeCode("CLSNAM"), .value = "Wave energy device" },
+    });
     for ([_][]const u8{ "DEPARE", "M_COVR" }) |class| _ = try b.area(try b.objectCode(class), &.{&box(-1, -1, 6)}, if (class[0] == 'D') &.{
         Attr{ .code = try b.attributeCode("DRVAL1"), .value = "0" },
         Attr{ .code = try b.attributeCode("DRVAL2"), .value = "5" },
@@ -1239,6 +1243,8 @@ test "a virtual aid has the S-101 symbol of its type, and not the drawing of the
     const water = rec.find("DEPARE", .fill, "") orelse return error.NoFill;
     const aid = rec.find("NEWOBJ", .symbol, "VATON02") orelse return error.NoAid;
     try testing.expect(aid > water);
+    // The mark of an unknown object is on the one with no drawing, and it has no "V-AIS".
+    try testing.expect((rec.find("NEWOBJ", .symbol, "QUESMRK1") orelse return error.NoMark) > water);
     for ([_][]const u8{ "BCNCAR02", "VATON00", "INFORM01" }) |name|
         try testing.expectEqual(null, rec.find("NEWOBJ", .symbol, name));
 }
