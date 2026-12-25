@@ -1804,6 +1804,7 @@ pub fn renderComposeLabels(src: *compose_mod.ComposeSource, lon: f64, lat: f64, 
     const colors = try sharedColors();
     var vs = render.vector.VectorSurface.init(a, colors, palette, settings, cb);
     vs.setView(zoom, lat); // scale at which labels declutter
+    vs.view_x = tile.lonLatToWorld(lon, lat)[0];
     vs.view_rotation = rotation_rad; // contour-label uprightness + screen-frame declutter
     vs.labels_only = true; // the view-level text pass draws no geometry
     const surf = vs.asSurface();
@@ -1897,6 +1898,7 @@ pub fn renderComposeSurfaceView(src: *compose_mod.ComposeSource, lon: f64, lat: 
     var vs = render.vector.VectorSurface.init(a, colors, palette, settings, cb);
     vs.store = store.asStore();
     vs.setView(zoom, lat); // scale at which labels/symbols declutter
+    vs.view_x = tile.lonLatToWorld(lon, lat)[0];
     vs.view_rotation = rotation_rad; // contour-label uprightness + screen-frame declutter
 
     var vt = viewTiles(lon, lat, zoom, w, h);
@@ -2115,6 +2117,7 @@ fn renderComposeGpuSceneInner(src: *compose_mod.ComposeSource, lon: f64, lat: f6
     // first thing to read when tile-shaped holes appear over charted ground.
     if (empty > 0) note("gpu scene z{d}: {d}/{d} tiles empty ({d} fresh)\n", .{ vt.z, empty, total, fresh });
 
+    turnLabels(cands.items, lon);
     parts.append(sa, try render.gpu.assembleLabels(sa, sa, cands.items, zoom, lat, settings.ignore_scamin)) catch {};
 
     out.scene = try render.gpu.assemble(out.arena.allocator(), sa, parts.items);
@@ -2234,6 +2237,13 @@ pub fn composeWaterAround(src: *compose_mod.ComposeSource, lon: f64, lat: f64, z
     var slots: [4]Chart.QueryTile = undefined;
     composeReplay(src, arena.allocator(), z, Chart.waterTiles(lon, lat, z, upp, &slots), ws.asSurface(), &ws);
     ws.reach(max_px, bearing, out);
+}
+
+/// Puts each label on the side of the world that is nearest to the middle of the
+/// view, so that two labels beside the 180th meridian are beside each other.
+fn turnLabels(cands: []render.gpu.LabelCandidate, lon: f64) void {
+    const middle = lon / 360 + 0.5;
+    for (cands) |*c| c.ax += @floatCast(@round(middle - c.ax));
 }
 
 /// Cursor object-query over a runtime compositor (the S-52 §10.8 pick across the
@@ -3173,6 +3183,7 @@ pub const Chart = struct {
         var vs = render.vector.VectorSurface.init(a, colors, palette, settings, cb);
         vs.store = store.asStore();
         vs.setView(zoom, lat); // scale at which labels/symbols declutter
+        vs.view_x = tile.lonLatToWorld(lon, lat)[0];
         vs.view_rotation = rotation_rad; // contour-label uprightness + screen-frame declutter
         const surf = vs.asSurface();
 
@@ -3262,6 +3273,7 @@ pub const Chart = struct {
         // Labels: box every candidate at the view zoom and declutter across the
         // WHOLE view at once, so a name never repeats across a seam. Cheap — no
         // re-shaping (that was cached per tile).
+        turnLabels(cands.items, lon);
         parts.append(sa, try render.gpu.assembleLabels(sa, sa, cands.items, zoom, lat, settings.ignore_scamin)) catch {};
 
         out.scene = try render.gpu.assemble(out.arena.allocator(), sa, parts.items);
@@ -3338,6 +3350,7 @@ pub const Chart = struct {
         const colors = try self.viewColorsRef();
         var vs = render.vector.VectorSurface.init(a, colors, palette, settings, cb);
         vs.setView(zoom, lat); // scale at which labels declutter
+        vs.view_x = tile.lonLatToWorld(lon, lat)[0];
         vs.view_rotation = rotation_rad; // contour-label uprightness + screen-frame declutter
         vs.labels_only = true; // the view-level text pass draws no geometry
         const surf = vs.asSurface();

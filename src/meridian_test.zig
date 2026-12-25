@@ -399,6 +399,40 @@ test "a chart with no bake is the same over the 180th meridian" {
     try testing.expectEqual(0, try differentBytes(charts[0], charts[1], 14));
 }
 
+const Texts = struct {
+    const V = tile57.render.vector;
+    n: usize = 0,
+
+    fn fill(_: ?*anyopaque, _: *const V.CFeature, _: *const V.CWorldRings, _: V.CColor, _: c_int) callconv(.c) void {}
+    fn stroke(_: ?*anyopaque, _: *const V.CFeature, _: *const V.CWorldRings, _: f32, _: f32, _: f32, _: V.CColor) callconv(.c) void {}
+    fn symbol(_: ?*anyopaque, _: *const V.CFeature, _: V.CWorldPt, _: *const V.CLocalRings, _: V.CColor, _: c_int, _: f32, _: V.CRotAlign) callconv(.c) void {}
+    fn glyphs(_: ?*anyopaque, _: *const V.CFeature, _: V.CWorldPt, _: *const V.CLocalRings, _: V.CColor, _: V.CColor, _: f32, _: V.CRotAlign, _: i32) callconv(.c) void {}
+    fn text(ctx: ?*anyopaque, _: *const V.CFeature, _: V.CWorldPt, _: f32, _: f32, _: [*]const u8, _: usize, _: f32, _: f32, _: V.CRotAlign, _: V.CColor, _: V.CColor, _: i32, _: i32) callconv(.c) void {
+        const t: *Texts = @ptrCast(@alignCast(ctx.?));
+        t.n += 1;
+    }
+};
+
+test "two names on the two sides of the 180th meridian do not cover each other" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const l = try both(arena.allocator(), .two_charts, 12_000);
+    defer for (l) |x| x.deinit();
+    const st = Settings{ .display_other = true };
+    var texts: [2]Texts = .{ .{}, .{} };
+    var quads: [2]usize = undefined;
+    for (l, [_]Place{ .meridian, .control }, &texts, &quads) |x, p, *t, *q| {
+        const cb = Texts.V.CSurface{ .ctx = t, .fill_area = Texts.fill, .stroke_line = Texts.stroke, .draw_symbol = Texts.symbol, .draw_text = Texts.glyphs, .draw_text_str = Texts.text };
+        try tile57.compose.renderLabels(x.src, p.middle(), LAT, 14, 0, VIEW, VIEW, .day, &st, &cb);
+        const g = try tile57.compose.renderGpuScene(x.src, p.middle(), LAT, 14, VIEW, VIEW, .day, &st, 1);
+        defer g.deinit();
+        q.* = g.scene.quads.len;
+    }
+    try testing.expect(texts[1].n > 0);
+    try testing.expectEqual(texts[1].n, texts[0].n);
+    try testing.expectEqual(quads[1], quads[0]);
+}
+
 test "a real chart that is moved to the 180th meridian has the same tiles and pictures" {
     tile57.portray.setQuiet(true);
     const s57 = tile57.formats.s57;
