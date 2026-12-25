@@ -2537,7 +2537,14 @@ fn soundingsOf(v: u8) ?bool {
 // "YYYYMMDD" or "" from the fixed char[9] field.
 fn dateViewSlice(buf: *const [9]u8) []const u8 {
     const n = std.mem.indexOfScalar(u8, buf, 0) orelse buf.len;
-    return buf[0..@min(n, 8)];
+    return buf[0..n];
+}
+
+fn isViewingDate(text: []const u8) bool {
+    if (text.len == 0 or std.mem.eql(u8, text, "today")) return true;
+    return text.len == 8 and for (text) |c| {
+        if (!std.ascii.isDigit(c)) break false;
+    } else true;
 }
 
 // Translate the extern CMariner into the internal mariner.Settings the
@@ -2547,17 +2554,18 @@ fn dateViewSlice(buf: *const [9]u8) []const u8 {
 // The most viewing groups a mariner may turn off. S-52 numbers them below
 // 100000, and a real deny-list holds a few hundred.
 const MAX_VIEWING_GROUPS: u32 = 1 << 16;
-const bad_mariner = "mariner has a non-finite or out-of-range value, or too many viewing groups";
+const bad_mariner = "mariner has a non-finite or out-of-range value, a date_view that is not YYYYMMDD, today, or empty, or too many viewing groups";
 
 // marinerFromC, after a check of the values that reach geometry and allocation:
-// every depth and scale finite, every scale at most 64, and the viewing-group
-// list within MAX_VIEWING_GROUPS. Null when one fails.
+// every depth and scale finite, every scale at most 64, a viewing date that is
+// one, and the viewing-group list within MAX_VIEWING_GROUPS. Null when one fails.
 fn marinerChecked(cm: *const CMariner) ?mariner.Settings {
     if (cm.viewing_groups_off_len > MAX_VIEWING_GROUPS) return null;
     const vals = [_]f64{ cm.shallow_contour, cm.safety_contour, cm.deep_contour, cm.safety_depth };
     for (vals) |v| if (!std.math.isFinite(v)) return null;
     const scales = [_]f64{ cm.size_scale, cm.text_size_scale, cm.sounding_size_scale, cm.device_scale };
     for (scales) |v| if (!std.math.isFinite(v) or v > 64) return null;
+    if (!isViewingDate(dateViewSlice(&cm.date_view))) return null;
     return marinerFromC(cm);
 }
 

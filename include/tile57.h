@@ -762,7 +762,8 @@ struct tile57_mariner {
     bool text_names, show_light_descriptions, text_other;
     bool date_dependent, highlight_date_dependent;
     char date_view[9]; /* "YYYYMMDD", "today", or "" (no viewing date: no
-                        * object is hidden by its dates). */
+                        * object is hidden by its dates). Any other text is
+                        * TILE57_ERR_BADARG. */
     bool ignore_scamin; /* no feature is hidden by its smallest scale (SCAMIN),
                          * the switch of S-52 PresLib 10.4.2. Far below the
                          * scales of its chart a tile has only the wrecks,

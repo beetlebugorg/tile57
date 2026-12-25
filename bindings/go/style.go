@@ -245,7 +245,8 @@ func (m Mariner) toC(arena *cArena) C.tile57_mariner {
 	c.official_text = C.bool(m.OfficialText)
 	c.date_dependent = C.bool(m.DateDependent)
 	c.highlight_date_dependent = C.bool(m.HighlightDateDependent)
-	for i := 0; i < len(m.DateView) && i < 8; i++ {
+	// One byte more than a date has, so that the engine refuses a longer text.
+	for i := 0; i < len(m.DateView) && i < len(c.date_view); i++ {
 		c.date_view[i] = C.char(m.DateView[i])
 	}
 	c.ignore_scamin = C.bool(m.IgnoreScamin)

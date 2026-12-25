@@ -130,6 +130,18 @@ test "a mariner with a non-finite value or a huge list gives BADARG" {
     try eq(c.TILE57_OK, styleBuild(&bad));
 }
 
+test "a viewing date that is not one gives BADARG" {
+    var m: c.tile57_mariner = undefined;
+    c.tile57_mariner_defaults(&m);
+    // The last two fill the field, with no NUL.
+    for ([_][]const u8{ "", "today", "20261225", "tomorrow", "2026", "2026-12-", "2026-12-2", "202612259" }, 0..) |date, i| {
+        errdefer std.debug.print("date_view \"{s}\"\n", .{date});
+        m.date_view = @splat(0);
+        for (date, m.date_view[0..date.len]) |b, *to| to.* = @bitCast(b);
+        try eq(if (i < 3) c.TILE57_OK else c.TILE57_ERR_BADARG, styleBuild(&m));
+    }
+}
+
 test "a sprite pixel_ratio past the limit gives BADARG" {
     var e = noErr();
     var assets = std.mem.zeroes(c.tile57_assets);
