@@ -26,14 +26,14 @@ command tile57_warmup {
     synopsis {void tile57_warmup(void);}
     summary {Fills the global read-only tables of the process on the calling thread.}
     description {
-        The tables are the S-100 feature catalogue and the table of complex line styles. Call this function one time on the main thread before you open or bake charts from worker threads. Then the bake and the render on many threads have no race. More calls have no effect. The first call writes the commit of the engine to stderr.
+        The tables are the S-100 feature catalogue and the table of complex line styles. The first open or bake fills them too, and a second thread waits for it. Call this function only to have this wait at the start of the program. More calls have no effect. The first call writes the commit of the engine to stderr.
     }
     see {tile57_bake_charts}
     zig {
         function {tile57.warmup}
         errors tile57.warmup {}
         synopsis {pub fn warmup() void}
-        description {Call it one time on the main thread before a bake or an open on another thread.}
+        description {Call it to have the wait for the tables at the start of the program.}
         code {
             fn start() void {
                 tile57.warmup();

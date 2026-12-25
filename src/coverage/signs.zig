@@ -41,8 +41,8 @@ pub const AreaSign = struct {
 /// The metres of one unit of latitude.
 const METRES: f64 = 1e-7 * 60 * 1852;
 
-/// A shape for the list. Null when nothing is left of it, or when it goes over
-/// the 180th meridian.
+/// A shape for the list. Null when nothing is left of it, or when it goes the long
+/// way around the world.
 pub fn shape(a: std.mem.Allocator, parts: []const []const s57.LonLat, cscl: i32) !?[]const []const [2]i32 {
     var out = std.ArrayList([]const [2]i32).empty;
     const tol = TOLERANCE_M * @as(f64, @floatFromInt(@max(cscl, 1))) / METRES;
@@ -250,8 +250,9 @@ pub fn decode(a: std.mem.Allocator, bytes: []const u8) error{ BadList, OutOfMemo
     return list;
 }
 
+/// A chart over the 180th meridian goes on past 180 degrees (s57.Cell.unfold).
 fn coordinate(v: i64) error{BadList}!i32 {
-    return if (@abs(v) > 1_800_000_000) error.BadList else @intCast(v);
+    return if (v < -1_800_000_000) error.BadList else std.math.cast(i32, v) orelse error.BadList;
 }
 
 const Envelope = struct { signs: ?[2]u64 = null };
@@ -325,6 +326,8 @@ test "a list of areas comes back, and bytes of any origin give no fault" {
     const list = [_]AreaSign{
         .{ .object = 70_000, .at = .{ -1_799_999_993, 899_999_999 }, .rings = &.{&.{ .{ -1_800_000_000, 0 }, .{ -20, 10 }, .{ 0, -900_000_000 }, .{ -1_800_000_000, 0 } }} },
         .{ .object = 0, .at = .{ 5, -7 }, .rings = &.{ &.{ .{ 0, 0 }, .{ 10, 0 }, .{ 0, 10 }, .{ 0, 0 } }, &.{ .{ 20, 0 }, .{ 30, 0 }, .{ 30, 40 }, .{ 20, 0 } } } },
+        // A chart over the 180th meridian goes on past 180 degrees.
+        .{ .object = 3, .at = .{ 1_800_500_000, 5 }, .rings = &.{&.{ .{ 1_799_000_000, 0 }, .{ 1_802_000_000, 10 }, .{ 1_799_000_000, 10 }, .{ 1_799_000_000, 0 } }} },
         .{ .object = 7, .at = .{ 11, 12 }, .rings = &.{&.{ .{ 0, 0 }, .{ 10, 10 }, .{ 20, 30 } }}, .line = true },
     };
     const bytes = try encode(a, &list);
