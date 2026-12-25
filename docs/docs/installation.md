@@ -10,7 +10,7 @@ The program and the library have the IHO S-101 Portrayal Catalogue in them. They
 
 ## Homebrew
 
-On macOS and Linux, install the program from our Homebrew tap:
+If you have [Homebrew](https://brew.sh/) on macOS or Linux, install the program from the tap of beetlebug. A new Linux system does not have it: use one of the next two sections there. On Linux, Homebrew also needs a C compiler for this step (`build-essential` on Debian and Ubuntu), and it does not work on Alpine.
 
 ```sh
 brew install beetlebugorg/tap/tile57
@@ -23,9 +23,12 @@ Each release has a `.deb` package for `amd64` and for `arm64`. There is no apt r
 
 ```sh
 version=0.4.0
-curl -fsSLO https://github.com/beetlebugorg/tile57/releases/download/v$version/tile57_${version}_amd64.deb
-sudo apt install ./tile57_${version}_amd64.deb
+arch=$(dpkg --print-architecture)
+curl -fsSLO https://github.com/beetlebugorg/tile57/releases/download/v$version/tile57_${version}_$arch.deb
+sudo apt install ./tile57_${version}_$arch.deb
 ```
+
+A minimal system has no `curl`: run `apt update` and `apt install curl` as root first. If you are root, leave out `sudo` here and in the next section.
 
 ## Download the program
 
@@ -40,18 +43,20 @@ Each release has an archive for each platform, `tile57-VERSION-TARGET.tar.gz`, a
 | Windows on arm64 | `aarch64-windows-gnu` |
 | Windows on x86-64 | `x86_64-windows-gnu` |
 
-Set `version` and `target`, and run these commands:
+The Linux program needs no C library of the system, so it also runs on a system with musl, such as Alpine. Set `version` and `target`, and run these commands:
 
 ```sh
 version=0.4.0
-target=aarch64-macos
+target=x86_64-linux-gnu
 curl -fsSLO https://github.com/beetlebugorg/tile57/releases/download/v$version/tile57-$version-$target.tar.gz
 curl -fsSLO https://github.com/beetlebugorg/tile57/releases/download/v$version/SHA256SUMS
-shasum -a 256 -c SHA256SUMS --ignore-missing
+grep "$target" SHA256SUMS | sha256sum -c
 tar xzf tile57-$version-$target.tar.gz
 sudo install -m755 tile57-$version-$target/bin/tile57 /usr/local/bin/
 tile57 version
 ```
+
+On macOS, write `shasum -a 256 -c` in place of `sha256sum -c`.
 
 The macOS programs are not notarized. If Gatekeeper does not open the program, remove the quarantine attribute from the folder before you install it. Homebrew does this step for you.
 
@@ -61,7 +66,15 @@ xattr -dr com.apple.quarantine tile57-$version-$target
 
 ## Build from source
 
-The build needs Zig 0.17.1 and no other tool: no CMake and no system libraries. Download Zig 0.17.1 from [ziglang.org/download](https://ziglang.org/download/), and put it in a folder of the `PATH`.
+The build needs git and Zig 0.17.1, and no other tool: no CMake and no system libraries. Download Zig 0.17.1 from [ziglang.org/download](https://ziglang.org/download/), and put it in a folder of the `PATH`. PyPI has the same compiler, for a computer that has Python and does not reach that site. This makes a program `zig` from it:
+
+```sh
+python3 -m venv zig-venv
+zig-venv/bin/pip install ziglang==0.17.1
+printf '#!/bin/sh\nexec "%s" -m ziglang "$@"\n' "$PWD/zig-venv/bin/python" > zig-venv/bin/zig
+chmod +x zig-venv/bin/zig
+export PATH="$PWD/zig-venv/bin:$PATH"
+```
 
 ```sh
 git clone https://github.com/beetlebugorg/tile57.git
@@ -71,7 +84,7 @@ zig build
 zig build test
 ```
 
-The submodule command gets the IHO S-101 Portrayal Catalogue in `vendor/`. `zig build` writes these files:
+The submodule command gets the IHO S-101 Portrayal Catalogue in `vendor/`. `zig build` does not install the program: run it as `zig-out/bin/tile57`, or copy it to a folder of the `PATH`. You can leave out `zig build test`: it runs the unit tests, and takes longer than the build. The build writes these files:
 
 | File | Description |
 |--------|-----------|

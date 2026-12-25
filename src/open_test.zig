@@ -232,6 +232,10 @@ test "a chart with no features fails in each open, and a file that is no chart t
         try testing.expect(tile57.errorText(c[2]).ptr != @errorName(c[2]).ptr);
     }
     try testing.expectError(error.FileNotFound, Chart.openPath(try f.path("none.000"), null, false));
+    // A source chart where an archive must be has a reason of its own, and a page has not.
+    try testing.expectError(error.SourceChart, Chart.openBytes(base, .pmtiles, null));
+    try testing.expectError(error.InvalidArchive, Chart.openBytes(page, .pmtiles, null));
+    try testing.expectError(error.InvalidArchive, Chart.openBytes(base[0..23], .pmtiles, null));
     // Bytes that say they are an archive fail as one.
     try testing.expectError(error.InvalidArchive, Chart.openBytes("PMTiles\x03 and no header", .auto, null));
 
@@ -323,6 +327,23 @@ test "bake.tree bakes a chart again for a new update, also after a gap" {
     const c = try Chart.openFile(io, try f.path("out/A/TS5TEST1.pmtiles"), null);
     defer c.deinit();
     try testing.expect(!(try one(f.arena.allocator(), c)).complete());
+}
+
+test "bake.tree bakes a chart again for an update that its producer packed before the last bake" {
+    const io = testIo();
+    var f = Folder.init(false);
+    defer f.deinit();
+    try f.write("in/A", &.{});
+    const in = try f.path("in");
+    const out = try f.path("out");
+    try testing.expectEqual(@as(usize, 1), try tile57.bake.tree(io, in, out, null, 1, null, null, null));
+    try std.Io.sleep(io, .fromMilliseconds(50), .awake);
+    // An unzip writes the file now and gives it the time in the archive.
+    const old = std.Io.Timestamp.fromNanoseconds(1_700_000_000 * std.time.ns_per_s);
+    try tc.write(io, f.tmp.dir, &.{.{ .name = "in/A/TS5TEST1.001", .data = try f.update(1) }});
+    try f.tmp.dir.setTimestamps(io, "in/A/TS5TEST1.001", .{ .modify_timestamp = .{ .new = old } });
+    try testing.expectEqual(@as(usize, 1), try tile57.bake.tree(io, in, out, null, 1, null, null, null));
+    try testing.expectEqual(@as(usize, 0), try tile57.bake.tree(io, in, out, null, 1, null, null, null));
 }
 
 test "the bake copies the files that a chart names, and no other file beside it" {

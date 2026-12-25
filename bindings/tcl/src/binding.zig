@@ -328,8 +328,8 @@ fn cmdMariner(it: *Interp, argv: []const Value, _: ?*Cmd) Error!Value {
 
 /// The real path of `path`, when the program allows a read of it.
 fn readablePath(it: *Interp, b: *Binding, path: []const u8) Error![]const u8 {
-    const real = std.Io.Dir.cwd().realPathFileAlloc(b.opts.io, path, it.alloc()) catch
-        return it.failCode("TILE57 OPEN", "cannot open \"{s}\"", .{path});
+    const real = std.Io.Dir.cwd().realPathFileAlloc(b.opts.io, path, it.alloc()) catch |e|
+        return it.failCode("TILE57 OPEN", "cannot open \"{s}\": {s}", .{ path, tile57.errorText(e) });
     if (b.opts.read) |ok| if (!ok(b.opts.read_ctx, real)) return it.failCode("TILE57 DENIED", "the program does not allow a read of \"{s}\"", .{path});
     return real;
 }
@@ -418,7 +418,7 @@ fn attrList(it: *Interp, f: s57.Feature) Error!Value {
 fn portrayal(it: *Interp, h: *ChartH, cell: *s57.Cell) Error![]const ?[]const u8 {
     if (h.portrayal) |p| return p;
     const p = tile57.portray.cell(h.arena.allocator(), cell, if (std.c.getenv("TILE57_S101_RULES")) |d| std.mem.span(d) else "", h.ctx) catch |e|
-        return it.failCode("TILE57 RENDER", "the portrayal failed: {s}", .{@errorName(e)});
+        return it.failCode("TILE57 RENDER", "the portrayal failed: {s}", .{tile57.errorText(e)});
     h.portrayal = p;
     return p;
 }
@@ -619,7 +619,7 @@ fn cmdChart(it: *Interp, argv: []const Value, _: ?*Cmd) Error!Value {
             .night => .night,
         };
         const png = c.renderView(lon, lat, zoom, @intCast(w), @intCast(hh), palette, &settings, form.output(), null) catch |e|
-            return it.failCode("TILE57 RENDER", "the picture failed: {s}", .{@errorName(e)});
+            return it.failCode("TILE57 RENDER", "the picture failed: {s}", .{tile57.errorText(e)});
         defer tile57.freeBytes(png);
         return bytesVal(it, png);
     }
@@ -633,7 +633,7 @@ fn cmdChart(it: *Interp, argv: []const Value, _: ?*Cmd) Error!Value {
         const c = try renderChart(it, h);
         var acc = QueryAcc{ .it = it };
         const cb = tile57.render.query.QueryCb{ .ctx = &acc, .feature = QueryAcc.feature };
-        c.queryPoint(lon, lat, zoom, if (argv.len == 7) &settings else null, &cb) catch |e| return it.failCode("TILE57 RENDER", "the query failed: {s}", .{@errorName(e)});
+        c.queryPoint(lon, lat, zoom, if (argv.len == 7) &settings else null, &cb) catch |e| return it.failCode("TILE57 RENDER", "the query failed: {s}", .{tile57.errorText(e)});
         if (acc.failed) return error.OutOfMemory;
         return listVal(it, acc.items.items);
     }
@@ -696,7 +696,7 @@ fn cmdChart(it: *Interp, argv: []const Value, _: ?*Cmd) Error!Value {
             ctx = try tile57.portray.marinerContext(a, m);
         }
         const r = tile57.portray.cellFeatures(a, cell, &.{@intCast(fi)}, ctx, .{ .trace = traced }) catch |e|
-            return it.failCode("TILE57 RENDER", "the portrayal failed: {s}", .{@errorName(e)});
+            return it.failCode("TILE57 RENDER", "the portrayal failed: {s}", .{tile57.errorText(e)});
         const f = cell.features[fi];
         const head = portray.Head{
             .id = .{ .int = @intCast(fi) },
@@ -726,7 +726,7 @@ fn cmdChart(it: *Interp, argv: []const Value, _: ?*Cmd) Error!Value {
             .map = map,
             .view = .{ .streams = streams, .safety_contour = h.ctx.safety_contour },
         }) catch |e|
-            return it.failCode("TILE57 RENDER", "the query failed: {s}", .{@errorName(e)});
+            return it.failCode("TILE57 RENDER", "the query failed: {s}", .{tile57.errorText(e)});
         if (op[0] == 'd') {
             // The tiles of a map with the generated style have 512 px.
             const scale = tile57.render.resolve.Scale.at(if (map) zoom + 1 else zoom, lat);
@@ -894,6 +894,21 @@ test "a policy refuses a read" {
     try std.testing.expectEqualStrings("TILE57 DENIED", try evalOk(&it, "catch {tile57::chart open " ++ SAMPLE ++ "} - o; dict get $o -errorcode"));
 }
 
+test "a view that is not possible is an error with its reason" {
+    var it: Interp = undefined;
+    try it.init(std.testing.allocator);
+    defer it.deinit();
+    try register(&it, .{ .io = std.testing.io, .gpa = std.testing.allocator });
+    defer unregister(&it);
+    _ = try evalOk(&it, "set c [tile57::chart open -bytes [tile57::bake chart " ++ SAMPLE ++ "]]; set m [tile57::compose open $c]");
+    for ([_][]const u8{ "$c png -size {8 8}", "$c query", "$m png -size {8 8}", "$m query" }) |cmd| {
+        var buf: [160]u8 = undefined;
+        const text = try std.fmt.bufPrint(&buf, "catch {{{s} -at {{NaN 0}} -zoom 3}} e; string match {{*failed: lon, lat and zoom must be finite*}} $e", .{cmd});
+        try std.testing.expectEqualStrings("1", try evalOk(&it, text));
+    }
+    _ = try evalOk(&it, "$m close; $c close");
+}
+
 // ---- JSON -----------------------------------------------------------------------
 
 /// A JSON value as a Tcl value: an object gives a dict, an array a list,
@@ -963,7 +978,7 @@ fn cmdSymbology(it: *Interp, argv: []const Value, _: ?*Cmd) Error!Value {
                 return it.failCode("TILE57 BADARG", "{s}", .{symbology.fault(&buf, item, p) orelse @errorName(e)});
             },
             error.OutOfMemory => return error.OutOfMemory,
-            else => return it.failCode("TILE57 RENDER", "the picture failed: {s}", .{@errorName(e)}),
+            else => return it.failCode("TILE57 RENDER", "the picture failed: {s}", .{tile57.errorText(e)}),
         } orelse return Value.empty;
         defer gpa.free(png);
         return bytesVal(it, png);
@@ -1200,7 +1215,7 @@ fn cmdCompose(it: *Interp, argv: []const Value, _: ?*Cmd) Error!Value {
             .night => .night,
         };
         const png = tile57.compose.renderView(h.src, try it.real(argv[3]), try it.real(argv[4]), try it.real(argv[5]), @intCast(w), @intCast(hh), palette, &settings, form.output(), null) catch |e|
-            return it.failCode("TILE57 RENDER", "the picture failed: {s}", .{@errorName(e)});
+            return it.failCode("TILE57 RENDER", "the picture failed: {s}", .{tile57.errorText(e)});
         defer tile57.freeBytes(png);
         return bytesVal(it, png);
     }
@@ -1211,7 +1226,7 @@ fn cmdCompose(it: *Interp, argv: []const Value, _: ?*Cmd) Error!Value {
         var acc = QueryAcc{ .it = it };
         const cb = tile57.render.query.QueryCb{ .ctx = &acc, .feature = QueryAcc.feature };
         tile57.compose.queryPoint(h.src, try it.real(argv[3]), try it.real(argv[4]), try it.real(argv[5]), if (argv.len == 7) &settings else null, &cb) catch |e|
-            return it.failCode("TILE57 RENDER", "the query failed: {s}", .{@errorName(e)});
+            return it.failCode("TILE57 RENDER", "the query failed: {s}", .{tile57.errorText(e)});
         if (acc.failed) return error.OutOfMemory;
         return listVal(it, acc.items.items);
     }

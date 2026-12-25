@@ -26,7 +26,7 @@ pub fn kindOf(e: anyerror) Kind {
         error.Unsupported => .unsupported,
         error.InvalidView, error.InvalidParams, error.PatternTooLarge => .badarg,
         error.RenderFailed, error.TileGen => .render,
-        error.InvalidCell, error.InvalidArchive, error.InvalidPartition => .parse,
+        error.InvalidCell, error.InvalidArchive, error.InvalidPartition, error.SourceChart => .parse,
         // Specific S-57 / ISO 8211 parse failures, propagated so the message
         // carries the exact reason (e.g. "BadLeader", "UnknownRUIN").
         error.ShortLeader,
@@ -87,6 +87,7 @@ pub fn kindOf(e: anyerror) Kind {
         error.NotKap,
         error.BadRaster,
         error.Truncated,
+        error.BadChecksum,
         => .parse,
         error.UnsupportedCompression,
         error.UnsupportedCompressionMethod,
@@ -110,6 +111,7 @@ pub fn describe(e: anyerror) []const u8 {
         error.InvalidCell => "malformed S-57 cell",
         error.InvalidArchive => "malformed PMTiles archive",
         error.InvalidPartition => "malformed or stale partition",
+        error.SourceChart => "this is a source chart (S-57 or S-101), and not a baked archive: bake it first, for example with `tile57 bake`",
         error.Unsupported => "unsupported input",
         error.RenderFailed => "render failed",
         error.OutOfMemory => "out of memory",
@@ -172,6 +174,7 @@ pub fn describe(e: anyerror) []const u8 {
         error.StreamTooLong, error.TooLarge => "data is larger than the limit",
         error.UnsupportedCompression, error.UnsupportedCompressionMethod => "unsupported compression",
         error.UnsupportedVersion => "unsupported format version",
+        error.BadChecksum => "the bytes do not match their checksum",
         // PNG, KAP raster, and partition data.
         error.NotPng => "malformed PNG image",
         error.ImageTooLarge => "image size is zero or larger than the limit",

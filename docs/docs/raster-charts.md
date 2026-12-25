@@ -126,7 +126,15 @@ The border cuts off the paper margin. Two sheets of the same area meet at their 
 
 The zooms go from z0 to the zoom whose ground resolution matches the pixel of the sheet. An ocean sheet at 1:10,000,000 goes to z7, and a plotting sheet at 1:1,058,400 goes to z10. A deeper bake adds no data that the survey has, so a host that needs a closer view magnifies the top level.
 
-The bake refuses a sheet whose fit cannot reproduce its own control points, and prints the sheet and the reason. The tolerance is in source pixels, so it has the same meaning on a harbor plan and on an ocean sheet.
+The bake skips a sheet that it cannot put in its right place, prints the name and the reason, and goes on with the next sheet. These are the usual reasons:
+
+- The sheet has no `PLY` border, so it can own no ground.
+- The sheet has too few `REF` control points.
+- The fit cannot reproduce the control points of the sheet. The tolerance is in pixels of the sheet, so it has the same meaning on a harbor plan and on an ocean sheet.
+
+When no sheet is left, the bake fails.
+
+Bake the ENC charts and the sheets into two folders. The bake stops when one folder holds `.000` files and `.KAP` files, because a compositor holds one kind of chart.
 
 ## Quilt the sheets
 

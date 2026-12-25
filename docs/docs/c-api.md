@@ -59,7 +59,7 @@ void tile57_warmup(void);
 void tile57_free(void *ptr);
 ```
 
-[`tile57_warmup`](https://beetlebug.org/tile57/reference/tile57_warmup/) fills the global read-only tables of the process: the S-100 feature catalogue and the table of complex line styles. Call it one time on the main thread before you open or bake charts from worker threads. More calls have no effect.
+[`tile57_warmup`](https://beetlebug.org/tile57/reference/tile57_warmup/) fills the global read-only tables of the process: the S-100 feature catalogue and the table of complex line styles. The first open or bake does it too, and a second thread waits for it. Call it only to have this wait at the start of the program. More calls have no effect.
 
 [`tile57_free`](https://beetlebug.org/tile57/reference/tile57_free/) releases each buffer that the engine gives: a tile, a style, an array of SCAMIN values, or colour tables. Each buffer has its length before its first byte, so the pointer is enough.
 

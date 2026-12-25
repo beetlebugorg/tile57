@@ -1,0 +1,2 @@
+<!-- area: Safety -->
+- **A damaged partition file is never used.** The file says which chart owns which ground, and a program can keep it for years on one card. One damaged byte could give the ground of a harbor chart to a coarser chart, and nothing said so. The file has a checksum at its end now. If that is not right, the partition is worked out again, and the file is written anew. The same is true for a file of an older version.

@@ -7,12 +7,17 @@
 #   tclsh tools/land.tcl -watch          land each pushed branch land/NAME
 #   tclsh tools/land.tcl fix-x -dry      check only: no push, no comment
 #   tclsh tools/land.tcl -dry            check the current branch
+#   tclsh tools/land.tcl -dry -check test,wasm
+#                                        only these checks, as the lander
+#                                        runs them (-dry only)
 #   tclsh tools/land.tcl -why FILE       the areas of a file, and the checks
 #
 #   tclsh tools/land.tcl -watch -once -handoff DIR
 #                                        the check job of the workflow Land
 #   ... -only fast|full                  only the branches of the fast path
 #                                        (fast and text), or only the others
+#   ... -part main|test-1|test-2|symbology  only the checks of one part, for
+#                                        check jobs that run side by side
 #   tclsh tools/land.tcl -publish DIR    the publish job of the workflow Land
 #   tclsh tools/land.tcl -waiting        the branches land/NAME that wait
 #                                        for their authors; exit code 1
@@ -26,6 +31,17 @@
 # pushes, comments, and records a failure itself (land::publish). A tip in
 # tools/land-hold.txt on main never lands: the first word of each line is
 # the full hash of a tip. -once makes one round of -watch.
+#
+# The checks of a branch take the longest in three places: the build, the
+# tests, and the symbology app. Each is the compile of one large program
+# on one core, so more cores do not help, and jobs side by side do.
+# The tests are two parts, each with a half of the test programs.
+# With -part NAME a check job runs only the checks of that part (the table
+# parts below) and writes DIR/NAME.PART.land. -publish puts the parts of a
+# branch together (land::results): the branch lands only when each part of
+# the table says passed for the same tip, the same main, and the same
+# tree. A part that is missing lands nothing, and one part that failed
+# fails the branch.
 #
 # Options: -tries N is the most runs of the checks when main moves
 # (default 3). -keep keeps the worktree. -every S is the time between two
@@ -105,7 +121,9 @@
 # pushes: a pass lands the first that passes and fast-forwards main to
 # it, and the pass after it checks the next on the new main. A branch
 # behind the newest main does not land, and its author brings the commits
-# onto main.
+# onto main. A branch that sits on another branch that waits has the
+# commits of that one: only the top of such a chain runs the checks, and
+# its land brings each branch below it to main.
 #
 # The workflow Main check runs the long checks on main after each land,
 # side by side. A red one makes the branch land-freeze at that commit,
@@ -131,6 +149,11 @@ namespace eval land {
     # the push and writes its result to DIR; the publish job pushes it.
     variable handoff ""
     variable handed 0
+    # -part NAME: this check job runs only the checks of the part NAME.
+    variable part ""
+    # -check NAME,...: the checks of a dry run, in place of those of its
+    # areas. Only with -dry: a land runs each check of its areas.
+    variable pick {}
     variable repo beetlebugorg/tile57
     variable root [file dirname [file dirname [file normalize [info script]]]]
     variable deep {build.zig build.zig.zon .github/workflows/** tools/land.tcl}
@@ -141,11 +164,11 @@ namespace eval land {
     variable areas {
         engine {
             {src/** include/** shaders/** vendor/** tools/*.zig tools/*.json}
-            {test wasm go symbology-unit symbology}
+            {test-1 test-2 wasm go symbology-unit symbology}
         }
         go {
             {bindings/go/**}
-            {test go}
+            {test-1 test-2 go}
         }
         wasm {
             {bindings/js/** bindings/shared/** bindings/parity/** bindings/scripts/**}
@@ -153,7 +176,7 @@ namespace eval land {
         }
         release {
             {scripts/**}
-            {test}
+            {test-1 test-2}
         }
         docs {
             {docs/** site.fm}
@@ -173,7 +196,12 @@ namespace eval land {
     # needs are not on the PATH skips, and the comment names it. The memory
     # cap is 6 GB, or the number of gigabytes here. The build of the symbology
     # app with ztk needs 7.8 GB (one compiler, --release=safe).
-    # The check test is red when the tests pass and a test writes on
+    # The tests are two checks, test-1 and test-2, each with a half of the
+    # test programs (-Dtest-part of build.zig), so that two jobs run them
+    # side by side. Together they run what zig build install test runs.
+    # The check go links the library, so it builds it first: its job is
+    # not the job of the tests.
+    # A check of the tests is red when the tests pass and a test writes on
     # stderr: Zig names such a test with "failed command:", and the run looks
     # red. Other lines of zig build, such as "info: fetching", stay.
     variable checks {
@@ -183,17 +211,40 @@ namespace eval land {
         pictures {{curl} {tclsh tools/spec/test/check-pictures-test.tcl && tclsh tools/check-pictures.tcl check -base origin/main}}
         check-pages {{} {tclsh tools/spec/test/spec-page-test.tcl && tclsh tools/spec-page.tcl check docs/static/conformance && tclsh tools/spec-page.tcl checks docs/static/conformance}}
         build {{} {"$ZIG" build}}
-        test  {{} {e=$(mktemp); "$ZIG" build install test 2>"$e"; r=$?; cat "$e" >&2; if [ $r = 0 ] && grep -q "^failed command: " "$e"; then echo "land: the tests passed, and a test wrote on stderr"; r=1; fi; rm -f "$e"; exit $r}}
+        test-1 {{} {e=$(mktemp); "$ZIG" build install test -Dtest-part=1/2 2>"$e"; r=$?; cat "$e" >&2; if [ $r = 0 ] && grep -q "^failed command: " "$e"; then echo "land: the tests passed, and a test wrote on stderr"; r=1; fi; rm -f "$e"; exit $r}}
+        test-2 {{} {e=$(mktemp); "$ZIG" build test -Dtest-part=2/2 2>"$e"; r=$?; cat "$e" >&2; if [ $r = 0 ] && grep -q "^failed command: " "$e"; then echo "land: the tests passed, and a test wrote on stderr"; r=1; fi; rm -f "$e"; exit $r}}
         wasm  {{} {"$ZIG" build wasm-engine}}
-        js    {{node} {node bindings/js/demo/report-test.mjs}}
-        go    {{go} {cd bindings/go && go test ./...}}
+        js    {{node} {node bindings/js/demo/report-test.mjs && node bindings/js/test/style-settings.mjs && node bindings/js/test/closed-handle.mjs && node bindings/js/test/settings.mjs}}
+        go    {{go} {"$ZIG" build && cd bindings/go && go test ./...}}
         symbology-unit {{} {tclsh tools/symbology/test/unit.tcl}}
         symbology {{} {"$ZIG" build symbology-test} 10}
         symbology-web {{node} {"$ZIG" build symbology-web && node tools/symbology/test/web-smoke.mjs zig-out/symbology-web}}
     }
     variable always {fmt repo changes}
+    # part -> checks, for check jobs side by side (-part). A check that no
+    # part names is in the part main. The publish job asks for a result of
+    # each part by these names, so a new part needs a new job in the
+    # workflow Land in the same change.
+    variable parts {
+        test-1 {test-1}
+        test-2 {test-2}
+        symbology {symbology symbology-web}
+    }
     # The checks of a branch of text (land::pathOf): no compile.
     variable textChecks {fmt repo changes pictures check-pages}
+}
+
+# The names of the parts: main, and the parts of the table parts.
+proc land::partNames {} {
+    variable parts
+    return [concat main [dict keys $parts]]
+}
+
+# The part of the check NAME.
+proc land::partOf {name} {
+    variable parts
+    dict for {p names} $parts {if {$name in $names} {return $p}}
+    return main
 }
 
 # The regular expression of a glob: * and ? stay in one folder, ** goes
@@ -272,7 +323,7 @@ proc land::checksOf {path files all} {
     # changes, so a change that compiles but breaks a test does not land
     # unseen (#136). The cross-build (wasm, go) waits for a full run.
     set want [concat $always build]
-    foreach n [plan $files 0] {if {$n in {test symbology-unit symbology js}} {lappend want $n}}
+    foreach n [plan $files 0] {if {$n in {test-1 test-2 symbology-unit symbology js}} {lappend want $n}}
     lmap n [dict keys $checks] {if {$n ni $want} continue; set n}
 }
 
@@ -865,9 +916,7 @@ proc land::onMain {dir base names tag} {
     }
     set todo [lmap n $names {if {[dict exists $known $n]} continue; set n}]
     if {[llength $todo]} {
-        # The go check links the library that the test check builds.
         set run $todo
-        if {"go" in $run && "test" ni $run} {set run [linsert $run 0 test]}
         set wt [file join [workRoot] tile57-$tag-main]
         if {[file exists $wt]} {catch {git worktree remove --force $wt}; file delete -force $wt}
         git worktree prune
@@ -1259,6 +1308,102 @@ proc land::dropReq {state name} {
 # not held, main is still the base, each commit has a valid signature, and
 # the tree is the checked tree. A
 # failure gets its comment and goes into the file failed.
+# Deletes each branch land/NAME of origin whose tip the commit SHA of main
+# has in it. Such a branch was below the branch that landed: the watch
+# checks only the top of a chain (land::main), and the fast-forward to the
+# top brought the commits of each one below it to main, with the comments
+# on their issues. A tip that this clone does not have is not in SHA, and
+# its branch stays. The lease deletes a branch only at the tip that was
+# compared.
+proc land::below {sha} {
+    if {[catch {git ls-remote --heads origin refs/heads/land/*} ls]} return
+    foreach l [split $ls \n] {
+        if {![regexp {^([0-9a-f]{40})\s+refs/heads/(land/[A-Za-z0-9._/-]+)$} $l - tip n]} continue
+        if {[catch {git merge-base --is-ancestor $tip $sha}]} continue
+        if {![catch {git push -q --force-with-lease=refs/heads/$n:$tip origin --delete $n}]} {
+            puts "land: $n landed with it: main has its tip [string range $tip 0 9]"
+        }
+    }
+}
+
+# The results in the folder DIR of the publish job, as a list of
+# {LABEL RESULT}. A file with no key part is a whole result, as a check
+# job with no -part writes it. The files of the parts of one branch become
+# one result, with the rows of each part:
+#
+# - one part that did not pass gives its result, so the branch fails;
+# - else each part of land::partNames must be there, and all for the same
+#   tip, the same main, the same tree, and the same stack. A part that is
+#   missing, or a part that saw another tip or tree, gives no result, so
+#   nothing lands and nothing is recorded: the next pass checks again.
+#
+# The files come from the jobs that run the code of a branch, so a file
+# that does not have the form of a result is left out here.
+proc land::results {dir} {
+    variable checks
+    set out {}
+    set got {}
+    set twice {}
+    foreach f [lsort [glob -nocomplain -directory $dir *.land]] {
+        set ch [open $f]; set h [read $ch]; close $ch
+        if {[catch {dict size $h}] || ![dict exists $h name] || ![dict exists $h commit] || ![dict exists $h base] || \
+                ![dict exists $h tree] || ![dict exists $h result] || ![dict exists $h rows] ||
+                [catch {foreach r [dict get $h rows] {llength $r}}]} {
+            puts "land: [file tail $f]: not a result"; continue
+        }
+        if {![dict exists $h part]} {lappend out [list [file tail $f] $h]; continue}
+        set p [dict get $h part]
+        set name [dict get $h name]
+        if {$p ni [partNames]} {puts "land: [file tail $f]: not a result"; continue}
+        if {[dict exists $got $name $p]} {lappend twice $name; continue}
+        dict set got $name $p $h
+    }
+    dict for {name byPart} $got {
+        if {$name in $twice} {puts "land: $name: two results of one part: nothing lands"; continue}
+        set hs [lmap p [partNames] {if {![dict exists $byPart $p]} continue; dict get $byPart $p}]
+        set first [lindex $hs 0]
+        if {[llength [lmap h $hs {if {[dict get $h commit] eq [dict get $first commit]} continue; set h}]]} {
+            puts "land: $name: the parts checked different tips: nothing lands"; continue
+        }
+        set bad [lmap h $hs {if {[dict get $h result] eq "passed"} continue; set h}]
+        if {[llength $bad]} {
+            set one [lindex $bad 0]
+        } else {
+            set miss [lmap p [partNames] {if {[dict exists $byPart $p]} continue; set p}]
+            if {[llength $miss]} {puts "land: $name: no result of the part [join $miss {, }]: nothing lands"; continue}
+            set same 1
+            foreach h $hs {
+                foreach k {base tree stack path} {
+                    if {[dict exists $h $k] != [dict exists $first $k] ||
+                            ([dict exists $h $k] && [dict get $h $k] ne [dict get $first $k])} {set same 0}
+                }
+            }
+            if {!$same} {puts "land: $name: the parts checked different trees: nothing lands"; continue}
+            set one $first
+        }
+        # The rows of each part, in the order of the table checks, and the
+        # longest of the times: the jobs ran side by side.
+        set rows {}
+        set onMain {}
+        set secs 0
+        foreach n [dict keys $checks] {
+            foreach h $hs {
+                foreach r [dict get $h rows] {if {[lindex $r 0] eq $n} {lappend rows $r}}
+            }
+        }
+        foreach h $hs {
+            if {[dict exists $h onMain] && ![catch {llength [dict get $h onMain]}]} {lappend onMain {*}[dict get $h onMain]}
+            if {[dict exists $h secs] && [string is integer -strict [dict get $h secs]] && [dict get $h secs] > $secs} {set secs [dict get $h secs]}
+        }
+        dict set one rows $rows
+        dict set one onMain $onMain
+        dict set one secs $secs
+        dict unset one part
+        lappend out [list $name $one]
+    }
+    return $out
+}
+
 proc land::publish {dir} {
     variable checks
     set state [file join [gitdir] tile57-land]
@@ -1274,12 +1419,8 @@ proc land::publish {dir} {
                     [lindex [lindex $st 0] 0] ni $live} {file delete -force $rf}
         }
     }
-    foreach f [lsort [glob -nocomplain -directory $dir *.land]] {
-        set ch [open $f]; set h [read $ch]; close $ch
-        if {[catch {dict size $h}] || ![dict exists $h name] || ![dict exists $h commit] || ![dict exists $h base] || \
-                ![dict exists $h tree] || ![dict exists $h result] || ![dict exists $h rows]} {
-            puts "land: [file tail $f]: not a result"; continue
-        }
+    foreach res [results $dir] {
+        lassign $res label h
         # Only the named keys: the file comes from the job that runs the
         # code of a branch, so its keys never become variables.
         foreach k {name commit base tree result rows} {set $k [dict get $h $k]}
@@ -1290,7 +1431,7 @@ proc land::publish {dir} {
             set pairs {}
             if {[catch {foreach p [dict get $h stack] {lassign $p n c; lappend pairs [list $n $c]}}] || ![llength $pairs] ||
                     [lindex $pairs 0] ne [list $name $commit] || $result ne "passed"} {
-                puts "land: [file tail $f]: not a result"; continue
+                puts "land: $label: not a result"; continue
             }
         }
         set form 1
@@ -1300,7 +1441,7 @@ proc land::publish {dir} {
         }
         if {!$form || ($base ne "" && ![regexp {^[0-9a-f]{40}$} $base]) || ($tree ne "" && ![regexp {^[0-9a-f]{40}$} $tree]) ||
                 $result ni {passed failed infra conflict moved behind}} {
-            puts "land: [file tail $f]: not a result"; continue
+            puts "land: $label: not a result"; continue
         }
         # The rows, with the names of the checks and the states only.
         set good {}
@@ -1423,6 +1564,7 @@ proc land::publish {dir} {
                 catch {git push -q --force-with-lease=refs/heads/$n:$c origin --delete $n}
             }
             puts "land: [join [lmap it $items {dict get $it branch}] {, }] landed in [string range $sha 0 9]"
+            below $sha
             dropReq $state $name
             continue
         }
@@ -1489,7 +1631,9 @@ proc land::one {refs o} {
         set files [split [exec git -C $wt diff --name-only $base HEAD] \n]
         set path [expr {$all || $fullpath ? "full" : [pathOfAll $items $base]}]
         set names [checksOf $path $files $all]
-        puts "land: $ref ($short) on main [string range $base 0 9], run $try ($path): [join $names {, }]"
+        if {$::land::part ne ""} {set names [lmap n $names {if {[partOf $n] ne $::land::part} continue; set n}]}
+        if {[llength $::land::pick]} {set names $::land::pick}
+        puts "land: $ref ($short) on main [string range $base 0 9], run $try ($path[expr {$::land::part ne "" ? ", the part $::land::part" : ""}]): [join $names {, }]"
         set rows [runChecks $wt $names $logs]
         set onMain {}
         set infra [lmap r $rows {if {[lindex $r 1] ne "infra"} continue; lindex $r 0}]
@@ -1544,7 +1688,9 @@ proc land::one {refs o} {
             tree $tree result $result rows $rows onMain $onMain secs $secs path $path]
         if {[llength $items] > 1} {dict set h stack [lmap it $items {list [dict get $it branch] [dict get $it commit]}]}
         file mkdir $::land::handoff
-        set ch [open [file join $::land::handoff [regsub -all {[^A-Za-z0-9._-]} [dict get $item branch] -].land] w]
+        set file [regsub -all {[^A-Za-z0-9._-]} [dict get $item branch] -]
+        if {$::land::part ne ""} {dict set h part $::land::part; append file . $::land::part}
+        set ch [open [file join $::land::handoff $file.land] w]
         puts $ch $h
         close $ch
         if {$result eq "passed"} {set ::land::handed 1}
@@ -1566,6 +1712,7 @@ proc land::one {refs o} {
                 }
             }
             puts "land: $ref landed in [string range $sha 0 9]"
+            if {[fake] eq ""} {below $sha}
         }
         dry {
             set also [expr {[llength $onMain] ? " ([join $onMain {, }] fails on main too)" : ""}]
@@ -1660,18 +1807,30 @@ proc land::main {argv} {
         }
         exit [expr {[llength $w] > 0}]
     }
-    set o [dict create dry 0 keep 0 all 0 tries 3 watch 0 once 0 every 60 tag land handoff "" only "" fullpath 0]
+    set o [dict create dry 0 keep 0 all 0 tries 3 watch 0 once 0 every 60 tag land handoff "" only "" part "" fullpath 0 check ""]
     set refs {}
     for {set i 0} {$i < [llength $argv]} {incr i} {
         set a [lindex $argv $i]
         if {[string index $a 0] ne "-"} {lappend refs $a; continue}
         set a [string range $a 1 end]
         if {$a in {dry keep all watch once}} {dict set o $a 1
-        } elseif {$a in {tries every handoff only}} {dict set o $a [lindex $argv [incr i]]
+        } elseif {$a in {tries every handoff only part check}} {dict set o $a [lindex $argv [incr i]]
         } else {puts stderr "land: no option -$a"; exit 2}
     }
     if {[dict get $o only] ni {"" fast full}} {puts stderr "land: -only fast or -only full"; exit 2}
+    if {[dict get $o check] ne ""} {
+        if {![dict get $o dry] || [dict get $o watch]} {puts stderr "land: -check goes only with -dry"; exit 2}
+        set ::land::pick [lmap n [split [dict get $o check] ,] {if {$n eq ""} continue; set n}]
+        set bad [lmap n $::land::pick {if {[dict exists $::land::checks $n]} continue; set n}]
+        if {[llength $bad] || ![llength $::land::pick]} {
+            puts stderr "land: no check [join $bad {, }]: the checks are [join [dict keys $::land::checks] {, }]"
+            exit 2
+        }
+    }
     set ::land::handoff [dict get $o handoff]
+    set ::land::part [dict get $o part]
+    if {$::land::part ne "" && $::land::part ni [partNames]} {puts stderr "land: -part [join [partNames] { or }]"; exit 2}
+    if {$::land::part ne "" && $::land::handoff eq ""} {puts stderr "land: -part is for a check job: it needs -handoff DIR"; exit 2}
     set ::land::quiet [expr {[dict get $o dry] || $::land::handoff ne ""}]
     if {![dict get $o watch]} {
         # -dry with no ref checks the current branch, as the lander would.
@@ -1684,7 +1843,7 @@ proc land::main {argv} {
         }
         if {[dict get $o dry]} {dict set o tag dry-[regsub -all {[^A-Za-z0-9._-]} $name -]}
         if {![llength $refs]} {
-            puts stderr "use: tclsh tools/land.tcl REF... ?-dry? ?-all? ?-tries N? ?-keep? | -watch ?-every S? ?-only fast|full? | -why FILE... | -waiting"
+            puts stderr "use: tclsh tools/land.tcl REF... ?-dry ?-check NAME,...?? ?-all? ?-tries N? ?-keep? | -watch ?-every S? ?-only fast|full? | -why FILE... | -waiting"
             exit 2
         }
         if {[catch {many $refs $o} err]} {puts stderr "land: $err"; exit 1}
@@ -1721,10 +1880,12 @@ proc land::main {argv} {
         # Half 1: the text re-checks of full results that a text move left
         # waiting. The fast lane serves them (they are cheap, no compile); a
         # result that passes stops the run, as a land does.
-        if {$::land::handoff ne "" && [dict get $o only] ne "full"} {
+        # Its result is a whole one, so of the parts only main serves them.
+        if {$::land::handoff ne "" && [dict get $o only] ne "full" && $::land::part in {"" main}} {
             if {[catch {recheck $dir $o} err]} {puts "land: recheck: $err"}
         }
         set todo {}
+        set tips [dict create]
         set ice [frozen]
         if {$ice ne ""} {puts "land: main is frozen at [string range $ice 0 9] (the branch land-freeze): only land/fix-* lands"}
         foreach {name sha} [split $lines " \n"] {
@@ -1737,7 +1898,20 @@ proc land::main {argv} {
                 if {($p eq "full") != ([dict get $o only] eq "full")} continue
             }
             lappend todo $name
+            dict set tips $name $sha
         }
+        # A branch that another waiting branch has in it waits for that one:
+        # the top of such a chain has the commits of each branch below it,
+        # so one run of the checks is enough for all of them, and its land
+        # brings them all to main (land::below). When the top fails, its tip
+        # goes into the file failed, and the next pass takes the one below.
+        set todo [lmap n $todo {
+            set top ""
+            foreach m $todo {
+                if {[dict get $tips $m] ne [dict get $tips $n] && ![catch {git merge-base --is-ancestor [dict get $tips $n] [dict get $tips $m]}]} {set top $m; break}
+            }
+            if {$top eq ""} {set n} else {puts "land: $n is in $top: only $top runs the checks, and its land brings both to main"; continue}
+        }]
         set ::land::bad 0
         if {[llength $todo] && !$::land::handed && [catch {many $todo $o} err]} {puts "land: [join $todo {, }]: $err"}
         if {[dict get $o once]} break

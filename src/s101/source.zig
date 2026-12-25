@@ -283,6 +283,7 @@ pub fn open(gpa: Allocator, files: Files) !Opened {
         break :blk .{ .cell = try s57.parseCellResults(gpa, files.base, updates, results), .report = .{} };
     };
     errdefer out.cell.deinit();
+    out.cell.unfold(null);
     const r = &out.report;
     r.looked = files.looked;
     r.applied = std.math.lossyCast(u32, out.cell.updates_applied);

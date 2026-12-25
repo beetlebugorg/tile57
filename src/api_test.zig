@@ -10,6 +10,9 @@ const sample = "bindings/go/testdata/US5MD1MC.000";
 
 test {
     _ = @import("open_test.zig"); // each way to open a chart
+    _ = @import("limit_test.zig"); // objects on the line between two charts
+    _ = @import("meridian_test.zig"); // charts at the 180th meridian
+    _ = @import("bake_revision_test.zig"); // the number of a bake
 }
 
 fn testIo() std.Io {
@@ -1692,6 +1695,47 @@ test "the pivot of a centered sign is at the center of its area in the finished 
     };
 }
 
+test "a traffic separation zone lets the depth through in a picture and in a PDF (#118)" {
+    tile57.portray.setQuiet(true);
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const json =
+        \\{"description":1,"name":"TS5ZONE1","scale":50000,"features":[
+        \\{"id":"c1","class":"M_COVR","prim":"area","geometry":[[[9.9,49.9],[10.1,49.9],[10.1,50.1],[9.9,50.1],[9.9,49.9]]],"attrs":{"CATCOV":"1"}},
+        \\{"id":"d1","class":"DEPARE","prim":"area","geometry":[[[9.9,49.9],[10.1,49.9],[10.1,50.1],[9.9,50.1],[9.9,49.9]]],"attrs":{"DRVAL1":"0","DRVAL2":"1.8"}},
+        \\{"id":"z1","class":"TSEZNE","prim":"area","geometry":[[[10.0,49.9],[10.1,49.9],[10.1,50.1],[10.0,50.1],[10.0,49.9]]],"attrs":{}}]}
+    ;
+    const path = try std.fs.path.join(a, &.{ try tmpPath(a, &tmp), "TS5ZONE1.000" });
+    try std.Io.Dir.cwd().writeFile(testIo(), .{ .sub_path = path, .data = try (try tile57.enc.Description.parse(a, json, null)).write(a, null) });
+    const pm = (try tile57.bake.chartBytes(path, null)) orelse return error.NoArchive;
+    defer tile57.freeBytes(pm);
+    const chart = try tile57.Chart.openBytes(pm, .pmtiles, null);
+    defer chart.deinit();
+
+    const settings: tile57.render.resolve.Settings = .{};
+    const size = 400;
+    const png = try chart.renderView(10, 50, 13, size, size, .day, &settings, .png, null);
+    defer tile57.freeBytes(png);
+    const img = try tile57.render.png.decodeRgba(a, png);
+    // The zone is the right half. TRFCF by day is #cba9f9.
+    const zone = [3]f64{ 0xcb, 0xa9, 0xf9 };
+    const depth = img.rgba[(100 * size + 100) * 4 ..][0..3];
+    const mixed = img.rgba[(100 * size + 300) * 4 ..][0..3];
+    for (zone, depth, mixed) |z, d, m| {
+        const want = @as(f64, @floatFromInt(d)) * 0.75 + z * 0.25;
+        try testing.expectApproxEqAbs(want, @as(f64, @floatFromInt(m)), 1.5);
+    }
+
+    const pdf = try chart.renderView(10, 50, 13, size, size, .day, &settings, .pdf, null);
+    defer tile57.freeBytes(pdf);
+    // 63 of 255 is the opacity of a transparency of 0.75.
+    try testing.expect(std.mem.indexOf(u8, pdf, "/A63 << /ca 0.2471") != null);
+    try testing.expect(std.mem.indexOf(u8, pdf, "/A63 gs\n0.80 0.66 0.98 rg\n") != null);
+}
+
 test "a buoy of two charts stays in the picture where the finer chart takes over (#136)" {
     const a = testing.allocator;
     var arena_state = std.heap.ArenaAllocator.init(a);
@@ -1751,4 +1795,133 @@ test "a buoy of two charts stays in the picture where the finer chart takes over
         try tile57.compose.queryPoint(src, 10.005, lat, first - 0.01, null, &cb);
         try testing.expect(!QueryClasses.has("BOYSPP"));
     }
+}
+
+test "each part of an area beside a finer chart keeps its sign and its name" {
+    const a = testing.allocator;
+    var arena_state = std.heap.ArenaAllocator.init(a);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const io = testIo();
+    // The coast chart goes from 10.00 to 10.02 east. The harbor chart covers it
+    // from 10.01 to 10.015, and has none of the areas.
+    const Area = struct { class: []const u8, key: []const u8, value: []const u8, w: f64, e: f64, s: f64 };
+    const areas = [_]Area{
+        // The middle is covered, and a part on each side is seen.
+        .{ .class = "RESARE", .key = "RESTRN", .value = "1", .w = 10.0065, .e = 10.02, .s = 50.002 },
+        .{ .class = "SEAARE", .key = "OBJNAM", .value = "Long Reach", .w = 10.0065, .e = 10.02, .s = 50.005 },
+        // The middle is seen: it stays where it is.
+        .{ .class = "ACHARE", .key = "OBJNAM", .value = "West", .w = 10.001, .e = 10.004, .s = 50.007 },
+        // Only 14 m are seen on each side, less than 1 mm on the paper chart.
+        .{ .class = "MIPARE", .key = "OBJNAM", .value = "Strip", .w = 10.0098, .e = 10.0152, .s = 50.008 },
+        // The middle is seen, but the east is covered. The sign goes to the middle of the
+        // west, as an offset sign at its old place could lie on the harbor chart. A small
+        // area in it has the same middle and is not cut, so its sign stays there.
+        .{ .class = "CTNARE", .key = "INFORM", .value = "Care", .w = 10.0025, .e = 10.0145, .s = 50.0002 },
+        // A contour along the areas: its number is in the middle, 0.001 over .s.
+        .{ .class = "DEPCNT", .key = "VALDCO", .value = "5", .w = 10.0005, .e = 10.0198, .s = 50.0035 },
+    };
+    var charts: [2]*tile57.Chart = undefined;
+    var archives: [2]tile57.compose.ChartArchive = undefined;
+    for ([_]i32{ 50_000, 12_000 }, [_]f64{ 10, 10.01 }, [_]f64{ 10.02, 10.015 }, 0..) |cscl, west, east, i| {
+        const name = if (i == 0) "COAST1.000" else "HARBR1.000";
+        var b = try tile57.enc.Builder.init(a, .{ .dsnm = name, .isdt = "20261221", .params = .{ .cscl = cscl } });
+        defer b.deinit();
+        const box = struct {
+            fn box(w: f64, s: f64, e: f64, n: f64) [5]tile57.enc.Point {
+                return .{ .{ .lon = w, .lat = s }, .{ .lon = w, .lat = n }, .{ .lon = e, .lat = n }, .{ .lon = e, .lat = s }, .{ .lon = w, .lat = s } };
+            }
+        }.box;
+        _ = try b.area(try b.objectCode("M_COVR"), &.{&box(west, 50, east, 50.01)}, &.{.{ .code = try b.attributeCode("CATCOV"), .value = "1" }});
+        _ = try b.area(try b.objectCode("DEPARE"), &.{&box(west, 50, east, 50.01)}, &.{
+            .{ .code = try b.attributeCode("DRVAL1"), .value = "5" }, .{ .code = try b.attributeCode("DRVAL2"), .value = "10" },
+        });
+        if (i == 0) for (areas) |ar| {
+            if (std.mem.eql(u8, ar.class, "DEPCNT")) {
+                _ = try b.line(try b.objectCode(ar.class), &.{ .{ .lon = ar.w, .lat = ar.s + 0.001 }, .{ .lon = ar.e, .lat = ar.s + 0.001 } }, &.{.{ .code = try b.attributeCode(ar.key), .value = ar.value }});
+                continue;
+            }
+            if (std.mem.eql(u8, ar.class, "CTNARE"))
+                _ = try b.area(try b.objectCode(ar.class), &.{&box(10.008, ar.s, 10.009, ar.s + 0.002)}, &.{.{ .code = try b.attributeCode(ar.key), .value = ar.value }});
+            _ = try b.area(try b.objectCode(ar.class), &.{&box(ar.w, ar.s, ar.e, ar.s + 0.002)}, &.{.{ .code = try b.attributeCode(ar.key), .value = ar.value }});
+        };
+        const bytes = try b.write(arena, null);
+        var tmp = testing.tmpDir(.{});
+        defer tmp.cleanup();
+        const path = try std.fs.path.join(arena, &.{ try tmpPath(arena, &tmp), name });
+        try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = path, .data = bytes });
+        const pm = (try tile57.bake.chartBytes(path, null)) orelse return error.NoArchive;
+        defer tile57.freeBytes(pm);
+        charts[i] = try tile57.Chart.openBytes(try arena.dupe(u8, pm), .pmtiles, null);
+        archives[i] = .{ .reader = charts[i].pmtilesReader().?, .cov = charts[i].decodedCoverage().? };
+    }
+    defer for (charts) |c| c.deinit();
+    const src = (try tile57.compose.ComposeSource.open(a, &archives, null)) orelse return error.NoCoverage;
+    defer src.deinit();
+
+    // Each point of a class in the tiles of the two charts, in degrees.
+    const tile = tile57.tile;
+    var offset_signs: usize = 0;
+    var fits: usize = 0;
+    for ([_]u8{ 10, 14, 16 }) |z| {
+        // At zoom 10 the harbor chart does not show, so the middle is not covered.
+        const covered = z > 10;
+        const wants: [areas.len][]const f64 = if (covered)
+            .{ &.{ 10.00825, 10.0175 }, &.{ 10.00825, 10.0175 }, &.{10.0025}, &.{}, &.{ 10.00625, 10.0085 }, &.{ 10.00316, 10.01714 } }
+        else
+            .{ &.{10.01325}, &.{10.01325}, &.{10.0025}, &.{10.0125}, &.{10.0085}, &.{10.01015} };
+        var seen: [areas.len][2]u32 = @splat(.{ 0, 0 });
+        const nw = tile.lonLatToWorld(10, 50.01);
+        const se = tile.lonLatToWorld(10.02, 50);
+        const n: f64 = @floatFromInt(@as(u64, 1) << @intCast(z));
+        var ty: u32 = @intFromFloat(nw[1] * n);
+        while (ty <= @as(u32, @intFromFloat(se[1] * n))) : (ty += 1) {
+            var tx: u32 = @intFromFloat(nw[0] * n);
+            while (tx <= @as(u32, @intFromFloat(se[0] * n))) : (tx += 1) {
+                const res = try src.tile(arena, z, tx, ty);
+                const raw = res.tile orelse continue;
+                for (try tile57.mlt.decode(arena, raw)) |layer| for (layer.features) |f| {
+                    if (f.geom_type != .point) continue;
+                    const class = for (f.properties) |p| {
+                        if (std.mem.eql(u8, p.key, "class")) break p.value.string;
+                    } else continue;
+                    for (areas, wants, &seen) |ar, want, *count| {
+                        if (!std.mem.eql(u8, ar.class, class)) continue;
+                        const at = tile.tileToLonLat(@floatFromInt(f.parts[0][0].x), @floatFromInt(f.parts[0][0].y), z, tx, ty, tile.EXTENT);
+                        errdefer std.debug.print("{s} at zoom {d}: {d:.5}, {d:.5}\n", .{ class, z, at[0], at[1] });
+                        try testing.expectApproxEqAbs(ar.s + 0.001, at[1], 0.0002);
+                        const part = for (want, 0..) |lon, k| {
+                            if (@abs(lon - at[0]) < 0.0002) break k;
+                        } else return error.SignOutsideOfAPart;
+                        // An offset sign shows from the scale where it lies in its part, and
+                        // not from the one for the whole area.
+                        if (std.mem.eql(u8, class, "RESARE") or (covered and std.mem.eql(u8, class, "CTNARE"))) for (f.properties) |p| {
+                            if (!std.mem.eql(u8, p.key, "symbol_name")) continue;
+                            const edges: [2]f64 = if (!covered) .{ ar.w, ar.e } else if (part == 0) .{ ar.w, 10.01 } else if (std.mem.eql(u8, class, "CTNARE")) .{ 10.008, 10.009 } else .{ 10.015, ar.e };
+                            const P = tile57.formats.s57.LonLat;
+                            const ring = [_]P{ P.init(edges[0], ar.s), P.init(edges[1], ar.s), P.init(edges[1], ar.s + 0.002), P.init(edges[0], ar.s + 0.002) };
+                            if (!tile57.coverage.sign_fit.isOffset(p.value.string)) continue;
+                            const fit = tile57.coverage.sign_fit.fitOf(&.{&ring}, P.init(want[part], ar.s + 0.001), p.value.string, 0, false);
+                            offset_signs += 1;
+                            for (f.properties) |q| {
+                                const is = if (std.mem.eql(u8, q.key, "fit_scale")) fit.north_up else if (std.mem.eql(u8, q.key, "fit_scale_turned")) fit.turned else continue;
+                                try testing.expectApproxEqRel(@as(f64, @floatFromInt(is.?)), @as(f64, @floatFromInt(q.value.int)), 0.01);
+                                fits += 1;
+                            }
+                        };
+                        count[part] += 1;
+                    }
+                };
+            }
+        }
+        // Zoom 10 may hide a sign or a text of its own, so the count is for the others.
+        if (covered) for (areas, wants, seen) |ar, want, count| {
+            errdefer std.debug.print("{s} at zoom {d}: {any} signs\n", .{ ar.class, z, count });
+            for (0..want.len) |k| try testing.expect(count[k] > 0);
+        };
+        // One name for each part, and not one for each tile.
+        if (z == 14) for ([_]usize{ 1, 5 }) |k| try testing.expectEqual([2]u32{ 1, 1 }, seen[k]);
+    }
+    try testing.expect(offset_signs > 0);
+    try testing.expectEqual(2 * offset_signs, fits);
 }
