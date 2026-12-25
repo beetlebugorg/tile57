@@ -6,7 +6,7 @@ command {tile57 bake} {
     synopsis {tile57 bake SOURCE -o DIR ?--rules DIR? ?-j N? ?--no-aux? ?--feature-links?}
     summary {Bakes each chart of SOURCE to its own PMTiles archive, and writes the ownership partition.}
     description {
-        SOURCE is one S-57 or S-101 chart (`.000`), an ENC_ROOT folder, a `.zip` file of charts, one BSB/KAP sheet (`.KAP`), or a folder of sheets. The command finds the update files of a chart (`.001` and after) next to its `.000` file.
+        SOURCE is one S-57 or S-101 chart (`.000`), an ENC_ROOT folder, a `.zip` file of charts, one BSB/KAP sheet (`.KAP`), or a folder of sheets. The command finds the update files of a chart (`.001` and after) next to its `.000` file, or in numbered folders beside that of the `.000` file.
 
         The command writes this structure:
 

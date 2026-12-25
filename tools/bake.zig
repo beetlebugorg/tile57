@@ -14,6 +14,7 @@ const raster = @import("raster"); // the BSB/KAP bake + the raster chart handle
 const common = @import("common.zig");
 const auxfiles = @import("engine").auxfiles;
 const zipsrc = @import("engine").zipsrc;
+const source = @import("engine").s101.source;
 const Flags = common.Flags;
 const usageErr = common.usageErr;
 const resolveRulesDir = common.resolveRulesDir;
@@ -186,13 +187,16 @@ pub fn run(io: std.Io, a: std.mem.Allocator, args: []const [:0]const u8) !void {
         // importing NOAA's 788 MB All_ENCs.zip does not first cost 2 GiB of
         // disk for source data that is dead as soon as the bake ends.
         var zip_arc: ?*zipsrc.Archive = null;
+        var files = std.ArrayList([]const u8).empty; // the charts and the updates
         if (std.mem.endsWith(u8, base_path, ".zip")) {
             const arc = a.create(zipsrc.Archive) catch return usageErr("out of memory");
             arc.* = zipsrc.Archive.open(a, io, base_path) catch |e| common.fail(base_path, e);
             zip_arc = arc;
             for (arc.entries) |e| {
                 if (std.mem.endsWith(u8, e.name, ".000")) cell_paths.append(a, e.name) catch {};
+                if (source.fileNumber(e.name) != null) try files.append(a, e.name);
             }
+            chart.noteWithoutBase(a, files.items);
             std.debug.print("{s}: {d} entries, {d} cell(s)\n", .{ base_path, arc.entries.len, cell_paths.items.len });
         } else if (std.mem.endsWith(u8, base_path, ".000")) {
             try cell_paths.append(a, base_path);
@@ -202,7 +206,7 @@ pub fn run(io: std.Io, a: std.mem.Allocator, args: []const [:0]const u8) !void {
                 else => common.fail(base_path, e),
             };
             defer dir.close(io);
-            var seen = std.StringHashMap(void).init(a);
+            var seen = std.StringHashMap(usize).init(a); // the place in cell_paths, by name
             var walker = dir.walk(a) catch |e| common.fail(base_path, e);
             defer walker.deinit();
             var scan = Scan{ .tty = std.Io.File.stderr().isTty(io) catch false };
@@ -216,13 +220,20 @@ pub fn run(io: std.Io, a: std.mem.Allocator, args: []const [:0]const u8) !void {
                     scan.files += 1;
                     continue;
                 }
+                if (source.fileNumber(entry.path) == null) continue;
+                try files.append(a, try a.dupe(u8, entry.path));
                 if (!std.mem.endsWith(u8, entry.path, ".000")) continue;
                 const stem = std.fs.path.stem(std.fs.path.basename(entry.path));
-                if (seen.contains(stem)) continue;
-                seen.put(a.dupe(u8, stem) catch continue, {}) catch {};
-                cell_paths.append(a, std.fs.path.join(a, &.{ base_path, entry.path }) catch continue) catch {};
+                const path = try std.fs.path.join(a, &.{ base_path, entry.path });
+                if (seen.get(stem)) |k| {
+                    if (source.isLater(path, cell_paths.items[k])) cell_paths.items[k] = path;
+                    continue;
+                }
+                try seen.put(try a.dupe(u8, stem), cell_paths.items.len);
+                try cell_paths.append(a, path);
                 scan.charts += 1;
             }
+            chart.noteWithoutBase(a, files.items);
         }
         if (cell_paths.items.len == 0) return usageErr("no .000 cells found");
         // The input opened and has a chart, so the output folder is made

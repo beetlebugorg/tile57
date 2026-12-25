@@ -328,7 +328,10 @@ fn cmdMariner(it: *Interp, argv: []const Value, _: ?*Cmd) Error!Value {
 
 /// The real path of `path`, when the program allows a read of it.
 fn readablePath(it: *Interp, b: *Binding, path: []const u8) Error![]const u8 {
-    const real = std.Io.Dir.cwd().realPathFileAlloc(b.opts.io, path, it.alloc()) catch |e|
+    // In a program with the files of the host, `cd` moves the folder of the
+    // interpreter, and not that of the process.
+    const full = if (it.fs.host) (try ztcl.fsroot.normal(it, path)) orelse path else path;
+    const real = std.Io.Dir.cwd().realPathFileAlloc(b.opts.io, full, it.alloc()) catch |e|
         return it.failCode("TILE57 OPEN", "cannot open \"{s}\": {s}", .{ path, tile57.errorText(e) });
     if (b.opts.read) |ok| if (!ok(b.opts.read_ctx, real)) return it.failCode("TILE57 DENIED", "the program does not allow a read of \"{s}\"", .{path});
     return real;
@@ -777,6 +780,19 @@ test "a cell: info, features, a feature, and its portrayal" {
     try std.testing.expect((try evalOk(&it, "dict get [$c feature 0] class")).len > 0);
     _ = try evalOk(&it, "$c portray -feature 0");
     _ = try evalOk(&it, "$c close");
+}
+
+test "a path counts from the folder of cd" {
+    var it: Interp = undefined;
+    try it.init(std.testing.allocator);
+    defer it.deinit();
+    try it.allow(ztcl.interp.Capability.parse("file").?);
+    try ztcl.fsroot.setHost(&it);
+    try register(&it, .{ .io = std.testing.io, .gpa = std.testing.allocator });
+    defer unregister(&it);
+    _ = try evalOk(&it, "cd [file dirname " ++ SAMPLE ++ "]");
+    try std.testing.expectEqualStrings("US5MD1MC", try evalOk(&it, "dict get [lindex [tile57::enc charts US5MD1MC.000] 0] name"));
+    try std.testing.expectEqualStrings("1", try evalOk(&it, "catch {tile57::enc charts " ++ SAMPLE ++ "}"));
 }
 
 test "a picture is PNG bytes" {
