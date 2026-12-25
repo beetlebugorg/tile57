@@ -11,10 +11,12 @@ command {tile57::compose open} {
 
         A chart with no coverage is left out, with no error. Compare `charts` of [`$compose meta`](../compose-meta/) with the count of your charts.
 
+        A chart that its producer cancelled is left out too, with each copy of it that is not newer. When each chart is cancelled, the open fails. An archive from an earlier version of tile57 can have no mark of the cancellation, so bake its chart again.
+
         The compositor borrows the charts: close it before them.
     }
     status {TILE57 BADARG} {A chart is not a baked archive.}
-    status {TILE57 OPEN} {No chart has a coverage.}
+    status {TILE57 OPEN} {No chart has a coverage, or each one is cancelled.}
     example {
         set chart [tile57::chart open -bytes [tile57::bake chart US5MD1MC.000]]
         set compose [tile57::compose open $chart]
