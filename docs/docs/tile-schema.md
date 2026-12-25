@@ -75,6 +75,14 @@ The features of each layer can have these fields. The style and the pick report 
 
 A chart has a drawing for each value of some settings. A tile has all of them, and a renderer must draw only those of the current setting. A feature without the field shows for each value.
 
+Some choices compare a depth of the tile with a depth of the mariner. A renderer must make each of these comparisons, or the chart shows deep water where the vessel can go aground:
+
+- [The color of the water](#the-color-of-the-water), and the pattern of the shallow water: the contours of the mariner.
+- [The dangers](#dangers): the safety contour and the safety depth.
+- [The line of the safety contour](#safety_contour): the safety contour.
+- [The digits of a sounding](#soundings): the safety depth.
+- [The zones of data quality](#zones-of-data-quality): the safety contour.
+
 | Field | Type | Description |
 | --- | --- | --- |
 | `vg`, `vg2` | int | The viewing group of the feature. A symbol with a second viewing group has it in `vg2`: a topmark has 27050 there, the label of a contour has 90031, a sign for more information has 90020 or 90021, a mark of low accuracy has 90011, and a mark of dates has 90022. A renderer must draw such a symbol only when both groups are on. |
@@ -88,7 +96,7 @@ A chart has a drawing for each value of some settings. A tile has all of them, a
 
 ### The values for a style
 
-These fields repeat a value of the feature in the form that a filter or a sort key of MapLibre needs. A renderer can calculate each of them from the other fields and the latitude of the middle of the tile.
+These fields repeat a value of the feature in the form that a filter or a sort key of MapLibre needs. A renderer can calculate each of them from the other fields and a latitude: the mean of the latitudes of the north edge and the south edge of the tile.
 
 A zoom in these fields is one of MapLibre: the world is 512 pixels wide at zoom 0, and a pixel is 0.2645 mm. The scale of a zoom changes with the latitude, so the same `scamin` gives another `vz` in a tile farther north.
 
@@ -119,6 +127,20 @@ A zone of bathymetric data quality (`M_QUAL`) can be for a range of depths. A re
 | --- | --- | --- |
 | `zone_lo`, `zone_hi` | number | The `DRVAL1` and the `DRVAL2` of the zone in meters. |
 
+### The color of the water
+
+A feature of the layer `areas` with `drval1` gets its color from the settings of the mariner, and not from `color_token`. Its `color_token` is the color for a safety contour of 30 m, which is wrong for most vessels. Take the first row for which both are true: `drval1` is the limit or more, and `drval2` is more than the limit.
+
+| Color | Limit | With two shades |
+| --- | --- | --- |
+| `DEPDW` | The deep contour, or the safety contour when that is deeper. | The safety contour. |
+| `DEPMD` | The safety contour. | Not used. |
+| `DEPMS` | The shallow contour, or the safety contour when that is less deep. | Not used. |
+| `DEPVS` | 0 m. | 0 m. |
+| `DEPIT` | Each other depth area. | Each other depth area. |
+
+The pattern `DIAMOND1` of the shallow water is in no tile, because it changes with the safety contour. When the mariner has it on, a renderer draws it over each feature with `drval1` for which the row of the safety contour is not true.
+
 ### Dangers
 
 The S-101 rules of an obstruction, a wreck, and an underwater rock (`OBSTRN`, `WRECKS`, `UWTROC`) compare the depth of the danger, and the depth of the water around it, with the safety contour and the safety depth of the mariner. A bake runs the rules for each result that a setting can give. The tile has the marks of the danger one time for each result, in each layer, with these fields:
@@ -147,7 +169,7 @@ Filled polygons, such as depth areas and land.
 
 | Field | Type | Description |
 | --- | --- | --- |
-| `color_token` | string | The name of the fill color. |
+| `color_token` | string | The name of the fill color. For a feature with `drval1`, [the settings of the mariner give the color](#the-color-of-the-water). |
 | `drval1`, `drval2` | number | The minimum and the maximum depth of a depth area (DEPARE, DRGARE) in meters, as 32-bit floats. When the chart gives no minimum, `drval1` is -1. A DEPARE with no depth at all has neither. When the chart gives no maximum, as for a dredged area, `drval2` is `drval1` + 0.01. A renderer rounds a contour of the mariner to a 32-bit float before it compares the two. |
 | `oscl` | int | The display scale from which the chart is overscale: half of the denominator of its compilation scale. It is present when the chart can show finer than its compilation scale. The pattern `OVERSC01` shows from this scale on. |
 
@@ -213,7 +235,7 @@ One symbol at a point, such as a buoy or a beacon. The label of a depth contour 
 | `rotation_deg` | number | The rotation in degrees. The label of a contour has none. |
 | `rot_north` | int | `1` when the rotation is from true north, so that the symbol turns with the chart. Without it, the rotation is from the top of the screen. |
 | `scale` | number | The size of the symbol in pixels for each 0.01 mm of the catalogue. The normal size is 0.0378, which is a pixel of 1/96 inch. |
-| `danger_depth`, `sym_deep` | number, string | The sounding of a danger, and the symbol for a sounding below the safety depth. The style uses them to select DANGER01 or DANGER02. |
+| `danger_depth`, `sym_deep` | number, string | The sounding of a danger, and its symbol for deep water. A renderer must draw `sym_deep` when `danger_depth` is more than the safety depth, and `symbol_name` when not. |
 | `safcon`, `safcon_ft` | string | The digit glyphs of the label of a contour, in meters and in feet. |
 | `valdco` | number | The value of the contour of the label in meters. |
 
@@ -223,8 +245,8 @@ Depth soundings, as strings of digit glyphs (the digits of SNDFRM). A string has
 
 | Field | Type | Description |
 | --- | --- | --- |
-| `sym_s`, `sym_g` | string | The bold and the faint digit glyph strings, in meters. |
-| `sym_s_ft`, `sym_g_ft` | string | The same glyph strings, in feet. |
+| `sym_s`, `sym_g` | string | The bold and the faint digit glyph strings, in meters. A renderer must draw `sym_s` when `depth` is the safety depth or less, and `sym_g` when it is more. |
+| `sym_s_ft`, `sym_g_ft` | string | The same glyph strings, in feet. The comparison stays in meters. |
 | `depth` | number | The depth of the sounding in meters. |
 | `scale` | number | The size of the digits, as in `point_symbols`. |
 
