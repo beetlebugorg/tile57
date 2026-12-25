@@ -95,7 +95,7 @@ jobs:
       # The failed commits (they do not land again) and the states of main.
       # The publish job saves them.
       - name: Restore the state of the lander
-        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .git/tile57-land
           key: tile57-land-${{ github.run_id }}
@@ -105,7 +105,7 @@ jobs:
       # it runs the code of the branches, so nothing with a right to write may
       # trust these files.
       - name: Restore the build cache
-        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/zig-cache
           key: tile57-land-zig-${{ github.run_id }}
@@ -160,7 +160,7 @@ jobs:
           path: handoff
         continue-on-error: true
       - name: Restore the state of the lander
-        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .git/tile57-land
           key: tile57-land-${{ github.run_id }}
