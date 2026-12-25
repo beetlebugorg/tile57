@@ -160,6 +160,21 @@ func (c *ComposeSource) Tile(z uint8, x, y uint32) (body []byte, owned bool, err
 	return tileBytes(out, outLen), true, nil
 }
 
+// SetPxPerTile says how wide the map draws a tile: 256 (the default), or 512 for
+// a MapLibre source with its default tileSize. [ComposeSource.Tile] puts the
+// symbols along a line, such as the anchors of an anchorage, at the right
+// distance for that width. It changes no line width and no symbol size. Set it
+// before the first Tile. 0 changes nothing.
+func (c *ComposeSource) SetPxPerTile(px uint32) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.ptr == nil {
+		return fmt.Errorf("tile57: SetPxPerTile on a closed ComposeSource: %w", ErrSourceClosed)
+	}
+	C.tile57_compose_set_px_per_tile(c.ptr, C.uint32_t(px))
+	return nil
+}
+
 // Meta returns the compositor's served zoom range + union coverage bounds.
 func (c *ComposeSource) Meta() ComposeMeta {
 	c.mu.Lock()

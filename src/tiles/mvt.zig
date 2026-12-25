@@ -622,9 +622,30 @@ test "zigzag" {
 /// `light_figures` carries no style too: it holds the ring, the arcs, and the
 /// legs of a light as a point with a size in millimetres, for a renderer that
 /// draws them at that size. `lines` has the same figures for a style.
-pub const VECTOR_LAYERS = [_][]const u8{
+///
+/// A layer whose name starts with FAR has the same fields as the one without. It
+/// holds the objects that their SCAMIN hides at each scale of a tile below the band
+/// of the chart. Only a display with the scale minimum off reads it.
+pub const VECTOR_LAYERS = BASE_LAYERS ++ blk: {
+    var far: [BASE_LAYERS.len][]const u8 = undefined;
+    for (BASE_LAYERS, &far) |name, *f| f.* = FAR ++ name;
+    break :blk far;
+};
+
+const BASE_LAYERS = [_][]const u8{
     "areas", "area_patterns", "lines", "safety_contour", "point_symbols", "soundings", "text", "pick_areas", "light_figures",
 };
+
+pub const FAR = "far-";
+
+pub fn isFar(layer: []const u8) bool {
+    return std.mem.startsWith(u8, layer, FAR);
+}
+
+/// The name of a layer without FAR.
+pub fn baseName(layer: []const u8) []const u8 {
+    return if (isFar(layer)) layer[FAR.len..] else layer;
+}
 
 /// Shoelace signed area (x2) of a ring in tile space; only its sign is used.
 /// y is down, so a positive value is a clockwise (exterior) ring per the MVT spec.

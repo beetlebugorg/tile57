@@ -1,4 +1,5 @@
 const std = @import("std");
+const common = @import("common.zig");
 const engine = @import("engine");
 
 // Archive-wide double-draw audit (scamin-standalone acceptance): walk every
@@ -11,7 +12,7 @@ pub fn run(io: std.Io, a: std.mem.Allocator, args: []const [:0]const u8) !void {
         std.debug.print("usage: tile57 audit-pairs <file.pmtiles>\n", .{});
         std.process.exit(2);
     }
-    const data = try std.Io.Dir.cwd().readFileAlloc(io, args[2], a, .unlimited);
+    const data = common.readFile(io, a, args[2]);
     var r = try engine.pmtiles.Reader.init(a, data);
     defer r.deinit();
     // Collect (z,x,y) for every addressed tile via the directory walk.

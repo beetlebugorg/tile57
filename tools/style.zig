@@ -56,21 +56,21 @@ pub fn run(io: std.Io, a: std.mem.Allocator, args: []const [:0]const u8) !void {
     const out_path = out orelse return usageErr("missing -o/--output <out.json>");
     if (palette) |p| scheme = p;
     opts.scheme = scheme;
+    m.scheme = std.meta.stringToEnum(@TypeOf(m.scheme), scheme) orelse return usageErr("palette must be day|dusk|night");
     if (mariner_set) {
-        m.scheme = std.meta.stringToEnum(@TypeOf(m.scheme), scheme) orelse return usageErr("palette must be day|dusk|night");
         opts.mariner = m;
     }
     // Colours come from an explicit --colortables JSON, else are computed from
     // the catalogue's colorProfile.xml (identical output).
     opts.colortables_json = if (colortables) |ctf|
-        try std.Io.Dir.cwd().readFileAlloc(io, ctf, a, .unlimited)
+        common.readFile(io, a, ctf)
     else
-        try colorTablesBytes(io, a, resolveCatalogDir(catalog));
+        try colorTablesBytes(io, a, resolveCatalogDir(io, catalog));
     // Complex-linestyle decoration layers (per-id dasharray + line-placed symbols) come
     // from the analysed linestyles.json — the same catalogue as the colours. Absent →
     // the un-tessellated ls_style runs draw as plain solid lines.
-    opts.linestyles_json = common.linestylesBytes(io, a, resolveCatalogDir(catalog)) catch null;
+    opts.linestyles_json = common.linestylesBytes(io, a, resolveCatalogDir(io, catalog)) catch null;
     const style_json = try style.json(a, opts);
-    try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = out_path, .data = style_json });
+    common.writeFile(io, out_path, style_json);
     std.debug.print("wrote {s} ({s}, {d} bytes)\n", .{ out_path, scheme, style_json.len });
 }

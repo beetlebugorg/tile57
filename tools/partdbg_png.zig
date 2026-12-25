@@ -6,6 +6,7 @@
 //!   tile57 partdbg-png <file.pmtiles> <z> <x> <y> <out.png>
 
 const std = @import("std");
+const common = @import("common.zig");
 const engine = @import("engine");
 const render = @import("render");
 const cv = render.canvas;
@@ -27,7 +28,7 @@ pub fn run(io: std.Io, a: std.mem.Allocator, args: []const [:0]const u8) !void {
     const y = try std.fmt.parseInt(u32, args[5], 10);
     const out = args[6];
 
-    const bytes = try std.Io.Dir.cwd().readFileAlloc(io, path, a, .unlimited);
+    const bytes = common.readFile(io, a, path);
     var r = try engine.pmtiles.Reader.init(a, bytes);
     defer r.deinit();
     const tb = (try r.getTile(a, z, x, y)) orelse {
@@ -62,6 +63,6 @@ pub fn run(io: std.Io, a: std.mem.Allocator, args: []const [:0]const u8) !void {
         }
     }
     const png = try render.png.encodeRgba(a, rc.px, W, W);
-    try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = out, .data = png });
+    common.writeFile(io, out, png);
     std.debug.print("rendered {d} partition features from {d}/{d}/{d} -> {s}\n", .{ n, z, x, y, out });
 }

@@ -18,6 +18,13 @@
 #                                        (fast and text), or only the others
 #   ... -part main|test-1|test-2|symbology  only the checks of one part, for
 #                                        check jobs that run side by side
+#   ... -take land/NAME@SHA              only the branch land/NAME, and only
+#                                        while its tip is SHA; -take - for
+#                                        no branch
+#   tclsh tools/land.tcl -watch -once -first
+#                                        the branch that a pass chooses first,
+#                                        in the line "first: NAME@SHA", or
+#                                        no such line; it checks no branch
 #   tclsh tools/land.tcl -publish DIR    the publish job of the workflow Land
 #   tclsh tools/land.tcl -waiting        the branches land/NAME that wait
 #                                        for their authors; exit code 1
@@ -79,14 +86,17 @@
 #    6 GB, or the number of the check in the table checks.
 # 4. A check that fails runs on main too, at the same commit. When each
 #    failed check fails on main too, the land goes on, and the output and
-#    the comment name those checks. GITDIR/tile57-land/states-SHA.tsv keeps
+#    the comment name those checks. The build and the tests (land::must) stop
+#    the land also then: only a branch that makes them pass can land, whatever
+#    main says. GITDIR/tile57-land/states-SHA.tsv keeps
 #    the states of main, so a check runs at most once for each commit. A
 #    land writes the states of its checks to states-SHA.tsv of the commit it
 #    pushes, so a check that passed in the land of a main commit is ok
 #    there, and its failure on a branch fails the land.
 #    A check that was stopped (a signal, the memory cap, no CPU time) or
 #    did not start says nothing about the code. The same is true for a
-#    log that shows a fault of the host (the cache, a spawn, memory). Such
+#    log that shows a fault of the host (the cache, a spawn, memory), and for
+#    a check that uses Zig when $ZIG does not give its version. Such
 #    a check runs again one time. A second fault stops the land with the
 #    state infra, and infra never counts as "fails on main too", on the
 #    branch and on main.
@@ -214,13 +224,15 @@ namespace eval land {
         test-1 {{} {e=$(mktemp); "$ZIG" build install test -Dtest-part=1/2 2>"$e"; r=$?; cat "$e" >&2; if [ $r = 0 ] && grep -q "^failed command: " "$e"; then echo "land: the tests passed, and a test wrote on stderr"; r=1; fi; rm -f "$e"; exit $r}}
         test-2 {{} {e=$(mktemp); "$ZIG" build test -Dtest-part=2/2 2>"$e"; r=$?; cat "$e" >&2; if [ $r = 0 ] && grep -q "^failed command: " "$e"; then echo "land: the tests passed, and a test wrote on stderr"; r=1; fi; rm -f "$e"; exit $r}}
         wasm  {{} {"$ZIG" build wasm-engine}}
-        js    {{node} {node bindings/js/demo/report-test.mjs && node bindings/js/test/style-settings.mjs}}
+        js    {{node} {node bindings/js/demo/report-test.mjs && node bindings/js/test/style-settings.mjs && node bindings/js/test/closed-handle.mjs && node bindings/js/test/settings.mjs}}
         go    {{go} {"$ZIG" build && cd bindings/go && go test ./...}}
         symbology-unit {{} {tclsh tools/symbology/test/unit.tcl}}
         symbology {{} {"$ZIG" build symbology-test} 10}
         symbology-web {{node} {"$ZIG" build symbology-web && node tools/symbology/test/web-smoke.mjs zig-out/symbology-web}}
     }
     variable always {fmt repo changes}
+    # These stop a land also when they fail on main.
+    variable must {build test-1 test-2}
     # part -> checks, for check jobs side by side (-part). A check that no
     # part names is in the part main. The publish job asks for a result of
     # each part by these names, so a new part needs a new job in the
@@ -545,6 +557,13 @@ proc land::zig {} {
     return zig
 }
 
+# The fault of a Zig that does not give its version, or "". With a broken Zig each
+# check fails at once, on main too, and a branch would land with no test.
+proc land::zigFault {} {
+    if {![catch {exec [zig] version 2>@1} text] && [regexp {^\d+\.\d+\.} $text]} {return ""}
+    return "[zig] gives no version ([string range [lindex [split $text \n] 0] 0 79])"
+}
+
 # The wrapper of a check: a memory cap of GB gigabytes with no swap. A host can
 # have systemd-run and no user bus, as in a container: each check would fail
 # at once there. So a trial comes first, one time for each run of this tool.
@@ -845,6 +864,7 @@ proc land::runChecks {wt names logs} {
     foreach n $names {
         lassign [dict get $checks $n] needs command gb
         set wrap [wrap [expr {$gb eq "" ? 6 : $gb}]]
+        set usesZig [string match {*$ZIG*} $command]
         if {[fake] ne ""} {set needs {}; set command "sleep [fake]"}
         set miss [lmap p $needs {if {[auto_execok $p] ne ""} continue; set p}]
         if {[llength $miss]} {
@@ -878,6 +898,7 @@ proc land::runChecks {wt names logs} {
             set code [watched "cd [shq $wt] && env $env $wrap sh -c [shq $command] > [shq $log] 2>&1" $log]
             set infra [expr {$code ? [Fault $log] : ""}]
         }
+        if {$code && $infra eq "" && $usesZig} {set infra [zigFault]}
         set secs [expr {[clock seconds] - $t0}]
         set state [expr {$code ? ($infra ne "" ? "infra" : "fail") : "ok"}]
         set note ""
@@ -936,6 +957,25 @@ proc land::onMain {dir base names tag} {
         catch {git worktree remove --force $wt}
     }
     dict filter $known key {*}$names
+}
+
+# The checks in `rows` that stop a land. `onMain` has the ones that fail on main too.
+proc land::stoppers {rows onMain} {
+    variable must
+    lmap r $rows {
+        lassign $r n state
+        if {$state ne "fail" || ($n in $onMain && $n ni $must)} continue
+        set n
+    }
+}
+
+# Why the land failed, with what helps
+proc land::failedWords {rows onMain {logs ""}} {
+    set bad [stoppers $rows $onMain]
+    set both [lmap n $bad {if {$n ni $onMain} continue; set n}]
+    set text "the checks failed ([join $bad {, }][expr {$logs eq "" ? "" : "; logs: $logs"}])"
+    if {[llength $both]} {append text ". [join $both {, }] fails on main too: only a branch that makes it pass can land"}
+    return $text
 }
 
 proc land::table {rows} {
@@ -1277,11 +1317,8 @@ proc land::recheck {dir o} {
         # A fail that main carries too (onMain) is not the branch's fault, as
         # in the publish; any other fail or infra only begins again.
         set bad 0
-        foreach r $newRows {
-            set st [lindex $r 1]
-            if {$st eq "infra" || ($st eq "fail" && [lindex $r 0] ni $onmain)} {set bad 1}
-        }
-        if {$bad} {puts "land: [dict get [lindex $items 0] branch]: a text check is red on the new main: begin again ($left left)"; continue}
+        foreach r $newRows {if {[lindex $r 1] eq "infra"} {set bad 1}}
+        if {$bad || [llength [stoppers $newRows $onmain]]} {puts "land: [dict get [lindex $items 0] branch]: a text check is red on the new main: begin again ($left left)"; continue}
         set lead [lindex $items 0]
         set h [dict create name [dict get $lead branch] commit [dict get $lead commit] base $base \
             tree $tree result passed rows $newRows onMain $onmain \
@@ -1501,8 +1538,7 @@ proc land::publish {dir} {
                 }
                 puts "land: $name: main moved since the check"; continue
             }
-            set bad [lmap r $rows {if {[lindex $r 1] ne "fail" || [lindex $r 0] in $onMain} continue; lindex $r 0}]
-            if {[llength $bad] || ![llength $rows]} {puts "land: $name: the rows do not pass"; continue}
+            if {[llength [stoppers $rows $onMain]] || ![llength $rows]} {puts "land: $name: the rows do not pass"; continue}
             set wt [file join [workRoot] tile57-publish]
             if {[catch {prepare $wt $items 0} at] || $at ne $base} {puts "land: $name: the merge failed"; continue}
             if {[exec git -C $wt rev-parse HEAD^{tree}] ne $tree} {
@@ -1569,7 +1605,7 @@ proc land::publish {dir} {
             continue
         }
         set why [switch $result {
-            failed {string cat "the checks failed ([join [lmap r $rows {if {[lindex $r 1] ne "fail" || [lindex $r 0] in $onMain} continue; lindex $r 0}] {, }])"}
+            failed {failedWords $rows $onMain}
             infra {string cat "infra: [join [lmap r $rows {if {[lindex $r 1] ne "infra"} continue; lindex $r 0}] {, }] did not run to the end (a fault of the host, not of the code)"}
             conflict {string cat "the branch does not merge with main. Merge main into it, sign that merge, and push it again"}
             moved {string cat "main moved in each run"}
@@ -1649,7 +1685,7 @@ proc land::one {refs o} {
             foreach n $failed {
                 if {[dict exists $m $n] && [dict get $m $n] eq "ok"} {puts "land: $n is ok on main [string range $base 0 9]: the branch breaks it"}
             }
-            if {[llength $onMain] < [llength $failed]} {set result failed; break}
+            if {[llength [stoppers $rows $onMain]]} {set result failed; break}
             puts "land: [join $onMain {, }] fails on main too: go on"
         }
         if {$dry} {set result dry; break}
@@ -1720,8 +1756,7 @@ proc land::one {refs o} {
         }
         default {
             if {$result eq "failed"} {
-                set bad [lmap r $rows {if {[lindex $r 1] ne "fail" || [lindex $r 0] in $onMain} continue; lindex $r 0}]
-                set why "the checks failed ([join $bad {, }]; logs: $logs)"
+                set why [failedWords $rows $onMain $logs]
             } elseif {$result eq "infra"} {
                 set bad [lmap r $rows {if {[lindex $r 1] ne "infra"} continue; lindex $r 0}]
                 set why "infra: [join $bad {, }] did not run to the end (a fault of the host, not of the code; logs: $logs)"
@@ -1807,17 +1842,19 @@ proc land::main {argv} {
         }
         exit [expr {[llength $w] > 0}]
     }
-    set o [dict create dry 0 keep 0 all 0 tries 3 watch 0 once 0 every 60 tag land handoff "" only "" part "" fullpath 0 check ""]
+    set o [dict create dry 0 keep 0 all 0 tries 3 watch 0 once 0 every 60 tag land handoff "" only "" part "" fullpath 0 check "" first 0 take ""]
     set refs {}
     for {set i 0} {$i < [llength $argv]} {incr i} {
         set a [lindex $argv $i]
         if {[string index $a 0] ne "-"} {lappend refs $a; continue}
         set a [string range $a 1 end]
-        if {$a in {dry keep all watch once}} {dict set o $a 1
-        } elseif {$a in {tries every handoff only part check}} {dict set o $a [lindex $argv [incr i]]
+        if {$a in {dry keep all watch once first}} {dict set o $a 1
+        } elseif {$a in {tries every handoff only part check take}} {dict set o $a [lindex $argv [incr i]]
         } else {puts stderr "land: no option -$a"; exit 2}
     }
     if {[dict get $o only] ni {"" fast full}} {puts stderr "land: -only fast or -only full"; exit 2}
+    if {([dict get $o first] || [dict get $o take] ne "") && ![dict get $o watch]} {puts stderr "land: -first and -take go with -watch"; exit 2}
+    if {[dict get $o take] ni {"" -} && ![regexp {^\S+@[0-9a-f]{40}$} [dict get $o take]]} {puts stderr "land: -take NAME@SHA, with the full hash, or -take -"; exit 2}
     if {[dict get $o check] ne ""} {
         if {![dict get $o dry] || [dict get $o watch]} {puts stderr "land: -check goes only with -dry"; exit 2}
         set ::land::pick [lmap n [split [dict get $o check] ,] {if {$n eq ""} continue; set n}]
@@ -1881,7 +1918,7 @@ proc land::main {argv} {
         # waiting. The fast lane serves them (they are cheap, no compile); a
         # result that passes stops the run, as a land does.
         # Its result is a whole one, so of the parts only main serves them.
-        if {$::land::handoff ne "" && [dict get $o only] ne "full" && $::land::part in {"" main}} {
+        if {$::land::handoff ne "" && [dict get $o only] ne "full" && $::land::part in {"" main} && ![dict get $o first]} {
             if {[catch {recheck $dir $o} err]} {puts "land: recheck: $err"}
         }
         set todo {}
@@ -1912,6 +1949,24 @@ proc land::main {argv} {
             }
             if {$top eq ""} {set n} else {puts "land: $n is in $top: only $top runs the checks, and its land brings both to main"; continue}
         }]
+        # The parts of the workflow Land check one branch, which one short job
+        # chose before them (-first): each part choosing for itself saw a
+        # freeze end between two of them, and no part was like the other
+        # (Chase, 2026-12-25). A part checks no branch that no longer waits
+        # at that tip, so the publish lands no branch then.
+        if {[dict get $o first]} {
+            set first [lindex $todo 0]
+            if {$first ne ""} {puts "first: $first@[dict get $tips $first]"}
+            break
+        }
+        if {[dict get $o take] eq "-"} {
+            if {[llength $todo]} {puts "land: -take -: no branch in this pass"}
+            set todo {}
+        } elseif {[dict get $o take] ne ""} {
+            regexp {^(.+)@([0-9a-f]{40})$} [dict get $o take] -> want at
+            set todo [lmap n $todo {if {$n ne $want || [dict get $tips $n] ne $at} continue; set n}]
+            if {![llength $todo]} {puts "land: $want at [string range $at 0 9] waits no longer here: no check"}
+        }
         set ::land::bad 0
         if {[llength $todo] && !$::land::handed && [catch {many $todo $o} err]} {puts "land: [join $todo {, }]: $err"}
         if {[dict get $o once]} break

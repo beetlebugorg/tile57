@@ -24,6 +24,12 @@ Each tile has an extent of 4096 and a buffer of 64.
 
 A tile has only the layers with a feature in it. The member `vector_layers` in the metadata of an archive has each layer but the layers `lines-ls-NAME`.
 
+## The layers of hidden objects
+
+Each layer of the table also has one with `far-` before its name, for example `far-soundings` and `far-lines-ls-NAME`. It has the same fields.
+
+A tile below the band of its chart has such layers. They hold the objects that their `scamin` hides at each scale of the tile. With the scale minimum on, do not read them: a tile of a harbor chart at zoom 8 has most of its objects there. With `ignore_scamin` on, draw each one with the layer of the same kind.
+
 ## A color is a name
 
 The fields `color_token` and `halo_color_token` have S-101 color names, not RGB values. The style finds each name in `colortables.json` and gets the Day, Dusk, or Night color. A renderer changes the palette with no new tiles.
@@ -86,6 +92,7 @@ Some choices compare a depth of the tile with a depth of the mariner. A renderer
 | Field | Type | Description |
 | --- | --- | --- |
 | `vg`, `vg2` | int | The viewing group of the feature. A symbol with a second viewing group has it in `vg2`: a topmark has 27050 there, the label of a contour has 90031, a sign for more information has 90020 or 90021, a mark of low accuracy has 90011, and a mark of dates has 90022. A renderer must draw such a symbol only when both groups are on. |
+| `vg_over` | int | A part of a line that lies under a line of higher priority on the same edge has the viewing group of that other line here. A renderer must draw this part only while that group is off (S-52 PresLib 10.3.4.1). |
 | `bnd` | int | The style of the boundaries: `0` plain, `1` symbolized. |
 | `pts` | int | The style of the point symbols: `0` paper chart, `1` simplified. |
 | `sect` | int | The legs of the light sectors: `0` short legs of 25 mm, `1` legs of the full length. |

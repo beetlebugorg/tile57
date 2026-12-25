@@ -127,7 +127,7 @@ pub fn run(io: std.Io, a: std.mem.Allocator, args: []const [:0]const u8) !void {
     if (save_partition) |sp| {
         const blob = try src.serializePartition(a);
         defer a.free(blob);
-        try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = sp, .data = blob });
+        common.writeFile(io, sp, blob);
         std.debug.print("saved partition: {s} ({d} bytes)\n", .{ sp, blob.len });
     }
 

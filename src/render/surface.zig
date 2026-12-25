@@ -291,10 +291,16 @@ pub const FeatureMeta = struct {
     /// marks of accuracy (90011), and the marks of dates (90022). 0 = none. The
     /// symbol shows only when both groups are on.
     vg2: i64 = 0,
+    /// The viewing group of a line of higher priority on the same edge (S-52 PresLib
+    /// 10.3.4.1). This part of the line shows only while that group is off. 0 = none.
+    vg_over: i64 = 0,
     /// The depth range of a data-quality zone. Null for each other feature and
     /// for a zone with no range.
     zone: ?ZoneRange = null,
     scamin: ?i64 = null, // SCAMIN 1:N denominator (null = no display limit)
+    /// The SCAMIN hides the object at each scale of the tile, so it goes into the
+    /// layers of mvt.FAR.
+    far: bool = false,
     /// The N of 1:N from which an offset sign of the normal size lies in its area, with
     /// north up and in a view with any turn (scene sign_fit.zig). Null for no limit.
     /// They are off with SCAMIN (ignore_scamin).
@@ -496,7 +502,14 @@ pub const Surface = struct {
         /// True on the bake encoder: it keeps the line of a figure too, for a
         /// renderer that draws from the style.
         keeps_figure_lines: bool = false,
+        /// True when the surface shows the objects that their SCAMIN hides far out
+        /// (FeatureMeta.far). Null for no.
+        wants_far: ?*const fn (*anyopaque) bool = null,
     };
+
+    pub fn wantsFar(self: Surface) bool {
+        return if (self.vtable.wants_far) |f| f(self.ptr) else false;
+    }
 
     pub fn wantsFigure(self: Surface) bool {
         return self.vtable.draw_figure != null;

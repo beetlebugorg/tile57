@@ -3,7 +3,7 @@
 
 const std = @import("std");
 
-pub const View = struct { lon: f64, lat: f64, zoom: f64 };
+pub const View = @import("common.zig").View;
 
 /// The last latitude of Web Mercator, north and south.
 const max_lat = 85.05112878;

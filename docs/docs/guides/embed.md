@@ -1,6 +1,6 @@
 # Embed tile57 in an app
 
-This guide puts tile57 in an application, such as a chartplotter on a phone or a desktop. It lists the decisions and the calls in the order that an app makes them. The calls are those of the C API. The Go and JavaScript bindings have the same calls ([Use the bindings](bindings.md)).
+This guide puts tile57 in an application, such as a chartplotter on a phone or a desktop. It lists the decisions and the calls in the order that an app makes them. The calls are those of the C API. The Go, JavaScript, and Tcl bindings have many of them ([Use the bindings](bindings.md)).
 
 ## Choose how to draw
 

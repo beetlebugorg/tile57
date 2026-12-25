@@ -1,17 +1,19 @@
 # Bake an ENC_ROOT and update a chart
 
-This guide bakes a full set of charts, then brings one chart up to date when its producer publishes an update. The examples use eight NOAA charts of the area of Annapolis.
+This guide bakes a full set of charts, then brings one chart up to date when its producer publishes an update. The examples use five NOAA charts of the area of Annapolis.
 
 ## Get the charts
 
 NOAA publishes each chart as a `.zip` file of an ENC_ROOT. Download the charts and unzip them into one folder:
 
 ```sh
-for c in US5MD1MB US5MD1MC US5MD1MD US5MD1LC US5MD13M US5MD12M US4MD1DD US3EC08M; do
+for c in US5MD1MB US5MD1MC US5MD1MD US5MD1LC US4MD1DD; do
     curl -fsSL -o "$c.zip" "https://charts.noaa.gov/ENCs/$c.zip"
     unzip -q -o "$c.zip" -d enc
 done
 ```
+
+If `curl` cannot reach `charts.noaa.gov`, use the sample chart of the repository, `bindings/go/testdata/US5MD1MC.000`. Each step of this page works with it, but one chart does not show how charts join.
 
 The result is `enc/ENC_ROOT/` with a folder for each chart. A folder has the base file `.000` and the update files `.001`, `.002`, and so on.
 
@@ -22,12 +24,14 @@ The result is `enc/ENC_ROOT/` with a folder for each chart. A folder has the bas
 
 ```console
 $ tile57 bake enc/ENC_ROOT -o out
-  scanned 8 chart(s), 41 file(s)
-  [1/8] US5MD1MD
+  scanned 5 chart(s), 25 file(s)
+  [1/5] US5MD1MB
   ...
 live structure -> out/
-  8 per-chart directory(s) + partition.tpart (serve z 0..16)
+  5 per-chart directory(s) + partition.tpart (serve z 0..16)
 ```
+
+A producer can withdraw a chart, and its `.zip` file can still be there. The bake then prints `CHART CANCELLED NAME` and leaves the chart out: the count is smaller than your list. Remove the chart, and get the ones that replace it.
 
 The bake applies the updates of each chart in order. It writes one folder for each chart and the partition ([The bake and the compositor](../concepts/bake.md)). The CLI also bakes a `.zip` file with no extraction: `tile57 bake All_ENCs.zip -o out`.
 
@@ -40,8 +44,8 @@ $ tile57 cells enc/ENC_ROOT/US5MD1MC/US5MD1MC.000
 [{"name":"US5MD1MC","scale":12000,"edition":"4","update":"6","issueDate":"20260820",...}]
 $ tile57 compose-tile out 12 1177 1565 -o tile.mlt
 ...
-opened 8 cell(s), partition built, in 11.7 ms (serve z 0..16)
-served z12/1177/1565: 30677 bytes (raw MLT, owned=true) in 10.930 ms
+opened 5 cell(s), partition built, in 10.7 ms (serve z 0..16)
+served z12/1177/1565: 56678 bytes (raw MLT, owned=true) in 8.594 ms
 ```
 
 ## Update one chart
@@ -55,11 +59,31 @@ When NOAA publishes an update, the `.zip` file of the chart has the new update f
    tile57 bake enc/ENC_ROOT/US5MD1MC/US5MD1MC.000 -o out
    ```
 
-   The bake finds the update files next to the `.000` file. It replaces `out/US5MD1MC/` and leaves the other charts as they are. A line `UPDATE NOT USED` on standard error names an update that is missing or that does not apply: the chart then lacks its changes, and all that come after them.
+   The bake finds the updates of the chart. It replaces `out/US5MD1MC/` and leaves the other charts as they are. A line `UPDATE NOT USED` on standard error names an update that is missing or that does not apply: the chart then lacks its changes, and all that come after them.
 
 3. Open the output folder again in your application. The compositor finds that `partition.tpart` does not match the set of charts. It builds the partition again and writes a new `partition.tpart`.
 
 A server that holds a compositor must open a new compositor to see the new archive. Open the new compositor, change to it, then close the old one.
+
+## Updates in folders of their own
+
+Some chart offices give each edition a folder, and in it each update a folder, with the numbers for names:
+
+```text
+ENC_ROOT/GB/GB5X01SW/1/0/GB5X01SW.000    edition 1, the base file
+ENC_ROOT/GB/GB5X01SW/1/1/GB5X01SW.001    its first update
+ENC_ROOT/GB/GB5X01SW/1/2/GB5X01SW.002    its second update
+```
+
+tile57 finds these updates too, in a folder and in a `.zip` file. The rule: when the folder of the `.000` file has a number of one to three digits for its name, the numbered folders beside it count. A folder with a `.000` file of another edition does not count: it belongs to that edition. Keep the folders as the chart office made them.
+
+An update in any other place is not in the chart. The bake then writes a line for it:
+
+```text
+UPDATE NOT USED week-52/GB/GB5X01SW/1/3/GB5X01SW.003: the base chart (.000) is not in its folder
+```
+
+This happens when you unzip a set of updates into a new folder. Unzip it over the folder that has the `.000` files.
 
 ## Bake again with the C API
 

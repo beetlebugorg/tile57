@@ -1814,7 +1814,7 @@ fn composeWalked(
     const ta = arena.allocator();
     const px: f64 = @floatFromInt(src.draw_px_per_tile);
 
-    const res = src.tileContent(ta, z, x, y) catch |e| return fail(err, e);
+    const res = src.tileContent(ta, z, x, y, true) catch |e| return fail(err, e);
     const layers = switch (res.content) {
         .layers => |l| l,
         .bytes => |b| mlt_dec.decode(ta, b) catch |e| return fail(err, e),

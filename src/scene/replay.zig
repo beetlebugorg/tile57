@@ -75,6 +75,7 @@ fn metaFromProps(props: []const mvt.Prop) rs.FeatureMeta {
         .display_category = propInt(props, "display_category", 1),
         .vg = propInt(props, "vg", 0),
         .vg2 = propInt(props, "vg2", 0),
+        .vg_over = propInt(props, "vg_over", 0),
         .scamin = if (overscale) oscl else if (propOf(props, "scamin")) |_| propInt(props, "scamin", 0) else null,
         .fit_scale = if (propOf(props, "fit_scale")) |_| propInt(props, "fit_scale", 0) else null,
         .fit_scale_turned = if (propOf(props, "fit_scale_turned")) |_| propInt(props, "fit_scale_turned", 0) else null,
@@ -209,21 +210,25 @@ pub fn replayTile(a: Allocator, surf: rs.Surface, layers: []const mvt.DecodedLay
         surf.setContourLadder(ladder[0..n]);
     }
     for (layers) |layer| {
-        const is_areas = std.mem.startsWith(u8, layer.name, "areas");
-        const is_patterns = std.mem.startsWith(u8, layer.name, "area_patterns");
-        const is_safety = std.mem.eql(u8, layer.name, "safety_contour");
-        const is_lines = std.mem.startsWith(u8, layer.name, "lines");
-        const is_points = std.mem.startsWith(u8, layer.name, "point_symbols");
-        const is_soundings = std.mem.eql(u8, layer.name, "soundings");
-        const is_text = std.mem.startsWith(u8, layer.name, "text");
+        const far = mvt.isFar(layer.name);
+        if (far and !surf.wantsFar()) continue;
+        const name = mvt.baseName(layer.name);
+        const is_areas = std.mem.startsWith(u8, name, "areas");
+        const is_patterns = std.mem.startsWith(u8, name, "area_patterns");
+        const is_safety = std.mem.eql(u8, name, "safety_contour");
+        const is_lines = std.mem.startsWith(u8, name, "lines");
+        const is_points = std.mem.startsWith(u8, name, "point_symbols");
+        const is_soundings = std.mem.eql(u8, name, "soundings");
+        const is_text = std.mem.startsWith(u8, name, "text");
         // Query-only rings (a note area the chart does not fill). A render
         // surface has nothing to do with them.
-        const is_pick = std.mem.eql(u8, layer.name, "pick_areas");
+        const is_pick = std.mem.eql(u8, name, "pick_areas");
         if (is_pick and !surf.wantsPickArea()) continue;
-        const is_figures = std.mem.eql(u8, layer.name, "light_figures");
+        const is_figures = std.mem.eql(u8, name, "light_figures");
         if (is_figures and !surf.wantsFigure()) continue;
         for (layer.features) |f| {
             var meta = metaFromProps(f.properties);
+            meta.far = far;
             try yearlyDates(a, f.properties, &meta);
             if (meta.figure and is_lines and !surf.wantsFigureLine()) continue;
             const range = if (is_areas and !is_patterns) depthRange(f.properties) else null;

@@ -20,7 +20,8 @@
 #   and the others a full run; -only picks the branches of one way;
 # - the branches that wait land one at a time, in order; a branch behind
 #   the newest main does not land, and its author brings it onto main;
-# - in a freeze (the branch land-freeze) only land/fix-* lands.
+# - in a freeze (the branch land-freeze) only land/fix-* lands;
+# - -first names the one branch of a pass, and -take holds a part to it.
 #
 #   tclsh tools/test/land-workflow.tcl
 
@@ -98,6 +99,19 @@ proc drain {h} {
     }
 }
 
+# The checks are fakes, and the lander asks this Zig only for its version.
+# On Windows a script runs by its extension: a .bat.
+if {$tcl_platform(platform) eq "windows"} {
+    set zigs [list [file join $tmp zig.bat] [file join $tmp broken-zig.bat]]
+    wfile [lindex $zigs 0] "@echo 0.17.1\r\n"
+    wfile [lindex $zigs 1] "@echo cannot load the library\r\n@exit /b 1\r\n"
+} else {
+    set zigs [list [file join $tmp zig] [file join $tmp broken-zig]]
+    wfile [lindex $zigs 0] "#!/bin/sh\necho 0.17.1\n"
+    wfile [lindex $zigs 1] "#!/bin/sh\necho 'cannot load the library'\nexit 1\n"
+    foreach f $zigs {file attributes $f -permissions 0755}
+}
+set env(ZIG) [lindex $zigs 0]
 set env(TILE57_LAND_FAKE) 0
 set env(DEV_WORKTREES) $tmp
 set state [file join $wc .git tile57-land]
@@ -124,13 +138,16 @@ check "failed: -waiting names it" [list $rc [string match "land/a-bad [string ra
 
 # 1b. A check that ends with a signal or does not start is no failure of the
 # code. The states of main say that it fails there, and the land still stops.
-foreach {kind reason} {stop "stopped by the signal TERM" nostart "did not start"} {
+# With a Zig that does not work, each check fails in the same way on main.
+foreach {kind reason} {stop "stopped by the signal TERM" nostart "did not start" zig "gives no version (cannot load the library)"} {
     set tip [branch land/a-$kind [list src/$kind.zig "// $kind\n"]]
     set base [g rev-parse origin/main]
     wfile $state/states-$base.tsv "fmt fail\n"
-    set env(TILE57_LAND_FAKE_FAIL) fmt=$kind
+    set env(TILE57_LAND_FAKE_FAIL) fmt=[expr {$kind eq "zig" ? "fail" : $kind}]
+    if {$kind eq "zig"} {set env(ZIG) [lindex $zigs 1]}
     set h [file join $tmp h-$kind]
     lassign [land -watch -once -handoff $h] rc out
+    set env(ZIG) [lindex $zigs 0]
     unset env(TILE57_LAND_FAKE_FAIL)
     set r [readFile $h/land-a-$kind.land]
     check "$kind: the result" [dict get $r result] infra
@@ -142,6 +159,29 @@ foreach {kind reason} {stop "stopped by the signal TERM" nostart "did not start"
     check "$kind: main stays" [onMain src/$kind.zig] 0
     check "$kind: in the file failed" [expr {$tip in [split [readFile $state/failed] \n]}] 1
     g push -q origin --delete land/a-$kind
+    g fetch -q --prune origin
+}
+
+# 1c. main is red. A check that fails there too does not stop a land, but the build
+# and the tests do. A forged result does not get around that. The branch that makes
+# them pass lands.
+foreach {name red result} {both fmt passed build build failed forged build failed repair {} passed} {
+    branch land/a-$name [list src/$name.zig "// $name\n"]
+    set base [g rev-parse origin/main]
+    wfile $state/states-$base.tsv "fmt fail\nbuild fail\n"
+    set env(TILE57_LAND_FAKE_FAIL) $red
+    set h [file join $tmp h-$name]
+    lassign [land -watch -once -handoff $h] rc out
+    unset env(TILE57_LAND_FAKE_FAIL)
+    set f $h/land-a-$name.land
+    check "main red, $name: the result" [dict get [readFile $f] result] $result
+    if {$name eq "forged"} {wfile $f "[dict replace [readFile $f] result passed tree [g rev-parse origin/land/a-forged^{tree}]]\n"}
+    lassign [land -publish $h] rc out
+    check "main red, $name: main" [onMain src/$name.zig] [expr {$result eq "passed"}]
+    if {$name eq "build"} {
+        check "main red: what helps" [string match "*the checks failed (build). build fails on main too: only a branch that makes it pass can land*" $out] 1
+    }
+    catch {g push -q origin --delete land/a-$name}
     g fetch -q --prune origin
 }
 
@@ -522,6 +562,34 @@ land -watch -once -handoff $h
 check "chain: the pass after it takes the one below" [lmap f [lsort [glob -directory $h *.land]] {file tail $f}] {land-r-two.land}
 land -publish $h
 check "chain: the two below land, the red top stays" [list [onMain src/r1.zig] [onMain src/r2.zig] [onMain src/r3.zig] [heads]] {1 1 0 r-three}
+
+# 10. One branch for all parts: -first names the branch that a pass
+# chooses first, with its tip, and -take holds a part to that branch.
+foreach b [heads] {g push -q origin --delete land/$b}
+g fetch -q --prune origin
+set x1 [branch land/x-first [list src/x1.zig "// x1\n"]]
+after 1100
+set x2 [branch land/y-second [list src/x2.zig "// x2\n"]]
+lassign [land -watch -once -first] rc out
+check "first: the branch that a pass chooses first, with its tip" [list $rc [lsearch -all -inline [split $out \n] first:*]] [list 0 [list "first: land/x-first@$x1"]]
+set h [file join $tmp h90]; file delete -force $h
+lassign [land -watch -once -handoff $h -take land/y-second@$x2] rc out
+check "take: only that branch" [lmap f [lsort [glob -nocomplain -directory $h *.land]] {file tail $f}] {land-y-second.land}
+set h [file join $tmp h91]; file delete -force $h
+lassign [land -watch -once -handoff $h -take land/x-first@[string repeat 0 40]] rc out
+check "take: another tip, no check" [list [glob -nocomplain -directory $h *.land] [string match "*land/x-first at 0000000000 waits no longer here: no check*" $out]] {{} 1}
+set h [file join $tmp h92]; file delete -force $h
+lassign [land -watch -once -handoff $h -take -] rc out
+check "take -: no branch" [list [glob -nocomplain -directory $h *.land] [string match "*no branch in this pass*" $out]] {{} 1}
+g push -q origin origin/main:refs/heads/land-freeze
+lassign [land -watch -once -first] rc out
+check "first: in a freeze, no feature" [lsearch -all -inline [split $out \n] first:*] {}
+g push -q origin --delete land-freeze
+lassign [land -watch -once -handoff $h -take x-first@abc] rc out
+check "take: the full hash" [list $rc [lindex [split $out \n] 0]] {1 {land: -take NAME@SHA, with the full hash, or -take -}}
+lassign [land -first] rc out
+check "first: only with -watch" [list $rc [lindex [split $out \n] 0]] {1 {land: -first and -take go with -watch}}
+foreach b [heads] {g push -q origin --delete land/$b}
 
 # -check: only with -dry, and only names of checks.
 lassign [land HEAD -check fmt] rc out

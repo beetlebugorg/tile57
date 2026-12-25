@@ -34,7 +34,7 @@ The bake keeps each name in the tiles, so the language changes with no new bake.
 
 ## Do I need a server?
 
-No. The `tile57` program and the C library work offline. The JavaScript binding runs the full engine in a browser as WebAssembly, with no server ([Use the bindings](guides/bindings.md)). A web map with MapLibre needs a server for the tiles, or the `pmtiles://` protocol of the PMTiles library over the archives.
+No. The `tile57` program and the C library work offline. The JavaScript binding runs the full engine in a browser as WebAssembly, with no server ([Use the bindings](guides/bindings.md)). A web map with MapLibre needs a server for the tiles, or the `pmtiles://` protocol of the PMTiles library over one archive (`tile57 style --pmtiles-url`). Only the server joins charts that overlap: an archive has one chart.
 
 ## How much disk space does a library use?
 
