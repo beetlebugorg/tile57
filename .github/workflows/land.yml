@@ -13,15 +13,16 @@ name: Land
 # The workflow and tools/land.tcl always come from main: the workflow has
 # no trigger of a push, so a branch cannot change its own lander. Two
 # kinds of job:
-# - check, with no rights, three side by side: tools/land.tcl -watch -once
-#   -handoff -part NAME runs the checks of one part (main, test, symbology)
+# - check, with no rights, four side by side: tools/land.tcl -watch -once
+#   -handoff -part NAME runs the checks of one part (main, test-1, test-2,
+#   symbology)
 #   of each branch as a land does, and stops at the first branch that
 #   passes. It pushes no commit and writes no comment: it writes the result
 #   of each branch for the next job. The three long checks are each the
-#   compile of one large program on one core, so three machines make a
+#   compile of one large program on one core, so four machines make a
 #   land as long as its longest part, and not as the sum.
 # - publish, with rights: tools/land.tcl -publish believes only the
-#   states of the checks, and lands a branch only when each of the three
+#   states of the checks, and lands a branch only when each of the four
 #   parts says passed for the same tip, main, and tree. A part that is
 #   missing lands nothing. It fetches the tip itself, checks that the tip
 #   is on the newest main and is the checked tree, that each commit has a
@@ -75,11 +76,11 @@ jobs:
     if: needs.waits.outputs.count != '0'
     # The names of tools/land.tcl (land::partNames). A job that stops does
     # not stop the others: their caches are still worth the save, and the
-    # publish job runs only when all three ended well.
+    # publish job runs only when all four ended well.
     strategy:
       fail-fast: false
       matrix:
-        part: [main, test, symbology]
+        part: [main, test-1, test-2, symbology]
     # The checks of a branch take about 13 minutes on a quiet Mac. A
     # repository variable LAND_RUNNER names a larger runner.
     runs-on: ${{ vars.LAND_RUNNER || 'ubuntu-latest' }}
@@ -102,7 +103,7 @@ jobs:
         with:
           go-version-file: bindings/go/go.mod
       - uses: actions/setup-node@v4
-        if: matrix.part != 'test'
+        if: matrix.part == 'main' || matrix.part == 'symbology'
         with:
           node-version: 26
       - name: Install tclsh
@@ -136,9 +137,9 @@ jobs:
           PART: ${{ matrix.part }}
           # GitHub keeps 10 GB for a repository. The lander empties its cache
           # whole above this size, so it must sit above the warm working set
-          # or the cache never warms. Three parts save a cache each, so
-          # each has a third.
-          TILE57_LAND_PRUNE_GB: 3
+          # or the cache never warms. Four parts save a cache each, so
+          # each has a part of it.
+          TILE57_LAND_PRUNE_GB: 2
         run: |
           git config user.name "Jeremy Collins"
           git config user.email jeremy.collins@beetlebug.org
@@ -175,7 +176,7 @@ jobs:
           fetch-depth: 0
       - name: Install tclsh
         run: command -v tclsh > /dev/null || { sudo apt-get update -qq; sudo apt-get install -y -qq tcl > /dev/null; }
-      # The files of the three check jobs in one folder. Each has the name
+      # The files of the four check jobs in one folder. Each has the name
       # of its part, so none writes over another.
       - uses: actions/download-artifact@v8
         with:

@@ -13,7 +13,7 @@
 #                                        the check job of the workflow Land
 #   ... -only fast|full                  only the branches of the fast path
 #                                        (fast and text), or only the others
-#   ... -part main|test|symbology        only the checks of one part, for
+#   ... -part main|test-1|test-2|symbology  only the checks of one part, for
 #                                        check jobs that run side by side
 #   tclsh tools/land.tcl -publish DIR    the publish job of the workflow Land
 #
@@ -28,7 +28,8 @@
 #
 # The checks of a branch take the longest in three places: the build, the
 # tests, and the symbology app. Each is the compile of one large program
-# on one core, so more cores do not help, and three jobs side by side do.
+# on one core, so more cores do not help, and jobs side by side do.
+# The tests are two parts, each with a half of the test programs.
 # With -part NAME a check job runs only the checks of that part (the table
 # parts below) and writes DIR/NAME.PART.land. -publish puts the parts of a
 # branch together (land::results): the branch lands only when each part of
@@ -152,11 +153,11 @@ namespace eval land {
     variable areas {
         engine {
             {src/** include/** shaders/** vendor/** tools/*.zig tools/*.json}
-            {test wasm go symbology-unit symbology}
+            {test-1 test-2 wasm go symbology-unit symbology}
         }
         go {
             {bindings/go/**}
-            {test go}
+            {test-1 test-2 go}
         }
         wasm {
             {bindings/js/** bindings/shared/** bindings/parity/** bindings/scripts/**}
@@ -164,7 +165,7 @@ namespace eval land {
         }
         release {
             {scripts/**}
-            {test}
+            {test-1 test-2}
         }
         docs {
             {docs/** site.fm}
@@ -184,7 +185,12 @@ namespace eval land {
     # needs are not on the PATH skips, and the comment names it. The memory
     # cap is 6 GB, or the number of gigabytes here. The build of the symbology
     # app with ztk needs 7.8 GB (one compiler, --release=safe).
-    # The check test is red when the tests pass and a test writes on
+    # The tests are two checks, test-1 and test-2, each with a half of the
+    # test programs (-Dtest-part of build.zig), so that two jobs run them
+    # side by side. Together they run what zig build install test runs.
+    # The check go links the library, so it builds it first: its job is
+    # not the job of the tests.
+    # A check of the tests is red when the tests pass and a test writes on
     # stderr: Zig names such a test with "failed command:", and the run looks
     # red. Other lines of zig build, such as "info: fetching", stay.
     variable checks {
@@ -194,10 +200,11 @@ namespace eval land {
         pictures {{curl} {tclsh tools/spec/test/check-pictures-test.tcl && tclsh tools/check-pictures.tcl check -base origin/main}}
         check-pages {{} {tclsh tools/spec/test/spec-page-test.tcl && tclsh tools/spec-page.tcl check docs/static/conformance && tclsh tools/spec-page.tcl checks docs/static/conformance}}
         build {{} {"$ZIG" build}}
-        test  {{} {e=$(mktemp); "$ZIG" build install test 2>"$e"; r=$?; cat "$e" >&2; if [ $r = 0 ] && grep -q "^failed command: " "$e"; then echo "land: the tests passed, and a test wrote on stderr"; r=1; fi; rm -f "$e"; exit $r}}
+        test-1 {{} {e=$(mktemp); "$ZIG" build install test -Dtest-part=1/2 2>"$e"; r=$?; cat "$e" >&2; if [ $r = 0 ] && grep -q "^failed command: " "$e"; then echo "land: the tests passed, and a test wrote on stderr"; r=1; fi; rm -f "$e"; exit $r}}
+        test-2 {{} {e=$(mktemp); "$ZIG" build test -Dtest-part=2/2 2>"$e"; r=$?; cat "$e" >&2; if [ $r = 0 ] && grep -q "^failed command: " "$e"; then echo "land: the tests passed, and a test wrote on stderr"; r=1; fi; rm -f "$e"; exit $r}}
         wasm  {{} {"$ZIG" build wasm-engine}}
         js    {{node} {node bindings/js/demo/report-test.mjs}}
-        go    {{go} {cd bindings/go && go test ./...}}
+        go    {{go} {"$ZIG" build && cd bindings/go && go test ./...}}
         symbology-unit {{} {tclsh tools/symbology/test/unit.tcl}}
         symbology {{} {"$ZIG" build symbology-test} 10}
         symbology-web {{node} {"$ZIG" build symbology-web && node tools/symbology/test/web-smoke.mjs zig-out/symbology-web}}
@@ -208,7 +215,8 @@ namespace eval land {
     # each part by these names, so a new part needs a new job in the
     # workflow Land in the same change.
     variable parts {
-        test {test}
+        test-1 {test-1}
+        test-2 {test-2}
         symbology {symbology symbology-web}
     }
     # The checks of a branch of text (land::pathOf): no compile.
@@ -304,7 +312,7 @@ proc land::checksOf {path files all} {
     # changes, so a change that compiles but breaks a test does not land
     # unseen (#136). The cross-build (wasm, go) waits for a full run.
     set want [concat $always build]
-    foreach n [plan $files 0] {if {$n in {test symbology-unit symbology js}} {lappend want $n}}
+    foreach n [plan $files 0] {if {$n in {test-1 test-2 symbology-unit symbology js}} {lappend want $n}}
     lmap n [dict keys $checks] {if {$n ni $want} continue; set n}
 }
 
@@ -897,9 +905,7 @@ proc land::onMain {dir base names tag} {
     }
     set todo [lmap n $names {if {[dict exists $known $n]} continue; set n}]
     if {[llength $todo]} {
-        # The go check links the library that the test check builds.
         set run $todo
-        if {"go" in $run && "test" ni $run} {set run [linsert $run 0 test]}
         set wt [file join [workRoot] tile57-$tag-main]
         if {[file exists $wt]} {catch {git worktree remove --force $wt}; file delete -force $wt}
         git worktree prune
