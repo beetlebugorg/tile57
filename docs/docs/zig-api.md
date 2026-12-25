@@ -1,6 +1,6 @@
 # Use the Zig API
 
-The engine is a Zig package with the name `tile57`. It needs Zig 0.17. `@import("tile57")` gives the public surface of `src/tile57.zig`. The C API is a layer over this API, and the two have the same shape: bake, then compose (or bake, then render).
+The engine is a Zig package with the name `tile57`. It needs Zig 0.17.1. `@import("tile57")` gives the public surface of `src/tile57.zig`. The C API is a layer over this API, and the two have the same shape: bake, then compose (or bake, then render).
 
 The [API reference](https://beetlebug.org/tile57/reference/c-bake/) has each function in Zig and in C. The tab Zig of an entry gives the Zig function, its signature, its error sets, and an example. This page gives the rules that each entry uses.
 
@@ -47,7 +47,7 @@ The section Errors of each entry gives the error set of each Zig function, as th
 - A handle must stay open while another handle borrows it. A compositor of `ComposeSource.open` borrows its charts: their readers and their decoded coverage. Call `deinit` on the compositor before the charts.
 - Release a `Chart` with `chart.deinit()`, and a `ComposeSource` with `src.deinit()`.
 - Free the bytes that the engine allocates with `tile57.freeBytes`, such as a tile, a style, or the bytes of a PNG. A call that takes an allocator gives memory of that allocator.
-- Call `tile57.warmup()` one time on the main thread before a bake or an open on another thread.
+- `tile57.warmup()` fills the read-only tables of the process. The first open or bake does it too, and a second thread waits for it. Call it only to have this wait at the start of the program.
 
 `tile57.version` is the version of the package, the same as the version of `build.zig.zon`. The version is below 1.0, and the API can change.
 

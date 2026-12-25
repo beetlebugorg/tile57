@@ -2168,11 +2168,9 @@ void tile57_trim_caches(void);
 uint32_t tile57_abi_gpu_layout(void);
 
 /* Populate the process-global read-only registries (the S-100 feature catalogue and
- * the complex-linestyle table) on the calling thread. Both are idempotent lazy-init
- * and thereafter read-only. Call this ONCE on your main thread before opening or
- * baking charts from worker threads, so those globals are fully populated first and
- * concurrent bake/render is race-free (the allocator is thread-safe and the portrayal
- * context is thread-local). Cheap and safe to call more than once. */
+ * the complex-linestyle table) on the calling thread. The first open or bake does it
+ * too, and a second thread waits for it, so call this only to have the wait at the
+ * start of the program. More calls change nothing. */
 void tile57_warmup(void);
 
 /* Free ANY buffer the engine returned (tiles, style JSON, the scamin array,

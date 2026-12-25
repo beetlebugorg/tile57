@@ -15,7 +15,7 @@ The engine gives the chart in four forms. Choose one for the app:
 
 ## Start the engine
 
-Call `tile57_warmup` one time, on the main thread, before a bake or an open on another thread. It fills the read-only tables of the portrayal catalogue. After it, threads can bake and render at the same time.
+The engine needs no start. Its first open or bake fills the read-only tables of the portrayal catalogue. Call `tile57_warmup` on a worker thread at the start of the app, so that the first chart does not wait for them. Threads can open and bake at the same time.
 
 Check the version and the GPU layout of the library against the header of the build of your app: `tile57_version`, and `tile57_abi_gpu_layout` if the app uses the GPU scenes.
 

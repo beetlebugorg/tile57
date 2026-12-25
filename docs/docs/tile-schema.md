@@ -2,12 +2,27 @@
 
 The vector tiles of tile57 have a fixed set of layers and fields. The generated MapLibre style uses this schema, so the names are a contract. To rename a layer or a field, change the style generator (`src/style/maplibre.zig`) to match, and increase the version of the schema.
 
-The version of the schema is `tile57/4`. The tiles and the portrayal assets come from the same S-101 catalogue, and both have this `schema_version`. A renderer can refuse a schema that it does not read. A change of a layer name or a field key increases the version.
+The version of the schema is `tile57/4`. A change of a layer name or a field key increases it. The Zig API has the version in `tile57.style.SCHEMA_VERSION`. A tile, an archive, and a style do not have it, so use the tiles and the style of one version of tile57.
 
 Each tile has an extent of 4096 and a buffer of 64.
 
 > [!NOTE]
-> A tile has the same schema when it comes from a baked PMTiles archive and when the engine makes it live from a raw S-57 chart. The live path (`src/scene/`) writes the layers `areas`, `area_patterns`, `lines`, `safety_contour`, `point_symbols`, `soundings`, `text`, and `light_figures`. A feature with SCAMIN (attribute 133) keeps it in the field `scamin`. Each feature has a `display_priority` for the S-52 order of fills. A DEPCNT line has `valdco`, the value of the contour, for the labels at the center of the line. This includes the drying line at 0 m. The same schema encodes as MLT or as MVT ([Architecture](architecture.md)).
+> A tile has the same schema when it comes from a baked PMTiles archive and when the engine makes it live from a raw S-57 chart. The same schema encodes as MLT or as MVT ([Architecture](architecture.md)).
+
+| Layer | Geometry | Content |
+| --- | --- | --- |
+| [`areas`](#areas) | polygon | Areas with a color. |
+| [`area_patterns`](#area_patterns) | polygon | Areas with a pattern. |
+| [`lines`](#lines) | line | Solid lines, and lines with a simple dash. |
+| [`lines-ls-NAME`](#lines-ls-name) | line | Lines with the complex line style `NAME`, one layer for each style. |
+| [`safety_contour`](#safety_contour) | line | The edges that can be the safety contour. |
+| [`point_symbols`](#point_symbols) | point | Symbols, and the labels of the depth contours. |
+| [`soundings`](#soundings) | point | Depths. |
+| [`text`](#text) | point | Labels. |
+| [`pick_areas`](#pick_areas) | polygon | Areas that a tap can find and nobody draws. |
+| [`light_figures`](#light_figures) | point | The rings, the arcs, and the legs of the lights. |
+
+A tile has only the layers with a feature in it. The member `vector_layers` in the metadata of an archive has each layer but the layers `lines-ls-NAME`.
 
 ## A color is a name
 
@@ -48,16 +63,61 @@ Each feature has these fields, in each layer. The style and the pick report read
 | `class` | string | The acronym of the S-57 object class. |
 | `cell` | string | The stem of the source chart. |
 | `s57` | string | The full S-57 attribute set of the feature, as a JSON object, for the pick report. |
-| `display_priority` | int | The S-52 draw priority: the order of fills and strokes. Each item has the priority of its own drawing instruction, and so the items of one chart feature can have different values. |
-| `cat` | int | The display category: base, standard, or other. |
-| `band` | int | The rank of the navigational band. |
+| `display_priority` | int | The S-52 draw priority: the order of fills and strokes. A higher number is on top. Each item has the priority of its own drawing instruction, and so the items of one chart feature can have different values. |
+| `display_plane` | int | `1` for a mark above the radar picture. It is absent for a mark below it. |
+| `display_category` | int | The display category: `0` base, `1` standard, `2` other. |
+| `band` | int | The navigational band of the source chart, from `0` for berthing to `5` for overview. `255` is an unknown band. |
 | `scamin` | int | The SCAMIN denominator N of 1:N. Only a feature with a SCAMIN has it. An isolated danger in safe water has none. |
 | `object` | int | The index of the object in its chart. Only the signs, numbers, and texts at the middle of an area or a line have it, so that the compositor can move those of one object. |
 | `fit_scale`, `fit_scale_turned` | int | The N of 1:N from which a sign beside the middle of its area lies in the area (S-52 PresLib 8.5.1): with north up, and in a view with any turn. A renderer hides the sign at a smaller scale. For signs of two times the normal size, use N/2. Only a point symbol of an area has them. |
 
-The engine writes the gate fields `bnd`, `pts`, `plane`, `vg`, `vg2`, and the `date_*` keys only on the features that use them. `vg` is the viewing group of the feature. A symbol with a second viewing group has it in `vg2`: a topmark has 27050 there, a mark of low accuracy has 90011, and a mark of dates has 90022. A renderer must draw such a symbol only when both groups are on. The fields of each layer follow.
+### The choices of the mariner
 
-A zone of bathymetric data quality (`M_QUAL`) with a depth range also has `zone_lo` and `zone_hi`, the `DRVAL1` and the `DRVAL2` of the zone in meters. A renderer must draw the zone only when the safety contour of the mariner, rounded up to 0.1 m, is from `zone_lo` to `zone_hi`. A side with no limit has no field.
+A chart has a drawing for each value of some settings. A tile has all of them, and a renderer must draw only those of the current setting. A feature without the field shows for each value.
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `vg`, `vg2` | int | The viewing group of the feature. A symbol with a second viewing group has it in `vg2`: a topmark has 27050 there, a mark of low accuracy has 90011, and a mark of dates has 90022. A renderer must draw such a symbol only when both groups are on. |
+| `bnd` | int | The style of the boundaries: `0` plain, `1` symbolized. |
+| `pts` | int | The style of the point symbols: `0` paper chart, `1` simplified. |
+| `sect` | int | The legs of the light sectors: `0` short legs of 25 mm, `1` legs of the full length. |
+| `date_start`, `date_end` | string | The first and the last day of the feature: `YYYYMMDD`, or `MMDD` for a date of each year. One of the two can be absent. |
+| `date_recurring` | int | `1` when the dates are of each year, and `0` when not. It is present with a date. A range of each year can go over the new year: from `1001` to `0331`. |
+| `masked` | int | `1` on a part of a boundary that the producer hides, because it is on the limit of the chart. Draw it only for the view of the boundaries of the meta objects. |
+| `cancelled` | int | `1` on the stripes over a chart that its producer withdrew. A renderer must always draw them. They have no `class`, and a tap does not report them. |
+
+### The values for a style
+
+These fields repeat a value of the feature in the form that a filter or a sort key of MapLibre needs. A renderer can calculate each of them from the other fields.
+
+A zoom in these fields is one of MapLibre: the world is 512 pixels wide at zoom 0, and a pixel is 0.2645 mm.
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `vz` | number | The zoom from which the feature shows, by its `scamin`. |
+| `fz`, `fzt` | number | The zoom from which the sign shows, by its `fit_scale` and its `fit_scale_turned`. |
+| `oz` | number | The zoom above which the chart is overscale, by its `oscl`. |
+| `mq` | int | `1` on an object of the data quality, such as `M_QUAL`. |
+| `lt` | int | `1` on a symbol of a light (`LIGHTS`). |
+| `ep` | int | The sort key of a symbol or a sounding: `display_priority`, but `19` for a danger, so that it is over the soundings. The sign of an area pattern has `17` at most. |
+| `lsk` | int | The sort key of a line: `display_priority` times 1000, minus the width in pixels. A wide outline is then under its line. |
+
+### The links between features
+
+A bake with `--feature-links` also writes the links of the S-57 chart. A bake without it does not.
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `LNAM` | string | The long name of the feature: its producer, its number, and its subdivision. |
+| `LNAM_REFS` | string | The long names of the features that it refers to, with a comma between two. |
+
+### Zones of data quality
+
+A zone of bathymetric data quality (`M_QUAL`) can be for a range of depths. A renderer must draw the zone only when the safety contour of the mariner, rounded up to 0.1 m, is from `zone_lo` to `zone_hi`. A side with no limit has no field.
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `zone_lo`, `zone_hi` | number | The `DRVAL1` and the `DRVAL2` of the zone in meters. |
 
 ### Dangers
 
@@ -78,8 +138,6 @@ A renderer must select the marks with the safety contour S and the safety depth 
 - A mark with `danger_deep` shows only when `danger_deep` is 1 and `danger_lo` is more than D, or when `danger_deep` is 0 and `danger_lo` is D or less.
 
 A tile of a version before `tile57/4` has no field `danger`. Its dangers are those of a safety contour of 30 m, and nothing in the tile tells which of them are isolated dangers for another contour. The renderers and the style of tile57 then show each danger that is not known to be deeper than the safety contour in the category Base, at each scale. Bake the chart again to get the correct symbols.
-
-The fields of each layer follow.
 
 ## The layers
 
@@ -104,17 +162,28 @@ Polygons with a repeated pattern in place of a flat color.
 
 ### lines
 
-Stroked lines, such as depth contours and the coastline. This layer also has the runs of symbolized lines and the legs of sector lights.
+Lines that are solid or have a simple dash, such as depth contours and the coastline. This layer also has the figures of the lights.
 
 | Field | Type | Description |
 | --- | --- | --- |
 | `color_token` | string | The name of the stroke color. |
 | `width_px` | number | The width of the stroke in pixels. |
-| `dash` | string | The dash pattern. Empty is a solid line. |
+| `dash` | string | `solid`, `dashed` (3.6 mm of each 5.4 mm), `dotted` (0.6 mm of each 1.8 mm), or `long_dashed` (6 mm of each 8 mm). |
 | `valdco` | number | The value of a DEPCNT contour, with the drying line at 0 m, for the labels at the center of the line. |
 | `figure` | int | `1` on a ring, an arc, or a leg of a light that has a size on the screen. Its line has the right size only where the tile is 512 pixels wide. A renderer that draws the layer `light_figures` must leave the line out. |
-| `ls_style` | string | The name of the complex line style of a symbolized line. |
-| `ls_arc0` | number | The start bearing of the arc of a sector light leg. |
+
+### lines-ls-NAME
+
+Lines with a complex line style of the S-101 catalogue, such as `lines-ls-CBLARE51` for the area of a cable. Each style has a layer of its own. The style has its strokes and its symbols in `linestyles.json`, with the period of the pattern.
+
+A renderer must read each layer with a name that starts with `lines-ls-`. Without them, a chart has no limits of cables, pipelines, anchorages, and restricted areas.
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `ls_style` | string | The name of the complex line style, the same as in the name of the layer. |
+| `ls_arc0` | number | The length of the line before the start of this part, in units of the tile. The pattern goes on from there, so that it has no jump at the edge of a tile. |
+| `color_token` | string | The name of the stroke color. |
+| `width_px` | number | The width of the stroke in pixels. |
 
 ### safety_contour
 
@@ -136,25 +205,28 @@ An edge that two areas share is in the layer one time.
 
 ### point_symbols
 
-One symbol at a point, such as a buoy or a beacon.
+One symbol at a point, such as a buoy or a beacon. The label of a depth contour is in this layer too: the value of the contour in digit glyphs.
 
 | Field | Type | Description |
 | --- | --- | --- |
-| `symbol_name` | string | The name of the symbol. |
-| `rotation_deg` | number | The rotation in degrees. |
-| `rot_north` | int | `1` keeps the symbol north-up, for line-placed and point symbols. |
-| `scale` | number | The scale factor. |
+| `symbol_name` | string | The name of the symbol. The label of a contour has the names of its digit glyphs here, with a comma between two, in meters. |
+| `rotation_deg` | number | The rotation in degrees. The label of a contour has none. |
+| `rot_north` | int | `1` when the rotation is from true north, so that the symbol turns with the chart. Without it, the rotation is from the top of the screen. |
+| `scale` | number | The size of the symbol in pixels for each 0.01 mm of the catalogue. The normal size is 0.0378, which is a pixel of 1/96 inch. |
 | `danger_depth`, `sym_deep` | number, string | The sounding of a danger, and the symbol for a sounding below the safety depth. The style uses them to select DANGER01 or DANGER02. |
+| `safcon`, `safcon_ft` | string | The digit glyphs of the label of a contour, in meters and in feet. |
+| `valdco` | number | The value of the contour of the label in meters. |
 
 ### soundings
 
-Depth soundings, as strings of digit glyphs (the digits of SNDFRM).
+Depth soundings, as strings of digit glyphs (the digits of SNDFRM). A string has the names of the symbols of one number, with a comma between two: `SOUNDG11,SOUNDG04` is 14.
 
 | Field | Type | Description |
 | --- | --- | --- |
 | `sym_s`, `sym_g` | string | The bold and the faint digit glyph strings, in meters. |
 | `sym_s_ft`, `sym_g_ft` | string | The same glyph strings, in feet. |
 | `depth` | number | The depth of the sounding in meters. |
+| `scale` | number | The size of the digits, as in `point_symbols`. |
 
 ### text
 
@@ -165,13 +237,20 @@ Text labels. The name usually comes from `OBJNAM` through the attribute `feature
 | `text` | string | The text of the label. |
 | `text_LANG` | string | The same label in one language of the chart, with the ISO 639-2 code as LANG. An S-57 national name (`NOBJNM`) has the key `text_und`, because S-57 records no language for it. A client selects the field from the language of the mariner, with no new bake. |
 | `text_official` | string | The label as the S-101 rule writes it: `by Six` for the name `Six` of a buoy, `bn` for a beacon, and `S` for `sand`. It is present only when it is not equal to `text`. `text_official_LANG` is the same for `text_LANG`. |
+| `text_ft` | string | The label of a depth in feet. It is present only on a label that starts with a depth, such as the one of a dredged area. `text` has the meters. |
+| `drval1` | number | The depth of such a label in meters. |
 | `font_size_px` | number | The font size in pixels. |
+| `font_weight`, `font_slant` | string | `bold`, and `italic`. Absent is a regular, upright font. |
 | `color_token` | string | The name of the text color. |
 | `halo_color_token` | string | The name of the halo color. Empty is no halo. |
 | `halo_width` | number | The width of the halo in pixels. `0` is no halo. |
-| `halign`, `valign` | string | The horizontal and the vertical alignment. |
-| `loff` | string | The offset `"ux,uy"` from the anchor in pixels. It is present only when it is not zero. |
+| `halign`, `valign` | string | The side of the text that is at the point: `left`, `center`, or `right`, and `top`, `middle`, or `bottom`. A text with `left` starts at the point and goes to the right. |
+| `loff` | string | The offset `"ux,uy"` from the anchor, in heights of the text, to the right and down. It is present only when it is not zero. |
 | `tgrp` | int | The S-52 text viewing group. |
+
+### pick_areas
+
+The outline of an area that the chart does not fill, such as an area with only a note or a limit. A tap anywhere in the area then finds the object. A renderer must not draw this layer. It has no fields of its own.
 
 ### light_figures
 

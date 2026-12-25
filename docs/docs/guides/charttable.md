@@ -6,7 +6,7 @@
 
 ## Build the two libraries
 
-Put the two checkouts beside each other. You need Zig 0.17.0, a C compiler, and a GPU driver. [Getting started](https://beetlebug.org/charttable/getting-started/) of charttable names the driver for each system.
+Put the two checkouts beside each other. You need Zig 0.17.1, a C compiler, and a GPU driver. [Getting started](https://beetlebug.org/charttable/getting-started/) of charttable names the driver for each system.
 
 ```sh
 (cd tile57 && git submodule update --init --recursive && zig build)

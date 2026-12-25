@@ -130,6 +130,4 @@ out/
   partition.tpart                 the ownership partition: the chart of each part of the ground
 ```
 
-There is no merged archive. The compositor makes any `(z, x, y)` tile from the overlapping charts on demand (`tile57_compose_tile`). A new bake of one chart does not write the full ENC_ROOT again. The portrayal assets come from separate commands (`tile57 assets`, `tile57 style`). The tiles have S-52 color tokens, not RGB. The tiles and the assets come from the same S-101 catalogue, so they match. A renderer checks the version of the schema (`tile57/2`).
-
-[Tile schema](tile-schema.md) gives the layers and the fields of the tiles.
+There is no merged archive. The compositor makes any `(z, x, y)` tile from the overlapping charts on demand (`tile57_compose_tile`). A new bake of one chart does not write the full ENC_ROOT again. The portrayal assets come from separate commands (`tile57 assets`, `tile57 style`). The tiles have S-52 color tokens, not RGB. The tiles and the assets come from the same S-101 catalogue, so they match. [Tile schema](tile-schema.md) gives the layers and the fields of the tiles, and the version of the schema.
