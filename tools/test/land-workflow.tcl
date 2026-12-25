@@ -398,6 +398,14 @@ set h [file join $tmp h62]; file mkdir $h
 lassign [land -publish $h] rc out
 check "gone: the publish drops a request whose branch is gone" [reqNames] {}
 
+# -check: only with -dry, and only names of checks.
+lassign [land HEAD -check fmt] rc out
+check "check: -check without -dry stops" [list $rc [lindex [split $out \n] 0]] {1 {land: -check goes only with -dry}}
+lassign [land -dry -check fmt,nope] rc out
+check "check: a wrong name stops and names the checks" [list $rc [string match "land: no check nope: the checks are fmt, repo, *" $out]] {1 1}
+lassign [land -watch -dry -check fmt] rc out
+check "check: -check with -watch stops" [list $rc [lindex [split $out \n] 0]] {1 {land: -check goes only with -dry}}
+
 if {!$fails} {file delete -force $tmp}
 puts [expr {$fails ? "land-workflow: $fails failed" : "land-workflow: all passed"}]
 exit [expr {$fails > 0}]

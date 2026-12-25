@@ -7,6 +7,9 @@
 #   tclsh tools/land.tcl -watch          land each pushed branch land/NAME
 #   tclsh tools/land.tcl fix-x -dry      check only: no push, no comment
 #   tclsh tools/land.tcl -dry            check the current branch
+#   tclsh tools/land.tcl -dry -check test,wasm
+#                                        only these checks, as the lander
+#                                        runs them (-dry only)
 #   tclsh tools/land.tcl -why FILE       the areas of a file, and the checks
 #
 #   tclsh tools/land.tcl -watch -once -handoff DIR
@@ -131,6 +134,9 @@ namespace eval land {
     # the push and writes its result to DIR; the publish job pushes it.
     variable handoff ""
     variable handed 0
+    # -check NAME,...: the checks of a dry run, in place of those of its
+    # areas. Only with -dry: a land runs each check of its areas.
+    variable pick {}
     variable repo beetlebugorg/tile57
     variable root [file dirname [file dirname [file normalize [info script]]]]
     variable deep {build.zig build.zig.zon .github/workflows/** tools/land.tcl}
@@ -1489,6 +1495,7 @@ proc land::one {refs o} {
         set files [split [exec git -C $wt diff --name-only $base HEAD] \n]
         set path [expr {$all || $fullpath ? "full" : [pathOfAll $items $base]}]
         set names [checksOf $path $files $all]
+        if {[llength $::land::pick]} {set names $::land::pick}
         puts "land: $ref ($short) on main [string range $base 0 9], run $try ($path): [join $names {, }]"
         set rows [runChecks $wt $names $logs]
         set onMain {}
@@ -1660,17 +1667,26 @@ proc land::main {argv} {
         }
         exit [expr {[llength $w] > 0}]
     }
-    set o [dict create dry 0 keep 0 all 0 tries 3 watch 0 once 0 every 60 tag land handoff "" only "" fullpath 0]
+    set o [dict create dry 0 keep 0 all 0 tries 3 watch 0 once 0 every 60 tag land handoff "" only "" fullpath 0 check ""]
     set refs {}
     for {set i 0} {$i < [llength $argv]} {incr i} {
         set a [lindex $argv $i]
         if {[string index $a 0] ne "-"} {lappend refs $a; continue}
         set a [string range $a 1 end]
         if {$a in {dry keep all watch once}} {dict set o $a 1
-        } elseif {$a in {tries every handoff only}} {dict set o $a [lindex $argv [incr i]]
+        } elseif {$a in {tries every handoff only check}} {dict set o $a [lindex $argv [incr i]]
         } else {puts stderr "land: no option -$a"; exit 2}
     }
     if {[dict get $o only] ni {"" fast full}} {puts stderr "land: -only fast or -only full"; exit 2}
+    if {[dict get $o check] ne ""} {
+        if {![dict get $o dry] || [dict get $o watch]} {puts stderr "land: -check goes only with -dry"; exit 2}
+        set ::land::pick [lmap n [split [dict get $o check] ,] {if {$n eq ""} continue; set n}]
+        set bad [lmap n $::land::pick {if {[dict exists $::land::checks $n]} continue; set n}]
+        if {[llength $bad] || ![llength $::land::pick]} {
+            puts stderr "land: no check [join $bad {, }]: the checks are [join [dict keys $::land::checks] {, }]"
+            exit 2
+        }
+    }
     set ::land::handoff [dict get $o handoff]
     set ::land::quiet [expr {[dict get $o dry] || $::land::handoff ne ""}]
     if {![dict get $o watch]} {
@@ -1684,7 +1700,7 @@ proc land::main {argv} {
         }
         if {[dict get $o dry]} {dict set o tag dry-[regsub -all {[^A-Za-z0-9._-]} $name -]}
         if {![llength $refs]} {
-            puts stderr "use: tclsh tools/land.tcl REF... ?-dry? ?-all? ?-tries N? ?-keep? | -watch ?-every S? ?-only fast|full? | -why FILE... | -waiting"
+            puts stderr "use: tclsh tools/land.tcl REF... ?-dry ?-check NAME,...?? ?-all? ?-tries N? ?-keep? | -watch ?-every S? ?-only fast|full? | -why FILE... | -waiting"
             exit 2
         }
         if {[catch {many $refs $o} err]} {puts stderr "land: $err"; exit 1}
