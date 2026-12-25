@@ -139,8 +139,8 @@ fn table(comptime names: []const []const u8) []const u8 {
     }
 }
 
-const classes = table(&.{ "DataCoverage", "DepthArea", "Obstruction" });
-const attributes = table(&.{ "optimumDisplayScale", "depthRangeMinimumValue", "depthRangeMaximumValue", "valueOfSounding", "waterLevelEffect", "fileReference" });
+const classes = table(&.{ "DataCoverage", "DepthArea", "Obstruction", "Wreck", "UnderwaterAwashRock" });
+const attributes = table(&.{ "optimumDisplayScale", "depthRangeMinimumValue", "depthRangeMaximumValue", "valueOfSounding", "waterLevelEffect", "fileReference", "categoryOfWreck", "surroundingDepth" });
 const informations = table(&.{"NauticalInformation"});
 
 fn s101Dsid(a: Allocator, out: *std.ArrayList(u8), id: Id, n: u32, counts: [7]u32) !void {
@@ -197,6 +197,39 @@ pub fn s101Base(a: Allocator, id: Id) ![]u8 {
     });
     try s101Feature(a, &out, 1, 1, 130, 1, &.{.{ 1, "12000" }});
     try s101Feature(a, &out, 2, 2, 130, 1, &.{ .{ 2, "20" }, .{ 3, "30" } });
+    return out.toOwnedSlice(a);
+}
+
+/// A danger at a point of a native chart: the code of its class in `classes`, and its
+/// attributes by their code in `attributes`.
+pub const Danger = struct {
+    class: Class,
+    /// Empty when the chart does not say it, as `category`
+    water_level: []const u8 = "",
+    category: []const u8 = "",
+    surrounding: []const u8 = "20",
+
+    pub const Class = enum(u16) { obstruction = 3, wreck = 4, rock = 5 };
+};
+
+/// The base chart with dangers of which it gives no depth. Number n, from 0, lies at
+/// `obstruction(n)`.
+pub fn s101Dangers(a: Allocator, dangers: []const Danger) ![]u8 {
+    const base = try s101Base(a, .{ .edition = "2.0" });
+    defer a.free(base);
+    var out = std.ArrayList(u8).empty;
+    errdefer out.deinit(a);
+    try out.appendSlice(a, base);
+    for (dangers, 0..) |d, i| {
+        const n: u32 = @intCast(i);
+        const at = obstruction(n);
+        const prid = [_]u8{110} ++ le(u32, 9000 + n) ++ .{ 1, 0, 1 };
+        try iso.writeRecord(a, &out, 'D', &.{ .{ .tag = "PRID", .data = &prid }, .{ .tag = "C2IT", .data = &(e7(at.lat) ++ e7(at.lon)) } });
+        // A blank value of an attribute means "absent".
+        try s101Feature(a, &out, 9000 + n, @backingInt(d.class), 110, 9000 + n, &.{
+            .{ 5, d.water_level }, .{ 7, d.category }, .{ 8, d.surrounding },
+        });
+    }
     return out.toOwnedSlice(a);
 }
 

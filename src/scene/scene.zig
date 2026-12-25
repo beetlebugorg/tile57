@@ -1206,7 +1206,7 @@ pub const ARCHIVE_NAME = "chartplotter";
 ///
 /// - none: up to 0.3.0. An isolated danger in shallow water had no mark.
 /// - 1: the first number.
-pub const BAKE_REVISION: u32 = 1;
+pub const BAKE_REVISION: u32 = 2;
 
 /// What the text of the metadata says of the bake: null for an archive of
 /// another program, and 0 for a bake from before the first number. The two
