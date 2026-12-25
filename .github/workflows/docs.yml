@@ -56,7 +56,7 @@ jobs:
       # (scripts/docs-parts.sh), and builds only when its key is new. The
       # zips of the charts of the cases come first: they are part of the key
       # of the cases.
-      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         id: zips
         with:
           path: ~/.cache/tile57-catalogue/zips
@@ -85,22 +85,22 @@ jobs:
           for part in wasm symbology pictures catalogue; do
             echo "$part=$(scripts/docs-parts.sh key $part)" >> "$GITHUB_OUTPUT"
           done
-      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         id: wasm
         with:
           path: .parts/wasm
           key: ${{ steps.keys.outputs.wasm }}
-      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         id: symbology
         with:
           path: .parts/symbology
           key: ${{ steps.keys.outputs.symbology }}
-      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         id: pictures
         with:
           path: .parts/pictures
           key: ${{ steps.keys.outputs.pictures }}
-      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         id: catalogue
         with:
           path: .parts/catalogue
