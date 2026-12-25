@@ -1,4 +1,4 @@
-//! One draw with `render.vector.Marks` gives the calls and the colors of three
+//! One draw with `render.vector.ColorRows` gives the calls and the colors of three
 //! draws, one for each palette, on the sample chart.
 
 const std = @import("std");
@@ -51,7 +51,7 @@ const Recorder = struct {
     }
 };
 
-test "one draw with marks has the calls and the colors of a draw for each palette" {
+test "one draw with color rows has the calls and the colors of a draw for each palette" {
     portray.setQuiet(true);
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
@@ -64,13 +64,13 @@ test "one draw with marks has the calls and the colors of a draw for each palett
     const zoom = 14;
     const t = tiles.tile.tileAt(-76.4767, 38.9763, zoom);
 
-    var marks: vector.Marks = .{ .a = a };
+    var color_rows: vector.ColorRows = .{ .a = a };
     var recs: [4]Recorder = @splat(.{ .a = a });
     for (&recs, [_]render.resolve.PaletteId{ .day, .dusk, .night, .day }, 0..) |*r, palette, k| {
         const cb: vector.CSurface = .{ .ctx = r, .fill_area = Recorder.fillArea, .stroke_line = Recorder.strokeLine, .draw_symbol = Recorder.drawSymbol, .draw_text = Recorder.drawText, .draw_text_str = Recorder.drawTextStr, .draw_sprite = Recorder.drawSprite };
         var vs = vector.VectorSurface.init(a, &colors, palette, &settings, &cb);
         vs.view_zoom = zoom;
-        if (k == 3) vs.marks = &marks;
+        if (k == 3) vs.color_rows = &color_rows;
         const surf = vs.asSurface();
         try surf.beginScene(zoom);
         vs.setTile(zoom, t.x, t.y);
@@ -78,7 +78,7 @@ test "one draw with marks has the calls and the colors of a draw for each palett
         _ = try surf.endScene(a);
         try std.testing.expect(!r.failed);
     }
-    try std.testing.expect(!marks.failed);
+    try std.testing.expect(!color_rows.failed);
     const one = recs[3].calls.items;
     var kinds: usize = 0;
     for (recs[0..3], 0..) |r, k| {
@@ -89,8 +89,8 @@ test "one draw with marks has the calls and the colors of a draw for each palett
                 try std.testing.expectEqual(c.color, m.color);
                 continue;
             }
-            try std.testing.expectEqual(c.color, marks.of(m.color)[k]);
-            if (k == 1 and c.color != marks.of(m.color)[0]) kinds += 1;
+            try std.testing.expectEqual(c.color, color_rows.colorsOf(m.color)[k]);
+            if (k == 1 and c.color != color_rows.colorsOf(m.color)[0]) kinds += 1;
         }
     }
     // Control: there are many calls, and dusk has colors of its own.

@@ -45,18 +45,21 @@ const FALLBACK = cv.Color{ .r = 255, .g = 0, .b = 255 };
 /// An area with a pattern, for a host that draws no patterns
 const no_pattern = cv.Color{ .r = 0xa0, .g = 0xa0, .b = 0xaa, .a = 0x8c };
 
-/// The colors of one draw for all palettes. With `VectorSurface.marks`, a call
-/// has the index of its row here in place of the color, as 0xRRGGBB. The alpha
-/// is the one of the call. The host must draw the signs itself (`draw_sprite`):
-/// an outline of the catalogue has the colors of one palette. A halo is 0, and
-/// no mark.
-pub const Marks = struct {
+/// The colors of one draw for all palettes. With `VectorSurface.color_rows`, a
+/// call has the index of its row here in place of the color, as 0xRRGGBB. The
+/// alpha is the one of the call. A halo is 0, and has no row.
+///
+/// The rows have no color of a sign. The host draws the signs itself, by name
+/// (`draw_sprite`), as an outline of the catalogue has the colors of one
+/// palette. So a sign needs a sheet for each palette, as tools/drawing.zig
+/// makes them.
+pub const ColorRows = struct {
     a: Allocator,
     /// Each different day, dusk, and night color
     rows: std.AutoArrayHashMapUnmanaged([3]cv.Color, void) = .empty,
     failed: bool = false,
 
-    fn mark(m: *Marks, colors: [3]cv.Color) cv.Color {
+    fn row(m: *ColorRows, colors: [3]cv.Color) cv.Color {
         const e = m.rows.getOrPut(m.a, colors) catch {
             m.failed = true;
             return FALLBACK;
@@ -65,7 +68,7 @@ pub const Marks = struct {
         return .{ .r = @truncate(v >> 16), .g = @truncate(v >> 8), .b = @truncate(v), .a = colors[0].a };
     }
     /// The day, dusk, and night color of a color of a call.
-    pub fn of(m: *const Marks, c: CColor) [3]CColor {
+    pub fn colorsOf(m: *const ColorRows, c: CColor) [3]CColor {
         var out: [3]CColor = undefined;
         for (m.rows.keys()[c >> 8], &out) |k, *o| {
             var with = k;
@@ -336,7 +339,7 @@ pub const VectorSurface = struct {
     colors: *const resolve.Colors,
     palette: resolve.PaletteId,
     /// Set for one draw with the colors of all palettes
-    marks: ?*Marks = null,
+    color_rows: ?*ColorRows = null,
     settings: *const resolve.Settings,
     cb: *const CSurface,
     store: ?sym.SymbolStore = null,
@@ -462,7 +465,7 @@ pub const VectorSurface = struct {
     }
 
     fn resolveColor(self: *const VectorSurface, token: []const u8) cv.Color {
-        if (self.marks) |m| return m.mark(.{ self.colorIn(.day, token), self.colorIn(.dusk, token), self.colorIn(.night, token) });
+        if (self.color_rows) |m| return m.row(.{ self.colorIn(.day, token), self.colorIn(.dusk, token), self.colorIn(.night, token) });
         return self.colorIn(self.palette, token);
     }
     fn colorIn(self: *const VectorSurface, palette: resolve.PaletteId, token: []const u8) cv.Color {
@@ -733,7 +736,7 @@ pub const VectorSurface = struct {
             // free before endScene emits this op — dupe it into the render arena.
             try self.push(.pattern, .{ .pattern = .{ .name = try self.a.dupe(u8, name), .rings = wr } });
         } else {
-            try self.push(.pattern, .{ .fill = .{ .rings = wr, .color = if (self.marks) |m| ccolor(m.mark(@splat(no_pattern))) else ccolor(no_pattern), .even_odd = 0 } });
+            try self.push(.pattern, .{ .fill = .{ .rings = wr, .color = if (self.color_rows) |m| ccolor(m.row(@splat(no_pattern))) else ccolor(no_pattern), .even_odd = 0 } });
         }
     }
 
@@ -794,7 +797,7 @@ pub const VectorSurface = struct {
 
         // CHGRD by day, bright neutral at dusk/night (mariner.contourLabelColor).
         const three = [3]cv.Color{ self.colorIn(.day, "CHGRD"), .{ .r = 0xdd, .g = 0xe7, .b = 0xec }, .{ .r = 0xaa, .g = 0xb7, .b = 0xbf } };
-        const color = if (self.marks) |m| m.mark(three) else three[@backingInt(self.palette)];
+        const color = if (self.color_rows) |m| m.row(three) else three[@backingInt(self.palette)];
         // Follow the contour (MAP), flipped as needed so it never reads upside
         // down — the flip depends on the view rotation, so it is deferred too.
         // A contour value is not one of the spec's IMPORTANT text groups (group 0).

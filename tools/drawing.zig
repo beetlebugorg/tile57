@@ -500,10 +500,10 @@ const Source = union(enum) {
     chart: *chart.Chart,
     library: *compose.ComposeSource,
 
-    fn draw(s: Source, v: View, m: *const render.resolve.Settings, cb: *const vector.CSurface, marks: *vector.Marks) !void {
+    fn draw(s: Source, v: View, m: *const render.resolve.Settings, cb: *const vector.CSurface, color_rows: *vector.ColorRows) !void {
         switch (s) {
-            .chart => |c| try c.renderSurfaceViewMarks(v.lon, v.lat, v.zoom, 0, v.w, v.h, .day, m, cb, marks),
-            .library => |l| try chart.renderComposeSurfaceViewMarks(l, v.lon, v.lat, v.zoom, 0, v.w, v.h, .day, m, cb, marks),
+            .chart => |c| try c.renderSurfaceViewColors(v.lon, v.lat, v.zoom, 0, v.w, v.h, .day, m, cb, color_rows),
+            .library => |l| try chart.renderComposeSurfaceViewColors(l, v.lon, v.lat, v.zoom, 0, v.w, v.h, .day, m, cb, color_rows),
         }
     }
 
@@ -571,12 +571,12 @@ pub fn run(io: std.Io, a: Allocator, args: []const [:0]const u8) !void {
     const c = world(v.lon, v.lat);
     const gpa = std.heap.c_allocator;
     var rec: Recorder = .{ .a = a, .center = c, .px = 256 * std.math.exp2(v.zoom), .tolerance = tolerance };
-    var marks: vector.Marks = .{ .a = a };
+    var color_rows: vector.ColorRows = .{ .a = a };
     {
         const cb = rec.surface();
-        try source.draw(v, &m, &cb, &marks);
+        try source.draw(v, &m, &cb, &color_rows);
         if (rec.failed) |e| return e;
-        if (marks.failed) return error.OutOfMemory;
+        if (color_rows.failed) return error.OutOfMemory;
     }
     // The pictures need the memory of the chart.
     source.close();
@@ -591,7 +591,7 @@ pub fn run(io: std.Io, a: Allocator, args: []const [:0]const u8) !void {
     }
     _ = try colors.row(a, ground);
     for (items) |*it| {
-        if (it.style.kind == .area or it.style.kind == .line or it.style.kind == .text) it.style.a = try colors.row(a, marks.of(it.style.a));
+        if (it.style.kind == .area or it.style.kind == .line or it.style.kind == .text) it.style.a = try colors.row(a, color_rows.colorsOf(it.style.a));
         // No text has a halo here: its color is 0 in each palette.
         if (it.style.kind == .text) it.style.b = try colors.row(a, @splat(it.style.b));
     }
