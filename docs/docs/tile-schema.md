@@ -56,13 +56,13 @@ The zooms in the band of a chart keep the full resolution of the source.
 
 ## The fields of all layers
 
-Each feature has these fields, in each layer. The style and the pick report read them.
+The features of each layer can have these fields. The style and the pick report read them. A field can be absent, so a program must test for it: the stripes of a withdrawn chart have no `class`, no `cell`, and no `s57`.
 
 | Field | Type | Description |
 | --- | --- | --- |
 | `class` | string | The acronym of the S-57 object class. |
 | `cell` | string | The stem of the source chart. |
-| `s57` | string | The full S-57 attribute set of the feature, as a JSON object, for the pick report. |
+| `s57` | string | The full S-57 attribute set of the feature, as a JSON object, for the pick report. A feature with no attributes does not have it, and `safety_contour` never has it. |
 | `display_priority` | int | The S-52 draw priority: the order of fills and strokes. A higher number is on top. Each item has the priority of its own drawing instruction, and so the items of one chart feature can have different values. |
 | `display_plane` | int | `1` for a mark above the radar picture. It is absent for a mark below it. |
 | `display_category` | int | The display category: `0` base, `1` standard, `2` other. |
@@ -77,7 +77,7 @@ A chart has a drawing for each value of some settings. A tile has all of them, a
 
 | Field | Type | Description |
 | --- | --- | --- |
-| `vg`, `vg2` | int | The viewing group of the feature. A symbol with a second viewing group has it in `vg2`: a topmark has 27050 there, a mark of low accuracy has 90011, and a mark of dates has 90022. A renderer must draw such a symbol only when both groups are on. |
+| `vg`, `vg2` | int | The viewing group of the feature. A symbol with a second viewing group has it in `vg2`: a topmark has 27050 there, the label of a contour has 90031, a sign for more information has 90020 or 90021, a mark of low accuracy has 90011, and a mark of dates has 90022. A renderer must draw such a symbol only when both groups are on. |
 | `bnd` | int | The style of the boundaries: `0` plain, `1` symbolized. |
 | `pts` | int | The style of the point symbols: `0` paper chart, `1` simplified. |
 | `sect` | int | The legs of the light sectors: `0` short legs of 25 mm, `1` legs of the full length. |
@@ -88,9 +88,9 @@ A chart has a drawing for each value of some settings. A tile has all of them, a
 
 ### The values for a style
 
-These fields repeat a value of the feature in the form that a filter or a sort key of MapLibre needs. A renderer can calculate each of them from the other fields.
+These fields repeat a value of the feature in the form that a filter or a sort key of MapLibre needs. A renderer can calculate each of them from the other fields and the latitude of the middle of the tile.
 
-A zoom in these fields is one of MapLibre: the world is 512 pixels wide at zoom 0, and a pixel is 0.2645 mm.
+A zoom in these fields is one of MapLibre: the world is 512 pixels wide at zoom 0, and a pixel is 0.2645 mm. The scale of a zoom changes with the latitude, so the same `scamin` gives another `vz` in a tile farther north.
 
 | Field | Type | Description |
 | --- | --- | --- |
@@ -266,4 +266,4 @@ The generated style does not read this layer. It draws the lines with `figure` o
 | `width_mm` | number | The width of the stroke in millimeters. |
 | `dash` | string | `solid` or `dashed`. |
 | `radius_mm`, `start_deg`, `sweep_deg` | number | An arc: its radius, the bearing of its start, and its sweep. A sweep of `0` is a full ring. |
-| `bearing_deg`, `length_mm` | number | A leg: its bearing and its length. |
+| `bearing_deg`, `length_mm` | number | A leg: its bearing in degrees and its length. The bearing can be more than 360: 605 is 245. |
