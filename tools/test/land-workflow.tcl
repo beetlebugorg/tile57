@@ -523,6 +523,14 @@ check "chain: the pass after it takes the one below" [lmap f [lsort [glob -direc
 land -publish $h
 check "chain: the two below land, the red top stays" [list [onMain src/r1.zig] [onMain src/r2.zig] [onMain src/r3.zig] [heads]] {1 1 0 r-three}
 
+# -check: only with -dry, and only names of checks.
+lassign [land HEAD -check fmt] rc out
+check "check: -check without -dry stops" [list $rc [lindex [split $out \n] 0]] {1 {land: -check goes only with -dry}}
+lassign [land -dry -check fmt,nope] rc out
+check "check: a wrong name stops and names the checks" [list $rc [string match "land: no check nope: the checks are fmt, repo, *" $out]] {1 1}
+lassign [land -watch -dry -check fmt] rc out
+check "check: -check with -watch stops" [list $rc [lindex [split $out \n] 0]] {1 {land: -check goes only with -dry}}
+
 if {!$fails} {file delete -force $tmp}
 puts [expr {$fails ? "land-workflow: $fails failed" : "land-workflow: all passed"}]
 exit [expr {$fails > 0}]
