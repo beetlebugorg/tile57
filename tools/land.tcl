@@ -1652,6 +1652,9 @@ proc land::one {refs o} {
             set result conflict
             set index [lindex [dict get $opts -errorcode] 1]
             set why $base
+            # The words of the conflict are no commit: the publish job drops
+            # a result whose base is not a hash.
+            set base ""
             break
         }
         # The lander fast-forwards main to the tip, so the tip must sit on
