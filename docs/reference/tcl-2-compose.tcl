@@ -9,6 +9,8 @@ command {tile57::compose open} {
 
         BYTES are the contents of the file `partition.tpart` that a bake of a folder writes. With them, the open of many charts is faster. A partition of another set of charts is no error: the command makes the partition again.
 
+        A chart that states no coverage is left out, and the command says nothing about it. Compare `charts` of [`$compose meta`](../compose-meta/) with the count of your charts.
+
         The compositor borrows the charts: close it before them.
     }
     status {TILE57 BADARG} {A chart is not a baked archive.}
@@ -86,11 +88,16 @@ command {$compose ppm} {
 
 command {$compose query} {
     group tcl:Compose
-    synopsis {$compose query -at {LON LAT} ?-zoom ZOOM?}
+    synopsis {$compose query -at {LON LAT} ?-zoom ZOOM? ?-mariner SETTINGS?}
     summary {Finds the features at a point in the chart that shows there.}
     description {
         The result is a list of dicts with `class` and `attrs`, as with [`$chart query`](../chart-query/). ZOOM is the zoom of the view, and 14 is the default.
     }
+    option -mariner {
+        synopsis {-mariner SETTINGS}
+        summary {A dict of settings, as for a picture. The result then has only the features that such a picture shows. With no `-mariner`, no setting hides a feature: the list also has a note of the producer (`M_NPUB`), which a picture with the defaults does not show.}
+    }
+    status {TILE57 SETTING} {A key of SETTINGS is unknown, or its value is not valid.}
     status {TILE57 RENDER} {The engine cannot read the charts at that place.}
     example {
         set chart [tile57::chart open -bytes [tile57::bake chart US5MD1MC.000]]

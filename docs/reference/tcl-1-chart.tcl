@@ -6,7 +6,7 @@ command {tile57::bake chart} {
     synopsis {tile57::bake chart PATH}
     summary {Bakes one source chart, and gives the bytes of its archive.}
     description {
-        PATH is a chart file (`.000`) of S-57 or of S-101. The bake applies the updates beside it. Write the bytes to a file in binary mode, or give them to [`tile57::chart open -bytes`](../tile57-chart-open/).
+        PATH is a chart file (`.000`) of S-57 or of S-101. The bake applies the updates of the chart. It says nothing when one of them does not fit: open the archive, and ask [`$chart report`](../chart-report/). Write the bytes to a file in binary mode, or give them to [`tile57::chart open -bytes`](../tile57-chart-open/).
 
         A folder of charts needs the program: [`tile57 bake`](../tile57-bake/).
     }
@@ -179,13 +179,18 @@ command {$chart ppm} {
 
 command {$chart query} {
     group tcl:Charts
-    synopsis {$chart query -at {LON LAT} ?-zoom ZOOM?}
+    synopsis {$chart query -at {LON LAT} ?-zoom ZOOM? ?-mariner SETTINGS?}
     summary {Finds the features at a point, for the cursor pick of S-52 (section 10.8).}
     description {
         The result is a list with one dict for each feature: `class` is the acronym of the object class, and `attrs` is a dict of its attributes. An area that holds the point, a line near the point, and a symbol whose mark covers the point are in it. The list is empty when nothing is there.
 
         ZOOM is the zoom of the view, and 14 is the default. The result has the features that show at that zoom, and "near" means near on the screen.
     }
+    option -mariner {
+        synopsis {-mariner SETTINGS}
+        summary {A dict of settings, as for a picture. The result then has only the features that such a picture shows. With no `-mariner`, no setting hides a feature: the list also has a note of the producer (`M_NPUB`), which a picture with the defaults does not show.}
+    }
+    status {TILE57 SETTING} {A key of SETTINGS is unknown, or its value is not valid.}
     status {TILE57 RENDER} {The engine cannot read the chart at that place.}
     example {
         set chart [tile57::chart open US5MD1MC.000]
@@ -224,7 +229,7 @@ command {$chart feature} {
     synopsis {$chart feature INDEX}
     summary {Gives one feature of a source chart as a dict.}
     description {
-        INDEX is a number from [`$chart features`](../chart-features/). The dict has `class`, `prim` (`point`, `line`, `area`, or `none`), and `attrs`, the dict of the attributes. For the geometry, use [`tile57::enc features`](../tile57-enc-features/).
+        INDEX is a number from [`$chart features`](../chart-features/). The dict has `class`, `prim` (`point`, `line`, `area`, or `none`), and `attrs`, the dict of the attributes. An attribute with the value `""` is in the chart, and its value is unknown: a wreck with an empty `VALSOU` has a depth that nobody knows, and not the depth 0. For the geometry, use [`tile57::enc features`](../tile57-enc-features/).
     }
     status {TILE57 BADARG} {The chart is a baked archive, or it has no feature INDEX.}
     example {

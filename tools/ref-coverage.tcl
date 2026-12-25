@@ -15,7 +15,8 @@
 #   bindings/tcl/src/tile57.tcl, with the words that its message
 #   "must be ..." gives, and the same for the command of a chart (`$chart`)
 #   and of a compositor (`$compose`). The list `inner` has those that are
-#   for our own tools, and they need no entry.
+#   for our own tools, and they need no entry. Each option that a command
+#   takes stands in its entry.
 # - The entries of the reference: each `command NAME` of a file
 #   docs/reference/*.tcl.
 #
@@ -225,6 +226,27 @@ dict for {n body} $entries {
         if {[lindex $c 0] in {option argument} && [field [lindex $c 2] summary] eq ""} {
             puts "$n: no `summary` of [lindex $c 1]"
             incr faults
+        }
+    }
+}
+# Each option that a Tcl command takes stands in the synopsis of its entry, or
+# has an `option` there. The lists are the calls of tile57::Options.
+foreach {- cmd opts} [regexp -all -inline {\[tile57::Options "([^"]+)"\s*\\?\s*\{([^\}]*)\}} $src] {
+    set op [lindex $cmd end]
+    set names [switch -- $op {
+        {$form} { list {$chart png} {$chart ppm} {$compose png} {$compose ppm} }
+        query { list {$chart query} {$compose query} }
+        default { list $cmd }
+    }]
+    foreach n $names {
+        if {![dict exists $entries $n]} { continue }
+        set body [commands [dict get $entries $n]]
+        set said [lmap c $body { expr {[lindex $c 0] in {synopsis option} ? [lindex $c 1] : [continue]} }]
+        foreach o $opts {
+            if {![regexp -- "$o\\M" $said]} {
+                puts "$n: no option $o"
+                incr faults
+            }
         }
     }
 }

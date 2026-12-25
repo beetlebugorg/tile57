@@ -331,8 +331,8 @@ fn readablePath(it: *Interp, b: *Binding, path: []const u8) Error![]const u8 {
     // In a program with the files of the host, `cd` moves the folder of the
     // interpreter, and not that of the process.
     const full = if (it.fs.host) (try ztcl.fsroot.normal(it, path)) orelse path else path;
-    const real = std.Io.Dir.cwd().realPathFileAlloc(b.opts.io, full, it.alloc()) catch
-        return it.failCode("TILE57 OPEN", "cannot open \"{s}\"", .{path});
+    const real = std.Io.Dir.cwd().realPathFileAlloc(b.opts.io, full, it.alloc()) catch |e|
+        return it.failCode("TILE57 OPEN", "cannot open \"{s}\": {s}", .{ path, tile57.errorText(e) });
     if (b.opts.read) |ok| if (!ok(b.opts.read_ctx, real)) return it.failCode("TILE57 DENIED", "the program does not allow a read of \"{s}\"", .{path});
     return real;
 }
