@@ -254,7 +254,7 @@ proc compile_listings {} {
     foreach one $::listings {
         incr n
         write_file $::work/$n.c [lindex $one 2]
-        append script "zig cc -std=c11 -c -o '$::work/$n.o' -Wno-everything -Werror=incompatible-pointer-types -Werror=int-conversion -fno-caret-diagnostics -ferror-limit=0 -Iinclude $more '$::work/$n.c' > '$::work/$n.out' 2>&1; echo \$? > '$::work/$n.code' &\n"
+        append script "zig cc -std=c11 -c -o '$::work/$n.o' -Wno-everything -Werror=implicit-function-declaration -Werror=incompatible-pointer-types -Werror=int-conversion -fno-caret-diagnostics -ferror-limit=0 -Iinclude $more '$::work/$n.c' > '$::work/$n.out' 2>&1; echo \$? > '$::work/$n.code' &\n"
         if {$n % 4 == 0} { append script "wait\n" }
     }
     write_file $::work/all.sh "${script}wait\n"
