@@ -1,4 +1,5 @@
 const std = @import("std");
+const common = @import("common.zig");
 const engine = @import("engine");
 
 // Thin gaps between neighbours: walk every tile, and cut the areas of group 1 of
@@ -19,7 +20,7 @@ pub fn run(io: std.Io, a: std.mem.Allocator, args: []const [:0]const u8) !void {
     var sums: [32]Sum = @splat(.{});
     var bytes_total: usize = 0;
     for (args[2..]) |path| {
-        const data = try std.Io.Dir.cwd().readFileAlloc(io, path, a, .unlimited);
+        const data = common.readFile(io, a, path);
         bytes_total += data.len;
         var r = try engine.pmtiles.Reader.init(a, data);
         defer r.deinit();

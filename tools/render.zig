@@ -73,6 +73,9 @@ fn loadFallbackFont(io: std.Io, a: std.mem.Allocator) void {
     render.font.setFallback(bytes);
 }
 
+/// The largest width and height of a picture in pixels, as in src/chart.zig.
+const MAX_SIZE = 16384;
+
 pub fn run(io: std.Io, a: std.mem.Allocator, args: []const [:0]const u8, output: render.pixel.Output) !void {
     if (args.len < 4) {
         std.debug.print("usage: tile57 {s} <cell.000|bundle.pmtiles> <z> <x> <y> -o <out> [--size N] [--palette day|dusk|night] [--rules DIR] [--dq] [--meta] [--scale F]\n" ++
@@ -87,9 +90,10 @@ pub fn run(io: std.Io, a: std.mem.Allocator, args: []const [:0]const u8, output:
     var y: u32 = 0;
     if (tile_mode) {
         if (args.len < 6) return usageErr("tile mode needs z x y");
-        z = std.fmt.parseInt(u8, args[3], 10) catch return usageErr("bad z");
-        x = std.fmt.parseInt(u32, args[4], 10) catch return usageErr("bad x");
-        y = std.fmt.parseInt(u32, args[5], 10) catch return usageErr("bad y");
+        const t = common.parseTile(args[3], args[4], args[5]) orelse return usageErr(common.tile_words);
+        z = t.z;
+        x = t.x;
+        y = t.y;
     }
 
     var out_path: ?[]const u8 = null;
@@ -115,13 +119,9 @@ pub fn run(io: std.Io, a: std.mem.Allocator, args: []const [:0]const u8, output:
                 size_w = std.fmt.parseInt(u32, v, 10) catch return usageErr("bad --size");
                 size_h = size_w;
             }
+            if (@min(size_w, size_h) == 0 or @max(size_w, size_h) > MAX_SIZE) return usageErr(std.fmt.comptimePrint("--size needs a width and a height from 1 to {d}, such as 800x600", .{MAX_SIZE}));
         } else if (std.mem.eql(u8, arg, "--view")) {
-            const v = f.next() orelse return usageErr("--view needs lon,lat,zoom");
-            var it = std.mem.splitScalar(u8, v, ',');
-            const lon = std.fmt.parseFloat(f64, it.next() orelse "") catch return usageErr("bad --view lon");
-            const lat = std.fmt.parseFloat(f64, it.next() orelse "") catch return usageErr("bad --view lat");
-            const zm = std.fmt.parseFloat(f64, it.next() orelse "") catch return usageErr("bad --view zoom");
-            view = .{ .lon = lon, .lat = lat, .zoom = zm };
+            view = common.parseView(f.next() orelse "") orelse return usageErr(common.view_words);
         } else if (std.mem.eql(u8, arg, "--rules")) {
             rules = f.next() orelse return usageErr("--rules needs a dir");
         } else if (std.mem.eql(u8, arg, "--dq")) {
@@ -131,6 +131,7 @@ pub fn run(io: std.Io, a: std.mem.Allocator, args: []const [:0]const u8, output:
         } else if (std.mem.eql(u8, arg, "--scale")) {
             const v = f.next() orelse return usageErr("--scale needs a value");
             size_scale = std.fmt.parseFloat(f64, v) catch return usageErr("bad --scale");
+            if (!(size_scale > 0 and size_scale <= 100)) return usageErr("--scale needs a number above 0, up to 100");
         } else if (std.mem.eql(u8, arg, "--over-image")) {
             // Chart over picture: drop the opaque water/land fills so a raster
             // chart beneath shows through. Renders on a transparent background
@@ -182,7 +183,7 @@ pub fn run(io: std.Io, a: std.mem.Allocator, args: []const [:0]const u8, output:
         const settings = m;
         const bytes = try chart.renderComposeView(src, v.lon, v.lat, v.zoom, size_w, size_h, palette, &settings, output, null);
         defer chart.freeBytes(bytes);
-        try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = out, .data = bytes });
+        common.writeFile(io, out, bytes);
         std.debug.print("{s}: {d} chart(s), {d}x{d} at {d},{d} z{d} -> {d} bytes\n", .{ out, paths.len, size_w, size_h, v.lon, v.lat, v.zoom, bytes.len });
         return;
     }
@@ -191,7 +192,7 @@ pub fn run(io: std.Io, a: std.mem.Allocator, args: []const [:0]const u8, output:
     if (from_bundle and view == null) return usageErr("a .pmtiles source needs --view");
     if (!tile_mode and view == null) return usageErr("--view lon,lat,zoom is required without z x y");
 
-    const data: []const u8 = if (from_bundle) try std.Io.Dir.cwd().readFileAlloc(io, path, a, .unlimited) else "";
+    const data: []const u8 = if (from_bundle) common.readFile(io, a, path) else "";
     var cell: engine.s57.Cell = undefined;
     var streams: []const ?[]const u8 = &.{};
     if (!from_bundle) {
@@ -283,7 +284,7 @@ pub fn run(io: std.Io, a: std.mem.Allocator, args: []const [:0]const u8, output:
         // it as Surface calls (bake context frozen; live-swappable props —
         // danger depth, sounding composition/unit — re-evaluate here).
         const v = view.?;
-        var rd = try engine.pmtiles.Reader.init(a, data);
+        var rd = engine.pmtiles.Reader.init(a, data) catch |e| common.fail(path, e);
         defer rd.deinit();
         // Past the deepest zoom of the archive, the deepest tiles draw larger.
         const level = chart.Chart.ViewLevel.of(v.zoom, rd.header.max_zoom);
@@ -310,7 +311,7 @@ pub fn run(io: std.Io, a: std.mem.Allocator, args: []const [:0]const u8, output:
         else
             try engine.scene.generateTile(ps.asSurface(), a, a, &cells, z, x, y, false);
     };
-    try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = out, .data = bytes });
+    common.writeFile(io, out, bytes);
     if (view) |v| {
         std.debug.print("wrote {s}: view {d:.4},{d:.4} z{d:.2}, {d}x{d}px, {d} draw ops, {d} bytes\n", .{ out, v.lon, v.lat, v.zoom, size_w, size_h, ps.ops.items.len, bytes.len });
     } else {
