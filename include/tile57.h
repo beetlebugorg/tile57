@@ -1792,7 +1792,7 @@ tile57_status tile57_compose_surface(tile57_compose *c, double lon, double lat, 
 
 /* A place on the ground, and how far from it a new sign must be, in mm on the screen.
  * S-52 PresLib 8.5.2 asks for 20 mm around the own ship when the ship is in the middle
- * of the display. */
+ * of the display. A size_scale of the mariner other than 1 makes these mm larger too. */
 typedef struct tile57_clear {
     double lon, lat;
     double mm;
@@ -1809,16 +1809,20 @@ typedef struct tile57_clear {
  * the layers and the properties of the chart tiles. Show it as a source of its own with the
  * name `signs`: see tile57_style_build. All signs are in one tile, so they change in one
  * frame. NULL/0 with TILE57_OK means that the view lacks none.
+ *
+ * The tile is for charttable. Do not show it with MapLibre GL JS: 5.24 draws a sign of such
+ * a tile in a wrong place at a high zoom, hundreds of pixels away at zoom 14.
  * Free *out with tile57_free.
  *
- * lon, lat, zoom, width, and height are those of the views of tile57. A map with tiles of
- * 512 px, such as charttable or MapLibre, adds 1 to its zoom.
+ * lon, lat, zoom, width, and height are those of the views of tile57. charttable has tiles
+ * of 512 px, so its host adds 1 to the zoom.
  *
  * Call it when the view comes to rest. A sign stays on its place from call to call until
  * the place leaves the view, or until `clear` comes to it. Between two calls the picture
  * can show the sign of an area two times, when the point of the chart tile comes into the
  * view. `m` gives the size of the signs and ignore_scamin. `clear` is NULL for no such
- * place. The call can run beside other calls on the same compositor.
+ * place. The call can run beside other calls on the same compositor. The compositor keeps
+ * the places of one view: for two views at a time, open two compositors.
  * TILE57_ERR_UNSUPPORTED on a raster compositor. */
 tile57_status tile57_compose_signs(tile57_compose *c, double lon, double lat, double zoom,
                                    double rotation_rad, /* view rotation, radians CW; 0 = north-up */

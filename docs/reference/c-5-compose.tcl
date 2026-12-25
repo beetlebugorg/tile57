@@ -247,13 +247,15 @@ command tile57_compose_signs {
 
         The result is an MLT tile for the whole world, 0/0/0, with an extent of 2^30 units. It has the layers and the properties of the chart tiles. Show it as a source with the name `signs`, and put this source into the template of `tile57_style_build`. All signs are in one tile, so they change in one frame.
 
-        LON, LAT, ZOOM, WIDTH, and HEIGHT are those of the views of tile57. A map with tiles of 512 px, such as charttable or MapLibre, adds 1 to its zoom. ROTATION_RAD turns the view clockwise.
+        The tile is for charttable. Do not show it with MapLibre GL JS: version 5.24 draws a sign of such a tile in a wrong place at a high zoom, hundreds of pixels away at zoom 14.
+
+        LON, LAT, ZOOM, WIDTH, and HEIGHT are those of the views of tile57. charttable has tiles of 512 px, so its host adds 1 to the zoom. ROTATION_RAD turns the view clockwise.
 
         Call it when the view comes to rest. A sign stays on its place from call to call until the place leaves the view. Between two calls, an area can show two signs: its own point comes into the view, and the last tile still has the other one.
 
-        CLEAR is a place on the ground and a distance in mm on the screen. A sign of the tile stays out of this circle. Use it for the own ship. NULL means no such place.
+        CLEAR is a place on the ground and a distance in mm on the screen. A sign of the tile stays out of this circle. Use it for the own ship. A `size_scale` of the mariner other than 1 makes the distance larger too. NULL means no such place.
 
-        The call can run beside other calls on the same compositor.
+        The call can run beside other calls on the same compositor. The compositor keeps the places of one view. For two views at a time, open two compositors.
     }
     code c {
         /* The map rests at zoom 14.5 of its own, and the own ship is in the middle. */
