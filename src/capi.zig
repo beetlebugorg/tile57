@@ -2011,6 +2011,67 @@ export fn tile57_compose_water(handle: ?*compose.ComposeSource, lon: f64, lat: f
     return OK;
 }
 
+const way = @import("render").way;
+
+/// tile57_vessel. A height that is not more than 0 is not known, so that a zeroed struct
+/// does not go under each bridge.
+const CVessel = extern struct { safety_contour_m: f64, height_m: f64 };
+
+/// tile57_way_find.
+const CWayFind = extern struct {
+    kind: way.Kind,
+    along_m: f64,
+    until_m: f64,
+    beside_m: f64,
+    near_m: f64,
+    lon: f64,
+    lat: f64,
+    value: f64,
+    cls: [*]const u8,
+    cls_len: usize,
+    s57_json: [*]const u8,
+    s57_len: usize,
+    cell: [*]const u8,
+    cell_len: usize,
+};
+
+const CWayCb = extern struct {
+    ctx: ?*anyopaque,
+    find: *const fn (?*anyopaque, *const CWayFind) callconv(.c) void,
+};
+
+/// What lies in the way of a vessel. See tile57.h.
+export fn tile57_compose_way(handle: ?*compose.ComposeSource, points: ?[*]const way.Point, count: usize, vessel: ?*const CVessel, cb: ?*const CWayCb, err: ?*CError) callconv(.c) c_int {
+    const src = handle orelse return failWith(err, .badarg, "compose handle must not be null");
+    if (src.kind == .raster) return failWith(err, .unsupported, raster_tiles_only);
+    const p = points orelse return failWith(err, .badarg, "points must not be null");
+    const v = vessel orelse return failWith(err, .badarg, "vessel must not be null");
+    const c = cb orelse return failWith(err, .badarg, "cb must not be null");
+    var arena = std.heap.ArenaAllocator.init(gpa);
+    defer arena.deinit();
+    const finds = chart.composeWay(src, arena.allocator(), p[0..count], .{
+        .safety_contour = v.safety_contour_m,
+        .height = if (v.height_m > 0) v.height_m else null,
+    }) catch |e| return fail(err, e);
+    for (finds) |f| c.find(c.ctx, &.{
+        .kind = f.kind,
+        .along_m = f.along,
+        .until_m = f.until,
+        .beside_m = f.beside,
+        .near_m = f.near,
+        .lon = f.lon,
+        .lat = f.lat,
+        .value = f.value,
+        .cls = f.class.ptr,
+        .cls_len = f.class.len,
+        .s57_json = f.s57_json.ptr,
+        .s57_len = f.s57_json.len,
+        .cell = f.cell.ptr,
+        .cell_len = f.cell.len,
+    });
+    return OK;
+}
+
 /// Fill *out with the compositor's zoom range + union coverage bounds (zeroed when
 /// the handle is NULL). See tile57.h.
 export fn tile57_compose_get_meta(handle: ?*compose.ComposeSource, out: ?*CComposeMeta) callconv(.c) void {

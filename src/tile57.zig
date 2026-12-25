@@ -258,6 +258,8 @@ pub const compose = struct {
     pub const queryPoint = chart.composeQueryPoint;
     /// The composed form of `Chart.waterAround`.
     pub const waterAround = chart.composeWaterAround;
+    /// What lies in the way of a vessel, for a look ahead and for a route.
+    pub const way = chart.composeWay;
 };
 /// The auxiliary files of a chart directory: the text and pictures that
 /// features name. `aux.Reader.open`, then `get`, then `deinit`.
@@ -466,6 +468,8 @@ pub const render = struct {
     pub const inspect = mod.inspect;
     pub const query = mod.query;
     pub const water = mod.water;
+    /// What lies in the way of a vessel (`compose.way`).
+    pub const way = @import("render").way;
     pub const resolve = mod.resolve;
     pub const canvas = mod.canvas;
     pub const raster = mod.raster;

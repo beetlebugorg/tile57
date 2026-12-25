@@ -414,6 +414,38 @@ command tile57_compose_water {
     }
 }
 
+command tile57_compose_way {
+    group c:Compose
+    synopsis {tile57_status tile57_compose_way(tile57_compose *c, const tile57_way_point *points, size_t count, const tile57_vessel *vessel, const tile57_way_cb *cb, tile57_error *err);}
+    summary {Gives what lies in the way of a vessel, along a line with a width on each side.}
+    description {
+        The look ahead of an app asks it for the next minutes, and a route for each of its legs. `cb->find` gets each find in the order of the way: shallow water, land, a danger, an object, a low bridge, an aid to navigation, an area with a rule, and also each stretch that no chart, no survey, or only a coarse chart covers.
+
+        It reads the best chart of each place. No setting of the mariner and no scale hides an object. What counts is the list of S-52 PresLib 10.5.9, 10.5.10, and 10.5.12.
+
+        No find does not say that the way is safe. It says that the charts have nothing of this list. Put the error of the position and the tide into the width of the strip, the safety contour, and the height.
+    }
+    status TILE57_ERR_BADARG {An argument is NULL, a number is not finite, a leg has no width, or the way has fewer than 2 or more than 4096 points.}
+    status TILE57_ERR_UNSUPPORTED {The compositor holds raster charts.}
+    see {tile57_compose_query tile57_compose_water}
+    zig {
+        function {tile57.compose.way}
+        errors tile57.compose.way {BadBlock BadBufferSize BadDirectory BadGzip BadList BadRange BadTile ImageTooLarge InvalidView NoSpaceLeft NoTessellator OutOfMemory TessellationFailed TooLarge UnsupportedCompression UseBuildInstead WriteFailed}
+        synopsis {pub fn compose.way(src: *ComposeSource, a: std.mem.Allocator, points: []const render.way.Point, vessel: render.way.Vessel) ![]const render.way.Find}
+        description {Gives the finds in the order of the way. The slice and its texts are in `a`, so give it an arena. An error of a tile is an error of the call.}
+        code {
+            fn firstShoal(src: *tile57.compose.ComposeSource, arena: std.mem.Allocator) !?f64 {
+                const finds = try tile57.compose.way(src, arena, &.{
+                    .{ .lon = -76.4600, .lat = 38.9560, .port_m = 50, .starboard_m = 50 },
+                    .{ .lon = -76.4450, .lat = 38.9450, .port_m = 0, .starboard_m = 0 },
+                }, .{ .safety_contour = 2 });
+                for (finds) |f| if (f.kind == .shoal) return f.along;
+                return null;
+            }
+        }
+    }
+}
+
 command tile57_compose_get_meta {
     group c:Compose
     synopsis {void tile57_compose_get_meta(tile57_compose *c, tile57_compose_meta *out);}
