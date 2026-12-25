@@ -1517,4 +1517,41 @@ pub fn build(b: *std.Build) void {
     // The public root (src/tile57.zig) is compile-checked via lib_root.zig in the
     // libtile57.a build — it imports source.zig (Lua/libc), so it can't be a pure
     // pkg test here.
+
+    // The step test in parts, for check jobs that run side by side
+    // (tools/land.tcl): -Dtest-part=1/2 and -Dtest-part=2/2 together run
+    // what the step runs without the option. The test programs go to the
+    // parts in turn, by their place in the list, so a new test is in a part
+    // with no new line here. Each other step, such as a run of the CLI, is
+    // in part 1, so that only one part builds the CLI for them.
+    if (b.option([]const u8, "test-part", "Run one part of the step test: K/N is part K of N")) |text| {
+        var words = std.mem.splitScalar(u8, text, '/');
+        const k = std.fmt.parseInt(usize, words.next() orelse "", 10) catch 0;
+        const n = std.fmt.parseInt(usize, words.next() orelse "", 10) catch 0;
+        if (k < 1 or k > n or words.next() != null) std.debug.panic("-Dtest-part={s}: write K/N, with K from 1 to N", .{text});
+        const all = test_step.dependencies.items;
+        var kept: usize = 0;
+        var nth: usize = 0;
+        for (all) |dep| {
+            var part: usize = 1;
+            if (isTestRun(dep)) {
+                part = nth % n + 1;
+                nth += 1;
+            }
+            if (part != k) continue;
+            all[kept] = dep;
+            kept += 1;
+        }
+        test_step.dependencies.shrinkRetainingCapacity(kept);
+    }
+}
+
+/// True when the step runs a test program.
+fn isTestRun(step: *std.Build.Step) bool {
+    const run = step.cast(std.Build.Step.Run) orelse return false;
+    if (run.argv.items.len == 0) return false;
+    return switch (run.argv.items[0]) {
+        .artifact => |a| a.artifact.kind == .@"test",
+        else => false,
+    };
 }
