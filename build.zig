@@ -1384,6 +1384,8 @@ pub fn build(b: *std.Build) void {
         baked.addFileArg(b.path("bindings/go/testdata/US5MD1MC.000"));
         baked.addArg("-o");
         const charts = baked.addOutputDirectoryArg("compose-first");
+        // The bake says what it does, and the lander refuses a test step that writes.
+        _ = baked.captureStdErr(.{});
         const first_mod = b.createModule(.{
             .root_source_file = b.path("src/compose_first_test.zig"),
             .target = target,
