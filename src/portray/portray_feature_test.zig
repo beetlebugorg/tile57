@@ -1261,6 +1261,8 @@ test "a danger of a native chart with no depth and no water level is a danger" {
         .{ .danger = .{ .class = .wreck, .surrounding = "" }, .sign = true, .base = true },
         // A wreck that is not dangerous has 20.1 m of water over it.
         .{ .danger = .{ .class = .wreck, .category = "1" }, .sign = false, .base = false },
+        // The same with a depth of the water that is no number.
+        .{ .danger = .{ .class = .wreck, .category = "1", .surrounding = "1e999" }, .sign = false, .base = false },
         // In water that is not safe, the switch for shallow dangers gives the sign.
         .{ .danger = .{ .class = .wreck, .surrounding = "5" }, .sign = true, .base = false },
         // A danger that shows above the water keeps its symbol, in the display base.
@@ -1286,8 +1288,9 @@ test "a danger of a native chart with no depth and no water level is a danger" {
         try std.testing.expectEqual(row.base, has(stream, "ViewingGroup:140"));
         // The answer of a query has only what the chart says.
         try std.testing.expect(std.mem.indexOf(u8, json, "defaultClearanceDepth") == null);
+        try std.testing.expect(!has(stream, "QUESMRK1"));
         // The bake knows the depth of each one that has no depth in the rules.
-        if (i < 9) try std.testing.expect(entry == .choice);
+        if (i < 10) try std.testing.expect(entry == .choice);
     }
 }
 
