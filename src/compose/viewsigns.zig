@@ -239,15 +239,16 @@ pub fn find(a: std.mem.Allocator, view: View, areas: []const Area, moves: []cons
     for ([_]bool{ true, false }) |old| for (parts.items) |*p| {
         if (p.marks.len == 0) continue;
         const key = Last.Key{ .chart = chart, .object = p.area.sign.object, .part = p.move orelse std.math.maxInt(u32) };
-        const got: Place = if (p.move) |i|
+        const to: [2]f64 = if (p.move) |i|
             (if (old) kept(view, moves[i].part, p.marks, ground, last, key) else place(view, p.box, moves[i].part, p.marks, p.to, ground, key.object, taken.items)) orelse continue
         else
             (if (old) kept(view, p.area.sign.rings, p.marks, ground, last, key) else place(view, p.box, p.area.sign.rings, p.marks, p.to, ground, key.object, taken.items)) orelse continue;
-        for (p.marks) |m| try taken.append(a, view.middle(got.at, m));
-        if (last) |l| try l.next.put(l.gpa, key, got.at);
+        for (p.marks) |m| try taken.append(a, view.middle(to, m));
+        if (last) |l| try l.next.put(l.gpa, key, to);
         const rings = if (p.move) |i| moves[i].part else try ringsOf(a, p.area.sign.rings);
-        var m = put(p.from, got.at, p.turn, key.object, rings);
-        m.fits = got.fits;
+        var m = put(p.from, to, p.turn, key.object, rings);
+        // `isGood` looked at each sign for this view.
+        m.fits = true;
         try out.append(a, m);
         p.marks = &.{};
     };
@@ -281,19 +282,16 @@ fn lonLat(p: [2]f64) [2]i64 {
     return .{ @intFromFloat(@round(ll[0] * 1e7)), @intFromFloat(@round(ll[1] * 1e7)) };
 }
 
-/// `fits` is true when each sign lies in the area.
-const Place = struct { at: [2]f64, fits: bool };
-
 /// The place of the last view while the signs there are in this one.
-fn kept(view: View, rings: anytype, marks: []const Mark, ground: anytype, last: ?*Last, key: Last.Key) ?Place {
+fn kept(view: View, rings: anytype, marks: []const Mark, ground: anytype, last: ?*Last, key: Last.Key) ?[2]f64 {
     const l = last orelse return null;
     const at = l.places.get(key) orelse return null;
-    return if (isGood(view, rings, marks, at, ground, 0, &.{}, 0)) .{ .at = at, .fits = true } else null;
+    return if (isGood(view, rings, marks, at, ground, 0, &.{}, 0)) at else null;
 }
 
 /// The place of the signs in the part of `rings` that the view shows, in `box`. Null when
 /// the part is too small. `old` is their place in the tiles.
-fn place(view: View, box: [4]f64, rings: anytype, marks: []const Mark, old: [2]f64, ground: anytype, object: u32, taken: []const [2]f64) ?Place {
+fn place(view: View, box: [4]f64, rings: anytype, marks: []const Mark, old: [2]f64, ground: anytype, object: u32, taken: []const [2]f64) ?[2]f64 {
     const start = startOf(object);
     const widest = @max(view.half[0], view.half[1]) * 2;
     // In a very small view there is less room.
@@ -316,7 +314,7 @@ fn place(view: View, box: [4]f64, rings: anytype, marks: []const Mark, old: [2]f
                     nearest = far;
                 }
             }
-            if (best) |p| return .{ .at = p, .fits = true };
+            if (best) |p| return p;
         }
     }
     return null;
