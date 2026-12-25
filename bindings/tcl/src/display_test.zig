@@ -195,9 +195,9 @@ test "settings: preferred_language is a language code" {
     try expect(&it, "fra", "dict get [$c settings {preferred_language fra}] preferred_language");
     // S-57 does not say the language of a national name, so each code but eng
     // shows it, in `display` and in the rules for one feature.
-    const names = "list [lsearch -all -inline [ids BOYSPP 10.02 50.01 15] by*] [string match *Kuusi* [$c portray 3 -mariner {preferred_language fra}]] [string match *Kuusi* [$c portray 3 -mariner {preferred_language eng}]]";
-    try expect(&it, "{{by Kuusi}} 1 0", names);
-    try expect(&it, "{{by Six}} 1 0", "$c settings {preferred_language eng}; " ++ names);
+    const names = "list [lsearch -all -inline [ids BOYSPP 10.02 50.01 15] *Six] [lsearch -all -inline [ids BOYSPP 10.02 50.01 15] *Kuusi] [lmap l {fra eng} { string match *Kuusi* [dict get [lindex [dict get [$c portray 3 -mariner [list preferred_language $l]] features] 0] raw] }]";
+    try expect(&it, "{} Kuusi {1 0}", names);
+    try expect(&it, "Six {} {1 0}", "$c settings {preferred_language eng}; " ++ names);
     try expect(&it, "fra", "dict get [$c settings {preferred_language fra}] preferred_language");
     try expect(&it, "fra 1", "list [dict get [$c settings {safety_depth 5}] preferred_language] [llength [lsearch -all -glob [ids BOYSPP 10.02 50.01 15] *Kuusi]]");
     try expect(&it, "TILE57 SETTING", "catch {$c settings {preferred_language French}} - o; dict get $o -errorcode");

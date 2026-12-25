@@ -279,11 +279,12 @@ fn setField(it: *Interp, comptime T: type, dst: *T, key: []const u8, v: Value) E
         },
         else => {
             // A language code of ISO 639-2: 3 lower case letters.
-            if (T != [:0]const u8) return it.failCode("TILE57 SETTING", "setting \"{s}\" cannot be set", .{key});
+            const text = T == [:0]const u8 or T == []const u8;
+            if (!text or !std.mem.eql(u8, key, "preferred_language")) return it.failCode("TILE57 SETTING", "setting \"{s}\" cannot be set", .{key});
             const s = try it.str(v);
             if (s.len != 3) return badSetting(it, key, v);
             for (s) |c| if (!std.ascii.isLower(c)) return badSetting(it, key, v);
-            dst.* = try it.alloc().dupeSentinel(u8, s, 0);
+            if (text) dst.* = try it.alloc().dupeSentinel(u8, s, 0);
         },
     }
 }
