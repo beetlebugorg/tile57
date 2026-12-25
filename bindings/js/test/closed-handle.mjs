@@ -51,6 +51,10 @@ const uses = {
 assert.deepEqual(reached(uses.chart[0]), ["chart_png"]);
 assert.deepEqual(reached(uses.compositor[0]), ["compose_png"]);
 
+// A chart that a compositor has open stays open.
+assert.deepEqual(reached(() => assert.throws(() => engine.chartClose(chart), /close the compositor first/)), []);
+assert.deepEqual(reached(uses.compositor[0]), ["compose_png"]);
+
 // The first close reaches the engine, and the second one does nothing.
 assert.deepEqual(reached(() => { engine.composeClose(compose); engine.composeClose(compose); }), ["compose_close"]);
 assert.deepEqual(reached(() => { engine.chartClose(chart); engine.chartClose(chart); }), ["chart_close"]);
