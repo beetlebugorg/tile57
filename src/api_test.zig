@@ -1803,7 +1803,8 @@ test "on a shared edge a tile has only the line of the higher priority" {
     var arena_state = std.heap.ArenaAllocator.init(a);
     defer arena_state.deinit();
     const arena = arena_state.allocator();
-    // Land in the north, and an anchorage whose north side is a part of the coastline.
+    // An anchorage whose north side is the boundary of a traffic scheme. No coastline:
+    // there S-57 leaves out the line of the area itself.
     var b = try tile57.enc.Builder.init(a, .{ .dsnm = "EDGE001.000", .isdt = "20261225", .params = .{ .cscl = 12000 } });
     defer b.deinit();
     const box = struct {
@@ -1812,17 +1813,16 @@ test "on a shared edge a tile has only the line of the higher priority" {
         }
     }.box;
     _ = try b.area(try b.objectCode("M_COVR"), &.{&box(10, 50, 10.02, 50.01)}, &.{.{ .code = try b.attributeCode("CATCOV"), .value = "1" }});
-    _ = try b.area(try b.objectCode("DEPARE"), &.{&box(10, 50, 10.02, 50.005)}, &.{
+    _ = try b.area(try b.objectCode("DEPARE"), &.{&box(10, 50, 10.02, 50.01)}, &.{
         .{ .code = try b.attributeCode("DRVAL1"), .value = "5" }, .{ .code = try b.attributeCode("DRVAL2"), .value = "10" },
     });
-    _ = try b.area(try b.objectCode("LNDARE"), &.{&box(10, 50.005, 10.02, 50.01)}, &.{});
     const s57 = tile57.formats.s57;
     const w = try b.node(s57.RCNM_VC, .{ .lon = 10.005, .lat = 50.005 });
     const e = try b.node(s57.RCNM_VC, .{ .lon = 10.015, .lat = 50.005 });
     const shared: s57.SpatialRef = .{ .name = .{ .rcnm = s57.RCNM_VE, .rcid = try b.edge(w, e, &.{}) }, .ornt = 1, .usag = 1, .mask = 255 };
     const south: s57.SpatialRef = .{ .name = .{ .rcnm = s57.RCNM_VE, .rcid = try b.edge(e, w, &.{ .{ .lon = 10.015, .lat = 50.002 }, .{ .lon = 10.005, .lat = 50.002 } }) }, .ornt = 1, .usag = 1, .mask = 255 };
     _ = try b.feature(try b.objectCode("ACHARE"), 3, &.{ shared, south }, &.{});
-    _ = try b.feature(try b.objectCode("COALNE"), 2, &.{shared}, &.{});
+    _ = try b.feature(try b.objectCode("TSSBND"), 2, &.{shared}, &.{});
     const bytes = try b.write(arena, null);
     var tmp = testing.tmpDir(.{});
     defer tmp.cleanup();
@@ -1839,12 +1839,12 @@ test "on a shared edge a tile has only the line of the higher priority" {
     const tile = tile57.tile;
     const z = 14;
     const n: f64 = 1 << z;
-    // How many lines of a class cross the meridian 10.01 at the coast, and at the south side.
-    var coast: usize = 0;
+    // How many lines of a class cross the meridian 10.01 at the shared edge, and at the south side.
+    var scheme: usize = 0;
     var limit_north: usize = 0;
     var limit_south: usize = 0;
-    // The part of the limit below the coastline, for a pick and for a display without
-    // the group of the coastline.
+    // The part of the limit below the scheme, for a pick and for a display without the
+    // group of the scheme.
     var below: usize = 0;
     const at = tile.lonLatToWorld(10.01, 50.0035);
     const tx: u32 = @intFromFloat(at[0] * n);
@@ -1861,7 +1861,7 @@ test "on a shared edge a tile has only the line of the higher priority" {
                 const from = tile.tileToLonLat(@floatFromInt(p.x), @floatFromInt(p.y), z, tx, ty, tile.EXTENT);
                 const to = tile.tileToLonLat(@floatFromInt(q.x), @floatFromInt(q.y), z, tx, ty, tile.EXTENT);
                 if (@abs(from[1] - lat) > 0.0001 or @abs(to[1] - lat) > 0.0001 or from[0] == to[0]) continue;
-                if (std.mem.eql(u8, class, "COALNE")) coast += 1;
+                if (std.mem.eql(u8, class, "TSSBND")) scheme += 1;
                 if (std.mem.eql(u8, class, "ACHARE")) if (hidden) {
                     below += 1;
                 } else if (lat == 50.005) {
@@ -1872,7 +1872,7 @@ test "on a shared edge a tile has only the line of the higher priority" {
             };
         };
     }
-    try testing.expect(coast > 0);
+    try testing.expect(scheme > 0);
     try testing.expect(limit_south > 0);
     try testing.expectEqual(0, limit_north);
     try testing.expect(below > 0);

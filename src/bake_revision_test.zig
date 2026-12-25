@@ -17,7 +17,7 @@ const tile57 = @import("tile57");
 /// - Something else, such as another tile for a point at an edge: copy the digest,
 ///   and leave the number.
 const REVISION = 6;
-const DIGEST = 0x52ee72aa7d05db3b;
+const DIGEST = 0xf4b837395e12c35d;
 
 /// What the digest has of a feature. A feature with none of `VALUES` is not in it: a
 /// change of its look needs no new bake.

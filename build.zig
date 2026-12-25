@@ -1451,7 +1451,16 @@ pub fn build(b: *std.Build) void {
         api_mod.addAnonymousImport("tile_schema_md", .{ .root_source_file = b.path("docs/docs/tile-schema.md") });
         // LLD: the linker of Zig does not take the .sframe of a host crt1.o.
         // LLD cannot link Mach-O, so macOS keeps the default linker.
-        test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = api_mod, .use_llvm = true, .use_lld = if (target.result.os.tag == .macos) null else true })).step);
+        // One test takes two minutes this way, and the whole suite takes ten.
+        const filter = b.option([]const u8, "test-filter", "Run only the tests of test-api whose name has this text");
+        const api_test = b.addRunArtifact(b.addTest(.{
+            .root_module = api_mod,
+            .use_llvm = true,
+            .use_lld = if (target.result.os.tag == .macos) null else true,
+            .filters = if (filter) |f| b.dupeStrings(&.{f}) else &.{},
+        }));
+        test_step.dependOn(&api_test.step);
+        b.step("test-api", "Run the tests of the public Zig API (src/api_test.zig)").dependOn(&api_test.step);
     }
     const bundle_test_step = b.step("bundle-test", "Run the bundle / per-cell composite tests");
     bundle_test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = bundle_test_mod })).step);

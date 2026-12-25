@@ -11,8 +11,8 @@
 //! tiles of such a line cost no more than before.
 //!
 //! A tile serves each selection of the mariner. A line thus hides another one
-//! only when it shows each time that the other one shows: at the same display
-//! plane, in the same or a lower display category, to the same or a smaller
+//! only when it shows each time that the other one shows, and on top of it: at the
+//! same display plane or over the radar, in the same or a lower display category, to the same or a smaller
 //! scale, with no dates, and with the same style of the boundaries. The mariner
 //! can still turn off each viewing group. So a hidden part stays in the tile with
 //! the group of the higher line. It shows while that group is off, and a pick finds
@@ -77,7 +77,7 @@ const Use = struct {
 
     fn over(w: Use, l: Use) bool {
         if (!w.hides or w.key.feature == l.key.feature) return false;
-        if (w.priority <= l.priority or w.plane != l.plane or w.category > l.category) return false;
+        if (w.priority <= l.priority or w.plane < l.plane or w.category > l.category) return false;
         // Such a danger shows with the Standard display off too (resolve.liveCategory).
         if (w.category != 0) for (mariner.VG_SHALLOW_DANGERS) |vg| if (l.vg == vg) return false;
         const most = w.scamin orelse return true;
@@ -360,8 +360,6 @@ test "shared edge: a line that can be off hides nothing" {
         .{ .coast = "ViewingGroup:12410;DrawingPriority:9;LineStyle:_simple_,,0.64,CSTLN;LineInstruction:_simple_" },
         // The display category Other over Standard.
         .{ .coast = "ViewingGroup:32410;DrawingPriority:21;LineStyle:_simple_,,0.64,CSTLN;LineInstruction:_simple_" },
-        // The other display plane.
-        .{ .coast = "ViewingGroup:12410;DrawingPriority:21;DisplayPlane:OverRadar;LineStyle:_simple_,,0.64,CSTLN;LineInstruction:_simple_" },
         // A date.
         .{ .coast = "Date:20260101,20260201;" ++ over },
         // A SCAMIN, where the other line has none.
@@ -370,6 +368,12 @@ test "shared edge: a line that can be off hides nothing" {
         .{ .coast = "ViewingGroup:12410;DrawingPriority:21;LineInstruction:CHCRID01" },
     };
     for (cases) |c| try std.testing.expectEqual(0, (try testCuts(a, c.scamin, under, under_plain, c.coast)).count());
+    // A line over the radar hides one under it, and not the other way round: the picture
+    // of the radar would cover the only line.
+    const above = "ViewingGroup:12410;DrawingPriority:21;DisplayPlane:OverRadar;LineStyle:_simple_,,0.64,CSTLN;LineInstruction:_simple_";
+    const radar = "ViewingGroup:26220;DrawingPriority:9;DisplayPlane:OverRadar;LineStyle:_simple_,,0.64,CHMGD;LineInstruction:_simple_";
+    try std.testing.expectEqual(2, (try testCuts(a, "", under, under_plain, above)).count());
+    try std.testing.expectEqual(0, (try testCuts(a, "", radar, null, over)).count());
     // An unsuppressed line stays under a higher one.
     const kept = "ViewingGroup:26220;DrawingPriority:9;LineStyle:_simple_,,0.64,CHRVID02;LineInstructionUnsuppressed:_simple_";
     try std.testing.expectEqual(0, (try testCuts(a, "", kept, null, over)).count());
