@@ -1235,7 +1235,9 @@ pub const ARCHIVE_NAME = "chartplotter";
 ///   meridian had only a part of the chart, with no word about it.
 /// - 5: an update in a numbered folder of its own. Before it, the chart lacked such
 ///   an update, with no word about it, and its archive is newer than the update.
-pub const BAKE_REVISION: u32 = 5;
+/// - 6: a damaged chart in a folder below its catalogue, on Windows. Before it, the
+///   bake did not compare its CRC, so a chart could have a wrong depth.
+pub const BAKE_REVISION: u32 = 6;
 
 /// What the text of the metadata says of the bake: null for an archive of
 /// another program, and 0 for a bake from before the first number. The two

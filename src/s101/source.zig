@@ -95,7 +95,29 @@ pub const Files = struct {
 };
 
 /// The CRC of each file from a catalogue, by the path that the reads use.
-pub const Crcs = std.StringHashMapUnmanaged(u32);
+///
+/// A catalogue gives a path with '/', and a walk of a folder on Windows gives it
+/// with '\\'. Both name one file here. With two keys the check would find no CRC,
+/// and a damaged chart would pass.
+pub const Crcs = std.HashMapUnmanaged([]const u8, u32, struct {
+    pub fn hash(_: @This(), path: []const u8) u64 {
+        var h: std.hash.Wyhash = .init(0);
+        var it = std.mem.splitAny(u8, path, "/\\");
+        while (it.next()) |part| {
+            h.update(part);
+            h.update("/");
+        }
+        return h.final();
+    }
+    pub fn eql(_: @This(), x: []const u8, y: []const u8) bool {
+        if (x.len != y.len) return false;
+        for (x, y) |p, q| if (p != q and !(isSlash(p) and isSlash(q))) return false;
+        return true;
+    }
+    fn isSlash(c: u8) bool {
+        return c == '/' or c == '\\';
+    }
+}, std.hash_map.default_max_load_percentage);
 
 /// The number of an update from its file name: the three digits of its
 /// extension. Null for another name.
