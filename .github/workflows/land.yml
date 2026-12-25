@@ -188,3 +188,16 @@ jobs:
         with:
           path: .git/tile57-land
           key: tile57-land-${{ github.run_id }}
+      # A pass skips a refused tip with no word, so a branch with no test, or
+      # one that another land left behind main, stood there while each run
+      # was green. This step lists each branch land/* that waits for its
+      # author (tools/land.tcl -waiting) and goes red when there is one, so
+      # a green run means that no branch waits. The author has a comment
+      # with the reason on its issue; tools/land-hold.txt holds a branch
+      # that waits for good.
+      - name: The branches that wait for their authors
+        run: |
+          if out=$(tclsh tools/land.tcl -waiting); then echo "no branch land/* waits for its author"; exit 0; fi
+          printf '%s\n' "$out"
+          { echo "### Waits for its author"; printf '%s\n' "$out" | sed 's/^/- /'; } >> "$GITHUB_STEP_SUMMARY"
+          exit 1

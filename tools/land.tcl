@@ -14,6 +14,9 @@
 #   ... -only fast|full                  only the branches of the fast path
 #                                        (fast and text), or only the others
 #   tclsh tools/land.tcl -publish DIR    the publish job of the workflow Land
+#   tclsh tools/land.tcl -waiting        the branches land/NAME that wait
+#                                        for their authors; exit code 1
+#                                        when there is one
 #
 # The workflow Land (.github/workflows/land.yml) lands in two jobs. The
 # check job has no rights: with -handoff a land stops before the push and
@@ -997,6 +1000,42 @@ proc land::tell {dir issues text close} {
 
 # The tips that never land: the first word of each line of
 # tools/land-hold.txt on main. Old branches that wait for their author.
+# Records a failed tip COMMIT in the file failed of the folder DIR of the
+# state, so that no pass takes it again, and its reason WHY in the file
+# why, for -waiting: one line, the newest last.
+proc land::failedAt {dir commit why} {
+    set ch [open [file join $dir failed] a]; puts $ch $commit; close $ch
+    set ch [open [file join $dir why] a]
+    puts $ch "$commit [string range [string map {\n { } \r { }} $why] 0 299]"
+    close $ch
+}
+
+# The branches land/NAME that wait for their authors: a tip in the file
+# failed that tools/land-hold.txt does not hold and main does not have.
+# Gives a list of {NAME SHA WHY}, oldest first; WHY is the newest reason
+# of the file why for the tip, else "". A pass skips such a tip with no
+# word, so the workflow Land goes red on this list (-waiting).
+proc land::waiting {} {
+    set dir [file join [gitdir] tile57-land]
+    set failed {}
+    if {[file exists [file join $dir failed]]} {set ch [open [file join $dir failed]]; set failed [split [read $ch] \n]; close $ch}
+    set why [dict create]
+    if {[file exists [file join $dir why]]} {
+        set ch [open [file join $dir why]]
+        foreach l [split [read $ch] \n] {if {[regexp {^([0-9a-f]{40}) (.*)$} $l -> c w]} {dict set why $c $w}}
+        close $ch
+    }
+    set hold [held]
+    set out {}
+    set lines [git for-each-ref --sort=committerdate {--format=%(refname:lstrip=3) %(objectname)} refs/remotes/origin/land]
+    foreach {name sha} [split $lines " \n"] {
+        if {$name eq "" || $sha ni $failed || $sha in $hold} continue
+        if {![catch {git merge-base --is-ancestor $sha origin/main}]} continue
+        lappend out [list $name $sha [expr {[dict exists $why $sha] ? [dict get $why $sha] : ""}]]
+    }
+    return $out
+}
+
 proc land::held {} {
     if {[catch {git show origin/main:tools/land-hold.txt} text]} {return {}}
     set out {}
@@ -1228,7 +1267,7 @@ proc land::publish {dir} {
     # whose branch has landed or gone can come back in the check job and never
     # die there. Drop it here, where the delete sticks. (Harmless even if one
     # lingers: the full lane lands the branch and dropReq ends it.)
-    if {![catch {exec git ls-remote --heads origin refs/heads/land/*} ls]} {
+    if {![catch {git ls-remote --heads origin refs/heads/land/*} ls]} {
         set live [lmap l [split $ls \n] {if {$l eq ""} continue; regsub {^.*refs/heads/} $l {}}]
         foreach rf [glob -nocomplain -directory [file join $state recheck] *.req] {
             if {[catch {set c [open $rf]; set rq [read $c]; close $c}] || [catch {dict get $rq stack} st] ||
@@ -1342,7 +1381,7 @@ proc land::publish {dir} {
                     set c [dict get $it commit]
                     if {![llength [unsigned $base $c]]} continue
                     tell $state [issues $base $c] "The land of `[dict get $it branch]` ([string range $c 0 9]) failed: $why." 0
-                    set ch [open [file join $state failed] a]; puts $ch $c; close $ch
+                    failedAt $state $c $why
                 }
                 puts "land: $name: $why"
                 dropReq $state $name
@@ -1357,7 +1396,7 @@ proc land::publish {dir} {
                     foreach it $items {
                         set c [dict get $it commit]
                         tell $state [issues $base $c] "The land of `[dict get $it branch]` ([string range $c 0 9]) failed: $sha." 0
-                        set ch [open [file join $state failed] a]; puts $ch $c; close $ch
+                        failedAt $state $c $sha
                     }
                     dropReq $state $name
                 }
@@ -1397,7 +1436,7 @@ proc land::publish {dir} {
         set text "The land of `$name` ([string range $commit 0 9]) failed: $why. The branch stays. Fix it and push it again."
         if {[llength $rows]} {append text "\n\n[table $rows]"}
         tell $state $nums $text 0
-        set ch [open [file join $state failed] a]; puts $ch $commit; close $ch
+        failedAt $state $commit $why
         dropReq $state $name
         puts "land: $name failed: $why"
     }
@@ -1548,7 +1587,7 @@ proc land::one {refs o} {
             if {[llength $rows]} {append text "\n\n[table $rows]"}
             tell $dir $nums $text 0
             if {!$::land::quiet && [fake] eq ""} {
-                set ch [open [file join $dir failed] a]; puts $ch $commit; close $ch
+                failedAt $dir $commit $why
             }
             puts "land: $ref failed: $why"
             set ::land::bad 1
@@ -1610,6 +1649,17 @@ proc land::main {argv} {
         if {[catch {publish [lindex $argv 1]} err]} {puts stderr "land: $err"; exit 1}
         return
     }
+    # The branches that wait for their authors, one line each: exit code 1
+    # when there is one (the last job of the workflow Land).
+    if {[lindex $argv 0] eq "-waiting"} {
+        git fetch -q --prune origin +refs/heads/land/*:refs/remotes/origin/land/* +refs/heads/main:refs/remotes/origin/main
+        set w [waiting]
+        foreach x $w {
+            lassign $x name sha why
+            puts "$name [string range $sha 0 9]: [expr {$why eq "" ? "refused: see the comment on its issue" : $why}]"
+        }
+        exit [expr {[llength $w] > 0}]
+    }
     set o [dict create dry 0 keep 0 all 0 tries 3 watch 0 once 0 every 60 tag land handoff "" only "" fullpath 0]
     set refs {}
     for {set i 0} {$i < [llength $argv]} {incr i} {
@@ -1634,7 +1684,7 @@ proc land::main {argv} {
         }
         if {[dict get $o dry]} {dict set o tag dry-[regsub -all {[^A-Za-z0-9._-]} $name -]}
         if {![llength $refs]} {
-            puts stderr "use: tclsh tools/land.tcl REF... ?-dry? ?-all? ?-tries N? ?-keep? | -watch ?-every S? ?-only fast|full? | -why FILE..."
+            puts stderr "use: tclsh tools/land.tcl REF... ?-dry? ?-all? ?-tries N? ?-keep? | -watch ?-every S? ?-only fast|full? | -why FILE... | -waiting"
             exit 2
         }
         if {[catch {many $refs $o} err]} {puts stderr "land: $err"; exit 1}
