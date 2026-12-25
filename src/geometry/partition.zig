@@ -116,6 +116,72 @@ pub const Partition = struct {
         return null;
     }
 
+    /// The coarsest compilation scale among the cells that show ground in a view at
+    /// zoom `z`, or 0 where no cell shows any. The view goes from `west` to `east`,
+    /// in degrees, and over the 180th meridian when `east` is less than `west`.
+    ///
+    /// It looks at 16 by 16 places of the view, and `shownAt` says for each one
+    /// which cell has it. So a strip of another cell that is only some pixels wide,
+    /// as at the edge between two charts, has no say in it. Each edge of a face
+    /// is read once and changes the places east of it in the rows that it crosses.
+    pub fn coarsestScale(self: *const Partition, west: f64, south: f64, east: f64, north: f64, z: u8) i32 {
+        const n = 16;
+        for ([_]f64{ west, south, east, north }) |v| if (!(@abs(v) <= 360)) return 0;
+        const wide = if (east < west) east + 360 - west else east - west;
+        if (!(north >= south) or wide > 360) return 0;
+        const governing = self.mapForZoom(z) orelse return 0;
+        var xs: [n]i64 = undefined;
+        for (&xs, 0..) |*x, i| {
+            const lon = west + wide * (@as(f64, @floatFromInt(i)) + 0.5) / n;
+            x.* = @intFromFloat((lon - 360 * @floor((lon + 180) / 360)) * 1e7);
+        }
+        var ys: [n]i64 = undefined;
+        for (&ys, 0..) |*y, i| y.* = @intFromFloat((south + (north - south) * (@as(f64, @floatFromInt(i)) + 0.5) / n) * 1e7);
+
+        // The places that have no cell yet, one bit for each column.
+        var free: [n]u16 = @splat(std.math.maxInt(u16));
+        var left: usize = n * n;
+        var coarsest: i32 = 0;
+        for (self.maps) |*m| {
+            if (m.tier > governing.tier) continue;
+            for (m.faces, m.bbox) |f, bb| {
+                if (bb[1] > north or bb[3] < south) continue;
+                var columns: u16 = 0;
+                for (xs, 0..) |x, i| {
+                    const lon = @as(f64, @floatFromInt(x)) / 1e7;
+                    if (lon >= bb[0] and lon <= bb[2]) columns |= @as(u16, 1) << @intCast(i);
+                }
+                if (columns == 0) continue;
+                var inside: [n]u16 = @splat(0);
+                for (f.owned) |ring| for (ring, 0..) |a, i| {
+                    const b = ring[if (i + 1 == ring.len) 0 else i + 1];
+                    const lo = @min(a.y, b.y);
+                    const hi = @max(a.y, b.y);
+                    if (lo > ys[n - 1] or hi <= ys[0]) continue;
+                    for (ys, &inside) |y, *row| {
+                        if (y < lo or y >= hi) continue;
+                        // Where the edge is at this row, without a division.
+                        const dy: i128 = b.y - a.y;
+                        const at: i128 = @as(i128, b.x - a.x) * (y - a.y);
+                        for (xs, 0..) |x, c| {
+                            const d = @as(i128, x - a.x) * dy - at;
+                            if (if (dy > 0) d > 0 else d < 0) row.* ^= @as(u16, 1) << @intCast(c);
+                        }
+                    }
+                };
+                for (&free, inside) |*row, in| {
+                    const got = row.* & in & columns;
+                    if (got == 0) continue;
+                    row.* &= ~got;
+                    left -= @popCount(got);
+                    coarsest = @max(coarsest, self.cells[f.index].cscl);
+                }
+                if (left == 0) return coarsest;
+            }
+        }
+        return coarsest;
+    }
+
     /// Cell `ci`'s owned face at the band governing zoom `z` — the rings (integer
     /// lon/lat, degrees × 10⁷) of the ground it renders there, or null if it owns
     /// nothing at that band. This is the region the compositor clips cell `ci`'s
@@ -771,6 +837,69 @@ test "sidecar reader: each truncation and random byte changes fail cleanly" {
         for (0..k) |_| buf[r.uintLessThan(usize, buf.len)] = r.int(u8);
         const n = r.intRangeAtMost(usize, 30, buf.len);
         _ = readTestSidecar(arena.allocator(), buf[0..n]) catch {};
+    }
+}
+
+test "coarsestScale: the coarsest cell of the places in a view, also over the 180th meridian" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const deg = 10_000_000;
+
+    // A harbor chart of 1:12,000 beside a coast chart of 1:45,000, and one of
+    // 1:90,000 on both sides of the 180th meridian.
+    const cells = [_]plane.Cell{
+        .{ .cscl = 12_000, .band_floor = 13, .order = 0, .cov1 = &.{try boxPoly(a, 0, 0, deg, deg)} },
+        .{ .cscl = 45_000, .band_floor = 11, .order = 1, .cov1 = &.{try boxPoly(a, 0, 0, 2 * deg, deg)} },
+        .{ .cscl = 90_000, .band_floor = 9, .order = 2, .cov1 = &.{ try boxPoly(a, 179 * deg, 0, 180 * deg, deg), try boxPoly(a, -180 * deg, 0, -179 * deg, deg) } },
+    };
+    var part = try build(testing.allocator, &cells);
+    defer part.deinit();
+    try testing.expectEqual(@as(i32, 12_000), part.coarsestScale(0.1, 0.1, 0.9, 0.9, 14));
+    // The middle of the view is on the harbor chart, and its edge on the other one.
+    try testing.expectEqual(@as(i32, 45_000), part.coarsestScale(0.3, 0.1, 1.2, 0.9, 14));
+    // Below the band of the harbor chart the coast chart has all the ground.
+    try testing.expectEqual(@as(i32, 45_000), part.coarsestScale(0.1, 0.1, 0.9, 0.9, 12));
+    // A strip of a hundredth of the view has no say.
+    try testing.expectEqual(@as(i32, 12_000), part.coarsestScale(0, 0.1, 1.01, 0.9, 14));
+    try testing.expectEqual(@as(i32, 90_000), part.coarsestScale(179.5, 0.1, -179.5, 0.9, 14));
+    try testing.expectEqual(@as(i32, 0), part.coarsestScale(50, 50, 51, 51, 14));
+    for ([_]f64{ std.math.nan(f64), std.math.inf(f64), 1e300 }) |bad|
+        try testing.expectEqual(@as(i32, 0), part.coarsestScale(bad, 0.1, 0.9, 0.9, 14));
+    try testing.expectEqual(@as(i32, 0), part.coarsestScale(0.1, 0.9, 0.9, 0.1, 14));
+}
+
+test "coarsestScale: the same as shownAt for each place, with random charts and views" {
+    var prng = std.Random.DefaultPrng.init(124);
+    const r = prng.random();
+    for (0..60) |_| {
+        var arena = std.heap.ArenaAllocator.init(testing.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        var cells: [7]plane.Cell = undefined;
+        for (&cells, 0..) |*c, k| {
+            // Triangles have edges in each direction.
+            const ring = try a.alloc(plane.Pt, 3);
+            for (ring) |*p| p.* = .{ .x = r.intRangeAtMost(i64, -9_000_000, 9_000_000), .y = r.intRangeAtMost(i64, -9_000_000, 9_000_000) };
+            const rings = try a.dupe([]const plane.Pt, &.{ring});
+            c.* = .{ .cscl = @intCast(1000 + r.uintLessThan(u16, 9000)), .band_floor = r.intRangeAtMost(u8, 6, 13), .order = k, .cov1 = try a.dupe(plane.Poly, &.{rings}) };
+        }
+        var part = try build(testing.allocator, &cells);
+        defer part.deinit();
+        for (0..30) |_| {
+            const west = r.float(f64) * 2 - 1;
+            const south = r.float(f64) * 2 - 1;
+            const wide = r.float(f64);
+            const high = r.float(f64);
+            const z = r.intRangeAtMost(u8, 4, 15);
+            var want: i32 = 0;
+            for (0..16) |i| for (0..16) |j| {
+                const x: i64 = @intFromFloat((west + wide * (@as(f64, @floatFromInt(i)) + 0.5) / 16) * 1e7);
+                const y: i64 = @intFromFloat((south + high * (@as(f64, @floatFromInt(j)) + 0.5) / 16) * 1e7);
+                if (part.shownAt(z, x, y)) |ci| want = @max(want, cells[ci].cscl);
+            };
+            try testing.expectEqual(want, part.coarsestScale(west, south, west + wide, south + high, z));
+        }
     }
 }
 

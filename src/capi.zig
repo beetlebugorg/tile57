@@ -2006,6 +2006,13 @@ export fn tile57_compose_max_zoom_at(handle: ?*compose.ComposeSource, lon: f64, 
     return src.maxZoomAt(lon, lat);
 }
 
+/// The coarsest compilation scale of the charts that show ground in a view. See
+/// tile57.h.
+export fn tile57_compose_coarsest_scale(handle: ?*compose.ComposeSource, west: f64, south: f64, east: f64, north: f64, zoom: u8) callconv(.c) i32 {
+    const src = handle orelse return 0;
+    return src.coarsestScale(west, south, east, north, zoom);
+}
+
 /// Release a compositor. Its charts stay open (and stay the caller's to close).
 export fn tile57_compose_close(handle: ?*compose.ComposeSource) callconv(.c) void {
     if (handle) |src| {
