@@ -1,15 +1,20 @@
 # Copyright (c) 2026 Jeremy Collins
 # SPDX-License-Identifier: MIT
 #
-# Runs a build with Zig, and one more time when Zig itself crashes (#137).
+# Runs a build with Zig, and again when Zig itself crashes (#137): a second
+# time, and a third time with an empty local cache.
 #
 #   tclsh tools/zig-retry.tcl ZIG build ARG ...
 #
 # A crash is the end of ZIG by the signal ABRT, SEGV, or BUS, or the same end of
 # a compiler that it started. A compile error, a program of the build that
-# crashes, and a build that somebody stops get no second try: the first two are
-# faults of the code. In a workflow, one line of the summary says that a second
+# crashes, and a build that somebody stops get no other try: the first two are
+# faults of the code. In a workflow, one line of the summary says that another
 # try ran.
+#
+# After a third crash the last line is the line of `thrice` below. The job
+# Freeze or thaw of main-check.yml looks for it: a crash of the compiler is no
+# verdict on the code, so it freezes no branch for it.
 
 proc isCrash {name} {expr {$name in {ABRT SEGV BUS SIGABRT SIGSEGV SIGBUS}}}
 
@@ -65,15 +70,40 @@ if {$argc == 0} {
     puts stderr "use: tclsh tools/zig-retry.tcl ZIG build ARG ..."
     exit 2
 }
-lassign [run $argv] code signal
-if {$signal ne ""} {
-    set note "The Zig compiler crashed (signal $signal). The build runs one more time."
-    puts stdout "zig-retry: $note"
+# One line of the summary of a workflow, and the same on stdout.
+proc note {text} {
+    global env
+    puts stdout "zig-retry: $text"
     flush stdout
     if {[info exists env(GITHUB_STEP_SUMMARY)] && ![catch {open $env(GITHUB_STEP_SUMMARY) a} f]} {
-        puts $f $note
+        puts $f $text
         close $f
     }
+}
+set thrice "The Zig compiler crashed three times, the last time with an empty cache. It is a fault of the compiler, and no verdict on the code: run the job again."
+
+lassign [run $argv] code signal
+if {$signal ne ""} {
+    note "The Zig compiler crashed (signal $signal). The build runs one more time."
     lassign [run $argv] code signal
+}
+if {$signal ne ""} {
+    note "The Zig compiler crashed again (signal $signal). The build runs a third time, with an empty local cache."
+    set base /tmp
+    foreach name {TMPDIR TEMP} {
+        if {[info exists env($name)]} {set base $env($name); break}
+    }
+    set cache [file join $base zig-retry-cache-[pid]-[clock milliseconds]]
+    file mkdir $cache
+    set had [info exists env(ZIG_LOCAL_CACHE_DIR)]
+    if {$had} {set old $env(ZIG_LOCAL_CACHE_DIR)}
+    set env(ZIG_LOCAL_CACHE_DIR) $cache
+    lassign [run $argv] code signal
+    if {$had} {set env(ZIG_LOCAL_CACHE_DIR) $old} else {unset env(ZIG_LOCAL_CACHE_DIR)}
+    file delete -force $cache
+    if {$signal ne ""} {
+        note $thrice
+        set code 1
+    }
 }
 exit $code

@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: MIT
 #
 # Tests of tools/zig-retry.tcl with a false zig: a crash of the compiler gets
-# one more try, and each other end gets none. Linux and macOS.
+# a second try and a third one with an empty cache, and each other end gets
+# none. Linux and macOS.
 #
 #   tclsh tools/test/zig-retry.tcl
 
@@ -14,19 +15,24 @@ if {$tcl_platform(platform) eq "windows"} {
 set tmp [file join [expr {[info exists env(TMPDIR)] ? $env(TMPDIR) : "/tmp"}] zig-retry-[pid]]
 file mkdir $tmp
 set fails 0
+# The cache of the caller, if any, is set again below by one test.
+unset -nocomplain env(ZIG_LOCAL_CACHE_DIR)
 proc readFile {path} {
     if {![file exists $path]} {return ""}
     set f [open $path]; set t [read $f]; close $f; return $t
 }
 
-# A false zig runs `first` on its first call, and `then` on each later one.
+# A false zig runs `first` on its first call, `then` on its second, and
+# `third` on each later one, `then` when it is "". Each call writes a line of
+# `calls`: the local cache that it got, and the number of files in it.
 # Gives the exit code, the number of calls, and the lines of the summary.
-proc try {first then} {
+proc try {first then {third ""}} {
     global tmp top env
+    if {$third eq ""} {set third $then}
     set zig [file join $tmp zig]
     foreach name {calls summary} {file delete [file join $tmp $name]}
     set f [open $zig w]
-    puts $f "#!/bin/sh\nulimit -c 0\necho call >> '$tmp/calls'\nif \[ \$(wc -l < '$tmp/calls') -eq 1 \]; then\n$first\nelse\n$then\nfi"
+    puts $f "#!/bin/sh\nulimit -c 0\nc=\$\{ZIG_LOCAL_CACHE_DIR:-none\}\necho \"call \$c \$(ls -A \"\$c\" 2>/dev/null | wc -l | tr -d ' ')\" >> '$tmp/calls'\nn=\$(wc -l < '$tmp/calls')\nif \[ \$n -eq 1 \]; then\n$first\nelif \[ \$n -eq 2 \]; then\n$then\nelse\n$third\nfi"
     close $f
     file attributes $zig -permissions 0755
     set env(GITHUB_STEP_SUMMARY) [file join $tmp summary]
@@ -47,8 +53,21 @@ foreach signal {ABRT SEGV BUS} {
     check "a crash with $signal, then a good build" [try "kill -$signal \$\$" "exit 0"] {0 2 1}
 }
 check "the summary names the signal" [string match "*crashed (signal BUS)*" [readFile $tmp/summary]] 1
-check "two crashes" [try {kill -ABRT $$} {kill -ABRT $$}] {1 2 1}
 check "a crash, then a compile error" [try {kill -ABRT $$} {exit 1}] {1 2 1}
+check "two crashes, then a good build" [try {kill -ABRT $$} {kill -SEGV $$} {exit 0}] {0 3 2}
+set calls [split [string trim [readFile $tmp/calls]] \n]
+check "the first two keep the cache" [lmap c [lrange $calls 0 1] {lindex $c 1}] {none none}
+check "the third has an empty cache of its own" [list [string match */zig-retry-cache-* [lindex $calls 2 1]] [lindex $calls 2 2]] {1 0}
+check "and it is gone after" [file exists [lindex $calls 2 1]] 0
+check "two crashes, then a compile error" [try {kill -ABRT $$} {kill -ABRT $$} {exit 1}] {1 3 2}
+check "three crashes" [try {kill -ABRT $$} {kill -ABRT $$}] {1 3 3}
+check "its last line is the one that Freeze or thaw looks for" \
+    [list [string match "*\nzig-retry: The Zig compiler crashed three times, the last time with an empty cache. It is a fault of the compiler, and no verdict on the code: run the job again.*" $out] \
+        [string match "The Zig compiler crashed three times, *" [lindex [split [string trim [readFile $tmp/summary]] \n] end]]] {1 1}
+set env(ZIG_LOCAL_CACHE_DIR) $tmp/own
+check "a cache of the caller" [try {kill -ABRT $$} {kill -ABRT $$} {exit 0}] {0 3 2}
+check "is the cache of the first two" [lmap c [lrange [split [string trim [readFile $tmp/calls]] \n] 0 1] {lindex $c 1}] [list $tmp/own $tmp/own]
+unset env(ZIG_LOCAL_CACHE_DIR)
 check "a crash of a compiler that zig started" [try [says SEGV "$tmp/zig build-exe -OReleaseSafe main.zig"] {exit 0}] {0 2 1}
 check "the same in another folder" [try [says ABRT "cd /a && $tmp/zig build-lib main.zig"] {exit 0}] {0 2 1}
 
