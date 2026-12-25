@@ -14,8 +14,9 @@
 //! only when it shows each time that the other one shows: at the same display
 //! plane, in the same or a lower display category, to the same or a smaller
 //! scale, with no dates, and with the same style of the boundaries. The mariner
-//! can still turn off the viewing group of the higher line. So a part below a line
-//! that is not in Display Base stays, with that group, and shows while it is off.
+//! can still turn off each viewing group. So a hidden part stays in the tile with
+//! the group of the higher line. It shows while that group is off, and a pick finds
+//! it each time: the picture hides the line, and not the fact.
 //! Copyright (c) 2026 Jeremy Collins
 //! SPDX-License-Identifier: BSD-2-Clause
 
@@ -25,6 +26,7 @@ const s101 = @import("s101");
 const scene = @import("scene.zig");
 const instructions = s101.instructions;
 const symins = @import("symins.zig");
+const mariner = @import("style").mariner;
 
 const Allocator = std.mem.Allocator;
 
@@ -34,8 +36,7 @@ pub const Key = struct { feature: u32, line: u32, plain: bool = false };
 
 /// A line with a hidden segment. `kept` are the parts that no line hides. Each entry
 /// of `under` has the parts below a line of viewing group `vg`: they show only while
-/// the mariner has that group off. A part below a line that is always there (Display
-/// Base, or a line of no group) is in neither of them.
+/// the mariner has that group off.
 pub const Cut = struct {
     kept: s57.DrawnBoundary,
     under: []const Under = &.{},
@@ -45,9 +46,6 @@ pub const Cut = struct {
 
 /// The lines with a hidden segment.
 pub const Cuts = std.AutoHashMapUnmanaged(Key, Cut);
-
-/// The mark of a segment below a line that is always there.
-const ALWAYS: i64 = 0;
 
 /// What `build` reads beside the cell. See scene.CellRef.
 pub const Streams = struct {
@@ -80,13 +78,10 @@ const Use = struct {
     fn over(w: Use, l: Use) bool {
         if (!w.hides or w.key.feature == l.key.feature) return false;
         if (w.priority <= l.priority or w.plane != l.plane or w.category > l.category) return false;
+        // Such a danger shows with the Standard display off too (resolve.liveCategory).
+        if (w.category != 0) for (mariner.VG_SHALLOW_DANGERS) |vg| if (l.vg == vg) return false;
         const most = w.scamin orelse return true;
         return if (l.scamin) |s| most >= s else false;
-    }
-
-    /// The group that hides this line, or ALWAYS for a line that stays on.
-    fn group(w: Use) i64 {
-        return if (w.category == 0) ALWAYS else w.vg;
     }
 };
 
@@ -149,20 +144,20 @@ pub fn build(out: Allocator, cell: *const s57.Cell, streams: Streams) !Cuts {
         if (group.len < 2) continue;
         for (group) |low| {
             const l = uses.items[low.use];
-            var passes: u2 = 0;
-            var always: u2 = 0;
+            // One viewing group must hide the line in each of its passes. With two
+            // groups, the mariner could turn off one, and that pass had no line.
             var top: ?Use = null;
             for (group) |high| {
                 const w = uses.items[high.use];
-                if (!w.over(l)) continue;
-                passes |= w.passes;
-                if (w.group() == ALWAYS) always |= w.passes;
-                if (top == null or w.priority > top.?.priority) top = w;
+                if (!w.over(l) or (top != null and top.?.priority >= w.priority)) continue;
+                var passes: u2 = 0;
+                for (group) |other| {
+                    const o = uses.items[other.use];
+                    if (o.vg == w.vg and o.over(l)) passes |= o.passes;
+                }
+                if (passes & l.passes == l.passes) top = w;
             }
-            if (passes & l.passes != l.passes) continue;
-            // In the group of the line itself the two go off together.
-            const on = always & l.passes == l.passes or top.?.vg == l.vg;
-            try hidden.put(a, low, if (on) ALWAYS else top.?.group());
+            try hidden.put(a, low, (top orelse continue).vg);
             try losers.put(a, low.use, {});
         }
     }
@@ -173,7 +168,7 @@ pub fn build(out: Allocator, cell: *const s57.Cell, streams: Streams) !Cuts {
         var groups: std.AutoArrayHashMapUnmanaged(i64, void) = .empty;
         for (u.parts) |part| {
             if (part.len < 2) continue;
-            for (part[0 .. part.len - 1], part[1..]) |p, q| if (hidden.get(.of(p, q, i))) |vg| if (vg != ALWAYS) try groups.put(a, vg, {});
+            for (part[0 .. part.len - 1], part[1..]) |p, q| if (hidden.get(.of(p, q, i))) |vg| try groups.put(a, vg, {});
         }
         const below = try out.alloc(Cut.Under, groups.count());
         for (groups.keys(), below) |vg, *to| to.* = .{ .vg = vg, .parts = try runs(out, u.parts, i, &hidden, vg, streams.ranks) };
@@ -202,15 +197,16 @@ fn addUses(a: Allocator, uses: *std.ArrayList(Use), cell: *const s57.Cell, geo: 
         const correction = std.mem.startsWith(u8, ln.style, "CHCR");
         const meta = std.mem.startsWith(u8, scene.pickClass(cell.*, f, fi), "M_");
         const dated = p.date_start.len > 0 or p.date_end.len > 0;
+        const vg = if (ln.paint) |x| (if (x.vg != 0) x.vg else p.vg) else p.vg;
         try uses.append(a, .{
             .key = .{ .feature = @intCast(fi), .line = @intCast(i), .plain = passes == PLAIN },
             .passes = passes,
             .priority = if (ln.paint) |x| x.priority else p.display_priority,
             .plane = if (ln.paint) |x| x.plane else p.plane,
             .category = if (ln.paint) |x| x.cat orelse p.cat else p.cat,
-            .vg = if (ln.paint) |x| (if (x.vg != 0) x.vg else p.vg) else p.vg,
+            .vg = vg,
             .scamin = scamin,
-            .hides = !(correction or meta or dated or ln.unsuppressed),
+            .hides = !(correction or meta or dated or ln.unsuppressed or vg == 0),
             .parts = if (ln.unsuppressed) &.{} else parts,
         });
     }
@@ -291,7 +287,8 @@ test "shared edge: the line of the higher priority hides the other one in each b
     while (it.next()) |e| {
         // Three sides of the ring stay, and none has the two ends of the coast.
         var n: usize = 0;
-        try std.testing.expectEqual(0, e.value_ptr.under.len); // the coast is always there
+        try std.testing.expectEqual(1, e.value_ptr.under.len);
+        try std.testing.expectEqual(12410, e.value_ptr.under[0].vg);
         for (e.value_ptr.kept.parts, e.value_ptr.kept.world) |part, world| {
             try std.testing.expectEqual(part.len, world.pts.len);
             for (part[0 .. part.len - 1], part[1..]) |p, q| {
@@ -319,10 +316,39 @@ test "shared edge: a part below a line that the mariner can turn off comes back 
         for (parts[0]) |p| try std.testing.expect(p.lat() > 0.005);
     }
     try std.testing.expectEqual(2, n);
-    // In the group of the line itself the two go off together.
+    // In the group of the line itself the two go off together: the renderers hide the
+    // part while the group is on, and the whole line while it is off.
     const own = "ViewingGroup:26220;DrawingPriority:21;LineStyle:_simple_,,0.64,CHMGD;LineInstruction:_simple_";
     it = (try testCuts(a, "", under, under_plain, own)).valueIterator();
-    while (it.next()) |cut| try std.testing.expectEqual(0, cut.under.len);
+    while (it.next()) |cut| try std.testing.expectEqual(26220, cut.under[0].vg);
+}
+
+test "shared edge: one group must hide a line in both passes of the boundaries" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const line = "ViewingGroup:26220;DrawingPriority:9;LineStyle:_simple_,,0.64,CHMGD;LineInstruction:_simple_";
+    const lane = "ViewingGroup:25010;DrawingPriority:21;LineInstruction:ACHARE51";
+    const base = "ViewingGroup:12410;DrawingPriority:21;LineInstruction:ACHARE51";
+    const plain = "ViewingGroup:26010;DrawingPriority:15;LineStyle:_simple_,,0.64,CHMGF;LineInstruction:_simple_";
+    const same = "ViewingGroup:25010;DrawingPriority:15;LineStyle:_simple_,,0.64,CHMGF;LineInstruction:_simple_";
+    // With 25010 off, the line below the symbolized limit has nothing above it.
+    try std.testing.expectEqual(0, (try testCuts(a, "", lane, plain, line)).count());
+    try std.testing.expectEqual(0, (try testCuts(a, "", base, plain, line)).count());
+    var it = (try testCuts(a, "", lane, same, line)).valueIterator();
+    const cut = it.next().?;
+    try std.testing.expectEqual(0, cut.kept.parts.len);
+    try std.testing.expectEqual(25010, cut.under[0].vg);
+}
+
+test "shared edge: a danger in unsafe water keeps its line below one that is not in Display Base" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const danger = "ViewingGroup:24020;DrawingPriority:9;LineStyle:_simple_,,0.64,CHBLK;LineInstruction:_simple_";
+    const lane = "ViewingGroup:25010;DrawingPriority:21;LineStyle:_simple_,,0.64,TRFCD;LineInstruction:_simple_";
+    try std.testing.expectEqual(0, (try testCuts(a, "", danger, null, lane)).count());
+    try std.testing.expectEqual(1, (try testCuts(a, "", danger, null, over)).count());
 }
 
 test "shared edge: a line that can be off hides nothing" {

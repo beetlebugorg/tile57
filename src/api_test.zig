@@ -1816,7 +1816,7 @@ test "on a shared edge a tile has only the line of the higher priority" {
         .{ .code = try b.attributeCode("DRVAL1"), .value = "5" }, .{ .code = try b.attributeCode("DRVAL2"), .value = "10" },
     });
     _ = try b.area(try b.objectCode("LNDARE"), &.{&box(10, 50.005, 10.02, 50.01)}, &.{});
-    const s57 = tile57.s57;
+    const s57 = tile57.formats.s57;
     const w = try b.node(s57.RCNM_VC, .{ .lon = 10.005, .lat = 50.005 });
     const e = try b.node(s57.RCNM_VC, .{ .lon = 10.015, .lat = 50.005 });
     const shared: s57.SpatialRef = .{ .name = .{ .rcnm = s57.RCNM_VE, .rcid = try b.edge(w, e, &.{}) }, .ornt = 1, .usag = 1, .mask = 255 };
@@ -1843,6 +1843,9 @@ test "on a shared edge a tile has only the line of the higher priority" {
     var coast: usize = 0;
     var limit_north: usize = 0;
     var limit_south: usize = 0;
+    // The part of the limit below the coastline, for a pick and for a display without
+    // the group of the coastline.
+    var below: usize = 0;
     const at = tile.lonLatToWorld(10.01, 50.0035);
     const tx: u32 = @intFromFloat(at[0] * n);
     for ([_]f64{ 50.005, 50.002 }) |lat| {
@@ -1853,12 +1856,15 @@ test "on a shared edge a tile has only the line of the higher priority" {
             const class = for (f.properties) |p| {
                 if (std.mem.eql(u8, p.key, "class")) break p.value.string;
             } else continue;
+            const hidden = tile57.mvt.valueOf(f.properties, "vg_over") != null;
             for (f.parts) |part| for (part[0 .. part.len - 1], part[1..]) |p, q| {
                 const from = tile.tileToLonLat(@floatFromInt(p.x), @floatFromInt(p.y), z, tx, ty, tile.EXTENT);
                 const to = tile.tileToLonLat(@floatFromInt(q.x), @floatFromInt(q.y), z, tx, ty, tile.EXTENT);
                 if (@abs(from[1] - lat) > 0.0001 or @abs(to[1] - lat) > 0.0001 or from[0] == to[0]) continue;
                 if (std.mem.eql(u8, class, "COALNE")) coast += 1;
-                if (std.mem.eql(u8, class, "ACHARE")) if (lat == 50.005) {
+                if (std.mem.eql(u8, class, "ACHARE")) if (hidden) {
+                    below += 1;
+                } else if (lat == 50.005) {
                     limit_north += 1;
                 } else {
                     limit_south += 1;
@@ -1869,6 +1875,7 @@ test "on a shared edge a tile has only the line of the higher priority" {
     try testing.expect(coast > 0);
     try testing.expect(limit_south > 0);
     try testing.expectEqual(0, limit_north);
+    try testing.expect(below > 0);
 }
 
 test "each part of an area beside a finer chart keeps its sign and its name" {
