@@ -10,7 +10,7 @@ The program and the library have the IHO S-101 Portrayal Catalogue in them. They
 
 ## Homebrew
 
-On macOS and Linux, install the program from the Homebrew tap of beetlebug:
+On macOS and Linux, install the program from our Homebrew tap:
 
 ```sh
 brew install beetlebugorg/tap/tile57
@@ -82,20 +82,22 @@ The catalogue is necessary at build time only. `zig build` embeds the catalogue 
 
 ## Use the Zig package
 
-The engine is a Zig package with the name `tile57`. Add it to a project from the tag of a release:
+The engine is a Zig package with the name `tile57`. In the folder of your project, with Zig 0.17, add it from `main`:
 
 ```sh
-zig fetch --save "https://github.com/beetlebugorg/tile57/archive/refs/tags/v0.4.0.tar.gz"
+zig fetch --save "git+https://github.com/beetlebugorg/tile57#main"
 ```
 
-Then add the module to the build of your program:
+`zig fetch` writes the commit into your `build.zig.zon`, so your build stays the same until you fetch again. The package of release 0.4.0 does not work this way: it needs Zig 0.16 and does not bring its catalogue.
+
+Then add the module to your `build.zig`, after the line that makes `exe`:
 
 ```zig
 const tile57 = b.dependency("tile57", .{ .target = target, .optimize = optimize });
 exe.root_module.addImport("tile57", tile57.module("tile57"));
 ```
 
-The fetcher of Zig does not get git submodules. The package gets the portrayal catalogue as a lazy dependency, so it needs no submodule step. [Zig API](zig-api.md) gives the API of the module.
+The first build compiles the engine, so it takes longer than the next ones. The package gets the portrayal catalogue by itself, so there is no submodule step. [Get a tile from Zig](getting-started.md#get-a-tile-from-zig) has a program to try, and [Zig API](zig-api.md) gives the API of the module.
 
 ## Environment variables
 
