@@ -570,6 +570,22 @@ land -watch -once -handoff $h
 lassign [land -publish $h] rc out
 check "read: each commit read" [string match "*land/v-all: Read was [string range $v1 0 9] by Reed, says Test, and the branch has no commit after it.*" $out] 1
 
+# The words of the read never stop a land: a read/NAME with no parent, made
+# by hand. A name that is no plain name does not reach a comment.
+set w1 [branch land/w-orphan [list src/w1.zig "// w1\n"]]
+set orphan [g commit-tree $w1^{tree} -m "Read by hand"]
+g push -q origin $orphan:refs/heads/read/w-orphan
+set h [file join $tmp h94]; file delete -force $h
+land -watch -once -handoff $h
+lassign [land -publish $h] rc out
+check "read: a read/NAME with no parent, and it lands" [list $rc [onMain src/w1.zig] [string match "*land/w-orphan: The read could not be told.*" $out]] {0 1 1}
+set x1 [branch land/x-name [list src/x1.zig "// x1\n"]]
+land -read "@everyone see https://example.org" $x1 $x1 x-name
+set h [file join $tmp h95]; file delete -force $h
+land -watch -once -handoff $h
+lassign [land -publish $h] rc out
+check "read: a name that is no plain name" [string match "*land/x-name: Read was [string range $x1 0 9] by nobody named, says Test,*" $out] 1
+
 if {!$fails} {file delete -force $tmp}
 puts [expr {$fails ? "land-workflow: $fails failed" : "land-workflow: all passed"}]
 exit [expr {$fails > 0}]

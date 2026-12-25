@@ -352,7 +352,20 @@ proc land::stackWords {items} {
 # word of that author, and no proof. Gives one sentence for the tip TIP of
 # the branch, landed on the main BASE: who read Y, and the commits of the
 # branch after Y that nobody read. A merge counts as read: it brings main.
+# It never stops a land: a read/NAME that it cannot read gives a sentence.
 proc land::readWords {name tip base} {
+    if {[catch {readWordsOf $name $tip $base} words]} {return "The read could not be told."}
+    return $words
+}
+
+# A name of the read for a comment on GitHub: letters, digits, spaces, dots,
+# and hyphens, 40 at most, else OTHER. So no @name, link, or line comes in.
+proc land::plainName {text other} {
+    set text [string trim $text]
+    expr {[regexp {^[[:alnum:] .-]{1,40}$} $text] ? $text : $other}
+}
+
+proc land::readWordsOf {name tip base} {
     if {![string match land/* $name]} {return ""}
     set r read/[string range $name 5 end]
     if {[catch {git fetch -q origin +refs/heads/$r:refs/remotes/origin/$r}]} {
@@ -360,9 +373,8 @@ proc land::readWords {name tip base} {
     }
     set c [git rev-parse refs/remotes/origin/$r]
     set y [string range [git rev-parse $c^] 0 9]
-    set reader [string trim [git log -1 --format=%(trailers:key=Read-by,valueonly,separator=%x2C%x20) $c]]
-    if {$reader eq ""} {set reader "nobody named"}
-    set read "Read was $y by $reader, says [git log -1 --format=%an $c]"
+    set reader [plainName [git log -1 --format=%(trailers:key=Read-by,valueonly,separator=%x2C%x20) $c] "nobody named"]
+    set read "Read was $y by $reader, says [plainName [git log -1 --format=%an $c] somebody]"
     if {[catch {git merge-base --is-ancestor $y $tip}]} {
         return "$read; the branch was written anew after the read."
     }
