@@ -10,6 +10,7 @@ const sample = "bindings/go/testdata/US5MD1MC.000";
 
 test {
     _ = @import("open_test.zig"); // each way to open a chart
+    _ = @import("meridian_test.zig"); // charts at the 180th meridian
 }
 
 fn testIo() std.Io {

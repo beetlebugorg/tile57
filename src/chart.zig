@@ -2996,6 +2996,8 @@ pub const Chart = struct {
 
     /// Geographic bounds [west, south, east, north] degrees, or null if unknown /
     /// degenerate / near-global. PMTiles -> archive bounds; cell -> data extent.
+    /// West is less than east, and in -180 to 180. A chart over the 180th meridian has
+    /// an east above 180, such as 179.95 to 180.05.
     pub fn bounds(self: *Chart) ?[4]f64 {
         var b: [4]f64 = undefined;
         switch (self.backend) {
@@ -3022,6 +3024,9 @@ pub const Chart = struct {
                 b = u;
             },
         }
+        if (b[0] >= 180) for ([_]usize{ 0, 2 }) |i| {
+            b[i] -= 360;
+        };
         if (b[2] - b[0] <= 1e-9 or b[3] - b[1] <= 1e-9) return null;
         if (b[2] - b[0] >= 359.0 or b[3] - b[1] >= 179.0) return null;
         return b;
@@ -4549,6 +4554,9 @@ const BakeWork = struct {
         const loaded = open(src) catch return;
         var cell = loaded.cell;
         cell.name = src.name; // pick-report badge (borrowed for the bake call)
+        // A chart just east of the 180th meridian has figures of lights in the tiles
+        // west of it.
+        cell.unfold(bake_enc.NEAR_MERIDIAN);
         const b = cell.bounds() orelse {
             cell.deinit();
             return;
@@ -4948,7 +4956,10 @@ fn bakeArchiveOpts(
     }
 
     if (sw.num_addressed == 0 and !side.cancelled) return null;
-    const ub = if (sw.num_addressed == 0) [4]f64{ 0, 0, 0, 0 } else baker.unionBounds();
+    var ub = if (sw.num_addressed == 0) [4]f64{ 0, 0, 0, 0 } else baker.unionBounds();
+    if (ub[0] >= 180) for ([_]usize{ 0, 2 }) |i| {
+        ub[i] -= 360; // a chart just east of the 180th meridian (BakeWork.run)
+    };
     var scamin_vals = std.ArrayList(u32).empty;
     defer scamin_vals.deinit(gpa);
     {
