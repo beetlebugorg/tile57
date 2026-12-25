@@ -993,6 +993,8 @@ const BakeFileCtx = struct {
     /// archive, where every entry is checked against its own CRC as it
     /// inflates. Read-only once the workers start.
     crcs: source.Crcs = .empty,
+    /// The charts with a file that no catalogue has a CRC for.
+    unchecked: std.atomic.Value(usize) = .init(0),
     opts: BakeOptions = .{},
 };
 
@@ -1047,7 +1049,7 @@ fn bakeFileWorker(ctx: *BakeFileCtx) void {
         if (i >= ctx.in_paths.len) return;
         // A file that fails its catalogue CRC has already named itself, so it
         // is not baked and does not draw the generic loss line below.
-        const verified = ctx.crcs.count() == 0 or catalogVerified(ctx.io, ctx.in_paths[i], &ctx.crcs);
+        const verified = ctx.crcs.count() == 0 or catalogVerified(ctx.io, ctx.in_paths[i], &ctx.crcs, &ctx.unchecked);
         if (verified) bakeOneToFile(ctx, i);
         // The label names a chart that was written. It fired for every cell
         // before, so a host printed a finished chart for one that failed.
@@ -1107,10 +1109,6 @@ fn bakeToFiles(io: std.Io, zip: ?*const zipsrc.Archive, in_paths: []const []cons
     // catalogue lookup is for the on-disk bake only.
     var crcs = if (zip == null) catalogCrcsFor(io, in_paths) else source.Crcs.empty;
     defer freeCrcMap(&crcs);
-    // A producer can leave out the CRC of a chart. But a chart with no check looks
-    // like one that passed it, so the bake says how many there are.
-    const unchecked = countWithoutCrc(in_paths, &crcs);
-    if (unchecked > 0) note("CRC NOT CHECKED: the catalogue gives no CRC for {d} of {d} charts\n", .{ unchecked, in_paths.len });
     var ctx = BakeFileCtx{ .next = std.atomic.Value(usize).init(0), .in_paths = in_paths, .out_paths = out_paths, .rules_dir = rules_dir, .zip = zip, .io = io, .ok = ok, .ms = cell_ms, .progress = progress, .progress_ctx = progress_ctx, .label = label, .done = std.atomic.Value(u32).init(0), .cancel = std.atomic.Value(bool).init(false), .opts = opts, .crcs = crcs };
     var n = @min(@max(workers, 1), in_paths.len);
     if (n > MAX_BAKE_WORKERS) n = MAX_BAKE_WORKERS;
@@ -1124,6 +1122,10 @@ fn bakeToFiles(io: std.Io, zip: ?*const zipsrc.Archive, in_paths: []const []cons
         bakeFileWorker(&ctx);
         for (threads[0..spawned]) |t| t.join();
     }
+    // A producer can leave out the CRC of a file. But a chart with no check looks
+    // like one that passed it, so the bake says how many there are.
+    const unchecked = ctx.unchecked.load(.monotonic);
+    if (unchecked > 0) note("CRC NOT CHECKED: the catalogue gives no CRC for {d} of {d} charts, or for an update of them\n", .{ unchecked, in_paths.len });
     var count: usize = 0;
     for (ok) |o| {
         if (o) count += 1;
@@ -1219,28 +1221,26 @@ fn freeCrcMap(m: *source.Crcs) void {
     m.deinit(gpa);
 }
 
-/// The number of the charts that a bake cannot check, while the catalogue has CRCs for
-/// other files. 0 when no catalogue gives a CRC: then there is nothing to check.
-fn countWithoutCrc(in_paths: []const []const u8, crcs: *const source.Crcs) usize {
-    if (crcs.count() == 0) return 0;
-    var n: usize = 0;
-    for (in_paths) |p| n += @intFromBool(!crcs.contains(p));
-    return n;
-}
-
 /// True when the cell at `path` and each of its updates match the CRC the
 /// catalogue gives. A file the catalogue gives no CRC for passes, the case
-/// S-57 lets a producer leave out.
+/// S-57 lets a producer leave out, and adds one to `unchecked` for its chart.
 ///
 /// A damaged update fails the whole cell rather than truncating its chain: the
 /// bake writes one archive per cell, and an archive built to an earlier update
 /// than the set names cannot be told apart from a complete one afterwards. The
 /// serve path keeps the cell and stops the chain instead, because a mariner
 /// underway needs the chart already in hand.
-fn catalogVerified(io: std.Io, path: []const u8, crcs: *const source.Crcs) bool {
+fn catalogVerified(io: std.Io, path: []const u8, crcs: *const source.Crcs, unchecked: *std.atomic.Value(usize)) bool {
+    var missing = false;
+    defer if (missing) {
+        _ = unchecked.fetchAdd(1, .monotonic);
+    };
     const check = struct {
-        fn one(io_: std.Io, p: []const u8, m: *const source.Crcs) bool {
-            const want = m.get(p) orelse return true;
+        fn one(io_: std.Io, p: []const u8, m: *const source.Crcs, none: *bool) bool {
+            const want = m.get(p) orelse {
+                none.* = true;
+                return true;
+            };
             const bytes = std.Io.Dir.cwd().readFileAlloc(io_, p, gpa, .limited(MAX_CELL_BYTES)) catch {
                 note("CHART LOST {s}: did not read\n", .{p});
                 return false;
@@ -1255,12 +1255,12 @@ fn catalogVerified(io: std.Io, path: []const u8, crcs: *const source.Crcs) bool 
         }
     }.one;
 
-    if (!check(io, path, crcs)) return false;
+    if (!check(io, path, crcs, &missing)) return false;
     if (!std.mem.endsWith(u8, path, ".000")) return true;
     var arena: std.heap.ArenaAllocator = .init(gpa);
     defer arena.deinit();
     const updates = source.updateFiles(io, arena.allocator(), std.Io.Dir.cwd(), path) catch return true;
-    for (updates) |u| if (!check(io, u.path, crcs)) return false;
+    for (updates) |u| if (!check(io, u.path, crcs, &missing)) return false;
     return true;
 }
 
@@ -5704,12 +5704,35 @@ test "a damaged chart fails the CRC with each kind of slash in its path" {
     for ([_][]const u8{ "C:\\charts\\GB\\X\\1\\0\\X.000", "C:/charts/GB/X/1/0/X.000", "C:\\charts/GB\\X/1/0\\X.000" }) |path| {
         try std.testing.expectEqual(@as(?u32, 1), crcs.get(path));
         // It is not there to read, so only a chart with no CRC would pass.
-        try std.testing.expect(!catalogVerified(io, path, &crcs));
+        var unchecked: std.atomic.Value(usize) = .init(0);
+        try std.testing.expect(!catalogVerified(io, path, &crcs, &unchecked));
+        try std.testing.expectEqual(@as(usize, 0), unchecked.raw);
     }
     try std.testing.expectEqual(@as(?u32, null), crcs.get("C:/charts/GB/X/1/00/X.000"));
     try std.testing.expectEqual(@as(?u32, null), crcs.get("C:/charts/GB/X1/0/X.000"));
+}
 
-    const paths = [_][]const u8{ "C:\\charts\\GB\\X\\1\\0\\X.000", "C:\\charts\\Y.000" };
-    try std.testing.expectEqual(@as(usize, 1), countWithoutCrc(&paths, &crcs));
-    try std.testing.expectEqual(@as(usize, 0), countWithoutCrc(&paths, &.empty));
+test "a chart counts as unchecked when the catalogue lacks its CRC or the one of an update" {
+    const io = std.Io.Threaded.global_single_threaded.io();
+    const tc = @import("s101").testchart;
+    const gta = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tc.write(io, tmp.dir, &.{ .{ .name = "X.000", .data = "a base" }, .{ .name = "X.001", .data = "an update" } });
+    const base = try std.fs.path.join(gta, &.{ ".zig-cache", "tmp", &tmp.sub_path, "X.000" });
+    defer gta.free(base);
+    const update = try std.fs.path.join(gta, &.{ ".zig-cache", "tmp", &tmp.sub_path, "X.001" });
+    defer gta.free(update);
+    var crcs: source.Crcs = .empty;
+    defer crcs.deinit(gta);
+    var unchecked: std.atomic.Value(usize) = .init(0);
+    // Both lack it, and that is one chart.
+    try std.testing.expect(catalogVerified(io, base, &crcs, &unchecked));
+    try std.testing.expectEqual(@as(usize, 1), unchecked.raw);
+    try crcs.put(gta, base, std.hash.Crc32.hash("a base"));
+    try std.testing.expect(catalogVerified(io, base, &crcs, &unchecked));
+    try std.testing.expectEqual(@as(usize, 2), unchecked.raw);
+    try crcs.put(gta, update, std.hash.Crc32.hash("an update"));
+    try std.testing.expect(catalogVerified(io, base, &crcs, &unchecked));
+    try std.testing.expectEqual(@as(usize, 2), unchecked.raw);
 }

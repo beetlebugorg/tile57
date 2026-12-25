@@ -122,6 +122,8 @@ pub const Crcs = std.HashMapUnmanaged([]const u8, u32, struct {
 /// The number of an update from its file name: the three digits of its
 /// extension. Null for another name.
 pub fn fileNumber(name: []const u8) ?u32 {
+    // The catalogue of an exchange set ends in .031 and is no update.
+    if (std.ascii.eqlIgnoreCase(std.fs.path.basename(name), "CATALOG.031")) return null;
     if (name.len < 4 or name[name.len - 4] != '.') return null;
     for (name[name.len - 3 ..]) |c| if (!std.ascii.isDigit(c)) return null;
     return std.fmt.parseInt(u32, name[name.len - 3 ..], 10) catch null;

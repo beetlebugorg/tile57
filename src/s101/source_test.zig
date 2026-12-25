@@ -291,7 +291,7 @@ test "an update with no base of its chart in its folders has a name" {
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
     const got = try source.withoutBase(arena.allocator(), &.{
-        "A/A.000", "A/A.001", "A/B.001", "A.001", "C/1/0/C.000", "C/1/1/C.001", "C/2/1/C.001", "C/C.002", "0/D.000", "1/D.001",
+        "A/A.000", "A/A.001", "A/B.001", "A.001", "C/1/0/C.000", "C/1/1/C.001", "C/2/1/C.001", "C/C.002", "0/D.000", "1/D.001", "E/CATALOG.031",
     });
     const want = [_][]const u8{ "A/B.001", "A.001", "C/2/1/C.001", "C/C.002" };
     try testing.expectEqual(want.len, got.len);
