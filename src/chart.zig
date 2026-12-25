@@ -1230,8 +1230,8 @@ pub fn bakeTree(io: std.Io, in_dir: []const u8, out_dir: []const u8, rules_dir: 
             continue;
         }
         const st = dir.statFile(io, path, .{}) catch continue;
-        const slot = try newest_update.getOrPutValue(a, path[0 .. path.len - ".000".len], st.mtime.nanoseconds);
-        slot.value_ptr.* = @max(slot.value_ptr.*, st.mtime.nanoseconds);
+        const slot = try newest_update.getOrPutValue(a, path[0 .. path.len - ".000".len], arrivedNs(st));
+        slot.value_ptr.* = @max(slot.value_ptr.*, arrivedNs(st));
     }
     for (cells.items) |cell| {
         const in_path = std.fs.path.join(a, &.{ in_dir, cell }) catch continue;
@@ -1243,7 +1243,7 @@ pub fn bakeTree(io: std.Io, in_dir: []const u8, out_dir: []const u8, rules_dir: 
         // its whole input — the .000 AND each of its updates — so re-baking a provider (adding a
         // district, or dropping in a new update) only re-bakes what actually changed.
         if (fileModNs(io, out_path)) |out_ns| {
-            if (fileModNs(io, in_path)) |in_ns| {
+            if (inputNs(io, in_path)) |in_ns| {
                 if (out_ns >= @max(in_ns, newest_update.get(rel_noext) orelse in_ns)) continue;
             }
         }
@@ -1322,7 +1322,7 @@ pub fn bakeZip(io: std.Io, zip_path: []const u8, out_dir: []const u8, rules_dir:
         // goes, the mariner stops it to sail — and without this every resume
         // starts from the first cell again and never finishes.
         if (fileModNs(io, out_path)) |out_ns| {
-            if (fileModNs(io, zip_path)) |zip_ns| {
+            if (inputNs(io, zip_path)) |zip_ns| {
                 if (out_ns >= zip_ns) continue;
             }
         }
@@ -1430,6 +1430,18 @@ fn fileModNs(io: std.Io, path: []const u8) ?i96 {
     // of the import spent deciding what was already done.
     const st = std.Io.Dir.cwd().statFile(io, path, .{}) catch return null;
     return st.mtime.nanoseconds;
+}
+
+/// When a source file changed or came onto this disk, or null as `fileModNs`.
+fn inputNs(io: std.Io, path: []const u8) ?i96 {
+    return arrivedNs(std.Io.Dir.cwd().statFile(io, path, .{}) catch return null);
+}
+
+/// The later one of the two times of a file. An unzip gives an update the time at
+/// which its producer packed it, and that can be before the last bake. The system
+/// alone sets `ctime`, so it says when the file came here.
+fn arrivedNs(st: std.Io.File.Stat) i96 {
+    return @max(st.mtime.nanoseconds, st.ctime.nanoseconds);
 }
 
 // Build the embedded-catalogue symbol + area-fill store for a view render (in `a`;

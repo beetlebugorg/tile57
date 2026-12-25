@@ -392,7 +392,7 @@ command tile57_bake_tree {
     description {
         The call finds each `*.000` file below IN_DIR. It bakes `IN_DIR/d1/US4CT1AA.000` to `OUT_DIR/d1/US4CT1AA.pmtiles`, and writes a file `US4CT1AA.pmtiles.sha` with a hash of the content. It makes the folders below OUT_DIR. It writes and frees each archive in turn, so the memory grows with WORKERS and not with the count of charts.
 
-        The bake is incremental. The call skips a chart when its archive is as new as the `.000` file and each update file of the chart. A second run over a tree with no change bakes nothing and gives `TILE57_OK`.
+        The bake is incremental. The call skips a chart when its archive is as new as the `.000` file and each update file of the chart. For a source file, both the time of the file and the time at which it came onto the disk count, so an update with an old file time is not skipped. A second run over a tree with no change bakes nothing and gives `TILE57_OK`.
 
         The progress callback `bool (*)(void *ctx, uint32_t done, uint32_t total)` runs after each chart, from the worker threads, so it must be thread-safe. It gives false to stop the bake. The charts in progress then finish, and no new chart starts. A stopped bake gives `TILE57_OK`. Each archive that it wrote is complete, so a later run continues the work.
     }

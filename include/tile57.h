@@ -341,7 +341,8 @@ typedef bool (*tile57_bake_progress)(void *ctx, uint32_t done, uint32_t total);
  * content-hash sidecar; output subdirs are created as needed. The engine
  * writes and frees each archive as it goes, so the host never holds N archives
  * in memory (peak ~ workers). INCREMENTAL: a chart whose mirrored archive is
- * already at least as new as its whole input (.000 + update chain) is skipped,
+ * already at least as new as its whole input (.000 + update chain), by the time of each
+ * file and by the time at which it came onto this disk, is skipped,
  * so a re-run over an unchanged tree bakes nothing — *out_baked (NULL to
  * ignore) counts the charts baked THIS run, and 0 over a warm cache is success,
  * not failure. `in_dir` is the source ENC data; `out_dir` is the caller's OWN
