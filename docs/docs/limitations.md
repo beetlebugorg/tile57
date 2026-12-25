@@ -24,6 +24,19 @@ In each output, ground with no depth area has the color for no data (`NODTA`). I
 - **A danger of an S-101 chart with no depth and no water level counts as a danger.** The rules of the release 2.1.0 find no depth for a wreck with neither (`WRECKS05`). It then has no isolated danger symbol, and it is outside the category Base. S-101 DCEG 30.1 does not permit such a chart. tile57 gives the wreck the careful depth that it gives a wreck of an S-57 chart. An obstruction, a rock, or a wreck that shows above the water and has no depth also gets one, so it stays in the category Base.
 - **The labels are readable by default.** The S-101 rules put `by` or `bn` before the name of a buoy or a beacon, and write the seabed as an abbreviation (`S`). tile57 shows the name alone and the seabed in words (`sand`). The setting `official_text` (`--official-text`) shows the text of the rules.
 
+- **The safety contour is 10 m by default.** S-52 (3.2.2) says 30 m for a mariner who sets none. A program for ships asks its user, or sets 30 m.
+
+## What your program must show
+
+tile57 draws the chart. An ECDIS shows more than that, and tile57 has no part for it. A program for navigation does these itself:
+
+- **The overscale number,** such as "X1.3", when the display is larger than the compilation scale of the chart (S-52 PresLib 10.1.10.1).
+- **A word that a chart of larger scale is there,** when the view comes near to one (10.1.10.3).
+- **A word that the thick line is not at the safety contour of the mariner.** When the chart has no contour of that depth, the next deeper one shows (S-52 3.2.2), and tile57 does not say so.
+- **The alarms.** tile57 does not know where the ship is. It gives no alarm for the safety contour, a danger, or an area with rules.
+- **The bar for the scale and the arrow to the north** (10.5.1, 10.5.4).
+- **A message for a cancelled chart,** when the program draws from the tiles or with the surface or GPU calls. See [Updates](#updates).
+
 ## The scope of this page
 
 A run with no rule error is not a full S-52 display. This page lists the parts that are not complete. The list comes from the code of the engine.
@@ -57,9 +70,9 @@ The portrayal rules are S-101 rules. An S-57 chart goes through a converter (`sr
 - **Some keys of the portrayal instructions have no effect.** The translator of the instructions (`src/s101/instructions.zig`) reads the keys that the catalogue uses: point, line, and text instructions, color fills, area fills, viewing groups, and the constructions `AugmentedRay`, `ArcByRadius`, and `AugmentedPoint`. The light sector legs and arcs use these constructions. The translator skips these keys:
   - `AugmentedPath`: the figures of a group draw one by one, not as one path.
   - `AlertReference`: alert metadata of an ECDIS, with no visual effect.
-  - `Hover`, `LinePlacement`, and `TextVerticalOffset`.
+  - `Hover` and `TextVerticalOffset`.
+  - `LinePlacement`: a symbol or a text on a line is always at the middle of the line, as almost each rule asks.
   - The standalone forms of `ScaleMinimum`, `ScaleMaximum`, and `Dash`. The translator reads only a `ScaleMinimum` with no limit, which the rules give to a danger in safe water.
-- **The bake has no full-length sector lines.** Sector legs draw at their fixed S-52 display length. The engine does not write the variant of the mariner that draws each leg to the nominal range of the light. The setting `show_full_sector_lines` has no data to act on.
 - **A sector figure has its size at whole zooms only.** The rings, arcs, and short legs of a light are lines in the tiles, and a tile has them at the size for its own zoom. A map stretches the tile between two zooms, so a ring of 26 mm grows up to 52 mm just before the next zoom. The renderers of tile57 show a tile at 256 px, and a figure has half its size there at a whole zoom.
 - **A sector figure can stop at the edge of a tile outside its chart.** The compositor keeps the sector legs and arcs of a light whole across the borders of ownership. They are decorations of fixed size at the light, and the face clip does not cut them. In a tile where the chart of the light owns no ground, the compositor does not read that chart. A figure near the edge of the ground of its chart (about one tile) can stop at the edge of that tile. A leg with a length on the ground can reach further.
 - **Some branches of the rules never run.** tile57 runs the rules of the release 2.1.0 with no change, so these faults of the release show:
@@ -74,6 +87,8 @@ The portrayal rules are S-101 rules. An S-57 chart goes through a converter (`sr
 - **The embedded font has Latin, Greek, and Cyrillic.** A label in another script draws with the bundled Noto Sans, which has no glyphs for it, so the label shows boxes. Set `TILE57_FONT_FALLBACK` to the path of a TrueType file or collection that has the script. The pixel outputs then draw each codepoint that the bundled face does not have from the fallback face. The PDF and vector outputs embed one face for each label, so a label with two scripts still draws the fallback glyphs from the bundled face. A host that gives its own face through the surface callbacks does not have this gap.
 - **The overscale pattern can show with one scale on the display.** The pattern `OVERSC01` belongs to a display with charts of two scales ([Architecture](architecture.md)). A tile cannot know which other tiles are on the display, so it has the pattern when a finer chart is within 24 tiles. When that chart is just outside of the display, the pattern shows too.
 - **A part of a chart with a coarser scale of its own (`M_CSCL`) has no overscale pattern.** S-52 clause 10.1.10 asks to take this scale into account. tile57 draws the limit of the part, but it uses the scale of the whole chart for the pattern. For S-101 charts it does not draw the limit either.
+- **Soundings with no SCAMIN go away when the view is far out.** A chart whose producer gave its soundings no SCAMIN shows them down to half its compilation scale. A chart of 1:12,000 has none at 1:30,000. S-52 PresLib 10.4.2 hides an object only by its SCAMIN. `ignore_scamin` does not bring them back ([#110](https://github.com/beetlebugorg/tile57/issues/110)).
+- **Two lines on one edge both draw.** Where the edges of two objects are the same line of the chart, S-52 PresLib 10.3.4.1 draws only the line of the higher priority. In tile57 the weaker line can lie on the stronger one ([#113](https://github.com/beetlebugorg/tile57/issues/113)).
 - **With `ignore_scamin`, only the dangers show at each scale.** The bake writes wrecks, rocks, and obstructions into the tiles of each zoom. Each other object, such as a buoy or a sounding, is in the tiles of the band of its chart, and below them to at most twice its SCAMIN. On the sample chart, `Lake Ogleton Buoy 7` has `SCAMIN = 29999` and ends at about 1:56,000. S-52 PresLib 10.4.2 asks for all objects.
 - **SCAMIN gates go to whole zooms outside bucket mode.** With a SCAMIN manifest, the style makes one layer for each value, with the exact fractional zoom. The zoom filter with no manifest and the filter gate mode also use the value of each feature. MapLibre evaluates filters at whole zoom steps, so a feature shows or hides at a whole zoom, not at its exact 1:N scale.
 

@@ -1,0 +1,2 @@
+<!-- area: Docs -->
+- **The guide says which dangers a view can hide, and what your program must show itself.** "Portrayal" tells that the thick line can be deeper than the safety contour that you set, and that the default is 10 m and not the 30 m of S-52. "Known limitations" has a list of what an ECDIS shows and tile57 does not, such as the number for overscale and each alarm. It no longer says that full-length sector lines are missing: they work.

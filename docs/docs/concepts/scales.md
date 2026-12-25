@@ -4,7 +4,7 @@ A paper chart has one scale. A digital chart has a compilation scale, and a disp
 
 ## The compilation scale
 
-Each chart has a compilation scale: the field `CSCL` of S-57, the denominator N of 1:N. The sample chart `US5MD1MC` has a scale of 1:12,000. The producer compiled its data for a display at that scale.
+Each chart has a compilation scale: the field `CSCL` of S-57, the denominator N of 1:N. The sample chart `US5MD1MC` has a scale of 1:12,000. The producer compiled its data for a display at that scale. A larger display does not make the data more exact: an error of 1 mm at 1:12,000 is 12 m on the ground, and it is 2 mm wide on a display at 1:6,000.
 
 ## Zoom levels
 
@@ -32,18 +32,29 @@ The sample chart is in the harbor band, with the zooms 13 to 16. Its archive als
 ```console
 $ tile57 inspect out/US5MD1MC/US5MD1MC.pmtiles
 out/US5MD1MC/US5MD1MC.pmtiles
-  zoom 0..16  addressed=420 entries=413 contents=406  tile_comp=gzip internal=none
+  zoom 0..16  ...  tile_comp=gzip internal=none
 ```
 
 ## Overzoom and overscale
 
-A client can zoom in past the last zoom of a bake. A vector tile scales with no loss, so the client magnifies the last level. Where no finer chart has data, the bake adds one zoom past the band of a chart, up to zoom 15 (`FILLUP_DZ` and `FILLUP_CEIL` in `src/tiles/band.zig`). This fills the gap between a coarse chart and the next finer chart.
+A client can zoom in past the last zoom of a bake. The lines stay sharp, so the client magnifies the last level. Sharp is not exact: the chart has no more detail there. Where no finer chart has data, the bake adds one zoom past the band of a chart, up to zoom 15 (`FILLUP_DZ` and `FILLUP_CEIL` in `src/tiles/band.zig`). This fills the gap between a coarse chart and the next finer chart.
 
-A display at a larger scale than the compilation scale of a chart is overscale. S-52 clause 10.1.10 asks for an indication. The bake writes the coverage of each chart as an `OVERSC01` pattern of vertical lines, with the field `oscl`. The style shows it when the display is finer than 1:`oscl`. The mariner setting `show_overscale` turns it on and off.
+A display at a larger scale than the compilation scale of a chart is overscale. S-52 clause 10.1.10 asks for two things, and they are not the same:
+
+| When | What must show | Who draws it |
+|---|---|---|
+| The display is larger than the compilation scale, by any amount. | A number, such as "X1.3": the compilation scale N divided by the N of the display. | Your program |
+| Two charts of different scales are on the display, and the coarser one shows at two times its compilation scale or more. | The pattern `OVERSC01` of vertical lines on the coarser chart. | tile57 |
+
+The compositor adds the pattern, as a bake sees one chart alone. Its field `oscl` is half of N, and the pattern shows from 1:`oscl` on. A chart that is alone on the display has no pattern. The mariner setting `show_overscale` turns it on and off. [Architecture](../architecture.md#overscale-indication-oscl) has the details.
+
+## The line where the purpose changes
+
+A thin gray line shows where the ground of a chart for one purpose ends and that of another begins, for example from an approach to a harbor (S-52 clause 10.1.9.1). On the two sides of it, a depth or a buoy comes from charts of different detail. The same line goes around a part of a chart with a compilation scale of its own. It has the viewing group 21030, together with the pattern. [Architecture](../architecture.md#the-line-between-two-charts) tells when it shows.
 
 ## SCAMIN
 
-A feature can have the S-57 attribute SCAMIN: the smallest display scale for the feature. The tiles keep it in the field `scamin`. The renderers and the style hide the feature when the display is coarser than 1:`scamin`. The scale of the display is the one at the latitude of the view (S-52 PresLib 10.4.2): the same zoom shows an object at a finer scale in the north than at the equator. On the sample chart, the buoy `Lake Ogleton Buoy 7` has `SCAMIN = 29999`: it shows at 1:29,999 and finer.
+A feature can have the S-57 attribute SCAMIN: the smallest display scale for the feature. The tiles keep it in the field `scamin`. The renderers and the style hide the feature when the display is coarser than 1:`scamin`. **So a view that is far out can miss dangers.** Zoom in along the whole route to see them. The scale of the display is the one at the latitude of the view (S-52 PresLib 10.4.2): the same zoom shows an object at a finer scale in the north than at the equator. On the sample chart, the buoy `Lake Ogleton Buoy 7` has `SCAMIN = 29999`: it shows at 1:29,999 and finer.
 
 `tile57_chart_scamin` gives the SCAMIN values of an archive. `tile57_style_build` uses them to make one style layer for each value. The mariner setting `ignore_scamin` shows each feature that the tiles have. The tiles of the zooms below the band of a chart have only the dangers of the features that SCAMIN hides there ([Known limitations](../limitations.md#gaps-of-the-display-and-the-style)).
 

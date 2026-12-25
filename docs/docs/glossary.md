@@ -6,7 +6,7 @@ This page gives the meaning of each term that these docs use. A term in *italics
 
 **Bake**: The step that reads a source *chart*, runs the *portrayal*, and writes an *archive*. `tile57 bake` and `tile57_bake_tree` bake. [The bake and the compositor](concepts/bake.md).
 
-**Band**: A navigational purpose of a chart from its *compilation scale*: berthing, harbor, approach, coastal, general, or overview. Each band has a range of *zoom levels*. [Scales and zoom levels](concepts/scales.md).
+**Band**: One of six groups of charts by their *compilation scale*: berthing, harbor, approach, coastal, general, or overview. The names are those of the navigational purposes of ENCs, but the producer decides the purpose, and it can be another one. Each band has a range of *zoom levels*. [Scales and zoom levels](concepts/scales.md).
 
 **BSB/KAP**: The file format of the raster navigational charts (RNC) of NOAA. A `.KAP` file is one sheet. [Raster charts](raster-charts.md).
 
@@ -34,13 +34,15 @@ This page gives the meaning of each term that these docs use. A term in *italics
 
 **Feature**: One object of a chart, with an object class (such as `BOYLAT`), a geometry (point, line, or area), and attributes.
 
+**Isolated danger**: A wreck, a rock, or an obstruction that is not deeper than the *safety contour*, in water that is safe. It has the symbol `ISODGR01` and the *display category* Base, and it shows at each scale.
+
 **Mariner settings**: The display settings of the user of a chart: the *palette*, the depths of the contours, the *display categories*, and others. The C type is `tile57_mariner`. [Portrayal and display settings](concepts/portrayal.md).
 
 **MLT**: MapLibre Tile, the default encoding of the vector *tiles* of a bake. MapLibre GL JS 5.12 and later decodes it.
 
 **MVT**: Mapbox Vector Tile, the other encoding of vector tiles. `tile57_info.tile_type` tells the encoding of an archive.
 
-**Overscale**: A display at a larger scale than the *compilation scale* of a chart. S-52 asks for an indication. The engine draws the pattern `OVERSC01`.
+**Overscale**: A display at a larger scale than the *compilation scale* of a chart. S-52 asks for a number on the display, which the program around tile57 shows. Beside a finer chart and from two times on, the engine draws the pattern `OVERSC01`.
 
 **Ownership partition**: For each *band*, the division of the ground into parts, with one chart for each part. It is the file `partition.tpart` beside the *archives*.
 
@@ -52,7 +54,9 @@ This page gives the meaning of each term that these docs use. A term in *italics
 
 **Portrayal**: The step that decides how to draw each *feature*: its symbol, its color, its line style, its text, and its priority. tile57 runs the rules of the S-101 Portrayal Catalogue for it.
 
-**Safety contour**: The depth contour that the mariner sets as the limit of safe water. The display draws it as a thick line, and colors the water on each side.
+**Safety contour**: The depth that the mariner sets as the limit of safe water. The display draws the contour of that depth as a thick line, and colors the water on each side. When the chart has no such contour, the next deeper one counts.
+
+**Safety depth**: The depth that the mariner sets for the soundings. A sounding of this depth or less is bold.
 
 **SCAMIN**: The S-57 attribute that gives the smallest display scale for a feature. At a coarser scale, the feature does not show.
 
@@ -62,7 +66,11 @@ This page gives the meaning of each term that these docs use. A term in *italics
 
 **S-65**: The IHO guidance for the conversion of S-57 ENC data to S-101.
 
+**S-98**: The IHO specification of how an ECDIS shows charts and other data of S-100 together. For S-101 charts it takes the place of S-52.
+
 **S-101**: The ENC product specification of the S-100 framework of the IHO. Its Portrayal Catalogue has the rules that tile57 runs.
+
+**Sounding**: A depth that somebody measured at one point. The number on the chart is for low water, or for the datum that the chart names.
 
 **Tile**: One square of a web map at a *zoom level* Z, with the address Z/X/Y. A tile of tile57 has vector data in *MLT* or *MVT*, or a picture for a raster chart.
 
