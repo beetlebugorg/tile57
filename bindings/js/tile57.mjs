@@ -98,6 +98,16 @@ export class Tile57 {
 
 
   static SCHEMES = ["day", "dusk", "night"];
+  /** True for "", "today", and a day of the calendar as YYYYMMDD. */
+  static isViewingDate(text) {
+    if (text === "" || text === "today") return true;
+    const part = typeof text === "string" && /^(\d{4})(\d\d)(\d\d)$/.exec(text);
+    if (!part) return false;
+    const day = new Date(0);
+    day.setUTCFullYear(part[1], part[2] - 1, part[3]);
+    return day.getUTCMonth() === part[2] - 1 && day.getUTCDate() === Number(part[3]);
+  }
+
   /** The settings that a chart takes, and the values of each one. */
   static MARINER = {
     scheme: Tile57.SCHEMES,
@@ -107,7 +117,7 @@ export class Tile57 {
     showIsolatedDangersShallow: "boolean", boundaryStyle: ["symbolized", "plain"],
     simplifiedPoints: "boolean", showFullSectorLines: "boolean", textNames: "boolean",
     showLightDescriptions: "boolean", textOther: "boolean", dateDependent: "boolean",
-    highlightDateDependent: "boolean", dateView: "string", officialText: "boolean",
+    highlightDateDependent: "boolean", dateView: Tile57.isViewingDate, officialText: "boolean",
     showOverscale: "boolean", soundings: ["auto", "on", "off"], shallowPattern: "boolean",
   };
 
@@ -119,9 +129,9 @@ export class Tile57 {
       if (value === undefined) continue;
       const rule = Object.hasOwn(Tile57.MARINER, name) ? Tile57.MARINER[name] : null;
       if (!rule) throw new Error(`no setting "${name}": the settings are ${Object.keys(Tile57.MARINER).join(", ")}`);
-      const good = Array.isArray(rule) ? rule.includes(value) : rule === "number" ? Number.isFinite(value) : typeof value === rule;
+      const good = Array.isArray(rule) ? rule.includes(value) : typeof rule === "function" ? rule(value) : rule === "number" ? Number.isFinite(value) : typeof value === rule;
       const said = typeof value === "string" ? `"${value}"` : String(value);
-      if (!good) throw new Error(`bad ${name} ${said}: must be ${Array.isArray(rule) ? rule.join(", ") : `a ${rule}`}`);
+      if (!good) throw new Error(`bad ${name} ${said}: must be ${Array.isArray(rule) ? rule.join(", ") : typeof rule === "function" ? "a day of the calendar as YYYYMMDD, today, or empty" : `a ${rule}`}`);
     }
   }
 
@@ -209,7 +219,7 @@ export class Tile57 {
     if (has("highlightDateDependent")) m[p + 66] = s.highlightDateDependent ? 1 : 0;
     if (has("dateView")) {
       m.fill(0, p + 67, p + 76);
-      const v = s.dateView.slice(0, 8);
+      const v = s.dateView;
       for (let i = 0; i < v.length; i++) m[p + 67 + i] = v.charCodeAt(i);
     }
     if (has("showOverscale")) m[p + 97] = s.showOverscale ? 1 : 0;

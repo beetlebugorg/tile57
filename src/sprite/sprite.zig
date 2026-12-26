@@ -11,16 +11,24 @@
 //! encoder, so not byte-identical); cell sizes, pivots, and packing match.
 
 const std = @import("std");
+const heap = @import("heap");
 
 extern fn tg_svg_rasterize(svg: [*:0]u8, scale: f32, out_w: *c_int, out_h: *c_int) ?[*]u8;
 extern fn tg_png_encode(rgba: [*]const u8, w: c_int, h: c_int, out_len: *c_int) ?[*]u8;
 extern fn tg_svg_free(p: ?*anyopaque) void;
+extern fn tg_svg_no_memory() c_uint;
+
+/// Counts what the C code could not get since `before`: it leaves a shape out then.
+fn noteC(before: c_uint) void {
+    if (tg_svg_no_memory() != before) heap.fail();
+}
 
 /// SDF glyph atlas for GPU text (stb_truetype), a sibling baked asset.
 pub const glyph = @import("glyph.zig");
 pub const glyphpbf = @import("glyphpbf.zig");
 test {
     _ = glyph;
+    _ = glyphpbf;
 }
 
 /// device px per 0.01-mm symbol unit (matches the Go oracle's raster.go pxPerUnit).
@@ -342,6 +350,8 @@ fn renderSymAt(ar: std.mem.Allocator, svg: []const u8, css: *std.StringHashMap([
     const flat = flatten(ar, svg, css) catch return null;
     var w: c_int = 0;
     var h: c_int = 0;
+    const before = tg_svg_no_memory();
+    defer noteC(before);
     const px = tg_svg_rasterize(flat.svg.ptr, @floatCast(ppm), &w, &h) orelse return null;
     defer tg_svg_free(px);
     const uw: u32 = @intCast(@max(w, 0));
@@ -1058,6 +1068,8 @@ fn streamColor(s: []const f32) render.canvas.Color {
 pub fn parseSymbol(a: std.mem.Allocator, svg: []const u8, css: *std.StringHashMap([]const u8)) ?render.symbols.Symbol {
     const flat = flatten(a, svg, css) catch return null;
     var n: c_int = 0;
+    const before = tg_svg_no_memory();
+    defer noteC(before);
     const buf = tg_svg_parse_paths(flat.svg.ptr, &n) orelse return null;
     defer tg_svg_free(buf);
     const stream = buf[0..@intCast(n)];
@@ -1151,12 +1163,16 @@ pub const CatalogStore = struct {
             self.cache.put(key, null) catch {};
             return null;
         };
-        const parsed = parseSymbol(a, svg, &self.css) orelse {
+        const memory = heap.Watch.start();
+        const parsed = parseSymbol(a, svg, &self.css);
+        // Not in the cache: the next picture reads the symbol again.
+        memory.check() catch return null;
+        const symbol = parsed orelse {
             self.cache.put(key, null) catch {};
             return null;
         };
         const boxed = a.create(render.symbols.Symbol) catch return null;
-        boxed.* = parsed;
+        boxed.* = symbol;
         self.cache.put(key, boxed) catch {};
         return boxed;
     }
@@ -1173,6 +1189,7 @@ pub const CatalogStore = struct {
             return null;
         };
         const af = parseAreaFill(xml);
+        const memory = heap.Watch.start();
         const cell: ?*render.canvas.Pattern = blk: {
             if (af.symbol_ref.len == 0) break :blk null;
             const svg = self.by_name.get(af.symbol_ref) orelse break :blk null;
@@ -1182,6 +1199,7 @@ pub const CatalogStore = struct {
             boxed.* = .{ .w = tile.w, .h = tile.h, .rgba = tile.rgba };
             break :blk boxed;
         };
+        memory.check() catch return null;
         self.pattern_cache.put(key, cell) catch {};
         return cell;
     }

@@ -29,7 +29,7 @@ command tile57_chart_open {
     see {tile57_chart_open_bytes tile57_chart_close tile57_compose_open}
     zig {
         function {tile57.Chart.openBytes}
-        errors tile57.Chart.openBytes {AttrTooDeep BadAsciiDigit BadAsciiInt BadFeatureRecord BadLeader BadRecordLength EndOfRecords FieldOutOfBounds InvalidArchive MissingField MissingFieldTerminator ModifyMissingFeature ModifyMissingSpatial NoFeatures NotADDR NotS101 OutOfMemory ShortLeader TooManyAttributes UnknownRUIN UpdateAsBase}
+        errors tile57.Chart.openBytes {AttrTooDeep BadAsciiDigit BadAsciiInt BadFeatureRecord BadLeader BadRecordLength EndOfRecords FieldOutOfBounds InvalidArchive MissingField MissingFieldTerminator ModifyMissingFeature ModifyMissingSpatial NoFeatures NotADDR NotS101 OutOfMemory ShortLeader SourceChart TooManyAttributes UnknownRUIN UpdateAsBase}
         synopsis {pub fn Chart.openBytes(bytes: []const u8, fmt: Format, rules_dir: ?[]const u8) !*Chart}
         description {`Chart.openFile` opens an archive from a path with mmap ([`tile57_chart_report`](#tile57_chart_report)). To open one from bytes, give them to `Chart.openBytes` with the format `.pmtiles`. The call copies the bytes. To serve many archives from files with mmap, use `tile57.compose.ComposeSource.openFiles` ([`tile57_compose_tree`](../tile57_compose_tree/)).}
         code {
@@ -57,7 +57,7 @@ command tile57_chart_open_bytes {
     see {tile57_chart_open tile57_bake_chart_bytes}
     zig {
         function {tile57.Chart.openBytes}
-        errors tile57.Chart.openBytes {AttrTooDeep BadAsciiDigit BadAsciiInt BadFeatureRecord BadLeader BadRecordLength EndOfRecords FieldOutOfBounds InvalidArchive MissingField MissingFieldTerminator ModifyMissingFeature ModifyMissingSpatial NoFeatures NotADDR NotS101 OutOfMemory ShortLeader TooManyAttributes UnknownRUIN UpdateAsBase}
+        errors tile57.Chart.openBytes {AttrTooDeep BadAsciiDigit BadAsciiInt BadFeatureRecord BadLeader BadRecordLength EndOfRecords FieldOutOfBounds InvalidArchive MissingField MissingFieldTerminator ModifyMissingFeature ModifyMissingSpatial NoFeatures NotADDR NotS101 OutOfMemory ShortLeader SourceChart TooManyAttributes UnknownRUIN UpdateAsBase}
         synopsis {pub fn Chart.openBytes(bytes: []const u8, fmt: Format, rules_dir: ?[]const u8) !*Chart}
         description {FMT is `.pmtiles` for an archive, `.s57` for one source chart (S-57 or native S-101), or `.auto`. The call copies the bytes. Bytes have no folder, so a source chart is its base alone: `Chart.openFile` opens one with its updates. A source chart runs the portrayal at the open.}
         code {
@@ -93,7 +93,7 @@ command tile57_chart_report {
     see {tile57_enc_report tile57_chart_get_info}
     zig {
         function {tile57.Chart.openFile tile57.Chart.report}
-        errors tile57.Chart.openFile {AccessDenied AntivirusInterference AttrTooDeep BadAsciiDigit BadAsciiInt BadFeatureRecord BadLeader BadPathName BadRecordLength Canceled ConnectionResetByPeer DeviceBusy EndOfRecords FieldOutOfBounds FileBusy FileLocksUnsupported FileNotFound FileTooBig InputOutput InvalidArchive IoFailed IsDir LockViolation MissingField MissingFieldTerminator ModifyMissingFeature ModifyMissingSpatial NameTooLong NetworkNotFound NoDevice NoFeatures NoSpaceLeft NotADDR NotDir NotFound NotOpenForReading NotS101 OutOfMemory PathAlreadyExists PermissionDenied PipeBusy ProcessFdQuotaExceeded ReadFailed ReadOnlyFileSystem ShortLeader SocketUnconnected StreamTooLong SymLinkLoop SystemFdQuotaExceeded SystemResources TooManyAttributes Unexpected UnknownRUIN UpdateAsBase WouldBlock}
+        errors tile57.Chart.openFile {AccessDenied AntivirusInterference AttrTooDeep BadAsciiDigit BadAsciiInt BadFeatureRecord BadLeader BadPathName BadRecordLength Canceled ConnectionResetByPeer DeviceBusy EndOfRecords FieldOutOfBounds FileBusy FileLocksUnsupported FileNotFound FileTooBig InputOutput InvalidArchive IoFailed IsDir LockViolation MissingField MissingFieldTerminator ModifyMissingFeature ModifyMissingSpatial NameTooLong NetworkNotFound NoDevice NoFeatures NoSpaceLeft NotADDR NotDir NotFound NotOpenForReading NotS101 OutOfMemory PathAlreadyExists PermissionDenied PipeBusy ProcessFdQuotaExceeded ReadFailed ReadOnlyFileSystem ShortLeader SocketUnconnected SourceChart StreamTooLong SymLinkLoop SystemFdQuotaExceeded SystemResources TooManyAttributes Unexpected UnknownRUIN UpdateAsBase WouldBlock}
         errors tile57.Chart.report {OutOfMemory}
         synopsis {pub fn Chart.openFile(io: std.Io, path: []const u8, rules_dir: ?[]const u8) !*Chart}
         synopsis {pub fn Chart.report(self: *Chart, a: std.mem.Allocator) !SetReport}
@@ -302,7 +302,7 @@ command tile57_chart_water {
     see {tile57_compose_water tile57_chart_query}
     zig {
         function {tile57.Chart.waterAround}
-        errors tile57.Chart.waterAround {BadBufferSize ImageTooLarge InvalidView NoSpaceLeft NoTessellator OutOfMemory TessellationFailed UseBuildInstead WriteFailed}
+        errors tile57.Chart.waterAround {InvalidView}
         synopsis {pub fn Chart.waterAround(self: *Chart, lon: f64, lat: f64, zoom: f64, max_px: f64, bearing: f64, out: []f32) !void}
         description {Fills `out` with the distance that the water goes in each direction.}
         code {
@@ -550,7 +550,7 @@ command tile57_chart_gpu_scene {
     see {tile57_gpu_scene_free tile57_gpu_batch tile57_abi_gpu_layout tile57_compose_gpu_scene}
     zig {
         function {tile57.Chart.renderGpuScene}
-        errors tile57.Chart.renderGpuScene {InvalidView OutOfMemory}
+        errors tile57.Chart.renderGpuScene {BadBufferSize ImageTooLarge InvalidView NoSpaceLeft NoTessellator OutOfMemory TessellationFailed UseBuildInstead WriteFailed}
         synopsis {pub fn Chart.renderGpuScene(self: *Chart, lon: f64, lat: f64, zoom: f64, w: u32, h: u32, palette: render.resolve.PaletteId, settings: *const render.resolve.Settings, pixel_ratio: f64) !*GpuScene}
         description {The call gives the geometry of the view, triangulated and in paint order, in `scene` of a `tile57.GpuScene`: vertices, indices, quads, and ranges. Draw the ranges in order, then call `deinit`.}
         code {

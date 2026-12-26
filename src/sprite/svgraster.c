@@ -13,6 +13,38 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "../cguard.h"
+
+// These libraries do not look if they got memory. cguard.h ends the call then, and each
+// such end counts, so that sprite.zig does not keep a symbol as one that has no drawing.
+static unsigned no_memory;
+unsigned tg_svg_no_memory(void) { return __atomic_load_n(&no_memory, __ATOMIC_RELAXED); }
+
+static _Thread_local tg_guard *now;
+
+static void *zeros(size_t n, size_t of) {
+    if (of && n > SIZE_MAX / of) longjmp(now->out, 1);
+    return memset(tg_take(now, n * of), 0, n * of);
+}
+
+// The bytes of an answer, which outlive the guard.
+static void *answer(size_t n) {
+    void *p = malloc(n);
+    if (!p) longjmp(now->out, 1);
+    return p;
+}
+
+static void *ended(tg_guard *g) {
+    __atomic_fetch_add(&no_memory, 1, __ATOMIC_RELAXED);
+    tg_drop(g);
+    return NULL;
+}
+
+#define malloc(n) tg_take(now, n)
+#define calloc(n, of) zeros(n, of)
+#define realloc(p, n) tg_grow(now, p, n)
+#define free(p) tg_give(p)
+
 #define NANOSVG_IMPLEMENTATION
 #define NANOSVG_ALL_COLOR_KEYWORDS
 #include "nanosvg.h"
@@ -20,6 +52,10 @@
 #include "nanosvgrast.h"
 #define STB_TRUETYPE_IMPLEMENTATION
 #include "stb_truetype.h"
+#undef malloc
+#undef calloc
+#undef realloc
+#undef free
 
 // One glyph's signed-distance field for the SDF text atlas. `font`/`font_len` is
 // the TrueType file; `cp` a codepoint; `em_px` the pixels one em maps to (the
@@ -32,7 +68,7 @@
 // the value change per pixel of distance (inside > onedge). The GPU atlas uses
 // onedge=128, dist_scale=127/pad (a symmetric ±pad field); the MapLibre glyph-PBF
 // emitter uses onedge=191, dist_scale=255/8 (fontnik's radius-8 / cutoff-0.25).
-unsigned char *tg_glyph_sdf(const unsigned char *font, int font_len, int cp,
+static unsigned char *glyph_sdf(const unsigned char *font, int font_len, int cp,
                             float em_px, int pad, int onedge, float dist_scale,
                             int *w, int *h, int *xoff, int *yoff, float *advance) {
     (void)font_len;
@@ -43,9 +79,22 @@ unsigned char *tg_glyph_sdf(const unsigned char *font, int font_len, int cp,
     stbtt_GetCodepointHMetrics(&f, cp, &adv, &lsb);
     *advance = (float)adv * scale;
     *w = 0; *h = 0; *xoff = 0; *yoff = 0;
-    return stbtt_GetCodepointSDF(&f, scale, cp, pad, (unsigned char)onedge, dist_scale, w, h, xoff, yoff);
+    unsigned char *field = stbtt_GetCodepointSDF(&f, scale, cp, pad, (unsigned char)onedge, dist_scale, w, h, xoff, yoff);
+    if (!field) return NULL;
+    size_t n = (size_t)*w * (size_t)*h;
+    return (unsigned char *)memcpy(answer(n), field, n);
 }
-void tg_glyph_free(unsigned char *p) { stbtt_FreeSDF(p, NULL); }
+unsigned char *tg_glyph_sdf(const unsigned char *font, int font_len, int cp,
+                            float em_px, int pad, int onedge, float dist_scale,
+                            int *w, int *h, int *xoff, int *yoff, float *advance) {
+    tg_guard g;
+    tg_begin(now = &g);
+    if (setjmp(g.out)) return (unsigned char *)ended(&g);
+    unsigned char *out = glyph_sdf(font, font_len, cp, em_px, pad, onedge, dist_scale, w, h, xoff, yoff, advance);
+    tg_drop(&g);
+    return out;
+}
+void tg_glyph_free(unsigned char *p) { free(p); }
 
 // Whether the face has a glyph of its own for `cp`. stbtt_FindGlyphIndex
 // answers 0 for a codepoint the cmap does not map, which is .notdef — a real
@@ -90,7 +139,7 @@ static int tg_add(size_t *n, size_t v) {
 // NUL-terminated, writable buffer (nsvgParse mutates it). Returns malloc'd
 // straight-alpha RGBA8 (w*h*4) and sets *out_w/*out_h; NULL on error. Free with
 // tg_svg_free.
-unsigned char *tg_svg_rasterize(char *svg, float scale, int *out_w, int *out_h) {
+static unsigned char *rasterize(char *svg, float scale, int *out_w, int *out_h) {
     *out_w = 0;
     *out_h = 0;
     NSVGimage *img = nsvgParse(svg, "px", 96.0f);
@@ -100,24 +149,25 @@ unsigned char *tg_svg_rasterize(char *svg, float scale, int *out_w, int *out_h) 
      * float to int is undefined. The negated compares also reject NaN. */
     float fw = ceilf(img->width * scale);
     float fh = ceilf(img->height * scale);
-    if (!(fw >= 1.0f && fw <= (float)TG_MAX_DIM) || !(fh >= 1.0f && fh <= (float)TG_MAX_DIM)) {
-        nsvgDelete(img);
-        return NULL;
-    }
+    if (!(fw >= 1.0f && fw <= (float)TG_MAX_DIM) || !(fh >= 1.0f && fh <= (float)TG_MAX_DIM)) return NULL;
     int w = (int)fw;
     int h = (int)fh;
     size_t bytes;
-    if (!tg_image_bytes(w, h, &bytes)) { nsvgDelete(img); return NULL; }
-    unsigned char *dst = (unsigned char *)calloc(bytes, 1);
-    if (!dst) { nsvgDelete(img); return NULL; }
-    NSVGrasterizer *r = nsvgCreateRasterizer();
-    if (!r) { free(dst); nsvgDelete(img); return NULL; }
-    nsvgRasterize(r, img, 0.0f, 0.0f, scale, dst, w, h, w * 4);
-    nsvgDeleteRasterizer(r);
-    nsvgDelete(img);
+    if (!tg_image_bytes(w, h, &bytes)) return NULL;
+    unsigned char *dst = (unsigned char *)zeros(bytes, 1);
+    nsvgRasterize(nsvgCreateRasterizer(), img, 0.0f, 0.0f, scale, dst, w, h, w * 4);
+    dst = (unsigned char *)memcpy(answer(bytes), dst, bytes);
     *out_w = w;
     *out_h = h;
     return dst;
+}
+unsigned char *tg_svg_rasterize(char *svg, float scale, int *out_w, int *out_h) {
+    tg_guard g;
+    tg_begin(now = &g);
+    if (setjmp(g.out)) return (unsigned char *)ended(&g);
+    unsigned char *out = rasterize(svg, scale, out_w, out_h);
+    tg_drop(&g);
+    return out;
 }
 
 // Encode straight-alpha RGBA8 (w*h*4) as a PNG. Returns malloc'd bytes and sets
@@ -149,7 +199,7 @@ unsigned char *tg_png_encode(const unsigned char *rgba, int w, int h, int *out_l
 // user units (mm for the S-101 catalogue). Coordinates are untransformed —
 // nanosvg has already applied the document transforms. Returns a malloc'd f32
 // buffer (count in *out_n); free with tg_svg_free. NULL on parse error.
-float *tg_svg_parse_paths(char *svg, int *out_n) {
+static float *parse_paths(char *svg, int *out_n) {
     NSVGimage *img = nsvgParse(svg, "px", 96.0f);
     if (!img) return NULL;
 
@@ -159,18 +209,14 @@ float *tg_svg_parse_paths(char *svg, int *out_n) {
     size_t n = 1; /* end marker */
     for (NSVGshape *s = img->shapes; s; s = s->next) {
         if (!(s->flags & NSVG_FLAGS_VISIBLE)) continue;
-        if (!tg_add(&n, 12)) { nsvgDelete(img); return NULL; }
+        if (!tg_add(&n, 12)) return NULL;
         for (NSVGpath *p = s->paths; p; p = p->next) {
-            if (p->npts < 0 || (size_t)p->npts > (SIZE_MAX - 3) / 2 || !tg_add(&n, 3 + (size_t)p->npts * 2)) {
-                nsvgDelete(img);
-                return NULL;
-            }
+            if (p->npts < 0 || (size_t)p->npts > (SIZE_MAX - 3) / 2 || !tg_add(&n, 3 + (size_t)p->npts * 2)) return NULL;
         }
     }
     /* The count goes back as an int, and the byte size must fit size_t. */
-    if (n > (size_t)INT_MAX || n > SIZE_MAX / sizeof(float)) { nsvgDelete(img); return NULL; }
-    float *buf = (float *)malloc(n * sizeof(float));
-    if (!buf) { nsvgDelete(img); return NULL; }
+    if (n > (size_t)INT_MAX || n > SIZE_MAX / sizeof(float)) return NULL;
+    float *buf = (float *)answer(n * sizeof(float));
 
     size_t i = 0;
     for (NSVGshape *s = img->shapes; s; s = s->next) {
@@ -200,9 +246,16 @@ float *tg_svg_parse_paths(char *svg, int *out_n) {
         }
     }
     buf[i++] = 0.0f;
-    nsvgDelete(img);
     *out_n = (int)i;
     return buf;
+}
+float *tg_svg_parse_paths(char *svg, int *out_n) {
+    tg_guard g;
+    tg_begin(now = &g);
+    if (setjmp(g.out)) return (float *)ended(&g);
+    float *out = parse_paths(svg, out_n);
+    tg_drop(&g);
+    return out;
 }
 
 void tg_svg_free(void *p) { free(p); }

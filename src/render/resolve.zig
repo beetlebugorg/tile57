@@ -365,7 +365,9 @@ pub fn visible(meta: *const rs.FeatureMeta, symbol_name: ?[]const u8, scale: Sca
     if (!metaObjectVisible(meta.class, meta.vg, m)) return false;
     if (!viewingGroupVisible(meta.vg, m.viewing_groups_off)) return false;
     if (!viewingGroupVisible(meta.vg2, m.viewing_groups_off)) return false;
-    if (meta.vg_over != 0 and viewingGroupVisible(meta.vg_over, m.viewing_groups_off)) return false;
+    if (meta.vg_over != 0 and !(meta.radar_over and m.imageBeneath()) and viewingGroupVisible(meta.vg_over, m.viewing_groups_off)) {
+        if (meta.cat_over == null or categoryVisible(meta.cat_over, "", m)) return false;
+    }
     if (meta.safety) |e| if (!e.shows(m.safety_contour)) return false;
     if (meta.zone) |r| if (!r.shows(m.safety_contour)) return false;
     if (!dateVisible(meta, m)) return false;
@@ -888,6 +890,67 @@ test "a part of a line below another one shows only while the viewing group of t
         for (try mariner.commonChartFilters(a, &m, null, 0)) |f| shows = shows and (try evalFilter(f, &props)).bool;
         try std.testing.expectEqual(row.shows, shows);
     }
+}
+
+test "a part of a line below one of another display category shows while that category is off" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const meta = rs.FeatureMeta{ .class = "FORSTC", .vg = 22220, .display_category = 1, .vg_over = 34010, .cat_over = 2 };
+    var props: std.json.ObjectMap = .empty;
+    try props.put(a, "class", .{ .string = "FORSTC" });
+    try props.put(a, "display_category", .{ .integer = 1 });
+    try props.put(a, "vg", .{ .integer = 22220 });
+    try props.put(a, "vg_over", .{ .integer = 34010 });
+    try props.put(a, "cat_over", .{ .integer = 2 });
+    const Row = struct { other: bool, off: ?[]const i32 = null, shows: bool };
+    for ([_]Row{
+        .{ .other = true, .shows = false },
+        .{ .other = false, .shows = true },
+        .{ .other = true, .off = &.{34010}, .shows = true },
+        .{ .other = false, .off = &.{34010}, .shows = true },
+        .{ .other = false, .off = &.{27010}, .shows = true },
+        .{ .other = true, .off = &.{27010}, .shows = false },
+    }) |row| {
+        errdefer std.debug.print("{any}\n", .{row});
+        const m = Settings{ .date_dependent = false, .display_other = row.other, .viewing_groups_off = row.off };
+        try std.testing.expectEqual(row.shows, visible(&meta, null, .at(15, 0), &m));
+        var shows = true;
+        for (try mariner.commonChartFilters(a, &m, null, 0)) |f| shows = shows and (try evalFilter(f, &props)).bool;
+        try std.testing.expectEqual(row.shows, shows);
+    }
+}
+
+test "a part over the radar below a line under it shows while an image is beneath the chart" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const meta = rs.FeatureMeta{ .class = "FORSTC", .vg = 12200, .display_category = 0, .display_plane = 1, .vg_over = 27060, .cat_over = 1, .radar_over = true };
+    var props: std.json.ObjectMap = .empty;
+    try props.put(a, "class", .{ .string = "FORSTC" });
+    try props.put(a, "display_category", .{ .integer = 0 });
+    try props.put(a, "vg", .{ .integer = 12200 });
+    try props.put(a, "vg_over", .{ .integer = 27060 });
+    try props.put(a, "cat_over", .{ .integer = 1 });
+    try props.put(a, "radar_over", .{ .integer = 1 });
+    const Row = struct { radar: bool = false, image: bool = false, standard: bool = true, shows: bool };
+    for ([_]Row{
+        .{ .shows = false },
+        .{ .radar = true, .shows = true },
+        .{ .image = true, .shows = true },
+        .{ .standard = false, .shows = true },
+    }) |row| {
+        errdefer std.debug.print("{any}\n", .{row});
+        const m = Settings{ .date_dependent = false, .display_standard = row.standard, .display_other = false, .radar_overlay = row.radar, .chart_over_image = row.image };
+        try std.testing.expectEqual(row.shows, visible(&meta, null, .at(15, 0), &m));
+        var shows = true;
+        for (try mariner.commonChartFilters(a, &m, null, 0)) |f| shows = shows and (try evalFilter(f, &props)).bool;
+        try std.testing.expectEqual(row.shows, shows);
+    }
+    // A part below a line of the same side stays hidden with an image too.
+    var same = meta;
+    same.radar_over = false;
+    try std.testing.expect(!visible(&same, null, .at(15, 0), &.{ .date_dependent = false, .radar_overlay = true }));
 }
 
 test "a direction of buoyage shows, and the limits of the meta objects do not" {

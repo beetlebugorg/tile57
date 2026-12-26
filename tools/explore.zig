@@ -822,7 +822,7 @@ pub fn run(io: std.Io, a: std.mem.Allocator, args: []const [:0]const u8) !void {
     }
 
     engine.portray.setQuiet(true);
-    engine.catalogue.warmUp();
+    try engine.catalogue.warmUp();
     const rules = resolveRulesDir(rules_flag);
 
     // --kitty renders from the same re-parsed cell + portrayal streams the text

@@ -93,6 +93,8 @@ Some choices compare a depth of the tile with a depth of the mariner. A renderer
 | --- | --- | --- |
 | `vg`, `vg2` | int | The viewing group of the feature. A symbol with a second viewing group has it in `vg2`: a topmark has 27050 there, the label of a contour has 90031, a sign for more information has 90020 or 90021, a mark of low accuracy has 90011, and a mark of dates has 90022. A renderer must draw such a symbol only when both groups are on. |
 | `vg_over` | int | A part of a line that lies under a line of higher priority on the same edge has the viewing group of that other line here. A renderer must draw this part only while that group is off (S-52 PresLib 10.3.4.1). |
+| `cat_over` | int | The `display_category` of that other line, when a mariner can turn it off and still see this one. A renderer must then also draw the part while that category is off. |
+| `radar_over` | int | `1` when that other line is under the radar (`display_plane` 0) and this one is over it. A renderer must then also draw the part while the picture of a radar, or another image, is beneath the chart. |
 | `bnd` | int | The style of the boundaries: `0` plain, `1` symbolized. |
 | `pts` | int | The style of the point symbols: `0` paper chart, `1` simplified. |
 | `sect` | int | The legs of the light sectors: `0` short legs of 25 mm, `1` legs of the full length. |

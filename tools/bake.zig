@@ -293,9 +293,9 @@ pub fn run(io: std.Io, a: std.mem.Allocator, args: []const [:0]const u8) !void {
             .paths = cell_paths.items,
         };
         const baked = if (zip_arc) |arc|
-            chart.bakeZipChartsToFiles(io, arc, cell_paths.items, out_paths.items, rules_dir, n_workers, null, &prog, onCell, .{ .aux = want_aux, .feature_links = feature_links })
+            chart.bakeZipChartsToFiles(io, arc, cell_paths.items, out_paths.items, rules_dir, workers, null, &prog, onCell, .{ .aux = want_aux, .feature_links = feature_links })
         else
-            chart.bakeChartsToFiles(io, cell_paths.items, out_paths.items, rules_dir, n_workers, null, &prog, onCell, .{ .aux = want_aux, .feature_links = feature_links });
+            chart.bakeChartsToFiles(io, cell_paths.items, out_paths.items, rules_dir, workers, null, &prog, onCell, .{ .aux = want_aux, .feature_links = feature_links });
         if (baked == 0) nothingBaked("no cells baked (no .000 with M_COVR found)");
 
         // bakeChartsToFiles reports a count, not which ones — a cell with no M_COVR

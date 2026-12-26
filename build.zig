@@ -111,6 +111,7 @@ fn addTess(b: *std.Build, mod: *std.Build.Module, target: std.Build.ResolvedTarg
         .files = &tess_sources,
         .flags = flags.items,
     });
+    mod.addCSourceFile(.{ .file = b.path("src/render/tess.c"), .flags = flags.items });
     // The Zig view of tesselator.h. The header includes no other header, so
     // translate-c needs no libc and works for every target.
     const tc = b.addTranslateC(.{
@@ -200,11 +201,12 @@ fn addLua(b: *std.Build, mod: *std.Build.Module, lt: LuaTarget) void {
 // Attach the vendored SVG rasterizer (nanosvg) + PNG encoder (stb_image_write)
 // behind svgraster.c to a module. Used by the `sprite` module (sprite/pattern
 // atlas generation in the bake tool). Single-header C libs; need libc.
-fn addSvgRaster(b: *std.Build, mod: *std.Build.Module) void {
+// `wasm`: cguard.h leaves these libraries with longjmp, as for libtess2.
+fn addSvgRaster(b: *std.Build, mod: *std.Build.Module, wasm: bool) void {
     addSysrootIncludes(b, mod);
     mod.addIncludePath(b.path("vendor/nanosvg"));
     mod.addIncludePath(b.path("vendor/stb"));
-    mod.addCSourceFile(.{ .file = b.path("src/sprite/svgraster.c"), .flags = &.{ "-std=gnu99", "-O2", "-fno-sanitize=undefined" } });
+    mod.addCSourceFile(.{ .file = b.path("src/sprite/svgraster.c"), .flags = if (wasm) &([_][]const u8{ "-std=gnu99", "-O2", "-fno-sanitize=undefined" } ++ wasm_sjlj_flags) else &.{ "-std=gnu99", "-O2", "-fno-sanitize=undefined" } });
     mod.addCSourceFile(.{ .file = b.path("src/sprite/png.c"), .flags = &.{ "-std=gnu99", "-O2", "-fno-sanitize=undefined" } });
 }
 
@@ -491,7 +493,10 @@ pub fn build(b: *std.Build) void {
     // Integer computational geometry (src/geometry/): the Martinez polygon boolean +
     // the coverage-clipped best-available partition. Pure (std-only); the scene
     // engine + baker use it for the cross-band composite.
+    // A worker thread with the rank of the thread that starts it.
+    const rank_mod = b.addModule("rank", .{ .root_source_file = b.path("src/rank.zig") });
     const geometry_mod = b.addModule("geometry", .{ .root_source_file = b.path("src/geometry/geometry.zig") });
+    geometry_mod.addImport("rank", rank_mod);
 
     // Per-cell M_COVR coverage sidecar (src/coverage/): CellCoverage plus the
     // fromCell / encodeJson / decodeFromMetadata round-trip carried in PMTiles
@@ -504,6 +509,8 @@ pub fn build(b: *std.Build) void {
 
     // The engine error taxonomy (src/errors.zig): the error set the C ABI maps to
     // tile57_status, plus describe() for the per-call message. Pure std-only leaf.
+    // The C heap with a count of what it could not give. A leaf.
+    const heap_mod = b.addModule("heap", .{ .root_source_file = b.path("src/heap.zig"), .link_libc = true });
     const errors_mod = b.addModule("errors", .{ .root_source_file = b.path("src/errors.zig") });
 
     // The runtime tile compositor (src/compose/): serve any (z,x,y) on demand from
@@ -517,6 +524,7 @@ pub fn build(b: *std.Build) void {
             .{ .name = "geometry", .module = geometry_mod },
             .{ .name = "coverage", .module = coverage_mod },
             .{ .name = "s57", .module = s57_mod },
+            .{ .name = "heap", .module = heap_mod },
         },
     });
 
@@ -572,6 +580,7 @@ pub fn build(b: *std.Build) void {
     render_mod.addImport("style", style_mod);
     // The scene module's complex-linestyle XML analysis (also declared above).
     scene_mod.addImport("style", style_mod);
+    scene_mod.addImport("rank", rank_mod);
 
     // S-101 sprite/pattern atlas builder (nanosvg + stb PNG). libc (the C libs),
     // target-less so it inherits the consumer's target (only the bake tool, which
@@ -581,9 +590,9 @@ pub fn build(b: *std.Build) void {
         .link_libc = true,
         // render: the vector-symbol types (symbols.Symbol/SymbolStore) the
         // CatalogStore produces for the pixel path.
-        .imports = &.{.{ .name = "render", .module = render_mod }},
+        .imports = &.{ .{ .name = "render", .module = render_mod }, .{ .name = "heap", .module = heap_mod } },
     });
-    addSvgRaster(b, sprite_mod);
+    addSvgRaster(b, sprite_mod, for_wasm);
 
     // Raster charts (vendored SQLite): a chart made of pictures, read in place.
     // libc + pic like `portray`, so SQLite is encapsulated here rather than
@@ -620,6 +629,7 @@ pub fn build(b: *std.Build) void {
 
     const pure_pkgs = [_]std.Build.Module.Import{
         .{ .name = "zipsrc", .module = zipsrc_mod },
+        .{ .name = "rank", .module = rank_mod },
         .{ .name = "auxfiles", .module = auxfiles_mod },
         .{ .name = "s57", .module = s57_mod },
         .{ .name = "s101", .module = s101_mod },
@@ -706,6 +716,7 @@ pub fn build(b: *std.Build) void {
     tile57_mod.addImport("sprite", sprite_mod); // sprite/pattern atlas generation
     tile57_mod.addImport("coverage", coverage_mod); // per-cell coverage sidecar
     tile57_mod.addImport("compose", compose_mod); // the runtime compositor
+    tile57_mod.addImport("heap", heap_mod);
     tile57_mod.addImport("errors", errors_mod); // the error taxonomy
     tile57_mod.addImport("raster", raster_mod); // raster charts (MBTiles today)
     tile57_mod.addImport("bundle", bundle_mod); // bake.assets, bake.partitionDebug, sprite.symbolRun
@@ -729,6 +740,7 @@ pub fn build(b: *std.Build) void {
     lib_mod.addImport("sprite", sprite_mod); // C ABI: sprite/pattern atlas generation
     lib_mod.addImport("bundle", bundle_mod); // C ABI: portrayal-asset emitters + debug bake
     lib_mod.addImport("compose", compose_mod); // C ABI: tile57_compose_* (the runtime compositor)
+    lib_mod.addImport("heap", heap_mod);
     lib_mod.addImport("coverage", coverage_mod); // the tile57 public root re-exports it
     lib_mod.addImport("errors", errors_mod); // C ABI: error taxonomy -> tile57_status
     lib_mod.addImport("raster", raster_mod); // C ABI: tile57_raster_chart_* (MBTiles)
@@ -837,6 +849,7 @@ pub fn build(b: *std.Build) void {
             .{ .name = "sprite", .module = sprite_mod },
             .{ .name = "catalog", .module = catalog_embed },
             .{ .name = "zipsrc", .module = zipsrc_mod },
+            .{ .name = "rank", .module = rank_mod },
             .{ .name = "auxfiles", .module = auxfiles_mod },
         },
     });
@@ -844,6 +857,7 @@ pub fn build(b: *std.Build) void {
     chart_mod.addImport("style", style_mod); // linestyle XML analysis
     chart_mod.addImport("coverage", coverage_mod); // embedded-coverage attach on PMTiles opens
     chart_mod.addImport("compose", compose_mod); // compose-backed view renders
+    chart_mod.addImport("heap", heap_mod);
     chart_mod.addImport("raster", raster_mod); // the inventory reads picture charts
 
     const bake_target = if (target.result.os.tag == .linux and target.result.abi != .musl)
@@ -1005,17 +1019,19 @@ pub fn build(b: *std.Build) void {
             .{ .name = "style", .module = style_mod },
         },
     });
+    scene_wasm.addImport("rank", rank_mod);
 
     const sprite_wasm = b.createModule(.{
         .root_source_file = b.path("src/sprite/sprite.zig"),
         .link_libc = true,
-        .imports = &.{.{ .name = "render", .module = render_wasm }},
+        .imports = &.{ .{ .name = "render", .module = render_wasm }, .{ .name = "heap", .module = heap_mod } },
     });
-    addSvgRaster(b, sprite_wasm);
+    addSvgRaster(b, sprite_wasm, true);
 
     // pure_pkgs with the render/scene edges swapped to the wasm instances.
     const pure_pkgs_wasm = [_]std.Build.Module.Import{
         .{ .name = "zipsrc", .module = zipsrc_mod },
+        .{ .name = "rank", .module = rank_mod },
         .{ .name = "auxfiles", .module = auxfiles_mod },
         .{ .name = "s57", .module = s57_mod },
         .{ .name = "s101", .module = s101_mod },
@@ -1057,6 +1073,7 @@ pub fn build(b: *std.Build) void {
     engine_wasm_mod.addImport("sprite", sprite_wasm);
     engine_wasm_mod.addImport("bundle", bundle_wasm);
     engine_wasm_mod.addImport("compose", compose_mod);
+    engine_wasm_mod.addImport("heap", heap_mod);
     engine_wasm_mod.addImport("coverage", coverage_mod);
     engine_wasm_mod.addImport("errors", errors_mod);
     engine_wasm_mod.addImport("raster", raster_wasm);
@@ -1113,8 +1130,11 @@ pub fn build(b: *std.Build) void {
         // LLD: the linker of Zig does not take the .sframe of a host crt1.o.
         // LLD cannot link Mach-O, so macOS keeps the default linker.
         const ref_test = b.addTest(.{ .root_module = ref_mod, .use_llvm = true, .use_lld = if (target.result.os.tag == .macos) null else true });
+        const ref_run = b.addRunArtifact(ref_test);
+        // A run from the cache prints nothing, and the tool needs the sets.
+        ref_run.has_side_effects = true;
         b.step("ref-zig", "Compile the Zig examples of the reference, and print the error sets")
-            .dependOn(&b.addRunArtifact(ref_test).step);
+            .dependOn(&ref_run.step);
     }
 
     // The spec cases on tile57, in the ztcl interpreter. The cases are in the
@@ -1261,9 +1281,10 @@ pub fn build(b: *std.Build) void {
     // (stb_truetype/nanosvg) + libc + render.
     const sprite_test = addPkgTest(b, test_step, "src/sprite/sprite.zig", target, optimize, &.{
         .{ .name = "render", .module = render_mod },
+        .{ .name = "heap", .module = heap_mod },
     });
     sprite_test.link_libc = true;
-    addSvgRaster(b, sprite_test);
+    addSvgRaster(b, sprite_test, false);
 
     // The PNG encoder against stb_image_write, which only this test compiles.
     const png_test = addPkgTest(b, test_step, "src/sprite/png_test.zig", target, optimize, &.{});
@@ -1306,6 +1327,7 @@ pub fn build(b: *std.Build) void {
     raster_test.link_libc = true;
     addSqlite(b, raster_test, false);
     _ = addPkgTest(b, test_step, "src/scene/scene.zig", target, optimize, &.{
+        .{ .name = "rank", .module = rank_mod },
         .{ .name = "s57", .module = s57_mod },
         .{ .name = "s101", .module = s101_mod },
         .{ .name = "tiles", .module = tiles_mod },
@@ -1337,19 +1359,24 @@ pub fn build(b: *std.Build) void {
         .{ .name = "sprite", .module = sprite_mod },
         .{ .name = "catalog", .module = catalog_embed },
         .{ .name = "zipsrc", .module = zipsrc_mod },
+        .{ .name = "rank", .module = rank_mod },
         .{ .name = "auxfiles", .module = auxfiles_mod },
         .{ .name = "style", .module = style_mod },
         .{ .name = "coverage", .module = coverage_mod },
         .{ .name = "compose", .module = compose_mod },
         .{ .name = "raster", .module = raster_mod },
+        .{ .name = "heap", .module = heap_mod },
     }).link_libc = true;
+    addPkgTest(b, test_step, "src/heap.zig", target, optimize, &.{}).link_libc = true;
     _ = addPkgTest(b, test_step, "src/auxfiles.zig", target, optimize, &.{
         .{ .name = "jsonlimit", .module = jsonlimit_mod },
     });
     // Geometry core for the cross-band composition. No longer std-only: plane.zig
     // reads its partition tuning/stats valves via std.c.getenv, so the test binary
     // needs libc for the same reason compose's does, below.
-    addPkgTest(b, test_step, "src/geometry/geometry.zig", target, optimize, &.{}).link_libc = true;
+    // The rank of a worker thread.
+    addPkgTest(b, test_step, "src/rank.zig", target, optimize, &.{}).link_libc = true;
+    addPkgTest(b, test_step, "src/geometry/geometry.zig", target, optimize, &.{.{ .name = "rank", .module = rank_mod }}).link_libc = true;
     // The runtime compositor + its clip core: pure over tiles + geometry + coverage.
     // Its own step for fast iteration, and part of the main suite.
     const compose_deps = [_]std.Build.Module.Import{
@@ -1357,6 +1384,7 @@ pub fn build(b: *std.Build) void {
         .{ .name = "geometry", .module = geometry_mod },
         .{ .name = "coverage", .module = coverage_mod },
         .{ .name = "s57", .module = s57_mod },
+        .{ .name = "heap", .module = heap_mod },
     };
     const compose_step = b.step("compose-test", "Run the runtime compositor + clip-core tests");
     // compose.zig reads two debug-valve env vars via std.c.getenv, so the test
@@ -1447,6 +1475,7 @@ pub fn build(b: *std.Build) void {
         });
         api_mod.addImport("tile57", tile57_mod);
         api_mod.addImport("zipsrc", zipsrc_mod);
+        api_mod.addImport("rank", rank_mod);
         api_mod.addImport("auxfiles", auxfiles_mod);
         // An import, so that a change of the page runs the test again.
         api_mod.addAnonymousImport("tile_schema_md", .{ .root_source_file = b.path("docs/docs/tile-schema.md") });

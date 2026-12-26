@@ -282,6 +282,8 @@ command tile57_style_build {
         ENABLED_BANDS NULL shows all bands. Else only the features whose `band` is in the array show.
 
         SCAMIN is the list of distinct SCAMIN denominators of the source, such as the output of `tile57_chart_scamin`. With values, the call makes one layer for each value with a fractional `minzoom` at the latitude SCAMIN_LAT. With NULL or a count of 0, the features show with no SCAMIN gate. Give the latitude of the center of the source as SCAMIN_LAT.
+
+        A source with the name `signs` in the `sources` of the template stays in the style, and each layer of signs and of texts is there a second time for it, with `#signs` at the end of its id. It is for the tile of `tile57_compose_signs`.
     }
     code c {
         uint8_t *ct = NULL, *tpl = NULL, *style = NULL;

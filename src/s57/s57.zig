@@ -359,9 +359,146 @@ fn polySignedDist(rings: []const []LonLat, kx: f64, px: f64, py: f64) f64 {
     return if (inside) best else -best;
 }
 
-fn plMkCell(rings: []const []LonLat, kx: f64, x: f64, y: f64, half: f64) PlCell {
+/// The edges of an area in bands of latitude, for many calls of polySignedDist on
+/// one area. A call then looks at the edges of the bands near the point, and not at
+/// all of them. The number that it gives is the one of polySignedDist, bit for bit:
+///   - An edge crosses the line of the point only when the point is between its two
+///     latitudes. Such an edge is in the band of the point.
+///   - The least distance is a minimum, so it does not depend on the order, and an
+///     edge that is counted twice changes nothing. The search goes band by band away
+///     from the point, and ends when all edges that it has not seen are farther than
+///     the best one. It keeps one band of reserve for the last digit of a boundary.
+///   - Each edge has the arithmetic of the scalar form.
+const PlIndex = struct {
+    y0: f64,
+    bh: f64,
+    /// off[b]..off[b + 1] are the edges of band b in `e`. An edge is in each band
+    /// that its latitudes touch.
+    off: []u32,
+    /// ax, ay, bx, by of an edge, scaled as in polySignedDist.
+    e: [][4]f64,
+
+    /// Fewer edges than this: the plain form is as fast.
+    const MIN_EDGES = 48;
+
+    fn band(ix: *const PlIndex, y: f64) usize {
+        const nb = ix.off.len - 1;
+        const f = (y - ix.y0) / ix.bh;
+        if (!(f > 0)) return 0;
+        if (f >= @as(f64, @floatFromInt(nb))) return nb - 1;
+        return @intFromFloat(f);
+    }
+
+    /// Null: the area is small, or there is no memory. The caller then uses
+    /// polySignedDist.
+    fn init(a: std.mem.Allocator, rings: []const []LonLat, kx: f64) ?PlIndex {
+        var n: usize = 0;
+        var lo = std.math.inf(f64);
+        var hi = -std.math.inf(f64);
+        for (rings) |ring| {
+            n += ring.len;
+            for (ring) |p| {
+                lo = @min(lo, p.lat());
+                hi = @max(hi, p.lat());
+            }
+        }
+        if (n < MIN_EDGES or !(hi > lo) or n > std.math.maxInt(u32) / 8) return null;
+        var nb: usize = @min(n / 4, 8192);
+        while (true) {
+            var ix: PlIndex = .{ .y0 = lo, .bh = (hi - lo) / @as(f64, @floatFromInt(nb)), .off = &.{}, .e = &.{} };
+            if (!(ix.bh > 0)) return null;
+            const off = a.alloc(u32, nb + 1) catch return null;
+            ix.off = off;
+            @memset(off, 0);
+            // Count the edges of each band. An area with long edges has too many
+            // places with thin bands: then take wider bands.
+            var total: usize = 0;
+            for (rings) |ring| {
+                for (ring, 0..) |p, i| {
+                    const q = ring[if (i == 0) ring.len - 1 else i - 1];
+                    const b0 = ix.band(@min(p.lat(), q.lat()));
+                    const b1 = ix.band(@max(p.lat(), q.lat()));
+                    total += b1 - b0 + 1;
+                    for (b0..b1 + 1) |b| off[b + 1] += 1;
+                }
+            }
+            if (total > 6 * n and nb > 1) {
+                a.free(off);
+                nb /= 2;
+                continue;
+            }
+            for (1..nb + 1) |b| off[b] += off[b - 1];
+            const e = a.alloc([4]f64, total) catch {
+                a.free(off);
+                return null;
+            };
+            ix.e = e;
+            // Fill from the end of each band, so that `off` is right at the end.
+            const at = a.alloc(u32, nb) catch {
+                a.free(e);
+                a.free(off);
+                return null;
+            };
+            defer a.free(at);
+            @memcpy(at, off[0..nb]);
+            for (rings) |ring| {
+                for (ring, 0..) |p, i| {
+                    const q = ring[if (i == 0) ring.len - 1 else i - 1];
+                    const edge: [4]f64 = .{ p.lon() * kx, p.lat(), q.lon() * kx, q.lat() };
+                    const b0 = ix.band(@min(p.lat(), q.lat()));
+                    const b1 = ix.band(@max(p.lat(), q.lat()));
+                    for (b0..b1 + 1) |b| {
+                        e[at[b]] = edge;
+                        at[b] += 1;
+                    }
+                }
+            }
+            return ix;
+        }
+    }
+
+    fn deinit(ix: *const PlIndex, a: std.mem.Allocator) void {
+        a.free(ix.e);
+        a.free(ix.off);
+    }
+
+    fn least(ix: *const PlIndex, b: usize, px: f64, py: f64, best0: f64) f64 {
+        var best = best0;
+        for (ix.e[ix.off[b]..ix.off[b + 1]]) |g| {
+            const d = segDist(px, py, g[0], g[1], g[2], g[3]);
+            if (d < best) best = d;
+        }
+        return best;
+    }
+
+    fn dist(ix: *const PlIndex, px: f64, py: f64) f64 {
+        const nb = ix.off.len - 1;
+        const c = ix.band(py);
+        var inside = false;
+        var best: f64 = std.math.inf(f64);
+        for (ix.e[ix.off[c]..ix.off[c + 1]]) |g| {
+            const ax = g[0];
+            const ay = g[1];
+            const bx = g[2];
+            const by = g[3];
+            if ((ay > py) != (by > py) and px < (bx - ax) * (py - ay) / (by - ay) + ax) inside = !inside;
+            const d = segDist(px, py, ax, ay, bx, by);
+            if (d < best) best = d;
+        }
+        var k: usize = 1;
+        while (k <= c or c + k < nb) : (k += 1) {
+            // The edges not seen yet are k - 1 whole bands away, at least.
+            if (@as(f64, @floatFromInt(k - 1)) * ix.bh * 0.999999 > best) break;
+            if (k <= c) best = ix.least(c - k, px, py, best);
+            if (c + k < nb) best = ix.least(c + k, px, py, best);
+        }
+        return if (inside) best else -best;
+    }
+};
+
+fn plMkCell(ix: ?*const PlIndex, rings: []const []LonLat, kx: f64, x: f64, y: f64, half: f64) PlCell {
     const SQRT2: f64 = 1.4142135623730951;
-    const d = polySignedDist(rings, kx, x, y);
+    const d = if (ix) |i| i.dist(x, y) else polySignedDist(rings, kx, x, y);
     return .{ .x = x, .y = y, .half = half, .d = d, .max = d + half * SQRT2 };
 }
 
@@ -408,7 +545,10 @@ pub fn areaRepresentativePoint(a: std.mem.Allocator, rings: []const []LonLat) ?L
     const precision = @max(w, h) / 200.0; // ~0.5% of the span
     const half = cell_size / 2.0;
 
-    var best = plMkCell(rings, kx, (x_min + x_max) / 2, (min_lat + max_lat) / 2, 0);
+    const index = PlIndex.init(a, rings, kx);
+    defer if (index) |*i| i.deinit(a);
+    const ix: ?*const PlIndex = if (index) |*i| i else null;
+    var best = plMkCell(ix, rings, kx, (x_min + x_max) / 2, (min_lat + max_lat) / 2, 0);
     var pq = std.PriorityQueue(PlCell, void, plCellOrder).initContext({});
     defer pq.deinit(a);
     {
@@ -416,7 +556,7 @@ pub fn areaRepresentativePoint(a: std.mem.Allocator, rings: []const []LonLat) ?L
         while (x < x_max) : (x += cell_size) {
             var y = min_lat;
             while (y < max_lat) : (y += cell_size) {
-                pq.push(a, plMkCell(rings, kx, x + half, y + half, half)) catch return mean;
+                pq.push(a, plMkCell(ix, rings, kx, x + half, y + half, half)) catch return mean;
             }
         }
     }
@@ -426,10 +566,10 @@ pub fn areaRepresentativePoint(a: std.mem.Allocator, rings: []const []LonLat) ?L
         if (c.d > best.d) best = c;
         if (c.max - best.d <= precision or processed >= max_cells) continue;
         const hh = c.half / 2;
-        pq.push(a, plMkCell(rings, kx, c.x - hh, c.y - hh, hh)) catch break;
-        pq.push(a, plMkCell(rings, kx, c.x + hh, c.y - hh, hh)) catch break;
-        pq.push(a, plMkCell(rings, kx, c.x - hh, c.y + hh, hh)) catch break;
-        pq.push(a, plMkCell(rings, kx, c.x + hh, c.y + hh, hh)) catch break;
+        pq.push(a, plMkCell(ix, rings, kx, c.x - hh, c.y - hh, hh)) catch break;
+        pq.push(a, plMkCell(ix, rings, kx, c.x + hh, c.y - hh, hh)) catch break;
+        pq.push(a, plMkCell(ix, rings, kx, c.x - hh, c.y + hh, hh)) catch break;
+        pq.push(a, plMkCell(ix, rings, kx, c.x + hh, c.y + hh, hh)) catch break;
     }
     return LonLat.init(best.x / kx, best.y);
 }
@@ -475,6 +615,39 @@ test "vectorised polySignedDist is bit-identical to the scalar reference" {
         const ref = polySignedDistRef(rings[0..], kx, px, py);
         try t.expectEqual(@as(u64, @bitCast(ref)), @as(u64, @bitCast(got)));
     }
+}
+
+test "the bands of an area give the distance of the plain form, bit for bit" {
+    const t = std.testing;
+    var prng = std.Random.DefaultPrng.init(0xBA2D5);
+    const rnd = prng.random();
+    var buf: [900]LonLat = undefined;
+    var trial: usize = 0;
+    var with_index: usize = 0;
+    while (trial < 300) : (trial += 1) {
+        // One to three rings. Even trials: any place of the world, with long edges.
+        // Odd trials: a small area with short edges, as a chart has them.
+        const n = rnd.intRangeAtMost(usize, 1, buf.len);
+        const small = trial % 2 == 1;
+        for (0..n) |k| buf[k] = if (small)
+            .{ .lon_e7 = -764000000 + rnd.intRangeAtMost(i32, 0, 2000000), .lat_e7 = 389000000 + @as(i32, @intCast(k / 3)) * 1000 + rnd.intRangeAtMost(i32, 0, 5000) }
+        else
+            .{ .lon_e7 = rnd.int(i32), .lat_e7 = rnd.int(i32) };
+        const cut1 = rnd.intRangeAtMost(usize, 0, n);
+        const cut2 = rnd.intRangeAtMost(usize, cut1, n);
+        var rings = [_][]LonLat{ buf[0..cut1], buf[cut1..cut2], buf[cut2..n] };
+        const kx = 0.1 + rnd.float(f64) * 0.9;
+        const ix = PlIndex.init(t.allocator, rings[0..], kx) orelse continue;
+        defer ix.deinit(t.allocator);
+        with_index += 1;
+        for (0..40) |_| {
+            const px = if (small) (-76.4 + rnd.float(f64) * 0.25 - 0.02) * kx else (rnd.float(f64) - 0.5) * 500.0;
+            const py = if (small) 38.9 + rnd.float(f64) * 0.04 - 0.005 else (rnd.float(f64) - 0.5) * 500.0;
+            const ref = polySignedDistRef(rings[0..], kx, px, py);
+            try t.expectEqual(@as(u64, @bitCast(ref)), @as(u64, @bitCast(ix.dist(px, py))));
+        }
+    }
+    try t.expect(with_index > 200);
 }
 
 test "area representative point centres on the centroid when inside" {
@@ -803,6 +976,10 @@ pub const Cell = struct {
     /// single-tile path falls back to an on-demand search). Allocated in the baker's
     /// geometry arena, not the cell arena.
     label_cache: ?[]const ?LonLat = null,
+    /// Per-feature rings in which a sign beside its pivot must lie, indexed by feature
+    /// index (scene.buildSignGround). No rings: all of the area. A null slot is not
+    /// worked out, and the emit does it itself.
+    sign_ground: ?[]const ?[]const []const LonLat = null,
     /// The least and the greatest longitude of the points, in degrees (`unfold`).
     span: [2]f64 = .{ 0, 0 },
     /// Per-feature DRAWN-boundary cache (area features whose stroked boundary differs
@@ -2710,7 +2887,10 @@ pub fn parseCellResults(gpa: Allocator, base_bytes: []const u8, updates: []const
         const vecs_snap = try gpa.dupe(?VectorRecord, vecs.items);
         defer gpa.free(vecs_snap);
         var fidx_snap = try fidx.clone();
-        var vidx_snap = try vidx.clone();
+        var vidx_snap = vidx.clone() catch |e| {
+            fidx_snap.deinit();
+            return e;
+        };
 
         if (mergeFile(a, &feats, &fidx, &vecs, &vidx, u, comf, somf, true)) |_| {
             fidx_snap.deinit();
@@ -2770,8 +2950,11 @@ pub fn parseCellResults(gpa: Allocator, base_bytes: []const u8, updates: []const
         if (v.soundings.len > 0) n_snds += 1;
     }
     var nodes = std.AutoHashMap(u64, LonLat).init(gpa);
+    errdefer nodes.deinit();
     var edges = std.AutoHashMap(u32, usize).init(gpa);
+    errdefer edges.deinit();
     var sounding_vecs = std.AutoHashMap(u64, usize).init(gpa);
+    errdefer sounding_vecs.deinit();
     try nodes.ensureTotalCapacity(n_nodes);
     try edges.ensureTotalCapacity(n_edges);
     try sounding_vecs.ensureTotalCapacity(n_snds);

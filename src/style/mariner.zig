@@ -923,9 +923,17 @@ pub fn commonChartFilters(a: std.mem.Allocator, m: *const Settings, enabled_band
         try clauses.append(if (hidden) vgf else try b.arr(&.{ b.s("any"), vgf, try dangerMustShow(b, m) }));
     }
     // A part of a line below a line of higher priority shows only while that one is off.
-    const covered = try b.arr(&.{ b.s("!"), try b.arr(&.{ b.s("has"), b.s("vg_over") }) });
+    var bare = Array.init(a);
+    try bare.appendSlice(&.{ b.s("any"), try b.arr(&.{ b.s("!"), try b.arr(&.{ b.s("has"), b.s("vg_over") }) }) });
     const off = m.viewing_groups_off orelse &.{};
-    try clauses.append(if (off.len == 0) covered else try b.arr(&.{ b.s("any"), covered, try b.arr(&.{ b.s("!"), try groupOn(b, "vg_over", off) }) }));
+    if (off.len > 0) try bare.append(try b.arr(&.{ b.s("!"), try groupOn(b, "vg_over", off) }));
+    // The other one can be of a display category that is off.
+    for ([_]struct { bool, i64 }{ .{ m.display_standard, 1 }, .{ m.display_other, 2 } }) |c| {
+        if (!c[0]) try bare.append(try b.arr(&.{ b.s("=="), try b.coalesce(try b.get("cat_over"), b.int(0)), b.int(c[1]) }));
+    }
+    // Or on the other side of an image.
+    if (m.imageBeneath()) try bare.append(try b.arr(&.{ b.s("=="), try b.coalesce(try b.get("radar_over"), b.int(0)), b.int(1) }));
+    try clauses.append(if (bare.items.len > 2) .{ .array = bare } else bare.items[1]);
     if (!m.show_inform_callouts)
         try clauses.append(try b.arr(&.{ b.s("!="), try b.coalesce(try b.get("symbol_name"), b.s("")), b.s("INFORM01") }));
     if (!m.highlight_date_dependent)

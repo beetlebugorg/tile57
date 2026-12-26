@@ -34,7 +34,7 @@ const colorprofile_registry = @import("colorprofile_registry");
 // the host app's footprint sticks at the worst transient peak forever. libc
 // malloc unmaps large blocks on free and Instruments can see it. Hot paths
 // allocate through arenas, so per-alloc speed is not the bottleneck.
-const gpa = std.heap.c_allocator;
+const gpa = @import("heap").allocator;
 const Chart = chart.Chart;
 
 // One std.Io for the whole C ABI, stood up on first use and kept for the life
@@ -1634,7 +1634,7 @@ export fn tile57_compose_open(
 
     // A tile of this handle has its complex line styles walked. With an empty
     // table, each of them becomes a plain dashed line.
-    chart.registerLinestyles();
+    chart.registerLinestyles() catch |e| return fail(err, e);
     const src = (compose.ComposeSource.open(gpa, archives[0..na], sidecar.bytes) catch |e| return switch (e) {
         // A picture archive (a baked RNC) opened as a vector chart would pass
         // every check above — it carries coverage and a scale — and then compose
@@ -1703,7 +1703,7 @@ export fn tile57_compose_tree(
     // them), so tile57_compose_close alone releases the whole set.
     // A tile of this handle has its complex line styles walked. With an empty
     // table, each of them becomes a plain dashed line.
-    chart.registerLinestyles();
+    chart.registerLinestyles() catch |e| return fail(err, e);
     const src = (compose.ComposeSource.openFiles(io, gpa, paths.items, owned) catch |e| return failCtx(err, e, d)) orelse
         return failWith(err, .unsupported, "no archive carries per-cell coverage");
     sidecar.refresh(io, src);
@@ -1929,6 +1929,36 @@ export fn tile57_compose_surface(
     return OK;
 }
 
+/// The signs that a view of the chart tiles lacks, as one tile. See tile57.h.
+export fn tile57_compose_signs(
+    handle: ?*compose.ComposeSource,
+    lon: f64,
+    lat: f64,
+    zoom: f64,
+    rotation_rad: f64,
+    width: u32,
+    height: u32,
+    m: ?*const CMariner,
+    clear: ?*const CClear,
+    out: ?*?[*]u8,
+    out_len: ?*usize,
+    err: ?*CError,
+) callconv(.c) c_int {
+    const o, const n = bytesOut(out, out_len) catch return failWith(err, .badarg, bad_out);
+    const src = handle orelse return failWith(err, .badarg, "compose handle must not be null");
+    if (src.kind == .raster) return failWith(err, .unsupported, raster_tiles_only);
+    if (width == 0 or height == 0 or width > MAX_RENDER_PX or height > MAX_RENDER_PX)
+        return failWith(err, .badarg, bad_size);
+    const settings: mariner.Settings = if (m) |p| (marinerChecked(p) orelse return failWith(err, .badarg, bad_mariner)) else .{};
+    const keep: ?[3]f64 = if (clear) |c| .{ c.lon, c.lat, c.mm } else null;
+    const bytes = chart.composeSignTile(src, lon, lat, zoom, rotation_rad, width, height, &settings, keep) catch |e| return fail(err, e);
+    if (bytes) |b| return exportOut(err, o, n, b);
+    return OK;
+}
+
+/// tile57_clear.
+const CClear = extern struct { lon: f64, lat: f64, mm: f64 };
+
 /// The composed VIEW-level, globally-decluttered TEXT pass — emits ONLY labels
 /// (through the surface's draw_text_str / draw_text), decluttered across the whole
 /// composed view, and no geometry. For a tile-renderer host that draws geometry +
@@ -1978,6 +2008,77 @@ export fn tile57_compose_water(handle: ?*compose.ComposeSource, lon: f64, lat: f
     if (src.kind == .raster) return failWith(err, .unsupported, raster_tiles_only);
     const o = out orelse return failWith(err, .badarg, "out must not be null");
     chart.composeWaterAround(src, lon, lat, zoom, max_px, bearing, o[0..count]) catch |e| return fail(err, e);
+    return OK;
+}
+
+/// The deeper safety contour of a view, or NaN. See tile57.h.
+export fn tile57_compose_deeper_contour(handle: ?*compose.ComposeSource, lon: f64, lat: f64, zoom: f64, width: u32, height: u32, safety_contour: f64, out: ?*f64, err: ?*CError) callconv(.c) c_int {
+    const o = out orelse return failWith(err, .badarg, "out must not be null");
+    o.* = std.math.nan(f64);
+    const src = handle orelse return failWith(err, .badarg, "compose handle must not be null");
+    if (src.kind == .raster) return failWith(err, .unsupported, raster_tiles_only);
+    if (chart.composeDeeperContour(src, lon, lat, zoom, width, height, safety_contour) catch |e| return fail(err, e)) |m| o.* = m;
+    return OK;
+}
+
+const way = @import("render").way;
+
+/// tile57_vessel. A height that is not more than 0 is not known, so that a zeroed struct
+/// does not go under each bridge.
+const CVessel = extern struct { safety_contour_m: f64, height_m: f64 };
+
+/// tile57_way_find.
+const CWayFind = extern struct {
+    kind: way.Kind,
+    along_m: f64,
+    until_m: f64,
+    beside_m: f64,
+    near_m: f64,
+    lon: f64,
+    lat: f64,
+    value: f64,
+    cls: [*]const u8,
+    cls_len: usize,
+    s57_json: [*]const u8,
+    s57_len: usize,
+    cell: [*]const u8,
+    cell_len: usize,
+};
+
+const CWayCb = extern struct {
+    ctx: ?*anyopaque,
+    find: *const fn (?*anyopaque, *const CWayFind) callconv(.c) void,
+};
+
+/// What lies in the way of a vessel. See tile57.h.
+export fn tile57_compose_way(handle: ?*compose.ComposeSource, points: ?[*]const way.Point, count: usize, vessel: ?*const CVessel, cb: ?*const CWayCb, err: ?*CError) callconv(.c) c_int {
+    const src = handle orelse return failWith(err, .badarg, "compose handle must not be null");
+    if (src.kind == .raster) return failWith(err, .unsupported, raster_tiles_only);
+    const p = points orelse return failWith(err, .badarg, "points must not be null");
+    const v = vessel orelse return failWith(err, .badarg, "vessel must not be null");
+    const c = cb orelse return failWith(err, .badarg, "cb must not be null");
+    var arena = std.heap.ArenaAllocator.init(gpa);
+    defer arena.deinit();
+    const finds = chart.composeWay(src, arena.allocator(), p[0..count], .{
+        .safety_contour = v.safety_contour_m,
+        .height = if (v.height_m > 0) v.height_m else null,
+    }) catch |e| return fail(err, e);
+    for (finds) |f| c.find(c.ctx, &.{
+        .kind = f.kind,
+        .along_m = f.along,
+        .until_m = f.until,
+        .beside_m = f.beside,
+        .near_m = f.near,
+        .lon = f.lon,
+        .lat = f.lat,
+        .value = f.value,
+        .cls = f.class.ptr,
+        .cls_len = f.class.len,
+        .s57_json = f.s57_json.ptr,
+        .s57_len = f.s57_json.len,
+        .cell = f.cell.ptr,
+        .cell_len = f.cell.len,
+    });
     return OK;
 }
 
@@ -2537,7 +2638,18 @@ fn soundingsOf(v: u8) ?bool {
 // "YYYYMMDD" or "" from the fixed char[9] field.
 fn dateViewSlice(buf: *const [9]u8) []const u8 {
     const n = std.mem.indexOfScalar(u8, buf, 0) orelse buf.len;
-    return buf[0..@min(n, 8)];
+    return buf[0..n];
+}
+
+fn isViewingDate(text: []const u8) bool {
+    if (text.len == 0 or std.mem.eql(u8, text, "today")) return true;
+    if (text.len != 8) return false;
+    for (text) |c| if (!std.ascii.isDigit(c)) return false;
+    // Eight digits, so no sign and no "_" that parseInt takes.
+    const year = std.fmt.parseInt(u16, text[0..4], 10) catch return false;
+    const month = std.fmt.parseInt(u4, text[4..6], 10) catch return false;
+    const day = std.fmt.parseInt(u8, text[6..8], 10) catch return false;
+    return month >= 1 and month <= 12 and day >= 1 and day <= std.time.epoch.getDaysInMonth(year, @fromBackingInt(month));
 }
 
 // Translate the extern CMariner into the internal mariner.Settings the
@@ -2547,17 +2659,18 @@ fn dateViewSlice(buf: *const [9]u8) []const u8 {
 // The most viewing groups a mariner may turn off. S-52 numbers them below
 // 100000, and a real deny-list holds a few hundred.
 const MAX_VIEWING_GROUPS: u32 = 1 << 16;
-const bad_mariner = "mariner has a non-finite or out-of-range value, or too many viewing groups";
+const bad_mariner = "mariner has a non-finite or out-of-range value, a date_view that is not YYYYMMDD, today, or empty, or too many viewing groups";
 
 // marinerFromC, after a check of the values that reach geometry and allocation:
-// every depth and scale finite, every scale at most 64, and the viewing-group
-// list within MAX_VIEWING_GROUPS. Null when one fails.
+// every depth and scale finite, every scale at most 64, a viewing date that is
+// one, and the viewing-group list within MAX_VIEWING_GROUPS. Null when one fails.
 fn marinerChecked(cm: *const CMariner) ?mariner.Settings {
     if (cm.viewing_groups_off_len > MAX_VIEWING_GROUPS) return null;
     const vals = [_]f64{ cm.shallow_contour, cm.safety_contour, cm.deep_contour, cm.safety_depth };
     for (vals) |v| if (!std.math.isFinite(v)) return null;
     const scales = [_]f64{ cm.size_scale, cm.text_size_scale, cm.sounding_size_scale, cm.device_scale };
     for (scales) |v| if (!std.math.isFinite(v) or v > 64) return null;
+    if (!isViewingDate(dateViewSlice(&cm.date_view))) return null;
     return marinerFromC(cm);
 }
 

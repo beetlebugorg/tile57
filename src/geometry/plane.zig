@@ -24,6 +24,7 @@
 //! and unit-testable.
 
 const std = @import("std");
+const rank = @import("rank");
 const builtin = @import("builtin");
 const Allocator = std.mem.Allocator;
 const boolean = @import("boolean.zig");
@@ -409,7 +410,7 @@ pub fn buildCoverageIndex(gpa: Allocator, cells: []const Cell) !CoverageIndex {
         // (wasm), where workerCount() already pinned workers to 1.
         if (!@import("builtin").single_threaded) {
             while (spawned < workers - 1) : (spawned += 1) {
-                threads[spawned] = std.Thread.spawn(.{}, Job.run, .{ &job, spawned + 1 }) catch break;
+                threads[spawned] = rank.spawn(.{}, Job.run, .{ &job, spawned + 1 }) catch break;
             }
         }
         job.run(0); // this thread takes a share too
@@ -740,7 +741,7 @@ fn ownedAtTierImpl(gpa: Allocator, cells: []const Cell, tier: u8, idx: *const Co
         // Same comptime gate as the coverage-index fan-out above.
         if (!@import("builtin").single_threaded) {
             while (spawned < workers - 1) : (spawned += 1) {
-                threads[spawned] = std.Thread.spawn(.{}, Sweep.run, .{ &sweep, spawned + 1 }) catch break;
+                threads[spawned] = rank.spawn(.{}, Sweep.run, .{ &sweep, spawned + 1 }) catch break;
             }
         }
         sweep.run(0); // this thread takes a share too

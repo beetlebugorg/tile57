@@ -153,6 +153,8 @@ pub const QuerySurface = struct {
             // of both.
             var alone = meta.*;
             alone.vg_over = 0;
+            alone.cat_over = null;
+            alone.radar_over = false;
             self.visible = !meta.cancelled and resolve.visible(&alone, null, self.scale, m);
             return;
         }
@@ -520,6 +522,8 @@ test "a hit has the lines at the point, for the safety contour and the scale of 
         .{ .meta = .{ .scamin = 49999 }, .want = null },
         // The view draws no line below one of higher priority.
         .{ .meta = .{ .vg = 26220, .vg_over = 12410 }, .want = null },
+        // This view has each display category on.
+        .{ .meta = .{ .vg = 26220, .vg_over = 34010, .cat_over = 2 }, .want = null },
     }) |c| {
         Got.parts = null;
         var qs = QuerySurface{

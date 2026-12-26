@@ -18,6 +18,7 @@
 //! reference cell memory.
 
 const std = @import("std");
+const rank = @import("rank");
 const s57 = @import("s57");
 const numcast = s57.numcast;
 const scene = @import("scene.zig");
@@ -84,7 +85,7 @@ pub const REACH_FLAG: u32 = 1 << 31;
 /// Tag bit on a buildTileMap contributor index: this carry (finer-band) cell rode
 /// a coarser band's BELOW-window extend tile (.extend_min pass) as a cross-band
 /// HOLE-FILL candidate. Its bbox reaches the tile, but it must only actually
-/// contribute where the in-window band leaves an M_COVR hole — TileGenCtx.gen
+/// contribute where the in-window band leaves an M_COVR hole — TileGenCtx.make
 /// keeps it iff a sampled tile point is uncovered by the non-hole-fill cells,
 /// else drops it (the tile then bakes byte-identically to the pre-hole-fill baker).
 pub const HOLEFILL_FLAG: u32 = 1 << 30;
@@ -124,7 +125,7 @@ pub fn finestCsclAtCtx(ctx: anytype, idxs: []const u32, lon: f64, lat: f64, incl
 /// (an unknown-scale cell still fills the ground). Used by the cross-band
 /// hole-fill admission: a coarser in-window band leaves a HOLE at a sampled point
 /// none of its cells cover, and a finer out-of-window cell that DOES cover there
-/// is admitted to fill it (see TileGenCtx.gen / chart.zig tileRefs).
+/// is admitted to fill it (see TileGenCtx.make / chart.zig tileRefs).
 pub fn coversAnyCtx(ctx: anytype, idxs: []const u32, lon: f64, lat: f64) bool {
     for (idxs) |i| {
         const cov = ctx.coverage(i);
@@ -229,7 +230,7 @@ fn ringsTouchRect(rings: []const []const s57.LonLat, w: f64, so: f64, e: f64, n:
 /// else, including inside a finer no-data hole (no blank). null = nothing finer
 /// covers this tile (the cell is finest here → draw everything). Allocated in `a`
 /// (the per-tile scratch), so it lives exactly as long as the tile.
-pub fn coverClipForCell(a: std.mem.Allocator, ctx: anytype, idxs: []const u32, reach_only: ?[]const bool, self_idx: u32, z: u8, x: u32, y: u32, box: tile.Box) CoverClip {
+pub fn coverClipForCell(a: std.mem.Allocator, ctx: anytype, idxs: []const u32, reach_only: ?[]const bool, self_idx: u32, z: u8, x: u32, y: u32, box: tile.Box) !CoverClip {
     // No-M_COVR / unknown-scale cells (cscl <= 0) follow the asymmetric rule
     // (spec §2.1/Q1): they render their own content but ARE clipped by finer
     // real coverage — at bandOf's default scale, the same one their band floor
@@ -292,23 +293,23 @@ pub fn coverClipForCell(a: std.mem.Allocator, ctx: anytype, idxs: []const u32, r
             var poly = std.ArrayList([]const geometry.boolean.Pt).empty;
             for (rings) |ring| {
                 if (ring.len < 3) continue;
-                const proj = a.alloc(mvt.Point, ring.len) catch return .none;
+                const proj = try a.alloc(mvt.Point, ring.len);
                 for (ring, 0..) |pt, k| proj[k] = tile.project(pt.lon(), pt.lat(), z, x, y, tile.EXTENT);
-                const clipped = tile.clipPolygon(a, proj, box) catch continue;
+                const clipped = try tile.clipPolygon(a, proj, box);
                 if (clipped.len < 3) continue;
-                const bring = a.alloc(geometry.boolean.Pt, clipped.len) catch return .none;
+                const bring = try a.alloc(geometry.boolean.Pt, clipped.len);
                 for (clipped, 0..) |cp, k| bring[k] = .{ .x = cp.x, .y = cp.y };
-                poly.append(a, bring) catch return .none;
+                try poly.append(a, bring);
             }
-            if (poly.items.len > 0) covers.append(a, poly.items) catch return .none;
+            if (poly.items.len > 0) try covers.append(a, poly.items);
         }
     }
     if (covers.items.len == 0) return .none;
-    const uni = geometry.boolean.unionAll(a, covers.items) catch return .none;
+    const uni = try geometry.boolean.unionAll(a, covers.items);
     if (uni.len == 0) return .none;
-    const out = a.alloc([]const mvt.Point, uni.len) catch return .none;
+    const out = try a.alloc([]const mvt.Point, uni.len);
     for (uni, 0..) |r, i| {
-        const mr = a.alloc(mvt.Point, r.len) catch return .none;
+        const mr = try a.alloc(mvt.Point, r.len);
         for (r, 0..) |bp, k| mr[k] = .{ .x = @intCast(bp.x), .y = @intCast(bp.y) };
         out[i] = mr;
     }
@@ -318,7 +319,7 @@ pub fn coverClipForCell(a: std.mem.Allocator, ctx: anytype, idxs: []const u32, r
 /// Whether the finer coverage `cover_clip` covers the ENTIRE tile box — i.e. this
 /// coarser cell owns none of it (box minus coverage is empty). Used only for the
 /// overscale-hatch "wins somewhere" gate.
-pub fn tileFullyCovered(a: std.mem.Allocator, cover_clip: []const []const mvt.Point, box: tile.Box) bool {
+pub fn tileFullyCovered(a: std.mem.Allocator, cover_clip: []const []const mvt.Point, box: tile.Box) !bool {
     const boxring = [_]geometry.boolean.Pt{
         .{ .x = box.min, .y = box.min }, .{ .x = box.max, .y = box.min },
         .{ .x = box.max, .y = box.max }, .{ .x = box.min, .y = box.max },
@@ -326,11 +327,11 @@ pub fn tileFullyCovered(a: std.mem.Allocator, cover_clip: []const []const mvt.Po
     const subj = [_][]const geometry.boolean.Pt{&boxring};
     var clip = std.ArrayList([]const geometry.boolean.Pt).empty;
     for (cover_clip) |r| {
-        const br = a.alloc(geometry.boolean.Pt, r.len) catch return false;
+        const br = try a.alloc(geometry.boolean.Pt, r.len);
         for (r, 0..) |p, k| br[k] = .{ .x = p.x, .y = p.y };
-        clip.append(a, br) catch return false;
+        try clip.append(a, br);
     }
-    const rem = geometry.boolean.compute(a, &subj, clip.items, .diff) catch return false;
+    const rem = try geometry.boolean.compute(a, &subj, clip.items, .diff);
     return rem.len == 0;
 }
 
@@ -618,6 +619,14 @@ fn tileKey(z: u8, x: u32, y: u32) u64 {
 /// 90 NM at 60 N. They are more than one tile too, from zoom 7, where the arcs end.
 pub const NEAR_MERIDIAN: f64 = 3;
 
+/// The most threads beside the caller that make the tiles of one chart.
+pub const MAX_TILE_THREADS: usize = 15;
+
+/// How many threads the bakers that this thread makes can use for their tiles.
+/// A worker of a bake sets it before it bakes a chart: with W workers for fewer
+/// than W charts, each chart gets the workers that would have no chart.
+pub threadlocal var tile_threads: usize = 1;
+
 const ParCtx = struct {
     next: std.atomic.Value(usize),
     n: usize,
@@ -642,16 +651,6 @@ fn parWorker(pc: *ParCtx) void {
     }
 }
 
-/// Run func(user, i, scratch) for every i in [0, n) SERIALLY on the calling thread (a per-thread
-/// scratch arena reset between items, exactly like parallelFor with one thread). Tile generation
-/// uses this: the parallel unit is the CELL (chart.bakeCellsParallel runs one worker per cell), so
-/// per-cell tile-gen stays single-threaded and W workers stay W threads — no nested thread pool.
-pub fn serialFor(gpa: std.mem.Allocator, n: usize, user: *anyopaque, func: *const fn (*anyopaque, usize, std.mem.Allocator) void) void {
-    if (n == 0) return;
-    var pc = ParCtx{ .next = std.atomic.Value(usize).init(0), .n = n, .user = user, .func = func, .gpa = gpa };
-    parWorker(&pc);
-}
-
 /// Run func(user, i, scratch) for every i in [0, n) across the CPU threads. func
 /// must be safe to call concurrently for distinct i (no shared mutable state).
 /// `scratch` is a per-thread arena reset between items — use it for transient
@@ -672,19 +671,19 @@ pub fn parallelFor(gpa: std.mem.Allocator, n: usize, user: *anyopaque, func: *co
     var threads: [64]std.Thread = undefined;
     var spawned: usize = 0;
     while (spawned < nthreads - 1) : (spawned += 1) {
-        threads[spawned] = std.Thread.spawn(.{}, parWorker, .{&pc}) catch break;
+        threads[spawned] = rank.spawn(.{}, parWorker, .{&pc}) catch break;
     }
     parWorker(&pc); // this thread participates too
     for (threads[0..spawned]) |t| t.join();
 }
 
-// The context of the tiles of one band. gen makes the tile of one index and writes
-// it, so only one thread may run it (serialFor).
+// The context of the tiles of one band. `make` makes the tile of one index and `put`
+// writes it. `run` does both for all of them, with one thread or with many.
 const TileGenCtx = struct {
     keys: []const u64,
     idx_lists: []const []const u32,
     baker: *Baker,
-    /// The first error of `write`. No tile is made after it.
+    /// The first error of a tile or of the sink. No tile is made after it.
     failed: anyerror!void = {},
     backends: []Backend,
     gpa: std.mem.Allocator,
@@ -710,21 +709,11 @@ const TileGenCtx = struct {
     band_name: ?[*:0]const u8 = null, // the band's navigational-purpose name
     done: ?*std.atomic.Value(usize) = null,
 
-    /// Writes a finished tile at once, so that the bake does not hold all tiles of
-    /// a band beside the archive. The tiles come one after the other (serialFor).
-    /// A tile that does not compress is left out; the sink's error ends the bake.
-    fn write(c: *TileGenCtx, key: u64, bytes: []const u8) !void {
-        const b = c.baker;
-        const comp = pmtiles.StreamWriter.gzipTile(c.gpa, bytes) catch return;
-        defer c.gpa.free(comp);
-        try b.sink.func(b.sink.ctx, @intCast(key >> 48), @intCast((key >> 24) & 0xFFFFFF), @intCast(key & 0xFFFFFF), comp);
-        try b.emitted.put(key, {});
-        b.count += 1;
-    }
-
-    fn gen(uptr: *anyopaque, i: usize, scratch: std.mem.Allocator) void {
-        const c: *TileGenCtx = @ptrCast(@alignCast(uptr));
-        c.failed catch return;
+    /// Makes the tile of index `i` and compresses it: all of the work of a tile that
+    /// needs no order. More than one thread can run it at a time, each with its own
+    /// `lines` and `scratch`. Null: the place has no tile. An error ends the bake of
+    /// the chart: a tile that is left out reads as empty water. The bytes are of `c.gpa`.
+    fn make(c: *TileGenCtx, lines: *std.heap.ArenaAllocator, i: usize, scratch: std.mem.Allocator) !?[]u8 {
         const key = c.keys[i];
         const z: u8 = @intCast(key >> 48);
         const x: u32 = @intCast((key >> 24) & 0xFFFFFF);
@@ -734,9 +723,9 @@ const TileGenCtx = struct {
         // draw across the boundary) but stays out of the tile-level decisions
         // below (scamin ladders, the overscale finest-contributor scan).
         const raw_idxs = c.idx_lists[i];
-        var idxs = scratch.alloc(u32, raw_idxs.len) catch return;
-        var reach_only = scratch.alloc(bool, raw_idxs.len) catch return;
-        var holefill = scratch.alloc(bool, raw_idxs.len) catch return;
+        var idxs = try scratch.alloc(u32, raw_idxs.len);
+        var reach_only = try scratch.alloc(bool, raw_idxs.len);
+        var holefill = try scratch.alloc(bool, raw_idxs.len);
         for (raw_idxs, 0..) |v, j| {
             idxs[j] = v & ~(REACH_FLAG | HOLEFILL_FLAG);
             reach_only[j] = (v & REACH_FLAG) != 0;
@@ -761,7 +750,7 @@ const TileGenCtx = struct {
             if (any_hf) {
                 // In-window coverage = admitted cells that are neither hole-fillers
                 // nor reach-only riders (neither actually covers the tile ground).
-                const own = scratch.alloc(u32, idxs.len) catch return;
+                const own = try scratch.alloc(u32, idxs.len);
                 var own_n: usize = 0;
                 for (idxs, 0..) |ix, j| {
                     if (!holefill[j] and !reach_only[j]) {
@@ -824,7 +813,7 @@ const TileGenCtx = struct {
 
         // refs + the encoded tile are transient (gzipped right below), so they ride
         // the per-thread scratch arena — reset after this tile, no per-tile mmap.
-        const refs = scratch.alloc(scene.CellRef, idxs.len) catch return;
+        const refs = try scratch.alloc(scene.CellRef, idxs.len);
         var nrefs: usize = 0;
         for (idxs, 0..) |idx, j| {
             const be = &c.backends[idx];
@@ -835,7 +824,7 @@ const TileGenCtx = struct {
             // The FULL/EMPTY/SEAM classifier keeps the common cases free: .full
             // (a covering cell owns the whole tile) skips the cell entirely,
             // .none emits it unclipped, and only true seam tiles run Martinez.
-            const clip = coverClipForCell(scratch, BackendCov{ .backends = c.backends }, idxs, reach_only, idx, z, x, y, box);
+            const clip = try coverClipForCell(scratch, BackendCov{ .backends = c.backends }, idxs, reach_only, idx, z, x, y, box);
             if (clip == .full) continue;
             const cover_clip: ?[]const []const mvt.Point = switch (clip) {
                 .rings => |r| r,
@@ -846,7 +835,7 @@ const TileGenCtx = struct {
             // — a strictly-finer cell rides the tile (gf_tile < cscl) AND this cell
             // still owns some of it (its fills aren't fully clipped away).
             const oscl: i64 = overscaleGateDenom(be.cscl);
-            const wins_somewhere = cover_clip == null or !tileFullyCovered(scratch, cover_clip.?, box);
+            const wins_somewhere = cover_clip == null or !(try tileFullyCovered(scratch, cover_clip.?, box));
             // The band comes from THIS cell's own compilation scale, not from the
             // pass band: a quilted tile carries cells from several bands (carry
             // riders, hole-fill). The archive is replayed without the cell
@@ -857,14 +846,99 @@ const TileGenCtx = struct {
             refs[nrefs] = .{ .cell = &be.cell, .cscl = be.cscl, .feature_links = c.feature_links, .portrayal = be.portrayal, .portrayal_plain = be.portrayal_plain, .portrayal_simplified = be.portrayal_simplified, .portrayal_lights = be.portrayal_lights, .dangers = be.dangers, .line_cuts = if (be.line_cuts) |*lc| lc else null, .portrayal_national = be.portrayal_national, .geo = be.geo, .geo_world = be.geo_world, .feat_bbox = be.feat_bbox, .parsed = be.parsed, .band = @backingInt(bandOf(be.cscl)), .suppress_fills = false, .suppress_patterns = false, .cover_clip = cover_clip, .suppress_lines = false, .suppress_points = false, .oscl = oscl, .overscale_hatch = !reach_only[j] and !holefill[j] and be.cscl > 0 and gf_tile < be.cscl and wins_somewhere, .eff_scamin_floor = effScaminFloor(be.cscl), .sounding_scamin = scene.soundingScamin(be.cscl), .light_range_m = be.light_range_m };
             nrefs += 1;
         }
-        const mvt_bytes = scene.encodeTileWith(&c.lines, scratch, scratch, refs[0..nrefs], z, x, y, c.format, c.pick_attrs) catch return;
-        if (mvt_bytes.len > 0) c.failed = c.write(key, mvt_bytes);
+        const mvt_bytes = try scene.encodeTileWith(lines, scratch, scratch, refs[0..nrefs], z, x, y, c.format, c.pick_attrs);
+        if (mvt_bytes.len == 0) return null;
+        return try pmtiles.StreamWriter.gzipTile(c.gpa, mvt_bytes);
+    }
+
+    /// Writes the tile of index `i` at once, so that the bake does not hold all tiles
+    /// of a band beside the archive. The tiles come in the order of their index, from
+    /// one thread, so the archive has the same bytes with one thread and with many.
+    /// The error of the tile or of the sink ends the bake.
+    fn put(c: *TileGenCtx, i: usize, made: anyerror!?[]u8) void {
+        const tile_bytes = made catch |e| {
+            c.failed catch return; // the first error stays
+            c.failed = e;
+            return;
+        };
+        if (tile_bytes) |comp| {
+            defer c.gpa.free(comp);
+            const b = c.baker;
+            const key = c.keys[i];
+            c.failed catch return;
+            c.failed = b.sink.func(b.sink.ctx, @intCast(key >> 48), @intCast((key >> 24) & 0xFFFFFF), @intCast(key & 0xFFFFFF), comp);
+            c.failed catch return;
+            b.emitted.put(key, {}) catch |e| {
+                c.failed = e;
+                return;
+            };
+            b.count += 1;
+        }
         if (c.done) |d| {
             const n = d.fetchAdd(1, .monotonic) + 1;
             // Per-band tile bar: done = tiles done in this band so far, total = the
-            // band's planned tile count (host §3). Live updates from inside the
-            // parallel batch so a big super-tile shows movement.
+            // band's planned tile count (host §3).
             if (c.progress) |cb| if (n % 1024 == 0) cb(c.pctx, 1, (c.base - c.band_base) + n, c.band_total, c.band_index, c.band_count, c.band_name);
+        }
+    }
+
+    /// The tiles that wait for their turn in the archive, at most. It bounds the
+    /// memory of the tiles that are made and not yet written.
+    const BATCH: usize = 256;
+
+    const Par = struct {
+        c: *TileGenCtx,
+        next: std.atomic.Value(usize),
+        lo: usize,
+        hi: usize,
+        made: []anyerror!?[]u8,
+    };
+
+    fn parWork(p: *Par) void {
+        var scratch = std.heap.ArenaAllocator.init(p.c.gpa);
+        defer scratch.deinit();
+        var lines = std.heap.ArenaAllocator.init(p.c.gpa);
+        defer lines.deinit();
+        while (true) {
+            const i = p.next.fetchAdd(1, .monotonic);
+            if (i >= p.hi) return;
+            p.made[i - p.lo] = p.c.make(&lines, i, scratch.allocator());
+            _ = scratch.reset(.retain_capacity);
+        }
+    }
+
+    /// Makes and writes the tiles of all `n` indexes. With `threads` above 1, that
+    /// many threads make the tiles of a batch side by side, and this thread writes
+    /// them in the order of their index.
+    fn run(c: *TileGenCtx, n: usize, threads: usize) void {
+        if (@import("builtin").single_threaded or threads <= 1 or n < 2) {
+            var scratch = std.heap.ArenaAllocator.init(c.gpa);
+            defer scratch.deinit();
+            for (0..n) |i| {
+                c.failed catch return;
+                c.put(i, c.make(&c.lines, i, scratch.allocator()));
+                _ = scratch.reset(.retain_capacity);
+            }
+            return;
+        }
+        const made = c.gpa.alloc(anyerror!?[]u8, @min(n, BATCH)) catch {
+            c.failed = error.OutOfMemory;
+            return;
+        };
+        defer c.gpa.free(made);
+        var lo: usize = 0;
+        while (lo < n) : (lo += BATCH) {
+            c.failed catch return;
+            const hi = @min(n, lo + BATCH);
+            @memset(made[0 .. hi - lo], null);
+            var p = Par{ .c = c, .next = .init(lo), .lo = lo, .hi = hi, .made = made };
+            var pool: [MAX_TILE_THREADS]std.Thread = undefined;
+            var spawned: usize = 0;
+            const want = @min(threads, hi - lo, MAX_TILE_THREADS + 1);
+            while (spawned + 1 < want) : (spawned += 1) pool[spawned] = rank.spawn(.{}, parWork, .{&p}) catch break;
+            parWork(&p); // this thread makes tiles too
+            for (pool[0..spawned]) |t| t.join();
+            for (lo..hi) |i| c.put(i, made[i - lo]);
         }
     }
 };
@@ -887,6 +961,10 @@ pub const TileSink = struct {
 
 pub const Baker = struct {
     gpa: std.mem.Allocator,
+    /// The threads that make the tiles of this bake. 1 when each worker of a bake
+    /// has a chart of its own. A bake of fewer charts than workers gives the rest
+    /// to the tiles (`tile_threads` of the thread that makes the baker).
+    tile_threads: usize = 1,
     minzoom: u8,
     maxzoom: u8,
     emitted: std.AutoHashMap(u64, void),
@@ -925,6 +1003,7 @@ pub const Baker = struct {
     pub fn init(gpa: std.mem.Allocator, minzoom: u8, maxzoom: u8, sink: TileSink) Baker {
         return .{
             .gpa = gpa,
+            .tile_threads = @max(tile_threads, 1),
             .minzoom = minzoom,
             .maxzoom = maxzoom,
             .emitted = std.AutoHashMap(u64, void).init(gpa),
@@ -1172,7 +1251,7 @@ pub const Baker = struct {
         var done = std.atomic.Value(usize).init(0);
         var tg = TileGenCtx{ .keys = keys, .idx_lists = idx_lists, .baker = self, .backends = backends, .gpa = self.gpa, .lines = .init(self.gpa), .format = self.format, .pick_attrs = self.pick_attrs, .feature_links = self.feature_links, .context = self.context, .progress = progress, .pctx = ctx, .base = self.count, .band_base = self.band_base, .band_total = self.band_total, .band_index = self.band_index, .band_count = self.band_count, .band_name = bname, .done = &done };
         defer tg.lines.deinit();
-        serialFor(self.gpa, n, &tg, TileGenCtx.gen);
+        tg.run(n, self.tile_threads);
         try tg.failed;
 
         if (progress) |cb| cb(ctx, 1, self.count - self.band_base, self.band_total, self.band_index, self.band_count, bname);
@@ -1242,7 +1321,7 @@ pub const Baker = struct {
         var done = std.atomic.Value(usize).init(0);
         var tg = TileGenCtx{ .keys = keys, .idx_lists = idx_lists, .baker = self, .backends = backends, .gpa = self.gpa, .lines = .init(self.gpa), .format = self.format, .pick_attrs = self.pick_attrs, .feature_links = self.feature_links, .context = self.context, .progress = progress, .pctx = ctx, .base = self.count, .band_base = self.band_base, .band_total = self.band_total, .band_index = self.band_index, .band_count = self.band_count, .band_name = bname, .done = &done };
         defer tg.lines.deinit();
-        serialFor(self.gpa, n, &tg, TileGenCtx.gen);
+        tg.run(n, self.tile_threads);
         try tg.failed;
 
         if (progress) |cb| cb(ctx, 1, self.count - self.band_base, self.band_total, self.band_index, self.band_count, bname);

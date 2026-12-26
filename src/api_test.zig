@@ -2070,6 +2070,25 @@ test "below the band of a chart a hidden line has the line above it in the same 
     }
 }
 
+const SignTile = struct {
+    /// The places of the restricted zone in the tile of a view, in the world from 0 to 1.
+    fn of(a: std.mem.Allocator, src: *tile57.compose.ComposeSource, lon: f64, lat: f64, zoom: f64, turn: f64, settings: *const tile57.render.resolve.Settings, clear: ?[3]f64) ![]const [2]f64 {
+        const bytes = try tile57.compose.signTile(src, lon, lat, zoom, turn, 400, 300, settings, clear) orelse return &.{};
+        defer tile57.freeBytes(bytes);
+        var out = std.ArrayList([2]f64).empty;
+        for (try tile57.mlt.decode(a, bytes)) |layer| {
+            try testing.expectEqual(1 << 30, layer.extent);
+            for (layer.features) |f| {
+                const class = tile57.mvt.valueOf(f.properties, "class") orelse continue;
+                if (!std.mem.eql(u8, layer.name, "point_symbols") or !std.mem.eql(u8, class.string, "RESARE")) continue;
+                const p = f.parts[0][0];
+                try out.append(a, .{ @as(f64, @floatFromInt(p.x)) / (1 << 30), @as(f64, @floatFromInt(p.y)) / (1 << 30) });
+            }
+        }
+        return out.items;
+    }
+};
+
 test "each part of an area beside a finer chart keeps its sign and its name" {
     const a = testing.allocator;
     var arena_state = std.heap.ArenaAllocator.init(a);
@@ -2237,6 +2256,9 @@ test "each part of an area beside a finer chart keeps its sign and its name" {
             var with = cb;
             with.ctx = &rec;
             if (quilt) try tile57.compose.renderSurfaceView(src, c.lon, lat, c.zoom, c.turn, 400, 300, .day, &settings, &with) else try charts[0].renderSurfaceView(c.lon, lat, c.zoom, c.turn, 400, 300, .day, &settings, &with);
+            // The same signs as a tile, for a map that draws the tiles by itself.
+            const signs = if (quilt) try SignTile.of(arena, src, c.lon, lat, c.zoom, c.turn, &settings, null) else &.{};
+            if (c.quilt == null) try testing.expectEqual(0, signs.len);
             var n: usize = 0;
             for (rec.list.items) |d| {
                 // A mark of the border is no sign of the area.
@@ -2248,6 +2270,11 @@ test "each part of an area beside a finer chart keeps its sign and its name" {
                 const lon = d.at[0] * 360 - 180;
                 const in: [2]f64 = if (quilt) c.quilt orelse .{ 0, 0 } else .{ 10.0065, 10.02 };
                 try testing.expect(lon >= in[0] and lon <= in[1]);
+                if (quilt) {
+                    for (signs) |p| {
+                        if (@abs(p[0] - d.at[0]) < 1e-8 and @abs(p[1] - d.at[1]) < 1e-8) break;
+                    } else return error.NoSignInTheTile;
+                }
                 // The scene for a graphics card has it too, at the same place.
                 if (c.turn != 0) continue;
                 const s = if (quilt) try tile57.compose.renderGpuScene(src, c.lon, lat, c.zoom, 400, 300, .day, &settings, 1) else try charts[0].renderGpuScene(c.lon, lat, c.zoom, 400, 300, .day, &settings, 1);
@@ -2257,6 +2284,228 @@ test "each part of an area beside a finer chart keeps its sign and its name" {
                 } else return error.NoSignInTheScene;
             }
             try testing.expectEqual(if (quilt) @intFromBool(c.quilt != null) else c.alone, n);
+            // The own ship comes to the sign, and the sign goes 20 mm away.
+            for (signs) |old| {
+                const ship = [3]f64{ old[0] * 360 - 180, 90 - 360.0 / std.math.pi * std.math.atan(@exp((old[1] - 0.5) * 2 * std.math.pi)), 20 };
+                for (try SignTile.of(arena, src, c.lon, lat, c.zoom, c.turn, &settings, ship)) |p| {
+                    // The middle of a sign is up to 68 px from its pivot.
+                    try testing.expect(std.math.hypot(p[0] - old[0], p[1] - old[1]) * 256 * @exp2(c.zoom) > 20 * tile57.coverage.sign_fit.PX_PER_MM - 69);
+                    try testing.expect(p[0] != old[0] or p[1] != old[1]);
+                }
+            }
         }
     }
+}
+
+test "a danger shows at the scale of its chart, and where its chart takes the ground" {
+    const a = testing.allocator;
+    var b = try tile57.enc.Builder.init(a, .{ .dsnm = "US3TEST1.000", .params = .{ .cscl = 200_000 } });
+    defer b.deinit();
+    const Mark = struct { class: []const u8, at: tile57.enc.Point };
+    const marks = [_]Mark{
+        .{ .class = "OBSTRN", .at = .{ .lon = -75.4, .lat = 39.2 } },
+        .{ .class = "UWTROC", .at = .{ .lon = -75.6, .lat = 39.2 } },
+        .{ .class = "WRECKS", .at = .{ .lon = -75.8, .lat = 39.2 } },
+    };
+    // Dangers in shallow water, so their SCAMIN counts (UDWHAZ05).
+    for (marks) |m| _ = try b.point(try b.objectCode(m.class), m.at, &.{
+        .{ .code = try b.attributeCode("SCAMIN"), .value = "259999" },
+        .{ .code = try b.attributeCode("VALSOU"), .value = "2" },
+        .{ .code = try b.attributeCode("WATLEV"), .value = "3" },
+    });
+    const box = [_]tile57.enc.Point{
+        .{ .lon = -76, .lat = 39 },   .{ .lon = -75, .lat = 39 }, .{ .lon = -75, .lat = 39.5 },
+        .{ .lon = -76, .lat = 39.5 }, .{ .lon = -76, .lat = 39 },
+    };
+    _ = try b.area(try b.objectCode("M_COVR"), &.{&box}, &.{.{ .code = try b.attributeCode("CATCOV"), .value = "1" }});
+    _ = try b.area(try b.objectCode("DEPARE"), &.{&box}, &.{
+        .{ .code = try b.attributeCode("DRVAL1"), .value = "5" },
+        .{ .code = try b.attributeCode("DRVAL2"), .value = "9" },
+    });
+    const bytes = try b.write(a, null);
+    defer a.free(bytes);
+    const baked = try bakedChart("US3TEST1.000", bytes);
+    defer baked.deinit();
+
+    // The chart takes the ground from a coarser one at about 1:450,000 here. The
+    // dangers of that chart are hidden from there on, so these must show.
+    const settings = tile57.render.resolve.Settings{};
+    for ([_]struct { f64, bool }{ .{ 200_000, true }, .{ 262_000, true }, .{ 440_000, true }, .{ 700_000, false } }) |c| {
+        for (marks) |m| try expectAt(baked.chart, m.class, m.at.lon, m.at.lat, c[0], &settings, c[1]);
+    }
+}
+
+test "each danger of the sample chart shows at the scale of the chart" {
+    const a = testing.allocator;
+    const bytes = try std.Io.Dir.cwd().readFileAlloc(testIo(), sample, a, .unlimited);
+    defer a.free(bytes);
+    var cell = try tile57.formats.s57.parseCell(a, bytes);
+    defer cell.deinit();
+    const baked = try bakedChart("US5MD1MC.000", bytes);
+    defer baked.deinit();
+    var n: usize = 0;
+    for (cell.features) |f| {
+        const class = switch (f.objl) {
+            86 => "OBSTRN",
+            153 => "UWTROC",
+            159 => "WRECKS",
+            else => continue,
+        };
+        if (f.prim != 1) continue;
+        const at = cell.pointGeometry(f) orelse return error.NoPlace;
+        try expectAt(baked.chart, class, at.lon(), at.lat(), 12_000, &.{}, true);
+        n += 1;
+    }
+    try testing.expectEqual(50, n);
+}
+
+/// An open archive with its bytes, which the chart reads from.
+const Baked = struct {
+    pm: []u8,
+    chart: *tile57.Chart,
+    fn deinit(self: Baked) void {
+        self.chart.deinit();
+        tile57.freeBytes(self.pm);
+    }
+};
+
+/// The chart of `bytes`, baked and opened as an archive.
+fn bakedChart(name: []const u8, bytes: []const u8) !Baked {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try std.fs.path.join(arena.allocator(), &.{ try tmpPath(arena.allocator(), &tmp), name });
+    try std.Io.Dir.cwd().writeFile(testIo(), .{ .sub_path = path, .data = bytes });
+    const pm = (try tile57.bake.chartBytes(path, null)) orelse return error.NoArchive;
+    errdefer tile57.freeBytes(pm);
+    return .{ .pm = pm, .chart = try tile57.Chart.openBytes(pm, .pmtiles, null) };
+}
+
+fn expectAt(chart: *tile57.Chart, class: []const u8, lon: f64, lat: f64, denom: f64, m: *const tile57.render.resolve.Settings, shows: bool) !void {
+    errdefer std.debug.print("{s} at {d}, {d}, 1:{d}\n", .{ class, lon, lat, denom });
+    // QueryClasses keeps 8 objects, and a harbor has more at one point.
+    const Find = struct {
+        class: []const u8,
+        found: bool = false,
+        fn onFeature(ctx: ?*anyopaque, cls: [*]const u8, cls_len: usize, _: [*]const u8, _: usize, _: [*]const u8, _: usize) callconv(.c) void {
+            const self: *@This() = @ptrCast(@alignCast(ctx.?));
+            if (std.mem.eql(u8, cls[0..cls_len], self.class)) self.found = true;
+        }
+    };
+    var find = Find{ .class = class };
+    const cb: tile57.render.query.QueryCb = .{ .ctx = &find, .feature = &Find.onFeature };
+    // A view of the library has one zoom more than a map with the style.
+    try chart.queryPoint(lon, lat, tile57.style.scaminDisplayZoom(denom, lat) + 1, m, &cb);
+    try testing.expectEqual(shows, find.found);
+}
+
+/// A chart with one depth area, and what `add` puts into it, as an archive.
+fn wayChart(a: std.mem.Allocator, arena: std.mem.Allocator, name: []const u8, cscl: i32, east: f64, depth: []const u8, add: *const fn (*tile57.enc.Builder) anyerror!void) !*tile57.Chart {
+    var b = try tile57.enc.Builder.init(a, .{ .dsnm = name, .isdt = "20261225", .params = .{ .cscl = cscl } });
+    defer b.deinit();
+    const sea = wayBox(10, 50, east, 50.02);
+    _ = try b.area(try b.objectCode("M_COVR"), &.{&sea}, &.{.{ .code = try b.attributeCode("CATCOV"), .value = "1" }});
+    _ = try b.area(try b.objectCode("DEPARE"), &.{&sea}, &.{
+        .{ .code = try b.attributeCode("DRVAL1"), .value = depth }, .{ .code = try b.attributeCode("DRVAL2"), .value = "50" },
+    });
+    try add(&b);
+    const bytes = try b.write(arena, null);
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try std.fs.path.join(arena, &.{ try tmpPath(arena, &tmp), name });
+    try std.Io.Dir.cwd().writeFile(testIo(), .{ .sub_path = path, .data = bytes });
+    const pm = (try tile57.bake.chartBytes(path, null)) orelse return error.NoArchive;
+    defer tile57.freeBytes(pm);
+    return tile57.Chart.openBytes(try arena.dupe(u8, pm), .pmtiles, null);
+}
+
+fn wayBox(w: f64, s: f64, e: f64, n: f64) [5]tile57.enc.Point {
+    return .{ .{ .lon = w, .lat = s }, .{ .lon = w, .lat = n }, .{ .lon = e, .lat = n }, .{ .lon = e, .lat = s }, .{ .lon = w, .lat = s } };
+}
+
+test "what lies in the way: the best chart of each place, and what a view hides" {
+    const a = testing.allocator;
+    var arena_state = std.heap.ArenaAllocator.init(a);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const Has = struct {
+        fn attr(b: *tile57.enc.Builder, name: []const u8, value: []const u8) !tile57.formats.s57.Attr {
+            return .{ .code = try b.attributeCode(name), .value = value };
+        }
+        fn fine(b: *tile57.enc.Builder) anyerror!void {
+            // A rock that a view hides from 1:5,000 on, and a deep one.
+            _ = try b.point(try b.objectCode("UWTROC"), .{ .lon = 10.005, .lat = 50.0101 }, &.{ try attr(b, "VALSOU", "1.5"), try attr(b, "WATLEV", "3"), try attr(b, "SCAMIN", "4999") });
+            _ = try b.point(try b.objectCode("UWTROC"), .{ .lon = 10.007, .lat = 50.01 }, &.{ try attr(b, "VALSOU", "18"), try attr(b, "WATLEV", "3") });
+            // A restricted area, whose fill no view shows.
+            // A tower in the open sea stands on a land area that is only a point.
+            _ = try b.point(try b.objectCode("LNDARE"), .{ .lon = 10.0085, .lat = 50.0095 }, &.{});
+            _ = try b.area(try b.objectCode("RESARE"), &.{&wayBox(10.010, 50.005, 10.012, 50.015)}, &.{try attr(b, "RESTRN", "1")});
+        }
+        fn nothing(_: *tile57.enc.Builder) anyerror!void {}
+        fn coarse(b: *tile57.enc.Builder) anyerror!void {
+            // Shoals: one below the better chart, which does not have it, and one beside.
+            for ([_]f64{ 10.015, 10.030 }) |west| _ = try b.area(try b.objectCode("DEPARE"), &.{&wayBox(west, 50.008, west + 0.002, 50.012)}, &.{ try attr(b, "DRVAL1", "0"), try attr(b, "DRVAL2", "2") });
+        }
+    };
+    const fine = try wayChart(a, arena, "FINE001.000", 12000, 10.02, "20", &Has.fine);
+    defer fine.deinit();
+    const coarse = try wayChart(a, arena, "COARSE1.000", 90000, 10.04, "20", &Has.coarse);
+    defer coarse.deinit();
+    const archives = [_]tile57.compose.ChartArchive{
+        .{ .reader = fine.pmtilesReader().?, .cov = fine.decodedCoverage().? },
+        .{ .reader = coarse.pmtilesReader().?, .cov = coarse.decodedCoverage().? },
+    };
+    const src = (try tile57.compose.ComposeSource.open(a, &archives, null)) orelse return error.NoCoverage;
+    defer src.deinit();
+
+    const Point = tile57.render.way.Point;
+    // To the east, and out of all charts. 1:90,000 is good enough for 100 m.
+    var points = [_]Point{ .{ .lon = 10.001, .lat = 50.01, .port_m = 100, .starboard_m = 100 }, .{ .lon = 10.045, .lat = 50.01, .port_m = 0, .starboard_m = 0 } };
+    var f = try tile57.compose.way(src, arena, &points, .{ .safety_contour = 5 });
+    const Kind = tile57.render.way.Kind;
+    // One degree of longitude here is 71,700 m.
+    const want = [_]struct { Kind, f64, []const u8 }{ .{ .danger, 287, "UWTROC" }, .{ .land, 537, "LNDARE" }, .{ .area, 645, "RESARE" }, .{ .shoal, 2079, "DEPARE" }, .{ .no_chart, 2796, "" } };
+    for (f) |x| if (f.len != want.len) std.debug.print("{t} {d:.0} {s} {s}\n", .{ x.kind, x.along, x.class, x.cell });
+    try testing.expectEqual(want.len, f.len);
+    for (want, f) |w, x| {
+        try testing.expectEqual(w[0], x.kind);
+        try testing.expectApproxEqAbs(w[1], x.along, 12);
+        try testing.expectEqualStrings(w[2], x.class);
+    }
+    try testing.expectEqual(1.5, f[0].value);
+    // The rock is 11 m to the north, so to port.
+    try testing.expectApproxEqAbs(-11, f[0].beside, 1);
+    try testing.expectApproxEqAbs(10.005, f[0].lon, 1e-5);
+
+    // The same way back has the same finds in the other order, and the rock to starboard.
+    points = .{ .{ .lon = 10.045, .lat = 50.01, .port_m = 100, .starboard_m = 100 }, .{ .lon = 10.001, .lat = 50.01, .port_m = 0, .starboard_m = 0 } };
+    f = try tile57.compose.way(src, arena, &points, .{ .safety_contour = 5 });
+    try testing.expectEqual(want.len, f.len);
+    try testing.expectEqual(Kind.danger, f[want.len - 1].kind);
+    try testing.expectApproxEqAbs(11, f[want.len - 1].beside, 1);
+
+    // In a strip of 10 m the coarse chart says nothing about the place of a shoal.
+    points[0].port_m = 10;
+    f = try tile57.compose.way(src, arena, &points, .{ .safety_contour = 5 });
+    const has = for (f) |x| {
+        if (x.kind == .coarse) break x;
+    } else return error.NoCoarse;
+    try testing.expectEqual(90000, has.value);
+
+    // Water that begins at the contour is not less deep than it. A tile has 32 bits.
+    for ([_][]const u8{ "1.8", "3.6", "10.9" }) |depth| {
+        const edge = try wayChart(a, arena, "EDGE001.000", 12000, 10.02, depth, &Has.nothing);
+        defer edge.deinit();
+        const alone = (try tile57.compose.ComposeSource.open(a, &.{.{ .reader = edge.pmtilesReader().?, .cov = edge.decodedCoverage().? }}, null)) orelse return error.NoCoverage;
+        defer alone.deinit();
+        const line = [_]Point{ .{ .lon = 10.001, .lat = 50.01, .port_m = 50, .starboard_m = 50 }, .{ .lon = 10.019, .lat = 50.01, .port_m = 0, .starboard_m = 0 } };
+        const contour = try std.fmt.parseFloat(f64, depth);
+        try testing.expectEqual(0, (try tile57.compose.way(alone, arena, &line, .{ .safety_contour = contour })).len);
+        const shallow = try tile57.compose.way(alone, arena, &line, .{ .safety_contour = contour + 0.1 });
+        try testing.expectEqual(1, shallow.len);
+        try testing.expectEqual(contour, shallow[0].value);
+    }
+    try testing.expectError(error.InvalidView, tile57.compose.way(src, arena, points[0..1], .{ .safety_contour = 5 }));
+    try testing.expectError(error.InvalidView, tile57.compose.way(src, arena, &points, .{ .safety_contour = std.math.nan(f64) }));
 }

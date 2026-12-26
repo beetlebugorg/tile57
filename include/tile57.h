@@ -762,7 +762,8 @@ struct tile57_mariner {
     bool text_names, show_light_descriptions, text_other;
     bool date_dependent, highlight_date_dependent;
     char date_view[9]; /* "YYYYMMDD", "today", or "" (no viewing date: no
-                        * object is hidden by its dates). */
+                        * object is hidden by its dates). Any other text is
+                        * TILE57_ERR_BADARG. */
     bool ignore_scamin; /* no feature is hidden by its smallest scale (SCAMIN),
                          * the switch of S-52 PresLib 10.4.2. */
     double size_scale;  /* physical-scale multiplier applied to icon-size /
@@ -1790,6 +1791,46 @@ tile57_status tile57_compose_surface(tile57_compose *c, double lon, double lat, 
                                      const tile57_mariner *m,
                                      const tile57_surface_cb *surface, tile57_error *err);
 
+/* A place on the ground, and how far from it a new sign must be, in mm on the screen.
+ * S-52 PresLib 8.5.2 asks for 20 mm around the own ship when the ship is in the middle
+ * of the display. A size_scale of the mariner other than 1 makes these mm larger too. */
+typedef struct tile57_clear {
+    double lon, lat;
+    double mm;
+} tile57_clear;
+
+/* The signs that a view of the chart tiles lacks, as one tile.
+ *
+ * A tile of tile57_compose_tile has the sign of an area at one point, near its middle.
+ * In a view of another part of the area there is only a border. This call gives the
+ * signs and the names of these areas, each at a place in the part that the view shows
+ * (S-52 PresLib 6.2.2). A view that tile57 draws has them already.
+ *
+ * *out is a tile in MLT for the whole world, 0/0/0, with an extent of 2^30 units. It has
+ * the layers and the properties of the chart tiles. Show it as a source of its own with the
+ * name `signs`: see tile57_style_build. All signs are in one tile, so they change in one
+ * frame. NULL/0 with TILE57_OK means that the view lacks none.
+ *
+ * The tile is for charttable. Do not show it with MapLibre GL JS: 5.24 draws a sign of such
+ * a tile in a wrong place at a high zoom, hundreds of pixels away at zoom 14.
+ * Free *out with tile57_free.
+ *
+ * lon, lat, zoom, width, and height are those of the views of tile57. charttable has tiles
+ * of 512 px, so its host adds 1 to the zoom.
+ *
+ * Call it when the view comes to rest. A sign stays on its place from call to call until
+ * the place leaves the view, or until `clear` comes to it. Between two calls the picture
+ * can show the sign of an area two times, when the point of the chart tile comes into the
+ * view. `m` gives the size of the signs and ignore_scamin. `clear` is NULL for no such
+ * place. The call can run beside other calls on the same compositor. The compositor keeps
+ * the places of one view: for two views at a time, open two compositors.
+ * TILE57_ERR_UNSUPPORTED on a raster compositor. */
+tile57_status tile57_compose_signs(tile57_compose *c, double lon, double lat, double zoom,
+                                   double rotation_rad, /* view rotation, radians CW; 0 = north-up */
+                                   uint32_t width, uint32_t height,
+                                   const tile57_mariner *m, const tile57_clear *clear,
+                                   uint8_t **out, size_t *out_len, tile57_error *err);
+
 /* The composed VIEW-level, globally-decluttered TEXT pass — tile57_chart_labels
  * across the WHOLE composed set. Emits ONLY the surviving labels (through the
  * surface's draw_text_str / draw_text) resolved against one collision pool spanning
@@ -1851,6 +1892,97 @@ tile57_status tile57_compose_query(tile57_compose *c, double lon, double lat, do
 tile57_status tile57_compose_water(tile57_compose *c, double lon, double lat, double zoom,
                                    double max_px, double bearing, float *out, size_t count,
                                    tile57_error *err);
+
+/* The safety contour that a view of WIDTH x HEIGHT px draws in place of the one of the
+ * mariner, in meters. A chart has some depth contours only. When it lacks safety_contour,
+ * it draws the next deeper one, and S-52 asks a display to say so: show both numbers.
+ * *out is NaN when the charts of the view have the contour, or when they need none. Where
+ * two charts take two contours, *out is the deeper one. For a turned view, pass the size
+ * of the box around it. The call reads the tiles of the view, so make it when the view
+ * rests, and not for each frame. */
+tile57_status tile57_compose_deeper_contour(tile57_compose *c, double lon, double lat, double zoom,
+                                            uint32_t width, uint32_t height,
+                                            double safety_contour, double *out,
+                                            tile57_error *err);
+
+/* ---- the way of a vessel ------------------------------------------------------
+ *
+ * What lies in the way of a vessel: along a line, in a strip with a width on each
+ * side. The look ahead of an app asks it for the next minutes, and a route for each of
+ * its legs.
+ *
+ * It reads the best chart of each place, and what the chart has: no setting of the
+ * mariner and no scale hides an object. What counts is the list of S-52 PresLib 10.5.9,
+ * 10.5.10, and 10.5.12.
+ *
+ * No find does not say that the way is safe. It says that the charts have nothing of
+ * this list. The strip has no margin for the error of the position, for the tide, or for
+ * the depth that a vessel gains at speed: the host puts them into the width, the
+ * contour, and the height. An area with a rule counts at its limit, and one that the
+ * chart fills counts inside too.
+ *
+ * It is not for each frame. 2 miles take some milliseconds, and an ocean seconds. Ask for
+ * a long route on another thread with a compositor of its own, as two calls on one
+ * compositor must not run at a time.
+ *
+ * A hole in the charts, or in the water that somebody surveyed, has a smallest size: a
+ * sixtieth of the width of the strip, and at least 5 m. A smaller one is no find. */
+
+typedef struct {
+    double lon, lat;
+    double port_m;      /* the strip of the leg that begins here, more than 0 and  */
+    double starboard_m; /* at most 20000 m. The last point has no leg and no width */
+} tile57_way_point;
+
+typedef struct {
+    double safety_contour_m; /* less deep water is not safe                        */
+    double height_m;         /* over the water. 0 or NaN is not known: then each
+                              * bridge and each cable is a find                     */
+} tile57_vessel;
+
+typedef enum {
+    TILE57_WAY_SHOAL = 1,     /* water that can be less deep than the safety contour */
+    TILE57_WAY_LAND = 2,      /* land, a pier, a pontoon                            */
+    TILE57_WAY_DANGER = 3,    /* a rock, a wreck, or another danger that is not deeper
+                               * than the safety contour, or of no known depth      */
+    TILE57_WAY_OBJECT = 4,    /* a platform, a pile, a fish trap                    */
+    TILE57_WAY_OVERHEAD = 5,  /* a bridge or a cable that is too low                */
+    TILE57_WAY_AID = 6,       /* a buoy, a beacon, or another aid to navigation     */
+    TILE57_WAY_AREA = 7,      /* an area with a rule or a caution                   */
+    TILE57_WAY_NO_SURVEY = 8, /* nobody surveyed the water                          */
+    TILE57_WAY_NO_CHART = 9,  /* no chart says what is there                        */
+    TILE57_WAY_COARSE = 10,   /* only a chart whose scale is too small for the strip:
+                               * half a millimeter on it is wider than one side     */
+} tile57_way_kind;
+
+typedef struct {
+    int kind;         /* tile57_way_kind */
+    double along_m;   /* the first place in the strip, from the start of the way    */
+    double until_m;   /* the last place */
+    double beside_m;  /* the first place from the line, more than 0 to starboard     */
+    double near_m;    /* the smallest distance from the line, 0 when it goes over    */
+    double lon, lat;  /* the first place */
+    double value;     /* the least depth or the clearance in meters, or for
+                       * TILE57_WAY_COARSE the N of the scale 1:N. NaN is not known */
+    const char *cls;      size_t cls_len;  /* as for tile57_query_cb. "" with no object */
+    const char *s57_json; size_t s57_len;
+    const char *cell;     size_t cell_len;
+} tile57_way_find;
+
+typedef struct {
+    void *ctx;
+    void (*find)(void *ctx, const tile57_way_find *f); /* good for the call only */
+} tile57_way_cb;
+
+/* Calls cb->find for each find, in the order of the way. The parts of one object are one
+ * find, and so are the parts of one stretch of shallow or unknown water: `cls` and `cell`
+ * are then those of its first place. Two like objects side by side, such as two piles, can
+ * be one find too: `near_m` is that of the nearer one. 2 to 4096 points. A leg goes the shorter way around
+ * the world, on one course. A tile that does not read is an error, and no find is given:
+ * with less, the way would look clear. */
+tile57_status tile57_compose_way(tile57_compose *c, const tile57_way_point *points, size_t count,
+                                 const tile57_vessel *vessel, const tile57_way_cb *cb,
+                                 tile57_error *err);
 
 /* Fill *out with the compositor's zoom range + union coverage bounds. */
 void tile57_compose_get_meta(tile57_compose *c, tile57_compose_meta *out);
@@ -2022,6 +2154,11 @@ void tile57_assets_free(tile57_assets *out);
  * date validity, text groups, …) onto every source:"chart" layer. The template +
  * colortables are produced by the engine's asset generator; the host fills
  * tile57_mariner (section 4) from its UI.
+ *
+ * A host can put a second source with the name `signs` into the `sources` of the
+ * template, for the tile of tile57_compose_signs. Then the style has each layer of signs
+ * and of texts a second time, for this source, with "#signs" at the end of its id:
+ *   "signs":{"type":"vector","tiles":["signs://{z}/{x}/{y}"],"maxzoom":0,"encoding":"mlt"}
  *
  * The S-52 colortables and base style template are baked into the library, so a
  * host can generate a complete style with no on-disk catalogue or template file:
