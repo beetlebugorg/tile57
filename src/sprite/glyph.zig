@@ -9,6 +9,7 @@ const Allocator = std.mem.Allocator;
 // C glue (src/sprite/svgraster.c): stb_truetype SDF + the shared PNG encoder.
 extern fn tg_glyph_sdf(font: [*]const u8, font_len: c_int, cp: c_int, em_px: f32, pad: c_int, onedge: c_int, dist_scale: f32, w: *c_int, h: *c_int, xoff: *c_int, yoff: *c_int, advance: *f32) callconv(.c) ?[*]u8;
 extern fn tg_glyph_free(p: ?[*]u8) callconv(.c) void;
+extern fn tg_svg_no_memory() callconv(.c) c_uint;
 extern fn tg_glyph_present(font: [*]const u8, font_len: c_int, cp: c_int) callconv(.c) c_int;
 
 /// True when `font` has a glyph of its own for `cp`. A codepoint the face does
@@ -90,7 +91,10 @@ pub fn build(a: Allocator, font: []const u8, cps: []const u21, em_px: f32, pad: 
         var yoff: c_int = 0;
         var adv: f32 = 0;
         // GPU-atlas SDF encoding: edge at 128, a symmetric ±pad-px field (127/pad).
+        const before = tg_svg_no_memory();
         const sdf = tg_glyph_sdf(font.ptr, @intCast(font.len), @intCast(cp), em_px, @intCast(pad), 128, 127.0 / @as(f32, @floatFromInt(pad)), &w, &h, &xoff, &yoff, &adv);
+        errdefer if (sdf) |p| tg_glyph_free(p); // until `cells` has it
+        if (tg_svg_no_memory() != before) return error.OutOfMemory;
         const gi = GlyphInfo{
             .off_x = @as(f32, @floatFromInt(xoff)) / em_px,
             .off_y = @as(f32, @floatFromInt(yoff)) / em_px,

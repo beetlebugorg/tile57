@@ -34,7 +34,7 @@ const colorprofile_registry = @import("colorprofile_registry");
 // the host app's footprint sticks at the worst transient peak forever. libc
 // malloc unmaps large blocks on free and Instruments can see it. Hot paths
 // allocate through arenas, so per-alloc speed is not the bottleneck.
-const gpa = std.heap.c_allocator;
+const gpa = @import("heap").allocator;
 const Chart = chart.Chart;
 
 // One std.Io for the whole C ABI, stood up on first use and kept for the life
@@ -1634,7 +1634,7 @@ export fn tile57_compose_open(
 
     // A tile of this handle has its complex line styles walked. With an empty
     // table, each of them becomes a plain dashed line.
-    chart.registerLinestyles();
+    chart.registerLinestyles() catch |e| return fail(err, e);
     const src = (compose.ComposeSource.open(gpa, archives[0..na], sidecar.bytes) catch |e| return switch (e) {
         // A picture archive (a baked RNC) opened as a vector chart would pass
         // every check above — it carries coverage and a scale — and then compose
@@ -1703,7 +1703,7 @@ export fn tile57_compose_tree(
     // them), so tile57_compose_close alone releases the whole set.
     // A tile of this handle has its complex line styles walked. With an empty
     // table, each of them becomes a plain dashed line.
-    chart.registerLinestyles();
+    chart.registerLinestyles() catch |e| return fail(err, e);
     const src = (compose.ComposeSource.openFiles(io, gpa, paths.items, owned) catch |e| return failCtx(err, e, d)) orelse
         return failWith(err, .unsupported, "no archive carries per-cell coverage");
     sidecar.refresh(io, src);

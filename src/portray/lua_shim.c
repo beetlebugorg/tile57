@@ -1431,7 +1431,12 @@ int tg_portray_run(const char *dir, size_t dir_len, const tg_portray_ctx *ctx) {
         tg_portray_job job = {dir, dir_len, ctx, -100};
         lua_pushcfunction(L, tg_portray_protected);
         lua_pushlightuserdata(L, &job);
-        rc = lua_pcall(L, 1, 0, 0) == LUA_OK ? job.rc : -5;
+        if (lua_pcall(L, 1, 0, 0) != LUA_OK) {
+            /* A number would become a string, which needs memory. */
+            const char *why = lua_type(L, -1) == LUA_TSTRING ? lua_tostring(L, -1) : NULL;
+            rc = -5;
+            if (!pool.failed) fprintf(stderr, "[s101] the rules ended: %s\n", why ? why : "no message");
+        } else rc = job.rc;
         if (pool.failed) rc = TG_NO_MEMORY;
         tg_trace_active = 0;
         lua_close(L);
