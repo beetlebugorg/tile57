@@ -104,3 +104,17 @@ test "a bake with other depths or dangers has another number" {
     , .{ REVISION, revision, got });
     return error.TheBakeIsNotTheOneOfItsNumber;
 }
+
+test "the tiles of a chart made by four threads give the bytes of one thread" {
+    tile57.portray.setQuiet(true);
+    const cell = "bindings/go/testdata/US5MD1MC.000";
+    const one = (try tile57.bake.chartBytes(cell, null)) orelse return error.NoArchive;
+    defer tile57.freeBytes(one);
+    // A worker of a bake with fewer charts than workers sets this for its thread.
+    tile57.scene.bake_enc.tile_threads = 4;
+    defer tile57.scene.bake_enc.tile_threads = 1;
+    const four = (try tile57.bake.chartBytes(cell, null)) orelse return error.NoArchive;
+    defer tile57.freeBytes(four);
+    try std.testing.expectEqual(one.len, four.len);
+    try std.testing.expect(std.mem.eql(u8, one, four));
+}
