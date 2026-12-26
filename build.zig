@@ -551,6 +551,7 @@ pub fn build(b: *std.Build) void {
         .imports = &.{
             .{ .name = "s57", .module = s57_mod },
             .{ .name = "s101", .module = s101_mod },
+            .{ .name = "rank", .module = rank_mod },
         },
     });
     addLua(b, portray_mod, .{ .posix = lua_posix, .ios = target.result.os.tag == .ios, .wasm = for_wasm });
@@ -973,6 +974,7 @@ pub fn build(b: *std.Build) void {
         .imports = &.{
             .{ .name = "s57", .module = s57_mod },
             .{ .name = "s101", .module = s101_mod },
+            .{ .name = "rank", .module = rank_mod },
         },
     });
     addLua(b, portray_wasm, .{ .wasm = true });
@@ -1461,6 +1463,7 @@ pub fn build(b: *std.Build) void {
             .link_libc = true,
         });
         api_mod.addImport("tile57", tile57_mod);
+        api_mod.addImport("portray", portray_mod);
         api_mod.addImport("zipsrc", zipsrc_mod);
         api_mod.addImport("rank", rank_mod);
         api_mod.addImport("auxfiles", auxfiles_mod);

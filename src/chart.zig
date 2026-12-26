@@ -1080,6 +1080,8 @@ fn bakeFileWorker(ctx: *BakeFileCtx) void {
     // that are there. The count of threads stays that of the workers.
     bake_enc.tile_threads = ctx.tile_threads;
     defer bake_enc.tile_threads = 1;
+    portray.pass_threads = ctx.tile_threads;
+    defer portray.pass_threads = 1;
     while (true) {
         if (ctx.cancel.load(.monotonic)) return; // a peer's progress callback said stop
         const i = ctx.next.fetchAdd(1, .monotonic);

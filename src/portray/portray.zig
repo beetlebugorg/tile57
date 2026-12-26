@@ -8,6 +8,7 @@
 
 const std = @import("std");
 const s57 = @import("s57");
+const rank = @import("rank");
 const adapter = @import("s101").adapter;
 const unmapped = @import("unmapped.zig");
 /// One adapted feature, as the bridge accessors serve it to the rules.
@@ -760,7 +761,9 @@ pub fn portrayCellTracedAdapted(arena: std.mem.Allocator, cell: *const s57.Cell,
 
 /// Give each S-57 object with no S-101 class its instructions in `streams`
 /// (see unmapped.zig), and give `streams` back.
-fn drawUnmapped(arena: std.mem.Allocator, cell: *const s57.Cell, streams: []?[]const u8, ctx: Context, which: enum { all, areas }) ![]?[]const u8 {
+const UnmappedOf = enum { all, areas };
+
+fn drawUnmapped(arena: std.mem.Allocator, cell: *const s57.Cell, streams: []?[]const u8, ctx: Context, which: UnmappedOf) ![]?[]const u8 {
     if (cell.native) return streams;
     for (cell.features, streams) |f, *st| {
         if (st.* != null or (which == .areas and f.prim != 3) or !unmapped.isUnmapped(f)) continue;
@@ -963,8 +966,6 @@ fn zonesForEachContour(arena: std.mem.Allocator, adapted: []const adapter.Adapte
 /// dedup / three-variant machinery is identical, only the adaptation source differs.
 pub fn portrayCellVariantsAdapted(arena: std.mem.Allocator, cell: *const s57.Cell, all: []const adapter.Adapted, rules_dir: []const u8) !CellPortrayal {
     const adapted = try zonesForEachContour(arena, all);
-    const base = try portrayCellWithAdapted(arena, cell, adapted, rules_dir, Context.bake);
-
     // Partition the adapted features by the variant they can contribute. "Surface"
     // → the plain-boundary variant; "Point" → the simplified-symbol variant
     // (SOUNDG is already excluded from `adapted`, and "Curve" varies under neither).
@@ -990,37 +991,146 @@ pub fn portrayCellVariantsAdapted(arena: std.mem.Allocator, cell: *const s57.Cel
         if (!std.mem.eql(u8, ad.primitive, "Point") and hasDistanceMark(cell, ad)) try points.append(arena, ad);
     }
 
-    var cp = CellPortrayal{ .base = base, .dangers = try runDangers(arena, cell, adapted, rules_dir) };
-    if (areas.items.len > 0 or hasUnmappedArea(cell)) {
-        const ctx = Context.bake.with(.{ .plain_boundaries = true });
-        cp.plain = try drawUnmapped(arena, cell, try runAdapted(arena, cell, areas.items, rules_dir, ctx), ctx, .areas);
+    // Each pass has its own Lua state and its own results, so the passes run side by
+    // side. The largest ones are the first: the common pass and those of the languages.
+    const langs = try adapter.languages(arena, adapted);
+    var jobs = std.ArrayList(Job).empty;
+    try jobs.ensureTotalCapacity(arena, 5 + langs.len);
+    jobs.appendAssumeCapacity(.{ .work = .{ .streams = .{ .adapted = adapted, .ctx = Context.bake, .unmapped = .all } } });
+    const first_lang = jobs.items.len;
+    for (langs) |lang| {
+        var job: Job = .{ .work = .{ .language = adapted }, .lang = lang };
+        if (lang.len >= job.lang_z.len) continue;
+        @memcpy(job.lang_z[0..lang.len], lang);
+        job.lang_z[lang.len] = 0;
+        jobs.appendAssumeCapacity(job);
     }
-    if (points_len > 0) {
-        const streams = try runAdapted(arena, cell, points.items, rules_dir, Context.bake.with(.{ .simplified_symbols = true }));
+    const last_lang = jobs.items.len;
+    jobs.appendAssumeCapacity(.{ .work = .{ .dangers = adapted } });
+    const plain: ?usize = if (areas.items.len > 0 or hasUnmappedArea(cell)) jobs.items.len else null;
+    if (plain != null) jobs.appendAssumeCapacity(.{ .work = .{ .streams = .{
+        .adapted = areas.items,
+        .ctx = Context.bake.with(.{ .plain_boundaries = true }),
+        .unmapped = .areas,
+    } } });
+    const simplified: ?usize = if (points_len > 0) jobs.items.len else null;
+    if (simplified != null) jobs.appendAssumeCapacity(.{ .work = .{ .streams = .{
+        .adapted = points.items,
+        .ctx = Context.bake.with(.{ .simplified_symbols = true }),
+    } } });
+    const full: ?usize = if (lights.items.len > 0) jobs.items.len else null;
+    if (full != null) jobs.appendAssumeCapacity(.{ .work = .{ .streams = .{
+        .adapted = lights.items,
+        .ctx = Context.bake.with(.{ .full_light_lines = true }),
+    } } });
+    try runJobs(arena, cell, rules_dir, jobs.items);
+
+    var cp = CellPortrayal{ .base = jobs.items[0].streams, .dangers = jobs.items[last_lang].dangers };
+    if (plain) |i| cp.plain = jobs.items[i].streams;
+    if (simplified) |i| {
+        const streams = jobs.items[i].streams;
         for (points.items[points_len..]) |ad| streams[ad.feature_index] = null;
         cp.simplified = streams;
     }
-    if (lights.items.len > 0)
-        cp.lights = try runAdapted(arena, cell, lights.items, rules_dir, Context.bake.with(.{ .full_light_lines = true }));
+    if (full) |i| cp.lights = jobs.items[i].streams;
     // One pass per language the chart states. The catalogue compares
     // featureName.language against PreferredLanguage, so each pass picks that
     // language's name and leaves every other instruction as it was.
-    const langs = try adapter.languages(arena, adapted);
-    if (langs.len > 0) {
-        var passes = std.ArrayList(LangStreams).empty;
-        for (langs) |lang| {
-            var buf: [16]u8 = undefined;
-            if (lang.len >= buf.len) continue;
-            @memcpy(buf[0..lang.len], lang);
-            buf[lang.len] = 0;
-            const z: [:0]const u8 = buf[0..lang.len :0];
-            const st = try portrayCellWithAdapted(arena, cell, adapted, rules_dir, Context.bake.with(.{ .preferred_language = z }));
-            try passes.append(arena, .{ .lang = lang, .streams = st });
-        }
-        cp.national = passes.items;
+    if (last_lang > first_lang) {
+        const passes = try arena.alloc(LangStreams, last_lang - first_lang);
+        for (passes, jobs.items[first_lang..last_lang]) |*pass, job| pass.* = .{ .lang = job.lang, .streams = job.streams };
+        cp.national = passes;
     }
     return cp;
 }
+
+/// How many threads the passes of one chart can use. The worker of a bake sets
+/// it for its thread, as it sets `bake_enc.tile_threads`. With more than 1, the
+/// arena of `portrayCellVariants` must take calls from several threads: an
+/// `ArenaAllocator` does, when the allocator under it does.
+pub threadlocal var pass_threads: usize = 1;
+
+/// One pass of the rules over a chart, with its result.
+const Job = struct {
+    work: union(enum) {
+        /// The features of `adapted` with the settings `ctx`, and with `unmapped`
+        /// the drawings of the classes that S-101 does not have.
+        streams: struct { adapted: []const adapter.Adapted, ctx: Context, unmapped: ?UnmappedOf = null },
+        /// The common pass with the names in the language `lang`.
+        language: []const adapter.Adapted,
+        dangers: []const adapter.Adapted,
+    },
+    lang: []const u8 = "",
+    lang_z: [16]u8 = undefined,
+    streams: []?[]const u8 = &.{},
+    dangers: []const s57.danger.Entry = &.{},
+    failed: ?anyerror = null,
+
+    fn run(job: *Job, arena: std.mem.Allocator, cell: *const s57.Cell, rules_dir: []const u8) void {
+        job.make(arena, cell, rules_dir) catch |e| {
+            job.failed = e;
+        };
+    }
+
+    fn make(job: *Job, arena: std.mem.Allocator, cell: *const s57.Cell, rules_dir: []const u8) !void {
+        switch (job.work) {
+            .streams => |w| {
+                const streams = try runAdapted(arena, cell, w.adapted, rules_dir, w.ctx);
+                job.streams = if (w.unmapped) |which| try drawUnmapped(arena, cell, streams, w.ctx, which) else streams;
+            },
+            .language => |adapted| {
+                const z: [:0]const u8 = job.lang_z[0..job.lang.len :0];
+                job.streams = try portrayCellWithAdapted(arena, cell, adapted, rules_dir, Context.bake.with(.{ .preferred_language = z }));
+            },
+            .dangers => |adapted| job.dangers = try runDangers(arena, cell, adapted, rules_dir),
+        }
+    }
+};
+
+const JobQueue = struct {
+    jobs: []Job,
+    next: std.atomic.Value(usize) = .init(0),
+    arena: std.mem.Allocator,
+    cell: *const s57.Cell,
+    rules_dir: []const u8,
+
+    /// `own` is the allocator of this thread for the jobs that it takes.
+    fn work(q: *JobQueue, own: std.mem.Allocator) void {
+        while (true) {
+            const i = q.next.fetchAdd(1, .monotonic);
+            if (i >= q.jobs.len) return;
+            q.jobs[i].run(own, q.cell, q.rules_dir);
+        }
+    }
+
+    /// A thread beside the caller. Its results stay, so its arena has no end of
+    /// its own: the memory goes back with the arena of the chart.
+    fn beside(q: *JobQueue) void {
+        var own = std.heap.ArenaAllocator.init(q.arena);
+        q.work(own.allocator());
+    }
+};
+
+/// Runs each job, on `pass_threads` threads at most, and gives the first error
+/// in the order of the jobs. The results do not depend on the count of threads.
+fn runJobs(arena: std.mem.Allocator, cell: *const s57.Cell, rules_dir: []const u8, jobs: []Job) !void {
+    var q = JobQueue{ .jobs = jobs, .arena = arena, .cell = cell, .rules_dir = rules_dir };
+    var threads: [MAX_PASS_THREADS]std.Thread = undefined;
+    var spawned: usize = 0;
+    // The comptime side prunes the spawn on a build with one thread (wasm).
+    if (!@import("builtin").single_threaded) {
+        const beside = @min(@min(pass_threads, jobs.len), threads.len + 1) -| 1;
+        while (spawned < beside) : (spawned += 1) {
+            threads[spawned] = rank.spawn(.{}, JobQueue.beside, .{&q}) catch break;
+        }
+    }
+    q.work(arena);
+    for (threads[0..spawned]) |t| t.join();
+    for (jobs) |job| if (job.failed) |e| return e;
+}
+
+/// The most threads beside the caller for the passes of one chart.
+const MAX_PASS_THREADS = 7;
 
 // The C of the embedded Lua (lua_shim.c) calls these. They are hidden, so a
 // shared library exports only the API of include/tile57.h (tile57#94).
