@@ -498,6 +498,13 @@ fn nationalPasses(a: std.mem.Allocator, passes: []const portray.LangStreams) []c
 }
 
 fn portrayVariantsAny(arena: std.mem.Allocator, cell: *const s57.Cell, adapted: ?[]const s101.adapter.Adapted, dir: []const u8) !portray.CellPortrayal {
+    // The workers of a bake that have no chart any more run passes of the rules.
+    const lent = bake_enc.takeSpare(bake_enc.MAX_TILE_THREADS);
+    portray.pass_threads += lent;
+    defer {
+        portray.pass_threads -= lent;
+        bake_enc.giveSpare(lent);
+    }
     if (adapted) |ad| return portray.portrayCellVariantsAdapted(arena, cell, ad, dir);
     return portray.portrayCellVariants(arena, cell, dir);
 }
@@ -1006,6 +1013,8 @@ const BakeFileCtx = struct {
     next: std.atomic.Value(usize),
     /// The threads that make the tiles of one chart (bake_enc.tile_threads).
     tile_threads: usize = 1,
+    /// The workers with no chart (bake_enc.spare).
+    spare: std.atomic.Value(usize) = .init(0),
     /// Cell paths, or — when `zip` is set — names of entries inside it.
     in_paths: []const []const u8,
     out_paths: []const []const u8,
@@ -1082,6 +1091,13 @@ fn bakeFileWorker(ctx: *BakeFileCtx) void {
     defer bake_enc.tile_threads = 1;
     portray.pass_threads = ctx.tile_threads;
     defer portray.pass_threads = 1;
+    // No chart is left for this worker at its end: its threads help the charts
+    // that other workers still make.
+    bake_enc.spare = &ctx.spare;
+    defer {
+        bake_enc.spare = null;
+        _ = ctx.spare.fetchAdd(ctx.tile_threads, .monotonic);
+    }
     while (true) {
         if (ctx.cancel.load(.monotonic)) return; // a peer's progress callback said stop
         const i = ctx.next.fetchAdd(1, .monotonic);
@@ -1156,6 +1172,8 @@ fn bakeToFiles(io: std.Io, zip: ?*const zipsrc.Archive, in_paths: []const []cons
     var n = @min(@max(workers, 1), in_paths.len);
     if (n > MAX_BAKE_WORKERS) n = MAX_BAKE_WORKERS;
     ctx.tile_threads = @max(@min(workers, MAX_BAKE_WORKERS) / n, 1);
+    // The workers that this division leaves over help from the start.
+    ctx.spare = .init(@min(workers, MAX_BAKE_WORKERS) -| n * ctx.tile_threads);
     // The comptime lhs prunes the spawn branch on a single-threaded build (wasm).
     if (@import("builtin").single_threaded or n <= 1) {
         bakeFileWorker(&ctx);
