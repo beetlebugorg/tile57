@@ -455,6 +455,7 @@ test "a pick with the settings of the view names only what the view shows" {
         \\{"id":"c1","class":"M_COVR","prim":"area","geometry":[[[-76.5,38.9],[-76.4,38.9],[-76.4,39.0],[-76.5,39.0],[-76.5,38.9]]],"attrs":{"CATCOV":"1"}},
         \\{"id":"d1","class":"DEPARE","prim":"area","geometry":[[[-76.5,38.9],[-76.4,38.9],[-76.4,39.0],[-76.5,39.0],[-76.5,38.9]]],"attrs":{"DRVAL1":"5","DRVAL2":"10"}},
         \\{"id":"n1","class":"M_NPUB","prim":"area","geometry":[[[-76.5,38.9],[-76.4,38.9],[-76.4,39.0],[-76.5,39.0],[-76.5,38.9]]],"attrs":{"INFORM":"A note"}},
+        \\{"id":"r1","class":"RESARE","prim":"area","geometry":[[[-76.5,38.9],[-76.4,38.9],[-76.4,39.0],[-76.5,39.0],[-76.5,38.9]]],"attrs":{"RESTRN":"1"}},
         \\{"id":"b1","class":"BOYLAT","prim":"point","geometry":[[-76.48,38.97]],"attrs":{"BOYSHP":"2","CATLAM":"1","COLOUR":"4","OBJNAM":"Seven","PERSTA":"--0301","PEREND":"--1201"}},
         \\{"id":"s1","class":"SBDARE","prim":"point","geometry":[[-76.46,38.97]],"attrs":{"NATSUR":"4"}}]}
     , null)).write(a, null) });
@@ -479,6 +480,10 @@ test "a pick with the settings of the view names only what the view shows" {
         .{ .lon = seabed, .m = null, .class = "SBDARE", .there = true },
         .{ .lon = seabed, .m = .{ .display_other = true }, .class = "SBDARE", .there = true },
         .{ .lon = seabed, .m = .{ .display_other = false }, .class = "SBDARE", .there = false },
+        // Nobody may anchor here. The area has a limit and a sign, both far from here.
+        .{ .lon = seabed, .m = null, .class = "RESARE", .there = true },
+        .{ .lon = seabed, .m = .{}, .class = "RESARE", .there = true },
+        .{ .lon = seabed, .m = .{ .display_standard = false }, .class = "RESARE", .there = false },
         // The note of an area answers, also with the limits of such areas off.
         .{ .lon = seabed, .m = .{ .display_other = true }, .class = "M_NPUB", .there = true },
     }, 0..) |row, i| {
