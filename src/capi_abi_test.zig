@@ -23,6 +23,10 @@ fn noErr() c.tile57_error {
 test "a NULL pointer gives BADARG and the outs stay defined" {
     var e = noErr();
     var chart: ?*c.tile57_chart = @ptrFromInt(0x10);
+    try eq(c.TILE57_ERR_BADARG, c.tile57_chart_open_source(null, &chart, &e));
+    try testing.expect(chart == null);
+    try eq(c.TILE57_ERR_BADARG, c.tile57_chart_open_source("", &chart, null));
+    try eq(c.TILE57_ERR_BADARG, c.tile57_chart_open_source("x", null, &e));
     try eq(c.TILE57_ERR_BADARG, c.tile57_chart_open_bytes(null, 10, &chart, &e));
     try testing.expect(chart == null);
     try eq(c.TILE57_ERR_BADARG, c.tile57_chart_open_bytes("x", 1, null, &e));
@@ -219,6 +223,54 @@ test "tile57_symbology_png checks its parameters" {
     c.tile57_free(out);
 }
 
+test "cached source owns its records after the caller frees the input" {
+    const tc = @import("s101").testchart;
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const io = std.Io.Threaded.global_single_threaded.io();
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tc.write(io, tmp.dir, &.{
+        .{ .name = "TS5TEST1.000", .data = try tc.s57Base(a, .{}, true) },
+    });
+    const path = try std.fmt.allocPrintSentinel(a, ".zig-cache/tmp/{s}/TS5TEST1.000", .{&tmp.sub_path}, 0);
+    var e = noErr();
+    var chart: ?*c.tile57_chart = null;
+    var status: c_int = -1;
+    var data: [*c]u8 = null;
+    var len: usize = 0;
+    try eq(c.TILE57_ERR_BADARG, c.tile57_chart_open_cached_source(path, null, 1, &chart, &status, &e));
+    try testing.expect(chart == null);
+    try eq(c.TILE57_ERR_BADARG, c.tile57_chart_open_cached_source(path, null, 0, null, &status, &e));
+    try eq(c.TILE57_ERR_BADARG, c.tile57_chart_source_cache(null, &data, &len, &e));
+    try eq(c.TILE57_OK, c.tile57_chart_open_cached_source(path, null, 0, &chart, &status, &e));
+    {
+        defer c.tile57_chart_close(chart);
+        try eq(c.TILE57_CACHE_MISS, status);
+        try eq(c.TILE57_ERR_BADARG, c.tile57_chart_source_cache(chart, null, &len, &e));
+        try eq(c.TILE57_OK, c.tile57_chart_source_cache(chart, &data, &len, &e));
+    }
+    const saved = try a.dupe(u8, data[0..len]);
+    c.tile57_free(data);
+    try testing.expect(saved.len > 0);
+    try eq(c.TILE57_OK, c.tile57_chart_open_cached_source(path, saved.ptr, saved.len, &chart, &status, &e));
+    {
+        defer c.tile57_chart_close(chart);
+        try eq(c.TILE57_CACHE_HIT, status);
+        saved[saved.len - 1] ^= 1;
+        try eq(c.TILE57_OK, c.tile57_chart_source_cache(chart, &data, &len, &e));
+        defer c.tile57_free(data);
+        try testing.expectEqual(saved.len, len);
+        try testing.expectEqual(saved[len - 1] ^ 1, data[len - 1]);
+    }
+    try eq(c.TILE57_OK, c.tile57_chart_open_cached_source(path, saved.ptr, saved.len, &chart, &status, &e));
+    c.tile57_chart_close(chart);
+    try eq(c.TILE57_CACHE_INVALID, status);
+    try eq(c.TILE57_OK, c.tile57_chart_open_cached_source(path, null, 0, &chart, null, &e));
+    c.tile57_chart_close(chart);
+}
+
 test "tile57_enc_report and tile57_chart_report name an update that is not used" {
     const tc = @import("s101").testchart;
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
@@ -250,6 +302,11 @@ test "tile57_enc_report and tile57_chart_report name an update that is not used"
     try testing.expect(out != null);
     try testing.expect(std.mem.indexOf(u8, out[0..n], "\"features\":[],\"report\":{\"complete\":false") != null);
     c.tile57_free(out);
+
+    // An incomplete chain must never silently become a live display.
+    var live: ?*c.tile57_chart = @ptrFromInt(0x10);
+    try eq(c.TILE57_ERR_PARSE, c.tile57_chart_open_source(path, &live, &e));
+    try testing.expect(live == null);
 
     // The archive of the bake says the same.
     try eq(c.TILE57_OK, c.tile57_bake_chart_bytes(path, &out, &n, &e));
@@ -392,4 +449,43 @@ test "a compositor keeps its partition in the file that the host names" {
 
     // A folder that is not there is no error.
     try Open.once(chart, nowhere);
+}
+
+test "a frame owns a patch after its source closes" {
+    const tc = @import("s101").testchart;
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const io = std.Io.Threaded.global_single_threaded.io();
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tc.write(io, tmp.dir, &.{
+        .{ .name = "TS5TEST1.000", .data = try tc.s57Base(a, .{}, true) },
+    });
+    const path = try std.fmt.allocPrintSentinel(a, ".zig-cache/tmp/{s}/TS5TEST1.000", .{&tmp.sub_path}, 0);
+    var e = noErr();
+    var f: ?*c.tile57_frame = null;
+    try eq(c.TILE57_ERR_BADARG, c.tile57_frame_open(null, 0, null, -76.45, 38.95, 14, 224, 160, null, &f, &e));
+    {
+        var chart: ?*c.tile57_chart = null;
+        try eq(c.TILE57_OK, c.tile57_chart_open_source(path, &chart, &e));
+        defer c.tile57_chart_close(chart);
+        const charts = [_]?*c.tile57_chart{ chart, chart };
+        try eq(c.TILE57_ERR_BADARG, c.tile57_frame_open(&charts, charts.len, null, -76.45, 38.95, 14, 224, 160, null, &f, &e));
+        try eq(c.TILE57_OK, c.tile57_frame_open(&charts, 1, null, -76.45, 38.95, 14, 224, 160, null, &f, &e));
+    }
+    defer c.tile57_frame_close(f);
+    var pixels: [*c]u8 = null;
+    var len: usize = 0;
+    var draws: usize = 0;
+    try eq(c.TILE57_ERR_BADARG, c.tile57_frame_rgba(f, 1, 0, 0xffffffff, 1, &pixels, &len, &draws, &e));
+    try eq(c.TILE57_OK, c.tile57_frame_rgba(f, 0, 0, 224, 160, &pixels, &len, &draws, &e));
+    defer c.tile57_free(pixels);
+    try testing.expectEqual(@as(usize, 224 * 160 * 4), len);
+    try testing.expect(draws > 0);
+    var patch: [*c]u8 = null;
+    try eq(c.TILE57_OK, c.tile57_frame_rgba(f, 73, 63, 65, 31, &patch, &len, null, &e));
+    defer c.tile57_free(patch);
+    try testing.expectEqual(@as(usize, 65 * 31 * 4), len);
+    for (0..31) |y| try testing.expectEqualSlices(u8, pixels[((y + 63) * 224 + 73) * 4 ..][0..260], patch[y * 260 ..][0..260]);
 }

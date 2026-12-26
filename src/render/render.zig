@@ -33,6 +33,7 @@ pub const way = @import("way.zig"); // what lies in the way of a vessel
 pub const resolve = @import("resolve.zig");
 pub const canvas = @import("canvas.zig");
 pub const raster = @import("raster.zig");
+pub const damage = @import("damage.zig");
 pub const png = @import("tiles").png;
 pub const pixel = @import("pixel.zig");
 pub const ascii = @import("ascii.zig");
@@ -71,6 +72,7 @@ test {
     _ = resolve;
     _ = canvas;
     _ = raster;
+    _ = damage;
     _ = pixel;
     _ = ascii;
     _ = symbols;

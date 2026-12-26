@@ -541,52 +541,16 @@ fn defaultClearanceDepth(code: []const u8, f: s57.Feature, least_depth: ?f64) f6
     }, least_depth);
 }
 
-/// What a chart says about a danger with no depth. The numbers of the values are the
-/// same in S-57 and in S-101.
-const DangerFacts = struct {
-    /// 0 when the chart does not say it, as `exposition`
-    water_level: i64,
-    exposition: i64,
-    category: ?i64,
-};
+const carefulDepth = @import("clearance").carefulDepth;
 
-fn carefulDepth(code: []const u8, facts: DangerFacts, least_depth: ?f64) f64 {
-    const watlev = facts.water_level;
-    if (least_depth) |d| {
-        if (watlev == 3 and (facts.exposition == 1 or facts.exposition == 3)) return d;
-    }
-
-    if (std.mem.eql(u8, code, "Wreck")) {
-        const category = facts.category orelse return if (watlev == 3 or watlev == 5) 0 else -15;
-        if (category != 1) return -15;
-        // The wreck is not dangerous. In deep water it can rise 66 m from the seabed.
-        const over_wreck = (least_depth orelse 0) - 66;
-        return @max(20.1, @round(over_wreck * 100) / 100);
-    }
-
-    const foul_area = std.mem.eql(u8, code, "Obstruction") and facts.category == 6;
-    if (foul_area or watlev == 3) return 0.1;
-    return if (watlev == 5) 0 else -15;
-}
-
-/// The careful depth of a danger of a native S-101 chart for which the rules find none,
-/// or null when the chart or the rules have one.
-///
-/// S-101 DCEG 30.1 asks for valueOfSounding or defaultClearanceDepth. For a danger with
-/// neither, WRECKS05.lua looks for a depth only with the water level 3, 4, or 5, and
-/// OBSTRN07.lua also with none. Each other one has no depth, so it gets no isolated
-/// danger symbol and no alert, and it leaves the display base. That would hide a wreck of
-/// which the chart knows least.
+/// The estimate for a native danger when the producer gave neither depth.
+/// A rule can estimate the depth by itself, but the archive also needs it
+/// to choose which runs to keep. Otherwise it keeps only the mark for the
+/// bake contour. The estimate goes on the portrayal node, never the source.
 pub fn missingClearanceDepth(code: []const u8, root: CNode) ?f64 {
     if (!isDangerCode(code)) return null;
     if (root.simpleValue("valueOfSounding") != null or root.simpleValue("defaultClearanceDepth") != null) return null;
     const wreck = std.mem.eql(u8, code, "Wreck");
-    if (root.simpleValue("waterLevelEffect")) |level| {
-        switch (firstListVal(level)) {
-            3, 4, 5 => return null,
-            else => {},
-        }
-    } else if (!wreck) return null;
     const category = root.simpleValue(if (wreck) "categoryOfWreck" else "categoryOfObstruction");
     // A number such as 1e999 is no depth of the water, and the rules cannot read it.
     const water: ?f64 = if (std.fmt.parseFloat(f64, root.simpleValue("surroundingDepth") orelse "")) |w|
@@ -1439,9 +1403,15 @@ pub fn languages(a: std.mem.Allocator, adapted: []const Adapted) ![]const []cons
 /// one that has a name.
 pub fn chartLanguage(a: std.mem.Allocator, adapted: []const Adapted, pref: []const u8) ![:0]const u8 {
     if (pref.len == 0 or std.mem.eql(u8, pref, "eng")) return "eng";
+    return languageFor(a, try languages(a, adapted), pref);
+}
+
+/// As chartLanguage for a chart that already knows its languages.
+pub fn languageFor(a: std.mem.Allocator, available: []const []const u8, pref: []const u8) ![:0]const u8 {
+    if (pref.len == 0 or std.mem.eql(u8, pref, "eng")) return "eng";
     if (std.mem.indexOfScalar(u8, pref, ',') != null) return a.dupeSentinel(u8, pref, 0);
     var und = false;
-    for (try languages(a, adapted)) |l| {
+    for (available) |l| {
         if (std.mem.eql(u8, l, pref)) return a.dupeSentinel(u8, l, 0);
         if (std.mem.eql(u8, l, "und")) und = true;
     }

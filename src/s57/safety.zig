@@ -53,6 +53,13 @@ const Sides = struct {
         if (self.areas > 1 or self.inland) return false;
         return self.land or (self.unsurveyed and self.barrier);
     }
+
+    fn edge(self: Sides) ?Edge {
+        if (!self.ranged) return null;
+        const lo = if (self.landward()) -std.math.inf(f64) else self.lo;
+        if (lo == self.hi and self.valdco == null) return null;
+        return .{ .lo = lo, .hi = self.hi, .valdco = self.valdco, .owner = self.owner };
+    }
 };
 
 /// The edges of `features` that are the safety contour for some value, by
@@ -61,6 +68,14 @@ const Sides = struct {
 pub fn edges(a: Allocator, scratch: Allocator, features: []const s57.Feature, codes: ?[]const u16) !Edges {
     var sides: std.AutoHashMapUnmanaged(u32, Sides) = .empty;
     defer sides.deinit(scratch);
+
+    // Two depth areas usually share an edge. A hint bounded by the
+    // references already read avoids repeated growth on large cells.
+    var refs: usize = 0;
+    for (features) |f| {
+        if (f.prim == 3 and (f.objl == 42 or f.objl == 46)) refs +|= f.refs.len;
+    }
+    try sides.ensureTotalCapacity(scratch, @intCast(@min(refs / 2, 65536)));
 
     for (features, 0..) |f, i| {
         if (f.prim != 3 or (f.objl != 42 and f.objl != 46)) continue;
@@ -87,32 +102,37 @@ pub fn edges(a: Allocator, scratch: Allocator, features: []const s57.Feature, co
             43, 71, 154, 45, 79, 114, 69, 23, 61, 38, 122, 26 => {},
             else => continue,
         }
+        // Each attribute belongs to the feature, even when it follows
+        // hundreds of different spatial records.
+        const contour = if (code == 43) f.attrFloat(s57.ATTR_VALDCO) orelse 0 else 0;
+        const level = if (code == 122) f.attrFloat(ATTR_WATLEV) else null;
         for (f.refs) |ref| {
             if (ref.name.rcnm != VE) continue;
             const s = sides.getPtr(ref.name.rcid) orelse continue;
             switch (code) {
-                43 => s.valdco = f.attrFloat(s57.ATTR_VALDCO) orelse 0, // DEPCNT
+                43 => s.valdco = contour, // DEPCNT
                 71 => s.land = true, // LNDARE
                 154 => s.unsurveyed = true, // UNSARE
                 45, 79, 114, 69, 23 => s.inland = true, // DOCARE LOKBSN RIVERS LAKARE CANALS
                 61, 38, 26 => s.barrier = true, // GATCON DAMCON CAUSWY
                 122 => { // SLCONS: partly submerged at high water, always dry, or floating
-                    const w = f.attrFloat(ATTR_WATLEV);
-                    if (w == null or w.? == 1 or w.? == 2 or w.? == 6) s.barrier = true;
+                    if (level == null or level.? == 1 or level.? == 2 or level.? == 6) s.barrier = true;
                 },
                 else => unreachable,
             }
         }
     }
 
+    // This table stays in the cell arena. Size it once so that old
+    // allocations do not stay alive beside the finished table.
+    var count: u32 = 0;
+    var values = sides.valueIterator();
+    while (values.next()) |s| count += @intFromBool(s.edge() != null);
     var out: Edges = .empty;
+    try out.ensureTotalCapacity(a, count);
     var it = sides.iterator();
     while (it.next()) |e| {
-        const s = e.value_ptr.*;
-        if (!s.ranged) continue;
-        const lo = if (s.landward()) -std.math.inf(f64) else s.lo;
-        if (lo == s.hi and s.valdco == null) continue;
-        try out.put(a, e.key_ptr.*, .{ .lo = lo, .hi = s.hi, .valdco = s.valdco, .owner = s.owner });
+        if (e.value_ptr.edge()) |result| out.putAssumeCapacity(e.key_ptr.*, result);
     }
     return out;
 }

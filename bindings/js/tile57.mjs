@@ -14,7 +14,7 @@
 export class Tile57 {
   constructor(exports) {
     this.e = exports;
-    // One scratch block: two 4-byte out-slots, one flag byte, the error
+    // One scratch block: three 4-byte out-slots, the error
     // struct (status i32 + 256-byte message).
     this.scratch = this.walloc(16 + 260);
     this.outPtr = this.scratch;
@@ -26,11 +26,12 @@ export class Tile57 {
     this.charts = new Set();
     // Each open compositor with its charts, which it only borrows.
     this.composes = new Map();
+    this.frames = new Map();
   }
 
   /** The chart handle, or an error when the chart is not open. */
   openChart(name, chart) {
-    if (!this.charts.has(chart)) throw new Error(`${name}: the chart is closed or was never open: open it with chartOpenBytes`);
+    if (!this.charts.has(chart)) throw new Error(`${name}: the chart is closed or was never open: open it with chartOpenBytes or chartOpenSource`);
     return chart;
   }
   /** The compositor handle, or an error when it is not open. */
@@ -275,14 +276,72 @@ export class Tile57 {
     return done;
   }
 
+  /** Open a base ENC and the updates beside it in the WASI file tree.
+   * Each view applies its own settings to the source data. */
+  chartOpenSource(path) {
+    if (typeof this.e.tile57_chart_open_source !== "function")
+      throw new Error("chart_open_source: this engine has no source view");
+    if (typeof path !== "string" || !path || path.includes("\0"))
+      throw new TypeError("chart_open_source: invalid path");
+    const p = this.allocCString(path);
+    try {
+      this.check("chart_open_source", this.e.tile57_chart_open_source(p, this.outPtr, this.errPtr));
+      const chart = this.view().getUint32(this.outPtr, true);
+      if (!chart) throw new Error("chart_open_source: missing chart handle");
+      this.charts.add(chart);
+      return chart;
+    } finally {
+      this.wasmFree(p);
+    }
+  }
+
+  /** Open a source with an optional private byte cache. The files of the
+   * base and its updates must still be present. The result has a chart
+   * handle and a cacheStatus of disabled, miss, hit, stale or invalid. */
+  chartOpenCachedSource(path, cache = new Uint8Array()) {
+    if (typeof this.e.tile57_chart_open_cached_source !== "function")
+      throw new Error("chart_open_cached_source: this engine has no source cache");
+    if (typeof path !== "string" || !path || path.includes("\0"))
+      throw new TypeError("chart_open_cached_source: invalid path");
+    if (!(cache instanceof Uint8Array))
+      throw new TypeError("chart_open_cached_source: expected Uint8Array");
+    const p = this.allocCString(path);
+    let data = 0;
+    try {
+      if (cache.length) data = this.alloc(cache);
+      this.check("chart_open_cached_source", this.e.tile57_chart_open_cached_source(
+        p, data, cache.length, this.outPtr, this.outFlag, this.errPtr));
+      const chart = this.view().getUint32(this.outPtr, true);
+      if (!chart) throw new Error("chart_open_cached_source: missing chart handle");
+      this.charts.add(chart);
+      const statuses = ["disabled", "miss", "hit", "stale", "invalid"];
+      return { chart, cacheStatus: statuses[this.view().getUint32(this.outFlag, true)] };
+    } finally {
+      if (data) this.wasmFree(data);
+      this.wasmFree(p);
+    }
+  }
+  /** Copy the bytes of a checked source for a later chartOpenCachedSource. */
+  chartSourceCache(chart) {
+    this.openChart("chart_source_cache", chart);
+    if (typeof this.e.tile57_chart_source_cache !== "function")
+      throw new Error("chart_source_cache: this engine has no source cache");
+    this.check("chart_source_cache", this.e.tile57_chart_source_cache(chart, this.outPtr, this.outLen, this.errPtr));
+    return this.takeOut();
+  }
+
   /** Open a baked archive from bytes; returns the chart handle. */
   chartOpenBytes(archive) {
     const p = this.alloc(archive);
-    this.check("chart_open_bytes", this.e.tile57_chart_open_bytes(p, archive.length, this.outPtr, this.errPtr));
-    this.wasmFree(p);
-    const chart = this.view().getUint32(this.outPtr, true);
-    this.charts.add(chart);
-    return chart;
+    try {
+      this.check("chart_open_bytes", this.e.tile57_chart_open_bytes(p, archive.length, this.outPtr, this.errPtr));
+      const chart = this.view().getUint32(this.outPtr, true);
+      if (!chart) throw new Error("chart_open_bytes: missing chart handle");
+      this.charts.add(chart);
+      return chart;
+    } finally {
+      this.wasmFree(p);
+    }
   }
   /** What is in an open chart: {complete, charts: [{name, source}], lost}. The
    * source object has the update that the chart is at, and `unused`, each update
@@ -346,6 +405,60 @@ export class Tile57 {
     this.check("chart_png", this.e.tile57_chart_png(chart, lon, lat, zoom, width, height, mp, this.outPtr, this.outLen, this.errPtr));
     if (mp) this.wasmFree(mp);
     return this.takeOut();
+  }
+
+  /** Capture a complete picture for patch redraws. Pass charts (one chart or
+   * several live sources), or an archive compositor. Open a new frame when
+   * the camera, settings or chart data change. A frame owns its picture. */
+  frameOpen({ charts = [], compose = 0, lon, lat, zoom, width, height, mariner }) {
+    if (typeof this.e.tile57_frame_open !== "function")
+      throw new Error("frame_open: this engine has no retained views");
+    if (!Array.isArray(charts) || (charts.length !== 0) === Boolean(compose))
+      throw new TypeError("frame_open: pass charts or a compositor");
+    if (compose) this.openCompose("frame_open", compose);
+    for (const c of charts) this.openChart("frame_open", c);
+    if (![lon, lat, zoom].every(Number.isFinite) ||
+        ![width, height].every(n => Number.isInteger(n) && n > 0 && n <= 16384))
+      throw new RangeError("frame_open: invalid view");
+    let list = 0, mp = 0;
+    try {
+      if (charts.length) {
+        list = this.walloc(charts.length * 4);
+        const d = this.view();
+        charts.forEach((c, i) => d.setUint32(list + 4 * i, c, true));
+      }
+      mp = this.encodeMariner(mariner);
+      this.check("frame_open", this.e.tile57_frame_open(
+        list, charts.length, compose, lon, lat, zoom, width, height, mp, this.outPtr, this.errPtr));
+      const frame = this.view().getUint32(this.outPtr, true);
+      if (!frame) throw new Error("frame_open: missing frame handle");
+      this.frames.set(frame, { width, height });
+      return frame;
+    } finally {
+      if (mp) this.wasmFree(mp);
+      if (list) this.wasmFree(list);
+    }
+  }
+
+  /** Repaint a rectangle in pixels from the top left. rgba is an owned
+   * Uint8Array. draws counts the operations submitted for this patch. */
+  frameRgba(frame, x, y, w, h) {
+    const dim = this.frames.get(frame);
+    if (!dim) throw new Error("frame_rgba: the frame is closed or was never open");
+    if (![x, y, w, h].every(Number.isSafeInteger) || x < 0 || y < 0 ||
+        w <= 0 || h <= 0 || x + w > dim.width || y + h > dim.height)
+      throw new RangeError("frame_rgba: invalid rectangle");
+    this.check("frame_rgba", this.e.tile57_frame_rgba(
+      frame, x, y, w, h, this.outPtr, this.outLen, this.outFlag, this.errPtr));
+    const draws = this.view().getUint32(this.outFlag, true);
+    const rgba = this.takeOut();
+    if (!rgba || rgba.length !== w * h * 4) throw new Error("frame_rgba: invalid data length");
+    return { rgba, draws };
+  }
+
+  /** Release a retained view. A second close does nothing. */
+  frameClose(frame) {
+    if (this.frames.delete(frame)) this.e.tile57_frame_close(frame);
   }
 
   // ---- draw-ready GPU scenes (see the tile57.h GPU section) ---------------

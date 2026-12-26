@@ -6,10 +6,8 @@
  * those archives on demand, renders finished charts to pixels / PDF / a callback
  * surface, and generates the matching S-52 MapLibre style + portrayal assets.
  *
- * Everything is BAKE, THEN COMPOSE (or bake, then render): source charts bake
- * once to per-chart archives; every output — a tile, a PNG, a PDF, a callback
- * stream — is produced from baked archives. The header is organised the same
- * way:
+ * For a live view of one cell, start with tile57_chart_open_source. For
+ * distribution and multi-chart composition, bake per-chart archives.
  *
  *   3. BAKE     ENC source data in, per-chart PMTiles out. Each chart bakes to
  *               its own archive at its own compilation scale, with its M_COVR
@@ -17,12 +15,9 @@
  *               import step; the section also carries the raw-source readers
  *               (chart inventory, feature extraction, exchange-set catalogue).
  *
- *   4. RENDER   a `tile57_chart` handle opens ONE baked archive (mmap'd from a
- *               path, or copied from bytes) and answers for it with NO
- *               composition: metadata (info / scamin / coverage), its stored
- *               tiles verbatim (tile57_chart_tile — the primitive for writing your
- *               own compositor), the cursor pick (query), and view outputs
- *               (png / pdf / canvas / surface).
+ *   4. RENDER   a tile57_chart opens one source cell or one archive.
+ *               Both serve pictures, callbacks, metadata and cursor picks.
+ *               Only an archive has stored tiles.
  *
  *   5. COMPOSE  a `tile57_compose` handle stitches MANY open charts through the
  *               ownership partition and offers the SAME output set,
@@ -555,26 +550,17 @@ tile57_status tile57_bake_partition_debug(const char *enc_root, const char *out_
 /* ======================================================================== *
  * 4. Render
  *
- * A `tile57_chart` is ONE baked PMTiles archive, opened for metadata and
- * output — with NO composition (the compositor, section 5, offers the same
- * outputs across many charts). Open it from a path (mmap'd — a whole chart
- * library can be open without being resident) or from bytes (copied). It
- * reports the archive's zoom range / bounds / tile encoding, the coverage +
- * compilation scale the bake embedded, and the live SCAMIN manifest; hands
- * back its stored tiles verbatim (the primitive an embedder's own compositor
- * consumes); answers the S-52 cursor pick; and renders any VIEW (centre +
- * fractional zoom + pixel size) as a finished PNG, a vector PDF, resolved
- * pixel-space draw calls, or a world-space semantically-tagged stream.
+ * A source view runs portrayal on its data for each new set of rule
+ * inputs. An archive view replays baked tiles and selects stored variants
+ * at draw time. Both routes assemble one scene for the whole view, place
+ * labels across tile boundaries and deliver PNG, PDF, canvas or surface
+ * output. Check the status before presenting a frame. A callback host
+ * should discard any partial drawing on failure.
  *
- * Rendering REPLAYS baked tiles through the native S-52 pixel path: one whole
- * scene across every covering tile, labels decluttered over the full canvas
- * (no tile boundaries), symbols replayed as vectors from the catalogue. The
- * mariner's live-swappable settings — colour scheme, safety contour
- * danger/sounding swaps, category/SCAMIN/text gates, size scale — re-evaluate
- * at render time; the rest of the portrayal context was fixed at bake time.
+ * The compositor in section 5 takes archives only.
  * ======================================================================== */
 
-/* Opaque chart handle: one open baked archive. */
+/* Opaque handle to one archive or one source chart. */
 typedef struct tile57_chart tile57_chart;
 
 /* Opaque runtime-compositor handle (a chart library). Forward-declared here so
@@ -585,6 +571,40 @@ typedef struct tile57_compose tile57_compose;
  * resident). The file must stay in place while the chart is open. TILE57_OK
  * with *out set (close with tile57_chart_close). */
 tile57_status tile57_chart_open(const char *path, tile57_chart **out, tile57_error *err);
+
+/* Open the base file of one ENC with the updates in its directory. A
+ * cancelled chart or an incomplete update chain fails the open. Inspect
+ * tile57_enc_report for details. The handle owns a snapshot of the data.
+ * Reopen it to see new updates. Close with tile57_chart_close.
+ *
+ * A view runs the rules for its settings and draws from the source geometry
+ * without writing or decoding vector tiles. A change to the rule inputs runs
+ * the rules again. Check each view's status before presenting its output.
+ * Use tile57_chart_open or tile57_chart_open_bytes for a baked archive. */
+tile57_status tile57_chart_open_source(const char *path, tile57_chart **out, tile57_error *err);
+
+/* An optional, private S-57 cache. The current source and its updates
+ * are required on every open. Pass NULL and zero for a first open.
+ * The function borrows the input buffer for this call only.
+ * Missing, stale and corrupt entries fall back to checked source data.
+ * Native S-101 opens normally with caching disabled. The optional
+ * cache_status describes a successful open. */
+enum {
+    TILE57_CACHE_DISABLED = 0,
+    TILE57_CACHE_MISS = 1,
+    TILE57_CACHE_HIT = 2,
+    TILE57_CACHE_STALE = 3,
+    TILE57_CACHE_INVALID = 4
+};
+tile57_status tile57_chart_open_cached_source(const char *path, const uint8_t *cache, size_t len,
+                                             tile57_chart **out, int *cache_status, tile57_error *err);
+
+/* After a miss, stale entry or invalid entry, obtain a replacement.
+ * The caller chooses when to write it, for example after the first frame.
+ * Free with tile57_free. Only reuse bytes this installation created.
+ * The cache checks for accidental corruption. It cannot authenticate data. */
+tile57_status tile57_chart_source_cache(tile57_chart *chart, uint8_t **out, size_t *out_len,
+                                       tile57_error *err);
 
 /* Open a baked PMTiles archive from in-memory bytes (e.g. straight from
  * tile57_bake_chart_bytes, before any file exists). Bytes are copied. */
@@ -919,6 +939,29 @@ tile57_status tile57_chart_png(tile57_chart *chart, double lon, double lat, doub
                          uint32_t width, uint32_t height,
                          const tile57_mariner *m,
                          uint8_t **out, size_t *out_len, tile57_error *err);
+
+/* Retain a single resolved picture for damage repair. Pass one chart,
+ * several open source charts (one edition per named cell), or a compositor
+ * of archives with charts = NULL and n = 0. For charts, pass compose = NULL.
+ * Each chart and the compositor are borrowed only for this call. m = NULL
+ * selects the defaults. Rebuild the frame after changing data, settings,
+ * palette or camera. A patch cannot update the portrayal of an old frame.
+ * Close each successful result with tile57_frame_close. */
+typedef struct tile57_frame tile57_frame;
+tile57_status tile57_frame_open(tile57_chart *const *charts, size_t n, tile57_compose *compose,
+                                double lon, double lat, double zoom, uint32_t width, uint32_t height,
+                                const tile57_mariner *m, tile57_frame **out, tile57_error *err);
+
+/* Repaint only the rectangle [x,x+w) by [y,y+h), measured in pixels from
+ * the top left. It must fit inside the picture and have nonzero dimensions.
+ * *out receives w*h*4 bytes of straight-alpha RGBA8 in row order. Free it
+ * with tile57_free. If non-null, draws receives the number of retained
+ * drawing operations submitted to the rasterizer for that rectangle. */
+tile57_status tile57_frame_rgba(const tile57_frame *frame, uint32_t x, uint32_t y,
+                                uint32_t w, uint32_t h, uint8_t **out, size_t *out_len,
+                                size_t *draws, tile57_error *err);
+void tile57_frame_close(tile57_frame *frame);
+
 
 /* The view as a deterministic single-page vector PDF (1 px = 1 pt, 72 dpi;
  * vector fills + native strokes + glyph-outline text), in *out / *out_len

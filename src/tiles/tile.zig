@@ -67,9 +67,14 @@ pub fn tileAt(lon: f64, lat: f64, z: u8) struct { x: u32, y: u32, lon: f64 } {
     return .{ .x = x, .y = y, .lon = fx * 360.0 - 180.0 };
 }
 
+/// Longitude in normalized Web Mercator coordinates.
+pub inline fn lonToWorld(lon: f64) f64 {
+    return (lon + 180.0) / 360.0;
+}
+
 /// Normalised web-mercator: lon/lat (deg) -> (x,y) in [0,1], y down.
 pub fn lonLatToWorld(lon: f64, lat: f64) [2]f64 {
-    const wx = (lon + 180.0) / 360.0;
+    const wx = lonToWorld(lon);
     const clamped = std.math.clamp(lat, -85.05112878, 85.05112878);
     const rad = clamped * std.math.pi / 180.0;
     const wy = (1.0 - std.math.log(f64, std.math.e, std.math.tan(rad) + 1.0 / std.math.cos(rad)) / std.math.pi) / 2.0;
@@ -861,6 +866,50 @@ fn douglasPeucker(a: Allocator, pts: []const mvt.Point, eps2: i128) ![]mvt.Point
 /// The rank of a point that each tile keeps, such as a node.
 pub const RANK_ALWAYS: u8 = 0;
 
+const Farthest = struct { d2: f64 = -1, index: usize = 0 };
+
+/// Long chains give independent distances. Compare in groups of four but
+/// remember the earliest point across lanes. Equal distances must choose
+/// the same split as the forward scalar walk, including a closed edge.
+fn farthest(points: []const [2]f64, start: [2]f64, dx: f64, dy: f64, len2: f64) Farthest {
+    var out: Farthest = .{};
+    var i: usize = 0;
+    if (points.len >= 16 and points.len <= std.math.maxInt(u32)) {
+        const F = @Vector(4, f64);
+        const I = @Vector(4, u32);
+        var maxes: F = @splat(-1);
+        var ids: I = @splat(0);
+        const x: F = @splat(start[0]);
+        const y: F = @splat(start[1]);
+        const sx: F = @splat(dx);
+        const sy: F = @splat(dy);
+        const d: F = @splat(len2);
+        while (i + 4 <= points.len) : (i += 4) {
+            const xy: @Vector(8, f64) = @bitCast(points[i..][0..4].*);
+            const ex = @shuffle(f64, xy, undefined, @Vector(4, i32){ 0, 2, 4, 6 }) - x;
+            const ey = @shuffle(f64, xy, undefined, @Vector(4, i32){ 1, 3, 5, 7 }) - y;
+            const cross = ex * sy - ey * sx;
+            const d2 = if (len2 == 0) ex * ex + ey * ey else cross * cross / d;
+            const better = d2 > maxes;
+            const id: I = @splat(@intCast(i));
+            ids = @select(u32, better, id + I{ 0, 1, 2, 3 }, ids);
+            maxes = @select(f64, better, d2, maxes);
+        }
+        inline for (0..4) |j| {
+            if (maxes[j] > out.d2 or (maxes[j] == out.d2 and ids[j] < out.index))
+                out = .{ .d2 = maxes[j], .index = ids[j] };
+        }
+    }
+    for (points[i..], i..) |p, j| {
+        const ex = p[0] - start[0];
+        const ey = p[1] - start[1];
+        const n = ex * dy - ey * dx;
+        const d2 = if (len2 == 0) ex * ex + ey * ey else n * n / len2;
+        if (d2 > out.d2) out = .{ .d2 = d2, .index = j };
+    }
+    return out;
+}
+
 /// Gives the rank of each point of an edge in world coords. A tile of zoom z
 /// keeps a point with a rank of at most z + 1 minus Detail.coarser. The tolerance
 /// is that of Detail.native.
@@ -869,6 +918,7 @@ pub fn edgeRanks(a: Allocator, pts: []const [2]f64, ranks: []u8) !void {
     if (pts.len == 0) return;
     ranks[0] = RANK_ALWAYS;
     ranks[pts.len - 1] = RANK_ALWAYS;
+    if (pts.len < 3) return;
     const Part = struct { s: usize, e: usize, rank: u8 };
     var stack = std.ArrayList(Part).empty;
     defer stack.deinit(a);
@@ -879,30 +929,36 @@ pub fn edgeRanks(a: Allocator, pts: []const [2]f64, ranks: []u8) !void {
         const dx = pts[part.e][0] - p0[0];
         const dy = pts[part.e][1] - p0[1];
         const len2 = dx * dx + dy * dy;
-        var best: f64 = -1;
-        var at = part.s + 1;
-        for (pts[part.s + 1 .. part.e], part.s + 1..) |p, i| {
-            const ex = p[0] - p0[0];
-            const ey = p[1] - p0[1];
-            const n = ex * dy - ey * dx;
-            const d2 = if (len2 == 0) ex * ex + ey * ey else n * n / len2;
-            if (d2 > best) {
-                best = d2;
-                at = i;
-            }
-        }
+        const best = farthest(pts[part.s + 1 .. part.e], p0, dx, dy, len2);
+        const at = part.s + 1 + best.index;
         // A point never outlives the one that split its line, so each tile has a
         // result that Douglas-Peucker gives.
-        const rank = @max(part.rank, rankOf(best));
+        const rank = @max(part.rank, rankOf(best.d2));
         ranks[at] = rank;
-        try stack.append(a, .{ .s = part.s, .e = at, .rank = rank });
-        try stack.append(a, .{ .s = at, .e = part.e, .rank = rank });
+        if (at > part.s + 1) try stack.append(a, .{ .s = part.s, .e = at, .rank = rank });
+        if (part.e > at + 1) try stack.append(a, .{ .s = at, .e = part.e, .rank = rank });
     }
 }
 
 /// The rank for a distance (squared, in world coords) from the simpler line: 1
 /// plus the first zoom where it is above the tolerance.
 fn rankOf(d2: f64) u8 {
+    // With a tolerance of 4 and an extent of 4096, one step in
+    // zoom covers exactly two binary exponents of squared distance.
+    // Near a power of two, use the original calculation: rounding the
+    // square root and logarithm can put a split on the threshold.
+    if (comptime EXTENT == 4096 and Detail.native.eps2 == 16) {
+        const bits: u64 = @bitCast(d2);
+        const fraction = bits & ((1 << 52) - 1);
+        const exponent: i32 = @as(i32, @intCast(bits >> 52)) - 1023;
+        if (exponent >= -560 and exponent < 0 and fraction > 1024 and fraction < (1 << 52) - 1024) {
+            return @intCast(std.math.clamp(-9 - @divFloor(exponent, 2), 1, 255));
+        }
+    }
+    return scalarRank(d2);
+}
+
+fn scalarRank(d2: f64) u8 {
     const units = @sqrt(d2) * EXTENT; // at zoom 0
     const tolerance = @sqrt(@as(f64, @floatFromInt(Detail.native.eps2)));
     if (!(units > 0)) return 255;
@@ -1257,5 +1313,56 @@ test "Projector gives each bit of worldToTile" {
         var out: [5]mvt.Point = undefined;
         Projector.init(z, tx, ty, EXTENT).all(&p, &out);
         for (p, out) |w, got| try std.testing.expectEqual(worldToTile(w, z, tx, ty, EXTENT), got);
+    }
+}
+
+test "four-wide edge distances agree with a forward scan including ties" {
+    var pts: [317][2]f64 = undefined;
+    var random = std.Random.DefaultPrng.init(571221);
+    const r = random.random();
+    const origin = [2]f64{ 0.5, 0.25 };
+    for (0..1024) |trial| {
+        const line = pts[0 .. 1 + trial % pts.len];
+        for (line) |*p| {
+            if (trial % 3 == 0) {
+                p.* = .{ @as(f64, @floatFromInt(r.uintLessThan(u8, 4))) / 8, 0.25 };
+            } else {
+                p.* = .{ r.float(f64), r.float(f64) };
+            }
+        }
+        const dx = if (trial % 5 == 0) 0 else r.float(f64);
+        const dy = if (trial % 5 == 0 or trial % 3 == 0) 0 else r.float(f64);
+        const len2 = dx * dx + dy * dy;
+        var want: Farthest = .{};
+        for (line, 0..) |p, i| {
+            const ex = p[0] - origin[0];
+            const ey = p[1] - origin[1];
+            const cross = ex * dy - ey * dx;
+            const d = if (len2 == 0) ex * ex + ey * ey else cross * cross / len2;
+            if (d > want.d2) want = .{ .d2 = d, .index = i };
+        }
+        try std.testing.expectEqual(want, farthest(line, origin, dx, dy, len2));
+    }
+    @memset(&pts, .{ 0.5, 0.25 });
+    pts[3] = .{ 0.6, 0.75 };
+    pts[4] = .{ 0.5, -0.25 };
+    try std.testing.expectEqual(3, farthest(&pts, origin, 1, 0, 1).index);
+}
+
+test "fast ranks preserve thresholds and both representable neighbours" {
+    const t = std.testing;
+    for (1..1024) |e| {
+        const middle = @as(u64, e) << 52;
+        inline for (.{ 0, 1, 2, 256, 1023, 1024, 1025, 0x1234_5678, 0x7fff_ffff_ffff }) |delta| {
+            for ([_]u64{ middle - delta, middle + delta }) |bits| {
+                const x: f64 = @bitCast(bits);
+                try t.expectEqual(scalarRank(x), rankOf(x));
+            }
+        }
+    }
+    var random = std.Random.DefaultPrng.init(14257);
+    for (0..100000) |_| {
+        const x: f64 = @bitCast(random.random().int(u64) & 0x3fff_ffff_ffff_ffff);
+        try t.expectEqual(scalarRank(x), rankOf(x));
     }
 }

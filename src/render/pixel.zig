@@ -21,6 +21,7 @@ const paint = @import("paint.zig");
 const resolve = @import("resolve.zig");
 const cv = @import("canvas.zig");
 const raster = @import("raster.zig");
+const damage = @import("damage.zig");
 const png = @import("tiles").png;
 const tile = @import("tiles").tile;
 const seethrough = @import("seethrough.zig");
@@ -207,6 +208,9 @@ pub const PixelSurface = struct {
     store: ?sym.SymbolStore = null,
     /// endScene output format: raster PNG (default), vector PDF, or callback.
     output: Output = .png,
+    /// When set, send the same sorted, decluttered drawing to a new
+    /// retained frame instead of encoding a complete picture.
+    retain: ?*damage.Frame = null,
     /// For output == .callback: the C paint table geometry is forwarded to.
     cb: ?*const cb_canvas.CCanvas = null,
     /// Background colour token the scene clears to (null = "NODTA", the S-52
@@ -910,6 +914,14 @@ pub const PixelSurface = struct {
         try canvas.fillPattern(&.{&page}, try self.onChart(cell));
     }
 
+    fn paintRaster(self: *PixelSurface, rc: *raster.RasterCanvas, kept: *const dc.Kept) !void {
+        const canvas = rc.asCanvas();
+        try self.drawNoData(canvas);
+        try self.paintOps(canvas, kept);
+        try self.drawCancelled(canvas);
+        try self.drawHighlight(canvas);
+    }
+
     fn endScene(ctx: *anyopaque, out: Allocator) rs.Error![]u8 {
         const self = sp(ctx);
         // Label declutter, through the shared pool (render/declutter.zig owns the
@@ -934,6 +946,13 @@ pub const PixelSurface = struct {
         // geometry class is NOT a key.
         std.mem.sort(Op, self.ops.items, self.settings.imageBeneath(), orderLt);
 
+        if (self.retain) |f| {
+            f.background = self.resolveColor(self.bg_token orelse "NODTA");
+            var rc = f.recorder(self.a);
+            defer rc.deinit();
+            try self.paintRaster(&rc, &kept);
+            return out.alloc(u8, 0);
+        }
         switch (self.output) {
             .png, .ppm => {
                 var rc = try raster.RasterCanvas.init(self.a, self.w_px, self.h_px);
@@ -941,10 +960,7 @@ pub const PixelSurface = struct {
                 // NODTA under everything (S-52 no-data); the palette picks the shade.
                 // The isolated-feature thumbnail overrides this via bg_token.
                 rc.clear(self.resolveColor(self.bg_token orelse "NODTA"));
-                try self.drawNoData(rc.asCanvas());
-                try self.paintOps(rc.asCanvas(), &kept);
-                try self.drawCancelled(rc.asCanvas());
-                try self.drawHighlight(rc.asCanvas());
+                try self.paintRaster(&rc, &kept);
                 if (self.output == .ppm) return encodePpm(out, rc.px, rc.w, rc.h);
                 return png.encodeRgba(out, rc.px, rc.w, rc.h);
             },

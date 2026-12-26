@@ -292,6 +292,33 @@ pub fn updateFiles(io: std.Io, a: Allocator, dir: std.Io.Dir, path: []const u8) 
 pub fn read(io: std.Io, gpa: Allocator, dir: std.Io.Dir, path: []const u8, crcs: ?*const Crcs) !Files {
     const base = try dir.readFileAlloc(io, path, gpa, .limited(max_file_bytes));
     errdefer gpa.free(base);
+    return readWithBase(io, gpa, dir, path, crcs, base);
+}
+
+/// For a chart library that holds its base file fixed while opening
+/// it, borrow a read-only mapping. Use read for a mutable exchange set.
+/// Update discovery and checking are the same for both paths.
+pub const Mapped = struct {
+    files: Files,
+    map: std.Io.File.MemoryMap,
+    pub fn deinit(self: *Mapped, io: std.Io, gpa: Allocator) void {
+        self.files.base = &.{};
+        self.files.deinit(gpa);
+        const file = self.map.file;
+        self.map.destroy(io);
+        file.close(io);
+    }
+};
+pub fn readMapped(io: std.Io, gpa: Allocator, dir: std.Io.Dir, path: []const u8, crcs: ?*const Crcs) !Mapped {
+    const file = try dir.openFile(io, path, .{});
+    errdefer file.close(io);
+    const len = try file.length(io);
+    if (len == 0 or len >= max_file_bytes) return error.InvalidBaseSize;
+    var map = try file.createMemoryMap(io, .{ .len = @intCast(len), .protection = .{ .read = true, .write = false } });
+    errdefer map.destroy(io);
+    return .{ .files = try readWithBase(io, gpa, dir, path, crcs, map.memory), .map = map };
+}
+fn readWithBase(io: std.Io, gpa: Allocator, dir: std.Io.Dir, path: []const u8, crcs: ?*const Crcs, base: []const u8) !Files {
     const name = try gpa.dupe(u8, std.fs.path.basename(path));
     errdefer gpa.free(name);
     var out: Files = .{ .name = name, .base = base };

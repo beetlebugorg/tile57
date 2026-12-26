@@ -129,34 +129,6 @@ long tile57_diag_lua_selftest(void) {
 /* The embedded Lua version string (e.g. "Lua 5.4"). */
 const char *tile57_diag_lua_version(void) { return LUA_VERSION; }
 
-/* Value of the TILE57_S101_RULES env var (S-101 rules dir), or NULL. (Zig
- * env access is behind Io; reading it here keeps the rules lookup simple.)
- * Used only as a fallback when a caller's rules_dir argument is NULL. */
-const char *tg_env_rules(void) { return getenv("TILE57_S101_RULES"); }
-
-/* TILE57_COLORPROFILE override: if the env var names a readable colorProfile.xml,
- * slurp it whole and return its bytes with *len set; NULL when unset/unreadable so
- * the caller falls back to the embedded profile. Mirrors the TILE57_S101_RULES
- * on-disk rules override, but hands back BYTES (Zig's Colors.init parses a slice).
- * The buffer is intentionally never freed: it backs a process-lifetime colour table
- * whose token keys slice INTO it, so it must outlive every render (one leak/process). */
-const char *tg_colorprofile_override(size_t *len) {
-    const char *path = getenv("TILE57_COLORPROFILE");
-    if (!path || !*path) return NULL;
-    FILE *f = fopen(path, "rb");
-    if (!f) return NULL;
-    if (fseek(f, 0, SEEK_END) != 0) { fclose(f); return NULL; }
-    long n = ftell(f);
-    if (n <= 0 || fseek(f, 0, SEEK_SET) != 0) { fclose(f); return NULL; }
-    char *buf = (char *)malloc((size_t)n);
-    if (!buf) { fclose(f); return NULL; }
-    size_t got = fread(buf, 1, (size_t)n, f);
-    fclose(f);
-    if (got != (size_t)n) { free(buf); return NULL; }
-    *len = got;
-    return buf;
-}
-
 /* Suppress the per-cell "[s101] portrayed …" stderr summary. Set once before a
  * parallel bake (many threads would otherwise garble the progress output); read
  * read-only by tg_portray_run thereafter. */
@@ -940,17 +912,31 @@ static size_t check_fid(lua_State *L, int arg) {
     return fid_parse(L, s, len);
 }
 
-static int lp_feature_ids(lua_State *L) {
+static int push_feature_ids(lua_State *L, const size_t *ids, size_t n) {
     lua_newtable(L);
-    size_t n = tgp_count();
     for (size_t i = 0; i < n; i++) {
         char id[24];
-        snprintf(id, sizeof id, "%zu", i);
+        snprintf(id, sizeof id, "%zu", ids ? ids[i] : i);
         lua_pushstring(L, id);
         lua_rawseti(L, -2, (lua_Integer)(i + 1));
     }
     return 1;
 }
+
+static int lp_feature_ids(lua_State *L) {
+    return push_feature_ids(L, NULL, tgp_count());
+}
+
+#ifdef TG_MIXED_RULES
+/* Only narrow the dispatch list. All features still exist for associations,
+ * edge neighbours and HostGetFeatureIDs, with their original IDs. */
+extern const size_t *tgp_pending(size_t *count);
+static int lp_pending(lua_State *L) {
+    size_t n = 0;
+    const size_t *ids = tgp_pending(&n);
+    return ids ? push_feature_ids(L, ids, n) : 0;
+}
+#endif
 static int lp_feature_code(lua_State *L) {
     size_t i = check_fid(L, 1);
     size_t len = 0;
@@ -1425,6 +1411,9 @@ static int tg_portray_state(lua_State *L, const char *dir, size_t dir_len, const
     lua_register(L, "HostGetSimpleAttributeTypeCodes", lp_simple_codes);
     lua_register(L, "HostGetFeatureTypeInfo", lp_feature_info);
     lua_register(L, "HostGetSimpleAttributeTypeInfo", lp_simple_info);
+#ifdef TG_MIXED_RULES
+    lua_register(L, "_HostPendingFeatureIDs", lp_pending);
+#endif
     lua_register(L, "HostGetFeatureIDs", lp_feature_ids);
     lua_register(L, "HostFeatureGetCode", lp_feature_code);
     lua_register(L, "_HostFeaturePrimitive", lp_feature_primitive);
@@ -1599,7 +1588,12 @@ static int tg_portray_state(lua_State *L, const char *dir, size_t dir_len, const
         "    PortrayalMain({id})\n"
         "  end\n"
         "else\n"
+#ifdef TG_MIXED_RULES
+        "  local pending = _HostPendingFeatureIDs()\n"
+        "  if pending then PortrayalMain(pending) else PortrayalMain() end\n"
+#else
         "  PortrayalMain()\n"
+#endif
         "end\n";
     lua_pushboolean(L, g_portray_quiet);
     lua_setglobal(L, "QUIET");

@@ -1,13 +1,8 @@
-//! tile57 — the public Zig API for turning S-57 ENC data into vector tiles.
-//!
-//! The pipeline: parse IHO S-57 charts (ENC cells), apply S-101 portrayal, and
-//! bake each chart to its own MLT vector tiles in a PMTiles archive at its
-//! compilation scale. A runtime compositor then stitches the per-chart archives
-//! into one tile for any (z, x, y) on demand, using an ownership partition so
-//! charts never double-draw where they meet. The same engine renders a chart to
-//! PNG or PDF, and generates the
-//! MapLibre S-52 style plus its portrayal assets (color tables, line styles,
-//! sprite and pattern atlases).
+//! Tile57 opens an ENC and its updates for a live view, or bakes each
+//! cell to an archive. Both routes use the same scene and renderers.
+//! Use Chart.openSource or Chart.openSourceFiles for a view that runs
+//! portrayal with the current settings. Use bake.chartBytes followed by
+//! Chart.openBytes for stored tiles, distribution and composition.
 //!
 //! This module is the curated public surface. Add it as a dependency and
 //! `@import("tile57")`. The C ABI in include/tile57.h is a thin shim over the same
@@ -34,13 +29,16 @@ const chart = @import("chart.zig");
 /// An embeddable chart source: open from a path, from bytes, or as a multi-chart
 /// ENC_ROOT (streaming), then render / query / inspect. See chart.zig.
 pub const Chart = chart.Chart;
+/// The checked S-57 record and point cache for live views.
+pub const SourceCache = chart.SourceCache;
+pub const retainSources = chart.retainSources;
 pub const Format = chart.Format;
 pub const ChartInput = chart.ChartInput;
 /// The open of one source chart (.000), S-57 or native S-101, with its updates:
 /// `source.read` takes the files from a folder, `source.open` gives the parsed
 /// chart and a `source.Report` of each update that is not in it.
-/// `Chart.openFile` and `Chart.openFiles` use it, and `Chart.report` gives the
-/// report of an open chart.
+/// Both the live and archive routes use it. Chart.report gives the report
+/// of an open chart. Chart.sourceView exposes the active rule results.
 pub const source = @import("s101").source;
 /// The report of an open chart or of a set: `Chart.report`.
 pub const SetReport = chart.SetReport;
@@ -243,6 +241,7 @@ pub const compose = struct {
     pub const clip = mod.clip;
     /// The composed view render — PNG, PDF, or a callback canvas.
     pub const renderView = chart.renderComposeView;
+    pub const retainView = chart.retainComposeView;
     /// The composed world-space surface stream (the GPU vector twin).
     pub const renderSurfaceView = chart.renderComposeSurfaceView;
     /// The signs that a view of the chart tiles lacks, as one tile.
@@ -378,6 +377,8 @@ pub const bake_enc = @import("scene").bake_enc; // the banded chart baker
 /// settings. The test runner of the specifications reads them.
 pub const portray = struct {
     const mod = @import("portray");
+    /// The rule engine compiled into this library. Record it with test results.
+    pub const engine = mod.engine;
     /// The mariner settings that the rules read (the context parameters).
     pub const Context = mod.Context;
     /// The instruction text of each feature of a parsed chart, by feature
@@ -463,6 +464,7 @@ pub const portray = struct {
 pub const render = struct {
     const mod = @import("render");
     pub const surface = mod.surface;
+    pub const damage = mod.damage;
     pub const figure = mod.figure;
     pub const noop = mod.noop;
     pub const inspect = mod.inspect;

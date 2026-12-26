@@ -359,9 +359,137 @@ fn polySignedDist(rings: []const []LonLat, kx: f64, px: f64, py: f64) f64 {
     return if (inside) best else -best;
 }
 
-fn plMkCell(rings: []const []LonLat, kx: f64, x: f64, y: f64, half: f64) PlCell {
+/// Many candidate points visit the same edges of a concave area. Project
+/// once, four edges per vector. Each box spans a short run of one ring.
+/// Its endpoints give the crossing parity for a ray entirely to its left.
+const LabelEdges = struct {
+    const V = @Vector(4, f64);
+    const Four = struct { ax: V, ay: V, bx: V, by: V };
+    const per_box = 16;
+    const Box = struct {
+        min_x: f64,
+        min_y: f64,
+        max_x: f64,
+        max_y: f64,
+        first_y: f64,
+        last_y: f64,
+        first: usize,
+        end: usize,
+        last_lanes: u32,
+    };
+
+    groups: []Four,
+    boxes: []Box,
+
+    fn init(a: Allocator, rings: []const []LonLat, kx: f64) !?LabelEdges {
+        var n: usize = 0;
+        var m: usize = 0;
+        for (rings) |ring| {
+            n = try std.math.add(usize, n, std.math.divCeil(usize, ring.len, 4) catch unreachable);
+            m = try std.math.add(usize, m, std.math.divCeil(usize, ring.len, per_box) catch unreachable);
+        }
+        if (n < 4) return null;
+        const groups = try a.alloc(Four, n);
+        errdefer a.free(groups);
+        const boxes = try a.alloc(Box, m);
+        var at: usize = 0;
+        var next: usize = 0;
+        for (rings) |ring| {
+            if (ring.len == 0) continue;
+            var x = ring[ring.len - 1].lon() * kx;
+            var y = ring[ring.len - 1].lat();
+            var offset: usize = 0;
+            while (offset < ring.len) {
+                const finish = offset + @min(per_box, ring.len - offset);
+                var b = Box{ .min_x = x, .max_x = x, .min_y = y, .max_y = y, .first_y = y, .last_y = y, .first = at, .end = at, .last_lanes = @intCast((finish - offset - 1) % 4 + 1) };
+                while (offset < finish) {
+                    var g: Four = undefined;
+                    inline for (0..4) |lane| {
+                        g.bx[lane] = x;
+                        g.by[lane] = y;
+                        if (offset < finish) {
+                            x = ring[offset].lon() * kx;
+                            y = ring[offset].lat();
+                            offset += 1;
+                            b.min_x = @min(b.min_x, x);
+                            b.max_x = @max(b.max_x, x);
+                            b.min_y = @min(b.min_y, y);
+                            b.max_y = @max(b.max_y, y);
+                        }
+                        // Pad the final group with zero-length edges. They
+                        // have no crossings and repeat an existing endpoint.
+                        g.ax[lane] = x;
+                        g.ay[lane] = y;
+                    }
+                    groups[at] = g;
+                    at += 1;
+                }
+                b.last_y = y;
+                b.end = at;
+                boxes[next] = b;
+                next += 1;
+            }
+        }
+        std.debug.assert(at == n and next == m);
+        return .{ .groups = groups, .boxes = boxes };
+    }
+
+    fn deinit(self: LabelEdges, a: Allocator) void {
+        a.free(self.boxes);
+        a.free(self.groups);
+    }
+
+    fn signed(self: LabelEdges, px: f64, py: f64) f64 {
+        const x: V = @splat(px);
+        const y: V = @splat(py);
+        const zero: V = @splat(0);
+        const one: V = @splat(1);
+        var parity: @Vector(4, u1) = @splat(0);
+        var inside = false;
+        var best = std.math.inf(f64);
+        // Room for rounding in the projection and the interpolated crossing,
+        // well under the smallest step of an S-57 coordinate (1e-7 degree).
+        const guard = 1e-10;
+        for (self.boxes) |box| {
+            var crosses = py >= box.min_y and py < box.max_y and px <= box.max_x + guard;
+            if (crosses and px < box.min_x - guard) {
+                if ((box.first_y > py) != (box.last_y > py)) inside = !inside;
+                crosses = false;
+            }
+            const dx = @max(0, @max(box.min_x - px, px - box.max_x) - guard);
+            const dy = @max(0, @max(box.min_y - py, py - box.max_y) - guard);
+            if (!crosses and dx * dx + dy * dy > best) continue;
+            var best4: V = @splat(best);
+            for (self.groups[box.first..box.end], box.first..) |*g, gi| {
+                const ex = g.bx - g.ax;
+                const ey = g.by - g.ay;
+                if (crosses) {
+                    const hit = ((g.ay > y) != (g.by > y));
+                    const right = x < (ex * (y - g.ay) / ey) + g.ax;
+                    const crossing = @select(bool, hit, right, @as(@Vector(4, bool), @splat(false)));
+                    parity ^= @select(u1, crossing, @as(@Vector(4, u1), @splat(1)), @as(@Vector(4, u1), @splat(0)));
+                }
+                const t = ((x - g.ax) * ex + (y - g.ay) * ey) / (ex * ex + ey * ey);
+                const qx = x - @select(f64, t > one, g.bx, @select(f64, t > zero, g.ax + ex * t, g.ax));
+                const qy = y - @select(f64, t > one, g.by, @select(f64, t > zero, g.ay + ey * t, g.ay));
+                var dist = qx * qx + qy * qy;
+                if (gi + 1 == box.end and box.last_lanes < 4) {
+                    const I = @Vector(4, u32);
+                    dist = @select(f64, I{ 0, 1, 2, 3 } < @as(I, @splat(box.last_lanes)), dist, best4);
+                }
+                best4 = @min(best4, dist);
+            }
+            best = @reduce(.Min, best4);
+        }
+        if (@reduce(.Xor, parity) == 1) inside = !inside;
+        const distance = @sqrt(best);
+        return if (inside) distance else -distance;
+    }
+};
+
+fn plMkCell(search: ?LabelEdges, rings: []const []LonLat, kx: f64, x: f64, y: f64, half: f64) PlCell {
     const SQRT2: f64 = 1.4142135623730951;
-    const d = polySignedDist(rings, kx, x, y);
+    const d = if (search) |index| index.signed(x, y) else polySignedDist(rings, kx, x, y);
     return .{ .x = x, .y = y, .half = half, .d = d, .max = d + half * SQRT2 };
 }
 
@@ -408,7 +536,9 @@ pub fn areaRepresentativePoint(a: std.mem.Allocator, rings: []const []LonLat) ?L
     const precision = @max(w, h) / 200.0; // ~0.5% of the span
     const half = cell_size / 2.0;
 
-    var best = plMkCell(rings, kx, (x_min + x_max) / 2, (min_lat + max_lat) / 2, 0);
+    const search = LabelEdges.init(a, rings, kx) catch null;
+    defer if (search) |index| index.deinit(a);
+    var best = plMkCell(search, rings, kx, (x_min + x_max) / 2, (min_lat + max_lat) / 2, 0);
     var pq = std.PriorityQueue(PlCell, void, plCellOrder).initContext({});
     defer pq.deinit(a);
     {
@@ -416,7 +546,7 @@ pub fn areaRepresentativePoint(a: std.mem.Allocator, rings: []const []LonLat) ?L
         while (x < x_max) : (x += cell_size) {
             var y = min_lat;
             while (y < max_lat) : (y += cell_size) {
-                pq.push(a, plMkCell(rings, kx, x + half, y + half, half)) catch return mean;
+                pq.push(a, plMkCell(search, rings, kx, x + half, y + half, half)) catch return mean;
             }
         }
     }
@@ -426,10 +556,10 @@ pub fn areaRepresentativePoint(a: std.mem.Allocator, rings: []const []LonLat) ?L
         if (c.d > best.d) best = c;
         if (c.max - best.d <= precision or processed >= max_cells) continue;
         const hh = c.half / 2;
-        pq.push(a, plMkCell(rings, kx, c.x - hh, c.y - hh, hh)) catch break;
-        pq.push(a, plMkCell(rings, kx, c.x + hh, c.y - hh, hh)) catch break;
-        pq.push(a, plMkCell(rings, kx, c.x - hh, c.y + hh, hh)) catch break;
-        pq.push(a, plMkCell(rings, kx, c.x + hh, c.y + hh, hh)) catch break;
+        pq.push(a, plMkCell(search, rings, kx, c.x - hh, c.y - hh, hh)) catch break;
+        pq.push(a, plMkCell(search, rings, kx, c.x + hh, c.y - hh, hh)) catch break;
+        pq.push(a, plMkCell(search, rings, kx, c.x - hh, c.y + hh, hh)) catch break;
+        pq.push(a, plMkCell(search, rings, kx, c.x + hh, c.y + hh, hh)) catch break;
     }
     return LonLat.init(best.x / kx, best.y);
 }
@@ -473,6 +603,10 @@ test "vectorised polySignedDist is bit-identical to the scalar reference" {
         const py = (rnd.float(f64) - 0.5) * 200.0;
         const got = polySignedDist(rings[0..], kx, px, py);
         const ref = polySignedDistRef(rings[0..], kx, px, py);
+        if (try LabelEdges.init(t.allocator, &rings, kx)) |index| {
+            defer index.deinit(t.allocator);
+            try t.expectEqual(@as(u64, @bitCast(ref)), @as(u64, @bitCast(index.signed(px, py))));
+        }
         try t.expectEqual(@as(u64, @bitCast(ref)), @as(u64, @bitCast(got)));
     }
 }
@@ -747,6 +881,54 @@ fn finite(v: ?f64) ?f64 {
     return if (std.math.isFinite(x)) x else null;
 }
 
+/// The coordinates of an edge, borrowing the interior points from the cell.
+/// The begin or end node can be absent, including on partial updates.
+pub const EdgePath = struct {
+    begin: ?LonLat = null,
+    interior: []const LonLat = &.{},
+    end: ?LonLat = null,
+
+    pub fn len(self: EdgePath) usize {
+        return self.interior.len + @intFromBool(self.begin != null) + @intFromBool(self.end != null);
+    }
+
+    /// The endpoint of a nonempty edge, in the requested direction.
+    pub fn first(self: EdgePath, reverse: bool) LonLat {
+        if (reverse) return self.end orelse if (self.interior.len != 0) self.interior[self.interior.len - 1] else self.begin.?;
+        return self.begin orelse if (self.interior.len != 0) self.interior[0] else self.end.?;
+    }
+
+    /// Append directly to the final line. A join shares the first point with
+    /// the line, even if that point comes from the interior of the edge.
+    pub fn append(self: EdgePath, a: Allocator, out: *std.ArrayList(LonLat), reverse: bool, join: bool) !void {
+        const n = self.len();
+        const skip: usize = @intFromBool(join);
+        if (n <= skip) return;
+        const dest = try out.addManyAsSlice(a, n - skip);
+        self.write(dest, reverse, join);
+    }
+
+    fn write(self: EdgePath, dest: []LonLat, reverse: bool, join: bool) void {
+        const start = if (reverse) self.end else self.begin;
+        const finish = if (reverse) self.begin else self.end;
+        var i: usize = 0;
+        if (!join) {
+            if (start) |p| {
+                dest[0] = p;
+                i = 1;
+            }
+        }
+        const skip: usize = @intFromBool(join and start == null);
+        const count = self.interior.len - skip;
+        if (reverse) {
+            for (dest[i..][0..count], 0..) |*d, k| d.* = self.interior[count - 1 - k];
+        } else {
+            @memcpy(dest[i..][0..count], self.interior[skip..]);
+        }
+        if (finish) |p| dest[i + count] = p;
+    }
+};
+
 pub const Cell = struct {
     params: DatasetParams,
     /// DSID identification after the applied update chain (strings arena-owned).
@@ -878,21 +1060,66 @@ pub const Cell = struct {
         return self.nodes.get(key_vi);
     }
 
+    fn edgePathFor(self: *const Cell, e: *const VectorRecord) EdgePath {
+        return .{
+            .begin = if (e.begin_node == 0) null else self.nodeCoord(e.begin_node),
+            .interior = e.points,
+            .end = if (e.end_node == 0) null else self.nodeCoord(e.end_node),
+        };
+    }
+
+    /// Borrow an edge in storage order. A missing reference has no points.
+    pub fn edgePath(self: *const Cell, rcid: u32) EdgePath {
+        const idx = self.edges.get(rcid) orelse return .{};
+        return self.edgePathFor(&self.vectors[idx]);
+    }
+
     /// One edge's full coordinates: begin node + interior SG2D + end node,
     /// reversed if ornt==2. Returns a fresh slice (caller arena).
     pub fn edgeCoordsRaw(self: Cell, a: Allocator, edge_rcid: u32, ornt: u8) ![]LonLat {
-        const idx = self.edges.get(edge_rcid) orelse return &.{};
-        const e = self.vectors[idx];
-        var tmp = std.ArrayList(LonLat).empty;
-        if (e.begin_node != 0) {
-            if (self.nodeCoord(e.begin_node)) |p| try tmp.append(a, p);
+        const path = self.edgePath(edge_rcid);
+        const out = try a.alloc(LonLat, path.len());
+        path.write(out, ornt == 2, false);
+        return out;
+    }
+
+    const Edges = enum { all, drawn, masked };
+
+    /// Keep FSPT order. In a filtered line a dropped or unresolved edge
+    /// also breaks the current part. An unfiltered line skips missing edges.
+    fn chain(self: *const Cell, a: Allocator, f: Feature, comptime which: Edges) ![][]LonLat {
+        const mask_coast = f.prim == 3 and !isCoastDefiner(f.objl);
+        var parts = std.ArrayList([]LonLat).empty;
+        var cur = std.ArrayList(LonLat).empty;
+        for (f.refs) |ref| {
+            if (ref.name.rcnm != RCNM_VE) continue;
+            const masked = which != .all and (ref.mask == 1 or ref.usag == 3 or
+                (mask_coast and self.coast_edges.contains(ref.name.rcid)));
+            const take = which == .all or masked == (which == .masked);
+            const edge: EdgePath = if (take) self.edgePath(ref.name.rcid) else .{};
+            if (edge.len() == 0) {
+                if (which != .all and cur.items.len != 0) {
+                    try parts.append(a, cur.items);
+                    cur = .empty;
+                }
+                continue;
+            }
+            var rev = ref.ornt == 2;
+            if (cur.items.len != 0) {
+                const tail = coordKey(cur.items[cur.items.len - 1]);
+                if (tail != coordKey(edge.first(rev))) {
+                    if (tail == coordKey(edge.first(!rev))) {
+                        rev = !rev;
+                    } else {
+                        try parts.append(a, cur.items);
+                        cur = .empty;
+                    }
+                }
+            }
+            try edge.append(a, &cur, rev, cur.items.len != 0);
         }
-        try tmp.appendSlice(a, e.points);
-        if (e.end_node != 0) {
-            if (self.nodeCoord(e.end_node)) |p| try tmp.append(a, p);
-        }
-        if (ornt == 2) std.mem.reverse(LonLat, tmp.items);
-        return tmp.items;
+        if (cur.items.len != 0) try parts.append(a, cur.items);
+        return parts.items;
     }
 
     /// Assemble a feature's line/area geometry into one or more connected parts.
@@ -902,33 +1129,7 @@ pub const Cell = struct {
     /// geometry separate instead of joining them with a spurious straight jump
     /// across the cell (the cause of long crossing lines on areas like CTNARE).
     pub fn lineGeometryParts(self: Cell, a: Allocator, f: Feature) ![][]LonLat {
-        var parts = std.ArrayList([]LonLat).empty;
-        var cur = std.ArrayList(LonLat).empty;
-        for (f.refs) |ref| {
-            if (ref.name.rcnm != RCNM_VE) continue;
-            const edge = try self.edgeCoordsRaw(a, ref.name.rcid, ref.ornt);
-            if (edge.len == 0) continue;
-            if (cur.items.len == 0) {
-                try cur.appendSlice(a, edge);
-                continue;
-            }
-            const tail = cur.items[cur.items.len - 1];
-            const last = edge[edge.len - 1];
-            if (tail.lon_e7 == edge[0].lon_e7 and tail.lat_e7 == edge[0].lat_e7) {
-                try cur.appendSlice(a, edge[1..]); // connected forward: drop shared node
-            } else if (tail.lon_e7 == last.lon_e7 and tail.lat_e7 == last.lat_e7) {
-                // Edge connects at its far end: the stored ORNT didn't orient it
-                // for this traversal. Reverse it so the ring stays continuous.
-                std.mem.reverse(LonLat, edge);
-                try cur.appendSlice(a, edge[1..]);
-            } else {
-                try parts.append(a, cur.items); // genuine discontinuity: flush + restart
-                cur = std.ArrayList(LonLat).empty;
-                try cur.appendSlice(a, edge);
-            }
-        }
-        if (cur.items.len > 0) try parts.append(a, cur.items);
-        return parts.items;
+        return self.chain(a, f, .all);
     }
 
     /// The cell's M_COVR (objl 302) data-coverage polygons with CATCOV(attr 18)==1,
@@ -936,14 +1137,19 @@ pub const Cell = struct {
     /// coverage contains, suppressing a coarser cell there. Each entry is one M_COVR
     /// feature's rings. Allocated in `a` (assemble once per cell, reuse per tile).
     pub fn mcovrCoverage(self: Cell, a: Allocator) []const []const []const LonLat {
+        return self.readCoverage(a) catch &.{};
+    }
+
+    /// A live chart must distinguish absent coverage from a failed read.
+    pub fn readCoverage(self: Cell, a: Allocator) ![]const []const []const LonLat {
         var polys = std.ArrayList([]const []const LonLat).empty;
         for (self.features) |f| {
             if (f.objl != 302) continue; // M_COVR
             const cv = f.attr(18) orelse continue; // CATCOV (S-57 attr 18)
             const n = std.fmt.parseInt(i64, std.mem.trim(u8, cv, " "), 10) catch continue;
             if (n != 1) continue; // 1 = coverage available (2 = no coverage)
-            const rings = self.lineGeometryParts(a, f) catch continue;
-            if (rings.len > 0) polys.append(a, rings) catch {};
+            const rings = try self.lineGeometryParts(a, f);
+            if (rings.len > 0) try polys.append(a, rings);
         }
         return polys.items;
     }
@@ -983,91 +1189,95 @@ pub const Cell = struct {
         return (@as(u64, @as(u32, @bitCast(p.lon_e7))) << 32) | @as(u64, @as(u32, @bitCast(p.lat_e7)));
     }
 
-    /// Assemble an AREA feature's boundary edges into closed rings by TOPOLOGY —
-    /// following shared endpoints through a global index — NOT raw FSPT order.
-    /// Mirrors the oracle's buildRingsWithUsage (topology.go): an FSPT edge list
-    /// given out of connected order still reassembles into closed rings, where
-    /// lineGeometryParts (which only checks the current tail against the NEXT FSPT
-    /// edge) fragments it into spurious parts. Byte-identical to lineGeometryParts
-    /// when the FSPT list is already connected (the index's first-unused-touching
-    /// pick is then the next edge). The result feeds mvt.orientAreaRings, which derives
-    /// exterior-vs-hole by geometric nesting, so ring USAG/order is not needed here.
-    /// Lines keep the FSPT-order assembly (the oracle's constructLineStringGeometry
-    /// is FSPT-order too).
+    /// A ring normally follows the references in order. If the first
+    /// unused segment touches the tail, it wins even at a junction. Build
+    /// an index only after a gap in that order, then keep the same rule
+    /// for ties. Leave the spans in the chart and copy each point once.
     pub fn areaGeometryParts(self: Cell, a: Allocator, f: Feature) ![][]LonLat {
-        // Resolve each FSPT edge to its full coordinate polyline (begin node + SG2D
-        // + end node, in FSPT orientation); a sub-2-point edge can't connect (the
-        // oracle's `len(coords) < 2` skip).
-        var segs = std.ArrayList([]LonLat).empty;
+        const Segment = struct {
+            path: EdgePath,
+            rev: bool,
+            used: bool = false,
+
+            fn start(s: *const @This()) u64 {
+                return coordKey(s.path.first(s.rev));
+            }
+
+            fn end(s: *const @This()) u64 {
+                return coordKey(s.path.first(!s.rev));
+            }
+        };
+        const storage = try a.alloc(Segment, f.refs.len);
+        var n: usize = 0;
         for (f.refs) |ref| {
             if (ref.name.rcnm != RCNM_VE) continue;
-            const edge = try self.edgeCoordsRaw(a, ref.name.rcid, ref.ornt);
-            if (edge.len >= 2) try segs.append(a, edge);
+            const path = self.edgePath(ref.name.rcid);
+            if (path.len() < 2) continue;
+            storage[n] = .{ .path = path, .rev = ref.ornt == 2 };
+            n += 1;
         }
-        if (segs.items.len == 0) return &.{};
-
-        // Index both endpoints of every segment for O(1) continuation lookup. Lists
-        // stay in FSPT (insertion) order so the first-unused-touching pick is
-        // deterministic and equals the next FSPT edge when the list is connected.
+        if (n == 0) return &.{};
+        const segs = storage[0..n];
         var endpoints = std.AutoHashMap(u64, std.ArrayList(usize)).init(a);
-        for (segs.items, 0..) |s, i| {
-            const ka = coordKey(s[0]);
-            const kb = coordKey(s[s.len - 1]);
-            const ga = try endpoints.getOrPut(ka);
-            if (!ga.found_existing) ga.value_ptr.* = std.ArrayList(usize).empty;
-            try ga.value_ptr.append(a, i);
-            if (kb != ka) {
-                const gb = try endpoints.getOrPut(kb);
-                if (!gb.found_existing) gb.value_ptr.* = std.ArrayList(usize).empty;
-                try gb.value_ptr.append(a, i);
-            }
-        }
-
-        const used = try a.alloc(bool, segs.items.len);
-        @memset(used, false);
         var parts = std.ArrayList([]LonLat).empty;
-        for (0..segs.items.len) |i| {
-            if (used[i]) continue;
-            used[i] = true;
-            var ring = std.ArrayList(LonLat).empty;
-            try ring.appendSlice(a, segs.items[i]);
-            const start = ring.items[0];
+        var next: usize = 0;
+        // Store the traversal order before allocating the points. A
+        // growing array in an arena would also keep each shorter line.
+        const order = try a.alloc(usize, n);
+        while (next < n) {
+            var current = next;
+            var length = segs[next].path.len();
+            var count: usize = 0;
+            const start = segs[next].start();
+            var tail = start;
             while (true) {
-                const tail = ring.items[ring.items.len - 1];
-                if (tail.lon_e7 == start.lon_e7 and tail.lat_e7 == start.lat_e7) break; // ring closed
-                // First unused segment touching the tail (FSPT order), else dead end.
-                var jn: ?usize = null;
-                if (endpoints.get(coordKey(tail))) |lst| {
-                    for (lst.items) |cand| {
-                        if (!used[cand]) {
-                            jn = cand;
-                            break;
+                const seg = &segs[current];
+                seg.used = true;
+                if (count != 0) {
+                    if (seg.start() != tail) seg.rev = !seg.rev;
+                    length = std.math.add(usize, length, seg.path.len() - 1) catch return error.OutOfMemory;
+                }
+                order[count] = current;
+                count += 1;
+                tail = seg.end();
+                while (next < n and segs[next].used) next += 1;
+                if (tail == start or next == n) break;
+                if (segs[next].start() == tail or segs[next].end() == tail) {
+                    current = next;
+                    continue;
+                }
+
+                // A gap. Index just the remaining endpoints in FSPT order.
+                if (endpoints.count() == 0) {
+                    for (segs[next..], next..) |*s, i| {
+                        if (s.used) continue;
+                        const ends = [2]u64{ s.start(), s.end() };
+                        for (ends, 0..) |key, k| {
+                            if (k == 1 and key == ends[0]) continue;
+                            const slot = try endpoints.getOrPut(key);
+                            if (!slot.found_existing) slot.value_ptr.* = .empty;
+                            try slot.value_ptr.append(a, i);
                         }
                     }
                 }
-                const j = jn orelse break;
-                used[j] = true;
-                var nxt = segs.items[j];
-                if (!(nxt[0].lon_e7 == tail.lon_e7 and nxt[0].lat_e7 == tail.lat_e7)) {
-                    // connects at its far end -> traverse reversed (fresh copy)
-                    const rev = try a.alloc(LonLat, nxt.len);
-                    for (nxt, 0..) |p, k| rev[nxt.len - 1 - k] = p;
-                    nxt = rev;
-                }
-                // Drop the shared connecting node (nxt[0] == tail).
-                try ring.appendSlice(a, nxt[1..]);
+                const choices = endpoints.get(tail) orelse break;
+                current = for (choices.items) |i| {
+                    if (!segs[i].used) break i;
+                } else break;
             }
-            // Close geometrically if the ring dead-ended (matches the oracle); a
-            // naturally-closed ring already has tail == start, so this is a no-op.
-            if (ring.items.len >= 2) {
-                const last = ring.items[ring.items.len - 1];
-                if (last.lon_e7 != start.lon_e7 or last.lat_e7 != start.lat_e7) try ring.append(a, start);
-                if (ring.items.len >= 3) try parts.append(a, ring.items);
+            // Close dead ends and omit a two-point loop just as before.
+            if (tail != start) length = std.math.add(usize, length, 1) catch return error.OutOfMemory;
+            if (length < 3) continue;
+            var ring = try std.ArrayList(LonLat).initCapacity(a, length);
+            for (order[0..count]) |i| {
+                const s = &segs[i];
+                try s.path.append(a, &ring, s.rev, ring.items.len != 0);
             }
+            if (tail != start) ring.appendAssumeCapacity(ring.items[0]);
+            try parts.append(a, ring.items);
         }
         return parts.items;
     }
-
     /// Geometry assembly dispatched by primitive: areas (prim 3) reassemble rings by
     /// topology (areaGeometryParts), lines (prim 2) chain in FSPT order
     /// (lineGeometryParts) — mirroring the oracle's polygon vs line-string builders.
@@ -1082,56 +1292,7 @@ pub const Cell = struct {
     /// fresh part. The FILL geometry (lineGeometryParts) is deliberately untouched —
     /// the fill still uses complete rings. Only meaningful when hasBoundaryMaskInfo(f).
     pub fn drawableLineParts(self: Cell, a: Allocator, f: Feature) ![][]LonLat {
-        // Derived coast masking applies only to non-coast-definer AREA boundaries: an
-        // edge shared with a COALNE/LNDARE/SLCONS feature is the coastline itself and
-        // isn't re-stroked here (S-57 App. B.1 Annex A §17 scn 2).
-        const mask_coast = f.prim == 3 and !isCoastDefiner(f.objl);
-        var parts = std.ArrayList([]LonLat).empty;
-        var cur = std.ArrayList(LonLat).empty;
-        var broken = false;
-        for (f.refs) |ref| {
-            if (ref.name.rcnm != RCNM_VE) continue;
-            if (ref.mask == 1 or ref.usag == 3 or (mask_coast and self.coast_edges.contains(ref.name.rcid))) {
-                if (cur.items.len > 0) {
-                    try parts.append(a, cur.items);
-                    cur = std.ArrayList(LonLat).empty;
-                }
-                broken = true; // masked / data-limit / coast-coincident edge: not drawn, breaks the chain
-                continue;
-            }
-            const edge = try self.edgeCoordsRaw(a, ref.name.rcid, ref.ornt);
-            if (edge.len == 0) {
-                if (cur.items.len > 0) {
-                    try parts.append(a, cur.items);
-                    cur = std.ArrayList(LonLat).empty;
-                }
-                broken = true; // degenerate edge still interrupts continuity
-                continue;
-            }
-            if (cur.items.len == 0 or broken) {
-                if (cur.items.len > 0) {
-                    try parts.append(a, cur.items);
-                    cur = std.ArrayList(LonLat).empty;
-                }
-                try cur.appendSlice(a, edge);
-                broken = false;
-                continue;
-            }
-            const tail = cur.items[cur.items.len - 1];
-            const last = edge[edge.len - 1];
-            if (tail.lon_e7 == edge[0].lon_e7 and tail.lat_e7 == edge[0].lat_e7) {
-                try cur.appendSlice(a, edge[1..]);
-            } else if (tail.lon_e7 == last.lon_e7 and tail.lat_e7 == last.lat_e7) {
-                std.mem.reverse(LonLat, edge);
-                try cur.appendSlice(a, edge[1..]);
-            } else {
-                try parts.append(a, cur.items);
-                cur = std.ArrayList(LonLat).empty;
-                try cur.appendSlice(a, edge);
-            }
-        }
-        if (cur.items.len > 0) try parts.append(a, cur.items);
-        return parts.items;
+        return self.chain(a, f, .drawn);
     }
 
     /// The complement of drawableLineParts: ONLY the edges §8.6.2 masking drops —
@@ -1141,54 +1302,7 @@ pub const Cell = struct {
     /// is the cell limit. Kept edges are chained into continuous parts like the
     /// drawable walk; a drawn (or degenerate) edge breaks the chain.
     pub fn maskedLineParts(self: Cell, a: Allocator, f: Feature) ![][]LonLat {
-        const mask_coast = f.prim == 3 and !isCoastDefiner(f.objl);
-        var parts = std.ArrayList([]LonLat).empty;
-        var cur = std.ArrayList(LonLat).empty;
-        var broken = false;
-        for (f.refs) |ref| {
-            if (ref.name.rcnm != RCNM_VE) continue;
-            const masked = ref.mask == 1 or ref.usag == 3 or (mask_coast and self.coast_edges.contains(ref.name.rcid));
-            if (!masked) {
-                if (cur.items.len > 0) {
-                    try parts.append(a, cur.items);
-                    cur = std.ArrayList(LonLat).empty;
-                }
-                broken = true; // a drawn edge separates two masked stretches
-                continue;
-            }
-            const edge = try self.edgeCoordsRaw(a, ref.name.rcid, ref.ornt);
-            if (edge.len == 0) {
-                if (cur.items.len > 0) {
-                    try parts.append(a, cur.items);
-                    cur = std.ArrayList(LonLat).empty;
-                }
-                broken = true;
-                continue;
-            }
-            if (cur.items.len == 0 or broken) {
-                if (cur.items.len > 0) {
-                    try parts.append(a, cur.items);
-                    cur = std.ArrayList(LonLat).empty;
-                }
-                try cur.appendSlice(a, edge);
-                broken = false;
-                continue;
-            }
-            const tail = cur.items[cur.items.len - 1];
-            const last = edge[edge.len - 1];
-            if (tail.lon_e7 == edge[0].lon_e7 and tail.lat_e7 == edge[0].lat_e7) {
-                try cur.appendSlice(a, edge[1..]);
-            } else if (tail.lon_e7 == last.lon_e7 and tail.lat_e7 == last.lat_e7) {
-                std.mem.reverse(LonLat, edge);
-                try cur.appendSlice(a, edge[1..]);
-            } else {
-                try parts.append(a, cur.items);
-                cur = std.ArrayList(LonLat).empty;
-                try cur.appendSlice(a, edge);
-            }
-        }
-        if (cur.items.len > 0) try parts.append(a, cur.items);
-        return parts.items;
+        return self.chain(a, f, .masked);
     }
 
     /// True when a feature's DRAWN boundary differs from its full geometry — so the
@@ -1470,14 +1584,14 @@ fn toUtf8(a: Allocator, s: []const u8) ![]const u8 {
 /// ATTF/NATF: repeated [ATTL(2 LE), ATVL(ASCII, UT-terminated)]. Values are copied
 /// into `a` (the source field bytes are not retained) and transcoded to UTF-8.
 fn parseATTF(a: Allocator, data: []const u8) ![]Attr {
-    return parseAttrs(a, data, false);
+    return parseAttrs(a, data, false, null);
 }
 
 /// parseATTF with the DEL (0x7F) tombstones KEPT — only for an update MODIFY's
 /// attribute delta, where a lone-DEL ATVL means "remove this attribute from the
 /// base record" and the merge must see it (parseATTF drops it as absent).
 fn parseAttrsKeepDel(a: Allocator, data: []const u8) ![]Attr {
-    return parseAttrs(a, data, true);
+    return parseAttrs(a, data, true, null);
 }
 
 /// True when an ATTF/NATF field holds two bytes per character.
@@ -1494,6 +1608,9 @@ fn parseAttrsKeepDel(a: Allocator, data: []const u8) ![]Attr {
 /// text, and its last byte is a terminator, so it does not have this shape:
 /// the bytes `1F 00` are in it only as the attribute code 31.
 fn isDoubleByteField(data: []const u8) bool {
+    // Every complete two-byte field ends in UT 00 or FT 00. Most fields
+    // are single byte and need no speculative walk as UCS-2.
+    if (data.len < 4 or data.len % 2 != 0 or data[data.len - 1] != 0) return false;
     var off: usize = 0;
     var values: usize = 0;
     while (off < data.len) {
@@ -1542,20 +1659,12 @@ fn ucs2ToUtf8(a: Allocator, s: []const u8) ![]const u8 {
     return out.items;
 }
 
-fn parseAttrs(a: Allocator, data: []const u8, keep_del: bool) ![]Attr {
+fn parseAttrs(a: Allocator, data: []const u8, keep_del: bool, has_empty: ?*bool) ![]Attr {
     var list = std.ArrayList(Attr).empty;
     // One attribute per UT terminator, so size the list once up front (absent /
     // DEL-marker values are skipped below, making this an upper bound) instead
     // of growth-reallocating inside the arena.
     try list.ensureTotalCapacity(a, std.mem.count(u8, data, &[_]u8{iso.UT}));
-    // Pure-ASCII fast path (all NOAA base data): every value is already valid
-    // UTF-8 and toUtf8 would dupe it verbatim, so copy the WHOLE field into
-    // the arena once and slice the values out of that copy — one dupe instead
-    // of a validate+dupe per attribute value. Any byte >= 0x80 (national /
-    // Latin-1 text needing transcoding) falls through to the per-value path.
-    // A UCS-2 field is framed differently, so it is split before the
-    // single-byte paths below. Latin text in UCS-2 is all bytes under 0x80 and
-    // would otherwise take the ASCII fast path and be mis-framed.
     if (isDoubleByteField(data)) {
         var off2: usize = 0;
         while (off2 + 2 <= data.len) {
@@ -1564,50 +1673,35 @@ fn parseAttrs(a: Allocator, data: []const u8, keep_del: bool) ![]Attr {
             off2 += 2;
             const end = ucs2ValueEnd(data, off2) orelse break;
             const val = data[off2..end];
+            if (val.len == 0) if (has_empty) |flag| {
+                flag.* = true;
+            };
             if (val.len > 0 and (keep_del or !isDelMarker(val)))
                 try list.append(a, .{ .code = code, .value = try ucs2ToUtf8(a, val) });
             off2 = end + 2; // UT is two bytes at this level
         }
         return list.items;
     }
-    const all_ascii = blk: {
-        for (data) |c| {
-            if (c >= 0x80) break :blk false;
-        }
-        break :blk true;
-    };
-    if (all_ascii) {
-        const copy = try a.dupe(u8, data);
-        var off: usize = 0;
-        while (off + 2 <= copy.len) {
-            const code = u16le(copy, off);
-            off += 2;
-            const end = std.mem.indexOfScalarPos(u8, copy, off, iso.UT) orelse copy.len;
-            const val = copy[off..end];
-            // Same absent-value skip as below (empty ATVL / DEL marker).
-            if (val.len > 0 and (keep_del or !isDelMarker(val)))
-                try list.append(a, .{ .code = code, .value = val });
-            off = end + 1; // skip UT
-        }
-        return list.items;
-    }
+    // Attribute codes are binary, even when the values are ASCII. Copy
+    // the field once and inspect only values while finding their ends.
+    // A high byte of a code (e.g. SCAMIN) never forces per-value copies.
+    const copy = try a.dupe(u8, data);
     var off: usize = 0;
-    while (off + 2 <= data.len) {
-        const code = u16le(data, off);
+    while (off + 2 <= copy.len) {
+        const code = u16le(copy, off);
         off += 2;
-        const end = std.mem.indexOfScalarPos(u8, data, off, iso.UT) orelse data.len;
-        const val = data[off..end];
-        // Skip an ABSENT attribute value. Two forms: (1) an empty ATVL (UT right after
-        // the 2-byte code) — the oracle's `if valueEnd > offset` (feature.go
-        // parseAttributes) drops it rather than storing a present-but-empty attribute;
-        // (2) the S-57 DEL (0x7F) delete marker an update writes to REMOVE an attribute
-        // (e.g. a light demoted from sectored carries SECTR1/SECTR2 = 0x7F). Storing DEL
-        // verbatim made the S-101 framework build a malformed ScaledDecimal{Value=nil}
-        // that crashed the rule -> QUESMRK1. Either way attr()/attrFloat() see it absent.
-        // (keep_del: an update MODIFY's delta parse keeps the tombstone instead.)
-        if (val.len > 0 and (keep_del or !isDelMarker(val)))
-            try list.append(a, .{ .code = code, .value = try toUtf8(a, val) });
-        off = end + 1; // skip UT
+        var high: u8 = 0;
+        var end = off;
+        while (end < copy.len and copy[end] != iso.UT) : (end += 1) high |= copy[end];
+        const val = copy[off..end];
+        if (val.len == 0) {
+            if (end < copy.len) if (has_empty) |flag| {
+                flag.* = true;
+            };
+        } else if (keep_del or !isDelMarker(val)) {
+            try list.append(a, .{ .code = code, .value = if (high < 0x80) val else try toUtf8(a, val) });
+        }
+        off = end + 1;
     }
     return list.items;
 }
@@ -2228,20 +2322,92 @@ const MergeFields = struct {
     }
 };
 
-// Merge one ISO 8211 file (base or update) into the record lists, keyed by FOID
-// (features) / (RCNM,RCID) (vectors). Insertion order is preserved (deterministic
-// output); deletes tombstone the slot (null). For the base, every record inserts.
+/// Keep the final element layout throughout the merge. Deletion removes
+/// the key from the live index straight away, but only the row number is
+/// recorded. No slot changes before the last update. Most charts need
+/// no compaction at all, and no chart needs two copies of every record.
+fn Records(comptime T: type) type {
+    return struct {
+        rows: std.ArrayList(T) = .empty,
+        deleted: std.ArrayList(usize) = .empty,
+
+        /// After the last merge only. Indices no longer apply.
+        fn finish(self: *@This()) []T {
+            if (self.deleted.items.len != 0) {
+                std.mem.sortUnstable(usize, self.deleted.items, {}, std.sort.asc(usize));
+                self.rows.orderedRemoveMany(self.deleted.items);
+                self.deleted.clearRetainingCapacity();
+            }
+            return self.rows.items;
+        }
+    };
+}
+
+/// All edits replace record fields and slices, never the backing data. Save
+/// just the records an update names. Undoing them in reverse also restores
+/// last-wins indices when a key was deleted and inserted again in one file.
+/// The lists and indices keep their capacity, so rollback cannot allocate.
+fn Undo(comptime T: type) type {
+    return struct {
+        const Self = @This();
+        const Change = struct { key: u64, slot: usize, before: ?T };
+        records: *Records(T),
+        index: *std.AutoHashMap(u64, usize),
+        len: usize,
+        deleted_len: usize,
+        log: std.ArrayList(Change) = .empty,
+
+        fn init(records: *Records(T), index: *std.AutoHashMap(u64, usize)) Self {
+            return .{ .records = records, .index = index, .len = records.rows.items.len, .deleted_len = records.deleted.items.len };
+        }
+        fn deinit(self: *Self) void {
+            self.log.deinit(self.index.allocator);
+        }
+        fn save(self: *Self, key: u64) !void {
+            const i = self.index.get(key);
+            try self.log.append(self.index.allocator, .{
+                .key = key,
+                .slot = i orelse self.records.rows.items.len,
+                .before = if (i) |slot| self.records.rows.items[slot] else null,
+            });
+        }
+        fn rollback(self: *Self) void {
+            while (self.log.pop()) |change| {
+                if (change.before) |old| {
+                    self.records.rows.items[change.slot] = old;
+                    self.index.putAssumeCapacity(change.key, change.slot);
+                } else {
+                    _ = self.index.remove(change.key);
+                }
+            }
+            self.records.rows.shrinkRetainingCapacity(self.len);
+            self.records.deleted.shrinkRetainingCapacity(self.deleted_len);
+        }
+    };
+}
+
+// Merge one ISO 8211 file (base or update) into the record lists. Each
+// (RCNM, RCID) points to its latest slot. Insertion order is preserved,
+// with a tombstone at a deleted slot.
 fn mergeFile(
     a: Allocator,
-    feats: *std.ArrayList(?Feature),
+    feats: *Records(Feature),
     fidx: *std.AutoHashMap(u64, usize),
-    vecs: *std.ArrayList(?VectorRecord),
+    vecs: *Records(VectorRecord),
     vidx: *std.AutoHashMap(u64, usize),
     bytes: []const u8,
     comf: f64,
     somf: f64,
     is_update: bool,
 ) !void {
+    var fu = Undo(Feature).init(feats, fidx);
+    var vu = Undo(VectorRecord).init(vecs, vidx);
+    defer fu.deinit();
+    defer vu.deinit();
+    errdefer if (is_update) {
+        fu.rollback();
+        vu.rollback();
+    };
     // Lazy strict walk: same records and same accept/reject behaviour as the
     // eager `iso.parse` (a malformed record still fails the whole file, which
     // drops the cell), but no arena and no per-record field model — fields are
@@ -2267,13 +2433,14 @@ fn mergeFile(
             const rcid = u32le(vrid, 1);
             const ruin: u8 = if (is_update) vrid[7] else 1;
             const key = vkey.of(rcnm, rcid);
+            if (is_update) try vu.save(key);
 
             if (ruin == 2) { // delete
                 // Drop the index entry too (not just tombstone the slot): the oracle
                 // removes the record from its map, so a later re-INSERT of the same key
                 // appends a fresh record at the end (rather than reviving this slot in
                 // place) and a MODIFY-after-delete finds nothing.
-                if (vidx.fetchRemove(key)) |kv| vecs.items[kv.value] = null;
+                if (vidx.fetchRemove(key)) |kv| try vecs.deleted.append(a, kv.value);
                 continue;
             }
             var v = VectorRecord{ .rcnm = rcnm, .rcid = rcid, .points = &.{}, .soundings = &.{} };
@@ -2287,45 +2454,44 @@ fn mergeFile(
                 // The oracle errors on a MODIFY whose target is absent (updates.go:291),
                 // which drops the whole cell via the baker's parse-error skip. Match it.
                 const i = vidx.get(key) orelse return error.ModifyMissingSpatial;
-                if (vecs.items[i]) |*ex| {
-                    // SGCC (coordinate control) edits whichever coordinate list this
-                    // record carries. The oracle keeps both 2D and 3D in one
-                    // `Coordinates` slice, so SGCC applies to either; here they're split
-                    // into `points` (SG2D edges/nodes) and `soundings` (SG3D sounding
-                    // nodes), so route the control to the SG3D list for a sounding record
-                    // and the SG2D list otherwise (a coordinate DELETE ships SGCC with no
-                    // SG2D/SG3D, so fall back to whichever existing list is populated). A
-                    // bare SG2D/SG3D with no SGCC is a full replacement.
-                    if (updateControl(flds.sgcc)) |sgcc| {
-                        if (flds.sg3d != null or (flds.sg2d == null and ex.soundings.len > 0)) {
-                            ex.soundings = try applyControl(a, Sounding, ex.soundings, v.soundings, sgcc);
-                        } else {
-                            ex.points = try applyControl(a, LonLat, ex.points, v.points, sgcc);
-                        }
-                    } else if (flds.sg2d != null) {
-                        ex.points = v.points;
-                    } else if (flds.sg3d != null) {
-                        ex.soundings = v.soundings;
+                const ex = &vecs.rows.items[i];
+                // SGCC (coordinate control) edits whichever coordinate list this
+                // record carries. The oracle keeps both 2D and 3D in one
+                // `Coordinates` slice, so SGCC applies to either; here they're split
+                // into `points` (SG2D edges/nodes) and `soundings` (SG3D sounding
+                // nodes), so route the control to the SG3D list for a sounding record
+                // and the SG2D list otherwise (a coordinate DELETE ships SGCC with no
+                // SG2D/SG3D, so fall back to whichever existing list is populated). A
+                // bare SG2D/SG3D with no SGCC is a full replacement.
+                if (updateControl(flds.sgcc)) |sgcc| {
+                    if (flds.sg3d != null or (flds.sg2d == null and ex.soundings.len > 0)) {
+                        ex.soundings = try applyControl(a, Sounding, ex.soundings, v.soundings, sgcc);
+                    } else {
+                        ex.points = try applyControl(a, LonLat, ex.points, v.points, sgcc);
                     }
-                    // VRPC = indexed insert/delete/modify of the VRPT list (§8.4.3.2):
-                    // a single-endpoint modify ships VRPC{modify,idx,count=1} + ONE
-                    // VRPT, so editing the list (not replacing it) preserves the other
-                    // endpoint. A bare VRPT with no VRPC is a full replace.
-                    if (updateControl(flds.vrpc)) |vrpc| {
-                        ex.vptrs = try applyControl(a, VPtr, ex.vptrs, v.vptrs, vrpc);
-                        deriveEndpoints(ex);
-                    } else if (flds.vrpt != null) {
-                        ex.vptrs = v.vptrs;
-                        deriveEndpoints(ex);
-                    }
-                    // S-57 8.4.3.2 a: an ATTV in an update record inserts the
-                    // attribute when the target lacks it and replaces the value
-                    // when the target has it. QUAPOS drives the S-52 low
-                    // accuracy line style, so an update downgrading a survey
-                    // has to reach the target record. An ATTV holding only
-                    // some other spatial attribute leaves QUAPOS as it was.
-                    if (attv_quapos) |q| ex.quapos = q;
-                } else return error.ModifyMissingSpatial;
+                } else if (flds.sg2d != null) {
+                    ex.points = v.points;
+                } else if (flds.sg3d != null) {
+                    ex.soundings = v.soundings;
+                }
+                // VRPC = indexed insert/delete/modify of the VRPT list (§8.4.3.2):
+                // a single-endpoint modify ships VRPC{modify,idx,count=1} + ONE
+                // VRPT, so editing the list (not replacing it) preserves the other
+                // endpoint. A bare VRPT with no VRPC is a full replace.
+                if (updateControl(flds.vrpc)) |vrpc| {
+                    ex.vptrs = try applyControl(a, VPtr, ex.vptrs, v.vptrs, vrpc);
+                    deriveEndpoints(ex);
+                } else if (flds.vrpt != null) {
+                    ex.vptrs = v.vptrs;
+                    deriveEndpoints(ex);
+                }
+                // S-57 8.4.3.2 a: an ATTV in an update record inserts the
+                // attribute when the target lacks it and replaces the value
+                // when the target has it. QUAPOS drives the S-52 low
+                // accuracy line style, so an update downgrading a survey
+                // has to reach the target record. An ATTV holding only
+                // some other spatial attribute leaves QUAPOS as it was.
+                if (attv_quapos) |q| ex.quapos = q;
                 continue;
             }
             // insert (1) — upsert. RUIN values other than insert/delete/modify are
@@ -2333,10 +2499,10 @@ fn mergeFile(
             if (is_update and ruin != 1) return error.UnknownRUIN;
             const gop = try vidx.getOrPut(key);
             if (gop.found_existing) {
-                vecs.items[gop.value_ptr.*] = v;
+                vecs.rows.items[gop.value_ptr.*] = v;
             } else {
-                try vecs.append(a, v);
-                gop.value_ptr.* = vecs.items.len - 1;
+                try vecs.rows.append(a, v);
+                gop.value_ptr.* = vecs.rows.items.len - 1;
             }
         } else if (flds.frid) |frid| {
             if (frid.len < 12) continue;
@@ -2359,65 +2525,67 @@ fn mergeFile(
             // on the record as the OBJECT identity (LNAM/FFPT resolve post-flatten)
             // but never keys the update index.
             const key = vkey.of(f.rcnm, f.rcid);
+            if (is_update) try fu.save(key);
             if (flds.foid) |fo| f.foid = foidKey(fo);
 
             if (ruin == 2) {
                 // See the spatial-delete note: drop the index entry so re-INSERT
                 // appends and MODIFY-after-delete is treated as missing.
-                if (fidx.fetchRemove(key)) |kv| feats.items[kv.value] = null;
+                if (fidx.fetchRemove(key)) |kv| try feats.deleted.append(a, kv.value);
                 continue;
             }
             if (flds.fspt) |fp| f.refs = try parseFSPT(a, fp);
             if (flds.ffpt) |ff| f.frefs = try parseFFPT(a, ff);
-            if (flds.attf) |at| f.attrs = try parseATTF(a, at);
-            if (flds.natf) |nt| f.attrs = try mergeNatf(a, f.attrs, nt);
-            f.unknown = try unknownAttrs(a, .{ flds.attf, flds.natf }, f.attrs);
-
             if (ruin == 3) {
                 // MODIFY of an absent feature errors (updates.go:202) -> cell dropped.
                 const i = fidx.get(key) orelse return error.ModifyMissingFeature;
-                if (feats.items[i]) |*ex| {
-                    if (updateControl(flds.fspc)) |fspc| {
-                        ex.refs = try applyControl(a, SpatialRef, ex.refs, f.refs, fspc);
-                    } else if (flds.fspt != null) {
-                        ex.refs = f.refs;
-                    }
-                    // FFPC = indexed insert/delete/modify of the FFPT list (§8.4.2.2,
-                    // identical structure to FSPC); a bare FFPT with no FFPC is a full
-                    // replace of the feature-to-feature pointers.
-                    if (updateControl(flds.ffpc)) |ffpc| {
-                        ex.frefs = try applyControl(a, FeatureRef, ex.frefs, f.frefs, ffpc);
-                    } else if (flds.ffpt != null) {
-                        ex.frefs = f.frefs;
-                    }
-                    // §8.4.2.1: a MODIFY's ATTF/NATF carry ONLY the changed
-                    // attributes — merge them ONTO the base set (a code upserts;
-                    // a lone-DEL (0x7F) ATVL removes; the rest survive). The old
-                    // whole-set replace (oracle updates.go:228 parity) stripped
-                    // every attribute an update didn't restate: an LNM buoy
-                    // reposition kept OBJNAM/SORDAT/SORIND/STATUS, lost
-                    // BOYSHP/COLOUR/SCAMIN, and portrayed as QUESMRK1 for good.
-                    try applyAttrs(a, ex, flds.attf, flds.natf);
-                } else return error.ModifyMissingFeature;
+                const ex = &feats.rows.items[i];
+                if (updateControl(flds.fspc)) |fspc| {
+                    ex.refs = try applyControl(a, SpatialRef, ex.refs, f.refs, fspc);
+                } else if (flds.fspt != null) {
+                    ex.refs = f.refs;
+                }
+                // FFPC = indexed insert/delete/modify of the FFPT list (§8.4.2.2,
+                // identical structure to FSPC); a bare FFPT with no FFPC is a full
+                // replace of the feature-to-feature pointers.
+                if (updateControl(flds.ffpc)) |ffpc| {
+                    ex.frefs = try applyControl(a, FeatureRef, ex.frefs, f.frefs, ffpc);
+                } else if (flds.ffpt != null) {
+                    ex.frefs = f.frefs;
+                }
+                // §8.4.2.1: a MODIFY's ATTF/NATF carry ONLY the changed
+                // attributes — merge them ONTO the base set (a code upserts;
+                // a lone-DEL (0x7F) ATVL removes; the rest survive). The old
+                // whole-set replace (oracle updates.go:228 parity) stripped
+                // every attribute an update didn't restate: an LNM buoy
+                // reposition kept OBJNAM/SORDAT/SORIND/STATUS, lost
+                // BOYSHP/COLOUR/SCAMIN, and portrayed as QUESMRK1 for good.
+                try applyAttrs(a, ex, flds.attf, flds.natf);
                 continue;
             }
             // insert (1). See the spatial branch: unknown RUIN errors.
             if (is_update and ruin != 1) return error.UnknownRUIN;
+            // A MODIFY has already applied its deltas above. The list of
+            // unknown attributes is needed only when a value was empty.
+            var has_empty = false;
+            if (flds.attf) |at| f.attrs = try parseAttrs(a, at, false, &has_empty);
+            if (flds.natf) |nt| f.attrs = try mergeNatf(a, f.attrs, nt);
+            if (has_empty or flds.natf != null) f.unknown = try unknownAttrs(a, .{ flds.attf, flds.natf }, f.attrs);
             // BASE pass appends EVERY parseable feature (no FOID dedup) with a
             // last-wins index, matching the oracle parseBaseFile: its `features`
             // slice keeps duplicate-FOID base records (both rendered) while
             // `featuresByID` indexes the last for updates. UPDATE INSERT upserts
             // (replace the indexed record in place, else append — updates.go:170).
             if (!is_update) {
-                try feats.append(a, f);
-                try fidx.put(key, feats.items.len - 1);
+                try feats.rows.append(a, f);
+                try fidx.put(key, feats.rows.items.len - 1);
             } else {
                 const gop = try fidx.getOrPut(key);
                 if (gop.found_existing) {
-                    feats.items[gop.value_ptr.*] = f;
+                    feats.rows.items[gop.value_ptr.*] = f;
                 } else {
-                    try feats.append(a, f);
-                    gop.value_ptr.* = feats.items.len - 1;
+                    try feats.rows.append(a, f);
+                    gop.value_ptr.* = feats.rows.items.len - 1;
                 }
             }
         }
@@ -2599,26 +2767,26 @@ pub fn parseCellResults(gpa: Allocator, base_bytes: []const u8, updates: []const
 
     // Record lists (insertion order) + FOID/(RCNM,RCID) indices for the merge,
     // pre-sized from the DSSI counts so the base pass never growth-rehashes.
-    var feats = std.ArrayList(?Feature).empty;
-    var vecs = std.ArrayList(?VectorRecord).empty;
+    var feats: Records(Feature) = .{};
+    var vecs: Records(VectorRecord) = .{};
     var fidx = std.AutoHashMap(u64, usize).init(gpa);
     defer fidx.deinit();
     var vidx = std.AutoHashMap(u64, usize).init(gpa);
     defer vidx.deinit();
     if (nfeat_hint > 0) {
         try fidx.ensureTotalCapacity(@intCast(nfeat_hint));
-        try feats.ensureTotalCapacity(a, nfeat_hint);
+        try feats.rows.ensureTotalCapacity(a, nfeat_hint);
     }
     if (nvec_hint > 0) {
         try vidx.ensureTotalCapacity(@intCast(nvec_hint));
-        try vecs.ensureTotalCapacity(a, nvec_hint);
+        try vecs.rows.ensureTotalCapacity(a, nvec_hint);
     }
 
     if (dsid.prof == 2) return error.UpdateAsBase;
     try mergeFile(a, &feats, &fidx, &vecs, &vidx, base_bytes, comf, somf, false);
-    var cancelled = editionZero(dsid.edtn) and feats.items.len == 0 and vecs.items.len == 0;
-    if (feats.items.len == 0 and !cancelled) return error.NoFeatures;
-    const missing_records = std.math.lossyCast(u32, stated -| (feats.items.len + vecs.items.len));
+    var cancelled = editionZero(dsid.edtn) and feats.rows.items.len == 0 and vecs.rows.items.len == 0;
+    if (feats.rows.items.len == 0 and !cancelled) return error.NoFeatures;
+    const missing_records = std.math.lossyCast(u32, stated -| (feats.rows.items.len + vecs.rows.items.len));
 
     // A broken update ends the sequence and keeps the cell. A cell applied
     // through update 3 is a chart, and dropping it because update 4 is corrupt
@@ -2626,9 +2794,8 @@ pub fn parseCellResults(gpa: Allocator, base_bytes: []const u8, updates: []const
     // policy for the read; this is the parse.
     //
     // mergeFile edits feats and vecs in place, so a file that fails part way
-    // through has already modified records. Snapshot the lists and the indices
-    // before each file and restore them on failure, which leaves the cell at
-    // the last update that applied whole.
+    // through has already modified records. Undo restores those records and
+    // both indices on failure, leaving the last update that applied whole.
     var applied: usize = 0;
     var stopped = false; // a file before this one did not apply
     // The update number the chain has reached. S-57 8.4.2.1 applies updates in
@@ -2709,28 +2876,10 @@ pub fn parseCellResults(gpa: Allocator, base_bytes: []const u8, updates: []const
             continue;
         }
 
-        const feats_snap = try gpa.dupe(?Feature, feats.items);
-        defer gpa.free(feats_snap);
-        const vecs_snap = try gpa.dupe(?VectorRecord, vecs.items);
-        defer gpa.free(vecs_snap);
-        var fidx_snap = try fidx.clone();
-        var vidx_snap = try vidx.clone();
-
-        if (mergeFile(a, &feats, &fidx, &vecs, &vidx, u, comf, somf, true)) |_| {
-            fidx_snap.deinit();
-            vidx_snap.deinit();
-        } else |_| {
-            feats.clearRetainingCapacity();
-            try feats.appendSlice(a, feats_snap);
-            vecs.clearRetainingCapacity();
-            try vecs.appendSlice(a, vecs_snap);
-            fidx.deinit();
-            fidx = fidx_snap;
-            vidx.deinit();
-            vidx = vidx_snap;
+        mergeFile(a, &feats, &fidx, &vecs, &vidx, u, comf, somf, true) catch {
             stopped = true;
             continue;
-        }
+        };
         applied += 1;
         last_updn = number;
         result = .applied;
@@ -2754,13 +2903,35 @@ pub fn parseCellResults(gpa: Allocator, base_bytes: []const u8, updates: []const
         }
     }
 
-    // Flatten the surviving records (skip tombstones) into the final arrays.
-    var vectors = std.ArrayList(VectorRecord).empty;
-    try vectors.ensureTotalCapacity(a, vecs.items.len);
-    for (vecs.items) |mv| if (mv) |v| try vectors.append(a, v);
-    var features = std.ArrayList(Feature).empty;
-    try features.ensureTotalCapacity(a, feats.items.len);
-    for (feats.items) |mf| if (mf) |f| try features.append(a, f);
+    return assemble(gpa, &arena, .{
+        .params = params,
+        .dsid = dsid,
+        .applied = applied,
+        .cancelled = cancelled,
+        .missing_records = missing_records,
+        .vectors = vecs.finish(),
+        .features = feats.finish(),
+    });
+}
+
+/// A cell after all record updates. Both the exchange format and a
+/// validated local cache reach the same topology and safety checks here.
+pub const ResolvedRecords = struct {
+    params: DatasetParams,
+    dsid: Dsid,
+    applied: usize,
+    cancelled: bool = false,
+    missing_records: u32 = 0,
+    vectors: []VectorRecord,
+    features: []const Feature,
+};
+
+/// On success the cell takes ownership of the arena and its records.
+/// On error the caller still owns the arena and the records.
+pub fn assemble(gpa: Allocator, storage: *std.heap.ArenaAllocator, records: ResolvedRecords) !Cell {
+    const a = storage.allocator();
+    const vectors = records.vectors;
+    const features = records.features;
 
     // Build node + edge indices for topology assembly, plus an index of the
     // VI records that carry SG3D soundings (multipoint geometry for SOUNDG).
@@ -2769,17 +2940,20 @@ pub fn parseCellResults(gpa: Allocator, base_bytes: []const u8, updates: []const
     var n_nodes: u32 = 0;
     var n_edges: u32 = 0;
     var n_snds: u32 = 0;
-    for (vectors.items) |v| {
+    for (vectors) |v| {
         if ((v.rcnm == RCNM_VI or v.rcnm == RCNM_VC) and v.points.len > 0) n_nodes += 1 else if (v.rcnm == RCNM_VE) n_edges += 1;
         if (v.soundings.len > 0) n_snds += 1;
     }
     var nodes = std.AutoHashMap(u64, LonLat).init(gpa);
+    errdefer nodes.deinit();
     var edges = std.AutoHashMap(u32, usize).init(gpa);
+    errdefer edges.deinit();
     var sounding_vecs = std.AutoHashMap(u64, usize).init(gpa);
+    errdefer sounding_vecs.deinit();
     try nodes.ensureTotalCapacity(n_nodes);
     try edges.ensureTotalCapacity(n_edges);
     try sounding_vecs.ensureTotalCapacity(n_snds);
-    for (vectors.items, 0..) |v, i| {
+    for (vectors, 0..) |v, i| {
         if ((v.rcnm == RCNM_VI or v.rcnm == RCNM_VC) and v.points.len > 0) {
             try nodes.put(vkey.of(v.rcnm, v.rcid), v.points[0]);
         } else if (v.rcnm == RCNM_VE) {
@@ -2795,7 +2969,7 @@ pub fn parseCellResults(gpa: Allocator, base_bytes: []const u8, updates: []const
     // boundary edge in this set is the coastline itself and is dropped from its DRAWN
     // boundary (drawableLineParts / featureQuapos). Arena-backed; freed with the cell.
     var coast_edges: std.AutoHashMapUnmanaged(u32, void) = .{};
-    for (features.items) |f| {
+    for (features) |f| {
         if (!isCoastDefiner(f.objl)) continue;
         for (f.refs) |ref| if (ref.name.rcnm == RCNM_VE) try coast_edges.put(a, ref.name.rcid, {});
     }
@@ -2803,15 +2977,32 @@ pub fn parseCellResults(gpa: Allocator, base_bytes: []const u8, updates: []const
     // FOID -> flat feature index, so FFPT feature-to-feature pointers resolve to the
     // features they reference (post-flatten indices differ from the merge-time fidx).
     var n_foids: u32 = 0;
-    for (features.items) |f| n_foids += @intFromBool(f.foid != 0);
+    for (features) |f| n_foids += @intFromBool(f.foid != 0);
     var foid_index: std.AutoHashMapUnmanaged(u64, usize) = .{};
     try foid_index.ensureTotalCapacity(a, n_foids);
-    for (features.items, 0..) |f, i| {
+    for (features, 0..) |f, i| {
         if (f.foid != 0) try foid_index.put(a, f.foid, i);
     }
 
-    const node_quapos = try nodeQuapos(a, vectors.items);
-    return .{ .params = params, .dsid = dsid, .updates_applied = applied, .cancelled = cancelled, .missing_records = missing_records, .vectors = vectors.items, .features = features.items, .nodes = nodes, .edges = edges, .node_quapos = node_quapos, .sounding_vecs = sounding_vecs, .coast_edges = coast_edges, .safety_edges = try safety.edges(a, gpa, features.items, null), .foid_index = foid_index, .arena = arena };
+    const node_quapos = try nodeQuapos(a, vectors);
+    const edges_for_safety = try safety.edges(a, gpa, features, null);
+    return .{
+        .params = records.params,
+        .dsid = records.dsid,
+        .updates_applied = records.applied,
+        .cancelled = records.cancelled,
+        .missing_records = records.missing_records,
+        .vectors = vectors,
+        .features = features,
+        .nodes = nodes,
+        .edges = edges,
+        .node_quapos = node_quapos,
+        .sounding_vecs = sounding_vecs,
+        .coast_edges = coast_edges,
+        .safety_edges = edges_for_safety,
+        .foid_index = foid_index,
+        .arena = storage.*,
+    };
 }
 
 // ---- tests --------------------------------------------------------------
@@ -3099,19 +3290,19 @@ test "update DELETE by bare FRID (no FOID) removes the base feature" {
     try iso.writeRecord(gpa, &upd, 'L', &.{.{ .tag = "0000", .data = "0000;&   " }});
     try iso.writeRecord(gpa, &upd, 'D', &.{.{ .tag = "FRID", .data = &frid_del }});
 
-    var feats = std.ArrayList(?Feature).empty;
+    var feats: Records(Feature) = .{};
     var fidx = std.AutoHashMap(u64, usize).init(gpa);
     defer fidx.deinit();
-    var vecs = std.ArrayList(?VectorRecord).empty;
+    var vecs: Records(VectorRecord) = .{};
     var vidx = std.AutoHashMap(u64, usize).init(gpa);
     defer vidx.deinit();
 
     try mergeFile(a, &feats, &fidx, &vecs, &vidx, base.items, 1, 1, false);
-    try std.testing.expectEqual(@as(usize, 1), feats.items.len);
-    try std.testing.expect(feats.items[0] != null);
+    try std.testing.expectEqual(@as(usize, 1), feats.rows.items.len);
+    try std.testing.expectEqual(0, feats.deleted.items.len);
 
     try mergeFile(a, &feats, &fidx, &vecs, &vidx, upd.items, 1, 1, true);
-    try std.testing.expect(feats.items[0] == null); // deleted — must not survive
+    try std.testing.expectEqual(0, feats.finish().len); // deleted — must not survive
 }
 
 test "update MODIFY merges the attribute delta onto the base set" {
@@ -3148,17 +3339,17 @@ test "update MODIFY merges the attribute delta onto the base set" {
     try iso.writeRecord(gpa, &upd, 'L', &.{.{ .tag = "0000", .data = "0000;&   " }});
     try iso.writeRecord(gpa, &upd, 'D', &.{ .{ .tag = "FRID", .data = &frid_mod }, .{ .tag = "ATTF", .data = &attf_mod } });
 
-    var feats = std.ArrayList(?Feature).empty;
+    var feats: Records(Feature) = .{};
     var fidx = std.AutoHashMap(u64, usize).init(gpa);
     defer fidx.deinit();
-    var vecs = std.ArrayList(?VectorRecord).empty;
+    var vecs: Records(VectorRecord) = .{};
     var vidx = std.AutoHashMap(u64, usize).init(gpa);
     defer vidx.deinit();
 
     try mergeFile(a, &feats, &fidx, &vecs, &vidx, base.items, 1, 1, false);
     try mergeFile(a, &feats, &fidx, &vecs, &vidx, upd.items, 1, 1, true);
 
-    const f = feats.items[0].?;
+    const f = feats.rows.items[0];
     try std.testing.expectEqualStrings("1", f.attr(4).?); // BOYSHP survives the update
     try std.testing.expectEqualStrings("29999", f.attr(133).?); // SCAMIN survives
     try std.testing.expectEqualStrings("Lighted Buoy 9", f.attr(116).?); // OBJNAM updated
@@ -3618,18 +3809,18 @@ test "a spatial MODIFY carrying ATTV updates QUAPOS" {
     try iso.writeRecord(gpa, &upd, 'L', &.{.{ .tag = "0000", .data = "0000;&   " }});
     try iso.writeRecord(gpa, &upd, 'D', &.{ .{ .tag = "VRID", .data = &vrid_mod }, .{ .tag = "ATTV", .data = &attv_mod } });
 
-    var feats = std.ArrayList(?Feature).empty;
+    var feats: Records(Feature) = .{};
     var fidx = std.AutoHashMap(u64, usize).init(gpa);
     defer fidx.deinit();
-    var vecs = std.ArrayList(?VectorRecord).empty;
+    var vecs: Records(VectorRecord) = .{};
     var vidx = std.AutoHashMap(u64, usize).init(gpa);
     defer vidx.deinit();
 
     try mergeFile(a, &feats, &fidx, &vecs, &vidx, base.items, 1, 1, false);
-    try std.testing.expectEqual(@as(i32, 1), vecs.items[0].?.quapos);
+    try std.testing.expectEqual(@as(i32, 1), vecs.rows.items[0].quapos);
 
     try mergeFile(a, &feats, &fidx, &vecs, &vidx, upd.items, 1, 1, true);
-    try std.testing.expectEqual(@as(i32, 4), vecs.items[0].?.quapos);
+    try std.testing.expectEqual(@as(i32, 4), vecs.rows.items[0].quapos);
 
     // An update with no ATTV leaves the value alone.
     var upd2 = std.ArrayList(u8).empty;
@@ -3638,7 +3829,7 @@ test "a spatial MODIFY carrying ATTV updates QUAPOS" {
     try iso.writeRecord(gpa, &upd2, 'L', &.{.{ .tag = "0000", .data = "0000;&   " }});
     try iso.writeRecord(gpa, &upd2, 'D', &.{.{ .tag = "VRID", .data = &vrid_mod2 }});
     try mergeFile(a, &feats, &fidx, &vecs, &vidx, upd2.items, 1, 1, true);
-    try std.testing.expectEqual(@as(i32, 4), vecs.items[0].?.quapos);
+    try std.testing.expectEqual(@as(i32, 4), vecs.rows.items[0].quapos);
 
     // An ATTV holding only POSACC(401) revises positional accuracy and omits
     // QUAPOS, so the approximate reading survives.
@@ -3649,7 +3840,7 @@ test "a spatial MODIFY carrying ATTV updates QUAPOS" {
     try iso.writeRecord(gpa, &upd3, 'L', &.{.{ .tag = "0000", .data = "0000;&   " }});
     try iso.writeRecord(gpa, &upd3, 'D', &.{ .{ .tag = "VRID", .data = &vrid_mod3 }, .{ .tag = "ATTV", .data = &attv_posacc } });
     try mergeFile(a, &feats, &fidx, &vecs, &vidx, upd3.items, 1, 1, true);
-    try std.testing.expectEqual(@as(i32, 4), vecs.items[0].?.quapos);
+    try std.testing.expectEqual(@as(i32, 4), vecs.rows.items[0].quapos);
 
     // QUAPOS with the DEL tombstone removes the attribute. An absent QUAPOS
     // reads as 0, the same as a record that never had one.
@@ -3660,7 +3851,7 @@ test "a spatial MODIFY carrying ATTV updates QUAPOS" {
     try iso.writeRecord(gpa, &upd4, 'L', &.{.{ .tag = "0000", .data = "0000;&   " }});
     try iso.writeRecord(gpa, &upd4, 'D', &.{ .{ .tag = "VRID", .data = &vrid_mod4 }, .{ .tag = "ATTV", .data = &attv_del } });
     try mergeFile(a, &feats, &fidx, &vecs, &vidx, upd4.items, 1, 1, true);
-    try std.testing.expectEqual(@as(i32, 0), vecs.items[0].?.quapos);
+    try std.testing.expectEqual(@as(i32, 0), vecs.rows.items[0].quapos);
 }
 
 test "a broken update stops the chain and keeps the cell" {
@@ -3996,4 +4187,142 @@ test "parseCatalog rejects bytes that are not a catalogue" {
     defer arena.deinit();
     try std.testing.expect(parseCatalog(arena.allocator(), "not a catalogue") == null);
     try std.testing.expect(parseCatalog(arena.allocator(), "") == null);
+}
+
+test "Undo restores both indices and original order on a late failure" {
+    const gpa = std.testing.allocator;
+    var arena = std.heap.ArenaAllocator.init(gpa);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const f1 = [_]u8{ 100, 1, 0, 0, 0, 1, 2, 17, 0, 1, 0, 1 };
+    var dup = f1;
+    dup[7] = 19;
+    var upd = f1;
+    upd[11] = 3;
+    var del = f1;
+    del[11] = 2;
+    const vi = [_]u8{ 110, 4, 0, 0, 0, 1, 0, 1 };
+    var vd = vi;
+    vd[7] = 2;
+    var vm = vi;
+    vm[7] = 3;
+    const surveyed = [_]u8{ 146, 1, '1', iso.UT };
+    const approx = [_]u8{ 146, 1, '4', iso.UT };
+    const old = [_]u8{ 116, 0, 'A', iso.UT };
+    const new = [_]u8{ 116, 0, 'B', iso.UT };
+    var base = std.ArrayList(u8).empty;
+    try iso.writeRecord(a, &base, 'L', &.{.{ .tag = "0000", .data = "0000;&   " }});
+    try iso.writeRecord(a, &base, 'D', &.{.{ .tag = "FRID", .data = &f1 }});
+    try iso.writeRecord(a, &base, 'D', &.{ .{ .tag = "FRID", .data = &dup }, .{ .tag = "ATTF", .data = &old } });
+    try iso.writeRecord(a, &base, 'D', &.{ .{ .tag = "VRID", .data = &vi }, .{ .tag = "ATTV", .data = &surveyed } });
+    var edits = std.ArrayList(u8).empty;
+    try iso.writeRecord(a, &edits, 'L', &.{.{ .tag = "0000", .data = "0000;&   " }});
+    try iso.writeRecord(a, &edits, 'D', &.{ .{ .tag = "FRID", .data = &upd }, .{ .tag = "ATTF", .data = &new } });
+    try iso.writeRecord(a, &edits, 'D', &.{ .{ .tag = "VRID", .data = &vm }, .{ .tag = "ATTV", .data = &approx } });
+    const good = edits.items.len;
+    try iso.writeRecord(a, &edits, 'D', &.{.{ .tag = "FRID", .data = &del }});
+    try iso.writeRecord(a, &edits, 'D', &.{.{ .tag = "VRID", .data = &vd }});
+    try iso.writeRecord(a, &edits, 'D', &.{.{ .tag = "FRID", .data = &f1 }});
+    try iso.writeRecord(a, &edits, 'D', &.{.{ .tag = "VRID", .data = &vi }});
+    // Enough inserts to grow both lists and rehash both maps.
+    for (5..105) |id| {
+        var f = f1;
+        f[1] = @intCast(id);
+        var v = vi;
+        v[1] = @intCast(id);
+        try iso.writeRecord(a, &edits, 'D', &.{.{ .tag = "FRID", .data = &f }});
+        try iso.writeRecord(a, &edits, 'D', &.{.{ .tag = "VRID", .data = &v }});
+    }
+    var missing = upd;
+    missing[1] = 201;
+    try iso.writeRecord(a, &edits, 'D', &.{.{ .tag = "FRID", .data = &missing }});
+    var feats: Records(Feature) = .{};
+    var vecs: Records(VectorRecord) = .{};
+    var fidx = std.AutoHashMap(u64, usize).init(gpa);
+    defer fidx.deinit();
+    var vidx = std.AutoHashMap(u64, usize).init(gpa);
+    defer vidx.deinit();
+    try mergeFile(a, &feats, &fidx, &vecs, &vidx, base.items, 1, 1, false);
+    try std.testing.expectError(error.ModifyMissingFeature, mergeFile(a, &feats, &fidx, &vecs, &vidx, edits.items, 1, 1, true));
+    try std.testing.expectEqual(2, feats.rows.items.len);
+    try std.testing.expectEqual(1, vecs.rows.items.len);
+    try std.testing.expectEqual(0, feats.deleted.items.len);
+    try std.testing.expectEqual(0, vecs.deleted.items.len);
+    try std.testing.expectEqual(1, fidx.count());
+    try std.testing.expectEqual(1, vidx.count());
+    try std.testing.expectEqual(1, fidx.get(vkey.of(100, 1)).?);
+    try std.testing.expectEqual(0, vidx.get(vkey.of(110, 4)).?);
+    try std.testing.expectEqual(17, feats.rows.items[0].objl);
+    try std.testing.expectEqual(19, feats.rows.items[1].objl);
+    try std.testing.expectEqualStrings("A", feats.rows.items[1].attr(116).?);
+    try std.testing.expectEqual(1, vecs.rows.items[0].quapos);
+    // A later valid file still finds the last of the two base records.
+    try mergeFile(a, &feats, &fidx, &vecs, &vidx, edits.items[0..good], 1, 1, true);
+    try std.testing.expectEqual(null, feats.rows.items[0].attr(116));
+    try std.testing.expectEqualStrings("B", feats.rows.items[1].attr(116).?);
+    try std.testing.expectEqual(4, vecs.rows.items[0].quapos);
+}
+
+test "value bytes of binary attribute codes need no extra transcoding" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // A binary code with bit 7 set, a value in Latin-1, one in UTF-8,
+    // a DEL and an empty field, and a value with no final terminator.
+    var row = [_]u8{ 133, 0, '1', '2', '3', iso.UT, 116, 0, 0xe9, iso.UT, 117, 0, 0xc3, 0xa9, iso.UT, 118, 0, 0x7f, iso.UT, 119, 0, iso.UT, 120, 0, 'Z' };
+    var empty = false;
+    const attrs = try parseAttrs(a, &row, false, &empty);
+    try std.testing.expect(empty);
+    try std.testing.expectEqual(4, attrs.len);
+    try std.testing.expectEqualSlices(u16, &.{119}, try unknownAttrs(a, .{ &row, null }, attrs));
+    @memset(&row, 0);
+    try std.testing.expectEqual(133, attrs[0].code);
+    try std.testing.expectEqualStrings("123", attrs[0].value);
+    try std.testing.expectEqualStrings("é", attrs[1].value);
+    try std.testing.expectEqualStrings("é", attrs[2].value);
+    try std.testing.expectEqualStrings("Z", attrs[3].value);
+}
+
+test "LabelEdges preserves the scalar distance and parity on holes and box boundaries" {
+    const a = std.testing.allocator;
+    var data: [259]LonLat = undefined;
+    var random = std.Random.DefaultPrng.init(571901);
+    const r = random.random();
+    for (0..1000) |t| {
+        // Compact pieces exercise the distance pruning. Random long edges
+        // exercise overlapping boxes. A repeated vertex contributes no crossing.
+        const kx = if (t % 11 == 0) @as(f64, 1e-8) else r.float(f64);
+        for (&data, 0..) |*p, i| {
+            if (t % 3 == 0) {
+                p.* = .{ .lon_e7 = r.int(i32), .lat_e7 = r.int(i32) };
+            } else {
+                p.* = LonLat.init(-178.0 + @as(f64, @floatFromInt(i / 16)) * 15 + r.float(f64), 7.0 + @as(f64, @floatFromInt(i / 32)) * 3 + r.float(f64));
+            }
+            if (i > 0 and i % 11 == 0) p.* = data[i - 1];
+        }
+        const n = t % 59;
+        var rings = [_][]LonLat{ data[0..0], data[0..n], data[n .. n + 3], data[n + 3 .. n + 36], data[n + 36 ..] };
+        const index = (try LabelEdges.init(a, &rings, kx)).?;
+        defer index.deinit(a);
+        for (0..30) |i| {
+            const vertex = data[r.uintLessThan(usize, data.len)];
+            const x = if (i % 2 == 0) (r.float(f64) - 0.5) * 450 else vertex.lon() * kx;
+            const y = if (i % 3 == 0) (r.float(f64) - 0.5) * 270 else vertex.lat();
+            const want = polySignedDistRef(&rings, kx, x, y);
+            try std.testing.expectEqual(@as(u64, @bitCast(want)), @as(u64, @bitCast(index.signed(x, y))));
+        }
+    }
+}
+
+test "Records preserves insertion order across sparse and consecutive deletes" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var r: Records(u32) = .{};
+    try r.rows.appendSlice(a, &.{ 90, 10, 50, 20, 60, 30, 70, 40 });
+    try r.deleted.appendSlice(a, &.{ 5, 2, 0, 7, 3 });
+    const start = r.rows.items.ptr;
+    const result = r.finish();
+    try std.testing.expectEqualSlices(u32, &.{ 10, 60, 70 }, result);
+    try std.testing.expectEqual(start, result.ptr);
 }

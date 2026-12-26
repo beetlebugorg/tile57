@@ -1,0 +1,223 @@
+//! Rules for land, named water, inland water and simple point marks.
+//! Keep the display plane of a fill independent of the marks on it.
+//! Copyright (c) 2026 Jeremy Collins
+//! SPDX-License-Identifier: BSD-2-Clause
+
+const std = @import("std");
+const c = @import("common.zig");
+const Stream = c.Stream;
+const Error = c.Error;
+
+pub const Kind = enum {
+    LandArea,
+    LandElevation,
+    LandRegion,
+    SeaAreaNamedWaterArea,
+    BuiltUpArea,
+    SlopingGround,
+    Lake,
+    River,
+    Pile,
+    WeedKelp,
+};
+const Primitive = enum { Point, Curve, Surface };
+
+fn label(out: *Stream, name: []const u8, group: []const u8, priority: u8, offset: []const u8) Error!void {
+    try out.print("LocalOffset:{s}", .{offset});
+    if (!c.eq(offset, "3.51,0")) try out.add("TextAlignHorizontal:Center");
+    try out.add("TextAlignVertical:Center;FontSize:10;FontColor:CHBLK");
+    try out.print("ViewingGroup:26,{s};DrawingPriority:24", .{group});
+    try out.textInstruction(name);
+    try out.print("ViewingGroup:{s};DrawingPriority:{d}", .{ group, priority });
+}
+
+fn elevation(out: *Stream, v: f64) Error!void {
+    if (!std.math.isFinite(v) or @abs(v) > 99999) return error.Unsupported;
+    const lower = @floor(@abs(v));
+    const half = @abs(v) - lower;
+    // The height is shown in whole metres, with ties going to even.
+    const n: u32 = @intFromFloat(lower);
+    const m = n + @as(u32, @intFromBool(half > 0.5 or (half == 0.5 and n % 2 == 1)));
+    const sign = std.math.signbit(v);
+    try out.add("ViewingGroup:28,32010;DrawingPriority:24;TextInstruction:");
+    if (m < 10) try out.append(" ");
+    if (m < 100 and !sign) try out.append(" ");
+    if (sign) try out.append("-");
+    var digits: [12]u8 = undefined;
+    try out.append(std.fmt.bufPrint(&digits, "{d} m", .{m}) catch unreachable);
+    try out.add("ViewingGroup:32010;DrawingPriority:12");
+}
+
+pub fn building(out: *Stream, row: anytype, s: c.Settings) Error!void {
+    const prim = std.meta.stringToEnum(Primitive, row.primitive) orelse return error.Unsupported;
+    if (prim == .Curve) return error.Unsupported;
+    const attrs = row.root.simple;
+    try c.check(attrs, &.{ "visualProminence", "function", "inTheWater" });
+    const notes = try c.Annotations.read(row.root.children, s.preferred_language, &.{});
+    const prominent = (try c.code(attrs, "visualProminence") orelse 0) == 1;
+    const wet = if (c.value(attrs, "inTheWater")) |text| blk: {
+        if (c.oneOf(text, &.{ "1", "true" })) break :blk true;
+        if (c.oneOf(text, &.{ "0", "false" })) break :blk false;
+        return error.Unsupported;
+    } else false;
+    var functions = std.StaticBitSet(36).empty;
+    if (c.value(attrs, "function")) |v| {
+        var it = std.mem.splitScalar(u8, v, ',');
+        while (it.next()) |raw| {
+            const id = std.fmt.parseInt(u16, raw, 10) catch return error.Unsupported;
+            if (id < 36) functions.set(id);
+        }
+    }
+    const explicit_name = functions.isSet(33) and notes.name != null;
+    const group: []const u8 = if (wet) "12200" else if (prominent) "22220" else "32220";
+    const priority: u8 = if (wet or (prominent and prim == .Point)) 18 else 12;
+    try out.scale(attrs, s);
+    if (wet) try out.add("AlertReference:NavHazard");
+    try out.start(group, priority, if (prim == .Point) s.plane() else "UnderRadar");
+    if (prim == .Surface) {
+        try out.add("ColorFill:CHBRN");
+        if (explicit_name) try label(out, notes.name.?, group, priority, "0,0");
+        try out.print("LineStyle:_simple_,,0.32,{s};LineInstruction:_simple_", .{if (prominent) "CHBLK" else "LANDF"});
+    } else {
+        const mark: []const u8 = if (explicit_name)
+            "POSGEN03"
+        else if (functions.isSet(20) or functions.isSet(21))
+            (if (prominent) "BUIREL13" else "BUIREL01")
+        else if (functions.isSet(22) or functions.isSet(23) or functions.isSet(24) or functions.isSet(25))
+            (if (prominent) "BUIREL14" else "BUIREL04")
+        else if (functions.isSet(26) or functions.isSet(27))
+            (if (prominent) "BUIREL15" else "BUIREL05")
+        else if (functions.isSet(33))
+            "POSGEN03"
+        else if (functions.isSet(35))
+            (if (prominent) "TNKCON12" else "TNKCON02")
+        else if (prominent) "BUISGL11" else "BUISGL01";
+        try out.print("PointInstruction:{s}", .{mark});
+        if (explicit_name) try label(out, notes.name.?, group, priority, "3.51,0");
+    }
+    if (!explicit_name) if (notes.name) |name| try out.pointName(name, group);
+    try out.information(group, s, notes);
+}
+
+pub fn draw(out: *Stream, kind: Kind, id: usize, row: anytype, s: c.Settings) Error!void {
+    const prim = std.meta.stringToEnum(Primitive, row.primitive) orelse return error.Unsupported;
+    const a = row.root.simple;
+    const point = prim == .Point;
+    const area = prim == .Surface;
+    switch (kind) {
+        .LandElevation => try c.check(a, &.{"elevation"}),
+        .LandRegion => try c.check(a, &.{"categoryOfLandRegion"}),
+        else => try c.check(a, &.{}),
+    }
+    const notes = try c.Annotations.read(row.root.children, s.preferred_language, &.{});
+    const group: []const u8 = switch (kind) {
+        .LandArea => "12010",
+        .LandElevation, .SlopingGround => "32010",
+        .SeaAreaNamedWaterArea, .LandRegion => "21060",
+        .BuiltUpArea => "22240",
+        .River => "12420",
+        .Lake => "22010",
+        .Pile => "12410",
+        .WeedKelp => "34020",
+    };
+    try out.scale(a, s);
+    var standard_name = true;
+    switch (kind) {
+        .LandArea => {
+            try out.add("AlertReference:SafetyContour");
+            const priority: u8 = switch (prim) {
+                .Point => 12,
+                .Curve => 24,
+                .Surface => 3,
+            };
+            try out.start(group, priority, if (area) "UnderRadar" else s.plane());
+            switch (prim) {
+                .Point => try out.add("PointInstruction:LNDARE01"),
+                .Surface => try out.add("ColorFill:LANDA"),
+                .Curve => {
+                    if (notes.name != null) return error.Unsupported;
+                    try out.print("SpatialReference:{d}#C;LineStyle:_simple_,,0.32,CSTLN;LineInstruction:_simple_;ClearGeometry", .{id});
+                },
+            }
+            if (notes.name) |name| try label(out, name, group, priority, if (area) "-3.51,3.51" else "0,-3.51");
+            standard_name = false;
+        },
+        .LandElevation => {
+            if (!point) return error.Unsupported;
+            try out.start(group, 12, s.plane());
+            try out.add("PointInstruction:POSGEN04;LocalOffset:3.51,0;TextAlignVertical:Center;FontSize:10;FontColor:CHBLK");
+            if (try c.number(a, "elevation")) |v| try elevation(out, v);
+        },
+        .LandRegion, .SeaAreaNamedWaterArea => {
+            if (prim == .Curve) return error.Unsupported;
+            const mark = point and kind == .LandRegion;
+            const priority: u8 = if (mark) 12 else 9;
+            try out.start(group, priority, if (mark) s.plane() else "UnderRadar");
+            const category = try c.code(a, "categoryOfLandRegion") orelse 0;
+            if (area and (category == 2 or category == 12)) {
+                try out.add("AreaFillReference:MARSHES1");
+            } else {
+                if (mark) try out.add("PointInstruction:POSGEN04");
+                if (notes.name) |name| try label(out, name, group, priority, if (mark) "0,3.51" else "0,0");
+                if (kind == .SeaAreaNamedWaterArea or (!mark and notes.name == null)) try out.add("NullInstruction");
+                standard_name = false;
+            }
+        },
+        .BuiltUpArea => {
+            if (prim == .Curve) return error.Unsupported;
+            try out.start(group, 9, if (area) "UnderRadar" else s.plane());
+            try out.add(if (area) "ColorFill:CHBRN;LineStyle:_simple_,,0.32,LANDF;LineInstruction:_simple_" else "PointInstruction:BUAARE02");
+            if (notes.name) |name| try label(out, name, group, 9, if (area) "0,0" else "3.51,0");
+            standard_name = false;
+        },
+        .SlopingGround => {
+            if (prim == .Curve) return error.Unsupported;
+            try out.start(group, 9, "UnderRadar");
+            try out.add(if (point) "PointInstruction:HILTOP01" else "ColorFill:LANDF;LineStyle:_simple_,,0.32,CHGRD;LineInstruction:_simple_");
+        },
+        .Lake, .River => {
+            if (!area and !(kind == .River and prim == .Curve)) return error.Unsupported;
+            try out.start(group, 6, if (area) "UnderRadar" else s.plane());
+            if (area) try out.add("ColorFill:DEPVS");
+            try out.add("LineStyle:_simple_,,0.32,CHBLK;LineInstruction:_simple_");
+        },
+        .Pile => {
+            if (!point) return error.Unsupported;
+            try out.add("AlertReference:NavHazard");
+            try out.start(group, 15, s.plane());
+            try out.add("PointInstruction:PILPNT02");
+        },
+        .WeedKelp => {
+            if (prim == .Curve) return error.Unsupported;
+            try out.start(group, 9, s.plane());
+            try out.add("PointInstruction:WEDKLP03");
+            if (area) try out.add("Dash:0,3.6;LineStyle:_simple_,5.4,0.32,CHGRF;LineInstruction:_simple_");
+        },
+    }
+    if (standard_name) if (notes.name) |name| try out.pointName(name, group);
+    try out.information(group, s, notes);
+}
+
+test "heights are right aligned, preserve negative zero and round ties to even" {
+    const t = std.testing;
+    var out = Stream{};
+    for ([_]f64{ 2.5, 3.5, -0.25, -12.65, 5431 }, [_][]const u8{ "  2", "  4", " -0", "-13", "5431" }) |v, text| {
+        out.len = 0;
+        try elevation(&out, v);
+        const start = std.mem.indexOf(u8, out.slice(), "TextInstruction:").? + "TextInstruction:".len;
+        try t.expectEqualStrings(text, out.slice()[start .. start + text.len]);
+    }
+}
+
+test "a named station in the water keeps its hazard group and priority" {
+    const Pair = struct { name: []const u8, value: []const u8 };
+    const Node = struct { simple: []const Pair };
+    const Child = struct { code: []const u8, nodes: []const Node };
+    const attrs = [_]Pair{ .{ .name = "inTheWater", .value = "true" }, .{ .name = "function", .value = "20,33" } };
+    const names = [_]Pair{ .{ .name = "language", .value = "eng" }, .{ .name = "name", .value = "Wharf" } };
+    const children = [_]Child{.{ .code = "featureName", .nodes = &.{ .{ .simple = &names }, .{ .simple = &.{} } } }};
+    const row = .{ .root = .{ .simple = &attrs, .children = &children }, .primitive = "Point" };
+    var stream = Stream{};
+    try building(&stream, row, .{ .contours = .{ .shallow = 2, .safety = 10, .deep = 30, .four_shades = true }, .shared_edges = false });
+    try std.testing.expectEqualStrings("AlertReference:NavHazard;ViewingGroup:12200;DrawingPriority:18;DisplayPlane:UnderRadar;PointInstruction:POSGEN03;LocalOffset:3.51,0;TextAlignVertical:Center;FontSize:10;FontColor:CHBLK;ViewingGroup:26,12200;DrawingPriority:24;TextInstruction:Wharf;ViewingGroup:12200;DrawingPriority:18", stream.slice());
+}

@@ -1,0 +1,348 @@
+//! Light characteristics, colours and placement of flares.
+//! Copyright (c) 2026 Jeremy Collins
+//! SPDX-License-Identifier: BSD-2-Clause
+
+const std = @import("std");
+const c = @import("common.zig");
+const Stream = c.Stream;
+const Error = c.Error;
+const Str = []const u8;
+
+pub const Kind = enum { LightAllAround, LightAirObstruction, LightSectored };
+
+pub const Placement = struct {
+    prior_labels: usize = 0,
+    another_flare: bool = false,
+};
+
+const Colour = struct {
+    first: u16 = 0,
+    second: u16 = 0,
+    text: [40]u8 = undefined,
+    len: usize = 0,
+
+    fn parse(raw: ?Str) Error!Colour {
+        var colours = Colour{};
+        var it = std.mem.splitScalar(u8, raw orelse return colours, ',');
+        const names = [_]Str{ "", "W", "B", "R", "G", "Bu", "Y", "Gy", "Br", "Y", "Vi", "Y", "Mag", "R" };
+        var previous: Str = "";
+        var n: usize = 0;
+        while (it.next()) |part| {
+            const code = std.fmt.parseInt(u16, part, 10) catch return error.Unsupported;
+            if (n == 0) colours.first = code;
+            if (n == 1) colours.second = code;
+            n += 1;
+            if (code >= names.len) return error.Unsupported;
+            const name = names[code];
+            if (c.eq(name, previous)) continue;
+            if (name.len > colours.text.len - colours.len) return error.Unsupported;
+            @memcpy(colours.text[colours.len..][0..name.len], name);
+            colours.len += name.len;
+            previous = name;
+        }
+        return colours;
+    }
+
+    fn main(self: Colour) u16 {
+        return if (self.first == 1 and (self.second == 3 or self.second == 4)) self.second else self.first;
+    }
+
+    fn flare(self: Colour) Str {
+        return switch (self.main()) {
+            1, 6, 11 => "LIGHTS13",
+            3 => "LIGHTS11",
+            4 => "LIGHTS12",
+            5 => "LIGHTS14",
+            else => "LITDEF11",
+        };
+    }
+
+    fn line(self: Colour) Str {
+        return switch (self.main()) {
+            1, 6, 11 => "LITYW",
+            3 => "LITRD",
+            4 => "LITGN",
+            else => "CHMGD",
+        };
+    }
+};
+
+const Category = struct {
+    aero: bool = false,
+    special: ?Str = null,
+
+    fn parse(raw: ?Str) Error!Category {
+        var cat = Category{};
+        var it = std.mem.splitScalar(u8, raw orelse return cat, ',');
+        while (it.next()) |part| {
+            const v = std.fmt.parseInt(u16, part, 10) catch return error.Unsupported;
+            switch (v) {
+                5 => cat.aero = true,
+                8, 11 => cat.special = "LIGHTS82",
+                9 => if (cat.special == null) {
+                    cat.special = "LIGHTS81";
+                },
+                else => {},
+            }
+        }
+        return cat;
+    }
+};
+
+const Rhythm = struct {
+    characteristic: u16 = 0,
+    group: Str = "",
+    period: ?f64 = null,
+
+    fn read(a: anytype) Error!Rhythm {
+        try c.check(a, &.{ "lightCharacteristic", "signalGroup", "signalPeriod" });
+        return .{
+            .characteristic = try c.code(a, "lightCharacteristic") orelse 0,
+            .group = c.value(a, "signalGroup") orelse "",
+            .period = try c.number(a, "signalPeriod"),
+        };
+    }
+};
+
+const Description = struct {
+    category: Category,
+    colours: Colour,
+    rhythm: Rhythm,
+    height: ?f64,
+    range: ?f64,
+    status: ?Str,
+
+    fn write(d: Description, out: *Stream) Error!void {
+        const abbr = [_]Str{
+            "", "F", "Fl", "LFl", "Q", "VQ", "UQ", "Iso", "Oc", "IQ", "IVQ", "IUQ", "Mo", "FFl", "Fl", "OcFl", "FLFl", "AlOc", "AlLFl", "AlFl", "Al", "", "", "", "", "Q", "VQ", "UQ", "Al", "AlF Fl",
+        };
+        if (d.category.aero) try out.append("Aero ");
+        const r = d.rhythm;
+        if (r.characteristic >= abbr.len) return error.Unsupported;
+        const name = abbr[r.characteristic];
+        if (name.len > 0) {
+            try out.append(name);
+            if (!c.oneOf(r.group, &.{ "(1)", "()" })) {
+                if (std.mem.indexOfAny(u8, r.group, "\r\n\x00") != null) return error.Unsupported;
+                try out.escaped(r.group);
+            }
+            switch (r.characteristic) {
+                14, 25, 26, 27 => try out.append("+LFl"),
+                else => {},
+            }
+        }
+        if (d.colours.len > 0) {
+            try out.append(" ");
+            try out.append(d.colours.text[0..d.colours.len]);
+        }
+        if (r.period != null or d.height != null or d.range != null) try out.append(" ");
+        inline for (.{ r.period, d.height, d.range }, .{ "s", "m", "M" }) |val, unit| {
+            if (val) |v| {
+                if (@abs(v) > 1e6 or (v != 0 and @abs(v) < 1e-4)) return error.Unsupported;
+                var buf: [36]u8 = undefined;
+                try out.append(std.fmt.bufPrint(&buf, "{d}" ++ unit, .{v}) catch return error.Unsupported);
+            }
+        }
+        var it = std.mem.splitScalar(u8, d.status orelse return, ',');
+        while (it.next()) |part| {
+            const status = std.fmt.parseInt(u16, part, 10) catch return error.Unsupported;
+            try out.append(switch (status) {
+                2 => "(occas)",
+                7 => "(temp)",
+                8 => "(priv)",
+                11 => "(exting)",
+                17 => "(U)",
+                else => "",
+            });
+        }
+    }
+
+    fn label(d: Description, out: *Stream, placement: Placement, priority: u8, above: bool) Error!void {
+        try out.add(if (above) "FontColor:CHBLK;LocalOffset:7.02,3.51;TextAlignHorizontal:Start;TextAlignVertical:Bottom" else "FontColor:CHBLK;LocalOffset:7.02,0;TextAlignHorizontal:Start;TextAlignVertical:Center");
+        const before = out.len;
+        if (placement.prior_labels != 0) {
+            const shift = placement.prior_labels * 351;
+            if (shift % 100 == 0) try out.print("TextVerticalOffset:-{d}", .{shift / 100}) else if (shift % 10 == 0) try out.print("TextVerticalOffset:-{d}.{d}", .{ shift / 100, shift % 100 / 10 }) else try out.print("TextVerticalOffset:-{d}.{d:0>2}", .{ shift / 100, shift % 100 });
+        }
+        try out.add("ViewingGroup:23,27070;DrawingPriority:24;TextInstruction:");
+        const start = out.len;
+        try d.write(out);
+        if (out.len == start) {
+            out.len = before;
+            return;
+        }
+        try out.print("ViewingGroup:27070;DrawingPriority:{d}", .{priority});
+    }
+};
+
+fn arcStyle(out: *Stream, colour: Colour) Error!void {
+    try out.add("LineStyle:_simple_,,1.28,CHBLK;LineInstruction:_simple_");
+    try out.print("LineStyle:_simple_,,0.64,{s};LineInstruction:_simple_;ClearGeometry", .{colour.line()});
+}
+
+pub fn draw(out: *Stream, kind: Kind, place: Placement, row: anytype, s: c.Settings) Error!void {
+    if (!c.eq(row.primitive, "Point")) return error.Unsupported;
+    const a = row.root.simple;
+    try c.check(a, &.{ "categoryOfLight", "colour", "majorLight", "height", "valueOfNominalRange", "status" });
+    const notes = try c.Annotations.read(row.root.children, s.preferred_language, &.{ "rhythmOfLight", "sectorCharacteristics" });
+    try out.scale(a, s);
+    try out.start("27070", 24, s.plane());
+    try out.add("Hover:true");
+    if (kind == .LightSectored) {
+        try sector(out, place, row, s);
+        if (notes.name) |name| try out.pointName(name, "27070");
+        return out.information("27070", s, notes);
+    }
+    const air = kind == .LightAirObstruction;
+    const category = try Category.parse(if (air) null else c.value(a, "categoryOfLight"));
+    if (category.special) |symbol| {
+        try out.print("PointInstruction:{s}", .{symbol});
+        if (notes.name) |name| try out.pointName(name, "27070");
+        return out.information("27070", s, notes);
+    }
+    const colours = try Colour.parse(c.value(a, "colour"));
+    const major = c.value(a, "majorLight") orelse "false";
+    if (!c.oneOf(major, &.{ "true", "false", "1", "0" })) return error.Unsupported;
+    var rhythm = Rhythm{};
+    for (row.root.children) |child| {
+        if (!c.eq(child.code, "rhythmOfLight")) continue;
+        if (child.nodes.len != 1) return error.Unsupported;
+        rhythm = try Rhythm.read(child.nodes[0].simple);
+    }
+    var offset = false;
+    if (!air and rhythm.characteristic != 12 and !category.aero and c.oneOf(major, &.{ "true", "1" })) {
+        try out.add("ArcByRadius:0,0,26,0,360;AugmentedPath:LocalCRS,LocalCRS,LocalCRS");
+        try arcStyle(out, colours);
+    } else {
+        offset = place.another_flare and switch (colours.first) {
+            1, 6, 11 => true,
+            else => false,
+        };
+        try out.print("Rotation:PortrayalCRS,{d};PointInstruction:{s};Rotation:PortrayalCRS,0", .{ @as(u8, if (offset) 45 else 135), colours.flare() });
+    }
+    const description = Description{
+        .category = category,
+        .rhythm = rhythm,
+        .colours = colours,
+        .range = try c.number(a, "valueOfNominalRange"),
+        .height = try c.number(a, "height"),
+        .status = c.value(a, "status"),
+    };
+    try description.label(out, place, if (air) 24 else 21, offset);
+    if (notes.name) |name| try out.pointName(name, "27070");
+    try out.information("27070", s, notes);
+}
+
+test "a compound light group retains units and escapes punctuation" {
+    var out = Stream{};
+    const d = Description{ .category = .{}, .colours = try Colour.parse("1,3,3"), .rhythm = .{ .characteristic = 25, .group = "(6)(1)", .period = 15 }, .height = 6.7, .range = 9, .status = "8" };
+    try d.write(&out);
+    try std.testing.expectEqualStrings("Q(6)(1)+LFl WR 15s6.7m9M(priv)", out.slice());
+}
+
+const scaled = @import("decimal.zig").scaled;
+const geographic = @import("decimal.zig").geographic;
+const rayStyle = "Dash:0,3.6;LineStyle:_simple_,5.4,0.32,CHBLK;LineInstruction:_simple_";
+
+fn opposite(a: f64) Error!f64 {
+    if (a < 0 or a > 360) return error.Unsupported;
+    return if (a < 180) a + 180 else a - 180;
+}
+
+fn drawRay(out: *Stream, angle: Str, range: ?f64, first: bool) Error!void {
+    var b: [32]u8 = undefined;
+    if (range) |r| {
+        try out.print("AugmentedRay:GeographicCRS,{s},GeographicCRS,{s}", .{ angle, try geographic(&b, r * 1852) });
+    } else {
+        try out.print("AugmentedRay:GeographicCRS,{s},LocalCRS,25.0", .{angle});
+    }
+    try out.add(if (first) rayStyle else "LineInstruction:_simple_");
+}
+
+fn directional(out: *Stream, orientation: f64, range: f64, d: Description) Error!void {
+    var b: [32]u8 = undefined;
+    const angle = try geographic(&b, try opposite(orientation));
+    try drawRay(out, angle, range, true);
+    try out.add("ClearGeometry");
+    if (range >= 10 and !d.category.aero and d.rhythm.characteristic != 12) {
+        try out.add("ArcByRadius:0,0,25,0,360;AugmentedPath:LocalCRS,LocalCRS,LocalCRS");
+        try arcStyle(out, d.colours);
+    } else {
+        try out.print("Rotation:GeographicCRS,{s};PointInstruction:{s};Rotation:PortrayalCRS,0", .{ angle, if (d.colours.main() == 5) "LITDEF11" else d.colours.flare() });
+    }
+    try out.add("LocalOffset:10.53,-3.51;FontColor:CHBLK;TextAlignVertical:Top;ViewingGroup:23,27070;DrawingPriority:24");
+    const whole: u16 = @intFromFloat(orientation);
+    const fraction = orientation - @as(f64, @floatFromInt(whole));
+    const degrees = whole + @as(u16, @intFromBool(fraction > 0.5 or (fraction == 0.5 and whole & 1 != 0)));
+    try out.print("TextInstruction:{d:0>3} deg;ViewingGroup:27070;DrawingPriority:24;TextAlignVertical:Bottom", .{degrees});
+}
+
+fn obscured(raw: ?Str) Error!bool {
+    var it = std.mem.splitScalar(u8, raw orelse return false, ',');
+    while (it.next()) |part| {
+        const code = std.fmt.parseInt(u16, part, 10) catch return error.Unsupported;
+        if (code == 3 or code == 7 or code == 8) return true;
+    }
+    return false;
+}
+
+fn arc(out: *Stream, start: f64, end: f64, range: ?f64, colour: Colour, hidden: bool) Error!void {
+    const a = try opposite(start);
+    var b = try opposite(end);
+    if (b < a) b += 360;
+    var xbuf: [32]u8 = undefined;
+    var ybuf: [32]u8 = undefined;
+    var dbuf: [32]u8 = undefined;
+    const x = try geographic(&xbuf, a);
+    const y = try geographic(&ybuf, b);
+    try drawRay(out, x, range, true);
+    try drawRay(out, y, range, false);
+    try out.print("ArcByRadius:0,0,20,{s},{s};AugmentedPath:LocalCRS,GeographicCRS,LocalCRS", .{ x, try geographic(&dbuf, b - a) });
+    if (hidden) try out.add("LineInstruction:_simple_;ClearGeometry") else try arcStyle(out, colour);
+}
+
+fn sector(out: *Stream, place: Placement, row: anytype, s: c.Settings) Error!void {
+    const a = row.root.simple;
+    const sc = try c.single(row.root.children, "sectorCharacteristics") orelse return;
+    if (comptime !@hasField(@TypeOf(sc.*), "children")) return error.Unsupported;
+    const ls = try c.single(sc.children, "lightSector") orelse return;
+    try c.check(ls.simple, &.{ "colour", "valueOfNominalRange", "lightVisibility" });
+    const desc = Description{
+        .category = try Category.parse(c.value(a, "categoryOfLight")),
+        .colours = try Colour.parse(c.value(ls.simple, "colour")),
+        .height = try c.number(a, "height"),
+        .status = c.value(a, "status"),
+        .rhythm = try Rhythm.read(sc.simple),
+        .range = try c.number(ls.simple, "valueOfNominalRange"),
+    };
+    const range = desc.range orelse 9;
+    if (try c.single(ls.children, "sectorLimit")) |limits| {
+        const first = try c.single(limits.children, "sectorLimitOne") orelse return error.Unsupported;
+        const second = try c.single(limits.children, "sectorLimitTwo") orelse return error.Unsupported;
+        const a1 = try scaled(c.value(first.simple, "sectorBearing") orelse return error.Unsupported);
+        const a2 = try scaled(c.value(second.simple, "sectorBearing") orelse return error.Unsupported);
+        try arc(out, a1, a2, if (s.full_light_lines) range else null, desc.colours, try obscured(c.value(ls.simple, "lightVisibility")));
+    } else if (try c.single(ls.children, "directionalCharacter")) |dir| {
+        const node = try c.single(dir.children, "orientation") orelse return error.Unsupported;
+        const angle = try scaled(c.value(node.simple, "orientationValue") orelse return error.Unsupported);
+        try directional(out, angle, range, desc);
+    } else {
+        try out.add("PointInstruction:QUESMRK1");
+    }
+    try out.add("ClearGeometry");
+    try desc.label(out, place, 24, false);
+}
+
+test "a sector crosses north and a narrow arc survives a decimal reciprocal" {
+    var out = Stream{};
+    const red = try Colour.parse("3");
+    try arc(&out, 179.9, 180.1, 6, red, false);
+    try std.testing.expect(std.mem.indexOf(u8, out.slice(), "359.9,GeographicCRS,11112.0") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out.slice(), "360.1,GeographicCRS,11112.0") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out.slice(), "ArcByRadius:0,0,20,359.9,0.20000000000005") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out.slice(), "LITRD") != null);
+    out.len = 0;
+    try arc(&out, try scaled("180.931"), 359.5, null, red, true);
+    try std.testing.expect(std.mem.indexOf(u8, out.slice(), "ArcByRadius:0,0,20,0.93099999999998,178.569") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out.slice(), "LITRD") == null);
+}

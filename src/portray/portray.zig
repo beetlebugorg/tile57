@@ -10,6 +10,8 @@ const std = @import("std");
 const s57 = @import("s57");
 const adapter = @import("s101").adapter;
 const unmapped = @import("unmapped.zig");
+const native = @import("native.zig");
+pub const engine = @import("rule_options").engine;
 /// One adapted feature, as the bridge accessors serve it to the rules.
 pub const Adapted = adapter.Adapted;
 const catalogue = @import("s101").catalogue; // S-57 OBJL -> acronym for the quesmrk diagnostic
@@ -41,16 +43,22 @@ pub const cellFeatures = feature_mod.cellFeatures;
 // exports land in the compiled module; the Lua `require` searcher in lua_shim.c
 // calls them to load rule modules from memory.
 comptime {
-    _ = @import("rules_embed.zig");
+    if (engine != .zig) _ = @import("rules_embed.zig");
 }
 
+const Emissions = @import("emissions.zig").Emissions;
+
 const Ctx = struct {
+    emissions: ?Emissions = null,
+    emission_error: ?error{ OutOfMemory, PortrayalFailed } = null,
     adapted: []adapter.Adapted,
     results: [][]const u8, // per adapted index -> instruction stream (arena-owned)
     arena: std.mem.Allocator,
     cell: *const s57.Cell, // for FFPT feature-to-feature association resolution
     feat_to_adapted: []const ?usize, // cell.features index -> this pass's adapted index
-    trace: ?*trace.Sink = null, // the rule trace of a traced pass; null otherwise
+    trace: ?*trace.Sink = null, // the rule trace of a traced pass
+    /// The original feature IDs to dispatch in a mixed pass. Null means all.
+    pending: ?[]const usize = null,
     /// Edge RCID -> the features of this pass on it, for the edges of the depth
     /// areas. Empty when the pass does not serve edges (Context.shared_edges).
     edge_features: std.AutoHashMapUnmanaged(u32, std.ArrayList(usize)) = .empty,
@@ -66,11 +74,7 @@ const Ctx = struct {
 };
 
 /// The settings that the danger rules read, for one feature of a danger pass.
-const DangerSettings = struct {
-    safety_contour: f64,
-    safety_depth: f64,
-    shallow_water_dangers: bool,
-};
+const DangerSettings = native.DangerSettings;
 
 /// True for the classes whose rule (DEPARE03) reads the features on each edge.
 fn readsEdges(code: []const u8) bool {
@@ -127,10 +131,17 @@ extern fn tg_debug_enabled() callconv(.c) c_int;
 /// Silence the per-cell portrayal stderr summary — set before a parallel bake so
 /// concurrent threads don't garble progress output.
 pub fn setQuiet(quiet: bool) void {
-    tg_set_quiet(if (quiet) 1 else 0);
+    if (engine != .zig) tg_set_quiet(if (quiet) 1 else 0);
 }
 
 // ---- accessors the C Host* callbacks read --------------------------------
+
+fn tgp_pending(count: *usize) callconv(.c) ?[*]const usize {
+    const ctx = g_ctx orelse return null;
+    const pending = ctx.pending orelse return null;
+    count.* = pending.len;
+    return pending.ptr;
+}
 
 fn tgp_count() callconv(.c) usize {
     return if (g_ctx) |c| c.adapted.len else 0;
@@ -377,9 +388,20 @@ fn assocFeatures(c: *const Ctx, i: usize, assoc: []const u8, role: []const u8, o
 /// C calls this with each feature's joined instruction stream.
 fn tgp_emit(i: usize, instr_ptr: [*]const u8, instr_len: usize) callconv(.c) void {
     const c = g_ctx orelse return;
+    if (c.emissions) |*check| check.record(i) catch |err| {
+        c.emission_error = err;
+        return;
+    };
     if (i >= c.results.len) return;
     const instr = instr_ptr[0..instr_len];
-    c.results[i] = c.arena.dupe(u8, instr) catch "";
+    if (std.mem.startsWith(u8, instr, "ERROR:") or std.mem.indexOf(u8, instr, ";ERROR:") != null) {
+        c.emission_error = error.PortrayalFailed;
+        return;
+    }
+    c.results[i] = c.arena.dupe(u8, instr) catch {
+        c.emission_error = error.OutOfMemory;
+        return;
+    };
     if (c.trace) |t| t.emit(i, c.results[i]);
     // Diagnostic (TILE57_DEBUG): a feature that couldn't be portrayed carries Default()'s
     // QUESMRK1 "?". Name the exact offender — cell, S-101 class, primitive, S-57 rcid,
@@ -591,7 +613,23 @@ fn runPass(arena: std.mem.Allocator, cell: *const s57.Cell, adapted: []const ada
     }
 
     const results = try arena.alloc([]const u8, reduced.items.len);
-    for (results) |*r| r.* = "";
+    var pending: ?[]const usize = null;
+    // An explicit rules directory and a trace must both see the whole pass.
+    if (engine != .lua and rules_dir.len == 0 and sink == null) {
+        switch (try native.prepare(arena, reduced.items, by_edge.items, results, .fromContext(pctx))) {
+            .none => return collectStreams(arena, cell.features.len, adapted, src, results),
+            .all => {},
+            .subset => |ids| pending = ids,
+        }
+    } else {
+        @memset(results, "");
+    }
+    // Never return an incomplete picture from the Lua-free build.
+    if (engine == .zig) {
+        if (rules_dir.len != 0) return error.ExternalRulesRequireLua;
+        if (sink != null) return error.TraceRequiresLua;
+        return error.UnsupportedPortrayalRule;
+    }
 
     // Reverse index cell.features index -> reduced index, so an FFPT pointer (resolved
     // to a feature index via Cell.featureIndexByFoid) maps back to the opaque Lua
@@ -620,7 +658,7 @@ fn runPass(arena: std.mem.Allocator, cell: *const s57.Cell, adapted: []const ada
         try t.bind(fis, codes);
     }
 
-    var ctx = Ctx{ .adapted = reduced.items, .results = results, .arena = arena, .cell = cell, .feat_to_adapted = feat_to_adapted, .trace = sink, .by_edge = by_edge.items };
+    var ctx = Ctx{ .adapted = reduced.items, .results = results, .arena = arena, .cell = cell, .feat_to_adapted = feat_to_adapted, .trace = sink, .by_edge = by_edge.items, .pending = pending };
     for (reduced.items, 0..) |ad, i| {
         if (feat_to_adapted[ad.feature_index] != i) continue; // one entry for each structure
         for (cell.features[ad.feature_index].frefs) |fr| {
@@ -647,15 +685,27 @@ fn runPass(arena: std.mem.Allocator, cell: *const s57.Cell, adapted: []const ada
             }
         }
     }
-    g_ctx = &ctx;
-    defer g_ctx = null;
+    try dispatch(&ctx, rules_dir, pctx);
+    return collectStreams(arena, cell.features.len, adapted, src, results);
+}
 
-    const cctx = pctx.toC();
-    _ = tg_portray_run(rules_dir.ptr, rules_dir.len, &cctx);
+/// Every pass through the host must account for exactly the requested
+/// feature IDs, including each alternate outcome of a danger.
+fn dispatch(ctx: *Ctx, rules_dir: []const u8, inputs: Context) !void {
+    ctx.emissions = try Emissions.init(ctx.arena, ctx.results.len, ctx.pending);
+    const previous = g_ctx;
+    g_ctx = ctx;
+    defer g_ctx = previous;
+    const cctx = inputs.toC();
+    const status = tg_portray_run(rules_dir.ptr, rules_dir.len, &cctx);
+    if (ctx.emission_error) |err| return err;
+    try ctx.emissions.?.finish(status);
+}
 
-    // Re-key results to cell feature index: each original feature takes its
-    // representative's (or, undeduped, its own) instruction stream.
-    const by_feature = try arena.alloc(?[]const u8, cell.features.len);
+// Re-key results to cell feature index. Each original feature takes the
+// instruction stream of its representative, whichever engine drew it.
+fn collectStreams(arena: std.mem.Allocator, feature_count: usize, adapted: []const adapter.Adapted, src: []const usize, results: []const []const u8) ![]?[]const u8 {
+    const by_feature = try arena.alloc(?[]const u8, feature_count);
     for (by_feature) |*b| b.* = null;
     for (adapted, 0..) |ad, i| {
         const r = results[src[i]];
@@ -701,6 +751,7 @@ extern fn tg_bridge_probe(chunk: [*]const u8, len: usize) callconv(.c) c_int;
 /// the features of the pass. Returns 0 when the chunk runs, 1 on a Lua error,
 /// and 2 when the chunk does not compile.
 pub fn probeBridge(arena: std.mem.Allocator, cell: *const s57.Cell, adapted: []adapter.Adapted, chunk: []const u8) !c_int {
+    if (engine == .zig) return error.ProbeRequiresLua;
     const results = try arena.alloc([]const u8, adapted.len);
     for (results) |*r| r.* = "";
     const feat_to_adapted = try arena.alloc(?usize, cell.features.len);
@@ -860,17 +911,33 @@ fn runDangers(arena: std.mem.Allocator, cell: *const s57.Cell, adapted: []const 
         }
     }
     if (runs.items.len == 0) return out;
-
     const results = try arena.alloc([]const u8, runs.items.len);
-    for (results) |*r| r.* = "";
-    const feat_to_adapted = try arena.alloc(?usize, cell.features.len);
-    @memset(feat_to_adapted, null);
-    for (runs.items, 0..) |ad, i| feat_to_adapted[ad.feature_index] = i;
-    var ctx = Ctx{ .adapted = runs.items, .results = results, .arena = arena, .cell = cell, .feat_to_adapted = feat_to_adapted, .settings = settings.items, .by_edge = by_edge.items };
-    g_ctx = &ctx;
-    defer g_ctx = null;
-    const cctx = Context.bake.toC();
-    _ = tg_portray_run(rules_dir.ptr, rules_dir.len, &cctx);
+    const remaining: native.Remaining = if (engine != .lua and rules_dir.len == 0)
+        try native.prepareWithDangers(arena, runs.items, by_edge.items, results, .fromContext(Context.bake), settings.items)
+    else init: {
+        @memset(results, "");
+        break :init .all;
+    };
+    if (remaining != .none) {
+        if (engine == .zig) {
+            if (rules_dir.len != 0) return error.ExternalRulesRequireLua;
+            return error.UnsupportedPortrayalRule;
+        }
+        const feat_to_adapted = try arena.alloc(?usize, cell.features.len);
+        @memset(feat_to_adapted, null);
+        for (runs.items, 0..) |ad, i| feat_to_adapted[ad.feature_index] = i;
+        var ctx = Ctx{
+            .adapted = runs.items,
+            .results = results,
+            .arena = arena,
+            .cell = cell,
+            .feat_to_adapted = feat_to_adapted,
+            .settings = settings.items,
+            .by_edge = by_edge.items,
+            .pending = if (remaining == .subset) remaining.subset else null,
+        };
+        try dispatch(&ctx, rules_dir, Context.bake);
+    }
 
     // The runs of a feature follow each other in the order of the loops above.
     var i: usize = 0;
@@ -981,18 +1048,16 @@ pub fn portrayCellVariantsAdapted(arena: std.mem.Allocator, cell: *const s57.Cel
     var cp = CellPortrayal{ .base = base, .dangers = try runDangers(arena, cell, adapted, rules_dir) };
     if (areas.items.len > 0 or hasUnmappedArea(cell)) {
         const ctx = Context.bake.with(.{ .plain_boundaries = true });
-        if (runAdapted(arena, cell, areas.items, rules_dir, ctx)) |streams| {
-            cp.plain = try drawUnmapped(arena, cell, streams, ctx, .areas);
-        } else |_| {}
+        const streams = try runAdapted(arena, cell, areas.items, rules_dir, ctx);
+        cp.plain = try drawUnmapped(arena, cell, streams, ctx, .areas);
     }
     if (points_len > 0) {
-        if (runAdapted(arena, cell, points.items, rules_dir, Context.bake.with(.{ .simplified_symbols = true }))) |streams| {
-            for (points.items[points_len..]) |ad| streams[ad.feature_index] = null;
-            cp.simplified = streams;
-        } else |_| {}
+        const streams = try runAdapted(arena, cell, points.items, rules_dir, Context.bake.with(.{ .simplified_symbols = true }));
+        for (points.items[points_len..]) |ad| streams[ad.feature_index] = null;
+        cp.simplified = streams;
     }
     if (lights.items.len > 0)
-        cp.lights = runAdapted(arena, cell, lights.items, rules_dir, Context.bake.with(.{ .full_light_lines = true })) catch null;
+        cp.lights = try runAdapted(arena, cell, lights.items, rules_dir, Context.bake.with(.{ .full_light_lines = true }));
     // One pass per language the chart states. The catalogue compares
     // featureName.language against PreferredLanguage, so each pass picks that
     // language's name and leaves every other instruction as it was.
@@ -1000,12 +1065,9 @@ pub fn portrayCellVariantsAdapted(arena: std.mem.Allocator, cell: *const s57.Cel
     if (langs.len > 0) {
         var passes = std.ArrayList(LangStreams).empty;
         for (langs) |lang| {
-            var buf: [16]u8 = undefined;
-            if (lang.len >= buf.len) continue;
-            @memcpy(buf[0..lang.len], lang);
-            buf[lang.len] = 0;
-            const z: [:0]const u8 = buf[0..lang.len :0];
-            const st = portrayCellWithAdapted(arena, cell, adapted, rules_dir, Context.bake.with(.{ .preferred_language = z })) catch continue;
+            if (std.mem.indexOfScalar(u8, lang, 0) != null) return error.PortrayalFailed;
+            const z = try arena.dupeSentinel(u8, lang, 0);
+            const st = try portrayCellWithAdapted(arena, cell, adapted, rules_dir, Context.bake.with(.{ .preferred_language = z }));
             try passes.append(arena, .{ .lang = lang, .streams = st });
         }
         cp.national = passes.items;
@@ -1016,7 +1078,8 @@ pub fn portrayCellVariantsAdapted(arena: std.mem.Allocator, cell: *const s57.Cel
 // The C of the embedded Lua (lua_shim.c) calls these. They are hidden, so a
 // shared library exports only the API of include/tile57.h (tile57#94).
 comptime {
-    for ([_][]const u8{
+    if (engine == .mixed) @export(&tgp_pending, .{ .name = "tgp_pending", .visibility = .hidden });
+    if (engine != .zig) for ([_][]const u8{
         "tgp_count",
         "tgp_code",
         "tgp_primitive",

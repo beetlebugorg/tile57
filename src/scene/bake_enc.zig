@@ -231,6 +231,15 @@ fn ringsTouchRect(rings: []const []const s57.LonLat, w: f64, so: f64, e: f64, n:
 /// covers this tile (the cell is finest here → draw everything). Allocated in `a`
 /// (the per-tile scratch), so it lives exactly as long as the tile.
 pub fn coverClipForCell(a: std.mem.Allocator, ctx: anytype, idxs: []const u32, reach_only: ?[]const bool, self_idx: u32, z: u8, x: u32, y: u32, box: tile.Box) CoverClip {
+    return clipForCell(false, a, ctx, idxs, reach_only, self_idx, z, x, y, box) catch return .none;
+}
+
+/// The live view must report a failed coverage calculation.
+pub fn coverClipForCellChecked(a: std.mem.Allocator, ctx: anytype, idxs: []const u32, reach_only: ?[]const bool, self_idx: u32, z: u8, x: u32, y: u32, box: tile.Box) !CoverClip {
+    return clipForCell(true, a, ctx, idxs, reach_only, self_idx, z, x, y, box);
+}
+
+fn clipForCell(comptime strict: bool, a: std.mem.Allocator, ctx: anytype, idxs: []const u32, reach_only: ?[]const bool, self_idx: u32, z: u8, x: u32, y: u32, box: tile.Box) !CoverClip {
     // No-M_COVR / unknown-scale cells (cscl <= 0) follow the asymmetric rule
     // (spec §2.1/Q1): they render their own content but ARE clipped by finer
     // real coverage — at bandOf's default scale, the same one their band floor
@@ -293,23 +302,26 @@ pub fn coverClipForCell(a: std.mem.Allocator, ctx: anytype, idxs: []const u32, r
             var poly = std.ArrayList([]const geometry.boolean.Pt).empty;
             for (rings) |ring| {
                 if (ring.len < 3) continue;
-                const proj = a.alloc(mvt.Point, ring.len) catch return .none;
+                const proj = try a.alloc(mvt.Point, ring.len);
                 for (ring, 0..) |pt, k| proj[k] = tile.project(pt.lon(), pt.lat(), z, x, y, tile.EXTENT);
-                const clipped = tile.clipPolygon(a, proj, box) catch continue;
+                const clipped = tile.clipPolygon(a, proj, box) catch |err| {
+                    if (strict) return err;
+                    continue;
+                };
                 if (clipped.len < 3) continue;
-                const bring = a.alloc(geometry.boolean.Pt, clipped.len) catch return .none;
+                const bring = try a.alloc(geometry.boolean.Pt, clipped.len);
                 for (clipped, 0..) |cp, k| bring[k] = .{ .x = cp.x, .y = cp.y };
-                poly.append(a, bring) catch return .none;
+                try poly.append(a, bring);
             }
-            if (poly.items.len > 0) covers.append(a, poly.items) catch return .none;
+            if (poly.items.len > 0) try covers.append(a, poly.items);
         }
     }
     if (covers.items.len == 0) return .none;
-    const uni = geometry.boolean.unionAll(a, covers.items) catch return .none;
+    const uni = try geometry.boolean.unionAll(a, covers.items);
     if (uni.len == 0) return .none;
-    const out = a.alloc([]const mvt.Point, uni.len) catch return .none;
+    const out = try a.alloc([]const mvt.Point, uni.len);
     for (uni, 0..) |r, i| {
-        const mr = a.alloc(mvt.Point, r.len) catch return .none;
+        const mr = try a.alloc(mvt.Point, r.len);
         for (r, 0..) |bp, k| mr[k] = .{ .x = @intCast(bp.x), .y = @intCast(bp.y) };
         out[i] = mr;
     }
@@ -320,6 +332,11 @@ pub fn coverClipForCell(a: std.mem.Allocator, ctx: anytype, idxs: []const u32, r
 /// coarser cell owns none of it (box minus coverage is empty). Used only for the
 /// overscale-hatch "wins somewhere" gate.
 pub fn tileFullyCovered(a: std.mem.Allocator, cover_clip: []const []const mvt.Point, box: tile.Box) bool {
+    return tileFullyCoveredChecked(a, cover_clip, box) catch return false;
+}
+
+/// The live view must report a failed coverage calculation.
+pub fn tileFullyCoveredChecked(a: std.mem.Allocator, cover_clip: []const []const mvt.Point, box: tile.Box) !bool {
     const boxring = [_]geometry.boolean.Pt{
         .{ .x = box.min, .y = box.min }, .{ .x = box.max, .y = box.min },
         .{ .x = box.max, .y = box.max }, .{ .x = box.min, .y = box.max },
@@ -327,11 +344,11 @@ pub fn tileFullyCovered(a: std.mem.Allocator, cover_clip: []const []const mvt.Po
     const subj = [_][]const geometry.boolean.Pt{&boxring};
     var clip = std.ArrayList([]const geometry.boolean.Pt).empty;
     for (cover_clip) |r| {
-        const br = a.alloc(geometry.boolean.Pt, r.len) catch return false;
+        const br = try a.alloc(geometry.boolean.Pt, r.len);
         for (r, 0..) |p, k| br[k] = .{ .x = p.x, .y = p.y };
-        clip.append(a, br) catch return false;
+        try clip.append(a, br);
     }
-    const rem = geometry.boolean.compute(a, &subj, clip.items, .diff) catch return false;
+    const rem = try geometry.boolean.compute(a, &subj, clip.items, .diff);
     return rem.len == 0;
 }
 
