@@ -34,7 +34,7 @@ const colorprofile_registry = @import("colorprofile_registry");
 // the host app's footprint sticks at the worst transient peak forever. libc
 // malloc unmaps large blocks on free and Instruments can see it. Hot paths
 // allocate through arenas, so per-alloc speed is not the bottleneck.
-const gpa = std.heap.c_allocator;
+const gpa = @import("heap").allocator;
 const Chart = chart.Chart;
 
 // One std.Io for the whole C ABI, stood up on first use and kept for the life

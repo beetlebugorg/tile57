@@ -239,6 +239,7 @@ fn buildWith(gpa: std.mem.Allocator, cells: []const plane.Cell, adopt: ?*plane.A
     }
     for (tiers, 0..) |t, i| {
         const pos = try gpa.alloc(i32, cells.len);
+        errdefer gpa.free(pos);
         @memset(pos, -1);
         for (tier_faces[i], 0..) |f, slot| pos[f.index] = @intCast(slot);
         const bbox = try gpa.alloc([4]f64, tier_faces[i].len);

@@ -10,13 +10,13 @@ const builtin = @import("builtin");
 
 const c = std.heap.c_allocator;
 
-var failed = std.atomic.Value(u64).init(0);
+var failed = std.atomic.Value(usize).init(0);
 
 /// For the tests: the allocations so far, the blocks in use, and the one that fails.
 pub const Test = struct {
-    pub var count = std.atomic.Value(u64).init(0);
+    pub var count = std.atomic.Value(usize).init(0);
     pub var live = std.atomic.Value(i64).init(0);
-    pub var fails = std.atomic.Value(u64).init(std.math.maxInt(u64));
+    pub var fails = std.atomic.Value(usize).init(std.math.maxInt(usize));
 };
 
 /// The C heap. A resize that finds no room in place is no failure: the caller moves
@@ -54,7 +54,7 @@ pub fn fail() void {
 /// A piece of work that must be whole. The count is of the process, so a lack of memory
 /// in another thread ends this work too: at that moment, no result is safe.
 pub const Watch = struct {
-    at: u64,
+    at: usize,
 
     pub fn start() Watch {
         return .{ .at = failed.load(.monotonic) };
@@ -72,7 +72,7 @@ test "a failed allocation is an error at the end of the work, also when a step w
     allocator.free(try allocator.alloc(u8, 100));
     try before.check();
     Test.fails.store(Test.count.load(.monotonic), .monotonic);
-    defer Test.fails.store(std.math.maxInt(u64), .monotonic);
+    defer Test.fails.store(std.math.maxInt(usize), .monotonic);
     const none: []u8 = allocator.alloc(u8, 100) catch &.{};
     try std.testing.expectEqual(0, none.len);
     try std.testing.expectError(error.OutOfMemory, before.check());

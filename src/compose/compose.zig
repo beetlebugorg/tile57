@@ -17,6 +17,7 @@
 //! wants anyway: two layers, not one blended chart.
 
 const std = @import("std");
+const heap = @import("heap");
 const builtin = @import("builtin");
 const pmtiles = @import("tiles").pmtiles;
 const mvt = @import("tiles").mvt;
@@ -615,7 +616,7 @@ fn composeLayers(ra: std.mem.Allocator, part: *const geometry.partition.Partitio
     // until encode peaked at 2.5 GB on a many-cell coarse tile — a guaranteed
     // per-tile OutOfMemory on a memory-limited device, forever, for exactly
     // those tiles.
-    var sub = std.heap.ArenaAllocator.init(std.heap.c_allocator);
+    var sub = std.heap.ArenaAllocator.init(heap.allocator);
     defer sub.deinit();
     // The ground of each chart in the tile, for the line between them. Only a tile
     // with two purposes needs it, so the others copy nothing.
@@ -768,6 +769,9 @@ pub fn composeTile(gpa: std.mem.Allocator, part: *const geometry.partition.Parti
 }
 
 /// The same, with a sign in each part of an area that is seen (movesigns.zig).
+///
+/// A chart that finds no memory for its part would leave its ground bare, and the tile
+/// would look whole. So an allocation that failed is an error of the tile.
 pub fn composeTileMoved(gpa: std.mem.Allocator, part: *const geometry.partition.Partition, readers: []const *pmtiles.Reader, signs: ?*movesigns.Signs, z: u8, tx: u32, ty: u32, want_gzip: bool) !TileResult {
     const res = try composeTileContent(gpa, part, readers, signs, z, tx, ty, if (want_gzip) .gzip_bytes else .raw_bytes, true);
     return .{ .tile = switch (res.content) {
@@ -777,6 +781,14 @@ pub fn composeTileMoved(gpa: std.mem.Allocator, part: *const geometry.partition.
 }
 
 fn composeTileContent(a: std.mem.Allocator, part: *const geometry.partition.Partition, readers: []const *pmtiles.Reader, signs: ?*movesigns.Signs, z: u8, tx: u32, ty: u32, mode: ContentMode, far: bool) !TileContentResult {
+    const memory = heap.Watch.start();
+    const res = try composeContent(a, part, readers, signs, z, tx, ty, mode, far);
+    errdefer if (res.content == .bytes) a.free(res.content.bytes);
+    try memory.check();
+    return res;
+}
+
+fn composeContent(a: std.mem.Allocator, part: *const geometry.partition.Partition, readers: []const *pmtiles.Reader, signs: ?*movesigns.Signs, z: u8, tx: u32, ty: u32, mode: ContentMode, far: bool) !TileContentResult {
     const map = part.mapForZoom(z) orelse return .{ .content = .none, .owned = false };
     const scale: f64 = @floatFromInt(@as(u64, 1) << @intCast(z));
 
@@ -878,7 +890,7 @@ fn composeTileContent(a: std.mem.Allocator, part: *const geometry.partition.Part
     // The whole residual computation lives in a throwaway arena: the boolean
     // chain's intermediates over hundreds of contributors were ~100 MB per fat
     // tile in the tile arena; only surviving fill regions are copied out.
-    var fill_arena = std.heap.ArenaAllocator.init(std.heap.c_allocator);
+    var fill_arena = std.heap.ArenaAllocator.init(heap.allocator);
     defer fill_arena.deinit();
     const fa = fill_arena.allocator();
     if (verbatim == null and !no_fill) fill: {
@@ -920,7 +932,7 @@ fn composeTileContent(a: std.mem.Allocator, part: *const geometry.partition.Part
         // Two arenas ping-pong across bands: each band's boolean scratch dies
         // with its arena reset once the surviving residual has moved to the
         // drained side, so the peak is one band of scratch, never the chain.
-        var fill_arena2 = std.heap.ArenaAllocator.init(std.heap.c_allocator);
+        var fill_arena2 = std.heap.ArenaAllocator.init(heap.allocator);
         defer fill_arena2.deinit();
         var arenas = [2]*std.heap.ArenaAllocator{ &fill_arena, &fill_arena2 };
         var cur_a: usize = 0;
@@ -1112,7 +1124,10 @@ pub const ComposeSource = struct {
     /// output the two kinds share, and the only one a raster compositor has.
     pub fn tile(self: *ComposeSource, gpa: std.mem.Allocator, z: u8, tx: u32, ty: u32) !TileResult {
         if (self.kind == .raster) {
+            const memory = heap.Watch.start();
             const r = try raster.tile(gpa, &self.part, self.readers, z, tx, ty);
+            errdefer if (r.tile) |t| gpa.free(t);
+            try memory.check();
             return .{ .tile = r.tile, .owned = r.owned };
         }
         return composeTileMoved(gpa, &self.part, self.readers, if (self.signs) |*sg| sg else null, z, tx, ty, false);
@@ -1125,6 +1140,7 @@ pub const ComposeSource = struct {
     /// that draws again and again: a sign then stays while its place is in the view.
     pub fn viewSigns(self: *ComposeSource, a: std.mem.Allocator, view: viewsigns.View, z: u8, far: bool, live: bool) ![]const TileSigns {
         const signs = if (self.signs) |*s| s else return &.{};
+        const memory = heap.Watch.start();
         if (live) self.last_lock.lock();
         defer if (live) self.last_lock.unlock();
         if (live and self.last_signs == null) self.last_signs = .{ .gpa = self.gpa };
@@ -1153,6 +1169,7 @@ pub const ComposeSource = struct {
             const moves = try viewsigns.find(a, view, try signs.areasOf(ci), try signs.of(ci, z), Ground{ .part = &self.part, .z = z, .ci = ci }, &source, last, ci, &taken);
             try out.appendSlice(a, try source.tiles(a, moves));
         }
+        try memory.check();
         return out.items;
     }
 
@@ -1375,6 +1392,7 @@ pub fn kindOf(r: *const pmtiles.Reader) Kind {
 /// `error.EachChartCancelled` if the producer withdrew each chart that is left. Free with
 /// `ComposeSource.deinit`.
 fn openSourceFiles(io: std.Io, gpa: std.mem.Allocator, paths: []const []const u8, load_partition: ?[]const u8) !?*ComposeSource {
+    const memory = heap.Watch.start();
     const src = try gpa.create(ComposeSource);
     src.* = .{ .gpa = gpa, .arena = std.heap.ArenaAllocator.init(gpa), .maps = &.{}, .readers = &.{}, .part = undefined, .minz = 0, .maxz = 0, .loop_max = 0, .bounds = .{ 0, 0, 0, 0 } };
     errdefer {
@@ -1473,13 +1491,14 @@ fn openSourceFiles(io: std.Io, gpa: std.mem.Allocator, paths: []const []const u8
     // Not an empty library: a caller must say that the charts are withdrawn.
     if (readers.items.len == 0 and withdrawn.items.len > 0) return error.EachChartCancelled;
     if (readers.items.len == 0) {
+        try memory.check();
         src.arena.deinit();
         gpa.destroy(src);
         return null;
     }
     if (wrong_kind > 0) note("compose: {d} archive(s) of the other chart kind skipped (a compositor holds one kind)\n", .{wrong_kind});
     src.kind = kind orelse .vector;
-    return try finishOpen(gpa, src, readers.items, maps.items, shims.items, load_partition, true);
+    return try finishOpen(memory, gpa, src, readers.items, maps.items, shims.items, load_partition, true);
 }
 
 /// A chart that its producer withdrew. A compositor leaves it out, and each copy of
@@ -1527,6 +1546,7 @@ fn noteWithdrawn(list: []const Withdrawn) void {
 }
 
 fn openBorrowed(gpa: std.mem.Allocator, archives: []const ChartArchive, load_partition: ?[]const u8, kind: Kind) !?*ComposeSource {
+    const memory = heap.Watch.start();
     const src = try gpa.create(ComposeSource);
     src.* = .{ .gpa = gpa, .arena = std.heap.ArenaAllocator.init(gpa), .maps = &.{}, .readers = &.{}, .part = undefined, .minz = 0, .maxz = 0, .loop_max = 0, .bounds = .{ 0, 0, 0, 0 } };
     errdefer {
@@ -1555,12 +1575,13 @@ fn openBorrowed(gpa: std.mem.Allocator, archives: []const ChartArchive, load_par
     // Not an empty library: a caller must say that the charts are withdrawn.
     if (readers.items.len == 0 and withdrawn.items.len > 0) return error.EachChartCancelled;
     if (readers.items.len == 0) {
+        try memory.check();
         src.arena.deinit();
         gpa.destroy(src);
         return null;
     }
     src.kind = kind;
-    return try finishOpen(gpa, src, readers.items, &.{}, shims.items, load_partition, false);
+    return try finishOpen(memory, gpa, src, readers.items, &.{}, shims.items, load_partition, false);
 }
 
 // The coverage bbox (integer lon/lat e7) as degree bounds [w, s, e, n].
@@ -1702,6 +1723,7 @@ fn dedupTwinArchives(
 }
 
 fn finishOpen(
+    memory: heap.Watch,
     gpa: std.mem.Allocator,
     src: *ComposeSource,
     readers_in: []const *pmtiles.Reader,
@@ -1787,6 +1809,7 @@ fn finishOpen(
         break :blk try geometry.partition.buildIncremental(gpa, cells, ids, null);
     };
     src.part = res.part;
+    errdefer src.part.deinit();
     // The partition borrows `cells` in order, so the index lines up with part.cells.
     const mzi = try buildMaxZoomIndex(a, cells);
     src.mz_order = mzi.order;
@@ -1827,7 +1850,9 @@ fn finishOpen(
     src.maxz = maxz;
     src.loop_max = @max(maxz, fill_max);
     if (src.kind == .vector) src.signs = try movesigns.Signs.init(a, gpa, &src.part, readers, mzi.bbox);
+    errdefer if (src.signs) |*sg| sg.deinit();
     src.bounds = ubox;
+    try memory.check(); // a chart too few in the library, or its ground without an owner
     return src;
 }
 
