@@ -16,6 +16,7 @@
 
 /* Accessors implemented in Zig (portray.zig) over the adapted cell features. */
 extern size_t tgp_count(void);
+extern int tgp_part(size_t *first, size_t *step);
 extern const char *tgp_code(size_t i, size_t *len);
 extern const char *tgp_primitive(size_t i, size_t *len);
 extern const char *tgp_simple(size_t i, const char *path, size_t plen,
@@ -1032,6 +1033,16 @@ static int lp_edge_quality(lua_State *L) {
     lua_pushstring(L, v);
     return 1;
 }
+/* _HostPart(): nothing when this state makes all runs of a danger pass. Else the first
+ * place, counted from 1, in the list of HostGetFeatureIDs, and the step to the next. */
+static int lp_part(lua_State *L) {
+    size_t first = 0, step = 1;
+    if (!tgp_part(&first, &step)) return 0;
+    lua_pushinteger(L, (lua_Integer)first + 1);
+    lua_pushinteger(L, (lua_Integer)step);
+    return 2;
+}
+
 /* _HostDangerSettings(featureID): SafetyContour, SafetyDepth, and
  * ShallowWaterDangers of the feature in a danger pass, as encoded values. With
  * no argument: whether the pass is a danger pass. */
@@ -1467,6 +1478,7 @@ static int tg_portray_state(lua_State *L, const char *dir, size_t dir_len, const
     lua_register(L, "_HostFeatureEdges", lp_feature_edges);
     lua_register(L, "_HostEdgeQuality", lp_edge_quality);
     lua_register(L, "_HostDangerSettings", lp_danger_settings);
+    lua_register(L, "_HostPart", lp_part);
     lua_register(L, "HostPortrayalEmit", l_true);
     lua_register(L, "HostDebuggerEntry", l_debug_entry);
     lua_register(L, "tg_store", lp_store);
@@ -1624,7 +1636,10 @@ static int tg_portray_state(lua_State *L, const char *dir, size_t dir_len, const
         "  if #run > 0 then PortrayalMain(run) end\n"
         /* A danger pass gives each feature its own settings. */
         "elseif _HostDangerSettings() then\n"
-        "  for _, id in ipairs(HostGetFeatureIDs()) do\n"
+        /* Each run is alone, so a state can make a part of them (_HostPart). */
+        "  local ids, first, step = HostGetFeatureIDs(), _HostPart()\n"
+        "  for i = first or 1, #ids, step or 1 do\n"
+        "    local id = ids[i]\n"
         "    local contour, depth, shallow = _HostDangerSettings(id)\n"
         "    PortrayalSetContextParameter('SafetyContour', contour)\n"
         "    PortrayalSetContextParameter('SafetyDepth', depth)\n"
