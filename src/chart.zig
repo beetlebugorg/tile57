@@ -919,8 +919,8 @@ const BakeCtx = struct {
 };
 
 fn bakeCellWorker(ctx: *BakeCtx) void {
-    // One cell per thread. Tile generation is serial (bake_enc.serialFor), so a worker is exactly
-    // one thread — W workers stay W threads, never W x cpus.
+    // One cell per thread, and the tiles of a cell on that thread: W workers stay W threads,
+    // never W x cpus.
     while (true) {
         const i = ctx.next.fetchAdd(1, .monotonic);
         if (i >= ctx.paths.len) return;
@@ -983,6 +983,8 @@ pub const BakeLabel = ?*const fn (?*anyopaque, u32) callconv(.c) void;
 
 const BakeFileCtx = struct {
     next: std.atomic.Value(usize),
+    /// The threads that make the tiles of one chart (bake_enc.tile_threads).
+    tile_threads: usize = 1,
     /// Cell paths, or — when `zip` is set — names of entries inside it.
     in_paths: []const []const u8,
     out_paths: []const []const u8,
@@ -1053,6 +1055,10 @@ fn bakeOneToFile(ctx: *BakeFileCtx, i: usize) void {
 }
 
 fn bakeFileWorker(ctx: *BakeFileCtx) void {
+    // Fewer charts than workers: the workers with no chart make tiles of the charts
+    // that are there. The count of threads stays that of the workers.
+    bake_enc.tile_threads = ctx.tile_threads;
+    defer bake_enc.tile_threads = 1;
     while (true) {
         if (ctx.cancel.load(.monotonic)) return; // a peer's progress callback said stop
         const i = ctx.next.fetchAdd(1, .monotonic);
@@ -1126,6 +1132,7 @@ fn bakeToFiles(io: std.Io, zip: ?*const zipsrc.Archive, in_paths: []const []cons
     var ctx = BakeFileCtx{ .next = std.atomic.Value(usize).init(0), .in_paths = in_paths, .out_paths = out_paths, .rules_dir = rules_dir, .zip = zip, .io = io, .ok = ok, .ms = cell_ms, .progress = progress, .progress_ctx = progress_ctx, .label = label, .done = std.atomic.Value(u32).init(0), .cancel = std.atomic.Value(bool).init(false), .opts = opts, .crcs = crcs };
     var n = @min(@max(workers, 1), in_paths.len);
     if (n > MAX_BAKE_WORKERS) n = MAX_BAKE_WORKERS;
+    ctx.tile_threads = @max(@min(workers, MAX_BAKE_WORKERS) / n, 1);
     // The comptime lhs prunes the spawn branch on a single-threaded build (wasm).
     if (@import("builtin").single_threaded or n <= 1) {
         bakeFileWorker(&ctx);
