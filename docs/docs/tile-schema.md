@@ -33,7 +33,7 @@ A tile below the band of its chart has such layers. They hold the objects that t
 Such a tile does not have each object of its chart:
 
 - An object is in the tiles of the two zooms after the last one at which its `scamin` shows it, and in no tile farther out. A danger under water (`OBSTRN`, `WRECKS`, `UWTROC`) is in each tile.
-- A tile in which the whole chart is less than 90 points wide has only the land and the coast (`LNDARE`, `COALNE`), the depth areas (`DEPARE`, `DRGARE`, `UNSARE`), the limit of the chart (`M_COVR`), and the hazards: the dangers under water, bridges, overhead cables and pipes, piles, pylons, platforms, mooring structures, fishing facilities, hulks, pontoons, and floating docks. A point is 1/256 of the width of the world at zoom 0.
+- A tile in which the whole chart is less than 90 points wide and less than 90 points high has only the land and the coast (`LNDARE`, `COALNE`), the depth areas (`DEPARE`, `DRGARE`, `UNSARE`), the limit of the chart (`M_COVR`), and the hazards: the dangers under water, bridges, overhead cables and pipes, piles, pylons, platforms, mooring structures, fishing facilities, marine farms, gates, causeways, hulks, pontoons, floating docks, and each shoreline construction that high water covers. The size is that of the chart in the largest view of the tile, in which the tile is 1,024 points wide. In such a tile no line is hidden under another one on a shared edge, as the line above it is often not there.
 
 S-52 does not speak about a chart that is drawn far below its scale. It expects a coarser chart there. So both limits are of tile57 and not of the standard. They apply to a chart of S-57. A native chart of S-101 has each object in each tile.
 

@@ -11,8 +11,8 @@ const Buoy = struct { at: [2]f64, name: []const u8 };
 /// The four charts around the middle, and half the size of each one.
 const SIDES = [4][2]f64{ .{ -1, -1 }, .{ 1, -1 }, .{ 1, 1 }, .{ -1, 1 } };
 /// A view of zoom 13 reads the tiles of zoom 12, one below the band of the charts.
-/// There a chart of this size is more than 90 points wide: a smaller one has no
-/// buoys in those tiles (scene.HAZARDS_PT).
+/// There a chart of this size is far more than 90 points wide: a much smaller one
+/// has no buoys in those tiles (scene.HAZARDS_PT).
 const D = 0.04;
 
 /// The buoys of a chart: one in the middle of each of the two lines that it shares, and

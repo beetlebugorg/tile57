@@ -982,6 +982,8 @@ pub const Cell = struct {
     sign_ground: ?[]const ?[]const []const LonLat = null,
     /// The least and the greatest longitude of the points, in degrees (`unfold`).
     span: [2]f64 = .{ 0, 0 },
+    /// The least and the greatest latitude of the points, in degrees.
+    span_lat: [2]f64 = .{ 0, 0 },
     /// Per-feature DRAWN-boundary cache (area features whose stroked boundary differs
     /// from the full fill ring — `needsDrawableBoundary`), built once per cell by the
     /// baker (scene.buildDrawnBoundary). A null slot means "stroke the full ring" (no
@@ -1472,7 +1474,10 @@ pub const Cell = struct {
             var nodes = self.nodes.valueIterator();
             while (nodes.next()) |p| p.lon_e7 = turned(p.lon_e7);
         }
-        if (self.bounds()) |b| self.span = .{ b[0], b[2] };
+        if (self.bounds()) |b| {
+            self.span = .{ b[0], b[2] };
+            self.span_lat = .{ b[1], b[3] };
+        }
     }
 
     fn turned(lon_e7: i32) i32 {

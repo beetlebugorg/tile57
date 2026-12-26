@@ -1937,8 +1937,9 @@ test "a chart that is a dot on the display has its land, its depths, and its dan
     var arena_state = std.heap.ArenaAllocator.init(a);
     defer arena_state.deinit();
     const arena = arena_state.allocator();
-    // A harbor chart of 0.1 degrees. Its band begins at zoom 13. At zoom 9 it is 36
-    // points wide and at zoom 11 it is 146: scene.HAZARDS_PT is between them.
+    // A harbor chart of 0.1 degrees. Its band begins at zoom 13. In the largest view
+    // of a tile of zoom 7 it is 36 points wide and 57 high, and at zoom 9 it is 146
+    // wide: scene.HAZARDS_PT is between them.
     const lat = 50.05;
     const half = 0.05;
     var b = try tile57.enc.Builder.init(a, .{ .dsnm = "HARBR2.000", .isdt = "20261226", .params = .{ .cscl = 12_000 } });
@@ -1991,9 +1992,124 @@ test "a chart that is a dot on the display has its land, its depths, and its dan
         };
         // The Display Base and the hazards are in each tile.
         try testing.expectEqualSlices(bool, &.{ true, true, true, true }, has[0..4]);
-        // The rest is there from 90 points of width on.
-        const wide = z >= 11;
+        // The rest is there from 90 points on.
+        const wide = z >= 9;
         try testing.expectEqualSlices(bool, &.{ wide, wide, wide }, has[4..]);
+    }
+}
+
+/// The classes of `names` that the tile of zoom `z` at a position has, and for each
+/// one the count of its lines that are hidden under another line (`vg_over`).
+fn classesInTile(arena: std.mem.Allocator, src: *tile57.compose.ComposeSource, z: u8, lon: f64, lat: f64, names: []const []const u8, has: []bool, under: []usize) !void {
+    const n: f64 = @floatFromInt(@as(u32, 1) << @intCast(z));
+    const w = tile57.tile.lonLatToWorld(lon, lat);
+    const raw = (try src.tile(arena, z, @intFromFloat(w[0] * n), @intFromFloat(w[1] * n))).tile orelse return error.NoTile;
+    for (try tile57.mlt.decode(arena, raw)) |layer| for (layer.features) |f| {
+        var class: []const u8 = "";
+        var over = false;
+        for (f.properties) |p| {
+            if (std.mem.eql(u8, p.key, "class")) class = p.value.string;
+            if (std.mem.eql(u8, p.key, "vg_over")) over = true;
+        }
+        for (names, has, under) |name, *h, *u| if (std.mem.eql(u8, class, name)) {
+            h.* = true;
+            if (over) u.* += 1;
+        };
+    };
+}
+
+test "a tall and narrow chart is no dot while its height is over the limit" {
+    const a = testing.allocator;
+    var arena_state = std.heap.ArenaAllocator.init(a);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    // A harbor chart of 0.02 by 0.3 degrees, as of a river. In the largest view of a
+    // tile of zoom 10 it is 58 points wide and 1,359 high. At zoom 6 it is 85 high.
+    const lat = 50.05;
+    var b = try tile57.enc.Builder.init(a, .{ .dsnm = "RIVER1.000", .isdt = "20261226", .params = .{ .cscl = 12_000 } });
+    defer b.deinit();
+    const ring = [_]tile57.enc.Point{
+        .{ .lon = 9.99, .lat = lat - 0.15 }, .{ .lon = 9.99, .lat = lat + 0.15 },
+        .{ .lon = 10.01, .lat = lat + 0.15 }, .{ .lon = 10.01, .lat = lat - 0.15 },
+        .{ .lon = 9.99, .lat = lat - 0.15 },
+    };
+    _ = try b.area(try b.objectCode("M_COVR"), &.{&ring}, &.{.{ .code = try b.attributeCode("CATCOV"), .value = "1" }});
+    _ = try b.area(try b.objectCode("DEPARE"), &.{&ring}, &.{
+        .{ .code = try b.attributeCode("DRVAL1"), .value = "5" }, .{ .code = try b.attributeCode("DRVAL2"), .value = "10" },
+    });
+    _ = try b.point(try b.objectCode("BOYLAT"), .{ .lon = 10, .lat = lat }, &.{ .{ .code = try b.attributeCode("BOYSHP"), .value = "2" }, .{ .code = try b.attributeCode("CATLAM"), .value = "1" } });
+    const bytes = try b.write(arena, null);
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try std.fs.path.join(arena, &.{ try tmpPath(arena, &tmp), "RIVER1.000" });
+    try std.Io.Dir.cwd().writeFile(testIo(), .{ .sub_path = path, .data = bytes });
+    const pm = (try tile57.bake.chartBytes(path, null)) orelse return error.NoArchive;
+    defer tile57.freeBytes(pm);
+    const chart = try tile57.Chart.openBytes(pm, .pmtiles, null);
+    defer chart.deinit();
+    const archives = [_]tile57.compose.ChartArchive{.{ .reader = chart.pmtilesReader().?, .cov = chart.decodedCoverage().? }};
+    const src = (try tile57.compose.ComposeSource.open(a, &archives, null)) orelse return error.NoCoverage;
+    defer src.deinit();
+
+    for ([_]u8{ 6, 8, 10 }) |z| {
+        errdefer std.debug.print("zoom {d}\n", .{z});
+        var has = [_]bool{false};
+        var under = [_]usize{0};
+        try classesInTile(arena, src, z, 10, lat, &.{"BOYLAT"}, &has, &under);
+        try testing.expectEqual(z >= 8, has[0]);
+    }
+}
+
+test "the limit of a hazard has no gap where the line above it is not in the tile" {
+    const a = testing.allocator;
+    var arena_state = std.heap.ArenaAllocator.init(a);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    // A harbor chart of 0.1 degrees. The north side of a fish farm is the boundary of a traffic
+    // scheme, and the line of the scheme is the higher one.
+    const lat = 50.05;
+    const half = 0.05;
+    var b = try tile57.enc.Builder.init(a, .{ .dsnm = "HARBR3.000", .isdt = "20261226", .params = .{ .cscl = 12_000 } });
+    defer b.deinit();
+    const ring = [_]tile57.enc.Point{
+        .{ .lon = 10 - half, .lat = lat - half }, .{ .lon = 10 - half, .lat = lat + half },
+        .{ .lon = 10 + half, .lat = lat + half }, .{ .lon = 10 + half, .lat = lat - half },
+        .{ .lon = 10 - half, .lat = lat - half },
+    };
+    _ = try b.area(try b.objectCode("M_COVR"), &.{&ring}, &.{.{ .code = try b.attributeCode("CATCOV"), .value = "1" }});
+    _ = try b.area(try b.objectCode("DEPARE"), &.{&ring}, &.{
+        .{ .code = try b.attributeCode("DRVAL1"), .value = "5" }, .{ .code = try b.attributeCode("DRVAL2"), .value = "10" },
+    });
+    const s57 = tile57.formats.s57;
+    const w = try b.node(s57.RCNM_VC, .{ .lon = 9.97, .lat = lat + 0.03 });
+    const e = try b.node(s57.RCNM_VC, .{ .lon = 10.03, .lat = lat + 0.03 });
+    const shared: s57.SpatialRef = .{ .name = .{ .rcnm = s57.RCNM_VE, .rcid = try b.edge(w, e, &.{}) }, .ornt = 1, .usag = 1, .mask = 255 };
+    const south: s57.SpatialRef = .{ .name = .{ .rcnm = s57.RCNM_VE, .rcid = try b.edge(e, w, &.{ .{ .lon = 10.03, .lat = lat - 0.03 }, .{ .lon = 9.97, .lat = lat - 0.03 } }) }, .ornt = 1, .usag = 1, .mask = 255 };
+    _ = try b.feature(try b.objectCode("MARCUL"), 3, &.{ shared, south }, &.{});
+    _ = try b.feature(try b.objectCode("TSSBND"), 2, &.{shared}, &.{});
+    const bytes = try b.write(arena, null);
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try std.fs.path.join(arena, &.{ try tmpPath(arena, &tmp), "HARBR3.000" });
+    try std.Io.Dir.cwd().writeFile(testIo(), .{ .sub_path = path, .data = bytes });
+    const pm = (try tile57.bake.chartBytes(path, null)) orelse return error.NoArchive;
+    defer tile57.freeBytes(pm);
+    const chart = try tile57.Chart.openBytes(pm, .pmtiles, null);
+    defer chart.deinit();
+    const archives = [_]tile57.compose.ChartArchive{.{ .reader = chart.pmtilesReader().?, .cov = chart.decodedCoverage().? }};
+    const src = (try tile57.compose.ComposeSource.open(a, &archives, null)) orelse return error.NoCoverage;
+    defer src.deinit();
+
+    for ([_]u8{ 7, 13 }) |z| {
+        errdefer std.debug.print("zoom {d}\n", .{z});
+        var has = [_]bool{ false, false };
+        var under = [_]usize{ 0, 0 };
+        try classesInTile(arena, src, z, 10, lat + 0.03, &.{ "MARCUL", "TSSBND" }, &has, &under);
+        try testing.expect(has[0]);
+        // In the band the boundary of the scheme hides the north side of the fish farm.
+        // Where the chart is a dot, the boundary is gone, and the limit is whole.
+        try testing.expectEqual(z == 13, has[1]);
+        try testing.expectEqual(z == 13, under[0] > 0);
     }
 }
 
@@ -2048,9 +2164,10 @@ test "two zooms below the band of its chart each object is in a layer of its own
         // shows from its own band on, and the coast chart is in the picture before.
         const src = (try tile57.compose.ComposeSource.open(a, if (both) &archives else archives[1..], null)) orelse return error.NoCoverage;
         defer src.deinit();
-        // The band of the harbor chart begins at zoom 13. Two zooms below it
-        // (scene.FAR_ZOOMS) the objects are there. Past
-        // them a tile has none of them: the harbor chart is a dot there.
+        // The band of the harbor chart begins at zoom 13. The buoy and its sounding
+        // show from zoom 12 on, so they are there down to zoom 10, two zooms past
+        // (scene.FAR_ZOOMS). The light and the other sounding show from zoom 13 on, so
+        // they are there down to zoom 11. At zoom 8 a tile has none of them.
         for ([_]u8{ 8, 10, 11, 12 }) |z| {
             errdefer std.debug.print("zoom {d}, both charts {}\n", .{ z, both });
             const n: f64 = @floatFromInt(@as(u32, 1) << @intCast(z));
@@ -2071,8 +2188,11 @@ test "two zooms below the band of its chart each object is in a layer of its own
             // At zoom 12 the scale of the buoy is in the tile, so it is no far object there.
             if (z < 12) try testing.expectEqual(0, near);
             try testing.expectEqual(both, landmark);
-            if (both or z < 11) {
+            if (both or z < 10) {
                 try testing.expectEqualSlices(usize, &.{ 0, 0, 0 }, &far);
+            } else if (z == 10) {
+                try testing.expect(far[0] > 0 and far[2] == 1);
+                try testing.expectEqual(0, far[1]);
             } else if (z == 12) {
                 try testing.expect(near + far[0] + far[1] + far[2] >= 4);
             } else {
@@ -2086,7 +2206,7 @@ test "two zooms below the band of its chart each object is in a layer of its own
             const on = try tile57.compose.renderView(src, 10, lat, zoom, 128, 128, .day, &.{ .display_other = true, .ignore_scamin = true }, .png, null);
             defer tile57.freeBytes(on);
             // A view of this zoom reads the tiles of the zoom before it.
-            const seen = z >= 12;
+            const seen = z >= 11;
             try testing.expectEqual(both or !seen, std.mem.eql(u8, off, on));
             const alone = try charts[1].renderView(10, lat, zoom, 128, 128, .day, &.{ .display_other = true, .ignore_scamin = true }, .png, null);
             defer tile57.freeBytes(alone);

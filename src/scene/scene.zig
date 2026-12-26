@@ -1169,32 +1169,57 @@ fn hidesFar(scamin: ?i64, opts: CellOpts) bool {
 /// its chart, for a display with the scale minimum off. After them it is left out.
 pub const FAR_ZOOMS = 2;
 
+/// True for a `scamin` that is more than FAR_ZOOMS zooms past in a tile below the
+/// band of its chart.
+fn farPast(scamin: ?i64, opts: CellOpts) bool {
+    const sc = scamin orelse return false;
+    return opts.far_below > 0 and @as(f64, @floatFromInt(sc)) * @as(f64, 1 << FAR_ZOOMS) < opts.far_below;
+}
+
 /// True when an object is more than FAR_ZOOMS zooms past its `scamin` in a tile
 /// below the band of its chart, and so is not in the tile at all. A danger and
 /// the classes of `staysFarOut` are never past it.
 fn pastFar(f: s57.Feature, fi: usize, scamin: ?i64, opts: CellOpts) bool {
-    const sc = scamin orelse return false;
-    if (opts.far_below <= 0) return false;
-    if (@as(f64, @floatFromInt(sc)) * @as(f64, 1 << FAR_ZOOMS) >= opts.far_below) return false;
-    return !staysFarOut(f.objl) and !isHazardClass(f.objl) and dangerMeta(f, fi, opts) == null;
+    return farPast(scamin, opts) and !staysFar(f, fi, opts);
 }
 
-/// The width of a whole chart on the display, in points, below which a tile has
+/// True for an object that is in each tile of its chart: a class of `staysFarOut`,
+/// a hazard, or a danger.
+fn staysFar(f: s57.Feature, fi: usize, opts: CellOpts) bool {
+    return staysFarOut(f.objl) or isHazard(f) or dangerMeta(f, fi, opts) != null;
+}
+
+/// The size of a whole chart on the display, in points, below which a tile has
 /// only the classes of `staysFarOut` and the hazards. S-52 does not speak about a
 /// chart that is drawn far below its scale: it expects a coarser chart there. So this
 /// limit is ours, and not of the standard. At 90 points a harbor chart is as wide as
 /// a thumb.
 pub const HAZARDS_PT: f64 = 90;
 
+/// The most points of the display that a tile covers on one side. A view shows the
+/// tiles of a zoom from 512 points on, up to 1,024 just before it takes the tiles of
+/// the next zoom.
+pub const TILE_PT_MOST: f64 = 1024;
+
 /// What a tile far below the band of its chart has of the chart.
 pub const FarOut = enum { all, hazards };
 
-/// The step of `FarOut` for a chart whose longitudes are `span` degrees wide, in a
-/// tile of zoom `z`. A point is 1/256 of the world at zoom 0.
-pub fn farOut(span: [2]f64, z: u8, below_band: bool) FarOut {
-    if (!below_band or !(span[1] > span[0])) return .all;
-    const pt = (span[1] - span[0]) / 360.0 * 256.0 * @as(f64, @floatFromInt(@as(u64, 1) << @intCast(z)));
-    return if (pt < HAZARDS_PT) .hazards else .all;
+/// The step of `FarOut` for a chart in a tile of zoom `z`. The longitudes of the
+/// chart are `span`, and its latitudes are `span_lat`, in degrees. The size of the
+/// chart is the larger one of its width and its height in Mercator, in the largest
+/// view of the tile, so a tall and narrow chart is no dot.
+pub fn farOut(span: [2]f64, span_lat: [2]f64, z: u8, below_band: bool) FarOut {
+    if (!below_band or !(span[1] > span[0]) or !(span_lat[1] >= span_lat[0])) return .all;
+    const world = TILE_PT_MOST * @as(f64, @floatFromInt(@as(u64, 1) << @intCast(z)));
+    const wide = (span[1] - span[0]) / 360.0 * world;
+    const high = (mercY(span_lat[1]) - mercY(span_lat[0])) / (2.0 * std.math.pi) * world;
+    return if (@max(wide, high) < HAZARDS_PT) .hazards else .all;
+}
+
+/// The y of a latitude in degrees in Mercator, in radians of the sphere.
+fn mercY(lat: f64) f64 {
+    const phi = std.math.degreesToRadians(std.math.clamp(lat, -85.0, 85.0));
+    return @log(@tan(std.math.pi / 4.0 + phi / 2.0));
 }
 
 /// The classes that a chart shows at each scale, however small it is (the Display
@@ -1214,6 +1239,14 @@ fn staysFarOut(objl: u16) bool {
 }
 
 /// The dangers under water, and each fixed thing in the water that a boat can hit.
+/// A shoreline construction is one of them only when high water covers it (WATLEV
+/// 3, 4, or 5), as nobody sees it from a boat then. A dry one belongs to the shore,
+/// and the land shows that.
+fn isHazard(f: s57.Feature) bool {
+    if (f.objl == 122) return listHasAny(f.attr(s57.ATTR_WATLEV) orelse "", &.{ 3, 4, 5 }); // SLCONS
+    return isHazardClass(f.objl);
+}
+
 fn isHazardClass(objl: u16) bool {
     return switch (objl) {
         86, // OBSTRN
@@ -1231,6 +1264,9 @@ fn isHazardClass(objl: u16) bool {
         65, // HULKES
         95, // PONTON
         57, // FLODOC
+        82, // MARCUL
+        61, // GATCON
+        26, // CAUSWY
         => true,
         else => false,
     };
@@ -3150,11 +3186,17 @@ fn soundingPaint(p: instructions.Portrayal) ?instructions.Paint {
     return null;
 }
 
-fn processFeatureParsed(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize, geo: ?GeoParts, geo_world: ?GeoWorld, p: instructions.Portrayal, nat_texts: []const ParsedLang, bnd: i64, pts: i64, sect: i64, z: u8, x: u32, y: u32, tb: [4]f64, box: tile.Box, opts: CellOpts, surf: rs.Surface) !void {
+fn processFeatureParsed(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize, geo: ?GeoParts, geo_world: ?GeoWorld, p: instructions.Portrayal, nat_texts: []const ParsedLang, bnd: i64, pts: i64, sect: i64, z: u8, x: u32, y: u32, tb: [4]f64, box: tile.Box, opts_in: CellOpts, surf: rs.Surface) !void {
+    var opts = opts_in;
     const danger = opts.danger orelse dangerMeta(f, fi, opts);
     const unknown = if (danger) |d| d.kind == .unknown else false;
-    const scamin = if (p.no_scale_minimum or unknown) null else effScamin(f, opts);
+    const own_scamin = effScamin(f, opts);
+    const scamin = if (p.no_scale_minimum or unknown) null else own_scamin;
     if (pastFar(f, fi, scamin, opts)) return;
+    // An object that stays past its SCAMIN is cut under a line that does not stay
+    // (shared_edges: the line above shows to the same or a smaller scale, so it can
+    // be gone here). The object then has its whole line.
+    if (farPast(own_scamin, opts)) opts.line_cuts = null;
     const cell_name = if (opts.pick_attrs) cell.name else "";
     const fmeta = rs.FeatureMeta{
         .far = hidesFar(scamin, opts),
@@ -4438,7 +4480,7 @@ fn appendCellFeatures(
         const k = @import("style").scaminGateK(@max(@abs(tb[1]), @abs(tb[3])));
         break :blk @intFromFloat(@floor(k / @as(f64, @floatFromInt(@as(u64, 1) << @intCast(subband_floor)))));
     } else 0;
-    const far_out = farOut(cell.span, z, z < subband_floor);
+    const far_out = farOut(cell.span, cell.span_lat, z, z < subband_floor);
     if (cell.cancelled and opts.only_fi == null) try emitCancelledStripes(a, surf);
     // The box of a feature must touch this one, or that of the lights.
     const near: tile.LonLatBox = .{ tb[0] - mlon, tb[1] - mlat, tb[2] + mlon, tb[3] + mlat };
@@ -4463,7 +4505,11 @@ fn appendCellFeatures(
         // Far below its scale a chart of S-57 has only what must show at each scale.
         if (!cell.native) switch (far_out) {
             .all => {},
-            .hazards => if (!staysFarOut(f.objl) and !isHazardClass(f.objl) and dangerMeta(f, fi, fopts) == null) continue,
+            .hazards => {
+                if (!staysFar(f, fi, fopts)) continue;
+                // The line above a line on a shared edge is often not in this tile.
+                fopts.line_cuts = null;
+            },
         };
         // Coverage-clipped best-available composite (point half): where a finer
         // cell's M_COVR contains this feature's position, drop its symbols/text.
