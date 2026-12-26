@@ -644,3 +644,101 @@ test "a wide chart does not hide the shoal of a finer one" {
         }
     }
 }
+
+/// A chart of one rectangle of water, with a hole in the middle or not.
+const Random = struct { box: [4]f64, hole: bool, scale: i32, depth: [2][]const u8, date: []const u8 };
+
+fn randomChart(a: std.mem.Allocator, name: []const u8, c: Random) ![]const u8 {
+    const s57 = tile57.formats.s57;
+    var b = try s57.write.Builder.init(a, .{ .dsnm = name, .edtn = "1", .updn = "0", .isdt = c.date, .params = .{ .cscl = c.scale } });
+    defer b.deinit();
+    const w, const s, const e, const n = c.box;
+    const dx = (e - w) / 4;
+    const dy = (n - s) / 4;
+    const outer = [_]s57.write.Point{ .{ .lon = w, .lat = s }, .{ .lon = e, .lat = s }, .{ .lon = e, .lat = n }, .{ .lon = w, .lat = n }, .{ .lon = w, .lat = s } };
+    const inner = [_]s57.write.Point{ .{ .lon = w + dx, .lat = s + dy }, .{ .lon = w + dx, .lat = n - dy }, .{ .lon = e - dx, .lat = n - dy }, .{ .lon = e - dx, .lat = s + dy }, .{ .lon = w + dx, .lat = s + dy } };
+    const rings: []const []const s57.write.Point = if (c.hole) &.{ &outer, &inner } else &.{&outer};
+    _ = try b.area(try b.objectCode("M_COVR"), rings, &.{.{ .code = try b.attributeCode("CATCOV"), .value = "1" }});
+    _ = try b.area(try b.objectCode("DEPARE"), rings, &.{ .{ .code = s57.ATTR_DRVAL1, .value = c.depth[0] }, .{ .code = s57.ATTR_DRVAL2, .value = c.depth[1] } });
+    return b.write(a, null);
+}
+
+// Two to five charts of any scales, dates, and holes lie over each other at random. The
+// view from the sources shows the same chart at each place as the one from the archives.
+// A picture from archives paints the border of a tile over the next one, so a wide chart can
+// lie up to 8 px over the edge of a finer one. This is at most 7 % of the picture.
+test "random charts give the ground to the same one, from sources and from archives" {
+    const io = std.Io.Threaded.global_single_threaded.io();
+    const w = 160;
+    const h = 120;
+    const settings = Settings{ .safety_contour = 10, .show_overscale = false };
+    const depths = [_][2][]const u8{ .{ "0", "2" }, .{ "2", "5" }, .{ "5", "10" }, .{ "20", "30" }, .{ "-2", "0" } };
+    const near = [_]i32{ 5_000, 12_000, 12_000, 22_000, 45_000, 45_000, 80_000, 180_000, 350_000 };
+    const far = [_]i32{ 12_000, 45_000, 180_000, 1_000_000, 3_000_000 };
+    var shown: usize = 0;
+    for ([_][]const i32{ &near, &far }) |scales| for (0..20) |seed| {
+        var arena = std.heap.ArenaAllocator.init(t.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        var prng = std.Random.DefaultPrng.init(seed);
+        const r = prng.random();
+        const n = r.intRangeAtMost(usize, 2, 5);
+        var live: [5]*Chart = undefined;
+        var baked: [5]*Chart = undefined;
+        var archives: [5]tile57.compose.ChartArchive = undefined;
+        var opened: usize = 0;
+        defer for (0..opened) |i| {
+            live[i].deinit();
+            baked[i].deinit();
+        };
+        var folder = t.tmpDir(.{});
+        defer folder.cleanup();
+        for (0..n) |i| {
+            const west = -76.5 + 0.01 * @as(f64, @floatFromInt(r.uintLessThan(u8, 10)));
+            const south = 38.9 + 0.01 * @as(f64, @floatFromInt(r.uintLessThan(u8, 10)));
+            const wide = 0.03 + 0.01 * @as(f64, @floatFromInt(r.uintLessThan(u8, 12)));
+            const high = 0.03 + 0.01 * @as(f64, @floatFromInt(r.uintLessThan(u8, 12)));
+            const name = try std.fmt.allocPrint(a, "TS5RND{d}1.000", .{i});
+            const data = try randomChart(a, name, .{
+                .box = .{ west, south, west + wide, south + high },
+                .hole = r.uintLessThan(u8, 3) == 0,
+                .scale = scales[r.uintLessThan(usize, scales.len)],
+                .depth = depths[r.uintLessThan(usize, depths.len)],
+                .date = if (r.boolean()) "20240101" else "20250101",
+            });
+            try tc.write(io, folder.dir, &.{.{ .name = name, .data = data }});
+            const path = try std.fs.path.join(a, &.{ ".zig-cache", "tmp", &folder.sub_path, name });
+            const bytes = (try tile57.bake.chartBytes(path, null)) orelse return error.NoArchive;
+            defer tile57.freeBytes(bytes);
+            const one = try Chart.openSource(io, path);
+            errdefer one.deinit();
+            baked[i] = try Chart.openBytes(bytes, .pmtiles, null);
+            live[i] = one;
+            opened += 1;
+            archives[i] = .{ .reader = baked[i].pmtilesReader().?, .cov = baked[i].decodedCoverage().? };
+        }
+        const source = (try tile57.compose.ComposeSource.open(t.allocator, archives[0..n], null)).?;
+        defer source.deinit();
+        for ([_]f64{ 6, 8, 9.5, 11, 12, 13.4, 14, 15, 16 }) |zoom| {
+            const lon = -76.45 + 0.05 * r.float(f64);
+            const lat = 38.95 + 0.05 * r.float(f64);
+            const want = try tile57.compose.renderView(source, lon, lat, zoom, w, h, .day, &settings, .ppm, null);
+            defer tile57.freeBytes(want);
+            var frame = try tile57.retainSources(t.allocator, live[0..n], lon, lat, zoom, w, h, .day, &settings);
+            defer frame.deinit();
+            const got = try frame.paintRect(t.allocator, frame.fullRect());
+            defer got.deinit(t.allocator);
+            const pixels = want[want.len - w * h * 3 ..];
+            var other: usize = 0;
+            for (0..w * h) |p| if (!std.mem.eql(u8, pixels[p * 3 ..][0..3], got.pixels[p * 4 ..][0..3])) {
+                other += 1;
+            };
+            shown += 1;
+            if (other * 100 > 7 * w * h) {
+                std.debug.print("set {d} of 1:{d} at zoom {d}, {d:.4} {d:.4}: {d} % of the pixels differ\n", .{ seed, scales[0], zoom, lon, lat, other * 100 / (w * h) });
+                return error.OtherChartOnTop;
+            }
+        }
+    };
+    try t.expectEqual(@as(usize, 2 * 20 * 9), shown);
+}
