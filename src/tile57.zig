@@ -258,6 +258,8 @@ pub const compose = struct {
     pub const queryPoint = chart.composeQueryPoint;
     /// The composed form of `Chart.waterAround`.
     pub const waterAround = chart.composeWaterAround;
+    /// The deeper safety contour that a view has in place of the one of the mariner.
+    pub const deeperContour = chart.composeDeeperContour;
     /// What lies in the way of a vessel, for a look ahead and for a route.
     pub const way = chart.composeWay;
 };
@@ -468,6 +470,7 @@ pub const render = struct {
     pub const inspect = mod.inspect;
     pub const query = mod.query;
     pub const water = mod.water;
+    pub const contour = mod.contour;
     /// What lies in the way of a vessel (`compose.way`).
     pub const way = @import("render").way;
     pub const resolve = mod.resolve;

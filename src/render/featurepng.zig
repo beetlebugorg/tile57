@@ -137,7 +137,7 @@ pub fn png(alloc: std.mem.Allocator, cell: s57.write.Cell, p: Params) ![]u8 {
     }
     const centre = p.at orelse if (box) |b| [2]f64{ (b[0] + b[2]) / 2, (b[1] + b[3]) / 2 } else [2]f64{ 0, 0 };
 
-    chart.registerLinestyles();
+    try chart.registerLinestyles();
     const px = [2]u32{
         @intFromFloat(@round(@as(f64, @floatFromInt(p.px_w)) * p.pixel_ratio)),
         @intFromFloat(@round(@as(f64, @floatFromInt(p.px_h)) * p.pixel_ratio)),

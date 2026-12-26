@@ -16,8 +16,8 @@ const tile57 = @import("tile57");
 ///   by one and say there why. Then copy both numbers of the failed test.
 /// - Something else, such as another tile for a point at an edge: copy the digest,
 ///   and leave the number.
-const REVISION = 9;
-const DIGEST = 0x4f7fc8692093e6d4;
+const REVISION = 10;
+const DIGEST = 0xa27a6b8d72afed6e;
 
 /// What the digest has of a feature. A feature with none of `VALUES` is not in it: a
 /// change of its look needs no new bake.

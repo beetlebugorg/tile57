@@ -53,20 +53,20 @@ pub const Info = struct {
 var g_patterns: std.StringHashMapUnmanaged(Info) = .empty;
 
 /// Registers the pattern `id`. `id` and `info.symbol` must outlive each tile.
-pub fn register(gpa: Allocator, id: []const u8, info: Info) void {
-    g_patterns.put(gpa, id, info) catch {};
+pub fn register(gpa: Allocator, id: []const u8, info: Info) !void {
+    try g_patterns.put(gpa, id, info);
 }
 
 /// Registers the pattern `id` from its AreaFills XML and the SVG of its symbol,
 /// both in mm. `id` and `xml` must outlive each tile.
-pub fn registerXml(gpa: Allocator, id: []const u8, xml: []const u8, svg: []const u8) void {
+pub fn registerXml(gpa: Allocator, id: []const u8, xml: []const u8, svg: []const u8) !void {
     const symbol = symbolOf(xml) orelse return;
     const row = between(xml, "<v1>", "</v1>") orelse return;
     const next = between(xml, "<v2>", "</v2>") orelse return;
     var box: [4]f64 = undefined; // left, top, width, and height, from the pivot
     var words = std.mem.tokenizeAny(u8, between(svg, "viewBox=\"", "\"") orelse return, " ,\t\r\n");
     for (&box) |*v| v.* = std.fmt.parseFloat(f64, words.next() orelse return) catch return;
-    register(gpa, id, .{
+    try register(gpa, id, .{
         .symbol = symbol,
         .step = .{ .x = number(row, "<x>") * PX_PER_MM, .y = number(next, "<y>") * PX_PER_MM },
         .staggered = @abs(number(next, "<x>")) > 1e-6,

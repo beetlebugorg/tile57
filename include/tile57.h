@@ -1893,6 +1893,18 @@ tile57_status tile57_compose_water(tile57_compose *c, double lon, double lat, do
                                    double max_px, double bearing, float *out, size_t count,
                                    tile57_error *err);
 
+/* The safety contour that a view of WIDTH x HEIGHT px draws in place of the one of the
+ * mariner, in meters. A chart has some depth contours only. When it lacks safety_contour,
+ * it draws the next deeper one, and S-52 asks a display to say so: show both numbers.
+ * *out is NaN when the charts of the view have the contour, or when they need none. Where
+ * two charts take two contours, *out is the deeper one. For a turned view, pass the size
+ * of the box around it. The call reads the tiles of the view, so make it when the view
+ * rests, and not for each frame. */
+tile57_status tile57_compose_deeper_contour(tile57_compose *c, double lon, double lat, double zoom,
+                                            uint32_t width, uint32_t height,
+                                            double safety_contour, double *out,
+                                            tile57_error *err);
+
 /* ---- the way of a vessel ------------------------------------------------------
  *
  * What lies in the way of a vessel: along a line, in a strip with a width on each

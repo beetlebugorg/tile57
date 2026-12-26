@@ -255,7 +255,7 @@ pub fn run(io: std.Io, a: std.mem.Allocator, args: []const [:0]const u8, output:
         break :blk if (cov.cancelled) cov.name else null;
     } else if (cell.cancelled) std.fs.path.stem(path) else null;
 
-    chart.registerLinestyles();
+    try chart.registerLinestyles();
 
     const bytes = if (from_bundle) blk: {
         // Bundle-sourced replay: decode each covering baked tile and re-emit

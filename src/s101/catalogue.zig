@@ -47,13 +47,13 @@ const Catalogue = struct {
 var g_cat: ?Catalogue = null;
 var g_once: Once = .{};
 
-fn upper(a: std.mem.Allocator, s: []const u8) []const u8 {
-    const out = a.alloc(u8, s.len) catch return s;
+fn upper(a: std.mem.Allocator, s: []const u8) ![]const u8 {
+    const out = try a.alloc(u8, s.len);
     for (s, 0..) |c, i| out[i] = std.ascii.toUpper(c);
     return out;
 }
 
-fn parseBindings(a: std.mem.Allocator, v: std.json.Value) []Binding {
+fn parseBindings(a: std.mem.Allocator, v: std.json.Value) ![]Binding {
     const arr = switch (v) {
         .array => |x| x,
         else => return &.{},
@@ -77,26 +77,33 @@ fn parseBindings(a: std.mem.Allocator, v: std.json.Value) []Binding {
             .integer => |n| @intCast(n),
             else => 1,
         };
-        list.append(a, .{ .ref = ref, .lower = lo, .upper = up }) catch {};
+        try list.append(a, .{ .ref = ref, .lower = lo, .upper = up });
     }
     return list.items;
 }
 
 /// Parse + cache the embedded catalogue now (idempotent). Any thread can call it,
 /// and each accessor does. A host calls it early to have the wait at its start.
-pub fn warmUp() void {
+pub fn warmUp() error{OutOfMemory}!void {
     ensureLoaded();
+    if (g_cat == null) return error.OutOfMemory;
 }
 
 fn ensureLoaded() void {
     if (!g_once.begin()) return;
     defer g_once.end(g_cat != null);
-    const a = std.heap.page_allocator; // process-lifetime
-    const parsed = std.json.parseFromSlice(std.json.Value, a, json_bytes, .{}) catch return;
-    const root = switch (parsed.value) {
-        .object => |o| o,
-        else => return,
+    var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+    // It lives as long as the process. A part of it is worse than none: a class with no
+    // name has no signs. So the next caller begins again.
+    g_cat = load(arena.allocator()) catch {
+        arena.deinit();
+        return;
     };
+}
+
+fn load(a: std.mem.Allocator) !Catalogue {
+    const parsed = try std.json.parseFromSlice(std.json.Value, a, json_bytes, .{});
+    const root = parsed.value.object;
 
     var cat = Catalogue{
         .parsed = parsed,
@@ -124,10 +131,10 @@ fn ensureLoaded() void {
         var codes = std.ArrayList([]const u8).empty;
         for (ft.keys()) |code| {
             const entry = ft.get(code).?.object;
-            codes.append(a, code) catch {};
-            cat.feature_bindings.put(code, parseBindings(a, entry.get("bindings") orelse .null)) catch {};
+            try codes.append(a, code);
+            try cat.feature_bindings.put(code, try parseBindings(a, entry.get("bindings") orelse .null));
             if (entry.get("alias")) |al| if (al == .array) for (al.array.items) |av| {
-                if (av == .string) cat.feature_alias.put(upper(a, av.string), code) catch {};
+                if (av == .string) try cat.feature_alias.put(try upper(a, av.string), code);
             };
         }
         cat.feature_codes = codes.items;
@@ -138,10 +145,10 @@ fn ensureLoaded() void {
         var codes = std.ArrayList([]const u8).empty;
         for (sa.keys()) |code| {
             const entry = sa.get(code).?.object;
-            codes.append(a, code) catch {};
-            if (entry.get("valueType")) |vt| if (vt == .string) cat.simple_valuetype.put(code, vt.string) catch {};
+            try codes.append(a, code);
+            if (entry.get("valueType")) |vt| if (vt == .string) try cat.simple_valuetype.put(code, vt.string);
             if (entry.get("alias")) |al| if (al == .array) for (al.array.items) |av| {
-                if (av == .string) cat.attr_alias.put(upper(a, av.string), code) catch {};
+                if (av == .string) try cat.attr_alias.put(try upper(a, av.string), code);
             };
         }
         cat.simple_codes = codes.items;
@@ -152,10 +159,10 @@ fn ensureLoaded() void {
         var codes = std.ArrayList([]const u8).empty;
         for (ca.keys()) |code| {
             const entry = ca.get(code).?.object;
-            codes.append(a, code) catch {};
-            cat.complex_bindings.put(code, parseBindings(a, entry.get("bindings") orelse .null)) catch {};
+            try codes.append(a, code);
+            try cat.complex_bindings.put(code, try parseBindings(a, entry.get("bindings") orelse .null));
             if (entry.get("alias")) |al| if (al == .array) for (al.array.items) |av| {
-                if (av == .string) cat.attr_alias.put(upper(a, av.string), code) catch {};
+                if (av == .string) try cat.attr_alias.put(try upper(a, av.string), code);
             };
         }
         cat.complex_codes = codes.items;
@@ -167,8 +174,8 @@ fn ensureLoaded() void {
         var codes = std.ArrayList([]const u8).empty;
         for (it.keys()) |code| {
             const entry = it.get(code).?.object;
-            codes.append(a, code) catch {};
-            cat.info_bindings.put(code, parseBindings(a, entry.get("bindings") orelse .null)) catch {};
+            try codes.append(a, code);
+            try cat.info_bindings.put(code, try parseBindings(a, entry.get("bindings") orelse .null));
         }
         cat.info_codes = codes.items;
     };
@@ -181,13 +188,14 @@ fn ensureLoaded() void {
     }) |kv| {
         if (root.get(kv.key)) |v| if (v == .object) {
             var codes = std.ArrayList([]const u8).empty;
-            for (v.object.keys()) |code| codes.append(a, code) catch {};
+            for (v.object.keys()) |code| try codes.append(a, code);
             kv.dst.* = codes.items;
         };
     }
 
     // S-57 numeric code -> acronym tables.
-    if (std.json.parseFromSlice(std.json.Value, a, s57codes_bytes, .{})) |cp| {
+    {
+        const cp = try std.json.parseFromSlice(std.json.Value, a, s57codes_bytes, .{});
         cat.codes_parsed = cp;
         if (cp.value == .object) {
             const co = cp.value.object;
@@ -195,21 +203,22 @@ fn ensureLoaded() void {
                 for (ov.object.keys()) |k| {
                     const code = std.fmt.parseInt(u16, k, 10) catch continue;
                     if (ov.object.get(k).? == .string)
-                        cat.obj_acronym.put(code, ov.object.get(k).?.string) catch {};
+                        try cat.obj_acronym.put(code, ov.object.get(k).?.string);
                 }
             };
             if (co.get("attr")) |av| if (av == .object) {
                 for (av.object.keys()) |k| {
                     const code = std.fmt.parseInt(u16, k, 10) catch continue;
                     if (av.object.get(k).? == .string)
-                        cat.attr_acronym.put(code, av.object.get(k).?.string) catch {};
+                        try cat.attr_acronym.put(code, av.object.get(k).?.string);
                 }
             };
         }
-    } else |_| {}
+    }
 
     // Per-class permitted enumerate values: {class:{attr:[ints]}}.
-    if (std.json.parseFromSlice(std.json.Value, a, permitted_bytes, .{})) |pp| {
+    {
+        const pp = try std.json.parseFromSlice(std.json.Value, a, permitted_bytes, .{});
         cat.permitted_parsed = pp;
         if (pp.value == .object) {
             for (pp.value.object.keys()) |cls| {
@@ -220,15 +229,15 @@ fn ensureLoaded() void {
                     const arr = av.object.get(attr).?;
                     if (arr != .array) continue;
                     var vals = std.ArrayList(i64).empty;
-                    for (arr.array.items) |x| if (x == .integer) vals.append(a, x.integer) catch {};
-                    attrs.put(attr, vals.items) catch {};
+                    for (arr.array.items) |x| if (x == .integer) try vals.append(a, x.integer);
+                    try attrs.put(attr, vals.items);
                 }
-                cat.permitted.put(cls, attrs) catch {};
+                try cat.permitted.put(cls, attrs);
             }
         }
-    } else |_| {}
+    }
 
-    g_cat = cat;
+    return cat;
 }
 
 /// The S-101 permitted enumerate values for `attr` on feature class `class`
@@ -586,4 +595,36 @@ comptime {
         "tgc_binding",
         "tgc_simple_valuetype",
     }) |name| @export(&@field(@This(), name), .{ .name = name, .visibility = .hidden });
+}
+
+/// Fails one allocation and gives all others, so that a step that goes on without its
+/// memory comes to the end of the work.
+const FailsOnce = struct {
+    in: std.mem.Allocator,
+    at: usize,
+    count: usize = 0,
+
+    fn allocator(self: *FailsOnce) std.mem.Allocator {
+        return .{ .ptr = self, .vtable = &.{ .alloc = alloc, .resize = std.mem.Allocator.noResize, .remap = std.mem.Allocator.noRemap, .free = std.mem.Allocator.noFree } };
+    }
+
+    fn alloc(ctx: *anyopaque, len: usize, alignment: std.mem.Alignment, ret: usize) ?[*]u8 {
+        const self: *FailsOnce = @ptrCast(@alignCast(ctx));
+        defer self.count += 1;
+        return if (self.count == self.at) null else self.in.rawAlloc(len, alignment, ret);
+    }
+};
+
+test "a catalogue that had too little memory is an error, and never a part of it" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    var all: FailsOnce = .{ .in = arena.allocator(), .at = std.math.maxInt(usize) };
+    _ = try load(all.allocator());
+    try std.testing.expect(all.count > 1000);
+    var n: usize = 0;
+    while (n < all.count) : (n += 1) {
+        _ = arena.reset(.retain_capacity);
+        var once: FailsOnce = .{ .in = arena.allocator(), .at = n };
+        if (load(once.allocator())) |_| return error.CatalogueWithAHole else |e| try std.testing.expectEqual(error.OutOfMemory, e);
+    }
 }

@@ -706,6 +706,8 @@ pub const TileSurface = struct {
             .vg = meta.vg,
             .vg2 = meta.vg2,
             .vg_over = meta.vg_over,
+            .cat_over = meta.cat_over,
+            .radar_over = meta.radar_over,
             .zone = meta.zone,
             // The warning lines have their limit in `oscl` alone. Only a scene for
             // a host has it as a SCAMIN too (replay.metaFromProps).
@@ -1388,11 +1390,14 @@ pub const ARCHIVE_NAME = "chartplotter";
 ///   bake did not compare its CRC, so a chart could have a wrong depth.
 /// - 7: each object below the band of its chart, in the layers of mvt.FAR. Before it,
 ///   a display with `ignore_scamin` lacked objects far out, with no word about it.
+/// - 8: an area with only a limit, in the layer of the areas for a pick. Before it, a tap
+///   inside an area where nobody may anchor did not name it.
 /// - 9: a chart far below its band has less. An object is left out when it is more
 ///   than FAR_ZOOMS zooms past its SCAMIN, and a chart under HAZARDS_PT points of
-///   width has only its land, its depths, and its hazards. (8 is taken by another
-///   change.)
-pub const BAKE_REVISION: u32 = 9;
+///   width has only its land, its depths, and its hazards.
+/// - 10: a danger of a native S-101 chart with no depth. Before it, many of them had
+///   only their plain symbol, and not the sign of an isolated danger.
+pub const BAKE_REVISION: u32 = 10;
 
 /// What the text of the metadata says of the bake: null for an archive of
 /// another program, and 0 for a bake from before the first number. The two
@@ -1519,6 +1524,8 @@ const Meta = struct {
     zone: ?rs.ZoneRange = null, // the depth range of a data-quality zone
     vg2: i64 = 0, // the second viewing group of a symbol (0 = none)
     vg_over: i64 = 0, // the viewing group of the line that hides this part (0 = none)
+    cat_over: ?i64 = null, // the display category of that line, when it can be off alone
+    radar_over: bool = false, // that line is under the radar, and this one over it
     figure: bool = false, // a line that is a light figure (rs.FeatureMeta.figure)
 };
 
@@ -1824,6 +1831,8 @@ fn appendMeta(a: Allocator, props: *std.ArrayList(mvt.Prop), m: Meta) !void {
     };
     if (m.vg2 != 0) try props.append(a, .{ .key = "vg2", .value = .{ .int = m.vg2 } });
     if (m.vg_over != 0) try props.append(a, .{ .key = "vg_over", .value = .{ .int = m.vg_over } });
+    if (m.cat_over) |c| try props.append(a, .{ .key = "cat_over", .value = .{ .int = c } });
+    if (m.radar_over) try props.append(a, .{ .key = "radar_over", .value = .{ .int = 1 } });
     // A side with no limit has no property.
     if (m.zone) |r| {
         if (std.math.isFinite(r.lo)) try props.append(a, .{ .key = "zone_lo", .value = .{ .double = r.lo } });
@@ -3330,6 +3339,13 @@ fn processFeatureParsed(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize,
                 try surf.fillArea(token, rparts, dr);
                 try surf.endFeature();
             };
+            // An area with only a limit or a sign, such as one where nobody may anchor: a
+            // tap anywhere in it finds it, and not only one at its limit.
+            if (has_area and p.fill_token == null and p.patterns.len == 0 and surf.wantsPickArea()) {
+                try surf.beginFeature(&fmeta);
+                try surf.pickArea(rparts);
+                try surf.endFeature();
+            }
             if (has_area and !opts.suppress_patterns) try surf.shallowPattern(&fmeta, dr, rparts);
             if (has_area and !opts.suppress_patterns) for (p.patterns, 0..) |pat, i| {
                 const pmeta = painted(fmeta, if (i < p.pattern_paints.len) p.pattern_paints[i] else null);
@@ -3405,7 +3421,9 @@ fn processFeatureParsed(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize,
             try emitCutLine(la, cut.kept, ln, solid, lmeta, valdco, z, x, y, tb, box, opts, surf);
             for (cut.under) |u| {
                 var umeta = lmeta;
-                umeta.vg_over = u.vg;
+                umeta.vg_over = u.over.vg;
+                umeta.cat_over = u.over.category;
+                umeta.radar_over = u.over.radar;
                 try emitCutLine(la, u.parts, ln, solid, umeta, valdco, z, x, y, tb, box, opts, surf);
             }
             continue;

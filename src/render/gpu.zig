@@ -840,12 +840,7 @@ pub const GpuSurface = struct {
         if (label_src.len == 0) return;
         const label = try self.a.dupe(u8, label_src);
 
-        // CHGRD by day, a bright neutral at dusk/night (mariner.contourLabelColor).
-        const color: [4]u8 = switch (self.palette) {
-            .day => self.rgba("CHGRD"),
-            .dusk => .{ 0xdd, 0xe7, 0xec, 0xff },
-            .night => .{ 0xaa, 0xb7, 0xbf, 0xff },
-        };
+        const color: [4]u8 = self.rgba(resolve.contourNumber(self.palette));
 
         // Shape at the contour size (10 CSS px), centred and vertically middled —
         // the same metrics the vector/pixel paths use, so the box agrees.

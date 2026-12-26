@@ -88,6 +88,7 @@ const List = struct {
             if ((item.kind == .fill or item.kind == .pattern) and !hit.parts.inside) continue;
             // The view leaves the limit of an area out on some edges, and it
             // draws the safety contour only between safe and unsafe water.
+            if (item.kind == .line and !hit.parts.drawn) continue;
             if (item.kind == .line and (if (safety) !hit.parts.safety else hit.parts.bareEdge())) continue;
             // The view composes the digits of a danger from its depth.
             if (item.kind == .symbol and isDigit(item.id)) {

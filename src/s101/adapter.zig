@@ -569,24 +569,22 @@ fn carefulDepth(code: []const u8, facts: DangerFacts, least_depth: ?f64) f64 {
     return if (watlev == 5) 0 else -15;
 }
 
-/// The careful depth of a danger of a native S-101 chart for which the rules find none,
-/// or null when the chart or the rules have one.
+/// The careful depth of a danger of a native S-101 chart with no depth of its own, or
+/// null when the chart has one.
 ///
 /// S-101 DCEG 30.1 asks for valueOfSounding or defaultClearanceDepth. For a danger with
-/// neither, WRECKS05.lua looks for a depth only with the water level 3, 4, or 5, and
-/// OBSTRN07.lua also with none. Each other one has no depth, so it gets no isolated
-/// danger symbol and no alert, and it leaves the display base. That would hide a wreck of
-/// which the chart knows least.
+/// neither, the rules take the same careful depth, but only for some water levels:
+/// WRECKS05.lua for 3, 4, or 5, and OBSTRN07.lua also for none. Each other one would get
+/// no isolated danger symbol and no alert, and would leave the display base. That would
+/// hide a wreck of which the chart knows least.
+///
+/// A danger for which the rules find the depth needs it here too. The bake compares the
+/// depth with each safety contour (`runDangers`). With no depth to compare, it kept only
+/// the symbol for its own contour, and that one is not the sign of an isolated danger.
 pub fn missingClearanceDepth(code: []const u8, root: CNode) ?f64 {
     if (!isDangerCode(code)) return null;
     if (root.simpleValue("valueOfSounding") != null or root.simpleValue("defaultClearanceDepth") != null) return null;
     const wreck = std.mem.eql(u8, code, "Wreck");
-    if (root.simpleValue("waterLevelEffect")) |level| {
-        switch (firstListVal(level)) {
-            3, 4, 5 => return null,
-            else => {},
-        }
-    } else if (!wreck) return null;
     const category = root.simpleValue(if (wreck) "categoryOfWreck" else "categoryOfObstruction");
     // A number such as 1e999 is no depth of the water, and the rules cannot read it.
     const water: ?f64 = if (std.fmt.parseFloat(f64, root.simpleValue("surroundingDepth") orelse "")) |w|

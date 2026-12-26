@@ -66,7 +66,8 @@ comptime {
 // large blocks (arena chunks) back to the OS and is visible to Instruments.
 // Hot-path allocation flows through arenas, so per-alloc speed is not the
 // bottleneck. Matches the bake CLI + C ABI.
-const gpa = std.heap.c_allocator;
+const heap = @import("heap");
+const gpa = heap.allocator;
 
 // The S-52 colour tables, parsed once per process from the embedded profile (see
 // Chart.viewColorsRef). Immutable after init — every chart shares these, so the
@@ -96,6 +97,10 @@ pub fn sharedColors() !*render.resolve.Colors {
             if (render.resolve.Colors.init(gpa, profile_xml)) |c| {
                 shared_colors = c;
             } else |e| {
+                if (e == error.OutOfMemory) {
+                    colors_state.store(0, .release); // the next caller tries again
+                    return e;
+                }
                 shared_colors_err = e;
             }
             colors_state.store(2, .release);
@@ -124,6 +129,10 @@ pub fn sharedStore(palette: render.resolve.PaletteId) !*sprite.CatalogStore {
             if (viewSymbolStore(gpa, palette)) |st| {
                 shared_stores[i] = st;
             } else |e| {
+                if (e == error.OutOfMemory) {
+                    store_state[i].store(0, .release); // the next caller tries again
+                    return e;
+                }
                 shared_store_err[i] = e;
             }
             store_state[i].store(2, .release);
@@ -527,27 +536,35 @@ fn notArchive(bytes: []const u8) error{ SourceChart, InvalidArchive } {
 
 // Open a PMTiles archive from owned bytes (takes ownership on success, frees on
 // failure). Returns null if the bytes are not a valid PMTiles archive.
-fn openPmtiles(copy: []u8) ?*Chart {
-    const reader = pmtiles.Reader.init(gpa, copy) catch {
+fn openPmtiles(copy: []u8) !?*Chart {
+    const reader = pmtiles.Reader.init(gpa, copy) catch |e| {
         gpa.free(copy);
-        return null;
+        return if (e == error.OutOfMemory) error.OutOfMemory else null;
     };
     const src = gpa.create(Chart) catch {
         var r = reader;
         r.deinit();
         gpa.free(copy);
-        return null;
+        return error.OutOfMemory;
     };
     src.* = .{ .backend = .{ .reader = reader }, .data = copy, .cache = std.AutoHashMap(u64, []u8).init(gpa) };
-    attachEmbeddedCoverage(src);
+    errdefer src.deinit();
+    try attachEmbeddedCoverage(src);
     return src;
 }
 
 // A per-cell bake embeds the source cell's M_COVR coverage + compilation scale in
 // the archive's metadata JSON; surface them on the opened chart so coverage() and
 // nativeScale() answer for a baked archive exactly as they did for the live cell.
-// Best-effort: an archive without (or with unparseable) coverage attaches nothing.
-fn attachEmbeddedCoverage(src: *Chart) void {
+// An archive without (or with unparseable) coverage attaches nothing. With too little
+// memory it is an error: a library leaves out a chart that has no coverage.
+fn attachEmbeddedCoverage(src: *Chart) !void {
+    const memory = heap.Watch.start();
+    attachCoverage(src);
+    try memory.check();
+}
+
+fn attachCoverage(src: *Chart) void {
     const rd = &src.backend.reader;
     // Gunzip with gpa and free after decode: the JSON TEXT (bigger than the
     // decoded rings) must not sit in the retained coverage arena as garbage.
@@ -589,7 +606,8 @@ pub fn openPmtilesPath(io: std.Io, path: []const u8) !*Chart {
     };
     src.* = .{ .backend = .{ .reader = reader }, .data_map = map, .cache = std.AutoHashMap(u64, []u8).init(gpa) };
     src.source_path = gpa.dupe(u8, path) catch null;
-    attachEmbeddedCoverage(src);
+    errdefer src.deinit();
+    try attachEmbeddedCoverage(src);
     return src;
 }
 
@@ -603,12 +621,14 @@ fn reportTileLost(z: u8, x: u32, y: u32, err: anyerror) void {
 // Parse (+ apply updates) + portray one chart into a CellBackend. Reads the bytes
 // but does not take ownership. Portrayal failure is non-fatal (classify() fallback).
 fn buildCellBackend(files: source.Files, dir: []const u8) !CellBackend {
+    const memory = heap.Watch.start();
     const loaded = try source.open(gpa, files);
     // Use the parsed cell's compilation scale (S-57 DSPM CSCL, or a native S-101
     // chart's DataCoverage display scale) — `peekScale` reads only the S-57 DSPM and
     // returns 0 for native, which would mis-band a native chart in the live compositor.
     var cb = CellBackend{ .cell = loaded.cell, .report = loaded.report, .cscl = loaded.cell.params.cscl };
-    const pa = gpa.create(std.heap.ArenaAllocator) catch return cb;
+    errdefer freeCellBackend(&cb);
+    const pa = try gpa.create(std.heap.ArenaAllocator);
     pa.* = std.heap.ArenaAllocator.init(gpa);
     cb.portray_arena = pa;
     // Real M_COVR data-coverage polygons for the host to report as chart coverage.
@@ -620,7 +640,7 @@ fn buildCellBackend(files: source.Files, dir: []const u8) !CellBackend {
         cb.portrayal_lights = cp.lights;
         cb.dangers = cp.dangers;
         cb.portrayal_national = nationalPasses(pa.allocator(), cp.national);
-    } else |_| {}
+    } else |e| noteMemory(e);
     // Assemble geometry + its projection + per-feature bboxes ONCE (the baker's
     // per-cell caches) so live per-view rendering reuses them across the view's tiles
     // instead of re-assembling + re-projecting + re-processing every feature per tile.
@@ -636,7 +656,13 @@ fn buildCellBackend(files: source.Files, dir: []const u8) !CellBackend {
         cb.feat_bbox = scene.buildFeatBBox(pa.allocator(), gpa, &cb.cell, g) catch null;
         if (cb.portrayal) |base| cb.line_cuts = scene.shared_edges.build(pa.allocator(), &cb.cell, .{ .base = base, .plain = cb.portrayal_plain, .dangers = cb.dangers, .geo = g, .ranks = point_ranks }) catch null;
     } else |_| {}
+    try memory.check();
     return cb;
+}
+
+/// The rules have an allocator of their own, so their lack of memory comes as an error.
+fn noteMemory(e: anyerror) void {
+    if (e == error.OutOfMemory) heap.fail();
 }
 
 fn freeCellBackend(cb: *CellBackend) void {
@@ -858,8 +884,36 @@ fn bakeCellFilesOpts(cf: *const CellFiles, cell_name: []const u8, rules_dir: ?[]
     // before portraying: without them, complex lines fall back to plain geometry and their S-52
     // linestyle is dropped from the tile. Idempotent; in the parallel batch path bakeChartsParallel
     // has already warmed up before spawning workers, so this is a no-op there (and race-free).
+    const memory = heap.Watch.start();
     warmup();
+    return wholeBake(memory, bakeFilesNow(cf, cell_name, rules_dir, opts, names));
+}
 
+/// The bytes of a picture that began with `memory`, or an error after an allocation
+/// that failed: the picture can lack a danger then.
+fn wholePicture(memory: heap.Watch, picture: anytype) (error{ OutOfMemory, TileGen })![]u8 {
+    memory.check() catch |e| {
+        if (picture) |bytes| gpa.free(bytes) else |_| {}
+        return e;
+    };
+    return picture;
+}
+
+/// The error of a picture that began with `memory` and stops at `e`.
+fn pictureError(memory: heap.Watch, e: anyerror) error{ OutOfMemory, TileGen } {
+    memory.check() catch |none| return none;
+    return if (e == error.OutOfMemory) error.OutOfMemory else error.TileGen;
+}
+
+/// The result of a bake that began with `memory`. After an allocation that failed, it is
+/// that error, and not the archive or the error that came from it.
+fn wholeBake(memory: heap.Watch, baked: anytype) @TypeOf(baked) {
+    errdefer if (baked) |out| (if (out) |bytes| gpa.free(bytes)) else |_| {};
+    try memory.check();
+    return baked;
+}
+
+fn bakeFilesNow(cf: *const CellFiles, cell_name: []const u8, rules_dir: ?[]const u8, opts: BakeOptions, names: ?*auxfiles.Names) !?[]u8 {
     // Capture coverage for the embedded sidecar. The bake below goes on with the
     // same parsed cell (Sidecar.opened). The stem is the
     // ownership tie-break name — matches the coverage loader.
@@ -1554,7 +1608,7 @@ fn viewSymbolStore(a: std.mem.Allocator, palette: render.resolve.PaletteId) !*sp
     for (embedded_assets.areafills, 0..) |e, i| fill_srcs[i] = .{ .id = e.name, .xml = e.bytes };
     const store = try sprite.CatalogStore.init(a, sym_srcs, fill_srcs, css_data);
 
-    registerLinestyles();
+    try registerLinestyles();
     return store;
 }
 
@@ -1586,6 +1640,7 @@ fn buildGlyphAtlas(a: std.mem.Allocator, font: []const u8, cps: []const u21) !re
 }
 
 fn buildGpuAtlases(a: std.mem.Allocator, ratio: f64) !struct { sprites: render.gpu.SpriteAtlas, glyphs: render.gpu.GlyphAtlas, glyphs_bold: render.gpu.GlyphAtlas, glyphs_italic: render.gpu.GlyphAtlas } {
+    const memory = heap.Watch.start();
     var css_data: []const u8 = "";
     for (embedded_assets.css) |e| {
         if (std.mem.eql(u8, e.name, "daySvgStyle")) css_data = e.bytes;
@@ -1616,6 +1671,7 @@ fn buildGpuAtlases(a: std.mem.Allocator, ratio: f64) !struct { sprites: render.g
     const glyphs = try buildGlyphAtlas(a, render.font.notosans, cps);
     const glyphs_bold = try buildGlyphAtlas(a, render.font.notosans_bold, cps);
     const glyphs_italic = try buildGlyphAtlas(a, render.font.notosans_italic, cps);
+    try memory.check(); // a symbol too few would be missing for as long as the process
     return .{ .sprites = sprites, .glyphs = glyphs, .glyphs_bold = glyphs_bold, .glyphs_italic = glyphs_italic };
 }
 
@@ -1700,35 +1756,25 @@ pub fn geomDropAll() void {
 /// by the walk's parts, and freeing them is a use-after-free in assemble
 /// (crashed in memcpy on device).
 pub fn geomDropCold() void {
-    var doomed = std.ArrayList(GeomKey).empty;
-    defer doomed.deinit(gpa);
+    // It runs when there is no memory, so it takes none.
     var it = g_geom.iterator();
-    while (it.next()) |kv| {
-        if (kv.value_ptr.gen < g_geom_floor) doomed.append(gpa, kv.key_ptr.*) catch {};
-    }
-    for (doomed.items) |k| {
-        if (g_geom.fetchRemove(k)) |kv| {
-            g_geom_bytes -= @min(g_geom_bytes, kv.value.bytes);
-            kv.value.scene.deinit();
-        }
-    }
+    while (it.next()) |kv| if (kv.value_ptr.gen < g_geom_floor) {
+        g_geom_bytes -= @min(g_geom_bytes, kv.value_ptr.bytes);
+        kv.value_ptr.scene.deinit();
+        g_geom.removeByPtr(kv.key_ptr);
+    };
 }
 
 /// Drop every cached tile belonging to a handle — called when it closes, so a
 /// later handle reusing the address never reads its geometry.
 pub fn geomDropHandle(handle: usize) void {
-    var doomed = std.ArrayList(GeomKey).empty;
-    defer doomed.deinit(gpa);
+    // A removal moves no other entry, so this needs no memory for a list.
     var it = g_geom.iterator();
-    while (it.next()) |kv| {
-        if (kv.key_ptr.handle == handle) doomed.append(gpa, kv.key_ptr.*) catch {};
-    }
-    for (doomed.items) |k| {
-        if (g_geom.fetchRemove(k)) |kv| {
-            g_geom_bytes -= @min(g_geom_bytes, kv.value.bytes);
-            kv.value.scene.deinit();
-        }
-    }
+    while (it.next()) |kv| if (kv.key_ptr.handle == handle) {
+        g_geom_bytes -= @min(g_geom_bytes, kv.value_ptr.bytes);
+        kv.value_ptr.scene.deinit();
+        g_geom.removeByPtr(kv.key_ptr);
+    };
 }
 
 fn geomGet(key: GeomKey) ?*GpuScene {
@@ -1851,6 +1897,7 @@ fn sharedGpuAtlases(ratio: f64) SharedAtlases {
 /// output). The mariner's live-swappable settings evaluate at render time.
 pub fn renderComposeView(src: *compose_mod.ComposeSource, lon: f64, lat: f64, zoom: f64, w: u32, h: u32, palette: render.resolve.PaletteId, settings: *const render.resolve.Settings, output: render.pixel.Output, cb_table: ?*const render.cb_canvas.CCanvas) ![]u8 {
     try tile.checkView(lon, lat, zoom, w, h);
+    const memory = heap.Watch.start();
     var arena = std.heap.ArenaAllocator.init(gpa);
     defer arena.deinit();
     const a = arena.allocator();
@@ -1879,10 +1926,10 @@ pub fn renderComposeView(src: *compose_mod.ComposeSource, lon: f64, lat: f64, zo
         const bytes = res.tile orelse continue;
         const layers = mlt.decodeFor(a, bytes, surf.wantsFar()) catch continue; // the compositor serves raw MLT
         ps.setOrigin(t.origin_x, t.origin_y);
-        scene.replayTile(a, surf, layers) catch return error.TileGen;
+        scene.replayTile(a, surf, layers) catch |e| return pictureError(memory, e);
     }
-    drawSigns(a, &ps, all, src.viewSigns(a, groundOf(all, lon, lat, w, h, 0, settings), all.z, surf.wantsFar(), false) catch return error.TileGen) catch return error.TileGen;
-    return surf.endScene(gpa) catch error.TileGen;
+    drawSigns(a, &ps, all, src.viewSigns(a, groundOf(all, lon, lat, w, h, 0, settings), all.z, surf.wantsFar(), false) catch |e| return pictureError(memory, e)) catch |e| return pictureError(memory, e);
+    return wholePicture(memory, surf.endScene(gpa) catch error.TileGen);
 }
 
 /// The VIEW-level, GLOBALLY-decluttered TEXT pass over a compositor: gather the
@@ -1902,6 +1949,7 @@ pub fn renderComposeView(src: *compose_mod.ComposeSource, lon: f64, lat: f64, zo
 pub fn renderComposeLabels(src: *compose_mod.ComposeSource, lon: f64, lat: f64, zoom: f64, rotation_rad: f64, w: u32, h: u32, palette: render.resolve.PaletteId, settings: *const render.resolve.Settings, cb: *const render.vector.CSurface) !void {
     try tile.checkView(lon, lat, zoom, w, h);
     if (!std.math.isFinite(rotation_rad)) return error.InvalidView;
+    const memory = heap.Watch.start();
     var arena = std.heap.ArenaAllocator.init(gpa);
     defer arena.deinit();
     const a = arena.allocator();
@@ -1949,9 +1997,10 @@ pub fn renderComposeLabels(src: *compose_mod.ComposeSource, lon: f64, lat: f64, 
     var vt = viewTiles(lon, lat, zoom, w, h);
     try surf.beginScene(vt.z);
     while (vt.next()) |t| {
-        for (tileCandidates(cache, &vs, t.z, t.x, t.y, &ctx)) |c| try vs.pushCandidate(c);
+        for (try tileCandidates(cache, &vs, t.z, t.x, t.y, &ctx)) |c| try vs.pushCandidate(c);
     }
     _ = try surf.endScene(a);
+    try memory.check();
 }
 
 /// The label-candidate memo hung off a compositor, created on first use and
@@ -1976,14 +2025,20 @@ fn freeComposeLabelCache(p: *anyopaque) void {
 /// they outlive this call. An empty result is cached like any other (a tile with no
 /// labels must not be re-portrayed either), and a tile that cannot be stored simply
 /// contributes nothing, mirroring the decoded-tile memo's OOM behaviour.
-fn tileCandidates(cache: *render.labelcache.Cache, vs: *render.vector.VectorSurface, z: u8, x: u32, y: u32, ctx: anytype) []const render.vector.Candidate {
+fn tileCandidates(cache: *render.labelcache.Cache, vs: *render.vector.VectorSurface, z: u8, x: u32, y: u32, ctx: anytype) ![]const render.vector.Candidate {
     if (cache.get(z, x, y)) |hit| return hit;
-    const e = cache.newEntry(gpa) orelse return &.{};
+    const memory = heap.Watch.start();
+    const e = cache.newEntry(gpa) orelse return error.OutOfMemory;
+    errdefer {
+        e.arena.deinit();
+        gpa.destroy(e);
+    }
     var cap = render.vector.Capture{ .a = e.arena.allocator() };
     vs.capture = &cap;
     defer vs.capture = null;
     vs.setTile(z, x, y);
     ctx.portray(z, x, y) catch {};
+    try memory.check(); // the cache would keep the tile without its names
     return cache.store(gpa, z, x, y, e, cap.list.items) orelse &.{};
 }
 
@@ -1992,6 +2047,7 @@ fn tileCandidates(cache: *render.labelcache.Cache, vs: *render.vector.VectorSurf
 pub fn renderComposeSurfaceView(src: *compose_mod.ComposeSource, lon: f64, lat: f64, zoom: f64, rotation_rad: f64, w: u32, h: u32, palette: render.resolve.PaletteId, settings: *const render.resolve.Settings, cb: *const render.vector.CSurface) !void {
     try tile.checkView(lon, lat, zoom, w, h);
     if (!std.math.isFinite(rotation_rad)) return error.InvalidView;
+    const memory = heap.Watch.start();
     var arena = std.heap.ArenaAllocator.init(gpa);
     defer arena.deinit();
     const a = arena.allocator();
@@ -2022,6 +2078,7 @@ pub fn renderComposeSurfaceView(src: *compose_mod.ComposeSource, lon: f64, lat: 
         try scene.replayTile(a, surf, s.layers);
     }
     _ = try surf.endScene(a);
+    try memory.check();
 }
 
 /// The signs that a view of the chart tiles lacks, as one tile. See
@@ -2198,6 +2255,7 @@ fn renderComposeGpuSceneInner(src: *compose_mod.ComposeSource, lon: f64, lat: f6
         };
         runComposeTileWorkers(&ctx, composeWorkerCount(fresh));
     }
+    errdefer for (slots.items) |s| if (s.built) |b| b.deinit();
     for (slots.items) |*s| {
         if (s.hit == null) {
             // A worker that ran out of memory could not reclaim (the cache is
@@ -2209,6 +2267,7 @@ fn renderComposeGpuSceneInner(src: *compose_mod.ComposeSource, lon: f64, lat: f6
                 } else |e2| s.err = @errorName(e2);
             }
             if (s.err) |e| {
+                if (std.mem.eql(u8, e, "OutOfMemory")) return error.OutOfMemory;
                 failed += 1;
                 last_err = e;
                 continue;
@@ -2220,34 +2279,34 @@ fn renderComposeGpuSceneInner(src: *compose_mod.ComposeSource, lon: f64, lat: f6
             };
             if (built.scene.vertices.len == 0 and built.scene.quads.len == 0) {
                 empty += 1;
-                if (ephemeral.append(sa, built)) |_| {
-                    parts.append(sa, built.scene) catch {};
-                    cands.appendSlice(sa, built.candidates) catch {};
-                } else |_| built.deinit();
+                try ephemeral.append(sa, built);
+                s.built = null;
+                try parts.append(sa, built.scene);
+                try cands.appendSlice(sa, built.candidates);
                 continue;
             }
+            s.built = null;
             geomPut(s.key, built);
         }
         if (geomGet(s.key)) |g| {
             if (g.scene.vertices.len == 0 and g.scene.quads.len == 0) empty += 1;
-            parts.append(sa, g.scene) catch {};
-            cands.appendSlice(sa, g.candidates) catch {};
-        } else {
-            failed += 1; // built but could not be cached (geomPut freed it)
-            last_err = "CachePutFailed";
-        }
+            try parts.append(sa, g.scene);
+            try cands.appendSlice(sa, g.candidates);
+        } else return error.OutOfMemory; // geomPut had no room for it, and freed it
     }
     if (failed > 0) note("gpu scene z{d}: {d}/{d} tiles FAILED ({s}) — tile-shaped holes\n", .{ vt.z, failed, total, last_err });
     // Not necessarily wrong (open ocean beyond coverage IS empty), but the
     // first thing to read when tile-shaped holes appear over charted ground.
     if (empty > 0) note("gpu scene z{d}: {d}/{d} tiles empty ({d} fresh)\n", .{ vt.z, empty, total, fresh });
 
+    const memory = heap.Watch.start(); // each tile above has its own
     const signs = try src.viewSigns(sa, groundOf(vt, lon, lat, w, h, 0, settings), vt.z, settings.ignore_scamin, true);
     try signScene(sa, signs, vt.z, palette, settings, pixel_ratio, &parts, &cands);
     turnLabels(cands.items, lon);
-    parts.append(sa, try render.gpu.assembleLabels(sa, sa, cands.items, zoom, lat, settings.ignore_scamin)) catch {};
+    try parts.append(sa, try render.gpu.assembleLabels(sa, sa, cands.items, zoom, lat, settings.ignore_scamin));
 
     out.scene = try render.gpu.assemble(out.arena.allocator(), sa, parts.items);
+    try memory.check();
     return out;
 }
 
@@ -2261,6 +2320,7 @@ pub fn renderComposeTileGpuScene(src: *compose_mod.ComposeSource, z: u8, x: u32,
 /// belongs to the calling thread, so a worker must not geomDropCold to satisfy its
 /// own OOM. It reports the error instead and the serial phase retries with reclaim.
 fn composeTileGpuScene(src: *compose_mod.ComposeSource, z: u8, x: u32, y: u32, palette: render.resolve.PaletteId, settings: *const render.resolve.Settings, pixel_ratio: f64, may_reclaim: bool) !*GpuScene {
+    var memory = heap.Watch.start();
     const out = try gpa.create(GpuScene);
     errdefer gpa.destroy(out);
     out.* = .{ .arena = std.heap.ArenaAllocator.init(gpa), .scene = undefined };
@@ -2288,9 +2348,11 @@ fn composeTileGpuScene(src: *compose_mod.ComposeSource, z: u8, x: u32, y: u32, p
     // A per-tile OutOfMemory reclaims the biggest pool and retries once —
     // without this, coarse tiles vanished one by one on a memory-limited
     // device while every counter upstream read healthy.
+    try memory.check();
     const tile_res = src.tileContent(sa, z, x, y, surf.wantsFar()) catch |err| blk: {
         if (err == error.OutOfMemory and may_reclaim) {
             geomDropCold(); // NOT geomDropAll: the walk's own tiles are still referenced
+            memory = .start();
             break :blk src.tileContent(sa, z, x, y, surf.wantsFar());
         }
         break :blk err;
@@ -2318,6 +2380,7 @@ fn composeTileGpuScene(src: *compose_mod.ComposeSource, z: u8, x: u32, y: u32, p
     }
     out.scene = try gs.build(out.arena.allocator());
     out.candidates = try gs.takeCandidates(out.arena.allocator());
+    try memory.check();
     return out;
 }
 
@@ -2431,6 +2494,7 @@ fn composeReplay(src: *compose_mod.ComposeSource, a: std.mem.Allocator, z: u8, t
 
 /// `Chart.waterAround` over a runtime compositor, across the borders of the charts.
 pub fn composeWaterAround(src: *compose_mod.ComposeSource, lon: f64, lat: f64, zoom: f64, max_px: f64, bearing: f64, out: []f32) !void {
+    const memory = heap.Watch.start();
     try tile.checkView(lon, lat, zoom, 1, 1);
     if (!std.math.isFinite(max_px) or !std.math.isFinite(bearing)) return error.InvalidView;
     var arena = std.heap.ArenaAllocator.init(gpa);
@@ -2441,7 +2505,47 @@ pub fn composeWaterAround(src: *compose_mod.ComposeSource, lon: f64, lat: f64, z
     var ws: render.water.WaterSurface = .{ .scale = .at(zoom, lat), .units_per_px = upp };
     var slots: [4]Chart.QueryTile = undefined;
     composeReplay(src, arena.allocator(), z, Chart.waterTiles(lon, lat, z, upp, &slots), ws.asSurface(), &ws);
+    try memory.check(); // a rock too few is water
     ws.reach(max_px, bearing, out);
+}
+
+fn floorInt(v: f64) i64 {
+    return @intFromFloat(@floor(v));
+}
+
+/// The contour that the charts of a view draw in place of the safety contour `safety`,
+/// because they lack it. The deepest one, or null when they have it or need none.
+pub fn composeDeeperContour(src: *compose_mod.ComposeSource, lon: f64, lat: f64, zoom: f64, w: u32, h: u32, safety: f64) !?f64 {
+    try tile.checkView(lon, lat, zoom, w, h);
+    if (!std.math.isFinite(safety)) return error.InvalidView;
+    var arena = std.heap.ArenaAllocator.init(gpa);
+    defer arena.deinit();
+    const z = @max(@min(tile.viewLevel(zoom), src.loop_max), src.minz);
+    const upp = render.query.unitsPerPx(tile.EXTENT, @floatFromInt(z), zoom);
+    const ext: f64 = @floatFromInt(tile.EXTENT);
+    const half = [2]f64{ @as(f64, @floatFromInt(w)) / 2 * upp, @as(f64, @floatFromInt(h)) / 2 * upp };
+    var cs: render.contour.ContourSurface = .{ .want = @floatCast(safety), .half = half };
+    const n: i64 = @as(i64, 1) << @intCast(z);
+    const at = tile.lonLatToWorld(lon, lat);
+    const mid = [2]f64{ (at[0] - @floor(at[0])) * @as(f64, @floatFromInt(n)), std.math.clamp(at[1], 0, 1) * @as(f64, @floatFromInt(n)) };
+    // One turn of the world at most.
+    const reach = [2]f64{ @min(half[0] / ext, @as(f64, @floatFromInt(n)) / 2), half[1] / ext };
+    var y: i64 = @max(0, floorInt(mid[1] - reach[1]));
+    while (y <= @min(n - 1, floorInt(mid[1] + reach[1]))) : (y += 1) {
+        var x = floorInt(mid[0] - reach[0]);
+        while (x <= floorInt(mid[0] + reach[0])) : (x += 1) {
+            _ = arena.reset(.retain_capacity);
+            const one = [_]Chart.QueryTile{.{
+                .tx = @intCast(@mod(x, n)),
+                .ty = @intCast(y),
+                .qx = (mid[0] - @as(f64, @floatFromInt(x))) * ext,
+                .qy = (mid[1] - @as(f64, @floatFromInt(y))) * ext,
+            }};
+            composeReplay(src, arena.allocator(), z, &one, cs.asSurface(), &cs);
+        }
+    }
+    // A tile has the depth with 32 bits. The chart has it in centimeters.
+    return if (cs.drawn) |d| @round(@as(f64, d) * 100) / 100 else null;
 }
 
 /// The deepest tiles that a way reads. At this zoom one unit is less than 0.2 m.
@@ -2454,6 +2558,7 @@ const WAY_ZOOM = 16;
 /// serves where no finer one is. Where even that has nothing, the find is `no_chart`.
 /// A tile that does not read is an error: with less, the way would look clear.
 pub fn composeWay(src: *compose_mod.ComposeSource, a: std.mem.Allocator, points: []const render.way.Point, vessel: render.way.Vessel) ![]const render.way.Find {
+    const memory = heap.Watch.start();
     var legs = render.way.Legs.init(points) orelse return error.InvalidView;
     if (!std.math.isFinite(vessel.safety_contour)) return error.InvalidView;
     if (vessel.height) |h| if (!std.math.isFinite(h)) return error.InvalidView;
@@ -2492,6 +2597,7 @@ pub fn composeWay(src: *compose_mod.ComposeSource, a: std.mem.Allocator, points:
         try ws.finish();
     }
     std.mem.sort(render.way.Find, finds.items, {}, render.way.before);
+    try memory.check(); // the way can look clear without a danger
     return finds.items;
 }
 
@@ -2511,6 +2617,7 @@ fn turnLabels(cands: []render.gpu.LabelCandidate, lon: f64) void {
 /// (lon,lat) at the view zoom through a QuerySurface and report each feature the
 /// point falls in via `cb`.
 pub fn composeQueryPoint(src: *compose_mod.ComposeSource, lon: f64, lat: f64, zoom: f64, settings: ?*const render.resolve.Settings, cb: *const render.query.QueryCb) !void {
+    const memory = heap.Watch.start();
     try tile.checkView(lon, lat, zoom, 1, 1);
     var arena = std.heap.ArenaAllocator.init(gpa);
     defer arena.deinit();
@@ -2547,6 +2654,7 @@ pub fn composeQueryPoint(src: *compose_mod.ComposeSource, lon: f64, lat: f64, zo
     var slots: [4]Chart.QueryTile = undefined;
     composeReplay(src, a, z, Chart.pickQueryTiles(@floatFromInt(local.x), @floatFromInt(local.y), tx, ty, z, Chart.pickReach(upp * @max(1, qs.size())), &slots), surf, &qs);
     _ = surf.endScene(a) catch {};
+    try memory.check();
 }
 
 /// The metadata JSON blob of a PMTiles archive (decompressed), duped into `a`, or null
@@ -2574,32 +2682,34 @@ pub fn decodedCoverageFromArchive(a: std.mem.Allocator, archive: []const u8) !?s
 /// it too, and a second thread waits for it, so a host calls this only to have the
 /// wait at its start.
 pub fn warmup() void {
-    catalogue.warmUp();
-    registerLinestyles();
+    catalogue.warmUp() catch heap.fail();
+    registerLinestyles() catch heap.fail();
 }
 
 /// Register the complex line styles and the patterns of the embedded catalogue.
 /// The second call and each later one change nothing.
-pub fn registerLinestyles() void {
+pub fn registerLinestyles() error{OutOfMemory}!void {
     var ls_srcs = std.ArrayList(style.LineStyleSrc).empty;
     defer ls_srcs.deinit(gpa);
-    for (embedded_assets.linestyles) |e| ls_srcs.append(gpa, .{ .id = e.name, .xml = e.bytes }) catch {};
-    scene.linestyle.registerLinestylesXml(gpa, ls_srcs.items);
-    registerPatterns();
+    for (embedded_assets.linestyles) |e| try ls_srcs.append(gpa, .{ .id = e.name, .xml = e.bytes });
+    try scene.linestyle.registerLinestylesXml(gpa, ls_srcs.items);
+    try registerPatterns();
 }
 
 var patterns_once: s101.Once = .{};
 
 /// The grid of each pattern and the drawing of its sign, in px.
-fn registerPatterns() void {
+fn registerPatterns() error{OutOfMemory}!void {
     if (!patterns_once.begin()) return;
-    defer patterns_once.end(scene.areasigns.count() > 0);
+    var ok = false;
+    defer patterns_once.end(ok);
     for (embedded_assets.areafills) |fill| {
         const symbol = scene.areasigns.symbolOf(fill.bytes) orelse continue;
         for (embedded_assets.symbols) |s| {
-            if (std.mem.eql(u8, s.name, symbol)) scene.areasigns.registerXml(gpa, fill.name, fill.bytes, s.bytes);
+            if (std.mem.eql(u8, s.name, symbol)) try scene.areasigns.registerXml(gpa, fill.name, fill.bytes, s.bytes);
         }
     }
+    ok = scene.areasigns.count() > 0;
 }
 
 // Parallel open worker: peek each cell's band + bbox and copy its bytes.
@@ -2792,7 +2902,7 @@ pub const Chart = struct {
     pub fn openBytes(bytes: []const u8, fmt: Format, rules_dir: ?[]const u8) !*Chart {
         if (fmt == .pmtiles or (fmt == .auto and std.mem.startsWith(u8, bytes, "PMTiles"))) {
             const copy = try gpa.dupe(u8, bytes);
-            return openPmtiles(copy) orelse notArchive(bytes); // it freed `copy`
+            return try openPmtiles(copy) orelse notArchive(bytes); // it freed `copy`
         }
         return openFiles(.{ .base = bytes }, rules_dir);
     }
@@ -3063,6 +3173,7 @@ pub const Chart = struct {
     /// handle either evicts them (never within one render; see view_tiles_max) or
     /// closes.
     fn viewTileLayers(self: *Chart, rd: *pmtiles.Reader, z: u8, x: u32, y: u32, far: bool) ?[]tiles_mvt.DecodedLayer {
+        const memory = heap.Watch.start();
         const key = viewTileKey(z, x, y, far);
         self.view_gen += 1;
         if (self.view_tiles.getPtr(key)) |ep| {
@@ -3076,6 +3187,7 @@ pub const Chart = struct {
         const ok = blk: {
             const bytes = (rd.getTile(ea, z, x, y) catch break :blk false) orelse break :blk false;
             e.layers = (if (is_mlt) mlt.decodeFor(ea, bytes, far) else tiles_mvt.decode(ea, bytes)) catch break :blk false;
+            memory.check() catch break :blk false; // the next view reads the tile again
             break :blk true;
         };
         if (!ok) {
@@ -3400,6 +3512,7 @@ pub const Chart = struct {
     /// lines, and the text keep their size.
     pub fn renderView(self: *Chart, lon: f64, lat: f64, zoom: f64, w: u32, h: u32, palette: render.resolve.PaletteId, settings: *const render.resolve.Settings, output: render.pixel.Output, cb_table: ?*const render.cb_canvas.CCanvas) ![]u8 {
         try tile.checkView(lon, lat, zoom, w, h);
+        const memory = heap.Watch.start();
         var arena = std.heap.ArenaAllocator.init(gpa);
         defer arena.deinit();
         const a = arena.allocator();
@@ -3432,15 +3545,15 @@ pub const Chart = struct {
                 while (vt.next()) |t| {
                     const layers = self.viewTileLayers(rd, t.z, t.x, t.y, surf.wantsFar()) orelse continue;
                     ps.setOrigin(t.origin_x, t.origin_y);
-                    scene.replayTile(a, surf, layers) catch return error.TileGen;
+                    scene.replayTile(a, surf, layers) catch |e| return pictureError(memory, e);
                 }
-                const signs = self.viewSigns(a, rd, groundOf(all, lon, lat, w, h, 0, settings), all.z, surf.wantsFar(), false) catch return error.TileGen;
-                drawSigns(a, &ps, all, signs) catch return error.TileGen;
-                return surf.endScene(gpa) catch error.TileGen;
+                const signs = self.viewSigns(a, rd, groundOf(all, lon, lat, w, h, 0, settings), all.z, surf.wantsFar(), false) catch |e| return pictureError(memory, e);
+                drawSigns(a, &ps, all, signs) catch |e| return pictureError(memory, e);
+                return wholePicture(memory, surf.endScene(gpa) catch error.TileGen);
             },
             .cell => |*cb| {
                 const one = [_]scene.CellRef{cellRef(cb)};
-                return scene.generateView(&ps, a, gpa, &one, lon, lat, zoom, self.pick_attrs) catch error.TileGen;
+                return wholePicture(memory, scene.generateView(&ps, a, gpa, &one, lon, lat, zoom, self.pick_attrs) catch error.TileGen);
             },
             // Baked tiles only: a multi-cell live view render would re-implement
             // the baker's composition — bake, then render the archive.
@@ -3455,6 +3568,7 @@ pub const Chart = struct {
     pub fn renderSurfaceView(self: *Chart, lon: f64, lat: f64, zoom: f64, rotation_rad: f64, w: u32, h: u32, palette: render.resolve.PaletteId, settings: *const render.resolve.Settings, cb: *const render.vector.CSurface) !void {
         try tile.checkView(lon, lat, zoom, w, h);
         if (!std.math.isFinite(rotation_rad)) return error.InvalidView;
+        const memory = heap.Watch.start();
         var arena = std.heap.ArenaAllocator.init(gpa);
         defer arena.deinit();
         const a = arena.allocator();
@@ -3494,6 +3608,7 @@ pub const Chart = struct {
             .cells => return error.Unsupported,
         }
         _ = try surf.endScene(a);
+        try memory.check();
     }
 
     /// renderSurfaceView's DRAW-READY twin: instead of calling back per draw, it
@@ -3521,6 +3636,7 @@ pub const Chart = struct {
         try tile.checkView(lon, lat, zoom, w, h);
         if (!std.math.isFinite(pixel_ratio) or pixel_ratio <= 0 or pixel_ratio > 16) return error.InvalidView;
         geomInvalidate(settings);
+        const memory = heap.Watch.start();
         const out = try gpa.create(GpuScene);
         errdefer gpa.destroy(out);
         out.* = .{ .arena = std.heap.ArenaAllocator.init(gpa), .scene = undefined };
@@ -3543,6 +3659,7 @@ pub const Chart = struct {
             const key = GeomKey{ .handle = @intFromPtr(self), .z = t.z, .x = t.x, .y = t.y };
             if (geomGet(key) == null) {
                 const built = self.renderTileGpuScene(t.z, t.x, t.y, palette, settings, pixel_ratio) catch |err| {
+                    if (err == error.OutOfMemory) return err;
                     failed += 1;
                     last_err = @errorName(err);
                     continue;
@@ -3550,9 +3667,9 @@ pub const Chart = struct {
                 geomPut(key, built);
             }
             if (geomGet(key)) |g| {
-                parts.append(sa, g.scene) catch {};
-                cands.appendSlice(sa, g.candidates) catch {};
-            }
+                try parts.append(sa, g.scene);
+                try cands.appendSlice(sa, g.candidates);
+            } else return error.OutOfMemory; // geomPut had no room for it, and freed it
         }
         if (failed > 0) note("gpu scene z{d}: {d}/{d} tiles FAILED ({s}) — tile-shaped holes\n", .{ vt.z, failed, total, last_err });
 
@@ -3564,9 +3681,10 @@ pub const Chart = struct {
             try signScene(sa, signs, vt.z, palette, settings, pixel_ratio, &parts, &cands);
         }
         turnLabels(cands.items, lon);
-        parts.append(sa, try render.gpu.assembleLabels(sa, sa, cands.items, zoom, lat, settings.ignore_scamin)) catch {};
+        try parts.append(sa, try render.gpu.assembleLabels(sa, sa, cands.items, zoom, lat, settings.ignore_scamin));
 
         out.scene = try render.gpu.assemble(out.arena.allocator(), sa, parts.items);
+        try memory.check();
         return out;
     }
 
@@ -3578,6 +3696,7 @@ pub const Chart = struct {
     /// label may repeat across a seam — a host wanting cross-tile text runs the
     /// view-level label pass on top. Result owns its arena (GpuScene.deinit).
     pub fn renderTileGpuScene(self: *Chart, z: u8, x: u32, y: u32, palette: render.resolve.PaletteId, settings: *const render.resolve.Settings, pixel_ratio: f64) !*GpuScene {
+        const memory = heap.Watch.start();
         const out = try gpa.create(GpuScene);
         errdefer gpa.destroy(out);
         out.* = .{ .arena = std.heap.ArenaAllocator.init(gpa), .scene = undefined };
@@ -3613,6 +3732,7 @@ pub const Chart = struct {
         }
         out.scene = try gs.build(out.arena.allocator());
         out.candidates = try gs.takeCandidates(out.arena.allocator());
+        try memory.check();
         return out;
     }
 
@@ -3633,6 +3753,7 @@ pub const Chart = struct {
     pub fn renderSurfaceLabels(self: *Chart, lon: f64, lat: f64, zoom: f64, rotation_rad: f64, w: u32, h: u32, palette: render.resolve.PaletteId, settings: *const render.resolve.Settings, cb: *const render.vector.CSurface) !void {
         try tile.checkView(lon, lat, zoom, w, h);
         if (!std.math.isFinite(rotation_rad)) return error.InvalidView;
+        const memory = heap.Watch.start();
         var arena = std.heap.ArenaAllocator.init(gpa);
         defer arena.deinit();
         const a = arena.allocator();
@@ -3667,7 +3788,7 @@ pub const Chart = struct {
                 };
                 const ctx = Portray{ .self = self, .rd = rd, .a = a, .surf = surf };
                 while (vt.next()) |t| {
-                    for (tileCandidates(&self.label_cache, &vs, t.z, t.x, t.y, &ctx)) |c| try vs.pushCandidate(c);
+                    for (try tileCandidates(&self.label_cache, &vs, t.z, t.x, t.y, &ctx)) |c| try vs.pushCandidate(c);
                 }
             },
             .cell => |*cb2| {
@@ -3682,12 +3803,13 @@ pub const Chart = struct {
                 };
                 const ctx = Portray{ .one = .{cellRef(cb2)}, .a = a, .surf = surf, .pick_attrs = self.pick_attrs };
                 while (vt.next()) |t| {
-                    for (tileCandidates(&self.label_cache, &vs, t.z, t.x, t.y, &ctx)) |c| try vs.pushCandidate(c);
+                    for (try tileCandidates(&self.label_cache, &vs, t.z, t.x, t.y, &ctx)) |c| try vs.pushCandidate(c);
                 }
             },
             .cells => return error.Unsupported,
         }
         _ = try surf.endScene(a);
+        try memory.check();
     }
 
     /// Portray a SINGLE tile (z, x, y) to a CSurface — the per-tile twin of
@@ -3698,6 +3820,7 @@ pub const Chart = struct {
     /// tile), so a host that wants cross-tile label suppression must still do a
     /// separate view-level text pass. `view_zoom` is the tile's own zoom.
     pub fn renderSurfaceTile(self: *Chart, z: u8, x: u32, y: u32, palette: render.resolve.PaletteId, settings: *const render.resolve.Settings, cb: *const render.vector.CSurface) !void {
+        const memory = heap.Watch.start();
         var arena = std.heap.ArenaAllocator.init(gpa);
         defer arena.deinit();
         const a = arena.allocator();
@@ -3738,6 +3861,7 @@ pub const Chart = struct {
             .cells => return error.Unsupported,
         }
         _ = try surf.endScene(a);
+        try memory.check();
     }
 
     /// The tiles a pick must replay: the one under the point, and every
@@ -3994,7 +4118,10 @@ pub const Chart = struct {
     /// radius, the view zoom, and the symbols of `qs`. The caller sets the
     /// callback.
     fn replayPick(self: *Chart, a: std.mem.Allocator, lon: f64, lat: f64, zoom: f64, opts: QueryOptions, qs: *render.query.QuerySurface) !void {
+        const memory = heap.Watch.start();
         const t = @import("tiles").tile;
+        // The tiles end here. Closer to the pole, the last row would answer for another place.
+        if (@abs(lat) > 85.05112878) return;
         // Query the tile at the VIEW zoom, not the finest: its features are already
         // SCAMIN-bucketed to what's displayed, the tile exists (it's what's drawn),
         // and the pick radius (tile units) maps to a constant on-screen distance.
@@ -4021,6 +4148,7 @@ pub const Chart = struct {
         var slots: [4]QueryTile = undefined;
         self.replayTiles(a, z, pickQueryTiles(@floatFromInt(local.x), @floatFromInt(local.y), tx, ty, z, pickReach(upp * @max(1, qs.size())), &slots), opts, surf, qs);
         _ = surf.endScene(a) catch {};
+        try memory.check();
     }
 
     /// Replays tiles through `surf`. `q` is its state, with the point in the units
@@ -4069,6 +4197,7 @@ pub const Chart = struct {
     /// depth areas and the dredged areas, less the land. 0 is a point on land.
     /// `max_px` is at most `render.water.MAX_PX`.
     pub fn waterAround(self: *Chart, lon: f64, lat: f64, zoom: f64, max_px: f64, bearing: f64, out: []f32) !void {
+        const memory = heap.Watch.start();
         try tile.checkView(lon, lat, zoom, 1, 1);
         var arena = std.heap.ArenaAllocator.init(gpa);
         defer arena.deinit();
@@ -4080,6 +4209,7 @@ pub const Chart = struct {
         var ws: render.water.WaterSurface = .{ .scale = .at(zoom, lat), .units_per_px = upp };
         var slots: [4]QueryTile = undefined;
         self.replayTiles(arena.allocator(), z, waterTiles(lon, lat, z, upp, &slots), .{}, ws.asSurface(), &ws);
+        try memory.check(); // a rock too few is water
         ws.reach(max_px, bearing, out);
     }
 
@@ -4089,6 +4219,7 @@ pub const Chart = struct {
     /// row (gpa-owned; free with freeBytes). Same backends as renderView.
     pub fn renderAscii(self: *Chart, lon: f64, lat: f64, zoom: f64, cols: u32, rows: u32, palette: render.resolve.PaletteId, settings: *const render.resolve.Settings, ansi: bool) ![]u8 {
         try tile.checkView(lon, lat, zoom, cols, rows);
+        const memory = heap.Watch.start();
         var arena = std.heap.ArenaAllocator.init(gpa);
         defer arena.deinit();
         const a = arena.allocator();
@@ -4117,13 +4248,13 @@ pub const Chart = struct {
                     else
                         @import("tiles").mvt.decode(a, bytes) catch continue;
                     as.setOrigin(t.origin_x, t.origin_y);
-                    scene.replayTile(a, surf, layers) catch return error.TileGen;
+                    scene.replayTile(a, surf, layers) catch |e| return pictureError(memory, e);
                 }
-                return surf.endScene(gpa) catch error.TileGen;
+                return wholePicture(memory, surf.endScene(gpa) catch error.TileGen);
             },
             .cell => |*cb| {
                 const one = [_]scene.CellRef{cellRef(cb)};
-                return scene.generateView(&as, a, gpa, &one, lon, lat, zoom, self.pick_attrs) catch error.TileGen;
+                return wholePicture(memory, scene.generateView(&as, a, gpa, &one, lon, lat, zoom, self.pick_attrs) catch error.TileGen);
             },
             // Baked tiles only: a multi-cell live view render would re-implement
             // the baker's composition — bake, then render the archive.
@@ -4371,6 +4502,7 @@ pub fn renderFeature(
     bg: []const u8,
     output: render.pixel.Output,
 ) ![]u8 {
+    const memory = heap.Watch.start();
     var arena = std.heap.ArenaAllocator.init(gpa);
     defer arena.deinit();
     const a = arena.allocator();
@@ -4393,7 +4525,7 @@ pub fn renderFeature(
     defer store.deinit();
 
     // Complex-linestyle table (idempotent), same as renderView.
-    registerLinestyles();
+    try registerLinestyles();
 
     // Always show the previewed feature regardless of its SCAMIN at the framing zoom.
     var s = settings.*;
@@ -4406,7 +4538,7 @@ pub fn renderFeature(
     ps.bg_token = bg;
 
     const one = [_]scene.CellRef{.{ .cell = cell, .portrayal = portrayal, .only_fi = fi }};
-    return scene.generateView(&ps, a, gpa, &one, lon, lat, zoom, false) catch error.TileGen;
+    return wholePicture(memory, scene.generateView(&ps, a, gpa, &one, lon, lat, zoom, false) catch error.TileGen);
 }
 
 /// A feature to HIGHLIGHT over a `renderCellView` — the `explore --tui` live cell
@@ -4445,6 +4577,7 @@ pub fn renderCellView(
     output: render.pixel.Output,
     highlight: ?Highlight,
 ) ![]u8 {
+    const memory = heap.Watch.start();
     var arena = std.heap.ArenaAllocator.init(gpa);
     defer arena.deinit();
     const a = arena.allocator();
@@ -4467,7 +4600,7 @@ pub fn renderCellView(
     defer store.deinit();
 
     // Complex-linestyle table (idempotent), same as renderView / renderFeature.
-    registerLinestyles();
+    try registerLinestyles();
 
     const pt: f32 = @floatCast(tile.viewTilePx(zoom));
     var ps = render.pixel.PixelSurface.initView(a, colors, palette, settings, zoom, lat, w, h, pt, tile.EXTENT);
@@ -4502,7 +4635,7 @@ pub fn renderCellView(
 
     const line_cuts: ?scene.shared_edges.Cuts = if (portrayal) |base| scene.shared_edges.build(a, cell, .{ .base = base }) catch null else null;
     const one = [_]scene.CellRef{.{ .cell = cell, .portrayal = portrayal, .line_cuts = if (line_cuts) |*lc| lc else null }};
-    return scene.generateView(&ps, a, gpa, &one, lon, lat, zoom, false) catch error.TileGen;
+    return wholePicture(memory, scene.generateView(&ps, a, gpa, &one, lon, lat, zoom, false) catch error.TileGen);
 }
 
 fn appendJsonStr(a: std.mem.Allocator, out: *std.ArrayList(u8), s: []const u8) !void {
@@ -4895,7 +5028,7 @@ const BakeWork = struct {
                 portrayal_lights = cp.lights;
                 dangers = cp.dangers;
                 portrayal_national = nationalPasses(p.allocator(), cp.national);
-            } else |_| {}
+            } else |e| noteMemory(e);
             // Build the geometry cache for EVERY cell, unconditionally.
             // `build_geo` (cacheGeoForBand) gated it to the finer bands, but coarse cells are
             // exactly the ones that hurt without it: the geo cache both cheapens per-tile
@@ -4973,7 +5106,8 @@ pub fn bakeArchive(
     user: ?*anyopaque,
     coverage_json: ?[]const u8,
 ) !?[]u8 {
-    return bakeArchiveOpts(cells_in, rules_dir, minzoom, maxzoom, fmt, pick_attrs, false, progress, user, .{ .coverage = coverage_json });
+    const memory = heap.Watch.start();
+    return wholeBake(memory, bakeArchiveOpts(cells_in, rules_dir, minzoom, maxzoom, fmt, pick_attrs, false, progress, user, .{ .coverage = coverage_json }));
 }
 
 /// What the bake of one chart writes about it in the metadata of the archive.
@@ -5023,7 +5157,7 @@ fn bakeArchiveOpts(
         band_idx[@backingInt(band)].append(gpa, i) catch return error.BakeFailed;
     }
 
-    catalogue.warmUp();
+    try catalogue.warmUp();
     portray.setQuiet(true);
     // Stream tiles into a StreamWriter (gzip+dedup, no raw-tile retention); the C
     // ABI returns bytes, so serialize the whole archive at the end.
@@ -5127,20 +5261,35 @@ fn bakeArchiveOpts(
             for (sources.items) |s| gpa.free(s.updates);
             sources.deinit(gpa);
         }
-        sources.ensureTotalCapacity(gpa, idxs.len) catch continue;
+        try sources.ensureTotalCapacity(gpa, idxs.len);
         for (idxs) |i| {
             const in = cells_in[i];
-            const ups = gpa.dupe([]const u8, in.updates) catch &.{};
+            const ups = try gpa.dupe([]const u8, in.updates);
             sources.appendAssumeCapacity(.{ .base = in.base, .updates = ups, .name = in.name, .opened = side.opened });
         }
 
-        const outs = gpa.alloc(?bake_enc.Backend, sources.items.len) catch continue;
+        const outs = try gpa.alloc(?bake_enc.Backend, sources.items.len);
         defer gpa.free(outs);
         @memset(outs, null);
-        const pas = gpa.alloc(?*std.heap.ArenaAllocator, sources.items.len) catch continue;
+        const pas = try gpa.alloc(?*std.heap.ArenaAllocator, sources.items.len);
         defer gpa.free(pas);
         @memset(pas, null);
         var bw = BakeWork{ .sources = sources.items, .outs = outs, .arenas = pas, .rules_dir = dir, .build_geo = bake_enc.cacheGeoForBand(band), .minzoom = minzoom, .maxzoom = maxzoom };
+        var backs = std.ArrayList(bake_enc.Backend).empty;
+        var band_arenas = std.ArrayList(?*std.heap.ArenaAllocator).empty;
+        // The charts of this band are free after an error too, until they are the carry
+        // of the next one.
+        defer {
+            for (backs.items) |*be| be.cell.deinit();
+            for (band_arenas.items) |pa| if (pa) |p| {
+                p.deinit();
+                gpa.destroy(p);
+            };
+            backs.deinit(gpa);
+            band_arenas.deinit(gpa);
+        }
+        try backs.ensureTotalCapacity(gpa, outs.len);
+        try band_arenas.ensureTotalCapacity(gpa, outs.len);
         bake_enc.parallelFor(gpa, sources.items.len, &bw, BakeWork.run);
         // Count the cells that produced a backend. `idxs.len` counted the ones
         // attempted, so progress reached the total whether they loaded or not.
@@ -5156,10 +5305,6 @@ fn bakeArchiveOpts(
         }
         if (progress) |cb| if (has_work) cb(user, 0, loaded, cells_in.len, band_ord - 1, band_count, @tagName(band).ptr);
 
-        var backs = std.ArrayList(bake_enc.Backend).empty;
-        var band_arenas = std.ArrayList(?*std.heap.ArenaAllocator).empty;
-        backs.ensureTotalCapacity(gpa, outs.len) catch {};
-        band_arenas.ensureTotalCapacity(gpa, outs.len) catch {};
         for (outs, pas) |o, pa| if (o) |be| {
             backs.appendAssumeCapacity(be);
             band_arenas.appendAssumeCapacity(pa);
@@ -5208,13 +5353,10 @@ fn bakeArchiveOpts(
             // Own cells first, then the finer band's carry (bakeBand own_len split).
             var all = std.ArrayList(bake_enc.Backend).empty;
             defer all.deinit(gpa);
-            all.appendSlice(gpa, backs.items) catch {};
-            all.appendSlice(gpa, carry_backs.items) catch {};
-            baker.bakeBand(band, all.items, backs.items.len, floor, null, progress, user) catch |err| {
-                // The bake keeps going, as it does for a lost chart. This line
-                // is the report: a band absent from the archive reads as empty.
-                note("BAND LOST {s}: bake FAILED ({s})\n", .{ @tagName(band), @errorName(err) });
-            };
+            try all.appendSlice(gpa, backs.items);
+            try all.appendSlice(gpa, carry_backs.items);
+            // A band that failed ends the bake: its zooms would read as empty water.
+            try baker.bakeBand(band, all.items, backs.items.len, floor, null, progress, user);
         }
         // Fill-down: this band fills its below-window zooms where it is the
         // coarsest band covering the ground (no strictly-coarser band's footprint
@@ -5233,9 +5375,7 @@ fn bakeArchiveOpts(
             for (backs.items) |be| {
                 if (!bake_enc.coveredByCoarser(be.bounds, coarser.items)) fd.append(gpa, be) catch {};
             }
-            if (fd.items.len > 0) baker.bakeFillDown(band, fd.items, coarser.items, progress, user) catch |err| {
-                note("BAND LOST {s}: fill-down FAILED ({s})\n", .{ @tagName(band), @errorName(err) });
-            };
+            if (fd.items.len > 0) try baker.bakeFillDown(band, fd.items, coarser.items, progress, user);
         }
         // The carry block's ride ends here; the own block becomes the NEXT pass's
         // carry (deferred) or is freed with it.
@@ -5247,26 +5387,13 @@ fn bakeArchiveOpts(
         carry_backs.clearRetainingCapacity();
         carry_arenas.clearRetainingCapacity();
         if (deferred) {
-            carry_backs.appendSlice(gpa, backs.items) catch {
-                for (backs.items) |*be| be.cell.deinit();
-                backs.clearRetainingCapacity();
-            };
-            carry_arenas.appendSlice(gpa, band_arenas.items) catch {
-                for (band_arenas.items) |pa| if (pa) |p| {
-                    p.deinit();
-                    gpa.destroy(p);
-                };
-                band_arenas.clearRetainingCapacity();
-            };
-        } else {
-            for (backs.items) |*be| be.cell.deinit();
-            for (band_arenas.items) |pa| if (pa) |p| {
-                p.deinit();
-                gpa.destroy(p);
-            };
+            try carry_backs.ensureUnusedCapacity(gpa, backs.items.len);
+            try carry_arenas.ensureUnusedCapacity(gpa, band_arenas.items.len);
+            carry_backs.appendSliceAssumeCapacity(backs.items);
+            carry_arenas.appendSliceAssumeCapacity(band_arenas.items);
+            backs.clearRetainingCapacity();
+            band_arenas.clearRetainingCapacity();
         }
-        backs.deinit(gpa);
-        band_arenas.deinit(gpa);
     }
 
     if (sw.num_addressed == 0 and !side.cancelled) return null;
@@ -5542,6 +5669,103 @@ fn fileBytes(io: std.Io, path: []const u8) u64 {
     defer f.close(io);
     const st = f.stat(io) catch return 0;
     return st.size;
+}
+
+test "a bake with too little memory is an error, and never a chart with a hole" {
+    const testchart = @import("s101").testchart;
+    const a = std.testing.allocator;
+    const base = try testchart.s57Base(a, .{ .stem = "TS5MEMRY" }, true);
+    defer a.free(base);
+    // The update adds a danger. It is lost first when nobody looks at an error.
+    const update = try testchart.s57Update(a, .{ .stem = "TS5MEMRY", .update = 1 }, .adds);
+    defer a.free(update);
+    const files: CellFiles = .{ .name = "TS5MEMRY.000", .base = base, .updates = &.{.{ .name = "TS5MEMRY.001", .bytes = update, .number = 1 }} };
+
+    const whole = (try bakeCellFiles(&files, files.name, null)).?;
+    defer freeBytes(whole);
+    const T = heap.Test;
+    defer T.fails.store(std.math.maxInt(usize), .monotonic);
+    var lacks: usize = 0;
+    var n: usize = 0;
+    while (true) : (n += 1) {
+        const live = T.live.load(.monotonic);
+        const start = T.count.load(.monotonic);
+        T.fails.store(start + n, .monotonic);
+        const out = bakeCellFiles(&files, files.name, null) catch |e| {
+            try std.testing.expectEqual(error.OutOfMemory, e);
+            try std.testing.expectEqual(live, T.live.load(.monotonic));
+            lacks += 1;
+            continue;
+        };
+        defer freeBytes(out.?);
+        // Only the run with no failure gives a chart.
+        try std.testing.expectEqualSlices(u8, whole, out.?);
+        if (T.count.load(.monotonic) <= start + n) break;
+    }
+    try std.testing.expect(lacks > 100);
+}
+
+test "a view with too little memory is an error, and the next one is whole" {
+    const testchart = @import("s101").testchart;
+    const a = std.testing.allocator;
+    const base = try testchart.s57Base(a, .{ .stem = "TS5VIEWS" }, true);
+    defer a.free(base);
+    const files: CellFiles = .{ .name = "TS5VIEWS.000", .base = base, .updates = &.{} };
+    const bytes = (try bakeCellFiles(&files, files.name, null)).?;
+    defer freeBytes(bytes);
+
+    const View = struct {
+        seen: usize = 0,
+
+        fn feature(ctx: ?*anyopaque, _: [*]const u8, _: usize, _: [*]const u8, _: usize, _: [*]const u8, _: usize) callconv(.c) void {
+            const self: *@This() = @ptrCast(@alignCast(ctx.?));
+            self.seen += 1;
+        }
+
+        /// The picture and the objects in its middle, of a chart that is new each time.
+        fn of(archive: []const u8) !struct { []u8, usize } {
+            const src = try Chart.openBytes(archive, .pmtiles, null);
+            defer src.deinit();
+            const cov = src.decodedCoverage() orelse return error.NoCoverage;
+            const b = cov.bbox;
+            const lon = @as(f64, @floatFromInt(b[0] + b[2])) / 2e7;
+            const lat = @as(f64, @floatFromInt(b[1] + b[3])) / 2e7;
+            var self: @This() = .{};
+            const cb: render.query.QueryCb = .{ .ctx = &self, .feature = feature };
+            try src.queryPoint(lon, lat, 14, null, &cb);
+            var charts = [_]compose_mod.ChartArchive{.{ .reader = src.pmtilesReader().?, .cov = cov }};
+            const lib = (try compose_mod.ComposeSource.open(gpa, &charts, null)).?;
+            defer lib.deinit();
+            try composeQueryPoint(lib, lon, lat, 14, null, &cb);
+            const settings: render.resolve.Settings = .{};
+            return .{ try renderComposeView(lib, lon, lat, 14, 120, 90, .day, &settings, .png, null), self.seen };
+        }
+    };
+    const good = try View.of(bytes);
+    defer freeBytes(good[0]);
+    try std.testing.expect(good[1] > 1);
+
+    const T = heap.Test;
+    defer T.fails.store(std.math.maxInt(usize), .monotonic);
+    var lacks: usize = 0;
+    var n: usize = 0;
+    while (true) : (n += 1) {
+        const live = T.live.load(.monotonic);
+        const start = T.count.load(.monotonic);
+        T.fails.store(start + n, .monotonic);
+        const got = View.of(bytes) catch |e| {
+            try std.testing.expectEqual(error.OutOfMemory, e);
+            try std.testing.expectEqual(live, T.live.load(.monotonic));
+            lacks += 1;
+            continue;
+        };
+        defer freeBytes(got[0]);
+        // Some steps find another way, and their answer is the same.
+        try std.testing.expectEqualSlices(u8, good[0], got[0]);
+        try std.testing.expectEqual(good[1], got[1]);
+        if (T.count.load(.monotonic) <= start + n) break;
+    }
+    try std.testing.expect(lacks > 30);
 }
 
 test "the shortlist opens what could be a chart and skips the rest" {

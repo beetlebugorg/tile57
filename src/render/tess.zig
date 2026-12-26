@@ -16,6 +16,14 @@
 const std = @import("std");
 const c = @import("tess_c");
 
+// tess.c: libtess2 with an end to a lack of memory.
+const Tess = opaque {};
+extern fn tg_tess_new() ?*Tess;
+extern fn tg_tess_free(t: *Tess) void;
+extern fn tg_tess_ring(t: *Tess, points: [*]const f32, n: c_int) c_int;
+extern fn tg_tess_run(t: *Tess, rule: c_int) c_int;
+extern fn tg_tess_of(t: *Tess) *c.TESStesselator;
+
 pub const Rule = enum {
     /// Area fills: a point is inside when the winding number is non-zero.
     nonzero,
@@ -47,18 +55,18 @@ pub const Triangles = struct {
 /// internal pools that amortise across runs — so a surface should own one for
 /// the whole scene.
 pub const Tessellator = struct {
-    handle: ?*c.TESStesselator,
+    handle: ?*Tess,
     /// Scratch for the caller's flattened contour points, reused across runs so a
     /// scene does not allocate per feature.
     scratch: std.ArrayList(f32) = .empty,
     gpa: std.mem.Allocator,
 
     pub fn init(gpa: std.mem.Allocator) !Tessellator {
-        return .{ .handle = c.tessNewTess(null) orelse return error.OutOfMemory, .gpa = gpa };
+        return .{ .handle = tg_tess_new() orelse return error.OutOfMemory, .gpa = gpa };
     }
 
     pub fn deinit(self: *Tessellator) void {
-        if (self.handle) |h| c.tessDeleteTess(h);
+        if (self.handle) |h| tg_tess_free(h);
         self.handle = null;
         self.scratch.deinit(self.gpa);
     }
@@ -68,7 +76,7 @@ pub const Tessellator = struct {
     /// than 3 points, or an area that collapses — which is not an error: the
     /// engine emits such rings after clipping and they simply draw nothing.
     pub fn run(self: *Tessellator, contours: []const []const [2]f32, rule: Rule) !?Triangles {
-        const h = self.handle orelse return error.NoTessellator;
+        const t = self.handle orelse return error.NoTessellator;
         var any = false;
         for (contours) |ring| {
             if (ring.len < 3) continue;
@@ -78,11 +86,16 @@ pub const Tessellator = struct {
                 self.scratch.appendAssumeCapacity(p[0]);
                 self.scratch.appendAssumeCapacity(p[1]);
             }
-            c.tessAddContour(h, 2, self.scratch.items.ptr, @sizeOf(f32) * 2, @intCast(ring.len));
+            if (tg_tess_ring(t, self.scratch.items.ptr, @intCast(ring.len)) == 0) return error.OutOfMemory;
             any = true;
         }
         if (!any) return null;
-        if (c.tessTesselate(h, rule.toC(), c.TESS_POLYGONS, 3, 2, null) == 0) return error.TessellationFailed;
+        switch (tg_tess_run(t, rule.toC())) {
+            1 => {},
+            0 => return error.OutOfMemory,
+            else => return error.TessellationFailed,
+        }
+        const h = tg_tess_of(t);
 
         const nverts: usize = @intCast(c.tessGetVertexCount(h));
         const nelems: usize = @intCast(c.tessGetElementCount(h));

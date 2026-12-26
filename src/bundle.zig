@@ -62,7 +62,7 @@ pub fn embeddedLinestyles(a: std.mem.Allocator) ![]style.LineStyleSrc {
 // effort — a malformed/short style is simply skipped. `gpa` outlives the bake.
 // The first caller in a process wins, also over the styles of another catalogue.
 pub fn registerLinestyles(gpa: std.mem.Allocator, srcs: []const style.LineStyleSrc) void {
-    engine.scene.linestyle.registerLinestylesXml(gpa, srcs);
+    engine.scene.linestyle.registerLinestylesXml(gpa, srcs) catch {};
 }
 
 // Embedded palette stylesheet bytes by file name (e.g. "daySvgStyle.css"); the

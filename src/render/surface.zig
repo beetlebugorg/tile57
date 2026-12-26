@@ -294,6 +294,12 @@ pub const FeatureMeta = struct {
     /// The viewing group of a line of higher priority on the same edge (S-52 PresLib
     /// 10.3.4.1). This part of the line shows only while that group is off. 0 = none.
     vg_over: i64 = 0,
+    /// The display category of that line, when it can be off while this one shows:
+    /// then this part also shows while that category is off. Null when it cannot.
+    cat_over: ?i64 = null,
+    /// True when that line is under the radar and this one is over it: then this part
+    /// also shows while an image is beneath the chart (Settings.imageBeneath).
+    radar_over: bool = false,
     /// The depth range of a data-quality zone. Null for each other feature and
     /// for a zone with no range.
     zone: ?ZoneRange = null,

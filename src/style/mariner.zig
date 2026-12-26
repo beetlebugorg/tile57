@@ -352,21 +352,20 @@ pub fn lineColor(b: B, palette: *const ObjectMap) !Value {
     return colorMatch(b, try b.coalesce(try b.get("color_token"), b.s("")), palette, FALLBACK);
 }
 
-// Text ink. Day uses the per-feature S-52 ink; dusk/night use a bright neutral.
-pub fn textColor(b: B, scheme: Scheme, palette: *const ObjectMap) !Value {
-    if (scheme == .day)
-        return colorMatch(b, try b.coalesce(try b.get("color_token"), b.s("")), palette, "#000000");
-    return b.s(if (scheme == .night) "#aab7bf" else "#dde7ec");
+// The color of a text: the token of its feature in the palette of the hour, or else
+// the black of that palette, which is a gray at dusk and at night.
+pub fn textColor(b: B, palette: *const ObjectMap) !Value {
+    return colorMatch(b, try b.coalesce(try b.get("color_token"), b.s("")), palette, token(palette, "CHBLK", "#000000"));
 }
 
 pub fn textHaloColor(b: B, scheme: Scheme) Value {
     return b.s(if (scheme == .day) "rgba(255,255,255,0.9)" else "rgba(0,0,0,0.85)");
 }
 
-// Contour (depth) labels: CHGRD by day, bright neutral at dusk/night.
-pub fn contourLabelColor(b: B, scheme: Scheme, palette: *const ObjectMap) !Value {
-    if (scheme == .day) return b.s(token(palette, "CHGRD", "#5a5a44"));
-    return b.s(if (scheme == .night) "#aab7bf" else "#dde7ec");
+// The number on a depth contour, as render/resolve.zig contourNumber: the catalogue
+// draws it in SNDG2, and by day tile57 uses the gray of the contour itself.
+pub fn contourLabelColor(b: B, scheme: Scheme, palette: *const ObjectMap) Value {
+    return b.s(if (scheme == .day) token(palette, "CHGRD", "#5a5a44") else token(palette, "SNDG2", "#5a5a44"));
 }
 
 // ---- depth shading (SEABED01) ----------------------------------------------
@@ -924,9 +923,17 @@ pub fn commonChartFilters(a: std.mem.Allocator, m: *const Settings, enabled_band
         try clauses.append(if (hidden) vgf else try b.arr(&.{ b.s("any"), vgf, try dangerMustShow(b, m) }));
     }
     // A part of a line below a line of higher priority shows only while that one is off.
-    const covered = try b.arr(&.{ b.s("!"), try b.arr(&.{ b.s("has"), b.s("vg_over") }) });
+    var bare = Array.init(a);
+    try bare.appendSlice(&.{ b.s("any"), try b.arr(&.{ b.s("!"), try b.arr(&.{ b.s("has"), b.s("vg_over") }) }) });
     const off = m.viewing_groups_off orelse &.{};
-    try clauses.append(if (off.len == 0) covered else try b.arr(&.{ b.s("any"), covered, try b.arr(&.{ b.s("!"), try groupOn(b, "vg_over", off) }) }));
+    if (off.len > 0) try bare.append(try b.arr(&.{ b.s("!"), try groupOn(b, "vg_over", off) }));
+    // The other one can be of a display category that is off.
+    for ([_]struct { bool, i64 }{ .{ m.display_standard, 1 }, .{ m.display_other, 2 } }) |c| {
+        if (!c[0]) try bare.append(try b.arr(&.{ b.s("=="), try b.coalesce(try b.get("cat_over"), b.int(0)), b.int(c[1]) }));
+    }
+    // Or on the other side of an image.
+    if (m.imageBeneath()) try bare.append(try b.arr(&.{ b.s("=="), try b.coalesce(try b.get("radar_over"), b.int(0)), b.int(1) }));
+    try clauses.append(if (bare.items.len > 2) .{ .array = bare } else bare.items[1]);
     if (!m.show_inform_callouts)
         try clauses.append(try b.arr(&.{ b.s("!="), try b.coalesce(try b.get("symbol_name"), b.s("")), b.s("INFORM01") }));
     if (!m.highlight_date_dependent)

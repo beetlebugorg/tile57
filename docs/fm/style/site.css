@@ -907,3 +907,56 @@ body:has(.app-page) .docs { display: block; flex: 1; min-height: 0; max-width: n
 body:has(.app-page) .prose { max-width: none; height: 100%; margin: 0; padding: 0; }
 body:has(.app-page) :is(.sidebar, .toc-button, .foot, .docs-foot, .fm-panel, .pager) { display: none; }
 .app-page { display: block; width: 100%; height: 100%; border: 0; }
+
+/* The colors of code: the classes that Flight Manual gives to the parts of
+   a code block. */
+:root {
+  --tok-c: #5c574d;
+  --tok-s: #3f6212;
+  --tok-k: #a5350d;
+  --tok-n: #8a4b00;
+  --tok-v: #6b3a6e;
+  --tok-p: #7a3b1f;
+  --tok-f: #1f4f8f;
+  --tok-t: #0f5f5c;
+  --tok-a: #2f6318;
+  --tok-d: #a32418;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --tok-c: #a39c8d;
+    --tok-s: #b5cf85;
+    --tok-k: #f59e6c;
+    --tok-n: #e8bc74;
+    --tok-v: #d6a8d8;
+    --tok-p: #e3b39a;
+    --tok-f: #9dc1f2;
+    --tok-t: #86cfc6;
+    --tok-a: #a3d184;
+    --tok-d: #ff9c85;
+  }
+}
+:root[data-theme="dark"] {
+  --tok-c: #a39c8d;
+  --tok-s: #b5cf85;
+  --tok-k: #f59e6c;
+  --tok-n: #e8bc74;
+  --tok-v: #d6a8d8;
+  --tok-p: #e3b39a;
+  --tok-f: #9dc1f2;
+  --tok-t: #86cfc6;
+  --tok-a: #a3d184;
+  --tok-d: #ff9c85;
+}
+.tok-c { color: var(--tok-c); }
+.tok-s { color: var(--tok-s); }
+.tok-k { color: var(--tok-k); }
+.tok-n { color: var(--tok-n); }
+.tok-v { color: var(--tok-v); }
+.tok-p { color: var(--tok-p); }
+.tok-f { color: var(--tok-f); }
+.tok-t { color: var(--tok-t); }
+.tok-a { color: var(--tok-a); }
+.tok-d { color: var(--tok-d); }
+/* The prompt of a session: soft, and not in a copy of the commands. */
+.tok-q { color: var(--tok-c); -webkit-user-select: none; user-select: none; }
