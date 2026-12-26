@@ -149,8 +149,8 @@ fn table(comptime names: []const []const u8) []const u8 {
     }
 }
 
-const classes = table(&.{ "DataCoverage", "DepthArea", "Obstruction", "Wreck", "UnderwaterAwashRock" });
-const attributes = table(&.{ "optimumDisplayScale", "depthRangeMinimumValue", "depthRangeMaximumValue", "valueOfSounding", "waterLevelEffect", "fileReference", "categoryOfWreck", "surroundingDepth" });
+const classes = table(&.{ "DataCoverage", "DepthArea", "Obstruction", "Wreck", "UnderwaterAwashRock", "Pile" });
+const attributes = table(&.{ "optimumDisplayScale", "depthRangeMinimumValue", "depthRangeMaximumValue", "valueOfSounding", "waterLevelEffect", "fileReference", "categoryOfWreck", "surroundingDepth", "scaleMinimum" });
 const informations = table(&.{"NauticalInformation"});
 
 fn s101Dsid(a: Allocator, out: *std.ArrayList(u8), id: Id, n: u32, counts: [7]u32) !void {
@@ -240,6 +240,21 @@ pub fn s101Dangers(a: Allocator, dangers: []const Danger) ![]u8 {
             .{ 5, d.water_level }, .{ 7, d.category }, .{ 8, d.surrounding },
         });
     }
+    return out.toOwnedSlice(a);
+}
+
+/// The base chart with a pile at `obstruction(0)` that shows down to the scale
+/// `scale_minimum`. A pile has no S-57 code in a native chart.
+pub fn s101Pile(a: Allocator, scale_minimum: []const u8) ![]u8 {
+    const base = try s101Base(a, .{ .edition = "2.0" });
+    defer a.free(base);
+    var out = std.ArrayList(u8).empty;
+    errdefer out.deinit(a);
+    try out.appendSlice(a, base);
+    const at = obstruction(0);
+    const prid = [_]u8{110} ++ le(u32, 9000) ++ .{ 1, 0, 1 };
+    try iso.writeRecord(a, &out, 'D', &.{ .{ .tag = "PRID", .data = &prid }, .{ .tag = "C2IT", .data = &(e7(at.lat) ++ e7(at.lon)) } });
+    try s101Feature(a, &out, 9000, 6, 110, 9000, &.{.{ 9, scale_minimum }});
     return out.toOwnedSlice(a);
 }
 

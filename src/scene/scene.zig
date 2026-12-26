@@ -492,6 +492,10 @@ pub const CellOpts = struct {
     /// Below the band of the chart: an object with a SCAMIN under this one shows at no
     /// scale of the tile. 0 = none.
     far_below: f64 = 0,
+    /// True when an object leaves the tiles FAR_ZOOMS zooms past its SCAMIN (`farPast`).
+    /// False for a native chart of S-101: most of its classes have no S-57 code, so
+    /// the hazards among them cannot be told from the rest, and each object stays.
+    leaves_far: bool = false,
     /// Isolated single-feature render (the `explore --kitty` thumbnail): portray
     /// ONLY the feature at this index, skipping every other feature in the cell.
     /// null = the normal whole-cell pass. See CellRef.only_fi.
@@ -1167,6 +1171,113 @@ fn hidesFar(scamin: ?i64, opts: CellOpts) bool {
     return opts.far_below > 0 and scamin != null and @as(f64, @floatFromInt(scamin.?)) < opts.far_below;
 }
 
+/// The zooms past its SCAMIN at which an object is still in a tile below the band of
+/// its chart, for a display with the scale minimum off. After them it is left out.
+pub const FAR_ZOOMS = 2;
+
+/// True for a `scamin` that is more than FAR_ZOOMS zooms past in a tile below the
+/// band of its chart.
+fn farPast(scamin: ?i64, opts: CellOpts) bool {
+    const sc = scamin orelse return false;
+    return opts.leaves_far and opts.far_below > 0 and @as(f64, @floatFromInt(sc)) * @as(f64, 1 << FAR_ZOOMS) < opts.far_below;
+}
+
+/// True when an object is more than FAR_ZOOMS zooms past its `scamin` in a tile
+/// below the band of its chart, and so is not in the tile at all. A danger and
+/// the classes of `staysFarOut` are never past it.
+fn pastFar(f: s57.Feature, fi: usize, scamin: ?i64, opts: CellOpts) bool {
+    return farPast(scamin, opts) and !staysFar(f, fi, opts);
+}
+
+/// True for an object that is in each tile of its chart: a class of `staysFarOut`,
+/// a hazard, or a danger.
+fn staysFar(f: s57.Feature, fi: usize, opts: CellOpts) bool {
+    return staysFarOut(f.objl) or isHazard(f) or dangerMeta(f, fi, opts) != null;
+}
+
+/// The size of a whole chart on the display, in points, below which a tile has
+/// only the classes of `staysFarOut` and the hazards. S-52 does not speak about a
+/// chart that is drawn far below its scale: it expects a coarser chart there. So this
+/// limit is ours, and not of the standard. At 90 points a harbor chart is as wide as
+/// a thumb.
+pub const HAZARDS_PT: f64 = 90;
+
+/// The most points of the display that a tile covers on one side. A view shows the
+/// tiles of a zoom from 512 points on, up to 1,024 just before it takes the tiles of
+/// the next zoom.
+pub const TILE_PT_MOST: f64 = 1024;
+
+/// What a tile far below the band of its chart has of the chart.
+pub const FarOut = enum { all, hazards };
+
+/// The step of `FarOut` for a chart in a tile of zoom `z`. The longitudes of the
+/// chart are `span`, and its latitudes are `span_lat`, in degrees. The size of the
+/// chart is the larger one of its width and its height in Mercator, in the largest
+/// view of the tile, so a tall and narrow chart is no dot.
+pub fn farOut(span: [2]f64, span_lat: [2]f64, z: u8, below_band: bool) FarOut {
+    if (!below_band or !(span[1] > span[0]) or !(span_lat[1] >= span_lat[0])) return .all;
+    const world = TILE_PT_MOST * @as(f64, @floatFromInt(@as(u64, 1) << @intCast(z)));
+    const wide = (span[1] - span[0]) / 360.0 * world;
+    const high = (mercY(span_lat[1]) - mercY(span_lat[0])) / (2.0 * std.math.pi) * world;
+    return if (@max(wide, high) < HAZARDS_PT) .hazards else .all;
+}
+
+/// The y of a latitude in degrees in Mercator, in radians of the sphere.
+fn mercY(lat: f64) f64 {
+    const phi = std.math.degreesToRadians(std.math.clamp(lat, -85.0, 85.0));
+    return @log(@tan(std.math.pi / 4.0 + phi / 2.0));
+}
+
+/// The classes that a chart shows at each scale, however small it is (the Display
+/// Base of S-52 without the dangers): land and its coast, the depth areas and the
+/// dredged areas with their depths, water with no survey, and the limit of the chart.
+fn staysFarOut(objl: u16) bool {
+    return switch (objl) {
+        30, // COALNE
+        42, // DEPARE
+        46, // DRGARE
+        71, // LNDARE
+        154, // UNSARE
+        302, // M_COVR
+        => true,
+        else => false,
+    };
+}
+
+/// The dangers under water, and each fixed thing in the water that a boat can hit.
+/// A shoreline construction is one of them only when high water covers it (WATLEV
+/// 3, 4, or 5), as nobody sees it from a boat then. A dry one belongs to the shore,
+/// and the land shows that.
+fn isHazard(f: s57.Feature) bool {
+    if (f.objl == 122) return listHasAny(f.attr(s57.ATTR_WATLEV) orelse "", &.{ 3, 4, 5 }); // SLCONS
+    return isHazardClass(f.objl);
+}
+
+fn isHazardClass(objl: u16) bool {
+    return switch (objl) {
+        86, // OBSTRN
+        153, // UWTROC
+        159, // WRECKS
+        11, // BRIDGE
+        21, // CBLOHD
+        34, // CONVYR
+        93, // PIPOHD
+        90, // PILPNT
+        98, // PYLONS
+        87, // OFSPLF
+        84, // MORFAC
+        55, // FSHFAC
+        65, // HULKES
+        95, // PONTON
+        57, // FLODOC
+        82, // MARCUL
+        61, // GATCON
+        26, // CAUSWY
+        => true,
+        else => false,
+    };
+}
+
 /// S-57 object class: SOUNDG, the spot-sounding multipoint. (A wreck, rock or
 /// obstruction is a DANGER, not a sounding — it keeps the clamp, and is never
 /// scale-gated away by the rule above.)
@@ -1281,9 +1392,11 @@ pub const ARCHIVE_NAME = "chartplotter";
 ///   a display with `ignore_scamin` lacked objects far out, with no word about it.
 /// - 8: an area with only a limit, in the layer of the areas for a pick. Before it, a tap
 ///   inside an area where nobody may anchor did not name it.
+/// - 9: a chart far below its band has less. An object is left out when it is more
+///   than FAR_ZOOMS zooms past its SCAMIN, and a chart under HAZARDS_PT points of
+///   width has only its land, its depths, and its hazards.
 /// - 10: a danger of a native S-101 chart with no depth. Before it, many of them had
-///   only their plain symbol, and not the sign of an isolated danger. (9 is taken by
-///   another change.)
+///   only their plain symbol, and not the sign of an isolated danger.
 pub const BAKE_REVISION: u32 = 10;
 
 /// What the text of the metadata says of the bake: null for an archive of
@@ -2270,6 +2383,34 @@ fn signGround(a: Allocator, cell: s57.Cell, fi: usize, sign: []const u8, pivot: 
     return (try coveredPart(a, cell.mcovrCoverage(a), pivot, area)) orelse area;
 }
 
+var sign_fit_lock: @import("tiles").pmtiles.Lock = .{};
+
+/// sign_fit.fitOf for the area `fi`, from the slot of the chart when the same sign
+/// was asked for before (Cell.sign_fits). A bake asks for it in each tile that the
+/// area touches, and the answer reads each edge of the area.
+fn signFit(a: Allocator, cell: s57.Cell, fi: usize, sign: []const u8, pivot: s57.LonLat, area: []const []s57.LonLat, rotation: f64, north: bool) !sign_fit.Fit {
+    const slots: []s57.SignFit = cell.sign_fits orelse &.{};
+    const held = fi < slots.len and sign.len <= 16 and sign_fit.isOffset(sign);
+    if (held) {
+        sign_fit_lock.lock();
+        defer sign_fit_lock.unlock();
+        const s = &slots[fi];
+        // The bits of the turn are compared, so that a NaN is no hit for ever.
+        if (s.set and s.north == north and @as(u64, @bitCast(s.rotation)) == @as(u64, @bitCast(rotation)) and
+            s.pivot.lon_e7 == pivot.lon_e7 and s.pivot.lat_e7 == pivot.lat_e7 and std.mem.eql(u8, s.name[0..s.name_len], sign))
+            return .{ .north_up = s.north_up, .turned = s.turned };
+    }
+    const fit = sign_fit.fitOf(try signGround(a, cell, fi, sign, pivot, area), pivot, sign, rotation, north);
+    if (held) {
+        sign_fit_lock.lock();
+        defer sign_fit_lock.unlock();
+        var s: s57.SignFit = .{ .set = true, .name_len = @intCast(sign.len), .rotation = rotation, .north = north, .pivot = pivot, .north_up = fit.north_up, .turned = fit.turned };
+        @memcpy(s.name[0..sign.len], sign);
+        slots[fi] = s;
+    }
+    return fit;
+}
+
 /// The part of `area` in the coverage that has the pivot, or null when it is all of it.
 fn coveredPart(a: Allocator, covered: []const []const []const s57.LonLat, pivot: s57.LonLat, area: []const []s57.LonLat) !?[]const []const s57.LonLat {
     for (covered) |rings| {
@@ -3086,10 +3227,17 @@ fn soundingPaint(p: instructions.Portrayal) ?instructions.Paint {
     return null;
 }
 
-fn processFeatureParsed(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize, geo: ?GeoParts, geo_world: ?GeoWorld, p: instructions.Portrayal, nat_texts: []const ParsedLang, bnd: i64, pts: i64, sect: i64, z: u8, x: u32, y: u32, tb: [4]f64, box: tile.Box, opts: CellOpts, surf: rs.Surface) !void {
+fn processFeatureParsed(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize, geo: ?GeoParts, geo_world: ?GeoWorld, p: instructions.Portrayal, nat_texts: []const ParsedLang, bnd: i64, pts: i64, sect: i64, z: u8, x: u32, y: u32, tb: [4]f64, box: tile.Box, opts_in: CellOpts, surf: rs.Surface) !void {
+    var opts = opts_in;
     const danger = opts.danger orelse dangerMeta(f, fi, opts);
     const unknown = if (danger) |d| d.kind == .unknown else false;
-    const scamin = if (p.no_scale_minimum or unknown) null else effScamin(f, opts);
+    const own_scamin = effScamin(f, opts);
+    const scamin = if (p.no_scale_minimum or unknown) null else own_scamin;
+    if (pastFar(f, fi, scamin, opts)) return;
+    // An object that stays past its SCAMIN is cut under a line that does not stay
+    // (shared_edges: the line above shows to the same or a smaller scale, so it can
+    // be gone here). The object then has its whole line.
+    if (farPast(own_scamin, opts)) opts.line_cuts = null;
     const cell_name = if (opts.pick_attrs) cell.name else "";
     const fmeta = rs.FeatureMeta{
         .far = hidesFar(scamin, opts),
@@ -3398,7 +3546,7 @@ fn processFeatureParsed(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize,
                     const danger_depth: ?f64 = if (is_d12 and danger_class) f.attrFloat(s57.ATTR_VALSOU) else null;
                     var meta = symbolMeta(painted(fmeta, sym.paint), sym);
                     if (f.prim == 3) {
-                        const fit = sign_fit.fitOf(try signGround(a, cell, fi, sym.symbol, rp, geo_parts), rp, sym.symbol, sym.rotation, sym.rot_north);
+                        const fit = try signFit(a, cell, fi, sym.symbol, rp, geo_parts, sym.rotation, sym.rot_north);
                         meta.fit_scale = fit.north_up;
                         meta.fit_scale_turned = fit.turned;
                     }
@@ -3529,6 +3677,7 @@ pub fn buildSafetyRuns(a: Allocator, cell: *const s57.Cell, ranks: ?*const Point
 /// boundary on every ring, the SWPARE51 swept-depth bracket at the area's
 /// representative point, and a "swept to <DRVAL1>" label there. DrawingPriority 6.
 fn emitSweptAreaFallback(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize, geo: ?GeoParts, z: u8, x: u32, y: u32, tb: [4]f64, box: tile.Box, opts: CellOpts, surf: rs.Surface) !void {
+    if (pastFar(f, fi, effScamin(f, opts), opts)) return;
     const geo_parts = featureParts(a, cell, geo, fi, f) catch return;
     if (geo_parts.len == 0) return;
 
@@ -3587,6 +3736,7 @@ fn emitSweptAreaFallback(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize
 /// M_NSYS to nothing (the S-101 adapter excludes it so this rule owns it), so without this
 /// the boundary draws nothing. DrawingPriority 12.
 fn emitNavSystemFallback(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize, geo: ?GeoParts, z: u8, x: u32, y: u32, tb: [4]f64, box: tile.Box, opts: CellOpts, surf: rs.Surface) !void {
+    if (pastFar(f, fi, effScamin(f, opts), opts)) return;
     if (opts.suppress_lines) return;
     // S-52 §8.6.2 boundary masking, mirrored from the portrayal stroke path: the
     // producer flags the M_NSYS edges that coincide with the cell limit (MASK/USAG),
@@ -3685,6 +3835,7 @@ fn emitMaskedBoundary(a: Allocator, cell: s57.Cell, f: s57.Feature, base: rs.Fea
 /// shared shape of several native S-52 fallbacks (NEWOBJ box; an area-encoded
 /// RecommendedTrack whose Curve-only S-101 rule errors). DrawingPriority 6.
 fn emitDashedBoundary(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize, geo: ?GeoParts, color: []const u8, width: f64, z: u8, x: u32, y: u32, tb: [4]f64, box: tile.Box, opts: CellOpts, surf: rs.Surface) !void {
+    if (pastFar(f, fi, effScamin(f, opts), opts)) return;
     if (f.prim != 2 and f.prim != 3) return;
     if (opts.suppress_lines) return; // coarse band over finer M_COVR (centre): drop the stroke
     // Same S-52 §8.6.2 boundary masking as the portrayal stroke path (see
@@ -4190,6 +4341,7 @@ fn fallbackMeta(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize, prio: i
 /// The §10.6.1.1 INFORM01 "info available" marker uses it.
 /// No-op when the anchor doesn't resolve or falls outside the raw tile bounds.
 fn emitCentredSymbol(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize, geo: ?GeoParts, symbol: []const u8, prio: i64, cat: i64, z: u8, x: u32, y: u32, tb: [4]f64, opts: CellOpts, surf: rs.Surface) !void {
+    if (pastFar(f, fi, effScamin(f, opts), opts)) return;
     const rp: ?s57.LonLat = if (f.prim == 1)
         cell.pointGeometry(f)
     else rpblk: {
@@ -4259,6 +4411,7 @@ fn emitAreaSigns(a: Allocator, last: bool, fi: usize, geo_parts: [][]s57.LonLat,
 /// spans (the marker rides one tile only), so the note answers across its own
 /// ground. Only the bake encoder and the query surface take the call.
 fn emitPickArea(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize, geo: ?GeoParts, geo_world: ?GeoWorld, z: u8, x: u32, y: u32, box: tile.Box, opts: CellOpts, surf: rs.Surface) !void {
+    if (pastFar(f, fi, effScamin(f, opts), opts)) return;
     const parts = featureParts(a, cell, geo, fi, f) catch return;
     var rings = std.ArrayList([]const mvt.Point).empty;
     for (parts, 0..) |gp, pi| {
@@ -4377,6 +4530,7 @@ fn appendCellFeatures(
         const k = @import("style").scaminGateK(@max(@abs(tb[1]), @abs(tb[3])));
         break :blk @intFromFloat(@floor(k / @as(f64, @floatFromInt(@as(u64, 1) << @intCast(subband_floor)))));
     } else 0;
+    const far_out = farOut(cell.span, cell.span_lat, z, z < subband_floor);
     if (cell.cancelled and opts.only_fi == null) try emitCancelledStripes(a, surf);
     // The box of a feature must touch this one, or that of the lights.
     const near: tile.LonLatBox = .{ tb[0] - mlon, tb[1] - mlat, tb[2] + mlon, tb[3] + mlat };
@@ -4398,6 +4552,16 @@ fn appendCellFeatures(
         fopts.detail = detail;
         fopts.light_scamin = light_scamin;
         fopts.far_below = far_below;
+        fopts.leaves_far = !cell.native;
+        // Far below its scale a chart of S-57 has only what must show at each scale.
+        if (!cell.native) switch (far_out) {
+            .all => {},
+            .hazards => {
+                if (!staysFar(f, fi, fopts)) continue;
+                // The line above a line on a shared edge is often not in this tile.
+                fopts.line_cuts = null;
+            },
+        };
         // Coverage-clipped best-available composite (point half): where a finer
         // cell's M_COVR contains this feature's position, drop its symbols/text.
         // A POINT tests its own node geometry — exact, and independent of the
@@ -4444,7 +4608,7 @@ fn appendCellFeatures(
         }
         if (f.objl == OBJL_M_CSCL and f.prim == 3)
             try emitScaleBoundary(a, cell.*, f, fi, geo, z, x, y, tb, box, fopts, surf);
-        if (f.objl == 129) {
+        if (f.objl == 129 and !pastFar(f, fi, effScamin(f, fopts), fopts)) {
             const smeta = rs.FeatureMeta{
                 .display_priority = 18,
                 .display_plane = 1,
