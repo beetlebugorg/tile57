@@ -1640,9 +1640,15 @@ pub fn languages(a: std.mem.Allocator, adapted: []const Adapted) ![]const []cons
 /// one that has a name.
 pub fn chartLanguage(a: std.mem.Allocator, adapted: []const Adapted, pref: []const u8) ![:0]const u8 {
     if (pref.len == 0 or std.mem.eql(u8, pref, "eng")) return "eng";
+    return languageFor(a, try languages(a, adapted), pref);
+}
+
+/// As `chartLanguage`, for a chart whose languages are known.
+pub fn languageFor(a: std.mem.Allocator, available: []const []const u8, pref: []const u8) ![:0]const u8 {
+    if (pref.len == 0 or std.mem.eql(u8, pref, "eng")) return "eng";
     if (std.mem.indexOfScalar(u8, pref, ',') != null) return a.dupeSentinel(u8, pref, 0);
     var und = false;
-    for (try languages(a, adapted)) |l| {
+    for (available) |l| {
         if (std.mem.eql(u8, l, pref)) return a.dupeSentinel(u8, l, 0);
         if (std.mem.eql(u8, l, "und")) und = true;
     }

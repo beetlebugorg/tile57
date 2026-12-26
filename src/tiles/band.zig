@@ -86,6 +86,18 @@ pub fn overscaleGateDenom(cscl: i32) i64 {
     return @divTrunc(cscl, OVERSCALE_FACTOR);
 }
 
+/// True when a chart of 1:`other` on the display makes a chart of 1:`cscl` the
+/// one of the smaller scale, for the pattern of S-52 PresLib e4.0.0 Part I
+/// §10.1.10.2. An unknown scale (0) never does.
+///
+/// Charts of one navigational purpose with a small difference in scale count
+/// as one scale (S-52 Ed 6.1.1 §3.1.7). The clause gives no number: here the
+/// difference is small below 2 times.
+pub fn isFinerScale(other: i32, cscl: i32) bool {
+    if (other <= 0 or other >= cscl) return false;
+    return bandOf(other) != bandOf(cscl) or @as(i64, other) * 2 <= cscl;
+}
+
 test "bandOf maps compilation scale to band" {
     const std = @import("std");
     try std.testing.expectEqual(Band.harbor, bandOf(20_000));
@@ -94,8 +106,27 @@ test "bandOf maps compilation scale to band" {
     try std.testing.expectEqual(Band.approach, bandOf(0)); // unknown -> 50k default
 }
 
+test "isFinerScale leaves out an unknown scale and a small difference in one band" {
+    const std = @import("std");
+    try std.testing.expect(isFinerScale(12_000, 45_000));
+    try std.testing.expect(isFinerScale(40_000, 80_000)); // one band, 2 times
+    try std.testing.expect(!isFinerScale(40_000, 45_000)); // one band, near
+    try std.testing.expect(isFinerScale(30_000, 45_000)); // two bands, near
+    try std.testing.expect(!isFinerScale(45_000, 45_000));
+    try std.testing.expect(!isFinerScale(45_000, 12_000));
+    try std.testing.expect(!isFinerScale(0, 45_000));
+}
+
 test "bandZooms is finest-to-coarsest with one-zoom overlap" {
     const std = @import("std");
     try std.testing.expectEqual(ZoomRange{ .min = 11, .max = 13 }, bandZooms(.approach));
     try std.testing.expectEqual(ZoomRange{ .min = 9, .max = 11 }, bandZooms(.coastal));
+}
+
+/// The deepest zoom that the tiles of a chart serve: the last one of its band, or the
+/// fill-up past it. FILLUP_CEIL can lie below the last zoom of the finest bands, so that
+/// zoom counts too. `plane.Cell.reach` uses it.
+pub fn reach(cscl: i32) u8 {
+    const last = bandZooms(bandOf(cscl)).max;
+    return @max(last, @min(last + FILLUP_DZ, FILLUP_CEIL));
 }

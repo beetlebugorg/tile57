@@ -33,12 +33,12 @@ pub const Leader = struct {
     fn parse(buf: []const u8) !Leader {
         if (buf.len < 24) return error.ShortLeader;
         const l: Leader = .{
-            .record_length = try asciiInt(buf[0..5]),
+            .record_length = try shortNumber(buf[0..5]),
             .interchange_level = buf[5],
             .leader_id = buf[6],
             .version = buf[8],
-            .field_control_length = try asciiInt(buf[10..12]),
-            .field_area_start = try asciiInt(buf[12..17]),
+            .field_control_length = try shortNumber(buf[10..12]),
+            .field_area_start = try shortNumber(buf[12..17]),
             .size_of_field_length = try asciiDigit(buf[20]),
             .size_of_field_position = try asciiDigit(buf[21]),
             .size_of_field_tag = try asciiDigit(buf[23]),
@@ -118,6 +118,48 @@ pub const File = struct {
         return null;
     }
 };
+
+/// Leader and directory widths are single digits. A width through nine
+/// fits a 32-bit word. Most entries have one or two digits, and the two
+/// leader offsets have five. Keep space padding and malformed inputs on
+/// the same path as the eager reader.
+inline fn shortNumber(buf: []const u8) !usize {
+    if (@bitSizeOf(usize) >= 32) switch (buf.len) {
+        inline 1...5 => |n| {
+            var v: u32 = 0;
+            var invalid = false;
+            inline for (0..n) |k| {
+                const d = buf[k] -% '0';
+                invalid = invalid or d > 9;
+                v = v * 10 + d;
+            }
+            if (!invalid) return v;
+        },
+        else => {},
+    };
+    return asciiInt(buf);
+}
+
+test "short numbers preserve padding, lengths and malformed digits" {
+    var b = [_]u8{ '1', '2', '3', '4', '5', '6', '7', '8', '9' };
+    for (0..b.len + 1) |n| {
+        try std.testing.expectEqual(try asciiInt(b[0..n]), try shortNumber(b[0..n]));
+        for (0..n) |i| {
+            const orig = b[i];
+            defer b[i] = orig;
+            for (0..256) |raw| {
+                b[i] = @intCast(raw);
+                const expected = asciiInt(b[0..n]) catch |err| {
+                    try std.testing.expectError(err, shortNumber(b[0..n]));
+                    continue;
+                };
+                try std.testing.expectEqual(expected, try shortNumber(b[0..n]));
+            }
+        }
+    }
+    try std.testing.expectEqual(0, try shortNumber("     "));
+    try std.testing.expectEqual(13, try shortNumber(" 1 3 "));
+}
 
 fn asciiInt(buf: []const u8) !usize {
     var v: usize = 0;
@@ -540,9 +582,9 @@ fn validateRecord(bytes: []const u8, offset: usize, fields_out: ?*FieldBuf) !str
         if (dir[pos] == FT) break; // directory terminator
         const tag = dir[pos .. pos + leader.size_of_field_tag];
         var o = pos + leader.size_of_field_tag;
-        const length = try asciiInt(dir[o .. o + leader.size_of_field_length]);
+        const length = try shortNumber(dir[o .. o + leader.size_of_field_length]);
         o += leader.size_of_field_length;
-        const position = try asciiInt(dir[o .. o + leader.size_of_field_position]);
+        const position = try shortNumber(dir[o .. o + leader.size_of_field_position]);
         extent = @max(extent, endOf(position, length));
         if (fields_out != null) {
             if (nent < FieldBuf.cap) {
