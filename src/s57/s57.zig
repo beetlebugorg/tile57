@@ -920,6 +920,18 @@ fn finite(v: ?f64) ?f64 {
     return if (std.math.isFinite(x)) x else null;
 }
 
+/// One slot of Cell.sign_fits: what the fit was asked for, and the fit.
+pub const SignFit = struct {
+    set: bool = false,
+    name: [16]u8 = undefined,
+    name_len: u8 = 0,
+    rotation: f64 = 0,
+    north: bool = false,
+    pivot: LonLat = .{ .lon_e7 = 0, .lat_e7 = 0 },
+    north_up: ?i64 = null,
+    turned: ?i64 = null,
+};
+
 pub const Cell = struct {
     params: DatasetParams,
     /// DSID identification after the applied update chain (strings arena-owned).
@@ -980,6 +992,11 @@ pub const Cell = struct {
     /// index (scene.buildSignGround). No rings: all of the area. A null slot is not
     /// worked out, and the emit does it itself.
     sign_ground: ?[]const ?[]const []const LonLat = null,
+    /// The last fit of a sign beside the pivot of each area, by feature index
+    /// (scene.signFit). The fit is the same in each tile, and it reads each edge of
+    /// the area. More than one thread reads and writes a slot, under the lock of
+    /// the scene.
+    sign_fits: ?[]SignFit = null,
     /// The least and the greatest longitude of the points, in degrees (`unfold`).
     span: [2]f64 = .{ 0, 0 },
     /// Per-feature DRAWN-boundary cache (area features whose stroked boundary differs

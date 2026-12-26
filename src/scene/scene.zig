@@ -2334,6 +2334,34 @@ fn signGround(a: Allocator, cell: s57.Cell, fi: usize, sign: []const u8, pivot: 
     return (try coveredPart(a, cell.mcovrCoverage(a), pivot, area)) orelse area;
 }
 
+var sign_fit_lock: @import("tiles").pmtiles.Lock = .{};
+
+/// sign_fit.fitOf for the area `fi`, from the slot of the chart when the same sign
+/// was asked for before (Cell.sign_fits). A bake asks for it in each tile that the
+/// area touches, and the answer reads each edge of the area.
+fn signFit(a: Allocator, cell: s57.Cell, fi: usize, sign: []const u8, pivot: s57.LonLat, area: []const []s57.LonLat, rotation: f64, north: bool) !sign_fit.Fit {
+    const slots: []s57.SignFit = cell.sign_fits orelse &.{};
+    const held = fi < slots.len and sign.len <= 16 and sign_fit.isOffset(sign);
+    if (held) {
+        sign_fit_lock.lock();
+        defer sign_fit_lock.unlock();
+        const s = &slots[fi];
+        // The bits of the turn are compared, so that a NaN is no hit for ever.
+        if (s.set and s.north == north and @as(u64, @bitCast(s.rotation)) == @as(u64, @bitCast(rotation)) and
+            s.pivot.lon_e7 == pivot.lon_e7 and s.pivot.lat_e7 == pivot.lat_e7 and std.mem.eql(u8, s.name[0..s.name_len], sign))
+            return .{ .north_up = s.north_up, .turned = s.turned };
+    }
+    const fit = sign_fit.fitOf(try signGround(a, cell, fi, sign, pivot, area), pivot, sign, rotation, north);
+    if (held) {
+        sign_fit_lock.lock();
+        defer sign_fit_lock.unlock();
+        var s: s57.SignFit = .{ .set = true, .name_len = @intCast(sign.len), .rotation = rotation, .north = north, .pivot = pivot, .north_up = fit.north_up, .turned = fit.turned };
+        @memcpy(s.name[0..sign.len], sign);
+        slots[fi] = s;
+    }
+    return fit;
+}
+
 /// The part of `area` in the coverage that has the pivot, or null when it is all of it.
 fn coveredPart(a: Allocator, covered: []const []const []const s57.LonLat, pivot: s57.LonLat, area: []const []s57.LonLat) !?[]const []const s57.LonLat {
     for (covered) |rings| {
@@ -3454,7 +3482,7 @@ fn processFeatureParsed(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize,
                     const danger_depth: ?f64 = if (is_d12 and danger_class) f.attrFloat(s57.ATTR_VALSOU) else null;
                     var meta = symbolMeta(painted(fmeta, sym.paint), sym);
                     if (f.prim == 3) {
-                        const fit = sign_fit.fitOf(try signGround(a, cell, fi, sym.symbol, rp, geo_parts), rp, sym.symbol, sym.rotation, sym.rot_north);
+                        const fit = try signFit(a, cell, fi, sym.symbol, rp, geo_parts, sym.rotation, sym.rot_north);
                         meta.fit_scale = fit.north_up;
                         meta.fit_scale_turned = fit.turned;
                     }

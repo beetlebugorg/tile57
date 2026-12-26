@@ -4922,6 +4922,10 @@ const BakeWork = struct {
             // for every tile a feature touches; the arena outlives the call via c.arenas.
             cell.label_cache = scene.buildLabelCache(p.allocator(), gpa, &cell, geo, portrayal) catch null;
             cell.sign_ground = scene.buildSignGround(p.allocator(), gpa, &cell, geo, portrayal) catch null;
+            cell.sign_fits = if (p.allocator().alloc(s57.SignFit, cell.features.len)) |slots| blk: {
+                @memset(slots, .{});
+                break :blk slots;
+            } else |_| null;
             // Per-feature drawn-boundary cache (masked/coast-clipped area boundaries):
             // assemble the drawableLineParts subset + precompute its world coords ONCE, so
             // the per-tile stroke reprojects with a linear map instead of the transcendental
