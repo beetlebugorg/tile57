@@ -778,7 +778,7 @@ pub fn dedupCollinear(a: Allocator, pts: []const mvt.Point) ![]mvt.Point {
 
 /// Douglas-Peucker on integer tile coords (perp dist^2 vs `eps2`), keeping the
 /// first/last vertex. Iterative (explicit stack). Returns kept points.
-fn douglasPeucker(a: Allocator, pts: []const mvt.Point, eps2: i128) ![]mvt.Point {
+pub fn douglasPeucker(a: Allocator, pts: []const mvt.Point, eps2: i128) ![]mvt.Point {
     const n = pts.len;
     if (n < 3) return a.dupe(mvt.Point, pts);
     const keep = try a.alloc(bool, n);

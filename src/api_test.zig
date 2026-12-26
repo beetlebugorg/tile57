@@ -2510,7 +2510,7 @@ test "what lies in the way: the best chart of each place, and what a view hides"
     try testing.expectError(error.InvalidView, tile57.compose.way(src, arena, &points, .{ .safety_contour = std.math.nan(f64) }));
 }
 
-test "a danger area narrower than two pixels stays in the tiles far out" {
+test "a danger smaller than two pixels stays in the tiles far out" {
     const a = testing.allocator;
     var arena_state = std.heap.ArenaAllocator.init(a);
     defer arena_state.deinit();
@@ -2540,6 +2540,11 @@ test "a danger area narrower than two pixels stays in the tiles far out" {
         .{ .code = try b.attributeCode("VALSOU"), .value = "2" },
         .{ .code = try b.attributeCode("WATLEV"), .value = "3" },
     });
+    // A boom of 40 m: a line of two points.
+    _ = try b.line(try b.objectCode("OBSTRN"), &.{ .{ .lon = 10.05, .lat = 50.03 }, .{ .lon = 10.0505, .lat = 50.0302 } }, &.{
+        .{ .code = try b.attributeCode("CATOBS"), .value = "10" },
+        .{ .code = try b.attributeCode("WATLEV"), .value = "7" },
+    });
     const bytes = try b.write(a, null);
     defer a.free(bytes);
     const baked = try bakedChart("US5TEST1.000", bytes);
@@ -2548,7 +2553,9 @@ test "a danger area narrower than two pixels stays in the tiles far out" {
     for (0..14) |z| {
         errdefer std.debug.print("zoom {d}\n", .{z});
         const n: f64 = @floatFromInt(@as(u32, 1) << @intCast(z));
+        // `h` is 1 for the line, which has a length and no width.
         for ([_]Mark{
+            .{ .class = "OBSTRN", .w = 0, .h = 1, .lat = 50.0301 },
             .{ .class = "OBSTRN", .w = 0, .h = 0, .lat = 50.0202 },
             .{ .class = "WRECKS", .w = 0, .h = 0, .lat = 50.0502 },
             .{ .class = "OBSTRN", .w = 0, .h = 0, .lat = 50.08005 },
@@ -2570,7 +2577,8 @@ test "a danger area narrower than two pixels stays in the tiles far out" {
                     lo = .{ .x = @min(lo.x, p.x), .y = @min(lo.y, p.y) };
                     hi = .{ .x = @max(hi.x, p.x), .y = @max(hi.y, p.y) };
                 }
-                if (@min(hi.x - lo.x, hi.y - lo.y) >= @as(i32, if (z < 13) 16 else 1) and here.x >= lo.x - 8 and here.x <= hi.x + 8 and here.y >= lo.y - 8 and here.y <= hi.y + 8) areas += 1;
+                const size = if (m.h == 1) @max(hi.x - lo.x, hi.y - lo.y) else @min(hi.x - lo.x, hi.y - lo.y);
+                if (size >= @as(i32, if (z < 13) 16 else 1) and here.x >= lo.x - 8 and here.x <= hi.x + 8 and here.y >= lo.y - 8 and here.y <= hi.y + 8) areas += 1;
             };
             try testing.expect(areas > 0);
         }
