@@ -479,6 +479,9 @@ pub const CellOpts = struct {
     /// per-zoom reach (lightReachTiles) so a directional light's full-nominal-range
     /// leg isn't culled on the tiles it crosses. 0 = display-mm figures only.
     light_range_m: f64 = 0,
+    /// Bound the projected length at the anchor. Unknown latitude gives
+    /// a conservative search until the producer has supplied the bounds.
+    light_latitude: f64 = 90,
     /// The results of the danger rules (see CellRef.dangers).
     dangers: ?[]const s57.danger.Entry = null,
     /// The lines that a line of higher priority hides in part (see CellRef.line_cuts).
@@ -4030,6 +4033,9 @@ pub const CellRef = struct {
     /// Max ground-distance sector-leg length (metres) among the cell's lights
     /// (see CellOpts.light_range_m) — the honest LIGHTS cull margin.
     light_range_m: f64 = 0,
+    /// Bound the projected length at the anchor. Unknown latitude gives
+    /// a conservative search until the producer has supplied the bounds.
+    light_latitude: f64 = 90,
     /// The results of the danger rules by feature index (s57.danger). Null when
     /// `portrayal` is for the settings of the mariner.
     dangers: ?[]const s57.danger.Entry = null,
@@ -4101,6 +4107,7 @@ pub fn encodeTileWith(lines: ?*std.heap.ArenaAllocator, scratch: Allocator, out:
             .pick_attrs = pick_attrs,
             .feature_links = cr.feature_links,
             .light_range_m = cr.light_range_m,
+            .light_latitude = cr.light_latitude,
             .dangers = cr.dangers,
             .line_cuts = cr.line_cuts,
             .only_fi = cr.only_fi,
@@ -4170,6 +4177,7 @@ pub fn appendTile(surf: rs.Surface, scratch: Allocator, cells: []const CellRef, 
             .pick_attrs = pick_attrs,
             .feature_links = cr.feature_links,
             .light_range_m = cr.light_range_m,
+            .light_latitude = cr.light_latitude,
             .dangers = cr.dangers,
             .line_cuts = cr.line_cuts,
             .only_fi = cr.only_fi,
@@ -4503,7 +4511,7 @@ fn appendCellFeatures(
     const mlat = (tb[3] - tb[1]) * @as(f64, @floatFromInt(tile.BUFFER)) / @as(f64, @floatFromInt(tile.EXTENT));
     // LIGHTS cull margin: display-mm sector figures reach ~1 tile at every zoom;
     // ground-length legs (directional lights) reach their honest per-zoom span.
-    const light_reach = lightReachTiles(opts.light_range_m, z, (tb[1] + tb[3]) * 0.5);
+    const light_reach = lightReachTiles(opts.light_range_m, z, opts.light_latitude);
     // A tile below the band of the chart has each object too, with its SCAMIN. With the
     // scale minimum off the mariner wants to see all of them (S-52 PresLib 10.4.2), and
     // an object that is not in the tile is hidden with no word about it.
@@ -4534,9 +4542,7 @@ fn appendCellFeatures(
     if (cell.cancelled and opts.only_fi == null) try emitCancelledStripes(a, surf);
     // The box of a feature must touch this one, or that of the lights.
     const near: tile.LonLatBox = .{ tb[0] - mlon, tb[1] - mlat, tb[2] + mlon, tb[3] + mlat };
-    const light_lon = @max(mlon, (tb[2] - tb[0]) * light_reach);
-    const light_lat = @max(mlat, (tb[3] - tb[1]) * light_reach);
-    const near_light: tile.LonLatBox = .{ tb[0] - light_lon, tb[1] - light_lat, tb[2] + light_lon, tb[3] + light_lat };
+    const near_light = tile.lightSearchBounds(tb, light_reach);
     for (cell.features, 0..) |*fp, fi| {
         // Isolated single-feature render (explore --kitty thumbnail): draw only
         // the requested feature, skip the rest of the cell.
