@@ -93,6 +93,7 @@ pub fn build(a: Allocator, font: []const u8, cps: []const u21, em_px: f32, pad: 
         // GPU-atlas SDF encoding: edge at 128, a symmetric ±pad-px field (127/pad).
         const before = tg_svg_no_memory();
         const sdf = tg_glyph_sdf(font.ptr, @intCast(font.len), @intCast(cp), em_px, @intCast(pad), 128, 127.0 / @as(f32, @floatFromInt(pad)), &w, &h, &xoff, &yoff, &adv);
+        errdefer if (sdf) |p| tg_glyph_free(p); // until `cells` has it
         if (tg_svg_no_memory() != before) return error.OutOfMemory;
         const gi = GlyphInfo{
             .off_x = @as(f32, @floatFromInt(xoff)) / em_px,

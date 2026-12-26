@@ -48,6 +48,7 @@ int tg_tess_ring(tg_tess *t, const float *points, int n) {
 
 // The triangles of the rings. 1 is good, 0 is no memory, and -1 is a shape with no answer.
 int tg_tess_run(tg_tess *t, int rule) {
+    if (!t->tess) return 0;
     if (setjmp(t->guard.out)) return lost(t);
     return tessTesselate(t->tess, rule, TESS_POLYGONS, 3, 2, NULL) ? 1 : -1;
 }

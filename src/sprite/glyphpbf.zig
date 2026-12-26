@@ -52,8 +52,8 @@ fn appendGlyph(a: Allocator, glyphs: *std.ArrayList(u8), font: []const u8, cp: u
     var adv: f32 = 0;
     const before = tg_svg_no_memory();
     const sdf = tg_glyph_sdf(font.ptr, @intCast(font.len), @intCast(cp), EM_PX, BUFFER, ONEDGE, DIST_SCALE, &w, &h, &xoff, &yoff, &adv);
-    if (tg_svg_no_memory() != before) return error.OutOfMemory;
     defer if (sdf) |p| tg_glyph_free(p);
+    if (tg_svg_no_memory() != before) return error.OutOfMemory;
     if (adv <= 0 and sdf == null) return; // codepoint absent from the face
 
     var g = std.ArrayList(u8).empty;
