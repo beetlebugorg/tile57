@@ -528,7 +528,11 @@ pub const SignSource = struct {
     fn tileOf(s: *SignSource, m: movesigns.Move) ![]const mvt.DecodedLayer {
         const at = m.source(s.z);
         const got = try s.seen.getOrPut(s.a, at);
-        if (!got.found_existing) got.value_ptr.* = (ownerTile(s.a, s.reader, s.cscl, s.z, at[0], at[1], true, s.far) catch null) orelse &.{};
+        if (!got.found_existing) got.value_ptr.* = (ownerTile(s.a, s.reader, s.cscl, s.z, at[0], at[1], true, s.far) catch |e| no: {
+            if (e != error.OutOfMemory) break :no null;
+            _ = s.seen.remove(at);
+            return error.OutOfMemory;
+        }) orelse &.{};
         return got.value_ptr.*;
     }
 
@@ -782,7 +786,8 @@ pub fn composeTileMoved(gpa: std.mem.Allocator, part: *const geometry.partition.
 
 fn composeTileContent(a: std.mem.Allocator, part: *const geometry.partition.Partition, readers: []const *pmtiles.Reader, signs: ?*movesigns.Signs, z: u8, tx: u32, ty: u32, mode: ContentMode, far: bool) !TileContentResult {
     const memory = heap.Watch.start();
-    const res = try composeContent(a, part, readers, signs, z, tx, ty, mode, far);
+    var counted: heap.Counted = .{ .in = a };
+    const res = try composeContent(counted.allocator(), part, readers, signs, z, tx, ty, mode, far);
     errdefer if (res.content == .bytes) a.free(res.content.bytes);
     try memory.check();
     return res;
@@ -1125,7 +1130,8 @@ pub const ComposeSource = struct {
     pub fn tile(self: *ComposeSource, gpa: std.mem.Allocator, z: u8, tx: u32, ty: u32) !TileResult {
         if (self.kind == .raster) {
             const memory = heap.Watch.start();
-            const r = try raster.tile(gpa, &self.part, self.readers, z, tx, ty);
+            var counted: heap.Counted = .{ .in = gpa };
+            const r = try raster.tile(counted.allocator(), &self.part, self.readers, z, tx, ty);
             errdefer if (r.tile) |t| gpa.free(t);
             try memory.check();
             return .{ .tile = r.tile, .owned = r.owned };
@@ -2007,6 +2013,26 @@ test {
     _ = raster;
 }
 
+/// Fails one allocation and gives all others.
+const FailsOnce = struct {
+    at: usize,
+    count: usize = 0,
+
+    fn allocator(self: *FailsOnce) std.mem.Allocator {
+        return .{ .ptr = self, .vtable = &.{ .alloc = alloc, .resize = std.mem.Allocator.noResize, .remap = std.mem.Allocator.noRemap, .free = free } };
+    }
+
+    fn alloc(ctx: *anyopaque, len: usize, alignment: std.mem.Alignment, ret: usize) ?[*]u8 {
+        const self: *FailsOnce = @ptrCast(@alignCast(ctx));
+        defer self.count += 1;
+        return if (self.count == self.at) null else std.testing.allocator.rawAlloc(len, alignment, ret);
+    }
+
+    fn free(_: *anyopaque, block: []u8, alignment: std.mem.Alignment, ret: usize) void {
+        std.testing.allocator.rawFree(block, alignment, ret);
+    }
+};
+
 test "composeTile carries per-feature SCAMIN through the seam clip + re-encode" {
     const gpa = std.testing.allocator;
     var arena = std.heap.ArenaAllocator.init(gpa);
@@ -2078,6 +2104,20 @@ test "composeTile carries per-feature SCAMIN through the seam clip + re-encode" 
     const bytes = res.tile orelse return error.NothingComposed;
     defer gpa.free(bytes);
     try std.testing.expect(res.owned);
+
+    // The allocator of a caller that fails once: an error, and never a chart less.
+    var n: usize = 0;
+    while (true) : (n += 1) {
+        var once: FailsOnce = .{ .at = n };
+        const got = composeTile(once.allocator(), &part, &readers, z, tx, ty, false) catch |e| {
+            try std.testing.expectEqual(error.OutOfMemory, e);
+            continue;
+        };
+        defer gpa.free(got.tile.?);
+        try std.testing.expectEqualSlices(u8, bytes, got.tile.?);
+        if (once.count <= n) break;
+    }
+    try std.testing.expect(n > 5);
 
     // Both cells' points must be in the composed tile, each still carrying ITS
     // OWN scamin — the property survives the clip AND the concat/re-encode.

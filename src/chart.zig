@@ -1608,7 +1608,7 @@ fn viewSymbolStore(a: std.mem.Allocator, palette: render.resolve.PaletteId) !*sp
     for (embedded_assets.areafills, 0..) |e, i| fill_srcs[i] = .{ .id = e.name, .xml = e.bytes };
     const store = try sprite.CatalogStore.init(a, sym_srcs, fill_srcs, css_data);
 
-    registerLinestyles();
+    try registerLinestyles();
     return store;
 }
 
@@ -2644,30 +2644,30 @@ pub fn decodedCoverageFromArchive(a: std.mem.Allocator, archive: []const u8) !?s
 /// wait at its start.
 pub fn warmup() void {
     catalogue.warmUp() catch heap.fail();
-    registerLinestyles();
+    registerLinestyles() catch heap.fail();
 }
 
 /// Register the complex line styles and the patterns of the embedded catalogue.
 /// The second call and each later one change nothing.
-pub fn registerLinestyles() void {
+pub fn registerLinestyles() error{OutOfMemory}!void {
     var ls_srcs = std.ArrayList(style.LineStyleSrc).empty;
     defer ls_srcs.deinit(gpa);
-    for (embedded_assets.linestyles) |e| ls_srcs.append(gpa, .{ .id = e.name, .xml = e.bytes }) catch return;
-    scene.linestyle.registerLinestylesXml(gpa, ls_srcs.items) catch return; // counted: heap.zig
-    registerPatterns();
+    for (embedded_assets.linestyles) |e| try ls_srcs.append(gpa, .{ .id = e.name, .xml = e.bytes });
+    try scene.linestyle.registerLinestylesXml(gpa, ls_srcs.items);
+    try registerPatterns();
 }
 
 var patterns_once: s101.Once = .{};
 
 /// The grid of each pattern and the drawing of its sign, in px.
-fn registerPatterns() void {
+fn registerPatterns() error{OutOfMemory}!void {
     if (!patterns_once.begin()) return;
     var ok = false;
     defer patterns_once.end(ok);
     for (embedded_assets.areafills) |fill| {
         const symbol = scene.areasigns.symbolOf(fill.bytes) orelse continue;
         for (embedded_assets.symbols) |s| {
-            if (std.mem.eql(u8, s.name, symbol)) scene.areasigns.registerXml(gpa, fill.name, fill.bytes, s.bytes) catch return;
+            if (std.mem.eql(u8, s.name, symbol)) try scene.areasigns.registerXml(gpa, fill.name, fill.bytes, s.bytes);
         }
     }
     ok = scene.areasigns.count() > 0;
@@ -4484,7 +4484,7 @@ pub fn renderFeature(
     defer store.deinit();
 
     // Complex-linestyle table (idempotent), same as renderView.
-    registerLinestyles();
+    try registerLinestyles();
 
     // Always show the previewed feature regardless of its SCAMIN at the framing zoom.
     var s = settings.*;
@@ -4559,7 +4559,7 @@ pub fn renderCellView(
     defer store.deinit();
 
     // Complex-linestyle table (idempotent), same as renderView / renderFeature.
-    registerLinestyles();
+    try registerLinestyles();
 
     const pt: f32 = @floatCast(tile.viewTilePx(zoom));
     var ps = render.pixel.PixelSurface.initView(a, colors, palette, settings, zoom, lat, w, h, pt, tile.EXTENT);

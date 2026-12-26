@@ -46,6 +46,39 @@ fn testFree(_: *anyopaque, block: []u8, alignment: std.mem.Alignment, ret: usize
     c.vtable.free(c.ptr, block, alignment, ret);
 }
 
+/// Counts the failures of the allocator of a caller, so that a `Watch` sees them too.
+pub const Counted = struct {
+    in: std.mem.Allocator,
+
+    pub fn allocator(self: *Counted) std.mem.Allocator {
+        return .{ .ptr = self, .vtable = &.{ .alloc = take, .resize = resize, .remap = remap, .free = free } };
+    }
+
+    fn of(ctx: *anyopaque) std.mem.Allocator {
+        const self: *Counted = @ptrCast(@alignCast(ctx));
+        return self.in;
+    }
+
+    fn take(ctx: *anyopaque, len: usize, alignment: std.mem.Alignment, ret: usize) ?[*]u8 {
+        return of(ctx).rawAlloc(len, alignment, ret) orelse {
+            fail();
+            return null;
+        };
+    }
+
+    fn resize(ctx: *anyopaque, block: []u8, alignment: std.mem.Alignment, len: usize, ret: usize) bool {
+        return of(ctx).rawResize(block, alignment, len, ret);
+    }
+
+    fn remap(ctx: *anyopaque, block: []u8, alignment: std.mem.Alignment, len: usize, ret: usize) ?[*]u8 {
+        return of(ctx).rawRemap(block, alignment, len, ret);
+    }
+
+    fn free(ctx: *anyopaque, block: []u8, alignment: std.mem.Alignment, ret: usize) void {
+        of(ctx).rawFree(block, alignment, ret);
+    }
+};
+
 /// Counts a lack of memory that came from another allocator, such as that of the rules.
 pub fn fail() void {
     _ = failed.fetchAdd(1, .monotonic);
