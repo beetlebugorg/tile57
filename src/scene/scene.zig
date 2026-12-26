@@ -1277,7 +1277,9 @@ pub const ARCHIVE_NAME = "chartplotter";
 ///   bake did not compare its CRC, so a chart could have a wrong depth.
 /// - 7: each object below the band of its chart, in the layers of mvt.FAR. Before it,
 ///   a display with `ignore_scamin` lacked objects far out, with no word about it.
-pub const BAKE_REVISION: u32 = 7;
+/// - 8: an area with only a limit, in the layer of the areas for a pick. Before it, a tap
+///   inside an area where nobody may anchor did not name it.
+pub const BAKE_REVISION: u32 = 8;
 
 /// What the text of the metadata says of the bake: null for an archive of
 /// another program, and 0 for a bake from before the first number. The two
@@ -3208,6 +3210,13 @@ fn processFeatureParsed(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize,
                 try surf.fillArea(token, rparts, dr);
                 try surf.endFeature();
             };
+            // An area with only a limit or a sign, such as one where nobody may anchor: a
+            // tap anywhere in it finds it, and not only one at its limit.
+            if (has_area and p.fill_token == null and p.patterns.len == 0 and surf.wantsPickArea()) {
+                try surf.beginFeature(&fmeta);
+                try surf.pickArea(rparts);
+                try surf.endFeature();
+            }
             if (has_area and !opts.suppress_patterns) try surf.shallowPattern(&fmeta, dr, rparts);
             if (has_area and !opts.suppress_patterns) for (p.patterns, 0..) |pat, i| {
                 const pmeta = painted(fmeta, if (i < p.pattern_paints.len) p.pattern_paints[i] else null);

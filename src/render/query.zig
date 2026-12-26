@@ -39,6 +39,9 @@ pub const Parts = struct {
     line: bool = false,
     /// The line of the safety contour of `QuerySurface.safety_contour`.
     safety: bool = false,
+    /// The feature draws something at the point. An area with only a limit has nothing
+    /// inside of it, and a tap finds it there all the same.
+    drawn: bool = false,
 
     /// True at an edge where the view leaves the line of the area out, such
     /// as the coastline or the limit of the chart.
@@ -47,7 +50,7 @@ pub const Parts = struct {
     }
 
     pub fn with(p: Parts, q: Parts) Parts {
-        return .{ .inside = p.inside or q.inside, .edge = p.edge or q.edge, .line = p.line or q.line, .safety = p.safety or q.safety };
+        return .{ .inside = p.inside or q.inside, .edge = p.edge or q.edge, .line = p.line or q.line, .safety = p.safety or q.safety, .drawn = p.drawn or q.drawn };
     }
 };
 
@@ -106,6 +109,8 @@ pub const QuerySurface = struct {
     cur: rs.FeatureMeta = .{},
     hit: bool = false,
     parts: Parts = .{},
+    /// The feature is an area that a tap finds and nobody draws.
+    tap: bool = false,
     visible: bool = false, // current feature shows at the scale of the view
 
     const vtable = rs.Surface.VTable{
@@ -147,6 +152,7 @@ pub const QuerySurface = struct {
         const self = sp(ctx);
         self.cur = meta.*;
         self.hit = false;
+        self.tap = false;
         self.parts = .{};
         if (self.settings) |m| {
             // The picture has one line on a shared edge, and the pick names the objects
@@ -173,6 +179,7 @@ pub const QuerySurface = struct {
         // and no objects of them.
         if (self.cur.overscale or self.cur.vg == @import("tiles").band.OVERSCALE_VIEWING_GROUP) return;
         const m = self.cur;
+        self.parts.drawn = !self.tap;
         if (self.hits) |h| h.feature(h.ctx, &self.cur, self.parts);
         if (self.cb) |cb| cb.feature(cb.ctx, m.class.ptr, m.class.len, m.s57_json.ptr, m.s57_json.len, m.cell_name.ptr, m.cell_name.len);
     }
@@ -290,6 +297,7 @@ pub const QuerySurface = struct {
             s.show_meta_bounds = true;
             self.visible = !self.cur.cancelled and resolve.visible(&self.cur, null, self.scale, &s);
         }
+        self.tap = true;
         self.testRings(rings);
     }
     fn strokeLine(ctx: *anyopaque, _: rs.ColorToken, _: f64, _: rs.Dash, lines: []const []const rs.TilePoint, _: ?f64) rs.Error!void {
@@ -508,15 +516,15 @@ test "a hit has the lines at the point, for the safety contour and the scale of 
     const Case = struct { meta: rs.FeatureMeta = .{}, line: []const rs.TilePoint = &near, want: ?Parts };
     var ctx: u8 = 0;
     for ([_]Case{
-        .{ .want = .{ .line = true } },
+        .{ .want = .{ .line = true, .drawn = true } },
         .{ .line = &far, .want = null },
         // The view does not draw the limit of the cell.
         .{ .meta = .{ .masked = true }, .want = null },
         // Only the safety contour of the settings is a line of the view.
-        .{ .meta = .{ .safety = .{ .lo = 5, .hi = 10 } }, .want = .{ .safety = true } },
+        .{ .meta = .{ .safety = .{ .lo = 5, .hi = 10 } }, .want = .{ .safety = true, .drawn = true } },
         .{ .meta = .{ .safety = .{ .lo = 10, .hi = 20 } }, .want = null },
         // The scale of the view is 1:50,000.
-        .{ .meta = .{ .scamin = 50000 }, .want = .{ .line = true } },
+        .{ .meta = .{ .scamin = 50000 }, .want = .{ .line = true, .drawn = true } },
         .{ .meta = .{ .scamin = 49999 }, .want = null },
         // The view draws no line below one of higher priority.
         .{ .meta = .{ .vg = 26220, .vg_over = 12410 }, .want = null },

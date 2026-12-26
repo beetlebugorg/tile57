@@ -3988,6 +3988,8 @@ pub const Chart = struct {
     /// callback.
     fn replayPick(self: *Chart, a: std.mem.Allocator, lon: f64, lat: f64, zoom: f64, opts: QueryOptions, qs: *render.query.QuerySurface) !void {
         const t = @import("tiles").tile;
+        // The tiles end here. Closer to the pole, the last row would answer for another place.
+        if (@abs(lat) > 85.05112878) return;
         // Query the tile at the VIEW zoom, not the finest: its features are already
         // SCAMIN-bucketed to what's displayed, the tile exists (it's what's drawn),
         // and the pick radius (tile units) maps to a constant on-screen distance.
