@@ -1281,7 +1281,10 @@ pub const ARCHIVE_NAME = "chartplotter";
 ///   a display with `ignore_scamin` lacked objects far out, with no word about it.
 /// - 8: an area with only a limit, in the layer of the areas for a pick. Before it, a tap
 ///   inside an area where nobody may anchor did not name it.
-pub const BAKE_REVISION: u32 = 8;
+/// - 10: a danger of a native S-101 chart with no depth. Before it, many of them had
+///   only their plain symbol, and not the sign of an isolated danger. (9 is taken by
+///   another change.)
+pub const BAKE_REVISION: u32 = 10;
 
 /// What the text of the metadata says of the bake: null for an archive of
 /// another program, and 0 for a bake from before the first number. The two

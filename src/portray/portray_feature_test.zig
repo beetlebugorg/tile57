@@ -1276,6 +1276,10 @@ test "a danger of a native chart with no depth and no water level is a danger" {
         .{ .danger = .{ .class = .wreck, .water_level = "3" }, .sign = true, .base = true },
         .{ .danger = .{ .class = .obstruction }, .sign = true, .base = true },
         .{ .danger = .{ .class = .rock }, .sign = true, .base = true },
+        .{ .danger = .{ .class = .wreck, .water_level = "4" }, .sign = true, .base = true },
+        .{ .danger = .{ .class = .wreck, .water_level = "3", .category = "1" }, .sign = false, .base = false },
+        .{ .danger = .{ .class = .obstruction, .water_level = "3" }, .sign = true, .base = true },
+        .{ .danger = .{ .class = .rock, .water_level = "5", .surrounding = "5" }, .sign = true, .base = false },
     };
     var dangers: [rows.len]s101.testchart.Danger = undefined;
     for (rows, &dangers) |row, *d| d.* = row.danger;
@@ -1291,9 +1295,67 @@ test "a danger of a native chart with no depth and no water level is a danger" {
         // The answer of a query has only what the chart says.
         try std.testing.expect(std.mem.indexOf(u8, json, "defaultClearanceDepth") == null);
         try std.testing.expect(!has(stream, "QUESMRK1"));
-        // The bake knows the depth of each one that has no depth in the rules.
-        if (i < 10) try std.testing.expect(entry == .choice);
+        // The bake knows the depth of each one, so the archive has the sign too.
+        try std.testing.expect(entry == .choice);
+        const c = entry.choice;
+        const outcome: s57.danger.Outcome = if (c.depth > 10) .normal else if (c.water == null or c.water.? >= 10) .isolated else .shallow;
+        try std.testing.expectEqual(row.sign, has(c.shoal[@backingInt(outcome)], "PointInstruction:ISODGR01"));
     }
+}
+
+// The bake gives a danger with no depth the depth of `missingClearanceDepth`. Where the
+// rules find a depth by themselves, both must give the same picture.
+test "the careful depth of a danger gives what the rules give without it" {
+    portray.setQuiet(true);
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const adapter = @import("s101").adapter;
+    const Pair = @typeInfo(@FieldType(@FieldType(portray.Adapted, "root"), "simple")).pointer.child;
+    var b = try write.Builder.init(a, .{ .dsnm = "TEST10.000", .isdt = "20261226", .params = .{ .cscl = 12000 } });
+    var bare = std.ArrayList(portray.Adapted).empty;
+    var given = std.ArrayList(portray.Adapted).empty;
+    for ([_][]const u8{ "Wreck", "Obstruction", "UnderwaterAwashRock" }) |code| {
+        const wreck = std.mem.eql(u8, code, "Wreck");
+        for ([_][]const u8{ "", "3", "4", "5" }) |level| for ([_][]const u8{ "", "1", "2", "6" }) |category| {
+            for ([_][]const u8{ "", "1", "2", "3" }) |exposition| for ([_][]const u8{ "", "-3", "0", "5", "20", "87" }) |water| {
+                if (wreck and level.len == 0) continue; // the rules find no depth
+                if (category.len > 0 and std.mem.eql(u8, code, "UnderwaterAwashRock")) continue;
+                const i = bare.items.len;
+                const at = [3]f64{ -76.47 + @as(f64, @floatFromInt(i)) * 0.0001, 38.95, 0 };
+                _ = try b.point(try b.objectCode("WRECKS"), .{ .lon = at[0], .lat = at[1] }, &.{});
+                var simple = std.ArrayList(Pair).empty;
+                for ([_]Pair{
+                    .{ .name = "waterLevelEffect", .value = level },
+                    .{ .name = if (wreck) "categoryOfWreck" else "categoryOfObstruction", .value = category },
+                    .{ .name = "expositionOfSounding", .value = exposition },
+                    .{ .name = "surroundingDepth", .value = water },
+                }) |pair| if (pair.value.len > 0) try simple.append(a, pair);
+                var row = portray.Adapted{
+                    .feature_index = @intCast(i),
+                    .code = code,
+                    .primitive = "Point",
+                    .root = .{ .simple = try a.dupe(Pair, simple.items) },
+                    .points = try a.dupe([3]f64, &.{at}),
+                };
+                try bare.append(a, row);
+                const depth = adapter.missingClearanceDepth(code, row.root) orelse return error.NoDepth;
+                try simple.append(a, .{ .name = "defaultClearanceDepth", .value = try adapter.fmtFloat(a, depth) });
+                row.root = .{ .simple = simple.items };
+                try given.append(a, row);
+            };
+        };
+    }
+    const cell = try s57.parseCell(a, try b.write(a, null));
+    for ([_]f64{ 0, 10, 20.1, 30 }) |contour| for ([_]bool{ false, true }) |shallow| {
+        const ctx = portray.Context{ .safety_contour = contour, .shallow_water_dangers = shallow };
+        const want = try portray.portrayCellWithAdapted(a, &cell, bare.items, "", ctx);
+        const got = try portray.portrayCellWithAdapted(a, &cell, given.items, "", ctx);
+        for (bare.items, 0..) |row, i| {
+            errdefer std.debug.print("{s} {any} at {d} m\n", .{ row.code, row.root.simple, contour });
+            try std.testing.expectEqualStrings(want[i].?, got[i].?);
+        }
+    };
 }
 
 test "the top of a slope that bends around water is on land" {
