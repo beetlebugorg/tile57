@@ -235,6 +235,53 @@ fn overlaps(b0: [4]f64, b1: [4]f64) bool {
     return b0[0] <= b1[2] and b0[2] >= b1[0] and b0[1] <= b1[3] and b0[3] >= b1[1];
 }
 
+/// The least width and length of a danger area in a tile below the band of its chart, in
+/// the units of a tile: two pixels of a display with 512 points for a tile.
+const SPECK = 16;
+
+/// The area that stands for a danger which is narrower than SPECK in a tile: a square for
+/// a small one, and a band along it for a long one. A flat ring has no area and no line,
+/// so the danger would be gone. Null when the danger is wider.
+fn dangerSpeck(parts: []const []s57.LonLat, z: u8, x: u32, y: u32) ?[5]mvt.Point {
+    var first: ?[4]mvt.Point = null; // west, east, north, south
+    for (parts) |part| for (part) |pt| {
+        const p = tile.project(pt.lon(), pt.lat(), z, x, y, tile.EXTENT);
+        const e = if (first) |*e| e else {
+            first = @splat(p);
+            continue;
+        };
+        if (p.x < e[0].x) e[0] = p;
+        if (p.x > e[1].x) e[1] = p;
+        if (p.y < e[2].y) e[2] = p;
+        if (p.y > e[3].y) e[3] = p;
+    };
+    const e = first orelse return null;
+    // The band goes from end to end on the longer one of the two axes.
+    const wide = e[1].x - e[0].x >= e[3].y - e[2].y;
+    const small = @max(e[1].x - e[0].x, e[3].y - e[2].y) < SPECK;
+    var a: [2]i64 = if (wide) .{ e[0].x, e[0].y } else .{ e[2].y, e[2].x };
+    var b: [2]i64 = if (wide) .{ e[1].x, e[1].y } else .{ e[3].y, e[3].x };
+    const len = b[0] - a[0];
+    const h = SPECK / 2;
+    if (!small) for (parts) |part| for (part) |pt| {
+        const p = tile.project(pt.lon(), pt.lat(), z, x, y, tile.EXTENT);
+        const q: [2]i64 = if (wide) .{ p.x, p.y } else .{ p.y, p.x };
+        const at = a[1] + if (len > 0) @divFloor((b[1] - a[1]) * (q[0] - a[0]), len) else 0;
+        if (@abs(q[1] - at) > h) return null;
+    };
+    if (small) {
+        const x_mid = @divFloor(e[0].x + e[1].x, 2);
+        const y_mid = @divFloor(e[2].y + e[3].y, 2);
+        const mid: [2]i64 = if (wide) .{ x_mid, y_mid } else .{ y_mid, x_mid };
+        a = .{ mid[0] - h, mid[1] };
+        b = .{ mid[0] + h, mid[1] };
+    }
+    const ring = [5][2]i64{ .{ a[0], a[1] - h }, .{ b[0], b[1] - h }, .{ b[0], b[1] + h }, .{ a[0], a[1] + h }, .{ a[0], a[1] - h } };
+    var out: [5]mvt.Point = undefined;
+    for (ring, &out) |r, *o| o.* = if (wide) .{ .x = @intCast(r[0]), .y = @intCast(r[1]) } else .{ .x = @intCast(r[1]), .y = @intCast(r[0]) };
+    return out;
+}
+
 // Clip + per-tile simplify (Go baker quantizeRing): Douglas-Peucker then drop
 // collinear/duplicate vertices so dense coastlines don't blow MapLibre's
 // 65535-vertex-per-fill-segment cap. quantizeRingExact (no DP) is the fallback for
@@ -1277,7 +1324,10 @@ pub const ARCHIVE_NAME = "chartplotter";
 ///   bake did not compare its CRC, so a chart could have a wrong depth.
 /// - 7: each object below the band of its chart, in the layers of mvt.FAR. Before it,
 ///   a display with `ignore_scamin` lacked objects far out, with no word about it.
-pub const BAKE_REVISION: u32 = 7;
+/// - 10: a danger area of under two pixels stays far out, and is two pixels wide there.
+///   Before it, a danger with no sign in its middle was in no tile there. (8 and 9 are
+///   taken by other changes.)
+pub const BAKE_REVISION: u32 = 10;
 
 /// What the text of the metadata says of the bake: null for an archive of
 /// another program, and 0 for a bake from before the first number. The two
@@ -3188,10 +3238,25 @@ fn processFeatureParsed(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize,
     }
     if (!any_overlap or projected.items.len == 0) return;
 
+    // Far below the scale of a chart an area of under two pixels is left out. A danger
+    // must not go: it stays, and is two pixels wide at least.
+    var area_detail = opts.detail;
+    var speck = false;
+    if (f.prim == 3 and isDangerClass(f.objl) and opts.detail.min_area2 > 0) {
+        area_detail.min_area2 = 0;
+        if (dangerSpeck(geo_parts, z, x, y)) |square| {
+            speck = true;
+            projected.clearRetainingCapacity();
+            worlds.clearRetainingCapacity();
+            try projected.append(la, try la.dupe(mvt.Point, &square));
+            try worlds.append(la, null);
+        }
+    }
+
     if (f.prim == 3) {
         var rings = std.ArrayList([]const mvt.Point).empty;
         for (projected.items, worlds.items) |proj, world| {
-            const ring = if (hasRanks(world)) try clipWorldPoly(la, world.?, proj, z, x, y, box, opts.detail) else try clipSimplifyPoly(la, proj, box, opts.detail);
+            const ring = if (hasRanks(world)) try clipWorldPoly(la, world.?, proj, z, x, y, box, area_detail) else try clipSimplifyPoly(la, proj, box, area_detail);
             if (ring.len >= 3) try rings.append(la, ring);
         }
         // Best-available: cut this cell's fill where a finer cell covers the ground.
@@ -3230,7 +3295,7 @@ fn processFeatureParsed(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize,
     var stroke_geo: []const []s57.LonLat = geo_parts;
     var stroke_proj: []const []const mvt.Point = projected.items;
     var stroke_detail = if (hasRanks(worlds.items[0])) opts.detail.ranked() else opts.detail;
-    if (!opts.suppress_lines and p.lines.len > 0 and cell.needsDrawableBoundary(f)) {
+    if (!speck and !opts.suppress_lines and p.lines.len > 0 and cell.needsDrawableBoundary(f)) {
         var stroke_storage = std.ArrayList([]mvt.Point).empty;
         // The baker's per-cell drawn-boundary cache: the drawableLineParts subset plus each
         // vertex's precomputed world coord. Reproject the cached world with a linear
@@ -3278,7 +3343,7 @@ fn processFeatureParsed(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize,
 
     if (!opts.suppress_lines) for (p.lines, 0..) |ln, li| {
         const lmeta = painted(fmeta, ln.paint);
-        if (opts.line_cuts) |cuts| if (cuts.get(.{ .feature = @intCast(fi), .line = @intCast(li), .plain = bnd == 0 })) |cut| {
+        if (!speck) if (opts.line_cuts) |cuts| if (cuts.get(.{ .feature = @intCast(fi), .line = @intCast(li), .plain = bnd == 0 })) |cut| {
             const solid = std.mem.eql(u8, ln.style, "solid") and (ln.edges.len > 0 or !force_dash);
             try emitCutLine(la, cut.kept, ln, solid, lmeta, valdco, z, x, y, tb, box, opts, surf);
             for (cut.under) |u| {
@@ -3288,12 +3353,17 @@ fn processFeatureParsed(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize,
             }
             continue;
         };
-        if (ln.edges.len > 0) {
+        if (ln.edges.len > 0 and !speck) {
             try emitEdgeLine(la, cell, f, ln, lmeta, valdco, z, x, y, tb, box, opts, surf);
             continue;
         }
         if (!std.mem.eql(u8, ln.style, "solid")) {
             if (linestyle.lookup(ln.style)) |info| {
+                if (speck) {
+                    // No sign of the line has room here, so its pen draws the edge.
+                    try linestyle.drawPlainLine(la, stroke_proj, info.pen(ln.color), info.width_px, .solid, box, area_detail, &lmeta, valdco, surf);
+                    continue;
+                }
                 // Complex linestyle: tessellated dash runs + tangent-rotated symbols.
                 try linestyle.drawComplexLine(la, stroke_geo, info, ln.style, ln.color, !opts.suppress_points, z, x, y, box, &lmeta, surf);
                 continue;
@@ -3301,6 +3371,7 @@ fn processFeatureParsed(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize,
         }
         var dash = rs.Dash.named(ln.style);
         if (dash == .solid and force_dash) dash = .dashed;
+        if (speck) dash = .solid; // a gap would be as long as the danger
         try linestyle.drawPlainLine(la, stroke_proj, ln.color, ln.width, dash, box, stroke_detail, &lmeta, valdco, surf);
     };
     // Once for the feature: the edges are the same in the two boundary passes.

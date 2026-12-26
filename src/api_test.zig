@@ -2509,3 +2509,70 @@ test "what lies in the way: the best chart of each place, and what a view hides"
     try testing.expectError(error.InvalidView, tile57.compose.way(src, arena, points[0..1], .{ .safety_contour = 5 }));
     try testing.expectError(error.InvalidView, tile57.compose.way(src, arena, &points, .{ .safety_contour = std.math.nan(f64) }));
 }
+
+test "a danger area narrower than two pixels stays in the tiles far out" {
+    const a = testing.allocator;
+    var arena_state = std.heap.ArenaAllocator.init(a);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    var b = try tile57.enc.Builder.init(a, .{ .dsnm = "US5TEST1.000", .params = .{ .cscl = 12_000 } });
+    defer b.deinit();
+    const box = [_]tile57.enc.Point{
+        .{ .lon = 10, .lat = 50 },   .{ .lon = 10.1, .lat = 50 }, .{ .lon = 10.1, .lat = 50.1 },
+        .{ .lon = 10, .lat = 50.1 }, .{ .lon = 10, .lat = 50 },
+    };
+    _ = try b.area(try b.objectCode("M_COVR"), &.{&box}, &.{.{ .code = try b.attributeCode("CATCOV"), .value = "1" }});
+    _ = try b.area(try b.objectCode("DEPARE"), &.{&box}, &.{
+        .{ .code = try b.attributeCode("DRVAL1"), .value = "5" },
+        .{ .code = try b.attributeCode("DRVAL2"), .value = "9" },
+    });
+    // An obstruction and a wreck of 40 m, and an obstruction of 2 km that is 10 m wide.
+    const Mark = struct { class: []const u8, w: f64, h: f64, lat: f64 };
+    for ([_]Mark{
+        .{ .class = "OBSTRN", .w = 0.0005, .h = 0.0004, .lat = 50.02 },
+        .{ .class = "WRECKS", .w = 0.0005, .h = 0.0004, .lat = 50.05 },
+        .{ .class = "OBSTRN", .w = 0.0300, .h = 0.0001, .lat = 50.08 },
+    }) |m| _ = try b.area(try b.objectCode(m.class), &.{&.{
+        .{ .lon = 10.05, .lat = m.lat },             .{ .lon = 10.05 + m.w, .lat = m.lat },
+        .{ .lon = 10.05 + m.w, .lat = m.lat + m.h }, .{ .lon = 10.05, .lat = m.lat + m.h },
+        .{ .lon = 10.05, .lat = m.lat },
+    }}, &.{
+        .{ .code = try b.attributeCode("VALSOU"), .value = "2" },
+        .{ .code = try b.attributeCode("WATLEV"), .value = "3" },
+    });
+    const bytes = try b.write(a, null);
+    defer a.free(bytes);
+    const baked = try bakedChart("US5TEST1.000", bytes);
+    defer baked.deinit();
+
+    for (0..14) |z| {
+        errdefer std.debug.print("zoom {d}\n", .{z});
+        const n: f64 = @floatFromInt(@as(u32, 1) << @intCast(z));
+        for ([_]Mark{
+            .{ .class = "OBSTRN", .w = 0, .h = 0, .lat = 50.0202 },
+            .{ .class = "WRECKS", .w = 0, .h = 0, .lat = 50.0502 },
+            .{ .class = "OBSTRN", .w = 0, .h = 0, .lat = 50.08005 },
+        }) |m| {
+            errdefer std.debug.print("{s} at {d}\n", .{ m.class, m.lat });
+            const at = tile57.tile.lonLatToWorld(10.05025, m.lat);
+            const x: u32 = @intFromFloat(at[0] * n);
+            const y: u32 = @intFromFloat(at[1] * n);
+            const here = tile57.tile.project(10.05025, m.lat, @intCast(z), x, y, tile57.tile.EXTENT);
+            const raw = (try baked.chart.pmtilesReader().?.getTile(arena, @intCast(z), x, y)) orelse return error.NoTile;
+            var areas: usize = 0;
+            for (try tile57.mlt.decode(arena, raw)) |layer| for (layer.features) |f| {
+                const class = (tile57.mvt.valueOf(f.properties, "class") orelse continue).string;
+                if (f.geom_type == .point or !std.mem.eql(u8, class, m.class)) continue;
+                // A wreck has only a line. Within one pixel of its place, and at least two pixels wide.
+                var lo = f.parts[0][0];
+                var hi = lo;
+                for (f.parts[0]) |p| {
+                    lo = .{ .x = @min(lo.x, p.x), .y = @min(lo.y, p.y) };
+                    hi = .{ .x = @max(hi.x, p.x), .y = @max(hi.y, p.y) };
+                }
+                if (@min(hi.x - lo.x, hi.y - lo.y) >= @as(i32, if (z < 13) 16 else 1) and here.x >= lo.x - 8 and here.x <= hi.x + 8 and here.y >= lo.y - 8 and here.y <= hi.y + 8) areas += 1;
+            };
+            try testing.expect(areas > 0);
+        }
+    }
+}
