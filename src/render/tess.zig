@@ -16,7 +16,7 @@
 const std = @import("std");
 const c = @import("tess_c");
 
-// tess.c: libtess2 with an end to a lack of memory.
+// tess_memory.c: libtess2 with an end to a lack of memory.
 const Tess = opaque {};
 extern fn tg_tess_new() ?*Tess;
 extern fn tg_tess_free(t: *Tess) void;
