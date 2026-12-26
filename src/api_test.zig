@@ -2490,6 +2490,14 @@ test "what lies in the way: the best chart of each place, and what a view hides"
     try testing.expectEqual(Kind.danger, f[want.len - 1].kind);
     try testing.expectApproxEqAbs(11, f[want.len - 1].beside, 1);
 
+    // A way that lies wholly inside of the restricted area crosses no limit of it. The sign
+    // of the area stands in its middle, 300 m from here.
+    const inside = [_]Point{ .{ .lon = 10.0107, .lat = 50.0073, .port_m = 10, .starboard_m = 10 }, .{ .lon = 10.0113, .lat = 50.0073, .port_m = 0, .starboard_m = 0 } };
+    const in_it = for (try tile57.compose.way(src, arena, &inside, .{ .safety_contour = 5 })) |x| {
+        if (x.kind == .area) break x;
+    } else return error.NoArea;
+    try testing.expectEqualStrings("RESARE", in_it.class);
+
     // In a strip of 10 m the coarse chart says nothing about the place of a shoal.
     points[0].port_m = 10;
     f = try tile57.compose.way(src, arena, &points, .{ .safety_contour = 5 });
@@ -2513,4 +2521,32 @@ test "what lies in the way: the best chart of each place, and what a view hides"
     }
     try testing.expectError(error.InvalidView, tile57.compose.way(src, arena, points[0..1], .{ .safety_contour = 5 }));
     try testing.expectError(error.InvalidView, tile57.compose.way(src, arena, &points, .{ .safety_contour = std.math.nan(f64) }));
+}
+
+test "a pick closer to a pole than the tiles go finds nothing" {
+    const a = testing.allocator;
+    var arena_state = std.heap.ArenaAllocator.init(a);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    var b = try tile57.enc.Builder.init(a, .{ .dsnm = "POLE001.000", .isdt = "20261225", .params = .{ .cscl = 90000 } });
+    defer b.deinit();
+    const sea = wayBox(10, 84.9, 11, 86);
+    _ = try b.area(try b.objectCode("M_COVR"), &.{&sea}, &.{.{ .code = try b.attributeCode("CATCOV"), .value = "1" }});
+    _ = try b.area(try b.objectCode("DEPARE"), &.{&sea}, &.{ .{ .code = try b.attributeCode("DRVAL1"), .value = "5" }, .{ .code = try b.attributeCode("DRVAL2"), .value = "10" } });
+    const bytes = try b.write(arena, null);
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try std.fs.path.join(arena, &.{ try tmpPath(arena, &tmp), "POLE001.000" });
+    try std.Io.Dir.cwd().writeFile(testIo(), .{ .sub_path = path, .data = bytes });
+    const pm = (try tile57.bake.chartBytes(path, null)) orelse return error.NoArchive;
+    defer tile57.freeBytes(pm);
+    const chart = try tile57.Chart.openBytes(try arena.dupe(u8, pm), .pmtiles, null);
+    defer chart.deinit();
+    const cb = tile57.render.query.QueryCb{ .ctx = null, .feature = &QueryClasses.onFeature };
+    for ([_]f64{ 85.04, 85.06, 85.5, -85.5 }, [_]bool{ true, false, false, false }) |lat, there| {
+        errdefer std.debug.print("latitude {d}\n", .{lat});
+        QueryClasses.n = 0;
+        try chart.queryPoint(10.5, lat, 12, null, &cb);
+        try testing.expectEqual(there, QueryClasses.has("DEPARE"));
+    }
 }
