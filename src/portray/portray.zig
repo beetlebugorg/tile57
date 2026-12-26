@@ -63,6 +63,8 @@ const Ctx = struct {
     /// The settings of each feature of a danger pass, per adapted index. Empty
     /// in a pass with one context.
     settings: []const DangerSettings = &.{},
+    /// An allocation of an accessor failed, so a stream is missing.
+    no_memory: bool = false,
 };
 
 /// The settings that the danger rules read, for one feature of a danger pass.
@@ -99,6 +101,13 @@ threadlocal var g_ctx: ?*Ctx = null;
 // for each. `ctx` carries the pass's S-101 context parameters (null = the
 // fixed bake context). Returns 0 on success.
 extern fn tg_portray_run(dir_ptr: [*]const u8, dir_len: usize, ctx: ?*const CContext) callconv(.c) c_int;
+
+/// Runs the rules for the features of `ctx`. The shim reports each other error on
+/// stderr, and its features have no stream. A lack of memory is an error.
+fn run(ctx: *const Ctx, rules_dir: []const u8, cctx: *const CContext) error{OutOfMemory}!void {
+    const no_memory = -101; // TG_NO_MEMORY of lua_shim.c
+    if (tg_portray_run(rules_dir.ptr, rules_dir.len, cctx) == no_memory or ctx.no_memory) return error.OutOfMemory;
+}
 
 // Mirror of lua_shim.c's tg_portray_ctx (keep field order/types in sync).
 const CContext = extern struct {
@@ -379,7 +388,10 @@ fn tgp_emit(i: usize, instr_ptr: [*]const u8, instr_len: usize) callconv(.c) voi
     const c = g_ctx orelse return;
     if (i >= c.results.len) return;
     const instr = instr_ptr[0..instr_len];
-    c.results[i] = c.arena.dupe(u8, instr) catch "";
+    c.results[i] = c.arena.dupe(u8, instr) catch {
+        c.no_memory = true;
+        return;
+    };
     if (c.trace) |t| t.emit(i, c.results[i]);
     // Diagnostic (TILE57_DEBUG): a feature that couldn't be portrayed carries Default()'s
     // QUESMRK1 "?". Name the exact offender — cell, S-101 class, primitive, S-57 rcid,
@@ -651,7 +663,7 @@ fn runPass(arena: std.mem.Allocator, cell: *const s57.Cell, adapted: []const ada
     defer g_ctx = null;
 
     const cctx = pctx.toC();
-    _ = tg_portray_run(rules_dir.ptr, rules_dir.len, &cctx);
+    try run(&ctx, rules_dir, &cctx);
 
     // Re-key results to cell feature index: each original feature takes its
     // representative's (or, undeduped, its own) instruction stream.
@@ -870,7 +882,7 @@ fn runDangers(arena: std.mem.Allocator, cell: *const s57.Cell, adapted: []const 
     g_ctx = &ctx;
     defer g_ctx = null;
     const cctx = Context.bake.toC();
-    _ = tg_portray_run(rules_dir.ptr, rules_dir.len, &cctx);
+    try run(&ctx, rules_dir, &cctx);
 
     // The runs of a feature follow each other in the order of the loops above.
     var i: usize = 0;
@@ -981,18 +993,15 @@ pub fn portrayCellVariantsAdapted(arena: std.mem.Allocator, cell: *const s57.Cel
     var cp = CellPortrayal{ .base = base, .dangers = try runDangers(arena, cell, adapted, rules_dir) };
     if (areas.items.len > 0 or hasUnmappedArea(cell)) {
         const ctx = Context.bake.with(.{ .plain_boundaries = true });
-        if (runAdapted(arena, cell, areas.items, rules_dir, ctx)) |streams| {
-            cp.plain = try drawUnmapped(arena, cell, streams, ctx, .areas);
-        } else |_| {}
+        cp.plain = try drawUnmapped(arena, cell, try runAdapted(arena, cell, areas.items, rules_dir, ctx), ctx, .areas);
     }
     if (points_len > 0) {
-        if (runAdapted(arena, cell, points.items, rules_dir, Context.bake.with(.{ .simplified_symbols = true }))) |streams| {
-            for (points.items[points_len..]) |ad| streams[ad.feature_index] = null;
-            cp.simplified = streams;
-        } else |_| {}
+        const streams = try runAdapted(arena, cell, points.items, rules_dir, Context.bake.with(.{ .simplified_symbols = true }));
+        for (points.items[points_len..]) |ad| streams[ad.feature_index] = null;
+        cp.simplified = streams;
     }
     if (lights.items.len > 0)
-        cp.lights = runAdapted(arena, cell, lights.items, rules_dir, Context.bake.with(.{ .full_light_lines = true })) catch null;
+        cp.lights = try runAdapted(arena, cell, lights.items, rules_dir, Context.bake.with(.{ .full_light_lines = true }));
     // One pass per language the chart states. The catalogue compares
     // featureName.language against PreferredLanguage, so each pass picks that
     // language's name and leaves every other instruction as it was.
@@ -1005,7 +1014,7 @@ pub fn portrayCellVariantsAdapted(arena: std.mem.Allocator, cell: *const s57.Cel
             @memcpy(buf[0..lang.len], lang);
             buf[lang.len] = 0;
             const z: [:0]const u8 = buf[0..lang.len :0];
-            const st = portrayCellWithAdapted(arena, cell, adapted, rules_dir, Context.bake.with(.{ .preferred_language = z })) catch continue;
+            const st = try portrayCellWithAdapted(arena, cell, adapted, rules_dir, Context.bake.with(.{ .preferred_language = z }));
             try passes.append(arena, .{ .lang = lang, .streams = st });
         }
         cp.national = passes.items;
