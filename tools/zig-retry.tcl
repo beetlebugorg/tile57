@@ -98,7 +98,14 @@ if {$signal ne ""} {
     set had [info exists env(ZIG_LOCAL_CACHE_DIR)]
     if {$had} {set old $env(ZIG_LOCAL_CACHE_DIR)}
     set env(ZIG_LOCAL_CACHE_DIR) $cache
-    lassign [run $argv] code signal
+    # An argument --cache-dir wins over the variable, and build.zig passes
+    # one: the new folder goes there too.
+    set again $argv
+    set i [lsearch -exact $again --cache-dir]
+    if {$i >= 0 && $i + 1 < [llength $again]} {lset again [expr {$i + 1}] $cache}
+    set i [lsearch -glob $again --cache-dir=*]
+    if {$i >= 0} {lset again $i --cache-dir=$cache}
+    lassign [run $again] code signal
     if {$had} {set env(ZIG_LOCAL_CACHE_DIR) $old} else {unset env(ZIG_LOCAL_CACHE_DIR)}
     file delete -force $cache
     if {$signal ne ""} {

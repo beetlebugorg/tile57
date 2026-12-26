@@ -24,20 +24,22 @@ proc readFile {path} {
 
 # A false zig runs `first` on its first call, `then` on its second, and
 # `third` on each later one, `then` when it is "". Each call writes a line of
-# `calls`: the local cache that it got, and the number of files in it.
+# `calls`: the local cache that it got, and the number of files in it. As in
+# Zig, an argument --cache-dir wins over ZIG_LOCAL_CACHE_DIR. ARGS come after
+# `build install`.
 # Gives the exit code, the number of calls, and the lines of the summary.
-proc try {first then {third ""}} {
+proc try {first then {third ""} args} {
     global tmp top env
     if {$third eq ""} {set third $then}
     set zig [file join $tmp zig]
     foreach name {calls summary} {file delete [file join $tmp $name]}
     set f [open $zig w]
-    puts $f "#!/bin/sh\nulimit -c 0\nc=\$\{ZIG_LOCAL_CACHE_DIR:-none\}\necho \"call \$c \$(ls -A \"\$c\" 2>/dev/null | wc -l | tr -d ' ')\" >> '$tmp/calls'\nn=\$(wc -l < '$tmp/calls')\nif \[ \$n -eq 1 \]; then\n$first\nelif \[ \$n -eq 2 \]; then\n$then\nelse\n$third\nfi"
+    puts $f "#!/bin/sh\nulimit -c 0\nc=\$\{ZIG_LOCAL_CACHE_DIR:-none\}\np=\nfor a in \"\$@\"; do\nif \[ \"\$p\" = --cache-dir \]; then c=\$a; fi\ncase \$a in --cache-dir=*) c=\$\{a#--cache-dir=\} ;; esac\np=\$a\ndone\necho \"call \$c \$(ls -A \"\$c\" 2>/dev/null | wc -l | tr -d ' ')\" >> '$tmp/calls'\nn=\$(wc -l < '$tmp/calls')\nif \[ \$n -eq 1 \]; then\n$first\nelif \[ \$n -eq 2 \]; then\n$then\nelse\n$third\nfi"
     close $f
     file attributes $zig -permissions 0755
     set env(GITHUB_STEP_SUMMARY) [file join $tmp summary]
     set code 0
-    if {[catch {exec [info nameofexecutable] [file join $top tools zig-retry.tcl] $zig build install 2>@1} ::out options]} {
+    if {[catch {exec [info nameofexecutable] [file join $top tools zig-retry.tcl] $zig build install {*}$args 2>@1} ::out options]} {
         set code [lindex [dict get $options -errorcode] 2]
     }
     list $code [regexp -all call [readFile $tmp/calls]] [regexp -all {\n} [readFile $tmp/summary]]
@@ -68,6 +70,14 @@ set env(ZIG_LOCAL_CACHE_DIR) $tmp/own
 check "a cache of the caller" [try {kill -ABRT $$} {kill -ABRT $$} {exit 0}] {0 3 2}
 check "is the cache of the first two" [lmap c [lrange [split [string trim [readFile $tmp/calls]] \n] 0 1] {lindex $c 1}] [list $tmp/own $tmp/own]
 unset env(ZIG_LOCAL_CACHE_DIR)
+# build.zig passes --cache-dir, which wins over the variable (#137).
+foreach form {{--cache-dir ARG} --cache-dir=ARG} {
+    set form [string map [list ARG $tmp/arg] $form]
+    check "a crash with $form, then a third build" [try {kill -ABRT $$} {kill -ABRT $$} {exit 0} {*}$form] {0 3 2}
+    set calls [split [string trim [readFile $tmp/calls]] \n]
+    check "with $form, the first two keep it" [lmap c [lrange $calls 0 1] {lindex $c 1}] [list $tmp/arg $tmp/arg]
+    check "with $form, the third has an empty cache of its own" [list [string match */zig-retry-cache-* [lindex $calls 2 1]] [lindex $calls 2 2]] {1 0}
+}
 check "a crash of a compiler that zig started" [try [says SEGV "$tmp/zig build-exe -OReleaseSafe main.zig"] {exit 0}] {0 2 1}
 check "the same in another folder" [try [says ABRT "cd /a && $tmp/zig build-lib main.zig"] {exit 0}] {0 2 1}
 
