@@ -596,3 +596,35 @@ comptime {
         "tgc_simple_valuetype",
     }) |name| @export(&@field(@This(), name), .{ .name = name, .visibility = .hidden });
 }
+
+/// Fails one allocation and gives all others, so that a step that goes on without its
+/// memory comes to the end of the work.
+const FailsOnce = struct {
+    in: std.mem.Allocator,
+    at: usize,
+    count: usize = 0,
+
+    fn allocator(self: *FailsOnce) std.mem.Allocator {
+        return .{ .ptr = self, .vtable = &.{ .alloc = alloc, .resize = std.mem.Allocator.noResize, .remap = std.mem.Allocator.noRemap, .free = std.mem.Allocator.noFree } };
+    }
+
+    fn alloc(ctx: *anyopaque, len: usize, alignment: std.mem.Alignment, ret: usize) ?[*]u8 {
+        const self: *FailsOnce = @ptrCast(@alignCast(ctx));
+        defer self.count += 1;
+        return if (self.count == self.at) null else self.in.rawAlloc(len, alignment, ret);
+    }
+};
+
+test "a catalogue that had too little memory is an error, and never a part of it" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    var all: FailsOnce = .{ .in = arena.allocator(), .at = std.math.maxInt(usize) };
+    _ = try load(all.allocator());
+    try std.testing.expect(all.count > 1000);
+    var n: usize = 0;
+    while (n < all.count) : (n += 1) {
+        _ = arena.reset(.retain_capacity);
+        var once: FailsOnce = .{ .in = arena.allocator(), .at = n };
+        if (load(once.allocator())) |_| return error.CatalogueWithAHole else |e| try std.testing.expectEqual(error.OutOfMemory, e);
+    }
+}
