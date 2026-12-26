@@ -1557,3 +1557,67 @@ test "dangers of one kind ask the rules one time, and a danger that differs in o
     const second = want_twin[1].choice.shoal[0] orelse want_twin[1].choice.shoal[1].?;
     try std.testing.expect(!std.mem.eql(u8, first, second));
 }
+
+/// The outcomes of a rock, a wreck, and an obstruction with the same water
+/// level, each `each` times. The rock and the obstruction have the same
+/// sounding too. `runs` gets the count of
+/// runs of the rules.
+fn kindsOutcomes(a: std.mem.Allocator, each: usize, share: bool, runs: *usize) ![]const s57.danger.Entry {
+    var b = try write.Builder.init(a, .{ .dsnm = "TEST09.000", .isdt = "20261226", .params = .{ .cscl = 12000 } });
+    _ = try b.area(try b.objectCode("DEPARE"), &.{&.{
+        .{ .lon = -76.50, .lat = 38.90 }, .{ .lon = -76.46, .lat = 38.90 }, .{ .lon = -76.46, .lat = 38.92 },
+        .{ .lon = -76.50, .lat = 38.92 }, .{ .lon = -76.50, .lat = 38.90 },
+    }}, &.{ .{ .code = try b.attributeCode("DRVAL1"), .value = "2" }, .{ .code = try b.attributeCode("DRVAL2"), .value = "5" } });
+    const depth = [_]s57.Attr{
+        .{ .code = try b.attributeCode("VALSOU"), .value = "1.5" },
+        .{ .code = try b.attributeCode("WATLEV"), .value = "3" },
+    };
+    // A dangerous wreck with no sounding: it draws in its own way. With the
+    // sounding of the rock it would draw as the rock does.
+    const wreck = [_]s57.Attr{
+        .{ .code = try b.attributeCode("CATWRK"), .value = "2" },
+        .{ .code = try b.attributeCode("WATLEV"), .value = "3" },
+    };
+    var n: usize = 0;
+    for (0..each) |_| {
+        for ([_]struct { []const u8, []const s57.Attr }{ .{ "UWTROC", &depth }, .{ "WRECKS", &wreck }, .{ "OBSTRN", &depth } }) |kind| {
+            const lon = -76.495 + 0.002 * @as(f64, @floatFromInt(n));
+            _ = try b.point(try b.objectCode(kind[0]), .{ .lon = lon, .lat = 38.91 }, kind[1]);
+            n += 1;
+        }
+    }
+    const cell = try s57.parseCell(a, try b.write(a, null));
+    portray.danger_test.share_kinds = share;
+    defer portray.danger_test.share_kinds = true;
+    const out = (try portray.portrayCellVariants(a, &cell, "")).dangers.?;
+    runs.* = portray.danger_test.runs;
+    return out[cell.features.len - n ..];
+}
+
+test "a rock, a wreck, and an obstruction are three kinds, and two of each kind ask the rules one time" {
+    portray.setQuiet(true);
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var one: usize = 0;
+    var two: usize = 0;
+    var two_each: usize = 0;
+    _ = try kindsOutcomes(a, 1, true, &one);
+    const got = try kindsOutcomes(a, 2, true, &two);
+    const want = try kindsOutcomes(a, 2, false, &two_each);
+    // Each of the three has a choice, or the test proves nothing.
+    for (want[0..3]) |e| try std.testing.expect(e == .choice);
+    // The second of each kind costs no run, and no class takes the runs of
+    // another one: three kinds have the runs of three dangers.
+    try std.testing.expectEqual(one, two);
+    try std.testing.expectEqual(2 * one, two_each);
+    var alone: usize = 0;
+    _ = try kindsOutcomes(a, 1, false, &alone);
+    try std.testing.expectEqual(alone, one);
+    try expectSameOutcomes(want, got);
+    // The wreck does not look like the rock, so a wreck with the runs of a
+    // rock fails above.
+    const rock = want[0].choice.shoal[0] orelse want[0].choice.shoal[1].?;
+    const wreck = want[1].choice.shoal[0] orelse want[1].choice.shoal[1].?;
+    try std.testing.expect(!std.mem.eql(u8, rock, wreck));
+}
