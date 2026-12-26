@@ -321,6 +321,13 @@ pub fn lightReachTiles(range_m: f64, z: u8, lat: f64) f64 {
 /// A box in degrees: min_lon, min_lat, max_lon, max_lat.
 pub const LonLatBox = [4]f64;
 
+/// A meridional span may contain an anchor at either end. A ground
+/// length projects farthest from the equator, even if the maximum range
+/// and the most poleward anchor happen to belong to different lights.
+pub fn lightBoxReachTiles(range_m: f64, z: u8, box: LonLatBox) f64 {
+    return lightReachTiles(range_m, z, @max(@abs(box[1]), @abs(box[3])));
+}
+
 /// True when two boxes have a point in common. One branch for the four sides,
 /// as the loop over all features of a cell asks this for each tile.
 pub inline fn touches(a: LonLatBox, b: LonLatBox) bool {

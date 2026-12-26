@@ -524,7 +524,7 @@ fn chartTiles(b: [4]f64, light_bbox: ?[4]f64, light_range_m: f64, cscl: i32, min
     var z = minzoom;
     while (z <= @min(maxzoom, deepest)) : (z += 1) {
         n +|= tilesOf(b, z, 0);
-        if (light_bbox) |lb| n +|= tilesOf(lb, z, @ceil(scene.lightReachTiles(light_range_m, z, (lb[1] + lb[3]) * 0.5)));
+        if (light_bbox) |lb| n +|= tilesOf(lb, z, @ceil(tile.lightBoxReachTiles(light_range_m, z, lb)));
     }
     return n;
 }
@@ -1161,7 +1161,7 @@ pub const Baker = struct {
                 // there's a coverage hole, not stray light figures at overview zoom).
                 if (holefill_z) continue;
                 const lb = sp.light_bbox orelse continue;
-                const reach = scene.lightReachTiles(sp.light_range_m, z, (lb[1] + lb[3]) * 0.5);
+                const reach = tile.lightBoxReachTiles(sp.light_range_m, z, lb);
                 // Saturating: the range comes from a light's attributes, and
                 // the box below clamps to the tile grid.
                 const m: u32 = numcast.satInt(u32, @ceil(reach));
@@ -1969,6 +1969,32 @@ fn countOverscHatches(a: std.mem.Allocator, sink: *CollectSink, z: u8, x: u32, y
         };
     }
     return n;
+}
+
+test "a directional light near either pole still reaches the last tile of its leg" {
+    const gpa = std.testing.allocator;
+    const noop = struct {
+        fn run(_: ?*anyopaque, _: u8, _: u32, _: u32, _: []const u8) anyerror!void {}
+    };
+    var baker = Baker.init(gpa, 16, 16, .{ .ctx = null, .func = noop.run });
+    defer baker.deinit();
+    // A 10 NM eastward leg at 70 degrees ends at longitude 0.486427.
+    // A second light one degree closer to the equator must not shorten it.
+    const Case = struct { lo: f64, hi: f64, y: u32 };
+    for ([_]Case{
+        .{ .lo = 69, .hi = 70, .y = 14666 },
+        .{ .lo = -70, .hi = -69, .y = 50869 },
+    }) |c| {
+        const spans = [_]CellSpan{.{
+            .bounds = .{ -0.01, c.lo - 0.01, 0.003, c.hi + 0.01 },
+            .light_bbox = .{ 0, c.lo, 0, c.hi },
+            .light_range_m = 18_520,
+        }};
+        const at_end = TileClip{ .zs = 16, .sx = 32856, .sy = c.y };
+        try std.testing.expectEqual(1, baker.plannedTiles(.berthing, &spans, 1, .extend_min, at_end));
+        const away = TileClip{ .zs = 16, .sx = 32858, .sy = c.y };
+        try std.testing.expectEqual(0, baker.plannedTiles(.berthing, &spans, 1, .extend_min, away));
+    }
 }
 
 test "buildTileMap reach ring: a light cell contributes one ring beyond its bbox" {
