@@ -143,6 +143,10 @@ test "a tap reads the tiles that the map has on the screen" {
         try tile57.compose.queryAtLevel(src, LON + 0.0001, LAT + 0.0001, zoom, level, null, &cb);
         try testing.expectEqualStrings(want, taps.cell[0..taps.len]);
     }
+    // The area of the fine chart goes from 2 to 50 m, and that of the wide one from 20 m.
+    // With a safety contour of 10 m only the fine one is unsafe, up to its deeper end.
+    for ([_]?u8{ null, 14, 15 }, [_]?f64{ null, null, 50 }) |level, want|
+        try testing.expectEqual(want, try tile57.compose.deeperContour(src, LON, LAT, zoom, level, 3000, 3000, 10));
     // The water goes on in both, and a level past the last one is the last one.
     for ([_]?u8{ null, 15, 255 }) |level| {
         var far: [8]f32 = undefined;

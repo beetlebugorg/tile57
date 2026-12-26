@@ -1912,9 +1912,10 @@ tile57_status tile57_compose_water_at_level(tile57_compose *c, double lon, doubl
  * *out is NaN when the charts of the view have the contour, or when they need none. Where
  * two charts take two contours, *out is the deeper one. For a turned view, pass the size
  * of the box around it. The call reads the tiles of the view, so make it when the view
- * rests, and not for each frame. */
+ * rests, and not for each frame. LEVEL is the one that the map draws, as in
+ * tile57_compose_query_at_level: it decides which chart is on the screen. */
 tile57_status tile57_compose_deeper_contour(tile57_compose *c, double lon, double lat, double zoom,
-                                            uint32_t width, uint32_t height,
+                                            uint8_t level, uint32_t width, uint32_t height,
                                             double safety_contour, double *out,
                                             tile57_error *err);
 

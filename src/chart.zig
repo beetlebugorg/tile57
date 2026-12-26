@@ -2546,13 +2546,14 @@ fn floorInt(v: f64) i64 {
 }
 
 /// The contour that the charts of a view draw in place of the safety contour `safety`,
-/// because they lack it. The deepest one, or null when they have it or need none.
-pub fn composeDeeperContour(src: *compose_mod.ComposeSource, lon: f64, lat: f64, zoom: f64, w: u32, h: u32, safety: f64) !?f64 {
+/// because they lack it. The deepest one, or null when they have it or need none. `level`
+/// is the one of the tiles that the map draws at `zoom`, as for `composeQueryAtLevel`.
+pub fn composeDeeperContour(src: *compose_mod.ComposeSource, lon: f64, lat: f64, zoom: f64, level: ?u8, w: u32, h: u32, safety: f64) !?f64 {
     try tile.checkView(lon, lat, zoom, w, h);
     if (!std.math.isFinite(safety)) return error.InvalidView;
     var arena = std.heap.ArenaAllocator.init(gpa);
     defer arena.deinit();
-    const z = @max(@min(tile.viewLevel(zoom), src.loop_max), src.minz);
+    const z = composeLevel(src, zoom, level);
     const upp = render.query.unitsPerPx(tile.EXTENT, @floatFromInt(z), zoom);
     const ext: f64 = @floatFromInt(tile.EXTENT);
     const half = [2]f64{ @as(f64, @floatFromInt(w)) / 2 * upp, @as(f64, @floatFromInt(h)) / 2 * upp };
