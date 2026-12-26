@@ -467,6 +467,7 @@ pub fn build(b: *std.Build) void {
         .root_source_file = b.path("src/tiles/tiles.zig"),
         .imports = &.{.{ .name = "numcast", .module = numcast_mod }},
     });
+    s101_mod.addImport("tiles", tiles_mod); // the window index for depth and land
 
     // Render engine (src/render/): the semantic Surface contract + noop
     // surface, the resolver (colors at palette, display gates), and the pixel
@@ -1309,6 +1310,7 @@ pub fn build(b: *std.Build) void {
     s57_test.addAnonymousImport("s57codes_json", .{ .root_source_file = b.path("vendor/s101/s57codes.json") });
     const s101_test = addPkgTest(b, test_step, "src/s101/s101.zig", target, optimize, &.{
         .{ .name = "s57", .module = s57_mod },
+        .{ .name = "tiles", .module = tiles_mod },
     });
     addCatalogueJson(b, s101_test); // catalogue.zig @embedFile's the JSON
     // pmtiles.zig's reader lock drops to raw pthread on POSIX, so this needs libc too.
