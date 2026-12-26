@@ -859,7 +859,7 @@ fn composeContent(a: std.mem.Allocator, part: *const geometry.partition.Partitio
             seen[ci] = true;
             const c = part.cells[ci];
             const lb = c.light_bbox orelse continue;
-            const r = tile.lightReachTiles(c.light_range_m, z, (lb[1] + lb[3]) * 0.5);
+            const r = tile.lightBoxReachTiles(c.light_range_m, z, lb);
             const w_tl = tile.lonLatToWorld(lb[0], lb[3]);
             const w_br = tile.lonLatToWorld(lb[2], lb[1]);
             const fx: f64 = @floatFromInt(tx);
