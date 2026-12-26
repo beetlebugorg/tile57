@@ -57,6 +57,19 @@ pub const Colors = struct {
     }
 };
 
+/// The color token of the number on a depth contour. The catalogue draws these
+/// numbers (SAFCON) in SNDG2. By day tile57 uses the gray of the contour itself,
+/// so that a contour number is not taken for a bold sounding.
+pub fn contourNumber(palette: PaletteId) []const u8 {
+    return if (palette == .day) "CHGRD" else "SNDG2";
+}
+
+test "contourNumber: a color of the palette, and no other" {
+    try std.testing.expectEqualStrings("CHGRD", contourNumber(.day));
+    try std.testing.expectEqualStrings("SNDG2", contourNumber(.dusk));
+    try std.testing.expectEqualStrings("SNDG2", contourNumber(.night));
+}
+
 // Read the decimal byte inside the first <tag>NNN</tag> within `s` — the
 // <red>/<green>/<blue> children of an <item>'s <srgb> block (unambiguous: the
 // sibling <cie> block carries <x>/<y>/<L>). Mirrors style.zig tagByte.
