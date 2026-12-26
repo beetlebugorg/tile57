@@ -2465,6 +2465,45 @@ pub fn composeWaterAround(src: *compose_mod.ComposeSource, lon: f64, lat: f64, z
     ws.reach(max_px, bearing, out);
 }
 
+fn floorInt(v: f64) i64 {
+    return @intFromFloat(@floor(v));
+}
+
+/// The contour that the charts of a view draw in place of the safety contour `safety`,
+/// because they lack it. The deepest one, or null when they have it or need none.
+pub fn composeDeeperContour(src: *compose_mod.ComposeSource, lon: f64, lat: f64, zoom: f64, w: u32, h: u32, safety: f64) !?f64 {
+    try tile.checkView(lon, lat, zoom, w, h);
+    if (!std.math.isFinite(safety)) return error.InvalidView;
+    var arena = std.heap.ArenaAllocator.init(gpa);
+    defer arena.deinit();
+    const z = @max(@min(tile.viewLevel(zoom), src.loop_max), src.minz);
+    const upp = render.query.unitsPerPx(tile.EXTENT, @floatFromInt(z), zoom);
+    const ext: f64 = @floatFromInt(tile.EXTENT);
+    const half = [2]f64{ @as(f64, @floatFromInt(w)) / 2 * upp, @as(f64, @floatFromInt(h)) / 2 * upp };
+    var cs: render.contour.ContourSurface = .{ .want = @floatCast(safety), .half = half };
+    const n: i64 = @as(i64, 1) << @intCast(z);
+    const at = tile.lonLatToWorld(lon, lat);
+    const mid = [2]f64{ (at[0] - @floor(at[0])) * @as(f64, @floatFromInt(n)), std.math.clamp(at[1], 0, 1) * @as(f64, @floatFromInt(n)) };
+    // One turn of the world at most.
+    const reach = [2]f64{ @min(half[0] / ext, @as(f64, @floatFromInt(n)) / 2), half[1] / ext };
+    var y: i64 = @max(0, floorInt(mid[1] - reach[1]));
+    while (y <= @min(n - 1, floorInt(mid[1] + reach[1]))) : (y += 1) {
+        var x = floorInt(mid[0] - reach[0]);
+        while (x <= floorInt(mid[0] + reach[0])) : (x += 1) {
+            _ = arena.reset(.retain_capacity);
+            const one = [_]Chart.QueryTile{.{
+                .tx = @intCast(@mod(x, n)),
+                .ty = @intCast(y),
+                .qx = (mid[0] - @as(f64, @floatFromInt(x))) * ext,
+                .qy = (mid[1] - @as(f64, @floatFromInt(y))) * ext,
+            }};
+            composeReplay(src, arena.allocator(), z, &one, cs.asSurface(), &cs);
+        }
+    }
+    // A tile has the depth with 32 bits. The chart has it in centimeters.
+    return if (cs.drawn) |d| @round(@as(f64, d) * 100) / 100 else null;
+}
+
 /// The deepest tiles that a way reads. At this zoom one unit is less than 0.2 m.
 const WAY_ZOOM = 16;
 
