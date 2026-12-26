@@ -1,0 +1,2 @@
+<!-- area: Speed -->
+- **The middle of an area with many edges is found faster.** The search for the place of the sign in the middle of an area looked at each edge of the area for each of its steps. It now holds the edges in bands of latitude and looks at the bands near the step. The place is the same, to the last bit. In the bake of the chart US5UAADC this search was 19 % of the time and is now 4 %.
