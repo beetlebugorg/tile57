@@ -564,6 +564,13 @@ fn appendNode(arena: std.mem.Allocator, kb: *std.ArrayList(u8), node: adapter.CN
 /// not dedupe) for any of those.
 fn dedupKey(arena: std.mem.Allocator, ad: adapter.Adapted, f: s57.Feature, referenced: *const std.AutoHashMap(u64, void)) []const u8 {
     if (std.mem.eql(u8, ad.primitive, "Point")) return "";
+    return dedupKeyAny(arena, ad, f, referenced);
+}
+
+/// The key of `dedupKey`, for a point too. Only for a pass in which no rule
+/// reads the place of a feature or another feature at its place: the pass of
+/// the dangers.
+fn dedupKeyAny(arena: std.mem.Allocator, ad: adapter.Adapted, f: s57.Feature, referenced: *const std.AutoHashMap(u64, void)) []const u8 {
     if (f.frefs.len > 0) return "";
     if (f.foid != 0 and referenced.contains(f.foid)) return "";
     var kb = std.ArrayList(u8).empty;
@@ -865,6 +872,9 @@ const Dangers = struct {
     cell: *const s57.Cell,
     adapted: []const adapter.Adapted,
     out: []s57.danger.Entry,
+    /// For each feature of the cell that is a danger with a choice: the place
+    /// of its first run in the results. Dangers of one kind share their runs.
+    first_run: []const usize,
     /// The accessors of the rules. `ctx.adapted` has one entry for each run.
     ctx: Ctx,
 
@@ -876,6 +886,18 @@ const Dangers = struct {
         var runs = std.ArrayList(adapter.Adapted).empty;
         var settings = std.ArrayList(DangerSettings).empty;
         var by_edge = std.ArrayList(bool).empty; // per run: readsQuality, as in runPass
+        // Two dangers with the same class, shape, and attributes get the same
+        // answers: the rules of the three classes read these, the settings, and
+        // the quality of the position, and the depths are attributes. They read
+        // no place and no other feature at it. So one of a kind runs, as in
+        // `runPass`, and here a point has a kind too. A native S-101 cell can
+        // have the quality of a position in a record that is not in the tree,
+        // so there each danger runs.
+        const first_run = try arena.alloc(usize, cell.features.len);
+        @memset(first_run, 0);
+        var referenced = std.AutoHashMap(u64, void).init(arena);
+        for (cell.features) |cf| for (cf.frefs) |fr| try referenced.put(fr.lnam, {});
+        var kinds = std.StringHashMap(usize).init(arena); // the key of a kind -> the feature that runs for it
         for (adapted) |ad| {
             if (!isDanger(ad.code)) continue;
             out[ad.feature_index] = .unknown;
@@ -884,6 +906,16 @@ const Dangers = struct {
             const water = depthAttr(ad, "surroundingDepth");
             const own_edges = readsQuality(cell, ad);
             out[ad.feature_index] = .{ .choice = .{ .depth = depth, .water = water, .sounding = sounding, .shoal = @splat(null), .deep = @splat(null) } };
+            const kind = if (own_edges or cell.native or !danger_test.share_kinds) "" else dedupKeyAny(arena, ad, cell.features[ad.feature_index], &referenced);
+            if (kind.len > 0) {
+                const gop = try kinds.getOrPut(kind);
+                if (gop.found_existing) {
+                    first_run[ad.feature_index] = first_run[gop.value_ptr.*];
+                    continue;
+                }
+                gop.value_ptr.* = ad.feature_index;
+            }
+            first_run[ad.feature_index] = runs.items.len;
             for (std.enums.values(Outcome)) |o| {
                 const contour = contourFor(o, depth, water) orelse continue;
                 for ([_]bool{ false, true }) |below| {
@@ -898,13 +930,14 @@ const Dangers = struct {
                 }
             }
         }
+        danger_test.runs = runs.items.len;
         const results = try arena.alloc([]const u8, runs.items.len);
         for (results) |*r| r.* = "";
         const feat_to_adapted = try arena.alloc(?usize, cell.features.len);
         @memset(feat_to_adapted, null);
         for (runs.items, 0..) |ad, i| feat_to_adapted[ad.feature_index] = i;
         const ctx = Ctx{ .adapted = runs.items, .results = results, .arena = arena, .cell = cell, .feat_to_adapted = feat_to_adapted, .settings = settings.items, .by_edge = by_edge.items };
-        return .{ .cell = cell, .adapted = adapted, .out = out, .ctx = ctx };
+        return .{ .cell = cell, .adapted = adapted, .out = out, .first_run = first_run, .ctx = ctx };
     }
 
     /// The count of runs.
@@ -932,13 +965,14 @@ const Dangers = struct {
         const Outcome = s57.danger.Outcome;
         const out = d.out;
         const results = d.ctx.results;
-        // The runs of a feature follow each other in the order of the loops above.
-        var i: usize = 0;
+        // The runs of a feature follow each other in the order of the loops of
+        // `prepare`. Dangers of one kind have the same depths, so the same runs.
         for (d.adapted) |ad| {
             const e = &out[ad.feature_index];
             if (!isDanger(ad.code) or e.* != .choice) continue;
             const c = &e.choice;
-            const first = i;
+            const first = d.first_run[ad.feature_index];
+            var i = first;
             var failed = false;
             for (std.enums.values(Outcome)) |o| {
                 if (contourFor(o, c.depth, c.water) == null) continue;
@@ -1188,6 +1222,15 @@ fn runJobs(arena: std.mem.Allocator, cell: *const s57.Cell, rules_dir: []const u
 
 /// The most threads beside the caller for the passes of one chart.
 const MAX_PASS_THREADS = 7;
+
+/// For the tests of the pass of the dangers.
+pub const danger_test = struct {
+    /// False: each danger runs the rules itself, as before dangers of one
+    /// kind shared their runs.
+    pub threadlocal var share_kinds: bool = true;
+    /// The count of runs of the last pass that this thread prepared.
+    pub threadlocal var runs: usize = 0;
+};
 
 /// The fewest runs of a part of the pass of the dangers. A part has a Lua state
 /// of its own, with the rules loaded, so a small part costs more than it saves.
