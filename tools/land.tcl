@@ -185,8 +185,8 @@ namespace eval land {
             {wasm js}
         }
         release {
-            {scripts/**}
-            {test-1 test-2}
+            {scripts/** tools/release/** tools/test/release-gate.sh}
+            {test-1 test-2 release-gate}
         }
         docs {
             {docs/** site.fm}
@@ -223,6 +223,7 @@ namespace eval land {
         build {{} {"$ZIG" build}}
         test-1 {{} {e=$(mktemp); "$ZIG" build install test -Dtest-part=1/2 2>"$e"; r=$?; cat "$e" >&2; if [ $r = 0 ] && grep -q "^failed command: " "$e"; then echo "land: the tests passed, and a test wrote on stderr"; r=1; fi; rm -f "$e"; exit $r}}
         test-2 {{} {e=$(mktemp); "$ZIG" build test -Dtest-part=2/2 2>"$e"; r=$?; cat "$e" >&2; if [ $r = 0 ] && grep -q "^failed command: " "$e"; then echo "land: the tests passed, and a test wrote on stderr"; r=1; fi; rm -f "$e"; exit $r}}
+        release-gate {{} {PATH="$(dirname "$(command -v "$ZIG")"):$PATH" tools/test/release-gate.sh}}
         wasm  {{} {"$ZIG" build wasm-engine}}
         js    {{node} {node bindings/js/demo/report-test.mjs && node bindings/js/test/style-settings.mjs && node bindings/js/test/closed-handle.mjs && node bindings/js/test/settings.mjs}}
         go    {{go} {"$ZIG" build && cd bindings/go && go test ./...}}
