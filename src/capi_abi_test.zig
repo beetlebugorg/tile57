@@ -330,13 +330,13 @@ test "a compositor keeps its partition in the file that the host names" {
             // This chart has the contours of 1.8 and 3.6 m, and none of 2 or 3.
             for ([_][2]f64{ .{ 1.8, std.math.nan(f64) }, .{ 2, 3.6 }, .{ 3, 3.6 }, .{ 3.6, std.math.nan(f64) }, .{ 0, std.math.nan(f64) }, .{ 100, std.math.nan(f64) } }) |x| {
                 var deeper: f64 = 0;
-                try eq(c.TILE57_OK, c.tile57_compose_deeper_contour(comp, -76.455, 38.96, 15, 800, 600, x[0], &deeper, &err));
+                try eq(c.TILE57_OK, c.tile57_compose_deeper_contour(comp, -76.455, 38.96, 15, 14, 800, 600, x[0], &deeper, &err));
                 if (std.math.isNan(x[1])) try testing.expect(std.math.isNan(deeper)) else try testing.expectEqual(x[1], deeper);
                 // No chart is there.
-                try eq(c.TILE57_OK, c.tile57_compose_deeper_contour(comp, 100, 0, 15, 800, 600, x[0], &deeper, &err));
+                try eq(c.TILE57_OK, c.tile57_compose_deeper_contour(comp, 100, 0, 15, 14, 800, 600, x[0], &deeper, &err));
                 try testing.expect(std.math.isNan(deeper));
-                try eq(c.TILE57_ERR_BADARG, c.tile57_compose_deeper_contour(comp, -76.455, 38.96, 15, 0, 600, x[0], &deeper, &err));
-                try eq(c.TILE57_ERR_BADARG, c.tile57_compose_deeper_contour(comp, -76.455, 38.96, 15, 800, 600, x[0], null, &err));
+                try eq(c.TILE57_ERR_BADARG, c.tile57_compose_deeper_contour(comp, -76.455, 38.96, 15, 14, 0, 600, x[0], &deeper, &err));
+                try eq(c.TILE57_ERR_BADARG, c.tile57_compose_deeper_contour(comp, -76.455, 38.96, 15, 14, 800, 600, x[0], null, &err));
             }
             try way(comp);
             // On the other side of the world there is no chart and no sign.
