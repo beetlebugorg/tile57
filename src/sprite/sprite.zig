@@ -21,6 +21,7 @@ pub const glyph = @import("glyph.zig");
 pub const glyphpbf = @import("glyphpbf.zig");
 test {
     _ = glyph;
+    _ = glyphpbf;
 }
 
 /// device px per 0.01-mm symbol unit (matches the Go oracle's raster.go pxPerUnit).

@@ -55,26 +55,7 @@ pub const declutter = @import("declutter.zig");
 pub const labelcache = @import("labelcache.zig"); // per-tile label-candidate memo (the view label pass)
 
 test {
-    _ = paint;
-    _ = gpu;
-    _ = batch;
-    _ = surface;
+    // Each public part, so no test of a new part is forgotten.
+    @import("std").testing.refAllDecls(@This());
     _ = seethrough;
-    _ = tess;
-    _ = vector;
-    _ = declutter;
-    _ = labelcache;
-    _ = noop;
-    _ = inspect;
-    _ = query;
-    _ = water;
-    _ = resolve;
-    _ = canvas;
-    _ = raster;
-    _ = pixel;
-    _ = ascii;
-    _ = symbols;
-    _ = sndfrm;
-    _ = font;
-    _ = pdf;
 }
