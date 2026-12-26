@@ -37,7 +37,9 @@
 # branch: -publish takes from DIR only the states of the checks, and
 # pushes, comments, and records a failure itself (land::publish). A tip in
 # tools/land-hold.txt on main never lands: the first word of each line is
-# the full hash of a tip. -once makes one round of -watch.
+# the full hash of a tip. -once makes one round of -watch. -publish lands
+# no branch that changes `.github/` or tools/land.tcl (lockGlobs): such a
+# change moves the power of the lander, and lands only by hand.
 #
 # The checks of a branch take the longest in three places: the build, the
 # tests, and the symbology app. Each is the compile of one large program
@@ -167,6 +169,10 @@ namespace eval land {
     variable repo beetlebugorg/tile57
     variable root [file dirname [file dirname [file normalize [info script]]]]
     variable deep {build.zig build.zig.zon .github/workflows/** tools/land.tcl}
+    # The lock of the publish job: a change of these files changes the power
+    # of the lander itself (a workflow, or the code that pushes with its
+    # rights), so -publish never lands it. They land only by hand.
+    variable lockGlobs {.github/** tools/land.tcl}
     variable quietGlobs {
         *.md docs/dev/** changes/** LICENSE .gitignore .github/ISSUE_TEMPLATE/**
     }
@@ -337,6 +343,17 @@ proc land::checksOf {path files all} {
     set want [concat $always build]
     foreach n [plan $files 0] {if {$n in {test-1 test-2 symbology-unit symbology js}} {lappend want $n}}
     lmap n [dict keys $checks] {if {$n ni $want} continue; set n}
+}
+
+# The files of BASE..TIP that only a land by hand may change (lockGlobs).
+# --no-renames: a workflow with a new name is a workflow deleted and one
+# added, and both count.
+proc land::locked {base tip} {
+    variable lockGlobs
+    lmap f [split [git diff --name-only --no-renames $base $tip] \n] {
+        if {$f eq "" || ![matches $lockGlobs $f]} continue
+        set f
+    }
 }
 
 # The words of a comment for the way PATH.
@@ -1564,6 +1581,21 @@ proc land::publish {dir} {
                 dropReq $state $name
                 continue
             }
+            # The lock, right before the push: this code comes from main, so a
+            # branch cannot take it out.
+            set lock [locked $base [exec git -C $wt rev-parse HEAD]]
+            if {[llength $lock]} {
+                catch {git worktree remove --force $wt}
+                set why "it changes [join [lmap f $lock {string cat `$f`}] {, }]. A change of `.github/` or of `tools/land.tcl` lands only by hand, after a read for security"
+                foreach it $items {
+                    set c [dict get $it commit]
+                    tell $state [issues $base $c] "The land of `[dict get $it branch]` ([string range $c 0 9]) stopped: $why." 0
+                    failedAt $state $c $why
+                }
+                puts "land: $name: $why"
+                dropReq $state $name
+                continue
+            }
             if {[catch {merged $wt $items $base} sha opts]} {
                 puts "land: $name: no merge: $sha"
                 catch {git worktree remove --force $wt}
@@ -1898,7 +1930,7 @@ proc land::main {argv} {
     if {[dict get $o only] eq "full"} {dict set o fullpath 1}
     puts "land: watch origin for branches land/NAME, each [dict get $o every] s"
     while 1 {
-        if {[catch {git fetch -q --prune origin +refs/heads/land/*:refs/remotes/origin/land/*} err]} {
+        if {[catch {git fetch -q --prune origin +refs/heads/land/*:refs/remotes/origin/land/* +refs/heads/main:refs/remotes/origin/main} err]} {
             puts "land: fetch failed: $err"
         }
         set failed [held]
@@ -1930,6 +1962,10 @@ proc land::main {argv} {
         if {$ice ne ""} {puts "land: main is frozen at [string range $ice 0 9] (the branch land-freeze): only land/fix-* lands"}
         foreach {name sha} [split $lines " \n"] {
             if {$name eq "" || $sha in $failed} continue
+            # A tip that main has already has nothing to land: an old branch
+            # that nobody deleted. It gets no pass and no entry in failed,
+            # and -waiting does not name it.
+            if {![catch {git merge-base --is-ancestor $sha origin/main}]} continue
             if {$ice ne "" && ![repair $name]} continue
             # -only: the branches of one way. An error of git counts as full.
             # A deferred branch counts as full, so a full run picks it up.

@@ -612,6 +612,74 @@ lassign [land -first] rc out
 check "first: only with -watch" [list $rc [lindex [split $out \n] 0]] {1 {land: -first and -take go with -watch}}
 foreach b [heads] {g push -q origin --delete land/$b}
 
+# A branch whose tip main has already: an old one that nobody deleted. No
+# pass takes it, -first does not name it, and it is not in failed.
+g fetch -q origin
+g push -q origin refs/remotes/origin/main:refs/heads/land/z-old
+g push -q origin refs/remotes/origin/main~1:refs/heads/land/z-older
+set h [file join $tmp h93]; file delete -force $h
+lassign [land -watch -once -first] rc out
+check "on main: -first names no branch" [lsearch -all -inline [split $out \n] first:*] {}
+lassign [land -watch -once -handoff $h] rc out
+check "on main: no pass" [glob -nocomplain -directory $h *.land] {}
+check "on main: not in failed" [expr {[g rev-parse origin/main] in [failedTips] || [g rev-parse origin/main~1] in [failedTips]}] 0
+lassign [land -waiting] rc out
+check "on main: -waiting names none" [list $rc $out] {0 {}}
+set new [branch land/z-new [list src/z.zig "// z\n"]]
+lassign [land -watch -once -first] rc out
+check "on main: a new branch beside them is the first" [lsearch -all -inline [split $out \n] first:*] [list "first: land/z-new@$new"]
+foreach b [heads] {g push -q origin --delete land/$b}
+
+# The lock of -publish: a branch that changes .github/ or tools/land.tcl
+# does not land at GitHub, also when its checks pass. A workflow with a new
+# name, and one that is only deleted, count too.
+g fetch -q origin
+g checkout -q -B work origin/main
+wfile $wc/.github/workflows/old.yml "name: old\n"
+wfile $wc/.github/workflows/two.yml "name: two\n"
+g add -A
+g commit -q -m "Two workflows, landed by hand"
+g push -q origin work:main
+proc changed {name script} {
+    g fetch -q origin
+    g checkout -q -B work origin/main
+    eval $script
+    g add -A
+    g commit -q -m "Change $name"
+    g push -q -f origin work:refs/heads/$name
+    g fetch -q origin
+    g rev-parse origin/$name
+}
+set i 0
+foreach {label script file} {
+    "a new workflow" {wfile $::wc/.github/workflows/new.yml "name: new\n"} .github/workflows/new.yml
+    "a changed workflow" {wfile $::wc/.github/workflows/old.yml "name: changed\n"} .github/workflows/old.yml
+    "a file of .github/actions" {wfile $::wc/.github/actions/a/action.yml "name: a\n"} .github/actions/a/action.yml
+    "the lander" {wfile $::wc/tools/land.tcl "[readFile $::wc/tools/land.tcl]# more\n"} tools/land.tcl
+    "a deleted workflow" {g rm -q .github/workflows/old.yml} .github/workflows/old.yml
+    "a workflow with a new name" {g mv .github/workflows/two.yml .github/workflows/three.yml} .github/workflows/three.yml
+} {
+    incr i
+    set before [g rev-parse origin/main]
+    set tip [changed land/lock-$i $script]
+    set h [file join $tmp h94-$i]; file delete -force $h
+    lassign [land -watch -once -handoff $h] rc out
+    check "lock, $label: the checks pass" [dict get [readFile $h/land-lock-$i.land] result] passed
+    lassign [land -publish $h] rc out
+    g fetch -q origin
+    check "lock, $label: main stays" [g rev-parse origin/main] $before
+    check "lock, $label: the reason" [string match "*it changes*`$file`*lands only by hand*" $out] 1
+    check "lock, $label: in failed" [expr {$tip in [failedTips]}] 1
+    g push -q origin --delete land/lock-$i
+    g checkout -q main
+}
+check "lock: a new name counts both files" [string match "*`.github/workflows/two.yml`*" $out] 1
+set tip [branch land/lock-ok [list src/ok.zig "// ok\n"]]
+set h [file join $tmp h95]; file delete -force $h
+lassign [land -watch -once -handoff $h] rc out
+lassign [land -publish $h] rc out
+check "lock: a branch of code lands" [onMain src/ok.zig] 1
+
 # -check: only with -dry, and only names of checks.
 lassign [land HEAD -check fmt] rc out
 check "check: -check without -dry stops" [list $rc [lindex [split $out \n] 0]] {1 {land: -check goes only with -dry}}

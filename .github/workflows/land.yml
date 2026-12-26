@@ -57,9 +57,10 @@ jobs:
   # It also chooses the one branch of this pass, and its tip, for all parts
   # (tools/land.tcl -first): a part that chose for itself saw a freeze end
   # between two of them on 2026-12-25, and the parts checked two branches,
-  # so no branch landed. With no branch to check, the parts still run: the
-  # part main checks texts again, and the publish job names the branches
-  # that wait for their authors.
+  # so no branch landed. A tip that main has already is no branch to
+  # check. The check jobs start only when a branch waits, or a text that
+  # the part main checks again (the folder recheck of the state). Else
+  # this job names the branches that wait for their authors.
   waits:
     name: The branches that wait
     if: github.ref == 'refs/heads/main'
@@ -68,6 +69,7 @@ jobs:
     outputs:
       count: ${{ steps.list.outputs.count }}
       take: ${{ steps.first.outputs.take }}
+      work: ${{ steps.first.outputs.work }}
     steps:
       - id: list
         env:
@@ -101,11 +103,22 @@ jobs:
           take=$(printf '%s\n' "$out" | sed -n 's/^first: //p' | head -1)
           echo "the branch of this pass: ${take:-none}" >> "$GITHUB_STEP_SUMMARY"
           echo "take=$take" >> "$GITHUB_OUTPUT"
+          work=0
+          if [ -n "$take" ] || ls .git/tile57-land/recheck/*.req > /dev/null 2>&1; then work=1; fi
+          echo "work=$work" >> "$GITHUB_OUTPUT"
+      # The same step as at the end of publish, for a run with no check.
+      - name: The branches that wait for their authors
+        if: steps.list.outputs.count != '0' && steps.first.outputs.work != '1'
+        run: |
+          if out=$(tclsh tools/land.tcl -waiting); then echo "no branch land/* waits for its author"; exit 0; fi
+          printf '%s\n' "$out"
+          { echo "### Waits for its author"; printf '%s\n' "$out" | sed 's/^/- /'; } >> "$GITHUB_STEP_SUMMARY"
+          exit 1
 
   check:
     name: Check the branches land/* (${{ matrix.part }})
     needs: waits
-    if: needs.waits.outputs.count != '0'
+    if: needs.waits.outputs.work == '1'
     # The names of tools/land.tcl (land::partNames). A job that stops does
     # not stop the others: their caches are still worth the save, and the
     # publish job runs only when all four ended well.
