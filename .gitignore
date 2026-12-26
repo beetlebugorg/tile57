@@ -19,6 +19,8 @@ cache.sqlite
 # Zig
 /.zig-cache/
 /zig-out/
+/bindings/tcl/examples/*/.zig-cache/
+/bindings/tcl/examples/*/zig-out/
 
 # Release archives staged by scripts/package-release.sh
 /dist/

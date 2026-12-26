@@ -62,7 +62,7 @@ pub fn embeddedLinestyles(a: std.mem.Allocator) ![]style.LineStyleSrc {
 // effort — a malformed/short style is simply skipped. `gpa` outlives the bake.
 // The first caller in a process wins, also over the styles of another catalogue.
 pub fn registerLinestyles(gpa: std.mem.Allocator, srcs: []const style.LineStyleSrc) void {
-    engine.scene.linestyle.registerLinestylesXml(gpa, srcs);
+    engine.scene.linestyle.registerLinestylesXml(gpa, srcs) catch {};
 }
 
 // Embedded palette stylesheet bytes by file name (e.g. "daySvgStyle.css"); the
@@ -244,25 +244,28 @@ pub fn symbolRunImage(io: std.Io, a: std.mem.Allocator, catalog_dir: []const u8,
 }
 
 // Emit sprite-mln.{json,png} and its pattern sheet sprite-mln-pat.{json,png},
-// each + identical @2x copies (MapLibre requests @2x on
+// each at 1x and at 2x (MapLibre requests @2x on
 // HiDPI; a missing @2x sheet fails the whole sprite load).
 pub fn emitSpriteMln(io: std.Io, a: std.mem.Allocator, catalog_dir: []const u8, css_name: []const u8, out_dir: []const u8, base: []const u8, soundings: []const []const u8) !sprite.Atlas {
-    // The MapLibre style pipeline bakes the base (1x) sheet; @2x is a separate
-    // (currently identical) copy the loader requires.
+    // The symbols at 2x have two pixels where the ones at 1x have one, and say so in
+    // `pixelRatio`: they draw at the same size, and sharper. The area fills have one
+    // density for each display.
     // The pattern sheet goes beside it as BASE-pat: the style names it so
     // (maplibre.zig, the sheet "pat" of the sprite array).
     const atlas = try spriteMlnBytes(io, a, catalog_dir, css_name, soundings, 1.0);
+    const sharp = try spriteMlnBytes(io, a, catalog_dir, css_name, soundings, 2.0);
     const pat = try spritePatternsBytes(io, a, catalog_dir, css_name, 1.0);
-    const sheets = [_]struct { base: []const u8, atlas: sprite.Atlas }{
-        .{ .base = base, .atlas = atlas },
-        .{ .base = try std.fmt.allocPrint(a, "{s}-pat", .{base}), .atlas = pat },
+    const sheets = [_]struct { name: []const u8, atlas: sprite.Atlas }{
+        .{ .name = "", .atlas = atlas },
+        .{ .name = "@2x", .atlas = sharp },
+        .{ .name = "-pat", .atlas = pat },
+        .{ .name = "-pat@2x", .atlas = pat },
     };
-    for (sheets) |sh| for ([_][]const u8{ "", "@2x" }) |suffix| {
-        const jn = try std.fmt.allocPrint(a, "{s}{s}.json", .{ sh.base, suffix });
-        const pn = try std.fmt.allocPrint(a, "{s}{s}.png", .{ sh.base, suffix });
-        try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = try std.fs.path.join(a, &.{ out_dir, jn }), .data = sh.atlas.json });
-        try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = try std.fs.path.join(a, &.{ out_dir, pn }), .data = sh.atlas.png });
-    };
+    for (sheets) |sh| {
+        const path = try std.fs.path.join(a, &.{ out_dir, try std.fmt.allocPrint(a, "{s}{s}", .{ base, sh.name }) });
+        try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = try std.fmt.allocPrint(a, "{s}.json", .{path}), .data = sh.atlas.json });
+        try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = try std.fmt.allocPrint(a, "{s}.png", .{path}), .data = sh.atlas.png });
+    }
     return atlas;
 }
 
@@ -388,13 +391,13 @@ pub fn bakePartitionDebug(io: std.Io, gpa: std.mem.Allocator, root_path: []const
     } else {
         // Merged: the band governing each zoom. Build that tier lazily, one resident at
         // a time (coarse→fine as z rises), so the finest tier is only built if reached.
-        const floors = try distinctFloorsDesc(a, cells);
+        const tiers = try geometry.partition.tiersOf(a, cells);
         var cur_tier: i16 = -1;
         var cur_faces: []geometry.plane.OwnedCell = &.{};
         defer if (cur_tier >= 0) geometry.plane.freeOwned(gpa, cur_faces);
         var z: u8 = minzoom;
         while (z <= maxzoom) : (z += 1) {
-            const t = governingTier(floors, z);
+            const t = governingTier(tiers, z);
             if (cur_tier != @as(i16, t)) {
                 if (cur_tier >= 0) geometry.plane.freeOwned(gpa, cur_faces);
                 cur_faces = try geometry.plane.ownedAtTierIndexed(gpa, cells, t);
@@ -429,23 +432,11 @@ fn deg7(d: f64) i32 {
     return @intFromFloat(@round(d * 1e7));
 }
 
-// Distinct band floors, DESCENDING (finest floor first) — the tier ladder.
-fn distinctFloorsDesc(a: std.mem.Allocator, cells: []const engine.geometry.plane.Cell) ![]u8 {
-    var seen = std.AutoHashMap(u8, void).init(a);
-    for (cells) |c| try seen.put(c.band_floor, {});
-    const out = try a.alloc(u8, seen.count());
-    var it = seen.keyIterator();
-    var i: usize = 0;
-    while (it.next()) |k| : (i += 1) out[i] = k.*;
-    std.mem.sort(u8, out, {}, comptime std.sort.desc(u8));
-    return out;
-}
-
-// The band floor governing zoom `z`: the largest floor ≤ z, or the coarsest if z is
-// below every floor (so zooming out never falls off the bottom).
-fn governingTier(floors_desc: []const u8, z: u8) u8 {
-    for (floors_desc) |t| if (t <= z) return t;
-    return floors_desc[floors_desc.len - 1];
+// The tier governing zoom `z`: the largest one ≤ z, or the coarsest if z is below every
+// tier (so zooming out never falls off the bottom).
+fn governingTier(tiers_desc: []const u8, z: u8) u8 {
+    for (tiers_desc) |t| if (t <= z) return t;
+    return tiers_desc[tiers_desc.len - 1];
 }
 
 /// Project + clip one tier's faces into the tiles of zoom `z` and stream them to `sw`
@@ -569,5 +560,33 @@ test "the offsets of the signs are those of the catalogue" {
         }
         try std.testing.expectApproxEqAbs(box[0] + box[2] / 2, o.x, 0.006);
         try std.testing.expectApproxEqAbs(box[1] + box[3] / 2, o.y, 0.006);
+    }
+}
+
+test "the sprite sheet for a sharp screen has twice the pixels at the same size" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const dir = try std.fs.path.join(a, &.{ ".zig-cache", "tmp", &tmp.sub_path });
+    _ = try emitSpriteMln(io, a, "", DEFAULT_CSS, dir, "s", &.{});
+
+    const Sign = struct { x: u32, y: u32, width: u32, height: u32, pixelRatio: f64 };
+    const Sheet = std.json.ArrayHashMap(Sign);
+    var sheets: [2]Sheet = undefined;
+    for ([_][]const u8{ "s.json", "s@2x.json" }, &sheets) |name, *sheet| {
+        const text = try tmp.dir.readFileAlloc(io, name, a, .unlimited);
+        sheet.* = try std.json.parseFromSliceLeaky(Sheet, a, text, .{});
+    }
+    try std.testing.expectEqual(sheets[0].map.count(), sheets[1].map.count());
+    for (sheets[0].map.keys(), sheets[0].map.values()) |id, one| {
+        const two = sheets[1].map.get(id).?;
+        try std.testing.expectEqual(1, one.pixelRatio);
+        try std.testing.expectEqual(2, two.pixelRatio);
+        // A side rounds up to a whole pixel, so twice the small one can be a bit more.
+        try std.testing.expect(two.width <= 2 * one.width and two.width + 4 > 2 * one.width);
+        try std.testing.expect(two.height <= 2 * one.height and two.height + 4 > 2 * one.height);
     }
 }

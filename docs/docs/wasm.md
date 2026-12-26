@@ -8,7 +8,7 @@ The full engine builds to one wasm module:
 zig build wasm-engine
 ```
 
-The build writes `zig-out/bin/tile57-engine.wasm`. The module has the full [C API](c-api.md): bake, chart, compose, style, and raster. It also has the embedded Lua portrayal engine, the S-101 catalogue, and the label fonts. A JavaScript host can bake charts and get tiles in the client, with no server.
+The build writes `zig-out/bin/tile57-engine.wasm`. The module has the full [C API](c-api.md): bake, chart, compose, style, and raster. It also has the embedded Lua portrayal engine, the S-101 catalogue, and the label fonts. A JavaScript host can bake charts and get tiles in the client, with no server. For your first picture with Node.js, begin with [Use the bindings](guides/bindings.md#javascript).
 
 ## The host contract
 
@@ -27,7 +27,7 @@ The build writes `zig-out/bin/tile57-engine.wasm`. The module has the full [C AP
 
 `bindings/js` is the JavaScript package of the engine, with the name `tile57`. Its main export is the full engine:
 
-- `tile57.mjs` wraps each export of the module: the allocation in linear memory, the C strings, the output parameters, and the decode of `tile57_error`.
+- `tile57.mjs` wraps the exports that a browser host needs: the allocation in linear memory, the C strings, the output parameters, and the decode of `tile57_error`.
 - `createEngine` in `index.mjs` starts an engine in a browser or in Node.js.
 - The modules of the worker, the bake pool, the GPU renderer, and the chart library are the parts of the demo.
 - The subpath `tile57/style` has the engine of the style only.

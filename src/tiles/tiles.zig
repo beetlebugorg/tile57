@@ -18,6 +18,7 @@ pub const gzip = @import("gzip.zig");
 /// Checked float and integer conversions for values from files.
 pub const numcast = @import("numcast");
 pub const pmtiles = @import("pmtiles.zig");
+pub const spatial = @import("spatial.zig");
 pub const tile = @import("tile.zig");
 pub const band = @import("band.zig");
 pub const png = @import("png.zig");
@@ -28,6 +29,7 @@ test {
     _ = mlt;
     _ = gzip;
     _ = pmtiles;
+    _ = spatial;
     _ = tile;
     _ = band;
     _ = png;

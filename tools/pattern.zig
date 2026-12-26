@@ -26,10 +26,10 @@ pub fn run(io: std.Io, a: std.mem.Allocator, args: []const [:0]const u8) !void {
         }
     }
     const out_dir = out orelse return usageErr("missing -o/--output <out-dir>");
-    const catalog_dir = resolveCatalogDir(catalog);
-    try std.Io.Dir.cwd().createDirPath(io, out_dir);
+    const catalog_dir = resolveCatalogDir(io, catalog);
+    common.makeFolder(io, out_dir);
     const json_path = try std.fs.path.join(a, &.{ out_dir, "patterns.json" });
     const png_path = try std.fs.path.join(a, &.{ out_dir, "patterns.png" });
-    const atlas = try emitPatterns(io, a, catalog_dir, css, json_path, png_path);
+    const atlas = emitPatterns(io, a, catalog_dir, css, json_path, png_path) catch |e| common.fail(common.catalogLabel(catalog_dir), e);
     std.debug.print("emitted pattern atlas from {s} (css {s})\n  {s} ({d} bytes)\n  {s} ({d} bytes)\n", .{ catalogLabel(catalog_dir), css, json_path, atlas.json.len, png_path, atlas.png.len });
 }

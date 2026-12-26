@@ -19,6 +19,7 @@
 //! rings that tessellate to invisible triangles.
 
 const std = @import("std");
+const common = @import("common.zig");
 const engine = @import("engine");
 
 const Count = struct { pts: u32 = 0, lines: u32 = 0, polys: u32 = 0 };
@@ -28,7 +29,7 @@ pub fn run(io: std.Io, a: std.mem.Allocator, args: []const [:0]const u8) !void {
         std.debug.print("usage: tile57 tiledump <tile.mlt|tile.mvt> [--prop KEY] [--geom CLASS [--coords]] [--verts]\n", .{});
         std.process.exit(2);
     }
-    const bytes = try std.Io.Dir.cwd().readFileAlloc(io, args[2], a, .unlimited);
+    const bytes = common.readFile(io, a, args[2]);
     var extra_prop: ?[]const u8 = null;
     var geom_class: ?[]const u8 = null;
     var coords = false;

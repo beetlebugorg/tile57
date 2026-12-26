@@ -26,7 +26,7 @@ pub fn kindOf(e: anyerror) Kind {
         error.Unsupported => .unsupported,
         error.InvalidView, error.InvalidParams, error.PatternTooLarge => .badarg,
         error.RenderFailed, error.TileGen => .render,
-        error.InvalidCell, error.InvalidArchive, error.InvalidPartition => .parse,
+        error.InvalidCell, error.InvalidArchive, error.InvalidPartition, error.SourceChart => .parse,
         // Specific S-57 / ISO 8211 parse failures, propagated so the message
         // carries the exact reason (e.g. "BadLeader", "UnknownRUIN").
         error.ShortLeader,
@@ -111,6 +111,7 @@ pub fn describe(e: anyerror) []const u8 {
         error.InvalidCell => "malformed S-57 cell",
         error.InvalidArchive => "malformed PMTiles archive",
         error.InvalidPartition => "malformed or stale partition",
+        error.SourceChart => "this is a source chart (S-57 or S-101), and not a baked archive: bake it first, for example with `tile57 bake`",
         error.Unsupported => "unsupported input",
         error.RenderFailed => "render failed",
         error.OutOfMemory => "out of memory",
@@ -131,6 +132,10 @@ pub fn describe(e: anyerror) []const u8 {
         error.WrongCrc => "the file does not match the CRC of the catalogue",
         error.ReadFailed => "the file could not be read",
         error.FileNotFound => "file not found",
+        error.IsDir => "it is a folder, not a file",
+        error.NotDir => "a part of the path is a file, not a folder",
+        error.AccessDenied, error.PermissionDenied => "no permission",
+        error.UnknownScheme => "the palette must be day, dusk, or night",
         error.OpenFailed => "no chart in it opened",
         error.NoFeatures => "the chart has no feature records",
         error.UpdateAsBase => "the file is an update of a chart: open the base chart, the .000 file",

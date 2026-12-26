@@ -1,0 +1,3 @@
+<!-- area: Safety -->
+- **A chart that ran out of memory while it was baked is an error, and not a chart with holes.** The bake went on without the part that failed: a tile, the signs of the whole chart, its last update, or the ground that it covers. The archive looked complete, and no error said that it was not. Now the bake of that chart ends with `out of memory`, and you can bake it again. The same goes for a source chart that you open for a view.
+- **The drawing rules no longer end your program when they run out of memory.** It ended there with `PANIC: unprotected error in call to Lua API`.

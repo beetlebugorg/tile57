@@ -141,3 +141,11 @@ test "an update that the program does not allow is not in the chart" {
     try f.expect("0", "set c [tile57::chart open $dir/TS5TEST1.000]; llength [$c features OBSTRN]");
     try f.expect("TS5TEST1.001 unreadable", "set u [lindex [dict get [$c report] unused] 0]; list [dict get $u file] [dict get $u reason]");
 }
+
+test "a file that is not there is an error with its reason" {
+    var f: Fixture = undefined;
+    try f.init(.{ .io = testing.io, .gpa = testing.allocator });
+    defer f.deinit();
+    for ([_][]const u8{ "tile57::chart open", "tile57::bake chart", "tile57::enc charts" }) |cmd|
+        try f.expect("{TILE57 OPEN} {cannot open \"no/such.000\": file not found}", try std.fmt.allocPrint(f.arena.allocator(), "code {s} no/such.000", .{cmd}));
+}

@@ -16,6 +16,7 @@
 
 /* Accessors implemented in Zig (portray.zig) over the adapted cell features. */
 extern size_t tgp_count(void);
+extern int tgp_part(size_t *first, size_t *step);
 extern const char *tgp_code(size_t i, size_t *len);
 extern const char *tgp_primitive(size_t i, size_t *len);
 extern const char *tgp_simple(size_t i, const char *path, size_t plen,
@@ -1032,6 +1033,16 @@ static int lp_edge_quality(lua_State *L) {
     lua_pushstring(L, v);
     return 1;
 }
+/* _HostPart(): nothing when this state makes all runs of a danger pass. Else the first
+ * place, counted from 1, in the list of HostGetFeatureIDs, and the step to the next. */
+static int lp_part(lua_State *L) {
+    size_t first = 0, step = 1;
+    if (!tgp_part(&first, &step)) return 0;
+    lua_pushinteger(L, (lua_Integer)first + 1);
+    lua_pushinteger(L, (lua_Integer)step);
+    return 2;
+}
+
 /* _HostDangerSettings(featureID): SafetyContour, SafetyDepth, and
  * ShallowWaterDangers of the feature in a danger pass, as encoded values. With
  * no argument: whether the pass is a danger pass. */
@@ -1331,6 +1342,7 @@ typedef struct tg_pool_chunk {
 typedef struct {
     tg_pool_chunk *chunks;
     char *at, *end; /* the rest of the first chunk */
+    int failed;     /* an allocation failed: a rule can have caught the error */
     void *free[TG_POOL_MAX / TG_POOL_STEP];
 } tg_pool;
 
@@ -1361,9 +1373,7 @@ static void tg_pool_give(tg_pool *p, void *b, size_t size) {
     p->free[c] = b;
 }
 
-/* lua_Alloc */
-static void *tg_pool_alloc(void *ud, void *ptr, size_t osize, size_t nsize) {
-    tg_pool *p = ud;
+static void *tg_pool_resize(tg_pool *p, void *ptr, size_t osize, size_t nsize) {
     if (!ptr) { /* osize is the kind of the object */
         if (nsize == 0) return NULL;
         return nsize <= TG_POOL_MAX ? tg_pool_take(p, nsize) : malloc(nsize);
@@ -1385,6 +1395,14 @@ static void *tg_pool_alloc(void *ud, void *ptr, size_t osize, size_t nsize) {
     return b;
 }
 
+/* lua_Alloc */
+static void *tg_pool_alloc(void *ud, void *ptr, size_t osize, size_t nsize) {
+    tg_pool *p = ud;
+    void *b = tg_pool_resize(p, ptr, osize, nsize);
+    if (!b && nsize) p->failed = 1;
+    return b;
+}
+
 /* An error outside of a protected call. Lua ends the program after it. */
 static int tg_panic(lua_State *L) {
     const char *msg = lua_tostring(L, -1);
@@ -1394,13 +1412,44 @@ static int tg_panic(lua_State *L) {
 
 static int tg_portray_state(lua_State *L, const char *dir, size_t dir_len, const tg_portray_ctx *ctx);
 
+/* portray.zig has the same number. */
+#define TG_NO_MEMORY (-101)
+
+typedef struct {
+    const char *dir;
+    size_t dir_len;
+    const tg_portray_ctx *ctx;
+    int rc;
+} tg_portray_job;
+
+static int tg_portray_protected(lua_State *L) {
+    tg_portray_job *job = lua_touserdata(L, 1);
+    lua_settop(L, 0);
+    job->rc = tg_portray_state(L, job->dir, job->dir_len, job->ctx);
+    return 0;
+}
+
+/* Returns TG_NO_MEMORY after an allocation that failed, also when the rules went on: a
+ * rule that fails draws the sign of an unknown object in place of its own. */
 int tg_portray_run(const char *dir, size_t dir_len, const tg_portray_ctx *ctx) {
     tg_pool pool = {0};
-    int rc = -100;
+    int rc = TG_NO_MEMORY;
     lua_State *L = lua_newstate(tg_pool_alloc, &pool);
     if (L) {
         lua_atpanic(L, tg_panic);
-        rc = tg_portray_state(L, dir, dir_len, ctx);
+        /* The whole run is in a protected call, so a lack of memory ends the run and not
+         * the program. A C function with no upvalue and a pointer need no memory. */
+        tg_portray_job job = {dir, dir_len, ctx, -100};
+        lua_pushcfunction(L, tg_portray_protected);
+        lua_pushlightuserdata(L, &job);
+        if (lua_pcall(L, 1, 0, 0) != LUA_OK) {
+            /* A number would become a string, which needs memory. */
+            const char *why = lua_type(L, -1) == LUA_TSTRING ? lua_tostring(L, -1) : NULL;
+            rc = -5;
+            if (!pool.failed) fprintf(stderr, "[s101] the rules ended: %s\n", why ? why : "no message");
+        } else rc = job.rc;
+        if (pool.failed) rc = TG_NO_MEMORY;
+        tg_trace_active = 0;
         lua_close(L);
     }
     for (tg_pool_chunk *k = pool.chunks; k;) {
@@ -1434,6 +1483,7 @@ static int tg_portray_state(lua_State *L, const char *dir, size_t dir_len, const
     lua_register(L, "_HostFeatureEdges", lp_feature_edges);
     lua_register(L, "_HostEdgeQuality", lp_edge_quality);
     lua_register(L, "_HostDangerSettings", lp_danger_settings);
+    lua_register(L, "_HostPart", lp_part);
     lua_register(L, "HostPortrayalEmit", l_true);
     lua_register(L, "HostDebuggerEntry", l_debug_entry);
     lua_register(L, "tg_store", lp_store);
@@ -1591,7 +1641,10 @@ static int tg_portray_state(lua_State *L, const char *dir, size_t dir_len, const
         "  if #run > 0 then PortrayalMain(run) end\n"
         /* A danger pass gives each feature its own settings. */
         "elseif _HostDangerSettings() then\n"
-        "  for _, id in ipairs(HostGetFeatureIDs()) do\n"
+        /* Each run is alone, so a state can make a part of them (_HostPart). */
+        "  local ids, first, step = HostGetFeatureIDs(), _HostPart()\n"
+        "  for i = first or 1, #ids, step or 1 do\n"
+        "    local id = ids[i]\n"
         "    local contour, depth, shallow = _HostDangerSettings(id)\n"
         "    PortrayalSetContextParameter('SafetyContour', contour)\n"
         "    PortrayalSetContextParameter('SafetyDepth', depth)\n"

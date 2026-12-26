@@ -5,10 +5,11 @@ package tile57
 /*
 #include <stdlib.h>
 #include "tile57.h"
+#include "goexport.h"
 
-extern void tile57GoQueryFeature(void *ctx, char *cls, size_t cls_len,
-                                 char *s57, size_t s57_len,
-                                 char *chart, size_t chart_len);
+TILE57_GO_EXPORT void tile57GoQueryFeature(void *ctx, char *cls, size_t cls_len,
+                                           char *s57, size_t s57_len,
+                                           char *chart, size_t chart_len);
 
 static void tile57_go_query_thunk(void *ctx, const char *cls, size_t cls_len,
                                   const char *s57, size_t s57_len,

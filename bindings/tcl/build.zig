@@ -47,4 +47,24 @@ pub fn build(b: *std.Build) void {
     // The tests read the sample chart below the repo root.
     run.setCwd(b.path("../.."));
     test_step.dependOn(&run.step);
+
+    // The program of `zig build tcl` (src/main.zig). It has the binding as a
+    // module, and gives it the same ztcl.
+    const own = b.createModule(.{
+        .root_source_file = b.path("src/binding.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{ .{ .name = "tile57", .module = tile57_mod }, .{ .name = "ztcl", .module = ztcl_mod } },
+    });
+    const exe = b.addExecutable(.{ .name = "tile57-tcl", .root_module = b.createModule(.{
+        .root_source_file = b.path("src/main.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+        .imports = &.{ .{ .name = "ztcl", .module = ztcl_mod }, .{ .name = "tile57_tcl", .module = own } },
+    }) });
+    const script = b.addRunArtifact(exe);
+    script.setCwd(b.path("../.."));
+    script.addPassthruArgs();
+    b.step("run", "Run a Tcl script with the tile57:: commands").dependOn(&script.step);
 }

@@ -20,7 +20,7 @@ pub fn run(io: std.Io, a: std.mem.Allocator, args: []const [:0]const u8) !void {
         want_features = std.fmt.parseInt(usize, args[4], 10) catch 3;
     }
 
-    const data = try std.Io.Dir.cwd().readFileAlloc(io, path, a, .unlimited);
+    const data = common.readFile(io, a, path);
     std.debug.print("{s}\n  detected S-101: {}\n", .{ path, s101.dataset.detect(data) });
     if (!s101.dataset.detect(data)) {
         std.debug.print("  (not a native S-101 dataset)\n", .{});

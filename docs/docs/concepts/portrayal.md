@@ -79,7 +79,7 @@ An obstruction, a wreck, or an underwater rock at or above the safety contour, i
 | `text_names`, `text_other`, `show_light_descriptions` | `--no-names`, `--no-other-text`, `--no-light-text` | The groups of text. |
 | `official_text` | `--official-text` | The labels as the S-101 rules write them (`by Six`, `S`), in place of the readable form (`Six`, `sand`). |
 | `shallow_pattern` | `--shallow-pattern` | The pattern `DIAMOND1` on each depth area that is not deeper than the safety contour. The default is off. |
-| `data_quality` | `--dq` | The overlay of the quality of the data (the patterns of M_QUAL). |
+| `data_quality` | `--dq` | The overlay of the quality of the data: the patterns of M_QUAL, and the "?" (LOWACC01) at an object whose position has a low accuracy. |
 | `date_view` | `--date` | The day of the display. The objects outside their dates hide, such as a buoy of the summer in January. |
 | `preferred_language` | `--language` | The language of names, as an ISO 639-2 code. |
 | `size_scale` | `--scale` | The physical size of symbols and text. |

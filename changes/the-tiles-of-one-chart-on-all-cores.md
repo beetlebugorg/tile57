@@ -1,0 +1,2 @@
+<!-- area: Speed -->
+- **A bake of fewer charts than workers uses the workers with no chart for the tiles.** One chart used one core, however many workers the bake had. Its tiles are now made and compressed side by side and written in their old order, so the archive has the same bytes. The chart of Annapolis (US5MD1MC, 520 tiles) takes 540 ms in place of 915 ms with 4 workers on a 4-core x86-64 machine. A bake of more charts than workers is as before: one thread for each chart. The command `tile57 bake -j N` gives a single chart all N workers.

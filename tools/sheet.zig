@@ -472,14 +472,13 @@ pub fn run(io: std.Io, a: std.mem.Allocator, args: []const [:0]const u8) !void {
         }
     }
     const out_path = out orelse return common.usageErr("missing -o/--output <file.pdf>");
-    const dir = common.resolveCatalogDir(catalog);
+    const dir = common.resolveCatalogDir(io, catalog);
     const res = build(io, a, dir, palette) catch |e| switch (e) {
         error.FileNotFound, error.NotDir, error.AccessDenied => fail("cannot read the portrayal catalogue in {s} ({s}); give the folder that holds Symbols, AreaFills, LineStyles, and ColorProfiles", .{ dir, @errorName(e) }),
         error.MissingCss, error.MissingColorProfile => fail("the portrayal catalogue in {s} has no {s}", .{ common.catalogLabel(dir), @errorName(e) }),
         else => return e,
     };
-    std.Io.Dir.cwd().writeFile(io, .{ .sub_path = out_path, .data = res.pdf }) catch |e|
-        fail("cannot write {s} ({s})", .{ out_path, @errorName(e) });
+    common.writeFile(io, out_path, res.pdf);
     const st = res.stats;
     std.debug.print("{s}: {d} pages, {d} symbols, {d} area fills, {d} line styles, {d} colors\n", .{ out_path, st.pages, st.symbols + st.symbols_blank, st.patterns, st.linestyles, st.colors });
     if (st.symbols_blank > 0) std.debug.print("  {d} symbols could not be drawn; their cells show the ID only\n", .{st.symbols_blank});

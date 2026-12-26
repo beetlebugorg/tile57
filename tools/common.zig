@@ -95,6 +95,10 @@ pub fn marinerFlag(f: *Flags, arg: []const u8, m: anytype, palette: *?[]const u8
         }
     } else if (eql(u8, arg, "--language")) {
         m.preferred_language = f.val(arg) orelse return null;
+        if (!isLanguage(m.preferred_language)) {
+            usageErr(language_words);
+            return null;
+        }
     } else if (eql(u8, arg, "--no-names")) {
         m.text_names = false;
     } else if (eql(u8, arg, "--no-light-text")) {
@@ -125,10 +129,11 @@ pub fn marinerFlag(f: *Flags, arg: []const u8, m: anytype, palette: *?[]const u8
 
 fn metres(f: *Flags, flag: []const u8) ?f64 {
     const v = f.val(flag) orelse return null;
-    return std.fmt.parseFloat(f64, v) catch {
-        usageErrFmt("{s} needs metres", .{flag});
-        return null;
-    };
+    // parseFloat takes "nan" and "inf" too, and with one of them the picture is empty.
+    const m = std.fmt.parseFloat(f64, v) catch std.math.nan(f64);
+    if (std.math.isFinite(m)) return m;
+    usageErrFmt("{s} needs metres", .{flag});
+    return null;
 }
 
 // ---- assets / bundle ----------------------------------------------------
@@ -137,8 +142,16 @@ fn metres(f: *Flags, flag: []const u8) ?f64 {
 // asset emitters below to use the catalogue embedded in the binary (catalog_embed
 // / catalog), so the CLI needs no on-disk catalogue. A non-empty path reads the
 // assets from disk instead, overriding the embedded copy.
-pub fn resolveCatalogDir(explicit: ?[]const u8) []const u8 {
-    return explicit orelse "";
+// A path that is no folder ends the program, with its name.
+pub fn resolveCatalogDir(io: std.Io, explicit: ?[]const u8) []const u8 {
+    const path = explicit orelse return "";
+    var d = std.Io.Dir.cwd().openDir(io, path, .{}) catch |e| failMsg(path, switch (e) {
+        error.FileNotFound => "the folder of the catalogue does not exist",
+        error.NotDir => "it is a file, not the folder of a catalogue",
+        else => errors.describe(e),
+    });
+    d.close(io);
+    return path;
 }
 
 // "embedded" when the catalogue is served from the binary (dir == ""), else `dir`
@@ -221,6 +234,91 @@ pub fn fail(path: []const u8, e: anyerror) noreturn {
 pub fn failMsg(path: []const u8, msg: []const u8) noreturn {
     std.debug.print("error: {s}: {s}\n", .{ path, msg });
     std.process.exit(1);
+}
+
+/// The bytes of a file that a command needs. A file that does not read ends the
+/// program, with the name of the file and the cause.
+pub fn readFile(io: std.Io, a: std.mem.Allocator, path: []const u8) []const u8 {
+    return std.Io.Dir.cwd().readFileAlloc(io, path, a, .unlimited) catch |e| fail(path, e);
+}
+
+/// Writes a file of the output, or ends the program with its name and the cause.
+pub fn writeFile(io: std.Io, path: []const u8, data: []const u8) void {
+    std.Io.Dir.cwd().writeFile(io, .{ .sub_path = path, .data = data }) catch |e| failWrite(path, e);
+}
+
+/// Makes the folder of the output and the folders above it, or ends the program.
+pub fn makeFolder(io: std.Io, path: []const u8) void {
+    std.Io.Dir.cwd().createDirPath(io, path) catch |e| failWrite(path, e);
+}
+
+fn failWrite(path: []const u8, e: anyerror) noreturn {
+    failMsg(path, switch (e) {
+        error.FileNotFound => "cannot write it: the folder does not exist",
+        error.NotDir => "cannot write it: a file has the name of the folder",
+        error.IsDir => "cannot write it: it is a folder",
+        error.AccessDenied, error.PermissionDenied, error.ReadOnlyFileSystem => "cannot write it: no permission",
+        error.NoSpaceLeft => "cannot write it: the disk is full",
+        else => errors.describe(e),
+    });
+}
+
+// ---- values of the command line -----------------------------------------
+
+/// The middle of a picture and its zoom.
+pub const View = struct { lon: f64, lat: f64, zoom: f64 };
+
+/// The deepest zoom that a command takes.
+pub const MAX_ZOOM = 24;
+
+/// The value of --view, or null when it is no place on a chart.
+pub fn parseView(v: []const u8) ?View {
+    var n: [3]f64 = undefined;
+    var it = std.mem.splitScalar(u8, v, ',');
+    for (&n) |*x| x.* = std.fmt.parseFloat(f64, it.next() orelse return null) catch return null;
+    if (it.next() != null) return null;
+    // A comparison with a NaN is false, so a NaN is no place.
+    if (!(@abs(n[0]) <= 180 and @abs(n[1]) <= 90 and n[2] >= 0 and n[2] <= MAX_ZOOM)) return null;
+    return .{ .lon = n[0], .lat = n[1], .zoom = n[2] };
+}
+pub const view_words = std.fmt.comptimePrint("--view needs LON,LAT,ZOOM: a longitude from -180 to 180, a latitude from -90 to 90, and a zoom from 0 to {d}", .{MAX_ZOOM});
+
+/// A tile address.
+pub const Tile = struct { z: u8, x: u32, y: u32 };
+
+/// The address of three words, or null when that zoom has no such tile.
+pub fn parseTile(z: []const u8, x: []const u8, y: []const u8) ?Tile {
+    const t: Tile = .{
+        .z = std.fmt.parseInt(u8, z, 10) catch return null,
+        .x = std.fmt.parseInt(u32, x, 10) catch return null,
+        .y = std.fmt.parseInt(u32, y, 10) catch return null,
+    };
+    if (t.z > MAX_ZOOM) return null;
+    const n = @as(u32, 1) << @intCast(t.z);
+    return if (t.x < n and t.y < n) t else null;
+}
+pub const tile_words = std.fmt.comptimePrint("a tile needs Z X Y: a zoom from 0 to {d}, and X and Y from 0 to 2^Z - 1", .{MAX_ZOOM});
+
+/// A language has the form of an ISO 639-2 code: three small letters.
+pub fn isLanguage(v: []const u8) bool {
+    if (v.len != 3) return false;
+    for (v) |c| if (!std.ascii.isLower(c)) return false;
+    return true;
+}
+pub const language_words = "--language needs an ISO 639-2 code of three letters, such as eng or fra";
+
+test "a view, a tile, and a language that do not exist" {
+    const t = std.testing;
+    try t.expectEqual(View{ .lon = -76.48, .lat = 38.974, .zoom = 15 }, parseView("-76.48,38.974,15").?);
+    try t.expectEqual(View{ .lon = 180, .lat = -90, .zoom = 0 }, parseView("180,-90,0").?);
+    for ([_][]const u8{ "500,95,15", "0,95,15", "181,0,1", "0,0,-1", "0,0,25", "nan,0,1", "0,inf,1", "0,0", "0,0,1,2", "", "a,b,c" }) |v|
+        try t.expect(parseView(v) == null);
+    try t.expectEqual(Tile{ .z = 3, .x = 7, .y = 0 }, parseTile("3", "7", "0").?);
+    try t.expectEqual(Tile{ .z = 24, .x = 16777215, .y = 0 }, parseTile("24", "16777215", "0").?);
+    for ([_][3][]const u8{ .{ "3", "99", "99" }, .{ "3", "8", "0" }, .{ "0", "0", "1" }, .{ "25", "0", "0" }, .{ "-1", "0", "0" }, .{ "a", "0", "0" } }) |v|
+        try t.expect(parseTile(v[0], v[1], v[2]) == null);
+    try t.expect(isLanguage("fra"));
+    for ([_][]const u8{ "english", "en", "FRA", "", "f a" }) |v| try t.expect(!isLanguage(v));
 }
 
 /// Opens a source chart with the updates beside it, in either format. All of it

@@ -14,19 +14,30 @@ is a chart viewer in one page, built entirely from this package's modules.
 
 ## Quick start
 
-```js
-import { createEngine } from "tile57";
+The package is not on npm: use it from a checkout of tile57.
+[Use the bindings](../../docs/docs/guides/bindings.md) goes from an empty folder to
+a picture. In short, with Zig 0.17 and Node.js, at the top of the checkout:
 
-const { engine, fs } = await createEngine("./tile57-engine.wasm");
-fs.add("US5BDRAB/US5BDRAB.000", cellBytes);            // an S-57 cell
-
-const archive = engine.bakeChartBytes("/enc/US5BDRAB/US5BDRAB.000");
-const chart = engine.chartOpenBytes(archive);           // open from bytes
-const png = engine.chartPng(chart, -73.18, 41.16, 14, 1600, 1200);
+```sh
+git submodule update --init --recursive
+zig build wasm-engine -Doptimize=small
+node bindings/js/examples/first-chart.mjs bindings/go/testdata/US5MD1MC.000
 ```
 
-`Tile57` wraps the whole C API (bake, chart, compose, GPU scenes, style),
-one call per method. See the
+The main steps of [the example](examples/first-chart.mjs):
+
+```js
+const { engine, fs } = await createEngine("zig-out/bin/tile57-engine.wasm");
+fs.add("US5MD1MC.000", chartBytes);                     // a source chart, below /enc
+
+const archive = engine.bakeChartBytes("/enc/US5MD1MC.000");
+const chart = engine.chartOpenBytes(archive);           // open from bytes
+const png = engine.chartPng(chart, -76.48, 38.974, 15, 800, 600);
+engine.chartClose(chart);
+```
+
+`Tile57` wraps the calls of the C API that a browser host needs: bake, chart,
+compose, GPU scenes, and symbology, one call per method. See the
 [WebAssembly docs](https://beetlebugorg.github.io/tile57/wasm) for the host
 contract and the full surface.
 
@@ -60,11 +71,11 @@ style.json, client-side.
 import { loadStyleEngine } from "tile57/style";
 
 const styleEngine = await loadStyleEngine();
-const style = styleEngine.buildStyle({ colorScheme: "dusk", safetyContour: 5 });
+const style = styleEngine.generateStyle({ colorScheme: "dusk", safetyContour: 5 });
 ```
 
-Types are in [`style.d.ts`](./style.d.ts); `examples/` shows it standalone
-and inside a MapLibre page.
+Its types are in [`style.d.ts`](./style.d.ts). `examples/generate.mjs` shows it
+standalone, and `examples/web/` in a MapLibre page.
 
 ## License
 

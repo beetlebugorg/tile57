@@ -270,7 +270,7 @@ fn ground(io: std.Io, a: std.mem.Allocator, args: []const [:0]const u8) !void {
         } else try paths.append(a, arg);
     }
     const ip = index_path orelse return usageErr("tile57 cases ground needs --index FILE");
-    const text = try std.Io.Dir.cwd().readFileAlloc(io, ip, a, .unlimited);
+    const text = common.readFile(io, a, ip);
     const parsed = try std.json.parseFromSliceLeaky(std.json.Value, a, text, .{});
     if (parsed != .array) return error.BadIndex;
 
@@ -299,7 +299,7 @@ fn ground(io: std.Io, a: std.mem.Allocator, args: []const [:0]const u8) !void {
 
     // The items with no case, from the manifest.
     if (manifest_path) |mp| {
-        const mtext = try std.Io.Dir.cwd().readFileAlloc(io, mp, a, .unlimited);
+        const mtext = common.readFile(io, a, mp);
         const m = try std.json.parseFromSliceLeaky(std.json.Value, a, mtext, .{});
         if (m == .object) if (m.object.get("uncovered")) |un| if (un == .array) for (un.array.items) |it| {
             if (it != .object) continue;

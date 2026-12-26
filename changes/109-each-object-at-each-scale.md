@@ -1,0 +1,2 @@
+<!-- area: Rules -->
+- With the scale minimum off (`ignore_scamin`), a display shows each object of a chart at each scale, as S-52 asks. Before, a chart far out had only its wrecks, rocks, and obstructions, and no word said that the others were left out. The objects are in tile layers of their own, with names that start with `far-`, so a display with the scale minimum on is as quick as before. Bake your charts again to get them: the file of a harbor chart grows by about 30 %. (#109, #110)

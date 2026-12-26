@@ -1,0 +1,2 @@
+<!-- area: Speed -->
+- **Charts with many rocks are ready sooner, on one core too.** A chart of a rocky coast has thousands of rocks, and most of them are alike: the same depth, the same water around them, the same attributes. The bake asked the drawing rules up to six times for each one. Now it asks one time for each kind of rock, wreck, or obstruction, and the others of the kind take the same answers. Twenty charts of NOAA take 3.5 seconds on four cores, before 4.5. The tiles are the same, byte for byte.

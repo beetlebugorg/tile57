@@ -38,17 +38,12 @@ pub fn run(io: std.Io, a: std.mem.Allocator, args: []const [:0]const u8) !void {
     var ansi = false;
     var tui = false;
     var kitty = false;
-    var view: ?struct { lon: f64, lat: f64, zoom: f64 } = null;
+    var view: ?common.View = null;
     var f = Flags{ .args = args, .i = 2 };
     var language: []const u8 = "";
     while (f.next()) |arg| {
         if (std.mem.eql(u8, arg, "--view")) {
-            const v = f.next() orelse return usageErr("--view needs lon,lat,zoom");
-            var it = std.mem.splitScalar(u8, v, ',');
-            const lon = std.fmt.parseFloat(f64, it.next() orelse "") catch return usageErr("bad --view lon");
-            const lat = std.fmt.parseFloat(f64, it.next() orelse "") catch return usageErr("bad --view lat");
-            const zm = std.fmt.parseFloat(f64, it.next() orelse "") catch return usageErr("bad --view zoom");
-            view = .{ .lon = lon, .lat = lat, .zoom = zm };
+            view = common.parseView(f.next() orelse "") orelse return usageErr(common.view_words);
         } else if (std.mem.eql(u8, arg, "--size")) {
             const v = f.next() orelse return usageErr("--size needs COLSxROWS");
             const xi = std.mem.indexOfScalar(u8, v, 'x') orelse return usageErr("bad --size");
@@ -61,7 +56,8 @@ pub fn run(io: std.Io, a: std.mem.Allocator, args: []const [:0]const u8) !void {
         } else if (std.mem.eql(u8, arg, "--rules")) {
             rules = f.next() orelse return usageErr("--rules needs a dir");
         } else if (std.mem.eql(u8, arg, "--language")) {
-            language = f.next() orelse return usageErr("--language needs an ISO 639-2 code");
+            language = f.next() orelse "";
+            if (!common.isLanguage(language)) return usageErr(common.language_words);
         } else if (std.mem.eql(u8, arg, "--ansi")) {
             ansi = true;
         } else if (std.mem.eql(u8, arg, "--tui")) {

@@ -1,0 +1,3 @@
+<!-- area: Safety -->
+- **A view that ran out of memory is an error, and not a chart with something missing.** A tile, a picture, or the objects of a pick could come without a chart, a sign, or a depth area, and the call still answered that all was well. Now each of these calls answers `out of memory`, for one chart and for a library of charts, and the next call has everything again. A sign that had no memory once no longer stays away until your program ends.
+- **Your program goes on when a picture runs out of memory.** The code that draws the signs and fills the areas ended it with a crash. Now the call answers `out of memory`.

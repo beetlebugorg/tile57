@@ -20,7 +20,8 @@
 #   and the others a full run; -only picks the branches of one way;
 # - the branches that wait land one at a time, in order; a branch behind
 #   the newest main does not land, and its author brings it onto main;
-# - in a freeze (the branch land-freeze) only land/fix-* lands.
+# - in a freeze (the branch land-freeze) only land/fix-* lands;
+# - -first names the one branch of a pass, and -take holds a part to it.
 #
 #   tclsh tools/test/land-workflow.tcl
 
@@ -421,6 +422,27 @@ lassign [land -watch -once -handoff $h] rc out
 lassign [land -publish $h] rc out
 check "a branch with a merge of main lands" [onMain src/side.zig] 1
 
+# A branch that conflicts with main fails once, and the next pass takes the
+# branch behind it. When the publish job dropped its result, each pass took
+# this branch again, and no other one landed.
+foreach b [heads] {g push -q origin --delete land/$b}
+g fetch -q --prune origin
+branch same-file [list src/a.zig "// main\n"]
+set tip [branch land/c-conflict [list src/a.zig "// branch\n"]]
+g push -q origin origin/same-file:refs/heads/main
+g push -q origin --delete same-file
+after 1100
+branch land/d-behind-it [list src/d.zig "// d\n"]
+set h [file join $tmp h32]
+foreach pass {1 2} {
+    file delete -force $h
+    land -watch -once -handoff $h
+    lassign [land -publish $h] rc out
+    if {$pass == 1} {check "a conflict: the reason" [string match "*land/c-conflict failed: the branch does not merge with main*" $out] 1}
+}
+check "a conflict: in the file failed" [expr {$tip in [split [readFile $state/failed] \n]}] 1
+check "a conflict: the branch behind it lands" [list [onMain src/d.zig] [heads]] {1 c-conflict}
+
 # 11. The publish drops a re-check request whose branch has landed or gone
 # (the check job saves no state, so its own deletes need not stick). The
 # re-check path is inert in the one-at-a-time lander, but the publish
@@ -561,6 +583,34 @@ land -watch -once -handoff $h
 check "chain: the pass after it takes the one below" [lmap f [lsort [glob -directory $h *.land]] {file tail $f}] {land-r-two.land}
 land -publish $h
 check "chain: the two below land, the red top stays" [list [onMain src/r1.zig] [onMain src/r2.zig] [onMain src/r3.zig] [heads]] {1 1 0 r-three}
+
+# 10. One branch for all parts: -first names the branch that a pass
+# chooses first, with its tip, and -take holds a part to that branch.
+foreach b [heads] {g push -q origin --delete land/$b}
+g fetch -q --prune origin
+set x1 [branch land/x-first [list src/x1.zig "// x1\n"]]
+after 1100
+set x2 [branch land/y-second [list src/x2.zig "// x2\n"]]
+lassign [land -watch -once -first] rc out
+check "first: the branch that a pass chooses first, with its tip" [list $rc [lsearch -all -inline [split $out \n] first:*]] [list 0 [list "first: land/x-first@$x1"]]
+set h [file join $tmp h90]; file delete -force $h
+lassign [land -watch -once -handoff $h -take land/y-second@$x2] rc out
+check "take: only that branch" [lmap f [lsort [glob -nocomplain -directory $h *.land]] {file tail $f}] {land-y-second.land}
+set h [file join $tmp h91]; file delete -force $h
+lassign [land -watch -once -handoff $h -take land/x-first@[string repeat 0 40]] rc out
+check "take: another tip, no check" [list [glob -nocomplain -directory $h *.land] [string match "*land/x-first at 0000000000 waits no longer here: no check*" $out]] {{} 1}
+set h [file join $tmp h92]; file delete -force $h
+lassign [land -watch -once -handoff $h -take -] rc out
+check "take -: no branch" [list [glob -nocomplain -directory $h *.land] [string match "*no branch in this pass*" $out]] {{} 1}
+g push -q origin origin/main:refs/heads/land-freeze
+lassign [land -watch -once -first] rc out
+check "first: in a freeze, no feature" [lsearch -all -inline [split $out \n] first:*] {}
+g push -q origin --delete land-freeze
+lassign [land -watch -once -handoff $h -take x-first@abc] rc out
+check "take: the full hash" [list $rc [lindex [split $out \n] 0]] {1 {land: -take NAME@SHA, with the full hash, or -take -}}
+lassign [land -first] rc out
+check "first: only with -watch" [list $rc [lindex [split $out \n] 0]] {1 {land: -first and -take go with -watch}}
+foreach b [heads] {g push -q origin --delete land/$b}
 
 # -check: only with -dry, and only names of checks.
 lassign [land HEAD -check fmt] rc out

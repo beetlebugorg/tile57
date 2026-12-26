@@ -1,0 +1,2 @@
+<!-- area: Rules -->
+- **Show the "?" of an inexact position only with the data quality on.** The mark LOWACC01 stood at each wreck, rock, and obstruction whose position has a low accuracy, and its long line covered the coast in a wide view. S-52 shows it only when the mariner asks for the accuracy, so it now follows the setting `data_quality`, which is off at the start. The danger itself stays in its place, with its depth.

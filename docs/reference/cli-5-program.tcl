@@ -6,7 +6,7 @@ command {tile57 version} {
     group cli:Program
     synopsis {tile57 version}
     summary {Prints the version of the program.}
-    description {`tile57 --version` is the same command.}
+    description {`tile57 --version` is the same command. In Tcl, `tile57::version` gives the version of the engine that the interpreter has.}
     example {tile57 version} {
         tile57
     }
@@ -67,7 +67,10 @@ command {tile57 realcheck} {
         - `mbtiles`: prints the metadata of a `.mbtiles`, then reads N tiles (2000 by default) at fixed places in its bounds.
     }
     argument PATH { summary {A file, or a folder of files of the kind.} }
-    option --sample { synopsis {--sample N} summary {The count of tiles that `mbtiles` reads from each file.} }
+    option --sample {
+        synopsis {--sample N}
+        summary {The count of tiles that `mbtiles` reads from each file.}
+    }
     error {tile57 realcheck} {error: realcheck needs a kind}
 }
 

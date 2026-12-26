@@ -232,6 +232,10 @@ test "a chart with no features fails in each open, and a file that is no chart t
         try testing.expect(tile57.errorText(c[2]).ptr != @errorName(c[2]).ptr);
     }
     try testing.expectError(error.FileNotFound, Chart.openPath(try f.path("none.000"), null, false));
+    // A source chart where an archive must be has a reason of its own, and a page has not.
+    try testing.expectError(error.SourceChart, Chart.openBytes(base, .pmtiles, null));
+    try testing.expectError(error.InvalidArchive, Chart.openBytes(page, .pmtiles, null));
+    try testing.expectError(error.InvalidArchive, Chart.openBytes(base[0..23], .pmtiles, null));
     // Bytes that say they are an archive fail as one.
     try testing.expectError(error.InvalidArchive, Chart.openBytes("PMTiles\x03 and no header", .auto, null));
 
@@ -337,7 +341,12 @@ test "bake.tree bakes a chart again for an update that its producer packed befor
     // An unzip writes the file now and gives it the time in the archive.
     const old = std.Io.Timestamp.fromNanoseconds(1_700_000_000 * std.time.ns_per_s);
     try tc.write(io, f.tmp.dir, &.{.{ .name = "in/A/TS5TEST1.001", .data = try f.update(1) }});
-    try f.tmp.dir.setTimestamps(io, "in/A/TS5TEST1.001", .{ .modify_timestamp = .{ .new = old } });
+    {
+        // Zig 0.17 sets the time of an open file on Windows, and not by its path.
+        const file = try f.tmp.dir.openFile(io, "in/A/TS5TEST1.001", .{ .mode = .read_write });
+        defer file.close(io);
+        try file.setTimestamps(io, .{ .modify_timestamp = .{ .new = old } });
+    }
     try testing.expectEqual(@as(usize, 1), try tile57.bake.tree(io, in, out, null, 1, null, null, null));
     try testing.expectEqual(@as(usize, 0), try tile57.bake.tree(io, in, out, null, 1, null, null, null));
 }

@@ -88,6 +88,7 @@ test cases-settings {
     equal [dict get [symbology::cases settings ACHRES71 plain day] boundary_style] plain
     equal [dict get [symbology::cases settings INFORM01 base day] show_inform_callouts] 1
     equal [dict get [symbology::cases settings DQUALA11 base day] data_quality] 1
+    equal [dict get [symbology::cases settings LOWACC01 base day] data_quality] 1
 }
 
 test cases-settings-mariner {

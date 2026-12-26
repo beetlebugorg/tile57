@@ -130,6 +130,18 @@ test "a mariner with a non-finite value or a huge list gives BADARG" {
     try eq(c.TILE57_OK, styleBuild(&bad));
 }
 
+test "a viewing date that is not one gives BADARG" {
+    var m: c.tile57_mariner = undefined;
+    c.tile57_mariner_defaults(&m);
+    // The last two fill the field, with no NUL.
+    for ([_][]const u8{ "", "today", "20261225", "20240229", "20260229", "20261301", "20260431", "00000000", "tomorrow", "2026", "2026-12-", "2026-12-2", "202612259" }, 0..) |date, i| {
+        errdefer std.debug.print("date_view \"{s}\"\n", .{date});
+        m.date_view = @splat(0);
+        for (date, m.date_view[0..date.len]) |b, *to| to.* = @bitCast(b);
+        try eq(if (i < 4) c.TILE57_OK else c.TILE57_ERR_BADARG, styleBuild(&m));
+    }
+}
+
 test "a sprite pixel_ratio past the limit gives BADARG" {
     var e = noErr();
     var assets = std.mem.zeroes(c.tile57_assets);
@@ -300,6 +312,68 @@ test "a compositor keeps its partition in the file that the host names" {
             try eq(c.TILE57_OK, c.tile57_compose_tile(comp, 13, 2356, 3131, &tile, &len, null, &err));
             defer c.tile57_free(tile);
             try testing.expect(len > 0);
+
+            // The signs of a view, with the own ship in its middle and with no ship.
+            const ship = c.tile57_clear{ .lon = -76.442, .lat = 38.984, .mm = 20 };
+            for ([_]?*const c.tile57_clear{ null, &ship }) |clear| {
+                var signs: [*c]u8 = null;
+                try eq(c.TILE57_OK, c.tile57_compose_signs(comp, -76.442, 38.984, 18.5, 0, 500, 350, null, clear, &signs, &len, &err));
+                try testing.expect(signs != null and len > 0);
+                c.tile57_free(signs);
+            }
+            var none: [*c]u8 = null;
+            for ([_]f64{ std.math.nan(f64), -1, std.math.inf(f64) }) |mm| {
+                const bad = c.tile57_clear{ .lon = 0, .lat = 0, .mm = mm };
+                try eq(c.TILE57_ERR_BADARG, c.tile57_compose_signs(comp, -76.442, 38.984, 18.5, 0, 500, 350, null, &bad, &none, &len, &err));
+            }
+            try eq(c.TILE57_ERR_BADARG, c.tile57_compose_signs(comp, -76.442, 38.984, 18.5, 0, 0, 350, null, null, &none, &len, &err));
+            // This chart has the contours of 1.8 and 3.6 m, and none of 2 or 3.
+            for ([_][2]f64{ .{ 1.8, std.math.nan(f64) }, .{ 2, 3.6 }, .{ 3, 3.6 }, .{ 3.6, std.math.nan(f64) }, .{ 0, std.math.nan(f64) }, .{ 100, std.math.nan(f64) } }) |x| {
+                var deeper: f64 = 0;
+                try eq(c.TILE57_OK, c.tile57_compose_deeper_contour(comp, -76.455, 38.96, 15, 800, 600, x[0], &deeper, &err));
+                if (std.math.isNan(x[1])) try testing.expect(std.math.isNan(deeper)) else try testing.expectEqual(x[1], deeper);
+                // No chart is there.
+                try eq(c.TILE57_OK, c.tile57_compose_deeper_contour(comp, 100, 0, 15, 800, 600, x[0], &deeper, &err));
+                try testing.expect(std.math.isNan(deeper));
+                try eq(c.TILE57_ERR_BADARG, c.tile57_compose_deeper_contour(comp, -76.455, 38.96, 15, 0, 600, x[0], &deeper, &err));
+                try eq(c.TILE57_ERR_BADARG, c.tile57_compose_deeper_contour(comp, -76.455, 38.96, 15, 800, 600, x[0], null, &err));
+            }
+            try way(comp);
+            // On the other side of the world there is no chart and no sign.
+            try eq(c.TILE57_OK, c.tile57_compose_signs(comp, 100, 0, 18.5, 0, 500, 350, null, null, &none, &len, &err));
+            try testing.expect(none == null and len == 0);
+        }
+
+        /// To the north past the Severn: a danger 36 m to port, before the shore.
+        fn way(comp: ?*c.tile57_compose) !void {
+            const Finds = struct {
+                danger: ?c.tile57_way_find = null,
+                last: f64 = 0,
+                fn find(ctx: ?*anyopaque, f: [*c]const c.tile57_way_find) callconv(.c) void {
+                    const self: *@This() = @ptrCast(@alignCast(ctx));
+                    std.debug.assert(f.*.along_m >= self.last); // in the order of the way
+                    self.last = f.*.along_m;
+                    if (f.*.kind == c.TILE57_WAY_DANGER and std.mem.eql(u8, f.*.cls[0..f.*.cls_len], "OBSTRN")) self.danger = f.*;
+                }
+            };
+            var e2 = noErr();
+            var finds: Finds = .{};
+            const cb = c.tile57_way_cb{ .ctx = &finds, .find = &Finds.find };
+            const points = [_]c.tile57_way_point{
+                .{ .lon = -76.455, .lat = 38.965, .port_m = 50, .starboard_m = 50 },
+                .{ .lon = -76.455, .lat = 38.990, .port_m = 0, .starboard_m = 0 },
+            };
+            const boat = c.tile57_vessel{ .safety_contour_m = 2, .height_m = 0 };
+            try eq(c.TILE57_OK, c.tile57_compose_way(comp, &points, points.len, &boat, &cb, &e2));
+            const f = finds.danger orelse return error.NoDanger;
+            try testing.expectApproxEqAbs(978, f.along_m, 2);
+            try testing.expectApproxEqAbs(-36, f.beside_m, 1);
+            try testing.expectApproxEqAbs(0.1, f.value, 0.01);
+            for ([_]usize{ 0, 1 }) |count| try eq(c.TILE57_ERR_BADARG, c.tile57_compose_way(comp, &points, count, &boat, &cb, &e2));
+            try eq(c.TILE57_ERR_BADARG, c.tile57_compose_way(comp, null, 2, &boat, &cb, &e2));
+            try eq(c.TILE57_ERR_BADARG, c.tile57_compose_way(comp, &points, 2, null, &cb, &e2));
+            try eq(c.TILE57_ERR_BADARG, c.tile57_compose_way(comp, &points, 2, &boat, null, &e2));
+            try eq(c.TILE57_ERR_BADARG, c.tile57_compose_way(null, &points, 2, &boat, &cb, &e2));
         }
     };
 

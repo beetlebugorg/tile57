@@ -54,6 +54,15 @@ pub fn isOffset(name: []const u8) bool {
     return find(name) != null;
 }
 
+/// The middle of the box from the pivot of a turned sign, in mm, y down. A sign that is
+/// not in the list has its box on its pivot.
+pub fn middleOf(name: []const u8, rotation_deg: f64) [2]f64 {
+    const o = find(name) orelse return .{ 0, 0 };
+    const c = @cos(rotation_deg * std.math.pi / 180);
+    const s = @sin(rotation_deg * std.math.pi / 180);
+    return .{ o.x * c - o.y * s, o.x * s + o.y * c };
+}
+
 fn find(name: []const u8) ?Offset {
     for (offsets) |o| if (std.mem.eql(u8, o.name, name)) return o;
     return null;

@@ -52,8 +52,8 @@ var g_once: Once = .{};
 
 /// Register one analysed complex linestyle (id = LineStyles file stem). `id` and the
 /// Info slices must outlive the bake (embedded XML / the bake's long-lived alloc).
-pub fn registerLinestyle(gpa: Allocator, id: []const u8, info: Info) void {
-    g_linestyles.put(gpa, id, info) catch {};
+pub fn registerLinestyle(gpa: Allocator, id: []const u8, info: Info) !void {
+    try g_linestyles.put(gpa, id, info);
 }
 
 /// Look up a registered complex linestyle by id (LineStyles file stem); null if
@@ -70,25 +70,26 @@ pub fn lookup(id: []const u8) ?Info {
 /// (MARSYS51, cables, pipelines, …) to generic dashed strokes. Mirrors the
 /// Go lsInfoFromCatalog: mm geometry at the PresLib feature scale, S-52
 /// minimum pen width. `gpa` + `srcs` must outlive all tile generation.
-pub fn registerLinestylesXml(gpa: Allocator, srcs: []const style.LineStyleSrc) void {
+pub fn registerLinestylesXml(gpa: Allocator, srcs: []const style.LineStyleSrc) error{OutOfMemory}!void {
     if (!g_once.begin()) return;
-    defer g_once.end(g_linestyles.count() > 0);
+    var ok = false; // with a style too few, the next caller fills it again
+    defer g_once.end(ok);
     const px = LINESTYLE_PX_PER_MM;
     for (srcs) |s| {
-        const parsed = style.parseLineStyle(gpa, s.xml) catch continue;
+        const parsed = style.parseLineStyle(gpa, s.xml) catch |e| if (e == error.OutOfMemory) return error.OutOfMemory else continue;
         const period = parsed.interval_length * px;
         if (period < 0.5) continue; // no interval to tile (pure-symbol style)
         var runs = std.ArrayList([2]f64).empty;
         for (parsed.dashes) |d| {
             const lo = d.start * px;
             const hi = (d.start + d.length) * px;
-            if (hi - lo > 1e-6) runs.append(gpa, .{ lo, hi }) catch {};
+            if (hi - lo > 1e-6) try runs.append(gpa, .{ lo, hi });
         }
         var syms = std.ArrayList(Symbol).empty;
-        for (parsed.symbols) |sym| syms.append(gpa, .{ .name = sym.reference, .offset_px = sym.position * px }) catch {};
+        for (parsed.symbols) |sym| try syms.append(gpa, .{ .name = sym.reference, .offset_px = sym.position * px });
         var width = parsed.pen_width * px;
         if (width < 0.6) width = 0.9; // S-52 minimum pen
-        registerLinestyle(gpa, s.id, .{
+        try registerLinestyle(gpa, s.id, .{
             .period_px = period,
             .on_runs = runs.items,
             .symbols = syms.items,
@@ -96,6 +97,7 @@ pub fn registerLinestylesXml(gpa: Allocator, srcs: []const style.LineStyleSrc) v
             .width_px = width,
         });
     }
+    ok = g_linestyles.count() > 0;
 }
 
 const LsTangent = struct { p: tile.FPoint, dx: f64, dy: f64 };

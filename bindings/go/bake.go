@@ -5,9 +5,10 @@ package tile57
 /*
 #include <stdlib.h>
 #include "tile57.h"
+#include "goexport.h"
 
 // Trampoline: the C progress callback calls back into this exported Go function.
-extern bool tile57GoBakeProgress(void *ctx, uint32_t done, uint32_t total);
+TILE57_GO_EXPORT bool tile57GoBakeProgress(void *ctx, uint32_t done, uint32_t total);
 */
 import "C"
 

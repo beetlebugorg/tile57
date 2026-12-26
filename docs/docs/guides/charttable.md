@@ -180,6 +180,22 @@ The picture at the top of this page is this `chart.ppm`. The two libraries write
 
 A tile of charttable is two times as wide as a tile in the views of tile57. So the zoom 14 of charttable has the scale of zoom 15 in `tile57 png` and `tile57_compose_png`. Subtract 1 from a zoom of tile57 to get the same scale.
 
+## Show the sign of an area in each view
+
+The tile of an area has its sign at one point, near the middle of the area. When the view shows only a corner of a large zone, that point is outside of the view. [`tile57_compose_signs`](https://beetlebug.org/tile57/reference/tile57_compose_signs/) gives the signs that a view lacks, as one tile for the whole world.
+
+1. Put a second source into the template, before `tile57_style_build`:
+
+   ```json
+   "signs": {"type": "vector", "tiles": ["signs/{z}/{x}/{y}"], "maxzoom": 0, "encoding": "mlt"}
+   ```
+
+2. Add the source with `charttable_add_source_provided(map, "signs")`.
+3. Call `tile57_compose_signs` when the view comes to rest. Add 1 to the zoom of charttable.
+4. Call `charttable_refresh_source(map, "signs")`, and answer the request for the tile 0/0/0 with the result. When the result is NULL, answer with `CHARTTABLE_RESOURCE_EMPTY`.
+
+All signs are in one tile, so they change in one frame. A sign stays on its place on the ground while the place is in the view.
+
 ## Put the chart in a window
 
 - Give your window to `charttable_attach_surface`, and call `charttable_tick` and a draw function for each frame. [Draw in a window of your app](https://beetlebug.org/charttable/guides/embed/) has the steps for each system.

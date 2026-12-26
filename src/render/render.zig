@@ -29,6 +29,8 @@ pub const noop = @import("noop.zig");
 pub const inspect = @import("inspect.zig"); // recording surface (the `tile57 explore` learning tool)
 pub const query = @import("query.zig"); // point-query surface (cursor object-query / pick)
 pub const water = @import("water.zig"); // how far the water goes from a point
+pub const contour = @import("contour.zig"); // the contour that a chart has in place of the safety contour
+pub const way = @import("way.zig"); // what lies in the way of a vessel
 pub const resolve = @import("resolve.zig");
 pub const canvas = @import("canvas.zig");
 pub const raster = @import("raster.zig");
@@ -54,26 +56,7 @@ pub const declutter = @import("declutter.zig");
 pub const labelcache = @import("labelcache.zig"); // per-tile label-candidate memo (the view label pass)
 
 test {
-    _ = paint;
-    _ = gpu;
-    _ = batch;
-    _ = surface;
+    // Each public part, so no test of a new part is forgotten.
+    @import("std").testing.refAllDecls(@This());
     _ = seethrough;
-    _ = tess;
-    _ = vector;
-    _ = declutter;
-    _ = labelcache;
-    _ = noop;
-    _ = inspect;
-    _ = query;
-    _ = water;
-    _ = resolve;
-    _ = canvas;
-    _ = raster;
-    _ = pixel;
-    _ = ascii;
-    _ = symbols;
-    _ = sndfrm;
-    _ = font;
-    _ = pdf;
 }

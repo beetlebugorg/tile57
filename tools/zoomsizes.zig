@@ -1,4 +1,5 @@
 const std = @import("std");
+const common = @import("common.zig");
 const engine = @import("engine");
 
 // Per-zoom size/count stats for a PMTiles archive (verification aid: the
@@ -10,7 +11,7 @@ pub fn run(io: std.Io, a: std.mem.Allocator, args: []const [:0]const u8) !void {
         std.debug.print("usage: tile57 zoomsizes <file.pmtiles>\n", .{});
         std.process.exit(2);
     }
-    const data = try std.Io.Dir.cwd().readFileAlloc(io, args[2], a, .unlimited);
+    const data = common.readFile(io, a, args[2]);
     var r = try engine.pmtiles.Reader.init(a, data);
     defer r.deinit();
     var counts: [25]usize = @splat(0);

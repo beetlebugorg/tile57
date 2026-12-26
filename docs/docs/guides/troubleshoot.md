@@ -64,6 +64,7 @@ The library writes these lines to standard error. A C host gets the same lines. 
 | `CHART LOST NAME: it is too large for its scale` | The chart would need more than 1,048,576 tiles. No real chart does. | Download the chart again. If the line comes again, tell the producer. |
 | `CHART LOST NAME: the file could not be read` | The program cannot read the file. | Check the file and its permissions. |
 | `CHART LOST NAME: catalogue CRC is X, file is Y`, `the file does not match the CRC of the catalogue` | The bytes of the file do not agree with the CRC of `CATALOG.031`. The file is damaged, or it is not the file of the catalogue. | Download the chart again. |
+| `CRC NOT CHECKED: the catalogue gives no CRC for N of M charts` | `CATALOG.031` gives the CRC of other files, but not of these charts. The bake writes them with no check. | Make sure that the catalogue belongs to these charts. If it does, ask the producer for the CRCs. |
 | `CHART LOST NAME: malformed S-57 cell`, `parse produced no cell`, or a reason of [Inputs](#inputs) | The file is not a valid S-57 or S-101 file, or it is incomplete. | Download the chart again. |
 | `CHART LOST NAME: the catalogue of the folder does not list the chart` | The folder has a `CATALOG.031`, and the command reads the charts that it lists. | In a folder that you made from many `.zip` files, delete `CATALOG.031`. |
 | `CHART LOST NAME: the chart has no coordinates` | The chart has no coverage (M_COVR) and no geometry. | Check the source of the chart. |
@@ -92,5 +93,8 @@ These faults give no error text:
 
 - **A MapLibre map shows no chart, and its `error` event gives `Unable to parse the tile ... Unimplemented type`.** The tiles are MLT, and the source of the style has no `encoding` option. Add `"encoding": "mlt"` to the source, and use MapLibre GL JS 5.12 or later ([Serve tiles to a web map](web-map.md)).
 - **A tile request gives no data.** No chart owns the ground of the tile. Compare the tile with the bounds of `tile57 cells`. The flag `owned` of `tile57_compose_tile` is false for such a tile.
+- **MapLibre prints `Image "SOUNDS13,SOUNDS53" could not be loaded`, and the depth numbers are missing.** The name lists one image for each digit, and the page must put them together in its `styleimagemissing` event ([Serve tiles to a web map](web-map.md#write-the-page)).
+- **The symbols are too bright at dusk and at night.** The sprite has the day colors. Write one for each palette: `tile57 sprite-mln --css nightSvgStyle.css`.
+- **The symbols along an anchorage or a cable stand too far apart on a MapLibre map.** MapLibre draws a tile 512 pixels wide, and tile57 counts with 256. Call `tile57_compose_set_px_per_tile` with 512, or `SetPxPerTile` in Go.
 - **The view shows no soundings.** The soundings are in the display category Other. Turn on `display_other`, or set `soundings` to 1 ([Portrayal and display settings](../concepts/portrayal.md)).
 - **A feature shows only when you zoom in.** The feature has a SCAMIN value ([Scales and zoom levels](../concepts/scales.md#scamin)).

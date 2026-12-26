@@ -22,6 +22,7 @@ const geometry = @import("geometry");
 const tiles = @import("tiles");
 const coverage = @import("coverage");
 const s57 = @import("s57");
+const viewsigns = @import("viewsigns.zig");
 const mvt = tiles.mvt;
 const tile = tiles.tile;
 const pmtiles = tiles.pmtiles;
@@ -53,6 +54,9 @@ pub const Move = struct {
     /// True for the old place of a sign that is still seen, but is no longer the
     /// middle of its part. The sign there goes.
     gone: bool = false,
+    /// True when the sign lies in its part at the scale of the view, so it needs no
+    /// scale from which it does (viewsigns.zig).
+    fits: bool = false,
 
     fn tileOf(p: [2]f64, z: u8) [2]u32 {
         const n: f64 = @floatFromInt(@as(u64, 1) << @intCast(z));
@@ -70,6 +74,11 @@ pub const Move = struct {
     /// The tile that has the sign in the archive of the chart.
     pub fn source(m: Move, z: u8) [2]u32 {
         return tileOf(m.from, z);
+    }
+
+    /// The tile of the new place.
+    pub fn target(m: Move, z: u8) [2]u32 {
+        return tileOf(m.to, z);
     }
 
     /// True when the tile has the sign. A sign that stays can be on the edge of two
@@ -132,7 +141,7 @@ pub const Move = struct {
             if (std.mem.eql(u8, p.key, "rot_north")) turns = number(p.value) != 0;
         }
         if (m.part.len == 0 or !sign_fit.isOffset(name)) return props;
-        const fit = sign_fit.fitOf(m.part, m.at, name, rotation, turns);
+        const fit: sign_fit.Fit = if (m.fits) .{} else sign_fit.fitOf(m.part, m.at, name, rotation, turns);
         var next = std.ArrayList(mvt.Prop).empty;
         for (props) |p| {
             const old = for ([_][]const u8{ "fit_scale", "fit_scale_turned", "fz", "fzt" }) |k| {
@@ -151,7 +160,7 @@ pub const Move = struct {
         return next.items;
     }
 
-    fn number(v: mvt.Value) f64 {
+    pub fn number(v: mvt.Value) f64 {
         return switch (v) {
             .int => |n| @floatFromInt(n),
             .uint => |n| @floatFromInt(n),
@@ -182,6 +191,8 @@ pub const Signs = struct {
         ready: std.atomic.Value(u32) = .init(0),
         /// The moves for each map, in the order of the partition.
         moves: [][]const Move = &.{},
+        /// Each area with a sign, for a view of a part of it (viewsigns.zig).
+        areas: ?[]const viewsigns.Area = null,
         /// One thread searches a chart, and others search their own.
         lock: pmtiles.Lock = .{},
     };
@@ -236,6 +247,23 @@ pub const Signs = struct {
             }
         }
         return chart.moves[first];
+    }
+
+    /// The areas of chart `ci` that have a sign.
+    pub fn areasOf(self: *Signs, ci: usize) ![]const viewsigns.Area {
+        const chart = &self.charts[ci];
+        chart.lock.lock();
+        defer chart.lock.unlock();
+        if (chart.areas) |l| return l;
+        self.lock.lock();
+        defer self.lock.unlock();
+        const a = self.arena.allocator();
+        const signs: []const coverage.signs.AreaSign = self.list(a, ci) catch |e| switch (e) {
+            error.OutOfMemory => return e,
+            else => &.{},
+        };
+        chart.areas = try viewsigns.Area.list(a, signs);
+        return chart.areas.?;
     }
 
     /// The charts that can cover chart `ci` and whose box overlaps `b`. A chart of a

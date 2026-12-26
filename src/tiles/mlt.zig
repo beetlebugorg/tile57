@@ -823,6 +823,12 @@ const DecCol = struct { kind: PropKind, nullable: bool, key: []const u8 };
 /// All returned memory is allocated from `a`. The input is untrusted: a
 /// malformed tile gives error.BadTile.
 pub fn decode(a: std.mem.Allocator, data: []const u8) Error![]mvt.DecodedLayer {
+    return decodeFor(a, data, true);
+}
+
+/// The same without the layers of mvt.FAR when `far` is false. A harbor chart has most
+/// of its objects there, and a display that hides them reads the tile much sooner.
+pub fn decodeFor(a: std.mem.Allocator, data: []const u8, far: bool) Error![]mvt.DecodedLayer {
     var layers = std.ArrayList(mvt.DecodedLayer).empty;
     var top = DecReader{ .buf = data };
     while (top.pos < data.len) {
@@ -832,7 +838,9 @@ pub fn decode(a: std.mem.Allocator, data: []const u8) Error![]mvt.DecodedLayer {
         var r = DecReader{ .buf = block };
         if (try r.varint() != 1) return error.BadTile; // tag
 
-        const name = try a.dupe(u8, try r.bytes(try r.size()));
+        const raw_name = try r.bytes(try r.size());
+        if (!far and mvt.isFar(raw_name)) continue;
+        const name = try a.dupe(u8, raw_name);
         const extent = std.math.cast(u32, try r.varint()) orelse return error.BadTile;
         const ncols = try r.size();
         if (ncols == 0 or try r.byte() != TYPECODE_GEOMETRY) return error.BadTile;

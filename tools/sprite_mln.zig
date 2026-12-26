@@ -28,9 +28,9 @@ pub fn run(io: std.Io, a: std.mem.Allocator, args: []const [:0]const u8) !void {
         }
     }
     const out_dir = out orelse return usageErr("missing -o/--output <out-dir>");
-    const catalog_dir = resolveCatalogDir(catalog);
-    try std.Io.Dir.cwd().createDirPath(io, out_dir);
+    const catalog_dir = resolveCatalogDir(io, catalog);
+    common.makeFolder(io, out_dir);
     // Catalogue-only: no tiles, so no sounding composites (the bundle adds those).
-    const atlas = try emitSpriteMln(io, a, catalog_dir, css, out_dir, "sprite-mln", &.{});
+    const atlas = emitSpriteMln(io, a, catalog_dir, css, out_dir, "sprite-mln", &.{}) catch |e| common.fail(common.catalogLabel(catalog_dir), e);
     std.debug.print("emitted sprite-mln from {s} (css {s})\n  sprite-mln.json ({d} bytes) + .png ({d} bytes) + @2x\n", .{ catalogLabel(catalog_dir), css, atlas.json.len, atlas.png.len });
 }

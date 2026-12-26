@@ -33,7 +33,7 @@ fn start(it: *Interp) !void {
     _ = try b.point(try b.objectCode("SEAARE"), .{ .lon = 10.02, .lat = 50.01 }, &.{.{ .code = name, .value = "Fort, Reach: 4" }});
     const boyspp = try b.objectCode("BOYSPP");
     const shape = tile57.enc.Attr{ .code = try b.attributeCode("BOYSHP"), .value = "4" };
-    _ = try b.point(boyspp, .{ .lon = 10.02, .lat = 50.01 }, &.{ shape, .{ .code = name, .value = "Six" } });
+    _ = try b.point(boyspp, .{ .lon = 10.02, .lat = 50.01 }, &.{ shape, .{ .code = name, .value = "Six" }, .{ .code = try b.attributeCode("NOBJNM"), .value = "Kuusi" } });
     _ = try b.point(boyspp, .{ .lon = 10.03, .lat = 50.01 }, &.{ shape, .{ .code = try b.attributeCode("SCAMIN"), .value = "10000" } });
     _ = try b.point(boyspp, .{ .lon = 10.04, .lat = 50.01 }, &.{shape});
     _ = try b.point(try b.objectCode("TOPMAR"), .{ .lon = 10.04, .lat = 50.01 }, &.{.{ .code = try b.attributeCode("TOPSHP"), .value = "7" }});
@@ -193,6 +193,12 @@ test "settings: preferred_language is a language code" {
     defer stop(&it);
     try expect(&it, "eng", "dict get [$c settings] preferred_language");
     try expect(&it, "fra", "dict get [$c settings {preferred_language fra}] preferred_language");
-    try expect(&it, "fra 1", "list [dict get [$c settings {safety_depth 5}] preferred_language] [llength [lsearch -all -glob [ids BOYSPP 10.02 50.01 15] *Six]]");
+    // S-57 does not say the language of a national name, so each code but eng
+    // shows it, in `display` and in the rules for one feature.
+    const names = "list [lsearch -all -inline [ids BOYSPP 10.02 50.01 15] *Six] [lsearch -all -inline [ids BOYSPP 10.02 50.01 15] *Kuusi] [lmap l {fra eng} { string match *Kuusi* [dict get [lindex [dict get [$c portray 3 -mariner [list preferred_language $l]] features] 0] raw] }]";
+    try expect(&it, "{} Kuusi {1 0}", names);
+    try expect(&it, "Six {} {1 0}", "$c settings {preferred_language eng}; " ++ names);
+    try expect(&it, "fra", "dict get [$c settings {preferred_language fra}] preferred_language");
+    try expect(&it, "fra 1", "list [dict get [$c settings {safety_depth 5}] preferred_language] [llength [lsearch -all -glob [ids BOYSPP 10.02 50.01 15] *Kuusi]]");
     try expect(&it, "TILE57 SETTING", "catch {$c settings {preferred_language French}} - o; dict get $o -errorcode");
 }

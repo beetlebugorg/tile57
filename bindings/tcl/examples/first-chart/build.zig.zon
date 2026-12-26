@@ -1,0 +1,16 @@
+.{
+    // A package of its own, as the binding: only this example builds it.
+    .name = .tile57_first_chart,
+    .version = "0.0.0-dev",
+    .fingerprint = 0xec5063e8de06a4ca,
+    .minimum_zig_version = "0.17.0",
+    .dependencies = .{
+        .tile57_tcl = .{ .path = "../.." },
+        // The Tcl interpreter in Zig, at the pin of bindings/tcl.
+        .ztcl = .{
+            .url = "git+https://github.com/beetlebugorg/ztcl#0c59e8238e2f49f5c78f886030524f5ad9510a53",
+            .hash = "ztcl-1.0.0-beta.27-WhPN_uyJewEBRaBMBbCB5cQ3c_lCqFQQbNIcqcTH6LTu",
+        },
+    },
+    .paths = .{ "build.zig", "build.zig.zon", "main.zig", "first-chart.tcl" },
+}

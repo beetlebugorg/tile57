@@ -26,18 +26,18 @@ pub fn run(io: std.Io, a: std.mem.Allocator, args: []const [:0]const u8) !void {
         }
     }
     const out_dir = out orelse return usageErr("missing -o/--output <out-dir>");
-    const catalog_dir = resolveCatalogDir(catalog);
+    const catalog_dir = resolveCatalogDir(io, catalog);
 
-    try std.Io.Dir.cwd().createDirPath(io, out_dir);
+    common.makeFolder(io, out_dir);
     const ct_path = try std.fs.path.join(a, &.{ out_dir, "colortables.json" });
-    const json = try emitColorTables(io, a, catalog_dir, ct_path);
+    const json = emitColorTables(io, a, catalog_dir, ct_path) catch |e| common.fail(common.catalogLabel(catalog_dir), e);
     const ls_path = try std.fs.path.join(a, &.{ out_dir, "linestyles.json" });
-    const ls = try emitLinestyles(io, a, catalog_dir, ls_path);
+    const ls = emitLinestyles(io, a, catalog_dir, ls_path) catch |e| common.fail(common.catalogLabel(catalog_dir), e);
     const sj_path = try std.fs.path.join(a, &.{ out_dir, "sprite.json" });
     const sp_path = try std.fs.path.join(a, &.{ out_dir, "sprite.png" });
-    const atlas = try emitSprites(io, a, catalog_dir, DEFAULT_CSS, sj_path, sp_path);
+    const atlas = emitSprites(io, a, catalog_dir, DEFAULT_CSS, sj_path, sp_path) catch |e| common.fail(common.catalogLabel(catalog_dir), e);
     const pj_path = try std.fs.path.join(a, &.{ out_dir, "patterns.json" });
     const pp_path = try std.fs.path.join(a, &.{ out_dir, "patterns.png" });
-    const pat = try emitPatterns(io, a, catalog_dir, DEFAULT_CSS, pj_path, pp_path);
+    const pat = emitPatterns(io, a, catalog_dir, DEFAULT_CSS, pj_path, pp_path) catch |e| common.fail(common.catalogLabel(catalog_dir), e);
     std.debug.print("emitted assets from {s}\n  {s} ({d} bytes)\n  {s} ({d} bytes)\n  {s} ({d} bytes)\n  {s} ({d} bytes)\n  {s} ({d} bytes)\n  {s} ({d} bytes)\n", .{ catalogLabel(catalog_dir), ct_path, json.len, ls_path, ls.len, sj_path, atlas.json.len, sp_path, atlas.png.len, pj_path, pat.json.len, pp_path, pat.png.len });
 }

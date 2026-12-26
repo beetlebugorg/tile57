@@ -105,7 +105,7 @@ fn archive(io: std.Io, a: std.mem.Allocator, path: []const u8) bool {
 }
 
 fn decodeArchive(io: std.Io, a: std.mem.Allocator, path: []const u8) !usize {
-    const data = try std.Io.Dir.cwd().readFileAlloc(io, path, a, .unlimited);
+    const data = common.readFile(io, a, path);
     var r = try engine.pmtiles.Reader.init(a, data);
     // The root directory decodes on the first tile probe.
     _ = try r.getCompressed(0, 0, 0);

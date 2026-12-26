@@ -34,12 +34,12 @@ pub fn run(io: std.Io, a: std.mem.Allocator, args: []const [:0]const u8) !void {
 
     for (faces) |fc| {
         const dir = try std.fs.path.join(a, &.{ out_dir, fc.name });
-        try std.Io.Dir.cwd().createDirPath(io, dir);
+        common.makeFolder(io, dir);
         var total: usize = 0;
         for (ranges) |start| {
             const pbf = try glyphpbf.encodeRange(a, fc.bytes, fc.name, start);
             const path = try std.fmt.allocPrint(a, "{s}/{d}-{d}.pbf", .{ dir, start, start + 255 });
-            try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = path, .data = pbf });
+            common.writeFile(io, path, pbf);
             total += pbf.len;
         }
         std.debug.print("  {s}/  ({d} ranges, {d} bytes)\n", .{ fc.name, ranges.len, total });

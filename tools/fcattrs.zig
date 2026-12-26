@@ -14,7 +14,7 @@ pub fn run(io: std.Io, a: std.mem.Allocator, args: []const [:0]const u8) !void {
         std.debug.print("usage: tile57 fcattrs <FeatureCatalogue.xml> [> catalog.zig]\n", .{});
         std.process.exit(2);
     }
-    const xml = try std.Io.Dir.cwd().readFileAlloc(io, args[2], a, .unlimited);
+    const xml = common.readFile(io, a, args[2]);
 
     var out = std.ArrayList(u8).empty;
     try out.appendSlice(a,

@@ -24,6 +24,19 @@ Each tile has an extent of 4096 and a buffer of 64.
 
 A tile has only the layers with a feature in it. The member `vector_layers` in the metadata of an archive has each layer but the layers `lines-ls-NAME`.
 
+## The layers of hidden objects
+
+Each layer of the table also has one with `far-` before its name, for example `far-soundings` and `far-lines-ls-NAME`. It has the same fields.
+
+A tile below the band of its chart has such layers. They hold the objects that their `scamin` hides at each scale of the tile. With the scale minimum on, do not read them: a tile of a harbor chart at zoom 8 has most of its objects there. With `ignore_scamin` on, draw each one with the layer of the same kind.
+
+Such a tile does not have each object of its chart:
+
+- An object is in the tiles of the two zooms after the last one at which its `scamin` shows it, and in no tile farther out. A danger under water (`OBSTRN`, `WRECKS`, `UWTROC`) is in each tile.
+- A tile in which the whole chart is less than 90 points wide and less than 90 points high has only the land and the coast (`LNDARE`, `COALNE`), the depth areas (`DEPARE`, `DRGARE`, `UNSARE`), the limit of the chart (`M_COVR`), and the hazards: the dangers under water, bridges, overhead cables and pipes, piles, pylons, platforms, mooring structures, fishing facilities, marine farms, gates, causeways, hulks, pontoons, floating docks, and each shoreline construction that high water covers. The size is that of the chart in the largest view of the tile, in which the tile is 1,024 points wide. In such a tile no line is hidden under another one on a shared edge, as the line above it is often not there.
+
+S-52 does not speak about a chart that is drawn far below its scale. It expects a coarser chart there. So both limits are of tile57 and not of the standard. They apply to a chart of S-57. A native chart of S-101 has each object in each tile.
+
 ## A color is a name
 
 The fields `color_token` and `halo_color_token` have S-101 color names, not RGB values. The style finds each name in `colortables.json` and gets the Day, Dusk, or Night color. A renderer changes the palette with no new tiles.
@@ -86,6 +99,9 @@ Some choices compare a depth of the tile with a depth of the mariner. A renderer
 | Field | Type | Description |
 | --- | --- | --- |
 | `vg`, `vg2` | int | The viewing group of the feature. A symbol with a second viewing group has it in `vg2`: a topmark has 27050 there, the label of a contour has 90031, a sign for more information has 90020 or 90021, a mark of low accuracy has 90011, and a mark of dates has 90022. A renderer must draw such a symbol only when both groups are on. |
+| `vg_over` | int | A part of a line that lies under a line of higher priority on the same edge has the viewing group of that other line here. A renderer must draw this part only while that group is off (S-52 PresLib 10.3.4.1). |
+| `cat_over` | int | The `display_category` of that other line, when a mariner can turn it off and still see this one. A renderer must then also draw the part while that category is off. |
+| `radar_over` | int | `1` when that other line is under the radar (`display_plane` 0) and this one is over it. A renderer must then also draw the part while the picture of a radar, or another image, is beneath the chart. |
 | `bnd` | int | The style of the boundaries: `0` plain, `1` symbolized. |
 | `pts` | int | The style of the point symbols: `0` paper chart, `1` simplified. |
 | `sect` | int | The legs of the light sectors: `0` short legs of 25 mm, `1` legs of the full length. |

@@ -1,0 +1,2 @@
+<!-- area: API -->
+- **A host that draws the chart tiles with charttable can show the sign of a zone in each view.** `tile57_compose_signs` gives the signs and the names that a view of the chart tiles lacks, as one tile for the whole world. charttable shows it as a second source. MapLibre GL JS draws such a tile in a wrong place, so do not use it there. With a source `signs` in its template, `tile57_style_build` makes the layers for it. A new sign can stay clear of the own ship. (#126)

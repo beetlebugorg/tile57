@@ -1,17 +1,19 @@
 # Bake an ENC_ROOT and update a chart
 
-This guide bakes a full set of charts, then brings one chart up to date when its producer publishes an update. The examples use eight NOAA charts of the area of Annapolis.
+This guide bakes a full set of charts, then brings one chart up to date when its producer publishes an update. The examples use five NOAA charts of the area of Annapolis.
 
 ## Get the charts
 
 NOAA publishes each chart as a `.zip` file of an ENC_ROOT. Download the charts and unzip them into one folder:
 
 ```sh
-for c in US5MD1MB US5MD1MC US5MD1MD US5MD1LC US5MD13M US5MD12M US4MD1DD US3EC08M; do
+for c in US5MD1MB US5MD1MC US5MD1MD US5MD1LC US4MD1DD; do
     curl -fsSL -o "$c.zip" "https://charts.noaa.gov/ENCs/$c.zip"
     unzip -q -o "$c.zip" -d enc
 done
 ```
+
+If `curl` cannot reach `charts.noaa.gov`, use the sample chart of the repository, `bindings/go/testdata/US5MD1MC.000`. Each step of this page works with it, but one chart does not show how charts join.
 
 The result is `enc/ENC_ROOT/` with a folder for each chart. A folder has the base file `.000` and the update files `.001`, `.002`, and so on.
 
@@ -22,12 +24,14 @@ The result is `enc/ENC_ROOT/` with a folder for each chart. A folder has the bas
 
 ```console
 $ tile57 bake enc/ENC_ROOT -o out
-  scanned 8 chart(s), 41 file(s)
-  [1/8] US5MD1MD
+  scanned 5 chart(s), 25 file(s)
+  [1/5] US5MD1MB
   ...
 live structure -> out/
-  8 per-chart directory(s) + partition.tpart (serve z 0..16)
+  5 per-chart directory(s) + partition.tpart (serve z 0..16)
 ```
+
+A producer can withdraw a chart, and its `.zip` file can still be there. The bake then prints `CHART CANCELLED NAME` and leaves the chart out: the count is smaller than your list. Remove the chart, and get the ones that replace it.
 
 The bake applies the updates of each chart in order. It writes one folder for each chart and the partition ([The bake and the compositor](../concepts/bake.md)). The CLI also bakes a `.zip` file with no extraction: `tile57 bake All_ENCs.zip -o out`.
 
@@ -40,8 +44,8 @@ $ tile57 cells enc/ENC_ROOT/US5MD1MC/US5MD1MC.000
 [{"name":"US5MD1MC","scale":12000,"edition":"4","update":"6","issueDate":"20260820",...}]
 $ tile57 compose-tile out 12 1177 1565 -o tile.mlt
 ...
-opened 8 cell(s), partition built, in 11.7 ms (serve z 0..16)
-served z12/1177/1565: 30677 bytes (raw MLT, owned=true) in 10.930 ms
+opened 5 cell(s), partition built, in 10.7 ms (serve z 0..16)
+served z12/1177/1565: 56678 bytes (raw MLT, owned=true) in 8.594 ms
 ```
 
 ## Update one chart

@@ -27,7 +27,7 @@ fn dumpAtlas(io: std.Io, a: std.mem.Allocator) !void {
         // Write the atlas PNG for a visual check.
         if (try at1.encodePng(a)) |png| {
             const path = try std.fmt.allocPrint(a, "/tmp/atlas_{s}.png", .{fc.name});
-            try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = path, .data = png });
+            common.writeFile(io, path, png);
         }
     }
 }

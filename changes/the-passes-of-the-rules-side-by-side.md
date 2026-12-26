@@ -1,0 +1,2 @@
+<!-- area: Speed -->
+- **One chart alone is ready sooner: the passes of its drawing rules run side by side.** A chart goes through the rules up to five times, and one more time for each language of its names. One core did these passes one after the other. With workers that have no chart of their own, each pass now has its own thread. A chart of 5 MB takes 2.5 seconds on four cores, before 2.9, and a harbor chart of 1.5 MB takes 0.44 seconds, before 0.48. The tiles are the same, byte for byte.
