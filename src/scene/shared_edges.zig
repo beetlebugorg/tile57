@@ -100,7 +100,8 @@ const Use = struct {
 
     /// What turns `w` off while `l` shows.
     fn off(w: Use, l: Use) Over {
-        const alone = w.category > l.category or for (mariner.VG_SHALLOW_DANGERS) |vg| {
+        // The switches of Standard and Other are apart: Other can show with Standard off.
+        const alone = (w.category != 0 and w.category != l.category) or for (mariner.VG_SHALLOW_DANGERS) |vg| {
             // Such a danger shows with the Standard display off too (resolve.liveCategory).
             if (l.vg == vg) break w.category != 0;
         } else false;
@@ -378,6 +379,7 @@ test "shared edge: a line below one of another display category comes back with 
     const danger = "ViewingGroup:24020;DrawingPriority:9;LineStyle:_simple_,,0.64,CHBLK;LineInstruction:_simple_";
     const lane = "ViewingGroup:25010;DrawingPriority:21;LineStyle:_simple_,,0.64,TRFCD;LineInstruction:_simple_";
     const other = "ViewingGroup:32410;DrawingPriority:21;LineStyle:_simple_,,0.64,CSTLN;LineInstruction:_simple_";
+    const low_other = "ViewingGroup:32410;DrawingPriority:3;LineStyle:_simple_,,0.32,CHGRD;LineInstruction:_simple_";
     const Row = struct { low: []const u8, high: []const u8, category: ?i64 };
     for ([_]Row{
         // The danger in unsafe water has a switch of its own, beside the Standard display.
@@ -385,6 +387,8 @@ test "shared edge: a line below one of another display category comes back with 
         .{ .low = danger, .high = over, .category = null },
         .{ .low = under_plain, .high = other, .category = 2 },
         .{ .low = under_plain, .high = lane, .category = null },
+        .{ .low = low_other, .high = lane, .category = 1 },
+        .{ .low = low_other, .high = other, .category = null },
     }) |c| {
         const cuts = try testCuts(a, "", c.low, null, c.high);
         try std.testing.expectEqual(1, cuts.count());
