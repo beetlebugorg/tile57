@@ -2018,6 +2018,37 @@ fn classesInTile(arena: std.mem.Allocator, src: *tile57.compose.ComposeSource, z
     };
 }
 
+test "a native chart of S-101 keeps each object far below its scale" {
+    const a = testing.allocator;
+    var arena_state = std.heap.ArenaAllocator.init(a);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    // A pile with a scale minimum of 1:21,999 on a chart of 1:12,000. A pile is a
+    // hazard, and in a native chart it has no S-57 code that says so. So the rule of
+    // the two zooms past a SCAMIN does not run there.
+    const s101 = tile57.formats.s101;
+    const bytes = try s101.testchart.s101Pile(arena, "21999");
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try std.fs.path.join(arena, &.{ try tmpPath(arena, &tmp), "TS5TEST1.000" });
+    try std.Io.Dir.cwd().writeFile(testIo(), .{ .sub_path = path, .data = bytes });
+    const pm = (try tile57.bake.chartBytes(path, null)) orelse return error.NoArchive;
+    defer tile57.freeBytes(pm);
+    const chart = try tile57.Chart.openBytes(pm, .pmtiles, null);
+    defer chart.deinit();
+    const archives = [_]tile57.compose.ChartArchive{.{ .reader = chart.pmtilesReader().?, .cov = chart.decodedCoverage().? }};
+    const src = (try tile57.compose.ComposeSource.open(a, &archives, null)) orelse return error.NoCoverage;
+    defer src.deinit();
+    const at = s101.testchart.obstruction(0);
+    for ([_]u8{ 4, 8, 12 }) |z| {
+        errdefer std.debug.print("zoom {d}\n", .{z});
+        var has = [_]bool{false};
+        var under = [_]usize{0};
+        try classesInTile(arena, src, z, at.lon, at.lat, &.{"Pile"}, &has, &under);
+        try testing.expect(has[0]);
+    }
+}
+
 test "a tall and narrow chart is no dot while its height is over the limit" {
     const a = testing.allocator;
     var arena_state = std.heap.ArenaAllocator.init(a);

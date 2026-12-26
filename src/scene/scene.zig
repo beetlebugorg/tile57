@@ -492,6 +492,10 @@ pub const CellOpts = struct {
     /// Below the band of the chart: an object with a SCAMIN under this one shows at no
     /// scale of the tile. 0 = none.
     far_below: f64 = 0,
+    /// True when an object leaves the tiles FAR_ZOOMS zooms past its SCAMIN (`farPast`).
+    /// False for a native chart of S-101: most of its classes have no S-57 code, so
+    /// the hazards among them cannot be told from the rest, and each object stays.
+    leaves_far: bool = false,
     /// Isolated single-feature render (the `explore --kitty` thumbnail): portray
     /// ONLY the feature at this index, skipping every other feature in the cell.
     /// null = the normal whole-cell pass. See CellRef.only_fi.
@@ -1173,7 +1177,7 @@ pub const FAR_ZOOMS = 2;
 /// band of its chart.
 fn farPast(scamin: ?i64, opts: CellOpts) bool {
     const sc = scamin orelse return false;
-    return opts.far_below > 0 and @as(f64, @floatFromInt(sc)) * @as(f64, 1 << FAR_ZOOMS) < opts.far_below;
+    return opts.leaves_far and opts.far_below > 0 and @as(f64, @floatFromInt(sc)) * @as(f64, 1 << FAR_ZOOMS) < opts.far_below;
 }
 
 /// True when an object is more than FAR_ZOOMS zooms past its `scamin` in a tile
@@ -4502,6 +4506,7 @@ fn appendCellFeatures(
         fopts.detail = detail;
         fopts.light_scamin = light_scamin;
         fopts.far_below = far_below;
+        fopts.leaves_far = !cell.native;
         // Far below its scale a chart of S-57 has only what must show at each scale.
         if (!cell.native) switch (far_out) {
             .all => {},
