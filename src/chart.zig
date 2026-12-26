@@ -66,7 +66,8 @@ comptime {
 // large blocks (arena chunks) back to the OS and is visible to Instruments.
 // Hot-path allocation flows through arenas, so per-alloc speed is not the
 // bottleneck. Matches the bake CLI + C ABI.
-const gpa = std.heap.c_allocator;
+const heap = @import("heap.zig");
+const gpa = heap.allocator;
 
 // The S-52 colour tables, parsed once per process from the embedded profile (see
 // Chart.viewColorsRef). Immutable after init — every chart shares these, so the
@@ -603,12 +604,14 @@ fn reportTileLost(z: u8, x: u32, y: u32, err: anyerror) void {
 // Parse (+ apply updates) + portray one chart into a CellBackend. Reads the bytes
 // but does not take ownership. Portrayal failure is non-fatal (classify() fallback).
 fn buildCellBackend(files: source.Files, dir: []const u8) !CellBackend {
+    const memory = heap.Watch.start();
     const loaded = try source.open(gpa, files);
     // Use the parsed cell's compilation scale (S-57 DSPM CSCL, or a native S-101
     // chart's DataCoverage display scale) — `peekScale` reads only the S-57 DSPM and
     // returns 0 for native, which would mis-band a native chart in the live compositor.
     var cb = CellBackend{ .cell = loaded.cell, .report = loaded.report, .cscl = loaded.cell.params.cscl };
-    const pa = gpa.create(std.heap.ArenaAllocator) catch return cb;
+    errdefer freeCellBackend(&cb);
+    const pa = try gpa.create(std.heap.ArenaAllocator);
     pa.* = std.heap.ArenaAllocator.init(gpa);
     cb.portray_arena = pa;
     // Real M_COVR data-coverage polygons for the host to report as chart coverage.
@@ -620,7 +623,7 @@ fn buildCellBackend(files: source.Files, dir: []const u8) !CellBackend {
         cb.portrayal_lights = cp.lights;
         cb.dangers = cp.dangers;
         cb.portrayal_national = nationalPasses(pa.allocator(), cp.national);
-    } else |_| {}
+    } else |e| noteMemory(e);
     // Assemble geometry + its projection + per-feature bboxes ONCE (the baker's
     // per-cell caches) so live per-view rendering reuses them across the view's tiles
     // instead of re-assembling + re-projecting + re-processing every feature per tile.
@@ -636,7 +639,13 @@ fn buildCellBackend(files: source.Files, dir: []const u8) !CellBackend {
         cb.feat_bbox = scene.buildFeatBBox(pa.allocator(), gpa, &cb.cell, g) catch null;
         if (cb.portrayal) |base| cb.line_cuts = scene.shared_edges.build(pa.allocator(), &cb.cell, .{ .base = base, .plain = cb.portrayal_plain, .dangers = cb.dangers, .geo = g, .ranks = point_ranks }) catch null;
     } else |_| {}
+    try memory.check();
     return cb;
+}
+
+/// The rules have an allocator of their own, so their lack of memory comes as an error.
+fn noteMemory(e: anyerror) void {
+    if (e == error.OutOfMemory) heap.fail();
 }
 
 fn freeCellBackend(cb: *CellBackend) void {
@@ -859,7 +868,19 @@ fn bakeCellFilesOpts(cf: *const CellFiles, cell_name: []const u8, rules_dir: ?[]
     // linestyle is dropped from the tile. Idempotent; in the parallel batch path bakeChartsParallel
     // has already warmed up before spawning workers, so this is a no-op there (and race-free).
     warmup();
+    const memory = heap.Watch.start();
+    return wholeBake(memory, bakeFilesNow(cf, cell_name, rules_dir, opts, names));
+}
 
+/// The result of a bake that began with `memory`. After an allocation that failed, it is
+/// that error, and not the archive or the error that came from it.
+fn wholeBake(memory: heap.Watch, baked: anytype) @TypeOf(baked) {
+    errdefer if (baked) |out| (if (out) |bytes| gpa.free(bytes)) else |_| {};
+    try memory.check();
+    return baked;
+}
+
+fn bakeFilesNow(cf: *const CellFiles, cell_name: []const u8, rules_dir: ?[]const u8, opts: BakeOptions, names: ?*auxfiles.Names) !?[]u8 {
     // Capture coverage for the embedded sidecar. The bake below goes on with the
     // same parsed cell (Sidecar.opened). The stem is the
     // ownership tie-break name — matches the coverage loader.
@@ -4895,7 +4916,7 @@ const BakeWork = struct {
                 portrayal_lights = cp.lights;
                 dangers = cp.dangers;
                 portrayal_national = nationalPasses(p.allocator(), cp.national);
-            } else |_| {}
+            } else |e| noteMemory(e);
             // Build the geometry cache for EVERY cell, unconditionally.
             // `build_geo` (cacheGeoForBand) gated it to the finer bands, but coarse cells are
             // exactly the ones that hurt without it: the geo cache both cheapens per-tile
@@ -4973,7 +4994,8 @@ pub fn bakeArchive(
     user: ?*anyopaque,
     coverage_json: ?[]const u8,
 ) !?[]u8 {
-    return bakeArchiveOpts(cells_in, rules_dir, minzoom, maxzoom, fmt, pick_attrs, false, progress, user, .{ .coverage = coverage_json });
+    const memory = heap.Watch.start();
+    return wholeBake(memory, bakeArchiveOpts(cells_in, rules_dir, minzoom, maxzoom, fmt, pick_attrs, false, progress, user, .{ .coverage = coverage_json }));
 }
 
 /// What the bake of one chart writes about it in the metadata of the archive.
@@ -5127,20 +5149,35 @@ fn bakeArchiveOpts(
             for (sources.items) |s| gpa.free(s.updates);
             sources.deinit(gpa);
         }
-        sources.ensureTotalCapacity(gpa, idxs.len) catch continue;
+        try sources.ensureTotalCapacity(gpa, idxs.len);
         for (idxs) |i| {
             const in = cells_in[i];
-            const ups = gpa.dupe([]const u8, in.updates) catch &.{};
+            const ups = try gpa.dupe([]const u8, in.updates);
             sources.appendAssumeCapacity(.{ .base = in.base, .updates = ups, .name = in.name, .opened = side.opened });
         }
 
-        const outs = gpa.alloc(?bake_enc.Backend, sources.items.len) catch continue;
+        const outs = try gpa.alloc(?bake_enc.Backend, sources.items.len);
         defer gpa.free(outs);
         @memset(outs, null);
-        const pas = gpa.alloc(?*std.heap.ArenaAllocator, sources.items.len) catch continue;
+        const pas = try gpa.alloc(?*std.heap.ArenaAllocator, sources.items.len);
         defer gpa.free(pas);
         @memset(pas, null);
         var bw = BakeWork{ .sources = sources.items, .outs = outs, .arenas = pas, .rules_dir = dir, .build_geo = bake_enc.cacheGeoForBand(band), .minzoom = minzoom, .maxzoom = maxzoom };
+        var backs = std.ArrayList(bake_enc.Backend).empty;
+        var band_arenas = std.ArrayList(?*std.heap.ArenaAllocator).empty;
+        // The charts of this band are free after an error too, until they are the carry
+        // of the next one.
+        defer {
+            for (backs.items) |*be| be.cell.deinit();
+            for (band_arenas.items) |pa| if (pa) |p| {
+                p.deinit();
+                gpa.destroy(p);
+            };
+            backs.deinit(gpa);
+            band_arenas.deinit(gpa);
+        }
+        try backs.ensureTotalCapacity(gpa, outs.len);
+        try band_arenas.ensureTotalCapacity(gpa, outs.len);
         bake_enc.parallelFor(gpa, sources.items.len, &bw, BakeWork.run);
         // Count the cells that produced a backend. `idxs.len` counted the ones
         // attempted, so progress reached the total whether they loaded or not.
@@ -5156,10 +5193,6 @@ fn bakeArchiveOpts(
         }
         if (progress) |cb| if (has_work) cb(user, 0, loaded, cells_in.len, band_ord - 1, band_count, @tagName(band).ptr);
 
-        var backs = std.ArrayList(bake_enc.Backend).empty;
-        var band_arenas = std.ArrayList(?*std.heap.ArenaAllocator).empty;
-        backs.ensureTotalCapacity(gpa, outs.len) catch {};
-        band_arenas.ensureTotalCapacity(gpa, outs.len) catch {};
         for (outs, pas) |o, pa| if (o) |be| {
             backs.appendAssumeCapacity(be);
             band_arenas.appendAssumeCapacity(pa);
@@ -5208,13 +5241,10 @@ fn bakeArchiveOpts(
             // Own cells first, then the finer band's carry (bakeBand own_len split).
             var all = std.ArrayList(bake_enc.Backend).empty;
             defer all.deinit(gpa);
-            all.appendSlice(gpa, backs.items) catch {};
-            all.appendSlice(gpa, carry_backs.items) catch {};
-            baker.bakeBand(band, all.items, backs.items.len, floor, null, progress, user) catch |err| {
-                // The bake keeps going, as it does for a lost chart. This line
-                // is the report: a band absent from the archive reads as empty.
-                note("BAND LOST {s}: bake FAILED ({s})\n", .{ @tagName(band), @errorName(err) });
-            };
+            try all.appendSlice(gpa, backs.items);
+            try all.appendSlice(gpa, carry_backs.items);
+            // A band that failed ends the bake: its zooms would read as empty water.
+            try baker.bakeBand(band, all.items, backs.items.len, floor, null, progress, user);
         }
         // Fill-down: this band fills its below-window zooms where it is the
         // coarsest band covering the ground (no strictly-coarser band's footprint
@@ -5233,9 +5263,7 @@ fn bakeArchiveOpts(
             for (backs.items) |be| {
                 if (!bake_enc.coveredByCoarser(be.bounds, coarser.items)) fd.append(gpa, be) catch {};
             }
-            if (fd.items.len > 0) baker.bakeFillDown(band, fd.items, coarser.items, progress, user) catch |err| {
-                note("BAND LOST {s}: fill-down FAILED ({s})\n", .{ @tagName(band), @errorName(err) });
-            };
+            if (fd.items.len > 0) try baker.bakeFillDown(band, fd.items, coarser.items, progress, user);
         }
         // The carry block's ride ends here; the own block becomes the NEXT pass's
         // carry (deferred) or is freed with it.
@@ -5247,26 +5275,13 @@ fn bakeArchiveOpts(
         carry_backs.clearRetainingCapacity();
         carry_arenas.clearRetainingCapacity();
         if (deferred) {
-            carry_backs.appendSlice(gpa, backs.items) catch {
-                for (backs.items) |*be| be.cell.deinit();
-                backs.clearRetainingCapacity();
-            };
-            carry_arenas.appendSlice(gpa, band_arenas.items) catch {
-                for (band_arenas.items) |pa| if (pa) |p| {
-                    p.deinit();
-                    gpa.destroy(p);
-                };
-                band_arenas.clearRetainingCapacity();
-            };
-        } else {
-            for (backs.items) |*be| be.cell.deinit();
-            for (band_arenas.items) |pa| if (pa) |p| {
-                p.deinit();
-                gpa.destroy(p);
-            };
+            try carry_backs.ensureUnusedCapacity(gpa, backs.items.len);
+            try carry_arenas.ensureUnusedCapacity(gpa, band_arenas.items.len);
+            carry_backs.appendSliceAssumeCapacity(backs.items);
+            carry_arenas.appendSliceAssumeCapacity(band_arenas.items);
+            backs.clearRetainingCapacity();
+            band_arenas.clearRetainingCapacity();
         }
-        backs.deinit(gpa);
-        band_arenas.deinit(gpa);
     }
 
     if (sw.num_addressed == 0 and !side.cancelled) return null;
@@ -5542,6 +5557,41 @@ fn fileBytes(io: std.Io, path: []const u8) u64 {
     defer f.close(io);
     const st = f.stat(io) catch return 0;
     return st.size;
+}
+
+test "a bake with too little memory is an error, and never a chart with a hole" {
+    _ = heap; // its own test
+    const testchart = @import("s101").testchart;
+    const a = std.testing.allocator;
+    const base = try testchart.s57Base(a, .{ .stem = "TS5MEMRY" }, true);
+    defer a.free(base);
+    // The update adds a danger. It is lost first when nobody looks at an error.
+    const update = try testchart.s57Update(a, .{ .stem = "TS5MEMRY", .update = 1 }, .adds);
+    defer a.free(update);
+    const files: CellFiles = .{ .name = "TS5MEMRY.000", .base = base, .updates = &.{.{ .name = "TS5MEMRY.001", .bytes = update, .number = 1 }} };
+
+    const whole = (try bakeCellFiles(&files, files.name, null)).?;
+    defer freeBytes(whole);
+    const T = heap.Test;
+    defer T.fails.store(std.math.maxInt(u64), .monotonic);
+    var lacks: usize = 0;
+    var n: u64 = 0;
+    while (true) : (n += 1) {
+        const live = T.live.load(.monotonic);
+        const start = T.count.load(.monotonic);
+        T.fails.store(start + n, .monotonic);
+        const out = bakeCellFiles(&files, files.name, null) catch |e| {
+            try std.testing.expectEqual(error.OutOfMemory, e);
+            try std.testing.expectEqual(live, T.live.load(.monotonic));
+            lacks += 1;
+            continue;
+        };
+        defer freeBytes(out.?);
+        // Only the run with no failure gives a chart.
+        try std.testing.expectEqualSlices(u8, whole, out.?);
+        if (T.count.load(.monotonic) <= start + n) break;
+    }
+    try std.testing.expect(lacks > 100);
 }
 
 test "the shortlist opens what could be a chart and skips the rest" {

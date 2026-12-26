@@ -1331,6 +1331,7 @@ typedef struct tg_pool_chunk {
 typedef struct {
     tg_pool_chunk *chunks;
     char *at, *end; /* the rest of the first chunk */
+    int failed;     /* an allocation failed: a rule can have caught the error */
     void *free[TG_POOL_MAX / TG_POOL_STEP];
 } tg_pool;
 
@@ -1361,9 +1362,7 @@ static void tg_pool_give(tg_pool *p, void *b, size_t size) {
     p->free[c] = b;
 }
 
-/* lua_Alloc */
-static void *tg_pool_alloc(void *ud, void *ptr, size_t osize, size_t nsize) {
-    tg_pool *p = ud;
+static void *tg_pool_resize(tg_pool *p, void *ptr, size_t osize, size_t nsize) {
     if (!ptr) { /* osize is the kind of the object */
         if (nsize == 0) return NULL;
         return nsize <= TG_POOL_MAX ? tg_pool_take(p, nsize) : malloc(nsize);
@@ -1385,6 +1384,14 @@ static void *tg_pool_alloc(void *ud, void *ptr, size_t osize, size_t nsize) {
     return b;
 }
 
+/* lua_Alloc */
+static void *tg_pool_alloc(void *ud, void *ptr, size_t osize, size_t nsize) {
+    tg_pool *p = ud;
+    void *b = tg_pool_resize(p, ptr, osize, nsize);
+    if (!b && nsize) p->failed = 1;
+    return b;
+}
+
 /* An error outside of a protected call. Lua ends the program after it. */
 static int tg_panic(lua_State *L) {
     const char *msg = lua_tostring(L, -1);
@@ -1394,13 +1401,39 @@ static int tg_panic(lua_State *L) {
 
 static int tg_portray_state(lua_State *L, const char *dir, size_t dir_len, const tg_portray_ctx *ctx);
 
+/* portray.zig has the same number. */
+#define TG_NO_MEMORY (-101)
+
+typedef struct {
+    const char *dir;
+    size_t dir_len;
+    const tg_portray_ctx *ctx;
+    int rc;
+} tg_portray_job;
+
+static int tg_portray_protected(lua_State *L) {
+    tg_portray_job *job = lua_touserdata(L, 1);
+    lua_settop(L, 0);
+    job->rc = tg_portray_state(L, job->dir, job->dir_len, job->ctx);
+    return 0;
+}
+
+/* Returns TG_NO_MEMORY after an allocation that failed, also when the rules went on: a
+ * rule that fails draws the sign of an unknown object in place of its own. */
 int tg_portray_run(const char *dir, size_t dir_len, const tg_portray_ctx *ctx) {
     tg_pool pool = {0};
-    int rc = -100;
+    int rc = TG_NO_MEMORY;
     lua_State *L = lua_newstate(tg_pool_alloc, &pool);
     if (L) {
         lua_atpanic(L, tg_panic);
-        rc = tg_portray_state(L, dir, dir_len, ctx);
+        /* The whole run is in a protected call, so a lack of memory ends the run and not
+         * the program. A C function with no upvalue and a pointer need no memory. */
+        tg_portray_job job = {dir, dir_len, ctx, -100};
+        lua_pushcfunction(L, tg_portray_protected);
+        lua_pushlightuserdata(L, &job);
+        rc = lua_pcall(L, 1, 0, 0) == LUA_OK ? job.rc : -5;
+        if (pool.failed) rc = TG_NO_MEMORY;
+        tg_trace_active = 0;
         lua_close(L);
     }
     for (tg_pool_chunk *k = pool.chunks; k;) {

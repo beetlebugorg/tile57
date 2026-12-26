@@ -2887,7 +2887,10 @@ pub fn parseCellResults(gpa: Allocator, base_bytes: []const u8, updates: []const
         const vecs_snap = try gpa.dupe(?VectorRecord, vecs.items);
         defer gpa.free(vecs_snap);
         var fidx_snap = try fidx.clone();
-        var vidx_snap = try vidx.clone();
+        var vidx_snap = vidx.clone() catch |e| {
+            fidx_snap.deinit();
+            return e;
+        };
 
         if (mergeFile(a, &feats, &fidx, &vecs, &vidx, u, comf, somf, true)) |_| {
             fidx_snap.deinit();
@@ -2947,8 +2950,11 @@ pub fn parseCellResults(gpa: Allocator, base_bytes: []const u8, updates: []const
         if (v.soundings.len > 0) n_snds += 1;
     }
     var nodes = std.AutoHashMap(u64, LonLat).init(gpa);
+    errdefer nodes.deinit();
     var edges = std.AutoHashMap(u32, usize).init(gpa);
+    errdefer edges.deinit();
     var sounding_vecs = std.AutoHashMap(u64, usize).init(gpa);
+    errdefer sounding_vecs.deinit();
     try nodes.ensureTotalCapacity(n_nodes);
     try edges.ensureTotalCapacity(n_edges);
     try sounding_vecs.ensureTotalCapacity(n_snds);
