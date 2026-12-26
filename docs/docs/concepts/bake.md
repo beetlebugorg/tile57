@@ -36,6 +36,7 @@ Charts overlap. A harbor chart lies inside an approach chart, and two charts of 
 
 1. A finer chart owns the ground of its M_COVR coverage. A coarser chart owns only the ground where no finer chart has coverage.
 2. Between two charts of the same scale, the newer edition (the issue date of DSID) owns the overlap. The name of the chart decides between charts of the same date.
+3. A chart owns no ground past its reach, which ends at most one zoom after its band. A much finer chart owns its ground from there on, also before its own band begins. The wide chart stays, larger, where no finer chart has coverage.
 
 The compositor builds the partition from the coverage in the metadata of the archives. It saves the partition in `partition.tpart` beside the archives, and reads it again when the set of charts is the same. A host does not manage the file.
 

@@ -1,0 +1,116 @@
+//! A wide chart, and a much finer one inside it, with no chart of a scale between them.
+//! The wide one ends some zooms before the band of the fine one begins. At each zoom
+//! one of the two must show the ground, and never the wide one past its reach where the
+//! fine one has it (tile57#147).
+
+const std = @import("std");
+const tile57 = @import("tile57");
+const testing = std.testing;
+const enc = tile57.enc;
+const tile = tile57.tile;
+const Allocator = std.mem.Allocator;
+
+const LON = 10.0;
+const LAT = 54.0;
+
+/// A chart with one depth: a square of `half` degrees to each side of the middle.
+const Square = struct { cscl: i32, half: f64, depth: []const u8 };
+
+fn library(a: Allocator, squares: []const Square) !*tile57.compose.ComposeSource {
+    const io = std.Io.Threaded.global_single_threaded.io();
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const archives = try a.alloc(tile57.compose.ChartArchive, squares.len);
+    for (squares, archives, 0..) |s, *archive, i| {
+        const name = try std.fmt.allocPrint(a, "TS{d}GAP00.000", .{i + 1});
+        var b: enc.Builder = try .init(a, .{ .dsnm = name, .isdt = "20261226", .params = .{ .cscl = s.cscl } });
+        const ring = [_]enc.Point{
+            .{ .lon = LON - s.half, .lat = LAT - s.half }, .{ .lon = LON - s.half, .lat = LAT + s.half },
+            .{ .lon = LON + s.half, .lat = LAT + s.half }, .{ .lon = LON + s.half, .lat = LAT - s.half },
+            .{ .lon = LON - s.half, .lat = LAT - s.half },
+        };
+        _ = try b.area(try b.objectCode("M_COVR"), &.{&ring}, &.{.{ .code = try b.attributeCode("CATCOV"), .value = "1" }});
+        _ = try b.area(try b.objectCode("DEPARE"), &.{&ring}, &.{
+            .{ .code = try b.attributeCode("DRVAL1"), .value = s.depth },
+            .{ .code = try b.attributeCode("DRVAL2"), .value = "50" },
+        });
+        const path = try std.fs.path.join(a, &.{ ".zig-cache", "tmp", &tmp.sub_path, name });
+        try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = path, .data = try b.write(a, null) });
+        const pm = (try tile57.bake.chartBytes(path, null)) orelse return error.ChartLost;
+        defer tile57.freeBytes(pm);
+        const c = try tile57.Chart.openBytes(try a.dupe(u8, pm), .pmtiles, null);
+        archive.* = .{ .reader = c.pmtilesReader().?, .cov = c.decodedCoverage().? };
+    }
+    return (try tile57.compose.ComposeSource.open(testing.allocator, archives, null)) orelse error.NoCoverage;
+}
+
+/// The least depth of the area that a tile shows at a place, or null with no water.
+fn depthAt(a: Allocator, src: *tile57.compose.ComposeSource, z: u8, lon: f64, lat: f64) !?f64 {
+    const w = tile.lonLatToWorld(lon, lat);
+    const n: f64 = @floatFromInt(@as(u64, 1) << @intCast(z));
+    const tx: u32 = @intFromFloat(w[0] * n);
+    const ty: u32 = @intFromFloat(w[1] * n);
+    const x: i64 = @intFromFloat((w[0] * n - @floor(w[0] * n)) * tile.EXTENT);
+    const y: i64 = @intFromFloat((w[1] * n - @floor(w[1] * n)) * tile.EXTENT);
+    const bytes = (try src.tile(a, z, tx, ty)).tile orelse return null;
+    var found: ?f64 = null;
+    for (try tile57.mlt.decode(a, bytes)) |layer| for (layer.features) |f| {
+        if (f.geom_type != .polygon) continue;
+        var depth: ?f64 = null;
+        var water = false;
+        for (f.properties) |p| {
+            if (std.mem.eql(u8, p.key, "class")) water = p.value == .string and std.mem.eql(u8, p.value.string, "DEPARE");
+            if (std.mem.eql(u8, p.key, "drval1")) depth = switch (p.value) {
+                .int => |v| @floatFromInt(v),
+                .double => |v| v,
+                .float => |v| v,
+                else => null,
+            };
+        }
+        if (!water or depth == null) continue;
+        var inside = false;
+        for (f.parts) |ring| for (ring, 0..) |p, i| {
+            const q = ring[(i + 1) % ring.len];
+            if ((p.y > y) == (q.y > y)) continue;
+            const side = @as(i64, q.x - p.x) * (y - p.y) - @as(i64, x - p.x) * (q.y - p.y);
+            if ((side > 0) == (q.y > p.y)) inside = !inside;
+        };
+        if (!inside) continue;
+        // Two depths at one place are never right.
+        if (found != null and found.? != depth.?) return error.TwoCharts;
+        found = depth;
+    };
+    return found;
+}
+
+test "a much finer chart shows from where the wide chart around it ends" {
+    tile57.portray.setQuiet(true);
+    const Case = struct { wide: i32, fine: i32, half: f64, last: u8, top: u8 };
+    for ([_]Case{
+        // `last` is the last zoom of the wide chart, and `top` the last one of the fine.
+        .{ .wide = 80_000, .fine = 5_000, .half = 0.02, .last = 14, .top = 18 },
+        .{ .wide = 700_000, .fine = 22_000, .half = 0.05, .last = 10, .top = 16 },
+        .{ .wide = 3_000_000, .fine = 50_000, .half = 0.1, .last = 8, .top = 13 },
+        .{ .wide = 200_000, .fine = 5_000, .half = 0.02, .last = 12, .top = 18 },
+        // The bands meet: no zoom lies between them.
+        .{ .wide = 80_000, .fine = 22_000, .half = 0.05, .last = 12, .top = 16 },
+    }) |c| {
+        var arena = std.heap.ArenaAllocator.init(testing.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        const src = try library(a, &.{
+            .{ .cscl = c.wide, .half = c.half * 4, .depth = "20" },
+            .{ .cscl = c.fine, .half = c.half, .depth = "2" },
+        });
+        defer src.deinit();
+        errdefer std.debug.print("1:{d} around 1:{d}\n", .{ c.wide, c.fine });
+        var z: u8 = c.last - 1;
+        while (z <= c.top) : (z += 1) {
+            errdefer std.debug.print("at zoom {d}\n", .{z});
+            const want: f64 = if (z <= c.last) 20 else 2;
+            try testing.expectEqual(@as(?f64, want), try depthAt(a, src, z, LON + 0.0001, LAT + 0.0001));
+            // Around the fine chart the wide one stays, larger, down to the end.
+            try testing.expectEqual(@as(?f64, 20), try depthAt(a, src, z, LON + c.half * 2, LAT + 0.0001));
+        }
+    }
+}
