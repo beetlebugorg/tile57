@@ -114,3 +114,39 @@ test "a much finer chart shows from where the wide chart around it ends" {
         }
     }
 }
+
+test "a tap reads the tiles that the map has on the screen" {
+    tile57.portray.setQuiet(true);
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const src = try library(arena.allocator(), &.{
+        .{ .cscl = 80_000, .half = 0.08, .depth = "20" },
+        .{ .cscl = 5_000, .half = 0.02, .depth = "2" },
+    });
+    defer src.deinit();
+    const Taps = struct {
+        cell: [32]u8 = undefined,
+        len: usize = 0,
+        fn feature(ctx: ?*anyopaque, cls: [*]const u8, cls_len: usize, _: [*]const u8, _: usize, cell: [*]const u8, cell_len: usize) callconv(.c) void {
+            const self: *@This() = @ptrCast(@alignCast(ctx.?));
+            if (!std.mem.eql(u8, cls[0..cls_len], "DEPARE")) return;
+            self.len = cell_len;
+            @memcpy(self.cell[0..cell_len], cell[0..cell_len]);
+        }
+    };
+    // A map with tiles of 512 px is at 14.95 here. It draws level 15 when it takes the
+    // nearest one, and there the wide chart has ended.
+    const zoom = 15.95;
+    for ([_]?u8{ null, 14, 15 }, [_][]const u8{ "TS1GAP00", "TS1GAP00", "TS2GAP00" }) |level, want| {
+        var taps: Taps = .{};
+        const cb: tile57.render.query.QueryCb = .{ .ctx = &taps, .feature = &Taps.feature };
+        try tile57.compose.queryAtLevel(src, LON + 0.0001, LAT + 0.0001, zoom, level, null, &cb);
+        try testing.expectEqualStrings(want, taps.cell[0..taps.len]);
+    }
+    // The water goes on in both, and a level past the last one is the last one.
+    for ([_]?u8{ null, 15, 255 }) |level| {
+        var far: [8]f32 = undefined;
+        try tile57.compose.waterAtLevel(src, LON, LAT, zoom, level, 40, 0, &far);
+        for (far) |d| try testing.expectEqual(40, d);
+    }
+}

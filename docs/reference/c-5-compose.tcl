@@ -392,6 +392,38 @@ command tile57_compose_query {
     }
 }
 
+command tile57_compose_query_at_level {
+    group c:Compose
+    synopsis {tile57_status tile57_compose_query_at_level(tile57_compose *c, double lon, double lat, double zoom, uint8_t level, const tile57_mariner *m, const tile57_query_cb *cb, tile57_error *err);}
+    summary {Finds the features at a point in the tiles of one level, for a map that draws those.}
+    description {
+        `tile57_compose_query` reads the tiles of a map that draws the whole part of its zoom. A map
+        that draws the nearest level has a finer chart on the screen for half of each zoom. Give the
+        level that it draws, so that the answer is about the chart on the screen. What a chart shows
+        at a scale stays that of ZOOM.
+    }
+    status TILE57_ERR_BADARG {C or CB is NULL, or M has a value out of range.}
+    status TILE57_ERR_UNSUPPORTED {The compositor holds raster charts.}
+    see {tile57_compose_query tile57_compose_water_at_level}
+    zig {
+        function {tile57.compose.queryAtLevel}
+        errors tile57.compose.queryAtLevel {BadBufferSize ImageTooLarge InvalidView NoSpaceLeft NoTessellator OutOfMemory TessellationFailed UseBuildInstead WriteFailed}
+        synopsis {pub fn compose.queryAtLevel(src: *ComposeSource, lon: f64, lat: f64, zoom: f64, level: ?u8, settings: ?*const render.resolve.Settings, cb: *const render.query.QueryCb) !void}
+        description {The pick in the tiles of `level`. With null it is `compose.queryPoint`.}
+        code {
+            fn onFeature(ctx: ?*anyopaque, cls: [*]const u8, cls_len: usize, s57: [*]const u8, s57_len: usize, cell: [*]const u8, cell_len: usize) callconv(.c) void {
+                _ = ctx;
+                std.debug.print("{s} in {s}: {s}\n", .{ cls[0..cls_len], cell[0..cell_len], s57[0..s57_len] });
+            }
+
+            fn composePick(src: *tile57.compose.ComposeSource) !void {
+                const cb: tile57.render.query.QueryCb = .{ .ctx = null, .feature = &onFeature };
+                try tile57.compose.queryAtLevel(src, -76.4725278, 38.9471111, 15.7, 15, null, &cb);
+            }
+        }
+    }
+}
+
 command tile57_compose_water {
     group c:Compose
     synopsis {tile57_status tile57_compose_water(tile57_compose *c, double lon, double lat, double zoom, double max_px, double bearing, float *out, size_t count, tile57_error *err);}
@@ -411,6 +443,32 @@ command tile57_compose_water {
             fn openWaterAcross(src: *tile57.compose.ComposeSource) !bool {
                 var far: [48]f32 = undefined;
                 try tile57.compose.waterAround(src, -76.4725278, 38.9471111, 16, 52, 0, &far);
+                return std.mem.min(f32, &far) == 52;
+            }
+        }
+    }
+}
+
+command tile57_compose_water_at_level {
+    group c:Compose
+    synopsis {tile57_status tile57_compose_water_at_level(tile57_compose *c, double lon, double lat, double zoom, uint8_t level, double max_px, double bearing, float *out, size_t count, tile57_error *err);}
+    summary {Gives how far the water goes from a point in the tiles of one level, in each direction.}
+    description {
+        The rules are those of `tile57_compose_water`. LEVEL is the one that the map draws, as in
+        `tile57_compose_query_at_level`.
+    }
+    status TILE57_ERR_BADARG {An argument is NULL, or a number is not finite.}
+    status TILE57_ERR_UNSUPPORTED {The compositor holds raster charts.}
+    see {tile57_compose_water tile57_compose_query_at_level}
+    zig {
+        function {tile57.compose.waterAtLevel}
+        errors tile57.compose.waterAtLevel {InvalidView}
+        synopsis {pub fn compose.waterAtLevel(src: *ComposeSource, lon: f64, lat: f64, zoom: f64, level: ?u8, max_px: f64, bearing: f64, out: []f32) !void}
+        description {The water in the tiles of `level`. With null it is `compose.waterAround`.}
+        code {
+            fn openWaterAcross(src: *tile57.compose.ComposeSource) !bool {
+                var far: [48]f32 = undefined;
+                try tile57.compose.waterAtLevel(src, -76.4725278, 38.9471111, 15.7, 15, 52, 0, &far);
                 return std.mem.min(f32, &far) == 52;
             }
         }

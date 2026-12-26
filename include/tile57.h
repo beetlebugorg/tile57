@@ -1888,10 +1888,23 @@ tile57_status tile57_compose_query(tile57_compose *c, double lon, double lat, do
                                    const tile57_mariner *m, const tile57_query_cb *cb,
                                    tile57_error *err);
 
+/* The same from the tiles of LEVEL, which can be another one than the call above takes.
+ * It reads the tiles of a map that draws the whole part of its zoom. A map that draws the
+ * nearest level has a finer chart on the screen for half of each zoom, and then the answer
+ * must be about that chart. What a chart shows at a scale stays that of ZOOM. */
+tile57_status tile57_compose_query_at_level(tile57_compose *c, double lon, double lat, double zoom,
+                                            uint8_t level, const tile57_mariner *m,
+                                            const tile57_query_cb *cb, tile57_error *err);
+
 /* tile57_chart_water across the whole composed set. */
 tile57_status tile57_compose_water(tile57_compose *c, double lon, double lat, double zoom,
                                    double max_px, double bearing, float *out, size_t count,
                                    tile57_error *err);
+
+/* The same from the tiles of LEVEL, as tile57_compose_query_at_level has it. */
+tile57_status tile57_compose_water_at_level(tile57_compose *c, double lon, double lat, double zoom,
+                                            uint8_t level, double max_px, double bearing, float *out,
+                                            size_t count, tile57_error *err);
 
 /* The safety contour that a view of WIDTH x HEIGHT px draws in place of the one of the
  * mariner, in meters. A chart has some depth contours only. When it lacks safety_contour,
