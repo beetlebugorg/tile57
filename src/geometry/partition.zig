@@ -1,10 +1,11 @@
-//! The per-band ownership partition — a stack of planar maps, one per distinct
-//! band floor, each assigning every point to the cell that renders it at that
-//! band. Built from a set of `plane.Cell` via `plane.ownedAtTierIndexed`: a finer
-//! cell's face is its coverage minus the finer coverage, and two abutting same-band
-//! cells split at their shared border by the DSID tie-break (so the internal border
-//! dissolves). This is the artifact the compositor queries to clip each cell's tiles
-//! to the ground it owns, and the debug view renders directly.
+//! The per-band ownership partition — a stack of planar maps, one per tier (`tiersOf`:
+//! the band floors, and the zooms where a wide chart ends before a finer band begins),
+//! each assigning every point to the cell that renders it there. Built from a set of
+//! `plane.Cell` via `plane.ownedAtTierIndexed`: a finer cell's face is its coverage
+//! minus the finer coverage, and two abutting same-band cells split at their shared
+//! border by the DSID tie-break (so the internal border dissolves). This is the
+//! artifact the compositor queries to clip each cell's tiles to the ground it owns, and
+//! the debug view renders directly.
 //!
 //! A cell appears in the map of its native band with its full coverage, and in
 //! coarser bands only where no coarser cell covers (a gap-filler); it is absent
@@ -27,7 +28,8 @@ pub fn ordersBeforeKeys(da: []const u8, na: []const u8, db: []const u8, nb: []co
 }
 
 pub const BandMap = struct {
-    /// The band floor (lowest zoom) this map is computed at.
+    /// The lowest zoom of this map: a band floor, or the zoom after the reach of a
+    /// wide chart.
     tier: u8,
     /// One face per cell owning ground at this band; `face.index` indexes
     /// `Partition.cells`. `gpa`-owned.
@@ -62,8 +64,8 @@ pub const Partition = struct {
     gpa: std.mem.Allocator,
     /// Borrowed — the caller keeps the cells (and their coverage) alive.
     cells: []const plane.Cell,
-    /// Distinct band floors, DESCENDING: `maps[0]` is the finest band (highest
-    /// floor), `maps[len-1]` the coarsest.
+    /// The tiers (`tiersOf`), DESCENDING: `maps[0]` is the finest one, `maps[len-1]`
+    /// the coarsest.
     tiers: []u8,
     maps: []BandMap,
 
@@ -77,7 +79,7 @@ pub const Partition = struct {
         self.gpa.free(self.tiers);
     }
 
-    /// The map that governs zoom `z`: the finest band whose floor is ≤ z (i.e. the
+    /// The map that governs zoom `z`: the finest one whose tier is ≤ z (i.e. the
     /// largest tier ≤ z). A zoom below every floor resolves to the coarsest map, so
     /// zooming out never falls off the bottom. null only if the partition is empty.
     pub fn mapForZoom(self: *const Partition, z: u8) ?*const BandMap {
@@ -195,27 +197,40 @@ pub const Partition = struct {
     }
 };
 
+/// The tiers of `cells`, DESCENDING: each distinct band floor, and each zoom after the
+/// reach of a cell while a finer band still has to begin. There the wide chart can draw
+/// no tile, and without a tier of its own that zoom would leave it the ground that a
+/// finer chart covers (tile57#147). `gpa`-owned.
+pub fn tiersOf(gpa: std.mem.Allocator, cells: []const plane.Cell) ![]u8 {
+    var is_tier: [256]bool = @splat(false);
+    var finest: u8 = 0;
+    for (cells) |c| {
+        is_tier[c.band_floor] = true;
+        finest = @max(finest, c.band_floor);
+    }
+    for (cells) |c| if (c.reach < finest) {
+        is_tier[c.reach + 1] = true;
+    };
+    var tiers = std.ArrayList(u8).empty;
+    errdefer tiers.deinit(gpa);
+    var z: usize = is_tier.len;
+    while (z > 0) {
+        z -= 1;
+        if (is_tier[z]) try tiers.append(gpa, @intCast(z));
+    }
+    return tiers.toOwnedSlice(gpa);
+}
+
 /// Build the per-band ownership stack over `cells` (borrowed). One indexed partition
-/// per distinct band floor. All face geometry is freshly allocated in `gpa`; free
+/// per tier (`tiersOf`). All face geometry is freshly allocated in `gpa`; free
 /// with `Partition.deinit`.
 pub fn build(gpa: std.mem.Allocator, cells: []const plane.Cell) !Partition {
     return buildWith(gpa, cells, null);
 }
 
 fn buildWith(gpa: std.mem.Allocator, cells: []const plane.Cell, adopt: ?*plane.AdoptCtx) !Partition {
-    // Distinct band floors.
-    var seen = std.AutoHashMap(u8, void).init(gpa);
-    defer seen.deinit();
-    for (cells) |c| try seen.put(c.band_floor, {});
-
-    const tiers = try gpa.alloc(u8, seen.count());
+    const tiers = try tiersOf(gpa, cells);
     errdefer gpa.free(tiers);
-    {
-        var it = seen.keyIterator();
-        var i: usize = 0;
-        while (it.next()) |k| : (i += 1) tiers[i] = k.*;
-    }
-    std.mem.sort(u8, tiers, {}, comptime std.sort.desc(u8)); // finest (highest floor) first
 
     const maps = try gpa.alloc(BandMap, tiers.len);
     errdefer gpa.free(maps);
@@ -644,6 +659,29 @@ test "partition band-stack: tiers descending, mapForZoom + ownerAt resolve per b
     try testing.expect(!boolean.pointInEvenOdd(cf, 50, 50)); // ...but NOT the harbor hole
     try testing.expect(part.ownedFace(1, 10) == null); // harbor below its floor: owns nothing
     try testing.expect(part.ownedFace(99, 14) == null); // out of range
+}
+
+test "a wide chart that ends before a finer band begins gives the ground away there" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const wide = [_]plane.Poly{try boxPoly(a, 0, 0, 100, 100)};
+    const fine = [_]plane.Poly{try boxPoly(a, 40, 40, 60, 60)};
+    const berth = plane.Cell{ .cscl = 5_000, .band_floor = 16, .order = 0, .reach = 18, .cov1 = &fine };
+    const approach = plane.Cell{ .cscl = 80_000, .band_floor = 11, .order = 1, .reach = 14, .cov1 = &wide };
+    var part = try build(testing.allocator, &.{ berth, approach });
+    defer part.deinit();
+    try testing.expectEqualSlices(u8, &.{ 16, 15, 11 }, part.tiers);
+    for ([_]u8{ 11, 14, 15, 16, 18 }, [_]usize{ 1, 1, 0, 0, 0 }) |z, owner| {
+        try testing.expectEqual(@as(?usize, owner), part.shownAt(z, 50, 50));
+        // The wide chart keeps the ground that no other chart covers.
+        try testing.expectEqual(@as(?usize, 1), part.shownAt(z, 10, 10));
+    }
+    // No tier more where the bands meet, or where nothing finer begins later.
+    const harbor = plane.Cell{ .cscl = 20_000, .band_floor = 13, .order = 0, .reach = 16, .cov1 = &fine };
+    const tiers = try tiersOf(testing.allocator, &.{ harbor, approach });
+    defer testing.allocator.free(tiers);
+    try testing.expectEqualSlices(u8, &.{ 13, 11 }, tiers);
 }
 
 test "fill-up: finer cells own coarse-tier ground only where nothing coarser covers" {
