@@ -30,6 +30,13 @@ Each layer of the table also has one with `far-` before its name, for example `f
 
 A tile below the band of its chart has such layers. They hold the objects that their `scamin` hides at each scale of the tile. With the scale minimum on, do not read them: a tile of a harbor chart at zoom 8 has most of its objects there. With `ignore_scamin` on, draw each one with the layer of the same kind.
 
+Such a tile does not have each object of its chart:
+
+- An object is in the tiles of the two zooms after the last one at which its `scamin` shows it, and in no tile farther out. A danger under water (`OBSTRN`, `WRECKS`, `UWTROC`) is in each tile.
+- A tile in which the whole chart is less than 90 points wide has only the land and the coast (`LNDARE`, `COALNE`), the depth areas (`DEPARE`, `DRGARE`, `UNSARE`), the limit of the chart (`M_COVR`), and the hazards: the dangers under water, bridges, overhead cables and pipes, piles, pylons, platforms, mooring structures, fishing facilities, hulks, pontoons, and floating docks. A point is 1/256 of the width of the world at zoom 0.
+
+S-52 does not speak about a chart that is drawn far below its scale. It expects a coarser chart there. So both limits are of tile57 and not of the standard. They apply to a chart of S-57. A native chart of S-101 has each object in each tile.
+
 ## A color is a name
 
 The fields `color_token` and `halo_color_token` have S-101 color names, not RGB values. The style finds each name in `colortables.json` and gets the Day, Dusk, or Night color. A renderer changes the palette with no new tiles.

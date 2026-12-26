@@ -1932,7 +1932,72 @@ test "on a shared edge a tile has only the line of the higher priority" {
     try testing.expect(below > 0);
 }
 
-test "below the band of its chart each object is in a layer of its own, and shows with the scale minimum off (#109, #110)" {
+test "a chart that is a dot on the display has its land, its depths, and its dangers, and no more" {
+    const a = testing.allocator;
+    var arena_state = std.heap.ArenaAllocator.init(a);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    // A harbor chart of 0.1 degrees. Its band begins at zoom 13. At zoom 9 it is 36
+    // points wide and at zoom 11 it is 146: scene.HAZARDS_PT is between them.
+    const lat = 50.05;
+    const half = 0.05;
+    var b = try tile57.enc.Builder.init(a, .{ .dsnm = "HARBR2.000", .isdt = "20261226", .params = .{ .cscl = 12_000 } });
+    defer b.deinit();
+    const ring = [_]tile57.enc.Point{
+        .{ .lon = 10 - half, .lat = lat - half }, .{ .lon = 10 - half, .lat = lat + half },
+        .{ .lon = 10 + half, .lat = lat + half }, .{ .lon = 10 + half, .lat = lat - half },
+        .{ .lon = 10 - half, .lat = lat - half },
+    };
+    const small = [_]tile57.enc.Point{
+        .{ .lon = 10.01, .lat = lat + 0.01 }, .{ .lon = 10.01, .lat = lat + 0.02 }, .{ .lon = 10.02, .lat = lat + 0.02 },
+        .{ .lon = 10.02, .lat = lat + 0.01 }, .{ .lon = 10.01, .lat = lat + 0.01 },
+    };
+    _ = try b.area(try b.objectCode("M_COVR"), &.{&ring}, &.{.{ .code = try b.attributeCode("CATCOV"), .value = "1" }});
+    _ = try b.area(try b.objectCode("DEPARE"), &.{&ring}, &.{
+        .{ .code = try b.attributeCode("DRVAL1"), .value = "5" }, .{ .code = try b.attributeCode("DRVAL2"), .value = "10" },
+    });
+    _ = try b.area(try b.objectCode("LNDARE"), &.{&small}, &.{});
+    _ = try b.area(try b.objectCode("RESARE"), &.{&small}, &.{.{ .code = try b.attributeCode("RESTRN"), .value = "1" }});
+    _ = try b.point(try b.objectCode("UWTROC"), .{ .lon = 9.98, .lat = lat }, &.{ .{ .code = try b.attributeCode("VALSOU"), .value = "1.5" }, .{ .code = try b.attributeCode("WATLEV"), .value = "3" } });
+    _ = try b.point(try b.objectCode("PILPNT"), .{ .lon = 9.99, .lat = lat }, &.{});
+    // No SCAMIN: S-52 shows these at each scale.
+    _ = try b.point(try b.objectCode("BOYLAT"), .{ .lon = 10, .lat = lat }, &.{ .{ .code = try b.attributeCode("BOYSHP"), .value = "2" }, .{ .code = try b.attributeCode("CATLAM"), .value = "1" } });
+    _ = try b.point(try b.objectCode("LNDMRK"), .{ .lon = 10.004, .lat = lat + 0.002 }, &.{.{ .code = try b.attributeCode("CATLMK"), .value = "17" }});
+    const bytes = try b.write(arena, null);
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try std.fs.path.join(arena, &.{ try tmpPath(arena, &tmp), "HARBR2.000" });
+    try std.Io.Dir.cwd().writeFile(testIo(), .{ .sub_path = path, .data = bytes });
+    const pm = (try tile57.bake.chartBytes(path, null)) orelse return error.NoArchive;
+    defer tile57.freeBytes(pm);
+    const chart = try tile57.Chart.openBytes(pm, .pmtiles, null);
+    defer chart.deinit();
+    const archives = [_]tile57.compose.ChartArchive{.{ .reader = chart.pmtilesReader().?, .cov = chart.decodedCoverage().? }};
+    const src = (try tile57.compose.ComposeSource.open(a, &archives, null)) orelse return error.NoCoverage;
+    defer src.deinit();
+
+    const names = [_][]const u8{ "DEPARE", "LNDARE", "UWTROC", "PILPNT", "RESARE", "BOYLAT", "LNDMRK" };
+    for ([_]u8{ 7, 9, 11, 13 }) |z| {
+        errdefer std.debug.print("zoom {d}\n", .{z});
+        const n: f64 = @floatFromInt(@as(u32, 1) << @intCast(z));
+        const w = tile57.tile.lonLatToWorld(10, lat);
+        const raw = (try src.tile(arena, z, @intFromFloat(w[0] * n), @intFromFloat(w[1] * n))).tile orelse return error.NoTile;
+        var has = std.mem.zeroes([names.len]bool);
+        for (try tile57.mlt.decode(arena, raw)) |layer| for (layer.features) |f| {
+            const class = for (f.properties) |p| {
+                if (std.mem.eql(u8, p.key, "class")) break p.value.string;
+            } else continue;
+            for (names, &has) |name, *h| h.* = h.* or std.mem.eql(u8, class, name);
+        };
+        // The Display Base and the hazards are in each tile.
+        try testing.expectEqualSlices(bool, &.{ true, true, true, true }, has[0..4]);
+        // The rest is there from 90 points of width on.
+        const wide = z >= 11;
+        try testing.expectEqualSlices(bool, &.{ wide, wide, wide }, has[4..]);
+    }
+}
+
+test "two zooms below the band of its chart each object is in a layer of its own, and shows with the scale minimum off (#109, #110)" {
     const a = testing.allocator;
     var arena_state = std.heap.ArenaAllocator.init(a);
     defer arena_state.deinit();
@@ -1983,7 +2048,10 @@ test "below the band of its chart each object is in a layer of its own, and show
         // shows from its own band on, and the coast chart is in the picture before.
         const src = (try tile57.compose.ComposeSource.open(a, if (both) &archives else archives[1..], null)) orelse return error.NoCoverage;
         defer src.deinit();
-        for ([_]u8{ 8, 11 }) |z| {
+        // The band of the harbor chart begins at zoom 13. Two zooms below it
+        // (scene.FAR_ZOOMS) the objects are there. Past
+        // them a tile has none of them: the harbor chart is a dot there.
+        for ([_]u8{ 8, 10, 11, 12 }) |z| {
             errdefer std.debug.print("zoom {d}, both charts {}\n", .{ z, both });
             const n: f64 = @floatFromInt(@as(u32, 1) << @intCast(z));
             const w = tile.lonLatToWorld(10, lat);
@@ -2000,10 +2068,13 @@ test "below the band of its chart each object is in a layer of its own, and show
                     if (tile57.mvt.isFar(layer.name)) count.* += 1 else near += 1;
                 };
             };
-            try testing.expectEqual(0, near);
+            // At zoom 12 the scale of the buoy is in the tile, so it is no far object there.
+            if (z < 12) try testing.expectEqual(0, near);
             try testing.expectEqual(both, landmark);
-            if (both) {
+            if (both or z < 11) {
                 try testing.expectEqualSlices(usize, &.{ 0, 0, 0 }, &far);
+            } else if (z == 12) {
+                try testing.expect(near + far[0] + far[1] + far[2] >= 4);
             } else {
                 try testing.expect(far[0] > 0 and far[1] > 0);
                 try testing.expect(far[2] >= 2);
@@ -2014,7 +2085,9 @@ test "below the band of its chart each object is in a layer of its own, and show
             defer tile57.freeBytes(off);
             const on = try tile57.compose.renderView(src, 10, lat, zoom, 128, 128, .day, &.{ .display_other = true, .ignore_scamin = true }, .png, null);
             defer tile57.freeBytes(on);
-            try testing.expectEqual(both, std.mem.eql(u8, off, on));
+            // A view of this zoom reads the tiles of the zoom before it.
+            const seen = z >= 12;
+            try testing.expectEqual(both or !seen, std.mem.eql(u8, off, on));
             const alone = try charts[1].renderView(10, lat, zoom, 128, 128, .day, &.{ .display_other = true, .ignore_scamin = true }, .png, null);
             defer tile57.freeBytes(alone);
             if (!both) try testing.expectEqualSlices(u8, alone, on);
@@ -2024,10 +2097,10 @@ test "below the band of its chart each object is in a layer of its own, and show
                 const picked: tile57.render.query.QueryCb = .{ .ctx = null, .feature = &QueryClasses.onFeature };
                 QueryClasses.n = 0;
                 try tile57.compose.queryPoint(src, 10, lat, zoom, &m, &picked);
-                try testing.expectEqual(ignore and !both, QueryClasses.has("BOYSPP"));
+                try testing.expectEqual(ignore and !both and seen, QueryClasses.has("BOYSPP"));
                 QueryClasses.n = 0;
                 try charts[1].queryPoint(10, lat, zoom, &m, &picked);
-                try testing.expectEqual(ignore, QueryClasses.has("BOYSPP"));
+                try testing.expectEqual(ignore and seen, QueryClasses.has("BOYSPP"));
             }
         }
     }
