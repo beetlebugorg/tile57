@@ -1,0 +1,2 @@
+<!-- area: Speed -->
+- **A chart with many rocks and wrecks is ready sooner.** For each rock, wreck, and obstruction, the bake asks the drawing rules up to six times: one time for each way the danger can look with the depth settings of the mariner. That was the longest step of such a chart, and one core did it. Each of these questions stands alone, so the free workers of the bake now share them. A chart of Alaska of 5 MB takes 2.3 seconds on four cores, before 2.7. The tiles are the same, byte for byte.
