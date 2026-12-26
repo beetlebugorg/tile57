@@ -2065,7 +2065,7 @@ test "a tall and narrow chart is no dot while its height is over the limit" {
     var b = try tile57.enc.Builder.init(a, .{ .dsnm = "RIVER1.000", .isdt = "20261226", .params = .{ .cscl = 12_000 } });
     defer b.deinit();
     const ring = [_]tile57.enc.Point{
-        .{ .lon = 9.99, .lat = lat - 0.15 }, .{ .lon = 9.99, .lat = lat + 0.15 },
+        .{ .lon = 9.99, .lat = lat - 0.15 },  .{ .lon = 9.99, .lat = lat + 0.15 },
         .{ .lon = 10.01, .lat = lat + 0.15 }, .{ .lon = 10.01, .lat = lat - 0.15 },
         .{ .lon = 9.99, .lat = lat - 0.15 },
     };
