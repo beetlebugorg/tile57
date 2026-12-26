@@ -2512,15 +2512,27 @@ fn composeReplay(src: *compose_mod.ComposeSource, a: std.mem.Allocator, z: u8, t
     }
 }
 
+/// The level of the tiles that a question about a view at `zoom` reads: `level`, or with
+/// null the one that a map with tiles of 512 px takes. A map can draw another one, as one
+/// that takes the nearest level does, and that decides which chart is on the screen.
+fn composeLevel(src: *const compose_mod.ComposeSource, zoom: f64, level: ?u8) u8 {
+    return @max(@min(level orelse tile.viewLevel(zoom), src.loop_max), src.minz);
+}
+
 /// `Chart.waterAround` over a runtime compositor, across the borders of the charts.
 pub fn composeWaterAround(src: *compose_mod.ComposeSource, lon: f64, lat: f64, zoom: f64, max_px: f64, bearing: f64, out: []f32) !void {
+    return composeWaterAtLevel(src, lon, lat, zoom, null, max_px, bearing, out);
+}
+
+/// The same from the tiles of `level`, for a map that draws those at `zoom`.
+pub fn composeWaterAtLevel(src: *compose_mod.ComposeSource, lon: f64, lat: f64, zoom: f64, level: ?u8, max_px: f64, bearing: f64, out: []f32) !void {
     const memory = heap.Watch.start();
     try tile.checkView(lon, lat, zoom, 1, 1);
     if (!std.math.isFinite(max_px) or !std.math.isFinite(bearing)) return error.InvalidView;
     var arena = std.heap.ArenaAllocator.init(gpa);
     defer arena.deinit();
     // The water ends where the shore of the tile on the screen is.
-    const z = @max(@min(tile.viewLevel(zoom), src.loop_max), src.minz);
+    const z = composeLevel(src, zoom, level);
     const upp = render.query.unitsPerPx(tile.EXTENT, @floatFromInt(z), zoom);
     var ws: render.water.WaterSurface = .{ .scale = .at(zoom, lat), .units_per_px = upp };
     var slots: [4]Chart.QueryTile = undefined;
@@ -2534,13 +2546,14 @@ fn floorInt(v: f64) i64 {
 }
 
 /// The contour that the charts of a view draw in place of the safety contour `safety`,
-/// because they lack it. The deepest one, or null when they have it or need none.
-pub fn composeDeeperContour(src: *compose_mod.ComposeSource, lon: f64, lat: f64, zoom: f64, w: u32, h: u32, safety: f64) !?f64 {
+/// because they lack it. The deepest one, or null when they have it or need none. `level`
+/// is the one of the tiles that the map draws at `zoom`, as for `composeQueryAtLevel`.
+pub fn composeDeeperContour(src: *compose_mod.ComposeSource, lon: f64, lat: f64, zoom: f64, level: ?u8, w: u32, h: u32, safety: f64) !?f64 {
     try tile.checkView(lon, lat, zoom, w, h);
     if (!std.math.isFinite(safety)) return error.InvalidView;
     var arena = std.heap.ArenaAllocator.init(gpa);
     defer arena.deinit();
-    const z = @max(@min(tile.viewLevel(zoom), src.loop_max), src.minz);
+    const z = composeLevel(src, zoom, level);
     const upp = render.query.unitsPerPx(tile.EXTENT, @floatFromInt(z), zoom);
     const ext: f64 = @floatFromInt(tile.EXTENT);
     const half = [2]f64{ @as(f64, @floatFromInt(w)) / 2 * upp, @as(f64, @floatFromInt(h)) / 2 * upp };
@@ -2637,6 +2650,12 @@ fn turnLabels(cands: []render.gpu.LabelCandidate, lon: f64) void {
 /// (lon,lat) at the view zoom through a QuerySurface and report each feature the
 /// point falls in via `cb`.
 pub fn composeQueryPoint(src: *compose_mod.ComposeSource, lon: f64, lat: f64, zoom: f64, settings: ?*const render.resolve.Settings, cb: *const render.query.QueryCb) !void {
+    return composeQueryAtLevel(src, lon, lat, zoom, null, settings, cb);
+}
+
+/// The same from the tiles of `level`, for a map that draws those at `zoom`. What a chart
+/// shows at a scale (SCAMIN) and the size of the pick stay those of `zoom`.
+pub fn composeQueryAtLevel(src: *compose_mod.ComposeSource, lon: f64, lat: f64, zoom: f64, level: ?u8, settings: ?*const render.resolve.Settings, cb: *const render.query.QueryCb) !void {
     const memory = heap.Watch.start();
     try tile.checkView(lon, lat, zoom, 1, 1);
     var arena = std.heap.ArenaAllocator.init(gpa);
@@ -2645,7 +2664,7 @@ pub fn composeQueryPoint(src: *compose_mod.ComposeSource, lon: f64, lat: f64, zo
     // Query the tile at the VIEW zoom, clamped into the served range: its features
     // are already SCAMIN-bucketed to what's displayed and the pick radius (tile
     // units) maps to a constant on-screen distance.
-    const z = @max(@min(tile.viewLevel(zoom), src.loop_max), src.minz);
+    const z = composeLevel(src, zoom, level);
     const zc: f64 = @floatFromInt(z);
     const at = tile.tileAt(lon, lat, z);
     const tx = at.x;

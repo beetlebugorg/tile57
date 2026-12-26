@@ -1226,10 +1226,10 @@ pub const ComposeSource = struct {
     /// address, the owner (or NOBODY) at the governing tier and every coarser
     /// one, whether each owner's archive HAS the tile (normal and deep
     /// overscale), and what composeTile actually returns.
-    pub fn explainPoint(self: *ComposeSource, gpa_: std.mem.Allocator, lon: f64, lat: f64, zoom: f64) void {
+    pub fn explainPoint(self: *ComposeSource, gpa_: std.mem.Allocator, lon: f64, lat: f64, zoom: f64, level: ?u8) void {
         // The point comes from the caller. Out of range, there is no story.
         if (!(lon >= -180 and lon <= 180 and lat >= -90 and lat <= 90 and std.math.isFinite(zoom))) return;
-        const z = @import("tiles").tile.viewLevel(zoom);
+        const z = @max(@min(level orelse @import("tiles").tile.viewLevel(zoom), self.loop_max), self.minz);
         const w = @import("tiles").tile.lonLatToWorld(lon, lat);
         const scale: f64 = @floatFromInt(@as(u64, 1) << @intCast(z));
         const tx = worldAxisToTile(w[0], scale);
