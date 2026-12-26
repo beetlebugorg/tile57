@@ -156,6 +156,7 @@ pub const Adapted = struct {
 // danger and the DRVAL1 of each DEPARE/DRGARE that it lies on.
 
 const DepthArea = struct {
+    edges: EdgeIndex = .{},
     drval1: f64,
     has_drval1: bool,
     /// An unsurveyed area (UNSARE), which has no depth.
@@ -165,6 +166,12 @@ const DepthArea = struct {
     min_lat: f64,
     max_lon: f64,
     max_lat: f64,
+
+    fn contains(self: DepthArea, lon: f64, lat: f64, boundary: ?s57.LonLat) bool {
+        if (self.edges.runs.len != 0) return self.edges.contains(lon, lat, boundary);
+        if (s57.pointInRingsEvenOdd(lon, lat, self.rings)) return true;
+        return if (boundary) |p| onBoundary(p, self.rings) else false;
+    }
 };
 
 const OBJL_UNSARE: u16 = 154;
@@ -172,7 +179,45 @@ const OBJL_CTNARE: u16 = 27;
 const ATTR_SORDAT: u16 = 147;
 
 const DepthIndex = struct {
+    const spatial = @import("tiles").spatial;
     areas: []const DepthArea,
+    index: ?spatial.Index = null,
+
+    fn window(area: DepthArea) spatial.Box {
+        return .{ area.min_lon - ON_BOUNDARY, area.min_lat - ON_BOUNDARY, area.max_lon + ON_BOUNDARY, area.max_lat + ON_BOUNDARY };
+    }
+
+    fn init(a: std.mem.Allocator, areas: []const DepthArea) !DepthIndex {
+        if (areas.len < 32) return .{ .areas = areas };
+        var extent = window(areas[0]);
+        for (areas[1..]) |area| {
+            const box = window(area);
+            for (0..2) |j| {
+                extent[j] = @min(extent[j], box[j]);
+                extent[j + 2] = @max(extent[j + 2], box[j + 2]);
+            }
+        }
+        var index = try spatial.Index.init(a, areas.len, extent);
+        for (areas, 0..) |area, i| index.add(i, window(area), false);
+        index.finish();
+        return .{ .areas = areas, .index = index };
+    }
+
+    const Candidates = struct {
+        areas: []const DepthArea,
+        mask: ?spatial.Cursor,
+
+        fn next(it: *Candidates) ?DepthArea {
+            if (it.mask) |*cursor| return it.areas[cursor.next() orelse return null];
+            if (it.areas.len == 0) return null;
+            defer it.areas = it.areas[1..];
+            return it.areas[0];
+        }
+    };
+
+    fn candidates(self: *const DepthIndex, bounds: spatial.Box) Candidates {
+        return .{ .areas = self.areas, .mask = if (self.index) |*index| index.query(bounds, null) else null };
+    }
 
     /// The shoalest and the deepest DRVAL1 of the areas that danger `f` lies on. An
     /// unsurveyed area, and an area with no DRVAL1, can have any depth. One such area
@@ -191,24 +236,23 @@ const DepthIndex = struct {
         var unknown = false;
         var unsurveyed = false;
         const known_danger = attrTrim(f, s57.ATTR_VALSOU).len > 0;
-        const shape = if (f.prim == 1) blk: {
+        var shape = if (f.prim == 1) blk: {
             const p = cell.pointGeometry(f) orelse return out;
             break :blk Shape{ .point = p };
         } else blk: {
-            const parts = try cell.lineGeometryParts(a, f);
-            break :blk if (f.prim == 2) Shape{ .line = parts } else Shape{ .area = parts };
+            const rings = try cell.lineGeometryParts(a, f);
+            break :blk Shape{ .path = .{ .parts = try Parts.init(a, rings), .closed = f.prim != 2 } };
         };
         // The bounds of a line or an area, to pass each depth area that is not near it.
-        const bounds: ?[4]f64 = switch (shape) {
-            .point => null,
-            .line, .area => |parts| boundsOf(parts),
+        const bounds: spatial.Box = switch (shape) {
+            .point => |p| .{ p.lon(), p.lat(), p.lon(), p.lat() },
+            .path => |path| path.parts.box,
         };
-        for (self.areas) |area| {
-            if (bounds) |b| {
-                if (b[0] > area.max_lon + ON_BOUNDARY or b[2] < area.min_lon - ON_BOUNDARY or
-                    b[1] > area.max_lat + ON_BOUNDARY or b[3] < area.min_lat - ON_BOUNDARY) continue;
-            }
-            if (!try liesOn(a, shape, area)) continue;
+        var it = self.candidates(bounds);
+        while (it.next()) |area| {
+            const b = window(area);
+            if (bounds[0] > b[2] or bounds[2] < b[0] or bounds[1] > b[3] or bounds[3] < b[1]) continue;
+            if (!try liesOn(a, &shape, area)) continue;
             if (!area.has_drval1) {
                 if (area.unsurveyed and known_danger) unsurveyed = true else unknown = true;
                 continue;
@@ -227,9 +271,10 @@ const DepthIndex = struct {
     /// Whether (lon,lat) lies inside ANY indexed area (depth value irrelevant).
     /// Used for the inTheWater land/water test over the land and water indices.
     fn containsPoint(self: DepthIndex, lon: f64, lat: f64) bool {
-        for (self.areas) |area| {
+        var it = self.candidates(.{ lon, lat, lon, lat });
+        while (it.next()) |area| {
             if (lon < area.min_lon or lon > area.max_lon or lat < area.min_lat or lat > area.max_lat) continue;
-            if (s57.pointInRingsEvenOdd(lon, lat, area.rings)) return true;
+            if (area.contains(lon, lat, null)) return true;
         }
         return false;
     }
@@ -239,8 +284,11 @@ const DepthsBelow = struct { shoalest: ?f64 = null, deepest: ?f64 = null };
 
 const Shape = union(enum) {
     point: s57.LonLat,
-    line: []const []s57.LonLat,
-    area: []const []s57.LonLat,
+    path: struct {
+        parts: Parts,
+        closed: bool,
+        representative: ?s57.LonLat = null,
+    },
 };
 
 /// A position this near to a boundary, in degrees (about 0.1 m), is on the boundary.
@@ -248,27 +296,162 @@ const Shape = union(enum) {
 /// rounding of the coordinates and of the intersections.
 const ON_BOUNDARY: f64 = 1e-6;
 
+/// Test many dangers and structures against the same area. A run starts
+/// with the previous vertex, so its first segment includes the join to
+/// the preceding run, or the closing segment of its ring. No coordinates
+/// are projected, rounded, simplified or copied into a separate polygon.
+const EdgeIndex = struct {
+    const Point = s57.LonLat;
+    const Box = [4]f64;
+    const Run = struct {
+        first: Point,
+        rest: []const Point,
+        starts: bool,
+        box: Box,
+    };
+    const run_size = 24;
+    const page_size = 32;
+
+    runs: []const Run = &.{},
+    pages: []const Box = &.{},
+
+    fn build(a: std.mem.Allocator, rings: []const []Point) !EdgeIndex {
+        var n: usize = 0;
+        for (rings) |ring| n = try std.math.add(usize, n, std.math.divCeil(usize, ring.len, run_size) catch unreachable);
+        if (n < 4) return .{};
+
+        const runs = try a.alloc(Run, n);
+        errdefer a.free(runs);
+        const pages = try a.alloc(Box, std.math.divCeil(usize, n, page_size) catch unreachable);
+        var next: usize = 0;
+        for (rings) |ring| {
+            if (ring.len == 0) continue;
+            var first = ring[ring.len - 1];
+            var tail = ring;
+            while (tail.len != 0) {
+                const rest = tail[0..@min(tail.len, run_size)];
+                var lo = first;
+                var hi = first;
+                for (rest) |p| {
+                    lo.lon_e7 = @min(lo.lon_e7, p.lon_e7);
+                    lo.lat_e7 = @min(lo.lat_e7, p.lat_e7);
+                    hi.lon_e7 = @max(hi.lon_e7, p.lon_e7);
+                    hi.lat_e7 = @max(hi.lat_e7, p.lat_e7);
+                }
+                const box = Box{ lo.lon(), lo.lat(), hi.lon(), hi.lat() };
+                runs[next] = .{ .first = first, .rest = rest, .box = box, .starts = tail.len == ring.len };
+                const page = &pages[next / page_size];
+                if (next % page_size == 0) {
+                    page.* = box;
+                } else {
+                    page.* = .{ @min(page[0], box[0]), @min(page[1], box[1]), @max(page[2], box[2]), @max(page[3], box[3]) };
+                }
+                next += 1;
+                first = rest[rest.len - 1];
+                tail = tail[rest.len..];
+            }
+        }
+        std.debug.assert(next == n);
+        return .{ .runs = runs, .pages = pages };
+    }
+
+    fn pageRuns(self: EdgeIndex, i: usize) []const Run {
+        const from = i * page_size;
+        return self.runs[from..][0..@min(page_size, self.runs.len - from)];
+    }
+
+    fn clear(b: Box, x: f64, y: f64) bool {
+        return b[1] > y + ON_BOUNDARY or b[3] < y - ON_BOUNDARY or b[2] < x - ON_BOUNDARY;
+    }
+
+    /// The point test uses the same half-open ray as pointInRingsEvenOdd.
+    /// A danger on the edge counts too. For inTheWater only parity counts.
+    fn contains(self: EdgeIndex, lon: f64, lat: f64, boundary: ?Point) bool {
+        var inside = false;
+        for (self.pages, 0..) |page, i| {
+            if (clear(page, lon, lat)) continue;
+            for (self.pageRuns(i)) |run| {
+                if (clear(run.box, lon, lat)) continue;
+                // The whole run lies to the right of the point. Every
+                // crossing counts. Pairs cancel, leaving the endpoints.
+                if (lon < run.box[0] - ON_BOUNDARY) {
+                    if ((run.first.lat() > lat) != (run.rest[run.rest.len - 1].lat() > lat)) inside = !inside;
+                    continue;
+                }
+                var prev = run.first;
+                for (run.rest) |p| {
+                    if (boundary) |q| if (onSegment(q, .{ prev, p })) return true;
+                    if ((p.lat() > lat) != (prev.lat() > lat) and
+                        lon < (prev.lon() - p.lon()) * (lat - p.lat()) / (prev.lat() - p.lat()) + p.lon()) inside = !inside;
+                    prev = p;
+                }
+            }
+        }
+        return inside;
+    }
+};
+
 /// Whether a danger lies on a depth area (S-52 PresLib 13.2.19: the area intersects or
 /// includes the danger). A point or a line on the boundary of an area lies on it. A
 /// danger area must share more than its boundary with the depth area.
-fn liesOn(a: std.mem.Allocator, danger: Shape, area: DepthArea) !bool {
-    switch (danger) {
+fn liesOn(a: std.mem.Allocator, danger: *Shape, area: DepthArea) !bool {
+    const water = Parts{ .rings = area.rings, .box = .{ area.min_lon, area.min_lat, area.max_lon, area.max_lat }, .edges = area.edges };
+    switch (danger.*) {
         .point => |p| {
             if (p.lon() < area.min_lon - ON_BOUNDARY or p.lon() > area.max_lon + ON_BOUNDARY or
                 p.lat() < area.min_lat - ON_BOUNDARY or p.lat() > area.max_lat + ON_BOUNDARY) return false;
-            return s57.pointInRingsEvenOdd(p.lon(), p.lat(), area.rings) or onBoundary(p, area.rings);
+            return area.contains(p.lon(), p.lat(), p);
         },
-        .line => |parts| return runInside(a, parts, area.rings, true),
-        .area => |rings| {
-            if (try runInside(a, rings, area.rings, false)) return true;
+        .path => |*path| {
+            const source = path.parts;
+            if (!path.closed) return runInside(a, source, water, true);
+            if (try runInside(a, source, water, false)) return true;
             // No part of the boundary of the danger is inside the depth area, so the
             // two overlap only when the danger covers the whole depth area.
-            if (try runInside(a, area.rings, rings, false)) return true;
-            // The two boundaries can be the same.
-            const p = s57.areaRepresentativePoint(a, rings) orelse return false;
-            return s57.pointInRingsEvenOdd(p.lon(), p.lat(), area.rings) and !onBoundary(p, area.rings);
+            if (try runInside(a, water, source, false)) return true;
+            // The two boundaries can be the same. Every depth area
+            // that touches this danger uses the same interior point.
+            if (path.representative == null) path.representative = s57.areaRepresentativePoint(a, source.rings);
+            const p = path.representative orelse return false;
+            return water.inside(p) and !onBoundary(p, area.rings);
         },
     }
+}
+
+/// 'runs' splits a ring but never joins two rings together. Short
+/// shapes use the same walk with the whole ring as the only run.
+const Parts = struct {
+    rings: []const []s57.LonLat,
+    box: EdgeIndex.Box,
+    edges: EdgeIndex = .{},
+
+    fn init(a: std.mem.Allocator, rings: []const []s57.LonLat) !Parts {
+        return .{ .rings = rings, .box = boundsOf(rings), .edges = try EdgeIndex.build(a, rings) };
+    }
+
+    fn inside(self: Parts, p: s57.LonLat) bool {
+        if (self.edges.runs.len != 0) return self.edges.contains(p.lon(), p.lat(), null);
+        return s57.pointInRingsEvenOdd(p.lon(), p.lat(), self.rings);
+    }
+
+    fn run(self: Parts, i: *usize) ?EdgeIndex.Run {
+        if (self.edges.runs.len != 0) {
+            if (i.* == self.edges.runs.len) return null;
+            defer i.* += 1;
+            return self.edges.runs[i.*];
+        }
+        while (i.* < self.rings.len) {
+            const ring = self.rings[i.*];
+            i.* += 1;
+            if (ring.len != 0) return .{ .first = ring[ring.len - 1], .rest = ring, .box = self.box, .starts = true };
+        }
+        return null;
+    }
+};
+
+fn separated(b: EdgeIndex.Box, window: EdgeIndex.Box) bool {
+    return b[0] > window[2] + ON_BOUNDARY or b[2] < window[0] - ON_BOUNDARY or
+        b[1] > window[3] + ON_BOUNDARY or b[3] < window[1] - ON_BOUNDARY;
 }
 
 fn boundsOf(rings: []const []s57.LonLat) [4]f64 {
@@ -314,32 +497,51 @@ fn onBoundary(p: s57.LonLat, rings: []const []s57.LonLat) bool {
 ///
 /// Each segment is cut where it meets the boundary. All of a line between two cuts is on
 /// one side, so one position of it gives the answer for the length to the next cut.
-fn runInside(a: std.mem.Allocator, parts: []const []s57.LonLat, rings: []const []s57.LonLat, boundary_counts: bool) !bool {
-    const pb = boundsOf(parts);
-    const rb = boundsOf(rings);
+fn runInside(a: std.mem.Allocator, parts: Parts, rings: Parts, boundary_counts: bool) !bool {
+    const pb = parts.box;
+    const rb = rings.box;
     if (pb[0] > rb[2] or pb[2] < rb[0] or pb[1] > rb[3] or pb[3] < rb[1]) return false;
-    // The boundary segments near the lines.
+    // The boundary is closed. Include the joining segment of each run.
     var near = std.ArrayList([2]s57.LonLat).empty;
     defer near.deinit(a);
-    for (rings) |ring| for (ring, 0..) |v, i| {
-        const w = ring[(i + 1) % ring.len];
-        if (segmentMeets(v, w, pb)) try near.append(a, .{ v, w });
-    };
+    var i: usize = 0;
+    while (rings.run(&i)) |run| {
+        if (separated(run.box, pb)) continue;
+        var v = run.first;
+        for (run.rest) |w| {
+            if (segmentMeets(v, w, pb)) try near.append(a, .{ v, w });
+            v = w;
+        }
+    }
     var cuts = std.ArrayList(f64).empty;
     defer cuts.deinit(a);
-    for (parts) |part| {
-        if (part.len < 2) continue;
-        var known = false; // the length since the last cut has its answer: outside
-        for (part[0 .. part.len - 1], part[1..]) |p, q| {
-            const dx = q.lon() - p.lon();
-            const dy = q.lat() - p.lat();
-            const len = std.math.hypot(dx, dy);
-            if (len == 0) continue;
-            // A segment that is clear of the bounds of `rings` is outside.
+    var j: usize = 0;
+    var known = false;
+    while (parts.run(&j)) |run| {
+        // A line does not have an implicit closing segment. Carry the
+        // result of a length across runs of the same line only.
+        if (run.starts) known = false;
+        const rest = if (run.starts) run.rest[1..] else run.rest;
+        var prev = if (run.starts) run.rest[0] else run.first;
+        if (separated(run.box, rb)) {
+            // Repeated vertices have no length and do not change known.
+            for (rest) |q| if (q.lon_e7 != prev.lon_e7 or q.lat_e7 != prev.lat_e7) {
+                known = true;
+                break;
+            };
+            continue;
+        }
+        for (rest) |q| {
+            const p = prev;
+            prev = q;
+            if (q.lon_e7 == p.lon_e7 and q.lat_e7 == p.lat_e7) continue;
             if (!segmentMeets(p, q, rb)) {
                 known = true;
                 continue;
             }
+            const dx = q.lon() - p.lon();
+            const dy = q.lat() - p.lat();
+            const len = std.math.hypot(dx, dy);
             cuts.clearRetainingCapacity();
             const sb = [4]f64{ @min(p.lon(), q.lon()), @min(p.lat(), q.lat()), @max(p.lon(), q.lon()), @max(p.lat(), q.lat()) };
             for (near.items) |s| {
@@ -373,7 +575,7 @@ fn runInside(a: std.mem.Allocator, parts: []const []s57.LonLat, rings: []const [
                     const on = for (near.items) |s| {
                         if (onSegment(mid, s)) break true;
                     } else false;
-                    if (if (on) boundary_counts else s57.pointInRingsEvenOdd(mid.lon(), mid.lat(), rings)) return true;
+                    if (if (on) boundary_counts else rings.inside(mid)) return true;
                 }
                 from = to;
             }
@@ -393,6 +595,7 @@ fn buildAreaIndex(a: std.mem.Allocator, cell: *const s57.Cell, objls: []const u1
         const rings = try cell.lineGeometryParts(a, f);
         if (rings.len == 0 or rings[0].len == 0) continue;
         var da = DepthArea{
+            .edges = try EdgeIndex.build(a, rings),
             .drval1 = 0,
             .has_drval1 = false,
             .unsurveyed = f.objl == OBJL_UNSARE,
@@ -1452,10 +1655,10 @@ pub fn adaptCell(a: std.mem.Allocator, cell: *const s57.Cell) ![]Adapted {
     if (cell.native_adapted) |p| return @as(*const []Adapted, @ptrCast(@alignCast(p))).*;
     var out = std.ArrayList(Adapted).empty;
     // The charted water: DEPARE, DRGARE, and UNSARE. An unsurveyed area has no depth.
-    const depth_index = DepthIndex{ .areas = try buildAreaIndex(a, cell, &.{ 42, 46, OBJL_UNSARE }) };
+    const depth_index = try DepthIndex.init(a, try buildAreaIndex(a, cell, &.{ 42, 46, OBJL_UNSARE }));
     // Land areas, for the inTheWater test: a structure is "in the water" when its
     // representative point is over the water AND over no LNDARE (S-65 §4.8.15).
-    const land_index = DepthIndex{ .areas = try buildAreaIndex(a, cell, &.{s57.OBJL_LNDARE}) };
+    const land_index = try DepthIndex.init(a, try buildAreaIndex(a, cell, &.{s57.OBJL_LNDARE}));
     // TOPMAR features (built from the FULL feature set) fold into co-located
     // buoys/beacons below; the standalone features are then skipped.
     var topmark_index = try buildTopmarkIndex(a, cell);
@@ -2712,6 +2915,87 @@ test "the depths below a danger come from each depth area that it lies on" {
     }
 }
 
+test "indexed water edges keep every crossing, hole and boundary decision" {
+    const t = std.testing;
+    const P = s57.LonLat;
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // Two page boundaries, a partial final run, repeated vertices and
+    // one explicit closing segment. The hole closes implicitly.
+    var outer: [1603]P = undefined;
+    var hole: [99]P = undefined;
+    for ([_][]P{ &outer, &hole }, 0..) |ring, r| {
+        for (ring, 0..) |*p, i| {
+            const angle = (2.0 * std.math.pi) * @as(f64, @floatFromInt(i)) / @as(f64, @floatFromInt(ring.len));
+            const radius: f64 = if (r == 1) 2 else if (i % 3 == 0) 9 else 10;
+            p.* = P.init(-123 + @cos(angle) * radius, 48 + @sin(angle) * radius);
+        }
+    }
+    outer[outer.len - 1] = outer[0];
+    @memset(outer[21..52], outer[20]);
+    var single = [_]P{P.init(-125, 45)};
+    const rings = [_][]P{ &outer, &.{}, &hole, &single };
+    const indexed = try EdgeIndex.build(a, &rings);
+    try t.expect(indexed.pages.len >= 3);
+
+    var prng = std.Random.DefaultPrng.init(9001);
+    const rand = prng.random();
+    for (0..3000) |i| {
+        const p = if (i < 1000) blk: {
+            const v = outer[i];
+            const delta: i32 = @intCast(i % 25);
+            break :blk P{ .lon_e7 = v.lon_e7 + delta - 12, .lat_e7 = v.lat_e7 };
+        } else P.init(-135 + 24 * rand.float(f64), 36 + 24 * rand.float(f64));
+        const inside = s57.pointInRingsEvenOdd(p.lon(), p.lat(), &rings);
+        try t.expectEqual(inside, indexed.contains(p.lon(), p.lat(), null));
+        try t.expectEqual(inside or onBoundary(p, &rings), indexed.contains(p.lon(), p.lat(), p));
+    }
+    const candidate = Parts{ .rings = &rings, .box = boundsOf(&rings), .edges = indexed };
+    const slow = Parts{ .rings = &rings, .box = candidate.box };
+    for (0..65) |i| {
+        var way = [_]P{
+            P.init(-135, 48 + 10 * rand.float(f64)),
+            P.init(-126 + 15 * rand.float(f64), 48),
+            P.init(-121, 42 + 12 * rand.float(f64)),
+        };
+        if (i < 32) {
+            const j = i * EdgeIndex.run_size;
+            way = outer[j..][0..3].*;
+        }
+        const lines = [_][]P{&way};
+        const path = Parts{ .rings = &lines, .box = boundsOf(&lines) };
+        for ([_]bool{ true, false }) |counts| {
+            try t.expectEqual(try runInside(t.allocator, path, slow, counts), try runInside(t.allocator, path, candidate, counts));
+            try t.expectEqual(try runInside(t.allocator, slow, path, counts), try runInside(t.allocator, candidate, path, counts));
+        }
+    }
+}
+
+test "indexed water edges keep tolerance and do not close an open danger line" {
+    const P = s57.LonLat;
+    const t = std.testing;
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var box = [_]P{ P.init(0, 0), P.init(3, 0), P.init(3, 3), P.init(0, 3) };
+    const water = [_][]P{ &box, &box, &box, &box, &box };
+    const indexed = try EdgeIndex.build(a, &water);
+    for ([_]i32{ -11, -10, -9, 0, 1, 30_000_000, 30_000_010, 30_000_011 }) |x| {
+        const p = P{ .lon_e7 = x, .lat_e7 = 12_345_678 };
+        const hit = s57.pointInRingsEvenOdd(p.lon(), p.lat(), &water) or onBoundary(p, &water);
+        try t.expectEqual(hit, indexed.contains(p.lon(), p.lat(), p));
+    }
+    var line: [120]P = undefined;
+    @memset(line[0..24], P.init(-1, 1));
+    @memset(line[24..92], P.init(-1, 4));
+    @memset(line[92..], P.init(4, 4));
+    const lines = [_][]P{&line};
+    const path = Parts{ .rings = &lines, .box = boundsOf(&lines), .edges = try EdgeIndex.build(a, &lines) };
+    const polygon = Parts{ .rings = &water, .box = boundsOf(&water), .edges = indexed };
+    try t.expect(!try runInside(t.allocator, path, polygon, true));
+}
+
 test "a line danger lies on the water that it goes through or along" {
     const t = std.testing;
     var ring = [_]s57.LonLat{ s57.LonLat.init(0, 0), s57.LonLat.init(10, 0), s57.LonLat.init(10, 10), s57.LonLat.init(0, 10), s57.LonLat.init(0, 0) };
@@ -2731,7 +3015,8 @@ test "a line danger lies on the water that it goes through or along" {
         var line: [3]s57.LonLat = undefined;
         for (c.line, &line) |p, *q| q.* = s57.LonLat.init(p[0], p[1]);
         var parts = [_][]s57.LonLat{&line};
-        try t.expectEqual(c.on, try liesOn(t.allocator, .{ .line = &parts }, area));
+        var danger = Shape{ .path = .{ .parts = try Parts.init(t.allocator, &parts), .closed = false } };
+        try t.expectEqual(c.on, try liesOn(t.allocator, &danger, area));
     }
 }
 
