@@ -1,0 +1,2 @@
+<!-- area: Speed -->
+- **A set of charts is ready sooner: a worker with no chart left helps with the charts that are still in work.** Each worker took one chart after the other, and stopped when no chart was left. So at the end of a bake one large chart kept one core busy, and the other cores did nothing. Now the free workers make tiles of that chart and run passes of its rules. 20 charts of every size take 4.1 seconds with four workers, before 5.9. The count of threads that work stays the count of workers, and the tiles are the same, byte for byte.

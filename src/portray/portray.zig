@@ -8,6 +8,7 @@
 
 const std = @import("std");
 const s57 = @import("s57");
+const rank = @import("rank");
 const adapter = @import("s101").adapter;
 const unmapped = @import("unmapped.zig");
 /// One adapted feature, as the bridge accessors serve it to the rules.
@@ -65,6 +66,10 @@ const Ctx = struct {
     settings: []const DangerSettings = &.{},
     /// An allocation of an accessor failed, so a stream is missing.
     no_memory: bool = false,
+    /// The runs of a danger pass that this state makes: the run `first` and
+    /// then each `step`-th one. The accessors serve all of them.
+    first: usize = 0,
+    step: usize = 1,
 };
 
 /// The settings that the danger rules read, for one feature of a danger pass.
@@ -143,6 +148,17 @@ pub fn setQuiet(quiet: bool) void {
 
 fn tgp_count() callconv(.c) usize {
     return if (g_ctx) |c| c.adapted.len else 0;
+}
+
+/// For the driver of lua_shim.c: 1 with the part of a danger pass that this
+/// state makes, the run `first` and then each `step`-th one. 0 when it makes
+/// all of them.
+fn tgp_part(first: *usize, step: *usize) callconv(.c) c_int {
+    const c = g_ctx orelse return 0;
+    if (c.step <= 1) return 0;
+    first.* = c.first;
+    step.* = c.step;
+    return 1;
 }
 
 // The C shim checks each feature ID from Lua before the call. These checks
@@ -548,6 +564,13 @@ fn appendNode(arena: std.mem.Allocator, kb: *std.ArrayList(u8), node: adapter.CN
 /// not dedupe) for any of those.
 fn dedupKey(arena: std.mem.Allocator, ad: adapter.Adapted, f: s57.Feature, referenced: *const std.AutoHashMap(u64, void)) []const u8 {
     if (std.mem.eql(u8, ad.primitive, "Point")) return "";
+    return dedupKeyAny(arena, ad, f, referenced);
+}
+
+/// The key of `dedupKey`, for a point too. Only for a pass in which no rule
+/// reads the place of a feature or another feature at its place: the pass of
+/// the dangers.
+fn dedupKeyAny(arena: std.mem.Allocator, ad: adapter.Adapted, f: s57.Feature, referenced: *const std.AutoHashMap(u64, void)) []const u8 {
     if (f.frefs.len > 0) return "";
     if (f.foid != 0 and referenced.contains(f.foid)) return "";
     var kb = std.ArrayList(u8).empty;
@@ -760,7 +783,9 @@ pub fn portrayCellTracedAdapted(arena: std.mem.Allocator, cell: *const s57.Cell,
 
 /// Give each S-57 object with no S-101 class its instructions in `streams`
 /// (see unmapped.zig), and give `streams` back.
-fn drawUnmapped(arena: std.mem.Allocator, cell: *const s57.Cell, streams: []?[]const u8, ctx: Context, which: enum { all, areas }) ![]?[]const u8 {
+const UnmappedOf = enum { all, areas };
+
+fn drawUnmapped(arena: std.mem.Allocator, cell: *const s57.Cell, streams: []?[]const u8, ctx: Context, which: UnmappedOf) ![]?[]const u8 {
     if (cell.native) return streams;
     for (cell.features, streams) |f, *st| {
         if (st.* != null or (which == .areas and f.prim != 3) or !unmapped.isUnmapped(f)) continue;
@@ -838,76 +863,140 @@ fn depthAttr(ad: adapter.Adapted, name: []const u8) ?f64 {
     return if (std.math.isFinite(v)) v else null;
 }
 
-/// Run the rules one time for each outcome of each danger, in one pass. The
+/// Run the rules one time for each outcome of each danger, in one pass.
+/// `prepare` lists the runs, `rules` makes them, in parts when the caller has
+/// threads for them, and `finish` gives each danger its outcome. The
 /// settings of a run are on the side of the depths of the feature that gives
 /// the outcome, so the rules make each choice and this code makes none.
+const Dangers = struct {
+    cell: *const s57.Cell,
+    adapted: []const adapter.Adapted,
+    out: []s57.danger.Entry,
+    /// For each feature of the cell that is a danger with a choice: the place
+    /// of its first run in the results. Dangers of one kind share their runs.
+    first_run: []const usize,
+    /// The accessors of the rules. `ctx.adapted` has one entry for each run.
+    ctx: Ctx,
+
+    fn prepare(arena: std.mem.Allocator, cell: *const s57.Cell, adapted: []const adapter.Adapted) !Dangers {
+        const Outcome = s57.danger.Outcome;
+        const out = try arena.alloc(s57.danger.Entry, cell.features.len);
+        @memset(out, .fixed);
+
+        var runs = std.ArrayList(adapter.Adapted).empty;
+        var settings = std.ArrayList(DangerSettings).empty;
+        var by_edge = std.ArrayList(bool).empty; // per run: readsQuality, as in runPass
+        // Two dangers with the same class, shape, and attributes get the same
+        // answers: the rules of the three classes read these, the settings, and
+        // the quality of the position, and the depths are attributes. They read
+        // no place and no other feature at it. So one of a kind runs, as in
+        // `runPass`, and here a point has a kind too. A native S-101 cell can
+        // have the quality of a position in a record that is not in the tree,
+        // so there each danger runs.
+        const first_run = try arena.alloc(usize, cell.features.len);
+        @memset(first_run, 0);
+        var referenced = std.AutoHashMap(u64, void).init(arena);
+        for (cell.features) |cf| for (cf.frefs) |fr| try referenced.put(fr.lnam, {});
+        var kinds = std.StringHashMap(usize).init(arena); // the key of a kind -> the feature that runs for it
+        for (adapted) |ad| {
+            if (!isDanger(ad.code)) continue;
+            out[ad.feature_index] = .unknown;
+            const sounding = depthAttr(ad, "valueOfSounding");
+            const depth = sounding orelse depthAttr(ad, "defaultClearanceDepth") orelse continue;
+            const water = depthAttr(ad, "surroundingDepth");
+            const own_edges = readsQuality(cell, ad);
+            out[ad.feature_index] = .{ .choice = .{ .depth = depth, .water = water, .sounding = sounding, .shoal = @splat(null), .deep = @splat(null) } };
+            const kind = if (own_edges or cell.native or !danger_test.share_kinds) "" else dedupKeyAny(arena, ad, cell.features[ad.feature_index], &referenced);
+            if (kind.len > 0) {
+                const gop = try kinds.getOrPut(kind);
+                if (gop.found_existing) {
+                    first_run[ad.feature_index] = first_run[gop.value_ptr.*];
+                    continue;
+                }
+                gop.value_ptr.* = ad.feature_index;
+            }
+            first_run[ad.feature_index] = runs.items.len;
+            for (std.enums.values(Outcome)) |o| {
+                const contour = contourFor(o, depth, water) orelse continue;
+                for ([_]bool{ false, true }) |below| {
+                    if (below and sounding == null) continue;
+                    try runs.append(arena, ad);
+                    try by_edge.append(arena, own_edges);
+                    try settings.append(arena, .{
+                        .safety_contour = contour,
+                        .safety_depth = if (below) depth - 1 else depth,
+                        .shallow_water_dangers = o == .shallow,
+                    });
+                }
+            }
+        }
+        danger_test.runs = runs.items.len;
+        const results = try arena.alloc([]const u8, runs.items.len);
+        for (results) |*r| r.* = "";
+        const feat_to_adapted = try arena.alloc(?usize, cell.features.len);
+        @memset(feat_to_adapted, null);
+        for (runs.items, 0..) |ad, i| feat_to_adapted[ad.feature_index] = i;
+        const ctx = Ctx{ .adapted = runs.items, .results = results, .arena = arena, .cell = cell, .feat_to_adapted = feat_to_adapted, .settings = settings.items, .by_edge = by_edge.items };
+        return .{ .cell = cell, .adapted = adapted, .out = out, .first_run = first_run, .ctx = ctx };
+    }
+
+    /// The count of runs.
+    fn count(d: *const Dangers) usize {
+        return d.ctx.adapted.len;
+    }
+
+    /// Makes part `k` of `of` parts: the run `k` and then each `of`-th one. Each
+    /// run is alone in the rules, with its own settings, so the parts can run on
+    /// threads, each with an `arena` of its own.
+    fn rules(d: *const Dangers, arena: std.mem.Allocator, k: usize, of: usize, rules_dir: []const u8) !void {
+        if (d.count() == 0) return;
+        var ctx = d.ctx;
+        ctx.arena = arena;
+        ctx.first = k;
+        ctx.step = of;
+        g_ctx = &ctx;
+        defer g_ctx = null;
+        const cctx = Context.bake.toC();
+        try run(&ctx, rules_dir, &cctx);
+    }
+
+    /// The outcome of each danger, after all parts ran.
+    fn finish(d: *const Dangers) []const s57.danger.Entry {
+        const Outcome = s57.danger.Outcome;
+        const out = d.out;
+        const results = d.ctx.results;
+        // The runs of a feature follow each other in the order of the loops of
+        // `prepare`. Dangers of one kind have the same depths, so the same runs.
+        for (d.adapted) |ad| {
+            const e = &out[ad.feature_index];
+            if (!isDanger(ad.code) or e.* != .choice) continue;
+            const c = &e.choice;
+            const first = d.first_run[ad.feature_index];
+            var i = first;
+            var failed = false;
+            for (std.enums.values(Outcome)) |o| {
+                if (contourFor(o, c.depth, c.water) == null) continue;
+                for ([_]bool{ false, true }) |below| {
+                    if (below and c.sounding == null) continue;
+                    const r = results[i];
+                    i += 1;
+                    if (r.len == 0 or std.mem.startsWith(u8, r, "ERROR:")) failed = true;
+                    (if (below) &c.deep else &c.shoal)[@backingInt(o)] = r;
+                }
+            }
+            const same = for (results[first..i]) |r| {
+                if (!std.mem.eql(u8, r, results[first])) break false;
+            } else true;
+            if (failed) e.* = .unknown else if (same) e.* = .fixed;
+        }
+        return out;
+    }
+};
+
 fn runDangers(arena: std.mem.Allocator, cell: *const s57.Cell, adapted: []const adapter.Adapted, rules_dir: []const u8) ![]const s57.danger.Entry {
-    const Outcome = s57.danger.Outcome;
-    const out = try arena.alloc(s57.danger.Entry, cell.features.len);
-    @memset(out, .fixed);
-
-    var runs = std.ArrayList(adapter.Adapted).empty;
-    var settings = std.ArrayList(DangerSettings).empty;
-    var by_edge = std.ArrayList(bool).empty; // per run: readsQuality, as in runPass
-    for (adapted) |ad| {
-        if (!isDanger(ad.code)) continue;
-        out[ad.feature_index] = .unknown;
-        const sounding = depthAttr(ad, "valueOfSounding");
-        const depth = sounding orelse depthAttr(ad, "defaultClearanceDepth") orelse continue;
-        const water = depthAttr(ad, "surroundingDepth");
-        const own_edges = readsQuality(cell, ad);
-        out[ad.feature_index] = .{ .choice = .{ .depth = depth, .water = water, .sounding = sounding, .shoal = @splat(null), .deep = @splat(null) } };
-        for (std.enums.values(Outcome)) |o| {
-            const contour = contourFor(o, depth, water) orelse continue;
-            for ([_]bool{ false, true }) |below| {
-                if (below and sounding == null) continue;
-                try runs.append(arena, ad);
-                try by_edge.append(arena, own_edges);
-                try settings.append(arena, .{
-                    .safety_contour = contour,
-                    .safety_depth = if (below) depth - 1 else depth,
-                    .shallow_water_dangers = o == .shallow,
-                });
-            }
-        }
-    }
-    if (runs.items.len == 0) return out;
-
-    const results = try arena.alloc([]const u8, runs.items.len);
-    for (results) |*r| r.* = "";
-    const feat_to_adapted = try arena.alloc(?usize, cell.features.len);
-    @memset(feat_to_adapted, null);
-    for (runs.items, 0..) |ad, i| feat_to_adapted[ad.feature_index] = i;
-    var ctx = Ctx{ .adapted = runs.items, .results = results, .arena = arena, .cell = cell, .feat_to_adapted = feat_to_adapted, .settings = settings.items, .by_edge = by_edge.items };
-    g_ctx = &ctx;
-    defer g_ctx = null;
-    const cctx = Context.bake.toC();
-    try run(&ctx, rules_dir, &cctx);
-
-    // The runs of a feature follow each other in the order of the loops above.
-    var i: usize = 0;
-    for (adapted) |ad| {
-        const e = &out[ad.feature_index];
-        if (!isDanger(ad.code) or e.* != .choice) continue;
-        const c = &e.choice;
-        const first = i;
-        var failed = false;
-        for (std.enums.values(Outcome)) |o| {
-            if (contourFor(o, c.depth, c.water) == null) continue;
-            for ([_]bool{ false, true }) |below| {
-                if (below and c.sounding == null) continue;
-                const r = results[i];
-                i += 1;
-                if (r.len == 0 or std.mem.startsWith(u8, r, "ERROR:")) failed = true;
-                (if (below) &c.deep else &c.shoal)[@backingInt(o)] = r;
-            }
-        }
-        const same = for (results[first..i]) |r| {
-            if (!std.mem.eql(u8, r, results[first])) break false;
-        } else true;
-        if (failed) e.* = .unknown else if (same) e.* = .fixed;
-    }
-    return out;
+    const d = try Dangers.prepare(arena, cell, adapted);
+    try d.rules(arena, 0, 1, rules_dir);
+    return d.finish();
 }
 
 /// A safety contour that gives the outcome `o`, or null when no contour does.
@@ -963,8 +1052,6 @@ fn zonesForEachContour(arena: std.mem.Allocator, adapted: []const adapter.Adapte
 /// dedup / three-variant machinery is identical, only the adaptation source differs.
 pub fn portrayCellVariantsAdapted(arena: std.mem.Allocator, cell: *const s57.Cell, all: []const adapter.Adapted, rules_dir: []const u8) !CellPortrayal {
     const adapted = try zonesForEachContour(arena, all);
-    const base = try portrayCellWithAdapted(arena, cell, adapted, rules_dir, Context.bake);
-
     // Partition the adapted features by the variant they can contribute. "Surface"
     // → the plain-boundary variant; "Point" → the simplified-symbol variant
     // (SOUNDG is already excluded from `adapted`, and "Curve" varies under neither).
@@ -990,43 +1077,171 @@ pub fn portrayCellVariantsAdapted(arena: std.mem.Allocator, cell: *const s57.Cel
         if (!std.mem.eql(u8, ad.primitive, "Point") and hasDistanceMark(cell, ad)) try points.append(arena, ad);
     }
 
-    var cp = CellPortrayal{ .base = base, .dangers = try runDangers(arena, cell, adapted, rules_dir) };
-    if (areas.items.len > 0 or hasUnmappedArea(cell)) {
-        const ctx = Context.bake.with(.{ .plain_boundaries = true });
-        cp.plain = try drawUnmapped(arena, cell, try runAdapted(arena, cell, areas.items, rules_dir, ctx), ctx, .areas);
+    // Each pass has its own Lua state and its own results, so the passes run side by
+    // side. The largest ones are the first: the common pass and those of the languages.
+    const langs = try adapter.languages(arena, adapted);
+    var jobs = std.ArrayList(Job).empty;
+    // The pass of the dangers is the longest one of a chart with many rocks: it
+    // runs the rules up to six times for each. Each run is alone in the rules, so
+    // the pass goes in parts, one for each thread.
+    const dangers = try Dangers.prepare(arena, cell, adapted);
+    const danger_parts = if (@import("builtin").single_threaded) 1 else @max(@min(pass_threads, MAX_PASS_THREADS + 1, dangers.count() / MIN_DANGER_PART), 1);
+    try jobs.ensureTotalCapacity(arena, 4 + langs.len + danger_parts);
+    jobs.appendAssumeCapacity(.{ .work = .{ .streams = .{ .adapted = adapted, .ctx = Context.bake, .unmapped = .all } } });
+    const first_lang = jobs.items.len;
+    for (langs) |lang| {
+        var job: Job = .{ .work = .{ .language = adapted }, .lang = lang };
+        if (lang.len >= job.lang_z.len) continue;
+        @memcpy(job.lang_z[0..lang.len], lang);
+        job.lang_z[lang.len] = 0;
+        jobs.appendAssumeCapacity(job);
     }
-    if (points_len > 0) {
-        const streams = try runAdapted(arena, cell, points.items, rules_dir, Context.bake.with(.{ .simplified_symbols = true }));
+    const last_lang = jobs.items.len;
+    for (0..danger_parts) |k| jobs.appendAssumeCapacity(.{ .work = .{ .dangers = .{ .all = &dangers, .k = k, .of = danger_parts } } });
+    const plain: ?usize = if (areas.items.len > 0 or hasUnmappedArea(cell)) jobs.items.len else null;
+    if (plain != null) jobs.appendAssumeCapacity(.{ .work = .{ .streams = .{
+        .adapted = areas.items,
+        .ctx = Context.bake.with(.{ .plain_boundaries = true }),
+        .unmapped = .areas,
+    } } });
+    const simplified: ?usize = if (points_len > 0) jobs.items.len else null;
+    if (simplified != null) jobs.appendAssumeCapacity(.{ .work = .{ .streams = .{
+        .adapted = points.items,
+        .ctx = Context.bake.with(.{ .simplified_symbols = true }),
+    } } });
+    const full: ?usize = if (lights.items.len > 0) jobs.items.len else null;
+    if (full != null) jobs.appendAssumeCapacity(.{ .work = .{ .streams = .{
+        .adapted = lights.items,
+        .ctx = Context.bake.with(.{ .full_light_lines = true }),
+    } } });
+    try runJobs(arena, cell, rules_dir, jobs.items);
+
+    var cp = CellPortrayal{ .base = jobs.items[0].streams, .dangers = dangers.finish() };
+    if (plain) |i| cp.plain = jobs.items[i].streams;
+    if (simplified) |i| {
+        const streams = jobs.items[i].streams;
         for (points.items[points_len..]) |ad| streams[ad.feature_index] = null;
         cp.simplified = streams;
     }
-    if (lights.items.len > 0)
-        cp.lights = try runAdapted(arena, cell, lights.items, rules_dir, Context.bake.with(.{ .full_light_lines = true }));
+    if (full) |i| cp.lights = jobs.items[i].streams;
     // One pass per language the chart states. The catalogue compares
     // featureName.language against PreferredLanguage, so each pass picks that
     // language's name and leaves every other instruction as it was.
-    const langs = try adapter.languages(arena, adapted);
-    if (langs.len > 0) {
-        var passes = std.ArrayList(LangStreams).empty;
-        for (langs) |lang| {
-            var buf: [16]u8 = undefined;
-            if (lang.len >= buf.len) continue;
-            @memcpy(buf[0..lang.len], lang);
-            buf[lang.len] = 0;
-            const z: [:0]const u8 = buf[0..lang.len :0];
-            const st = try portrayCellWithAdapted(arena, cell, adapted, rules_dir, Context.bake.with(.{ .preferred_language = z }));
-            try passes.append(arena, .{ .lang = lang, .streams = st });
-        }
-        cp.national = passes.items;
+    if (last_lang > first_lang) {
+        const passes = try arena.alloc(LangStreams, last_lang - first_lang);
+        for (passes, jobs.items[first_lang..last_lang]) |*pass, job| pass.* = .{ .lang = job.lang, .streams = job.streams };
+        cp.national = passes;
     }
     return cp;
 }
+
+/// How many threads the passes of one chart can use. The worker of a bake sets
+/// it for its thread, as it sets `bake_enc.tile_threads`. With more than 1, the
+/// arena of `portrayCellVariants` must take calls from several threads: an
+/// `ArenaAllocator` does, when the allocator under it does.
+pub threadlocal var pass_threads: usize = 1;
+
+/// One pass of the rules over a chart, with its result.
+const Job = struct {
+    work: union(enum) {
+        /// The features of `adapted` with the settings `ctx`, and with `unmapped`
+        /// the drawings of the classes that S-101 does not have.
+        streams: struct { adapted: []const adapter.Adapted, ctx: Context, unmapped: ?UnmappedOf = null },
+        /// The common pass with the names in the language `lang`.
+        language: []const adapter.Adapted,
+        /// Part `k` of `of` parts of the pass of the dangers.
+        dangers: struct { all: *const Dangers, k: usize, of: usize },
+    },
+    lang: []const u8 = "",
+    lang_z: [16]u8 = undefined,
+    streams: []?[]const u8 = &.{},
+    failed: ?anyerror = null,
+
+    fn run(job: *Job, arena: std.mem.Allocator, cell: *const s57.Cell, rules_dir: []const u8) void {
+        job.make(arena, cell, rules_dir) catch |e| {
+            job.failed = e;
+        };
+    }
+
+    fn make(job: *Job, arena: std.mem.Allocator, cell: *const s57.Cell, rules_dir: []const u8) !void {
+        switch (job.work) {
+            .streams => |w| {
+                const streams = try runAdapted(arena, cell, w.adapted, rules_dir, w.ctx);
+                job.streams = if (w.unmapped) |which| try drawUnmapped(arena, cell, streams, w.ctx, which) else streams;
+            },
+            .language => |adapted| {
+                const z: [:0]const u8 = job.lang_z[0..job.lang.len :0];
+                job.streams = try portrayCellWithAdapted(arena, cell, adapted, rules_dir, Context.bake.with(.{ .preferred_language = z }));
+            },
+            .dangers => |w| try w.all.rules(arena, w.k, w.of, rules_dir),
+        }
+    }
+};
+
+const JobQueue = struct {
+    jobs: []Job,
+    next: std.atomic.Value(usize) = .init(0),
+    arena: std.mem.Allocator,
+    cell: *const s57.Cell,
+    rules_dir: []const u8,
+
+    /// `own` is the allocator of this thread for the jobs that it takes.
+    fn work(q: *JobQueue, own: std.mem.Allocator) void {
+        while (true) {
+            const i = q.next.fetchAdd(1, .monotonic);
+            if (i >= q.jobs.len) return;
+            q.jobs[i].run(own, q.cell, q.rules_dir);
+        }
+    }
+
+    /// A thread beside the caller. Its results stay, so its arena has no end of
+    /// its own: the memory goes back with the arena of the chart.
+    fn beside(q: *JobQueue) void {
+        var own = std.heap.ArenaAllocator.init(q.arena);
+        q.work(own.allocator());
+    }
+};
+
+/// Runs each job, on `pass_threads` threads at most, and gives the first error
+/// in the order of the jobs. The results do not depend on the count of threads.
+fn runJobs(arena: std.mem.Allocator, cell: *const s57.Cell, rules_dir: []const u8, jobs: []Job) !void {
+    var q = JobQueue{ .jobs = jobs, .arena = arena, .cell = cell, .rules_dir = rules_dir };
+    var threads: [MAX_PASS_THREADS]std.Thread = undefined;
+    var spawned: usize = 0;
+    // The comptime side prunes the spawn on a build with one thread (wasm).
+    if (!@import("builtin").single_threaded) {
+        const beside = @min(@min(pass_threads, jobs.len), threads.len + 1) -| 1;
+        while (spawned < beside) : (spawned += 1) {
+            threads[spawned] = rank.spawn(.{}, JobQueue.beside, .{&q}) catch break;
+        }
+    }
+    q.work(arena);
+    for (threads[0..spawned]) |t| t.join();
+    for (jobs) |job| if (job.failed) |e| return e;
+}
+
+/// The most threads beside the caller for the passes of one chart.
+const MAX_PASS_THREADS = 7;
+
+/// For the tests of the pass of the dangers.
+pub const danger_test = struct {
+    /// False: each danger runs the rules itself, as before dangers of one
+    /// kind shared their runs.
+    pub threadlocal var share_kinds: bool = true;
+    /// The count of runs of the last pass that this thread prepared.
+    pub threadlocal var runs: usize = 0;
+};
+
+/// The fewest runs of a part of the pass of the dangers. A part has a Lua state
+/// of its own, with the rules loaded, so a small part costs more than it saves.
+const MIN_DANGER_PART = 64;
 
 // The C of the embedded Lua (lua_shim.c) calls these. They are hidden, so a
 // shared library exports only the API of include/tile57.h (tile57#94).
 comptime {
     for ([_][]const u8{
         "tgp_count",
+        "tgp_part",
         "tgp_code",
         "tgp_primitive",
         "tgp_simple",

@@ -1515,3 +1515,171 @@ test "a tide table, a tidal stream table, and an incineration area have their sy
         try expectStreams(c[0], 3, head ++ ";LineInstruction:" ++ c[5], head ++ ";Dash:0,3.6;LineStyle:_simple_,5.4,0.32," ++ c[6] ++ ";LineInstruction:_simple_");
     }
 }
+
+/// The outcomes of the dangers of a chart of twelve rocks that differ in one
+/// thing each, and with `twin` one more that is equal to the second, the one
+/// with the other sounding. `runs` gets the count of runs of the rules.
+fn rocksOutcomes(a: std.mem.Allocator, twin: bool, share: bool, runs: *usize) ![]const s57.danger.Entry {
+    var b = try write.Builder.init(a, .{ .dsnm = "TEST08.000", .isdt = "20261226", .params = .{ .cscl = 12000 } });
+    // Water from 2 m in the west and from 10 m in the east.
+    for ([_]struct { f64, []const u8, []const u8 }{ .{ -76.50, "2", "5" }, .{ -76.46, "10", "20" } }) |w| {
+        _ = try b.area(try b.objectCode("DEPARE"), &.{&.{
+            .{ .lon = w[0], .lat = 38.90 }, .{ .lon = w[0] + 0.04, .lat = 38.90 }, .{ .lon = w[0] + 0.04, .lat = 38.92 },
+            .{ .lon = w[0], .lat = 38.92 }, .{ .lon = w[0], .lat = 38.90 },
+        }}, &.{ .{ .code = try b.attributeCode("DRVAL1"), .value = w[1] }, .{ .code = try b.attributeCode("DRVAL2"), .value = w[2] } });
+    }
+    const Change = struct { attr: []const u8 = "", value: []const u8 = "", east: bool = false, quapos: u8 = 0 };
+    const changes = [_]Change{
+        .{}, // the rock that the others differ from
+        .{ .attr = "VALSOU", .value = "2.5" }, // sounding
+        .{ .east = true }, // water around it
+        .{ .attr = "WATLEV", .value = "5" }, // water level
+        .{ .attr = "EXPSOU", .value = "2" }, // exposition
+        .{ .attr = "TECSOU", .value = "1" }, // technique
+        .{ .attr = "QUASOU", .value = "6" }, // quality of the sounding
+        .{ .quapos = 4 }, // quality of the position
+        .{ .attr = "STATUS", .value = "18" }, // status
+        .{ .attr = "SCAMIN", .value = "44999" }, // scale minimum
+        .{ .attr = "OBJNAM", .value = "Old Rock" }, // name
+        .{ .attr = "SORDAT", .value = "20200101" }, // a date
+    };
+    const rock = try b.objectCode("UWTROC");
+    for (changes, 0..) |c, i| {
+        var attrs = std.ArrayList(s57.Attr).empty;
+        for ([_][2][]const u8{ .{ "VALSOU", "1.5" }, .{ "WATLEV", "3" }, .{ "SCAMIN", "21999" } }) |base| {
+            const v = if (std.mem.eql(u8, base[0], c.attr)) c.value else base[1];
+            try attrs.append(a, .{ .code = try b.attributeCode(base[0]), .value = v });
+        }
+        const known = for ([_][]const u8{ "VALSOU", "WATLEV", "SCAMIN", "" }) |n| {
+            if (std.mem.eql(u8, n, c.attr)) break true;
+        } else false;
+        if (!known) try attrs.append(a, .{ .code = try b.attributeCode(c.attr), .value = c.value });
+        const lon = (if (c.east) @as(f64, -76.455) else -76.495) + 0.002 * @as(f64, @floatFromInt(i));
+        _ = try b.point(rock, .{ .lon = lon, .lat = 38.91 }, attrs.items);
+        if (c.quapos != 0) b.vectors.items[b.vectors.items.len - 1].quapos = c.quapos;
+    }
+    if (twin) _ = try b.point(rock, .{ .lon = -76.47, .lat = 38.915 }, &.{
+        .{ .code = try b.attributeCode("VALSOU"), .value = "2.5" },
+        .{ .code = try b.attributeCode("WATLEV"), .value = "3" },
+        .{ .code = try b.attributeCode("SCAMIN"), .value = "21999" },
+    });
+    const cell = try s57.parseCell(a, try b.write(a, null));
+    portray.danger_test.share_kinds = share;
+    defer portray.danger_test.share_kinds = true;
+    const out = (try portray.portrayCellVariants(a, &cell, "")).dangers.?;
+    runs.* = portray.danger_test.runs;
+    return out[cell.features.len - changes.len - @intFromBool(twin) ..];
+}
+
+fn expectSameOutcomes(want: []const s57.danger.Entry, got: []const s57.danger.Entry) !void {
+    try std.testing.expectEqual(want.len, got.len);
+    for (want, got, 0..) |w, g, i| {
+        errdefer std.debug.print("rock {d}\n", .{i});
+        try std.testing.expectEqual(std.meta.activeTag(w), std.meta.activeTag(g));
+        if (w != .choice) continue;
+        try std.testing.expectEqual(w.choice.depth, g.choice.depth);
+        try std.testing.expectEqual(w.choice.water, g.choice.water);
+        try std.testing.expectEqual(w.choice.sounding, g.choice.sounding);
+        for ([_][2][]const ?[]const u8{ .{ &w.choice.shoal, &g.choice.shoal }, .{ &w.choice.deep, &g.choice.deep } }) |pair| {
+            for (pair[0], pair[1]) |ws, gs| {
+                try std.testing.expectEqual(ws == null, gs == null);
+                if (ws) |text| try std.testing.expectEqualStrings(text, gs.?);
+            }
+        }
+    }
+}
+
+test "dangers of one kind ask the rules one time, and a danger that differs in one thing asks for itself" {
+    portray.setQuiet(true);
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var each: usize = 0;
+    var shared: usize = 0;
+    var each_twin: usize = 0;
+    var shared_twin: usize = 0;
+    const want = try rocksOutcomes(a, false, false, &each);
+    const got = try rocksOutcomes(a, false, true, &shared);
+    const want_twin = try rocksOutcomes(a, true, false, &each_twin);
+    const got_twin = try rocksOutcomes(a, true, true, &shared_twin);
+    // The rules give a choice for these rocks, or the test proves nothing.
+    try std.testing.expect(want[0] == .choice);
+    try std.testing.expect(each > 0);
+    // Twelve rocks that differ: none shares a run, and each has its own answers.
+    try std.testing.expectEqual(each, shared);
+    try expectSameOutcomes(want, got);
+    // The twin costs no run, and has the answers of a run of its own.
+    try std.testing.expect(each_twin > each);
+    try std.testing.expectEqual(shared, shared_twin);
+    try expectSameOutcomes(want_twin, got_twin);
+    try expectSameOutcomes(want_twin[1..2], got_twin[got_twin.len - 1 ..]);
+    // The answers of the twin are not those of the first rock, so a twin with
+    // the runs of a wrong rock fails above.
+    const first = want_twin[0].choice.shoal[0] orelse want_twin[0].choice.shoal[1].?;
+    const second = want_twin[1].choice.shoal[0] orelse want_twin[1].choice.shoal[1].?;
+    try std.testing.expect(!std.mem.eql(u8, first, second));
+}
+
+/// The outcomes of a rock, a wreck, and an obstruction with the same water
+/// level, each `each` times. The rock and the obstruction have the same
+/// sounding too. `runs` gets the count of
+/// runs of the rules.
+fn kindsOutcomes(a: std.mem.Allocator, each: usize, share: bool, runs: *usize) ![]const s57.danger.Entry {
+    var b = try write.Builder.init(a, .{ .dsnm = "TEST09.000", .isdt = "20261226", .params = .{ .cscl = 12000 } });
+    _ = try b.area(try b.objectCode("DEPARE"), &.{&.{
+        .{ .lon = -76.50, .lat = 38.90 }, .{ .lon = -76.46, .lat = 38.90 }, .{ .lon = -76.46, .lat = 38.92 },
+        .{ .lon = -76.50, .lat = 38.92 }, .{ .lon = -76.50, .lat = 38.90 },
+    }}, &.{ .{ .code = try b.attributeCode("DRVAL1"), .value = "2" }, .{ .code = try b.attributeCode("DRVAL2"), .value = "5" } });
+    const depth = [_]s57.Attr{
+        .{ .code = try b.attributeCode("VALSOU"), .value = "1.5" },
+        .{ .code = try b.attributeCode("WATLEV"), .value = "3" },
+    };
+    // A dangerous wreck with no sounding: it draws in its own way. With the
+    // sounding of the rock it would draw as the rock does.
+    const wreck = [_]s57.Attr{
+        .{ .code = try b.attributeCode("CATWRK"), .value = "2" },
+        .{ .code = try b.attributeCode("WATLEV"), .value = "3" },
+    };
+    var n: usize = 0;
+    for (0..each) |_| {
+        for ([_]struct { []const u8, []const s57.Attr }{ .{ "UWTROC", &depth }, .{ "WRECKS", &wreck }, .{ "OBSTRN", &depth } }) |kind| {
+            const lon = -76.495 + 0.002 * @as(f64, @floatFromInt(n));
+            _ = try b.point(try b.objectCode(kind[0]), .{ .lon = lon, .lat = 38.91 }, kind[1]);
+            n += 1;
+        }
+    }
+    const cell = try s57.parseCell(a, try b.write(a, null));
+    portray.danger_test.share_kinds = share;
+    defer portray.danger_test.share_kinds = true;
+    const out = (try portray.portrayCellVariants(a, &cell, "")).dangers.?;
+    runs.* = portray.danger_test.runs;
+    return out[cell.features.len - n ..];
+}
+
+test "a rock, a wreck, and an obstruction are three kinds, and two of each kind ask the rules one time" {
+    portray.setQuiet(true);
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var one: usize = 0;
+    var two: usize = 0;
+    var two_each: usize = 0;
+    _ = try kindsOutcomes(a, 1, true, &one);
+    const got = try kindsOutcomes(a, 2, true, &two);
+    const want = try kindsOutcomes(a, 2, false, &two_each);
+    // Each of the three has a choice, or the test proves nothing.
+    for (want[0..3]) |e| try std.testing.expect(e == .choice);
+    // The second of each kind costs no run, and no class takes the runs of
+    // another one: three kinds have the runs of three dangers.
+    try std.testing.expectEqual(one, two);
+    try std.testing.expectEqual(2 * one, two_each);
+    var alone: usize = 0;
+    _ = try kindsOutcomes(a, 1, false, &alone);
+    try std.testing.expectEqual(alone, one);
+    try expectSameOutcomes(want, got);
+    // The wreck does not look like the rock, so a wreck with the runs of a
+    // rock fails above.
+    const rock = want[0].choice.shoal[0] orelse want[0].choice.shoal[1].?;
+    const wreck = want[1].choice.shoal[0] orelse want[1].choice.shoal[1].?;
+    try std.testing.expect(!std.mem.eql(u8, rock, wreck));
+}
