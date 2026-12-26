@@ -1,0 +1,2 @@
+<!-- area: Pictures -->
+- **One line shows on a shared edge also when the two are of different display categories, or one of them is over the radar.** The border of a fort was drawn together with the line of a gridiron on top of it. The gridiron is of the Standard Display and can be off alone, and the fort is over the radar. Now the higher line hides the other one while its category is on and no radar or other image is there. In each other case the other one comes back, by the new fields `cat_over` and `radar_over` of a tile. An app with its own renderer must read both.

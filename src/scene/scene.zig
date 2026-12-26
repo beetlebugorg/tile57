@@ -702,6 +702,8 @@ pub const TileSurface = struct {
             .vg = meta.vg,
             .vg2 = meta.vg2,
             .vg_over = meta.vg_over,
+            .cat_over = meta.cat_over,
+            .radar_over = meta.radar_over,
             .zone = meta.zone,
             // The warning lines have their limit in `oscl` alone. Only a scene for
             // a host has it as a SCAMIN too (replay.metaFromProps).
@@ -1404,6 +1406,8 @@ const Meta = struct {
     zone: ?rs.ZoneRange = null, // the depth range of a data-quality zone
     vg2: i64 = 0, // the second viewing group of a symbol (0 = none)
     vg_over: i64 = 0, // the viewing group of the line that hides this part (0 = none)
+    cat_over: ?i64 = null, // the display category of that line, when it can be off alone
+    radar_over: bool = false, // that line is under the radar, and this one over it
     figure: bool = false, // a line that is a light figure (rs.FeatureMeta.figure)
 };
 
@@ -1709,6 +1713,8 @@ fn appendMeta(a: Allocator, props: *std.ArrayList(mvt.Prop), m: Meta) !void {
     };
     if (m.vg2 != 0) try props.append(a, .{ .key = "vg2", .value = .{ .int = m.vg2 } });
     if (m.vg_over != 0) try props.append(a, .{ .key = "vg_over", .value = .{ .int = m.vg_over } });
+    if (m.cat_over) |c| try props.append(a, .{ .key = "cat_over", .value = .{ .int = c } });
+    if (m.radar_over) try props.append(a, .{ .key = "radar_over", .value = .{ .int = 1 } });
     // A side with no limit has no property.
     if (m.zone) |r| {
         if (std.math.isFinite(r.lo)) try props.append(a, .{ .key = "zone_lo", .value = .{ .double = r.lo } });
@@ -3283,7 +3289,9 @@ fn processFeatureParsed(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize,
             try emitCutLine(la, cut.kept, ln, solid, lmeta, valdco, z, x, y, tb, box, opts, surf);
             for (cut.under) |u| {
                 var umeta = lmeta;
-                umeta.vg_over = u.vg;
+                umeta.vg_over = u.over.vg;
+                umeta.cat_over = u.over.category;
+                umeta.radar_over = u.over.radar;
                 try emitCutLine(la, u.parts, ln, solid, umeta, valdco, z, x, y, tb, box, opts, surf);
             }
             continue;
