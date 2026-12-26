@@ -133,3 +133,35 @@ test "the rules of a chart run by four threads give the bytes of one thread" {
     try std.testing.expectEqual(one.len, four.len);
     try std.testing.expect(std.mem.eql(u8, one, four));
 }
+
+test "a chart that takes the spare workers of a bake gives the same bytes, and gives them back" {
+    tile57.portray.setQuiet(true);
+    const cell = "bindings/go/testdata/US5MD1MC.000";
+    const one = (try tile57.bake.chartBytes(cell, null)) orelse return error.NoArchive;
+    defer tile57.freeBytes(one);
+    // Three workers of the bake have no chart any more.
+    var pool = std.atomic.Value(usize).init(3);
+    tile57.scene.bake_enc.spare = &pool;
+    defer tile57.scene.bake_enc.spare = null;
+    const helped = (try tile57.bake.chartBytes(cell, null)) orelse return error.NoArchive;
+    defer tile57.freeBytes(helped);
+    try std.testing.expectEqual(one.len, helped.len);
+    try std.testing.expect(std.mem.eql(u8, one, helped));
+    try std.testing.expectEqual(3, pool.load(.monotonic));
+    try std.testing.expectEqual(1, portray.pass_threads);
+}
+
+test "a taker of spare workers gets no more than there are, and no more than it asks for" {
+    const bake_enc = tile57.scene.bake_enc;
+    try std.testing.expectEqual(0, bake_enc.takeSpare(4)); // no bake with workers
+    var pool = std.atomic.Value(usize).init(3);
+    bake_enc.spare = &pool;
+    defer bake_enc.spare = null;
+    try std.testing.expectEqual(2, bake_enc.takeSpare(2));
+    try std.testing.expectEqual(0, bake_enc.takeSpare(0));
+    try std.testing.expectEqual(1, bake_enc.takeSpare(4));
+    try std.testing.expectEqual(0, bake_enc.takeSpare(4));
+    bake_enc.giveSpare(3);
+    bake_enc.giveSpare(0);
+    try std.testing.expectEqual(3, pool.load(.monotonic));
+}

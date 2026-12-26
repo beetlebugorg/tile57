@@ -627,6 +627,29 @@ pub const MAX_TILE_THREADS: usize = 15;
 /// than W charts, each chart gets the workers that would have no chart.
 pub threadlocal var tile_threads: usize = 1;
 
+/// The workers of a bake that have no chart any more, or null with no such bake.
+/// A worker sets it for its thread, and adds its own threads when it ends. A
+/// chart that is still in work takes some for one batch of tiles, or for the
+/// passes of its rules, and gives them back. So the count of threads that work
+/// stays that of the workers.
+pub threadlocal var spare: ?*std.atomic.Value(usize) = null;
+
+/// Takes `most` spare workers at most, and gives the count. `giveSpare` gives
+/// them back.
+pub fn takeSpare(most: usize) usize {
+    const pool = spare orelse return 0;
+    var have = pool.load(.monotonic);
+    while (have > 0 and most > 0) {
+        const n = @min(have, most);
+        have = pool.cmpxchgWeak(have, have - n, .monotonic, .monotonic) orelse return n;
+    }
+    return 0;
+}
+
+pub fn giveSpare(n: usize) void {
+    if (n > 0) _ = spare.?.fetchAdd(n, .monotonic);
+}
+
 const ParCtx = struct {
     next: std.atomic.Value(usize),
     n: usize,
@@ -894,15 +917,20 @@ const TileGenCtx = struct {
         made: []anyerror!?[]u8,
     };
 
+    /// A thread beside the caller, for one batch.
     fn parWork(p: *Par) void {
         var scratch = std.heap.ArenaAllocator.init(p.c.gpa);
         defer scratch.deinit();
         var lines = std.heap.ArenaAllocator.init(p.c.gpa);
         defer lines.deinit();
+        parTake(p, &lines, &scratch);
+    }
+
+    fn parTake(p: *Par, lines: *std.heap.ArenaAllocator, scratch: *std.heap.ArenaAllocator) void {
         while (true) {
             const i = p.next.fetchAdd(1, .monotonic);
             if (i >= p.hi) return;
-            p.made[i - p.lo] = p.c.make(&lines, i, scratch.allocator());
+            p.made[i - p.lo] = p.c.make(lines, i, scratch.allocator());
             _ = scratch.reset(.retain_capacity);
         }
     }
@@ -911,7 +939,7 @@ const TileGenCtx = struct {
     /// many threads make the tiles of a batch side by side, and this thread writes
     /// them in the order of their index.
     fn run(c: *TileGenCtx, n: usize, threads: usize) void {
-        if (@import("builtin").single_threaded or threads <= 1 or n < 2) {
+        if (@import("builtin").single_threaded or (threads <= 1 and spare == null) or n < 2) {
             var scratch = std.heap.ArenaAllocator.init(c.gpa);
             defer scratch.deinit();
             for (0..n) |i| {
@@ -926,6 +954,9 @@ const TileGenCtx = struct {
             return;
         };
         defer c.gpa.free(made);
+        // This thread keeps its memory from batch to batch, as with one thread.
+        var scratch = std.heap.ArenaAllocator.init(c.gpa);
+        defer scratch.deinit();
         var lo: usize = 0;
         while (lo < n) : (lo += BATCH) {
             c.failed catch return;
@@ -934,10 +965,14 @@ const TileGenCtx = struct {
             var p = Par{ .c = c, .next = .init(lo), .lo = lo, .hi = hi, .made = made };
             var pool: [MAX_TILE_THREADS]std.Thread = undefined;
             var spawned: usize = 0;
-            const want = @min(threads, hi - lo, MAX_TILE_THREADS + 1);
+            // The workers that have no chart any more help with this batch.
+            const own = @min(@max(threads, 1), hi - lo, MAX_TILE_THREADS + 1);
+            const lent = takeSpare(@min(hi - lo, MAX_TILE_THREADS + 1) - own);
+            const want = own + lent;
             while (spawned + 1 < want) : (spawned += 1) pool[spawned] = rank.spawn(.{}, parWork, .{&p}) catch break;
-            parWork(&p); // this thread makes tiles too
+            parTake(&p, &c.lines, &scratch); // this thread makes tiles too
             for (pool[0..spawned]) |t| t.join();
+            giveSpare(lent);
             for (lo..hi) |i| c.put(i, made[i - lo]);
         }
     }
