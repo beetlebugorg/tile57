@@ -25,6 +25,7 @@ const mlt = @import("tiles").mlt;
 const gzip = @import("tiles").gzip;
 const tile = @import("tiles").tile;
 const band = @import("tiles").band;
+pub const bandReach = band.reach;
 const filemap = @import("tiles").filemap;
 const geometry = @import("geometry");
 const coverage = @import("coverage");
@@ -279,14 +280,21 @@ fn tileWidthE7(z: u8) i64 {
 // The (z,tx,ty) box expanded by the render BUFFER, in integer lon/lat — the region a verbatim
 // passthrough must fully own (tile AND its buffer) before it fires.
 fn tileClassifyBox(z: u8, tx: u32, ty: u32) geometry.plane.Box {
+    const t = tileBox(z, tx, ty);
+    const bufx = @divTrunc((t.max_x - t.min_x) * @as(i64, tile.BUFFER), @as(i64, tile.EXTENT));
+    const bufy = @divTrunc((t.max_y - t.min_y) * @as(i64, tile.BUFFER), @as(i64, tile.EXTENT));
+    return .{ .min_x = t.min_x - bufx, .min_y = t.min_y - bufy, .max_x = t.max_x + bufx, .max_y = t.max_y + bufy };
+}
+
+/// The (z,tx,ty) box alone, in integer lon/lat.
+fn tileBox(z: u8, tx: u32, ty: u32) geometry.plane.Box {
     const tb = tile.tileBoundsLonLat(z, tx, ty); // [min_lon, min_lat, max_lon, max_lat]
-    const lon0: i64 = @intFromFloat(@round(tb[0] * 1e7));
-    const lat0: i64 = @intFromFloat(@round(tb[1] * 1e7));
-    const lon1: i64 = @intFromFloat(@round(tb[2] * 1e7));
-    const lat1: i64 = @intFromFloat(@round(tb[3] * 1e7));
-    const bufx = @divTrunc((lon1 - lon0) * @as(i64, tile.BUFFER), @as(i64, tile.EXTENT));
-    const bufy = @divTrunc((lat1 - lat0) * @as(i64, tile.BUFFER), @as(i64, tile.EXTENT));
-    return .{ .min_x = lon0 - bufx, .min_y = lat0 - bufy, .max_x = lon1 + bufx, .max_y = lat1 + bufy };
+    return .{
+        .min_x = @intFromFloat(@round(tb[0] * 1e7)),
+        .min_y = @intFromFloat(@round(tb[1] * 1e7)),
+        .max_x = @intFromFloat(@round(tb[2] * 1e7)),
+        .max_y = @intFromFloat(@round(tb[3] * 1e7)),
+    };
 }
 
 // Compose one seam/overscale tile from its contributing owner slots (in face order) into decoded
@@ -407,11 +415,7 @@ fn overscaleGate(part: *const geometry.partition.Partition, map: *const geometry
     for (map.faces, map.bbox) |face, bb| {
         if (face.owned.len == 0) continue;
         const other = part.cells[face.index].cscl;
-        if (other <= 0 or other >= cscl) continue;
-        // Charts of one navigational purpose with a small difference in scale
-        // count as one scale (S-52 Ed 6.1.1 §3.1.7). The clause gives no number:
-        // here the difference is small below 2 times.
-        if (band.bandOf(other) == band.bandOf(cscl) and @as(i64, other) * 2 > cscl) continue;
+        if (!band.isFinerScale(other, cscl)) continue;
         if (bb[1] >= nw[1] or bb[3] <= se[1]) continue;
         // A display over 180 degrees goes past the end of the map, on each side.
         for ([_]f64{ -360, 0, 360 }) |turn| if (bb[0] + turn < se[0] and bb[2] + turn > nw[0]) return oscl;
@@ -513,75 +517,131 @@ const SignMove = struct { ci: u32, move: movesigns.Move };
 /// The units of the tile of `signTile`: 4 cm of ground at the equator.
 const SIGN_EXTENT = 1 << 30;
 
+/// The charts that a view shows. A strip that is thinner than a step of these places has
+/// no room for a sign.
+pub fn shownIn(a: std.mem.Allocator, part: *const geometry.partition.Partition, view: viewsigns.View, z: u8) ![]const u32 {
+    const n = 24;
+    var shown: std.AutoArrayHashMapUnmanaged(u32, void) = .empty;
+    for (0..n) |i| for (0..n) |j| {
+        const p = view.at((@as(f64, @floatFromInt(i)) + 0.5) / n, (@as(f64, @floatFromInt(j)) + 0.5) / n);
+        if (part.shownAt(z, p[0], p[1])) |ci| try shown.put(a, @intCast(ci), {});
+    };
+    return shown.keys();
+}
+
+/// Who shows which ground, for charts that a live view draws, at each zoom: `loaded` is in
+/// the order in which they take it. The caller frees the partition, and `a` holds its cells.
+pub fn partitionInOrder(gpa: std.mem.Allocator, a: std.mem.Allocator, loaded: []const LoadedCov) !geometry.partition.Partition {
+    const cells = try toPlaneCells(a, loaded);
+    for (cells, 0..) |*c, i| {
+        c.cscl = @intCast(i);
+        c.band_floor = 0;
+        c.reach = std.math.maxInt(u8);
+    }
+    const part = try geometry.partition.build(gpa, cells);
+    // The place of a sign goes by the scale.
+    for (cells, loaded) |*c, l| c.cscl = l.cscl;
+    return part;
+}
+
+/// The ground that chart `ci` shows, for viewsigns.find.
+pub const Ground = struct {
+    part: *const geometry.partition.Partition,
+    z: u8,
+    ci: usize,
+
+    pub fn shows(g: Ground, x: i64, y: i64) bool {
+        return g.part.shownAt(g.z, @intCast(viewsigns.inWorld(x)), y) == g.ci;
+    }
+};
+
 /// Signs for one tile of a view: the features at places in it.
 pub const TileSigns = struct { x: u32, y: u32, layers: []const mvt.DecodedLayer };
 
-/// The signs in the tiles of one chart, for a view at zoom `z`.
-pub const SignSource = struct {
-    a: std.mem.Allocator,
+/// The signs in the tiles of one archive, for a view at zoom `z`.
+pub const SignSource = SignsFrom(ArchiveTiles);
+
+const ArchiveTiles = struct {
     reader: *pmtiles.Reader,
-    cscl: i32,
-    z: u8,
-    far: bool,
-    seen: std.AutoHashMapUnmanaged([2]u32, []const mvt.DecodedLayer) = .empty,
 
-    fn tileOf(s: *SignSource, m: movesigns.Move) ![]const mvt.DecodedLayer {
-        const at = m.source(s.z);
-        const got = try s.seen.getOrPut(s.a, at);
-        if (!got.found_existing) got.value_ptr.* = (ownerTile(s.a, s.reader, s.cscl, s.z, at[0], at[1], true, s.far) catch |e| no: {
-            if (e != error.OutOfMemory) break :no null;
-            _ = s.seen.remove(at);
-            return error.OutOfMemory;
+    fn tileOf(t: ArchiveTiles, a: std.mem.Allocator, cscl: i32, z: u8, at: [2]u32, _: u32, far: bool) ![]const mvt.DecodedLayer {
+        // A tile that does not read has no signs.
+        return (ownerTile(a, t.reader, cscl, z, at[0], at[1], true, far) catch |e| switch (e) {
+            error.OutOfMemory => return error.OutOfMemory,
+            else => null,
         }) orelse &.{};
-        return got.value_ptr.*;
-    }
-
-    /// The signs and the texts of `object` at `from`, for viewsigns.find.
-    pub fn marks(s: *SignSource, a: std.mem.Allocator, object: u32, from: [2]f64) ![]const viewsigns.Mark {
-        const m = movesigns.Move{ .object = object, .from = from, .to = from, .part = &.{}, .at = .init(0, 0) };
-        var out = std.ArrayList(viewsigns.Mark).empty;
-        for (try s.tileOf(m)) |layer| {
-            if (std.mem.eql(u8, mvt.baseName(layer.name), "light_figures")) continue;
-            for (layer.features) |feat| {
-                if (!m.has(feat, s.z, m.source(s.z), signSlack(s.cscl, s.z))) continue;
-                const name = mvt.valueOf(feat.properties, "symbol_name");
-                const turns = mvt.valueOf(feat.properties, "rot_north");
-                try out.append(a, .{
-                    .offset = if (name) |n| coverage.sign_fit.middleOf(if (n == .string) n.string else "", if (mvt.valueOf(feat.properties, "rotation_deg")) |r| movesigns.Move.number(r) else 0) else .{ 0, 0 },
-                    .turns = if (turns) |t| movesigns.Move.number(t) != 0 else false,
-                });
-            }
-        }
-        return out.items;
-    }
-
-    /// The features of `moves` for the tiles of their new places.
-    pub fn tiles(s: *SignSource, a: std.mem.Allocator, moves: []const movesigns.Move) ![]const TileSigns {
-        var out = std.ArrayList(TileSigns).empty;
-        for (moves) |m| {
-            const to = m.target(s.z);
-            const tb = tile.tileBoundsLonLat(s.z, to[0], to[1]);
-            var layers = std.ArrayList(mvt.DecodedLayer).empty;
-            for (try s.tileOf(m)) |layer| {
-                if (std.mem.eql(u8, mvt.baseName(layer.name), "light_figures")) continue;
-                var feats = std.ArrayList(mvt.DecodedFeature).empty;
-                for (layer.features) |feat| {
-                    if (!m.has(feat, s.z, m.source(s.z), signSlack(s.cscl, s.z))) continue;
-                    const f = try m.moved(a, feat, s.z, @max(@abs(tb[1]), @abs(tb[3])));
-                    const parts = try a.alloc([]mvt.Point, f.parts.len);
-                    for (f.parts, parts) |p, *q| q.* = try a.dupe(mvt.Point, p);
-                    try feats.append(a, .{ .geom_type = f.geom_type, .parts = parts, .properties = try a.dupe(mvt.Prop, f.properties) });
-                }
-                if (feats.items.len == 0) continue;
-                var l = layer;
-                l.features = feats.items;
-                try layers.append(a, l);
-            }
-            if (layers.items.len > 0) try out.append(a, .{ .x = to[0], .y = to[1], .layers = layers.items });
-        }
-        return out.items;
     }
 };
+
+/// The signs of one chart, for a view at zoom `z`. `T.tileOf` gives the layers of a tile
+/// with the signs of an object. It can give those of other objects too.
+pub fn SignsFrom(comptime T: type) type {
+    return struct {
+        const Self = @This();
+        a: std.mem.Allocator,
+        from: T,
+        cscl: i32,
+        z: u8,
+        far: bool,
+        seen: std.AutoHashMapUnmanaged([3]u32, []const mvt.DecodedLayer) = .empty,
+
+        fn tileOf(s: *Self, m: movesigns.Move) ![]const mvt.DecodedLayer {
+            const at = m.source(s.z);
+            // A tile of an archive has all objects, so it is read one time.
+            const key = [3]u32{ at[0], at[1], if (T == ArchiveTiles) 0 else m.object };
+            if (s.seen.get(key)) |layers| return layers;
+            const layers = try s.from.tileOf(s.a, s.cscl, s.z, at, m.object, s.far);
+            try s.seen.put(s.a, key, layers);
+            return layers;
+        }
+
+        /// The signs and the texts of `object` at `from`, for viewsigns.find.
+        pub fn marks(s: *Self, a: std.mem.Allocator, object: u32, from: [2]f64) ![]const viewsigns.Mark {
+            const m = movesigns.Move{ .object = object, .from = from, .to = from, .part = &.{}, .at = .init(0, 0) };
+            var out = std.ArrayList(viewsigns.Mark).empty;
+            for (try s.tileOf(m)) |layer| {
+                if (std.mem.eql(u8, mvt.baseName(layer.name), "light_figures")) continue;
+                for (layer.features) |feat| {
+                    if (!m.has(feat, s.z, m.source(s.z), signSlack(s.cscl, s.z))) continue;
+                    const name = mvt.valueOf(feat.properties, "symbol_name");
+                    const turns = mvt.valueOf(feat.properties, "rot_north");
+                    try out.append(a, .{
+                        .offset = if (name) |n| coverage.sign_fit.middleOf(if (n == .string) n.string else "", if (mvt.valueOf(feat.properties, "rotation_deg")) |r| movesigns.Move.number(r) else 0) else .{ 0, 0 },
+                        .turns = if (turns) |t| movesigns.Move.number(t) != 0 else false,
+                    });
+                }
+            }
+            return out.items;
+        }
+
+        /// The features of `moves` for the tiles of their new places.
+        pub fn tiles(s: *Self, a: std.mem.Allocator, moves: []const movesigns.Move) ![]const TileSigns {
+            var out = std.ArrayList(TileSigns).empty;
+            for (moves) |m| {
+                const to = m.target(s.z);
+                const tb = tile.tileBoundsLonLat(s.z, to[0], to[1]);
+                var layers = std.ArrayList(mvt.DecodedLayer).empty;
+                for (try s.tileOf(m)) |layer| {
+                    if (std.mem.eql(u8, mvt.baseName(layer.name), "light_figures")) continue;
+                    var feats = std.ArrayList(mvt.DecodedFeature).empty;
+                    for (layer.features) |feat| {
+                        if (!m.has(feat, s.z, m.source(s.z), signSlack(s.cscl, s.z))) continue;
+                        const f = try m.moved(a, feat, s.z, @max(@abs(tb[1]), @abs(tb[3])));
+                        const parts = try a.alloc([]mvt.Point, f.parts.len);
+                        for (f.parts, parts) |p, *q| q.* = try a.dupe(mvt.Point, p);
+                        try feats.append(a, .{ .geom_type = f.geom_type, .parts = parts, .properties = try a.dupe(mvt.Prop, f.properties) });
+                    }
+                    if (feats.items.len == 0) continue;
+                    var l = layer;
+                    l.features = feats.items;
+                    try layers.append(a, l);
+                }
+                if (layers.items.len > 0) try out.append(a, .{ .x = to[0], .y = to[1], .layers = layers.items });
+            }
+            return out.items;
+        }
+    };
+}
 
 /// The signs that the charts of `contribs` have in this tile and not in the tiles
 /// of their archives.
@@ -814,6 +874,12 @@ fn composeContent(a: std.mem.Allocator, part: *const geometry.partition.Partitio
     var verbatim: ?usize = null; // cell index of the unique tile+buffer-owning cell
     const no_fill = std.c.getenv("TILE57_NO_FILL") != null; // measurement valve
     const cb0 = tileClassifyBox(z, tx, ty);
+    // The ground of the charts that reach only into the buffer, and have no tile here. Their
+    // own tile beside this one draws it, so no wider chart may take it.
+    var beside = std.ArrayList([]const geometry.plane.Pt).empty;
+    // An edge on the border, with the rounding of its place, is not ground in the tile.
+    var inner = tileBox(z, tx, ty);
+    inner = .{ .min_x = inner.min_x + 1, .min_y = inner.min_y + 1, .max_x = inner.max_x - 1, .max_y = inner.max_y - 1 };
     for (map.faces, 0..) |face, fslot| {
         if (face.owned.len == 0) continue;
         const ci = face.index;
@@ -829,7 +895,10 @@ fn composeContent(a: std.mem.Allocator, part: *const geometry.partition.Partitio
         if (dbg) note("cmp z{d}/{d}/{d} tier{d} ci{d} cscl{d} clippedRings={d} hasTile={}\n", .{ z, tx, ty, map.tier, ci, cscl, clipped.len, ownerHasTile(readers[ci], cscl, z, tx, ty) catch false });
         if (clipped.len == 0) continue; // owns none of this tile
         owned = true;
-        if (!(try ownerHasTile(readers[ci], cscl, z, tx, ty))) continue;
+        if (!(try ownerHasTile(readers[ci], cscl, z, tx, ty))) {
+            if ((try faceInBox(ta, face.owned, inner)).len == 0) try beside.appendSlice(ta, clipped);
+            continue;
+        }
         var grid = try geometry.plane.EdgeGrid.init(ta, clipped, tileWidthE7(z));
         defer grid.deinit();
         if (grid.classify(cb0) == .empty) { // owns the whole tile (buffer included)
@@ -946,9 +1015,9 @@ fn composeContent(a: std.mem.Allocator, part: *const geometry.partition.Partitio
         // union — ONE diff sweep takes them all out of the residual, where a
         // per-contributor chain re-swept the whole residual hundreds of times
         // on a fat coarse tile.
-        if (contribs.items.len != 0) {
+        if (contribs.items.len != 0 or beside.items.len != 0) {
             const wa = arenas[cur_a].allocator();
-            var nrings: usize = 0;
+            var nrings: usize = beside.items.len;
             for (contribs.items) |c| nrings += c.region.len;
             const all = wa.alloc([]const geometry.plane.Pt, nrings) catch break :fill;
             var ri: usize = 0;
@@ -956,6 +1025,7 @@ fn composeContent(a: std.mem.Allocator, part: *const geometry.partition.Partitio
                 all[ri] = ring;
                 ri += 1;
             };
+            @memcpy(all[ri..], beside.items);
             residual = geometry.boolean.compute(wa, residual, all, .diff) catch break :fill;
             if (residual.len == 0) break :fill; // governing band covers the whole tile
         }
@@ -972,9 +1042,12 @@ fn composeContent(a: std.mem.Allocator, part: *const geometry.partition.Partitio
                 const ci = face.index;
                 const bb = faceTileBBox(part.maps[ci_map].bbox[fslot], scale);
                 if (!inCover(bb, scale, tx, ty)) continue;
-                if (!(try ownerHasTileDeep(readers[ci], part.cells[ci].cscl, z, tx, ty, true))) continue;
                 const clipped = faceInBox(wa, face.owned, cb) catch continue;
                 if (clipped.len == 0) continue;
+                if (!(try ownerHasTileDeep(readers[ci], part.cells[ci].cscl, z, tx, ty, true))) {
+                    if ((try faceInBox(wa, face.owned, inner)).len == 0) try band_rings.appendSlice(wa, clipped);
+                    continue;
+                }
                 const region = geometry.boolean.compute(wa, clipped, residual, .intersect) catch continue;
                 if (region.len == 0) continue;
                 band_rings.appendSlice(wa, region) catch break;
@@ -1152,26 +1225,10 @@ pub const ComposeSource = struct {
         if (live and self.last_signs == null) self.last_signs = .{ .gpa = self.gpa };
         const last: ?*viewsigns.Last = if (live) &self.last_signs.? else null;
         defer if (last) |l| l.end();
-        // The charts that the view shows. A strip that is thinner than a step of these
-        // places has no room for a sign.
-        const n = 24;
-        var shown: std.AutoArrayHashMapUnmanaged(u32, void) = .empty;
-        for (0..n) |i| for (0..n) |j| {
-            const p = view.at((@as(f64, @floatFromInt(i)) + 0.5) / n, (@as(f64, @floatFromInt(j)) + 0.5) / n);
-            if (self.part.shownAt(z, p[0], p[1])) |ci| try shown.put(a, @intCast(ci), {});
-        };
-        const Ground = struct {
-            part: *const geometry.partition.Partition,
-            z: u8,
-            ci: usize,
-            pub fn shows(g: @This(), x: i64, y: i64) bool {
-                return g.part.shownAt(g.z, @intCast(viewsigns.inWorld(x)), y) == g.ci;
-            }
-        };
         var out = std.ArrayList(TileSigns).empty;
         var taken = viewsigns.Taken.empty;
-        for (shown.keys()) |ci| {
-            var source = SignSource{ .a = a, .reader = self.readers[ci], .cscl = self.part.cells[ci].cscl, .z = z, .far = far };
+        for (try shownIn(a, &self.part, view, z)) |ci| {
+            var source = SignSource{ .a = a, .from = .{ .reader = self.readers[ci] }, .cscl = self.part.cells[ci].cscl, .z = z, .far = far };
             const moves = try viewsigns.find(a, view, try signs.areasOf(ci), try signs.of(ci, z), Ground{ .part = &self.part, .z = z, .ci = ci }, &source, last, ci, &taken);
             try out.appendSlice(a, try source.tiles(a, moves));
         }
@@ -1801,7 +1858,7 @@ fn finishOpen(
     for (cells, readers) |*c, rp| c.reach = if (src.kind == .raster)
         raster.reach(rp)
     else
-        @max(bandReach(c.cscl), rp.header.max_zoom);
+        @max(band.reach(c.cscl), rp.header.max_zoom);
 
     const ids = try a.alloc(geometry.partition.CellId, shims.len);
     for (ids, shims) |*id, sh| id.* = .{ .name = sh.name, .date = sh.date };
@@ -1901,14 +1958,6 @@ fn ownerTile(a: std.mem.Allocator, r: *pmtiles.Reader, cscl: i32, z: u8, tx: u32
     const layers = try decodeTile(a, tt, anc, far);
     scaleUpTile(layers, shift, tx, ty);
     return layers;
-}
-
-// The deepest zoom a cell's band ladder can serve — its native window max, or the fill-up
-// overscale window just past it (`ownerTile`'s window, which FILLUP_CEIL can pull BELOW the
-// native max for the finest bands — hence the @max). The band terms of `plane.Cell.reach`.
-pub fn bandReach(cscl: i32) u8 {
-    const nmax = band.bandZooms(band.bandOf(cscl)).max;
-    return @max(nmax, @min(nmax + band.FILLUP_DZ, band.FILLUP_CEIL));
 }
 
 // Cheap existence mirror of `ownerTile` (directory probes only — no decompress, no decode):
@@ -2096,7 +2145,7 @@ test "composeTile carries per-feature SCAMIN through the seam clip + re-encode" 
         },
     };
     const cells = try toPlaneCells(a, &loaded);
-    for (cells) |*c| c.reach = bandReach(cscl);
+    for (cells) |*c| c.reach = band.reach(cscl);
     var part = try geometry.partition.build(gpa, cells);
     defer part.deinit();
 
@@ -2211,7 +2260,7 @@ test "a composed tile has the overscale pattern on the coarser ground near a fin
             },
         };
         const cells = try toPlaneCells(a, &loaded);
-        for (cells, loaded) |*cell, l| cell.reach = bandReach(l.cscl);
+        for (cells, loaded) |*cell, l| cell.reach = band.reach(l.cscl);
         var part = try geometry.partition.build(gpa, cells);
         defer part.deinit();
 
@@ -2332,7 +2381,7 @@ test "a light figure follows its light through a compose" {
         .{ .name = "TESTE", .date = "20240101", .cscl = cscl, .coverage = try testCovRect(a, mid, tb[1] - h, tb[2] + 2 * w, tb[3] + h), .bounds = .{ mid, tb[1] - h, tb[2] + 2 * w, tb[3] + h } },
     };
     const cells = try toPlaneCells(a, &loaded);
-    for (cells) |*c| c.reach = bandReach(cscl);
+    for (cells) |*c| c.reach = band.reach(cscl);
     var part = try geometry.partition.build(gpa, cells);
     defer part.deinit();
 

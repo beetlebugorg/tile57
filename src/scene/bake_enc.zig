@@ -177,6 +177,52 @@ fn ordersBefore(ctx: anytype, a_idx: u32, b_idx: u32) bool {
     return ordersBeforeKeys(ctx.date(a_idx), ctx.name(a_idx), ctx.date(b_idx), ctx.name(b_idx));
 }
 
+/// Use the compositor's ownership walk without building an archive or
+/// a partition. A source has all its points at every zoom. Charts above
+/// the governing band fill holes after the charts in that band. A chart far
+/// past its scale comes last, the finest one first. There a finer chart has the
+/// ground, also before its band begins, and the coarse one fills the holes.
+pub fn livePaintOrder(a: std.mem.Allocator, ctx: anytype, order: []u32, z: u8) !void {
+    const cells = try a.alloc(geometry.plane.Cell, order.len);
+    for (order, 0..) |*id, i| id.* = @intCast(i);
+    std.mem.sort(u32, order, ctx, struct {
+        fn first(c: @TypeOf(ctx), i: u32, j: u32) bool {
+            return ordersBefore(c, i, j);
+        }
+    }.first);
+    var floor: u8 = 255;
+    for (order, 0..) |id, position| {
+        const cscl = ctx.cscl(id);
+        const low = bandZooms(bandOf(cscl)).min;
+        floor = @min(floor, low);
+        cells[id] = .{
+            .cscl = if (cscl > 0) cscl else 50_000,
+            .band_floor = low,
+            .order = position,
+            .reach = @import("tiles").band.reach(cscl),
+            .cov1 = &.{},
+        };
+    }
+    // Below every band, mapForZoom selects the lowest available one.
+    const walk = try geometry.plane.tierWalk(a, cells, @max(z, floor));
+    // The archive compositor paints faces in ownership order. Clipped
+    // neighbours share partially covered pixels, so order matters.
+    for (walk.order, 0..) |id, i| order[i] = @intCast(id);
+    const in_reach = try a.alloc(bool, cells.len);
+    @memset(in_reach, false);
+    for (walk.order) |id| in_reach[id] = true;
+    var n = walk.order.len;
+    for (in_reach, 0..) |in, i| if (!in) {
+        order[n] = @intCast(i);
+        n += 1;
+    };
+    std.mem.sort(u32, order[walk.order.len..], cells, struct {
+        fn finer(cs: []const geometry.plane.Cell, i: u32, j: u32) bool {
+            return if (cs[i].cscl != cs[j].cscl) cs[i].cscl < cs[j].cscl else cs[i].order < cs[j].order;
+        }
+    }.finer);
+}
+
 /// coverClipForCell's per-tile verdict — the cheap FULL/EMPTY/SEAM classifier
 /// (spec §2.2) in front of the Martinez boolean:
 ///   .none  — no finer/earlier coverage touches this tile: emit unclipped (the
@@ -221,6 +267,15 @@ fn ringsTouchRect(rings: []const []const s57.LonLat, w: f64, so: f64, e: f64, n:
     return false;
 }
 
+/// True when a coverage has ground in the lon/lat rect [w, s, e, n].
+pub fn coverageInRect(coverage: []const []const []const s57.LonLat, r: [4]f64) bool {
+    for (coverage) |rings| {
+        if (ringsTouchRect(rings, r[0], r[1], r[2], r[3])) return true;
+        if (s57.pointInRings(rings, (r[0] + r[2]) * 0.5, (r[1] + r[3]) * 0.5)) return true;
+    }
+    return false;
+}
+
 /// The finer-scale coverage to subtract from cell `cscl_self`'s fills in tile
 /// (z,x,y): the union of every strictly-finer cell's M_COVR (CATCOV=1), projected
 /// into the tile's i32 space and box-clipped, as a clean ring set. This is the
@@ -231,13 +286,38 @@ fn ringsTouchRect(rings: []const []const s57.LonLat, w: f64, so: f64, e: f64, n:
 /// covers this tile (the cell is finest here → draw everything). Allocated in `a`
 /// (the per-tile scratch), so it lives exactly as long as the tile.
 pub fn coverClipForCell(a: std.mem.Allocator, ctx: anytype, idxs: []const u32, reach_only: ?[]const bool, self_idx: u32, z: u8, x: u32, y: u32, box: tile.Box) !CoverClip {
+    return clipForCell(a, ctx, idxs, reach_only, self_idx, z, x, y, box);
+}
+
+/// The prefix of livePaintOrder contains only cells above the one being
+/// drawn. Apply that same filter in both the quick and the exact test.
+pub fn coverClipAbove(a: std.mem.Allocator, ctx: anytype, above: []const u32, reach_only: []const bool, z: u8, x: u32, y: u32, box: tile.Box) !CoverClip {
+    return clipForCell(a, ctx, above, reach_only, null, z, x, y, box);
+}
+
+fn coversCell(ctx: anytype, idx: u32, self: ?u32) bool {
     // No-M_COVR / unknown-scale cells (cscl <= 0) follow the asymmetric rule
     // (spec §2.1/Q1): they render their own content but ARE clipped by finer
     // real coverage — at bandOf's default scale, the same one their band floor
     // uses — while never clipping others (the `cscl <= 0` skip below: a derived
     // bbox must not cut coarser cells across its empty corners).
+    // In paint order the coverage is the real M_COVR, so there each chart clips.
+    const self_idx = self orelse return true;
+    const cscl = ctx.cscl(idx);
+    if (cscl <= 0) return false;
+    if (idx == self_idx) return false;
     const raw_self = ctx.cscl(self_idx);
     const cscl_self: i32 = if (raw_self > 0) raw_self else 50_000;
+    // Strictly finer coverage always clips. EQUAL-scale neighbours clip by a
+    // deterministic total order — NEWER compilation first (DSID issue date,
+    // refreshed by each applied update), cell name as the final tie — so two
+    // adjacent same-band cells that both chart a seam object emit exactly one
+    // copy AND the newer survey wins the double-owned strip (spec §2.1/Q4:
+    // F(cell c) = union of M_COVR of all cells ordered strictly before c).
+    return cscl < cscl_self or (cscl == cscl_self and ordersBefore(ctx, idx, self_idx));
+}
+
+fn clipForCell(a: std.mem.Allocator, ctx: anytype, idxs: []const u32, reach_only: ?[]const bool, self_idx: ?u32, z: u8, x: u32, y: u32, box: tile.Box) !CoverClip {
     // Cheap FULL/EMPTY/SEAM classification in lon/lat BEFORE any projection or
     // boolean: most tiles are either fully inside one covering cell (drop the
     // whole cell) or touched by no covering edge (emit unclipped) — a rider
@@ -257,10 +337,7 @@ pub fn coverClipForCell(a: std.mem.Allocator, ctx: anytype, idxs: []const u32, r
     var any_seam = false;
     for (idxs, 0..) |idx, j| {
         if (reach_only) |ro| if (ro[j]) continue;
-        if (idx == self_idx) continue;
-        const cscl = ctx.cscl(idx);
-        if (cscl <= 0 or cscl > cscl_self) continue;
-        if (cscl == cscl_self and !ordersBefore(ctx, idx, self_idx)) continue;
+        if (!coversCell(ctx, idx, self_idx)) continue;
         const b = ctx.bounds(idx);
         if (b[0] > e or b[2] < w or b[1] > n or b[3] < so) continue;
         for (ctx.coverage(idx)) |rings| {
@@ -279,16 +356,7 @@ pub fn coverClipForCell(a: std.mem.Allocator, ctx: anytype, idxs: []const u32, r
     var covers = std.ArrayList(geometry.boolean.Polygon).empty;
     for (idxs, 0..) |idx, j| {
         if (reach_only) |ro| if (ro[j]) continue;
-        if (idx == self_idx) continue;
-        const cscl = ctx.cscl(idx);
-        if (cscl <= 0 or cscl > cscl_self) continue; // coarser never clips finer
-        // Strictly finer coverage always clips. EQUAL-scale neighbours clip by a
-        // deterministic total order — NEWER compilation first (DSID issue date,
-        // refreshed by each applied update), cell name as the final tie — so two
-        // adjacent same-band cells that both chart a seam object emit exactly one
-        // copy AND the newer survey wins the double-owned strip (spec §2.1/Q4:
-        // F(cell c) = union of M_COVR of all cells ordered strictly before c).
-        if (cscl == cscl_self and !ordersBefore(ctx, idx, self_idx)) continue;
+        if (!coversCell(ctx, idx, self_idx)) continue;
         for (ctx.coverage(idx)) |rings| {
             var poly = std.ArrayList([]const geometry.boolean.Pt).empty;
             for (rings) |ring| {

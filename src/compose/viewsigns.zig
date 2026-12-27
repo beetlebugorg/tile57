@@ -104,7 +104,7 @@ pub const View = struct {
     }
 
     /// Half of the box around the turned view.
-    fn reach(v: View) [2]f64 {
+    pub fn reach(v: View) [2]f64 {
         const c = @abs(@cos(v.turn));
         const s = @abs(@sin(v.turn));
         return .{ v.half[0] * c + v.half[1] * s, v.half[0] * s + v.half[1] * c };
@@ -180,6 +180,16 @@ pub const Area = struct {
 fn worldOf(p: [2]i32) [2]f64 {
     return tile.lonLatToWorld(@as(f64, @floatFromInt(p[0])) / 1e7, @as(f64, @floatFromInt(p[1])) / 1e7);
 }
+
+/// The ground of one chart (M_COVR). A chart with none has all of it.
+pub const Covered = struct {
+    rings: []const []const []const s57.LonLat,
+
+    pub fn shows(c: Covered, lon_e7: i64, lat_e7: i64) bool {
+        for (c.rings) |rings| if (contains(rings, .{ lon_e7, lat_e7 })) return true;
+        return c.rings.len == 0;
+    }
+};
 
 /// The places of the signs that a view has already, from each of its charts.
 pub const Taken = std.ArrayList([2]f64);
