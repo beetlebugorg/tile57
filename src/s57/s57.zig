@@ -1461,14 +1461,15 @@ pub const Cell = struct {
     /// Without this each of its lines goes the long way around the world. With `near`,
     /// in degrees, it also moves a chart that lies wholly east of the meridian and at
     /// most `near` from it. A chart that goes on past 145.3 W stays as it is, as its
-    /// longitudes have no place in an i32.
+    /// longitudes have no place in an i32. So does one with a point west of 180 W, which
+    /// is damaged.
     pub fn unfold(self: *Cell, near: ?f64) void {
         var run: LonRun = .{};
         for (self.vectors) |v| {
             for (v.points) |p| run.add(p.lon());
             for (v.soundings) |p| run.add(p.lon());
         }
-        const beside = run.east[0] > run.east[1] and run.west[0] + 180 <= near orelse -1;
+        const beside = run.east[0] > run.east[1] and run.west[0] >= -180 and run.west[0] + 180 <= near orelse -1;
         if ((run.turns() or beside) and (run.west[1] + 360) * E7 <= std.math.maxInt(i32)) {
             for (self.vectors) |v| {
                 for (v.points) |*p| p.lon_e7 = turned(p.lon_e7);
