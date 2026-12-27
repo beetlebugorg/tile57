@@ -404,6 +404,12 @@ check "unsigned: the reason" [string match "*no valid signature: [string range $
 check "unsigned: the branch stays, and does not run again" [list [expr {"u-unsigned" in [heads]}] [expr {$odd in [split [readFile $state/failed] \n]}]] {1 1}
 g push -q origin --delete land/u-unsigned
 
+# A merge of REF into the branch with its list of commits.
+proc listedMerge {title ref} {
+    set list [g log --reverse --no-merges "--format=- %h %s (%an)" HEAD..$ref]
+    g merge -q --no-ff -m "$title\n\n$list" $ref
+}
+
 # 10. A branch with a merge of main in it lands: so its author solves a conflict.
 g checkout -q -B work origin/main
 g commit -q --allow-empty -m "Main went on"
@@ -413,7 +419,7 @@ g checkout -q -B side $old
 wfile $wc/src/side.zig "// n\n"
 g add -A
 g commit -q -m "Work on n"
-g merge -q --no-ff -m "Merge main into the branch" origin/main
+listedMerge "Merge main into the branch" origin/main
 g push -q origin side:refs/heads/land/n-with-main
 g push -q origin --delete land/m-merged
 g checkout -q main
@@ -553,6 +559,9 @@ after 1100
 set t3 [onto land/q-three land/q-two [list src/q3.zig "// q3\n"]]
 after 1100
 set alone [branch land/q-alone [list src/q4.zig "// q4\n"]]
+# An old branch whose tip main has already: the land does not delete it.
+g fetch -q origin
+g push -q origin origin/main:refs/heads/land/q-old
 set h [file join $tmp h80]; file delete -force $h
 lassign [land -watch -once -handoff $h] rc out
 check "chain: only the top runs the checks" [lmap f [lsort [glob -directory $h *.land]] {file tail $f}] {land-q-three.land}
@@ -560,8 +569,10 @@ check "chain: the line" [string match "*land/q-one is in land/q-*only*" $out] 1
 lassign [land -publish $h] rc out
 check "chain: all three are on main" [list [onMain src/q1.zig] [onMain src/q2.zig] [onMain src/q3.zig]] {1 1 1}
 check "chain: main is the top" [g rev-parse origin/main] $t3
-check "chain: the three branches are gone, the other stays" [heads] {q-alone}
+check "chain: the three branches are gone, the others stay" [heads] {q-alone q-old}
+check "chain: the line of the old branch" [string match "*land/q-old stays: main had its tip*" $out] 1
 g push -q origin --delete land/q-alone
+catch {g push -q origin --delete land/q-old}
 g fetch -q --prune origin
 # The top fails: its tip goes into the file failed, and the pass after it
 # takes the one below, which lands with the one below it.
@@ -682,6 +693,57 @@ set h [file join $tmp h95]; file delete -force $h
 lassign [land -watch -once -handoff $h] rc out
 lassign [land -publish $h] rc out
 check "lock: a branch of code lands" [onMain src/ok.zig] 1
+
+# A merge lists the commits that it merges: with no list, or with a list
+# that misses one, the branch does not land. With more than 50 commits the
+# first 50 are enough. LISTED is the number of lines of the list.
+proc trainOf {name n listed} {
+    g fetch -q origin
+    g checkout -q -B side-$name origin/main~1
+    for {set i 1} {$i <= $n} {incr i} {
+        wfile $::wc/src/$name-$i.zig "// $i\n"
+        g add -A
+        g commit -q -m "Change $name $i"
+    }
+    g checkout -q -B work origin/main
+    set list [lrange [split [g log --reverse --no-merges "--format=- %h %s (%an)" HEAD..side-$name] \n] 0 $listed-1]
+    set text "Merge side-$name: Change $name"
+    if {$listed} {append text "\n\n[join $list \n]"}
+    if {$n > $listed && $listed} {append text "\n- and [expr {$n - $listed}] more"}
+    g merge -q --no-ff -m $text side-$name
+    g push -q -f origin work:refs/heads/land/$name
+    g fetch -q origin
+    g checkout -q main
+    g rev-parse origin/land/$name
+}
+g fetch -q origin
+g checkout -q -B work origin/main
+g commit -q --allow-empty -m "Main went on for the lists"
+g push -q origin work:main
+set i 0
+foreach {label n listed nonamed} {
+    "no list" 2 0 2
+    "a list that names one of three" 3 1 2
+} {
+    incr i
+    set before [g rev-parse origin/main]
+    set tip [trainOf list-$i $n $listed]
+    set h [file join $tmp h96-$i]; file delete -force $h
+    lassign [land -watch -once -handoff $h] rc out
+    check "list, $label: the checks pass" [dict get [readFile $h/land-list-$i.land] result] passed
+    lassign [land -publish $h] rc out
+    g fetch -q origin
+    check "list, $label: main stays" [g rev-parse origin/main] $before
+    check "list, $label: the reason" [string match "*a merge does not list the commits that it merges: [string range $tip 0 9] ($nonamed not named)*" $out] 1
+    check "list, $label: how to write it" [string match {*--format="- %h %s (%an)"*} $out] 1
+    check "list, $label: in failed" [expr {$tip in [failedTips]}] 1
+    catch {g push -q origin --delete land/list-$i}
+}
+trainOf list-many 51 50
+set h [file join $tmp h96-many]; file delete -force $h
+lassign [land -watch -once -handoff $h] rc out
+lassign [land -publish $h] rc out
+check "list: 51 commits, 50 listed, lands" [list [onMain src/list-many-1.zig] [onMain src/list-many-51.zig]] {1 1}
 
 # -check: only with -dry, and only names of checks.
 lassign [land HEAD -check fmt] rc out
