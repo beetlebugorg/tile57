@@ -280,14 +280,21 @@ fn tileWidthE7(z: u8) i64 {
 // The (z,tx,ty) box expanded by the render BUFFER, in integer lon/lat — the region a verbatim
 // passthrough must fully own (tile AND its buffer) before it fires.
 fn tileClassifyBox(z: u8, tx: u32, ty: u32) geometry.plane.Box {
+    const t = tileBox(z, tx, ty);
+    const bufx = @divTrunc((t.max_x - t.min_x) * @as(i64, tile.BUFFER), @as(i64, tile.EXTENT));
+    const bufy = @divTrunc((t.max_y - t.min_y) * @as(i64, tile.BUFFER), @as(i64, tile.EXTENT));
+    return .{ .min_x = t.min_x - bufx, .min_y = t.min_y - bufy, .max_x = t.max_x + bufx, .max_y = t.max_y + bufy };
+}
+
+/// The (z,tx,ty) box alone, in integer lon/lat.
+fn tileBox(z: u8, tx: u32, ty: u32) geometry.plane.Box {
     const tb = tile.tileBoundsLonLat(z, tx, ty); // [min_lon, min_lat, max_lon, max_lat]
-    const lon0: i64 = @intFromFloat(@round(tb[0] * 1e7));
-    const lat0: i64 = @intFromFloat(@round(tb[1] * 1e7));
-    const lon1: i64 = @intFromFloat(@round(tb[2] * 1e7));
-    const lat1: i64 = @intFromFloat(@round(tb[3] * 1e7));
-    const bufx = @divTrunc((lon1 - lon0) * @as(i64, tile.BUFFER), @as(i64, tile.EXTENT));
-    const bufy = @divTrunc((lat1 - lat0) * @as(i64, tile.BUFFER), @as(i64, tile.EXTENT));
-    return .{ .min_x = lon0 - bufx, .min_y = lat0 - bufy, .max_x = lon1 + bufx, .max_y = lat1 + bufy };
+    return .{
+        .min_x = @intFromFloat(@round(tb[0] * 1e7)),
+        .min_y = @intFromFloat(@round(tb[1] * 1e7)),
+        .max_x = @intFromFloat(@round(tb[2] * 1e7)),
+        .max_y = @intFromFloat(@round(tb[3] * 1e7)),
+    };
 }
 
 // Compose one seam/overscale tile from its contributing owner slots (in face order) into decoded
@@ -867,6 +874,12 @@ fn composeContent(a: std.mem.Allocator, part: *const geometry.partition.Partitio
     var verbatim: ?usize = null; // cell index of the unique tile+buffer-owning cell
     const no_fill = std.c.getenv("TILE57_NO_FILL") != null; // measurement valve
     const cb0 = tileClassifyBox(z, tx, ty);
+    // The ground of the charts that reach only into the buffer, and have no tile here. Their
+    // own tile beside this one draws it, so no wider chart may take it.
+    var beside = std.ArrayList([]const geometry.plane.Pt).empty;
+    // An edge on the border, with the rounding of its place, is not ground in the tile.
+    var inner = tileBox(z, tx, ty);
+    inner = .{ .min_x = inner.min_x + 1, .min_y = inner.min_y + 1, .max_x = inner.max_x - 1, .max_y = inner.max_y - 1 };
     for (map.faces, 0..) |face, fslot| {
         if (face.owned.len == 0) continue;
         const ci = face.index;
@@ -882,7 +895,10 @@ fn composeContent(a: std.mem.Allocator, part: *const geometry.partition.Partitio
         if (dbg) note("cmp z{d}/{d}/{d} tier{d} ci{d} cscl{d} clippedRings={d} hasTile={}\n", .{ z, tx, ty, map.tier, ci, cscl, clipped.len, ownerHasTile(readers[ci], cscl, z, tx, ty) catch false });
         if (clipped.len == 0) continue; // owns none of this tile
         owned = true;
-        if (!(try ownerHasTile(readers[ci], cscl, z, tx, ty))) continue;
+        if (!(try ownerHasTile(readers[ci], cscl, z, tx, ty))) {
+            if ((try faceInBox(ta, face.owned, inner)).len == 0) try beside.appendSlice(ta, clipped);
+            continue;
+        }
         var grid = try geometry.plane.EdgeGrid.init(ta, clipped, tileWidthE7(z));
         defer grid.deinit();
         if (grid.classify(cb0) == .empty) { // owns the whole tile (buffer included)
@@ -999,9 +1015,9 @@ fn composeContent(a: std.mem.Allocator, part: *const geometry.partition.Partitio
         // union — ONE diff sweep takes them all out of the residual, where a
         // per-contributor chain re-swept the whole residual hundreds of times
         // on a fat coarse tile.
-        if (contribs.items.len != 0) {
+        if (contribs.items.len != 0 or beside.items.len != 0) {
             const wa = arenas[cur_a].allocator();
-            var nrings: usize = 0;
+            var nrings: usize = beside.items.len;
             for (contribs.items) |c| nrings += c.region.len;
             const all = wa.alloc([]const geometry.plane.Pt, nrings) catch break :fill;
             var ri: usize = 0;
@@ -1009,6 +1025,7 @@ fn composeContent(a: std.mem.Allocator, part: *const geometry.partition.Partitio
                 all[ri] = ring;
                 ri += 1;
             };
+            @memcpy(all[ri..], beside.items);
             residual = geometry.boolean.compute(wa, residual, all, .diff) catch break :fill;
             if (residual.len == 0) break :fill; // governing band covers the whole tile
         }
@@ -1025,9 +1042,12 @@ fn composeContent(a: std.mem.Allocator, part: *const geometry.partition.Partitio
                 const ci = face.index;
                 const bb = faceTileBBox(part.maps[ci_map].bbox[fslot], scale);
                 if (!inCover(bb, scale, tx, ty)) continue;
-                if (!(try ownerHasTileDeep(readers[ci], part.cells[ci].cscl, z, tx, ty, true))) continue;
                 const clipped = faceInBox(wa, face.owned, cb) catch continue;
                 if (clipped.len == 0) continue;
+                if (!(try ownerHasTileDeep(readers[ci], part.cells[ci].cscl, z, tx, ty, true))) {
+                    if ((try faceInBox(wa, face.owned, inner)).len == 0) try band_rings.appendSlice(wa, clipped);
+                    continue;
+                }
                 const region = geometry.boolean.compute(wa, clipped, residual, .intersect) catch continue;
                 if (region.len == 0) continue;
                 band_rings.appendSlice(wa, region) catch break;
