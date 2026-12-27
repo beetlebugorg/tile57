@@ -3,7 +3,7 @@
     .name = .tile57_first_chart,
     .version = "0.0.0-dev",
     .fingerprint = 0xec5063e8de06a4ca,
-    .minimum_zig_version = "0.17.0",
+    .minimum_zig_version = "0.17.1",
     .dependencies = .{
         .tile57_tcl = .{ .path = "../.." },
         // The Tcl interpreter in Zig, at the pin of bindings/tcl.

@@ -5,7 +5,7 @@
     .name = .tile57_tcl,
     .version = "0.0.0-dev",
     .fingerprint = 0x3fd6943a88ea031f,
-    .minimum_zig_version = "0.17.0",
+    .minimum_zig_version = "0.17.1",
     .dependencies = .{
         // tile57 itself: the Zig API of src/tile57.zig.
         .tile57 = .{ .path = "../.." },
