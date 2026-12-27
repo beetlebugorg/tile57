@@ -1,2 +1,3 @@
 <!-- area: Charts -->
 - **A harbor chart now begins at the scale it is made for.** Before, it began at a fixed zoom of its band, often far too early, and showed its buoys and lights too far out, on top of each other. The wider chart stays until then. A map that draws tiles by itself gets the charts of its exact scale with `tile57_compose_step` and `tile57_compose_tile_at_step`. An object now shows down to the SCAMIN of its producer, and no farther. Bake your charts again to see this (#159, #109, #110).
+- **An overview chart now stays on the screen to the closest zoom.** Where nothing finer covers the ground, it was empty from tile level 16 on.

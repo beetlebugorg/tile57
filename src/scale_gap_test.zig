@@ -477,3 +477,31 @@ test "the way of a vessel finds the shoal of a chart that is held back" {
         try testing.expect(shoal);
     }
 }
+
+// A wide chart draws its last tiles larger until the finer one begins, how far that ever is.
+// An overview chart has tiles to level 7, and a berth chart of 1:1,000 begins at 1:2,000.
+test "no level between two charts is empty, for each pair of scales" {
+    tile57.portray.setQuiet(true);
+    const scales = [_]i32{ 1_000, 3_000, 8_000, 22_000, 90_000, 350_000, 1_500_000, 3_500_000, 10_000_000 };
+    for (scales, 0..) |fine, i| for (scales[i + 1 ..]) |wide| {
+        var arena = std.heap.ArenaAllocator.init(testing.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        const src = try library(a, &.{
+            .{ .cscl = wide, .half = 0.08, .depth = "20" },
+            .{ .cscl = fine, .half = 0.02, .depth = "2" },
+        });
+        defer src.deinit();
+        const band = tile57.band;
+        const begins = band.firstStep(fine);
+        // From the last level that the wide one has itself, down to the last one of all.
+        for (band.bandZooms(band.bandOf(wide)).max..19) |z| for ([_]f64{ 0, LAT }) |lat| for ([_]f64{ 1, 1.999 }) |k| {
+            // The scales at which a map draws the tiles of this level.
+            const denom = band.displayDenom(@as(f64, @floatFromInt(z)) + 1, lat) / k;
+            const step = band.stepOf(denom);
+            errdefer std.debug.print("1:{d} in 1:{d}, level {d}, view 1:{d:.0}\n", .{ fine, wide, z, denom });
+            const depth = (try depthAtStep(a, src, step, @intCast(z), LON + 0.0001, LAT + 0.0001)) orelse return error.EmptyPlace;
+            try testing.expectEqual(@as(f64, if (step >= begins) 2 else 20), depth);
+        };
+    };
+}

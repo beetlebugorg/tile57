@@ -2032,8 +2032,10 @@ fn decodeTile(a: std.mem.Allocator, tt: pmtiles.TileType, raw: []const u8, far: 
 /// `deep_overscale` widens the ancestor window from the band fill-up (+1 zoom)
 /// to DEEP_OVERSCALE_DZ — the cross-BAND compose fallback: where the governing
 /// band has no data at all, the best coarser chart serves scaled up (the
-/// paper-chart / ECDIS overscale behaviour) instead of a void.
-const DEEP_OVERSCALE_DZ: u8 = 8;
+/// paper-chart / ECDIS overscale behaviour) instead of a void. An overview chart ends at
+/// level 7, and a berth chart of 1:1,000 begins at level 17 or 18. So the window goes from
+/// the one past the other, else the levels between them are empty.
+const DEEP_OVERSCALE_DZ: u8 = 12;
 
 fn ownerTile(a: std.mem.Allocator, r: *pmtiles.Reader, cscl: i32, z: u8, tx: u32, ty: u32, deep_overscale: bool, far: bool) !?[]mvt.DecodedLayer {
     const tt = r.header.tile_type;
@@ -2068,17 +2070,19 @@ fn ownerHasTileDeep(r: *pmtiles.Reader, cscl: i32, z: u8, tx: u32, ty: u32, deep
 // Scale an ancestor tile's features up into descendant (tx,ty) — the sub-cell `shift` levels
 // finer: pixel (px,py) → (px<<shift − sx·EXTENT, py<<shift − sy·EXTENT), where (sx,sy) is the
 // descendant's position in the ancestor's 2^shift grid. Out-of-sub-cell geometry lands outside
-// the tile box and is dropped by the later clip-to-owned-face. In place; `shift` is bounded by
-// FILLUP_DZ so the scaled coordinates stay within i32.
+// the tile box and is dropped by the later clip-to-owned-face. In place; `shift` is at most
+// DEEP_OVERSCALE_DZ, so a coordinate near its tile stays far below 2^30. One far outside
+// of its tile ends there.
 fn scaleUpTile(layers: []mvt.DecodedLayer, shift: u5, tx: u32, ty: u32) void {
     const E: i64 = tile.EXTENT;
+    const far: i64 = 1 << 30;
     const scale: i64 = @as(i64, 1) << @as(u6, shift);
     const mask: u32 = (@as(u32, 1) << shift) - 1;
     const sx: i64 = @intCast(tx & mask);
     const sy: i64 = @intCast(ty & mask);
     for (layers) |layer| for (layer.features) |feat| for (feat.parts) |part| for (part) |*p| {
-        p.x = @intCast(@as(i64, p.x) * scale - sx * E);
-        p.y = @intCast(@as(i64, p.y) * scale - sy * E);
+        p.x = @intCast(std.math.clamp(@as(i64, p.x) * scale - sx * E, -far, far));
+        p.y = @intCast(std.math.clamp(@as(i64, p.y) * scale - sy * E, -far, far));
     };
 }
 
