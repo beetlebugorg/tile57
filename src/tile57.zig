@@ -260,6 +260,7 @@ pub const compose = struct {
     /// The composed cursor pick (S-52 §10.8, across chart boundaries).
     pub const queryPoint = chart.composeQueryPoint;
     pub const queryAtLevel = chart.composeQueryAtLevel;
+    pub const queryAtStep = chart.composeQueryOfStep;
     pub const queryHeld = chart.composeQueryHeld;
     /// The composed form of `Chart.waterAround`.
     pub const waterAround = chart.composeWaterAround;

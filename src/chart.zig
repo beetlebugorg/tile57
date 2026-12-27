@@ -2780,6 +2780,12 @@ pub fn composeQueryAtLevel(src: *compose_mod.ComposeSource, lon: f64, lat: f64, 
     return composeQueryAtStep(src, lon, lat, zoom, src.stepOnScreen(lat, zoom, level), level, settings, cb);
 }
 
+/// The same from the charts of `step`, for a map whose tiles are still those of another
+/// scale than the one of its view (`ComposeSource.tileAtStep`).
+pub fn composeQueryOfStep(src: *compose_mod.ComposeSource, step: u8, lon: f64, lat: f64, zoom: f64, settings: ?*const render.resolve.Settings, cb: *const render.query.QueryCb) !void {
+    return composeQueryAtStep(src, lon, lat, zoom, step, null, settings, cb);
+}
+
 fn composeQueryAtStep(src: *compose_mod.ComposeSource, lon: f64, lat: f64, zoom: f64, step: u8, level: ?u8, settings: ?*const render.resolve.Settings, cb: *const render.query.QueryCb) !void {
     const memory = heap.Watch.start();
     try tile.checkView(lon, lat, zoom, 1, 1);

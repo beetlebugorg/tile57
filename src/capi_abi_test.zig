@@ -422,6 +422,27 @@ test "a compositor keeps its partition in the file that the host names" {
                 try testing.expect(lens[0] > 0);
                 try testing.expectEqualSlices(u8, bytes[1][0..lens[1]], bytes[0][0..lens[0]]);
             }
+            {
+                const Count = struct {
+                    fn feature(ctx: ?*anyopaque, _: [*c]const u8, _: usize, _: [*c]const u8, _: usize, _: [*c]const u8, _: usize) callconv(.c) void {
+                        const found: *usize = @ptrCast(@alignCast(ctx.?));
+                        found.* += 1;
+                    }
+                };
+                var hits: [2]usize = .{ 0, 0 };
+                var cb: [2]c.tile57_query_cb = undefined;
+                for (&cb, &hits) |*q, *p| {
+                    q.* = std.mem.zeroes(c.tile57_query_cb);
+                    q.ctx = p;
+                    q.feature = &Count.feature;
+                }
+                try eq(c.TILE57_ERR_BADARG, c.tile57_compose_query_at_step(null, 9, -76.45, 38.97, 15, null, &cb[0], &err));
+                try eq(c.TILE57_ERR_BADARG, c.tile57_compose_query_at_step(comp, 9, -76.45, 38.97, 15, null, null, &err));
+                try eq(c.TILE57_OK, c.tile57_compose_query(comp, -76.45, 38.97, 15, null, &cb[0], &err));
+                try eq(c.TILE57_OK, c.tile57_compose_query_at_step(comp, c.tile57_compose_step(comp, 38.97, 15), -76.45, 38.97, 15, null, &cb[1], &err));
+                try testing.expect(hits[0] > 0);
+                try testing.expectEqual(hits[0], hits[1]);
+            }
             try eq(c.TILE57_ERR_BADARG, c.tile57_compose_query_held(null, -76.45, 38.97, 15, 14, null, null, &err));
             try eq(c.TILE57_ERR_BADARG, c.tile57_compose_query_held(comp, -76.45, 38.97, 15, 14, null, null, &err));
             try way(comp);
