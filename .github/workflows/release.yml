@@ -38,9 +38,10 @@ jobs:
           submodules: recursive
 
       - name: Install Zig
-        uses: mlugg/setup-zig@v2
+        uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
         with:
           version: 0.17.1
+          use-cache: false
 
       # -Dversion puts the tag into the library: tile57_version(), tile57.version
       # and the CLI banner all report it. The build refuses a tag that is not a
