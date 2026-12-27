@@ -41,7 +41,7 @@ jobs:
           submodules: recursive
 
       - name: Install Zig
-        uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2
+        uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
         with:
           version: 0.17.1
           use-cache: false
@@ -128,7 +128,7 @@ jobs:
 
       # No cache: a run of another branch can write it.
       - name: Install Zig
-        uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2
+        uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
         with:
           version: 0.17.1
           use-cache: false
@@ -151,6 +151,10 @@ jobs:
     needs: publish
     if: ${{ !contains(github.ref_name, '-') }}
     runs-on: ubuntu-latest
+    # The token of the tap is a secret of this environment, which admits only
+    # the tags v*. So a workflow of a branch does not get it. The owner has
+    # approved the job publish already, and this environment asks for nobody.
+    environment: homebrew
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 

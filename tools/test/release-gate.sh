@@ -144,10 +144,34 @@ FAKE
 
     # The key signs more than one project. A draft with the files of another
     # project or another version gets no signature.
-    for n in ztk-1.0.0-x.tar.gz tile57-0.9.0-x86_64-linux-gnu.tar.gz tile57-1.0.0; do
+    for n in ztk-1.0.0-x.tar.gz tile57-0.9.0-x86_64-linux-gnu.tar.gz tile57-1.0.0 \
+        tile57-1.0.0-rc1-x86_64-linux-gnu.tar.gz tile57_1.0.0~rc1_amd64.deb tile57-1x0.0-x86_64-linux-gnu.tar.gz \
+        tile57-1.0.0-x86_64-linux-gnu.tar.gz.exe x-tile57-1.0.0-x86_64-linux-gnu.tar.gz; do
         rm -rf "$tmp/fake"; mkdir "$tmp/fake"; echo a > "$tmp/fake/$n"; (cd "$tmp/fake" && sums > ../sums.txt && mv ../sums.txt SHA256SUMS)
         sign true --dry --key-cmd "echo $secret" && bad "the file $n is signed" || { grep -q "which is no file of tile57 1.0.0" "$tmp/sign.out" && ok "the file $n gets no signature"; } || bad "the file $n: $(tail -2 "$tmp/sign.out")"
     done
+
+    # Each name that release.yml and scripts/package-release.sh make fits its
+    # version, and only that one.
+    targets=$(sed -n 's/.*{ target: \([a-z0-9_-]*\),.*/\1/p' .github/workflows/release.yml)
+    [ "$(echo "$targets" | wc -l)" -ge 6 ] || bad "no targets in release.yml"
+    for v in 1.0.0 1.0.0-rc1; do
+        for target in $targets; do
+            case $target in *windows*) echo "tile57-$v-$target.zip" ;; *) echo "tile57-$v-$target.tar.gz" ;; esac
+        done
+        for arch in amd64 arm64; do echo "tile57_$(echo "$v" | tr - '~')_$arch.deb"; done
+    done > "$tmp/names"
+    cat > "$tmp/fits.tcl" <<'T'
+source tools/release/project.tcl
+set f [open [lindex $argv 0]]; set names [split [string trim [read $f]] \n]; close $f
+foreach v {1.0.0 1.0.0-rc1 1.0.1} {
+    set n 0
+    foreach name $names { foreach p [releaseNames $v] { incr n [regexp -- $p $name] } }
+    puts -nonewline "$v=$n "
+}
+T
+    fits=$(tclsh "$tmp/fits.tcl" "$tmp/names")
+    [ "$fits" = "1.0.0=8 1.0.0-rc1=8 1.0.1=0 " ] && ok "each file fits its own version only" || bad "each file fits its own version only: $fits"
 
     # tools/release/publish.tcl, the job after the approval, on a draft
     # that the tool above signed.

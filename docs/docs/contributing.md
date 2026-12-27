@@ -70,7 +70,7 @@ The tag is the version. The release build gives it to the library and to the pro
 
 The workflow `.github/workflows/release.yml` builds for macOS, Linux, and Windows, on x86-64 and arm64. It attaches the archives, the `.deb` files, and `SHA256SUMS` to a draft release, and waits for the approval of the owner in the environment `release`. Then it checks the signature `SHA256SUMS.sig` against the public key in `tools/release/key.txt`, makes the draft public, and updates the Homebrew tap. The environment needs the owner as a required reviewer, and the workflow publishes nothing without one. A tag with a suffix, such as `v0.5.0-rc1`, makes a prerelease and does not change the tap. It needs the signature too. Use such a tag to test the build matrix before the real tag. `scripts/package-release.sh VERSION TARGET` makes the same archive on your machine after `zig build`.
 
-The tap is [beetlebugorg/homebrew-tap](https://github.com/beetlebugorg/homebrew-tap). The release workflow writes its formula. The workflow needs the secret `HOMEBREW_TAP_TOKEN` with write access to the tap.
+The tap is [beetlebugorg/homebrew-tap](https://github.com/beetlebugorg/homebrew-tap). The release workflow writes its formula. The workflow needs the secret `HOMEBREW_TAP_TOKEN` with write access to the tap. It is a secret of the environment `homebrew`, which admits only the tags `v*`, so a workflow of a branch does not get it.
 
 ## The process
 

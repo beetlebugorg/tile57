@@ -77,8 +77,8 @@ proc sameDraft {repo tag commit want when {ignore {}}} {
     return 0
 }
 
-# Each name in SHA256SUMS must start with the project and the version, so
-# the signature of this release fits no other project and no other version.
+# Each name in SHA256SUMS must be the name of a file of this project and this
+# version, so the signature of this release fits no other one.
 proc namesFit {dl version} {
     set ch [open $dl/SHA256SUMS]
     set text [string trim [read $ch]]
@@ -86,7 +86,7 @@ proc namesFit {dl version} {
     foreach line [split $text \n] {
         set name [string range $line 66 end]
         set fits 0
-        foreach start [releaseNames $version] { if {[string first $start $name] == 0} { set fits 1 } }
+        foreach pattern [releaseNames $version] { if {[regexp -- $pattern $name]} { set fits 1 } }
         foreach f $::alsoSigned { if {$name eq [string map [list VERSION $version] $f]} { set fits 1 } }
         if {!$fits} { die "SHA256SUMS names $name, which is no file of $::project $version" }
     }
