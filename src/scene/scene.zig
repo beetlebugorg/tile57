@@ -239,6 +239,12 @@ fn overlaps(b0: [4]f64, b1: [4]f64) bool {
 /// units of a tile: two pixels of a display with 512 points for a tile.
 const SPECK = 16;
 
+/// The most bands of one ring of a danger, and of all its rings. The union of the bands
+/// takes time and memory with the square of their number. The thin dangers of real charts
+/// have fewer than 50 bands, so only a strange chart gets a coarser shape by this.
+const RING_BANDS = 64;
+const DANGER_BANDS = 512;
+
 /// The rings or the line of a danger that would fold away in the grid of a tile, wide
 /// enough to be seen. Null when the danger stays by itself. `prim` is that of S-57.
 /// - An area or a line of under SPECK is a square or a line of that size at its place.
@@ -274,6 +280,7 @@ fn dangerShape(a: Allocator, prim: u8, geo: []const []s57.LonLat, z: u8, x: u32,
         return out.items;
     }
     var thin = false;
+    var left: usize = DANGER_BANDS;
     for (parts, boxes, 0..) |part, b, i| {
         // A hole that folds away leaves the danger whole.
         const hole = for (geo, 0..) |g, k| {
@@ -284,7 +291,8 @@ fn dangerShape(a: Allocator, prim: u8, geo: []const []s57.LonLat, z: u8, x: u32,
             try out.append(a, try a.dupe(mvt.Point, &speckSquare(b)));
         } else if (!hole and isThin(part)) {
             thin = true;
-            const line = try tile.douglasPeucker(a, part, tile.Detail.native.eps2);
+            const line = try bandLine(a, part, @min(RING_BANDS, @max(4, left)));
+            left -|= line.len - 1;
             var bands = std.ArrayList([]const []const geometry.boolean.Pt).empty;
             for (line[0 .. line.len - 1], line[1..]) |p, q| {
                 if (p.x == q.x and p.y == q.y) continue;
@@ -300,6 +308,23 @@ fn dangerShape(a: Allocator, prim: u8, geo: []const []s57.LonLat, z: u8, x: u32,
         } else try out.append(a, part);
     }
     return if (thin) out.items else null;
+}
+
+/// The line along the middle of the bands of a ring: at most `most` pieces. A ring with
+/// more is made coarser and coarser, and at last keeps each n-th point: it never goes.
+fn bandLine(a: Allocator, ring: []const mvt.Point, most: usize) ![]const mvt.Point {
+    var eps2: i128 = tile.Detail.native.eps2;
+    var line: []const mvt.Point = try tile.douglasPeucker(a, ring, eps2);
+    while (line.len > most + 1) {
+        eps2 = @max(1, eps2) * 4;
+        const next = try tile.douglasPeucker(a, line, eps2);
+        if (next.len < 4) break;
+        line = next;
+    }
+    if (line.len <= most + 1) return line;
+    const some = try a.alloc(mvt.Point, most + 1);
+    for (some, 0..) |*p, i| p.* = line[i * (line.len - 1) / most];
+    return some;
 }
 
 fn isSpeck(b: [4]i32) bool {
@@ -395,6 +420,41 @@ test "a danger that folds away in the grid of a tile is two pixels wide, around 
         try std.testing.expectEqual(row.areas, parts.len);
         try std.testing.expect(twice >= row.twice[0] and twice <= row.twice[1]);
     }
+}
+
+test "a thin danger with thousands of bends stays, and takes little memory" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // A line that goes up and down by 40 units and back 4 units beside it.
+    const half = 5000;
+    const ring = try a.alloc(s57.LonLat, 2 * half + 1);
+    for (0..half) |i| {
+        const px = @as(f64, @floatFromInt(i)) * 0.7 + 200;
+        const py: f64 = if (i % 2 == 0) 2000 else 2040;
+        const there = tile.tileToLonLat(px, py, 10, 288, 419, tile.EXTENT);
+        const back = tile.tileToLonLat(px, py + 4, 10, 288, 419, tile.EXTENT);
+        ring[i] = .init(there[0], there[1]);
+        ring[2 * half - 1 - i] = .init(back[0], back[1]);
+    }
+    ring[2 * half] = ring[0];
+    const one = arena.queryCapacity();
+    const shape = (try dangerShape(a, 3, &.{ring}, 10, 288, 419)).?;
+    try std.testing.expect(arena.queryCapacity() - one < 32 << 20);
+    const parts = try mvt.orientAreaRings(a, shape);
+    try std.testing.expect(parts.len > 0);
+    var box: [2]i32 = .{ std.math.maxInt(i32), std.math.minInt(i32) };
+    for (parts) |r| for (r) |p| {
+        box = .{ @min(box[0], p.x), @max(box[1], p.x) };
+    };
+    // It lies over the whole length of the danger, from 200 to 3700.
+    try std.testing.expect(box[0] < 260 and box[1] > 3640);
+    // Many such rings in one danger stay under the limit too.
+    const many = try a.alloc([]s57.LonLat, 40);
+    @memset(many, ring);
+    const two = arena.queryCapacity();
+    _ = (try dangerShape(a, 3, many, 10, 288, 419)).?;
+    try std.testing.expect(arena.queryCapacity() - two < 256 << 20);
 }
 
 // Clip + per-tile simplify (Go baker quantizeRing): Douglas-Peucker then drop
