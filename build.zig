@@ -1216,8 +1216,14 @@ pub fn build(b: *std.Build) void {
     // test file, side by side (tools/symbology/test/all.tcl). The program
     // reads the Tcl files from the disk, so only a change of Zig builds it.
     // tools/zig-retry.tcl builds one more time when the compiler crashes.
+    // The check of main tests the program as people get it. A land takes the
+    // Debug build (-Dsymbology-debug): it compiles three times faster, its
+    // tests run four times slower, and the sum is a third less. It also
+    // stops at a read of freed memory that a release build does not see.
     {
-        const make = b.addSystemCommand(&.{ "tclsh", "../zig-retry.tcl", b.graph.zig_exe, "build", "install", "--release=safe", "-Ddev=true", "-Dheadless=true" });
+        const quick = b.option(bool, "symbology-debug", "Run symbology-test on a Debug build") orelse false;
+        const make = b.addSystemCommand(&.{ "tclsh", "../zig-retry.tcl", b.graph.zig_exe, "build", "install", "-Ddev=true", "-Dheadless=true" });
+        if (!quick) make.addArg("--release=safe");
         make.setCwd(b.path("tools/symbology"));
         make.setEnvironmentVariable("ZIG_LOCAL_PKG_DIR", "../../zig-pkg");
         make.addArg("--cache-dir");
