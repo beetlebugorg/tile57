@@ -4,7 +4,7 @@ The engine draws one view in several forms: a PNG or a PDF, a stream of draw cal
 
 ## Render surfaces
 
-Each render surface draws the same portrayal of the same view. A view is a center, a fractional zoom, and a size in pixels. The engine replays the baked tiles through the S-52 pixel path: it makes one scene from each covering tile, declutters the labels over the whole view, and draws the catalogue symbols as vectors. The surfaces differ in their output: a PNG or a PDF, a stream of draw calls, or GPU buffers.
+Each render surface draws the same portrayal of the same view. A view is a center, a fractional zoom of at most 24, and a size in pixels. The engine replays the baked tiles through the S-52 pixel path: it makes one scene from each covering tile, declutters the labels over the whole view, and draws the catalogue symbols as vectors. The surfaces differ in their output: a PNG or a PDF, a stream of draw calls, or GPU buffers.
 
 The mariner settings that can change at run time apply at each call: the colour scheme, the swaps of the safety contour for dangers and soundings, the display categories, SCAMIN, the text groups, and the size scale. The bake fixed the other parts of the portrayal.
 

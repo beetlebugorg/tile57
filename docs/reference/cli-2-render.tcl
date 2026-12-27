@@ -23,7 +23,7 @@ command {tile57 png} {
     }
     option --view {
         synopsis {--view LON,LAT,ZOOM}
-        summary {The center and the zoom of the view. It is necessary with no Z X Y.}
+        summary {The center and the zoom of the view. The zoom is at most 24. It is necessary with no Z X Y.}
     }
     option --size {
         synopsis {--size WxH}
@@ -143,7 +143,7 @@ command {tile57 ascii} {
     argument SOURCE { summary {A baked archive (`.pmtiles`).} }
     option --view {
         synopsis {--view LON,LAT,ZOOM}
-        summary {The center and the zoom of the view. It is necessary.}
+        summary {The center and the zoom of the view. The zoom is at most 24. It is necessary.}
     }
     option --size {
         synopsis {--size COLSxROWS}
