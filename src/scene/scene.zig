@@ -2138,7 +2138,8 @@ fn linePlaces(a: Allocator, parts: []const []s57.LonLat, middle: s57.LonLat, csc
     const total = lineLength(parts);
     const metres = 2 * std.math.pi * 6378137.0 * @cos(std.math.degreesToRadians(middle.lat()));
     const step = @max(LINE_PLACE_M * @as(f64, @floatFromInt(@max(cscl, 1))) / metres, total / 64);
-    const half: usize = @intFromFloat(@floor(total / 2 / step - 0.25) * @as(f64, if (total > step) 1 else 0));
+    // A damaged chart can have a line with no length past a pole: that gives 0 / 0.
+    const half = numcast.toInt(usize, @floor(total / 2 / step - 0.25) * @as(f64, if (total > step) 1 else 0)) orelse return null;
     if (half == 0) return null;
     const out = try a.alloc([2]i32, 2 * half + 1);
     for (out, 0..) |*p, i| {
@@ -2809,6 +2810,29 @@ fn windingLine(comptime n: usize) [n]s57.write.Point {
 
 fn lonLat(p: s57.write.Point) s57.LonLat {
     return .{ .lon_e7 = @intFromFloat(@round(p.lon * 1e7)), .lat_e7 = @intFromFloat(@round(p.lat * 1e7)) };
+}
+
+test "a line with no length past a pole has no places for its number" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const low = lonLat(.{ .lon = -76.4, .lat = 38.9 });
+    for ([_]f64{ 90, -90, 95, -95, 179 }) |lat| {
+        const high = lonLat(.{ .lon = -76.3, .lat = lat });
+        // Two lines leave the chart, and the third is one point.
+        for ([_][2]s57.LonLat{ .{ low, high }, .{ high, low }, .{ high, high } }) |line| {
+            var points = line;
+            const parts = [_][]s57.LonLat{&points};
+            const middle = lineMiddle(&parts) orelse continue;
+            _ = try linePlaces(a, &parts, middle, 12000);
+            _ = try linePlaces(a, &parts, high, 12000);
+        }
+    }
+    // A line on the chart keeps its places.
+    var points = [_]s57.LonLat{ low, lonLat(.{ .lon = -76.3, .lat = 38.95 }) };
+    const parts = [_][]s57.LonLat{&points};
+    const places = (try linePlaces(a, &parts, lineMiddle(&parts).?, 12000)).?;
+    try std.testing.expect(places[0].len >= 3);
 }
 
 test "two areas on one line keep the same points of it in each tile" {
