@@ -14,7 +14,7 @@ const LON = 10.0;
 const LAT = 54.0;
 
 /// A chart with one depth: a square of `half` degrees to each side of the middle.
-const Square = struct { cscl: i32, half: f64, depth: []const u8 };
+const Square = struct { cscl: i32, half: f64, depth: []const u8, lon: f64 = LON };
 
 fn library(a: Allocator, squares: []const Square) !*tile57.compose.ComposeSource {
     const io = std.Io.Threaded.global_single_threaded.io();
@@ -25,9 +25,9 @@ fn library(a: Allocator, squares: []const Square) !*tile57.compose.ComposeSource
         const name = try std.fmt.allocPrint(a, "TS{d}GAP00.000", .{i + 1});
         var b: enc.Builder = try .init(a, .{ .dsnm = name, .isdt = "20261226", .params = .{ .cscl = s.cscl } });
         const ring = [_]enc.Point{
-            .{ .lon = LON - s.half, .lat = LAT - s.half }, .{ .lon = LON - s.half, .lat = LAT + s.half },
-            .{ .lon = LON + s.half, .lat = LAT + s.half }, .{ .lon = LON + s.half, .lat = LAT - s.half },
-            .{ .lon = LON - s.half, .lat = LAT - s.half },
+            .{ .lon = s.lon - s.half, .lat = LAT - s.half }, .{ .lon = s.lon - s.half, .lat = LAT + s.half },
+            .{ .lon = s.lon + s.half, .lat = LAT + s.half }, .{ .lon = s.lon + s.half, .lat = LAT - s.half },
+            .{ .lon = s.lon - s.half, .lat = LAT - s.half },
         };
         _ = try b.area(try b.objectCode("M_COVR"), &.{&ring}, &.{.{ .code = try b.attributeCode("CATCOV"), .value = "1" }});
         _ = try b.area(try b.objectCode("DEPARE"), &.{&ring}, &.{
@@ -189,5 +189,45 @@ fn edgeIsKept(above: f64) !void {
         try testing.expect(!std.mem.eql(u8, at(px, 5), at(px, h - 5)));
         try testing.expectEqualSlices(u8, at(px, 5), at(px, h / 2 - 2));
         try testing.expectEqualSlices(u8, at(px, h - 5), at(px, h / 2 + 1));
+    }
+}
+
+// The line where the scale changes is gray, and with no object its feature has no class. The wide
+// chart ends at zoom 14 here, and the fine one goes on. The meridian is the border of a
+// tile at each zoom from 5.
+test "an edge on the border of a tile keeps the line between the two scales" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const edge = 11.25;
+    for ([_]f64{ -0.03, 0.03 }) |side| {
+        errdefer std.debug.print("side {d}\n", .{side});
+        const src = try library(a, &.{
+            .{ .cscl = 22_000, .half = 0.03, .depth = "2", .lon = edge + side },
+            .{ .cscl = 45_000, .half = 0.03, .depth = "20", .lon = edge },
+        });
+        defer src.deinit();
+        for (13..17) |z| {
+            errdefer std.debug.print("zoom {d}\n", .{z});
+            const n: f64 = @floatFromInt(@as(u64, 1) << @intCast(z));
+            const w = tile.lonLatToWorld(edge, LAT);
+            const right: u32 = @intFromFloat(@round(w[0] * n));
+            const ty: u32 = @intFromFloat(w[1] * n);
+            var lines: usize = 0;
+            for ([_]u32{ right - 1, right }) |tx| {
+                const bytes = (try src.tile(a, @intCast(z), tx, ty)).tile orelse continue;
+                for (try tile57.mlt.decode(a, bytes)) |layer| for (layer.features) |f| {
+                    if (f.geom_type != .linestring) continue;
+                    var gray = false;
+                    var named = false;
+                    for (f.properties) |p| {
+                        if (std.mem.eql(u8, p.key, "class")) named = true;
+                        if (std.mem.eql(u8, p.key, "color_token")) gray = p.value == .string and std.mem.eql(u8, p.value.string, "CHGRD");
+                    }
+                    if (gray and !named) lines += 1;
+                };
+            }
+            try testing.expect(lines > 0);
+        }
     }
 }
