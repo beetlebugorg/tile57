@@ -559,6 +559,9 @@ after 1100
 set t3 [onto land/q-three land/q-two [list src/q3.zig "// q3\n"]]
 after 1100
 set alone [branch land/q-alone [list src/q4.zig "// q4\n"]]
+# An old branch whose tip main has already: the land does not delete it.
+g fetch -q origin
+g push -q origin origin/main:refs/heads/land/q-old
 set h [file join $tmp h80]; file delete -force $h
 lassign [land -watch -once -handoff $h] rc out
 check "chain: only the top runs the checks" [lmap f [lsort [glob -directory $h *.land]] {file tail $f}] {land-q-three.land}
@@ -566,8 +569,10 @@ check "chain: the line" [string match "*land/q-one is in land/q-*only*" $out] 1
 lassign [land -publish $h] rc out
 check "chain: all three are on main" [list [onMain src/q1.zig] [onMain src/q2.zig] [onMain src/q3.zig]] {1 1 1}
 check "chain: main is the top" [g rev-parse origin/main] $t3
-check "chain: the three branches are gone, the other stays" [heads] {q-alone}
+check "chain: the three branches are gone, the others stay" [heads] {q-alone q-old}
+check "chain: the line of the old branch" [string match "*land/q-old stays: main had its tip*" $out] 1
 g push -q origin --delete land/q-alone
+catch {g push -q origin --delete land/q-old}
 g fetch -q --prune origin
 # The top fails: its tip goes into the file failed, and the pass after it
 # takes the one below, which lands with the one below it.

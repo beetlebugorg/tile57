@@ -1404,12 +1404,17 @@ proc land::dropReq {state name} {
 # top brought the commits of each one below it to main, with the comments
 # on their issues. A tip that this clone does not have is not in SHA, and
 # its branch stays. The lease deletes a branch only at the tip that was
-# compared.
-proc land::below {sha} {
+# compared. A branch whose tip main had already at BASE, before this land,
+# stays too, with a line: an old branch goes only when the owner says so.
+proc land::below {base sha} {
     if {[catch {git ls-remote --heads origin refs/heads/land/*} ls]} return
     foreach l [split $ls \n] {
         if {![regexp {^([0-9a-f]{40})\s+refs/heads/(land/[A-Za-z0-9._/-]+)$} $l - tip n]} continue
         if {[catch {git merge-base --is-ancestor $tip $sha}]} continue
+        if {![catch {git merge-base --is-ancestor $tip $base}]} {
+            puts "land: $n stays: main had its tip [string range $tip 0 9] before this land"
+            continue
+        }
         if {![catch {git push -q --force-with-lease=refs/heads/$n:$tip origin --delete $n}]} {
             puts "land: $n landed with it: main has its tip [string range $tip 0 9]"
         }
@@ -1682,7 +1687,7 @@ proc land::publish {dir} {
                 catch {git push -q --force-with-lease=refs/heads/$n:$c origin --delete $n}
             }
             puts "land: [join [lmap it $items {dict get $it branch}] {, }] landed in [string range $sha 0 9]"
-            below $sha
+            below $base $sha
             dropReq $state $name
             continue
         }
@@ -1835,7 +1840,7 @@ proc land::one {refs o} {
                 }
             }
             puts "land: $ref landed in [string range $sha 0 9]"
-            if {[fake] eq ""} {below $sha}
+            if {[fake] eq ""} {below $base $sha}
         }
         dry {
             set also [expr {[llength $onMain] ? " ([join $onMain {, }] fails on main too)" : ""}]
