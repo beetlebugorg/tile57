@@ -1992,32 +1992,50 @@ export fn tile57_compose_labels(
 /// invokes cb->feature once per displayed feature the point falls in. See
 /// tile57.h.
 export fn tile57_compose_query(handle: ?*compose.ComposeSource, lon: f64, lat: f64, zoom: f64, m: ?*const CMariner, cb: ?*const CQueryCb, err: ?*CError) callconv(.c) c_int {
+    return composeQuery(handle, lon, lat, zoom, null, m, cb, err);
+}
+
+/// The same from the tiles of `level`. See tile57.h.
+export fn tile57_compose_query_at_level(handle: ?*compose.ComposeSource, lon: f64, lat: f64, zoom: f64, level: u8, m: ?*const CMariner, cb: ?*const CQueryCb, err: ?*CError) callconv(.c) c_int {
+    return composeQuery(handle, lon, lat, zoom, level, m, cb, err);
+}
+
+fn composeQuery(handle: ?*compose.ComposeSource, lon: f64, lat: f64, zoom: f64, level: ?u8, m: ?*const CMariner, cb: ?*const CQueryCb, err: ?*CError) c_int {
     const src = handle orelse return failWith(err, .badarg, "compose handle must not be null");
     if (src.kind == .raster) return failWith(err, .unsupported, raster_tiles_only);
     const cbp = cb orelse return failWith(err, .badarg, "cb must not be null");
     // It makes the whole tile one more time, and a host asks at each move.
-    if (std.c.getenv("TILE57_COMPOSE_DEBUG") != null) src.explainPoint(gpa, lon, lat, zoom);
+    if (std.c.getenv("TILE57_COMPOSE_DEBUG") != null) src.explainPoint(gpa, lon, lat, zoom, level);
     const settings: ?mariner.Settings = if (m) |p| (marinerChecked(p) orelse return failWith(err, .badarg, bad_mariner)) else null;
-    chart.composeQueryPoint(src, lon, lat, zoom, if (settings) |*s| s else null, cbp) catch |e| return fail(err, e);
+    chart.composeQueryAtLevel(src, lon, lat, zoom, level, if (settings) |*s| s else null, cbp) catch |e| return fail(err, e);
     return OK;
 }
 
 /// How far the water goes from a point in each direction. See tile57.h.
 export fn tile57_compose_water(handle: ?*compose.ComposeSource, lon: f64, lat: f64, zoom: f64, max_px: f64, bearing: f64, out: ?[*]f32, count: usize, err: ?*CError) callconv(.c) c_int {
+    return composeWater(handle, lon, lat, zoom, null, max_px, bearing, out, count, err);
+}
+
+/// The same from the tiles of `level`. See tile57.h.
+export fn tile57_compose_water_at_level(handle: ?*compose.ComposeSource, lon: f64, lat: f64, zoom: f64, level: u8, max_px: f64, bearing: f64, out: ?[*]f32, count: usize, err: ?*CError) callconv(.c) c_int {
+    return composeWater(handle, lon, lat, zoom, level, max_px, bearing, out, count, err);
+}
+
+fn composeWater(handle: ?*compose.ComposeSource, lon: f64, lat: f64, zoom: f64, level: ?u8, max_px: f64, bearing: f64, out: ?[*]f32, count: usize, err: ?*CError) c_int {
     const src = handle orelse return failWith(err, .badarg, "compose handle must not be null");
     if (src.kind == .raster) return failWith(err, .unsupported, raster_tiles_only);
     const o = out orelse return failWith(err, .badarg, "out must not be null");
-    chart.composeWaterAround(src, lon, lat, zoom, max_px, bearing, o[0..count]) catch |e| return fail(err, e);
+    chart.composeWaterAtLevel(src, lon, lat, zoom, level, max_px, bearing, o[0..count]) catch |e| return fail(err, e);
     return OK;
 }
 
 /// The deeper safety contour of a view, or NaN. See tile57.h.
-export fn tile57_compose_deeper_contour(handle: ?*compose.ComposeSource, lon: f64, lat: f64, zoom: f64, width: u32, height: u32, safety_contour: f64, out: ?*f64, err: ?*CError) callconv(.c) c_int {
+export fn tile57_compose_deeper_contour(handle: ?*compose.ComposeSource, lon: f64, lat: f64, zoom: f64, level: u8, width: u32, height: u32, safety_contour: f64, out: ?*f64, err: ?*CError) callconv(.c) c_int {
     const o = out orelse return failWith(err, .badarg, "out must not be null");
     o.* = std.math.nan(f64);
     const src = handle orelse return failWith(err, .badarg, "compose handle must not be null");
     if (src.kind == .raster) return failWith(err, .unsupported, raster_tiles_only);
-    if (chart.composeDeeperContour(src, lon, lat, zoom, width, height, safety_contour) catch |e| return fail(err, e)) |m| o.* = m;
+    if (chart.composeDeeperContour(src, lon, lat, zoom, level, width, height, safety_contour) catch |e| return fail(err, e)) |m| o.* = m;
     return OK;
 }
 

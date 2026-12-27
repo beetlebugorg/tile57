@@ -1888,10 +1888,23 @@ tile57_status tile57_compose_query(tile57_compose *c, double lon, double lat, do
                                    const tile57_mariner *m, const tile57_query_cb *cb,
                                    tile57_error *err);
 
+/* The same from the tiles of LEVEL, which can be another one than the call above takes.
+ * It reads the tiles of a map that draws the whole part of its zoom. A map that draws the
+ * nearest level has a finer chart on the screen for half of each zoom, and then the answer
+ * must be about that chart. What a chart shows at a scale stays that of ZOOM. */
+tile57_status tile57_compose_query_at_level(tile57_compose *c, double lon, double lat, double zoom,
+                                            uint8_t level, const tile57_mariner *m,
+                                            const tile57_query_cb *cb, tile57_error *err);
+
 /* tile57_chart_water across the whole composed set. */
 tile57_status tile57_compose_water(tile57_compose *c, double lon, double lat, double zoom,
                                    double max_px, double bearing, float *out, size_t count,
                                    tile57_error *err);
+
+/* The same from the tiles of LEVEL, as tile57_compose_query_at_level has it. */
+tile57_status tile57_compose_water_at_level(tile57_compose *c, double lon, double lat, double zoom,
+                                            uint8_t level, double max_px, double bearing, float *out,
+                                            size_t count, tile57_error *err);
 
 /* The safety contour that a view of WIDTH x HEIGHT px draws in place of the one of the
  * mariner, in meters. A chart has some depth contours only. When it lacks safety_contour,
@@ -1899,9 +1912,10 @@ tile57_status tile57_compose_water(tile57_compose *c, double lon, double lat, do
  * *out is NaN when the charts of the view have the contour, or when they need none. Where
  * two charts take two contours, *out is the deeper one. For a turned view, pass the size
  * of the box around it. The call reads the tiles of the view, so make it when the view
- * rests, and not for each frame. */
+ * rests, and not for each frame. LEVEL is the one that the map draws, as in
+ * tile57_compose_query_at_level: it decides which chart is on the screen. */
 tile57_status tile57_compose_deeper_contour(tile57_compose *c, double lon, double lat, double zoom,
-                                            uint32_t width, uint32_t height,
+                                            uint8_t level, uint32_t width, uint32_t height,
                                             double safety_contour, double *out,
                                             tile57_error *err);
 

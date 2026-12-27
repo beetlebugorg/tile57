@@ -111,7 +111,9 @@ fn addTess(b: *std.Build, mod: *std.Build.Module, target: std.Build.ResolvedTarg
         .files = &tess_sources,
         .flags = flags.items,
     });
-    mod.addCSourceFile(.{ .file = b.path("src/render/tess.c"), .flags = flags.items });
+    // Its name is not tess.c: libtess2 has one, and scripts/macho-align.sh unpacks
+    // all objects of the library into one folder.
+    mod.addCSourceFile(.{ .file = b.path("src/render/tess_memory.c"), .flags = flags.items });
     // The Zig view of tesselator.h. The header includes no other header, so
     // translate-c needs no libc and works for every target.
     const tc = b.addTranslateC(.{
