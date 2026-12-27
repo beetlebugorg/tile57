@@ -38,7 +38,7 @@ func tile57GoBakeProgress(ctx unsafe.Pointer, done, total C.uint32_t) C.bool {
 // store the compositor consumes (it handles any cross-band zoom expansion). The
 // archive metadata embeds that chart's own coverage (M_COVR + cscl + date/name);
 // read it back with [PMTilesMetadata], or open the archive with [OpenBytes]. A
-// chart that produces no tiles returns ErrNoCoverage.
+// chart that gives no tile is an error, which says why.
 func BakeChart(path string) ([]byte, error) {
 	if path == "" {
 		return nil, fmt.Errorf("tile57: BakeChart needs a chart path: %w", ErrEmptyInput)

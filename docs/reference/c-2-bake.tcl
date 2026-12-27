@@ -333,17 +333,17 @@ command tile57_bake_chart_bytes {
     description {
         The call reads the `.000` file at PATH and its update files, and bakes the tiles of the zoom range of its navigational band. An update that does not apply is not in the archive, and `tile57_chart_report` names it. It writes no file. Open the bytes with `tile57_chart_open_bytes`, or write them to a file.
     }
-    returns {The archive in `*out` and `*out_len`. Free it with `tile57_free`. NULL and 0 when the chart gives no tiles.}
+    returns {The archive in `*out` and `*out_len`. Free it with `tile57_free`.}
     status TILE57_ERR_BADARG {An argument is NULL.}
     status TILE57_ERR_IO {The call cannot read PATH.}
-    status TILE57_ERR_PARSE {The chart has a bad form, or it has no features.}
+    status TILE57_ERR_PARSE {The chart has a bad form, it has no features, or it gives no tile, such as a chart outside of the world.}
     status TILE57_ERR_RENDER {The generation of a tile failed.}
     see {tile57_bake_charts tile57_chart_open_bytes}
     zig {
         function {tile57.bake.chartBytes}
         errors tile57.bake.chartBytes {anyerror}
         synopsis {pub fn bake.chartBytes(cell_path: []const u8, rules_dir: ?[]const u8) !?[]u8}
-        description {The call bakes one `.000` file and its updates to the bytes of an archive. It gives null when the chart gives no tiles. Free the bytes with `tile57.freeBytes`.}
+        description {The call bakes one `.000` file and its updates to the bytes of an archive. A chart that gives no tile is an error. Free the bytes with `tile57.freeBytes`.}
         code {
             fn bakeOne() !void {
                 const archive = (try tile57.bake.chartBytes("US5MD1MC.000", null)) orelse return;

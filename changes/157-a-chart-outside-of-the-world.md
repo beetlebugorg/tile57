@@ -1,2 +1,2 @@
 <!-- area: Charts -->
-- **A chart that lies outside of the world is lost with its reason** (#157). A damaged chart can have all of its points past a pole. Its bake gave no archive and no error. The bake and the open of such a chart now give an error that says it, and the log names the chart.
+- **A chart that gives no tile is lost with its reason** (#157). A damaged chart can have all of its points outside of the world, and a chart near a pole lies past the edge of the map at 85.05 degrees. The bake of such a chart gave no archive and no error. The bake and the open now give an error that says it, and the log names the chart. The bake of one chart gives an error for each other chart with no tile too, where it gave an empty result.

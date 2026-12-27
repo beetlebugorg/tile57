@@ -365,28 +365,38 @@ test "a chart outside of the world is lost with its reason (#157)" {
     const a = arena.allocator();
     var folder = t.tmpDir(.{});
     defer folder.cleanup();
-    for ([_]struct { [4]f64, bool }{
-        .{ .{ -76.5, 38.9, -76.4, 39 }, true },
-        .{ .{ -76.5, -39, -76.4, -38.9 }, true },
-        .{ .{ 179.9, 38.9, 180, 39 }, false },
+    // The place, whether the factor is damaged, and the error.
+    for ([_]struct { f64, f64, bool, ?anyerror }{
+        .{ -76.5, 38.9, true, error.OutsideWorld },
+        .{ -76.5, -39, true, error.OutsideWorld },
+        .{ 50, 5, true, error.OutsideWorld },
+        .{ -60, 5, true, error.OutsideWorld },
+        .{ 10, 86, false, error.NearPole },
+        .{ 10, 88, false, error.NearPole },
+        .{ 10, -89, false, error.NearPole },
+        .{ 10, 85, false, null },
+        .{ 179.9, 38.9, false, null },
+        .{ -180, 38.9, false, null },
     }) |case| {
-        const box, const lost = case;
+        const lon, const lat, const damaged, const lost = case;
+        errdefer std.debug.print("the chart at {d} {d}\n", .{ lon, lat });
+        const box = [4]f64{ lon, lat, lon + 0.1, lat + 0.1 };
         var b = try s57.write.Builder.init(a, .{ .dsnm = "TS5AWAY1.000", .edtn = "1", .updn = "0", .isdt = "20261221", .params = .{ .cscl = 12_000 } });
         const ring = [_]s57.write.Point{ .{ .lon = box[0], .lat = box[1] }, .{ .lon = box[2], .lat = box[1] }, .{ .lon = box[2], .lat = box[3] }, .{ .lon = box[0], .lat = box[3] }, .{ .lon = box[0], .lat = box[1] } };
         _ = try b.area(try b.objectCode("M_COVR"), &.{&ring}, &.{.{ .code = try b.attributeCode("CATCOV"), .value = "1" }});
         _ = try b.area(try b.objectCode("DEPARE"), &.{&ring}, &.{ .{ .code = s57.ATTR_DRVAL1, .value = "5" }, .{ .code = s57.ATTR_DRVAL2, .value = "9" } });
         const data = try b.write(a, null);
-        if (lost) {
-            // The factor of the coordinates, 10,000,000, with one byte damaged: 39 degrees
-            // comes out as more than 90.
+        if (damaged) {
+            // The factor of the coordinates, 10,000,000, with one byte damaged: each
+            // coordinate comes out 4.7 times as large.
             const at = std.mem.indexOf(u8, data, &.{ 0x80, 0x96, 0x98, 0 }) orelse return error.NoFactor;
             data[at + 2] = 0x20;
         }
         try tc.write(io, folder.dir, &.{.{ .name = "TS5AWAY1.000", .data = data }});
         const file = try std.fs.path.join(a, &.{ ".zig-cache", "tmp", &folder.sub_path, "TS5AWAY1.000" });
-        if (lost) {
-            try t.expectError(error.OutsideWorld, tile57.bake.chartBytes(file, null));
-            try t.expectError(error.OutsideWorld, Chart.openTiles(io, file));
+        if (lost) |e| {
+            try t.expectError(e, tile57.bake.chartBytes(file, null));
+            try t.expectError(e, Chart.openTiles(io, file));
         } else {
             tile57.freeBytes((try tile57.bake.chartBytes(file, null)).?);
             (try Chart.openTiles(io, file)).deinit();

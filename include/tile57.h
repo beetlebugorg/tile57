@@ -34,8 +34,7 @@
  *   an optional caller-owned tile57_error* it fills on failure — see section 2.
  *   Out-parameters are always defined on return: the result on TILE57_OK,
  *   NULL/0 otherwise. "Nothing produced" is NOT a failure — a call that finds
- *   nothing (a chart that bakes no tiles, a tile nobody owns, a chart with no
- *   SCAMIN values) returns TILE57_OK with a NULL/zero out.
+ *   nothing (a tile nobody owns, a chart with no SCAMIN values) returns TILE57_OK with a NULL/zero out.
  *
  * Lifetime: a handle must OUTLIVE every borrower still holding it: a compositor
  *   borrows its charts (close the compositor first, then the charts), and in
@@ -303,10 +302,10 @@ tile57_status tile57_enc_catalog(const uint8_t *catalog_031, size_t len,
 
 /* Bake ONE chart (+ its .001.. updates, read from disk) to PMTiles bytes over
  * its NATIVE band zoom range and nothing else. Returned in *out / *out_len
- * (free with tile57_free); NULL/0 when the chart produced no tiles. For a host
+ * (free with tile57_free). For a host
  * persisting a per-chart tile cache to disk — open the archives as charts
  * (section 4) and compose them (section 5). A chart that does not open, or that
- * has no features, is an error. An update that does not apply is not: the
+ * has no features, or that gives no tile, is an error. An update that does not apply is not: the
  * archive has the chart without it, and tile57_chart_report names it. */
 tile57_status tile57_bake_chart_bytes(const char *path, uint8_t **out, size_t *out_len,
                                      tile57_error *err);

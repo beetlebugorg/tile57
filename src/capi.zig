@@ -349,8 +349,8 @@ fn jsonStr(a: std.mem.Allocator, buf: *std.ArrayList(u8), s: []const u8) !void {
 }
 
 /// Bake ONE cell (+ its updates, read from disk) to PMTiles bytes over its NATIVE
-/// band zoom range, into *out / *out_len (free with tile57_free); NULL/0 when the
-/// cell produced no tiles. See tile57.h.
+/// band zoom range, into *out / *out_len (free with tile57_free). A cell
+/// that gives no tile is an error. See tile57.h.
 export fn tile57_bake_chart_bytes(path: ?[*:0]const u8, out: ?*?[*]u8, out_len: ?*usize, err: ?*CError) callconv(.c) c_int {
     const o, const n = bytesOut(out, out_len) catch return failWith(err, .badarg, bad_out);
     const p = spanOpt(path) orelse return failWith(err, .badarg, "path must not be null");

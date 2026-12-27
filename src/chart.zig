@@ -926,7 +926,7 @@ fn writeAuxFromDir(io: std.Io, cell_path: []const u8, out_path: []const u8, name
 /// zoom range (`bandZooms(bandOf(cscl))`) and nothing else — the composite model bakes
 /// each cell at its own compilation scale; the stitcher combines them and handles any
 /// cross-band zoom expansion. Returns the bytes (gpa-owned; free with tile57_free).
-/// null = nothing baked.
+/// A chart that gives no tile is an error.
 ///
 /// The archive metadata embeds the cell's own coverage (M_COVR + cscl + date/name),
 /// so the composite stitcher rebuilds the ownership partition from the baked archives
@@ -1016,8 +1016,9 @@ fn bakeFilesNow(cf: *const CellFiles, cell_name: []const u8, rules_dir: ?[]const
     const opened = &kept.?;
     if (until != .ready) noteReport(opened.report, stem); // its outline said it
     if (!opened.cell.cancelled) if (opened.cell.bounds()) |b| {
-        // A chart over the 180th meridian can go on past it, up to one turn.
-        if (b[1] > 90 or b[3] < -90 or b[0] > 360 or b[2] < -360) return error.OutsideWorld;
+        // A chart over the 180th meridian goes on past it, and has a part on this side.
+        if (b[1] > 90 or b[3] < -90 or b[0] > 180 or b[2] < -180) return error.OutsideWorld;
+        if (b[1] > tile.max_lat or b[3] < -tile.max_lat) return error.NearPole;
     };
     if (names) |n| {
         for (opened.cell.features) |f| for (f.attrs) |at| try n.add(gpa, at.value);
@@ -1043,7 +1044,7 @@ fn bakeFilesNow(cf: *const CellFiles, cell_name: []const u8, rules_dir: ?[]const
     const updates = try cov_arena.allocator().alloc([]const u8, cf.updates.len);
     for (updates, cf.updates) |*b, u| b.* = u.bytes orelse "";
     const cell_in = [_]ChartInput{.{ .base = cf.base, .updates = updates, .name = stem }};
-    return bakeArchiveOpts(&cell_in, resolveRulesDir(rules_dir), 0, zr.max, .mlt, true, opts.feature_links, null, null, side);
+    return try bakeArchiveOpts(&cell_in, resolveRulesDir(rules_dir), 0, zr.max, .mlt, true, opts.feature_links, null, null, side) orelse error.NoTiles;
 }
 
 // ---- parallel batch cell-bake -------------------------------------------------

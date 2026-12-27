@@ -72,10 +72,13 @@ pub inline fn lonToWorld(lon: f64) f64 {
     return (lon + 180.0) / 360.0;
 }
 
+/// The latitude at which the map of web-mercator ends, to the north and to the south.
+pub const max_lat = 85.05112878;
+
 /// Normalised web-mercator: lon/lat (deg) -> (x,y) in [0,1], y down.
 pub fn lonLatToWorld(lon: f64, lat: f64) [2]f64 {
     const wx = lonToWorld(lon);
-    const clamped = std.math.clamp(lat, -85.05112878, 85.05112878);
+    const clamped = std.math.clamp(lat, -max_lat, max_lat);
     const rad = clamped * std.math.pi / 180.0;
     const wy = (1.0 - std.math.log(f64, std.math.e, std.math.tan(rad) + 1.0 / std.math.cos(rad)) / std.math.pi) / 2.0;
     return .{ wx, wy };
@@ -351,7 +354,7 @@ pub fn lightSearchBounds(tb: LonLatBox, reach: f64) LonLatBox {
     const south = tb[1] - lat;
     const north = tb[3] + lat;
     // lonLatToWorld clamps the anchors of polar lights at the map edge.
-    return .{ tb[0] - lon, if (south <= -85.05112878) -90 else south, tb[2] + lon, if (north >= 85.05112878) 90 else north };
+    return .{ tb[0] - lon, if (south <= -max_lat) -90 else south, tb[2] + lon, if (north >= max_lat) 90 else north };
 }
 
 test "the last tile of a light leg still finds its anchor towards the pole" {
