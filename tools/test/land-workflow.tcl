@@ -264,7 +264,7 @@ set h [file join $tmp h7]
 branch land/e-fast [list src/e.zig "// e\n"]
 lassign [land -watch -once -handoff $h] rc out
 check "fast: the way" [pathOf land/e-fast] fast
-check "fast: its checks" [rowsOf land/e-fast] {fmt repo changes build test-1 test-2 symbology-unit symbology}
+check "fast: its checks" [rowsOf land/e-fast] {fmt repo changes build test-1 test-2 test-3 symbology-unit symbology}
 lassign [land -publish $h] rc out
 check "fast: it lands" [onMain src/e.zig] 1
 # A fast branch that changes symbology runs its test steps too, so a
@@ -314,7 +314,7 @@ lassign [land -watch -once -handoff $h -only fast] rc out
 check "deep: -only fast skips it" [glob -nocomplain -directory $h *.land] {}
 lassign [land -watch -once -handoff $h -only full] rc out
 check "deep: the full path" [pathOf land/g-deep] full
-check "deep: the full run has the area checks, more than the fast path" [expr {"test-1" in [rowsOf land/g-deep] && "test-2" in [rowsOf land/g-deep] && [llength [rowsOf land/g-deep]] > 4}] 1
+check "deep: the full run has the area checks, more than the fast path" [expr {"test-1" in [rowsOf land/g-deep] && "test-2" in [rowsOf land/g-deep] && "test-3" in [rowsOf land/g-deep] && [llength [rowsOf land/g-deep]] > 4}] 1
 g push -q origin --delete land/g-deep
 g fetch -q --prune origin
 branch land/i-fast [list src/i.zig "// i\n"]
@@ -404,6 +404,12 @@ check "unsigned: the reason" [string match "*no valid signature: [string range $
 check "unsigned: the branch stays, and does not run again" [list [expr {"u-unsigned" in [heads]}] [expr {$odd in [split [readFile $state/failed] \n]}]] {1 1}
 g push -q origin --delete land/u-unsigned
 
+# A merge of REF into the branch with its list of commits.
+proc listedMerge {title ref} {
+    set list [g log --reverse --no-merges "--format=- %h %s (%an)" HEAD..$ref]
+    g merge -q --no-ff -m "$title\n\n$list" $ref
+}
+
 # 10. A branch with a merge of main in it lands: so its author solves a conflict.
 g checkout -q -B work origin/main
 g commit -q --allow-empty -m "Main went on"
@@ -413,7 +419,7 @@ g checkout -q -B side $old
 wfile $wc/src/side.zig "// n\n"
 g add -A
 g commit -q -m "Work on n"
-g merge -q --no-ff -m "Merge main into the branch" origin/main
+listedMerge "Merge main into the branch" origin/main
 g push -q origin side:refs/heads/land/n-with-main
 g push -q origin --delete land/m-merged
 g checkout -q main
@@ -464,7 +470,7 @@ check "gone: the publish drops a request whose branch is gone" [reqNames] {}
 # for the same tip, main, and tree.
 proc parts {h args} {
     file delete -force $h; file mkdir $h
-    foreach p {main test-1 test-2 symbology} {
+    foreach p {main test-1 test-2 test-3 symbology symbology-web} {
         if {[dict exists $args $p]} {set ::env(TILE57_LAND_FAKE_FAIL) [dict get $args $p]}
         lassign [land -watch -once -handoff $h -part $p] rc out
         catch {unset ::env(TILE57_LAND_FAKE_FAIL)}
@@ -480,12 +486,12 @@ check "-part: it needs -handoff" [lindex [land -watch -once -part test-1] 0] 1
 set tip [branch land/p-one [list src/p1.zig "// p1\n"]]
 set h [file join $tmp h70]
 parts $h
-check "parts: three files" [lmap f [lsort [glob -directory $h *.land]] {file tail $f}] {land-p-one.main.land land-p-one.symbology.land land-p-one.test-1.land land-p-one.test-2.land}
+check "parts: a file of each part" [lmap f [lsort [glob -directory $h *.land]] {file tail $f}] {land-p-one.main.land land-p-one.symbology-web.land land-p-one.symbology.land land-p-one.test-1.land land-p-one.test-2.land land-p-one.test-3.land}
 check "parts: the checks of main" [rowsOf $h/land-p-one.main.land] {fmt repo changes build symbology-unit}
-check "parts: the checks of test-1 and test-2" [list [rowsOf $h/land-p-one.test-1.land] [rowsOf $h/land-p-one.test-2.land]] {test-1 test-2}
+check "parts: the checks of test-1 to test-3" [lmap k {1 2 3} {rowsOf $h/land-p-one.test-$k.land}] {test-1 test-2 test-3}
 check "parts: the checks of symbology" [rowsOf $h/land-p-one.symbology.land] {symbology}
 # One part is missing: nothing lands, and nothing is recorded.
-foreach miss {main test-1 test-2 symbology} {
+foreach miss {main test-1 test-2 test-3 symbology symbology-web} {
     set h2 [file join $tmp h71-$miss]; file delete -force $h2; file mkdir $h2
     foreach f [glob -directory $h *.land] {if {![string match *.$miss.land $f]} {file copy $f $h2}}
     lassign [land -publish $h2] rc out
@@ -504,19 +510,19 @@ set h2 [file join $tmp h73]; file delete -force $h2; file copy $h $h2
 file copy $h2/land-p-one.test-1.land $h2/again.land
 lassign [land -publish $h2] rc out
 check "parts: two results of one part, nothing lands" [list [onMain src/p1.zig] [string match "*two results of one part*" $out]] {0 1}
-# The three parts together land.
+# All parts together land.
 lassign [land -publish $h] rc out
-check "parts: three parts land" [onMain src/p1.zig] 1
+check "parts: all parts land" [onMain src/p1.zig] 1
 check "parts: the branch is gone" [heads] {}
 check "parts: the states of the new main" [lsort [lmap l [split [string trim [readFile $state/states-$tip.tsv]] \n] {lindex $l 0}]] \
-    {build changes fmt repo symbology symbology-unit test-1 test-2}
+    {build changes fmt repo symbology symbology-unit test-1 test-2 test-3}
 # One part fails: the branch fails, also when the other parts are missing.
 set tip [branch land/p-two [list src/p2.zig "// p2\n"]]
 wfile $state/states-[g rev-parse origin/main].tsv "test-2 ok\n"
 set h [file join $tmp h74]
 parts $h test-2 test-2=fail
 check "parts: the failed part" [dict get [readFile $h/land-p-two.test-2.land] result] failed
-check "parts: the other parts passed" [lmap p {main test-1 symbology} {dict get [readFile $h/land-p-two.$p.land] result}] {passed passed passed}
+check "parts: the other parts passed" [lmap p {main test-1 test-3 symbology symbology-web} {dict get [readFile $h/land-p-two.$p.land] result}] {passed passed passed passed passed}
 set h2 [file join $tmp h75]; file delete -force $h2; file mkdir $h2
 file copy $h/land-p-two.test-2.land $h2
 lassign [land -publish $h2] rc out
@@ -553,6 +559,9 @@ after 1100
 set t3 [onto land/q-three land/q-two [list src/q3.zig "// q3\n"]]
 after 1100
 set alone [branch land/q-alone [list src/q4.zig "// q4\n"]]
+# An old branch whose tip main has already: the land does not delete it.
+g fetch -q origin
+g push -q origin origin/main:refs/heads/land/q-old
 set h [file join $tmp h80]; file delete -force $h
 lassign [land -watch -once -handoff $h] rc out
 check "chain: only the top runs the checks" [lmap f [lsort [glob -directory $h *.land]] {file tail $f}] {land-q-three.land}
@@ -560,8 +569,10 @@ check "chain: the line" [string match "*land/q-one is in land/q-*only*" $out] 1
 lassign [land -publish $h] rc out
 check "chain: all three are on main" [list [onMain src/q1.zig] [onMain src/q2.zig] [onMain src/q3.zig]] {1 1 1}
 check "chain: main is the top" [g rev-parse origin/main] $t3
-check "chain: the three branches are gone, the other stays" [heads] {q-alone}
+check "chain: the three branches are gone, the others stay" [heads] {q-alone q-old}
+check "chain: the line of the old branch" [string match "*land/q-old stays: main had its tip*" $out] 1
 g push -q origin --delete land/q-alone
+catch {g push -q origin --delete land/q-old}
 g fetch -q --prune origin
 # The top fails: its tip goes into the file failed, and the pass after it
 # takes the one below, which lands with the one below it.
@@ -611,6 +622,128 @@ check "take: the full hash" [list $rc [lindex [split $out \n] 0]] {1 {land: -tak
 lassign [land -first] rc out
 check "first: only with -watch" [list $rc [lindex [split $out \n] 0]] {1 {land: -first and -take go with -watch}}
 foreach b [heads] {g push -q origin --delete land/$b}
+
+# A branch whose tip main has already: an old one that nobody deleted. No
+# pass takes it, -first does not name it, and it is not in failed.
+g fetch -q origin
+g push -q origin refs/remotes/origin/main:refs/heads/land/z-old
+g push -q origin refs/remotes/origin/main~1:refs/heads/land/z-older
+set h [file join $tmp h93]; file delete -force $h
+lassign [land -watch -once -first] rc out
+check "on main: -first names no branch" [lsearch -all -inline [split $out \n] first:*] {}
+lassign [land -watch -once -handoff $h] rc out
+check "on main: no pass" [glob -nocomplain -directory $h *.land] {}
+check "on main: not in failed" [expr {[g rev-parse origin/main] in [failedTips] || [g rev-parse origin/main~1] in [failedTips]}] 0
+lassign [land -waiting] rc out
+check "on main: -waiting names none" [list $rc $out] {0 {}}
+set new [branch land/z-new [list src/z.zig "// z\n"]]
+lassign [land -watch -once -first] rc out
+check "on main: a new branch beside them is the first" [lsearch -all -inline [split $out \n] first:*] [list "first: land/z-new@$new"]
+foreach b [heads] {g push -q origin --delete land/$b}
+
+# The lock of -publish: a branch that changes .github/ or tools/land.tcl
+# does not land at GitHub, also when its checks pass. A workflow with a new
+# name, and one that is only deleted, count too.
+g fetch -q origin
+g checkout -q -B work origin/main
+wfile $wc/.github/workflows/old.yml "name: old\n"
+wfile $wc/.github/workflows/two.yml "name: two\n"
+g add -A
+g commit -q -m "Two workflows, landed by hand"
+g push -q origin work:main
+proc changed {name script} {
+    g fetch -q origin
+    g checkout -q -B work origin/main
+    eval $script
+    g add -A
+    g commit -q -m "Change $name"
+    g push -q -f origin work:refs/heads/$name
+    g fetch -q origin
+    g rev-parse origin/$name
+}
+set i 0
+foreach {label script file} {
+    "a new workflow" {wfile $::wc/.github/workflows/new.yml "name: new\n"} .github/workflows/new.yml
+    "a changed workflow" {wfile $::wc/.github/workflows/old.yml "name: changed\n"} .github/workflows/old.yml
+    "a file of .github/actions" {wfile $::wc/.github/actions/a/action.yml "name: a\n"} .github/actions/a/action.yml
+    "the lander" {wfile $::wc/tools/land.tcl "[readFile $::wc/tools/land.tcl]# more\n"} tools/land.tcl
+    "a deleted workflow" {g rm -q .github/workflows/old.yml} .github/workflows/old.yml
+    "a workflow with a new name" {g mv .github/workflows/two.yml .github/workflows/three.yml} .github/workflows/three.yml
+    "a workflow with a letter outside of ASCII" {wfile $::wc/.github/workflows/\u00e9.yml "name: e\n"} .github/workflows/\u00e9.yml
+    "a workflow with a quote in its name" {wfile $::wc/.github/workflows/a\"b.yml "name: q\n"} .github/workflows/a\"b.yml
+} {
+    incr i
+    set before [g rev-parse origin/main]
+    set tip [changed land/lock-$i $script]
+    set h [file join $tmp h94-$i]; file delete -force $h
+    lassign [land -watch -once -handoff $h] rc out
+    check "lock, $label: the checks pass" [dict get [readFile $h/land-lock-$i.land] result] passed
+    lassign [land -publish $h] rc out
+    g fetch -q origin
+    check "lock, $label: main stays" [g rev-parse origin/main] $before
+    check "lock, $label: the reason" [string match "*it changes*`$file`*lands only by hand*" $out] 1
+    check "lock, $label: in failed" [expr {$tip in [failedTips]}] 1
+    if {$file eq ".github/workflows/three.yml"} {set renamed $out}
+    g push -q origin --delete land/lock-$i
+    g checkout -q main
+}
+check "lock: a new name counts both files" [string match "*`.github/workflows/two.yml`*" $renamed] 1
+set tip [branch land/lock-ok [list src/ok.zig "// ok\n"]]
+set h [file join $tmp h95]; file delete -force $h
+lassign [land -watch -once -handoff $h] rc out
+lassign [land -publish $h] rc out
+check "lock: a branch of code lands" [onMain src/ok.zig] 1
+
+# A merge lists the commits that it merges: with no list, or with a list
+# that misses one, the branch does not land. With more than 50 commits the
+# first 50 are enough. LISTED is the number of lines of the list.
+proc trainOf {name n listed} {
+    g fetch -q origin
+    g checkout -q -B side-$name origin/main~1
+    for {set i 1} {$i <= $n} {incr i} {
+        wfile $::wc/src/$name-$i.zig "// $i\n"
+        g add -A
+        g commit -q -m "Change $name $i"
+    }
+    g checkout -q -B work origin/main
+    set list [lrange [split [g log --reverse --no-merges "--format=- %h %s (%an)" HEAD..side-$name] \n] 0 $listed-1]
+    set text "Merge side-$name: Change $name"
+    if {$listed} {append text "\n\n[join $list \n]"}
+    if {$n > $listed && $listed} {append text "\n- and [expr {$n - $listed}] more"}
+    g merge -q --no-ff -m $text side-$name
+    g push -q -f origin work:refs/heads/land/$name
+    g fetch -q origin
+    g checkout -q main
+    g rev-parse origin/land/$name
+}
+g fetch -q origin
+g checkout -q -B work origin/main
+g commit -q --allow-empty -m "Main went on for the lists"
+g push -q origin work:main
+set i 0
+foreach {label n listed nonamed} {
+    "no list" 2 0 2
+    "a list that names one of three" 3 1 2
+} {
+    incr i
+    set before [g rev-parse origin/main]
+    set tip [trainOf list-$i $n $listed]
+    set h [file join $tmp h96-$i]; file delete -force $h
+    lassign [land -watch -once -handoff $h] rc out
+    check "list, $label: the checks pass" [dict get [readFile $h/land-list-$i.land] result] passed
+    lassign [land -publish $h] rc out
+    g fetch -q origin
+    check "list, $label: main stays" [g rev-parse origin/main] $before
+    check "list, $label: the reason" [string match "*a merge does not list the commits that it merges: [string range $tip 0 9] ($nonamed not named)*" $out] 1
+    check "list, $label: how to write it" [string match {*--format="- %h %s (%an)"*} $out] 1
+    check "list, $label: in failed" [expr {$tip in [failedTips]}] 1
+    catch {g push -q origin --delete land/list-$i}
+}
+trainOf list-many 51 50
+set h [file join $tmp h96-many]; file delete -force $h
+lassign [land -watch -once -handoff $h] rc out
+lassign [land -publish $h] rc out
+check "list: 51 commits, 50 listed, lands" [list [onMain src/list-many-1.zig] [onMain src/list-many-51.zig]] {1 1}
 
 # -check: only with -dry, and only names of checks.
 lassign [land HEAD -check fmt] rc out

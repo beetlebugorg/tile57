@@ -177,6 +177,52 @@ fn ordersBefore(ctx: anytype, a_idx: u32, b_idx: u32) bool {
     return ordersBeforeKeys(ctx.date(a_idx), ctx.name(a_idx), ctx.date(b_idx), ctx.name(b_idx));
 }
 
+/// Use the compositor's ownership walk without building an archive or
+/// a partition. A source has all its points at every zoom. Charts above
+/// the governing band fill holes after the charts in that band. A chart far
+/// past its scale comes last, the finest one first. There a finer chart has the
+/// ground, also before its band begins, and the coarse one fills the holes.
+pub fn livePaintOrder(a: std.mem.Allocator, ctx: anytype, order: []u32, z: u8) !void {
+    const cells = try a.alloc(geometry.plane.Cell, order.len);
+    for (order, 0..) |*id, i| id.* = @intCast(i);
+    std.mem.sort(u32, order, ctx, struct {
+        fn first(c: @TypeOf(ctx), i: u32, j: u32) bool {
+            return ordersBefore(c, i, j);
+        }
+    }.first);
+    var floor: u8 = 255;
+    for (order, 0..) |id, position| {
+        const cscl = ctx.cscl(id);
+        const low = bandZooms(bandOf(cscl)).min;
+        floor = @min(floor, low);
+        cells[id] = .{
+            .cscl = if (cscl > 0) cscl else 50_000,
+            .band_floor = low,
+            .order = position,
+            .reach = @import("tiles").band.reach(cscl),
+            .cov1 = &.{},
+        };
+    }
+    // Below every band, mapForZoom selects the lowest available one.
+    const walk = try geometry.plane.tierWalk(a, cells, @max(z, floor));
+    // The archive compositor paints faces in ownership order. Clipped
+    // neighbours share partially covered pixels, so order matters.
+    for (walk.order, 0..) |id, i| order[i] = @intCast(id);
+    const in_reach = try a.alloc(bool, cells.len);
+    @memset(in_reach, false);
+    for (walk.order) |id| in_reach[id] = true;
+    var n = walk.order.len;
+    for (in_reach, 0..) |in, i| if (!in) {
+        order[n] = @intCast(i);
+        n += 1;
+    };
+    std.mem.sort(u32, order[walk.order.len..], cells, struct {
+        fn finer(cs: []const geometry.plane.Cell, i: u32, j: u32) bool {
+            return if (cs[i].cscl != cs[j].cscl) cs[i].cscl < cs[j].cscl else cs[i].order < cs[j].order;
+        }
+    }.finer);
+}
+
 /// coverClipForCell's per-tile verdict — the cheap FULL/EMPTY/SEAM classifier
 /// (spec §2.2) in front of the Martinez boolean:
 ///   .none  — no finer/earlier coverage touches this tile: emit unclipped (the
@@ -221,6 +267,15 @@ fn ringsTouchRect(rings: []const []const s57.LonLat, w: f64, so: f64, e: f64, n:
     return false;
 }
 
+/// True when a coverage has ground in the lon/lat rect [w, s, e, n].
+pub fn coverageInRect(coverage: []const []const []const s57.LonLat, r: [4]f64) bool {
+    for (coverage) |rings| {
+        if (ringsTouchRect(rings, r[0], r[1], r[2], r[3])) return true;
+        if (s57.pointInRings(rings, (r[0] + r[2]) * 0.5, (r[1] + r[3]) * 0.5)) return true;
+    }
+    return false;
+}
+
 /// The finer-scale coverage to subtract from cell `cscl_self`'s fills in tile
 /// (z,x,y): the union of every strictly-finer cell's M_COVR (CATCOV=1), projected
 /// into the tile's i32 space and box-clipped, as a clean ring set. This is the
@@ -231,13 +286,38 @@ fn ringsTouchRect(rings: []const []const s57.LonLat, w: f64, so: f64, e: f64, n:
 /// covers this tile (the cell is finest here → draw everything). Allocated in `a`
 /// (the per-tile scratch), so it lives exactly as long as the tile.
 pub fn coverClipForCell(a: std.mem.Allocator, ctx: anytype, idxs: []const u32, reach_only: ?[]const bool, self_idx: u32, z: u8, x: u32, y: u32, box: tile.Box) !CoverClip {
+    return clipForCell(a, ctx, idxs, reach_only, self_idx, z, x, y, box);
+}
+
+/// The prefix of livePaintOrder contains only cells above the one being
+/// drawn. Apply that same filter in both the quick and the exact test.
+pub fn coverClipAbove(a: std.mem.Allocator, ctx: anytype, above: []const u32, reach_only: []const bool, z: u8, x: u32, y: u32, box: tile.Box) !CoverClip {
+    return clipForCell(a, ctx, above, reach_only, null, z, x, y, box);
+}
+
+fn coversCell(ctx: anytype, idx: u32, self: ?u32) bool {
     // No-M_COVR / unknown-scale cells (cscl <= 0) follow the asymmetric rule
     // (spec §2.1/Q1): they render their own content but ARE clipped by finer
     // real coverage — at bandOf's default scale, the same one their band floor
     // uses — while never clipping others (the `cscl <= 0` skip below: a derived
     // bbox must not cut coarser cells across its empty corners).
+    // In paint order the coverage is the real M_COVR, so there each chart clips.
+    const self_idx = self orelse return true;
+    const cscl = ctx.cscl(idx);
+    if (cscl <= 0) return false;
+    if (idx == self_idx) return false;
     const raw_self = ctx.cscl(self_idx);
     const cscl_self: i32 = if (raw_self > 0) raw_self else 50_000;
+    // Strictly finer coverage always clips. EQUAL-scale neighbours clip by a
+    // deterministic total order — NEWER compilation first (DSID issue date,
+    // refreshed by each applied update), cell name as the final tie — so two
+    // adjacent same-band cells that both chart a seam object emit exactly one
+    // copy AND the newer survey wins the double-owned strip (spec §2.1/Q4:
+    // F(cell c) = union of M_COVR of all cells ordered strictly before c).
+    return cscl < cscl_self or (cscl == cscl_self and ordersBefore(ctx, idx, self_idx));
+}
+
+fn clipForCell(a: std.mem.Allocator, ctx: anytype, idxs: []const u32, reach_only: ?[]const bool, self_idx: ?u32, z: u8, x: u32, y: u32, box: tile.Box) !CoverClip {
     // Cheap FULL/EMPTY/SEAM classification in lon/lat BEFORE any projection or
     // boolean: most tiles are either fully inside one covering cell (drop the
     // whole cell) or touched by no covering edge (emit unclipped) — a rider
@@ -257,10 +337,7 @@ pub fn coverClipForCell(a: std.mem.Allocator, ctx: anytype, idxs: []const u32, r
     var any_seam = false;
     for (idxs, 0..) |idx, j| {
         if (reach_only) |ro| if (ro[j]) continue;
-        if (idx == self_idx) continue;
-        const cscl = ctx.cscl(idx);
-        if (cscl <= 0 or cscl > cscl_self) continue;
-        if (cscl == cscl_self and !ordersBefore(ctx, idx, self_idx)) continue;
+        if (!coversCell(ctx, idx, self_idx)) continue;
         const b = ctx.bounds(idx);
         if (b[0] > e or b[2] < w or b[1] > n or b[3] < so) continue;
         for (ctx.coverage(idx)) |rings| {
@@ -279,16 +356,7 @@ pub fn coverClipForCell(a: std.mem.Allocator, ctx: anytype, idxs: []const u32, r
     var covers = std.ArrayList(geometry.boolean.Polygon).empty;
     for (idxs, 0..) |idx, j| {
         if (reach_only) |ro| if (ro[j]) continue;
-        if (idx == self_idx) continue;
-        const cscl = ctx.cscl(idx);
-        if (cscl <= 0 or cscl > cscl_self) continue; // coarser never clips finer
-        // Strictly finer coverage always clips. EQUAL-scale neighbours clip by a
-        // deterministic total order — NEWER compilation first (DSID issue date,
-        // refreshed by each applied update), cell name as the final tie — so two
-        // adjacent same-band cells that both chart a seam object emit exactly one
-        // copy AND the newer survey wins the double-owned strip (spec §2.1/Q4:
-        // F(cell c) = union of M_COVR of all cells ordered strictly before c).
-        if (cscl == cscl_self and !ordersBefore(ctx, idx, self_idx)) continue;
+        if (!coversCell(ctx, idx, self_idx)) continue;
         for (ctx.coverage(idx)) |rings| {
             var poly = std.ArrayList([]const geometry.boolean.Pt).empty;
             for (rings) |ring| {
@@ -524,7 +592,7 @@ fn chartTiles(b: [4]f64, light_bbox: ?[4]f64, light_range_m: f64, cscl: i32, min
     var z = minzoom;
     while (z <= @min(maxzoom, deepest)) : (z += 1) {
         n +|= tilesOf(b, z, 0);
-        if (light_bbox) |lb| n +|= tilesOf(lb, z, @ceil(scene.lightReachTiles(light_range_m, z, (lb[1] + lb[3]) * 0.5)));
+        if (light_bbox) |lb| n +|= tilesOf(lb, z, @ceil(tile.lightBoxReachTiles(light_range_m, z, lb)));
     }
     return n;
 }
@@ -626,6 +694,29 @@ pub const MAX_TILE_THREADS: usize = 15;
 /// A worker of a bake sets it before it bakes a chart: with W workers for fewer
 /// than W charts, each chart gets the workers that would have no chart.
 pub threadlocal var tile_threads: usize = 1;
+
+/// The workers of a bake that have no chart any more, or null with no such bake.
+/// A worker sets it for its thread, and adds its own threads when it ends. A
+/// chart that is still in work takes some for one batch of tiles, or for the
+/// passes of its rules, and gives them back. So the count of threads that work
+/// stays that of the workers.
+pub threadlocal var spare: ?*std.atomic.Value(usize) = null;
+
+/// Takes `most` spare workers at most, and gives the count. `giveSpare` gives
+/// them back.
+pub fn takeSpare(most: usize) usize {
+    const pool = spare orelse return 0;
+    var have = pool.load(.monotonic);
+    while (have > 0 and most > 0) {
+        const n = @min(have, most);
+        have = pool.cmpxchgWeak(have, have - n, .monotonic, .monotonic) orelse return n;
+    }
+    return 0;
+}
+
+pub fn giveSpare(n: usize) void {
+    if (n > 0) _ = spare.?.fetchAdd(n, .monotonic);
+}
 
 const ParCtx = struct {
     next: std.atomic.Value(usize),
@@ -843,7 +934,7 @@ const TileGenCtx = struct {
             // property — the renderer gates symbol declutter on it (render/gpu.zig
             // belowBandWindow). A cell with no compilation scale gets bandOf's 1:50k
             // default, the same default effScaminFloor uses above.
-            refs[nrefs] = .{ .cell = &be.cell, .cscl = be.cscl, .feature_links = c.feature_links, .portrayal = be.portrayal, .portrayal_plain = be.portrayal_plain, .portrayal_simplified = be.portrayal_simplified, .portrayal_lights = be.portrayal_lights, .dangers = be.dangers, .line_cuts = if (be.line_cuts) |*lc| lc else null, .portrayal_national = be.portrayal_national, .geo = be.geo, .geo_world = be.geo_world, .feat_bbox = be.feat_bbox, .parsed = be.parsed, .band = @backingInt(bandOf(be.cscl)), .suppress_fills = false, .suppress_patterns = false, .cover_clip = cover_clip, .suppress_lines = false, .suppress_points = false, .oscl = oscl, .overscale_hatch = !reach_only[j] and !holefill[j] and be.cscl > 0 and gf_tile < be.cscl and wins_somewhere, .eff_scamin_floor = effScaminFloor(be.cscl), .sounding_scamin = scene.soundingScamin(be.cscl), .light_range_m = be.light_range_m };
+            refs[nrefs] = .{ .cell = &be.cell, .cscl = be.cscl, .feature_links = c.feature_links, .portrayal = be.portrayal, .portrayal_plain = be.portrayal_plain, .portrayal_simplified = be.portrayal_simplified, .portrayal_lights = be.portrayal_lights, .dangers = be.dangers, .line_cuts = if (be.line_cuts) |*lc| lc else null, .portrayal_national = be.portrayal_national, .geo = be.geo, .geo_world = be.geo_world, .feat_bbox = be.feat_bbox, .parsed = be.parsed, .band = @backingInt(bandOf(be.cscl)), .suppress_fills = false, .suppress_patterns = false, .cover_clip = cover_clip, .suppress_lines = false, .suppress_points = false, .oscl = oscl, .overscale_hatch = !reach_only[j] and !holefill[j] and be.cscl > 0 and gf_tile < be.cscl and wins_somewhere, .eff_scamin_floor = effScaminFloor(be.cscl), .sounding_scamin = scene.soundingScamin(be.cscl), .light_range_m = be.light_range_m, .light_latitude = tile.lightLatitude(be.light_bbox) };
             nrefs += 1;
         }
         const mvt_bytes = try scene.encodeTileWith(lines, scratch, scratch, refs[0..nrefs], z, x, y, c.format, c.pick_attrs);
@@ -894,15 +985,20 @@ const TileGenCtx = struct {
         made: []anyerror!?[]u8,
     };
 
+    /// A thread beside the caller, for one batch.
     fn parWork(p: *Par) void {
         var scratch = std.heap.ArenaAllocator.init(p.c.gpa);
         defer scratch.deinit();
         var lines = std.heap.ArenaAllocator.init(p.c.gpa);
         defer lines.deinit();
+        parTake(p, &lines, &scratch);
+    }
+
+    fn parTake(p: *Par, lines: *std.heap.ArenaAllocator, scratch: *std.heap.ArenaAllocator) void {
         while (true) {
             const i = p.next.fetchAdd(1, .monotonic);
             if (i >= p.hi) return;
-            p.made[i - p.lo] = p.c.make(&lines, i, scratch.allocator());
+            p.made[i - p.lo] = p.c.make(lines, i, scratch.allocator());
             _ = scratch.reset(.retain_capacity);
         }
     }
@@ -911,7 +1007,7 @@ const TileGenCtx = struct {
     /// many threads make the tiles of a batch side by side, and this thread writes
     /// them in the order of their index.
     fn run(c: *TileGenCtx, n: usize, threads: usize) void {
-        if (@import("builtin").single_threaded or threads <= 1 or n < 2) {
+        if (@import("builtin").single_threaded or (threads <= 1 and spare == null) or n < 2) {
             var scratch = std.heap.ArenaAllocator.init(c.gpa);
             defer scratch.deinit();
             for (0..n) |i| {
@@ -926,6 +1022,9 @@ const TileGenCtx = struct {
             return;
         };
         defer c.gpa.free(made);
+        // This thread keeps its memory from batch to batch, as with one thread.
+        var scratch = std.heap.ArenaAllocator.init(c.gpa);
+        defer scratch.deinit();
         var lo: usize = 0;
         while (lo < n) : (lo += BATCH) {
             c.failed catch return;
@@ -934,10 +1033,14 @@ const TileGenCtx = struct {
             var p = Par{ .c = c, .next = .init(lo), .lo = lo, .hi = hi, .made = made };
             var pool: [MAX_TILE_THREADS]std.Thread = undefined;
             var spawned: usize = 0;
-            const want = @min(threads, hi - lo, MAX_TILE_THREADS + 1);
+            // The workers that have no chart any more help with this batch.
+            const own = @min(@max(threads, 1), hi - lo, MAX_TILE_THREADS + 1);
+            const lent = takeSpare(@min(hi - lo, MAX_TILE_THREADS + 1) - own);
+            const want = own + lent;
             while (spawned + 1 < want) : (spawned += 1) pool[spawned] = rank.spawn(.{}, parWork, .{&p}) catch break;
-            parWork(&p); // this thread makes tiles too
+            parTake(&p, &c.lines, &scratch); // this thread makes tiles too
             for (pool[0..spawned]) |t| t.join();
+            giveSpare(lent);
             for (lo..hi) |i| c.put(i, made[i - lo]);
         }
     }
@@ -1126,7 +1229,7 @@ pub const Baker = struct {
                 // there's a coverage hole, not stray light figures at overview zoom).
                 if (holefill_z) continue;
                 const lb = sp.light_bbox orelse continue;
-                const reach = scene.lightReachTiles(sp.light_range_m, z, (lb[1] + lb[3]) * 0.5);
+                const reach = tile.lightBoxReachTiles(sp.light_range_m, z, lb);
                 // Saturating: the range comes from a light's attributes, and
                 // the box below clamps to the tile grid.
                 const m: u32 = numcast.satInt(u32, @ceil(reach));
@@ -1936,6 +2039,32 @@ fn countOverscHatches(a: std.mem.Allocator, sink: *CollectSink, z: u8, x: u32, y
     return n;
 }
 
+test "a directional light near either pole still reaches the last tile of its leg" {
+    const gpa = std.testing.allocator;
+    const noop = struct {
+        fn run(_: ?*anyopaque, _: u8, _: u32, _: u32, _: []const u8) anyerror!void {}
+    };
+    var baker = Baker.init(gpa, 16, 16, .{ .ctx = null, .func = noop.run });
+    defer baker.deinit();
+    // A 10 NM eastward leg at 70 degrees ends at longitude 0.486427.
+    // A second light one degree closer to the equator must not shorten it.
+    const Case = struct { lo: f64, hi: f64, y: u32 };
+    for ([_]Case{
+        .{ .lo = 69, .hi = 70, .y = 14666 },
+        .{ .lo = -70, .hi = -69, .y = 50869 },
+    }) |c| {
+        const spans = [_]CellSpan{.{
+            .bounds = .{ -0.01, c.lo - 0.01, 0.003, c.hi + 0.01 },
+            .light_bbox = .{ 0, c.lo, 0, c.hi },
+            .light_range_m = 18_520,
+        }};
+        const at_end = TileClip{ .zs = 16, .sx = 32856, .sy = c.y };
+        try std.testing.expectEqual(1, baker.plannedTiles(.berthing, &spans, 1, .extend_min, at_end));
+        const away = TileClip{ .zs = 16, .sx = 32858, .sy = c.y };
+        try std.testing.expectEqual(0, baker.plannedTiles(.berthing, &spans, 1, .extend_min, away));
+    }
+}
+
 test "buildTileMap reach ring: a light cell contributes one ring beyond its bbox" {
     const gpa = std.testing.allocator;
     const nop = struct {
@@ -1981,6 +2110,58 @@ test "buildTileMap reach ring: a light cell contributes one ring beyond its bbox
     // ≈ 3.4 tiles -> ceil 4 -> a 9x9 block around the one-tile bbox.
     const ground = [_]CellSpan{.{ .bounds = inner, .light_bbox = inner, .light_range_m = 9.0 * 1852.0 }};
     try std.testing.expectEqual(@as(usize, 9 * 9), baker.plannedTiles(.harbor, &ground, 1, .extend_min, null));
+}
+
+test "a directional light draws through the last tile towards the equator" {
+    const gpa = std.testing.allocator;
+    var arena = std.heap.ArenaAllocator.init(gpa);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const feats = [_]s57.Feature{.{
+        .rcnm = 100,
+        .rcid = 1,
+        .prim = 1,
+        .objl = 75,
+        .refs = &.{.{ .name = .{ .rcnm = s57.RCNM_VI, .rcid = 1 }, .ornt = 255 }},
+    }};
+    const z = 17;
+    const lon = 0.001;
+    inline for (.{ 70.0, -70.0 }) |lat| {
+        var cell = try testCell(gpa, lon, lat, 5_000, &feats);
+        defer cell.deinit();
+        const bearing = if (lat > 0) "180" else "0";
+        const streams = [_]?[]const u8{
+            "ViewingGroup:27070;DrawingPriority:8;LineStyle:dash,3.51,0.32,CHBLK;AugmentedRay:GeographicCRS," ++ bearing ++ ",GeographicCRS,18520;LineInstruction:_simple_;ClearGeometry",
+        };
+        const fbb = [_]?[4]f64{.{ lon, lat, lon, lat }};
+        const lr = scene.collectLightReach(&cell, &streams);
+        const home = lonLatToTile(lon, lat, z);
+        var be = Backend{
+            .cell = cell,
+            .portrayal = &streams,
+            .feat_bbox = &fbb,
+            .bounds = tile.tileBoundsLonLat(z, home[0], home[1]),
+            .cscl = 5_000,
+            .light_bbox = lr.bbox,
+            .light_range_m = lr.range_m,
+        };
+        // A 10 NM leg ends at latitude ±69.832966855. Limit the work
+        // to the tile containing its tip, over 177 tiles from the light.
+        const tx = 65536;
+        const ty = if (lat > 0) 29511 else 101560;
+        var sink = CollectSink{ .a = a, .tiles = std.AutoHashMap(u64, []u8).init(a) };
+        var baker = Baker.init(gpa, z, z, .{ .ctx = &sink, .func = CollectSink.run });
+        defer baker.deinit();
+        try baker.bakeBand(.berthing, (&be)[0..1], 1, .extend_min, .{ .zs = z, .sx = tx, .sy = ty }, null, null);
+        const bytes = sink.tiles.get(tileKey(z, tx, ty)) orelse return error.MissingLightTip;
+        const raw = try gzip.decompress(a, bytes, gzip.max_tile);
+        const layers = try mvt.decode(a, raw);
+        var lines: usize = 0;
+        for (layers) |layer| {
+            if (std.mem.startsWith(u8, layer.name, "lines")) lines += layer.features.len;
+        }
+        try std.testing.expect(lines > 0);
+    }
 }
 
 test "ground-length directional leg bakes across every tile it crosses" {

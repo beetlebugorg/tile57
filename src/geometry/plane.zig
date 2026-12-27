@@ -10,7 +10,7 @@
 //! not drawn below its band floor, "which cells are in the pool" depends on the
 //! zoom. Computing ownership once would open a permanent blank window over every
 //! basin owned by a below-floor fine cell (the HOLES blocker); recomputing per
-//! distinct floor (≤6 tiers) closes it geometrically.
+//! tier (partition.tiersOf) closes it geometrically.
 //!
 //! Everything runs on integer coordinates via `boolean.Pt` (i64): coverage is
 //! stored as degrees × 10⁷, so seams that adjacent cells digitised independently

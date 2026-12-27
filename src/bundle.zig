@@ -391,13 +391,13 @@ pub fn bakePartitionDebug(io: std.Io, gpa: std.mem.Allocator, root_path: []const
     } else {
         // Merged: the band governing each zoom. Build that tier lazily, one resident at
         // a time (coarse→fine as z rises), so the finest tier is only built if reached.
-        const floors = try distinctFloorsDesc(a, cells);
+        const tiers = try geometry.partition.tiersOf(a, cells);
         var cur_tier: i16 = -1;
         var cur_faces: []geometry.plane.OwnedCell = &.{};
         defer if (cur_tier >= 0) geometry.plane.freeOwned(gpa, cur_faces);
         var z: u8 = minzoom;
         while (z <= maxzoom) : (z += 1) {
-            const t = governingTier(floors, z);
+            const t = governingTier(tiers, z);
             if (cur_tier != @as(i16, t)) {
                 if (cur_tier >= 0) geometry.plane.freeOwned(gpa, cur_faces);
                 cur_faces = try geometry.plane.ownedAtTierIndexed(gpa, cells, t);
@@ -432,23 +432,11 @@ fn deg7(d: f64) i32 {
     return @intFromFloat(@round(d * 1e7));
 }
 
-// Distinct band floors, DESCENDING (finest floor first) — the tier ladder.
-fn distinctFloorsDesc(a: std.mem.Allocator, cells: []const engine.geometry.plane.Cell) ![]u8 {
-    var seen = std.AutoHashMap(u8, void).init(a);
-    for (cells) |c| try seen.put(c.band_floor, {});
-    const out = try a.alloc(u8, seen.count());
-    var it = seen.keyIterator();
-    var i: usize = 0;
-    while (it.next()) |k| : (i += 1) out[i] = k.*;
-    std.mem.sort(u8, out, {}, comptime std.sort.desc(u8));
-    return out;
-}
-
-// The band floor governing zoom `z`: the largest floor ≤ z, or the coarsest if z is
-// below every floor (so zooming out never falls off the bottom).
-fn governingTier(floors_desc: []const u8, z: u8) u8 {
-    for (floors_desc) |t| if (t <= z) return t;
-    return floors_desc[floors_desc.len - 1];
+// The tier governing zoom `z`: the largest one ≤ z, or the coarsest if z is below every
+// tier (so zooming out never falls off the bottom).
+fn governingTier(tiers_desc: []const u8, z: u8) u8 {
+    for (tiers_desc) |t| if (t <= z) return t;
+    return tiers_desc[tiers_desc.len - 1];
 }
 
 /// Project + clip one tier's faces into the tiles of zoom `z` and stream them to `sw`

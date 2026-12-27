@@ -796,6 +796,44 @@ export fn tile57_chart_open(path: ?[*:0]const u8, out: ?*?*Chart, err: ?*CError)
     return OK;
 }
 
+/// Open a source ENC and its updates. The view runs the rules.
+export fn tile57_chart_open_source(path: ?[*:0]const u8, out: ?*?*Chart, err: ?*CError) callconv(.c) c_int {
+    const o = out orelse return failWith(err, .badarg, "out must not be null");
+    o.* = null;
+    const p = spanOpt(path) orelse return failWith(err, .badarg, "path must not be null");
+    if (p.len == 0) return failWith(err, .badarg, "path must not be empty");
+    o.* = Chart.openSource(sharedIo(), p) catch |e| return failCtx(err, e, p);
+    return OK;
+}
+
+/// Check the source and update order before consulting a private, local cache.
+export fn tile57_chart_open_cached_source(path: ?[*:0]const u8, cache: ?[*]const u8, len: usize, out: ?*?*Chart, status: ?*c_int, err: ?*CError) callconv(.c) c_int {
+    if (status) |s| s.* = 0;
+    const o = out orelse return failWith(err, .badarg, "out must not be null");
+    o.* = null;
+    const p = spanOpt(path) orelse return failWith(err, .badarg, "path must not be null");
+    if (p.len == 0) return failWith(err, .badarg, "path must not be empty");
+    if ((cache == null and len != 0) or len > std.math.maxInt(u32)) return failWith(err, .badarg, "invalid cache buffer");
+    const bytes = if (cache) |b| b[0..len] else &.{};
+    const c = Chart.openCachedSource(sharedIo(), p, bytes) catch |e| return failCtx(err, e, p);
+    if (status) |s| s.* = switch (c.sourceCacheStatus()) {
+        .disabled => 0,
+        .miss => 1,
+        .hit => 2,
+        .stale => 3,
+        .invalid => 4,
+    };
+    o.* = c;
+    return OK;
+}
+
+export fn tile57_chart_source_cache(handle: ?*Chart, out: ?*?[*]u8, out_len: ?*usize, err: ?*CError) callconv(.c) c_int {
+    const o, const n = bytesOut(out, out_len) catch return failWith(err, .badarg, bad_out);
+    const c = handle orelse return failWith(err, .badarg, "chart must not be null");
+    const bytes = c.sourceCacheBytes(gpa) catch |e| return fail(err, e);
+    return exportOut(err, o, n, bytes);
+}
+
 /// Open a baked PMTiles archive from in-memory bytes (copied). See tile57.h.
 export fn tile57_chart_open_bytes(pmtiles_ptr: ?[*]const u8, len: usize, out: ?*?*Chart, err: ?*CError) callconv(.c) c_int {
     const o = out orelse return failWith(err, .badarg, "out must not be null");
@@ -1041,6 +1079,72 @@ export fn tile57_chart_png(
     const settings: mariner.Settings = if (m) |p| (marinerChecked(p) orelse return failWith(err, .badarg, bad_mariner)) else .{};
     const bytes = c.renderView(lon, lat, zoom, width, height, paletteOf(&settings), &settings, .png, null) catch |e| return fail(err, e);
     return exportOut(err, o, n, bytes);
+}
+
+const DamageFrame = @import("render").damage.Frame;
+const Rect = @import("render").damage.Rect;
+
+/// The view of one chart, or of several live charts, kept for repaints.
+export fn tile57_chart_frame(charts: ?[*]const ?*Chart, count: usize, lon: f64, lat: f64, zoom: f64, width: u32, height: u32, m: ?*const CMariner, out: ?*?*DamageFrame, err: ?*CError) callconv(.c) c_int {
+    const o = out orelse return failWith(err, .badarg, "out must not be null");
+    o.* = null;
+    const list = charts orelse return failWith(err, .badarg, "charts must not be null");
+    if (count == 0) return failWith(err, .badarg, "charts must not be empty");
+    if (count > MAX_ITEMS) return failWith(err, .badarg, bad_count);
+    if (width == 0 or height == 0 or width > MAX_RENDER_PX or height > MAX_RENDER_PX)
+        return failWith(err, .badarg, bad_size);
+    const settings: mariner.Settings = if (m) |p| (marinerChecked(p) orelse return failWith(err, .badarg, bad_mariner)) else .{};
+    const palette = paletteOf(&settings);
+    const members = gpa.alloc(*Chart, count) catch |e| return fail(err, e);
+    defer gpa.free(members);
+    for (members, list[0..count]) |*member, c| member.* = c orelse return failWith(err, .badarg, "a chart in charts is null");
+    const frame = if (members.len == 1)
+        members[0].retainView(gpa, lon, lat, zoom, width, height, palette, &settings)
+    else
+        chart.retainSources(gpa, members, lon, lat, zoom, width, height, palette, &settings);
+    return frameOut(err, o, frame);
+}
+
+/// The view of a compositor, kept for repaints.
+export fn tile57_compose_frame(handle: ?*compose.ComposeSource, lon: f64, lat: f64, zoom: f64, width: u32, height: u32, m: ?*const CMariner, out: ?*?*DamageFrame, err: ?*CError) callconv(.c) c_int {
+    const o = out orelse return failWith(err, .badarg, "out must not be null");
+    o.* = null;
+    const src = handle orelse return failWith(err, .badarg, "compose must not be null");
+    if (width == 0 or height == 0 or width > MAX_RENDER_PX or height > MAX_RENDER_PX)
+        return failWith(err, .badarg, bad_size);
+    const settings: mariner.Settings = if (m) |p| (marinerChecked(p) orelse return failWith(err, .badarg, bad_mariner)) else .{};
+    return frameOut(err, o, chart.retainComposeView(src, gpa, lon, lat, zoom, width, height, paletteOf(&settings), &settings));
+}
+
+fn frameOut(err: ?*CError, o: *?*DamageFrame, result: anyerror!DamageFrame) c_int {
+    var frame = result catch |e| return fail(err, e);
+    const ptr = gpa.create(DamageFrame) catch |e| {
+        frame.deinit();
+        return fail(err, e);
+    };
+    ptr.* = frame;
+    o.* = ptr;
+    return OK;
+}
+
+export fn tile57_frame_rgba(handle: ?*const DamageFrame, x: u32, y: u32, w: u32, h: u32, out: ?*?[*]u8, out_len: ?*usize, draws: ?*usize, err: ?*CError) callconv(.c) c_int {
+    if (draws) |p| p.* = 0;
+    const o, const n = bytesOut(out, out_len) catch return failWith(err, .badarg, bad_out);
+    const f = handle orelse return failWith(err, .badarg, "frame must not be null");
+    const rect = Rect{ .x = x, .y = y, .w = w, .h = h };
+    if (!rect.valid(f.w, f.h)) return failWith(err, .badarg, "rectangle must fit in the frame and have positive size");
+    const patch = f.paintRect(gpa, rect) catch |e| return fail(err, e);
+    const rc = exportOut(err, o, n, patch.pixels);
+    if (rc == OK) if (draws) |p| {
+        p.* = patch.draws;
+    };
+    return rc;
+}
+
+export fn tile57_frame_close(handle: ?*DamageFrame) callconv(.c) void {
+    const f = handle orelse return;
+    f.deinit();
+    gpa.destroy(f);
 }
 
 /// tile57_chart_png's vector twin: the SAME scene as a deterministic single-page PDF
@@ -1992,32 +2096,50 @@ export fn tile57_compose_labels(
 /// invokes cb->feature once per displayed feature the point falls in. See
 /// tile57.h.
 export fn tile57_compose_query(handle: ?*compose.ComposeSource, lon: f64, lat: f64, zoom: f64, m: ?*const CMariner, cb: ?*const CQueryCb, err: ?*CError) callconv(.c) c_int {
+    return composeQuery(handle, lon, lat, zoom, null, m, cb, err);
+}
+
+/// The same from the tiles of `level`. See tile57.h.
+export fn tile57_compose_query_at_level(handle: ?*compose.ComposeSource, lon: f64, lat: f64, zoom: f64, level: u8, m: ?*const CMariner, cb: ?*const CQueryCb, err: ?*CError) callconv(.c) c_int {
+    return composeQuery(handle, lon, lat, zoom, level, m, cb, err);
+}
+
+fn composeQuery(handle: ?*compose.ComposeSource, lon: f64, lat: f64, zoom: f64, level: ?u8, m: ?*const CMariner, cb: ?*const CQueryCb, err: ?*CError) c_int {
     const src = handle orelse return failWith(err, .badarg, "compose handle must not be null");
     if (src.kind == .raster) return failWith(err, .unsupported, raster_tiles_only);
     const cbp = cb orelse return failWith(err, .badarg, "cb must not be null");
     // It makes the whole tile one more time, and a host asks at each move.
-    if (std.c.getenv("TILE57_COMPOSE_DEBUG") != null) src.explainPoint(gpa, lon, lat, zoom);
+    if (std.c.getenv("TILE57_COMPOSE_DEBUG") != null) src.explainPoint(gpa, lon, lat, zoom, level);
     const settings: ?mariner.Settings = if (m) |p| (marinerChecked(p) orelse return failWith(err, .badarg, bad_mariner)) else null;
-    chart.composeQueryPoint(src, lon, lat, zoom, if (settings) |*s| s else null, cbp) catch |e| return fail(err, e);
+    chart.composeQueryAtLevel(src, lon, lat, zoom, level, if (settings) |*s| s else null, cbp) catch |e| return fail(err, e);
     return OK;
 }
 
 /// How far the water goes from a point in each direction. See tile57.h.
 export fn tile57_compose_water(handle: ?*compose.ComposeSource, lon: f64, lat: f64, zoom: f64, max_px: f64, bearing: f64, out: ?[*]f32, count: usize, err: ?*CError) callconv(.c) c_int {
+    return composeWater(handle, lon, lat, zoom, null, max_px, bearing, out, count, err);
+}
+
+/// The same from the tiles of `level`. See tile57.h.
+export fn tile57_compose_water_at_level(handle: ?*compose.ComposeSource, lon: f64, lat: f64, zoom: f64, level: u8, max_px: f64, bearing: f64, out: ?[*]f32, count: usize, err: ?*CError) callconv(.c) c_int {
+    return composeWater(handle, lon, lat, zoom, level, max_px, bearing, out, count, err);
+}
+
+fn composeWater(handle: ?*compose.ComposeSource, lon: f64, lat: f64, zoom: f64, level: ?u8, max_px: f64, bearing: f64, out: ?[*]f32, count: usize, err: ?*CError) c_int {
     const src = handle orelse return failWith(err, .badarg, "compose handle must not be null");
     if (src.kind == .raster) return failWith(err, .unsupported, raster_tiles_only);
     const o = out orelse return failWith(err, .badarg, "out must not be null");
-    chart.composeWaterAround(src, lon, lat, zoom, max_px, bearing, o[0..count]) catch |e| return fail(err, e);
+    chart.composeWaterAtLevel(src, lon, lat, zoom, level, max_px, bearing, o[0..count]) catch |e| return fail(err, e);
     return OK;
 }
 
 /// The deeper safety contour of a view, or NaN. See tile57.h.
-export fn tile57_compose_deeper_contour(handle: ?*compose.ComposeSource, lon: f64, lat: f64, zoom: f64, width: u32, height: u32, safety_contour: f64, out: ?*f64, err: ?*CError) callconv(.c) c_int {
+export fn tile57_compose_deeper_contour(handle: ?*compose.ComposeSource, lon: f64, lat: f64, zoom: f64, level: u8, width: u32, height: u32, safety_contour: f64, out: ?*f64, err: ?*CError) callconv(.c) c_int {
     const o = out orelse return failWith(err, .badarg, "out must not be null");
     o.* = std.math.nan(f64);
     const src = handle orelse return failWith(err, .badarg, "compose handle must not be null");
     if (src.kind == .raster) return failWith(err, .unsupported, raster_tiles_only);
-    if (chart.composeDeeperContour(src, lon, lat, zoom, width, height, safety_contour) catch |e| return fail(err, e)) |m| o.* = m;
+    if (chart.composeDeeperContour(src, lon, lat, zoom, level, width, height, safety_contour) catch |e| return fail(err, e)) |m| o.* = m;
     return OK;
 }
 

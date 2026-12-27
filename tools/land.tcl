@@ -16,7 +16,8 @@
 #                                        the check job of the workflow Land
 #   ... -only fast|full                  only the branches of the fast path
 #                                        (fast and text), or only the others
-#   ... -part main|test-1|test-2|symbology  only the checks of one part, for
+#   ... -part main|test-1|test-2|test-3|symbology|symbology-web
+#                                        only the checks of one part, for
 #                                        check jobs that run side by side
 #   ... -take land/NAME@SHA              only the branch land/NAME, and only
 #                                        while its tip is SHA; -take - for
@@ -37,12 +38,16 @@
 # branch: -publish takes from DIR only the states of the checks, and
 # pushes, comments, and records a failure itself (land::publish). A tip in
 # tools/land-hold.txt on main never lands: the first word of each line is
-# the full hash of a tip. -once makes one round of -watch.
+# the full hash of a tip. -once makes one round of -watch. -publish lands
+# no branch that changes `.github/` or tools/land.tcl (lockGlobs): such a
+# change moves the power of the lander, and lands only by hand. A merge
+# of the branch lists the commits that it merges, or the branch does not
+# land (land::unlisted).
 #
 # The checks of a branch take the longest in three places: the build, the
 # tests, and the symbology app. Each is the compile of one large program
 # on one core, so more cores do not help, and jobs side by side do.
-# The tests are two parts, each with a half of the test programs.
+# The tests are three parts, each with a third of the test programs.
 # With -part NAME a check job runs only the checks of that part (the table
 # parts below) and writes DIR/NAME.PART.land. -publish puts the parts of a
 # branch together (land::results): the branch lands only when each part of
@@ -167,6 +172,10 @@ namespace eval land {
     variable repo beetlebugorg/tile57
     variable root [file dirname [file dirname [file normalize [info script]]]]
     variable deep {build.zig build.zig.zon .github/workflows/** tools/land.tcl}
+    # The lock of the publish job: a change of these files changes the power
+    # of the lander itself (a workflow, or the code that pushes with its
+    # rights), so -publish never lands it. They land only by hand.
+    variable lockGlobs {.github/** tools/land.tcl}
     variable quietGlobs {
         *.md docs/dev/** changes/** LICENSE .gitignore .github/ISSUE_TEMPLATE/**
     }
@@ -174,11 +183,11 @@ namespace eval land {
     variable areas {
         engine {
             {src/** include/** shaders/** vendor/** tools/*.zig tools/*.json}
-            {test-1 test-2 wasm go symbology-unit symbology}
+            {test-1 test-2 test-3 wasm go symbology-unit symbology}
         }
         go {
             {bindings/go/**}
-            {test-1 test-2 go}
+            {test-1 test-2 test-3 go}
         }
         wasm {
             {bindings/js/** bindings/shared/** bindings/parity/** bindings/scripts/**}
@@ -186,7 +195,7 @@ namespace eval land {
         }
         release {
             {scripts/** tools/release/** tools/test/release-gate.sh}
-            {test-1 test-2 release-gate}
+            {test-1 test-2 test-3 release-gate}
         }
         docs {
             {docs/** site.fm}
@@ -206,8 +215,8 @@ namespace eval land {
     # needs are not on the PATH skips, and the comment names it. The memory
     # cap is 6 GB, or the number of gigabytes here. The build of the symbology
     # app with ztk needs 7.8 GB (one compiler, --release=safe).
-    # The tests are two checks, test-1 and test-2, each with a half of the
-    # test programs (-Dtest-part of build.zig), so that two jobs run them
+    # The tests are three checks, test-1 to test-3, each with a third of the
+    # test programs (-Dtest-part of build.zig), so that three jobs run them
     # side by side. Together they run what zig build install test runs.
     # The check go links the library, so it builds it first: its job is
     # not the job of the tests.
@@ -221,8 +230,9 @@ namespace eval land {
         pictures {{curl} {tclsh tools/spec/test/check-pictures-test.tcl && tclsh tools/check-pictures.tcl check -base origin/main}}
         check-pages {{} {tclsh tools/spec/test/spec-page-test.tcl && tclsh tools/spec-page.tcl check docs/static/conformance && tclsh tools/spec-page.tcl checks docs/static/conformance}}
         build {{} {"$ZIG" build}}
-        test-1 {{} {e=$(mktemp); "$ZIG" build install test -Dtest-part=1/2 2>"$e"; r=$?; cat "$e" >&2; if [ $r = 0 ] && grep -q "^failed command: " "$e"; then echo "land: the tests passed, and a test wrote on stderr"; r=1; fi; rm -f "$e"; exit $r}}
-        test-2 {{} {e=$(mktemp); "$ZIG" build test -Dtest-part=2/2 2>"$e"; r=$?; cat "$e" >&2; if [ $r = 0 ] && grep -q "^failed command: " "$e"; then echo "land: the tests passed, and a test wrote on stderr"; r=1; fi; rm -f "$e"; exit $r}}
+        test-1 {{} {e=$(mktemp); "$ZIG" build install test -Dtest-part=1/3 2>"$e"; r=$?; cat "$e" >&2; if [ $r = 0 ] && grep -q "^failed command: " "$e"; then echo "land: the tests passed, and a test wrote on stderr"; r=1; fi; rm -f "$e"; exit $r}}
+        test-2 {{} {e=$(mktemp); "$ZIG" build test -Dtest-part=2/3 2>"$e"; r=$?; cat "$e" >&2; if [ $r = 0 ] && grep -q "^failed command: " "$e"; then echo "land: the tests passed, and a test wrote on stderr"; r=1; fi; rm -f "$e"; exit $r}}
+        test-3 {{} {e=$(mktemp); "$ZIG" build test -Dtest-part=3/3 2>"$e"; r=$?; cat "$e" >&2; if [ $r = 0 ] && grep -q "^failed command: " "$e"; then echo "land: the tests passed, and a test wrote on stderr"; r=1; fi; rm -f "$e"; exit $r}}
         release-gate {{} {PATH="$(dirname "$(command -v "$ZIG")"):$PATH" tools/test/release-gate.sh}}
         wasm  {{} {"$ZIG" build wasm-engine}}
         js    {{node} {node bindings/js/demo/report-test.mjs && node bindings/js/test/style-settings.mjs && node bindings/js/test/closed-handle.mjs && node bindings/js/test/settings.mjs}}
@@ -233,7 +243,7 @@ namespace eval land {
     }
     variable always {fmt repo changes}
     # These stop a land also when they fail on main.
-    variable must {build test-1 test-2}
+    variable must {build test-1 test-2 test-3}
     # part -> checks, for check jobs side by side (-part). A check that no
     # part names is in the part main. The publish job asks for a result of
     # each part by these names, so a new part needs a new job in the
@@ -241,7 +251,9 @@ namespace eval land {
     variable parts {
         test-1 {test-1}
         test-2 {test-2}
-        symbology {symbology symbology-web}
+        test-3 {test-3}
+        symbology {symbology}
+        symbology-web {symbology-web}
     }
     # The checks of a branch of text (land::pathOf): no compile.
     variable textChecks {fmt repo changes pictures check-pages}
@@ -336,8 +348,21 @@ proc land::checksOf {path files all} {
     # changes, so a change that compiles but breaks a test does not land
     # unseen (#136). The cross-build (wasm, go) waits for a full run.
     set want [concat $always build]
-    foreach n [plan $files 0] {if {$n in {test-1 test-2 symbology-unit symbology js}} {lappend want $n}}
+    foreach n [plan $files 0] {if {$n in {test-1 test-2 test-3 symbology-unit symbology js}} {lappend want $n}}
     lmap n [dict keys $checks] {if {$n ni $want} continue; set n}
+}
+
+# The files of BASE..TIP that only a land by hand may change (lockGlobs).
+# --no-renames: a workflow with a new name is a workflow deleted and one
+# added, and both count. -z: git puts a name with a letter outside of
+# ASCII or a quote in quotes, which no glob matches; with -z each name
+# comes as it is, ended by a 0.
+proc land::locked {base tip} {
+    variable lockGlobs
+    lmap f [split [git diff -z --name-only --no-renames $base $tip] \0] {
+        if {$f eq "" || ![matches $lockGlobs $f]} continue
+        set f
+    }
 }
 
 # The words of a comment for the way PATH.
@@ -686,6 +711,36 @@ proc land::unsignedWords {list} {
     return "a commit has no valid signature: [join [lmap u $list {string cat [string range [lindex $u 0] 0 9] " (" [lindex $u 1] ")"}] {, }]. Its author signs it (./sign setup NAME FOLDER in agent-identity, then git commit --amend or git rebase --exec), and pushes the branch again"
 }
 
+# The merges of base..commit whose text does not list the commits that
+# they merge (tile57#154), as {SHA NUMBER}, NUMBER the commits that it does
+# not name. The list has a line `- SHA TITLE (AUTHOR)` for each commit of
+# the merged side that is no merge, the oldest first, as
+#   git log --reverse --no-merges --format="- %h %s (%an)" FIRST..SECOND
+# gives it; with more than 50 such commits the first 50 are enough. The
+# merges that main has stay as they are.
+proc land::unlisted {base commit} {
+    set out {}
+    foreach m [split [git rev-list --merges $base..$commit] \n] {
+        if {$m eq ""} continue
+        set parents [lrange [git rev-list --parents -n 1 $m] 1 end]
+        set named [lmap {- h} [regexp -all -inline -line {^- ([0-9a-f]{7,40}) } [git log -1 --format=%B $m]] {set h}]
+        set missing 0
+        foreach p [lrange $parents 1 end] {
+            foreach c [lrange [split [git rev-list --reverse --no-merges [lindex $parents 0]..$p] \n] 0 49] {
+                if {$c eq ""} continue
+                set found 0
+                foreach h $named {if {[string equal -length [string length $h] $h $c]} {set found 1; break}}
+                if {!$found} {incr missing}
+            }
+        }
+        if {$missing} {lappend out [list $m $missing]}
+    }
+    return $out
+}
+proc land::unlistedWords {list} {
+    return "a merge does not list the commits that it merges: [join [lmap u $list {string cat [string range [lindex $u 0] 0 9] " (" [lindex $u 1] " not named)"}] {, }]. Below its title goes one line for each, the oldest first, as `git log --reverse --no-merges --format=\"- %h %s (%an)\" FIRST..SECOND` gives them, the first 50 when there are more. Its author writes them (git commit --amend for a merge at the tip, or the merge again), signs it, and pushes the branch again"
+}
+
 # Gives the tip of the one branch, so main fast-forwards to it. The lander
 # makes no commit, and has no key: each commit stays as its author signed
 # it. The branch must sit on the newest main, and its tip must be the tree
@@ -876,7 +931,8 @@ proc land::runChecks {wt names logs} {
         switch [fakeFail $n] {
             fail {set command "sleep [fake]; echo 'fake failure'; exit 1"}
             infra {set command "sleep [fake]; echo 'error: failed to spawn configure script'; exit 1"}
-            stop {set command "sleep [fake]; kill -TERM \$\$"}
+            # Not $$: systemd-run of systemd 254 and later makes it $.
+            stop {set command "sleep [fake]; sh -c 'kill -TERM \$PPID'; sleep 5"}
             nostart {set command "tile57-no-such-program"}
         }
         set log [file join $logs $n.log]
@@ -1065,6 +1121,8 @@ proc land::waitPrune {dir} {
 proc land::issues {base head} {
     set out [dict create]
     set text [git log --format=%B $base..$head]
+    # The list of a merge names the titles of other commits.
+    regsub -all -line {^- [0-9a-f]{7,40} .*$} $text "" text
     foreach {- verb n} [regexp -all -inline -nocase {\m(close[sd]?|fix(?:e[sd])?|resolve[sd]?|refs?|part of)\s+#(\d+)\M} $text] {
         set closes [regexp -nocase {^(close|fix|resolve)} $verb]
         if {![dict exists $out $n] || $closes} {dict set out $n $closes}
@@ -1352,12 +1410,17 @@ proc land::dropReq {state name} {
 # top brought the commits of each one below it to main, with the comments
 # on their issues. A tip that this clone does not have is not in SHA, and
 # its branch stays. The lease deletes a branch only at the tip that was
-# compared.
-proc land::below {sha} {
+# compared. A branch whose tip main had already at BASE, before this land,
+# stays too, with a line: an old branch goes only when the owner says so.
+proc land::below {base sha} {
     if {[catch {git ls-remote --heads origin refs/heads/land/*} ls]} return
     foreach l [split $ls \n] {
         if {![regexp {^([0-9a-f]{40})\s+refs/heads/(land/[A-Za-z0-9._/-]+)$} $l - tip n]} continue
         if {[catch {git merge-base --is-ancestor $tip $sha}]} continue
+        if {![catch {git merge-base --is-ancestor $tip $base}]} {
+            puts "land: $n stays: main had its tip [string range $tip 0 9] before this land"
+            continue
+        }
         if {![catch {git push -q --force-with-lease=refs/heads/$n:$tip origin --delete $n}]} {
             puts "land: $n landed with it: main has its tip [string range $tip 0 9]"
         }
@@ -1565,6 +1628,35 @@ proc land::publish {dir} {
                 dropReq $state $name
                 continue
             }
+            set odd [concat {*}[lmap it $items {unlisted $base [dict get $it commit]}]]
+            if {[llength $odd]} {
+                catch {git worktree remove --force $wt}
+                set why [unlistedWords $odd]
+                foreach it $items {
+                    set c [dict get $it commit]
+                    if {![llength [unlisted $base $c]]} continue
+                    tell $state [issues $base $c] "The land of `[dict get $it branch]` ([string range $c 0 9]) failed: $why." 0
+                    failedAt $state $c $why
+                }
+                puts "land: $name: $why"
+                dropReq $state $name
+                continue
+            }
+            # The lock, right before the push: this code comes from main, so a
+            # branch cannot take it out.
+            set lock [locked $base [exec git -C $wt rev-parse HEAD]]
+            if {[llength $lock]} {
+                catch {git worktree remove --force $wt}
+                set why "it changes [join [lmap f $lock {string cat `$f`}] {, }]. A change of `.github/` or of `tools/land.tcl` lands only by hand, after a read for security"
+                foreach it $items {
+                    set c [dict get $it commit]
+                    tell $state [issues $base $c] "The land of `[dict get $it branch]` ([string range $c 0 9]) stopped: $why." 0
+                    failedAt $state $c $why
+                }
+                puts "land: $name: $why"
+                dropReq $state $name
+                continue
+            }
             if {[catch {merged $wt $items $base} sha opts]} {
                 puts "land: $name: no merge: $sha"
                 catch {git worktree remove --force $wt}
@@ -1601,7 +1693,7 @@ proc land::publish {dir} {
                 catch {git push -q --force-with-lease=refs/heads/$n:$c origin --delete $n}
             }
             puts "land: [join [lmap it $items {dict get $it branch}] {, }] landed in [string range $sha 0 9]"
-            below $sha
+            below $base $sha
             dropReq $state $name
             continue
         }
@@ -1701,6 +1793,8 @@ proc land::one {refs o} {
         }
         if {[catch {concat {*}[lmap it $items {unsigned $base [dict get $it commit]}]} odd]} {puts "land: $odd: run again"; continue}
         if {[llength $odd]} {set result unsigned; break}
+        set odd [concat {*}[lmap it $items {unlisted $base [dict get $it commit]}]]
+        if {[llength $odd]} {set result unlisted; break}
         set sha [exec git -C $wt rev-parse HEAD]
         if {[fake] ne ""} {
             puts "land: fake: no push"
@@ -1752,7 +1846,7 @@ proc land::one {refs o} {
                 }
             }
             puts "land: $ref landed in [string range $sha 0 9]"
-            if {[fake] eq ""} {below $sha}
+            if {[fake] eq ""} {below $base $sha}
         }
         dry {
             set also [expr {[llength $onMain] ? " ([join $onMain {, }] fails on main too)" : ""}]
@@ -1768,6 +1862,8 @@ proc land::one {refs o} {
                 set why "main moved in each of $tries runs"
             } elseif {$result eq "unsigned"} {
                 set why [unsignedWords $odd]
+            } elseif {$result eq "unlisted"} {
+                set why [unlistedWords $odd]
             }
             set text "The land of `$ref` ($short) failed: $why. The branch stays. Fix it and push it again."
             if {[llength $rows]} {append text "\n\n[table $rows]"}
@@ -1899,7 +1995,7 @@ proc land::main {argv} {
     if {[dict get $o only] eq "full"} {dict set o fullpath 1}
     puts "land: watch origin for branches land/NAME, each [dict get $o every] s"
     while 1 {
-        if {[catch {git fetch -q --prune origin +refs/heads/land/*:refs/remotes/origin/land/*} err]} {
+        if {[catch {git fetch -q --prune origin +refs/heads/land/*:refs/remotes/origin/land/* +refs/heads/main:refs/remotes/origin/main} err]} {
             puts "land: fetch failed: $err"
         }
         set failed [held]
@@ -1931,6 +2027,10 @@ proc land::main {argv} {
         if {$ice ne ""} {puts "land: main is frozen at [string range $ice 0 9] (the branch land-freeze): only land/fix-* lands"}
         foreach {name sha} [split $lines " \n"] {
             if {$name eq "" || $sha in $failed} continue
+            # A tip that main has already has nothing to land: an old branch
+            # that nobody deleted. It gets no pass and no entry in failed,
+            # and -waiting does not name it.
+            if {![catch {git merge-base --is-ancestor $sha origin/main}]} continue
             if {$ice ne "" && ![repair $name]} continue
             # -only: the branches of one way. An error of git counts as full.
             # A deferred branch counts as full, so a full run picks it up.

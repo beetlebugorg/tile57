@@ -381,14 +381,18 @@ fn coveredByFiner(cover_clip: []const []const mvt.Point, lon: f64, lat: f64, z: 
 // Clip a line + simplify each kept run (drop runs that collapse below 2 vertices).
 
 fn geomBounds(g: []const s57.LonLat) [4]f64 {
-    var b = [4]f64{ 1e9, 1e9, -1e9, -1e9 };
-    for (g) |p| {
-        b[0] = @min(b[0], p.lon());
-        b[1] = @min(b[1], p.lat());
-        b[2] = @max(b[2], p.lon());
-        b[3] = @max(b[3], p.lat());
+    if (g.len == 0) return .{ 1e9, 1e9, -1e9, -1e9 };
+    // Min and max preserve the coordinate grid. Convert only the four
+    // extremes to degrees, after the reduction.
+    var lo = g[0];
+    var hi = g[0];
+    for (g[1..]) |p| {
+        lo.lon_e7 = @min(lo.lon_e7, p.lon_e7);
+        lo.lat_e7 = @min(lo.lat_e7, p.lat_e7);
+        hi.lon_e7 = @max(hi.lon_e7, p.lon_e7);
+        hi.lat_e7 = @max(hi.lat_e7, p.lat_e7);
     }
-    return b;
+    return .{ lo.lon(), lo.lat(), hi.lon(), hi.lat() };
 }
 
 /// Per-cell generation options: the CellRef band / coverage-suppression / pick
@@ -429,6 +433,9 @@ pub const CellOpts = struct {
     ///     drawn on top, wins where it has data); no labels lost over a coverage gap.
     suppress_lines: bool = false,
     suppress_points: bool = false,
+    /// Only the signs and the names of the lines and areas, with none of their geometry
+    /// (CellRef.signs_only).
+    signs_only: bool = false,
     /// The overscale gate denominator = cscl / OVERSCALE_FACTOR (X2 per S-52
     /// PresLib §10.1.10.2: "grossly overscale ... by X2 or more"). A real SCAMIN-
     /// ladder crossing so the client flip is exact and never fires before 1x;
@@ -479,10 +486,14 @@ pub const CellOpts = struct {
     /// per-zoom reach (lightReachTiles) so a directional light's full-nominal-range
     /// leg isn't culled on the tiles it crosses. 0 = display-mm figures only.
     light_range_m: f64 = 0,
+    /// Bound the projected length at the anchor. Unknown latitude gives
+    /// a conservative search until the producer has supplied the bounds.
+    light_latitude: f64 = 90,
     /// The results of the danger rules (see CellRef.dangers).
     dangers: ?[]const s57.danger.Entry = null,
     /// The lines that a line of higher priority hides in part (see CellRef.line_cuts).
     line_cuts: ?*const shared_edges.Cuts = null,
+    lazy_geometry: ?*LazyGeometry = null,
     /// The result that the marks of this pass belong to. Null when the feature
     /// has one pass for each setting.
     danger: ?rs.Danger = null,
@@ -492,6 +503,10 @@ pub const CellOpts = struct {
     /// Below the band of the chart: an object with a SCAMIN under this one shows at no
     /// scale of the tile. 0 = none.
     far_below: f64 = 0,
+    /// True when an object leaves the tiles FAR_ZOOMS zooms past its SCAMIN (`farPast`).
+    /// False for a native chart of S-101: most of its classes have no S-57 code, so
+    /// the hazards among them cannot be told from the rest, and each object stays.
+    leaves_far: bool = false,
     /// Isolated single-feature render (the `explore --kitty` thumbnail): portray
     /// ONLY the feature at this index, skipping every other feature in the cell.
     /// null = the normal whole-cell pass. See CellRef.only_fi.
@@ -1167,6 +1182,113 @@ fn hidesFar(scamin: ?i64, opts: CellOpts) bool {
     return opts.far_below > 0 and scamin != null and @as(f64, @floatFromInt(scamin.?)) < opts.far_below;
 }
 
+/// The zooms past its SCAMIN at which an object is still in a tile below the band of
+/// its chart, for a display with the scale minimum off. After them it is left out.
+pub const FAR_ZOOMS = 2;
+
+/// True for a `scamin` that is more than FAR_ZOOMS zooms past in a tile below the
+/// band of its chart.
+fn farPast(scamin: ?i64, opts: CellOpts) bool {
+    const sc = scamin orelse return false;
+    return opts.leaves_far and opts.far_below > 0 and @as(f64, @floatFromInt(sc)) * @as(f64, 1 << FAR_ZOOMS) < opts.far_below;
+}
+
+/// True when an object is more than FAR_ZOOMS zooms past its `scamin` in a tile
+/// below the band of its chart, and so is not in the tile at all. A danger and
+/// the classes of `staysFarOut` are never past it.
+fn pastFar(f: s57.Feature, fi: usize, scamin: ?i64, opts: CellOpts) bool {
+    return farPast(scamin, opts) and !staysFar(f, fi, opts);
+}
+
+/// True for an object that is in each tile of its chart: a class of `staysFarOut`,
+/// a hazard, or a danger.
+fn staysFar(f: s57.Feature, fi: usize, opts: CellOpts) bool {
+    return staysFarOut(f.objl) or isHazard(f) or dangerMeta(f, fi, opts) != null;
+}
+
+/// The size of a whole chart on the display, in points, below which a tile has
+/// only the classes of `staysFarOut` and the hazards. S-52 does not speak about a
+/// chart that is drawn far below its scale: it expects a coarser chart there. So this
+/// limit is ours, and not of the standard. At 90 points a harbor chart is as wide as
+/// a thumb.
+pub const HAZARDS_PT: f64 = 90;
+
+/// The most points of the display that a tile covers on one side. A view shows the
+/// tiles of a zoom from 512 points on, up to 1,024 just before it takes the tiles of
+/// the next zoom.
+pub const TILE_PT_MOST: f64 = 1024;
+
+/// What a tile far below the band of its chart has of the chart.
+pub const FarOut = enum { all, hazards };
+
+/// The step of `FarOut` for a chart in a tile of zoom `z`. The longitudes of the
+/// chart are `span`, and its latitudes are `span_lat`, in degrees. The size of the
+/// chart is the larger one of its width and its height in Mercator, in the largest
+/// view of the tile, so a tall and narrow chart is no dot.
+pub fn farOut(span: [2]f64, span_lat: [2]f64, z: u8, below_band: bool) FarOut {
+    if (!below_band or !(span[1] > span[0]) or !(span_lat[1] >= span_lat[0])) return .all;
+    const world = TILE_PT_MOST * @as(f64, @floatFromInt(@as(u64, 1) << @intCast(z)));
+    const wide = (span[1] - span[0]) / 360.0 * world;
+    const high = (mercY(span_lat[1]) - mercY(span_lat[0])) / (2.0 * std.math.pi) * world;
+    return if (@max(wide, high) < HAZARDS_PT) .hazards else .all;
+}
+
+/// The y of a latitude in degrees in Mercator, in radians of the sphere.
+fn mercY(lat: f64) f64 {
+    const phi = std.math.degreesToRadians(std.math.clamp(lat, -85.0, 85.0));
+    return @log(@tan(std.math.pi / 4.0 + phi / 2.0));
+}
+
+/// The classes that a chart shows at each scale, however small it is (the Display
+/// Base of S-52 without the dangers): land and its coast, the depth areas and the
+/// dredged areas with their depths, water with no survey, and the limit of the chart.
+fn staysFarOut(objl: u16) bool {
+    return switch (objl) {
+        30, // COALNE
+        42, // DEPARE
+        46, // DRGARE
+        71, // LNDARE
+        154, // UNSARE
+        302, // M_COVR
+        => true,
+        else => false,
+    };
+}
+
+/// The dangers under water, and each fixed thing in the water that a boat can hit.
+/// A shoreline construction is one of them only when high water covers it (WATLEV
+/// 3, 4, or 5), as nobody sees it from a boat then. A dry one belongs to the shore,
+/// and the land shows that.
+fn isHazard(f: s57.Feature) bool {
+    if (f.objl == 122) return listHasAny(f.attr(s57.ATTR_WATLEV) orelse "", &.{ 3, 4, 5 }); // SLCONS
+    return isHazardClass(f.objl);
+}
+
+fn isHazardClass(objl: u16) bool {
+    return switch (objl) {
+        86, // OBSTRN
+        153, // UWTROC
+        159, // WRECKS
+        11, // BRIDGE
+        21, // CBLOHD
+        34, // CONVYR
+        93, // PIPOHD
+        90, // PILPNT
+        98, // PYLONS
+        87, // OFSPLF
+        84, // MORFAC
+        55, // FSHFAC
+        65, // HULKES
+        95, // PONTON
+        57, // FLODOC
+        82, // MARCUL
+        61, // GATCON
+        26, // CAUSWY
+        => true,
+        else => false,
+    };
+}
+
 /// S-57 object class: SOUNDG, the spot-sounding multipoint. (A wreck, rock or
 /// obstruction is a DANGER, not a sounding — it keeps the clamp, and is never
 /// scale-gated away by the rule above.)
@@ -1281,7 +1403,12 @@ pub const ARCHIVE_NAME = "chartplotter";
 ///   a display with `ignore_scamin` lacked objects far out, with no word about it.
 /// - 8: an area with only a limit, in the layer of the areas for a pick. Before it, a tap
 ///   inside an area where nobody may anchor did not name it.
-pub const BAKE_REVISION: u32 = 8;
+/// - 9: a chart far below its band has less. An object is left out when it is more
+///   than FAR_ZOOMS zooms past its SCAMIN, and a chart under HAZARDS_PT points of
+///   width has only its land, its depths, and its hazards.
+/// - 10: a danger of a native S-101 chart with no depth. Before it, many of them had
+///   only their plain symbol, and not the sign of an isolated danger.
+pub const BAKE_REVISION: u32 = 10;
 
 /// What the text of the metadata says of the bake: null for an archive of
 /// another program, and 0 for a bake from before the first number. The two
@@ -1751,6 +1878,9 @@ fn appendMeta(a: Allocator, props: *std.ArrayList(mvt.Prop), m: Meta) !void {
     }
 }
 
+pub const Geometry = @import("prepare.zig").Geometry;
+pub const LazyGeometry = @import("prepare.zig").LazyGeometry;
+
 /// Per-feature cached line/area geometry for a cell (indexed by feature index;
 /// null = a point/sounding feature, or one that failed to assemble). The baker
 /// builds this once per cell (buildGeoCache) so each of the cell's many tiles
@@ -1766,8 +1896,8 @@ pub fn buildGeoCache(a: Allocator, scratch: Allocator, cell: *const s57.Cell) !G
     for (cell.features, 0..) |f, i| {
         parts[i] = null;
         if (f.prim != 2 and f.prim != 3) continue;
-        const g = cell.geometryParts(tmp.allocator(), f) catch continue;
-        parts[i] = copyParts(a, g) catch null;
+        const g = try cell.geometryParts(tmp.allocator(), f);
+        parts[i] = try copyParts(a, g);
         _ = tmp.reset(.retain_capacity);
     }
     return parts;
@@ -1776,10 +1906,41 @@ pub fn buildGeoCache(a: Allocator, scratch: Allocator, cell: *const s57.Cell) !G
 /// A copy of `parts` in `a`, with no more memory than the points need. The lists
 /// that assemble a line grow, and an arena keeps each smaller copy of them. So the
 /// builders of the caches assemble in an arena on `scratch`, and copy.
-fn copyParts(a: Allocator, parts: []const []const s57.LonLat) ![][]s57.LonLat {
+pub fn copyParts(a: Allocator, parts: []const []const s57.LonLat) ![][]s57.LonLat {
     const out = try a.alloc([]s57.LonLat, parts.len);
     for (parts, out) |p, *o| o.* = try a.dupe(s57.LonLat, p);
     return out;
+}
+
+/// The envelope of a feature does not depend on the order or direction
+/// of its edges. Assembling a ring can repeat a vertex to close a gap,
+/// but it cannot add an extreme. Ignore the same degeneracies as the
+/// area builder, including a single edge that only repeats its endpoint.
+fn edgeBounds(cell: *const s57.Cell, f: s57.Feature) ?[4]f64 {
+    var lo = s57.LonLat{ .lon_e7 = std.math.maxInt(i32), .lat_e7 = std.math.maxInt(i32) };
+    var hi = s57.LonLat{ .lon_e7 = std.math.minInt(i32), .lat_e7 = std.math.minInt(i32) };
+    for (f.refs) |ref| {
+        if (ref.name.rcnm != s57.RCNM_VE) continue;
+        const edge = cell.edgePath(ref.name.rcid);
+        if (f.prim == 3 and (edge.len() < 2 or
+            (edge.len() == 2 and placeKey(edge.first(false)) == placeKey(edge.first(true))))) continue;
+        if (edge.begin) |pt| includePoint(&lo, &hi, pt);
+        for (edge.interior) |pt| includePoint(&lo, &hi, pt);
+        if (edge.end) |pt| includePoint(&lo, &hi, pt);
+    }
+    if (lo.lon_e7 > hi.lon_e7) return null;
+    return .{ lo.lon(), lo.lat(), hi.lon(), hi.lat() };
+}
+
+inline fn includePoint(lo: *s57.LonLat, hi: *s57.LonLat, pt: s57.LonLat) void {
+    lo.lon_e7 = @min(lo.lon_e7, pt.lon_e7);
+    lo.lat_e7 = @min(lo.lat_e7, pt.lat_e7);
+    hi.lon_e7 = @max(hi.lon_e7, pt.lon_e7);
+    hi.lat_e7 = @max(hi.lat_e7, pt.lat_e7);
+}
+
+pub fn buildEdgeBounds(a: Allocator, scratch: Allocator, cell: *const s57.Cell) ![]?[4]f64 {
+    return featureBounds(a, scratch, cell, null, true);
 }
 
 /// Per-feature lon/lat bbox [w,s,e,n] (point/line/area), computed once per cell so
@@ -1788,6 +1949,10 @@ fn copyParts(a: Allocator, parts: []const []const s57.LonLat) ![][]s57.LonLat {
 /// else assembled into a transient arena reused per feature (so coarse bands that
 /// skip the geo cache don't hold assembled geometry just for bboxes).
 pub fn buildFeatBBox(a: Allocator, scratch: Allocator, cell: *const s57.Cell, geo: ?GeoParts) ![]?[4]f64 {
+    return featureBounds(a, scratch, cell, geo, false);
+}
+
+fn featureBounds(a: Allocator, scratch: Allocator, cell: *const s57.Cell, geo: ?GeoParts, comptime from_edges: bool) ![]?[4]f64 {
     const out = try a.alloc(?[4]f64, cell.features.len);
     var tmp = std.heap.ArenaAllocator.init(scratch);
     defer tmp.deinit();
@@ -1799,7 +1964,7 @@ pub fn buildFeatBBox(a: Allocator, scratch: Allocator, cell: *const s57.Cell, ge
         // node, which would shrink the bbox to a single tile and make the per-tile cull
         // drop the whole feature (and all its soundings) on every other tile.
         if (f.objl == 129) {
-            const snds = cell.soundingsFor(tmp.allocator(), f) catch &.{};
+            const snds = try cell.soundingsFor(tmp.allocator(), f);
             if (snds.len > 0) {
                 var w: f64 = 1e18;
                 var s: f64 = 1e18;
@@ -1821,19 +1986,25 @@ pub fn buildFeatBBox(a: Allocator, scratch: Allocator, cell: *const s57.Cell, ge
             continue;
         }
         if (f.prim != 2 and f.prim != 3) continue;
-        const parts = featureParts(tmp.allocator(), cell.*, geo, i, f) catch continue;
+        if (from_edges) {
+            out[i] = edgeBounds(cell, f);
+            continue;
+        }
+        const parts = try featureParts(tmp.allocator(), cell.*, geo, i, f);
         var w: f64 = 1e18;
         var s: f64 = 1e18;
         var e: f64 = -1e18;
         var n: f64 = -1e18;
         var any = false;
-        for (parts) |part| for (part) |pt| {
-            w = @min(w, pt.lon());
-            e = @max(e, pt.lon());
-            s = @min(s, pt.lat());
-            n = @max(n, pt.lat());
+        for (parts) |part| {
+            if (part.len == 0) continue;
+            const box = geomBounds(part);
+            w = @min(w, box[0]);
+            s = @min(s, box[1]);
+            e = @max(e, box[2]);
+            n = @max(n, box[3]);
             any = true;
-        };
+        }
         if (any) out[i] = .{ w, s, e, n };
         _ = tmp.reset(.retain_capacity); // drop this feature's transient assembly
     }
@@ -1878,7 +2049,7 @@ pub fn buildLabelCache(a: Allocator, scratch: Allocator, cell: *const s57.Cell, 
         else
             false;
         if (!hasAdditionalInfo(f) and !places_symbol) continue;
-        const parts = featureParts(tmp.allocator(), cell.*, geo, i, f) catch continue;
+        const parts = try featureParts(tmp.allocator(), cell.*, geo, i, f);
         out[i] = if (f.prim == 2) lineMiddle(parts) else coveredMiddle(tmp.allocator(), parts, covered);
         _ = tmp.reset(.retain_capacity);
     }
@@ -1902,7 +2073,7 @@ pub fn buildSignGround(a: Allocator, scratch: Allocator, cell: *const s57.Cell, 
         if (!placesOffset(ss[i] orelse continue)) continue;
         const ta = tmp.allocator();
         defer _ = tmp.reset(.retain_capacity);
-        const parts = featureParts(ta, cell.*, geo, i, f) catch continue;
+        const parts = try featureParts(ta, cell.*, geo, i, f);
         const pivot = featureAnchor(ta, cell.*, f, i, parts) orelse continue;
         const rings = (try coveredPart(ta, covered, pivot, parts)) orelse &.{};
         const kept = try a.alloc([]const s57.LonLat, rings.len);
@@ -1933,23 +2104,29 @@ pub fn collectSigns(a: Allocator, scratch: Allocator, cell: *const s57.Cell, geo
     var out = std.ArrayList(coverage.signs.AreaSign).empty;
     for (cell.features, 0..) |f, i| {
         if (f.prim < 2 or i >= ss.len) continue;
-        const stream = ss[i] orelse continue;
-        // A sign that turns with its line is right at its own place only.
-        if (f.prim == 2 and std.mem.indexOf(u8, stream, "Rotation:") != null) continue;
-        if (std.mem.indexOf(u8, stream, "TextInstruction:") == null and
-            std.mem.indexOf(u8, stream, "PointInstruction:") == null) continue;
         defer _ = tmp.reset(.retain_capacity);
-        const parts = featureParts(tmp.allocator(), cell.*, geo, i, f) catch continue;
-        const at = featureAnchor(tmp.allocator(), cell.*, f, i, parts) orelse continue;
-        const rings = (if (f.prim == 2)
-            try linePlaces(tmp.allocator(), parts, at, cell.params.cscl)
-        else
-            try coverage.signs.shape(tmp.allocator(), parts, cell.params.cscl)) orelse continue;
-        const kept = try a.alloc([]const [2]i32, rings.len);
-        for (rings, kept) |r, *k| k.* = try a.dupe([2]i32, r);
-        try out.append(a, .{ .object = @intCast(i), .at = .{ at.lon_e7, at.lat_e7 }, .rings = kept, .line = f.prim == 2 });
+        if (try signOf(a, tmp.allocator(), cell, geo, i, ss[i] orelse continue)) |s| try out.append(a, s);
     }
     return out.items;
+}
+
+/// The entry of one line or area in the list of `collectSigns`. Null for one with no sign
+/// and no text.
+pub fn signOf(a: Allocator, scratch: Allocator, cell: *const s57.Cell, geo: ?GeoParts, i: usize, stream: []const u8) !?coverage.signs.AreaSign {
+    const f = cell.features[i];
+    // A sign that turns with its line is right at its own place only.
+    if (f.prim == 2 and std.mem.indexOf(u8, stream, "Rotation:") != null) return null;
+    if (std.mem.indexOf(u8, stream, "TextInstruction:") == null and
+        std.mem.indexOf(u8, stream, "PointInstruction:") == null) return null;
+    const parts = try featureParts(scratch, cell.*, geo, i, f);
+    const at = featureAnchor(scratch, cell.*, f, i, parts) orelse return null;
+    const rings = (if (f.prim == 2)
+        try linePlaces(scratch, parts, at, cell.params.cscl)
+    else
+        try coverage.signs.shape(scratch, parts, cell.params.cscl)) orelse return null;
+    const kept = try a.alloc([]const [2]i32, rings.len);
+    for (rings, kept) |r, *k| k.* = try a.dupe([2]i32, r);
+    return .{ .object = @intCast(i), .at = .{ at.lon_e7, at.lat_e7 }, .rings = kept, .line = f.prim == 2 };
 }
 
 /// The distance of the places of a number along a line, in metres on the paper chart.
@@ -1991,14 +2168,16 @@ pub fn buildDrawnBoundary(a: Allocator, scratch: Allocator, cell: *const s57.Cel
     var tmp = std.heap.ArenaAllocator.init(scratch);
     defer tmp.deinit();
     for (cell.features, 0..) |f, i| {
-        if (!cell.needsDrawableBoundary(f)) continue;
         defer _ = tmp.reset(.retain_capacity);
-        const parts = copyParts(a, cell.drawableLineParts(tmp.allocator(), f) catch continue) catch continue;
-        const world = a.alloc(WPart, parts.len) catch continue;
-        for (parts, world) |part, *w| w.* = try makeWorldPart(a, part, ranks);
-        out[i] = .{ .parts = parts, .world = world };
+        out[i] = try drawnBoundary(a, tmp.allocator(), cell, f, ranks);
     }
     return out;
+}
+
+pub fn drawnBoundary(a: Allocator, tmp: Allocator, cell: *const s57.Cell, f: s57.Feature, ranks: ?*const PointRanks) !?s57.DrawnBoundary {
+    if (!cell.needsDrawableBoundary(f)) return null;
+    const parts = try copyParts(a, try cell.drawableLineParts(tmp, f));
+    return .{ .parts = parts, .world = try projectParts(a, parts, ranks) };
 }
 
 /// One assembled line/area part: its tile-independent web-mercator coords plus its
@@ -2022,7 +2201,154 @@ fn misses(w: WPart, z: u8, x: u32, y: u32, box: tile.Box) bool {
 }
 
 /// The rank of each point on an edge of a chart (tile.edgeRanks), by its place.
-pub const PointRanks = std.AutoHashMapUnmanaged(u64, u8);
+pub const PointRanks = struct {
+    // Ranking already projects every vertex. Save its northing so fills
+    // and drawn boundaries never repeat the trigonometry for this point.
+    const Point = extern struct { key: u64, y: f64 };
+    const unused = std.math.maxInt(u32);
+    points: []Point = &.{},
+    levels: []u8 = &.{},
+    index: []u32 = &.{},
+    n: u32 = 0,
+    pub const empty: PointRanks = .{};
+
+    pub fn deinit(r: *PointRanks, a: Allocator) void {
+        a.free(r.points);
+        a.free(r.levels);
+        a.free(r.index);
+        r.* = .empty;
+    }
+    pub fn count(r: *const PointRanks) usize {
+        return r.n;
+    }
+    fn reserve(r: *PointRanks, a: Allocator, n: usize) !void {
+        if (n == 0) return;
+        if (n >= unused) return error.OutOfMemory;
+        const capacity = std.math.ceilPowerOfTwo(usize, std.math.add(usize, n, n / 2 + 1) catch return error.OutOfMemory) catch return error.OutOfMemory;
+        if (capacity - 1 > std.math.maxInt(u32)) return error.OutOfMemory;
+        r.index = try a.alloc(u32, capacity);
+        @memset(r.index, unused);
+        r.points = try a.alloc(Point, n);
+        r.levels = try a.alloc(u8, n);
+    }
+    // A spare high bit of an index is also a bit of the hash. Reject
+    // collisions in the index table before loading the much larger
+    // point array. Always compare the full place on a possible match.
+    const Slot = struct {
+        at: *u32,
+        mask: u32,
+        tag: u32,
+        fn id(self: Slot) u32 {
+            return if (self.at.* == unused) unused else self.at.* & self.mask;
+        }
+    };
+    inline fn slot(r: *const PointRanks, key: u64) Slot {
+        const mask: u32 = @intCast(r.index.len - 1);
+        const hash: u32 = @truncate(std.hash.int(key));
+        const tag = hash & ~mask;
+        var i = hash & mask;
+        while (true) : (i = (i +% 1) & mask) {
+            const at = &r.index[i];
+            if (at.* == unused or (at.* & ~mask == tag and r.points[at.* & mask].key == key))
+                return .{ .at = at, .mask = mask, .tag = tag };
+        }
+    }
+    fn add(r: *PointRanks, key: u64, y: f64, rank: u8) void {
+        const place = r.slot(key);
+        if (place.at.* == unused) {
+            place.at.* = place.tag | r.n;
+            r.points[r.n] = .{ .key = key, .y = y };
+            r.levels[r.n] = rank;
+            r.n += 1;
+        } else {
+            const p = &r.levels[place.id()];
+            p.* = @min(p.*, rank);
+        }
+    }
+
+    /// Order along each chain matters to the fast sequential lookup. Save
+    /// the dense points alone and rebuild the process-local lookup table.
+    pub fn writeCache(r: *const PointRanks, w: anytype) !void {
+        try w.count(r.n);
+        if (@TypeOf(w.*).measuring) {
+            try w.skip(17 * @as(u64, r.n));
+            return;
+        }
+        if (comptime @import("builtin").cpu.arch.endian() == .little and @sizeOf(Point) == 16) {
+            try w.bytes(std.mem.sliceAsBytes(r.points[0..r.n]));
+        } else {
+            for (r.points[0..r.n]) |p| {
+                try w.put(u64, p.key);
+                try w.put(u64, @bitCast(p.y));
+            }
+        }
+        try w.bytes(r.levels[0..r.n]);
+    }
+
+    pub fn readCache(a: Allocator, rd: anytype) !PointRanks {
+        var r: PointRanks = .empty;
+        errdefer r.deinit(a);
+        const n = try rd.count(17);
+        try r.reserve(a, n);
+        if (comptime @import("builtin").cpu.arch.endian() == .little and @sizeOf(Point) == 16) {
+            @memcpy(std.mem.sliceAsBytes(r.points), try rd.take(16 * n));
+        } else {
+            for (r.points) |*p| {
+                p.key = try rd.get(u64);
+                p.y = @bitCast(try rd.get(u64));
+            }
+        }
+        @memcpy(r.levels, try rd.take(n));
+        for (r.points, 0..) |point, i| {
+            if (!(point.y >= -0.001 and point.y <= 1.001)) return error.InvalidCache;
+            const place = r.slot(point.key);
+            if (place.at.* != unused) return error.InvalidCache;
+            place.at.* = place.tag | @as(u32, @intCast(i));
+        }
+        r.n = @intCast(n);
+        return r;
+    }
+
+    pub fn get(r: *const PointRanks, key: u64) ?u8 {
+        if (r.index.len == 0) return null;
+        const i = r.slot(key).id();
+        return if (i == unused) null else r.levels[i];
+    }
+    // A line or ring normally follows an edge in the order that it was
+    // ranked, or in reverse. Verify the next place before using its rank.
+    // A join or a repeated place takes one lookup to find the next run.
+    const Cursor = struct {
+        at: u32 = unused,
+        reverse: bool = false,
+        fn find(c: *Cursor, r: *const PointRanks, key: u64) ?*const Point {
+            if (r.n == 0) return null;
+            if (c.at != unused) {
+                const next = if (c.reverse) c.at -% 1 else c.at + 1;
+                if (next < r.n and r.points[next].key == key) {
+                    c.at = next;
+                    return &r.points[next];
+                }
+                const back = if (c.reverse) c.at + 1 else c.at -% 1;
+                if (back < r.n and r.points[back].key == key) {
+                    c.at = back;
+                    c.reverse = !c.reverse;
+                    return &r.points[back];
+                }
+            }
+            c.at = r.slot(key).id();
+            return if (c.at == unused) null else &r.points[c.at];
+        }
+    };
+
+    fn project(r: *const PointRanks, c: *Cursor, p: s57.LonLat, rank: *u8) [2]f64 {
+        if (c.find(r, placeKey(p))) |hit| {
+            rank.* = r.levels[c.at];
+            return .{ tile.lonToWorld(p.lon()), hit.y };
+        }
+        rank.* = tile.RANK_ALWAYS;
+        return tile.lonLatToWorld(p.lon(), p.lat());
+    }
+};
 
 /// The ranks for all edges of the cell. Edges that go on from one to the next, with
 /// no third edge at the node between them, are one line: each area on one of them
@@ -2039,16 +2365,19 @@ pub fn buildPointRanks(a: Allocator, scratch: Allocator, cell: *const s57.Cell) 
     var nodes = std.AutoHashMap(u64, Node).init(s);
     var tmp = std.heap.ArenaAllocator.init(scratch);
     defer tmp.deinit();
-    const EdgeEnds = struct { id: u32, ends: [2]u64, done: bool = false };
+    const EdgeEnds = struct { path: s57.EdgePath, ends: [2]u64, done: bool = false };
     var edges = std.ArrayList(EdgeEnds).empty;
+    try edges.ensureTotalCapacity(s, cell.edges.count());
+    try nodes.ensureTotalCapacity(cell.edges.count());
+    var count: usize = 0;
     for (cell.vectors) |v| {
-        if (v.rcnm != s57.RCNM_VE or cell.edges.get(v.rcid) == null) continue;
-        defer _ = tmp.reset(.retain_capacity);
-        const pts = try cell.edgeCoordsRaw(tmp.allocator(), v.rcid, 1);
-        if (pts.len < 2) continue;
-        const ends = [2]u64{ placeKey(pts[0]), placeKey(pts[pts.len - 1]) };
+        if (v.rcnm != s57.RCNM_VE) continue;
+        const path = cell.edgePath(v.rcid);
+        if (path.len() < 2) continue;
+        count = std.math.add(usize, count, path.len() - 2) catch return error.OutOfMemory;
+        const ends = [2]u64{ placeKey(path.first(false)), placeKey(path.first(true)) };
         const n: u32 = @intCast(edges.items.len);
-        try edges.append(s, .{ .id = v.rcid, .ends = ends });
+        try edges.append(s, .{ .path = path, .ends = ends });
         for (ends) |e| {
             const slot = try nodes.getOrPut(e);
             if (!slot.found_existing) slot.value_ptr.* = .{ .edges = .{ n, n }, .count = 0 };
@@ -2057,6 +2386,8 @@ pub fn buildPointRanks(a: Allocator, scratch: Allocator, cell: *const s57.Cell) 
         }
     }
 
+    // Each interior point and each distinct end has at most one slot.
+    try out.reserve(a, std.math.add(usize, count, nodes.count()) catch return error.OutOfMemory);
     for (edges.items, 0..) |*first, n| {
         if (first.done) continue;
         defer _ = tmp.reset(.retain_capacity);
@@ -2078,8 +2409,7 @@ pub fn buildPointRanks(a: Allocator, scratch: Allocator, cell: *const s57.Cell) 
             const e = &edges.items[at];
             e.done = true;
             const forward = e.ends[0] == from;
-            const pts = try cell.edgeCoordsRaw(t, e.id, if (forward) 1 else 2);
-            try line.appendSlice(t, if (line.items.len == 0) pts else pts[1..]);
+            try e.path.append(t, &line, !forward, line.items.len != 0);
             from = if (forward) e.ends[1] else e.ends[0];
             const node = nodes.get(from) orelse break;
             if (node.count != 2) break;
@@ -2091,10 +2421,7 @@ pub fn buildPointRanks(a: Allocator, scratch: Allocator, cell: *const s57.Cell) 
         for (line.items, world) |p, *w| w.* = tile.lonLatToWorld(p.lon(), p.lat());
         const ranks = try t.alloc(u8, world.len);
         try tile.edgeRanks(t, world, ranks);
-        for (line.items, ranks) |p, rank| {
-            const slot = try out.getOrPut(a, placeKey(p));
-            slot.value_ptr.* = if (slot.found_existing) @min(slot.value_ptr.*, rank) else rank;
-        }
+        for (line.items, ranks, world) |p, rank, w| out.add(placeKey(p), w[1], rank);
     }
     return out;
 }
@@ -2108,13 +2435,11 @@ fn placeKey(p: s57.LonLat) u64 {
 /// place, and a tile without it would open the line.
 pub fn makeWorldPart(a: Allocator, part: []const s57.LonLat, ranks: ?*const PointRanks) !WPart {
     const kept: []u8 = if (ranks != null) try a.alloc(u8, part.len) else &.{};
-    if (ranks) |r| for (part, kept) |p, *k| {
-        k.* = r.get(placeKey(p)) orelse tile.RANK_ALWAYS;
-    };
     const wp = try a.alloc([2]f64, part.len);
     var wbb = [4]f64{ 1e9, 1e9, -1e9, -1e9 };
-    for (part, wp) |pt, *w| {
-        w.* = tile.lonLatToWorld(pt.lon(), pt.lat());
+    var cursor: PointRanks.Cursor = .{};
+    for (part, wp, 0..) |pt, *w, i| {
+        w.* = if (ranks) |r| r.project(&cursor, pt, &kept[i]) else tile.lonLatToWorld(pt.lon(), pt.lat());
         wbb[0] = @min(wbb[0], w[0]);
         wbb[1] = @min(wbb[1], w[1]);
         wbb[2] = @max(wbb[2], w[0]);
@@ -2191,12 +2516,14 @@ pub fn buildGeoWorld(a: Allocator, geo: GeoParts, ranks: ?*const PointRanks) !Ge
     for (geo, 0..) |maybe_parts, i| {
         out[i] = null;
         const parts = maybe_parts orelse continue;
-        const wparts = a.alloc(WPart, parts.len) catch continue;
-        for (parts, 0..) |part, pi| {
-            wparts[pi] = try makeWorldPart(a, part, ranks);
-        }
-        out[i] = wparts;
+        out[i] = try projectParts(a, parts, ranks);
     }
+    return out;
+}
+
+pub fn projectParts(a: Allocator, parts: []const []const s57.LonLat, ranks: ?*const PointRanks) ![]WPart {
+    const out = try a.alloc(WPart, parts.len);
+    for (parts, out) |part, *w| w.* = try makeWorldPart(a, part, ranks);
     return out;
 }
 
@@ -2215,7 +2542,13 @@ fn labelPoint(a: Allocator, cell: s57.Cell, fi: usize, geo_parts: [][]s57.LonLat
     // "not cached" (an unlabelled feature, or one the cache skipped) and falls back to
     // a live search — so the cached path is always byte-identical to the live one.
     if (cell.label_cache) |lc| if (fi < lc.len) if (lc[fi]) |p| return p;
-    return coveredMiddle(a, geo_parts, cell.mcovrCoverage(a));
+    if (cell.anchors) |s| if (s[fi]) |p| return p;
+    return keepAnchor(cell, fi, coveredMiddle(a, geo_parts, cell.mcovrCoverage(a)));
+}
+
+fn keepAnchor(cell: s57.Cell, fi: usize, at: ?s57.LonLat) ?s57.LonLat {
+    if (cell.anchors) |s| s[fi] = at;
+    return at;
 }
 
 /// The middle of the part of an area that the chart covers (M_COVR). An area can go on
@@ -2265,6 +2598,34 @@ fn signGround(a: Allocator, cell: s57.Cell, fi: usize, sign: []const u8, pivot: 
     if (!sign_fit.isOffset(sign)) return area;
     if (cell.sign_ground) |c| if (fi < c.len) if (c[fi]) |rings| return if (rings.len == 0) area else rings;
     return (try coveredPart(a, cell.mcovrCoverage(a), pivot, area)) orelse area;
+}
+
+var sign_fit_lock: @import("tiles").pmtiles.Lock = .{};
+
+/// sign_fit.fitOf for the area `fi`, from the slot of the chart when the same sign
+/// was asked for before (Cell.sign_fits). A bake asks for it in each tile that the
+/// area touches, and the answer reads each edge of the area.
+fn signFit(a: Allocator, cell: s57.Cell, fi: usize, sign: []const u8, pivot: s57.LonLat, area: []const []s57.LonLat, rotation: f64, north: bool) !sign_fit.Fit {
+    const slots: []s57.SignFit = cell.sign_fits orelse &.{};
+    const held = fi < slots.len and sign.len <= 16 and sign_fit.isOffset(sign);
+    if (held) {
+        sign_fit_lock.lock();
+        defer sign_fit_lock.unlock();
+        const s = &slots[fi];
+        // The bits of the turn are compared, so that a NaN is no hit for ever.
+        if (s.set and s.north == north and @as(u64, @bitCast(s.rotation)) == @as(u64, @bitCast(rotation)) and
+            s.pivot.lon_e7 == pivot.lon_e7 and s.pivot.lat_e7 == pivot.lat_e7 and std.mem.eql(u8, s.name[0..s.name_len], sign))
+            return .{ .north_up = s.north_up, .turned = s.turned };
+    }
+    const fit = sign_fit.fitOf(try signGround(a, cell, fi, sign, pivot, area), pivot, sign, rotation, north);
+    if (held) {
+        sign_fit_lock.lock();
+        defer sign_fit_lock.unlock();
+        var s: s57.SignFit = .{ .set = true, .name_len = @intCast(sign.len), .rotation = rotation, .north = north, .pivot = pivot, .north_up = fit.north_up, .turned = fit.turned };
+        @memcpy(s.name[0..sign.len], sign);
+        slots[fi] = s;
+    }
+    return fit;
 }
 
 /// The part of `area` in the coverage that has the pivot, or null when it is all of it.
@@ -2372,9 +2733,18 @@ fn featureAnchor(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize, geo_pa
     if (f.prim == 2) {
         // The projection of each vertex of a long line is work for each tile.
         if (cell.label_cache) |lc| if (fi < lc.len) if (lc[fi]) |p| return p;
-        return lineMiddle(geo_parts);
+        if (cell.anchors) |s| if (s[fi]) |p| return p;
+        return keepAnchor(cell, fi, lineMiddle(geo_parts));
     }
     return labelPoint(a, cell, fi, geo_parts);
+}
+
+/// `featureAnchor` where a finer chart does not cover it. A sign there would lie on the
+/// ground of the finer chart, which says itself what is there.
+fn seenAnchor(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize, geo_parts: [][]s57.LonLat, z: u8, x: u32, y: u32, opts: CellOpts) ?s57.LonLat {
+    const at = featureAnchor(a, cell, f, fi, geo_parts) orelse return null;
+    if (opts.cover_clip) |cc| if (coveredByFiner(cc, at.lon(), at.lat(), z, x, y)) return null;
+    return at;
 }
 
 /// The point at half the length of a line, as the rules place the symbols and
@@ -2565,8 +2935,10 @@ test "a line in two edges has the ranks of the whole line" {
         o.* = try buildPointRanks(a, std.testing.allocator, &cell);
     }
     try std.testing.expectEqual(line.len, of[0].count());
-    var it = of[0].iterator();
-    while (it.next()) |e| try std.testing.expectEqual(e.value_ptr.*, of[1].get(e.key_ptr.*).?);
+    for (of[0].points[0..of[0].n], of[0].levels[0..of[0].n]) |p, rank| {
+        try std.testing.expectEqual(rank, of[1].get(p.key).?);
+        try std.testing.expectEqual(p.y, of[1].points[of[1].slot(p.key).id()].y);
+    }
     const middle = placeKey(lonLat(line[70]));
     try std.testing.expect(of[0].get(middle).? > tile.RANK_ALWAYS);
     try std.testing.expectEqual(tile.RANK_ALWAYS, of[2].get(middle).?);
@@ -3083,10 +3455,17 @@ fn soundingPaint(p: instructions.Portrayal) ?instructions.Paint {
     return null;
 }
 
-fn processFeatureParsed(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize, geo: ?GeoParts, geo_world: ?GeoWorld, p: instructions.Portrayal, nat_texts: []const ParsedLang, bnd: i64, pts: i64, sect: i64, z: u8, x: u32, y: u32, tb: [4]f64, box: tile.Box, opts: CellOpts, surf: rs.Surface) !void {
+fn processFeatureParsed(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize, geo: ?GeoParts, geo_world: ?GeoWorld, p: instructions.Portrayal, nat_texts: []const ParsedLang, bnd: i64, pts: i64, sect: i64, z: u8, x: u32, y: u32, tb: [4]f64, box: tile.Box, opts_in: CellOpts, surf: rs.Surface) !void {
+    var opts = opts_in;
     const danger = opts.danger orelse dangerMeta(f, fi, opts);
     const unknown = if (danger) |d| d.kind == .unknown else false;
-    const scamin = if (p.no_scale_minimum or unknown) null else effScamin(f, opts);
+    const own_scamin = effScamin(f, opts);
+    const scamin = if (p.no_scale_minimum or unknown) null else own_scamin;
+    if (pastFar(f, fi, scamin, opts)) return;
+    // An object that stays past its SCAMIN is cut under a line that does not stay
+    // (shared_edges: the line above shows to the same or a smaller scale, so it can
+    // be gone here). The object then has its whole line.
+    if (farPast(own_scamin, opts)) opts.line_cuts = null;
     const cell_name = if (opts.pick_attrs) cell.name else "";
     const fmeta = rs.FeatureMeta{
         .far = hidesFar(scamin, opts),
@@ -3169,7 +3548,7 @@ fn processFeatureParsed(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize,
     }
 
     // ── Line / area features ────────────────────────────────────────────────────
-    const geo_parts = featureParts(a, cell, geo, fi, f) catch return;
+    const geo_parts = try featureParts(a, cell, geo, fi, f);
     if (geo_parts.len == 0) return;
     const la = if (opts.lines) |arena| la: {
         _ = arena.reset(.retain_capacity);
@@ -3179,7 +3558,7 @@ fn processFeatureParsed(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize,
     var projected = std.ArrayList([]mvt.Point).empty;
     var worlds = std.ArrayList(?WPart).empty; // of each line in `projected`
     var any_overlap = false;
-    for (geo_parts, 0..) |gp, pi| {
+    for (if (opts.signs_only) geo_parts[0..0] else geo_parts, 0..) |gp, pi| {
         if (gp.len < 2) continue;
         if (worldPart(geo_world, fi, pi, gp)) |w| {
             if (overlaps(w.bbox, tb)) any_overlap = true;
@@ -3194,9 +3573,9 @@ fn processFeatureParsed(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize,
             try worlds.append(la, null);
         }
     }
-    if (!any_overlap or projected.items.len == 0) return;
+    if (!opts.signs_only and (!any_overlap or projected.items.len == 0)) return;
 
-    if (f.prim == 3) {
+    if (f.prim == 3 and !opts.signs_only) {
         var rings = std.ArrayList([]const mvt.Point).empty;
         for (projected.items, worlds.items) |proj, world| {
             const ring = if (hasRanks(world)) try clipWorldPoly(la, world.?, proj, z, x, y, box, opts.detail) else try clipSimplifyPoly(la, proj, box, opts.detail);
@@ -3244,7 +3623,7 @@ fn processFeatureParsed(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize,
 
     var stroke_geo: []const []s57.LonLat = geo_parts;
     var stroke_proj: []const []const mvt.Point = projected.items;
-    var stroke_detail = if (hasRanks(worlds.items[0])) opts.detail.ranked() else opts.detail;
+    var stroke_detail = if (worlds.items.len > 0 and hasRanks(worlds.items[0])) opts.detail.ranked() else opts.detail;
     if (!opts.suppress_lines and p.lines.len > 0 and cell.needsDrawableBoundary(f)) {
         var stroke_storage = std.ArrayList([]mvt.Point).empty;
         // The baker's per-cell drawn-boundary cache: the drawableLineParts subset plus each
@@ -3324,7 +3703,7 @@ fn processFeatureParsed(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize,
     if (!opts.suppress_lines and bnd != 0) try emitSafetyEdges(la, cell, fi, fmeta, z, x, y, tb, box, opts, surf);
 
     if (!opts.suppress_points and p.texts.len > 0) {
-        if (featureAnchor(a, cell, f, fi, geo_parts)) |rp| {
+        if (seenAnchor(a, cell, f, fi, geo_parts, z, x, y, opts)) |rp| {
             if (rp.lon() >= tb[0] and rp.lon() <= tb[2] and rp.lat() >= tb[1] and rp.lat() <= tb[3]) {
                 const cpt = tile.project(rp.lon(), rp.lat(), z, x, y, tile.EXTENT);
                 for (p.texts, 0..) |t, ti| {
@@ -3345,7 +3724,7 @@ fn processFeatureParsed(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize,
     }
 
     if (!opts.suppress_points and p.points.len > 0) {
-        if (featureAnchor(a, cell, f, fi, geo_parts)) |rp| {
+        if (seenAnchor(a, cell, f, fi, geo_parts, z, x, y, opts)) |rp| {
             if (rp.lon() >= tb[0] and rp.lon() <= tb[2] and rp.lat() >= tb[1] and rp.lat() <= tb[3]) {
                 const cpt = tile.project(rp.lon(), rp.lat(), z, x, y, tile.EXTENT);
                 var routed_sounding = false;
@@ -3395,7 +3774,7 @@ fn processFeatureParsed(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize,
                     const danger_depth: ?f64 = if (is_d12 and danger_class) f.attrFloat(s57.ATTR_VALSOU) else null;
                     var meta = symbolMeta(painted(fmeta, sym.paint), sym);
                     if (f.prim == 3) {
-                        const fit = sign_fit.fitOf(try signGround(a, cell, fi, sym.symbol, rp, geo_parts), rp, sym.symbol, sym.rotation, sym.rot_north);
+                        const fit = try signFit(a, cell, fi, sym.symbol, rp, geo_parts, sym.rotation, sym.rot_north);
                         meta.fit_scale = fit.north_up;
                         meta.fit_scale_turned = fit.turned;
                     }
@@ -3511,13 +3890,16 @@ pub fn buildLowAccuracy(a: Allocator, cell: *const s57.Cell) ![]const bool {
 pub fn buildSafetyRuns(a: Allocator, cell: *const s57.Cell, ranks: ?*const PointRanks) ![]const []const s57.safety.Run {
     const out = try a.alloc([]const s57.safety.Run, cell.features.len);
     for (out, 0..) |*o, fi| {
-        o.* = &.{};
-        if (cell.features[fi].prim != 3) continue;
-        const runs = try s57.safety.runs(a, cell.*, fi);
-        for (runs) |*run| run.world = try makeWorldPart(a, run.points, ranks);
-        o.* = runs;
+        o.* = try safetyRunsFor(a, cell, fi, ranks);
     }
     return out;
+}
+
+pub fn safetyRunsFor(a: Allocator, cell: *const s57.Cell, fi: usize, ranks: ?*const PointRanks) ![]const s57.safety.Run {
+    if (cell.features[fi].prim != 3) return &.{};
+    const runs = try s57.safety.runs(a, cell.*, fi);
+    for (runs) |*run| run.world = try makeWorldPart(a, run.points, ranks);
+    return runs;
 }
 
 /// Native S-52 fallback for SweptArea (SWPARE, objl 134). The S-101 Portrayal
@@ -3526,7 +3908,8 @@ pub fn buildSafetyRuns(a: Allocator, cell: *const s57.Cell, ranks: ?*const Point
 /// boundary on every ring, the SWPARE51 swept-depth bracket at the area's
 /// representative point, and a "swept to <DRVAL1>" label there. DrawingPriority 6.
 fn emitSweptAreaFallback(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize, geo: ?GeoParts, z: u8, x: u32, y: u32, tb: [4]f64, box: tile.Box, opts: CellOpts, surf: rs.Surface) !void {
-    const geo_parts = featureParts(a, cell, geo, fi, f) catch return;
+    if (pastFar(f, fi, effScamin(f, opts), opts)) return;
+    const geo_parts = try featureParts(a, cell, geo, fi, f);
     if (geo_parts.len == 0) return;
 
     const fmeta = rs.FeatureMeta{
@@ -3561,7 +3944,7 @@ fn emitSweptAreaFallback(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize
     // SWPARE51 bracket + "swept to <DRVAL1>" label at the representative point. Drop
     // both where a finer band covers the whole tile (suppress_points).
     if (!opts.suppress_points) blk: {
-        const rp = labelPoint(a, cell, fi, geo_parts) orelse break :blk;
+        const rp = seenAnchor(a, cell, f, fi, geo_parts, z, x, y, opts) orelse break :blk;
         if (rp.lon() < tb[0] or rp.lon() > tb[2] or rp.lat() < tb[1] or rp.lat() > tb[3]) break :blk;
         const cpt = tile.project(rp.lon(), rp.lat(), z, x, y, tile.EXTENT);
         try surf.drawSymbol("SWPARE51", cpt, 0, SYMBOL_SCALE, false, .point, null);
@@ -3584,6 +3967,7 @@ fn emitSweptAreaFallback(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize
 /// M_NSYS to nothing (the S-101 adapter excludes it so this rule owns it), so without this
 /// the boundary draws nothing. DrawingPriority 12.
 fn emitNavSystemFallback(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize, geo: ?GeoParts, z: u8, x: u32, y: u32, tb: [4]f64, box: tile.Box, opts: CellOpts, surf: rs.Surface) !void {
+    if (pastFar(f, fi, effScamin(f, opts), opts)) return;
     if (opts.suppress_lines) return;
     // S-52 §8.6.2 boundary masking, mirrored from the portrayal stroke path: the
     // producer flags the M_NSYS edges that coincide with the cell limit (MASK/USAG),
@@ -3682,6 +4066,7 @@ fn emitMaskedBoundary(a: Allocator, cell: s57.Cell, f: s57.Feature, base: rs.Fea
 /// shared shape of several native S-52 fallbacks (NEWOBJ box; an area-encoded
 /// RecommendedTrack whose Curve-only S-101 rule errors). DrawingPriority 6.
 fn emitDashedBoundary(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize, geo: ?GeoParts, color: []const u8, width: f64, z: u8, x: u32, y: u32, tb: [4]f64, box: tile.Box, opts: CellOpts, surf: rs.Surface) !void {
+    if (pastFar(f, fi, effScamin(f, opts), opts)) return;
     if (f.prim != 2 and f.prim != 3) return;
     if (opts.suppress_lines) return; // coarse band over finer M_COVR (centre): drop the stroke
     // Same S-52 §8.6.2 boundary masking as the portrayal stroke path (see
@@ -3738,7 +4123,7 @@ fn isCoverageFeature(f: s57.Feature) bool {
 /// cells' fills but BELOW at-scale (finer) cells' fills — the occlusion trick that
 /// leaves the hatch only on coarse-only patches.
 fn emitOverscaleHatch(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize, geo: ?GeoParts, z: u8, x: u32, y: u32, tb: [4]f64, box: tile.Box, opts: CellOpts, surf: rs.Surface) !void {
-    const geo_parts = featureParts(a, cell, geo, fi, f) catch return;
+    const geo_parts = try featureParts(a, cell, geo, fi, f);
     if (geo_parts.len == 0) return;
     var rings = std.ArrayList([]const mvt.Point).empty;
     for (geo_parts) |gp| {
@@ -3750,7 +4135,9 @@ fn emitOverscaleHatch(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize, g
         if (ring.len >= 3) try rings.append(a, ring);
     }
     if (rings.items.len == 0) return;
-    const parts = try mvt.orientAreaRings(a, rings.items);
+    // The pattern stays off the ground of a finer chart, as the fills do.
+    const own = if (opts.cover_clip) |cc| subtractCoverage(a, rings.items, cc) else rings.items;
+    const parts = try mvt.orientAreaRings(a, own);
     if (parts.len == 0) return; // the tile is inside a hole
     const fmeta = rs.FeatureMeta{
         // S-52 §10.1.10.2: the overscale pattern draws at display priority 3, in
@@ -3852,6 +4239,9 @@ pub const CellRef = struct {
     suppress_patterns: bool = false,
     suppress_lines: bool = false,
     suppress_points: bool = false,
+    /// Only the signs and the names of the lines and areas. Set the suppress_* of the
+    /// fills, the patterns, and the lines with it.
+    signs_only: bool = false,
     /// Finer-scale coverage to subtract from this cell's fills/patterns (see
     /// CellOpts.cover_clip) — the exact coverage-clipped composite.
     cover_clip: ?[]const []const mvt.Point = null,
@@ -3876,6 +4266,9 @@ pub const CellRef = struct {
     /// Max ground-distance sector-leg length (metres) among the cell's lights
     /// (see CellOpts.light_range_m) — the honest LIGHTS cull margin.
     light_range_m: f64 = 0,
+    /// Bound the projected length at the anchor. Unknown latitude gives
+    /// a conservative search until the producer has supplied the bounds.
+    light_latitude: f64 = 90,
     /// The results of the danger rules by feature index (s57.danger). Null when
     /// `portrayal` is for the settings of the mariner.
     dangers: ?[]const s57.danger.Entry = null,
@@ -3883,6 +4276,7 @@ pub const CellRef = struct {
     /// higher priority, from `portrayal` and `portrayal_plain`
     /// (shared_edges.build). Null draws each line in full.
     line_cuts: ?*const shared_edges.Cuts = null,
+    lazy_geometry: ?*LazyGeometry = null,
     /// Isolated single-feature render (see CellOpts.only_fi): portray ONLY the
     /// feature at this index. null = the normal whole-cell pass.
     only_fi: ?usize = null,
@@ -3908,7 +4302,7 @@ pub fn encodeTile(scratch: Allocator, out: Allocator, cells: []const CellRef, z:
 /// meridian has its east part past the end of the grid (s57.Cell.unfold). It is the
 /// copy of the column that is nearest to the chart. At zoom 0 the one tile has both
 /// ends of the map.
-fn columns(cell: *const s57.Cell, z: u8, x: u32, out: *[2]u32) []const u32 {
+pub fn columns(cell: *const s57.Cell, z: u8, x: u32, out: *[2]u32) []const u32 {
     const side = @as(u32, 1) << @intCast(z);
     out.* = .{ x, x + side };
     if (z == 0 and cell.span[0] < 180 and cell.span[1] > 180) return out;
@@ -3939,6 +4333,7 @@ pub fn encodeTileWith(lines: ?*std.heap.ArenaAllocator, scratch: Allocator, out:
             .cover_clip = cr.cover_clip,
             .suppress_lines = cr.suppress_lines,
             .suppress_points = cr.suppress_points,
+            .signs_only = cr.signs_only,
             .oscl = cr.oscl,
             .overscale_hatch = cr.overscale_hatch,
             .eff_scamin_floor = cr.eff_scamin_floor,
@@ -3947,8 +4342,10 @@ pub fn encodeTileWith(lines: ?*std.heap.ArenaAllocator, scratch: Allocator, out:
             .pick_attrs = pick_attrs,
             .feature_links = cr.feature_links,
             .light_range_m = cr.light_range_m,
+            .light_latitude = cr.light_latitude,
             .dangers = cr.dangers,
             .line_cuts = cr.line_cuts,
+            .lazy_geometry = cr.lazy_geometry,
             .only_fi = cr.only_fi,
         };
         for (columns(cr.cell, z, x, &cols)) |tx| try appendCellFeatures(a, surf, &mvt_surf, opts, cr.cell, cr.portrayal, cr.portrayal_plain, cr.portrayal_simplified, cr.portrayal_lights, cr.portrayal_national, cr.parsed, cr.geo, cr.geo_world, cr.feat_bbox, z, tx, y, tile.tileBoundsLonLat(z, tx, y), box);
@@ -3998,30 +4395,38 @@ pub fn walkTile(scratch: Allocator, out: Allocator, layers: []const mvt.DecodedL
 /// legacy mode (features with NO portrayal) is tile-schema-only and skipped:
 /// a pixel render always portrays.
 pub fn appendTile(surf: rs.Surface, scratch: Allocator, cells: []const CellRef, z: u8, x: u32, y: u32, pick_attrs: bool) !void {
-    const box = tile.Box.default(tile.EXTENT, tile.BUFFER);
     var cols: [2]u32 = undefined;
     for (cells) |cr| {
-        const opts = CellOpts{
-            .band = cr.band,
-            .suppress_fills = cr.suppress_fills,
-            .suppress_patterns = cr.suppress_patterns,
-            .cover_clip = cr.cover_clip,
-            .suppress_lines = cr.suppress_lines,
-            .suppress_points = cr.suppress_points,
-            .oscl = cr.oscl,
-            .overscale_hatch = cr.overscale_hatch,
-            .eff_scamin_floor = cr.eff_scamin_floor,
-            .sounding_scamin = if (cr.sounding_scamin != 0) cr.sounding_scamin else soundingScamin(cr.cell.params.cscl),
-            .cscl = if (cr.cscl != 0) cr.cscl else cr.cell.params.cscl,
-            .pick_attrs = pick_attrs,
-            .feature_links = cr.feature_links,
-            .light_range_m = cr.light_range_m,
-            .dangers = cr.dangers,
-            .line_cuts = cr.line_cuts,
-            .only_fi = cr.only_fi,
-        };
-        for (columns(cr.cell, z, x, &cols)) |tx| try appendCellFeatures(scratch, surf, null, opts, cr.cell, cr.portrayal, cr.portrayal_plain, cr.portrayal_simplified, cr.portrayal_lights, cr.portrayal_national, cr.parsed, cr.geo, cr.geo_world, cr.feat_bbox, z, tx, y, tile.tileBoundsLonLat(z, tx, y), box);
+        for (columns(cr.cell, z, x, &cols)) |tx| try appendColumn(surf, scratch, cr, z, tx, y, pick_attrs);
     }
+}
+
+/// Draw a cell in one longitude interval. Its coverage clip and its
+/// positions must be projected into the same column at the date line.
+pub fn appendColumn(surf: rs.Surface, scratch: Allocator, cr: CellRef, z: u8, tx: u32, y: u32, pick_attrs: bool) !void {
+    const box = tile.Box.default(tile.EXTENT, tile.BUFFER);
+    const opts = CellOpts{
+        .band = cr.band,
+        .suppress_fills = cr.suppress_fills,
+        .suppress_patterns = cr.suppress_patterns,
+        .cover_clip = cr.cover_clip,
+        .suppress_lines = cr.suppress_lines,
+        .suppress_points = cr.suppress_points,
+        .oscl = cr.oscl,
+        .overscale_hatch = cr.overscale_hatch,
+        .eff_scamin_floor = cr.eff_scamin_floor,
+        .sounding_scamin = if (cr.sounding_scamin != 0) cr.sounding_scamin else soundingScamin(cr.cell.params.cscl),
+        .cscl = if (cr.cscl != 0) cr.cscl else cr.cell.params.cscl,
+        .pick_attrs = pick_attrs,
+        .feature_links = cr.feature_links,
+        .light_range_m = cr.light_range_m,
+        .light_latitude = cr.light_latitude,
+        .dangers = cr.dangers,
+        .line_cuts = cr.line_cuts,
+        .lazy_geometry = cr.lazy_geometry,
+        .only_fi = cr.only_fi,
+    };
+    try appendCellFeatures(scratch, surf, null, opts, cr.cell, cr.portrayal, cr.portrayal_plain, cr.portrayal_simplified, cr.portrayal_lights, cr.portrayal_national, cr.parsed, cr.geo, cr.geo_world, cr.feat_bbox, z, tx, y, tile.tileBoundsLonLat(z, tx, y), box);
 }
 
 /// Generate the chart scene for tile (z,x,y) onto an arbitrary render
@@ -4032,6 +4437,31 @@ pub fn generateTile(surf: rs.Surface, scratch: Allocator, out: Allocator, cells:
     try surf.beginScene(z);
     try appendTile(surf, scratch, cells, z, x, y, pick_attrs);
     return surf.endScene(out);
+}
+
+/// Fill the drawing slots for the same line and area features that
+/// appendCellFeatures visits. Point light extensions require no paths.
+/// This also lets a host warm the next view without running portrayal.
+pub fn prepareGeometry(g: *LazyGeometry, cell: *const s57.Cell, view: ViewTiles) !void {
+    var vt = view;
+    while (vt.next()) |t| {
+        var cols: [2]u32 = undefined;
+        for (columns(cell, t.z, t.x, &cols)) |x| {
+            const tb = tile.tileBoundsLonLat(t.z, x, t.y);
+            const near = bufferedBounds(tb);
+            var it = g.index.query(near, null);
+            while (it.next()) |fi| {
+                if (g.bounds[fi]) |b| if (!tile.touches(b, near)) continue;
+                try g.ensure(cell, fi);
+            }
+        }
+    }
+}
+
+pub fn bufferedBounds(tb: tile.LonLatBox) tile.LonLatBox {
+    const mlon = (tb[2] - tb[0]) * @as(f64, @floatFromInt(tile.BUFFER)) / @as(f64, @floatFromInt(tile.EXTENT));
+    const mlat = (tb[3] - tb[1]) * @as(f64, @floatFromInt(tile.BUFFER)) / @as(f64, @floatFromInt(tile.EXTENT));
+    return .{ tb[0] - mlon, tb[1] - mlat, tb[2] + mlon, tb[3] + mlat };
 }
 
 /// Render a VIEW — an arbitrary centre + fractional zoom + pixel size — as
@@ -4187,11 +4617,12 @@ fn fallbackMeta(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize, prio: i
 /// The §10.6.1.1 INFORM01 "info available" marker uses it.
 /// No-op when the anchor doesn't resolve or falls outside the raw tile bounds.
 fn emitCentredSymbol(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize, geo: ?GeoParts, symbol: []const u8, prio: i64, cat: i64, z: u8, x: u32, y: u32, tb: [4]f64, opts: CellOpts, surf: rs.Surface) !void {
+    if (pastFar(f, fi, effScamin(f, opts), opts)) return;
     const rp: ?s57.LonLat = if (f.prim == 1)
         cell.pointGeometry(f)
     else rpblk: {
         const gp = featureParts(a, cell, geo, fi, f) catch break :rpblk null;
-        break :rpblk featureAnchor(a, cell, f, fi, gp);
+        break :rpblk seenAnchor(a, cell, f, fi, gp, z, x, y, opts);
     };
     const p = rp orelse return;
     if (p.lon() < tb[0] or p.lon() > tb[2] or p.lat() < tb[1] or p.lat() > tb[3]) return;
@@ -4256,6 +4687,7 @@ fn emitAreaSigns(a: Allocator, last: bool, fi: usize, geo_parts: [][]s57.LonLat,
 /// spans (the marker rides one tile only), so the note answers across its own
 /// ground. Only the bake encoder and the query surface take the call.
 fn emitPickArea(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize, geo: ?GeoParts, geo_world: ?GeoWorld, z: u8, x: u32, y: u32, box: tile.Box, opts: CellOpts, surf: rs.Surface) !void {
+    if (pastFar(f, fi, effScamin(f, opts), opts)) return;
     const parts = featureParts(a, cell, geo, fi, f) catch return;
     var rings = std.ArrayList([]const mvt.Point).empty;
     for (parts, 0..) |gp, pi| {
@@ -4343,11 +4775,9 @@ fn appendCellFeatures(
     tb: [4]f64,
     box: tile.Box,
 ) !void {
-    const mlon = (tb[2] - tb[0]) * @as(f64, @floatFromInt(tile.BUFFER)) / @as(f64, @floatFromInt(tile.EXTENT));
-    const mlat = (tb[3] - tb[1]) * @as(f64, @floatFromInt(tile.BUFFER)) / @as(f64, @floatFromInt(tile.EXTENT));
     // LIGHTS cull margin: display-mm sector figures reach ~1 tile at every zoom;
     // ground-length legs (directional lights) reach their honest per-zoom span.
-    const light_reach = lightReachTiles(opts.light_range_m, z, (tb[1] + tb[3]) * 0.5);
+    const light_reach = lightReachTiles(opts.light_range_m, z, opts.light_latitude);
     // A tile below the band of the chart has each object too, with its SCAMIN. With the
     // scale minimum off the mariner wants to see all of them (S-52 PresLib 10.4.2), and
     // an object that is not in the tile is hidden with no word about it.
@@ -4374,13 +4804,17 @@ fn appendCellFeatures(
         const k = @import("style").scaminGateK(@max(@abs(tb[1]), @abs(tb[3])));
         break :blk @intFromFloat(@floor(k / @as(f64, @floatFromInt(@as(u64, 1) << @intCast(subband_floor)))));
     } else 0;
+    const far_out = farOut(cell.span, cell.span_lat, z, z < subband_floor);
     if (cell.cancelled and opts.only_fi == null) try emitCancelledStripes(a, surf);
     // The box of a feature must touch this one, or that of the lights.
-    const near: tile.LonLatBox = .{ tb[0] - mlon, tb[1] - mlat, tb[2] + mlon, tb[3] + mlat };
-    const light_lon = @max(mlon, (tb[2] - tb[0]) * light_reach);
-    const light_lat = @max(mlat, (tb[3] - tb[1]) * light_reach);
-    const near_light: tile.LonLatBox = .{ tb[0] - light_lon, tb[1] - light_lat, tb[2] + light_lon, tb[3] + light_lat };
-    for (cell.features, 0..) |*fp, fi| {
+    const near = bufferedBounds(tb);
+    const near_light = tile.lightSearchBounds(tb, light_reach);
+    var candidates = if (opts.lazy_geometry) |g| g.index.query(near, near_light) else null;
+    var next: usize = 0;
+    while (next < cell.features.len) {
+        const fi = if (candidates) |*it| it.next() orelse break else next;
+        next = fi + 1;
+        const fp = &cell.features[fi];
         // Isolated single-feature render (explore --kitty thumbnail): draw only
         // the requested feature, skip the rest of the cell.
         if (opts.only_fi) |only| if (fi != only) continue;
@@ -4390,34 +4824,36 @@ fn appendCellFeatures(
             if (!tile.touches(b, near) and (!tile.touches(b, near_light) or fp.objl != 75)) continue;
         };
         const f = fp.*;
+        if (opts.lazy_geometry) |g| try g.ensure(cell, fi);
         const ready = if (parsed) |list| list[fi] else null;
         var fopts = opts;
         fopts.detail = detail;
         fopts.light_scamin = light_scamin;
         fopts.far_below = far_below;
+        fopts.leaves_far = !cell.native;
+        // Far below its scale a chart of S-57 has only what must show at each scale.
+        if (!cell.native) switch (far_out) {
+            .all => {},
+            .hazards => {
+                if (!staysFar(f, fi, fopts)) continue;
+                // The line above a line on a shared edge is often not in this tile.
+                fopts.line_cuts = null;
+            },
+        };
         // Coverage-clipped best-available composite (point half): where a finer
         // cell's M_COVR contains this feature's position, drop its symbols/text.
         // A POINT tests its own node geometry — exact, and independent of the
         // per-feature bbox cache (the live path carries none; keying on feat_bbox
         // silently kept every coarse point copy there — the landmark dup). Its
         // augmented figures (sector arcs/legs) inherit the verdict via
-        // suppress_lines. Areas are handled by the exact fill difference above;
-        // line STROKES are cut exactly against the coverage (clipRunsOutsideCover /
-        // clipGeoPartsOutsideCover), so a long coarse contour keeps its stretch
-        // outside finer coverage and loses the stretch inside — the whole-feature
-        // bbox-centre drop doubled contours (centre outside → whole line kept).
-        // A line/area feature's centred label/symbol still drops by bbox centre.
-        if (opts.cover_clip) |cc| if (f.prim != 3) {
-            const pos: ?s57.LonLat = if (f.prim == 1)
-                cell.pointGeometry(f)
-            else blk: {
-                if (feat_bbox) |fbb| if (fi < fbb.len) if (fbb[fi]) |b|
-                    break :blk s57.LonLat.init((b[0] + b[2]) * 0.5, (b[1] + b[3]) * 0.5);
-                break :blk null;
-            };
-            if (pos) |pg| if (coveredByFiner(cc, pg.lon(), pg.lat(), z, x, y)) {
+        // suppress_lines. The fill of an area and the stroke of a line are cut exactly
+        // against the coverage, so a long coarse contour keeps its stretch outside
+        // finer coverage and loses the stretch inside. Their sign and their name go
+        // by the point where they stand (seenAnchor).
+        if (opts.cover_clip) |cc| if (f.prim == 1) {
+            if (cell.pointGeometry(f)) |pg| if (coveredByFiner(cc, pg.lon(), pg.lat(), z, x, y)) {
                 fopts.suppress_points = true;
-                if (f.prim == 1) fopts.suppress_lines = true;
+                fopts.suppress_lines = true;
             };
         };
         if (!fopts.suppress_points and hasAdditionalInfo(f)) {
@@ -4441,7 +4877,7 @@ fn appendCellFeatures(
         }
         if (f.objl == OBJL_M_CSCL and f.prim == 3)
             try emitScaleBoundary(a, cell.*, f, fi, geo, z, x, y, tb, box, fopts, surf);
-        if (f.objl == 129) {
+        if (f.objl == 129 and !pastFar(f, fi, effScamin(f, fopts), fopts)) {
             const smeta = rs.FeatureMeta{
                 .display_priority = 18,
                 .display_plane = 1,
@@ -4501,7 +4937,7 @@ fn appendCellFeatures(
         const ms = mvt_surf orelse continue;
         const cls = classify(f.objl);
         if (cls.kind == .skip) continue;
-        const geo_parts = featureParts(a, cell.*, geo, fi, f) catch continue;
+        const geo_parts = try featureParts(a, cell.*, geo, fi, f);
         if (geo_parts.len == 0) continue;
 
         if (cls.kind == .area) {

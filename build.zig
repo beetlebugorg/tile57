@@ -111,7 +111,9 @@ fn addTess(b: *std.Build, mod: *std.Build.Module, target: std.Build.ResolvedTarg
         .files = &tess_sources,
         .flags = flags.items,
     });
-    mod.addCSourceFile(.{ .file = b.path("src/render/tess.c"), .flags = flags.items });
+    // Its name is not tess.c: libtess2 has one, and scripts/macho-align.sh unpacks
+    // all objects of the library into one folder.
+    mod.addCSourceFile(.{ .file = b.path("src/render/tess_memory.c"), .flags = flags.items });
     // The Zig view of tesselator.h. The header includes no other header, so
     // translate-c needs no libc and works for every target.
     const tc = b.addTranslateC(.{
@@ -467,6 +469,7 @@ pub fn build(b: *std.Build) void {
         .root_source_file = b.path("src/tiles/tiles.zig"),
         .imports = &.{.{ .name = "numcast", .module = numcast_mod }},
     });
+    s101_mod.addImport("tiles", tiles_mod); // the window index for depth and land
 
     // Render engine (src/render/): the semantic Surface contract + noop
     // surface, the resolver (colors at palette, display gates), and the pixel
@@ -556,6 +559,7 @@ pub fn build(b: *std.Build) void {
         .imports = &.{
             .{ .name = "s57", .module = s57_mod },
             .{ .name = "s101", .module = s101_mod },
+            .{ .name = "rank", .module = rank_mod },
         },
     });
     addLua(b, portray_mod, .{ .posix = lua_posix, .ios = target.result.os.tag == .ios, .wasm = for_wasm });
@@ -981,6 +985,7 @@ pub fn build(b: *std.Build) void {
         .imports = &.{
             .{ .name = "s57", .module = s57_mod },
             .{ .name = "s101", .module = s101_mod },
+            .{ .name = "rank", .module = rank_mod },
         },
     });
     addLua(b, portray_wasm, .{ .wasm = true });
@@ -1250,6 +1255,39 @@ pub fn build(b: *std.Build) void {
     }
 
     const test_step = b.step("test", "Run unit tests");
+    const views = b.step("test-live", "Check the source view and archive on the same charts");
+    test_step.dependOn(views);
+    const verification = addPkgTest(b, views, "src/live/verification_test.zig", target, optimize, &.{
+        .{ .name = "tile57", .module = tile57_mod },
+    });
+    verification.link_libc = true;
+    // The counter uses only the drawing callbacks. Linking the Lua shim
+    // here would require the host exports of an unused portrayal module.
+    _ = addPkgTest(b, views, "tools/live/calls.zig", target, optimize, &.{
+        .{ .name = "render", .module = render_mod },
+    });
+    for ([_][]const u8{ "src/portray/emissions.zig", "src/live/frame.zig" }) |path|
+        _ = addPkgTest(b, views, path, target, optimize, &.{});
+    for ([_]struct { step: []const u8, src: []const u8, help: []const u8 }{
+        .{ .step = "verify-view", .src = "tools/live/verify.zig", .help = "Build the single view benchmark" },
+        .{ .step = "prepare-cell", .src = "tools/live/prepare.zig", .help = "Build the S-57 preparation and verification tool" },
+    }) |tool| {
+        const exe = b.addExecutable(.{
+            .name = b.fmt("tile57-{s}", .{tool.step}),
+            .root_module = b.createModule(.{
+                .root_source_file = b.path(tool.src),
+                .target = target,
+                .optimize = optimize,
+                .link_libc = true,
+                .imports = &.{
+                    .{ .name = "tile57", .module = tile57_mod },
+                    .{ .name = "render", .module = render_mod },
+                },
+            }),
+        });
+        const step = b.step(tool.step, tool.help);
+        step.dependOn(&b.addInstallArtifact(exe, .{}).step);
+    }
     test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = mod })).step);
     // The CLI's own tests. Only the executable references tools/*.zig, and an
     // executable does not collect tests, so this step runs them.
@@ -1307,6 +1345,7 @@ pub fn build(b: *std.Build) void {
     s57_test.addAnonymousImport("s57codes_json", .{ .root_source_file = b.path("vendor/s101/s57codes.json") });
     const s101_test = addPkgTest(b, test_step, "src/s101/s101.zig", target, optimize, &.{
         .{ .name = "s57", .module = s57_mod },
+        .{ .name = "tiles", .module = tiles_mod },
     });
     addCatalogueJson(b, s101_test); // catalogue.zig @embedFile's the JSON
     // pmtiles.zig's reader lock drops to raw pthread on POSIX, so this needs libc too.
@@ -1474,6 +1513,7 @@ pub fn build(b: *std.Build) void {
             .link_libc = true,
         });
         api_mod.addImport("tile57", tile57_mod);
+        api_mod.addImport("portray", portray_mod);
         api_mod.addImport("zipsrc", zipsrc_mod);
         api_mod.addImport("rank", rank_mod);
         api_mod.addImport("auxfiles", auxfiles_mod);
@@ -1621,7 +1661,7 @@ pub fn build(b: *std.Build) void {
     // pkg test here.
 
     // The step test in parts, for check jobs that run side by side
-    // (tools/land.tcl): -Dtest-part=1/2 and -Dtest-part=2/2 together run
+    // (tools/land.tcl): -Dtest-part=1/3 to -Dtest-part=3/3 together run
     // what the step runs without the option. The test programs go to the
     // parts in turn, by their place in the list, so a new test is in a part
     // with no new line here. Each other step, such as a run of the CLI, is

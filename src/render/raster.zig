@@ -17,7 +17,7 @@ const SUB_WEIGHT: f32 = 1.0 / @as(f32, SUBSAMPLES);
 // One polygon edge, normalized so y0 < y1; `dir` keeps the original
 // orientation (+1 downward, -1 upward) for the winding count. Horizontal
 // edges contribute nothing to scanline crossings and are dropped at build.
-const Edge = struct { x0: f32, y0: f32, x1: f32, y1: f32, dir: i32 };
+pub const Edge = struct { x0: f32, y0: f32, x1: f32, y1: f32, dir: i32 };
 
 const Crossing = struct { x: f32, dir: i32 };
 
@@ -38,6 +38,11 @@ pub const RasterCanvas = struct {
     /// Straight-alpha RGBA8, row-major, y down. init() leaves it transparent
     /// black; clear() floods an opaque background (NODTA for chart scenes).
     px: []u8,
+    // A patch uses absolute pixel coordinates until the final store.
+    // Shifting the edges before the sweep can change antialiasing.
+    left: u32 = 0,
+    top: u32 = 0,
+    record: ?Recorder = null,
 
     // Per-draw scratch, reused across calls.
     edges: std.ArrayList(Edge) = .empty,
@@ -51,6 +56,17 @@ pub const RasterCanvas = struct {
     cov_lo: usize = std.math.maxInt(usize),
     cov_hi: usize = 0,
 
+    pub const Recorder = struct {
+        ptr: *anyopaque,
+        add: *const fn (*anyopaque, []const Edge, Paint, cv.FillRule, f32, f32) cv.Error!void,
+    };
+
+    /// Feed sorted edges to the owner of a retained view. No pixels are
+    /// allocated. The recorder copies everything that it will need later.
+    pub fn recording(a: Allocator, w: u32, h: u32, recorder: Recorder) RasterCanvas {
+        return .{ .a = a, .w = w, .h = h, .px = &.{}, .cov = &.{}, .record = recorder };
+    }
+
     const vtable = cv.Canvas.VTable{
         .fillPath = fillPathImpl,
         .fillPattern = fillPatternImpl,
@@ -59,12 +75,19 @@ pub const RasterCanvas = struct {
     };
 
     pub fn init(a: Allocator, w: u32, h: u32) !RasterCanvas {
-        const px = try a.alloc(u8, @as(usize, w) * h * 4);
+        return initWindow(a, 0, 0, w, h);
+    }
+
+    pub fn initWindow(a: Allocator, x: u32, y: u32, w: u32, h: u32) !RasterCanvas {
+        const right = std.math.add(u32, x, w) catch return error.OutOfMemory;
+        _ = std.math.add(u32, y, h) catch return error.OutOfMemory;
+        const count = std.math.mul(usize, w, h) catch return error.OutOfMemory;
+        const px = try a.alloc(u8, std.math.mul(usize, count, 4) catch return error.OutOfMemory);
         errdefer a.free(px);
         @memset(px, 0);
-        const cov = try a.alloc(f32, w);
+        const cov = try a.alloc(f32, right);
         @memset(cov, 0);
-        return .{ .a = a, .w = w, .h = h, .px = px, .cov = cov };
+        return .{ .a = a, .w = w, .h = h, .px = px, .cov = cov, .left = x, .top = y };
     }
 
     pub fn deinit(self: *RasterCanvas) void {
@@ -246,13 +269,12 @@ pub const RasterCanvas = struct {
 
     // ---- scanline rasterization ----------------------------------------------
 
-    const Paint = union(enum) { solid: cv.Color, pattern: *const cv.Pattern };
+    pub const Paint = union(enum) { solid: cv.Color, pattern: *const cv.Pattern };
 
     fn rasterize(self: *RasterCanvas, paint: Paint, rule: cv.FillRule) !void {
         if (self.edges.items.len == 0) return;
         if (paint == .solid and paint.solid.a == 0) return;
-        const wf: f32 = @floatFromInt(self.w);
-        const hf: f32 = @floatFromInt(self.h);
+        const hf: f32 = @floatFromInt(self.top + self.h);
 
         // Cull + find the y range touched.
         var ymin: f32 = hf;
@@ -262,8 +284,6 @@ pub const RasterCanvas = struct {
             ymax = @max(ymax, e.y1);
         }
         if (ymax <= 0 or ymin >= hf) return;
-        const y_start: u32 = @intFromFloat(@max(0, @floor(ymin)));
-        const y_end: u32 = @intFromFloat(@min(hf, @ceil(ymax)));
 
         // Active-edge sweep: edges sorted by top; add as the scanline reaches
         // them, drop when passed.
@@ -274,6 +294,20 @@ pub const RasterCanvas = struct {
                 return l.y0 < r.y0;
             }
         }.lt);
+        if (self.record) |sink| return sink.add(sink.ptr, self.edges.items, paint, rule, ymin, ymax);
+        return self.sweep(self.edges.items, paint, rule, ymin, ymax);
+    }
+
+    /// Rasterize a retained operation. Edges are sorted by their top.
+    /// Keep both crossings of every span even when they straddle the
+    /// damage rectangle. Clip the span only after applying the fill rule.
+    pub fn sweep(self: *RasterCanvas, edges: []const Edge, paint: Paint, rule: cv.FillRule, ymin: f32, ymax: f32) !void {
+        const wf: f32 = @floatFromInt(self.left + self.w);
+        const hf: f32 = @floatFromInt(self.top + self.h);
+        const y0: f32 = @floatFromInt(self.top);
+        if (ymax <= y0 or ymin >= hf) return;
+        const y_start: u32 = @intFromFloat(@max(y0, @floor(ymin)));
+        const y_end: u32 = @intFromFloat(@min(hf, @ceil(ymax)));
         self.active.clearRetainingCapacity();
         var next: usize = 0;
 
@@ -281,8 +315,8 @@ pub const RasterCanvas = struct {
         while (y < y_end) : (y += 1) {
             const row_top: f32 = @floatFromInt(y);
             const row_bot = row_top + 1;
-            while (next < self.edges.items.len and self.edges.items[next].y0 < row_bot) : (next += 1) {
-                try self.active.append(self.a, self.edges.items[next]);
+            while (next < edges.len and edges[next].y0 < row_bot) : (next += 1) {
+                try self.active.append(self.a, edges[next]);
             }
             // Prune edges fully above this row.
             var k: usize = 0;
@@ -340,8 +374,9 @@ pub const RasterCanvas = struct {
     fn addSpan(self: *RasterCanvas, xa_in: f32, xb_in: f32, wf: f32) void {
         var xa = xa_in;
         var xb = xb_in;
-        if (xb <= 0 or xa >= wf) return;
-        xa = @max(xa, 0);
+        const left: f32 = @floatFromInt(self.left);
+        if (xb <= left or xa >= wf) return;
+        xa = @max(xa, left);
         xb = @min(xb, wf);
         if (xb <= xa) return;
         const first: usize = @intFromFloat(@floor(xa));
@@ -355,23 +390,24 @@ pub const RasterCanvas = struct {
         self.cov[first] += (@as(f32, @floatFromInt(first + 1)) - xa) * SUB_WEIGHT;
         var i = first + 1;
         while (i < last) : (i += 1) self.cov[i] += SUB_WEIGHT;
-        if (last < self.w) self.cov[last] += (xb - @as(f32, @floatFromInt(last))) * SUB_WEIGHT;
+        if (last < self.cov.len) self.cov[last] += (xb - @as(f32, @floatFromInt(last))) * SUB_WEIGHT;
     }
 
     // Straight-alpha src-over of the row's accumulated coverage. Solid paint
     // uses one color; pattern paint samples the repeat cell at (x mod w,
     // y mod h) — the phase is canvas-anchored so adjacent fills tile as one.
     fn compositeRow(self: *RasterCanvas, y: u32, paint: Paint) void {
-        const row = self.px[@as(usize, y) * self.w * 4 ..];
+        const row = self.px[@as(usize, y - self.top) * self.w * 4 ..];
         const opaque_px: ?[4]u8 = switch (paint) {
             .solid => |k| if (k.a == 255) .{ k.r, k.g, k.b, 255 } else null,
             .pattern => null,
         };
         for (self.cov[self.cov_lo..self.cov_hi], self.cov_lo..) |c, i| {
             if (c <= 0) continue;
+            const at = (i - self.left) * 4;
             // The blend below gives the paint itself here.
             if (c >= 1) if (opaque_px) |k| {
-                row[i * 4 ..][0..4].* = k;
+                row[at..][0..4].* = k;
                 continue;
             };
             var src: [4]u8 = undefined;
@@ -387,7 +423,7 @@ pub const RasterCanvas = struct {
             const sa: f32 = @as(f32, @floatFromInt(src[3])) / 255.0;
             const ca = @min(c, 1) * sa;
             if (ca <= 0) continue;
-            const p = row[i * 4 ..][0..4];
+            const p = row[at..][0..4];
             const da: f32 = @as(f32, @floatFromInt(p[3])) / 255.0;
             const oa = ca + da * (1 - ca);
             if (oa <= 0) continue;
