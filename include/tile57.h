@@ -2011,6 +2011,14 @@ tile57_status tile57_compose_query_at_level(tile57_compose *c, double lon, doubl
                                             uint8_t level, const tile57_mariner *m,
                                             const tile57_query_cb *cb, tile57_error *err);
 
+/* tile57_compose_query for a map that still shows the tiles of STEP. When the step of a view
+ * changes, a map keeps its old tiles until the new ones are there. A question in this time
+ * takes the step of the tiles on the screen, and then the answer is about the chart that a
+ * person sees. */
+tile57_status tile57_compose_query_at_step(tile57_compose *c, uint8_t step, double lon, double lat,
+                                           double zoom, const tile57_mariner *m,
+                                           const tile57_query_cb *cb, tile57_error *err);
+
 /* tile57_chart_water across the whole composed set. */
 tile57_status tile57_compose_water(tile57_compose *c, double lon, double lat, double zoom,
                                    double max_px, double bearing, float *out, size_t count,

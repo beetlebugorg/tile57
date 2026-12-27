@@ -504,6 +504,38 @@ command tile57_compose_query_at_level {
     }
 }
 
+command tile57_compose_query_at_step {
+    group c:Compose
+    synopsis {tile57_status tile57_compose_query_at_step(tile57_compose *c, uint8_t step, double lon, double lat, double zoom, const tile57_mariner *m, const tile57_query_cb *cb, tile57_error *err);}
+    summary {Finds the features at a point in the charts of one step, for a map that still shows those.}
+    description {
+        When the step of a view changes, a map keeps its old tiles until the new ones are there. A
+        question in this time takes the step of the tiles on the screen, and not the one of
+        `tile57_compose_step`. The answer is then about the chart that a person sees. When both
+        are the same, the call is `tile57_compose_query`.
+    }
+    status TILE57_ERR_BADARG {C or CB is NULL, or M has a value out of range.}
+    status TILE57_ERR_UNSUPPORTED {The compositor holds raster charts.}
+    see {tile57_compose_tile_at_step tile57_compose_query}
+    zig {
+        function {tile57.compose.queryAtStep}
+        errors tile57.compose.queryAtStep {AccessDenied BadBlock BadBufferSize BadDirectory BadGzip BadList BadRange BadTile FileNotFound ImageTooLarge InvalidView NoSpaceLeft NoTessellator OutOfMemory PortrayalFailed ReadFailed SourceChanged TessellationFailed TileGen TooLarge UnsupportedCompression UseBuildInstead WriteFailed}
+        synopsis {pub fn compose.queryAtStep(src: *ComposeSource, step: u8, lon: f64, lat: f64, zoom: f64, settings: ?*const render.resolve.Settings, cb: *const render.query.QueryCb) !void}
+        description {The pick in the charts of `step`.}
+        code {
+            fn onFeature(ctx: ?*anyopaque, cls: [*]const u8, cls_len: usize, s57: [*]const u8, s57_len: usize, cell: [*]const u8, cell_len: usize) callconv(.c) void {
+                _ = ctx;
+                std.debug.print("{s} in {s}: {s}\n", .{ cls[0..cls_len], cell[0..cell_len], s57[0..s57_len] });
+            }
+
+            fn composePick(src: *tile57.compose.ComposeSource) !void {
+                const cb: tile57.render.query.QueryCb = .{ .ctx = null, .feature = &onFeature };
+                try tile57.compose.queryAtStep(src, 11, -76.4725278, 38.9471111, 15.7, null, &cb);
+            }
+        }
+    }
+}
+
 command tile57_compose_query_held {
     group c:Compose
     synopsis {tile57_status tile57_compose_query_held(tile57_compose *c, double lon, double lat, double zoom, uint8_t level, const tile57_mariner *m, const tile57_query_cb *cb, tile57_error *err);}

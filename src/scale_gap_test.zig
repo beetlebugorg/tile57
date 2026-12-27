@@ -283,6 +283,17 @@ test "a tap reads the tiles that the map has on the screen" {
         try tile57.compose.queryAtLevel(src, LON + 0.0001, LAT + 0.0001, zoom, level, null, &cb);
         try testing.expectEqualStrings(want, taps.cell[0..taps.len]);
     }
+    // The view is past the scale of the fine chart, and the map still shows the tiles from
+    // before it. A tap is about those.
+    const now = src.stepOnScreen(LAT, zoom, null);
+    const begins = tile57.band.firstStep(5_000);
+    try testing.expect(now >= begins);
+    for ([_]u8{ now, begins, begins - 1 }, [_][]const u8{ "TS2GAP00", "TS2GAP00", "TS1GAP00" }) |step, want| {
+        var taps: Taps = .{};
+        const cb: tile57.render.query.QueryCb = .{ .ctx = &taps, .feature = &Taps.feature };
+        try tile57.compose.queryAtStep(src, step, LON + 0.0001, LAT + 0.0001, zoom, null, &cb);
+        try testing.expectEqualStrings(want, taps.cell[0..taps.len]);
+    }
     // The area of the fine chart goes from 2 to 50 m, and that of the wide one from 20 m.
     // With a safety contour of 10 m only the fine one is unsafe, up to its deeper end.
     for ([_]?u8{ null, 14, 15 }, [_]?f64{ 50, null, 50 }) |level, want|
