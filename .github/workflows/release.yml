@@ -1,8 +1,11 @@
 name: Release
 
 # Push a `vX.Y.Z` tag to cut a release. The tag is the version, so no file needs
-# a bump first: every supported target is built, the archives are attached to a
-# GitHub release, and the Homebrew tap is updated.
+# a bump first: every supported target is built, and the archives are attached
+# to a draft release. The run then waits for the owner, who signs SHA256SUMS
+# with tools/release/sign.tcl and approves the environment `release`. The job
+# publish checks the signature and makes the draft public, and the Homebrew tap
+# is updated after it. No key is in this workflow.
 # A tag carrying a suffix (`v0.3.0-rc1`) publishes as a prerelease and leaves
 # the tap alone — use one to prove the matrix before the real tag.
 on:
@@ -10,7 +13,7 @@ on:
     tags: ["v*"]
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build:
@@ -33,7 +36,7 @@ jobs:
           - { target: x86_64-windows-gnu, os: ubuntu-latest }
           - { target: aarch64-windows-gnu, os: ubuntu-latest }
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           submodules: recursive
 
@@ -52,22 +55,28 @@ jobs:
       - name: Package
         run: scripts/package-release.sh "${GITHUB_REF_NAME#v}" "${{ matrix.target }}" "${{ matrix.deb }}"
 
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: ${{ matrix.target }}
           path: dist/*
 
-  release:
+  draft:
+    name: Draft release
     needs: build
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      # The build attestations of the files.
+      id-token: write
+      attestations: write
     steps:
       # CHANGELOG.md, for the notes.
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Install tclsh
         run: command -v tclsh > /dev/null || { sudo apt-get update -qq; sudo apt-get install -y -qq tcl > /dev/null; }
 
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           path: dist
           merge-multiple: true
@@ -75,36 +84,84 @@ jobs:
       - name: Checksums
         run: cd dist && shasum -a 256 tile57* > SHA256SUMS
 
-      - name: Publish
+      # The proof of GitHub that this workflow made each file at the commit of
+      # the tag. tools/release/sign.tcl signs no draft with a file that lacks
+      # it, so a file that a token put into the draft gets no signature.
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4
+        with:
+          subject-path: dist/*
+
+      # A second run replaces the files of a draft. The files of a public
+      # release never change.
+      - name: Draft release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
         run: |
-          # A release may already exist: cutting one from the web UI is what
-          # created the tag that started this run, and a re-run after a failed
-          # leg lands here twice. Attach to it instead of failing on the 422,
-          # and leave hand-written notes alone.
-          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
-            gh release upload "$GITHUB_REF_NAME" dist/* --clobber
+          set -eu
+          if draft=$(gh release view "$TAG" --json isDraft --jq .isDraft 2> /dev/null); then
+            if [ "$draft" != true ]; then
+              echo "::error::the release $TAG is public: its files do not change. Make a new version."
+              exit 1
+            fi
+            gh release upload "$TAG" dist/* --clobber
           else
             # The notes are the section of this version in CHANGELOG.md.
-            tclsh tools/changelog.tcl --notes "${GITHUB_REF_NAME#v}" > notes.md
-            gh release create "$GITHUB_REF_NAME" --notes-file notes.md --verify-tag \
-              ${{ contains(github.ref_name, '-') && '--prerelease' || '' }} \
-              dist/*
+            tclsh tools/changelog.tcl --notes "${TAG#v}" > notes.md
+            gh release create "$TAG" dist/* --verify-tag --notes-file notes.md --draft
           fi
 
+  # The run waits here until the owner approves the environment `release`.
+  publish:
+    name: Publish
+    needs: draft
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      contents: write
+      # The rules of the environment.
+      actions: read
+      attestations: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      # No cache: a run of another branch can write it.
+      - name: Install Zig
+        uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
+        with:
+          version: 0.17.1
+          use-cache: false
+
+      - name: Install tclsh
+        run: command -v tclsh > /dev/null || { sudo apt-get update -qq; sudo apt-get install -y -qq tcl > /dev/null; }
+
+      - name: Check the signature of the owner and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: tclsh tools/release/publish.tcl "${GITHUB_REF_NAME#v}" "$(git rev-parse HEAD)" --repo "$GITHUB_REPOSITORY" --files signed
+
+      # The files that the job checked, for the Homebrew formula.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: signed
+          path: signed/*
+
   homebrew:
-    needs: release
+    needs: publish
     if: ${{ !contains(github.ref_name, '-') }}
     runs-on: ubuntu-latest
+    # The token of the tap is a secret of this environment, which admits only
+    # the tags v*. So a workflow of a branch does not get it. The owner has
+    # approved the job publish already, and this environment asks for nobody.
+    environment: homebrew
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
+          name: signed
           path: dist
-          merge-multiple: true
 
       # A token with write access to the tap repo. Without it the release still
       # stands; only the tap goes stale.
