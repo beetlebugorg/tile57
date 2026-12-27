@@ -14,7 +14,8 @@ const LON = 10.0;
 const LAT = 54.0;
 
 /// A chart with one depth: a square of `half` degrees to each side of the middle.
-const Square = struct { cscl: i32, half: f64, depth: []const u8 };
+/// It can have a buoy a little off the middle, with this SCAMIN.
+const Square = struct { cscl: i32, half: f64, depth: []const u8, lat: f64 = LAT, buoy: ?[]const u8 = null };
 
 fn library(a: Allocator, squares: []const Square) !*tile57.compose.ComposeSource {
     const io = std.Io.Threaded.global_single_threaded.io();
@@ -25,14 +26,17 @@ fn library(a: Allocator, squares: []const Square) !*tile57.compose.ComposeSource
         const name = try std.fmt.allocPrint(a, "TS{d}GAP00.000", .{i + 1});
         var b: enc.Builder = try .init(a, .{ .dsnm = name, .isdt = "20261226", .params = .{ .cscl = s.cscl } });
         const ring = [_]enc.Point{
-            .{ .lon = LON - s.half, .lat = LAT - s.half }, .{ .lon = LON - s.half, .lat = LAT + s.half },
-            .{ .lon = LON + s.half, .lat = LAT + s.half }, .{ .lon = LON + s.half, .lat = LAT - s.half },
-            .{ .lon = LON - s.half, .lat = LAT - s.half },
+            .{ .lon = LON - s.half, .lat = s.lat - s.half }, .{ .lon = LON - s.half, .lat = s.lat + s.half },
+            .{ .lon = LON + s.half, .lat = s.lat + s.half }, .{ .lon = LON + s.half, .lat = s.lat - s.half },
+            .{ .lon = LON - s.half, .lat = s.lat - s.half },
         };
         _ = try b.area(try b.objectCode("M_COVR"), &.{&ring}, &.{.{ .code = try b.attributeCode("CATCOV"), .value = "1" }});
         _ = try b.area(try b.objectCode("DEPARE"), &.{&ring}, &.{
             .{ .code = try b.attributeCode("DRVAL1"), .value = s.depth },
             .{ .code = try b.attributeCode("DRVAL2"), .value = "50" },
+        });
+        if (s.buoy) |scamin| _ = try b.point(try b.objectCode("BOYLAT"), .{ .lon = LON + 0.001, .lat = s.lat + 0.001 }, &.{
+            .{ .code = try b.attributeCode("SCAMIN"), .value = scamin },
         });
         const path = try std.fs.path.join(a, &.{ ".zig-cache", "tmp", &tmp.sub_path, name });
         try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = path, .data = try b.write(a, null) });
@@ -153,4 +157,48 @@ test "a tap reads the tiles that the map has on the screen" {
         try tile57.compose.waterAtLevel(src, LON, LAT, zoom, level, 40, 0, &far);
         for (far) |d| try testing.expectEqual(40, d);
     }
+}
+
+// A map takes the first tiles of the finer chart up to 0.625 of a level before their zoom:
+// Charttable rounds the zoom to quarters, and then to the nearest level. The same buoy is
+// in both charts. The wide one showed it until there, so the fine one must show it too.
+test "a buoy does not go where the finer chart takes the place" {
+    tile57.portray.setQuiet(true);
+    // The equator, Charleston, Maine, and Washington.
+    for ([_]f64{ 0, 32.8, 44.33, 48.58 }) |lat| for ([_]struct { wide: i32, fine: i32, level: u8 }{
+        .{ .wide = 350_000, .fine = 90_000, .level = 11 },
+        .{ .wide = 90_000, .fine = 22_000, .level = 13 },
+        .{ .wide = 22_000, .fine = 5_000, .level = 16 },
+    }) |c| {
+        errdefer std.debug.print("1:{d} in 1:{d} at {d} north\n", .{ c.fine, c.wide, lat });
+        var arena = std.heap.ArenaAllocator.init(testing.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        const src = try library(a, &.{
+            .{ .cscl = c.wide, .half = 0.04, .depth = "20", .lat = lat, .buoy = "699999" },
+            .{ .cscl = c.fine, .half = 0.01, .depth = "2", .lat = lat, .buoy = "3999" },
+        });
+        defer src.deinit();
+        const n: f64 = @floatFromInt(@as(u64, 1) << @intCast(c.level));
+        const w = tile.lonLatToWorld(LON + 0.001, lat + 0.001);
+        const bytes = (try src.tile(a, c.level, @intFromFloat(w[0] * n), @intFromFloat(w[1] * n))).tile orelse return error.NoTile;
+        var limit: ?f64 = null;
+        for (try tile57.mlt.decode(a, bytes)) |layer| for (layer.features) |f| {
+            if (f.geom_type != .point) continue;
+            var buoy = false;
+            var scamin: ?f64 = null;
+            for (f.properties) |p| {
+                if (std.mem.eql(u8, p.key, "class")) buoy = p.value == .string and std.mem.eql(u8, p.value.string, "BOYLAT");
+                if (std.mem.eql(u8, p.key, "scamin")) scamin = switch (p.value) {
+                    .int => |v| @floatFromInt(v),
+                    .double => |v| v,
+                    .float => |v| v,
+                    else => null,
+                };
+            }
+            if (buoy) limit = scamin;
+        };
+        const first = tile57.style.scaminGateK(lat) / @exp2(@as(f64, @floatFromInt(c.level)) - 0.625);
+        try testing.expect((limit orelse return error.NoBuoy) >= first);
+    };
 }
