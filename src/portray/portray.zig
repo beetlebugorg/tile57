@@ -45,7 +45,11 @@ comptime {
     _ = @import("rules_embed.zig");
 }
 
+const Emissions = @import("emissions.zig").Emissions;
+
 const Ctx = struct {
+    /// For a strict pass: the features that must still give an outcome.
+    emissions: ?Emissions = null,
     adapted: []adapter.Adapted,
     results: [][]const u8, // per adapted index -> instruction stream (arena-owned)
     arena: std.mem.Allocator,
@@ -108,10 +112,13 @@ threadlocal var g_ctx: ?*Ctx = null;
 extern fn tg_portray_run(dir_ptr: [*]const u8, dir_len: usize, ctx: ?*const CContext) callconv(.c) c_int;
 
 /// Runs the rules for the features of `ctx`. The shim reports each other error on
-/// stderr, and its features have no stream. A lack of memory is an error.
-fn run(ctx: *const Ctx, rules_dir: []const u8, cctx: *const CContext) error{OutOfMemory}!void {
+/// stderr, and its features have no stream. A lack of memory is an error, and in a
+/// strict pass each other one too.
+fn run(ctx: *const Ctx, rules_dir: []const u8, cctx: *const CContext) error{ OutOfMemory, PortrayalFailed }!void {
     const no_memory = -101; // TG_NO_MEMORY of lua_shim.c
-    if (tg_portray_run(rules_dir.ptr, rules_dir.len, cctx) == no_memory or ctx.no_memory) return error.OutOfMemory;
+    const status = tg_portray_run(rules_dir.ptr, rules_dir.len, cctx);
+    if (status == no_memory or ctx.no_memory) return error.OutOfMemory;
+    if (ctx.emissions) |e| try e.finish(status);
 }
 
 // Mirror of lua_shim.c's tg_portray_ctx (keep field order/types in sync).
@@ -402,8 +409,9 @@ fn assocFeatures(c: *const Ctx, i: usize, assoc: []const u8, role: []const u8, o
 /// C calls this with each feature's joined instruction stream.
 fn tgp_emit(i: usize, instr_ptr: [*]const u8, instr_len: usize) callconv(.c) void {
     const c = g_ctx orelse return;
-    if (i >= c.results.len) return;
     const instr = instr_ptr[0..instr_len];
+    if (c.emissions) |*e| e.record(i, instr);
+    if (i >= c.results.len) return;
     c.results[i] = c.arena.dupe(u8, instr) catch {
         c.no_memory = true;
         return;
@@ -582,10 +590,10 @@ fn dedupKeyAny(arena: std.mem.Allocator, ad: adapter.Adapted, f: s57.Feature, re
 }
 
 fn runAdapted(arena: std.mem.Allocator, cell: *const s57.Cell, adapted: []const adapter.Adapted, rules_dir: []const u8, pctx: Context) ![]?[]const u8 {
-    return runPass(arena, cell, adapted, rules_dir, pctx, null);
+    return runPass(arena, cell, adapted, rules_dir, pctx, null, false);
 }
 
-fn runPass(arena: std.mem.Allocator, cell: *const s57.Cell, adapted: []const adapter.Adapted, rules_dir: []const u8, pctx: Context, sink: ?*trace.Sink) ![]?[]const u8 {
+fn runPass(arena: std.mem.Allocator, cell: *const s57.Cell, adapted: []const adapter.Adapted, rules_dir: []const u8, pctx: Context, sink: ?*trace.Sink, strict: bool) ![]?[]const u8 {
     // Portrayal dedup: a Curve/Surface feature with no FFPT relationship portrays as a
     // pure function of (class, primitive, attributes) — see dedupKey. Run the S-101
     // rules ONCE per distinct key and fan the instruction stream out to the rest, so a
@@ -656,6 +664,7 @@ fn runPass(arena: std.mem.Allocator, cell: *const s57.Cell, adapted: []const ada
     }
 
     var ctx = Ctx{ .adapted = reduced.items, .results = results, .arena = arena, .cell = cell, .feat_to_adapted = feat_to_adapted, .trace = sink, .by_edge = by_edge.items };
+    if (strict) ctx.emissions = try .init(arena, results.len);
     for (reduced.items, 0..) |ad, i| {
         if (feat_to_adapted[ad.feature_index] != i) continue; // one entry for each structure
         for (cell.features[ad.feature_index].frefs) |fr| {
@@ -776,7 +785,7 @@ pub fn tracedStreams(arena: std.mem.Allocator, cell: *const s57.Cell, rules_dir:
 /// of `sink` in it (see `traced`). The instruction text of every feature is
 /// the same as an untraced pass gives.
 pub fn portrayCellTracedAdapted(arena: std.mem.Allocator, cell: *const s57.Cell, adapted: []const adapter.Adapted, rules_dir: []const u8, ctx: Context, sink: *trace.Sink) ![]?[]const u8 {
-    const by_feature = try runPass(arena, cell, adapted, rules_dir, ctx, sink);
+    const by_feature = try runPass(arena, cell, adapted, rules_dir, ctx, sink, false);
     if (sink.failed) return error.OutOfMemory;
     return drawUnmapped(arena, cell, by_feature, ctx, .all);
 }
@@ -821,6 +830,12 @@ pub fn portrayCellWith(arena: std.mem.Allocator, cell: *const s57.Cell, rules_di
 /// point (skips `adapter.adaptCell`; see `portrayCellVariantsAdapted`).
 pub fn portrayCellWithAdapted(arena: std.mem.Allocator, cell: *const s57.Cell, adapted: []const adapter.Adapted, rules_dir: []const u8, ctx: Context) ![]?[]const u8 {
     return drawUnmapped(arena, cell, try runAdapted(arena, cell, adapted, rules_dir, ctx), ctx, .all);
+}
+
+/// As `portrayCellWithAdapted` with the embedded catalogue, for a view that has no
+/// report beside it: a feature that the rules give no outcome is an error.
+pub fn portrayCellStrict(arena: std.mem.Allocator, cell: *const s57.Cell, adapted: []const adapter.Adapted, ctx: Context) ![]?[]const u8 {
+    return drawUnmapped(arena, cell, try runPass(arena, cell, adapted, "", ctx, null, true), ctx, .all);
 }
 
 /// A cell's default portrayal plus its display-variant passes. `plain` is the

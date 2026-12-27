@@ -289,7 +289,6 @@ pub const Signs = struct {
     /// The moves of chart `ci` at the zooms of map `first`.
     fn find(self: *Signs, ci: usize, first: usize) ![]const Move {
         const part = self.part;
-        const cscl = part.cells[ci].cscl;
         var scratch = std.heap.ArenaAllocator.init(self.arena.child_allocator);
         defer scratch.deinit();
         const sa = scratch.allocator();
@@ -299,24 +298,10 @@ pub const Signs = struct {
         };
         var moves = std.ArrayList(Move).empty;
         for (areas) |area| {
-            var b = EMPTY;
-            for (area.rings) |ring| for (ring) |p| growTo(&b, p[0], p[1]);
+            const b = boxOf(area);
             if (try whole(sa, part, ci, first, b)) continue;
-            const from = world(area.at);
             const others = try self.near(sa, ci, b);
-            const places = if (area.line) try linePlaces(sa, part, others, ci, first, area) else try newPlaces(sa, part, others, ci, first, area, cscl);
-            const old = s57.LonLat{ .lon_e7 = area.at[0], .lat_e7 = area.at[1] };
-            // An offset sign would lie on the finer chart when its place is beside
-            // the edge, so a part that is cut has its sign in its own middle.
-            if (!area.line and places.len > 0 and shows(part, others, ci, first, .{ .x = old.lon_e7, .y = old.lat_e7 })) {
-                const kept = for (places) |p| {
-                    if (std.meta.eql(p.at, old)) break true;
-                } else false;
-                if (!kept) try moves.append(sa, .{ .object = area.object, .from = from, .to = from, .part = &.{}, .at = old, .gone = true });
-            }
-            for (places) |p| {
-                try moves.append(sa, .{ .object = area.object, .from = from, .to = world(.{ p.at.lon_e7, p.at.lat_e7 }), .part = p.part, .at = p.at });
-            }
+            try moves.appendSlice(sa, try movesOf(sa, part, others, ci, first, area));
         }
         self.lock.lock();
         defer self.lock.unlock();
@@ -345,6 +330,38 @@ fn growTo(b: *[4]i64, x: i64, y: i64) void {
     b[1] = @min(b[1], y);
     b[2] = @max(b[2], x);
     b[3] = @max(b[3], y);
+}
+
+fn boxOf(area: coverage.signs.AreaSign) [4]i64 {
+    var b = EMPTY;
+    for (area.rings) |ring| for (ring) |p| growTo(&b, p[0], p[1]);
+    return b;
+}
+
+/// True when map `first` cuts nothing off the area, so that it has no moves.
+pub fn isWhole(a: std.mem.Allocator, part: *const Partition, ci: usize, first: usize, area: coverage.signs.AreaSign) !bool {
+    return whole(a, part, ci, first, boxOf(area));
+}
+
+/// The moves for one area or line of chart `ci` when map `first` governs. `others` are
+/// the charts that can cover it. The caller asks `isWhole` first.
+pub fn movesOf(a: std.mem.Allocator, part: *const Partition, others: []const u32, ci: usize, first: usize, area: coverage.signs.AreaSign) ![]const Move {
+    var moves = std.ArrayList(Move).empty;
+    const from = world(area.at);
+    const places = if (area.line) try linePlaces(a, part, others, ci, first, area) else try newPlaces(a, part, others, ci, first, area, part.cells[ci].cscl);
+    const old = s57.LonLat{ .lon_e7 = area.at[0], .lat_e7 = area.at[1] };
+    // An offset sign would lie on the finer chart when its place is beside
+    // the edge, so a part that is cut has its sign in its own middle.
+    if (!area.line and places.len > 0 and shows(part, others, ci, first, .{ .x = old.lon_e7, .y = old.lat_e7 })) {
+        const kept = for (places) |p| {
+            if (std.meta.eql(p.at, old)) break true;
+        } else false;
+        if (!kept) try moves.append(a, .{ .object = area.object, .from = from, .to = from, .part = &.{}, .at = old, .gone = true });
+    }
+    for (places) |p| {
+        try moves.append(a, .{ .object = area.object, .from = from, .to = world(.{ p.at.lon_e7, p.at.lat_e7 }), .part = p.part, .at = p.at });
+    }
+    return moves.items;
 }
 
 /// True when chart `ci` has all the ground of box `b` in map `first`, so that the

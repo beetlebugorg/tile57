@@ -159,6 +159,32 @@ command tile57_compose_set_px_per_tile {
     }
 }
 
+command tile57_compose_frame {
+    group c:Compose
+    synopsis {tile57_status tile57_compose_frame(tile57_compose *compose, double lon, double lat, double zoom, uint32_t width, uint32_t height, const tile57_mariner *m, tile57_frame **out, tile57_error *err);}
+    summary {Keeps one view of the composed set, so that the host can paint a part of it again.}
+    description {
+        The frame is that of `tile57_chart_frame`. A tile that cannot be read is an error, and not a gap in the picture.
+    }
+    returns {The frame in `*out`. Close it with `tile57_frame_close`.}
+    status TILE57_ERR_BADARG {COMPOSE or OUT is NULL, or WIDTH or HEIGHT is 0 or more than 16,384.}
+    status TILE57_ERR_PARSE {A tile of an archive cannot be read.}
+    status TILE57_ERR_RENDER {The render failed.}
+    see {tile57_chart_frame tile57_frame_rgba tile57_frame_close}
+    zig {
+        function {tile57.compose.retainView}
+        errors tile57.compose.retainView {AlreadyFinished BadBlock BadBufferSize BadDirectory BadGzip BadList BadRange BadTile ImageTooLarge InvalidView NoSpaceLeft NoTessellator OutOfMemory TessellationFailed TileGen TooLarge UnsupportedCompression UseBuildInstead WriteFailed}
+        synopsis {pub fn compose.retainView(src: *compose_mod.ComposeSource, allocator: std.mem.Allocator, lon: f64, lat: f64, zoom: f64, w: u32, h: u32, palette: render.resolve.PaletteId, settings: *const render.resolve.Settings) !damage.Frame}
+        code {
+            fn keep(src: *tile57.compose.ComposeSource) !void {
+                const m: tile57.Mariner = .{};
+                var frame = try tile57.compose.retainView(src, gpa, -76.48, 38.974, 15, 800, 600, .day, &m);
+                defer frame.deinit();
+            }
+        }
+    }
+}
+
 command tile57_compose_png {
     group c:Compose
     synopsis {tile57_status tile57_compose_png(tile57_compose *c, double lon, double lat, double zoom, uint32_t width, uint32_t height, const tile57_mariner *m, uint8_t **out, size_t *out_len, tile57_error *err);}
@@ -173,7 +199,7 @@ command tile57_compose_png {
     see {tile57_chart_png tile57_compose_pdf}
     zig {
         function {tile57.compose.renderView}
-        errors tile57.compose.renderView {BadBufferSize ImageTooLarge InvalidView NoSpaceLeft NoTessellator OutOfMemory TessellationFailed TileGen UseBuildInstead WriteFailed}
+        errors tile57.compose.renderView {BadBlock BadBufferSize BadDirectory BadGzip BadList BadRange BadTile ImageTooLarge InvalidView NoSpaceLeft NoTessellator OutOfMemory TessellationFailed TileGen TooLarge UnsupportedCompression UseBuildInstead WriteFailed}
         synopsis {pub fn compose.renderView(src: *ComposeSource, lon: f64, lat: f64, zoom: f64, w: u32, h: u32, palette: render.resolve.PaletteId, settings: *const render.resolve.Settings, output: render.pixel.Output, cb_table: ?*const render.cb_canvas.CCanvas) ![]u8}
         description {`renderView` with the output `.png` gives the bytes of a PNG of the composed view. Free the bytes with `tile57.freeBytes`.}
         code {
@@ -200,7 +226,7 @@ command tile57_compose_pdf {
     see {tile57_chart_pdf tile57_compose_png}
     zig {
         function {tile57.compose.renderView}
-        errors tile57.compose.renderView {BadBufferSize ImageTooLarge InvalidView NoSpaceLeft NoTessellator OutOfMemory TessellationFailed TileGen UseBuildInstead WriteFailed}
+        errors tile57.compose.renderView {BadBlock BadBufferSize BadDirectory BadGzip BadList BadRange BadTile ImageTooLarge InvalidView NoSpaceLeft NoTessellator OutOfMemory TessellationFailed TileGen TooLarge UnsupportedCompression UseBuildInstead WriteFailed}
         synopsis {pub fn compose.renderView(src: *ComposeSource, lon: f64, lat: f64, zoom: f64, w: u32, h: u32, palette: render.resolve.PaletteId, settings: *const render.resolve.Settings, output: render.pixel.Output, cb_table: ?*const render.cb_canvas.CCanvas) ![]u8}
         description {`renderView` with the output `.pdf` gives the bytes of a vector PDF page of the composed view. Free the bytes with `tile57.freeBytes`.}
         code {
@@ -225,7 +251,7 @@ command tile57_compose_canvas {
     see {tile57_chart_canvas}
     zig {
         function {tile57.compose.renderView}
-        errors tile57.compose.renderView {BadBufferSize ImageTooLarge InvalidView NoSpaceLeft NoTessellator OutOfMemory TessellationFailed TileGen UseBuildInstead WriteFailed}
+        errors tile57.compose.renderView {BadBlock BadBufferSize BadDirectory BadGzip BadList BadRange BadTile ImageTooLarge InvalidView NoSpaceLeft NoTessellator OutOfMemory TessellationFailed TileGen TooLarge UnsupportedCompression UseBuildInstead WriteFailed}
         synopsis {pub fn compose.renderView(src: *ComposeSource, lon: f64, lat: f64, zoom: f64, w: u32, h: u32, palette: render.resolve.PaletteId, settings: *const render.resolve.Settings, output: render.pixel.Output, cb_table: ?*const render.cb_canvas.CCanvas) ![]u8}
         description {`renderView` with the output `.callback` draws the composed view through the callbacks of CB_TABLE.}
         code {
@@ -436,7 +462,7 @@ command tile57_compose_water {
     see {tile57_chart_water tile57_compose_query}
     zig {
         function {tile57.compose.waterAround}
-        errors tile57.compose.waterAround {InvalidView}
+        errors tile57.compose.waterAround {InvalidView OutOfMemory}
         synopsis {pub fn compose.waterAround(src: *ComposeSource, lon: f64, lat: f64, zoom: f64, max_px: f64, bearing: f64, out: []f32) !void}
         description {The composed form of `Chart.waterAround`: the water across the borders of the charts.}
         code {

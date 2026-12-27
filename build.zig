@@ -1255,6 +1255,39 @@ pub fn build(b: *std.Build) void {
     }
 
     const test_step = b.step("test", "Run unit tests");
+    const views = b.step("test-live", "Check the source view and archive on the same charts");
+    test_step.dependOn(views);
+    const verification = addPkgTest(b, views, "src/live/verification_test.zig", target, optimize, &.{
+        .{ .name = "tile57", .module = tile57_mod },
+    });
+    verification.link_libc = true;
+    // The counter uses only the drawing callbacks. Linking the Lua shim
+    // here would require the host exports of an unused portrayal module.
+    _ = addPkgTest(b, views, "tools/live/calls.zig", target, optimize, &.{
+        .{ .name = "render", .module = render_mod },
+    });
+    for ([_][]const u8{ "src/portray/emissions.zig", "src/live/frame.zig" }) |path|
+        _ = addPkgTest(b, views, path, target, optimize, &.{});
+    for ([_]struct { step: []const u8, src: []const u8, help: []const u8 }{
+        .{ .step = "verify-view", .src = "tools/live/verify.zig", .help = "Build the single view benchmark" },
+        .{ .step = "prepare-cell", .src = "tools/live/prepare.zig", .help = "Build the S-57 preparation and verification tool" },
+    }) |tool| {
+        const exe = b.addExecutable(.{
+            .name = b.fmt("tile57-{s}", .{tool.step}),
+            .root_module = b.createModule(.{
+                .root_source_file = b.path(tool.src),
+                .target = target,
+                .optimize = optimize,
+                .link_libc = true,
+                .imports = &.{
+                    .{ .name = "tile57", .module = tile57_mod },
+                    .{ .name = "render", .module = render_mod },
+                },
+            }),
+        });
+        const step = b.step(tool.step, tool.help);
+        step.dependOn(&b.addInstallArtifact(exe, .{}).step);
+    }
     test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = mod })).step);
     // The CLI's own tests. Only the executable references tools/*.zig, and an
     // executable does not collect tests, so this step runs them.
