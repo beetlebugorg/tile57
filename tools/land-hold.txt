@@ -3,3 +3,15 @@
 # branch lands as usual.
 # 2026-12-23: an old branch that conflicts with main and waits for its author.
 530ada33fe4bb88108a367ef29466c92ba85e861 land/docs-quality 2026-12-20
+# 2026-12-27: their work is on main already, in a later merge or with another hash.
+bb355f7f09e45a227561da65b6c77685ad850c80 land/129-rank-of-a-worker 2026-12-27
+8836edc787d95128fd2f3d1b852dd11dc426317f land/a-conflict-does-not-hold-the-lander 2026-12-27
+5a3eac5b3e9b2b54e0f4207b0682294c2cdd45ce land/a-picture-deeper-than-zoom-24 2026-12-27
+825867f8aa2b4f5784f0693c37ea2ff9484cbee4 land/fix-the-tap-and-the-end-of-a-light 2026-12-27
+1970d35088be45f1b1d05c1220500196c9ecf0a8 land/one-chart-on-all-cores 2026-12-27
+870f174b792e4fd135955989f67267ccbf74d1da land/open-a-large-library 2026-12-27
+7416b9706c25e1aac694656a915640d3cc308a41 land/the-live-charts 2026-12-27
+778015a604880bc903600f6e7ed77196bbd6c77e land/the-train-of-three 2026-12-27
+# 2026-12-27: two tests of the lock of the lander, which refused them as it should.
+a4c974f6939ee02f895e7c045a8274ff7671b76e land/try-the-lock 2026-12-27
+bb4ef7bb8bd7bfdfd9f6d6aaeb5b25fccf1e19f9 land/try-the-lock-2 2026-12-27
