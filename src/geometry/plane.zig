@@ -15,7 +15,7 @@
 //! Everything runs on integer coordinates via `boolean.Pt` (i64): coverage is
 //! stored as degrees × 10⁷, so seams that adjacent cells digitised independently
 //! round to the same integers before any boolean runs.
-//! All set algebra goes through `boolean` (Martinez, overlap-typed, deterministic).
+//! All set algebra goes through `boolean` (snap rounding, the same bytes for the same input).
 //!
 //! Scope: this computes and validates the partition, the tile classifier
 //! (FULL / EMPTY / SEAM), and the coverage line clips. The S-57 adapter (filling
@@ -38,6 +38,8 @@ pub const Poly = boolean.Polygon;
 /// `cov1`/`cov2` are bags of features that may mutually overlap — they are
 /// `unionAll`-cleaned into one simple region before use.
 pub const Cell = struct {
+    /// Only for a message. No face depends on it.
+    name: []const u8 = "",
     /// Compilation scale denominator (1:N). Smaller = finer = wins ties for ground.
     cscl: i32,
     /// Lowest zoom at which this cell participates (its band floor).
@@ -89,12 +91,30 @@ pub fn freeOwned(gpa: Allocator, cells: []OwnedCell) void {
 
 /// `coverage(cell) = ∪CATCOV1 \ ∪CATCOV2`, allocated in `a`.
 fn cellCoverage(a: Allocator, cell: Cell) ![][]Pt {
-    const cov1 = try boolean.unionAll(a, cell.cov1);
+    const cov1 = try unionOrRings(a, cell.cov1);
     if (cell.cov2.len == 0) return cov1;
-    const cov2 = try boolean.unionAll(a, cell.cov2);
+    const cov2 = try unionOrRings(a, cell.cov2);
     defer boolean.freePolygon(a, cov2);
     defer boolean.freePolygon(a, cov1);
-    return boolean.compute(a, cov1, cov2, .diff);
+    return boolean.computeOr(a, cov1, cov2, .diff, cov1);
+}
+
+/// The union, or all rings as they are when it is too complex.
+fn unionOrRings(a: Allocator, polys: []const Poly) ![][]Pt {
+    return boolean.unionAll(a, polys) catch |e| switch (e) {
+        error.TooComplex => {
+            const rings = try std.mem.concat(a, []const Pt, polys);
+            defer a.free(rings);
+            return dupePolygonGpa(a, rings);
+        },
+        else => e,
+    };
+}
+
+/// Two charts whose coverages are too complex to cut one at the other. Both show there.
+fn noteBoth(one: Cell, two: Cell) void {
+    if (@import("builtin").is_test or std.c.getenv("TILE57_QUIET") != null) return;
+    std.debug.print("CHARTS NOT CUT {s} and {s}: a coverage is too complex, so both charts show where they overlap\n", .{ one.name, two.name });
 }
 
 fn finerLess(_: void, a: Cell, b: Cell) bool {
@@ -177,7 +197,7 @@ pub fn ownedAtTier(gpa: Allocator, cells: []const Cell, tier: u8) ![]OwnedCell {
         const owned = if (covered.len == 0)
             try dupePolygonGpa(gpa, cov)
         else
-            try boolean.compute(gpa, cov, covered, .diff);
+            try boolean.computeOr(gpa, cov, covered, .diff, cov);
         // A gap-filler fully covered by the eligible cells owns nothing here —
         // drop its empty face so a nested finer cell adds no face at all.
         if (k >= n_eligible and owned.len == 0) {
@@ -187,7 +207,7 @@ pub fn ownedAtTier(gpa: Allocator, cells: []const Cell, tier: u8) ![]OwnedCell {
         }
 
         // covered ∪= cov (scratch).
-        const merged = try boolean.compute(sa, covered, cov, .unite);
+        const merged = try boolean.computeOr(sa, covered, cov, .unite, covered);
         covered = merged;
     }
     return out.toOwnedSlice(gpa);
@@ -651,6 +671,8 @@ fn ownedAtTierImpl(gpa: Allocator, cells: []const Cell, tier: u8, idx: *const Co
     var failed = std.atomic.Value(bool).init(false);
 
     const Sweep = struct {
+        cells: []const Cell,
+        order: []const usize,
         covs: []const Poly,
         lists: []const []const u32,
         todo: []const u32,
@@ -699,9 +721,12 @@ fn ownedAtTierImpl(gpa: Allocator, cells: []const Cell, tier: u8, idx: *const Co
                 var cur: Poly = s.covs[k];
                 if (subtr.items.len != 0) {
                     const wa = work.allocator();
-                    for (subtr.items) |sub| {
-                        cur = boolean.compute(wa, cur, sub, .diff) catch
-                            return s.failed.store(true, .release);
+                    for (subtr.items, s.lists[k]) |sub, j| {
+                        cur = boolean.compute(wa, cur, sub, .diff) catch |e| {
+                            if (e != error.TooComplex) return s.failed.store(true, .release);
+                            noteBoth(s.cells[s.order[k]], s.cells[s.order[j]]);
+                            continue;
+                        };
                         if (cur.len == 0) break;
                     }
                 }
@@ -722,6 +747,8 @@ fn ownedAtTierImpl(gpa: Allocator, cells: []const Cell, tier: u8, idx: *const Co
     defer for (keeps) |*ka| ka.deinit();
 
     const sweep = Sweep{
+        .cells = cells,
+        .order = order,
         .covs = covs,
         .lists = lists,
         .todo = todo.items,

@@ -493,7 +493,7 @@ pub fn build(b: *std.Build) void {
     addFont(b, render_mod);
     addTess(b, render_mod, target, for_wasm);
 
-    // Integer computational geometry (src/geometry/): the Martinez polygon boolean +
+    // Integer computational geometry (src/geometry/): the polygon operations +
     // the coverage-clipped best-available partition. Pure (std-only); the scene
     // engine + baker use it for the cross-band composite.
     // A worker thread with the rank of the thread that starts it.

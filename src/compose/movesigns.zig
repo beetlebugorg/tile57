@@ -478,7 +478,7 @@ fn faceIn(a: std.mem.Allocator, map: geometry.partition.BandMap, ci: usize, rect
         if (turn != 0) for (rings) |ring| for (ring) |*p| {
             p.x += turn;
         };
-        if (rings.len > 0) out = if (out.len == 0) rings else try geometry.boolean.compute(a, out, rings, .unite);
+        if (rings.len > 0) out = if (out.len == 0) rings else try geometry.boolean.computeOr(a, out, rings, .unite, out);
     }
     return out;
 }
@@ -515,12 +515,12 @@ fn visible(a: std.mem.Allocator, part: *const Partition, near: []const u32, ci: 
         for (near) |cj| try others.appendSlice(a, try faceIn(a, map, cj, rect));
         const own = try faceIn(a, map, ci, rect);
         if (own.len > 0) {
-            const more = try geometry.boolean.compute(a, rest, own, .intersect);
+            const more = try geometry.boolean.computeOr(a, rest, own, .intersect, rest);
             // One part can have its ground from two maps.
-            seen = if (seen.len == 0) more else if (more.len == 0) seen else try geometry.boolean.compute(a, seen, more, .unite);
+            seen = if (seen.len == 0) more else if (more.len == 0) seen else try geometry.boolean.computeOr(a, seen, more, .unite, seen);
             try others.appendSlice(a, own);
         }
-        if (others.items.len > 0) rest = try geometry.boolean.compute(a, rest, others.items, .diff);
+        if (others.items.len > 0) rest = try geometry.boolean.computeOr(a, rest, others.items, .diff, rest);
     }
     return seen;
 }
