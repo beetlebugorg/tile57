@@ -16,7 +16,8 @@
 #                                        the check job of the workflow Land
 #   ... -only fast|full                  only the branches of the fast path
 #                                        (fast and text), or only the others
-#   ... -part main|test-1|test-2|symbology  only the checks of one part, for
+#   ... -part main|test-1|test-2|test-3|symbology|symbology-web
+#                                        only the checks of one part, for
 #                                        check jobs that run side by side
 #   ... -take land/NAME@SHA              only the branch land/NAME, and only
 #                                        while its tip is SHA; -take - for
@@ -44,7 +45,7 @@
 # The checks of a branch take the longest in three places: the build, the
 # tests, and the symbology app. Each is the compile of one large program
 # on one core, so more cores do not help, and jobs side by side do.
-# The tests are two parts, each with a half of the test programs.
+# The tests are three parts, each with a third of the test programs.
 # With -part NAME a check job runs only the checks of that part (the table
 # parts below) and writes DIR/NAME.PART.land. -publish puts the parts of a
 # branch together (land::results): the branch lands only when each part of
@@ -180,11 +181,11 @@ namespace eval land {
     variable areas {
         engine {
             {src/** include/** shaders/** vendor/** tools/*.zig tools/*.json}
-            {test-1 test-2 wasm go symbology-unit symbology}
+            {test-1 test-2 test-3 wasm go symbology-unit symbology}
         }
         go {
             {bindings/go/**}
-            {test-1 test-2 go}
+            {test-1 test-2 test-3 go}
         }
         wasm {
             {bindings/js/** bindings/shared/** bindings/parity/** bindings/scripts/**}
@@ -192,7 +193,7 @@ namespace eval land {
         }
         release {
             {scripts/**}
-            {test-1 test-2}
+            {test-1 test-2 test-3}
         }
         docs {
             {docs/** site.fm}
@@ -212,8 +213,8 @@ namespace eval land {
     # needs are not on the PATH skips, and the comment names it. The memory
     # cap is 6 GB, or the number of gigabytes here. The build of the symbology
     # app with ztk needs 7.8 GB (one compiler, --release=safe).
-    # The tests are two checks, test-1 and test-2, each with a half of the
-    # test programs (-Dtest-part of build.zig), so that two jobs run them
+    # The tests are three checks, test-1 to test-3, each with a third of the
+    # test programs (-Dtest-part of build.zig), so that three jobs run them
     # side by side. Together they run what zig build install test runs.
     # The check go links the library, so it builds it first: its job is
     # not the job of the tests.
@@ -227,8 +228,9 @@ namespace eval land {
         pictures {{curl} {tclsh tools/spec/test/check-pictures-test.tcl && tclsh tools/check-pictures.tcl check -base origin/main}}
         check-pages {{} {tclsh tools/spec/test/spec-page-test.tcl && tclsh tools/spec-page.tcl check docs/static/conformance && tclsh tools/spec-page.tcl checks docs/static/conformance}}
         build {{} {"$ZIG" build}}
-        test-1 {{} {e=$(mktemp); "$ZIG" build install test -Dtest-part=1/2 2>"$e"; r=$?; cat "$e" >&2; if [ $r = 0 ] && grep -q "^failed command: " "$e"; then echo "land: the tests passed, and a test wrote on stderr"; r=1; fi; rm -f "$e"; exit $r}}
-        test-2 {{} {e=$(mktemp); "$ZIG" build test -Dtest-part=2/2 2>"$e"; r=$?; cat "$e" >&2; if [ $r = 0 ] && grep -q "^failed command: " "$e"; then echo "land: the tests passed, and a test wrote on stderr"; r=1; fi; rm -f "$e"; exit $r}}
+        test-1 {{} {e=$(mktemp); "$ZIG" build install test -Dtest-part=1/3 2>"$e"; r=$?; cat "$e" >&2; if [ $r = 0 ] && grep -q "^failed command: " "$e"; then echo "land: the tests passed, and a test wrote on stderr"; r=1; fi; rm -f "$e"; exit $r}}
+        test-2 {{} {e=$(mktemp); "$ZIG" build test -Dtest-part=2/3 2>"$e"; r=$?; cat "$e" >&2; if [ $r = 0 ] && grep -q "^failed command: " "$e"; then echo "land: the tests passed, and a test wrote on stderr"; r=1; fi; rm -f "$e"; exit $r}}
+        test-3 {{} {e=$(mktemp); "$ZIG" build test -Dtest-part=3/3 2>"$e"; r=$?; cat "$e" >&2; if [ $r = 0 ] && grep -q "^failed command: " "$e"; then echo "land: the tests passed, and a test wrote on stderr"; r=1; fi; rm -f "$e"; exit $r}}
         wasm  {{} {"$ZIG" build wasm-engine}}
         js    {{node} {node bindings/js/demo/report-test.mjs && node bindings/js/test/style-settings.mjs && node bindings/js/test/closed-handle.mjs && node bindings/js/test/settings.mjs}}
         go    {{go} {"$ZIG" build && cd bindings/go && go test ./...}}
@@ -238,7 +240,7 @@ namespace eval land {
     }
     variable always {fmt repo changes}
     # These stop a land also when they fail on main.
-    variable must {build test-1 test-2}
+    variable must {build test-1 test-2 test-3}
     # part -> checks, for check jobs side by side (-part). A check that no
     # part names is in the part main. The publish job asks for a result of
     # each part by these names, so a new part needs a new job in the
@@ -246,7 +248,9 @@ namespace eval land {
     variable parts {
         test-1 {test-1}
         test-2 {test-2}
-        symbology {symbology symbology-web}
+        test-3 {test-3}
+        symbology {symbology}
+        symbology-web {symbology-web}
     }
     # The checks of a branch of text (land::pathOf): no compile.
     variable textChecks {fmt repo changes pictures check-pages}
@@ -341,7 +345,7 @@ proc land::checksOf {path files all} {
     # changes, so a change that compiles but breaks a test does not land
     # unseen (#136). The cross-build (wasm, go) waits for a full run.
     set want [concat $always build]
-    foreach n [plan $files 0] {if {$n in {test-1 test-2 symbology-unit symbology js}} {lappend want $n}}
+    foreach n [plan $files 0] {if {$n in {test-1 test-2 test-3 symbology-unit symbology js}} {lappend want $n}}
     lmap n [dict keys $checks] {if {$n ni $want} continue; set n}
 }
 
@@ -894,7 +898,8 @@ proc land::runChecks {wt names logs} {
         switch [fakeFail $n] {
             fail {set command "sleep [fake]; echo 'fake failure'; exit 1"}
             infra {set command "sleep [fake]; echo 'error: failed to spawn configure script'; exit 1"}
-            stop {set command "sleep [fake]; kill -TERM \$\$"}
+            # Not $$: systemd-run of systemd 254 and later makes it $.
+            stop {set command "sleep [fake]; sh -c 'kill -TERM \$PPID'; sleep 5"}
             nostart {set command "tile57-no-such-program"}
         }
         set log [file join $logs $n.log]

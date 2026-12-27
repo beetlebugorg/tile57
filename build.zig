@@ -1661,7 +1661,7 @@ pub fn build(b: *std.Build) void {
     // pkg test here.
 
     // The step test in parts, for check jobs that run side by side
-    // (tools/land.tcl): -Dtest-part=1/2 and -Dtest-part=2/2 together run
+    // (tools/land.tcl): -Dtest-part=1/3 to -Dtest-part=3/3 together run
     // what the step runs without the option. The test programs go to the
     // parts in turn, by their place in the list, so a new test is in a part
     // with no new line here. Each other step, such as a run of the CLI, is
