@@ -191,6 +191,7 @@ fn assemble(gpa: Allocator, ds: *dataset.Dataset) !Loaded {
     var pick_classes = std.ArrayList([]const u8).empty;
     var pick_jsons = std.ArrayList([]const u8).empty;
 
+    var n_refs: usize = 0;
     for (ds.features) |fr| {
         const class = ds.featureName(fr) orelse continue; // unresolved code: skip
         const prim: u8 = if (fr.spas.len == 0) 255 else switch (fr.spas[0].rrnm) {
@@ -202,18 +203,20 @@ fn assemble(gpa: Allocator, ds: *dataset.Dataset) !Loaded {
 
         // Resolve SPAS -> S-57 spatial refs (VC node / VI sounding / VE edges).
         var refs = std.ArrayList(s57.SpatialRef).empty;
+        var masked: Masked = .empty;
+        for (fr.spas) |sp| if (sp.mask == 1) try masked.put(a, sp.rrid, {});
         for (fr.spas) |sp| {
             switch (sp.rrnm) {
                 dataset.RCNM_POINT => try refs.append(a, .{ .name = .{ .rcnm = VC, .rcid = sp.rrid }, .ornt = 1 }),
                 dataset.RCNM_MULTIPOINT => try refs.append(a, .{ .name = .{ .rcnm = VI, .rcid = sp.rrid }, .ornt = 1 }),
-                dataset.RCNM_CURVE => try refs.append(a, .{ .name = .{ .rcnm = VE, .rcid = sp.rrid }, .ornt = sp.ornt, .mask = maskFor(fr, sp.rrid) }),
-                dataset.RCNM_COMPOSITE => try appendComposite(a, &refs, &comp_index, sp.rrid, sp.ornt, 0, fr),
+                dataset.RCNM_CURVE => try refs.append(a, .{ .name = .{ .rcnm = VE, .rcid = sp.rrid }, .ornt = sp.ornt, .mask = maskFor(&masked, sp.rrid) }),
+                dataset.RCNM_COMPOSITE => try appendComposite(a, &refs, &comp_index, sp.rrid, sp.ornt, 0, &masked),
                 dataset.RCNM_SURFACE => {
                     if (surf_index.get(sp.rrid)) |surf| {
                         for (surf.rings) |ring| {
                             switch (ring.rrnm) {
-                                dataset.RCNM_CURVE => try refs.append(a, .{ .name = .{ .rcnm = VE, .rcid = ring.rrid }, .ornt = ring.ornt, .usag = ring.usag, .mask = maskFor(fr, ring.rrid) }),
-                                dataset.RCNM_COMPOSITE => try appendComposite(a, &refs, &comp_index, ring.rrid, ring.ornt, ring.usag, fr),
+                                dataset.RCNM_CURVE => try refs.append(a, .{ .name = .{ .rcnm = VE, .rcid = ring.rrid }, .ornt = ring.ornt, .usag = ring.usag, .mask = maskFor(&masked, ring.rrid) }),
+                                dataset.RCNM_COMPOSITE => try appendComposite(a, &refs, &comp_index, ring.rrid, ring.ornt, ring.usag, &masked),
                                 else => {},
                             }
                         }
@@ -222,6 +225,8 @@ fn assemble(gpa: Allocator, ds: *dataset.Dataset) !Loaded {
                 else => {},
             }
         }
+        n_refs += refs.items.len;
+        if (n_refs > MAX_REFS) return error.TooLarge;
 
         // Surrogate objl + the code-keyed attrs scene.zig reads directly.
         const objl = surrogateObjl(class);
@@ -297,6 +302,8 @@ fn assemble(gpa: Allocator, ds: *dataset.Dataset) !Loaded {
             });
         }
     }
+
+    try s57.checkUse(vectors.items, features.items, &edges, &sounding_vecs);
 
     // Coast-coincident masking set (COALNE/LNDARE/SLCONS edges).
     var coast_edges: std.AutoHashMapUnmanaged(u32, void) = .{};
@@ -396,11 +403,18 @@ fn jsonString(a: Allocator, buf: *std.ArrayList(u8), s: []const u8) !void {
     try buf.append(a, '"');
 }
 
+/// The most edges that all features of a chart may name. A surface can name one long
+/// composite many times, so a small file could give endless lists. The longest list of
+/// a chart in the test data of the IHO is far below it.
+const MAX_REFS = 4_000_000;
+
+/// The spatial records that a feature masks.
+const Masked = std.AutoHashMapUnmanaged(u32, void);
+
 /// The MASK indicator (1=mask/not-drawn, else 0) a feature applies to boundary
 /// spatial record `rrid`, if any.
-fn maskFor(fr: dataset.FeatureRec, rrid: u32) u8 {
-    for (fr.spas) |sp| if (sp.rrid == rrid and sp.mask == 1) return 1;
-    return 0;
+fn maskFor(masked: *const Masked, rrid: u32) u8 {
+    return @intFromBool(masked.contains(rrid));
 }
 
 /// Expand a composite curve into its constituent curve edges as feature refs,
@@ -412,15 +426,16 @@ fn appendComposite(
     comp_rcid: u32,
     ornt: u8,
     usag: u8,
-    fr: dataset.FeatureRec,
+    masked: *const Masked,
 ) !void {
     const comp = comp_index.get(comp_rcid) orelse return;
+    if (refs.items.len + comp.members.len > MAX_REFS) return error.TooLarge;
     for (comp.members) |m| {
         try refs.append(a, .{
             .name = .{ .rcnm = VE, .rcid = m.rrid },
             .ornt = combineOrnt(ornt, m.ornt),
             .usag = usag,
-            .mask = maskFor(fr, m.rrid),
+            .mask = maskFor(masked, m.rrid),
         });
     }
 }
