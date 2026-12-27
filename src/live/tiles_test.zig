@@ -1,0 +1,360 @@
+//! A chart from its files and the archive of its bake are the same chart to a compositor.
+//! Copyright (c) 2026 Jeremy Collins
+//! SPDX-License-Identifier: MIT
+
+const std = @import("std");
+const t = std.testing;
+const tile57 = @import("tile57");
+const Chart = tile57.Chart;
+const Compose = tile57.compose.ComposeSource;
+const s57 = tile57.formats.s57;
+const tc = tile57.formats.s101.testchart;
+const Settings = tile57.Mariner;
+const io = std.Io.Threaded.global_single_threaded.io();
+
+const middle = [2]f64{ -76.45, 38.95 };
+
+/// A chart with a dangerous area, a buoy with a scale minimum, and a light with a leg that
+/// goes over the edge of the chart.
+fn chartData(a: std.mem.Allocator, name: []const u8, scale: i32, half: f64, depth: []const u8) ![]const u8 {
+    const P = s57.write.Point;
+    var b = try s57.write.Builder.init(a, .{ .dsnm = name, .edtn = "1", .updn = "0", .isdt = "20261221", .params = .{ .cscl = scale } });
+    defer b.deinit();
+    const box = struct {
+        fn box(r: f64) [5]P {
+            const w, const s, const e, const n = .{ middle[0] - r, middle[1] - r, middle[0] + r, middle[1] + r };
+            return .{ .{ .lon = w, .lat = s }, .{ .lon = e, .lat = s }, .{ .lon = e, .lat = n }, .{ .lon = w, .lat = n }, .{ .lon = w, .lat = s } };
+        }
+    }.box;
+    _ = try b.area(try b.objectCode("M_COVR"), &.{&box(half)}, &.{.{ .code = try b.attributeCode("CATCOV"), .value = "1" }});
+    _ = try b.area(try b.objectCode("DEPARE"), &.{&box(half)}, &.{ .{ .code = s57.ATTR_DRVAL1, .value = depth }, .{ .code = s57.ATTR_DRVAL2, .value = "30" } });
+    _ = try b.area(try b.objectCode("OBSTRN"), &.{&box(half / 3)}, &.{ .{ .code = s57.ATTR_VALSOU, .value = "3" }, .{ .code = try b.attributeCode("WATLEV"), .value = "3" } });
+    _ = try b.point(try b.objectCode("BOYLAT"), .{ .lon = middle[0] + half / 2, .lat = middle[1] }, &.{
+        .{ .code = try b.attributeCode("BOYSHP"), .value = "2" },
+        .{ .code = try b.attributeCode("CATLAM"), .value = "1" },
+        .{ .code = try b.attributeCode("COLOUR"), .value = "3" },
+        .{ .code = try b.attributeCode("SCAMIN"), .value = "20000" },
+    });
+    _ = try b.point(try b.objectCode("LIGHTS"), .{ .lon = middle[0] + half / 2, .lat = middle[1] + half / 2 }, &.{
+        .{ .code = try b.attributeCode("CATLIT"), .value = "1" },
+        .{ .code = try b.attributeCode("COLOUR"), .value = "1" },
+        .{ .code = try b.attributeCode("ORIENT"), .value = "271" },
+        .{ .code = try b.attributeCode("VALNMR"), .value = "9" },
+    });
+    return b.write(a, null);
+}
+
+const Library = struct {
+    arena: std.heap.ArenaAllocator,
+    folder: t.TmpDir,
+    /// First from the files, then from the bake.
+    charts: [2][2]*Chart = undefined,
+
+    const names = [2][]const u8{ "TS4WIDE1.000", "TS5FINE1.000" };
+
+    fn init(l: *Library) !void {
+        l.* = .{ .arena = .init(t.allocator), .folder = t.tmpDir(.{}) };
+        const a = l.arena.allocator();
+        for (names, [2]i32{ 45_000, 12_000 }, [2]f64{ 0.05, 0.02 }, [2][]const u8{ "20", "8" }, 0..) |name, scale, half, depth, i| {
+            try tc.write(io, l.folder.dir, &.{.{ .name = name, .data = try chartData(a, name, scale, half, depth) }});
+            const file = try l.path(name);
+            l.charts[0][i] = try Chart.openTiles(io, file);
+            const bytes = (try tile57.bake.chartBytes(file, null)) orelse return error.NoArchive;
+            defer tile57.freeBytes(bytes);
+            l.charts[1][i] = try Chart.openBytes(bytes, .pmtiles, null);
+        }
+    }
+
+    fn deinit(l: *Library) void {
+        for (l.charts) |both| for (both) |c| c.deinit();
+        l.folder.cleanup();
+        l.arena.deinit();
+    }
+
+    fn path(l: *Library, name: []const u8) ![]const u8 {
+        return std.fs.path.join(l.arena.allocator(), &.{ ".zig-cache", "tmp", &l.folder.sub_path, name });
+    }
+};
+
+fn compose(charts: [2]*Chart) !*Compose {
+    var archives: [2]tile57.compose.ChartArchive = undefined;
+    for (charts, &archives) |c, *x| x.* = .{ .reader = c.pmtilesReader() orelse return error.NoReader, .cov = c.decodedCoverage() orelse return error.NoCoverage };
+    return (try Compose.open(t.allocator, &archives, null)) orelse error.NoChart;
+}
+
+const Hits = struct {
+    a: std.mem.Allocator,
+    text: std.ArrayList(u8) = .empty,
+
+    fn add(ctx: ?*anyopaque, cls: [*]const u8, n: usize, attrs: [*]const u8, m: usize, cell: [*]const u8, k: usize) callconv(.c) void {
+        const h: *Hits = @ptrCast(@alignCast(ctx.?));
+        h.text.print(h.a, "{s} {s} {s}\n", .{ cls[0..n], attrs[0..m], cell[0..k] }) catch unreachable;
+    }
+};
+
+/// All that a compositor answers, as one text.
+fn answers(a: std.mem.Allocator, c: *Compose) ![]const u8 {
+    var h: Hits = .{ .a = a };
+    const lon, const lat = middle;
+    try h.text.print(a, "zoom {d}..{d} deepest {d} scale {d} bounds {any}\n", .{ c.minz, c.loop_max, c.maxZoomAt(lon, lat), c.coarsestScale(lon - 0.05, lat - 0.05, lon + 0.05, lat + 0.05, 12), c.bounds });
+    const cb: tile57.render.query.QueryCb = .{ .ctx = &h, .feature = Hits.add };
+    const s: Settings = .{ .safety_contour = 10 };
+    for ([_]f64{ 11, 13.5, 15 }) |zoom| {
+        for ([_][2]f64{ .{ lon, lat }, .{ lon + 0.01, lat }, .{ lon + 0.04, lat + 0.03 } }) |at| {
+            try tile57.compose.queryPoint(c, at[0], at[1], zoom, &s, &cb);
+            try tile57.compose.queryAtLevel(c, at[0], at[1], zoom, @intFromFloat(zoom), &s, &cb);
+            var free: [16]f32 = undefined;
+            try tile57.compose.waterAround(c, at[0], at[1], zoom, 300, 0, &free);
+            try h.text.print(a, "water {any}\n", .{free});
+            try tile57.compose.waterAtLevel(c, at[0], at[1], zoom, @intFromFloat(zoom), 300, 0, &free);
+            try h.text.print(a, "water {any}\n", .{free});
+        }
+        try h.text.print(a, "contour {any}\n", .{try tile57.compose.deeperContour(c, lon, lat, zoom, null, 400, 300, 10)});
+        const picture = try tile57.compose.renderView(c, lon + 0.008, lat, zoom, 400, 300, .day, &s, .ppm, null);
+        defer tile57.freeBytes(picture);
+        try h.text.appendSlice(a, picture);
+    }
+    for (try tile57.compose.way(c, a, &.{ .{ .lon = lon - 0.06, .lat = lat, .port_m = 100, .starboard_m = 100 }, .{ .lon = lon + 0.06, .lat = lat, .port_m = 100, .starboard_m = 100 } }, .{ .safety_contour = 10, .height = null })) |f| {
+        try h.text.print(a, "way {any} {d} {d} {d} {s} {s}\n", .{ f.kind, f.along, f.until, f.value, f.class, f.s57_json });
+    }
+    return h.text.items;
+}
+
+fn sameTiles(want: *Compose, got: *Compose) !usize {
+    var n: usize = 0;
+    for (0..18) |zoom| {
+        const z: u8 = @intCast(zoom);
+        // Wider than the charts, for the leg of the light.
+        const from = tile57.tile.tileAt(middle[0] - 0.12, middle[1] + 0.06, z);
+        const to = tile57.tile.tileAt(middle[0] + 0.06, middle[1] - 0.06, z);
+        const step = @max(1, (to.x - from.x) / 12);
+        var x = from.x;
+        while (x <= to.x) : (x += step) {
+            var y = from.y;
+            while (y <= to.y) : (y += step) {
+                const one = try want.tile(t.allocator, z, x, y);
+                defer if (one.owned) if (one.tile) |b| t.allocator.free(b);
+                const two = try got.tile(t.allocator, z, x, y);
+                defer if (two.owned) if (two.tile) |b| t.allocator.free(b);
+                errdefer std.debug.print("tile {d}/{d}/{d}\n", .{ z, x, y });
+                try t.expectEqual(one.tile == null, two.tile == null);
+                if (one.tile) |b| try t.expectEqualSlices(u8, b, two.tile.?);
+                n += @intFromBool(one.tile != null);
+            }
+        }
+    }
+    return n;
+}
+
+test "a library of chart files answers as the one of their archives" {
+    var l: Library = undefined;
+    try l.init();
+    defer l.deinit();
+    defer tile57.setTilesMemory(768 << 20);
+    const files, const baked = l.charts;
+    const a = l.arena.allocator();
+    const want = try compose(baked);
+    defer want.deinit();
+    const expected = try answers(a, want);
+    // From the files only, and beside an archive. With no memory each chart goes at once.
+    for ([_][2]*Chart{ files, .{ files[0], baked[1] }, .{ baked[0], files[1] } }) |charts| for ([_]usize{ 768 << 20, 0 }) |limit| {
+        tile57.setTilesMemory(limit);
+        const got = try compose(charts);
+        defer got.deinit();
+        try t.expectEqualStrings(expected, try answers(a, got));
+        try t.expect(try sameTiles(want, got) > 200);
+        if (limit == 0) try t.expectEqual(@as(usize, 0), tile57.tilesMemory());
+    };
+    for (files, baked) |x, y| {
+        try t.expect(x.tilesError() == null);
+        try t.expectEqual(y.nativeScale(), x.nativeScale());
+        try t.expectEqualStrings(try (try y.report(a)).charts[0].source.?.json(a), try (try x.report(a)).charts[0].source.?.json(a));
+        // The chart alone, without a compositor.
+        const p = try y.renderView(middle[0], middle[1], 14, 300, 200, .day, &.{}, .ppm, null);
+        defer tile57.freeBytes(p);
+        const q = try x.renderView(middle[0], middle[1], 14, 300, 200, .day, &.{}, .ppm, null);
+        defer tile57.freeBytes(q);
+        try t.expectEqualSlices(u8, p, q);
+    }
+}
+
+test "a tap or the water can be the first to ask for a chart" {
+    var l: Library = undefined;
+    try l.init();
+    defer l.deinit();
+    const c = try compose(l.charts[0]);
+    defer c.deinit();
+    for (l.charts[0]) |x| try t.expectEqual(@as(usize, 0), x.tiles.?.runs);
+    var h: Hits = .{ .a = l.arena.allocator() };
+    const s: Settings = .{ .safety_contour = 10 };
+    try tile57.compose.queryPoint(c, middle[0], middle[1], 15, &s, &.{ .ctx = &h, .feature = Hits.add });
+    try t.expect(std.mem.indexOf(u8, h.text.items, "OBSTRN") != null or std.mem.indexOf(u8, h.text.items, "bstruction") != null);
+    tile57.trimCaches();
+    try t.expectEqual(@as(usize, 0), tile57.tilesMemory());
+    // Beside the dangerous area.
+    var free: [8]f32 = undefined;
+    try tile57.compose.waterAround(c, middle[0] + 0.0075, middle[1], 15, 2000, 0, &free);
+    try t.expect(std.mem.min(f32, &free) < 100);
+}
+
+test "a chart from its files has no tile outside of the grid" {
+    var l: Library = undefined;
+    try l.init();
+    defer l.deinit();
+    const r = l.charts[0][0].pmtilesReader().?;
+    for ([_][3]u32{ .{ 10, std.math.maxInt(u32), 0 }, .{ 10, 0, std.math.maxInt(u32) }, .{ 0, 1, 0 }, .{ 255, 0, 0 } }) |a| {
+        try t.expect((try r.getTile(t.allocator, @intCast(a[0]), a[1], a[2])) == null);
+        try t.expect(!try r.hasTile(@intCast(a[0]), a[1], a[2]));
+    }
+    try t.expectEqual(@as(usize, 0), l.charts[0][0].tiles.?.runs);
+}
+
+test "with memory for one chart the old one goes and the new one stays" {
+    var l: Library = undefined;
+    try l.init();
+    defer l.deinit();
+    defer tile57.setTilesMemory(768 << 20);
+    const old, const new = l.charts[0];
+    const at = tile57.tile.tileAt(middle[0], middle[1], 12);
+    const get = struct {
+        fn get(c: *Chart, x: u32, y: u32) !void {
+            t.allocator.free((try c.pmtilesReader().?.getTile(t.allocator, 12, x, y)) orelse return);
+        }
+    }.get;
+    var sizes: [2]usize = undefined;
+    for ([_]*Chart{ new, old }, &sizes) |c, *size| {
+        tile57.trimCaches();
+        try get(c, at.x, at.y);
+        try get(c, at.x + 2, at.y); // used once more after its rules ran
+        size.* = tile57.tilesMemory();
+    }
+    // Room for each of the two with some tiles, and not for both.
+    tile57.setTilesMemory(@max(sizes[0], sizes[1]) + @min(sizes[0], sizes[1]) / 2);
+    try get(new, at.x, at.y + 2);
+    try get(new, at.x + 1, at.y);
+    try get(new, at.x, at.y + 1);
+    try t.expectEqual(@as(usize, 2), new.tiles.?.runs);
+    try get(old, at.x + 1, at.y);
+    try t.expectEqual(@as(usize, 2), old.tiles.?.runs);
+}
+
+fn ask(c: *Compose, out: *?anyerror) void {
+    const at = tile57.tile.tileAt(middle[0], middle[1], 14);
+    const got = c.tile(std.heap.smp_allocator, 14, at.x, at.y) catch |e| {
+        out.* = e;
+        return;
+    };
+    out.* = if (got.tile == null) error.NoTile else null;
+    if (got.owned) if (got.tile) |b| std.heap.smp_allocator.free(b);
+}
+
+test "threads that ask for the same chart run its rules once" {
+    var l: Library = undefined;
+    try l.init();
+    defer l.deinit();
+    const c = try compose(l.charts[0]);
+    defer c.deinit();
+    var threads: [6]std.Thread = undefined;
+    var results: [6]?anyerror = @splat(error.NotRun);
+    for (&threads, &results) |*th, *r| th.* = try std.Thread.spawn(.{ .stack_size = 16 << 20 }, ask, .{ c, r });
+    for (threads) |th| th.join();
+    for (results) |r| if (r) |e| return e;
+    try t.expectEqual(@as(usize, 1), l.charts[0][1].tiles.?.runs);
+}
+
+const V = tile57.render.vector;
+const none = struct {
+    fn fill(_: ?*anyopaque, _: *const V.CFeature, _: *const V.CWorldRings, _: V.CColor, _: c_int) callconv(.c) void {}
+    fn stroke(_: ?*anyopaque, _: *const V.CFeature, _: *const V.CWorldRings, _: f32, _: f32, _: f32, _: V.CColor) callconv(.c) void {}
+    fn symbol(_: ?*anyopaque, _: *const V.CFeature, _: V.CWorldPt, _: *const V.CLocalRings, _: V.CColor, _: c_int, _: f32, _: V.CRotAlign) callconv(.c) void {}
+    fn text(_: ?*anyopaque, _: *const V.CFeature, _: V.CWorldPt, _: *const V.CLocalRings, _: V.CColor, _: V.CColor, _: f32, _: V.CRotAlign, _: i32) callconv(.c) void {}
+};
+const answer_count = 15;
+
+/// Each way to ask the chart `c` alone, and the ones to draw the library `all`.
+fn answer(a: std.mem.Allocator, i: usize, c: *Chart, all: *Compose) !void {
+    const lon, const lat = middle;
+    const at = tile57.tile.tileAt(lon, lat, 14);
+    const s: Settings = .{};
+    const cb = V.CSurface{ .ctx = null, .fill_area = none.fill, .stroke_line = none.stroke, .draw_symbol = none.symbol, .draw_text = none.text };
+    var h: Hits = .{ .a = a };
+    var free: [8]f32 = undefined;
+    switch (i) {
+        0 => tile57.freeBytes(try c.renderView(lon, lat, 14, 300, 200, .day, &s, .ppm, null)),
+        1 => {
+            var frame = try c.retainView(t.allocator, lon, lat, 14, 300, 200, .day, &s);
+            frame.deinit();
+        },
+        2 => try c.renderSurfaceView(lon, lat, 14, 0, 300, 200, .day, &s, &cb),
+        3 => (try c.renderGpuScene(lon, lat, 14, 300, 200, .day, &s, 1)).deinit(),
+        4 => (try c.renderTileGpuScene(14, at.x, at.y, .day, &s, 1)).deinit(),
+        5 => try c.renderSurfaceLabels(lon, lat, 14, 0, 300, 200, .day, &s, &cb),
+        6 => try c.renderSurfaceTile(14, at.x, at.y, .day, &s, &cb),
+        7 => try c.queryPoint(lon, lat, 14, &s, &.{ .ctx = &h, .feature = Hits.add }),
+        8 => _ = try c.queryFeatures(a, lon, lat, 14),
+        9 => try c.waterAround(lon, lat, 14, 100, 0, &free),
+        10 => tile57.freeBytes(try c.renderAscii(lon, lat, 14, 40, 20, .day, &s, false)),
+        11 => tile57.freeBytes(try tile57.compose.renderView(all, lon, lat, 14, 300, 200, .day, &s, .ppm, null)),
+        12 => (try tile57.compose.renderGpuScene(all, lon, lat, 14, 300, 200, .day, &s, 1)).deinit(),
+        13 => try tile57.compose.renderSurfaceView(all, lon, lat, 14, 0, 300, 200, .day, &s, &cb),
+        14 => try tile57.compose.renderLabels(all, lon, lat, 14, 0, 300, 200, .day, &s, &cb),
+        else => unreachable,
+    }
+}
+
+test "a chart that fails gives its reason and no empty tile" {
+    var l: Library = undefined;
+    try l.init();
+    defer l.deinit();
+    const a = l.arena.allocator();
+    const c = try compose(l.charts[0]);
+    defer c.deinit();
+    const fine = l.charts[0][1];
+    const at = tile57.tile.tileAt(middle[0], middle[1], 14);
+    const old = try chartData(a, Library.names[1], 12_000, 0.02, "8");
+    // The next edition has another depth.
+    try tc.write(io, l.folder.dir, &.{.{ .name = Library.names[1], .data = try chartData(a, Library.names[1], 12_000, 0.02, "2") }});
+    try t.expectError(error.SourceChanged, c.tile(t.allocator, 14, at.x, at.y));
+    try t.expectEqual(error.SourceChanged, fine.tilesError().?);
+    try t.expect(l.charts[0][0].tilesError() == null);
+    var h: Hits = .{ .a = a };
+    try t.expectError(error.SourceChanged, tile57.compose.queryPoint(c, middle[0], middle[1], 15, null, &.{ .ctx = &h, .feature = Hits.add }));
+    var free: [8]f32 = undefined;
+    try t.expectError(error.SourceChanged, tile57.compose.waterAround(c, middle[0], middle[1], 15, 100, 0, &free));
+    try t.expectError(error.SourceChanged, tile57.compose.deeperContour(c, middle[0], middle[1], 15, null, 100, 100, 10));
+    for (0..answer_count) |i| {
+        errdefer std.debug.print("answer {d}\n", .{i});
+        if (answer(a, i, fine, c)) return error.LooksEmpty else |e| try t.expect(e == error.SourceChanged or e == error.TileGen);
+    }
+    const file = try l.path(Library.names[1]);
+    try l.folder.dir.deleteFile(io, Library.names[1]);
+    try t.expectError(error.FileNotFound, c.tile(t.allocator, 14, at.x, at.y));
+    // The file is back, and the next call works.
+    try tc.write(io, l.folder.dir, &.{.{ .name = Library.names[1], .data = old }});
+    const got = try c.tile(t.allocator, 14, at.x, at.y);
+    defer if (got.owned) t.allocator.free(got.tile.?);
+    try t.expect(got.tile != null and fine.tilesError() == null);
+    for (0..answer_count) |i| try answer(a, i, fine, c);
+    // A file that is no chart fails at the open.
+    try tc.write(io, l.folder.dir, &.{.{ .name = Library.names[1], .data = "no chart" }});
+    if (Chart.openTiles(io, file)) |x| {
+        x.deinit();
+        return error.OpenedNoChart;
+    } else |_| {}
+}
+
+test "a withdrawn chart from its files hides its older copy" {
+    var l: Library = undefined;
+    try l.init();
+    defer l.deinit();
+    const a = l.arena.allocator();
+    const base = try tc.s101Base(a, .{ .edition = "2.0" });
+    const cancel = tile57.source.Update{ .number = 1, .bytes = try tc.s101Update(a, .{ .edition = "0", .update = 1 }, .none) };
+    const files: tile57.source.Files = .{ .name = "101TS00TEST1.000", .base = base, .looked = true, .updates = &.{cancel} };
+    const live = try Chart.openTilesFiles(files, files.name);
+    defer live.deinit();
+    try t.expect((try live.report(a)).cancelled());
+    try t.expect(live.decodedCoverage().?.cancelled);
+    const alone = [_]tile57.compose.ChartArchive{.{ .reader = live.pmtilesReader().?, .cov = live.decodedCoverage().? }};
+    try t.expectError(error.EachChartCancelled, Compose.open(t.allocator, &alone, null));
+}

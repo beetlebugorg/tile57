@@ -562,7 +562,8 @@ tile57_status tile57_bake_partition_debug(const char *enc_root, const char *out_
  * output. Check the status before presenting a frame. A callback host
  * should discard any partial drawing on failure.
  *
- * The compositor in section 5 takes archives only.
+ * The compositor in section 5 takes archives and charts from
+ * tile57_chart_open_tiles, in any mix. It takes no source view.
  * ======================================================================== */
 
 /* Opaque handle to one archive or one source chart. */
@@ -587,6 +588,42 @@ tile57_status tile57_chart_open(const char *path, tile57_chart **out, tile57_err
  * the rules again. Check each view's status before presenting its output.
  * Use tile57_chart_open or tile57_chart_open_bytes for a baked archive. */
 tile57_status tile57_chart_open_source(const char *path, tile57_chart **out, tile57_error *err);
+
+/* Open the base file of one ENC, with the updates in its directory, as a member of
+ * a chart library: no bake and no file on the disk. The handle answers as the
+ * archive of the chart does, with the same tiles, and tile57_compose_open takes it
+ * beside archives.
+ *
+ * The open reads the outline of the chart: the coverage, the scale, and the report.
+ * It takes a few milliseconds. The rules run when the first tile, pick, or sign of
+ * the chart is asked for. That call waits for them, for some chart more than a
+ * second. A second thread that asks for the same chart waits for the first.
+ *
+ * As for the bake, a withdrawn chart opens, has no tiles, and puts its withdrawal in
+ * the library. An update that cannot be used is in tile57_chart_report. A file that is
+ * no chart fails the open.
+ *
+ * The chart file is read again when the rules run. A file that changed since the open
+ * gives TILE57_ERR_IO: close the chart and open it again. */
+tile57_status tile57_chart_open_tiles(const char *path, tile57_chart **out, tile57_error *err);
+
+/* What happened when a chart from tile57_chart_open_tiles last had to be made ready or
+ * to make a tile: TILE57_OK, or the error with its reason in err. A call of the
+ * compositor that needs a chart which fails gives an error too, and never an
+ * empty tile. The host finds the chart with this call. It can close the
+ * compositor and open one without that chart. The next call for a tile tries the
+ * chart again, but not after its rules failed (TILE57_ERR_RENDER). The answer is
+ * about the last tile, so a good tile for another thread clears the reason. The
+ * error of the call that failed has it too. TILE57_OK for each other chart. */
+tile57_status tile57_chart_tiles_status(const tile57_chart *chart, tile57_error *err);
+
+/* The memory in bytes that all charts from tile57_chart_open_tiles can have together
+ * for what the rules made and for the tiles. Over it, the charts that were not used
+ * for the longest time let it go, and the rules run again when such a chart is
+ * needed. A chart in use stays, so a call can take more for a moment. The outline of
+ * each open chart is not in it, about 0.3 MB for a chart. The start value is 768 MB,
+ * and 256 MB on a system with 32 bits. A host can call it at any time. */
+void tile57_set_tiles_memory(size_t bytes);
 
 /* An optional, private S-57 cache. The current source and its updates
  * are required on every open. Pass NULL and zero for a first open.
@@ -1723,8 +1760,8 @@ typedef struct {
     double west, south, east, north; /* union coverage bounds, degrees; east can be above 180, as in tile57_inventory_row */
 } tile57_compose_meta;
 
-/* Open a compositor over `n` open charts (each a per-chart archive from the
- * bake, opened with tile57_chart_open). Charts whose archives embed no coverage are
+/* Open a compositor over `n` open charts, each a per-chart archive from the bake
+ * (tile57_chart_open) or a chart file (tile57_chart_open_tiles). Charts whose archives embed no coverage are
  * skipped — they can own no ground. A chart that its producer withdrew is
  * skipped too, with each copy of it that is not newer. If no chart is left the
  * open is TILE57_ERR_UNSUPPORTED, and the message of the error says when the
@@ -2369,7 +2406,8 @@ tile57_status tile57_symbology_png(tile57_symbology_kind kind, const char *id,
  * 7. Util
  * ======================================================================== */
 
-/* Drop the engine's reclaimable caches (per-tile GPU geometry pool). For a
+/* Drop the engine's reclaimable caches (per-tile GPU geometry pool, and what the
+ * charts from tile57_chart_open_tiles have in memory). For a
  * host answering an OS memory warning. Call with NO scene build in flight. */
 void tile57_trim_caches(void);
 

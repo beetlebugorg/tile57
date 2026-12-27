@@ -568,7 +568,7 @@ const ArchiveTiles = struct {
         // A tile that does not read has no signs.
         return (ownerTile(a, t.reader, cscl, z, at[0], at[1], true, far) catch |e| switch (e) {
             error.OutOfMemory => return error.OutOfMemory,
-            else => null,
+            else => if (t.reader.maker != null) return e else null,
         }) orelse &.{};
     }
 };
@@ -953,7 +953,7 @@ fn composeContent(a: std.mem.Allocator, part: *const geometry.partition.Partitio
     // A tile that gets the overscale pattern is not the tile of the archive.
     if (reach.items.len == 0 and moves.len == 0) if (verbatim) |ci| if (overscaleGate(part, map, ci, z, tx, ty) == 0) {
         if (mode == .gzip_bytes) {
-            if (try readers[ci].getCompressed(z, tx, ty)) |blob| return .{ .content = .{ .bytes = try a.dupe(u8, blob) }, .owned = true };
+            if (try readers[ci].getGzipped(a, z, tx, ty)) |blob| return .{ .content = .{ .bytes = blob }, .owned = true };
         } else if (try readers[ci].getTile(ta, z, tx, ty)) |raw| return .{ .content = .{ .bytes = try a.dupe(u8, raw) }, .owned = true };
     };
     // Cross-band fill (partial OR whole-tile): whatever ground the governing
@@ -1196,6 +1196,13 @@ pub const ComposeSource = struct {
     /// path and cannot name what does the walking; the C entry point reads
     /// this and does the work.
     draw_px_per_tile: u32 = 256,
+
+    /// True with a chart that makes its tiles from its files. Such a chart can fail for a
+    /// moment, and a call then fails too: with a hole, a chart looks whole.
+    pub fn makesTiles(self: *const ComposeSource) bool {
+        for (self.readers) |r| if (r.maker != null) return true;
+        return false;
+    }
 
     /// Compose one tile → raw (decompressed) MLT + the ownership flag (gpa-owned bytes; null when
     /// nothing rendered — `owned` then says whether a cell SHOULD have). This is what a live tile
@@ -1971,12 +1978,12 @@ fn ownerHasTile(r: *pmtiles.Reader, cscl: i32, z: u8, tx: u32, ty: u32) !bool {
     return ownerHasTileDeep(r, cscl, z, tx, ty, false);
 }
 fn ownerHasTileDeep(r: *pmtiles.Reader, cscl: i32, z: u8, tx: u32, ty: u32, deep_overscale: bool) !bool {
-    if ((try r.getCompressed(z, tx, ty)) != null) return true;
+    if (try r.hasTile(z, tx, ty)) return true;
     const nmax = band.bandZooms(band.bandOf(cscl)).max;
     const max_serve: u8 = if (deep_overscale) nmax +| DEEP_OVERSCALE_DZ else @min(nmax + band.FILLUP_DZ, band.FILLUP_CEIL);
     if (z <= nmax or z > max_serve) return false;
     const shift: u5 = @intCast(z - nmax);
-    return (try r.getCompressed(nmax, tx >> shift, ty >> shift)) != null;
+    return r.hasTile(nmax, tx >> shift, ty >> shift);
 }
 
 // Scale an ancestor tile's features up into descendant (tx,ty) — the sub-cell `shift` levels

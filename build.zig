@@ -1257,10 +1257,12 @@ pub fn build(b: *std.Build) void {
     const test_step = b.step("test", "Run unit tests");
     const views = b.step("test-live", "Check the source view and archive on the same charts");
     test_step.dependOn(views);
-    const verification = addPkgTest(b, views, "src/live/verification_test.zig", target, optimize, &.{
-        .{ .name = "tile57", .module = tile57_mod },
-    });
-    verification.link_libc = true;
+    for ([_][]const u8{ "src/live/verification_test.zig", "src/live/tiles_test.zig" }) |path| {
+        const verification = addPkgTest(b, views, path, target, optimize, &.{
+            .{ .name = "tile57", .module = tile57_mod },
+        });
+        verification.link_libc = true;
+    }
     // The counter uses only the drawing callbacks. Linking the Lua shim
     // here would require the host exports of an unused portrayal module.
     _ = addPkgTest(b, views, "tools/live/calls.zig", target, optimize, &.{

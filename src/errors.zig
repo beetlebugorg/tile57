@@ -97,7 +97,7 @@ pub fn kindOf(e: anyerror) Kind {
         error.ChartCancelled,
         => .unsupported,
         error.NotFound, error.IoFailed => .io,
-        error.FileNotFound, error.AccessDenied, error.NotDir, error.IsDir, error.OpenFailed, error.ReadFailed => .io,
+        error.FileNotFound, error.AccessDenied, error.NotDir, error.IsDir, error.OpenFailed, error.ReadFailed, error.SourceChanged => .io,
         else => .internal,
     };
 }
@@ -116,6 +116,7 @@ pub fn describe(e: anyerror) []const u8 {
         error.ChartCancelled => "the update chain cancels this chart",
         error.IncompleteUpdates => "incomplete chart updates. See tile57_enc_report for the unused updates",
         error.PortrayalFailed => "the rule pass did not complete",
+        error.SourceChanged => "the files of the chart changed since it was opened. Open it again",
         error.Unsupported => "unsupported input",
         error.RenderFailed => "render failed",
         error.OutOfMemory => "out of memory",

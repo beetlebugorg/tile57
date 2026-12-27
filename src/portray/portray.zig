@@ -832,6 +832,17 @@ pub fn portrayCellWithAdapted(arena: std.mem.Allocator, cell: *const s57.Cell, a
     return drawUnmapped(arena, cell, try runAdapted(arena, cell, adapted, rules_dir, ctx), ctx, .all);
 }
 
+/// The instructions of the lights alone, with the settings of the tiles. Only a light
+/// has legs and arcs. The place of its text can have a leg too, and it is a feature of
+/// its own (TextPlacement).
+pub fn lightStreams(arena: std.mem.Allocator, cell: *const s57.Cell, adapted: []const adapter.Adapted, rules_dir: []const u8) !?[]const ?[]const u8 {
+    var lights = std.ArrayList(adapter.Adapted).empty;
+    for (adapted) |ad| {
+        if (std.mem.startsWith(u8, ad.code, "Light") or std.mem.eql(u8, ad.code, "TextPlacement")) try lights.append(arena, ad);
+    }
+    return if (lights.items.len == 0) null else try runAdapted(arena, cell, lights.items, rules_dir, .bake);
+}
+
 /// As `portrayCellWithAdapted` with the embedded catalogue, for a view that has no
 /// report beside it: a feature that the rules give no outcome is an error.
 pub fn portrayCellStrict(arena: std.mem.Allocator, cell: *const s57.Cell, adapted: []const adapter.Adapted, ctx: Context) ![]?[]const u8 {
