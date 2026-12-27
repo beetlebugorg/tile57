@@ -61,7 +61,11 @@ pub const freeBytes = chart.freeBytes;
 pub const warmup = chart.warmup;
 /// Drop the reclaimable caches of the engine (the GPU geometry of each tile),
 /// for a host that gets a memory warning. Call it with no scene build running.
-pub const trimCaches = chart.geomDropAll;
+pub const trimCaches = chart.dropAll;
+/// The bytes that all charts from `Chart.openTiles` can have in memory together.
+pub const setTilesMemory = chart.live_tiles.setLimit;
+/// The bytes that they have now.
+pub const tilesMemory = chart.live_tiles.inMemory;
 
 // ---- RasterChart: a chart made of pictures ---------------------------------
 /// A georeferenced pyramid of picture tiles — satellite imagery a mariner

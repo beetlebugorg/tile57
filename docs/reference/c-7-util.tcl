@@ -45,7 +45,7 @@ command tile57_warmup {
 command tile57_trim_caches {
     group c:Util
     synopsis {void tile57_trim_caches(void);}
-    summary {Releases the caches of the engine that it can make again, such as the pool of GPU geometry of each tile.}
+    summary {Releases the caches of the engine that it can make again, such as the GPU geometry of each tile and what the charts from `tile57_chart_open_tiles` have in memory.}
     description {
         Call it when the operating system warns that memory is low. Call it only when no scene build runs.
     }
@@ -54,7 +54,7 @@ command tile57_trim_caches {
         function {tile57.trimCaches}
         errors tile57.trimCaches {}
         synopsis {pub fn trimCaches() void}
-        description {The call drops the GPU geometry that the engine keeps for each tile. Call it with no scene build running.}
+        description {The call drops the GPU geometry that the engine keeps for each tile, and the memory of the charts from `Chart.openTiles`. Call it with no scene build running.}
         code {
             fn onMemoryWarning() void {
                 tile57.trimCaches();

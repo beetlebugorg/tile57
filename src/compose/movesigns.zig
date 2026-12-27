@@ -260,7 +260,7 @@ pub const Signs = struct {
         const a = self.arena.allocator();
         const signs: []const coverage.signs.AreaSign = self.list(a, ci) catch |e| switch (e) {
             error.OutOfMemory => return e,
-            else => &.{},
+            else => if (self.readers[ci].maker != null) return e else &.{},
         };
         chart.areas = try viewsigns.Area.list(a, signs);
         return chart.areas.?;
@@ -294,7 +294,8 @@ pub const Signs = struct {
         const sa = scratch.allocator();
         const areas = self.list(sa, ci) catch |e| switch (e) {
             error.OutOfMemory => return e,
-            else => return &.{},
+            // A chart that makes its tiles has a reason, and the next call can have more luck.
+            else => return if (self.readers[ci].maker != null) e else &.{},
         };
         var moves = std.ArrayList(Move).empty;
         for (areas) |area| {
@@ -317,11 +318,18 @@ pub const Signs = struct {
 
     /// The areas with a sign of chart `ci`, from its archive.
     fn list(self: *const Signs, a: std.mem.Allocator, ci: usize) ![]const coverage.signs.AreaSign {
-        const meta = (try self.readers[ci].metadataJson(a)) orelse return &.{};
-        const place = coverage.signs.placeFromMetadata(a, meta.text) orelse return &.{};
-        return coverage.signs.decode(a, try self.readers[ci].block(a, place));
+        return signsOf(a, a, self.readers[ci]);
     }
 };
+
+/// The areas with a sign of an archive. An archive of an older bake has no list, and
+/// then there are none.
+pub fn signsOf(keep: std.mem.Allocator, a: std.mem.Allocator, r: *const pmtiles.Reader) ![]const coverage.signs.AreaSign {
+    if (r.maker) |m| return coverage.signs.decode(keep, try m.signs(m.ctx, a));
+    const meta = (try r.metadataJson(a)) orelse return &.{};
+    const place = coverage.signs.placeFromMetadata(a, meta.text) orelse return &.{};
+    return coverage.signs.decode(keep, try r.block(a, place));
+}
 
 const EMPTY = [4]i64{ std.math.maxInt(i64), std.math.maxInt(i64), std.math.minInt(i64), std.math.minInt(i64) };
 
