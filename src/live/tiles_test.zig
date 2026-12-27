@@ -262,6 +262,46 @@ test "threads that ask for the same chart run its rules once" {
     try t.expectEqual(@as(usize, 1), l.charts[0][1].tiles.?.runs);
 }
 
+const V = tile57.render.vector;
+const none = struct {
+    fn fill(_: ?*anyopaque, _: *const V.CFeature, _: *const V.CWorldRings, _: V.CColor, _: c_int) callconv(.c) void {}
+    fn stroke(_: ?*anyopaque, _: *const V.CFeature, _: *const V.CWorldRings, _: f32, _: f32, _: f32, _: V.CColor) callconv(.c) void {}
+    fn symbol(_: ?*anyopaque, _: *const V.CFeature, _: V.CWorldPt, _: *const V.CLocalRings, _: V.CColor, _: c_int, _: f32, _: V.CRotAlign) callconv(.c) void {}
+    fn text(_: ?*anyopaque, _: *const V.CFeature, _: V.CWorldPt, _: *const V.CLocalRings, _: V.CColor, _: V.CColor, _: f32, _: V.CRotAlign, _: i32) callconv(.c) void {}
+};
+const answer_count = 15;
+
+/// Each way to ask the chart `c` alone, and the ones to draw the library `all`.
+fn answer(a: std.mem.Allocator, i: usize, c: *Chart, all: *Compose) !void {
+    const lon, const lat = middle;
+    const at = tile57.tile.tileAt(lon, lat, 14);
+    const s: Settings = .{};
+    const cb = V.CSurface{ .ctx = null, .fill_area = none.fill, .stroke_line = none.stroke, .draw_symbol = none.symbol, .draw_text = none.text };
+    var h: Hits = .{ .a = a };
+    var free: [8]f32 = undefined;
+    switch (i) {
+        0 => tile57.freeBytes(try c.renderView(lon, lat, 14, 300, 200, .day, &s, .ppm, null)),
+        1 => {
+            var frame = try c.retainView(t.allocator, lon, lat, 14, 300, 200, .day, &s);
+            frame.deinit();
+        },
+        2 => try c.renderSurfaceView(lon, lat, 14, 0, 300, 200, .day, &s, &cb),
+        3 => (try c.renderGpuScene(lon, lat, 14, 300, 200, .day, &s, 1)).deinit(),
+        4 => (try c.renderTileGpuScene(14, at.x, at.y, .day, &s, 1)).deinit(),
+        5 => try c.renderSurfaceLabels(lon, lat, 14, 0, 300, 200, .day, &s, &cb),
+        6 => try c.renderSurfaceTile(14, at.x, at.y, .day, &s, &cb),
+        7 => try c.queryPoint(lon, lat, 14, &s, &.{ .ctx = &h, .feature = Hits.add }),
+        8 => _ = try c.queryFeatures(a, lon, lat, 14),
+        9 => try c.waterAround(lon, lat, 14, 100, 0, &free),
+        10 => tile57.freeBytes(try c.renderAscii(lon, lat, 14, 40, 20, .day, &s, false)),
+        11 => tile57.freeBytes(try tile57.compose.renderView(all, lon, lat, 14, 300, 200, .day, &s, .ppm, null)),
+        12 => (try tile57.compose.renderGpuScene(all, lon, lat, 14, 300, 200, .day, &s, 1)).deinit(),
+        13 => try tile57.compose.renderSurfaceView(all, lon, lat, 14, 0, 300, 200, .day, &s, &cb),
+        14 => try tile57.compose.renderLabels(all, lon, lat, 14, 0, 300, 200, .day, &s, &cb),
+        else => unreachable,
+    }
+}
+
 test "a chart that fails gives its reason and no empty tile" {
     var l: Library = undefined;
     try l.init();
@@ -282,6 +322,10 @@ test "a chart that fails gives its reason and no empty tile" {
     var free: [8]f32 = undefined;
     try t.expectError(error.SourceChanged, tile57.compose.waterAround(c, middle[0], middle[1], 15, 100, 0, &free));
     try t.expectError(error.SourceChanged, tile57.compose.deeperContour(c, middle[0], middle[1], 15, null, 100, 100, 10));
+    for (0..answer_count) |i| {
+        errdefer std.debug.print("answer {d}\n", .{i});
+        if (answer(a, i, fine, c)) return error.LooksEmpty else |e| try t.expect(e == error.SourceChanged or e == error.TileGen);
+    }
     const file = try l.path(Library.names[1]);
     try l.folder.dir.deleteFile(io, Library.names[1]);
     try t.expectError(error.FileNotFound, c.tile(t.allocator, 14, at.x, at.y));
@@ -290,6 +334,7 @@ test "a chart that fails gives its reason and no empty tile" {
     const got = try c.tile(t.allocator, 14, at.x, at.y);
     defer if (got.owned) t.allocator.free(got.tile.?);
     try t.expect(got.tile != null and fine.tilesError() == null);
+    for (0..answer_count) |i| try answer(a, i, fine, c);
     // A file that is no chart fails at the open.
     try tc.write(io, l.folder.dir, &.{.{ .name = Library.names[1], .data = "no chart" }});
     if (Chart.openTiles(io, file)) |x| {
