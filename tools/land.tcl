@@ -347,10 +347,12 @@ proc land::checksOf {path files all} {
 
 # The files of BASE..TIP that only a land by hand may change (lockGlobs).
 # --no-renames: a workflow with a new name is a workflow deleted and one
-# added, and both count.
+# added, and both count. -z: git puts a name with a letter outside of
+# ASCII or a quote in quotes, which no glob matches; with -z each name
+# comes as it is, ended by a 0.
 proc land::locked {base tip} {
     variable lockGlobs
-    lmap f [split [git diff --name-only --no-renames $base $tip] \n] {
+    lmap f [split [git diff -z --name-only --no-renames $base $tip] \0] {
         if {$f eq "" || ![matches $lockGlobs $f]} continue
         set f
     }

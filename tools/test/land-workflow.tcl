@@ -658,6 +658,8 @@ foreach {label script file} {
     "the lander" {wfile $::wc/tools/land.tcl "[readFile $::wc/tools/land.tcl]# more\n"} tools/land.tcl
     "a deleted workflow" {g rm -q .github/workflows/old.yml} .github/workflows/old.yml
     "a workflow with a new name" {g mv .github/workflows/two.yml .github/workflows/three.yml} .github/workflows/three.yml
+    "a workflow with a letter outside of ASCII" {wfile $::wc/.github/workflows/\u00e9.yml "name: e\n"} .github/workflows/\u00e9.yml
+    "a workflow with a quote in its name" {wfile $::wc/.github/workflows/a\"b.yml "name: q\n"} .github/workflows/a\"b.yml
 } {
     incr i
     set before [g rev-parse origin/main]
@@ -670,10 +672,11 @@ foreach {label script file} {
     check "lock, $label: main stays" [g rev-parse origin/main] $before
     check "lock, $label: the reason" [string match "*it changes*`$file`*lands only by hand*" $out] 1
     check "lock, $label: in failed" [expr {$tip in [failedTips]}] 1
+    if {$file eq ".github/workflows/three.yml"} {set renamed $out}
     g push -q origin --delete land/lock-$i
     g checkout -q main
 }
-check "lock: a new name counts both files" [string match "*`.github/workflows/two.yml`*" $out] 1
+check "lock: a new name counts both files" [string match "*`.github/workflows/two.yml`*" $renamed] 1
 set tip [branch land/lock-ok [list src/ok.zig "// ok\n"]]
 set h [file join $tmp h95]; file delete -force $h
 lassign [land -watch -once -handoff $h] rc out
