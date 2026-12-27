@@ -1161,7 +1161,7 @@ proc land::failedAt {dir commit why} {
 # failed that tools/land-hold.txt does not hold and main does not have.
 # Gives a list of {NAME SHA WHY}, oldest first; WHY is the newest reason
 # of the file why for the tip, else "". A pass skips such a tip with no
-# word, so the workflow Land goes red on this list (-waiting).
+# word, so the workflow Land gives a warning for each one (-waiting).
 proc land::waiting {} {
     set dir [file join [gitdir] tile57-land]
     set failed {}

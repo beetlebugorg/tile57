@@ -110,10 +110,13 @@ jobs:
       - name: The branches that wait for their authors
         if: steps.list.outputs.count != '0' && steps.first.outputs.work != '1'
         run: |
-          if out=$(tclsh tools/land.tcl -waiting); then echo "no branch land/* waits for its author"; exit 0; fi
+          rc=0
+          out=$(tclsh tools/land.tcl -waiting) || rc=$?
+          if [ "$rc" = 0 ]; then echo "no branch land/* waits for its author"; exit 0; fi
           printf '%s\n' "$out"
+          [ "$rc" = 1 ] || { echo "::error::tools/land.tcl -waiting ended with $rc"; exit "$rc"; }
           { echo "### Waits for its author"; printf '%s\n' "$out" | sed 's/^/- /'; } >> "$GITHUB_STEP_SUMMARY"
-          exit 1
+          printf '%s\n' "$out" | sed -e 's/%/%25/g' -e 's/^/::warning title=Waits for its author::/'
 
   check:
     name: Check the branches land/* (${{ matrix.part }})
@@ -267,13 +270,18 @@ jobs:
       # A pass skips a refused tip with no word, so a branch with no test, or
       # one that another land left behind main, stood there while each run
       # was green. This step lists each branch land/* that waits for its
-      # author (tools/land.tcl -waiting) and goes red when there is one, so
-      # a green run means that no branch waits. The author has a comment
-      # with the reason on its issue; tools/land-hold.txt holds a branch
-      # that waits for good.
+      # author (tools/land.tcl -waiting), with a warning for each one. It
+      # stays green: red is for a fault of main or of a land, and a page
+      # that is red for each waiting branch hid two true faults. The author
+      # has a comment with the reason on its issue; tools/land-hold.txt
+      # holds a branch that waits for good. A failure of the tool itself
+      # is still red.
       - name: The branches that wait for their authors
         run: |
-          if out=$(tclsh tools/land.tcl -waiting); then echo "no branch land/* waits for its author"; exit 0; fi
+          rc=0
+          out=$(tclsh tools/land.tcl -waiting) || rc=$?
+          if [ "$rc" = 0 ]; then echo "no branch land/* waits for its author"; exit 0; fi
           printf '%s\n' "$out"
+          [ "$rc" = 1 ] || { echo "::error::tools/land.tcl -waiting ended with $rc"; exit "$rc"; }
           { echo "### Waits for its author"; printf '%s\n' "$out" | sed 's/^/- /'; } >> "$GITHUB_STEP_SUMMARY"
-          exit 1
+          printf '%s\n' "$out" | sed -e 's/%/%25/g' -e 's/^/::warning title=Waits for its author::/'
