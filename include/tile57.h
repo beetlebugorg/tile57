@@ -612,8 +612,9 @@ tile57_status tile57_chart_open_tiles(const char *path, tile57_chart **out, tile
  * compositor that needs a chart which fails gives an error too, and never an
  * empty tile. The host finds the chart with this call. It can close the
  * compositor and open one without that chart. The next call for a tile tries the
- * chart again, but not after its rules failed (TILE57_ERR_RENDER). TILE57_OK for
- * each other chart. */
+ * chart again, but not after its rules failed (TILE57_ERR_RENDER). The answer is
+ * about the last tile, so a good tile for another thread clears the reason. The
+ * error of the call that failed has it too. TILE57_OK for each other chart. */
 tile57_status tile57_chart_tiles_status(const tile57_chart *chart, tile57_error *err);
 
 /* The memory in bytes that all charts from tile57_chart_open_tiles can have together

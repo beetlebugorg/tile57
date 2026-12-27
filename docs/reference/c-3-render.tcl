@@ -131,7 +131,7 @@ command tile57_chart_tiles_status {
     description {
         A call of the compositor that needs a chart which fails gives an error, and never an empty tile. This call finds the chart: ask it of each chart of the library. It gives the error of the last time that the chart had to run its rules or make a tile, with the reason in `err`. It gives `TILE57_OK` when that went well, when it did not happen yet, and for each other kind of chart.
 
-        The next call that needs the chart tries it again, but not after its rules failed. The host can also open a compositor without that chart, and tell the user which one is not there.
+        The next call that needs the chart tries it again, but not after its rules failed. With more threads, a good tile for another thread clears the reason, and the error of the call that failed still has it. The host can also open a compositor without that chart, and tell the user which one is not there.
     }
     status TILE57_ERR_BADARG {CHART is NULL.}
     status TILE57_ERR_IO {The file is not there any more, or it changed since the open.}
@@ -574,7 +574,7 @@ command tile57_chart_query {
     see {tile57_s57_report tile57_compose_query}
     zig {
         function {tile57.Chart.queryPoint}
-        errors tile57.Chart.queryPoint {BadBufferSize ImageTooLarge InvalidView NoSpaceLeft NoTessellator OutOfMemory PortrayalFailed TessellationFailed UseBuildInstead WriteFailed}
+        errors tile57.Chart.queryPoint {AccessDenied BadBufferSize BadDirectory BadGzip BadRange FileNotFound ImageTooLarge InvalidView NoSpaceLeft NoTessellator OutOfMemory PortrayalFailed ReadFailed SourceChanged TessellationFailed TileGen TooLarge UnsupportedCompression UseBuildInstead WriteFailed}
         synopsis {pub fn Chart.queryPoint(self: *Chart, lon: f64, lat: f64, zoom: f64, settings: ?*const render.resolve.Settings, cb: *const render.query.QueryCb) !void}
         description {The S-52 cursor pick. `cb.feature` runs for each feature at the point, with the class, the S-57 attributes as JSON, and the name of the chart. With `settings`, only what a view with them shows.}
         code {
@@ -606,7 +606,7 @@ command tile57_chart_water {
     see {tile57_compose_water tile57_chart_query}
     zig {
         function {tile57.Chart.waterAround}
-        errors tile57.Chart.waterAround {BadBufferSize ImageTooLarge InvalidView NoSpaceLeft NoTessellator OutOfMemory PortrayalFailed TessellationFailed UseBuildInstead WriteFailed}
+        errors tile57.Chart.waterAround {AccessDenied BadBufferSize BadDirectory BadGzip BadRange FileNotFound ImageTooLarge InvalidView NoSpaceLeft NoTessellator OutOfMemory PortrayalFailed ReadFailed SourceChanged TessellationFailed TileGen TooLarge UnsupportedCompression UseBuildInstead WriteFailed}
         synopsis {pub fn Chart.waterAround(self: *Chart, lon: f64, lat: f64, zoom: f64, max_px: f64, bearing: f64, out: []f32) !void}
         description {Fills `out` with the distance that the water goes in each direction.}
         code {
@@ -928,7 +928,7 @@ command tile57_chart_tile_surface {
     see {tile57_chart_surface tile57_chart_labels tile57_render_mlt_tile}
     zig {
         function {tile57.Chart.renderSurfaceTile}
-        errors tile57.Chart.renderSurfaceTile {BadBufferSize ImageTooLarge InvalidView NoSpaceLeft NoTessellator OutOfMemory PortrayalFailed TessellationFailed Unsupported UseBuildInstead WriteFailed}
+        errors tile57.Chart.renderSurfaceTile {AccessDenied BadBufferSize BadDirectory BadGzip BadRange BadTile FileNotFound ImageTooLarge InvalidView NoSpaceLeft NoTessellator OutOfMemory PortrayalFailed ReadFailed SourceChanged TessellationFailed TileGen TooLarge Unsupported UnsupportedCompression UseBuildInstead WriteFailed}
         synopsis {pub fn Chart.renderSurfaceTile(self: *Chart, z: u8, x: u32, y: u32, palette: render.resolve.PaletteId, settings: *const render.resolve.Settings, cb: *const render.vector.CSurface) !void}
         description {The call drives the callbacks of CB for one tile of the chart, for a host that keeps the geometry of each tile in a cache.}
         code {
@@ -978,7 +978,7 @@ command tile57_chart_labels {
     see {tile57_chart_tile_surface tile57_compose_labels}
     zig {
         function {tile57.Chart.renderSurfaceLabels}
-        errors tile57.Chart.renderSurfaceLabels {BadBufferSize ImageTooLarge InvalidView NoSpaceLeft NoTessellator OutOfMemory PortrayalFailed TessellationFailed Unsupported UseBuildInstead WriteFailed}
+        errors tile57.Chart.renderSurfaceLabels {AccessDenied BadBufferSize BadDirectory BadGzip BadRange BadTile FileNotFound ImageTooLarge InvalidView NoSpaceLeft NoTessellator OutOfMemory PortrayalFailed ReadFailed SourceChanged TessellationFailed TileGen TooLarge Unsupported UnsupportedCompression UseBuildInstead WriteFailed}
         synopsis {pub fn Chart.renderSurfaceLabels(self: *Chart, lon: f64, lat: f64, zoom: f64, rotation_rad: f64, w: u32, h: u32, palette: render.resolve.PaletteId, settings: *const render.resolve.Settings, cb: *const render.vector.CSurface) !void}
         description {The call gives only the labels that stay after a declutter over the whole view, through the text callbacks of CB.}
         code {
