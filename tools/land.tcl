@@ -39,7 +39,9 @@
 # tools/land-hold.txt on main never lands: the first word of each line is
 # the full hash of a tip. -once makes one round of -watch. -publish lands
 # no branch that changes `.github/` or tools/land.tcl (lockGlobs): such a
-# change moves the power of the lander, and lands only by hand.
+# change moves the power of the lander, and lands only by hand. A merge
+# of the branch lists the commits that it merges, or the branch does not
+# land (land::unlisted).
 #
 # The checks of a branch take the longest in three places: the build, the
 # tests, and the symbology app. Each is the compile of one large program
@@ -704,6 +706,36 @@ proc land::unsignedWords {list} {
     return "a commit has no valid signature: [join [lmap u $list {string cat [string range [lindex $u 0] 0 9] " (" [lindex $u 1] ")"}] {, }]. Its author signs it (./sign setup NAME FOLDER in agent-identity, then git commit --amend or git rebase --exec), and pushes the branch again"
 }
 
+# The merges of base..commit whose text does not list the commits that
+# they merge (tile57#154), as {SHA tile57#154BER}, tile57#154BER the commits that it does
+# not name. The list has a line `- SHA TITLE (AUTHOR)` for each commit of
+# the merged side that is no merge, the oldest first, as
+#   git log --reverse --no-merges --format="- %h %s (%an)" FIRST..SECOND
+# gives it; with more than 50 such commits the first 50 are enough. The
+# merges that main has stay as they are.
+proc land::unlisted {base commit} {
+    set out {}
+    foreach m [split [git rev-list --merges $base..$commit] \n] {
+        if {$m eq ""} continue
+        set parents [lrange [git rev-list --parents -n 1 $m] 1 end]
+        set named [lmap {- h} [regexp -all -inline -line {^- ([0-9a-f]{7,40}) } [git log -1 --format=%B $m]] {set h}]
+        set missing 0
+        foreach p [lrange $parents 1 end] {
+            foreach c [lrange [split [git rev-list --reverse --no-merges [lindex $parents 0]..$p] \n] 0 49] {
+                if {$c eq ""} continue
+                set found 0
+                foreach h $named {if {[string equal -length [string length $h] $h $c]} {set found 1; break}}
+                if {!$found} {incr missing}
+            }
+        }
+        if {$missing} {lappend out [list $m $missing]}
+    }
+    return $out
+}
+proc land::unlistedWords {list} {
+    return "a merge does not list the commits that it merges: [join [lmap u $list {string cat [string range [lindex $u 0] 0 9] " (" [lindex $u 1] " not named)"}] {, }]. Below its title goes one line for each, the oldest first, as `git log --reverse --no-merges --format=\"- %h %s (%an)\" FIRST..SECOND` gives them, the first 50 when there are more. Its author writes them (git commit --amend for a merge at the tip, or the merge again), signs it, and pushes the branch again"
+}
+
 # Gives the tip of the one branch, so main fast-forwards to it. The lander
 # makes no commit, and has no key: each commit stays as its author signed
 # it. The branch must sit on the newest main, and its tip must be the tree
@@ -1083,6 +1115,8 @@ proc land::waitPrune {dir} {
 proc land::issues {base head} {
     set out [dict create]
     set text [git log --format=%B $base..$head]
+    # The list of a merge names the titles of other commits.
+    regsub -all -line {^- [0-9a-f]{7,40} .*$} $text "" text
     foreach {- verb n} [regexp -all -inline -nocase {\m(close[sd]?|fix(?:e[sd])?|resolve[sd]?|refs?|part of)\s+#(\d+)\M} $text] {
         set closes [regexp -nocase {^(close|fix|resolve)} $verb]
         if {![dict exists $out $n] || $closes} {dict set out $n $closes}
@@ -1583,6 +1617,20 @@ proc land::publish {dir} {
                 dropReq $state $name
                 continue
             }
+            set odd [concat {*}[lmap it $items {unlisted $base [dict get $it commit]}]]
+            if {[llength $odd]} {
+                catch {git worktree remove --force $wt}
+                set why [unlistedWords $odd]
+                foreach it $items {
+                    set c [dict get $it commit]
+                    if {![llength [unlisted $base $c]]} continue
+                    tell $state [issues $base $c] "The land of `[dict get $it branch]` ([string range $c 0 9]) failed: $why." 0
+                    failedAt $state $c $why
+                }
+                puts "land: $name: $why"
+                dropReq $state $name
+                continue
+            }
             # The lock, right before the push: this code comes from main, so a
             # branch cannot take it out.
             set lock [locked $base [exec git -C $wt rev-parse HEAD]]
@@ -1734,6 +1782,8 @@ proc land::one {refs o} {
         }
         if {[catch {concat {*}[lmap it $items {unsigned $base [dict get $it commit]}]} odd]} {puts "land: $odd: run again"; continue}
         if {[llength $odd]} {set result unsigned; break}
+        set odd [concat {*}[lmap it $items {unlisted $base [dict get $it commit]}]]
+        if {[llength $odd]} {set result unlisted; break}
         set sha [exec git -C $wt rev-parse HEAD]
         if {[fake] ne ""} {
             puts "land: fake: no push"
@@ -1801,6 +1851,8 @@ proc land::one {refs o} {
                 set why "main moved in each of $tries runs"
             } elseif {$result eq "unsigned"} {
                 set why [unsignedWords $odd]
+            } elseif {$result eq "unlisted"} {
+                set why [unlistedWords $odd]
             }
             set text "The land of `$ref` ($short) failed: $why. The branch stays. Fix it and push it again."
             if {[llength $rows]} {append text "\n\n[table $rows]"}
