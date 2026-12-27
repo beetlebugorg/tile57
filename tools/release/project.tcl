@@ -11,10 +11,8 @@ set alsoSigned {}
 # The whole names of the files of a release, as patterns. The key of the owner
 # signs the releases of more than one project, so the names in SHA256SUMS must
 # say the project and the version. The processor stands right behind the
-# version, so a file of `0.5.0-rc1` is no file of `0.5.0`. dpkg sorts
-# `0.5.0~rc1` before `0.5.0`.
+# version, so a file of `0.5.0-rc1` is no file of `0.5.0`.
 proc releaseNames {version} {
-    set deb [string map {- ~ . {\.} + {\+}} $version]
     set version [string map {. {\.} + {\+}} $version]
-    list "^tile57-$version-(x86_64|aarch64)-(macos|linux-gnu|windows-gnu)\\.(tar\\.gz|zip)\$" "^tile57_${deb}_(amd64|arm64)\\.deb\$"
+    list "^tile57-$version-(x86_64|aarch64)-(macos|linux-gnu|windows-gnu)\\.(tar\\.gz|zip)\$" "^tile57_${version}_(amd64|arm64)\\.deb\$"
 }

@@ -145,7 +145,7 @@ FAKE
     # The key signs more than one project. A draft with the files of another
     # project or another version gets no signature.
     for n in ztk-1.0.0-x.tar.gz tile57-0.9.0-x86_64-linux-gnu.tar.gz tile57-1.0.0 \
-        tile57-1.0.0-rc1-x86_64-linux-gnu.tar.gz tile57_1.0.0~rc1_amd64.deb tile57-1x0.0-x86_64-linux-gnu.tar.gz \
+        tile57-1.0.0-rc1-x86_64-linux-gnu.tar.gz tile57_1.0.0-rc1_amd64.deb tile57-1x0.0-x86_64-linux-gnu.tar.gz \
         tile57-1.0.0-x86_64-linux-gnu.tar.gz.exe x-tile57-1.0.0-x86_64-linux-gnu.tar.gz; do
         rm -rf "$tmp/fake"; mkdir "$tmp/fake"; echo a > "$tmp/fake/$n"; (cd "$tmp/fake" && sums > ../sums.txt && mv ../sums.txt SHA256SUMS)
         sign true --dry --key-cmd "echo $secret" && bad "the file $n is signed" || { grep -q "which is no file of tile57 1.0.0" "$tmp/sign.out" && ok "the file $n gets no signature"; } || bad "the file $n: $(tail -2 "$tmp/sign.out")"
@@ -159,7 +159,7 @@ FAKE
         for target in $targets; do
             case $target in *windows*) echo "tile57-$v-$target.zip" ;; *) echo "tile57-$v-$target.tar.gz" ;; esac
         done
-        for arch in amd64 arm64; do echo "tile57_$(echo "$v" | tr - '~')_$arch.deb"; done
+        for arch in amd64 arm64; do echo "tile57_${v}_$arch.deb"; done
     done > "$tmp/names"
     cat > "$tmp/fits.tcl" <<'T'
 source tools/release/project.tcl
@@ -171,6 +171,7 @@ foreach v {1.0.0 1.0.0-rc1 1.0.1} {
 }
 T
     fits=$(tclsh "$tmp/fits.tcl" "$tmp/names")
+    grep -q 'tile57_${version}_${deb_arch}.deb"$' scripts/package-release.sh && ok "the deb has the version of the tag in its name" || bad "the name of the deb in package-release.sh"
     [ "$fits" = "1.0.0=8 1.0.0-rc1=8 1.0.1=0 " ] && ok "each file fits its own version only" || bad "each file fits its own version only: $fits"
 
     # tools/release/publish.tcl, the job after the approval, on a draft
