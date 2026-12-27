@@ -125,6 +125,7 @@ pub fn run(io: std.Io, a: std.mem.Allocator, args: []const [:0]const u8, output:
     else
         .day;
     const out = out_path orelse return usageErr("-o <out.png> is required");
+    if (view) |v| engine.tile.checkPicture(v.lon, v.lat, v.zoom, size_w, size_h) catch |e| return usageErr(common.errorText(e));
 
     // Baked tiles are the only multi-cell path: an ENC_ROOT is baked first, then
     // rendered — either one chart's .pmtiles (tile replay) or, for a whole baked
