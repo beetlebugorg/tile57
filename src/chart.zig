@@ -346,7 +346,7 @@ const SourceProvider = struct {
 /// tiles. Each named cell has one active edition. The caller may close
 /// the charts once the frame is ready. Rebuild for new data or settings.
 pub fn retainSources(allocator: std.mem.Allocator, charts: []const *Chart, lon: f64, lat: f64, zoom: f64, w: u32, h: u32, palette: render.resolve.PaletteId, settings: *const render.resolve.Settings) !damage.Frame {
-    try tile.checkView(lon, lat, zoom, w, h);
+    try tile.checkPicture(lon, lat, zoom, w, h);
     if (charts.len == 0) return error.InvalidView;
     if (charts.len == 1) {
         if (!charts[0].isSourceView()) return error.Unsupported;
@@ -2001,7 +2001,7 @@ pub fn renderComposeView(src: *compose_mod.ComposeSource, lon: f64, lat: f64, zo
 /// source, camera, settings or palette. paintRect repairs an unchanged
 /// view, for example where an overlay has moved.
 pub fn retainComposeView(src: *compose_mod.ComposeSource, allocator: std.mem.Allocator, lon: f64, lat: f64, zoom: f64, w: u32, h: u32, palette: render.resolve.PaletteId, settings: *const render.resolve.Settings) !damage.Frame {
-    try tile.checkView(lon, lat, zoom, w, h);
+    try tile.checkPicture(lon, lat, zoom, w, h);
     var frame = try damage.Frame.init(allocator, w, h, .{ .r = 0, .g = 0, .b = 0 });
     errdefer frame.deinit();
     const empty = try renderComposeViewInto(src, lon, lat, zoom, w, h, palette, settings, .ppm, null, &frame);
@@ -2011,7 +2011,7 @@ pub fn retainComposeView(src: *compose_mod.ComposeSource, allocator: std.mem.All
 }
 
 fn renderComposeViewInto(src: *compose_mod.ComposeSource, lon: f64, lat: f64, zoom: f64, w: u32, h: u32, palette: render.resolve.PaletteId, settings: *const render.resolve.Settings, output: render.pixel.Output, cb_table: ?*const render.cb_canvas.CCanvas, keep: ?*damage.Frame) ![]u8 {
-    try tile.checkView(lon, lat, zoom, w, h);
+    try tile.checkPicture(lon, lat, zoom, w, h);
     const memory = heap.Watch.start();
     var arena = std.heap.ArenaAllocator.init(gpa);
     defer arena.deinit();
@@ -2069,7 +2069,7 @@ fn renderComposeViewInto(src: *compose_mod.ComposeSource, lon: f64, lat: f64, zo
 /// re-resolves the memoized candidates against the new view. Changing the palette
 /// or any mariner setting retires the memo.
 pub fn renderComposeLabels(src: *compose_mod.ComposeSource, lon: f64, lat: f64, zoom: f64, rotation_rad: f64, w: u32, h: u32, palette: render.resolve.PaletteId, settings: *const render.resolve.Settings, cb: *const render.vector.CSurface) !void {
-    try tile.checkView(lon, lat, zoom, w, h);
+    try tile.checkPicture(lon, lat, zoom, w, h);
     if (!std.math.isFinite(rotation_rad)) return error.InvalidView;
     const memory = heap.Watch.start();
     var arena = std.heap.ArenaAllocator.init(gpa);
@@ -2170,7 +2170,7 @@ fn tileCandidates(cache: *render.labelcache.Cache, vs: *render.vector.VectorSurf
 /// renderComposeView's GPU-vector twin: the SAME composed view emitted as a
 /// WORLD-SPACE tagged stream to the C surface callback (see render/vector.zig).
 pub fn renderComposeSurfaceView(src: *compose_mod.ComposeSource, lon: f64, lat: f64, zoom: f64, rotation_rad: f64, w: u32, h: u32, palette: render.resolve.PaletteId, settings: *const render.resolve.Settings, cb: *const render.vector.CSurface) !void {
-    try tile.checkView(lon, lat, zoom, w, h);
+    try tile.checkPicture(lon, lat, zoom, w, h);
     if (!std.math.isFinite(rotation_rad)) return error.InvalidView;
     const memory = heap.Watch.start();
     var arena = std.heap.ArenaAllocator.init(gpa);
@@ -2227,7 +2227,7 @@ pub fn composeSignTile(src: *compose_mod.ComposeSource, lon: f64, lat: f64, zoom
 /// tile source so a host draws a chart LIBRARY without owning a scene. Result
 /// owns its arena (GpuScene.deinit).
 pub fn renderComposeGpuScene(src: *compose_mod.ComposeSource, lon: f64, lat: f64, zoom: f64, w: u32, h: u32, palette: render.resolve.PaletteId, settings: *const render.resolve.Settings, pixel_ratio: f64) !*GpuScene {
-    try tile.checkView(lon, lat, zoom, w, h);
+    try tile.checkPicture(lon, lat, zoom, w, h);
     if (!std.math.isFinite(pixel_ratio) or pixel_ratio <= 0 or pixel_ratio > 16) return error.InvalidView;
     // A failure here (the error set is allocation) is almost always the
     // process squeezed by its own caches (a memory-limited device under
@@ -3800,7 +3800,7 @@ pub const Chart = struct {
     /// source, camera, settings or palette. paintRect repairs an unchanged
     /// view, for example where an overlay has moved.
     pub fn retainView(self: *Chart, allocator: std.mem.Allocator, lon: f64, lat: f64, zoom: f64, w: u32, h: u32, palette: render.resolve.PaletteId, settings: *const render.resolve.Settings) !damage.Frame {
-        try tile.checkView(lon, lat, zoom, w, h);
+        try tile.checkPicture(lon, lat, zoom, w, h);
         var frame = try damage.Frame.init(allocator, w, h, .{ .r = 0, .g = 0, .b = 0 });
         errdefer frame.deinit();
         const empty = try renderViewInto(self, lon, lat, zoom, w, h, palette, settings, .ppm, null, &frame);
@@ -3810,7 +3810,7 @@ pub const Chart = struct {
     }
 
     fn renderViewInto(self: *Chart, lon: f64, lat: f64, zoom: f64, w: u32, h: u32, palette: render.resolve.PaletteId, settings: *const render.resolve.Settings, output: render.pixel.Output, cb_table: ?*const render.cb_canvas.CCanvas, keep: ?*damage.Frame) ![]u8 {
-        try tile.checkView(lon, lat, zoom, w, h);
+        try tile.checkPicture(lon, lat, zoom, w, h);
         const memory = heap.Watch.start();
         try self.prepareView(settings);
         var arena = std.heap.ArenaAllocator.init(gpa);
@@ -3877,7 +3877,7 @@ pub const Chart = struct {
     /// (see render/vector.zig). Live for both a baked bundle (.reader tile
     /// replay) and a live cell (.cell portrayal). No bytes are produced.
     pub fn renderSurfaceView(self: *Chart, lon: f64, lat: f64, zoom: f64, rotation_rad: f64, w: u32, h: u32, palette: render.resolve.PaletteId, settings: *const render.resolve.Settings, cb: *const render.vector.CSurface) !void {
-        try tile.checkView(lon, lat, zoom, w, h);
+        try tile.checkPicture(lon, lat, zoom, w, h);
         if (!std.math.isFinite(rotation_rad)) return error.InvalidView;
         const memory = heap.Watch.start();
         try self.prepareView(settings);
@@ -3955,7 +3955,7 @@ pub const Chart = struct {
     /// world coordinates and the host applies the view rotation, so a course-up
     /// view that turns continuously never rebuilds.
     pub fn renderGpuScene(self: *Chart, lon: f64, lat: f64, zoom: f64, w: u32, h: u32, palette: render.resolve.PaletteId, settings: *const render.resolve.Settings, pixel_ratio: f64) !*GpuScene {
-        try tile.checkView(lon, lat, zoom, w, h);
+        try tile.checkPicture(lon, lat, zoom, w, h);
         if (!std.math.isFinite(pixel_ratio) or pixel_ratio <= 0 or pixel_ratio > 16) return error.InvalidView;
         try self.prepareView(settings);
         geomInvalidate(settings);
@@ -4078,7 +4078,7 @@ pub const Chart = struct {
     /// bundle (.reader) and a live cell (.cell); .cells is unsupported (bake, then
     /// compose).
     pub fn renderSurfaceLabels(self: *Chart, lon: f64, lat: f64, zoom: f64, rotation_rad: f64, w: u32, h: u32, palette: render.resolve.PaletteId, settings: *const render.resolve.Settings, cb: *const render.vector.CSurface) !void {
-        try tile.checkView(lon, lat, zoom, w, h);
+        try tile.checkPicture(lon, lat, zoom, w, h);
         if (!std.math.isFinite(rotation_rad)) return error.InvalidView;
         const memory = heap.Watch.start();
         try self.prepareView(settings);
@@ -4553,7 +4553,7 @@ pub const Chart = struct {
     /// ANSI-256 color. Returns UTF-8 bytes, one '\n'-terminated row per grid
     /// row (gpa-owned; free with freeBytes). Same backends as renderView.
     pub fn renderAscii(self: *Chart, lon: f64, lat: f64, zoom: f64, cols: u32, rows: u32, palette: render.resolve.PaletteId, settings: *const render.resolve.Settings, ansi: bool) ![]u8 {
-        try tile.checkView(lon, lat, zoom, cols, rows);
+        try tile.checkPicture(lon, lat, zoom, cols, rows);
         const memory = heap.Watch.start();
         try self.prepareView(settings);
         var arena = std.heap.ArenaAllocator.init(gpa);
@@ -6303,6 +6303,17 @@ test "a view or query with bad coordinates gives InvalidView" {
         try std.testing.expectError(error.InvalidView, c.queryPoint(v[0], v[1], v[2], null, &cb));
         try std.testing.expectError(error.InvalidView, c.renderView(v[0], v[1], v[2], 64, 64, .day, &.{}, .png, null));
     }
+    // A picture has a deepest zoom, each kind of it, and a query has none.
+    const deep = tile.MAX_PICTURE_ZOOM;
+    const s: render.resolve.Settings = .{};
+    gpa.free(try c.renderView(0, 0, deep, 64, 64, .day, &s, .png, null));
+    for ([_]f64{ deep + 0.01, 40, 99, 1e9 }) |z| {
+        try std.testing.expectError(error.InvalidView, c.renderView(0, 0, z, 64, 64, .day, &s, .png, null));
+        try std.testing.expectError(error.InvalidView, c.renderAscii(0, 0, z, 64, 64, .day, &s, false));
+        try c.queryPoint(0, 0, z, null, &cb);
+    }
+    // The text of the error names the same limit.
+    try std.testing.expect(std.mem.indexOf(u8, errors.describe(error.InvalidView), std.fmt.comptimePrint("picture at most {d},", .{deep})) != null);
     try std.testing.expectError(error.InvalidView, c.renderView(0, 0, 0, 0, 64, .day, &.{}, .png, null));
     try std.testing.expectError(error.InvalidView, c.renderView(0, 0, 0, 64, 1 << 20, .day, &.{}, .png, null));
     // Edge coordinates are good: lon 180, the poles, and a huge zoom clamp.

@@ -1389,6 +1389,7 @@ pub fn build(b: *std.Build) void {
     // as a module, and a module import leaves another module's test blocks out.
     // It needs libc for portray's embedded Lua.
     addPkgTest(b, test_step, "src/chart.zig", target, optimize, &.{
+        .{ .name = "errors", .module = errors_mod },
         .{ .name = "s57", .module = s57_mod },
         .{ .name = "s101", .module = s101_mod },
         .{ .name = "tiles", .module = tiles_mod },
