@@ -165,6 +165,8 @@ command tile57_set_tiles_memory {
     description {
         The memory holds what the rules made for each chart, about 14 MB for a chart, and the tiles. Above BYTES, the charts that were not used for the longest time let it go. Their rules run again when a call needs them. Their tiles go last, because they are small.
 
+        One view needs up to ten charts. With less memory than they take, their rules run again for each view, and it gets slow. On 139 charts of Maryland, the first view of Annapolis takes 1.0 s with 256 MB, 2.0 s with 128 MB, and 3.9 s with 64 MB (27 December 2026, Linux, 4 threads).
+
         A chart in use stays, so a call can take more for a moment. Not in BYTES is what the open read, about 0.3 MB for each open chart.
 
         The start value is 768 MB, and 256 MB on a system with 32 bits. A program can call it at any time. `tile57_trim_caches` lets all go at once.

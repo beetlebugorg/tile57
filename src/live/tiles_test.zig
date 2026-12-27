@@ -197,6 +197,47 @@ test "a tap or the water can be the first to ask for a chart" {
     try t.expect(std.mem.min(f32, &free) < 100);
 }
 
+test "a chart from its files has no tile outside of the grid" {
+    var l: Library = undefined;
+    try l.init();
+    defer l.deinit();
+    const r = l.charts[0][0].pmtilesReader().?;
+    for ([_][3]u32{ .{ 10, std.math.maxInt(u32), 0 }, .{ 10, 0, std.math.maxInt(u32) }, .{ 0, 1, 0 }, .{ 255, 0, 0 } }) |a| {
+        try t.expect((try r.getTile(t.allocator, @intCast(a[0]), a[1], a[2])) == null);
+        try t.expect(!try r.hasTile(@intCast(a[0]), a[1], a[2]));
+    }
+    try t.expectEqual(@as(usize, 0), l.charts[0][0].tiles.?.runs);
+}
+
+test "with memory for one chart the old one goes and the new one stays" {
+    var l: Library = undefined;
+    try l.init();
+    defer l.deinit();
+    defer tile57.setTilesMemory(768 << 20);
+    const old, const new = l.charts[0];
+    const at = tile57.tile.tileAt(middle[0], middle[1], 12);
+    const get = struct {
+        fn get(c: *Chart, x: u32, y: u32) !void {
+            t.allocator.free((try c.pmtilesReader().?.getTile(t.allocator, 12, x, y)) orelse return);
+        }
+    }.get;
+    var sizes: [2]usize = undefined;
+    for ([_]*Chart{ new, old }, &sizes) |c, *size| {
+        tile57.trimCaches();
+        try get(c, at.x, at.y);
+        try get(c, at.x + 2, at.y); // used once more after its rules ran
+        size.* = tile57.tilesMemory();
+    }
+    // Room for each of the two with some tiles, and not for both.
+    tile57.setTilesMemory(@max(sizes[0], sizes[1]) + @min(sizes[0], sizes[1]) / 2);
+    try get(new, at.x, at.y + 2);
+    try get(new, at.x + 1, at.y);
+    try get(new, at.x, at.y + 1);
+    try t.expectEqual(@as(usize, 2), new.tiles.?.runs);
+    try get(old, at.x + 1, at.y);
+    try t.expectEqual(@as(usize, 2), old.tiles.?.runs);
+}
+
 fn ask(c: *Compose, out: *?anyerror) void {
     const at = tile57.tile.tileAt(middle[0], middle[1], 14);
     const got = c.tile(std.heap.smp_allocator, 14, at.x, at.y) catch |e| {

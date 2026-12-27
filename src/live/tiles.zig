@@ -247,6 +247,8 @@ pub const Tiles = struct {
         t.size += size;
         shelf.size += size;
         t.users += 1;
+        shelf.clock += 1;
+        t.used = shelf.clock;
         return &t.ready.?;
     }
 
@@ -319,7 +321,8 @@ pub const Tiles = struct {
 
     /// With no `a` the bytes are empty.
     fn known(t: *Tiles, a: ?Allocator, z: u8, x: u32, y: u32) !union(enum) { new, none, bytes: []u8 } {
-        if (z > t.max_zoom) return .none;
+        // An address outside of the grid is a place with no tile.
+        if (z > t.max_zoom or x >> @intCast(z) != 0 or y >> @intCast(z) != 0) return .none;
         shelf.lock.lock();
         defer shelf.lock.unlock();
         const slot = t.made.get(bake.tileKey(z, x, y)) orelse return .new;
