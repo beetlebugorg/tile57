@@ -40,6 +40,10 @@ pub fn viewTilePx(zoom: f64) f64 {
 pub const MAX_ABS_LON = 36000.0;
 /// The largest width or height of a view, in px.
 pub const MAX_VIEW_PX: u32 = 16384;
+/// The deepest zoom of a picture. The symbols of a line are placed along the whole
+/// line in its tile, so a deeper picture takes twice the time for each zoom, and
+/// at zoom 99 it had no end. A query has no such limit.
+pub const MAX_PICTURE_ZOOM = 24;
 
 /// Checks the centre, zoom and size of a view or a query point. NaN or
 /// infinity in lon, lat or zoom, an |lon| above MAX_ABS_LON, or a size of 0 or
@@ -50,6 +54,12 @@ pub fn checkView(lon: f64, lat: f64, zoom: f64, w: u32, h: u32) error{InvalidVie
     if (!std.math.isFinite(lon) or !std.math.isFinite(lat) or !std.math.isFinite(zoom)) return error.InvalidView;
     if (@abs(lon) > MAX_ABS_LON) return error.InvalidView;
     if (w == 0 or h == 0 or w > MAX_VIEW_PX or h > MAX_VIEW_PX) return error.InvalidView;
+}
+
+/// checkView for a picture, which also has a deepest zoom.
+pub fn checkPicture(lon: f64, lat: f64, zoom: f64, w: u32, h: u32) error{InvalidView}!void {
+    try checkView(lon, lat, zoom, w, h);
+    if (zoom > MAX_PICTURE_ZOOM) return error.InvalidView;
 }
 
 /// The tile of zoom `z` that holds (lon, lat), and the longitude wrapped into

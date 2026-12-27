@@ -124,7 +124,7 @@ command {$chart png} {
     }
     option -zoom {
         synopsis {-zoom ZOOM}
-        summary {The zoom, with tiles of 256 px. It can have a fraction. A map with tiles of 512 px gives its own zoom plus 1.}
+        summary {The zoom, with tiles of 256 px. It can have a fraction, and it is at most 24. A map with tiles of 512 px gives its own zoom plus 1.}
     }
     option -size {
         synopsis {-size {WIDTH HEIGHT}}

@@ -151,7 +151,7 @@ pub fn describe(e: anyerror) []const u8 {
         error.InvalidParams => "a parameter is out of range",
         error.PatternTooLarge => "the pattern cell is larger than its cap",
         error.DuplicateSource => "two source charts have the same cell name",
-        error.InvalidView => "lon, lat and zoom must be finite, |lon| at most 36000, and width/height 1..16384",
+        error.InvalidView => "lon, lat and zoom must be finite, |lon| at most 36000, the zoom of a picture at most 24, and width/height 1..16384",
         // Zip archive failures.
         error.BadLocalHeader => "zip entry has no valid local header",
         error.ChecksumMismatch => "zip entry fails its CRC32 check",
