@@ -466,6 +466,21 @@ pub const Reader = struct {
     /// the arena. Held only across directory decode — the bytes it yields point into
     /// the read-only mmap, and the tile's gunzip runs unlocked.
     dir_mu: Lock = .{},
+    /// For an archive that has its metadata only: it makes a tile when one is asked for.
+    maker: ?Maker = null,
+
+    /// More than one thread can ask at a time. What a function returns is in `a`.
+    pub const Maker = struct {
+        /// SourceChanged: the files are not those of the open. ReadFailed: they do not read.
+        pub const Error = error{ OutOfMemory, FileNotFound, AccessDenied, ReadFailed, SourceChanged, PortrayalFailed, TileGen };
+
+        ctx: *anyopaque,
+        /// The tile before its compression, or null for a place with none.
+        tile: *const fn (ctx: *anyopaque, a: Allocator, z: u8, x: u32, y: u32) Error!?[]u8,
+        has: *const fn (ctx: *anyopaque, z: u8, x: u32, y: u32) Error!bool,
+        /// The block of the areas with a sign, as `block` gives it.
+        signs: *const fn (ctx: *anyopaque, a: Allocator) Error![]u8,
+    };
 
     /// Opens an archive. The header and each of its section ranges are
     /// checked against the file size.
@@ -547,6 +562,7 @@ pub const Reader = struct {
     /// its section, or a leaf chain deeper than 4, gives an error.
     pub fn getCompressed(r: *Reader, z: u8, x: u32, y: u32) !?[]const u8 {
         if (z > MAX_ZOOM) return null;
+        if (r.maker != null) return error.TileGen; // nothing is stored: hasTile and getTile
         const tid = zxyToTileId(z, x, y);
         r.dir_mu.lock();
         defer r.dir_mu.unlock();
@@ -576,8 +592,22 @@ pub const Reader = struct {
         return error.BadDirectory;
     }
 
+    pub fn hasTile(r: *Reader, z: u8, x: u32, y: u32) !bool {
+        if (r.maker) |m| return m.has(m.ctx, z, x, y);
+        return (try r.getCompressed(z, x, y)) != null;
+    }
+
+    /// The gzipped tile, in `a`.
+    pub fn getGzipped(r: *Reader, a: Allocator, z: u8, x: u32, y: u32) !?[]u8 {
+        const m = r.maker orelse return if (try r.getCompressed(z, x, y)) |b| try a.dupe(u8, b) else null;
+        const raw = (try m.tile(m.ctx, a, z, x, y)) orelse return null;
+        defer a.free(raw);
+        return try StreamWriter.gzipTile(a, raw);
+    }
+
     /// Return the decompressed tile bytes (gunzipped MVT). Caller owns it.
     pub fn getTile(r: *Reader, gpa: Allocator, z: u8, x: u32, y: u32) !?[]u8 {
+        if (r.maker) |m| return m.tile(m.ctx, gpa, z, x, y);
         const comp = (try r.getCompressed(z, x, y)) orelse return null;
         return switch (r.header.tile_compression) {
             .none => try gpa.dupe(u8, comp),

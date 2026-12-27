@@ -19,6 +19,25 @@ The engine needs no start. Its first open or bake fills the read-only tables of 
 
 Check the version and the GPU layout of the library against the header of the build of your app: `tile57_version`, and `tile57_abi_gpu_layout` if the app uses the GPU scenes.
 
+## Open the charts of the user with no bake
+
+An app can show the charts of a folder at once. Open each chart file with `tile57_chart_open_tiles`, and give the charts to `tile57_compose_open`:
+
+```c
+tile57_set_tiles_memory((size_t)512 << 20);
+for (size_t i = 0; i < n; i++)
+    if (tile57_chart_open_tiles(paths[i], &charts[count], &err) == TILE57_OK) count++;
+    else report_chart(paths[i], err.message);
+tile57_compose_open(charts, count, partition_path, &c, &err);
+```
+
+- Threads can open charts at the same time.
+- The first tile of a chart waits for its rules, so ask for tiles on worker threads.
+- When a call of the compositor fails, `tile57_chart_tiles_status` tells which chart failed and why.
+- When a chart file changes, close its handle and open it again.
+
+The next section makes archives of the charts. They open faster and need less memory. A library can have both kinds.
+
 ## Bake the charts of the user
 
 Keep the source charts and the baked archives in folders of the app. When the user adds charts, or a download of an update completes, bake them on a worker thread:

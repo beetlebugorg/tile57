@@ -2,6 +2,8 @@
 
 The rule of tile57 is "bake, then compose". A bake turns each source chart into an archive one time. The compositor joins the archives into one chart for each request. This page explains the two steps and the file between them: the ownership partition.
 
+A library can also open a chart straight from its file, with `tile57_chart_open_tiles`. Then the compositor asks for a tile, and tile57 makes it at that moment with the code of the bake, so it is the same tile. Nothing goes to the disk. The first tile of such a chart waits for the rules, and the archive is faster for a library that opens each day or goes to a small device.
+
 ## The bake
 
 A bake reads one chart, runs the portrayal, and writes the tiles of the chart to a PMTiles archive. Each bake thread does one chart, at the band of its compilation scale ([Scales and zoom levels](scales.md)).

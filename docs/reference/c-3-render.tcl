@@ -52,7 +52,7 @@ command tile57_chart_open_source {
     description {
         PATH names the base file. The call reads the updates in the same folder and keeps no file open. Open the chart again to see a new update.
 
-        Each view runs the S-101 rules with its own settings and draws from the geometry of the chart. A change of a setting that the rules read runs them again. `tile57_chart_png`, the other views, and `tile57_chart_query` work as for an archive. The chart has no stored tiles, and a compositor takes archives only.
+        Each view runs the S-101 rules with its own settings and draws from the geometry of the chart. A change of a setting that the rules read runs them again. `tile57_chart_png`, the other views, and `tile57_chart_query` work as for an archive. The chart has no tiles, so a compositor does not take it: `tile57_chart_open_tiles` opens a chart file for that.
 
         A cancelled chart, or one with an update that cannot be used, is an error: the picture would not be the current chart. `tile57_enc_report` names the update.
     }
@@ -69,13 +69,118 @@ command tile57_chart_open_source {
     see {tile57_chart_open_cached_source tile57_chart_frame tile57_enc_report tile57_chart_close}
     zig {
         function {tile57.Chart.openSource}
-        errors tile57.Chart.openSource {AccessDenied AntivirusInterference AttrTooDeep BadAsciiDigit BadAsciiInt BadFeatureRecord BadLeader BadPathName BadRecordLength Canceled ChartCancelled ConnectionResetByPeer DeviceBusy EndOfRecords FieldOutOfBounds FileBusy FileLocksUnsupported FileNotFound FileTooBig IncompleteUpdates InputOutput IsDir LockViolation MissingField MissingFieldTerminator ModifyMissingFeature ModifyMissingSpatial NameTooLong NetworkNotFound NoDevice NoFeatures NoSpaceLeft NotADDR NotDir NotOpenForReading NotS101 OutOfMemory PathAlreadyExists PermissionDenied PipeBusy PortrayalFailed ProcessFdQuotaExceeded ReadFailed ReadOnlyFileSystem ShortLeader SocketUnconnected StreamTooLong SymLinkLoop SystemFdQuotaExceeded SystemResources TooManyAttributes Unexpected UnknownRUIN UpdateAsBase WouldBlock}
+        errors tile57.Chart.openSource {AccessDenied AntivirusInterference AttrTooDeep BadAsciiDigit BadAsciiInt BadFeatureRecord BadLeader BadPathName BadRecordLength Canceled ChartCancelled ConnectionResetByPeer DeviceBusy EndOfRecords FieldOutOfBounds FileBusy FileLocksUnsupported FileNotFound FileTooBig IncompleteUpdates InputOutput IsDir LockViolation MissingField MissingFieldTerminator ModifyMissingFeature ModifyMissingSpatial NameTooLong NetworkNotFound NoDevice NoFeatures NoSpaceLeft NotADDR NotDir NotOpenForReading NotS101 OutOfMemory Overflow PathAlreadyExists PermissionDenied PipeBusy PortrayalFailed ProcessFdQuotaExceeded ReadFailed ReadOnlyFileSystem ShortLeader SocketUnconnected StreamTooLong SymLinkLoop SystemFdQuotaExceeded SystemResources TooManyAttributes Unexpected UnknownRUIN UpdateAsBase WouldBlock}
         synopsis {pub fn Chart.openSource(io: std.Io, path: []const u8) !*Chart}
         description {`Chart.openSourceFiles` opens a chart from the bytes that `tile57.source.read` gives.}
         code {
             fn openLive() !void {
                 var chart = try tile57.Chart.openSource(io, "US5MD1MC.000");
                 defer chart.deinit();
+            }
+        }
+    }
+}
+
+command tile57_chart_open_tiles {
+    group c:Render
+    synopsis {tile57_status tile57_chart_open_tiles(const char *path, tile57_chart **out, tile57_error *err);}
+    summary {Opens a source chart (S-57 or S-101) with its updates as a member of a chart library, with no bake.}
+    description {
+        PATH names the base file. The chart answers as the archive of its bake does, with the same tiles. `tile57_compose_open` takes it beside archives, and nothing goes to the disk.
+
+        The open reads the coverage, the scale, and the report of the chart, in a few milliseconds. The rules run when a call first needs a tile, a pick, or a sign of the chart. That call waits for them, for some charts more than a second. When two threads need the same chart, one runs the rules and the other waits. `tile57_set_tiles_memory` sets how much memory such charts can have.
+
+        A withdrawn chart opens. It has no tiles, and the library knows its withdrawal. `tile57_chart_report` names an update that cannot be used.
+
+        The rules read the file again. When it is not the same as at the open, the call that needs the chart gives `TILE57_ERR_IO`. Close the chart then, and open it again.
+    }
+    argument out { summary {Gets the handle on `TILE57_OK`, and NULL on a failure.} }
+    status TILE57_ERR_BADARG {An argument is NULL, or PATH is empty.}
+    status TILE57_ERR_IO {The call cannot open PATH.}
+    status TILE57_ERR_PARSE {The file is not a valid chart.}
+    code c {
+        tile57_chart *charts[2] = {NULL};
+        tile57_compose *c = NULL;
+        tile57_error err;
+        if (tile57_chart_open_tiles("US5MD1MC.000", &charts[0], &err) != TILE57_OK) return 1;
+        if (tile57_chart_open("out/US4MD81M/US4MD81M.pmtiles", &charts[1], &err) != TILE57_OK) return 1;
+        if (tile57_compose_open(charts, 2, "out/library.tpart", &c, &err) != TILE57_OK) return 1;
+        tile57_compose_close(c);
+        tile57_chart_close(charts[0]);
+        tile57_chart_close(charts[1]);
+    }
+    see {tile57_compose_open tile57_chart_tiles_status tile57_set_tiles_memory tile57_chart_open tile57_chart_close}
+    zig {
+        function {tile57.Chart.openTiles}
+        errors tile57.Chart.openTiles {anyerror}
+        synopsis {pub fn Chart.openTiles(io: std.Io, path: []const u8) !*Chart}
+        description {`Chart.openTilesFiles` opens a chart from the bytes that `tile57.source.read` gives, and keeps a copy of them.}
+        code {
+            fn openTiles() !void {
+                var chart = try tile57.Chart.openTiles(io, "US5MD1MC.000");
+                defer chart.deinit();
+            }
+        }
+    }
+}
+
+command tile57_chart_tiles_status {
+    group c:Render
+    synopsis {tile57_status tile57_chart_tiles_status(const tile57_chart *chart, tile57_error *err);}
+    summary {Tells why a chart from `tile57_chart_open_tiles` could not give its tiles.}
+    description {
+        A call of the compositor that needs a chart which fails gives an error, and never an empty tile. This call finds the chart: ask it of each chart of the library. It gives the error of the last time that the chart had to run its rules or make a tile, with the reason in `err`. It gives `TILE57_OK` when that went well, when it did not happen yet, and for each other kind of chart.
+
+        The next call that needs the chart tries it again, but not after its rules failed. The host can also open a compositor without that chart, and tell the user which one is not there.
+    }
+    status TILE57_ERR_BADARG {CHART is NULL.}
+    status TILE57_ERR_IO {The file is not there any more, or it changed since the open.}
+    status TILE57_ERR_NOMEM {There was no memory for the rules.}
+    status TILE57_ERR_RENDER {The rules or the drawing failed.}
+    code c {
+        tile57_error err;
+        tile57_chart *chart = NULL;
+        if (tile57_chart_open_tiles("US5MD1MC.000", &chart, &err) != TILE57_OK) return 1;
+        if (tile57_chart_tiles_status(chart, &err) != TILE57_OK) fprintf(stderr, "%s\n", err.message);
+        tile57_chart_close(chart);
+    }
+    see {tile57_chart_open_tiles tile57_compose_tile}
+    zig {
+        function {tile57.Chart.tilesError}
+        errors tile57.Chart.tilesError {}
+        synopsis {pub fn Chart.tilesError(self: *const Chart) ?pmtiles.Reader.Maker.Error}
+        description {Null when the chart has no failure.}
+        code {
+            fn whyNoTiles(chart: *const tile57.Chart) void {
+                if (chart.tilesError()) |e| std.debug.print("{s}\n", .{@errorName(e)});
+            }
+        }
+    }
+}
+
+command tile57_set_tiles_memory {
+    group c:Render
+    synopsis {void tile57_set_tiles_memory(size_t bytes);}
+    summary {Sets how much memory all charts from `tile57_chart_open_tiles` can have together.}
+    description {
+        The memory holds what the rules made for each chart, about 14 MB for a chart, and the tiles. Above BYTES, the charts that were not used for the longest time let it go. Their rules run again when a call needs them. Their tiles go last, because they are small.
+
+        A chart in use stays, so a call can take more for a moment. Not in BYTES is what the open read, about 0.3 MB for each open chart.
+
+        The start value is 768 MB, and 256 MB on a system with 32 bits. A program can call it at any time. `tile57_trim_caches` lets all go at once.
+    }
+    code c {
+        tile57_set_tiles_memory((size_t)256 << 20);
+    }
+    see {tile57_chart_open_tiles tile57_trim_caches}
+    zig {
+        function {tile57.setTilesMemory}
+        errors tile57.setTilesMemory {}
+        synopsis {pub fn setTilesMemory(bytes: usize) void}
+        description {`tile57.tilesMemory()` gives the bytes that these charts have now.}
+        code {
+            fn smallDevice() void {
+                tile57.setTilesMemory(256 << 20);
             }
         }
     }
@@ -112,7 +217,7 @@ command tile57_chart_open_cached_source {
     zig {
         function {tile57.Chart.openCachedSource tile57.Chart.sourceCacheStatus}
         errors tile57.Chart.sourceCacheStatus {}
-        errors tile57.Chart.openCachedSource {AccessDenied AntivirusInterference AttrTooDeep BadAsciiDigit BadAsciiInt BadFeatureRecord BadLeader BadPathName BadRecordLength Canceled ChartCancelled ConnectionResetByPeer DeviceBusy EndOfRecords FieldOutOfBounds FileBusy FileLocksUnsupported FileNotFound FileTooBig IncompleteUpdates InputOutput InvalidCache IsDir LockViolation MissingField MissingFieldTerminator ModifyMissingFeature ModifyMissingSpatial NameTooLong NetworkNotFound NoDevice NoFeatures NoSpaceLeft NotADDR NotDir NotOpenForReading NotS101 OutOfMemory PathAlreadyExists PermissionDenied PipeBusy PortrayalFailed ProcessFdQuotaExceeded ReadFailed ReadOnlyFileSystem ShortLeader SocketUnconnected StaleCache StreamTooLong SymLinkLoop SystemFdQuotaExceeded SystemResources TooManyAttributes Unexpected UnknownRUIN UpdateAsBase WouldBlock}
+        errors tile57.Chart.openCachedSource {AccessDenied AntivirusInterference AttrTooDeep BadAsciiDigit BadAsciiInt BadFeatureRecord BadLeader BadPathName BadRecordLength Canceled ChartCancelled ConnectionResetByPeer DeviceBusy EndOfRecords FieldOutOfBounds FileBusy FileLocksUnsupported FileNotFound FileTooBig IncompleteUpdates InputOutput InvalidCache IsDir LockViolation MissingField MissingFieldTerminator ModifyMissingFeature ModifyMissingSpatial NameTooLong NetworkNotFound NoDevice NoFeatures NoSpaceLeft NotADDR NotDir NotOpenForReading NotS101 OutOfMemory Overflow PathAlreadyExists PermissionDenied PipeBusy PortrayalFailed ProcessFdQuotaExceeded ReadFailed ReadOnlyFileSystem ShortLeader SocketUnconnected StaleCache StreamTooLong SymLinkLoop SystemFdQuotaExceeded SystemResources TooManyAttributes Unexpected UnknownRUIN UpdateAsBase WouldBlock}
         synopsis {pub fn Chart.openCachedSource(io: std.Io, path: []const u8, cache: []const u8) !*Chart}
         synopsis {pub fn Chart.sourceCacheStatus(self: *const Chart) SourceCache.Status}
         code {
@@ -184,8 +289,8 @@ command tile57_chart_frame {
     see {tile57_frame_rgba tile57_frame_close tile57_compose_frame tile57_chart_png}
     zig {
         function {tile57.Chart.retainView tile57.retainSources}
-        errors tile57.Chart.retainView {AlreadyFinished BadBufferSize BadDirectory BadGzip BadRange BadTile ImageTooLarge InvalidView NoSpaceLeft NoTessellator OutOfMemory PortrayalFailed TessellationFailed TileGen TooLarge UnsupportedCompression UseBuildInstead WriteFailed}
-        errors tile57.retainSources {AlreadyFinished BadBufferSize BadDirectory BadGzip BadRange BadTile DuplicateSource ImageTooLarge InvalidView NoSpaceLeft NoTessellator OutOfMemory PortrayalFailed TessellationFailed TileGen TooLarge Unsupported UnsupportedCompression UseBuildInstead WriteFailed}
+        errors tile57.Chart.retainView {AccessDenied AlreadyFinished BadBufferSize BadDirectory BadGzip BadRange BadTile FileNotFound ImageTooLarge InvalidView NoSpaceLeft NoTessellator OutOfMemory PortrayalFailed ReadFailed SourceChanged TessellationFailed TileGen TooLarge UnsupportedCompression UseBuildInstead WriteFailed}
+        errors tile57.retainSources {AccessDenied AlreadyFinished BadBufferSize BadDirectory BadGzip BadRange BadTile DuplicateSource FileNotFound ImageTooLarge InvalidView NoSpaceLeft NoTessellator OutOfMemory PortrayalFailed ReadFailed SourceChanged TessellationFailed TileGen TooLarge Unsupported UnsupportedCompression UseBuildInstead WriteFailed}
         synopsis {pub fn Chart.retainView(self: *Chart, allocator: std.mem.Allocator, lon: f64, lat: f64, zoom: f64, w: u32, h: u32, palette: render.resolve.PaletteId, settings: *const render.resolve.Settings) !damage.Frame}
         synopsis {pub fn retainSources(allocator: std.mem.Allocator, charts: []const *Chart, lon: f64, lat: f64, zoom: f64, w: u32, h: u32, palette: render.resolve.PaletteId, settings: *const render.resolve.Settings) !damage.Frame}
         code {
@@ -437,7 +542,7 @@ command tile57_chart_tile {
     zig {
         function {tile57.Chart.pmtilesReader tile57.pmtiles.Reader.getTile}
         errors tile57.Chart.pmtilesReader {}
-        errors tile57.pmtiles.Reader.getTile {BadDirectory BadGzip BadRange OutOfMemory TooLarge UnsupportedCompression}
+        errors tile57.pmtiles.Reader.getTile {AccessDenied BadDirectory BadGzip BadRange FileNotFound OutOfMemory PortrayalFailed ReadFailed SourceChanged TileGen TooLarge UnsupportedCompression}
         synopsis {pub fn Chart.pmtilesReader(self: *Chart) ?*pmtiles.Reader}
         synopsis {pub fn pmtiles.Reader.getTile(r: *Reader, gpa: Allocator, z: u8, x: u32, y: u32) !?[]u8}
         description {The reader of a chart gives the stored tiles of its archive, decompressed, with no composition.}
@@ -632,7 +737,7 @@ command tile57_chart_png {
     see {tile57_chart_pdf tile57_compose_png {tile57 png}}
     zig {
         function {tile57.Chart.renderView}
-        errors tile57.Chart.renderView {BadBufferSize BadDirectory BadGzip BadRange BadTile ImageTooLarge InvalidView NoSpaceLeft NoTessellator OutOfMemory PortrayalFailed TessellationFailed TileGen TooLarge UnsupportedCompression UseBuildInstead WriteFailed}
+        errors tile57.Chart.renderView {AccessDenied BadBufferSize BadDirectory BadGzip BadRange BadTile FileNotFound ImageTooLarge InvalidView NoSpaceLeft NoTessellator OutOfMemory PortrayalFailed ReadFailed SourceChanged TessellationFailed TileGen TooLarge UnsupportedCompression UseBuildInstead WriteFailed}
         synopsis {pub fn Chart.renderView(self: *Chart, lon: f64, lat: f64, zoom: f64, w: u32, h: u32, palette: render.resolve.PaletteId, settings: *const render.resolve.Settings, output: render.pixel.Output, cb_table: ?*const render.cb_canvas.CCanvas) ![]u8}
         description {`renderView` with the output `.png` gives the bytes of a PNG. PALETTE is `.day`, `.dusk`, or `.night`. Free the bytes with `tile57.freeBytes`.}
         code {
@@ -659,7 +764,7 @@ command tile57_chart_pdf {
     see {tile57_chart_png tile57_compose_pdf {tile57 pdf}}
     zig {
         function {tile57.Chart.renderView}
-        errors tile57.Chart.renderView {BadBufferSize BadDirectory BadGzip BadRange BadTile ImageTooLarge InvalidView NoSpaceLeft NoTessellator OutOfMemory PortrayalFailed TessellationFailed TileGen TooLarge UnsupportedCompression UseBuildInstead WriteFailed}
+        errors tile57.Chart.renderView {AccessDenied BadBufferSize BadDirectory BadGzip BadRange BadTile FileNotFound ImageTooLarge InvalidView NoSpaceLeft NoTessellator OutOfMemory PortrayalFailed ReadFailed SourceChanged TessellationFailed TileGen TooLarge UnsupportedCompression UseBuildInstead WriteFailed}
         synopsis {pub fn Chart.renderView(self: *Chart, lon: f64, lat: f64, zoom: f64, w: u32, h: u32, palette: render.resolve.PaletteId, settings: *const render.resolve.Settings, output: render.pixel.Output, cb_table: ?*const render.cb_canvas.CCanvas) ![]u8}
         description {`renderView` with the output `.pdf` gives the bytes of a vector PDF page, with one point for each pixel.}
         code {
@@ -686,7 +791,7 @@ command tile57_chart_canvas {
     see {tile57_chart_surface tile57_compose_canvas}
     zig {
         function {tile57.Chart.renderView}
-        errors tile57.Chart.renderView {BadBufferSize BadDirectory BadGzip BadRange BadTile ImageTooLarge InvalidView NoSpaceLeft NoTessellator OutOfMemory PortrayalFailed TessellationFailed TileGen TooLarge UnsupportedCompression UseBuildInstead WriteFailed}
+        errors tile57.Chart.renderView {AccessDenied BadBufferSize BadDirectory BadGzip BadRange BadTile FileNotFound ImageTooLarge InvalidView NoSpaceLeft NoTessellator OutOfMemory PortrayalFailed ReadFailed SourceChanged TessellationFailed TileGen TooLarge UnsupportedCompression UseBuildInstead WriteFailed}
         synopsis {pub fn Chart.renderView(self: *Chart, lon: f64, lat: f64, zoom: f64, w: u32, h: u32, palette: render.resolve.PaletteId, settings: *const render.resolve.Settings, output: render.pixel.Output, cb_table: ?*const render.cb_canvas.CCanvas) ![]u8}
         description {`renderView` with the output `.callback` draws the view through the callbacks of CB_TABLE, a `tile57.render.cb_canvas.CCanvas`: the same table as `tile57_canvas_cb` of C. It gives an empty slice.}
         code {
@@ -716,7 +821,7 @@ command tile57_chart_surface {
     see {tile57_chart_gpu_scene tile57_chart_tile_surface tile57_chart_labels tile57_compose_surface}
     zig {
         function {tile57.Chart.renderSurfaceView}
-        errors tile57.Chart.renderSurfaceView {BadBufferSize BadTile ImageTooLarge InvalidView NoSpaceLeft NoTessellator OutOfMemory PortrayalFailed TessellationFailed Unsupported UseBuildInstead WriteFailed}
+        errors tile57.Chart.renderSurfaceView {AccessDenied BadBlock BadBufferSize BadDirectory BadGzip BadList BadRange BadTile FileNotFound ImageTooLarge InvalidView NoSpaceLeft NoTessellator OutOfMemory PortrayalFailed ReadFailed SourceChanged TessellationFailed TileGen TooLarge Unsupported UnsupportedCompression UseBuildInstead WriteFailed}
         synopsis {pub fn Chart.renderSurfaceView(self: *Chart, lon: f64, lat: f64, zoom: f64, rotation_rad: f64, w: u32, h: u32, palette: render.resolve.PaletteId, settings: *const render.resolve.Settings, cb: *const render.vector.CSurface) !void}
         description {The call portrays the view one time and calls the world-space callbacks of CB, a `tile57.render.vector.CSurface`: the same table as `tile57_surface_cb` of C.}
         code {
@@ -747,7 +852,7 @@ command tile57_chart_gpu_scene {
     see {tile57_gpu_scene_free tile57_gpu_batch tile57_abi_gpu_layout tile57_compose_gpu_scene}
     zig {
         function {tile57.Chart.renderGpuScene}
-        errors tile57.Chart.renderGpuScene {BadBufferSize ImageTooLarge InvalidView NoSpaceLeft NoTessellator OutOfMemory PortrayalFailed TessellationFailed Unsupported UseBuildInstead WriteFailed}
+        errors tile57.Chart.renderGpuScene {AccessDenied BadBlock BadBufferSize BadDirectory BadGzip BadList BadRange BadTile FileNotFound ImageTooLarge InvalidView NoSpaceLeft NoTessellator OutOfMemory PortrayalFailed ReadFailed SourceChanged TessellationFailed TileGen TooLarge Unsupported UnsupportedCompression UseBuildInstead WriteFailed}
         synopsis {pub fn Chart.renderGpuScene(self: *Chart, lon: f64, lat: f64, zoom: f64, w: u32, h: u32, palette: render.resolve.PaletteId, settings: *const render.resolve.Settings, pixel_ratio: f64) !*GpuScene}
         description {The call gives the geometry of the view, triangulated and in paint order, in `scene` of a `tile57.GpuScene`: vertices, indices, quads, and ranges. Draw the ranges in order, then call `deinit`.}
         code {

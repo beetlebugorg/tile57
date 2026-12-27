@@ -677,7 +677,7 @@ fn addOnce(gpa: std.mem.Allocator, list: *std.ArrayList(u32), i: u32, tag: u32) 
 }
 
 /// `x` can be one turn past the end of the grid.
-fn tileKey(z: u8, x: u32, y: u32) u64 {
+pub fn tileKey(z: u8, x: u32, y: u32) u64 {
     const side = @as(u32, 1) << @intCast(z);
     return (@as(u64, z) << 48) | (@as(u64, x & (side - 1)) << 24) | @as(u64, y);
 }
@@ -805,6 +805,12 @@ const TileGenCtx = struct {
     /// `lines` and `scratch`. Null: the place has no tile. An error ends the bake of
     /// the chart: a tile that is left out reads as empty water. The bytes are of `c.gpa`.
     fn make(c: *TileGenCtx, lines: *std.heap.ArenaAllocator, i: usize, scratch: std.mem.Allocator) !?[]u8 {
+        const bytes = try c.encode(lines, i, scratch);
+        return if (bytes.len == 0) null else try pmtiles.StreamWriter.gzipTile(c.gpa, bytes);
+    }
+
+    /// The tile of index `i` before its compression, in `scratch`. Empty: no tile.
+    fn encode(c: *TileGenCtx, lines: *std.heap.ArenaAllocator, i: usize, scratch: std.mem.Allocator) ![]u8 {
         const key = c.keys[i];
         const z: u8 = @intCast(key >> 48);
         const x: u32 = @intCast((key >> 24) & 0xFFFFFF);
@@ -937,9 +943,7 @@ const TileGenCtx = struct {
             refs[nrefs] = .{ .cell = &be.cell, .cscl = be.cscl, .feature_links = c.feature_links, .portrayal = be.portrayal, .portrayal_plain = be.portrayal_plain, .portrayal_simplified = be.portrayal_simplified, .portrayal_lights = be.portrayal_lights, .dangers = be.dangers, .line_cuts = if (be.line_cuts) |*lc| lc else null, .portrayal_national = be.portrayal_national, .geo = be.geo, .geo_world = be.geo_world, .feat_bbox = be.feat_bbox, .parsed = be.parsed, .band = @backingInt(bandOf(be.cscl)), .suppress_fills = false, .suppress_patterns = false, .cover_clip = cover_clip, .suppress_lines = false, .suppress_points = false, .oscl = oscl, .overscale_hatch = !reach_only[j] and !holefill[j] and be.cscl > 0 and gf_tile < be.cscl and wins_somewhere, .eff_scamin_floor = effScaminFloor(be.cscl), .sounding_scamin = scene.soundingScamin(be.cscl), .light_range_m = be.light_range_m, .light_latitude = tile.lightLatitude(be.light_bbox) };
             nrefs += 1;
         }
-        const mvt_bytes = try scene.encodeTileWith(lines, scratch, scratch, refs[0..nrefs], z, x, y, c.format, c.pick_attrs);
-        if (mvt_bytes.len == 0) return null;
-        return try pmtiles.StreamWriter.gzipTile(c.gpa, mvt_bytes);
+        return scene.encodeTileWith(lines, scratch, scratch, refs[0..nrefs], z, x, y, c.format, c.pick_attrs);
     }
 
     /// Writes the tile of index `i` at once, so that the bake does not hold all tiles
@@ -1282,6 +1286,37 @@ pub const Baker = struct {
             }
         }
         return tilemap;
+    }
+
+    /// One tile of the bake of one chart from zoom 0 to the last zoom of its band, before
+    /// its compression, in `gpa`. Null: the archive has no tile there.
+    pub fn oneTile(gpa: std.mem.Allocator, be: *Backend, format: scene.TileFormat, z: u8, x: u32, y: u32) !?[]u8 {
+        const band = bandOf(be.cscl);
+        if (z > bandZooms(band).max) return null;
+        var baker = Baker.init(gpa, z, z, .{ .ctx = null, .func = undefined });
+        defer baker.deinit();
+        const span = CellSpan{ .bounds = be.bounds, .light_bbox = be.light_bbox, .light_range_m = be.light_range_m };
+        const key = tileKey(z, x, y);
+        // A chart over the 180th meridian has the tile one turn past the end of the grid.
+        var rides: ?u32 = null;
+        for ([_]u32{ x, x + (@as(u32, 1) << @intCast(z)) }) |column| {
+            var tilemap = try baker.buildTileMap(band, &.{span}, 1, .extend_min, .{ .zs = z, .sx = column, .sy = y });
+            defer {
+                var vit = tilemap.valueIterator();
+                while (vit.next()) |v| v.deinit(gpa);
+                tilemap.deinit();
+            }
+            const list = tilemap.get(key) orelse continue;
+            // The ground of the chart goes before the reach of its lights.
+            rides = @min(rides orelse list.items[0], list.items[0]);
+        }
+        const rider = rides orelse return null;
+        var arena = std.heap.ArenaAllocator.init(gpa);
+        defer arena.deinit();
+        var c = TileGenCtx{ .keys = &.{key}, .idx_lists = &.{&.{rider}}, .baker = &baker, .backends = be[0..1], .gpa = gpa, .lines = .init(gpa), .format = format };
+        defer c.lines.deinit();
+        const bytes = try c.encode(&c.lines, 0, arena.allocator());
+        return if (bytes.len == 0) null else try gpa.dupe(u8, bytes);
     }
 
     /// Planned tile count for a band's pass (host §3 progress denominator): the

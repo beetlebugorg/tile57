@@ -1,0 +1,2 @@
+<!-- area: Charts -->
+- **A chart library opens straight from the chart files, with no bake.** `tile57_chart_open_tiles` opens a chart file in a few milliseconds, and `tile57_compose_open` takes it beside archives. Each tile, pick, and depth is the same as from the archive. The rules of a chart run when its first tile is asked for. `tile57_set_tiles_memory` sets the memory for this, and `tile57_chart_tiles_status` says why a chart failed. The archive stays for a library that is used often or offline.

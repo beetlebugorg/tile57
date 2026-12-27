@@ -806,6 +806,28 @@ export fn tile57_chart_open_source(path: ?[*:0]const u8, out: ?*?*Chart, err: ?*
     return OK;
 }
 
+/// Open a source ENC as a member of a library. The rules run at the first tile.
+export fn tile57_chart_open_tiles(path: ?[*:0]const u8, out: ?*?*Chart, err: ?*CError) callconv(.c) c_int {
+    const o = out orelse return failWith(err, .badarg, "out must not be null");
+    o.* = null;
+    const p = spanOpt(path) orelse return failWith(err, .badarg, "path must not be null");
+    if (p.len == 0) return failWith(err, .badarg, "path must not be empty");
+    o.* = Chart.openTiles(sharedIo(), p) catch |e| return failCtx(err, e, p);
+    return OK;
+}
+
+/// Why the last tile of the chart failed. See tile57.h.
+export fn tile57_chart_tiles_status(handle: ?*const Chart, err: ?*CError) callconv(.c) c_int {
+    const c = handle orelse return failWith(err, .badarg, "chart must not be null");
+    const e = c.tilesError() orelse return OK;
+    return failCtx(err, e, c.source_path orelse "chart");
+}
+
+/// The memory of all charts from tile57_chart_open_tiles together. See tile57.h.
+export fn tile57_set_tiles_memory(bytes: usize) callconv(.c) void {
+    api.setTilesMemory(bytes);
+}
+
 /// Check the source and update order before consulting a private, local cache.
 export fn tile57_chart_open_cached_source(path: ?[*:0]const u8, cache: ?[*]const u8, len: usize, out: ?*?*Chart, status: ?*c_int, err: ?*CError) callconv(.c) c_int {
     if (status) |s| s.* = 0;
