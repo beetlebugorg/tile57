@@ -1,36 +1,26 @@
-//! Integer polygon boolean operations — a Martinez–Rueda–Feito sweep-line.
+//! Union, common part, and difference of two polygons with whole numbers as corners.
 //!
-//! This is the geometry core of the cross-band chart composition. It computes the
-//! union / intersection / difference / symmetric-difference of two polygons whose
-//! vertices are integers (coverage in degrees × 10⁷ for the partition, or
-//! world-pixel space for per-tile emission). Integers are deliberate: adjacent ENC
-//! cells that digitise a shared seam independently round to the *same* integers, so
-//! the dominant seam case is a run of coincident edges rather than a cloud of
-//! near-misses. The sweep types those coincident (overlapping) edges
-//! (SAME_TRANSITION / DIFFERENT_TRANSITION / NON_CONTRIBUTING) so a shared seam
-//! contributes to the result exactly once.
+//! The numbers are degrees times 10,000,000 for the ownership of the charts, or the units
+//! of a tile. The even-odd rule says what is in a polygon, so the direction of a ring has
+//! no meaning, on the way in and on the way out. mvt.orientAreaRings sets it for a tile.
 //!
-//! Coordinate discipline:
-//!   * `Pt` holds i64. Coverage coordinates (degrees × 10⁷) are ±1.8e9 (fit i32),
-//!     but *differences* reach 3.6e9 (need i64) and orientation cross-products
-//!     reach ~1.3e19 (overflow i64) — every orientation / area predicate therefore
-//!     promotes to i128.
-//!   * A proper crossing point is rational; it is computed from exact i128
-//!     numerators in f64 and rounded to the nearest integer point. Both sides of
-//!     a seam compute the same crossing from the same integer endpoints, so the
-//!     snap is deterministic (bake == live) and the ≤0.5-unit error is ~0.5 cm.
-//!     Collinear-overlap endpoints are real input vertices, so they are
-//!     reproduced exactly.
+//! A crossing of two edges is seldom at a whole number. Rounding it turns an edge a little,
+//! and where two borders lie one unit apart the turned edge can cross a third one. So the
+//! edges are rounded all together, with snap rounding (Hobby, "Practical segment
+//! intersection with finite precision output", 1999):
 //!
-//! Determinism: the event order and the sweep-status order share one strict
-//! total order whose final tie-break is a monotonic event id (never a pointer),
-//! so the same input always yields byte-identical output.
+//! 1. A pixel is the unit square around a whole point, with its left and its lower side.
+//!    The pixels with a corner or a crossing are hot.
+//! 2. Each edge goes through the centre of each hot pixel that it touches. Then no two
+//!    edges cross: they are apart, have an end in common, or are equal. No edge moves by
+//!    more than one unit, about 1 cm on the ground. A border that two charts have in common
+//!    stays one border.
+//! 3. An edge is in the result when the operation has another answer on its two sides.
 //!
-//! Winding: the result contours are emitted as *open* rings with unspecified
-//! orientation — even-odd fill of the returned ring-set is the region. Callers
-//! that need MVT winding hand the rings to mvt.orientAreaRings (the sole
-//! winding authority); nothing here relies on input orientation either, so
-//! every operand is interpreted even-odd.
+//! Each step is one pass over a list that does not grow, so each input comes to an end. All
+//! tests are exact, in i128. A ring stays closed in step 2, so the edges of the result
+//! close too. The order of the result depends on the corners alone: the same input makes
+//! the same bytes.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -50,27 +40,6 @@ pub const Polygon = []const []const Pt;
 
 pub const Op = enum { intersect, unite, diff, sym_diff };
 
-/// Diagnostic: how many result-ring walks failed to close on a real edge since
-/// process start, AFTER the robust retry — an increase across a compute() call
-/// means that call's result still contains an open chain whose implicit
-/// closing chord slices across the region (the visible "wedge" artifact). On a
-/// parity-correct survivor graph a dead end can never happen, so any increase
-/// marks a boolean bug at the exact tile being composed. Callers snapshot
-/// before/after; updates are atomic (computes run concurrently in the
-/// partition sweep) but snapshot-delta reads assume no concurrent compute.
-/// usize, not u64: a 32-bit target has no 64-bit atomic add.
-pub var open_chain_walks: usize = 0;
-/// Diagnostic: how many compute() calls fell back to the region-sampled
-/// in_result recomputation because the sweep-flag pass dead-ended a walk.
-pub var robust_retries: usize = 0;
-/// Diagnostic: how many micro-stitch edges closed a snap-divergence gap (two
-/// crossings of near-parallel edges snapping to adjacent lattice points leave
-/// the survivor graph with odd-degree vertex pairs a few units apart).
-pub var stitched_gaps: usize = 0;
-/// Diagnostic: open chains whose implicit closing chord exceeds 32 units — the
-/// visible-artifact subset of open_chain_walks (micro chords are sub-pixel).
-pub var large_open_chains: usize = 0;
-
 // ---------------------------------------------------------------------------
 // Exact predicates (i128).
 // ---------------------------------------------------------------------------
@@ -83,98 +52,6 @@ pub inline fn signedArea(a: Pt, b: Pt, c: Pt) i128 {
     const acx: i128 = @as(i128, c.x) - a.x;
     const acy: i128 = @as(i128, c.y) - a.y;
     return abx * acy - aby * acx;
-}
-
-// ---------------------------------------------------------------------------
-// Sweep events.
-// ---------------------------------------------------------------------------
-
-const EdgeType = enum { normal, non_contributing, same_transition, different_transition };
-
-const SweepEvent = struct {
-    p: Pt,
-    /// Is this the left (lower/earlier) endpoint of its edge?
-    left: bool,
-    /// Which operand this edge belongs to: true = subject, false = clip.
-    subject: bool,
-    /// The event for the other endpoint of the same edge.
-    other: *SweepEvent,
-    /// Monotonic creation id — the deterministic final tie-break.
-    id: u32,
-
-    // Filled during the sweep.
-    in_out: bool = false,
-    other_in_out: bool = false,
-    edge_type: EdgeType = .normal,
-    in_result: bool = false,
-    /// The robust retry could not decide this edge by region sampling (its
-    /// midpoint lies ON the other operand's boundary — an undetected collinear
-    /// overlap); the parity repair may toggle it alongside the typed seams.
-    undecided: bool = false,
-
-    inline fn vertical(self: *const SweepEvent) bool {
-        return self.p.x == self.other.p.x;
-    }
-    /// Is `q` above this edge? (segment below q). For a left event the edge is
-    /// p→other.p; for a right event other.p→p (so the test reads left→right).
-    inline fn below(self: *const SweepEvent, q: Pt) bool {
-        return if (self.left)
-            signedArea(self.p, self.other.p, q) > 0
-        else
-            signedArea(self.other.p, self.p, q) > 0;
-    }
-    inline fn above(self: *const SweepEvent, q: Pt) bool {
-        return !self.below(q);
-    }
-};
-
-/// Strict total order for the event queue: is `e1` processed strictly before
-/// `e2`? Sweep is left→right (x asc), then y asc, right-endpoint before left at
-/// a shared point, then the lower edge first, then a stable id tie-break.
-fn queueBefore(e1: *const SweepEvent, e2: *const SweepEvent) bool {
-    if (e1.p.x != e2.p.x) return e1.p.x < e2.p.x;
-    if (e1.p.y != e2.p.y) return e1.p.y < e2.p.y;
-    if (e1.left != e2.left) return !e1.left; // right endpoint first
-    // Same point, same endpoint kind: the lower edge is processed first.
-    const sa = signedArea(e1.p, e1.other.p, e2.other.p);
-    if (sa != 0) return sa > 0; // e1 below e2 ⇒ e1 first
-    // Collinear & coincident: subject before clip, then stable id.
-    if (e1.subject != e2.subject) return e1.subject;
-    return e1.id < e2.id;
-}
-
-fn eventOrder(_: void, a: *SweepEvent, b: *SweepEvent) std.math.Order {
-    if (queueBefore(a, b)) return .lt;
-    if (queueBefore(b, a)) return .gt;
-    return .eq;
-}
-
-/// Sweep-status order: is `e1`'s segment strictly below `e2`'s at the sweep
-/// line? Both are left events currently in the status. Mirrors the queue order
-/// so the two structures never disagree.
-fn segBelow(e1: *SweepEvent, e2: *SweepEvent) bool {
-    if (e1 == e2) return false;
-    const a1 = signedArea(e1.p, e1.other.p, e2.p);
-    const a2 = signedArea(e1.p, e1.other.p, e2.other.p);
-    if (a1 != 0 or a2 != 0) {
-        // Not collinear.
-        if (e1.p.eql(e2.p)) return e1.below(e2.other.p); // share left endpoint
-        // A T-touch: one edge's left endpoint lies exactly ON the other segment
-        // (a subject vertex on a coincident seam edge is the common case). The
-        // on-segment point says nothing about order — decide by where the
-        // touching edge HEADS, else the toucher sorts below the touched edge
-        // and inherits its sweep flags from the wrong neighbour.
-        if (a1 == 0) return e1.below(e2.other.p); // e2 starts on e1
-        if (queueBefore(e2, e1)) {
-            if (signedArea(e2.p, e2.other.p, e1.p) == 0) return e2.above(e1.other.p); // e1 starts on e2
-            return e2.above(e1.p); // e2 inserted first
-        }
-        return e1.below(e2.p);
-    }
-    // Collinear: subject below clip, then stable id — consistent with queueBefore.
-    if (e1.subject != e2.subject) return e1.subject;
-    if (e1.p.eql(e2.p)) return e1.id < e2.id;
-    return queueBefore(e2, e1); // the later-inserted segment sorts above
 }
 
 // ---------------------------------------------------------------------------
@@ -243,783 +120,469 @@ fn findIntersection(a0: Pt, a1: Pt, b0: Pt, b1: Pt) Inter {
     return .{ .n = 2, .p0 = q0, .p1 = q1 };
 }
 
-// ---------------------------------------------------------------------------
-// The sweep.
-// ---------------------------------------------------------------------------
+const Segment = struct { a: Pt, b: Pt, clip: bool };
 
-const Queue = std.PriorityQueue(*SweepEvent, void, eventOrder);
+/// The work that one operation may do. The steps are the pairs of edges that it compares,
+/// and the memory is the places that it keeps. The most that nine
+/// true charts needed was 0.3 percent of the steps and 1.7 percent of the places. A damaged
+/// file can need hours and all the memory, and has `error.TooComplex` then. This counts the
+/// work and not the time, so a chart has the same result on each computer.
+const Work = struct {
+    /// 200 MB at most, also for a file of many corners: a phone has no more.
+    const KEPT_MOST = 4_000_000;
 
-const Sweeper = struct {
-    arena: Allocator, // stable storage for events (never freed until arena drop)
-    queue: Queue,
-    status: std.ArrayList(*SweepEvent), // active left events, sorted by segBelow
-    processed: std.ArrayList(*SweepEvent), // every event in pop order
-    op: Op,
-    next_id: u32 = 0,
+    steps: usize,
+    kept: usize,
 
-    fn newEvent(self: *Sweeper, p: Pt, left: bool, subject: bool) !*SweepEvent {
-        const ev = try self.arena.create(SweepEvent);
-        ev.* = .{ .p = p, .left = left, .subject = subject, .other = ev, .id = self.next_id };
-        self.next_id += 1;
-        return ev;
+    fn of(edges: usize) Work {
+        return .{ .steps = 20_000_000 +| 5_000 *| edges, .kept = @min(1_000_000 +| 100 *| edges, KEPT_MOST) };
     }
 
-    /// Add both events of one input edge (a→b) to the queue.
-    fn addEdge(self: *Sweeper, a: Pt, b: Pt, subject: bool, gpa: Allocator) !void {
-        if (a.eql(b)) return; // skip zero-length edges
-        const e1 = try self.newEvent(a, true, subject);
-        const e2 = try self.newEvent(b, true, subject);
-        e1.other = e2;
-        e2.other = e1;
-        // The left endpoint is the one processed first.
-        if (queueBefore(e1, e2)) {
-            e2.left = false;
-        } else {
-            e1.left = false;
-        }
-        try self.queue.push(gpa, e1);
-        try self.queue.push(gpa, e2);
+    fn step(w: *Work, n: usize) error{TooComplex}!void {
+        if (w.steps < n) return error.TooComplex;
+        w.steps -= n;
     }
 
-    fn divideSegment(self: *Sweeper, le: *SweepEvent, p: Pt, gpa: Allocator) !void {
-        const old_right = le.other;
-        // Right endpoint of the left part [le.p, p].
-        const r = try self.newEvent(p, false, le.subject);
-        r.other = le;
-        // Left endpoint of the right part [p, old_right.p].
-        const l = try self.newEvent(p, true, le.subject);
-        l.other = old_right;
-        // Guard a rounding inversion: if l would sort after old_right, swap the
-        // endpoint kinds so the shorter piece keeps a valid left→right sense.
-        if (queueBefore(old_right, l)) {
-            old_right.left = true;
-            l.left = false;
-        }
-        old_right.other = l;
-        le.other = r;
-        try self.queue.push(gpa, l);
-        try self.queue.push(gpa, r);
-    }
-
-    fn computeFields(self: *Sweeper, le: *SweepEvent, prev: ?*SweepEvent) void {
-        if (prev) |pv| {
-            if (le.subject == pv.subject) {
-                le.in_out = !pv.in_out;
-                le.other_in_out = pv.other_in_out;
-            } else {
-                le.in_out = !pv.other_in_out;
-                le.other_in_out = if (pv.vertical()) !pv.in_out else pv.in_out;
-            }
-        } else {
-            le.in_out = false;
-            le.other_in_out = true;
-        }
-        le.in_result = self.inResult(le);
-    }
-
-    fn inResult(self: *Sweeper, le: *SweepEvent) bool {
-        return switch (le.edge_type) {
-            .normal => switch (self.op) {
-                .intersect => !le.other_in_out,
-                .unite => le.other_in_out,
-                .diff => (le.subject and le.other_in_out) or (!le.subject and !le.other_in_out),
-                .sym_diff => true,
-            },
-            .same_transition => self.op == .intersect or self.op == .unite,
-            .different_transition => self.op == .diff,
-            .non_contributing => false,
-        };
-    }
-
-    /// Handle a possible intersection between two active segments. Returns 2 iff
-    /// an overlap was typed (caller must then recompute the affected fields); a
-    /// pure crossing/subdivision returns 1 or 3 and must NOT trigger a recompute
-    /// (the split events carry their own fields when later processed).
-    fn possibleIntersection(self: *Sweeper, le1: *SweepEvent, le2: *SweepEvent, gpa: Allocator) !i32 {
-        const it = findIntersection(le1.p, le1.other.p, le2.p, le2.other.p);
-        if (it.n == 0) return 0;
-        if (it.n == 1 and (le1.p.eql(le2.p) or le1.other.p.eql(le2.other.p))) return 0; // shared endpoint only
-
-        if (it.n == 1) {
-            if (!le1.p.eql(it.p0) and !le1.other.p.eql(it.p0)) try self.divideSegment(le1, it.p0, gpa);
-            if (!le2.p.eql(it.p0) and !le2.other.p.eql(it.p0)) try self.divideSegment(le2, it.p0, gpa);
-            return 1;
-        }
-
-        // Collinear overlap between the two operands. Order the (≤4) endpoints;
-        // a null slot marks a coincident pair.
-        var ev: [4]?*SweepEvent = .{ null, null, null, null };
-        var n: usize = 0;
-        if (le1.p.eql(le2.p)) {
-            ev[n] = null;
-            n += 1;
-        } else if (queueBefore(le1, le2)) {
-            ev[n] = le1;
-            n += 1;
-            ev[n] = le2;
-            n += 1;
-        } else {
-            ev[n] = le2;
-            n += 1;
-            ev[n] = le1;
-            n += 1;
-        }
-        if (le1.other.p.eql(le2.other.p)) {
-            ev[n] = null;
-            n += 1;
-        } else if (queueBefore(le1.other, le2.other)) {
-            ev[n] = le1.other;
-            n += 1;
-            ev[n] = le2.other;
-            n += 1;
-        } else {
-            ev[n] = le2.other;
-            n += 1;
-            ev[n] = le1.other;
-            n += 1;
-        }
-
-        if (n == 2 or (n == 3 and ev[2] != null)) {
-            // Segments are equal, or share their left endpoint. Across the two
-            // operands one carries the transition and the other contributes
-            // nothing. Within ONE operand there is no transition to type: both
-            // stay normal, and because the overlap was subdivided into exactly
-            // coincident pieces, the doubled pieces cancel in the result's mod-2
-            // edge reduction (even-odd: a doubled edge is no boundary).
-            if (n == 3) try self.divideSegment(ev[2].?.other, ev[1].?.p, gpa);
-            if (le1.subject != le2.subject) {
-                le1.edge_type = .non_contributing;
-                le2.edge_type = if (le1.in_out == le2.in_out) .same_transition else .different_transition;
-                return 2; // typed → recompute
-            }
-            return 3;
-        }
-        if (n == 3) {
-            // Share the right endpoint: split the longer-left segment; the now
-            // fully-coincident pieces are typed when re-processed.
-            try self.divideSegment(ev[0].?, ev[1].?.p, gpa);
-            return 3;
-        }
-        // Four distinct endpoints.
-        if (ev[0].? != ev[3].?.other) {
-            // Neither segment contains the other.
-            try self.divideSegment(ev[0].?, ev[1].?.p, gpa);
-            try self.divideSegment(ev[1].?, ev[2].?.p, gpa);
-        } else {
-            // One segment contains the other.
-            try self.divideSegment(ev[0].?, ev[1].?.p, gpa);
-            try self.divideSegment(ev[3].?.other, ev[2].?.p, gpa);
-        }
-        return 3;
-    }
-
-    // --- status (sorted array) helpers ---
-
-    fn statusInsert(self: *Sweeper, le: *SweepEvent, gpa: Allocator) !usize {
-        var i: usize = 0;
-        while (i < self.status.items.len and segBelow(self.status.items[i], le)) : (i += 1) {}
-        try self.status.insert(gpa, i, le);
-        return i;
-    }
-
-    fn statusIndexOf(self: *Sweeper, le: *SweepEvent) ?usize {
-        for (self.status.items, 0..) |e, i| {
-            if (e == le) return i;
-        }
-        return null;
+    fn keep(w: *Work) error{TooComplex}!void {
+        if (w.kept == 0) return error.TooComplex;
+        w.kept -= 1;
     }
 };
 
-/// Compute `subject op clip`. Result is a freshly allocated ring-set (open
-/// rings, even-odd fill); free with `freePolygon`.
-///
-/// Each operand is an even-odd ring-set. Rings of one operand may cross, touch,
-/// or share collinear runs with each other (a baked MVT polygon's rings all run
-/// along the same tile clip edge — the case that broke the pre-subdivision
-/// design): same-operand overlaps are subdivided into exactly coincident pieces
-/// which cancel mod 2 in the result reduction, same-operand crossings are
-/// subdivided like any crossing. Coincident edges across the two operands are
-/// the designed-for seam case, typed once. `unionAll` remains the way to fold
-/// many mutually-overlapping coverages into one region whose rings are clean.
-/// How much scratch a sweep keeps mapped between its phases. Big enough that an
-/// ordinary tile never re-maps, small enough that one monster tile's peak goes
-/// back to the OS instead of becoming the process's new floor.
-const SCRATCH_RETAIN: usize = 1 << 20;
-
-pub fn compute(gpa: Allocator, subject: Polygon, clip: Polygon, op: Op) ![][]Pt {
-    var arena_state = std.heap.ArenaAllocator.init(gpa);
-    defer arena_state.deinit();
-    const arena = arena_state.allocator();
-
-    // One scratch arena for the whole sweep: addOperand (x2) and connectEdges
-    // (x1-2). Their scratch lifetimes do not overlap, so they share this one
-    // and reset it on entry.
-    var scratch_state = std.heap.ArenaAllocator.init(gpa);
-    defer scratch_state.deinit();
-
-    var sw = Sweeper{
-        .arena = arena,
-        .queue = Queue.initContext({}),
-        .status = std.ArrayList(*SweepEvent).empty,
-        .processed = std.ArrayList(*SweepEvent).empty,
-        .op = op,
+/// `compute`, with a copy of `instead` for an operation that is too complex. Give what
+/// shows more: two charts on one ground, and never a hole.
+pub fn computeOr(gpa: Allocator, subject: Polygon, clip: Polygon, op: Op, instead: Polygon) ![][]Pt {
+    return compute(gpa, subject, clip, op) catch |e| switch (e) {
+        error.TooComplex => dupePolygon(gpa, instead),
+        else => e,
     };
-    defer sw.queue.deinit(gpa);
-    defer sw.status.deinit(gpa);
-    defer sw.processed.deinit(gpa);
-
-    // Each operand's edge multiset is reduced modulo 2 BEFORE the sweep: rings
-    // of one operand may share collinear runs (a baked MVT polygon's rings all
-    // running along one tile clip edge), and a doubled coincident edge flips
-    // even-odd membership twice — no boundary. Cancelling those here preserves
-    // the operand's region exactly and guarantees the sweep never sees more
-    // than one subject plus one clip edge coincident, which is the pair case
-    // its overlap typing resolves.
-    try addOperand(&sw, subject, true, gpa, &scratch_state);
-    try addOperand(&sw, clip, false, gpa, &scratch_state);
-
-    // Every queued event is processed; splits add more, but this skips the
-    // doublings from empty that a 4000-range tile pays on the way up.
-    try sw.processed.ensureTotalCapacity(gpa, sw.queue.count());
-
-    while (sw.queue.pop()) |se| {
-        try sw.processed.append(gpa, se);
-        if (se.left) {
-            const pos = try sw.statusInsert(se, gpa);
-            const prev: ?*SweepEvent = if (pos > 0) sw.status.items[pos - 1] else null;
-            const next: ?*SweepEvent = if (pos + 1 < sw.status.items.len) sw.status.items[pos + 1] else null;
-            sw.computeFields(se, prev);
-            if (next) |nx| {
-                if (try sw.possibleIntersection(se, nx, gpa) == 2) {
-                    sw.computeFields(se, prev);
-                    sw.computeFields(nx, se);
-                }
-            }
-            if (prev) |pv| {
-                if (try sw.possibleIntersection(pv, se, gpa) == 2) {
-                    const pprev: ?*SweepEvent = if (pos >= 2) sw.status.items[pos - 2] else null;
-                    sw.computeFields(pv, pprev);
-                    sw.computeFields(se, pv);
-                }
-            }
-        } else {
-            const le = se.other;
-            const idx = sw.statusIndexOf(le) orelse continue;
-            const prev: ?*SweepEvent = if (idx > 0) sw.status.items[idx - 1] else null;
-            const next: ?*SweepEvent = if (idx + 1 < sw.status.items.len) sw.status.items[idx + 1] else null;
-            _ = sw.status.orderedRemove(idx);
-            if (prev != null and next != null) {
-                _ = try sw.possibleIntersection(prev.?, next.?, gpa);
-            }
-        }
-    }
-
-    // First attempt: the sweep's transition-typed in_result flags. On a correct
-    // flag set every result-ring walk closes; a dead-ended walk (open chain)
-    // means some flag was corrupted by a degenerate interleaving the pairwise
-    // machinery mishandled (snapped crossing landing on a vertex, vertical at
-    // a seam, ...). The fallback recomputes every NORMAL edge's membership by
-    // exact region sampling against the ORIGINAL operands — the sweep has
-    // already subdivided all crossings and overlaps, so an edge's interior
-    // lies strictly on one side of the other operand's boundary and the
-    // midpoint test is unambiguous (coincident seam edges keep their typing,
-    // which the sampling cannot decide and the sweep handles well). Both
-    // passes are pure functions of the input geometry, so determinism holds.
-    // The retry decision reads THIS call's walk stats, never the shared
-    // counters: computes run concurrently (the partition sweep), and another
-    // thread's dead end must not trigger — or mask — a retry here.
-    var first_stats: WalkStats = .{};
-    const first = try connectEdges(gpa, sw.processed.items, false, &first_stats, &scratch_state);
-    if (first_stats.chains == 0) {
-        publishWalkStats(.{ .stitched = first_stats.stitched });
-        return first;
-    }
-    freePolygon(gpa, first);
-    _ = @atomicRmw(usize, &robust_retries, .Add, 1, .monotonic);
-    for (sw.processed.items) |e| {
-        if (!(e.left and e.edge_type == .normal)) continue;
-        const other: Polygon = if (e.subject) clip else subject;
-        // Midpoint at doubled scale (exact); on-boundary keeps the sweep's call.
-        const mx = e.p.x + e.other.p.x;
-        const my = e.p.y + e.other.p.y;
-        if (pointOnEdgeScaled2(other, mx, my)) {
-            e.undecided = true;
-            continue;
-        }
-        const inside_other = pointInEvenOddScaled2(other, mx, my);
-        e.in_result = switch (op) {
-            .intersect => inside_other,
-            .unite => !inside_other,
-            .diff => if (e.subject) !inside_other else inside_other,
-            .sym_diff => true,
-        };
-    }
-    var retry_stats: WalkStats = .{};
-    const res = try connectEdges(gpa, sw.processed.items, true, &retry_stats, &scratch_state);
-    // Chains/large report the FINAL walk only (the retry re-judges health);
-    // stitches from both walks really happened.
-    retry_stats.stitched += first_stats.stitched;
-    publishWalkStats(retry_stats);
-    return res;
 }
 
-/// Per-compute walk outcome; folded into the shared counters at the end of the
-/// call so concurrent computes never read each other's in-flight state.
-const WalkStats = struct {
-    chains: usize = 0,
-    large: usize = 0,
-    stitched: usize = 0,
-};
+/// `subject op clip` as open rings for the even-odd rule. The caller frees them with
+/// `freePolygon`. The rings of one operand may cross each other, and may share edges.
+/// `error.TooComplex` is for a file with too many crossings (`Work`).
+pub fn compute(gpa: Allocator, subject: Polygon, clip: Polygon, op: Op) ![][]Pt {
+    var arena = std.heap.ArenaAllocator.init(gpa);
+    defer arena.deinit();
+    const a = arena.allocator();
 
-fn publishWalkStats(s: WalkStats) void {
-    if (s.chains != 0) _ = @atomicRmw(usize, &open_chain_walks, .Add, s.chains, .monotonic);
-    if (s.large != 0) _ = @atomicRmw(usize, &large_open_chains, .Add, s.large, .monotonic);
-    if (s.stitched != 0) _ = @atomicRmw(usize, &stitched_gaps, .Add, s.stitched, .monotonic);
+    const segments = try edgesOf(a, subject, clip);
+    if (segments.len == 0) return gpa.alloc([]Pt, 0);
+    var work: Work = .of(segments.len);
+    const strips = try Strips.init(a, Segment, segments, false);
+    const hot = try hotPixels(a, segments, strips, &work);
+    const pieces = try merge(a, try route(a, segments, strips, hot, &work));
+    return ringsOf(gpa, a, try border(a, pieces, op, &work));
 }
 
-/// Add one operand's rings to the sweep with its self-overlapping collinear
-/// runs cancelled (reduceEdges). Survivors are added in reduceEdges' sorted
-/// order so event ids — the deterministic tie-break — are a function of
-/// geometry alone.
-fn addOperand(sw: *Sweeper, rings: Polygon, subject: bool, gpa: Allocator, scratch: *std.heap.ArenaAllocator) !void {
-    // Everything below dies at return (addEdge copies into the sweep arena), so
-    // the caller's scratch is reused rather than mapped and unmapped per call.
-    _ = scratch.reset(.{ .retain_with_limit = SCRATCH_RETAIN });
-    const sa = scratch.allocator();
-
-    // At most one edge per ring vertex. Reserving matters more than usual here:
-    // `sa` is an arena, so every doubling STRANDS the old buffer as well as
-    // copying it, and this was the largest single copy site in a cold compose.
-    var upper: usize = 0;
-    for (rings) |ring| {
-        if (ring.len >= 3) upper += ring.len;
-    }
-    var raw = std.ArrayList(HEdge).empty;
-    try raw.ensureTotalCapacityPrecise(sa, upper);
-    for (rings) |ring| {
+fn edgesOf(a: Allocator, subject: Polygon, clip: Polygon) ![]Segment {
+    var count: usize = 0;
+    for ([_]Polygon{ subject, clip }) |rings| for (rings) |ring| {
+        count += ring.len;
+    };
+    var out = try std.ArrayList(Segment).initCapacity(a, count);
+    for ([_]Polygon{ subject, clip }, 0..) |rings, operand| for (rings) |ring| {
         if (ring.len < 3) continue;
-        var j = ring.len - 1;
-        for (ring, 0..) |p, i| {
-            if (!ring[j].eql(p)) raw.appendAssumeCapacity(.{ .a = ring[j], .b = p });
-            j = i;
+        var last = ring[ring.len - 1];
+        for (ring) |p| {
+            if (!p.eql(last)) out.appendAssumeCapacity(.{ .a = last, .b = p, .clip = operand == 1 });
+            last = p;
         }
-    }
-    for (try reduceEdges(sa, raw.items)) |e| {
-        try sw.addEdge(e.a, e.b, subject, gpa);
-    }
+    };
+    return out.items;
 }
 
-// ---------------------------------------------------------------------------
-// Result reconstruction — closed contours from the surviving result edges.
-// ---------------------------------------------------------------------------
-//
-// `pointInEvenOdd` is a *global* even-odd over the whole ring-set, so the region
-// depends only on the emitted edge multiset, not on how edges are grouped into
-// rings or whether a ring self-touches at a pinch vertex. Reconstruction therefore
-// needs only to (1) reduce the result edges modulo 2 — canceling the doubled
-// coincident edges an even-odd operand contributes at a shared seam — and (2) walk
-// the survivors into closed loops (Hierholzer: pick any unused incident edge). On
-// the even-degree survivor graph every non-start vertex always has an exit, so the
-// walk always returns to its start on a real edge; the loop's implied edges are
-// exactly the walked edges, keeping even-odd exact. Winding/nesting is deferred to
-// mvt.orientAreaRings.
-
-const EdgeKey = struct { ax: i64, ay: i64, bx: i64, by: i64 };
-
-fn canonEdge(a: Pt, b: Pt) EdgeKey {
-    // Order the endpoints so the two directions of an edge share one key.
-    if (a.x < b.x or (a.x == b.x and a.y <= b.y)) {
-        return .{ .ax = a.x, .ay = a.y, .bx = b.x, .by = b.y };
-    }
-    return .{ .ax = b.x, .ay = b.y, .bx = a.x, .by = a.y };
-}
-
-/// The line through an edge, canonicalised so every collinear edge shares one
-/// key: direction reduced by gcd with a fixed sign, plus the line's offset.
-const LineKey = struct { dx: i64, dy: i64, c: i128 };
-
-fn lineKeyOf(a: Pt, b: Pt) LineKey {
-    var dx: i64 = b.x - a.x;
-    var dy: i64 = b.y - a.y;
-    const g: i64 = @intCast(std.math.gcd(@abs(dx), @abs(dy)));
-    dx = @divExact(dx, g);
-    dy = @divExact(dy, g);
-    if (dx < 0 or (dx == 0 and dy < 0)) {
-        dx = -dx;
-        dy = -dy;
-    }
-    // c = d × a is constant along the line for the canonical d.
-    const c: i128 = @as(i128, dx) * a.y - @as(i128, dy) * a.x;
-    return .{ .dx = dx, .dy = dy, .c = c };
-}
-
-/// Split every edge of a collinear group at every group endpoint interior to
-/// it, so partially-overlapping collinear edges become exactly coincident
-/// pieces the mod-2 reduction can cancel. The sweep subdivides edges pairwise
-/// as it discovers them, but a bundle of 3+ coincident edges (two rings of one
-/// operand sharing a tile-edge run with the other operand) can finish the sweep
-/// subdivided inconsistently; this pass makes the reduction see one common
-/// subdivision. All split points are existing endpoints — exact, no rounding.
-fn splitCollinearGroup(sa: Allocator, group: []const HEdge, out: *std.ArrayList(HEdge)) !void {
-    // Parametrise along the canonical direction: t = d · p (monotonic, exact,
-    // and on one line a parameter identifies its point uniquely).
-    const Cut = struct { t: i128, p: Pt };
-    var cuts = std.ArrayList(Cut).empty;
-    const k = lineKeyOf(group[0].a, group[0].b);
-    for (group) |e| {
-        for ([_]Pt{ e.a, e.b }) |p| {
-            try cuts.append(sa, .{ .t = @as(i128, k.dx) * p.x + @as(i128, k.dy) * p.y, .p = p });
-        }
-    }
-    std.mem.sort(Cut, cuts.items, {}, struct {
-        fn lt(_: void, x: Cut, y: Cut) bool {
-            return x.t < y.t;
-        }
-    }.lt);
-    for (group) |e| {
-        var ta = @as(i128, k.dx) * e.a.x + @as(i128, k.dy) * e.a.y;
-        var tb = @as(i128, k.dx) * e.b.x + @as(i128, k.dy) * e.b.y;
-        var pa = e.a;
-        var pb = e.b;
-        if (ta > tb) {
-            std.mem.swap(i128, &ta, &tb);
-            std.mem.swap(Pt, &pa, &pb);
-        }
-        var prev = pa;
-        var prev_t = ta;
-        for (cuts.items) |cut| {
-            if (cut.t <= prev_t) continue;
-            if (cut.t >= tb) break;
-            try out.append(sa, .{ .a = prev, .b = cut.p });
-            prev = cut.p;
-            prev_t = cut.t;
-        }
-        try out.append(sa, .{ .a = prev, .b = pb });
-    }
-}
-
-/// Reduce an edge multiset to its even-odd boundary: group collinear edges,
-/// split each group to one common subdivision (splitCollinearGroup), and cancel
-/// exactly coincident pieces modulo 2 — a doubled edge flips membership twice
-/// and is no boundary. Output is deterministically sorted (a function of the
-/// input SET alone). The non-overlapping common case stays cheap: one key sort,
-/// no splitting. Result is allocated in `sa`.
-fn reduceEdges(sa: Allocator, raw: []const HEdge) ![]HEdge {
-    const keys = try sa.alloc(LineKey, raw.len);
-    for (raw, 0..) |e, i| keys[i] = lineKeyOf(e.a, e.b);
-    const idx = try sa.alloc(usize, raw.len);
-    for (idx, 0..) |*v, i| v.* = i;
-    const Ctx = struct { keys: []const LineKey, raw: []const HEdge };
-    std.mem.sort(usize, idx, Ctx{ .keys = keys, .raw = raw }, struct {
-        fn lt(ctx: Ctx, x: usize, y: usize) bool {
-            const a = ctx.keys[x];
-            const b = ctx.keys[y];
-            if (a.dx != b.dx) return a.dx < b.dx;
-            if (a.dy != b.dy) return a.dy < b.dy;
-            if (a.c != b.c) return a.c < b.c;
-            const ea = canonEdge(ctx.raw[x].a, ctx.raw[x].b);
-            const eb = canonEdge(ctx.raw[y].a, ctx.raw[y].b);
-            if (ea.ax != eb.ax) return ea.ax < eb.ax;
-            if (ea.ay != eb.ay) return ea.ay < eb.ay;
-            if (ea.bx != eb.bx) return ea.bx < eb.bx;
-            return ea.by < eb.by;
-        }
-    }.lt);
-
-    var out = std.ArrayList(HEdge).empty;
-    var grp = std.ArrayList(HEdge).empty;
-    var pieces = std.ArrayList(HEdge).empty;
-    var i: usize = 0;
-    while (i < idx.len) {
-        var j = i + 1;
-        while (j < idx.len and std.meta.eql(keys[idx[i]], keys[idx[j]])) j += 1;
-        if (j - i == 1) {
-            try out.append(sa, raw[idx[i]]);
-            i = j;
-            continue;
-        }
-        grp.clearRetainingCapacity();
-        for (idx[i..j]) |ri| try grp.append(sa, raw[ri]);
-        pieces.clearRetainingCapacity();
-        try splitCollinearGroup(sa, grp.items, &pieces);
-        // Cancel coincident pieces mod 2: sort canonically, keep odd-count runs.
-        std.mem.sort(HEdge, pieces.items, {}, struct {
-            fn lt(_: void, x: HEdge, y: HEdge) bool {
-                const ea = canonEdge(x.a, x.b);
-                const eb = canonEdge(y.a, y.b);
-                if (ea.ax != eb.ax) return ea.ax < eb.ax;
-                if (ea.ay != eb.ay) return ea.ay < eb.ay;
-                if (ea.bx != eb.bx) return ea.bx < eb.bx;
-                return ea.by < eb.by;
-            }
-        }.lt);
-        var p: usize = 0;
-        while (p < pieces.items.len) {
-            var q = p + 1;
-            const kp = canonEdge(pieces.items[p].a, pieces.items[p].b);
-            while (q < pieces.items.len and std.meta.eql(kp, canonEdge(pieces.items[q].a, pieces.items[q].b))) q += 1;
-            if ((q - p) % 2 == 1) try out.append(sa, pieces.items[p]);
-            p = q;
-        }
-        i = j;
+/// The pieces with another answer of `op` on their two sides.
+fn border(a: Allocator, pieces: []const Piece, op: Op, work: *Work) ![]Piece {
+    if (pieces.len == 0) return &.{};
+    var out = std.ArrayList(Piece).empty;
+    const rows = try Strips.init(a, Piece, pieces, false);
+    // A flat piece has its two sides above and below it, so it looks along the other axis.
+    const any_flat = for (pieces) |p| {
+        if (p.a.y == p.b.y) break true;
+    } else false;
+    const columns = if (any_flat) try Strips.init(a, Piece, pieces, true) else rows;
+    for (pieces, 0..) |p, i| {
+        const flat = p.a.y == p.b.y;
+        const one = try beside(pieces, i, if (flat) columns else rows, flat, work);
+        const two: Sides = .{ .subject = one.subject != p.in.subject, .clip = one.clip != p.in.clip };
+        if (one.has(op) != two.has(op)) try out.append(a, p);
     }
     return out.items;
 }
 
-const HEdge = struct { a: Pt, b: Pt, used: bool = false };
-
-/// Is `v` within ~2 units of segment a-b (perpendicular distance ≤ 2 with the
-/// projection inside the segment, or within ~2.8 of an endpoint)? Exact i128.
-fn nearSegment(v: Pt, a: Pt, b: Pt) bool {
-    const da: i128 = (@as(i128, v.x) - a.x) * (@as(i128, v.x) - a.x) + (@as(i128, v.y) - a.y) * (@as(i128, v.y) - a.y);
-    if (da <= 8) return true;
-    const db: i128 = (@as(i128, v.x) - b.x) * (@as(i128, v.x) - b.x) + (@as(i128, v.y) - b.y) * (@as(i128, v.y) - b.y);
-    if (db <= 8) return true;
-    const abx: i128 = @as(i128, b.x) - a.x;
-    const aby: i128 = @as(i128, b.y) - a.y;
-    const len2 = abx * abx + aby * aby;
-    if (len2 == 0) return false;
-    const avx: i128 = @as(i128, v.x) - a.x;
-    const avy: i128 = @as(i128, v.y) - a.y;
-    const cross = abx * avy - aby * avx;
-    if (cross * cross > 4 * len2) return false;
-    const dot = abx * avx + aby * avy;
-    return dot >= 0 and dot <= len2;
-}
-
-fn connectEdges(gpa: Allocator, all: []const *SweepEvent, stitch: bool, stats: *WalkStats, scratch: *std.heap.ArenaAllocator) ![][]Pt {
-    // Scratch holds only temporaries — the returned contours are gpa-owned — so
-    // this reuses the caller's arena instead of mapping a fresh one per call.
-    _ = scratch.reset(.{ .retain_with_limit = SCRATCH_RETAIN });
-    const sa = scratch.allocator();
-
-    // (1) Collect the result edges and reduce them to the even-odd boundary:
-    // reduceEdges splits collinear bundles to one common subdivision and cancels
-    // coincident pieces modulo 2 (the doubled edges an even-odd operand
-    // contributes at a shared seam). Its deterministically sorted output also
-    // fixes the trace order (ring order / start vertex) as a function of
-    // geometry alone — the byte-stability the bake==live contract needs.
-    var raw = std.ArrayList(HEdge).empty;
-    try raw.ensureTotalCapacity(sa, all.len);
-    for (all) |e| {
-        if (!(e.left and e.in_result)) continue;
-        if (e.p.eql(e.other.p)) continue;
-        raw.appendAssumeCapacity(.{ .a = e.p, .b = e.other.p });
+/// The border as rings. Each corner has an even number of pieces, so a walk that starts at a
+/// corner ends there. `error.OpenRing` would be a fault of this file.
+fn ringsOf(gpa: Allocator, a: Allocator, pieces: []const Piece) ![][]Pt {
+    const End = struct { p: Pt, piece: u32 };
+    const ends = try a.alloc(End, 2 * pieces.len);
+    for (pieces, 0..) |p, i| {
+        ends[2 * i] = .{ .p = p.a, .piece = @intCast(i) };
+        ends[2 * i + 1] = .{ .p = p.b, .piece = @intCast(i) };
     }
-    var edges = std.ArrayList(HEdge).empty;
-    try edges.appendSlice(sa, try reduceEdges(sa, raw.items));
-
-    var adj = std.AutoHashMap(Pt, std.ArrayList(usize)).init(sa);
-    for (edges.items, 0..) |e, idx| {
-        for ([_]Pt{ e.a, e.b }) |p| {
-            const gop = try adj.getOrPut(p);
-            if (!gop.found_existing) gop.value_ptr.* = std.ArrayList(usize).empty;
-            try gop.value_ptr.append(sa, idx);
+    std.mem.sort(End, ends, {}, struct {
+        fn lt(_: void, u: End, v: End) bool {
+            return if (u.p.eql(v.p)) u.piece < v.piece else before({}, u.p, v.p);
         }
+    }.lt);
+    // For each piece, the first end at each of its two corners. next[] is the first end at a
+    // corner that the walk has not looked at.
+    const at = try a.alloc([2]u32, pieces.len);
+    var first: u32 = 0;
+    for (ends, 0..) |e, i| {
+        if (!e.p.eql(ends[first].p)) first = @intCast(i);
+        at[e.piece][@intFromBool(e.p.eql(pieces[e.piece].b))] = first;
     }
+    const next = try a.alloc(u32, ends.len);
+    for (next, 0..) |*x, i| x.* = @intCast(i);
+    const used = try a.alloc(bool, pieces.len);
+    @memset(used, false);
 
-    // (2a) Seam parity repair — FINAL pass only. The robust retry decides every
-    // NORMAL edge exactly by region sampling, but coincident cross-operand seam
-    // edges keep the sweep's transition typing, which snap debris on a diagonal
-    // seam can corrupt. Parity pins them down: on a correct boundary every
-    // vertex has even degree, so a seam edge whose BOTH endpoints are odd is
-    // included/excluded wrongly — toggling it flips both endpoint parities
-    // (monotone: odd count strictly drops by two per toggle, so this
-    // terminates). Seam edges not incident to odd vertices keep their typing.
-    if (stitch) {
-        var present = std.AutoHashMap(EdgeKey, usize).init(sa);
-        for (edges.items, 0..) |e, idx| try present.put(canonEdge(e.a, e.b), idx);
-        var deg = std.AutoHashMap(Pt, u32).init(sa);
-        for (edges.items) |e| {
-            for ([_]Pt{ e.a, e.b }) |pp| {
-                const gop = try deg.getOrPut(pp);
-                if (!gop.found_existing) gop.value_ptr.* = 0;
-                gop.value_ptr.* += 1;
-            }
-        }
-        var seams = std.ArrayList(HEdge).empty;
-        {
-            var seen = std.AutoHashMap(EdgeKey, void).init(sa);
-            for (all) |e| {
-                if (!e.left) continue;
-                if (e.edge_type == .normal and !e.undecided) continue;
-                if (e.p.eql(e.other.p)) continue;
-                const k = canonEdge(e.p, e.other.p);
-                if (seen.contains(k)) continue;
-                try seen.put(k, {});
-                try seams.append(sa, .{ .a = e.p, .b = e.other.p });
-            }
-        }
-        std.mem.sort(HEdge, seams.items, {}, struct {
-            fn lt(_: void, x: HEdge, y: HEdge) bool {
-                const ka = canonEdge(x.a, x.b);
-                const kb = canonEdge(y.a, y.b);
-                if (ka.ax != kb.ax) return ka.ax < kb.ax;
-                if (ka.ay != kb.ay) return ka.ay < kb.ay;
-                if (ka.bx != kb.bx) return ka.bx < kb.bx;
-                return ka.by < kb.by;
-            }
-        }.lt);
-        var changed = true;
-        while (changed) {
-            changed = false;
-            for (seams.items) |se| {
-                const da = deg.get(se.a) orelse 0;
-                const db = deg.get(se.b) orelse 0;
-                if (da % 2 == 0 or db % 2 == 0) continue;
-                const k = canonEdge(se.a, se.b);
-                if (present.get(k)) |idx| {
-                    // Included wrongly: remove (swap-remove keeps indices dense).
-                    _ = present.remove(k);
-                    const last = edges.items.len - 1;
-                    if (idx != last) {
-                        edges.items[idx] = edges.items[last];
-                        try present.put(canonEdge(edges.items[idx].a, edges.items[idx].b), idx);
-                    }
-                    edges.items.len = last;
-                    deg.getPtr(se.a).?.* -= 1;
-                    deg.getPtr(se.b).?.* -= 1;
-                } else {
-                    try edges.append(sa, .{ .a = se.a, .b = se.b });
-                    try present.put(k, edges.items.len - 1);
-                    for ([_]Pt{ se.a, se.b }) |pp| {
-                        const gop = try deg.getOrPut(pp);
-                        if (!gop.found_existing) gop.value_ptr.* = 0;
-                        gop.value_ptr.* += 1;
-                    }
-                }
-                changed = true;
-            }
-        }
-        // Rebuild adjacency over the repaired edge set (sorted for determinism).
-        std.mem.sort(HEdge, edges.items, {}, struct {
-            fn lt(_: void, x: HEdge, y: HEdge) bool {
-                if (x.a.x != y.a.x) return x.a.x < y.a.x;
-                if (x.a.y != y.a.y) return x.a.y < y.a.y;
-                if (x.b.x != y.b.x) return x.b.x < y.b.x;
-                return x.b.y < y.b.y;
-            }
-        }.lt);
-        adj.clearRetainingCapacity();
-        for (edges.items, 0..) |e, idx| {
-            for ([_]Pt{ e.a, e.b }) |pp| {
-                const gop = try adj.getOrPut(pp);
-                if (!gop.found_existing) gop.value_ptr.* = std.ArrayList(usize).empty;
-                try gop.value_ptr.append(sa, idx);
-            }
-        }
-    }
-
-    // (2) Micro-stitch snap-divergence gaps — FINAL pass only (the flag-driven
-    // first pass must dead-end loudly so the robust retry can recompute its
-    // memberships; stitching there would paper over flag corruption). Crossings
-    // of near-parallel edges can snap to ADJACENT lattice points, leaving stub
-    // edges whose endpoints miss their partners by a few units — odd-degree
-    // vertices in close pairs. Pairing each with its nearest odd peer within
-    // the snap radius and adding the connecting micro-edge closes the walk with
-    // bounded (sub-pixel) error; anything farther apart is a real defect and
-    // stays a countable dead end.
-    if (stitch) {
-        var odd = std.ArrayList(Pt).empty;
-        var deg_it = adj.iterator();
-        while (deg_it.next()) |entry| {
-            if (entry.value_ptr.items.len % 2 != 0) try odd.append(sa, entry.key_ptr.*);
-        }
-        std.mem.sort(Pt, odd.items, {}, struct {
-            fn lt(_: void, x: Pt, y: Pt) bool {
-                if (x.x != y.x) return x.x < y.x;
-                return x.y < y.y;
-            }
-        }.lt);
-        const micro_r2: i128 = 16 * 16;
-        const cert_r2: i128 = 1024 * 1024;
-        var paired = try sa.alloc(bool, odd.items.len);
-        @memset(paired, false);
-        for (odd.items, 0..) |v, i| {
-            if (paired[i]) continue;
-            var best: ?usize = null;
-            var best_d2: i128 = cert_r2 + 1;
-            for (odd.items[i + 1 ..], i + 1..) |w, j| {
-                if (paired[j]) continue;
-                const dx: i128 = w.x - v.x;
-                const dy: i128 = w.y - v.y;
-                const d2 = dx * dx + dy * dy;
-                if (d2 >= best_d2) continue;
-                if (d2 > micro_r2) {
-                    // Beyond the blind micro radius a stitch is allowed only
-                    // along real boundary geometry: each endpoint AND the
-                    // stitch midpoint must lie on (subdivided) input segments,
-                    // so the stitch tracks an actual edge run — possibly across
-                    // a polyline vertex — rather than inventing a chord.
-                    const m: Pt = .{ .x = @divTrunc(v.x + w.x, 2), .y = @divTrunc(v.y + w.y, 2) };
-                    var okv = false;
-                    var okw = false;
-                    var okm = false;
-                    for (all) |ev| {
-                        if (!ev.left) continue;
-                        if (!okv and nearSegment(v, ev.p, ev.other.p)) okv = true;
-                        if (!okw and nearSegment(w, ev.p, ev.other.p)) okw = true;
-                        if (!okm and nearSegment(m, ev.p, ev.other.p)) okm = true;
-                        if (okv and okw and okm) break;
-                    }
-                    if (!(okv and okw and okm)) continue;
-                }
-                best_d2 = d2;
-                best = j;
-            }
-            const j = best orelse continue;
-            paired[i] = true;
-            paired[j] = true;
-            stats.stitched += 1;
-            const idx = edges.items.len;
-            try edges.append(sa, .{ .a = v, .b = odd.items[j] });
-            for ([_]Pt{ v, odd.items[j] }) |pp| {
-                const gop = try adj.getOrPut(pp);
-                if (!gop.found_existing) gop.value_ptr.* = std.ArrayList(usize).empty;
-                try gop.value_ptr.append(sa, idx);
-            }
-        }
-    }
-
-    // (2) Walk closed loops.
     var out = std.ArrayList([]Pt).empty;
     errdefer {
-        for (out.items) |c| gpa.free(c);
+        for (out.items) |ring| gpa.free(ring);
         out.deinit(gpa);
     }
-    for (edges.items) |e0| {
-        if (e0.used) continue;
-        var ring = std.ArrayList(Pt).empty;
-        defer ring.deinit(sa);
-        const loop_start = e0.a;
-        var cur = loop_start;
-        try ring.append(sa, cur);
-        var guard: usize = 0;
-        const cap = edges.items.len + 2;
-        while (guard <= cap) : (guard += 1) {
-            const incident = adj.getPtr(cur).?;
-            var picked: ?usize = null;
-            for (incident.items) |ei| {
-                if (!edges.items[ei].used) {
-                    picked = ei;
-                    break;
-                }
-            }
-            const ei = picked orelse {
-                stats.chains += 1; // dead end: the emitted chain closes on a chord
-                const cdx: i128 = cur.x - loop_start.x;
-                const cdy: i128 = cur.y - loop_start.y;
-                if (cdx * cdx + cdy * cdy > 32 * 32) stats.large += 1;
-                break;
-            };
-            edges.items[ei].used = true;
-            cur = if (edges.items[ei].a.eql(cur)) edges.items[ei].b else edges.items[ei].a;
-            if (cur.eql(loop_start)) break; // closed on a real edge
-            try ring.append(sa, cur);
+    var ring = std.ArrayList(Pt).empty;
+    for (pieces, 0..) |start, s| {
+        if (used[s]) continue;
+        used[s] = true;
+        ring.clearRetainingCapacity();
+        try ring.append(a, start.a);
+        var corner = start.b;
+        var group = at[s][1];
+        while (!corner.eql(start.a)) {
+            try ring.append(a, corner);
+            while (next[group] < ends.len and ends[next[group]].p.eql(corner) and used[ends[next[group]].piece]) next[group] += 1;
+            if (next[group] == ends.len or !ends[next[group]].p.eql(corner)) return error.OpenRing;
+            const i = ends[next[group]].piece;
+            used[i] = true;
+            const side: usize = @intFromBool(pieces[i].a.eql(corner));
+            corner = if (side == 1) pieces[i].b else pieces[i].a;
+            group = at[i][side];
         }
-        if (ring.items.len >= 3) try out.append(gpa, try gpa.dupe(Pt, ring.items));
+        const copy = try gpa.dupe(Pt, ring.items);
+        out.append(gpa, copy) catch |e| {
+            gpa.free(copy);
+            return e;
+        };
     }
     return out.toOwnedSlice(gpa);
+}
+
+// ---- the strips -----------------------------------------------------------------
+
+/// The edges by strips of y, or of x when `turned`: a question for one y reads one strip.
+/// The count of the strips keeps the sum of the entries under 6 for an edge.
+const Strips = struct {
+    low: i64,
+    size: i64,
+    /// The entries of strip k are items[start[k]..start[k + 1]].
+    start: []const usize,
+    items: []const u32,
+
+    fn init(a: Allocator, comptime T: type, edges: []const T, turned: bool) !Strips {
+        var low: i64 = std.math.maxInt(i64);
+        var high: i64 = std.math.minInt(i64);
+        var sum: i128 = 0;
+        for (edges) |e| {
+            const lo, const hi = extent(e, turned);
+            low = @min(low, lo);
+            high = @max(high, hi);
+            sum += hi - lo;
+        }
+        const range: i128 = @as(i128, high) - low + 1;
+        const n: i128 = @intCast(edges.len);
+        const count = @max(1, @min(range, n, @divTrunc(4 * n * range, sum + 1)));
+        var s: Strips = .{ .low = low, .size = @intCast(@divTrunc(range + count - 1, count)), .start = &.{}, .items = &.{} };
+        const start = try a.alloc(usize, s.of(high) + 2);
+        @memset(start, 0);
+        for (edges) |e| {
+            const lo, const hi = extent(e, turned);
+            for (s.of(lo)..s.of(hi) + 1) |k| start[k + 1] += 1;
+        }
+        for (1..start.len) |k| start[k] += start[k - 1];
+        const items = try a.alloc(u32, start[start.len - 1]);
+        const next = try a.dupe(usize, start);
+        for (edges, 0..) |e, i| {
+            const lo, const hi = extent(e, turned);
+            for (s.of(lo)..s.of(hi) + 1) |k| {
+                items[next[k]] = @intCast(i);
+                next[k] += 1;
+            }
+        }
+        s.start = start;
+        s.items = items;
+        return s;
+    }
+
+    fn extent(e: anytype, turned: bool) struct { i64, i64 } {
+        const u, const v = if (turned) .{ e.a.x, e.b.x } else .{ e.a.y, e.b.y };
+        return .{ @min(u, v), @max(u, v) };
+    }
+
+    fn of(s: Strips, v: i64) usize {
+        return @intCast(@divFloor(v - s.low, s.size));
+    }
+
+    fn strip(s: Strips, k: usize) []const u32 {
+        return s.items[s.start[k]..s.start[k + 1]];
+    }
+};
+
+// ---- the hot pixels -------------------------------------------------------------
+
+fn before(_: void, p: Pt, q: Pt) bool {
+    return if (p.x != q.x) p.x < q.x else p.y < q.y;
+}
+
+/// The hot pixels of each strip, in the order of x.
+fn hotPixels(a: Allocator, segments: []const Segment, strips: Strips, work: *Work) ![]const []const Pt {
+    const hot = try a.alloc(std.ArrayList(Pt), strips.start.len - 1);
+    @memset(hot, .empty);
+    for (segments) |s| for ([_]Pt{ s.a, s.b }) |p| try hot[strips.of(p.y)].append(a, p);
+
+    var order = std.ArrayList(u32).empty;
+    for (0..hot.len) |k| {
+        order.clearRetainingCapacity();
+        try order.appendSlice(a, strips.strip(k));
+        std.mem.sort(u32, order.items, segments, struct {
+            fn lt(all: []const Segment, i: u32, j: u32) bool {
+                const u = @min(all[i].a.x, all[i].b.x);
+                const v = @min(all[j].a.x, all[j].b.x);
+                return if (u != v) u < v else i < j;
+            }
+        }.lt);
+        for (order.items, 0..) |i, at| {
+            const s = segments[i];
+            const right = @max(s.a.x, s.b.x);
+            for (order.items[at + 1 ..]) |j| {
+                const t = segments[j];
+                if (@min(t.a.x, t.b.x) > right) break;
+                try work.step(1);
+                const low = @max(@min(s.a.y, s.b.y), @min(t.a.y, t.b.y));
+                // Two edges can be in many strips together: the first one has the pair.
+                if (low > @min(@max(s.a.y, s.b.y), @max(t.a.y, t.b.y)) or strips.of(low) != k) continue;
+                if (crossing(s, t)) |p| {
+                    try work.keep();
+                    try hot[strips.of(p.y)].append(a, p);
+                }
+            }
+        }
+    }
+    const out = try a.alloc([]const Pt, hot.len);
+    for (hot, out) |*h, *o| {
+        std.mem.sort(Pt, h.items, {}, before);
+        var n: usize = 0;
+        for (h.items) |p| {
+            if (n > 0 and h.items[n - 1].eql(p)) continue;
+            h.items[n] = p;
+            n += 1;
+        }
+        o.* = h.items[0..n];
+    }
+    return out;
+}
+
+/// The pixel with the crossing of two edges that are not parallel. The ends of two edges on
+/// one line are hot already.
+fn crossing(s: Segment, t: Segment) ?Pt {
+    const dx: i128 = s.b.x - s.a.x;
+    const dy: i128 = s.b.y - s.a.y;
+    const ex: i128 = t.b.x - t.a.x;
+    const ey: i128 = t.b.y - t.a.y;
+    const fx: i128 = t.a.x - s.a.x;
+    const fy: i128 = t.a.y - s.a.y;
+    var den = dx * ey - dy * ex;
+    if (den == 0) return null;
+    var u = fx * ey - fy * ex;
+    var v = fx * dy - fy * dx;
+    if (den < 0) {
+        den = -den;
+        u = -u;
+        v = -v;
+    }
+    if (u < 0 or u > den or v < 0 or v > den) return null;
+    return .{
+        .x = s.a.x + @as(i64, @intCast(@divFloor(2 * u * dx + den, 2 * den))),
+        .y = s.a.y + @as(i64, @intCast(@divFloor(2 * u * dy + den, 2 * den))),
+    };
+}
+
+// ---- the way of an edge through the hot pixels ----------------------------------
+
+/// The place on an edge where it comes into a pixel, as a fraction of its length. `open`
+/// when that place is not in the pixel.
+const Place = struct {
+    num: i128,
+    den: i128,
+    open: bool = false,
+
+    fn order(p: Place, q: Place) std.math.Order {
+        return std.math.order(p.num * q.den, q.num * p.den);
+    }
+};
+
+/// Where the edge comes into the pixel of `p`, or null when it does not touch it. The pixel
+/// has its left and its lower side, and not the two others.
+fn enters(s: Segment, p: Pt) ?Place {
+    var from: Place = .{ .num = 0, .den = 1 };
+    var to: Place = .{ .num = 1, .den = 1 };
+    for ([_][3]i64{ .{ s.a.x, s.b.x, p.x }, .{ s.a.y, s.b.y, p.y } }) |axis| {
+        const d: i128 = 2 * (@as(i128, axis[1]) - axis[0]);
+        const c: i128 = 2 * (@as(i128, axis[2]) - axis[0]);
+        // The numbers of this axis in the pixel are c - 1 <= d * t < c + 1.
+        if (d == 0) {
+            if (c - 1 > 0 or c + 1 <= 0) return null;
+            continue;
+        }
+        const in: Place = if (d > 0) .{ .num = c - 1, .den = d } else .{ .num = -(c + 1), .den = -d, .open = true };
+        const out: Place = if (d > 0) .{ .num = c + 1, .den = d, .open = true } else .{ .num = -(c - 1), .den = -d };
+        switch (in.order(from)) {
+            .gt => from = in,
+            .eq => from.open = from.open or in.open,
+            .lt => {},
+        }
+        switch (out.order(to)) {
+            .lt => to = out,
+            .eq => to.open = to.open or out.open,
+            .gt => {},
+        }
+    }
+    return switch (from.order(to)) {
+        .lt => from,
+        .eq => if (from.open or to.open) null else from,
+        .gt => null,
+    };
+}
+
+/// Each edge as its pieces from one hot pixel to the next.
+fn route(a: Allocator, segments: []const Segment, strips: Strips, hot: []const []const Pt, work: *Work) ![]Segment {
+    const Stop = struct { p: Pt, at: Place };
+    var out = std.ArrayList(Segment).empty;
+    var stops = std.ArrayList(Stop).empty;
+    for (segments) |s| {
+        stops.clearRetainingCapacity();
+        const low = @min(s.a.y, s.b.y);
+        const high = @max(s.a.y, s.b.y);
+        for (strips.of(@max(low - 1, strips.low))..@min(strips.of(high + 1), hot.len - 1) + 1) |k| {
+            const left, const right = reach(s, strips, k);
+            const first = std.sort.partitionPoint(Pt, hot[k], left, struct {
+                fn less(x: i64, p: Pt) bool {
+                    return p.x < x;
+                }
+            }.less);
+            for (hot[k][first..]) |p| {
+                if (p.x > right) break;
+                try work.step(1);
+                if (p.y < low - 1 or p.y > high + 1) continue;
+                if (enters(s, p)) |at| {
+                    try work.keep();
+                    try stops.append(a, .{ .p = p, .at = at });
+                }
+            }
+        }
+        std.mem.sort(Stop, stops.items, {}, struct {
+            fn lt(_: void, u: Stop, v: Stop) bool {
+                return switch (u.at.order(v.at)) {
+                    .lt => true,
+                    .gt => false,
+                    .eq => !u.at.open and v.at.open,
+                };
+            }
+        }.lt);
+        for (stops.items[0 .. stops.items.len - 1], stops.items[1..]) |u, v| try out.append(a, .{ .a = u.p, .b = v.p, .clip = s.clip });
+    }
+    return out.items;
+}
+
+/// The numbers of x that the edge has in strip `k`, with some room for the rounding.
+fn reach(s: Segment, strips: Strips, k: usize) struct { i64, i64 } {
+    const lo = @min(s.a.x, s.b.x) - 1;
+    const hi = @max(s.a.x, s.b.x) + 1;
+    if (s.a.y == s.b.y) return .{ lo, hi };
+    const slope = @as(f64, @floatFromInt(s.b.x - s.a.x)) / @as(f64, @floatFromInt(s.b.y - s.a.y));
+    var ends: [2]i64 = undefined;
+    const bottom = strips.low + @as(i64, @intCast(k)) * strips.size;
+    for ([_]i64{ bottom - 1, bottom + strips.size + 1 }, &ends) |y, *x| {
+        const clamped = std.math.clamp(y, @min(s.a.y, s.b.y), @max(s.a.y, s.b.y));
+        x.* = s.a.x + @as(i64, @intFromFloat(@round(slope * @as(f64, @floatFromInt(clamped - s.a.y)))));
+    }
+    return .{ @max(lo, @min(ends[0], ends[1]) - 3), @min(hi, @max(ends[0], ends[1]) + 3) };
+}
+
+// ---- the two sides of an edge ---------------------------------------------------
+
+/// For the two operands: whether an edge is a border of it, or whether a place is in it.
+const Sides = struct {
+    subject: bool = false,
+    clip: bool = false,
+
+    fn has(s: Sides, op: Op) bool {
+        return switch (op) {
+            .intersect => s.subject and s.clip,
+            .unite => s.subject or s.clip,
+            .diff => s.subject and !s.clip,
+            .sym_diff => s.subject != s.clip,
+        };
+    }
+};
+
+const Piece = struct { a: Pt, b: Pt, in: Sides };
+
+/// Equal pieces as one. A piece that an operand has twice is no border of it.
+fn merge(a: Allocator, segments: []Segment) ![]Piece {
+    for (segments) |*s| if (before({}, s.b, s.a)) std.mem.swap(Pt, &s.a, &s.b);
+    std.mem.sort(Segment, segments, {}, struct {
+        fn lt(_: void, u: Segment, v: Segment) bool {
+            return if (u.a.eql(v.a)) before({}, u.b, v.b) else before({}, u.a, v.a);
+        }
+    }.lt);
+    var out = std.ArrayList(Piece).empty;
+    var i: usize = 0;
+    while (i < segments.len) {
+        var p: Piece = .{ .a = segments[i].a, .b = segments[i].b, .in = .{} };
+        while (i < segments.len and segments[i].a.eql(p.a) and segments[i].b.eql(p.b)) : (i += 1) {
+            if (segments[i].clip) p.in.clip = !p.in.clip else p.in.subject = !p.in.subject;
+        }
+        if (p.in.subject or p.in.clip) try out.append(a, p);
+    }
+    return out.items;
+}
+
+/// The operands that have the ground directly beside the middle of a piece, on its side of
+/// the larger x, or of the larger y when `turned`: the count of the borders from there on.
+fn beside(pieces: []const Piece, i: usize, strips: Strips, turned: bool, work: *Work) !Sides {
+    const V = struct {
+        fn of(p: Pt, t: bool) Pt {
+            return if (t) .{ .x = p.y, .y = p.x } else p;
+        }
+    };
+    const ea = V.of(pieces[i].a, turned);
+    const eb = V.of(pieces[i].b, turned);
+    // Twice the middle, so it is a whole number.
+    const mx: i128 = ea.x + eb.x;
+    const my: i128 = ea.y + eb.y;
+    var out: Sides = .{};
+    const near = strips.strip(strips.of(@intCast(@divFloor(my, 2))));
+    try work.step(near.len);
+    for (near) |k| {
+        if (k == i) continue;
+        var p = V.of(pieces[k].a, turned);
+        var q = V.of(pieces[k].b, turned);
+        if ((2 * @as(i128, p.y) > my) == (2 * @as(i128, q.y) > my)) continue;
+        if (p.y > q.y) std.mem.swap(Pt, &p, &q);
+        const dx: i128 = q.x - p.x;
+        const dy: i128 = q.y - p.y;
+        const at = (my - 2 * @as(i128, p.y)) * dx - (mx - 2 * @as(i128, p.x)) * dy;
+        // A piece through the middle itself lies on the side to which it goes from there.
+        const up: i128 = if (eb.y > ea.y) 1 else -1;
+        const beyond = if (at != 0) at > 0 else dx * (eb.y - ea.y) * up > (eb.x - ea.x) * up * dy;
+        if (!beyond) continue;
+        if (pieces[k].in.subject) out.subject = !out.subject;
+        if (pieces[k].in.clip) out.clip = !out.clip;
+    }
+    return out;
 }
 
 pub fn freePolygon(gpa: Allocator, poly: [][]Pt) void {
@@ -1036,21 +599,27 @@ fn dupePolygon(gpa: Allocator, poly: Polygon) ![][]Pt {
     return out;
 }
 
-/// Union of many polygons via a pairwise fold. Each fold step unions the clean
-/// accumulator with one clean input, so no fold ever sees a self-overlapping
-/// operand — this is the primitive that turns a bag of (possibly mutually
-/// overlapping) ENC coverage rings into one simple partition operand, and the
-/// reason `compute`'s simple-operand precondition is never violated in practice.
+/// The union of many polygons, also when they lie on each other. It joins them in pairs, and
+/// then the results in pairs, so many small ones do not go again and again through one that
+/// grows.
 pub fn unionAll(gpa: Allocator, polys: []const Polygon) ![][]Pt {
     if (polys.len == 0) return gpa.alloc([]Pt, 0);
-    var acc = try dupePolygon(gpa, polys[0]);
-    errdefer freePolygon(gpa, acc);
-    for (polys[1..]) |p| {
-        const next = try compute(gpa, acc, p, .unite);
-        freePolygon(gpa, acc);
-        acc = next;
+    var arenas: [2]std.heap.ArenaAllocator = .{ .init(gpa), .init(gpa) };
+    defer for (&arenas) |*a| a.deinit();
+    var now = try arenas[0].allocator().dupe(Polygon, polys);
+    var side: usize = 0;
+    while (now.len > 1) {
+        side = 1 - side;
+        const a = arenas[side].allocator();
+        const next = try a.alloc(Polygon, (now.len + 1) / 2);
+        for (next, 0..) |*n, i| {
+            const alone = 2 * i + 1 == now.len;
+            n.* = if (alone) @ptrCast(try dupePolygon(a, now[2 * i])) else @ptrCast(try compute(a, now[2 * i], now[2 * i + 1], .unite));
+        }
+        now = next;
+        _ = arenas[1 - side].reset(.retain_capacity);
     }
-    return acc;
+    return dupePolygon(gpa, now[0]);
 }
 
 // ---------------------------------------------------------------------------
@@ -1081,59 +650,6 @@ pub fn pointInEvenOdd(rings: []const []const Pt, x: i64, y: i64) bool {
         }
     }
     return inside;
-}
-
-/// Even-odd containment of the DOUBLED-scale point (x2,y2) in a ring-set whose
-/// coordinates are at 1× — i.e. containment of the exact rational midpoint
-/// (x2/2, y2/2). Ring coordinates are doubled in the arithmetic (×2 stays in
-/// i64; the crossing products promote to i128 as everywhere else). This is the
-/// robust-fallback membership test: exact, no rounding.
-fn pointInEvenOddScaled2(rings: []const []const Pt, x2: i64, y2: i64) bool {
-    var inside = false;
-    for (rings) |ring| {
-        if (ring.len < 3) continue;
-        var j = ring.len - 1;
-        for (ring, 0..) |pi, i| {
-            const pj = ring[j];
-            j = i;
-            const yi = 2 * pi.y;
-            const yj = 2 * pj.y;
-            if ((yi > y2) != (yj > y2)) {
-                const dy: i128 = @as(i128, yj) - yi;
-                const lhs: i128 = (@as(i128, x2) - 2 * pi.x) * dy;
-                const rhs: i128 = (@as(i128, y2) - yi) * (@as(i128, 2 * pj.x) - 2 * pi.x);
-                if (dy > 0) {
-                    if (lhs < rhs) inside = !inside;
-                } else {
-                    if (lhs > rhs) inside = !inside;
-                }
-            }
-        }
-    }
-    return inside;
-}
-
-/// True if the DOUBLED-scale point (x2,y2) lies exactly on an edge of the
-/// 1×-coordinate ring-set (pointOnEdge at the rational midpoint).
-fn pointOnEdgeScaled2(rings: []const []const Pt, x2: i64, y2: i64) bool {
-    for (rings) |ring| {
-        if (ring.len < 2) continue;
-        var j = ring.len - 1;
-        for (ring, 0..) |pi, i| {
-            const pj = ring[j];
-            j = i;
-            const ax = 2 * pj.x;
-            const ay = 2 * pj.y;
-            const bx = 2 * pi.x;
-            const by = 2 * pi.y;
-            const cross: i128 = (@as(i128, bx) - ax) * (@as(i128, y2) - ay) - (@as(i128, by) - ay) * (@as(i128, x2) - ax);
-            if (cross != 0) continue;
-            if (x2 < @min(ax, bx) or x2 > @max(ax, bx)) continue;
-            if (y2 < @min(ay, by) or y2 > @max(ay, by)) continue;
-            return true;
-        }
-    }
-    return false;
 }
 
 /// True if (x,y) lies exactly on any edge of the ring-set. Used by tests to
@@ -1510,4 +1026,126 @@ test "determinism: same input yields byte-identical rings" {
     for (r1, r2) |ring1, ring2| {
         try testing.expectEqualSlices(Pt, ring1, ring2);
     }
+}
+
+/// A point is far enough from each edge that rounding cannot put it on the other side.
+fn isFar(rings: Polygon, c: Pt) bool {
+    for (rings) |ring| for (ring, 0..) |u, i| {
+        const v = ring[(i + 1) % ring.len];
+        const dx: f64 = @floatFromInt(v.x - u.x);
+        const dy: f64 = @floatFromInt(v.y - u.y);
+        const cx: f64 = @floatFromInt(c.x - u.x);
+        const cy: f64 = @floatFromInt(c.y - u.y);
+        const t = if (dx == 0 and dy == 0) 0 else std.math.clamp((cx * dx + cy * dy) / (dx * dx + dy * dy), 0, 1);
+        if (std.math.hypot(cx - t * dx, cy - t * dy) < 3) return false;
+    };
+    return true;
+}
+
+/// Each corner of the result has an even number of edges, and no edge is there twice.
+fn expectClosed(a: Allocator, rings: Polygon) !void {
+    var seen = std.AutoHashMap([2]Pt, void).init(a);
+    for (rings) |ring| for (ring, 0..) |u, i| {
+        const v = ring[(i + 1) % ring.len];
+        const got = try seen.getOrPut(if (before({}, u, v)) .{ u, v } else .{ v, u });
+        try testing.expect(!got.found_existing and !u.eql(v));
+    };
+}
+
+test "borders that are almost one border" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var prng = std.Random.DefaultPrng.init(157);
+    const r = prng.random();
+    for (0..6000) |k| {
+        _ = arena.reset(.retain_capacity);
+        const span: i64 = ([_]i64{ 40, 4096, 40_000_000 })[k % 3];
+        // Stars around one middle: a corner of the second one is often beside one of the
+        // first, on it, or on one of its edges.
+        var stars: [2][]Pt = undefined;
+        for (&stars, 0..) |*star, which| {
+            star.* = try a.alloc(Pt, r.intRangeAtMost(usize, 3, 9));
+            for (star.*, 0..) |*p, i| {
+                const turn = std.math.tau * (@as(f64, @floatFromInt(i)) + r.float(f64) * 0.8) / @as(f64, @floatFromInt(star.len));
+                const far = (0.1 + 0.4 * r.float(f64)) * @as(f64, @floatFromInt(span));
+                p.* = .{ .x = @divTrunc(span, 2) + @as(i64, @intFromFloat(far * @cos(turn))), .y = @divTrunc(span, 2) + @as(i64, @intFromFloat(far * @sin(turn))) };
+                if (which == 0 or r.boolean()) continue;
+                const o = stars[0];
+                const j = r.uintLessThan(usize, o.len);
+                p.* = o[j];
+                if (r.boolean()) {
+                    const q = o[(j + 1) % o.len];
+                    p.* = .{ .x = @divTrunc(p.x + q.x, 2), .y = @divTrunc(p.y + q.y, 2) };
+                }
+                p.x += r.intRangeAtMost(i64, -1, 1);
+                p.y += r.intRangeAtMost(i64, -1, 1);
+            }
+        }
+        const p: Polygon = &.{stars[0]};
+        const q: Polygon = &.{stars[1]};
+        for ([_]Op{ .unite, .intersect, .diff, .sym_diff }) |op| {
+            const res = try compute(a, p, q, op);
+            try expectClosed(a, res);
+            for (0..40) |_| {
+                const c: Pt = .{ .x = r.intRangeAtMost(i64, 0, span), .y = r.intRangeAtMost(i64, 0, span) };
+                if (!isFar(p, c) or !isFar(q, c)) continue;
+                try testing.expectEqual(combine(op, pointInEvenOdd(p, c.x, c.y), pointInEvenOdd(q, c.x, c.y)), pointInEvenOdd(res, c.x, c.y));
+            }
+        }
+    }
+}
+
+test "a union of many bands holds each of them" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var prng = std.Random.DefaultPrng.init(400);
+    const r = prng.random();
+    const bands = try a.alloc(Polygon, 400);
+    for (bands) |*b| {
+        const x = r.intRangeAtMost(i64, 0, 4000);
+        const y = r.intRangeAtMost(i64, 0, 4000);
+        const w = r.intRangeAtMost(i64, 10, 900);
+        const h = r.intRangeAtMost(i64, -300, 300);
+        b.* = try a.dupe([]const Pt, &.{try a.dupe(Pt, &.{ .{ .x = x, .y = y }, .{ .x = x + w, .y = y + h }, .{ .x = x + w, .y = y + h + 16 }, .{ .x = x, .y = y + 16 } })});
+    }
+    const all = try unionAll(testing.allocator, bands);
+    defer freePolygon(testing.allocator, all);
+    try expectClosed(a, all);
+    for (0..4000) |_| {
+        const c: Pt = .{ .x = r.intRangeAtMost(i64, 0, 5000), .y = r.intRangeAtMost(i64, -400, 4400) };
+        var in = false;
+        const far = for (bands) |b| {
+            if (!isFar(b, c)) break false;
+            in = in or pointInEvenOdd(b, c.x, c.y);
+        } else true;
+        if (far) try testing.expectEqual(in, pointInEvenOdd(all, c.x, c.y));
+    }
+}
+
+/// A comb with `n` teeth, on its side when `turned`: each tooth of one crosses each of the
+/// other.
+fn comb(a: Allocator, n: usize, turned: bool) ![]Pt {
+    const ring = try a.alloc(Pt, 2 * n + 1);
+    for (ring[0 .. 2 * n], 0..) |*p, i| p.* = .{ .x = @intCast(i * 40), .y = if (i % 2 == 0) 0 else @intCast(80 * n) };
+    ring[2 * n] = .{ .x = @intCast(80 * n), .y = -40 };
+    if (turned) for (ring) |*p| std.mem.swap(i64, &p.x, &p.y);
+    return ring;
+}
+
+test "a shape with too many crossings is an error, and has an end" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const p: Polygon = &.{try comb(a, 3000, false)};
+    const q: Polygon = &.{try comb(a, 3000, true)};
+    try testing.expectError(error.TooComplex, compute(testing.allocator, p, q, .unite));
+    // More corners have more steps, but the memory has a top.
+    try testing.expectEqual(Work.KEPT_MOST, Work.of(1 << 40).kept);
+    const kept = try computeOr(testing.allocator, p, q, .diff, p);
+    defer freePolygon(testing.allocator, kept);
+    try testing.expectEqualSlices(Pt, p[0], kept[0]);
+    // A small one is no error.
+    try expectClosed(a, try compute(a, &.{try comb(a, 40, false)}, &.{try comb(a, 40, true)}, .diff));
 }

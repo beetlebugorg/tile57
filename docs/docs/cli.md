@@ -70,7 +70,7 @@ The commands `cells`, `features`, and `catalog` give the same data as the C func
 | `tile57 version` | Prints the version. |
 | `tile57 help` | Prints the usage. |
 
-The commands `zoomsizes`, `audit-holes`, `audit-pairs`, `partdbg-png`, `gpudbg`, and `fcattrs` are diagnostics of the development of the engine. They can change with no notice. The reference lists them.
+The commands `zoomsizes`, `audit-holes`, `audit-ground`, `audit-pairs`, `partdbg-png`, `gpudbg`, and `fcattrs` are diagnostics of the development of the engine. They can change with no notice. The reference lists them.
 
 A command with missing or wrong arguments prints an error and its usage. In this version, the exit code is 0 in that case.
 
