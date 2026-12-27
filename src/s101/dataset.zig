@@ -244,11 +244,14 @@ fn ddrHasTag(bytes: []const u8, tag: []const u8) bool {
     const size_len = digit(bytes[20]) orelse return false;
     const size_pos = digit(bytes[21]) orelse return false;
     const size_tag = digit(bytes[23]) orelse return false;
-    const entry = size_tag + size_len + size_pos;
+    // Tags of another length have no match. A damaged leader can also give 0 for all
+    // three sizes, and a walk with such steps has no end.
+    if (size_tag != tag.len) return false;
+    const entry = @as(usize, size_tag) + size_len + size_pos;
     var p: usize = 24;
     while (p + entry <= field_area_start) : (p += entry) {
         if (bytes[p] == 0x1e) break; // directory terminator
-        if (size_tag == tag.len and std.mem.eql(u8, bytes[p .. p + size_tag], tag)) return true;
+        if (std.mem.eql(u8, bytes[p .. p + size_tag], tag)) return true;
     }
     return false;
 }
@@ -1004,6 +1007,9 @@ test "detect distinguishes an S-101 DDR from an S-57 DDR" {
         try buf.appendSlice(a, &leader);
         try buf.appendSlice(a, dir);
         try std.testing.expectEqual(case[1], detect(buf.items));
+        // Entries with no length: the walk ends all the same.
+        for ([_]usize{ 20, 21, 23 }) |at| buf.items[at] = '0';
+        try std.testing.expect(!detect(buf.items));
     }
 }
 
