@@ -85,6 +85,10 @@ pub fn build(a: Allocator, font: []const u8, cps: []const u21, em_px: f32, pad: 
     }
 
     for (cps) |cp| {
+        // A codepoint the face does not map resolves to .notdef, whose box would be
+        // baked as if it were the character. An absent codepoint is what "this face
+        // cannot draw it" means.
+        if (!present(font, cp)) continue;
         var w: c_int = 0;
         var h: c_int = 0;
         var xoff: c_int = 0;
@@ -102,15 +106,10 @@ pub fn build(a: Allocator, font: []const u8, cps: []const u21, em_px: f32, pad: 
             .h = @as(f32, @floatFromInt(h)) / em_px,
             .advance = adv / em_px,
         };
-        // A codepoint the face does not map resolves to .notdef, whose box
-        // would be baked as if it were the character. And a face whose
-        // outlines the rasterizer cannot read at all (Apple's variable UI
-        // faces carry `cidg` rather than glyf or CFF) yields neither ink nor
-        // an advance, which a host would pack into its atlas and lay out as
-        // nothing — a blank label that says the glyph arrived. Skip both: an
-        // absent codepoint is what "this face cannot draw it" means. A space
-        // has a glyph of its own and advances, so it survives.
-        if (!present(font, cp)) continue;
+        // A face whose outlines the rasterizer cannot read at all (Apple's variable
+        // UI faces carry `cidg` rather than glyf or CFF) yields neither ink nor an
+        // advance, which a host would pack into its atlas and lay out as nothing —
+        // a blank label that says the glyph arrived. A space advances, so it survives.
         if (sdf == null and adv <= 0) continue;
         try cells.append(a, .{ .cp = cp, .w = @intCast(@max(w, 0)), .h = @intCast(@max(h, 0)), .sdf = sdf, .gi = gi });
     }
@@ -220,6 +219,28 @@ pub fn covers(gpa: Allocator, font: []const u8, codepoint: u32) !bool {
     const one = [_]u21{@intCast(codepoint)};
     var atlas = try build(arena.allocator(), font, &one, 32.0, 6);
     return atlas.glyphs.count() > 0;
+}
+
+test "a character that the font lacks is not in the atlas, and takes no memory for good" {
+    const a = std.testing.allocator;
+    const font = @import("render").font.notosans;
+    // The private use area: this font has none of them.
+    var cps: [500]u21 = undefined;
+    for (&cps, 0..) |*c, i| c.* = 0xE800 + @as(u21, @intCast(i));
+    const before = inUse();
+    var atlas = try build(a, font, &cps, 32.0, 6);
+    defer atlas.deinit(a);
+    try std.testing.expectEqual(@as(usize, 0), atlas.glyphs.count());
+    // The box of the font has about 1 kB. Another thread can take a little here.
+    try std.testing.expect(inUse() < before + 100_000);
+}
+
+/// The bytes that malloc gave out. 0 where the C library does not say.
+fn inUse() usize {
+    if (comptime !@import("builtin").target.isGnuLibC()) return 0;
+    const Info = extern struct { v: [10]usize };
+    const f = @extern(*const fn () callconv(.c) Info, .{ .name = "mallinfo2" });
+    return f().v[7];
 }
 
 test {
