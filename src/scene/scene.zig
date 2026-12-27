@@ -1408,7 +1408,9 @@ pub const ARCHIVE_NAME = "chartplotter";
 ///   width has only its land, its depths, and its hazards.
 /// - 10: a danger of a native S-101 chart with no depth. Before it, many of them had
 ///   only their plain symbol, and not the sign of an isolated danger.
-pub const BAKE_REVISION: u32 = 10;
+/// - 11: the SCAMIN of an object where a finer chart takes the ground. Before it, a
+///   light, a buoy, or a wreck could go there for a short while on the way in.
+pub const BAKE_REVISION: u32 = 11;
 
 /// What the text of the metadata says of the bake: null for an archive of
 /// another program, and 0 for a bake from before the first number. The two

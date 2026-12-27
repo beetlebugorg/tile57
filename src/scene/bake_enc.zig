@@ -453,9 +453,14 @@ pub fn collectScamins(a: std.mem.Allocator, cell: *const s57.Cell) ![]const u32 
 pub const OVERSCALE_FACTOR = @import("tiles").band.OVERSCALE_FACTOR;
 pub const overscaleGateDenom = @import("tiles").band.overscaleGateDenom;
 
-/// The effScamin floor for a cell (spec §4): the display denominator of the
-/// cell's band-floor zoom under the client's static gate constant
-/// (style.scaminGateK at the equator — the largest K over all latitudes, so
+/// How much of a level early a map can go to the tiles of the next one. A map that
+/// rounds its zoom to the nearest level begins half a level before it. Charttable
+/// rounds the zoom to quarters first, so it begins an eighth earlier still.
+const EARLY_LEVEL = 0.625;
+
+/// The effScamin floor for a cell (spec §4): the display denominator at which a map
+/// first takes the cell's band-floor tiles (EARLY_LEVEL before that zoom) under the
+/// client's static gate constant (style.scaminGateK at the equator — the largest K over all latitudes, so
 /// the clamp holds everywhere). A feature's emitted `scamin` is floored here so
 /// an aggressive SCAMIN cannot blank a point between the cell's floor tier and
 /// its own activation zoom — the finer cell owns that ground geometrically, so
@@ -471,7 +476,7 @@ pub fn effScaminFloor(cscl: i32) i64 {
     // decluttering at world view entirely).
     if (floor_z == 0) return 0;
     const k = style.scaminGateK(0);
-    return @intFromFloat(@ceil(k / @as(f64, @floatFromInt(@as(u64, 1) << @intCast(floor_z)))));
+    return @intFromFloat(@ceil(k / @exp2(@as(f64, @floatFromInt(floor_z)) - EARLY_LEVEL)));
 }
 
 // The navigational-band / scale->zoom mapping lives in tiles.band (a pure leaf

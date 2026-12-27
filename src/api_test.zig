@@ -1828,7 +1828,10 @@ test "a buoy of two charts stays in the picture where the finer chart takes over
         const src = (try tile57.compose.ComposeSource.open(a, &archives, null)) orelse return error.NoCoverage;
         defer src.deinit();
 
-        const first = tile57.style.scaminDisplayZoom(179_999, lat) + 1;
+        // The bake raises the limit of the coast buoy to where a map can first take the tiles
+        // of its chart: 0.625 of a level before zoom 11, at the equator.
+        const limit = @max(179_999, tile57.style.scaminGateK(0) / @exp2(11 - 0.625));
+        const first = tile57.style.scaminDisplayZoom(limit, lat) + 1;
         var zoom = first + 0.01;
         while (zoom < 17) : (zoom += 0.13) {
             errdefer std.debug.print("at {d}, zoom {d}, 1:{d}\n", .{ lat, zoom, tile57.style.displayDenom(zoom - 1, lat) });
@@ -2203,7 +2206,7 @@ test "two zooms below the band of its chart each object is in a layer of its own
         defer src.deinit();
         // The band of the harbor chart begins at zoom 13. The buoy and its sounding
         // show from zoom 12 on, so they are there down to zoom 10, two zooms past
-        // (scene.FAR_ZOOMS). The light and the other sounding show from zoom 13 on, so
+        // (scene.FAR_ZOOMS). The bake raises the SCAMIN of the buoy, which gives it zoom 9 too. The light and the other sounding show from zoom 13 on, so
         // they are there down to zoom 11. At zoom 8 a tile has none of them.
         for ([_]u8{ 8, 10, 11, 12 }) |z| {
             errdefer std.debug.print("zoom {d}, both charts {}\n", .{ z, both });
@@ -2222,8 +2225,8 @@ test "two zooms below the band of its chart each object is in a layer of its own
                     if (tile57.mvt.isFar(layer.name)) count.* += 1 else near += 1;
                 };
             };
-            // At zoom 12 the scale of the buoy is in the tile, so it is no far object there.
-            if (z < 12) try testing.expectEqual(0, near);
+            // From zoom 11 on the scale of the buoy is in the tile, so it is no far object there.
+            if (z < 11) try testing.expectEqual(0, near);
             try testing.expectEqual(both, landmark);
             if (both or z < 10) {
                 try testing.expectEqualSlices(usize, &.{ 0, 0, 0 }, &far);
@@ -2233,7 +2236,7 @@ test "two zooms below the band of its chart each object is in a layer of its own
             } else if (z == 12) {
                 try testing.expect(near + far[0] + far[1] + far[2] >= 4);
             } else {
-                try testing.expect(far[0] > 0 and far[1] > 0);
+                try testing.expect(near > 0 and far[1] > 0);
                 try testing.expect(far[2] >= 2);
             }
             // The switch of the mariner decides what the picture and the scene have.
@@ -2243,7 +2246,7 @@ test "two zooms below the band of its chart each object is in a layer of its own
             const on = try tile57.compose.renderView(src, 10, lat, zoom, 128, 128, .day, &.{ .display_other = true, .ignore_scamin = true }, .png, null);
             defer tile57.freeBytes(on);
             // A view of this zoom reads the tiles of the zoom before it.
-            const seen = z >= 11;
+            const seen = z >= 10;
             try testing.expectEqual(both or !seen, std.mem.eql(u8, off, on));
             const alone = try charts[1].renderView(10, lat, zoom, 128, 128, .day, &.{ .display_other = true, .ignore_scamin = true }, .png, null);
             defer tile57.freeBytes(alone);
@@ -2557,10 +2560,11 @@ test "a danger shows at the scale of its chart, and where its chart takes the gr
     const baked = try bakedChart("US3TEST1.000", bytes);
     defer baked.deinit();
 
-    // The chart takes the ground from a coarser one at about 1:450,000 here. The
-    // dangers of that chart are hidden from there on, so these must show.
+    // The chart takes the ground from a coarser one at about 1:450,000 here, and in a map
+    // that rounds its zoom from 1:690,000 on. The dangers of that chart are hidden from
+    // there on, so these must show.
     const settings = tile57.render.resolve.Settings{};
-    for ([_]struct { f64, bool }{ .{ 200_000, true }, .{ 262_000, true }, .{ 440_000, true }, .{ 700_000, false } }) |c| {
+    for ([_]struct { f64, bool }{ .{ 200_000, true }, .{ 262_000, true }, .{ 440_000, true }, .{ 690_000, true }, .{ 900_000, false } }) |c| {
         for (marks) |m| try expectAt(baked.chart, m.class, m.at.lon, m.at.lat, c[0], &settings, c[1]);
     }
 }
