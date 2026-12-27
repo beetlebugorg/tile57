@@ -358,3 +358,38 @@ test "a withdrawn chart from its files hides its older copy" {
     const alone = [_]tile57.compose.ChartArchive{.{ .reader = live.pmtilesReader().?, .cov = live.decodedCoverage().? }};
     try t.expectError(error.EachChartCancelled, Compose.open(t.allocator, &alone, null));
 }
+
+test "a chart outside of the world is lost with its reason (#157)" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var folder = t.tmpDir(.{});
+    defer folder.cleanup();
+    for ([_]struct { [4]f64, bool }{
+        .{ .{ -76.5, 38.9, -76.4, 39 }, true },
+        .{ .{ -76.5, -39, -76.4, -38.9 }, true },
+        .{ .{ 179.9, 38.9, 180, 39 }, false },
+    }) |case| {
+        const box, const lost = case;
+        var b = try s57.write.Builder.init(a, .{ .dsnm = "TS5AWAY1.000", .edtn = "1", .updn = "0", .isdt = "20261221", .params = .{ .cscl = 12_000 } });
+        const ring = [_]s57.write.Point{ .{ .lon = box[0], .lat = box[1] }, .{ .lon = box[2], .lat = box[1] }, .{ .lon = box[2], .lat = box[3] }, .{ .lon = box[0], .lat = box[3] }, .{ .lon = box[0], .lat = box[1] } };
+        _ = try b.area(try b.objectCode("M_COVR"), &.{&ring}, &.{.{ .code = try b.attributeCode("CATCOV"), .value = "1" }});
+        _ = try b.area(try b.objectCode("DEPARE"), &.{&ring}, &.{ .{ .code = s57.ATTR_DRVAL1, .value = "5" }, .{ .code = s57.ATTR_DRVAL2, .value = "9" } });
+        const data = try b.write(a, null);
+        if (lost) {
+            // The factor of the coordinates, 10,000,000, with one byte damaged: 39 degrees
+            // comes out as more than 90.
+            const at = std.mem.indexOf(u8, data, &.{ 0x80, 0x96, 0x98, 0 }) orelse return error.NoFactor;
+            data[at + 2] = 0x20;
+        }
+        try tc.write(io, folder.dir, &.{.{ .name = "TS5AWAY1.000", .data = data }});
+        const file = try std.fs.path.join(a, &.{ ".zig-cache", "tmp", &folder.sub_path, "TS5AWAY1.000" });
+        if (lost) {
+            try t.expectError(error.OutsideWorld, tile57.bake.chartBytes(file, null));
+            try t.expectError(error.OutsideWorld, Chart.openTiles(io, file));
+        } else {
+            tile57.freeBytes((try tile57.bake.chartBytes(file, null)).?);
+            (try Chart.openTiles(io, file)).deinit();
+        }
+    }
+}

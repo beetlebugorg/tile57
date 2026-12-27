@@ -1015,6 +1015,10 @@ fn bakeFilesNow(cf: *const CellFiles, cell_name: []const u8, rules_dir: ?[]const
     defer if (kept) |*o| o.cell.deinit();
     const opened = &kept.?;
     if (until != .ready) noteReport(opened.report, stem); // its outline said it
+    if (!opened.cell.cancelled) if (opened.cell.bounds()) |b| {
+        // A chart over the 180th meridian can go on past it, up to one turn.
+        if (b[1] > 90 or b[3] < -90 or b[0] > 360 or b[2] < -360) return error.OutsideWorld;
+    };
     if (names) |n| {
         for (opened.cell.features) |f| for (f.attrs) |at| try n.add(gpa, at.value);
         for (opened.cell.file_names) |v| try n.add(gpa, v);
