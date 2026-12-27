@@ -452,6 +452,35 @@ command tile57_compose_query_at_level {
     }
 }
 
+command tile57_compose_query_held {
+    group c:Compose
+    synopsis {tile57_status tile57_compose_query_held(tile57_compose *c, double lon, double lat, double zoom, uint8_t level, const tile57_mariner *m, const tile57_query_cb *cb, tile57_error *err);}
+    summary {Finds the features at a point in the finer chart that waits there.}
+    description {
+        The arguments are those of `tile57_compose_query_at_level`, for the map on the screen. That call reads the chart on the screen, and this one reads the finer chart that is not on the screen yet. Call both, so that a person who taps on the water finds a wreck that only the finer chart has. When no chart waits under the point, the call finds nothing.
+    }
+    status TILE57_ERR_BADARG {C or CB is NULL, or M has a value out of range.}
+    status TILE57_ERR_UNSUPPORTED {The compositor holds raster charts.}
+    see {tile57_compose_held tile57_compose_query_at_level}
+    zig {
+        function {tile57.compose.queryHeld}
+        errors tile57.compose.queryHeld {AccessDenied BadBlock BadBufferSize BadDirectory BadGzip BadList BadRange BadTile FileNotFound ImageTooLarge InvalidView NoSpaceLeft NoTessellator OutOfMemory PortrayalFailed ReadFailed SourceChanged TessellationFailed TileGen TooLarge UnsupportedCompression UseBuildInstead WriteFailed}
+        synopsis {pub fn compose.queryHeld(src: *ComposeSource, lon: f64, lat: f64, zoom: f64, level: ?u8, settings: ?*const render.resolve.Settings, cb: *const render.query.QueryCb) !void}
+        description {The pick in the finer chart that waits under the point.}
+        code {
+            fn onFeature(ctx: ?*anyopaque, cls: [*]const u8, cls_len: usize, s57: [*]const u8, s57_len: usize, cell: [*]const u8, cell_len: usize) callconv(.c) void {
+                _ = ctx;
+                std.debug.print("{s} in {s}: {s}\n", .{ cls[0..cls_len], cell[0..cell_len], s57[0..s57_len] });
+            }
+
+            fn heldPick(src: *tile57.compose.ComposeSource) !void {
+                const cb: tile57.render.query.QueryCb = .{ .ctx = null, .feature = &onFeature };
+                try tile57.compose.queryHeld(src, -76.4725278, 38.9471111, 13.5, 12, null, &cb);
+            }
+        }
+    }
+}
+
 command tile57_compose_water {
     group c:Compose
     synopsis {tile57_status tile57_compose_water(tile57_compose *c, double lon, double lat, double zoom, double max_px, double bearing, float *out, size_t count, tile57_error *err);}
@@ -647,6 +676,33 @@ command tile57_compose_coarsest_scale {
             fn enlargement(src: *tile57.compose.ComposeSource, view_scale: f64) f64 {
                 const scale = src.coarsestScale(-76.5, 38.95, -76.4, 39.0, 14);
                 return @max(1, @as(f64, @floatFromInt(scale)) / view_scale);
+            }
+        }
+    }
+}
+
+command tile57_compose_held {
+    group c:Compose
+    synopsis {bool tile57_compose_held(tile57_compose *c, double west, double south, double east,
+                         double north, double zoom, uint8_t level, tile57_held *out);}
+    summary {Tells if a finer chart waits in a view.}
+    description {
+        Between the scales of two charts the wider one stays on the screen, larger than its own scale. It can lack a danger that the finer one has. This call finds the finer chart, so that a host can show "Zoom in: a more detailed chart is here".
+
+        `zoom` is the zoom of the view, and `level` is the level of the tiles that the map draws. `out->lon` and `out->lat` are a place that the finer chart covers. `out->zoom` is the zoom of a view that has it, `out->level` is its first level of tiles, and `out->scale` is the denominator of its scale. Of several charts, the call gives the one that comes first on the way in.
+
+        The call reads no tile. It looks at 16 by 16 places of the view. For one point, give the same value for `west` and `east`, and for `south` and `north`. `tile57_compose_query_held` finds the objects of the finer chart under a point.
+    }
+    returns {True when a chart waits. Else false, and `*out` is all zeros.}
+    see {tile57_compose_coarsest_scale tile57_compose_query_held}
+    zig {
+        function {tile57.compose.ComposeSource.heldIn}
+        errors tile57.compose.ComposeSource.heldIn {}
+        synopsis {pub fn ComposeSource.heldIn(self: *const ComposeSource, box: [4]f64, zoom: f64, z: u8) ?Held}
+        description {The method gives the finer chart that waits in a view, or null.}
+        code {
+            fn better(src: *tile57.compose.ComposeSource) bool {
+                return src.heldIn(.{ -76.5, 38.95, -76.4, 39.0 }, 13.5, 12) != null;
             }
         }
     }

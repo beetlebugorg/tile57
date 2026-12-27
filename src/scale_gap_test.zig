@@ -231,3 +231,39 @@ test "an edge on the border of a tile keeps the line between the two scales" {
         }
     }
 }
+
+/// The names of the charts whose water a pick finds.
+const Pick = struct {
+    text: std.ArrayList(u8) = .empty,
+
+    fn feature(ctx: ?*anyopaque, cls: [*]const u8, cls_len: usize, _: [*]const u8, _: usize, cell: [*]const u8, cell_len: usize) callconv(.c) void {
+        const self: *Pick = @ptrCast(@alignCast(ctx.?));
+        if (!std.mem.eql(u8, cls[0..cls_len], "DEPARE")) return;
+        self.text.appendSlice(testing.allocator, cell[0..cell_len]) catch @panic("memory");
+    }
+};
+
+test "a pick finds the finer chart that waits, and only while it waits" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const src = try library(arena.allocator(), &.{
+        .{ .cscl = 45_000, .half = 0.1, .depth = "20" },
+        .{ .cscl = 12_000, .half = 0.02, .depth = "1" },
+    });
+    defer src.deinit();
+    // A view at zoom 13.5 is 1:30,000 at 54 degrees, and the harbor chart waits.
+    // At zoom 12.5 the wide chart is not larger than its scale.
+    for ([_]struct { zoom: f64, lon: f64, want: []const u8 }{
+        .{ .zoom = 13.5, .lon = LON, .want = "TS2GAP00" },
+        .{ .zoom = 13.5, .lon = LON + 0.05, .want = "" },
+        .{ .zoom = 12.5, .lon = LON, .want = "" },
+        .{ .zoom = 16, .lon = LON, .want = "" },
+    }) |c| {
+        var pick: Pick = .{};
+        defer pick.text.deinit(testing.allocator);
+        const cb: tile57.render.query.QueryCb = .{ .ctx = &pick, .feature = &Pick.feature };
+        try tile57.compose.queryHeld(src, c.lon, LAT, c.zoom, null, null, &cb);
+        errdefer std.debug.print("zoom {d} lon {d}\n", .{ c.zoom, c.lon });
+        try testing.expectEqualStrings(c.want, pick.text.items);
+    }
+}

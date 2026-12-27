@@ -1418,6 +1418,23 @@ pub const ComposeSource = struct {
     pub fn coarsestScale(self: *const ComposeSource, west: f64, south: f64, east: f64, north: f64, z: u8) i32 {
         return self.part.coarsestScale(west, south, east, north, z);
     }
+    /// A chart that waits in a view: a place that it covers, its scale, and the first
+    /// level of tiles that has it on the screen.
+    pub const Held = struct { lon: f64, lat: f64, level: u8, cscl: i32 };
+
+    /// The finer chart that waits in a view, while a wider one is on the screen larger than
+    /// its own scale. `box` is [west, south, east, north], `zoom` is the zoom of the view,
+    /// and `z` is the level of its tiles. Null when no chart waits. It reads no tile.
+    pub fn heldIn(self: *const ComposeSource, box: [4]f64, zoom: f64, z: u8) ?Held {
+        const denom = 78271.516964020485 / 0.0002645 / @exp2(zoom - 1);
+        const h = self.part.heldIn(box[0], box[1], box[2], box[3], z, denom) orelse return null;
+        return .{
+            .lon = @as(f64, @floatFromInt(h.x)) / 1e7,
+            .lat = @as(f64, @floatFromInt(h.y)) / 1e7,
+            .level = h.zoom,
+            .cscl = self.part.cells[h.cell].cscl,
+        };
+    }
     pub fn deinit(self: *ComposeSource) void {
         const gpa = self.gpa;
         if (self.render_cache) |p| {

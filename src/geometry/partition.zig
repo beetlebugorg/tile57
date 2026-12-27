@@ -184,6 +184,73 @@ pub const Partition = struct {
         return coarsest;
     }
 
+    /// A cell that waits: it has the ground at (x, y) from the tier `zoom` on, and until
+    /// then a wider cell shows it.
+    pub const Held = struct { x: i64, y: i64, zoom: u8, cell: usize };
+
+    /// The first finer cell that takes ground in a view, past zoom `z`, where a wider one
+    /// is now larger than its own scale. Null when there is none. `denom` is 1:N of the
+    /// display at the equator. The view is that of `coarsestScale`, and this looks at the
+    /// same places. Of those that change first it gives the one nearest to the middle.
+    pub fn heldIn(self: *const Partition, west: f64, south: f64, east: f64, north: f64, z: u8, denom: f64) ?Held {
+        const n = 16;
+        for ([_]f64{ west, south, east, north, denom }) |v| if (!std.math.isFinite(v)) return null;
+        for ([_]f64{ west, south, east, north }) |v| if (@abs(v) > 360) return null;
+        const wide = if (east < west) east + 360 - west else east - west;
+        if (!(north >= south) or wide > 360) return null;
+        const governing = self.mapForZoom(z) orelse return null;
+
+        const Place = struct { x: i64, y: i64, lon: f64, lat: f64, cscl: i32 };
+        var places: [n * n]Place = undefined;
+        var count: usize = 0;
+        for (0..n) |i| for (0..n) |j| {
+            const lon = west + wide * (@as(f64, @floatFromInt(i)) + 0.5) / n;
+            const lat = south + (north - south) * (@as(f64, @floatFromInt(j)) + 0.5) / n;
+            const at = lon - 360 * @floor((lon + 180) / 360);
+            const x: i64 = @intFromFloat(at * 1e7);
+            const y: i64 = @intFromFloat(lat * 1e7);
+            const ci = self.shownAt(z, x, y) orelse continue;
+            const cscl = self.cells[ci].cscl;
+            if (denom * @cos(std.math.degreesToRadians(lat)) >= @as(f64, @floatFromInt(cscl))) continue;
+            places[count] = .{ .x = x, .y = y, .lon = at, .lat = lat, .cscl = cscl };
+            count += 1;
+        };
+        // The nearest one to the middle comes first.
+        const middle = [2]f64{ west + wide / 2, (south + north) / 2 };
+        std.mem.sort(Place, places[0..count], middle, struct {
+            fn off(m: [2]f64, p: Place) f64 {
+                const d = p.lon - m[0];
+                const dx = (d - 360 * @round(d / 360)) * @cos(std.math.degreesToRadians(m[1]));
+                return dx * dx + (p.lat - m[1]) * (p.lat - m[1]);
+            }
+            fn lt(m: [2]f64, a: Place, b: Place) bool {
+                return off(m, a) < off(m, b);
+            }
+        }.lt);
+        if (count == 0) return null;
+
+        var i = self.maps.len;
+        while (i > 0) {
+            i -= 1;
+            const m = &self.maps[i];
+            if (m.tier <= governing.tier or m.tier <= z) continue;
+            var best: ?Held = null;
+            var left = count;
+            for (m.faces, m.bbox) |f, bb| {
+                const cscl = self.cells[f.index].cscl;
+                for (places[0..left], 0..) |p, k| {
+                    if (cscl >= p.cscl or p.lon < bb[0] or p.lon > bb[2] or p.lat < bb[1] or p.lat > bb[3]) continue;
+                    if (!boolean.pointInEvenOdd(f.owned, p.x, p.y)) continue;
+                    best = .{ .x = p.x, .y = p.y, .zoom = m.tier, .cell = f.index };
+                    left = k; // another face counts only when it is nearer
+                    break;
+                }
+            }
+            if (best) |b| return b;
+        }
+        return null;
+    }
+
     /// Cell `ci`'s owned face at the band governing zoom `z` — the rings (integer
     /// lon/lat, degrees × 10⁷) of the ground it renders there, or null if it owns
     /// nothing at that band. This is the region the compositor clips cell `ci`'s
@@ -1148,4 +1215,93 @@ test "merge: a one-pack sidecar seeds the union build; distant faces adopt" {
 
     try testing.expectEqualSlices(u8, want, got);
     try testing.expect(res.adopted > 0); // A's ground, untouched by B, seeded the union
+}
+
+test "heldIn: the finer cell that waits, from the scale of the wider one on" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const deg = 10_000_000;
+    const cells = [_]plane.Cell{
+        .{ .cscl = 12_000, .band_floor = 13, .order = 0, .cov1 = &.{try boxPoly(a, 0, 0, deg, deg)} },
+        .{ .cscl = 45_000, .band_floor = 11, .order = 1, .cov1 = &.{try boxPoly(a, 0, 0, 2 * deg, deg)} },
+        // It is alone, so nothing waits for it.
+        .{ .cscl = 12_000, .band_floor = 13, .order = 2, .cov1 = &.{try boxPoly(a, 10 * deg, 0, 11 * deg, deg)} },
+        // On both sides of the 180th meridian.
+        .{ .cscl = 90_000, .band_floor = 9, .order = 3, .cov1 = &.{ try boxPoly(a, 179 * deg, 0, 180 * deg, deg), try boxPoly(a, -180 * deg, 0, -179 * deg, deg) } },
+        .{ .cscl = 22_000, .band_floor = 13, .order = 4, .cov1 = &.{try boxPoly(a, -180 * deg, 0, -179 * deg, deg)} },
+    };
+    var part = try build(testing.allocator, &cells);
+    defer part.deinit();
+
+    const h = part.heldIn(0, 0, 1, 1, 12, 40_000).?;
+    try testing.expectEqual(@as(usize, 0), h.cell);
+    try testing.expectEqual(@as(u8, 13), h.zoom);
+    // The one of the middle, to the half of a step.
+    try testing.expect(@abs(h.x - deg / 2) <= deg / 16 and @abs(h.y - deg / 2) <= deg / 16);
+    // The wide chart is not larger than its scale.
+    try testing.expectEqual(null, part.heldIn(0, 0, 1, 1, 12, 46_000));
+    // The finer chart shows.
+    try testing.expectEqual(null, part.heldIn(0, 0, 1, 1, 13, 20_000));
+    // The view has only the wide chart.
+    try testing.expectEqual(null, part.heldIn(1.1, 0, 1.9, 1, 12, 40_000));
+    // No wider chart is there.
+    try testing.expectEqual(null, part.heldIn(10, 0, 11, 1, 12, 5_000));
+    const over = part.heldIn(179.5, 0, -179.5, 1, 11, 80_000).?;
+    try testing.expectEqual(@as(usize, 4), over.cell);
+    try testing.expect(over.x < 0);
+    for ([_]f64{ std.math.nan(f64), std.math.inf(f64), 1e300 }) |bad| {
+        try testing.expectEqual(null, part.heldIn(bad, 0, 1, 1, 12, 40_000));
+        try testing.expectEqual(null, part.heldIn(0, 0, 1, 1, 12, if (bad == 1e300) std.math.nan(f64) else bad));
+    }
+}
+
+test "heldIn: the same as shownAt for each place and zoom, with random charts and views" {
+    var prng = std.Random.DefaultPrng.init(159);
+    const r = prng.random();
+    var found: usize = 0;
+    for (0..60) |_| {
+        var arena = std.heap.ArenaAllocator.init(testing.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        var cells: [7]plane.Cell = undefined;
+        for (&cells, 0..) |*c, k| {
+            const ring = try a.alloc(plane.Pt, 3);
+            for (ring) |*p| p.* = .{ .x = r.intRangeAtMost(i64, -9_000_000, 9_000_000), .y = r.intRangeAtMost(i64, -9_000_000, 9_000_000) };
+            const rings = try a.dupe([]const plane.Pt, &.{ring});
+            // A finer chart begins later, as with bands.
+            c.* = .{ .cscl = @intCast(9000 - 1000 * k), .band_floor = @intCast(6 + k), .order = k, .cov1 = try a.dupe(plane.Poly, &.{rings}) };
+        }
+        var part = try build(testing.allocator, &cells);
+        defer part.deinit();
+        for (0..30) |_| {
+            const west = r.float(f64) - 1;
+            const south = r.float(f64) - 1;
+            const wide = r.float(f64);
+            const z = r.intRangeAtMost(u8, 5, 12);
+            const denom = r.float(f64) * 9000;
+            var want: ?u8 = null;
+            for (0..16) |i| for (0..16) |j| {
+                const lat = south + wide * (@as(f64, @floatFromInt(j)) + 0.5) / 16;
+                const x: i64 = @intFromFloat((west + wide * (@as(f64, @floatFromInt(i)) + 0.5) / 16) * 1e7);
+                const y: i64 = @intFromFloat(lat * 1e7);
+                const now = part.shownAt(z, x, y) orelse continue;
+                if (denom * @cos(std.math.degreesToRadians(lat)) >= @as(f64, @floatFromInt(cells[now].cscl))) continue;
+                for (z + 1..16) |later| {
+                    const ci = part.shownAt(@intCast(later), x, y).?;
+                    if (cells[ci].cscl < cells[now].cscl) {
+                        want = @min(want orelse 255, @as(u8, @intCast(later)));
+                        break;
+                    }
+                }
+            };
+            const got = part.heldIn(west, south, west + wide, south + wide, z, denom);
+            try testing.expectEqual(want, if (got) |g| g.zoom else null);
+            if (got) |g| {
+                found += 1;
+                try testing.expectEqual(g.cell, part.shownAt(g.zoom, g.x, g.y).?);
+            }
+        }
+    }
+    try testing.expect(found > 100);
 }

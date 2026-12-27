@@ -395,6 +395,20 @@ test "a compositor keeps its partition in the file that the host names" {
                 try eq(c.TILE57_ERR_BADARG, c.tile57_compose_deeper_contour(comp, -76.455, 38.96, 15, 14, 0, 600, x[0], &deeper, &err));
                 try eq(c.TILE57_ERR_BADARG, c.tile57_compose_deeper_contour(comp, -76.455, 38.96, 15, 14, 800, 600, x[0], null, &err));
             }
+            // One chart alone: no finer one waits.
+            try testing.expectEqual(32, @sizeOf(c.tile57_held));
+            try testing.expectEqual(28, @offsetOf(c.tile57_held, "scale"));
+            for ([_]?*c.tile57_compose{ comp, null }) |from| {
+                var held: c.tile57_held = undefined;
+                @memset(std.mem.asBytes(&held), 0xab);
+                try testing.expect(!c.tile57_compose_held(from, -76.5, 38.95, -76.4, 39, 15, 14, &held));
+                try testing.expectEqual(0, held.lon);
+                try testing.expectEqual(0, held.level);
+                try testing.expectEqual(0, held.scale);
+            }
+            try testing.expect(!c.tile57_compose_held(comp, -76.5, 38.95, -76.4, 39, 15, 14, null));
+            try eq(c.TILE57_ERR_BADARG, c.tile57_compose_query_held(null, -76.45, 38.97, 15, 14, null, null, &err));
+            try eq(c.TILE57_ERR_BADARG, c.tile57_compose_query_held(comp, -76.45, 38.97, 15, 14, null, null, &err));
             try way(comp);
             // On the other side of the world there is no chart and no sign.
             try eq(c.TILE57_OK, c.tile57_compose_signs(comp, 100, 0, 18.5, 0, 500, 350, null, null, &none, &len, &err));

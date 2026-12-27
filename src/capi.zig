@@ -2126,6 +2126,16 @@ export fn tile57_compose_query_at_level(handle: ?*compose.ComposeSource, lon: f6
     return composeQuery(handle, lon, lat, zoom, level, m, cb, err);
 }
 
+/// The same for the finer chart that waits under the point. See tile57.h.
+export fn tile57_compose_query_held(handle: ?*compose.ComposeSource, lon: f64, lat: f64, zoom: f64, level: u8, m: ?*const CMariner, cb: ?*const CQueryCb, err: ?*CError) callconv(.c) c_int {
+    const src = handle orelse return failWith(err, .badarg, "compose handle must not be null");
+    if (src.kind == .raster) return failWith(err, .unsupported, raster_tiles_only);
+    const cbp = cb orelse return failWith(err, .badarg, "cb must not be null");
+    const settings: ?mariner.Settings = if (m) |p| (marinerChecked(p) orelse return failWith(err, .badarg, bad_mariner)) else null;
+    chart.composeQueryHeld(src, lon, lat, zoom, level, if (settings) |*s| s else null, cbp) catch |e| return fail(err, e);
+    return OK;
+}
+
 fn composeQuery(handle: ?*compose.ComposeSource, lon: f64, lat: f64, zoom: f64, level: ?u8, m: ?*const CMariner, cb: ?*const CQueryCb, err: ?*CError) c_int {
     const src = handle orelse return failWith(err, .badarg, "compose handle must not be null");
     if (src.kind == .raster) return failWith(err, .unsupported, raster_tiles_only);
@@ -2262,6 +2272,24 @@ export fn tile57_compose_max_zoom_at(handle: ?*compose.ComposeSource, lon: f64, 
 export fn tile57_compose_coarsest_scale(handle: ?*compose.ComposeSource, west: f64, south: f64, east: f64, north: f64, zoom: u8) callconv(.c) i32 {
     const src = handle orelse return 0;
     return src.coarsestScale(west, south, east, north, zoom);
+}
+
+/// tile57_held.
+pub const CHeld = extern struct { lon: f64 = 0, lat: f64 = 0, zoom: f64 = 0, level: u8 = 0, scale: i32 = 0 };
+
+comptime {
+    // capi_abi_test.zig has the same numbers for the header.
+    std.debug.assert(@sizeOf(CHeld) == 32 and @offsetOf(CHeld, "scale") == 28);
+}
+
+/// The finer chart that waits in a view. See tile57.h.
+export fn tile57_compose_held(handle: ?*compose.ComposeSource, west: f64, south: f64, east: f64, north: f64, zoom: f64, level: u8, out: ?*CHeld) callconv(.c) bool {
+    const o = out orelse return false;
+    o.* = .{};
+    const src = handle orelse return false;
+    const h = src.heldIn(.{ west, south, east, north }, zoom, level) orelse return false;
+    o.* = .{ .lon = h.lon, .lat = h.lat, .zoom = @as(f64, @floatFromInt(h.level)) + 1, .level = h.level, .scale = h.cscl };
+    return true;
 }
 
 /// Release a compositor. Its charts stay open (and stay the caller's to close).

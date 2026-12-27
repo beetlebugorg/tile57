@@ -2127,6 +2127,41 @@ uint8_t tile57_compose_max_zoom_at(tile57_compose *c, double lon, double lat);
 int32_t tile57_compose_coarsest_scale(tile57_compose *c, double west, double south,
                                       double east, double north, uint8_t zoom);
 
+/* A finer chart that waits, while a wider one is on the screen. */
+typedef struct {
+    double lon, lat; /* a place that it covers, the nearest one to the middle of the view */
+    double zoom;     /* the zoom of a view (as in tile57_compose_png) that has it */
+    uint8_t level;   /* the first level of tiles that has it */
+    int32_t scale;   /* its compilation scale: 12000 for 1:12,000 */
+} tile57_held;
+
+/* True when a finer chart waits in a view, and *out then tells which one. Between the
+ * scales of two charts the wider one stays on the screen, larger than its own scale, and it
+ * can lack a danger that the finer one has. Show the person that there is a better chart.
+ *
+ * False when the wider chart is not larger than its own scale, when it has no finer one,
+ * for a view that is not one, and for a NULL handle. *out is then all zeros. Of several
+ * charts it gives the one that comes first when the person zooms in.
+ *
+ * zoom is the zoom of the view, and level the one of the tiles that the map draws, as in
+ * tile57_compose_query_at_level. A map that draws the nearest level has the chart half a
+ * zoom before out->zoom.
+ *
+ * It reads no tile, and it looks at 16 by 16 places of the view, as
+ * tile57_compose_coarsest_scale does: ask when the view has moved. For one point, give it
+ * as west and east, and as south and north. */
+bool tile57_compose_held(tile57_compose *c, double west, double south, double east,
+                         double north, double zoom, uint8_t level, tile57_held *out);
+
+/* tile57_compose_query_at_level for the finer chart that waits under the point, with the
+ * same arguments: ZOOM and LEVEL are those of the map on the screen, and so is the size of
+ * the pick. Call it after that one, so that a person who taps on the water finds the wreck
+ * that only the finer chart has. It calls cb->feature for no object when no chart waits.
+ * The scale of ZOOM still hides the objects that are for a larger scale only. */
+tile57_status tile57_compose_query_held(tile57_compose *c, double lon, double lat, double zoom,
+                                        uint8_t level, const tile57_mariner *m,
+                                        const tile57_query_cb *cb, tile57_error *err);
+
 
 /* Release a compositor. Its charts stay open (and stay yours to close). */
 void tile57_compose_close(tile57_compose *c);

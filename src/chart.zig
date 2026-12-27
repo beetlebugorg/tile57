@@ -2764,6 +2764,14 @@ pub fn composeQueryPoint(src: *compose_mod.ComposeSource, lon: f64, lat: f64, zo
     return composeQueryAtLevel(src, lon, lat, zoom, null, settings, cb);
 }
 
+/// The same for the finer chart that waits under the point (ComposeSource.heldIn): what a
+/// person would find there further in. With no such chart it calls nothing.
+pub fn composeQueryHeld(src: *compose_mod.ComposeSource, lon: f64, lat: f64, zoom: f64, level: ?u8, settings: ?*const render.resolve.Settings, cb: *const render.query.QueryCb) !void {
+    try tile.checkView(lon, lat, zoom, 1, 1);
+    const held = src.heldIn(.{ lon, lat, lon, lat }, zoom, composeLevel(src, zoom, level)) orelse return;
+    return composeQueryAtLevel(src, lon, lat, zoom, held.level, settings, cb);
+}
+
 /// The same from the tiles of `level`, for a map that draws those at `zoom`. What a chart
 /// shows at a scale (SCAMIN) and the size of the pick stay those of `zoom`.
 pub fn composeQueryAtLevel(src: *compose_mod.ComposeSource, lon: f64, lat: f64, zoom: f64, level: ?u8, settings: ?*const render.resolve.Settings, cb: *const render.query.QueryCb) !void {
