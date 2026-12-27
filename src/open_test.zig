@@ -329,6 +329,30 @@ test "bake.tree bakes a chart again for a new update, also after a gap" {
     try testing.expect(!(try one(f.arena.allocator(), c)).complete());
 }
 
+test "an inventory names a prepared chart that lacks an update, until the update comes" {
+    const io = testIo();
+    var f = Folder.init(false);
+    defer f.deinit();
+    try f.write("in/A", &.{});
+    const in = try f.path("in");
+    const out = try f.path("out");
+    // The base, then a gap before update 2, then all of them.
+    for ([_]?u32{ null, 2, 1 }, [_]bool{ false, true, false }) |number, incomplete| {
+        // Past the step of the file times.
+        try std.Io.sleep(io, .fromMilliseconds(50), .awake);
+        if (number) |n| {
+            const name = if (n == 1) "in/A/TS5TEST1.001" else "in/A/TS5TEST1.002";
+            try tc.write(io, f.tmp.dir, &.{.{ .name = name, .data = try f.update(n) }});
+        }
+        try testing.expectEqual(@as(usize, 1), try tile57.bake.tree(io, in, out, null, 1, null, null, null));
+        const inv = try tile57.inventory.open(io, out);
+        defer inv.deinit();
+        try testing.expectEqual(@as(usize, 1), inv.rows.len);
+        try testing.expectEqual(incomplete, inv.rows[0].incomplete);
+        try testing.expect(!inv.rows[0].outdated);
+    }
+}
+
 test "bake.tree bakes a chart again for an update that its producer packed before the last bake" {
     const io = testIo();
     var f = Folder.init(false);

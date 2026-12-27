@@ -896,7 +896,10 @@ fn composeContent(a: std.mem.Allocator, part: *const geometry.partition.Partitio
         if (clipped.len == 0) continue; // owns none of this tile
         owned = true;
         if (!(try ownerHasTile(readers[ci], cscl, z, tx, ty))) {
-            if ((try faceInBox(ta, face.owned, inner)).len == 0) try beside.appendSlice(ta, clipped);
+            // A chart past its reach has a tile for the fill below, and with it the line
+            // between two scales on the border of the tile.
+            if (!(try ownerHasTileDeep(readers[ci], cscl, z, tx, ty, true)) and
+                (try faceInBox(ta, face.owned, inner)).len == 0) try beside.appendSlice(ta, clipped);
             continue;
         }
         var grid = try geometry.plane.EdgeGrid.init(ta, clipped, tileWidthE7(z));
