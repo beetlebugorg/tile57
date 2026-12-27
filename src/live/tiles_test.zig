@@ -29,6 +29,12 @@ fn chartData(a: std.mem.Allocator, name: []const u8, scale: i32, half: f64, dept
     _ = try b.area(try b.objectCode("M_COVR"), &.{&box(half)}, &.{.{ .code = try b.attributeCode("CATCOV"), .value = "1" }});
     _ = try b.area(try b.objectCode("DEPARE"), &.{&box(half)}, &.{ .{ .code = s57.ATTR_DRVAL1, .value = depth }, .{ .code = s57.ATTR_DRVAL2, .value = "30" } });
     _ = try b.area(try b.objectCode("OBSTRN"), &.{&box(half / 3)}, &.{ .{ .code = s57.ATTR_VALSOU, .value = "3" }, .{ .code = try b.attributeCode("WATLEV"), .value = "3" } });
+    // A small danger, a thin one, and a short line, which are under two pixels far out.
+    for ([_][2]f64{ .{ 0.0004, 0.0003 }, .{ half / 4, 0.0001 } }, [_]f64{ 0.7, 0.8 }) |size, up| {
+        const w, const s, const e, const n = .{ middle[0] - half / 2, middle[1] + half * up, middle[0] - half / 2 + size[0], middle[1] + half * up + size[1] };
+        _ = try b.area(try b.objectCode("OBSTRN"), &.{&[_]P{ .{ .lon = w, .lat = s }, .{ .lon = e, .lat = s }, .{ .lon = e, .lat = n }, .{ .lon = w, .lat = n }, .{ .lon = w, .lat = s } }}, &.{ .{ .code = s57.ATTR_VALSOU, .value = "2" }, .{ .code = try b.attributeCode("WATLEV"), .value = "3" } });
+    }
+    _ = try b.line(try b.objectCode("OBSTRN"), &.{ .{ .lon = middle[0] - half / 2, .lat = middle[1] - half * 0.7 }, .{ .lon = middle[0] - half / 2 + 0.0004, .lat = middle[1] - half * 0.7 } }, &.{.{ .code = try b.attributeCode("CATOBS"), .value = "10" }});
     _ = try b.point(try b.objectCode("BOYLAT"), .{ .lon = middle[0] + half / 2, .lat = middle[1] }, &.{
         .{ .code = try b.attributeCode("BOYSHP"), .value = "2" },
         .{ .code = try b.attributeCode("CATLAM"), .value = "1" },

@@ -235,6 +235,168 @@ fn overlaps(b0: [4]f64, b1: [4]f64) bool {
     return b0[0] <= b1[2] and b0[2] >= b1[0] and b0[1] <= b1[3] and b0[3] >= b1[1];
 }
 
+/// The size that a danger has at least in a tile below the band of its chart, in the
+/// units of a tile: two pixels of a display with 512 points for a tile.
+const SPECK = 16;
+
+/// The rings or the line of a danger that would fold away in the grid of a tile, wide
+/// enough to be seen. Null when the danger stays by itself. `prim` is that of S-57.
+/// - An area or a line of under SPECK is a square or a line of that size at its place.
+/// - An area that is longer, but under half of SPECK wide, is a band of SPECK along its
+///   limit, around each bend. Other parts of the same danger stay apart from it.
+fn dangerShape(a: Allocator, prim: u8, geo: []const []s57.LonLat, z: u8, x: u32, y: u32) !?[]const []mvt.Point {
+    const parts = try a.alloc([]mvt.Point, geo.len);
+    const boxes = try a.alloc([4]i32, geo.len);
+    var all: [4]i32 = .{ std.math.maxInt(i32), std.math.maxInt(i32), std.math.minInt(i32), std.math.minInt(i32) };
+    for (geo, parts, boxes) |g, *part, *b| {
+        if (g.len == 0) return null;
+        part.* = try a.alloc(mvt.Point, g.len);
+        b.* = .{ std.math.maxInt(i32), std.math.maxInt(i32), std.math.minInt(i32), std.math.minInt(i32) };
+        for (g, part.*) |pt, *q| {
+            q.* = tile.project(pt.lon(), pt.lat(), z, x, y, tile.EXTENT);
+            b.* = .{ @min(b[0], q.x), @min(b[1], q.y), @max(b[2], q.x), @max(b[3], q.y) };
+        }
+        all = .{ @min(all[0], b[0]), @min(all[1], b[1]), @max(all[2], b[2]), @max(all[3], b[3]) };
+    }
+    if (geo.len == 0) return null;
+
+    var out = std.ArrayList([]mvt.Point).empty;
+    if (prim == 2) {
+        if (!isSpeck(all)) return null;
+        const s = speckSquare(all);
+        const flat = all[2] - all[0] >= all[3] - all[1];
+        const my = @divFloor(s[0].y + s[2].y, 2);
+        const mx = @divFloor(s[0].x + s[2].x, 2);
+        try out.append(a, try a.dupe(mvt.Point, &if (flat)
+            [2]mvt.Point{ .{ .x = s[0].x, .y = my }, .{ .x = s[2].x, .y = my } }
+        else
+            [2]mvt.Point{ .{ .x = mx, .y = s[0].y }, .{ .x = mx, .y = s[2].y } }));
+        return out.items;
+    }
+    var thin = false;
+    for (parts, boxes, 0..) |part, b, i| {
+        // A hole that folds away leaves the danger whole.
+        const hole = for (geo, 0..) |g, k| {
+            if (k != i and geomContains(g, geo[i])) break true;
+        } else false;
+        if (!hole and isSpeck(b)) {
+            thin = true;
+            try out.append(a, try a.dupe(mvt.Point, &speckSquare(b)));
+        } else if (!hole and isThin(part)) {
+            thin = true;
+            const line = try tile.douglasPeucker(a, part, tile.Detail.native.eps2);
+            var bands = std.ArrayList([]const []const geometry.boolean.Pt).empty;
+            for (line[0 .. line.len - 1], line[1..]) |p, q| {
+                if (p.x == q.x and p.y == q.y) continue;
+                try bands.append(a, try a.dupe([]const geometry.boolean.Pt, &.{try a.dupe(geometry.boolean.Pt, &bandOf(p, q))}));
+            }
+            for (try geometry.boolean.unionAll(a, bands.items)) |ring| {
+                if (ring.len < 3) continue;
+                const closed = try a.alloc(mvt.Point, ring.len + 1);
+                for (ring, closed[0..ring.len]) |p, *q| q.* = .{ .x = @intCast(p.x), .y = @intCast(p.y) };
+                closed[ring.len] = closed[0];
+                try out.append(a, closed);
+            }
+        } else try out.append(a, part);
+    }
+    return if (thin) out.items else null;
+}
+
+fn isSpeck(b: [4]i32) bool {
+    return @max(b[2] - b[0], b[3] - b[1]) < SPECK;
+}
+
+fn speckSquare(b: [4]i32) [5]mvt.Point {
+    const mx = @divFloor(b[0] + b[2], 2);
+    const my = @divFloor(b[1] + b[3], 2);
+    const h = SPECK / 2;
+    return .{ .{ .x = mx - h, .y = my - h }, .{ .x = mx + h, .y = my - h }, .{ .x = mx + h, .y = my + h }, .{ .x = mx - h, .y = my + h }, .{ .x = mx - h, .y = my - h } };
+}
+
+/// True for a ring that is under half of SPECK wide in the mean: a band of the width w
+/// and the length l has twice the area 2wl, and the limit 2l.
+fn isThin(ring: []const mvt.Point) bool {
+    var limit: f64 = 0;
+    for (ring, 0..) |p, i| {
+        const q = ring[(i + 1) % ring.len];
+        limit += std.math.hypot(@as(f64, @floatFromInt(q.x - p.x)), @as(f64, @floatFromInt(q.y - p.y)));
+    }
+    return @as(f64, @floatFromInt(@abs(tile.ringArea2(ring)))) < SPECK / 2 * limit;
+}
+
+/// The ground within half of SPECK of the line from `p` to `q`, on each axis.
+fn bandOf(p: mvt.Point, q: mvt.Point) [6]geometry.boolean.Pt {
+    const a, const b = if (p.x <= q.x) .{ p, q } else .{ q, p };
+    const h = SPECK / 2;
+    const w: i64 = a.x - h;
+    const e: i64 = b.x + h;
+    return if (a.y <= b.y) .{
+        .{ .x = w, .y = a.y - h }, .{ .x = a.x + h, .y = a.y - h }, .{ .x = e, .y = b.y - h },
+        .{ .x = e, .y = b.y + h }, .{ .x = b.x - h, .y = b.y + h }, .{ .x = w, .y = a.y + h },
+    } else .{
+        .{ .x = w, .y = a.y + h }, .{ .x = w, .y = a.y - h }, .{ .x = b.x - h, .y = b.y - h },
+        .{ .x = e, .y = b.y - h }, .{ .x = e, .y = b.y + h }, .{ .x = a.x + h, .y = a.y + h },
+    };
+}
+
+/// True when the ring `outer` holds each point of `inner`, or has it on its limit.
+fn geomContains(outer: []const s57.LonLat, inner: []const s57.LonLat) bool {
+    const o = geomBounds(outer);
+    const b = geomBounds(inner);
+    if (b[0] < o[0] or b[1] < o[1] or b[2] > o[2] or b[3] > o[3] or std.mem.eql(f64, &o, &b)) return false;
+    // Two rings of one area do not cross, so one point off the limit decides.
+    const lon = inner[0].lon();
+    const lat = inner[0].lat();
+    var in = false;
+    var j = outer.len - 1;
+    for (outer, 0..) |p, i| {
+        const q = outer[j];
+        if ((p.lat() > lat) != (q.lat() > lat) and lon < (q.lon() - p.lon()) * (lat - p.lat()) / (q.lat() - p.lat()) + p.lon()) in = !in;
+        j = i;
+    }
+    return in;
+}
+
+test "a danger that folds away in the grid of a tile is two pixels wide, around its bends" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const P = struct { f64, f64 };
+    const Row = struct { rings: []const []const P, areas: usize, twice: [2]i64 = .{ 0, 0 }, by_itself: bool = false };
+    const square = [_]P{ .{ 100, 100 }, .{ 100.2, 100 }, .{ 100.2, 100.2 }, .{ 100, 100.2 }, .{ 100, 100 } };
+    const second = [_]P{ .{ 196, 100 }, .{ 196.2, 100 }, .{ 196.2, 100.2 }, .{ 196, 100.2 }, .{ 196, 100 } };
+    const third = [_]P{ .{ 100, 180 }, .{ 100.2, 180 }, .{ 100.2, 180.2 }, .{ 100, 180.2 }, .{ 100, 180 } };
+    const bent = [_]P{ .{ 100, 100 }, .{ 196, 100 }, .{ 196, 180 }, .{ 195.8, 180 }, .{ 195.8, 100.2 }, .{ 100, 100.2 }, .{ 100, 100 } };
+    const wide = [_]P{ .{ 100, 100 }, .{ 196, 100 }, .{ 196, 180 }, .{ 100, 180 }, .{ 100, 100 } };
+    const hole = [_]P{ .{ 140, 140 }, .{ 140.2, 140 }, .{ 140.2, 140.2 }, .{ 140, 140.2 }, .{ 140, 140 } };
+    for ([_]Row{
+        .{ .rings = &.{&square}, .areas = 1, .twice = .{ 512, 512 } },
+        // Three parts of one danger stay three, and nothing fills the water between them.
+        .{ .rings = &.{ &square, &second, &third }, .areas = 3, .twice = .{ 1536, 1536 } },
+        // Two arms of 96 and 80 units, 16 wide, with a square at each end: 112*16 + 80*16.
+        .{ .rings = &.{&bent}, .areas = 1, .twice = .{ 6100, 6200 } },
+        .{ .rings = &.{&wide}, .areas = 1, .by_itself = true },
+        .{ .rings = &.{ &wide, &hole }, .areas = 1, .by_itself = true },
+    }, 0..) |row, i| {
+        errdefer std.debug.print("row {d}\n", .{i});
+        const geo = try a.alloc([]s57.LonLat, row.rings.len);
+        for (row.rings, geo) |ring, *g| {
+            g.* = try a.alloc(s57.LonLat, ring.len);
+            for (ring, g.*) |p, *q| {
+                const at = tile.tileToLonLat(p[0], p[1], 10, 288, 419, tile.EXTENT);
+                q.* = .init(at[0], at[1]);
+            }
+        }
+        const shape = try dangerShape(a, 3, geo, 10, 288, 419);
+        try std.testing.expectEqual(row.by_itself, shape == null);
+        const parts = try mvt.orientAreaRings(a, shape orelse continue);
+        var twice: i64 = 0;
+        for (parts) |p| twice += @intCast(@abs(tile.ringArea2(p)));
+        try std.testing.expectEqual(row.areas, parts.len);
+        try std.testing.expect(twice >= row.twice[0] and twice <= row.twice[1]);
+    }
+}
+
 // Clip + per-tile simplify (Go baker quantizeRing): Douglas-Peucker then drop
 // collinear/duplicate vertices so dense coastlines don't blow MapLibre's
 // 65535-vertex-per-fill-segment cap. quantizeRingExact (no DP) is the fallback for
@@ -1408,7 +1570,9 @@ pub const ARCHIVE_NAME = "chartplotter";
 ///   width has only its land, its depths, and its hazards.
 /// - 10: a danger of a native S-101 chart with no depth. Before it, many of them had
 ///   only their plain symbol, and not the sign of an isolated danger.
-pub const BAKE_REVISION: u32 = 10;
+/// - 11: a danger of under two pixels, an area or a line, stays far out in that size.
+///   Before it, a danger with no sign in its middle was in no tile there.
+pub const BAKE_REVISION: u32 = 11;
 
 /// What the text of the metadata says of the bake: null for an archive of
 /// another program, and 0 for a bake from before the first number. The two
@@ -3599,10 +3763,26 @@ fn processFeatureParsed(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize,
     }
     if (!opts.signs_only and (!any_overlap or projected.items.len == 0)) return;
 
+    // Far below the scale of a chart an area of under two pixels is left out, a thin one
+    // folds away, and a short line is one point. A danger must not go (dangerShape).
+    var area_detail = opts.detail;
+    var speck = false;
+    if (!opts.signs_only and f.prim != 1 and isDangerClass(f.objl) and opts.detail.min_area2 > 0) {
+        area_detail.min_area2 = 0;
+        if (try dangerShape(la, f.prim, geo_parts, z, x, y)) |shape| {
+            speck = true;
+            projected.clearRetainingCapacity();
+            worlds.clearRetainingCapacity();
+            try projected.appendSlice(la, shape);
+            try worlds.appendNTimes(la, null, shape.len);
+            area_detail.eps2 = tile.Detail.native.eps2;
+        }
+    }
+
     if (f.prim == 3 and !opts.signs_only) {
         var rings = std.ArrayList([]const mvt.Point).empty;
         for (projected.items, worlds.items) |proj, world| {
-            const ring = if (hasRanks(world)) try clipWorldPoly(la, world.?, proj, z, x, y, box, opts.detail) else try clipSimplifyPoly(la, proj, box, opts.detail);
+            const ring = if (hasRanks(world)) try clipWorldPoly(la, world.?, proj, z, x, y, box, area_detail) else try clipSimplifyPoly(la, proj, box, area_detail);
             if (ring.len >= 3) try rings.append(la, ring);
         }
         // Best-available: cut this cell's fill where a finer cell covers the ground.
@@ -3647,8 +3827,8 @@ fn processFeatureParsed(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize,
 
     var stroke_geo: []const []s57.LonLat = geo_parts;
     var stroke_proj: []const []const mvt.Point = projected.items;
-    var stroke_detail = if (worlds.items.len > 0 and hasRanks(worlds.items[0])) opts.detail.ranked() else opts.detail;
-    if (!opts.suppress_lines and p.lines.len > 0 and cell.needsDrawableBoundary(f)) {
+    var stroke_detail = if (speck) area_detail else if (worlds.items.len > 0 and hasRanks(worlds.items[0])) opts.detail.ranked() else opts.detail;
+    if (!speck and !opts.suppress_lines and p.lines.len > 0 and cell.needsDrawableBoundary(f)) {
         var stroke_storage = std.ArrayList([]mvt.Point).empty;
         // The baker's per-cell drawn-boundary cache: the drawableLineParts subset plus each
         // vertex's precomputed world coord. Reproject the cached world with a linear
@@ -3696,7 +3876,7 @@ fn processFeatureParsed(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize,
 
     if (!opts.suppress_lines) for (p.lines, 0..) |ln, li| {
         const lmeta = painted(fmeta, ln.paint);
-        if (opts.line_cuts) |cuts| if (cuts.get(.{ .feature = @intCast(fi), .line = @intCast(li), .plain = bnd == 0 })) |cut| {
+        if (!speck) if (opts.line_cuts) |cuts| if (cuts.get(.{ .feature = @intCast(fi), .line = @intCast(li), .plain = bnd == 0 })) |cut| {
             const solid = std.mem.eql(u8, ln.style, "solid") and (ln.edges.len > 0 or !force_dash);
             try emitCutLine(la, cut.kept, ln, solid, lmeta, valdco, z, x, y, tb, box, opts, surf);
             for (cut.under) |u| {
@@ -3708,12 +3888,17 @@ fn processFeatureParsed(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize,
             }
             continue;
         };
-        if (ln.edges.len > 0) {
+        if (ln.edges.len > 0 and !speck) {
             try emitEdgeLine(la, cell, f, ln, lmeta, valdco, z, x, y, tb, box, opts, surf);
             continue;
         }
         if (!std.mem.eql(u8, ln.style, "solid")) {
             if (linestyle.lookup(ln.style)) |info| {
+                if (speck) {
+                    // No sign of the line has room here, so its pen draws the edge.
+                    try linestyle.drawPlainLine(la, stroke_proj, info.pen(ln.color), info.width_px, .solid, box, area_detail, &lmeta, valdco, surf);
+                    continue;
+                }
                 // Complex linestyle: tessellated dash runs + tangent-rotated symbols.
                 try linestyle.drawComplexLine(la, stroke_geo, info, ln.style, ln.color, !opts.suppress_points, z, x, y, box, &lmeta, surf);
                 continue;
@@ -3721,6 +3906,7 @@ fn processFeatureParsed(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize,
         }
         var dash = rs.Dash.named(ln.style);
         if (dash == .solid and force_dash) dash = .dashed;
+        if (speck) dash = .solid; // a gap would be as long as the danger
         try linestyle.drawPlainLine(la, stroke_proj, ln.color, ln.width, dash, box, stroke_detail, &lmeta, valdco, surf);
     };
     // Once for the feature: the edges are the same in the two boundary passes.
