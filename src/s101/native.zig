@@ -210,13 +210,14 @@ fn assemble(gpa: Allocator, ds: *dataset.Dataset) !Loaded {
                 dataset.RCNM_POINT => try refs.append(a, .{ .name = .{ .rcnm = VC, .rcid = sp.rrid }, .ornt = 1 }),
                 dataset.RCNM_MULTIPOINT => try refs.append(a, .{ .name = .{ .rcnm = VI, .rcid = sp.rrid }, .ornt = 1 }),
                 dataset.RCNM_CURVE => try refs.append(a, .{ .name = .{ .rcnm = VE, .rcid = sp.rrid }, .ornt = sp.ornt, .mask = maskFor(&masked, sp.rrid) }),
-                dataset.RCNM_COMPOSITE => try appendComposite(a, &refs, &comp_index, sp.rrid, sp.ornt, 0, &masked),
+                dataset.RCNM_COMPOSITE => try appendComposite(a, &refs, n_refs, &comp_index, sp.rrid, sp.ornt, 0, &masked),
                 dataset.RCNM_SURFACE => {
                     if (surf_index.get(sp.rrid)) |surf| {
+                        if (n_refs + refs.items.len + surf.rings.len > MAX_REFS) return error.TooLarge;
                         for (surf.rings) |ring| {
                             switch (ring.rrnm) {
                                 dataset.RCNM_CURVE => try refs.append(a, .{ .name = .{ .rcnm = VE, .rcid = ring.rrid }, .ornt = ring.ornt, .usag = ring.usag, .mask = maskFor(&masked, ring.rrid) }),
-                                dataset.RCNM_COMPOSITE => try appendComposite(a, &refs, &comp_index, ring.rrid, ring.ornt, ring.usag, &masked),
+                                dataset.RCNM_COMPOSITE => try appendComposite(a, &refs, n_refs, &comp_index, ring.rrid, ring.ornt, ring.usag, &masked),
                                 else => {},
                             }
                         }
@@ -422,6 +423,7 @@ fn maskFor(masked: *const Masked, rrid: u32) u8 {
 fn appendComposite(
     a: Allocator,
     refs: *std.ArrayList(s57.SpatialRef),
+    n_refs: usize,
     comp_index: *std.AutoHashMap(u32, dataset.CompositeRec),
     comp_rcid: u32,
     ornt: u8,
@@ -429,7 +431,7 @@ fn appendComposite(
     masked: *const Masked,
 ) !void {
     const comp = comp_index.get(comp_rcid) orelse return;
-    if (refs.items.len + comp.members.len > MAX_REFS) return error.TooLarge;
+    if (n_refs + refs.items.len + comp.members.len > MAX_REFS) return error.TooLarge;
     for (comp.members) |m| {
         try refs.append(a, .{
             .name = .{ .rcnm = VE, .rcid = m.rrid },
@@ -539,6 +541,19 @@ fn appendSimple(a: Allocator, simple: *std.ArrayList(SimpleBuf), name: []const u
 }
 
 // -------------------------------------------------------------------------
+test "a small chart cannot take its points without a limit" {
+    const gpa = std.testing.allocator;
+    const testchart = @import("testchart.zig");
+    const some = try testchart.s101Repeated(gpa, 10);
+    defer gpa.free(some);
+    var ok = try parseDataset(gpa, some, &.{});
+    ok.cell.deinit();
+    const many = try testchart.s101Repeated(gpa, 110);
+    defer gpa.free(many);
+    try std.testing.expect(many.len < 8000);
+    try std.testing.expectError(error.TooLarge, parseDataset(gpa, many, &.{}));
+}
+
 test "buildNode reconstructs the complex-attribute tree from PAIX links" {
     // A minimal dataset with an attribute code table and a nested tree:
     //   pos1 simpleTop = "5"            (paix 0)
