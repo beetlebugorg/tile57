@@ -111,8 +111,20 @@ proc engine::chartkind {chart} {
     return [dict get [$chart info] kind]
 }
 
-# The indexes of the features that the display has at a place.
-proc engine::chartat {chart lon lat zoom} {
+# The indexes of the features that the display has at a place, with MARINER, a dict of
+# the mariner settings that differ from the defaults. `$chart at` takes the settings of
+# the chart, and equal ones cost nothing.
+proc engine::chartat {chart lon lat zoom {mariner {}}} {
+    set m [dict merge [tile57::mariner defaults] $mariner]
+    set of {}
+    foreach {key from} {simplified_symbols simplified_points radar_overlay radar_overlay four_shades four_shade_water
+        full_light_lines show_full_sector_lines ignore_scale_minimum ignore_scamin
+        shallow_water_dangers show_isolated_dangers_shallow safety_contour safety_contour safety_depth safety_depth
+        shallow_contour shallow_contour deep_contour deep_contour} {dict set of $key [dict get $m $from]}
+    dict set of plain_boundaries [expr {[dict get $m boundary_style] eq "plain"}]
+    set language [expr {[dict exists $m preferred_language] ? [dict get $m preferred_language] : ""}]
+    dict set of preferred_language [expr {$language eq "" ? "eng" : $language}]
+    $chart settings $of
     return [$chart at $lon $lat $zoom]
 }
 

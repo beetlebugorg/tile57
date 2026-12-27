@@ -165,6 +165,29 @@ test inspector-2.4 {a mariner setting changes the drawing of the picked feature 
     insptest::settle
 } -result {1 {} 1}
 
+test inspector-2.7 {a click finds what the picture shows with the minimum scale ignored, and no more after it} -body {
+    set h [dict get $symbology::inspector::chart handle]
+    # A buoy that shows only from a larger scale than the one of the view
+    foreach i [engine::chartfeatures $h BOYLAT] {
+        set attrs [dict get [engine::chartfeature $h $i] attrs]
+        if {[dict exists $attrs SCAMIN] && [dict get $attrs SCAMIN] < 100000} break
+    }
+    set at [dict get [engine::chartgeometry $h [dict get $symbology::inspector::chart bytes] BOYLAT] $i coordinates]
+    symbology::inspector::go {*}$at 12
+    set out {}
+    foreach mariner {{} {ignore_scamin 1} {}} {
+        symbology::state::set mariner $mariner
+        insptest::settle
+        symbology::inspector::pick {*}$at
+        lappend out [expr {$i in [lmap p $symbology::inspector::picks {dict get $p index}]}]
+    }
+    set out
+} -cleanup {
+    symbology::state::set mariner {}
+    symbology::inspector::go {*}$insptest::home
+    insptest::settle
+} -result {0 1 0}
+
 test inspector-2.5 {a place outside of the chart has no feature, and the panels are empty} -body {
     symbology::inspector::pick -70 30
     update

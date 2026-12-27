@@ -832,7 +832,7 @@ proc symbology::inspector::pick {lon lat} {
     set hits {}
     if {[catch {
         if {[dict get $chart kind] eq "cell"} {
-            foreach i [Timed "chart at [dict get $chart name]" engine::chartat $h $lon $lat $zoom] {
+            foreach i [Timed "chart at [dict get $chart name]" engine::chartat $h $lon $lat $zoom [symbology::state::get mariner]] {
                 lappend hits [dict merge [engine::chartfeature $h $i] [dict create index $i]]
             }
             Geometry [lsort -unique [lmap x $hits {dict get $x class}]]

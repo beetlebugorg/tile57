@@ -124,6 +124,10 @@ const ChartH = struct {
     /// What is in the chart, and each update that is not.
     report: ?tile57.source.Report = null,
     ctx: tile57.portray.Context = .{},
+    /// The text of `ctx.preferred_language`, when the script gave one.
+    language: [3:0]u8 = "eng".*,
+    /// Holds `portrayal` and `line_cuts` alone, so that a change of ctx frees them.
+    drawn: std.heap.ArenaAllocator,
     /// The portrayal for `ctx`, by feature index. Null after a change of ctx.
     portrayal: ?[]const ?[]const u8 = null,
     /// The lines of `portrayal` that another line hides in part.
@@ -135,9 +139,37 @@ const ChartH = struct {
 
     fn close(h: *ChartH) void {
         if (h.chart) |c| c.deinit();
+        h.drawn.deinit();
         h.arena.deinit();
     }
+
+    /// Takes `ctx`. With the values that it has, the portrayal stays.
+    fn set(h: *ChartH, ctx: tile57.portray.Context) void {
+        if (sameContext(h.ctx, ctx)) return;
+        // By value: the text can be `language` itself.
+        const language = ctx.preferred_language[0..3].*;
+        @memcpy(h.language[0..3], &language);
+        h.ctx = ctx;
+        h.ctx.preferred_language = &h.language;
+        h.forget();
+    }
+
+    fn forget(h: *ChartH) void {
+        h.portrayal = null;
+        h.line_cuts = null;
+        _ = h.drawn.reset(.free_all);
+    }
 };
+
+fn sameContext(a: tile57.portray.Context, b: tile57.portray.Context) bool {
+    const info = @typeInfo(tile57.portray.Context).@"struct";
+    inline for (info.field_names, info.field_types) |name, T| {
+        const x = @field(a, name);
+        const y = @field(b, name);
+        if (!(if (T == [:0]const u8) std.mem.eql(u8, x, y) else x == y)) return false;
+    }
+    return true;
+}
 
 pub const Binding = struct {
     opts: Options,
@@ -423,10 +455,12 @@ fn attrList(it: *Interp, f: s57.Feature) Error!Value {
 
 fn portrayal(it: *Interp, h: *ChartH, cell: *s57.Cell) Error![]const ?[]const u8 {
     if (h.portrayal) |p| return p;
-    const p = tile57.portray.cell(h.arena.allocator(), cell, if (std.c.getenv("TILE57_S101_RULES")) |d| std.mem.span(d) else "", h.ctx) catch |e|
+    // A run that fails leaves nothing behind.
+    errdefer h.forget();
+    const p = tile57.portray.cell(h.drawn.allocator(), cell, if (std.c.getenv("TILE57_S101_RULES")) |d| std.mem.span(d) else "", h.ctx) catch |e|
         return it.failCode("TILE57 RENDER", "the portrayal failed: {s}", .{tile57.errorText(e)});
     h.portrayal = p;
-    h.line_cuts = tile57.scene.shared_edges.build(h.arena.allocator(), cell, .{ .base = p }) catch null;
+    h.line_cuts = tile57.scene.shared_edges.build(h.drawn.allocator(), cell, .{ .base = p }) catch null;
     return p;
 }
 
@@ -567,7 +601,7 @@ fn cmdChart(it: *Interp, argv: []const Value, _: ?*Cmd) Error!Value {
         const path = try it.str(argv[2]);
         const real = try readablePath(it, b, path);
         const h = b.opts.gpa.create(ChartH) catch return error.OutOfMemory;
-        h.* = .{ .path = real, .arena = .init(b.opts.gpa) };
+        h.* = .{ .path = real, .arena = .init(b.opts.gpa), .drawn = .init(b.opts.gpa) };
         const a = h.arena.allocator();
         h.path = a.dupe(u8, real) catch return error.OutOfMemory;
         const files = chartFiles(b, a, real) catch |e| {
@@ -581,7 +615,7 @@ fn cmdChart(it: *Interp, argv: []const Value, _: ?*Cmd) Error!Value {
         const data = try bytesArg(it, argv[2]);
         if (data.len > b.opts.max_bytes) return it.failCode("TILE57 BADARG", "the bytes are larger than {d}", .{b.opts.max_bytes});
         const h = b.opts.gpa.create(ChartH) catch return error.OutOfMemory;
-        h.* = .{ .path = "(bytes)", .arena = .init(b.opts.gpa) };
+        h.* = .{ .path = "(bytes)", .arena = .init(b.opts.gpa), .drawn = .init(b.opts.gpa) };
         const base = h.arena.allocator().dupe(u8, data) catch return error.OutOfMemory;
         return openChart(it, b, h, .{ .base = base });
     }
@@ -674,10 +708,7 @@ fn cmdChart(it: *Interp, argv: []const Value, _: ?*Cmd) Error!Value {
         if (argv.len > 3) {
             var ctx = h.ctx;
             try applyDict(it, tile57.portray.Context, &ctx, argv[3]);
-            ctx.preferred_language = try h.arena.allocator().dupeSentinel(u8, ctx.preferred_language, 0);
-            h.ctx = ctx;
-            h.portrayal = null;
-            h.line_cuts = null;
+            h.set(ctx);
         }
         return dictOf(it, tile57.portray.Context, h.ctx);
     }
@@ -784,6 +815,36 @@ test "a cell: info, features, a feature, and its portrayal" {
     try std.testing.expect(n > 0);
     try std.testing.expect((try evalOk(&it, "dict get [$c feature 0] class")).len > 0);
     _ = try evalOk(&it, "$c portray -feature 0");
+    _ = try evalOk(&it, "$c close");
+}
+
+test "the settings of a chart keep the portrayal when nothing changes, and free it when something does" {
+    var it: Interp = undefined;
+    try it.init(std.testing.allocator);
+    defer it.deinit();
+    try register(&it, .{ .io = std.testing.io, .gpa = std.testing.allocator });
+    defer unregister(&it);
+    _ = try evalOk(&it, "set c [tile57::chart open " ++ SAMPLE ++ "]");
+    const h = of(&it).charts.items[0].?;
+    _ = try evalOk(&it, "$c settings {safety_contour 10 preferred_language fra}; $c portray -feature 0");
+    const first = h.portrayal.?.ptr;
+    _ = try evalOk(&it, "$c settings {}; $c settings {safety_contour 10.0 preferred_language fra}; $c settings [$c settings]; $c portray -feature 0");
+    try std.testing.expectEqual(first, h.portrayal.?.ptr);
+
+    // Another value makes a new one, and what it had goes back.
+    const size = h.drawn.queryCapacity();
+    for (0..6) |i| {
+        _ = try evalOk(&it, if (i % 2 == 0) "$c settings {safety_contour 20}" else "$c settings {safety_contour 10}");
+        try std.testing.expect(h.portrayal == null and h.drawn.queryCapacity() == 0);
+        _ = try evalOk(&it, "$c portray -feature 0");
+        try std.testing.expect(h.drawn.queryCapacity() < 2 * size);
+    }
+    try std.testing.expectEqualStrings("fra 10.0", try evalOk(&it, "list [dict get [$c settings] preferred_language] [dict get [$c settings] safety_contour]"));
+    // A bad value changes nothing.
+    try std.testing.expectEqualStrings("1", try evalOk(&it, "catch {$c settings {safety_contour 30 preferred_language french}}"));
+    try std.testing.expect(h.portrayal != null);
+    _ = try evalOk(&it, "$c settings {preferred_language eng}");
+    try std.testing.expectEqualStrings("eng", h.ctx.preferred_language);
     _ = try evalOk(&it, "$c close");
 }
 
