@@ -1627,6 +1627,13 @@ pub fn build(b: *std.Build) void {
     // libtile57.a build — it imports source.zig (Lua/libc), so it can't be a pure
     // pkg test here.
 
+    // A test program can read a file that the build does not know, such
+    // as a chart of testdata. Zig keeps the result of a run whose inputs
+    // did not change, so a change of only that file kept an old pass. Each
+    // test program now runs each time; its compile still comes from the
+    // cache.
+    alwaysRunTests(test_step);
+
     // The step test in parts, for check jobs that run side by side
     // (tools/land.tcl): -Dtest-part=1/3 to -Dtest-part=3/3 together run
     // what the step runs without the option. The test programs go to the
@@ -1652,6 +1659,19 @@ pub fn build(b: *std.Build) void {
             kept += 1;
         }
         test_step.dependencies.shrinkRetainingCapacity(kept);
+    }
+}
+
+/// Mark each run of a test program under the step to run each time. It
+/// goes down through steps of their own, such as test-live, and stops at
+/// the runs.
+fn alwaysRunTests(step: *std.Build.Step) void {
+    for (step.dependencies.items) |dep| {
+        if (isTestRun(dep)) {
+            dep.cast(std.Build.Step.Run).?.has_side_effects = true;
+        } else if (dep.id == .top_level) {
+            alwaysRunTests(dep);
+        }
     }
 }
 
