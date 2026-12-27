@@ -12,7 +12,9 @@ name: Main check
 # commit when they name none). While land-freeze is there, the lander
 # lands only a branch land/fix-*: the repair. When main passes again at a
 # later commit, verdict deletes land-freeze. A first freeze stays: a
-# second red commit does not move it.
+# second red commit does not move it. A run whose failed jobs each end
+# with a third crash of the Zig compiler (tools/zig-retry.tcl) freezes
+# no branch: verdict fails, and the failed jobs need another start.
 on:
   push:
     branches: [main]
@@ -130,6 +132,24 @@ jobs:
           [ "$RESULT" = failure ] || { echo "the checks ended as $RESULT: no verdict"; exit 0; }
           bad=$(gh api "repos/$REPO/actions/runs/${{ github.run_id }}/jobs" --jq '[.jobs[] | select(.conclusion == "failure") | .name] | join(", ")') || bad=""
           [ -n "$bad" ] || bad="a check"
+          # A failed job with the last line of tools/zig-retry.tcl in its log
+          # failed because the Zig compiler crashed three times. When each
+          # failed job is such a one, the run is no verdict on the code: no
+          # freeze, and this job fails, so the run stays red until somebody
+          # starts the failed jobs again, which runs this job again too.
+          ids=$(gh api "repos/$REPO/actions/runs/${{ github.run_id }}/jobs" --paginate --jq '.jobs[] | select(.conclusion == "failure") | .id') || ids=""
+          crashed=""
+          for id in $ids; do
+            log=$(gh api "repos/$REPO/actions/jobs/$id/logs") || log=""
+            case "$log" in
+              *"zig-retry: The Zig compiler crashed three times"*) crashed=yes ;;
+              *) crashed=no; break ;;
+            esac
+          done
+          if [ "$crashed" = yes ]; then
+            echo "The Zig compiler crashed three times in $bad at $short: no verdict on the code, and no freeze. Start the failed jobs again. Log: $RUN" >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
           # The commits of the push: the lands that came with it.
           range="$SHA^..$SHA"
           if [ -n "$BEFORE" ] && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then range="$BEFORE..$SHA"; fi

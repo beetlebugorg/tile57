@@ -486,6 +486,9 @@ pub const CellOpts = struct {
     /// per-zoom reach (lightReachTiles) so a directional light's full-nominal-range
     /// leg isn't culled on the tiles it crosses. 0 = display-mm figures only.
     light_range_m: f64 = 0,
+    /// Bound the projected length at the anchor. Unknown latitude gives
+    /// a conservative search until the producer has supplied the bounds.
+    light_latitude: f64 = 90,
     /// The results of the danger rules (see CellRef.dangers).
     dangers: ?[]const s57.danger.Entry = null,
     /// The lines that a line of higher priority hides in part (see CellRef.line_cuts).
@@ -4263,6 +4266,9 @@ pub const CellRef = struct {
     /// Max ground-distance sector-leg length (metres) among the cell's lights
     /// (see CellOpts.light_range_m) — the honest LIGHTS cull margin.
     light_range_m: f64 = 0,
+    /// Bound the projected length at the anchor. Unknown latitude gives
+    /// a conservative search until the producer has supplied the bounds.
+    light_latitude: f64 = 90,
     /// The results of the danger rules by feature index (s57.danger). Null when
     /// `portrayal` is for the settings of the mariner.
     dangers: ?[]const s57.danger.Entry = null,
@@ -4336,6 +4342,7 @@ pub fn encodeTileWith(lines: ?*std.heap.ArenaAllocator, scratch: Allocator, out:
             .pick_attrs = pick_attrs,
             .feature_links = cr.feature_links,
             .light_range_m = cr.light_range_m,
+            .light_latitude = cr.light_latitude,
             .dangers = cr.dangers,
             .line_cuts = cr.line_cuts,
             .lazy_geometry = cr.lazy_geometry,
@@ -4413,6 +4420,7 @@ pub fn appendColumn(surf: rs.Surface, scratch: Allocator, cr: CellRef, z: u8, tx
         .pick_attrs = pick_attrs,
         .feature_links = cr.feature_links,
         .light_range_m = cr.light_range_m,
+        .light_latitude = cr.light_latitude,
         .dangers = cr.dangers,
         .line_cuts = cr.line_cuts,
         .lazy_geometry = cr.lazy_geometry,
@@ -4448,13 +4456,6 @@ pub fn prepareGeometry(g: *LazyGeometry, cell: *const s57.Cell, view: ViewTiles)
             }
         }
     }
-}
-
-pub fn lightBounds(tb: tile.LonLatBox, reach: f64) tile.LonLatBox {
-    const pad = @max(reach, @as(f64, @floatFromInt(tile.BUFFER)) / @as(f64, @floatFromInt(tile.EXTENT)));
-    const lon = (tb[2] - tb[0]) * pad;
-    const lat = (tb[3] - tb[1]) * pad;
-    return .{ tb[0] - lon, tb[1] - lat, tb[2] + lon, tb[3] + lat };
 }
 
 pub fn bufferedBounds(tb: tile.LonLatBox) tile.LonLatBox {
@@ -4776,7 +4777,7 @@ fn appendCellFeatures(
 ) !void {
     // LIGHTS cull margin: display-mm sector figures reach ~1 tile at every zoom;
     // ground-length legs (directional lights) reach their honest per-zoom span.
-    const light_reach = lightReachTiles(opts.light_range_m, z, (tb[1] + tb[3]) * 0.5);
+    const light_reach = lightReachTiles(opts.light_range_m, z, opts.light_latitude);
     // A tile below the band of the chart has each object too, with its SCAMIN. With the
     // scale minimum off the mariner wants to see all of them (S-52 PresLib 10.4.2), and
     // an object that is not in the tile is hidden with no word about it.
@@ -4807,7 +4808,7 @@ fn appendCellFeatures(
     if (cell.cancelled and opts.only_fi == null) try emitCancelledStripes(a, surf);
     // The box of a feature must touch this one, or that of the lights.
     const near = bufferedBounds(tb);
-    const near_light = lightBounds(tb, light_reach);
+    const near_light = tile.lightSearchBounds(tb, light_reach);
     var candidates = if (opts.lazy_geometry) |g| g.index.query(near, near_light) else null;
     var next: usize = 0;
     while (next < cell.features.len) {

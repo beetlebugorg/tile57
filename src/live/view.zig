@@ -21,7 +21,7 @@ const Pass = struct {
     streams: Streams,
     parsed: scene.ParsedFeatures,
     cuts: scene.shared_edges.Cuts,
-    light_range_m: f64,
+    lights: scene.LightReach,
 };
 
 pub const Source = struct {
@@ -51,7 +51,7 @@ pub const Source = struct {
         const streams = try portray.portrayCellStrict(a, src.cell, src.adapted, ctx);
         return .{
             .streams = streams,
-            .light_range_m = scene.collectLightReach(src.cell, streams).range_m,
+            .lights = scene.collectLightReach(src.cell, streams),
             .parsed = try scene.buildParsed(a, src.cell, streams, null, null, null, &.{}, null),
             .cuts = try scene.shared_edges.build(a, src.cell, .{ .base = streams, .geo = src.geo, .ranks = src.ranks }),
         };

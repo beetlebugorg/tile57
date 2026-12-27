@@ -24,6 +24,13 @@ out="$(abspath "$2")"
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 
+# Two members with one name would land in one file. `ar x` stops at the second
+# with "Permission denied", or loses the first.
+twice="$("$ZIG" ar t "$in" | sort | uniq -d)"
+if [[ -n "$twice" ]]; then
+  echo "macho-align: two source files give the same object, rename one of them:" $twice >&2
+  exit 1
+fi
 ( cd "$tmp" && "$ZIG" ar x "$in" )
 if [[ -z "$(ls "$tmp"/*.o 2>/dev/null)" ]]; then
   echo "macho-align: no objects extracted from $in" >&2

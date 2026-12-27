@@ -22,32 +22,35 @@ pub const Member = struct {
     extent: ?Box,
     coverage: []const []const []const s57.LonLat,
     lights: bool,
-    /// null means that a fresh pass must establish the ground reach.
-    range: ?f64 = null,
+    /// How far the lights reach, in tiles of the view (see reachOf). null means
+    /// that a fresh pass must find it.
+    reach: ?f64 = null,
     ready: ?scene.CellRef = null,
 
-    fn resolve(self: *Member, provider: anytype, i: u32) !scene.CellRef {
+    fn resolve(self: *Member, provider: anytype, i: u32, z: u8) !scene.CellRef {
         if (self.ready) |r| return r;
         const r = try provider.get(i);
         self.ready = r;
-        self.range = r.light_range_m;
+        self.reach = reachOf(r, z);
         return r;
     }
 
-    fn intersects(self: *const Member, t: scene.ViewTiles.Tile, range: ?f64) bool {
+    fn intersects(self: *const Member, t: scene.ViewTiles.Tile, reach: ?f64) bool {
         const b = self.extent orelse return true;
         var cols: [2]u32 = undefined;
         for (scene.columns(self.cell, t.z, t.x, &cols)) |x| {
             const tb = tile.tileBoundsLonLat(t.z, x, t.y);
-            const q = if (range) |m| extended(tb, t.z, m) else scene.bufferedBounds(tb);
+            const q = if (reach) |r| tile.lightSearchBounds(tb, r) else scene.bufferedBounds(tb);
             if (tile.touches(b, q)) return true;
         }
         return false;
     }
 };
 
-fn extended(b: Box, z: u8, range_m: f64) Box {
-    return scene.lightBounds(b, scene.lightReachTiles(range_m, z, (b[1] + b[3]) * 0.5));
+/// The map stretches a leg by the latitude of its light. A tile at the end of a
+/// leg has another latitude, and cannot tell how far to search.
+pub fn reachOf(ref: scene.CellRef, z: u8) f64 {
+    return scene.lightReachTiles(ref.light_range_m, z, ref.light_latitude);
 }
 
 const Coverage = struct {
@@ -83,7 +86,7 @@ pub fn draw(a: Allocator, members: []Member, provider: anytype, ps: anytype, til
     const order = try a.alloc(u32, members.len);
     try bake.livePaintOrder(a, ctx, order, tiles.z);
     var index = try spatial.Index.init(a, members.len, .{ -180, -90, 180, 90 });
-    var max_range: ?f64 = 0;
+    var max_reach: ?f64 = 0;
     for (order, 0..) |id_index, i| {
         const m = members[id_index];
         const id = if (m.cell.dsid.dsnm.len != 0) m.cell.dsid.dsnm else m.cell.name;
@@ -91,8 +94,8 @@ pub fn draw(a: Allocator, members: []Member, provider: anytype, ps: anytype, til
         // Test unrolled cells with their actual column below.
         const grid: ?Box = if (m.extent) |b| (if (b[2] > 180 or b[0] < -180) null else b) else null;
         index.add(i, grid, m.lights);
-        if (m.lights and max_range != null) {
-            max_range = if (m.range) |r| @max(max_range.?, r) else null;
+        if (m.lights and max_reach != null) {
+            max_reach = if (m.reach) |r| @max(max_reach.?, r) else null;
         }
     }
     index.finish();
@@ -110,7 +113,7 @@ pub fn draw(a: Allocator, members: []Member, provider: anytype, ps: anytype, til
     // needs the scales of the whole display before the first chart draws.
     while (vt.next()) |t| {
         const tb = tile.tileBoundsLonLat(t.z, t.x, t.y);
-        var hits = index.query(scene.bufferedBounds(tb), if (max_range) |r| extended(tb, t.z, r) else all);
+        var hits = index.query(scene.bufferedBounds(tb), if (max_reach) |r| tile.lightSearchBounds(tb, r) else all);
         var n: usize = 0;
         while (hits.next()) |slot| {
             const i = order[slot];
@@ -118,8 +121,8 @@ pub fn draw(a: Allocator, members: []Member, provider: anytype, ps: anytype, til
             const ground = m.intersects(t, null);
             if (!ground) {
                 if (!m.lights) continue;
-                if (m.range == null) _ = try m.resolve(provider, i);
-                if (!m.intersects(t, m.range)) continue;
+                if (m.reach == null) _ = try m.resolve(provider, i, tiles.z);
+                if (!m.intersects(t, m.reach)) continue;
             }
             ids[n] = i;
             reach[n] = !ground;
@@ -142,7 +145,7 @@ pub fn draw(a: Allocator, members: []Member, provider: anytype, ps: anytype, til
         }
     }
     for (pieces.items) |p| {
-        var ref = try members[p.id].resolve(provider, p.id);
+        var ref = try members[p.id].resolve(provider, p.id, tiles.z);
         ref.cover_clip = p.clip;
         const cs = ctx.cscl(p.id);
         ref.band = @backingInt(bake.bandOf(cs));

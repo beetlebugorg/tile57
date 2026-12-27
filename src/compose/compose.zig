@@ -912,7 +912,7 @@ fn composeContent(a: std.mem.Allocator, part: *const geometry.partition.Partitio
             seen[ci] = true;
             const c = part.cells[ci];
             const lb = c.light_bbox orelse continue;
-            const r = tile.lightReachTiles(c.light_range_m, z, (lb[1] + lb[3]) * 0.5);
+            const r = tile.lightBoxReachTiles(c.light_range_m, z, lb);
             const w_tl = tile.lonLatToWorld(lb[0], lb[3]);
             const w_br = tile.lonLatToWorld(lb[2], lb[1]);
             const fx: f64 = @floatFromInt(tx);
@@ -1263,10 +1263,10 @@ pub const ComposeSource = struct {
     /// address, the owner (or NOBODY) at the governing tier and every coarser
     /// one, whether each owner's archive HAS the tile (normal and deep
     /// overscale), and what composeTile actually returns.
-    pub fn explainPoint(self: *ComposeSource, gpa_: std.mem.Allocator, lon: f64, lat: f64, zoom: f64) void {
+    pub fn explainPoint(self: *ComposeSource, gpa_: std.mem.Allocator, lon: f64, lat: f64, zoom: f64, level: ?u8) void {
         // The point comes from the caller. Out of range, there is no story.
         if (!(lon >= -180 and lon <= 180 and lat >= -90 and lat <= 90 and std.math.isFinite(zoom))) return;
-        const z = @import("tiles").tile.viewLevel(zoom);
+        const z = @max(@min(level orelse @import("tiles").tile.viewLevel(zoom), self.loop_max), self.minz);
         const w = @import("tiles").tile.lonLatToWorld(lon, lat);
         const scale: f64 = @floatFromInt(@as(u64, 1) << @intCast(z));
         const tx = worldAxisToTile(w[0], scale);

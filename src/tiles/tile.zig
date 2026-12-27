@@ -326,6 +326,52 @@ pub fn lightReachTiles(range_m: f64, z: u8, lat: f64) f64 {
 /// A box in degrees: min_lon, min_lat, max_lon, max_lat.
 pub const LonLatBox = [4]f64;
 
+/// A meridional span may contain an anchor at either end. A ground
+/// length projects farthest from the equator, even if the maximum range
+/// and the most poleward anchor happen to belong to different lights.
+pub fn lightBoxReachTiles(range_m: f64, z: u8, box: LonLatBox) f64 {
+    return lightReachTiles(range_m, z, lightLatitude(box));
+}
+
+pub fn lightLatitude(box: ?LonLatBox) f64 {
+    const b = box orelse return 90;
+    return @max(@abs(b[1]), @abs(b[3]));
+}
+
+/// Include anchors whose figures can enter this tile. The projected
+/// offset is measured at the anchor, rather than the tile it reaches.
+/// Inverse Mercator changes latitude by cos(latitude) per radian of
+/// projected distance. Use the largest possible derivative over the
+/// search interval, including steps towards the equator.
+pub fn lightSearchBounds(tb: LonLatBox, reach: f64) LonLatBox {
+    const pad = @max(reach, @as(f64, @floatFromInt(BUFFER)) / @as(f64, @floatFromInt(EXTENT)));
+    const lon = (tb[2] - tb[0]) * pad;
+    const nearer = if (tb[1] > 0) tb[1] else if (tb[3] < 0) -tb[3] else 0;
+    const lat = lon * @cos(@max(0, nearer - lon) * std.math.pi / 180.0);
+    const south = tb[1] - lat;
+    const north = tb[3] + lat;
+    // lonLatToWorld clamps the anchors of polar lights at the map edge.
+    return .{ tb[0] - lon, if (south <= -85.05112878) -90 else south, tb[2] + lon, if (north >= 85.05112878) 90 else north };
+}
+
+test "the last tile of a light leg still finds its anchor towards the pole" {
+    // Project a 10 NM leg along a meridian towards the equator. The
+    // last tile is more than 177 tiles from the source at this scale.
+    const z = 17;
+    for ([_]f64{ 70, -70 }) |lat| {
+        const lon = 0.001;
+        const w = lonLatToWorld(lon, lat);
+        const delta = 18520 / (@cos(lat * std.math.pi / 180) * EARTH_CIRCUM_M);
+        const y = if (lat > 0) w[1] + delta else w[1] - delta;
+        const tx: u32 = @intFromFloat(@floor(w[0] * (1 << z)));
+        const ty: u32 = @intFromFloat(@floor(y * (1 << z)));
+        const tb = tileBoundsLonLat(z, tx, ty);
+        const q = lightSearchBounds(tb, lightReachTiles(18520, z, lat));
+        try std.testing.expect(touches(q, .{ lon, lat, lon, lat }));
+        try std.testing.expect(!touches(q, .{ lon, lat * 1.001, lon, lat * 1.001 }));
+    }
+}
+
 /// True when two boxes have a point in common. One branch for the four sides,
 /// as the loop over all features of a cell asks this for each tile.
 pub inline fn touches(a: LonLatBox, b: LonLatBox) bool {

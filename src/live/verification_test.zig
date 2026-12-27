@@ -588,6 +588,69 @@ test "an area with a finer chart over its middle has its sign in the part that i
     }
 }
 
+/// A chart with a directional light of 25 miles in its south-east corner, or in its
+/// north-east corner south of the equator.
+fn beamData(a: std.mem.Allocator, lat: f64) ![]const u8 {
+    const s57 = tile57.formats.s57;
+    var b = try s57.write.Builder.init(a, .{ .dsnm = "TS5BEAM1.000", .edtn = "1", .updn = "0", .isdt = "20261221", .params = .{ .cscl = 5_000 } });
+    defer b.deinit();
+    const at = s57.write.Point{ .lon = -1.215711, .lat = lat };
+    const far = lat + std.math.copysign(@as(f64, 0.01), lat);
+    const ring = [_]s57.write.Point{
+        .{ .lon = -1.235711, .lat = @min(lat, far) }, .{ .lon = at.lon, .lat = @min(lat, far) },
+        .{ .lon = at.lon, .lat = @max(lat, far) },    .{ .lon = -1.235711, .lat = @max(lat, far) },
+        .{ .lon = -1.235711, .lat = @min(lat, far) },
+    };
+    _ = try b.area(try b.objectCode("M_COVR"), &.{&ring}, &.{.{ .code = try b.attributeCode("CATCOV"), .value = "1" }});
+    _ = try b.point(try b.objectCode("LIGHTS"), at, &.{
+        .{ .code = try b.attributeCode("CATLIT"), .value = "1" },
+        .{ .code = try b.attributeCode("COLOUR"), .value = "1" },
+        // The leg goes the other way: just south of east, and just north of it.
+        .{ .code = try b.attributeCode("ORIENT"), .value = if (lat > 0) "271" else "269" },
+        .{ .code = try b.attributeCode("VALNMR"), .value = "25" },
+    });
+    return b.write(a, null);
+}
+
+test "the end of a long light leg shows with the chart of its light outside the view" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const s = Settings{ .show_full_sector_lines = true };
+    // The leg ends 32 px inside the one tile of this view. The tile is nearer to the equator
+    // than the light, and its own latitude gives a reach that is too short.
+    const lon = 0.000295;
+    for ([_]f64{ 70, -70 }) |lat| {
+        errdefer std.debug.print("light at {d}\n", .{lat});
+        const end = lat - std.math.copysign(@as(f64, 0.00727), lat);
+        const box: [4]f64 = .{ -0.02, end - 0.01, 0.02, end + 0.01 };
+        const deep = [2][]const u8{ "20", "30" };
+        const sea = try Chart.openSourceFiles(.{ .base = try depthData(a, "TS5SEA01.000", 12_000, box, deep), .looked = true });
+        defer sea.deinit();
+        const other = try Chart.openSourceFiles(.{ .base = try depthData(a, "TS5SEA02.000", 45_000, box, deep), .looked = true });
+        defer other.deinit();
+        const beam = try Chart.openSourceFiles(.{ .base = try beamData(a, lat), .looked = true });
+        defer beam.deinit();
+        var none = try tile57.retainSources(t.allocator, &.{ sea, other }, lon, end, 18, 100, 80, .day, &s);
+        defer none.deinit();
+        const without = try none.paintRect(a, none.fullRect());
+        // The first frame does not know the reach of the light yet. The second does.
+        for ([_][3]*Chart{ .{ sea, other, beam }, .{ beam, sea, other } }) |charts| {
+            var frame = try tile57.retainSources(t.allocator, &charts, lon, end, 18, 100, 80, .day, &s);
+            defer frame.deinit();
+            const with = try frame.paintRect(a, frame.fullRect());
+            var last: usize = 0;
+            for (0..100 * 80) |i| {
+                if (!std.mem.eql(u8, with.pixels[i * 4 ..][0..4], without.pixels[i * 4 ..][0..4])) last = @max(last, i % 100);
+            }
+            // The view begins 5 px inside the tile. A gap of the dashes can cover the
+            // last 6 px of the leg.
+            errdefer std.debug.print("the last column is {d}\n", .{last});
+            try t.expect(last >= 20 and last <= 28);
+        }
+    }
+}
+
 /// A chart with only its coverage and one depth area.
 fn depthData(a: std.mem.Allocator, name: []const u8, scale: i32, box: [4]f64, depths: [2][]const u8) ![]const u8 {
     const s57 = tile57.formats.s57;

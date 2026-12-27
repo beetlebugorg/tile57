@@ -592,7 +592,7 @@ fn chartTiles(b: [4]f64, light_bbox: ?[4]f64, light_range_m: f64, cscl: i32, min
     var z = minzoom;
     while (z <= @min(maxzoom, deepest)) : (z += 1) {
         n +|= tilesOf(b, z, 0);
-        if (light_bbox) |lb| n +|= tilesOf(lb, z, @ceil(scene.lightReachTiles(light_range_m, z, (lb[1] + lb[3]) * 0.5)));
+        if (light_bbox) |lb| n +|= tilesOf(lb, z, @ceil(tile.lightBoxReachTiles(light_range_m, z, lb)));
     }
     return n;
 }
@@ -934,7 +934,7 @@ const TileGenCtx = struct {
             // property — the renderer gates symbol declutter on it (render/gpu.zig
             // belowBandWindow). A cell with no compilation scale gets bandOf's 1:50k
             // default, the same default effScaminFloor uses above.
-            refs[nrefs] = .{ .cell = &be.cell, .cscl = be.cscl, .feature_links = c.feature_links, .portrayal = be.portrayal, .portrayal_plain = be.portrayal_plain, .portrayal_simplified = be.portrayal_simplified, .portrayal_lights = be.portrayal_lights, .dangers = be.dangers, .line_cuts = if (be.line_cuts) |*lc| lc else null, .portrayal_national = be.portrayal_national, .geo = be.geo, .geo_world = be.geo_world, .feat_bbox = be.feat_bbox, .parsed = be.parsed, .band = @backingInt(bandOf(be.cscl)), .suppress_fills = false, .suppress_patterns = false, .cover_clip = cover_clip, .suppress_lines = false, .suppress_points = false, .oscl = oscl, .overscale_hatch = !reach_only[j] and !holefill[j] and be.cscl > 0 and gf_tile < be.cscl and wins_somewhere, .eff_scamin_floor = effScaminFloor(be.cscl), .sounding_scamin = scene.soundingScamin(be.cscl), .light_range_m = be.light_range_m };
+            refs[nrefs] = .{ .cell = &be.cell, .cscl = be.cscl, .feature_links = c.feature_links, .portrayal = be.portrayal, .portrayal_plain = be.portrayal_plain, .portrayal_simplified = be.portrayal_simplified, .portrayal_lights = be.portrayal_lights, .dangers = be.dangers, .line_cuts = if (be.line_cuts) |*lc| lc else null, .portrayal_national = be.portrayal_national, .geo = be.geo, .geo_world = be.geo_world, .feat_bbox = be.feat_bbox, .parsed = be.parsed, .band = @backingInt(bandOf(be.cscl)), .suppress_fills = false, .suppress_patterns = false, .cover_clip = cover_clip, .suppress_lines = false, .suppress_points = false, .oscl = oscl, .overscale_hatch = !reach_only[j] and !holefill[j] and be.cscl > 0 and gf_tile < be.cscl and wins_somewhere, .eff_scamin_floor = effScaminFloor(be.cscl), .sounding_scamin = scene.soundingScamin(be.cscl), .light_range_m = be.light_range_m, .light_latitude = tile.lightLatitude(be.light_bbox) };
             nrefs += 1;
         }
         const mvt_bytes = try scene.encodeTileWith(lines, scratch, scratch, refs[0..nrefs], z, x, y, c.format, c.pick_attrs);
@@ -1229,7 +1229,7 @@ pub const Baker = struct {
                 // there's a coverage hole, not stray light figures at overview zoom).
                 if (holefill_z) continue;
                 const lb = sp.light_bbox orelse continue;
-                const reach = scene.lightReachTiles(sp.light_range_m, z, (lb[1] + lb[3]) * 0.5);
+                const reach = tile.lightBoxReachTiles(sp.light_range_m, z, lb);
                 // Saturating: the range comes from a light's attributes, and
                 // the box below clamps to the tile grid.
                 const m: u32 = numcast.satInt(u32, @ceil(reach));
@@ -2039,6 +2039,32 @@ fn countOverscHatches(a: std.mem.Allocator, sink: *CollectSink, z: u8, x: u32, y
     return n;
 }
 
+test "a directional light near either pole still reaches the last tile of its leg" {
+    const gpa = std.testing.allocator;
+    const noop = struct {
+        fn run(_: ?*anyopaque, _: u8, _: u32, _: u32, _: []const u8) anyerror!void {}
+    };
+    var baker = Baker.init(gpa, 16, 16, .{ .ctx = null, .func = noop.run });
+    defer baker.deinit();
+    // A 10 NM eastward leg at 70 degrees ends at longitude 0.486427.
+    // A second light one degree closer to the equator must not shorten it.
+    const Case = struct { lo: f64, hi: f64, y: u32 };
+    for ([_]Case{
+        .{ .lo = 69, .hi = 70, .y = 14666 },
+        .{ .lo = -70, .hi = -69, .y = 50869 },
+    }) |c| {
+        const spans = [_]CellSpan{.{
+            .bounds = .{ -0.01, c.lo - 0.01, 0.003, c.hi + 0.01 },
+            .light_bbox = .{ 0, c.lo, 0, c.hi },
+            .light_range_m = 18_520,
+        }};
+        const at_end = TileClip{ .zs = 16, .sx = 32856, .sy = c.y };
+        try std.testing.expectEqual(1, baker.plannedTiles(.berthing, &spans, 1, .extend_min, at_end));
+        const away = TileClip{ .zs = 16, .sx = 32858, .sy = c.y };
+        try std.testing.expectEqual(0, baker.plannedTiles(.berthing, &spans, 1, .extend_min, away));
+    }
+}
+
 test "buildTileMap reach ring: a light cell contributes one ring beyond its bbox" {
     const gpa = std.testing.allocator;
     const nop = struct {
@@ -2084,6 +2110,58 @@ test "buildTileMap reach ring: a light cell contributes one ring beyond its bbox
     // ≈ 3.4 tiles -> ceil 4 -> a 9x9 block around the one-tile bbox.
     const ground = [_]CellSpan{.{ .bounds = inner, .light_bbox = inner, .light_range_m = 9.0 * 1852.0 }};
     try std.testing.expectEqual(@as(usize, 9 * 9), baker.plannedTiles(.harbor, &ground, 1, .extend_min, null));
+}
+
+test "a directional light draws through the last tile towards the equator" {
+    const gpa = std.testing.allocator;
+    var arena = std.heap.ArenaAllocator.init(gpa);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const feats = [_]s57.Feature{.{
+        .rcnm = 100,
+        .rcid = 1,
+        .prim = 1,
+        .objl = 75,
+        .refs = &.{.{ .name = .{ .rcnm = s57.RCNM_VI, .rcid = 1 }, .ornt = 255 }},
+    }};
+    const z = 17;
+    const lon = 0.001;
+    inline for (.{ 70.0, -70.0 }) |lat| {
+        var cell = try testCell(gpa, lon, lat, 5_000, &feats);
+        defer cell.deinit();
+        const bearing = if (lat > 0) "180" else "0";
+        const streams = [_]?[]const u8{
+            "ViewingGroup:27070;DrawingPriority:8;LineStyle:dash,3.51,0.32,CHBLK;AugmentedRay:GeographicCRS," ++ bearing ++ ",GeographicCRS,18520;LineInstruction:_simple_;ClearGeometry",
+        };
+        const fbb = [_]?[4]f64{.{ lon, lat, lon, lat }};
+        const lr = scene.collectLightReach(&cell, &streams);
+        const home = lonLatToTile(lon, lat, z);
+        var be = Backend{
+            .cell = cell,
+            .portrayal = &streams,
+            .feat_bbox = &fbb,
+            .bounds = tile.tileBoundsLonLat(z, home[0], home[1]),
+            .cscl = 5_000,
+            .light_bbox = lr.bbox,
+            .light_range_m = lr.range_m,
+        };
+        // A 10 NM leg ends at latitude ±69.832966855. Limit the work
+        // to the tile containing its tip, over 177 tiles from the light.
+        const tx = 65536;
+        const ty = if (lat > 0) 29511 else 101560;
+        var sink = CollectSink{ .a = a, .tiles = std.AutoHashMap(u64, []u8).init(a) };
+        var baker = Baker.init(gpa, z, z, .{ .ctx = &sink, .func = CollectSink.run });
+        defer baker.deinit();
+        try baker.bakeBand(.berthing, (&be)[0..1], 1, .extend_min, .{ .zs = z, .sx = tx, .sy = ty }, null, null);
+        const bytes = sink.tiles.get(tileKey(z, tx, ty)) orelse return error.MissingLightTip;
+        const raw = try gzip.decompress(a, bytes, gzip.max_tile);
+        const layers = try mvt.decode(a, raw);
+        var lines: usize = 0;
+        for (layers) |layer| {
+            if (std.mem.startsWith(u8, layer.name, "lines")) lines += layer.features.len;
+        }
+        try std.testing.expect(lines > 0);
+    }
 }
 
 test "ground-length directional leg bakes across every tile it crosses" {

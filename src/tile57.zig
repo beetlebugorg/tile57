@@ -255,8 +255,10 @@ pub const compose = struct {
     pub const renderLabels = chart.renderComposeLabels;
     /// The composed cursor pick (S-52 §10.8, across chart boundaries).
     pub const queryPoint = chart.composeQueryPoint;
+    pub const queryAtLevel = chart.composeQueryAtLevel;
     /// The composed form of `Chart.waterAround`.
     pub const waterAround = chart.composeWaterAround;
+    pub const waterAtLevel = chart.composeWaterAtLevel;
     /// The deeper safety contour that a view has in place of the one of the mariner.
     pub const deeperContour = chart.composeDeeperContour;
     /// What lies in the way of a vessel, for a look ahead and for a route.
