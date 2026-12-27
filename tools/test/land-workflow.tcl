@@ -264,7 +264,7 @@ set h [file join $tmp h7]
 branch land/e-fast [list src/e.zig "// e\n"]
 lassign [land -watch -once -handoff $h] rc out
 check "fast: the way" [pathOf land/e-fast] fast
-check "fast: its checks" [rowsOf land/e-fast] {fmt repo changes build test-1 test-2 symbology-unit symbology}
+check "fast: its checks" [rowsOf land/e-fast] {fmt repo changes build test-1 test-2 test-3 symbology-unit symbology}
 lassign [land -publish $h] rc out
 check "fast: it lands" [onMain src/e.zig] 1
 # A fast branch that changes symbology runs its test steps too, so a
@@ -314,7 +314,7 @@ lassign [land -watch -once -handoff $h -only fast] rc out
 check "deep: -only fast skips it" [glob -nocomplain -directory $h *.land] {}
 lassign [land -watch -once -handoff $h -only full] rc out
 check "deep: the full path" [pathOf land/g-deep] full
-check "deep: the full run has the area checks, more than the fast path" [expr {"test-1" in [rowsOf land/g-deep] && "test-2" in [rowsOf land/g-deep] && [llength [rowsOf land/g-deep]] > 4}] 1
+check "deep: the full run has the area checks, more than the fast path" [expr {"test-1" in [rowsOf land/g-deep] && "test-2" in [rowsOf land/g-deep] && "test-3" in [rowsOf land/g-deep] && [llength [rowsOf land/g-deep]] > 4}] 1
 g push -q origin --delete land/g-deep
 g fetch -q --prune origin
 branch land/i-fast [list src/i.zig "// i\n"]
@@ -464,7 +464,7 @@ check "gone: the publish drops a request whose branch is gone" [reqNames] {}
 # for the same tip, main, and tree.
 proc parts {h args} {
     file delete -force $h; file mkdir $h
-    foreach p {main test-1 test-2 symbology} {
+    foreach p {main test-1 test-2 test-3 symbology symbology-web} {
         if {[dict exists $args $p]} {set ::env(TILE57_LAND_FAKE_FAIL) [dict get $args $p]}
         lassign [land -watch -once -handoff $h -part $p] rc out
         catch {unset ::env(TILE57_LAND_FAKE_FAIL)}
@@ -480,12 +480,12 @@ check "-part: it needs -handoff" [lindex [land -watch -once -part test-1] 0] 1
 set tip [branch land/p-one [list src/p1.zig "// p1\n"]]
 set h [file join $tmp h70]
 parts $h
-check "parts: three files" [lmap f [lsort [glob -directory $h *.land]] {file tail $f}] {land-p-one.main.land land-p-one.symbology.land land-p-one.test-1.land land-p-one.test-2.land}
+check "parts: a file of each part" [lmap f [lsort [glob -directory $h *.land]] {file tail $f}] {land-p-one.main.land land-p-one.symbology-web.land land-p-one.symbology.land land-p-one.test-1.land land-p-one.test-2.land land-p-one.test-3.land}
 check "parts: the checks of main" [rowsOf $h/land-p-one.main.land] {fmt repo changes build symbology-unit}
-check "parts: the checks of test-1 and test-2" [list [rowsOf $h/land-p-one.test-1.land] [rowsOf $h/land-p-one.test-2.land]] {test-1 test-2}
+check "parts: the checks of test-1 to test-3" [lmap k {1 2 3} {rowsOf $h/land-p-one.test-$k.land}] {test-1 test-2 test-3}
 check "parts: the checks of symbology" [rowsOf $h/land-p-one.symbology.land] {symbology}
 # One part is missing: nothing lands, and nothing is recorded.
-foreach miss {main test-1 test-2 symbology} {
+foreach miss {main test-1 test-2 test-3 symbology symbology-web} {
     set h2 [file join $tmp h71-$miss]; file delete -force $h2; file mkdir $h2
     foreach f [glob -directory $h *.land] {if {![string match *.$miss.land $f]} {file copy $f $h2}}
     lassign [land -publish $h2] rc out
@@ -504,19 +504,19 @@ set h2 [file join $tmp h73]; file delete -force $h2; file copy $h $h2
 file copy $h2/land-p-one.test-1.land $h2/again.land
 lassign [land -publish $h2] rc out
 check "parts: two results of one part, nothing lands" [list [onMain src/p1.zig] [string match "*two results of one part*" $out]] {0 1}
-# The three parts together land.
+# All parts together land.
 lassign [land -publish $h] rc out
-check "parts: three parts land" [onMain src/p1.zig] 1
+check "parts: all parts land" [onMain src/p1.zig] 1
 check "parts: the branch is gone" [heads] {}
 check "parts: the states of the new main" [lsort [lmap l [split [string trim [readFile $state/states-$tip.tsv]] \n] {lindex $l 0}]] \
-    {build changes fmt repo symbology symbology-unit test-1 test-2}
+    {build changes fmt repo symbology symbology-unit test-1 test-2 test-3}
 # One part fails: the branch fails, also when the other parts are missing.
 set tip [branch land/p-two [list src/p2.zig "// p2\n"]]
 wfile $state/states-[g rev-parse origin/main].tsv "test-2 ok\n"
 set h [file join $tmp h74]
 parts $h test-2 test-2=fail
 check "parts: the failed part" [dict get [readFile $h/land-p-two.test-2.land] result] failed
-check "parts: the other parts passed" [lmap p {main test-1 symbology} {dict get [readFile $h/land-p-two.$p.land] result}] {passed passed passed}
+check "parts: the other parts passed" [lmap p {main test-1 test-3 symbology symbology-web} {dict get [readFile $h/land-p-two.$p.land] result}] {passed passed passed passed passed}
 set h2 [file join $tmp h75]; file delete -force $h2; file mkdir $h2
 file copy $h/land-p-two.test-2.land $h2
 lassign [land -publish $h2] rc out
