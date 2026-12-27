@@ -178,11 +178,8 @@ fn ordersBefore(ctx: anytype, a_idx: u32, b_idx: u32) bool {
 }
 
 /// Use the compositor's ownership walk without building an archive or
-/// a partition. A source has all its points at every zoom. Charts above
-/// the governing band fill holes after the charts in that band. A chart far
-/// past its scale comes last, the finest one first. There a finer chart has the
-/// ground, also before its band begins, and the coarse one fills the holes.
-pub fn livePaintOrder(a: std.mem.Allocator, ctx: anytype, order: []u32, z: u8) !void {
+/// a partition. `step` is that of the scale of the view (band.stepOf).
+pub fn livePaintOrder(a: std.mem.Allocator, ctx: anytype, order: []u32, step: u8) !void {
     const cells = try a.alloc(geometry.plane.Cell, order.len);
     for (order, 0..) |*id, i| id.* = @intCast(i);
     std.mem.sort(u32, order, ctx, struct {
@@ -190,37 +187,19 @@ pub fn livePaintOrder(a: std.mem.Allocator, ctx: anytype, order: []u32, z: u8) !
             return ordersBefore(c, i, j);
         }
     }.first);
-    var floor: u8 = 255;
     for (order, 0..) |id, position| {
         const cscl = ctx.cscl(id);
-        const low = bandZooms(bandOf(cscl)).min;
-        floor = @min(floor, low);
         cells[id] = .{
             .cscl = if (cscl > 0) cscl else 50_000,
-            .band_floor = low,
+            .band_floor = @import("tiles").band.firstStep(cscl),
             .order = position,
-            .reach = @import("tiles").band.reach(cscl),
             .cov1 = &.{},
         };
     }
-    // Below every band, mapForZoom selects the lowest available one.
-    const walk = try geometry.plane.tierWalk(a, cells, @max(z, floor));
+    const walk = try geometry.plane.tierWalk(a, cells, step);
     // The archive compositor paints faces in ownership order. Clipped
     // neighbours share partially covered pixels, so order matters.
     for (walk.order, 0..) |id, i| order[i] = @intCast(id);
-    const in_reach = try a.alloc(bool, cells.len);
-    @memset(in_reach, false);
-    for (walk.order) |id| in_reach[id] = true;
-    var n = walk.order.len;
-    for (in_reach, 0..) |in, i| if (!in) {
-        order[n] = @intCast(i);
-        n += 1;
-    };
-    std.mem.sort(u32, order[walk.order.len..], cells, struct {
-        fn finer(cs: []const geometry.plane.Cell, i: u32, j: u32) bool {
-            return if (cs[i].cscl != cs[j].cscl) cs[i].cscl < cs[j].cscl else cs[i].order < cs[j].order;
-        }
-    }.finer);
 }
 
 /// coverClipForCell's per-tile verdict — the cheap FULL/EMPTY/SEAM classifier
@@ -452,27 +431,6 @@ pub fn collectScamins(a: std.mem.Allocator, cell: *const s57.Cell) ![]const u32 
 ///
 pub const OVERSCALE_FACTOR = @import("tiles").band.OVERSCALE_FACTOR;
 pub const overscaleGateDenom = @import("tiles").band.overscaleGateDenom;
-
-/// The effScamin floor for a cell (spec §4): the display denominator of the
-/// cell's band-floor zoom under the client's static gate constant
-/// (style.scaminGateK at the equator — the largest K over all latitudes, so
-/// the clamp holds everywhere). A feature's emitted `scamin` is floored here so
-/// an aggressive SCAMIN cannot blank a point between the cell's floor tier and
-/// its own activation zoom — the finer cell owns that ground geometrically, so
-/// nothing else can show there. Tiles below the floor don't exist, so lifting a
-/// smaller scamin up to the floor denominator changes nothing below it.
-pub fn effScaminFloor(cscl: i32) i64 {
-    // cscl <= 0 (no M_COVR / unknown scale) uses bandOf's same 1:50k default —
-    // such a cell is now clipped by finer coverage (asymmetric rule, Q1), so
-    // the band-floor visibility clamp applies to it identically.
-    const floor_z = bandZooms(bandOf(cscl)).min;
-    // The coarsest band has no coarser copy to hand off from, so no blank
-    // window can open — leave its SCAMINs raw (a z0 clamp would disable
-    // decluttering at world view entirely).
-    if (floor_z == 0) return 0;
-    const k = style.scaminGateK(0);
-    return @intFromFloat(@ceil(k / @as(f64, @floatFromInt(@as(u64, 1) << @intCast(floor_z)))));
-}
 
 // The navigational-band / scale->zoom mapping lives in tiles.band (a pure leaf
 // both the baker and the compositor share). Re-exported here so this module's
@@ -939,8 +897,8 @@ const TileGenCtx = struct {
             // (scene/replay.zig), so the band must ride on the feature as a tile
             // property — the renderer gates symbol declutter on it (render/gpu.zig
             // belowBandWindow). A cell with no compilation scale gets bandOf's 1:50k
-            // default, the same default effScaminFloor uses above.
-            refs[nrefs] = .{ .cell = &be.cell, .cscl = be.cscl, .feature_links = c.feature_links, .portrayal = be.portrayal, .portrayal_plain = be.portrayal_plain, .portrayal_simplified = be.portrayal_simplified, .portrayal_lights = be.portrayal_lights, .dangers = be.dangers, .line_cuts = if (be.line_cuts) |*lc| lc else null, .portrayal_national = be.portrayal_national, .geo = be.geo, .geo_world = be.geo_world, .feat_bbox = be.feat_bbox, .parsed = be.parsed, .band = @backingInt(bandOf(be.cscl)), .suppress_fills = false, .suppress_patterns = false, .cover_clip = cover_clip, .suppress_lines = false, .suppress_points = false, .oscl = oscl, .overscale_hatch = !reach_only[j] and !holefill[j] and be.cscl > 0 and gf_tile < be.cscl and wins_somewhere, .eff_scamin_floor = effScaminFloor(be.cscl), .sounding_scamin = scene.soundingScamin(be.cscl), .light_range_m = be.light_range_m, .light_latitude = tile.lightLatitude(be.light_bbox) };
+            // default.
+            refs[nrefs] = .{ .cell = &be.cell, .cscl = be.cscl, .feature_links = c.feature_links, .portrayal = be.portrayal, .portrayal_plain = be.portrayal_plain, .portrayal_simplified = be.portrayal_simplified, .portrayal_lights = be.portrayal_lights, .dangers = be.dangers, .line_cuts = if (be.line_cuts) |*lc| lc else null, .portrayal_national = be.portrayal_national, .geo = be.geo, .geo_world = be.geo_world, .feat_bbox = be.feat_bbox, .parsed = be.parsed, .band = @backingInt(bandOf(be.cscl)), .suppress_fills = false, .suppress_patterns = false, .cover_clip = cover_clip, .suppress_lines = false, .suppress_points = false, .oscl = oscl, .overscale_hatch = !reach_only[j] and !holefill[j] and be.cscl > 0 and gf_tile < be.cscl and wins_somewhere, .light_range_m = be.light_range_m, .light_latitude = tile.lightLatitude(be.light_bbox) };
             nrefs += 1;
         }
         return scene.encodeTileWith(lines, scratch, scratch, refs[0..nrefs], z, x, y, c.format, c.pick_attrs);
@@ -1685,10 +1643,9 @@ test "composite floor tile: the finer cell owns the ground (no carried smax copy
         for (L.features) |f| {
             const scamin = findIntProp(f.properties, "scamin") orelse continue;
             const smax = findIntProp(f.properties, "smax");
-            if (scamin == @max(260_000, effScaminFloor(200_000))) {
-                // The fine band's own point, its SCAMIN clamped to the coastal
-                // floor denominator (effScamin, spec §4): it shows the moment
-                // its tile exists, with no band-floor blank window. Never smax-tagged.
+            if (scamin == 260_000) {
+                // The fine band's own point, with the SCAMIN of its producer. Never
+                // smax-tagged.
                 try std.testing.expectEqual(@as(?i64, null), smax);
                 fine_pts += 1;
             } else if (scamin == 800_000) {

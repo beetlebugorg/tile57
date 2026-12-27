@@ -20,10 +20,7 @@ const MAX_VIEW_LEVEL = 22;
 
 /// The level of the tiles for a view at `zoom`, whose px is 1/256 of a tile of that
 /// zoom. It is the level that a map with tiles of 512 px takes at the same scale:
-/// the whole part of its zoom, which is one less. The bake raises a small SCAMIN to
-/// the scale at which that level begins (bake_enc.effScaminFloor). With a deeper
-/// level a finer chart would take the ground from a coarser one before its own
-/// buoys show, and a picture would have none of either.
+/// the whole part of its zoom, which is one less. So a level begins at its own scale.
 pub fn viewLevel(zoom: f64) u8 {
     // The margin is for the round trip of a scale through its zoom.
     return @intFromFloat(std.math.clamp(@floor(zoom - 1 + 1e-9), 0, MAX_VIEW_LEVEL));

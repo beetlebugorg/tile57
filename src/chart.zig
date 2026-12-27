@@ -322,14 +322,7 @@ fn cellRef(cb: *CellBackend) scene.CellRef {
         .geo = cb.geo,
         .geo_world = cb.geo_world,
         .feat_bbox = cb.feat_bbox,
-        .eff_scamin_floor = scaminFloor(cb),
     };
-}
-
-/// The bake raises each scale minimum to the first zoom of the band of the chart, so that
-/// no object goes while its chart shows. A live chart has the same rule.
-fn scaminFloor(cb: *const CellBackend) i64 {
-    return if (cb.live != null) bake_enc.effScaminFloor(cb.cell.params.cscl) else 0;
 }
 
 const SourceProvider = struct {
@@ -382,7 +375,7 @@ pub fn retainSources(allocator: std.mem.Allocator, charts: []const *Chart, lon: 
     var ps = render.pixel.PixelSurface.initView(a, colors, palette, settings, zoom, lat, w, h, pt, tile.EXTENT);
     ps.store = store.asStore();
     ps.retain = &frame;
-    const shown = try quilt.draw(a, members, SourceProvider{ .charts = charts, .settings = settings }, &ps, view);
+    const shown = try quilt.draw(a, members, SourceProvider{ .charts = charts, .settings = settings }, &ps, view, @import("tiles").band.stepOf(@import("tiles").band.displayDenom(zoom, lat)));
     if (shown.len != 0) try drawSigns(a, &ps, view, try live_signs.find(a, shown, groundOf(view, lon, lat, w, h, 0, settings), view.z, ps.asSurface().wantsFar(), null));
     _ = try ps.asSurface().endScene(a);
     try frame.finish();
@@ -1788,7 +1781,8 @@ fn buildGpuAtlases(a: std.mem.Allocator, ratio: f64) !struct { sprites: render.g
 // concatenating cached tiles, portraying only the newly-exposed ones. LABELS are
 // NOT cached here: they declutter across the whole view every call (see the label
 // pass in renderGpuScene), so a name never repeats across a tile seam.
-const GeomKey = struct { handle: usize, z: u8, x: u32, y: u32 };
+/// `step` is that of the scale of the view, for a compositor. One chart has only step 0.
+const GeomKey = struct { handle: usize, step: u8 = 0, z: u8, x: u32, y: u32 };
 const GeomEntry = struct { scene: *GpuScene, gen: u64, bytes: usize };
 var g_geom: std.AutoHashMapUnmanaged(GeomKey, GeomEntry) = .empty;
 var g_geom_gen: u64 = 0;
@@ -2048,10 +2042,11 @@ fn renderComposeViewInto(src: *compose_mod.ComposeSource, lon: f64, lat: f64, zo
     var vt = scene.ViewTiles.initAt(lon, lat, level.z, w, h, pt * level.stretch);
     ps.world_origin = vt.worldOrigin();
     const all = vt;
+    const step = src.viewStep(lat, zoom);
     const surf = ps.asSurface();
     try surf.beginScene(vt.z);
     while (vt.next()) |t| {
-        const res = src.tile(a, t.z, t.x, t.y) catch |err| {
+        const res = src.tileAtStep(a, step, t.z, t.x, t.y) catch |err| {
             if (keep != null or src.makesTiles()) return err;
             continue;
         };
@@ -2063,7 +2058,7 @@ fn renderComposeViewInto(src: *compose_mod.ComposeSource, lon: f64, lat: f64, zo
         ps.setOrigin(t.origin_x, t.origin_y);
         scene.replayTile(a, surf, layers) catch |e| return pictureError(memory, e);
     }
-    drawSigns(a, &ps, all, src.viewSigns(a, groundOf(all, lon, lat, w, h, 0, settings), all.z, surf.wantsFar(), false) catch |e| return pictureError(memory, e)) catch |e| return pictureError(memory, e);
+    drawSigns(a, &ps, all, src.viewSigns(a, groundOf(all, lon, lat, w, h, 0, settings), step, all.z, surf.wantsFar(), false) catch |e| return pictureError(memory, e)) catch |e| return pictureError(memory, e);
     return wholePicture(memory, surf.endScene(gpa) catch error.TileGen);
 }
 
@@ -2098,7 +2093,9 @@ pub fn renderComposeLabels(src: *compose_mod.ComposeSource, lon: f64, lat: f64, 
     const surf = vs.asSurface();
 
     const cache = try composeLabelCache(src);
-    cache.retarget(gpa, render.labelcache.epochOf(palette, settings));
+    // The tiles of another step can be those of other charts.
+    const step = src.viewStep(lat, zoom);
+    cache.retarget(gpa, render.labelcache.epochOf(palette, settings) +% step *% @as(u64, 0x9e37_79b9_7f4a_7c15));
 
     // The symbol store is built on the FIRST cache miss and not at all when the
     // view is fully memoized — for a compositor it is a per-call parse of the whole
@@ -2116,19 +2113,20 @@ pub fn renderComposeLabels(src: *compose_mod.ComposeSource, lon: f64, lat: f64, 
         store: *?*sprite.CatalogStore,
         palette: render.resolve.PaletteId,
         live: bool,
+        step: u8,
 
         fn portray(self: *const @This(), z: u8, x: u32, y: u32) !void {
             if (self.store.* == null) {
                 self.store.* = try viewSymbolStore(self.a, self.palette);
                 self.vs.store = self.store.*.?.asStore();
             }
-            const res = try self.src.tile(self.a, z, x, y);
+            const res = try self.src.tileAtStep(self.a, self.step, z, x, y);
             const bytes = res.tile orelse return;
             const layers = try mlt.decodeFor(self.a, bytes, self.surf.wantsFar());
             try scene.replayTile(self.a, self.surf, layers);
         }
     };
-    const ctx = Portray{ .src = src, .a = a, .surf = surf, .vs = &vs, .store = &store, .palette = palette, .live = src.makesTiles() };
+    const ctx = Portray{ .src = src, .a = a, .surf = surf, .vs = &vs, .store = &store, .palette = palette, .live = src.makesTiles(), .step = step };
 
     var vt = viewTiles(lon, lat, zoom, w, h);
     try surf.beginScene(vt.z);
@@ -2205,14 +2203,15 @@ pub fn renderComposeSurfaceView(src: *compose_mod.ComposeSource, lon: f64, lat: 
     const surf = vs.asSurface();
     try surf.beginScene(vt.z);
     vs.tile_px = vt.pt;
+    const step = src.viewStep(lat, zoom);
     while (vt.next()) |t| {
-        const res = src.tile(a, t.z, t.x, t.y) catch |e| if (src.makesTiles()) return e else continue;
+        const res = src.tileAtStep(a, step, t.z, t.x, t.y) catch |e| if (src.makesTiles()) return e else continue;
         const bytes = res.tile orelse continue;
         const layers = mlt.decodeFor(a, bytes, surf.wantsFar()) catch continue;
         vs.setTile(t.z, t.x, t.y);
         scene.replayTile(a, surf, layers) catch continue;
     }
-    for (try src.viewSigns(a, groundOf(vt, lon, lat, w, h, rotation_rad, settings), vt.z, surf.wantsFar(), true)) |s| {
+    for (try src.viewSigns(a, groundOf(vt, lon, lat, w, h, rotation_rad, settings), step, vt.z, surf.wantsFar(), true)) |s| {
         vs.setTile(vt.z, s.x, s.y);
         try scene.replayTile(a, surf, s.layers);
     }
@@ -2233,7 +2232,7 @@ pub fn composeSignTile(src: *compose_mod.ComposeSource, lon: f64, lat: f64, zoom
         if (!(c[2] >= 0 and c[2] <= 1000)) return error.InvalidView;
         view.clear = .{ .at = tile.lonLatToWorld(c[0], c[1]), .room = c[2] * view.mm };
     }
-    return src.signTile(gpa, view, vt.z, settings.ignore_scamin);
+    return src.signTile(gpa, view, src.viewStep(lat, zoom), vt.z, settings.ignore_scamin);
 }
 
 /// The composed DRAW-READY twin: geometry cached per tile, labels decluttered
@@ -2304,7 +2303,7 @@ fn composeTileWorker(ctx: *ComposeTileCtx) void {
         if (i >= ctx.slots.len) return;
         const s = &ctx.slots[i];
         if (s.hit != null) continue; // cache hit — nothing to portray
-        if (composeTileGpuScene(ctx.src, s.t.z, s.t.x, s.t.y, ctx.palette, ctx.settings, ctx.pixel_ratio, false)) |built| {
+        if (composeTileGpuScene(ctx.src, s.key.step, s.t.z, s.t.x, s.t.y, ctx.palette, ctx.settings, ctx.pixel_ratio, false)) |built| {
             s.built = built;
         } else |err| {
             s.err = @errorName(err);
@@ -2374,10 +2373,11 @@ fn renderComposeGpuSceneInner(src: *compose_mod.ComposeSource, lon: f64, lat: f6
     // Phase 3 in the original walk order is what keeps `parts` (and therefore the
     // scene digest) identical to the one-thread build; the workers touch nothing
     // shared but their own slot.
+    const step = src.viewStep(lat, zoom);
     var slots = std.ArrayList(TileSlot).empty;
     while (vt.next()) |t| {
         total += 1;
-        const key = GeomKey{ .handle = @intFromPtr(src), .z = t.z, .x = t.x, .y = t.y };
+        const key = GeomKey{ .handle = @intFromPtr(src), .step = step, .z = t.z, .x = t.x, .y = t.y };
         const hit = geomGet(key);
         if (hit == null) fresh += 1;
         try slots.append(sa, .{ .t = t, .key = key, .hit = hit });
@@ -2400,7 +2400,7 @@ fn renderComposeGpuSceneInner(src: *compose_mod.ComposeSource, lon: f64, lat: f6
             // A worker that ran out of memory could not reclaim (the cache is
             // this thread's alone) — retry it here, where geomDropCold is safe.
             if (s.err != null and s.built == null and std.mem.eql(u8, s.err.?, "OutOfMemory")) {
-                if (renderComposeTileGpuScene(src, s.t.z, s.t.x, s.t.y, palette, settings, pixel_ratio)) |b| {
+                if (renderComposeTileGpuScene(src, step, s.t.z, s.t.x, s.t.y, palette, settings, pixel_ratio)) |b| {
                     s.built = b;
                     s.err = null;
                 } else |e2| s.err = @errorName(e2);
@@ -2440,7 +2440,7 @@ fn renderComposeGpuSceneInner(src: *compose_mod.ComposeSource, lon: f64, lat: f6
     if (empty > 0) note("gpu scene z{d}: {d}/{d} tiles empty ({d} fresh)\n", .{ vt.z, empty, total, fresh });
 
     const memory = heap.Watch.start(); // each tile above has its own
-    const signs = try src.viewSigns(sa, groundOf(vt, lon, lat, w, h, 0, settings), vt.z, settings.ignore_scamin, true);
+    const signs = try src.viewSigns(sa, groundOf(vt, lon, lat, w, h, 0, settings), step, vt.z, settings.ignore_scamin, true);
     try signScene(sa, signs, vt.z, palette, settings, pixel_ratio, &parts, &cands);
     turnLabels(cands.items, lon);
     try parts.append(sa, try render.gpu.assembleLabels(sa, sa, cands.items, zoom, lat, settings.ignore_scamin));
@@ -2452,14 +2452,14 @@ fn renderComposeGpuSceneInner(src: *compose_mod.ComposeSource, lon: f64, lat: f6
 
 /// ONE composed tile into a draw-ready scene — the per-tile twin of
 /// renderComposeGpuScene, for a host that caches tiles (see Chart.renderTileGpuScene).
-pub fn renderComposeTileGpuScene(src: *compose_mod.ComposeSource, z: u8, x: u32, y: u32, palette: render.resolve.PaletteId, settings: *const render.resolve.Settings, pixel_ratio: f64) !*GpuScene {
-    return composeTileGpuScene(src, z, x, y, palette, settings, pixel_ratio, true);
+pub fn renderComposeTileGpuScene(src: *compose_mod.ComposeSource, step: u8, z: u8, x: u32, y: u32, palette: render.resolve.PaletteId, settings: *const render.resolve.Settings, pixel_ratio: f64) !*GpuScene {
+    return composeTileGpuScene(src, step, z, x, y, palette, settings, pixel_ratio, true);
 }
 
 /// `may_reclaim` is FALSE on the view build's worker threads: the geometry cache
 /// belongs to the calling thread, so a worker must not geomDropCold to satisfy its
 /// own OOM. It reports the error instead and the serial phase retries with reclaim.
-fn composeTileGpuScene(src: *compose_mod.ComposeSource, z: u8, x: u32, y: u32, palette: render.resolve.PaletteId, settings: *const render.resolve.Settings, pixel_ratio: f64, may_reclaim: bool) !*GpuScene {
+fn composeTileGpuScene(src: *compose_mod.ComposeSource, step: u8, z: u8, x: u32, y: u32, palette: render.resolve.PaletteId, settings: *const render.resolve.Settings, pixel_ratio: f64, may_reclaim: bool) !*GpuScene {
     var memory = heap.Watch.start();
     const out = try gpa.create(GpuScene);
     errdefer gpa.destroy(out);
@@ -2489,11 +2489,11 @@ fn composeTileGpuScene(src: *compose_mod.ComposeSource, z: u8, x: u32, y: u32, p
     // without this, coarse tiles vanished one by one on a memory-limited
     // device while every counter upstream read healthy.
     try memory.check();
-    const tile_res = src.tileContent(sa, z, x, y, surf.wantsFar()) catch |err| blk: {
+    const tile_res = src.tileContent(sa, step, z, x, y, surf.wantsFar()) catch |err| blk: {
         if (err == error.OutOfMemory and may_reclaim) {
             geomDropCold(); // NOT geomDropAll: the walk's own tiles are still referenced
             memory = .start();
-            break :blk src.tileContent(sa, z, x, y, surf.wantsFar());
+            break :blk src.tileContent(sa, step, z, x, y, surf.wantsFar());
         }
         break :blk err;
     };
@@ -2514,7 +2514,7 @@ fn composeTileGpuScene(src: *compose_mod.ComposeSource, z: u8, x: u32, y: u32, p
         },
         // Nothing served: say why — the owner with no tile, or charted
         // ground the tier map gave to nobody. (True ocean stays silent.)
-        .none => src.explainEmpty(z, x, y),
+        .none => src.explainEmpty(step, z, x, y),
     } else |err| {
         if (src.makesTiles()) return err;
         note("TILE LOST z{d}/{d}/{d}: compose FAILED ({s})\n", .{ z, x, y, @errorName(err) });
@@ -2607,11 +2607,11 @@ fn drawSigns(a: std.mem.Allocator, ps: *render.pixel.PixelSurface, vt: scene.Vie
 
 /// Replays composed tiles through `surf`. `q` is its state, with the point in the
 /// units of each tile.
-fn composeReplay(src: *compose_mod.ComposeSource, a: std.mem.Allocator, z: u8, tiles: []const Chart.QueryTile, surf: render.surface.Surface, q: anytype) !void {
+fn composeReplay(src: *compose_mod.ComposeSource, a: std.mem.Allocator, step: u8, z: u8, tiles: []const Chart.QueryTile, surf: render.surface.Surface, q: anytype) !void {
     for (tiles) |qt| {
         q.qx = qt.qx;
         q.qy = qt.qy;
-        const res = src.tileContent(a, z, qt.tx, qt.ty, surf.wantsFar()) catch |e| if (src.makesTiles()) return e else continue;
+        const res = src.tileContent(a, step, z, qt.tx, qt.ty, surf.wantsFar()) catch |e| if (src.makesTiles()) return e else continue;
         switch (res.content) {
             .layers => |layers| scene.replayTile(a, surf, layers) catch continue,
             .bytes => |bytes| {
@@ -2625,7 +2625,7 @@ fn composeReplay(src: *compose_mod.ComposeSource, a: std.mem.Allocator, z: u8, t
 
 /// The level of the tiles that a question about a view at `zoom` reads: `level`, or with
 /// null the one that a map with tiles of 512 px takes. A map can draw another one, as one
-/// that takes the nearest level does, and that decides which chart is on the screen.
+/// that takes the nearest level does. The charts are those of `ComposeSource.stepOnScreen`.
 fn composeLevel(src: *const compose_mod.ComposeSource, zoom: f64, level: ?u8) u8 {
     return @max(@min(level orelse tile.viewLevel(zoom), src.loop_max), src.minz);
 }
@@ -2647,7 +2647,7 @@ pub fn composeWaterAtLevel(src: *compose_mod.ComposeSource, lon: f64, lat: f64, 
     const upp = render.query.unitsPerPx(tile.EXTENT, @floatFromInt(z), zoom);
     var ws: render.water.WaterSurface = .{ .scale = .at(zoom, lat), .units_per_px = upp };
     var slots: [4]Chart.QueryTile = undefined;
-    try composeReplay(src, arena.allocator(), z, Chart.waterTiles(lon, lat, z, upp, &slots), ws.asSurface(), &ws);
+    try composeReplay(src, arena.allocator(), src.stepOnScreen(lat, zoom, level), z, Chart.waterTiles(lon, lat, z, upp, &slots), ws.asSurface(), &ws);
     try memory.check(); // a rock too few is water
     ws.reach(max_px, bearing, out);
 }
@@ -2685,7 +2685,7 @@ pub fn composeDeeperContour(src: *compose_mod.ComposeSource, lon: f64, lat: f64,
                 .qx = (mid[0] - @as(f64, @floatFromInt(x))) * ext,
                 .qy = (mid[1] - @as(f64, @floatFromInt(y))) * ext,
             }};
-            try composeReplay(src, arena.allocator(), z, &one, cs.asSurface(), &cs);
+            try composeReplay(src, arena.allocator(), src.stepOnScreen(lat, zoom, level), z, &one, cs.asSurface(), &cs);
         }
     }
     // A tile has the depth with 32 bits. The chart has it in centimeters.
@@ -2698,7 +2698,8 @@ const WAY_ZOOM = 16;
 /// What lies in the way of a vessel, across the borders of the charts, in the order of
 /// the way. The finds and their texts are in `a`. See `render.way`.
 ///
-/// It reads the deepest tiles, so what a view hides counts too. A coarser chart
+/// It reads the deepest tiles at the last step, where each chart has begun, so what a view
+/// hides counts too. A coarser chart
 /// serves where no finer one is. Where even that has nothing, the find is `no_chart`.
 /// A tile that does not read is an error: with less, the way would look clear.
 pub fn composeWay(src: *compose_mod.ComposeSource, a: std.mem.Allocator, points: []const render.way.Point, vessel: render.way.Vessel) ![]const render.way.Find {
@@ -2728,7 +2729,7 @@ pub fn composeWay(src: *compose_mod.ComposeSource, a: std.mem.Allocator, points:
                 const ta = tiles.allocator();
                 const ty: u32 = @intCast(y);
                 // The columns go around the world.
-                const res = try src.tileContent(ta, z, @intCast(@mod(x, @as(i64, @intFromFloat(n)))), ty, true);
+                const res = try src.tileContent(ta, std.math.maxInt(u8), z, @intCast(@mod(x, @as(i64, @intFromFloat(n)))), ty, true);
                 const layers = switch (res.content) {
                     .layers => |l| l,
                     .bytes => |bytes| try mlt.decodeFor(ta, bytes, true),
@@ -2768,13 +2769,18 @@ pub fn composeQueryPoint(src: *compose_mod.ComposeSource, lon: f64, lat: f64, zo
 /// person would find there further in. With no such chart it calls nothing.
 pub fn composeQueryHeld(src: *compose_mod.ComposeSource, lon: f64, lat: f64, zoom: f64, level: ?u8, settings: ?*const render.resolve.Settings, cb: *const render.query.QueryCb) !void {
     try tile.checkView(lon, lat, zoom, 1, 1);
-    const held = src.heldIn(.{ lon, lat, lon, lat }, zoom, composeLevel(src, zoom, level)) orelse return;
-    return composeQueryAtLevel(src, lon, lat, zoom, held.level, settings, cb);
+    const held = src.heldIn(.{ lon, lat, lon, lat }, zoom, level) orelse return;
+    return composeQueryAtStep(src, lon, lat, zoom, held.step, held.level, settings, cb);
 }
 
 /// The same from the tiles of `level`, for a map that draws those at `zoom`. What a chart
 /// shows at a scale (SCAMIN) and the size of the pick stay those of `zoom`.
 pub fn composeQueryAtLevel(src: *compose_mod.ComposeSource, lon: f64, lat: f64, zoom: f64, level: ?u8, settings: ?*const render.resolve.Settings, cb: *const render.query.QueryCb) !void {
+    try tile.checkView(lon, lat, zoom, 1, 1);
+    return composeQueryAtStep(src, lon, lat, zoom, src.stepOnScreen(lat, zoom, level), level, settings, cb);
+}
+
+fn composeQueryAtStep(src: *compose_mod.ComposeSource, lon: f64, lat: f64, zoom: f64, step: u8, level: ?u8, settings: ?*const render.resolve.Settings, cb: *const render.query.QueryCb) !void {
     const memory = heap.Watch.start();
     try tile.checkView(lon, lat, zoom, 1, 1);
     var arena = std.heap.ArenaAllocator.init(gpa);
@@ -2810,7 +2816,7 @@ pub fn composeQueryAtLevel(src: *compose_mod.ComposeSource, lon: f64, lat: f64, 
     const surf = qs.asSurface();
     try surf.beginScene(z);
     var slots: [4]Chart.QueryTile = undefined;
-    try composeReplay(src, a, z, Chart.pickQueryTiles(@floatFromInt(local.x), @floatFromInt(local.y), tx, ty, z, Chart.pickReach(upp * @max(1, qs.size())), &slots), surf, &qs);
+    try composeReplay(src, a, step, z, Chart.pickQueryTiles(@floatFromInt(local.x), @floatFromInt(local.y), tx, ty, z, Chart.pickReach(upp * @max(1, qs.size())), &slots), surf, &qs);
     _ = surf.endScene(a) catch {};
     try memory.check();
 }
@@ -4594,7 +4600,6 @@ pub const Chart = struct {
                         .geo = cb2.geo,
                         .geo_world = cb2.geo_world,
                         .feat_bbox = cb2.feat_bbox,
-                        .eff_scamin_floor = scaminFloor(cb2),
                     } else cellRef(cb2)};
                     scene.appendTile(surf, a, &one, z, qt.tx, qt.ty, self.pick_attrs or cb2.live != null) catch |err| {
                         if (cb2.live != null) return err;

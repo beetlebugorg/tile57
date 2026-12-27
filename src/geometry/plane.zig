@@ -40,7 +40,10 @@ pub const Poly = boolean.Polygon;
 pub const Cell = struct {
     /// Compilation scale denominator (1:N). Smaller = finer = wins ties for ground.
     cscl: i32,
-    /// Lowest zoom at which this cell participates (its band floor).
+    /// The first tier at which this cell shows where a wider one has the ground too.
+    /// Before it the cell only fills the ground of no other cell. The tiers are the
+    /// steps of the scale for vector charts (tiles.band.firstStep), and the zooms for
+    /// pictures of paper charts. Here they are only numbers.
     band_floor: u8,
     /// Deterministic tie-break among equal-cscl cells — the adapter fills this
     /// from cell identity (issue/update date, then DSNM) so the newer survey wins
@@ -58,6 +61,12 @@ pub const Cell = struct {
     /// there). Must be a true upper bound on the cell's emit zoom; the default (255)
     /// never excludes — pure-geometry callers keep the full pool per tier.
     reach: u8 = 255,
+    /// The last tier whose map holds this cell. Past it the ground stays with the cell: a
+    /// later map leaves it open, and the reader takes it from the next coarser map
+    /// (partition.shownAt), where the cell has it. So this changes no answer. It is for the
+    /// time and the memory: the overview of a coast would lose hundreds of harbors in each
+    /// fine map. A cell that a coarser one with a later `last` follows stays longer.
+    last: u8 = 255,
     /// The navigational purpose, as compose.boundary.Purpose has it. It rides the
     /// live cells beside the partition inputs, and no face depends on it.
     purpose: u8 = 0,
@@ -122,6 +131,17 @@ fn reachCut(cells: []const Cell, order: *std.ArrayList(usize), tier: u8) void {
     order.shrinkRetainingCapacity(keep);
 }
 
+/// Takes the cells out whose `last` tier is before this one, as a suffix as in `reachCut`.
+/// True when the map leaves ground open for them. It then has no gap-fillers: one of these
+/// would take that ground, and the coarser maps have the fillers too.
+fn leavesOpen(cells: []const Cell, order: *std.ArrayList(usize), tier: u8) bool {
+    var keep = order.items.len;
+    while (keep > 0 and cells[order.items[keep - 1]].last < tier) keep -= 1;
+    if (keep == order.items.len) return false;
+    order.shrinkRetainingCapacity(keep);
+    return true;
+}
+
 /// The per-tier partition: for every cell eligible at `tier` (band_floor ≤ tier ≤
 /// reach), walking finest→coarsest, `owned = coverage \ (∪ coverage of all finer
 /// eligible cells)`. The union of the returned `owned` regions equals the union of
@@ -139,6 +159,7 @@ pub fn ownedAtTier(gpa: Allocator, cells: []const Cell, tier: u8) ![]OwnedCell {
         }
     }.lt);
     reachCut(cells, &order, tier);
+    const open = leavesOpen(cells, &order, tier);
 
     // Fill-up gap-fillers: FINER cells (band_floor > tier) own ground at this
     // coarser tier only where NO eligible cell covers — appended after every
@@ -149,7 +170,7 @@ pub fn ownedAtTier(gpa: Allocator, cells: []const Cell, tier: u8) ![]OwnedCell {
     // harbor-only region still has an owner at z4, scamin-thinned by the bake.
     const n_eligible = order.items.len;
     for (cells, 0..) |c, i| {
-        if (c.band_floor > tier) try order.append(gpa, i);
+        if (!open and c.band_floor > tier) try order.append(gpa, i);
     }
     std.mem.sort(usize, order.items[n_eligible..], cells, struct {
         fn lt(cs: []const Cell, ia: usize, ib: usize) bool {
@@ -526,10 +547,11 @@ pub fn tierWalk(a: Allocator, cells: []const Cell, tier: u8) !TierWalk {
         }
     }.lt);
     reachCut(cells, &order, tier);
+    const open = leavesOpen(cells, &order, tier);
 
     const n_eligible = order.items.len;
     for (cells, 0..) |c, i| {
-        if (c.band_floor > tier) try order.append(a, i);
+        if (!open and c.band_floor > tier) try order.append(a, i);
     }
     std.mem.sort(usize, order.items[n_eligible..], cells, struct {
         fn lt(cs: []const Cell, ia: usize, ib: usize) bool {

@@ -407,6 +407,21 @@ test "a compositor keeps its partition in the file that the host names" {
                 try testing.expectEqual(0, held.scale);
             }
             try testing.expect(!c.tile57_compose_held(comp, -76.5, 38.95, -76.4, 39, 15, 14, null));
+            try eq(0, c.tile57_compose_step(null, 38.97, 15));
+            try eq(0, c.tile57_compose_step(comp, std.math.nan(f64), 15));
+            try eq(0, c.tile57_compose_coarsest_scale_at_step(null, -76.5, 38.95, -76.4, 39, 0));
+            {
+                const step = c.tile57_compose_step(comp, 38.97, 14);
+                try eq(c.tile57_compose_coarsest_scale(comp, -76.47, 38.95, -76.43, 38.99, 13), c.tile57_compose_coarsest_scale_at_step(comp, -76.47, 38.95, -76.43, 38.99, step));
+                var bytes: [2][*c]u8 = .{ null, null };
+                var lens: [2]usize = .{ 0, 0 };
+                try eq(c.TILE57_ERR_BADARG, c.tile57_compose_tile_at_step(null, step, 13, 2356, 3131, &bytes[0], &lens[0], null, &err));
+                try eq(c.TILE57_OK, c.tile57_compose_tile_at_step(comp, step, 13, 2356, 3131, &bytes[0], &lens[0], null, &err));
+                try eq(c.TILE57_OK, c.tile57_compose_tile(comp, 13, 2356, 3131, &bytes[1], &lens[1], null, &err));
+                defer for (bytes) |b| c.tile57_free(b);
+                try testing.expect(lens[0] > 0);
+                try testing.expectEqualSlices(u8, bytes[1][0..lens[1]], bytes[0][0..lens[0]]);
+            }
             try eq(c.TILE57_ERR_BADARG, c.tile57_compose_query_held(null, -76.45, 38.97, 15, 14, null, null, &err));
             try eq(c.TILE57_ERR_BADARG, c.tile57_compose_query_held(comp, -76.45, 38.97, 15, 14, null, null, &err));
             try way(comp);

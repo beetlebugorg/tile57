@@ -24,8 +24,7 @@ const mvt = @import("tiles").mvt;
 const mlt = @import("tiles").mlt;
 const gzip = @import("tiles").gzip;
 const tile = @import("tiles").tile;
-const band = @import("tiles").band;
-pub const bandReach = band.reach;
+pub const band = @import("tiles").band;
 const filemap = @import("tiles").filemap;
 const geometry = @import("geometry");
 const coverage = @import("coverage");
@@ -129,7 +128,8 @@ pub fn toPlaneCells(a: std.mem.Allocator, loaded: []const LoadedCov) ![]geometry
         }
         cells[i] = .{
             .cscl = lc.cscl,
-            .band_floor = band.bandZooms(band.bandOf(lc.cscl)).min,
+            .band_floor = band.firstStep(lc.cscl),
+            .last = band.lastStep(lc.cscl),
             .order = order[i],
             .cov1 = try out.toOwnedSlice(a),
             .purpose = @backingInt(boundary.Purpose.ofName(lc.name)),
@@ -181,18 +181,19 @@ fn coverageBBox(polys: []const geometry.plane.Poly) [4]i64 {
     return b;
 }
 
-fn reachDesc(cells: []const geometry.plane.Cell, l: u32, r: u32) bool {
-    return cells[l].reach > cells[r].reach;
+fn reachDesc(reach: []const u8, l: u32, r: u32) bool {
+    return reach[l] > reach[r];
 }
 
-/// `maxZoomAt`'s lookup index over `cells`, allocated in `a`.
+/// `maxZoomAt`'s lookup index over `cells`, allocated in `a`. `reach` is the deepest zoom
+/// that each of them can serve.
 const MaxZoomIndex = struct { order: []const u32, bbox: []const [4]i64 };
-fn buildMaxZoomIndex(a: std.mem.Allocator, cells: []const geometry.plane.Cell) !MaxZoomIndex {
+fn buildMaxZoomIndex(a: std.mem.Allocator, cells: []const geometry.plane.Cell, reach: []const u8) !MaxZoomIndex {
     const order = try a.alloc(u32, cells.len);
     const bbs = try a.alloc([4]i64, cells.len);
     for (order, 0..) |*o, i| o.* = @intCast(i);
     for (bbs, cells) |*b, c| b.* = coverageBBox(c.cov1);
-    std.mem.sort(u32, order, cells, reachDesc);
+    std.mem.sort(u32, order, reach, reachDesc);
     return .{ .order = order, .bbox = bbs };
 }
 
@@ -412,14 +413,16 @@ fn overscaleGate(part: *const geometry.partition.Partition, map: *const geometry
     const px = DISPLAY_TILES * @as(f64, @floatFromInt(tile.EXTENT));
     const nw = tile.tileToLonLat(-px, -px, z, tx, ty, tile.EXTENT);
     const se = tile.tileToLonLat(px + tile.EXTENT, px + tile.EXTENT, z, tx, ty, tile.EXTENT);
-    for (map.faces, map.bbox) |face, bb| {
+    // A map leaves some ground open for the coarser ones, and a finer chart can be there too.
+    const first = (@intFromPtr(map) - @intFromPtr(part.maps.ptr)) / @sizeOf(geometry.partition.BandMap);
+    for (part.maps[first..]) |m| for (m.faces, m.bbox) |face, bb| {
         if (face.owned.len == 0) continue;
         const other = part.cells[face.index].cscl;
         if (!band.isFinerScale(other, cscl)) continue;
         if (bb[1] >= nw[1] or bb[3] <= se[1]) continue;
         // A display over 180 degrees goes past the end of the map, on each side.
         for ([_]f64{ -360, 0, 360 }) |turn| if (bb[0] + turn < se[0] and bb[2] + turn > nw[0]) return oscl;
-    }
+    };
     return 0;
 }
 
@@ -479,7 +482,7 @@ const AROUND = blk: {
 /// True when cell `ci` shows the ground of the light of a figure. A figure
 /// follows its light: a light that a finer cell hides has no figure, and a light
 /// in the tile of a neighbor keeps its figure in this tile.
-fn showsLight(part: *const geometry.partition.Partition, ci: usize, feat: mvt.DecodedFeature, z: u8, tx: u32, ty: u32) bool {
+fn showsLight(part: *const geometry.partition.Partition, step: u8, ci: usize, feat: mvt.DecodedFeature, z: u8, tx: u32, ty: u32) bool {
     const p = figureLight(feat) orelse return false;
     // A tile that is scaled up from an ancestor has lights that are far away.
     const near = tile.EXTENT / 2;
@@ -491,7 +494,7 @@ fn showsLight(part: *const geometry.partition.Partition, ci: usize, feat: mvt.De
     for (AROUND) |d| {
         const ll = tile.tileToLonLat(@as(f64, @floatFromInt(p.x)) + d[0], @as(f64, @floatFromInt(p.y)) + d[1], z, tx, ty, tile.EXTENT);
         const lon = ll[0] - 360 * @round(ll[0] / 360); // the light can be past 180 degrees
-        if (part.shownAt(z, @intFromFloat(@round(lon * 1e7)), @intFromFloat(@round(ll[1] * 1e7))) == ci) return true;
+        if (part.shownAt(step, @intFromFloat(@round(lon * 1e7)), @intFromFloat(@round(ll[1] * 1e7))) == ci) return true;
     }
     return false;
 }
@@ -519,24 +522,24 @@ const SIGN_EXTENT = 1 << 30;
 
 /// The charts that a view shows. A strip that is thinner than a step of these places has
 /// no room for a sign.
-pub fn shownIn(a: std.mem.Allocator, part: *const geometry.partition.Partition, view: viewsigns.View, z: u8) ![]const u32 {
+pub fn shownIn(a: std.mem.Allocator, part: *const geometry.partition.Partition, view: viewsigns.View, tier: u8) ![]const u32 {
     const n = 24;
     var shown: std.AutoArrayHashMapUnmanaged(u32, void) = .empty;
     for (0..n) |i| for (0..n) |j| {
         const p = view.at((@as(f64, @floatFromInt(i)) + 0.5) / n, (@as(f64, @floatFromInt(j)) + 0.5) / n);
-        if (part.shownAt(z, p[0], p[1])) |ci| try shown.put(a, @intCast(ci), {});
+        if (part.shownAt(tier, p[0], p[1])) |ci| try shown.put(a, @intCast(ci), {});
     };
     return shown.keys();
 }
 
-/// Who shows which ground, for charts that a live view draws, at each zoom: `loaded` is in
+/// Who shows which ground, for charts that a live view draws, at each scale: `loaded` is in
 /// the order in which they take it. The caller frees the partition, and `a` holds its cells.
 pub fn partitionInOrder(gpa: std.mem.Allocator, a: std.mem.Allocator, loaded: []const LoadedCov) !geometry.partition.Partition {
     const cells = try toPlaneCells(a, loaded);
     for (cells, 0..) |*c, i| {
         c.cscl = @intCast(i);
         c.band_floor = 0;
-        c.reach = std.math.maxInt(u8);
+        c.last = std.math.maxInt(u8);
     }
     const part = try geometry.partition.build(gpa, cells);
     // The place of a sign goes by the scale.
@@ -547,11 +550,11 @@ pub fn partitionInOrder(gpa: std.mem.Allocator, a: std.mem.Allocator, loaded: []
 /// The ground that chart `ci` shows, for viewsigns.find.
 pub const Ground = struct {
     part: *const geometry.partition.Partition,
-    z: u8,
+    tier: u8,
     ci: usize,
 
     pub fn shows(g: Ground, x: i64, y: i64) bool {
-        return g.part.shownAt(g.z, @intCast(viewsigns.inWorld(x)), y) == g.ci;
+        return g.part.shownAt(g.tier, @intCast(viewsigns.inWorld(x)), y) == g.ci;
     }
 };
 
@@ -645,7 +648,7 @@ pub fn SignsFrom(comptime T: type) type {
 
 /// The signs that the charts of `contribs` have in this tile and not in the tiles
 /// of their archives.
-fn signMoves(a: std.mem.Allocator, signs: ?*movesigns.Signs, contribs: []const ExtraFill, z: u8, tx: u32, ty: u32) ![]const SignMove {
+fn signMoves(a: std.mem.Allocator, signs: ?*movesigns.Signs, contribs: []const ExtraFill, step: u8, z: u8, tx: u32, ty: u32) ![]const SignMove {
     var out = std.ArrayList(SignMove).empty;
     const sg = signs orelse return out.items;
     for (contribs, 0..) |c, i| {
@@ -653,14 +656,14 @@ fn signMoves(a: std.mem.Allocator, signs: ?*movesigns.Signs, contribs: []const E
             if (b.ci == c.ci) break true;
         } else false;
         if (again) continue;
-        for (try sg.of(c.ci, z)) |m| {
+        for (try sg.of(c.ci, step)) |m| {
             if (m.isIn(z, tx, ty)) try out.append(a, .{ .ci = c.ci, .move = m });
         }
     }
     return out.items;
 }
 
-fn composeLayers(ra: std.mem.Allocator, part: *const geometry.partition.Partition, readers: []const *pmtiles.Reader, contribs: []const ExtraFill, reach_cells: []const u32, moves: []const SignMove, z: u8, tx: u32, ty: u32, far: bool) !?[]const mvt.Layer {
+fn composeLayers(ra: std.mem.Allocator, part: *const geometry.partition.Partition, readers: []const *pmtiles.Reader, contribs: []const ExtraFill, reach_cells: []const u32, moves: []const SignMove, step: u8, z: u8, tx: u32, ty: u32, far: bool) !?[]const mvt.Layer {
     const compose = clip;
     var buckets: [N_COMPOSE_LAYERS]std.ArrayList(mvt.Feature) = undefined;
     for (&buckets) |*b| b.* = std.ArrayList(mvt.Feature).empty;
@@ -731,7 +734,7 @@ fn composeLayers(ra: std.mem.Allocator, part: *const geometry.partition.Partitio
             const figures = std.mem.eql(u8, mvt.baseName(layer.name), "light_figures");
             for (layer.features) |feat| {
                 if (figures and figureFromNeighbor(feat)) {
-                    if (showsLight(part, ex.ci, feat, z, tx, ty)) try passFigure(sa2, &tmpb, feat);
+                    if (showsLight(part, step, ex.ci, feat, z, tx, ty)) try passFigure(sa2, &tmpb, feat);
                 } else {
                     var f = feat;
                     const gone = for (moves) |m| {
@@ -762,7 +765,7 @@ fn composeLayers(ra: std.mem.Allocator, part: *const geometry.partition.Partitio
             const figures = std.mem.eql(u8, mvt.baseName(layer.name), "light_figures");
             for (layer.features) |feat| {
                 if (figures) {
-                    if (!showsLight(part, ci, feat, z, tx, ty)) continue;
+                    if (!showsLight(part, step, ci, feat, z, tx, ty)) continue;
                     var kept = std.ArrayList(mvt.Feature).empty;
                     try passFigure(sub.allocator(), &kept, feat);
                     for (kept.items) |f| try buckets[li].append(ra, try dupeFeature(&copies, f));
@@ -828,33 +831,33 @@ fn composeLayers(ra: std.mem.Allocator, part: *const geometry.partition.Partitio
 /// server wants — the HTTP layer gzips on the wire). gpa-owned; null if no cell owns this tile. This
 /// is the runtime compositor: with the partition loaded once, serving a tile is a classify plus
 /// either one memcpy/decompress or one decode/clip/encode, not a whole-district pass.
-pub fn composeTile(gpa: std.mem.Allocator, part: *const geometry.partition.Partition, readers: []const *pmtiles.Reader, z: u8, tx: u32, ty: u32, want_gzip: bool) !TileResult {
-    return composeTileMoved(gpa, part, readers, null, z, tx, ty, want_gzip);
+pub fn composeTile(gpa: std.mem.Allocator, part: *const geometry.partition.Partition, readers: []const *pmtiles.Reader, step: u8, z: u8, tx: u32, ty: u32, want_gzip: bool) !TileResult {
+    return composeTileMoved(gpa, part, readers, null, step, z, tx, ty, want_gzip);
 }
 
 /// The same, with a sign in each part of an area that is seen (movesigns.zig).
 ///
 /// A chart that finds no memory for its part would leave its ground bare, and the tile
 /// would look whole. So an allocation that failed is an error of the tile.
-pub fn composeTileMoved(gpa: std.mem.Allocator, part: *const geometry.partition.Partition, readers: []const *pmtiles.Reader, signs: ?*movesigns.Signs, z: u8, tx: u32, ty: u32, want_gzip: bool) !TileResult {
-    const res = try composeTileContent(gpa, part, readers, signs, z, tx, ty, if (want_gzip) .gzip_bytes else .raw_bytes, true);
+pub fn composeTileMoved(gpa: std.mem.Allocator, part: *const geometry.partition.Partition, readers: []const *pmtiles.Reader, signs: ?*movesigns.Signs, step: u8, z: u8, tx: u32, ty: u32, want_gzip: bool) !TileResult {
+    const res = try composeTileContent(gpa, part, readers, signs, step, z, tx, ty, if (want_gzip) .gzip_bytes else .raw_bytes, true);
     return .{ .tile = switch (res.content) {
         .bytes => |b| b,
         else => null,
     }, .owned = res.owned };
 }
 
-fn composeTileContent(a: std.mem.Allocator, part: *const geometry.partition.Partition, readers: []const *pmtiles.Reader, signs: ?*movesigns.Signs, z: u8, tx: u32, ty: u32, mode: ContentMode, far: bool) !TileContentResult {
+fn composeTileContent(a: std.mem.Allocator, part: *const geometry.partition.Partition, readers: []const *pmtiles.Reader, signs: ?*movesigns.Signs, step: u8, z: u8, tx: u32, ty: u32, mode: ContentMode, far: bool) !TileContentResult {
     const memory = heap.Watch.start();
     var counted: heap.Counted = .{ .in = a };
-    const res = try composeContent(counted.allocator(), part, readers, signs, z, tx, ty, mode, far);
+    const res = try composeContent(counted.allocator(), part, readers, signs, step, z, tx, ty, mode, far);
     errdefer if (res.content == .bytes) a.free(res.content.bytes);
     try memory.check();
     return res;
 }
 
-fn composeContent(a: std.mem.Allocator, part: *const geometry.partition.Partition, readers: []const *pmtiles.Reader, signs: ?*movesigns.Signs, z: u8, tx: u32, ty: u32, mode: ContentMode, far: bool) !TileContentResult {
-    const map = part.mapForZoom(z) orelse return .{ .content = .none, .owned = false };
+fn composeContent(a: std.mem.Allocator, part: *const geometry.partition.Partition, readers: []const *pmtiles.Reader, signs: ?*movesigns.Signs, step: u8, z: u8, tx: u32, ty: u32, mode: ContentMode, far: bool) !TileContentResult {
+    const map = part.mapForZoom(step) orelse return .{ .content = .none, .owned = false };
     const scale: f64 = @floatFromInt(@as(u64, 1) << @intCast(z));
 
     var arena = std.heap.ArenaAllocator.init(a);
@@ -896,10 +899,11 @@ fn composeContent(a: std.mem.Allocator, part: *const geometry.partition.Partitio
         if (clipped.len == 0) continue; // owns none of this tile
         owned = true;
         if (!(try ownerHasTile(readers[ci], cscl, z, tx, ty))) {
-            // A chart past its reach has a tile for the fill below, and with it the line
-            // between two scales on the border of the tile.
-            if (!(try ownerHasTileDeep(readers[ci], cscl, z, tx, ty, true)) and
-                (try faceInBox(ta, face.owned, inner)).len == 0) try beside.appendSlice(ta, clipped);
+            // Past its own tiles a chart draws the last ones larger, down to the scale where
+            // a finer one begins (S-98 edition 3.0.0, E-1.3).
+            if (try ownerHasTileDeep(readers[ci], cscl, z, tx, ty, true)) {
+                try contribs.append(ta, .{ .ci = @intCast(ci), .region = clipped, .deep = true });
+            } else if ((try faceInBox(ta, face.owned, inner)).len == 0) try beside.appendSlice(ta, clipped);
             continue;
         }
         var grid = try geometry.plane.EdgeGrid.init(ta, clipped, tileWidthE7(z));
@@ -946,7 +950,7 @@ fn composeContent(a: std.mem.Allocator, part: *const geometry.partition.Partitio
         }
     }
 
-    var moves = try signMoves(ta, signs, contribs.items, z, tx, ty);
+    var moves = try signMoves(ta, signs, contribs.items, step, z, tx, ty);
 
     // Verbatim fast path: only when no reach cell contributes (else the figures
     // must merge, so the tile seam-composes; content-identical for the owner).
@@ -1072,7 +1076,7 @@ fn composeContent(a: std.mem.Allocator, part: *const geometry.partition.Partitio
             cur_a = other;
         }
         if (contribs.items.len > 0) owned = true;
-        moves = try signMoves(ta, signs, contribs.items, z, tx, ty);
+        moves = try signMoves(ta, signs, contribs.items, step, z, tx, ty);
     }
 
     if (contribs.items.len == 0 and reach.items.len == 0)
@@ -1083,7 +1087,7 @@ fn composeContent(a: std.mem.Allocator, part: *const geometry.partition.Partitio
     // bytes leave. Same features, same order, either way.
     const ra = if (mode == .layers) a else ta;
     for (contribs.items) |*c| c.oscl = overscaleGate(part, map, c.ci, z, tx, ty);
-    const layers = (try composeLayers(ra, part, readers, contribs.items, reach.items, moves, z, tx, ty, far)) orelse return .{ .content = .none, .owned = owned };
+    const layers = (try composeLayers(ra, part, readers, contribs.items, reach.items, moves, step, z, tx, ty, far)) orelse return .{ .content = .none, .owned = owned };
     if (mode == .layers) return .{ .content = .{ .layers = try decodedView(a, layers) }, .owned = true };
     const enc = try mlt.encode(ta, .{ .layers = layers });
     // gzip_bytes → match the archive's stored (gzipped) bytes; raw_bytes → the raw MLT.
@@ -1154,6 +1158,8 @@ pub const ComposeSource = struct {
     /// `maxZoomAt` acceleration, arena-owned, built beside the partition: cell
     /// indices by DESCENDING `reach`, and each cell's cov1 bbox. Both index
     /// `part.cells`. See `maxZoomAt` for why the naive walk was too slow.
+    /// The deepest zoom that each chart can serve, for `maxZoomAt`.
+    mz_reach: []const u8 = &.{},
     mz_order: []const u32 = &.{},
     mz_bbox: []const [4]i64 = &.{},
     /// A sign for each part of an area that is seen. Null for pictures.
@@ -1211,6 +1217,13 @@ pub const ComposeSource = struct {
     /// A RASTER compositor returns an encoded picture here instead — the one
     /// output the two kinds share, and the only one a raster compositor has.
     pub fn tile(self: *ComposeSource, gpa: std.mem.Allocator, z: u8, tx: u32, ty: u32) !TileResult {
+        return self.tileAtStep(gpa, self.stepOfLevel(z), z, tx, ty);
+    }
+
+    /// The same tile for a view whose scale is in `step` (`viewStep`). The charts that show
+    /// go by the scale of the display and not by the level of the tile, so a map that keeps
+    /// tiles keeps the step with each one.
+    pub fn tileAtStep(self: *ComposeSource, gpa: std.mem.Allocator, step: u8, z: u8, tx: u32, ty: u32) !TileResult {
         if (self.kind == .raster) {
             const memory = heap.Watch.start();
             var counted: heap.Counted = .{ .in = gpa };
@@ -1219,15 +1232,37 @@ pub const ComposeSource = struct {
             try memory.check();
             return .{ .tile = r.tile, .owned = r.owned };
         }
-        return composeTileMoved(gpa, &self.part, self.readers, if (self.signs) |*sg| sg else null, z, tx, ty, false);
+        return composeTileMoved(gpa, &self.part, self.readers, if (self.signs) |*sg| sg else null, step, z, tx, ty, false);
+    }
+
+    /// The step of the scale of a view at `zoom`, whose px is 1/256 of a tile of that zoom.
+    /// Two views with one step show the same charts. Pictures of paper charts go by the
+    /// level, and this is that one.
+    pub fn viewStep(self: *const ComposeSource, lat: f64, zoom: f64) u8 {
+        const at = if (self.kind == .raster) @import("tiles").tile.viewLevel(zoom) else band.stepOf(band.displayDenom(zoom, lat));
+        const map = self.part.mapForZoom(at) orelse return 0;
+        return map.tier; // steps with the same charts are one
+    }
+
+    /// The step of what a map has on the screen in a view: one that draws the tiles of
+    /// `level` by `tile`, or with null one that draws those of the step of the view.
+    pub fn stepOnScreen(self: *const ComposeSource, lat: f64, zoom: f64, level: ?u8) u8 {
+        return if (level) |l| self.stepOfLevel(@max(@min(l, self.loop_max), self.minz)) else self.viewStep(lat, zoom);
+    }
+
+    /// The step for a tile when nobody says the scale of the view: that at which its level
+    /// begins, in the middle of the charts, so that all tiles of a level have one.
+    pub fn stepOfLevel(self: *const ComposeSource, z: u8) u8 {
+        return self.viewStep((self.bounds[1] + self.bounds[3]) / 2, @as(f64, @floatFromInt(z)) + 1);
     }
 
     /// The same tile as decoded content (see TileContent): what a renderer or
     /// query wants — layers to portray directly, or a verbatim blob to decode.
     /// The signs for the areas of which the view shows only a part, and not their sign
-    /// (viewsigns.zig). `z` is the zoom of the tiles of the view. `live` is for a host
+    /// (viewsigns.zig). `z` is the zoom of the tiles of the view, and `step`
+    /// that of its scale. `live` is for a host
     /// that draws again and again: a sign then stays while its place is in the view.
-    pub fn viewSigns(self: *ComposeSource, a: std.mem.Allocator, view: viewsigns.View, z: u8, far: bool, live: bool) ![]const TileSigns {
+    pub fn viewSigns(self: *ComposeSource, a: std.mem.Allocator, view: viewsigns.View, step: u8, z: u8, far: bool, live: bool) ![]const TileSigns {
         const signs = if (self.signs) |*s| s else return &.{};
         const memory = heap.Watch.start();
         if (live) self.last_lock.lock();
@@ -1237,9 +1272,9 @@ pub const ComposeSource = struct {
         defer if (last) |l| l.end();
         var out = std.ArrayList(TileSigns).empty;
         var taken = viewsigns.Taken.empty;
-        for (try shownIn(a, &self.part, view, z)) |ci| {
+        for (try shownIn(a, &self.part, view, step)) |ci| {
             var source = SignSource{ .a = a, .from = .{ .reader = self.readers[ci] }, .cscl = self.part.cells[ci].cscl, .z = z, .far = far };
-            const moves = try viewsigns.find(a, view, try signs.areasOf(ci), try signs.of(ci, z), Ground{ .part = &self.part, .z = z, .ci = ci }, &source, last, ci, &taken);
+            const moves = try viewsigns.find(a, view, try signs.areasOf(ci), try signs.of(ci, step), Ground{ .part = &self.part, .tier = step, .ci = ci }, &source, last, ci, &taken);
             try out.appendSlice(a, try source.tiles(a, moves));
         }
         try memory.check();
@@ -1250,24 +1285,24 @@ pub const ComposeSource = struct {
     /// when the view needs none. A map that draws the tiles by itself shows it as a second
     /// source. It is one tile, so all signs change in one frame. The caller frees it with
     /// `gpa_`.
-    pub fn signTile(self: *ComposeSource, gpa_: std.mem.Allocator, view: viewsigns.View, z: u8, far: bool) !?[]u8 {
+    pub fn signTile(self: *ComposeSource, gpa_: std.mem.Allocator, view: viewsigns.View, step: u8, z: u8, far: bool) !?[]u8 {
         var arena = std.heap.ArenaAllocator.init(gpa_);
         defer arena.deinit();
         const a = arena.allocator();
         var layers: std.StringArrayHashMapUnmanaged(std.ArrayList(mvt.Feature)) = .empty;
-        for (try self.viewSigns(a, view, z, far, true)) |t| {
+        for (try self.viewSigns(a, view, step, z, far, true)) |t| {
             const at = [2]f64{ @floatFromInt(t.x), @floatFromInt(t.y) };
             const unit = SIGN_EXTENT / @as(f64, @floatFromInt(@as(u64, 1) << @intCast(z)));
             for (t.layers) |l| {
                 const got = try layers.getOrPutValue(a, l.name, .empty);
-                const step = unit / @as(f64, @floatFromInt(l.extent));
+                const size = unit / @as(f64, @floatFromInt(l.extent));
                 for (l.features) |f| {
                     const parts = try a.alloc([]const mvt.Point, f.parts.len);
                     for (f.parts, parts) |part, *q| {
                         const points = try a.alloc(mvt.Point, part.len);
                         for (part, points) |p, *n| n.* = .{
-                            .x = @intFromFloat(@round(at[0] * unit + @as(f64, @floatFromInt(p.x)) * step)),
-                            .y = @intFromFloat(@round(at[1] * unit + @as(f64, @floatFromInt(p.y)) * step)),
+                            .x = @intFromFloat(@round(at[0] * unit + @as(f64, @floatFromInt(p.x)) * size)),
+                            .y = @intFromFloat(@round(at[1] * unit + @as(f64, @floatFromInt(p.y)) * size)),
                         };
                         q.* = points;
                     }
@@ -1283,8 +1318,8 @@ pub const ComposeSource = struct {
 
     /// Everything in the result is allocated in `a`. With `far` false it leaves out the
     /// layers of mvt.FAR when it can, and a verbatim blob still has them.
-    pub fn tileContent(self: *ComposeSource, a: std.mem.Allocator, z: u8, tx: u32, ty: u32, far: bool) !TileContentResult {
-        return composeTileContent(a, &self.part, self.readers, if (self.signs) |*sg| sg else null, z, tx, ty, .layers, far);
+    pub fn tileContent(self: *ComposeSource, a: std.mem.Allocator, step: u8, z: u8, tx: u32, ty: u32, far: bool) !TileContentResult {
+        return composeTileContent(a, &self.part, self.readers, if (self.signs) |*sg| sg else null, step, z, tx, ty, .layers, far);
     }
 
     /// The complete serving story of ONE point at ONE zoom — printed on every
@@ -1301,12 +1336,13 @@ pub const ComposeSource = struct {
         const scale: f64 = @floatFromInt(@as(u64, 1) << @intCast(z));
         const tx = worldAxisToTile(w[0], scale);
         const ty = worldAxisToTile(w[1], scale);
-        note("tap ({d:.5},{d:.5}) z{d:.2} -> tile {d}/{d}/{d}\n", .{ lon, lat, zoom, z, tx, ty });
+        const step = self.stepOnScreen(lat, zoom, level);
+        note("tap ({d:.5},{d:.5}) z{d:.2} -> tile {d}/{d}/{d} step {d}\n", .{ lon, lat, zoom, z, tx, ty, step });
         const px: i64 = @intFromFloat(@round(lon * 1e7));
         const py: i64 = @intFromFloat(@round(lat * 1e7));
         var gov = true;
         for (self.part.maps) |*m| {
-            if (m.tier > z and gov) continue; // finer than governing: irrelevant
+            if (m.tier > step and gov) continue; // finer than governing: irrelevant
             var owner: ?usize = null;
             for (m.faces) |f| {
                 if (f.owned.len == 0) continue;
@@ -1325,7 +1361,7 @@ pub const ComposeSource = struct {
             }
             gov = false;
         }
-        const res = self.tile(gpa_, z, tx, ty) catch {
+        const res = self.tileAtStep(gpa_, step, z, tx, ty) catch {
             note("  composeTile: ERROR\n", .{});
             return;
         };
@@ -1340,9 +1376,9 @@ pub const ComposeSource = struct {
     /// tile that is OWNED yet served nothing: the one line that says which cell
     /// swallowed the ground and why (no tile at this zoom vs clipped-empty).
     /// Capped so an ocean of legitimate empties cannot flood a session.
-    pub fn explainEmpty(self: *ComposeSource, z: u8, tx: u32, ty: u32) void {
+    pub fn explainEmpty(self: *ComposeSource, step: u8, z: u8, tx: u32, ty: u32) void {
         if (g_explain_count >= 80) return;
-        const map = self.part.mapForZoom(z) orelse return;
+        const map = self.part.mapForZoom(step) orelse return;
         const scale: f64 = @floatFromInt(@as(u64, 1) << @intCast(z));
         var spoke = false;
         for (map.faces, 0..) |face, fslot| {
@@ -1403,11 +1439,11 @@ pub const ComposeSource = struct {
         const px: i64 = @intFromFloat((lon - 360 * @floor((lon + 180) / 360)) * 1e7);
         const py: i64 = @intFromFloat(lat * 1e7);
         for (self.mz_order) |ci| {
-            const c = self.part.cells[ci];
-            if (c.reach == 0) break;
+            const deep = self.mz_reach[ci];
+            if (deep == 0) break;
             const b = self.mz_bbox[ci];
             if (px < b[0] or px > b[2] or py < b[1] or py > b[3]) continue;
-            if (pointInCoverage(px, py, c.cov1)) return c.reach;
+            if (pointInCoverage(px, py, self.part.cells[ci].cov1)) return deep;
         }
         return self.loop_max;
     }
@@ -1416,22 +1452,38 @@ pub const ComposeSource = struct {
     /// e4.0.0 Part I §10.1.10.1 asks a host for the number of the enlargement, and
     /// this one belongs to the chart in view that is enlarged the most.
     pub fn coarsestScale(self: *const ComposeSource, west: f64, south: f64, east: f64, north: f64, z: u8) i32 {
-        return self.part.coarsestScale(west, south, east, north, z);
+        return self.part.coarsestScale(west, south, east, north, self.stepOfLevel(z));
     }
-    /// A chart that waits in a view: a place that it covers, its scale, and the first
-    /// level of tiles that has it on the screen.
-    pub const Held = struct { lon: f64, lat: f64, level: u8, cscl: i32 };
+
+    /// The same for a view whose scale is in `step` (`viewStep`).
+    pub fn coarsestScaleAtStep(self: *const ComposeSource, west: f64, south: f64, east: f64, north: f64, step: u8) i32 {
+        return self.part.coarsestScale(west, south, east, north, step);
+    }
+
+    /// A chart that waits in a view: a place that it covers, its scale, and the zoom, the
+    /// level of the tiles, and the step at which it comes on the screen there.
+    pub const Held = struct { lon: f64, lat: f64, zoom: f64, level: u8, step: u8, cscl: i32 };
 
     /// The finer chart that waits in a view, while a wider one is on the screen larger than
-    /// its own scale. `box` is [west, south, east, north], `zoom` is the zoom of the view,
-    /// and `z` is the level of its tiles. Null when no chart waits. It reads no tile.
-    pub fn heldIn(self: *const ComposeSource, box: [4]f64, zoom: f64, z: u8) ?Held {
-        const denom = 78271.516964020485 / 0.0002645 / @exp2(zoom - 1);
-        const h = self.part.heldIn(box[0], box[1], box[2], box[3], z, denom) orelse return null;
+    /// its own scale. `box` is [west, south, east, north], `zoom` is the zoom of the view, and
+    /// `level` is as in `stepOnScreen`. Null when no chart waits. It reads no tile.
+    pub fn heldIn(self: *const ComposeSource, box: [4]f64, zoom: f64, level: ?u8) ?Held {
+        for (box) |v| if (!(@abs(v) <= 360)) return null;
+        if (!std.math.isFinite(zoom)) return null;
+        const step = self.stepOnScreen((box[1] + box[3]) / 2, zoom, level);
+        const h = self.part.heldIn(box[0], box[1], box[2], box[3], step, band.displayDenom(zoom, 0)) orelse return null;
+        const lat = @as(f64, @floatFromInt(h.y)) / 1e7;
+        const at = if (level != null or self.kind == .raster) first: {
+            var z: u8 = 0;
+            while (z < self.loop_max and self.stepOfLevel(z) < h.zoom) z += 1;
+            break :first @as(f64, @floatFromInt(z)) + 1;
+        } else band.displayZoom(@floatFromInt(band.scaleOfStep(h.zoom) orelse return null), lat);
         return .{
             .lon = @as(f64, @floatFromInt(h.x)) / 1e7,
-            .lat = @as(f64, @floatFromInt(h.y)) / 1e7,
-            .level = h.zoom,
+            .lat = lat,
+            .zoom = at,
+            .level = @import("tiles").tile.viewLevel(at),
+            .step = h.zoom,
             .cscl = self.part.cells[h.cell].cscl,
         };
     }
@@ -1882,10 +1934,17 @@ fn finishOpen(
     // How deep each chart can serve. A vector chart's band ladder says; a raster
     // chart's ARCHIVE says, because the KAP bake stops at the sheet's own
     // resolution and no band model can know where that fell.
-    for (cells, readers) |*c, rp| c.reach = if (src.kind == .raster)
-        raster.reach(rp)
-    else
-        @max(band.reach(c.cscl), rp.header.max_zoom);
+    const reach = try a.alloc(u8, cells.len);
+    for (cells, readers, reach) |*c, rp, *deep| {
+        if (src.kind == .raster) {
+            // The scales of S-101 are those of a chart with objects. A sheet has the zooms
+            // of its band, and past the last one it leaves its ground.
+            deep.* = raster.reach(rp);
+            c.reach = deep.*;
+            c.last = std.math.maxInt(u8);
+            c.band_floor = band.bandZooms(band.bandOf(c.cscl)).min;
+        } else deep.* = @max(band.reach(c.cscl), rp.header.max_zoom);
+    }
 
     const ids = try a.alloc(geometry.partition.CellId, shims.len);
     for (ids, shims) |*id, sh| id.* = .{ .name = sh.name, .date = sh.date };
@@ -1901,7 +1960,8 @@ fn finishOpen(
     src.part = res.part;
     errdefer src.part.deinit();
     // The partition borrows `cells` in order, so the index lines up with part.cells.
-    const mzi = try buildMaxZoomIndex(a, cells);
+    const mzi = try buildMaxZoomIndex(a, cells, reach);
+    src.mz_reach = reach;
     src.mz_order = mzi.order;
     src.mz_bbox = mzi.bbox;
     // Nothing swept ⇒ the sidecar already IS this partition; anything swept ⇒
@@ -1911,7 +1971,7 @@ fn finishOpen(
     // Decoder ring for the stats harness's cell[<index>] lines.
     if (std.c.getenv("TILE57_PARTITION_STATS") != null) {
         for (shims, 0..) |sh, i| note("cell[{d}] {s} {s} cscl={d} floor={d} reach={d}\n", .{
-            i, sh.name, sh.date, cells[i].cscl, cells[i].band_floor, cells[i].reach,
+            i, sh.name, sh.date, cells[i].cscl, cells[i].band_floor, reach[i],
         });
     }
 
@@ -2172,11 +2232,10 @@ test "composeTile carries per-feature SCAMIN through the seam clip + re-encode" 
         },
     };
     const cells = try toPlaneCells(a, &loaded);
-    for (cells) |*c| c.reach = band.reach(cscl);
     var part = try geometry.partition.build(gpa, cells);
     defer part.deinit();
 
-    const res = try composeTile(gpa, &part, &readers, z, tx, ty, false);
+    const res = try composeTile(gpa, &part, &readers, band.LAST_STEP, z, tx, ty, false);
     const bytes = res.tile orelse return error.NothingComposed;
     defer gpa.free(bytes);
     try std.testing.expect(res.owned);
@@ -2185,7 +2244,7 @@ test "composeTile carries per-feature SCAMIN through the seam clip + re-encode" 
     var n: usize = 0;
     while (true) : (n += 1) {
         var once: FailsOnce = .{ .at = n };
-        const got = composeTile(once.allocator(), &part, &readers, z, tx, ty, false) catch |e| {
+        const got = composeTile(once.allocator(), &part, &readers, band.LAST_STEP, z, tx, ty, false) catch |e| {
             try std.testing.expectEqual(error.OutOfMemory, e);
             continue;
         };
@@ -2287,11 +2346,10 @@ test "a composed tile has the overscale pattern on the coarser ground near a fin
             },
         };
         const cells = try toPlaneCells(a, &loaded);
-        for (cells, loaded) |*cell, l| cell.reach = band.reach(l.cscl);
         var part = try geometry.partition.build(gpa, cells);
         defer part.deinit();
 
-        const res = try composeTile(gpa, &part, &readers, z, cx, ty, false);
+        const res = try composeTile(gpa, &part, &readers, band.LAST_STEP, z, cx, ty, false);
         const bytes = res.tile orelse return error.NothingComposed;
         defer gpa.free(bytes);
         var found: usize = 0;
@@ -2351,7 +2409,7 @@ test "a line shows where the purpose of the charts changes, and not over a bette
         for (cells) |*cell| cell.band_floor = 0;
         var part = try geometry.partition.build(gpa, cells);
         defer part.deinit();
-        const res = try composeTile(gpa, &part, &.{ &rds[0], &rds[1] }, z, tx, ty, false);
+        const res = try composeTile(gpa, &part, &.{ &rds[0], &rds[1] }, band.LAST_STEP, z, tx, ty, false);
         const bytes = res.tile orelse return error.NothingComposed;
         defer gpa.free(bytes);
         var found: usize = 0;
@@ -2408,11 +2466,10 @@ test "a light figure follows its light through a compose" {
         .{ .name = "TESTE", .date = "20240101", .cscl = cscl, .coverage = try testCovRect(a, mid, tb[1] - h, tb[2] + 2 * w, tb[3] + h), .bounds = .{ mid, tb[1] - h, tb[2] + 2 * w, tb[3] + h } },
     };
     const cells = try toPlaneCells(a, &loaded);
-    for (cells) |*c| c.reach = band.reach(cscl);
     var part = try geometry.partition.build(gpa, cells);
     defer part.deinit();
 
-    const res = try composeTile(gpa, &part, &.{ &rd_w, &rd_e }, z, tx, ty, false);
+    const res = try composeTile(gpa, &part, &.{ &rd_w, &rd_e }, band.LAST_STEP, z, tx, ty, false);
     const bytes = res.tile orelse return error.NothingComposed;
     defer gpa.free(bytes);
     // One figure for each light, from the chart that shows its ground. The
@@ -2448,20 +2505,22 @@ test "maxZoomAt: indexed walk matches the exhaustive one" {
     // Overlapping cells of differing reach, deliberately NOT in reach order, plus
     // a degenerate one (2-point ring: the ray cast skips it, so must the bbox).
     const cells = try a.dupe(geometry.plane.Cell, &.{
-        .{ .cscl = 1, .band_floor = 0, .order = 0, .reach = 9, .cov1 = try sq(a, 0, 0, 100_000) },
-        .{ .cscl = 2, .band_floor = 0, .order = 1, .reach = 14, .cov1 = try sq(a, 20_000, 20_000, 30_000) },
-        .{ .cscl = 3, .band_floor = 0, .order = 2, .reach = 11, .cov1 = try sq(a, 10_000, 10_000, 80_000) },
-        .{ .cscl = 4, .band_floor = 0, .order = 3, .reach = 0, .cov1 = try sq(a, 0, 0, 100_000) },
-        .{ .cscl = 5, .band_floor = 0, .order = 4, .reach = 20, .cov1 = &.{} },
+        .{ .cscl = 1, .band_floor = 0, .order = 0, .cov1 = try sq(a, 0, 0, 100_000) },
+        .{ .cscl = 2, .band_floor = 0, .order = 1, .cov1 = try sq(a, 20_000, 20_000, 30_000) },
+        .{ .cscl = 3, .band_floor = 0, .order = 2, .cov1 = try sq(a, 10_000, 10_000, 80_000) },
+        .{ .cscl = 4, .band_floor = 0, .order = 3, .cov1 = try sq(a, 0, 0, 100_000) },
+        .{ .cscl = 5, .band_floor = 0, .order = 4, .cov1 = &.{} },
     });
 
-    const mzi = try buildMaxZoomIndex(a, cells);
+    const reach = [_]u8{ 9, 14, 11, 0, 20 };
+    const mzi = try buildMaxZoomIndex(a, cells, &reach);
     var src: ComposeSource = .{
         .gpa = gpa,
         .arena = std.heap.ArenaAllocator.init(gpa),
         .maps = &.{},
         .readers = &.{},
         .part = .{ .gpa = gpa, .cells = cells, .tiers = &.{}, .maps = &.{} },
+        .mz_reach = &reach,
         .mz_order = mzi.order,
         .mz_bbox = mzi.bbox,
         .minz = 0,
@@ -2475,9 +2534,9 @@ test "maxZoomAt: indexed walk matches the exhaustive one" {
     const exhaustive = struct {
         fn f(s: *const ComposeSource, px: i64, py: i64) u8 {
             var best: u8 = 0;
-            for (s.part.cells) |c| {
-                if (c.reach <= best) continue;
-                if (pointInCoverage(px, py, c.cov1)) best = c.reach;
+            for (s.part.cells, s.mz_reach) |c, deep| {
+                if (deep <= best) continue;
+                if (pointInCoverage(px, py, c.cov1)) best = deep;
             }
             return if (best == 0) s.loop_max else best;
         }

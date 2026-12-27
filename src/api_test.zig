@@ -1796,8 +1796,8 @@ test "a buoy of two charts stays in the picture where the finer chart takes over
     defer arena_state.deinit();
     const arena = arena_state.allocator();
     const io = testIo();
-    // A coast chart of 1:80,000 and a harbor chart of 1:12,000 have the same buoy.
-    // The one of the harbor shows at a larger scale only.
+    // A coast chart of 1:80,000 and a harbor chart of 1:12,000 have the same buoy. The one
+    // of the harbor shows only at the scales for which its chart is made.
     for ([_]f64{ 39.005, 60.005, -60.005 }) |lat| {
         var charts: [2]*tile57.Chart = undefined;
         var archives: [2]tile57.compose.ChartArchive = undefined;
@@ -2198,13 +2198,13 @@ test "two zooms below the band of its chart each object is in a layer of its own
     const tile = tile57.tile;
     for ([_]bool{ false, true }) |both| {
         // Alone the harbor chart shows from the first zoom on. Beside the coast chart it
-        // shows from its own band on, and the coast chart is in the picture before.
+        // shows from zoom 14 on (1:11,600), and the coast chart is in the picture before.
         const src = (try tile57.compose.ComposeSource.open(a, if (both) &archives else archives[1..], null)) orelse return error.NoCoverage;
         defer src.deinit();
-        // The band of the harbor chart begins at zoom 13. The buoy and its sounding
-        // show from zoom 12 on, so they are there down to zoom 10, two zooms past
-        // (scene.FAR_ZOOMS). The light and the other sounding show from zoom 13 on, so
-        // they are there down to zoom 11. At zoom 8 a tile has none of them.
+        // The buoy and its sounding show from 1:21,999 on, which is in the tiles of zoom 13.
+        // They are there down to zoom 11, two zooms past (scene.FAR_ZOOMS), and farther out
+        // they are not. The light and the other sounding have no SCAMIN, so nothing hides
+        // them.
         for ([_]u8{ 8, 10, 11, 12 }) |z| {
             errdefer std.debug.print("zoom {d}, both charts {}\n", .{ z, both });
             const n: f64 = @floatFromInt(@as(u32, 1) << @intCast(z));
@@ -2222,19 +2222,14 @@ test "two zooms below the band of its chart each object is in a layer of its own
                     if (tile57.mvt.isFar(layer.name)) count.* += 1 else near += 1;
                 };
             };
-            // At zoom 12 the scale of the buoy is in the tile, so it is no far object there.
-            if (z < 12) try testing.expectEqual(0, near);
+            errdefer std.debug.print("near {d}, far {any}\n", .{ near, far });
             try testing.expectEqual(both, landmark);
-            if (both or z < 10) {
-                try testing.expectEqualSlices(usize, &.{ 0, 0, 0 }, &far);
-            } else if (z == 10) {
+            try testing.expectEqual(!both, near > 0);
+            try testing.expectEqual(0, far[1]);
+            if (!both and z >= 11) {
                 try testing.expect(far[0] > 0 and far[2] == 1);
-                try testing.expectEqual(0, far[1]);
-            } else if (z == 12) {
-                try testing.expect(near + far[0] + far[1] + far[2] >= 4);
             } else {
-                try testing.expect(far[0] > 0 and far[1] > 0);
-                try testing.expect(far[2] >= 2);
+                try testing.expectEqualSlices(usize, &.{ 0, 0, 0 }, &far);
             }
             // The switch of the mariner decides what the picture and the scene have.
             const zoom = @as(f64, @floatFromInt(z)) + 0.5;
@@ -2243,7 +2238,7 @@ test "two zooms below the band of its chart each object is in a layer of its own
             const on = try tile57.compose.renderView(src, 10, lat, zoom, 128, 128, .day, &.{ .display_other = true, .ignore_scamin = true }, .png, null);
             defer tile57.freeBytes(on);
             // A view of this zoom reads the tiles of the zoom before it.
-            const seen = z >= 11;
+            const seen = z >= 12;
             try testing.expectEqual(both or !seen, std.mem.eql(u8, off, on));
             const alone = try charts[1].renderView(10, lat, zoom, 128, 128, .day, &.{ .display_other = true, .ignore_scamin = true }, .png, null);
             defer tile57.freeBytes(alone);
@@ -2527,7 +2522,7 @@ test "each part of an area beside a finer chart keeps its sign and its name" {
     }
 }
 
-test "a danger shows at the scale of its chart, and where its chart takes the ground" {
+test "a danger shows down to its SCAMIN, and not farther" {
     const a = testing.allocator;
     var b = try tile57.enc.Builder.init(a, .{ .dsnm = "US3TEST1.000", .params = .{ .cscl = 200_000 } });
     defer b.deinit();
@@ -2557,10 +2552,10 @@ test "a danger shows at the scale of its chart, and where its chart takes the gr
     const baked = try bakedChart("US3TEST1.000", bytes);
     defer baked.deinit();
 
-    // The chart takes the ground from a coarser one at about 1:450,000 here. The
-    // dangers of that chart are hidden from there on, so these must show.
+    // Dangers with the SCAMIN of their producer. A bake before number 11 raised it to the
+    // first zoom of the band, about 1:450,000 here.
     const settings = tile57.render.resolve.Settings{};
-    for ([_]struct { f64, bool }{ .{ 200_000, true }, .{ 262_000, true }, .{ 440_000, true }, .{ 700_000, false } }) |c| {
+    for ([_]struct { f64, bool }{ .{ 200_000, true }, .{ 259_000, true }, .{ 262_000, false }, .{ 440_000, false } }) |c| {
         for (marks) |m| try expectAt(baked.chart, m.class, m.at.lon, m.at.lat, c[0], &settings, c[1]);
     }
 }

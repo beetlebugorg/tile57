@@ -1836,6 +1836,28 @@ tile57_status tile57_compose_tile(tile57_compose *c, uint8_t z, uint32_t x, uint
                                    uint8_t **out, size_t *out_len, bool *out_owned,
                                    tile57_error *err);
 
+/* The step of the scale of a view, for tile57_compose_tile_at_step. ZOOM is that of
+ * tile57_compose_png, and LAT the latitude of the middle of the view. Two views with one step
+ * show the same charts. The step grows on the way in, and it is 15 or less.
+ *
+ * Between the scales of two charts a wider one stays until the finer one begins, and that
+ * is at a scale and not at a level of tiles. So a map that keeps tiles keeps the step with
+ * each one, and takes the tiles anew when the step of its view changes. On a raster
+ * compositor the step is the level of the tiles. 0 for a NULL handle. */
+uint8_t tile57_compose_step(tile57_compose *c, double lat, double zoom);
+
+/* tile57_compose_tile for a view whose scale is in STEP. Without the step, the tile has the
+ * charts of the scale at which its level begins, in the middle of the library: up to a
+ * whole zoom before or after the scale of the view, and more in a library that goes far
+ * to the north. A raster compositor ignores STEP. */
+tile57_status tile57_compose_tile_at_step(tile57_compose *c, uint8_t step, uint8_t z, uint32_t x,
+                                          uint32_t y, uint8_t **out, size_t *out_len,
+                                          bool *out_owned, tile57_error *err);
+
+/* The LEVEL of a question about a map that draws the tiles of tile57_compose_tile_at_step.
+ * The answer is then about the charts of the scale of the view. */
+#define TILE57_LEVEL_OF_STEP 255
+
 /* How wide YOU draw a tile: 256 (the default, the native convention) or 512 (the
  * MapLibre style spec's world tile).
  *
@@ -1980,10 +2002,11 @@ tile57_status tile57_compose_query(tile57_compose *c, double lon, double lat, do
                                    const tile57_mariner *m, const tile57_query_cb *cb,
                                    tile57_error *err);
 
-/* The same from the tiles of LEVEL, which can be another one than the call above takes.
- * It reads the tiles of a map that draws the whole part of its zoom. A map that draws the
- * nearest level has a finer chart on the screen for half of each zoom, and then the answer
- * must be about that chart. What a chart shows at a scale stays that of ZOOM. */
+/* The same for a map that draws the tiles of tile57_compose_tile at LEVEL. The call above is
+ * about the charts of the scale of the view, as tile57 draws it and as
+ * tile57_compose_tile_at_step gives them. The tiles of a level can have others, and then the
+ * answer must be about those. What a chart shows at a scale stays that of ZOOM.
+ * TILE57_LEVEL_OF_STEP is the same as the call above. */
 tile57_status tile57_compose_query_at_level(tile57_compose *c, double lon, double lat, double zoom,
                                             uint8_t level, const tile57_mariner *m,
                                             const tile57_query_cb *cb, tile57_error *err);
@@ -2005,7 +2028,8 @@ tile57_status tile57_compose_water_at_level(tile57_compose *c, double lon, doubl
  * two charts take two contours, *out is the deeper one. For a turned view, pass the size
  * of the box around it. The call reads the tiles of the view, so make it when the view
  * rests, and not for each frame. LEVEL is the one that the map draws, as in
- * tile57_compose_query_at_level: it decides which chart is on the screen. */
+ * tile57_compose_query_at_level, or TILE57_LEVEL_OF_STEP: it decides which chart is on the
+ * screen. */
 tile57_status tile57_compose_deeper_contour(tile57_compose *c, double lon, double lat, double zoom,
                                             uint8_t level, uint32_t width, uint32_t height,
                                             double safety_contour, double *out,
@@ -2127,11 +2151,15 @@ uint8_t tile57_compose_max_zoom_at(tile57_compose *c, double lon, double lat);
 int32_t tile57_compose_coarsest_scale(tile57_compose *c, double west, double south,
                                       double east, double north, uint8_t zoom);
 
+/* The same for a map that draws the tiles of tile57_compose_tile_at_step. */
+int32_t tile57_compose_coarsest_scale_at_step(tile57_compose *c, double west, double south,
+                                              double east, double north, uint8_t step);
+
 /* A finer chart that waits, while a wider one is on the screen. */
 typedef struct {
     double lon, lat; /* a place that it covers, the nearest one to the middle of the view */
     double zoom;     /* the zoom of a view (as in tile57_compose_png) that has it */
-    uint8_t level;   /* the first level of tiles that has it */
+    uint8_t level;   /* the level of the tiles of that view */
     int32_t scale;   /* its compilation scale: 12000 for 1:12,000 */
 } tile57_held;
 
@@ -2141,11 +2169,13 @@ typedef struct {
  *
  * False when the wider chart is not larger than its own scale, when it has no finer one,
  * for a view that is not one, and for a NULL handle. *out is then all zeros. Of several
- * charts it gives the one that comes first when the person zooms in.
+ * charts it gives the one that comes first when the person zooms in. A still finer one at the
+ * same place waits behind that one: it comes in the answer when the first is on the screen.
  *
  * zoom is the zoom of the view, and level the one of the tiles that the map draws, as in
- * tile57_compose_query_at_level. A map that draws the nearest level has the chart half a
- * zoom before out->zoom.
+ * tile57_compose_query_at_level, or TILE57_LEVEL_OF_STEP. The chart is then on the screen from
+ * out->zoom on, to the pixel. With a level, out->zoom is that of the first level that has
+ * it, and a map that draws the nearest level has it half a zoom before.
  *
  * It reads no tile, and it looks at 16 by 16 places of the view, as
  * tile57_compose_coarsest_scale does: ask when the view has moved. For one point, give it
@@ -2157,7 +2187,10 @@ bool tile57_compose_held(tile57_compose *c, double west, double south, double ea
  * same arguments: ZOOM and LEVEL are those of the map on the screen, and so is the size of
  * the pick. Call it after that one, so that a person who taps on the water finds the wreck
  * that only the finer chart has. It calls cb->feature for no object when no chart waits.
- * The scale of ZOOM still hides the objects that are for a larger scale only. */
+ * The scale of ZOOM still hides the objects that are for a larger scale only.
+ *
+ * Only the point itself decides whether a chart waits. A tap some pixels outside of the finer
+ * chart finds nothing of it. */
 tile57_status tile57_compose_query_held(tile57_compose *c, double lon, double lat, double zoom,
                                         uint8_t level, const tile57_mariner *m,
                                         const tile57_query_cb *cb, tile57_error *err);

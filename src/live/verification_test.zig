@@ -357,11 +357,12 @@ test "source and archive give the same chart the overlap at each zoom" {
     const s = Settings{ .safety_contour = 10 };
     const w = 96;
     const h = 64;
-    // At a view zoom of 12 the tile level reaches the approach band.
-    // Until then the approach chart fills only the uncovered strip.
-    for ([_]f64{ 9.5, 11.4253212, 11.999, 12, 13 }) |z| {
+    // The smallest scale of the fine chart is 1:90,000. Until then it fills only the
+    // uncovered strip.
+    const begins = tile57.band.displayZoom(90_000, 38.95);
+    for ([_]f64{ 9.5, 11.4253212, begins - 0.001, begins + 0.001, 13, 14 }) |z| {
         for ([_]f64{ -76.475, -76.425, -76.375 }, 0..) |lon, strip| {
-            const owner: usize = if (strip == 2 or (strip == 1 and z >= 12)) 1 else 0;
+            const owner: usize = if (strip == 2 or (strip == 1 and z >= begins)) 1 else 0;
             errdefer std.debug.print("zoom {d}, strip {d}, expected chart {d}\n", .{ z, strip, owner });
             {
                 // Check the depth in the middle of each strip. A chart
@@ -414,21 +415,23 @@ test "a live quilt follows real coverage across the seam in either input order" 
     defer fine.deinit();
     const distant = try rectangleCell(a, "TS5FAR01.000", 39, 5000, true);
     defer distant.deinit();
-    const s = Settings{ .safety_contour = 10 };
+    // The wide chart is more than two times too large here. Beside the fine one it has the
+    // overscale pattern, and alone it has none.
+    const s = Settings{ .safety_contour = 10, .show_overscale = false };
     const t57 = tile57.retainSources;
-    try t.expectError(error.DuplicateSource, t57(a, &.{ broad, broad }, -76.45, 38.95, 14, 224, 160, .day, &s));
-    var u = try t57(t.allocator, &.{ broad, fine, distant }, -76.45, 38.95, 14, 224, 160, .day, &s);
+    try t.expectError(error.DuplicateSource, t57(a, &.{ broad, broad }, -76.45, 38.95, 15, 224, 160, .day, &s));
+    var u = try t57(t.allocator, &.{ broad, fine, distant }, -76.45, 38.95, 15, 224, 160, .day, &s);
     defer u.deinit();
-    var v = try t57(t.allocator, &.{ distant, fine, broad }, -76.45, 38.95, 14, 224, 160, .day, &s);
+    var v = try t57(t.allocator, &.{ distant, fine, broad }, -76.45, 38.95, 15, 224, 160, .day, &s);
     defer v.deinit();
     const uv = try u.paintRect(a, u.fullRect());
     const vu = try v.paintRect(a, v.fullRect());
     try t.expectEqualSlices(u8, uv.pixels, vu.pixels);
     const split = try u.paintRect(a, .{ .x = 105, .y = 50, .w = 14, .h = 60 });
     for (0..60) |y| try t.expectEqualSlices(u8, uv.pixels[((y + 50) * 224 + 105) * 4 ..][0..56], split.pixels[y * 56 ..][0..56]);
-    const left = try broad.renderView(-76.45, 38.95, 14, 224, 160, .day, &s, .ppm, null);
+    const left = try broad.renderView(-76.45, 38.95, 15, 224, 160, .day, &s, .ppm, null);
     defer tile57.freeBytes(left);
-    const right = try fine.renderView(-76.45, 38.95, 14, 224, 160, .day, &s, .ppm, null);
+    const right = try fine.renderView(-76.45, 38.95, 15, 224, 160, .day, &s, .ppm, null);
     defer tile57.freeBytes(right);
     try expectRetained(&u, left, .{ .x = 10, .y = 62, .w = 50, .h = 30 });
     try expectRetained(&u, right, .{ .x = 154, .y = 62, .w = 50, .h = 30 });
@@ -671,12 +674,13 @@ fn depthData(a: std.mem.Allocator, name: []const u8, scale: i32, box: [4]f64, de
 // each chart below.
 test "a wide chart does not hide the shoal of a finer one" {
     const io = std.Io.Threaded.global_single_threaded.io();
-    // The scale of the wide chart, that of the fine one, and the first zoom of the fine one.
+    // The scale of the wide chart, that of the fine one, and the smallest one of the fine
+    // chart, where it takes the ground.
     for ([_]struct { i32, i32, f64 }{
-        .{ 80_000, 5_000, 16 },
-        .{ 45_000, 5_000, 16 },
-        .{ 700_000, 22_000, 12 },
-        .{ 180_000, 0, 12 },
+        .{ 80_000, 5_000, 8_000 },
+        .{ 45_000, 5_000, 8_000 },
+        .{ 700_000, 22_000, 45_000 },
+        .{ 180_000, 0, 90_000 },
     }) |pair| {
         var arena = std.heap.ArenaAllocator.init(t.allocator);
         defer arena.deinit();
@@ -691,9 +695,10 @@ test "a wide chart does not hide the shoal of a finer one" {
         defer wide.deinit();
         const fine = try Chart.openSource(io, try std.fs.path.join(a, &.{ ".zig-cache", "tmp", &folder.sub_path, "TS5FINE1.000" }));
         defer fine.deinit();
-        for ([_]f64{ pair[2] - 1, pair[2], pair[2] + 1, 18 }) |zoom| {
-            errdefer std.debug.print("1:{d} over 1:{d} at zoom {d}\n", .{ pair[0], pair[1], zoom });
-            const shows = if (zoom < pair[2]) wide else fine;
+        for ([_]f64{ 2, 1.001, 0.999, 0.5, 0.1 }) |k| {
+            errdefer std.debug.print("1:{d} over 1:{d} at {d} times 1:{d}\n", .{ pair[0], pair[1], k, pair[2] });
+            const zoom = tile57.band.displayZoom(pair[2] * k, 38.95);
+            const shows = if (k > 1) wide else fine;
             for ([_][2]*Chart{ .{ wide, fine }, .{ fine, wide } }) |charts| {
                 var frame = try tile57.retainSources(t.allocator, &charts, -76.45, 38.95, zoom, 32, 32, .day, &plain_lines);
                 defer frame.deinit();

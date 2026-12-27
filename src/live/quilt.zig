@@ -78,13 +78,14 @@ const Coverage = struct {
 /// range is known, include the chart in the wider query. A light can be
 /// visible beyond the chart boundary, but its chart must not take ground
 /// away from a chart underneath it on those tiles. The result is the charts
-/// with ground in the view. The caller adds their signs and ends the scene.
-pub fn draw(a: Allocator, members: []Member, provider: anytype, ps: anytype, tiles: scene.ViewTiles) ![]const signs.Shown {
+/// with ground in the view. The caller adds their signs and ends the scene. `step` is that
+/// of the scale of the view (band.stepOf).
+pub fn draw(a: Allocator, members: []Member, provider: anytype, ps: anytype, tiles: scene.ViewTiles, step: u8) ![]const signs.Shown {
     if (members.len == 0 or members.len > std.math.maxInt(u32)) return error.InvalidView;
     const ctx = Coverage{ .members = members };
     var names = std.StringHashMapUnmanaged(void).empty;
     const order = try a.alloc(u32, members.len);
-    try bake.livePaintOrder(a, ctx, order, tiles.z);
+    try bake.livePaintOrder(a, ctx, order, step);
     var index = try spatial.Index.init(a, members.len, .{ -180, -90, 180, 90 });
     var max_reach: ?f64 = 0;
     for (order, 0..) |id_index, i| {

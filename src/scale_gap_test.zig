@@ -1,7 +1,7 @@
 //! A wide chart, and a much finer one inside it, with no chart of a scale between them.
-//! The wide one ends some zooms before the band of the fine one begins. At each zoom
-//! one of the two must show the ground, and never the wide one past its reach where the
-//! fine one has it (tile57#147).
+//! At each zoom one of the two must show the ground. The wide one stays, larger than its
+//! own scale, until the smallest scale of the fine one (S-98 edition 3.0.0, E-1.3; tile57#147,
+//! tile57#159). At 54 degrees zoom 11 begins at 1:84,900, and each zoom halves that.
 
 const std = @import("std");
 const tile57 = @import("tile57");
@@ -46,13 +46,17 @@ fn library(a: Allocator, squares: []const Square) !*tile57.compose.ComposeSource
 
 /// The least depth of the area that a tile shows at a place, or null with no water.
 fn depthAt(a: Allocator, src: *tile57.compose.ComposeSource, z: u8, lon: f64, lat: f64) !?f64 {
+    return depthAtStep(a, src, src.stepOfLevel(z), z, lon, lat);
+}
+
+fn depthAtStep(a: Allocator, src: *tile57.compose.ComposeSource, step: u8, z: u8, lon: f64, lat: f64) !?f64 {
     const w = tile.lonLatToWorld(lon, lat);
     const n: f64 = @floatFromInt(@as(u64, 1) << @intCast(z));
     const tx: u32 = @intFromFloat(w[0] * n);
     const ty: u32 = @intFromFloat(w[1] * n);
     const x: i64 = @intFromFloat((w[0] * n - @floor(w[0] * n)) * tile.EXTENT);
     const y: i64 = @intFromFloat((w[1] * n - @floor(w[1] * n)) * tile.EXTENT);
-    const bytes = (try src.tile(a, z, tx, ty)).tile orelse return null;
+    const bytes = (try src.tileAtStep(a, step, z, tx, ty)).tile orelse return null;
     var found: ?f64 = null;
     for (try tile57.mlt.decode(a, bytes)) |layer| for (layer.features) |f| {
         if (f.geom_type != .polygon) continue;
@@ -88,12 +92,17 @@ test "a much finer chart shows from where the wide chart around it ends" {
     const Case = struct { wide: i32, fine: i32, half: f64, last: u8, top: u8 };
     for ([_]Case{
         // `last` is the last zoom of the wide chart, and `top` the last one of the fine.
+        // 1:5,000 begins at 1:8,000.
         .{ .wide = 80_000, .fine = 5_000, .half = 0.02, .last = 14, .top = 18 },
-        .{ .wide = 700_000, .fine = 22_000, .half = 0.05, .last = 10, .top = 16 },
-        .{ .wide = 3_000_000, .fine = 50_000, .half = 0.1, .last = 8, .top = 13 },
-        .{ .wide = 200_000, .fine = 5_000, .half = 0.02, .last = 12, .top = 18 },
-        // The bands meet: no zoom lies between them.
-        .{ .wide = 80_000, .fine = 22_000, .half = 0.05, .last = 12, .top = 16 },
+        .{ .wide = 45_000, .fine = 5_000, .half = 0.02, .last = 14, .top = 18 },
+        // The tiles of the wide chart end in the gap, at zoom 10 and at zoom 12. It goes on.
+        .{ .wide = 700_000, .fine = 22_000, .half = 0.05, .last = 11, .top = 16 },
+        .{ .wide = 200_000, .fine = 5_000, .half = 0.02, .last = 14, .top = 18 },
+        // The charts of Honolulu.
+        .{ .wide = 90_000, .fine = 12_000, .half = 0.05, .last = 12, .top = 16 },
+        // No gap: 1:22,000 begins at 1:45,000.
+        .{ .wide = 45_000, .fine = 22_000, .half = 0.05, .last = 11, .top = 16 },
+        .{ .wide = 20_000, .fine = 12_000, .half = 0.02, .last = 12, .top = 16 },
     }) |c| {
         var arena = std.heap.ArenaAllocator.init(testing.allocator);
         defer arena.deinit();
@@ -115,6 +124,137 @@ test "a much finer chart shows from where the wide chart around it ends" {
     }
 }
 
+// The change is at the scale of the display, and not at a zoom of the tiles. What a map draws
+// and what it answers change at the same place.
+test "a finer chart comes on the screen at its smallest scale to the percent" {
+    tile57.portray.setQuiet(true);
+    const band = tile57.band;
+    for ([_]struct { wide: i32, fine: i32, at: f64 }{
+        .{ .wide = 90_000, .fine = 12_000, .at = 22_000 },
+        .{ .wide = 45_000, .fine = 5_000, .at = 8_000 },
+        .{ .wide = 700_000, .fine = 22_000, .at = 45_000 },
+        .{ .wide = 180_000, .fine = 12_000, .at = 22_000 },
+        .{ .wide = 3_000_000, .fine = 45_000, .at = 90_000 },
+    }) |c| {
+        var arena = std.heap.ArenaAllocator.init(testing.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        errdefer std.debug.print("1:{d} around 1:{d}\n", .{ c.wide, c.fine });
+        const src = try library(a, &.{
+            .{ .cscl = c.wide, .half = 0.2, .depth = "20" },
+            .{ .cscl = c.fine, .half = 0.05, .depth = "2" },
+        });
+        defer src.deinit();
+        var pictures: [4][]u8 = undefined;
+        for ([_]f64{ 1.3, 1.01, 0.99, 0.8 }, &pictures, 0..) |k, *picture, i| {
+            errdefer std.debug.print("at {d} times the scale\n", .{k});
+            const fine = k < 1;
+            const zoom = band.displayZoom(c.at * k, LAT);
+            const step = src.viewStep(LAT, zoom);
+            const z = tile57.tile.viewLevel(zoom);
+            const box = [4]f64{ LON - 0.001, LAT - 0.001, LON + 0.001, LAT + 0.001 };
+            // A map can draw the tiles of the next level too.
+            for ([_]u8{ z, z + 1 }) |level| try testing.expectEqual(@as(?f64, if (fine) 2 else 20), try depthAtStep(a, src, step, level, LON + 0.0001, LAT + 0.0001));
+            try testing.expectEqual(if (fine) c.fine else c.wide, src.coarsestScaleAtStep(box[0], box[1], box[2], box[3], step));
+            var pick: Pick = .{};
+            defer pick.text.deinit(testing.allocator);
+            const cb: tile57.render.query.QueryCb = .{ .ctx = &pick, .feature = &Pick.feature };
+            try tile57.compose.queryPoint(src, LON + 0.0001, LAT + 0.0001, zoom, null, &cb);
+            try testing.expectEqualStrings(if (fine) "TS2GAP00" else "TS1GAP00", pick.text.items);
+            try testing.expectEqual(@as(?f64, if (fine) 50 else null), try tile57.compose.deeperContour(src, LON, LAT, zoom, null, 20, 20, 10));
+            if (src.heldIn(box, zoom, null)) |h| {
+                try testing.expect(!fine and h.cscl == c.fine);
+                try testing.expectApproxEqRel(c.at, band.displayDenom(h.zoom, h.lat), 1e-6);
+                try testing.expect(src.viewStep(h.lat, h.zoom) == h.step and h.step > step);
+            } else try testing.expect(fine);
+            const settings: tile57.render.resolve.Settings = .{ .show_overscale = false };
+            picture.* = (try tile57.compose.renderView(src, LON, LAT, zoom, 40, 40, .day, &settings, .ppm, null));
+            errdefer std.debug.print("picture {d}\n", .{i});
+        }
+        defer for (pictures) |p| tile57.freeBytes(p);
+        // 20 m and 2 m have two colors. The first two pictures have one chart, and so have
+        // the other two.
+        const color = struct {
+            fn of(p: []const u8) []const u8 {
+                return p[p.len - 40 * 40 * 3 ..][(10 * 40 + 10) * 3 ..][0..3];
+            }
+        }.of;
+        try testing.expectEqualSlices(u8, color(pictures[0]), color(pictures[1]));
+        try testing.expectEqualSlices(u8, color(pictures[2]), color(pictures[3]));
+        try testing.expect(!std.mem.eql(u8, color(pictures[1]), color(pictures[2])));
+    }
+}
+
+test "the scale of a view goes by its latitude" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const src = try library(arena.allocator(), &.{
+        .{ .cscl = 90_000, .half = 0.2, .depth = "20" },
+        .{ .cscl = 12_000, .half = 0.05, .depth = "2" },
+    });
+    defer src.deinit();
+    // Zoom 14 is 1:36,100 on the equator, and 1:18,100 at 60 degrees.
+    try testing.expect(src.viewStep(0, 14) < src.viewStep(60, 14));
+    try testing.expectEqual(src.viewStep(60, 14), src.viewStep(60, 20));
+    try testing.expectEqual(@as(u8, 0), src.viewStep(0, 3));
+}
+
+test "a harbor chart with no wider one around it shows at each smaller scale" {
+    tile57.portray.setQuiet(true);
+    for ([_]i32{ 5_000, 12_000, 22_000, 45_000 }) |cscl| {
+        var arena = std.heap.ArenaAllocator.init(testing.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        errdefer std.debug.print("1:{d}\n", .{cscl});
+        // The wide chart is beside the harbor, and not over it.
+        const src = try library(a, &.{
+            .{ .cscl = cscl, .half = 0.1, .depth = "2" },
+            .{ .cscl = 1_500_000, .half = 3, .depth = "20", .lon = LON + 4 },
+        });
+        defer src.deinit();
+        for (6..17) |z| {
+            errdefer std.debug.print("at zoom {d}\n", .{z});
+            try testing.expectEqual(@as(?f64, 2), try depthAt(a, src, @intCast(z), LON + 0.0001, LAT + 0.0001));
+        }
+    }
+}
+
+test "a wide chart that is not in the library leaves the ground to the harbor chart" {
+    tile57.portray.setQuiet(true);
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const harbor: Square = .{ .cscl = 12_000, .half = 0.5, .depth = "2" };
+    const both = try library(a, &.{ harbor, .{ .cscl = 80_000, .half = 2, .depth = "20" } });
+    defer both.deinit();
+    const alone = try library(a, &.{harbor});
+    defer alone.deinit();
+    for (4..15) |z| {
+        errdefer std.debug.print("at zoom {d}\n", .{z});
+        const want: f64 = if (z <= 12) 20 else 2;
+        try testing.expectEqual(@as(?f64, want), try depthAt(a, both, @intCast(z), LON + 0.0001, LAT + 0.0001));
+        try testing.expectEqual(@as(?f64, 2), try depthAt(a, alone, @intCast(z), LON + 0.0001, LAT + 0.0001));
+    }
+}
+
+test "a finer chart does not fill a hole of a wider one that is in its range" {
+    // The hole is only in a third chart, so the coarsest one shows there and not the
+    // finest: at zoom 10 (1:170,000) the chart of 1:180,000 is in its range.
+    tile57.portray.setQuiet(true);
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const src = try library(a, &.{
+        .{ .cscl = 12_000, .half = 0.1, .depth = "2" },
+        .{ .cscl = 90_000, .half = 0.5, .depth = "10", .lon = LON + 1 },
+        .{ .cscl = 150_000, .half = 2, .depth = "20" },
+    });
+    defer src.deinit();
+    try testing.expectEqual(@as(?f64, 20), try depthAt(a, src, 10, LON + 0.0001, LAT + 0.0001));
+    try testing.expectEqual(@as(?f64, 10), try depthAt(a, src, 10, LON + 1, LAT + 0.0001));
+    try testing.expectEqual(@as(?f64, 2), try depthAt(a, src, 13, LON + 0.0001, LAT + 0.0001));
+}
+
 test "a tap reads the tiles that the map has on the screen" {
     tile57.portray.setQuiet(true);
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
@@ -134,10 +274,10 @@ test "a tap reads the tiles that the map has on the screen" {
             @memcpy(self.cell[0..cell_len], cell[0..cell_len]);
         }
     };
-    // A map with tiles of 512 px is at 14.95 here. It draws level 15 when it takes the
-    // nearest one, and there the wide chart has ended.
+    // This is 1:5,490, and the fine chart begins at 1:8,000. A map that draws the tiles of a
+    // level has the wide chart at level 14, which begins at 1:10,600.
     const zoom = 15.95;
-    for ([_]?u8{ null, 14, 15 }, [_][]const u8{ "TS1GAP00", "TS1GAP00", "TS2GAP00" }) |level, want| {
+    for ([_]?u8{ null, 14, 15 }, [_][]const u8{ "TS2GAP00", "TS1GAP00", "TS2GAP00" }) |level, want| {
         var taps: Taps = .{};
         const cb: tile57.render.query.QueryCb = .{ .ctx = &taps, .feature = &Taps.feature };
         try tile57.compose.queryAtLevel(src, LON + 0.0001, LAT + 0.0001, zoom, level, null, &cb);
@@ -145,7 +285,7 @@ test "a tap reads the tiles that the map has on the screen" {
     }
     // The area of the fine chart goes from 2 to 50 m, and that of the wide one from 20 m.
     // With a safety contour of 10 m only the fine one is unsafe, up to its deeper end.
-    for ([_]?u8{ null, 14, 15 }, [_]?f64{ null, null, 50 }) |level, want|
+    for ([_]?u8{ null, 14, 15 }, [_]?f64{ 50, null, 50 }) |level, want|
         try testing.expectEqual(want, try tile57.compose.deeperContour(src, LON, LAT, zoom, level, 3000, 3000, 10));
     // The water goes on in both, and a level past the last one is the last one.
     for ([_]?u8{ null, 15, 255 }) |level| {
@@ -265,5 +405,75 @@ test "a pick finds the finer chart that waits, and only while it waits" {
         try tile57.compose.queryHeld(src, c.lon, LAT, c.zoom, null, null, &cb);
         errdefer std.debug.print("zoom {d} lon {d}\n", .{ c.zoom, c.lon });
         try testing.expectEqualStrings(c.want, pick.text.items);
+    }
+}
+
+// A light and a sounding with no SCAMIN have no limit, and a buoy has the one of its
+// producer: nothing of a chart shows at a smaller scale than the chart says (tile57#159).
+test "a chart hides an object by its own SCAMIN and by nothing else" {
+    tile57.portray.setQuiet(true);
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const io = std.Io.Threaded.global_single_threaded.io();
+    var b: enc.Builder = try .init(a, .{ .dsnm = "TS5OWN00.000", .isdt = "20261227", .params = .{ .cscl = 12_000 } });
+    const ring = [_]enc.Point{
+        .{ .lon = LON - 0.2, .lat = LAT - 0.2 }, .{ .lon = LON - 0.2, .lat = LAT + 0.2 },
+        .{ .lon = LON + 0.2, .lat = LAT + 0.2 }, .{ .lon = LON + 0.2, .lat = LAT - 0.2 },
+        .{ .lon = LON - 0.2, .lat = LAT - 0.2 },
+    };
+    _ = try b.area(try b.objectCode("M_COVR"), &.{&ring}, &.{.{ .code = try b.attributeCode("CATCOV"), .value = "1" }});
+    _ = try b.area(try b.objectCode("DEPARE"), &.{&ring}, &.{
+        .{ .code = try b.attributeCode("DRVAL1"), .value = "5" }, .{ .code = try b.attributeCode("DRVAL2"), .value = "10" },
+    });
+    _ = try b.point(try b.objectCode("LIGHTS"), .{ .lon = LON, .lat = LAT }, &.{.{ .code = try b.attributeCode("COLOUR"), .value = "3" }});
+    _ = try b.soundings(&.{.{ LON, LAT, 7.2 }}, &.{});
+    _ = try b.point(try b.objectCode("BOYSPP"), .{ .lon = LON, .lat = LAT }, &.{
+        .{ .code = try b.attributeCode("BOYSHP"), .value = "4" }, .{ .code = try b.attributeCode("SCAMIN"), .value = "29999" },
+    });
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try std.fs.path.join(a, &.{ ".zig-cache", "tmp", &tmp.sub_path, "TS5OWN00.000" });
+    try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = path, .data = try b.write(a, null) });
+    const pm = (try tile57.bake.chartBytes(path, null)) orelse return error.ChartLost;
+    defer tile57.freeBytes(pm);
+    const chart = try tile57.Chart.openBytes(try a.dupe(u8, pm), .pmtiles, null);
+    defer chart.deinit();
+    for ([_]f64{ 12_000, 29_000, 31_000, 60_000, 300_000 }) |denom| {
+        errdefer std.debug.print("at 1:{d}\n", .{denom});
+        const found = try chart.queryFeaturesWith(a, LON, LAT, tile57.style.scaminDisplayZoom(denom, LAT) + 1, .{});
+        const names = [_][]const u8{ "LIGHTS", "SOUNDG", "BOYSPP" };
+        for (names, [_]bool{ true, true, denom < 29_999 }) |name, want| {
+            var has = false;
+            for (found) |f| has = has or std.mem.eql(u8, f.class, name);
+            errdefer std.debug.print("{s}\n", .{name});
+            try testing.expectEqual(want, has);
+        }
+    }
+}
+
+// In a gap the wide chart is on the screen, and it can say that the water is deep where the
+// harbor chart has a shoal. The way of a vessel must not go by the screen.
+test "the way of a vessel finds the shoal of a chart that is held back" {
+    tile57.portray.setQuiet(true);
+    for ([_][2]i32{ .{ 90_000, 12_000 }, .{ 80_000, 5_000 }, .{ 12_000, 1_000 } }) |pair| {
+        errdefer std.debug.print("1:{d} over 1:{d}\n", .{ pair[0], pair[1] });
+        var arena = std.heap.ArenaAllocator.init(testing.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        const src = try library(a, &.{
+            .{ .cscl = pair[0], .half = 0.04, .depth = "20" },
+            .{ .cscl = pair[1], .half = 0.005, .depth = "2" },
+        });
+        defer src.deinit();
+        // The wide chart is on the screen at zoom 12, and the water is deep there.
+        try testing.expectEqual(@as(?f64, 20), try depthAt(a, src, 12, LON + 0.0001, LAT + 0.0001));
+        const finds = try tile57.compose.way(src, a, &.{
+            .{ .lon = LON - 0.02, .lat = LAT + 0.0001, .port_m = 20, .starboard_m = 20 },
+            .{ .lon = LON + 0.02, .lat = LAT + 0.0001, .port_m = 20, .starboard_m = 20 },
+        }, .{ .safety_contour = 5 });
+        var shoal = false;
+        for (finds) |f| shoal = shoal or f.value == 2;
+        try testing.expect(shoal);
     }
 }

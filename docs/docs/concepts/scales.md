@@ -49,12 +49,37 @@ A feature can have the S-57 attribute SCAMIN: the smallest display scale for the
 
 Below the band of its chart, a tile has the hidden features in layers of their own. The name of such a layer starts with `far-`, for example `far-soundings` ([Tile schema](../tile-schema.md#the-layers-of-hidden-objects)). A display with the scale minimum on does not read them, so they cost it no time.
 
-tile57 adds two limits that S-52 does not have ([Known limitations](../limitations.md#gaps-of-the-display-and-the-style)).
+The SCAMIN in a tile is the one of the producer. An object with no SCAMIN has no limit, also a sounding or a light.
 
 An isolated danger in safe water shows at each scale. The S-101 rules remove its SCAMIN, so the tiles have no `scamin` for it.
 
+## Which chart shows
+
+Two charts can cover the same ground. The scale of the display chooses between them:
+
+1. Each chart has a smallest scale. An S-101 chart carries this number, and an S-57 chart does not. So tile57 takes it from the table of S-101 (Data Classification and Encoding Guide 2.0.0, 3.5.1): it is the row after the scale of the chart. A scale that the table lacks counts as the next smaller number, so 1:20,000 counts as 1:12,000.
+2. From its smallest scale on, a chart shows. Where two such charts lie over each other, the finer one shows.
+3. In a gap between the scales of two charts, the wider chart stays, larger than its own scale, until the finer one begins (S-98 edition 3.0.0, E-1.3).
+4. Where no wider chart covers the ground, a chart shows at each smaller scale.
+
+In a gap the wide chart can show deep water where the finer chart has a shoal. `tile57_compose_way` always reads the finest chart, so it finds the shoal.
+
+| Scale of the chart (1:N) | Smallest scale | Scale of the chart (1:N) | Smallest scale |
+| --- | --- | --- | --- |
+| 1,000 | 2,000 | 45,000 | 90,000 |
+| 2,000 | 3,000 | 90,000 | 180,000 |
+| 3,000 | 4,000 | 180,000 | 350,000 |
+| 4,000 | 8,000 | 350,000 | 700,000 |
+| 8,000 | 12,000 | 700,000 | 1,500,000 |
+| 12,000 | 22,000 | 1,500,000 | 3,500,000 |
+| 22,000 | 45,000 | 3,500,000 | 10,000,000 |
+
+The change is at the scale of the display, at the latitude of the middle of the view. It is not at a whole zoom. An object with a SCAMIN of its own can go at the change, when the finer chart orders it.
+
+A tile alone does not know the scale of the display. So a map that draws tiles by itself asks `tile57_compose_step` for the step of its view, and takes its tiles from `tile57_compose_tile_at_step`. There are 16 steps, one for each part between two scales of the table. `tile57_compose_tile`, `tile57 serve`, and a web map have no step. There the change is at the first zoom whose tiles begin at the scale or at a larger one, for the middle latitude of the library.
+
 ## The scale of a view
 
-A view of the library takes the tiles that a web map takes at the same scale: the tiles of zoom Z − 1 from zoom Z on. The SCAMIN values of a bake count on this. Where a finer chart takes the ground from a coarser one, its own objects show from the same scale on, so no gap opens between the two charts.
+A view of the library takes the tiles that a web map takes at the same scale: the tiles of zoom Z − 1 from zoom Z on.
 
 `tile57_compose_max_zoom_at` gives the deepest zoom with data at a point. A chartplotter can use it to stop the zoom of the camera. The scale of a view at zoom Z and latitude φ is 591,845,119 × cos φ / 2^Z, for a pixel of 0.2645 mm. The limits of the objects use the same pixel, so a chartplotter that shows this number shows each object at its SCAMIN.

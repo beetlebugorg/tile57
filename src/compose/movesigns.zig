@@ -186,8 +186,9 @@ pub const Signs = struct {
     lock: pmtiles.Lock = .{},
 
     const Chart = struct {
-        /// A bit for each map of the partition whose moves are there. A map is one
-        /// zoom level at least, so 32 bits are enough, and wasm32 has no wider atomic.
+        /// A bit for each map of the partition whose moves are there. There are no more
+        /// maps than steps of the scale, or zooms, so 32 bits are enough, and wasm32 has
+        /// no wider atomic.
         ready: std.atomic.Value(u32) = .init(0),
         /// The moves for each map, in the order of the partition.
         moves: [][]const Move = &.{},
@@ -223,9 +224,9 @@ pub const Signs = struct {
         self.arena.deinit();
     }
 
-    /// The moves of chart `ci` at zoom `z`.
-    pub fn of(self: *Signs, ci: usize, z: u8) ![]const Move {
-        const map = self.part.mapForZoom(z) orelse return &.{};
+    /// The moves of chart `ci` at a tier of the partition.
+    pub fn of(self: *Signs, ci: usize, tier: u8) ![]const Move {
+        const map = self.part.mapForZoom(tier) orelse return &.{};
         const first = for (self.part.maps, 0..) |*m, i| {
             if (m == map) break i;
         } else return &.{};

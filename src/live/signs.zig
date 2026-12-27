@@ -62,7 +62,7 @@ pub fn find(a: Allocator, charts: []const Shown, view: viewsigns.View, z: u8, fa
     const loaded = try a.alloc(compose.LoadedCov, charts.len);
     for (charts, loaded) |c, *l| l.* = .{ .name = c.name, .date = c.date, .cscl = c.ref.cell.params.cscl, .coverage = c.covered, .bounds = .{ -180, -90, 180, 90 } };
     const part = try compose.partitionInOrder(a, a, loaded);
-    for (try compose.shownIn(a, &part, view, z)) |ci| {
+    for (try compose.shownIn(a, &part, view, 0)) |ci| {
         const c = &charts[ci];
         const above = try a.alloc(u32, ci);
         for (above, 0..) |*o, i| o.* = @intCast(i);
@@ -88,7 +88,7 @@ pub fn find(a: Allocator, charts: []const Shown, view: viewsigns.View, z: u8, fa
         }
         var source = sourceOf(a, c, z, far);
         try out.appendSlice(a, try source.tiles(a, new.items));
-        const ground = compose.Ground{ .part = &part, .z = z, .ci = ci };
+        const ground = compose.Ground{ .part = &part, .tier = 0, .ci = ci };
         const cut = try viewsigns.find(a, view, try viewsigns.Area.list(a, signs), moves.items, ground, &source, last, ci, &taken);
         try out.appendSlice(a, try source.tiles(a, cut));
     }

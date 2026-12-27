@@ -675,24 +675,6 @@ pub const CellOpts = struct {
     /// area compiled from the smaller scale ENC"), never a coarse cell occluded
     /// by finer coverage.
     overscale_hatch: bool = false,
-    /// The effScamin floor (spec §4, bake_enc.effScaminFloor): every emitted
-    /// feature's `scamin` is raised to at least this display denominator (the
-    /// cell's band-floor zoom), so an aggressive SCAMIN cannot blank a feature
-    /// in the window where this cell already owns the ground geometrically.
-    /// 0 = no clamp. Features without SCAMIN stay ungated.
-    eff_scamin_floor: i64 = 0,
-    /// The display denominator beyond which this cell's SCAMIN-LESS SOUNDINGS stop
-    /// showing (soundingScamin of the cell's compilation scale; 0 = no imputation).
-    /// SCAMIN is optional in S-57 and producers routinely omit it on soundings, which
-    /// leaves a sounding with no minimum display scale at all: every sounding a
-    /// harbour cell holds then draws at every zoom the cell reaches, including the
-    /// zooms where the chart is stretched far past the scale it was compiled for and
-    /// the numbers are a carpet no one can read. Scale IS the density control in
-    /// S-52 — soundings are drawn as symbols precisely so they stay legible — so a
-    /// sounding the producer left ungated inherits the one scale limit its cell can
-    /// justify: its own compilation scale. Only spot soundings (SOUNDG); a wreck,
-    /// rock or obstruction is a DANGER and is never scale-gated away.
-    sounding_scamin: i64 = 0,
     /// The compilation scale of the cell, 0 when it is unknown.
     cscl: i32 = 0,
     /// Emit the per-feature pick-report attributes (the `s57` blob + `cell` name) for
@@ -719,9 +701,6 @@ pub const CellOpts = struct {
     /// The result that the marks of this pass belong to. Null when the feature
     /// has one pass for each setting.
     danger: ?rs.Danger = null,
-    /// The SCAMIN of a light that has none, in a tile below the band of its chart.
-    /// 0 = none (see appendCellFeatures).
-    light_scamin: i64 = 0,
     /// Below the band of the chart: an object with a SCAMIN under this one shows at no
     /// scale of the tile. 0 = none.
     far_below: f64 = 0,
@@ -1376,28 +1355,6 @@ pub fn featureScamin(f: s57.Feature) ?i64 {
     return if (n > 0) n else null;
 }
 
-/// The feature's SCAMIN clamped to the cell's effScamin floor (spec §4): a
-/// feature can never be SCAMIN-hidden above its own cell's band-floor zoom —
-/// where the composite has already assigned it the ground, hiding it would
-/// open a hole nothing else may fill. No SCAMIN stays no SCAMIN.
-fn effScamin(f: s57.Feature, opts: CellOpts) ?i64 {
-    // SOUNDINGS are exempt from the band-floor clamp, and inherit a limit when the
-    // producer set none. Both for the same reason: SCAMIN is how a chart controls
-    // sounding DENSITY, and the clamp — which exists so an aggressive SCAMIN cannot
-    // blank a feature in the window where this cell already owns the ground — has
-    // nothing to protect here. A hidden sounding leaves no hole: no coarser cell is
-    // waiting to supply it, and the depth it reports is still carried by the depth
-    // areas and contours under it. Clamping it up instead OVERRIDES the producer:
-    // NOAA marks a harbour cell's soundings "not below 1:60,000" and the floor
-    // lifts that to the cell's band floor (1:273,000 for an approach cell), so
-    // every sounding the cell holds draws across its whole zoom window — the
-    // unreadable carpet at the coarse end. Honour what the producer asked for.
-    if (f.objl == OBJL_SOUNDG) return featureScamin(f) orelse
-        (if (opts.sounding_scamin > 0) opts.sounding_scamin else null);
-    const sc = featureScamin(f) orelse return if (f.objl == 75 and opts.light_scamin > 0) opts.light_scamin else null;
-    return @max(sc, opts.eff_scamin_floor);
-}
-
 /// True when `scamin` hides an object at each scale of a tile below the band of its
 /// chart (CellOpts.far_below).
 fn hidesFar(scamin: ?i64, opts: CellOpts) bool {
@@ -1519,21 +1476,6 @@ const OBJL_SOUNDG: u16 = 129;
 /// S-57 object class: NEWOBJ, whose drawing is its own (newObjectDrawing).
 const OBJL_NEWOBJ: u16 = 163;
 
-/// How far past its compilation scale a cell's soundings stay readable when the
-/// producer set no SCAMIN at all. The band windows already sit ~1.7x underzoomed
-/// at a band's floor zoom, so 2x keeps such a sounding across the zoom window its
-/// own cell owns and drops it only beyond that — where a coarser cell, with its
-/// own sparser soundings, is the intended source.
-pub const SOUNDING_UNDERZOOM: i64 = 2;
-
-/// The display denominator beyond which a cell's SCAMIN-LESS soundings stop
-/// showing: its compilation scale, allowed SOUNDING_UNDERZOOM x. 0 (unknown
-/// scale) imputes nothing — there is no scale to justify a limit with.
-pub fn soundingScamin(cscl: i32) i64 {
-    if (cscl <= 0) return 0;
-    return @as(i64, cscl) * SOUNDING_UNDERZOOM;
-}
-
 /// S-52 §10.6.1.1: does the feature carry ancillary information warranting the
 /// SY(INFORM01) "additional information available" marker? True when it has a
 /// non-blank INFORM/NINFOM (textual note) or TXTDSC/NTXTDS/PICREP (referenced
@@ -1631,7 +1573,10 @@ pub const ARCHIVE_NAME = "chartplotter";
 /// - 10: a danger of a native S-101 chart with no depth. Before it, many of them had
 ///   only their plain symbol, and not the sign of an isolated danger.
 /// - 11: a danger of under two pixels, an area or a line, stays far out in that size.
-///   Before it, a danger with no sign in its middle was in no tile there.
+///   Before it, a danger with no sign in its middle was in no tile there. And each
+///   SCAMIN is the one of the producer, with no limit for an object that has none.
+///   Before it, a bake raised it, so an object showed at a smaller scale than its chart
+///   allows.
 pub const BAKE_REVISION: u32 = 11;
 
 /// What the text of the metadata says of the bake: null for an archive of
@@ -1876,7 +1821,6 @@ fn textStyleFor(t: instructions.Text, f: s57.Feature, fmeta: rs.FeatureMeta) rs.
     else
         null;
     // The scale minimum of the producer ranks a name. fmeta has the one of
-    // effScamin, which a bake raises to the floor of the band of the chart.
     if (render.labeltier.resolve(fmeta.class, featureScamin(f), cat)) |tier| {
         size = tier.size_px;
         weight = tier.weight;
@@ -3707,7 +3651,7 @@ fn processFeatureParsed(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize,
     var opts = opts_in;
     const danger = opts.danger orelse dangerMeta(f, fi, opts);
     const unknown = if (danger) |d| d.kind == .unknown else false;
-    const own_scamin = effScamin(f, opts);
+    const own_scamin = featureScamin(f);
     const scamin = if (p.no_scale_minimum or unknown) null else own_scamin;
     if (pastFar(f, fi, scamin, opts)) return;
     // An object that stays past its SCAMIN is cut under a line that does not stay
@@ -4178,14 +4122,14 @@ pub fn safetyRunsFor(a: Allocator, cell: *const s57.Cell, fi: usize, ranks: ?*co
 /// boundary on every ring, the SWPARE51 swept-depth bracket at the area's
 /// representative point, and a "swept to <DRVAL1>" label there. DrawingPriority 6.
 fn emitSweptAreaFallback(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize, geo: ?GeoParts, z: u8, x: u32, y: u32, tb: [4]f64, box: tile.Box, opts: CellOpts, surf: rs.Surface) !void {
-    if (pastFar(f, fi, effScamin(f, opts), opts)) return;
+    if (pastFar(f, fi, featureScamin(f), opts)) return;
     const geo_parts = try featureParts(a, cell, geo, fi, f);
     if (geo_parts.len == 0) return;
 
     const fmeta = rs.FeatureMeta{
         .display_priority = 6,
-        .scamin = effScamin(f, opts),
-        .far = hidesFar(effScamin(f, opts), opts),
+        .scamin = featureScamin(f),
+        .far = hidesFar(featureScamin(f), opts),
         .class = pickClass(cell, f, fi),
         .feature = @intCast(fi),
         .s57_json = pickJson(a, cell, f, fi, opts.pick_attrs),
@@ -4237,7 +4181,7 @@ fn emitSweptAreaFallback(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize
 /// M_NSYS to nothing (the S-101 adapter excludes it so this rule owns it), so without this
 /// the boundary draws nothing. DrawingPriority 12.
 fn emitNavSystemFallback(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize, geo: ?GeoParts, z: u8, x: u32, y: u32, tb: [4]f64, box: tile.Box, opts: CellOpts, surf: rs.Surface) !void {
-    if (pastFar(f, fi, effScamin(f, opts), opts)) return;
+    if (pastFar(f, fi, featureScamin(f), opts)) return;
     if (opts.suppress_lines) return;
     // S-52 §8.6.2 boundary masking, mirrored from the portrayal stroke path: the
     // producer flags the M_NSYS edges that coincide with the cell limit (MASK/USAG),
@@ -4251,8 +4195,8 @@ fn emitNavSystemFallback(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize
 
     const fmeta = rs.FeatureMeta{
         .display_priority = 12,
-        .scamin = effScamin(f, opts),
-        .far = hidesFar(effScamin(f, opts), opts),
+        .scamin = featureScamin(f),
+        .far = hidesFar(featureScamin(f), opts),
         .class = pickClass(cell, f, fi),
         .feature = @intCast(fi),
         .s57_json = pickJson(a, cell, f, fi, opts.pick_attrs),
@@ -4336,7 +4280,7 @@ fn emitMaskedBoundary(a: Allocator, cell: s57.Cell, f: s57.Feature, base: rs.Fea
 /// shared shape of several native S-52 fallbacks (NEWOBJ box; an area-encoded
 /// RecommendedTrack whose Curve-only S-101 rule errors). DrawingPriority 6.
 fn emitDashedBoundary(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize, geo: ?GeoParts, color: []const u8, width: f64, z: u8, x: u32, y: u32, tb: [4]f64, box: tile.Box, opts: CellOpts, surf: rs.Surface) !void {
-    if (pastFar(f, fi, effScamin(f, opts), opts)) return;
+    if (pastFar(f, fi, featureScamin(f), opts)) return;
     if (f.prim != 2 and f.prim != 3) return;
     if (opts.suppress_lines) return; // coarse band over finer M_COVR (centre): drop the stroke
     // Same S-52 §8.6.2 boundary masking as the portrayal stroke path (see
@@ -4349,8 +4293,8 @@ fn emitDashedBoundary(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize, g
 
     const fmeta = rs.FeatureMeta{
         .display_priority = 6,
-        .scamin = effScamin(f, opts),
-        .far = hidesFar(effScamin(f, opts), opts),
+        .scamin = featureScamin(f),
+        .far = hidesFar(featureScamin(f), opts),
         .class = pickClass(cell, f, fi),
         .feature = @intCast(fi),
         .s57_json = pickJson(a, cell, f, fi, opts.pick_attrs),
@@ -4522,14 +4466,6 @@ pub const CellRef = struct {
     /// a strictly-finer-CSCL cell rides this tile (scale boundary) AND this cell
     /// wins the pure quilt somewhere (it is the displayed smaller-scale data).
     overscale_hatch: bool = false,
-    /// The effScamin floor for this cell (see CellOpts.eff_scamin_floor).
-    eff_scamin_floor: i64 = 0,
-    /// The imputed SCAMIN for this cell's ungated soundings (see
-    /// CellOpts.sounding_scamin). 0 = derive it from the cell's own parsed scale:
-    /// the baker keeps the compilation scale on its own backend (the cell it hands
-    /// us has no DSPM params), so it passes the value in; the live paths, which
-    /// parse the cell whole, let the fallback read it off the cell.
-    sounding_scamin: i64 = 0,
     /// The compilation scale of this cell, for the same reason. 0 = the scale of
     /// the parsed cell.
     cscl: i32 = 0,
@@ -4606,8 +4542,6 @@ pub fn encodeTileWith(lines: ?*std.heap.ArenaAllocator, scratch: Allocator, out:
             .signs_only = cr.signs_only,
             .oscl = cr.oscl,
             .overscale_hatch = cr.overscale_hatch,
-            .eff_scamin_floor = cr.eff_scamin_floor,
-            .sounding_scamin = if (cr.sounding_scamin != 0) cr.sounding_scamin else soundingScamin(cr.cell.params.cscl),
             .cscl = if (cr.cscl != 0) cr.cscl else cr.cell.params.cscl,
             .pick_attrs = pick_attrs,
             .feature_links = cr.feature_links,
@@ -4684,8 +4618,6 @@ pub fn appendColumn(surf: rs.Surface, scratch: Allocator, cr: CellRef, z: u8, tx
         .suppress_points = cr.suppress_points,
         .oscl = cr.oscl,
         .overscale_hatch = cr.overscale_hatch,
-        .eff_scamin_floor = cr.eff_scamin_floor,
-        .sounding_scamin = if (cr.sounding_scamin != 0) cr.sounding_scamin else soundingScamin(cr.cell.params.cscl),
         .cscl = if (cr.cscl != 0) cr.cscl else cr.cell.params.cscl,
         .pick_attrs = pick_attrs,
         .feature_links = cr.feature_links,
@@ -4870,7 +4802,7 @@ pub fn newObjectDrawing(a: Allocator, f: s57.Feature) !?instructions.Portrayal {
 fn fallbackMeta(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize, prio: i64, opts: CellOpts) rs.FeatureMeta {
     return .{
         .display_priority = prio,
-        .scamin = effScamin(f, opts),
+        .scamin = featureScamin(f),
         .class = pickClass(cell, f, fi),
         .feature = @intCast(fi),
         .s57_json = pickJson(a, cell, f, fi, opts.pick_attrs),
@@ -4887,7 +4819,7 @@ fn fallbackMeta(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize, prio: i
 /// The §10.6.1.1 INFORM01 "info available" marker uses it.
 /// No-op when the anchor doesn't resolve or falls outside the raw tile bounds.
 fn emitCentredSymbol(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize, geo: ?GeoParts, symbol: []const u8, prio: i64, cat: i64, z: u8, x: u32, y: u32, tb: [4]f64, opts: CellOpts, surf: rs.Surface) !void {
-    if (pastFar(f, fi, effScamin(f, opts), opts)) return;
+    if (pastFar(f, fi, featureScamin(f), opts)) return;
     const rp: ?s57.LonLat = if (f.prim == 1)
         cell.pointGeometry(f)
     else rpblk: {
@@ -4901,8 +4833,8 @@ fn emitCentredSymbol(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize, ge
         .display_priority = prio,
         .display_category = cat,
         .danger = dangerMeta(f, fi, opts),
-        .scamin = effScamin(f, opts),
-        .far = hidesFar(effScamin(f, opts), opts),
+        .scamin = featureScamin(f),
+        .far = hidesFar(featureScamin(f), opts),
         .class = pickClass(cell, f, fi),
         .feature = @intCast(fi),
         .s57_json = pickJson(a, cell, f, fi, opts.pick_attrs),
@@ -4957,7 +4889,7 @@ fn emitAreaSigns(a: Allocator, last: bool, fi: usize, geo_parts: [][]s57.LonLat,
 /// spans (the marker rides one tile only), so the note answers across its own
 /// ground. Only the bake encoder and the query surface take the call.
 fn emitPickArea(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize, geo: ?GeoParts, geo_world: ?GeoWorld, z: u8, x: u32, y: u32, box: tile.Box, opts: CellOpts, surf: rs.Surface) !void {
-    if (pastFar(f, fi, effScamin(f, opts), opts)) return;
+    if (pastFar(f, fi, featureScamin(f), opts)) return;
     const parts = featureParts(a, cell, geo, fi, f) catch return;
     var rings = std.ArrayList([]const mvt.Point).empty;
     for (parts, 0..) |gp, pi| {
@@ -4980,8 +4912,8 @@ fn emitPickArea(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize, geo: ?G
         .display_priority = 8,
         .display_category = 2,
         .danger = dangerMeta(f, fi, opts),
-        .scamin = effScamin(f, opts),
-        .far = hidesFar(effScamin(f, opts), opts),
+        .scamin = featureScamin(f),
+        .far = hidesFar(featureScamin(f), opts),
         .class = pickClass(cell, f, fi),
         .feature = @intCast(fi),
         .s57_json = pickJson(a, cell, f, fi, opts.pick_attrs),
@@ -5065,15 +4997,6 @@ fn appendCellFeatures(
         @import("style").scaminGateK(@max(@abs(tb[1]), @abs(tb[3]))) / @as(f64, @floatFromInt(@as(u64, 1) << @intCast(z))) / 2.0
     else
         0;
-    // Below the band the lights with no SCAMIN of their own have one: the scale of the
-    // first zoom of the band. Producers leave SCAMIN off most lights of a harbor chart,
-    // and the choice of the chart is the limit. A light is a flare, a text, and legs and
-    // arcs of a fixed size on the display, so far out it covers the coast. The latitude
-    // is the highest one of the tile, so that no light shows before that zoom.
-    const light_scamin: i64 = if (z < subband_floor) blk: {
-        const k = @import("style").scaminGateK(@max(@abs(tb[1]), @abs(tb[3])));
-        break :blk @intFromFloat(@floor(k / @as(f64, @floatFromInt(@as(u64, 1) << @intCast(subband_floor)))));
-    } else 0;
     const far_out = farOut(cell.span, cell.span_lat, z, z < subband_floor);
     if (cell.cancelled and opts.only_fi == null) try emitCancelledStripes(a, surf);
     // The box of a feature must touch this one, or that of the lights.
@@ -5098,7 +5021,6 @@ fn appendCellFeatures(
         const ready = if (parsed) |list| list[fi] else null;
         var fopts = opts;
         fopts.detail = detail;
-        fopts.light_scamin = light_scamin;
         fopts.far_below = far_below;
         fopts.leaves_far = !cell.native;
         // Far below its scale a chart of S-57 has only what must show at each scale.
@@ -5147,7 +5069,7 @@ fn appendCellFeatures(
         }
         if (f.objl == OBJL_M_CSCL and f.prim == 3)
             try emitScaleBoundary(a, cell.*, f, fi, geo, z, x, y, tb, box, fopts, surf);
-        if (f.objl == 129 and !pastFar(f, fi, effScamin(f, fopts), fopts)) {
+        if (f.objl == 129 and !pastFar(f, fi, featureScamin(f), fopts)) {
             const smeta = rs.FeatureMeta{
                 .display_priority = 18,
                 .display_plane = 1,
@@ -5161,8 +5083,8 @@ fn appendCellFeatures(
                 .lnam = lnamProp(a, f, fopts.feature_links),
                 .lnam_refs = lnamRefsProp(a, f, fopts.feature_links),
                 .cell_name = if (fopts.pick_attrs) cell.name else "",
-                .scamin = effScamin(f, fopts),
-                .far = hidesFar(effScamin(f, fopts), fopts),
+                .scamin = featureScamin(f),
+                .far = hidesFar(featureScamin(f), fopts),
                 .band = fopts.band,
             };
             try emitSoundings(a, cell.*, f, smeta, z, x, y, tb, surf);

@@ -352,14 +352,10 @@ pub fn bakePartitionDebug(io: std.Io, gpa: std.mem.Allocator, root_path: []const
     defer arena.deinit();
     const a = arena.allocator();
 
-    // Single load + adapt paths. Reach-cap each cell exactly as the compositor does
-    // (band terms only — a native per-cell bake never exceeds its band window), so the
-    // debug quilt shows the partition the compositor actually composes with, not a
-    // hypothetical full pool.
+    // Single load + adapt paths, as the compositor has them.
     const loaded = loadCells(io, a, root_path);
     if (loaded.len == 0) return error.NoGeometry;
     const cells = try compose.toPlaneCells(a, loaded);
-    for (cells) |*c| c.reach = compose.bandReach(c.cscl);
 
     // Union bbox (E7) for the header, so a viewer opens on the data not the world.
     var ubox = [4]i32{ std.math.maxInt(i32), std.math.maxInt(i32), std.math.minInt(i32), std.math.minInt(i32) };
@@ -380,7 +376,14 @@ pub fn bakePartitionDebug(io: std.Io, gpa: std.mem.Allocator, root_path: []const
     if (band >= 0) {
         // One band's own map: build its tier once, emit across every zoom.
         const bandv: engine.bake_enc.Band = @fromBackingInt(@intCast(@as(u8, @intCast(@min(band, @as(i8, 5))))));
-        const tier = engine.bake_enc.bandZooms(bandv).min;
+        const tier = compose.band.firstStep(switch (bandv) {
+            .berthing => 8_000,
+            .harbor => 32_000,
+            .approach => 130_000,
+            .coastal => 500_000,
+            .general => 2_300_000,
+            .overview => 10_000_000,
+        });
         const faces = try geometry.plane.ownedAtTierIndexed(gpa, cells, tier);
         defer geometry.plane.freeOwned(gpa, faces);
         var z: u8 = minzoom;
@@ -391,13 +394,15 @@ pub fn bakePartitionDebug(io: std.Io, gpa: std.mem.Allocator, root_path: []const
     } else {
         // Merged: the band governing each zoom. Build that tier lazily, one resident at
         // a time (coarse→fine as z rises), so the finest tier is only built if reached.
+        // A zoom has the scale of the middle of the charts, as in ComposeSource.stepOfLevel.
+        const mid_lat = @as(f64, @floatFromInt(@as(i64, ubox[1]) + ubox[3])) / 2e7;
         const tiers = try geometry.partition.tiersOf(a, cells);
         var cur_tier: i16 = -1;
         var cur_faces: []geometry.plane.OwnedCell = &.{};
         defer if (cur_tier >= 0) geometry.plane.freeOwned(gpa, cur_faces);
         var z: u8 = minzoom;
         while (z <= maxzoom) : (z += 1) {
-            const t = governingTier(tiers, z);
+            const t = governingTier(tiers, compose.band.stepOf(compose.band.displayDenom(@as(f64, @floatFromInt(z)) + 1, mid_lat)));
             if (cur_tier != @as(i16, t)) {
                 if (cur_tier >= 0) geometry.plane.freeOwned(gpa, cur_faces);
                 cur_faces = try geometry.plane.ownedAtTierIndexed(gpa, cells, t);
@@ -432,7 +437,7 @@ fn deg7(d: f64) i32 {
     return @intFromFloat(@round(d * 1e7));
 }
 
-// The tier governing zoom `z`: the largest one ≤ z, or the coarsest if z is below every
+// The tier governing `z`: the largest one ≤ z, or the coarsest if z is below every
 // tier (so zooming out never falls off the bottom).
 fn governingTier(tiers_desc: []const u8, z: u8) u8 {
     for (tiers_desc) |t| if (t <= z) return t;

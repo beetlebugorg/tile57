@@ -1,6 +1,5 @@
 //! The per-band ownership partition — a stack of planar maps, one per tier (`tiersOf`:
-//! the band floors, and the zooms where a wide chart ends before a finer band begins),
-//! each assigning every point to the cell that renders it there. Built from a set of
+//! where a cell begins, and where the reach of a wide one ends), each assigning every point to the cell that renders it there. Built from a set of
 //! `plane.Cell` via `plane.ownedAtTierIndexed`: a finer cell's face is its coverage
 //! minus the finer coverage, and two abutting same-band cells split at their shared
 //! border by the DSID tie-break (so the internal border dissolves). This is the
@@ -28,8 +27,8 @@ pub fn ordersBeforeKeys(da: []const u8, na: []const u8, db: []const u8, nb: []co
 }
 
 pub const BandMap = struct {
-    /// The lowest zoom of this map: a band floor, or the zoom after the reach of a
-    /// wide chart.
+    /// The first tier of this map: where a cell begins, or the one after the reach of
+    /// a wide cell.
     tier: u8,
     /// One face per cell owning ground at this band; `face.index` indexes
     /// `Partition.cells`. `gpa`-owned.
@@ -184,6 +183,10 @@ pub const Partition = struct {
         return coarsest;
     }
 
+    fn apart(a: [4]f64, b: [4]f64) bool {
+        return a[0] > b[2] or a[2] < b[0] or a[1] > b[3] or a[3] < b[1];
+    }
+
     /// A cell that waits: it has the ground at (x, y) from the tier `zoom` on, and until
     /// then a wider cell shows it.
     pub const Held = struct { x: i64, y: i64, zoom: u8, cell: usize };
@@ -200,21 +203,39 @@ pub const Partition = struct {
         if (!(north >= south) or wide > 360) return null;
         const governing = self.mapForZoom(z) orelse return null;
 
-        const Place = struct { x: i64, y: i64, lon: f64, lat: f64, cscl: i32 };
+        const Place = struct { x: i64, y: i64, lon: f64, lat: f64, cscl: i32 = 0 };
         var places: [n * n]Place = undefined;
-        var count: usize = 0;
+        // The box of all places. Past the 180th meridian it is the whole way around.
+        var box = [4]f64{ 180, 90, -180, -90 };
         for (0..n) |i| for (0..n) |j| {
             const lon = west + wide * (@as(f64, @floatFromInt(i)) + 0.5) / n;
             const lat = south + (north - south) * (@as(f64, @floatFromInt(j)) + 0.5) / n;
             const at = lon - 360 * @floor((lon + 180) / 360);
-            const x: i64 = @intFromFloat(at * 1e7);
-            const y: i64 = @intFromFloat(lat * 1e7);
-            const ci = self.shownAt(z, x, y) orelse continue;
-            const cscl = self.cells[ci].cscl;
-            if (denom * @cos(std.math.degreesToRadians(lat)) >= @as(f64, @floatFromInt(cscl))) continue;
-            places[count] = .{ .x = x, .y = y, .lon = at, .lat = lat, .cscl = cscl };
-            count += 1;
+            places[i * n + j] = .{ .x = @intFromFloat(at * 1e7), .y = @intFromFloat(lat * 1e7), .lon = at, .lat = lat };
+            box = .{ @min(box[0], at), @min(box[1], lat), @max(box[2], at), @max(box[3], lat) };
         };
+        // Which cell each place shows (as in shownAt). A library has thousands of cells, and
+        // few of them touch the view.
+        var open: usize = n * n;
+        for (self.maps) |*m| {
+            if (m.tier > governing.tier) continue;
+            for (m.faces, m.bbox) |f, bb| {
+                if (apart(box, bb)) continue;
+                for (&places) |*p| {
+                    if (p.cscl != 0 or p.lon < bb[0] or p.lon > bb[2] or p.lat < bb[1] or p.lat > bb[3]) continue;
+                    if (!boolean.pointInEvenOdd(f.owned, p.x, p.y)) continue;
+                    p.cscl = @max(1, self.cells[f.index].cscl);
+                    open -= 1;
+                }
+            }
+            if (open == 0) break;
+        }
+        var count: usize = 0;
+        for (places) |p| {
+            if (denom * @cos(std.math.degreesToRadians(p.lat)) >= @as(f64, @floatFromInt(p.cscl))) continue;
+            places[count] = p;
+            count += 1;
+        }
         // The nearest one to the middle comes first.
         const middle = [2]f64{ west + wide / 2, (south + north) / 2 };
         std.mem.sort(Place, places[0..count], middle, struct {
@@ -237,6 +258,7 @@ pub const Partition = struct {
             var best: ?Held = null;
             var left = count;
             for (m.faces, m.bbox) |f, bb| {
+                if (apart(box, bb)) continue;
                 const cscl = self.cells[f.index].cscl;
                 for (places[0..left], 0..) |p, k| {
                     if (cscl >= p.cscl or p.lon < bb[0] or p.lon > bb[2] or p.lat < bb[1] or p.lat > bb[3]) continue;
@@ -264,16 +286,18 @@ pub const Partition = struct {
     }
 };
 
-/// The tiers of `cells`, DESCENDING: each distinct band floor, and each zoom after the
-/// reach of a cell while a finer band still has to begin. There the wide chart can draw
-/// no tile, and without a tier of its own that zoom would leave it the ground that a
-/// finer chart covers (tile57#147). `gpa`-owned.
+/// The tiers of `cells`, DESCENDING: each one at which a cell begins, tier 0 (before the
+/// first cell begins the coarsest one has the ground), and each one after the reach of a
+/// cell while a finer one still has to begin. After its reach a cell can draw no tile, and
+/// without a tier there it would keep the ground that a finer chart covers (tile57#147).
+/// `last` needs no tier, as it changes no answer. `gpa`-owned.
 pub fn tiersOf(gpa: std.mem.Allocator, cells: []const plane.Cell) ![]u8 {
     var is_tier: [256]bool = @splat(false);
     var finest: u8 = 0;
     for (cells) |c| {
         is_tier[c.band_floor] = true;
         finest = @max(finest, c.band_floor);
+        is_tier[0] = true;
     }
     for (cells) |c| if (c.reach < finest) {
         is_tier[c.reach + 1] = true;
@@ -372,7 +396,8 @@ pub const MAGIC = [4]u8{ 'T', '5', '7', 'P' };
 // change to the owned-face computation.
 // 4: per-face input digests + (name,date) identity — incremental adoption
 // 5: the checksum at the end
-pub const FORMAT_VERSION: u32 = 5;
+// 6: a map from zoom 0 on
+pub const FORMAT_VERSION: u32 = 6;
 
 pub const LoadError = error{
     BadMagic,
@@ -427,6 +452,7 @@ pub fn contentDigest(cell: plane.Cell, id: CellId) u64 {
     h.update(std.mem.asBytes(&cell.cscl));
     h.update(std.mem.asBytes(&cell.band_floor));
     h.update(std.mem.asBytes(&cell.reach));
+    h.update(std.mem.asBytes(&cell.last));
     h.update(id.name);
     h.update(&[_]u8{0});
     h.update(id.date);
@@ -703,10 +729,8 @@ test "partition band-stack: tiers descending, mapForZoom + ownerAt resolve per b
     var part = try build(testing.allocator, &cells);
     defer part.deinit();
 
-    // Two tiers, finest (highest floor) first.
-    try testing.expectEqual(@as(usize, 2), part.tiers.len);
-    try testing.expectEqual(@as(u8, 13), part.tiers[0]);
-    try testing.expectEqual(@as(u8, 9), part.tiers[1]);
+    // The finest (highest floor) first.
+    try testing.expectEqualSlices(u8, &.{ 13, 9, 0 }, part.tiers);
 
     // z14 → harbor band: harbor owns its box, coarse owns the surrounding ground.
     try testing.expectEqual(@as(?usize, 1), part.ownerAt(14, 50, 50));
@@ -738,7 +762,7 @@ test "a wide chart that ends before a finer band begins gives the ground away th
     const approach = plane.Cell{ .cscl = 80_000, .band_floor = 11, .order = 1, .reach = 14, .cov1 = &wide };
     var part = try build(testing.allocator, &.{ berth, approach });
     defer part.deinit();
-    try testing.expectEqualSlices(u8, &.{ 16, 15, 11 }, part.tiers);
+    try testing.expectEqualSlices(u8, &.{ 16, 15, 11, 0 }, part.tiers);
     for ([_]u8{ 11, 14, 15, 16, 18 }, [_]usize{ 1, 1, 0, 0, 0 }) |z, owner| {
         try testing.expectEqual(@as(?usize, owner), part.shownAt(z, 50, 50));
         // The wide chart keeps the ground that no other chart covers.
@@ -748,7 +772,7 @@ test "a wide chart that ends before a finer band begins gives the ground away th
     const harbor = plane.Cell{ .cscl = 20_000, .band_floor = 13, .order = 0, .reach = 16, .cov1 = &fine };
     const tiers = try tiersOf(testing.allocator, &.{ harbor, approach });
     defer testing.allocator.free(tiers);
-    try testing.expectEqualSlices(u8, &.{ 13, 11 }, tiers);
+    try testing.expectEqualSlices(u8, &.{ 13, 11, 0 }, tiers);
 }
 
 test "fill-up: finer cells own coarse-tier ground only where nothing coarser covers" {
@@ -1304,4 +1328,48 @@ test "heldIn: the same as shownAt for each place and zoom, with random charts an
         }
     }
     try testing.expect(found > 100);
+}
+
+// `last` leaves a wide cell out of the fine maps. It may change no answer: neither who
+// shows a place, nor the ground that a fill takes from the coarser maps, nor what waits.
+test "a cell that a fine map leaves out keeps its ground" {
+    var prng = std.Random.DefaultPrng.init(0x1a57);
+    const r = prng.random();
+    var left_out: usize = 0;
+    for (0..60) |round| {
+        errdefer std.debug.print("round {d}\n", .{round});
+        var arena = std.heap.ArenaAllocator.init(testing.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        const with = try a.alloc(plane.Cell, 14);
+        for (with, 0..) |*c, i| {
+            const k = r.uintLessThan(u5, 6);
+            // The coordinates are odd, and the places below are even.
+            const x = 2 * r.intRangeAtMost(i64, -40, 40) + 1;
+            const y = 2 * r.intRangeAtMost(i64, -40, 40) + 1;
+            const size = 2 * r.intRangeAtMost(i64, 1, @as(i64, 6) + 8 * @as(i64, k));
+            const cov = try a.alloc(plane.Poly, 1);
+            cov[0] = try boxPoly(a, x, y, x + size, y + size);
+            c.* = .{ .cscl = @as(i32, 1000) << k, .band_floor = 10 - 2 * @as(u8, k), .last = 11 - 2 * @as(u8, k) + r.uintLessThan(u8, 3), .order = i, .cov1 = cov };
+        }
+        const without = try a.dupe(plane.Cell, with);
+        for (without) |*c| c.last = 255;
+        var short = try build(testing.allocator, with);
+        defer short.deinit();
+        var full = try build(testing.allocator, without);
+        defer full.deinit();
+        for (full.maps, short.maps) |m, s| left_out += m.faces.len - s.faces.len;
+        for (0..13) |tier| for (0..200) |_| {
+            const x = 2 * r.intRangeAtMost(i64, -50, 80);
+            const y = 2 * r.intRangeAtMost(i64, -50, 80);
+            errdefer std.debug.print("tier {d} at {d} {d}\n", .{ tier, x, y });
+            const t: u8 = @intCast(tier);
+            try testing.expectEqual(full.shownAt(t, x, y), short.shownAt(t, x, y));
+            const lon = @as(f64, @floatFromInt(x)) / 1e7;
+            const lat = @as(f64, @floatFromInt(y)) / 1e7;
+            const waits = [2]?Partition.Held{ full.heldIn(lon, lat, lon, lat, t, 1), short.heldIn(lon, lat, lon, lat, t, 1) };
+            try testing.expectEqual(waits[0], waits[1]);
+        };
+    }
+    try testing.expect(left_out > 1000);
 }

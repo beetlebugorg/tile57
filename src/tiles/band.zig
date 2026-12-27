@@ -3,6 +3,8 @@
 //! (which bakes each cell over its band's zooms) and the compositor (which reads
 //! the band to decide overscale fill-up), so neither owns the mapping.
 
+const std = @import("std");
+
 /// Native [minzoom, maxzoom] Web-Mercator span for a navigational-purpose band.
 pub const ZoomRange = struct { min: u8, max: u8 };
 
@@ -55,6 +57,71 @@ pub fn bandZooms(band: Band) ZoomRange {
     };
 }
 
+/// The scales that a chart of S-101 can have as its smallest display scale, 1:N
+/// (S-101 DCEG 2.0.0, clause 3.5.1).
+const table_scales = [_]i64{
+    1_000,  2_000,   3_000,   4_000,   8_000,     12_000,    22_000,     45_000,
+    90_000, 180_000, 350_000, 700_000, 1_500_000, 3_500_000, 10_000_000,
+};
+
+/// The smallest scale at which a chart of 1:`cscl` shows where a wider chart has the
+/// ground too, or null when it shows at each scale.
+///
+/// A chart of S-101 has this number, and one of S-57 has none. So it comes from the
+/// table that the producer is told to use (S-65 Annex B, clause 2.2.6): the scale of
+/// the chart goes to the next smaller number of the table, and the row after it is the
+/// smallest scale.
+pub fn smallestScale(cscl: i32) ?i64 {
+    const n: i64 = if (cscl <= 0) 50_000 else cscl;
+    for (table_scales[1..]) |s| if (s > n) return s;
+    return null;
+}
+
+/// 1:N of a display at zoom 0 on the equator, for a pixel of 0.2645 mm on a tile of 256
+/// pixels (style.scaminGateK is that of a tile of 512).
+const equator_denom = 2 * 78271.516964020485 / 0.0002645;
+
+/// 1:N of a view at `zoom`, whose px is 1/256 of a tile of that zoom, at a latitude in
+/// degrees.
+pub fn displayDenom(zoom: f64, lat: f64) f64 {
+    return equator_denom * @max(@cos(std.math.degreesToRadians(@min(@abs(lat), 85))), 0.01) / @exp2(zoom);
+}
+
+/// The zoom of a view at 1:`denom`.
+pub fn displayZoom(denom: f64, lat: f64) f64 {
+    return @log2(displayDenom(0, lat) / denom);
+}
+
+/// The step after the largest scale of the table. Each chart has begun there.
+pub const LAST_STEP: u8 = table_scales.len;
+
+/// The step of a display at 1:`denom`: how many scales of the table are not larger than it.
+/// The charts that show change only from one step to another, so it is the key of the
+/// ownership of the ground (geometry.partition).
+pub fn stepOf(denom: f64) u8 {
+    // The margin is for the round trip of a scale through its zoom.
+    const d = denom * (1 - 1e-9);
+    var n: u8 = 0;
+    for (table_scales) |s| n += @intFromBool(@as(f64, @floatFromInt(s)) >= d);
+    return n;
+}
+
+/// The first step that has a chart of 1:`cscl` where a wider one has the ground too.
+pub fn firstStep(cscl: i32) u8 {
+    return stepOf(@floatFromInt(smallestScale(cscl) orelse return 0));
+}
+
+/// The last step whose map of the ground holds a chart of 1:`cscl` (geometry.plane.Cell.last).
+/// At four times its scale a chart has no tiles of its own any more.
+pub fn lastStep(cscl: i32) u8 {
+    return stepOf(@as(f64, @floatFromInt(if (cscl <= 0) 50_000 else cscl)) / 4);
+}
+
+/// The scale at which a step begins, 1:N. Null for step 0, which has no smallest scale.
+pub fn scaleOfStep(step: u8) ?i64 {
+    return if (step == 0 or step > LAST_STEP) null else table_scales[LAST_STEP - step];
+}
+
 /// IHO S-52 PresLib e4.0.0 Part I §10.1.10.2: '"grossly enlarged" and "grossly
 /// overscale" must be taken to mean that the display scale is enlarged/overscale
 /// by X2 or more with respect to the compilation scale.' (Confirmed by S-52 Ed
@@ -99,7 +166,6 @@ pub fn isFinerScale(other: i32, cscl: i32) bool {
 }
 
 test "bandOf maps compilation scale to band" {
-    const std = @import("std");
     try std.testing.expectEqual(Band.harbor, bandOf(20_000));
     try std.testing.expectEqual(Band.approach, bandOf(50_000));
     try std.testing.expectEqual(Band.overview, bandOf(3_000_000));
@@ -107,7 +173,6 @@ test "bandOf maps compilation scale to band" {
 }
 
 test "isFinerScale leaves out an unknown scale and a small difference in one band" {
-    const std = @import("std");
     try std.testing.expect(isFinerScale(12_000, 45_000));
     try std.testing.expect(isFinerScale(40_000, 80_000)); // one band, 2 times
     try std.testing.expect(!isFinerScale(40_000, 45_000)); // one band, near
@@ -118,15 +183,45 @@ test "isFinerScale leaves out an unknown scale and a small difference in one ban
 }
 
 test "bandZooms is finest-to-coarsest with one-zoom overlap" {
-    const std = @import("std");
     try std.testing.expectEqual(ZoomRange{ .min = 11, .max = 13 }, bandZooms(.approach));
     try std.testing.expectEqual(ZoomRange{ .min = 9, .max = 11 }, bandZooms(.coastal));
 }
 
 /// The deepest zoom that the tiles of a chart serve: the last one of its band, or the
 /// fill-up past it. FILLUP_CEIL can lie below the last zoom of the finest bands, so that
-/// zoom counts too. `plane.Cell.reach` uses it.
+/// zoom counts too.
 pub fn reach(cscl: i32) u8 {
     const last = bandZooms(bandOf(cscl)).max;
     return @max(last, @min(last + FILLUP_DZ, FILLUP_CEIL));
+}
+
+test "the smallest scale of a chart is the row of the table after its own" {
+    const eq = std.testing.expectEqual;
+    try eq(@as(?i64, 22_000), smallestScale(12_000));
+    try eq(@as(?i64, 45_000), smallestScale(22_000));
+    // A scale that the table lacks counts as the next smaller number.
+    try eq(@as(?i64, 22_000), smallestScale(20_000));
+    try eq(@as(?i64, 45_000), smallestScale(40_000));
+    try eq(@as(?i64, 350_000), smallestScale(250_000));
+    try eq(@as(?i64, 2_000), smallestScale(500));
+    try eq(@as(?i64, null), smallestScale(10_000_000));
+    try eq(@as(?i64, 90_000), smallestScale(0)); // unknown: 1:50,000
+}
+
+test "a chart begins at its smallest scale, and not at a zoom near it" {
+    const eq = std.testing.expectEqual;
+    for ([_]i32{ 500, 1_000, 5_000, 12_000, 22_000, 45_000, 90_000, 1_200_000, 3_500_000 }) |cscl| {
+        const d: f64 = @floatFromInt(smallestScale(cscl).?);
+        try std.testing.expect(stepOf(d) >= firstStep(cscl));
+        try std.testing.expect(stepOf(d * 1.001) < firstStep(cscl));
+        // The scale is the same after the way through the zoom of a view.
+        for ([_]f64{ 0, 38.9, 60 }) |lat| {
+            try eq(firstStep(cscl), stepOf(displayDenom(displayZoom(d, lat), lat)));
+        }
+        try eq(smallestScale(cscl), scaleOfStep(firstStep(cscl)));
+    }
+    try eq(@as(u8, 0), firstStep(10_000_000));
+    try eq(@as(u8, 0), stepOf(20_000_000));
+    try eq(LAST_STEP, stepOf(900));
+    try eq(@as(?i64, null), scaleOfStep(0));
 }

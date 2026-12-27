@@ -300,10 +300,11 @@ fn answer(a: std.mem.Allocator, i: usize, c: *Chart, all: *Compose) !void {
         8 => _ = try c.queryFeatures(a, lon, lat, 14),
         9 => try c.waterAround(lon, lat, 14, 100, 0, &free),
         10 => tile57.freeBytes(try c.renderAscii(lon, lat, 14, 40, 20, .day, &s, false)),
-        11 => tile57.freeBytes(try tile57.compose.renderView(all, lon, lat, 14, 300, 200, .day, &s, .ppm, null)),
-        12 => (try tile57.compose.renderGpuScene(all, lon, lat, 14, 300, 200, .day, &s, 1)).deinit(),
-        13 => try tile57.compose.renderSurfaceView(all, lon, lat, 14, 0, 300, 200, .day, &s, &cb),
-        14 => try tile57.compose.renderLabels(all, lon, lat, 14, 0, 300, 200, .day, &s, &cb),
+        // The fine chart is on the screen from zoom 15 on.
+        11 => tile57.freeBytes(try tile57.compose.renderView(all, lon, lat, 15, 300, 200, .day, &s, .ppm, null)),
+        12 => (try tile57.compose.renderGpuScene(all, lon, lat, 15, 300, 200, .day, &s, 1)).deinit(),
+        13 => try tile57.compose.renderSurfaceView(all, lon, lat, 15, 0, 300, 200, .day, &s, &cb),
+        14 => try tile57.compose.renderLabels(all, lon, lat, 15, 0, 300, 200, .day, &s, &cb),
         else => unreachable,
     }
 }

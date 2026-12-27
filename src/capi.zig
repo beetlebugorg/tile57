@@ -1903,11 +1903,37 @@ export fn tile57_compose_tile(
     if (out_owned) |p| p.* = false;
     const src = handle orelse return failWith(err, .badarg, "compose handle must not be null");
     // Pictures carry no linestyles, so a raster compositor takes the plain path.
-    if (src.kind == .vector) return composeWalked(src, z, x, y, o, n, out_owned, err);
+    if (src.kind == .vector) return composeWalked(src, src.stepOfLevel(z), z, x, y, o, n, out_owned, err);
     const res = src.tile(gpa, z, x, y) catch |e| return fail(err, e);
     if (out_owned) |p| p.* = res.owned;
     if (res.tile) |t| return exportOut(err, o, n, t);
     return OK;
+}
+
+/// The same tile for a view whose scale is in `step`. See tile57.h.
+export fn tile57_compose_tile_at_step(
+    handle: ?*compose.ComposeSource,
+    step: u8,
+    z: u8,
+    x: u32,
+    y: u32,
+    out: ?*?[*]u8,
+    out_len: ?*usize,
+    out_owned: ?*bool,
+    err: ?*CError,
+) callconv(.c) c_int {
+    const src = handle orelse return failWith(err, .badarg, "compose handle must not be null");
+    if (src.kind == .raster) return tile57_compose_tile(handle, z, x, y, out, out_len, out_owned, err);
+    const o, const n = bytesOut(out, out_len) catch return failWith(err, .badarg, bad_out);
+    if (out_owned) |p| p.* = false;
+    return composeWalked(src, step, z, x, y, o, n, out_owned, err);
+}
+
+/// The step of the scale of a view. See tile57.h.
+export fn tile57_compose_step(handle: ?*compose.ComposeSource, lat: f64, zoom: f64) callconv(.c) u8 {
+    const src = handle orelse return 0;
+    if (!std.math.isFinite(lat) or !std.math.isFinite(zoom)) return 0;
+    return src.viewStep(lat, zoom);
 }
 
 /// tile57_compose_tile's body for a vector compositor: compose to FEATURES,
@@ -1925,6 +1951,7 @@ export fn tile57_compose_tile(
 /// silently goes missing.
 fn composeWalked(
     src: *compose.ComposeSource,
+    step: u8,
     z: u8,
     x: u32,
     y: u32,
@@ -1940,7 +1967,7 @@ fn composeWalked(
     const ta = arena.allocator();
     const px: f64 = @floatFromInt(src.draw_px_per_tile);
 
-    const res = src.tileContent(ta, z, x, y, true) catch |e| return fail(err, e);
+    const res = src.tileContent(ta, step, z, x, y, true) catch |e| return fail(err, e);
     const layers = switch (res.content) {
         .layers => |l| l,
         .bytes => |b| mlt_dec.decode(ta, b) catch |e| return fail(err, e),
@@ -2123,7 +2150,7 @@ export fn tile57_compose_query(handle: ?*compose.ComposeSource, lon: f64, lat: f
 
 /// The same from the tiles of `level`. See tile57.h.
 export fn tile57_compose_query_at_level(handle: ?*compose.ComposeSource, lon: f64, lat: f64, zoom: f64, level: u8, m: ?*const CMariner, cb: ?*const CQueryCb, err: ?*CError) callconv(.c) c_int {
-    return composeQuery(handle, lon, lat, zoom, level, m, cb, err);
+    return composeQuery(handle, lon, lat, zoom, levelOf(level), m, cb, err);
 }
 
 /// The same for the finer chart that waits under the point. See tile57.h.
@@ -2132,7 +2159,7 @@ export fn tile57_compose_query_held(handle: ?*compose.ComposeSource, lon: f64, l
     if (src.kind == .raster) return failWith(err, .unsupported, raster_tiles_only);
     const cbp = cb orelse return failWith(err, .badarg, "cb must not be null");
     const settings: ?mariner.Settings = if (m) |p| (marinerChecked(p) orelse return failWith(err, .badarg, bad_mariner)) else null;
-    chart.composeQueryHeld(src, lon, lat, zoom, level, if (settings) |*s| s else null, cbp) catch |e| return fail(err, e);
+    chart.composeQueryHeld(src, lon, lat, zoom, levelOf(level), if (settings) |*s| s else null, cbp) catch |e| return fail(err, e);
     return OK;
 }
 
@@ -2154,7 +2181,7 @@ export fn tile57_compose_water(handle: ?*compose.ComposeSource, lon: f64, lat: f
 
 /// The same from the tiles of `level`. See tile57.h.
 export fn tile57_compose_water_at_level(handle: ?*compose.ComposeSource, lon: f64, lat: f64, zoom: f64, level: u8, max_px: f64, bearing: f64, out: ?[*]f32, count: usize, err: ?*CError) callconv(.c) c_int {
-    return composeWater(handle, lon, lat, zoom, level, max_px, bearing, out, count, err);
+    return composeWater(handle, lon, lat, zoom, levelOf(level), max_px, bearing, out, count, err);
 }
 
 fn composeWater(handle: ?*compose.ComposeSource, lon: f64, lat: f64, zoom: f64, level: ?u8, max_px: f64, bearing: f64, out: ?[*]f32, count: usize, err: ?*CError) c_int {
@@ -2171,7 +2198,7 @@ export fn tile57_compose_deeper_contour(handle: ?*compose.ComposeSource, lon: f6
     o.* = std.math.nan(f64);
     const src = handle orelse return failWith(err, .badarg, "compose handle must not be null");
     if (src.kind == .raster) return failWith(err, .unsupported, raster_tiles_only);
-    if (chart.composeDeeperContour(src, lon, lat, zoom, level, width, height, safety_contour) catch |e| return fail(err, e)) |m| o.* = m;
+    if (chart.composeDeeperContour(src, lon, lat, zoom, levelOf(level), width, height, safety_contour) catch |e| return fail(err, e)) |m| o.* = m;
     return OK;
 }
 
@@ -2274,6 +2301,18 @@ export fn tile57_compose_coarsest_scale(handle: ?*compose.ComposeSource, west: f
     return src.coarsestScale(west, south, east, north, zoom);
 }
 
+/// The same for a view whose scale is in `step`. See tile57.h.
+export fn tile57_compose_coarsest_scale_at_step(handle: ?*compose.ComposeSource, west: f64, south: f64, east: f64, north: f64, step: u8) callconv(.c) i32 {
+    const src = handle orelse return 0;
+    return src.coarsestScaleAtStep(west, south, east, north, step);
+}
+
+/// The level of a question, or null for a map that draws the tiles of the step of the view
+/// (TILE57_LEVEL_OF_STEP).
+fn levelOf(level: u8) ?u8 {
+    return if (level == 255) null else level;
+}
+
 /// tile57_held.
 pub const CHeld = extern struct { lon: f64 = 0, lat: f64 = 0, zoom: f64 = 0, level: u8 = 0, scale: i32 = 0 };
 
@@ -2287,8 +2326,8 @@ export fn tile57_compose_held(handle: ?*compose.ComposeSource, west: f64, south:
     const o = out orelse return false;
     o.* = .{};
     const src = handle orelse return false;
-    const h = src.heldIn(.{ west, south, east, north }, zoom, level) orelse return false;
-    o.* = .{ .lon = h.lon, .lat = h.lat, .zoom = @as(f64, @floatFromInt(h.level)) + 1, .level = h.level, .scale = h.cscl };
+    const h = src.heldIn(.{ west, south, east, north }, zoom, levelOf(level)) orelse return false;
+    o.* = .{ .lon = h.lon, .lat = h.lat, .zoom = h.zoom, .level = h.level, .scale = h.cscl };
     return true;
 }
 

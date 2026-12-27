@@ -140,6 +140,57 @@ command tile57_compose_tile {
     }
 }
 
+command tile57_compose_step {
+    group c:Compose
+    synopsis {uint8_t tile57_compose_step(tile57_compose *c, double lat, double zoom);}
+    summary {Gives the step of the scale of a view, for `tile57_compose_tile_at_step`.}
+    description {
+        `zoom` is the zoom of a view as in `tile57_compose_png`, and `lat` is the latitude of its middle. Two views with one step show the same charts. The step grows on the way in, from 0 to 15.
+
+        A chart begins at a scale, and not at a level of tiles ([Scales and zoom levels](../concepts/scales.md#which-chart-shows)). So a map that keeps tiles keeps the step with each one, and takes the tiles anew when the step of its view changes. On a raster compositor the step is the level of the tiles.
+    }
+    returns {The step, or 0 for a NULL handle.}
+    see {tile57_compose_tile_at_step tile57_compose_coarsest_scale_at_step}
+    zig {
+        function {tile57.compose.ComposeSource.viewStep}
+        errors tile57.compose.ComposeSource.viewStep {}
+        synopsis {pub fn ComposeSource.viewStep(self: *const ComposeSource, lat: f64, zoom: f64) u8}
+        description {The method gives the step of the scale of a view.}
+        code {
+            fn sameCharts(src: *tile57.compose.ComposeSource, from: f64, to: f64) bool {
+                return src.viewStep(38.97, from) == src.viewStep(38.97, to);
+            }
+        }
+    }
+}
+
+command tile57_compose_tile_at_step {
+    group c:Compose
+    synopsis {tile57_status tile57_compose_tile_at_step(tile57_compose *c, uint8_t step, uint8_t z, uint32_t x, uint32_t y, uint8_t **out, size_t *out_len, bool *out_owned, tile57_error *err);}
+    summary {Composes the tile (Z, X, Y) for a view whose scale is in STEP.}
+    description {
+        `tile57_compose_tile` with the charts of the scale of the view. Without the step, a tile has the charts of the scale at which its level begins, in the middle of the library. That is up to a whole zoom before or after the scale of the view, and more in a library that goes far to the north. A raster compositor ignores `step`.
+    }
+    argument step { summary {The value of `tile57_compose_step` for the view.} }
+    argument out_owned { summary {Tells why a tile is empty. NULL to ignore.} }
+    returns {The tile in `*out` and `*out_len`. Free it with `tile57_free`.}
+    status TILE57_ERR_BADARG {An argument is NULL.}
+    status TILE57_ERR_RENDER {The composition failed.}
+    see {tile57_compose_step tile57_compose_tile}
+    zig {
+        function {tile57.compose.ComposeSource.tileAtStep}
+        errors tile57.compose.ComposeSource.tileAtStep {AccessDenied BadBlock BadBufferSize BadDirectory BadGzip BadList BadRange BadTile FileNotFound ImageTooLarge OutOfMemory PortrayalFailed ReadFailed SourceChanged TileGen TooLarge UnsupportedCompression WriteFailed}
+        synopsis {pub fn ComposeSource.tileAtStep(self: *ComposeSource, gpa: std.mem.Allocator, step: u8, z: u8, tx: u32, ty: u32) !TileResult}
+        description {The method is `ComposeSource.tile` for a view whose scale is in `step`.}
+        code {
+            fn serveAt(src: *tile57.compose.ComposeSource, lat: f64, zoom: f64) !void {
+                const r = try src.tileAtStep(gpa, src.viewStep(lat, zoom), 14, 4711, 6263);
+                if (r.tile) |bytes| gpa.free(bytes);
+            }
+        }
+    }
+}
+
 command tile57_compose_set_px_per_tile {
     group c:Compose
     synopsis {void tile57_compose_set_px_per_tile(tile57_compose *c, uint32_t px_per_tile);}
@@ -425,10 +476,11 @@ command tile57_compose_query_at_level {
     synopsis {tile57_status tile57_compose_query_at_level(tile57_compose *c, double lon, double lat, double zoom, uint8_t level, const tile57_mariner *m, const tile57_query_cb *cb, tile57_error *err);}
     summary {Finds the features at a point in the tiles of one level, for a map that draws those.}
     description {
-        `tile57_compose_query` reads the tiles of a map that draws the whole part of its zoom. A map
-        that draws the nearest level has a finer chart on the screen for half of each zoom. Give the
-        level that it draws, so that the answer is about the chart on the screen. What a chart shows
-        at a scale stays that of ZOOM.
+        This is for a map that draws the tiles of `tile57_compose_tile`. `tile57_compose_query` is
+        about the charts of the scale of the view, as tile57 draws it and as
+        `tile57_compose_tile_at_step` gives them. The tiles of a level can have others. Give the
+        level that the map draws, so that the answer is about the chart on the screen. What a chart
+        shows at a scale stays that of ZOOM. `TILE57_LEVEL_OF_STEP` is the same as `tile57_compose_query`.
     }
     status TILE57_ERR_BADARG {C or CB is NULL, or M has a value out of range.}
     status TILE57_ERR_UNSUPPORTED {The compositor holds raster charts.}
@@ -457,7 +509,7 @@ command tile57_compose_query_held {
     synopsis {tile57_status tile57_compose_query_held(tile57_compose *c, double lon, double lat, double zoom, uint8_t level, const tile57_mariner *m, const tile57_query_cb *cb, tile57_error *err);}
     summary {Finds the features at a point in the finer chart that waits there.}
     description {
-        The arguments are those of `tile57_compose_query_at_level`, for the map on the screen. That call reads the chart on the screen, and this one reads the finer chart that is not on the screen yet. Call both, so that a person who taps on the water finds a wreck that only the finer chart has. When no chart waits under the point, the call finds nothing.
+        The arguments are those of `tile57_compose_query_at_level`, for the map on the screen. That call reads the chart on the screen, and this one reads the finer chart that is not on the screen yet. Call both, so that a person who taps on the water finds a wreck that only the finer chart has. When no chart waits under the point, the call finds nothing. Only the point itself decides that, so a tap some pixels outside of the finer chart finds nothing of it.
     }
     status TILE57_ERR_BADARG {C or CB is NULL, or M has a value out of range.}
     status TILE57_ERR_UNSUPPORTED {The compositor holds raster charts.}
@@ -681,6 +733,30 @@ command tile57_compose_coarsest_scale {
     }
 }
 
+command tile57_compose_coarsest_scale_at_step {
+    group c:Compose
+    synopsis {int32_t tile57_compose_coarsest_scale_at_step(tile57_compose *c, double west, double south,
+                                              double east, double north, uint8_t step);}
+    summary {Gives the coarsest compilation scale of the charts in a view whose scale is in STEP.}
+    description {
+        `tile57_compose_coarsest_scale` for a map that draws the tiles of `tile57_compose_tile_at_step`.
+    }
+    argument step { summary {The value of `tile57_compose_step` for the view.} }
+    returns {The denominator of the scale, or 0 where no chart shows any ground.}
+    see {tile57_compose_step tile57_compose_coarsest_scale}
+    zig {
+        function {tile57.compose.ComposeSource.coarsestScaleAtStep}
+        errors tile57.compose.ComposeSource.coarsestScaleAtStep {}
+        synopsis {pub fn ComposeSource.coarsestScaleAtStep(self: *const ComposeSource, west: f64, south: f64, east: f64, north: f64, step: u8) i32}
+        description {The method gives the denominator of the coarsest scale in a view.}
+        code {
+            fn coarsest(src: *tile57.compose.ComposeSource) i32 {
+                return src.coarsestScaleAtStep(-76.5, 38.95, -76.4, 39.0, src.viewStep(38.975, 14.6));
+            }
+        }
+    }
+}
+
 command tile57_compose_held {
     group c:Compose
     synopsis {bool tile57_compose_held(tile57_compose *c, double west, double south, double east,
@@ -689,7 +765,7 @@ command tile57_compose_held {
     description {
         Between the scales of two charts the wider one stays on the screen, larger than its own scale. It can lack a danger that the finer one has. This call finds the finer chart, so that a host can show "Zoom in: a more detailed chart is here".
 
-        `zoom` is the zoom of the view, and `level` is the level of the tiles that the map draws. `out->lon` and `out->lat` are a place that the finer chart covers. `out->zoom` is the zoom of a view that has it, `out->level` is its first level of tiles, and `out->scale` is the denominator of its scale. Of several charts, the call gives the one that comes first on the way in.
+        `zoom` is the zoom of the view, and `level` is the level of the tiles that the map draws, or `TILE57_LEVEL_OF_STEP` for a map that draws those of `tile57_compose_tile_at_step`. `out->lon` and `out->lat` are a place that the finer chart covers. `out->zoom` is the zoom of a view that has it, `out->level` is the level of the tiles of that view, and `out->scale` is the denominator of its scale. Of several charts, the call gives the one that comes first on the way in. A still finer one at the same place waits behind it, and comes in the answer when the first is on the screen.
 
         The call reads no tile. It looks at 16 by 16 places of the view. For one point, give the same value for `west` and `east`, and for `south` and `north`. `tile57_compose_query_held` finds the objects of the finer chart under a point.
     }
@@ -698,11 +774,11 @@ command tile57_compose_held {
     zig {
         function {tile57.compose.ComposeSource.heldIn}
         errors tile57.compose.ComposeSource.heldIn {}
-        synopsis {pub fn ComposeSource.heldIn(self: *const ComposeSource, box: [4]f64, zoom: f64, z: u8) ?Held}
+        synopsis {pub fn ComposeSource.heldIn(self: *const ComposeSource, box: [4]f64, zoom: f64, level: ?u8) ?Held}
         description {The method gives the finer chart that waits in a view, or null.}
         code {
             fn better(src: *tile57.compose.ComposeSource) bool {
-                return src.heldIn(.{ -76.5, 38.95, -76.4, 39.0 }, 13.5, 12) != null;
+                return src.heldIn(.{ -76.5, 38.95, -76.4, 39.0 }, 13.5, null) != null;
             }
         }
     }
