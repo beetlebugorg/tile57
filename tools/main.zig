@@ -44,6 +44,7 @@ const fcattrs = @import("fcattrs.zig");
 const features = @import("features.zig");
 const inspect = @import("inspect.zig");
 const zoomsizes = @import("zoomsizes.zig");
+const audit_ground = @import("audit_ground.zig");
 const audit_holes = @import("audit_holes.zig");
 const realcheck = @import("realcheck.zig");
 const audit_pairs = @import("audit_pairs.zig");
@@ -160,6 +161,9 @@ fn run(init: std.process.Init) !void {
 
     if (std.mem.eql(u8, sub, "realcheck")) {
         return realcheck.run(io, arena, args);
+    }
+    if (std.mem.eql(u8, sub, "audit-ground")) {
+        return audit_ground.run(io, arena, args);
     }
     if (std.mem.eql(u8, sub, "audit-holes")) {
         return audit_holes.run(io, arena, args);
