@@ -155,16 +155,21 @@ test "a tap reads the tiles that the map has on the screen" {
     }
 }
 
-// The fine chart ends a little above the border of a tile, and has no tile below it. A
-// picture paints the lower tile with its buffer last, so the wide chart in it must leave
+// The fine chart ends a little above the border of a tile or on it, and has no tile below
+// it. A picture paints the lower tile with its buffer last, so the wide chart in it must leave
 // out the strip that the fine one shows.
 test "a wide chart does not lie over the edge of a finer one beside the border of a tile" {
+    for ([_]f64{ 35, 0 }) |above| try edgeIsKept(above);
+}
+
+/// `above` is how far the fine chart ends above the border, in units of the tile.
+fn edgeIsKept(above: f64) !void {
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
     const level = 12;
     const row: u32 = @intFromFloat(tile.lonLatToWorld(LON, LAT - 0.05)[1] * (1 << level));
-    const south = tile.tileToLonLat(0, tile.EXTENT - 35, level, 0, row, tile.EXTENT)[1];
+    const south = tile.tileToLonLat(0, tile.EXTENT - above, level, 0, row, tile.EXTENT)[1];
     const src = try library(a, &.{
         .{ .cscl = 45_000, .half = LAT - south, .depth = "2" },
         .{ .cscl = 180_000, .half = 0.4, .depth = "20" },

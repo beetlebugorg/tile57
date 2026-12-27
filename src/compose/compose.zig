@@ -824,7 +824,9 @@ fn composeContent(a: std.mem.Allocator, part: *const geometry.partition.Partitio
     // The ground of the charts that reach only into the buffer, and have no tile here. Their
     // own tile beside this one draws it, so no wider chart may take it.
     var beside = std.ArrayList([]const geometry.plane.Pt).empty;
-    const inner = tileBox(z, tx, ty);
+    // An edge on the border, with the rounding of its place, is not ground in the tile.
+    var inner = tileBox(z, tx, ty);
+    inner = .{ .min_x = inner.min_x + 1, .min_y = inner.min_y + 1, .max_x = inner.max_x - 1, .max_y = inner.max_y - 1 };
     for (map.faces, 0..) |face, fslot| {
         if (face.owned.len == 0) continue;
         const ci = face.index;
