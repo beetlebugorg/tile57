@@ -128,11 +128,14 @@ const Segment = struct { a: Pt, b: Pt, clip: bool };
 /// file can need hours and all the memory, and has `error.TooComplex` then. This counts the
 /// work and not the time, so a chart has the same result on each computer.
 const Work = struct {
+    /// 200 MB at most, also for a file of many corners: a phone has no more.
+    const KEPT_MOST = 4_000_000;
+
     steps: usize,
     kept: usize,
 
     fn of(edges: usize) Work {
-        return .{ .steps = 20_000_000 +| 5_000 *| edges, .kept = 1_000_000 +| 100 *| edges };
+        return .{ .steps = 20_000_000 +| 5_000 *| edges, .kept = @min(1_000_000 +| 100 *| edges, KEPT_MOST) };
     }
 
     fn step(w: *Work, n: usize) error{TooComplex}!void {
@@ -1138,6 +1141,8 @@ test "a shape with too many crossings is an error, and has an end" {
     const p: Polygon = &.{try comb(a, 3000, false)};
     const q: Polygon = &.{try comb(a, 3000, true)};
     try testing.expectError(error.TooComplex, compute(testing.allocator, p, q, .unite));
+    // More corners have more steps, but the memory has a top.
+    try testing.expectEqual(Work.KEPT_MOST, Work.of(1 << 40).kept);
     const kept = try computeOr(testing.allocator, p, q, .diff, p);
     defer freePolygon(testing.allocator, kept);
     try testing.expectEqualSlices(Pt, p[0], kept[0]);

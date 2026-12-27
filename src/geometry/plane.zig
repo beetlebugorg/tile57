@@ -113,7 +113,8 @@ fn unionOrRings(a: Allocator, polys: []const Poly) ![][]Pt {
 
 /// Two charts whose coverages are too complex to cut one at the other. Both show there.
 fn noteBoth(one: Cell, two: Cell) void {
-    if (@import("builtin").is_test or std.c.getenv("TILE57_QUIET") != null) return;
+    if (builtin.is_test) return;
+    if (builtin.link_libc and std.c.getenv("TILE57_QUIET") != null) return;
     std.debug.print("CHARTS NOT CUT {s} and {s}: a coverage is too complex, so both charts show where they overlap\n", .{ one.name, two.name });
 }
 
