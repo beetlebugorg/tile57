@@ -928,7 +928,9 @@ fn composeContent(a: std.mem.Allocator, part: *const geometry.partition.Partitio
         for (contribs.items) |c| contributed[c.ci] = true;
         var seen = try ta.alloc(bool, part.cells.len);
         @memset(seen, false);
-        for (map.faces) |face| {
+        // The coarser maps have the charts that this one leaves out (plane.Cell.last).
+        const first = (@intFromPtr(map) - @intFromPtr(part.maps.ptr)) / @sizeOf(geometry.partition.BandMap);
+        for (part.maps[first..]) |m| for (m.faces) |face| {
             if (face.owned.len == 0) continue;
             const ci = face.index;
             if (contributed[ci] or seen[ci]) continue;
@@ -947,7 +949,7 @@ fn composeContent(a: std.mem.Allocator, part: *const geometry.partition.Partitio
             if (!near or fy + 1.0 <= w_tl[1] * scale - r or fy >= w_br[1] * scale + r) continue;
             if (!(try ownerHasTile(readers[ci], c.cscl, z, tx, ty))) continue;
             try reach.append(ta, @intCast(ci));
-        }
+        };
     }
 
     var moves = try signMoves(ta, signs, contribs.items, step, z, tx, ty);
@@ -2639,4 +2641,59 @@ fn note(comptime fmt: []const u8, args: anytype) void {
     // The tests of the C API run the library as it is (build.zig).
     if (builtin.link_libc and std.c.getenv("TILE57_QUIET") != null) return;
     std.debug.print(fmt, args);
+}
+
+test "a light keeps its figure in the next tile when a fine map leaves its chart out" {
+    const gpa = std.testing.allocator;
+    var arena = std.heap.ArenaAllocator.init(gpa);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const z: u8 = 14;
+    const tx: u32 = 4711;
+    const ty: u32 = 6263;
+    const tb = tile.tileBoundsLonLat(z, tx, ty);
+    const w = tb[2] - tb[0];
+    const h = tb[3] - tb[1];
+    const edge = tb[0] - 0.2 * w; // the harbor begins here, so the wide one has no ground in the tile
+    var arcs: [2][]u8 = undefined;
+    for (&arcs, [_]u8{ 13, 14 }, [_]u32{ tx / 2, tx }, [_]u32{ ty / 2, ty }, [_]i32{ 1434, 2000 }, [_][]const u8{ "light_figures", "soundings" }, [_]i64{ 1, 2 }) |*arc, az, ax, ay, x, name, id| {
+        const props = try a.dupe(mvt.Prop, &.{ .{ .key = "class", .value = .{ .string = "LIGHTS" } }, .{ .key = "id", .value = .{ .int = id } } });
+        const feats = try a.dupe(mvt.Feature, &.{.{ .geom_type = .point, .parts = try a.dupe([]const mvt.Point, &.{try a.dupe(mvt.Point, &.{.{ .x = x, .y = 3000 }})}), .properties = props }});
+        const enc = try mlt.encode(a, .{ .layers = &.{.{ .name = name, .features = feats }} });
+        var sw = pmtiles.StreamWriter.init(a);
+        try sw.add(az, ax, ay, enc);
+        arc.* = try sw.finishBytes(.{ .tile_type = .mlt });
+    }
+    var rw = try pmtiles.Reader.init(gpa, arcs[0]);
+    defer rw.deinit();
+    var rf = try pmtiles.Reader.init(gpa, arcs[1]);
+    defer rf.deinit();
+    const wb = [4]f64{ tb[0] - 3 * w, tb[1] - 2 * h, edge, tb[3] + 2 * h };
+    const fb = [4]f64{ edge, tb[1] - 2 * h, tb[2] + 2 * w, tb[3] + 2 * h };
+    const loaded = [_]LoadedCov{
+        .{ .name = "US4WIDE", .date = "20240101", .cscl = 80_000, .coverage = try testCovRect(a, wb[0], wb[1], wb[2], wb[3]), .bounds = wb },
+        .{ .name = "US5FINE", .date = "20240101", .cscl = 8_000, .coverage = try testCovRect(a, fb[0], fb[1], fb[2], fb[3]), .bounds = fb },
+    };
+    const lat = (tb[1] + tb[3]) / 2;
+    const lx = tb[0] - 0.3 * w;
+    for ([_]bool{ false, true }) |cut| {
+        const cells = try toPlaneCells(a, &loaded);
+        cells[0].light_bbox = .{ lx, lat, lx, lat };
+        cells[0].light_range_m = 9 * 1852;
+        if (!cut) cells[0].last = 255;
+        var part = try geometry.partition.build(gpa, cells);
+        defer part.deinit();
+        for ([_]u32{ 22_000, 12_000, 10_000, 8_000 }) |d| {
+            const step = band.stepOf(@floatFromInt(d));
+            const res = try composeTile(gpa, &part, &.{ &rw, &rf }, step, z, tx, ty, false);
+            var n: usize = 0;
+            if (res.tile) |b| {
+                defer gpa.free(b);
+                for (try mlt.decode(a, b)) |l| if (std.mem.eql(u8, l.name, "light_figures")) {
+                    n += l.features.len;
+                };
+            }
+            try std.testing.expectEqual(@as(usize, 1), n);
+        }
+    }
 }
