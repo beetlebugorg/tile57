@@ -243,7 +243,8 @@ pub const Pool = struct {
             const cy = (c.box.y0 + c.box.y1) * 0.5;
             const key = if (repeat_px > 0) c.key else null;
             if (key) |k| if (placed.get(k)) |spots| {
-                var repeats = false;
+                var repeats = spots.items.len > grid.left;
+                grid.left -|= spots.items.len;
                 for (spots.items) |s| {
                     const dx = s[0] - cx;
                     const dy = s[1] - cy;
@@ -274,7 +275,32 @@ const Occupancy = struct {
     const BUCKET: f64 = 64.0;
 
     /// bucket (col,row) packed into a key -> the labels that claimed it.
-    cells: std.AutoHashMapUnmanaged(u64, std.ArrayListUnmanaged(Candidate)) = .empty,
+    cells: std.AutoHashMapUnmanaged(u64, std.MultiArrayList(Candidate)) = .empty,
+    /// Each label that claimed space, and those of them that are not in the buckets.
+    all: std.MultiArrayList(Candidate) = .empty,
+    large: std.MultiArrayList(Candidate) = .empty,
+    /// The places in buckets that are still free, for all labels together.
+    places: usize = 200_000,
+    /// The comparisons that are still allowed. Labels that pile up in one place, or
+    /// many large ones, are compared each with each. A true picture needs a few million.
+    left: usize = 1_000_000_000,
+
+    /// The most buckets of one label: a text of 4096 px. A damaged size covers up to
+    /// 10^12 of them.
+    const MAX_BUCKETS: i64 = 64;
+
+    fn buckets(s: [4]i32) i64 {
+        return @max(0, @as(i64, s[2]) - s[0] + 1) * @max(0, @as(i64, s[3]) - s[1] + 1);
+    }
+
+    /// Whether one of `others` takes the space of `c`. With no comparison left there is
+    /// no room for it either: the picture ends, and the important text came first.
+    fn takes(self: *Occupancy, c: Candidate, others: *const std.MultiArrayList(Candidate)) bool {
+        if (others.len > self.left) return true;
+        self.left -= others.len;
+        for (others.items(.box), 0..) |b, i| if (c.box.overlaps(b) and !sameLabel(c, others.get(i))) return true;
+        return false;
+    }
 
     fn key(cx: i32, cy: i32) u64 {
         return (@as(u64, @as(u32, @bitCast(cx))) << 32) | @as(u64, @as(u32, @bitCast(cy)));
@@ -292,14 +318,16 @@ const Occupancy = struct {
         return .{ c.f(b.x0), c.f(b.y0), c.f(b.x1), c.f(b.y1) };
     }
 
-    fn hits(self: *const Occupancy, c: Candidate) bool {
+    fn hits(self: *Occupancy, c: Candidate) bool {
         const s = span(c.box);
+        if (buckets(s) > MAX_BUCKETS) return self.takes(c, &self.all);
+        if (self.takes(c, &self.large)) return true;
         var cy = s[1];
         while (cy <= s[3]) : (cy += 1) {
             var cx = s[0];
             while (cx <= s[2]) : (cx += 1) {
-                const bucket = self.cells.get(key(cx, cy)) orelse continue;
-                for (bucket.items) |k| if (c.box.overlaps(k.box) and !sameLabel(c, k)) return true;
+                const bucket = self.cells.getPtr(key(cx, cy)) orelse continue;
+                if (self.takes(c, bucket)) return true;
             }
         }
         return false;
@@ -307,6 +335,10 @@ const Occupancy = struct {
 
     fn claim(self: *Occupancy, a: Allocator, c: Candidate) !void {
         const s = span(c.box);
+        try self.all.append(a, c);
+        const n = buckets(s);
+        if (n > MAX_BUCKETS or n > self.places) return self.large.append(a, c);
+        self.places -= @intCast(n);
         var cy = s[1];
         while (cy <= s[3]) : (cy += 1) {
             var cx = s[0];
@@ -322,6 +354,8 @@ const Occupancy = struct {
         var it = self.cells.valueIterator();
         while (it.next()) |v| v.deinit(a);
         self.cells.deinit(a);
+        self.all.deinit(a);
+        self.large.deinit(a);
     }
 };
 
@@ -331,6 +365,33 @@ const t = std.testing;
 
 fn bx(x0: f64, y0: f64, x1: f64, y1: f64) Box {
     return .{ .x0 = x0, .y0 = y0, .x1 = x1, .y1 = y1 };
+}
+
+test "many labels of a damaged size end, and they use little memory" {
+    // 63 by 63 buckets each, and no label touches another one.
+    var p = Pool{};
+    defer p.deinit(t.allocator);
+    for (0..20_000) |i| {
+        const x: f64 = @floatFromInt(i % 100 * 5000);
+        const y: f64 = @floatFromInt(i / 100 * 5000);
+        try p.add(t.allocator, i, 26, "CLS", "a", bx(x, y, x + 4000, y + 4000));
+    }
+    var budget = std.testing.FailingAllocator.init(t.allocator, .{});
+    var kept = try p.resolve(budget.allocator(), 0);
+    defer kept.deinit(budget.allocator());
+    try t.expectEqual(@as(usize, 20_000), kept.ids.count());
+    try t.expect(budget.allocated_bytes < 40 << 20);
+}
+
+test "labels past the last comparison have no room" {
+    var grid = Occupancy{ .left = 3 };
+    defer grid.deinit(t.allocator);
+    for (0..4, [_]bool{ false, false, false, true }) |i, full| {
+        const x: f64 = @floatFromInt(i);
+        const c = Candidate{ .id = i, .tier = 0, .seq = i, .box = bx(x, 0, x + 0.5, 1), .key = null };
+        try t.expectEqual(full, grid.hits(c));
+        try grid.claim(t.allocator, c);
+    }
 }
 
 test "important text claims space over other text, whatever the emission order" {
@@ -480,4 +541,30 @@ test "repeat_px 0 keeps every repeat (the rule is opt-in)" {
     var kept = try p.resolve(t.allocator, 0);
     defer kept.deinit(t.allocator);
     try t.expectEqual(@as(usize, 2), kept.ids.count());
+}
+
+test "a label of a damaged size ends, and it still takes its space" {
+    const huge = 1e30;
+    // The large one ranks first: it takes the space of the small one below it.
+    {
+        var p = Pool{};
+        defer p.deinit(t.allocator);
+        try p.add(t.allocator, 1, 11, "CLS", "large", bx(-huge, -huge, huge, huge));
+        try p.add(t.allocator, 2, 26, "CLS", "small", bx(0, 0, 40, 10));
+        var kept = try p.resolve(t.allocator, 0);
+        defer kept.deinit(t.allocator);
+        try t.expect(kept.has(1) and !kept.has(2));
+    }
+    // The small one ranks first, and one beside the large one stays too.
+    {
+        var p = Pool{};
+        defer p.deinit(t.allocator);
+        try p.add(t.allocator, 1, 26, "CLS", "large", bx(100, 100, huge, huge));
+        try p.add(t.allocator, 2, 11, "CLS", "small", bx(200, 200, 240, 210));
+        try p.add(t.allocator, 3, 26, "CLS", "beside", bx(0, 0, 40, 10));
+        try p.add(t.allocator, 4, 26, "CLS", "free", bx(300, 300, 340, 310));
+        var kept = try p.resolve(t.allocator, 0);
+        defer kept.deinit(t.allocator);
+        try t.expect(!kept.has(1) and kept.has(2) and kept.has(3) and kept.has(4));
+    }
 }

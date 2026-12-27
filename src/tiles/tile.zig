@@ -527,10 +527,11 @@ const ClippedSeg = struct { a: mvt.Point, b: mvt.Point, exited: bool };
 fn clipSegment(p0: mvt.Point, p1: mvt.Point, b: Box) ?ClippedSeg {
     var t0: f64 = 0;
     var t1: f64 = 1;
-    const dx: f64 = @floatFromInt(p1.x - p0.x);
-    const dy: f64 = @floatFromInt(p1.y - p0.y);
     const x0: f64 = @floatFromInt(p0.x);
     const y0: f64 = @floatFromInt(p0.y);
+    // A damaged tile has points whose difference is more than 32 bits.
+    const dx = @as(f64, @floatFromInt(p1.x)) - x0;
+    const dy = @as(f64, @floatFromInt(p1.y)) - y0;
     const lo: f64 = @floatFromInt(b.min);
     const hi: f64 = @floatFromInt(b.max);
 

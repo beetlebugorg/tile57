@@ -100,25 +100,33 @@ pub fn registerLinestylesXml(gpa: Allocator, srcs: []const style.LineStyleSrc) e
     ok = g_linestyles.count() > 0;
 }
 
+/// More tile units than a line has at the deepest zoom.
+const MAX_ARC: f64 = 1e12;
+
 const LsTangent = struct { p: tile.FPoint, dx: f64, dy: f64 };
 
 /// Point at local arc `d` along rp plus the (un-normalised) tangent of its segment.
 fn lsPointAndTangent(rp: []const tile.FPoint, rarc: []const f64, d_in: f64) ?LsTangent {
     const total = rarc[rarc.len - 1];
     const d = std.math.clamp(d_in, 0, total);
-    var i: usize = 0;
-    while (i + 1 < rp.len) : (i += 1) {
-        if (d <= rarc[i + 1] or i + 2 == rp.len) {
-            const seg = rarc[i + 1] - rarc[i];
-            const t: f64 = if (seg > 1e-12) (d - rarc[i]) / seg else 0;
-            return .{
-                .p = .{ .x = rp[i].x + t * (rp[i + 1].x - rp[i].x), .y = rp[i].y + t * (rp[i + 1].y - rp[i].y) },
-                .dx = rp[i + 1].x - rp[i].x,
-                .dy = rp[i + 1].y - rp[i].y,
-            };
-        }
-    }
-    return null;
+    if (rp.len < 2) return null;
+    // The first segment that ends at d or later, else the last one.
+    const i = @min(std.sort.partitionPoint(f64, rarc[1..], d, isBefore), rp.len - 2);
+    const seg = rarc[i + 1] - rarc[i];
+    const t: f64 = if (seg > 1e-12) (d - rarc[i]) / seg else 0;
+    return .{
+        .p = .{ .x = rp[i].x + t * (rp[i + 1].x - rp[i].x), .y = rp[i].y + t * (rp[i + 1].y - rp[i].y) },
+        .dx = rp[i + 1].x - rp[i].x,
+        .dy = rp[i + 1].y - rp[i].y,
+    };
+}
+
+fn isBefore(d: f64, arc: f64) bool {
+    return arc < d;
+}
+
+fn isUpTo(d: f64, arc: f64) bool {
+    return arc <= d;
 }
 
 fn lsLerpArc(rp: []const tile.FPoint, rarc: []const f64, d: f64) tile.FPoint {
@@ -133,11 +141,18 @@ fn lsSubPathByArc(a: Allocator, rp: []const tile.FPoint, rarc: []const f64, d0_i
     if (d1 - d0 < 1e-9) return &.{};
     var out = std.ArrayList(tile.FPoint).empty;
     try out.append(a, lsLerpArc(rp, rarc, d0));
-    for (rp, 0..) |p, i| {
-        if (rarc[i] > d0 and rarc[i] < d1) try out.append(a, p);
-    }
+    // A line has as many dashes as it is long, so no dash walks the whole line.
+    const from = std.sort.partitionPoint(f64, rarc, d0, isUpTo);
+    try out.appendSlice(a, rp[from..][0..std.sort.partitionPoint(f64, rarc[from..], d1, isBefore)]);
     try out.append(a, lsLerpArc(rp, rarc, d1));
     return out.items;
+}
+
+/// How many dashes and symbols a line of `length` tile units gets.
+pub fn marks(info: Info, length: f64, size_scale: f64) f64 {
+    const ss = if (size_scale > 0) size_scale else 1.0;
+    const period = info.period_px * @as(f64, @floatFromInt(tile.EXTENT)) / 256.0 * ss;
+    return (length / period + 1) * @as(f64, @floatFromInt(info.on_runs.len + info.symbols.len + 1));
 }
 
 /// Tessellate a complex linestyle along a feature's geometry parts into this tile.
@@ -159,7 +174,10 @@ pub fn drawComplexRun(a: Allocator, rp: []const tile.FPoint, arc0: f64, info: In
     const rarc = try a.alloc(f64, rp.len);
     rarc[0] = 0;
     for (1..rp.len) |i| rarc[i] = rarc[i - 1] + std.math.hypot(rp[i].x - rp[i - 1].x, rp[i].y - rp[i - 1].y);
-    const g0 = arc0;
+    // The start comes from a tile. A damaged one that is no number, or far past
+    // the length of any line, would count periods for ever, so it is 0: the line
+    // stays, and only its dashes begin at another place.
+    const g0 = if (@abs(arc0) < MAX_ARC) arc0 else 0;
     const run_end = g0 + rarc[rp.len - 1];
     var k: i64 = @intFromFloat(@floor(g0 / period));
     while (@as(f64, @floatFromInt(k)) * period < run_end) : (k += 1) {
@@ -238,5 +256,28 @@ pub fn drawPlainLine(a: Allocator, stroke_proj: []const []const mvt.Point, color
         try surf.beginFeature(fmeta);
         try surf.strokeLine(color, width, dash, sub, valdco);
         try surf.endFeature();
+    }
+}
+
+test "a damaged start of a line keeps the line and ends" {
+    const Count = struct {
+        fn stroke(p: *anyopaque, _: rs.ColorToken, _: f64, _: rs.Dash, _: []const []const rs.TilePoint, _: ?f64) rs.Error!void {
+            @as(*usize, @ptrCast(@alignCast(p))).* += 1;
+        }
+    };
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    var noop = @import("render").noop.NoopSurface.init();
+    var vt = noop.asSurface().vtable.*;
+    vt.strokeLine = Count.stroke;
+    const info: Info = .{ .period_px = 10, .on_runs = &.{.{ 0, 6 }}, .symbols = &.{}, .color_token = "CHBLK", .width_px = 1 };
+    const line = [_]tile.FPoint{ .{ .x = 0, .y = 0 }, .{ .x = 1600, .y = 0 } };
+    const nan = std.math.nan(f64);
+    const inf = std.math.inf(f64);
+    // The line has 10 periods of 160 units. The last four starts are of whole lines.
+    for ([_]f64{ nan, inf, -inf, 1e300, -1e300, 1e19, 0, 160, 16000, 1.6e11 }) |arc0| {
+        var strokes: usize = 0;
+        try drawComplexRun(arena.allocator(), &line, arc0, info, "CHBLK", 1, true, .{ .ptr = &strokes, .vtable = &vt });
+        try std.testing.expectEqual(@as(usize, 10), strokes);
     }
 }
