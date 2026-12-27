@@ -910,6 +910,25 @@ proc land::Fault {log} {
 
 # Runs the checks in the worktree, one line for each. Gives a list of
 # {name state seconds note}.
+# The lines of the log of a failed check that name a red test, at most
+# 20: a test of Zig ("error: 'NAME' failed:"), of tcltest ("==== NAME
+# FAILED"), and a line that starts with FAIL, as tools/symbology/test
+# writes. The note of a failed check is only the last line of its log,
+# and the log stays on the machine of the job, so the job log names the
+# tests with these lines.
+proc land::redTests {log} {
+    if {[catch {open $log} f]} {return {}}
+    set lines [split [read $f] \n]
+    close $f
+    set out {}
+    foreach l $lines {
+        if {![regexp {^error: '.+' failed:$|^==== .+ FAILED$|^FAIL\M} $l]} continue
+        if {[llength $out] == 20} {lappend out "and more"; break}
+        lappend out [string range $l 0 159]
+    }
+    return $out
+}
+
 proc land::runChecks {wt names logs} {
     variable checks
     file mkdir $logs
@@ -968,6 +987,7 @@ proc land::runChecks {wt names logs} {
             set note [string range [lindex $lines end] 0 119]
         }
         puts [format "%-5s %-6s %4d s  %s" $state $n $secs $note]
+        if {$state eq "fail"} {foreach l [redTests $log] {puts "      $l"}}
         flush stdout
         lappend out [list $n $state $secs $note]
     }
