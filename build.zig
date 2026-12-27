@@ -1669,7 +1669,7 @@ fn alwaysRunTests(step: *std.Build.Step) void {
     for (step.dependencies.items) |dep| {
         if (isTestRun(dep)) {
             dep.cast(std.Build.Step.Run).?.has_side_effects = true;
-        } else if (dep.id == .top_level) {
+        } else if (dep.tag == .top_level) {
             alwaysRunTests(dep);
         }
     }
