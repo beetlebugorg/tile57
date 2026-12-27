@@ -553,6 +553,45 @@ test "a live view that cuts an area shows its sign, as the archive does" {
     }
 }
 
+test "a live chart finds the sign of an area one time, and it is the same after a change of settings" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const chart = try Chart.openSourceFiles(.{ .base = try markedData(a, "TS5WIDE1.000", 45_000), .looked = true });
+    defer chart.deinit();
+    const fine = try rectangleCell(a, "TS5FINE1.000", -76.452, 12_000, false);
+    defer fine.deinit();
+    const g = &chart.backend.cell.live.?.geometry;
+    const known = struct {
+        fn of(x: @TypeOf(g)) usize {
+            var n: usize = 0;
+            for (x.signs) |s| n += @intFromBool(s == .known);
+            return n;
+        }
+    }.of;
+    try t.expectEqual(@as(usize, 0), known(g));
+    var s = plain_lines;
+    var frames: [3][]u8 = undefined;
+    var first: usize = 0;
+    // The second frame has other rules, and the third has those of the first.
+    for ([_]f64{ 10, 25, 10 }, &frames, 0..) |depth, *f, i| {
+        s.safety_contour = depth;
+        var frame = try tile57.retainSources(t.allocator, &.{ chart, fine }, -76.462, 38.975, 14.2, 420, 300, .day, &s);
+        defer frame.deinit();
+        f.* = (try frame.paintRect(a, frame.fullRect())).pixels;
+        if (i == 0) first = known(g);
+    }
+    try t.expect(first > 0);
+    try t.expectEqual(first, known(g));
+    try t.expectEqualSlices(u8, frames[0], frames[2]);
+    // What the chart remembers is what a new search gives.
+    for (g.signs, 0..) |kept, i| {
+        if (kept != .known) continue;
+        const again = try tile57.scene.signShape(a, a, &chart.backend.cell.cell, g.parts, i);
+        try t.expectEqualDeep(again, kept.known);
+    }
+}
+
 test "an area with a finer chart over its middle has its sign in the part that is seen" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();

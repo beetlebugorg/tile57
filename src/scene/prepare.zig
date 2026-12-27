@@ -68,8 +68,13 @@ pub const LazyGeometry = struct {
     world: []?[]s57.WorldPart,
     lines: []?s57.DrawnBoundary,
     runs: [][]const s57.safety.Run,
+    /// The signs of lines and areas. A view asks for each sign that it meets, and the
+    /// middle of a line and the outline of an area are work for each of their points.
+    signs: []Sign,
     bounds: []const ?[4]f64,
     coverage: []const []const []const s57.LonLat,
+
+    const Sign = union(enum) { unknown, known: ?scene.AreaSign };
 
     pub fn init(a: Allocator, scratch: Allocator, cell: *s57.Cell, ranks: scene.PointRanks) !LazyGeometry {
         const n = cell.features.len;
@@ -81,6 +86,8 @@ pub const LazyGeometry = struct {
         @memset(world, null);
         @memset(lines, null);
         @memset(runs, &.{});
+        const signs = try a.alloc(Sign, n);
+        @memset(signs, .unknown);
         const bounds = try scene.buildEdgeBounds(a, scratch, cell);
         const extent = spatial.Index.extentOf(bounds);
         var index = try spatial.Index.init(a, n, extent);
@@ -112,6 +119,7 @@ pub const LazyGeometry = struct {
             .world = world,
             .lines = lines,
             .runs = runs,
+            .signs = signs,
             .bounds = bounds,
             .coverage = coverage,
         };
@@ -138,5 +146,14 @@ pub const LazyGeometry = struct {
         g.lines[fi] = boundary;
         g.runs[fi] = runs;
         g.world[fi] = world;
+    }
+    /// `scene.signShape`, remembered.
+    pub fn sign(g: *LazyGeometry, cell: *const s57.Cell, fi: usize) !?scene.AreaSign {
+        if (g.signs[fi] == .known) return g.signs[fi].known;
+        try g.ensure(cell, fi);
+        defer _ = g.tmp.reset(.retain_capacity);
+        const found = try scene.signShape(g.arena, g.tmp.allocator(), cell, g.parts, fi);
+        g.signs[fi] = .{ .known = found };
+        return found;
     }
 };

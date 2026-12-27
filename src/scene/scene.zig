@@ -2112,12 +2112,24 @@ pub fn collectSigns(a: Allocator, scratch: Allocator, cell: *const s57.Cell, geo
 
 /// The entry of one line or area in the list of `collectSigns`. Null for one with no sign
 /// and no text.
-pub fn signOf(a: Allocator, scratch: Allocator, cell: *const s57.Cell, geo: ?GeoParts, i: usize, stream: []const u8) !?coverage.signs.AreaSign {
-    const f = cell.features[i];
+pub fn signOf(a: Allocator, scratch: Allocator, cell: *const s57.Cell, geo: ?GeoParts, i: usize, stream: []const u8) !?AreaSign {
+    return if (hasSign(cell.features[i], stream)) signShape(a, scratch, cell, geo, i) else null;
+}
+
+/// True when the rules give the line or the area a sign or a text that can move.
+pub fn hasSign(f: s57.Feature, stream: []const u8) bool {
     // A sign that turns with its line is right at its own place only.
-    if (f.prim == 2 and std.mem.indexOf(u8, stream, "Rotation:") != null) return null;
-    if (std.mem.indexOf(u8, stream, "TextInstruction:") == null and
-        std.mem.indexOf(u8, stream, "PointInstruction:") == null) return null;
+    if (f.prim == 2 and std.mem.indexOf(u8, stream, "Rotation:") != null) return false;
+    return std.mem.indexOf(u8, stream, "TextInstruction:") != null or
+        std.mem.indexOf(u8, stream, "PointInstruction:") != null;
+}
+
+pub const AreaSign = coverage.signs.AreaSign;
+
+/// The place and the outline of the sign of a line or an area. The chart alone gives
+/// them, so they are the same for each view and each setting.
+pub fn signShape(a: Allocator, scratch: Allocator, cell: *const s57.Cell, geo: ?GeoParts, i: usize) !?AreaSign {
+    const f = cell.features[i];
     const parts = try featureParts(scratch, cell.*, geo, i, f);
     const at = featureAnchor(scratch, cell.*, f, i, parts) orelse return null;
     const rings = (if (f.prim == 2)
@@ -2135,14 +2147,18 @@ const LINE_PLACE_M: f64 = 0.01;
 /// The places along a line where its number can be, from its middle to both sides.
 /// Null for a line that has room for the one in its middle only.
 fn linePlaces(a: Allocator, parts: []const []s57.LonLat, middle: s57.LonLat, cscl: i32) !?[]const []const [2]i32 {
-    const total = lineLength(parts);
+    const lengths = try segmentLengths(a, parts);
+    var total: f64 = 0;
+    for (lengths) |part| for (part) |len| {
+        total += len;
+    };
     const metres = 2 * std.math.pi * 6378137.0 * @cos(std.math.degreesToRadians(middle.lat()));
     const step = @max(LINE_PLACE_M * @as(f64, @floatFromInt(@max(cscl, 1))) / metres, total / 64);
     const half: usize = @intFromFloat(@floor(total / 2 / step - 0.25) * @as(f64, if (total > step) 1 else 0));
     if (half == 0) return null;
     const out = try a.alloc([2]i32, 2 * half + 1);
     for (out, 0..) |*p, i| {
-        const q = if (i == half) middle else lineAt(parts, total / 2 + (@as(f64, @floatFromInt(i)) - @as(f64, @floatFromInt(half))) * step) orelse return null;
+        const q = if (i == half) middle else pointAlong(parts, lengths, total / 2 + (@as(f64, @floatFromInt(i)) - @as(f64, @floatFromInt(half))) * step) orelse return null;
         p.* = .{ q.lon_e7, q.lat_e7 };
     }
     return try a.dupe([]const [2]i32, &.{out});
@@ -2765,15 +2781,37 @@ fn lineLength(geo_parts: []const []s57.LonLat) f64 {
 
 /// The point of a line at the length `along` from its start.
 fn lineAt(geo_parts: []const []s57.LonLat, along: f64) ?s57.LonLat {
+    return pointAlong(geo_parts, null, along);
+}
+
+/// The length of each segment of a line, as `worldLen` gives it. With them, a second
+/// question about the line projects no point again.
+fn segmentLengths(a: Allocator, geo_parts: []const []s57.LonLat) ![]const []const f64 {
+    const out = try a.alloc([]const f64, geo_parts.len);
+    for (geo_parts, out) |p, *o| {
+        const lens = try a.alloc(f64, p.len -| 1);
+        o.* = lens;
+        if (lens.len == 0) continue;
+        var last = tile.lonLatToWorld(p[0].lon(), p[0].lat());
+        for (lens, p[1..]) |*len, q| {
+            const next = tile.lonLatToWorld(q.lon(), q.lat());
+            len.* = std.math.hypot(next[0] - last[0], next[1] - last[1]);
+            last = next;
+        }
+    }
+    return out;
+}
+
+fn pointAlong(geo_parts: []const []s57.LonLat, lengths: ?[]const []const f64, along: f64) ?s57.LonLat {
     const first: ?s57.LonLat = for (geo_parts) |p| {
         if (p.len > 0) break p[0];
     } else null;
     if (!(along > 0)) return first;
     var left = along;
     var last = first;
-    for (geo_parts) |p| {
+    for (geo_parts, 0..) |p, pi| {
         for (0..p.len -| 1) |i| {
-            const len = worldLen(p[i], p[i + 1]);
+            const len = if (lengths) |l| l[pi][i] else worldLen(p[i], p[i + 1]);
             if (len <= 0) continue;
             // At the end of a part, the rounding does not move the point to the next.
             if (left <= len * (1 + 1e-9)) {
