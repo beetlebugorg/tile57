@@ -37,7 +37,7 @@ pub fn build(b: *std.Build) void {
     // One ztcl for the app, ztk, and the tile57:: commands. ztk has no
     // option for the modules, so its import of ztcl changes here.
     const ztk_mod = ztk_dep.module("ztk");
-    const ztcl_mod = smallZtcl(b, ztk_dep, target, optimize);
+    const ztcl_mod = smallZtcl(b, ztk_dep, target, optimize, false);
     ztk_mod.addImport("ztcl", ztcl_mod);
     // prim-gen writes the pixel loops of ztk. ztk builds it with the full
     // ztcl, so this is the same program with the small one.
@@ -45,7 +45,7 @@ pub fn build(b: *std.Build) void {
         .root_source_file = ztk_dep.path("tools/prim-gen/main.zig"),
         .target = b.graph.host,
         .optimize = .debug,
-        .imports = &.{.{ .name = "ztcl", .module = smallZtcl(b, ztk_dep, b.graph.host, .debug) }},
+        .imports = &.{.{ .name = "ztcl", .module = smallZtcl(b, ztk_dep, b.graph.host, .debug, false) }},
     }) });
     const gen_run = b.addRunArtifact(gen);
     const prim_lanes = gen_run.addOutputFileArg("prim_lanes.zig");
@@ -91,9 +91,9 @@ pub fn build(b: *std.Build) void {
 }
 
 /// The ztcl of ztk with no feature of `dropped_ztcl` and with the module json
-/// only.
-fn smallZtcl(b: *std.Build, ztk_dep: *std.Build.Dependency, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode) *std.Build.Module {
-    const mod = ztk_dep.builder.dependency("ztcl", .{ .target = target, .optimize = optimize, .drop = dropped_ztcl, .batteries = .core, .@"mod-json" = true }).module("ztcl");
+/// only. With `memfs` the root folder is in memory, as a page needs it.
+fn smallZtcl(b: *std.Build, ztk_dep: *std.Build.Dependency, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, memfs: bool) *std.Build.Module {
+    const mod = ztk_dep.builder.dependency("ztcl", .{ .target = target, .optimize = optimize, .drop = dropped_ztcl, .batteries = .core, .@"mod-json" = true, .memfs = memfs }).module("ztcl");
     // ztcl adds the terminal of ghostty to each build, and only the feature vt
     // reads it. An empty module in its place saves the tools of ghostty, more
     // than a minute before the compile of the app can start.
@@ -112,7 +112,10 @@ fn web(b: *std.Build, step: *std.Build.Step, ztk_dep: *std.Build.Dependency, opt
     const ztk = b.lazyImport(@This(), "ztk") orelse return;
     // No LTO: the sjlj lowering of Lua and libtess2 is a flag of the
     // compile of each C file, and LTO moves that step to the linker.
-    const base = ztk.webBase(ztk_dep.builder, .{ .lto = false });
+    var base = ztk.webBase(ztk_dep.builder, .{ .lto = false });
+    // The small ztcl of the app, in place of the full one of ztk: the page
+    // loads less.
+    base.ztcl = smallZtcl(b, ztk_dep, base.target, base.optimize, true);
     const wasi = b.resolveTargetQuery(.{ .cpu_arch = .wasm32, .os_tag = .wasi, .abi = .musl });
 
     const tcl_mod = b.dependency("tile57_tcl", .{ .target = wasi, .optimize = base.optimize }).module("tile57_tcl");
@@ -133,7 +136,7 @@ fn web(b: *std.Build, step: *std.Build.Step, ztk_dep: *std.Build.Dependency, opt
         .optimize = base.optimize,
         .strip = true,
         .link_libc = true,
-        .imports = &.{.{ .name = "ztk_web", .module = ztk.webWasm(b, base, .{ .extensions = commands }).root_module }},
+        .imports = &.{.{ .name = "ztk_web", .module = ztk.webWasm(b, base, .{ .extensions = commands, .drop = "terminal,webview" }).root_module }},
     }) });
     wasm.root_module.addObject(b.addObject(.{ .name = "web-wasi", .root_module = b.createModule(.{
         .root_source_file = b.path("web_wasi.zig"),

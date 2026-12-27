@@ -8,6 +8,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
+import zlib from "node:zlib";
 
 const [dir, out] = process.argv.slice(2);
 if (!dir) { console.error("usage: web-smoke.mjs FOLDER [OUT.png]"); process.exit(2); }
@@ -15,7 +16,12 @@ const enc = new TextEncoder(), dec = new TextDecoder();
 let failed = 0;
 const check = (ok, what) => { console.log(`${ok ? "ok" : "FAIL"}: ${what}`); if (!ok) failed++; };
 
-const module = await WebAssembly.compile(fs.readFileSync(path.join(dir, "ztk.wasm")));
+const bytes = fs.readFileSync(path.join(dir, "ztk.wasm"));
+const module = await WebAssembly.compile(bytes);
+// Each visitor loads this file, compressed by the server. A new feature of
+// ztk or ztcl that no script of the app uses goes into the list of build.zig.
+const most = 4_900_000, packed = zlib.gzipSync(bytes, { level: 9 }).length;
+check(packed <= most, `ztk.wasm is ${packed} bytes compressed, at most ${most}`);
 const needs = WebAssembly.Module.imports(module);
 const page = fs.readFileSync(path.join(dir, "ztk.js"), "utf8");
 check(!needs.some((i) => i.module.startsWith("wasi")), "the module has no WASI import");
