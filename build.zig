@@ -381,7 +381,20 @@ fn androidLibcFile(b: *std.Build, ndk: []const u8, triple: []const u8, api: u32)
     return b.addWriteFiles().add(b.fmt("android-libc-{s}.txt", .{triple}), content);
 }
 
+/// Stops a build of tile57 with a Zig other than the one that
+/// `.minimum_zig_version` of build.zig.zon names, which the workflows
+/// install too. A project with tile57 as a package builds it with
+/// the Zig of that project, so the check is for the root build alone.
+fn checkZig(b: *std.Build) void {
+    if (!b.isRoot()) return;
+    const want = zon.minimum_zig_version;
+    const have = @import("builtin").zig_version_string;
+    if (!std.mem.eql(u8, have, want))
+        std.process.fatal("tile57 builds with Zig {s}, and this is Zig {s}; see docs/docs/installation.md", .{ want, have });
+}
+
 pub fn build(b: *std.Build) void {
+    checkZig(b);
     // The S-101 PortrayalCatalog source (submodule, or the lazy dependency for
     // a fetched package). On the first pass of a fetch this is null — return so
     // zig downloads the package and re-runs build().

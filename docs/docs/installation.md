@@ -72,7 +72,7 @@ xattr -dr com.apple.quarantine tile57-$version-$target
 
 ## Build from source
 
-The build needs git and Zig 0.17.1, and no other tool: no CMake and no system libraries. Download Zig 0.17.1 from [ziglang.org/download](https://ziglang.org/download/), and put it in a folder of the `PATH`. PyPI has the same compiler, for a computer that has Python and does not reach that site. This makes a program `zig` from it:
+The build needs git and Zig 0.17.1, and no other tool: no CMake and no system libraries. With another version of Zig it stops with an error that names both versions. Download Zig 0.17.1 from [ziglang.org/download](https://ziglang.org/download/), and put it in a folder of the `PATH`. PyPI has the same compiler, for a computer that has Python and does not reach that site. This makes a program `zig` from it:
 
 ```sh
 python3 -m venv zig-venv
