@@ -8,7 +8,7 @@ exec tclsh "$0" "$@"
 #   scripts/catalogue-cases.sh build [-o OUT] [-cache DIR] [-j N]
 #   scripts/catalogue-cases.sh fetch [-cache DIR]
 #   scripts/catalogue-cases.sh charts ENC_ROOT OUT
-#   scripts/catalogue-cases.sh places [-o OUT] ENC_DIR|INDEX...
+#   scripts/catalogue-cases.sh places [-o OUT] [-catalog DIR] ENC_DIR|INDEX...
 #
 # select runs rarely, on a machine with a large set of charts. It runs
 # `tile57 cases index` on each `.000` under the ENC_DIRs, and picks a small
@@ -62,6 +62,11 @@ exec tclsh "$0" "$@"
 # a file with the output of `tile57 cases index --instances`, for a person
 # who runs that on many processors. All the charts of NOAA take about 5
 # minutes on one processor, and the folder has 13 MB.
+#
+# With DIR, the PortrayalCatalog folder, items.txt also has each item that
+# nothing draws, with 0 charts and the VARIANT norule. Its name is in no
+# file of DIR/Rules, in no line style or pattern that a rule uses, and not
+# in src/portray, where tile57 draws objects that no rule has.
 #
 # Environment: TILE57 is the tile57 program (default zig-out/bin/tile57).
 
@@ -129,6 +134,42 @@ proc readCatalogue {dir} {
     }
     if {![llength $items]} {die "no catalogue in $dir: give the PortrayalCatalog folder"}
     dict create items $items refs $refs
+}
+
+# The items that no rule and no code of tile57 can draw. A rule can join a
+# name from pieces, such as 'CRANES0' .. symbol: each item that begins with
+# such a piece counts as drawn. The digits of a depth are joined from
+# variables, so SOUNDG and SOUNDS are pieces too.
+proc unruled {dir} {
+    global root
+    set cat [readCatalogue $dir]
+    set used [dict create]
+    set pieces {SOUNDG SOUNDS}
+    foreach f [concat [glob -directory [file join $dir Rules] *.lua] \
+            [glob -directory [file join $root src portray] *.zig]] {
+        set ch [open $f]; set text [read $ch]; close $ch
+        if {[file extension $f] eq ".lua"} {regsub -all -line -- {--.*$} $text {} text}
+        foreach word [regexp -all -inline {[A-Za-z0-9_]+} $text] {dict set used $word 1}
+        foreach {- piece} [regexp -all -inline {([A-Z]{3,}[0-9]*)['"]\s*\.\.} $text] {lappend pieces $piece}
+    }
+    set drawn [lmap key [dict get $cat items] {
+        set id [string range $key 2 end]
+        if {![dict exists $used $id]} {
+            set at 0
+            foreach piece $pieces {if {[string match $piece* $id]} {set at 1; break}}
+            if {!$at} continue
+        }
+        set key
+    }]
+    lmap key [dict get $cat items] {
+        if {$key in $drawn} continue
+        set in 0
+        if {[dict exists $cat refs $key]} {
+            foreach c [dict get $cat refs $key] {if {$c in $drawn} {set in 1; break}}
+        }
+        if {$in} continue
+        set key
+    }
 }
 
 # The reason of an item with no case. A display item is drawn by the
@@ -736,10 +777,13 @@ proc places {argv} {
     set out [file join $root zig-out catalogue]
     set dirs {}
     set files {}
+    set catalog ""
     for {set i 0} {$i < [llength $argv]} {incr i} {
         set a [lindex $argv $i]
         if {$a eq "-o"} {
             set out [lindex $argv [incr i]]
+        } elseif {$a eq "-catalog"} {
+            set catalog [lindex $argv [incr i]]
         } elseif {[file isdirectory $a]} {
             lappend dirs $a
         } elseif {[file isfile $a]} {
@@ -748,7 +792,8 @@ proc places {argv} {
             die "no folder of charts and no index: $a"
         }
     }
-    if {![llength $dirs] && ![llength $files]} {die "use: places ?-o OUT? ENC_DIR|INDEX..."}
+    if {![llength $dirs] && ![llength $files]} {die "use: places ?-o OUT? ?-catalog DIR? ENC_DIR|INDEX..."}
+    set idle [expr {$catalog eq "" ? {} : [unruled $catalog]}]
     array set box {}
     set place [dict create]
     foreach f $files {
@@ -799,6 +844,10 @@ proc places {argv} {
         }
         close $ch
         puts $index "$word $id [dict size $charts] $variant"
+    }
+    foreach key $idle {
+        lassign [split $key :] kind id
+        if {![dict exists $items [list $kind $id]]} {puts $index "[dict get $words $kind] $id 0 norule"}
     }
     close $index
     log "[dict size $items] items on [array size box] charts in $dir"

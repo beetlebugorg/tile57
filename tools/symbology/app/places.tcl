@@ -75,8 +75,14 @@ proc symbology::places::total {} {
 
 proc symbology::places::count {kind id} {
     variable items
-    if {[dict exists $items $kind:$id]} {return [dict get $items $kind:$id]}
+    if {[dict exists $items $kind:$id] && ![Idle $kind $id]} {return [dict get $items $kind:$id]}
     return {}
+}
+
+# 1 when no rule draws the item: the script gives it the setting "norule".
+proc symbology::places::Idle {kind id} {
+    variable items
+    expr {[dict exists $items $kind:$id] && [lindex [dict get $items $kind:$id] 1] eq "norule"}
 }
 
 # The list has the depths of dangers only: the engine draws the plain soundings
@@ -90,7 +96,7 @@ proc symbology::places::soundings {id} {
 # gives. The words claim that no chart has the item only when that is known.
 proc symbology::places::why {kind id look} {
     set state [dict get $look state]
-    if {[dict exists $look in]} {
+    if {[dict exists $look in] && ![Idle $kind $id]} {
         lassign [dict get $look in] holder in
         set noun [expr {$holder eq "linestyle" ? "line style" : "pattern"}]
         return "$id is a part of the $noun $in. The page Where of $in shows the places."
@@ -101,6 +107,9 @@ proc symbology::places::why {kind id look} {
     }
     if {$state eq "display"} {
         return "The chart display draws $id itself, for example a scale bar, a cursor, or an update mark. It has no place on a chart."
+    }
+    if {[Idle $kind $id]} {
+        return "No rule draws $id. The catalogue has it, but no chart can show it."
     }
     return "The rules draw $id on none of the [symbology::cases number [total]] NOAA charts."
 }

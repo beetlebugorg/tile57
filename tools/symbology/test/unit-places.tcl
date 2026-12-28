@@ -48,6 +48,11 @@ test places-why {
         check {![string match "*none of the*" $text]} "$id: $text"
     }
     equal [symbology::places soundings BOYCAN11] ""
+    symbology::places read $placesunit::charts "symbol DSCWTR01 0 norule\n"
+    equal [symbology::places count symbol DSCWTR01] {}
+    equal [symbology::places why symbol DSCWTR01 {state absent}] \
+        "No rule draws DSCWTR01. The catalogue has it, but no chart can show it."
+    placesunit::load
 }
 
 # Guam is left of California, and California left of Charleston.
@@ -196,4 +201,30 @@ test places-script {
         {{symbol BOYCAN11 2 base} {symbol LIGHTS82 1 lights}}
         {{US5AAA 1 -79.90000 32.50000} {US5AAA 2 -80.10000 32.50000} {US5BBB 1 -69.50000 40.50000}}
         {{US5AAA 1 -79.90000 32.50000}}}]
+}
+
+# A small catalogue: the names that a rule has, joins, or uses by a line
+# style count as drawn. A comment does not.
+test places-script-names-what-no-rule-draws {
+    close [file tempfile dir]
+    file delete $dir
+    foreach {path text} {
+        cat/Symbols/BOYCAN11.svg "" cat/Symbols/CRANES01.svg "" cat/Symbols/CRANES11.svg ""
+        cat/Symbols/SOUNDG11.svg "" cat/Symbols/INLINE01.svg "" cat/Symbols/INIDLE01.svg ""
+        cat/LineStyles/USED1.xml {<symbol reference="INLINE01"/>}
+        cat/LineStyles/IDLE1.xml {<symbol reference="INIDLE01"/>}
+        cat/Rules/A.lua "x('PointInstruction:BOYCAN11')\nx('CRANES0' .. s)\n--x('CRANES1' .. s)\nx('LineInstruction:USED1')\n"
+        index.txt "C\tUS5AAA\t1\t0\t12000\t-80.5\t32.0\t-79.5\t33.0\n"
+    } {
+        file mkdir [file dirname [file join $dir $path]]
+        set ch [open [file join $dir $path] w]; puts -nonewline $ch [subst -nocommands -novariables $text]; close $ch
+    }
+    set code [catch {
+        exec sh [file join $unit::here .. .. .. scripts catalogue-cases.sh] places -o $dir -catalog [file join $dir cat] [file join $dir index.txt]
+    } said]
+    set got ""
+    if {!$code} {set ch [open [file join $dir places items.txt]]; set got [split [string trim [read $ch]] \n]; close $ch}
+    file delete -force $dir
+    check {$code == 0} $said
+    equal $got {{symbol CRANES11 0 norule} {symbol INIDLE01 0 norule} {linestyle IDLE1 0 norule}}
 }
