@@ -410,3 +410,63 @@ test "a chart outside of the world is lost with its reason (#157)" {
         }
     }
 }
+
+test "a second question about a place composes no tile, and has the same answer" {
+    var l: Library = undefined;
+    try l.init();
+    defer l.deinit();
+    for (l.charts) |both| {
+        const c = try compose(both);
+        defer c.deinit();
+        const lon, const lat = middle;
+        var first: [16]f32 = undefined;
+        try tile57.compose.waterAround(c, lon, lat, 13.5, 64, 0, &first);
+        const made = c.asked.made;
+        try t.expect(made > 0);
+        var next: [16]f32 = undefined;
+        try tile57.compose.waterAround(c, lon, lat, 13.5, 64, 0, &next);
+        try t.expectEqual(first, next);
+        // The report of a tap reads the tile that its ripple had.
+        var h: Hits = .{ .a = l.arena.allocator() };
+        try tile57.compose.queryPoint(c, lon, lat, 13.5, null, &.{ .ctx = &h, .feature = Hits.add });
+        const text = h.text.items;
+        try t.expect(text.len > 0);
+        try t.expectEqual(made, c.asked.made);
+        // Many other places take its room, and then it is made again.
+        for (0..8) |i| try tile57.compose.waterAround(c, lon + 0.2 * @as(f64, @floatFromInt(i + 1)), lat, 13.5, 64, 0, &next);
+        const then = c.asked.made;
+        h.text = .empty;
+        try tile57.compose.queryPoint(c, lon, lat, 13.5, null, &.{ .ctx = &h, .feature = Hits.add });
+        try t.expect(c.asked.made > then);
+        try t.expectEqualStrings(text, h.text.items);
+    }
+}
+
+test "questions from some threads at one time" {
+    var l: Library = undefined;
+    try l.init();
+    defer l.deinit();
+    const c = try compose(l.charts[1]);
+    defer c.deinit();
+    const Asker = struct {
+        fn run(src: *Compose, seed: usize, bad: *std.atomic.Value(u32)) void {
+            var want: [6][8]f32 = undefined;
+            for (0..60) |i| {
+                const k = (i * (seed + 1)) % 6;
+                var out: [8]f32 = undefined;
+                tile57.compose.waterAround(src, middle[0] + 0.03 * @as(f64, @floatFromInt(k)), middle[1], 14, 64, 0, &out) catch {
+                    _ = bad.fetchAdd(1, .monotonic);
+                    continue;
+                };
+                // The first thread asks for each place in turn, so it knows the answers.
+                if (i < 6) want[k] = out;
+                if (i >= 6 and seed == 0 and !std.meta.eql(want[k], out)) _ = bad.fetchAdd(1, .monotonic);
+            }
+        }
+    };
+    var bad: std.atomic.Value(u32) = .init(0);
+    var threads: [4]std.Thread = undefined;
+    for (&threads, 0..) |*x, i| x.* = try std.Thread.spawn(.{}, Asker.run, .{ c, i, &bad });
+    for (threads) |x| x.join();
+    try t.expectEqual(0, bad.load(.monotonic));
+}

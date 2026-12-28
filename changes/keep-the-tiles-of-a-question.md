@@ -1,0 +1,2 @@
+<!-- area: Speed -->
+- **A second question about the same place is ready in a few milliseconds.** `tile57_compose_water` and `tile57_compose_query` composed their tiles anew at each call. Near the border of some charts that is the slowest part of a tap. The composition now keeps the last four tiles that a question read, 8 MB at most for each, so the report of a tap also has the tile that its ripple read just before.
