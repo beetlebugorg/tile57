@@ -409,7 +409,9 @@ fn newPlaces(a: std.mem.Allocator, part: *const Partition, others: []const u32, 
     const at = s57.LonLat{ .lon_e7 = area.at[0], .lat_e7 = area.at[1] };
     const stays = shows(part, others, ci, first, old);
     const all = try points(a, area.rings);
-    const rings = try geometry.boolean.compute(a, all, try geometry.plane.rectClipRings(a, ground, around(boxOf(area))), .intersect);
+    const seen = try geometry.boolean.compute(a, all, try geometry.plane.rectClipRings(a, ground, around(boxOf(area))), .intersect);
+    // Parts can touch at a corner, and one ring can go around several of them.
+    const rings = try geometry.faces.split(a, seen);
     // The sign of the bake is right for an area with no part covered.
     if (stays and size(rings) > size(all) * (1 - 1e-6)) return &.{};
     var out = std.ArrayList(Place).empty;
