@@ -48,6 +48,8 @@ const Maker = struct {
             for (0..n) |i| text = try std.fmt.allocPrint(m.a, "{s}{s}{d}", .{ text, if (i == 0) "" else ",", all[m.r.uintLessThan(usize, all.len)] });
             return text;
         };
+        // Traffic in both directions can state each of them.
+        if (std.mem.eql(u8, m.class, "RadioCallingInPoint") and std.mem.eql(u8, name, "orientationValue") and m.r.boolean()) return m.pick(&.{ "45,225", "90.5,271.5" });
         if (std.mem.startsWith(u8, name, "orientation") or std.mem.startsWith(u8, name, "flareB")) return m.pick(&.{ "0", "45", "90.5", "123.45", "271.5", "359.6", "7" });
         if (std.mem.eql(u8, name, "communicationChannel")) return m.pick(&.{ "12", "VHF0016", "a;b" });
         if (std.mem.eql(u8, name, "dredgedDate")) return m.pick(&.{ "20200131", "2019" });

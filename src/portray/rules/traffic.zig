@@ -190,7 +190,15 @@ pub fn draw(out: *Stream, kind: Kind, _: usize, row: anytype, s: c.Settings) Err
         .RadioCallingInPoint => {
             try out.start(group, 18, s.plane());
             if (shape == .Curve) try out.add("Dash:0,3.6;LineStyle:_simple_,5.4,0.32,TRFCD;LineInstruction:_simple_");
-            if (oriented) try rotation(out, bearing.?, if (one_way) "RDOCAL02" else "RDOCAL03", shape == .Curve or flow != 3 or s.simplified_symbols) else try out.add("PointInstruction:RCLDEF01");
+            if (oriented) {
+                var directions = std.mem.splitScalar(u8, bearing.?, ',');
+                const first = directions.first();
+                // Traffic in both directions has one mark for each, or one mark for both.
+                const second = if (flow == 4) directions.next() else null;
+                const symbol: Str = if (one_way or second != null) "RDOCAL02" else "RDOCAL03";
+                try rotation(out, first, symbol, second == null and (shape == .Curve or flow != 3 or s.simplified_symbols));
+                if (second) |v| try rotation(out, v, symbol, true);
+            } else try out.add("PointInstruction:RCLDEF01");
             if (!oriented) {
                 if (c.firstName(row.root.children) != null) {
                     try out.add("LocalOffset:3.51,3.51;TextAlignVertical:Center;FontSize:10;FontColor:CHBLK");

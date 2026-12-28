@@ -161,9 +161,9 @@ pub fn cellFeatures(arena: std.mem.Allocator, cell: *const s57.Cell, indexes: []
     };
 }
 
-// The value type of an S-101 simple attribute, from the embedded feature
-// catalogue (catalogue.zig). The rules split a list value by this type.
-extern fn tgc_simple_valuetype(code: [*]const u8, code_len: usize, out_len: *usize) callconv(.c) [*]const u8;
+// True when the rules read the values of a simple attribute as a list
+// (catalogue.zig).
+extern fn tgc_simple_is_list(code: [*]const u8, code_len: usize) callconv(.c) bool;
 
 /// The S-101 view of an adapted attribute node. `root` is true for the node of
 /// the feature.
@@ -182,10 +182,7 @@ fn view(arena: std.mem.Allocator, node: adapter.CNode, root: bool) ![]const Attr
 /// split as the rule bridge (lua_shim.c) makes.
 fn values(arena: std.mem.Allocator, code: []const u8, raw: []const u8, root: bool) ![]const []const u8 {
     if (!root and std.mem.eql(u8, code, "signalGroup")) return signalGroups(arena, raw);
-    var vtl: usize = 0;
-    const vt = tgc_simple_valuetype(code.ptr, code.len, &vtl)[0..vtl];
-    const is_list = std.mem.eql(u8, vt, "enumeration") or std.mem.eql(u8, vt, "integer");
-    if (!is_list) return arena.dupe([]const u8, &.{raw});
+    if (!tgc_simple_is_list(code.ptr, code.len)) return arena.dupe([]const u8, &.{raw});
     var list = std.ArrayList([]const u8).empty;
     var it = std.mem.splitScalar(u8, raw, ',');
     while (it.next()) |part| {

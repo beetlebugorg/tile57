@@ -63,6 +63,7 @@ extern size_t tgc_info_binding_count(const char *code, size_t code_len);
 extern void tgc_binding(unsigned char kind, const char *code, size_t code_len, size_t j,
                         const char **ref, size_t *ref_len, int *lower, int *upper);
 extern const char *tgc_simple_valuetype(const char *code, size_t code_len, size_t *len);
+extern _Bool tgc_simple_is_list(const char *code, size_t code_len);
 
 /* Embedded S-101 Lua rule source by `require` name (rules_embed.zig). Returns the
  * source bytes (or NULL if the module isn't embedded) so the rules can be loaded
@@ -1103,13 +1104,11 @@ static int lp_feature_simple_attr(lua_State *L) { /* (id, path, code) -> {value(
         /* enumeration / integer attributes are S-57 comma-separated lists (e.g.
          * COLOUR "1,3", NATSUR "4,6"); the framework expects ONE array element per
          * value, so a rule like hasValue(COLOUR, 3) can match. text / real / date
-         * values are single-valued and served verbatim. Mirrors Go splitValue
-         * (s101/complex.go:258). */
+         * values are single-valued and served verbatim, but a radio calling-in
+         * point can have two directions. */
         size_t vtl = 0;
         const char *vt = tgc_simple_valuetype(code, strlen(code), &vtl);
-        int is_list = vt != NULL &&
-            ((vtl == 11 && memcmp(vt, "enumeration", 11) == 0) ||
-             (vtl == 7 && memcmp(vt, "integer", 7) == 0));
+        int is_list = tgc_simple_is_list(code, strlen(code));
         /* The signalGroup of a rhythm (rhythmOfLight, sectorCharacteristics) is a
          * list: SIGGRP "(6)(1)" of Q(6)+LFl has one group in brackets for each
          * rhythm. Each value keeps its brackets. The signalGroup of a feature (a

@@ -1683,3 +1683,42 @@ test "a rock, a wreck, and an obstruction are three kinds, and two of each kind 
     const wreck = want[1].choice.shoal[0] orelse want[1].choice.shoal[1].?;
     try std.testing.expect(!std.mem.eql(u8, rock, wreck));
 }
+
+// Only an S-101 chart can state two directions. Its reader joins them with a comma.
+test "a radio calling-in point shows a mark for each of its two directions" {
+    portray.setQuiet(true);
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const Case = struct { flow: []const u8, bearing: []const u8, marks: []const u8 };
+    const one = "Rotation:GeographicCRS,45;PointInstruction:RDOCAL02";
+    const rows = [_]Case{
+        .{ .flow = "4", .bearing = "45,225", .marks = one ++ ";Rotation:GeographicCRS,225;PointInstruction:RDOCAL02;Rotation:PortrayalCRS,0" },
+        .{ .flow = "4", .bearing = "45", .marks = "Rotation:GeographicCRS,45;PointInstruction:RDOCAL03;Rotation:PortrayalCRS,0" },
+        .{ .flow = "1", .bearing = "45", .marks = one },
+        // Traffic in one direction has one mark, with the first of the two.
+        .{ .flow = "1", .bearing = "45,225", .marks = one },
+    };
+    var b = try write.Builder.init(a, .{ .dsnm = "TEST11.000", .isdt = "20261228", .params = .{ .cscl = 12000 } });
+    var adapted: [rows.len]portray.Adapted = undefined;
+    for (rows, &adapted, 0..) |row, *to, i| {
+        const at = [3]f64{ -76.47 + @as(f64, @floatFromInt(i)) * 0.01, 38.95, 0 };
+        _ = try b.point(try b.objectCode("RDOCAL"), .{ .lon = at[0], .lat = at[1] }, &.{});
+        to.* = .{
+            .feature_index = @intCast(i),
+            .code = "RadioCallingInPoint",
+            .primitive = "Point",
+            .root = .{ .simple = try a.dupe(@typeInfo(@FieldType(@FieldType(portray.Adapted, "root"), "simple")).pointer.child, &.{
+                .{ .name = "trafficFlow", .value = row.flow },
+                .{ .name = "orientationValue", .value = row.bearing },
+            }) },
+            .points = try a.dupe([3]f64, &.{at}),
+        };
+    }
+    const cell = try s57.parseCell(a, try b.write(a, null));
+    for (rows, try portray.portrayCellWithAdapted(a, &cell, &adapted, "", .{})) |row, stream| {
+        errdefer std.debug.print("{s} {s}: {s}\n", .{ row.flow, row.bearing, stream orelse "-" });
+        try std.testing.expect(has(stream, row.marks));
+        try std.testing.expectEqual(std.mem.count(u8, row.marks, "PointInstruction"), std.mem.count(u8, stream.?, "PointInstruction"));
+    }
+}
