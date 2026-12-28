@@ -34,4 +34,5 @@ test {
     _ = native;
     _ = source;
     _ = @import("source_test.zig");
+    _ = @import("s65_test.zig");
 }

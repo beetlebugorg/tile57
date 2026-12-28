@@ -48,7 +48,7 @@ fn drawingOf(f: s57.Feature) Drawing {
 }
 
 /// True when `f` of an S-57 chart has a geometry and no S-101 class. A topmark
-/// is not one of them: it is a part of its buoy or beacon. A meta object, such as
+/// is not one of them: it is a part of its buoy or beacon, or a daymark. A meta object, such as
 /// M_HOPA, is not one either: it tells about the data and not about the sea, and
 /// the display has no mark for it.
 pub fn isUnmapped(f: s57.Feature) bool {

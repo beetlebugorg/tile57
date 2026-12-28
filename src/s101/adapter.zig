@@ -666,8 +666,8 @@ fn segmentLength(p: s57.LonLat, q: s57.LonLat) f64 {
 // S-57 encodes a buoy/beacon topmark as a SEPARATE TOPMAR point feature
 // co-located with its parent; S-101 models it as a complex attribute ON the
 // parent (read by the TOPMAR02 CSP). Index TOPMAR features by location so each
-// can be folded into its co-located parent, and drop the standalone TOPMAR
-// (it has no S-101 feature class and would portray as a magenta unknown mark).
+// can be folded into its co-located parent. A TOPMAR with no such parent, for
+// example on a light vessel or a pile, is a Daymark (S-65 §12.6).
 // Port of internal/engine/portrayal/s101topmark.go + s101/complex.go.
 
 const TopmarkData = struct { shape: []const u8, colour: []const u8 };
@@ -692,10 +692,23 @@ fn buildTopmarkIndex(a: std.mem.Allocator, cell: *const s57.Cell) !std.StringHas
     return idx;
 }
 
-// A buoy/beacon (or light float) carries a topmark — its S-101 rule reads
-// feature.topmark. Matched by S-57 acronym, like the Go isTopmarkParent.
-fn isTopmarkParent(objl: u16) bool {
-    const acr = catalogue.acronymByObjl(objl) orelse return false;
+/// The places of the objects that take the TOPMAR at their position.
+fn buildTopmarkParents(a: std.mem.Allocator, cell: *const s57.Cell) !std.StringHashMap(void) {
+    var places = std.StringHashMap(void).init(a);
+    for (cell.features) |f| {
+        if (!isTopmarkParent(f)) continue;
+        try places.put(try pointLocKey(a, cell.pointGeometry(f) orelse continue), {});
+    }
+    return places;
+}
+
+/// True when a TOPMAR at the position of `f` is a part of `f`: a buoy, a beacon,
+/// or a light float. An installation buoy takes it too, and S-101 has no topmark
+/// for that class, so it goes nowhere (S-65 §12.4.1).
+fn isTopmarkParent(f: s57.Feature) bool {
+    if (f.prim != 1) return false;
+    if (f.objl == s57.OBJL_MORFAC) return std.mem.eql(u8, resolveClass(f) orelse "", "MooringBuoy");
+    const acr = catalogue.acronymByObjl(f.objl) orelse return false;
     return std.mem.startsWith(u8, acr, "BOY") or
         std.mem.startsWith(u8, acr, "BCN") or
         std.mem.eql(u8, acr, "LITFLT");
@@ -705,7 +718,7 @@ fn isTopmarkParent(objl: u16) bool {
 /// one position, and the class of `f` has a topmark. The display draws it with
 /// `f`, so no drawing names the TOPMAR feature itself.
 pub fn isTopmarkOf(cell: *const s57.Cell, topmark: s57.Feature, f: s57.Feature) bool {
-    if (topmark.objl != s57.OBJL_TOPMAR or f.prim != 1 or !isTopmarkParent(f.objl)) return false;
+    if (topmark.objl != s57.OBJL_TOPMAR or !isTopmarkParent(f)) return false;
     const x = cell.pointGeometry(topmark) orelse return false;
     const y = cell.pointGeometry(f) orelse return false;
     return x.lon_e7 == y.lon_e7 and x.lat_e7 == y.lat_e7;
@@ -1668,19 +1681,24 @@ pub fn adaptCell(a: std.mem.Allocator, cell: *const s57.Cell) ![]Adapted {
     // TOPMAR features (built from the FULL feature set) fold into co-located
     // buoys/beacons below; the standalone features are then skipped.
     var topmark_index = try buildTopmarkIndex(a, cell);
+    const topmark_parents: std.StringHashMap(void) = if (topmark_index.count() == 0) .init(a) else try buildTopmarkParents(a, cell);
     const sector_index = try buildSectorIndex(a, cell);
     for (cell.features, 0..) |f, i| {
         // SOUNDG (objl 129) is emitted directly as a multipoint by scene
         // (bypassing portrayal), so don't portray it — it would just error on the
         // multipoint primitive the rule path doesn't model.
         if (f.objl == 129) continue;
-        // TOPMAR is folded into its co-located buoy/beacon as the topmark complex
-        // (below); the standalone feature has no S-101 class, so don't portray it.
-        if (f.objl == s57.OBJL_TOPMAR) continue;
         // S-57 object class -> S-101 feature class, including the attribute-dependent
         // aliases (LIGHTS, MORFAC, ADMARE, TSELNE/TSEZNE) and the meta classes (M_*);
         // an unmapped class is skipped.
-        const code = resolveClass(f) orelse continue;
+        const code = if (f.objl == s57.OBJL_TOPMAR) code: {
+            // A buoy or a beacon at the position has it as its topmark complex (below).
+            // On a light vessel, a pile, or anything else it is a mark of its own: S-65
+            // §12.6 names the first two, and no mark may go with no word about it.
+            const pt = cell.pointGeometry(f) orelse continue;
+            if (topmark_parents.contains(try pointLocKey(a, pt))) continue;
+            break :code "Daymark";
+        } else resolveClass(f) orelse continue;
         const prim = primitiveName(f.prim);
         if (prim.len == 0) continue;
         // S-65 Annex B §10.1.1: surface is NOT an allowable geometric primitive for
@@ -1962,7 +1980,7 @@ pub fn adaptCell(a: std.mem.Allocator, cell: *const s57.Cell) ![]Adapted {
         // TOPMAR folding: a co-located TOPMAR's shape/colour -> the parent's
         // S-101 `topmark` complex (read by the TOPMAR02 CSP, which picks the
         // topmark symbol from topmarkDaymarkShape). Mirrors s101/complex.go.
-        if (isTopmarkParent(f.objl)) {
+        if (isTopmarkParent(f) and !std.mem.eql(u8, code, "InstallationBuoy")) {
             if (cell.pointGeometry(f)) |pt| {
                 const key = try pointLocKey(a, pt);
                 if (topmark_index.get(key)) |tm| {
