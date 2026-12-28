@@ -44,6 +44,10 @@ pub const RasterCanvas = struct {
     top: u32 = 0,
     record: ?Recorder = null,
 
+    // Reuse untranslated offsets while the join radius stays the same.
+    disc_radius: ?f32 = null,
+    disc_offsets: [64]cv.Point = undefined,
+
     // Per-draw scratch, reused across calls.
     edges: std.ArrayList(Edge) = .empty,
     active: std.ArrayList(Edge) = .empty,
@@ -58,6 +62,7 @@ pub const RasterCanvas = struct {
 
     pub const Recorder = struct {
         ptr: *anyopaque,
+        fast: ?*const fn (*anyopaque, []const Edge, Paint, cv.FillRule, f32, f32) cv.Error!bool = null,
         add: *const fn (*anyopaque, []const Edge, Paint, cv.FillRule, f32, f32) cv.Error!void,
     };
 
@@ -221,11 +226,17 @@ pub const RasterCanvas = struct {
     // (deterministic formula) so joins stay round at chart line widths.
     fn addDisc(self: *RasterCanvas, c: cv.Point, r: f32) !void {
         const n: usize = @intFromFloat(@max(8, @min(64, @ceil(r * 4))));
+        if (self.disc_radius == null or self.disc_radius.? != r) {
+            for (1..n) |i| {
+                const t = -2.0 * std.math.pi * @as(f32, @floatFromInt(i)) / @as(f32, @floatFromInt(n));
+                self.disc_offsets[i - 1] = .{ .x = r * @cos(t), .y = r * @sin(t) };
+            }
+            self.disc_radius = r;
+        }
         const first = cv.Point{ .x = c.x + r, .y = c.y };
         var prev = first;
-        for (1..n) |i| {
-            const t = -2.0 * std.math.pi * @as(f32, @floatFromInt(i)) / @as(f32, @floatFromInt(n));
-            const pt = cv.Point{ .x = c.x + r * @cos(t), .y = c.y + r * @sin(t) };
+        for (self.disc_offsets[0 .. n - 1]) |offset| {
+            const pt = cv.Point{ .x = c.x + offset.x, .y = c.y + offset.y };
             try self.addEdge(prev, pt);
             prev = pt;
         }
@@ -274,6 +285,106 @@ pub const RasterCanvas = struct {
 
     pub const Paint = union(enum) { solid: cv.Color, pattern: *const cv.Pattern };
 
+    // For a small stroke the quad and each round join give one positive
+    // interval per sample. Accept that shortcut only if the crossings prove it.
+    const Interval = struct { lo: f32, hi: f32 };
+    const Band = struct {
+        open: f32 = undefined,
+        dir: i32 = 0,
+        len: usize = 0,
+        parts: [14]Interval = undefined,
+
+        fn cross(b: *Band, x: f32, dir: i32) bool {
+            if (b.dir == 0) {
+                b.dir = dir;
+                b.open = x;
+                return true;
+            }
+            if (b.dir != -dir) return false;
+            b.dir = 0;
+            var lo = if (dir < 0) b.open else x;
+            var hi = if (dir < 0) x else b.open;
+            if (lo > hi or !std.math.isFinite(lo) or !std.math.isFinite(hi)) return false;
+            if (lo == hi) return true;
+            var k: usize = 0;
+            while (k < b.len) {
+                const p = b.parts[k];
+                if (hi < p.lo or lo > p.hi) {
+                    k += 1;
+                    continue;
+                }
+                if (lo >= p.lo and hi <= p.hi) return true;
+                lo = @min(lo, p.lo);
+                hi = @max(hi, p.hi);
+                b.len -= 1;
+                b.parts[k] = b.parts[b.len];
+            }
+            if (b.len == b.parts.len) return false;
+            b.parts[b.len] = .{ .lo = lo, .hi = hi };
+            b.len += 1;
+            return true;
+        }
+    };
+
+    // Keep the ordinary path when pixels to the left of x=2 are touched.
+    // For x>=2 every f32 endpoint is on a 2^-22 or coarser grid. With a
+    // quarter weight the sums up to 1 remain exact in any interval order.
+    pub noinline fn compact(a: Allocator, edges: []const Edge, x: u32, y: u32, w: u32, h: u32, width: u32) !?Mask {
+        if (SUBSAMPLES != 4 or x < 2 or w == 0 or h == 0 or h > 64 or y + h > 1 << 20) return null;
+        const n = std.math.mul(usize, w, h) catch return null;
+        // A retained sample uses 4 bytes. Keep a useful margin below 20 bytes per edge.
+        if (n > edges.len * 2) return null;
+        var storage: [256]Band align(64) = undefined;
+        const rows = storage[0 .. h * SUBSAMPLES];
+        for (rows) |*row| {
+            row.dir = 0;
+            row.len = 0;
+        }
+        const first = y * SUBSAMPLES;
+        const start: f32 = @floatFromInt(first);
+        const end: f32 = @floatFromInt(first + rows.len);
+        // Round joins coalesce many short spans. Visit the discs before the quads.
+        var i = edges.len;
+        while (i > 0) {
+            i -= 1;
+            const e = edges[i];
+            const low: u32 = @intFromFloat(@min(end, @max(start, @ceil(e.y0 * SUBSAMPLES - 0.5))));
+            const high: u32 = @intFromFloat(@max(start, @min(end, @ceil(e.y1 * SUBSAMPLES - 0.5))));
+            var q = low;
+            while (q < high) : (q += 1) {
+                const sy = (@as(f32, @floatFromInt(q)) + 0.5) * SUB_WEIGHT;
+                const at = e.x0 + (sy - e.y0) * (e.x1 - e.x0) / (e.y1 - e.y0);
+                if (!rows[q - first].cross(at, e.dir)) return null;
+            }
+        }
+        for (rows) |*row| if (row.dir != 0) return null;
+        const values = try a.alloc(f32, n);
+        @memset(values, 0);
+        const wf: f32 = @floatFromInt(width);
+        for (0..h) |j| {
+            const dst = values[j * w ..][0..w];
+            for (rows[j * SUBSAMPLES ..][0..SUBSAMPLES]) |*row| for (row.parts[0..row.len]) |span| {
+                const xa = span.lo;
+                const xb = @min(span.hi, wf);
+                if (xa >= xb) continue;
+                if (xa < @as(f32, @floatFromInt(x)) or xb > @as(f32, @floatFromInt(x + w))) {
+                    a.free(values);
+                    return null;
+                }
+                accumulate(dst, x, @intFromFloat(@floor(xa)), @intFromFloat(@floor(xb)), xa, xb);
+            };
+        }
+        return .{ .x = x, .y = y, .w = w, .h = h, .values = values };
+    }
+
+    pub const Mask = struct {
+        x: u32,
+        y: u32,
+        w: u32,
+        h: u32,
+        values: []f32,
+    };
+
     fn rasterize(self: *RasterCanvas, paint: Paint, rule: cv.FillRule) !void {
         if (self.edges.items.len == 0) return;
         if (paint == .solid and paint.solid.a == 0) return;
@@ -288,6 +399,7 @@ pub const RasterCanvas = struct {
         }
         if (ymax <= 0 or ymin >= hf) return;
 
+        if (self.record) |sink| if (sink.fast) |fast| if (try fast(sink.ptr, self.edges.items, paint, rule, ymin, ymax)) return;
         // Active-edge sweep: edges sorted by top; add as the scanline reaches
         // them, drop when passed.
         // Edges with the same top can come in any order: the crossings of a
@@ -365,7 +477,7 @@ pub const RasterCanvas = struct {
                 }
             }
             if (self.cov_lo >= self.cov_hi) continue;
-            self.compositeRow(y, paint);
+            self.compositeRow(y, paint, self.cov[self.cov_lo..self.cov_hi], self.cov_lo);
             @memset(self.cov[self.cov_lo..self.cov_hi], 0);
             self.cov_lo = std.math.maxInt(usize);
             self.cov_hi = 0;
@@ -386,26 +498,44 @@ pub const RasterCanvas = struct {
         const last: usize = @intFromFloat(@floor(xb));
         self.cov_lo = @min(self.cov_lo, first);
         self.cov_hi = @max(self.cov_hi, @min(last + 1, self.cov.len));
+        accumulate(self.cov, 0, first, last, xa, xb);
+    }
+
+    fn accumulate(cov: []f32, origin: usize, first: usize, last: usize, xa: f32, xb: f32) void {
         if (first == last) {
-            self.cov[first] += (xb - xa) * SUB_WEIGHT;
+            cov[first - origin] += (xb - xa) * SUB_WEIGHT;
             return;
         }
-        self.cov[first] += (@as(f32, @floatFromInt(first + 1)) - xa) * SUB_WEIGHT;
+        cov[first - origin] += (@as(f32, @floatFromInt(first + 1)) - xa) * SUB_WEIGHT;
         var i = first + 1;
-        while (i < last) : (i += 1) self.cov[i] += SUB_WEIGHT;
-        if (last < self.cov.len) self.cov[last] += (xb - @as(f32, @floatFromInt(last))) * SUB_WEIGHT;
+        while (i < last) : (i += 1) cov[i - origin] += SUB_WEIGHT;
+        if (last - origin < cov.len) cov[last - origin] += (xb - @as(f32, @floatFromInt(last))) * SUB_WEIGHT;
+    }
+
+    /// Paint only the intersection of the cached mask and this window.
+    pub fn shade(self: *RasterCanvas, m: Mask, paint: Paint) void {
+        const x0 = @max(self.left, m.x);
+        const x1 = @min(self.left + self.w, m.x + m.w);
+        if (x1 <= x0) return;
+        const y0 = @max(self.top, m.y);
+        const y1 = @min(self.top + self.h, m.y + m.h);
+        var y = y0;
+        while (y < y1) : (y += 1) {
+            const offset = @as(usize, y - m.y) * m.w + (x0 - m.x);
+            self.compositeRow(y, paint, m.values[offset..][0 .. x1 - x0], x0);
+        }
     }
 
     // Straight-alpha src-over of the row's accumulated coverage. Solid paint
     // uses one color; pattern paint samples the repeat cell at (x mod w,
     // y mod h) — the phase is canvas-anchored so adjacent fills tile as one.
-    fn compositeRow(self: *RasterCanvas, y: u32, paint: Paint) void {
+    fn compositeRow(self: *RasterCanvas, y: u32, paint: Paint, coverage: []const f32, from: usize) void {
         const row = self.px[@as(usize, y - self.top) * self.w * 4 ..];
         const opaque_px: ?[4]u8 = switch (paint) {
             .solid => |k| if (k.a == 255) .{ k.r, k.g, k.b, 255 } else null,
             .pattern => null,
         };
-        for (self.cov[self.cov_lo..self.cov_hi], self.cov_lo..) |c, i| {
+        for (coverage, from..) |c, i| {
             if (c <= 0) continue;
             const at = (i - self.left) * 4;
             // The blend below gives the paint itself here.
