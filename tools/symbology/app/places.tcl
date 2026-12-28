@@ -44,7 +44,7 @@
 # This file is pure Tcl 8.6, with no Tk and no file I/O.
 
 namespace eval symbology::places {
-    namespace export read total count why soundings chart file rows step squares groups charts fit most px at move nearer boxes coast level shore zoom short
+    namespace export read total count why soundings chart file rows step squares groups charts fit most px at move nearer boxes coast level shore zoom short bytes
     namespace ensemble create
 
     variable list {}
@@ -353,6 +353,12 @@ proc symbology::places::shore {level box} {
 # The zoom of the Inspector, 9 to 17: a chart of 1:12,000 has 15.5.
 proc symbology::places::zoom {scale} {
     return [expr {max(9, min(17, round(log(559082264.0 / $scale) / log(2) * 2) / 2.0))}]
+}
+
+# The size of a file in words.
+proc symbology::places::bytes {n} {
+    if {$n < 999500} {return "[expr {$n > 0 ? max(1, round($n / 1000.0)) : 0}] KB"}
+    return "[format %.1f [expr {$n / 1e6}]] MB"
 }
 
 proc symbology::places::short {n} {

@@ -229,6 +229,11 @@ test places-script-names-what-no-rule-draws {
     equal $got {{symbol CRANES11 0 norule} {symbol INIDLE01 0 norule} {linestyle IDLE1 0 norule}}
 }
 
+test places-bytes-in-words {
+    equal [lmap n {0 1499 451022 999499 999500 12345678} {symbology::places bytes $n}] \
+        {{0 KB} {1 KB} {451 KB} {999 KB} {1.0 MB} {12.3 MB}}
+}
+
 test places-coast-gives-the-lines-of-a-part {
     equal [lmap z {0 3.8 6 7.8 15} {symbology::places level $z}] {world far middle near near}
     equal [symbology::places shore near {0 0 2 1}] {}

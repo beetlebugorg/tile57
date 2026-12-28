@@ -5,7 +5,8 @@
 //!
 //! The app is Tcl only. The interpreter has no file, channel, exec, or
 //! socket capability. The app reads files only through `app::read`, below
-//! the folders of the flags.
+//! the folders of the flags. The host loads a chart of NOAA into a folder
+//! that the user chose, and that folder is one more (`app::noaa`).
 //!
 //! Usage: tile57-symbology [FLAGS]
 //!
@@ -368,6 +369,7 @@ pub fn main(init: std.process.Init) !void {
         .dark = flags.dark,
         .prefs_path = prefs_path,
         .roots = roots.items,
+        .network = flags.test_path == null,
         .ground_name = ground_name,
         .app_file = appFile,
         .density = density,
@@ -408,7 +410,7 @@ pub fn main(init: std.process.Init) !void {
 fn readable(ctx: ?*anyopaque, real: []const u8) bool {
     const roots: *std.ArrayList(app_host.Root) = @ptrCast(@alignCast(ctx.?));
     for (roots.items) |r| if (app_host.below(real, r.real)) return true;
-    return false;
+    return app_host.belowFolder(real);
 }
 
 fn scriptError(it: *ztcl.Interp, e: anyerror) void {

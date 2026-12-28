@@ -10,6 +10,15 @@
 //!     app::theme set light|dark       sets the scheme; a system change no longer changes it
 //!     app::theme set system           the scheme follows the system again
 //!     app::read REL                   the bytes of a file below a read root
+//!     app::file REL                   the real path of a file below a read root,
+//!                                     for tile57::, which reads its updates too
+//!     app::noaa folder ?ask?          the folder for the charts of NOAA, or "". With ask
+//!                                     the user chooses it in a dialog
+//!     app::noaa size NAME             asks NOAA for the size of a chart
+//!     app::noaa load NAME             loads a chart into the folder (noaa.zig)
+//!     app::noaa state                 a dict for the last of these two: name kind state
+//!                                     (run, done, fail) total got error, or ""
+//!     app::noaa stop                  forgets it
 //!     app::pick                       the open dialog: a dict with name and bytes of the
 //!                                     chart file, or "" (a page gives the file later)
 //!     app::dropped PATH               the same dict, for a file that the user dropped
@@ -17,7 +26,7 @@
 //!     app::open URL                   opens an http or https URL in the browser
 //!     app::source NAME                runs the file NAME of app/
 //!     app::text NAME                  the text of the file NAME of app/
-//!     app::config                     a dict: ground cases enc headless dark density web
+//!     app::config                     a dict: ground cases enc headless dark density web noaa
 //!                                     (density: the device pixels in one logical pixel now)
 //!
 //! The preference file is $XDG_CONFIG_HOME/tile57/symbology.json, else
@@ -32,6 +41,11 @@
 //! `app::pick` and `app::dropped` read a file outside the read roots: the
 //! user names it in a dialog or with a drop. Both take a chart file only, a
 //! .000 or a .pmtiles whose first bytes have the form of its kind.
+//!
+//! The folder for the charts of NOAA is one more read root. It is the only
+//! folder where the app writes a chart. The user chooses it in a dialog,
+//! and the preference noaa-folder keeps it. A test chooses it with
+//! `app::test::folder PATH`.
 //!
 //! In a browser (web.zig), `Host.page` gives the calls of the page: the
 //! page keeps the preferences and the route, opens a URL, and gives the
@@ -54,6 +68,7 @@ pub fn processId() u32 {
 }
 extern "kernel32" fn GetCurrentProcessId() callconv(.winapi) u32;
 const ztcl = @import("ztcl");
+const noaa = @import("noaa.zig");
 
 const Interp = ztcl.interp.Interp;
 const Value = ztcl.value.Value;
@@ -97,6 +112,11 @@ pub const Host = struct {
     prefs: std.StringArrayHashMapUnmanaged([]const u8) = .empty,
     route: []const u8 = "",
     roots: []const Root = &.{},
+    /// The real path of the folder for the charts of NOAA, or "".
+    noaa_folder: []const u8 = "",
+    /// The last job of `app::noaa`.
+    noaa_job: ?*noaa.Job = null,
+    network: bool = false,
     /// The name of the ground file below its root, or "".
     ground_name: []const u8 = "",
     /// The last URL of `app::open`.
@@ -121,6 +141,8 @@ pub const Host = struct {
         h.prefs.deinit(h.gpa);
         if (h.route.len > 0) h.gpa.free(h.route);
         if (h.opened.len > 0) h.gpa.free(h.opened);
+        if (h.noaa_folder.len > 0) h.gpa.free(h.noaa_folder);
+        if (!on_web) if (h.noaa_job) |j| j.stop();
         h.* = undefined;
     }
 };
@@ -135,10 +157,13 @@ fn of() *Host {
 pub fn register(it: *Interp, h: *Host) !void {
     host = h;
     loadPrefs(h);
+    if (h.prefs.get("noaa-folder")) |path| setFolder(h, path) catch {};
     try it.register("app::prefs", cmdPrefs);
     try it.register("app::route", cmdRoute);
     try it.register("app::theme", cmdTheme);
     try it.register("app::read", cmdRead);
+    try it.register("app::file", cmdFile);
+    try it.register("app::noaa", cmdNoaa);
     try it.register("app::pick", cmdPick);
     try it.register("app::dropped", cmdDropped);
     try it.register("app::json", cmdJson);
@@ -151,6 +176,7 @@ pub fn register(it: *Interp, h: *Host) !void {
 /// Adds `app::test::run`, for --test only.
 pub fn registerTest(it: *Interp) !void {
     try it.register("app::test::run", cmdTestRun);
+    try it.register("app::test::folder", cmdTestFolder);
 }
 
 /// The preference file of an environment, or null.
@@ -323,8 +349,18 @@ pub fn below(real: []const u8, root: []const u8) bool {
     return isSep(root[root.len - 1]) or isSep(real[root.len]);
 }
 
+/// True when the real path `real` is below the folder for the charts of NOAA.
+pub fn belowFolder(real: []const u8) bool {
+    const h = host orelse return false;
+    return h.noaa_folder.len > 0 and below(real, h.noaa_folder);
+}
+
 fn isSep(c: u8) bool {
     return c == '/' or (builtin.os.tag == .windows and c == '\\');
+}
+
+test {
+    _ = noaa;
 }
 
 test "below" {
@@ -345,22 +381,109 @@ fn cmdRead(it: *Interp, argv: []const Value, _: ?*Cmd) Error!Value {
     if (rel.len == 0 or std.fs.path.isAbsolute(rel)) return it.fail("bad path \"{s}\": must be relative to a read root", .{rel});
     const a = it.alloc();
     if (h.page) |p| return ztcl.value.newBytes(a, try a.dupe(u8, try p.read(it, rel)));
+    const real = try find(it, h, rel);
+    const bytes = std.Io.Dir.cwd().readFileAlloc(h.io, real, h.gpa, .limited(512 << 20)) catch |e|
+        return it.fail("cannot read \"{s}\": {s}", .{ rel, @errorName(e) });
+    defer h.gpa.free(bytes);
+    return ztcl.value.newBytes(a, try a.dupe(u8, bytes));
+}
+
+/// The real path of the file `rel` below the first read root that has it.
+fn find(it: *Interp, h: *Host, rel: []const u8) Error![]const u8 {
+    const a = it.alloc();
     var outside = false;
-    for (h.roots) |r| {
-        const joined = try std.fs.path.join(a, &.{ r.real, rel });
+    for (0..h.roots.len + 1) |i| {
+        const root = if (i < h.roots.len) h.roots[i].real else h.noaa_folder;
+        if (root.len == 0) continue;
+        const joined = try std.fs.path.join(a, &.{ root, rel });
         const real = std.Io.Dir.cwd().realPathFileAlloc(h.io, joined, h.gpa) catch continue;
         defer h.gpa.free(real);
-        if (!below(real, r.real)) {
-            outside = true;
-            continue;
-        }
-        const bytes = std.Io.Dir.cwd().readFileAlloc(h.io, real, h.gpa, .limited(512 << 20)) catch |e|
-            return it.fail("cannot read \"{s}\": {s}", .{ rel, @errorName(e) });
-        defer h.gpa.free(bytes);
-        return ztcl.value.newBytes(a, try a.dupe(u8, bytes));
+        if (below(real, root)) return a.dupe(u8, real);
+        outside = true;
     }
     if (outside) return it.fail("path \"{s}\" is outside the read roots", .{rel});
     return it.fail("no file \"{s}\" below the read roots", .{rel});
+}
+
+fn cmdFile(it: *Interp, argv: []const Value, _: ?*Cmd) Error!Value {
+    if (argv.len != 2) return it.wrongArgs("app::file rel");
+    const h = of();
+    const rel = try it.str(argv[1]);
+    if (rel.len == 0 or std.fs.path.isAbsolute(rel)) return it.fail("bad path \"{s}\": must be relative to a read root", .{rel});
+    if (comptime on_web) return it.fail("a page has no files", .{});
+    return strVal(it, try find(it, h, rel));
+}
+
+// ---- charts of NOAA ------------------------------------------------------------------
+
+fn setFolder(h: *Host, path: []const u8) !void {
+    if (comptime on_web) return;
+    var dir = try std.Io.Dir.cwd().openDir(h.io, path, .{});
+    dir.close(h.io);
+    const real = try std.Io.Dir.cwd().realPathFileAlloc(h.io, path, h.gpa);
+    defer h.gpa.free(real);
+    const new = try h.gpa.dupe(u8, real);
+    if (h.noaa_folder.len > 0) h.gpa.free(h.noaa_folder);
+    h.noaa_folder = new;
+}
+
+fn chooseFolder(it: *Interp, h: *Host, path: []const u8) Error!void {
+    setFolder(h, path) catch |e| return it.fail("cannot use the folder \"{s}\": {s}", .{ path, @errorName(e) });
+    const cmd = try ztcl.value.newList(it.alloc(), &.{ .{ .str = "app::prefs" }, .{ .str = "set" }, .{ .str = "noaa-folder" }, .{ .str = h.noaa_folder } });
+    _ = try it.eval(try it.str(cmd));
+}
+
+fn cmdTestFolder(it: *Interp, argv: []const Value, _: ?*Cmd) Error!Value {
+    if (argv.len != 2) return it.wrongArgs("app::test::folder path");
+    try chooseFolder(it, of(), try it.str(argv[1]));
+    return Value.empty;
+}
+
+fn cmdNoaa(it: *Interp, argv: []const Value, _: ?*Cmd) Error!Value {
+    const usage = "app::noaa folder ?ask? | app::noaa size|load name | app::noaa state|stop";
+    if (argv.len < 2 or argv.len > 3) return it.wrongArgs(usage);
+    if (comptime on_web) return it.fail("a page loads no chart of NOAA", .{});
+    const h = of();
+    const op = try it.str(argv[1]);
+    const arg = if (argv.len == 3) try it.str(argv[2]) else "";
+    if (std.mem.eql(u8, op, "folder")) {
+        if (argv.len == 3) {
+            if (!std.mem.eql(u8, arg, "ask")) return it.wrongArgs(usage);
+            const path = try it.alloc().dupe(u8, try it.str(try it.eval(
+                \\tk_chooseDirectory -parent . -mustexist 1 -title "A folder for the charts of NOAA"
+            )));
+            if (path.len == 0) return Value.empty;
+            try chooseFolder(it, h, path);
+        }
+        return strVal(it, h.noaa_folder);
+    }
+    if (argv.len == 3) {
+        const kind: noaa.Job.Kind = if (std.mem.eql(u8, op, "size")) .size else if (std.mem.eql(u8, op, "load")) .load else return it.wrongArgs(usage);
+        if (!noaa.goodName(arg)) return it.fail("bad chart name \"{s}\"", .{arg});
+        if (kind == .load and h.noaa_folder.len == 0) return it.fail("no folder for the charts of NOAA", .{});
+        if (!h.network) return it.fail("no network here", .{});
+        if (h.noaa_job) |j| j.stop();
+        h.noaa_job = null;
+        h.noaa_job = noaa.Job.start(h.gpa, h.io, kind, arg, h.noaa_folder) catch |e|
+            return it.fail("cannot start: {s}", .{@errorName(e)});
+        return Value.empty;
+    }
+    const j = h.noaa_job orelse return Value.empty;
+    if (std.mem.eql(u8, op, "stop")) {
+        h.noaa_job = null;
+        j.stop();
+        return Value.empty;
+    }
+    if (!std.mem.eql(u8, op, "state")) return it.wrongArgs(usage);
+    const state = j.state.load(.acquire);
+    return ztcl.value.newList(it.alloc(), &.{
+        .{ .str = "name" },  try strVal(it, &j.name),
+        .{ .str = "kind" },  .{ .str = @tagName(j.kind) },
+        .{ .str = "state" }, .{ .str = @tagName(state) },
+        .{ .str = "total" }, .{ .int = @intCast(j.total.load(.acquire)) },
+        .{ .str = "got" },   .{ .int = @intCast(j.got.load(.acquire)) },
+        .{ .str = "error" }, .{ .str = if (state == .fail) noaa.reason(j.err) else "" },
+    });
 }
 
 // ---- a chart file of the user ----------------------------------------------------
@@ -371,9 +494,7 @@ fn cmdRead(it: *Interp, argv: []const Value, _: ?*Cmd) Error!Value {
 pub fn isChartFile(name: []const u8, bytes: []const u8) bool {
     const ext = std.fs.path.extension(name);
     if (std.ascii.eqlIgnoreCase(ext, ".pmtiles")) return std.mem.startsWith(u8, bytes, "PMTiles");
-    if (!std.ascii.eqlIgnoreCase(ext, ".000") or bytes.len < 24) return false;
-    for (bytes[0..5]) |c| if (!std.ascii.isDigit(c)) return false;
-    return bytes[6] == 'L';
+    return std.ascii.eqlIgnoreCase(ext, ".000") and noaa.isCell(bytes);
 }
 
 fn chartFile(it: *Interp, path: []const u8, bytes: []const u8) Error!Value {
@@ -536,6 +657,8 @@ fn cmdConfig(it: *Interp, argv: []const Value, _: ?*Cmd) Error!Value {
         .{ .str = "dark" },     .{ .int = @intFromBool(h.dark) },
         .{ .str = "density" },  .{ .double = h.density(it) },
         .{ .str = "web" },      .{ .int = @intFromBool(h.page != null) },
+        // A run of --test loads nothing from the network.
+        .{ .str = "noaa" },     .{ .int = @intFromBool(h.network) },
     });
 }
 

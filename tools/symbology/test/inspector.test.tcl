@@ -92,7 +92,7 @@ test inspector-2.1 {a click shows the features there, with the attributes in wor
     insptest::start
     # The middle of the canvas is on the place of a light.
     set geometry [engine::chartgeometry [dict get $symbology::inspector::chart handle] \
-        [dict get $symbology::inspector::chart bytes] LIGHTS]
+        [dict get $symbology::inspector::chart source] LIGHTS]
     set handle [dict get $symbology::inspector::chart handle]
     foreach i [engine::chartfeatures $handle LIGHTS] {
         set attrs [dict get [engine::chartfeature $handle $i] attrs]
@@ -131,7 +131,7 @@ test inspector-2.6 {the name of a beacon is as on the chart, and the line below 
         if {[dict exists [engine::chartfeature $h $i] attrs OBJNAM]} break
     }
     set name [dict get [engine::chartfeature $h $i] attrs OBJNAM]
-    symbology::inspector::pick {*}[dict get [engine::chartgeometry $h [dict get $symbology::inspector::chart bytes] BCNSPP] $i coordinates]
+    symbology::inspector::pick {*}[dict get [engine::chartgeometry $h [dict get $symbology::inspector::chart source] BCNSPP] $i coordinates]
     symbology::inspector::select [insptest::row $name]
     set t $paths::drawer.instructions.tree
     foreach id [$t children {}] {
@@ -172,7 +172,7 @@ test inspector-2.7 {a click finds what the picture shows with the minimum scale 
         set attrs [dict get [engine::chartfeature $h $i] attrs]
         if {[dict exists $attrs SCAMIN] && [dict get $attrs SCAMIN] < 100000} break
     }
-    set at [dict get [engine::chartgeometry $h [dict get $symbology::inspector::chart bytes] BOYLAT] $i coordinates]
+    set at [dict get [engine::chartgeometry $h [dict get $symbology::inspector::chart source] BOYLAT] $i coordinates]
     symbology::inspector::go {*}$at 12
     set out {}
     foreach mariner {{} {ignore_scamin 1} {}} {
@@ -323,6 +323,13 @@ test inspector-5.2 {a file that is no chart gives a message} -body {
 } -cleanup {
     symbology::history::notice ""
 } -result {"paths.tcl" is not a chart: a chart is a .000 or a .pmtiles file.}
+
+test inspector-5.2.1 {a chart of a folder opens by its path, so the engine reads the updates beside it} -body {
+    symbology::state::set item US5MD1MC
+    update
+    set c $symbology::inspector::chart
+    list [string match "*/US5MD1MC.000" [dict get $c source]] [dict get $c update] [dict get $c complete]
+} -result {1 0 1}
 
 test inspector-5.3 {bytes that do not parse give a message, and another chart opens after it} -body {
     symbology::inspector::add BAD.000 "012345L garbage"

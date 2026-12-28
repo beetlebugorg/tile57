@@ -30,6 +30,17 @@ Frame.wpage > Frame.wbar {
 }
 Frame.wbar > TLabel.note { margin-left: 8px; font-variant-numeric: tabular-nums; }
 
+/* The question before the load of a chart. */
+Frame.wpage > Frame.woffer {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex-shrink: 0;
+  padding: 4px 4px 8px 4px;
+}
+Frame.woffer > TLabel.otext { color: var(--fg); font-variant-numeric: tabular-nums; }
+Frame.woffer > Frame.wbar { display: flex; gap: 6px; }
+
 Frame.wpage > Frame.wlist { flex: 2 1 130px; min-height: 90px; }
 Frame.wlist Treeview { font-size: 13px; font-variant-numeric: tabular-nums; }
 
