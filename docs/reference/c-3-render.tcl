@@ -124,6 +124,105 @@ command tile57_chart_open_tiles {
     }
 }
 
+command tile57_zip_open {
+    group c:Render
+    synopsis {tile57_status tile57_zip_open(const char *path, tile57_zip **out, tile57_error *err);}
+    summary {Opens a ZIP with charts, so that `tile57_zip_open_tiles` opens the charts in place.}
+    description {
+        The call reads the list of the entries and no chart. The handle keeps no file open, and nothing goes to the disk.
+    }
+    argument out { summary {Gets the handle on `TILE57_OK`, and NULL on a failure.} }
+    status TILE57_ERR_BADARG {An argument is NULL, or PATH is empty.}
+    status TILE57_ERR_IO {The call cannot open PATH.}
+    status TILE57_ERR_PARSE {The file is not a valid ZIP.}
+    code c {
+        tile57_zip *zip = NULL;
+        tile57_chart *chart = NULL;
+        tile57_error err;
+        if (tile57_zip_open("MD_ENCs.zip", &zip, &err) != TILE57_OK) return 1;
+        tile57_status s = tile57_zip_open_tiles(zip, "ENC_ROOT/US5MD1MC/US5MD1MC.000", &chart, &err);
+        tile57_zip_close(zip);
+        if (s != TILE57_OK) return 1;
+        tile57_chart_close(chart);
+    }
+    see {tile57_zip_open_tiles tile57_zip_close tile57_zip_list}
+    zig {
+        function {tile57.ZipSet.open}
+        errors tile57.ZipSet.open {anyerror}
+        synopsis {pub fn ZipSet.open(io: std.Io, path: []const u8) !*ZipSet}
+        code {
+            fn openZip() !void {
+                const set = try tile57.ZipSet.open(io, "MD_ENCs.zip");
+                defer set.release();
+            }
+        }
+    }
+}
+
+command tile57_zip_open_tiles {
+    group c:Render
+    synopsis {tile57_status tile57_zip_open_tiles(tile57_zip *zip, const char *name, tile57_chart **out, tile57_error *err);}
+    summary {Opens a chart in an open ZIP with its updates, as `tile57_chart_open_tiles` opens a file.}
+    description {
+        NAME is the entry of the base file, as `tile57_zip_list` gives it. The updates come from the same ZIP. Threads can open charts of one ZIP at the same time.
+
+        A chart with a missing update opens. `tile57_chart_report` names the update, and gives the edition and the last update of the chart.
+
+        The rules read the chart in the ZIP again. A ZIP that is gone, or one with other data, gives an error from the call that needs the chart, and never an empty tile. `tile57_chart_tiles_status` tells the reason. When the same ZIP is back, the next call works.
+    }
+    argument out { summary {Gets the chart on `TILE57_OK`, and NULL on a failure.} }
+    status TILE57_ERR_BADARG {An argument is NULL, or NAME is empty.}
+    status TILE57_ERR_IO {The ZIP is gone, or has no entry NAME.}
+    status TILE57_ERR_PARSE {The entry is damaged, is not a chart, or is an update.}
+    code c {
+        tile57_zip *zip = NULL;
+        tile57_chart *chart = NULL;
+        tile57_error err;
+        if (tile57_zip_open("MD_ENCs.zip", &zip, &err) != TILE57_OK) return 1;
+        if (tile57_zip_open_tiles(zip, "ENC_ROOT/US5MD1MC/US5MD1MC.000", &chart, &err) != TILE57_OK)
+            fprintf(stderr, "%s\n", err.message);
+        tile57_zip_close(zip);
+        tile57_chart_close(chart);
+    }
+    see {tile57_zip_open tile57_chart_open_tiles tile57_chart_tiles_status tile57_chart_report}
+    zig {
+        function {tile57.Chart.openTilesZip}
+        errors tile57.Chart.openTilesZip {anyerror}
+        synopsis {pub fn Chart.openTilesZip(set: *ZipSet, entry: []const u8) !*Chart}
+        code {
+            fn openInZip() !void {
+                const set = try tile57.ZipSet.open(io, "MD_ENCs.zip");
+                defer set.release();
+                var chart = try tile57.Chart.openTilesZip(set, "ENC_ROOT/US5MD1MC/US5MD1MC.000");
+                defer chart.deinit();
+            }
+        }
+    }
+}
+
+command tile57_zip_close {
+    group c:Render
+    synopsis {void tile57_zip_close(tile57_zip *zip);}
+    summary {Closes the handle of a ZIP. NULL is a no-op.}
+    description {
+        Charts from the ZIP can stay open, and close in any order. They need the ZIP file at its path until they close.
+    }
+    code c {
+        tile57_zip_close(NULL);
+    }
+    see {tile57_zip_open tile57_chart_close}
+    zig {
+        function {tile57.ZipSet.release}
+        synopsis {pub fn ZipSet.release(set: *ZipSet) void}
+        code {
+            fn closeZip() !void {
+                const set = try tile57.ZipSet.open(io, "MD_ENCs.zip");
+                set.release();
+            }
+        }
+    }
+}
+
 command tile57_chart_tiles_status {
     group c:Render
     synopsis {tile57_status tile57_chart_tiles_status(const tile57_chart *chart, tile57_error *err);}

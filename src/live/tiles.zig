@@ -38,11 +38,23 @@ pub const Ready = struct {
 pub const From = union(enum) {
     file: struct { io: std.Io, path: []const u8 },
     memory: struct { files: source.Files, name: []const u8 },
+    archive: Archived,
+
+    /// A chart in an archive that some charts have in common. `read` gives its files
+    /// with the allocator of the chart, and `release` ends the share of this chart.
+    pub const Archived = struct {
+        ctx: *anyopaque,
+        entry: usize,
+        name: []const u8,
+        read: *const fn (ctx: *anyopaque, entry: usize) anyerror!source.Files,
+        release: *const fn (ctx: *anyopaque) void,
+    };
 
     pub fn name(f: From) []const u8 {
         return switch (f) {
             .file => |x| x.path,
             .memory => |x| x.name,
+            .archive => |x| x.name,
         };
     }
 
@@ -53,7 +65,20 @@ pub const From = union(enum) {
                 x.files.deinit(gpa);
                 gpa.free(x.name);
             },
+            .archive => |x| {
+                gpa.free(x.name);
+                x.release(x.ctx);
+            },
         }
+    }
+
+    /// The files again, for a chart that keeps none of them.
+    fn read(f: From, gpa: Allocator) anyerror!source.Files {
+        return switch (f) {
+            .file => |x| source.read(x.io, gpa, std.Io.Dir.cwd(), x.path, null),
+            .archive => |x| x.read(x.ctx, x.entry),
+            .memory => unreachable,
+        };
     }
 };
 
@@ -313,8 +338,7 @@ pub const Tiles = struct {
 
     /// Recheck the edition on a cold disk hit as on any other reload.
     fn readChecked(t: *Tiles) Error!source.Files {
-        const f = t.from.file;
-        var files = source.read(f.io, t.gpa, std.Io.Dir.cwd(), f.path, null) catch |e| return switch (e) {
+        var files = t.from.read(t.gpa) catch |e| return switch (e) {
             error.OutOfMemory => error.OutOfMemory,
             error.FileNotFound => error.FileNotFound,
             error.AccessDenied => error.AccessDenied,
@@ -328,10 +352,10 @@ pub const Tiles = struct {
     fn load(t: *Tiles) Error!Ready {
         switch (t.from) {
             .memory => |m| return t.prepare(&m.files, m.name),
-            .file => |f| {
+            .file, .archive => {
                 var files = try t.readChecked();
                 defer files.deinit(t.gpa);
-                return t.prepare(&files, f.path);
+                return t.prepare(&files, t.from.name());
             },
         }
     }
@@ -369,7 +393,7 @@ pub const Tiles = struct {
             shelf.lock.unlock();
             return null;
         };
-        const check = t.ready == null and t.from == .file;
+        const check = t.ready == null and t.from != .memory;
         t.users += 1;
         shelf.clock += 1;
         t.used = shelf.clock;

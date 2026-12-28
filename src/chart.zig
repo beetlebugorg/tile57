@@ -762,6 +762,40 @@ pub const CellFiles = source.Files;
 /// after. The zip reads and the on-disk reads share it.
 pub const MAX_CELL_BYTES: u64 = source.max_file_bytes;
 
+/// An open ZIP that charts share. It lives until its owner and each chart from it let
+/// go, in any order. Only the list of the entries is in memory.
+pub const ZipSet = struct {
+    io: std.Io,
+    arc: zipsrc.Archive,
+    users: std.atomic.Value(usize) = .init(1),
+
+    pub fn open(io: std.Io, path: []const u8) !*ZipSet {
+        const set = try gpa.create(ZipSet);
+        errdefer gpa.destroy(set);
+        set.* = .{ .io = io, .arc = try zipsrc.Archive.open(gpa, io, path) };
+        return set;
+    }
+
+    fn retain(set: *ZipSet) void {
+        _ = set.users.fetchAdd(1, .monotonic);
+    }
+
+    pub fn release(set: *ZipSet) void {
+        if (set.users.fetchSub(1, .acq_rel) != 1) return;
+        set.arc.deinit();
+        gpa.destroy(set);
+    }
+
+    fn read(ctx: *anyopaque, entry: usize) anyerror!source.Files {
+        const set: *ZipSet = @ptrCast(@alignCast(ctx));
+        return readCellFromZip(set.io, &set.arc, entry);
+    }
+
+    fn drop(ctx: *anyopaque) void {
+        release(@ptrCast(@alignCast(ctx)));
+    }
+};
+
 /// `source.read` out of a zip: the base entry plus its updates, each
 /// inflated on its own. Nothing is written to disk and nothing larger than one
 /// cell is held.
@@ -784,13 +818,15 @@ pub fn readCellFromZip(io: std.Io, arc: *const zipsrc.Archive, idx: usize) !Cell
         }
         gpa.free(updates);
     }
+    // One bound for the chart: small entries can expand to a thousand big updates.
+    var left = MAX_CELL_BYTES - base.len;
     for (up_idx) |ui| {
         const un = try gpa.dupe(u8, std.fs.path.basename(arc.entries[ui].name));
         updates[n] = .{ .name = un, .number = source.fileNumber(un) orelse 0, .bytes = null, .fault = .unreadable };
         n += 1;
         // An entry with a wrong CRC does not read. The chart stays, and its
         // report names the file.
-        updates[n - 1].bytes = arc.readAlloc(gpa, io, ui, MAX_CELL_BYTES) catch |e| switch (e) {
+        updates[n - 1].bytes = arc.readAlloc(gpa, io, ui, left) catch |e| switch (e) {
             error.OutOfMemory => return error.OutOfMemory,
             error.ChecksumMismatch => blk: {
                 updates[n - 1].fault = .wrong_crc;
@@ -798,6 +834,7 @@ pub fn readCellFromZip(io: std.Io, arc: *const zipsrc.Archive, idx: usize) !Cell
             },
             else => null,
         };
+        if (updates[n - 1].bytes) |b| left -= b.len;
     }
     return .{ .name = name, .base = base, .updates = updates, .looked = source.fileNumber(name) == 0 };
 }
@@ -814,7 +851,7 @@ fn filesInZip(io: std.Io, arc: *const zipsrc.Archive, idx: usize, base: []const 
     for (files) |k| {
         const at = arc.entries[k].name;
         if (k == idx or !std.mem.eql(u8, path.basename(at), name)) continue;
-        const bytes = arc.readAlloc(gpa, io, k, MAX_CELL_BYTES) catch "";
+        const bytes = arc.readAlloc(gpa, io, k, MAX_CELL_BYTES) catch |e| if (e == error.OutOfMemory) return e else "";
         defer gpa.free(bytes);
         if (!source.sameEdition(base, bytes)) try others.put(gpa, path.dirname(at) orelse "", {});
     }
@@ -3114,6 +3151,22 @@ pub const Chart = struct {
         defer files.deinit(gpa);
         const src = try openOutline(&files, .{ .file = .{ .io = io, .path = own } });
         src.source_path = gpa.dupe(u8, path) catch null;
+        return src;
+    }
+
+    /// `openTiles` for the base file `entry` of a ZIP that stays open. Threads can open
+    /// charts of one ZIP at the same time. Nothing goes to the disk.
+    pub fn openTilesZip(set: *ZipSet, entry: []const u8) !*Chart {
+        const i = set.arc.find(entry) orelse return error.FileNotFound;
+        if ((source.fileNumber(entry) orelse 0) != 0) return error.UpdateAsBase;
+        const own = try gpa.dupe(u8, entry);
+        errdefer gpa.free(own);
+        var files = try readCellFromZip(set.io, &set.arc, i);
+        defer files.deinit(gpa);
+        set.retain();
+        errdefer set.release();
+        const src = try openOutline(&files, .{ .archive = .{ .ctx = set, .entry = i, .name = own, .read = ZipSet.read, .release = ZipSet.drop } });
+        src.source_path = gpa.dupe(u8, entry) catch null;
         return src;
     }
 

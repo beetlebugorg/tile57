@@ -1292,6 +1292,7 @@ pub fn build(b: *std.Build) void {
     for ([_][]const u8{ "src/live/verification_test.zig", "src/live/tiles_test.zig" }) |path| {
         const verification = addPkgTest(b, views, path, target, optimize, &.{
             .{ .name = "tile57", .module = tile57_mod },
+            .{ .name = "zipsrc", .module = zipsrc_mod },
         });
         verification.link_libc = true;
     }

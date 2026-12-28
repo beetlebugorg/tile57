@@ -1,0 +1,2 @@
+<!-- area: API -->
+- **A chart opens straight from the ZIP of its download.** `tile57_zip_open` opens the ZIP, and `tile57_zip_open_tiles` opens a chart in it with its updates. Nothing goes to the disk. Threads can open charts of one ZIP at the same time, and the ZIP and its charts can close in any order. A chart with a missing update opens, and its report names the update. When the ZIP is gone or has other data, the call that needs the chart gives an error.

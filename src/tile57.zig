@@ -32,6 +32,8 @@ pub const Chart = chart.Chart;
 /// The checked S-57 record and point cache for live views.
 pub const SourceCache = chart.SourceCache;
 pub const retainSources = chart.retainSources;
+/// A ZIP with charts that `Chart.openTilesZip` opens in place.
+pub const ZipSet = chart.ZipSet;
 pub const Format = chart.Format;
 pub const ChartInput = chart.ChartInput;
 /// The open of one source chart (.000), S-57 or native S-101, with its updates:

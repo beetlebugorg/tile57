@@ -816,6 +816,32 @@ export fn tile57_chart_open_tiles(path: ?[*:0]const u8, out: ?*?*Chart, err: ?*C
     return OK;
 }
 
+/// Open a ZIP to open its charts in place. See tile57.h.
+export fn tile57_zip_open(path: ?[*:0]const u8, out: ?*?*chart.ZipSet, err: ?*CError) callconv(.c) c_int {
+    const o = out orelse return failWith(err, .badarg, "out must not be null");
+    o.* = null;
+    const p = spanOpt(path) orelse return failWith(err, .badarg, "path must not be null");
+    if (p.len == 0) return failWith(err, .badarg, "path must not be empty");
+    o.* = chart.ZipSet.open(sharedIo(), p) catch |e| return failCtx(err, e, p);
+    return OK;
+}
+
+/// The charts that are open keep what they need. See tile57.h.
+export fn tile57_zip_close(zip: ?*chart.ZipSet) callconv(.c) void {
+    if (zip) |z| z.release();
+}
+
+/// tile57_chart_open_tiles for a chart in an open ZIP. See tile57.h.
+export fn tile57_zip_open_tiles(zip: ?*chart.ZipSet, name: ?[*:0]const u8, out: ?*?*Chart, err: ?*CError) callconv(.c) c_int {
+    const o = out orelse return failWith(err, .badarg, "out must not be null");
+    o.* = null;
+    const z = zip orelse return failWith(err, .badarg, "zip must not be null");
+    const n = spanOpt(name) orelse return failWith(err, .badarg, "name must not be null");
+    if (n.len == 0) return failWith(err, .badarg, "name must not be empty");
+    o.* = Chart.openTilesZip(z, n) catch |e| return failCtx(err, e, n);
+    return OK;
+}
+
 /// Why the last tile of the chart failed. See tile57.h.
 export fn tile57_chart_tiles_status(handle: ?*const Chart, err: ?*CError) callconv(.c) c_int {
     const c = handle orelse return failWith(err, .badarg, "chart must not be null");
