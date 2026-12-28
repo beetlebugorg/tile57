@@ -70,6 +70,46 @@ Use one name for one thing. The project uses these names (CLAUDE.md: The API sty
 
 Do not name an AI model or an AI vendor in the repository.
 
+## Marine words
+
+A mariner reads our docs, our test pages, and our messages. Use the word that stands on a chart or in the sailing directions, and use one word for one thing.
+
+| Write | Meaning | Do not write |
+|---|---|---|
+| symbol | The drawing that stands for one object of the chart. | sign, icon |
+| pattern | A small drawing that repeats over an area. | texture |
+| limit | The line around an area of the chart, such as a restricted area. | boundary, border |
+| edge | The line where two colors of the picture meet. | limit |
+| sounding | A measured depth at one point, shown as a number. | depth number |
+| depth contour | A line that joins points of the same depth. | depth line |
+| depth area | An area with a smallest and a largest depth. | depth zone |
+| safety contour | The depth contour between the water that is safe for the ship and the water that is not. The mariner sets its depth. | danger line |
+| safety depth | Soundings of this depth or less are black, and deeper ones are gray. The mariner sets it. | warning depth |
+| chart datum | The water level from which a chart counts its depths. | zero level |
+| drying area | Ground that the tide covers and uncovers. | ground that dries |
+| drying height | How far such ground is above the chart datum. | negative depth |
+| awash | At the level of the chart datum. | at the surface |
+| unsurveyed area | Water that nobody has measured. | water with no survey |
+| seabed | The ground under the water. | sea floor, bottom |
+| obstruction | A danger on the seabed or in the water that is no rock and no wreck, or whose kind is unknown. | obstacle |
+| isolated danger symbol | The symbol of a danger that is too shallow for the ship, in water that is otherwise safe. | danger sign |
+| buoy | A mark that floats and is anchored. | floating sign |
+| beacon | A mark that stands on the ground. | fixed buoy |
+| topmark | The shape at the top of a buoy or a beacon. | top sign |
+| conspicuous | Easy to see from the water, and so good for a bearing. | that a person sees well |
+| light characteristic | The rhythm and the color of a light, such as Fl(2) R 10s. | the words of a light |
+| nominal range | The distance at which a light can be seen in clear weather, by its strength alone. | that a ship sees from 8 miles |
+| sector | The part of the horizon in which a light has one color. | slice, angle |
+| nautical mile | 1,852 m. Write "nautical miles" in full, or "M" in the text of a light. | mile |
+| vertical clearance | The free height under a bridge or an overhead cable. | 45 m above the water |
+| overhead cable, submarine cable | A cable over the water, and a cable on or in the seabed. | cable alone |
+| magnetic variation | The angle between true north and magnetic north. | declination |
+| alert | Each call for the attention of the mariner. An alarm is the most urgent kind. | alarm for all kinds |
+
+The largest scale shows the smallest area: 1:10,000 is a larger scale than 1:50,000.
+
+Three uses keep their words: a name in code or in the data, the exact text of a chart in quotation marks, and "sign" for plus and minus. For a word that is not here, use the one of Chart No. 1 of the United States, which NOAA publishes for free.
+
 ## Commands in the docs
 
 - A command, a function, or an option in a sentence is code: `tile57 bake`, `tile57_chart_open`, `-Doptimize`.
