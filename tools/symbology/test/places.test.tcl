@@ -99,7 +99,18 @@ test places-1.3 {an item that needs a mariner setting says it} -body {
 test places-1.4 {an item on no chart says it} -body {
     set out [list [dict get [placetest::show symbols BOYCAR01] text]]
     lappend out [winfo ismapped $paths::wheremap] [winfo ismapped $paths::wherenone]
-} -result {{None of the 5 NOAA charts shows BOYCAR01.} 0 1}
+} -result {{The rules draw BOYCAR01 on none of the 5 NOAA charts.} 0 1}
+
+test places-1.4.1 {a digit of a depth says which depths count, with places and without} -body {
+    dict set placetest::files places/items.txt "symbol BOYCAN11 4 base\nsymbol BOYLAT13 1 lights\nsymbol BCNCAR01 1 base\nsymbol SOUNDG01 1 base\n"
+    dict set placetest::files places/symbol-SOUNDG01.txt "US5CHS 1 -79.95000 32.75000\n"
+    set symbology::placepage::index {}
+    set out [string match "*rocks and wrecks only*" [dict get [placetest::show symbols SOUNDG56] text]]
+    placetest::show symbols SOUNDG01
+    lappend out [string match "*rocks and wrecks only*" [$paths::where.head.note cget -text]]
+    placetest::show symbols BOYCAN11
+    lappend out [string match "*rocks and wrecks only*" [$paths::where.head.note cget -text]]
+} -result {1 1 0}
 
 test places-1.5 {a file that does not load says it, and the next item is good} -body {
     dict set placetest::files places/items.txt "symbol BOYCAN11 4 base\nsymbol BOYLAT13 1 lights\nsymbol BCNCAR01 1 base\nsymbol BOYCAR02 1 base\n"

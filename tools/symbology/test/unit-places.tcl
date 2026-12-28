@@ -28,6 +28,28 @@ test places-counts {
     equal [symbology::places file linestyle CTYARE51] places/linestyle-CTYARE51.txt
 }
 
+# An item with no place gets the true reason.
+test places-why {
+    placesunit::load
+    equal [symbology::places why symbol BOYCAR01 {state absent}] \
+        "The rules draw BOYCAR01 on none of the 3 NOAA charts."
+    equal [symbology::places why symbol CLIFFSUB2 {state cases cases x}] \
+        "The rules draw CLIFFSUB2 on none of the 3 NOAA charts."
+    equal [symbology::places why symbol EMAREMG1 {state cases cases x in {linestyle MARSYS51}}] \
+        "EMAREMG1 is a part of the line style MARSYS51. The page Where of MARSYS51 shows the places."
+    foreach {kind id look words} {
+        symbol SOUNDG56 {state absent} "The list has no place for SOUNDG56. The list has the depths of dangers*"
+        symbol SOUNDS20 {state variant near {}} "The list has no place for SOUNDS20.*does not count them."
+        pattern DIAMOND1 {state absent} "*mariner setting*does not count it."
+        symbol SCALEB10 {state display} "The chart display draws SCALEB10 itself*"
+    } {
+        set text [symbology::places why $kind $id $look]
+        check {[string match $words $text]} "$id: $text"
+        check {![string match "*none of the*" $text]} "$id: $text"
+    }
+    equal [symbology::places soundings BOYCAN11] ""
+}
+
 # Guam is left of California, and California left of Charleston.
 test places-pacific-in-the-middle {
     set x {}

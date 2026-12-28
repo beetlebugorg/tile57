@@ -215,6 +215,12 @@ proc symbology::placepage::Needs {variant} {
     return [expr {$words eq "" ? "" : " Only with the mariner setting $words."}]
 }
 
+# The words for a digit of a depth, or "".
+proc symbology::placepage::Only {id} {
+    set words [symbology::places soundings $id]
+    return [expr {$words eq "" ? "" : " $words"}]
+}
+
 proc symbology::placepage::Message {state text} {
     variable listing
     after cancel $listing
@@ -252,7 +258,9 @@ proc symbology::placepage::Sync {} {
     if {$id eq ""} {return [Message none "Select a $noun to see where it is."]}
     set count [symbology::places count $kind $id]
     if {$count eq ""} {
-        return [Message none "None of the [symbology::cases number [symbology::places total]] NOAA charts shows $id."]
+        # The Real charts page has the parts and the reasons.
+        symbology::casepage::Load
+        return [Message none [symbology::places why $kind $id [symbology::cases look $kind $id]]]
     }
     if {[catch {app::read [symbology::places file $kind $id]} text options]} {
         if {[lrange [dict get $options -errorcode] 0 1] eq "TILE57 PENDING"} {
@@ -270,7 +278,7 @@ proc symbology::placepage::Sync {} {
     foreach p {head well bar list} {ztk::class $v.$p remove gone}
     ztk::class $v.none add gone
     $v.head.count configure -text "On [symbology::cases number $charts] of [symbology::cases number [symbology::places total]] NOAA charts"
-    $v.head.note configure -text "Each number is the count of the charts in a square. Click a square to go nearer.[Needs $variant]"
+    $v.head.note configure -text "Each number is the count of the charts in a square. Click a square to go nearer.[Needs $variant][Only $id]"
     update idletasks
     Draw
 }

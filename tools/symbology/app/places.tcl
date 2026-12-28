@@ -4,6 +4,8 @@
 #   symbology::places read CHARTS ITEMS   ;# the texts of charts.txt and items.txt
 #   symbology::places total               ;# the count of all the charts
 #   symbology::places count KIND ID       ;# {CHARTS VARIANT} of an item, or ""
+#   symbology::places why KIND ID LOOK    ;# the words for an item with no count
+#   symbology::places soundings ID        ;# the words for a digit of a depth, or ""
 #   symbology::places chart NAME          ;# {SCALE WEST SOUTH EAST NORTH}, or ""
 #   symbology::places file KIND ID        ;# the file of an item, below the cases folder
 #   symbology::places rows TEXT           ;# the places of the text of that file
@@ -39,7 +41,7 @@
 # This file is pure Tcl 8.6, with no Tk and no file I/O.
 
 namespace eval symbology::places {
-    namespace export read total count chart file rows step squares groups charts fit most px at move nearer boxes zoom short
+    namespace export read total count why soundings chart file rows step squares groups charts fit most px at move nearer boxes zoom short
     namespace ensemble create
 
     variable list {}
@@ -75,6 +77,32 @@ proc symbology::places::count {kind id} {
     variable items
     if {[dict exists $items $kind:$id]} {return [dict get $items $kind:$id]}
     return {}
+}
+
+# The list has the depths of dangers only: the engine draws the plain soundings
+# after the rules, so no rule makes a place for them.
+proc symbology::places::soundings {id} {
+    if {![string match {SOUND[SG]*} $id]} {return ""}
+    return "The list has the depths of dangers such as rocks and wrecks only. The chart display draws the plain soundings itself, and the list does not count them."
+}
+
+# Why the list has no place of an item. LOOK is what symbology::cases look
+# gives. The words claim that no chart has the item only when that is known.
+proc symbology::places::why {kind id look} {
+    set state [dict get $look state]
+    if {[dict exists $look in]} {
+        lassign [dict get $look in] holder in
+        set noun [expr {$holder eq "linestyle" ? "line style" : "pattern"}]
+        return "$id is a part of the $noun $in. The page Where of $in shows the places."
+    }
+    if {[set words [soundings $id]] ne ""} {return "The list has no place for $id. $words"}
+    if {$kind eq "pattern" && $id eq "DIAMOND1"} {
+        return "$id marks shallow water, and shows only when the mariner setting for the shallow water pattern is on. The list does not count it."
+    }
+    if {$state eq "display"} {
+        return "The chart display draws $id itself, for example a scale bar, a cursor, or an update mark. It has no place on a chart."
+    }
+    return "The rules draw $id on none of the [symbology::cases number [total]] NOAA charts."
 }
 
 proc symbology::places::chart {name} {
