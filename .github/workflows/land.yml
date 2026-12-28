@@ -78,8 +78,23 @@ jobs:
           n=$(gh api "repos/${{ github.repository }}/git/matching-refs/heads/land/" --jq length)
           echo "branches land/*: $n"
           echo "count=$n" >> "$GITHUB_OUTPUT"
-      - uses: actions/checkout@v7
+      # A runner at GitHub once hung for 36 minutes while it got the code.
+      # So the checkout has 5 minutes, and after a fault one more try, in an
+      # empty folder.
+      - id: checkout
+        uses: actions/checkout@v7
         if: steps.list.outputs.count != '0'
+        timeout-minutes: 5
+        continue-on-error: true
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+      - if: steps.checkout.outcome == 'failure'
+        run: find "$GITHUB_WORKSPACE" -mindepth 1 -delete
+      - if: steps.checkout.outcome == 'failure'
+        uses: actions/checkout@v7
+        timeout-minutes: 5
         with:
           ref: main
           fetch-depth: 0
@@ -133,7 +148,23 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v7
+      # A runner at GitHub once hung for 36 minutes while it got the code.
+      # So the checkout has 5 minutes, and after a fault one more try, in an
+      # empty folder.
+      - id: checkout
+        uses: actions/checkout@v7
+        timeout-minutes: 5
+        continue-on-error: true
+        with:
+          ref: main
+          fetch-depth: 0
+          submodules: recursive
+          persist-credentials: false
+      - if: steps.checkout.outcome == 'failure'
+        run: find "$GITHUB_WORKSPACE" -mindepth 1 -delete
+      - if: steps.checkout.outcome == 'failure'
+        uses: actions/checkout@v7
+        timeout-minutes: 5
         with:
           ref: main
           fetch-depth: 0
@@ -221,7 +252,21 @@ jobs:
       issues: write
       actions: write
     steps:
-      - uses: actions/checkout@v7
+      # A runner at GitHub once hung for 36 minutes while it got the code.
+      # So the checkout has 5 minutes, and after a fault one more try, in an
+      # empty folder.
+      - id: checkout
+        uses: actions/checkout@v7
+        timeout-minutes: 5
+        continue-on-error: true
+        with:
+          ref: main
+          fetch-depth: 0
+      - if: steps.checkout.outcome == 'failure'
+        run: find "$GITHUB_WORKSPACE" -mindepth 1 -delete
+      - if: steps.checkout.outcome == 'failure'
+        uses: actions/checkout@v7
+        timeout-minutes: 5
         with:
           ref: main
           fetch-depth: 0
