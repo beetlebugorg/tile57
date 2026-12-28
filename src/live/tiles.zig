@@ -44,9 +44,8 @@ pub const From = union(enum) {
     /// with the allocator of the chart, and `release` ends the share of this chart.
     pub const Archived = struct {
         ctx: *anyopaque,
-        entry: usize,
         name: []const u8,
-        read: *const fn (ctx: *anyopaque, entry: usize) anyerror!source.Files,
+        read: *const fn (ctx: *anyopaque, name: []const u8) anyerror!source.Files,
         release: *const fn (ctx: *anyopaque) void,
     };
 
@@ -76,7 +75,7 @@ pub const From = union(enum) {
     fn read(f: From, gpa: Allocator) anyerror!source.Files {
         return switch (f) {
             .file => |x| source.read(x.io, gpa, std.Io.Dir.cwd(), x.path, null),
-            .archive => |x| x.read(x.ctx, x.entry),
+            .archive => |x| x.read(x.ctx, x.name),
             .memory => unreachable,
         };
     }

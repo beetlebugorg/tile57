@@ -763,7 +763,8 @@ pub const CellFiles = source.Files;
 pub const MAX_CELL_BYTES: u64 = source.max_file_bytes;
 
 /// An open ZIP that charts share. It lives until its owner and each chart from it let
-/// go, in any order. Only the list of the entries is in memory.
+/// go, in any order. Only the list of the entries is in memory. When another ZIP comes to
+/// the path, a chart that opens or reads its files again gets those of the new ZIP.
 pub const ZipSet = struct {
     io: std.Io,
     arc: zipsrc.Archive,
@@ -786,9 +787,34 @@ pub const ZipSet = struct {
         gpa.destroy(set);
     }
 
-    fn read(ctx: *anyopaque, entry: usize) anyerror!source.Files {
+    /// The files of a chart as the ZIP at the path has them now. A newer ZIP can stand
+    /// there since `open`, with one more update, so the list of the entries is compared
+    /// after the read. With another list the read goes again, as for a folder.
+    fn files(set: *ZipSet, entry: []const u8) !source.Files {
+        const first = readIn(set.io, &set.arc, entry);
+        const other = set.arc.changed(set.io) catch |e| {
+            discard(first);
+            return e;
+        };
+        if (!other) return first;
+        discard(first);
+        var arc = try zipsrc.Archive.open(gpa, set.io, set.arc.path);
+        defer arc.deinit();
+        return readIn(set.io, &arc, entry);
+    }
+
+    fn readIn(io: std.Io, arc: *const zipsrc.Archive, entry: []const u8) !source.Files {
+        return readCellFromZip(io, arc, arc.find(entry) orelse return error.FileNotFound);
+    }
+
+    fn discard(got: anyerror!source.Files) void {
+        var f = got catch return;
+        f.deinit(gpa);
+    }
+
+    fn read(ctx: *anyopaque, entry: []const u8) anyerror!source.Files {
         const set: *ZipSet = @ptrCast(@alignCast(ctx));
-        return readCellFromZip(set.io, &set.arc, entry);
+        return set.files(entry);
     }
 
     fn drop(ctx: *anyopaque) void {
@@ -3157,15 +3183,14 @@ pub const Chart = struct {
     /// `openTiles` for the base file `entry` of a ZIP that stays open. Threads can open
     /// charts of one ZIP at the same time. Nothing goes to the disk.
     pub fn openTilesZip(set: *ZipSet, entry: []const u8) !*Chart {
-        const i = set.arc.find(entry) orelse return error.FileNotFound;
         if ((source.fileNumber(entry) orelse 0) != 0) return error.UpdateAsBase;
         const own = try gpa.dupe(u8, entry);
         errdefer gpa.free(own);
-        var files = try readCellFromZip(set.io, &set.arc, i);
+        var files = try set.files(entry);
         defer files.deinit(gpa);
         set.retain();
         errdefer set.release();
-        const src = try openOutline(&files, .{ .archive = .{ .ctx = set, .entry = i, .name = own, .read = ZipSet.read, .release = ZipSet.drop } });
+        const src = try openOutline(&files, .{ .archive = .{ .ctx = set, .name = own, .read = ZipSet.read, .release = ZipSet.drop } });
         src.source_path = gpa.dupe(u8, entry) catch null;
         return src;
     }

@@ -452,6 +452,60 @@ test "the charts of a ZIP answer as their archives, also after the ZIP handle is
     try t.expect(charts[1].tilesError() == null);
 }
 
+test "a newer ZIP at the same path: an open chart gives an error, and a new one has the update" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var tmp = t.tmpDir(.{});
+    defer tmp.cleanup();
+    defer tile57.setTilesMemory(768 << 20);
+    tile57.setTilesMemory(0);
+    const file = try std.fs.path.join(a, &.{ ".zig-cache", "tmp", &tmp.sub_path, "set.zip" });
+    const next = [_]zipsrc.TestFile{
+        .{ .name = "A/TS5TEST1.000", .data = try tc.s57Base(a, .{}, true), .deflate = true },
+        .{ .name = "A/TS5TEST1.001", .data = try tc.s57Update(a, .{ .update = 1 }, .adds), .deflate = true },
+        .{ .name = "B/TS5TEST2.000", .data = try tc.s57Base(a, .{ .stem = "TS5TEST2" }, true), .deflate = true },
+        .{ .name = "A/TS5TEST1.002", .data = try tc.s57Update(a, .{ .update = 2 }, .adds), .deflate = true },
+    };
+    // Before, the ZIP has no update 2. Both ZIPs have the other entries at the same place.
+    try zipsrc.writeTestZip(a, io, file, next[0..3]);
+    const set = try tile57.ZipSet.open(io, file);
+    defer set.release();
+    const old = try Chart.openTilesZip(set, next[0].name);
+    defer old.deinit();
+    const other = try Chart.openTilesZip(set, next[2].name);
+    defer other.deinit();
+    const view = try compose(.{ other, old });
+    defer view.deinit();
+    try zipsrc.writeTestZip(a, io, file, &next);
+    if (answer(a, 0, old, view)) return error.OldAnswer else |_| {}
+    try t.expect(old.tilesError() != null);
+    // A chart with no change goes on, and the same handle opens the new files.
+    const alone = try compose(.{ other, other });
+    defer alone.deinit();
+    try answer(a, 0, other, alone);
+    const new = try Chart.openTilesZip(set, next[0].name);
+    defer new.deinit();
+    const r = (try new.report(a)).charts[0].source.?;
+    try t.expect(r.complete());
+    try t.expectEqual(@as(u32, 2), r.update);
+    const now = try compose(.{ other, new });
+    defer now.deinit();
+    try answer(a, 0, new, now);
+
+    // An update that is gone, with a later one: the report names it and does not count
+    // the later one.
+    try zipsrc.writeTestZip(a, io, file, &.{ next[0], next[3] });
+    const gap = try Chart.openTilesZip(set, next[0].name);
+    defer gap.deinit();
+    const g = (try gap.report(a)).charts[0].source.?;
+    try t.expect(!g.complete());
+    try t.expectEqual(@as(u32, 0), g.update);
+
+    try tmp.dir.deleteFile(io, "set.zip");
+    try t.expectError(error.FileNotFound, Chart.openTilesZip(set, next[0].name));
+}
+
 test "a chart in a ZIP that lacks an update opens and names it, and an update alone does not open" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
