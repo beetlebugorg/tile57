@@ -22,7 +22,7 @@ pub fn attach(arena: std.mem.Allocator, cell: *const s57.Cell, rows: []Adapted, 
         const edges = try arena.dupe(Adapted.BoundaryEdge, row.boundary);
         for (edges) |*edge| {
             const list = on.get(edge.rcid) orelse continue;
-            edge.beside = try beside(rows, list.items, id);
+            edge.beside = beside(rows, list.items, id);
         }
         row.boundary = edges;
     }
@@ -30,7 +30,7 @@ pub fn attach(arena: std.mem.Allocator, cell: *const s57.Cell, rows: []Adapted, 
 
 const Kind = enum { DepthContour, DepthArea, DredgedArea, LandArea, UnsurveyedArea, Gate, Dam, ShorelineConstruction, Causeway, River, Lake, Canal, DockArea, LockBasin };
 
-fn beside(rows: []const Adapted, list: []const usize, own: usize) c.Error!Adapted.Beside {
+fn beside(rows: []const Adapted, list: []const usize, own: usize) Adapted.Beside {
     // The last feature of a class counts for the class.
     var last = std.EnumArray(Kind, ?usize).initFill(null);
     for (list) |i| {
@@ -38,8 +38,15 @@ fn beside(rows: []const Adapted, list: []const usize, own: usize) c.Error!Adapte
         if (std.meta.stringToEnum(Kind, rows[i].code)) |kind| last.set(kind, i);
     }
     var out = Adapted.Beside{};
-    if (last.get(.DepthContour)) |i| out.contour = try c.number(rows[i].root.simple, "valueOfDepthContour") orelse 0;
-    if (last.get(.DepthArea) orelse last.get(.DredgedArea)) |i| out.depth = try c.number(rows[i].root.simple, "depthRangeMinimumValue") orelse -1;
+    if (last.get(.DepthContour)) |i| {
+        // A value that is no number is no depth to show. The contour has the mark of an
+        // unknown object, and the depths beside the edge still count.
+        out.contour = if (c.number(rows[i].root.simple, "valueOfDepthContour")) |v| v orelse 0 else |_| null;
+    }
+    if (last.get(.DepthArea) orelse last.get(.DredgedArea)) |i| {
+        // With no depth that can be read, the water there is not safe.
+        out.depth = (c.number(rows[i].root.simple, "depthRangeMinimumValue") catch null) orelse -1;
+    }
     if (last.get(.LandArea) == null and last.get(.UnsurveyedArea) == null) return out;
     for ([_]Kind{ .River, .Lake, .Canal, .DockArea, .LockBasin }) |inland| if (last.get(inland) != null) return out;
     const firm = for ([_]Kind{ .LandArea, .Gate, .Dam, .ShorelineConstruction, .Causeway }) |kind| {

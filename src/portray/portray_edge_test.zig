@@ -152,3 +152,92 @@ test "a line and an area with edges of two qualities draw each edge by its own q
         try std.testing.expect(std.mem.indexOf(u8, streams[4].?, "LOWACC21") != null);
     }
 }
+
+test "damaged values and lines cost only the objects that have them" {
+    // The comparison build refuses a row that a rule cannot read.
+    if (portray.engine != .zig) return error.SkipZigTest;
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var cell = try s57.parseCell(std.testing.allocator, @embedFile("sample_chart"));
+    defer cell.deinit();
+    portray.setQuiet(true);
+    std.testing.log_level = .err; // each mark has a warning
+    const whole = cell.features;
+    defer cell.features = whole;
+    const good = try portray.portrayCell(a, &cell, "");
+    const junk = [_][]const u8{ "", "?", "-", "nan", "inf", "-1", "1e400", "99999999999999999999", "1,,2", "0", " 7", "\xff\xfe", "1;2", "20261399" };
+    var random = std.Random.DefaultPrng.init(57);
+    const r = random.random();
+    var pass = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer pass.deinit();
+    var marked: usize = 0;
+    for (0..60) |round| {
+        errdefer std.debug.print("round {d}\n", .{round});
+        _ = pass.reset(.retain_capacity);
+        const p = pass.allocator();
+        const features = try p.dupe(s57.Feature, whole);
+        const damaged = try p.alloc(bool, whole.len);
+        for (features, damaged) |*f, *bad| {
+            bad.* = r.uintLessThan(u8, 20) == 0;
+            if (!bad.*) continue;
+            if (f.refs.len != 0 and r.boolean()) {
+                const refs = try p.dupe(s57.SpatialRef, f.refs);
+                refs[r.uintLessThan(usize, refs.len)].name.rcid = 4_000_000_000;
+                f.refs = refs;
+            } else if (f.attrs.len != 0) {
+                const attrs = try p.dupe(s57.Attr, f.attrs);
+                attrs[r.uintLessThan(usize, attrs.len)].value = junk[r.uintLessThan(usize, junk.len)];
+                f.attrs = attrs;
+            }
+        }
+        cell.features = features;
+        const views = try portray.portrayCellVariants(p, &cell, "");
+        for ([_][]const ?[]const u8{ try portray.portrayCell(p, &cell, ""), views.base }, 0..) |streams, k| {
+            for (good, streams, damaged, 0..) |want, got, bad, i| {
+                const w = want orelse continue;
+                errdefer std.debug.print("pass {d}, feature {d}: {?s}\n", .{ k, i, got });
+                // An object with no damage has no mark, and the other ones are not gone.
+                const mark = std.mem.indexOf(u8, got orelse return error.Lost, "QUESMRK1") != null;
+                if (!bad) try std.testing.expectEqual(std.mem.indexOf(u8, w, "QUESMRK1") != null, mark);
+                if (bad and mark) marked += 1;
+            }
+        }
+    }
+    // Control: some of the damage is seen.
+    try std.testing.expect(marked > 1000);
+}
+
+test "a depth contour or a depth area with no number leaves the edges of its neighbour" {
+    if (portray.engine != .zig) return error.SkipZigTest;
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var vectors = [_]s57.VectorRecord{.{ .rcnm = s57.RCNM_VE, .rcid = 10, .points = &.{}, .soundings = &.{} }};
+    var edges = std.AutoHashMap(u32, usize).init(a);
+    try edges.put(10, 0);
+    const refs = [_]s57.SpatialRef{.{ .name = .{ .rcnm = s57.RCNM_VE, .rcid = 10 }, .ornt = 1, .usag = 1, .mask = 2 }};
+    const deep = [_]s57.Attr{ .{ .code = s57.ATTR_DRVAL1, .value = "30" }, .{ .code = s57.ATTR_DRVAL2, .value = "50" } };
+    for ([_]s57.Feature{
+        .{ .rcnm = 100, .rcid = 2, .prim = 3, .objl = 42, .refs = &refs, .attrs = &.{.{ .code = s57.ATTR_DRVAL1, .value = "?" }} },
+        .{ .rcnm = 100, .rcid = 2, .prim = 2, .objl = 43, .refs = &refs, .attrs = &.{.{ .code = s57.ATTR_VALDCO, .value = "?" }} },
+    }, [_]bool{ true, false }) |damaged, line| {
+        const feats = [_]s57.Feature{ .{ .rcnm = 100, .rcid = 1, .prim = 3, .objl = 42, .refs = &refs, .attrs = &deep }, damaged };
+        var cell = s57.Cell{
+            .params = .{},
+            .vectors = &vectors,
+            .features = &feats,
+            .nodes = std.AutoHashMap(u64, s57.LonLat).init(a),
+            .edges = edges,
+            .sounding_vecs = std.AutoHashMap(u64, usize).init(a),
+            .arena = std.heap.ArenaAllocator.init(std.testing.allocator),
+        };
+        defer cell.arena.deinit();
+        portray.setQuiet(true);
+        const streams = try portray.portrayCell(a, &cell, "");
+        // Water of a depth that nobody can read is not safe water.
+        try std.testing.expectEqual(line, std.mem.indexOf(u8, streams[0].?, "0.64,DEPSC") != null);
+        try std.testing.expect(std.mem.indexOf(u8, streams[0].?, "90030") == null);
+        try std.testing.expect(std.mem.indexOf(u8, streams[1].?, "QUESMRK1") != null);
+    }
+}

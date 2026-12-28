@@ -155,8 +155,9 @@ pub const Adapted = struct {
         for (refs) |ref| {
             if (ref.name.rcnm != s57.RCNM_VE) continue;
             const id = ref.name.rcid;
-            const v = cell.edges.get(id) orelse return error.MissingEdge;
-            buf[n] = .{ .rcid = id, .reverse = ref.ornt == 2, .approximate = s57.isLowAccuracyQuapos(cell.vectors[v].quapos) };
+            // An edge that the file lacks has no quality, and nothing is drawn on it.
+            const doubtful = if (cell.edges.get(id)) |v| s57.isLowAccuracyQuapos(cell.vectors[v].quapos) else false;
+            buf[n] = .{ .rcid = id, .reverse = ref.ornt == 2, .approximate = doubtful };
             n += 1;
         }
         self.boundary = buf[0..n];
