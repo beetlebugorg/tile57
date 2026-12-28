@@ -27,8 +27,8 @@
 <main class="wrap" id="main">
 <h1>4,779 questions, one chart</h1>
 <p class="lead">A chart on a screen isn't a picture. It's data and thousands of rules that say how to draw it. When one rule goes wrong, a wreck can be missing, and nobody sees that something is missing. So we ask about the rules, one by one.</p>
-<div class="pair"><figure class="fail"><figcaption><span aria-hidden="true">&#10007;</span> Before</figcaption><div class="pic"><a href="img/across-now.webp"><img src="img/across-now.webp" alt="The safety contour with a light, and no danger west of it." width="960" height="720" loading="lazy" decoding="async"></a><span class="ring" style="left:57.6%;top:39.8%;width:24%"></span></div></figure><figure class="pass"><figcaption><span aria-hidden="true">&#10003;</span> Now</figcaption><div class="pic"><a href="img/across-fixed.webp"><img src="img/across-fixed.webp" alt="An obstruction area with a dashed limit and the sign of an isolated danger." width="960" height="720" loading="lazy" decoding="async"></a><span class="ring" style="left:57.6%;top:39.8%;width:24%"></span></div></figure></div>
-<p>Big Pine Shoal in the Florida Keys, on a public NOAA chart. The danger lies partly in safe water. tile57 used to look at only one of the two depths, so the warning sign was missing. Now a test asks for it, and if the sign ever goes missing again, these pages turn red.</p>
+<div class="pair"><figure class="fail"><figcaption><span aria-hidden="true">&#10007;</span> Before</figcaption><div class="pic"><a href="img/across-now.webp"><img src="img/across-now.webp" alt="The safety contour with a light, and no danger west of it." width="960" height="720" loading="lazy" decoding="async"></a><span class="ring" style="left:57.6%;top:39.8%;width:24%"></span></div></figure><figure class="pass"><figcaption><span aria-hidden="true">&#10003;</span> Now</figcaption><div class="pic"><a href="img/across-fixed.webp"><img src="img/across-fixed.webp" alt="An obstruction area with a dashed limit and the isolated danger symbol." width="960" height="720" loading="lazy" decoding="async"></a><span class="ring" style="left:57.6%;top:39.8%;width:24%"></span></div></figure></div>
+<p>Big Pine Shoal in the Florida Keys, on a public NOAA chart. The danger lies partly in safe water. tile57 used to look at only one of the two depths, so the isolated danger symbol was missing. Now a test asks for it, and if the symbol ever goes missing again, these pages turn red.</p>
 
 <section aria-labelledby="try">
 <h2 id="try">Try one yourself</h2>
@@ -43,23 +43,23 @@
 <text x="300" y="222" text-anchor="middle">a danger, 2 m below the surface</text>
 </svg>
 <div>
-<p><b>The rule.</b> A danger gets the warning sign when a ship could sail near it. When it lies over several depths, the deepest one decides.</p>
+<p><b>The rule.</b> A danger gets the isolated danger symbol when a ship could sail near it. When it lies over several depths, the deepest one decides.</p>
 <label for="contour">My ship needs <output id="metres" for="contour">10</output> m of water</label>
 <input type="range" id="contour" min="3" max="30" value="10">
-<p id="answer" aria-live="polite"><b>The sign must be there.</b> The water on the right is 20 m deep, so your ship can come close.</p>
+<p id="answer" aria-live="polite"><b>The symbol must be there.</b> The water on the right is 20 m deep, so your ship can come close.</p>
 </div>
 </div>
-<p>One test sets a value like this one, asks tile57 to draw, and looks for the sign. The next test sets a value where the sign must <em>not</em> be there. A tool that always shows the sign would pass only one of the two.</p>
+<p>One test sets a value like this one, asks tile57 to draw, and looks for the symbol. The next test sets a value where the symbol must <em>not</em> be there. A tool that always shows the symbol would pass only one of the two.</p>
 </section>
 
 <section aria-labelledby="ways">
 <h2 id="ways">Three ways to look</h2>
 <ul class="grid">
 <li><h3>What did it read?</h3><p>Did each object of the chart arrive, with its place and its values? 467 tests.</p></li>
-<li><h3>What did it choose?</h3><p>Which sign, line, color, and text does it pick for each object? 4,265 tests.</p></li>
+<li><h3>What did it choose?</h3><p>Which symbol, line, color, and text does it pick for each object? 4,265 tests.</p></li>
 <li><h3>What is on the picture?</h3><p>The finished chart, dot by dot. 116 tests so far, and this is where we add the most.</p></li>
 </ul>
-<p>Why all three? One day all of our tests about a kind of danger passed. The sign was there, tile57 said, and that was true. It stood at the wrong end of a line, 500 meters from its place. Only the picture showed it.</p>
+<p>Why all three? One day all of our tests about a kind of danger passed. The symbol was there, tile57 said, and that was true. It stood at the wrong end of a line, 500 meters from its place. Only the picture showed it.</p>
 </section>
 
 <section aria-labelledby="examples">

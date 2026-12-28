@@ -79,7 +79,7 @@ The pages show no test and no chart of the suite. The top of `tools/spec-page.tc
 
 ### The page of one check
 
-Each check has a page of its own, `conformance/check/ID.html`. The docs build makes these pages, and they are not in git. To see them on your computer, get the signs of the catalogue one time, and run the script:
+Each check has a page of its own, `conformance/check/ID.html`. The docs build makes these pages, and they are not in git. To see them on your computer, get the symbols of the catalogue one time, and run the script:
 
 ```sh
 git submodule update --init vendor/S-101_Portrayal-Catalogue
@@ -93,14 +93,14 @@ A page always has the title, the rule, the result, the cause of a failure, and t
 
 | Key | Value |
 |---|---|
-| `says` | The title in plain words, when the title of the suite has the name of a sign or of a color. |
+| `says` | The title in plain words, when the title of the suite has the name of a symbol or of a color. |
 | `chart` | What the chart of the picture has. It is also the text for a reader who does not see the picture. |
 | `must` | What must be there: a list of things. |
 | `not` | What must not be there: a list of things. |
 | `ship` | The settings of the ship: `[["Safety contour", "10 m"]]`. |
 | `order` | For a check of the order of the drawing: `[["With the radar on", "over the radar picture"]]`. |
 
-A thing has a `name` in words. `sign` is the name of a sign in the catalogue, such as `ISODGR01`, and the page draws it. `line` is the color of a line, such as `CHBLK`. `note` is a detail, such as `Group 34050`. Give `wrong` the value 1 when tile57 fails on this thing.
+A thing has a `name` in words. `sign` is the name of a symbol in the catalogue, such as `ISODGR01`, and the page draws it. `line` is the color of a line, such as `CHBLK`. `note` is a detail, such as `Group 34050`. Give `wrong` the value 1 when tile57 fails on this thing.
 
 The words never give the result. The page says "It is there" only when the last run says that the check passes. When a check fails, the page marks only the things with `wrong`.
 
