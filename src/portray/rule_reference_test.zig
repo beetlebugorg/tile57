@@ -100,7 +100,7 @@ const Maker = struct {
             }
             return .{ .code = name, .nodes = nodes };
         }
-        if (std.mem.eql(u8, name, "rhythmOfLight")) return try m.child(name, &.{ .{ "lightCharacteristic", m.pick(&.{ "1", "2", "4", "8" }) }, .{ "signalGroup", "(2)" }, .{ "signalPeriod", "10" } });
+        if (std.mem.eql(u8, name, "rhythmOfLight")) return try m.child(name, &.{ .{ "lightCharacteristic", try std.fmt.allocPrint(m.a, "{d}", .{1 + m.r.uintLessThan(usize, 29)}) }, .{ "signalGroup", m.pick(&.{ "(1)", "(2)", "(6)(1)", "()(1)", "(2+1)", "(U)", "()" }) }, .{ "signalPeriod", m.pick(&.{ "10", "0.5", "1", "12.25", "7.0", "05" }) } });
         return null;
     }
 
@@ -274,7 +274,9 @@ test "made-up features of every class draw the same with the native rules" {
         const primitives = [_]Str{ "Point", "Curve", "Surface" };
         const rows = try a.alloc(portray.Adapted, primitives.len * rounds);
         for (rows, 0..) |*row, i| {
-            const at = .{ @as(f64, @floatFromInt(i)) * 0.01, 10.0 };
+            // Three lights share a place, so their texts move below each other.
+            const light = std.mem.startsWith(u8, class, "Light") and i < rounds;
+            const at = .{ @as(f64, @floatFromInt(if (light) i / 3 else i)) * 0.01, 10.0 };
             const prim = i / rounds + 1;
             _ = if (prim != 1 and m.r.uintLessThan(u8, 4) == 0) try b.feature(code, @intCast(prim), &refs, &.{}) else try b.point(code, .{ .lon = at[0], .lat = at[1] }, &.{});
             const points = try a.alloc([3]f64, 1);

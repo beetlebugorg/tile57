@@ -216,11 +216,12 @@ const Description = struct {
 
     fn label(d: Description, out: *Stream, placement: Placement, priority: u8, above: bool) Error!void {
         try out.add(if (above) "FontColor:CHBLK;LocalOffset:7.02,3.51;TextAlignHorizontal:Start;TextAlignVertical:Bottom" else "FontColor:CHBLK;LocalOffset:7.02,0;TextAlignHorizontal:Start;TextAlignVertical:Center");
-        const before = out.len;
         if (placement.prior_labels != 0) {
             const shift = placement.prior_labels * 351;
             if (shift % 100 == 0) try out.print("TextVerticalOffset:-{d}", .{shift / 100}) else if (shift % 10 == 0) try out.print("TextVerticalOffset:-{d}.{d}", .{ shift / 100, shift % 100 / 10 }) else try out.print("TextVerticalOffset:-{d}.{d:0>2}", .{ shift / 100, shift % 100 });
         }
+        // The offset stays for a name after it, also when this light has no text.
+        const before = out.len;
         try out.add("ViewingGroup:23,27070;DrawingPriority:24;TextInstruction:");
         const start = out.len;
         try d.write(out);
