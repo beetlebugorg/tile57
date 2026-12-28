@@ -128,25 +128,52 @@ fn trim() void {
     trimTo(limit);
 }
 
-/// Lets charts go until the rest is in the limit: first what the rules made, the oldest
-/// first, and then their tiles, which are small and take long to make again.
+/// Drop prepared charts first, then the encoded symbol lists. Keep tiles longest
+/// when the budget is tight. Drop the largest lists first to keep more charts.
 fn trimTo(limit: usize) void {
-    for ([_]bool{ false, true }) |tiles_too| while (true) {
+    const Kind = enum { prepared, symbols, tiles };
+    for ([_]Kind{ .prepared, .symbols, .tiles }) |kind| while (true) {
         shelf.lock.lock();
+        if (shelf.size <= limit) {
+            shelf.lock.unlock();
+            return;
+        }
         var old: ?*Tiles = null;
-        if (shelf.size > limit) for (shelf.charts.items) |t| {
-            if (t.users != 0 or !(t.ready != null or (tiles_too and t.made.count() != 0))) continue;
-            if (old == null or t.used < old.?.used) old = t;
-        };
+        for (shelf.charts.items) |t| {
+            if (t.users != 0) continue;
+            const has_entry = switch (kind) {
+                .prepared => t.ready != null,
+                .symbols => t.area_bytes != null,
+                .tiles => t.ready != null or t.made.count() != 0,
+            };
+            if (!has_entry) continue;
+            if (old) |previous| {
+                if (kind == .symbols) {
+                    if (t.area_bytes.?.len <= previous.area_bytes.?.len) continue;
+                } else if (t.used >= previous.used) continue;
+            }
+            old = t;
+        }
         const t = old orelse {
             shelf.lock.unlock();
             break;
         };
+        if (kind == .symbols) {
+            const bytes = t.area_bytes.?;
+            t.area_bytes = null;
+            t.tile_size -= bytes.len;
+            t.size -= bytes.len;
+            shelf.size -= bytes.len;
+            const gpa = t.gpa;
+            shelf.lock.unlock();
+            gpa.free(bytes);
+            continue;
+        }
         var ready = t.ready;
         t.ready = null;
         shelf.size -= t.size;
         t.size = 0;
-        if (tiles_too) {
+        if (kind == .tiles) {
             t.freeTiles();
         } else {
             t.size = t.tile_size;
@@ -171,6 +198,7 @@ pub const Tiles = struct {
     /// Each tile that was asked for, also a place with none.
     made: std.AutoHashMapUnmanaged(u64, ?[]u8) = .empty,
     size: usize = 0,
+    area_bytes: ?[]u8 = null,
     tile_size: usize = 0,
     used: u64 = 0,
     failed: ?Error = null,
@@ -208,6 +236,8 @@ pub const Tiles = struct {
         var it = t.made.valueIterator();
         while (it.next()) |v| if (v.*) |b| t.gpa.free(b);
         t.made.clearAndFree(t.gpa);
+        if (t.area_bytes) |b| t.gpa.free(b);
+        t.area_bytes = null;
         t.tile_size = 0;
     }
 
@@ -238,8 +268,20 @@ pub const Tiles = struct {
             return e;
         };
         errdefer ready.deinit(t.gpa);
+        // Encode away from the lock. A missing list can always be read from Ready.
+        shelf.lock.lock();
+        const keep = t.area_bytes == null and shelf.limit != 0;
+        shelf.lock.unlock();
+        const packed_areas = if (keep) coverage.signs.encode(t.gpa, ready.chart.signs) catch null else null;
+
         shelf.lock.lock();
         defer shelf.lock.unlock();
+        if (packed_areas) |b| {
+            t.area_bytes = b;
+            t.tile_size += b.len;
+            t.size += b.len;
+            shelf.size += b.len;
+        }
         const size = ready.size();
         t.ready = ready;
         t.failed = null;
@@ -269,19 +311,26 @@ pub const Tiles = struct {
         trim();
     }
 
+    /// Recheck the edition on a cold disk hit as on any other reload.
+    fn readChecked(t: *Tiles) Error!source.Files {
+        const f = t.from.file;
+        var files = source.read(f.io, t.gpa, std.Io.Dir.cwd(), f.path, null) catch |e| return switch (e) {
+            error.OutOfMemory => error.OutOfMemory,
+            error.FileNotFound => error.FileNotFound,
+            error.AccessDenied => error.AccessDenied,
+            else => error.ReadFailed,
+        };
+        errdefer files.deinit(t.gpa);
+        if (revisionOf(files) != t.revision) return error.SourceChanged;
+        return files;
+    }
+
     fn load(t: *Tiles) Error!Ready {
         switch (t.from) {
             .memory => |m| return t.prepare(&m.files, m.name),
             .file => |f| {
-                var files = source.read(f.io, t.gpa, std.Io.Dir.cwd(), f.path, null) catch |e| return switch (e) {
-                    error.OutOfMemory => error.OutOfMemory,
-                    error.FileNotFound => error.FileNotFound,
-                    error.AccessDenied => error.AccessDenied,
-                    else => error.ReadFailed,
-                };
+                var files = try t.readChecked();
                 defer files.deinit(t.gpa);
-                // The outline and the tiles are of one edition.
-                if (revisionOf(files) != t.revision) return error.SourceChanged;
                 return t.prepare(&files, f.path);
             },
         }
@@ -312,10 +361,47 @@ pub const Tiles = struct {
         return true;
     }
 
+    /// Encoded symbol lists share the tile budget.
+    /// Pin the bytes while copying. No I/O or encoding under the shelf lock.
+    fn savedSigns(t: *Tiles, a: Allocator) Error!?[]u8 {
+        shelf.lock.lock();
+        const bytes = (if (t.failed == null) t.area_bytes else null) orelse {
+            shelf.lock.unlock();
+            return null;
+        };
+        const check = t.ready == null and t.from == .file;
+        t.users += 1;
+        shelf.clock += 1;
+        t.used = shelf.clock;
+        shelf.lock.unlock();
+        defer t.release();
+        if (check) {
+            t.preparing.lock();
+            defer t.preparing.unlock();
+            // A worker ahead of us may have prepared this chart while we waited.
+            shelf.lock.lock();
+            const loaded = t.ready != null;
+            const failed = t.failed != null;
+            shelf.lock.unlock();
+            if (failed) return null;
+            if (loaded) return try a.dupe(u8, bytes);
+            var files = t.readChecked() catch |e| {
+                shelf.lock.lock();
+                defer shelf.lock.unlock();
+                t.failed = e;
+                return e;
+            };
+            files.deinit(t.gpa);
+        }
+        return try a.dupe(u8, bytes);
+    }
+
     fn signs(ctx: *anyopaque, a: Allocator) Error![]u8 {
         const t = of(ctx);
+        if (try t.savedSigns(a)) |bytes| return bytes;
         const r = try t.hold();
         defer t.release();
+        if (t.area_bytes) |bytes| return a.dupe(u8, bytes);
         return coverage.signs.encode(a, r.chart.signs) catch |e| if (e == error.OutOfMemory) error.OutOfMemory else error.TileGen;
     }
 

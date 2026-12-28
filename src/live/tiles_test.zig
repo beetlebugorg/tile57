@@ -244,6 +244,52 @@ test "with memory for one chart the old one goes and the new one stays" {
     try t.expectEqual(@as(usize, 2), old.tiles.?.runs);
 }
 
+test "the places of the symbols of a chart stay when its rules go" {
+    var l: Library = undefined;
+    try l.init();
+    defer l.deinit();
+    const a = l.arena.allocator();
+    defer tile57.setTilesMemory(768 << 20);
+    const c = l.charts[0][1];
+    const tiles = c.tiles.?;
+    const maker = c.pmtilesReader().?.maker.?;
+    const at = tile57.tile.tileAt(middle[0], middle[1], 14);
+    _ = try maker.tile(maker.ctx, a, 14, at.x, at.y);
+    try t.expectEqual(@as(usize, 1), tiles.runs);
+    const first = try maker.signs(maker.ctx, a);
+    // Room for the tiles and the places, and not for the chart.
+    tile57.setTilesMemory(tiles.tile_size);
+    try t.expect(tiles.ready == null);
+    try t.expectEqualSlices(u8, first, try maker.signs(maker.ctx, a));
+    try t.expectEqual(@as(usize, 1), tiles.runs);
+    for (0..16) |n| {
+        var failing = std.testing.FailingAllocator.init(t.allocator, .{ .fail_index = n });
+        const got = maker.signs(maker.ctx, failing.allocator()) catch |e| {
+            try t.expectEqual(error.OutOfMemory, e);
+            continue;
+        };
+        failing.allocator().free(got);
+        break;
+    } else return error.NeverWorks;
+    // With less room the places go before the tiles, and come again.
+    tile57.setTilesMemory(tiles.tile_size - 1);
+    try t.expect(tiles.area_bytes == null and tiles.made.count() == 1);
+    tile57.setTilesMemory(768 << 20);
+    try t.expectEqualSlices(u8, first, try maker.signs(maker.ctx, a));
+    try t.expectEqual(@as(usize, 2), tiles.runs);
+    // Another edition does not get the places of the old one.
+    tile57.setTilesMemory(tiles.tile_size);
+    const old = try chartData(a, Library.names[1], 12_000, 0.02, "8");
+    try tc.write(io, l.folder.dir, &.{.{ .name = Library.names[1], .data = try chartData(a, Library.names[1], 12_000, 0.02, "2") }});
+    for (0..2) |_| try t.expectError(error.SourceChanged, maker.signs(maker.ctx, a));
+    try t.expectEqual(error.SourceChanged, c.tilesError().?);
+    try tc.write(io, l.folder.dir, &.{.{ .name = Library.names[1], .data = old }});
+    try t.expectEqualSlices(u8, first, try maker.signs(maker.ctx, a));
+    try t.expect(c.tilesError() == null);
+    tile57.trimCaches();
+    try t.expectEqual(@as(usize, 0), tile57.tilesMemory());
+}
+
 fn ask(c: *Compose, out: *?anyerror) void {
     const at = tile57.tile.tileAt(middle[0], middle[1], 14);
     const got = c.tile(std.heap.smp_allocator, 14, at.x, at.y) catch |e| {
