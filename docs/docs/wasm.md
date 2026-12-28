@@ -58,7 +58,7 @@ node bindings/js/engine-smoke.mjs ENC_ROOT US5BDRAB/US5BDRAB.000 US5BDRBB/US5BDR
 
 The demo builds scenes larger than the viewport (`?margin=K`). A pan, a zoom, or a turn shows chart from the current scene while a sharper scene loads. The demo renders with WebGPU where the browser has it, and uses PNG views where it does not. `?png=1` forces the PNG views, and the HUD gives the reason for the change. WebGPU needs a secure context: `https://`, or `localhost` for a local server.
 
-A page that shows the demo can name the place where its sample charts begin: `?at=LATITUDE,LONGITUDE,ZOOM`, such as `?at=38.970,-76.470,13` for Annapolis. Without it, all sample charts are in the view.
+A page that shows the demo can name the place where its sample charts begin: `?at=LATITUDE,LONGITUDE,ZOOM`, such as `?at=38.970,-76.470,13` for Annapolis. Without it, all sample charts are in the view. The sample charts are there for one visit and are not saved, so the next visit has the ones that the page offers then. Charts that you drop in stay in your browser.
 
 The demo runs the engine in a Web Worker (`engine-worker.mjs`). A bake uses the CPU for seconds, and the worker keeps the map and the loader live. The page sends one call of the engine in each RPC message. It lists a dropped zip file, then extracts and bakes the charts one at a time, so the loader shows the progress of each chart.
 
