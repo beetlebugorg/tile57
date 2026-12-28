@@ -16,6 +16,8 @@
 # REV of -commit is the commit of tile57 that ran the tests, and REV of
 # -suite is the commit of the suite. -previous is the results.json of the
 # run before, for the history of each check (default: the one in OUTDIR).
+# The pages show six words for a result, and `page::shown` makes them from the
+# result and its cause. titles.json has the title of `looks.json` for each ID.
 # -waiting is for a report that leaves newer checks of the suite out: how many,
 # and how many of them fail. The first page says it, for this run only.
 # page writes the pages again: index.html (the summary), pictures.html, and
@@ -122,9 +124,13 @@ namespace eval page {
         updates "Loading and updates" "New charts and their corrections."
     }
     variable words {
-        pass {Pass &#10003;} fail {Fail &#10007;} purpose {"Different on purpose" &#8800;} untested {"Not tested" &#8211;}
-        apart {"Not for a chart engine" &#9675;}
+        pass {Passed &#10003;} fail {Failed &#10007;} open {"Failed, not decided yet" &#10007;} error {"Test error" !}
+        purpose {"Different on purpose" &#8800;} untested {"Not tested" &#8211;} apart {"Not for a chart engine" &#9675;}
     }
+    # What the pages show for a check. `fail` is two more words here: `error`
+    # when our test is wrong, and `open` when nobody has
+    # decided yet which of them is wrong.
+    variable kinds {pass fail open error purpose untested apart}
 }
 
 # ---- JSON: an object is a dict, an array is a list -----------------------
@@ -554,14 +560,24 @@ proc page::day {date} {return [clock format [clock scan $date -format %Y-%m-%d -
 proc page::mark {result {n ""}} {
     variable words
     lassign [dict get $words $result] word sign
+    if {$result eq "error" && $n ne "" && $n != 1} {append word s}
     return "<span class=\"st $result\"><span aria-hidden=\"true\">$sign</span> [expr {$n eq "" ? $word : "[num $n] [string tolower $word]"}]</span>"
 }
+# The word of the pages for a RESULT with its CAUSE: one of `kinds`.
+proc page::Kind {result cause} {
+    if {$result ne "fail"} {return $result}
+    if {$cause eq ""} {return open}
+    return [dict get {fault fail setup error open open} [dict get $cause kind]]
+}
+proc page::shown {c causes} {
+    return [Kind [dict get $c result] [expr {[dict exists $c cause] ? [lindex $causes [dict get $c cause]] : ""}]]
+}
 proc page::bar {count} {
-    variable results
+    variable kinds
     set out ""
     # What no chart engine can run is no part of the bar.
-    foreach r $results {
-        if {$r ne "apart" && [dict get $count $r]} {append out "<i class=\"$r\" style=\"flex-grow:[dict get $count $r]\"></i>"}
+    foreach r $kinds {
+        if {$r ne "apart" && [Get $count $r 0]} {append out "<i class=\"$r\" style=\"flex-grow:[dict get $count $r]\"></i>"}
     }
     return "<span class=\"bar\" aria-hidden=\"true\">$out</span>"
 }
@@ -570,15 +586,15 @@ proc page::query {args} {
 }
 # The counts with a link to the list for each one that is not 0.
 proc page::counts {count args} {
-    variable results
+    variable kinds
     set out {}
-    foreach r $results {
+    foreach r $kinds {
         if {[Get $count $r 0]} {lappend out "<a href=\"[query {*}$args result $r]\">[mark $r [dict get $count $r]]</a>"}
     }
     if {![llength $out]} {return [mark untested]}
     return [join $out " "]
 }
-proc page::zero {} {return {pass 0 fail 0 purpose 0 untested 0 apart 0}}
+proc page::zero {} {return {pass 0 fail 0 open 0 error 0 purpose 0 untested 0 apart 0}}
 
 proc page::page {dir} {
     foreach {name text} [pages $dir] {write [file join $dir $name] $text}
@@ -597,40 +613,35 @@ proc page::pages {dir} {
     foreach g [dict get $fails groups] {foreach c [dict get $g causes] {if {[dict exists $c done]} {lappend done [dict get $c id]}}}
     set good [parse [read [file join $dir successes.json]]]
     set run [lindex [dict get $d runs] end]
-    set t [dict get $run totals]
+    set t [zero]
     set rules [dict get $d rules]
     set causes [dict get $d causes]
 
-    set bySubject {}; set bySpec {}; set elsewhere {}; set byRule {}; set byCause {}; set byKind {fault 0 setup 0 open 0 purpose 0}
+    set bySubject {}; set bySpec {}; set byRule {}; set byCause {}
     set clauses {}
     set pixels 0
     set nocause 0
     foreach c [dict get $d checks] {
         set r [lindex $rules [dict get $c rule]]
-        set res [dict get $c result]
+        set res [shown $c $causes]
+        dict incr t $res
         foreach {v k} [list bySubject [dict get $r subject] bySpec [dict get $r spec] byRule [dict get $c rule]] {
             if {![dict exists [set $v] $k]} {dict set $v $k [zero]}
             dict set $v $k $res [expr {[dict get [set $v] $k $res] + 1}]
         }
         if {[Get $c level] eq "pixels" && $res ni {untested apart}} {incr pixels}
-        if {$res eq "fail" || $res eq "purpose"} {
-            if {[dict exists $c cause]} {
-                set cause [lindex $causes [dict get $c cause]]
-                dict incr byCause [dict get $cause id]
-                if {$res eq "fail"} {
-                    dict incr byKind [dict get $cause kind]
-                    if {[dict get $cause kind] ne "fault"} {dict incr elsewhere [dict get $r subject]}
-                }
-            } else {incr nocause}
-        }
+        if {[dict exists $c cause]} {
+            dict incr byCause [dict get [lindex $causes [dict get $c cause]] id]
+        } elseif {$res eq "open"} {incr nocause}
     }
-    set all [expr {[dict get $t pass] + [dict get $t fail] + [dict get $t purpose] + [dict get $t untested]}]
+    set all [expr {[tcl::mathop::+ {*}[dict values $t]] - [dict get $t apart]}]
+    set failed [expr {[dict get $t fail] + [dict get $t open]}]
     set ran [expr {$all - [dict get $t untested]}]
 
     # ---- the summary
     set p [dict create]
     set sha [dict get $run tile57 commit]
-    dict set p lead "<b>[num [dict get $t pass]] of [num $all]</b> checks pass. [expr {[dict get $t fail] ? "[num [dict get $t fail]] fail" : "None fails"}], [num [dict get $t purpose]] are different on purpose, and [num [dict get $t untested]] did not run."
+    dict set p lead "<b>[num [dict get $t pass]] of [num $all]</b> checks passed. [expr {$failed ? "[num $failed] failed" : "None failed"}][expr {[dict get $t open] ? ", and for [num [dict get $t open]] of them it is not decided yet if tile57 or our test is wrong" : ""}]. [expr {[dict get $t error] ? "[many [dict get $t error] {has an error} {have an error}] in the test itself, " : ""}][num [dict get $t purpose]] are different on purpose, and [num [dict get $t untested]] did not run."
     set k [Get $t apart 0]
     dict set p apart [expr {$k ? "<p>[num $k] more tests of the IHO are for the full display system of a ship: its routes, its radar, or the buttons of its screen. No chart engine can run them, so <a href=\"[query result apart]\">they stand apart</a> and are not in the count.</p>" : ""}]
     set w [Get $run waiting]
@@ -653,16 +664,13 @@ proc page::pages {dir} {
     }
     dict set p safety [join $list \n]
     dict set p safetycount [llength $list]
-    set text "Of the [many [dict get $t fail] {check that fails} {checks that fail}], [num [dict get $byKind fault]] are faults of tile57, [num [dict get $byKind setup]] come from the test program, and for [num [dict get $byKind open]] the cause is not decided."
+    set text "Of the [many $failed {check that failed} {checks that failed}], [num [dict get $t fail]] show a fault of tile57, and [num [dict get $t open]] are not decided yet."
     if {$nocause} {append text " For [num $nocause], the cause is not written yet."}
     dict set p causes $text
     set list {}
     foreach {id name about} $subjects {
         set c [Get $bySubject $id [zero]]
-        # The failures that say nothing about the chart.
-        set k [Get $elsewhere $id 0]
-        set note [expr {$k ? "<small>[num $k] of the [num [dict get $c fail]] failures [expr {$k == 1 ? "comes" : "come"}] from the test program or [expr {$k == 1 ? "has" : "have"}] a cause that is not decided.</small>" : ""}]
-        lappend list "<li><h3><a href=\"[query subject $id]\">[h $name]</a></h3><p>[h $about]</p>[bar $c]<div class=\"counts\">[counts $c subject $id]</div>$note</li>"
+        lappend list "<li><h3><a href=\"[query subject $id]\">[h $name]</a></h3><p>[h $about]</p>[bar $c]<div class=\"counts\">[counts $c subject $id]</div></li>"
     }
     dict set p subjects [join $list \n]
     set list {}
@@ -684,7 +692,7 @@ proc page::pages {dir} {
     }
     dict set p purpose [join $list \n]
     dict set p pixels [expr {$pixels ? "[many $pixels {check looks} {checks look}] at the finished picture. The others read the symbols, lines, colors, and texts that tile57 selects." : "The checks read the symbols, lines, colors, and texts that tile57 selects. No check of this run looks at the finished picture."}]
-    dict set p history [History $d]
+    dict set p history [History $d $t]
 
     # ---- the pictures
     set goodnav {}; set goodlist {}; set cards {}
@@ -783,6 +791,14 @@ proc page::pages {dir} {
         if {[regexp {\{\{[a-z-]+\}\}} $text m]} {error "$name.html: no part $m"}
         lappend out $name.html [string trimright $text]
     }
+    # The titles that a person can read, for the list of all checks.
+    set known {}
+    foreach c [dict get $d checks] {dict set known [dict get $c id] 1}
+    set titles {}
+    dict for {id look} [loadLooks $known] {
+        if {[dict exists $look says]} {lappend titles "[quote $id]: [quote [string map [list \u2297 "its symbol"] [dict get $look says]]]"}
+    }
+    lappend out titles.json "{[join $titles ",\n"]}"
     return $out
 }
 # The top of each page: the header of the site, the links of the pages, and the
@@ -811,15 +827,16 @@ proc page::Card {class id title shot size} {
     return "<li class=\"$class\"><a href=\"pictures.html#$id\"><img src=\"[dict get $shot src]\" alt=\"\" width=\"$w\" height=\"$h\" loading=\"lazy\" decoding=\"async\"><span>[mark $class]<b>$title</b></span></a></li>"
 }
 # The earlier runs, when there are any.
-proc page::History {d} {
+# LAST has the kinds of the last run. An earlier run has only its results.
+proc page::History {d last} {
     set runs [dict get $d runs]
     if {[llength $runs] < 2} {return "<p>This is the first run on this page. Each later run adds a row, and each check gets its history.</p>"}
     set out ""
     foreach r [lreverse $runs] {
-        set t [dict get $r totals]
-        append out "<li><span>[day [dict get $r date]], <code>[string range [dict get $r tile57 commit] 0 9]</code></span>[bar $t]<span class=\"counts\">[join [lmap k {pass fail purpose untested apart} {if {![Get $t $k 0]} continue; mark $k [dict get $t $k]}] { }]</span></li>"
+        set t [expr {$out eq "" ? $last : [dict get $r totals]}]
+        append out "<li><span>[day [dict get $r date]], <code>[string range [dict get $r tile57 commit] 0 9]</code></span>[bar $t]<span class=\"counts\">[join [lmap k {pass fail open error purpose untested apart} {if {![Get $t $k 0]} continue; mark $k [dict get $t $k]}] { }]</span></li>"
     }
-    return "<ul class=\"runs\">$out</ul>"
+    return "<ul class=\"runs\">$out</ul>\n<p>An earlier run counts a check as failed also when nothing is decided, or when our test is wrong.</p>"
 }
 
 # ---- check and find ------------------------------------------------------

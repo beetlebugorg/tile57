@@ -196,7 +196,7 @@ proc page::Want {w must result some} {
     set state ""
     if {$result eq "pass"} {
         set state [Said pass $right]
-    } elseif {$result in {fail purpose} && $some} {
+    } elseif {$result in {fail open error purpose} && $some} {
         switch -- [Get $w wrong] {
             1 {set state [Said $result [expr {$must ? "It is missing" : "It is there, and must not be"}]]}
             0 {set state [Said pass $right]}
@@ -259,20 +259,14 @@ proc page::Large {src size alt rings state} {
     }
     return "<div class=\"map$wide\"[expr {$wide eq "" ? "" : " tabindex=\"0\" role=\"group\" aria-label=\"The chart\""}]><span class=\"pic\"><img src=\"../$src\" alt=\"[t $alt]\" width=\"$w\" height=\"$h\">$out</span></div>$key"
 }
-# The first words of the page: right or wrong, and who is wrong.
+# The first words of the page: one of six results.
 proc page::Verdict {c cause} {
     variable words
-    set result [dict get $c result]
-    set text [string trim [lindex [dict get $words $result] 0] \"]
-    switch -- $result {
-        pass {set text [expr {[Get $c partly 0] ? "Right, but not each value was checked" : "Right"}]}
-        fail {
-            set text [dict get {
-                "" "Wrong, and the cause is not known yet" fault "tile57 is wrong" setup "Our test is wrong, and not the chart"
-                open "It is not decided who is wrong"} [expr {$cause eq "" ? "" : [dict get $cause kind]}]]
-        }
-    }
-    return "<span class=\"st $result\"><span aria-hidden=\"true\">[lindex [dict get $words $result] 1]</span> $text</span>"
+    set kind [Kind [dict get $c result] $cause]
+    if {$kind eq "apart"} {set kind untested}
+    set text [lindex [dict get $words $kind] 0]
+    if {[Get $c partly 0]} {append text ", but not each value was checked"}
+    return [Said $kind $text]
 }
 proc page::fullTitle {c} {
     return [dict get $c title][expr {[dict exists $c rows] ? ", case [dict get $c row] of [dict get $c rows]" : ""}]
@@ -362,6 +356,7 @@ proc page::checkPage {sv index} {
         foreach k {draws picture rings list} {dict unset look $k}
     }
     set kind [expr {$cause eq "" ? "" : [dict get $cause kind]}]
+    set face [shown $c $s(causes)]
 
     # The picture, or why there is none.
     set chart [Get $look chart "The chart of this check."]
@@ -386,7 +381,7 @@ proc page::checkPage {sv index} {
     }
 
     # What must be here, and what tile57 draws.
-    set seen [expr {[Get $c partly 0] ? "weak" : $result}]
+    set seen [expr {[Get $c partly 0] ? "weak" : $face}]
     set right ""
     # A program made these words from the test, and some name the wrong thing.
     # So the page has them only when a person read them beside the picture.
@@ -398,7 +393,7 @@ proc page::checkPage {sv index} {
     }
     if {[dict exists $look needs]} {
         append right "<section class=\"two\"><div><h2>What must be here</h2><p>[t [dict get $look needs]]</p></div>"
-        if {[dict exists $look draws]} {append right "<div><h2>What tile57 [expr {$shot || [dict exists $look picture] ? "draws" : "does"}]</h2><p class=\"$result\">[t [dict get $look draws]]</p></div>"}
+        if {[dict exists $look draws]} {append right "<div><h2>What tile57 [expr {$shot || [dict exists $look picture] ? "draws" : "does"}]</h2><p class=\"$face\">[t [dict get $look draws]]</p></div>"}
         append right "</section>"
     } elseif {[llength $must] || [llength $not]} {
         set some [expr {[Wrong $must] || [Wrong $not]}]
@@ -426,13 +421,13 @@ proc page::checkPage {sv index} {
         if {$cause eq ""} {
             set why "<p>The cause of this failure is not written yet.</p>"
         } else {
-            set why "<p><b>[dict get {purpose "What tile57 does." setup "The chart is right here. Our test is wrong." fault "What goes wrong." open "What goes wrong."} $kind]</b> [t [dict get $cause text]] [dict get {
+            set why "<p><b>[dict get {purpose "What tile57 does." setup "The mistake is in our test, and we have to repair it." fault "What goes wrong." open "What goes wrong."} $kind]</b> [t [dict get $cause text]] [dict get {
                 fault "This is a fault of tile57." setup ""
                 open "It is not decided if tile57 is wrong." purpose ""} $kind]</p>"
             if {[dict get $cause risk] ne ""} {append why "<p><b>Why it matters.</b> [t [dict get $cause risk]]</p>"}
         }
         if {[Get $look why] ne ""} {append why "<p><b>What the test saw.</b> [t [dict get $look why]]</p>"}
-        set why "<div class=\"why $result\">$why</div>"
+        set why "<div class=\"why $face\">$why</div>"
     } elseif {[Get $c partly 0]} {
         set why "<div class=\"why untested\"><p>The test program could not check each value, so this pass is weak.</p></div>"
     }
@@ -445,7 +440,7 @@ proc page::checkPage {sv index} {
             set p [lindex $s(checks) $i]
             if {[dict get $p title] ne [dict get $c title] || ![dict exists $s(looks) [dict get $p id] case]} continue
             lappend row $i
-            append cases "<li><a href=\"[dict get $p id].html\"[expr {$i == $index ? { aria-current="page"} : ""}]>[t [dict get $s(looks) [dict get $p id] case]] <b class=\"st [dict get $p result]\">[dict get {pass right fail wrong purpose different untested "not tested" apart "not tested"} [dict get $p result]]</b></a></li>"
+            append cases "<li><a href=\"[dict get $p id].html\"[expr {$i == $index ? { aria-current="page"} : ""}]>[t [dict get $s(looks) [dict get $p id] case]] <b class=\"st [shown $p $s(causes)]\">[dict get {pass passed fail failed open "not decided yet" error "test error" purpose different untested "not tested" apart "not tested"} [shown $p $s(causes)]]</b></a></li>"
         }
         set cases "<h2>[t [Get $look cases "The other cases"]]</h2>\n<ul class=\"cases\">$cases</ul>"
         set peers [lmap i $peers {if {$i in $row && $i != $index} continue; set i}]
@@ -465,7 +460,7 @@ proc page::checkPage {sv index} {
             set p [lindex $s(checks) $i]
             set pid [dict get $p id]
             set here [expr {$i == $index}]
-            append places "<li[expr {$here ? { aria-current="true"} : ""}]><a href=\"$pid.html\">[Shot $pid [dict get $p result] "" [Get $p level]][mark [dict get $p result]]<b>[t [says $p $s(looks)]]</b>[expr {$here ? "<small>This check</small>" : ""}]</a></li>\n"
+            append places "<li[expr {$here ? { aria-current="true"} : ""}]><a href=\"$pid.html\">[Shot $pid [dict get $p result] "" [Get $p level]][mark [shown $p $s(causes)]]<b>[t [says $p $s(looks)]]</b>[expr {$here ? "<small>This check</small>" : ""}]</a></li>\n"
         }
         set places "<h2>The same rule in other places</h2>\n<ul class=\"places\">\n$places</ul>"
     }
@@ -475,13 +470,13 @@ proc page::checkPage {sv index} {
         set all "../checks.html?rule=[dict get $r id]"
         # A failure tells more than a pass. The list keeps the order of the
         # suite, so the cases of a table stand in their order.
-        set rows [lmap i $rest {list $i [expr {[lsearch {fail purpose untested apart pass} [dict get [lindex $s(checks) $i] result]] * 100000 + abs($i - $index)}]}]
+        set rows [lmap i $rest {list $i [expr {[lsearch {fail open error purpose untested apart pass} [shown [lindex $s(checks) $i] $s(causes)]] * 100000 + abs($i - $index)}]}]
         foreach e [lsort -integer -index 1 [lmap e [lrange [lsort -integer -index 1 $rows] 0 11] {
             lassign $e i weight
             list $i [expr {$weight / 100000 * 100000 + $i}]
         }]] {
             set p [lindex $s(checks) [lindex $e 0]]
-            append others "<li><span>[mark [dict get $p result]]</span><a href=\"[dict get $p id].html\">[t [says $p $s(looks)]]</a></li>\n"
+            append others "<li><span>[mark [shown $p $s(causes)]]</span><a href=\"[dict get $p id].html\">[t [says $p $s(looks)]]</a></li>\n"
         }
         set others "<h2>Other checks of this rule</h2>\n<ul class=\"rows\">\n$others</ul>"
         if {[llength $rest] > 12} {append others "\n<p><a href=\"$all\">All [many [llength [dict get $s(byRule) [dict get $c rule]]] check] of this rule</a></p>"}
@@ -491,6 +486,8 @@ proc page::checkPage {sv index} {
     set past [join [lmap e [Get $c history [list [list 0 $result]]] {
         lassign $e i res
         set run [lindex $s(runs) $i]
+        # The cause is for the result of the last run, and not for an old one.
+        if {$res eq $result} {set res $face}
         string cat "<li>[mark $res] since the run of [day [dict get $run date]], commit [string range [dict get $run tile57 commit] 0 9]</li>"
     }] ""]
     set run [lindex $s(runs) end]
@@ -510,7 +507,7 @@ proc page::checkPage {sv index} {
 
     set social ""
     if {$shot} {set social "<meta property=\"og:image\" content=\"https://beetlebug.org/tile57/conformance/shots/$id.webp\">"}
-    lassign [dict get $s(words) $result] word
+    lassign [dict get $s(words) $face] word
     return [string map [list \
         "{{top}}" $s(top) "{{head}}" $heading "{{title}}" [t $title] "{{word}}" [string trim $word \"] "{{social}}" $social "{{verdict}}" [Verdict $c $cause] \
         "{{clause}}" [h [clauseOf $r]] "{{rule}}" [h [dict get $r id]] "{{asks}}" "<p class=\"lead\">[t [Get $look rule [dict get $r asks]]]</p>" \

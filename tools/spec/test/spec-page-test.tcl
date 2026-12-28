@@ -93,7 +93,7 @@ is "find" [string match "*SECRETROW1*" [page::find $id [file join $tmp report.js
 
 # ---- the pages -----------------------------------------------------------
 set text [page::read [file join $dir index.html]]
-foreach s {"<b>4 of 9</b> checks pass. 1 fail, 1 are different on purpose, and 3 did not run." "checks.html?result=apart" "checks.html?subject=dangers&amp;result=fail" "pictures.html#rock" "1 check looks at the finished picture"} {
+foreach s {"<b>4 of 9</b> checks passed. 1 failed. 1 are different on purpose, and 3 did not run." "checks.html?result=apart" "checks.html?subject=dangers&amp;result=fail" "pictures.html#rock" "1 check looks at the finished picture"} {
     is "the summary has $s" [expr {[string first $s $text] >= 0}] 1
 }
 foreach f {index.html pictures.html checks.html tests.html} {
@@ -199,7 +199,7 @@ proc told {id when} {
     page::checks $::dir $id
 }
 told $passes pass
-has "the words of a person" [html "A table2"] {"<h1>Which rock gets <span class=\"sign\"" "The plain rule." "2 rocks." "Both are right." "../img/a.webp" "Our chart." "Each rock" "<td>Big</td>" "Other ships" "9\u00a0m <b" "</span> Right</span>"
+has "the words of a person" [html "A table2"] {"<h1>Which rock gets <span class=\"sign\"" "The plain rule." "2 rocks." "Both are right." "../img/a.webp" "Our chart." "Each rock" "<td>Big</td>" "Other ships" "9\u00a0m <b" "</span> Passed</span>"
     {class="ring right" style="left:10%;top:20%;width:4%"} {class="ring wrong" style="left:30%;top:40%;width:5%;height:7%;aspect-ratio:auto"} "No sign here"} {"A rock shows."}
 told $passes fail
 has "words for another result" [html "A table2"] {"The plain rule." "2 rocks."} {"Both are right." "../img/a.webp" "Each rock" "No sign here"}
@@ -218,11 +218,11 @@ page::checks $dir
 put looks.json "{\"format\": 1, \"checks\": {\"$fails\": {\"none\": \"An alarm is a sound.\"}}}"
 page::checks $dir $fails
 has "why there is no picture" [html "A table1"] {"This check has no picture</h2>" "An alarm is a sound."} {"no picture yet"}
-has "a fault" [html "A table1"] {"</span> tile57 is wrong</span>"} {}
-foreach {kind text} {fault "tile57 is wrong" setup "Our test is wrong, and not the chart" open "It is not decided who is wrong"} {
+has "a fault" [html "A table1"] {"</span> Failed</span>"} {}
+foreach {kind text} {fault "fail\">*Failed</span>" setup "error\">*Test error</span>" open "open\">*Failed, not decided yet</span>"} {
     is "the first words, $kind" [string match "*$text*" [page::Verdict {result fail} [dict create kind $kind]]] 1
 }
-is "the first words with no cause" [string match "*not known yet*" [page::Verdict {result fail} ""]] 1
+is "the first words with no cause" [string match "*Failed, not decided yet*" [page::Verdict {result fail} ""]] 1
 is "the first words of a weak pass" [string match "*not each value*" [page::Verdict {result pass partly 1} ""]] 1
 has "a check with no data" [html "No data"] {"This check did not run" "The test data of this check"} {}
 has "the colors" [page::read [file join $dir check signs.css]] {".sign .sCHBLK {stroke:#000000}"} {layout}
