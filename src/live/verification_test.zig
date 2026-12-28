@@ -520,8 +520,11 @@ const Pair = struct {
     }
 
     fn expectSame(p: Pair, lon: f64, lat: f64, zoom: f64) !void {
+        return p.expectSameWith(plain_lines, lon, lat, zoom);
+    }
+
+    fn expectSameWith(p: Pair, s: Settings, lon: f64, lat: f64, zoom: f64) !void {
         errdefer std.debug.print("view {d},{d} at zoom {d}\n", .{ lon, lat, zoom });
-        const s = plain_lines;
         const want = try p.baked.renderView(lon, lat, zoom, 420, 300, .day, &s, .ppm, null);
         defer tile57.freeBytes(want);
         const got = try p.live.renderView(lon, lat, zoom, 420, 300, .day, &s, .ppm, null);
@@ -541,6 +544,85 @@ test "a live chart keeps its marks below its scale, as its archive does" {
     const p = try Pair.open(arena.allocator(), &folder, "TS5TEST1.000", try markedData(arena.allocator(), "TS5TEST1.000", 12_000));
     defer p.deinit();
     for ([_]f64{ 5, 9, 13, 13.7, 14.4 }) |zoom| try p.expectSame(-76.45, 38.953, zoom);
+}
+
+/// Two buoys in one place with one display priority. The first in the file has a SCAMIN,
+/// and a tile has it after the other one.
+fn twoSignsData(a: std.mem.Allocator, name: []const u8) ![]const u8 {
+    const s57 = tile57.formats.s57;
+    var b = try s57.write.Builder.init(a, .{ .dsnm = name, .edtn = "1", .updn = "0", .isdt = "20261221", .params = .{ .cscl = 12_000 } });
+    defer b.deinit();
+    const P = s57.write.Point;
+    const ground = [_]P{ .{ .lon = -76.5, .lat = 38.9 }, .{ .lon = -76.4, .lat = 38.9 }, .{ .lon = -76.4, .lat = 39.0 }, .{ .lon = -76.5, .lat = 39.0 }, .{ .lon = -76.5, .lat = 38.9 } };
+    _ = try b.area(try b.objectCode("M_COVR"), &.{&ground}, &.{.{ .code = try b.attributeCode("CATCOV"), .value = "1" }});
+    _ = try b.area(try b.objectCode("DEPARE"), &.{&ground}, &.{
+        .{ .code = s57.ATTR_DRVAL1, .value = "20" },
+        .{ .code = s57.ATTR_DRVAL2, .value = "30" },
+    });
+    for ([_][3][]const u8{ .{ "3", "1", "90000" }, .{ "4", "2", "" } }, 0..) |v, i| {
+        const at = P{ .lon = -76.45 + 0.0001 * @as(f64, @floatFromInt(i)), .lat = 38.953 };
+        const list = [_]s57.write.Attr{
+            .{ .code = try b.attributeCode("BOYSHP"), .value = "2" },
+            .{ .code = try b.attributeCode("COLOUR"), .value = v[0] },
+            .{ .code = try b.attributeCode("CATLAM"), .value = v[1] },
+            .{ .code = try b.attributeCode("SCAMIN"), .value = v[2] },
+        };
+        _ = try b.point(try b.objectCode("BOYLAT"), at, list[0..if (v[2].len > 0) 4 else 3]);
+    }
+    return b.write(a, null);
+}
+
+/// Two soundings in nearly one place: 2.5 m and 16.7 m, the one at `limited` with a SCAMIN.
+fn twoSoundingsData(a: std.mem.Allocator, name: []const u8, limited: usize) ![]const u8 {
+    const s57 = tile57.formats.s57;
+    var b = try s57.write.Builder.init(a, .{ .dsnm = name, .edtn = "1", .updn = "0", .isdt = "20261221", .params = .{ .cscl = 12_000 } });
+    defer b.deinit();
+    const P = s57.write.Point;
+    const ground = [_]P{ .{ .lon = -76.5, .lat = 38.9 }, .{ .lon = -76.4, .lat = 38.9 }, .{ .lon = -76.4, .lat = 39.0 }, .{ .lon = -76.5, .lat = 39.0 }, .{ .lon = -76.5, .lat = 38.9 } };
+    _ = try b.area(try b.objectCode("M_COVR"), &.{&ground}, &.{.{ .code = try b.attributeCode("CATCOV"), .value = "1" }});
+    _ = try b.area(try b.objectCode("DEPARE"), &.{&ground}, &.{
+        .{ .code = s57.ATTR_DRVAL1, .value = "2" },
+        .{ .code = s57.ATTR_DRVAL2, .value = "30" },
+    });
+    for ([_]f64{ 2.5, 16.7 }, 0..) |depth, i| {
+        const at = [3]f64{ -76.45 + 0.0001 * @as(f64, @floatFromInt(i)), 38.953, depth };
+        const list = [_]s57.write.Attr{.{ .code = try b.attributeCode("SCAMIN"), .value = "90000" }};
+        _ = try b.soundings(&.{at}, list[0..if (i == limited) 1 else 0]);
+    }
+    return b.write(a, null);
+}
+
+test "two soundings in one place keep the order of the file, in a live chart and in its archive" {
+    // Soundings are in the display category Other.
+    var s = plain_lines;
+    s.display_other = true;
+    for ([_]usize{ 0, 1 }) |limited| {
+        var arena = std.heap.ArenaAllocator.init(t.allocator);
+        defer arena.deinit();
+        var folder = t.tmpDir(.{});
+        defer folder.cleanup();
+        const p = try Pair.open(arena.allocator(), &folder, "TS5TEST1.000", try twoSoundingsData(arena.allocator(), "TS5TEST1.000", limited));
+        defer p.deinit();
+        for ([_]f64{ 13.7, 15 }) |zoom| {
+            try p.expectSameWith(s, -76.45, 38.953, zoom);
+            // The numbers are there: without Other, the picture is another one.
+            const full = try p.live.renderView(-76.45, 38.953, zoom, 420, 300, .day, &s, .ppm, null);
+            defer tile57.freeBytes(full);
+            const bare = try p.live.renderView(-76.45, 38.953, zoom, 420, 300, .day, &plain_lines, .ppm, null);
+            defer tile57.freeBytes(bare);
+            try t.expect(!std.mem.eql(u8, full, bare));
+        }
+    }
+}
+
+test "of two signs in one place, a live chart has the same one on top as its archive" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    var folder = t.tmpDir(.{});
+    defer folder.cleanup();
+    const p = try Pair.open(arena.allocator(), &folder, "TS5TEST1.000", try twoSignsData(arena.allocator(), "TS5TEST1.000"));
+    defer p.deinit();
+    for ([_]f64{ 13.7, 15 }) |zoom| try p.expectSame(-76.45, 38.953, zoom);
 }
 
 test "a live view that cuts an area shows its sign, as the archive does" {

@@ -620,6 +620,9 @@ fn geomBounds(g: []const s57.LonLat) [4]f64 {
 /// Per-cell generation options: the CellRef band / coverage-suppression / pick
 /// flags, threaded through the engine path beside the Surface.
 pub const CellOpts = struct {
+    /// Draws only the objects with no SCAMIN (false), or only those with one (true).
+    /// null draws all. See appendColumn.
+    limited: ?bool = null,
     /// The memory for the lines of one object on their way to the tile: projected,
     /// clipped, simplified. Each object uses it again, and the surface copies what
     /// it keeps (TileSurface.copies_lines). Null: they stay in the memory of the tile.
@@ -3653,6 +3656,7 @@ fn processFeatureParsed(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize,
     const unknown = if (danger) |d| d.kind == .unknown else false;
     const own_scamin = featureScamin(f);
     const scamin = if (p.no_scale_minimum or unknown) null else own_scamin;
+    if (opts.limited) |l| if ((scamin != null) != l) return;
     if (pastFar(f, fi, scamin, opts)) return;
     // An object that stays past its SCAMIN is cut under a line that does not stay
     // (shared_edges: the line above shows to the same or a smaller scale, so it can
@@ -4609,7 +4613,7 @@ pub fn appendTile(surf: rs.Surface, scratch: Allocator, cells: []const CellRef, 
 /// positions must be projected into the same column at the date line.
 pub fn appendColumn(surf: rs.Surface, scratch: Allocator, cr: CellRef, z: u8, tx: u32, y: u32, pick_attrs: bool) !void {
     const box = tile.Box.default(tile.EXTENT, tile.BUFFER);
-    const opts = CellOpts{
+    var opts = CellOpts{
         .band = cr.band,
         .suppress_fills = cr.suppress_fills,
         .suppress_patterns = cr.suppress_patterns,
@@ -4628,7 +4632,14 @@ pub fn appendColumn(surf: rs.Surface, scratch: Allocator, cr: CellRef, z: u8, tx
         .lazy_geometry = cr.lazy_geometry,
         .only_fi = cr.only_fi,
     };
-    try appendCellFeatures(scratch, surf, null, opts, cr.cell, cr.portrayal, cr.portrayal_plain, cr.portrayal_simplified, cr.portrayal_lights, cr.portrayal_national, cr.parsed, cr.geo, cr.geo_world, cr.feat_bbox, z, tx, y, tile.tileBoundsLonLat(z, tx, y), box);
+    // Between two signs of one display priority, S-52 names no order, and the one drawn
+    // later is on top. A tile has the objects with a SCAMIN after all others, but the
+    // soundings in the order of the file (appendLayers), so a view without tiles draws them in the same order. The two
+    // then show the same sign on top and the same text.
+    for ([_]bool{ false, true }) |limited| {
+        opts.limited = limited;
+        try appendCellFeatures(scratch, surf, null, opts, cr.cell, cr.portrayal, cr.portrayal_plain, cr.portrayal_simplified, cr.portrayal_lights, cr.portrayal_national, cr.parsed, cr.geo, cr.geo_world, cr.feat_bbox, z, tx, y, tile.tileBoundsLonLat(z, tx, y), box);
+    }
 }
 
 /// Generate the chart scene for tile (z,x,y) onto an arbitrary render
@@ -4998,7 +5009,7 @@ fn appendCellFeatures(
     else
         0;
     const far_out = farOut(cell.span, cell.span_lat, z, z < subband_floor);
-    if (cell.cancelled and opts.only_fi == null) try emitCancelledStripes(a, surf);
+    if (cell.cancelled and opts.only_fi == null and !(opts.limited orelse false)) try emitCancelledStripes(a, surf);
     // The box of a feature must touch this one, or that of the lights.
     const near = bufferedBounds(tb);
     const near_light = tile.lightSearchBounds(tb, light_reach);
@@ -5017,6 +5028,13 @@ fn appendCellFeatures(
             if (!tile.touches(b, near) and (!tile.touches(b, near_light) or fp.objl != 75)) continue;
         };
         const f = fp.*;
+        // The object has its turn in the other pass. In the first one its rule can still
+        // take the SCAMIN away: processFeatureParsed knows that.
+        // The soundings have one layer in a tile, in the order of the file, so all of them
+        // are in the first pass.
+        const limited = f.objl != 129 and featureScamin(f) != null;
+        const later = if (opts.limited) |l| limited != l else false;
+        if (later and opts.limited.?) continue;
         if (opts.lazy_geometry) |g| try g.ensure(cell, fi);
         const ready = if (parsed) |list| list[fi] else null;
         var fopts = opts;
@@ -5048,7 +5066,7 @@ fn appendCellFeatures(
                 fopts.suppress_lines = true;
             };
         };
-        if (!fopts.suppress_points and hasAdditionalInfo(f)) {
+        if (!later and !fopts.suppress_points and hasAdditionalInfo(f)) {
             try emitCentredSymbol(a, cell.*, f, fi, geo, "INFORM01", 8, 2, z, x, y, tb, fopts, surf);
             if (f.prim == 3 and surf.wantsPickArea())
                 try emitPickArea(a, cell.*, f, fi, geo, geo_world, z, x, y, box, fopts, surf);
@@ -5064,10 +5082,10 @@ fn appendCellFeatures(
         // portrayal (the M_COVR boundary lines still draw). The extra !suppress_fills
         // guard is redundant given overscale_hatch (win-somewhere => fills not
         // suppressed) but kept defensive so hatch and fills always co-vary.
-        if (fopts.oscl > 0 and fopts.overscale_hatch and !fopts.suppress_fills and isCoverageFeature(f)) {
+        if (!later and fopts.oscl > 0 and fopts.overscale_hatch and !fopts.suppress_fills and isCoverageFeature(f)) {
             try emitOverscaleHatch(a, cell.*, f, fi, geo, z, x, y, tb, box, fopts, surf);
         }
-        if (f.objl == OBJL_M_CSCL and f.prim == 3)
+        if (!later and f.objl == OBJL_M_CSCL and f.prim == 3)
             try emitScaleBoundary(a, cell.*, f, fi, geo, z, x, y, tb, box, fopts, surf);
         if (f.objl == 129 and !pastFar(f, fi, featureScamin(f), fopts)) {
             const smeta = rs.FeatureMeta{
@@ -5100,7 +5118,7 @@ fn appendCellFeatures(
             if (!errored) {
                 // The limit of the cell on a direction of buoyage, for the
                 // meta-bounds view alone: it has no viewing group.
-                if (f.objl == 306 and !fopts.suppress_lines and cell.needsDrawableBoundary(f))
+                if (!later and f.objl == 306 and !fopts.suppress_lines and cell.needsDrawableBoundary(f))
                     try emitMaskedBoundary(a, cell.*, f, fallbackMeta(a, cell.*, f, fi, 12, fopts), z, x, y, tb, box, fopts.detail, surf);
                 const p: *const ParsedFeature = ready orelse p: {
                     const now = try a.create(ParsedFeature);
@@ -5111,6 +5129,7 @@ fn appendCellFeatures(
                 continue;
             }
         }
+        if (later) continue;
         if (f.objl == 134) {
             try emitSweptAreaFallback(a, cell.*, f, fi, geo, z, x, y, tb, box, fopts, surf);
             continue;
