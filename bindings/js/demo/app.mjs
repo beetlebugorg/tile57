@@ -228,7 +228,7 @@ function progress(done, total, label) {
 }
 
 // ---- importing ------------------------------------------------------------
-async function importFiles(files) {
+async function importFiles(files, view = null) {
   const { added, failed, warned, skipped } = await importer.loadFiles(files, {
     progress,
     onChart: () => hud(),
@@ -238,7 +238,8 @@ async function importFiles(files) {
   if (warned.length) toast(shortList(warned), true);
   if (skipped) sub(`${skipped} chart${skipped > 1 ? "s" : ""} already in the library`);
   if (!added.length) { hud(); return; }
-  fitTo(added);
+  if (view) Object.assign(cam, view, { rot: 0 });
+  else fitTo(added);
   sub(`${store.catalog.length} chart${store.catalog.length > 1 ? "s" : ""} in the library`);
   await rebuild();
 }
@@ -246,6 +247,13 @@ window.tile57Drops.handler = (files) => importFiles(files);
 if (window.tile57Drops.pending.length) importFiles(window.tile57Drops.pending.splice(0));
 addEventListener("t57-dragover", () => root.classList.add("droptarget"));
 addEventListener("t57-dragleave", () => root.classList.remove("droptarget"));
+
+// Where the bundled sample begins: ?at=LATITUDE,LONGITUDE,ZOOM. With no such place, or a
+// wrong one, all its charts are in the view.
+const start = (() => {
+  const [lat, lon, zoom] = (q.get("at") || "").split(",").map((t) => (t.trim() === "" ? NaN : Number(t)));
+  return Math.abs(lat) < 85 && Math.abs(lon) <= 180 && zoom >= 0 && zoom <= 20 ? { lat, lon, zoom } : null;
+})();
 
 // The bundled sample (staged by the docs workflow; absent locally is fine).
 fetch("./sample.zip", { method: "HEAD" }).then((r) => {
@@ -257,7 +265,7 @@ fetch("./sample.zip", { method: "HEAD" }).then((r) => {
   btn.addEventListener("click", async () => {
     btn.disabled = true;
     const blob = await (await fetch("./sample.zip")).blob();
-    await importFiles([new File([blob], "sample.zip")]);
+    await importFiles([new File([blob], "sample.zip")], start);
   });
   root.querySelector("#welcome .card .cta").after(document.createElement("br"), btn);
 }).catch(() => {});
