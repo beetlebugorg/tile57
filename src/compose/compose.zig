@@ -577,6 +577,45 @@ const ArchiveTiles = struct {
     }
 };
 
+/// The points of a tile by their object, so that a view with hundreds of areas does not
+/// go over the whole tile for each of them. Figures of lights are no signs.
+const PointsOfTile = struct {
+    layers: []const mvt.DecodedLayer,
+    /// By object, and then in the order of the tile.
+    places: []const Place,
+
+    const Place = struct { object: u32, layer: u32, feature: u32 };
+
+    fn of(a: std.mem.Allocator, layers: []const mvt.DecodedLayer) !PointsOfTile {
+        var places = std.ArrayList(Place).empty;
+        for (layers, 0..) |layer, i| {
+            if (std.mem.eql(u8, mvt.baseName(layer.name), "light_figures")) continue;
+            for (layer.features, 0..) |feat, j| {
+                if (feat.geom_type != .point) continue;
+                const object = movesigns.Move.number(mvt.valueOf(feat.properties, "object") orelse continue);
+                if (!(object >= 0 and object <= std.math.maxInt(u32)) or @trunc(object) != object) continue;
+                try places.append(a, .{ .object = @intFromFloat(object), .layer = @intCast(i), .feature = @intCast(j) });
+            }
+        }
+        std.mem.sort(Place, places.items, {}, struct {
+            fn less(_: void, x: Place, y: Place) bool {
+                if (x.object != y.object) return x.object < y.object;
+                return if (x.layer != y.layer) x.layer < y.layer else x.feature < y.feature;
+            }
+        }.less);
+        return .{ .layers = layers, .places = places.items };
+    }
+
+    fn ofObject(p: PointsOfTile, object: u32) []const Place {
+        const from, const to = std.sort.equalRange(Place, p.places, object, struct {
+            fn order(want: u32, place: Place) std.math.Order {
+                return std.math.order(want, place.object);
+            }
+        }.order);
+        return p.places[from..to];
+    }
+};
+
 /// The signs of one chart, for a view at zoom `z`. `T.tileOf` gives the layers of a tile
 /// with the signs of an object. It can give those of other objects too.
 pub fn SignsFrom(comptime T: type) type {
@@ -587,33 +626,32 @@ pub fn SignsFrom(comptime T: type) type {
         cscl: i32,
         z: u8,
         far: bool,
-        seen: std.AutoHashMapUnmanaged([3]u32, []const mvt.DecodedLayer) = .empty,
+        seen: std.AutoHashMapUnmanaged([3]u32, PointsOfTile) = .empty,
 
-        fn tileOf(s: *Self, m: movesigns.Move) ![]const mvt.DecodedLayer {
+        fn tileOf(s: *Self, m: movesigns.Move) !PointsOfTile {
             const at = m.source(s.z);
             // A tile of an archive has all objects, so it is read one time.
             const key = [3]u32{ at[0], at[1], if (T == ArchiveTiles) 0 else m.object };
             if (s.seen.get(key)) |layers| return layers;
-            const layers = try s.from.tileOf(s.a, s.cscl, s.z, at, m.object, s.far);
-            try s.seen.put(s.a, key, layers);
-            return layers;
+            const points = try PointsOfTile.of(s.a, try s.from.tileOf(s.a, s.cscl, s.z, at, m.object, s.far));
+            try s.seen.put(s.a, key, points);
+            return points;
         }
 
         /// The signs and the texts of `object` at `from`, for viewsigns.find.
         pub fn marks(s: *Self, a: std.mem.Allocator, object: u32, from: [2]f64) ![]const viewsigns.Mark {
             const m = movesigns.Move{ .object = object, .from = from, .to = from, .part = &.{}, .at = .init(0, 0) };
             var out = std.ArrayList(viewsigns.Mark).empty;
-            for (try s.tileOf(m)) |layer| {
-                if (std.mem.eql(u8, mvt.baseName(layer.name), "light_figures")) continue;
-                for (layer.features) |feat| {
-                    if (!m.has(feat, s.z, m.source(s.z), signSlack(s.cscl, s.z))) continue;
-                    const name = mvt.valueOf(feat.properties, "symbol_name");
-                    const turns = mvt.valueOf(feat.properties, "rot_north");
-                    try out.append(a, .{
-                        .offset = if (name) |n| coverage.sign_fit.middleOf(if (n == .string) n.string else "", if (mvt.valueOf(feat.properties, "rotation_deg")) |r| movesigns.Move.number(r) else 0) else .{ 0, 0 },
-                        .turns = if (turns) |t| movesigns.Move.number(t) != 0 else false,
-                    });
-                }
+            const points = try s.tileOf(m);
+            for (points.ofObject(object)) |at| {
+                const feat = points.layers[at.layer].features[at.feature];
+                if (!m.has(feat, s.z, m.source(s.z), signSlack(s.cscl, s.z))) continue;
+                const name = mvt.valueOf(feat.properties, "symbol_name");
+                const turns = mvt.valueOf(feat.properties, "rot_north");
+                try out.append(a, .{
+                    .offset = if (name) |n| coverage.sign_fit.middleOf(if (n == .string) n.string else "", if (mvt.valueOf(feat.properties, "rotation_deg")) |r| movesigns.Move.number(r) else 0) else .{ 0, 0 },
+                    .turns = if (turns) |t| movesigns.Move.number(t) != 0 else false,
+                });
             }
             return out.items;
         }
@@ -625,10 +663,16 @@ pub fn SignsFrom(comptime T: type) type {
                 const to = m.target(s.z);
                 const tb = tile.tileBoundsLonLat(s.z, to[0], to[1]);
                 var layers = std.ArrayList(mvt.DecodedLayer).empty;
-                for (try s.tileOf(m)) |layer| {
-                    if (std.mem.eql(u8, mvt.baseName(layer.name), "light_figures")) continue;
+                const points = try s.tileOf(m);
+                var rest = points.ofObject(m.object);
+                while (rest.len > 0) {
+                    const layer = points.layers[rest[0].layer];
+                    var n: usize = 1;
+                    while (n < rest.len and rest[n].layer == rest[0].layer) n += 1;
+                    defer rest = rest[n..];
                     var feats = std.ArrayList(mvt.DecodedFeature).empty;
-                    for (layer.features) |feat| {
+                    for (rest[0..n]) |at| {
+                        const feat = layer.features[at.feature];
                         if (!m.has(feat, s.z, m.source(s.z), signSlack(s.cscl, s.z))) continue;
                         const f = try m.moved(a, feat, s.z, @max(@abs(tb[1]), @abs(tb[3])));
                         const parts = try a.alloc([]mvt.Point, f.parts.len);
@@ -2704,4 +2748,42 @@ test "a light keeps its figure in the next tile when a fine map leaves its chart
             try std.testing.expectEqual(@as(usize, 1), n);
         }
     }
+}
+
+test "the points of an object come in the order of the tile" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const T = struct {
+        fn feat(al: std.mem.Allocator, kind: mvt.GeomType, object: ?mvt.Value) !mvt.DecodedFeature {
+            const props = try al.alloc(mvt.Prop, if (object == null) 0 else 1);
+            if (object) |o| props[0] = .{ .key = "object", .value = o };
+            return .{ .geom_type = kind, .parts = &.{}, .properties = props };
+        }
+    };
+    var first = [_]mvt.DecodedFeature{
+        try T.feat(a, .point, .{ .int = 7 }),
+        try T.feat(a, .linestring, .{ .int = 7 }),
+        try T.feat(a, .point, .{ .double = 2 }),
+        try T.feat(a, .point, .{ .uint = 7 }),
+        try T.feat(a, .point, null),
+        try T.feat(a, .point, .{ .double = 7.5 }),
+        try T.feat(a, .point, .{ .int = -7 }),
+        try T.feat(a, .point, .{ .double = std.math.nan(f64) }),
+    };
+    var second = [_]mvt.DecodedFeature{ try T.feat(a, .point, .{ .int = 7 }), try T.feat(a, .point, .{ .uint = std.math.maxInt(u32) }) };
+    const points = try PointsOfTile.of(a, &.{
+        .{ .name = "point_symbols", .extent = 4096, .features = &first },
+        .{ .name = "light_figures", .extent = 4096, .features = &first },
+        .{ .name = "text", .extent = 4096, .features = &second },
+    });
+    const P = PointsOfTile.Place;
+    try std.testing.expectEqualSlices(P, &.{
+        .{ .object = 7, .layer = 0, .feature = 0 },
+        .{ .object = 7, .layer = 0, .feature = 3 },
+        .{ .object = 7, .layer = 2, .feature = 0 },
+    }, points.ofObject(7));
+    try std.testing.expectEqual(1, points.ofObject(2).len);
+    try std.testing.expectEqual(1, points.ofObject(std.math.maxInt(u32)).len);
+    try std.testing.expectEqual(0, points.ofObject(8).len);
 }
