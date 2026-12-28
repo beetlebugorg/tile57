@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: MIT
 #
 # Runs a build with Zig, and again when Zig itself crashes (#137): a second
-# time, and a third time with an empty local cache.
+# time, and a third time with an empty local cache. Before the second time it
+# fetches all packages, off Windows.
 #
 #   tclsh tools/zig-retry.tcl ZIG build ARG ...
 #
@@ -15,6 +16,13 @@
 # After a third crash the last line is the line of `thrice` below. The job
 # Freeze or thaw of main-check.yml looks for it: a crash of the compiler is no
 # verdict on the code, so it freezes no branch for it.
+#
+# Zig 0.17 crashes when it fetches a lazy package from a server that does not
+# answer, if another package has it from another address: it loses the error
+# and reads a package that is not there. `zig build --fetch=all` gets each
+# package from the start, by the first address, with the same check of the
+# hash. On Windows it fails: one lazy package of ghostty has two names that
+# differ only in case.
 
 proc isCrash {name} {expr {$name in {ABRT SEGV BUS SIGABRT SIGSEGV SIGBUS}}}
 
@@ -85,6 +93,10 @@ set thrice "The Zig compiler crashed three times, the last time with an empty ca
 lassign [run $argv] code signal
 if {$signal ne ""} {
     note "The Zig compiler crashed (signal $signal). The build runs one more time."
+    if {$tcl_platform(platform) ne "windows"} {
+        lassign [run [list [lindex $argv 0] build --fetch=all]] fetched -
+        if {$fetched != 0} {note "Fetching all packages failed (status $fetched)."}
+    }
     lassign [run $argv] code signal
 }
 if {$signal ne ""} {

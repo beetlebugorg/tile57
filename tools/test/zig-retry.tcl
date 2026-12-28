@@ -26,15 +26,16 @@ proc readFile {path} {
 # `third` on each later one, `then` when it is "". Each call writes a line of
 # `calls`: the local cache that it got, and the number of files in it. As in
 # Zig, an argument --cache-dir wins over ZIG_LOCAL_CACHE_DIR. ARGS come after
-# `build install`.
+# `build install`. A call with --fetch=all writes a line of `fetches` and
+# ends with FAKE_FETCH, 0 by default.
 # Gives the exit code, the number of calls, and the lines of the summary.
 proc try {first then {third ""} args} {
     global tmp top env
     if {$third eq ""} {set third $then}
     set zig [file join $tmp zig]
-    foreach name {calls summary} {file delete [file join $tmp $name]}
+    foreach name {calls summary fetches} {file delete [file join $tmp $name]}
     set f [open $zig w]
-    puts $f "#!/bin/sh\nulimit -c 0\nc=\$\{ZIG_LOCAL_CACHE_DIR:-none\}\np=\nfor a in \"\$@\"; do\nif \[ \"\$p\" = --cache-dir \]; then c=\$a; fi\ncase \$a in --cache-dir=*) c=\$\{a#--cache-dir=\} ;; esac\np=\$a\ndone\necho \"call \$c \$(ls -A \"\$c\" 2>/dev/null | wc -l | tr -d ' ')\" >> '$tmp/calls'\nn=\$(wc -l < '$tmp/calls')\nif \[ \$n -eq 1 \]; then\n$first\nelif \[ \$n -eq 2 \]; then\n$then\nelse\n$third\nfi"
+    puts $f "#!/bin/sh\nulimit -c 0\ncase \" \$* \" in *\" --fetch=all \"*) echo fetch >> '$tmp/fetches'; exit \$\{FAKE_FETCH:-0\} ;; esac\nc=\$\{ZIG_LOCAL_CACHE_DIR:-none\}\np=\nfor a in \"\$@\"; do\nif \[ \"\$p\" = --cache-dir \]; then c=\$a; fi\ncase \$a in --cache-dir=*) c=\$\{a#--cache-dir=\} ;; esac\np=\$a\ndone\necho \"call \$c \$(ls -A \"\$c\" 2>/dev/null | wc -l | tr -d ' ')\" >> '$tmp/calls'\nn=\$(wc -l < '$tmp/calls')\nif \[ \$n -eq 1 \]; then\n$first\nelif \[ \$n -eq 2 \]; then\n$then\nelse\n$third\nfi"
     close $f
     file attributes $zig -permissions 0755
     set env(GITHUB_STEP_SUMMARY) [file join $tmp summary]
@@ -81,6 +82,16 @@ foreach form {{--cache-dir ARG} --cache-dir=ARG} {
 check "a crash of a compiler that zig started" [try [says SEGV "$tmp/zig build-exe -OReleaseSafe main.zig"] {exit 0}] {0 2 1}
 check "the same in another folder" [try [says ABRT "cd /a && $tmp/zig build-lib main.zig"] {exit 0}] {0 2 1}
 
+# Before the second try all packages are fetched once (Zig 0.17 crashes on a
+# lazy package from a server that does not answer).
+proc fetches {} {regexp -all fetch [readFile $::tmp/fetches]}
+check "two crashes fetch all packages once" [list [try {kill -ABRT $$} {kill -SEGV $$} {exit 0}] [fetches]] {{0 3 2} 1}
+check "a good build fetches no package" [list [try {exit 0} {exit 0}] [fetches]] {{0 1 0} 0}
+check "a compile error fetches no package" [list [try {exit 1} {exit 0}] [fetches]] {{1 1 0} 0}
+set env(FAKE_FETCH) 1
+check "a fetch that fails, then a good build" [list [try {kill -ABRT $$} {exit 0}] [fetches]] {{0 2 2} 1}
+check "the summary says that it failed" [string match "*Fetching all packages failed (status 1)*" [readFile $tmp/summary]] 1
+unset env(FAKE_FETCH)
 check "a good build" [try {echo built} {exit 9}] {0 1 0}
 check "its output" [string match *built* $out] 1
 check "a compile error" [try {echo "main.zig:1:1: error: expected type expression" >&2; exit 1} {exit 0}] {1 1 0}
