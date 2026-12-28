@@ -1,0 +1,2 @@
+<!-- area: App -->
+- **The symbology view shows where a symbol is on the NOAA charts.** The new page Where of a symbol, a line style, or a pattern says how many charts have it. A small map has the count of the charts in each square, and a click goes nearer. A click on a single chart, or on a line of the list, opens the chart at the place and selects the feature. `scripts/catalogue-cases.sh places` makes the data from a folder of charts. The page on the site does not have it yet.

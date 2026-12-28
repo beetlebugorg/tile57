@@ -21,6 +21,7 @@ namespace eval symbology::text {
         simplified {simplified symbols}
         plain {plain boundaries}
         full {full light lines}
+        lights {full light lines}
     }
 }
 

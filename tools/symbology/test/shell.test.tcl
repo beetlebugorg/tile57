@@ -180,9 +180,9 @@ test shell-2.4 {each tab has a list in place of the calm line, and each empty pa
         [$paths::detailid cget -text]
 } -result {0 0 1 1 ACHARE02}
 
-test shell-2.5 {the detail has the pages Drawing, Grounds, Real charts, and Data} -body {
+test shell-2.5 {the detail has the pages Drawing, Grounds, Real charts, Where, and Data} -body {
     lmap t [$paths::pages tabs] {$paths::pages tab $t -text}
-} -result {Drawing Grounds {Real charts} Data}
+} -result {Drawing Grounds {Real charts} Where Data}
 
 test shell-2.6 {the debug drawer is closed in a catalogue tab, and F8 opens it} -body {
     set out [winfo ismapped $paths::drawer]

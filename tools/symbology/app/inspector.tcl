@@ -7,6 +7,8 @@
 #   symbology::inspector::whole            ;# shows all of the chart
 #   symbology::inspector::pick LON LAT     ;# the features at a place
 #   symbology::inspector::add NAME BYTES   ;# opens a chart of the user
+#   symbology::inspector::has NAME         ;# 1 when the app can open the NOAA chart
+#   symbology::inspector::arrive NAME PLACE ID ;# opens it at a place, and picks the feature that draws ID
 #   symbology::inspector::shown            ;# what the Inspector shows, a dict
 #
 # The browse pane has the list of the charts, the features at the picked
@@ -17,7 +19,8 @@
 # The charts are source charts (S-57), because an archive has no feature
 # for the rules. charts.json of the cases folder names the ones of this
 # build. The sample chart of the repository is there in each build. The
-# user can add a .000 or a .pmtiles file.
+# user can add a .000 or a .pmtiles file. A chart that the Where page opens
+# comes from the folder of --enc.
 #
 # The state key "item" is the name of the chart, and the key "place" is the
 # view. A change of the view on the screen goes to the state when the
@@ -48,6 +51,8 @@ namespace eval symbology::inspector {
     # The features at the picked place, the place, and the selected row.
     variable picks {}
     variable picked {}
+    # The catalogue item of "arrive", until its place is on the screen.
+    variable target {}
     variable current -1
     # 0: the Inspector opens and draws no chart, for a test of the panels.
     variable live 1
@@ -381,6 +386,31 @@ proc symbology::inspector::Entry {name} {
     return {}
 }
 
+# The file of a chart of the folder of --enc, or "". The folder has the form
+# of the NOAA download, with a folder for each chart, or the files alone.
+proc symbology::inspector::Far {name} {
+    if {![dict get [app::config] enc] || [symbology::places chart $name] eq ""} {return {}}
+    foreach rel [list $name/$name.000 ENC_ROOT/$name/$name.000 $name.000] {
+        if {![catch {app::read $rel}]} {return $rel}
+    }
+    return {}
+}
+
+# 1 when the app can open the chart NAME. A chart of the folder of --enc
+# goes into the list then.
+proc symbology::inspector::has {name} {
+    variable charts
+    if {![Load]} {return 0}
+    if {[Entry $name] ne ""} {return 1}
+    set file [Far $name]
+    if {$file eq ""} {return 0}
+    lassign [symbology::places chart $name] scale w s e n
+    lappend charts [dict create name $name place $name scale $scale lon {} lat {} zoom {} \
+        box [list $w $s $e $n] file $file]
+    Rows
+    return 1
+}
+
 # The chart and the view of the state.
 proc symbology::inspector::Sync {} {
     variable chart
@@ -392,7 +422,7 @@ proc symbology::inspector::Sync {} {
     }
     set name [symbology::state::get item]
     set place [symbology::state::get place]
-    if {[Entry $name] eq ""} {
+    if {[Entry $name] eq "" && ($name eq "" || ![symbology::placepage::Load] || ![has $name])} {
         set old $name
         set name [expr {$place eq "" ? "" : [symbology::inspect covering $charts {*}[lrange $place 0 1]]}]
         if {$name eq ""} {
@@ -423,6 +453,43 @@ proc symbology::inspector::Sync {} {
     }
     Draw
     if {$new && $place eq "" && [dict get $chart kind] eq "cell"} First
+    # The place of an item of the Where page: its feature is the pick.
+    variable target
+    if {$target ne "" && $place ne ""} {
+        set id $target
+        set target {}
+        pick {*}[lrange $place 0 1]
+        Drawn $id
+    }
+}
+
+# Shows the chart NAME at a place, with the pick on the feature that draws
+# the item ID there.
+proc symbology::inspector::arrive {name place id} {
+    variable target $id
+    symbology::state::set tab inspector
+    symbology::state::set item $name
+    symbology::state::set place $place
+    Schedule
+}
+
+# Selects the first feature of the pick that draws the item.
+proc symbology::inspector::Drawn {id} {
+    variable B
+    variable chart
+    variable picks
+    set n -1
+    foreach x $picks {
+        incr n
+        set i [dict get $x index]
+        if {$i eq "" || [catch {engine::chartportray [dict get $chart handle] $i [symbology::state::get mariner] 0} got]} continue
+        if {[regexp ":$id\\M" $got]} {
+            $B.picks.tree selection set p$n
+            $B.picks.tree see p$n
+            select $n
+            return
+        }
+    }
 }
 
 # The view that fills the canvas with the chart.
@@ -461,7 +528,7 @@ proc symbology::inspector::Open {entry} {
         set bytes [dict get $entry bytes]
     } else {
         Message "The chart of [dict get $entry place] loads."
-        lassign [Read $name.000] state bytes
+        lassign [Read [expr {[dict exists $entry file] ? [dict get $entry file] : "$name.000"}]] state bytes
         if {$state eq "wait"} {return 0}
         # Another chart was selected while the page got the file.
         if {[symbology::state::get item] ne $name || ![Active]} {
@@ -509,6 +576,7 @@ proc symbology::inspector::Head {{entry {}}} {
         }
     } else {
         set text "NOAA chart [dict get $entry name], scale [symbology::cases scale [dict get $entry scale]]. Not for navigation."
+        if {[dict exists $entry file]} {append text " Without the updates of its folder."}
     }
     .body.detail.head.desc configure -text $text
     CopyButton

@@ -1,0 +1,267 @@
+# The checks of the Where page. The page reads a small list of its own, so
+# the file needs no chart data and no --cases.
+
+namespace eval placetest {
+    variable read {}
+    variable files [dict create \
+        places/charts.txt "US1AAA 3000000 -130.0 20.0 -120.0 30.0\nUS5CHS 12000 -80.0 32.7 -79.9 32.8\nUS5SAV 12000 -81.0 32.0 -80.9 32.1\nUS5GUM 10000 144.6 13.4 144.7 13.5\nUS5MD1MC 12000 -76.51 38.95 -76.44 39.0\n" \
+        places/items.txt "symbol BOYCAN11 4 base\nsymbol BOYLAT13 1 lights\nsymbol BCNCAR01 1 base\n" \
+        places/symbol-BOYCAN11.txt "US1AAA 2 -125.00000 25.00000\nUS5CHS 40 -79.95000 32.75000\nUS5GUM 1 144.65000 13.45000\nUS5SAV 3 -80.95000 32.05000\n" \
+        places/symbol-BOYLAT13.txt "US5MD1MC 7 -76.47350 38.97200\n" \
+        places/symbol-BCNCAR01.txt "US5CHS 1 -79.95000 32.75000\n"]
+}
+
+proc placetest::fake {} {
+    rename ::app::read ::app::places_read
+    rename ::app::config ::app::places_config
+    namespace eval ::app {proc config {} {return {}}}
+    proc ::app::config {} {dict merge [::app::places_config] {cases 1}}
+    namespace eval ::app {proc read {rel} {}}
+    proc ::app::read {rel} {
+        if {![string match places/* $rel]} {return [uplevel 1 [list ::app::places_read $rel]]}
+        lappend placetest::read $rel
+        if {![dict exists $placetest::files $rel]} {error "no file $rel" "" {TILE57 NOFILE}}
+        dict get $placetest::files $rel
+    }
+    set symbology::placepage::index {}
+}
+proc placetest::real {} {
+    rename ::app::read {}
+    rename ::app::places_read ::app::read
+    rename ::app::config {}
+    rename ::app::places_config ::app::config
+    set symbology::placepage::index {}
+}
+
+proc placetest::show {tab id} {
+    symbology::history::open #$tab/$id
+    .body.detail.pages select [paths::page places]
+    symbology::placepage::Schedule
+    update
+    update
+    symbology::placepage::shown
+}
+# What the page shows, when the map rests.
+proc placetest::is {key} {
+    if {$symbology::placepage::listing ne ""} {after cancel $symbology::placepage::listing; symbology::placepage::List}
+    dict get [symbology::placepage::shown] $key
+}
+proc placetest::counts {} {lsort -integer [lmap s [is squares] {lindex $s 0}]}
+# One input of the mouse at a px of the map.
+proc placetest::press {what x y} {
+    set options [lassign $what kind button]
+    if {$kind eq "motion"} {
+        set options [lrange $what 1 end]
+        set button {}
+    }
+    set top [winfo toplevel $paths::wheremap]
+    ztk::inject $top $kind {*}$button [expr {int($x) + [winfo rootx $paths::wheremap] - [winfo rootx $top]}] \
+        [expr {int($y) + [winfo rooty $paths::wheremap] - [winfo rooty $top]}] {*}$options
+}
+# A click in the middle of the first square with the count.
+proc placetest::click {count} {
+    foreach s [is squares] {
+        if {[lindex $s 0] == $count} {
+            lassign $s - x y
+            press {press 1} $x $y
+            press {release 1} $x $y
+            update
+            return
+        }
+    }
+    error "no square with $count in [is squares]"
+}
+
+wm geometry . 1280x800
+update
+placetest::fake
+
+test places-1.1 {the page has the count, a map with each chart, and a list} -body {
+    set d [placetest::show symbols BOYCAN11]
+    list [$paths::wherecount cget -text] [dict get $d state] [expr [join [placetest::counts] +]] \
+        [dict get $d lines] [$paths::wherelist item US5CHS -values]
+} -result {{On 4 of 5 NOAA charts} places 4 {US5CHS US5SAV US1AAA US5GUM} {US5CHS 1:12,000 40 {32°45.000'N 079°57.000'W}}}
+
+test places-1.2 {two near charts are one number, a click on it goes nearer} -body {
+    placetest::show symbols BOYCAN11
+    set out [list [placetest::counts]]
+    placetest::click 2
+    lappend out [placetest::counts] [placetest::is lines]
+    symbology::placepage::whole
+    lappend out [placetest::counts]
+} -result {{1 1 2} {1 1} {US5CHS US5SAV} {1 1 2}}
+
+test places-1.3 {an item that needs a mariner setting says it} -body {
+    placetest::show symbols BOYLAT13
+    string match "*Only with the mariner setting full light lines.*" [$paths::where.head.note cget -text]
+} -result 1
+
+test places-1.4 {an item on no chart says it} -body {
+    set out [list [dict get [placetest::show symbols BOYCAR01] text]]
+    lappend out [winfo ismapped $paths::wheremap] [winfo ismapped $paths::wherenone]
+} -result {{None of the 5 NOAA charts shows BOYCAR01.} 0 1}
+
+test places-1.5 {a file that does not load says it, and the next item is good} -body {
+    dict set placetest::files places/items.txt "symbol BOYCAN11 4 base\nsymbol BOYLAT13 1 lights\nsymbol BCNCAR01 1 base\nsymbol BOYCAR02 1 base\n"
+    set symbology::placepage::index {}
+    set out [list [dict get [placetest::show symbols BOYCAR02] text]]
+    lappend out [dict get [placetest::show symbols BOYCAN11] state]
+} -result {{The places of BOYCAR02 did not load: no file places/symbol-BOYCAR02.txt} places}
+
+test places-1.6 {a page that does not show reads nothing} -body {
+    placetest::show symbols BOYCAN11
+    .body.detail.pages select [paths::page drawing]
+    update
+    set placetest::read {}
+    symbology::state::set item BOYLAT13
+    update
+    set out [list $placetest::read]
+    .body.detail.pages select [paths::page places]
+    update
+    lappend out $placetest::read
+} -result {{} places/symbol-BOYLAT13.txt}
+
+# ---- the map ----------------------------------------------------------------------
+
+test places-2.1 {a drag moves the map and opens nothing} -body {
+    placetest::show symbols BOYCAN11
+    # The square of the two charts, before and after.
+    set was [lsearch -inline -index 0 [placetest::is squares] 2]
+    foreach {what x y} {{press 1} 300 100 {motion -state 256} 270 100 {motion -state 256} 250 120 {release 1} 250 120} {
+        placetest::press $what $x $y
+        update
+    }
+    set now [lsearch -inline -index 0 [placetest::is squares] 2]
+    list [symbology::state::get tab] [expr {round([lindex $now 1] - [lindex $was 1])}] \
+        [expr {round([lindex $now 2] - [lindex $was 2])}]
+} -result {symbols -50 20}
+
+test places-2.2 {the keys: plus, minus, an arrow, and Home} -body {
+    placetest::show symbols BOYCAN11
+    focus -force $paths::wheremap
+    set at [placetest::is view]
+    set out {}
+    foreach key {plus minus Right Home} {
+        ztk::inject $paths::wheremap key $key
+        update
+        lassign [placetest::is view] x y z
+        lappend out [expr {round(100 * ($z - [lindex $at 2]))}] [expr {$x > [lindex $at 0] + 1e-9}]
+    }
+    set out
+} -result {100 0 0 0 0 1 0 0}
+
+test places-2.3 {a new size keeps each chart on the map, and a view of the person stays} -body {
+    placetest::show symbols BOYCAN11
+    set out {}
+    wm geometry . 900x700
+    update
+    lappend out [placetest::is charts]
+    symbology::placepage::zoom 1
+    set z [lindex [placetest::is view] 2]
+    wm geometry . 1280x800
+    update
+    lappend out [expr {[lindex [placetest::is view] 2] == $z}]
+} -cleanup {
+    wm geometry . 1280x800
+    update
+} -result {4 1}
+
+# ---- a chart opens -------------------------------------------------------------------
+
+test places-3.1 {a click on a square with one chart opens it at the place} -body {
+    placetest::show symbols BOYLAT13
+    placetest::click 1
+    list [symbology::state::get tab] [symbology::state::get item] [symbology::state::get place]
+} -cleanup {symbology::state::set tab symbols} -result {inspector US5MD1MC {-76.47350 38.97200 15.5}}
+
+test places-3.2 {Enter on a line opens the chart} -body {
+    placetest::show symbols BOYLAT13
+    focus -force $paths::wherelist
+    $paths::wherelist focus US5MD1MC
+    ztk::inject $paths::wherelist key Return
+    update
+    list [symbology::state::get tab] [symbology::state::get item]
+} -cleanup {symbology::state::set tab symbols} -result {inspector US5MD1MC}
+
+test places-3.3 {a chart that the app does not have says how to get it, and the page stays} -body {
+    placetest::show symbols BCNCAR01
+    set out [symbology::placepage::open US5CHS]
+    lappend out [symbology::state::get tab] [string match "*US5CHS*--enc DIR*" [.notice.text cget -text]]
+} -cleanup {symbology::history::notice ""} -result {0 symbols 1}
+
+test places-3.4 {the pick is the feature that draws the item, not the first one} -body {
+    set out {}
+    foreach id {CTNARE51 CTNARE5} {
+        symbology::inspector::arrive US5MD1MC {-76.45350 38.97220 15.5} $id
+        update
+        update
+        set d [symbology::inspector::shown]
+        lappend out [lindex [dict get $d picks] [dict get $d current] 0]
+    }
+    set out
+} -cleanup {symbology::state::set tab symbols} -result {CTNARE SBDARE}
+
+# ---- the look -------------------------------------------------------------------------
+
+test places-4.1 {each part is inside the page at 1280, 1024, and 760 px} -body {
+    set bad {}
+    foreach size {1280x800 1024x768 760x700} {
+        wm geometry . $size
+        update
+        placetest::show symbols BOYCAN11
+        set right [expr {[winfo rootx $paths::where] + [winfo width $paths::where]}]
+        set low [expr {[winfo rooty $paths::where] + [winfo height $paths::where]}]
+        foreach w [list {*}[winfo children $paths::where] {*}[winfo children $paths::where.bar]] {
+            if {[winfo ismapped $w] && ([winfo rootx $w] + [winfo width $w] > $right || [winfo rooty $w] + [winfo height $w] > $low)} {
+                lappend bad "$size $w"
+            }
+        }
+        if {[winfo height $paths::wheremap] < 120} {lappend bad "$size map [winfo height $paths::wheremap]"}
+    }
+    set bad
+} -cleanup {
+    wm geometry . 1280x800
+    update
+} -result {}
+
+test places-4.2 {each number keeps 4.5:1 on its square, in light and dark} -body {
+    set bad {}
+    foreach scheme {light dark} {
+        symbology::shell::scheme $scheme
+        placetest::show symbols BOYCAN11
+        foreach t [$paths::wheremap find withtag number] {
+            set tag [lsearch -inline -regexp [$paths::wheremap gettags $t] {^g\d+$}]
+            foreach r [$paths::wheremap find withtag $tag] {
+                if {$r == $t} continue
+                set c [symbology::theme contrast [$paths::wheremap itemcget $t -fill] [$paths::wheremap itemcget $r -fill]]
+                if {$c < 4.5} {lappend bad "$scheme [$paths::wheremap itemcget $t -text] [format %.2f $c]"}
+            }
+        }
+    }
+    set bad
+} -cleanup {
+    symbology::shell::scheme system
+    update
+} -result {}
+
+test places-4.3 {the sheet of the page has no diagnostics} -body {
+    ztk::style diagnostics $symbology::placepage::sheet
+} -result {}
+
+test places-4.4 {the Real charts page of an item with no case names the Where page} -setup {
+    symbology::cases read {} {charts {} uncovered {{kind s id BOYCAN11 reason absent}}}
+    set symbology::casepage::index ok
+} -body {
+    symbology::history::open #symbols/BOYCAN11
+    .body.detail.pages select [paths::page charts]
+    symbology::casepage::Schedule
+    update
+    update
+    dict get [symbology::casepage::shown] text
+} -cleanup {
+    set symbology::casepage::index {}
+} -result {4 other NOAA charts have it. The page Where shows them.}
+
+placetest::real
+.body.detail.pages select [paths::page drawing]
+harness::restore

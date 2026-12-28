@@ -6,9 +6,9 @@
 # through the app:: commands.
 
 foreach file {state.tcl route.tcl theme.tcl search.tcl grounds.tcl params.tcl text.tcl
-        cases.tcl engine.tcl splitter.tcl grid.tcl colours.tcl browse.tcl history.tcl
+        cases.tcl inspect.tcl places.tcl engine.tcl splitter.tcl grid.tcl colours.tcl browse.tcl history.tcl
         keys.tcl labdata.tcl labwords.tcl labmodel.tcl labeffect.tcl lab.tcl shell.tcl casepage.tcl picture.tcl
-        drawing.tcl groundpage.tcl inspect.tcl inspector.tcl} {
+        drawing.tcl groundpage.tcl inspector.tcl placepage.tcl} {
     app::source $file
 }
 unset file
@@ -31,3 +31,11 @@ dbg::mount .body.detail.drawer
 # The Inspector: the charts on the left, and the live chart. It shows a
 # feature in the debug panels, so it comes after them.
 symbology::inspector::mount
+
+# The Where page of the detail. It opens charts in the Inspector.
+# The page on the site has no list of the places yet, so it has no Where.
+if {[dict get [app::config] web]} {
+    .body.detail.pages forget .body.detail.pages.places
+} else {
+    symbology::placepage::mount .body.detail.pages.places
+}

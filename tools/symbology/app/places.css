@@ -1,0 +1,44 @@
+/* The Where page of the detail: the count, the map, and the list of the
+   charts. The colour variables come from theme.tcl. */
+
+Frame.wpage {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 16px;
+  background-color: var(--surface);
+}
+Frame.wpage Frame { background-color: var(--surface); }
+Frame.wpage > Frame.whead { display: flex; flex-direction: column; gap: 2px; flex-shrink: 0; }
+Frame.whead > TLabel.count { font-weight: 600; color: var(--fg); font-variant-numeric: tabular-nums; }
+Frame.wpage TLabel.note { color: var(--muted); font-size: 12px; }
+
+Frame.wpage > Frame.wwell {
+  flex: 3 1 200px;
+  min-height: 140px;
+  border: 1px solid var(--muted);
+  border-color: var(--muted);
+}
+Canvas.wwell:focus { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
+
+Frame.wpage > Frame.wbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+Frame.wbar > TLabel.note { margin-left: 8px; font-variant-numeric: tabular-nums; }
+
+Frame.wpage > Frame.wlist { flex: 2 1 130px; min-height: 90px; }
+Frame.wlist Treeview { font-size: 13px; font-variant-numeric: tabular-nums; }
+
+Frame.wpage > TLabel.wnone { flex: 1 1 0px; color: var(--muted); font-size: 14px; text-align: center; }
+
+/* A part that does not show now. */
+Frame.wpage > Frame.gone, Frame.wpage > TLabel.gone { display: none; }
+
+@media (prefers-contrast: more) {
+  Frame.wpage TLabel.note, Frame.wpage > TLabel.wnone { color: var(--fg); }
+  Frame.wpage > Frame.wwell { border: 2px solid var(--fg); }
+}
