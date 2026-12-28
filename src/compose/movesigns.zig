@@ -298,12 +298,15 @@ pub const Signs = struct {
             // A chart that makes its tiles has a reason, and the next call can have more luck.
             else => return if (self.readers[ci].maker != null) e else &.{},
         };
-        var moves = std.ArrayList(Move).empty;
+        var cut = std.ArrayList(coverage.signs.AreaSign).empty;
         for (areas) |area| {
-            const b = boxOf(area);
-            if (try whole(sa, part, ci, first, b)) continue;
-            const others = try self.near(sa, ci, b);
-            try moves.appendSlice(sa, try movesOf(sa, part, others, ci, first, area));
+            if (!try isWhole(sa, part, ci, first, area)) try cut.append(sa, area);
+        }
+        const ground = try groundOf(sa, part, try self.near(sa, ci, boxOfAll(cut.items)), ci, first, cut.items);
+        var moves = std.ArrayList(Move).empty;
+        for (cut.items) |area| {
+            const others = try self.near(sa, ci, boxOf(area));
+            try moves.appendSlice(sa, try movesOf(sa, part, others, ground, ci, first, area));
         }
         self.lock.lock();
         defer self.lock.unlock();
@@ -347,17 +350,30 @@ fn boxOf(area: coverage.signs.AreaSign) [4]i64 {
     return b;
 }
 
+/// The box of all areas that are no line.
+fn boxOfAll(areas: []const coverage.signs.AreaSign) [4]i64 {
+    var b = EMPTY;
+    for (areas) |area| {
+        if (area.line) continue;
+        const one = boxOf(area);
+        growTo(&b, one[0], one[1]);
+        growTo(&b, one[2], one[3]);
+    }
+    return b;
+}
+
 /// True when map `first` cuts nothing off the area, so that it has no moves.
 pub fn isWhole(a: std.mem.Allocator, part: *const Partition, ci: usize, first: usize, area: coverage.signs.AreaSign) !bool {
     return whole(a, part, ci, first, boxOf(area));
 }
 
 /// The moves for one area or line of chart `ci` when map `first` governs. `others` are
-/// the charts that can cover it. The caller asks `isWhole` first.
-pub fn movesOf(a: std.mem.Allocator, part: *const Partition, others: []const u32, ci: usize, first: usize, area: coverage.signs.AreaSign) ![]const Move {
+/// the charts that can cover it. `ground` is the `groundOf` of a list with this area.
+/// The caller asks `isWhole` first.
+pub fn movesOf(a: std.mem.Allocator, part: *const Partition, others: []const u32, ground: []const []const Pt, ci: usize, first: usize, area: coverage.signs.AreaSign) ![]const Move {
     var moves = std.ArrayList(Move).empty;
     const from = world(area.at);
-    const places = if (area.line) try linePlaces(a, part, others, ci, first, area) else try newPlaces(a, part, others, ci, first, area, part.cells[ci].cscl);
+    const places = if (area.line) try linePlaces(a, part, others, ci, first, area) else try newPlaces(a, part, others, ground, ci, first, area, part.cells[ci].cscl);
     const old = s57.LonLat{ .lon_e7 = area.at[0], .lat_e7 = area.at[1] };
     // An offset sign would lie on the finer chart when its place is beside
     // the edge, so a part that is cut has its sign in its own middle.
@@ -388,13 +404,16 @@ const Place = struct { part: []const []const s57.LonLat, at: s57.LonLat };
 
 /// The places in each part of an area that chart `ci` shows. None for an area that is
 /// not cut. A narrow part with the sign of the bake keeps it.
-fn newPlaces(a: std.mem.Allocator, part: *const Partition, others: []const u32, ci: usize, first: usize, area: coverage.signs.AreaSign, cscl: i32) ![]const Place {
+fn newPlaces(a: std.mem.Allocator, part: *const Partition, others: []const u32, ground: []const []const Pt, ci: usize, first: usize, area: coverage.signs.AreaSign, cscl: i32) ![]const Place {
     const old = Pt{ .x = area.at[0], .y = area.at[1] };
     const at = s57.LonLat{ .lon_e7 = area.at[0], .lat_e7 = area.at[1] };
     const stays = shows(part, others, ci, first, old);
-    const rings = try visible(a, part, others, ci, first, area.rings);
+    const all = try points(a, area.rings);
+    const seen = try geometry.boolean.compute(a, all, try geometry.plane.rectClipRings(a, ground, around(boxOf(area))), .intersect);
+    // Parts can touch at a corner, and one ring can go around several of them.
+    const rings = try geometry.faces.split(a, seen);
     // The sign of the bake is right for an area with no part covered.
-    if (stays and size(rings) > size(try points(a, area.rings)) * (1 - 1e-6)) return &.{};
+    if (stays and size(rings) > size(all) * (1 - 1e-6)) return &.{};
     var out = std.ArrayList(Place).empty;
     for (rings, 0..) |outer, i| {
         if (outer.len < 3 or depth(rings, i) % 2 == 1) continue; // a hole
@@ -500,14 +519,25 @@ fn shows(part: *const Partition, near: []const u32, ci: usize, first: usize, pla
     return false;
 }
 
-/// The part of `rings` that chart `ci` shows when map `first` governs. The
-/// compositor fills the ground that a map leaves open from the next one, and so
-/// does this function.
-fn visible(a: std.mem.Allocator, part: *const Partition, near: []const u32, ci: usize, first: usize, rings: []const []const [2]i32) ![]const []const Pt {
-    var rest = try points(a, rings);
-    var b = EMPTY;
-    for (rest) |ring| for (ring) |p| growTo(&b, p.x, p.y);
-    const rect = geometry.plane.Box{ .min_x = b[0] - 10, .min_y = b[1] - 10, .max_x = b[2] + 10, .max_y = b[3] + 10 };
+/// A box with a little room, so that its sides do not lie on those of an area.
+fn around(b: [4]i64) geometry.plane.Box {
+    return .{ .min_x = b[0] - 10, .min_y = b[1] - 10, .max_x = b[2] + 10, .max_y = b[3] + 10 };
+}
+
+/// The ground that chart `ci` shows when map `first` governs, in the box of `areas`.
+/// `near` are the charts that can cover it. The compositor fills the ground that a map
+/// leaves open from the next one, and so does this function. All areas of a chart share
+/// it, as hundreds of finer charts can lie on one chart.
+pub fn groundOf(a: std.mem.Allocator, part: *const Partition, near: []const u32, ci: usize, first: usize, areas: []const coverage.signs.AreaSign) ![]const []const Pt {
+    const b = boxOfAll(areas);
+    if (b[0] > b[2]) return &.{};
+    const rect = around(b);
+    var rest: []const []const Pt = &.{try a.dupe(Pt, &.{
+        .{ .x = rect.min_x, .y = rect.min_y },
+        .{ .x = rect.max_x, .y = rect.min_y },
+        .{ .x = rect.max_x, .y = rect.max_y },
+        .{ .x = rect.min_x, .y = rect.max_y },
+    })};
     var seen: []const []const Pt = &.{};
     for (part.maps[first..]) |map| {
         if (rest.len == 0) break;
@@ -595,5 +625,41 @@ test "a line along a parallel or a meridian is whole only when no finer chart cu
     }) |c| {
         errdefer std.debug.print("{any}\n", .{c.b});
         try std.testing.expectEqual(c.whole, try whole(a, &part, 0, 0, c.b));
+    }
+}
+
+test "the ground of a chart is where the maps show it" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var rng = std.Random.DefaultPrng.init(7);
+    const rand = rng.random();
+    // Under twelve finer charts of two scales, which overlap.
+    var inputs: [13]geometry.plane.Cell = undefined;
+    for (&inputs, 0..) |*c, i| {
+        const w: i64 = if (i == 0) 1000 else 50 + rand.intRangeAtMost(i64, 0, 250);
+        const x: i64 = if (i == 0) 0 else rand.intRangeAtMost(i64, -100, 900);
+        const y: i64 = if (i == 0) 0 else rand.intRangeAtMost(i64, -100, 900);
+        const ring = try a.dupe(Pt, &.{ .{ .x = x, .y = y }, .{ .x = x + w, .y = y + @divTrunc(w, 9) }, .{ .x = x + w, .y = y + w }, .{ .x = x, .y = y + w } });
+        const poly = try a.dupe([]const Pt, &.{ring});
+        c.* = .{ .cscl = if (i == 0) 100_000 else if (i % 2 == 0) 40_000 else 12_000, .band_floor = if (i == 0) 9 else if (i % 2 == 0) 11 else 13, .order = @intCast(i), .cov1 = try a.dupe([]const []const Pt, &.{poly}) };
+    }
+    var part = try geometry.partition.build(std.testing.allocator, &inputs);
+    defer part.deinit();
+    const near = [_]u32{ 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12 };
+    const area = coverage.signs.AreaSign{ .object = 1, .at = .{ 500, 500 }, .rings = &.{&.{ .{ 0, 0 }, .{ 1000, 0 }, .{ 1000, 1000 }, .{ 0, 1000 } }} };
+    for (0..part.maps.len) |first| {
+        const ground = try groundOf(a, &part, &near, 0, first, &.{area});
+        var seen: usize = 0;
+        var bad: usize = 0;
+        for (0..4000) |_| {
+            const p = Pt{ .x = rand.intRangeAtMost(i64, 0, 1000), .y = rand.intRangeAtMost(i64, 0, 1000) };
+            const is = shows(&part, &near, 0, first, p);
+            if (is) seen += 1;
+            if (geometry.boolean.pointInEvenOdd(ground, p.x, p.y) != is) bad += 1;
+        }
+        // A corner goes to a whole unit, so a point beside an edge can differ.
+        try std.testing.expect(seen > 1000);
+        try std.testing.expect(bad < 80);
     }
 }

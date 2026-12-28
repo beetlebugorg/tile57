@@ -1017,7 +1017,9 @@ fn connectEdges(gpa: Allocator, all: []const *SweepEvent, stitch: bool, stats: *
             if (cur.eql(loop_start)) break; // closed on a real edge
             try ring.append(sa, cur);
         }
-        if (ring.items.len >= 3) try out.append(gpa, try gpa.dupe(Pt, ring.items));
+        if (ring.items.len < 3) continue;
+        try out.ensureUnusedCapacity(gpa, 1);
+        out.appendAssumeCapacity(try gpa.dupe(Pt, ring.items));
     }
     return out.toOwnedSlice(gpa);
 }

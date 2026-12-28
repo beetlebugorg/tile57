@@ -69,9 +69,13 @@ pub fn find(a: Allocator, charts: []const Shown, view: viewsigns.View, z: u8, fa
         const signs = try signsIn(a, c, view, several);
         var moves = std.ArrayList(movesigns.Move).empty;
         var new = std.ArrayList(movesigns.Move).empty;
+        var partly = std.ArrayList(coverage.signs.AreaSign).empty;
         for (signs) |s| {
-            if (try movesigns.isWhole(a, &part, ci, 0, s)) continue;
-            const all = try movesigns.movesOf(a, &part, above, ci, 0, s);
+            if (!try movesigns.isWhole(a, &part, ci, 0, s)) try partly.append(a, s);
+        }
+        const shown = try movesigns.groundOf(a, &part, above, ci, 0, partly.items);
+        for (partly.items) |s| {
+            const all = try movesigns.movesOf(a, &part, above, shown, ci, 0, s);
             // The chart draws the sign at its old place where the view shows that place.
             // So the part with the old place needs no second sign.
             const drawn = for (all) |m| {

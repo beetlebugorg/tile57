@@ -689,7 +689,22 @@ const DecReader = struct {
 
     /// A base-128 varint of at most 10 bytes. The 10th byte holds bit 63
     /// only, so a value above 1 there is an overflow.
-    fn varint(r: *DecReader) DecodeError!u64 {
+    inline fn varint(r: *DecReader) DecodeError!u64 {
+        // Most coordinates and dictionary offsets fit in one or two bytes.
+        if (r.left() >= 2) {
+            const p = r.buf[r.pos..][0..2];
+            if (p[0] < 128) {
+                r.pos += 1;
+                return p[0];
+            }
+            if (p[1] < 128) {
+                r.pos += 2;
+                return @as(u64, p[0] & 127) | (@as(u64, p[1]) << 7);
+            }
+        }
+        return r.fullVarint();
+    }
+    fn fullVarint(r: *DecReader) DecodeError!u64 {
         var v: u64 = 0;
         var n: u32 = 0;
         while (n < 10) : (n += 1) {
@@ -791,15 +806,12 @@ fn nextFeature(present: ?[]const bool, fi: usize, nfeat: usize) DecodeError!usiz
     return i;
 }
 
-/// `n` points from the vertex buffer at `vi.*`, checked before allocation.
-fn takePoints(a: std.mem.Allocator, verts: []const i32, vi: *usize, n: usize) Error![]mvt.Point {
-    if (n > (verts.len - vi.*) / 2) return error.BadTile;
-    const pts = try a.alloc(mvt.Point, n);
-    for (pts) |*p| {
-        p.* = .{ .x = verts[vi.*], .y = verts[vi.* + 1] };
-        vi.* += 2;
-    }
-    return pts;
+/// The decoder owns the point array. Parts take disjoint, mutable slices of it.
+fn takePoints(verts: []mvt.Point, vi: *usize, n: usize) Error![]mvt.Point {
+    if (n > verts.len - vi.*) return error.BadTile;
+    const points = verts[vi.*..][0..n];
+    vi.* += n;
+    return points;
 }
 
 /// The next value of a length stream at `i.*`, checked.
@@ -818,6 +830,74 @@ fn takeCount(list: []const usize, i: usize, n: usize) DecodeError!usize {
 }
 
 const DecCol = struct { kind: PropKind, nullable: bool, key: []const u8 };
+
+const PropertyPlan = struct {
+    const Column = struct { body: []const u8, present: ?[]const bool, streams: u8 };
+    next: []usize,
+    pool: []mvt.Prop,
+    columns: []Column,
+
+    inline fn put(plan: PropertyPlan, fi: usize, prop: mvt.Prop) void {
+        plan.pool[plan.next[fi]] = prop;
+        plan.next[fi] += 1;
+    }
+};
+
+// Look at the stream sizes before reading their values. A column contributes at
+// most one value per row. Reuse its presence map in both passes. Prefix sums
+// give the disjoint ranges in which to write the properties, in column order.
+fn planProperties(a: std.mem.Allocator, r: *DecReader, cols: []const DecCol, n: usize) Error!PropertyPlan {
+    const rows = try a.alloc(usize, n);
+    @memset(rows, 0);
+    const columns = try a.alloc(PropertyPlan.Column, cols.len);
+    var total: usize = 0;
+    var common: usize = 0;
+    for (cols, columns) |col, *target| {
+        const text = col.kind == .string;
+        var streams: u64 = if (text) try r.varint() else 1;
+        const present = if (col.nullable) try readPresent(a, r, n) else null;
+        if (text) {
+            if (col.nullable) {
+                if (streams == 0) return error.BadTile;
+                streams -= 1;
+            }
+            if (streams != 2 and streams != 3) return error.BadTile;
+        }
+        const begin = r.pos;
+        // Dictionary offsets or plain lengths give the number of properties.
+        var count: usize = 0;
+        const index: usize = if (streams == 3) 2 else 0;
+        for (0..@as(usize, @intCast(streams))) |i| {
+            const block = try readStream(r, @intFromBool(i == index));
+            if (i == index) count = block.num_values;
+        }
+        target.* = .{ .body = r.buf[begin..r.pos], .present = present, .streams = @intCast(streams) };
+        if (count > n) return error.BadTile;
+        // Each value consumes at least one byte from a disjoint stream.
+        total += count;
+        if (present) |p| {
+            var i: usize = 0;
+            for (0..count) |_| {
+                i = try nextFeature(p, i, n);
+                rows[i] += 1;
+                i += 1;
+            }
+        } else if (count == n) {
+            common += 1;
+        } else {
+            for (rows[0..count]) |*row| row.* += 1;
+        }
+    }
+    const pool = try a.alloc(mvt.Prop, total);
+    var start: usize = 0;
+    for (rows) |*row| {
+        const size = row.* + common;
+        row.* = start;
+        start += size;
+    }
+    std.debug.assert(start == total);
+    return .{ .next = rows, .pool = pool, .columns = columns };
+}
 
 /// Decode MLT bytes (this encoder's subset) into the mvt.DecodedLayer model.
 /// All returned memory is allocated from `a`. The input is untrusted: a
@@ -870,7 +950,7 @@ pub fn decodeFor(a: std.mem.Allocator, data: []const u8, far: bool) Error![]mvt.
         var geoms: []usize = &.{};
         var parts_lens: []usize = &.{};
         var rings_lens: []usize = &.{};
-        var verts: []i32 = &.{};
+        var verts: []mvt.Point = &.{};
         for (0..n_gstreams) |si| {
             var m = try readStream(&r, 1);
             if (si == 0) { // GeometryType
@@ -885,18 +965,16 @@ pub fn decodeFor(a: std.mem.Allocator, data: []const u8, far: bool) Error![]mvt.
                     else => rings_lens = list,
                 }
             } else { // VertexBuffer (componentwise delta + zigzag)
-                verts = try a.alloc(i32, m.num_values);
+                verts = try a.alloc(mvt.Point, m.num_values / 2);
                 var px: i32 = 0;
                 var py: i32 = 0;
-                var k: usize = 0;
-                while (k < m.num_values) : (k += 2) {
+                for (verts) |*point| {
                     px +%= unzigzag32(try m.data.varint());
-                    verts[k] = px;
-                    if (k + 1 < m.num_values) {
-                        py +%= unzigzag32(try m.data.varint());
-                        verts[k + 1] = py;
-                    }
+                    py +%= unzigzag32(try m.data.varint());
+                    point.* = .{ .x = px, .y = py };
                 }
+                // An unpaired component still needs a complete varint.
+                if (m.num_values % 2 == 1) _ = try m.data.varint();
             }
         }
 
@@ -911,73 +989,66 @@ pub fn decodeFor(a: std.mem.Allocator, data: []const u8, far: bool) Error![]mvt.
                 G_POINT, G_MULTIPOINT => {
                     const n: usize = if (g == G_POINT) 1 else try take(geoms, &gi);
                     const parts = try a.alloc([]mvt.Point, 1);
-                    parts[0] = try takePoints(a, verts, &vi, n);
+                    parts[0] = try takePoints(verts, &vi, n);
                     feats[fi] = .{ .geom_type = .point, .parts = parts, .properties = &.{} };
                 },
                 G_MULTILINESTRING, G_LINESTRING => {
                     const nlines: usize = if (g == G_MULTILINESTRING) try take(geoms, &gi) else 1;
                     const parts = try a.alloc([]mvt.Point, try takeCount(parts_lens, pi, nlines));
-                    for (parts) |*part| part.* = try takePoints(a, verts, &vi, try take(parts_lens, &pi));
+                    for (parts) |*part| part.* = try takePoints(verts, &vi, try take(parts_lens, &pi));
                     feats[fi] = .{ .geom_type = .linestring, .parts = parts, .properties = &.{} };
                 },
                 G_POLYGON => {
                     const nrings = try take(parts_lens, &pi);
                     const parts = try a.alloc([]mvt.Point, try takeCount(rings_lens, ri, nrings));
-                    for (parts) |*ring| ring.* = try takePoints(a, verts, &vi, try take(rings_lens, &ri));
+                    for (parts) |*ring| ring.* = try takePoints(verts, &vi, try take(rings_lens, &ri));
                     feats[fi] = .{ .geom_type = .polygon, .parts = parts, .properties = &.{} };
                 },
                 else => return error.BadTile,
             }
         }
 
-        // ---- property columns ----------------------------------------------
-        // Collected per feature, in column order.
-        const propbuf = try a.alloc(std.ArrayList(mvt.Prop), feats.len);
-        for (propbuf) |*pb| pb.* = .empty;
-        for (cols.items) |col| {
-            var present: ?[]bool = null;
+        // Count only actual values. A column can be absent from most of a layer.
+        const plan = try planProperties(a, &r, cols.items, feats.len);
+        for (cols.items, plan.columns) |col, column| {
+            const present = column.present;
+            var values = DecReader{ .buf = column.body };
             if (col.kind == .string) {
-                var nstreams = try r.varint();
-                if (col.nullable) {
-                    present = try readPresent(a, &r, feats.len);
-                    if (nstreams == 0) return error.BadTile;
-                    nstreams -= 1;
-                }
+                const nstreams = column.streams;
                 if (nstreams == 3) { // dictionary
-                    const dlens = try readSizes(a, &r);
-                    var dm = try readStream(&r, 0);
+                    const dlens = try readSizes(a, &values);
+                    var dm = try readStream(&values, 0);
                     const dict = try a.alloc([]const u8, dlens.len);
                     for (dlens, 0..) |dl, i| dict[i] = try a.dupe(u8, try dm.data.bytes(dl));
-                    var om = try readStream(&r, 1);
+                    var om = try readStream(&values, 1);
                     if (om.num_values > feats.len) return error.BadTile;
                     var fi: usize = 0;
                     for (0..om.num_values) |_| {
                         const ix = try om.data.size();
                         if (ix >= dict.len) return error.BadTile;
                         fi = try nextFeature(present, fi, feats.len);
-                        try propbuf[fi].append(a, .{ .key = col.key, .value = .{ .string = dict[ix] } });
+                        plan.put(fi, .{ .key = col.key, .value = .{ .string = dict[ix] } });
                         fi += 1;
                     }
                 } else if (nstreams == 2) { // plain: lengths + data
-                    const lens = try readSizes(a, &r);
+                    const lens = try readSizes(a, &values);
                     if (lens.len > feats.len) return error.BadTile;
-                    var dm = try readStream(&r, 0);
+                    var dm = try readStream(&values, 0);
                     var fi: usize = 0;
                     for (lens) |sl| {
                         const s = try a.dupe(u8, try dm.data.bytes(sl));
                         fi = try nextFeature(present, fi, feats.len);
-                        try propbuf[fi].append(a, .{ .key = col.key, .value = .{ .string = s } });
+                        plan.put(fi, .{ .key = col.key, .value = .{ .string = s } });
                         fi += 1;
                     }
                 } else return error.BadTile;
             } else {
-                if (col.nullable) present = try readPresent(a, &r, feats.len);
                 const width: usize = switch (col.kind) {
                     .double => 8,
                     .float => 4,
                     else => 1,
                 };
-                var m = try readStream(&r, width);
+                var m = try readStream(&values, width);
                 if (m.num_values > feats.len) return error.BadTile;
                 var fi: usize = 0;
                 for (0..m.num_values) |_| {
@@ -989,16 +1060,60 @@ pub fn decodeFor(a: std.mem.Allocator, data: []const u8, far: bool) Error![]mvt.
                         .float => .{ .float = @bitCast(std.mem.readInt(u32, (try m.data.bytes(4))[0..4], .little)) },
                         .string => unreachable,
                     };
-                    try propbuf[fi].append(a, .{ .key = col.key, .value = v });
+                    plan.put(fi, .{ .key = col.key, .value = v });
                     fi += 1;
                 }
             }
         }
-        for (feats, 0..) |*f, i| f.properties = propbuf[i].items;
+        var first: usize = 0;
+        for (feats, plan.next) |*f, last| {
+            f.properties = plan.pool[first..last];
+            first = last;
+        }
+        std.debug.assert(first == plan.pool.len);
 
         try layers.append(a, .{ .name = name, .extent = extent, .features = feats });
     }
     return layers.toOwnedSlice(a);
+}
+
+test "varints at the short and long boundaries leave the next value alone" {
+    const a = std.testing.allocator;
+    var b = Buf.empty;
+    defer b.deinit(a);
+    const values = [_]u64{ 0, 127, 128, 16383, 16384, std.math.maxInt(u32), std.math.maxInt(u64), 17 };
+    for (values) |v| try putVarint(&b, a, v);
+    var r = DecReader{ .buf = b.items };
+    for (values) |v| try std.testing.expectEqual(v, try r.varint());
+    try std.testing.expectEqual(0, r.left());
+}
+
+test "short and long deltas cross parts, with sparse property rows" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const first = [_]mvt.Point{ .{ .x = -64, .y = 63 }, .{ .x = -1, .y = -1 }, .{ .x = 12, .y = -3 } };
+    const second = [_]mvt.Point{ .{ .x = 13, .y = -2 }, .{ .x = 16384, .y = -8192 }, .{ .x = 16383, .y = -8193 } };
+    const parts = [_][]const mvt.Point{ &first, &second };
+    var features: [17]mvt.Feature = undefined;
+    var props: [17][3]mvt.Prop = undefined;
+    for (&features, &props, 0..) |*f, *row, i| {
+        row[0] = .{ .key = "level", .value = .{ .int = @intCast(i) } };
+        row[1] = .{ .key = "name", .value = .{ .string = "shore" } };
+        row[2] = .{ .key = "depth", .value = .{ .float = 0.5 } };
+        f.* = .{ .geom_type = .linestring, .parts = &parts, .properties = row[0 .. 3 - i % 4] };
+    }
+    const bytes = try encode(a, .{ .layers = &.{.{ .name = "lines", .features = &features }} });
+    const got = try decode(a, bytes);
+    @memset(bytes, 0);
+    try std.testing.expectEqual(features.len, got[0].features.len);
+    for (got[0].features, features) |f, expected| {
+        try std.testing.expectEqualDeep(expected.properties, @as([]const mvt.Prop, f.properties));
+        try std.testing.expectEqual(2, f.parts.len);
+        for (f.parts, parts) |p, want| try std.testing.expectEqualSlices(mvt.Point, want, p);
+    }
+    got[0].features[0].parts[0][0].x = 71;
+    try std.testing.expectEqual(-64, got[0].features[1].parts[0][0].x);
 }
 
 test "decode round-trips the encoder's model (geometry + props, dict + plain + numeric)" {
