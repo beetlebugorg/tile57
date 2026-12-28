@@ -15,7 +15,9 @@ const LITVES: u16 = 77;
 const MORFAC: u16 = 84;
 const PILPNT: u16 = 90;
 const PIPSOL: u16 = 94;
+const SBDARE: u16 = 121;
 const TOPMAR: u16 = 144;
+const UWTROC: u16 = 153;
 const WRECKS: u16 = 159;
 
 const CATMOR: u16 = 40;
@@ -44,7 +46,6 @@ fn convert(a: std.mem.Allocator, objects: []const Object) ![]adapter.Adapted {
     }
     return adapter.adaptCell(a, cell);
 }
-
 
 const topmark_attrs = [_]s57.Attr{
     .{ .code = s57.ATTR_TOPSHP, .value = "24" },
@@ -146,5 +147,55 @@ test "S-65 6.2.1: a wreck has its depth, or its category when the depth is unkno
         const out = try convert(arena.allocator(), &.{.{ .objl = WRECKS, .attrs = c[0] }});
         try t.expectEqualDeep(c[1], out[0].root.simpleValue("categoryOfWreck"));
         try t.expectEqual(c[1] == null, out[0].root.simpleValue("valueOfSounding") != null);
+    }
+}
+
+test "S-65 2.2.3.5: a depth that was swept by a wire or found by a laser keeps its method" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    for ([_][2][]const u8{ .{ "6", "18" }, .{ "7", "15" }, .{ "14", "17" } }) |c| {
+        const out = try convert(arena.allocator(), &.{.{ .objl = UWTROC, .attrs = &.{
+            .{ .code = s57.ATTR_VALSOU, .value = "2.4" },
+            .{ .code = s57.ATTR_TECSOU, .value = c[0] },
+        } }});
+        try t.expectEqualStrings(c[1], out[0].root.simpleValue("techniqueOfVerticalMeasurement").?);
+    }
+}
+
+test "S-65 7.1: a seabed keeps the layers below its surface" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const out = try convert(arena.allocator(), &.{.{ .objl = SBDARE, .attrs = &.{
+        .{ .code = s57.ATTR_NATSUR, .value = "4,1/9" },
+        .{ .code = s57.ATTR_NATQUA, .value = "1,/" },
+    } }});
+    // The nature, its term, and the layer.
+    const rows = [_]struct { []const u8, ?[]const u8, []const u8 }{ .{ "4", "1", "0" }, .{ "1", null, "0" }, .{ "9", null, "1" } };
+    try t.expectEqual(rows.len, out[0].root.childCount("surfaceCharacteristics"));
+    for (rows, 1..) |r, i| {
+        var path: [40]u8 = undefined;
+        const c = out[0].root.resolve(try std.fmt.bufPrint(&path, "surfaceCharacteristics:{d}", .{i})).?;
+        try t.expectEqualStrings(r[0], c.simpleValue("natureOfSurface").?);
+        try t.expectEqualDeep(r[1], c.simpleValue("natureOfSurfaceQualifyingTerms"));
+        try t.expectEqualStrings(r[2], c.simpleValue("underlyingLayer").?);
+    }
+}
+test "S-65 7.1: a long list of natures ends, and a term is one of the ten" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    var long: [2000]u8 = undefined;
+    for (&long, 0..) |*c, i| c.* = if (i % 2 == 0) '4' else '/';
+    var deep: [301]u8 = @splat('/');
+    deep[300] = '4';
+    const out = try convert(arena.allocator(), &.{
+        .{ .objl = SBDARE, .attrs = &.{.{ .code = s57.ATTR_NATSUR, .value = &long }} },
+        .{ .objl = SBDARE, .attrs = &.{.{ .code = s57.ATTR_NATSUR, .value = &deep }} },
+        .{ .objl = SBDARE, .attrs = &.{ .{ .code = s57.ATTR_NATSUR, .value = "4,4,4" }, .{ .code = s57.ATTR_NATQUA, .value = "x,99,10" } } },
+    });
+    try t.expectEqual(32, out[0].root.childCount("surfaceCharacteristics"));
+    try t.expectEqualStrings("300", out[1].root.resolve("surfaceCharacteristics:1").?.simpleValue("underlyingLayer").?);
+    for ([_]?[]const u8{ null, null, "10" }, [_][]const u8{ "surfaceCharacteristics:1", "surfaceCharacteristics:2", "surfaceCharacteristics:3" }) |want, path| {
+        const term = out[2].root.resolve(path).?.simpleValue("natureOfSurfaceQualifyingTerms");
+        if (want) |w| try t.expectEqualStrings(w, term.?) else try t.expectEqual(null, term);
     }
 }

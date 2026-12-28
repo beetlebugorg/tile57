@@ -1018,7 +1018,8 @@ fn s65RemapValue(a: std.mem.Allocator, code: u16, v: []const u8) ![]const u8 {
                 else => n,
             },
             s57.ATTR_TECSOU => switch (n) {
-                6, 7 => null, // prohibited in S-101
+                6 => 18, // swept by wire-drag -> mechanically swept
+                7 => 15, // found by laser -> found by LIDAR
                 14 => 17, // computer generated -> hyperspectral imagery
                 else => n,
             },
@@ -1037,16 +1038,15 @@ fn s65RemapValue(a: std.mem.Allocator, code: u16, v: []const u8) ![]const u8 {
 }
 
 /// S-65 §2.2.3 QUAPOS -> qualityOfHorizontalMeasurement value map (Gap A.1). The raw
-/// S-57 QUAPOS enumerate is NOT a valid S-101 value as-is: 3/6/7/8/9/11 collapse to 4
-/// (approximate), 4 and 5 pass through unchanged, and 1 (surveyed) / 2 (unsurveyed) /
+/// S-57 QUAPOS enumerate is NOT a valid S-101 value as-is: each of 3 to 9 and 11
+/// becomes 4 (approximate), and 1 (surveyed) / 2 (unsurveyed) /
 /// 10 (precisely known) have no S-101 quality-of-horizontal-measurement equivalent and
 /// drop (null, as does the 0 "absent" aggregate). Applied to the featureQuapos
 /// aggregate; the low-accuracy dashed-line switch reads that raw aggregate directly
 /// (scene), so this remap only shapes the value carried in the adapted feature model.
 pub fn s65RemapQuapos(q: i32) ?i64 {
     return switch (q) {
-        3, 4, 6, 7, 8, 9, 11 => 4,
-        5 => 5,
+        3...9, 11 => 4,
         else => null, // 0 absent; 1/2/10 have no S-101 equivalent
     };
 }
@@ -1146,22 +1146,38 @@ fn firstListVal(csv: []const u8) i64 {
 // dropping them is both conformance-correct and crash-safe.
 const NATURE_OF_SURFACE_ALLOWED = [_]i64{ 1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 14, 17, 18 };
 
+const max_natures = 32;
+
 /// NATSUR (nature of surface) is an S-57 list; S-101 models each value as its own
-/// surfaceCharacteristics complex instance carrying one natureOfSurface (shared
-/// enum, no value remap). SeabedArea's rule iterates feature.surfaceCharacteristics
+/// surfaceCharacteristics complex instance: one natureOfSurface (shared enum, no
+/// value remap), its term from NATQUA, and the number of layers above it. No seabed
+/// has more than max_natures. SeabedArea's rule iterates feature.surfaceCharacteristics
 /// and reads [i].natureOfSurface for the SEABED abbreviation text and rock-ledge
 /// fill; without this it silent-defaults to the plain fill. Off-list values drop.
 fn buildSurfaceCharacteristics(a: std.mem.Allocator, children: *std.ArrayList(ChildEntry), f: s57.Feature) !void {
-    const natsur = attrTrim(f, s57.ATTR_NATSUR);
-    if (natsur.len == 0) return;
-    var it = std.mem.splitScalar(u8, natsur, ',');
-    while (it.next()) |p| {
-        const t = std.mem.trim(u8, p, " ");
-        const n = std.fmt.parseInt(i64, t, 10) catch continue;
-        if (std.mem.indexOfScalar(i64, &NATURE_OF_SURFACE_ALLOWED, n) == null) continue;
-        const subs = try a.alloc(NameVal, 1);
-        subs[0] = .{ .name = "natureOfSurface", .value = t };
-        try appendChild(a, children, "surfaceCharacteristics", .{ .simple = subs });
+    // A slash begins the next layer down, and a comma the next nature in one layer.
+    // NATQUA has the same separators, so its values are at the same places.
+    var layers = std.mem.splitScalar(u8, attrTrim(f, s57.ATTR_NATSUR), '/');
+    var layer_terms = std.mem.splitScalar(u8, attrTrim(f, s57.ATTR_NATQUA), '/');
+    var depth: usize = 0;
+    var count: usize = 0;
+    while (layers.next()) |layer| : (depth += 1) {
+        var natures = std.mem.splitScalar(u8, layer, ',');
+        var terms = std.mem.splitScalar(u8, layer_terms.next() orelse "", ',');
+        while (natures.next()) |p| {
+            const term = std.mem.trim(u8, terms.next() orelse "", " ");
+            const t = std.mem.trim(u8, p, " ");
+            const n = std.fmt.parseInt(i64, t, 10) catch continue;
+            if (std.mem.indexOfScalar(i64, &NATURE_OF_SURFACE_ALLOWED, n) == null) continue;
+            if (count == max_natures) return;
+            count += 1;
+            const term_value = std.fmt.parseInt(u8, term, 10) catch 0;
+            var subs = std.ArrayList(NameVal).empty;
+            try subs.append(a, .{ .name = "natureOfSurface", .value = t });
+            if (term_value >= 1 and term_value <= 10) try subs.append(a, .{ .name = "natureOfSurfaceQualifyingTerms", .value = term });
+            try subs.append(a, .{ .name = "underlyingLayer", .value = try std.fmt.allocPrint(a, "{d}", .{depth}) });
+            try appendChild(a, children, "surfaceCharacteristics", .{ .simple = subs.items });
+        }
     }
 }
 
@@ -2059,11 +2075,10 @@ pub fn adaptCell(a: std.mem.Allocator, cell: *const s57.Cell) ![]Adapted {
         // aggregate of the edges. Expose it as the
         // S-101 qualityOfHorizontalMeasurement, remapped per S-65 §2.2.3 (the raw
         // S-57 QUAPOS enumerate is not a valid S-101 value — s65RemapQuapos drops
-        // 1/2/10 and collapses 3/6/7/8/9/11 to 4). The approximate-position dashed
+        // 1/2/10 and makes 4 of the others). The approximate-position dashed
         // line style is applied separately in the instruction-translation layer,
         // which reads the raw aggregate directly (scene cell.featureQuapos), so it
-        // is unaffected by this remap. The per-class permitted list still applies —
-        // Quality of Survey allows only 4 (§2.2.3.2), so a doubtful-position 5 drops.
+        // is unaffected by this remap. The per-class permitted list still applies.
         const quapos = if (f.prim == 1) cell.pointQuapos(f) else cell.featureQuapos(f);
         if (s65RemapQuapos(quapos)) |m| {
             const qv = try std.fmt.allocPrint(a, "{d}", .{m});
@@ -2689,22 +2704,18 @@ test "s65RemapValue: TECSOU/QUASOU S-65 value conversion" {
 
     // Non-remapped code passes through untouched.
     try std.testing.expectEqualStrings("5", try s65RemapValue(a, s57.ATTR_VALSOU, "5"));
-    // TECSOU: 6/7 drop, 14->17, list order preserved, in-list values kept.
-    try std.testing.expectEqualStrings("3", try s65RemapValue(a, s57.ATTR_TECSOU, "3,6"));
+    // TECSOU: 6->18, 7->15, 14->17, list order preserved, in-list values kept.
+    try std.testing.expectEqualStrings("3,18", try s65RemapValue(a, s57.ATTR_TECSOU, "3,6"));
     try std.testing.expectEqualStrings("17", try s65RemapValue(a, s57.ATTR_TECSOU, "14"));
-    try std.testing.expectEqualStrings("3,17", try s65RemapValue(a, s57.ATTR_TECSOU, "3,7,14"));
-    try std.testing.expectEqualStrings("", try s65RemapValue(a, s57.ATTR_TECSOU, "6,7")); // all dropped -> omit
+    try std.testing.expectEqualStrings("3,15,17", try s65RemapValue(a, s57.ATTR_TECSOU, "3,7,14"));
     // QUASOU: 5 dropped, others kept.
     try std.testing.expectEqualStrings("", try s65RemapValue(a, s57.ATTR_QUASOU, "5"));
     try std.testing.expectEqualStrings("6", try s65RemapValue(a, s57.ATTR_QUASOU, "6"));
 }
 
 test "s65RemapQuapos: S-65 §2.2.3 QUAPOS -> qualityOfHorizontalMeasurement map" {
-    // 3/6/7/8/9/11 -> 4 (approximate); 4 and 5 pass through; 1/2/10 (+ 0 absent) drop.
-    try std.testing.expectEqual(@as(?i64, 4), s65RemapQuapos(3));
-    try std.testing.expectEqual(@as(?i64, 4), s65RemapQuapos(4));
-    try std.testing.expectEqual(@as(?i64, 5), s65RemapQuapos(5));
-    for ([_]i32{ 6, 7, 8, 9, 11 }) |q| try std.testing.expectEqual(@as(?i64, 4), s65RemapQuapos(q));
+    // 3 to 9 and 11 -> 4 (approximate); 1/2/10 (+ 0 absent) drop.
+    for ([_]i32{ 3, 4, 5, 6, 7, 8, 9, 11 }) |q| try std.testing.expectEqual(@as(?i64, 4), s65RemapQuapos(q));
     for ([_]i32{ 0, 1, 2, 10 }) |q| try std.testing.expectEqual(@as(?i64, null), s65RemapQuapos(q));
 }
 
@@ -2774,7 +2785,7 @@ test "prohibited QUASOU=5 is dropped from an adapted Wreck" {
     const node_ref = [_]s57.SpatialRef{.{ .name = .{ .rcnm = s57.RCNM_VI, .rcid = 1 }, .ornt = 255 }};
     const attrs = [_]s57.Attr{
         .{ .code = s57.ATTR_QUASOU, .value = "5" }, // prohibited -> dropped
-        .{ .code = s57.ATTR_TECSOU, .value = "3,6" }, // 6 dropped -> "3"
+        .{ .code = s57.ATTR_TECSOU, .value = "3,6" }, // 6 becomes 18
     };
     const feats = [_]s57.Feature{
         .{ .rcnm = 100, .rcid = 1, .prim = 1, .objl = 159, .refs = &node_ref, .attrs = &attrs }, // WRECKS
@@ -2796,7 +2807,7 @@ test "prohibited QUASOU=5 is dropped from an adapted Wreck" {
     try std.testing.expectEqualStrings("Wreck", adapted[0].code);
     const root = adapted[0].root.resolve("").?;
     try std.testing.expect(root.simpleValue("qualityOfVerticalMeasurement") == null); // dropped
-    try std.testing.expectEqualStrings("3", root.simpleValue("techniqueOfVerticalMeasurement").?);
+    try std.testing.expectEqualStrings("3,18", root.simpleValue("techniqueOfVerticalMeasurement").?);
 }
 
 test "off-list enum values drop per the FC permitted-value list" {
@@ -3241,7 +3252,7 @@ test "a point has the position quality of its node" {
     const Case = struct { quapos: i32, want: ?[]const u8 };
     for ([_]Case{
         .{ .quapos = 4, .want = "4" }, // approximate
-        .{ .quapos = 5, .want = "5" }, // position doubtful
+        .{ .quapos = 5, .want = "4" }, // position doubtful
         .{ .quapos = 8, .want = "4" }, // reported, not confirmed
         .{ .quapos = 1, .want = null }, // surveyed
         .{ .quapos = 0, .want = null },
@@ -3512,13 +3523,13 @@ test "Gap D: M_SREL adapts to QualityOfSurvey with surveyDateRange (render-neutr
     try std.testing.expectEqual(@as(?[]const u8, null), root.simpleValue("dateEnd"));
 }
 
-test "Gap D: QualityOfSurvey restricts qualityOfHorizontalMeasurement to 4 (doubtful 5 drops)" {
+test "Gap D: QualityOfSurvey has qualityOfHorizontalMeasurement 4 for a doubtful edge" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
 
-    // A drawn VE edge with QUAPOS=5 (position doubtful): the aggregate remaps to 5,
-    // which the Quality of Survey permitted list [4] rejects — attribute absent.
+    // A drawn VE edge with QUAPOS=5 (position doubtful): the aggregate becomes 4,
+    // the one value that Quality of Survey permits (§2.2.3).
     const vectors = try a.alloc(s57.VectorRecord, 1);
     vectors[0] = .{ .rcnm = s57.RCNM_VE, .rcid = 10, .points = &.{}, .soundings = &.{}, .quapos = 5 };
     var edges = std.AutoHashMap(u32, usize).init(a);
@@ -3539,7 +3550,7 @@ test "Gap D: QualityOfSurvey restricts qualityOfHorizontalMeasurement to 4 (doub
     const adapted = try adaptCell(a, &cell);
     try std.testing.expectEqual(@as(usize, 1), adapted.len);
     try std.testing.expectEqualStrings("QualityOfSurvey", adapted[0].code);
-    try std.testing.expectEqual(@as(?[]const u8, null), adapted[0].root.simpleValue("qualityOfHorizontalMeasurement"));
+    try std.testing.expectEqualStrings("4", adapted[0].root.simpleValue("qualityOfHorizontalMeasurement").?);
 }
 
 test "NOBJNM becomes a featureName the portrayal can select" {
