@@ -54,7 +54,8 @@ put causes.txt "safety rock |\npurpose keep | S-52 13.2 | A title | The rule | t
 notes "{}"
 put looks.json {{"format": 1, "checks": {}}}
 set cause {{"id": "rock", "title": "No rock", "risk": "Danger.", "look": "A rock.", "reasons": ["Fault of tile57: a rock is missing."], "found": "", "cell": "US5XX1XX", "scale": 12000, "place": "A bay", "setting": "None.", "rule": "R", "fix": "F", "size": [960, 720], "rings": [[1, 2, 3]], "before": "img/a.webp", "alt_before": "A", "after": "img/b.webp", "alt_after": "B"}}
-page::write [file join $dir failures.json] "{\"format\": 1, \"before\": \"abc\", \"fixed\": \"No.\", \"groups\": \[{\"title\": \"G\", \"causes\": \[$cause\]}\], \"bare\": \[\], \"other\": \[\]}"
+set weir {{"id": "weir", "title": "A repaired weir", "reasons": ["Fault of tile57: a weir is a rock."], "why": "No picture."}}
+page::write [file join $dir failures.json] "{\"format\": 1, \"before\": \"abc\", \"fixed\": \"No.\", \"groups\": \[{\"title\": \"G\", \"causes\": \[$cause\]}\], \"bare\": \[$weir\], \"other\": \[\]}"
 page::write [file join $dir successes.json] {{"format": 1, "pictures": [{"id": "good", "subject": "dangers", "title": "A <rock>", "asks": "A", "draws": "D", "place": "P", "setting": "S", "cell": "US5XX1XX", "scale": 12000, "rules": ["S-101 RULE01"], "size": [960, 720], "rings": [], "shots": [{"src": "img/c.webp", "caption": "C", "alt": "X"}]}]}}
 
 # ---- no private text -----------------------------------------------------
@@ -95,6 +96,10 @@ set text [page::read [file join $dir index.html]]
 foreach s {"<b>4 of 9</b> checks pass. 1 fail, 1 are different on purpose, and 3 did not run." "checks.html?result=apart" "checks.html?subject=dangers&amp;result=fail" "pictures.html#rock" "1 check looks at the finished picture"} {
     is "the summary has $s" [expr {[string first $s $text] >= 0}] 1
 }
+foreach f {index.html pictures.html checks.html tests.html} {
+    is "$f says the day and the commit of the run" [string match "*Checked on January  2, 2026, with tile57 commit <a href=\"https://*" [page::read [file join $dir $f]]] 1
+}
+is "a repaired fault is not on the page of the pictures" [string match "*A repaired weir*" [page::read [file join $dir pictures.html]]] 0
 is "a title is text" [expr {[string first "A &lt;rock&gt;" [page::read [file join $dir pictures.html]]] >= 0}] 1
 page::write [file join $dir index.html] [string map {"4 of 9" "9 of 9"} [string trimright $text \n]]
 is "check finds a number that a person typed" [catch {page::check $dir}] 1
@@ -102,6 +107,14 @@ is "check finds a number that a person typed" [catch {page::check $dir}] 1
 # ---- a second run: the same IDs, and the history -------------------------
 report [entry "A table (depth=SECRETROW1, level=2)" pass] [entry "A weak pass" pass] [entry "New" pass]
 is "the second run" [make -date 2026-01-03] [list 0 "spec-page: 3 checks, pass 3 fail 0 purpose 0 untested 0 apart 0 partly 0\nnotes of notes.json that are for no check of the report: 2"]
+proc waits {} {string match "*<b>5 newer checks are not on these pages yet, and 2 of them fail.</b>*" [page::read [file join $::dir index.html]]}
+is "nothing waits" [waits] 0
+make -date 2026-01-03 -waiting {5 2}
+is "the page says what the run leaves out" [waits] 1
+is "and the files agree" [catch {page::check $dir}] 0
+is "more failures than checks" [lindex [make -date 2026-01-03 -waiting {2 5}] 0] 1
+make -date 2026-01-03
+is "a run with all checks says nothing" [waits] 0
 set d [results]
 set c [dict get $d checks]
 is "the ID stays" [dict get [lindex $c 0] id] $id
@@ -149,7 +162,7 @@ proc has {what text yes no} {
     foreach s $yes {is "$what has $s" [expr {[string first $s $text] >= 0}] 1}
     foreach s $no {is "$what has no $s" [expr {[string first $s $text] >= 0}] 0}
 }
-foreach f [glob -directory [file join $dir check] *.html] {has $f [page::read $f] {} {SECRET 76.123 98765 \{\{ META svgBox}}
+foreach f [glob -directory [file join $dir check] *.html] {has $f [page::read $f] {"Checked on January  4, 2026"} {SECRET 76.123 98765 \{\{ META svgBox}}
 has "the failure" [html "A table1"] [list "<h1>In plain words</h1>" "The &lt;rock&gt; at 5\u00a0m" "It is missing" "A rock is missing." "<b>What the test saw.</b> The test expects a rock. It got none." "Danger." \
     "The same fault on a real chart" "This check has no picture yet" {class="sCHBLK"} "../shots/$passes.webp" "$passes.html"] {"It is there<" "It is not there"}
 has "the pass" [html "A table2"] {"<h1>A table, case 2 of 2</h1>" "It is there</span>" "It is not there</span>" {aria-current="true"><a} og:image} {"It is missing" "What goes wrong" "An old sentence"}

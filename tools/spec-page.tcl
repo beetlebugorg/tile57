@@ -6,7 +6,7 @@
 #
 #   tclsh tools/spec-page.tcl make REPORT OUTDIR -commit REV -suite REV
 #         -date YYYY-MM-DD ?-catalogue portrayal_catalogue.xml?
-#         ?-previous results.json?
+#         ?-previous results.json? ?-waiting {CHECKS FAIL}?
 #   tclsh tools/spec-page.tcl page OUTDIR
 #   tclsh tools/spec-page.tcl check OUTDIR
 #   tclsh tools/spec-page.tcl checks OUTDIR ?ID ...?
@@ -16,6 +16,8 @@
 # REV of -commit is the commit of tile57 that ran the tests, and REV of
 # -suite is the commit of the suite. -previous is the results.json of the
 # run before, for the history of each check (default: the one in OUTDIR).
+# -waiting is for a report that leaves newer checks of the suite out: how many,
+# and how many of them fail. The first page says it, for this run only.
 # page writes the pages again: index.html (the summary), pictures.html, and
 # checks.html, from results.json, the two files of
 # scripts/conformance-pictures.tcl, and the templates of tools/conformance.
@@ -41,7 +43,8 @@
 #   runs      the runs, the oldest first. The last one is on the page.
 #             date, tile57 {version commit}, suite {commit},
 #             catalogue {version commit}, totals (a count for each result,
-#             and partly)
+#             and partly), and waiting {checks fail} for newer checks that
+#             the run leaves out
 #   subjects  id name about
 #   specs     id name about
 #   rules     id spec part clause subject name asks
@@ -80,7 +83,7 @@ namespace eval page {
     variable results {pass fail purpose untested apart}
     variable keys {
         top {format runs subjects specs rules causes checks}
-        run {date tile57 suite catalogue totals}
+        run {date tile57 suite catalogue totals waiting}
         rule {id spec part clause subject name asks}
         cause {id kind title text safety picture risk asks clause}
         check {id rule title result cause why level row rows partly history}
@@ -376,7 +379,7 @@ proc page::make {report dir args} {
     variable subjects
     variable specs
     variable missing {}
-    set o [dict create -commit "" -suite "" -date "" -catalogue "" -previous [file join $dir results.json]]
+    set o [dict create -commit "" -suite "" -date "" -catalogue "" -previous [file join $dir results.json] -waiting ""]
     foreach {k v} $args {
         if {![dict exists $o $k]} {error "a bad option: $k"}
         dict set o $k $v
@@ -394,6 +397,11 @@ proc page::make {report dir args} {
     }
     set run [dict create date [dict get $o -date] tile57 [dict create version $tag commit $sha] \
         suite [dict create commit [dict get $o -suite]] catalogue [dict create version $version commit $pc]]
+    if {[dict get $o -waiting] ne ""} {
+        lassign [dict get $o -waiting] n k
+        if {![string is digit -strict $n] || ![string is digit -strict $k] || $k > $n} {error "-waiting needs {CHECKS FAIL}"}
+        dict set run waiting [dict create checks $n fail $k]
+    }
 
     # The runs before this one, and the history of each check.
     set runs {}
@@ -519,9 +527,10 @@ proc page::Subjects {} {
 }
 proc page::Run {r} {
     dict with r {}
+    set more [expr {[dict exists $r waiting] ? [list waiting [obj {*}[dict get $r waiting]]] : {}}]
     return [obj date [quote $date] tile57 [obj version [quote [dict get $tile57 version]] commit [quote [dict get $tile57 commit]]] \
         suite [obj commit [quote [dict get $suite commit]]] \
-        catalogue [obj version [quote [dict get $catalogue version]] commit [quote [dict get $catalogue commit]]] totals [obj {*}$totals]]
+        catalogue [obj version [quote [dict get $catalogue version]] commit [quote [dict get $catalogue commit]]] totals [obj {*}$totals] {*}$more]
 }
 proc page::Causeobj {c} {
     set out {}
@@ -624,6 +633,8 @@ proc page::pages {dir} {
     dict set p lead "<b>[num [dict get $t pass]] of [num $all]</b> checks pass. [expr {[dict get $t fail] ? "[num [dict get $t fail]] fail" : "None fails"}], [num [dict get $t purpose]] are different on purpose, and [num [dict get $t untested]] did not run."
     set k [Get $t apart 0]
     dict set p apart [expr {$k ? "<p>[num $k] more tests of the IHO are for the full display system of a ship: its routes, its radar, or the buttons of its screen. No chart engine can run them, so <a href=\"[query result apart]\">they stand apart</a> and are not in the count.</p>" : ""}]
+    set w [Get $run waiting]
+    dict set p waiting [expr {$w eq "" ? "" : "<p><b>[many [dict get $w checks] {newer check is} {newer checks are}] not on these pages yet, and [num [dict get $w fail]] of them [expr {[dict get $w fail] == 1 ? "fails" : "fail"}].</b></p>"}]
     dict set p run "Run of [day [dict get $run date]] with tile57 commit <a href=\"https://github.com/beetlebugorg/tile57/commit/$sha\"><code>[string range $sha 0 9]</code></a> and the test suite at commit <code>[string range [dict get $run suite commit] 0 9]</code>."
     dict set p totalbar [bar $t]
     dict set p totals [counts $t]
@@ -724,9 +735,10 @@ proc page::pages {dir} {
     foreach {key name} {bare bare other other} {
         set $name {}
         foreach c [dict get $fails $key] {
+            # With no check that fails, it is repaired.
             set k [Get $byCause [dict get $c id] 0]
-            set link [expr {$k ? " <a href=\"[query cause [dict get $c id]]\">[many $k check]</a>" : ""}]
-            append $name "<li id=\"[dict get $c id]\"><b>[h [dict get $c title]]</b> [h [dict get $c why]]$link</li>\n"
+            if {!$k} continue
+            append $name "<li id=\"[dict get $c id]\"><b>[h [dict get $c title]]</b> [h [dict get $c why]] <a href=\"[query cause [dict get $c id]]\">[many $k check]</a></li>\n"
         }
     }
     dict set p goodnav [join $goodnav {}]
@@ -762,7 +774,7 @@ proc page::pages {dir} {
     set out {}
     foreach name {index pictures checks tests} {
         set text [read [file join $home conformance $name.html]]
-        set top [Top]
+        set top [Top $run]
         set text [string map [list "{{top}}" $top] $text]
         set map {}
         dict for {k v} $p {lappend map "{{$k}}" $v}
@@ -773,12 +785,16 @@ proc page::pages {dir} {
     }
     return $out
 }
-# The top of each page: the header of the site, and the links of the pages.
-proc page::Top {} {
+# The top of each page: the header of the site, the links of the pages, and the
+# day and the commit of the run. So a reader sees when the results are older than
+# a repair.
+proc page::Top {run} {
     variable home
     variable root
     set end {<div class="bb-end"><button class="theme" type="button" hidden>Theme</button></div>}
-    return [string map [list "{{site-header}}" [siteHeader $root ../ $end]] [read [file join $home conformance top.html]]]
+    set sha [dict get $run tile57 commit]
+    set checked "Checked on [day [dict get $run date]], with tile57 commit <a href=\"https://github.com/beetlebugorg/tile57/commit/$sha\"><code>[string range $sha 0 9]</code></a>. A later repair is not in these results yet."
+    return [string map [list "{{checked}}" $checked "{{site-header}}" [siteHeader $root ../ $end]] [read [file join $home conformance top.html]]]
 }
 proc page::Figure {class caption src alt size rings} {
     lassign $size w h
