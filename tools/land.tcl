@@ -238,7 +238,7 @@ namespace eval land {
         js    {{node} {node bindings/js/demo/report-test.mjs && node bindings/js/test/style-settings.mjs && node bindings/js/test/closed-handle.mjs && node bindings/js/test/settings.mjs}}
         go    {{go} {"$ZIG" build && cd bindings/go && go test ./...}}
         symbology-unit {{} {tclsh tools/symbology/test/unit.tcl}}
-        symbology {{} {"$ZIG" build symbology-test} 10}
+        symbology {{} {"$ZIG" build symbology-test -Dsymbology-debug} 10}
         symbology-web {{node} {"$ZIG" build symbology-web && node tools/symbology/test/web-smoke.mjs zig-out/symbology-web}}
     }
     variable always {fmt repo changes}
