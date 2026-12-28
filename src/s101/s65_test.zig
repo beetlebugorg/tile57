@@ -9,9 +9,11 @@ const t = std.testing;
 
 const BOYINB: u16 = 15;
 const BOYLAT: u16 = 17;
+const DEPARE: u16 = 42;
 const LITVES: u16 = 77;
 const MORFAC: u16 = 84;
 const PILPNT: u16 = 90;
+const PIPSOL: u16 = 94;
 const TOPMAR: u16 = 144;
 
 const CATMOR: u16 = 40;
@@ -88,4 +90,25 @@ test "S-65 12.4.1: an installation buoy has no topmark" {
     });
     try t.expectEqual(1, out.len);
     try t.expectEqual(0, out[0].root.childCount("topmark"));
+}
+
+test "S-65 11.6.1: the end of a pipe is an obstruction, and on land a landmark" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const cell = try adapter.squaresCell(a, &.{
+        .{ .objl = DEPARE, .x = 0, .y = 0, .size = 4 },
+        .{ .objl = s57.OBJL_LNDARE, .x = 4, .y = 0, .size = 4 },
+        .{ .objl = PIPSOL, .x = 2, .y = 2 },
+        .{ .objl = PIPSOL, .x = 6, .y = 2 },
+        // No area below it: the careful one of the two.
+        .{ .objl = PIPSOL, .x = 20, .y = 20 },
+    });
+    const out = try adapter.adaptCell(a, &cell);
+    try t.expectEqual(5, out.len);
+    try t.expectEqualStrings("Obstruction", out[2].code);
+    // Its depth is unknown, so it is a danger for each safety contour.
+    try t.expect(try std.fmt.parseFloat(f64, out[2].root.simpleValue("defaultClearanceDepth").?) <= 0.1);
+    try t.expectEqualStrings("Landmark", out[3].code);
+    try t.expectEqualStrings("Obstruction", out[4].code);
 }

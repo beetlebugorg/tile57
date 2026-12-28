@@ -175,6 +175,7 @@ const DepthArea = struct {
 };
 
 const OBJL_UNSARE: u16 = 154;
+const OBJL_PIPSOL: u16 = 94;
 const OBJL_CTNARE: u16 = 27;
 const ATTR_SORDAT: u16 = 147;
 
@@ -821,6 +822,13 @@ const IN_THE_WATER_CLASSES = [_][]const u8{
     "Building", "BuiltUpArea", "Crane",        "FortifiedStructure",
     "Landmark", "SiloTank",    "SlopeTopline", "WindTurbine",
 };
+/// True when the point `f` is on a land area. A point with no area below it is
+/// not on land.
+fn onLand(cell: *const s57.Cell, f: s57.Feature, land: *const DepthIndex) bool {
+    const pt = cell.pointGeometry(f) orelse return false;
+    return land.containsPoint(pt.lon(), pt.lat());
+}
+
 fn readsInTheWater(code: []const u8) bool {
     return listHasStr(&IN_THE_WATER_CLASSES, code);
 }
@@ -1329,6 +1337,9 @@ pub fn resolveClass(f: s57.Feature) ?[]const u8 {
         OBJL_VEGATN => if (f.prim != 2 and isMangrove(f)) return "Obstruction", // S-65 §4.7.11
         s57.OBJL_WEDKLP => if (f.prim != 2 and isOnlyVal(attrTrim(f, s57.ATTR_CATWED), 3)) return "Seagrass", // S-65 §7.2.2
         s57.OBJL_ACHARE, s57.OBJL_ACHBRT => if (isSmallCraftMooring(f)) return "MooringArea",
+        // The class of a pipeline is a line only. A point is an obstruction in the
+        // water, and adaptCell makes a landmark of it on land (S-65 §11.6.1).
+        OBJL_PIPSOL => if (f.prim == 1) return "Obstruction",
         s57.OBJL_BOYSPP => if (isEmergencyWreckBuoy(f)) return "EmergencyWreckMarkingBuoy",
 
         // CTRPNT (control point) has no S-101 class of its own; S-65 §4.3 re-models it
@@ -1698,7 +1709,10 @@ pub fn adaptCell(a: std.mem.Allocator, cell: *const s57.Cell) ![]Adapted {
             const pt = cell.pointGeometry(f) orelse continue;
             if (topmark_parents.contains(try pointLocKey(a, pt))) continue;
             break :code "Daymark";
-        } else resolveClass(f) orelse continue;
+        } else if (f.objl == OBJL_PIPSOL and f.prim == 1 and onLand(cell, f, &land_index))
+            "Landmark"
+        else
+            resolveClass(f) orelse continue;
         const prim = primitiveName(f.prim);
         if (prim.len == 0) continue;
         // S-65 Annex B §10.1.1: surface is NOT an allowable geometric primitive for
@@ -3177,9 +3191,9 @@ test "inTheWater predicate: containsPoint over water and land indices" {
 
 /// A feature of `squaresCell`: a square with the corner (x, y) and the side `size`, or a
 /// point when `size` is 0.
-const TestShape = struct { objl: u16, x: f64, y: f64, size: f64 = 0, attrs: []const s57.Attr = &.{} };
+pub const TestShape = struct { objl: u16, x: f64, y: f64, size: f64 = 0, attrs: []const s57.Attr = &.{} };
 
-fn squaresCell(a: std.mem.Allocator, shapes: []const TestShape) !s57.Cell {
+pub fn squaresCell(a: std.mem.Allocator, shapes: []const TestShape) !s57.Cell {
     var nodes = std.AutoHashMap(u64, s57.LonLat).init(a);
     var edges = std.AutoHashMap(u32, usize).init(a);
     const vecs = try a.alloc(s57.VectorRecord, shapes.len);
