@@ -249,14 +249,20 @@ pub fn find(a: std.mem.Allocator, view: View, areas: []const Area, moves: []cons
     parts.shrinkRetainingCapacity(n);
 
     // Those of the last view that stay, and then the new ones.
+    var tmp = std.heap.ArenaAllocator.init(a);
+    defer tmp.deinit();
     var out = std.ArrayList(Move).empty;
     for ([_]bool{ true, false }) |old| for (parts.items) |*p| {
         if (p.marks.len == 0) continue;
         const key = Last.Key{ .chart = chart, .object = p.area.sign.object, .part = p.move orelse std.math.maxInt(u32) };
-        const to: [2]f64 = if (p.move) |i|
-            (if (old) kept(view, moves[i].part, p.marks, ground, last, key) else place(view, p.box, moves[i].part, p.marks, p.to, ground, key.object, taken.items)) orelse continue
-        else
-            (if (old) kept(view, p.area.sign.rings, p.marks, ground, last, key) else place(view, p.box, p.area.sign.rings, p.marks, p.to, ground, key.object, taken.items)) orelse continue;
+        const to: [2]f64 = to: {
+            if (old) break :to if (p.move) |i| kept(view, moves[i].part, p.marks, ground, last, key) else kept(view, p.area.sign.rings, p.marks, ground, last, key);
+            defer _ = tmp.reset(.retain_capacity);
+            break :to if (p.move) |i|
+                place(view, p.box, try runsOf(tmp.allocator(), moves[i].part), p.marks, p.to, ground, key.object, taken.items)
+            else
+                place(view, p.box, try runsOf(tmp.allocator(), p.area.sign.rings), p.marks, p.to, ground, key.object, taken.items);
+        } orelse continue;
         for (p.marks) |m| try taken.append(a, view.middle(to, m));
         if (last) |l| try l.next.put(l.gpa, key, to);
         const rings = if (p.move) |i| moves[i].part else try ringsOf(a, p.area.sign.rings);
@@ -303,9 +309,9 @@ fn kept(view: View, rings: anytype, marks: []const Mark, ground: anytype, last: 
     return if (isGood(view, rings, marks, at, ground, 0, &.{}, 0)) at else null;
 }
 
-/// The place of the signs in the part of `rings` that the view shows, in `box`. Null when
+/// The place of the signs in the part of `area` that the view shows, in `box`. Null when
 /// the part is too small. `old` is their place in the tiles.
-fn place(view: View, box: [4]f64, rings: anytype, marks: []const Mark, old: [2]f64, ground: anytype, object: u32, taken: []const [2]f64) ?[2]f64 {
+fn place(view: View, box: [4]f64, area: anytype, marks: []const Mark, old: [2]f64, ground: anytype, object: u32, taken: []const [2]f64) ?[2]f64 {
     const start = startOf(object);
     const widest = @max(view.half[0], view.half[1]) * 2;
     // In a very small view there is less room.
@@ -323,7 +329,7 @@ fn place(view: View, box: [4]f64, rings: anytype, marks: []const Mark, old: [2]f
                 while (start[0] + i * step <= box[2]) : (i += 1) {
                     const p = [2]f64{ start[0] + i * step, start[1] + j * step };
                     const far = std.math.hypot(near(p[0] - old[0]), p[1] - old[1]);
-                    if (far >= nearest or !isGood(view, rings, marks, p, ground, need[0], taken, need[1])) continue;
+                    if (far >= nearest or !isGood(view, area, marks, p, ground, need[0], taken, need[1])) continue;
                     best = p;
                     nearest = far;
                 }
@@ -336,7 +342,7 @@ fn place(view: View, box: [4]f64, rings: anytype, marks: []const Mark, old: [2]f
 
 /// True when each sign of a pivot at `p` is in the view and in the area. The pivot is
 /// there too, as a tap on it finds the area.
-fn isGood(view: View, rings: anytype, marks: []const Mark, p: [2]f64, ground: anytype, room: f64, taken: []const [2]f64, apart: f64) bool {
+fn isGood(view: View, area: anytype, marks: []const Mark, p: [2]f64, ground: anytype, room: f64, taken: []const [2]f64, apart: f64) bool {
     if (!view.has(p, 0)) return false;
     for (marks) |m| {
         const middle = view.middle(p, m);
@@ -344,59 +350,161 @@ fn isGood(view: View, rings: anytype, marks: []const Mark, p: [2]f64, ground: an
         if (!view.has(middle, room) or !isApart(middle, taken, apart)) return false;
     }
     const e7 = lonLat(p);
-    if (!contains(rings, e7) or !ground.shows(e7[0], e7[1])) return false;
+    if (!contains(area, e7) or !ground.shows(e7[0], e7[1])) return false;
     for (marks) |m| {
         const middle = view.middle(p, m);
         const at = lonLat(middle);
-        if (!inside(rings, middle, room) or !ground.shows(at[0], at[1])) return false;
+        if (!inside(area, middle, room) or !ground.shows(at[0], at[1])) return false;
     }
     return true;
 }
 
 fn isApart(p: [2]f64, taken: []const [2]f64, least: f64) bool {
-    for (taken) |t| if (std.math.hypot(near(p[0] - t[0]), p[1] - t[1]) < least) return false;
+    if (least == 0) return true;
+    for (taken) |t| {
+        // Most signs are far away on one axis alone, and `hypot` is slow.
+        const y = p[1] - t[1];
+        if (@abs(y) >= least) continue;
+        const x = near(p[0] - t[0]);
+        if (@abs(x) < least and std.math.hypot(x, y) < least) return false;
+    }
     return true;
 }
 
 /// True when the point and the points `room` around it are in the area.
-fn inside(rings: anytype, p: [2]f64, room: f64) bool {
-    if (!contains(rings, lonLat(p))) return false;
+fn inside(area: anytype, p: [2]f64, room: f64) bool {
+    if (!contains(area, lonLat(p))) return false;
     if (room == 0) return true;
     for ([_][2]f64{ .{ -1, 0 }, .{ 1, 0 }, .{ 0, -1 }, .{ 0, 1 } }) |d| {
-        if (!contains(rings, lonLat(.{ p[0] + d[0] * room, p[1] + d[1] * room }))) return false;
+        if (!contains(area, lonLat(.{ p[0] + d[0] * room, p[1] + d[1] * room }))) return false;
     }
     return true;
 }
 
 /// Even-odd, with the holes. An area can go on past 180 degrees, and the point can be
-/// in another turn of the world.
-pub fn contains(rings: anytype, p: [2]i64) bool {
-    const TURN = 3_600_000_000;
-    for ([_]i64{ 0, TURN, -TURN }) |turn| {
-        var in = false;
-        for (rings) |ring| {
-            if (ring.len < 3) continue;
-            var last = ring[ring.len - 1];
-            for (ring) |next| {
-                defer last = next;
-                const a = xy(last);
-                const b = xy(next);
-                if ((a[1] > p[1]) == (b[1] > p[1])) continue;
-                const along = @as(f64, @floatFromInt(p[1] - a[1])) / @as(f64, @floatFromInt(b[1] - a[1]));
-                const x = @as(f64, @floatFromInt(a[0])) + along * @as(f64, @floatFromInt(b[0] - a[0]));
-                if (@as(f64, @floatFromInt(p[0] + turn)) < x) in = !in;
-            }
+/// in another turn of the world. `area` is the rings of an area, or its `runsOf`.
+pub fn contains(area: anytype, p: [2]i64) bool {
+    var in = Turns{ .p = p };
+    for (area) |part| {
+        const is_run = @typeInfo(@TypeOf(part)) == .@"struct";
+        if (is_run) {
+            if (p[1] < part.south or p[1] >= part.north) continue;
+        } else if (part.len < 3) continue;
+        const points = if (is_run) part.points else part;
+        var last = if (is_run) part.before else points[points.len - 1];
+        for (points) |next| {
+            in.cross(xy(last), xy(next));
+            last = next;
         }
-        if (in) return true;
     }
-    return false;
+    return in.odd != 0;
 }
+
+/// Some edges of a ring, one after the other. A point north or south of all of them
+/// crosses none.
+fn Run(comptime Point: type) type {
+    return struct { before: Point, points: []const Point, south: i64, north: i64 };
+}
+
+/// The edges of an area in runs. A search for a place asks for thousands of points, and
+/// an area can have 100,000 edges.
+fn runsOf(a: std.mem.Allocator, rings: anytype) ![]const Run(std.meta.Elem(std.meta.Elem(@TypeOf(rings)))) {
+    const length = 32;
+    var out = std.ArrayList(Run(std.meta.Elem(std.meta.Elem(@TypeOf(rings))))).empty;
+    for (rings) |ring| {
+        if (ring.len < 3) continue;
+        var before = ring[ring.len - 1];
+        var left = ring;
+        while (left.len > 0) {
+            const points = left[0..@min(length, left.len)];
+            left = left[points.len..];
+            var south = xy(before)[1];
+            var north = south;
+            for (points) |p| {
+                south = @min(south, xy(p)[1]);
+                north = @max(north, xy(p)[1]);
+            }
+            if (south < north) try out.append(a, .{ .before = before, .points = points, .south = south, .north = north });
+            before = points[points.len - 1];
+        }
+    }
+    return out.items;
+}
+
+/// The edges east of a point, in each of its three turns of the world.
+const Turns = struct {
+    p: [2]i64,
+    /// A bit for each turn with an odd number of edges.
+    odd: u3 = 0,
+
+    inline fn cross(t: *Turns, a: [2]i64, b: [2]i64) void {
+        const p = t.p;
+        if ((a[1] > p[1]) == (b[1] > p[1])) return;
+        const along = @as(f64, @floatFromInt(p[1] - a[1])) / @as(f64, @floatFromInt(b[1] - a[1]));
+        const x = @as(f64, @floatFromInt(a[0])) + along * @as(f64, @floatFromInt(b[0] - a[0]));
+        for ([_]i64{ 0, 3_600_000_000, -3_600_000_000 }, 0..) |turn, i| {
+            t.odd ^= @as(u3, @intFromBool(@as(f64, @floatFromInt(p[0] + turn)) < x)) << @intCast(i);
+        }
+    }
+};
 
 fn xy(p: anytype) [2]i64 {
     return if (@TypeOf(p) == s57.LonLat) .{ p.lon_e7, p.lat_e7 } else .{ p[0], p[1] };
 }
 
 const testing = std.testing;
+
+test "the runs of an area say the same as the rings, also over the 180th meridian" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var prng = std.Random.DefaultPrng.init(373);
+    const r = prng.random();
+    var inside_count: usize = 0;
+    for (0..60) |round| {
+        const lon: f64 = if (round % 3 == 0) 180 else if (round % 3 == 1) -179.9 else 10;
+        const view = View.of(lon, 50, 800, 600, if (round % 2 == 0) 0 else 0.7, 12, 512, 1);
+        const reach = view.reach();
+        const middle = lonLat(view.center);
+        const corner = lonLat(.{ view.center[0] + reach[0], view.center[1] - reach[1] });
+        const half = [2]f64{ @floatFromInt(corner[0] - middle[0]), @floatFromInt(corner[1] - middle[1]) };
+        // A ring around the view, with many or few points, some of them on one latitude,
+        // and a hole.
+        const rings = try a.alloc([]const [2]i32, 3);
+        for (rings, [_]f64{ 1.4, 0.5, 0.1 }, [_]usize{ if (round % 2 == 0) 3000 else 5, 40, 2 }) |*ring, size, n| {
+            const points = try a.alloc([2]i32, n);
+            for (points, 0..) |*q, i| {
+                const angle = @as(f64, @floatFromInt(i)) / @as(f64, @floatFromInt(n)) * std.math.tau;
+                const far = size * (0.6 + 0.8 * r.float(f64));
+                q.* = .{ @intFromFloat(@as(f64, @floatFromInt(@mod(middle[0], 3_600_000_000))) - @as(f64, if (lon < 0) 3.6e9 else 0) + far * half[0] * @cos(angle)), @intFromFloat(@as(f64, @floatFromInt(middle[1])) + far * half[1] * @sin(angle)) };
+                if (i % 7 == 1) q[1] = points[i - 1][1];
+            }
+            ring.* = points;
+        }
+        const runs = try runsOf(a, rings);
+        for (0..400) |i| {
+            var p = view.at(r.float(f64), r.float(f64));
+            // The latitude of a point of the ring, and of one where two runs meet.
+            if (i % 4 == 0) p[1] = rings[0][i % rings[0].len][1];
+            if (i % 4 == 1) p[1] = rings[0][(i / 4 * 32 + 31) % rings[0].len][1];
+            const in = contains(rings, p);
+            inside_count += @intFromBool(in);
+            try testing.expectEqual(in, contains(runs, p));
+        }
+    }
+    try testing.expect(inside_count > 4000 and inside_count < 23000);
+}
+
+test "a place is apart from each sign by its true distance" {
+    var prng = std.Random.DefaultPrng.init(60);
+    const r = prng.random();
+    for (0..2000) |_| {
+        const p = [2]f64{ r.float(f64), r.float(f64) };
+        const t = [2]f64{ @mod(p[0] + r.float(f64) * 0.02 - 0.01, 1), p[1] + r.float(f64) * 0.02 - 0.01 };
+        const far = std.math.hypot(near(p[0] - t[0]), p[1] - t[1]);
+        for ([_]f64{ 0, 0.005, 0.01, far }) |least| try testing.expectEqual(far >= least, isApart(p, &.{t}, least));
+    }
+}
 
 const Everywhere = struct {
     pub fn shows(_: @This(), _: i64, _: i64) bool {

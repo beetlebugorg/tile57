@@ -1,0 +1,1 @@
+- **The signs of areas partly in view come in about a quarter of the time.** A view of many areas took up to two seconds to find a place for each sign. In one view of the San Juan Islands with 301 charts it took 390 ms, and it takes 90 ms now. Each sign stays at the same place.
