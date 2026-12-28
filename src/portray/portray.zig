@@ -61,11 +61,12 @@ pub const feature = feature_mod.feature;
 /// Portray some features of a parsed chart, with the same result type.
 pub const cellFeatures = feature_mod.cellFeatures;
 
-// The embedded S-101 rules accessor (tg_embedded_lua) — referenced so its C-ABI
-// exports land in the compiled module; the Lua `require` searcher in lua_shim.c
-// calls them to load rule modules from memory.
+// lua_shim.c calls the exports of these two files: the rules in memory
+// (tg_embedded_lua), and the functions of the host. Zig emits an export only
+// for a file that is analyzed, also when a program takes only `Context`.
 comptime {
     _ = @import("rules_embed.zig");
+    _ = host;
 }
 
 /// Portray a cell with the settings of the tiles (Context.bake), and with the
@@ -88,13 +89,13 @@ pub fn portrayCellWith(arena: std.mem.Allocator, cell: *const s57.Cell, rules_di
 /// Like `portrayCellWith` but over a PRE-BUILT adapted set — the native-S-101 entry
 /// point (skips `adapter.adaptCell`; see `portrayCellVariantsAdapted`).
 pub fn portrayCellWithAdapted(arena: std.mem.Allocator, cell: *const s57.Cell, adapted: []const adapter.Adapted, rules_dir: []const u8, ctx: Context) ![]?[]const u8 {
-    return drawUnmapped(arena, cell, try pass.runAdapted(arena, cell, adapted, rules_dir, ctx), ctx, .all);
+    return unmapped.drawUnmapped(arena, cell, try pass.runAdapted(arena, cell, adapted, rules_dir, ctx), ctx, .all);
 }
 
 /// As `portrayCellWithAdapted` with the embedded catalogue, for a view that has no
 /// report beside it: a feature that the rules give no outcome is an error.
 pub fn portrayCellStrict(arena: std.mem.Allocator, cell: *const s57.Cell, adapted: []const adapter.Adapted, ctx: Context) ![]?[]const u8 {
-    return drawUnmapped(arena, cell, try pass.runPass(arena, cell, adapted, "", ctx, null, true), ctx, .all);
+    return unmapped.drawUnmapped(arena, cell, try pass.runPass(arena, cell, adapted, "", ctx, null, true), ctx, .all);
 }
 
 /// The instructions of the lights alone, with the settings of the tiles. Only a light
@@ -106,28 +107,6 @@ pub fn lightStreams(arena: std.mem.Allocator, cell: *const s57.Cell, adapted: []
         if (std.mem.startsWith(u8, ad.code, "Light") or std.mem.eql(u8, ad.code, "TextPlacement")) try lights.append(arena, ad);
     }
     return if (lights.items.len == 0) null else try pass.runAdapted(arena, cell, lights.items, rules_dir, .bake);
-}
-
-// ---- the objects with no class in S-101 -------------------------------------
-
-/// The objects that `drawUnmapped` draws.
-pub const UnmappedOf = enum { all, areas };
-
-/// Give each S-57 object with no S-101 class its instructions in `streams`
-/// (see unmapped.zig), and give `streams` back.
-pub fn drawUnmapped(arena: std.mem.Allocator, cell: *const s57.Cell, streams: []?[]const u8, ctx: Context, which: UnmappedOf) ![]?[]const u8 {
-    if (cell.native) return streams;
-    for (cell.features, streams) |f, *st| {
-        if (st.* != null or (which == .areas and f.prim != 3) or !unmapped.isUnmapped(f)) continue;
-        st.* = try unmapped.stream(arena, f, .{ .plain_boundaries = ctx.plain_boundaries, .radar_overlay = ctx.radar_overlay });
-    }
-    return streams;
-}
-
-pub fn hasUnmappedArea(cell: *const s57.Cell) bool {
-    if (cell.native) return false;
-    for (cell.features) |f| if (f.prim == 3 and unmapped.isUnmapped(f)) return true;
-    return false;
 }
 
 // ---- a pass with a trace -------------------------------------------------------
@@ -164,7 +143,7 @@ pub fn tracedStreams(arena: std.mem.Allocator, cell: *const s57.Cell, rules_dir:
 pub fn portrayCellTracedAdapted(arena: std.mem.Allocator, cell: *const s57.Cell, adapted: []const adapter.Adapted, rules_dir: []const u8, ctx: Context, sink: *trace.Sink) ![]?[]const u8 {
     const by_feature = try pass.runPass(arena, cell, adapted, rules_dir, ctx, sink, false);
     if (sink.failed) return error.OutOfMemory;
-    return drawUnmapped(arena, cell, by_feature, ctx, .all);
+    return unmapped.drawUnmapped(arena, cell, by_feature, ctx, .all);
 }
 
 /// Test hook: run one Lua chunk against the bridge accessors, with `adapted` as

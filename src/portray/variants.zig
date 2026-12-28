@@ -8,6 +8,7 @@ const rank = @import("rank");
 const portray = @import("portray.zig");
 const Context = portray.Context;
 const pass = @import("pass.zig");
+const unmapped = @import("unmapped.zig");
 const Dangers = @import("dangers.zig").Dangers;
 
 /// A cell's default portrayal plus its display-variant passes. `plain` is the
@@ -101,7 +102,7 @@ pub fn portrayCellVariantsAdapted(arena: std.mem.Allocator, cell: *const s57.Cel
     }
     const last_lang = jobs.items.len;
     for (0..danger_parts) |k| jobs.appendAssumeCapacity(.{ .work = .{ .dangers = .{ .all = &dangers, .k = k, .of = danger_parts } } });
-    const plain: ?usize = if (areas.items.len > 0 or portray.hasUnmappedArea(cell)) jobs.items.len else null;
+    const plain: ?usize = if (areas.items.len > 0 or unmapped.hasUnmappedArea(cell)) jobs.items.len else null;
     if (plain != null) jobs.appendAssumeCapacity(.{ .work = .{ .streams = .{
         .adapted = areas.items,
         .ctx = Context.bake.with(.{ .plain_boundaries = true }),
@@ -173,7 +174,7 @@ const Job = struct {
     work: union(enum) {
         /// The features of `adapted` with the settings `ctx`, and with `unmapped`
         /// the drawings of the classes that S-101 does not have.
-        streams: struct { adapted: []const adapter.Adapted, ctx: Context, unmapped: ?portray.UnmappedOf = null },
+        streams: struct { adapted: []const adapter.Adapted, ctx: Context, unmapped: ?unmapped.UnmappedOf = null },
         /// The common pass with the names in the language `lang`.
         language: []const adapter.Adapted,
         /// Part `k` of `of` parts of the pass of the dangers.
@@ -194,7 +195,7 @@ const Job = struct {
         switch (job.work) {
             .streams => |w| {
                 const streams = try pass.runAdapted(arena, cell, w.adapted, rules_dir, w.ctx);
-                job.streams = if (w.unmapped) |which| try portray.drawUnmapped(arena, cell, streams, w.ctx, which) else streams;
+                job.streams = if (w.unmapped) |which| try unmapped.drawUnmapped(arena, cell, streams, w.ctx, which) else streams;
             },
             .language => |adapted| {
                 const z: [:0]const u8 = job.lang_z[0..job.lang.len :0];

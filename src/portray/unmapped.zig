@@ -12,6 +12,7 @@
 const std = @import("std");
 const s57 = @import("s57");
 const adapter = @import("s101").adapter;
+const Context = @import("context.zig").Context;
 
 const Drawing = struct {
     symbol: []const u8,
@@ -71,4 +72,25 @@ pub fn stream(arena: std.mem.Allocator, f: s57.Feature, settings: Settings) ![]c
     if (settings.plain_boundaries)
         return std.fmt.allocPrint(arena, "{s};Dash:0,3.6;LineStyle:_simple_,5.4,0.32,{s};LineInstruction:_simple_", .{ head, d.color });
     return std.fmt.allocPrint(arena, "{s};LineInstruction:{s}", .{ head, d.style });
+}
+
+/// The objects that `drawUnmapped` draws.
+pub const UnmappedOf = enum { all, areas };
+
+/// Give each S-57 object with no S-101 class its instructions in `streams`,
+/// and give `streams` back.
+pub fn drawUnmapped(arena: std.mem.Allocator, cell: *const s57.Cell, streams: []?[]const u8, ctx: Context, which: UnmappedOf) ![]?[]const u8 {
+    if (cell.native) return streams;
+    for (cell.features, streams) |f, *st| {
+        if (st.* != null or (which == .areas and f.prim != 3) or !isUnmapped(f)) continue;
+        st.* = try stream(arena, f, .{ .plain_boundaries = ctx.plain_boundaries, .radar_overlay = ctx.radar_overlay });
+    }
+    return streams;
+}
+
+/// True when the chart has an area with no S-101 class.
+pub fn hasUnmappedArea(cell: *const s57.Cell) bool {
+    if (cell.native) return false;
+    for (cell.features) |f| if (f.prim == 3 and isUnmapped(f)) return true;
+    return false;
 }
