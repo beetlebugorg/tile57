@@ -1580,7 +1580,9 @@ pub const ARCHIVE_NAME = "chartplotter";
 ///   SCAMIN is the one of the producer, with no limit for an object that has none.
 ///   Before it, a bake raised it, so an object showed at a smaller scale than its chart
 ///   allows.
-pub const BAKE_REVISION: u32 = 11;
+/// - 12: the text of each light where two or more stand at one place. Before it, the
+///   texts had one place, so a chart showed the text of one light, with no word about it.
+pub const BAKE_REVISION: u32 = 12;
 
 /// What the text of the metadata says of the bake: null for an archive of
 /// another program, and 0 for a bake from before the first number. The two

@@ -336,6 +336,7 @@ pub fn parse(a: Allocator, stream: []const u8) !Portrayal {
     var cur_rot_north: bool = false; // Rotation CRS == GeographicCRS (rotates with true north)
     var cur_ox: f64 = 0;
     var cur_oy: f64 = 0;
+    var cur_text_up: f64 = 0; // TextVerticalOffset, in mm, and up is positive
     var cur_font: []const u8 = "CHBLK";
     var cur_font_size: f64 = 0; // FontSize px (0 => emit default 12)
     var cur_weight: Weight = .regular;
@@ -491,6 +492,10 @@ pub fn parse(a: Allocator, stream: []const u8) !Portrayal {
         } else if (std.mem.eql(u8, key, "LocalOffset")) {
             cur_ox = toFloat(nthCsv(val, 0));
             cur_oy = toFloat(nthCsv(val, 1));
+        } else if (std.mem.eql(u8, key, "TextVerticalOffset")) {
+            // S-100 Part 9a: in mm above the anchor. The rules for lights put the text
+            // of a second light at the same place one line lower with it.
+            cur_text_up = toFloat(val);
         } else if (std.mem.eql(u8, key, "PointInstruction")) {
             try points.append(a, .{ .paint = own, .symbol = val, .rotation = cur_rot, .offset_x = cur_ox, .offset_y = cur_oy, .rot_north = cur_rot_north, .groups = cur_groups });
         } else if (std.mem.eql(u8, key, "FontColor")) {
@@ -514,7 +519,7 @@ pub fn parse(a: Allocator, stream: []const u8) !Portrayal {
             // `if cmd.Reference == "" return nil`) — skip it here, equivalently.
             const txt = try decodeDEF(a, val);
             if (txt.len == 0) continue;
-            try texts.append(a, .{ .paint = own, .text = txt, .color = cur_font, .group = cur_tgrp, .font_size = cur_font_size, .weight = cur_weight, .slant = cur_slant, .halign = mapHAlign(cur_align_h), .valign = mapVAlign(cur_align_v), .offset_x = cur_ox, .offset_y = cur_oy });
+            try texts.append(a, .{ .paint = own, .text = txt, .color = cur_font, .group = cur_tgrp, .font_size = cur_font_size, .weight = cur_weight, .slant = cur_slant, .halign = mapHAlign(cur_align_h), .valign = mapVAlign(cur_align_v), .offset_x = cur_ox, .offset_y = cur_oy - cur_text_up });
         } else if (std.mem.eql(u8, key, "DrawingPriority")) {
             // S-52 display priority. A feature draws across several viewing groups,
             // each with its own DrawingPriority.
@@ -933,4 +938,18 @@ test "parse OpText FontSize / TextAlign modifiers (and oracle left/bottom defaul
     try std.testing.expectEqual(@as(f64, -3.51), e.texts[0].offset_x);
     const st = try parse(a, "TextAlignHorizontal:Start;TextInstruction:Baz");
     try std.testing.expectEqualStrings("left", st.texts[0].halign);
+}
+
+test "the text of a second light at one place is one line below the first" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const m = try parse(arena.allocator(), "LocalOffset:7.02,0;TextInstruction:Fl R 12s;TextVerticalOffset:-3.51;TextInstruction:Fl W 12s;" ++
+        "PointInstruction:LIGHTS11;TextVerticalOffset:0;TextInstruction:F G");
+    const want = [_]f64{ 0, 3.51, 0 };
+    for (m.texts, want) |t, y| {
+        try std.testing.expectEqual(@as(f64, 7.02), t.offset_x);
+        try std.testing.expectEqual(y, t.offset_y);
+    }
+    // Only a text moves.
+    try std.testing.expectEqual(@as(f64, 0), m.points[0].offset_y);
 }
