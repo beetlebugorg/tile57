@@ -44,6 +44,7 @@ pub const raster = @import("raster.zig");
 /// A sign in each part of an area that is seen.
 pub const movesigns = @import("movesigns.zig");
 pub const viewsigns = @import("viewsigns.zig");
+pub const asked = @import("asked.zig");
 
 pub const LoadedCov = struct {
     name: []const u8, // DSNM stem
@@ -1169,6 +1170,8 @@ pub const ComposeSource = struct {
     /// The places of the signs in the last view that a host drew. Under `last_lock`.
     last_signs: ?viewsigns.Last = null,
     last_lock: pmtiles.Lock = .{},
+    /// The tiles of the last questions about a place
+    asked: asked.Asked = .{},
     /// Cell names aligned with `readers` — diagnostics + partition identity.
     names: []const []const u8 = &.{},
     /// DSID dates aligned with `names` — the other half of the identity the v4
@@ -1496,6 +1499,7 @@ pub const ComposeSource = struct {
         }
         if (self.signs) |*sg| sg.deinit();
         if (self.last_signs) |*l| l.deinit();
+        self.asked.deinit(gpa);
         self.part.deinit();
         if (self.owns_archives) {
             for (self.readers) |rp| rp.deinit();

@@ -2623,6 +2623,16 @@ fn composeReplay(src: *compose_mod.ComposeSource, a: std.mem.Allocator, step: u8
     }
 }
 
+/// The same with the tiles of `ask`, for a question that a person asks again and again.
+fn replayAsked(ask: *compose_mod.asked.Question, a: std.mem.Allocator, step: u8, z: u8, tiles: []const Chart.QueryTile, surf: render.surface.Surface, q: anytype) !void {
+    for (tiles) |qt| {
+        q.qx = qt.qx;
+        q.qy = qt.qy;
+        const layers = ask.layers(.{ .step = step, .z = z, .x = qt.tx, .y = qt.ty, .far = surf.wantsFar() }) catch |e| if (ask.src.makesTiles()) return e else continue;
+        scene.replayTile(a, surf, layers) catch continue;
+    }
+}
+
 /// The level of the tiles that a question about a view at `zoom` reads: `level`, or with
 /// null the one that a map with tiles of 512 px takes. A map can draw another one, as one
 /// that takes the nearest level does. The charts are those of `ComposeSource.stepOnScreen`.
@@ -2647,7 +2657,9 @@ pub fn composeWaterAtLevel(src: *compose_mod.ComposeSource, lon: f64, lat: f64, 
     const upp = render.query.unitsPerPx(tile.EXTENT, @floatFromInt(z), zoom);
     var ws: render.water.WaterSurface = .{ .scale = .at(zoom, lat), .units_per_px = upp };
     var slots: [4]Chart.QueryTile = undefined;
-    try composeReplay(src, arena.allocator(), src.stepOnScreen(lat, zoom, level), z, Chart.waterTiles(lon, lat, z, upp, &slots), ws.asSurface(), &ws);
+    var ask: compose_mod.asked.Question = .{ .src = src };
+    defer ask.deinit();
+    try replayAsked(&ask, arena.allocator(), src.stepOnScreen(lat, zoom, level), z, Chart.waterTiles(lon, lat, z, upp, &slots), ws.asSurface(), &ws);
     try memory.check(); // a rock too few is water
     ws.reach(max_px, bearing, out);
 }
@@ -2822,7 +2834,9 @@ fn composeQueryAtStep(src: *compose_mod.ComposeSource, lon: f64, lat: f64, zoom:
     const surf = qs.asSurface();
     try surf.beginScene(z);
     var slots: [4]Chart.QueryTile = undefined;
-    try composeReplay(src, a, step, z, Chart.pickQueryTiles(@floatFromInt(local.x), @floatFromInt(local.y), tx, ty, z, Chart.pickReach(upp * @max(1, qs.size())), &slots), surf, &qs);
+    var ask: compose_mod.asked.Question = .{ .src = src };
+    defer ask.deinit();
+    try replayAsked(&ask, a, step, z, Chart.pickQueryTiles(@floatFromInt(local.x), @floatFromInt(local.y), tx, ty, z, Chart.pickReach(upp * @max(1, qs.size())), &slots), surf, &qs);
     _ = surf.endScene(a) catch {};
     try memory.check();
 }
