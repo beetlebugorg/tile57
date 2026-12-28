@@ -92,21 +92,6 @@ pub const Frame = struct {
         return copy;
     }
 
-    fn horizontal(edges: []const raster.Edge) [2]f32 {
-        var left: f32 = std.math.floatMax(f32);
-        var right: f32 = -std.math.floatMax(f32);
-        for (edges) |e| {
-            left = @min(left, e.x0, e.x1);
-            right = @max(right, e.x0, e.x1);
-        }
-        // Include fractional coverage at a crossing rounded to a pixel
-        // boundary. A segment may span the view without an endpoint in it.
-        const margin = 1 + 8 * std.math.floatEps(f32) * @max(@abs(left), @abs(right));
-        left -= margin;
-        right += margin;
-        return .{ left, right };
-    }
-
     fn directLine(ctx: *anyopaque, rc: *Raster, line: []const cv.Point, radius: f32, paint: Raster.Paint) cv.Error!bool {
         const f: *Frame = @ptrCast(@alignCast(ctx));
         std.debug.assert(f.index == null);
@@ -124,20 +109,12 @@ pub const Frame = struct {
 
     // Dense nonzero outlines can cost more in edges than in exact per-pixel coverage.
     fn fastMask(ctx: *anyopaque, edges: []const raster.Edge, paint: Raster.Paint, rule: cv.FillRule, ymin: f32, ymax: f32) cv.Error!bool {
-        if (paint != .solid or rule != .nonzero or edges.len < 24) return false;
         const f: *Frame = @ptrCast(@alignCast(ctx));
         std.debug.assert(f.index == null);
-        const y: u32 = @intFromFloat(@max(0, @floor(ymin)));
-        const y1: u32 = @intFromFloat(@min(@as(f32, @floatFromInt(f.h)), @ceil(ymax)));
-        if (y1 <= y or y1 - y > 64) return false;
-        const left, const right = horizontal(edges);
-        const wf: f32 = @floatFromInt(f.w);
-        if (left < 2 or left >= wf) return false;
-        const x: u32 = @intFromFloat(@floor(left));
-        const x1: u32 = @intFromFloat(@min(wf, @ceil(right)));
         const a = f.arena.allocator();
-        const mask = try Raster.compact(a, edges, x, y, x1 - x, y1 - y, f.w) orelse return false;
-        try f.draws.append(a, .{ .edges = &.{}, .mask = mask, .paint = paint, .rule = rule, .bounds = .{ left, ymin, right, ymax } });
+        const sides = Raster.horizontal(edges);
+        const mask = try Raster.denseMask(a, edges, paint, rule, ymin, ymax, sides, f.w, f.h) orelse return false;
+        try f.draws.append(a, .{ .edges = &.{}, .mask = mask, .paint = paint, .rule = rule, .bounds = .{ sides[0], ymin, sides[1], ymax } });
         return true;
     }
 
@@ -145,7 +122,7 @@ pub const Frame = struct {
         const f: *Frame = @ptrCast(@alignCast(ctx));
         std.debug.assert(f.index == null);
         const a = f.arena.allocator();
-        const left, const right = horizontal(edges);
+        const left, const right = Raster.horizontal(edges);
         if (right <= 0 or left >= @as(f32, @floatFromInt(f.w))) return;
         const owned: Raster.Paint = switch (paint) {
             .solid => paint,
