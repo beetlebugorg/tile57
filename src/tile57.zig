@@ -289,6 +289,8 @@ pub const style = struct {
     pub const SCHEMA_VERSION = mod.SCHEMA_VERSION;
     pub const Options = mod.Options;
     pub const json = mod.json;
+    /// The lines whose important text is their bearing: it gives way to the text of a light.
+    pub const BEARING_CLASSES = mod.BEARING_CLASSES;
     pub const displayDenom = mod.displayDenom;
     pub const displayDenomZ = mod.displayDenomZ;
     /// CSS px in one mm: the scale of the lines and of the symbols.

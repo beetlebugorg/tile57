@@ -20,21 +20,20 @@
 //!     each other, never with or against text, display base never enters at
 //!     all, and an uncontested symbol always draws.
 //!
-//!   * RANK. Text carries a text group, and the groups split into IMPORTANT
-//!     text (10-19) and Other text (everything else) — the one text ranking
-//!     S-52 draws, and the split the mariner's own "Important Text" / "Other
-//!     Text" selection rides on. Important text claims its space first.
+//!   * RANK. S-52 draws all text last, at one priority, and gives no order for
+//!     two texts that want one place. So the order is our own choice (`Rank`):
+//!     the important text (10-19) first, such as the height of a bridge; then
+//!     the text of a light; then the bearing of a line; then all other text.
+//!     The bearing is in an important group too. But its line still shows, and
+//!     a light at night is known by its rhythm alone.
 //!
-//!     That is the WHOLE ladder. There is no second axis to rank text by:
-//!     every label carries display priority 8 — text is drawn last, at a fixed
-//!     priority, "independent of the object it applies to" — so a label's
-//!     feature draw priority says nothing about the label, and ranking on it
-//!     would invent an order the spec does not have.
+//!     The draw priority of the object is no part of the order: S-52 makes the
+//!     priority of a text "independent of the object it applies to".
 //!
-//!   * TIES. Two labels of the same tier are peers, and S-52 calls for "the
-//!     given sequence in the data structure of the SENC, or some other neutral
-//!     criterion" to settle the arbitrary decision: the earlier-emitted label
-//!     wins, the engine's emission order being that sequence.
+//!   * TIES. Two labels of one rank are peers. As S-52 does for signs, "the
+//!     given sequence in the data structure of the SENC" settles them: the
+//!     earlier-emitted label wins, the engine's emission order being that
+//!     sequence.
 //!
 //! The pool also settles REPETITION, which collision alone cannot. A chart can
 //! have one island, one sea area, or one depth contour as several features, and
@@ -86,11 +85,18 @@ pub const Box = struct {
 /// states its value again beyond it. It is one and a half tiles of 256 px.
 pub const REPEAT_PX: f64 = 384.0;
 
-/// IMPORTANT text (groups 10-19) outranks Other text. Group 0 (a label the
-/// portrayal gave no group) is Other: only a group the spec lists as important
-/// gets the higher tier.
-pub fn tier(group: i64) u8 {
-    return if (group >= 10 and group <= 19) 0 else 1;
+/// Which text claims its place first. The style has one text layer for each of
+/// these (textLayers in src/style/maplibre.zig), so a browser does the same.
+pub const Rank = enum(u8) { important, light, bearing, other };
+
+const BEARING_CLASSES = @import("style").BEARING_CLASSES;
+
+/// Group 0 (a label the portrayal gave no group) is other text.
+pub fn rank(group: i64, class: []const u8) Rank {
+    if (group == 23) return .light;
+    if (group < 10 or group > 19) return .other;
+    for (BEARING_CLASSES) |c| if (std.mem.eql(u8, c, class)) return .bearing;
+    return .important;
 }
 
 /// Whether a text of this group loses to the same text near it: the names (26
@@ -139,7 +145,7 @@ const Candidate = struct {
     dy_mm: f64 = 0,
 };
 
-/// Rank order: important text first, then the earlier-emitted label. A total
+/// The order of `Rank`, then the earlier-emitted label. A total
 /// order — no two candidates ever compare equal (seq is unique), so the
 /// outcome never depends on the sort's stability.
 fn ranks(_: void, l: Candidate, r: Candidate) bool {
@@ -193,7 +199,7 @@ pub const Pool = struct {
         h.update(text);
         try self.cands.append(a, .{
             .id = id,
-            .tier = tier(group),
+            .tier = @backingInt(rank(group, class)),
             .seq = self.cands.items.len,
             .box = box,
             .key = if (isRepeat(group)) h.final() else null,
@@ -442,10 +448,10 @@ test "the lines of one label do not drop each other, and each other text still c
 test "peers within a tier fall to the SENC sequence — the first label wins" {
     var p = Pool{};
     defer p.deinit(t.allocator);
-    // A light description and a geographic name are both Other text: peers. The
+    // The name of a buoy and a geographic name are both other text: peers. The
     // engine's emission order settles it, and nothing else may.
     try p.add(t.allocator, 1, 26, "CLS", "t1", bx(0, 0, 40, 10));
-    try p.add(t.allocator, 2, 23, "CLS", "t2", bx(5, 0, 45, 10));
+    try p.add(t.allocator, 2, 21, "CLS", "t2", bx(5, 0, 45, 10));
     var kept = try p.resolve(t.allocator, 0);
     defer kept.deinit(t.allocator);
     try t.expect(kept.has(1));
@@ -479,12 +485,31 @@ test "non-overlapping labels all survive, and boxes are exact (bucket-independen
     try t.expectEqual(@as(usize, 4), kept.ids.count());
 }
 
-test "tier: only the spec's important groups outrank other text" {
-    try t.expectEqual(@as(u8, 0), tier(11)); // vertical clearance of bridges
-    try t.expectEqual(@as(u8, 1), tier(21)); // buoy/beacon names
-    try t.expectEqual(@as(u8, 1), tier(23)); // light description
-    try t.expectEqual(@as(u8, 1), tier(26)); // geographic names
-    try t.expectEqual(@as(u8, 1), tier(0)); // ungrouped
+test "the rank of a text: important, light, bearing, other" {
+    try t.expectEqual(Rank.important, rank(11, "BRIDGE")); // vertical clearance
+    try t.expectEqual(Rank.light, rank(23, "LIGHTS"));
+    for (BEARING_CLASSES) |c| try t.expectEqual(Rank.bearing, rank(11, c));
+    try t.expectEqual(Rank.other, rank(26, "NAVLNE")); // its name
+    try t.expectEqual(Rank.other, rank(21, "BOYLAT"));
+    try t.expectEqual(Rank.other, rank(0, "DEPCNT"));
+}
+
+test "a light keeps its text beside a bearing and a name, and gives way to a clearance" {
+    // The other text comes first in the chart each time.
+    for ([_]struct { group: i64, class: []const u8, light: bool }{
+        .{ .group = 11, .class = "NAVLNE", .light = true },
+        .{ .group = 26, .class = "LNDARE", .light = true },
+        .{ .group = 11, .class = "BRIDGE", .light = false },
+    }) |c| {
+        var p = Pool{};
+        defer p.deinit(t.allocator);
+        try p.add(t.allocator, 1, c.group, c.class, "a text", bx(0, 0, 40, 10));
+        try p.add(t.allocator, 2, 23, "LIGHTS", "Fl Y 2.5s4.5m4M", bx(5, 0, 45, 10));
+        var kept = try p.resolve(t.allocator, 0);
+        defer kept.deinit(t.allocator);
+        try t.expectEqual(c.light, kept.has(2));
+        try t.expectEqual(!c.light, kept.has(1));
+    }
 }
 
 test "the same name near by is placed once, and a repeat further off survives" {

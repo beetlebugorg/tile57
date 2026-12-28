@@ -149,15 +149,23 @@ const TEXT_ANCHOR = .{
     "bottom|right",  "bottom-right",
     "center",
 };
-// S-52 splits text into IMPORTANT text (groups 10-19) and Other text, and that
-// split is the WHOLE collision ladder — a label carries display priority 8 like
-// every other label, so there is no second axis to rank text by. MapLibre gives
-// placement precedence to UPPER symbol layers, so the two tiers become two
-// layers, important on top; peers within a tier fall to feature order, which is
-// the SENC sequence S-52 nominates for the arbitrary decision. The native
-// surfaces resolve the identical ladder (render/declutter.zig).
-const FILT_TEXT_IMPORTANT = .{ "all", .{ ">=", .{ "coalesce", .{ "get", "tgrp" }, 0 }, 10 }, .{ "<=", .{ "coalesce", .{ "get", "tgrp" }, 0 }, 19 } };
-const FILT_TEXT_OTHER = .{ "all", .{ "any", .{ "<", .{ "coalesce", .{ "get", "tgrp" }, 0 }, 10 }, .{ ">", .{ "coalesce", .{ "get", "tgrp" }, 0 }, 19 } }, .{ "!", IS_LOWER_LINE } };
+// Which text claims its place first: the important text (groups 10-19), the text of
+// a light (23), the bearing of a line, and then all other text. S-52 gives no order for
+// texts that want one place, so this is our own choice; render/declutter.zig has the
+// reasons, and does the same for the native surfaces. MapLibre gives a text of an UPPER
+// layer its place first, so each rank is a layer. Peers in one layer fall to the order of
+// the features, which is the order in the chart.
+
+/// The lines whose text in an important group is their bearing.
+pub const BEARING_CLASSES = [_][]const u8{ "NAVLNE", "RECTRC", "RCRTCL", "DWRTCL", "RADLNE" };
+
+const TEXT_GROUP = .{ "coalesce", .{ "get", "tgrp" }, 0 };
+const IS_IMPORTANT = .{ "all", .{ ">=", TEXT_GROUP, 10 }, .{ "<=", TEXT_GROUP, 19 } };
+const IS_BEARING = .{ "all", IS_IMPORTANT, .{ "in", .{ "coalesce", .{ "get", "class" }, "" }, .{ "literal", BEARING_CLASSES } } };
+const IS_LIGHT_TEXT = .{ "==", TEXT_GROUP, 23 };
+const FILT_TEXT_IMPORTANT = .{ "all", IS_IMPORTANT, .{ "!", IS_BEARING } };
+const FILT_TEXT_LIGHT = .{ "all", IS_LIGHT_TEXT, .{ "!", IS_LOWER_LINE } };
+const FILT_TEXT_OTHER = .{ "all", .{ "!", IS_IMPORTANT }, .{ "!", IS_LIGHT_TEXT }, .{ "!", IS_LOWER_LINE } };
 
 // The rules put the texts of the lights at one place below each other, 0.83 em apart.
 // MapLibre keeps 1.2 em free for each text, so in one layer the first line hides each
@@ -736,16 +744,17 @@ const BOLD_HALO_PX: f64 = 1.25;
 
 fn textLayers(js: *Stringify, s: *const SCtx, sl: []const u8, bkt: Bucket) !void {
     var buf: [96]u8 = undefined;
-    var buf2: [96]u8 = undefined;
-    // Other text FIRST, important text ABOVE it: the upper layer places first,
-    // so IMPORTANT text claims its space before anything else competes for it.
+    // From the last rank to the first: the upper layer places first. The lower lines
+    // of the lights at one place come right after the first lines.
     // The clearances of a bridge are lines 1 em apart, so a box of the important tier
     // is a little less high than that.
     // The minor tier only exists from ~1:56k display (512-zoom 10): coarser
     // than that it never survives declutter, it only bloats placement.
-    try textLayer(js, s, sl, bkt, try std.fmt.bufPrint(&buf, "text-line{s}", .{bkt.suffix}), IS_LOWER_LINE, 10, .thin);
     try textLayer(js, s, sl, bkt, try std.fmt.bufPrint(&buf, "text{s}", .{bkt.suffix}), FILT_TEXT_OTHER, 10, .whole);
-    try textLayer(js, s, sl, bkt, try std.fmt.bufPrint(&buf2, "text-important{s}", .{bkt.suffix}), FILT_TEXT_IMPORTANT, null, .line);
+    try textLayer(js, s, sl, bkt, try std.fmt.bufPrint(&buf, "text-bearing{s}", .{bkt.suffix}), IS_BEARING, null, .whole);
+    try textLayer(js, s, sl, bkt, try std.fmt.bufPrint(&buf, "text-line{s}", .{bkt.suffix}), IS_LOWER_LINE, 10, .thin);
+    try textLayer(js, s, sl, bkt, try std.fmt.bufPrint(&buf, "text-light{s}", .{bkt.suffix}), FILT_TEXT_LIGHT, 10, .whole);
+    try textLayer(js, s, sl, bkt, try std.fmt.bufPrint(&buf, "text-important{s}", .{bkt.suffix}), FILT_TEXT_IMPORTANT, null, .line);
 }
 
 fn textPaint(js: *Stringify, text_color: std.json.Value, halo: std.json.Value, scale: f64) !void {
@@ -2160,8 +2169,8 @@ test "buildFromTemplate: a source `signs` has the layers of the signs and the te
                 try std.testing.expectEqualStrings("symbol", l.object.get("type").?.string);
                 try std.testing.expect(std.mem.endsWith(u8, id, "#signs"));
             }
-            // Upright and turned, under and over the soundings, and three kinds of text.
-            try std.testing.expectEqual(@as(usize, if (!has) 0 else 7) * (@as(usize, 1) + @intFromBool(far)), n);
+            // Upright and turned, under and over the soundings, and five kinds of text.
+            try std.testing.expectEqual(@as(usize, if (!has) 0 else 9) * (@as(usize, 1) + @intFromBool(far)), n);
         }
     }
 }
@@ -2175,18 +2184,33 @@ test "buildFromTemplate: night scheme -> dark halo" {
 }
 
 // A brighter color than the palette of the night has takes the sight in the dark away.
+test "a text layer for each rank, and the first rank is the upper one" {
+    const alloc = std.testing.allocator;
+    const out = try json(alloc, .{ .scheme = "day", .colortables_json = cs_ct, .source_tiles = "x://{z}/{x}/{y}", .glyphs = "g/{fontstack}/{range}.pbf" });
+    defer alloc.free(out);
+    const doc = try std.json.parseFromSlice(std.json.Value, alloc, out, .{});
+    defer doc.deinit();
+    const want = [_][]const u8{ "text", "text-bearing", "text-line", "text-light", "text-important" };
+    var n: usize = 0;
+    for (doc.value.object.get("layers").?.array.items) |l| {
+        const id = l.object.get("id").?.string;
+        if (!std.mem.startsWith(u8, id, "text")) continue;
+        try std.testing.expect(n < want.len);
+        try std.testing.expectEqualStrings(want[n], id);
+        n += 1;
+    }
+    try std.testing.expectEqual(want.len, n);
+}
+
 test "the text of a second light at one place has a layer with a thin box" {
     const alloc = std.testing.allocator;
     const out = try json(alloc, .{ .scheme = "day", .colortables_json = cs_ct, .source_tiles = "x://{z}/{x}/{y}", .glyphs = "g/{fontstack}/{range}.pbf" });
     defer alloc.free(out);
     const doc = try std.json.parseFromSlice(std.json.Value, alloc, out, .{});
     defer doc.deinit();
-    // MapLibre gives a text its place in the order of the layers, the last one first.
-    var line: usize = 0;
-    var text: usize = 0;
-    for (doc.value.object.get("layers").?.array.items, 0..) |l, i| {
+    var found = false;
+    for (doc.value.object.get("layers").?.array.items) |l| {
         const id = l.object.get("id").?.string;
-        if (std.mem.eql(u8, id, "text")) text = i;
         // The width of a bridge is 1 em below its height.
         if (std.mem.eql(u8, id, "text-important")) {
             const layout = l.object.get("layout").?.object;
@@ -2194,14 +2218,14 @@ test "the text of a second light at one place has a layer with a thin box" {
             try std.testing.expectEqual(@as(i64, 0), layout.get("text-padding").?.integer);
         }
         if (!std.mem.eql(u8, id, "text-line")) continue;
-        line = i;
+        found = true;
         const layout = l.object.get("layout").?.object;
         // The box of the first line is 1.2 em high with 2 px around it, and the
         // next line is 0.83 em lower.
         try std.testing.expect(0.6 + 2.0 / 10.0 + layout.get("text-line-height").?.float / 2 < 0.83);
         try std.testing.expectEqual(@as(i64, 0), layout.get("text-padding").?.integer);
     }
-    try std.testing.expect(line != 0 and line < text);
+    try std.testing.expect(found);
 }
 
 test "each text has a color of the palette of the hour" {
