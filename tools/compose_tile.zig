@@ -4,14 +4,12 @@
 //! around (x,y) to report per-tile serving latency, amortising the one-time open.
 //!
 //! `compose-tile <archive-dir> --scan Z0[..Z1] [--load-partition FILE]` — compose EVERY tile in the
-//! source bounds at those zooms and report each tile whose clip left an open ring walk (the
-//! geometry boolean's wedge-artifact diagnostic): on correct booleans the count is always zero, so
-//! any hit names a broken tile exactly. The artifact sweep to run after touching the boolean.
+//! source bounds at those zooms and report each tile that ends with an error. The count of
+//! them is always zero. Run it after a change of the polygon operations.
 
 const std = @import("std");
 const engine = @import("engine");
 const compose = @import("compose");
-const geometry = @import("geometry");
 const common = @import("common.zig");
 const Flags = common.Flags;
 const usageErr = common.usageErr;
@@ -132,7 +130,7 @@ pub fn run(io: std.Io, a: std.mem.Allocator, args: []const [:0]const u8) !void {
     }
 
     // Artifact sweep: compose every in-bounds tile at the scan zooms and report
-    // each one whose clip dead-ended a ring walk (open chain ⇒ chord artifact).
+    // each one that ends with an error.
     if (scan != null) {
         var arena_state = std.heap.ArenaAllocator.init(a);
         defer arena_state.deinit();
@@ -151,26 +149,19 @@ pub fn run(io: std.Io, a: std.mem.Allocator, args: []const [:0]const u8) !void {
             while (zx <= x1) : (zx += 1) {
                 var zy = y0;
                 while (zy <= y1) : (zy += 1) {
-                    const before = geometry.boolean.open_chain_walks;
-                    const big_before = geometry.boolean.large_open_chains;
                     const aa = arena_state.allocator();
                     const r = src.tile(aa, sz, zx, zy) catch |err| {
+                        bad_tiles += 1;
                         std.debug.print("z{d}/{d}/{d}: ERROR {s}\n", .{ sz, zx, zy, @errorName(err) });
                         continue;
                     };
                     if (r.tile != null) total += 1;
-                    const chains = geometry.boolean.open_chain_walks - before;
-                    const big = geometry.boolean.large_open_chains - big_before;
-                    if (chains > 0) {
-                        bad_tiles += 1;
-                        std.debug.print("z{d}/{d}/{d}: {d} open chain(s), {d} large\n", .{ sz, zx, zy, chains, big });
-                    }
                     _ = arena_state.reset(.retain_capacity);
                 }
             }
             std.debug.print("scan z{d} done ({d} composed so far, {d} bad)\n", .{ sz, total, bad_tiles });
         }
-        std.debug.print("scan complete: {d} tiles composed, {d} with open chains\n", .{ total, bad_tiles });
+        std.debug.print("scan complete: {d} tiles composed, {d} with an error\n", .{ total, bad_tiles });
         return;
     }
 

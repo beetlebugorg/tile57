@@ -15,7 +15,7 @@
 //! Everything runs on integer coordinates via `boolean.Pt` (i64): coverage is
 //! stored as degrees × 10⁷, so seams that adjacent cells digitised independently
 //! round to the same integers before any boolean runs.
-//! All set algebra goes through `boolean` (Martinez, overlap-typed, deterministic).
+//! All set algebra goes through `boolean` (snap rounding, the same bytes for the same input).
 //!
 //! Scope: this computes and validates the partition, the tile classifier
 //! (FULL / EMPTY / SEAM), and the coverage line clips. The S-57 adapter (filling
@@ -38,6 +38,8 @@ pub const Poly = boolean.Polygon;
 /// `cov1`/`cov2` are bags of features that may mutually overlap — they are
 /// `unionAll`-cleaned into one simple region before use.
 pub const Cell = struct {
+    /// Only for a message. No face depends on it.
+    name: []const u8 = "",
     /// Compilation scale denominator (1:N). Smaller = finer = wins ties for ground.
     cscl: i32,
     /// The first tier at which this cell shows where a wider one has the ground too.
@@ -96,14 +98,46 @@ pub fn freeOwned(gpa: Allocator, cells: []OwnedCell) void {
     gpa.free(cells);
 }
 
+const Cover = struct {
+    rings: [][]Pt,
+    /// The coverage is too complex, and `rings` is the box around it. Such a cell takes no
+    /// ground from another one, as it can have no data in a part of its box.
+    loose: bool = false,
+};
+
 /// `coverage(cell) = ∪CATCOV1 \ ∪CATCOV2`, allocated in `a`.
-fn cellCoverage(a: Allocator, cell: Cell) ![][]Pt {
+fn cellCoverage(a: Allocator, cell: Cell) !Cover {
+    return .{ .rings = exactCoverage(a, cell) catch |e| switch (e) {
+        error.TooComplex => return .{ .rings = try boxOf(a, cell), .loose = true },
+        else => return e,
+    } };
+}
+
+fn exactCoverage(a: Allocator, cell: Cell) ![][]Pt {
     const cov1 = try boolean.unionAll(a, cell.cov1);
     if (cell.cov2.len == 0) return cov1;
+    defer boolean.freePolygon(a, cov1);
     const cov2 = try boolean.unionAll(a, cell.cov2);
     defer boolean.freePolygon(a, cov2);
-    defer boolean.freePolygon(a, cov1);
     return boolean.compute(a, cov1, cov2, .diff);
+}
+
+fn boxOf(a: Allocator, cell: Cell) ![][]Pt {
+    if (!builtin.is_test and !(builtin.link_libc and std.c.getenv("TILE57_QUIET") != null))
+        std.debug.print("CHART NOT CUT {s}: its coverage is too complex, so other charts show there too\n", .{cell.name});
+    var b = polyBbox(&.{});
+    for (cell.cov1) |rings| {
+        const c = polyBbox(rings);
+        b = .{ @min(b[0], c[0]), @min(b[1], c[1]), @max(b[2], c[2]), @max(b[3], c[3]) };
+    }
+    return dupePolygonGpa(a, &.{&.{ .{ .x = b[0], .y = b[1] }, .{ .x = b[2], .y = b[1] }, .{ .x = b[2], .y = b[3] }, .{ .x = b[0], .y = b[3] } }});
+}
+
+/// Two charts whose coverages are too complex to cut one at the other. Both show there.
+fn noteBoth(one: Cell, two: Cell) void {
+    if (builtin.is_test) return;
+    if (builtin.link_libc and std.c.getenv("TILE57_QUIET") != null) return;
+    std.debug.print("CHARTS NOT CUT {s} and {s}: a coverage is too complex, so both charts show where they overlap\n", .{ one.name, two.name });
 }
 
 fn finerLess(_: void, a: Cell, b: Cell) bool {
@@ -193,12 +227,13 @@ pub fn ownedAtTier(gpa: Allocator, cells: []const Cell, tier: u8) ![]OwnedCell {
     var covered: [][]Pt = try sa.alloc([]Pt, 0);
 
     for (order.items, 0..) |i, k| {
-        const cov = try cellCoverage(sa, cells[i]);
+        const cover = try cellCoverage(sa, cells[i]);
+        const cov = cover.rings;
         // owned = cov \ covered, allocated in gpa (the kept result).
         const owned = if (covered.len == 0)
             try dupePolygonGpa(gpa, cov)
         else
-            try boolean.compute(gpa, cov, covered, .diff);
+            try boolean.computeOr(gpa, cov, covered, .diff, cov);
         // A gap-filler fully covered by the eligible cells owns nothing here —
         // drop its empty face so a nested finer cell adds no face at all.
         if (k >= n_eligible and owned.len == 0) {
@@ -207,8 +242,9 @@ pub fn ownedAtTier(gpa: Allocator, cells: []const Cell, tier: u8) ![]OwnedCell {
             try out.append(gpa, .{ .index = i, .owned = owned });
         }
 
+        if (cover.loose) continue;
         // covered ∪= cov (scratch).
-        const merged = try boolean.compute(sa, covered, cov, .unite);
+        const merged = try boolean.computeOr(sa, covered, cov, .unite, covered);
         covered = merged;
     }
     return out.toOwnedSlice(gpa);
@@ -366,6 +402,8 @@ fn workerCount(m: usize) usize {
 /// the page allocator; the slices live in `gpa`. Free with `deinit`.
 pub const CoverageIndex = struct {
     covs: []Poly,
+    /// See `Cover`.
+    loose: []bool,
     bbs: [][4]i64,
     arenas: []std.heap.ArenaAllocator,
 
@@ -373,6 +411,7 @@ pub const CoverageIndex = struct {
         for (self.arenas) |*ar| ar.deinit();
         gpa.free(self.arenas);
         gpa.free(self.covs);
+        gpa.free(self.loose);
         gpa.free(self.bbs);
     }
 };
@@ -384,6 +423,8 @@ pub fn buildCoverageIndex(gpa: Allocator, cells: []const Cell) !CoverageIndex {
     const n = cells.len;
     const covs = try gpa.alloc(Poly, n);
     errdefer gpa.free(covs);
+    const loose = try gpa.alloc(bool, n);
+    errdefer gpa.free(loose);
     const bbs = try gpa.alloc([4]i64, n);
     errdefer gpa.free(bbs);
 
@@ -401,6 +442,7 @@ pub fn buildCoverageIndex(gpa: Allocator, cells: []const Cell) !CoverageIndex {
     const Job = struct {
         cells: []const Cell,
         covs: []Poly,
+        loose: []bool,
         bbs: [][4]i64,
         arenas: []std.heap.ArenaAllocator,
         next: *std.atomic.Value(usize),
@@ -416,13 +458,14 @@ pub fn buildCoverageIndex(gpa: Allocator, cells: []const Cell) !CoverageIndex {
                 if (j.failed.load(.acquire)) return;
                 const cov = cellCoverage(ka, j.cells[i]) catch
                     return j.failed.store(true, .release);
-                j.covs[i] = cov;
-                j.bbs[i] = polyBbox(cov);
+                j.covs[i] = cov.rings;
+                j.loose[i] = cov.loose;
+                j.bbs[i] = polyBbox(cov.rings);
             }
         }
     };
 
-    const job = Job{ .cells = cells, .covs = covs, .bbs = bbs, .arenas = arenas, .next = &next, .failed = &failed };
+    const job = Job{ .cells = cells, .covs = covs, .loose = loose, .bbs = bbs, .arenas = arenas, .next = &next, .failed = &failed };
     {
         var threads: [63]std.Thread = undefined;
         var spawned: usize = 0;
@@ -441,7 +484,7 @@ pub fn buildCoverageIndex(gpa: Allocator, cells: []const Cell) !CoverageIndex {
     if (stats) std.debug.print("partition coverage index: {d} cells workers={d} {d:.0} ms\n", .{
         n, workers, @as(f64, @floatFromInt(statNow() - t0)) / 1e6,
     });
-    return .{ .covs = covs, .bbs = bbs, .arenas = arenas };
+    return .{ .covs = covs, .loose = loose, .bbs = bbs, .arenas = arenas };
 }
 
 /// Identical result to `ownedAtTier`, built for scale. `ownedAtTier` accumulates a
@@ -673,7 +716,10 @@ fn ownedAtTierImpl(gpa: Allocator, cells: []const Cell, tier: u8, idx: *const Co
     var failed = std.atomic.Value(bool).init(false);
 
     const Sweep = struct {
+        cells: []const Cell,
+        order: []const usize,
         covs: []const Poly,
+        loose: []const bool,
         lists: []const []const u32,
         todo: []const u32,
         results: []Poly,
@@ -721,9 +767,13 @@ fn ownedAtTierImpl(gpa: Allocator, cells: []const Cell, tier: u8, idx: *const Co
                 var cur: Poly = s.covs[k];
                 if (subtr.items.len != 0) {
                     const wa = work.allocator();
-                    for (subtr.items) |sub| {
-                        cur = boolean.compute(wa, cur, sub, .diff) catch
-                            return s.failed.store(true, .release);
+                    for (subtr.items, s.lists[k]) |sub, j| {
+                        if (s.loose[s.order[j]]) continue;
+                        cur = boolean.compute(wa, cur, sub, .diff) catch |e| {
+                            if (e != error.TooComplex) return s.failed.store(true, .release);
+                            noteBoth(s.cells[s.order[k]], s.cells[s.order[j]]);
+                            continue;
+                        };
                         if (cur.len == 0) break;
                     }
                 }
@@ -744,7 +794,10 @@ fn ownedAtTierImpl(gpa: Allocator, cells: []const Cell, tier: u8, idx: *const Co
     defer for (keeps) |*ka| ka.deinit();
 
     const sweep = Sweep{
+        .cells = cells,
+        .order = order,
         .covs = covs,
+        .loose = idx.loose,
         .lists = lists,
         .todo = todo.items,
         .results = results,
@@ -1886,5 +1939,33 @@ test "EdgeGrid.classify matches a brute-force verdict over random tiles" {
             try testing.expectEqual(ref, got);
         }
         _ = arena.reset(.retain_capacity);
+    }
+}
+
+test "a chart with a coverage that is too complex makes no hole, and takes no ground" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // Two combs on each other, one on its side, as two parts of one coverage.
+    const n = 2000;
+    var combs: [2][]Pt = undefined;
+    for (&combs, 0..) |*ring, side| {
+        ring.* = try a.alloc(Pt, 2 * n + 1);
+        for (ring.*[0 .. 2 * n], 0..) |*p, i| p.* = .{ .x = @intCast(i * 40), .y = if (i % 2 == 0) 0 else 80 * n };
+        ring.*[2 * n] = .{ .x = 80 * n, .y = -40 };
+        if (side == 1) for (ring.*) |*p| std.mem.swap(i64, &p.x, &p.y);
+    }
+    const bad = [_]Poly{ &.{combs[0]}, &.{combs[1]} };
+    const wide = [_]Poly{&.{&.{ .{ .x = -9000, .y = -9000 }, .{ .x = 200 * n, .y = -9000 }, .{ .x = 200 * n, .y = 200 * n }, .{ .x = -9000, .y = 200 * n } }}};
+    const cells = [_]Cell{
+        .{ .cscl = 10_000, .band_floor = 0, .order = 0, .cov1 = &bad },
+        .{ .cscl = 90_000, .band_floor = 0, .order = 1, .cov1 = &wide },
+    };
+    for ([_]bool{ false, true }) |indexed| {
+        const faces = if (indexed) try ownedAtTierIndexed(a, &cells, 9) else try ownedAtTier(a, &cells, 9);
+        try testing.expectEqual(2, faces.len);
+        for ([_]Pt{ .{ .x = 41, .y = 43 }, .{ .x = 41 * n, .y = 39 * n }, .{ .x = 79 * n, .y = 79 * n } }) |p| {
+            for (faces) |f| try testing.expect(boolean.pointInEvenOdd(f.owned, p.x, p.y));
+        }
     }
 }
