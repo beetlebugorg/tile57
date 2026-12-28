@@ -2815,7 +2815,10 @@ test "canonicalizeCellOrder: the work stays near n log n, and the charts stay al
         try canonicalizeCellOrder(gpa, rs, if (owned) ms else &.{}, ss);
         // n log2 n is 49,152 here. A sort that compares each chart with each
         // earlier one takes up to 8,386,560.
-        try std.testing.expect(cell_order_compares <= 2 * n * @as(usize, std.math.log2_int(usize, n)));
+        // The sort of a debug build asks each comparison two times, to check
+        // the order.
+        const asks: usize = if (builtin.mode == .debug) 2 else 1;
+        try std.testing.expect(cell_order_compares <= asks * 2 * n * @as(usize, std.math.log2_int(usize, n)));
 
         for (ss, rs, ms, 0..) |s, r, m, i| {
             const at: usize = @intCast(s.cscl);

@@ -347,9 +347,7 @@ pub fn replayTile(a: Allocator, surf: rs.Surface, layers: []const mvt.DecodedLay
                                 try surf.strokeLine(info.pen(color), info.width_px, .solid, &.{part}, null);
                                 continue;
                             }
-                            const fpts = try a.alloc(tile.FPoint, part.len);
-                            for (part, 0..) |p, i| fpts[i] = .{ .x = @floatFromInt(p.x), .y = @floatFromInt(p.y) };
-                            try linestyle.drawComplexRun(a, fpts, arc0, info, color, surf.sizeScale(), true, surf);
+                            try linestyle.drawRoundedRun(a, part, arc0, info, color, true, surf);
                         }
                         continue;
                     }
@@ -580,4 +578,57 @@ test "the result of the danger rules reads back from a tile, and an older tile h
     try t.expectEqual(@as(?rs.Danger, null), dangerFromProps(&.{ wreck, .{ .key = "text", .value = .{ .string = "a" } } }));
     try t.expectEqual(@as(?rs.Danger, null), dangerFromProps(&.{ wreck, .{ .key = "symbol_name", .value = .{ .string = "INFORM01" } } }));
     try t.expectEqual(@as(?rs.Danger, null), dangerFromProps(&.{.{ .key = "class", .value = .{ .string = "BOYLAT" } }}));
+}
+
+test "a tap between dashes of a symbolized line and on a mark beside it" {
+    const t = std.testing;
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const cv = @import("render").canvas;
+    const sym = @import("render").symbols;
+    const Fake = struct {
+        mark: sym.Symbol,
+        const vt = sym.SymbolStore.VTable{ .get = get, .getPattern = getPattern };
+        fn getPattern(_: *anyopaque, _: []const u8, _: f32) ?*const cv.Pattern {
+            return null;
+        }
+        fn get(ctx: *anyopaque, _: []const u8) ?*const sym.Symbol {
+            const self: *@This() = @ptrCast(@alignCast(ctx));
+            return &self.mark;
+        }
+    };
+    const ring = [_]cv.Point{ .{ .x = -1, .y = -8 }, .{ .x = 1, .y = -8 }, .{ .x = 1, .y = 0 }, .{ .x = -1, .y = 0 } };
+    const contours = [_][]const cv.Point{&ring};
+    var fake = Fake{ .mark = .{
+        .paths = &.{.{ .fill = .{ .r = 0, .g = 0, .b = 0 }, .contours = &contours }},
+        .pivot = .{ .x = 0, .y = 0 },
+    } };
+    const store = sym.SymbolStore{ .ptr = &fake, .vtable = &Fake.vt };
+    try linestyle.registerLinestyle(std.heap.page_allocator, "GAP_TEST", .{ .period_px = 20, .on_runs = &.{.{ 0, 4 }}, .symbols = &.{.{ .name = "TEST", .offset_px = 8 }}, .color_token = "CHBLK", .width_px = 1 });
+    const style = mvt.Prop{ .key = "ls_style", .value = .{ .string = "GAP_TEST" } };
+    var line = [_]mvt.Point{ .{ .x = 0, .y = 1200 }, .{ .x = 1280, .y = 1200 } };
+    var parts = [_][]mvt.Point{&line};
+    var props = [_]mvt.Prop{style};
+    var features = [_]mvt.DecodedFeature{.{ .geom_type = .linestring, .parts = &parts, .properties = &props }};
+    const layers = [_]mvt.DecodedLayer{.{ .name = "lines", .extent = 4096, .features = &features }};
+    const raw = mvt.Tile{ .layers = &.{.{ .name = "lines", .features = &.{.{ .geom_type = .linestring, .parts = &parts, .properties = &props }} }} };
+    const mlt = @import("tiles").mlt;
+    const vector = try mvt.decode(a, try mvt.encode(a, raw));
+    const column = try mlt.decode(a, try mlt.encode(a, raw));
+    const Case = struct { x: f64, y: f64, hit: bool };
+    for ([_]Case{
+        .{ .x = 32, .y = 1200, .hit = true }, // on a dash
+        .{ .x = 128, .y = 1150, .hit = true }, // above the run, inside the symbol
+        .{ .x = 240, .y = 1150, .hit = false }, // outside that symbol
+        .{ .x = 240, .y = 1203, .hit = true }, // between dashes
+        .{ .x = 240, .y = 1208, .hit = false }, // just past the pick radius
+    }) |c| {
+        for ([_][]const mvt.DecodedLayer{ &layers, vector, column }) |source| {
+            var q = @import("render").query.QuerySurface{ .qx = c.x, .qy = c.y, .radius = 6, .scale = .all, .store = store };
+            try replayTile(a, q.asSurface(), source);
+            try t.expectEqual(c.hit, q.hit);
+            try t.expectEqual(c.hit, q.parts.line);
+        }
+    }
 }
