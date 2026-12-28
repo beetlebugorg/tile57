@@ -18,17 +18,21 @@ const el = (tag, attrs, ...kids) => {
 };
 const num = (n) => n.toLocaleString("en-US");
 const many = (n, one, more = `${one}s`) => `${num(n)} ${n === 1 ? one : more}`;
-const RESULT = { fail: ["\u2717", "Fail"], purpose: ["\u2260", "Different on purpose"], untested: ["\u2013", "Not tested"], apart: ["\u25cb", "Not for a chart engine"], pass: ["\u2713", "Pass"] };
+const RESULT = { fail: ["\u2717", "Failed"], open: ["\u2717", "Failed, not decided yet"], error: ["!", "Test error"], purpose: ["\u2260", "Different on purpose"], untested: ["\u2013", "Not tested"], apart: ["\u25cb", "Not for a chart engine"], pass: ["\u2713", "Passed"] };
 const ORDER = Object.keys(RESULT);
-// In the list: a failure that is no known fault of tile57.
-const OTHER = { setup: "of the test program", open: "cause not decided" };
-const mark = (r, n) => el("span", { class: `st ${r}` }, el("span", { "aria-hidden": "true" }, RESULT[r][0]), ` ${n === undefined ? RESULT[r][1] : `${num(n)} ${RESULT[r][1].toLowerCase()}`}`);
-const title = (c) => c.rows ? `${c.title}, case ${c.row} of ${c.rows}` : c.title;
+const BAD = ["fail", "open", "error"];
+// The word for a check: a failure is an error of our test, or not decided yet,
+// or a fault of tile57. page::shown of tools/spec-page.tcl says the same.
+const shown = (c) => c.result !== "fail" ? c.result : { fault: "fail", setup: "error" }[c.because?.kind] || "open";
+const mark = (r, n) => el("span", { class: `st ${r}` }, el("span", { "aria-hidden": "true" }, RESULT[r][0]), ` ${n === undefined ? RESULT[r][1] : `${num(n)} ${RESULT[r][1].toLowerCase()}${r === "error" && n !== 1 ? "s" : ""}`}`);
+const title = (c) => titles[c.id] || suite(c);
+// The title in the suite.
+const suite = (c) => c.rows ? `${c.title}, case ${c.row} of ${c.rows}` : c.title;
 const tally = (list) => { const t = {}; for (const c of list) t[c.result] = (t[c.result] || 0) + 1; return t; };
 const marks = (t) => ORDER.filter((r) => t[r]).flatMap((r) => [mark(r, t[r]), " "]);
 const clause = (r) => `${r.spec} ${r.part}, ${r.clause}`;
 
-let data, form;
+let data, form, titles = {};
 const KEYS = ["q", "subject", "spec", "rule", "cause", "result"];
 const state = () => { const p = new URLSearchParams(location.search); return Object.fromEntries([...KEYS, "check"].map((k) => [k, p.get(k) || ""])); };
 const address = (s) => { const p = new URLSearchParams(); for (const [k, v] of Object.entries(s)) if (v) p.set(k, v); return p.size ? `checks.html?${p}` : "checks.html"; };
@@ -80,7 +84,7 @@ function list(s) {
   for (const c of found) groups.has(c.at) ? groups.get(c.at).push(c) : groups.set(c.at, [c]);
   // The failures that matter for safety first, then the other faults of
   // tile57, then the failures of the test program.
-  const bad = (cs) => cs.reduce((n, c) => c.result !== "fail" ? n : n + (c.because?.safety ? 1e8 : c.because?.kind === "fault" ? 1e4 : 1), 0);
+  const bad = (cs) => cs.reduce((n, c) => !BAD.includes(c.result) ? n : n + (c.because?.safety ? 1e8 : c.result === "fail" ? 1e4 : 1), 0);
   const rows = [...groups].sort((a, b) => bad(b[1]) - bad(a[1]) || natural.compare(clause(a[0]), clause(b[0])));
   const open = found.length <= MANY;
   $("list").replaceChildren(...rows.map(([r, cs]) => {
@@ -92,7 +96,7 @@ function list(s) {
   }));
 }
 const rowsOf = (cs) => el("ul", { class: "rows" }, ...[...cs].sort((a, b) => ORDER.indexOf(a.result) - ORDER.indexOf(b.result))
-  .map((c) => el("li", {}, el("span", {}, mark(c.result), OTHER[c.because?.kind] ? el("small", {}, OTHER[c.because.kind]) : ""), el("a", { href: page(c.id) }, title(c)))));
+  .map((c) => el("li", {}, el("span", {}, mark(c.result)), el("a", { href: page(c.id) }, title(c)))));
 
 const get = async (f) => { const r = await fetch(f, { cache: "no-cache" }); if (!r.ok) throw new Error(`${f}: ${r.status}`); return r.json(); };
 
@@ -100,13 +104,15 @@ const show = () => list(state());
 function go(s, replace) { history[replace ? "replaceState" : "pushState"](null, "", address(s)); }
 
 try {
-  data = await get("results.json");
+  // With no file of titles, the list has the titles of the suite.
+  [data, titles] = await Promise.all([get("results.json"), get("titles.json").catch(() => ({}))]);
   if (data.format !== 2) throw new Error(`results.json has format ${data.format}`);
   const names = new Map(data.subjects.map((x) => [x.id, x.name]));
   for (const c of data.checks) {
     c.at = data.rules[c.rule];
     c.because = data.causes[c.cause];
-    c.text = `${title(c)} ${clause(c.at)} ${c.at.name} ${names.get(c.at.subject)} ${c.id}`.toLowerCase();
+    c.result = shown(c);
+    c.text = `${title(c)} ${suite(c)} ${clause(c.at)} ${c.at.name} ${names.get(c.at.subject)} ${c.id}`.toLowerCase();
   }
   form = $("filters").elements;
   const old = state().check;

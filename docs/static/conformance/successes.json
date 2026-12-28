@@ -4,9 +4,9 @@
   "pictures": [{
       "id": "wreck",
       "subject": "dangers",
-      "title": "A wreck in deep water has a sign of its own",
-      "asks": "A wreck that is not deeper than the safety contour and lies in safe water has the sign of an isolated danger. It stays on the display in each category.",
-      "draws": "The magenta sign with a cross. The wreck is 7.6 m deep, and the water around it is at least 10 m deep.",
+      "title": "A wreck in deep water has a symbol of its own",
+      "asks": "A wreck that is not deeper than the safety contour and lies in safe water has the isolated danger symbol. It stays on the display in each category.",
+      "draws": "The magenta symbol with a cross. The wreck is 7.6 m deep, and the water around it is at least 10 m deep.",
       "place": "South of Nashawena Island, Massachusetts",
       "setting": "Safety contour 10 m, display category Standard.",
       "cell": "US5MA1DH",
@@ -17,7 +17,7 @@
       "shots": [{
         "src": "img/wreck-good.webp",
         "caption": "What tile57 draws",
-        "alt": "Pale water south of an island, with the sign of an isolated danger in the middle."
+        "alt": "Pale water south of an island, with the isolated danger symbol in the middle."
       }]
     }, {
       "id": "rocks",
@@ -42,7 +42,7 @@
       "subject": "depths",
       "title": "The safety contour follows the depth that you select",
       "asks": "A thick line is between the safe and the unsafe water, and the water changes its color there. The line follows the depth that the mariner selects, or the next deeper contour when the chart does not have that depth.",
-      "draws": "The thick gray line around the shoal. With 5 m, the shoal is smaller. The wreck of 5.7 m has its danger sign with 10 m, and not with 5 m.",
+      "draws": "The thick gray line around the shoal. With 5 m, the shoal is smaller. The wreck of 5.7 m has its isolated danger symbol with 10 m, and not with 5 m.",
       "place": "Hedge Fence, Nantucket Sound, Massachusetts",
       "setting": "Display category Standard.",
       "cell": "US5MA1EL",
@@ -53,7 +53,7 @@
       "shots": [{
         "src": "img/contour-good.webp",
         "caption": "Safety contour 10 m",
-        "alt": "A long shoal in dark blue with a thick line around it, and a wreck sign beside it."
+        "alt": "A long shoal in dark blue with a thick line around it, and a wreck symbol beside it."
       }, {
         "src": "img/contour-good2.webp",
         "caption": "Safety contour 5 m",
@@ -153,7 +153,7 @@
       "id": "anchorage",
       "subject": "areas",
       "title": "Anchorages have an anchor and a limit",
-      "asks": "An anchorage has an anchor in its middle. With symbolized boundaries, its limit has anchors too, so that one sees on which side the area is.",
+      "asks": "An anchorage has an anchor in its middle. With symbolized limits, it has anchors too, so that one sees on which side the area is.",
       "draws": "Three round anchorages in an area where ships must take care.",
       "place": "Off Jacksonville, Florida",
       "setting": "Soundings and texts off, all display categories.",

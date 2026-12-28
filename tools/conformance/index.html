@@ -32,7 +32,7 @@
 <ul class="safety">
 {{safety}}
 </ul>
-<p>{{causes}} <a href="checks.html?result=fail">Show each check that fails</a></p>
+<p>{{causes}} <a href="checks.html?result=fail">Show each fault</a> · <a href="checks.html?result=open">Show what is not decided</a></p>
 </section>
 
 <section aria-labelledby="subjects">
@@ -70,10 +70,12 @@
 <section aria-labelledby="words">
 <h2 id="words">What the results mean</h2>
 <dl class="words">
-<dt><span class="st pass"><span aria-hidden="true">&#10003;</span> Pass</span></dt><dd>tile57 does what the check asks.</dd>
-<dt><span class="st fail"><span aria-hidden="true">&#10007;</span> Fail</span></dt><dd>tile57 does something else, or the test program cannot see what tile57 does. The page of the check says which one, when it is known.</dd>
+<dt><span class="st pass"><span aria-hidden="true">&#10003;</span> Passed</span></dt><dd>tile57 does what the check asks.</dd>
+<dt><span class="st fail"><span aria-hidden="true">&#10007;</span> Failed</span></dt><dd>tile57 does something else, and that is a fault.</dd>
+<dt><span class="st open"><span aria-hidden="true">&#10007;</span> Failed, not decided yet</span></dt><dd>tile57 and the test do not agree, and nobody has decided yet which of them is wrong.</dd>
+<dt><span class="st error"><span aria-hidden="true">!</span> Test error</span></dt><dd>The mistake is in our test, and we have to repair it.</dd>
 <dt><span class="st purpose"><span aria-hidden="true">&#8800;</span> Different on purpose</span></dt><dd>tile57 does something else because the project decided so.</dd>
-<dt><span class="st untested"><span aria-hidden="true">&#8211;</span> Not tested</span></dt><dd>The check did not run. This is not a pass.</dd>
+<dt><span class="st untested"><span aria-hidden="true">&#8211;</span> Not tested</span></dt><dd>The check did not run. So it did not pass.</dd>
 <dt><span class="st apart"><span aria-hidden="true">&#9675;</span> Not for a chart engine</span></dt><dd>The check asks for a part of the display system of a ship, such as a route or the radar. It is not in the count.</dd>
 </dl>
 <p>The test suite is private, so these pages show only its results. The data is one file with a written format: <a href="results.json">results.json</a>, <a href="https://github.com/beetlebugorg/tile57/blob/main/tools/spec-page.tcl">format</a>.</p>

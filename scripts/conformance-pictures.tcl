@@ -111,7 +111,7 @@ group "Shallow water and dangers"
 cause hole [dict create \
     title "A shoal has the color of deeper water" \
     risk "The mariner sees one even depth where the chart has a shoal, and can steer over it." \
-    look "The dark blue shoal in the right picture. In the left picture its north part is gone, and the rest ends in a straight line at the border of a tile." \
+    look "The dark blue shoal in the right picture. In the left picture its north part is gone, and the rest ends in a straight line at the edge of a tile." \
     found "No check has it. A comparison of finished pictures found it on 2026-12-22, and the known limitations list it." \
     chart US4MA1EE scale 45000 place "Horseshoe Shoal, Nantucket Sound, Massachusetts" \
     view -70.3637,41.524,13 flags {--no-other --safety 10 --shallow 5} \
@@ -123,7 +123,7 @@ cause hole [dict create \
 cause missing [dict create \
     title "A rock in safe water is not on the display" \
     risk "The mariner sees safe water where the chart has a rock near the surface." \
-    look "The two magenta signs with a cross. The left picture does not have them." \
+    look "The two magenta symbols with a cross. The left picture does not have them." \
     found "No check has it. A comparison of finished pictures found it on 2026-12-22, and the known limitations list it." \
     chart US5MA1DH scale 12000 place "Nashawena Island, Massachusetts" with contour bake 1 \
     view -70.8615,41.4482,14.5 size {640 480} flags {--no-other --safety 8 --safety-depth 8 --shallow 5 --deep 20} \
@@ -131,43 +131,43 @@ cause missing [dict create \
     rings {{-70.8685245 41.443145 11} {-70.8527 41.4544 11}} \
     rule "S-52 PresLib 13.2.19: a danger in safe water stays on the display in each category." done {2332902a f5367e7e} fix "On the main branch." \
     now "Pale water around the north point of the island, with no danger in it." \
-    fixed "The same water with two signs of an isolated danger."]
+    fixed "The same water with two isolated danger symbols."]
 
 cause no-sounding [dict create \
     title "A wreck of unknown depth counts as deep" \
     risk "A dangerous wreck with no measured depth is not on the standard display." \
-    look "The magenta sign in the middle of the sound. The question mark says that the position is approximate." \
+    look "The magenta symbol in the middle of the sound. The question mark says that the position is approximate." \
     found "The checks of this rule pass now." \
     chart US5MA1EL scale 12000 place "Vineyard Sound, Massachusetts" \
     view -70.5594,41.527641,14.5 flags [concat --no-other $seaman] \
     setting "Safety contour 10 m, display category Standard." rings {{-70.566712 41.527641 13}} \
     rule "S-52 PresLib 13.2.3: a danger with no sounding gets a careful depth." done {d0b7f33e} fix "On the main branch." \
     now "Pale water of more than 20 m with no danger in it." \
-    fixed "The same water with the sign of an isolated danger and a question mark."]
+    fixed "The same water with the isolated danger symbol and a question mark."]
 
 cause across [dict create \
     title "A danger on the edge of safe water is missing" \
     risk "A danger that lies partly in safe water is not on the standard display." \
-    look "The dashed box with the magenta sign, across the thick line of the safety contour." \
+    look "The dashed box with the magenta symbol, across the thick line of the safety contour." \
     found "The checks of this rule pass now." \
     chart US4FL1EU scale 45000 place "Big Pine Shoal, Florida Keys" \
     view -81.337,24.5572,13 flags [concat --no-other $seaman] \
     setting "Safety contour 10 m, display category Standard." rings {{-81.33075 24.5562 24 0 -12}} \
     rule "S-52 PresLib 13.2.19: one area of safe water below a danger is enough." done {b2825179} fix "On the main branch." \
     now "The safety contour with a light, and no danger west of it." \
-    fixed "An obstruction area with a dashed limit and the sign of an isolated danger."]
+    fixed "An obstruction area with a dashed limit and the isolated danger symbol."]
 
 cause zoom-out [dict create \
     title "Dangers go away when the mariner zooms out" \
     risk "Rocks in safe water leave the display at a small scale, so a view of the full route does not show them." \
-    look "The group of magenta signs. The left picture has two of them, and the right picture has each one." \
+    look "The group of magenta symbols. The left picture has two of them, and the right picture has each one." \
     chart US5NJ1TN scale 12000 place "Off Long Branch, New Jersey" \
     view -73.9715,40.2815,13.5 flags [concat --no-other $seaman] \
     setting "Safety contour 10 m, display category Standard, zoomed out past the scale that the chart gives for these rocks." \
     rings {{-73.9712 40.2782 26}} \
     rule "S-52 PresLib 13.2.19: a danger in safe water stays at each scale." done {f5367e7e} fix "On the main branch." \
-    now "Two signs of an isolated danger off the coast." \
-    fixed "The same water with a group of six signs near the shore."]
+    now "Two isolated danger symbols off the coast." \
+    fixed "The same water with a group of six symbols near the shore."]
 
 cause approximate [dict create \
     title "A wreck does not show that its position is uncertain" \
@@ -235,7 +235,7 @@ cause arcs [dict create \
 cause directional [dict create \
     title "A directional light is not on the display" \
     risk "The mariner does not see that this beacon has a light, or how it flashes." \
-    look "The text Oc W 4s9.1m beside the beacon, and a small magenta sign at its foot." \
+    look "The text Oc W 4s9.1m beside the beacon, and a small magenta symbol at its foot." \
     found "The checks of this rule pass now." \
     chart US5MA1EJ scale 12000 place "Woods Hole Pass Directional Light, Massachusetts" \
     view -70.67125,41.52145,17 flags {--no-soundings} setting "Soundings off, all display categories." rings {{-70.67125 41.52145 34 22 0}} \
@@ -244,7 +244,7 @@ cause directional [dict create \
     now "A beacon with no light." \
     fixed "The beacon with the description of its light."]
 
-group "Objects with the wrong sign"
+group "Objects with the wrong symbol"
 
 cause dates [dict create \
     title "A seasonal buoy looks as if it is there all year" \
@@ -261,27 +261,27 @@ cause dates [dict create \
 cause foul [dict create \
     title "Foul ground looks like a danger to ships" \
     risk "Ground that a ship can pass over looks like a danger, and hides the real dangers beside it." \
-    look "The gray signs with a number mark in place of the magenta signs and the blue areas." \
+    look "The gray symbols with a number mark in place of the magenta symbols and the blue areas." \
     found "The checks of this rule pass now." \
     chart US5NYCRH scale 12000 place "Hudson River at Poughkeepsie, New York" \
     view -73.9455,41.7098,16.5 flags {--no-soundings} setting "Soundings off, all display categories." \
     rings {{-73.9459 41.7097 16} {-73.9442 41.7098 24}} \
     rule "S-101 rule FoulGround and S-65 6.2.2: foul ground has a class of its own." done {6a5e3ab7} fix "On the main branch." \
-    now "Blue areas with thick dashed limits and two signs of an isolated danger." \
-    fixed "Gray signs of foul ground with thin limits."]
+    now "Blue areas with thick dashed limits and two isolated danger symbols." \
+    fixed "Gray symbols of foul ground with thin limits."]
 
 cause quality [dict create \
     title "The quality of the survey is missing" \
     risk "The mariner does not see that the depths come from an old or a poor survey." \
-    look "The signs with two stars in the bay. Two stars are a poor survey, and six are the best one." \
+    look "The symbols with two stars in the bay. Two stars are a poor survey, and six are the best one." \
     found "The checks of this rule pass now." \
     chart US4DE1AC scale 45000 place "Rehoboth Bay, Delaware" bake 1 with after \
     view -75.120,38.668,13.8 flags {--dq --no-soundings --safety 0 --no-names --no-light-text --no-other-text} \
     setting "A chart library, survey quality on, soundings and texts off, safety contour 0 m. The zones of this chart have a deepest depth of 0 m." \
     rings {{-75.120 38.668 50}} \
     rule "S-101 rule QualityOfBathymetricData: a zone shows when the safety contour is in its depths." done {2aa5eb5b} fix "On the main branch." \
-    now "The bay with buoys and no sign of the quality." \
-    fixed "The bay with rows of star signs."]
+    now "The bay with buoys and no symbol of the quality." \
+    fixed "The bay with rows of star symbols."]
 
 cause turbine [dict create \
     title "A wind turbine looks like any landmark" \
@@ -292,18 +292,18 @@ cause turbine [dict create \
     view -71.5345,41.1080,15.5 flags {--no-soundings} setting "Soundings off, all display categories." rings {{-71.5376389 41.1063306 14} {-71.5290611 41.11015 14}} \
     rule "S-101 rule WindTurbine and S-65 4.8.15." done {6a5e3ab7} fix "On the main branch." \
     now "Two circles with a point." \
-    fixed "Two signs of a wind turbine."]
+    fixed "Two symbols of a wind turbine."]
 
 cause wind-farm [dict create \
-    title "A wind farm at sea has a general caution sign" \
+    title "A wind farm at sea has a general caution symbol" \
     risk "The mariner does not see what is inside the marked area." \
     look "The gray circle with a turbine in the middle of the area." \
     found "The checks of this rule pass now." \
     chart US3VA1AD scale 180000 place "Coastal Virginia Offshore Wind" \
     view -75.35,36.9084,11 flags {--no-soundings} setting "Soundings off, all display categories." rings {{-75.35 36.9084 18}} \
     rule "S-101 rule OffshoreProductionArea." done {6d68b407} fix "On the main branch." \
-    now "The area with its limits and no sign of a wind farm." \
-    fixed "The area with the sign of a wind farm in the middle."]
+    now "The area with its limits and no symbol of a wind farm." \
+    fixed "The area with the symbol of a wind farm in the middle."]
 
 cause mooring [dict create \
     title "Moorings for small boats look like an anchorage for ships" \
@@ -314,7 +314,7 @@ cause mooring [dict create \
     view -80.2622,27.1975,16.5 flags {--no-soundings --no-names} setting "Soundings and names off, all display categories." rings {{-80.2615 27.1983 18 3 0}} \
     rule "S-101 rule MooringArea and S-65 9.2.1." done {2d92b988} fix "On the main branch." \
     now "A large anchor and limits with small anchors." \
-    fixed "The sign of a mooring area and limits with no anchors."]
+    fixed "The symbol of a mooring area and limits with no anchors."]
 
 cause seagrass [dict create \
     title "Seagrass shows as kelp" \
@@ -324,8 +324,8 @@ cause seagrass [dict create \
     chart US5BALDF scale 12000 place "Sandy Point, Bush River, Maryland" \
     view -76.26059,39.34819,15.5 flags {--no-soundings} setting "Soundings off, all display categories." rings {{-76.2596 39.34805 15} {-76.2641 39.3515 15 -1 9}} \
     rule "S-101 rules WeedKelp and Seagrass, and S-65 7.2.2." done {6a5e3ab7} fix "On the main branch." \
-    now "Two signs of kelp at the shore." \
-    fixed "Two signs of seagrass at the shore."]
+    now "Two symbols of kelp at the shore." \
+    fixed "Two symbols of seagrass at the shore."]
 
 cause distance [dict create \
     title "A point in the water looks like a real mark" \
@@ -364,8 +364,8 @@ cause telephone [dict create \
 
 set none "No NOAA chart in our set of 2,855 has this case."
 set setup "The fault is in the test program, so there is no wrong chart to show."
-bare line-mark "The sign of a danger on a line is not in its middle" \
-    {"the sign of a danger on a line is at a corner or at the end of the line. It must be at the middle."} "The sign stands at a corner or at the end of the line. The line itself is right."
+bare line-mark "The symbol of a danger on a line is not in its middle" \
+    {"the symbol of a danger on a line is at a corner or at the end of the line. It must be at the middle."} "The symbol stands at a corner or at the end of the line. The line itself is right."
 bare scale-switch "Buoys and depth numbers stay hidden with the smallest scale off" \
     {"an object such as a buoy stays hidden at small scales when the mariner turns off the smallest scale of the objects. Wrecks, rocks, and obstructions show."} "The tiles far below the scale of a chart have no buoy and no depth number that its smallest scale hides there. The dangers are in each tile."
 bare native-empty "A program in Tcl gets an empty chart" \
@@ -374,7 +374,7 @@ bare no-updates "A program in Tcl gets a chart without its updates" \
     {"the Tcl package opens a chart without its updates, with no message. The program tile57 uses them."} "An update can have a new wreck. A program that uses the Tcl package does not show it."
 bare lost-update "An update of a new chart is left out" \
     {"an update of a chart of the new specification with another scale of its depths is left out, with no message."} "The update can have a new danger."
-bare start-dangers "Dangers in shallow water have no sign at the start" \
+bare start-dangers "Dangers in shallow water have no symbol at the start" \
     {"at the start, tile57 does not mark dangers in shallow water. The decision to mark them is made, and the change is in work."} "The check shows it. There is no picture of it yet."
 bare mangroves "Mangroves are not an obstruction" \
     {"mangroves show as ordinary plants. They must be an obstruction in the display base."} "The check shows it. There is no picture of it yet."
@@ -382,7 +382,7 @@ bare weir "A weir under water does not show as a dam" \
     {"a weir under water shows as an obstruction and not as a dam."} "The check shows it. There is no picture of it yet."
 bare volcano "A volcano under water has no symbol of its own" \
     {"an active volcano under water shows as an ordinary danger, without the symbol of a volcano."} "The check shows it. There is no picture of it yet."
-bare discolored "Discolored water has a general sign" \
+bare discolored "Discolored water has a general symbol" \
     {"discolored water shows as a general caution area."} "The check shows it. There is no picture of it yet."
 bare dredged-date "A dredged area does not show its date" \
     {"a dredged area does not show the date of its depth."} "The check shows it. There is no picture of it yet."
@@ -402,8 +402,8 @@ bare mooring-wall "A mooring wall shows as piles" \
     {"a wall for the mooring of ships shows as a row of piles."} "The check shows it. There is no picture of it yet."
 bare shared-edge "Two lines show on a shared edge" \
     {"where two objects share an edge, both lines show. Only the line of the higher priority must show."} "The check shows it. There is no picture of it yet."
-bare area-sign "The sign of an area shows where it does not fit" \
-    {"the sign of an area shows also at a scale where the area is too small for it. It must show only where it fits."} "The check shows it. There is no picture of it yet."
+bare area-sign "The symbol of an area shows where it does not fit" \
+    {"the symbol of an area shows also at a scale where the area is too small for it. It must show only where it fits."} "The check shows it. There is no picture of it yet."
 bare radar-depths "Depth numbers lie below a radar picture" \
     {"with a radar picture on, the depth numbers lie below it. They must be over it."} "The pictures on this page have no radar picture."
 bare area-pick "The data answer leaves out an area" \
@@ -427,7 +427,7 @@ other old-name "A test chart has an older name" \
 other topmark-group "The answer gives one group of a topmark" \
     {"Test setup, not the chart: the answer gives only one of the two groups of a topmark: the group of its buoy, and not the group of the topmarks."} ""
 other known-partly "A danger of known depth partly in water with no survey" \
-    {"Open decision: a danger with a known depth lies partly in water with no survey and partly in unsafe water. tile57 gives it the sign of an isolated danger, and the test does not."} ""
+    {"Open decision: a danger with a known depth lies partly in water with no survey and partly in unsafe water. tile57 gives it the isolated danger symbol, and the test does not."} ""
 
 # ---- the successes --------------------------------------------------------
 
@@ -446,13 +446,13 @@ proc good {id body} {
 }
 
 good wreck [dict create subject dangers rules {"S-52 13.2.19" "S-101 UDWHAZ05" "S-101 WRECKS05"} \
-    title "A wreck in deep water has a sign of its own" \
-    asks "A wreck that is not deeper than the safety contour and lies in safe water has the sign of an isolated danger. It stays on the display in each category." \
-    draws "The magenta sign with a cross. The wreck is 7.6 m deep, and the water around it is at least 10 m deep." \
+    title "A wreck in deep water has a symbol of its own" \
+    asks "A wreck that is not deeper than the safety contour and lies in safe water has the isolated danger symbol. It stays on the display in each category." \
+    draws "The magenta symbol with a cross. The wreck is 7.6 m deep, and the water around it is at least 10 m deep." \
     chart US5MA1DH scale 12000 place "South of Nashawena Island, Massachusetts" \
     view -70.8255,41.4370,15 flags [concat --no-other $seaman] \
     setting "Safety contour 10 m, display category Standard." rings {{-70.8245092 41.4368332 12}} \
-    now "Pale water south of an island, with the sign of an isolated danger in the middle."]
+    now "Pale water south of an island, with the isolated danger symbol in the middle."]
 
 good rocks [dict create subject dangers rules {"S-52 13.2.5" "S-101 OBSTRN07" "S-101 UnderwaterAwashRock"} \
     title "Rocks near the shore show one by one" \
@@ -466,12 +466,12 @@ good rocks [dict create subject dangers rules {"S-52 13.2.5" "S-101 OBSTRN07" "S
 good contour [dict create subject depths rules {"S-52 13.2.1" "S-52 3.2.2" "S-52 13.2.14" "S-101 DEPARE03" "S-101 SEABED01"} \
     title "The safety contour follows the depth that you select" \
     asks "A thick line is between the safe and the unsafe water, and the water changes its color there. The line follows the depth that the mariner selects, or the next deeper contour when the chart does not have that depth." \
-    draws "The thick gray line around the shoal. With 5 m, the shoal is smaller. The wreck of 5.7 m has its danger sign with 10 m, and not with 5 m." \
+    draws "The thick gray line around the shoal. With 5 m, the shoal is smaller. The wreck of 5.7 m has its isolated danger symbol with 10 m, and not with 5 m." \
     chart US5MA1EL scale 12000 place "Hedge Fence, Nantucket Sound, Massachusetts" \
     view -70.548,41.4955,14.5 flags [concat --no-other $seaman] flags2 {--no-other --safety 5 --safety-depth 5 --shallow 5 --deep 20} \
     caption "Safety contour 10 m" caption2 "Safety contour 5 m" \
     setting "Display category Standard." rings {} \
-    now "A long shoal in dark blue with a thick line around it, and a wreck sign beside it." \
+    now "A long shoal in dark blue with a thick line around it, and a wreck symbol beside it." \
     now2 "The same shoal, smaller, with the thick line closer to its shallow part."]
 
 good soundings [dict create subject depths rules {"S-52 13.2.15" "S-101 SNDFRM04"} \
@@ -521,7 +521,7 @@ good lanes [dict create subject routes rules {"S-101 TrafficSeparationSchemeLane
 
 good anchorage [dict create subject areas rules {"S-101 AnchorageArea" "S-101 PrecautionaryArea" "S-52 8.6.1"} \
     title "Anchorages have an anchor and a limit" \
-    asks "An anchorage has an anchor in its middle. With symbolized boundaries, its limit has anchors too, so that one sees on which side the area is." \
+    asks "An anchorage has an anchor in its middle. With symbolized limits, it has anchors too, so that one sees on which side the area is." \
     draws "Three round anchorages in an area where ships must take care." \
     chart US4FL2QF scale 45000 place "Off Jacksonville, Florida" \
     view -81.277,30.4438,14 flags {--no-soundings --no-names --no-other-text} \
