@@ -180,7 +180,9 @@ T
     (cd "$base" && sums > ../sums.txt && mv ../sums.txt SHA256SUMS)
     printf '%s\n' "$secret" | "$tmp/sign" "$base/SHA256SUMS" > /dev/null
     export FAKE_REL=$tmp/pub FAKE_REVIEWERS=1
-    fresh() { rm -rf "$FAKE_REL" "$FAKE_UP"; mkdir "$FAKE_UP"; cp -R "$base" "$FAKE_REL"; : > "$FAKE_LOG"; }
+    # The sh of macOS keeps the value of "NAME=value publish" after the call, as
+    # publish is a function. So each case begins with the values of a good release.
+    fresh() { FAKE_REVIEWERS=1 FAKE_TAGGED=$FAKE_COMMIT FAKE_MOVE= FAKE_SWAP= FAKE_SWAP_AFTER= FAKE_DOWN=; rm -rf "$FAKE_REL" "$FAKE_UP"; mkdir "$FAKE_UP"; cp -R "$base" "$FAKE_REL"; : > "$FAKE_LOG"; }
     publish() { : > "$tmp/pub.out"; FAKE_DRAFT=$1 PATH="$bin:$PATH" TMPDIR=$tmp tclsh "$tmp/tree/tools/release/publish.tcl" "${2:-1.0.0}" "$FAKE_COMMIT" >> "$tmp/pub.out" 2>&1; }
     # stops NAME TEXT: the publish failed with TEXT, and made nothing public.
     stops() { if grep -q -- "--draft=false" "$FAKE_LOG"; then bad "publish: $1 is public"; elif grep -q -- "$2" "$tmp/pub.out"; then ok "publish: $1 stops"; else bad "publish: $1: $(tail -3 "$tmp/pub.out")"; fi; }
