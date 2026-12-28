@@ -14,7 +14,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-/* Accessors implemented in Zig (portray.zig) over the adapted cell features. */
+/* Accessors implemented in Zig (host.zig) over the adapted cell features. */
 extern size_t tgp_count(void);
 extern int tgp_part(size_t *first, size_t *step);
 extern const char *tgp_code(size_t i, size_t *len);
@@ -34,7 +34,7 @@ extern int tgp_danger_settings(size_t i, double *contour, double *depth, int *sh
 extern size_t tgp_assoc_features(size_t i, const char *assoc, size_t assoc_len,
                                  const char *role, size_t role_len,
                                  size_t *out, size_t max);
-/* The rule trace (portray.zig). tgp_traced(i): -1 when the pass has no trace,
+/* The rule trace (host.zig). tgp_traced(i): -1 when the pass has no trace,
  * else 1 when feature i is traced and 0 when it is not. tgp_trace: the one
  * entry into the trace record, with a TG_TRACE_* kind. */
 extern int tgp_traced(size_t i);
@@ -179,7 +179,7 @@ int tg_debug_enabled(void) {
 
 /* S-101 context parameters for one tg_portray_run pass — the values the
  * driver's cp() lines hand to the rules. Field order/types mirror the Zig
- * extern struct in portray.zig (keep in sync). A NULL ctx means the DEFAULTS
+ * extern struct in context.zig (keep in sync). A NULL ctx means the DEFAULTS
  * below, which reproduce the fixed bake context byte-for-byte; a native
  * render passes the mariner's real settings. */
 typedef struct tg_portray_ctx {
@@ -1412,7 +1412,7 @@ static int tg_panic(lua_State *L) {
 
 static int tg_portray_state(lua_State *L, const char *dir, size_t dir_len, const tg_portray_ctx *ctx);
 
-/* portray.zig has the same number. */
+/* host.zig has the same number. */
 #define TG_NO_MEMORY (-101)
 
 typedef struct {
