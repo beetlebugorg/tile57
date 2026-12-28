@@ -122,9 +122,10 @@ fn signsIn(a: Allocator, c: *const Shown, view: viewsigns.View, lines: bool) ![]
             if (b[0] <= se[0] + turn and b[2] >= nw[0] + turn and b[1] <= nw[1] and b[3] >= se[1]) break true;
         } else false else true;
         if (!meets) continue;
-        if (c.ref.lazy_geometry) |g| try g.ensure(cell, i);
         defer _ = tmp.reset(.retain_capacity);
-        if (try scene.signOf(a, tmp.allocator(), cell, c.ref.geo, i, stream.?)) |s| try out.append(a, s);
+        if (c.ref.lazy_geometry) |g| {
+            if (try g.signOf(cell, i, stream.?)) |s| try out.append(a, s);
+        } else if (try scene.signOf(a, tmp.allocator(), cell, c.ref.geo, i, stream.?)) |s| try out.append(a, s);
     }
     return out.items;
 }
