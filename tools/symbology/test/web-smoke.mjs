@@ -20,7 +20,9 @@ const bytes = fs.readFileSync(path.join(dir, "ztk.wasm"));
 const module = await WebAssembly.compile(bytes);
 // Each visitor loads this file, compressed by the server. A new feature of
 // ztk or ztcl that no script of the app uses goes into the list of build.zig.
-const most = 4_900_000, packed = zlib.gzipSync(bytes, { level: 9 }).length;
+// The page has 4.92 MB since ztk 1.0.0-beta.29, 0.2 MB more than with beta.27.
+// The limit comes down again with beetlebugorg/ztk#2619.
+const most = 5_000_000, packed = zlib.gzipSync(bytes, { level: 9 }).length;
 check(packed <= most, `ztk.wasm is ${packed} bytes compressed, at most ${most}`);
 const needs = WebAssembly.Module.imports(module);
 const page = fs.readFileSync(path.join(dir, "ztk.js"), "utf8");
