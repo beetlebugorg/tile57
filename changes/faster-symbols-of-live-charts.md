@@ -1,0 +1,2 @@
+<!-- area: Speed -->
+- **A live chart keeps the places of its symbols.** tile57 needs the symbols of all charts in the view, also of the charts whose tiles it has already. When a chart had left the memory, tile57 read it again and prepared it again for this list alone. It keeps the small list now, and prepares no chart a second time for it. The lists have a place in the same memory limit as the tiles, and go before the tiles when the memory is short.
