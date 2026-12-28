@@ -24,8 +24,9 @@ export class ChartImporter {
   }
 
   /** Import dropped File objects. Returns {added, failed, warned, skipped}:
-   * `warned` names each chart that is in the library and lacks an update. */
-  async loadFiles(files, { progress, onChart } = {}) {
+   * `warned` names each chart that is in the library and lacks an update.
+   * With `keep` false the charts are here for this visit only. */
+  async loadFiles(files, { progress, onChart, keep = true } = {}) {
     if (this.loading) return { added: [], failed: ["still loading the previous drop"], warned: [], skipped: 0 };
     this.loading = true;
     const added = [], failed = [], warned = [];
@@ -105,7 +106,7 @@ export class ChartImporter {
                   if (/\.\d{3}$/.test(name)) {
                     if (pool) cellFiles.push({ name, bytes: await this.rpc("readFile", { path: p }) });
                   } else {
-                    await this.store.putAux(stem, name, await this.rpc("readFile", { path: p }));
+                    await this.store.putAux(stem, name, await this.rpc("readFile", { path: p }), keep);
                   }
                 }
                 if (!pool) return await this.rpc("bakeCell", { path: `/enc/drops/${id}/${stem}/${stem}.000` });
@@ -131,7 +132,7 @@ export class ChartImporter {
             if (!res) { failed.push(`${stem}: produced no archive`); continue; }
             // The library keeps what the chart lacks with its info.
             const lacks = lacking(res.report);
-            const entry = await this.store.register(stem, res.archive, { ...res.info, lacks });
+            const entry = await this.store.register(stem, res.archive, { ...res.info, lacks, source: res.report?.charts?.[0]?.source }, keep);
             if (entry) { added.push(entry); onChart?.(entry); }
             if (lacks) warned.push(`${stem}: ${lacks}`);
           } catch (e) {

@@ -228,10 +228,11 @@ function progress(done, total, label) {
 }
 
 // ---- importing ------------------------------------------------------------
-async function importFiles(files, view = null) {
+async function importFiles(files, { view = null, keep = true } = {}) {
   const { added, failed, warned, skipped } = await importer.loadFiles(files, {
     progress,
     onChart: () => hud(),
+    keep,
   });
   progress(0, -1);
   if (failed.length) toast(shortList(failed), true);
@@ -244,6 +245,8 @@ async function importFiles(files, view = null) {
   await rebuild();
 }
 window.tile57Drops.handler = (files) => importFiles(files);
+// The charts of the page with what their files report, for a check of the page.
+window.tile57Drops.charts = () => store.catalog;
 if (window.tile57Drops.pending.length) importFiles(window.tile57Drops.pending.splice(0));
 addEventListener("t57-dragover", () => root.classList.add("droptarget"));
 addEventListener("t57-dragleave", () => root.classList.remove("droptarget"));
@@ -265,7 +268,11 @@ fetch("./sample.zip", { method: "HEAD" }).then((r) => {
   btn.addEventListener("click", async () => {
     btn.disabled = true;
     const blob = await (await fetch("./sample.zip")).blob();
-    await importFiles([new File([blob], "sample.zip")], start);
+    // The page offers the sample of the day on each visit, so none is saved: a
+    // saved chart would stay after its producer withdrew it.
+    await importFiles([new File([blob], "sample.zip")], { view: start, keep: false });
+    const day = await fetch("./charts.json").then((r) => r.json()).then((j) => j.fetched).catch(() => null);
+    if (day) sub(`${store.catalog.length} charts, as NOAA had them on ${day}`);
   });
   root.querySelector("#welcome .card .cta").after(document.createElement("br"), btn);
 }).catch(() => {});

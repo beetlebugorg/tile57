@@ -8,6 +8,9 @@ import { ChartLibrary } from "../chart-library.mjs";
 import { lacking } from "./report.mjs";
 import { cam, cssWorld, viewW, viewH, lonLatToWorld, worldToLonLat, scaleDenom } from "./camera.mjs";
 
+// The sample charts that this page had until December 2026.
+const OLD_SAMPLE = ["US5MD1MC", "US5MD1MB", "US5MD1MD", "US5MD1LC", "US5MD13M", "US5MD12M", "US4MD1DD", "US3EC08M"];
+
 export class ChartStore {
   /** `rpc` is the primary engine worker's RPC; `margin` the scene prefetch
    * factor (selection covers the same box the scene request does). */
@@ -17,8 +20,8 @@ export class ChartStore {
     this.maxOpen = maxOpen;
     this.catalog = []; // {name, info}
     this.library = null;
-    this.sessionStore = new Map(); // archives when OPFS is unavailable
-    this.auxSession = new Map(); // aux files when OPFS is unavailable
+    this.sessionStore = new Map(); // archives of this visit: the sample, or all without OPFS
+    this.auxSession = new Map(); // aux files of this visit, in the same way
     this.openMap = new Map(); // name -> engine chart handle (the resident set)
     this.lastUsed = new Map(); // name -> viewSeq, for eviction
     this.compose = 0;
@@ -54,18 +57,29 @@ export class ChartStore {
         console.warn(`library index ${c.name}:`, e);
       }
     }
-    for (const c of saved) if (c.info) this.catalog.push(c);
+    for (const c of await this.dropOldSample(saved)) if (c.info) this.catalog.push(c);
     return this.catalog;
+  }
+
+  /** Before December 2026 the page saved its sample charts, and they never got
+   * an update. A library with just these charts is that sample: it goes, and
+   * the page offers the sample of today. Any other library stays as it is. */
+  async dropOldSample(saved) {
+    if (saved.length !== OLD_SAMPLE.length || !saved.every((c) => OLD_SAMPLE.includes(c.name))) return saved;
+    for (const c of saved) await this.library.remove(c.name);
+    await this.refreshUsage();
+    return [];
   }
 
   has(name) {
     return this.catalog.some((c) => c.name === name);
   }
 
-  /** Save + catalog a freshly baked chart. Consumes `archive`'s buffer. */
-  async register(name, archive, info) {
+  /** Catalog a freshly baked chart, and save it when `keep` is true. A chart
+   * that is not kept is here for this visit only. Consumes `archive`'s buffer. */
+  async register(name, archive, info, keep = true) {
     if (this.has(name)) return null;
-    if (this.library) {
+    if (this.library && keep) {
       await this.library.put(name, archive, info).catch((e) => console.warn(`library save ${name}:`, e));
     } else this.sessionStore.set(name, archive);
     this.storedBytes += archive.length;
@@ -81,12 +95,13 @@ export class ChartStore {
   async clear() {
     if (this.library) await this.library.clear();
     this.sessionStore.clear();
+    this.auxSession.clear();
   }
 
   /** Store an aux file (TXTDSC text, PICREP pictures) for a chart. */
-  async putAux(stem, name, bytes) {
+  async putAux(stem, name, bytes, keep = true) {
     try {
-      if (this.library) await this.library.putAux(stem, name, bytes);
+      if (this.library && keep) await this.library.putAux(stem, name, bytes);
       else this.auxSession.set(`${stem}/${name}`, bytes);
     } catch (e) {
       console.warn(`aux save ${stem}/${name}:`, e);
@@ -94,14 +109,13 @@ export class ChartStore {
   }
   /** An aux file's bytes, or null. */
   async getAux(stem, name) {
-    if (this.library) return this.library.getAux(stem, name);
-    return this.auxSession.get(`${stem}/${name}`) ?? null;
+    return this.auxSession.get(`${stem}/${name}`) ?? (await this.library?.getAux(stem, name)) ?? null;
   }
 
   async archiveBytes(name) {
-    if (this.library) return this.library.get(name);
     const b = this.sessionStore.get(name);
-    return b ? b.slice() : null; // a copy: opening transfers the buffer away
+    if (b) return b.slice(); // a copy: opening transfers the buffer away
+    return this.library ? this.library.get(name) : null;
   }
 
   // The box the scene request covers: the rotated viewport's bounding box,
