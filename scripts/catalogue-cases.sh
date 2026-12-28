@@ -55,13 +55,19 @@ exec tclsh "$0" "$@"
 #   charts.txt     NAME SCALE WEST SOUTH EAST NORTH
 #   items.txt      KIND ID CHARTS VARIANT
 #   KIND-ID.txt    NAME COUNT LON LAT
+#   coast-LEVEL.txt X0 Y0 X1 Y1 X Y X Y...
 #
 # A file of an item has one line for each chart and each square of one
 # degree: the count of the places there, and one of them. VARIANT is base,
-# or the mariner setting without which no chart draws the item. An INDEX is
+# or the mariner setting without which no chart draws the item. The coast is
+# the one of the charts of 1:150,000 or smaller, one line of it on a line of
+# the file, after the box around it. X and Y are the place on a web map in
+# millionths of the world, and a place west of 0 degrees has an X of 1000000
+# more. LEVEL is world, far, middle, or near: the detail is 280, 56, 17, or 5
+# of these units, and 280 are 0.1 degrees. It needs an ENC_DIR, because an INDEX has no coast. An INDEX is
 # a file with the output of `tile57 cases index --instances`, for a person
 # who runs that on many processors. All the charts of NOAA take about 5
-# minutes on one processor, and the folder has 13 MB.
+# minutes on one processor, and the folder has 20 MB.
 #
 # With DIR, the PortrayalCatalog folder, items.txt also has each item that
 # nothing draws, with 0 charts and the VARIANT norule. Its name is in no
@@ -772,6 +778,175 @@ proc readPlaces {ch} {
     }
 }
 
+# ---- the coast ------------------------------------------------------------
+
+# The lines of the coast, each place from one chart. The charts of 1:FROM come
+# first, then the ones of a smaller scale, and then the more detailed ones. A
+# chart loses each part of its coast in a square of 0.05 degrees that has the
+# coast of an earlier chart, or that is beside one.
+proc coastLines {coast from} {
+    set all {}
+    set taken [dict create]
+    set scales [lsort -integer -unique [lmap c $coast {lindex $c 0}]]
+    foreach scale [concat [lmap s $scales {if {$s < $from} continue; set s}] \
+        [lreverse [lmap s $scales {if {$s >= $from} continue; set s}]]] {
+        set now [dict create]
+        foreach c $coast {
+            if {[lindex $c 0] != $scale} continue
+            foreach line [lindex $c 1] {
+                set part {}
+                foreach {lon lat} $line {
+                    set at [expr {int(floor($lon * 20))}],[expr {int(floor($lat * 20))}]
+                    if {[dict exists $taken $at]} {
+                        if {[llength $part] > 2} {lappend all $part}
+                        set part {}
+                        continue
+                    }
+                    dict set now $at 1
+                    lappend part $lon $lat
+                }
+                if {[llength $part] > 2} {lappend all $part}
+            }
+        }
+        dict for {at -} $now {
+            lassign [split $at ,] i j
+            foreach di {-1 0 1} {foreach dj {-1 0 1} {dict set taken [expr {$i + $di}],[expr {$j + $dj}] 1}}
+        }
+    }
+    return $all
+}
+
+# Joins the lines that meet end to end. A chart has a new line at each
+# change of an attribute.
+proc joinLines {lines} {
+    set ends [dict create]
+    set n 0
+    foreach l $lines {
+        set line($n) $l
+        dict lappend ends [lrange $l 0 1] $n
+        dict lappend ends [lrange $l end-1 end] $n
+        incr n
+    }
+    set out {}
+    for {set i 0} {$i < $n} {incr i} {
+        if {![info exists line($i)]} continue
+        set l $line($i)
+        unset line($i)
+        foreach side {end start} {
+            while 1 {
+                set at [expr {$side eq "end" ? [lrange $l end-1 end] : [lrange $l 0 1]}]
+                set next [lsearch -inline -not -exact [lmap k [dict get $ends $at] {expr {[info exists line($k)] ? $k : ""}}] ""]
+                if {$next eq ""} break
+                set m $line($next)
+                unset line($next)
+                if {([lrange $m 0 1] eq $at) != ($side eq "end")} {
+                    set turned {}
+                    foreach {lat lon} [lreverse $m] {lappend turned $lon $lat}
+                    set m $turned
+                }
+                if {$side eq "end"} {
+                    lappend l {*}[lrange $m 2 end]
+                } else {
+                    set l [concat $m [lrange $l 2 end]]
+                }
+            }
+        }
+        lappend out $l
+    }
+    return $out
+}
+
+# The line with fewer points: none that it loses is more than TOL off. An
+# island smaller than TOL gives "".
+proc thinLine {line tol} {
+    set x {}
+    set y {}
+    set px -9999
+    set py -9999
+    foreach {a b} $line {
+        if {hypot($a - $px, $b - $py) < $tol / 4.0} continue
+        lappend x [set px $a]
+        lappend y [set py $b]
+    }
+    set last [expr {[llength $x] - 1}]
+    if {$last < 1} {return ""}
+    set keep [dict create 0 1 $last 1]
+    set todo [list 0 $last]
+    set long 0
+    while {[llength $todo]} {
+        set b [lindex $todo end]
+        set a [lindex $todo end-1]
+        set todo [lrange $todo 0 end-2]
+        set ax [lindex $x $a]
+        set ay [lindex $y $a]
+        set dx [expr {[lindex $x $b] - $ax}]
+        set dy [expr {[lindex $y $b] - $ay}]
+        set size [expr {hypot($dx, $dy)}]
+        set most $tol
+        set at -1
+        for {set i [expr {$a + 1}]} {$i < $b} {incr i} {
+            set ex [expr {[lindex $x $i] - $ax}]
+            set ey [expr {[lindex $y $i] - $ay}]
+            # The ends of an island are one place, and have no line between them.
+            set d [expr {$size < $tol ? hypot($ex, $ey) : abs($ex * $dy - $ey * $dx) / $size}]
+            if {$d > $most} {
+                set most $d
+                set at $i
+            }
+        }
+        if {$at < 0} {
+            set long [expr {max($long, $size)}]
+            continue
+        }
+        dict set keep $at 1
+        lappend todo $a $at $at $b
+    }
+    if {$long < $tol} {return ""}
+    set out {}
+    foreach i [lsort -integer [dict keys $keep]] {
+        lappend out [expr {round([lindex $x $i])}] [expr {round([lindex $y $i])}]
+    }
+    return $out
+}
+
+# A place in millionths of the world.
+proc worldPlace {lon lat} {
+    list [expr {($lon / 360.0 + 0.5 + ($lon < 0)) * 1e6}] \
+        [expr {(0.5 - log(tan(0.7853981634 + $lat * 0.0087266463)) / 6.283185307) * 1e6}]
+}
+
+# Writes the four files of the coast. PATHS are the charts, and BOX has their
+# scale.
+proc writeCoast {dir paths boxName} {
+    global tile57
+    upvar 1 $boxName box
+    set coast {}
+    foreach path $paths {
+        set name [file rootname [file tail $path]]
+        if {![info exists box($name)] || [lindex $box($name) 0] < 150000} continue
+        set lines {}
+        if {[catch {exec -ignorestderr $tile57 features $path COALNE 2>/dev/null} json]} {
+            log "no coast of $name: [lindex [split $json \n] end]"
+            continue
+        }
+        foreach {- points} [regexp -all -inline {"type":"LineString","coordinates":\[(\[[^a-z]*\])\]} $json] {
+            lappend lines [string map {\[ {} \] {} , { }} $points]
+        }
+        if {[llength $lines]} {lappend coast [list [lindex $box($name) 0] $lines]}
+    }
+    foreach {level from tol} {world 600000 280 far 600000 56 middle 150000 17 near 150000 5} {
+        set ch [open [file join $dir coast-$level.txt] w]
+        foreach line [joinLines [coastLines $coast $from]] {
+            set line [thinLine [concat {*}[lmap {lon lat} $line {worldPlace $lon $lat}]] $tol]
+            if {$line eq ""} continue
+            set xs [lsort -integer [lmap {x y} $line {set x}]]
+            set ys [lsort -integer [lmap {x y} $line {set y}]]
+            puts $ch "[lindex $xs 0] [lindex $ys 0] [lindex $xs end] [lindex $ys end] $line"
+        }
+        close $ch
+    }
+}
+
 proc places {argv} {
     global root tile57
     set out [file join $root zig-out catalogue]
@@ -795,6 +970,7 @@ proc places {argv} {
     if {![llength $dirs] && ![llength $files]} {die "use: places ?-o OUT? ?-catalog DIR? ENC_DIR|INDEX..."}
     set idle [expr {$catalog eq "" ? {} : [unruled $catalog]}]
     array set box {}
+    set paths {}
     set place [dict create]
     foreach f $files {
         set ch [open $f]
@@ -850,6 +1026,10 @@ proc places {argv} {
         if {![dict exists $items [list $kind $id]]} {puts $index "[dict get $words $kind] $id 0 norule"}
     }
     close $index
+    if {$paths ne ""} {
+        log "the coast"
+        writeCoast $dir $paths box
+    }
     log "[dict size $items] items on [array size box] charts in $dir"
 }
 

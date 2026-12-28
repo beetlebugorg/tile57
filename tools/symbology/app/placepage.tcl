@@ -33,6 +33,10 @@ namespace eval symbology::placepage {
     # The squares of the world at the zoom step, and the ones on the map.
     variable squares {}
     variable groups {}
+    # The part of the coast on the map: {LEVEL COLOUR X0 Y0 X1 Y1}, or "". The levels
+    # that are read: level -> 1, or 0 when there is no file.
+    variable shore {}
+    variable coasts {}
     # The timer of the list: it is new when the map rests.
     variable listing {}
     # Chart name -> {LON LAT}, for the lines of the list.
@@ -315,6 +319,7 @@ proc symbology::placepage::Draw {{later 0}} {
     set c [symbology::theme colors [app::theme]]
     set back [dict get $c --surface]
     Back $w $h [Mix $back [dict get $c --fg] 0.10]
+    Coast $w $h [Mix $back [dict get $c --fg] 0.55]
     $map configure -background $back
     $map delete square
     variable squares
@@ -339,6 +344,9 @@ proc symbology::placepage::Draw {{later 0}} {
         lappend drawn [list $count $x $y]
         incr i
     }
+    # The coast goes over the colour of a square, and not over its number.
+    $map raise coast
+    $map raise number
     variable listing
     after cancel $listing
     if {$later} {
@@ -355,24 +363,68 @@ proc symbology::placepage::Draw {{later 0}} {
 # all at once.
 proc symbology::placepage::Back {w h colour} {
     variable map
-    variable view
     if {![llength [$map find withtag back]]} {
         foreach b [symbology::places boxes] {
             lassign $b x0 y0 x1 y1
             $map create rectangle $x0 $y0 $x1 $y1 -outline {} -tags back
         }
-        $map create rectangle 0 0 1 1 -outline {} -fill {} -state hidden -tags {back unit}
+        $map create rectangle 0 0 1 1 -outline {} -fill {} -state hidden -tags {back backunit}
     }
-    # The rectangle "unit" is the world from 0 to 1. It says where the back is.
-    lassign [$map coords unit] ax ay bx by
+    Place back $w $h
+    $map itemconfigure back -fill $colour
+    $map lower back
+}
+
+# Moves the items with the tag TAG to the view. One of them has the tag
+# TAGunit: it is the world, and says where they are.
+proc symbology::placepage::Place {tag w h} {
+    variable map
+    variable view
+    lassign [$map coords ${tag}unit] ax ay bx by
     lassign [symbology::places px 0 0 $view $w $h] x0 y0
     lassign [symbology::places px 1 1 $view $w $h] x1 y1
     set k [expr {($x1 - $x0) / ($bx - $ax)}]
-    $map scale back 0 0 $k $k
-    lassign [$map coords unit] ax ay
-    $map move back [expr {$x0 - $ax}] [expr {$y0 - $ay}]
-    $map itemconfigure back -fill $colour
-    $map lower back
+    $map scale $tag 0 0 $k $k
+    lassign [$map coords ${tag}unit] ax ay
+    $map move $tag [expr {$x0 - $ax}] [expr {$y0 - $ay}]
+}
+
+# The coast is a set of lines that stays, for the map and as much again on
+# each side. A view outside of it, or much smaller, or of another level, gets
+# new lines.
+proc symbology::placepage::Coast {w h colour} {
+    variable map
+    variable view
+    variable shore
+    set level [symbology::places level [lindex $view 2]]
+    if {![Shore $level]} {set level world}
+    lassign [symbology::places at 0 0 $view $w $h] x0 y0
+    lassign [symbology::places at $w $h $view $w $h] x1 y1
+    lassign $shore have in X0 Y0 X1 Y1
+    if {$have ne $level || $in ne $colour || $x0 < $X0 || $y0 < $Y0 || $x1 > $X1 || $y1 > $Y1
+            || $X1 - $X0 > 8 * ($x1 - $x0)} {
+        $map delete coast
+        set box [list [expr {2 * $x0 - $x1}] [expr {2 * $y0 - $y1}] [expr {2 * $x1 - $x0}] [expr {2 * $y1 - $y0}]]
+        set shore [list $level $colour {*}$box]
+        foreach line [symbology::places shore $level $box] {$map create line $line -fill $colour -tags coast}
+        $map create rectangle 0 0 1000000 1000000 -outline {} -fill {} -state hidden -tags {coast coastunit}
+    }
+    Place coast $w $h
+}
+
+# Reads a level of the coast at its first use. 0: it is not there, and the
+# map has the coast of the world, or none.
+proc symbology::placepage::Shore {level} {
+    variable coasts
+    if {![dict exists $coasts $level]} {
+        if {[catch {app::read places/coast-$level.txt} text options]} {
+            # A file of the page can come later.
+            if {[lrange [dict get $options -errorcode] 0 1] ne "TILE57 PENDING"} {dict set coasts $level 0}
+            return 0
+        }
+        dict set coasts $level [expr {[symbology::places coast $level $text] > 0}]
+    }
+    return [dict get $coasts $level]
 }
 
 # The charts on the map.

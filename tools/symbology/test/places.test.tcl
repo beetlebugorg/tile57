@@ -324,6 +324,46 @@ test places-4.4 {the Real charts page of an item with no case names the Where pa
     set symbology::casepage::index {}
 } -result {4 other NOAA charts have it. The page Where shows them.}
 
+# The coast.
+
+test places-5.1 {with no file of the coast the map has none} -body {
+    placetest::show symbols BOYCAN11
+    $paths::wheremap find withtag coast&&!coastunit
+} -result {}
+
+test places-5.2 {the coast is at its place, below the numbers, and stays there on a move} -setup {
+    # A line at 0.0010 of the world east and south of Charleston.
+    lassign [symbology::places::World -79.95 32.75] x y
+    lassign [lmap v [list $x $y] {expr {round($v * 1e6)}}] x y
+    set line "$x $y [expr {$x + 1000}] [expr {$y + 1000}]"
+    foreach level {world far middle near} {dict set placetest::files places/coast-$level.txt "$line $line\n"}
+    set symbology::placepage::coasts {}
+    set symbology::placepage::shore {}
+} -body {
+    placetest::show symbols BOYCAN11
+    set m $paths::wheremap
+    set far 0
+    foreach {dx dy step} {0 0 0 40 20 0 0 0 2 -700 0 0 0 0 5 700 0 0 3 3 0} {
+        symbology::placepage::Go [symbology::places move $symbology::placepage::view $dx $dy]
+        symbology::placepage::zoom $step
+        set view $symbology::placepage::view
+        set items [$m find withtag coast&&!coastunit]
+        if {![llength $items]} continue
+        lassign [symbology::places px [expr {$x / 1e6}] [expr {$y / 1e6}] $view [winfo width $m] [winfo height $m]] px py
+        lassign [$m coords [lindex $items 0]] ax ay
+        set far [expr {max($far, hypot($ax - $px, $ay - $py))}]
+    }
+    symbology::placepage::whole
+    set all [$m find all]
+    set coast [lsearch -exact $all [$m find withtag coast&&!coastunit]]
+    list [expr {$far < 0.5 ? "in place" : "$far px off"}] \
+        [llength [lmap n [$m find withtag number] {if {[lsearch -exact $all $n] > $coast} continue; set n}]]
+} -cleanup {
+    foreach level {world far middle near} {dict unset placetest::files places/coast-$level.txt}
+    set symbology::placepage::coasts {}
+    set symbology::placepage::shore {}
+} -result {{in place} 0}
+
 placetest::real
 .body.detail.pages select [paths::page drawing]
 harness::restore
