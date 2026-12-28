@@ -221,13 +221,16 @@ pub const RasterCanvas = struct {
     // (deterministic formula) so joins stay round at chart line widths.
     fn addDisc(self: *RasterCanvas, c: cv.Point, r: f32) !void {
         const n: usize = @intFromFloat(@max(8, @min(64, @ceil(r * 4))));
-        var prev = cv.Point{ .x = c.x + r, .y = c.y };
-        for (1..n + 1) |i| {
+        const first = cv.Point{ .x = c.x + r, .y = c.y };
+        var prev = first;
+        for (1..n) |i| {
             const t = -2.0 * std.math.pi * @as(f32, @floatFromInt(i)) / @as(f32, @floatFromInt(n));
             const pt = cv.Point{ .x = c.x + r * @cos(t), .y = c.y + r * @sin(t) };
             try self.addEdge(prev, pt);
             prev = pt;
         }
+        // Rounding sin(-2*pi) can leave a gap through a subsample row.
+        try self.addEdge(prev, first);
     }
 
     // Cut a polyline into on-runs of the [on, off] dash pattern (anchored at
@@ -600,4 +603,14 @@ test "fill: a row with no coverage left over from the row of another shape" {
     try std.testing.expectEqual([4]u8{ 255, 0, 0, 255 }, pxAt(&rc, 3, 3));
     try std.testing.expectEqual([4]u8{ 0, 0, 0, 255 }, pxAt(&rc, 12, 3));
     try std.testing.expectEqual([4]u8{ 0, 255, 0, 255 }, pxAt(&rc, 31, 3));
+}
+
+test "the round caps close on a subsample row" {
+    const a = std.testing.allocator;
+    var rc = try RasterCanvas.init(a, 32, 6);
+    defer rc.deinit();
+    const line = [_]cv.Point{ .{ .x = 5, .y = 2.8750002 }, .{ .x = 25, .y = 2.8750002 } };
+    rc.clear(.{ .r = 0, .g = 0, .b = 0 });
+    try rc.asCanvas().strokePath(&.{&line}, 2, null, .{ .r = 255, .g = 255, .b = 255 });
+    try std.testing.expectEqual([4]u8{ 255, 255, 255, 255 }, pxAt(&rc, 10, 2));
 }
