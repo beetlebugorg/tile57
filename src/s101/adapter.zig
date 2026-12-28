@@ -135,7 +135,19 @@ const complex_from_simple = [_]ComplexFromSimple{
 pub const Adapted = struct {
     /// For a rule that reads individual edge qualities. Uniform sections
     /// need no extra allocation. Preserve source order and orientation.
-    pub const BoundaryEdge = struct { rcid: u32, reverse: bool, approximate: bool };
+    pub const BoundaryEdge = struct { rcid: u32, reverse: bool, approximate: bool, beside: Beside = .{} };
+
+    /// What the other features on an edge say to a depth area there. Only a
+    /// pass with shared edges fills it.
+    pub const Beside = struct {
+        /// The depth of a depth contour, in metres.
+        contour: ?f64 = null,
+        /// The least depth of another depth area or dredged area.
+        depth: ?f64 = null,
+        /// Land or water without a survey, and no inland water.
+        shore: bool = false,
+    };
+
     pub fn attachEdges(self: *Adapted, arena: std.mem.Allocator, cell: *const s57.Cell) !void {
         const refs = cell.features[self.feature_index].refs;
         const buf = try arena.alloc(BoundaryEdge, refs.len);
@@ -150,6 +162,9 @@ pub const Adapted = struct {
         self.boundary = buf[0..n];
     }
     boundary: []const BoundaryEdge = &.{},
+    /// The object is the equipment of a structure, or it has equipment. Only a
+    /// pass fills it, for a distance mark, which has no symbol of its own there.
+    on_structure: bool = false,
 
     // Index into cell.features (for geometry). A bridge can have two entries, its
     // Bridge and its span: portray/pass.zig joins their instruction streams.

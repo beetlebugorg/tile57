@@ -162,15 +162,16 @@ fn addCatalogueJson(b: *std.Build, mod: *std.Build.Module) void {
 const LuaTarget = struct { posix: bool = false, ios: bool = false, wasm: bool = false };
 const rule_mode = @import("src/portray/mode.zig");
 
-fn addRules(b: *std.Build, mod: *std.Build.Module, engine: rule_mode.Engine, lt: LuaTarget) void {
+fn addRules(b: *std.Build, mod: *std.Build.Module, engine: rule_mode.Engine, lua: bool, lt: LuaTarget) void {
     const options = b.addOptions();
     options.addOption(rule_mode.Engine, "engine", engine);
+    options.addOption(bool, "lua", lua);
     mod.addOptions("rule_options", options);
     addSysrootIncludes(b, mod);
     mod.addCSourceFile(.{ .file = b.path("src/portray/rule_paths.c") });
     // libtess2 and nanosvg leave with longjmp too, so the browser needs this with each engine.
     if (lt.wasm) mod.addCSourceFile(.{ .file = b.path("src/portray/wasm_sjlj_rt.c"), .flags = &wasm_sjlj_flags });
-    if (engine == .zig) return;
+    if (!lua) return;
     mod.addIncludePath(b.path("vendor/lua/src"));
     var shim_flags = std.ArrayList([]const u8).empty;
     shim_flags.append(b.allocator, "-fno-sanitize=undefined") catch @panic("OOM");
@@ -405,9 +406,10 @@ pub fn build(b: *std.Build) void {
     checkZig(b);
     const requested_version = b.option([]const u8, "version", "Version the library reports (default: build.zig.zon)");
     const distribution = requested_version != null or b.graph.release_mode != .off;
-    const choice = b.option(rule_mode.Engine, "rule-engine", "Rules for all outputs: zig (default), lua, compare");
+    const choice = b.option(rule_mode.Engine, "rule-engine", "Rules for all outputs: lua (default), zig, compare");
     const rule_engine = rule_mode.select(distribution, choice) catch
-        @panic("distribution builds use Zig rules only. Omit --release and -Dversion for a reference build");
+        @panic("a distribution build uses one engine. Omit --release and -Dversion to compare both");
+    const lua_rules = b.option(bool, "lua-rules", "With the Zig rules: keep the Lua rules too, for the rule trace and a folder of own rules (default: not in a distribution or for the browser)");
 
     // The S-101 PortrayalCatalog source (submodule, or the lazy dependency for
     // a fetched package). On the first pass of a fetch this is null — return so
@@ -601,10 +603,11 @@ pub fn build(b: *std.Build) void {
         },
     });
     portray_mod.addImport("clearance", clearance);
-    addRules(b, portray_mod, rule_engine, .{ .posix = lua_posix, .ios = target.result.os.tag == .ios, .wasm = for_wasm });
+    const with_lua = rule_engine != .zig or (lua_rules orelse (!distribution and !for_wasm));
+    addRules(b, portray_mod, rule_engine, with_lua, .{ .posix = lua_posix, .ios = target.result.os.tag == .ios, .wasm = for_wasm });
     // Only the CLI's optional cases command iterates the empty registry.
     // A Zig-only binary must not carry the reference sources.
-    const rules_registry = if (rule_engine == .zig)
+    const rules_registry = if (!with_lua)
         b.createModule(.{ .root_source_file = b.addWriteFiles().add("no_rules.zig", "pub const entries = [_]struct { name: []const u8, bytes: []const u8 }{};\n") })
     else
         embedDir(catalog.b, "rules_registry", catalog.b.pathJoin(&.{ catalog.root, "Rules" }), ".lua");
@@ -1028,7 +1031,7 @@ pub fn build(b: *std.Build) void {
         },
     });
     portray_wasm.addImport("clearance", clearance);
-    addRules(b, portray_wasm, rule_engine, .{ .wasm = true });
+    addRules(b, portray_wasm, rule_engine, rule_engine != .zig or (lua_rules orelse false), .{ .wasm = true });
     portray_wasm.addImport("rules_registry", rules_registry);
 
     const raster_wasm = b.createModule(.{
@@ -1622,6 +1625,14 @@ pub fn build(b: *std.Build) void {
         .{ .name = "portray", .module = portray_mod },
         .{ .name = "s57", .module = s57_mod },
     });
+    // The native rules against the reference rules, for made-up features.
+    const rule_pairs = addPkgTest(b, test_step, "src/portray/rule_reference_test.zig", target, optimize, &.{
+        .{ .name = "portray", .module = portray_mod },
+        .{ .name = "s101", .module = s101_mod },
+        .{ .name = "s57", .module = s57_mod },
+    });
+    rule_pairs.addAnonymousImport("sample_chart", .{ .root_source_file = b.path("bindings/go/testdata/US5MD1MC.000") });
+    b.step("test-rules", "Compare both rule engines on made-up features").dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = rule_pairs })).step);
     // The display items of an instruction stream.
     _ = addPkgTest(b, test_step, "src/portray/portray_items_test.zig", target, optimize, &.{
         .{ .name = "portray", .module = portray_mod },

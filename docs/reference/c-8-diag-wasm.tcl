@@ -92,6 +92,19 @@ command tile57_wasm_free {
     }
 }
 
+command tile57_wasm_rule_engine {
+    group {c:Diagnostics and WebAssembly}
+    synopsis {const char *tile57_wasm_rule_engine(void);}
+    summary {Gives the name of the engine that runs the portrayal rules.}
+    description {
+        Only the WebAssembly module has this export. The name is `lua`, `zig` or `compare`, as the build option `-Drule-engine` says. The text belongs to the module. Do not release it.
+    }
+    see {tile57_wasm_query}
+    zig {
+        none {This function is for a WebAssembly host only. The public Zig module has no form of it.}
+    }
+}
+
 command tile57_wasm_query {
     group {c:Diagnostics and WebAssembly}
     synopsis {int32_t tile57_wasm_query(tile57_compose *compose, tile57_chart *chart, double lon, double lat, double zoom, const tile57_mariner *m, uint8_t **out, size_t *out_len);}

@@ -1,31 +1,45 @@
 //! Isolated and ordinary underwater rocks. The safety contour determines
 //! the alert. The safety depth determines the appearance of a sounding.
+//!
+//! Copyright (c) 2026 Jeremy Collins
+//! SPDX-License-Identifier: MIT
+//! Follows the drawing rules of the IHO S-101 Portrayal Catalogue, (c) IHO.
+//! See THIRD_PARTY_LICENSES.md.
+
 const std = @import("std");
 const common = @import("common.zig");
 const sounding = @import("sounding.zig");
 
 pub const Danger = struct {
     level: u16,
-    depth: f64,
+    /// None if the standard gives no estimate. No alert follows.
+    depth: ?f64,
     sounding: ?f64,
     surrounding: ?f64,
 
-    /// The adapter supplies a clearance for older cells. Native data can
-    /// lack both depths. Share the adapter's estimate in that case, but
-    /// leave the sounding absent so no invented number goes on the chart.
+    /// The depth over a danger that the chart gives no depth for. It
+    /// decides the alert only, and no number goes on the chart.
+    fn assumed(code: []const u8, attrs: anytype, level: ?u16, water: ?f64) common.Error!?f64 {
+        const wreck = common.eq(code, "Wreck");
+        switch (level orelse if (wreck) return null else 4) {
+            3, 4, 5 => {},
+            else => return null,
+        }
+        const exposition = try common.code(attrs, "expositionOfSounding") orelse 0;
+        if (water != null and level == 3 and (exposition == 1 or exposition == 3)) return water;
+        if (wreck and (try common.code(attrs, "categoryOfWreck") orelse 0) == 1) return @max(20.1, (water orelse 0) - 66);
+        if (level == 3) return if (wreck) 0 else 0.01;
+        if (!wreck and (try common.code(attrs, "categoryOfObstruction") orelse 0) == 6) return 0.01;
+        return if (level == 5) 0 else -15;
+    }
+
     pub fn read(code: []const u8, attrs: anytype) common.Error!Danger {
         const measured = try common.number(attrs, "valueOfSounding");
-        const level = try common.code(attrs, "waterLevelEffect") orelse 0;
-        const category = if (common.eq(code, "Wreck")) "categoryOfWreck" else "categoryOfObstruction";
+        const level = try common.code(attrs, "waterLevelEffect");
         const water = common.number(attrs, "surroundingDepth") catch null;
-        const depth = measured orelse try common.number(attrs, "defaultClearanceDepth") orelse
-            @import("clearance").carefulDepth(code, .{
-                .water_level = level,
-                .category = if (try common.code(attrs, category)) |n| n else null,
-                .exposition = try common.code(attrs, "expositionOfSounding") orelse 0,
-            }, water);
+        const depth = measured orelse try common.number(attrs, "defaultClearanceDepth") orelse try assumed(code, attrs, level, water);
         return .{
-            .level = level,
+            .level = level orelse 0,
             .depth = depth,
             .sounding = measured,
             .surrounding = water,
@@ -36,15 +50,19 @@ pub const Danger = struct {
         return d.level == 1 or d.level == 2;
     }
 
+    fn shallow(d: Danger, ctx: common.Settings) bool {
+        return d.depth != null and d.depth.? <= ctx.contours.safety;
+    }
+
     fn isolatedGroup(d: Danger, ctx: common.Settings) ?[]const u8 {
-        if (d.depth > ctx.contours.safety) return null;
+        if (!d.shallow(ctx)) return null;
         if (d.surrounding == null or d.surrounding.? >= ctx.contours.safety) return "14010";
         if (ctx.shallow_water_dangers and d.surrounding.? >= 0) return "24020";
         return null;
     }
 
     pub fn beginAlert(d: Danger, out: *common.Stream, ctx: common.Settings) common.Error!?[]const u8 {
-        if (d.depth <= ctx.contours.safety) try out.add("AlertReference:NavHazard");
+        if (d.shallow(ctx)) try out.add("AlertReference:NavHazard");
         const group = d.isolatedGroup(ctx) orelse return null;
         if (d.exposed()) {
             const dry = if (common.eq(group, "14010")) @as([]const u8, "14050") else "24050";
@@ -65,11 +83,10 @@ pub const Danger = struct {
 
 pub fn draw(out: *common.Stream, root: anytype, ctx: common.Settings) common.Error!void {
     const attrs = root.simple;
-    try common.checkFor("UnderwaterAwashRock", attrs, &.{ "waterLevelEffect", "valueOfSounding", "defaultClearanceDepth", "surroundingDepth", "expositionOfSounding", "qualityOfHorizontalMeasurement", "qualityOfVerticalMeasurement", "techniqueOfVerticalMeasurement" });
-    const notes = try common.Annotations.read(root.children, ctx.preferred_language, &.{});
+    try common.checkFor("UnderwaterAwashRock", attrs, &.{ "waterLevelEffect", "valueOfSounding", "defaultClearanceDepth", "surroundingDepth", "expositionOfSounding", "qualityOfHorizontalMeasurement", "qualityOfVerticalMeasurement", "techniqueOfVerticalMeasurement", "status" });
+    const notes = try common.Annotations.read("UnderwaterAwashRock", root, ctx.preferred_language, &.{});
     if (!std.math.isFinite(ctx.safety_depth) or !std.math.isFinite(ctx.contours.safety)) return error.Unsupported;
     const rock = try Danger.read("UnderwaterAwashRock", attrs);
-    if (rock.level > 7) return error.Unsupported;
     const quality = try sounding.Quality.fromAttributes(attrs);
     try out.scale(attrs, ctx);
     try out.start("34050", 12, ctx.plane());

@@ -1,7 +1,10 @@
 //! Depth contours. The prefix of a SAFCON digit selects its offset
 //! from the centre of the label, independently of the depth units.
+//!
 //! Copyright (c) 2026 Jeremy Collins
-//! SPDX-License-Identifier: BSD-2-Clause
+//! SPDX-License-Identifier: MIT
+//! Follows the drawing rules of the IHO S-101 Portrayal Catalogue, (c) IHO.
+//! See THIRD_PARTY_LICENSES.md.
 
 const std = @import("std");
 const c = @import("common.zig");
@@ -11,7 +14,8 @@ fn digit(out: *c.Stream, at: u8, n: u32) c.Error!void {
     try out.append(&.{ at, '0' + @as(u8, @intCast(n % 10)) });
 }
 
-fn label(out: *c.Stream, value: f64) c.Error!void {
+/// The value of a contour line, as symbols of digits.
+pub fn label(out: *c.Stream, value: f64) c.Error!void {
     if (value < 0 or value >= 100000) return;
     const metres: u32 = @intFromFloat(value);
     const places: []const u8 = switch (metres) {
@@ -40,14 +44,27 @@ pub fn draw(out: *c.Stream, id: usize, row: anytype, ctx: c.Settings) c.Error!vo
     if (!c.eq(row.primitive, "Curve")) return error.Unsupported;
     const a = row.root.simple;
     try c.checkFor("DepthContour", a, &.{ "valueOfDepthContour", "qualityOfHorizontalMeasurement" });
-    const notes = try c.Annotations.read(row.root.children, ctx.preferred_language, &.{});
+    const notes = try c.Annotations.read(row.code, row.root, ctx.preferred_language, &.{});
     const q = try c.code(a, "qualityOfHorizontalMeasurement") orelse 0;
     if (q > 11) return error.Unsupported;
     const value = try c.number(a, "valueOfDepthContour") orelse 0;
     try out.scale(a, ctx);
     try out.start("33020", 15, ctx.plane());
-    try out.add(if (q >= 2 and q <= 9) "Dash:0,3.6;LineStyle:_simple_,5.4,0.32,DEPCN" else "LineStyle:_simple_,,0.32,DEPCN");
-    try out.print("SpatialReference:{d}#C;LineInstruction:_simple_;ClearGeometry;ViewingGroup:33020,90031;LinePlacement:Relative,0.5,,true", .{id});
+    const dashed = "Dash:0,3.6;LineStyle:_simple_,5.4,0.32,DEPCN";
+    const solid = "LineStyle:_simple_,,0.32,DEPCN";
+    if (ctx.mixed_accuracy) {
+        // The doubtful edges are one dashed line, and then the others one line.
+        for ([_]bool{ true, false }) |doubtful| {
+            try out.add(if (doubtful) dashed else solid);
+            if (!@hasField(@TypeOf(row), "boundary")) return error.Unsupported;
+            for (row.boundary) |edge| if (edge.approximate == doubtful) try out.print("SpatialReference:{d}#E{s}", .{ edge.rcid, if (edge.reverse) @as([]const u8, ",false") else "" });
+            try out.add("LineInstruction:_simple_;ClearGeometry");
+        }
+    } else {
+        try out.add(if (q >= 2 and q <= 9) dashed else solid);
+        try out.print("SpatialReference:{d}#C;LineInstruction:_simple_;ClearGeometry", .{id});
+    }
+    try out.add("ViewingGroup:33020,90031;LinePlacement:Relative,0.5,,true");
     try label(out, value);
     try out.information("33020", ctx, notes);
 }

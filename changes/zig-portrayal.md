@@ -1,2 +1,2 @@
 <!-- area: Rules -->
-- **The CLI, libraries and browser engine use Zig rules by default.** A chart stops if a rule cannot draw a feature. Development builds can select Lua as a reference or compare the instructions from both engines.
+- **The portrayal rules of S-101 are in Zig too.** `zig build -Drule-engine=zig` draws each chart with them, and Lua stays the default. The two engines give the same instructions for every object of 317 charts of NOAA. `-Drule-engine=compare` runs both engines, and stops at the first difference. Without Lua in the build, a trace and a folder of your own rules end with a clear error, and `-Dlua-rules` keeps Lua for them.

@@ -1,7 +1,10 @@
 //! Variation labels keep the chart precision at a point. Lines show
 //! hundredths of a degree and local anomalies show whole degrees.
+//!
 //! Copyright (c) 2026 Jeremy Collins
 //! SPDX-License-Identifier: MIT
+//! Follows the drawing rules of the IHO S-101 Portrayal Catalogue, (c) IHO.
+//! See THIRD_PARTY_LICENSES.md.
 
 const std = @import("std");
 const c = @import("common.zig");
@@ -26,6 +29,10 @@ fn variation(out: *c.Stream, shape: Shape, a: anytype) c.Error!void {
     try out.add(label_end);
 }
 
+fn known(node: anytype) bool {
+    return if (c.value(node.simple, "magneticAnomalyValue")) |v| v.len != 0 else false;
+}
+
 fn anomaly(out: *c.Stream, shape: Shape, root: anytype, plain: bool) c.Error!void {
     try c.checkFor("LocalMagneticAnomaly", root.simple, &.{});
     if (shape == .Surface) {
@@ -39,17 +46,33 @@ fn anomaly(out: *c.Stream, shape: Shape, root: anytype, plain: bool) c.Error!voi
     var found = false;
     for (root.children) |child| {
         if (!c.eq(child.code, "valueOfLocalMagneticAnomaly")) continue;
-        if (found or child.nodes.len == 0 or child.nodes.len > 2) return error.Unsupported;
+        if (found) return error.Unsupported;
         found = true;
+        // One value, or the two ends of a range. A value can be unknown.
+        const nodes = child.nodes;
+        if (nodes.len == 0 or nodes.len > 2) continue;
+        var directed = true;
+        var complete = true;
+        for (nodes) |node| {
+            try c.check(node.simple, &.{ "magneticAnomalyValue", "referenceDirection" });
+            if (!known(node)) complete = false;
+            if (try c.code(node.simple, "referenceDirection") == null) directed = false;
+        }
+        if (!complete) continue;
+        const only = if (directed and nodes.len == 1) try c.code(nodes[0].simple, "referenceDirection") else null;
+        if (only) |way| if (way != 5 and way != 13) continue;
         try out.add(label_start);
         try out.add("TextInstruction:(");
-        for (child.nodes, 0..) |node, i| {
-            try c.check(node.simple, &.{"magneticAnomalyValue"});
-            const raw = c.value(node.simple, "magneticAnomalyValue") orelse return error.Unsupported;
+        for (nodes, 0..) |node, i| {
             if (i != 0) try out.append("/");
             var buf: [32]u8 = undefined;
-            try out.append(try decimal.fixed(&buf, raw, 0, 0));
+            try out.append(try decimal.fixed(&buf, c.value(node.simple, "magneticAnomalyValue").?, 0, 0));
             try out.append("°");
+            if (directed) try out.append(switch (try c.code(node.simple, "referenceDirection") orelse 0) {
+                5 => "E",
+                13 => "W",
+                else => "",
+            });
         }
         try out.append(")");
         try out.add(label_end);
@@ -59,7 +82,12 @@ fn anomaly(out: *c.Stream, shape: Shape, root: anytype, plain: bool) c.Error!voi
 pub fn draw(out: *c.Stream, row: anytype, s: c.Settings) c.Error!void {
     const shape = std.meta.stringToEnum(Shape, row.primitive) orelse return error.Unsupported;
     const local = c.eq(row.code, "LocalMagneticAnomaly");
-    const notes = try c.Annotations.read(row.root.children, s.preferred_language, if (local) &.{"valueOfLocalMagneticAnomaly"} else &.{});
+    const notes = try c.Annotations.read(row.code, row.root, s.preferred_language, if (local) &.{"valueOfLocalMagneticAnomaly"} else &.{});
+    // A range without both values fails the rule of the catalogue.
+    if (local) for (row.root.children) |child| {
+        if (!c.eq(child.code, "valueOfLocalMagneticAnomaly") or child.nodes.len != 2) continue;
+        if (!known(child.nodes[0]) or !known(child.nodes[1])) return c.unknown(out, row, s);
+    };
     try out.scale(row.root.simple, s);
     try out.start("31080", 12, if (shape == .Surface or (local and shape == .Curve)) "UnderRadar" else s.plane());
     if (local) {

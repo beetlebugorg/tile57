@@ -1,7 +1,10 @@
 //! Coincident point labels are ordered by their position in a portrayal pass.
 //! A mixed pass must keep a dependent light and its neighbours on one engine.
+//!
 //! Copyright (c) 2026 Jeremy Collins
-//! SPDX-License-Identifier: BSD-2-Clause
+//! SPDX-License-Identifier: MIT
+//! Follows the drawing rules of the IHO S-101 Portrayal Catalogue, (c) IHO.
+//! See THIRD_PARTY_LICENSES.md.
 
 const std = @import("std");
 const c = @import("common.zig");
@@ -23,7 +26,7 @@ pub fn readsNames(code: []const u8) bool {
     return flare(code) or c.eq(code, "LightSectored");
 }
 fn flare(code: []const u8) bool {
-    return c.eq(code, "LightAllAround") or c.eq(code, "LightAirObstruction");
+    return c.oneOf(code, &.{ "LightAllAround", "LightAirObstruction", "LightFogDetector" });
 }
 
 const Neighbours = struct {

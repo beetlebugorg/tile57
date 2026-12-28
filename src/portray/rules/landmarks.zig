@@ -1,7 +1,10 @@
 //! Landmarks, silos and tanks. A structure in the water keeps its own
 //! symbol and can have a navigation alert in either symbol set.
+//!
 //! Copyright (c) 2026 Jeremy Collins
 //! SPDX-License-Identifier: MIT
+//! Follows the drawing rules of the IHO S-101 Portrayal Catalogue, (c) IHO.
+//! See THIRD_PARTY_LICENSES.md.
 
 const std = @import("std");
 const c = @import("common.zig");
@@ -62,20 +65,32 @@ fn tank(category: u16, prominent: bool) Mark {
 pub fn draw(out: *c.Stream, row: anytype, s: c.Settings) c.Error!void {
     const silo = c.eq(row.code, "SiloTank");
     const surface = c.eq(row.primitive, "Surface");
-    if (!(silo and surface) and !c.eq(row.primitive, "Point")) return error.Unsupported;
+    const point = c.eq(row.primitive, "Point");
+    if (silo and !surface and !point) return error.Unsupported;
     const a = row.root.simple;
     try c.checkFor(row.code, a, if (silo) &.{ "visualProminence", "inTheWater", "categoryOfSiloTank" } else &.{ "visualProminence", "inTheWater", "categoryOfLandmark", "function" });
-    const notes = try c.Annotations.read(row.root.children, s.preferred_language, &.{});
+    const notes = try c.Annotations.read(row.code, row.root, s.preferred_language, &.{});
     const wet = try c.flag(a, "inTheWater");
     const prominent = (try c.code(a, "visualProminence") orelse 0) == 1;
     const group: Str = if (wet) "12200" else if (prominent) "22220" else "32220";
-    const priority: u8 = if (!silo and prominent) 18 else 12;
+    const priority: u8 = if (!silo and prominent and point) 18 else 12;
     try out.scale(a, s);
     if (wet) try out.add("AlertReference:NavHazard");
     if (!silo) try out.add("Hover:true");
     try out.start(group, priority, if (surface) "UnderRadar" else s.plane());
     var tower_name = false;
-    if (surface) {
+    if (!silo and !point) {
+        if (surface) try out.add("ColorFill:CHBRN");
+        // The name of a control tower stands in the middle of its area.
+        if (surface and (try c.codes(18, a, "categoryOfLandmark")).isSet(17) and (try c.codes(34, a, "function")).isSet(33)) {
+            if (notes.name) |name| {
+                try out.add("LocalOffset:0,0;TextAlignHorizontal:Center;TextAlignVertical:Center;FontColor:CHBLK");
+                try out.named("26", group, priority, "", name);
+                tower_name = true;
+            }
+        }
+        try out.print("LineStyle:_simple_,,0.32,{s};LineInstruction:_simple_", .{if (prominent) "CHBLK" else "LANDF"});
+    } else if (surface) {
         try out.print("ColorFill:CHBRN;LineStyle:_simple_,,0.32,{s};LineInstruction:_simple_", .{if (prominent) "CHBLK" else "LANDF"});
     } else {
         const m = if (silo) tank(try c.code(a, "categoryOfSiloTank") orelse 0, prominent) else try landmark(a, prominent);
@@ -83,12 +98,10 @@ pub fn draw(out: *c.Stream, row: anytype, s: c.Settings) c.Error!void {
         tower_name = m.tower_name;
     }
     if (notes.name) |name| {
-        if (tower_name) {
+        if (tower_name and point) {
             try out.add("LocalOffset:3.51,3.51;TextAlignVertical:Center;FontColor:CHBLK");
-            try out.print("ViewingGroup:26,{s};DrawingPriority:24", .{group});
-            try out.textInstruction(name);
-            try out.print("ViewingGroup:{s};DrawingPriority:{d}", .{ group, priority });
-        } else try out.pointName(name, group);
+            try out.named("26", group, priority, "", name);
+        } else if (!tower_name) try out.pointName(name, group);
     }
     try out.information(group, s, notes);
 }
@@ -97,15 +110,14 @@ pub fn bridge(out: *c.Stream, row: anytype, s: c.Settings) c.Error!void {
     if (!c.oneOf(row.primitive, &.{ "Curve", "Surface" })) return error.Unsupported;
     const a = row.root.simple;
     try c.checkFor("Bridge", a, &.{"openingBridge"});
-    const notes = try c.Annotations.read(row.root.children, s.preferred_language, &.{});
+    const notes = try c.Annotations.read(row.code, row.root, s.preferred_language, &.{});
     try out.scale(a, s);
     try out.start("12210", 24, s.plane());
     try out.add("LineStyle:_simple_,,1.6,CHGRD;LineInstruction:_simple_");
     if (try c.flag(a, "openingBridge")) try out.add("PointInstruction:BRIDGE01");
     if (notes.name) |name| {
-        try out.add("LocalOffset:3.51,3.51;FontColor:CHBLK;ViewingGroup:26,12210;DrawingPriority:24");
-        try out.textInstruction(name);
-        try out.add("ViewingGroup:12210;DrawingPriority:24");
+        try out.add("LocalOffset:3.51,3.51;FontColor:CHBLK");
+        try out.named("26", "12210", 24, "", name);
     }
     try out.information("12210", s, notes);
 }

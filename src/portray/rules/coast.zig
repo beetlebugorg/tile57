@@ -1,23 +1,34 @@
 //! Natural shorelines, built shorelines and marks for turbulent water.
 //! One edge reference is only valid for a boundary of uniform quality.
 //! Each mixed boundary uses its original directed edge references.
+//!
 //! Copyright (c) 2026 Jeremy Collins
-//! SPDX-License-Identifier: BSD-2-Clause
+//! SPDX-License-Identifier: MIT
+//! Follows the drawing rules of the IHO S-101 Portrayal Catalogue, (c) IHO.
+//! See THIRD_PARTY_LICENSES.md.
 
 const std = @import("std");
 const c = @import("common.zig");
 pub const Kind = enum { Coastline, ShorelineConstruction, WaterTurbulence };
+const span = @import("span.zig");
 const Shape = enum { Point, Curve, Surface };
 const dashed = "Dash:0,3.6;LineStyle:_simple_,5.4,0.32,CSTLN;LineInstruction:_simple_";
 const low = "LineInstruction:LOWACC21";
 
 pub const coast_line = "LineStyle:_simple_,,0.32,CSTLN;LineInstruction:_simple_";
 
+const radar_line = "LineStyle:_simple_,,0.96,CHMGF;LineInstruction:_simple_";
+
 pub fn boundaryLine(out: *c.Stream, row: anytype, good: []const u8) c.Error!void {
+    return edgeLines(out, row, low, good);
+}
+
+/// Each edge of a line or an area by itself, as its position is doubtful or not.
+pub fn edgeLines(out: *c.Stream, row: anytype, doubtful: []const u8, good: []const u8) c.Error!void {
     if (!@hasField(@TypeOf(row), "boundary") or row.boundary.len == 0) return error.Unsupported;
     for (row.boundary) |edge| {
         try out.print("SpatialReference:{d}#E{s}", .{ edge.rcid, if (edge.reverse) @as([]const u8, ",false") else "" });
-        try out.add(if (edge.approximate) low else good);
+        try out.add(if (edge.approximate) doubtful else good);
         try out.add("ClearGeometry");
     }
 }
@@ -25,7 +36,7 @@ pub fn boundaryLine(out: *c.Stream, row: anytype, good: []const u8) c.Error!void
 pub fn draw(out: *c.Stream, kind: Kind, id: usize, row: anytype, ctx: c.Settings) c.Error!void {
     const shape = std.meta.stringToEnum(Shape, row.primitive) orelse return error.Unsupported;
     const a = row.root.simple;
-    const notes = try c.Annotations.read(row.root.children, ctx.preferred_language, &.{});
+    const notes = try c.Annotations.read(row.code, row.root, ctx.preferred_language, if (kind == .ShorelineConstruction) &span.complexes else &.{});
     if (kind == .WaterTurbulence) {
         try c.checkFor(@tagName(kind), a, &.{"categoryOfWaterTurbulence"});
         try out.scale(a, ctx);
@@ -42,15 +53,16 @@ pub fn draw(out: *c.Stream, kind: Kind, id: usize, row: anytype, ctx: c.Settings
     const approx = q >= 2 and q <= 9;
     if (kind == .Coastline) {
         if (shape != .Curve) return error.Unsupported;
-        try c.checkFor(@tagName(kind), a, &.{ "categoryOfCoastline", "qualityOfHorizontalMeasurement" });
+        try c.checkFor(@tagName(kind), a, &.{ "categoryOfCoastline", "radarConspicuous", "qualityOfHorizontalMeasurement" });
         const cat = try c.code(a, "categoryOfCoastline") orelse 0;
+        const good = if (try c.flag(a, "radarConspicuous")) radar_line else coast_line;
         try out.start("12410", 21, ctx.plane());
         switch (cat) {
             6, 7, 8, 10 => try out.add(dashed),
             else => {
-                if (ctx.mixed_accuracy) try boundaryLine(out, row, coast_line) else {
+                if (ctx.mixed_accuracy) try boundaryLine(out, row, good) else {
                     try out.print("SpatialReference:{d}#C", .{id});
-                    try out.add(if (approx) low else coast_line);
+                    try out.add(if (approx) low else good);
                     try out.add("ClearGeometry");
                 }
             },
@@ -79,12 +91,14 @@ pub fn draw(out: *c.Stream, kind: Kind, id: usize, row: anytype, ctx: c.Settings
                 try out.add("ClearGeometry");
             }
         }
-        if (notes.name) |name| {
+        const clearances = try span.Clearances.read(row.root.children);
+        const name = notes.name orelse "";
+        if (name.len != 0 or clearances.horizontal()) {
             try out.add("TextAlignVertical:Center");
             try out.add(if (shape == .Point) "LocalOffset:0,-3.51" else "LocalOffset:0,0");
-            try out.add("TextAlignHorizontal:Center;FontColor:CHBLK;ViewingGroup:26,12410;DrawingPriority:24");
-            try out.textInstruction(name);
-            try out.add("ViewingGroup:12410;DrawingPriority:9");
+            try out.add("TextAlignHorizontal:Center;FontColor:CHBLK");
+            try out.named("26", "12410", 9, "", name);
+            try clearances.draw(out, "12410", .line("0", @as(u8, @intFromBool(shape == .Point)) + @intFromBool(name.len != 0)));
         }
     }
     try out.information("12410", ctx, notes);

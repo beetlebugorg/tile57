@@ -1,5 +1,11 @@
 //! Bridge spans carry their own clearance labels. The parent bridge
 //! supplies the name and the shared geometry in the joined result.
+//!
+//! Copyright (c) 2026 Jeremy Collins
+//! SPDX-License-Identifier: MIT
+//! Follows the drawing rules of the IHO S-101 Portrayal Catalogue, (c) IHO.
+//! See THIRD_PARTY_LICENSES.md.
+
 const std = @import("std");
 const c = @import("common.zig");
 const fixed = @import("decimal.zig").fixed;
@@ -33,15 +39,15 @@ pub const Clearances = struct {
         return std.mem.indexOfScalar(bool, &self.present, true) != null;
     }
 
-    /// One label on each line, from `y` upwards. With a width below them,
+    /// One label on each line, from the place `at` upwards. With a width below them,
     /// the closed and the open height share one line.
-    pub fn draw(self: Clearances, out: *c.Stream, group: Str, x: Str, up: bool) c.Error!void {
+    pub fn draw(self: Clearances, out: *c.Stream, group: Str, at: Place) c.Error!void {
         const width: ?Str = if (self.present[3]) self.raw[3] else self.raw[4];
         const fixed_height = self.present[0];
         const closed: ?Str = if (fixed_height) null else self.raw[1];
         const open: ?Str = if (fixed_height) null else self.raw[2];
         if (self.raw[0] == null and closed == null and open == null and width == null) return;
-        var line = Lines{ .out = out, .group = group, .x = x, .row = @intFromBool(up) };
+        var line = Lines{ .out = out, .group = group, .at = at };
         try line.offset();
         try out.add("FontColor:CHBLK");
         if (self.raw[0]) |v| {
@@ -61,19 +67,28 @@ pub const Clearances = struct {
     }
 };
 
+/// A place beside the object. `y` is in hundredths of a millimetre.
+pub const Place = struct {
+    x: Str,
+    y: i32,
+
+    /// The place of line `n` of a text that is centred on the object.
+    pub fn line(x: Str, n: u8) Place {
+        return .{ .x = x, .y = -351 * @as(i32, n) };
+    }
+};
+
 const Lines = struct {
     out: *c.Stream,
     group: Str,
-    x: Str,
-    row: usize,
+    at: Place,
 
     fn offset(self: Lines) c.Error!void {
-        const y = [_]Str{ "0", "-3.51", "-7.02", "-10.53" };
-        try self.out.print("LocalOffset:{s},{s}", .{ self.x, y[self.row] });
+        try self.out.print("LocalOffset:{s},{d}", .{ self.at.x, @as(f64, @floatFromInt(self.at.y)) / 100 });
     }
 
     fn next(self: *Lines) c.Error!void {
-        self.row += 1;
+        self.at.y -= 351;
         try self.offset();
     }
 
@@ -94,11 +109,12 @@ pub fn draw(out: *c.Stream, row: anytype, settings: c.Settings) c.Error!void {
     const attrs = row.root.simple;
     const opens = c.eq(row.code, "SpanOpening");
     try c.checkFor(row.code, attrs, &.{ "verticalClearanceFixed", "verticalClearanceClosed", "verticalClearanceOpen", "horizontalClearanceValue", "categoryOfOpeningBridge", "openingBridge" });
-    const notes = try c.Annotations.read(row.root.children, settings.preferred_language, &complexes);
+    const notes = try c.Annotations.read(row.code, row.root, settings.preferred_language, &complexes);
     const clearances = try Clearances.read(row.root.children);
-    // The adapter always supplies the height that the alert depends on.
-    // An unknown height needs the alert as much as a low one.
-    if (!clearances.present[@intFromBool(opens)]) return error.Unsupported;
+    // The alert depends on this height. The adapter always supplies it, and
+    // an unknown height needs the alert as much as a low one. Without it the
+    // reference cannot draw the span and shows the unknown mark.
+    if (!clearances.present[@intFromBool(opens)]) return c.unknown(out, row, settings);
     if (!std.math.isFinite(settings.safety_height)) return error.Unsupported;
     const low = if (clearances.raw[@intFromBool(opens)]) |raw|
         (std.fmt.parseFloat(f64, raw) catch return error.Unsupported) <= settings.safety_height
@@ -115,7 +131,7 @@ pub fn draw(out: *c.Stream, row: anytype, settings: c.Settings) c.Error!void {
     } else if (!opens) {
         try out.add("TextAlignHorizontal:Center");
     }
-    try clearances.draw(out, "12210", if (opens and area) "3.51" else "0", !area);
+    try clearances.draw(out, "12210", .line(if (opens and area) "3.51" else "0", @intFromBool(!area)));
     try out.information("12210", settings, notes);
 }
 

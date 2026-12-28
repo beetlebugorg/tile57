@@ -1,7 +1,10 @@
 //! Overhead and submarine cables and pipelines. A safe clearance
 //! belongs to the cable. A pipe uses its fixed clearance.
+//!
 //! Copyright (c) 2026 Jeremy Collins
 //! SPDX-License-Identifier: MIT
+//! Follows the drawing rules of the IHO S-101 Portrayal Catalogue, (c) IHO.
+//! See THIRD_PARTY_LICENSES.md.
 
 const c = @import("common.zig");
 const decimal = @import("decimal.zig");
@@ -15,10 +18,10 @@ fn clearance(children: anytype, field: Str) c.Error!?Str {
     return c.value(child.simple, "verticalClearanceValue") orelse error.Unsupported;
 }
 
-fn overhead(out: *c.Stream, cable: bool, category: u16, children: anytype, s: c.Settings) c.Error!void {
+fn overhead(out: *c.Stream, cable: bool, category: u16, conspicuous: bool, children: anytype, s: c.Settings) c.Error!void {
     const safe = if (cable) try clearance(children, "verticalClearanceSafe") else null;
     const height = safe orelse try clearance(children, "verticalClearanceFixed");
-    const marked = height != null and (category == 1 or category == 3);
+    const marked = (height != null or (cable and conspicuous)) and (category == 1 or category == 3);
     try out.add("AlertReference:NavHazard");
     try out.start("12210", 24, s.plane());
     try out.add(if (marked)
@@ -27,8 +30,9 @@ fn overhead(out: *c.Stream, cable: bool, category: u16, children: anytype, s: c.
         "Dash:0,3.6;LineStyle:_simple_,5.4,1.28,CHGRD;LineInstruction:_simple_"
     else
         "LineStyle:_simple_,,0.96,CHGRD;LineInstruction:_simple_");
+    if (conspicuous) try out.add("PointInstruction:RACNSP01");
     const raw = height orelse return;
-    const group: Str = if (cable and (!marked or safe != null)) "15110" else "12210";
+    const group: Str = if (cable and (!marked or conspicuous or safe != null)) "15110" else "12210";
     var buf: [32]u8 = undefined;
     try out.add("LocalOffset:3.51,3.51");
     if (!cable) try out.add("FontSize:10");
@@ -43,16 +47,15 @@ pub fn draw(out: *c.Stream, kind: Kind, row: anytype, s: c.Settings) c.Error!voi
     const cable = kind == .CableOverhead or kind == .CableSubmarine;
     const elevated = kind == .CableOverhead or kind == .PipelineOverhead;
     // S-57 can also leave a scalar beside the normalized clearance.
-    const fixed = kind == .CableOverhead and (try c.single(row.root.children, "verticalClearanceFixed")) != null;
-    try c.checkFor(@tagName(kind), a, if (fixed) &.{ "categoryOfCable", "status", "verticalClearanceFixed" } else if (cable) &.{ "categoryOfCable", "status" } else &.{ "categoryOfPipelinePipe", "product", "status" });
+    try c.checkFor(@tagName(kind), a, if (kind == .CableOverhead) &.{ "categoryOfCable", "status", "radarConspicuous", "verticalClearanceFixed", "verticalClearanceSafe" } else if (cable) &.{ "categoryOfCable", "status", "radarConspicuous" } else &.{ "categoryOfPipelinePipe", "product", "status", "radarConspicuous", "verticalClearanceFixed", "verticalClearanceSafe" });
     const children = row.root.children;
-    const notes = try c.Annotations.read(children, s.preferred_language, if (elevated) &.{ "verticalClearanceFixed", "verticalClearanceSafe" } else &.{});
+    const notes = try c.Annotations.read(row.code, row.root, s.preferred_language, if (elevated) &.{ "verticalClearanceFixed", "verticalClearanceSafe" } else &.{});
     var group: Str = "34070";
     try out.scale(a, s);
     switch (kind) {
         .CableOverhead, .PipelineOverhead => {
             group = "12210";
-            try overhead(out, cable, try c.code(a, "categoryOfCable") orelse 0, children, s);
+            try overhead(out, cable, try c.code(a, "categoryOfCable") orelse 0, try c.flag(a, "radarConspicuous"), children, s);
         },
         .CableSubmarine => {
             const category = try c.code(a, "categoryOfCable") orelse 0;
@@ -88,19 +91,19 @@ test "when both clearances are given the cable marks the safe one" {
     };
     const s = c.Settings{ .shared_edges = false, .contours = .{ .shallow = 2, .safety = 10, .deep = 30, .four_shades = true } };
     var out = c.Stream{};
-    try overhead(&out, true, 1, &children, s);
+    try overhead(&out, true, 1, false, &children, s);
     const std = @import("std");
     try std.testing.expect(std.mem.indexOf(u8, out.slice(), "LineInstruction:CBLOHD01;") != null);
     try std.testing.expect(std.mem.indexOf(u8, out.slice(), "ViewingGroup:11,15110;") != null);
     try std.testing.expect(std.mem.indexOf(u8, out.slice(), "TextInstruction:sf clr  8.7;") != null);
     out.len = 0;
-    try overhead(&out, true, 3, children[0..1], s);
+    try overhead(&out, true, 3, false, children[0..1], s);
     try std.testing.expect(std.mem.indexOf(u8, out.slice(), "ViewingGroup:11,12210;") != null);
     out.len = 0;
-    try overhead(&out, true, 1, @as([]const Child, &.{}), s);
+    try overhead(&out, true, 1, false, @as([]const Child, &.{}), s);
     try std.testing.expect(std.mem.indexOf(u8, out.slice(), "CBLOHD01") == null);
     try std.testing.expect(std.mem.indexOf(u8, out.slice(), "TextInstruction:") == null);
     out.len = 0;
-    try overhead(&out, false, 0, &children, s);
+    try overhead(&out, false, 0, false, &children, s);
     try std.testing.expect(std.mem.indexOf(u8, out.slice(), "TextInstruction:clr 12.4;") != null);
 }

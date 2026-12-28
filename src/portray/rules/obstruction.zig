@@ -1,11 +1,15 @@
 //! An obstruction can have a sounding, a clearance alone, or neither.
 //! Keep the warning at the safety contour separate from the colours of
 //! the sounding at the safety depth.
+//!
 //! Copyright (c) 2026 Jeremy Collins
-//! SPDX-License-Identifier: BSD-2-Clause
+//! SPDX-License-Identifier: MIT
+//! Follows the drawing rules of the IHO S-101 Portrayal Catalogue, (c) IHO.
+//! See THIRD_PARTY_LICENSES.md.
 
 const std = @import("std");
 const c = @import("common.zig");
+const coast = @import("coast.zig");
 const sounding = @import("sounding.zig");
 const Danger = @import("rock.zig").Danger;
 const Shape = enum { Point, Curve, Surface };
@@ -66,17 +70,22 @@ fn surface(out: *c.Stream, d: Danger, foul: bool, isolated: bool, safety: f64) c
 pub fn draw(out: *c.Stream, id: usize, row: anytype, ctx: c.Settings) c.Error!void {
     const shape = std.meta.stringToEnum(Shape, row.primitive) orelse return error.Unsupported;
     const attrs = row.root.simple;
-    try c.checkFor("Obstruction", attrs, &.{ "waterLevelEffect", "categoryOfObstruction", "valueOfSounding", "defaultClearanceDepth", "surroundingDepth", "expositionOfSounding", "qualityOfHorizontalMeasurement", "qualityOfVerticalMeasurement", "techniqueOfVerticalMeasurement" });
-    const notes = try c.Annotations.read(row.root.children, ctx.preferred_language, &.{});
+    try c.checkFor("Obstruction", attrs, &.{ "waterLevelEffect", "categoryOfObstruction", "valueOfSounding", "defaultClearanceDepth", "surroundingDepth", "expositionOfSounding", "qualityOfHorizontalMeasurement", "qualityOfVerticalMeasurement", "techniqueOfVerticalMeasurement", "status" });
+    const notes = try c.Annotations.read(row.code, row.root, ctx.preferred_language, &.{});
     if (!std.math.isFinite(ctx.safety_depth) or !std.math.isFinite(ctx.contours.safety)) return error.Unsupported;
     const category = try c.code(attrs, "categoryOfObstruction") orelse 0;
     const level = try c.code(attrs, "waterLevelEffect") orelse 0;
-    if (level > 7 or category > 12) return error.Unsupported;
     const plane: Str = if (shape == .Surface) "UnderRadar" else ctx.plane();
     const measured = c.value(attrs, "valueOfSounding") != null;
     const floating_category = category >= 8 and category <= 10;
     var group: Str = undefined;
-    if (level == 7 or floating_category) {
+    if (category == 21 or category == 23) {
+        if (shape == .Curve or (shape == .Surface and category == 21)) return c.unknown(out, row, ctx);
+        try out.scale(attrs, ctx);
+        group = if (shape == .Surface) "12410" else if (category == 21) "14020" else "34050";
+        try out.start(group, 12, plane);
+        try out.add(if (category == 21) "AlertReference:NavHazard;PointInstruction:VOLCANO01" else if (shape == .Point) "PointInstruction:VEGATN04P" else "Dash:0,3.6;LineStyle:_simple_,5.4,0.32,CSTLN;" ++ simple ++ ";LinePlacement:Relative,0.5;AreaFillReference:VEGATN04");
+    } else if (level == 7 or floating_category) {
         try out.scale(attrs, ctx);
         group = try floating(out, shape, if (floating_category) category else 0, measured, plane);
     } else {
@@ -96,13 +105,13 @@ pub fn draw(out: *c.Stream, id: usize, row: anytype, ctx: c.Settings) c.Error!vo
         } else if (shape == .Surface) {
             try surface(out, d, foul, isolated, ctx.safety_depth);
         } else {
-            try out.print("SpatialReference:{d}#C", .{id});
-            if (approximate) {
-                try out.add(if (isolated) "LineInstruction:LOWACC41" else "LineInstruction:LOWACC31");
-            } else {
-                try out.add(if (!isolated and d.sounding != null and d.sounding.? > ctx.safety_depth) deep_line else shallow_line);
+            const doubtful = if (isolated) "LineInstruction:LOWACC41" else "LineInstruction:LOWACC31";
+            const good = if (!isolated and d.sounding != null and d.sounding.? > ctx.safety_depth) deep_line else shallow_line;
+            if (ctx.mixed_accuracy) try coast.edgeLines(out, row, doubtful, good) else {
+                try out.print("SpatialReference:{d}#C", .{id});
+                try out.add(if (approximate) doubtful else good);
+                try out.add("ClearGeometry");
             }
-            try out.add("ClearGeometry");
         }
         if (isolated) {
             if (shape == .Curve) try out.add("LinePlacement:Relative,0.5");
@@ -136,22 +145,22 @@ test "obstruction: the contour controls the warning and the safety depth control
     } }};
     var out = c.Stream{};
     const empty: []const Child = &.{};
-    try draw(&out, 17, .{ .primitive = "Curve", .root = .{ .simple = &attrs, .children = empty } }, cfg);
+    try draw(&out, 17, .{ .code = "Obstruction", .primitive = "Curve", .root = .{ .simple = &attrs, .children = empty } }, cfg);
     try std.testing.expectEqualStrings("ViewingGroup:34050;DrawingPriority:12;DisplayPlane:OverRadar;AlertReference:NavHazard;SpatialReference:17#C;Dash:0,3.6;LineStyle:_simple_,5.4,0.64,CHGRD;LineInstruction:_simple_;ClearGeometry;LinePlacement:Relative,0.5;PointInstruction:SOUNDG15", out.slice());
     out.len = 0;
     attrs[1].value = "10";
-    try draw(&out, 17, .{ .primitive = "Point", .root = .{ .simple = &attrs, .children = &children } }, cfg);
+    try draw(&out, 17, .{ .code = "Obstruction", .primitive = "Point", .root = .{ .simple = &attrs, .children = &children } }, cfg);
     try std.testing.expect(std.mem.indexOf(u8, out.slice(), "ViewingGroup:14010;DrawingPriority:24;DisplayPlane:OverRadar;ScaleMinimum:2147483647;PointInstruction:ISODGR01") != null);
     try std.testing.expect(std.mem.endsWith(u8, out.slice(), "ViewingGroup:34050,90020;DrawingPriority:24;PointInstruction:INFORM01;DisplayPlane:OverRadar;ViewingGroup:34050,90021;DrawingPriority:24;PointInstruction:INFORM01"));
     try std.testing.expectEqual(2, std.mem.count(u8, out.slice(), "PointInstruction:INFORM01"));
     out.len = 0;
-    try draw(&out, 17, .{ .primitive = "Surface", .root = .{ .simple = &attrs, .children = empty } }, cfg);
+    try draw(&out, 17, .{ .code = "Obstruction", .primitive = "Surface", .root = .{ .simple = &attrs, .children = empty } }, cfg);
     try std.testing.expect(std.mem.indexOf(u8, out.slice(), "ColorFill:DEPVS;AreaFillReference:FOULAR01") != null);
     try std.testing.expect(std.mem.endsWith(u8, out.slice(), "LineInstruction:_simple_;PointInstruction:ISODGR01"));
     out.len = 0;
     attrs[1].value = "3";
     var mixed = cfg;
     mixed.mixed_accuracy = true;
-    try draw(&out, 17, .{ .primitive = "Surface", .root = .{ .simple = &attrs, .children = empty } }, mixed);
+    try draw(&out, 17, .{ .code = "Obstruction", .primitive = "Surface", .root = .{ .simple = &attrs, .children = empty } }, mixed);
     try std.testing.expect(std.mem.endsWith(u8, out.slice(), "LocalOffset:0.0,0.0;PointInstruction:SOUNDG15;LocalOffset:0.0,0.0;ViewingGroup:34050,90011;PointInstruction:LOWACC01"));
 }

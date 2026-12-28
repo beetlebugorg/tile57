@@ -1,6 +1,9 @@
 //! Buoys, beacons and virtual aids to navigation.
+//!
 //! Copyright (c) 2026 Jeremy Collins
-//! SPDX-License-Identifier: BSD-2-Clause
+//! SPDX-License-Identifier: MIT
+//! Follows the drawing rules of the IHO S-101 Portrayal Catalogue, (c) IHO.
+//! See THIRD_PARTY_LICENSES.md.
 
 const std = @import("std");
 const c = @import("common.zig");
@@ -11,11 +14,18 @@ const Str = []const u8;
 pub const Kind = enum {
     SpecialPurposeGeneralBeacon,
     LateralBeacon,
+    CardinalBeacon,
+    IsolatedDangerBeacon,
+    SafeWaterBeacon,
     SpecialPurposeGeneralBuoy,
     LateralBuoy,
     IsolatedDangerBuoy,
     CardinalBuoy,
     SafeWaterBuoy,
+    EmergencyWreckMarkingBuoy,
+    InstallationBuoy,
+    LightFloat,
+    LightVessel,
     VirtualAISAidToNavigation,
 };
 
@@ -58,7 +68,18 @@ const Colours = struct {
         if (self.first == 6 and self.second == 2) return if (self.third == 6) "25" else "24";
         return "01";
     }
+
+    fn redWhite(self: Colours) bool {
+        return (self.first == 3 and self.second == 1) or (self.first == 1 and self.second == 3);
+    }
+
+    fn danger(self: Colours) bool {
+        return self.first == 2 and self.second == 3 and self.third == 2;
+    }
 };
+
+/// What a mark is for. A special mark can have several purposes.
+const Purpose = struct { category: u16 = 0, listed: std.StaticBitSet(64) = .empty };
 
 fn symbol(buf: *[8]u8, stem: *const [6]u8, variant: Str) Str {
     @memcpy(buf[0..6], stem);
@@ -66,35 +87,55 @@ fn symbol(buf: *[8]u8, stem: *const [6]u8, variant: Str) Str {
     return buf;
 }
 
-fn beacon(buf: *[8]u8, special: bool, shape: u16, category: u16, col: Colours, simple: bool, prominent: bool) Str {
+fn beacon(buf: *[8]u8, kind: Kind, shape: u16, purpose: Purpose, col: Colours, simple: bool, prominent: bool) Str {
+    const special = kind == .SpecialPurposeGeneralBeacon;
+    const stake = shape == 1 or shape == 2 or shape == 7;
     if (special) {
         // A prominent cairn keeps its shape, whatever the mark is for.
         if (shape == 6 and prominent) return "CAIRNS11";
-        if (category == 18) return "NOTBRD11";
-        if (category == 44) return if (simple) "BCNSPP13" else "BCNGEN01";
+        if (purpose.listed.isSet(18)) return "NOTBRD11";
+        if (purpose.listed.isSet(44)) return if (simple) "BCNSPP13" else "BCNGEN01";
     }
+    const cairn: Str = if (prominent) "CAIRNS11" else "CAIRNS01";
     if (simple) {
-        if (shape == 6 and (special or !col.bands())) return "CAIRNS01";
+        switch (kind) {
+            .CardinalBeacon => return if (purpose.category >= 1 and purpose.category <= 4) symbol(buf, "BCNCAR", &.{ '0', '0' + @as(u8, @intCast(purpose.category)) }) else "BCNDEF13",
+            .IsolatedDangerBeacon => return "BCNISD21",
+            .SafeWaterBeacon => return if (stake) "BCNSAW21" else "BCNSAW13",
+            else => {},
+        }
+        if (shape == 6 and (special or !col.bands())) return cairn;
         if (special) return if (shape >= 3 and shape <= 5) "BCNSPP13" else "BCNSPP21";
-        const stake = shape == 1 or shape == 2 or shape == 7;
         return switch (col.first) {
             3 => if (stake) "BCNLAT21" else "BCNLAT15",
             4 => if (stake) "BCNLAT22" else "BCNLAT16",
             else => "BCNDEF13",
         };
     }
-    const suffix: Str = if (!special) col.lateral(true) else if (col.first == 6) "12" else if (col.first == 2 and shape == 3) "13" else "01";
+    const suffix: Str = switch (kind) {
+        .LateralBeacon => col.lateral(true),
+        .CardinalBeacon => col.cardinal(),
+        .IsolatedDangerBeacon => if (col.danger()) "40" else "01",
+        .SafeWaterBeacon => if (col.redWhite()) "50" else "01",
+        else => if (col.first == 6) "12" else if (col.first == 2 and shape == 3) "13" else "01",
+    };
     return switch (shape) {
         1 => "BCNSTK02",
+        2 => if (kind != .LateralBeacon) "BCNGEN03" else switch (purpose.category) {
+            1 => "PRICKE03",
+            2 => "PRICKE04",
+            else => "BCNGEN03",
+        },
         3 => symbol(buf, "BCNTOW", suffix),
         4 => "BCNLTC01",
         5, 7 => symbol(buf, "BCNGEN", suffix),
-        6 => "CAIRNS01",
+        6 => if (special or kind == .LateralBeacon) cairn else "BCNGEN03",
         else => "BCNGEN03",
     };
 }
 
-fn simpleBuoy(kind: Kind, shape: u16, category: u16, col: Colours) Str {
+fn simpleBuoy(kind: Kind, shape: u16, purpose: Purpose, col: Colours) Str {
+    const category = purpose.category;
     return switch (kind) {
         .CardinalBuoy => switch (category) {
             1 => "BOYCAR01",
@@ -105,7 +146,17 @@ fn simpleBuoy(kind: Kind, shape: u16, category: u16, col: Colours) Str {
         },
         .SafeWaterBuoy => "BOYSAW12",
         .IsolatedDangerBuoy => "BOYISD12",
-        .SpecialPurposeGeneralBuoy => if (category == 9 or category == 15) "BOYSUP02" else switch (shape) {
+        .EmergencyWreckMarkingBuoy => "BOYNDM02",
+        .InstallationBuoy => "BOYMOR11",
+        .LightFloat => "LITFLT02",
+        .LightVessel => "LITVES02",
+        .SpecialPurposeGeneralBuoy => if ((purpose.listed.isSet(9) or purpose.listed.isSet(15)) and
+            !(shape == 1 or shape == 2) and !(purpose.listed.isSet(54) and (shape == 4 or shape == 5)))
+            "BOYSUP02"
+        else if ((purpose.listed.isSet(9) or purpose.listed.isSet(15)) and (shape == 1 or shape == 2) and
+            !purpose.listed.isSet(19) and !purpose.listed.isSet(54))
+            "BOYSUP02"
+        else switch (shape) {
             1 => "BOYSPP15",
             2 => "BOYSPP25",
             4, 5, 8 => "BOYSPP35",
@@ -125,11 +176,25 @@ fn simpleBuoy(kind: Kind, shape: u16, category: u16, col: Colours) Str {
     };
 }
 
-fn buoy(buf: *[8]u8, kind: Kind, shape: u16, category: u16, col: Colours, simple: bool) Str {
-    if (simple) return simpleBuoy(kind, shape, category, col);
+fn buoy(buf: *[8]u8, kind: Kind, shape: u16, purpose: Purpose, col: Colours, simple: bool) Str {
+    if (simple) return simpleBuoy(kind, shape, purpose, col);
+    switch (kind) {
+        .InstallationBuoy => return "BOYINB01",
+        .LightFloat => return "LITFLT01",
+        .LightVessel => return "LITVES01",
+        .EmergencyWreckMarkingBuoy => return switch (shape) {
+            3 => "BOYSPH60",
+            4 => "BOYPIL60",
+            5 => "BOYSPR60",
+            else => "BOYGEN03",
+        },
+        // A cone or a can has no form of its own here.
+        .SafeWaterBuoy => if (shape == 1 or shape == 2) return "BOYGEN03",
+        else => {},
+    }
     if (kind == .SpecialPurposeGeneralBuoy and (col.first != 6 or shape == 0 or shape > 6)) {
-        if (category == 9) return "BOYSUP01";
-        if (category == 15) return "BOYSUP03";
+        if (purpose.listed.isSet(9)) return "BOYSUP01";
+        if (purpose.listed.isSet(15)) return "BOYSUP03";
     }
     const stem: *const [6]u8 = switch (shape) {
         1 => "BOYCON",
@@ -146,8 +211,8 @@ fn buoy(buf: *[8]u8, kind: Kind, shape: u16, category: u16, col: Colours, simple
     const variant: Str = switch (kind) {
         .LateralBuoy => col.lateral(shape != 3 and shape != 6),
         .SpecialPurposeGeneralBuoy => if (col.first == 6) "12" else "01",
-        .IsolatedDangerBuoy => if (tall and col.first == 2 and col.second == 3 and col.third == 2) "40" else "01",
-        .SafeWaterBuoy => if ((tall or shape == 3) and col.first == 3 and col.second == 1) "50" else "01",
+        .IsolatedDangerBuoy => if (tall and col.danger()) "40" else "01",
+        .SafeWaterBuoy => if ((tall or shape == 3) and col.redWhite()) "50" else "01",
         .CardinalBuoy => if (tall) col.cardinal() else "01",
         else => unreachable,
     };
@@ -164,7 +229,7 @@ fn topmark(out: *Stream, fixed: bool, group: Str, children: anytype, settings: c
     for (children) |child| {
         if (!c.eq(child.code, "topmark")) continue;
         if (child.nodes.len != 1) return error.Unsupported;
-        const shape = try c.code(child.nodes[0].simple, "topmarkDaymarkShape") orelse return error.Unsupported;
+        const shape = try c.code(child.nodes[0].simple, "topmarkDaymarkShape") orelse 0;
         const marks = if (fixed) &fixed_topmarks else &floating_topmarks;
         const number = if (shape < marks.len) marks[shape] else 0;
         try out.print("ViewingGroup:{s},27050", .{group});
@@ -180,7 +245,7 @@ fn topmark(out: *Stream, fixed: bool, group: Str, children: anytype, settings: c
 pub fn draw(out: *Stream, kind: Kind, _: usize, row: anytype, s: c.Settings) Error!void {
     if (!c.eq(row.primitive, "Point")) return error.Unsupported;
     const a = row.root.simple;
-    const notes = try c.Annotations.read(row.root.children, s.preferred_language, &.{"topmark"});
+    const notes = try c.Annotations.read(row.code, row.root, s.preferred_language, &.{"topmark"});
     try out.scale(a, s);
     try out.add("AlertReference:NavHazard");
     if (kind == .VirtualAISAidToNavigation) {
@@ -190,32 +255,40 @@ pub fn draw(out: *Stream, kind: Kind, _: usize, row: anytype, s: c.Settings) Err
         if (notes.name) |name| try out.pointName(name, "27240");
         return out.information("27240", s, notes);
     }
-    const fixed = kind == .LateralBeacon or kind == .SpecialPurposeGeneralBeacon;
+    const fixed = switch (kind) {
+        .SpecialPurposeGeneralBeacon, .LateralBeacon, .CardinalBeacon, .IsolatedDangerBeacon, .SafeWaterBeacon => true,
+        else => false,
+    };
+    const vessel = kind == .LightVessel or kind == .LightFloat;
     const key: Str = if (fixed) "beaconShape" else "buoyShape";
     const cat: Str = switch (kind) {
-        .CardinalBuoy => "categoryOfCardinalMark",
+        .CardinalBuoy, .CardinalBeacon => "categoryOfCardinalMark",
         .LateralBuoy, .LateralBeacon => "categoryOfLateralMark",
         else => "categoryOfSpecialPurposeMark",
     };
     const special = kind == .SpecialPurposeGeneralBeacon;
-    try c.checkFor(@tagName(kind), a, if (special) &.{ key, cat, "colour", "visualProminence" } else &.{ key, cat, "colour" });
-    const prominent = special and (try c.code(a, "visualProminence") orelse 0) == 1;
+    try c.checkFor(@tagName(kind), a, &.{ key, cat, "colour", "visualProminence" });
+    const prominent = (try c.code(a, "visualProminence") orelse 0) == 1;
     const shape = try c.code(a, key) orelse 0;
-    const category = try c.code(a, cat) orelse 0;
+    const several = special or kind == .SpecialPurposeGeneralBuoy;
+    const purpose: Purpose = if (several) .{ .listed = try c.codes(64, a, cat) } else .{ .category = try c.code(a, cat) orelse 0 };
     const colours = try Colours.parse(c.value(a, "colour"));
     var buf: [8]u8 = undefined;
-    const mark = if (fixed) beacon(&buf, special, shape, category, colours, s.simplified_symbols, prominent) else buoy(&buf, kind, shape, category, colours, s.simplified_symbols);
-    const group: Str = if (fixed) "27020" else "27010";
-    try out.add("Hover:true");
+    const mark = if (fixed) beacon(&buf, kind, shape, purpose, colours, s.simplified_symbols, prominent) else buoy(&buf, kind, shape, purpose, colours, s.simplified_symbols);
+    const group: Str = if (fixed) "27020" else if (kind == .LightVessel) "27011" else "27010";
+    if (!vessel) try out.add("Hover:true");
     try out.start(group, 24, s.plane());
     try out.print("PointInstruction:{s}", .{mark});
-    try topmark(out, fixed, group, row.root.children, s);
+    if (kind != .InstallationBuoy and kind != .LightVessel) try topmark(out, fixed, group, row.root.children, s);
     if (notes.name) |name| {
         const x: Str = if (c.oneOf(mark, &.{ "BOYSUP01", "BOYSUP03" }) or (kind == .SpecialPurposeGeneralBuoy and shape == 8 and !s.simplified_symbols)) "-7.02" else "-3.51";
-        const y: Str = if (kind == .LateralBeacon and c.eq(mark, "BCNLTC01")) "7.02" else "3.51";
-        try out.print("LocalOffset:{s},{s};TextAlignHorizontal:End;FontSize:10;FontColor:CHBLK;ViewingGroup:21,{s};DrawingPriority:24;TextInstruction:{s} ", .{ x, y, group, if (fixed) "bn" else "by" });
-        try out.escaped(name);
-        try out.print("ViewingGroup:{s};DrawingPriority:24", .{group});
+        // The name goes lower at a tall mark that has no colour. At an
+        // isolated danger it goes lower at each mark.
+        const lower = fixed and !special and !s.simplified_symbols and
+            (kind == .IsolatedDangerBeacon or c.oneOf(mark, &.{ "BCNTOW01", "BCNLTC01", "BCNGEN01" }));
+        const y: Str = if (lower) "7.02" else "3.51";
+        try out.print("LocalOffset:{s},{s};TextAlignHorizontal:End;FontSize:10;FontColor:CHBLK", .{ x, y });
+        try out.named("21", group, 24, if (fixed) "bn " else if (kind == .LightVessel) "LtV " else "by ", name);
     }
     try out.information(group, s, notes);
 }
@@ -225,15 +298,17 @@ test "lateral marks distinguish red and green bands and a spar from a sphere" {
     var buf: [8]u8 = undefined;
     const red = try Colours.parse("3,4,3");
     const green = try Colours.parse("4,3,4");
-    try t.expectEqualStrings("BOYSPR30", buoy(&buf, .LateralBuoy, 5, 3, red, false));
-    try t.expectEqualStrings("BOYSPH11", buoy(&buf, .LateralBuoy, 3, 3, green, false));
-    try t.expectEqualStrings("BOYLAT23", buoy(&buf, .LateralBuoy, 5, 3, green, true));
-    try t.expectEqualStrings("BOYLAT14", buoy(&buf, .LateralBuoy, 1, 3, red, true));
-    try t.expectEqualStrings("BCNTOW31", beacon(&buf, false, 3, 0, green, false, false));
+    try t.expectEqualStrings("BOYSPR30", buoy(&buf, .LateralBuoy, 5, .{ .category = 3 }, red, false));
+    try t.expectEqualStrings("BOYSPH11", buoy(&buf, .LateralBuoy, 3, .{ .category = 3 }, green, false));
+    try t.expectEqualStrings("BOYLAT23", buoy(&buf, .LateralBuoy, 5, .{ .category = 3 }, green, true));
+    try t.expectEqualStrings("BOYLAT14", buoy(&buf, .LateralBuoy, 1, .{ .category = 3 }, red, true));
+    try t.expectEqualStrings("BCNTOW31", beacon(&buf, .LateralBeacon, 3, .{}, green, false, false));
+    var board = Purpose{};
+    board.listed.set(18);
     for ([_]bool{ false, true }) |simple| {
-        try t.expectEqualStrings("CAIRNS11", beacon(&buf, true, 6, 18, .{}, simple, true));
-        try t.expectEqualStrings("CAIRNS01", beacon(&buf, true, 6, 0, .{}, simple, false));
-        try t.expectEqualStrings("NOTBRD11", beacon(&buf, true, 1, 18, .{}, simple, true));
+        try t.expectEqualStrings("CAIRNS11", beacon(&buf, .SpecialPurposeGeneralBeacon, 6, board, .{}, simple, true));
+        try t.expectEqualStrings("CAIRNS01", beacon(&buf, .SpecialPurposeGeneralBeacon, 6, .{}, .{}, simple, false));
+        try t.expectEqualStrings("NOTBRD11", beacon(&buf, .SpecialPurposeGeneralBeacon, 1, board, .{}, simple, true));
     }
 }
 

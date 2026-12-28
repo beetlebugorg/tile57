@@ -9,6 +9,7 @@ const catalogue = @import("s101").catalogue; // S-57 OBJL -> acronym for the que
 const trace = @import("trace.zig");
 const Emissions = @import("emissions.zig").Emissions;
 const engine = @import("rule_options").engine;
+const has_lua = @import("rule_options").lua;
 const context = @import("context.zig");
 const Context = context.Context;
 const CContext = context.CContext;
@@ -99,7 +100,7 @@ extern fn tg_debug_enabled() callconv(.c) c_int;
 /// Silence the per-cell portrayal stderr summary — set before a parallel bake so
 /// concurrent threads don't garble progress output.
 pub fn setQuiet(quiet: bool) void {
-    if (engine != .zig) tg_set_quiet(if (quiet) 1 else 0);
+    if (has_lua) tg_set_quiet(if (quiet) 1 else 0);
 }
 
 // ---- accessors the C Host* callbacks read --------------------------------
@@ -418,7 +419,7 @@ fn tgp_trace(kind: c_int, i: usize, a_ptr: ?[*]const u8, a_len: usize, b_ptr: ?[
 // The C of the embedded Lua (lua_shim.c) calls these. They are hidden, so a
 // shared library exports only the API of include/tile57.h (tile57#94).
 comptime {
-    if (engine != .zig) for ([_][]const u8{
+    if (has_lua) for ([_][]const u8{
         "tgp_count",
         "tgp_part",
         "tgp_code",

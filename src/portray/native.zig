@@ -1,5 +1,11 @@
 //! Native equivalents of complete portrayal rules. Returning null leaves a
 //! feature to the reference engine before anything is drawn for it.
+//!
+//! Copyright (c) 2026 Jeremy Collins
+//! SPDX-License-Identifier: MIT
+//! Follows the drawing rules of the IHO S-101 Portrayal Catalogue, (c) IHO.
+//! See THIRD_PARTY_LICENSES.md.
+
 const std = @import("std");
 pub const depth_area = @import("rules/depth_area.zig");
 
@@ -11,8 +17,11 @@ const rock = @import("rules/rock.zig");
 const contour = @import("rules/contour.zig");
 const wreck = @import("rules/wreck.zig");
 const restricted = @import("rules/restricted.zig");
+const simple = @import("rules/simple.zig");
 const harbour = @import("rules/harbour.zig");
 const traffic = @import("rules/traffic.zig");
+const structures = @import("rules/structures.zig");
+const places = @import("rules/places.zig");
 const aids = @import("rules/aids.zig");
 const placement = @import("rules/placement.zig");
 const lights = @import("rules/lights.zig");
@@ -35,9 +44,23 @@ pub fn render(scratch: *Stream, id: usize, row: anytype, settings: Settings) com
 fn renderAt(scratch: *Stream, id: usize, row: anytype, settings: Settings, place: lights.Placement) common.Error![]const u8 {
     scratch.len = 0;
     try scratch.dates(row.root.children);
+    if (!common.accepts(row.code, row.primitive)) {
+        try common.unknown(scratch, row, settings);
+        return scratch.slice();
+    }
     if (common.eq(row.code, "DepthArea")) {
-        if (row.root.children.len != 0) return error.Unsupported;
-        return draw(row.code, row.primitive, row.root.simple, settings) orelse error.Unsupported;
+        const attributes = row.root.simple;
+        try common.checkFor(row.code, attributes, &.{ "depthRangeMinimumValue", "depthRangeMaximumValue", "qualityOfHorizontalMeasurement" });
+        const notes = try common.Annotations.read(row.code, row.root, settings.preferred_language, &.{});
+        const range = depth_area.Range{
+            .minimum = try common.number(attributes, "depthRangeMinimumValue"),
+            .maximum = try common.number(attributes, "depthRangeMaximumValue"),
+        };
+        try scratch.add(depth_area.portray(range, settings.contours));
+        if (settings.shared_edges and (range.minimum != null or range.maximum != null)) try @import("rules/depth_edges.zig").draw(scratch, row, range.minimum, settings);
+        if (notes.name) |name| try scratch.pointName(name, "13030");
+        try scratch.information("13030", settings, notes);
+        return scratch.slice();
     }
     if (common.eq(row.code, "QualityOfBathymetricData")) {
         try survey.quality(scratch, row, settings);
@@ -99,6 +122,18 @@ fn renderAt(scratch: *Stream, id: usize, row: anytype, settings: Settings, place
         try rock.draw(scratch, row.root, settings);
         return scratch.slice();
     }
+    if (std.meta.stringToEnum(simple.Kind, row.code)) |kind| {
+        try simple.draw(scratch, kind, row, settings);
+        return scratch.slice();
+    }
+    if (std.meta.stringToEnum(structures.Kind, row.code)) |kind| {
+        try structures.draw(scratch, kind, row, settings);
+        return scratch.slice();
+    }
+    if (std.meta.stringToEnum(places.Kind, row.code)) |kind| {
+        try places.draw(scratch, kind, row, settings);
+        return scratch.slice();
+    }
     if (std.meta.stringToEnum(harbour.Kind, row.code)) |kind| {
         try harbour.draw(scratch, kind, id, row, settings);
         return scratch.slice();
@@ -135,35 +170,13 @@ fn renderAt(scratch: *Stream, id: usize, row: anytype, settings: Settings, place
 }
 
 fn forCell(arena: std.mem.Allocator, id: usize, row: anytype, settings: Settings, place: lights.Placement) !?[]const u8 {
-    var scratch = Stream{};
-    const result = renderAt(&scratch, id, row, settings, place) catch return null;
+    var scratch = Stream{ .arena = arena };
+    const result = renderAt(&scratch, id, row, settings, place) catch |e| switch (e) {
+        error.OutOfMemory => return e,
+        error.Unsupported => return null,
+    };
     if (scratch.len == 0) return result;
     return try arena.dupe(u8, result);
-}
-
-/// Input names and values are the same ones exposed to the Lua host.
-pub fn draw(code: []const u8, primitive: []const u8, attributes: anytype, settings: Settings) ?[]const u8 {
-    if (std.mem.eql(u8, code, "DepthArea")) {
-        if (settings.shared_edges or !settings.contours.valid()) return null;
-        if (!std.mem.eql(u8, primitive, "Surface")) return null;
-        const range = depth_area.Range.fromAttributes(attributes) orelse return null;
-        return depth_area.portray(range, settings.contours);
-    }
-    return null;
-}
-
-test "decline an unsupported input before producing a stream" {
-    const Pair = struct { name: []const u8, value: []const u8 };
-    const attrs = [_]Pair{.{ .name = "depthRangeMinimumValue", .value = "14" }};
-    var s = Settings{ .shared_edges = false, .contours = .{ .shallow = 2, .safety = 10, .deep = 30, .four_shades = true } };
-    try std.testing.expectEqualStrings("ViewingGroup:13030;DrawingPriority:3;DisplayPlane:UnderRadar;ColorFill:DEPMD", draw("DepthArea", "Surface", &attrs, s).?);
-    try std.testing.expect(draw("DepthArea", "Curve", &attrs, s) == null);
-    try std.testing.expect(draw("DredgedArea", "Surface", &attrs, s) == null);
-    s.shared_edges = true;
-    try std.testing.expect(draw("DepthArea", "Surface", &attrs, s) == null);
-    s.shared_edges = false;
-    s.contours.deep = 5;
-    try std.testing.expect(draw("DepthArea", "Surface", &attrs, s) == null);
 }
 
 /// Which original feature IDs the Lua pass still needs to draw. The ID of
@@ -249,14 +262,17 @@ pub fn prepareWithDangers(arena: std.mem.Allocator, rows: anytype, by_edge: []co
             const area = common.eq(row.primitive, "Surface") and common.oneOf(row.code, &.{ "LandArea", "Obstruction" });
             const shore = common.oneOf(row.code, &.{ "ShorelineConstruction", "Coastline" }) and !common.eq(row.primitive, "Point");
             const line = common.eq(row.code, "LandArea") and common.eq(row.primitive, "Curve");
-            if (!area and !shore and !line) continue;
-            if (!area and (!@hasField(@TypeOf(row), "boundary") or row.boundary.len == 0)) continue;
+            const each = (common.oneOf(row.code, &.{ "Obstruction", "DepthContour" }) and common.eq(row.primitive, "Curve")) or (common.eq(row.code, "Wreck") and common.eq(row.primitive, "Surface"));
+            // A class on a shape that it does not have shows only its mark.
+            const known = common.accepts(row.code, row.primitive);
+            if (known and !area and !shore and !line and !each) continue;
+            if (known and !area and (!@hasField(@TypeOf(row), "boundary") or row.boundary.len == 0)) continue;
             settings.mixed_accuracy = true;
         }
         if (overrides.len != 0) {
             const d = overrides[id];
-            settings.contours.safety = d.safety_contour;
-            settings.safety_depth = d.safety_depth;
+            settings.contours.safety = common.digits(d.safety_contour, 10);
+            settings.safety_depth = common.digits(d.safety_depth, 10);
             settings.shallow_water_dangers = d.shallow_water_dangers;
         }
         const place = index.placement(rows, id, results[0..id]) orelse continue;
@@ -284,19 +300,20 @@ test "a mixed pass keeps IDs and never dispatches a feature twice" {
         children: []const struct { code: []const u8, nodes: []const Node = &.{} } = &.{},
     };
     const Row = struct { code: []const u8 = "DepthArea", primitive: []const u8 = "Surface", root: Root = .{} };
-    const rows = [_]Row{ .{}, .{ .code = "UnregisteredFeature" }, .{}, .{ .root = .{ .children = &.{.{ .code = "complex" }} } }, .{} };
+    const rows = [_]Row{ .{}, .{ .code = "UnregisteredFeature" }, .{}, .{ .root = .{ .simple = &.{.{ .name = "depthRangeMinimumValue", .value = "?" }} } }, .{} };
     const edges = [_]bool{ false, false, true, false, false };
     var out: [rows.len][]const u8 = undefined;
     const s = Settings{ .shared_edges = false, .contours = .{ .shallow = 2, .safety = 10, .deep = 30, .four_shades = true } };
-    const a = std.testing.allocator;
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
     var scratch: Stream = .{};
-    const danger = try render(&scratch, 1, Row{ .code = "Wreck" }, s);
+    const danger = try render(&scratch, 1, Row{ .code = "Wreck", .root = .{ .simple = &.{.{ .name = "waterLevelEffect", .value = "3" }} } }, s);
     try std.testing.expect(std.mem.indexOf(u8, danger, "AlertReference:NavHazard") != null);
     try std.testing.expect(std.mem.indexOf(u8, danger, "PointInstruction:ISODGR01") != null);
     try std.testing.expect(std.mem.indexOf(u8, danger, "QUESMRK1") == null);
     const rest = try prepare(a, &rows, &edges, &out, s);
     try std.testing.expect(rest == .subset);
-    defer a.free(rest.subset);
     try std.testing.expectEqualSlices(usize, &.{ 1, 2, 3 }, rest.subset);
     for (out, 0..) |stream, i| try std.testing.expectEqual(i == 0 or i == 4, stream.len != 0);
     try std.testing.expect(try prepare(a, rows[1..4], edges[1..4], out[1..4], s) == .all);
@@ -421,7 +438,7 @@ test "a submerged slope keeps its line, label and information in Display Other" 
         .simple = &.{.{ .name = "inTheWater", .value = "true" }},
         .children = &.{
             .{ .code = "featureName", .nodes = &.{.{ .simple = &.{
-                .{ .name = "name", .value = "Cliff" }, .{ .name = "language", .value = "eng" },
+                .{ .name = "name", .value = "Cliff" }, .{ .name = "language", .value = "eng" }, .{ .name = "nameUsage", .value = "1" },
             } }} },
             .{ .code = "information", .nodes = &.{.{ .simple = &.{.{ .name = "text", .value = "Note" }} }} },
         },
@@ -453,7 +470,7 @@ test "a dredged depth can have a date, a date by itself gives no depth" {
 test "an anchorage name moves with its boundary and occurs only once" {
     const row = Case{ .code = "AnchorageArea", .primitive = "Surface", .root = .{
         .children = &.{.{ .code = "featureName", .nodes = &.{.{ .simple = &.{
-            .{ .name = "name", .value = "East" }, .{ .name = "language", .value = "eng" },
+            .{ .name = "name", .value = "East" }, .{ .name = "language", .value = "eng" }, .{ .name = "nameUsage", .value = "1" },
         } }} }},
     } };
     var out: Stream = .{};
@@ -471,7 +488,7 @@ test "a mixed danger pass leaves only the unhandled feature for Lua" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const native_wreck = Case{ .code = "Wreck" };
-    const fallback = Case{ .code = "Wreck", .root = .{ .simple = &.{.{ .name = "extra", .value = "1" }} } };
+    const fallback = Case{ .code = "Wreck", .root = .{ .simple = &.{.{ .name = "valueOfSounding", .value = "?" }} } };
     const danger = DangerSettings{ .safety_contour = 10, .safety_depth = 10, .shallow_water_dangers = true };
     const rows = [_]Case{ native_wreck, fallback, native_wreck };
     var streams: [3][]const u8 = undefined;

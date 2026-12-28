@@ -1,6 +1,9 @@
 //! Light characteristics, colours and placement of flares.
+//!
 //! Copyright (c) 2026 Jeremy Collins
-//! SPDX-License-Identifier: BSD-2-Clause
+//! SPDX-License-Identifier: MIT
+//! Follows the drawing rules of the IHO S-101 Portrayal Catalogue, (c) IHO.
+//! See THIRD_PARTY_LICENSES.md.
 
 const std = @import("std");
 const c = @import("common.zig");
@@ -8,7 +11,7 @@ const Stream = c.Stream;
 const Error = c.Error;
 const Str = []const u8;
 
-pub const Kind = enum { LightAllAround, LightAirObstruction, LightSectored };
+pub const Kind = enum { LightAllAround, LightAirObstruction, LightFogDetector, LightSectored };
 
 pub const Placement = struct {
     prior_labels: usize = 0,
@@ -22,6 +25,17 @@ const Colour = struct {
     len: usize = 0,
 
     fn parse(raw: ?Str) Error!Colour {
+        return read(raw, false);
+    }
+
+    /// The colours of a light with sectors. Its label names each colour once,
+    /// and other lights repeat one that comes back after another.
+    fn parseOnce(raw: ?Str) Error!Colour {
+        return read(raw, true);
+    }
+
+    fn read(raw: ?Str, once: bool) Error!Colour {
+        var seen = std.StaticBitSet(14).empty;
         var colours = Colour{};
         var it = std.mem.splitScalar(u8, raw orelse return colours, ',');
         const names = [_]Str{ "", "W", "B", "R", "G", "Bu", "Y", "Gy", "Br", "Y", "Vi", "Y", "Mag", "R" };
@@ -32,7 +46,11 @@ const Colour = struct {
             if (n == 0) colours.first = code;
             if (n == 1) colours.second = code;
             n += 1;
-            if (code >= names.len) return error.Unsupported;
+            // A colour that the rules do not know has no letter.
+            if (code >= names.len or code == 0) continue;
+            // Several numbers share a letter, so the number counts here.
+            if (once and seen.isSet(code)) continue;
+            seen.set(code);
             const name = names[code];
             if (c.eq(name, previous)) continue;
             if (name.len > colours.text.len - colours.len) return error.Unsupported;
@@ -144,6 +162,8 @@ const Description = struct {
     height: ?f64,
     range: ?f64,
     status: ?Str,
+    /// A person works the light.
+    manual: bool = false,
 
     fn write(d: Description, out: *Stream) Error!void {
         const abbr = [_]Str{
@@ -151,8 +171,7 @@ const Description = struct {
         };
         try out.append(d.category.words[0..d.category.len]);
         const r = d.rhythm;
-        if (r.characteristic >= abbr.len) return error.Unsupported;
-        const name = abbr[r.characteristic];
+        const name = if (r.characteristic < abbr.len) abbr[r.characteristic] else "";
         if (name.len > 0) {
             try out.append(name);
             var rest = r.group;
@@ -179,8 +198,9 @@ const Description = struct {
                 try out.append(std.fmt.bufPrint(&buf, "{d}" ++ unit, .{v}) catch return error.Unsupported);
             }
         }
-        var it = std.mem.splitScalar(u8, d.status orelse return, ',');
+        var it = std.mem.splitScalar(u8, d.status orelse "", ',');
         while (it.next()) |part| {
+            if (part.len == 0) continue;
             const status = std.fmt.parseInt(u16, part, 10) catch return error.Unsupported;
             try out.append(switch (status) {
                 2 => "(occas)",
@@ -191,6 +211,7 @@ const Description = struct {
                 else => "",
             });
         }
+        if (d.manual) try out.append("(man)");
     }
 
     fn label(d: Description, out: *Stream, placement: Placement, priority: u8, above: bool) Error!void {
@@ -217,17 +238,26 @@ fn arcStyle(out: *Stream, token: Str) Error!void {
 }
 
 pub fn draw(out: *Stream, kind: Kind, place: Placement, row: anytype, s: c.Settings) Error!void {
-    if (!c.eq(row.primitive, "Point")) return error.Unsupported;
+    const point = c.eq(row.primitive, "Point");
     const a = row.root.simple;
     // Flat S-57 attributes may be retained beside the normalized light.
     // Only accept those copies when the corresponding node is present.
-    const fields = [_][]const u8{ "categoryOfLight", "colour", "majorLight", "height", "valueOfNominalRange", "status" };
+    const fields = [_][]const u8{ "categoryOfLight", "colour", "majorLight", "height", "valueOfNominalRange", "status", "signalGeneration", "flareBearing" };
     const rhythm_fields = fields ++ [_][]const u8{ "lightCharacteristic", "signalGroup", "signalPeriod" };
-    const sector_fields = rhythm_fields ++ [_][]const u8{ "lightVisibility", "sectorArcExtension", "sectorLimitOne", "sectorLimitTwo" };
+    const sector_fields = rhythm_fields ++ [_][]const u8{ "lightVisibility", "sectorArcExtension", "sectorLimitOne", "sectorLimitTwo", "orientationValue" };
     const rhythm_node = try c.single(row.root.children, "rhythmOfLight");
     const sector_node = try c.single(row.root.children, "sectorCharacteristics");
-    try c.checkFor(@tagName(kind), a, if (kind == .LightSectored and sector_node != null) &sector_fields else if (kind == .LightAllAround and rhythm_node != null) &rhythm_fields else &fields);
-    const notes = try c.Annotations.read(row.root.children, s.preferred_language, &.{ "rhythmOfLight", "sectorCharacteristics" });
+    try c.checkFor(@tagName(kind), a, if (kind == .LightSectored and sector_node != null) &sector_fields else if (kind != .LightSectored and rhythm_node != null) &rhythm_fields else &fields);
+    const notes = try c.Annotations.read(row.code, row.root, s.preferred_language, &.{ "rhythmOfLight", "sectorCharacteristics", "orientation" });
+    // A flare belongs to a point. The ring of a major light and the marks of
+    // a flood light and a strip light have no such condition.
+    if (!point) {
+        const category = try Category.parse(if (kind == .LightAllAround) c.value(a, "categoryOfLight") else null);
+        const rhythm = if (rhythm_node) |node| c.value(node.simple, "lightCharacteristic") else null;
+        const morse = if (rhythm) |v| c.eq(v, "12") else false;
+        const ring = kind == .LightAllAround and !category.aero and !morse and c.oneOf(c.value(a, "majorLight") orelse "", &.{ "true", "1" });
+        if (category.special == null and !ring) return c.unknown(out, row, s);
+    }
     try out.scale(a, s);
     try out.start("27070", 24, s.plane());
     try out.add("Hover:true");
@@ -236,7 +266,7 @@ pub fn draw(out: *Stream, kind: Kind, place: Placement, row: anytype, s: c.Setti
         if (notes.name) |name| try out.pointName(name, "27070");
         return out.information("27070", s, notes);
     }
-    const air = kind == .LightAirObstruction;
+    const air = kind != .LightAllAround;
     const category = try Category.parse(if (air) null else c.value(a, "categoryOfLight"));
     if (category.special) |symbol| {
         try out.print("PointInstruction:{s}", .{symbol});
@@ -250,16 +280,21 @@ pub fn draw(out: *Stream, kind: Kind, place: Placement, row: anytype, s: c.Setti
         try c.checkNode(node, &.{ "lightCharacteristic", "signalGroup", "signalPeriod" }, &.{});
         break :blk try Rhythm.read(node.simple);
     } else Rhythm{};
+    const generation = try c.codes(8, a, "signalGeneration");
+    var manual = generation.isSet(5) or generation.isSet(6);
     var offset = false;
     if (!air and rhythm.characteristic != 12 and !category.aero and c.oneOf(major, &.{ "true", "1" })) {
         try out.add("ArcByRadius:0,0,26,0,360;AugmentedPath:LocalCRS,LocalCRS,LocalCRS");
         try arcStyle(out, colours.ring());
     } else {
-        offset = place.another_flare and switch (colours.first) {
+        manual = manual or generation.isSet(3);
+        const bearing = try c.number(a, "flareBearing");
+        offset = if (bearing) |v| v == 45 else place.another_flare and switch (colours.first) {
             1, 6, 11 => true,
             else => false,
         };
-        try out.print("Rotation:PortrayalCRS,{d};PointInstruction:{s};Rotation:PortrayalCRS,0", .{ @as(u8, if (offset) 45 else 135), colours.flare() });
+        const angle: Str = if (bearing != null) c.value(a, "flareBearing").? else if (offset) "45" else "135";
+        try out.print("Rotation:PortrayalCRS,{s};PointInstruction:{s};Rotation:PortrayalCRS,0", .{ angle, colours.flare() });
     }
     const description = Description{
         .category = category,
@@ -268,6 +303,7 @@ pub fn draw(out: *Stream, kind: Kind, place: Placement, row: anytype, s: c.Setti
         .range = try c.number(a, "valueOfNominalRange"),
         .height = try c.number(a, "height"),
         .status = c.value(a, "status"),
+        .manual = manual,
     };
     try description.label(out, place, if (air) 24 else 21, offset);
     if (notes.name) |name| try out.pointName(name, "27070");
@@ -366,7 +402,7 @@ fn sector(out: *Stream, place: Placement, row: anytype, s: c.Settings) Error!voi
     if (ls.children.len > 1) return error.Unsupported;
     const desc = Description{
         .category = try Category.parse(c.value(a, "categoryOfLight")),
-        .colours = try Colour.parse(c.value(ls.simple, "colour")),
+        .colours = try Colour.parseOnce(c.value(ls.simple, "colour")),
         .height = try c.number(a, "height"),
         .status = c.value(a, "status"),
         .rhythm = try Rhythm.read(sc.simple),
@@ -444,6 +480,17 @@ test "a directional light with no bearing has no ray, and a moire light keeps it
         try directional(&out, case.bearing, case.moire, case.range, d);
         for (case.has) |part| try t.expect(std.mem.indexOf(u8, out.slice(), part) != null);
         for (case.not) |part| try t.expect(std.mem.indexOf(u8, out.slice(), part) == null);
+    }
+}
+
+test "only the label of a light with sectors names each colour once" {
+    const cases = [_][3]Str{ .{ "1,3", "WR", "WR" }, .{ "1,3,1", "WR", "WRW" }, .{ "3,1,3", "RW", "RWR" }, .{ "3,3,1", "RW", "RW" }, .{ "6,1,11", "YWY", "YWY" } };
+    for (cases) |case| {
+        const once = try Colour.parseOnce(case[0]);
+        const all = try Colour.parse(case[0]);
+        try std.testing.expectEqualStrings(case[1], once.text[0..once.len]);
+        try std.testing.expectEqualStrings(case[2], all.text[0..all.len]);
+        try std.testing.expectEqualStrings(once.line(), all.line());
     }
 }
 

@@ -4,14 +4,22 @@ const std = @import("std");
 const native = @import("native.zig");
 const context = @import("context.zig");
 pub const engine = @import("rule_options").engine;
+const digits = @import("rules/common.zig").digits;
 const Allocator = std.mem.Allocator;
 
-pub fn checkRequest(dir: []const u8, tracing: bool) !void {
-    if (engine == .zig) {
-        if (dir.len != 0) return error.ExternalRulesRequireLua;
-        if (tracing) return error.TraceRequiresLua;
-    }
+pub const has_lua = @import("rule_options").lua;
+
+/// The engine for one request. The trace shows the lines of the Lua rules, and
+/// a folder of own rules has Lua, so these two always run them.
+pub fn choose(dir: []const u8, tracing: bool) error{ ExternalRulesRequireLua, TraceRequiresLua }!@TypeOf(engine) {
+    if (dir.len != 0) return if (has_lua) .lua else error.ExternalRulesRequireLua;
+    if (!tracing or engine != .zig) return engine;
+    if (!has_lua) return error.TraceRequiresLua;
+    if (!told.swap(true, .monotonic)) std.log.info("the rule trace uses the Lua rules", .{});
+    return .lua;
 }
+
+var told: std.atomic.Value(bool) = .init(false);
 
 /// Render all representatives. Declining even one row fails the request.
 /// `reference` holds Lua's result only in comparison builds.
@@ -50,11 +58,10 @@ pub fn dangers(ctx: anytype, compare_only: bool) !void {
         var scratch = native.Stream{};
         const danger = ctx.settings[i];
         var settings = base;
-        settings.contours.safety = danger.safety_contour;
-        settings.safety_depth = danger.safety_depth;
+        settings.contours.safety = digits(danger.safety_contour, 10);
+        settings.safety_depth = digits(danger.safety_depth, 10);
         settings.shallow_water_dangers = danger.shallow_water_dangers;
         if (ctx.by_edge[i]) {
-            if (!std.mem.eql(u8, ctx.adapted[i].primitive, "Surface") or !std.mem.eql(u8, ctx.adapted[i].code, "Obstruction")) return error.UnsupportedPortrayalRule;
             settings.mixed_accuracy = true;
         }
         const stream = native.render(&scratch, i, ctx.adapted[i], settings) catch return error.UnsupportedPortrayalRule;

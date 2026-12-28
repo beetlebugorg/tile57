@@ -1,5 +1,11 @@
 //! Point symbols for a sounding. The second digit names the glyph, the
 //! first digit places it relative to the centre of the number.
+//!
+//! Copyright (c) 2026 Jeremy Collins
+//! SPDX-License-Identifier: MIT
+//! Follows the drawing rules of the IHO S-101 Portrayal Catalogue, (c) IHO.
+//! See THIRD_PARTY_LICENSES.md.
+
 const std = @import("std");
 const common = @import("common.zig");
 
@@ -10,16 +16,15 @@ pub const Quality = struct {
 
     pub fn fromAttributes(attrs: anytype) common.Error!Quality {
         const horizontal = try common.code(attrs, "qualityOfHorizontalMeasurement") orelse 0;
-        const vertical = try common.code(attrs, "qualityOfVerticalMeasurement") orelse 0;
-        const technique = try common.code(attrs, "techniqueOfVerticalMeasurement") orelse 0;
-        if (horizontal > 11 or vertical > 11 or technique > 20) return error.Unsupported;
+        const vertical = try common.codes(12, attrs, "qualityOfVerticalMeasurement");
+        const technique = try common.codes(20, attrs, "techniqueOfVerticalMeasurement");
+        const status = try common.codes(20, attrs, "status");
         return .{
             .approximate = horizontal >= 2 and horizontal <= 9,
-            .doubtful = switch (vertical) {
-                3, 4, 5, 8, 9 => true,
-                else => false,
-            },
-            .swept = technique == 4 or technique == 18,
+            .doubtful = status.isSet(18) or for ([_]u8{ 3, 4, 5, 8, 9 }) |n| {
+                if (vertical.isSet(n)) break true;
+            } else false,
+            .swept = technique.isSet(4) or technique.isSet(18),
         };
     }
 };

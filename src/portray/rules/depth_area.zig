@@ -1,6 +1,13 @@
 //! Native portrayal of a depth area without edge instructions.
 //! The range and contours are in metres. An absent bound differs from zero.
+//!
+//! Copyright (c) 2026 Jeremy Collins
+//! SPDX-License-Identifier: MIT
+//! Follows the drawing rules of the IHO S-101 Portrayal Catalogue, (c) IHO.
+//! See THIRD_PARTY_LICENSES.md.
+
 const std = @import("std");
+const digits = @import("common.zig").digits;
 
 pub const Contours = struct {
     shallow: f64,
@@ -9,7 +16,7 @@ pub const Contours = struct {
     four_shades: bool,
 
     pub fn fromContext(ctx: anytype) Contours {
-        return .{ .shallow = ctx.shallow_contour, .safety = ctx.safety_contour, .deep = ctx.deep_contour, .four_shades = ctx.four_shades };
+        return .{ .shallow = digits(ctx.shallow_contour, 6), .safety = digits(ctx.safety_contour, 6), .deep = digits(ctx.deep_contour, 6), .four_shades = ctx.four_shades };
     }
 
     pub fn valid(c: Contours) bool {
@@ -26,22 +33,6 @@ pub const Range = struct {
     fn below(r: Range, contour: f64) bool {
         const low = r.minimum orelse return false;
         return low >= contour and (r.maximum == null or r.maximum.? > contour);
-    }
-
-    pub fn fromAttributes(attributes: anytype) ?Range {
-        var r = Range{};
-        for (attributes) |attr| {
-            if (std.mem.eql(u8, attr.name, "reportedDate") or std.mem.eql(u8, attr.name, "qualityOfHorizontalMeasurement")) continue;
-            const dest = if (std.mem.eql(u8, attr.name, "depthRangeMinimumValue"))
-                &r.minimum
-            else if (std.mem.eql(u8, attr.name, "depthRangeMaximumValue"))
-                &r.maximum
-            else
-                return null;
-            if (dest.* != null) return null;
-            dest.* = parseDepth(attr.value) orelse return null;
-        }
-        return r;
     }
 };
 
@@ -74,10 +65,10 @@ pub fn portray(r: Range, contours: Contours) []const u8 {
 /// A dredged area always uses the depth bands, including the shallow
 /// pattern when the chart omits both limits.
 pub fn fill(r: Range, contours: Contours) []const u8 {
-    if (r.below(contours.safety)) {
-        if (!contours.four_shades or r.below(contours.deep)) return area ++ "ColorFill:DEPDW";
-        return area ++ "ColorFill:DEPMD";
-    }
+    // The deepest contour that the area lies below wins, also when a user
+    // sets the contours in another order.
+    if (contours.four_shades and r.below(contours.deep)) return area ++ "ColorFill:DEPDW";
+    if (r.below(contours.safety)) return if (contours.four_shades) area ++ "ColorFill:DEPMD" else area ++ "ColorFill:DEPDW";
     if (contours.four_shades and r.below(contours.shallow)) return shallowFill("DEPMS");
     if (r.below(0)) return shallowFill("DEPVS");
     return shallowFill("DEPIT");
@@ -107,9 +98,7 @@ test "flat areas, straddling areas and a missing bound" {
 }
 
 test "do not reinterpret a malformed or unknown attribute" {
-    const Pair = struct { name: []const u8, value: []const u8 };
     for ([_][]const u8{ "", "unknown", "?", "nan", "inf", "1_2", "2.3.4", "10m" }) |bad| {
-        try std.testing.expect(Range.fromAttributes(&[_]Pair{.{ .name = "depthRangeMinimumValue", .value = bad }}) == null);
+        try std.testing.expect(parseDepth(bad) == null);
     }
-    try std.testing.expect(Range.fromAttributes(&[_]Pair{.{ .name = "other", .value = "1" }}) == null);
 }

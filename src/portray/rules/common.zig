@@ -1,9 +1,17 @@
 //! Shared parts of the native portrayal rules. Each feature builds its
 //! instructions privately, committing them only when the whole rule succeeds.
+//!
+//! Copyright (c) 2026 Jeremy Collins
+//! SPDX-License-Identifier: MIT
+//! Follows the drawing rules of the IHO S-101 Portrayal Catalogue, (c) IHO.
+//! See THIRD_PARTY_LICENSES.md.
+
 const std = @import("std");
 const depth = @import("depth_area.zig");
+const reads = @import("reads.zig").reads;
+pub const accepts = @import("reads.zig").accepts;
 
-pub const Error = error{Unsupported};
+pub const Error = error{ Unsupported, OutOfMemory };
 
 pub const Settings = struct {
     contours: depth.Contours,
@@ -23,8 +31,8 @@ pub const Settings = struct {
         return .{
             .contours = .fromContext(ctx),
             .shared_edges = ctx.shared_edges,
-            .safety_depth = ctx.safety_depth,
-            .safety_height = ctx.safety_height,
+            .safety_depth = digits(ctx.safety_depth, 6),
+            .safety_height = digits(ctx.safety_height, 6),
             .shallow_water_dangers = ctx.shallow_water_dangers,
             .radar_overlay = ctx.radar_overlay,
             .full_light_lines = ctx.full_light_lines,
@@ -40,17 +48,31 @@ pub const Settings = struct {
 };
 
 pub const Stream = struct {
-    // A longer stream belongs on the reference path. Never truncate one.
     buffer: [4096]u8 = undefined,
+    /// The text, if it is longer than `buffer`. An area with a long safety
+    /// contour names hundreds of edges.
+    more: []u8 = &.{},
+    /// Takes `more`. Without it a stream that is too long is an error.
+    arena: ?std.mem.Allocator = null,
     len: usize = 0,
 
     pub fn slice(self: *const Stream) []const u8 {
-        return self.buffer[0..self.len];
+        return if (self.more.len != 0) self.more[0..self.len] else self.buffer[0..self.len];
+    }
+
+    /// The free room, of `n` bytes or more.
+    fn room(self: *Stream, n: usize) Error![]u8 {
+        const all: []u8 = if (self.more.len != 0) self.more else &self.buffer;
+        if (n <= all.len - self.len) return all[self.len..];
+        const arena = self.arena orelse return error.Unsupported;
+        const more = arena.alloc(u8, 2 * (self.len + n)) catch return error.OutOfMemory;
+        @memcpy(more[0..self.len], self.slice());
+        self.more = more;
+        return more[self.len..];
     }
 
     pub fn append(self: *Stream, text: []const u8) Error!void {
-        if (text.len > self.buffer.len - self.len) return error.Unsupported;
-        @memcpy(self.buffer[self.len..][0..text.len], text);
+        @memcpy((try self.room(text.len))[0..text.len], text);
         self.len += text.len;
     }
 
@@ -61,8 +83,8 @@ pub const Stream = struct {
 
     pub fn print(self: *Stream, comptime fmt: []const u8, args: anytype) Error!void {
         if (self.len != 0) try self.append(";");
-        const added = std.fmt.bufPrint(self.buffer[self.len..], fmt, args) catch return error.Unsupported;
-        self.len += added.len;
+        const size: usize = @intCast(std.fmt.count(fmt, args));
+        self.len += (std.fmt.bufPrint(try self.room(size), fmt, args) catch unreachable).len;
     }
 
     pub fn start(self: *Stream, group: []const u8, priority: u8, plane: []const u8) Error!void {
@@ -102,8 +124,19 @@ pub const Stream = struct {
     /// Quote instruction separators in a single pass. An ampersand in
     /// the name must survive even when the next letter is an escape.
     pub fn textInstruction(self: *Stream, text: []const u8) Error!void {
+        if (text.len == 0) return;
         try self.add("TextInstruction:");
         try self.escaped(text);
+    }
+
+    /// A text in its own viewing group, then back to the group of the object.
+    /// The name of an object can be empty, if it is not in the language of the
+    /// mariner. Then only the position of the text remains.
+    pub fn named(self: *Stream, subgroup: []const u8, group: []const u8, priority: u8, prefix: []const u8, name: []const u8) Error!void {
+        if (name.len == 0) return;
+        try self.print("ViewingGroup:{s},{s};DrawingPriority:24;TextInstruction:{s}", .{ subgroup, group, prefix });
+        try self.escaped(name);
+        try self.print("ViewingGroup:{s};DrawingPriority:{d}", .{ group, priority });
     }
 
     pub fn escaped(self: *Stream, text: []const u8) Error!void {
@@ -123,23 +156,28 @@ pub const Stream = struct {
     }
 
     pub fn pointName(self: *Stream, name: []const u8, group: []const u8) Error!void {
+        if (name.len == 0) return;
         try self.add("TextAlignHorizontal:Center;TextAlignVertical:Top;LocalOffset:0,-3.51;FontColor:CHBLK");
         try self.print("ViewingGroup:32,{s};DrawingPriority:24", .{group});
         try self.textInstruction(name);
         try self.print("ViewingGroup:{s}", .{group});
     }
 
+    const reset = "LocalOffset:0,0;LinePlacement:Relative,0.5;AreaPlacement:VisibleParts;AreaCRS:GlobalGeometry;Rotation:PortrayalCRS,0;ScaleFactor:1;ClearGeometry;Hover:true";
+
     pub fn information(self: *Stream, group: []const u8, s: Settings, notes: Annotations) Error!void {
-        const reset = "LocalOffset:0,0;LinePlacement:Relative,0.5;AreaPlacement:VisibleParts;AreaCRS:GlobalGeometry;Rotation:PortrayalCRS,0;ScaleFactor:1;ClearGeometry;Hover:true";
         if (notes.has_text or notes.has_file) {
             try self.add(reset);
             if (notes.has_text) try self.print("DisplayPlane:{s};ViewingGroup:{s},90020;DrawingPriority:24;PointInstruction:INFORM01", .{ s.plane(), group });
             if (notes.has_file) try self.print("DisplayPlane:{s};ViewingGroup:{s},90021;DrawingPriority:24;PointInstruction:INFORM01", .{ s.plane(), group });
         }
-        if (notes.dated) {
-            try self.add(reset);
-            try self.print("DisplayPlane:{s};ViewingGroup:{s},90022;DrawingPriority:24;PointInstruction:CHDATD01", .{ s.plane(), group });
-        }
+        if (notes.dated) try self.dateMark(group, s);
+    }
+
+    /// The mark of an object with dates.
+    pub fn dateMark(self: *Stream, group: []const u8, s: Settings) Error!void {
+        try self.add(reset);
+        try self.print("DisplayPlane:{s};ViewingGroup:{s},90022;DrawingPriority:24;PointInstruction:CHDATD01", .{ s.plane(), group });
     }
 };
 
@@ -169,6 +207,21 @@ pub fn flag(attrs: anytype, key: []const u8) Error!bool {
     return error.Unsupported;
 }
 
+/// A setting with `n` digits that count. The rules take a setting in this form,
+/// so 5.400000000000001 is the same contour as 5.4.
+pub fn digits(v: f64, comptime n: comptime_int) f64 {
+    if (v == 0 or !std.math.isFinite(v)) return v;
+    const shift = n - 1 - @floor(@log10(@abs(v)));
+    if (@abs(shift) > 22) return v;
+    const scale = std.math.pow(f64, 10, @abs(shift));
+    return if (shift >= 0) @round(v * scale) / scale else @round(v / scale) * scale;
+}
+
+test digits {
+    for ([_][2]f64{ .{ 5.400000000000001, 5.4 }, .{ 11.499999999999998, 11.5 }, .{ -0.1 - 0.2, -0.3 }, .{ 30, 30 }, .{ 0, 0 }, .{ 1234567, 1234570 }, .{ 9.9999999, 10 } }) |pair|
+        try std.testing.expectEqual(pair[1], digits(pair[0], 6));
+}
+
 /// A list of numeric codes. The rule tests membership in the set,
 /// regardless of the order in which the chart gives the values.
 pub fn codes(comptime n: usize, attrs: anytype, key: []const u8) Error!std.StaticBitSet(n) {
@@ -187,109 +240,109 @@ pub fn oneOf(v: []const u8, names: []const []const u8) bool {
     return false;
 }
 
-/// S-57 keeps source metadata alongside the normalized attributes used
-/// for portrayal. Accept only known companions of this feature. Reading
-/// an attribute in a rule always uses its original value. Unexpected and
-/// repeated fields still fail, including in nested attributes.
-fn companion(feature: []const u8, field: []const u8) bool {
-    if (feature.len == 0) return false;
-    if (eq(field, "reportedDate") or eq(field, "name")) return true;
-    if (eq(feature, "AdministrationArea")) return oneOf(field, &.{ "jurisdiction", "nationality", "text" });
-    if (oneOf(feature, &.{ "AnchorageArea", "RadioCallingInPoint", "River" })) return eq(field, "status");
-    if (eq(feature, "Bridge")) return oneOf(field, &.{ "categoryOfOpeningBridge", "colour", "natureOfConstruction" });
-    if (eq(feature, "Building")) return oneOf(field, &.{ "buildingShape", "colour", "natureOfConstruction" });
-    if (eq(feature, "BuiltUpArea")) return eq(field, "categoryOfBuiltUpArea");
-    if (eq(feature, "CableSubmarine")) return eq(field, "waterLevelEffect");
-    if (eq(feature, "Canal")) return eq(field, "categoryOfCanal");
-    if (oneOf(feature, &.{ "CardinalBuoy", "IsolatedDangerBuoy", "LateralBuoy", "SafeWaterBuoy" })) return oneOf(field, &.{ "colourPattern", "qualityOfHorizontalMeasurement", "status" });
-    if (oneOf(feature, &.{ "CautionArea", "PrecautionaryArea" })) return eq(field, "text");
-    if (oneOf(feature, &.{ "ContiguousZone", "ContinentalShelfArea", "ExclusiveEconomicZone", "FisheryZone", "TerritorialSeaArea" })) return eq(field, "nationality");
-    if (eq(feature, "Daymark")) return oneOf(field, &.{ "categoryOfSpecialPurposeMark", "colourPattern", "qualityOfHorizontalMeasurement", "status" });
-    if (eq(feature, "Dolphin")) return oneOf(field, &.{ "text", "waterLevelEffect" });
-    if (eq(feature, "DumpingGround")) return oneOf(field, &.{ "categoryOfDumpingGround", "qualityOfHorizontalMeasurement", "status" });
-    if (eq(feature, "FogSignal")) return oneOf(field, &.{ "categoryOfFogSignal", "qualityOfHorizontalMeasurement", "signalGroup", "signalPeriod", "signalSequence", "status" });
-    if (eq(feature, "FoulGround")) return oneOf(field, &.{ "categoryOfObstruction", "qualityOfVerticalMeasurement", "waterLevelEffect" });
-    if (eq(feature, "InformationArea")) return eq(field, "fileReference");
-    if (oneOf(feature, &.{ "LocalMagneticAnomaly", "PipelineSubmarineOnLand" })) return eq(field, "qualityOfHorizontalMeasurement");
-    if (eq(feature, "Landmark")) return oneOf(field, &.{ "colour", "colourPattern", "height", "qualityOfHorizontalMeasurement", "radarConspicuous", "status", "verticalLength" });
-    if (eq(feature, "LateralBeacon")) return oneOf(field, &.{ "colourPattern", "natureOfConstruction", "qualityOfHorizontalMeasurement", "radarConspicuous", "status" });
-    if (eq(feature, "LightAllAround")) return oneOf(field, &.{ "exhibitionConditionOfLight", "lightVisibility", "qualityOfHorizontalMeasurement", "signalSequence" });
-    if (eq(feature, "LightSectored")) return oneOf(field, &.{ "exhibitionConditionOfLight", "signalSequence" });
-    if (eq(feature, "MagneticVariation")) return oneOf(field, &.{ "referenceYearForMagneticVariation", "valueOfAnnualChangeInMagneticVariation" });
-    if (eq(feature, "MarineFarmCulture")) return oneOf(field, &.{ "categoryOfMarineFarmCulture", "qualityOfVerticalMeasurement", "waterLevelEffect" });
-    if (eq(feature, "MilitaryPracticeArea")) return oneOf(field, &.{ "categoryOfMilitaryPracticeArea", "status" });
-    if (eq(feature, "MooringBuoy")) return oneOf(field, &.{ "qualityOfHorizontalMeasurement", "status" });
-    if (eq(feature, "Obstruction")) return oneOf(field, &.{ "condition", "natureOfSurface", "text" });
-    if (eq(feature, "OffshorePlatform")) return oneOf(field, &.{ "categoryOfOffshorePlatform", "colour", "condition" });
-    if (eq(feature, "OilBarrier")) return eq(field, "categoryOfOilBarrier");
-    if (eq(feature, "Pile")) return oneOf(field, &.{ "categoryOfPile", "condition", "qualityOfHorizontalMeasurement" });
-    if (eq(feature, "PilotBoardingPlace")) return eq(field, "categoryOfPilotBoardingPlace");
-    if (eq(feature, "Pontoon")) return oneOf(field, &.{ "condition", "status" });
-    if (eq(feature, "PylonBridgeSupport")) return eq(field, "categoryOfPylon");
-    if (eq(feature, "QualityOfBathymetricData")) return oneOf(field, &.{ "categoryOfTemporalVariation", "dataAssessment", "fullSeafloorCoverageAchieved" });
-    if (eq(feature, "RadarTransponderBeacon")) return oneOf(field, &.{ "categoryOfRadarTransponderBeacon", "qualityOfHorizontalMeasurement", "signalGroup" });
-    if (eq(feature, "RadioStation")) return oneOf(field, &.{ "callSign", "qualityOfHorizontalMeasurement", "signalFrequency" });
-    if (eq(feature, "RestrictedArea")) return oneOf(field, &.{ "status", "text" });
-    if (eq(feature, "SeaAreaNamedWaterArea")) return oneOf(field, &.{ "categoryOfSeaArea", "qualityOfHorizontalMeasurement" });
-    if (eq(feature, "SeabedArea")) return oneOf(field, &.{ "colour", "natureOfSurfaceQualifyingTerms", "qualityOfHorizontalMeasurement" });
-    if (eq(feature, "Seagrass")) return oneOf(field, &.{ "categoryOfWeedKelp", "qualityOfHorizontalMeasurement" });
-    if (oneOf(feature, &.{ "SeparationZoneOrLine", "TrafficSeparationSchemeBoundary", "TrafficSeparationSchemeLanePart" })) return eq(field, "iMOAdopted");
-    if (eq(feature, "ShorelineConstruction")) return oneOf(field, &.{ "height", "natureOfConstruction", "status", "text" });
-    if (eq(feature, "SiloTank")) return oneOf(field, &.{ "height", "product", "qualityOfHorizontalMeasurement" });
-    if (eq(feature, "SlopingGround")) return eq(field, "categoryOfSlope");
-    if (oneOf(feature, &.{ "SoundingDatum", "VerticalDatumOfData" })) return eq(field, "verticalDatum");
-    if (eq(feature, "SpecialPurposeGeneralBeacon")) return oneOf(field, &.{ "colourPattern", "height", "natureOfConstruction", "qualityOfHorizontalMeasurement", "radarConspicuous", "status", "verticalLength" });
-    if (eq(feature, "SpecialPurposeGeneralBuoy")) return oneOf(field, &.{ "colourPattern", "qualityOfHorizontalMeasurement", "radarConspicuous", "status" });
-    if (eq(feature, "WeedKelp")) return eq(field, "categoryOfWeedKelp");
-    return false;
-}
 pub fn check(attrs: anytype, allowed: []const []const u8) Error!void {
     return checkFor("", attrs, allowed);
 }
+
+/// S-57 keeps source metadata alongside the attributes used for portrayal.
+/// Ignore an attribute only when the reference rule of this class does not
+/// read it. One that it reads and this rule does not know, declines. Repeated
+/// fields always fail.
 pub fn checkFor(feature: []const u8, attrs: anytype, allowed: []const []const u8) Error!void {
     for (attrs, 0..) |attr, i| {
-        if (!eq(attr.name, "scaleMinimum") and !oneOf(attr.name, allowed) and !companion(feature, attr.name)) return error.Unsupported;
+        if (!oneOf(attr.name, &.{ "scaleMinimum", "pictorialRepresentation" }) and !oneOf(attr.name, allowed) and reads(feature, attr.name)) return error.Unsupported;
         if (value(attrs[0..i], attr.name) != null) return error.Unsupported;
     }
 }
 
 pub const Annotations = struct {
+    /// Empty if the object has a name, and none for the mariner.
     name: ?[]const u8 = null,
     has_text: bool = false,
     has_file: bool = false,
     dated: bool = false,
 
-    pub fn read(children: anytype, lang: []const u8, other: []const []const u8) Error!Annotations {
-        var result = Annotations{};
-        var fallback: ?[]const u8 = null;
+    pub fn read(feature: []const u8, root: anytype, lang: []const u8, other: []const []const u8) Error!Annotations {
+        const children = root.children;
+        var result = Annotations{ .has_file = value(root.simple, "pictorialRepresentation") != null };
+        var named = false;
         for (children) |child| {
             if (eq(child.code, "featureName")) {
-                for (child.nodes) |node| {
-                    // The first match for the preferred language wins.
-                    // Later alternatives need not even have been fetched.
-                    if (result.name != null) break;
-                    const name = value(node.simple, "name") orelse return error.Unsupported;
-                    if (name.len == 0 or std.mem.indexOfAny(u8, name, "\r\n\x00") != null) return error.Unsupported;
-                    if (eq(value(node.simple, "language") orelse "", lang)) result.name = name;
-                    if (eq(value(node.simple, "nameUsage") orelse "", "1") and fallback == null) fallback = name;
-                }
+                // The rules look for a text only if the first node has a name.
+                named = named or (child.nodes.len != 0 and value(child.nodes[0].simple, "name") != null);
+                // The nodes of one attribute are together.
+                if (result.name == null) result.name = shownName(child.nodes, lang);
             } else if (eq(child.code, "information")) {
-                if (child.nodes.len == 0) return error.Unsupported;
                 for (child.nodes) |node| {
                     const text = value(node.simple, "text") != null;
                     const file = value(node.simple, "fileReference") != null;
-                    if (!text and !file) return error.Unsupported;
                     result.has_text = result.has_text or text;
                     result.has_file = result.has_file or file;
                 }
             } else if (oneOf(child.code, &.{ "fixedDateRange", "periodicDateRange" })) {
                 result.dated = true;
-            } else if (!oneOf(child.code, other)) return error.Unsupported;
+            } else if (feature.len != 0 and !oneOf(child.code, other) and reads(feature, child.code)) return error.Unsupported;
         }
-        if (result.name == null) result.name = fallback;
+        if (result.name == null and named) result.name = "";
         return result;
     }
 };
+
+/// The name of an object to show. `languages` is a list, and the first
+/// language with a name wins. Without one, it is the first default name of the
+/// chart, with a `nameUsage` of 1. A name with no usage, or with one that is
+/// not 1 or 2, is not for a chart.
+fn shownName(nodes: anytype, languages: []const u8) ?[]const u8 {
+    if (nodes.len == 0 or value(nodes[0].simple, "name") == null) return null;
+    var default: ?[]const u8 = null;
+    var it = std.mem.tokenizeAny(u8, languages, ", \t\r\n");
+    while (it.next()) |language| for (nodes) |node| {
+        const name = value(node.simple, "name") orelse continue;
+        const usage = value(node.simple, "nameUsage") orelse continue;
+        const first = eq(usage, "1");
+        if ((first or eq(usage, "2")) and eq(value(node.simple, "language") orelse "", language)) return name;
+        if (first and default == null) default = name;
+    };
+    return default;
+}
+
+test "a name needs a usage, and the languages go in their order" {
+    const Attribute = struct { name: []const u8, value: []const u8 };
+    const Node = struct { simple: []const Attribute };
+    const make = struct {
+        fn node(comptime language: []const u8, comptime usage: []const u8, comptime name: []const u8) Node {
+            return .{ .simple = &.{ .{ .name = "language", .value = language }, .{ .name = "nameUsage", .value = usage }, .{ .name = "name", .value = name } } };
+        }
+    }.node;
+    const nodes = [_]Node{ comptime make("eng", "1", "South"), comptime make("und", "2", "Zuid"), comptime make("fra", "3", "Sud") };
+    for ([_][3][]const u8{ .{ "eng", "South", "" }, .{ "nld,und,eng", "Zuid", "" }, .{ "nld, eng,und", "South", "" }, .{ "fra,und", "Zuid", "" }, .{ "fra", "South", "" } }) |case|
+        try std.testing.expectEqualStrings(case[1], shownName(&nodes, case[0]).?);
+    try std.testing.expect(shownName(&nodes, "") == null);
+    try std.testing.expect(shownName(nodes[1..], "fra") == null);
+    const plain = [_]Node{.{ .simple = &.{ .{ .name = "language", .value = "eng" }, .{ .name = "name", .value = "No usage" } } }};
+    try std.testing.expect(shownName(&plain, "eng") == null);
+}
+
+/// The first name of an object in any language.
+pub fn firstName(children: anytype) ?[]const u8 {
+    for (children) |child| if (eq(child.code, "featureName") and child.nodes.len != 0) return value(child.nodes[0].simple, "name");
+    return null;
+}
+
+/// The mark of an object that the rules cannot draw, such as a class on a
+/// primitive that it does not have. It has no minimum scale.
+pub fn unknown(out: *Stream, row: anytype, s: Settings) Error!void {
+    const notes = try Annotations.read("", row.root, s.preferred_language, &.{});
+    if (eq(row.primitive, "Surface")) {
+        try out.start("21010", 15, "UnderRadar");
+        try out.add("PointInstruction:QUESMRK1");
+        try out.add(if (s.plain_boundaries) "Dash:0,3.6;LineStyle:_simple_,5.4,0.32,CHMGD;LineInstruction:_simple_" else "LineInstruction:QUESMRK1");
+    } else {
+        try out.print("DisplayPlane:{s};ViewingGroup:21010;DrawingPriority:15;", .{s.plane()});
+        try out.append(if (eq(row.primitive, "Point")) "PointInstruction:QUESMRK1" else "LineInstruction:QUESMRK1");
+    }
+    try out.information("21010", s, notes);
+}
 
 test "names escape separators once" {
     var out = Stream{};

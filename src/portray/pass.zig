@@ -8,6 +8,7 @@ const trace = @import("trace.zig");
 const host = @import("host.zig");
 const Ctx = host.Ctx;
 const dispatch = @import("dispatch.zig");
+const depth_edges = @import("rules/depth_edges.zig");
 const Context = @import("context.zig").Context;
 
 /// Run the S-101 rules over `adapted` with `ov`, returning a stream array indexed
@@ -20,7 +21,7 @@ pub fn runAdapted(arena: std.mem.Allocator, cell: *const s57.Cell, adapted: []co
 /// `runAdapted` with a trace in `sink`. A `strict` pass is an error when a
 /// feature has no outcome.
 pub fn runPass(arena: std.mem.Allocator, cell: *const s57.Cell, adapted: []const adapter.Adapted, rules_dir: []const u8, pctx: Context, sink: ?*trace.Sink, strict: bool) ![]?[]const u8 {
-    try dispatch.checkRequest(rules_dir, sink != null);
+    const engine = try dispatch.choose(rules_dir, sink != null);
     // Portrayal dedup: a Curve/Surface feature with no FFPT relationship portrays as a
     // pure function of (class, primitive, attributes) — see dedupKey. Run the S-101
     // rules ONCE per distinct key and fan the instruction stream out to the rest, so a
@@ -57,14 +58,20 @@ pub fn runPass(arena: std.mem.Allocator, cell: *const s57.Cell, adapted: []const
         }
         src[i] = reduced.items.len;
         try reduced.append(arena, ad);
-        if (dispatch.engine != .lua and own_edges) {
+        if (engine != .lua and own_edges) {
             try reduced.items[reduced.items.len - 1].attachEdges(arena, cell);
         }
         try by_edge.append(arena, own_edges);
     }
 
+    var edge_features: std.AutoHashMapUnmanaged(u32, std.ArrayList(usize)) = .empty;
+    if (pctx.shared_edges) {
+        edge_features = try featuresOnEdges(arena, cell, adapted, src);
+        if (engine != .lua) try depth_edges.attach(arena, cell, reduced.items, &edge_features);
+    }
+    if (engine != .lua) try markStructures(arena, cell, reduced.items);
     const results = try arena.alloc([]const u8, reduced.items.len);
-    if (dispatch.engine == .zig) {
+    if (engine == .zig) {
         try dispatch.rows(arena, reduced.items, by_edge.items, results, pctx, null);
         return collect(arena, cell, adapted, src, results);
     }
@@ -97,8 +104,8 @@ pub fn runPass(arena: std.mem.Allocator, cell: *const s57.Cell, adapted: []const
         try t.bind(fis, codes);
     }
 
-    var ctx = Ctx{ .adapted = reduced.items, .results = results, .arena = arena, .cell = cell, .feat_to_adapted = feat_to_adapted, .trace = sink, .by_edge = by_edge.items };
-    if (strict or dispatch.engine == .compare) ctx.emissions = try .init(arena, results.len);
+    var ctx = Ctx{ .adapted = reduced.items, .results = results, .arena = arena, .cell = cell, .feat_to_adapted = feat_to_adapted, .trace = sink, .by_edge = by_edge.items, .edge_features = edge_features };
+    if (strict or engine == .compare) ctx.emissions = try .init(arena, results.len);
     for (reduced.items, 0..) |ad, i| {
         if (feat_to_adapted[ad.feature_index] != i) continue; // one entry for each structure
         for (cell.features[ad.feature_index].frefs) |fr| {
@@ -108,26 +115,54 @@ pub fn runPass(arena: std.mem.Allocator, cell: *const s57.Cell, adapted: []const
             try e.value_ptr.append(arena, i);
         }
     }
-    if (pctx.shared_edges) {
-        for (adapted) |ad| {
-            if (!host.readsEdges(ad.code)) continue;
-            for (cell.features[ad.feature_index].refs) |ref| {
-                if (ref.name.rcnm == s57.RCNM_VE) _ = try ctx.edge_features.getOrPutValue(arena, ref.name.rcid, .empty);
-            }
+    if (dispatch.has_lua) try host.run(&ctx, rules_dir, pctx);
+    if (engine == .compare) try dispatch.compare(arena, reduced.items, by_edge.items, results, pctx);
+    return collect(arena, cell, adapted, src, results);
+}
+
+/// Tell each distance mark if a feature of this pass is its structure or its
+/// equipment.
+pub fn markStructures(arena: std.mem.Allocator, cell: *const s57.Cell, rows: []adapter.Adapted) !void {
+    var marks: std.AutoHashMapUnmanaged(usize, usize) = .empty; // feature index -> row
+    for (rows, 0..) |row, i| {
+        if (std.mem.eql(u8, row.code, "DistanceMark")) try marks.put(arena, row.feature_index, i);
+    }
+    if (marks.size == 0) return;
+    for (rows) |row| for (cell.features[row.feature_index].frefs) |ref| {
+        const other = cell.featureIndexByFoid(ref.lnam) orelse continue;
+        if (other == row.feature_index) continue;
+        // The structure names its equipment with the pointer of a slave.
+        if (ref.rind == 2) if (marks.get(other)) |i| {
+            rows[i].on_structure = true;
+        };
+        if (marks.get(row.feature_index)) |i| {
+            if (!rows[i].on_structure) rows[i].on_structure = for (rows) |r| {
+                if (r.feature_index == other) break true;
+            } else false;
         }
-        // A feature that shares its result has the class and the attributes of
-        // its representative, which is all that DEPARE03 reads of a neighbour.
-        for (adapted, src) |ad, ri| {
-            for (cell.features[ad.feature_index].refs) |ref| {
-                if (ref.name.rcnm != s57.RCNM_VE) continue;
-                const list = ctx.edge_features.getPtr(ref.name.rcid) orelse continue;
-                if (std.mem.indexOfScalar(usize, list.items, ri) == null) try list.append(arena, ri);
-            }
+    };
+}
+
+/// For each edge of a depth area or a dredged area, the reduced indexes of the
+/// features on it.
+pub fn featuresOnEdges(arena: std.mem.Allocator, cell: *const s57.Cell, adapted: []const adapter.Adapted, src: []const usize) !std.AutoHashMapUnmanaged(u32, std.ArrayList(usize)) {
+    var on: std.AutoHashMapUnmanaged(u32, std.ArrayList(usize)) = .empty;
+    for (adapted) |ad| {
+        if (!host.readsEdges(ad.code)) continue;
+        for (cell.features[ad.feature_index].refs) |ref| {
+            if (ref.name.rcnm == s57.RCNM_VE) _ = try on.getOrPutValue(arena, ref.name.rcid, .empty);
         }
     }
-    try host.run(&ctx, rules_dir, pctx);
-    if (dispatch.engine == .compare) try dispatch.compare(arena, reduced.items, by_edge.items, results, pctx);
-    return collect(arena, cell, adapted, src, results);
+    // A feature that shares its result has the class and the attributes of
+    // its representative, which is all that DEPARE03 reads of a neighbour.
+    for (adapted, src) |ad, ri| {
+        for (cell.features[ad.feature_index].refs) |ref| {
+            if (ref.name.rcnm != s57.RCNM_VE) continue;
+            const list = on.getPtr(ref.name.rcid) orelse continue;
+            if (std.mem.indexOfScalar(usize, list.items, ri) == null) try list.append(arena, ri);
+        }
+    }
+    return on;
 }
 
 fn collect(arena: std.mem.Allocator, cell: *const s57.Cell, adapted: []const adapter.Adapted, src: []const usize, results: []const []const u8) ![]?[]const u8 {
