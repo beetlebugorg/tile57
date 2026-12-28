@@ -200,6 +200,48 @@ command tile57_zip_open_tiles {
     }
 }
 
+command tile57_zip_inventory {
+    group c:Render
+    synopsis {tile57_status tile57_zip_inventory(tile57_zip *zip, tile57_inventory **out, tile57_error *err);}
+    summary {Lists the charts and updates in an open ZIP, with the edition, update, scale, and bounds of each.}
+    description {
+        The rows are those of `tile57_inventory_open` for a folder, in the order of the names. The path of a row is the name of its entry, which `tile57_zip_open_tiles` takes. The updates have rows of their own. A damaged entry, or one that is not a chart, has the kind `TILE57_FILE_OTHER` and a reason.
+
+        The call reads each entry once, on up to four threads. Call it away from the thread of the window. The ZIP can close before the inventory.
+    }
+    argument out { summary {Gets the handle on `TILE57_OK`, and NULL on a failure.} }
+    status TILE57_ERR_BADARG {An argument is NULL.}
+    status TILE57_ERR_IO {The ZIP is gone.}
+    code c {
+        tile57_zip *zip = NULL;
+        tile57_inventory *inv = NULL;
+        tile57_error err;
+        if (tile57_zip_open("MD_ENCs.zip", &zip, &err) != TILE57_OK) return 1;
+        if (tile57_zip_inventory(zip, &inv, &err) != TILE57_OK) return 1;
+        size_t n;
+        const tile57_inventory_row *rows = tile57_inventory_rows(inv, &n);
+        for (size_t i = 0; i < n; i++)
+            printf("%s edition %s update %s\n", rows[i].path, rows[i].edition, rows[i].update);
+        tile57_inventory_close(inv);
+        tile57_zip_close(zip);
+    }
+    see {tile57_zip_open_tiles tile57_inventory_rows tile57_inventory_close}
+    zig {
+        function {tile57.inventory.ofZip}
+        errors tile57.inventory.ofZip {anyerror}
+        synopsis {pub fn inventory.ofZip(set: *ZipSet) !*Inventory}
+        code {
+            fn listZip() !void {
+                const set = try tile57.ZipSet.open(io, "MD_ENCs.zip");
+                defer set.release();
+                const inv = try tile57.inventory.ofZip(set);
+                defer inv.deinit();
+                for (inv.rows) |row| std.debug.print("{s} {s}\n", .{ row.path, row.edition });
+            }
+        }
+    }
+}
+
 command tile57_zip_close {
     group c:Render
     synopsis {void tile57_zip_close(tile57_zip *zip);}

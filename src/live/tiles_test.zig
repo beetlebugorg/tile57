@@ -537,6 +537,61 @@ test "a chart in a ZIP that lacks an update opens and names it, and an update al
     } else |_| {}
 }
 
+test "the rows of a ZIP are the rows of its folder, and a damaged entry has a reason" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var tmp = t.tmpDir(.{});
+    defer tmp.cleanup();
+    const root = try std.fs.path.join(a, &.{ ".zig-cache", "tmp", &tmp.sub_path });
+    const file = try std.fs.path.join(a, &.{ root, "set.zip" });
+    const entries = [_]zipsrc.TestFile{
+        .{ .name = "TS5TEST2.000", .data = try tc.s57Base(a, .{ .stem = "TS5TEST2", .edition = "7" }, true), .deflate = true },
+        .{ .name = "README.TXT", .data = "no chart", .deflate = false },
+        .{ .name = "TS5TEST1.002", .data = try tc.s57Update(a, .{ .update = 2 }, .adds), .deflate = true },
+        .{ .name = "TS5TEST1.000", .data = try tc.s57Base(a, .{}, true), .deflate = true },
+        .{ .name = "TS5TEST3.000", .data = "no chart, and it stands as it is", .deflate = false },
+    };
+    try zipsrc.writeTestZip(a, io, file, &entries);
+    for (entries) |e| try tmp.dir.writeFile(io, .{ .sub_path = e.name, .data = e.data });
+    const set = try tile57.ZipSet.open(io, file);
+    const inv = try tile57.inventory.ofZip(set);
+    set.release();
+    defer inv.deinit();
+    const folder = try tile57.inventory.open(io, root);
+    defer folder.deinit();
+    try t.expectEqual(@as(usize, 4), inv.rows.len);
+    try t.expectEqual(folder.rows.len, inv.rows.len);
+    for (folder.rows, inv.rows) |want, got| {
+        try t.expectEqualStrings(std.fs.path.basename(want.path), got.path);
+        var same = got;
+        same.path = want.path;
+        try t.expectEqualDeep(want, same);
+    }
+    try t.expectEqualStrings("7", inv.rows[2].edition);
+    try t.expectEqualStrings("2", inv.rows[1].update);
+    try t.expect(inv.rows[2].bounds != null);
+
+    // One wrong byte in an entry costs its own row and no other.
+    const bytes = try tmp.dir.readFileAlloc(io, "set.zip", a, .unlimited);
+    bytes[std.mem.indexOf(u8, bytes, "it stands").?] ^= 1;
+    try tmp.dir.writeFile(io, .{ .sub_path = "bad.zip", .data = bytes });
+    const at = try std.fs.path.join(a, &.{ root, "bad.zip" });
+    const bad = try tile57.ZipSet.open(io, at);
+    defer bad.release();
+    const rows = try tile57.inventory.ofZip(bad);
+    defer rows.deinit();
+    try t.expectEqualStrings("ChecksumMismatch", rows.rows[3].reason);
+    try t.expectEqualStrings("7", rows.rows[2].edition);
+
+    // The rows are those of the ZIP that is there now.
+    try zipsrc.writeTestZip(a, io, at, entries[2..4]);
+    const now = try tile57.inventory.ofZip(bad);
+    defer now.deinit();
+    try t.expectEqual(@as(usize, 2), now.rows.len);
+    try t.expectEqualStrings("2", now.rows[1].update);
+}
+
 test "a withdrawn chart from its files hides its older copy" {
     var l: Library = undefined;
     try l.init();

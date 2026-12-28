@@ -191,8 +191,8 @@ typedef struct {
 typedef struct tile57_inventory tile57_inventory;
 
 /* Report the files under `path` that look like charts. `path` is one file, or
- * a directory walked to the bottom. An exchange set still in its .zip is out
- * of scope: an entry inflates before it can be read.
+ * a directory walked to the bottom. For an exchange set
+ * still in its .zip, see tile57_zip_inventory.
  *
  * An extension shortlists the files to open (.000 through .999, .pmtiles,
  * .mbtiles, .kap, .bsb). The file then states what it is: a dataset states its
@@ -624,6 +624,13 @@ void tile57_zip_close(tile57_zip *zip);
  * empty tile. */
 tile57_status tile57_zip_open_tiles(tile57_zip *zip, const char *name, tile57_chart **out,
                                     tile57_error *err);
+
+/* The rows of tile57_inventory_open for the charts and updates in an open ZIP, in the
+ * order of their names. `path` is the name of the entry, and `bytes` its size when it is
+ * unpacked. An entry that is damaged or is no chart has a reason. The ZIP can close
+ * before the inventory. The call reads each entry once, so keep it off the thread of the
+ * window. Read and close the result as each other inventory. */
+tile57_status tile57_zip_inventory(tile57_zip *zip, tile57_inventory **out, tile57_error *err);
 
 /* What happened when a chart from tile57_chart_open_tiles last had to be made ready or
  * to make a tile: TILE57_OK, or the error with its reason in err. A call of the

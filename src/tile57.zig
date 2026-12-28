@@ -219,6 +219,7 @@ fn bakeAssets(io: std.Io, gpa: std.mem.Allocator, catalog_dir: []const u8) !Bake
 pub const Inventory = chart.Inventory;
 pub const inventory = struct {
     pub const open = chart.inventoryOpen;
+    pub const ofZip = chart.inventoryOfZip;
     pub const Row = chart.InventoryRow;
     pub const FileKind = chart.FileKind;
     pub const Standard = chart.Standard;
