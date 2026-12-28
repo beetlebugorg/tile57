@@ -203,7 +203,14 @@ fn arcStyle(out: *Stream, colour: Colour) Error!void {
 pub fn draw(out: *Stream, kind: Kind, place: Placement, row: anytype, s: c.Settings) Error!void {
     if (!c.eq(row.primitive, "Point")) return error.Unsupported;
     const a = row.root.simple;
-    try c.checkFor(@tagName(kind), a, &.{ "categoryOfLight", "colour", "majorLight", "height", "valueOfNominalRange", "status" });
+    // Flat S-57 attributes may be retained beside the normalized light.
+    // Only accept those copies when the corresponding node is present.
+    const fields = [_][]const u8{ "categoryOfLight", "colour", "majorLight", "height", "valueOfNominalRange", "status" };
+    const rhythm_fields = fields ++ [_][]const u8{ "lightCharacteristic", "signalGroup", "signalPeriod" };
+    const sector_fields = rhythm_fields ++ [_][]const u8{ "lightVisibility", "sectorArcExtension", "sectorLimitOne", "sectorLimitTwo" };
+    const rhythm_node = try c.single(row.root.children, "rhythmOfLight");
+    const sector_node = try c.single(row.root.children, "sectorCharacteristics");
+    try c.checkFor(@tagName(kind), a, if (kind == .LightSectored and sector_node != null) &sector_fields else if (kind == .LightAllAround and rhythm_node != null) &rhythm_fields else &fields);
     const notes = try c.Annotations.read(row.root.children, s.preferred_language, &.{ "rhythmOfLight", "sectorCharacteristics" });
     try out.scale(a, s);
     try out.start("27070", 24, s.plane());
@@ -223,12 +230,10 @@ pub fn draw(out: *Stream, kind: Kind, place: Placement, row: anytype, s: c.Setti
     const colours = try Colour.parse(c.value(a, "colour"));
     const major = c.value(a, "majorLight") orelse "false";
     if (!c.oneOf(major, &.{ "true", "false", "1", "0" })) return error.Unsupported;
-    var rhythm = Rhythm{};
-    for (row.root.children) |child| {
-        if (!c.eq(child.code, "rhythmOfLight")) continue;
-        if (child.nodes.len != 1) return error.Unsupported;
-        rhythm = try Rhythm.read(child.nodes[0].simple);
-    }
+    const rhythm = if (rhythm_node) |node| blk: {
+        try c.checkNode(node, &.{ "lightCharacteristic", "signalGroup", "signalPeriod" }, &.{});
+        break :blk try Rhythm.read(node.simple);
+    } else Rhythm{};
     var offset = false;
     if (!air and rhythm.characteristic != 12 and !category.aero and c.oneOf(major, &.{ "true", "1" })) {
         try out.add("ArcByRadius:0,0,26,0,360;AugmentedPath:LocalCRS,LocalCRS,LocalCRS");
@@ -325,8 +330,10 @@ fn sector(out: *Stream, place: Placement, row: anytype, s: c.Settings) Error!voi
     const a = row.root.simple;
     const sc = try c.single(row.root.children, "sectorCharacteristics") orelse return;
     if (comptime !@hasField(@TypeOf(sc.*), "children")) return error.Unsupported;
-    const ls = try c.single(sc.children, "lightSector") orelse return;
-    try c.check(ls.simple, &.{ "colour", "valueOfNominalRange", "lightVisibility", "sectorArcExtension" });
+    try c.checkNode(sc, &.{ "lightCharacteristic", "signalGroup", "signalPeriod" }, &.{"lightSector"});
+    const ls = try c.single(sc.children, "lightSector") orelse return error.Unsupported;
+    try c.checkNode(ls, &.{ "colour", "valueOfNominalRange", "lightVisibility", "sectorArcExtension" }, &.{ "sectorLimit", "directionalCharacter" });
+    if (ls.children.len > 1) return error.Unsupported;
     const desc = Description{
         .category = try Category.parse(c.value(a, "categoryOfLight")),
         .colours = try Colour.parse(c.value(ls.simple, "colour")),
@@ -337,13 +344,18 @@ fn sector(out: *Stream, place: Placement, row: anytype, s: c.Settings) Error!voi
     };
     const range = desc.range orelse 9;
     if (try c.single(ls.children, "sectorLimit")) |limits| {
+        try c.checkNode(limits, &.{}, &.{ "sectorLimitOne", "sectorLimitTwo" });
         const first = try c.single(limits.children, "sectorLimitOne") orelse return error.Unsupported;
         const second = try c.single(limits.children, "sectorLimitTwo") orelse return error.Unsupported;
+        try c.checkNode(first, &.{"sectorBearing"}, &.{});
+        try c.checkNode(second, &.{"sectorBearing"}, &.{});
         const a1 = try scaled(c.value(first.simple, "sectorBearing") orelse return error.Unsupported);
         const a2 = try scaled(c.value(second.simple, "sectorBearing") orelse return error.Unsupported);
         try arc(out, a1, a2, if (s.full_light_lines) range else null, desc.colours, try obscured(c.value(ls.simple, "lightVisibility")), try c.flag(ls.simple, "sectorArcExtension"));
     } else if (try c.single(ls.children, "directionalCharacter")) |dir| {
+        try c.checkNode(dir, &.{}, &.{"orientation"});
         const node = try c.single(dir.children, "orientation") orelse return error.Unsupported;
+        try c.checkNode(node, &.{"orientationValue"}, &.{});
         const angle = try scaled(c.value(node.simple, "orientationValue") orelse return error.Unsupported);
         try directional(out, angle, range, desc);
     } else {

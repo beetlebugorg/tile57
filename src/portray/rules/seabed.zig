@@ -26,7 +26,10 @@ pub fn draw(out: *c.Stream, row: anytype, s: c.Settings) c.Error!void {
     const area = c.eq(row.primitive, "Surface");
     if (!area and !c.eq(row.primitive, "Point")) return error.Unsupported;
     const a = row.root.simple;
-    try c.checkFor("SeabedArea", a, &.{"waterLevelEffect"});
+    const nested = for (row.root.children) |child| {
+        if (c.eq(child.code, "surfaceCharacteristics") and child.nodes.len != 0) break true;
+    } else false;
+    try c.checkFor("SeabedArea", a, if (nested) &.{ "waterLevelEffect", "natureOfSurface" } else &.{"waterLevelEffect"});
     const water = try c.code(a, "waterLevelEffect") orelse 0;
     const notes = try c.Annotations.read(row.root.children, s.preferred_language, &.{"surfaceCharacteristics"});
     const group = "34010";

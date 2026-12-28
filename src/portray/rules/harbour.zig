@@ -175,7 +175,7 @@ pub fn draw(out: *Stream, kind: Kind, _: usize, row: anytype, s: c.Settings) Err
         else => null,
     };
     const value = if (key) |k| blk: {
-        try c.checkFor(@tagName(kind), attrs, if (kind == .SlopeTopline) &.{ k, "inTheWater" } else &.{k});
+        try c.checkFor(@tagName(kind), attrs, if (kind == .SlopeTopline) &.{ k, "inTheWater" } else if (kind == .ProductionStorageArea) &.{ k, "visualProminence" } else &.{k});
         if (kind == .HarbourFacility or kind == .AirportAirfield or kind == .RadioStation) {
             const set = try c.codes(11, attrs, k);
             // Choose the first matching category in symbol priority order.

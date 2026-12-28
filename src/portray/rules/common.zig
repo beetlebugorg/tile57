@@ -197,7 +197,6 @@ fn companion(feature: []const u8, field: []const u8) bool {
     if (eq(feature, "Bridge")) return oneOf(field, &.{ "categoryOfOpeningBridge", "colour", "natureOfConstruction" });
     if (eq(feature, "Building")) return oneOf(field, &.{ "buildingShape", "colour", "natureOfConstruction" });
     if (eq(feature, "BuiltUpArea")) return eq(field, "categoryOfBuiltUpArea");
-    if (eq(feature, "CableOverhead")) return eq(field, "verticalClearanceFixed");
     if (eq(feature, "CableSubmarine")) return eq(field, "waterLevelEffect");
     if (eq(feature, "Canal")) return eq(field, "categoryOfCanal");
     if (oneOf(feature, &.{ "CardinalBuoy", "IsolatedDangerBuoy", "LateralBuoy", "SafeWaterBuoy" })) return oneOf(field, &.{ "colourPattern", "qualityOfHorizontalMeasurement", "status" });
@@ -207,13 +206,13 @@ fn companion(feature: []const u8, field: []const u8) bool {
     if (eq(feature, "Dolphin")) return oneOf(field, &.{ "text", "waterLevelEffect" });
     if (eq(feature, "DumpingGround")) return oneOf(field, &.{ "categoryOfDumpingGround", "qualityOfHorizontalMeasurement", "status" });
     if (eq(feature, "FogSignal")) return oneOf(field, &.{ "categoryOfFogSignal", "qualityOfHorizontalMeasurement", "signalGroup", "signalPeriod", "signalSequence", "status" });
-    if (eq(feature, "FoulGround")) return oneOf(field, &.{ "categoryOfObstruction", "qualityOfVerticalMeasurement", "valueOfSounding", "waterLevelEffect" });
+    if (eq(feature, "FoulGround")) return oneOf(field, &.{ "categoryOfObstruction", "qualityOfVerticalMeasurement", "waterLevelEffect" });
     if (eq(feature, "InformationArea")) return eq(field, "fileReference");
-    if (oneOf(feature, &.{ "LandArea", "LocalMagneticAnomaly", "PipelineSubmarineOnLand" })) return eq(field, "qualityOfHorizontalMeasurement");
+    if (oneOf(feature, &.{ "LocalMagneticAnomaly", "PipelineSubmarineOnLand" })) return eq(field, "qualityOfHorizontalMeasurement");
     if (eq(feature, "Landmark")) return oneOf(field, &.{ "colour", "colourPattern", "height", "qualityOfHorizontalMeasurement", "radarConspicuous", "status", "verticalLength" });
     if (eq(feature, "LateralBeacon")) return oneOf(field, &.{ "colourPattern", "natureOfConstruction", "qualityOfHorizontalMeasurement", "radarConspicuous", "status" });
-    if (eq(feature, "LightAllAround")) return oneOf(field, &.{ "exhibitionConditionOfLight", "lightCharacteristic", "lightVisibility", "qualityOfHorizontalMeasurement", "signalGroup", "signalPeriod", "signalSequence" });
-    if (eq(feature, "LightSectored")) return oneOf(field, &.{ "exhibitionConditionOfLight", "lightCharacteristic", "lightVisibility", "sectorArcExtension", "sectorLimitOne", "sectorLimitTwo", "signalGroup", "signalPeriod", "signalSequence" });
+    if (eq(feature, "LightAllAround")) return oneOf(field, &.{ "exhibitionConditionOfLight", "lightVisibility", "qualityOfHorizontalMeasurement", "signalSequence" });
+    if (eq(feature, "LightSectored")) return oneOf(field, &.{ "exhibitionConditionOfLight", "signalSequence" });
     if (eq(feature, "MagneticVariation")) return oneOf(field, &.{ "referenceYearForMagneticVariation", "valueOfAnnualChangeInMagneticVariation" });
     if (eq(feature, "MarineFarmCulture")) return oneOf(field, &.{ "categoryOfMarineFarmCulture", "qualityOfVerticalMeasurement", "waterLevelEffect" });
     if (eq(feature, "MilitaryPracticeArea")) return oneOf(field, &.{ "categoryOfMilitaryPracticeArea", "status" });
@@ -224,23 +223,21 @@ fn companion(feature: []const u8, field: []const u8) bool {
     if (eq(feature, "Pile")) return oneOf(field, &.{ "categoryOfPile", "condition", "qualityOfHorizontalMeasurement" });
     if (eq(feature, "PilotBoardingPlace")) return eq(field, "categoryOfPilotBoardingPlace");
     if (eq(feature, "Pontoon")) return oneOf(field, &.{ "condition", "status" });
-    if (eq(feature, "ProductionStorageArea")) return eq(field, "visualProminence");
     if (eq(feature, "PylonBridgeSupport")) return eq(field, "categoryOfPylon");
     if (eq(feature, "QualityOfBathymetricData")) return oneOf(field, &.{ "categoryOfTemporalVariation", "dataAssessment", "fullSeafloorCoverageAchieved" });
     if (eq(feature, "RadarTransponderBeacon")) return oneOf(field, &.{ "categoryOfRadarTransponderBeacon", "qualityOfHorizontalMeasurement", "signalGroup" });
     if (eq(feature, "RadioStation")) return oneOf(field, &.{ "callSign", "qualityOfHorizontalMeasurement", "signalFrequency" });
     if (eq(feature, "RestrictedArea")) return oneOf(field, &.{ "status", "text" });
     if (eq(feature, "SeaAreaNamedWaterArea")) return oneOf(field, &.{ "categoryOfSeaArea", "qualityOfHorizontalMeasurement" });
-    if (eq(feature, "SeabedArea")) return oneOf(field, &.{ "colour", "natureOfSurface", "natureOfSurfaceQualifyingTerms", "qualityOfHorizontalMeasurement" });
+    if (eq(feature, "SeabedArea")) return oneOf(field, &.{ "colour", "natureOfSurfaceQualifyingTerms", "qualityOfHorizontalMeasurement" });
     if (eq(feature, "Seagrass")) return oneOf(field, &.{ "categoryOfWeedKelp", "qualityOfHorizontalMeasurement" });
     if (oneOf(feature, &.{ "SeparationZoneOrLine", "TrafficSeparationSchemeBoundary", "TrafficSeparationSchemeLanePart" })) return eq(field, "iMOAdopted");
     if (eq(feature, "ShorelineConstruction")) return oneOf(field, &.{ "height", "natureOfConstruction", "status", "text" });
     if (eq(feature, "SiloTank")) return oneOf(field, &.{ "height", "product", "qualityOfHorizontalMeasurement" });
     if (eq(feature, "SlopingGround")) return eq(field, "categoryOfSlope");
     if (oneOf(feature, &.{ "SoundingDatum", "VerticalDatumOfData" })) return eq(field, "verticalDatum");
-    if (eq(feature, "SpecialPurposeGeneralBeacon")) return oneOf(field, &.{ "colourPattern", "height", "natureOfConstruction", "qualityOfHorizontalMeasurement", "radarConspicuous", "status", "verticalLength", "visualProminence" });
+    if (eq(feature, "SpecialPurposeGeneralBeacon")) return oneOf(field, &.{ "colourPattern", "height", "natureOfConstruction", "qualityOfHorizontalMeasurement", "radarConspicuous", "status", "verticalLength" });
     if (eq(feature, "SpecialPurposeGeneralBuoy")) return oneOf(field, &.{ "colourPattern", "qualityOfHorizontalMeasurement", "radarConspicuous", "status" });
-    if (eq(feature, "VirtualAISAidToNavigation")) return eq(field, "virtualAISAidToNavigationType");
     if (eq(feature, "WeedKelp")) return eq(field, "categoryOfWeedKelp");
     return false;
 }
@@ -300,6 +297,20 @@ test "names escape separators once" {
 
 /// Disallow ambiguous complex fields. The caller can route an unsupported
 /// multi-valued field to the reference engine without selecting a first child.
+/// Check a nested node at precisely its own level. No root metadata,
+/// scale, repeated fields or extra complex attributes are implicit here.
+pub fn checkNode(node: anytype, fields: []const []const u8, children: []const []const u8) Error!void {
+    for (node.simple, 0..) |field, i| {
+        if (!oneOf(field.name, fields) or value(node.simple[0..i], field.name) != null) return error.Unsupported;
+    }
+    if (comptime @hasField(@TypeOf(node.*), "children")) {
+        for (node.children, 0..) |child, i| {
+            if (!oneOf(child.code, children) or child.nodes.len != 1) return error.Unsupported;
+            for (node.children[0..i]) |earlier| if (eq(earlier.code, child.code)) return error.Unsupported;
+        }
+    }
+}
+
 pub fn single(children: anytype, name: []const u8) Error!?*const @TypeOf(children[0].nodes[0]) {
     var result: ?*const @TypeOf(children[0].nodes[0]) = null;
     for (children) |child| {
@@ -308,4 +319,22 @@ pub fn single(children: anytype, name: []const u8) Error!?*const @TypeOf(childre
         result = &child.nodes[0];
     }
     return result;
+}
+
+test "nested checks reject extra fields, extra children and repeats" {
+    const Pair = struct { name: []const u8, value: []const u8 = "1" };
+    const Child = struct { code: []const u8, nodes: []const u8 = "x" };
+    const N = struct { simple: []const Pair = &.{}, children: []const Child = &.{} };
+    const good = Pair{ .name = "sectorBearing" };
+    for ([_]N{
+        .{ .simple = &.{.{ .name = "reportedDate" }} },
+        .{ .simple = &.{.{ .name = "scaleMinimum" }} },
+        .{ .simple = &.{ good, good } },
+        .{ .children = &.{.{ .code = "extra" }} },
+        .{ .children = &.{.{ .code = "orientation", .nodes = "" }} },
+        .{ .children = &.{.{ .code = "orientation", .nodes = "xy" }} },
+        .{ .children = &.{ .{ .code = "orientation" }, .{ .code = "orientation" } } },
+    }) |bad| try std.testing.expectError(error.Unsupported, checkNode(&bad, &.{"sectorBearing"}, &.{"orientation"}));
+    const valid = N{ .simple = &.{good}, .children = &.{.{ .code = "orientation" }} };
+    try checkNode(&valid, &.{"sectorBearing"}, &.{"orientation"});
 }

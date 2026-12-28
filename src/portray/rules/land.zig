@@ -95,6 +95,7 @@ pub fn draw(out: *Stream, kind: Kind, id: usize, row: anytype, s: c.Settings) Er
     const point = prim == .Point;
     const area = prim == .Surface;
     switch (kind) {
+        .LandArea => try c.checkFor(@tagName(kind), a, &.{"qualityOfHorizontalMeasurement"}),
         .LandElevation => try c.checkFor(@tagName(kind), a, &.{"elevation"}),
         .LandRegion => try c.checkFor(@tagName(kind), a, &.{"categoryOfLandRegion"}),
         else => try c.checkFor(@tagName(kind), a, &.{}),

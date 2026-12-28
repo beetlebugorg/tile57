@@ -42,7 +42,9 @@ pub fn draw(out: *c.Stream, kind: Kind, row: anytype, s: c.Settings) c.Error!voi
     const a = row.root.simple;
     const cable = kind == .CableOverhead or kind == .CableSubmarine;
     const elevated = kind == .CableOverhead or kind == .PipelineOverhead;
-    try c.checkFor(@tagName(kind), a, if (cable) &.{ "categoryOfCable", "status" } else &.{ "categoryOfPipelinePipe", "product", "status" });
+    // S-57 can also leave a scalar beside the normalized clearance.
+    const fixed = kind == .CableOverhead and (try c.single(row.root.children, "verticalClearanceFixed")) != null;
+    try c.checkFor(@tagName(kind), a, if (fixed) &.{ "categoryOfCable", "status", "verticalClearanceFixed" } else if (cable) &.{ "categoryOfCable", "status" } else &.{ "categoryOfPipelinePipe", "product", "status" });
     const children = row.root.children;
     const notes = try c.Annotations.read(children, s.preferred_language, if (elevated) &.{ "verticalClearanceFixed", "verticalClearanceSafe" } else &.{});
     var group: Str = "34070";

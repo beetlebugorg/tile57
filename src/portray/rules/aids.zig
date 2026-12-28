@@ -182,7 +182,7 @@ pub fn draw(out: *Stream, kind: Kind, _: usize, row: anytype, s: c.Settings) Err
     try out.scale(a, s);
     try out.add("AlertReference:NavHazard");
     if (kind == .VirtualAISAidToNavigation) {
-        try c.checkFor(@tagName(kind), a, &.{});
+        try c.checkFor(@tagName(kind), a, &.{"virtualAISAidToNavigationType"});
         const subtype = virtualSymbol(try c.code(a, "virtualAISAidToNavigationType"));
         try out.print("DisplayPlane:UnderRadar;ViewingGroup:21020;DrawingPriority:18;PointInstruction:VATON{d:0>2}", .{subtype});
         if (notes.name) |name| try out.pointName(name, "27240");
