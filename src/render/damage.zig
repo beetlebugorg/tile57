@@ -29,6 +29,7 @@ pub const Rect = struct {
 
 const Draw = struct {
     edges: []const raster.Edge,
+    mask: ?Raster.Mask = null,
     paint: Raster.Paint,
     rule: cv.FillRule,
     bounds: [4]f32,
@@ -70,7 +71,7 @@ pub const Frame = struct {
     /// by paint, even if the chart or its symbols have since been freed.
     pub fn recorder(f: *Frame, scratch: Allocator) Raster {
         std.debug.assert(f.index == null);
-        return Raster.recording(scratch, f.w, f.h, .{ .ptr = f, .add = add });
+        return Raster.recording(scratch, f.w, f.h, .{ .ptr = f, .add = add, .fast = fastMask });
     }
 
     fn copyPattern(f: *Frame, src: *const cv.Pattern) !*const cv.Pattern {
@@ -91,10 +92,7 @@ pub const Frame = struct {
         return copy;
     }
 
-    fn add(ctx: *anyopaque, edges: []const raster.Edge, paint: Raster.Paint, rule: cv.FillRule, ymin: f32, ymax: f32) cv.Error!void {
-        const f: *Frame = @ptrCast(@alignCast(ctx));
-        std.debug.assert(f.index == null);
-        const a = f.arena.allocator();
+    fn horizontal(edges: []const raster.Edge) [2]f32 {
         var left: f32 = std.math.floatMax(f32);
         var right: f32 = -std.math.floatMax(f32);
         for (edges) |e| {
@@ -106,6 +104,33 @@ pub const Frame = struct {
         const margin = 1 + 8 * std.math.floatEps(f32) * @max(@abs(left), @abs(right));
         left -= margin;
         right += margin;
+        return .{ left, right };
+    }
+
+    // Dense nonzero outlines can cost more in edges than in exact per-pixel coverage.
+    fn fastMask(ctx: *anyopaque, edges: []const raster.Edge, paint: Raster.Paint, rule: cv.FillRule, ymin: f32, ymax: f32) cv.Error!bool {
+        if (paint != .solid or rule != .nonzero or edges.len < 24) return false;
+        const f: *Frame = @ptrCast(@alignCast(ctx));
+        std.debug.assert(f.index == null);
+        const y: u32 = @intFromFloat(@max(0, @floor(ymin)));
+        const y1: u32 = @intFromFloat(@min(@as(f32, @floatFromInt(f.h)), @ceil(ymax)));
+        if (y1 <= y or y1 - y > 64) return false;
+        const left, const right = horizontal(edges);
+        const wf: f32 = @floatFromInt(f.w);
+        if (left < 2 or left >= wf) return false;
+        const x: u32 = @intFromFloat(@floor(left));
+        const x1: u32 = @intFromFloat(@min(wf, @ceil(right)));
+        const a = f.arena.allocator();
+        const mask = try Raster.compact(a, edges, x, y, x1 - x, y1 - y, f.w) orelse return false;
+        try f.draws.append(a, .{ .edges = &.{}, .mask = mask, .paint = paint, .rule = rule, .bounds = .{ left, ymin, right, ymax } });
+        return true;
+    }
+
+    fn add(ctx: *anyopaque, edges: []const raster.Edge, paint: Raster.Paint, rule: cv.FillRule, ymin: f32, ymax: f32) cv.Error!void {
+        const f: *Frame = @ptrCast(@alignCast(ctx));
+        std.debug.assert(f.index == null);
+        const a = f.arena.allocator();
+        const left, const right = horizontal(edges);
         if (right <= 0 or left >= @as(f32, @floatFromInt(f.w))) return;
         const owned: Raster.Paint = switch (paint) {
             .solid => paint,
@@ -152,7 +177,7 @@ pub const Frame = struct {
             const op = &f.draws.items[i];
             const b = op.bounds;
             if (b[0] >= q[2] or b[1] >= q[3] or b[2] <= q[0] or b[3] <= q[1]) continue;
-            try rc.sweep(op.edges, op.paint, op.rule, b[1], b[3]);
+            if (op.mask) |m| rc.shade(m, op.paint) else try rc.sweep(op.edges, op.paint, op.rule, b[1], b[3]);
             painted += 1;
         }
         const pixels = rc.px;
@@ -252,4 +277,33 @@ test "only overlapping operations reach the sweep" {
     defer empty.deinit(a);
     try t.expectEqual(@as(usize, 0), empty.draws);
     try t.expectEqualSlices(u8, &.{ 32, 40, 197, 255 }, empty.pixels[0..4]);
+}
+
+test "a dense stroke keeps its coverage for clipped and translucent paint" {
+    const a = t.allocator;
+    const bg = cv.Color{ .r = 77, .g = 101, .b = 18, .a = 91 };
+    const ink = cv.Color{ .r = 220, .g = 79, .b = 88, .a = 133 };
+    var frame = try Frame.init(a, 24, 15, bg);
+    defer frame.deinit();
+    var rc = try Raster.init(a, 24, 15);
+    defer rc.deinit();
+    rc.clear(bg);
+    var save = frame.recorder(a);
+    defer save.deinit();
+    var line: [25]cv.Point = undefined;
+    for (&line, 0..) |*p, i| p.* = .{
+        .x = 6.25 + @as(f32, @floatFromInt(i)) * 0.5,
+        .y = if (i % 2 == 0) 7.125 else 8.625,
+    };
+    for ([_]f32{ 0, -6 }) |offset| {
+        for (&line) |*p| p.x += offset;
+        try rc.asCanvas().strokePath(&.{&line}, 2.75, null, ink);
+        try save.asCanvas().strokePath(&.{&line}, 2.75, null, ink);
+    }
+    try frame.finish();
+    try t.expectEqual(@as(usize, 2), frame.count());
+    try t.expect(frame.draws.items[0].mask != null);
+    try t.expect(frame.draws.items[1].mask == null);
+    try expectPatch(&rc, &frame, frame.fullRect());
+    for (0..15) |y| try expectPatch(&rc, &frame, .{ .x = 9, .y = @intCast(y), .w = 6, .h = 1 });
 }
