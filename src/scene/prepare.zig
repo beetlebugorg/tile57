@@ -9,6 +9,7 @@ const std = @import("std");
 const scene = @import("scene.zig");
 const s57 = @import("s57");
 const spatial = @import("tiles").spatial;
+const AreaSign = @import("coverage").signs.AreaSign;
 const Allocator = std.mem.Allocator;
 
 pub const Geometry = struct {
@@ -70,6 +71,11 @@ pub const LazyGeometry = struct {
     runs: [][]const s57.safety.Run,
     bounds: []const ?[4]f64,
     coverage: []const []const []const s57.LonLat,
+    signs: []Sign,
+    ground: []?[]const []const s57.LonLat,
+
+    /// What is known about the sign of a feature, for a view that cuts the feature.
+    const Sign = union(enum) { unknown, none, place: AreaSign };
 
     pub fn init(a: Allocator, scratch: Allocator, cell: *s57.Cell, ranks: scene.PointRanks) !LazyGeometry {
         const n = cell.features.len;
@@ -98,6 +104,11 @@ pub const LazyGeometry = struct {
         const fits = try a.alloc(s57.SignFit, n);
         @memset(fits, .{});
         cell.sign_fits = fits;
+        const ground = try a.alloc(?[]const []const s57.LonLat, n);
+        @memset(ground, null);
+        cell.sign_ground = ground;
+        const signs = try a.alloc(Sign, n);
+        @memset(signs, .unknown);
         cell.low_accuracy = try scene.buildLowAccuracy(a, cell);
         cell.drawn_boundary = lines;
         cell.safety_runs = runs;
@@ -114,6 +125,8 @@ pub const LazyGeometry = struct {
             .runs = runs,
             .bounds = bounds,
             .coverage = coverage,
+            .signs = signs,
+            .ground = ground,
         };
     }
 
@@ -138,5 +151,28 @@ pub const LazyGeometry = struct {
         g.lines[fi] = boundary;
         g.runs[fi] = runs;
         g.world[fi] = world;
+    }
+
+    /// The entry of the area in Cell.sign_ground. An area can have two signs beside its
+    /// middle, and Cell.sign_fits holds the answer for one.
+    pub fn ensureGround(g: *LazyGeometry, cell: *const s57.Cell, fi: usize) !void {
+        if (g.ground[fi] != null) return;
+        defer _ = g.tmp.reset(.retain_capacity);
+        g.ground[fi] = try scene.groundOf(g.arena, g.tmp.allocator(), cell, g.parts, g.coverage, fi);
+    }
+
+    /// The sign of a feature as `scene.signOf` gives it. The outline of a large area
+    /// has many points, so the first view that asks for it does the work for all.
+    pub fn signOf(g: *LazyGeometry, cell: *const s57.Cell, fi: usize, stream: []const u8) !?AreaSign {
+        if (g.signs[fi] == .none or !scene.hasSign(cell.features[fi], stream)) return null;
+        if (g.signs[fi] == .unknown) {
+            try g.ensure(cell, fi);
+            defer _ = g.tmp.reset(.retain_capacity);
+            g.signs[fi] = if (try scene.signPlace(g.arena, g.tmp.allocator(), cell, g.parts, fi)) |s| .{ .place = s } else .none;
+        }
+        return switch (g.signs[fi]) {
+            .place => |s| s,
+            else => null,
+        };
     }
 };
