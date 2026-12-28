@@ -13,6 +13,7 @@ import {
   scaleDenom, zoomAt, fitTo, restoreView, saveView,
 } from "./camera.mjs";
 import { wireGestures } from "./gestures.mjs";
+import { keepGpu } from "./keep-gpu.mjs";
 import { ChartStore } from "./chart-store.mjs";
 import { ChartImporter } from "./import.mjs";
 import { isWithdrawn, lackingCharts, shortList } from "./report.mjs";
@@ -87,13 +88,15 @@ const applySchemeChrome = () => {
 applySchemeChrome();
 
 let gpu = null, gpuWhy = "";
+const createGpu = async () =>
+  GpuRenderer.create(canvas, dpr, await rpc("gpuAssets", { pixelRatio: dpr, scheme: schemeIdx() }));
 if (q.get("png")) gpuWhy = "?png=1";
 else if (!isSecureContext) gpuWhy = "insecure context - WebGPU needs https or localhost";
 else if (!GpuRenderer.supported()) gpuWhy = "navigator.gpu is not exposed";
 else {
   try {
     splash("Baking symbol and glyph atlases…");
-    gpu = await GpuRenderer.create(canvas, dpr, await rpc("gpuAssets", { pixelRatio: dpr, scheme: schemeIdx() }));
+    gpu = await createGpu();
   } catch (e) {
     console.error(e);
     gpuWhy = e.message;
@@ -105,7 +108,8 @@ if (!gpu) {
   img.style.display = "block";
   if (gpuWhy !== "?png=1") toast(`PNG fallback: ${gpuWhy}`, false);
 }
-$("attr-engine").textContent = `tile57 ${version} · ${gpu ? "WebGPU" : "PNG"}`;
+const showEngine = () => { $("attr-engine").textContent = `tile57 ${version} · ${gpu ? "WebGPU" : "PNG"}`; };
+showEngine();
 
 function sizeCanvas() {
   canvas.width = Math.max(1, Math.round(viewW() * dpr));
@@ -116,6 +120,20 @@ sizeCanvas();
 // ---- the render loop ------------------------------------------------------
 let sceneCam = null, lastSet = { compose: 0, chart: 0 };
 let rebuildTimer = 0, rebuilding = false, rebuildAgain = false, lastLive = 0;
+
+if (gpu) keepGpu(gpu, {
+  create: createGpu,
+  onNew: (r) => { gpu = r; scheduleRebuild(0); },
+  onGone: (why) => {
+    gpu = null;
+    // The picture goes over the canvas, which still gets the gestures.
+    img.style.display = "block";
+    img.style.pointerEvents = "none";
+    showEngine();
+    toast(`PNG fallback: ${why}`, false);
+    scheduleRebuild(0);
+  },
+});
 
 function renderDims() {
   const w = Math.round(viewW() * dpr), h = Math.round(viewH() * dpr);
@@ -136,7 +154,7 @@ function redraw() {
   hud();
   if (!gpu || !store.catalog.length || rafPending) return;
   rafPending = true;
-  requestAnimationFrame(() => { rafPending = false; gpu.draw(cam); });
+  requestAnimationFrame(() => { rafPending = false; gpu?.draw(cam); });
 }
 function afterCamera() {
   hud();
@@ -172,8 +190,8 @@ async function rebuild() {
       const view = { compose: set.compose, chart: set.chart, lon: cam.lon, lat: cam.lat, zoom: cam.zoom, w, h, mariner };
       if (gpu) {
         const scene = await rpc("gpuScene", { ...view, pixelRatio: dpr, atlasHave: gpu.atlasHave, halo: gpu.halo });
-        gpu.setScene(scene);
-        gpu.draw(cam);
+        gpu?.setScene(scene); // null when the GPU went while the engine worked
+        gpu?.draw(cam);
       } else {
         const png = await rpc("png", view);
         if (img.dataset.url) URL.revokeObjectURL(img.dataset.url);
