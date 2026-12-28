@@ -106,7 +106,7 @@ pub const RasterChart = struct {
         const len: usize = @intCast(st.size);
         if (len < pmtiles.HEADER_LEN) return null;
         const map = filemap.mapReadonly(f.handle, len) catch return null;
-        const reader = pmtiles.Reader.init(gpa, map) catch {
+        const reader = pmtiles.Reader.initMapped(gpa, map) catch {
             filemap.unmap(map);
             return null;
         };

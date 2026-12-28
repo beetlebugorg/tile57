@@ -1581,7 +1581,7 @@ fn openSourceFiles(io: std.Io, gpa: std.mem.Allocator, paths: []const []const u8
             filemap.unmap(map);
             continue;
         };
-        rp.* = pmtiles.Reader.init(gpa, map) catch {
+        rp.* = pmtiles.Reader.initMapped(gpa, map) catch {
             filemap.unmap(map);
             continue;
         };

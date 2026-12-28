@@ -11,6 +11,7 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const gzip = @import("gzip.zig");
+const filemap = @import("filemap.zig");
 
 pub const HEADER_LEN = 127;
 const MAGIC = "PMTiles";
@@ -468,6 +469,8 @@ pub const Reader = struct {
     dir_mu: Lock = .{},
     /// For an archive that has its metadata only: it makes a tile when one is asked for.
     maker: ?Maker = null,
+    /// `bytes` is a mapping of a file, with `filemap.inPieces`.
+    mapped: bool = false,
 
     /// More than one thread can ask at a time. What a function returns is in `a`.
     pub const Maker = struct {
@@ -490,13 +493,27 @@ pub const Reader = struct {
         return .{ .bytes = bytes, .header = header, .arena = std.heap.ArenaAllocator.init(gpa) };
     }
 
+    /// Opens a mapping of a file. It is read in pieces from now on.
+    pub fn initMapped(gpa: Allocator, map: []align(std.heap.page_size_min) const u8) !Reader {
+        filemap.inPieces(map);
+        var r = try init(gpa, map);
+        r.mapped = true;
+        return r;
+    }
+
+    /// `part` of `bytes`, for a reader that takes all of it.
+    fn whole(r: *const Reader, part: []const u8) []const u8 {
+        if (r.mapped) filemap.willRead(part);
+        return part;
+    }
+
     // Decompress with the arena's CHILD allocator and free after decode, so the
     // arena retains only the Entry slices — an arena'd gzip output would sit as
     // dead weight in every touched reader for the life of the process.
     /// The metadata section, as stored. Its range is checked in `init`.
     pub fn metadata(r: *const Reader) []const u8 {
         const off: usize = @intCast(r.header.metadata_offset);
-        return r.bytes[off..][0..@intCast(r.header.metadata_length)];
+        return r.whole(r.bytes[off..][0..@intCast(r.header.metadata_length)]);
     }
 
     /// The metadata JSON, decompressed. Every reader of the metadata JSON
@@ -523,7 +540,7 @@ pub const Reader = struct {
         const s0: usize = @intCast(section_off);
         const scratch = r.arena.child_allocator;
         const comp = r.header.internal_compression;
-        const raw = try maybeDecompress(scratch, r.bytes[s0 + start ..][0..@intCast(len)], comp);
+        const raw = try maybeDecompress(scratch, r.whole(r.bytes[s0 + start ..][0..@intCast(len)]), comp);
         defer if (comp != .none) scratch.free(@constCast(raw));
         return deserializeDir(r.arena.allocator(), raw);
     }
@@ -542,7 +559,7 @@ pub const Reader = struct {
         const h = r.header;
         if (place[0] > h.tile_data_length or place[1] > h.tile_data_length - place[0]) return error.BadBlock;
         const off: usize = @intCast(h.tile_data_offset + place[0]);
-        return gzip.decompress(a, r.bytes[off..][0..@intCast(place[1])], gzip.max_metadata);
+        return gzip.decompress(a, r.whole(r.bytes[off..][0..@intCast(place[1])]), gzip.max_metadata);
     }
 
     pub fn deinit(r: *Reader) void {
@@ -599,7 +616,7 @@ pub const Reader = struct {
 
     /// The gzipped tile, in `a`.
     pub fn getGzipped(r: *Reader, a: Allocator, z: u8, x: u32, y: u32) !?[]u8 {
-        const m = r.maker orelse return if (try r.getCompressed(z, x, y)) |b| try a.dupe(u8, b) else null;
+        const m = r.maker orelse return if (try r.getCompressed(z, x, y)) |b| try a.dupe(u8, r.whole(b)) else null;
         const raw = (try m.tile(m.ctx, a, z, x, y)) orelse return null;
         defer a.free(raw);
         return try StreamWriter.gzipTile(a, raw);
@@ -610,8 +627,8 @@ pub const Reader = struct {
         if (r.maker) |m| return m.tile(m.ctx, gpa, z, x, y);
         const comp = (try r.getCompressed(z, x, y)) orelse return null;
         return switch (r.header.tile_compression) {
-            .none => try gpa.dupe(u8, comp),
-            .gzip => try gzip.decompress(gpa, comp, gzip.max_tile),
+            .none => try gpa.dupe(u8, r.whole(comp)),
+            .gzip => try gzip.decompress(gpa, r.whole(comp), gzip.max_tile),
             else => error.UnsupportedCompression,
         };
     }

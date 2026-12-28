@@ -676,7 +676,7 @@ pub fn openPmtilesPath(io: std.Io, path: []const u8) !*Chart {
     if (len == 0) return error.InvalidArchive;
     const map = filemap.mapReadonly(f.handle, len) catch return error.IoFailed;
     errdefer filemap.unmap(map);
-    var reader = pmtiles.Reader.init(gpa, map) catch return notArchive(map);
+    var reader = pmtiles.Reader.initMapped(gpa, map) catch return notArchive(map);
     const src = gpa.create(Chart) catch {
         reader.deinit();
         return error.OutOfMemory;

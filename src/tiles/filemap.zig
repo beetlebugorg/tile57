@@ -66,6 +66,44 @@ pub fn mapReadonly(handle: std.posix.fd_t, len: usize) error{IoFailed}![]align(p
         return error.IoFailed;
 }
 
+/// The way that a prepared chart is read: a few small pieces, each named with `willRead`.
+/// Without this word the system reads on after each piece. Linux takes the length of that
+/// from the disk, and with a disk that asks for 64 MB one look at the start of a file
+/// reads all of it.
+pub fn inPieces(m: []align(page) const u8) void {
+    advise(m, .random);
+}
+
+/// `part` of a mapping is read next, as a whole. With `inPieces` alone each page of it
+/// is a read of its own.
+pub fn willRead(part: []const u8) void {
+    // The system refuses a place that is not at the start of a page, and a Pi 5 has
+    // pages of 16 KB.
+    const real = std.heap.pageSize();
+    const first = std.mem.alignBackward(usize, @intFromPtr(part.ptr), real);
+    const end = @intFromPtr(part.ptr) + part.len;
+    if (end - first <= real) return;
+    // The system cuts a longer wish off.
+    var at = first;
+    while (at < end) : (at += step) {
+        const p: [*]align(page) const u8 = @ptrFromInt(at);
+        advise(p[0..@min(step, end - at)], .soon);
+    }
+}
+
+const step = 128 * 1024;
+
+/// Only a hint: with none the bytes are the same.
+fn advise(m: []align(page) const u8, how: enum { random, soon }) void {
+    switch (builtin.os.tag) {
+        .windows, .wasi, .freestanding => {},
+        else => _ = std.posix.system.madvise(@constCast(m.ptr), m.len, switch (how) {
+            .random => std.posix.MADV.RANDOM,
+            .soon => std.posix.MADV.WILLNEED,
+        }),
+    }
+}
+
 /// Release a mapping returned by `mapReadonly`.
 pub fn unmap(m: []align(page) const u8) void {
     if (builtin.os.tag == .windows) {
@@ -74,5 +112,25 @@ pub fn unmap(m: []align(page) const u8) void {
         std.heap.page_allocator.free(@constCast(m));
     } else {
         std.posix.munmap(m);
+    }
+}
+
+test "a mapping in pieces has the bytes of the file" {
+    if (builtin.os.tag == .wasi) return error.SkipZigTest;
+    const t = std.testing;
+    var tmp = t.tmpDir(.{});
+    defer tmp.cleanup();
+    const data = try t.allocator.alloc(u8, 3 * step + 77);
+    defer t.allocator.free(data);
+    for (data, 0..) |*b, i| b.* = @truncate(i * 31 >> 3);
+    try tmp.dir.writeFile(t.io, .{ .sub_path = "x", .data = data });
+    var f = try tmp.dir.openFile(t.io, "x", .{});
+    const map = try mapReadonly(f.handle, data.len);
+    f.close(t.io);
+    defer unmap(map);
+    inPieces(map);
+    for ([_][2]usize{ .{ 0, 1 }, .{ 0, 0 }, .{ page - 1, 2 }, .{ 5, 2 * step }, .{ data.len - 1, 1 }, .{ 0, data.len } }) |p| {
+        willRead(map[p[0]..][0..p[1]]);
+        try t.expectEqualSlices(u8, data[p[0]..][0..p[1]], map[p[0]..][0..p[1]]);
     }
 }
