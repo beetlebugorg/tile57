@@ -352,7 +352,13 @@ proc gridtest::floor {} {
 # slower one of before and after it. One good run of 2 is enough, each with
 # a new grid and a new cache. The engine makes the pictures of the floor
 # too, so this test sees a grid that is slow, and not an engine that is.
-test grid-3.4 {the first screen is done in less than 300 ms, and all 725 in less than 2 s} -body {
+#
+# The budgets are for the program that people get. A Debug build is 6 to 9
+# times slower, and not each part of it by the same factor: the first screen
+# needs 0.4 to 0.75 of the floor there. So a land (-Dsymbology-debug) leaves
+# this test out, and the check of main runs it. grid-3.10 runs on both.
+testConstraint release [expr {![dict get [app::config] debug]}]
+test grid-3.4 {the first screen is done in less than 300 ms, and all 725 in less than 2 s} -constraints release -body {
     set first 0
     set all 0
     set before [gridtest::floor]
