@@ -52,7 +52,7 @@ pub const symbology = @import("render/symbology.zig");
 pub const featurepng = @import("render/featurepng.zig");
 
 // lua_shim.c is compiled into every binary that links the portray module, and
-// it references 30 symbols exported from portray.zig, s101/catalogue.zig and
+// it references 30 symbols exported from portray/host.zig, s101/catalogue.zig and
 // portray/rules_embed.zig. Zig emits an export only after analyzing the
 // declaration, and the tests in this file reach none of the three, so without
 // these references a test binary links lua_shim.o against 30 undefined

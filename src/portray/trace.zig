@@ -1,7 +1,7 @@
 //! The rule trace: what the S-101 rules did for one feature. A traced pass
 //! portrays the whole chart and records events only for the listed features.
 //!
-//! Two points record events. The Zig accessors (portray.zig) record the
+//! Two points record events. The Zig accessors (host.zig) record the
 //! attribute reads, the spatial queries, and the emitted instruction text. A
 //! Lua call hook in lua_shim.c records the rule functions that run. The hook is
 //! set only while a traced feature is in dispatch. With no trace, each
@@ -176,7 +176,7 @@ pub const Sink = struct {
     }
 
     /// The emitted instruction text of pass index `i`. `text` must outlive
-    /// the sink (portray.zig gives the arena copy).
+    /// the sink (host.zig gives the arena copy).
     pub fn emit(self: *Sink, i: usize, text: []const u8) void {
         const slot = self.slotFor(i) orelse return;
         self.push(slot, .{ .emit = .{ .text = text } });

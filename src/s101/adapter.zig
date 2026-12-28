@@ -134,7 +134,7 @@ const complex_from_simple = [_]ComplexFromSimple{
 
 pub const Adapted = struct {
     // Index into cell.features (for geometry). A bridge can have two entries, its
-    // Bridge and its span: portray.zig joins their instruction streams.
+    // Bridge and its span: portray/pass.zig joins their instruction streams.
     feature_index: usize,
     code: []const u8, // S-101 feature class name (== rule file name)
     primitive: []const u8, // "Point" | "Curve" | "Surface"
@@ -782,7 +782,7 @@ fn carefulDepth(code: []const u8, facts: DangerFacts, least_depth: ?f64) f64 {
 /// hide a wreck of which the chart knows least.
 ///
 /// A danger for which the rules find the depth needs it here too. The bake compares the
-/// depth with each safety contour (`runDangers`). With no depth to compare, it kept only
+/// depth with each safety contour (portray/dangers.zig). With no depth to compare, it kept only
 /// the symbol for its own contour, and that one is not the sign of an isolated danger.
 pub fn missingClearanceDepth(code: []const u8, root: CNode) ?f64 {
     if (!isDangerCode(code)) return null;
