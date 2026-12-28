@@ -484,7 +484,9 @@ pub fn instructionList(it: *Interp, raw: []const u8) Error!Value {
 fn attrsOfJson(it: *Interp, text: []const u8) Error!Value {
     var flat = std.ArrayList(Value).empty;
     if (text.len == 0) return listVal(it, &.{});
-    const parsed = std.json.parseFromSliceLeaky(std.json.Value, it.alloc(), text, .{}) catch |e| switch (e) {
+    var arena = std.heap.ArenaAllocator.init(of(it).opts.gpa);
+    defer arena.deinit();
+    const parsed = std.json.parseFromSliceLeaky(std.json.Value, arena.allocator(), text, .{}) catch |e| switch (e) {
         error.OutOfMemory => return error.OutOfMemory,
         else => return it.failCode("TILE57 PARSE", "the engine gave JSON that does not parse", .{}),
     };
@@ -976,6 +978,25 @@ test "a policy refuses a read" {
     try std.testing.expectEqualStrings("TILE57 DENIED", try evalOk(&it, "catch {tile57::chart open " ++ SAMPLE ++ "} - o; dict get $o -errorcode"));
 }
 
+test "the JSON of a chart leaves no tree in the heap of the interpreter" {
+    var it: Interp = undefined;
+    try it.init(std.testing.allocator);
+    defer it.deinit();
+    try register(&it, .{ .io = std.testing.io, .gpa = std.testing.allocator });
+    defer unregister(&it);
+    const n = 20_000;
+    const more: [n - 1][2]u8 = @splat(",1".*);
+    const text = "{\"a\":[1" ++ std.mem.asBytes(&more) ++ "]}";
+    // The tree of JSON values took 16 MB there. What stays now is the text of
+    // the attribute, and then one value for each number.
+    const before = it.heap.bytes;
+    _ = try attrsOfJson(&it, text);
+    try std.testing.expect(it.heap.bytes - before < 2 << 20);
+    const middle = it.heap.bytes;
+    _ = try jsonText(&it, text);
+    try std.testing.expect(it.heap.bytes - middle < 2 << 20);
+}
+
 test "a view that is not possible is an error with its reason" {
     var it: Interp = undefined;
     try it.init(std.testing.allocator);
@@ -1021,7 +1042,10 @@ fn jsonVal(it: *Interp, v: std.json.Value) Error!Value {
 
 /// The JSON text `text` as a Tcl value (jsonVal).
 fn jsonText(it: *Interp, text: []const u8) Error!Value {
-    var arena = std.heap.ArenaAllocator.init(it.alloc());
+    // Memory of the host, not of the interpreter. In a browser an address has
+    // 32 bits, and the collector takes half of a coordinate for one. Such a
+    // tree in its heap kept the pictures that the script dropped.
+    var arena = std.heap.ArenaAllocator.init(of(it).opts.gpa);
     defer arena.deinit();
     const v = std.json.parseFromSliceLeaky(std.json.Value, arena.allocator(), text, .{}) catch
         return it.failCode("TILE57 PARSE", "the engine gave JSON that does not parse", .{});
