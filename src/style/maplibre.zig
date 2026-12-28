@@ -156,8 +156,12 @@ const TEXT_ANCHOR = .{
 // layer its place first, so each rank is a layer. Peers in one layer fall to the order of
 // the features, which is the order in the chart.
 
-/// The lines whose text in an important group is their bearing.
-pub const BEARING_CLASSES = [_][]const u8{ "NAVLNE", "RECTRC", "RCRTCL", "DWRTCL", "RADLNE" };
+/// The lines whose text in an important group is their bearing, as an S-57 chart names
+/// them and as an S-101 chart does.
+pub const BEARING_CLASSES = [_][]const u8{
+    "NAVLNE",         "RECTRC",           "RCRTCL",                     "DWRTCL",                   "RADLNE",
+    "NavigationLine", "RecommendedTrack", "RecommendedRouteCentreline", "DeepWaterRouteCentreline", "RadarLine",
+};
 
 const TEXT_GROUP = .{ "coalesce", .{ "get", "tgrp" }, 0 };
 const IS_IMPORTANT = .{ "all", .{ ">=", TEXT_GROUP, 10 }, .{ "<=", TEXT_GROUP, 19 } };

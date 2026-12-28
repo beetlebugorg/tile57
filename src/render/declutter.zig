@@ -498,6 +498,15 @@ test "a light keeps its text beside a bearing and a name, and gives way to a cle
     // The other text comes first in the chart each time.
     for ([_]struct { group: i64, class: []const u8, light: bool }{
         .{ .group = 11, .class = "NAVLNE", .light = true },
+        .{ .group = 11, .class = "RECTRC", .light = true },
+        .{ .group = 11, .class = "RCRTCL", .light = true },
+        .{ .group = 11, .class = "DWRTCL", .light = true },
+        .{ .group = 11, .class = "RADLNE", .light = true },
+        .{ .group = 11, .class = "NavigationLine", .light = true },
+        .{ .group = 11, .class = "RecommendedTrack", .light = true },
+        .{ .group = 11, .class = "RecommendedRouteCentreline", .light = true },
+        .{ .group = 11, .class = "DeepWaterRouteCentreline", .light = true },
+        .{ .group = 11, .class = "RadarLine", .light = true },
         .{ .group = 26, .class = "LNDARE", .light = true },
         .{ .group = 11, .class = "BRIDGE", .light = false },
     }) |c| {
