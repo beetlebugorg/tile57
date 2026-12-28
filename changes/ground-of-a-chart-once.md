@@ -1,0 +1,2 @@
+<!-- area: Speed -->
+- **The symbols of a first picture beside many finer charts come in about a fifth of the time.** A symbol stands in the part of its area that no finer chart covers. tile57 worked out this ground again for each area, and now it does so once for each chart. Near Vancouver Island, with 301 charts, the slowest first picture took 380 ms for its symbols, and it takes 80 ms now. A few symbols of areas also have a better place: the old way could take a covered part for a seen one, or miss a seen part.
