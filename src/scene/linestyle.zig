@@ -215,6 +215,19 @@ pub fn drawComplexRun(a: Allocator, rp: []const tile.FPoint, arc0: f64, info: In
     }
 }
 
+/// A tile and a live pick use identical rounded points for the line
+/// and its symbols. A symbol can extend beyond the pick radius of the line.
+pub fn drawRoundedRun(a: Allocator, part: []const mvt.Point, arc0: f64, info: Info, color: []const u8, emit_symbols: bool, surf: rs.Surface) !void {
+    var ink = info;
+    if (surf.vtable.pick_run) |pick| {
+        if (pick(surf.ptr, part) or !emit_symbols or info.symbols.len == 0) return;
+        ink.on_runs = &.{};
+    }
+    const pts = try a.alloc(tile.FPoint, part.len);
+    for (part, pts) |p, *q| q.* = .{ .x = @floatFromInt(p.x), .y = @floatFromInt(p.y) };
+    try drawComplexRun(a, pts, arc0, ink, color, surf.sizeScale(), emit_symbols, surf);
+}
+
 /// Tessellate a complex linestyle along a feature's geometry parts into this tile.
 /// `emit_symbols` is false when best-band suppression drops the coarse cell's points.
 /// `style` is the linestyle id: at BAKE we store each clipped run un-tessellated
@@ -233,11 +246,14 @@ pub fn drawComplexLine(a: Allocator, parts: []const []s57.LonLat, info: Info, li
         for (1..part.len) |i| arc[i] = arc[i - 1] + std.math.hypot(fpts[i].x - fpts[i - 1].x, fpts[i].y - fpts[i - 1].y);
         for (try tile.clipLinePhased(a, fpts, arc, box)) |run| {
             if (run.points.len < 2) continue;
-            if (store) {
-                // BAKE: store the clipped run un-tessellated (display-independent).
+            if (store or surf.vtable.pick_run != null) {
                 const qpts = try a.alloc(mvt.Point, run.points.len);
                 for (run.points, 0..) |p, i| qpts[i] = tile.quantizeF(p);
-                try surf.storeComplexRun(line_style, info.pen(color), info.width_px, run.arc0, qpts);
+                if (store) {
+                    try surf.storeComplexRun(line_style, info.pen(color), info.width_px, run.arc0, qpts);
+                } else {
+                    try drawRoundedRun(a, qpts, run.arc0, info, color, emit_symbols, surf);
+                }
             } else {
                 // LIVE / CLI render: walk the period at this surface's display scale.
                 try drawComplexRun(a, run.points, run.arc0, info, color, ss, emit_symbols, surf);

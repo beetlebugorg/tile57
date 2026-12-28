@@ -453,6 +453,9 @@ pub const Surface = struct {
         /// The baked tile stays display-independent (the disk cache survives a
         /// display change). Null on render surfaces (they walk, not store).
         store_complex_run: ?*const fn (*anyopaque, style: []const u8, color: ColorToken, width_px: f64, arc0: f64, run: []const TilePoint) Error!void = null,
+        /// A pick tests the entire clipped line, gaps included. True means
+        /// that the line answered or that its marks cannot add a hit.
+        pick_run: ?*const fn (*anyopaque, run: []const TilePoint) bool = null,
         /// Present on RENDER surfaces: the tile's available depth-contour
         /// ladder (distinct DEPCN valdco + DEPARE drval1 values, unsorted).
         /// The surface snaps the mariner's safety contour to the next DEEPER
