@@ -1404,13 +1404,6 @@ pub const ComposeSource = struct {
     /// this and does the work.
     draw_px_per_tile: u32 = 256,
 
-    /// True with a chart that makes its tiles from its files. Such a chart can fail for a
-    /// moment, and a call then fails too: with a hole, a chart looks whole.
-    pub fn makesTiles(self: *const ComposeSource) bool {
-        for (self.readers) |r| if (r.maker != null) return true;
-        return false;
-    }
-
     /// Compose one tile → raw (decompressed) MLT + the ownership flag (gpa-owned bytes; null when
     /// nothing rendered — `owned` then says whether a cell SHOULD have). This is what a live tile
     /// server hands its HTTP layer, which gzips on the wire. Byte-faithful to the batch.

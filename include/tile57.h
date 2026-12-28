@@ -974,7 +974,10 @@ float tile57_mariner_image_dim(const tile57_mariner *m);
  * TILE57_ERR_BADARG. lon, lat and zoom must be finite and |lon| at most 36000
  * (rotation and pixel ratio finite too), and zoom at most 24; else
  * TILE57_ERR_BADARG. The same rule holds for tile57_chart_query and
- * tile57_compose_query, but they take any finite zoom. */
+ * tile57_compose_query, but they take any finite zoom.
+ *
+ * A tile of the view that does not read is an error, and there is no picture: with a
+ * gap it would look like open water. */
 
 /* The view as a PNG, in *out / *out_len (free with tile57_free). */
 tile57_status tile57_chart_png(tile57_chart *chart, double lon, double lat, double zoom,
@@ -1997,7 +2000,10 @@ tile57_status tile57_aux_get(tile57_aux *a, const char *name,
 void tile57_aux_close(tile57_aux *a);
 
 /* The composed cursor pick (S-52 §10.8, across chart boundaries): tile57_chart_query across
- * the whole composed set, with the same rule for `m`. */
+ * the whole composed set, with the same rule for `m`. A tile that does not read is an error,
+ * here and in tile57_chart_query, and also for the calls about the water and the contour:
+ * an answer without it would look like open water. The callback can have some features
+ * of the place by then. */
 tile57_status tile57_compose_query(tile57_compose *c, double lon, double lat, double zoom,
                                    const tile57_mariner *m, const tile57_query_cb *cb,
                                    tile57_error *err);

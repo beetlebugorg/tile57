@@ -2046,15 +2046,9 @@ fn renderComposeViewInto(src: *compose_mod.ComposeSource, lon: f64, lat: f64, zo
     const surf = ps.asSurface();
     try surf.beginScene(vt.z);
     while (vt.next()) |t| {
-        const res = src.tileAtStep(a, step, t.z, t.x, t.y) catch |err| {
-            if (keep != null or src.makesTiles()) return err;
-            continue;
-        };
+        const res = try src.tileAtStep(a, step, t.z, t.x, t.y);
         const bytes = res.tile orelse continue;
-        const layers = mlt.decodeFor(a, bytes, surf.wantsFar()) catch |err| {
-            if (keep != null) return err;
-            continue;
-        }; // the compositor serves raw MLT
+        const layers = try mlt.decodeFor(a, bytes, surf.wantsFar()); // the compositor serves raw MLT
         ps.setOrigin(t.origin_x, t.origin_y);
         scene.replayTile(a, surf, layers) catch |e| return pictureError(memory, e);
     }
@@ -2112,7 +2106,6 @@ pub fn renderComposeLabels(src: *compose_mod.ComposeSource, lon: f64, lat: f64, 
         vs: *render.vector.VectorSurface,
         store: *?*sprite.CatalogStore,
         palette: render.resolve.PaletteId,
-        live: bool,
         step: u8,
 
         fn portray(self: *const @This(), z: u8, x: u32, y: u32) !void {
@@ -2126,7 +2119,7 @@ pub fn renderComposeLabels(src: *compose_mod.ComposeSource, lon: f64, lat: f64, 
             try scene.replayTile(self.a, self.surf, layers);
         }
     };
-    const ctx = Portray{ .src = src, .a = a, .surf = surf, .vs = &vs, .store = &store, .palette = palette, .live = src.makesTiles(), .step = step };
+    const ctx = Portray{ .src = src, .a = a, .surf = surf, .vs = &vs, .store = &store, .palette = palette, .step = step };
 
     var vt = viewTiles(lon, lat, zoom, w, h);
     try surf.beginScene(vt.z);
@@ -2171,10 +2164,7 @@ fn tileCandidates(cache: *render.labelcache.Cache, vs: *render.vector.VectorSurf
     vs.capture = &cap;
     defer vs.capture = null;
     vs.setTile(z, x, y);
-    ctx.portray(z, x, y) catch |err| {
-        // A live chart gives the fault: a view without its names looks whole.
-        if (ctx.live) return err;
-    };
+    try ctx.portray(z, x, y); // a view without its names looks whole
     try memory.check(); // the cache would keep the tile without its names
     return cache.store(gpa, z, x, y, e, cap.list.items) orelse &.{};
 }
@@ -2205,11 +2195,11 @@ pub fn renderComposeSurfaceView(src: *compose_mod.ComposeSource, lon: f64, lat: 
     vs.tile_px = vt.pt;
     const step = src.viewStep(lat, zoom);
     while (vt.next()) |t| {
-        const res = src.tileAtStep(a, step, t.z, t.x, t.y) catch |e| if (src.makesTiles()) return e else continue;
+        const res = try src.tileAtStep(a, step, t.z, t.x, t.y);
         const bytes = res.tile orelse continue;
-        const layers = mlt.decodeFor(a, bytes, surf.wantsFar()) catch continue;
+        const layers = try mlt.decodeFor(a, bytes, surf.wantsFar());
         vs.setTile(t.z, t.x, t.y);
-        scene.replayTile(a, surf, layers) catch continue;
+        try scene.replayTile(a, surf, layers);
     }
     for (try src.viewSigns(a, groundOf(vt, lon, lat, w, h, rotation_rad, settings), step, vt.z, surf.wantsFar(), true)) |s| {
         vs.setTile(vt.z, s.x, s.y);
@@ -2348,14 +2338,10 @@ fn renderComposeGpuSceneInner(src: *compose_mod.ComposeSource, lon: f64, lat: f6
     var cands = std.ArrayList(render.gpu.LabelCandidate).empty;
 
     var vt = viewTiles(lon, lat, zoom, w, h);
-    // A tile that fails to build or store leaves a tile-shaped NODATA hole in
-    // the scene, so it must never be silent: count and name the failures. (A
-    // healthy build prints nothing.)
-    var failed: u32 = 0;
+    // A tile that fails to build ends the call: a hole in the scene looks like open water.
     var total: u32 = 0;
     var empty: u32 = 0; // tiles that contributed NO geometry this call
     var fresh: u32 = 0; // tiles portrayed this call (the rest were cache hits)
-    var last_err: []const u8 = "";
     // Empty tiles are NEVER cached: a truly-empty (open ocean) tile rebuilds
     // for the cost of one partition classify, and a TRANSIENTLY empty one —
     // whatever emptied it — must not become a hole that sticks until eviction.
@@ -2407,16 +2393,11 @@ fn renderComposeGpuSceneInner(src: *compose_mod.ComposeSource, lon: f64, lat: f6
             }
             if (s.err) |e| {
                 if (std.mem.eql(u8, e, "OutOfMemory")) return error.OutOfMemory;
-                if (src.makesTiles()) return error.TileGen; // the chart has the reason
-                failed += 1;
-                last_err = e;
-                continue;
+                // With a hole the picture looks like open water.
+                note("TILE LOST z{d}/{d}/{d}: {s}\n", .{ s.t.z, s.t.x, s.t.y, e });
+                return error.TileGen;
             }
-            const built = s.built orelse {
-                failed += 1;
-                last_err = "NoResult";
-                continue;
-            };
+            const built = s.built orelse return error.TileGen;
             if (built.scene.vertices.len == 0 and built.scene.quads.len == 0) {
                 empty += 1;
                 try ephemeral.append(sa, built);
@@ -2434,7 +2415,6 @@ fn renderComposeGpuSceneInner(src: *compose_mod.ComposeSource, lon: f64, lat: f6
             try cands.appendSlice(sa, g.candidates);
         } else return error.OutOfMemory; // geomPut had no room for it, and freed it
     }
-    if (failed > 0) note("gpu scene z{d}: {d}/{d} tiles FAILED ({s}) — tile-shaped holes\n", .{ vt.z, failed, total, last_err });
     // Not necessarily wrong (open ocean beyond coverage IS empty), but the
     // first thing to read when tile-shaped holes appear over charted ground.
     if (empty > 0) note("gpu scene z{d}: {d}/{d} tiles empty ({d} fresh)\n", .{ vt.z, empty, total, fresh });
@@ -2499,26 +2479,13 @@ fn composeTileGpuScene(src: *compose_mod.ComposeSource, step: u8, z: u8, x: u32,
     };
     if (tile_res) |res| switch (res.content) {
         // Seam-composed: the features come back decoded — portray them as-is.
-        .layers => |layers| scene.replayTile(sa, surf, layers) catch |err| {
-            note("TILE LOST z{d}/{d}/{d}: replay FAILED ({s}) on composed layers\n", .{ z, x, y, @errorName(err) });
-        },
+        .layers => |layers| try scene.replayTile(sa, surf, layers),
         // Verbatim single-owner blob: decode the stored MLT, then portray.
-        .bytes => |bytes| {
-            if (mlt.decodeFor(sa, bytes, surf.wantsFar())) |layers| {
-                scene.replayTile(sa, surf, layers) catch |err| {
-                    note("TILE LOST z{d}/{d}/{d}: replay FAILED ({s}) after {d} served bytes\n", .{ z, x, y, @errorName(err), bytes.len });
-                };
-            } else |err| {
-                note("TILE LOST z{d}/{d}/{d}: decode FAILED ({s}) on {d} served bytes\n", .{ z, x, y, @errorName(err), bytes.len });
-            }
-        },
+        .bytes => |bytes| try scene.replayTile(sa, surf, try mlt.decodeFor(sa, bytes, surf.wantsFar())),
         // Nothing served: say why — the owner with no tile, or charted
         // ground the tier map gave to nobody. (True ocean stays silent.)
         .none => src.explainEmpty(step, z, x, y),
-    } else |err| {
-        if (src.makesTiles()) return err;
-        note("TILE LOST z{d}/{d}/{d}: compose FAILED ({s})\n", .{ z, x, y, @errorName(err) });
-    }
+    } else |err| return err;
     out.scene = try gs.build(out.arena.allocator());
     out.candidates = try gs.takeCandidates(out.arena.allocator());
     try memory.check();
@@ -2606,18 +2573,16 @@ fn drawSigns(a: std.mem.Allocator, ps: *render.pixel.PixelSurface, vt: scene.Vie
 }
 
 /// Replays composed tiles through `surf`. `q` is its state, with the point in the
-/// units of each tile.
+/// units of each tile. A tile that does not read is an error: without it the place looks
+/// like open water.
 fn composeReplay(src: *compose_mod.ComposeSource, a: std.mem.Allocator, step: u8, z: u8, tiles: []const Chart.QueryTile, surf: render.surface.Surface, q: anytype) !void {
     for (tiles) |qt| {
         q.qx = qt.qx;
         q.qy = qt.qy;
-        const res = src.tileContent(a, step, z, qt.tx, qt.ty, surf.wantsFar()) catch |e| if (src.makesTiles()) return e else continue;
+        const res = try src.tileContent(a, step, z, qt.tx, qt.ty, surf.wantsFar());
         switch (res.content) {
-            .layers => |layers| scene.replayTile(a, surf, layers) catch continue,
-            .bytes => |bytes| {
-                const layers = mlt.decodeFor(a, bytes, surf.wantsFar()) catch continue;
-                scene.replayTile(a, surf, layers) catch continue;
-            },
+            .layers => |layers| try scene.replayTile(a, surf, layers),
+            .bytes => |bytes| try scene.replayTile(a, surf, try mlt.decodeFor(a, bytes, surf.wantsFar())),
             .none => continue,
         }
     }
@@ -2628,8 +2593,7 @@ fn replayAsked(ask: *compose_mod.asked.Question, a: std.mem.Allocator, step: u8,
     for (tiles) |qt| {
         q.qx = qt.qx;
         q.qy = qt.qy;
-        const layers = ask.layers(.{ .step = step, .z = z, .x = qt.tx, .y = qt.ty, .far = surf.wantsFar() }) catch |e| if (ask.src.makesTiles()) return e else continue;
-        scene.replayTile(a, surf, layers) catch continue;
+        try scene.replayTile(a, surf, try ask.layers(.{ .step = step, .z = z, .x = qt.tx, .y = qt.ty, .far = surf.wantsFar() }));
     }
 }
 
@@ -3556,14 +3520,8 @@ pub const Chart = struct {
     /// directory binary-search, no decompression). Entries stay valid until this
     /// handle either evicts them (never within one render; see view_tiles_max) or
     /// closes.
-    /// A stored tile that does not read is null. A chart from its files that fails gives
-    /// its error: with "no tile" it would look empty.
+    /// A tile that does not read is an error: with "no tile" it would look like open water.
     fn viewTileLayers(self: *Chart, rd: *pmtiles.Reader, z: u8, x: u32, y: u32, far: bool) !?[]tiles_mvt.DecodedLayer {
-        return self.readTileLayers(rd, z, x, y, far) catch |e| if (rd.maker != null) e else null;
-    }
-
-    /// As `viewTileLayers`, with an error for a tile that cannot be read.
-    fn readTileLayers(self: *Chart, rd: *pmtiles.Reader, z: u8, x: u32, y: u32, far: bool) !?[]tiles_mvt.DecodedLayer {
         const memory = heap.Watch.start();
         const key = viewTileKey(z, x, y, far);
         self.view_gen += 1;
@@ -3957,9 +3915,7 @@ pub const Chart = struct {
                 const surf = ps.asSurface();
                 try surf.beginScene(vt.z);
                 while (vt.next()) |t| {
-                    // A frame stays on the screen, so a tile that cannot be read is an error.
-                    const got = if (keep != null) try self.readTileLayers(rd, t.z, t.x, t.y, surf.wantsFar()) else try self.viewTileLayers(rd, t.z, t.x, t.y, surf.wantsFar());
-                    const layers = got orelse continue;
+                    const layers = try self.viewTileLayers(rd, t.z, t.x, t.y, surf.wantsFar()) orelse continue;
                     ps.setOrigin(t.origin_x, t.origin_y);
                     scene.replayTile(a, surf, layers) catch |e| return pictureError(memory, e);
                 }
@@ -4016,7 +3972,7 @@ pub const Chart = struct {
                 while (vt.next()) |t| {
                     const layers = try self.viewTileLayers(rd, t.z, t.x, t.y, surf.wantsFar()) orelse continue;
                     vs.setTile(t.z, t.x, t.y);
-                    scene.replayTile(a, surf, layers) catch continue;
+                    try scene.replayTile(a, surf, layers);
                 }
                 for (try self.viewSigns(a, rd, groundOf(vt, lon, lat, w, h, rotation_rad, settings), vt.z, surf.wantsFar(), true)) |s| {
                     vs.setTile(vt.z, s.x, s.y);
@@ -4087,28 +4043,16 @@ pub const Chart = struct {
         var cands = std.ArrayList(render.gpu.LabelCandidate).empty;
 
         var vt = viewTiles(lon, lat, zoom, w, h);
-        var failed: usize = 0;
-        var total: usize = 0;
-        var last_err: []const u8 = "";
         while (vt.next()) |t| {
-            total += 1;
             const key = GeomKey{ .handle = @intFromPtr(self), .z = t.z, .x = t.x, .y = t.y };
             if (geomGet(key) == null) {
-                const built = self.renderTileGpuScene(t.z, t.x, t.y, palette, settings, pixel_ratio) catch |err| {
-                    if (err == error.OutOfMemory or self.isSourceView() or self.tiles != null) return err;
-                    failed += 1;
-                    last_err = @errorName(err);
-                    continue;
-                };
-                geomPut(key, built);
+                geomPut(key, try self.renderTileGpuScene(t.z, t.x, t.y, palette, settings, pixel_ratio));
             }
             if (geomGet(key)) |g| {
                 try parts.append(sa, g.scene);
                 try cands.appendSlice(sa, g.candidates);
             } else return error.OutOfMemory; // geomPut had no room for it, and freed it
         }
-        if (failed > 0) note("gpu scene z{d}: {d}/{d} tiles FAILED ({s}) — tile-shaped holes\n", .{ vt.z, failed, total, last_err });
-
         // Labels: box every candidate at the view zoom and declutter across the
         // WHOLE view at once, so a name never repeats across a seam. Cheap — no
         // re-shaping (that was cached per tile).
@@ -4159,7 +4103,7 @@ pub const Chart = struct {
         try surf.beginScene(z);
         switch (self.backend) {
             .reader => |*rd| {
-                if (try self.viewTileLayers(rd, z, x, y, surf.wantsFar())) |layers| scene.replayTile(sa, surf, layers) catch |err| reportTileLost(z, x, y, err);
+                if (try self.viewTileLayers(rd, z, x, y, surf.wantsFar())) |layers| try scene.replayTile(sa, surf, layers);
             },
             .cell => |*cb2| {
                 const one = [_]scene.CellRef{cellRef(cb2)};
@@ -4222,13 +4166,12 @@ pub const Chart = struct {
                     rd: *pmtiles.Reader,
                     a: std.mem.Allocator,
                     surf: render.surface.Surface,
-                    live: bool,
                     fn portray(p: *const @This(), z: u8, x: u32, y: u32) !void {
                         const layers = try p.self.viewTileLayers(p.rd, z, x, y, p.surf.wantsFar()) orelse return;
                         try scene.replayTile(p.a, p.surf, layers);
                     }
                 };
-                const ctx = Portray{ .self = self, .rd = rd, .a = a, .surf = surf, .live = rd.maker != null };
+                const ctx = Portray{ .self = self, .rd = rd, .a = a, .surf = surf };
                 while (vt.next()) |t| {
                     for (try tileCandidates(&self.label_cache, &vs, t.z, t.x, t.y, &ctx)) |c| try vs.pushCandidate(c);
                 }
@@ -4239,12 +4182,11 @@ pub const Chart = struct {
                     a: std.mem.Allocator,
                     surf: render.surface.Surface,
                     pick_attrs: bool,
-                    live: bool,
                     fn portray(p: *const @This(), z: u8, x: u32, y: u32) !void {
                         try scene.appendTile(p.surf, p.a, &p.one, z, x, y, p.pick_attrs);
                     }
                 };
-                const ctx = Portray{ .one = .{cellRef(cb2)}, .a = a, .surf = surf, .pick_attrs = self.pick_attrs, .live = cb2.live != null };
+                const ctx = Portray{ .one = .{cellRef(cb2)}, .a = a, .surf = surf, .pick_attrs = self.pick_attrs };
                 while (vt.next()) |t| {
                     for (try tileCandidates(&self.label_cache, &vs, t.z, t.x, t.y, &ctx)) |c| try vs.pushCandidate(c);
                 }
@@ -4282,7 +4224,7 @@ pub const Chart = struct {
             .reader => |*rd| {
                 if (try self.viewTileLayers(rd, z, x, y, surf.wantsFar())) |layers| {
                     vs.setTile(z, x, y);
-                    scene.replayTile(a, surf, layers) catch |err| reportTileLost(z, x, y, err);
+                    try scene.replayTile(a, surf, layers);
                 }
             },
             .cell => |*cb2| {
@@ -4595,7 +4537,7 @@ pub const Chart = struct {
     }
 
     /// Replays tiles through `surf`. `q` is its state, with the point in the units
-    /// of each tile.
+    /// of each tile. A tile that does not read is an error, as in `composeReplay`.
     fn replayTiles(self: *Chart, a: std.mem.Allocator, z: u8, tiles: []const QueryTile, opts: QueryOptions, surf: render.surface.Surface, q: anytype) !void {
         for (tiles) |qt| {
             q.qx = qt.qx;
@@ -4603,13 +4545,13 @@ pub const Chart = struct {
             switch (self.backend) {
                 .reader => |*rd| {
                     const is_mlt = rd.header.tile_type == .mlt;
-                    const bytes = (rd.getTile(a, z, qt.tx, qt.ty) catch |e| if (rd.maker != null) return e else continue) orelse continue;
+                    const bytes = try rd.getTile(a, z, qt.tx, qt.ty) orelse continue;
                     if (bytes.len == 0) continue;
                     const layers = if (is_mlt)
-                        @import("tiles").mlt.decodeFor(a, bytes, surf.wantsFar()) catch continue
+                        try @import("tiles").mlt.decodeFor(a, bytes, surf.wantsFar())
                     else
-                        @import("tiles").mvt.decode(a, bytes) catch continue;
-                    scene.replayTile(a, surf, layers) catch continue;
+                        try @import("tiles").mvt.decode(a, bytes);
+                    try scene.replayTile(a, surf, layers);
                 },
                 .cell => |*cb2| {
                     const one = [_]scene.CellRef{if (opts.view) |v| .{
@@ -4691,11 +4633,11 @@ pub const Chart = struct {
                 try surf.beginScene(vt.z);
                 const is_mlt = rd.header.tile_type == .mlt;
                 while (vt.next()) |t| {
-                    const bytes = (rd.getTile(a, t.z, t.x, t.y) catch |e| if (rd.maker != null) return pictureError(memory, e) else continue) orelse continue;
+                    const bytes = (rd.getTile(a, t.z, t.x, t.y) catch |e| return pictureError(memory, e)) orelse continue;
                     const layers = if (is_mlt)
-                        @import("tiles").mlt.decodeFor(a, bytes, surf.wantsFar()) catch continue
+                        try @import("tiles").mlt.decodeFor(a, bytes, surf.wantsFar())
                     else
-                        @import("tiles").mvt.decode(a, bytes) catch continue;
+                        try @import("tiles").mvt.decode(a, bytes);
                     as.setOrigin(t.origin_x, t.origin_y);
                     scene.replayTile(a, surf, layers) catch |e| return pictureError(memory, e);
                 }
