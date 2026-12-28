@@ -63,7 +63,7 @@ The portrayal rules are S-101 rules. An S-57 chart goes through a converter (`sr
 - **Some keys of the portrayal instructions have no effect.** The translator of the instructions (`src/s101/instructions.zig`) reads the keys that the catalogue uses: point, line, and text instructions, color fills, area fills, viewing groups, and the constructions `AugmentedRay`, `ArcByRadius`, and `AugmentedPoint`. The light sector legs and arcs use these constructions. The translator skips these keys:
   - `AugmentedPath`: the figures of a group draw one by one, not as one path.
   - `AlertReference`: alert metadata of an ECDIS, with no visual effect.
-  - `Hover`, `LinePlacement`, and `TextVerticalOffset`.
+  - `Hover` and `LinePlacement`.
   - The standalone forms of `ScaleMinimum`, `ScaleMaximum`, and `Dash`. The translator reads only a `ScaleMinimum` with no limit, which the rules give to a danger in safe water.
 - **The bake has no full-length sector lines.** Sector legs draw at their fixed S-52 display length. The engine does not write the variant of the mariner that draws each leg to the nominal range of the light. The setting `show_full_sector_lines` has no data to act on.
 - **A sector figure has its size at whole zooms only.** The rings, arcs, and short legs of a light are lines in the tiles, and a tile has them at the size for its own zoom. A map stretches the tile between two zooms, so a ring of 26 mm grows up to 52 mm just before the next zoom. The renderers of tile57 show a tile at 256 px, and a figure has half its size there at a whole zoom.

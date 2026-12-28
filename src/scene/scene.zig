@@ -1582,6 +1582,8 @@ pub const ARCHIVE_NAME = "chartplotter";
 ///   allows.
 /// - 12: the text of each light where two or more stand at one place. Before it, the
 ///   texts had one place, so a chart showed the text of one light, with no word about it.
+///   A text or a symbol that a rule moves up stands above its point. Before it, each
+///   such offset was upside down, so the name of a buoy stood below it.
 pub const BAKE_REVISION: u32 = 12;
 
 /// What the text of the metadata says of the bake: null for an archive of
@@ -1886,8 +1888,8 @@ fn appendTextProps(a: Allocator, props: *std.ArrayList(mvt.Prop), text: []const 
     try props.append(a, .{ .key = "valign", .value = .{ .string = text_style.valign } });
     // S-101 LocalOffset -> label-offset key in text-body units (3.51 mm = one text
     // body height = 1 em): the style's text-offset match keys on "ux,uy" to shift a
-    // name clear of its symbol (PortrayFeatureName emits 0,-3.51 = one body up).
-    // Only emit when non-zero (most labels sit on their pivot). Sign is S-52 +x
+    // name clear of its symbol.
+    // Only emit when non-zero (most labels sit on their pivot). Sign is +x
     // right / +y down, which matches MapLibre's text-offset.
     {
         const TEXT_BODY_MM = 3.51;
@@ -5261,7 +5263,7 @@ test "appendTextProps: LocalOffset (mm) -> loff key in text-body units (round mm
     const a = arena.allocator();
 
     const cases = [_]struct { ox: f64, oy: f64, want: ?[]const u8 }{
-        .{ .ox = 0, .oy = -3.51, .want = "0,-1" }, // PortrayFeatureName name: one body up
+        .{ .ox = 0, .oy = -3.51, .want = "0,-1" }, // one body up
         .{ .ox = 3.51, .oy = 3.51, .want = "1,1" }, // down-right
         .{ .ox = 7.02, .oy = 0, .want = "2,0" }, // two bodies right
         .{ .ox = 0, .oy = 0, .want = null }, // on the pivot -> no loff prop

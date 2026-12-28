@@ -76,9 +76,8 @@ pub const Text = struct {
     slant: Slant = .upright,
     halign: []const u8 = "left",
     valign: []const u8 = "bottom",
-    // S-101 LocalOffset (mm, +x right / +y down): shifts the label off the feature's
-    // pivot so a name doesn't overprint its symbol (e.g. PortrayFeatureName's
-    // 0,-3.51 = one text-body up). Applied via the style's text-offset; combines
+    // The offset in mm, +x right and +y down. `LocalOffset` has y up, so the reader
+    // turns its sign (0,-3.51 = one text body down). It moves a name off its symbol. Applied via the style's text-offset; combines
     // with the TextAlign anchor, as the S-52 model intends.
     offset_x: f64 = 0,
     offset_y: f64 = 0,
@@ -491,7 +490,8 @@ pub fn parse(a: Allocator, stream: []const u8) !Portrayal {
             }
         } else if (std.mem.eql(u8, key, "LocalOffset")) {
             cur_ox = toFloat(nthCsv(val, 0));
-            cur_oy = toFloat(nthCsv(val, 1));
+            // S-100 Part 9, figure 9-17: the y-axis at a point is up. Here y is down.
+            cur_oy = 0 - toFloat(nthCsv(val, 1));
         } else if (std.mem.eql(u8, key, "TextVerticalOffset")) {
             // S-100 Part 9a: in mm above the anchor. The rules for lights put the text
             // of a second light at the same place one line lower with it.
@@ -932,10 +932,11 @@ test "parse OpText FontSize / TextAlign modifiers (and oracle left/bottom defaul
     // S-100 Part 9 Start/End (the catalogue's actual horizontal values, e.g. every
     // buoy name uses End). End -> "right" (was falling through to "left"), Start ->
     // "left". A buoy name (LocalOffset:-3.51,3.51;TextAlignHorizontal:End) resolves
-    // to halign "right" + loff "-1,1".
+    // to halign "right" + loff "-1,-1", above and left.
     const e = try parse(a, "LocalOffset:-3.51,3.51;TextAlignHorizontal:End;TextInstruction:CR");
     try std.testing.expectEqualStrings("right", e.texts[0].halign);
     try std.testing.expectEqual(@as(f64, -3.51), e.texts[0].offset_x);
+    try std.testing.expectEqual(@as(f64, -3.51), e.texts[0].offset_y);
     const st = try parse(a, "TextAlignHorizontal:Start;TextInstruction:Baz");
     try std.testing.expectEqualStrings("left", st.texts[0].halign);
 }
@@ -952,4 +953,15 @@ test "the text of a second light at one place is one line below the first" {
     }
     // Only a text moves.
     try std.testing.expectEqual(@as(f64, 0), m.points[0].offset_y);
+}
+
+test "a positive offset of a rule is up, for a text and for a symbol" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const d = try parse(arena.allocator(), "LocalOffset:3.51,3.51;TextInstruction:V.clr 2.1;PointInstruction:BCNCAR01;LocalOffset:3.51,0;TextInstruction:H.clr 18.8");
+    // Here y is down, as on a screen.
+    try std.testing.expectEqual(@as(f64, 3.51), d.texts[0].offset_x);
+    try std.testing.expectEqual(@as(f64, -3.51), d.texts[0].offset_y);
+    try std.testing.expectEqual(@as(f64, -3.51), d.points[0].offset_y);
+    try std.testing.expect(d.texts[1].offset_y > d.texts[0].offset_y);
 }
