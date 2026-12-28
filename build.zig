@@ -1212,9 +1212,10 @@ pub fn build(b: *std.Build) void {
     }
 
     // The tests of the Tcl binding (bindings/tcl/), a package of its own for
-    // the same reason as the spec runner.
+    // the same reason as the spec runner. They read the rule trace, and only
+    // the Lua rules have one.
     {
-        const tcl = b.addSystemCommand(&.{ b.graph.zig_exe, "build", "test", "--release=safe" });
+        const tcl = b.addSystemCommand(&.{ b.graph.zig_exe, "build", "test", "--release=safe", "-Dlua-rules" });
         tcl.setCwd(b.path("bindings/tcl"));
         tcl.setEnvironmentVariable("ZIG_LOCAL_PKG_DIR", "../../zig-pkg");
         tcl.addArg("--cache-dir");
@@ -1222,7 +1223,7 @@ pub fn build(b: *std.Build) void {
         tcl.has_side_effects = true;
         b.step("test-tcl", "Run the tests of the Tcl binding (bindings/tcl)").dependOn(&tcl.step);
 
-        const run = b.addSystemCommand(&.{ b.graph.zig_exe, "build", "run", "--release=safe" });
+        const run = b.addSystemCommand(&.{ b.graph.zig_exe, "build", "run", "--release=safe", "-Dlua-rules" });
         run.setCwd(b.path("bindings/tcl"));
         run.setEnvironmentVariable("ZIG_LOCAL_PKG_DIR", "../../zig-pkg");
         run.addArg("--cache-dir");
