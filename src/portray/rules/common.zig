@@ -200,11 +200,12 @@ pub fn code(attrs: anytype, key: []const u8) Error!?u16 {
     return std.fmt.parseInt(u16, v, 10) catch error.Unsupported;
 }
 
+/// A yes or no. Only "1" and "true" are a yes, as in the reference rules. Some
+/// S-57 attributes with a list of values are a yes or no in S-101: CATTRK 2,
+/// not based on fixed marks, is a no.
 pub fn flag(attrs: anytype, key: []const u8) Error!bool {
     const text = value(attrs, key) orelse return false;
-    if (eq(text, "1") or eq(text, "true")) return true;
-    if (eq(text, "0") or eq(text, "false")) return false;
-    return error.Unsupported;
+    return eq(text, "1") or eq(text, "true");
 }
 
 /// A setting with `n` digits that count. The rules take a setting in this form,

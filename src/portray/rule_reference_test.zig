@@ -41,7 +41,7 @@ const Maker = struct {
     }
 
     fn value(m: Maker, name: Str) !Str {
-        if (in(&flags, name)) return m.pick(&.{ "0", "1", "false", "true" });
+        if (in(&flags, name)) return m.pick(&.{ "0", "1", "2", "false", "true" });
         if (s101.catalogue.permittedValues(m.class, name)) |all| if (all.len != 0) {
             const n: usize = if (in(&lists, name)) 1 + m.r.uintLessThan(usize, 3) else 1;
             var text: Str = "";
