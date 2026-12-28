@@ -10,6 +10,14 @@
 # which needs more width than a page of the docs has.
 
 proc pages {list} {
+    # The text of the main page for search engines and shared links. Without
+    # it, Flight Manual takes the first paragraph, which is the warning.
+    set list [lmap p $list {
+        if {[dict get $p page] eq ""} {
+            dict set p description "tile57 reads S-57 and S-101 nautical charts and draws them by the S-101 and S-52 rules of the IHO: on the web, in your app, or on paper. Not for navigation."
+        }
+        set p
+    }]
     # The chart fills the window below the header (.app-page in site.css). The
     # app shows "Not for navigation" on the chart.
     set body {<h1 class="visually-hidden">Live demo</h1>
@@ -38,10 +46,18 @@ proc pages {list} {
 # empty element with the anchor of the rule of GitHub before each heading
 # whose anchors differ, so that the old links keep their place.
 
+# A link to the list of the conformance checks can have a filter, as in
+# checks.html?spec=S-57. Flight Manual looks for a file with that name, so
+# the hook link writes the link as it is.
+proc link {page href} {
+    if {[string match "https://beetlebug.org/tile57/conformance/checks.html\\?*" $href]} { return $href }
+    return ""
+}
+
 # The top of the main page: what tile57 is, two buttons, and a chart. It
 # takes the place of the <h1> of docs/docs/intro.md.
 set home {<div class="home-top"><h1 id="tile57">Nautical charts for any app</h1>
-<p class="home-lead">tile57 turns the official charts of NOAA and other hydrographic offices into maps: on a web page, in your own program, or on paper.</p>
+<p class="home-lead">tile57 reads <strong>S-57</strong> and <strong>S-101</strong> charts, and draws them by the <strong>S-101</strong> and <strong>S-52</strong> rules of the IHO: on a web page, in your own program, or on paper.</p>
 <p class="home-go"><a class="go" href="demo/">Try it in your browser</a> <a href="getting-started/">Get started</a></p>
 <a href="demo/"><picture><source media="(max-width: 700px)" srcset="img/gen/home-phone.png"><img src="img/gen/home.png" width="1800" height="900" alt="A chart of Annapolis Harbor, drawn by tile57"></picture></a>
 <p class="home-by">Annapolis Harbor, drawn by tile57 from a free chart of NOAA.</p></div>
