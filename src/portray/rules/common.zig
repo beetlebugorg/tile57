@@ -91,6 +91,13 @@ pub const Stream = struct {
         try self.print("ViewingGroup:{s};DrawingPriority:{d};DisplayPlane:{s}", .{ group, priority, plane });
     }
 
+    fn readable(date: ?[]const u8) ?[]const u8 {
+        const text = date orelse return null;
+        return if (text.len == 8 and std.mem.indexOfNone(u8, text, "0123456789-") == null) text else null;
+    }
+
+    /// A date that nobody can read counts as absent, so the object is shown at
+    /// more times, and never at fewer.
     pub fn dates(self: *Stream, children: anytype) Error!void {
         var seen = false;
         for (children) |child| {
@@ -100,12 +107,9 @@ pub const Stream = struct {
             seen = true;
             const attrs = child.nodes[0].simple;
             try check(attrs, &.{ "dateStart", "dateEnd" });
-            const start_ = value(attrs, "dateStart");
-            const end = value(attrs, "dateEnd");
-            if (start_ == null and end == null) return error.Unsupported;
-            for ([_]?[]const u8{ start_, end }) |raw| if (raw) |date| {
-                if (date.len != 8 or std.mem.indexOfNone(u8, date, "0123456789-") != null) return error.Unsupported;
-            };
+            const start_ = readable(value(attrs, "dateStart"));
+            const end = readable(value(attrs, "dateEnd"));
+            if (start_ == null and end == null) continue;
             if (start_ != null and end != null) {
                 try self.print("Date:{s},{s};TimeValid:closedInterval", .{ start_.?, end.? });
             } else if (fixed) {
@@ -117,7 +121,8 @@ pub const Stream = struct {
     pub fn scale(self: *Stream, attrs: anytype, s: Settings) Error!void {
         if (s.ignore_scale_minimum) return;
         const raw = value(attrs, "scaleMinimum") orelse return;
-        const minimum = std.fmt.parseInt(u31, raw, 10) catch return error.Unsupported;
+        // Without a scale that can be read, the object is shown at each scale.
+        const minimum = std.fmt.parseInt(u31, raw, 10) catch return;
         try self.print("ScaleMinimum:{d}", .{minimum});
     }
 
@@ -193,6 +198,11 @@ pub fn value(attrs: anytype, key: []const u8) ?[]const u8 {
 pub fn number(attrs: anytype, key: []const u8) Error!?f64 {
     const v = value(attrs, key) orelse return null;
     return depth.parseDepth(v) orelse return error.Unsupported;
+}
+
+/// The number, or none if the chart has a value that is no number.
+pub fn numberIf(attrs: anytype, key: []const u8) ?f64 {
+    return depth.parseDepth(value(attrs, key) orelse return null);
 }
 
 pub fn code(attrs: anytype, key: []const u8) Error!?u16 {

@@ -18,6 +18,10 @@ pub const Placement = struct {
     another_flare: bool = false,
 };
 
+// A value that a rule cannot read costs only its own part of the text. The
+// light keeps its symbol, its arc and its colour. Only a sector with no known
+// direction has none to draw.
+
 const Colour = struct {
     first: u16 = 0,
     second: u16 = 0,
@@ -42,7 +46,7 @@ const Colour = struct {
         var previous: Str = "";
         var n: usize = 0;
         while (it.next()) |part| {
-            const code = std.fmt.parseInt(u16, part, 10) catch return error.Unsupported;
+            const code = std.fmt.parseInt(u16, part, 10) catch 0;
             if (n == 0) colours.first = code;
             if (n == 1) colours.second = code;
             n += 1;
@@ -53,7 +57,7 @@ const Colour = struct {
             seen.set(code);
             const name = names[code];
             if (c.eq(name, previous)) continue;
-            if (name.len > colours.text.len - colours.len) return error.Unsupported;
+            if (name.len > colours.text.len - colours.len) break;
             @memcpy(colours.text[colours.len..][0..name.len], name);
             colours.len += name.len;
             previous = name;
@@ -99,8 +103,8 @@ const Category = struct {
     words: [40]u8 = undefined,
     len: usize = 0,
 
-    fn say(cat: *Category, word: Str) Error!void {
-        if (word.len > cat.words.len - cat.len) return error.Unsupported;
+    fn say(cat: *Category, word: Str) void {
+        if (word.len > cat.words.len - cat.len) return;
         @memcpy(cat.words[cat.len..][0..word.len], word);
         cat.len += word.len;
     }
@@ -109,14 +113,14 @@ const Category = struct {
         var cat = Category{};
         var it = std.mem.splitScalar(u8, raw orelse return cat, ',');
         while (it.next()) |part| {
-            const v = std.fmt.parseInt(u16, part, 10) catch return error.Unsupported;
+            const v = std.fmt.parseInt(u16, part, 10) catch continue;
             switch (v) {
-                1 => try cat.say("Dir "),
+                1 => cat.say("Dir "),
                 5 => {
                     cat.aero = true;
-                    try cat.say("Aero ");
+                    cat.say("Aero ");
                 },
-                7 => try cat.say("Fog Det Lt "),
+                7 => cat.say("Fog Det Lt "),
                 8, 11 => cat.special = "LIGHTS82",
                 9 => if (cat.special == null) {
                     cat.special = "LIGHTS81";
@@ -136,24 +140,25 @@ const Rhythm = struct {
     fn read(a: anytype) Error!Rhythm {
         try c.check(a, &.{ "lightCharacteristic", "signalGroup", "signalPeriod" });
         return .{
-            .characteristic = try c.code(a, "lightCharacteristic") orelse 0,
+            .characteristic = std.fmt.parseInt(u16, c.value(a, "lightCharacteristic") orelse "", 10) catch 0,
             .group = c.value(a, "signalGroup") orelse "",
-            .period = try c.number(a, "signalPeriod"),
+            .period = c.numberIf(a, "signalPeriod"),
         };
     }
 };
 
 /// One parenthesized signal group belongs to one part of the light.
-/// A plus inside parentheses belongs to that group.
+/// A plus inside parentheses belongs to that group. A chart can give a group
+/// with no parentheses, and the label shows it as it is.
 fn nextGroup(out: *Stream, rest: *Str) Error!void {
     const s = rest.*;
     if (s.len == 0) return;
-    if (s[0] != '(') return error.Unsupported;
-    const close = std.mem.indexOfScalar(u8, s, ')') orelse return error.Unsupported;
-    if (std.mem.indexOfAny(u8, s[1..close], "(\r\n\x00") != null) return error.Unsupported;
-    const group = s[0 .. close + 1];
+    const end = if (std.mem.indexOfScalar(u8, s, ')')) |close| close + 1 else s.len;
+    const group = s[0..end];
+    rest.* = s[end..];
+    for (group) |ch| if (std.ascii.isControl(ch)) return;
+    if (!std.unicode.utf8ValidateSlice(group)) return;
     if (!c.oneOf(group, &.{ "()", "(1)" })) try out.escaped(group);
-    rest.* = s[close + 1 ..];
 }
 const Description = struct {
     category: Category,
@@ -190,10 +195,10 @@ const Description = struct {
             try out.append(" ");
             try out.append(d.colours.text[0..d.colours.len]);
         }
-        if (r.period != null or d.height != null or d.range != null) try out.append(" ");
-        inline for (.{ r.period, d.height, d.range }, .{ "s", "m", "M" }) |val, unit| {
+        const numbers = [_]?f64{ shown(r.period), shown(d.height), shown(d.range) };
+        for (numbers) |v| if (v != null) break try out.append(" ");
+        inline for (numbers, .{ "s", "m", "M" }) |val, unit| {
             if (val) |v| {
-                if (@abs(v) > 1e6 or (v != 0 and @abs(v) < 1e-4)) return error.Unsupported;
                 var buf: [36]u8 = undefined;
                 try out.append(std.fmt.bufPrint(&buf, "{d}" ++ unit, .{v}) catch return error.Unsupported);
             }
@@ -201,7 +206,7 @@ const Description = struct {
         var it = std.mem.splitScalar(u8, d.status orelse "", ',');
         while (it.next()) |part| {
             if (part.len == 0) continue;
-            const status = std.fmt.parseInt(u16, part, 10) catch return error.Unsupported;
+            const status = std.fmt.parseInt(u16, part, 10) catch continue;
             try out.append(switch (status) {
                 2 => "(occas)",
                 7 => "(temp)",
@@ -212,6 +217,12 @@ const Description = struct {
             });
         }
         if (d.manual) try out.append("(man)");
+    }
+
+    /// A number that a label has room for.
+    fn shown(value: ?f64) ?f64 {
+        const v = value orelse return null;
+        return if (@abs(v) > 1e6 or (v != 0 and @abs(v) < 1e-4)) null else v;
     }
 
     fn label(d: Description, out: *Stream, placement: Placement, priority: u8, above: bool) Error!void {
@@ -275,21 +286,20 @@ pub fn draw(out: *Stream, kind: Kind, place: Placement, row: anytype, s: c.Setti
         return out.information("27070", s, notes);
     }
     const colours = try Colour.parse(c.value(a, "colour"));
-    const major = c.value(a, "majorLight") orelse "false";
-    if (!c.oneOf(major, &.{ "true", "false", "1", "0" })) return error.Unsupported;
+    const major = try c.flag(a, "majorLight");
     const rhythm = if (rhythm_node) |node| blk: {
         try c.checkNode(node, &.{ "lightCharacteristic", "signalGroup", "signalPeriod" }, &.{});
         break :blk try Rhythm.read(node.simple);
     } else Rhythm{};
-    const generation = try c.codes(8, a, "signalGeneration");
+    const generation = c.codes(8, a, "signalGeneration") catch std.StaticBitSet(8).empty;
     var manual = generation.isSet(5) or generation.isSet(6);
     var offset = false;
-    if (!air and rhythm.characteristic != 12 and !category.aero and c.oneOf(major, &.{ "true", "1" })) {
+    if (!air and rhythm.characteristic != 12 and !category.aero and major) {
         try out.add("ArcByRadius:0,0,26,0,360;AugmentedPath:LocalCRS,LocalCRS,LocalCRS");
         try arcStyle(out, colours.ring());
     } else {
         manual = manual or generation.isSet(3);
-        const bearing = try c.number(a, "flareBearing");
+        const bearing = c.numberIf(a, "flareBearing");
         offset = if (bearing) |v| v == 45 else place.another_flare and switch (colours.first) {
             1, 6, 11 => true,
             else => false,
@@ -301,8 +311,8 @@ pub fn draw(out: *Stream, kind: Kind, place: Placement, row: anytype, s: c.Setti
         .category = category,
         .rhythm = rhythm,
         .colours = colours,
-        .range = try c.number(a, "valueOfNominalRange"),
-        .height = try c.number(a, "height"),
+        .range = c.numberIf(a, "valueOfNominalRange"),
+        .height = c.numberIf(a, "height"),
         .status = c.value(a, "status"),
         .manual = manual,
     };
@@ -372,7 +382,7 @@ fn directional(out: *Stream, orientation: ?f64, moire: bool, range: f64, d: Desc
 fn obscured(raw: ?Str) Error!bool {
     var it = std.mem.splitScalar(u8, raw orelse return false, ',');
     while (it.next()) |part| {
-        const code = std.fmt.parseInt(u16, part, 10) catch return error.Unsupported;
+        const code = std.fmt.parseInt(u16, part, 10) catch continue;
         if (code == 3 or code == 7 or code == 8) return true;
     }
     return false;
@@ -404,12 +414,13 @@ fn sector(out: *Stream, place: Placement, row: anytype, s: c.Settings) Error!voi
     const desc = Description{
         .category = try Category.parse(c.value(a, "categoryOfLight")),
         .colours = try Colour.parseOnce(c.value(ls.simple, "colour")),
-        .height = try c.number(a, "height"),
+        .height = c.numberIf(a, "height"),
         .status = c.value(a, "status"),
         .rhythm = try Rhythm.read(sc.simple),
-        .range = try c.number(ls.simple, "valueOfNominalRange"),
+        .range = c.numberIf(ls.simple, "valueOfNominalRange"),
     };
-    const range = desc.range orelse 9;
+    const miles = Description.shown(desc.range) orelse 9;
+    const range = if (miles < 0) 9 else miles;
     if (try c.single(ls.children, "sectorLimit")) |limits| {
         try c.checkNode(limits, &.{}, &.{ "sectorLimitOne", "sectorLimitTwo" });
         const first = try c.single(limits.children, "sectorLimitOne") orelse return error.Unsupported;
@@ -459,6 +470,12 @@ test "light labels consume one signal group per part, including omitted ones" {
         .{ .category = "5,1", .expected = "Aero Dir Fl" },
         .{ .category = "1,4,7", .expected = "Dir Fog Det Lt Fl" },
         .{ .light = 13, .groups = "(1)(3)", .expected = "FFl" },
+        .{ .groups = "2", .expected = "Fl2" },
+        .{ .light = 25, .groups = "(6", .expected = "Q(6+LFl" },
+        .{ .light = 25, .groups = "6)(1)", .expected = "Q6)+LFl" },
+        .{ .groups = "2;3", .expected = "Fl2&s3" },
+        .{ .groups = "\n(2)", .expected = "Fl" },
+        .{ .category = "?,1", .expected = "Dir Fl" },
         .{ .light = 29, .groups = "(2)(3)(4)", .expected = "AlF Fl(2)" },
     }) |entry| {
         var out = Stream{};

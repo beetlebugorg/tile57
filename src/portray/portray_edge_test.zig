@@ -208,6 +208,51 @@ test "damaged values and lines cost only the objects that have them" {
     try std.testing.expect(marked > 1000);
 }
 
+test "a light keeps its symbol and its arc, whatever its other values say" {
+    if (portray.engine != .zig) return error.SkipZigTest;
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var cell = try s57.parseCell(std.testing.allocator, @embedFile("sample_chart"));
+    defer cell.deinit();
+    const whole = cell.features;
+    defer cell.features = whole;
+    var lights: std.ArrayList(s57.Feature) = .empty;
+    var good: std.ArrayList(?[]const u8) = .empty;
+    const all = try portray.portrayCell(a, &cell, "");
+    for (whole, all) |f, stream| if (f.objl == 75) {
+        if (stream == null or std.mem.indexOf(u8, stream.?, "QUESMRK1") != null) continue;
+        try lights.append(a, f);
+        try good.append(a, stream);
+    };
+    try std.testing.expect(lights.items.len > 10);
+    var arcs: usize = 0;
+    const junk = [_][]const u8{ "?", "2", "(", ")(", "nan", "-1", "1e400", "99999999999999999999", "1,,2", "0.0000001", "\xff\xfe", "1;2", "20261399" };
+    // 95 is the height, and 133 is the least scale.
+    for ([_]u16{ s57.ATTR_SIGGRP, s57.ATTR_SIGPER, 95, s57.ATTR_VALNMR, s57.ATTR_STATUS, s57.ATTR_LITVIS, s57.ATTR_CATLIT, s57.ATTR_LITCHR, s57.ATTR_COLOUR, 133, s57.ATTR_DATSTA, s57.ATTR_DATEND }) |code| for (junk) |value| {
+        // A directional light with no bearing has the mark by its own rule.
+        if (code == s57.ATTR_CATLIT and value[0] == '1') continue;
+        errdefer std.debug.print("attribute {d}: {s}\n", .{ code, value });
+        const features = try a.dupe(s57.Feature, lights.items);
+        for (features) |*f| {
+            var attrs: std.ArrayList(s57.Attr) = .empty;
+            for (f.attrs) |attr| if (attr.code != code) try attrs.append(a, attr);
+            try attrs.append(a, .{ .code = code, .value = value });
+            f.attrs = attrs.items;
+        }
+        cell.features = features;
+        for (try portray.portrayCell(a, &cell, ""), good.items) |stream, want| {
+            try std.testing.expect(std.mem.indexOf(u8, stream.?, "QUESMRK1") == null);
+            if (std.mem.indexOf(u8, want.?, "ArcByRadius:0,0,2") == null) continue;
+            if (code == s57.ATTR_CATLIT) continue; // a flood light has no arc
+            arcs += 1;
+            try std.testing.expect(std.mem.indexOf(u8, stream.?, "ArcByRadius:0,0,2") != null);
+        }
+    };
+    // Control: the chart has lights with sectors.
+    try std.testing.expect(arcs > 100);
+}
+
 test "a depth contour or a depth area with no number leaves the edges of its neighbour" {
     if (portray.engine != .zig) return error.SkipZigTest;
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
