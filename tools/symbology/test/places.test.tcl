@@ -5,9 +5,10 @@ namespace eval placetest {
     variable read {}
     variable files [dict create \
         places/charts.txt "US1AAA 3000000 -130.0 20.0 -120.0 30.0\nUS5CHS 12000 -80.0 32.7 -79.9 32.8\nUS5SAV 12000 -81.0 32.0 -80.9 32.1\nUS5GUM 10000 144.6 13.4 144.7 13.5\nUS5MD1MC 12000 -76.51 38.95 -76.44 39.0\n" \
-        places/items.txt "symbol BOYCAN11 4 base\nsymbol BOYLAT13 1 lights\nsymbol BCNCAR01 1 base\n" \
+        places/items.txt "symbol BOYCAN11 4 base\nsymbol BOYLAT13 1 lights\nsymbol BCNCAR01 1 base\nsymbol BCNCAR02 1 base\n" \
         places/symbol-BOYCAN11.txt "US1AAA 2 -125.00000 25.00000\nUS5CHS 40 -79.95000 32.75000\nUS5GUM 1 144.65000 13.45000\nUS5SAV 3 -80.95000 32.05000\n" \
         places/symbol-BOYLAT13.txt "US5MD1MC 7 -76.47350 38.97200\n" \
+        places/symbol-BCNCAR02.txt "US5MD1MC 10 -76.50500 38.95500\nUS5MD1MC 1 -76.44500 38.99500\n" \
         places/symbol-BCNCAR01.txt "US5CHS 1 -79.95000 32.75000\n"]
 }
 
@@ -102,7 +103,7 @@ test places-1.4 {an item on no chart says it} -body {
 } -result {{The rules draw BOYCAR01 on none of the 5 NOAA charts.} 0 1}
 
 test places-1.4.1 {a digit of a depth says which depths count, with places and without} -body {
-    dict set placetest::files places/items.txt "symbol BOYCAN11 4 base\nsymbol BOYLAT13 1 lights\nsymbol BCNCAR01 1 base\nsymbol SOUNDG01 1 base\n"
+    dict append placetest::files places/items.txt "symbol SOUNDG01 1 base\n"
     dict set placetest::files places/symbol-SOUNDG01.txt "US5CHS 1 -79.95000 32.75000\n"
     set symbology::placepage::index {}
     set out [string match "*rocks and wrecks only*" [dict get [placetest::show symbols SOUNDG56] text]]
@@ -113,7 +114,7 @@ test places-1.4.1 {a digit of a depth says which depths count, with places and w
 } -result {1 1 0}
 
 test places-1.5 {a file that does not load says it, and the next item is good} -body {
-    dict set placetest::files places/items.txt "symbol BOYCAN11 4 base\nsymbol BOYLAT13 1 lights\nsymbol BCNCAR01 1 base\nsymbol BOYCAR02 1 base\n"
+    dict append placetest::files places/items.txt "symbol BOYCAR02 1 base\n"
     set symbology::placepage::index {}
     set out [list [dict get [placetest::show symbols BOYCAR02] text]]
     lappend out [dict get [placetest::show symbols BOYCAN11] state]
@@ -185,6 +186,23 @@ test places-3.1 {a click on a square with one chart opens it at the place} -body
     list [symbology::state::get tab] [symbology::state::get item] [symbology::state::get place]
 } -cleanup {symbology::state::set tab symbols} -result {inspector US5MD1MC {-76.47350 38.97200 15.5}}
 
+# The list has the busier place of the chart, so the click on the other square
+# must not ask the list.
+test places-3.1.1 {one chart in two squares: a click opens the place of its square} -body {
+    placetest::show symbols BCNCAR02
+    set out [lsort -integer [lmap s [placetest::is squares] {lindex $s 0}]]
+    foreach s [lsort -real -index 1 [placetest::is squares]] {
+        placetest::show symbols BCNCAR02
+        lassign $s - x y
+        placetest::press {press 1} $x $y
+        placetest::press {release 1} $x $y
+        update
+        lappend out [lrange [symbology::state::get place] 0 1]
+        symbology::state::set tab symbols
+    }
+    set out
+} -cleanup {symbology::state::set tab symbols} -result {1 1 {-76.50500 38.95500} {-76.44500 38.99500}}
+
 test places-3.2 {Enter on a line opens the chart} -body {
     placetest::show symbols BOYLAT13
     focus -force $paths::wherelist
@@ -211,6 +229,23 @@ test places-3.4 {the pick is the feature that draws the item, not the first one}
     }
     set out
 } -cleanup {symbology::state::set tab symbols} -result {CTNARE SBDARE}
+
+test places-3.5 {a chart that does not open leaves no item for the next chart} -body {
+    rename engine::chartopen engine::Chartopen0
+    proc engine::chartopen {bytes} {error "a bad chart"}
+    symbology::inspector::Close
+    symbology::inspector::arrive US5MD1MC {-76.45350 38.97220 15.5} CTNARE51
+    update
+    update
+    set out [list $symbology::inspector::target]
+    rename engine::chartopen {}
+    rename engine::Chartopen0 engine::chartopen
+    symbology::state::set place {-76.45350 38.97220 15.5}
+    symbology::inspector::Schedule
+    update
+    update
+    lappend out [dict get [symbology::inspector::shown] picks]
+} -cleanup {symbology::state::set tab symbols} -result {{} {}}
 
 # ---- the look -------------------------------------------------------------------------
 

@@ -148,7 +148,12 @@ proc symbology::placepage::zoom {step} {
 proc symbology::placepage::open {name} {
     variable places
     if {![dict exists $places $name]} {error "no chart \"$name\" on the map"}
-    lassign [dict get $places $name] lon lat
+    return [OpenAt $name {*}[dict get $places $name]]
+}
+
+# Opens a chart at a place. A chart can be in more than one square, and the
+# list has one place of it, so a click on a square gives a place of its own.
+proc symbology::placepage::OpenAt {name lon lat} {
     if {![symbology::inspector::has $name]} {
         symbology::history::notice "This app does not have the chart $name. Start it with --enc DIR to open each chart. DIR is a folder with the charts of NOAA."
         return 0
@@ -480,7 +485,9 @@ proc symbology::placepage::Click {x y} {
     set g [Square $x $y]
     if {$g eq ""} return
     if {[dict get $g count] == 1} {
-        open [lindex [dict get $g rows] 0 0]
+        set rows [lsort -integer -decreasing -index 1 [dict get $g rows]]
+        lassign [lindex $rows 0] name - lon lat
+        OpenAt $name $lon $lat
         return
     }
     set to [symbology::places fit [dict get $g rows] [winfo width $map] [winfo height $map]]

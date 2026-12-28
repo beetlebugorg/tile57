@@ -51,7 +51,8 @@ namespace eval symbology::inspector {
     # The features at the picked place, the place, and the selected row.
     variable picks {}
     variable picked {}
-    # The catalogue item of "arrive", until its place is on the screen.
+    # The chart and the catalogue item of "arrive", {NAME ID}, until its place
+    # is on the screen. A chart that does not open clears it.
     variable target {}
     variable current -1
     # 0: the Inspector opens and draws no chart, for a test of the panels.
@@ -455,9 +456,9 @@ proc symbology::inspector::Sync {} {
     if {$new && $place eq "" && [dict get $chart kind] eq "cell"} First
     # The place of an item of the Where page: its feature is the pick.
     variable target
-    if {$target ne "" && $place ne ""} {
-        set id $target
-        set target {}
+    lassign $target for id
+    set target {}
+    if {$for eq $name && $id ne "" && $place ne ""} {
         pick {*}[lrange $place 0 1]
         Drawn $id
     }
@@ -466,7 +467,7 @@ proc symbology::inspector::Sync {} {
 # Shows the chart NAME at a place, with the pick on the feature that draws
 # the item ID there.
 proc symbology::inspector::arrive {name place id} {
-    variable target $id
+    variable target [list $name $id]
     symbology::state::set tab inspector
     symbology::state::set item $name
     symbology::state::set place $place
@@ -519,6 +520,7 @@ proc symbology::inspector::Open {entry} {
     variable B
     variable chart
     variable drawn
+    variable target
     set name [dict get $entry name]
     Close
     Head $entry
@@ -536,6 +538,7 @@ proc symbology::inspector::Open {entry} {
             return 0
         }
         if {$state eq "none"} {
+            set target {}
             Message "The chart of [dict get $entry place] did not load: $bytes"
             return 0
         }
@@ -544,6 +547,7 @@ proc symbology::inspector::Open {entry} {
         set h [Timed "chart open $name" engine::chartopen $bytes]
         set chart [dict create name $name handle $h kind [engine::chartkind $h] bytes $bytes geometry {}]
     } msg]} {
+        set target {}
         Message "$name did not open: $msg"
         return 0
     }
