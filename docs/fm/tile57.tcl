@@ -68,6 +68,12 @@ proc html {page body} {
     if {[dict get $page page] eq "" && ![regsub {<h1[^>]*>.*?</h1>} $body [string map {& \\&} $home] body]} {
         error "docs/docs/intro.md has no title"
     }
+    if {[dict get $page page] eq ""} {
+        # Flight Manual writes the <br> of a table cell as text. The name of a
+        # standard must not break at its "-" on a narrow screen.
+        set body [string map {&lt;br&gt; <br>} $body]
+        regsub -all {([ >])(S-\d+)(?=[ ,.<])} $body {\1<span class="std">\2</span>} body
+    }
     set out ""
     set at 0
     while {[regexp -start $at -indices {<h[1-6] id="([^"]*?)"[^>]*?>(.*?)(?:<a class="anchor"|</h[1-6]>)} $body all id text]} {
