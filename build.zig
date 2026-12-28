@@ -495,15 +495,28 @@ pub fn build(b: *std.Build) void {
         .imports = &.{.{ .name = "tiles", .module = tiles_mod }},
     });
     // The embedded label face (render/font.zig @embedFile's it; OFL 1.1 —
-    // see THIRD_PARTY_LICENSES.md).
+    // see THIRD_PARTY_LICENSES.md), without its hints and its layout tables,
+    // which nothing here reads (tools/slim-font.zig).
+    const slim_font = b.addExecutable(.{ .name = "slim-font", .root_module = b.createModule(.{
+        .root_source_file = b.path("tools/slim-font.zig"),
+        .target = b.graph.host,
+        .optimize = .ReleaseSafe,
+    }) });
+    const label_fonts = [_][2][]const u8{
+        .{ "font_ttf", "Regular" }, .{ "font_ttf_bold", "Bold" }, .{ "font_ttf_italic", "Italic" },
+    };
+    var small_fonts: [label_fonts.len]std.Build.LazyPath = undefined;
+    for (label_fonts, &small_fonts) |f, *small| {
+        const run = b.addRunArtifact(slim_font);
+        run.addFileArg(b.path(b.fmt("vendor/fonts/NotoSans-{s}.ttf", .{f[1]})));
+        small.* = run.addOutputFileArg(b.fmt("NotoSans-{s}.ttf", .{f[1]}));
+    }
     const addFont = struct {
-        fn f(bb: *std.Build, m: *std.Build.Module) void {
-            m.addAnonymousImport("font_ttf", .{ .root_source_file = bb.path("vendor/fonts/NotoSans-Regular.ttf") });
-            m.addAnonymousImport("font_ttf_bold", .{ .root_source_file = bb.path("vendor/fonts/NotoSans-Bold.ttf") });
-            m.addAnonymousImport("font_ttf_italic", .{ .root_source_file = bb.path("vendor/fonts/NotoSans-Italic.ttf") });
+        fn f(m: *std.Build.Module, small: []const std.Build.LazyPath) void {
+            for (label_fonts, small) |font, path| m.addAnonymousImport(font[0], .{ .root_source_file = path });
         }
     }.f;
-    addFont(b, render_mod);
+    addFont(render_mod, &small_fonts);
     addTess(b, render_mod, target, for_wasm);
 
     // Integer computational geometry (src/geometry/): the Martinez polygon boolean +
@@ -1022,7 +1035,7 @@ pub fn build(b: *std.Build) void {
             .{ .name = "style", .module = style_mod },
         },
     });
-    addFont(b, render_wasm);
+    addFont(render_wasm, &small_fonts);
     addTess(b, render_wasm, wasm_target, true);
 
     const scene_wasm = b.createModule(.{
@@ -1310,6 +1323,16 @@ pub fn build(b: *std.Build) void {
         step.dependOn(&b.addInstallArtifact(exe, .{}).step);
     }
     test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = mod })).step);
+    // The small label fonts draw each letter as the whole ones do.
+    const slim_test = b.createModule(.{
+        .root_source_file = b.path("tools/slim-font.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{.{ .name = "render", .module = render_mod }},
+    });
+    for ([_][2][]const u8{ .{ "whole_regular", "Regular" }, .{ "whole_bold", "Bold" }, .{ "whole_italic", "Italic" } }) |f|
+        slim_test.addAnonymousImport(f[0], .{ .root_source_file = b.path(b.fmt("vendor/fonts/NotoSans-{s}.ttf", .{f[1]})) });
+    test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = slim_test })).step);
     // The CLI's own tests. Only the executable references tools/*.zig, and an
     // executable does not collect tests, so this step runs them.
     test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = bake_mod })).step);
@@ -1484,7 +1507,7 @@ pub fn build(b: *std.Build) void {
         });
         abi_mod.addImport("c", abi_c.createModule());
         abi_mod.addImport("s101", s101_mod); // its made-up test charts
-        abi_mod.addAnonymousImport("font_ttf", .{ .root_source_file = b.path("vendor/fonts/NotoSans-Regular.ttf") });
+        abi_mod.addAnonymousImport("font_ttf", .{ .root_source_file = small_fonts[0] });
         abi_mod.addAnonymousImport("template_json", .{ .root_source_file = b.path("bindings/js/assets/template.json") });
         abi_mod.addAnonymousImport("colortables_json", .{ .root_source_file = b.path("bindings/js/assets/colortables.json") });
         abi_mod.linkLibrary(lib);
@@ -1569,7 +1592,7 @@ pub fn build(b: *std.Build) void {
         .{ .name = "tiles", .module = tiles_mod },
         .{ .name = "style", .module = style_mod },
     });
-    addFont(b, render_test);
+    addFont(render_test, &small_fonts);
     addTess(b, render_test, target, false);
     // Golden portrayal-instruction test (assertion #5): drives the real embedded Lua
     // rules end-to-end. It rides its own artifact because `portray` links libc + Lua +

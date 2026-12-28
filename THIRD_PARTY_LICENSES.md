@@ -32,7 +32,8 @@ the same change (see the polylabel entry as the worked example).
   render engine's label faces — the label-tier resolver (`src/render/labeltier.zig`)
   picks bold for populated-place names and italic for hydrography. Glyph outlines
   are parsed by `src/render/font.zig`, a from-scratch TrueType outline reader — no
-  font library is vendored.
+  font library is vendored. The build takes the hints and the layout tables out of the
+  embedded copy (`tools/slim-font.zig`), and the files in `vendor/fonts/` stay whole.
 - **stb_image_write** writes the PNG sprite atlases.
 - **stb_truetype** makes the glyph PBFs and the glyph atlas (`src/sprite/`).
 - **libtess2** cuts the areas of the GPU scene into triangles
