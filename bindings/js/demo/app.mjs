@@ -15,7 +15,7 @@ import {
 import { wireGestures } from "./gestures.mjs";
 import { ChartStore } from "./chart-store.mjs";
 import { ChartImporter } from "./import.mjs";
-import { lackingCharts, shortList } from "./report.mjs";
+import { isWithdrawn, lackingCharts, shortList } from "./report.mjs";
 import { loadStored, saveStored, SCHEMES } from "./mariner.mjs";
 import { renderSettings } from "./settings-panel.mjs";
 
@@ -166,7 +166,8 @@ async function rebuild() {
     if (!set.compose && !set.chart) {
       if (gpu) { gpu.disposeScene(); gpu.draw(cam); } else img.removeAttribute("src");
       sceneCam = { ...cam };
-      sub("no charts cover this view");
+      const withdrawn = store.chartsInView().some((c) => isWithdrawn(c.info));
+      sub(withdrawn ? "no charts cover this view: the producer withdrew the chart" : "no charts cover this view");
     } else {
       const view = { compose: set.compose, chart: set.chart, lon: cam.lon, lat: cam.lat, zoom: cam.zoom, w, h, mariner };
       if (gpu) {
@@ -185,12 +186,14 @@ async function rebuild() {
       }
       sceneCam = { ...cam };
       if (!gpu) pngPlace();
-      if ($("db-sub").textContent.startsWith("no charts")) sub("");
+      const el = $("db-sub"); // the view is drawn: an earlier fault is past
+      if (el.classList.contains("bad") || el.textContent.startsWith("no charts")) sub("");
       saveView();
     }
   } catch (e) {
     console.error(e);
     sub(`render failed: ${e.message}`, true);
+    lastSet = { compose: store.compose, chart: 0 }; // a tap asks no closed set
   }
   rebuilding = false;
   splashDone();

@@ -5,7 +5,7 @@
 // on disk stays a handful of charts in memory.
 
 import { ChartLibrary } from "../chart-library.mjs";
-import { lacking } from "./report.mjs";
+import { isWithdrawn, lacking } from "./report.mjs";
 import { cam, cssWorld, viewW, viewH, lonLatToWorld, worldToLonLat, scaleDenom } from "./camera.mjs";
 
 // The sample charts that this page had until December 2026.
@@ -146,12 +146,20 @@ export class ChartStore {
     return { west, south, east, north };
   }
 
-  selectCharts() {
+  /** The charts of the library that lie in the view, withdrawn ones too. */
+  chartsInView() {
     const vb = this.viewBounds();
-    const denom = scaleDenom(cam.zoom, cam.lat);
-    const hits = this.catalog.filter(({ info }) => info?.hasBounds
+    return this.catalog.filter(({ info }) => info?.hasBounds
       && info.west < vb.east && info.east > vb.west
       && info.south < vb.north && info.north > vb.south);
+  }
+
+  /** The charts to draw. A withdrawn chart is one of them only as the one
+   * chart of the library: the engine draws it alone, with its marks, and
+   * refuses to compose a set of withdrawn charts. */
+  selectCharts() {
+    const denom = scaleDenom(cam.zoom, cam.lat);
+    const hits = this.chartsInView().filter((c) => this.catalog.length === 1 || !isWithdrawn(c.info));
     // g > 0: the chart is more GENERAL than the view's scale. Suitable charts
     // first, most general leading - over the cap that order decides who
     // draws, and generals cover the view in the fewest cells (the engine's
@@ -176,6 +184,9 @@ export class ChartStore {
         await this.rpc("composeClose", { handle: this.compose });
         this.compose = 0;
       }
+      // No set is composed from here on. An error below leaves the key empty,
+      // so the next view composes again, also the view of before.
+      this.composeKey = null;
       for (const handle of this.stale.splice(0)) this.rpc("closeChart", { handle }).catch(() => {});
       for (const c of sel) {
         if (this.openMap.has(c.name)) continue;
