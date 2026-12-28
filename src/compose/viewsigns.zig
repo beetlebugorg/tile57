@@ -410,7 +410,9 @@ fn Run(comptime Point: type) type {
 /// an area can have 100,000 edges.
 fn runsOf(a: std.mem.Allocator, rings: anytype) ![]const Run(std.meta.Elem(std.meta.Elem(@TypeOf(rings)))) {
     const length = 32;
-    var out = std.ArrayList(Run(std.meta.Elem(std.meta.Elem(@TypeOf(rings))))).empty;
+    var n: usize = 0;
+    for (rings) |ring| n += (ring.len + length - 1) / length;
+    var out = try std.ArrayList(Run(std.meta.Elem(std.meta.Elem(@TypeOf(rings))))).initCapacity(a, n);
     for (rings) |ring| {
         if (ring.len < 3) continue;
         var before = ring[ring.len - 1];
@@ -424,7 +426,7 @@ fn runsOf(a: std.mem.Allocator, rings: anytype) ![]const Run(std.meta.Elem(std.m
                 south = @min(south, xy(p)[1]);
                 north = @max(north, xy(p)[1]);
             }
-            if (south < north) try out.append(a, .{ .before = before, .points = points, .south = south, .north = north });
+            if (south < north) out.appendAssumeCapacity(.{ .before = before, .points = points, .south = south, .north = north });
             before = points[points.len - 1];
         }
     }
