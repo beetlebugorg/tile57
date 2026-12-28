@@ -1580,7 +1580,9 @@ pub const ARCHIVE_NAME = "chartplotter";
 ///   SCAMIN is the one of the producer, with no limit for an object that has none.
 ///   Before it, a bake raised it, so an object showed at a smaller scale than its chart
 ///   allows.
-pub const BAKE_REVISION: u32 = 11;
+/// - 12: a note area ends where a finer chart begins, as its fill does. Before it, a
+///   tap on the finer chart also named the note of the chart below.
+pub const BAKE_REVISION: u32 = 12;
 
 /// What the text of the metadata says of the bake: null for an archive of
 /// another program, and 0 for a bake from before the first number. The two
@@ -4917,7 +4919,9 @@ fn emitPickArea(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize, geo: ?G
         const ring = if (hasRanks(world)) try clipWorldPoly(a, world.?, proj, z, x, y, box, opts.detail) else try clipSimplifyPoly(a, proj, box, opts.detail);
         if (ring.len >= 3) try rings.append(a, ring);
     }
-    const oriented = try mvt.orientAreaRings(a, rings.items);
+    // The note answers on the same ground as the area's fill.
+    const own = if (opts.cover_clip) |cc| subtractCoverage(a, rings.items, cc) else rings.items;
+    const oriented = try mvt.orientAreaRings(a, own);
     if (oriented.len == 0) return; // no ring in the tile, or the tile is inside a hole
     const fmeta = rs.FeatureMeta{
         .display_priority = 8,
@@ -6258,5 +6262,54 @@ test "a NaN, infinite, or huge tile property reads as absent" {
         const props = [_]mvt.Prop{.{ .key = "k", .value = c.v }};
         try std.testing.expectEqual(c.int, propInt(&props, "k"));
         try std.testing.expectEqual(c.num, propNum(&props, "k"));
+    }
+}
+
+test "a tap on a note area takes only its own visible ground" {
+    const t = std.testing;
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var cell = s57.Cell{
+        .params = .{},
+        .vectors = &.{},
+        .features = &.{},
+        .nodes = std.AutoHashMap(u64, s57.LonLat).init(a),
+        .edges = std.AutoHashMap(u32, usize).init(a),
+        .sounding_vecs = std.AutoHashMap(u64, usize).init(a),
+        .arena = std.heap.ArenaAllocator.init(a),
+    };
+    defer cell.deinit();
+    const f = s57.Feature{ .rcnm = 100, .rcid = 1, .objl = 306, .prim = 3 };
+    const P = s57.LonLat;
+    var ring = [_]P{ P.init(-60, 30), P.init(60, 30), P.init(60, -30), P.init(-60, -30), P.init(-60, 30) };
+    var parts = [_][]P{&ring};
+    const west = [_]mvt.Point{ .{ .x = 0, .y = 0 }, .{ .x = 2048, .y = 0 }, .{ .x = 2048, .y = 4096 }, .{ .x = 0, .y = 4096 } };
+    const box = tile.Box.default(tile.EXTENT, tile.BUFFER);
+
+    for ([_]bool{ false, true }) |clip| {
+        const opts = CellOpts{ .pick_attrs = false, .cover_clip = if (clip) &.{&west} else null };
+        for ([_]f64{ 1850, 2250 }) |x| {
+            const expected = !clip or x > 2048;
+            const query = @import("render").query.QuerySurface;
+            const initial = query{ .qx = x, .qy = 2048, .radius = 10, .scale = .all };
+            var live = initial;
+            try emitPickArea(a, cell, f, 0, &.{&parts}, null, 0, 0, 0, box, opts, live.asSurface());
+            try t.expectEqual(expected, live.hit);
+            for ([_]TileFormat{ .mvt, .mlt }) |format| {
+                var prepared = TileSurface.init(a, format);
+                const target = prepared.asSurface();
+                try target.beginScene(0);
+                try emitPickArea(a, cell, f, 0, &.{&parts}, null, 0, 0, 0, box, opts, target);
+                const bytes = try target.endScene(a);
+                const layers = switch (format) {
+                    .mvt => try mvt.decode(a, bytes),
+                    .mlt => try mlt.decode(a, bytes),
+                };
+                var read = initial;
+                try replayTile(a, read.asSurface(), layers);
+                try t.expectEqual(expected, read.hit);
+            }
+        }
     }
 }
