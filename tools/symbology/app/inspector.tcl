@@ -515,7 +515,7 @@ proc symbology::inspector::Drawn {id} {
     dbg::clear
     set text "No feature at this place draws $id."
     if {[Draws $id [dict merge $mariner $listed]] >= 0} {
-        append text " It needs the shallow water dangers off and a safety contour of 30 m."
+        append text " The list was made with the shallow water dangers off, and a safety contour and depth of 30 m."
     } elseif {[dict exists [Entry [dict get $chart name]] file]} {
         append text " An update can add it, and this chart is without its updates."
     }

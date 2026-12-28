@@ -261,7 +261,7 @@ test places-3.7 {the item needs other danger settings: the app names them} -body
     update
     update
     list [dict get [symbology::inspector::shown] current] [symbology::state::get status]
-} -cleanup {symbology::state::set tab symbols} -result {-1 {No feature at this place draws OBSTRN01. It needs the shallow water dangers off and a safety contour of 30 m.}}
+} -cleanup {symbology::state::set tab symbols} -result {-1 {No feature at this place draws OBSTRN01. The list was made with the shallow water dangers off, and a safety contour and depth of 30 m.}}
 
 # ---- the look -------------------------------------------------------------------------
 
