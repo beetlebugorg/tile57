@@ -428,7 +428,7 @@ proc symbology::drawing::Facts {kind id d} {
     }
     ::set g [symbology::picture::ground $kind $id]
     if {[dict get $g usual]} {
-        append text " Ground: [string tolower [string range [dict get $g text] 7 end]]."
+        append text " Ground: [string range [dict get $g text] 7 end]."
     }
     if {[dict get $d palette] ne "day"} {
         append text " The [dict get $d palette] colours are dark by S-52 design."

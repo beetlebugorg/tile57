@@ -356,7 +356,7 @@ function renderDetail() {
     ? `<p class="desc">Extent about the pivot: ${item.bounds.map((v) => v.toFixed(2)).join(", ")} mm</p>` : "";
   const g = grounds[item.id];
   const defLabel = g
-    ? `Default: ${GROUND_TOKENS[g.token]} (${g.source === "cases" ? "from a real chart" : "from the rules"})`
+    ? `Default: ${GROUND_TOKENS[g.token]} (${{ charts: "from all NOAA charts", cases: "from a real chart" }[g.source] ?? "from the rules"})`
     : `Default: ${GROUND_TOKENS[GROUND_FALLBACK]} (no entry)`;
   const opts = [["default", defLabel], ...GROUND_PICKS.map(([label, token]) => [token, `${label[0].toUpperCase()}${label.slice(1)} (${token})`])]
     .map(([v, l]) => `<option value="${v}" ${state.ground === v ? "selected" : ""}>${escapeHtml(l)}</option>`).join("");

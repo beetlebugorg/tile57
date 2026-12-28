@@ -352,6 +352,7 @@ fn ground(io: std.Io, a: std.mem.Allocator, args: []const [:0]const u8) !void {
         const id = key[sep + 1 ..];
         var g = best(tallies.get(key).?);
         var source: []const u8 = "cases";
+        const n = tallies.get(key).?.n;
         if (g == null) {
             var t: Tally = .{};
             for (rule_names.items, rule_srcs.items) |rn, src| {
@@ -365,7 +366,9 @@ fn ground(io: std.Io, a: std.mem.Allocator, args: []const [:0]const u8) !void {
             continue;
         };
         if (std.mem.eql(u8, source, "cases")) from_cases += 1 else from_rules += 1;
-        try w.print("{s}\n    {{\"kind\": \"{s}\", \"id\": \"{s}\", \"ground\": \"{s}\", \"source\": \"{s}\"}}", .{ if (first) "" else ",", kind, id, @tagName(gg), source });
+        try w.print("{s}\n    {{\"kind\": \"{s}\", \"id\": \"{s}\", \"ground\": \"{s}\", \"source\": \"{s}\"", .{ if (first) "" else ",", kind, id, @tagName(gg), source });
+        if (std.mem.eql(u8, source, "cases")) try w.print(", \"counts\": [{d}, {d}, {d}, {d}, {d}, {d}]", .{ n[0], n[1], n[2], n[3], n[4], n[5] });
+        try w.writeAll("}");
         first = false;
     }
     try w.writeAll("\n  ]\n}\n");

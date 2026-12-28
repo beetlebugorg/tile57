@@ -121,6 +121,8 @@ proc gridtest::drawnSide {img ground} {
     return [expr {max($x1 - $x0, $y1 - $y0) + 1}]
 }
 
+testConstraint ground [expr {[dict get [app::config] ground] ne ""}]
+
 test grid-1.1 {create checks its options} -body {
     list [catch {symbology::grid::create .bad -kind line} m1] $m1 \
         [catch {symbology::grid::create .bad -palette noon} m2] $m2 \
@@ -526,6 +528,25 @@ test grid-3.9 {an empty result or an error of the engine keeps the neutral well}
         [expr {![gridtest::isBlank $g ACHARE02]}] \
         [dict get $s empty] [dict get $s error] [dict get $s drawn] $symbology::errors
 } -result {1 1 1 2 {ACHARE51: pattern cell over the cap} 10 {}}
+
+# The ground of a tile is the pixel in a corner of its well, inside the frame.
+test grid-3.10 {each picture has the usual ground of its item, in each palette} -constraints ground -body {
+    set g [gridtest::window symbol]
+    symbology::grid::items $g [engine::list symbol]
+    set bad {}
+    foreach p {day night} {
+        symbology::grid::palette $g $p
+        gridtest::drawn $g
+        foreach id {AIRARE02 BOYLAT13 LIGHTS11 VOLCANO01 WRECKS01 TREPNT04} {
+            set img [$g.t_$id cget -image]
+            set token [symbology::picture::token symbol $id]
+            scan [engine::hex $token $p] #%2x%2x%2x r gr b
+            if {[lrange [$img get 4 4] 0 2] ne [list $r $gr $b]} {lappend bad "$p $id: [$img get 4 4], not $token"}
+            if {$token ne [dict get [symbology::picture::usual symbol $id] token]} {lappend bad "$id: another ground on its page"}
+        }
+    }
+    list $bad [symbology::picture::token symbol AIRARE02] [symbology::picture::token symbol WRECKS01]
+} -cleanup {destroy .w} -result {{} LANDA DEPVS}
 
 test grid-4.1 {-kind pattern: the 25 patterns with the same keys} -body {
     set g [gridtest::window pattern]

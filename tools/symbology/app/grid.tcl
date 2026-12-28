@@ -27,7 +27,8 @@
 # ID over the description. Each picture is the line at scale 1 along the
 # whole box, so the left margin is the same in each row.
 #
-# The pictures come from engine::png. A symbol has its size on a chart, and
+# The pictures come from engine::png. The ground of each picture is the usual
+# ground of its item (symbology::picture::token). A symbol has its size on a chart, and
 # one over 60 of the 72 px of its box is smaller (symbology::thumb::scale).
 # A smaller one shows the badge of symbology::thumb::badge in the top right
 # corner of the tile. The engine puts the middle of the union of the drawing and the
@@ -82,8 +83,6 @@ namespace eval symbology::grid {
     variable long 300
     variable delay 150
     variable typeahead 700
-    # The S-52 colour token of the ground of the engine pictures.
-    variable ground NODTA
     variable styled 0
 }
 
@@ -680,30 +679,14 @@ proc symbology::grid::Scheme {} {
     return [ztk::style scheme]
 }
 
-# The colour of the ground of the engine pictures in palette P.
-proc symbology::grid::Ground {p} {
-    variable ground
-    variable grounds
-    if {![info exists grounds]} {
-        set grounds {}
-        foreach c [engine::list color] {
-            if {[dict get $c id] eq $ground} {
-                foreach q {day dusk night} {dict set grounds $q [dict get $c $q]}
-            }
-        }
-    }
-    if {[dict exists $grounds $p]} {return [dict get $grounds $p]}
-    return #93aebb
-}
-
 # The two lines of the frame of a well, on the chrome SCHEME over the
-# ground of palette P: {OUTER INNER}. The outer line is --line-strong. The
+# colour GROUND: {OUTER INNER}. The outer line is --line-strong. The
 # inner line is 25% black (light chrome) or 25% white (dark chrome) over
 # the ground.
-proc symbology::grid::Lines {scheme p} {
+proc symbology::grid::Lines {scheme ground} {
     set outer [dict get [symbology::theme colors $scheme] --line-strong]
     set to [expr {$scheme eq "dark" ? 255 : 0}]
-    scan [string trimleft [Ground $p] #] %2x%2x%2x r g b
+    scan [string trimleft $ground #] %2x%2x%2x r g b
     set inner #
     foreach v [list $r $g $b] {
         append inner [format %02x [expr {int(round($v * 0.75 + $to * 0.25))}]]
@@ -711,20 +694,19 @@ proc symbology::grid::Lines {scheme p} {
     return [list $outer $inner]
 }
 
-# Draws the frame of a well on IMG: two lines of 1 logical px each. P is
-# the palette of the picture, by default the current palette. A change of
-# a photo costs more with more widgets in the window, so the frame is one
-# copy of an overlay photo (O) with a clear middle.
-proc symbology::grid::Frame {path img {p ""}} {
+# Draws the frame of a well on IMG: two lines of 1 logical px each. GROUND is
+# the colour of the ground of the picture. A change of a photo costs more with
+# more widgets in the window, so the frame is one copy of an overlay photo (O)
+# with a clear middle.
+proc symbology::grid::Frame {path img ground} {
     variable S
     variable R
     variable O
     set scheme [Scheme]
     if {[info exists R($img)] && $R($img) eq $scheme} return
-    if {$p eq ""} {set p $S($path,palette)}
-    set k "$path,$scheme $p"
+    set k "$path,$scheme $ground"
     if {![info exists O($k)]} {
-        lassign [Lines $scheme $p] outer inner
+        lassign [Lines $scheme $ground] outer inner
         set r [expr {max(1, int(round($S($path,ratio))))}]
         lassign [Px $path] w h
         set ov [image create photo -width $w -height $h]
@@ -749,7 +731,13 @@ proc symbology::grid::Blank {path} {
     set fill [expr {[Scheme] eq "dark" ? "#3a3833" : "#d6d1c4"}]
     $img put $fill -to 0 0 [image width $img] [image height $img]
     unset -nocomplain R($img)
-    Frame $path $img
+    Frame $path $img $fill
+}
+
+# The colour of the usual ground of ID in palette P.
+proc symbology::grid::Ground {path id p} {
+    variable S
+    return [engine::hex [symbology::picture::token $S($path,kind) $id] $p]
 }
 
 # The PNG bytes of the picture of ID for the current palette, from the
@@ -768,7 +756,8 @@ proc symbology::grid::Bytes {path id} {
     set cw [expr {$bw + 2 * int(ceil(abs($dx)))}]
     set ch [expr {$bh + 2 * int(ceil(abs($dy)))}]
     if {[catch {engine::png $S($path,kind) $id -size [list $cw $ch] \
-            -scale $s -palette $S($path,palette) -ratio $S($path,ratio)} png]} {
+            -scale $s -palette $S($path,palette) -ratio $S($path,ratio) \
+            -ground [symbology::picture::token $S($path,kind) $id]} png]} {
         dict set S($path,stats) error "$id: $png"
         set png ""
     }
@@ -816,7 +805,7 @@ proc symbology::grid::Draw {path id} {
         ztk::photo crop $tmp $img $x $y [expr {$x + $side}] [expr {$y + $side}]
     }
     unset -nocomplain R($img)
-    Frame $path $img
+    Frame $path $img [Ground $path $id $S($path,palette)]
     set W($path,$id) $key
     $t configure -image $img
     if {![winfo exists $t.b]} {
@@ -1007,7 +996,7 @@ proc symbology::grid::SchemeChanged {} {
         Blank $path
         foreach id $S($path,ids) {
             if {[info exists W($path,$id)] && $B($path,$W($path,$id)) ne ""} {
-                Frame $path $T($path,$id) [lindex $W($path,$id) 2]
+                Frame $path $T($path,$id) [Ground $path $id [lindex $W($path,$id) 2]]
             }
         }
     }

@@ -26,6 +26,12 @@ test ground-default-cases {
         {token DEPMS source cases text {Usual: medium shallow water, from a real chart}}
 }
 
+test ground-default-charts {
+    set e {kind symbol id WRECKS01 ground DEPVS source charts counts {23 761 2505 453 48 25}}
+    equal [symbology::ground default symbol WRECKS01 [list $e]] \
+        {token DEPVS source charts text {Usual: very shallow water, from all NOAA charts}}
+}
+
 test ground-default-rules {
     equal [symbology::ground default symbol LIGHTS11 $::unit::table] \
         {token LANDA source rules text {Usual: land, from the rules}}
