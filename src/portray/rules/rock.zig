@@ -65,7 +65,7 @@ pub const Danger = struct {
 
 pub fn draw(out: *common.Stream, root: anytype, ctx: common.Settings) common.Error!void {
     const attrs = root.simple;
-    try common.check(attrs, &.{ "waterLevelEffect", "valueOfSounding", "defaultClearanceDepth", "surroundingDepth", "expositionOfSounding", "qualityOfHorizontalMeasurement", "qualityOfVerticalMeasurement", "techniqueOfVerticalMeasurement" });
+    try common.checkFor("UnderwaterAwashRock", attrs, &.{ "waterLevelEffect", "valueOfSounding", "defaultClearanceDepth", "surroundingDepth", "expositionOfSounding", "qualityOfHorizontalMeasurement", "qualityOfVerticalMeasurement", "techniqueOfVerticalMeasurement" });
     const notes = try common.Annotations.read(root.children, ctx.preferred_language, &.{});
     if (!std.math.isFinite(ctx.safety_depth) or !std.math.isFinite(ctx.contours.safety)) return error.Unsupported;
     const rock = try Danger.read("UnderwaterAwashRock", attrs);

@@ -56,13 +56,13 @@ pub fn draw(out: *c.Stream, kind: Kind, row: anytype, s: c.Settings) c.Error!voi
         else => false,
     };
     if (kind == .AnchorageArea)
-        try c.check(a, &.{ "categoryOfAnchorage", "restriction" })
+        try c.checkFor(@tagName(kind), a, &.{ "categoryOfAnchorage", "restriction" })
     else if (kind == .CableArea)
-        try c.check(a, &.{ "categoryOfCable", "restriction" })
+        try c.checkFor(@tagName(kind), a, &.{ "categoryOfCable", "restriction" })
     else if (limits)
-        try c.check(a, &.{"restriction"})
+        try c.checkFor(@tagName(kind), a, &.{"restriction"})
     else
-        try c.check(a, &.{});
+        try c.checkFor(@tagName(kind), a, &.{});
     const notes = try c.Annotations.read(row.root.children, s.preferred_language, &.{});
     const group: Str = switch (kind) {
         .AnchorageArea, .AnchorBerth => "26220",

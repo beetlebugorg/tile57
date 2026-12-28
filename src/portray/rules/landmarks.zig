@@ -64,7 +64,7 @@ pub fn draw(out: *c.Stream, row: anytype, s: c.Settings) c.Error!void {
     const surface = c.eq(row.primitive, "Surface");
     if (!(silo and surface) and !c.eq(row.primitive, "Point")) return error.Unsupported;
     const a = row.root.simple;
-    try c.check(a, if (silo) &.{ "visualProminence", "inTheWater", "categoryOfSiloTank" } else &.{ "visualProminence", "inTheWater", "categoryOfLandmark", "function" });
+    try c.checkFor(row.code, a, if (silo) &.{ "visualProminence", "inTheWater", "categoryOfSiloTank" } else &.{ "visualProminence", "inTheWater", "categoryOfLandmark", "function" });
     const notes = try c.Annotations.read(row.root.children, s.preferred_language, &.{});
     const wet = try c.flag(a, "inTheWater");
     const prominent = (try c.code(a, "visualProminence") orelse 0) == 1;
@@ -96,7 +96,7 @@ pub fn draw(out: *c.Stream, row: anytype, s: c.Settings) c.Error!void {
 pub fn bridge(out: *c.Stream, row: anytype, s: c.Settings) c.Error!void {
     if (!c.oneOf(row.primitive, &.{ "Curve", "Surface" })) return error.Unsupported;
     const a = row.root.simple;
-    try c.check(a, &.{"openingBridge"});
+    try c.checkFor("Bridge", a, &.{"openingBridge"});
     const notes = try c.Annotations.read(row.root.children, s.preferred_language, &.{});
     try out.scale(a, s);
     try out.start("12210", 24, s.plane());

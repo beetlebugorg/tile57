@@ -8,6 +8,7 @@ pub const Error = error{Unsupported};
 pub const Settings = struct {
     contours: depth.Contours,
     shared_edges: bool,
+    mixed_accuracy: bool = false,
     safety_depth: f64 = 10,
     shallow_water_dangers: bool = true,
     radar_overlay: bool = false,
@@ -66,6 +67,29 @@ pub const Stream = struct {
         try self.print("ViewingGroup:{s};DrawingPriority:{d};DisplayPlane:{s}", .{ group, priority, plane });
     }
 
+    pub fn dates(self: *Stream, children: anytype) Error!void {
+        var seen = false;
+        for (children) |child| {
+            const fixed = eq(child.code, "fixedDateRange");
+            if (!fixed and !eq(child.code, "periodicDateRange")) continue;
+            if (seen or child.nodes.len != 1) return error.Unsupported;
+            seen = true;
+            const attrs = child.nodes[0].simple;
+            try check(attrs, &.{ "dateStart", "dateEnd" });
+            const start_ = value(attrs, "dateStart");
+            const end = value(attrs, "dateEnd");
+            if (start_ == null and end == null) return error.Unsupported;
+            for ([_]?[]const u8{ start_, end }) |raw| if (raw) |date| {
+                if (date.len != 8 or std.mem.indexOfNone(u8, date, "0123456789-") != null) return error.Unsupported;
+            };
+            if (start_ != null and end != null) {
+                try self.print("Date:{s},{s};TimeValid:closedInterval", .{ start_.?, end.? });
+            } else if (fixed) {
+                if (start_) |first| try self.print("Date:{s};TimeValid:geSemiInterval", .{first}) else try self.print("Date:,{s};TimeValid:leSemiInterval", .{end.?});
+            }
+        }
+    }
+
     pub fn scale(self: *Stream, attrs: anytype, s: Settings) Error!void {
         if (s.ignore_scale_minimum) return;
         const raw = value(attrs, "scaleMinimum") orelse return;
@@ -104,10 +128,16 @@ pub const Stream = struct {
     }
 
     pub fn information(self: *Stream, group: []const u8, s: Settings, notes: Annotations) Error!void {
-        if (!notes.has_text and !notes.has_file) return;
-        try self.add("LocalOffset:0,0;LinePlacement:Relative,0.5;AreaPlacement:VisibleParts;AreaCRS:GlobalGeometry;Rotation:PortrayalCRS,0;ScaleFactor:1;ClearGeometry;Hover:true");
-        if (notes.has_text) try self.print("DisplayPlane:{s};ViewingGroup:{s},90020;DrawingPriority:24;PointInstruction:INFORM01", .{ s.plane(), group });
-        if (notes.has_file) try self.print("DisplayPlane:{s};ViewingGroup:{s},90021;DrawingPriority:24;PointInstruction:INFORM01", .{ s.plane(), group });
+        const reset = "LocalOffset:0,0;LinePlacement:Relative,0.5;AreaPlacement:VisibleParts;AreaCRS:GlobalGeometry;Rotation:PortrayalCRS,0;ScaleFactor:1;ClearGeometry;Hover:true";
+        if (notes.has_text or notes.has_file) {
+            try self.add(reset);
+            if (notes.has_text) try self.print("DisplayPlane:{s};ViewingGroup:{s},90020;DrawingPriority:24;PointInstruction:INFORM01", .{ s.plane(), group });
+            if (notes.has_file) try self.print("DisplayPlane:{s};ViewingGroup:{s},90021;DrawingPriority:24;PointInstruction:INFORM01", .{ s.plane(), group });
+        }
+        if (notes.dated) {
+            try self.add(reset);
+            try self.print("DisplayPlane:{s};ViewingGroup:{s},90022;DrawingPriority:24;PointInstruction:CHDATD01", .{ s.plane(), group });
+        }
     }
 };
 
@@ -155,9 +185,71 @@ pub fn oneOf(v: []const u8, names: []const []const u8) bool {
     return false;
 }
 
+/// S-57 keeps source metadata alongside the normalized attributes used
+/// for portrayal. Accept only known companions of this feature. Reading
+/// an attribute in a rule always uses its original value. Unexpected and
+/// repeated fields still fail, including in nested attributes.
+fn companion(feature: []const u8, field: []const u8) bool {
+    if (feature.len == 0) return false;
+    if (eq(field, "reportedDate") or eq(field, "name")) return true;
+    if (eq(feature, "AdministrationArea")) return oneOf(field, &.{ "jurisdiction", "nationality", "text" });
+    if (oneOf(feature, &.{ "AnchorageArea", "RadioCallingInPoint", "River" })) return eq(field, "status");
+    if (eq(feature, "Bridge")) return oneOf(field, &.{ "categoryOfOpeningBridge", "colour", "natureOfConstruction" });
+    if (eq(feature, "Building")) return oneOf(field, &.{ "buildingShape", "colour", "natureOfConstruction" });
+    if (eq(feature, "BuiltUpArea")) return eq(field, "categoryOfBuiltUpArea");
+    if (eq(feature, "CableOverhead")) return eq(field, "verticalClearanceFixed");
+    if (eq(feature, "CableSubmarine")) return eq(field, "waterLevelEffect");
+    if (eq(feature, "Canal")) return eq(field, "categoryOfCanal");
+    if (oneOf(feature, &.{ "CardinalBuoy", "IsolatedDangerBuoy", "LateralBuoy", "SafeWaterBuoy" })) return oneOf(field, &.{ "colourPattern", "qualityOfHorizontalMeasurement", "status" });
+    if (oneOf(feature, &.{ "CautionArea", "PrecautionaryArea" })) return eq(field, "text");
+    if (oneOf(feature, &.{ "ContiguousZone", "ContinentalShelfArea", "ExclusiveEconomicZone", "FisheryZone", "TerritorialSeaArea" })) return eq(field, "nationality");
+    if (eq(feature, "Daymark")) return oneOf(field, &.{ "categoryOfSpecialPurposeMark", "colourPattern", "qualityOfHorizontalMeasurement", "status" });
+    if (eq(feature, "Dolphin")) return oneOf(field, &.{ "text", "waterLevelEffect" });
+    if (eq(feature, "DumpingGround")) return oneOf(field, &.{ "categoryOfDumpingGround", "qualityOfHorizontalMeasurement", "status" });
+    if (eq(feature, "FogSignal")) return oneOf(field, &.{ "categoryOfFogSignal", "qualityOfHorizontalMeasurement", "signalGroup", "signalPeriod", "signalSequence", "status" });
+    if (eq(feature, "FoulGround")) return oneOf(field, &.{ "categoryOfObstruction", "qualityOfVerticalMeasurement", "valueOfSounding", "waterLevelEffect" });
+    if (eq(feature, "InformationArea")) return eq(field, "fileReference");
+    if (oneOf(feature, &.{ "LandArea", "LocalMagneticAnomaly", "PipelineSubmarineOnLand" })) return eq(field, "qualityOfHorizontalMeasurement");
+    if (eq(feature, "Landmark")) return oneOf(field, &.{ "colour", "colourPattern", "height", "qualityOfHorizontalMeasurement", "radarConspicuous", "status", "verticalLength" });
+    if (eq(feature, "LateralBeacon")) return oneOf(field, &.{ "colourPattern", "natureOfConstruction", "qualityOfHorizontalMeasurement", "radarConspicuous", "status" });
+    if (eq(feature, "LightAllAround")) return oneOf(field, &.{ "exhibitionConditionOfLight", "lightCharacteristic", "lightVisibility", "qualityOfHorizontalMeasurement", "signalGroup", "signalPeriod", "signalSequence" });
+    if (eq(feature, "LightSectored")) return oneOf(field, &.{ "exhibitionConditionOfLight", "lightCharacteristic", "lightVisibility", "sectorArcExtension", "sectorLimitOne", "sectorLimitTwo", "signalGroup", "signalPeriod", "signalSequence" });
+    if (eq(feature, "MagneticVariation")) return oneOf(field, &.{ "referenceYearForMagneticVariation", "valueOfAnnualChangeInMagneticVariation" });
+    if (eq(feature, "MarineFarmCulture")) return oneOf(field, &.{ "categoryOfMarineFarmCulture", "qualityOfVerticalMeasurement", "waterLevelEffect" });
+    if (eq(feature, "MilitaryPracticeArea")) return oneOf(field, &.{ "categoryOfMilitaryPracticeArea", "status" });
+    if (eq(feature, "MooringBuoy")) return oneOf(field, &.{ "qualityOfHorizontalMeasurement", "status" });
+    if (eq(feature, "Obstruction")) return oneOf(field, &.{ "condition", "natureOfSurface", "text" });
+    if (eq(feature, "OffshorePlatform")) return oneOf(field, &.{ "categoryOfOffshorePlatform", "colour", "condition" });
+    if (eq(feature, "OilBarrier")) return eq(field, "categoryOfOilBarrier");
+    if (eq(feature, "Pile")) return oneOf(field, &.{ "categoryOfPile", "condition", "qualityOfHorizontalMeasurement" });
+    if (eq(feature, "PilotBoardingPlace")) return eq(field, "categoryOfPilotBoardingPlace");
+    if (eq(feature, "Pontoon")) return oneOf(field, &.{ "condition", "status" });
+    if (eq(feature, "ProductionStorageArea")) return eq(field, "visualProminence");
+    if (eq(feature, "PylonBridgeSupport")) return eq(field, "categoryOfPylon");
+    if (eq(feature, "QualityOfBathymetricData")) return oneOf(field, &.{ "categoryOfTemporalVariation", "dataAssessment", "fullSeafloorCoverageAchieved" });
+    if (eq(feature, "RadarTransponderBeacon")) return oneOf(field, &.{ "categoryOfRadarTransponderBeacon", "qualityOfHorizontalMeasurement", "signalGroup" });
+    if (eq(feature, "RadioStation")) return oneOf(field, &.{ "callSign", "qualityOfHorizontalMeasurement", "signalFrequency" });
+    if (eq(feature, "RestrictedArea")) return oneOf(field, &.{ "status", "text" });
+    if (eq(feature, "SeaAreaNamedWaterArea")) return oneOf(field, &.{ "categoryOfSeaArea", "qualityOfHorizontalMeasurement" });
+    if (eq(feature, "SeabedArea")) return oneOf(field, &.{ "colour", "natureOfSurface", "natureOfSurfaceQualifyingTerms", "qualityOfHorizontalMeasurement" });
+    if (eq(feature, "Seagrass")) return oneOf(field, &.{ "categoryOfWeedKelp", "qualityOfHorizontalMeasurement" });
+    if (oneOf(feature, &.{ "SeparationZoneOrLine", "TrafficSeparationSchemeBoundary", "TrafficSeparationSchemeLanePart" })) return eq(field, "iMOAdopted");
+    if (eq(feature, "ShorelineConstruction")) return oneOf(field, &.{ "height", "natureOfConstruction", "status", "text" });
+    if (eq(feature, "SiloTank")) return oneOf(field, &.{ "height", "product", "qualityOfHorizontalMeasurement" });
+    if (eq(feature, "SlopingGround")) return eq(field, "categoryOfSlope");
+    if (oneOf(feature, &.{ "SoundingDatum", "VerticalDatumOfData" })) return eq(field, "verticalDatum");
+    if (eq(feature, "SpecialPurposeGeneralBeacon")) return oneOf(field, &.{ "colourPattern", "height", "natureOfConstruction", "qualityOfHorizontalMeasurement", "radarConspicuous", "status", "verticalLength", "visualProminence" });
+    if (eq(feature, "SpecialPurposeGeneralBuoy")) return oneOf(field, &.{ "colourPattern", "qualityOfHorizontalMeasurement", "radarConspicuous", "status" });
+    if (eq(feature, "VirtualAISAidToNavigation")) return eq(field, "virtualAISAidToNavigationType");
+    if (eq(feature, "WeedKelp")) return eq(field, "categoryOfWeedKelp");
+    return false;
+}
 pub fn check(attrs: anytype, allowed: []const []const u8) Error!void {
+    return checkFor("", attrs, allowed);
+}
+pub fn checkFor(feature: []const u8, attrs: anytype, allowed: []const []const u8) Error!void {
     for (attrs, 0..) |attr, i| {
-        if (!eq(attr.name, "scaleMinimum") and !oneOf(attr.name, allowed)) return error.Unsupported;
+        if (!eq(attr.name, "scaleMinimum") and !oneOf(attr.name, allowed) and !companion(feature, attr.name)) return error.Unsupported;
         if (value(attrs[0..i], attr.name) != null) return error.Unsupported;
     }
 }
@@ -166,6 +258,7 @@ pub const Annotations = struct {
     name: ?[]const u8 = null,
     has_text: bool = false,
     has_file: bool = false,
+    dated: bool = false,
 
     pub fn read(children: anytype, lang: []const u8, other: []const []const u8) Error!Annotations {
         var result = Annotations{};
@@ -190,6 +283,8 @@ pub const Annotations = struct {
                     result.has_text = result.has_text or text;
                     result.has_file = result.has_file or file;
                 }
+            } else if (oneOf(child.code, &.{ "fixedDateRange", "periodicDateRange" })) {
+                result.dated = true;
             } else if (!oneOf(child.code, other)) return error.Unsupported;
         }
         if (result.name == null) result.name = fallback;

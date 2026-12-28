@@ -41,7 +41,7 @@ pub fn draw(out: *c.Stream, id: usize, row: anytype, ctx: c.Settings) c.Error!vo
     const surface = c.eq(row.primitive, "Surface");
     if (!surface and !c.eq(row.primitive, "Point")) return error.Unsupported;
     const a = row.root.simple;
-    try c.check(a, &.{ "categoryOfWreck", "waterLevelEffect", "valueOfSounding", "defaultClearanceDepth", "surroundingDepth", "expositionOfSounding", "qualityOfHorizontalMeasurement", "qualityOfVerticalMeasurement", "techniqueOfVerticalMeasurement" });
+    try c.checkFor("Wreck", a, &.{ "categoryOfWreck", "waterLevelEffect", "valueOfSounding", "defaultClearanceDepth", "surroundingDepth", "expositionOfSounding", "qualityOfHorizontalMeasurement", "qualityOfVerticalMeasurement", "techniqueOfVerticalMeasurement" });
     const notes = try c.Annotations.read(row.root.children, ctx.preferred_language, &.{});
     const cat = try c.code(a, "categoryOfWreck") orelse 0;
     if (cat > 5) return error.Unsupported;

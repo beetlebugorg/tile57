@@ -11,7 +11,7 @@ const Error = c.Error;
 pub fn daymark(out: *Stream, row: anytype, settings: c.Settings) Error!void {
     if (!c.eq(row.primitive, "Point")) return error.Unsupported;
     const attrs = row.root.simple;
-    try c.check(attrs, &.{ "topmarkDaymarkShape", "natureOfConstruction", "colour" });
+    try c.checkFor("Daymark", attrs, &.{ "topmarkDaymarkShape", "natureOfConstruction", "colour" });
     const notes = try c.Annotations.read(row.root.children, settings.preferred_language, &.{});
     const symbol: []const u8 = switch (try c.code(attrs, "topmarkDaymarkShape") orelse 0) {
         24 => if (settings.simplified_symbols) "DAYTRI01" else "DAYTRI21",

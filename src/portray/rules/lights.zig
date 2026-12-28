@@ -69,6 +69,8 @@ const Colour = struct {
 
 const Category = struct {
     aero: bool = false,
+    directional: bool = false,
+    fog_detector: bool = false,
     special: ?Str = null,
 
     fn parse(raw: ?Str) Error!Category {
@@ -77,7 +79,9 @@ const Category = struct {
         while (it.next()) |part| {
             const v = std.fmt.parseInt(u16, part, 10) catch return error.Unsupported;
             switch (v) {
+                1 => cat.directional = true,
                 5 => cat.aero = true,
+                7 => cat.fog_detector = true,
                 8, 11 => cat.special = "LIGHTS82",
                 9 => if (cat.special == null) {
                     cat.special = "LIGHTS81";
@@ -104,6 +108,18 @@ const Rhythm = struct {
     }
 };
 
+/// One parenthesized signal group belongs to one part of the light.
+/// A plus inside parentheses belongs to that group.
+fn nextGroup(out: *Stream, rest: *Str) Error!void {
+    const s = rest.*;
+    if (s.len == 0) return;
+    if (s[0] != '(') return error.Unsupported;
+    const close = std.mem.indexOfScalar(u8, s, ')') orelse return error.Unsupported;
+    if (std.mem.indexOfAny(u8, s[1..close], "(\r\n\x00") != null) return error.Unsupported;
+    const group = s[0 .. close + 1];
+    if (!c.oneOf(group, &.{ "()", "(1)" })) try out.escaped(group);
+    rest.* = s[close + 1 ..];
+}
 const Description = struct {
     category: Category,
     colours: Colour,
@@ -116,20 +132,24 @@ const Description = struct {
         const abbr = [_]Str{
             "", "F", "Fl", "LFl", "Q", "VQ", "UQ", "Iso", "Oc", "IQ", "IVQ", "IUQ", "Mo", "FFl", "Fl", "OcFl", "FLFl", "AlOc", "AlLFl", "AlFl", "Al", "", "", "", "", "Q", "VQ", "UQ", "Al", "AlF Fl",
         };
+        if (d.category.directional) try out.append("Dir ");
         if (d.category.aero) try out.append("Aero ");
+        if (d.category.fog_detector) try out.append("Fog Det Lt ");
         const r = d.rhythm;
         if (r.characteristic >= abbr.len) return error.Unsupported;
         const name = abbr[r.characteristic];
         if (name.len > 0) {
             try out.append(name);
-            if (!c.oneOf(r.group, &.{ "(1)", "()" })) {
-                if (std.mem.indexOfAny(u8, r.group, "\r\n\x00") != null) return error.Unsupported;
-                try out.escaped(r.group);
-            }
+            var rest = r.group;
+            try nextGroup(out, &rest);
             switch (r.characteristic) {
-                14, 25, 26, 27 => try out.append("+LFl"),
+                14, 25, 26, 27 => {
+                    try out.append("+LFl");
+                    try nextGroup(out, &rest);
+                },
                 else => {},
             }
+            if (rest.len != 0) return error.Unsupported;
         }
         if (d.colours.len > 0) {
             try out.append(" ");
@@ -183,7 +203,7 @@ fn arcStyle(out: *Stream, colour: Colour) Error!void {
 pub fn draw(out: *Stream, kind: Kind, place: Placement, row: anytype, s: c.Settings) Error!void {
     if (!c.eq(row.primitive, "Point")) return error.Unsupported;
     const a = row.root.simple;
-    try c.check(a, &.{ "categoryOfLight", "colour", "majorLight", "height", "valueOfNominalRange", "status" });
+    try c.checkFor(@tagName(kind), a, &.{ "categoryOfLight", "colour", "majorLight", "height", "valueOfNominalRange", "status" });
     const notes = try c.Annotations.read(row.root.children, s.preferred_language, &.{ "rhythmOfLight", "sectorCharacteristics" });
     try out.scale(a, s);
     try out.start("27070", 24, s.plane());
@@ -237,7 +257,7 @@ test "a compound light group retains units and escapes punctuation" {
     var out = Stream{};
     const d = Description{ .category = .{}, .colours = try Colour.parse("1,3,3"), .rhythm = .{ .characteristic = 25, .group = "(6)(1)", .period = 15 }, .height = 6.7, .range = 9, .status = "8" };
     try d.write(&out);
-    try std.testing.expectEqualStrings("Q(6)(1)+LFl WR 15s6.7m9M(priv)", out.slice());
+    try std.testing.expectEqualStrings("Q(6)+LFl WR 15s6.7m9M(priv)", out.slice());
 }
 
 const scaled = @import("decimal.zig").scaled;
@@ -286,7 +306,7 @@ fn obscured(raw: ?Str) Error!bool {
     return false;
 }
 
-fn arc(out: *Stream, start: f64, end: f64, range: ?f64, colour: Colour, hidden: bool) Error!void {
+fn arc(out: *Stream, start: f64, end: f64, range: ?f64, colour: Colour, hidden: bool, extended: bool) Error!void {
     const a = try opposite(start);
     var b = try opposite(end);
     if (b < a) b += 360;
@@ -297,7 +317,7 @@ fn arc(out: *Stream, start: f64, end: f64, range: ?f64, colour: Colour, hidden: 
     const y = try geographic(&ybuf, b);
     try drawRay(out, x, range, true);
     try drawRay(out, y, range, false);
-    try out.print("ArcByRadius:0,0,20,{s},{s};AugmentedPath:LocalCRS,GeographicCRS,LocalCRS", .{ x, try geographic(&dbuf, b - a) });
+    try out.print("ArcByRadius:0,0,{d},{s},{s};AugmentedPath:LocalCRS,GeographicCRS,LocalCRS", .{ @as(u8, if (extended) 25 else 20), x, try geographic(&dbuf, b - a) });
     if (hidden) try out.add("LineInstruction:_simple_;ClearGeometry") else try arcStyle(out, colour);
 }
 
@@ -306,7 +326,7 @@ fn sector(out: *Stream, place: Placement, row: anytype, s: c.Settings) Error!voi
     const sc = try c.single(row.root.children, "sectorCharacteristics") orelse return;
     if (comptime !@hasField(@TypeOf(sc.*), "children")) return error.Unsupported;
     const ls = try c.single(sc.children, "lightSector") orelse return;
-    try c.check(ls.simple, &.{ "colour", "valueOfNominalRange", "lightVisibility" });
+    try c.check(ls.simple, &.{ "colour", "valueOfNominalRange", "lightVisibility", "sectorArcExtension" });
     const desc = Description{
         .category = try Category.parse(c.value(a, "categoryOfLight")),
         .colours = try Colour.parse(c.value(ls.simple, "colour")),
@@ -321,7 +341,7 @@ fn sector(out: *Stream, place: Placement, row: anytype, s: c.Settings) Error!voi
         const second = try c.single(limits.children, "sectorLimitTwo") orelse return error.Unsupported;
         const a1 = try scaled(c.value(first.simple, "sectorBearing") orelse return error.Unsupported);
         const a2 = try scaled(c.value(second.simple, "sectorBearing") orelse return error.Unsupported);
-        try arc(out, a1, a2, if (s.full_light_lines) range else null, desc.colours, try obscured(c.value(ls.simple, "lightVisibility")));
+        try arc(out, a1, a2, if (s.full_light_lines) range else null, desc.colours, try obscured(c.value(ls.simple, "lightVisibility")), try c.flag(ls.simple, "sectorArcExtension"));
     } else if (try c.single(ls.children, "directionalCharacter")) |dir| {
         const node = try c.single(dir.children, "orientation") orelse return error.Unsupported;
         const angle = try scaled(c.value(node.simple, "orientationValue") orelse return error.Unsupported);
@@ -336,13 +356,31 @@ fn sector(out: *Stream, place: Placement, row: anytype, s: c.Settings) Error!voi
 test "a sector crosses north and a narrow arc survives a decimal reciprocal" {
     var out = Stream{};
     const red = try Colour.parse("3");
-    try arc(&out, 179.9, 180.1, 6, red, false);
+    try arc(&out, 179.9, 180.1, 6, red, false, false);
     try std.testing.expect(std.mem.indexOf(u8, out.slice(), "359.9,GeographicCRS,11112.0") != null);
     try std.testing.expect(std.mem.indexOf(u8, out.slice(), "360.1,GeographicCRS,11112.0") != null);
     try std.testing.expect(std.mem.indexOf(u8, out.slice(), "ArcByRadius:0,0,20,359.9,0.20000000000005") != null);
     try std.testing.expect(std.mem.indexOf(u8, out.slice(), "LITRD") != null);
     out.len = 0;
-    try arc(&out, try scaled("180.931"), 359.5, null, red, true);
+    try arc(&out, try scaled("180.931"), 359.5, null, red, true, false);
     try std.testing.expect(std.mem.indexOf(u8, out.slice(), "ArcByRadius:0,0,20,0.93099999999998,178.569") != null);
     try std.testing.expect(std.mem.indexOf(u8, out.slice(), "LITRD") == null);
+}
+
+test "light labels consume one signal group per part, including omitted ones" {
+    const Label = struct { category: ?Str = null, light: u16 = 2, groups: Str = "", expected: Str };
+    for ([_]Label{
+        .{ .light = 14, .groups = "(2)(3)", .expected = "Fl(2)+LFl(3)" },
+        .{ .light = 25, .groups = "(6)(1)", .expected = "Q(6)+LFl" },
+        .{ .light = 26, .groups = "()(3)", .expected = "VQ+LFl(3)" },
+        .{ .groups = "(2+1)", .expected = "Fl(2+1)" },
+        .{ .category = "1", .expected = "Dir Fl" },
+        .{ .category = "5", .expected = "Aero Fl" },
+        .{ .category = "7", .expected = "Fog Det Lt Fl" },
+    }) |entry| {
+        var out = Stream{};
+        const d = Description{ .category = try Category.parse(entry.category), .colours = .{}, .rhythm = .{ .characteristic = entry.light, .group = entry.groups }, .height = null, .range = null, .status = null };
+        try d.write(&out);
+        try std.testing.expectEqualStrings(entry.expected, out.slice());
+    }
 }

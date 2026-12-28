@@ -19,6 +19,7 @@ pub const Kind = enum {
     River,
     Pile,
     WeedKelp,
+    Seagrass,
 };
 const Primitive = enum { Point, Curve, Surface };
 
@@ -52,7 +53,7 @@ pub fn building(out: *Stream, row: anytype, s: c.Settings) Error!void {
     const prim = std.meta.stringToEnum(Primitive, row.primitive) orelse return error.Unsupported;
     if (prim == .Curve) return error.Unsupported;
     const attrs = row.root.simple;
-    try c.check(attrs, &.{ "visualProminence", "function", "inTheWater" });
+    try c.checkFor("Building", attrs, &.{ "visualProminence", "function", "inTheWater" });
     const notes = try c.Annotations.read(row.root.children, s.preferred_language, &.{});
     const prominent = (try c.code(attrs, "visualProminence") orelse 0) == 1;
     const wet = try c.flag(attrs, "inTheWater");
@@ -94,9 +95,9 @@ pub fn draw(out: *Stream, kind: Kind, id: usize, row: anytype, s: c.Settings) Er
     const point = prim == .Point;
     const area = prim == .Surface;
     switch (kind) {
-        .LandElevation => try c.check(a, &.{"elevation"}),
-        .LandRegion => try c.check(a, &.{"categoryOfLandRegion"}),
-        else => try c.check(a, &.{}),
+        .LandElevation => try c.checkFor(@tagName(kind), a, &.{"elevation"}),
+        .LandRegion => try c.checkFor(@tagName(kind), a, &.{"categoryOfLandRegion"}),
+        else => try c.checkFor(@tagName(kind), a, &.{}),
     }
     const notes = try c.Annotations.read(row.root.children, s.preferred_language, &.{});
     const group: []const u8 = switch (kind) {
@@ -107,12 +108,15 @@ pub fn draw(out: *Stream, kind: Kind, id: usize, row: anytype, s: c.Settings) Er
         .River => "12420",
         .Lake => "22010",
         .Pile => "12410",
-        .WeedKelp => "34020",
+        .WeedKelp, .Seagrass => "34020",
     };
     try out.scale(a, s);
     var standard_name = true;
     switch (kind) {
         .LandArea => {
+            const q = try c.code(a, "qualityOfHorizontalMeasurement") orelse 0;
+            if (q > 11) return error.Unsupported;
+            const approximate = q >= 2 and q <= 9;
             try out.add("AlertReference:SafetyContour");
             const priority: u8 = switch (prim) {
                 .Point => 12,
@@ -121,14 +125,22 @@ pub fn draw(out: *Stream, kind: Kind, id: usize, row: anytype, s: c.Settings) Er
             };
             try out.start(group, priority, if (area) "UnderRadar" else s.plane());
             switch (prim) {
-                .Point => try out.add("PointInstruction:LNDARE01"),
+                .Point => {
+                    try out.add("PointInstruction:LNDARE01");
+                    if (approximate) try out.add("ViewingGroup:12010,90011;PointInstruction:LOWACC01");
+                },
                 .Surface => try out.add("ColorFill:LANDA"),
                 .Curve => {
-                    if (notes.name != null) return error.Unsupported;
-                    try out.print("SpatialReference:{d}#C;LineStyle:_simple_,,0.32,CSTLN;LineInstruction:_simple_;ClearGeometry", .{id});
+                    if (s.mixed_accuracy) try @import("coast.zig").boundaryLine(out, row, @import("coast.zig").coast_line) else if (approximate) try out.print("SpatialReference:{d}#C;LineInstruction:LOWACC21;ClearGeometry", .{id}) else try out.print("SpatialReference:{d}#C;LineStyle:_simple_,,0.32,CSTLN;LineInstruction:_simple_;ClearGeometry", .{id});
                 },
             }
-            if (notes.name) |name| try label(out, name, group, priority, if (area) "-3.51,3.51" else "0,-3.51");
+            if (notes.name) |name| {
+                if (prim == .Curve) {
+                    try out.add("LocalOffset:0,-3.51;TextAlignHorizontal:Center;FontSize:10;FontColor:CHBLK;ViewingGroup:26,12010;DrawingPriority:24");
+                    try out.textInstruction(name);
+                    try out.add("ViewingGroup:12010;DrawingPriority:24");
+                } else try label(out, name, group, priority, if (area) "-3.51,3.51" else "0,-3.51");
+            }
             standard_name = false;
         },
         .LandElevation => {
@@ -176,10 +188,10 @@ pub fn draw(out: *Stream, kind: Kind, id: usize, row: anytype, s: c.Settings) Er
             try out.start(group, 15, s.plane());
             try out.add("PointInstruction:PILPNT02");
         },
-        .WeedKelp => {
+        .WeedKelp, .Seagrass => {
             if (prim == .Curve) return error.Unsupported;
             try out.start(group, 9, s.plane());
-            try out.add("PointInstruction:WEDKLP03");
+            try out.add(if (kind == .Seagrass) "PointInstruction:SEAGRASS" else "PointInstruction:WEDKLP03");
             if (area) try out.add("Dash:0,3.6;LineStyle:_simple_,5.4,0.32,CHGRF;LineInstruction:_simple_");
         },
     }

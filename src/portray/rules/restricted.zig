@@ -69,7 +69,7 @@ fn symbol(r: Codes, cat: Codes) Symbol {
 pub fn draw(out: *c.Stream, _: usize, row: anytype, ctx: c.Settings) c.Error!void {
     if (!c.eq(row.primitive, "Surface")) return error.Unsupported;
     const a = row.root.simple;
-    try c.check(a, &.{ "categoryOfRestrictedArea", "restriction" });
+    try c.checkFor("RestrictedArea", a, &.{ "categoryOfRestrictedArea", "restriction" });
     const notes = try c.Annotations.read(row.root.children, ctx.preferred_language, &.{});
     const r = try Codes.read(c.value(a, "restriction"), 27);
     const cat = try Codes.read(c.value(a, "categoryOfRestrictedArea"), 31);

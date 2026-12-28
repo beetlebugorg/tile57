@@ -13,7 +13,7 @@ const centre = "LocalOffset:0,-3.51;TextAlignHorizontal:Center;TextAlignVertical
 pub fn dredged(out: *c.Stream, row: anytype, s: c.Settings) c.Error!void {
     if (!c.eq(row.primitive, "Surface") or s.shared_edges or !s.contours.valid()) return error.Unsupported;
     const a = row.root.simple;
-    try c.check(a, &.{ "depthRangeMinimumValue", "depthRangeMaximumValue", "restriction", "dredgedDate" });
+    try c.checkFor("DredgedArea", a, &.{ "depthRangeMinimumValue", "depthRangeMaximumValue", "restriction", "dredgedDate" });
     const notes = try c.Annotations.read(row.root.children, s.preferred_language, &.{});
     const range = bands.Range{
         .minimum = try c.number(a, "depthRangeMinimumValue"),
@@ -43,7 +43,7 @@ pub fn dredged(out: *c.Stream, row: anytype, s: c.Settings) c.Error!void {
 pub fn swept(out: *c.Stream, row: anytype, s: c.Settings) c.Error!void {
     if (!c.eq(row.primitive, "Surface")) return error.Unsupported;
     const a = row.root.simple;
-    try c.check(a, &.{"depthRangeMinimumValue"});
+    try c.checkFor("HighConfidenceDepthArea", a, &.{"depthRangeMinimumValue"});
     const notes = try c.Annotations.read(row.root.children, s.preferred_language, &.{});
     try out.scale(a, s);
     try out.start("23030", 12, "UnderRadar");
@@ -61,8 +61,8 @@ pub fn swept(out: *c.Stream, row: anytype, s: c.Settings) c.Error!void {
 pub fn quality(out: *c.Stream, row: anytype, settings: c.Settings) c.Error!void {
     if (!c.eq(row.primitive, "Surface") or !std.math.isFinite(settings.contours.safety)) return error.Unsupported;
     const attrs = row.root.simple;
-    try c.check(attrs, &.{ "depthRangeMinimumValue", "depthRangeMaximumValue" });
-    const notes = try c.Annotations.read(row.root.children, settings.preferred_language, &.{"zoneOfConfidence"});
+    try c.checkFor("QualityOfBathymetricData", attrs, &.{ "depthRangeMinimumValue", "depthRangeMaximumValue" });
+    const notes = try c.Annotations.read(row.root.children, settings.preferred_language, &.{ "zoneOfConfidence", "featuresDetected", "surveyDateRange" });
     const min = try c.number(attrs, "depthRangeMinimumValue");
     const max = try c.number(attrs, "depthRangeMaximumValue");
     const depth = settings.contours.safety;

@@ -53,7 +53,10 @@ pub fn dangers(ctx: anytype, compare_only: bool) !void {
         settings.contours.safety = danger.safety_contour;
         settings.safety_depth = danger.safety_depth;
         settings.shallow_water_dangers = danger.shallow_water_dangers;
-        if (ctx.by_edge[i]) return error.UnsupportedPortrayalRule;
+        if (ctx.by_edge[i]) {
+            if (!std.mem.eql(u8, ctx.adapted[i].primitive, "Surface") or !std.mem.eql(u8, ctx.adapted[i].code, "Obstruction")) return error.UnsupportedPortrayalRule;
+            settings.mixed_accuracy = true;
+        }
         const stream = native.render(&scratch, i, ctx.adapted[i], settings) catch return error.UnsupportedPortrayalRule;
         if (stream.len == 0) return error.UnsupportedPortrayalRule;
         if (compare_only) {

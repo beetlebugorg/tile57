@@ -34,6 +34,7 @@ pub fn render(scratch: *Stream, id: usize, row: anytype, settings: Settings) com
 
 fn renderAt(scratch: *Stream, id: usize, row: anytype, settings: Settings, place: lights.Placement) common.Error![]const u8 {
     scratch.len = 0;
+    try scratch.dates(row.root.children);
     if (common.eq(row.code, "DepthArea")) {
         if (row.root.children.len != 0) return error.Unsupported;
         return draw(row.code, row.primitive, row.root.simple, settings) orelse error.Unsupported;
@@ -60,6 +61,10 @@ fn renderAt(scratch: *Stream, id: usize, row: anytype, settings: Settings, place
     }
     if (common.eq(row.code, "Landmark") or common.eq(row.code, "SiloTank")) {
         try landmarks.draw(scratch, row, settings);
+        return scratch.slice();
+    }
+    if (common.eq(row.code, "SpanFixed") or common.eq(row.code, "SpanOpening")) {
+        try @import("rules/span.zig").draw(scratch, row, settings);
         return scratch.slice();
     }
     if (common.eq(row.code, "Bridge")) {
@@ -239,8 +244,15 @@ pub fn prepareWithDangers(arena: std.mem.Allocator, rows: anytype, by_edge: []co
     var handled: usize = 0;
     for (rows, by_edge, results, 0..) |row, reads_edges, *out, id| {
         out.* = "";
-        if (reads_edges) continue;
         var settings = base;
+        if (reads_edges) {
+            const area = common.eq(row.primitive, "Surface") and common.oneOf(row.code, &.{ "LandArea", "Obstruction" });
+            const shore = common.oneOf(row.code, &.{ "ShorelineConstruction", "Coastline" }) and !common.eq(row.primitive, "Point");
+            const line = common.eq(row.code, "LandArea") and common.eq(row.primitive, "Curve");
+            if (!area and !shore and !line) continue;
+            if (!area and (!@hasField(@TypeOf(row), "boundary") or row.boundary.len == 0)) continue;
+            settings.mixed_accuracy = true;
+        }
         if (overrides.len != 0) {
             const d = overrides[id];
             settings.contours.safety = d.safety_contour;

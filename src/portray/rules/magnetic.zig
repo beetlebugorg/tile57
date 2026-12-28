@@ -12,7 +12,7 @@ const label_start = "ViewingGroup:27,31080;DrawingPriority:24";
 const label_end = "ViewingGroup:31080;DrawingPriority:12";
 
 fn variation(out: *c.Stream, shape: Shape, a: anytype) c.Error!void {
-    try c.check(a, &.{"valueOfMagneticVariation"});
+    try c.checkFor("MagneticVariation", a, &.{"valueOfMagneticVariation"});
     if (shape == .Curve) try out.add("LineStyle:_simple_,,0.64,CHMGF;LineInstruction:_simple_");
     try out.add(if (shape == .Point) "PointInstruction:MAGVAR01" else "PointInstruction:MAGVAR51");
     if (shape == .Surface) return;
@@ -27,7 +27,7 @@ fn variation(out: *c.Stream, shape: Shape, a: anytype) c.Error!void {
 }
 
 fn anomaly(out: *c.Stream, shape: Shape, root: anytype, plain: bool) c.Error!void {
-    try c.check(root.simple, &.{});
+    try c.checkFor("LocalMagneticAnomaly", root.simple, &.{});
     if (shape == .Surface) {
         try out.add("PointInstruction:LOCMAG51");
         try out.add(if (plain) "Dash:0,3.6;LineStyle:_simple_,5.4,0.32,CHMGD;LineInstruction:_simple_" else "LineInstruction:CTYARE51");

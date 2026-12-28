@@ -15,6 +15,7 @@ pub const Kind = enum {
     LateralBuoy,
     IsolatedDangerBuoy,
     CardinalBuoy,
+    SafeWaterBuoy,
     VirtualAISAidToNavigation,
 };
 
@@ -100,6 +101,7 @@ fn simpleBuoy(kind: Kind, shape: u16, category: u16, col: Colours) Str {
             4 => "BOYCAR04",
             else => "BOYDEF03",
         },
+        .SafeWaterBuoy => "BOYSAW12",
         .IsolatedDangerBuoy => "BOYISD12",
         .SpecialPurposeGeneralBuoy => if (category == 9 or category == 15) "BOYSUP02" else switch (shape) {
             1 => "BOYSPP15",
@@ -143,6 +145,7 @@ fn buoy(buf: *[8]u8, kind: Kind, shape: u16, category: u16, col: Colours, simple
         .LateralBuoy => col.lateral(shape != 3 and shape != 6),
         .SpecialPurposeGeneralBuoy => if (col.first == 6) "12" else "01",
         .IsolatedDangerBuoy => if (tall and col.first == 2 and col.second == 3 and col.third == 2) "40" else "01",
+        .SafeWaterBuoy => if ((tall or shape == 3) and col.first == 3 and col.second == 1) "50" else "01",
         .CardinalBuoy => if (tall) col.cardinal() else "01",
         else => unreachable,
     };
@@ -179,8 +182,9 @@ pub fn draw(out: *Stream, kind: Kind, _: usize, row: anytype, s: c.Settings) Err
     try out.scale(a, s);
     try out.add("AlertReference:NavHazard");
     if (kind == .VirtualAISAidToNavigation) {
-        try c.check(a, &.{});
-        try out.add("DisplayPlane:UnderRadar;ViewingGroup:21020;DrawingPriority:18;PointInstruction:VATON00");
+        try c.checkFor(@tagName(kind), a, &.{});
+        const subtype = virtualSymbol(try c.code(a, "virtualAISAidToNavigationType"));
+        try out.print("DisplayPlane:UnderRadar;ViewingGroup:21020;DrawingPriority:18;PointInstruction:VATON{d:0>2}", .{subtype});
         if (notes.name) |name| try out.pointName(name, "27240");
         return out.information("27240", s, notes);
     }
@@ -191,7 +195,7 @@ pub fn draw(out: *Stream, kind: Kind, _: usize, row: anytype, s: c.Settings) Err
         .LateralBuoy, .LateralBeacon => "categoryOfLateralMark",
         else => "categoryOfSpecialPurposeMark",
     };
-    try c.check(a, &.{ key, cat, "colour" });
+    try c.checkFor(@tagName(kind), a, &.{ key, cat, "colour" });
     const shape = try c.code(a, key) orelse 0;
     const category = try c.code(a, cat) orelse 0;
     const colours = try Colours.parse(c.value(a, "colour"));
@@ -222,4 +226,14 @@ test "lateral marks distinguish red and green bands and a spar from a sphere" {
     try t.expectEqualStrings("BOYLAT23", buoy(&buf, .LateralBuoy, 5, 3, green, true));
     try t.expectEqualStrings("BOYLAT14", buoy(&buf, .LateralBuoy, 1, 3, red, true));
     try t.expectEqualStrings("BCNTOW31", beacon(&buf, false, 3, 0, green, false));
+}
+
+fn virtualSymbol(category: ?u16) u16 {
+    const value = category orelse 0;
+    return if (value <= 12) value else 0;
+}
+test "a virtual aid uses only one of the twelve typed marks" {
+    try std.testing.expectEqual(@as(u16, 0), virtualSymbol(null));
+    for (1..13) |i| try std.testing.expectEqual(@as(u16, @intCast(i)), virtualSymbol(@intCast(i)));
+    for ([_]u16{ 0, 13, 99, 65535 }) |i| try std.testing.expectEqual(@as(u16, 0), virtualSymbol(i));
 }

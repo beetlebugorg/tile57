@@ -66,7 +66,7 @@ fn surface(out: *c.Stream, d: Danger, foul: bool, isolated: bool, safety: f64) c
 pub fn draw(out: *c.Stream, id: usize, row: anytype, ctx: c.Settings) c.Error!void {
     const shape = std.meta.stringToEnum(Shape, row.primitive) orelse return error.Unsupported;
     const attrs = row.root.simple;
-    try c.check(attrs, &.{ "waterLevelEffect", "categoryOfObstruction", "valueOfSounding", "defaultClearanceDepth", "surroundingDepth", "expositionOfSounding", "qualityOfHorizontalMeasurement", "qualityOfVerticalMeasurement", "techniqueOfVerticalMeasurement" });
+    try c.checkFor("Obstruction", attrs, &.{ "waterLevelEffect", "categoryOfObstruction", "valueOfSounding", "defaultClearanceDepth", "surroundingDepth", "expositionOfSounding", "qualityOfHorizontalMeasurement", "qualityOfVerticalMeasurement", "techniqueOfVerticalMeasurement" });
     const notes = try c.Annotations.read(row.root.children, ctx.preferred_language, &.{});
     if (!std.math.isFinite(ctx.safety_depth) or !std.math.isFinite(ctx.contours.safety)) return error.Unsupported;
     const category = try c.code(attrs, "categoryOfObstruction") orelse 0;
@@ -81,7 +81,8 @@ pub fn draw(out: *c.Stream, id: usize, row: anytype, ctx: c.Settings) c.Error!vo
         group = try floating(out, shape, if (floating_category) category else 0, measured, plane);
     } else {
         const d = try Danger.read("Obstruction", attrs);
-        const q = try sounding.Quality.fromAttributes(attrs);
+        var q = try sounding.Quality.fromAttributes(attrs);
+        q.approximate = q.approximate or ctx.mixed_accuracy;
         try out.scale(attrs, ctx);
         try out.start("34050", 12, plane);
         const alert = try d.beginAlert(out, ctx);

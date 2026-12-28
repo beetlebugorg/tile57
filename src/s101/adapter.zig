@@ -133,6 +133,24 @@ const complex_from_simple = [_]ComplexFromSimple{
 };
 
 pub const Adapted = struct {
+    /// For a rule that reads individual edge qualities. Uniform sections
+    /// need no extra allocation. Preserve source order and orientation.
+    pub const BoundaryEdge = struct { rcid: u32, reverse: bool, approximate: bool };
+    pub fn attachEdges(self: *Adapted, arena: std.mem.Allocator, cell: *const s57.Cell) !void {
+        const refs = cell.features[self.feature_index].refs;
+        const buf = try arena.alloc(BoundaryEdge, refs.len);
+        var n: usize = 0;
+        for (refs) |ref| {
+            if (ref.name.rcnm != s57.RCNM_VE) continue;
+            const id = ref.name.rcid;
+            const v = cell.edges.get(id) orelse return error.MissingEdge;
+            buf[n] = .{ .rcid = id, .reverse = ref.ornt == 2, .approximate = s57.isLowAccuracyQuapos(cell.vectors[v].quapos) };
+            n += 1;
+        }
+        self.boundary = buf[0..n];
+    }
+    boundary: []const BoundaryEdge = &.{},
+
     // Index into cell.features (for geometry). A bridge can have two entries, its
     // Bridge and its span: portray/pass.zig joins their instruction streams.
     feature_index: usize,

@@ -31,6 +31,7 @@ pub const Range = struct {
     pub fn fromAttributes(attributes: anytype) ?Range {
         var r = Range{};
         for (attributes) |attr| {
+            if (std.mem.eql(u8, attr.name, "reportedDate") or std.mem.eql(u8, attr.name, "qualityOfHorizontalMeasurement")) continue;
             const dest = if (std.mem.eql(u8, attr.name, "depthRangeMinimumValue"))
                 &r.minimum
             else if (std.mem.eql(u8, attr.name, "depthRangeMaximumValue"))

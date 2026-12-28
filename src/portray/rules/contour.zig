@@ -39,7 +39,7 @@ fn label(out: *c.Stream, value: f64) c.Error!void {
 pub fn draw(out: *c.Stream, id: usize, row: anytype, ctx: c.Settings) c.Error!void {
     if (!c.eq(row.primitive, "Curve")) return error.Unsupported;
     const a = row.root.simple;
-    try c.check(a, &.{ "valueOfDepthContour", "qualityOfHorizontalMeasurement" });
+    try c.checkFor("DepthContour", a, &.{ "valueOfDepthContour", "qualityOfHorizontalMeasurement" });
     const notes = try c.Annotations.read(row.root.children, ctx.preferred_language, &.{});
     const q = try c.code(a, "qualityOfHorizontalMeasurement") orelse 0;
     if (q > 11) return error.Unsupported;

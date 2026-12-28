@@ -70,8 +70,8 @@ pub fn draw(out: *Stream, kind: Kind, _: usize, row: anytype, s: c.Settings) Err
     };
     if (!valid) return error.Unsupported;
     const a = row.root.simple;
-    try c.check(a, &.{ "orientationValue", "trafficFlow", "categoryOfNavigationLine", "restriction", "basedOnFixedMarks", "categoryOfFerry", "communicationChannel" });
-    const notes = try c.Annotations.read(row.root.children, s.preferred_language, if (kind == .NavigationLine) &.{"orientation"} else &.{});
+    try c.checkFor(@tagName(kind), a, &.{ "orientationValue", "trafficFlow", "categoryOfNavigationLine", "restriction", "basedOnFixedMarks", "categoryOfFerry", "communicationChannel" });
+    const notes = try c.Annotations.read(row.root.children, s.preferred_language, &.{"orientation"});
     const flow = try c.code(a, "trafficFlow") orelse 0;
     const bearing = c.value(a, "orientationValue");
     const one_way = flow >= 1 and flow <= 3;

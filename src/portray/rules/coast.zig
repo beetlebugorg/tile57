@@ -1,6 +1,6 @@
 //! Natural shorelines, built shorelines and marks for turbulent water.
 //! One edge reference is only valid for a boundary of uniform quality.
-//! Edges of mixed quality stay with the per-edge rule dispatcher.
+//! Each mixed boundary uses its original directed edge references.
 //! Copyright (c) 2026 Jeremy Collins
 //! SPDX-License-Identifier: BSD-2-Clause
 
@@ -11,12 +11,23 @@ const Shape = enum { Point, Curve, Surface };
 const dashed = "Dash:0,3.6;LineStyle:_simple_,5.4,0.32,CSTLN;LineInstruction:_simple_";
 const low = "LineInstruction:LOWACC21";
 
+pub const coast_line = "LineStyle:_simple_,,0.32,CSTLN;LineInstruction:_simple_";
+
+pub fn boundaryLine(out: *c.Stream, row: anytype, good: []const u8) c.Error!void {
+    if (!@hasField(@TypeOf(row), "boundary") or row.boundary.len == 0) return error.Unsupported;
+    for (row.boundary) |edge| {
+        try out.print("SpatialReference:{d}#E{s}", .{ edge.rcid, if (edge.reverse) @as([]const u8, ",false") else "" });
+        try out.add(if (edge.approximate) low else good);
+        try out.add("ClearGeometry");
+    }
+}
+
 pub fn draw(out: *c.Stream, kind: Kind, id: usize, row: anytype, ctx: c.Settings) c.Error!void {
     const shape = std.meta.stringToEnum(Shape, row.primitive) orelse return error.Unsupported;
     const a = row.root.simple;
     const notes = try c.Annotations.read(row.root.children, ctx.preferred_language, &.{});
     if (kind == .WaterTurbulence) {
-        try c.check(a, &.{"categoryOfWaterTurbulence"});
+        try c.checkFor(@tagName(kind), a, &.{"categoryOfWaterTurbulence"});
         try out.scale(a, ctx);
         try out.start("33040", if (shape == .Point) 9 else 12, if (shape == .Surface) "UnderRadar" else ctx.plane());
         const symbol = "PointInstruction:WATTUR02";
@@ -31,20 +42,22 @@ pub fn draw(out: *c.Stream, kind: Kind, id: usize, row: anytype, ctx: c.Settings
     const approx = q >= 2 and q <= 9;
     if (kind == .Coastline) {
         if (shape != .Curve) return error.Unsupported;
-        try c.check(a, &.{ "categoryOfCoastline", "qualityOfHorizontalMeasurement" });
+        try c.checkFor(@tagName(kind), a, &.{ "categoryOfCoastline", "qualityOfHorizontalMeasurement" });
         const cat = try c.code(a, "categoryOfCoastline") orelse 0;
         try out.start("12410", 21, ctx.plane());
         switch (cat) {
             6, 7, 8, 10 => try out.add(dashed),
             else => {
-                try out.print("SpatialReference:{d}#C", .{id});
-                try out.add(if (approx) low else "LineStyle:_simple_,,0.32,CSTLN;LineInstruction:_simple_");
-                try out.add("ClearGeometry");
+                if (ctx.mixed_accuracy) try boundaryLine(out, row, coast_line) else {
+                    try out.print("SpatialReference:{d}#C", .{id});
+                    try out.add(if (approx) low else coast_line);
+                    try out.add("ClearGeometry");
+                }
             },
         }
         if (notes.name) |name| try out.pointName(name, "12410");
     } else {
-        try c.check(a, &.{ "categoryOfShorelineConstruction", "waterLevelEffect", "condition", "qualityOfHorizontalMeasurement" });
+        try c.checkFor(@tagName(kind), a, &.{ "categoryOfShorelineConstruction", "waterLevelEffect", "condition", "qualityOfHorizontalMeasurement" });
         try out.scale(a, ctx);
         try out.add("AlertReference:SafetyContour");
         try out.start("12410", if (shape == .Point) 24 else 21, if (shape == .Surface) "UnderRadar" else ctx.plane());
@@ -59,19 +72,12 @@ pub fn draw(out: *c.Stream, kind: Kind, id: usize, row: anytype, ctx: c.Settings
                 6, 15, 16, 22 => true,
                 else => false,
             };
-            try out.print("SpatialReference:{d}#{s}", .{ id, if (shape == .Surface) @as([]const u8, "exterior") else "C" });
-            if (approx) {
-                try out.add(low);
-            } else if (condition == 1 or condition == 2) {
-                try out.add(dashed);
-            } else if (thick) {
-                try out.add("LineStyle:_simple_,,1.28,CSTLN;LineInstruction:_simple_");
-            } else if (level == 3 or level == 4) {
-                try out.add("Dash:0,3.6;LineStyle:_simple_,5.4,0.64,CSTLN;LineInstruction:_simple_");
-            } else {
-                try out.add("LineStyle:_simple_,,0.64,CSTLN;LineInstruction:_simple_");
+            const good: []const u8 = if (condition == 1 or condition == 2) dashed else if (thick) "LineStyle:_simple_,,1.28,CSTLN;LineInstruction:_simple_" else if (level == 3 or level == 4) "Dash:0,3.6;LineStyle:_simple_,5.4,0.64,CSTLN;LineInstruction:_simple_" else "LineStyle:_simple_,,0.64,CSTLN;LineInstruction:_simple_";
+            if (ctx.mixed_accuracy) try boundaryLine(out, row, good) else {
+                try out.print("SpatialReference:{d}#{s}", .{ id, if (shape == .Surface) @as([]const u8, "exterior") else "C" });
+                try out.add(if (approx) low else good);
+                try out.add("ClearGeometry");
             }
-            try out.add("ClearGeometry");
         }
         if (notes.name) |name| {
             try out.add("TextAlignVertical:Center");
@@ -82,4 +88,12 @@ pub fn draw(out: *c.Stream, kind: Kind, id: usize, row: anytype, ctx: c.Settings
         }
     }
     try out.information("12410", ctx, notes);
+}
+
+test "mixed boundaries preserve order, direction and the quality of each edge" {
+    const Edge = struct { rcid: u32, reverse: bool = false, approximate: bool = false };
+    const edges = [_]Edge{ .{ .rcid = 5, .approximate = true }, .{ .rcid = 7, .reverse = true } };
+    var out = c.Stream{};
+    try boundaryLine(&out, .{ .boundary = edges[0..] }, "LineInstruction:TEST");
+    try std.testing.expectEqualStrings("SpatialReference:5#E;LineInstruction:LOWACC21;ClearGeometry;SpatialReference:7#E,false;LineInstruction:TEST;ClearGeometry", out.slice());
 }

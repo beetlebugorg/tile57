@@ -41,6 +41,10 @@ pub const Kind = enum {
     Dyke,
     SlopeTopline,
     Sandwave,
+    FoulGround,
+    Gate,
+    Dam,
+    OilBarrier,
 };
 
 const Primitive = enum { Point, Curve, Surface };
@@ -87,6 +91,7 @@ fn style(kind: Kind, shape: Primitive, value: u16, s: c.Settings) Error!Style {
         },
     };
     if (shape == .Point) return switch (kind) {
+        .FoulGround => point("34051", 12, "PointInstruction:FOULGND1", .none),
         .OffshorePlatform => point("12210", 15, "PointInstruction:OFSPLF01", .navigation),
         .RadioStation => point("38010", 12, if (value == 10) "PointInstruction:DRFSTA02" else "PointInstruction:RDOSTA02", .none),
         .RadarTransponderBeacon => point("27210", 18, "PointInstruction:RTPBCN02", .none),
@@ -113,6 +118,9 @@ fn style(kind: Kind, shape: Primitive, value: u16, s: c.Settings) Error!Style {
         else => error.Unsupported,
     };
     if (shape == .Curve) return switch (kind) {
+        .Canal => .{ .group = "12420", .priority = 6, .radar = true, .commands = edge },
+        .OilBarrier => .{ .group = "12410", .priority = 12, .radar = true, .hazard = .navigation, .commands = "Dash:0,3.6;LineStyle:_simple_,5.4,0.32,CHBLK;LineInstruction:_simple_" },
+        .Gate => .{ .group = "12410", .priority = 24, .radar = true, .commands = pier },
         .Pontoon => .{ .group = "12410", .priority = 15, .commands = pier, .hazard = .contour, .radar = true },
         .Runway => .{ .group = "32240", .priority = 18, .commands = "LineStyle:_simple_,,0.96,LANDF;LineInstruction:_simple_", .radar = true },
         .Railway => .{ .group = "32250", .priority = 12, .commands = "LineStyle:_simple_,,0.64,LANDF;LineInstruction:_simple_", .radar = true },
@@ -127,6 +135,10 @@ fn style(kind: Kind, shape: Primitive, value: u16, s: c.Settings) Error!Style {
         else
             "AreaFillReference:AIRARE02;LineStyle:_simple_,,0.32,LANDF;LineInstruction:_simple_" },
         .OffshorePlatform => .{ .group = "12210", .priority = 15, .commands = "ColorFill:CHBRN;LineStyle:_simple_,,1.28,CSTLN;LineInstruction:_simple_", .hazard = .navigation, .radar = true },
+        .FoulGround => .{ .group = "34050", .priority = 12, .commands = "PointInstruction:FOULGD51;Dash:0,3.6;LineStyle:_simple_,5.4,0.32,CHGRD;LineInstruction:_simple_" },
+        .Dam => .{ .group = "22010", .priority = 9, .commands = "ColorFill:CHBRN;LineStyle:_simple_,,0.32,LANDF;LineInstruction:_simple_" },
+        .PylonBridgeSupport => .{ .group = "12210", .priority = 18, .hazard = .navigation, .commands = "ColorFill:CHBRN;" ++ pier },
+        .LogPond => .{ .group = "12410", .priority = 15, .hazard = .navigation, .commands = "PointInstruction:FLTHAZ02;Dash:0,3.6;LineStyle:_simple_,5.4,0.32,CHBLK;LineInstruction:_simple_" },
         .Sandwave => .{ .group = "24010", .priority = 12, .commands = if (s.plain_boundaries)
             "AreaFillReference:SNDWAV01;Dash:0,3.6;LineStyle:_simple_,5.4,0.64,CHGRD;LineInstruction:_simple_"
         else
@@ -163,7 +175,7 @@ pub fn draw(out: *Stream, kind: Kind, _: usize, row: anytype, s: c.Settings) Err
         else => null,
     };
     const value = if (key) |k| blk: {
-        try c.check(attrs, if (kind == .SlopeTopline) &.{ k, "inTheWater" } else &.{k});
+        try c.checkFor(@tagName(kind), attrs, if (kind == .SlopeTopline) &.{ k, "inTheWater" } else &.{k});
         if (kind == .HarbourFacility or kind == .AirportAirfield or kind == .RadioStation) {
             const set = try c.codes(11, attrs, k);
             // Choose the first matching category in symbol priority order.
@@ -179,9 +191,9 @@ pub fn draw(out: *Stream, kind: Kind, _: usize, row: anytype, s: c.Settings) Err
         break :blk try c.code(attrs, k) orelse 0;
     } else blk: {
         if (kind == .DataCoverage)
-            try c.check(attrs, &.{ "optimumDisplayScale", "minimumDisplayScale", "maximumDisplayScale" })
+            try c.checkFor(@tagName(kind), attrs, &.{ "optimumDisplayScale", "minimumDisplayScale", "maximumDisplayScale" })
         else
-            try c.check(attrs, &.{});
+            try c.checkFor(@tagName(kind), attrs, &.{});
         break :blk @as(u16, 0);
     };
     if (kind == .Dolphin and shape == .Curve) {
@@ -191,6 +203,10 @@ pub fn draw(out: *Stream, kind: Kind, _: usize, row: anytype, s: c.Settings) Err
         return;
     }
     var st = try style(kind, shape, value, s);
+    if (kind == .ProductionStorageArea and value == 8 and (try c.code(attrs, "visualProminence") orelse 0) == 1) {
+        st.group = "22220";
+        st.commands = "PointInstruction:TNKFRM11;Dash:0,3.6;LineStyle:_simple_,5.4,0.32,CHBLK;LineInstruction:_simple_";
+    }
     if (kind == .SlopeTopline and try c.flag(attrs, "inTheWater")) {
         // The top of a submerged slope belongs in Display Other.
         st.group = "33020";

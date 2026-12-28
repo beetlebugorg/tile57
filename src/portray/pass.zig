@@ -57,6 +57,9 @@ pub fn runPass(arena: std.mem.Allocator, cell: *const s57.Cell, adapted: []const
         }
         src[i] = reduced.items.len;
         try reduced.append(arena, ad);
+        if (dispatch.engine != .lua and own_edges) {
+            try reduced.items[reduced.items.len - 1].attachEdges(arena, cell);
+        }
         try by_edge.append(arena, own_edges);
     }
 
